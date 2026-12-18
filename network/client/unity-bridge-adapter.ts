@@ -56,7 +56,7 @@ function stream(session: Session) {
   session.stopWindow = observe(session.connection, (method, json) => {
     if (!session.live() && method === 'ApplyWindow') return;
     if (method === 'ApplyWindow') onWindow?.(json); else onClearWorld?.();
-  }, line => console.log('Static Void ' + line));
+  });
 }
 
 function unstream(session?: Session) {
@@ -297,7 +297,6 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       session.subscription?.unsubscribe();
       session.subscription = session.connection.subscriptionBuilder().onApplied(() => {
         if (!current()) return;
-        console.log('Static Void room subscription applied');
         applied = true;
         watch(session);
         emit(session);

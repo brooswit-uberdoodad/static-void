@@ -7,6 +7,5 @@ namespace StaticVoid
         public void ApplyWindow(string frame) {}
         public void ClearWorld(string reason) {}
         public bool TryHeight(int x, int z, out float height) { height = 0; return false; }
-        public event System.Action<int,int> Positioned;
     }
 }
