@@ -5,7 +5,9 @@
 #   restrict,command="/usr/local/lib/static-void/static-void-receive" ssh-ed25519 AAAA… ci-staging
 #
 # Protocol: the client runs `deploy <40-hex commit>` and sends a gzip tarball on
-# stdin holding only index.html, bundle.js and game/**. Everything else (web
+# stdin holding only index.html, bundle.js and game/**, or runs
+# `verify <40-hex commit>` (no input) to check from the server itself that the
+# landing page, that build and its database are live, without any public route. Everything else (web
 # root, database, SpacetimeDB server, CLI) is fixed by root in
 # /etc/static-void/accounts/<account>.env, so the account can only update its
 # own site. It needs no shell, no sudo and no other files.
@@ -37,8 +39,20 @@ server_re='^https?://[][A-Za-z0-9.:-]+$'
 [[ $SPACETIME_CLI == /* && -x $SPACETIME_CLI ]] || die "SPACETIME_CLI must be an executable absolute path"
 [[ $KEEP =~ ^[1-9][0-9]?$ && $MAX_MB =~ ^[1-9][0-9]{0,4}$ ]] || die "bad KEEP or MAX_MB"
 
-[[ ${SSH_ORIGINAL_COMMAND:-} =~ ^deploy\ ([0-9a-f]{40})$ ]] || die "usage: deploy <40-hex commit>"
-commit=${BASH_REMATCH[1]}
+[[ ${SSH_ORIGINAL_COMMAND:-} =~ ^(deploy|verify)\ ([0-9a-f]{40})$ ]] || die "usage: deploy|verify <40-hex commit>"
+action=${BASH_REMATCH[1]} commit=${BASH_REMATCH[2]}
+version=$WEB_ROOT/versions/$commit
+
+if [[ $action == verify ]]; then
+  [[ -f $WEB_ROOT/index.html ]] && grep -qF "/versions/$commit/game/" "$WEB_ROOT/index.html" \
+    || die "landing page does not point at $commit"
+  [[ -f $version/.static-void && -f $version/game/index.html ]] || die "build $commit is not installed"
+  [[ $(cat "$version/game/online.route") == "/v1/database/$DATABASE/subscribe" ]] || die "build $commit points at another database"
+  curl -fs --retry 3 --retry-delay 3 --retry-all-errors -m 30 -o /dev/null \
+    "$SPACETIME_SERVER/v1/database/$DATABASE/schema?version=9" || die "database does not answer"
+  echo "Verified $commit: landing page, build and database"
+  exit 0
+fi
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -67,7 +81,6 @@ printf '/v1/database/%s/subscribe' "$DATABASE" > "$work/pkg/game/online.route"
   --delete-data=never --yes=remote,migrate,break-clients,skip-login "$DATABASE"
 
 # 2. Web build into its own version folder, then switch the landing page.
-version=$WEB_ROOT/versions/$commit
 mkdir -p "$WEB_ROOT/versions"
 rm -rf "$version.new"
 mkdir "$version.new"

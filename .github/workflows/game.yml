@@ -238,7 +238,15 @@ jobs:
       - name: Deploy staging
         run: engine/ci/deploy/ship.sh
       - name: Check staging
-        run: engine/ci/deploy/check.sh "${{ inputs.staging-host }}"
+        env: {CHECK: "${{ vars.DEPLOY_CHECK }}", SITE: "${{ inputs.staging-host }}"}
+        run: |
+          # The staging environment's DEPLOY_CHECK variable: public (default) checks the
+          # public site; private checks on the server itself, for a target with no public route yet.
+          case "${CHECK:-public}" in
+            public) engine/ci/deploy/check.sh "$SITE" ;;
+            private) engine/ci/deploy/ship.sh verify ;;
+            *) echo "::error::DEPLOY_CHECK must be public or private"; exit 1 ;;
+          esac
 
   # A full release is published: deploy the exact build that passed staging
   # for that commit to production, then attach its downloads to the release.
@@ -293,7 +301,15 @@ jobs:
       - name: Deploy production
         run: engine/ci/deploy/ship.sh
       - name: Check production
-        run: engine/ci/deploy/check.sh "${{ inputs.production-host }}"
+        env: {CHECK: "${{ vars.DEPLOY_CHECK }}", SITE: "${{ inputs.production-host }}"}
+        run: |
+          # The production environment's DEPLOY_CHECK variable: public (default) checks the
+          # public site; private checks on the server itself, for a target with no public route yet.
+          case "${CHECK:-public}" in
+            public) engine/ci/deploy/check.sh "$SITE" ;;
+            private) engine/ci/deploy/ship.sh verify ;;
+            *) echo "::error::DEPLOY_CHECK must be public or private"; exit 1 ;;
+          esac
       - name: Attach downloads to the release
         env:
           GH_TOKEN: ${{ github.token }}

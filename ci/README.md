@@ -58,7 +58,11 @@ landing page links to that release.
   site's account as root, with a new web root that it owns. It refuses a web
   root that already exists, so it never changes a live site: deploy to the
   new root and database first, then switch the site's route to it.
-- `deploy/check.sh` is the post-deploy check.
+- `deploy/check.sh` is the post-deploy check of the public site. Set the
+  environment variable `DEPLOY_CHECK=private` on `staging` or `production`
+  to check on the server instead (`ship.sh verify`: the landing page, that
+  build and its database), for a target with no public route yet. Remove it
+  once the site's route points at the target.
 - `landing.mjs` writes the landing page.
 - `server/package.sh` packages a stand-alone server for one platform.
 - `desktop/` is the fallback desktop app: a window on the production site.
