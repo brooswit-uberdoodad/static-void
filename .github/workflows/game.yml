@@ -13,6 +13,12 @@
 # environment, so protection rules can gate it), and the desktop apps and
 # stand-alone servers are attached to that release.
 #
+# For a check only, a manual run with deploy false may set engine-commit (and
+# engine-lock) to build the game against another Static Void commit, such as an
+# engine pull request, without touching the game's main branch. Such a run
+# deploys nothing, and production never takes its artifacts (it only takes a
+# push to main's).
+#
 # The game supplies three commands (run from its repository root):
 #   server-build OUT          -> writes OUT/bundle.js (SpacetimeDB JS module) and,
 #                                for the engine's world server, OUT/client/ (the
@@ -62,6 +68,8 @@ on:
       staging-tailscale-tag: {type: string, default: "tag:ci", description: "Tailscale tag of the staging job's OIDC federated identity"}
       staging-check: {type: string, default: "", description: "If set (public or private), the staging environment's DEPLOY_CHECK must equal it or staging stops before connecting"}
       smoke-host: {type: string, default: "", description: "If set (a name under .test whose first label is the database), run the deploy-free two-player browser smoke on it before staging; staging needs it to pass"}
+      engine-commit: {type: string, default: "", description: "For a check only (deploy must be false): build the game against this Static Void commit instead of the one its engine-lock names"}
+      engine-lock: {type: string, default: "", description: "With engine-commit: the game's lock file (JSON with a 40-hex commit) whose commit, there and in Packages/manifest.json, engine-commit replaces"}
     # GitHub binds environment secrets in a called workflow only for names the
     # caller passes by name. The caller names them (never `secrets: inherit`);
     # each value then comes from the environment of the job that uses it.
@@ -95,6 +103,22 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
+      - name: Build against another engine commit (check only)
+        if: inputs.engine-commit != ''
+        env: {COMMIT: "${{ inputs.engine-commit }}", LOCK: "${{ inputs.engine-lock }}", DEPLOY: "${{ inputs.deploy }}"}
+        run: |
+          # Never deploys: only a run with deploy false may swap the engine, and
+          # production only takes the artifacts of a push to main.
+          [ "$DEPLOY" = false ] || { echo "::error::engine-commit is for checks only; set deploy: false"; exit 1; }
+          [[ $COMMIT =~ ^[0-9a-f]{40}$ ]] || { echo "::error::engine-commit must be a full commit hash"; exit 1; }
+          [[ $LOCK != /* && $LOCK != *..* && -f $LOCK && ! -L $LOCK ]] || { echo "::error::engine-lock must name the game's lock file"; exit 1; }
+          old=$(node -p 'require(require("path").resolve(process.argv[1])).commit' "$LOCK")
+          [[ $old =~ ^[0-9a-f]{40}$ ]] || { echo "::error::$LOCK has no commit"; exit 1; }
+          grep -q "#$old\"" Packages/manifest.json || { echo "::error::Packages/manifest.json doesn't use $old"; exit 1; }
+          for f in "$LOCK" Packages/manifest.json Packages/packages-lock.json; do
+            [ -f "$f" ] && sed -i "s/$old/$COMMIT/g" "$f"
+          done
+          echo "::notice::Built against Static Void $COMMIT, not the locked $old. Nothing from this run is deployed."
       - name: Install build tools
         run: |
           sudo apt-get update -q
@@ -140,6 +164,22 @@ jobs:
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - uses: actions/checkout@v6
         with: {lfs: true}
+      - name: Build against another engine commit (check only)
+        if: inputs.engine-commit != ''
+        env: {COMMIT: "${{ inputs.engine-commit }}", LOCK: "${{ inputs.engine-lock }}", DEPLOY: "${{ inputs.deploy }}"}
+        run: |
+          # Never deploys: only a run with deploy false may swap the engine, and
+          # production only takes the artifacts of a push to main.
+          [ "$DEPLOY" = false ] || { echo "::error::engine-commit is for checks only; set deploy: false"; exit 1; }
+          [[ $COMMIT =~ ^[0-9a-f]{40}$ ]] || { echo "::error::engine-commit must be a full commit hash"; exit 1; }
+          [[ $LOCK != /* && $LOCK != *..* && -f $LOCK && ! -L $LOCK ]] || { echo "::error::engine-lock must name the game's lock file"; exit 1; }
+          old=$(node -p 'require(require("path").resolve(process.argv[1])).commit' "$LOCK")
+          [[ $old =~ ^[0-9a-f]{40}$ ]] || { echo "::error::$LOCK has no commit"; exit 1; }
+          grep -q "#$old\"" Packages/manifest.json || { echo "::error::Packages/manifest.json doesn't use $old"; exit 1; }
+          for f in "$LOCK" Packages/manifest.json Packages/packages-lock.json; do
+            [ -f "$f" ] && sed -i "s/$old/$COMMIT/g" "$f"
+          done
+          echo "::notice::Built against Static Void $COMMIT, not the locked $old. Nothing from this run is deployed."
       - uses: actions/cache@v5
         with:
           path: Library
