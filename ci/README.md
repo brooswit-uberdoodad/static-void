@@ -11,11 +11,8 @@ jobs:
     # Pin a reviewed Static Void commit, and use the same one for engine-ref.
     uses: brooswit-uberdoodad/static-void/.github/workflows/game.yml@<commit>
     permissions: {contents: write, actions: read}
-    secrets:
-      UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-      UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-      UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-      # Deploy secrets live on the staging and production environments.
+    # No secrets are passed: they live on the unity-build, staging and
+    # production environments.
     with:
       title: My Game
       slug: my-game
@@ -34,8 +31,9 @@ CLI and standalone folder, and `bubblewrap` is installed. `web-finish UNITY_OUT
 OUT` gets that output as `SERVER_OUT`, so the browser overlay is built from
 the same module: `node tools/build-network-overlay.mjs "$SERVER_OUT" <overlay>`.
 
-Every push and pull request builds the server module, the WebGL build, the
-desktop apps and the stand-alone servers. A push to main also publishes the
+Pull requests build the server module and the stand-alone servers, with no
+secrets. A push to main (or a manual run on main) also builds the WebGL build
+and the desktop apps, then publishes the
 module and the web build to staging, then checks that the landing page, the
 build and the database answer, in the caller's `staging` environment. It
 creates no release. Staging's download links point at the latest stable
@@ -83,8 +81,12 @@ both staging and production.
 
 ## Secrets
 
-Build secrets (organization or repository): `UNITY_LICENSE`, `UNITY_EMAIL`,
-`UNITY_PASSWORD` (and `UNITY_SERIAL` for Pro).
+Unity secrets go on the caller's `unity-build` environment only (not
+repository- or organization-wide): `UNITY_LICENSE`, `UNITY_EMAIL`,
+`UNITY_PASSWORD` (and `UNITY_SERIAL` for Pro). Only the WebGL job uses that
+environment, and it runs only for pushes to main and manual runs on main, so
+pull requests never get Unity credentials. Production deploys the build that
+passed staging and needs no Unity credentials.
 
 Deploy secrets go on the caller's `staging` and `production` environments,
 each with its own deploy identity, so the staging job can never reach
