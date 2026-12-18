@@ -1,13 +1,16 @@
 // Writes the landing page a deploy puts at the site root.
 // usage: node ci/landing.mjs OUT_FILE TITLE COMMIT REPOSITORY SLUG RELEASE_TAG
-// Downloads link to the GitHub release RELEASE_TAG, the one holding this build.
+// Downloads link to the GitHub release RELEASE_TAG, or the latest stable
+// release when RELEASE_TAG is "latest".
 import {writeFileSync} from 'node:fs'
 const [out, title, commit, repository, slug, tag] = process.argv.slice(2)
 if (!out || !title || !/^[0-9a-f]{40}$/.test(commit ?? '') || !/^[\w.-]+\/[\w.-]+$/.test(repository ?? '') || !/^[a-z0-9-]+$/.test(slug ?? '') || !/^[\w.-]+$/.test(tag ?? ''))
   throw Error('usage: node ci/landing.mjs OUT_FILE TITLE COMMIT OWNER/REPO SLUG RELEASE_TAG')
 const esc = s => s.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]))
 const game = `/versions/${commit}/game/index.html`
-const download = file => `https://github.com/${repository}/releases/download/${encodeURIComponent(tag)}/${file}`
+const download = file => tag === 'latest'
+  ? `https://github.com/${repository}/releases/latest/download/${file}`
+  : `https://github.com/${repository}/releases/download/${encodeURIComponent(tag)}/${file}`
 writeFileSync(out, `<!doctype html>
 <html lang="en">
 <head>
@@ -22,7 +25,7 @@ writeFileSync(out, `<!doctype html>
 </head>
 <body>
 <h1>${esc(title)}</h1>
-<p class="build">${esc(tag)} · build ${commit.slice(0, 7)}</p>
+<p class="build">${tag === 'latest' ? 'Preview' : esc(tag)} · build ${commit.slice(0, 7)}</p>
 <h2>Play in your browser</h2>
 <ul>
   <li><a href="${game}?online=host">Host an online game</a></li>

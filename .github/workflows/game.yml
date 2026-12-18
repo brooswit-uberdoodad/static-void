@@ -4,10 +4,12 @@
 #
 # A game repository calls this from its workflow, pinned to a reviewed commit,
 # passing only the secrets below. Every run builds the server module, the WebGL
-# build and the desktop apps. On main it then deploys staging and checks it.
-# Only after staging passes does it promote those same artifacts to production
-# (in the caller's `production` environment, so protection rules can gate it)
-# and attach the desktop apps and servers to a GitHub release.
+# build and the desktop apps. A push to main deploys staging and checks it, and
+# creates no release. Production changes only when someone publishes a stable
+# GitHub release on a commit that passed staging: that commit's exact staging
+# artifacts are deployed to production (in the caller's `production`
+# environment, so protection rules can gate it), and the desktop apps and
+# stand-alone servers are attached to that release.
 #
 # The game supplies three commands (run from its repository root):
 #   server-build OUT          -> writes OUT/bundle.js (SpacetimeDB JS module)
@@ -190,7 +192,7 @@ jobs:
       - uses: actions/download-artifact@v7
         with: {path: artifacts}
       - name: Package build
-        env: {TITLE: "${{ inputs.title }}", SLUG: "${{ inputs.slug }}", TAG: "preview-${{ github.sha }}"}
+        env: {TITLE: "${{ inputs.title }}", SLUG: "${{ inputs.slug }}", TAG: latest}
         run: |
           mkdir pkg
           cp -R artifacts/web/game pkg/game
@@ -214,33 +216,6 @@ jobs:
         run: engine/ci/deploy/ship.sh "${{ inputs.staging-host }}"
       - name: Check staging
         run: engine/ci/deploy/check.sh "${{ inputs.staging-host }}"
-
-  # After staging passes: a pre-release holding this build's desktop apps and
-  # stand-alone servers. Turning it into a full release (edit it, untick
-  # "Set as a pre-release", save) sends this build to production.
-  preview:
-    needs: [desktop, staging]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.deploy
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/download-artifact@v7
-        with: {pattern: "desktop-*", merge-multiple: true, path: dist}
-      - uses: actions/download-artifact@v7
-        with: {name: server-packages, path: dist}
-      - name: Publish pre-release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          TITLE: ${{ inputs.title }}
-        run: |
-          tag="preview-$GITHUB_SHA"
-          gh release create "$tag" dist/* --repo "$REPO" --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "$TITLE preview ${GITHUB_SHA::7}" \
-            --notes 'Passed staging. To send this build to production, edit this release, untick "Set as a pre-release" and save.'
-          # Keep the ten newest previews. Full releases are never touched.
-          gh release list --repo "$REPO" --limit 100 --json tagName,isPrerelease,createdAt \
-            --jq '[.[] | select(.isPrerelease and (.tagName | startswith("preview-")))] | sort_by(.createdAt) | reverse | .[10:] | .[].tagName' \
-            | while read -r old; do gh release delete "$old" --repo "$REPO" --yes --cleanup-tag; done
 
   # A full release is published: deploy the exact build that passed staging
   # for that commit to production, then attach its downloads to the release.

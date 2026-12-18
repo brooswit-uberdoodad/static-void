@@ -33,20 +33,18 @@ jobs:
 ```
 
 Every push and pull request builds the server module, the WebGL build, the
-desktop apps and the stand-alone servers. A push to main also:
+desktop apps and the stand-alone servers. A push to main also publishes the
+module and the web build to staging, then checks that the landing page, the
+build and the database answer. It creates no release. Staging's download links point at the latest stable
+release.
 
-1. publishes the module and the web build to staging, then checks that the
-   landing page, the build and the database answer;
-2. if staging passed, publishes a pre-release `preview-<commit>` with the
-   desktop apps and stand-alone servers. Staging's landing page links to it.
-
-Production only changes when someone publishes a full release: edit a
-`preview-…` pre-release, untick "Set as a pre-release" and save (or publish
-any release on a commit that passed staging). The `production` job then
+Production only changes when someone publishes a stable (not pre-release)
+GitHub release on a commit that passed staging. The `production` job then
 takes that commit's exact staging build, deploys and checks it on the
 production site in the caller's `production` environment (add protection
-rules or production-only secrets there), attaches the downloads to the
-release and marks it latest. The production landing page links to it.
+rules or production-only secrets there), attaches the desktop apps and
+stand-alone servers to the release and marks it latest. The production
+landing page links to that release.
 
 ## Pieces
 
