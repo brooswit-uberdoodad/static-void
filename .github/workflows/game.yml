@@ -31,12 +31,15 @@
 # and a Unity editor method that writes a WebGL build to the folder named by
 # `unity-output-arg`. Unity's export lands in build/unity/out.
 #
-# Secrets: none are passed in. UNITY_LICENSE, UNITY_EMAIL, UNITY_PASSWORD and
-# optional UNITY_SERIAL live on the caller's `unity-build` environment, which
-# only the WebGL job uses. Deploy secrets (TS_OAUTH_CLIENT_ID, TS_OAUTH_SECRET, LINODE_HOST,
-# LINODE_USER, LINODE_SSH_KEY and LINODE_HOST_KEY, a known_hosts line) belong
-# on the caller's `staging` and `production` environments, each with its own
-# restricted deploy account (see ci/deploy/receiver); environment secrets override anything passed in.
+# Secrets: none are declared or passed in; every secret comes from one of the
+# caller's environments. UNITY_LICENSE, UNITY_EMAIL, UNITY_PASSWORD and optional
+# UNITY_SERIAL live on `unity-build`, which only the WebGL job uses. `staging`
+# holds TS_OAUTH_CLIENT_ID and TS_AUDIENCE (a Tailscale federated identity, no
+# secret; the job asks for an OIDC token and nothing else) plus LINODE_HOST,
+# LINODE_USER, LINODE_SSH_KEY and LINODE_HOST_KEY (a known_hosts line).
+# `production` holds the same LINODE_* set and a Tailscale OAuth client
+# (TS_OAUTH_CLIENT_ID, TS_OAUTH_SECRET). Each environment has its own
+# restricted deploy account (see ci/deploy/receiver).
 name: Static Void game
 
 on:
@@ -54,13 +57,7 @@ on:
       production-host: {type: string, default: ""}
       engine-ref: {type: string, default: main, description: "Static Void ref for the CI helper files"}
       deploy: {type: boolean, default: true}
-    secrets:
-      TS_OAUTH_CLIENT_ID: {required: false}
-      TS_OAUTH_SECRET: {required: false}
-      LINODE_HOST: {required: false}
-      LINODE_USER: {required: false}
-      LINODE_SSH_KEY: {required: false}
-      LINODE_HOST_KEY: {required: false}
+      staging-tailscale-tag: {type: string, default: "tag:ci", description: "Tailscale tag of the staging job's OIDC federated identity"}
 
 permissions:
   contents: write
@@ -214,6 +211,8 @@ jobs:
     needs: [server, web]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.deploy
     environment: {name: staging, url: "https://${{ inputs.staging-host }}/"}
+    # Only what the deploy needs: read the code, and an OIDC token for Tailscale.
+    permissions: {contents: read, id-token: write}
     concurrency: {group: "static-void-staging-${{ github.repository }}", cancel-in-progress: false}
     runs-on: ubuntu-24.04
     env:
@@ -233,11 +232,13 @@ jobs:
           node engine/ci/landing.mjs pkg/index.html "$TITLE" "$GITHUB_SHA" "$GITHUB_REPOSITORY" "$SLUG" "$TAG"
           tar czf build.tgz -C pkg .
       - name: Connect to the tailnet
+        # Tailscale workload identity federation: the staging environment holds
+        # the federated identity's client ID and audience, and no secret.
         uses: tailscale/github-action@v4
         with:
           oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
-          tags: tag:ci
+          audience: ${{ secrets.TS_AUDIENCE }}
+          tags: ${{ inputs.staging-tailscale-tag }}
       - name: Set up SSH
         env:
           KEY: ${{ secrets.LINODE_SSH_KEY }}

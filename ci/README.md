@@ -10,7 +10,8 @@ jobs:
   ship:
     # Pin a reviewed Static Void commit, and use the same one for engine-ref.
     uses: brooswit-uberdoodad/static-void/.github/workflows/game.yml@<commit>
-    permissions: {contents: write, actions: read}
+    # id-token lets the staging job sign in to Tailscale without a secret.
+    permissions: {contents: write, actions: read, id-token: write}
     # No secrets are passed: they live on the unity-build, staging and
     # production environments.
     with:
@@ -21,6 +22,7 @@ jobs:
       web-finish: ci/build-web.sh
       staging-host: my-game-staging.example.com
       production-host: my-game.example.com
+      staging-tailscale-tag: tag:my-game-ci
       engine-ref: <commit>
 ```
 
@@ -90,8 +92,19 @@ passed staging and needs no Unity credentials.
 
 Deploy secrets go on the caller's `staging` and `production` environments,
 each with its own deploy identity, so the staging job can never reach
-production's web root or database: `TS_OAUTH_CLIENT_ID`, `TS_OAUTH_SECRET`
-(Tailscale OAuth client with tag `tag:ci`), `LINODE_HOST`, `LINODE_USER`,
+production's web root or database. Both hold `LINODE_HOST`, `LINODE_USER`,
 `LINODE_SSH_KEY`, and `LINODE_HOST_KEY` (the server's `known_hosts` line,
 checked out of band; the jobs never trust a key learned at deploy time).
-Environment secrets override anything the caller passes in.
+
+Staging reaches the tailnet with a Tailscale federated identity (workload
+identity federation), so it holds no Tailscale secret: `TS_OAUTH_CLIENT_ID`
+and `TS_AUDIENCE` of that identity. Scope the identity to the caller's ship
+workflow, pushes to main and the `staging` environment, and give its tag only
+SSH to the deploy host. The caller passes that tag as `staging-tailscale-tag`
+(default `tag:ci`) and grants the calling job `id-token: write`; the staging
+job asks for `contents: read` and `id-token: write` and nothing else.
+Production still uses a Tailscale OAuth client (`TS_OAUTH_CLIENT_ID`,
+`TS_OAUTH_SECRET`, tag `tag:ci`) until it gets its own federated identity.
+
+The reusable workflow declares no secrets, so a caller can't hand it any;
+every secret comes from the environment its job runs in.
