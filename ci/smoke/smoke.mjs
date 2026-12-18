@@ -2,6 +2,9 @@
 // one hosts, one joins, the host moves, and the server must confirm each step.
 // Env: HOST, DB, COMMIT, OUT (screenshots), SPACETIME (CLI), ROOT_DIR, SERVER.
 // Run with HOME pointing at an NSS store that trusts only the smoke test's CA.
+// Evidence for a failure goes to OUT: canvases right after each admission and
+// at the failure, the module's log, and a per-key record of what reached the
+// host page, what it sent, and what the server did.
 import {chromium} from 'playwright'
 import {PNG} from 'pngjs'
 import {execFileSync} from 'node:child_process'
@@ -19,6 +22,12 @@ function players(strict = false) {
     '-s', SERVER, DB, 'SELECT identity, room_id, x, z FROM player'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}) }
   catch (e) { if (strict) throw e; console.log(`sql failed, retrying: ${e.stderr ?? e.message}`); return [] }
   return JSON.parse(out)[0].rows.map(([identity, room, x, z]) => ({id: JSON.stringify(identity), room, x, z}))
+}
+// The module's own log, where a reducer that refused a step says why.
+function moduleLog() {
+  try { return execFileSync(SPACETIME, ['--root-dir', ROOT_DIR, 'logs', '--no-config', '-s', SERVER, DB],
+    {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}) }
+  catch (e) { return `spacetime logs failed: ${e.stderr ?? e.message}` }
 }
 async function until(what, test, seconds) {
   for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(1000)) {
@@ -46,11 +55,30 @@ function detail(png) {
 const browser = await chromium.launch({args: [`--host-resolver-rules=MAP ${HOST} 127.0.0.1`,
   '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist']})
 const errors = []
+// Probes only watch: key events as the page's window sees them (capture phase,
+// before the game), the page's own animation frames, focus and visibility.
+const probe = () => {
+  const s = window.__smoke = {keys: [], frames: 0, events: []}
+  const at = () => Math.round(performance.now())
+  for (const type of ['keydown', 'keyup'])
+    addEventListener(type, e => s.keys.push([type, e.code, e.isTrusted, e.target?.id || e.target?.tagName]), true)
+  addEventListener('focus', e => e.target === window && s.events.push([at(), 'focus']))
+  addEventListener('blur', e => e.target === window && s.events.push([at(), 'blur']))
+  document.addEventListener('visibilitychange', () => s.events.push([at(), document.visibilityState]))
+  const tick = () => { s.frames++; requestAnimationFrame(tick) }
+  requestAnimationFrame(tick)
+}
+const state = page => page.evaluate(() => ({focused: document.hasFocus(), visibility: document.visibilityState,
+  active: document.activeElement?.id || document.activeElement?.tagName, keys: __smoke.keys.length,
+  frames: __smoke.frames, events: __smoke.events.slice(-6)}))
 async function player(name, link) {
   const context = await browser.newContext({viewport: {width: 960, height: 600}})
+  await context.addInitScript(probe)
   const page = await context.newPage()
+  page.sent = 0
   page.on('pageerror', e => errors.push(`${name}: ${e.message}`))
   page.on('console', m => console.log(`[${name}] ${m.text()}`))
+  page.on('websocket', ws => ws.on('framesent', () => page.sent++))
   await page.goto(site)
   for (const [text, mode] of [['Host an online game', 'host'], ['Join an online game', 'join']]) {
     const href = await page.getByRole('link', {name: text}).getAttribute('href')
@@ -60,35 +88,73 @@ async function player(name, link) {
   await page.waitForURL(`${site.slice(0, -1)}${game}?online=${link.startsWith('Host') ? 'host' : 'join'}`)
   return page
 }
+// Saves the canvas; returns its share of detail, or -1 if it can't be taken.
+async function capture(page, name) {
+  try {
+    const png = await page.locator('canvas').first().screenshot({timeout: 10000})
+    writeFileSync(`${OUT}/${name}.png`, png)
+    const share = detail(png)
+    console.log(`${name}: ${(share * 100).toFixed(1)}% of the canvas differs from its main colour`)
+    return share
+  } catch (e) { console.log(`${name}: no screenshot (${e.message.split('\n')[0]})`); return -1 }
+}
 async function shot(page, name) {
-  const png = await page.locator('canvas').first().screenshot()
-  writeFileSync(`${OUT}/${name}.png`, png)
-  const share = detail(png)
-  console.log(`${name}: ${(share * 100).toFixed(1)}% of the canvas differs from its main colour`)
-  if (share < 0.01) fail(`${name}'s canvas is flat after joining`)
+  if (await capture(page, name) < 0.01) fail(`${name}'s canvas is flat after joining`)
 }
 
+const pages = {}
 try {
   if (players(true).length) fail('the smoke database should start empty')
-  const host = await player('host', 'Host an online game')
+  const host = pages.host = await player('host', 'Host an online game')
   const [a] = await until('the host to join', rows => rows.length === 1 && rows, 240)
   console.log(`host joined room ${a.room} at ${a.x},${a.z}`)
-  const guest = await player('guest', 'Join an online game')
+  await capture(host, 'host-admitted')
+  const guest = pages.guest = await player('guest', 'Join an online game')
   await until('the guest to join the host\'s room', rows => rows.length === 2 && rows.every(r => r.room === a.room), 240)
   console.log('guest joined the same room')
+  await capture(guest, 'guest-admitted')
+  await capture(host, 'host-after-guest')
 
-  // A move counts only when the server's row for the host changes.
+  // The host's page must be in front and focused before it gets keys.
+  await host.bringToFront()
   await host.locator('canvas').first().click()
+  await sleep(500)
+  const ready = await state(host)
+  console.log(`host page before moving: ${JSON.stringify(ready)}`)
+  if (!ready.focused || ready.visibility !== 'visible')
+    fail(`the host page is not focused and visible after opening the guest: ${JSON.stringify(ready)}`)
+
+  // A move counts only when the server's row for the host changes. Each key
+  // records what reached the page, the frames it drew, what it sent the
+  // server, and the server's row, so a failure says where the move stopped.
   let moved
+  const tries = []
   for (const key of ['w', 's', 'a', 'd']) {
+    const before = {...await state(host), sent: host.sent}
     await host.keyboard.down(key); await sleep(1500); await host.keyboard.up(key)
     moved = await until(`the host's move (${key})`, rows => {
       const r = rows.find(r => r.id === a.id)
       return r && (r.x !== a.x || r.z !== a.z) && r
     }, 10).catch(() => null)
+    const after = {...await state(host), sent: host.sent}
+    const row = players().find(r => r.id === a.id)
+    const t = {key, keyEvents: after.keys - before.keys, frames: after.frames - before.frames,
+      messagesSent: after.sent - before.sent, focused: after.focused, visibility: after.visibility,
+      server: row ? `${row.room} ${row.x},${row.z}` : 'no row for the host'}
+    console.log(`key ${key}: ${JSON.stringify(t)}`)
+    tries.push(t)
     if (moved) break
   }
-  if (!moved) fail('the server confirmed no move by the host')
+  if (!moved) {
+    const keys = tries.reduce((n, t) => n + t.keyEvents, 0)
+    const frames = Math.min(...tries.map(t => t.frames))
+    const sent = tries.reduce((n, t) => n + t.messagesSent, 0)
+    const where = keys === 0 ? 'no key events reached the host page'
+      : frames < 10 ? `the host page drew as few as ${frames} frames while a key was held`
+      : sent === 0 ? 'the host page got the keys but sent the server nothing (no movement intent)'
+      : `the host page sent ${sent} messages but the server kept the host in place (see module.log for the reducer's reply)`
+    fail(`the server confirmed no move by the host: ${where}`)
+  }
   console.log(`server confirmed the host's move to ${moved.x},${moved.z}`)
 
   await sleep(3000)
@@ -96,6 +162,12 @@ try {
   await shot(guest, 'guest')
   if (errors.length) fail(`page errors:\n${errors.join('\n')}`)
   console.log('Smoke passed: two players joined through the landing page and the server confirmed a move.')
+} catch (e) {
+  for (const [name, page] of Object.entries(pages)) await capture(page, `${name}-at-failure`)
+  console.log(`server rows at failure: ${JSON.stringify(players())}`)
+  if (errors.length) console.log(`page errors:\n${errors.join('\n')}`)
+  throw e
 } finally {
+  writeFileSync(`${OUT}/module.log`, moduleLog())
   await browser.close()
 }

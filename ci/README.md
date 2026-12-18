@@ -65,8 +65,11 @@ SpacetimeDB 2.8.3), with a certificate from a CA made for that run and trusted
 only in the test browser's own certificate store. Two independent headless
 browsers then follow the landing page's Host and Join links, and it passes
 only when the server shows both players in one room and confirms a move by the
-host, and neither canvas is flat. Its screenshots and logs are kept as the
-`smoke` artifact. Staging waits for it, so a build that fails it never
+host, and neither canvas is flat. The `smoke` artifact keeps both canvases
+right after each admission and at any failure, the module's log, and the
+server's own log. When no move is confirmed, the job log has a line per key
+(key events that reached the host page, frames it drew, messages it sent, and
+the server's row) and the failure names where the move stopped. Staging waits for it, so a build that fails it never
 deploys. This needs a game whose browser route takes the page's own host over
 HTTPS, with the database named after its first label.
 
