@@ -4,7 +4,15 @@
 # usage: package.sh PLATFORM MODULE_JS SLUG OUT_FILE
 #   PLATFORM: linux-x64 | linux-arm64 | windows-x64 | mac-arm64 | mac-x64
 set -euo pipefail
-platform=${1:?platform}; module=${2:?module}; slug=${3:?slug}; out=$(realpath -m "${4:?out file}")
+abspath() { case $1 in /*) printf '%s\n' "$1" ;; *) printf '%s/%s\n' "$PWD" "$1" ;; esac; }
+# A path as native tools see it: Windows paths under Git Bash, unchanged elsewhere.
+native() { if command -v cygpath >/dev/null; then cygpath -w "$1"; else printf '%s\n' "$1"; fi; }
+unzip_to() { # ZIP DIR
+  if command -v unzip >/dev/null; then unzip -q "$1" -d "$2"
+  elif command -v 7z >/dev/null; then 7z x -y -o"$(native "$2")" "$(native "$1")" >/dev/null
+  else powershell -NoProfile -Command 'Expand-Archive -LiteralPath $args[0] -DestinationPath $args[1] -Force' "$(native "$1")" "$(native "$2")"; fi
+}
+platform=${1:?platform}; module=${2:?module}; slug=${3:?slug}; out=$(abspath "${4:?out file}")
 version=2.8.3
 here=$(cd "$(dirname "$0")" && pwd)
 case $platform in
@@ -21,7 +29,7 @@ dir=$work/$slug-server
 mkdir -p "$dir/bin"
 curl -fsSL -o "$work/$asset" "https://github.com/clockworklabs/SpacetimeDB/releases/download/v$version/$asset"
 case $asset in
-  *.zip) unzip -q "$work/$asset" -d "$dir/bin" ;;
+  *.zip) unzip_to "$work/$asset" "$dir/bin" ;;
   *) tar xzf "$work/$asset" -C "$dir/bin" ;;
 esac
 cp "$module" "$dir/module.js"

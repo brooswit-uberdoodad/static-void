@@ -6,10 +6,20 @@
 #   PLATFORM ARCH: linux x64 | linux arm64 | win32 x64 | darwin arm64 | darwin x64 | darwin universal
 #   WEB_DIR: the finished web build (WEB_DIR/game/index.html); MODULE_JS: the world module bundle
 # Optional: TITLE (app name; default: OUT_FILE's name before the platform),
-# ELECTRON_VERSION (default 45.8.2). Needs node, npx, curl, tar; zip or 7z on Windows.
+# ELECTRON_VERSION (default 45.8.2). Needs node, npx, curl, tar; on Windows 7z (or zip/unzip, or PowerShell).
 set -euo pipefail
 [[ $# == 5 ]] || { sed -n 2,10p "$0"; exit 64; }
-platform=$1 arch=$2 web=$3 module=$4 out=$(realpath -m "$5")
+# Absolute path of a file that may not exist yet (GNU realpath -m isn't on macOS).
+abspath() { case $1 in /*) printf '%s\n' "$1" ;; *) printf '%s/%s\n' "$PWD" "$1" ;; esac; }
+# A path as native tools see it: Windows paths under Git Bash, unchanged elsewhere.
+native() { if command -v cygpath >/dev/null; then cygpath -w "$1"; else printf '%s\n' "$1"; fi; }
+# Unzip with whatever the runner has: Windows' Git Bash has no unzip, but has 7z.
+unzip_to() { # ZIP DIR
+  if command -v unzip >/dev/null; then unzip -q "$1" -d "$2"
+  elif command -v 7z >/dev/null; then 7z x -y -o"$(native "$2")" "$(native "$1")" >/dev/null
+  else powershell -NoProfile -Command 'Expand-Archive -LiteralPath $args[0] -DestinationPath $args[1] -Force' "$(native "$1")" "$(native "$2")"; fi
+}
+platform=$1 arch=$2 web=$3 module=$4 out=$(abspath "$5")
 here=$(cd "$(dirname "$0")" && pwd)
 spacetime=2.8.3
 electron=${ELECTRON_VERSION:-45.8.2}
@@ -33,7 +43,7 @@ fetch() { # ARCH DIR: unpack SpacetimeDB for this platform into DIR
   local file; file=$(asset "$platform" "$1")
   mkdir -p "$2"
   curl -fsSL --retry 3 -o "$work/$file" "https://github.com/clockworklabs/SpacetimeDB/releases/download/v$spacetime/$file"
-  case $file in *.zip) unzip -q "$work/$file" -d "$2" ;; *) tar xzf "$work/$file" -C "$2" ;; esac
+  case $file in *.zip) unzip_to "$work/$file" "$2" ;; *) tar xzf "$work/$file" -C "$2" ;; esac
 }
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
@@ -67,7 +77,7 @@ dir=$(cd "$work/dist" && ls -d */ | head -1); dir=${dir%/}
 rm -f "$out"
 case $platform in
   linux) tar czf "$out" -C "$work/dist" "$dir" ;;
-  win32) if command -v 7z >/dev/null; then (cd "$work/dist" && 7z a -tzip "$out" "$dir" >/dev/null)
+  win32) if command -v 7z >/dev/null; then (cd "$work/dist" && 7z a -tzip "$(native "$out")" "$dir" >/dev/null)
          else (cd "$work/dist" && zip -qr "$out" "$dir"); fi ;;
   darwin)
     # Ad-hoc signed so Apple Silicon opens it; not notarized.
