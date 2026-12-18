@@ -18,7 +18,9 @@ not two algorithms. This sample does not install a sidecar or change a launcher.
   fit inside its parent. Declaration order breaks sibling conflicts. Cycles,
   depth and placement count are bounded. Towns produce building variants;
   wrecks are low-ground props, not water physics. Dungeons use three immutable
-  15×15 blueprints exported by the existing generator at build time. The module
+  15×15 blueprints that dungeon.ts generates from seeds 1 to 3. dungeon.ts
+  is a port of the C# SeededDungeonGenerator, and
+  `node network/world/dungeon-parity.test.mjs` checks the two still agree. The module
   selects, rotates and resolves their walkable cells, not a Unity client.
 * Root anchors and final cells each have one half-open owner. Planning includes
   a halo, so a house from a neighbouring town appears in its own cell's chunk.
@@ -169,8 +171,8 @@ timing, live subscriptions, Unity physics or predicted player movement.
 ## Offline prediction control (legacy wire)
 
 With UNITY_DATA, STATIC_VOID_SDK_ROOT and TMPDIR as above, run
-`bash tools/world/prediction.sh "$OUT/module"` using generated blueprint and
-catalog sources from a trusted world build. No editor, service or socket is
+`bash tools/world/prediction.sh "$OUT/module"` using the generated
+catalog source from a trusted world build. No editor, service or socket is
 needed. The test runs the real reducer functions with in-memory tables, reads
 the sender view after every attempt, and adds **simulated** input numbers.
 Unity's Mono runs the C# sample against the pinned format-2 snapshot. This
