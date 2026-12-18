@@ -49,3 +49,8 @@ package lock says `local` and resolves to the intended source; the engine's own
 lock says `embedded`. Refresh or reopen the consumer after an engine edit.
 Keep scene and script meta files with their sources. This is for authoring;
 do not replace pinned build inputs or commit machine paths in a shipping game.
+
+## Ship outside the browser
+
+The solo desktop app and private LAN tools live in [packaging](packaging/README.md),
+apart from the Unity package and the world server.

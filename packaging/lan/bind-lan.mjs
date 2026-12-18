@@ -5,7 +5,7 @@ import {createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
-const plugin = new URL('../Packages/com.brooswit.staticvoid/Runtime/Plugins/WebGL/StaticVoidLan.jslib', import.meta.url)
+const plugin = new URL('../../Packages/com.brooswit.staticvoid/Runtime/Plugins/WebGL/StaticVoidLan.jslib', import.meta.url)
 const marker = 'null; /* STATIC_VOID_LAN_DATABASE */'
 const bindingNames = ['action_intent_reducer','entity_in_my_room_table','index','join_room_reducer',
   'move_intent_reducer','players_in_my_room_table','room_table','types']

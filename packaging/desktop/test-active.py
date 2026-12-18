@@ -37,6 +37,37 @@ class Source(unittest.TestCase):
                     gate.verify_source(dict(sources=src),'engine','game')
 
 
+    def test_wrapper_home(self):
+        src = dict(engine=dict(commit='1'*40,tree='a'*40),game=dict(commit='2'*40,tree='b'*40),
+                   packageTree='c'*40)
+        path = gate.PACKAGE+'/data'
+        lock = win.encode(dict(src['engine'],files=[dict(path=path,sha256=win.sha(b'file'))]))
+        src['lockSha256'] = win.sha(lock)
+        objects = {'1'*40:'a'*40, '2'*40:'b'*40}
+        wrapper = Path(gate.__file__).resolve().parent/'main.cjs'
+        for moved in (True, False):
+            shown = []
+
+            def git(role,cmd,*args):
+                if cmd == 'cat-file':
+                    return b'commit\n'
+                if cmd == 'rev-parse':
+                    return (objects.get(args[0][:40],'d'*40)+'\n'+'c'*40+'\n').encode()
+                if cmd == 'ls-tree':
+                    if args[-1] == 'packaging/desktop':
+                        return b'packaging/desktop\n' if moved else b''
+                    return path.encode()+b'\n'
+                if role == 'engine' and ':' in args[0] and not args[0].endswith(path):
+                    shown.append(args[0].split(':',1)[1])
+                    return b'wrapper'
+                return lock if role=='game' else b'file'
+
+            with patch.object(gate,'git',side_effect=git), \
+                 patch.object(gate,'wrappers',return_value={'main':wrapper}), \
+                 patch.object(gate.mac,'read',return_value=b'wrapper'):
+                gate.verify_source(dict(sources=src),'engine','game')
+            self.assertEqual(shown, ['packaging/desktop/main.cjs' if moved else 'desktop/solo/main.cjs'])
+
 class Active(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

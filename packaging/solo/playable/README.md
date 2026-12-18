@@ -19,7 +19,7 @@ transitives in an independently checked offline packaging manifest:
   loader is replaced in memory; the previous renderer SDK is not served.
 - developer-main.js, enrollment.js and slot.js: TypeScript CommonJS outputs.
 - playable/: these production bridge files (omit tests/docs), plus the exact
-  desktop/solo/local-child.cjs and client.sha256 + client/ from the private
+  packaging/desktop/local-child.cjs and client.sha256 + client/ from the private
   2.8.3 stop/reopen proof. No public SDK bindings, anonymous CLI or join_room.
 - playable/node_modules/: approved spacetimedb 2.8.3 and ws 8.11.0 with their
   pinned dependencies and notices; no host fallback. playable/sidecar/:

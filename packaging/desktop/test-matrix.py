@@ -20,11 +20,11 @@ class Matrix(unittest.TestCase):
             files = m.wrappers(target)
             win = target == 'win32-x64'
             mac = target.startswith('darwin-')
-            self.assertEqual(files['private-boot.cjs'].parent.name, 'windows' if win else 'solo')
+            self.assertEqual(files['private-boot.cjs'].parent.name, 'windows' if win else 'desktop')
             self.assertEqual('schema.cjs' in files, not win)
             self.assertEqual('darwin-2.8.3.json' in files, mac)
             if not win:
-                self.assertEqual(files['private-runtime.cjs'].parent.name, 'mac' if mac else 'solo')
+                self.assertEqual(files['private-runtime.cjs'].parent.name, 'mac' if mac else 'desktop')
             provided = set(files) | {'package.json', 'web.json', 'solo.json'}
             if win:
                 provided.add('windows.json')

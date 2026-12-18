@@ -1,6 +1,6 @@
 'use strict'
 // Compile slot.ts alone to a temporary CommonJS output directory, then:
-// node network/private-solo/slot.test.cjs /absolute/path/to/slot.js
+// node packaging/solo/slot.test.cjs /absolute/path/to/slot.js
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const {planSlot} = require(process.argv[2])

@@ -11,7 +11,7 @@ node -e 'for (const [pkg,v] of [["spacetimedb","2.8.3"],["typescript","5.6.3"]])
   if (require(process.argv[1]+"/"+pkg+"/package.json").version!==v) process.exit(1)' "$deps"
 mkdir "$out"
 mkdir "$out/src"
-cp ../hosted/{package.json,package-lock.json,tsconfig.json} "$out/"
+cp ../../network/hosted/{package.json,package-lock.json,tsconfig.json} "$out/"
 cp slot.ts supervisor.ts transaction.ts "$out/src/"
 cp checkpoint-module.ts "$out/src/index.ts"
 # The main/renderer, multiplayer schema and product settings are not inputs.

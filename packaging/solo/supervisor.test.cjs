@@ -1,5 +1,5 @@
 'use strict'
-// node network/private-solo/supervisor.test.cjs ABSOLUTE_COMPILED_DIRECTORY
+// node packaging/solo/supervisor.test.cjs ABSOLUTE_COMPILED_DIRECTORY
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const {join} = require('node:path')

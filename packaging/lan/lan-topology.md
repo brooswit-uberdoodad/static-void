@@ -5,7 +5,7 @@ Build a **separate** pair, never upgrade a running database. Keep the old output
 and release profiles intact. This is version agreement, not remote attestation,
 identity or a replacement for transport, role or module checks.
 
-* Call hosted/build.sh with the normal six arguments, then
+* Call network/hosted/build.sh with the normal six arguments, then
   `--private-lan-topology`. The compiler derives the v1 SHA-256 from its own
   exported layout.ts (including seed and rows) and grid.ts (movement and spawn).
 * Independently review the exact client build, its generator, scene and settings,
@@ -19,7 +19,7 @@ identity or a replacement for transport, role or module checks.
   still checks the verb, room, connection and identity. The client waits for
   subscription application **and** reducer success before dispatching snapshots
   and input. No legacy retry. No new tables, routes, bindings or save changes.
-* Run `node --experimental-default-type=module network/test-lan-topology.mjs
+* Run `node --experimental-default-type=module packaging/lan/test-lan-topology.mjs
   OLD_MODULE_DIR OLD_OVERLAY NEW_MODULE_DIR NEW_OVERLAY FOREIGN_OVERLAY`
   with local compiler outputs. The test evaluates just the compiled intent guard
   and the SDK adapter with fake transport. A separately approved disposable

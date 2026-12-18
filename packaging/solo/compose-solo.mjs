@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 const [game,layout,out]=process.argv.slice(2)
 assert(process.argv.length===5 && [game,layout,out].every(isAbsolute))
 const here=fileURLToPath(new URL('.',import.meta.url))
-const hosted=join(here,'../hosted')
+const hosted=join(here,'../../network/hosted')
 const original=readFileSync(join(hosted,'src/index.ts'),'utf8')
 assert.equal(createHash('sha256').update(original).digest('hex'),
   'aae585bd4efc0b21ef63bb6bd7fe590356d2b9cf005b0928755aff8aaef9cb2c')
