@@ -27,7 +27,8 @@ chunks loaded around the room's players.
   same room keeps that state but starts at the origin. A new host clears the
   room's saved places.
 * `actionIntent(sequence, choice)`: choice 0 is the primary action, with an
-  optional recovery time. Other choices pick a loadout, then equipment, or ask
+  optional recovery time. `primaryAction` gets the same `Ground` as the
+  creature, so a game can stop shots at walls and buildings. Other choices pick a loadout, then equipment, or ask
   the game for `recover` (a downed player stands up near the start) or `next`
   (replace a defeated creature).
 * While a live creature has a live player, a scheduled turn runs every

@@ -27,7 +27,9 @@ export function validLoadout(_choice:number):boolean { return false; }
 export function selectEquipment(_loadout:number, _choice:number):string|undefined { return undefined; }
 export function equipmentFor(_loadout:number, _player:Cell, _entity?:Cell):string { return ''; }
 // The creature's health after this player's primary action, optionally with a cooldown.
-export function primaryAction(_player:Cell & {equipment:string}, entity:Cell & {health:number}):Hit {
+// Ground lets a ranged attack check that nothing solid stands in the way.
+export function primaryAction(_player:Cell & {equipment:string}, entity:Cell & {health:number},
+                              _ground:Ground):Hit {
   return entity.health;
 }
 // Optional: map a choice number to 'recover' (a downed player stands up) or

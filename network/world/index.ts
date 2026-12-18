@@ -357,7 +357,7 @@ export const actionIntent = db.reducer({sequence:t.u32(), choice:t.u32()}, (ctx,
   ctx.db.player.identity.update({...actor,actionSeq:sequence});
   const now = ctx.timestamp.microsSinceUnixEpoch;
   if (now < lease.readyAt) return;
-  const hit = rules.primaryAction(actor, current);
+  const hit = rules.primaryAction(actor, current, g);
   const {health, cooldownMicros} = typeof hit === 'number' ? {health:hit, cooldownMicros:0n} : hit;
   if (health === current.health) return;
   if (cooldownMicros > 0n) ctx.db.explorer.identity.update({...lease,readyAt:now+cooldownMicros});
