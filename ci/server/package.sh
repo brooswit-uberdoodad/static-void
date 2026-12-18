@@ -27,7 +27,7 @@ esac
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 dir=$work/$slug-server
 mkdir -p "$dir/bin"
-curl -fsSL -o "$work/$asset" "https://github.com/clockworklabs/SpacetimeDB/releases/download/v$version/$asset"
+curl -fsSL --retry 6 --retry-delay 5 --retry-all-errors -o "$work/$asset" "https://github.com/clockworklabs/SpacetimeDB/releases/download/v$version/$asset"
 case $asset in
   *.zip) unzip_to "$work/$asset" "$dir/bin" ;;
   *) tar xzf "$work/$asset" -C "$dir/bin" ;;

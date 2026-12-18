@@ -34,7 +34,7 @@ node -e '
 echo "::endgroup::"
 
 echo "::group::Start SpacetimeDB 2.8.3 and publish the module as $db"
-curl -fsSL -o "$work/st.tgz" https://github.com/clockworklabs/SpacetimeDB/releases/download/v2.8.3/spacetime-x86_64-unknown-linux-gnu.tar.gz
+curl -fsSL --retry 6 --retry-delay 5 --retry-all-errors -o "$work/st.tgz" https://github.com/clockworklabs/SpacetimeDB/releases/download/v2.8.3/spacetime-x86_64-unknown-linux-gnu.tar.gz
 mkdir "$work/st" && tar xzf "$work/st.tgz" -C "$work/st"
 spacetime=$work/st/spacetimedb-cli stdb=$work/stdb server=http://127.0.0.1:3000
 "$spacetime" --root-dir "$stdb" start --listen-addr 127.0.0.1:3000 > "$out/spacetimedb.log" 2>&1 & pids+=($!)

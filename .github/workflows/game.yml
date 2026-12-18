@@ -128,8 +128,11 @@ jobs:
       - name: Install SpacetimeDB
         run: |
           mkdir -p "$RUNNER_TEMP/spacetime"
-          curl -fsSL "https://github.com/clockworklabs/SpacetimeDB/releases/download/v$SPACETIME_VERSION/spacetime-x86_64-unknown-linux-gnu.tar.gz" \
-            | tar xz -C "$RUNNER_TEMP/spacetime" spacetimedb-cli spacetimedb-standalone
+          # Hosted runners sometimes can't reach github.com for a few seconds;
+          # retry into a file (a retried pipe could feed tar a broken stream).
+          curl -fsSL --retry 6 --retry-delay 5 --retry-all-errors -o "$RUNNER_TEMP/spacetime.tgz" \
+            "https://github.com/clockworklabs/SpacetimeDB/releases/download/v$SPACETIME_VERSION/spacetime-x86_64-unknown-linux-gnu.tar.gz"
+          tar xzf "$RUNNER_TEMP/spacetime.tgz" -C "$RUNNER_TEMP/spacetime" spacetimedb-cli spacetimedb-standalone
           printf '%s  %s\n' "$SPACETIME_SHA256" "$RUNNER_TEMP/spacetime/spacetimedb-cli" \
             "$SPACETIME_STANDALONE_SHA256" "$RUNNER_TEMP/spacetime/spacetimedb-standalone" | sha256sum -c -
           echo "SPACETIMEDB_283=$RUNNER_TEMP/spacetime" >> "$GITHUB_ENV"
