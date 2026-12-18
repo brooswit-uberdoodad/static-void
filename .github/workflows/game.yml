@@ -31,10 +31,11 @@
 # and a Unity editor method that writes a WebGL build to the folder named by
 # `unity-output-arg`. Unity's export lands in build/unity/out.
 #
-# Secrets: none are declared or passed in; every secret comes from one of the
-# caller's environments. UNITY_LICENSE, UNITY_EMAIL, UNITY_PASSWORD and optional
-# UNITY_SERIAL live on `unity-build`, which only the WebGL job uses. `staging`
-# holds TS_OAUTH_CLIENT_ID and TS_AUDIENCE (a Tailscale federated identity, no
+# Secrets live only on the caller's environments, and the caller passes them
+# by name (see the secrets list below), never with `secrets: inherit`.
+# UNITY_LICENSE, UNITY_EMAIL, UNITY_PASSWORD and optional UNITY_SERIAL live on
+# `unity-build`, which only the WebGL job uses. `staging` holds
+# TS_OAUTH_CLIENT_ID and TS_AUDIENCE (a Tailscale federated identity, no
 # secret; the job asks for an OIDC token and nothing else) plus LINODE_HOST,
 # LINODE_USER, LINODE_SSH_KEY and LINODE_HOST_KEY (a known_hosts line).
 # `production` holds the same LINODE_* set and a Tailscale OAuth client
@@ -59,6 +60,21 @@ on:
       engine-ref: {type: string, default: main, description: "Static Void ref for the CI helper files"}
       deploy: {type: boolean, default: true}
       staging-tailscale-tag: {type: string, default: "tag:ci", description: "Tailscale tag of the staging job's OIDC federated identity"}
+    # GitHub binds environment secrets in a called workflow only for names the
+    # caller passes by name. The caller names them (never `secrets: inherit`);
+    # each value then comes from the environment of the job that uses it.
+    secrets:
+      UNITY_LICENSE: {required: false}
+      UNITY_EMAIL: {required: false}
+      UNITY_PASSWORD: {required: false}
+      UNITY_SERIAL: {required: false}
+      TS_OAUTH_CLIENT_ID: {required: false}
+      TS_AUDIENCE: {required: false}
+      TS_OAUTH_SECRET: {required: false}
+      LINODE_HOST: {required: false}
+      LINODE_USER: {required: false}
+      LINODE_SSH_KEY: {required: false}
+      LINODE_HOST_KEY: {required: false}
 
 permissions:
   contents: write

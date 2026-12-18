@@ -12,8 +12,20 @@ jobs:
     uses: brooswit-uberdoodad/static-void/.github/workflows/game.yml@<commit>
     # id-token lets the staging job sign in to Tailscale without a secret.
     permissions: {contents: write, actions: read, id-token: write}
-    # No secrets are passed: they live on the unity-build, staging and
-    # production environments.
+    # Name each secret; the values come from the unity-build, staging and
+    # production environments. Never use `secrets: inherit`.
+    secrets:
+      UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+      UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+      UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+      UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+      TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+      TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}
+      TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+      LINODE_HOST: ${{ secrets.LINODE_HOST }}
+      LINODE_USER: ${{ secrets.LINODE_USER }}
+      LINODE_SSH_KEY: ${{ secrets.LINODE_SSH_KEY }}
+      LINODE_HOST_KEY: ${{ secrets.LINODE_HOST_KEY }}
     with:
       title: My Game
       slug: my-game
@@ -108,5 +120,9 @@ job asks for `contents: read` and `id-token: write` and nothing else.
 Production still uses a Tailscale OAuth client (`TS_OAUTH_CLIENT_ID`,
 `TS_OAUTH_SECRET`, tag `tag:ci`) until it gets its own federated identity.
 
-The reusable workflow declares no secrets, so a caller can't hand it any;
-every secret comes from the environment its job runs in.
+GitHub only binds an environment secret in a called workflow when the caller
+passes that name, so the caller lists every secret by name, as in the example
+above. Keep them off the repository and organization: then each name resolves
+only inside the environment of the job that uses it, and pull requests and the
+server job see nothing. Don't use `secrets: inherit`, which would hand over
+every repository and organization secret.
