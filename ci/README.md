@@ -27,6 +27,13 @@ jobs:
       engine-ref: <commit>
 ```
 
+`server-build OUT` writes `OUT/bundle.js` and, for a game on the engine's
+world server, `OUT/client/` (the client that `network/world/build.sh`
+generates with the module); it gets `SPACETIMEDB_283`, the SpacetimeDB 2.8.3
+CLI and standalone folder, and `bubblewrap` is installed. `web-finish UNITY_OUT
+OUT` gets that output as `SERVER_OUT`, so the browser overlay is built from
+the same module: `node tools/build-network-overlay.mjs "$SERVER_OUT" <overlay>`.
+
 Every push and pull request builds the server module, the WebGL build, the
 desktop apps and the stand-alone servers. A push to main also publishes the
 module and the web build to staging, then checks that the landing page, the

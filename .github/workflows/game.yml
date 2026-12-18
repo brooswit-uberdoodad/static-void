@@ -12,8 +12,12 @@
 # stand-alone servers are attached to that release.
 #
 # The game supplies three commands (run from its repository root):
-#   server-build OUT          -> writes OUT/bundle.js (SpacetimeDB JS module)
-#   web-finish UNITY_OUT OUT  -> turns Unity's WebGL export into OUT/game/
+#   server-build OUT          -> writes OUT/bundle.js (SpacetimeDB JS module) and,
+#                                for the engine's world server, OUT/client/ (the
+#                                client generated with it). SPACETIMEDB_283 names
+#                                the SpacetimeDB 2.8.3 CLI and standalone folder.
+#   web-finish UNITY_OUT OUT  -> turns Unity's WebGL export into OUT/game/, with
+#                                SERVER_OUT set to the server-build output.
 #   desktop-build PLATFORM ARCH WEB_DIR MODULE OUT_FILE (optional)
 #                             -> one desktop app archive for linux|win32|darwin,
 #                                with offline solo and LAN, run on that OS, with
@@ -66,6 +70,7 @@ permissions:
 env:
   SPACETIME_VERSION: 2.8.3
   SPACETIME_SHA256: e0f306bfa1e5e09c4243b8bc6075a6a390135830c9df600002fc986823c2f32a
+  SPACETIME_STANDALONE_SHA256: d53ce792f9fa4a6ff3bca3831c67e5451f5fa45f8489e1d4f0f500bb7b15fd44
 
 jobs:
   server:
@@ -76,20 +81,23 @@ jobs:
       - name: Install build tools
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q mono-mcs mono-runtime bubblewrap
+          sudo apt-get install -y -q bubblewrap
           # Ubuntu 24.04 blocks unprivileged user namespaces, which bwrap needs.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: Install SpacetimeDB CLI
+      - name: Install SpacetimeDB
         run: |
           mkdir -p "$RUNNER_TEMP/spacetime"
           curl -fsSL "https://github.com/clockworklabs/SpacetimeDB/releases/download/v$SPACETIME_VERSION/spacetime-x86_64-unknown-linux-gnu.tar.gz" \
-            | tar xz -C "$RUNNER_TEMP/spacetime" spacetimedb-cli
-          echo "$SPACETIME_SHA256  $RUNNER_TEMP/spacetime/spacetimedb-cli" | sha256sum -c -
+            | tar xz -C "$RUNNER_TEMP/spacetime" spacetimedb-cli spacetimedb-standalone
+          printf '%s  %s\n' "$SPACETIME_SHA256" "$RUNNER_TEMP/spacetime/spacetimedb-cli" \
+            "$SPACETIME_STANDALONE_SHA256" "$RUNNER_TEMP/spacetime/spacetimedb-standalone" | sha256sum -c -
+          echo "SPACETIMEDB_283=$RUNNER_TEMP/spacetime" >> "$GITHUB_ENV"
           echo "SPACETIME_CLI=$RUNNER_TEMP/spacetime/spacetimedb-cli" >> "$GITHUB_ENV"
       - name: Build server module
         run: ${{ inputs.server-build }} build/server
+      - run: test -f build/server/bundle.js
       - uses: actions/upload-artifact@v6
-        with: {name: server, path: build/server/bundle.js, if-no-files-found: error}
+        with: {name: server, path: build/server, if-no-files-found: error}
       - uses: actions/checkout@v6
         with: {repository: brooswit-uberdoodad/static-void, ref: "${{ inputs.engine-ref }}", path: .static-void-ci, sparse-checkout: ci}
       - name: Package stand-alone servers
@@ -103,6 +111,7 @@ jobs:
         with: {name: server-packages, path: build/server-packages, if-no-files-found: error}
 
   web:
+    needs: server
     if: github.event_name != 'release'
     runs-on: ubuntu-24.04
     steps:
@@ -128,10 +137,12 @@ jobs:
           customParameters: ${{ inputs.unity-output-arg }} /github/workspace/build/unity/out ${{ inputs.unity-args }}
           versioning: None
           allowDirtyBuild: true
+      - uses: actions/download-artifact@v7
+        with: {name: server, path: build/server}
       - name: Finish web build
         run: |
           sudo chown -R "$(id -u):$(id -g)" build
-          ${{ inputs.web-finish }} build/unity/out build/web
+          SERVER_OUT="$PWD/build/server" ${{ inputs.web-finish }} build/unity/out build/web
           test -f build/web/game/index.html
       - uses: actions/upload-artifact@v6
         with: {name: web, path: build/web, if-no-files-found: error}
