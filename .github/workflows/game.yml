@@ -1,0 +1,230 @@
+# Build and ship a game made with Static Void.
+# Downloads per build: desktop apps (Windows, macOS, Linux) and stand-alone
+# servers (SpacetimeDB plus the game's module) for Linux, Windows and macOS.
+#
+# A game repository calls this from a push-to-main workflow with `secrets: inherit`.
+# Every run builds the server module, the WebGL build and the desktop apps.
+# On main it then deploys staging, checks it, deploys production, and attaches
+# the desktop apps to a GitHub release that the landing page links to.
+#
+# The game supplies three commands (run from its repository root):
+#   server-build OUT          -> writes OUT/bundle.js (SpacetimeDB JS module)
+#   web-finish UNITY_OUT OUT  -> turns Unity's WebGL export into OUT/game/
+#   desktop-build PLATFORM ARCH WEB_DIR MODULE OUT_FILE (optional)
+#                             -> one desktop app archive for linux|win32|darwin,
+#                                with offline solo and LAN, run on that OS.
+#                                Without it, the desktop apps are a window on
+#                                the production site (online only).
+# and a Unity editor method that writes a WebGL build to the folder named by
+# `unity-output-arg`. Unity's export lands in build/unity/out.
+#
+# Secrets (organization level): UNITY_LICENSE, UNITY_EMAIL, UNITY_PASSWORD,
+# optional UNITY_SERIAL; TS_OAUTH_CLIENT_ID, TS_OAUTH_SECRET; LINODE_HOST,
+# LINODE_USER, LINODE_SSH_KEY.
+name: Static Void game
+
+on:
+  workflow_call:
+    inputs:
+      title: {type: string, required: true, description: "Game name shown to players"}
+      slug: {type: string, required: true, description: "Lowercase name used for download files"}
+      unity-build-method: {type: string, required: true}
+      unity-output-arg: {type: string, default: "-staticVoidOutput"}
+      unity-args: {type: string, default: ""}
+      server-build: {type: string, required: true}
+      web-finish: {type: string, required: true}
+      desktop-build: {type: string, default: ""}
+      staging-host: {type: string, required: true}
+      production-host: {type: string, default: ""}
+      engine-ref: {type: string, default: main, description: "Static Void ref for the CI helper files"}
+      deploy: {type: boolean, default: true}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: static-void-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  SPACETIME_VERSION: 2.8.3
+  SPACETIME_SHA256: e0f306bfa1e5e09c4243b8bc6075a6a390135830c9df600002fc986823c2f32a
+
+jobs:
+  server:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install build tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q mono-mcs mono-runtime bubblewrap
+          # Ubuntu 24.04 blocks unprivileged user namespaces, which bwrap needs.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Install SpacetimeDB CLI
+        run: |
+          mkdir -p "$RUNNER_TEMP/spacetime"
+          curl -fsSL "https://github.com/clockworklabs/SpacetimeDB/releases/download/v$SPACETIME_VERSION/spacetime-x86_64-unknown-linux-gnu.tar.gz" \
+            | tar xz -C "$RUNNER_TEMP/spacetime" spacetimedb-cli
+          echo "$SPACETIME_SHA256  $RUNNER_TEMP/spacetime/spacetimedb-cli" | sha256sum -c -
+          echo "SPACETIME_CLI=$RUNNER_TEMP/spacetime/spacetimedb-cli" >> "$GITHUB_ENV"
+      - name: Build server module
+        run: ${{ inputs.server-build }} build/server
+      - uses: actions/upload-artifact@v6
+        with: {name: server, path: build/server/bundle.js, if-no-files-found: error}
+      - uses: actions/checkout@v6
+        with: {repository: brooswit-uberdoodad/static-void, ref: "${{ inputs.engine-ref }}", path: .static-void-ci, sparse-checkout: ci}
+      - name: Package stand-alone servers
+        run: |
+          mkdir -p build/server-packages
+          for p in linux-x64:tar.gz linux-arm64:tar.gz windows-x64:zip mac-arm64:tar.gz mac-x64:tar.gz; do
+            .static-void-ci/ci/server/package.sh "${p%%:*}" build/server/bundle.js "${{ inputs.slug }}" \
+              "build/server-packages/${{ inputs.slug }}-server-${p%%:*}.${p#*:}"
+          done
+      - uses: actions/upload-artifact@v6
+        with: {name: server-packages, path: build/server-packages, if-no-files-found: error}
+
+  web:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Free disk space for the Unity image
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@v6
+        with: {lfs: true}
+      - uses: actions/cache@v5
+        with:
+          path: Library
+          key: unity-library-webgl-${{ hashFiles('Packages/**', 'ProjectSettings/**') }}
+          restore-keys: unity-library-webgl-
+      - name: Build WebGL with Unity
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+        with:
+          targetPlatform: WebGL
+          buildMethod: ${{ inputs.unity-build-method }}
+          customParameters: ${{ inputs.unity-output-arg }} /github/workspace/build/unity/out ${{ inputs.unity-args }}
+          versioning: None
+          allowDirtyBuild: true
+      - name: Finish web build
+        run: |
+          sudo chown -R "$(id -u):$(id -g)" build
+          ${{ inputs.web-finish }} build/unity/out build/web
+          test -f build/web/game/index.html
+      - uses: actions/upload-artifact@v6
+        with: {name: web, path: build/web, if-no-files-found: error}
+
+  desktop:
+    needs: [server, web]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, platform: linux, arch: x64, file: linux-x64.tar.gz}
+          - {os: windows-2025, platform: win32, arch: x64, file: windows-x64.zip}
+          - {os: macos-15, platform: darwin, arch: universal, file: mac-universal.zip}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with: {repository: brooswit-uberdoodad/static-void, ref: "${{ inputs.engine-ref }}", path: .static-void-ci, sparse-checkout: ci}
+      - uses: actions/setup-node@v6
+        with: {node-version: 22}
+      - uses: actions/download-artifact@v7
+        with: {path: .artifacts}
+      - name: Build desktop app (offline solo and LAN)
+        if: inputs.desktop-build != ''
+        shell: bash
+        run: ${{ inputs.desktop-build }} ${{ matrix.platform }} ${{ matrix.arch }} .artifacts/web .artifacts/server/bundle.js "${{ inputs.slug }}-${{ matrix.file }}"
+      - name: Package desktop window on the production site
+        if: inputs.desktop-build == '' && inputs.production-host != ''
+        shell: bash
+        env:
+          TITLE: ${{ inputs.title }}
+          URL: https://${{ inputs.production-host }}/
+          OUT: ${{ inputs.slug }}-${{ matrix.file }}
+        run: |
+          app=.static-void-ci/ci/desktop
+          node -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify({title: process.env.TITLE, url: process.env.URL}))' "$app/game.json"
+          npx --yes @electron/packager@20 "$app" "$TITLE" --platform=${{ matrix.platform }} --arch=${{ matrix.arch }} \
+            --electron-version=45.8.2 --out .dist --overwrite --asar
+          cd .dist
+          dir=$(ls -d */ | head -1); dir=${dir%/}
+          case "${{ matrix.platform }}" in
+            linux) tar czf "../$OUT" "$dir" ;;
+            win32) 7z a -tzip "../$OUT" "$dir" >/dev/null ;;
+            darwin)
+              # Ad-hoc sign so Apple Silicon will open the unsigned app.
+              codesign --force --deep --sign - "$dir/$TITLE.app"
+              ditto -c -k --keepParent "$dir/$TITLE.app" "../$OUT" ;;
+          esac
+      - uses: actions/upload-artifact@v6
+        with: {name: "desktop-${{ matrix.platform }}", path: "${{ inputs.slug }}-${{ matrix.file }}", if-no-files-found: error}
+
+  release:
+    needs: [desktop]
+    if: github.ref == 'refs/heads/main' && inputs.deploy
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v7
+        with: {pattern: "desktop-*", merge-multiple: true, path: dist}
+      - uses: actions/download-artifact@v7
+        with: {name: server-packages, path: dist}
+      - name: Publish release with desktop apps and servers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          tag="build-${GITHUB_SHA::7}"
+          gh release create "$tag" dist/* --repo "$REPO" --target "$GITHUB_SHA" --latest \
+            --title "${{ inputs.title }} ${GITHUB_SHA::7}" --notes "Automatic build of $GITHUB_SHA."
+          # Keep the ten newest automatic builds.
+          gh release list --repo "$REPO" --limit 100 --json tagName,createdAt \
+            --jq '[.[] | select(.tagName | startswith("build-"))] | sort_by(.createdAt) | reverse | .[10:] | .[].tagName' \
+            | while read -r old; do gh release delete "$old" --repo "$REPO" --yes --cleanup-tag; done
+
+  deploy:
+    needs: [server, web]
+    if: github.ref == 'refs/heads/main' && inputs.deploy
+    runs-on: ubuntu-24.04
+    env:
+      LINODE_HOST: ${{ secrets.LINODE_HOST }}
+      LINODE_USER: ${{ secrets.LINODE_USER }}
+    steps:
+      - uses: actions/checkout@v6
+        with: {repository: brooswit-uberdoodad/static-void, ref: "${{ inputs.engine-ref }}", path: engine, sparse-checkout: ci}
+      - uses: actions/download-artifact@v7
+        with: {path: artifacts}
+      - name: Package build
+        run: |
+          mkdir pkg
+          cp -R artifacts/web/game pkg/game
+          cp artifacts/server/bundle.js pkg/bundle.js
+          node engine/ci/landing.mjs pkg/index.html "${{ inputs.title }}" "$GITHUB_SHA" "$GITHUB_REPOSITORY" "${{ inputs.slug }}"
+          tar czf build.tgz -C pkg .
+      - name: Connect to the tailnet
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+      - name: Set up SSH
+        env:
+          KEY: ${{ secrets.LINODE_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          ssh-keyscan -T 20 "$LINODE_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+      - name: Deploy staging
+        run: engine/ci/deploy/ship.sh "${{ inputs.staging-host }}"
+      - name: Check staging
+        run: engine/ci/deploy/check.sh "${{ inputs.staging-host }}"
+      - name: Deploy production
+        if: inputs.production-host != ''
+        run: engine/ci/deploy/ship.sh "${{ inputs.production-host }}"
+      - name: Check production
+        if: inputs.production-host != ''
+        run: engine/ci/deploy/check.sh "${{ inputs.production-host }}"
