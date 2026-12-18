@@ -1,6 +1,5 @@
-// TypeScript port of Packages/com.brooswit.staticvoid/Runtime/SeededDungeonGenerator.cs.
-// The world server generates dungeon floors itself, so no build step runs the
-// C# generator. dungeon-parity.test.mjs checks both produce identical grids.
+// Seeded dungeon floors for the world server's dungeon structure. The server is
+// the only generator: clients receive finished cells in the streamed window.
 
 export type Dungeon = {seed:number, rows:string[]};
 

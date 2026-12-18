@@ -52,9 +52,7 @@ chunks loaded around the room's players.
   fit inside its parent. Declaration order breaks sibling conflicts. Cycles,
   depth and placement count are bounded. Towns produce building variants;
   wrecks are low-ground props, not water physics. Dungeons use three immutable
-  15×15 blueprints that dungeon.ts generates from seeds 1 to 3. dungeon.ts
-  is a port of the C# SeededDungeonGenerator, and
-  `node network/world/dungeon-parity.test.mjs` checks the two still agree. The module
+  15×15 blueprints that dungeon.ts generates from seeds 1 to 3. The module
   selects, rotates and resolves their walkable cells, not a Unity client.
 * Root anchors and final cells each have one half-open owner. Planning includes
   a halo, so a house from a neighbouring town appears in its own cell's chunk.
@@ -85,8 +83,7 @@ chunks loaded around the room's players.
 On an offline build host with the pinned toolchain set UNITY_DATA to the Unity
 6000.3.30f1 Editor/Data folder, UNITY_MONO to its MonoBleedingEdge folder,
 SPACETIMEDB_283 to the CLI/standalone folder, STATIC_VOID_SDK_ROOT to locked
-node_modules (SDK 2.8.3, TypeScript 5.6.3), TMPDIR to private build storage
-and optionally COMPAT_GAME to the unchanged game checkout. Run
+node_modules (SDK 2.8.3, TypeScript 5.6.3), TMPDIR to private build storage. Run
 `bash tools/world/check.sh`. This compiles the real module and generated
 client, runs offline fixtures and compiles the C# consumer. No server or
 Unity editor is started. Open the output Survey project in Unity, use an
