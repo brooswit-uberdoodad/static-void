@@ -34,12 +34,14 @@ import {
 } from "spacetimedb";
 
 // Import all reducer arg schemas
+import ActionIntentReducer from "./action_intent_reducer";
 import JoinRoomReducer from "./join_room_reducer";
 import MoveIntentReducer from "./move_intent_reducer";
 
 // Import all procedure arg schemas
 
 // Import all table schema definitions
+import EntityInMyRoomRow from "./entity_in_my_room_table";
 import PlayersInMyRoomRow from "./players_in_my_room_table";
 import RoomRow from "./room_table";
 
@@ -58,6 +60,13 @@ const tablesSchema = __schema({
       { name: 'room_id_key', constraint: 'unique', columns: ['id'] },
     ],
   }, RoomRow),
+  entityInMyRoom: __table({
+    name: 'entity_in_my_room',
+    indexes: [
+    ],
+    constraints: [
+    ],
+  }, EntityInMyRoomRow),
   playersInMyRoom: __table({
     name: 'players_in_my_room',
     indexes: [
@@ -69,6 +78,7 @@ const tablesSchema = __schema({
 
 /** The schema information for all reducers in this module. This is defined the same way as the reducers would have been defined in the server, except the body of the reducer is omitted in code generation. */
 const reducersSchema = __reducers(
+  __reducerSchema("action_intent", ActionIntentReducer),
   __reducerSchema("join_room", JoinRoomReducer),
   __reducerSchema("move_intent", MoveIntentReducer),
 );

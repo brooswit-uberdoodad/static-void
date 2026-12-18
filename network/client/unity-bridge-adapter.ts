@@ -8,7 +8,7 @@ type UnityCallbacks = {
   onlineAction?: 'host' | 'join';
   onDisconnected?: () => void;
   onConnected: (info: { identity: string }) => void;
-  onSnapshot: (snapshot: { roomId: string; seed: number; players: unknown[] }) => void;
+  onSnapshot: (snapshot: { roomId: string; seed: number; players: unknown[]; entities: unknown[] }) => void;
   onError: (error: unknown) => void;
 };
 
@@ -20,7 +20,7 @@ type Session = {
   watched?: boolean;
   live: () => boolean;
   identity: string;
-  ready?: () => boolean;
+  ready?: (kind: 'movement' | 'action') => boolean;
   resumed: boolean;
   joined: () => void;
   rejected: (error: unknown) => void;
@@ -33,18 +33,23 @@ function emit(session: Session) {
   const room = [...session.connection.db.room.iter()].find(row => row.id === session.roomId);
   const players = [...session.connection.db.playersInMyRoom.iter()].map(row => ({
     identity: identityText(row.identity), roomId: row.roomId, x: row.x, y: row.y,
+    loadout: row.loadout, equipment: row.equipment, manualEquipment: row.manualEquipment,
+    actionSeq: row.actionSeq, health: row.health,
   }));
-  session.callbacks.onSnapshot({ roomId: session.roomId, seed: room?.seed ?? 0, players });
+  const entities = [...session.connection.db.entityInMyRoom.iter()];
+  session.callbacks.onSnapshot({ roomId: session.roomId, seed: room?.seed ?? 0, players, entities });
 }
 
 function watch(session: Session) {
   if (!session.live() || session.watched) return;
   session.watched = true;
-  const table = session.connection.db.playersInMyRoom as any;
+  const { playersInMyRoom, entityInMyRoom } = session.connection.db;
   const refresh = () => emit(session);
-  table.onInsert((_context: unknown, _row: unknown) => refresh());
-  table.onDelete((_context: unknown, _row: unknown) => refresh());
-  table.onUpdate?.((_context: unknown, _oldRow: unknown, _newRow: unknown) => refresh());
+  for (const table of [playersInMyRoom, entityInMyRoom]) {
+    table.onInsert(refresh);
+    table.onDelete(refresh);
+    table.onUpdate?.(refresh);
+  }
 }
 
 export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnection) {
@@ -70,6 +75,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
     let retry: ReturnType<typeof setTimeout> | undefined;
     let heartbeat: ReturnType<typeof setInterval> | undefined;
     let retried = false;
+    let checking: AbortController | undefined;
     function read(name: string) {
       const raw = localStorage.getItem(name);
       if (raw === null) return;
@@ -142,6 +148,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
     let socket: DbConnection | undefined;
     function stop() {
       clearTimeout(retry);
+      checking?.abort();
       departed();
       active.delete(key);
       const session = sessions.get(key);
@@ -170,6 +177,39 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
         active.delete(key);
         options.onError('Room connection closed');
       }
+      async function failedResume() {
+        if (!live() || checking) return;
+        if (!persist || !prior || joined || sessions.has(key)) { end(); return; }
+        // SDK 2.8.3 hides HTTP headers. Ask the same signer once, without
+        // following redirects, issuing another ticket or trusting status text.
+        const check = checking = new AbortController();
+        const timeout = setTimeout(() => check.abort(), 2000);
+        let reset = false;
+        try {
+          const response = await fetch(new URL('/v1/identity/websocket-token', 'https://' + location.host), {
+            method: 'POST', mode: 'same-origin', credentials: 'omit', cache: 'no-store',
+            redirect: 'error', signal: check.signal,
+            headers: {Authorization: 'Bearer ' + prior.token, 'X-StaticVoid-Check': 'room-v1'},
+          });
+          if (live() && !check.signal.aborted && response.status === 401 &&
+              response.headers.get('X-StaticVoid-Identity') === 'invalid-room-v1' &&
+              stored !== null && localStorage.getItem(storageKey) === stored) {
+            localStorage.removeItem(storageKey);
+            stored = null;
+            saved = undefined;
+            reset = true;
+          }
+        } catch { /* Unconfirmed, unavailable or superseded: retain the saved player. */ }
+        finally { clearTimeout(timeout); checking = undefined; }
+        if (!live()) return;
+        if (!reset || retried) { end(); return; }
+        // Share the existing single retry budget with a post-join disconnect.
+        retried = true;
+        closed = true;
+        socket?.disconnect();
+        socket = undefined;
+        open();
+      }
       try {
         const builder = ConnectionType.builder().withUri(options.uri).withDatabaseName(options.database)
           .onConnect((connection, identity, issued) => {
@@ -180,18 +220,28 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
             sessions.set(key, { connection, roomId: '', callbacks: options, live, identity: id,
               resumed: !!prior, joined() { joined=true; remember(id,issued); },
               rejected(error) {
+                if (!prior && persist) {
+                  // Only a fresh, explicit browser entry can infer availability
+                  // from this reducer. Never echo arbitrary server error text.
+                  const reason = error instanceof Error && error.name === 'SenderError' ? error.message : '';
+                  const hosting = options.onlineAction === 'host';
+                  const message = reason === 'session unavailable'
+                    ? (hosting ? 'A game is already running. Choose Join from the menu.'
+                               : 'No game is running. Ask your host to start one, or choose Host yourself.')
+                    : reason === 'no free spawn in room'
+                      ? 'No starting position is free. Wait for space, then try again.'
+                      : (hosting ? 'Could not host this game.' : 'Could not join this game.') + ' Try again from the menu.';
+                  // A missing dialog API must not prevent Unity's disconnect.
+                  try { notice(message); } catch { /* Unity retains its failure panel. */ }
+                  return;
+                }
                 if (!prior || !(error instanceof Error) || error.name !== "SenderError") return;
                 if (error.message === "session unavailable") invalid();
                 else if (error.message === "identity already active") notice("Player already active in another tab. Close it before retrying.");
               } });
             options.onConnected({ identity: id });
           })
-          .onConnectError((_ctx, error) => {
-            // SDK 2.8.3 exposes only statusText. Only the dedicated HTTP/1.1
-            // signer's explicit rejection is conclusive. Never parse/log generic errors.
-            if (live() && prior && !joined && error?.message === 'Failed to verify token: Invalid Room Identity') invalid();
-            end();
-          }).onDisconnect(end);
+          .onConnectError(() => { void failedResume(); }).onDisconnect(end);
         if (prior) builder.withToken(prior.token);
         const pending = builder.build();
         if (live() && !socket) socket = pending;
@@ -207,9 +257,10 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       session.roomId = roomId;
       let applied = false, joined = false;
       const current = () => session.live() && session.ready === ready;
-      const ready = (): boolean => applied && joined && current() &&
+      const ready = (kind: 'movement' | 'action'): boolean => applied && joined && current() &&
         [...session.connection.db.playersInMyRoom.iter()].some(row =>
-          identityText(row.identity) === session.identity && row.roomId === roomId);
+          identityText(row.identity) === session.identity && row.roomId === roomId &&
+          (kind === 'action' || row.health > 0));
       session.ready = ready;
       session.subscription?.unsubscribe();
       session.subscription = session.connection.subscriptionBuilder().onApplied(() => {
@@ -218,9 +269,9 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
         watch(session);
         emit(session);
       })
-        .subscribe(['SELECT * FROM room', 'SELECT * FROM players_in_my_room']);
-      const intent = session.resumed ? 'resume' : session.callbacks.onlineAction ?? roomId;
-      session.connection.reducers.joinRoom({ roomId: intent }).then(() => {
+        .subscribe(['SELECT * FROM room', 'SELECT * FROM players_in_my_room', 'SELECT * FROM entity_in_my_room']);
+      const intent = session.resumed ? 'resume' : session.callbacks.onlineAction ?? 'join';
+      session.connection.reducers.joinRoom({ roomId, intent }).then(() => {
         if (current()) { joined = true; session.joined(); }
       }, error => {
         if (current()) {
@@ -230,7 +281,14 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       });
     },
     moveIntent(gameObject: string, dx: number, dy: number) {
-      const session = sessions.get(gameObject); if (session?.ready?.()) session.connection.reducers.moveIntent({ dx, dy }).catch(() => { if (sessions.get(gameObject) === session) session.callbacks.onError('Room intent rejected'); });
+      const session = sessions.get(gameObject); if (session?.ready?.('movement')) session.connection.reducers.moveIntent({ dx, dy }).catch(() => { if (sessions.get(gameObject) === session) session.callbacks.onError('Room intent rejected'); });
+    },
+    actionIntent(gameObject: string, sequence: number, choice = 0) {
+      const session = sessions.get(gameObject);
+      if (!session?.ready?.('action')) return;
+      session.connection.reducers.actionIntent({ sequence, choice }).catch(() => {
+        if (session.live()) session.callbacks.onError('Action unavailable');
+      });
     },
     disconnect(gameObject: string) {
       active.get(gameObject)?.();

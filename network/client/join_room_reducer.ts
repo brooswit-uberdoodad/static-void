@@ -12,4 +12,5 @@ import {
 
 export default {
   roomId: __t.string(),
+  intent: __t.string(),
 };

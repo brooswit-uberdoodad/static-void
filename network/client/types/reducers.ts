@@ -6,9 +6,11 @@
 import { type Infer as __Infer } from "spacetimedb";
 
 // Import all reducer arg schemas
+import ActionIntentReducer from "../action_intent_reducer";
 import JoinRoomReducer from "../join_room_reducer";
 import MoveIntentReducer from "../move_intent_reducer";
 
+export type ActionIntentParams = __Infer<typeof ActionIntentReducer>;
 export type JoinRoomParams = __Infer<typeof JoinRoomReducer>;
 export type MoveIntentParams = __Infer<typeof MoveIntentReducer>;
 

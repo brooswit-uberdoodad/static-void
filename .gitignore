@@ -1,1 +1,19 @@
 node_modules/
+
+# Local Unity imports and IDE workspaces. Track Assets (including .meta),
+# the embedded package, manifest/lock, scenes and project settings.
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+/[Mm]emoryCaptures/
+/[Rr]ecordings/
+/.vs/
+/.idea/
+/*.csproj
+/*.sln
+/*.slnx
+/*.unitypackage
+/*.pidb
+/ProjectSettings/PackageManager.policy

@@ -15,4 +15,9 @@ export default __t.row({
   roomId: __t.string().name("room_id"),
   x: __t.i32(),
   y: __t.i32(),
+  loadout: __t.u32(),
+  equipment: __t.string(),
+  actionSeq: __t.u32().name("action_seq"),
+  health: __t.u32(),
+  manualEquipment: __t.bool().name("manual_equipment"),
 });

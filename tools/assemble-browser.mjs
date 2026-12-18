@@ -13,6 +13,8 @@ const paths=[
   "TemplateData/MemoryProfiler.png",
   "TemplateData/StaticVoidNetwork/StaticVoidNetworkLoader.mjs",
   "TemplateData/StaticVoidNetwork/StaticVoidNetworkOverlay.json",
+  "TemplateData/StaticVoidNetwork/network/client/action_intent_reducer.js",
+  "TemplateData/StaticVoidNetwork/network/client/entity_in_my_room_table.js",
   "TemplateData/StaticVoidNetwork/network/client/index.js",
   "TemplateData/StaticVoidNetwork/network/client/join_room_reducer.js",
   "TemplateData/StaticVoidNetwork/network/client/move_intent_reducer.js",

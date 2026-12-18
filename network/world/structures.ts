@@ -1,0 +1,147 @@
+import {mix, type HeightField} from './terrain';
+
+export interface Rule {
+  id: number;
+  radius: number; // inclusive square half-extent in cells
+  oneIn?: number;
+  minHeight?: number;
+  maxHeight?: number;
+  maxSlope?: number; // maximum absolute rise to a cardinal neighbour
+  children?: {rule: Rule, x: number, z: number, turns?: number}[];
+}
+
+export interface Placement {
+  id: number;
+  x: number;
+  z: number;
+  height: number;
+  turns: number;
+  depth: number;
+  seed: number;
+  radius: number;
+}
+
+const limit = 10_000_000;
+
+// Translate local cells into world cells. One positive turn maps (x,z) to (-z,x).
+export function transform(p: Placement, x: number, z: number): {x: number, z: number} {
+  for (let i = 0; i < (p.turns & 3); i++) [x, z] = [-z, x];
+  return {x: p.x + x, z: p.z + z};
+}
+
+function integer(n: number, min: number, max: number): boolean {
+  return Number.isInteger(n) && n >= min && n <= max;
+}
+
+// Validate once per request, without recursively walking a potentially cyclic graph.
+// Shared subtrees reuse the same rule object. A parent reserves its entire subtree.
+function definitions(roots: Rule[], size: number): Map<number, Rule> {
+  const byId = new Map<number, Rule>();
+  const pending = roots.slice();
+  if (new Set(roots.map(r => r.id)).size !== roots.length)
+    throw new RangeError('Duplicate root rule');
+  while (pending.length) {
+    const r = pending.pop()!;
+    if (byId.get(r.id) === r) continue;
+    if (byId.has(r.id) || !integer(r.id, -0x80000000, 0x7fffffff) ||
+        !integer(r.radius, 0, size) || !integer(r.oneIn ?? 1, 1, 0x7fffffff) ||
+        !((r.minHeight ?? -Infinity) <= (r.maxHeight ?? Infinity)) ||
+        !((r.maxSlope ?? Infinity) >= 0))
+      throw new RangeError('Invalid or conflicting structure rule');
+    byId.set(r.id, r);
+    for (const slot of r.children ?? []) {
+      if (!Number.isInteger(slot.x) || !Number.isInteger(slot.z) ||
+          !Number.isSafeInteger(slot.turns ?? 0) ||
+          Math.max(Math.abs(slot.x), Math.abs(slot.z)) + slot.rule.radius > r.radius)
+        throw new RangeError('Invalid child transform or footprint outside parent');
+      pending.push(slot.rule);
+    }
+  }
+  return byId;
+}
+
+function place(field: HeightField, rule: Rule, seed: number, x: number, z: number,
+               turns: number, depth: number): Placement | undefined {
+  const {id, radius, oneIn = 1, minHeight = -Infinity, maxHeight = Infinity,
+    maxSlope = Infinity} = rule;
+  if (Math.max(Math.abs(x), Math.abs(z)) + radius > limit ||
+      (mix(seed, x, z, 3) >>> 0) % oneIn !== 0) return;
+  const height = field.sample(x, z);
+  if (!Number.isFinite(height) || height < minHeight || height > maxHeight) return;
+  if (maxSlope < Infinity) {
+    if (Math.abs(x) === limit || Math.abs(z) === limit) return;
+    const flat = (a: number, b: number) => Math.abs(field.sample(a, b) - height) <= maxSlope;
+    if (!(flat(x - 1, z) && flat(x + 1, z) && flat(x, z - 1) && flat(x, z + 1))) return;
+  }
+  return {id, x, z, height, turns, depth, seed, radius};
+}
+
+function overlaps(a: Placement, b: Placement): boolean {
+  return Math.max(Math.abs(a.x - b.x), Math.abs(a.z - b.z)) <= a.radius + b.radius;
+}
+
+function higher(a: Placement, b: Placement): boolean {
+  if (a.seed !== b.seed) return a.seed > b.seed;
+  if (a.id !== b.id) return a.id < b.id;
+  if (a.x !== b.x) return a.x < b.x;
+  return a.z < b.z;
+}
+
+// A plan owns roots by half-open anchor coordinates, and all their descendants,
+// even across edges. No generated neighbour or prior load order is an input.
+export function plan(seed: number, field: HeightField, cx: number, cz: number, size: number,
+                     rules: Rule[], maxDepth = 4, maxPlacements = 64): Placement[] {
+  if (!integer(seed, -0x80000000, 0xffffffff) || !integer(size, 1, limit) ||
+      !integer(cx, -limit, limit) || !integer(cz, -limit, limit) ||
+      !integer(maxDepth, 0, 64) || !integer(maxPlacements, 1, 4096))
+    throw new RangeError('Invalid structure plan bounds');
+  const byId = definitions(rules, size);
+  const roots = rules.slice().sort((a, b) => a.id - b.id);
+  const largest = roots.reduce((n, r) => Math.max(n, r.radius), 0);
+  const halo = Math.ceil(2 * largest / size); // at most two chunks in each direction
+  const nearby: Placement[] = [];
+  const owned: Placement[] = [];
+  for (let i = cx - halo; i <= cx + halo; i++) {
+    for (let j = cz - halo; j <= cz + halo; j++) {
+      for (const rule of roots) {
+        const roll = mix(seed, i, j, rule.id);
+        const x = i * size + (mix(roll, 0, 0, 1) >>> 0) % size;
+        const z = j * size + (mix(roll, 0, 0, 2) >>> 0) % size;
+        const p = place(field, rule, roll, x, z, roll & 3, 0);
+        if (!p) continue;
+        nearby.push(p);
+        if (i === cx && j === cz) owned.push(p);
+      }
+    }
+  }
+
+  const result: Placement[] = [];
+  const path = new Set<number>();
+  function expand(parent: Placement): void {
+    result.push(parent);
+    if (parent.depth >= maxDepth || result.length >= maxPlacements) return;
+    path.add(parent.id);
+    // Declaration order resolves sibling conflicts. Derive each roll independently
+    // so a missing sibling never changes another child's seed.
+    const siblings: Placement[] = [];
+    for (const slot of byId.get(parent.id)!.children ?? []) {
+      if (result.length >= maxPlacements) break;
+      if (path.has(slot.rule.id)) continue;
+      const {x, z} = transform(parent, slot.x, slot.z);
+      const roll = mix(parent.seed, slot.x, slot.z, slot.rule.id);
+      const child = place(field, slot.rule, roll, x, z,
+        (parent.turns + ((slot.turns ?? 0) & 3)) & 3, parent.depth + 1);
+      if (!child || siblings.some(p => overlaps(p, child))) continue;
+      siblings.push(child);
+      expand(child);
+    }
+    path.delete(parent.id);
+  }
+  // Conservative local maxima: even a suppressed neighbour can suppress a root.
+  // This trades occasional gaps for bounded work and order-independent ownership.
+  for (const root of owned) {
+    if (result.length >= maxPlacements) break;
+    if (!nearby.some(p => higher(p, root) && overlaps(p, root))) expand(root);
+  }
+  return result;
+}

@@ -22,16 +22,16 @@ type Location = Point & {roomId:string};
 
 // Breadth-first in walkable steps, not through walls. Occupied cells still
 // connect the grid. Fixed south/east/north/west order breaks distance ties.
-export function availableStart(roomId:string, players:Iterable<Location>, last?:Location):Point|undefined {
-  const dungeon=roomId==='alpha';
-  const valid=(x:number,y:number)=>!dungeon || safe(x,y);
+export function availableStart(roomId:string, players:Iterable<Location>, last?:Location, obstacle?:Point):Point|undefined {
+  const valid=safe;
   const key=(x:number,y:number)=>x+','+y;
   const occupied=new Set<string>();
+  if(obstacle) occupied.add(key(obstacle.x,obstacle.y));
   for(const p of players) if(p.roomId===roomId) occupied.add(key(p.x,p.y));
-  const origin=last?.roomId===roomId && valid(last.x,last.y) ? last : dungeon ? spawn : {x:0,y:0};
+  const origin=last?.roomId===roomId && valid(last.x,last.y) ? last : spawn;
   const queue:Point[]=[{x:origin.x,y:origin.y}];
   const seen=new Set([key(origin.x,origin.y)]);
-  // At most occupied.size + 1 distinct probes, even on the open beta grid.
+  // At most occupied.size + 1 distinct probes.
   for(let i=0;i<queue.length && i<=occupied.size;i++){
     const p=queue[i];
     if(!occupied.has(key(p.x,p.y))) return p;

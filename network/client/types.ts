@@ -10,11 +10,57 @@ import {
   type Infer as __Infer,
 } from "spacetimedb";
 
+export const Entity = __t.object("Entity", {
+  roomId: __t.string(),
+  x: __t.i32(),
+  y: __t.i32(),
+  health: __t.u32(),
+  revision: __t.u32(),
+});
+export type Entity = __Infer<typeof Entity>;
+
+export const EntityClock = __t.object("EntityClock", {
+  scheduledId: __t.u64(),
+  scheduledAt: __t.scheduleAt(),
+  roomId: __t.string(),
+});
+export type EntityClock = __Infer<typeof EntityClock>;
+
+export const EntityInMyRoom = __t.object("EntityInMyRoom", {});
+export type EntityInMyRoom = __Infer<typeof EntityInMyRoom>;
+
+export const LastTile = __t.object("LastTile", {
+  identity: __t.identity(),
+  roomId: __t.string(),
+  x: __t.i32(),
+  y: __t.i32(),
+  loadout: __t.u32(),
+  equipment: __t.string(),
+  actionSeq: __t.u32(),
+  health: __t.u32(),
+  manualEquipment: __t.bool(),
+  until: __t.u64(),
+  readyAt: __t.u64(),
+});
+export type LastTile = __Infer<typeof LastTile>;
+
+export const Owner = __t.object("Owner", {
+  identity: __t.identity(),
+  connection: __t.connectionId(),
+  readyAt: __t.u64(),
+});
+export type Owner = __Infer<typeof Owner>;
+
 export const Player = __t.object("Player", {
   identity: __t.identity(),
   roomId: __t.string(),
   x: __t.i32(),
   y: __t.i32(),
+  loadout: __t.u32(),
+  equipment: __t.string(),
+  actionSeq: __t.u32(),
+  health: __t.u32(),
+  manualEquipment: __t.bool(),
 });
 export type Player = __Infer<typeof Player>;
 
@@ -23,15 +69,36 @@ export const PlayerInMyRoom = __t.object("PlayerInMyRoom", {
   roomId: __t.string(),
   x: __t.i32(),
   y: __t.i32(),
+  loadout: __t.u32(),
+  equipment: __t.string(),
+  actionSeq: __t.u32(),
+  health: __t.u32(),
+  manualEquipment: __t.bool(),
 });
 export type PlayerInMyRoom = __Infer<typeof PlayerInMyRoom>;
 
 export const PlayersInMyRoom = __t.object("PlayersInMyRoom", {});
 export type PlayersInMyRoom = __Infer<typeof PlayersInMyRoom>;
 
+export const Reaction = __t.object("Reaction", {
+  roomId: __t.string(),
+  target: __t.identity(),
+  armedAt: __t.u64(),
+});
+export type Reaction = __Infer<typeof Reaction>;
+
 export const Room = __t.object("Room", {
   id: __t.string(),
   seed: __t.u32(),
 });
 export type Room = __Infer<typeof Room>;
+
+export const VisibleEntity = __t.object("VisibleEntity", {
+  roomId: __t.string(),
+  x: __t.i32(),
+  y: __t.i32(),
+  health: __t.u32(),
+  revision: __t.u32(),
+});
+export type VisibleEntity = __Infer<typeof VisibleEntity>;
 
