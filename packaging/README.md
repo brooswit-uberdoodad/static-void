@@ -16,8 +16,8 @@ ships to the web can ignore this folder.
   build to its reviewed descriptor.
 - `build-identity.mjs`: private build metadata for packaged outputs.
 
-The web build tools stay in [tools](../tools): `build-network-overlay.mjs`
-and `assemble-browser.mjs`.
+The web build is one command, [tools/build-web.sh](../tools/build-web.sh),
+which runs `build-network-overlay.mjs` and `assemble-browser.mjs`.
 
 Solo and LAN still build on the old dungeon-room server in
 [network/hosted](../network/hosted). They move to the world server when the

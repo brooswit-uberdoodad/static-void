@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Offline, opt-in build only: copy the locked hosted dependencies, not its game schema.
+# Offline build of the world server module and its generated client, from locked dependencies.
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")"
@@ -11,7 +11,7 @@ mkdir "$out"
 mkdir "$out/src" "$out/client"
 cp observe.ts "$out/observe.txt"
 cp observeV1.ts "$out/observeV1.txt"
-cp ../hosted/{package.json,package-lock.json,tsconfig.json} "$out/"
+cp {package.json,package-lock.json,tsconfig.json} "$out/"
 cp {index,terrain,structures,dungeon,layouts,rules}.ts "$out/src/"
 # A game supplies its own rules: STATIC_VOID_RULES=/absolute/path/rules.ts
 if [[ -n "${STATIC_VOID_RULES:-}" ]]; then
@@ -20,7 +20,7 @@ if [[ -n "${STATIC_VOID_RULES:-}" ]]; then
 fi
 printf '%s  %s\n' e0f306bfa1e5e09c4243b8bc6075a6a390135830c9df600002fc986823c2f32a "$sdk/spacetimedb-cli" \
  d53ce792f9fa4a6ff3bca3831c67e5451f5fa45f8489e1d4f0f500bb7b15fd44 "$sdk/spacetimedb-standalone" | sha256sum -c -
-node -e 'for(const [key,v] of Object.entries(require("../hosted/package.json").dependencies)) if(require(process.argv[1]+"/"+key+"/package.json").version!==v)throw Error("Dependency mismatch")' "$deps"
+node -e 'for(const [key,v] of Object.entries(require("./package.json").dependencies)) if(require(process.argv[1]+"/"+key+"/package.json").version!==v)throw Error("Dependency mismatch")' "$deps"
 case "${2:-}" in
   '') cp survey.ts "$out/src/" ;;
   --town) node town.cjs "$out/src/survey.ts" ;;
