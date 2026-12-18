@@ -11,9 +11,10 @@ module.exports = function testModule(out) {
     return {iter:()=>data.values(), [name]:{
       find:key=>data.get(key), delete:key=>data.delete(key),
       update:r=>{assert(data.has(r[name])); data.set(r[name],r)}
-    }, insert:r=>{assert(!data.has(r[name])); data.set(r[name],r)}, count:()=>data.size}
+    }, insert:r=>{assert(!data.has(r[name])); data.set(r[name],r)},
+      delete:r=>data.delete(r[name]), count:()=>data.size}
   }
-  const db = {explorer:rows('identity'),chunk:rows('key'),player:rows('identity'),
+  const db = {explorer:rows('identity'),chunk:rows('key'),player:rows('identity'),lastTile:rows('identity'),
     entity:rows('roomId'),entityClock:rows('roomId'),reaction:rows('roomId')}
   const last = (...args)=>args.at(-1)
   const column = new Proxy({}, {get:()=>()=>column})

@@ -99,7 +99,65 @@ assert.equal(api.playersInMyRoom(a).filter(p=>p.x===me(a).x&&p.z===me(a).z).leng
 
 // Leaving removes the player row; the last one out stops the clock.
 api.leave(b); assert.equal(me(b),undefined)
+const leftA={...me(a)}, readyA=db.explorer.identity.find(a.sender).readyAt
 api.leave(a)
 assert.equal(db.entityClock.roomId.find('alpha'),undefined)
 assert.equal(api.playersInMyRoom(c).length,1)
-console.log('PASS loadout, approach, hit, counter, recovery time, defeat, next creature, chase, downed and recover, leave')
+
+// Resume: a returning player starts where they left off, with their state.
+const again=(name,micros)=>{const p=client(id(name)); at(p,micros); return p}
+assert.throws(()=>api.joinRoom(again('D',2n),{roomId:'alpha',intent:'resume'}),/Unavailable/)
+assert.throws(()=>api.joinRoom(again('A',clock),{roomId:'beta',intent:'resume'}),/Unavailable/)
+const a2=again('A',clock+1n)
+api.joinRoom(a2,{roomId:'alpha',intent:'resume'})
+assert.deepEqual(me(a2),leftA)
+assert.equal(db.explorer.identity.find(a2.sender).readyAt,readyA)
+assert.deepEqual([db.explorer.identity.find(a2.sender).x,db.explorer.identity.find(a2.sender).z],[leftA.x,leftA.z])
+assert.equal(db.lastTile.identity.find(ids.A),undefined,'a resume uses up the saved place')
+assert.ok(db.entityClock.roomId.find('alpha'),'a resumed player restarts the live creature')
+assert.throws(()=>api.joinRoom(again('A',clock+2n),{roomId:'alpha',intent:'resume'}),/Already active/)
+
+// Someone now stands on the saved cell: take the nearest free one.
+const savedB=db.lastTile.identity.find(ids.B)
+db.player.identity.update({...me(a2),x:savedB.x,z:savedB.z})
+const b2=again('B',2n)
+api.joinRoom(b2,{roomId:'alpha',intent:'resume'})
+assert.equal(Math.abs(me(b2).x-savedB.x)+Math.abs(me(b2).z-savedB.z),1)
+assert.deepEqual([db.explorer.identity.find(b2.sender).x,db.explorer.identity.find(b2.sender).z],[me(b2).x,me(b2).z])
+db.player.identity.update({...me(a2),x:leftA.x,z:leftA.z})
+
+// Joining again keeps state too, but starts at the origin.
+act(b2,1); assert.equal(me(b2).loadout,1)
+at(b2,3n); api.leave(b2)
+const b3=again('B',4n)
+api.joinRoom(b3,{roomId:'alpha',intent:'join'})
+assert.deepEqual([me(b3).x,me(b3).z,me(b3).loadout,me(b3).equipment],[0,0,1,'sword'])
+
+// Automatic gear is worked out again on resume, for where everyone stands now.
+// Stand in for gear that B's rules picked while the creature was beside them.
+at(b3,5n); api.leave(b3)
+assert.equal(db.lastTile.identity.find(ids.B).manualEquipment,false)
+db.lastTile.identity.update({...db.lastTile.identity.find(ids.B),equipment:'drawn sword'})
+const b4=again('B',6n)
+api.joinRoom(b4,{roomId:'alpha',intent:'resume'})
+assert.deepEqual([me(b4).loadout,me(b4).equipment,me(b4).manualEquipment],[1,'sword',false])
+assert.deepEqual([me(a2).equipment,me(a2).manualEquipment],['bow',true],'gear picked by choice stays as it was')
+
+// A saved place lasts ten minutes.
+at(b4,7n); api.leave(b4)
+assert.throws(()=>api.joinRoom(again('B',7n+600_000_000n),{roomId:'alpha',intent:'resume'}),/Unavailable/)
+
+// At most 64 saved places: the one closest to expiring makes room.
+assert.equal(db.lastTile.count(),1)
+for (let i=0; i<63; i++) db.lastTile.insert({...leftA,identity:id('X'+i),until:1_000_000_000n+BigInt(i)})
+const oldest=[...db.lastTile.iter()].reduce((x,y)=>x.until<=y.until?x:y).identity
+at(a2,clock+=1n); api.leave(a2)
+assert.equal(db.lastTile.count(),64)
+assert.equal(db.lastTile.identity.find(oldest),undefined)
+assert.ok(db.lastTile.identity.find(ids.A))
+
+// A new host starts the room over and forgets everyone's saved place.
+api.joinRoom(again('E',clock+1n),{roomId:'alpha',intent:'host'})
+assert.equal([...db.lastTile.iter()].some(r=>r.roomId==='alpha'),false)
+assert.throws(()=>api.joinRoom(again('A',clock+2n),{roomId:'alpha',intent:'resume'}),/Unavailable/)
+console.log('PASS loadout, approach, hit, counter, recovery time, defeat, next creature, chase, downed and recover, leave, resume')

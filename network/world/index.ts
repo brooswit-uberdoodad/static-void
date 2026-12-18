@@ -24,6 +24,11 @@ const playerRow = () => ({
   manualEquipment:t.bool().name('manual_equipment')
 });
 const player = table({name:'player', public:false}, playerRow());
+// Where a disconnected player stood, and their game state, for ten minutes.
+// Never subscribed. A resume restores it; a new host clears the room's rows.
+const lastTile = table({name:'last_tile', public:false}, {
+  ...playerRow(), until:t.u64(), readyAt:t.u64()
+});
 // One creature per room for now. A revision names one observed state.
 const entityRow = () => ({
   roomId:t.string().primaryKey(), x:t.i32(), z:t.i32(), health:t.u32(), revision:t.u32()
@@ -36,7 +41,7 @@ const entityClock = table({name:'entity_clock', public:false}, {
 const reaction = table({name:'reaction', public:false}, {
   roomId:t.string().primaryKey(), target:t.identity(), armedAt:t.u64()
 });
-const db = schema({explorer,chunk,player,entity,entityClock,reaction});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction});
 export default db;
 type Context = ReducerCtx<typeof db.schemaType>;
 type Equipped = {loadout:number, equipment:string, manualEquipment:boolean};
@@ -115,7 +120,7 @@ function update(ctx:Context, roomId:string, budget:number) {
 function join(ctx:Context, roomId:string, intent:string, sequenced:boolean) {
   const connection = ctx.connectionId;
   if (!connection || (roomId !== 'alpha' && roomId !== 'beta') ||
-      (intent !== 'host' && intent !== 'join')) throw new SenderError('Invalid survey');
+      (intent !== 'host' && intent !== 'join' && intent !== 'resume')) throw new SenderError('Invalid survey');
   const prior = ctx.db.explorer.identity.find(ctx.sender);
   if (prior) {
     if (prior.roomId===roomId && prior.connection.isEqual(connection) &&
@@ -123,12 +128,21 @@ function join(ctx:Context, roomId:string, intent:string, sequenced:boolean) {
     throw new SenderError('Already active');
   }
   const count = [...ctx.db.explorer.iter()].filter(p=>p.roomId===roomId).length;
-  if (count >= maxPlayers || (intent==='host') !== (count===0)) throw new SenderError('Unavailable');
+  const now = ctx.timestamp.microsSinceUnixEpoch;
+  const saved = ctx.db.lastTile.identity.find(ctx.sender);
+  const fresh = saved && saved.roomId===roomId && saved.until > now ? saved : undefined;
+  if (count >= maxPlayers || (intent==='resume' ? !fresh : (intent==='host') !== (count===0)))
+    throw new SenderError('Unavailable');
+  if (saved) ctx.db.lastTile.delete(saved);
+  // A resume starts where the player left off. Host and join start at the origin.
+  const start = intent==='resume' ? {x:fresh!.x, z:fresh!.z} : origin;
   const joinId = sequenced ? ctx.newUuidV4().toString() : '';
-  ctx.db.explorer.insert({identity:ctx.sender,connection,roomId,...origin,nextStep:0n,joinId,processed:0,readyAt:0n});
+  ctx.db.explorer.insert({identity:ctx.sender,connection,roomId,...start,nextStep:0n,joinId,processed:0,
+    readyAt:intent==='host' ? 0n : fresh?.readyAt ?? 0n});
   update(ctx,roomId,joinBudget);
   if (intent === 'host') {
     // A new host starts a fresh encounter. Chunks are loaded, so ground is known.
+    for (const row of [...ctx.db.lastTile.iter()]) if (row.roomId===roomId) ctx.db.lastTile.delete(row);
     ctx.db.reaction.roomId.delete(roomId);
     ctx.db.entityClock.roomId.delete(roomId);
     const old = ctx.db.entity.roomId.find(roomId);
@@ -141,9 +155,23 @@ function join(ctx:Context, roomId:string, intent:string, sequenced:boolean) {
     } else if (old) ctx.db.entity.roomId.delete(roomId);
   }
   const creature = ctx.db.entity.roomId.find(roomId);
-  ctx.db.player.insert({identity:ctx.sender, roomId, ...origin, health:rules.initialPlayerHealth,
-    loadout:0, equipment:rules.equipmentFor(0, origin, creature?.health ? creature : undefined),
-    actionSeq:0, manualEquipment:false});
+  const live = creature?.health ? creature : undefined;
+  let at = start;
+  if (intent === 'resume') {
+    // Someone may stand there now, or the creature, or new ground. Take the nearest free cell.
+    const occupied = [...inRoom(ctx,roomId), ...(live ? [live] : [])];
+    const free = freeCell(start, occupied, ground(ctx,roomId));
+    if (!free) throw new SenderError('Unavailable');
+    if (!same(free,start)) moveExplorer(ctx, ctx.sender, free);
+    at = free;
+  }
+  // A returning player keeps their health, choices and action sequence in the same
+  // room, whether they resume or join again. A new host resets the room.
+  const back = intent !== 'host' ? fresh : undefined;
+  const kept = {loadout:back?.loadout ?? 0, manualEquipment:back?.manualEquipment ?? false,
+                equipment:back?.equipment ?? ''};
+  ctx.db.player.insert({identity:ctx.sender, roomId, ...at, health:back?.health ?? rules.initialPlayerHealth,
+    ...kept, equipment:equip(kept, at, live), actionSeq:back?.actionSeq ?? 0});
   syncClock(ctx,roomId);
 }
 
@@ -195,8 +223,10 @@ export const moveIntentV1 = db.reducer({joinId:t.string(),sequence:t.u32(),dx:t.
 export const leave = db.clientDisconnected(ctx=>{
   const p = ctx.db.explorer.identity.find(ctx.sender);
   if (!p || !ctx.connectionId || !p.connection.isEqual(ctx.connectionId)) return;
+  const self = ctx.db.player.identity.find(ctx.sender);
   ctx.db.explorer.identity.delete(ctx.sender);
   ctx.db.player.identity.delete(ctx.sender);
+  if (self) remember(ctx, self, p.readyAt);
   const pending = ctx.db.reaction.roomId.find(p.roomId);
   if (pending && !inRoom(ctx,p.roomId).some(q=>q.identity.isEqual(pending.target)))
     ctx.db.reaction.roomId.delete(p.roomId);
@@ -340,6 +370,16 @@ export const actionIntent = db.reducer({sequence:t.u32(), choice:t.u32()}, (ctx,
     ctx.db.reaction.insert({roomId,target:actor.identity,armedAt:now});
   }
 });
+
+// Keep a leaving player's place for ten minutes, for at most 64 players.
+function remember(ctx:Context, self:Player, readyAt:bigint) {
+  const now = ctx.timestamp.microsSinceUnixEpoch;
+  const rows = [...ctx.db.lastTile.iter()];
+  for (const row of rows) if (row.until <= now) ctx.db.lastTile.delete(row);
+  const alive = rows.filter(row => row.until > now);
+  if (alive.length >= 64) ctx.db.lastTile.delete(alive.reduce((a,b) => a.until <= b.until ? a : b));
+  ctx.db.lastTile.insert({...self, until:now + 600_000_000n, readyAt});
+}
 
 // A recovered player stands up on a free cell, which can sit in another chunk.
 function moveExplorer(ctx:Context, identity:Player['identity'], at:Cell) {
