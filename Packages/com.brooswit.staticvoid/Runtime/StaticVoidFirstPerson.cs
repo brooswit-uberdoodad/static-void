@@ -10,6 +10,8 @@ namespace StaticVoid
         public float gravity = 20f;
         public StaticVoidRoomSession session;
         public float networkIntentInterval = .1f;
+        // The world server accepts one step per 100 ms of its own clock.
+        private const float MinStepInterval = .12f;
         private float pitch;
         private float verticalSpeed;
         private float nextNetworkIntent;
@@ -41,14 +43,16 @@ namespace StaticVoid
                 if (session.IsConnected && Time.time >= nextNetworkIntent &&
                     input.x * input.x + input.y * input.y > .25f)
                 {
-                    // The reducer takes world X/Z steps. Ignore camera pitch and
-                    // quantize the combined input to the nearest of eight headings.
+                    // The reducer takes one cardinal world X/Z step per 100 ms
+                    // and refuses anything else. Ignore camera pitch, quantize
+                    // the combined input to the nearest of four headings, and
+                    // keep a margin over the server's interval for jitter.
                     var yaw = transform.localEulerAngles.y * System.Math.PI / 180;
                     var heading = yaw + System.Math.Atan2(input.x, input.y);
-                    var sector = System.Math.Round(heading * 4 / System.Math.PI) * System.Math.PI / 4;
+                    var sector = System.Math.Round(heading * 2 / System.Math.PI) * System.Math.PI / 2;
                     var dx = (int)System.Math.Round(System.Math.Sin(sector));
                     var dz = (int)System.Math.Round(System.Math.Cos(sector));
-                    nextNetworkIntent = Time.time + networkIntentInterval * (dx * dz == 0 ? 1f : 1.41421356f);
+                    nextNetworkIntent = Time.time + Mathf.Max(networkIntentInterval, MinStepInterval);
                     session.SendMovementIntent(dx, dz);
                 }
             }

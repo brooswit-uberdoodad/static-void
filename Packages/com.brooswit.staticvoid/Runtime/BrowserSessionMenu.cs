@@ -79,7 +79,8 @@ namespace StaticVoid
             if (closed) return;
             closed = true;
             if (player != null) player.enabled = false;
-            // This generic signal also covers movement and transport errors.
+            // This generic signal also covers transport errors and a failed move
+            // call; a step the server refuses never reaches it.
             // Only the browser adapter knows why the entry reducer rejected.
             status = rejected ? "Request declined. Go back to the menu and try again." :
                 "Server unavailable. Return to the menu and try again.";
