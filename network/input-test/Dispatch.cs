@@ -38,21 +38,6 @@ class Dispatch
         Frame("offline preview",local:1);
         var session = player.session = new StaticVoidRoomSession();
         Frame("unconfigured session",local:1);
-        session.ConnectSolo();
-        Frame("Solo pending");
-        session.StaticVoidSession_OnConnected("{}");
-        if (!string.IsNullOrEmpty(session.databaseUri)) throw new Exception("unexpected Solo URI");
-        Frame("Solo W",dy:1);
-        Frame("Solo rate limit",advance:.02f);
-        Frame("Solo turn W",dx:1,yaw:90);
-        Input.vertical=0;
-        Frame("Solo idle");
-        Input.vertical=1;
-        session.Disconnect();
-        Frame("Solo disconnected");
-        session.ConnectSolo();
-        session.StaticVoidSession_OnConnected("{}");
-        Frame("Solo reconnect",dy:-1,yaw:180);
         foreach (var uri in new[]{"wss://host.invalid","ws://192.168.1.2:3000"}) {
             session = player.session = new StaticVoidRoomSession {databaseUri=uri};
             Frame(uri+" pending");

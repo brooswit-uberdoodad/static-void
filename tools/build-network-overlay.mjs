@@ -14,10 +14,8 @@ for (const [pkg,version] of [['spacetimedb','2.8.3'],['typescript','5.6.3']])
 // writes <world-build>/client), so the browser always speaks the module it ships with.
 const world = process.argv[2]
 const out = process.argv[3]
-const objective = process.argv[4] === '--private-lan-objective'
-const guarded = objective || process.argv[4] === '--private-lan-topology'
-if (!world || !out || process.argv.length !== (guarded ? 6 : 4))
-  throw new Error('usage: node tools/build-network-overlay.mjs <world-build-dir> <output-dir> [--private-lan-topology|--private-lan-objective REVIEWED_CLIENT_FINGERPRINT]')
+if (!world || !out || process.argv.length !== 4)
+  throw new Error('usage: node tools/build-network-overlay.mjs <world-build-dir> <output-dir>')
 const generated = join(world, 'client')
 if (!existsSync(join(generated, 'index.ts')) || !existsSync(join(generated, 'observe.ts')))
   throw new Error(`generated world client not found: ${generated}`)
@@ -45,10 +43,6 @@ try {
     await cp(join(generated, path), join(source, path))
   }
   await cp(join(root, 'network/client/unity-bridge-adapter.ts'), join(source, 'unity-bridge-adapter.ts'))
-  if (guarded) {
-    const {bindClient} = await import('../packaging/lan/lan-topology.mjs')
-    bindClient(source, process.argv[5], objective)
-  }
   await writeFile(join(scratch, 'tsconfig.json'), JSON.stringify({
     compilerOptions: { target: 'ES2020', module: 'ES2020', moduleResolution: 'bundler', skipLibCheck: true, outDir: 'out', rootDir: 'src' },
     include: ['src/**/*.ts'],

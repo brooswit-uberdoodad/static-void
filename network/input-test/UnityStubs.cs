@@ -17,6 +17,7 @@ namespace UnityEngine
         public GameObject gameObject => new GameObject();
         public void Rotate(float x,float y,float z,Space s) {}
         public void SetParent(Transform t,bool b) {}
+        public Vector3 TransformPoint(Vector3 v) => v;
     }
     public enum PrimitiveType { Capsule }
     public enum Space { World }

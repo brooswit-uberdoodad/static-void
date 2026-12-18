@@ -84,16 +84,20 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
   function connect(options: UnityCallbacks) {
     const key = options.gameObject;
     if (active.has(key)) return;
-    // Only the dedicated, same-origin hosted game may persist an anonymous session.
-    // The path scopes reuse, not access: no untrusted scripts on this origin.
+    // Only the dedicated, same-origin hosted game, or the desktop app's own page,
+    // may persist an anonymous session. On the web the path scopes reuse, not
+    // access: no untrusted scripts on this origin. On the desktop the server
+    // address scopes it, so each local or LAN server keeps its own player.
     const parts = (options.pageTemplate ?? '').split('{revision}');
     const version = (path: string) => parts.length === 2 && parts[0].startsWith('/') &&
       parts[1].startsWith('/') && path.startsWith(parts[0]) && path.endsWith(parts[1]) &&
       /^[0-9a-f]{40}$/.test(path.slice(parts[0].length, -parts[1].length));
+    const desktop = location.protocol === 'staticvoid:' && location.host === 'app' &&
+      location.pathname === '/index.html' && /^ws:\/\/[a-z0-9.-]+:[1-9][0-9]{0,4}$/.test(options.uri);
     const prefix = 'sv.session.1:' + options.database + ':';
-    const storageKey = prefix + location.pathname;
-    const persist = location.protocol === 'https:' && options.uri === 'wss://' + location.host &&
-      version(location.pathname) && /^[a-z0-9-]+$/.test(options.database) &&
+    const storageKey = prefix + (desktop ? options.uri : location.pathname);
+    const persist = (desktop || (location.protocol === 'https:' && options.uri === 'wss://' + location.host &&
+      version(location.pathname))) && /^[a-z0-9-]+$/.test(options.database) &&
       (options.onlineAction === 'host' || options.onlineAction === 'join');
     const windowMs = 600_000, tick = 30_000;
     type Saved = { owner: string; token: string; until: number };
@@ -119,7 +123,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       read(storageKey);
       for (let i = localStorage.length - 1; i >= 0; --i) {
         const name = localStorage.key(i);
-        if (name && name !== storageKey && name.startsWith(prefix) && version(name.slice(prefix.length))) read(name);
+        if (!desktop && name && name !== storageKey && name.startsWith(prefix) && version(name.slice(prefix.length))) read(name);
       }
     } catch {} // Storage denied: only in-memory retry is possible.
     function write(value?: Saved) {
