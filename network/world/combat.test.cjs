@@ -133,9 +133,19 @@ const b3=again('B',4n)
 api.joinRoom(b3,{roomId:'alpha',intent:'join'})
 assert.deepEqual([me(b3).x,me(b3).z,me(b3).loadout,me(b3).equipment],[0,0,1,'sword'])
 
+// Automatic gear is worked out again on resume, for where everyone stands now.
+// Stand in for gear that B's rules picked while the creature was beside them.
+at(b3,5n); api.leave(b3)
+assert.equal(db.lastTile.identity.find(ids.B).manualEquipment,false)
+db.lastTile.identity.update({...db.lastTile.identity.find(ids.B),equipment:'drawn sword'})
+const b4=again('B',6n)
+api.joinRoom(b4,{roomId:'alpha',intent:'resume'})
+assert.deepEqual([me(b4).loadout,me(b4).equipment,me(b4).manualEquipment],[1,'sword',false])
+assert.deepEqual([me(a2).equipment,me(a2).manualEquipment],['bow',true],'gear picked by choice stays as it was')
+
 // A saved place lasts ten minutes.
-api.leave(b3)
-assert.throws(()=>api.joinRoom(again('B',4n+600_000_000n),{roomId:'alpha',intent:'resume'}),/Unavailable/)
+at(b4,7n); api.leave(b4)
+assert.throws(()=>api.joinRoom(again('B',7n+600_000_000n),{roomId:'alpha',intent:'resume'}),/Unavailable/)
 
 // At most 64 saved places: the one closest to expiring makes room.
 assert.equal(db.lastTile.count(),1)
