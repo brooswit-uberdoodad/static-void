@@ -62,5 +62,6 @@ do not replace pinned build inputs or commit machine paths in a shipping game.
 
 ## Ship outside the browser
 
-The solo desktop app and private LAN tools live in [packaging](packaging/README.md),
-apart from the Unity package and the world server.
+The desktop app, with solo play, LAN hosting and joining a server, lives in
+[packaging](packaging/README.md). It runs the same Unity build and world server
+as the web.

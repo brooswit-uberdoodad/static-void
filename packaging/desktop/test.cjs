@@ -1,81 +1,83 @@
 'use strict'
-// No Electron, listener, DB or actual keys.
-const assert=require('node:assert/strict')
-const {EventEmitter}=require('node:events')
-const vm=require('node:vm'),fs=require('node:fs'),path=require('node:path')
-const {access,page}=require('./authority.cjs')
-const read=f=>fs.readFileSync(path.resolve(__dirname,f),'utf8')
-const db='fixture-solo'
-async function test(){
-  const owner={id:2,mainFrame:{url:page}}
-  const event={sender:owner,senderFrame:owner.mainFrame}
-  let ready,exit,starts=0,stopped=0
-  const child={ready:new Promise(r=>ready=r),exited:new Promise(r=>exit=r),stop(){stopped++;exit();return this.exited}}
-  const local=access(owner,{start(...args){assert.equal(args.length,0);starts++;return child}},db)
-  await assert.rejects(local.start(event,'127.0.0.1'))
-  await assert.rejects(local.start(event,{token:'dummy'}))
-  await assert.rejects(local.start({...event,senderFrame:{url:page}}))
-  await assert.rejects(local.start({...event,sender:{id:2}}))
-  owner.mainFrame.url=page+'#extra'
-  await assert.rejects(local.start(event))
-  owner.mainFrame.url=page
-  assert.equal(starts,0)
-  const ws='ws://127.0.0.1:3000/v1/database/'+db+'/subscribe?compression=Gzip'
-  const ok=(url,method='GET',webContentsId=2)=>local.permit({url,method,webContentsId})
-  let api
-  function preload(href,main=true){
-    api=null
-    vm.runInNewContext(read('preload.cjs'),{process:{isMainFrame:main},location:{href},
-      require:n=>{assert.equal(n,'electron');return {contextBridge:{exposeInMainWorld(n,v){assert.equal(n,'staticVoidSolo');api=v}},
-        ipcRenderer:{invoke(channel,...args){assert.equal(channel,'staticvoid:solo');return local.start(event,...args)}}}}})
+// node packaging/desktop/test.cjs: the desktop app's server runner and menu
+// addresses, without Electron, SpacetimeDB or a network.
+const assert = require('node:assert/strict')
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path')
+const {EventEmitter} = require('node:events')
+const {localServer, lanAddresses} = require('./app/server.cjs')
+const {parseServer, gamePage} = require('./app/address.cjs')
+
+;(async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sv-desktop-'))
+  const module = path.join(tmp, 'bundle.js')
+  fs.writeFileSync(module, 'module')
+  function fixture({publishCode = 0, foreign = false, never = false, early = false} = {}) {
+    const runs = [], children = []
+    let up = foreign
+    const spawn = (file, args) => {
+      const child = new EventEmitter()
+      child.kill = () => setImmediate(() => { up = false; child.emit('exit', 0) })
+      runs.push([path.basename(file), args])
+      children.push(child)
+      if (file.includes('spacetimedb-cli')) setImmediate(() => child.emit('exit', publishCode))
+      else if (early) setImmediate(() => child.emit('exit', 1))
+      else if (!never) setTimeout(() => { up = true }, 5)
+      return child
+    }
+    const fetch = async url => { assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/v1\/ping$/); if (!up) throw Error('refused'); return {ok: true} }
+    const server = localServer({bin: '/bin-dir', module, worlds: path.join(tmp, 'worlds' + Math.random()), database: 'game',
+      spawn, fetch, wait: ms => new Promise(r => setTimeout(r, Math.min(ms, 2)))})
+    return {server, runs, children}
   }
-  preload(page,false);assert.equal(api,null)
-  preload('https://fixture.invalid');assert.equal(api,null)
-  preload(page);assert.deepEqual(Object.keys(api),['start'])
-  assert.throws(()=>api.start('localhost'))
-  const library={}, connections=[], messages=[]
-  const context={location:{href:page},LibraryManager:{library},mergeInto:Object.assign,UTF8ToString:x=>x,
-    SendMessage:(...v)=>messages.push(v),staticVoidSolo:api,StaticVoidNetworkReady:Promise.resolve(),
-    StaticVoidSpacetimeBridge:{connect:x=>connections.push(x)}}
-  vm.runInNewContext(read('../../Packages/com.brooswit.staticvoid/Runtime/Plugins/WebGL/StaticVoidSolo.jslib'),context)
-  library.StaticVoidSolo_Connect('Solo')
-  await new Promise(setImmediate)
-  assert.equal(starts,1);assert(!ok(ws));assert.equal(connections.length,0)
-  await assert.rejects(api.start())
-  ready()
-  await new Promise(setImmediate)
-  assert.equal(connections.length,1)
-  const conn=connections[0]
-  assert.equal(conn.uri,'ws://127.0.0.1:3000')
-  assert.equal(conn.database,db);assert.equal(conn.onlineAction,'host')
-  conn.onConnected({identity:'fixture'})
-  assert.equal(messages[0][1],'StaticVoidSession_OnConnected')
-  assert(ok(ws));assert(!ok(ws,'GET',3))
-  assert(ok('http://127.0.0.1:3000/v1/identity/websocket-token','POST'))
-  for(const url of [ws.replace('127.0.0.1','localhost'),ws.replace('127.0.0.1','192.168.1.2'),
-    ws.replace('3000','3001'),ws.replace(db,'wrong'),ws.replace('subscribe','sql'),ws.replace('ws:','wss:')])assert(!ok(url))
-  await local.stop();assert(!ok(ws));assert.equal(stopped,1)
-  console.log('PASS origin/frame/IPC, real preload and Unity Solo shim, fixed Host, gated subscription, stop')
-  const make=require('./local-child.cjs')
-  let killed=0
-  function spawn(file,args,options){
-    assert.equal(file,'/app/sidecar/standalone')
-    assert.equal(args[2],'127.0.0.1:3000')
-    assert.deepEqual(options.env,{})
-    const c=new EventEmitter()
-    c.kill=()=>{killed++;c.emit('exit')}
-    queueMicrotask(()=>c.emit('exit',1))
-    return c
+
+  // Solo: one server on loopback, the module published once into this version's world.
+  const a = fixture()
+  assert.deepEqual(await a.server.start('127.0.0.1'), {port: 3000, database: 'game'})
+  assert.equal(a.runs.length, 2)
+  const [[standalone, sargs], [cli, cargs]] = a.runs
+  assert.equal(standalone, 'spacetimedb-standalone')
+  assert.deepEqual(sargs.slice(0, 3), ['start', '--listen-addr', '127.0.0.1:3000'])
+  assert(sargs.includes('--data-dir') && sargs.includes('--jwt-priv-key-path') && sargs.includes('--jwt-pub-key-path'))
+  assert.equal(cli, 'spacetimedb-cli')
+  assert.deepEqual(cargs.slice(-3), ['--js-path', module, 'game'])
+  assert(cargs.includes('--delete-data=never'))
+  assert.equal(fs.readFileSync(path.join(a.server.root, 'published'), 'utf8'), a.server.version)
+  assert(fs.existsSync(path.join(a.server.root, 'private.pem')))
+  await a.server.start('127.0.0.1')
+  assert.equal(a.runs.length, 2, 'same bind keeps the running server')
+  // Hosting on the LAN restarts on every interface; the world is already published.
+  await a.server.start('0.0.0.0')
+  assert.equal(a.server.bind, '0.0.0.0')
+  assert.deepEqual(a.runs.map(r => r[0]), ['spacetimedb-standalone', 'spacetimedb-cli', 'spacetimedb-standalone'])
+  assert.equal(a.runs[2][1][2], '0.0.0.0:3000')
+  await a.server.stop()
+  assert.equal(a.server.bind, undefined)
+  console.log('PASS solo publishes once, LAN hosting rebinds, stop')
+
+  await assert.rejects(fixture({foreign: true}).server.start('127.0.0.1'), /already in use/)
+  await assert.rejects(fixture({publishCode: 1}).server.start('127.0.0.1'), /Could not set up the local world/)
+  await assert.rejects(fixture({early: true}).server.start('127.0.0.1'), /stopped while starting/)
+  const slow = fixture({never: true})
+  await assert.rejects(slow.server.start('127.0.0.1'), /did not start/)
+  assert.equal(slow.server.bind, undefined)
+  console.log('PASS port in use, publish failure, early exit and no answer')
+
+  assert.deepEqual(lanAddresses({lo: [{family: 'IPv4', address: '127.0.0.1', internal: true}],
+    eth0: [{family: 'IPv4', address: '192.168.1.20', internal: false}, {family: 'IPv6', address: 'fe80::1', internal: false}]}),
+    ['192.168.1.20'])
+
+  // Every page the menu opens is one the engine's WebGL bridge accepts, and nothing else parses.
+  const jslib = fs.readFileSync(path.join(__dirname, '../../Packages/com.brooswit.staticvoid/Runtime/Plugins/WebGL/StaticVoidSpacetimeBridge.jslib'), 'utf8')
+  const accepts = new RegExp(/var desktop = \/(.+)\/\.exec\(location\.search\)/.exec(jslib)[1].replace(/\\\\/g, '\\'))
+  for (const [text, host, port] of [['192.168.1.20', '192.168.1.20', 3000], [' My-PC.local:3001 ', 'my-pc.local', 3001]]) {
+    assert.deepEqual(parseServer(text), {host, port})
+    const page = new URL(gamePage('join', host, port, 'game'))
+    assert.equal(page.host, 'app'); assert.equal(page.pathname, '/index.html')
+    assert.match(page.search, accepts)
   }
-  const run=make({spawn,probe:()=>false,allowed:(h,p)=>h==='127.0.0.1'&&p===3000,
-    executable:'/app/sidecar/standalone',dataDir:'/dummy'})
-  assert.throws(()=>run.start({host:'0.0.0.0',port:3000}))
-  const first=run.start({host:'127.0.0.1',port:3000})
-  await assert.rejects(first.ready,/Early exit/)
-  const second=run.start({host:'127.0.0.1',port:3000})
-  const cancelled=assert.rejects(second.ready,/cancelled/)
-  await Promise.all([cancelled,second.stop(),second.stop()])
-  assert.equal(killed,1)
-  console.log('PASS early exit, stop during readiness, duplicate stop, fixed launch arguments')
-}
-test().catch(e=>{console.error(e);process.exitCode=1})
+  assert.match(new URL(gamePage('host', '127.0.0.1', 3000, 'game')).search, accepts)
+  for (const bad of ['', 'http://1.2.3.4', '1.2.3.4:0', '1.2.3.4:70000', 'a/b', '..', 'a..b', '[::1]:3000', 'x y'])
+    assert.equal(parseServer(bad), null, bad)
+  console.log('PASS LAN addresses, join address parsing, pages the WebGL bridge accepts')
+  fs.rmSync(tmp, {recursive: true, force: true})
+})().catch(error => { console.error(error); process.exit(1) })
