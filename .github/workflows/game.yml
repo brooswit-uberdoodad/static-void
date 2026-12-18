@@ -61,6 +61,7 @@ on:
       deploy: {type: boolean, default: true}
       staging-tailscale-tag: {type: string, default: "tag:ci", description: "Tailscale tag of the staging job's OIDC federated identity"}
       staging-check: {type: string, default: "", description: "If set (public or private), the staging environment's DEPLOY_CHECK must equal it or staging stops before connecting"}
+      smoke-host: {type: string, default: "", description: "If set (a name under .test whose first label is the database), run the deploy-free two-player browser smoke on it before staging; staging needs it to pass"}
     # GitHub binds environment secrets in a called workflow only for names the
     # caller passes by name. The caller names them (never `secrets: inherit`);
     # each value then comes from the environment of the job that uses it.
@@ -233,9 +234,43 @@ jobs:
         with: {name: "desktop-${{ matrix.platform }}", path: "${{ inputs.slug }}-${{ matrix.file }}", if-no-files-found: error}
 
   # Every push to main: deploy to staging and check it.
-  staging:
+  # Deploy-free browser smoke of the exact build, all on this runner: the site on
+  # https://SMOKE-HOST (127.0.0.1:443, a CA trusted only by the test browser),
+  # two browsers host and join through the landing page, and the server must
+  # confirm both players and a move. No secrets, no tailnet, no deploy.
+  smoke:
+    if: inputs.smoke-host != ''
+    permissions: {contents: read}
     needs: [server, web]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.deploy
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with: {repository: brooswit-uberdoodad/static-void, ref: "${{ inputs.engine-ref }}", path: engine, sparse-checkout: ci}
+      - uses: actions/setup-node@v6
+        with: {node-version: 22}
+      - uses: actions/download-artifact@v7
+        with: {name: web, path: artifacts/web}
+      - uses: actions/download-artifact@v7
+        with: {name: server, path: artifacts/server}
+      - name: Two-player browser smoke
+        env:
+          HOST: ${{ inputs.smoke-host }}
+          TITLE: ${{ inputs.title }}
+          SLUG: ${{ inputs.slug }}
+        run: |
+          command -v certutil >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq libnss3-tools; }
+          engine/ci/smoke/run.sh artifacts/web artifacts/server/bundle.js "$HOST" "$GITHUB_SHA" "$TITLE" "$GITHUB_REPOSITORY" "$SLUG" smoke
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with: {name: smoke, path: smoke, if-no-files-found: ignore}
+
+  staging:
+    needs: [server, web, smoke]
+    # Runs after a passing smoke, or with none configured; never after a failed one.
+    if: >-
+      !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.deploy &&
+      needs.server.result == 'success' && needs.web.result == 'success' &&
+      (needs.smoke.result == 'success' || (needs.smoke.result == 'skipped' && inputs.smoke-host == ''))
     environment: {name: staging, url: "https://${{ inputs.staging-host }}/"}
     # Only what the deploy needs: read the code, and an OIDC token for Tailscale.
     permissions: {contents: read, id-token: write}

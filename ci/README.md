@@ -37,6 +37,8 @@ jobs:
       staging-host: my-game-staging.example.com
       production-host: my-game.example.com
       staging-tailscale-tag: tag:my-game-ci
+      # Optional: the deploy-free browser smoke; its first label names the database.
+      smoke-host: my-game-smoke.test
       engine-ref: <commit>
 ```
 
@@ -54,6 +56,19 @@ module and the web build to staging, then checks that the landing page, the
 build and the database answer, in the caller's `staging` environment. It
 creates no release. Staging's download links point at the latest stable
 release.
+
+With `smoke-host` set, the `smoke` job runs between the build and staging,
+on the runner only: no secrets, no tailnet, no deploy. It serves the exact web
+build and module on `https://<smoke-host>` (127.0.0.1:443) laid out like a
+deploy (landing page, `versions/<sha>/game/`, `online.route`, `/v1` to
+SpacetimeDB 2.8.3), with a certificate from a CA made for that run and trusted
+only in the test browser's own certificate store. Two independent headless
+browsers then follow the landing page's Host and Join links, and it passes
+only when the server shows both players in one room and confirms a move by the
+host, and neither canvas is flat. Its screenshots and logs are kept as the
+`smoke` artifact. Staging waits for it, so a build that fails it never
+deploys. This needs a game whose browser route takes the page's own host over
+HTTPS, with the database named after its first label.
 
 Production only changes when someone publishes a stable (not pre-release)
 GitHub release on a commit that passed staging. The `production` job then
@@ -88,6 +103,8 @@ landing page links to that release.
   the staging job checks that `DEPLOY_CHECK`, the Tailscale identity and the
   SSH settings are all present, and stops without deploying if any is missing.
 - `landing.mjs` writes the landing page.
+- `smoke/run.sh` is the deploy-free two-player browser smoke (`serve.mjs`
+  is its HTTPS origin, `smoke.mjs` the browsers).
 - `server/package.sh` packages a stand-alone server for one platform.
 - `desktop/` is the fallback desktop app: a window on the production site.
   Games that pass `desktop-build: static-void` get the engine's desktop app
