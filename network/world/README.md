@@ -40,6 +40,11 @@ chunks loaded around the room's players.
 * `NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/combat.test.cjs` compiles
   the whole module against `fixtures/duel-rules.ts`, which leaves out
   `nextEntity`, then runs the real reducers with it.
+* A refused step (blocked cell, diagonal, too soon, downed) keeps the player in
+  the room; only a failed call ends the session. `NODE_PATH="$STATIC_VOID_SDK_ROOT"
+  node network/test-move-refusal.mjs WORLD_BUILD OVERLAY` drives the emitted Unity
+  adapter against these reducers, walks the host to a blocked cell, and checks
+  that the same host stays and then moves. Its onError disconnects, as Unity does.
 
 ## Ownership and protocol
 
