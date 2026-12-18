@@ -50,6 +50,7 @@ on:
       unity-build-method: {type: string, required: true}
       unity-output-arg: {type: string, default: "-staticVoidOutput"}
       unity-args: {type: string, default: ""}
+      unity-image: {type: string, default: "", description: "Unity editor Docker image for GameCI, pinned to a published tag and digest; empty uses GameCI's default"}
       server-build: {type: string, required: true}
       web-finish: {type: string, required: true}
       desktop-build: {type: string, default: ""}
@@ -136,6 +137,7 @@ jobs:
           customParameters: ${{ inputs.unity-output-arg }} /github/workspace/build/unity/out ${{ inputs.unity-args }}
           versioning: None
           allowDirtyBuild: true
+          customImage: ${{ inputs.unity-image }}
       - uses: actions/download-artifact@v7
         with: {name: server, path: build/server}
       - name: Finish web build

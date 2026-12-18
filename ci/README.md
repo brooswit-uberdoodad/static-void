@@ -18,6 +18,8 @@ jobs:
       title: My Game
       slug: my-game
       unity-build-method: MyGame.EditorBuild.BuildWeb
+      # GameCI's default tag may not be published for your editor version; pin one that is.
+      unity-image: unityci/editor:ubuntu-<editor>-webgl-<image>@sha256:<digest>
       server-build: ci/build-server.sh
       web-finish: ci/build-web.sh
       staging-host: my-game-staging.example.com
