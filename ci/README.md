@@ -15,12 +15,7 @@ jobs:
       UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
       UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
       UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-      # Deploy credentials only reach main pushes and releases.
-      TS_OAUTH_CLIENT_ID: ${{ github.event_name != 'pull_request' && secrets.TS_OAUTH_CLIENT_ID || '' }}
-      TS_OAUTH_SECRET: ${{ github.event_name != 'pull_request' && secrets.TS_OAUTH_SECRET || '' }}
-      LINODE_HOST: ${{ github.event_name != 'pull_request' && secrets.LINODE_HOST || '' }}
-      LINODE_USER: ${{ github.event_name != 'pull_request' && secrets.LINODE_USER || '' }}
-      LINODE_SSH_KEY: ${{ github.event_name != 'pull_request' && secrets.LINODE_SSH_KEY || '' }}
+      # Deploy secrets live on the staging and production environments.
     with:
       title: My Game
       slug: my-game
@@ -35,7 +30,8 @@ jobs:
 Every push and pull request builds the server module, the WebGL build, the
 desktop apps and the stand-alone servers. A push to main also publishes the
 module and the web build to staging, then checks that the landing page, the
-build and the database answer. It creates no release. Staging's download links point at the latest stable
+build and the database answer, in the caller's `staging` environment. It
+creates no release. Staging's download links point at the latest stable
 release.
 
 Production only changes when someone publishes a stable (not pre-release)
@@ -69,8 +65,13 @@ both staging and production.
 
 ## Secrets
 
-`UNITY_LICENSE`, `UNITY_EMAIL`, `UNITY_PASSWORD` (and `UNITY_SERIAL` for
-Pro), `TS_OAUTH_CLIENT_ID`, `TS_OAUTH_SECRET` (Tailscale OAuth client with
-tag `tag:ci`), `LINODE_HOST`, `LINODE_USER`, `LINODE_SSH_KEY`.
-Secrets set on the caller's `production` environment override the passed ones
-for the production deploy.
+Build secrets (organization or repository): `UNITY_LICENSE`, `UNITY_EMAIL`,
+`UNITY_PASSWORD` (and `UNITY_SERIAL` for Pro).
+
+Deploy secrets go on the caller's `staging` and `production` environments,
+each with its own deploy identity, so the staging job can never reach
+production's web root or database: `TS_OAUTH_CLIENT_ID`, `TS_OAUTH_SECRET`
+(Tailscale OAuth client with tag `tag:ci`), `LINODE_HOST`, `LINODE_USER`,
+`LINODE_SSH_KEY`, and `LINODE_HOST_KEY` (the server's `known_hosts` line,
+checked out of band; the jobs never trust a key learned at deploy time).
+Environment secrets override anything the caller passes in.

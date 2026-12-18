@@ -26,8 +26,10 @@
 # `unity-output-arg`. Unity's export lands in build/unity/out.
 #
 # Secrets: UNITY_LICENSE, UNITY_EMAIL, UNITY_PASSWORD, optional UNITY_SERIAL
-# for builds; TS_OAUTH_CLIENT_ID, TS_OAUTH_SECRET, LINODE_HOST, LINODE_USER and
-# LINODE_SSH_KEY only for deploys (callers pass them only on main pushes).
+# for builds. Deploy secrets (TS_OAUTH_CLIENT_ID, TS_OAUTH_SECRET, LINODE_HOST,
+# LINODE_USER, LINODE_SSH_KEY and LINODE_HOST_KEY, a known_hosts line) belong
+# on the caller's `staging` and `production` environments, each with its own
+# deploy identity; environment secrets override anything passed in.
 name: Static Void game
 
 on:
@@ -55,6 +57,7 @@ on:
       LINODE_HOST: {required: false}
       LINODE_USER: {required: false}
       LINODE_SSH_KEY: {required: false}
+      LINODE_HOST_KEY: {required: false}
 
 permissions:
   contents: write
@@ -197,6 +200,7 @@ jobs:
   staging:
     needs: [server, web]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.deploy
+    environment: {name: staging, url: "https://${{ inputs.staging-host }}/"}
     concurrency: {group: "static-void-staging-${{ github.repository }}", cancel-in-progress: false}
     runs-on: ubuntu-24.04
     env:
@@ -224,10 +228,13 @@ jobs:
       - name: Set up SSH
         env:
           KEY: ${{ secrets.LINODE_SSH_KEY }}
+          HOST_KEY: ${{ secrets.LINODE_HOST_KEY }}
         run: |
+          # The server's host key is pinned in a secret (a known_hosts line), never learned at deploy time.
+          [ -n "$HOST_KEY" ] || { echo "::error::LINODE_HOST_KEY is not set"; exit 1; }
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
           printf '%s\n' "$KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
-          ssh-keyscan -T 20 "$LINODE_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf '%s\n' "$HOST_KEY" > ~/.ssh/known_hosts && chmod 600 ~/.ssh/known_hosts
       - name: Deploy staging
         run: engine/ci/deploy/ship.sh "${{ inputs.staging-host }}"
       - name: Check staging
@@ -276,10 +283,13 @@ jobs:
       - name: Set up SSH
         env:
           KEY: ${{ secrets.LINODE_SSH_KEY }}
+          HOST_KEY: ${{ secrets.LINODE_HOST_KEY }}
         run: |
+          # The server's host key is pinned in a secret (a known_hosts line), never learned at deploy time.
+          [ -n "$HOST_KEY" ] || { echo "::error::LINODE_HOST_KEY is not set"; exit 1; }
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
           printf '%s\n' "$KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
-          ssh-keyscan -T 20 "$LINODE_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf '%s\n' "$HOST_KEY" > ~/.ssh/known_hosts && chmod 600 ~/.ssh/known_hosts
       - name: Deploy production
         run: engine/ci/deploy/ship.sh "${{ inputs.production-host }}"
       - name: Check production
