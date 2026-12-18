@@ -11,7 +11,7 @@ export TMPDIR="$out" DOTNET_CLI_HOME="$out" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET
 pkg=Packages/com.brooswit.staticvoid
 sample="$pkg/Samples~/WorldSurvey"
 mkdir "$out/src"
-cp network/world/{index,survey,structures,terrain,dungeon,layouts}.ts "$out/src/"
+cp network/world/{index,survey,structures,terrain,dungeon,layouts,rules}.ts "$out/src/"
 if [[ "$sourceDir" == --seam-retry ]]; then
   [[ $# == 1 ]] || exit 2
   # Standalone synthetic collision replay; no generated game inputs required.

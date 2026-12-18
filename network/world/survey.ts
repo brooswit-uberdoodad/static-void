@@ -77,10 +77,18 @@ export function materialize(roomId:string, cx:number, cz:number) {
     heights:heights(field,cx,cz,size),tiles});
 }
 
-export function blocked(payload:string,x:number,z:number) {
+export function tilesOf(payload:string):Tile[] {
   const chunk=JSON.parse(payload) as {format:number,catalog:string,tiles:Tile[]};
   if(chunk.format!==catalog.format || chunk.catalog!==hash) throw Error('Collision contract mismatch');
-  return chunk.tiles.some(p=>{
+  return chunk.tiles;
+}
+
+export function blocked(payload:string,x:number,z:number) {
+  return solid(tilesOf(payload),x,z);
+}
+
+export function solid(tiles:Tile[],x:number,z:number) {
+  return tiles.some(p=>{
     const d=definitions.get(p.id)!;
     const rotated=(p.turns&1)!==0;
     return d.solidHeight>0 && Math.abs(x-p.x)<=(rotated?d.halfZ:d.halfX)
