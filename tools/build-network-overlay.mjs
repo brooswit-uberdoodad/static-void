@@ -84,7 +84,7 @@ try {
       const vendor = '../'.repeat(2 + (rel ? rel.split('/').length : 0)) + 'vendor/spacetimedb-2.8.3/index.browser.mjs'
       let text = await readFile(file, 'utf8')
       text = text.replaceAll('from "spacetimedb"', `from "${vendor}"`).replaceAll("from 'spacetimedb'", `from '${vendor}'`)
-      text = text.replaceAll(/from (['"])(\.\.?\/[^'"]+?)(\1)/g, (_m, q, path) => `from ${q}${path.endsWith('.js') ? path : `${path}.js`}${q}`)
+      text = text.replaceAll(/from (['"])(\.\.?\/[^'"]+?)(\1)/g, (_m, q, path) => `from ${q}${/\.m?js$/.test(path) ? path : `${path}.js`}${q}`)
       await writeFile(file, text)
       client.push('network/client/' + path)
     }
