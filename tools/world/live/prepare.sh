@@ -12,7 +12,7 @@ mkdir -p "$dest"/{Assets/{Editor,Plugins/WebGL,Resources,WebGLTemplates/SurveyV1
 src="../../../Packages/$pkg"
 mkdir -p "$dest/Packages/$pkg/Runtime"
 cp "$src"/{package.json,Runtime}.meta "$src/package.json" "$dest/Packages/$pkg/"
-cp "$src"/Runtime/{Brooswit.StaticVoid.Runtime.asmdef,StreamedWorld.cs,GridReplay.cs}{,.meta} "$dest/Packages/$pkg/Runtime/"
+cp "$src"/Runtime/{Brooswit.StaticVoid.Runtime.asmdef,StreamedWorld.cs,StaticVoidRenderProbe.cs,GridReplay.cs}{,.meta} "$dest/Packages/$pkg/Runtime/"
 cp -R "$src/Samples~/WorldSurvey" "$dest/Assets/"
 for input in Tiles.json Survey.shader; do
   mv "$dest/Assets/WorldSurvey/$input" "$dest/Assets/WorldSurvey/$input.meta" "$dest/Assets/Resources/"

@@ -112,6 +112,7 @@ namespace StaticVoid
         // One console line per change of outcome, so a browser log shows whether
         // the streamed world was drawn without a line for every frame.
         string reported;
+        bool probed;
         void Report(string line)
         {
             if (line == reported) return;
@@ -158,6 +159,8 @@ namespace StaticVoid
                 Placed?.Invoke(chunk,tile.transform,definitions);
             }
             Report("Static Void world drawn: " + cache.Count + " chunk meshes in room " + room);
+            // Diagnostic: once, log what the cameras draw of this world.
+            if (!probed) { probed = true; gameObject.AddComponent<StaticVoidRenderProbe>(); }
             Positioned?.Invoke(frame.x,frame.z);
         }
 
