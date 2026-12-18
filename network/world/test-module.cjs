@@ -13,19 +13,30 @@ module.exports = function testModule(out) {
       update:r=>{assert(data.has(r[name])); data.set(r[name],r)}
     }, insert:r=>{assert(!data.has(r[name])); data.set(r[name],r)}, count:()=>data.size}
   }
-  const db = {explorer:rows('identity'),chunk:rows('key')}
+  const db = {explorer:rows('identity'),chunk:rows('key'),player:rows('identity'),
+    entity:rows('roomId'),entityClock:rows('roomId'),reaction:rows('roomId')}
   const last = (...args)=>args.at(-1)
-  const column = {primaryKey:()=>null}
+  const column = new Proxy({}, {get:()=>()=>column})
   const server = {
-    table:()=>null, SenderError:Error, t:new Proxy({}, {get:()=>()=>column}),
+    table:()=>({}), SenderError:Error, t:new Proxy({}, {get:()=>()=>column}),
+    ScheduleAt:{interval:micros=>({interval:micros})},
     schema:()=>({reducer:last,view:last,clientDisconnected:last})
   }
+  // ctx.from.TABLE.where(row=>row.COLUMN.eq(value)).build() over the in-memory rows.
+  const equal = (a,b)=>a===b || (a?.isEqual?.(b) ?? false)
+  const from = new Proxy({}, {get:(_,name)=>({where:pick=>({build:()=>[...db[name].iter()].filter(r=>
+    pick(new Proxy({}, {get:(_,column)=>({eq:value=>equal(r[column],value)})})))})})})
   const api = {}
   const source = fs.readFileSync(path.join(out,'src/index.ts'),'utf8')
   const js = ts.transpileModule(source, {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText
   const survey=require(path.join(out,'check/survey.js'))
+  const rules={}
+  const rulesJs=ts.transpileModule(fs.readFileSync(path.join(out,'src/rules.ts'),'utf8'),
+    {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText
+  new Function('require','exports',rulesJs)(id=>{throw Error('rules.ts imports '+id)},rules)
   new Function('require','exports',js)(id=>{
     if(id==='spacetimedb/server')return server
+    if(id==='./rules')return rules
     assert.equal(id,'./survey')
     return survey
   },api)
@@ -37,7 +48,11 @@ module.exports = function testModule(out) {
   function client(sender){
     const hex=(++connections).toString(16).padStart(32,'0')
     const connectionId=Object.freeze({isEqual:id=>id===connectionId,toHexString:()=>hex})
-    return {db,sender,connectionId,newUuidV4,timestamp:{microsSinceUnixEpoch:1n}}
+    return {db,from,sender,connectionId,newUuidV4,timestamp:{microsSinceUnixEpoch:1n}}
   }
-  return {api, client, db, survey}
+  // The module's own scheduled calls: no connection, sent by the database.
+  const databaseIdentity={isEqual:id=>id===databaseIdentity}
+  const timer=micros=>({db,from,sender:databaseIdentity,databaseIdentity,connectionId:null,
+    timestamp:{microsSinceUnixEpoch:micros}})
+  return {api, client, timer, db, survey, rules}
 }

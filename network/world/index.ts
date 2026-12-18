@@ -1,18 +1,108 @@
-// Opt-in disposable survey module only. No migration of the hosted game.
-import {schema, table, t, SenderError, type ReducerCtx} from 'spacetimedb/server';
-import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked} from './survey';
+// The world server: streamed terrain and structures, the players exploring it,
+// and an optional creature per room driven by the game's rules.ts.
+import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx} from 'spacetimedb/server';
+import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid} from './survey';
+import * as rules from './rules';
+import type {Cell, Ground} from './rules';
 
 const explorer = table({name:'explorer', public:false}, {
   identity:t.identity().primaryKey(), connection:t.connectionId(), roomId:t.string(),
   x:t.i32(), z:t.i32(), nextStep:t.u64(),
   // Empty only for unsequenced explorers. Never change modes in place.
-  joinId:t.string(), processed:t.u32()
+  joinId:t.string(), processed:t.u32(),
+  // Server clock for the game's attack recovery. Never subscribed.
+  readyAt:t.u64()
 });
 const row = () => ({key:t.string().primaryKey(),roomId:t.string(),payload:t.string()});
 const chunk = table({name:'chunk',public:false},row());
-const db = schema({explorer,chunk});
+// What other players in the room may see: position and game state, never the
+// connection, sequence keys or server clock kept on explorer. explorer's x,z
+// is the source; every move writes both rows in the same transaction.
+const playerRow = () => ({
+  identity:t.identity().primaryKey(), roomId:t.string(), x:t.i32(), z:t.i32(),
+  health:t.u32(), loadout:t.u32(), equipment:t.string(), actionSeq:t.u32().name('action_seq'),
+  manualEquipment:t.bool().name('manual_equipment')
+});
+const player = table({name:'player', public:false}, playerRow());
+// One creature per room for now. A revision names one observed state.
+const entityRow = () => ({
+  roomId:t.string().primaryKey(), x:t.i32(), z:t.i32(), health:t.u32(), revision:t.u32()
+});
+const entity = table({name:'entity', public:false}, entityRow());
+const entityClock = table({name:'entity_clock', public:false}, {
+  scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
+});
+// First eligible hit in server reducer order wins the next turn. Not client writable.
+const reaction = table({name:'reaction', public:false}, {
+  roomId:t.string().primaryKey(), target:t.identity(), armedAt:t.u64()
+});
+const db = schema({explorer,chunk,player,entity,entityClock,reaction});
 export default db;
 type Context = ReducerCtx<typeof db.schemaType>;
+type Equipped = {loadout:number, equipment:string, manualEquipment:boolean};
+type Player = NonNullable<ReturnType<Context['db']['player']['identity']['find']>>;
+
+// Every room starts its players at the world origin.
+const origin:Cell = {x:0, z:0};
+const same = (a:Cell, b:Cell) => a.x===b.x && a.z===b.z;
+const inRoom = (ctx:Context, roomId:string) => [...ctx.db.player.iter()].filter(p=>p.roomId===roomId);
+
+// Collision over the chunks loaded for this room. A footprint can reach across
+// a chunk edge, so a cell needs its chunk and all eight neighbours loaded.
+function ground(ctx:Context, roomId:string):Ground {
+  const cache = new Map<string, ReturnType<typeof tilesOf> | undefined>();
+  const tiles = (cx:number, cz:number) => {
+    const key = roomId+':'+cx+':'+cz;
+    if (!cache.has(key)) {
+      const row = ctx.db.chunk.key.find(key);
+      cache.set(key, row ? tilesOf(row.payload) : undefined);
+    }
+    return cache.get(key);
+  };
+  return {walkable(x, z) {
+    if (!Number.isInteger(x) || !Number.isInteger(z)) return false;
+    const cx = Math.floor(x/size), cz = Math.floor(z/size);
+    for (let i=cx-1; i<=cx+1; i++) for (let j=cz-1; j<=cz+1; j++) {
+      const list = tiles(i,j);
+      if (!list || solid(list,x,z)) return false;
+    }
+    return true;
+  }};
+}
+
+// Breadth-first over walkable cells from a start, skipping occupied cells.
+// Fixed south/east/north/west order breaks distance ties. Bounded probes.
+function freeCell(from:Cell, occupied:Cell[], g:Ground):Cell|undefined {
+  const key = (c:Cell) => c.x+','+c.z;
+  const taken = new Set(occupied.map(key));
+  if (!g.walkable(from.x,from.z)) return;
+  const queue:Cell[] = [{x:from.x,z:from.z}];
+  const seen = new Set([key(from)]);
+  for (let i=0; i<queue.length && i<=taken.size; i++) {
+    const c = queue[i];
+    if (!taken.has(key(c))) return c;
+    for (const [dx,dz] of [[0,-1],[1,0],[0,1],[-1,0]]) {
+      const next = {x:c.x+dx, z:c.z+dz};
+      if (!seen.has(key(next)) && g.walkable(next.x,next.z)) { seen.add(key(next)); queue.push(next); }
+    }
+  }
+}
+
+// One clock only while a live creature has a live player. A disconnected or
+// downed last player must not leave a periodic job behind.
+function syncClock(ctx:Context, roomId:string) {
+  const running = ctx.db.entityClock.roomId.find(roomId);
+  const needed = rules.turnMicros > 0n && !!ctx.db.entity.roomId.find(roomId)?.health &&
+    inRoom(ctx,roomId).some(p=>p.health>0);
+  if (running && !needed) ctx.db.entityClock.roomId.delete(roomId);
+  if (!running && needed)
+    ctx.db.entityClock.insert({roomId,scheduledId:0n,scheduledAt:ScheduleAt.interval(rules.turnMicros)});
+}
+
+// Keep automatic equipment in step with where everyone stands.
+function equip(p:Equipped, at:Cell, creature?:Cell):string {
+  return p.manualEquipment ? p.equipment : rules.equipmentFor(p.loadout, at, creature);
+}
 
 // All writes, including eviction, share the position transaction. Two rooms
 // times four players times nine rows is the absolute residency limit.
@@ -35,8 +125,26 @@ function join(ctx:Context, roomId:string, intent:string, sequenced:boolean) {
   const count = [...ctx.db.explorer.iter()].filter(p=>p.roomId===roomId).length;
   if (count >= maxPlayers || (intent==='host') !== (count===0)) throw new SenderError('Unavailable');
   const joinId = sequenced ? ctx.newUuidV4().toString() : '';
-  ctx.db.explorer.insert({identity:ctx.sender,connection,roomId,x:0,z:0,nextStep:0n,joinId,processed:0});
+  ctx.db.explorer.insert({identity:ctx.sender,connection,roomId,...origin,nextStep:0n,joinId,processed:0,readyAt:0n});
   update(ctx,roomId,joinBudget);
+  if (intent === 'host') {
+    // A new host starts a fresh encounter. Chunks are loaded, so ground is known.
+    ctx.db.reaction.roomId.delete(roomId);
+    ctx.db.entityClock.roomId.delete(roomId);
+    const old = ctx.db.entity.roomId.find(roomId);
+    const next = rules.initialEntity(origin, ground(ctx,roomId));
+    if (next) {
+      if (!ground(ctx,roomId).walkable(next.x,next.z) || same(next,origin))
+        throw new SenderError('Invalid creature spawn');
+      const value = {roomId,x:next.x,z:next.z,health:next.health,revision:(old?.revision ?? 0) + 1};
+      if (old) ctx.db.entity.roomId.update(value); else ctx.db.entity.insert(value);
+    } else if (old) ctx.db.entity.roomId.delete(roomId);
+  }
+  const creature = ctx.db.entity.roomId.find(roomId);
+  ctx.db.player.insert({identity:ctx.sender, roomId, ...origin, health:rules.initialPlayerHealth,
+    loadout:0, equipment:rules.equipmentFor(0, origin, creature?.health ? creature : undefined),
+    actionSeq:0, manualEquipment:false});
+  syncClock(ctx,roomId);
 }
 
 export const joinRoom = db.reducer({roomId:t.string(),intent:t.string()},
@@ -69,7 +177,13 @@ function step(ctx:Context, dx:number, dy:number, input?:{joinId:string,sequence:
   // at the next cardinal step, including children over a chunk boundary.
   for (const c of windowFor(p))
     if (blocked(ctx.db.chunk.key.find(c.key)!.payload,x,z)) return refuse('Blocked cell');
+  const self = ctx.db.player.identity.find(ctx.sender)!;
+  if (!self.health) return refuse('Downed');
+  const creature = ctx.db.entity.roomId.find(p.roomId);
+  const live = creature?.health ? creature : undefined;
+  if (live && live.x===x && live.z===z) return refuse('Blocked cell');
   ctx.db.explorer.identity.update({...p,x,z,processed,nextStep:now+100000n});
+  ctx.db.player.identity.update({...self,x,z,equipment:equip(self,{x,z},live)});
   if (Math.floor(x/size)!==Math.floor(p.x/size) || Math.floor(z/size)!==Math.floor(p.z/size))
     update(ctx,p.roomId,crossingBudget);
 }
@@ -82,7 +196,12 @@ export const leave = db.clientDisconnected(ctx=>{
   const p = ctx.db.explorer.identity.find(ctx.sender);
   if (!p || !ctx.connectionId || !p.connection.isEqual(ctx.connectionId)) return;
   ctx.db.explorer.identity.delete(ctx.sender);
+  ctx.db.player.identity.delete(ctx.sender);
+  const pending = ctx.db.reaction.roomId.find(p.roomId);
+  if (pending && !inRoom(ctx,p.roomId).some(q=>q.identity.isEqual(pending.target)))
+    ctx.db.reaction.roomId.delete(p.roomId);
   update(ctx,p.roomId,0);
+  syncClock(ctx,p.roomId);
 });
 
 export const myChunks = db.view({name:'my_chunks',public:true},t.array(t.row('VisibleChunk',row())),ctx=>{
@@ -105,4 +224,141 @@ export const myPositionV1 = db.view({name:'my_position_v1',public:true},
     if (!p?.joinId) return [];
     const {roomId,connection,joinId,processed,x,z} = p;
     return [{roomId,connection,joinId,processed,x,z}];
+  });
+
+// The creature's turn. A hit it took earlier may arm one reaction against that
+// player; otherwise it may take one cardinal step. Never both in one turn.
+export const entityTurn = db.reducer({onSchedule:entityClock}, {clock:entityClock.rowType}, (ctx,{clock}) => {
+  if (ctx.connectionId !== null || !ctx.sender.isEqual(ctx.databaseIdentity))
+    throw new SenderError('server timer only');
+  const {roomId} = clock;
+  if (ctx.db.entityClock.roomId.find(roomId)?.scheduledId !== clock.scheduledId) return;
+  const current = ctx.db.entity.roomId.find(roomId);
+  const players = inRoom(ctx,roomId);
+  if (!current?.health || !players.length) return;
+  const g = ground(ctx,roomId);
+  const pending = ctx.db.reaction.roomId.find(roomId);
+  if (pending) {
+    if (ctx.timestamp.microsSinceUnixEpoch <= pending.armedAt) return;
+    ctx.db.reaction.roomId.delete(roomId);
+    const target = ctx.db.player.identity.find(pending.target);
+    if (target?.roomId === roomId && target.health) {
+      const damage = rules.counterDamage(current,target,g);
+      if (damage > 0) {
+        const health = Math.max(0,target.health-damage);
+        ctx.db.player.identity.update({...target,health});
+        if (!health) syncClock(ctx,roomId);
+        return;
+      }
+    }
+  }
+  const dest = rules.entityStep(current, players.filter(p=>p.health>0).map(({x,z})=>({x,z})), g);
+  if (!dest) return;
+  if (Math.abs(dest.x-current.x)+Math.abs(dest.z-current.z)!==1 || !g.walkable(dest.x,dest.z) ||
+      players.some(p=>same(p,dest))) return;
+  ctx.db.entity.roomId.update({...current,x:dest.x,z:dest.z,revision:current.revision+1});
+  for (const p of players) {
+    if (!p.health) continue;
+    const equipment = equip(p,p,dest);
+    if (equipment !== p.equipment) ctx.db.player.identity.update({...p,equipment});
+  }
+});
+
+// One sequence stream per player. Choice zero is the primary action; other
+// choices pick a loadout, then equipment, or ask the game for an encounter step.
+export const actionIntent = db.reducer({sequence:t.u32(), choice:t.u32()}, (ctx,{sequence,choice}) => {
+  const actor = ctx.db.player.identity.find(ctx.sender);
+  const lease = ctx.db.explorer.identity.find(ctx.sender);
+  if (!actor || !lease || !ctx.connectionId || !lease.connection.isEqual(ctx.connectionId))
+    throw new SenderError('Not an active player');
+  if (sequence !== actor.actionSeq + 1) return;
+  const {roomId} = actor;
+  const current = ctx.db.entity.roomId.find(roomId);
+  if (!current) return;
+  const g = ground(ctx,roomId);
+  const request = choice ? rules.encounterRequest?.(choice) : undefined;
+  if (request === 'recover') {
+    if (actor.health) return;
+    const others = inRoom(ctx,roomId).filter(p=>!p.identity.isEqual(actor.identity));
+    const point = freeCell(origin, [...others, ...(current.health ? [current] : [])], g);
+    if (!point) return;
+    ctx.db.player.identity.update({...actor,...point,equipment:equip(actor,point,current.health ? current : undefined),
+      health:rules.initialPlayerHealth,actionSeq:sequence});
+    moveExplorer(ctx,actor.identity,point);
+    syncClock(ctx,roomId);
+    return;
+  }
+  if (!actor.health) return;
+  if (request === 'next') {
+    if (current.health) return;
+    const players = inRoom(ctx,roomId);
+    const next = rules.nextEntity
+      ? rules.nextEntity(origin, {x:actor.x,z:actor.z}, players.map(({x,z})=>({x,z})), g)
+      : rules.initialEntity(origin, g);
+    if (!next?.health || !g.walkable(next.x,next.z)) return;
+    const point = freeCell(next, players, g);
+    if (!point) return;
+    // Replace only the defeated creature. Never heal the room or reset anyone's recovery.
+    ctx.db.reaction.roomId.delete(roomId);
+    ctx.db.entity.roomId.update({...current,...point,health:next.health,revision:current.revision+1});
+    for (const p of players) {
+      const actionSeq = p.identity.isEqual(actor.identity) ? sequence : p.actionSeq;
+      const equipment = p.health ? equip(p,p,point) : p.equipment;
+      if (actionSeq !== p.actionSeq || equipment !== p.equipment)
+        ctx.db.player.identity.update({...p,equipment,actionSeq});
+    }
+    syncClock(ctx,roomId);
+    return;
+  }
+  if (!current.health) return;
+  if (choice) {
+    if (!actor.loadout) {
+      if (!rules.validLoadout(choice)) return;
+      ctx.db.player.identity.update({...actor,loadout:choice,
+        equipment:rules.equipmentFor(choice,actor,current),actionSeq:sequence});
+    } else {
+      const equipment = rules.selectEquipment(actor.loadout, choice);
+      if (!equipment || (actor.manualEquipment && equipment === actor.equipment)) return;
+      ctx.db.player.identity.update({...actor,equipment,manualEquipment:true,actionSeq:sequence});
+    }
+    return; // selection never spends or resets attack recovery
+  }
+  if (!actor.loadout) return;
+  ctx.db.player.identity.update({...actor,actionSeq:sequence});
+  const now = ctx.timestamp.microsSinceUnixEpoch;
+  if (now < lease.readyAt) return;
+  const hit = rules.primaryAction(actor, current);
+  const {health, cooldownMicros} = typeof hit === 'number' ? {health:hit, cooldownMicros:0n} : hit;
+  if (health === current.health) return;
+  if (cooldownMicros > 0n) ctx.db.explorer.identity.update({...lease,readyAt:now+cooldownMicros});
+  ctx.db.entity.roomId.update({...current,health,revision:current.revision+1});
+  if (!health) {
+    ctx.db.reaction.roomId.delete(roomId);
+    ctx.db.entityClock.roomId.delete(roomId);
+  } else if (health < current.health && rules.turnMicros > 0n && rules.counterDamage(current,actor,g) > 0 &&
+             !ctx.db.reaction.roomId.find(roomId)) {
+    ctx.db.reaction.insert({roomId,target:actor.identity,armedAt:now});
+  }
+});
+
+// A recovered player stands up on a free cell, which can sit in another chunk.
+function moveExplorer(ctx:Context, identity:Player['identity'], at:Cell) {
+  const p = ctx.db.explorer.identity.find(identity)!;
+  ctx.db.explorer.identity.update({...p,x:at.x,z:at.z});
+  if (Math.floor(at.x/size)!==Math.floor(p.x/size) || Math.floor(at.z/size)!==Math.floor(p.z/size))
+    update(ctx,p.roomId,crossingBudget);
+}
+
+// Sender-scoped: everyone in my room, filtered on the server.
+export const playersInMyRoom = db.view({name:'players_in_my_room', public:true},
+  t.array(t.row('PlayerInMyRoom', playerRow())), ctx => {
+    const self = ctx.db.player.identity.find(ctx.sender);
+    return self ? ctx.from.player.where(row=>row.roomId.eq(self.roomId)).build()
+                : ctx.from.player.where(row=>row.identity.eq(ctx.sender)).build();
+  });
+
+export const entityInMyRoom = db.view({name:'entity_in_my_room', public:true},
+  t.array(t.row('VisibleEntity', entityRow())), ctx => {
+    const self = ctx.db.player.identity.find(ctx.sender);
+    return ctx.from.entity.where(row=>row.roomId.eq(self?.roomId ?? '')).build();
   });

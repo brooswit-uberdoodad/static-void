@@ -1,9 +1,34 @@
-# World survey — opt-in module and Unity sample
+# World server and Unity sample
 
-This is a **separate disposable SpacetimeDB 2.8.3 game module**. Use no existing
+This is the engine's world server: a **disposable SpacetimeDB 2.8.3 game module**. Use no existing
 database, profiles or saves. Neither the default hosted schema nor the existing
 dungeon scene is changed. There is one module for local and networked roles,
 not two algorithms. This sample does not install a sidecar or change a launcher.
+
+## Players, creatures and game rules
+
+The world server also keeps each room's players and an optional creature.
+`rules.ts` holds the game's rules; the default has no creature and no combat,
+so players only explore. A game supplies its own `rules.ts` with the same
+exports (build with `STATIC_VOID_RULES=/absolute/path/rules.ts`). Its cells
+are world cells `{x,z}`, and `Ground.walkable(x,z)` answers collision from the
+chunks loaded around the room's players.
+
+* Joining adds a `player` row at the origin with the game's starting health.
+  The first player to host a room places a fresh creature from
+  `initialEntity`. Moves refuse the creature's cell and are refused while
+  downed.
+* `actionIntent(sequence, choice)`: choice 0 is the primary action, with an
+  optional recovery time. Other choices pick a loadout, then equipment, or ask
+  the game for `recover` (a downed player stands up near the start) or `next`
+  (replace a defeated creature).
+* While a live creature has a live player, a scheduled turn runs every
+  `turnMicros`: one counter against the last player who hit it, or one
+  cardinal step from `entityStep`.
+* Views `players_in_my_room` and `entity_in_my_room` are sender-scoped. Player
+  rows carry position and game state, never connections or server clocks.
+* `node network/world/combat.test.cjs` runs the real reducers with
+  `fixtures/duel-rules.ts`.
 
 ## Ownership and protocol
 
