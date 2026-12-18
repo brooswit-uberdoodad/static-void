@@ -78,7 +78,12 @@ async function player(name, link) {
   page.sent = 0
   page.on('pageerror', e => errors.push(`${name}: ${e.message}`))
   page.on('console', m => console.log(`[${name}] ${m.text()}`))
-  page.on('websocket', ws => ws.on('framesent', () => page.sent++))
+  page.on('websocket', ws => {
+    console.log(`[${name}] websocket open ${ws.url().replace(/\?.*/, '')}`)
+    ws.on('framesent', () => page.sent++)
+    ws.on('socketerror', e => console.log(`[${name}] websocket error: ${e}`))
+    ws.on('close', () => console.log(`[${name}] websocket closed after ${page.sent} messages sent`))
+  })
   await page.goto(site)
   for (const [text, mode] of [['Host an online game', 'host'], ['Join an online game', 'join']]) {
     const href = await page.getByRole('link', {name: text}).getAttribute('href')
@@ -165,6 +170,9 @@ try {
 } catch (e) {
   for (const [name, page] of Object.entries(pages)) await capture(page, `${name}-at-failure`)
   console.log(`server rows at failure: ${JSON.stringify(players())}`)
+  // The module's errors and warnings, here too, since the artifact may be out of reach.
+  const notes = moduleLog().split('\n').filter(l => /ERROR|WARN|panic/.test(l))
+  console.log(`module errors and warnings (${notes.length}):\n${notes.slice(-40).join('\n')}`)
   if (errors.length) console.log(`page errors:\n${errors.join('\n')}`)
   throw e
 } finally {
