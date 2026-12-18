@@ -18,7 +18,10 @@ namespace UnityEngine
         public void Rotate(float x,float y,float z,Space s) {}
         public void SetParent(Transform t,bool b) {}
         public Vector3 TransformPoint(Vector3 v) => v;
+        public T GetComponent<T>() where T : class => null;
     }
+    public class Camera { public bool isActiveAndEnabled; public static int allCamerasCount; }
+    public static class Debug { public static void Log(object message) {} }
     public enum PrimitiveType { Capsule }
     public enum Space { World }
     public class Collider { public bool enabled; }
@@ -58,6 +61,7 @@ namespace UnityEngine
     public static class Mathf {
         public static int Abs(int n) => System.Math.Abs(n);
         public static float Clamp(float v,float a,float b) => v;
+        public static float Max(float a,float b) => System.Math.Max(a,b);
     }
     public static class JsonUtility { public static T FromJson<T>(string s) where T:new() => new T(); }
     public static class Application { public static string absoluteURL; }

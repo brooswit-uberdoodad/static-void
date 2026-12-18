@@ -67,14 +67,14 @@ namespace StaticVoid
         // Match the module's half-open cells, including negative coordinates.
         static int ChunkAt(int cell) => (int)Math.Floor((double)cell / Size);
 
-        bool ValidWindow(Frame frame, Dictionary<Vector2Int,ChunkData> window)
+        string Rejection(Frame frame, Dictionary<Vector2Int,ChunkData> window)
         {
             const int limit = 9_999_800; // network/world/index.ts: confirmed position, not halo
             const int stride = Size + 1;
             if (string.IsNullOrEmpty(frame.roomId) || frame.chunks?.Length != 9 ||
                 (room != null && room != frame.roomId) || catalogHash == null ||
                 frame.x < -limit || frame.x > limit || frame.z < -limit || frame.z > limit)
-                return false;
+                return "frame header";
 
             int cx = ChunkAt(frame.x), cz = ChunkAt(frame.z);
             var occupied = new HashSet<Vector2Int>();
@@ -84,16 +84,16 @@ namespace StaticVoid
                     chunk.catalog != catalogHash || chunk.heights?.Length != stride*stride ||
                     chunk.tiles == null || chunk.tiles.Length > Size*Size ||
                     chunk.cx < cx-1 || chunk.cx > cx+1 || chunk.cz < cz-1 || chunk.cz > cz+1)
-                    return false;
+                    return "chunk " + chunk?.cx + "," + chunk?.cz + (chunk != null && chunk.catalog != catalogHash ? " catalog" : "");
                 var key = new Vector2Int(chunk.cx,chunk.cz);
-                if (window.ContainsKey(key)) return false;
+                if (window.ContainsKey(key)) return "duplicate chunk";
                 window.Add(key,chunk);
                 foreach (float h in chunk.heights)
-                    if (float.IsNaN(h) || float.IsInfinity(h)) return false;
+                    if (float.IsNaN(h) || float.IsInfinity(h)) return "height";
                 foreach (var p in chunk.tiles)
                     if (p == null || !definitions.ContainsKey(p.id) || p.turns < 0 || p.turns > 3 ||
                         ChunkAt(p.x) != chunk.cx || ChunkAt(p.z) != chunk.cz ||
-                        !occupied.Add(new Vector2Int(p.x,p.z))) return false;
+                        !occupied.Add(new Vector2Int(p.x,p.z))) return "tile " + p?.id + " at " + p?.x + "," + p?.z;
             }
 
             // Nine unique in-range addresses cover the square. Check each seam once.
@@ -101,12 +101,22 @@ namespace StaticVoid
             {
                 if (window.TryGetValue(new Vector2Int(chunk.cx+1,chunk.cz), out var east))
                     for (int z=0; z<=Size; z++)
-                        if (chunk.heights[z*stride+Size] != east.heights[z*stride]) return false;
+                        if (chunk.heights[z*stride+Size] != east.heights[z*stride]) return "east seam";
                 if (window.TryGetValue(new Vector2Int(chunk.cx,chunk.cz+1), out var north))
                     for (int x=0; x<=Size; x++)
-                        if (chunk.heights[Size*stride+x] != north.heights[x]) return false;
+                        if (chunk.heights[Size*stride+x] != north.heights[x]) return "north seam";
             }
-            return true;
+            return null;
+        }
+
+        // One console line per change of outcome, so a browser log shows whether
+        // the streamed world was drawn without a line for every frame.
+        string reported;
+        void Report(string line)
+        {
+            if (line == reported) return;
+            reported = line;
+            Debug.Log(line);
         }
 
         public void ApplyWindow(string json)
@@ -114,9 +124,10 @@ namespace StaticVoid
             // Missing position fields must not silently select the origin.
             var frame = new Frame { x = int.MinValue, z = int.MinValue };
             try { JsonUtility.FromJsonOverwrite(json,frame); }
-            catch (ArgumentException) { ClearWorld(""); return; }
+            catch (ArgumentException) { Report("Static Void world window unreadable"); ClearWorld(""); return; }
             var window = new Dictionary<Vector2Int,ChunkData>(9);
-            if (!ValidWindow(frame,window)) { ClearWorld(""); return; }
+            var rejection = Rejection(frame,window);
+            if (rejection != null) { Report("Static Void world window rejected: " + rejection); ClearWorld(""); return; }
             room = frame.roomId;
             foreach (var key in new List<Vector2Int>(cache.Keys))
                 if (!window.ContainsKey(key)) Retire(key);
@@ -146,6 +157,7 @@ namespace StaticVoid
                 heights.Add(key,chunk.heights);
                 Placed?.Invoke(chunk,tile.transform,definitions);
             }
+            Report("Static Void world drawn: " + cache.Count + " chunk meshes in room " + room);
             Positioned?.Invoke(frame.x,frame.z);
         }
 

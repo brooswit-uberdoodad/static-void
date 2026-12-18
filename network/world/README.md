@@ -45,6 +45,11 @@ chunks loaded around the room's players.
   node network/test-move-refusal.mjs WORLD_BUILD OVERLAY` drives the emitted Unity
   adapter against these reducers, walks the host to a blocked cell, and checks
   that the same host stays and then moves. Its onError disconnects, as Unity does.
+* The browser console traces terrain readiness, one line per change: the room
+  and world subscriptions (`observe`'s report), the position and how many of the
+  nine chunks are present, Unity's acceptance of the window (or why it was
+  rejected) and its chunk mesh count, then the camera's height against the
+  streamed ground and whether a camera is on.
 
 ## Ownership and protocol
 

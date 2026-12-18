@@ -152,11 +152,13 @@ namespace StaticVoid
         private void OnEnable()
         {
             if (session != null) session.StateChanged += ApplySnapshot;
+            if (world != null) world.Positioned += ReportView;
         }
 
         private void OnDisable()
         {
             if (session != null) session.StateChanged -= ApplySnapshot;
+            if (world != null) world.Positioned -= ReportView;
         }
 
         // Ground under a cell, or zero before its chunk arrives.
@@ -176,7 +178,10 @@ namespace StaticVoid
                 if (string.IsNullOrEmpty(player.identity)) continue;
                 present.Add(player.identity);
                 if (player.identity == session.Identity && localPlayer != null)
+                {
                     localPlayer.position = Cell(player.x, player.z, eyeHeight);
+                    ReportView(player.x, player.z);
+                }
                 else
                     Avatar(avatars, player.identity, "Static Void Player ", new Color(.16f, .84f, .74f, 1f))
                         .transform.position = Cell(player.x, player.z, avatarHeight);
@@ -191,6 +196,24 @@ namespace StaticVoid
                     .transform.position = Cell(entity.x, entity.z, avatarHeight);
             }
             Sweep(creatures, present);
+        }
+
+        // One console line whenever the ground under the local player becomes
+        // known or unknown (on a snapshot, or when a window is drawn): where the
+        // camera is against the streamed ground, and whether a camera draws it.
+        private bool? groundReported;
+        private void ReportView(int x, int z)
+        {
+            if (localPlayer == null) return;
+            bool known = world != null && world.TryHeight(x, z, out _);
+            if (groundReported == known) return;
+            groundReported = known;
+            var camera = localPlayer.GetComponent<Camera>();
+            float ground = 0;
+            if (known) world.TryHeight(x, z, out ground);
+            Debug.Log($"Static Void view: player at {x},{z}, camera y {localPlayer.position.y:0.##}, " +
+                (known ? $"ground {ground:0.##}" : "ground not streamed yet") +
+                $", camera {(camera == null ? "missing" : camera.isActiveAndEnabled ? "on" : "off")}, {Camera.allCamerasCount} active cameras");
         }
 
         private static void Sweep(Dictionary<string, GameObject> shown, HashSet<string> present)
