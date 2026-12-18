@@ -120,6 +120,10 @@ From the repo root with the same offline prerequisites as the town bake:
     bash tools/world/town.sh /absolute/fresh/wreck --structure BeachedWreck.json
     node network/world/structure.test.cjs /absolute/fresh/wreck/module
 
+A rendered child may sit on its rendered parent's cell. The server streams one
+tile per cell and the parent keeps it; Unity rejects a chunk with two.
+`NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/overlap.test.cjs` checks this.
+
 Copy `Assets/Editor/BeachedWreck.json` to another simple JSON filename there
 and pass its basename after `--structure`. Use a fresh output each time.
 One root per file, one rule per ID, at most three levels below the root.
