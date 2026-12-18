@@ -35,7 +35,7 @@ namespace StaticVoid
             session = gameObject.AddComponent<StaticVoidRoomSession>();
             player.session = session;
             player.transform.rotation = Quaternion.LookRotation(initialFacing);
-            session.databaseName = BrowserSessionAddress.Database;
+            session.databaseName = BrowserSessionAddress.DatabaseFor(Application.absoluteURL);
             session.databaseUri = uri;
             var view = gameObject.AddComponent<StaticVoidReplicatedMovement>();
             view.enabled = false;

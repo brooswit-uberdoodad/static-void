@@ -2,10 +2,10 @@ using System;
 
 namespace StaticVoid
 {
-    // On the web the game supplies one compiled-in authority; URLs cannot
-    // override it. Only the desktop app's own page (staticvoid://app) may name a
-    // server, which its menu chose: its local server for solo or hosting, or
-    // the LAN host the player typed.
+    // On the web the game supplies one compiled-in authority and database; URLs
+    // cannot override them. Only the desktop app's own page (staticvoid://app)
+    // may name a server and database, which its menu chose: its local server
+    // for solo or hosting, or the LAN host the player typed.
     internal static class BrowserSessionAddress
     {
         internal static string Authority, Database, PageTemplate;
@@ -13,13 +13,28 @@ namespace StaticVoid
 
         internal static bool Desktop(string page) => page != null && page.StartsWith(DesktopPage, StringComparison.Ordinal);
 
-        // staticvoid://app/index.html?online=host|join&server=HOST:PORT
-        static string DesktopEndpoint(string page)
+        // staticvoid://app/index.html?online=host|join&server=HOST:PORT&database=NAME
+        static string[] DesktopFields(string page)
         {
             var fields = page.Substring(DesktopPage.Length).Split('&');
-            if (fields.Length != 2 || (fields[0] != "online=host" && fields[0] != "online=join") ||
-                !fields[1].StartsWith("server=", StringComparison.Ordinal)) return null;
-            var server = fields[1].Substring("server=".Length);
+            if (fields.Length != 3 || (fields[0] != "online=host" && fields[0] != "online=join") ||
+                !fields[1].StartsWith("server=", StringComparison.Ordinal) ||
+                !fields[2].StartsWith("database=", StringComparison.Ordinal)) return null;
+            var database = fields[2].Substring("database=".Length);
+            if (database.Length == 0 || database.Length > 64) return null;
+            foreach (char c in database)
+                if (!(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') && c != '-') return null;
+            return new[] { fields[1].Substring("server=".Length), database };
+        }
+
+        // The database the page names: the desktop page's own, else the compiled-in one.
+        internal static string DatabaseFor(string page) =>
+            Desktop(page) ? DesktopFields(page)?[1] : Database;
+
+        static string DesktopEndpoint(string page)
+        {
+            var server = DesktopFields(page)?[0];
+            if (server == null) return null;
             int colon = server.LastIndexOf(':');
             if (colon <= 0 || colon > 253) return null;
             var host = server.Substring(0, colon);
@@ -63,7 +78,7 @@ namespace StaticVoid
         internal static bool Allowed(string page, string address, string database)
         {
             if (Requested(page)) return !string.IsNullOrEmpty(address) &&
-                address == Endpoint(page) && database == Database;
+                address == Endpoint(page) && database == DatabaseFor(page);
             return false;
         }
     }
