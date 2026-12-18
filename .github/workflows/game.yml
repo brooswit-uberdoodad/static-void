@@ -60,6 +60,7 @@ on:
       engine-ref: {type: string, default: main, description: "Static Void ref for the CI helper files"}
       deploy: {type: boolean, default: true}
       staging-tailscale-tag: {type: string, default: "tag:ci", description: "Tailscale tag of the staging job's OIDC federated identity"}
+      staging-check: {type: string, default: "", description: "If set (public or private), the staging environment's DEPLOY_CHECK must equal it or staging stops before connecting"}
     # GitHub binds environment secrets in a called workflow only for names the
     # caller passes by name. The caller names them (never `secrets: inherit`);
     # each value then comes from the environment of the job that uses it.
@@ -237,6 +238,34 @@ jobs:
       LINODE_HOST: ${{ secrets.LINODE_HOST }}
       LINODE_USER: ${{ secrets.LINODE_USER }}
     steps:
+      - name: Check staging settings
+        # Stop before connecting or deploying when the staging environment is
+        # missing a setting, rather than finding out from the old public site.
+        env:
+          CHECK: ${{ vars.DEPLOY_CHECK }}
+          WANT: ${{ inputs.staging-check }}
+          HAVE_TS_CLIENT: ${{ secrets.TS_OAUTH_CLIENT_ID != '' }}
+          HAVE_TS_AUDIENCE: ${{ secrets.TS_AUDIENCE != '' }}
+          HAVE_HOST: ${{ secrets.LINODE_HOST != '' }}
+          HAVE_USER: ${{ secrets.LINODE_USER != '' }}
+          HAVE_KEY: ${{ secrets.LINODE_SSH_KEY != '' }}
+          HAVE_HOST_KEY: ${{ secrets.LINODE_HOST_KEY != '' }}
+        run: |
+          missing=""
+          [ "$HAVE_TS_CLIENT" = true ] || missing="$missing TS_OAUTH_CLIENT_ID"
+          [ "$HAVE_TS_AUDIENCE" = true ] || missing="$missing TS_AUDIENCE"
+          [ "$HAVE_HOST" = true ] || missing="$missing LINODE_HOST"
+          [ "$HAVE_USER" = true ] || missing="$missing LINODE_USER"
+          [ "$HAVE_KEY" = true ] || missing="$missing LINODE_SSH_KEY"
+          [ "$HAVE_HOST_KEY" = true ] || missing="$missing LINODE_HOST_KEY"
+          [ -z "$missing" ] || { echo "::error::staging environment is missing:$missing"; exit 1; }
+          case "$CHECK" in
+            public|private) ;;
+            *) echo "::error::set the staging environment's DEPLOY_CHECK variable to public or private"; exit 1 ;;
+          esac
+          if [ -n "$WANT" ] && [ "$CHECK" != "$WANT" ]; then
+            echo "::error::staging DEPLOY_CHECK is $CHECK, this game requires $WANT"; exit 1
+          fi
       - uses: actions/checkout@v6
         with: {repository: brooswit-uberdoodad/static-void, ref: "${{ inputs.engine-ref }}", path: engine, sparse-checkout: ci}
       - uses: actions/download-artifact@v7
@@ -272,9 +301,9 @@ jobs:
       - name: Check staging
         env: {CHECK: "${{ vars.DEPLOY_CHECK }}", SITE: "${{ inputs.staging-host }}"}
         run: |
-          # The staging environment's DEPLOY_CHECK variable: public (default) checks the
-          # public site; private checks on the server itself, for a target with no public route yet.
-          case "${CHECK:-public}" in
+          # The staging environment's DEPLOY_CHECK variable (required, checked above): public
+          # checks the public site; private checks on the server itself, for a target with no public route yet.
+          case "$CHECK" in
             public) engine/ci/deploy/check.sh "$SITE" ;;
             private) engine/ci/deploy/ship.sh verify ;;
             *) echo "::error::DEPLOY_CHECK must be public or private"; exit 1 ;;
