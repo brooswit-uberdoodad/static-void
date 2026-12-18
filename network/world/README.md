@@ -18,6 +18,12 @@ chunks loaded around the room's players.
   The first player to host a room places a fresh creature from
   `initialEntity`. Moves refuse the creature's cell and are refused while
   downed.
+* A player who disconnects keeps their place for ten minutes in the private
+  `last_tile` table (at most 64 at once). Joining with intent `resume` puts
+  them back on that cell, or the nearest free one, with their health, loadout,
+  equipment, action sequence and recovery time. A plain `join` to the same room
+  keeps that state but starts at the origin. A new host clears the room's
+  saved places.
 * `actionIntent(sequence, choice)`: choice 0 is the primary action, with an
   optional recovery time. Other choices pick a loadout, then equipment, or ask
   the game for `recover` (a downed player stands up near the start) or `next`
