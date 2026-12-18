@@ -77,9 +77,10 @@ on:
       LINODE_SSH_KEY: {required: false}
       LINODE_HOST_KEY: {required: false}
 
+# Read-only by default. Each job names what it needs: the build jobs read the
+# code, staging adds only an OIDC token, and only the release job can write.
 permissions:
-  contents: write
-  actions: read
+  contents: read
 
 env:
   SPACETIME_VERSION: 2.8.3
@@ -88,6 +89,7 @@ env:
 
 jobs:
   server:
+    permissions: {contents: read}
     if: github.event_name != 'release'
     runs-on: ubuntu-24.04
     steps:
@@ -127,6 +129,7 @@ jobs:
   # Unity credentials come only from the caller's unity-build environment, and
   # only main pushes or manual runs on main reach it.
   web:
+    permissions: {contents: read}
     needs: server
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     environment: unity-build
@@ -166,6 +169,7 @@ jobs:
         with: {name: web, path: build/web, if-no-files-found: error}
 
   desktop:
+    permissions: {contents: read}
     needs: [server, web]
     strategy:
       fail-fast: false
@@ -312,6 +316,8 @@ jobs:
   # A full release is published: deploy the exact build that passed staging
   # for that commit to production, then attach its downloads to the release.
   production:
+    # Writes the release assets and reads the main run that built this commit.
+    permissions: {contents: write, actions: read}
     if: github.event_name == 'release' && !github.event.release.prerelease && inputs.deploy && inputs.production-host != ''
     environment: {name: production, url: "https://${{ inputs.production-host }}/"}
     concurrency: {group: "static-void-production-${{ github.repository }}", cancel-in-progress: false}
