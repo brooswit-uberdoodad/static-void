@@ -44,13 +44,18 @@ landing page links to that release.
 
 ## Pieces
 
-- `deploy/ship.sh` copies the build to the server over SSH (via Tailscale)
-  and runs `deploy/remote-deploy.sh` there. That script finds the site's web
-  root and SpacetimeDB address in the nginx or Caddy config, publishes the
-  module with a pinned SpacetimeDB 2.8.3 CLI, installs the web build under
-  `versions/<commit>/game/`, writes `online.route`, switches `index.html`,
-  and keeps the five newest CI builds. `/etc/static-void/<host>.env` on the
-  server can pin `WEB_ROOT`, `SPACETIME_SERVER` and `DATABASE`.
+- `deploy/ship.sh` streams the build over SSH (via Tailscale) to the site's
+  restricted deploy account and runs nothing else: the account's forced
+  command is `deploy/receiver/static-void-receive`, installed root-owned on
+  the server. The receiver accepts only `deploy <commit>` plus a tarball of
+  `index.html`, `bundle.js` and `game/**` (plain files and folders), and takes
+  the web root, database, SpacetimeDB server and CLI from root's
+  `/etc/static-void/accounts/<account>.env`. It publishes the module with
+  `--delete-data=never` (a change that would delete data fails the deploy and
+  changes nothing), installs the web build under `versions/<commit>/game/`,
+  writes `online.route`, switches `index.html` and keeps the newest builds.
+  It needs no shell and no sudo. `deploy/receiver/install.sh` sets up one
+  site's account as root.
 - `deploy/check.sh` is the post-deploy check.
 - `landing.mjs` writes the landing page.
 - `server/package.sh` packages a stand-alone server for one platform.
