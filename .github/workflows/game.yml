@@ -17,7 +17,9 @@
 # engine-lock) to build the game against another Static Void commit, such as an
 # engine pull request, without touching the game's main branch. Such a run
 # deploys nothing, and production never takes its artifacts (it only takes a
-# push to main's).
+# push to main's). Such a run may also set game-commit to build another commit
+# of the game itself (such as a game pull request's head), and desktop false
+# to skip the desktop apps.
 #
 # The game supplies three commands (run from its repository root):
 #   server-build OUT          -> writes OUT/bundle.js (SpacetimeDB JS module) and,
@@ -70,6 +72,8 @@ on:
       smoke-host: {type: string, default: "", description: "If set (a name under .test whose first label is the database), run the deploy-free two-player browser smoke on it before staging; staging needs it to pass"}
       engine-commit: {type: string, default: "", description: "For a check only (deploy must be false): build the game against this Static Void commit instead of the one its engine-lock names"}
       engine-lock: {type: string, default: "", description: "With engine-commit: the game's lock file (JSON with a 40-hex commit) whose commit, there and in Packages/manifest.json, engine-commit replaces"}
+      game-commit: {type: string, default: "", description: "For a check only (deploy must be false): build this commit of the game's repository instead of the one the run started on"}
+      desktop: {type: boolean, default: true, description: "Build the desktop apps; false only for a check that doesn't need them"}
     # GitHub binds environment secrets in a called workflow only for names the
     # caller passes by name. The caller names them (never `secrets: inherit`);
     # each value then comes from the environment of the job that uses it.
@@ -102,7 +106,15 @@ jobs:
     if: github.event_name != 'release'
     runs-on: ubuntu-24.04
     steps:
+      - name: Another game commit is for checks only
+        if: inputs.game-commit != ''
+        env: {COMMIT: "${{ inputs.game-commit }}", DEPLOY: "${{ inputs.deploy }}"}
+        run: |
+          [ "$DEPLOY" = false ] || { echo "::error::game-commit is for checks only; set deploy: false"; exit 1; }
+          [[ $COMMIT =~ ^[0-9a-f]{40}$ ]] || { echo "::error::game-commit must be a full commit hash"; exit 1; }
+          echo "::notice::Building game commit $COMMIT, not $GITHUB_SHA. Nothing from this run is deployed."
       - uses: actions/checkout@v6
+        with: {ref: "${{ inputs.game-commit || github.sha }}"}
       - name: Build against another engine commit (check only)
         if: inputs.engine-commit != ''
         env: {COMMIT: "${{ inputs.engine-commit }}", LOCK: "${{ inputs.engine-lock }}", DEPLOY: "${{ inputs.deploy }}"}
@@ -166,7 +178,7 @@ jobs:
       - name: Free disk space for the Unity image
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - uses: actions/checkout@v6
-        with: {lfs: true}
+        with: {lfs: true, ref: "${{ inputs.game-commit || github.sha }}"}
       - name: Build against another engine commit (check only)
         if: inputs.engine-commit != ''
         env: {COMMIT: "${{ inputs.engine-commit }}", LOCK: "${{ inputs.engine-lock }}", DEPLOY: "${{ inputs.deploy }}"}
@@ -218,6 +230,7 @@ jobs:
   desktop:
     permissions: {contents: read}
     needs: [server, web]
+    if: inputs.desktop
     strategy:
       fail-fast: false
       matrix:
@@ -228,6 +241,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
+        with: {ref: "${{ inputs.game-commit || github.sha }}"}
       - uses: actions/checkout@v6
         with:
           repository: brooswit-uberdoodad/static-void
@@ -300,9 +314,10 @@ jobs:
           HOST: ${{ inputs.smoke-host }}
           TITLE: ${{ inputs.title }}
           SLUG: ${{ inputs.slug }}
+          VERSION: ${{ inputs.game-commit || github.sha }}
         run: |
           command -v certutil >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq libnss3-tools; }
-          engine/ci/smoke/run.sh artifacts/web artifacts/server/bundle.js "$HOST" "$GITHUB_SHA" "$TITLE" "$GITHUB_REPOSITORY" "$SLUG" smoke
+          engine/ci/smoke/run.sh artifacts/web artifacts/server/bundle.js "$HOST" "$VERSION" "$TITLE" "$GITHUB_REPOSITORY" "$SLUG" smoke
       - uses: actions/upload-artifact@v6
         if: always()
         with: {name: smoke, path: smoke, if-no-files-found: ignore}
@@ -311,7 +326,7 @@ jobs:
     needs: [server, web, smoke]
     # Runs after a passing smoke, or with none configured; never after a failed one.
     if: >-
-      !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.deploy &&
+      !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.deploy && inputs.game-commit == '' &&
       needs.server.result == 'success' && needs.web.result == 'success' &&
       (needs.smoke.result == 'success' || (needs.smoke.result == 'skipped' && inputs.smoke-host == ''))
     environment: {name: staging, url: "https://${{ inputs.staging-host }}/"}
@@ -399,7 +414,7 @@ jobs:
   production:
     # Writes the release assets and reads the main run that built this commit.
     permissions: {contents: write, actions: read}
-    if: github.event_name == 'release' && !github.event.release.prerelease && inputs.deploy && inputs.production-host != ''
+    if: github.event_name == 'release' && !github.event.release.prerelease && inputs.deploy && inputs.game-commit == '' && inputs.production-host != ''
     environment: {name: production, url: "https://${{ inputs.production-host }}/"}
     concurrency: {group: "static-void-production-${{ github.repository }}", cancel-in-progress: false}
     runs-on: ubuntu-24.04
