@@ -44,12 +44,18 @@ if (catalog.format!==2 || definitions.size!==catalog.definitions.length) throw E
 
 // Resolve neighbouring owners as well: a building or dungeon floor belongs
 // to its *cell's* chunk on the wire, even when the root anchor lies outside.
+// One tile per cell: clients reject a chunk with two. A rendered child may sit
+// on its rendered parent's cell, so the first tile emitted keeps the cell.
+// plan() lists every parent before its children, so the parent wins.
 export function materialize(roomId:string, cx:number, cz:number) {
   const {seed,field} = world(roomId);
   const tiles:Tile[] = [];
+  const taken = new Set<string>();
   function emit(id:number, x:number, z:number, turns:number) {
     if (Math.floor(x/size)!==cx || Math.floor(z/size)!==cz) return;
     if (!definitions.has(id)) throw Error('Unknown tile');
+    if (taken.has(x+','+z)) return;
+    taken.add(x+','+z);
     tiles.push({id,x,z,turns});
   }
   for (let i=cx-1; i<=cx+1; i++) for (let j=cz-1; j<=cz+1; j++) {
