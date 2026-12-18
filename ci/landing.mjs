@@ -30,9 +30,9 @@ writeFileSync(out, `<!doctype html>
 <ul>
   <li><a href="${game}?online=host">Host an online game</a></li>
   <li><a href="${game}?online=join">Join an online game</a></li>
-  <li><a href="${game}">Play offline</a></li>
 </ul>
 <h2>Download</h2>
+<p>Offline solo and LAN play are in the desktop app.</p>
 <ul>
   <li><a href="${download(`${slug}-windows-x64.zip`)}">Windows</a></li>
   <li><a href="${download(`${slug}-mac-universal.zip`)}">macOS</a> (unsigned: right-click the app and choose Open the first time)</li>
