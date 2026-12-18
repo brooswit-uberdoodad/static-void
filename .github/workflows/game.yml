@@ -53,10 +53,7 @@ on:
 
 permissions:
   contents: write
-
-concurrency:
-  group: static-void-${{ github.repository }}-${{ github.ref }}
-  cancel-in-progress: false
+  actions: read
 
 env:
   SPACETIME_VERSION: 2.8.3
@@ -64,6 +61,7 @@ env:
 
 jobs:
   server:
+    if: github.event_name != 'release'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
@@ -97,6 +95,7 @@ jobs:
         with: {name: server-packages, path: build/server-packages, if-no-files-found: error}
 
   web:
+    if: github.event_name != 'release'
     runs-on: ubuntu-24.04
     steps:
       - name: Free disk space for the Unity image
@@ -176,31 +175,11 @@ jobs:
       - uses: actions/upload-artifact@v6
         with: {name: "desktop-${{ matrix.platform }}", path: "${{ inputs.slug }}-${{ matrix.file }}", if-no-files-found: error}
 
-  release:
-    needs: [desktop, staging]
-    if: github.ref == 'refs/heads/main' && inputs.deploy
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/download-artifact@v7
-        with: {pattern: "desktop-*", merge-multiple: true, path: dist}
-      - uses: actions/download-artifact@v7
-        with: {name: server-packages, path: dist}
-      - name: Publish release with desktop apps and servers
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: |
-          tag="build-${GITHUB_SHA::7}"
-          gh release create "$tag" dist/* --repo "$REPO" --target "$GITHUB_SHA" --latest \
-            --title "${{ inputs.title }} ${GITHUB_SHA::7}" --notes "Automatic build of $GITHUB_SHA."
-          # Keep the ten newest automatic builds.
-          gh release list --repo "$REPO" --limit 100 --json tagName,createdAt \
-            --jq '[.[] | select(.tagName | startswith("build-"))] | sort_by(.createdAt) | reverse | .[10:] | .[].tagName' \
-            | while read -r old; do gh release delete "$old" --repo "$REPO" --yes --cleanup-tag; done
-
+  # Every push to main: deploy to staging and check it.
   staging:
     needs: [server, web]
-    if: github.ref == 'refs/heads/main' && inputs.deploy
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.deploy
+    concurrency: {group: "static-void-staging-${{ github.repository }}", cancel-in-progress: false}
     runs-on: ubuntu-24.04
     env:
       LINODE_HOST: ${{ secrets.LINODE_HOST }}
@@ -211,11 +190,12 @@ jobs:
       - uses: actions/download-artifact@v7
         with: {path: artifacts}
       - name: Package build
+        env: {TITLE: "${{ inputs.title }}", SLUG: "${{ inputs.slug }}", TAG: "preview-${{ github.sha }}"}
         run: |
           mkdir pkg
           cp -R artifacts/web/game pkg/game
           cp artifacts/server/bundle.js pkg/bundle.js
-          node engine/ci/landing.mjs pkg/index.html "${{ inputs.title }}" "$GITHUB_SHA" "$GITHUB_REPOSITORY" "${{ inputs.slug }}"
+          node engine/ci/landing.mjs pkg/index.html "$TITLE" "$GITHUB_SHA" "$GITHUB_REPOSITORY" "$SLUG" "$TAG"
           tar czf build.tgz -C pkg .
       - name: Connect to the tailnet
         uses: tailscale/github-action@v4
@@ -235,11 +215,39 @@ jobs:
       - name: Check staging
         run: engine/ci/deploy/check.sh "${{ inputs.staging-host }}"
 
-  # Promotes the exact artifacts that staging just passed with.
+  # After staging passes: a pre-release holding this build's desktop apps and
+  # stand-alone servers. Turning it into a full release (edit it, untick
+  # "Set as a pre-release", save) sends this build to production.
+  preview:
+    needs: [desktop, staging]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.deploy
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v7
+        with: {pattern: "desktop-*", merge-multiple: true, path: dist}
+      - uses: actions/download-artifact@v7
+        with: {name: server-packages, path: dist}
+      - name: Publish pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TITLE: ${{ inputs.title }}
+        run: |
+          tag="preview-$GITHUB_SHA"
+          gh release create "$tag" dist/* --repo "$REPO" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "$TITLE preview ${GITHUB_SHA::7}" \
+            --notes 'Passed staging. To send this build to production, edit this release, untick "Set as a pre-release" and save.'
+          # Keep the ten newest previews. Full releases are never touched.
+          gh release list --repo "$REPO" --limit 100 --json tagName,isPrerelease,createdAt \
+            --jq '[.[] | select(.isPrerelease and (.tagName | startswith("preview-")))] | sort_by(.createdAt) | reverse | .[10:] | .[].tagName' \
+            | while read -r old; do gh release delete "$old" --repo "$REPO" --yes --cleanup-tag; done
+
+  # A full release is published: deploy the exact build that passed staging
+  # for that commit to production, then attach its downloads to the release.
   production:
-    needs: [staging]
-    if: github.ref == 'refs/heads/main' && inputs.deploy && inputs.production-host != ''
+    if: github.event_name == 'release' && !github.event.release.prerelease && inputs.deploy && inputs.production-host != ''
     environment: {name: production, url: "https://${{ inputs.production-host }}/"}
+    concurrency: {group: "static-void-production-${{ github.repository }}", cancel-in-progress: false}
     runs-on: ubuntu-24.04
     env:
       LINODE_HOST: ${{ secrets.LINODE_HOST }}
@@ -247,14 +255,26 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with: {repository: brooswit-uberdoodad/static-void, ref: "${{ inputs.engine-ref }}", path: engine, sparse-checkout: ci}
+      - name: Find the main build of this commit
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: |
+          file=${WORKFLOW_REF#*/.github/workflows/}; file=${file%%@*}
+          run=$(gh api "repos/$REPO/actions/workflows/$file/runs?head_sha=$GITHUB_SHA&event=push&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')
+          [ -n "$run" ] || { echo "::error::No main build of $GITHUB_SHA passed staging. Release a commit that did."; exit 1; }
+          echo "run=$run" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v7
-        with: {path: artifacts}
+        with: {path: artifacts, run-id: "${{ steps.build.outputs.run }}", github-token: "${{ github.token }}"}
       - name: Package build
+        env: {TITLE: "${{ inputs.title }}", SLUG: "${{ inputs.slug }}", TAG: "${{ github.event.release.tag_name }}"}
         run: |
           mkdir pkg
           cp -R artifacts/web/game pkg/game
           cp artifacts/server/bundle.js pkg/bundle.js
-          node engine/ci/landing.mjs pkg/index.html "${{ inputs.title }}" "$GITHUB_SHA" "$GITHUB_REPOSITORY" "${{ inputs.slug }}"
+          node engine/ci/landing.mjs pkg/index.html "$TITLE" "$GITHUB_SHA" "$GITHUB_REPOSITORY" "$SLUG" "$TAG"
           tar czf build.tgz -C pkg .
       - name: Connect to the tailnet
         uses: tailscale/github-action@v4
@@ -273,3 +293,13 @@ jobs:
         run: engine/ci/deploy/ship.sh "${{ inputs.production-host }}"
       - name: Check production
         run: engine/ci/deploy/check.sh "${{ inputs.production-host }}"
+      - name: Attach downloads to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          mkdir dist
+          cp artifacts/desktop-*/* artifacts/server-packages/* dist/
+          gh release upload "$TAG" dist/* --repo "$REPO" --clobber
+          gh release edit "$TAG" --repo "$REPO" --latest

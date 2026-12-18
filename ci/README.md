@@ -5,22 +5,22 @@ A game repository ships itself with one small workflow that calls
 
 ```yaml
 name: Ship
-on: {push: {branches: [main]}, pull_request: {}, workflow_dispatch: {}}
+on: {push: {branches: [main]}, pull_request: {}, release: {types: [released]}, workflow_dispatch: {}}
 jobs:
   ship:
     # Pin a reviewed Static Void commit, and use the same one for engine-ref.
     uses: brooswit-uberdoodad/static-void/.github/workflows/game.yml@<commit>
-    permissions: {contents: write}
+    permissions: {contents: write, actions: read}
     secrets:
       UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
       UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
       UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-      # Deploy credentials only reach main pushes.
-      TS_OAUTH_CLIENT_ID: ${{ github.event_name == 'push' && secrets.TS_OAUTH_CLIENT_ID || '' }}
-      TS_OAUTH_SECRET: ${{ github.event_name == 'push' && secrets.TS_OAUTH_SECRET || '' }}
-      LINODE_HOST: ${{ github.event_name == 'push' && secrets.LINODE_HOST || '' }}
-      LINODE_USER: ${{ github.event_name == 'push' && secrets.LINODE_USER || '' }}
-      LINODE_SSH_KEY: ${{ github.event_name == 'push' && secrets.LINODE_SSH_KEY || '' }}
+      # Deploy credentials only reach main pushes and releases.
+      TS_OAUTH_CLIENT_ID: ${{ github.event_name != 'pull_request' && secrets.TS_OAUTH_CLIENT_ID || '' }}
+      TS_OAUTH_SECRET: ${{ github.event_name != 'pull_request' && secrets.TS_OAUTH_SECRET || '' }}
+      LINODE_HOST: ${{ github.event_name != 'pull_request' && secrets.LINODE_HOST || '' }}
+      LINODE_USER: ${{ github.event_name != 'pull_request' && secrets.LINODE_USER || '' }}
+      LINODE_SSH_KEY: ${{ github.event_name != 'pull_request' && secrets.LINODE_SSH_KEY || '' }}
     with:
       title: My Game
       slug: my-game
@@ -37,11 +37,16 @@ desktop apps and the stand-alone servers. A push to main also:
 
 1. publishes the module and the web build to staging, then checks that the
    landing page, the build and the database answer;
-2. only if staging passed, promotes those same artifacts to production in the
-   caller's `production` environment (add protection rules or
-   production-only secrets there to gate or separate it);
-3. only if staging passed, attaches the desktop apps and stand-alone servers
-   to a GitHub release marked latest. The landing page links to `releases/latest/download/…`.
+2. if staging passed, publishes a pre-release `preview-<commit>` with the
+   desktop apps and stand-alone servers. Staging's landing page links to it.
+
+Production only changes when someone publishes a full release: edit a
+`preview-…` pre-release, untick "Set as a pre-release" and save (or publish
+any release on a commit that passed staging). The `production` job then
+takes that commit's exact staging build, deploys and checks it on the
+production site in the caller's `production` environment (add protection
+rules or production-only secrets there), attaches the downloads to the
+release and marks it latest. The production landing page links to it.
 
 ## Pieces
 
