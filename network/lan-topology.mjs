@@ -7,7 +7,7 @@ import {join} from 'node:path'
 
 const hash = b => createHash('sha256').update(b).digest('hex')
 export function fingerprint(layout,grid) {
-  // Exact ExportGrid output covers seed, dimensions and every blocked tile.
+  // Exact export-layout output covers seed, dimensions and every blocked tile.
   // Include step/spawn policy too. Even formatting changes require re-review.
   assert(Buffer.isBuffer(layout) && layout.length && Buffer.isBuffer(grid) && grid.length)
   return hash('static-void/lan-grid/v1\n'+hash(layout)+'\n'+hash(grid)+'\n')

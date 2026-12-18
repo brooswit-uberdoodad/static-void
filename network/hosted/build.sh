@@ -2,7 +2,6 @@
 set -euo pipefail
 [[ $# == 5 || $# == 6 || ( $# == 7 && ( $7 == --private-lan-topology || $7 == --private-lan-objective ) ) ]] || { echo "usage: build.sh ABS_OUTPUT SEED WIDTH HEIGHT ROOM_COUNT [ABS_GAME_RULES_TS [--private-lan-topology|--private-lan-objective]]" >&2; exit 64; }
 cd "$(dirname "$0")"
-mono=${UNITY_MONO:?}
 sdk=${SPACETIMEDB_283:?}
 deps=${STATIC_VOID_SDK_ROOT:?}
 work=${1:?new absolute output directory}
@@ -15,8 +14,8 @@ if [[ $# -ge 6 ]]; then
   [[ "$6" == /* && -f "$6" && ! -L "$6" ]]
   cp "$6" "$work/src/rules.ts"
 fi
-"$mono/bin/mono" "$mono/lib/mono/4.5/mcs.exe" -out:"$work/ExportGrid.exe" ../../Packages/com.brooswit.staticvoid/Runtime/SeededDungeonGenerator.cs ExportGrid.cs
-"$mono/bin/mono" "$work/ExportGrid.exe" "$2" "$3" "$4" "$5" > "$work/src/layout.ts"
+node "$deps/typescript/bin/tsc" --skipLibCheck --strict --target es2020 --module commonjs --outDir "$work/layout-gen" ../world/dungeon.ts
+node ../world/export-layout.cjs "$work/layout-gen/dungeon.js" "$2" "$3" "$4" "$5" > "$work/src/layout.ts"
 if [[ $# == 7 ]]; then
   node --input-type=module -e 'import {bindHost} from "../lan-topology.mjs"; bindHost(process.argv[1], process.argv[2] === "--private-lan-objective")' "$work/src" "$7"
 fi

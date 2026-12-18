@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Targeted offline check. Reuse generated blueprint/catalog sources from build.sh.
+# Targeted offline check. Reuse the generated catalog source from build.sh.
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/../.."
@@ -11,14 +11,14 @@ export TMPDIR="$out" DOTNET_CLI_HOME="$out" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET
 pkg=Packages/com.brooswit.staticvoid
 sample="$pkg/Samples~/WorldSurvey"
 mkdir "$out/src"
-cp network/world/{index,survey,structures,terrain,layouts}.ts "$out/src/"
+cp network/world/{index,survey,structures,terrain,dungeon,layouts}.ts "$out/src/"
 if [[ "$sourceDir" == --seam-retry ]]; then
   [[ $# == 1 ]] || exit 2
   # Standalone synthetic collision replay; no generated game inputs required.
   cp tools/world/SeamFixture.ts "$out/src/catalog.ts"
   cp tools/world/SeamFixture.ts "$out/src/layouts.ts"
 else
-  cp "$sourceDir"/src/{catalog,map1,map2,map3}.ts "$out/src/"
+  cp "$sourceDir"/src/catalog.ts "$out/src/"
 fi
 node "$NODE_PATH/typescript/bin/tsc" --skipLibCheck --strict --target es2020 --module commonjs --outDir "$out/check" "$out/src/survey.ts"
 if [[ "$sourceDir" == --seam-retry ]]; then
