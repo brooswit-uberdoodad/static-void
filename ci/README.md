@@ -59,7 +59,9 @@ landing page links to that release.
 - `landing.mjs` writes the landing page.
 - `server/package.sh` packages a stand-alone server for one platform.
 - `desktop/` is the fallback desktop app: a window on the production site.
-  Games that pass `desktop-build` get their own offline solo and LAN app.
+  Games that pass `desktop-build: static-void` get the engine's desktop app
+  (`packaging/desktop`: offline solo, LAN host and join); a game can also pass
+  its own command, which gets `TITLE` and `STATIC_VOID` (the engine checkout).
 
 The database name is the site's first DNS label
 (`my-game-staging.example.com` → `my-game-staging`), so one web build serves

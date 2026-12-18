@@ -16,7 +16,10 @@
 #   web-finish UNITY_OUT OUT  -> turns Unity's WebGL export into OUT/game/
 #   desktop-build PLATFORM ARCH WEB_DIR MODULE OUT_FILE (optional)
 #                             -> one desktop app archive for linux|win32|darwin,
-#                                with offline solo and LAN, run on that OS.
+#                                with offline solo and LAN, run on that OS, with
+#                                TITLE and STATIC_VOID (engine checkout) set.
+#                                "static-void" uses the engine's own desktop app,
+#                                packaging/desktop/build.sh.
 #                                Without it, the desktop apps are a window on
 #                                the production site (online only).
 # and a Unity editor method that writes a WebGL build to the folder named by
@@ -143,7 +146,13 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: actions/checkout@v6
-        with: {repository: brooswit-uberdoodad/static-void, ref: "${{ inputs.engine-ref }}", path: .static-void-ci, sparse-checkout: ci}
+        with:
+          repository: brooswit-uberdoodad/static-void
+          ref: ${{ inputs.engine-ref }}
+          path: .static-void-ci
+          sparse-checkout: |
+            ci
+            packaging/desktop
       - uses: actions/setup-node@v6
         with: {node-version: 22}
       - uses: actions/download-artifact@v7
@@ -151,7 +160,14 @@ jobs:
       - name: Build desktop app (offline solo and LAN)
         if: inputs.desktop-build != ''
         shell: bash
-        run: ${{ inputs.desktop-build }} ${{ matrix.platform }} ${{ matrix.arch }} .artifacts/web .artifacts/server/bundle.js "${{ inputs.slug }}-${{ matrix.file }}"
+        env:
+          TITLE: ${{ inputs.title }}
+          STATIC_VOID: ${{ github.workspace }}/.static-void-ci
+          HOOK: ${{ inputs.desktop-build }}
+        run: |
+          # "static-void" means the engine's own desktop app (packaging/desktop).
+          [[ $HOOK == static-void ]] && HOOK="$STATIC_VOID/packaging/desktop/build.sh"
+          $HOOK ${{ matrix.platform }} ${{ matrix.arch }} .artifacts/web .artifacts/server/bundle.js "${{ inputs.slug }}-${{ matrix.file }}"
       - name: Package desktop window on the production site
         if: inputs.desktop-build == '' && inputs.production-host != ''
         shell: bash
