@@ -85,16 +85,24 @@ namespace StaticVoid
             }
         }
 
+        // Read at end of frame with no render texture active, so ReadPixels
+        // copies the back buffer (ScreenCapture is an optional module that a
+        // game need not include).
         static string BackBuffer()
         {
-            Texture2D shot = null;
+            Texture2D shot = null; var active = RenderTexture.active;
             try
             {
-                shot = ScreenCapture.CaptureScreenshotAsTexture();
-                return shot == null ? "no capture" : $"{shot.width}x{shot.height}, " + Sample(shot);
+                int w = Screen.width, h = Screen.height;
+                if (w <= 0 || h <= 0) return $"screen is {w}x{h}";
+                RenderTexture.active = null;
+                shot = new Texture2D(w, h, TextureFormat.RGBA32, false);
+                shot.ReadPixels(new Rect(0, 0, w, h), 0, 0);
+                shot.Apply();
+                return $"{w}x{h}, " + Sample(shot);
             }
             catch (Exception e) { return "failed: " + e.Message; }
-            finally { if (shot != null) Destroy(shot); }
+            finally { RenderTexture.active = active; if (shot != null) Destroy(shot); }
         }
 
         static string Sample(Texture2D t)
