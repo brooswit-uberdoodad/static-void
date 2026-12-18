@@ -2,10 +2,12 @@
 # Downloads per build: desktop apps (Windows, macOS, Linux) and stand-alone
 # servers (SpacetimeDB plus the game's module) for Linux, Windows and macOS.
 #
-# A game repository calls this from a push-to-main workflow with `secrets: inherit`.
-# Every run builds the server module, the WebGL build and the desktop apps.
-# On main it then deploys staging, checks it, deploys production, and attaches
-# the desktop apps to a GitHub release that the landing page links to.
+# A game repository calls this from its workflow, pinned to a reviewed commit,
+# passing only the secrets below. Every run builds the server module, the WebGL
+# build and the desktop apps. On main it then deploys staging and checks it.
+# Only after staging passes does it promote those same artifacts to production
+# (in the caller's `production` environment, so protection rules can gate it)
+# and attach the desktop apps and servers to a GitHub release.
 #
 # The game supplies three commands (run from its repository root):
 #   server-build OUT          -> writes OUT/bundle.js (SpacetimeDB JS module)
@@ -18,9 +20,9 @@
 # and a Unity editor method that writes a WebGL build to the folder named by
 # `unity-output-arg`. Unity's export lands in build/unity/out.
 #
-# Secrets (organization level): UNITY_LICENSE, UNITY_EMAIL, UNITY_PASSWORD,
-# optional UNITY_SERIAL; TS_OAUTH_CLIENT_ID, TS_OAUTH_SECRET; LINODE_HOST,
-# LINODE_USER, LINODE_SSH_KEY.
+# Secrets: UNITY_LICENSE, UNITY_EMAIL, UNITY_PASSWORD, optional UNITY_SERIAL
+# for builds; TS_OAUTH_CLIENT_ID, TS_OAUTH_SECRET, LINODE_HOST, LINODE_USER and
+# LINODE_SSH_KEY only for deploys (callers pass them only on main pushes).
 name: Static Void game
 
 on:
@@ -38,6 +40,16 @@ on:
       production-host: {type: string, default: ""}
       engine-ref: {type: string, default: main, description: "Static Void ref for the CI helper files"}
       deploy: {type: boolean, default: true}
+    secrets:
+      UNITY_LICENSE: {required: false}
+      UNITY_EMAIL: {required: false}
+      UNITY_PASSWORD: {required: false}
+      UNITY_SERIAL: {required: false}
+      TS_OAUTH_CLIENT_ID: {required: false}
+      TS_OAUTH_SECRET: {required: false}
+      LINODE_HOST: {required: false}
+      LINODE_USER: {required: false}
+      LINODE_SSH_KEY: {required: false}
 
 permissions:
   contents: write
@@ -165,7 +177,7 @@ jobs:
         with: {name: "desktop-${{ matrix.platform }}", path: "${{ inputs.slug }}-${{ matrix.file }}", if-no-files-found: error}
 
   release:
-    needs: [desktop]
+    needs: [desktop, staging]
     if: github.ref == 'refs/heads/main' && inputs.deploy
     runs-on: ubuntu-24.04
     steps:
@@ -186,7 +198,7 @@ jobs:
             --jq '[.[] | select(.tagName | startswith("build-"))] | sort_by(.createdAt) | reverse | .[10:] | .[].tagName' \
             | while read -r old; do gh release delete "$old" --repo "$REPO" --yes --cleanup-tag; done
 
-  deploy:
+  staging:
     needs: [server, web]
     if: github.ref == 'refs/heads/main' && inputs.deploy
     runs-on: ubuntu-24.04
@@ -222,9 +234,42 @@ jobs:
         run: engine/ci/deploy/ship.sh "${{ inputs.staging-host }}"
       - name: Check staging
         run: engine/ci/deploy/check.sh "${{ inputs.staging-host }}"
+
+  # Promotes the exact artifacts that staging just passed with.
+  production:
+    needs: [staging]
+    if: github.ref == 'refs/heads/main' && inputs.deploy && inputs.production-host != ''
+    environment: {name: production, url: "https://${{ inputs.production-host }}/"}
+    runs-on: ubuntu-24.04
+    env:
+      LINODE_HOST: ${{ secrets.LINODE_HOST }}
+      LINODE_USER: ${{ secrets.LINODE_USER }}
+    steps:
+      - uses: actions/checkout@v6
+        with: {repository: brooswit-uberdoodad/static-void, ref: "${{ inputs.engine-ref }}", path: engine, sparse-checkout: ci}
+      - uses: actions/download-artifact@v7
+        with: {path: artifacts}
+      - name: Package build
+        run: |
+          mkdir pkg
+          cp -R artifacts/web/game pkg/game
+          cp artifacts/server/bundle.js pkg/bundle.js
+          node engine/ci/landing.mjs pkg/index.html "${{ inputs.title }}" "$GITHUB_SHA" "$GITHUB_REPOSITORY" "${{ inputs.slug }}"
+          tar czf build.tgz -C pkg .
+      - name: Connect to the tailnet
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+      - name: Set up SSH
+        env:
+          KEY: ${{ secrets.LINODE_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          ssh-keyscan -T 20 "$LINODE_HOST" >> ~/.ssh/known_hosts 2>/dev/null
       - name: Deploy production
-        if: inputs.production-host != ''
         run: engine/ci/deploy/ship.sh "${{ inputs.production-host }}"
       - name: Check production
-        if: inputs.production-host != ''
         run: engine/ci/deploy/check.sh "${{ inputs.production-host }}"

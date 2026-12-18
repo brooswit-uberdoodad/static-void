@@ -8,8 +8,19 @@ name: Ship
 on: {push: {branches: [main]}, pull_request: {}, workflow_dispatch: {}}
 jobs:
   ship:
-    uses: brooswit-uberdoodad/static-void/.github/workflows/game.yml@main
-    secrets: inherit
+    # Pin a reviewed Static Void commit, and use the same one for engine-ref.
+    uses: brooswit-uberdoodad/static-void/.github/workflows/game.yml@<commit>
+    permissions: {contents: write}
+    secrets:
+      UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+      UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+      UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+      # Deploy credentials only reach main pushes.
+      TS_OAUTH_CLIENT_ID: ${{ github.event_name == 'push' && secrets.TS_OAUTH_CLIENT_ID || '' }}
+      TS_OAUTH_SECRET: ${{ github.event_name == 'push' && secrets.TS_OAUTH_SECRET || '' }}
+      LINODE_HOST: ${{ github.event_name == 'push' && secrets.LINODE_HOST || '' }}
+      LINODE_USER: ${{ github.event_name == 'push' && secrets.LINODE_USER || '' }}
+      LINODE_SSH_KEY: ${{ github.event_name == 'push' && secrets.LINODE_SSH_KEY || '' }}
     with:
       title: My Game
       slug: my-game
@@ -18,6 +29,7 @@ jobs:
       web-finish: ci/build-web.sh
       staging-host: my-game-staging.example.com
       production-host: my-game.example.com
+      engine-ref: <commit>
 ```
 
 Every push and pull request builds the server module, the WebGL build, the
@@ -25,9 +37,11 @@ desktop apps and the stand-alone servers. A push to main also:
 
 1. publishes the module and the web build to staging, then checks that the
    landing page, the build and the database answer;
-2. does the same for production;
-3. attaches the desktop apps and stand-alone servers to a GitHub release
-   marked latest. The landing page links to `releases/latest/download/…`.
+2. only if staging passed, promotes those same artifacts to production in the
+   caller's `production` environment (add protection rules or
+   production-only secrets there to gate or separate it);
+3. only if staging passed, attaches the desktop apps and stand-alone servers
+   to a GitHub release marked latest. The landing page links to `releases/latest/download/…`.
 
 ## Pieces
 
@@ -48,8 +62,10 @@ The database name is the site's first DNS label
 (`my-game-staging.example.com` → `my-game-staging`), so one web build serves
 both staging and production.
 
-## Secrets (organization level)
+## Secrets
 
 `UNITY_LICENSE`, `UNITY_EMAIL`, `UNITY_PASSWORD` (and `UNITY_SERIAL` for
 Pro), `TS_OAUTH_CLIENT_ID`, `TS_OAUTH_SECRET` (Tailscale OAuth client with
 tag `tag:ci`), `LINODE_HOST`, `LINODE_USER`, `LINODE_SSH_KEY`.
+Secrets set on the caller's `production` environment override the passed ones
+for the production deploy.
