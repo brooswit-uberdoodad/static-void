@@ -314,7 +314,13 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       });
     },
     moveIntent(gameObject: string, dx: number, dy: number) {
-      const session = sessions.get(gameObject); if (session?.ready?.('movement')) session.connection.reducers.moveIntent({ dx, dy }).catch(() => { if (sessions.get(gameObject) === session) session.callbacks.onError('Room intent rejected'); });
+      const session = sessions.get(gameObject); if (!session?.ready?.('movement')) return;
+      session.connection.reducers.moveIntent({ dx, dy }).catch(error => {
+        // A refused step (blocked, too soon, downed) leaves the player where the
+        // server has them; only a failed call ends the session.
+        if (error instanceof Error && error.name === 'SenderError') return;
+        if (sessions.get(gameObject) === session) session.callbacks.onError('Room intent rejected');
+      });
     },
     actionIntent(gameObject: string, sequence: number, choice = 0) {
       const session = sessions.get(gameObject);
