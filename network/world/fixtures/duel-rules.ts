@@ -20,7 +20,9 @@ export function entityStep(from:Cell, players:Cell[], ground:Ground) {
 export function validLoadout(choice:number) { return choice === 1; }
 export function selectEquipment(loadout:number, choice:number) { return loadout === 1 && choice === 4 ? 'bow' : undefined; }
 export function equipmentFor(loadout:number, _player:Cell, _entity?:Cell) { return loadout ? 'sword' : ''; }
-export function primaryAction(player:Cell & {equipment:string}, entity:Cell & {health:number}) {
+export function primaryAction(player:Cell & {equipment:string}, entity:Cell & {health:number}, ground:Ground) {
+  // The ground reaches the rules, so a game can block shots with walls.
+  if (!ground.walkable(player.x, player.z)) return entity.health;
   return near(player,entity) ? {health:entity.health-1, cooldownMicros:500_000n} : entity.health;
 }
 export function encounterRequest(choice:number) {
