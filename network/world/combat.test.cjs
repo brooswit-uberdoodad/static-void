@@ -1,6 +1,7 @@
 // Players, a creature and combat on the world server, using the module's real
 // reducers and views with in-memory tables. Builds its own module copy with
-// fixtures/duel-rules.ts as the game's rules; needs no server build.
+// fixtures/duel-rules.ts as the game's rules, and type-checks the whole module
+// with them as the real build does; needs no server build.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/combat.test.cjs
 'use strict'
 const assert=require('node:assert/strict')
@@ -22,6 +23,16 @@ const program=ts.createProgram([out+'/src/survey.ts',out+'/src/rules.ts'],{stric
 const errors=ts.getPreEmitDiagnostics(program)
 assert.equal(errors.length,0,ts.formatDiagnostics(errors,{getCanonicalFileName:f=>f,getCurrentDirectory:()=>out,getNewLine:()=>'\n'}))
 program.emit()
+// The whole module must also compile with these rules, as the real build does
+// (tsconfig.json's options, the SDK's types), so a game may leave out optional hooks.
+const sdk=process.env.STATIC_VOID_SDK_ROOT||(process.env.NODE_PATH||'').split(path.delimiter)[0]
+assert.ok(sdk&&fs.existsSync(path.join(sdk,'spacetimedb')),'set STATIC_VOID_SDK_ROOT or NODE_PATH to the locked dependencies')
+fs.symlinkSync(sdk,out+'/node_modules','dir')
+const moduleCheck=ts.createProgram([out+'/src/index.ts'],{strict:true,skipLibCheck:true,noEmit:true,isolatedModules:true,
+  target:ts.ScriptTarget.ESNext,module:ts.ModuleKind.ESNext,moduleResolution:ts.ModuleResolutionKind.Bundler,
+  lib:['lib.es2021.d.ts','lib.dom.d.ts']})
+const moduleErrors=ts.getPreEmitDiagnostics(moduleCheck)
+assert.equal(moduleErrors.length,0,ts.formatDiagnostics(moduleErrors,{getCanonicalFileName:f=>f,getCurrentDirectory:()=>out,getNewLine:()=>'\n'}))
 
 const {api,client,timer,db}=require('./test-module.cjs')(out)
 // Identities compare with isEqual, as SpacetimeDB's do.

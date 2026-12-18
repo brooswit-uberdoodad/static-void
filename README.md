@@ -28,6 +28,13 @@ creature on its ground. See [survey instructions](network/world/README.md) to
 make a fresh sample from module output. Editing a baked mesh does not update
 the generator.
 
+**Build a game for the web.** `tools/build-web.sh RULES_TS UNITY_PROJECT OUT`
+builds the world module with the game's rules (`OUT/world/dist/bundle.js`),
+then the game's enabled scenes as WebGL through
+`StaticVoid.Editor.StaticVoidBuild.WebGL`, and assembles the site with its
+network client into `OUT/web`. It needs the same toolchain variables as the
+world checks, plus `UNITY` set to the editor executable.
+
 ### Author a town around a dungeon (Survey only)
 
 Open [SurveyTown.json](Assets/Editor/SurveyTown.json) from the Unity Project

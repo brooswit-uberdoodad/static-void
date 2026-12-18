@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-const sdkRoot = process.env.STATIC_VOID_SDK_ROOT ?? join(root, 'network/hosted/node_modules')
+const sdkRoot = process.env.STATIC_VOID_SDK_ROOT ?? join(root, 'network/world/node_modules')
 const sdk = join(sdkRoot, 'spacetimedb')
 for (const [pkg,version] of [['spacetimedb','2.8.3'],['typescript','5.6.3']])
   if(JSON.parse(await readFile(join(sdkRoot,pkg,'package.json'))).version!==version) throw Error('Dependency mismatch')

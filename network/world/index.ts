@@ -2,8 +2,15 @@
 // and an optional creature per room driven by the game's rules.ts.
 import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx} from 'spacetimedb/server';
 import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid} from './survey';
-import * as rules from './rules';
+import * as gameRules from './rules';
 import type {Cell, Ground} from './rules';
+
+// A game's rules.ts may leave out these hooks; they read as undefined.
+type OptionalHooks = {
+  encounterRequest?: (choice:number) => 'recover' | 'next' | undefined;
+  nextEntity?: (origin:Cell, requester:Cell, occupied:Cell[], ground:Ground) => (Cell & {health:number}) | undefined;
+};
+const rules: typeof gameRules & OptionalHooks = gameRules;
 
 const explorer = table({name:'explorer', public:false}, {
   identity:t.identity().primaryKey(), connection:t.connectionId(), roomId:t.string(),

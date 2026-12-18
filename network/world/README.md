@@ -10,7 +10,8 @@ not two algorithms. This sample does not install a sidecar or change a launcher.
 The world server also keeps each room's players and an optional creature.
 `rules.ts` holds the game's rules; the default has no creature and no combat,
 so players only explore. A game supplies its own `rules.ts` with the same
-exports (build with `STATIC_VOID_RULES=/absolute/path/rules.ts`). Its cells
+exports (build with `STATIC_VOID_RULES=/absolute/path/rules.ts`); it may leave
+out the optional `encounterRequest` and `nextEntity`. Its cells
 are world cells `{x,z}`, and `Ground.walkable(x,z)` answers collision from the
 chunks loaded around the room's players.
 
@@ -36,8 +37,9 @@ chunks loaded around the room's players.
   cardinal step from `entityStep`.
 * Views `players_in_my_room` and `entity_in_my_room` are sender-scoped. Player
   rows carry position and game state, never connections or server clocks.
-* `node network/world/combat.test.cjs` runs the real reducers with
-  `fixtures/duel-rules.ts`.
+* `NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/combat.test.cjs` compiles
+  the whole module against `fixtures/duel-rules.ts`, which leaves out
+  `nextEntity`, then runs the real reducers with it.
 
 ## Ownership and protocol
 
