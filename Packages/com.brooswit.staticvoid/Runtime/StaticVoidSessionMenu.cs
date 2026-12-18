@@ -34,13 +34,10 @@ namespace StaticVoid
             catalog = tiles;
             ground = surface;
 #if UNITY_WEBGL && !UNITY_EDITOR
-#if STATIC_VOID_DESKTOP_LAN
-            PrivateSessionMenu.Install(facing, bind);
-#elif STATIC_VOID_DESKTOP_SOLO
-            BrowserSessionMenu.InstallSolo(facing, bind);
-#elif STATIC_VOID_BROWSER
-            // The browser menu stays idle without an explicit online action.
-            // An online request with no configured route fails validation.
+#if STATIC_VOID_BROWSER
+            // The menu stays idle without an explicit online action. The web
+            // landing page asks for one; the desktop app's menu also names its
+            // local or LAN server. A request with no configured route fails.
             BrowserSessionMenu.Install(online?.Authority, online?.Database,
                 facing, online?.PageTemplate, bind);
 #endif

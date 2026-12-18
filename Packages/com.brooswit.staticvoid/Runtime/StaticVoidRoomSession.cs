@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace StaticVoid
 {
-    /// A session with neither an endpoint nor a Solo bridge uses local preview movement.
+    /// A session without an endpoint uses local preview movement.
     public sealed class StaticVoidRoomSession : MonoBehaviour, IStaticVoidRoomSession
     {
         [NonSerialized] public string databaseUri;
@@ -16,14 +16,9 @@ namespace StaticVoid
 
         private readonly StaticVoidSessionState state = new StaticVoidSessionState();
         private bool bridgeConnected;
-#if STATIC_VOID_LAN_OBJECTIVE && STATIC_VOID_DESKTOP_LAN
-        // Game-owned input gate. Keep the camera, recovery and leave active.
-        public bool MovementPaused { get; set; }
-#endif
 
-        // Transport choice survives disconnect: wait for reconnect instead of predicting locally.
-        private bool usesSoloBridge = false;
-        internal bool UsesAuthoritativeMovement => usesSoloBridge || !string.IsNullOrEmpty(databaseUri);
+        // The endpoint survives disconnect: wait for reconnect instead of predicting locally.
+        internal bool UsesAuthoritativeMovement => !string.IsNullOrEmpty(databaseUri);
 
         public bool IsConnected => state.IsConnected;
         public string Identity => state.Identity;
@@ -31,16 +26,6 @@ namespace StaticVoid
         public StaticVoidPlayerState[] Players => state.Players;
         public event Action<StaticVoidRoomSnapshot> StateChanged;
         public event Action<string> ConnectionFailed;
-
-#if STATIC_VOID_DESKTOP_SOLO && UNITY_WEBGL && !UNITY_EDITOR
-        [DllImport("__Internal", EntryPoint = "StaticVoidSolo_Connect")]
-        private static extern void StartLocal(string gameObject);
-        internal void ConnectSolo()
-        {
-            usesSoloBridge = true;
-            StartLocal(name);
-        }
-#endif
 
         public void Connect()
         {
@@ -72,9 +57,6 @@ namespace StaticVoid
 
         public void SendMovementIntent(int dx, int dy)
         {
-#if STATIC_VOID_LAN_OBJECTIVE && STATIC_VOID_DESKTOP_LAN
-            if (MovementPaused) return;
-#endif
             if (!bridgeConnected || Mathf.Abs(dx) > 1 || Mathf.Abs(dy) > 1 || (dx == 0 && dy == 0)) return;
 #if UNITY_WEBGL && !UNITY_EDITOR
             StaticVoidSessionBridge.MoveIntent(name, dx, dy);

@@ -165,6 +165,32 @@ const fresh=await tab()
 assert(!fresh.prior&&fresh.intent==='host')
 fresh.stop()
 console.log('PASS 11-minute play then reload, pagehide, stop, expiry and timer cleanup')
+{
+  // Desktop: the app's own page, keyed by the server its menu chose.
+  const web={...globalThis.location}
+  Object.assign(globalThis.location,{protocol:'staticvoid:',host:'app',pathname:'/index.html'})
+  const local={...opts,uri:'ws://127.0.0.1:3000',pageTemplate:''}
+  const key='sv.session.1:fixture:ws://127.0.0.1:3000'
+  const webKeys=[...data.keys()].filter(k=>k.startsWith('sv.session.1:fixture:/'))
+  const first=await tab(undefined,local)
+  assert(!first.prior&&first.intent==='host'&&JSON.parse(data.get(key)).owner==='fixture-user')
+  first.stop()
+  const again=await tab(undefined,local)
+  assert(again.prior&&again.intent==='resume')
+  again.stop()
+  const lan=await tab(undefined,{...local,uri:'ws://192.168.1.20:3000',onlineAction:'join'})
+  assert(!lan.prior&&lan.intent==='join'&&data.has('sv.session.1:fixture:ws://192.168.1.20:3000'))
+  lan.stop()
+  assert(webKeys.every(k=>data.has(k)),'desktop leaves web sessions alone')
+  for(const uri of ['wss://127.0.0.1:3000','ws://127.0.0.1']){
+    const bad=await tab(undefined,{...local,uri})
+    assert(!bad.prior&&!data.has('sv.session.1:fixture:'+uri))
+    bad.stop()
+  }
+  for(const k of [...data.keys()])if(k.startsWith('sv.session.1:fixture:ws'))data.delete(k)
+  Object.assign(globalThis.location,web)
+}
+console.log('PASS desktop keeps one resumable player per server, apart from web sessions')
 const replaced=await tab('late')
 data.set(storageKey,JSON.stringify({owner:'other',token:'dummy',until:now+5000}))
 const newer=stored()

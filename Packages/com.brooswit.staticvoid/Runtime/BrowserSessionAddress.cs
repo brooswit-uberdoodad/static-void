@@ -2,10 +2,36 @@ using System;
 
 namespace StaticVoid
 {
-    // The game supplies one compiled-in authority; URLs cannot override it.
+    // On the web the game supplies one compiled-in authority; URLs cannot
+    // override it. Only the desktop app's own page (staticvoid://app) may name a
+    // server, which its menu chose: its local server for solo or hosting, or
+    // the LAN host the player typed.
     internal static class BrowserSessionAddress
     {
         internal static string Authority, Database, PageTemplate;
+        const string DesktopPage = "staticvoid://app/index.html?";
+
+        internal static bool Desktop(string page) => page != null && page.StartsWith(DesktopPage, StringComparison.Ordinal);
+
+        // staticvoid://app/index.html?online=host|join&server=HOST:PORT
+        static string DesktopEndpoint(string page)
+        {
+            var fields = page.Substring(DesktopPage.Length).Split('&');
+            if (fields.Length != 2 || (fields[0] != "online=host" && fields[0] != "online=join") ||
+                !fields[1].StartsWith("server=", StringComparison.Ordinal)) return null;
+            var server = fields[1].Substring("server=".Length);
+            int colon = server.LastIndexOf(':');
+            if (colon <= 0 || colon > 253) return null;
+            var host = server.Substring(0, colon);
+            var port = server.Substring(colon + 1);
+            if (port.Length == 0 || port.Length > 5 || port[0] == '0') return null;
+            foreach (char c in port) if (c < '0' || c > '9') return null;
+            if (int.Parse(port) > 65535) return null;
+            if (host.StartsWith(".") || host.EndsWith(".") || host.Contains("..")) return null;
+            foreach (char c in host)
+                if (!(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') && c != '.' && c != '-') return null;
+            return "ws://" + host + ":" + port;
+        }
 
         internal static bool Requested(string page)
         {
@@ -17,6 +43,7 @@ namespace StaticVoid
 
         internal static string Endpoint(string page)
         {
+            if (Desktop(page)) return DesktopEndpoint(page);
             if (!Uri.TryCreate(page, UriKind.Absolute, out var url) ||
                 url.Port != 443 ||
                 (url.Query != "?online=host" && url.Query != "?online=join")) return null;

@@ -33,6 +33,14 @@ mergeInto(LibraryManager.library, {
     var ready = globalThis.StaticVoidNetworkReady;
     {
       ready = Promise.all([ready, Promise.resolve().then(function () {
+        // The desktop app's page names the server its menu chose (see BrowserSessionAddress).
+        if (location.protocol === 'staticvoid:') {
+          var desktop = /^\?online=(host|join)&server=([a-z0-9.-]+:[1-9][0-9]{0,4})$/.exec(location.search);
+          if (location.host !== 'app' || location.pathname !== '/index.html' || location.hash || !desktop ||
+              uri !== 'ws://' + desktop[2] || !/^[a-z0-9-]+$/.test(database)) throw Error('Invalid desktop session');
+          action = desktop[1];
+          return;
+        }
         var parts = pageTemplate.split('{revision}');
         var revision = location.pathname.slice(parts[0].length, parts[0].length + 40);
         if (location.protocol !== 'https:' || location.port ||
