@@ -1,4 +1,8 @@
+// Compiled beside the world server's generated client (network/world/build.sh
+// writes it to <build>/client with observe.ts); tools/build-network-overlay.mjs
+// puts the two together. No bindings are committed here.
 import { DbConnection, type SubscriptionHandle } from './index';
+import { observe } from './observe';
 
 type UnityCallbacks = {
   gameObject: string;
@@ -8,7 +12,10 @@ type UnityCallbacks = {
   onlineAction?: 'host' | 'join';
   onDisconnected?: () => void;
   onConnected: (info: { identity: string }) => void;
-  onSnapshot: (snapshot: { roomId: string; seed: number; players: unknown[]; entities: unknown[] }) => void;
+  onSnapshot: (snapshot: { roomId: string; players: unknown[]; entities: unknown[] }) => void;
+  // The streamed terrain around this player: StreamedWorld.ApplyWindow / ClearWorld.
+  onWindow?: (frame: string) => void;
+  onClearWorld?: () => void;
   onError: (error: unknown) => void;
 };
 
@@ -16,6 +23,7 @@ type Session = {
   connection: DbConnection;
   roomId: string;
   subscription?: SubscriptionHandle;
+  stopWindow?: () => void;
   callbacks: UnityCallbacks;
   watched?: boolean;
   live: () => boolean;
@@ -30,14 +38,32 @@ const identityText = (value: unknown) => typeof value === 'string' ? value : Str
 
 function emit(session: Session) {
   if (!session.live()) return;
-  const room = [...session.connection.db.room.iter()].find(row => row.id === session.roomId);
   const players = [...session.connection.db.playersInMyRoom.iter()].map(row => ({
-    identity: identityText(row.identity), roomId: row.roomId, x: row.x, y: row.y,
+    identity: identityText(row.identity), roomId: row.roomId, x: row.x, z: row.z,
     loadout: row.loadout, equipment: row.equipment, manualEquipment: row.manualEquipment,
     actionSeq: row.actionSeq, health: row.health,
   }));
-  const entities = [...session.connection.db.entityInMyRoom.iter()];
-  session.callbacks.onSnapshot({ roomId: session.roomId, seed: room?.seed ?? 0, players, entities });
+  const entities = [...session.connection.db.entityInMyRoom.iter()].map(row => ({
+    roomId: row.roomId, x: row.x, z: row.z, health: row.health, revision: row.revision,
+  }));
+  session.callbacks.onSnapshot({ roomId: session.roomId, players, entities });
+}
+
+// One window stream per session, started once the room subscription applies.
+function stream(session: Session) {
+  if (!session.live() || session.stopWindow) return;
+  const { onWindow, onClearWorld } = session.callbacks;
+  session.stopWindow = observe(session.connection, (method, json) => {
+    if (!session.live() && method === 'ApplyWindow') return;
+    if (method === 'ApplyWindow') onWindow?.(json); else onClearWorld?.();
+  });
+}
+
+function unstream(session?: Session) {
+  const stop = session?.stopWindow;
+  if (!session || !stop) return;
+  session.stopWindow = undefined;
+  stop();
 }
 
 function watch(session: Session) {
@@ -153,7 +179,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       active.delete(key);
       const session = sessions.get(key);
       sessions.delete(key);
-      try { session?.subscription?.unsubscribe(); }
+      try { unstream(session); session?.subscription?.unsubscribe(); }
       finally { socket?.disconnect(); }
     }
     active.set(key, stop);
@@ -165,6 +191,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
         if (!live()) return;
         closed = true;
         departed();
+        try { unstream(sessions.get(key)); } catch { /* the socket is already gone */ }
         sessions.delete(key);
         socket = undefined;
         options.onDisconnected?.();
@@ -225,19 +252,19 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
                   // from this reducer. Never echo arbitrary server error text.
                   const reason = error instanceof Error && error.name === 'SenderError' ? error.message : '';
                   const hosting = options.onlineAction === 'host';
-                  const message = reason === 'session unavailable'
+                  // The world server says only 'Unavailable': for Host, a game is
+                  // already running; for Join, none is running or the room is full.
+                  const message = reason === 'Unavailable'
                     ? (hosting ? 'A game is already running. Choose Join from the menu.'
-                               : 'No game is running. Ask your host to start one, or choose Host yourself.')
-                    : reason === 'no free spawn in room'
-                      ? 'No starting position is free. Wait for space, then try again.'
-                      : (hosting ? 'Could not host this game.' : 'Could not join this game.') + ' Try again from the menu.';
+                               : 'No game is running, or it is full. Ask your host, or choose Host yourself.')
+                    : (hosting ? 'Could not host this game.' : 'Could not join this game.') + ' Try again from the menu.';
                   // A missing dialog API must not prevent Unity's disconnect.
                   try { notice(message); } catch { /* Unity retains its failure panel. */ }
                   return;
                 }
                 if (!prior || !(error instanceof Error) || error.name !== "SenderError") return;
-                if (error.message === "session unavailable") invalid();
-                else if (error.message === "identity already active") notice("Player already active in another tab. Close it before retrying.");
+                if (error.message === "Unavailable") invalid();
+                else if (error.message === "Already active") notice("Player already active in another tab. Close it before retrying.");
               } });
             options.onConnected({ identity: id });
           })
@@ -262,14 +289,16 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
           identityText(row.identity) === session.identity && row.roomId === roomId &&
           (kind === 'action' || row.health > 0));
       session.ready = ready;
+      unstream(session);
       session.subscription?.unsubscribe();
       session.subscription = session.connection.subscriptionBuilder().onApplied(() => {
         if (!current()) return;
         applied = true;
         watch(session);
         emit(session);
+        stream(session);
       })
-        .subscribe(['SELECT * FROM room', 'SELECT * FROM players_in_my_room', 'SELECT * FROM entity_in_my_room']);
+        .subscribe(['SELECT * FROM players_in_my_room', 'SELECT * FROM entity_in_my_room']);
       const intent = session.resumed ? 'resume' : session.callbacks.onlineAction ?? 'join';
       session.connection.reducers.joinRoom({ roomId, intent }).then(() => {
         if (current()) { joined = true; session.joined(); }

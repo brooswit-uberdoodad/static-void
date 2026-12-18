@@ -23,6 +23,8 @@ mergeInto(LibraryManager.library, {
           onDisconnected: function () { SendMessage(gameObject, 'StaticVoidSession_OnDisconnected', ''); },
           onConnected: function (info) { SendMessage(gameObject, 'StaticVoidSession_OnConnected', JSON.stringify(info || {})); },
           onSnapshot: function (snapshot) { SendMessage(gameObject, 'StaticVoidSession_OnSnapshot', JSON.stringify(snapshot || {})); },
+          onWindow: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnWindow', String(frame)); },
+          onClearWorld: function () { SendMessage(gameObject, 'StaticVoidSession_OnClearWorld', ''); },
           onError: function (error) { SendMessage(gameObject, 'StaticVoidSession_OnError', String(error || 'session error')); }
         });
       } catch (error) { SendMessage(gameObject, 'StaticVoidSession_OnError', String(error)); }

@@ -6,10 +6,8 @@ cd "$(dirname "$0")/../.."
 data=${UNITY_DATA:?set UNITY_DATA to the installed Editor/Data directory}
 out=$(mktemp -d "${TMPDIR:?choose a scratch volume}/world.XXXXXXXX")
 export TMPDIR="$out" DOTNET_CLI_HOME="$out" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
-mono="$data/MonoBleedingEdge"
 rt=Packages/com.brooswit.staticvoid/Runtime
 sample=Packages/com.brooswit.staticvoid/Samples~/WorldSurvey
-mcs() { "$mono/bin/mono" "$mono/lib/mono/4.5/mcs.exe" -langversion:7.2 "$@"; }
 bash network/world/build.sh "$out/module"
 cp network/world/{structures,terrain}.test.cjs "$out/module/check/"
 node "$out/module/check/terrain.test.cjs"
@@ -30,11 +28,4 @@ dll="$out/Brooswit.StaticVoid.Runtime.dll"
 compile -out:"$dll" "$rt"/*.cs
 compile -out:"$out/Survey.dll" -r:"$dll" "$sample"/*.cs tools/world/demo/SurveyEntry.cs
 echo 'PASS package + separate survey consumer C# compile'
-if [[ -n "${COMPAT_GAME:-}" ]]; then
-  cmp "$rt/SeededDungeonGenerator.cs" "$COMPAT_GAME/$rt/SeededDungeonGenerator.cs"
-  mcs -out:"$out/facing.exe" "$rt/SeededDungeonGenerator.cs" "$COMPAT_GAME/tools/TestDungeonFacing.cs"
-  "$mono/bin/mono" "$out/facing.exe"
-  compile -out:"$out/Consumer.dll" -r:"$dll" "$COMPAT_GAME"/Assets/Scripts/*.cs
-  echo 'PASS consumer C# compile against new package and unchanged dungeon generator'
-fi
 printf 'Offline build and demo: %s\n' "$out"

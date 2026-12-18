@@ -60,6 +60,8 @@ namespace StaticVoid
         // Keep ownership of the generated mesh, not a potentially reassigned sharedMesh.
         readonly Dictionary<Vector2Int,(GameObject tile, Mesh mesh)> cache =
             new Dictionary<Vector2Int,(GameObject, Mesh)>();
+        // Heights of the resident chunks, so players and creatures stand on the ground.
+        readonly Dictionary<Vector2Int,float[]> heights = new Dictionary<Vector2Int,float[]>();
         string room;
 
         // Match the module's half-open cells, including negative coordinates.
@@ -141,9 +143,20 @@ namespace StaticVoid
                     box.size = new Vector3(2*(turn?d.halfZ:d.halfX)+1, d.solidHeight+1, 2*(turn?d.halfX:d.halfZ)+1);
                 }
                 cache.Add(key,(tile,mesh));
+                heights.Add(key,chunk.heights);
                 Placed?.Invoke(chunk,tile.transform,definitions);
             }
             Positioned?.Invoke(frame.x,frame.z);
+        }
+
+        /// Ground height at a world cell, in this component's local space, if its chunk is loaded.
+        public bool TryHeight(int x, int z, out float height)
+        {
+            var key = new Vector2Int(ChunkAt(x), ChunkAt(z));
+            height = 0;
+            if (!heights.TryGetValue(key, out var h)) return false;
+            height = h[(z - key.y*Size)*(Size+1) + (x - key.x*Size)];
+            return true;
         }
 
         static Mesh Surface(float[] heights)
@@ -172,6 +185,7 @@ namespace StaticVoid
         {
             var owned = cache[key];
             cache.Remove(key);
+            heights.Remove(key);
             if (owned.tile) owned.tile.SetActive(false);
             if (!Application.isPlaying)
             {

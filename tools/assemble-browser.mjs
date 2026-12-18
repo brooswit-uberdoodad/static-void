@@ -13,15 +13,6 @@ const paths=[
   "TemplateData/MemoryProfiler.png",
   "TemplateData/StaticVoidNetwork/StaticVoidNetworkLoader.mjs",
   "TemplateData/StaticVoidNetwork/StaticVoidNetworkOverlay.json",
-  "TemplateData/StaticVoidNetwork/network/client/action_intent_reducer.js",
-  "TemplateData/StaticVoidNetwork/network/client/entity_in_my_room_table.js",
-  "TemplateData/StaticVoidNetwork/network/client/index.js",
-  "TemplateData/StaticVoidNetwork/network/client/join_room_reducer.js",
-  "TemplateData/StaticVoidNetwork/network/client/move_intent_reducer.js",
-  "TemplateData/StaticVoidNetwork/network/client/players_in_my_room_table.js",
-  "TemplateData/StaticVoidNetwork/network/client/room_table.js",
-  "TemplateData/StaticVoidNetwork/network/client/types.js",
-  "TemplateData/StaticVoidNetwork/network/client/unity-bridge-adapter.js",
   "TemplateData/StaticVoidNetwork/vendor/spacetimedb-2.8.3/base64-js.mjs",
   "TemplateData/StaticVoidNetwork/vendor/spacetimedb-2.8.3/index.browser.mjs",
   "TemplateData/StaticVoidNetwork/vendor/spacetimedb-2.8.3/safe-stable-stringify.mjs",
@@ -39,6 +30,11 @@ const paths=[
   "index.html"
 ]
 const prefix='TemplateData/StaticVoidNetwork/'
+// The generated world client varies with the module, so the overlay lists it.
+const {client}=JSON.parse(await readFile(join(overlay,'StaticVoidNetworkOverlay.json'),'utf8'))
+if(!Array.isArray(client)||!client.includes('network/client/index.js')||!client.includes('network/client/unity-bridge-adapter.js')||
+   client.some(p=>typeof p!=='string'||!/^network\/client\/([a-z0-9_]+\/)?[a-zA-Z0-9_-]+\.js$/.test(p)))throw Error('Invalid overlay client list')
+paths.splice(paths.indexOf(prefix+'StaticVoidNetworkOverlay.json')+1,0,...[...client].sort().map(p=>prefix+p))
 for(const path of paths){
   const src=path.startsWith(prefix)?join(overlay,path.slice(prefix.length)):join(unity,path)
   if(!((await lstat(src)).isFile()) || await realpath(src)!==resolve(src))throw Error('Invalid asset: '+path)

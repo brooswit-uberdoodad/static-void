@@ -20,16 +20,14 @@ namespace StaticVoid
         private float deadline;
         private Vector2 scroll;
 
-        public static void Install(uint seed, float tileSize, Vector3 facing,
-                                   System.Action<StaticVoidRoomSession> bind)
+        public static void Install(Vector3 facing, System.Action<StaticVoidRoomSession> bind)
         {
             if (Application.absoluteURL != "staticvoid://app/index.html?privateMenu=1") return;
             var menu = new GameObject("StaticVoidPrivateMenu").AddComponent<PrivateSessionMenu>();
-            menu.Setup(seed, tileSize, facing, bind);
+            menu.Setup(facing, bind);
         }
 
-        private void Setup(uint seed, float tileSize, Vector3 facing,
-                           System.Action<StaticVoidRoomSession> bind)
+        private void Setup(Vector3 facing, System.Action<StaticVoidRoomSession> bind)
         {
             player = FindFirstObjectByType<StaticVoidFirstPerson>();
             if (player == null) { status = "Player missing."; return; }
@@ -41,8 +39,8 @@ namespace StaticVoid
             player.transform.rotation = Quaternion.LookRotation(facing);
             var view = gameObject.AddComponent<StaticVoidReplicatedMovement>();
             view.enabled = false;
-            view.tileSize = tileSize;
             view.session = session;
+            StaticVoidSessionMenu.CreateWorld(session, view);
             view.localPlayer = player.transform;
             view.enabled = true;
             bind?.Invoke(session);
@@ -52,7 +50,6 @@ namespace StaticVoid
                 foreach (var row in snapshot.players ?? System.Array.Empty<StaticVoidPlayerState>())
                     if (row.roomId == session.roomId && row.identity == session.Identity && !string.IsNullOrEmpty(row.identity))
                     {
-                        if (snapshot.seed != seed) { Leave("Different dungeon."); return; }
                         entered = playing = player.enabled = true;
                         waiting = false;
                         deadline = 0;

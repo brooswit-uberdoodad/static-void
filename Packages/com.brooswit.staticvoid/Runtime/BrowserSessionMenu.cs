@@ -16,27 +16,20 @@ namespace StaticVoid
         System.Action<StaticVoidRoomSession> onSession;
         float deadline;
 
-        private static uint expectedSeed;
-        private static float cellSize;
         private static Vector3 initialFacing;
 #if STATIC_VOID_DESKTOP_SOLO
-        public static void InstallSolo(uint seed, float tileSize, Vector3 facing,
-                                       System.Action<StaticVoidRoomSession> bind)
+        public static void InstallSolo(Vector3 facing, System.Action<StaticVoidRoomSession> bind)
         {
-            expectedSeed = seed;
-            cellSize = tileSize;
             initialFacing = facing;
             new GameObject("StaticVoidSolo").AddComponent<BrowserSessionMenu>().onSession = bind;
         }
 #else
-        public static void Install(string host, string database, uint seed, float tileSize,
+        public static void Install(string host, string database,
                                    Vector3 facing, string pageTemplate, System.Action<StaticVoidRoomSession> bind = null)
         {
             BrowserSessionAddress.Authority = host;
             BrowserSessionAddress.Database = database;
             BrowserSessionAddress.PageTemplate = pageTemplate;
-            expectedSeed = seed;
-            cellSize = tileSize;
             initialFacing = facing;
             if (BrowserSessionAddress.Requested(Application.absoluteURL))
                 new GameObject("StaticVoidBrowser").AddComponent<BrowserSessionMenu>().onSession = bind;
@@ -64,8 +57,8 @@ namespace StaticVoid
 #endif
             var view = gameObject.AddComponent<StaticVoidReplicatedMovement>();
             view.enabled = false;
-            view.tileSize = cellSize;
             view.session = session;
+            StaticVoidSessionMenu.CreateWorld(session, view);
             view.localPlayer = player.transform;
             view.enabled = true;
             session.ConnectionFailed += error => Fail(error == "Room intent rejected");
@@ -74,7 +67,6 @@ namespace StaticVoid
                 foreach (var row in snapshot.players ?? System.Array.Empty<StaticVoidPlayerState>())
                     if (row.roomId == session.roomId && row.identity == session.Identity && !string.IsNullOrEmpty(row.identity))
                     {
-                        if (snapshot.seed != expectedSeed) { Fail(); return; }
                         player.enabled = true;
                         deadline = 0;
                         status = "";

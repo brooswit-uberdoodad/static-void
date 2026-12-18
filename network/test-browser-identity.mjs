@@ -50,10 +50,10 @@ async function tab(mode,options=opts){
   return {...result,stop:()=>bridge.disconnect('player'),rejectLate}
 }
 for(const [onlineAction,reason,expected] of [
-  ['join','session unavailable',/No game is running.*Host/],
-  ['host','session unavailable',/already running.*Join/],
-  ['join','no free spawn in room',/No starting position/],
-  ['join',new Error('session unavailable'),/Could not join/],
+  ['join','Unavailable',/No game is running, or it is full.*Host/],
+  ['host','Unavailable',/already running.*Join/],
+  ['join','Already active',/Could not join/],
+  ['join',new Error('Unavailable'),/Could not join/],
   ['host','other server details',/Could not host/]
 ]){
   returned=button=undefined
@@ -70,20 +70,66 @@ for(const [onlineAction,reason,expected] of [
 }
 const closed=await tab('late')
 closed.stop()
-closed.rejectLate(Object.assign(new Error('session unavailable'),{name:'SenderError'}))
+closed.rejectLate(Object.assign(new Error('Unavailable'),{name:'SenderError'}))
 await Promise.resolve()
-const local=await tab('session unavailable',{...opts,uri:'ws://127.0.0.1:3000',pageTemplate:undefined})
+const local=await tab('Unavailable',{...opts,uri:'ws://127.0.0.1:3000',pageTemplate:undefined})
 assert(local.error)
 local.stop()
 assert.equal(notices.length,0)
 const dom=globalThis.document
 globalThis.document={createElement(){throw Error('dialog unavailable')}}
-const noDialog=await tab('session unavailable')
+const noDialog=await tab('Unavailable')
 assert(noDialog.error)
 noDialog.stop()
 globalThis.document=dom
 assert.equal(timers.size+pages.size,0)
-console.log('PASS fresh Host/Join rejection, no spawn, unknown error, explicit menu, canceled, local and missing dialog')
+console.log('PASS fresh Host/Join rejection, already active, unknown error, explicit menu, canceled, local and missing dialog')
+// One session: room rows become a snapshot in world cells, and the terrain
+// window streams to Unity until the session stops.
+{
+  const hooks=new Set(), sent=[], snapshots=[], subs=[]
+  const rows=n=>({iter:()=>n.values(),onInsert:f=>hooks.add(f),onUpdate:f=>hooks.add(f),onDelete:f=>hooks.add(f),
+    removeOnInsert:f=>hooks.delete(f),removeOnUpdate:f=>hooks.delete(f),removeOnDelete:f=>hooks.delete(f)})
+  const chunk=(cx,cz)=>({roomId:'alpha',payload:JSON.stringify({cx,cz})})
+  const window=[]; for(let cx=-1;cx<=1;cx++)for(let cz=-1;cz<=1;cz++)window.push(chunk(cx,cz))
+  const db={playersInMyRoom:rows([{identity:'fixture-user',roomId:'alpha',x:3,z:-2,loadout:0,equipment:'',
+      manualEquipment:false,actionSeq:0,health:10}]),
+    entityInMyRoom:rows([{roomId:'alpha',x:5,z:1,health:4,revision:2}]),
+    myPosition:rows([{roomId:'alpha',x:3,z:-2}]),myChunks:rows(window)}
+  let connected
+  const conn={db,disconnect(){},reducers:{joinRoom:async()=>{}},subscriptionBuilder(){
+    const sub={sql:undefined,ended:false}
+    subs.push(sub)
+    return {onApplied(f){sub.applied=f;return this},onError(){return this},
+      subscribe(sql){sub.sql=sql;return {isEnded:()=>sub.ended,unsubscribe(){sub.ended=true}}}}
+  }}
+  const builder={withUri(){return this},withDatabaseName(){return this},onConnect(f){connected=f;return this},
+    onConnectError(){return this},onDisconnect(){return this},withToken(){return this},build(){return conn}}
+  const bridge=make({builder:()=>builder})
+  bridge.connect({...opts,uri:'ws://127.0.0.1:3000',pageTemplate:undefined,onConnected(){bridge.joinRoom('player','alpha')},
+    onError(){throw Error('unexpected error')},onSnapshot:s=>snapshots.push(s),
+    onWindow:f=>sent.push(['window',JSON.parse(f)]),onClearWorld:()=>sent.push(['clear'])})
+  connected(conn,'fixture-user','fixture-only')
+  await Promise.resolve()
+  assert.deepEqual(subs[0].sql,['SELECT * FROM players_in_my_room','SELECT * FROM entity_in_my_room'])
+  subs[0].applied()
+  assert.deepEqual(snapshots.at(-1),{roomId:'alpha',players:[{identity:'fixture-user',roomId:'alpha',x:3,z:-2,loadout:0,
+    equipment:'',manualEquipment:false,actionSeq:0,health:10}],entities:[{roomId:'alpha',x:5,z:1,health:4,revision:2}]})
+  assert.deepEqual(subs[1].sql,['SELECT * FROM my_position','SELECT * FROM my_chunks'])
+  subs[1].applied()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(sent.length,1)
+  assert.deepEqual([sent[0][0],sent[0][1].roomId,sent[0][1].x,sent[0][1].z,sent[0][1].chunks.length],['window','alpha',3,-2,9])
+  subs[0].applied()
+  assert.equal(subs.length,2,'one window stream per session')
+  bridge.disconnect('player')
+  assert(subs.every(sub=>sub.ended))
+  assert.deepEqual(sent.at(-1),['clear'])
+  for(const f of [...hooks])f()
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(sent.map(e=>e[0]),['window','clear'],'nothing after stop')
+}
+console.log('PASS world snapshot in x,z cells, entity rows, one terrain window stream, cleared on stop')
 const old='sv.session.1:fixture:'+path('b')
 const other=['sv.session.1:fixture:'+path('b').replace('/play/', '/other/'),'another-app','sv.session.1:other:'+path('b'),'sv.session.1:fixture:/unrelated']
 for(const name of [old,...other])data.set(name,JSON.stringify({owner:'old',token:'dummy',until:1}))
@@ -91,7 +137,7 @@ const a=await tab()
 assert.equal(a.intent,'host')
 assert(!data.has(old)&&other.every(name=>data.has(name)))
 const before=stored()
-for(const failure of ['identity already active','no free spawn in room','offline']){
+for(const failure of ['Already active','Invalid survey','offline']){
   const b=await tab(failure)
   assert(b.prior&&b.error&&before===stored())
   b.stop()
@@ -99,10 +145,10 @@ for(const failure of ['identity already active','no free spawn in room','offline
 assert(notices.some(t=>t.includes('another tab')))
 const late=await tab('late')
 late.stop()
-late.rejectLate(Object.assign(new Error('session unavailable'),{name:'SenderError'}))
+late.rejectLate(Object.assign(new Error('Unavailable'),{name:'SenderError'}))
 await Promise.resolve()
 assert(stored()===before)
-console.log('PASS conflicting tab, capacity, transient error, stale callback and scoped sweep')
+console.log('PASS conflicting tab, invalid request, transient error, stale callback and scoped sweep')
 for(let i=0;i<22;i++){now+=30000;for(const f of timers)f()}
 assert(until()>now)
 for(const f of pages)f()
@@ -122,11 +168,11 @@ console.log('PASS 11-minute play then reload, pagehide, stop, expiry and timer c
 const replaced=await tab('late')
 data.set(storageKey,JSON.stringify({owner:'other',token:'dummy',until:now+5000}))
 const newer=stored()
-replaced.rejectLate(Object.assign(new Error('session unavailable'),{name:'SenderError'}))
+replaced.rejectLate(Object.assign(new Error('Unavailable'),{name:'SenderError'}))
 await Promise.resolve()
 assert(stored()===newer)
 replaced.stop()
-assert((await tab('session unavailable')).error&&!stored())
+assert((await tab('Unavailable')).error&&!stored())
 const seeded=await tab()
 seeded.stop()
 // Real SDK, stub only transport. Generic failure must never create another identity.

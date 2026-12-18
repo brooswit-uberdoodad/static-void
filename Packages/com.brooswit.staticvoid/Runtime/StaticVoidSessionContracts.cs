@@ -8,8 +8,9 @@ namespace StaticVoid
     {
         public string identity;
         public string roomId;
+        // World cells: x east, z north, one Unity unit each.
         public int x;
-        public int y;
+        public int z;
         public uint loadout, actionSeq, health;
         public string equipment;
         public bool manualEquipment;
@@ -19,7 +20,7 @@ namespace StaticVoid
     public sealed class StaticVoidEntityState
     {
         public string roomId;
-        public int x, y;
+        public int x, z;
         public uint health, revision;
 #if STATIC_VOID_LAN_OBJECTIVE && STATIC_VOID_DESKTOP_LAN && !STATIC_VOID_DESKTOP_SOLO
         public uint objective;
@@ -30,7 +31,6 @@ namespace StaticVoid
     public sealed class StaticVoidRoomSnapshot
     {
         public string roomId;
-        public uint seed;
         public StaticVoidPlayerState[] players;
         public StaticVoidEntityState[] entities;
     }
@@ -59,7 +59,6 @@ namespace StaticVoid
         bool IsConnected { get; }
         string Identity { get; }
         string RoomId { get; }
-        uint WorldSeed { get; }
         StaticVoidPlayerState[] Players { get; }
         event Action<StaticVoidRoomSnapshot> StateChanged;
         void Connect();
@@ -76,7 +75,6 @@ namespace StaticVoid
         public bool IsConnected { get; private set; }
         public string Identity { get; private set; }
         public string RoomId { get; private set; }
-        public uint WorldSeed { get; private set; }
         public StaticVoidPlayerState[] Players { get; private set; } = Array.Empty<StaticVoidPlayerState>();
 
         public void MarkConnected(string identity)
@@ -90,7 +88,6 @@ namespace StaticVoid
             if (!IsConnected || snapshot == null || string.IsNullOrEmpty(snapshot.roomId)) return false;
             if (!string.IsNullOrEmpty(RoomId) && RoomId != snapshot.roomId) return false;
             RoomId = snapshot.roomId;
-            WorldSeed = snapshot.seed;
             Players = snapshot.players ?? Array.Empty<StaticVoidPlayerState>();
             return true;
         }
@@ -99,7 +96,6 @@ namespace StaticVoid
         {
             IsConnected = false;
             Identity = RoomId = string.Empty;
-            WorldSeed = 0;
             Players = Array.Empty<StaticVoidPlayerState>();
         }
     }
