@@ -55,7 +55,9 @@ landing page links to that release.
   changes nothing), installs the web build under `versions/<commit>/game/`,
   writes `online.route`, switches `index.html` and keeps the newest builds.
   It needs no shell and no sudo. `deploy/receiver/install.sh` sets up one
-  site's account as root.
+  site's account as root, with a new web root that it owns. It refuses a web
+  root that already exists, so it never changes a live site: deploy to the
+  new root and database first, then switch the site's route to it.
 - `deploy/check.sh` is the post-deploy check.
 - `landing.mjs` writes the landing page.
 - `server/package.sh` packages a stand-alone server for one platform.
