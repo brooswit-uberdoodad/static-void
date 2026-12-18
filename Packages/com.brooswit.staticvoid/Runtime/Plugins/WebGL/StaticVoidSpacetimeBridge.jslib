@@ -23,6 +23,8 @@ mergeInto(LibraryManager.library, {
           onDisconnected: function () { SendMessage(gameObject, 'StaticVoidSession_OnDisconnected', ''); },
           onConnected: function (info) { SendMessage(gameObject, 'StaticVoidSession_OnConnected', JSON.stringify(info || {})); },
           onSnapshot: function (snapshot) { SendMessage(gameObject, 'StaticVoidSession_OnSnapshot', JSON.stringify(snapshot || {})); },
+          onWindow: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnWindow', String(frame)); },
+          onClearWorld: function () { SendMessage(gameObject, 'StaticVoidSession_OnClearWorld', ''); },
           onError: function (error) { SendMessage(gameObject, 'StaticVoidSession_OnError', String(error || 'session error')); }
         });
       } catch (error) { SendMessage(gameObject, 'StaticVoidSession_OnError', String(error)); }
@@ -31,6 +33,14 @@ mergeInto(LibraryManager.library, {
     var ready = globalThis.StaticVoidNetworkReady;
     {
       ready = Promise.all([ready, Promise.resolve().then(function () {
+        // The desktop app's page names the server its menu chose (see BrowserSessionAddress).
+        if (location.protocol === 'staticvoid:') {
+          var desktop = /^\?online=(host|join)&server=([a-z0-9.-]+:[1-9][0-9]{0,4})&database=([a-z0-9-]{1,64})$/.exec(location.search);
+          if (location.host !== 'app' || location.pathname !== '/index.html' || location.hash || !desktop ||
+              uri !== 'ws://' + desktop[2] || database !== desktop[3]) throw Error('Invalid desktop session');
+          action = desktop[1];
+          return;
+        }
         var parts = pageTemplate.split('{revision}');
         var revision = location.pathname.slice(parts[0].length, parts[0].length + 40);
         if (location.protocol !== 'https:' || location.port ||
@@ -64,6 +74,10 @@ mergeInto(LibraryManager.library, {
   StaticVoidSession_MoveIntent: function (gameObjectPtr, dx, dy) {
     var adapter = globalThis.StaticVoidSpacetimeBridge;
     if (adapter && typeof adapter.moveIntent === 'function') adapter.moveIntent(UTF8ToString(gameObjectPtr), dx, dy);
+  },
+  StaticVoidSession_ActionIntent: function (gameObjectPtr, sequence, choice) {
+    var adapter = globalThis.StaticVoidSpacetimeBridge;
+    if (adapter) adapter.actionIntent(UTF8ToString(gameObjectPtr), sequence >>> 0, choice >>> 0);
   },
   StaticVoidSession_Disconnect: function (gameObjectPtr) {
     if (globalThis.StaticVoidPending) globalThis.StaticVoidPending.delete(UTF8ToString(gameObjectPtr));

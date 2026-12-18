@@ -1,0 +1,8 @@
+[
+  {
+    "id": 30, "radius": 4, "oneIn": 2, "maxHeight": -1,
+    "children": [
+      { "x": 3, "z": 1, "turns": 1, "rule": { "id": 21, "radius": 1 } }
+    ]
+  }
+]

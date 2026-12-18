@@ -1,11 +1,67 @@
 # Static Void
 
-Dependency-free JavaScript voxel world core. Run `bun test` here.
+## Open the Unity source
 
-Read one MagicaVoxel model per Uint8Array with readVox. World.set takes integer XYZ coordinates and a shared array of entries. An entry contains object.model (asset key), offset in metres from tile centre, rotation in radians around Y, scale in metres per voxel on each axis and solid. Tiles span two metres. Chunks span 16 tiles on each axis.
+1. In Unity Hub add this **repository root** (the folder containing Assets,
+   Packages and ProjectSettings). Use **6000.3.30f1**. Do not open a package
+   folder, the generated survey project or an editor cache as the engine.
+2. Open [StaticVoidMVP.unity](Assets/Scenes/StaticVoidMVP.unity). It holds
+   only the first-person viewer and a light: the world itself is streamed by
+   the server at play time.
+3. Edit [the embedded C# package](Packages/com.brooswit.staticvoid/Runtime).
+   Do not edit Library/PackageCache. The baseline check **Tools → Static Void
+   → Check authoring scene** reads the on-disk scene into a temporary preview
+   and changes/restores the viewer's move speed there. It checks the original
+   names, fields, scripts, materials and project settings, so intentional scene
+   changes can invalidate the baseline. For a headless import, use `-batchmode
+   -nographics -quit -projectPath <checkout> -executeMethod AuthoringCheck.Run`.
 
-Pass world.near(playerPositionsInMetres, chunkRadius) and a model dictionary to compile. Recompile when the active chunks change. Draw transforms take voxel boundary coordinates. The solid flag generates oriented boxes using six greedy merge orders, without a guarantee of global minimality. blocked tests an upright cylinder against the boxes.
+**One world.** Terrain, towns and dungeons are generated only by the
+[world server](network/world/README.md): edit the authoritative
+[terrain](network/world/terrain.ts) and [structures](network/world/structures.ts)
+there. The Unity [receiver](Packages/com.brooswit.staticvoid/Runtime/StreamedWorld.cs)
+consumes chunk rows, heights and placed tile IDs using the [catalog](Packages/com.brooswit.staticvoid/Samples~/WorldSurvey/Tiles.json).
+A game starts a session with `StaticVoidSessionMenu.Install(tiles, facing, ...)`,
+passing the same Tiles.json the server was built with; the session streams the
+window around the player into a StreamedWorld and stands players and the
+creature on its ground. See [survey instructions](network/world/README.md) to
+make a fresh sample from module output. Editing a baked mesh does not update
+the generator.
 
-wave.js offers a six-direction Wave Function Collapse solver with equal weights. Pass integer XYZ cells, a domain function returning bit masks in north, west, south, east, up, down order and a seeded random function. A contradiction returns null. Global reachability is the caller's responsibility.
+**Build a game for the web.** `tools/build-web.sh RULES_TS UNITY_PROJECT OUT`
+builds the world module with the game's rules (`OUT/world/dist/bundle.js`),
+then the game's enabled scenes as WebGL through
+`StaticVoid.Editor.StaticVoidBuild.WebGL`, and assembles the site with its
+network client into `OUT/web`. It needs the same toolchain variables as the
+world checks, plus `UNITY` set to the editor executable.
 
-walker builds an index over static colliders. Call move(dx,dz,seconds,jump) each frame. The upright body can climb 24 cm steps and has a 29 cm radius.
+### Author a town around a dungeon (Survey only)
+
+Open [SurveyTown.json](Assets/Editor/SurveyTown.json) from the Unity Project
+window in your text editor. This is the server's existing `Rule[]` data,
+not a new runtime component. For example, change the house (rule 11) from
+`"turns": 0` to `"turns": 1` and save. [Build a fresh editor preview](network/world/README.md#town-example)
+to see the long house turn a quarter turn without moving its anchor. No Play
+Mode, player build, database or change to StaticVoidMVP is needed.
+
+## Develop against a local package
+
+For a **disposable** Unity consumer next to this checkout, omit the consumer's
+embedded copy from the outset. With sibling folders named `Game` and `Engine`,
+include this dependency in `Game/Packages/manifest.json` alongside its own modules:
+
+```json
+"com.brooswit.staticvoid": "file:../../Engine/Packages/com.brooswit.staticvoid"
+```
+
+The path is relative to the consumer's Packages folder. Verify the consumer's
+package lock says `local` and resolves to the intended source; the engine's own
+lock says `embedded`. Refresh or reopen the consumer after an engine edit.
+Keep scene and script meta files with their sources. This is for authoring;
+do not replace pinned build inputs or commit machine paths in a shipping game.
+
+## Ship outside the browser
+
+The desktop app, with solo play, LAN hosting and joining a server, lives in
+[packaging](packaging/README.md). It runs the same Unity build and world server
+as the web.

@@ -1,0 +1,13 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!129 &1
+PlayerSettings:
+  serializedVersion: 26
+  productGUID: 3d2cc5c1d4b14b5a9c4d5e6f708192a3
+  companyName: brooswit-uberdoodad
+  productName: Static Void
+  defaultScreenOrientation: 4
+  useOSAutorotation: 1
+  activeInputHandler: 0
+  webGLInitialMemorySize: 32
+  scriptingBackend: {}

@@ -3,29 +3,27 @@ using UnityEngine;
 
 namespace StaticVoid
 {
-    // The two explicit links on the browser landing page select the action.
+    // The page asks to host or join: the web landing page's two links, or the
+    // desktop app's menu, which also names the local or LAN server.
     public sealed class BrowserSessionMenu : MonoBehaviour
     {
         StaticVoidFirstPerson player;
         StaticVoidRoomSession session;
         string status = "Connecting…";
         bool closed;
+        System.Action<StaticVoidRoomSession> onSession;
         float deadline;
 
-        private static uint expectedSeed;
-        private static float cellSize;
         private static Vector3 initialFacing;
-        public static void Install(string host, string database, uint seed, float tileSize,
-                                   Vector3 facing, string pageTemplate)
+        public static void Install(string host, string database,
+                                   Vector3 facing, string pageTemplate, System.Action<StaticVoidRoomSession> bind = null)
         {
             BrowserSessionAddress.Authority = host;
             BrowserSessionAddress.Database = database;
             BrowserSessionAddress.PageTemplate = pageTemplate;
-            expectedSeed = seed;
-            cellSize = tileSize;
             initialFacing = facing;
             if (BrowserSessionAddress.Requested(Application.absoluteURL))
-                new GameObject("StaticVoidBrowser").AddComponent<BrowserSessionMenu>();
+                new GameObject("StaticVoidBrowser").AddComponent<BrowserSessionMenu>().onSession = bind;
         }
 
         void Start()
@@ -37,12 +35,12 @@ namespace StaticVoid
             session = gameObject.AddComponent<StaticVoidRoomSession>();
             player.session = session;
             player.transform.rotation = Quaternion.LookRotation(initialFacing);
-            session.databaseName = BrowserSessionAddress.Database;
+            session.databaseName = BrowserSessionAddress.DatabaseFor(Application.absoluteURL);
             session.databaseUri = uri;
             var view = gameObject.AddComponent<StaticVoidReplicatedMovement>();
             view.enabled = false;
-            view.tileSize = cellSize;
             view.session = session;
+            StaticVoidSessionMenu.CreateWorld(session, view);
             view.localPlayer = player.transform;
             view.enabled = true;
             session.ConnectionFailed += error => Fail(error == "Room intent rejected");
@@ -51,7 +49,6 @@ namespace StaticVoid
                 foreach (var row in snapshot.players ?? System.Array.Empty<StaticVoidPlayerState>())
                     if (row.roomId == session.roomId && row.identity == session.Identity && !string.IsNullOrEmpty(row.identity))
                     {
-                        if (snapshot.seed != expectedSeed) { Fail(); return; }
                         player.enabled = true;
                         deadline = 0;
                         status = "";
@@ -66,6 +63,9 @@ namespace StaticVoid
                 }
             };
             deadline = Time.realtimeSinceStartup + 15;
+            onSession?.Invoke(session);
+            // A local server the desktop app just started may still be warming up.
+            if (BrowserSessionAddress.Desktop(Application.absoluteURL)) deadline = Time.realtimeSinceStartup + 55;
             session.Connect();
         }
 
@@ -79,9 +79,10 @@ namespace StaticVoid
             if (closed) return;
             closed = true;
             if (player != null) player.enabled = false;
-            status = rejected ? (Application.absoluteURL.EndsWith("=host") ?
-                "Session already active. Choose Join." : "No active session. Choose Host.") :
-                "Online unavailable. Return to the menu and try again.";
+            // This generic signal also covers movement and transport errors.
+            // Only the browser adapter knows why the entry reducer rejected.
+            status = rejected ? "Request declined. Go back to the menu and try again." :
+                "Server unavailable. Return to the menu and try again.";
             if (session != null) session.Disconnect();
         }
 

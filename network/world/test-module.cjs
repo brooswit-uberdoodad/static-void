@@ -1,0 +1,59 @@
+// Run the module's actual callbacks with fresh in-memory tables, not a server.
+'use strict'
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const ts = require('typescript')
+
+module.exports = function testModule(out) {
+  const rows = name => {
+    const data = new Map()
+    return {iter:()=>data.values(), [name]:{
+      find:key=>data.get(key), delete:key=>data.delete(key),
+      update:r=>{assert(data.has(r[name])); data.set(r[name],r)}
+    }, insert:r=>{assert(!data.has(r[name])); data.set(r[name],r)},
+      delete:r=>data.delete(r[name]), count:()=>data.size}
+  }
+  const db = {explorer:rows('identity'),chunk:rows('key'),player:rows('identity'),lastTile:rows('identity'),
+    entity:rows('roomId'),entityClock:rows('roomId'),reaction:rows('roomId')}
+  const last = (...args)=>args.at(-1)
+  const column = new Proxy({}, {get:()=>()=>column})
+  const server = {
+    table:()=>({}), SenderError:Error, t:new Proxy({}, {get:()=>()=>column}),
+    ScheduleAt:{interval:micros=>({interval:micros})},
+    schema:()=>({reducer:last,view:last,clientDisconnected:last})
+  }
+  // ctx.from.TABLE.where(row=>row.COLUMN.eq(value)).build() over the in-memory rows.
+  const equal = (a,b)=>a===b || (a?.isEqual?.(b) ?? false)
+  const from = new Proxy({}, {get:(_,name)=>({where:pick=>({build:()=>[...db[name].iter()].filter(r=>
+    pick(new Proxy({}, {get:(_,column)=>({eq:value=>equal(r[column],value)})})))})})})
+  const api = {}
+  const source = fs.readFileSync(path.join(out,'src/index.ts'),'utf8')
+  const js = ts.transpileModule(source, {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText
+  const survey=require(path.join(out,'check/survey.js'))
+  const rules={}
+  const rulesJs=ts.transpileModule(fs.readFileSync(path.join(out,'src/rules.ts'),'utf8'),
+    {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText
+  new Function('require','exports',rulesJs)(id=>{throw Error('rules.ts imports '+id)},rules)
+  new Function('require','exports',js)(id=>{
+    if(id==='spacetimedb/server')return server
+    if(id==='./rules')return rules
+    assert.equal(id,'./survey')
+    return survey
+  },api)
+  let connections=0, joins=0
+  function newUuidV4(){
+    const id='00000000-0000-4000-8000-'+(++joins).toString(16).padStart(12,'0')
+    return {toString:()=>id}
+  }
+  function client(sender){
+    const hex=(++connections).toString(16).padStart(32,'0')
+    const connectionId=Object.freeze({isEqual:id=>id===connectionId,toHexString:()=>hex})
+    return {db,from,sender,connectionId,newUuidV4,timestamp:{microsSinceUnixEpoch:1n}}
+  }
+  // The module's own scheduled calls: no connection, sent by the database.
+  const databaseIdentity={isEqual:id=>id===databaseIdentity}
+  const timer=micros=>({db,from,sender:databaseIdentity,databaseIdentity,connectionId:null,
+    timestamp:{microsSinceUnixEpoch:micros}})
+  return {api, client, timer, db, survey, rules}
+}

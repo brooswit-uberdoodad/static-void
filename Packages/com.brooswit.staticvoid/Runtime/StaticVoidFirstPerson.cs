@@ -15,6 +15,13 @@ namespace StaticVoid
         private float nextNetworkIntent;
         private CharacterController controller;
 
+        // Explicit leave only. Automatic reconnect keeps the player's view.
+        internal void ResetNetworkInput()
+        {
+            nextNetworkIntent = 0f;
+            pitch = 0f;
+        }
+
         private void Awake()
         {
             controller = GetComponent<CharacterController>();
@@ -29,7 +36,7 @@ namespace StaticVoid
         {
             var input = new Vector2(Input.GetAxisRaw("Horizontal"), Input.GetAxisRaw("Vertical"));
             var move = (transform.forward * input.y + transform.right * input.x).normalized;
-            if (session != null && !string.IsNullOrEmpty(session.databaseUri))
+            if (session != null && session.UsesAuthoritativeMovement)
             {
                 if (session.IsConnected && Time.time >= nextNetworkIntent &&
                     input.x * input.x + input.y * input.y > .25f)

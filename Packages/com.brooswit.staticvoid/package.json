@@ -2,7 +2,7 @@
   "name": "com.brooswit.staticvoid",
   "version": "0.1.0-preview.1",
   "displayName": "Static Void Core",
-  "description": "Reusable seeded dungeon and first-person MVP primitives for Static Void games.",
+  "description": "Unity client for the Static Void world server: streamed terrain, sessions and first-person primitives.",
   "unity": "6000.3",
   "author": {"name": "brooswit-uberdoodad"}
 }

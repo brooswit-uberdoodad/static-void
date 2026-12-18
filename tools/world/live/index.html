@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Static Void • Survey V1 (private loopback)</title>
+<style>body{background:#101821;color:white;text-align:center;font:16px system-ui}canvas{width:min(100%,1152px);height:auto}</style>
+<canvas id="survey" width="1152" height="720" tabindex="0" aria-label="Survey V1"></canvas>
+<p id="status">Loading private survey…</p>
+<script src="Build/{{{ LOADER_FILENAME }}}"></script>
+<script type="module">
+import {DbConnection} from './overlay/network/client/index.js'
+import {observeV1} from './overlay/network/client/observeV1.js'
+import {installSurveyV1} from './bridge.mjs'
+const status = document.getElementById('status')
+try {
+  if (location.origin !== 'http://127.0.0.1:8080' || self !== top) throw Error()
+  const api = installSurveyV1(DbConnection,observeV1,location)
+  globalThis.staticVoidSurveyV1 = api
+  addEventListener('pagehide',()=>api.close(),{once:true})
+  const canvas = document.getElementById('survey')
+  await createUnityInstance(canvas, {
+    dataUrl:'Build/{{{ DATA_FILENAME }}}',
+    frameworkUrl:'Build/{{{ FRAMEWORK_FILENAME }}}',
+    codeUrl:'Build/{{{ CODE_FILENAME }}}',
+    streamingAssetsUrl:'StreamingAssets',
+    companyName:'Static Void', productName:'Survey V1', productVersion:'1'
+  })
+  status.textContent='Private loopback only · click the canvas for keyboard control'
+  canvas.focus()
+} catch {
+  globalThis.staticVoidSurveyV1?.close()
+  status.textContent='Survey unavailable. Check the private origin, browser and build.'
+}
+</script>
+</html>

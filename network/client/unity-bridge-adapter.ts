@@ -1,4 +1,8 @@
+// Compiled beside the world server's generated client (network/world/build.sh
+// writes it to <build>/client with observe.ts); tools/build-network-overlay.mjs
+// puts the two together. No bindings are committed here.
 import { DbConnection, type SubscriptionHandle } from './index';
+import { observe } from './observe';
 
 type UnityCallbacks = {
   gameObject: string;
@@ -8,7 +12,10 @@ type UnityCallbacks = {
   onlineAction?: 'host' | 'join';
   onDisconnected?: () => void;
   onConnected: (info: { identity: string }) => void;
-  onSnapshot: (snapshot: { roomId: string; seed: number; players: unknown[] }) => void;
+  onSnapshot: (snapshot: { roomId: string; players: unknown[]; entities: unknown[] }) => void;
+  // The streamed terrain around this player: StreamedWorld.ApplyWindow / ClearWorld.
+  onWindow?: (frame: string) => void;
+  onClearWorld?: () => void;
   onError: (error: unknown) => void;
 };
 
@@ -16,11 +23,12 @@ type Session = {
   connection: DbConnection;
   roomId: string;
   subscription?: SubscriptionHandle;
+  stopWindow?: () => void;
   callbacks: UnityCallbacks;
   watched?: boolean;
   live: () => boolean;
   identity: string;
-  ready?: () => boolean;
+  ready?: (kind: 'movement' | 'action') => boolean;
   resumed: boolean;
   joined: () => void;
   rejected: (error: unknown) => void;
@@ -30,21 +38,44 @@ const identityText = (value: unknown) => typeof value === 'string' ? value : Str
 
 function emit(session: Session) {
   if (!session.live()) return;
-  const room = [...session.connection.db.room.iter()].find(row => row.id === session.roomId);
   const players = [...session.connection.db.playersInMyRoom.iter()].map(row => ({
-    identity: identityText(row.identity), roomId: row.roomId, x: row.x, y: row.y,
+    identity: identityText(row.identity), roomId: row.roomId, x: row.x, z: row.z,
+    loadout: row.loadout, equipment: row.equipment, manualEquipment: row.manualEquipment,
+    actionSeq: row.actionSeq, health: row.health,
   }));
-  session.callbacks.onSnapshot({ roomId: session.roomId, seed: room?.seed ?? 0, players });
+  const entities = [...session.connection.db.entityInMyRoom.iter()].map(row => ({
+    roomId: row.roomId, x: row.x, z: row.z, health: row.health, revision: row.revision,
+  }));
+  session.callbacks.onSnapshot({ roomId: session.roomId, players, entities });
+}
+
+// One window stream per session, started once the room subscription applies.
+function stream(session: Session) {
+  if (!session.live() || session.stopWindow) return;
+  const { onWindow, onClearWorld } = session.callbacks;
+  session.stopWindow = observe(session.connection, (method, json) => {
+    if (!session.live() && method === 'ApplyWindow') return;
+    if (method === 'ApplyWindow') onWindow?.(json); else onClearWorld?.();
+  });
+}
+
+function unstream(session?: Session) {
+  const stop = session?.stopWindow;
+  if (!session || !stop) return;
+  session.stopWindow = undefined;
+  stop();
 }
 
 function watch(session: Session) {
   if (!session.live() || session.watched) return;
   session.watched = true;
-  const table = session.connection.db.playersInMyRoom as any;
+  const { playersInMyRoom, entityInMyRoom } = session.connection.db;
   const refresh = () => emit(session);
-  table.onInsert((_context: unknown, _row: unknown) => refresh());
-  table.onDelete((_context: unknown, _row: unknown) => refresh());
-  table.onUpdate?.((_context: unknown, _oldRow: unknown, _newRow: unknown) => refresh());
+  for (const table of [playersInMyRoom, entityInMyRoom]) {
+    table.onInsert(refresh);
+    table.onDelete(refresh);
+    table.onUpdate?.(refresh);
+  }
 }
 
 export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnection) {
@@ -53,16 +84,20 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
   function connect(options: UnityCallbacks) {
     const key = options.gameObject;
     if (active.has(key)) return;
-    // Only the dedicated, same-origin hosted game may persist an anonymous session.
-    // The path scopes reuse, not access: no untrusted scripts on this origin.
+    // Only the dedicated, same-origin hosted game, or the desktop app's own page,
+    // may persist an anonymous session. On the web the path scopes reuse, not
+    // access: no untrusted scripts on this origin. On the desktop the server
+    // address scopes it, so each local or LAN server keeps its own player.
     const parts = (options.pageTemplate ?? '').split('{revision}');
     const version = (path: string) => parts.length === 2 && parts[0].startsWith('/') &&
       parts[1].startsWith('/') && path.startsWith(parts[0]) && path.endsWith(parts[1]) &&
       /^[0-9a-f]{40}$/.test(path.slice(parts[0].length, -parts[1].length));
+    const desktop = location.protocol === 'staticvoid:' && location.host === 'app' &&
+      location.pathname === '/index.html' && /^ws:\/\/[a-z0-9.-]+:[1-9][0-9]{0,4}$/.test(options.uri);
     const prefix = 'sv.session.1:' + options.database + ':';
-    const storageKey = prefix + location.pathname;
-    const persist = location.protocol === 'https:' && options.uri === 'wss://' + location.host &&
-      version(location.pathname) && /^[a-z0-9-]+$/.test(options.database) &&
+    const storageKey = prefix + (desktop ? options.uri : location.pathname);
+    const persist = (desktop || (location.protocol === 'https:' && options.uri === 'wss://' + location.host &&
+      version(location.pathname))) && /^[a-z0-9-]+$/.test(options.database) &&
       (options.onlineAction === 'host' || options.onlineAction === 'join');
     const windowMs = 600_000, tick = 30_000;
     type Saved = { owner: string; token: string; until: number };
@@ -70,6 +105,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
     let retry: ReturnType<typeof setTimeout> | undefined;
     let heartbeat: ReturnType<typeof setInterval> | undefined;
     let retried = false;
+    let checking: AbortController | undefined;
     function read(name: string) {
       const raw = localStorage.getItem(name);
       if (raw === null) return;
@@ -87,7 +123,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       read(storageKey);
       for (let i = localStorage.length - 1; i >= 0; --i) {
         const name = localStorage.key(i);
-        if (name && name !== storageKey && name.startsWith(prefix) && version(name.slice(prefix.length))) read(name);
+        if (!desktop && name && name !== storageKey && name.startsWith(prefix) && version(name.slice(prefix.length))) read(name);
       }
     } catch {} // Storage denied: only in-memory retry is possible.
     function write(value?: Saved) {
@@ -142,11 +178,12 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
     let socket: DbConnection | undefined;
     function stop() {
       clearTimeout(retry);
+      checking?.abort();
       departed();
       active.delete(key);
       const session = sessions.get(key);
       sessions.delete(key);
-      try { session?.subscription?.unsubscribe(); }
+      try { unstream(session); session?.subscription?.unsubscribe(); }
       finally { socket?.disconnect(); }
     }
     active.set(key, stop);
@@ -158,6 +195,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
         if (!live()) return;
         closed = true;
         departed();
+        try { unstream(sessions.get(key)); } catch { /* the socket is already gone */ }
         sessions.delete(key);
         socket = undefined;
         options.onDisconnected?.();
@@ -170,6 +208,39 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
         active.delete(key);
         options.onError('Room connection closed');
       }
+      async function failedResume() {
+        if (!live() || checking) return;
+        if (!persist || !prior || joined || sessions.has(key)) { end(); return; }
+        // SDK 2.8.3 hides HTTP headers. Ask the same signer once, without
+        // following redirects, issuing another ticket or trusting status text.
+        const check = checking = new AbortController();
+        const timeout = setTimeout(() => check.abort(), 2000);
+        let reset = false;
+        try {
+          const response = await fetch(new URL('/v1/identity/websocket-token', 'https://' + location.host), {
+            method: 'POST', mode: 'same-origin', credentials: 'omit', cache: 'no-store',
+            redirect: 'error', signal: check.signal,
+            headers: {Authorization: 'Bearer ' + prior.token, 'X-StaticVoid-Check': 'room-v1'},
+          });
+          if (live() && !check.signal.aborted && response.status === 401 &&
+              response.headers.get('X-StaticVoid-Identity') === 'invalid-room-v1' &&
+              stored !== null && localStorage.getItem(storageKey) === stored) {
+            localStorage.removeItem(storageKey);
+            stored = null;
+            saved = undefined;
+            reset = true;
+          }
+        } catch { /* Unconfirmed, unavailable or superseded: retain the saved player. */ }
+        finally { clearTimeout(timeout); checking = undefined; }
+        if (!live()) return;
+        if (!reset || retried) { end(); return; }
+        // Share the existing single retry budget with a post-join disconnect.
+        retried = true;
+        closed = true;
+        socket?.disconnect();
+        socket = undefined;
+        open();
+      }
       try {
         const builder = ConnectionType.builder().withUri(options.uri).withDatabaseName(options.database)
           .onConnect((connection, identity, issued) => {
@@ -180,18 +251,28 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
             sessions.set(key, { connection, roomId: '', callbacks: options, live, identity: id,
               resumed: !!prior, joined() { joined=true; remember(id,issued); },
               rejected(error) {
+                if (!prior && persist) {
+                  // Only a fresh, explicit browser entry can infer availability
+                  // from this reducer. Never echo arbitrary server error text.
+                  const reason = error instanceof Error && error.name === 'SenderError' ? error.message : '';
+                  const hosting = options.onlineAction === 'host';
+                  // The world server says only 'Unavailable': for Host, a game is
+                  // already running; for Join, none is running or the room is full.
+                  const message = reason === 'Unavailable'
+                    ? (hosting ? 'A game is already running. Choose Join from the menu.'
+                               : 'No game is running, or it is full. Ask your host, or choose Host yourself.')
+                    : (hosting ? 'Could not host this game.' : 'Could not join this game.') + ' Try again from the menu.';
+                  // A missing dialog API must not prevent Unity's disconnect.
+                  try { notice(message); } catch { /* Unity retains its failure panel. */ }
+                  return;
+                }
                 if (!prior || !(error instanceof Error) || error.name !== "SenderError") return;
-                if (error.message === "session unavailable") invalid();
-                else if (error.message === "identity already active") notice("Player already active in another tab. Close it before retrying.");
+                if (error.message === "Unavailable") invalid();
+                else if (error.message === "Already active") notice("Player already active in another tab. Close it before retrying.");
               } });
             options.onConnected({ identity: id });
           })
-          .onConnectError((_ctx, error) => {
-            // SDK 2.8.3 exposes only statusText. Only the dedicated HTTP/1.1
-            // signer's explicit rejection is conclusive. Never parse/log generic errors.
-            if (live() && prior && !joined && error?.message === 'Failed to verify token: Invalid Room Identity') invalid();
-            end();
-          }).onDisconnect(end);
+          .onConnectError(() => { void failedResume(); }).onDisconnect(end);
         if (prior) builder.withToken(prior.token);
         const pending = builder.build();
         if (live() && !socket) socket = pending;
@@ -207,20 +288,23 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       session.roomId = roomId;
       let applied = false, joined = false;
       const current = () => session.live() && session.ready === ready;
-      const ready = (): boolean => applied && joined && current() &&
+      const ready = (kind: 'movement' | 'action'): boolean => applied && joined && current() &&
         [...session.connection.db.playersInMyRoom.iter()].some(row =>
-          identityText(row.identity) === session.identity && row.roomId === roomId);
+          identityText(row.identity) === session.identity && row.roomId === roomId &&
+          (kind === 'action' || row.health > 0));
       session.ready = ready;
+      unstream(session);
       session.subscription?.unsubscribe();
       session.subscription = session.connection.subscriptionBuilder().onApplied(() => {
         if (!current()) return;
         applied = true;
         watch(session);
         emit(session);
+        stream(session);
       })
-        .subscribe(['SELECT * FROM room', 'SELECT * FROM players_in_my_room']);
-      const intent = session.resumed ? 'resume' : session.callbacks.onlineAction ?? roomId;
-      session.connection.reducers.joinRoom({ roomId: intent }).then(() => {
+        .subscribe(['SELECT * FROM players_in_my_room', 'SELECT * FROM entity_in_my_room']);
+      const intent = session.resumed ? 'resume' : session.callbacks.onlineAction ?? 'join';
+      session.connection.reducers.joinRoom({ roomId, intent }).then(() => {
         if (current()) { joined = true; session.joined(); }
       }, error => {
         if (current()) {
@@ -230,7 +314,14 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       });
     },
     moveIntent(gameObject: string, dx: number, dy: number) {
-      const session = sessions.get(gameObject); if (session?.ready?.()) session.connection.reducers.moveIntent({ dx, dy }).catch(() => { if (sessions.get(gameObject) === session) session.callbacks.onError('Room intent rejected'); });
+      const session = sessions.get(gameObject); if (session?.ready?.('movement')) session.connection.reducers.moveIntent({ dx, dy }).catch(() => { if (sessions.get(gameObject) === session) session.callbacks.onError('Room intent rejected'); });
+    },
+    actionIntent(gameObject: string, sequence: number, choice = 0) {
+      const session = sessions.get(gameObject);
+      if (!session?.ready?.('action')) return;
+      session.connection.reducers.actionIntent({ sequence, choice }).catch(() => {
+        if (session.live()) session.callbacks.onError('Action unavailable');
+      });
     },
     disconnect(gameObject: string) {
       active.get(gameObject)?.();
