@@ -12,7 +12,7 @@ data=${UNITY_DATA:?Editor/Data}
 out=$(mktemp -d "${TMPDIR:?private scratch}/survey-route.XXXXXXXX")
 export TMPDIR="$out" DOTNET_CLI_HOME="$out" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
 for f in index survey terrain structures dungeon layouts; do cmp "network/world/$f.ts" "$input/src/$f.ts"; done
-printf '%s  %s\n' b5d5897e9c751a312a0fb4a2d882a5c2905ce9297f0e02d4f246ddb2d91b553e "$input/dist/bundle.js" \
+printf '%s  %s\n' ad5bde1fa8849bdde99141a7ccc4e71f850550bb4f712af85f7a06bd8efa0a90 "$input/dist/bundle.js" \
   f65a4b9f718edd04c5921717a5632ac65dbd0ff7cc75577b929830c9e078a10e "$sample/Tiles.json" | sha256sum --strict --status -c -
 node --test "$live/bridge.test.mjs"
 node "$live/route.cjs" "$input" "$out/route.json"
