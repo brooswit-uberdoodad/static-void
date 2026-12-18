@@ -158,11 +158,14 @@ jobs:
           versioning: None
           allowDirtyBuild: true
           customImage: ${{ inputs.unity-image }}
+      - name: Take back the Unity output
+        # GameCI's container writes build/ as root; the runner user needs it
+        # before anything else writes there.
+        run: sudo chown -R "$(id -u):$(id -g)" build
       - uses: actions/download-artifact@v7
         with: {name: server, path: build/server}
       - name: Finish web build
         run: |
-          sudo chown -R "$(id -u):$(id -g)" build
           SERVER_OUT="$PWD/build/server" ${{ inputs.web-finish }} build/unity/out build/web
           test -f build/web/game/index.html
       - uses: actions/upload-artifact@v6
