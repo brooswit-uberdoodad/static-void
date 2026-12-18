@@ -17,7 +17,7 @@ fi
 node "$deps/typescript/bin/tsc" --skipLibCheck --strict --target es2020 --module commonjs --outDir "$work/layout-gen" ../world/dungeon.ts
 node ../world/export-layout.cjs "$work/layout-gen/dungeon.js" "$2" "$3" "$4" "$5" > "$work/src/layout.ts"
 if [[ $# == 7 ]]; then
-  node --input-type=module -e 'import {bindHost} from "../lan-topology.mjs"; bindHost(process.argv[1], process.argv[2] === "--private-lan-objective")' "$work/src" "$7"
+  node --input-type=module -e 'import {bindHost} from "../../packaging/lan/lan-topology.mjs"; bindHost(process.argv[1], process.argv[2] === "--private-lan-objective")' "$work/src" "$7"
 fi
 bwrap --unshare-net --unshare-pid --die-with-parent --clearenv --dev /dev --proc /proc --tmpfs /tmp \
   --ro-bind /usr /usr --ro-bind /etc /etc --ro-bind /lib /lib --ro-bind /lib64 /lib64 --ro-bind /bin /bin \

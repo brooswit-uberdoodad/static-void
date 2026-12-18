@@ -25,7 +25,7 @@ try {
     await cp(join(root, 'network/client', name), join(source, name))
   await cp(join(root, 'network/client/unity-bridge-adapter.ts'), join(source, 'unity-bridge-adapter.ts'))
   if (guarded) {
-    const {bindClient} = await import('../network/lan-topology.mjs')
+    const {bindClient} = await import('../packaging/lan/lan-topology.mjs')
     bindClient(source, process.argv[4], objective)
   }
   await writeFile(join(scratch, 'tsconfig.json'), JSON.stringify({

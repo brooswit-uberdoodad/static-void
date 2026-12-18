@@ -48,10 +48,12 @@ def verify_source(p, engine, game):
     for row in lock['files']:
         require(win.sha(git(engine, 'show', rev+':'+row['path'])) == row['sha256'], 'package file')
     # The packaging tools may advance separately; packaged code must not.
+    # Engine commits before the packaging/ move kept these wrappers in desktop/solo/.
+    home = 'packaging/desktop/' if git(engine, 'ls-tree', '--name-only', rev, '--', 'packaging/desktop') else 'desktop/solo/'
     files = {path for target in TARGETS for path in wrappers(target).values()}
     for path in files:
         name = path.relative_to(Path(__file__).resolve().parent)
-        require(mac.read(path) == git(engine, 'show', src['engine']['commit']+':desktop/solo/'+str(name)),
+        require(mac.read(path) == git(engine, 'show', rev+':'+home+str(name)),
                 'wrapper drift: '+str(name))
 
 

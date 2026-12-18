@@ -1,11 +1,11 @@
-// node --experimental-default-type=module network/test-private-lan.mjs ABS_OVERLAY
+// node --experimental-default-type=module packaging/lan/test-private-lan.mjs ABS_OVERLAY
 // Real WebGL shims and built SDK adapter. Fake only the menu IPC, Unity callbacks and wire.
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {runInNewContext} from 'node:vm'
 import {pathToFileURL} from 'node:url'
 import {join} from 'node:path'
-import {bindLan} from '../tools/bind-lan.mjs'
+import {bindLan} from './bind-lan.mjs'
 import {fixture} from './lan-test-inputs.mjs'
 const {createStaticVoidSpacetimeBridge} = await import(pathToFileURL(
   join(process.argv[2], 'network/client/unity-bridge-adapter.js')))
@@ -18,7 +18,7 @@ globalThis.setTimeout = (fn,ms) => { assert.equal(ms,1000); assert(!retry); retu
 globalThis.clearTimeout = fn => { if(fn===retry) retry=undefined }
 const name = 'StaticVoidPrivateMenu'
 let ip = '192.168.1.8'
-const plugins = new URL('../Packages/com.brooswit.staticvoid/Runtime/Plugins/WebGL/',import.meta.url)
+const plugins = new URL('../../Packages/com.brooswit.staticvoid/Runtime/Plugins/WebGL/',import.meta.url)
 const calls=[], wire=[], replies=[], snapshots=[], errors=[]
 let joins=[], moves=[], actions=[], down=0
 const adapter = createStaticVoidSpacetimeBridge({builder(){
