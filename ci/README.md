@@ -81,6 +81,15 @@ rules or production-only secrets there), attaches the desktop apps and
 stand-alone servers to the release and marks it latest. The production
 landing page links to that release.
 
+Before it connects, the release gate (`release/gate.sh`) requires a main
+build of that commit whose staging job itself succeeded (a skipped staging
+job leaves a run green) and whose artifacts are all present and unexpired
+(they expire, so release a commit that passed staging recently). If the
+repository uses immutable releases, nothing can be attached after
+publication: publish the release with every download already attached,
+and the gate checks each one matches the staging build byte for byte.
+`release/test.sh` covers the gate without deploying and runs in every build.
+
 ## Pieces
 
 - `deploy/ship.sh` streams the build over SSH (via Tailscale) to the site's

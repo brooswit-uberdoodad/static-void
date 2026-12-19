@@ -156,6 +156,8 @@ jobs:
         with: {name: server, path: build/server, if-no-files-found: error}
       - uses: actions/checkout@v6
         with: {repository: brooswit-uberdoodad/static-void, ref: "${{ inputs.engine-ref }}", path: .static-void-ci, sparse-checkout: ci}
+      - name: Test the release gate (no deploy)
+        run: bash .static-void-ci/ci/release/test.sh
       - name: Package stand-alone servers
         run: |
           mkdir -p build/server-packages
@@ -424,16 +426,17 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with: {repository: brooswit-uberdoodad/static-void, ref: "${{ inputs.engine-ref }}", path: engine, sparse-checkout: ci}
-      - name: Find the main build of this commit
+      - name: Find the main build of this commit that passed staging
         id: build
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           WORKFLOW_REF: ${{ github.workflow_ref }}
         run: |
+          # The run must have a staging job that itself succeeded (a skipped staging
+          # job leaves the run green) and every artifact present and unexpired.
           file=${WORKFLOW_REF#*/.github/workflows/}; file=${file%%@*}
-          run=$(gh api "repos/$REPO/actions/workflows/$file/runs?head_sha=$GITHUB_SHA&event=push&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')
-          [ -n "$run" ] || { echo "::error::No main build of $GITHUB_SHA passed staging. Release a commit that did."; exit 1; }
+          run=$(engine/ci/release/gate.sh run "$REPO" "$file" "$GITHUB_SHA")
           echo "run=$run" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v7
         with: {path: artifacts, run-id: "${{ steps.build.outputs.run }}", github-token: "${{ github.token }}"}
@@ -445,6 +448,19 @@ jobs:
           cp artifacts/server/bundle.js pkg/bundle.js
           node engine/ci/landing.mjs pkg/index.html "$TITLE" "$GITHUB_SHA" "$GITHUB_REPOSITORY" "$SLUG" "$TAG"
           tar czf build.tgz -C pkg .
+      - name: Check the release can take the downloads
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          # Before connecting: an immutable release takes no assets after publication,
+          # so it must already carry every download, byte for byte.
+          mkdir dist
+          cp artifacts/desktop-*/* artifacts/server-packages/* dist/
+          kind=$(engine/ci/release/gate.sh release "$REPO" "$TAG" dist)
+          echo "kind=$kind" >> "$GITHUB_OUTPUT"
       - name: Connect to the tailnet
         uses: tailscale/github-action@v4
         with:
@@ -478,8 +494,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           TAG: ${{ github.event.release.tag_name }}
+          KIND: ${{ steps.release.outputs.kind }}
         run: |
-          mkdir dist
-          cp artifacts/desktop-*/* artifacts/server-packages/* dist/
-          gh release upload "$TAG" dist/* --repo "$REPO" --clobber
+          # An immutable release already carries them (checked before connecting).
+          [ "$KIND" = immutable ] || gh release upload "$TAG" dist/* --repo "$REPO" --clobber
           gh release edit "$TAG" --repo "$REPO" --latest
