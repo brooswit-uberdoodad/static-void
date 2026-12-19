@@ -32,12 +32,12 @@
     },
     {
       "id": "new-seed-layout",
-      "title": "Switch seeds and get a different layout",
+      "title": "Switch seeds and get different buildings",
       "kind": "event",
       "event": "world.seedChanged",
       "where": [{ "key": "layoutChanged", "value": "true" }],
       "prompt": "Use the game's switch-world control.",
-      "evidence": ["fromSeed", "toSeed", "layoutChanged"]
+      "evidence": ["fromSeed", "toSeed", "layoutChanged", "terrainChanged"]
     },
     {
       "id": "shared-world",

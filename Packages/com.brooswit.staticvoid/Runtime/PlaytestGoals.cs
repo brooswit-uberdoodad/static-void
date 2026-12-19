@@ -53,7 +53,12 @@ namespace StaticVoid
             catch (ArgumentException e) { error = e.Message; Debug.LogWarning("Playtester goals: " + e.Message); }
         }
 
-        void OnEnable() => PlaytestEvents.Raised += Heard;
+        void OnEnable()
+        {
+            PlaytestEvents.Raised += Heard;
+            // Picks up a goal already met when a saved run resumes with tracking on.
+            if (run != null && run.State.tracking) PlaytestEvents.Restate();
+        }
         void OnDisable() => PlaytestEvents.Raised -= Heard;
 
         void Heard(PlaytestEvent e)
@@ -89,7 +94,7 @@ namespace StaticVoid
             {
                 GUILayout.Label("These goals guide this milestone's playtest. Tracking is off until you start it. " +
                     "Progress stays on this device for this build, and nothing is sent: you copy or download the report yourself.");
-                if (GUILayout.Button("Start tracking")) { run.Start(); Save(); }
+                if (GUILayout.Button("Start tracking")) { run.Start(); Save(); PlaytestEvents.Restate(); }
             }
             else GUILayout.Label(run.Completed + " of " + run.List.goals.Length + " done. Seeds seen: " +
                 (run.State.seeds.Count == 0 ? "none yet" : string.Join(", ", run.State.seeds)));
@@ -101,7 +106,7 @@ namespace StaticVoid
                 GUILayout.BeginHorizontal();
                 if (GUILayout.Button("Copy report")) { Copy(run.Report()); status = "Report copied."; }
                 if (GUILayout.Button("Download report")) { Download(FileName(), run.Report()); status = "Report downloaded."; }
-                if (GUILayout.Button("Reset", GUILayout.Width(60))) { run.Reset(); Save(); status = "Progress cleared."; }
+                if (GUILayout.Button("Reset", GUILayout.Width(60))) { run.Reset(); Save(); status = "Progress cleared. Start tracking again to continue."; }
                 GUILayout.EndHorizontal();
             }
             if (status != null) GUILayout.Label(status);

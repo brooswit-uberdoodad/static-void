@@ -67,6 +67,10 @@ namespace StaticVoid
     public static class PlaytestEvents
     {
         public static event Action<PlaytestEvent> Raised;
+        /// Sources of standing states (near a building, sharing a room) raise
+        /// them again when asked, for example when tracking starts.
+        public static event Action RestateRequested;
+        public static void Restate() => RestateRequested?.Invoke();
         public static void Raise(string name, params (string key, object value)[] fields)
         {
             if (Raised == null || string.IsNullOrEmpty(name)) return;
