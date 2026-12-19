@@ -8,6 +8,16 @@ export interface Rule {
   maxHeight?: number;
   maxSlope?: number; // maximum absolute rise to a cardinal neighbour
   children?: {rule: Rule, x: number, z: number, turns?: number}[];
+  // A root placed once per world, at a seeded spot on the square ring this many
+  // cells from the origin. It skips rarity and terrain tests and wins overlaps.
+  landmark?: {min: number, max: number};
+}
+
+export interface PlanOptions {
+  maxDepth?: number;
+  maxPlacements?: number;
+  // No root footprint comes within this many cells of the origin, where players start.
+  keepOut?: number;
 }
 
 export interface Placement {
@@ -19,6 +29,7 @@ export interface Placement {
   depth: number;
   seed: number;
   radius: number;
+  landmark?: boolean;
 }
 
 const limit = 10_000_000;
@@ -46,7 +57,9 @@ function definitions(roots: Rule[], size: number): Map<number, Rule> {
     if (byId.has(r.id) || !integer(r.id, -0x80000000, 0x7fffffff) ||
         !integer(r.radius, 0, size) || !integer(r.oneIn ?? 1, 1, 0x7fffffff) ||
         !((r.minHeight ?? -Infinity) <= (r.maxHeight ?? Infinity)) ||
-        !((r.maxSlope ?? Infinity) >= 0))
+        !((r.maxSlope ?? Infinity) >= 0) ||
+        (r.landmark && !(integer(r.landmark.min, 0, limit - r.radius) &&
+                         integer(r.landmark.max, r.landmark.min, limit - r.radius))))
       throw new RangeError('Invalid or conflicting structure rule');
     byId.set(r.id, r);
     for (const slot of r.children ?? []) {
@@ -81,17 +94,34 @@ function overlaps(a: Placement, b: Placement): boolean {
 }
 
 function higher(a: Placement, b: Placement): boolean {
+  if (!!a.landmark !== !!b.landmark) return !!a.landmark;
   if (a.seed !== b.seed) return a.seed > b.seed;
   if (a.id !== b.id) return a.id < b.id;
   if (a.x !== b.x) return a.x < b.x;
   return a.z < b.z;
 }
 
+// The one anchor of a landmark root: a seeded cell on the square ring at a
+// seeded distance from the origin. Same seed, same spot, whichever chunk asks.
+function landmark(seed: number, field: HeightField, rule: Rule): Placement {
+  const {min, max} = rule.landmark!;
+  const roll = mix(seed, 0x4c4d, rule.id, 5);
+  const d = min + (mix(roll, 0, 0, 1) >>> 0) % (max - min + 1);
+  const t = (mix(roll, 0, 0, 2) >>> 0) % (2 * d + 1) - d;
+  const side = (mix(roll, 0, 0, 3) >>> 0) & 3;
+  const [x, z] = side === 0 ? [t, d] : side === 1 ? [d, -t] : side === 2 ? [-t, -d] : [-d, t];
+  return {id: rule.id, x, z, height: field.sample(x, z), turns: roll & 3, depth: 0, seed: roll,
+    radius: rule.radius, landmark: true};
+}
+
 // A plan owns roots by half-open anchor coordinates, and all their descendants,
 // even across edges. No generated neighbour or prior load order is an input.
 export function plan(seed: number, field: HeightField, cx: number, cz: number, size: number,
-                     rules: Rule[], maxDepth = 4, maxPlacements = 64): Placement[] {
-  if (!integer(seed, -0x80000000, 0xffffffff) || !integer(size, 1, limit) ||
+                     rules: Rule[], options: PlanOptions | number = {}, legacyMax?: number): Placement[] {
+  // Older callers pass maxDepth and maxPlacements positionally.
+  const o: PlanOptions = typeof options === 'number' ? {maxDepth: options, maxPlacements: legacyMax} : options;
+  const maxDepth = o.maxDepth ?? 4, maxPlacements = o.maxPlacements ?? 64, keepOut = o.keepOut ?? -1;
+  if (!integer(keepOut, -1, limit) || !integer(seed, -0x80000000, 0xffffffff) || !integer(size, 1, limit) ||
       !integer(cx, -limit, limit) || !integer(cz, -limit, limit) ||
       !integer(maxDepth, 0, 64) || !integer(maxPlacements, 1, 4096))
     throw new RangeError('Invalid structure plan bounds');
@@ -101,14 +131,24 @@ export function plan(seed: number, field: HeightField, cx: number, cz: number, s
   const halo = Math.ceil(2 * largest / size); // at most two chunks in each direction
   const nearby: Placement[] = [];
   const owned: Placement[] = [];
+  const clear = (p: Placement) => Math.max(Math.abs(p.x), Math.abs(p.z)) - p.radius > keepOut;
+  for (const rule of roots) {
+    if (!rule.landmark) continue;
+    const p = landmark(seed, field, rule);
+    const i = Math.floor(p.x / size), j = Math.floor(p.z / size);
+    if (Math.abs(i - cx) > halo || Math.abs(j - cz) > halo) continue;
+    nearby.push(p);
+    if (i === cx && j === cz) owned.push(p);
+  }
   for (let i = cx - halo; i <= cx + halo; i++) {
     for (let j = cz - halo; j <= cz + halo; j++) {
       for (const rule of roots) {
+        if (rule.landmark) continue;
         const roll = mix(seed, i, j, rule.id);
         const x = i * size + (mix(roll, 0, 0, 1) >>> 0) % size;
         const z = j * size + (mix(roll, 0, 0, 2) >>> 0) % size;
         const p = place(field, rule, roll, x, z, roll & 3, 0);
-        if (!p) continue;
+        if (!p || !clear(p)) continue;
         nearby.push(p);
         if (i === cx && j === cz) owned.push(p);
       }

@@ -1,13 +1,14 @@
 // The world server: streamed terrain and structures, the players exploring it,
 // and an optional creature per room driven by the game's rules.ts.
 import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx} from 'spacetimedb/server';
-import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid} from './survey';
+import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, rooms, seedFor} from './survey';
 import * as gameRules from './rules';
 import type {Cell, Ground} from './rules';
 
 // A game's rules.ts may leave out these hooks; they read as undefined.
 type OptionalHooks = {
-  encounterRequest?: (choice:number) => 'recover' | 'next' | undefined;
+  // 'world' moves the room to the next seed in the world pack.
+  encounterRequest?: (choice:number) => 'recover' | 'next' | 'world' | undefined;
   nextEntity?: (origin:Cell, requester:Cell, occupied:Cell[], ground:Ground) => (Cell & {health:number}) | undefined;
 };
 const rules: typeof gameRules & OptionalHooks = gameRules;
@@ -48,7 +49,11 @@ const entityClock = table({name:'entity_clock', public:false}, {
 const reaction = table({name:'reaction', public:false}, {
   roomId:t.string().primaryKey(), target:t.identity(), armedAt:t.u64()
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction});
+// Which of the world pack's seeds a room is on. No row means the first.
+const room = table({name:'room', public:false}, {
+  roomId:t.string().primaryKey(), seedIndex:t.u32().name('seed_index')
+});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room});
 export default db;
 type Context = ReducerCtx<typeof db.schemaType>;
 type Equipped = {loadout:number, equipment:string, manualEquipment:boolean};
@@ -116,17 +121,27 @@ function equip(p:Equipped, at:Cell, creature?:Cell):string {
   return p.manualEquipment ? p.equipment : rules.equipmentFor(p.loadout, at, creature);
 }
 
+// Put a room on one of the pack's seeds. Its chunks belong to the old seed.
+// No row means the first seed, so a room that never switched keeps no row.
+function setSeed(ctx:Context, roomId:string, seedIndex:number) {
+  const row = ctx.db.room.roomId.find(roomId);
+  if ((row?.seedIndex ?? 0) === seedIndex) return;
+  if (row) ctx.db.room.roomId.update({roomId,seedIndex}); else ctx.db.room.insert({roomId,seedIndex});
+  for (const c of [...ctx.db.chunk.iter()]) if (c.roomId===roomId) ctx.db.chunk.key.delete(c.key);
+}
+
 // All writes, including eviction, share the position transaction. Two rooms
 // times four players times nine rows is the absolute residency limit.
 function update(ctx:Context, roomId:string, budget:number) {
-  const delta = reconcile(roomId,ctx.db.explorer.iter(),ctx.db.chunk.iter(),budget);
+  const seed = seedFor(roomId, ctx.db.room.roomId.find(roomId)?.seedIndex ?? 0);
+  const delta = reconcile(roomId,seed,ctx.db.explorer.iter(),ctx.db.chunk.iter(),budget);
   for (const key of delta.remove) ctx.db.chunk.key.delete(key);
   for (const row of delta.add) ctx.db.chunk.insert(row);
 }
 
 function join(ctx:Context, roomId:string, intent:string, sequenced:boolean) {
   const connection = ctx.connectionId;
-  if (!connection || (roomId !== 'alpha' && roomId !== 'beta') ||
+  if (!connection || !rooms.includes(roomId) ||
       (intent !== 'host' && intent !== 'join' && intent !== 'resume')) throw new SenderError('Invalid survey');
   const prior = ctx.db.explorer.identity.find(ctx.sender);
   if (prior) {
@@ -141,6 +156,8 @@ function join(ctx:Context, roomId:string, intent:string, sequenced:boolean) {
   if (count >= maxPlayers || (intent==='resume' ? !fresh : (intent==='host') !== (count===0)))
     throw new SenderError('Unavailable');
   if (saved) ctx.db.lastTile.delete(saved);
+  // A new host always starts on the pack's first seed for the room: same seed, same world.
+  if (intent === 'host') setSeed(ctx, roomId, 0);
   // A resume starts where the player left off. Host and join start at the origin.
   const start = intent==='resume' ? {x:fresh!.x, z:fresh!.z} : origin;
   const joinId = sequenced ? ctx.newUuidV4().toString() : '';
@@ -310,10 +327,11 @@ export const actionIntent = db.reducer({sequence:t.u32(), choice:t.u32()}, (ctx,
     throw new SenderError('Not an active player');
   if (sequence !== actor.actionSeq + 1) return;
   const {roomId} = actor;
+  const request = choice ? rules.encounterRequest?.(choice) : undefined;
+  if (request === 'world') { nextWorld(ctx, roomId, actor, sequence); return; }
   const current = ctx.db.entity.roomId.find(roomId);
   if (!current) return;
   const g = ground(ctx,roomId);
-  const request = choice ? rules.encounterRequest?.(choice) : undefined;
   if (request === 'recover') {
     if (actor.health) return;
     const others = inRoom(ctx,roomId).filter(p=>!p.identity.isEqual(actor.identity));
@@ -377,6 +395,32 @@ export const actionIntent = db.reducer({sequence:t.u32(), choice:t.u32()}, (ctx,
     ctx.db.reaction.insert({roomId,target:actor.identity,armedAt:now});
   }
 });
+
+// Move the whole room to the pack's next seed: new terrain and structures for
+// everyone in it, all back at the origin, and a fresh creature on the new ground.
+function nextWorld(ctx:Context, roomId:string, actor:Player, sequence:number) {
+  const seedIndex = (ctx.db.room.roomId.find(roomId)?.seedIndex ?? 0) + 1;
+  setSeed(ctx, roomId, seedIndex >= 0xffffffff ? 0 : seedIndex);
+  for (const row of [...ctx.db.lastTile.iter()]) if (row.roomId===roomId) ctx.db.lastTile.delete(row);
+  ctx.db.reaction.roomId.delete(roomId);
+  ctx.db.entityClock.roomId.delete(roomId);
+  for (const e of [...ctx.db.explorer.iter()])
+    if (e.roomId===roomId) ctx.db.explorer.identity.update({...e,...origin});
+  update(ctx, roomId, joinBudget);
+  const g = ground(ctx, roomId);
+  const old = ctx.db.entity.roomId.find(roomId);
+  const next = rules.initialEntity(origin, g);
+  if (next && g.walkable(next.x,next.z) && !same(next,origin)) {
+    const value = {roomId,x:next.x,z:next.z,health:next.health,revision:(old?.revision ?? 0) + 1};
+    if (old) ctx.db.entity.roomId.update(value); else ctx.db.entity.insert(value);
+  } else if (old) ctx.db.entity.roomId.delete(roomId);
+  const creature = ctx.db.entity.roomId.find(roomId);
+  const live = creature?.health ? creature : undefined;
+  for (const p of inRoom(ctx, roomId))
+    ctx.db.player.identity.update({...p,...origin,equipment:equip(p,origin,live)});
+  ctx.db.player.identity.update({...ctx.db.player.identity.find(actor.identity)!,actionSeq:sequence});
+  syncClock(ctx, roomId);
+}
 
 // Keep a leaving player's place for ten minutes, for at most 64 players.
 function remember(ctx:Context, self:Player, readyAt:bigint) {

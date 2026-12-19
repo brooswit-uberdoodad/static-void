@@ -1,0 +1,360 @@
+{
+ "format": 1,
+ "seeds": [
+  351,
+  783,
+  4242,
+  90210
+ ],
+ "terrain": {
+  "amplitude": 6,
+  "scale": 24
+ },
+ "spawn": {
+  "clear": 4
+ },
+ "tilesets": {
+  "hedge": {
+   "tileSize": 3,
+   "border": "hedge",
+   "entrance": "path",
+   "connected": true,
+   "tiles": [
+    {
+     "name": "dead-end",
+     "weight": 2,
+     "rotate": true,
+     "sockets": [
+      "path",
+      "hedge",
+      "hedge",
+      "hedge"
+     ],
+     "objects": [
+      {
+       "id": 20,
+       "x": 0,
+       "z": 0,
+       "turns": 0
+      },
+      {
+       "id": 20,
+       "x": 2,
+       "z": 0,
+       "turns": 0
+      },
+      {
+       "id": 20,
+       "x": 0,
+       "z": 2,
+       "turns": 0
+      },
+      {
+       "id": 20,
+       "x": 2,
+       "z": 2,
+       "turns": 0
+      },
+      {
+       "id": 20,
+       "x": 2,
+       "z": 1,
+       "turns": 0
+      },
+      {
+       "id": 20,
+       "x": 1,
+       "z": 0,
+       "turns": 0
+      },
+      {
+       "id": 20,
+       "x": 0,
+       "z": 1,
+       "turns": 0
+      },
+      {
+       "id": 21,
+       "x": 1,
+       "z": 1,
+       "turns": 0
+      }
+     ]
+    },
+    {
+     "name": "straight",
+     "weight": 3,
+     "rotate": true,
+     "sockets": [
+      "path",
+      "hedge",
+      "path",
+      "hedge"
+     ],
+     "objects": [
+      {
+       "id": 20,
+       "x": 0,
+       "z": 0,
+       "turns": 0
+      },
+      {
+       "id": 20,
+       "x": 2,
+       "z": 0,
+       "turns": 0
+      },
+      {
+       "id": 20,
+       "x": 0,
+       "z": 2,
+       "turns": 0
+      },
+      {
+       "id": 20,
+       "x": 2,
+       "z": 2,
+       "turns": 0
+      },
+      {
+       "id": 20,
+       "x": 2,
+       "z": 1,
+       "turns": 0
+      },
+      {
+       "id": 20,
+       "x": 0,
+       "z": 1,
+       "turns": 0
+      }
+     ]
+    },
+    {
+     "name": "corner",
+     "weight": 3,
+     "rotate": true,
+     "sockets": [
+      "path",
+      "path",
+      "hedge",
+      "hedge"
+     ],
+     "objects": [
+      {
+       "id": 20,
+       "x": 0,
+       "z": 0,
+       "turns": 0
+      },
+      {
+       "id": 20,
+       "x": 2,
+       "z": 0,
+       "turns": 0
+      },
+      {
+       "id": 20,
+       "x": 0,
+       "z": 2,
+       "turns": 0
+      },
+      {
+       "id": 20,
+       "x": 2,
+       "z": 2,
+       "turns": 0
+      },
+      {
+       "id": 20,
+       "x": 1,
+       "z": 0,
+       "turns": 0
+      },
+      {
+       "id": 20,
+       "x": 0,
+       "z": 1,
+       "turns": 0
+      }
+     ]
+    },
+    {
+     "name": "tee",
+     "weight": 2,
+     "rotate": true,
+     "sockets": [
+      "path",
+      "path",
+      "path",
+      "hedge"
+     ],
+     "objects": [
+      {
+       "id": 20,
+       "x": 0,
+       "z": 0,
+       "turns": 0
+      },
+      {
+       "id": 20,
+       "x": 2,
+       "z": 0,
+       "turns": 0
+      },
+      {
+       "id": 20,
+       "x": 0,
+       "z": 2,
+       "turns": 0
+      },
+      {
+       "id": 20,
+       "x": 2,
+       "z": 2,
+       "turns": 0
+      },
+      {
+       "id": 20,
+       "x": 0,
+       "z": 1,
+       "turns": 0
+      }
+     ]
+    },
+    {
+     "name": "cross",
+     "weight": 1,
+     "rotate": true,
+     "sockets": [
+      "path",
+      "path",
+      "path",
+      "path"
+     ],
+     "objects": [
+      {
+       "id": 20,
+       "x": 0,
+       "z": 0,
+       "turns": 0
+      },
+      {
+       "id": 20,
+       "x": 2,
+       "z": 0,
+       "turns": 0
+      },
+      {
+       "id": 20,
+       "x": 0,
+       "z": 2,
+       "turns": 0
+      },
+      {
+       "id": 20,
+       "x": 2,
+       "z": 2,
+       "turns": 0
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "structures": [
+  {
+   "id": 10,
+   "name": "village",
+   "root": true,
+   "radius": 6,
+   "oneIn": 2,
+   "minHeight": -1,
+   "maxSlope": 0.42,
+   "children": [
+    {
+     "structure": "house",
+     "x": -3,
+     "z": -3
+    },
+    {
+     "structure": "house",
+     "x": 3,
+     "z": -3,
+     "turns": 1
+    },
+    {
+     "structure": "house",
+     "x": 0,
+     "z": 3,
+     "turns": 2
+    }
+   ]
+  },
+  {
+   "id": 11,
+   "name": "house",
+   "radius": 2,
+   "objects": [
+    101,
+    102,
+    103
+   ]
+  },
+  {
+   "id": 20,
+   "name": "tree",
+   "root": true,
+   "radius": 1,
+   "minHeight": -0.5,
+   "object": 20
+  },
+  {
+   "id": 21,
+   "name": "shrub",
+   "root": true,
+   "radius": 1,
+   "maxSlope": 0.35,
+   "object": 21
+  },
+  {
+   "id": 30,
+   "name": "wreck",
+   "root": true,
+   "radius": 3,
+   "oneIn": 2,
+   "maxHeight": -1,
+   "object": 30
+  },
+  {
+   "id": 40,
+   "name": "hedge-maze",
+   "root": true,
+   "radius": 6,
+   "landmark": {
+    "min": 11,
+    "max": 14
+   },
+   "flatten": true,
+   "build": {
+    "tileset": "hedge",
+    "width": 4,
+    "depth": 4
+   }
+  },
+  {
+   "id": 41,
+   "name": "hedge-garden",
+   "root": true,
+   "radius": 5,
+   "oneIn": 6,
+   "maxSlope": 0.5,
+   "flatten": true,
+   "build": {
+    "tileset": "hedge",
+    "width": 3,
+    "depth": 3
+   }
+  }
+ ]
+}

@@ -1,0 +1,93 @@
+// A game's world data pack, checked once when the module loads. The game
+// supplies it at build time (STATIC_VOID_WORLD in build.sh); the engine's
+// Samples~/WorldSurvey/World.json is the default. It holds data only: seeds,
+// terrain shape, placement rules and building tilesets. The generators stay here.
+import {type Rule} from './structures';
+import {checkTileset, type Tileset} from './building';
+
+export interface StructureDef {
+  id: number;            // stable: seeds derive from it, so renaming keeps the world
+  name: string;
+  root?: boolean;        // placed on its own; others appear only as children
+  radius: number;
+  oneIn?: number;
+  minHeight?: number;
+  maxHeight?: number;
+  maxSlope?: number;
+  landmark?: {min: number, max: number};
+  flatten?: boolean;     // level the ground under the footprint
+  object?: number;       // one catalog object at the anchor
+  objects?: number[];    // or one of these, picked by the placement's seed
+  build?: {tileset: string, width: number, depth: number};  // or a WFC building
+  children?: {structure: string, x: number, z: number, turns?: number}[];
+}
+export interface WorldPack {
+  format: 1;
+  seeds: number[];       // a room starts on the first; switching moves to the next
+  terrain: {amplitude: number, scale: number};
+  spawn?: {clear?: number};
+  tilesets: Record<string, Tileset>;
+  structures: StructureDef[];
+}
+export interface Compiled {
+  pack: WorldPack;
+  roots: Rule[];
+  byId: Map<number, StructureDef>;
+  keepOut: number;
+  largest: number;
+}
+
+export function compile(pack: WorldPack, known: (id: number) => boolean): Compiled {
+  const fail = (why: string): never => { throw new RangeError('World pack: ' + why); };
+  if (pack?.format !== 1) fail('format must be 1');
+  if (!Array.isArray(pack.seeds) || !pack.seeds.length || pack.seeds.length > 64 ||
+      pack.seeds.some(s => !Number.isInteger(s) || s < 0 || s > 0xffffffff)) fail('seeds must be 1..64 integers in 0..2^32-1');
+  const {amplitude, scale} = pack.terrain ?? ({} as WorldPack['terrain']);
+  if (!(Number.isFinite(amplitude) && amplitude >= 0 && amplitude <= 64 && Number.isFinite(scale) && scale >= 1 && scale <= 4096))
+    fail('terrain needs amplitude 0..64 and scale 1..4096');
+  const keepOut = pack.spawn?.clear ?? 4;
+  if (!Number.isInteger(keepOut) || keepOut < 0 || keepOut > 64) fail('spawn.clear must be 0..64');
+  for (const [name, set] of Object.entries(pack.tilesets ?? {})) checkTileset(name, set, known);
+
+  const byName = new Map<string, StructureDef>();
+  const byId = new Map<number, StructureDef>();
+  for (const s of pack.structures ?? []) {
+    if (typeof s.name !== 'string' || byName.has(s.name) || !Number.isInteger(s.id) || byId.has(s.id))
+      fail('structure names and ids must be unique');
+    byName.set(s.name, s);
+    byId.set(s.id, s);
+    const shapes = [s.object !== undefined, s.objects !== undefined, s.build !== undefined].filter(Boolean).length;
+    if (shapes > 1) fail(s.name + ' has more than one of object, objects and build');
+    for (const id of s.object !== undefined ? [s.object] : s.objects ?? [])
+      if (!known(id)) fail(s.name + ' uses unknown object ' + id);
+    if (s.objects && !s.objects.length) fail(s.name + ' has an empty objects list');
+    if (s.build) {
+      const set = pack.tilesets?.[s.build.tileset];
+      if (!set) fail(s.name + ' names a missing tileset');
+      const {width, depth} = s.build;
+      if (![width, depth].every(n => Number.isInteger(n) && n >= 1 && n <= 16)) fail(s.name + ' build size must be 1..16 tiles');
+      const reach = Math.floor(Math.max(width, depth) * set!.tileSize / 2);
+      if (s.radius < reach) fail(s.name + ' radius ' + s.radius + ' is smaller than its building (' + reach + ')');
+    }
+    if (s.landmark && s.landmark.min - s.radius <= keepOut) fail(s.name + ' landmark sits inside the spawn clearing');
+  }
+  // Rules share objects for shared children, as structures.ts expects.
+  const rules = new Map<string, Rule>();
+  const rule = (s: StructureDef): Rule => {
+    let r = rules.get(s.name);
+    if (r) return r;
+    r = {id: s.id, radius: s.radius, oneIn: s.oneIn, minHeight: s.minHeight, maxHeight: s.maxHeight,
+      maxSlope: s.maxSlope, landmark: s.landmark};
+    rules.set(s.name, r);
+    r.children = (s.children ?? []).map(c => {
+      const child = byName.get(c.structure);
+      if (!child) fail(s.name + ' has a missing child ' + c.structure);
+      return {rule: rule(child!), x: c.x, z: c.z, turns: c.turns};
+    });
+    return r;
+  };
+  const roots = (pack.structures ?? []).filter(s => s.root).map(rule);
+  if (!roots.length) fail('needs at least one root structure');
+  const largest = Math.max(...[...byId.values()].map(s => s.radius));
+  return {pack, roots, byId, keepOut, largest};
+}

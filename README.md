@@ -16,10 +16,13 @@
    changes can invalidate the baseline. For a headless import, use `-batchmode
    -nographics -quit -projectPath <checkout> -executeMethod AuthoringCheck.Run`.
 
-**One world.** Terrain, towns and dungeons are generated only by the
-[world server](network/world/README.md): edit the authoritative
-[terrain](network/world/terrain.ts) and [structures](network/world/structures.ts)
-there. The Unity [receiver](Packages/com.brooswit.staticvoid/Runtime/StreamedWorld.cs)
+**One world.** Terrain, structures and buildings are generated only by the
+[world server](network/world/README.md) from a game's world pack and a seed:
+seeded [terrain](network/world/terrain.ts), [structure placement](network/world/structures.ts)
+and a reusable seeded [wave function collapse](network/world/wfc.ts)
+[building generator](network/world/building.ts). A game supplies data, not a
+second generator: see [World packs](network/world/README.md#world-packs-seeds-structures-and-wfc-buildings)
+and the engine's [sample pack](Packages/com.brooswit.staticvoid/Samples~/WorldSurvey/World.json). The Unity [receiver](Packages/com.brooswit.staticvoid/Runtime/StreamedWorld.cs)
 consumes chunk rows, heights and placed tile IDs using the [catalog](Packages/com.brooswit.staticvoid/Samples~/WorldSurvey/Tiles.json).
 A game starts a session with `StaticVoidSessionMenu.Install(tiles, facing, ...)`,
 passing the same Tiles.json the server was built with; the session streams the
@@ -35,14 +38,22 @@ then the game's enabled scenes as WebGL through
 network client into `OUT/web`. It needs the same toolchain variables as the
 world checks, plus `UNITY` set to the editor executable.
 
-### Author a town around a dungeon (Survey only)
-
-Open [SurveyTown.json](Assets/Editor/SurveyTown.json) from the Unity Project
-window in your text editor. This is the server's existing `Rule[]` data,
-not a new runtime component. For example, change the house (rule 11) from
-`"turns": 0` to `"turns": 1` and save. [Build a fresh editor preview](network/world/README.md#town-example)
-to see the long house turn a quarter turn without moving its anchor. No Play
-Mode, player build, database or change to StaticVoidMVP is needed.
+**Playtester goals.** A game can ship a versioned list of goals for a
+milestone as data (`Resources/PlaytestGoals.json`) and add `PlaytestGoals` to
+its scene. The panel is opt-in (press G or the Goals button, then Start
+tracking). Goals of kind `event` are ticked only by events the engine or game
+raises for things that really happened; goals of kind `observation` are the
+tester's own explicit answer, with an optional note. Progress is kept on that
+device for that build and list, and the tester copies or downloads a report
+with the build, milestone, seeds seen and each goal's result and evidence.
+Nothing is sent anywhere and no player identity is recorded. The runner never
+changes between milestones: a new milestone ships a new list with a new
+`version`. The engine raises `world.chunkCrossed`, `world.regionReached`,
+`world.regionEntered`, `world.seedChanged` and `room.shared` from the windows
+and snapshots the server sends; games raise their own with
+`PlaytestEvents.Raise`. A sample list is in
+[Samples~/WorldSurvey/PlaytestGoals.json](Packages/com.brooswit.staticvoid/Samples~/WorldSurvey/PlaytestGoals.json),
+and the runner is [PlaytestRun.cs](Packages/com.brooswit.staticvoid/Runtime/PlaytestRun.cs).
 
 ## Develop against a local package
 

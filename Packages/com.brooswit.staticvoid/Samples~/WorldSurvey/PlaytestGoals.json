@@ -1,0 +1,63 @@
+{
+  "format": 1,
+  "milestone": "seeded-slice",
+  "version": 1,
+  "title": "Seeded world slice",
+  "goals": [
+    {
+      "id": "cross-chunk",
+      "title": "Walk across a streamed chunk boundary",
+      "kind": "event",
+      "event": "world.chunkCrossed",
+      "prompt": "Walk about 16 cells in any direction from the start.",
+      "evidence": ["fromChunk", "toChunk", "seed"]
+    },
+    {
+      "id": "reach-building",
+      "title": "Reach a building made by the WFC generator",
+      "kind": "event",
+      "event": "world.regionReached",
+      "where": [{ "key": "kind", "value": "wfc" }],
+      "prompt": "Head for the hedge maze landmark, about 11 to 14 cells from the start.",
+      "evidence": ["region", "distance", "seed"]
+    },
+    {
+      "id": "enter-building",
+      "title": "Go inside a WFC building",
+      "kind": "event",
+      "event": "world.regionEntered",
+      "where": [{ "key": "kind", "value": "wfc" }],
+      "prompt": "Find the doorway on the south side and walk in.",
+      "evidence": ["region", "x", "z", "seed"]
+    },
+    {
+      "id": "new-seed-layout",
+      "title": "Switch seeds and get different buildings",
+      "kind": "event",
+      "event": "world.seedChanged",
+      "where": [{ "key": "layoutChanged", "value": "true" }],
+      "prompt": "Use the game's switch-world control.",
+      "evidence": ["fromSeed", "toSeed", "layoutChanged", "terrainChanged"]
+    },
+    {
+      "id": "shared-world",
+      "title": "Share one world with a second player",
+      "kind": "event",
+      "event": "room.shared",
+      "prompt": "Have a second player join the same room.",
+      "evidence": ["players", "seed"]
+    },
+    {
+      "id": "looks-right",
+      "title": "The building looks built from tiles, with walls and a way in",
+      "kind": "observation",
+      "prompt": "Look at the building you entered. Does it read as one connected structure?"
+    },
+    {
+      "id": "seed-looks-different",
+      "title": "The new seed looks like a different place",
+      "kind": "observation",
+      "prompt": "After switching, do the terrain and structures look clearly different?"
+    }
+  ]
+}

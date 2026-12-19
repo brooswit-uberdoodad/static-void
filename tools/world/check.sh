@@ -12,7 +12,9 @@ bash network/world/build.sh "$out/module"
 cp network/world/{structures,terrain}.test.cjs "$out/module/check/"
 node "$out/module/check/terrain.test.cjs"
 node "$out/module/check/structures.test.cjs"
-echo 'PASS seeded Perlin, seams, bounds, rules, rotation, load order, suppression, recursion'
+echo 'PASS seeded Perlin, seams, bounds, rules, rotation, load order, suppression, recursion, landmarks'
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/generation.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/overlap.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/session.test.cjs "$out/module"
 node --experimental-default-type=module network/world/observe.test.mjs "$out/module"
 bash tools/world/prepare-demo.sh "$out/Survey" "$out/module/Frame.json"
