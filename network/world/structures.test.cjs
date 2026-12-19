@@ -92,3 +92,23 @@ const bounded = {sample(x, z) {
   return 0;
 }};
 assert.deepEqual(plan(seed, bounded, -1e7, 0, 1, [{id: 7, radius: 1}]), []);
+
+// A landmark appears once, in the chunk that owns its anchor, at a seeded spot
+// on the ring, and outranks an ordinary root it overlaps. keepOut clears spawn.
+const ring = {id: 9, radius: 2, landmark: {min: 10, max: 12}};
+const filler = {id: 8, radius: 1};
+const all = [];
+for (let i = -2; i <= 1; i++) for (let j = -2; j <= 1; j++)
+  all.push(...plan(seed, flat, i, j, 8, [ring, filler], {keepOut: 3}).filter(p => p.id === 9));
+assert.equal(all.length, 1);
+const [mark] = all;
+assert.ok(mark.landmark);
+assert.ok(Math.max(Math.abs(mark.x), Math.abs(mark.z)) >= 10 && Math.max(Math.abs(mark.x), Math.abs(mark.z)) <= 12);
+assert.deepEqual(plan(seed, flat, Math.floor(mark.x / 8), Math.floor(mark.z / 8), 8, [ring], {keepOut: 3}).find(p => p.id === 9), mark);
+const markOf = s => [-1, 0].flatMap(i => [-1, 0].flatMap(j => plan(s, flat, i, j, 64, [ring])));
+assert.equal(markOf(seed).length, 1);
+assert.notDeepEqual(markOf(seed + 1), markOf(seed));
+for (let i = -1; i <= 0; i++) for (let j = -1; j <= 0; j++)
+  for (const p of plan(seed, flat, i, j, 8, [filler], {keepOut: 3}))
+    assert.ok(Math.max(Math.abs(p.x), Math.abs(p.z)) - p.radius > 3);
+assert.throws(() => plan(seed, flat, 0, 0, 8, [{id: 9, radius: 2, landmark: {min: 5, max: 4}}]), RangeError);

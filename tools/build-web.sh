@@ -2,7 +2,9 @@
 # One command for CI: a game's world server module and its web build.
 #   tools/build-web.sh /abs/game/rules.ts /abs/game/unity-project /abs/new/out
 # Needs SPACETIMEDB_283 and STATIC_VOID_SDK_ROOT (see network/world/README.md)
-# and UNITY, the Unity 6000.3.30f1 editor executable.
+# and UNITY, the Unity 6000.3.30f1 editor executable. Optional STATIC_VOID_WORLD
+# and STATIC_VOID_CATALOG pass the game's world pack and tile catalog to the
+# world build (absolute paths; the engine's samples otherwise).
 # Produces:
 #   OUT/world/dist/bundle.js   the module to publish to SpacetimeDB
 #   OUT/web/game, OUT/web/web.json   the static site, with its file digests

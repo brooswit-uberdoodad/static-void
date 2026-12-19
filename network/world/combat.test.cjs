@@ -12,12 +12,7 @@ const ts=require('typescript')
 
 const world=__dirname
 const out=fs.mkdtempSync(path.join(os.tmpdir(),'combat-'))
-fs.mkdirSync(out+'/src')
-for (const f of ['index','survey','structures','terrain','dungeon','layouts']) fs.copyFileSync(path.join(world,f+'.ts'),path.join(out,'src',f+'.ts'))
-fs.copyFileSync(path.join(world,'fixtures/duel-rules.ts'),out+'/src/rules.ts')
-const tiles=fs.readFileSync(path.join(world,'../../Packages/com.brooswit.staticvoid/Samples~/WorldSurvey/Tiles.json'))
-const hash=require('node:crypto').createHash('sha256').update(tiles).digest('hex')
-fs.writeFileSync(out+'/src/catalog.ts','export const hash='+JSON.stringify(hash)+';\nexport const catalog='+JSON.stringify(JSON.parse(tiles))+';\n')
+require('./stage.cjs').stage(out,{rules:path.join(world,'fixtures/duel-rules.ts')})
 const program=ts.createProgram([out+'/src/survey.ts',out+'/src/rules.ts'],{strict:true,skipLibCheck:true,
   target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS,outDir:out+'/check'})
 const errors=ts.getPreEmitDiagnostics(program)

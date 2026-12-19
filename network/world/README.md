@@ -1,8 +1,7 @@
 # World server and Unity sample
 
 This is the engine's world server: a **disposable SpacetimeDB 2.8.3 game module**. Use no existing
-database, profiles or saves. Neither the default hosted schema nor the existing
-dungeon scene is changed. There is one module for local and networked roles,
+database, profiles or saves. There is one module for local and networked roles,
 not two algorithms. This sample does not install a sidecar or change a launcher.
 
 ## Players, creatures and game rules
@@ -30,8 +29,8 @@ chunks loaded around the room's players.
 * `actionIntent(sequence, choice)`: choice 0 is the primary action, with an
   optional recovery time. `primaryAction` gets the same `Ground` as the
   creature, so a game can stop shots at walls and buildings. Other choices pick a loadout, then equipment, or ask
-  the game for `recover` (a downed player stands up near the start) or `next`
-  (replace a defeated creature).
+  the game for `recover` (a downed player stands up near the start), `next`
+  (replace a defeated creature) or `world` (the room moves to the pack's next seed).
 * While a live creature has a live player, a scheduled turn runs every
   `turnMicros`: one counter against the last player who hit it, or one
   cardinal step from `entityStep`.
@@ -54,21 +53,26 @@ chunks loaded around the room's players.
   per chunk against rarity, height and max cardinal rise. Higher seeded local
   priority wins inclusive square overlaps, independently of resident chunks.
   A losing candidate may still suppress another; gaps are intentional.
-* `survey.ts` defines two fixture rooms and their seeds. A child inherits
-  turns (one turn maps X,Z to -Z,X) and a slot-derived seed; its footprint must
-  fit inside its parent. Declaration order breaks sibling conflicts. Cycles,
-  depth and placement count are bounded. Towns produce building variants;
-  wrecks are low-ground props, not water physics. Dungeons use three immutable
-  15×15 blueprints that dungeon.ts generates from seeds 1 to 3. The module
-  selects, rotates and resolves their walkable cells, not a Unity client.
+* `survey.ts` runs a game's **world pack** through the generators. The pack is
+  data only (see below). Each room starts on a seed from the pack; a child
+  inherits turns (one turn maps X,Z to -Z,X) and a slot-derived seed; its
+  footprint must fit inside its parent. Declaration order breaks sibling
+  conflicts. Cycles, depth and placement count are bounded. Structure
+  placement and building layout are separate steps: `structures.ts` decides
+  where a structure goes, then `building.ts` lays out a building there with
+  `wfc.ts`, a reusable seeded wave function collapse solver.
 * Root anchors and final cells each have one half-open owner. Planning includes
-  a halo, so a house from a neighbouring town appears in its own cell's chunk.
-  Format 2: room and chunk address, catalog SHA-256, 33×33 row-major heights
-  in metres (index z*33+x), and just `{id,x,z,turns}` per placed tile.
-  X,Z are absolute world cells; each chunk owns 32×32 cells. No seed, object
-  transforms, child relationships or rule data are needed by the receiver.
-* Both sides consume the same `Samples~/WorldSurvey/Tiles.json` bytes.
-  IDs 101–103 are houses, 20 tree, 21 shrub, 30 wreck, 40 floor. Boxes are
+  a halo, so a house from a neighbouring village appears in its own cell's chunk.
+  Format 2: room and chunk address, catalog SHA-256, the room's current seed,
+  33×33 row-major heights in metres (index z*33+x), `{id,x,z,turns}` per
+  placed tile, and `regions`: the bounds of each WFC building that touches
+  the chunk (`{name,kind,minX,minZ,maxX,maxZ}`, inclusive cells), so a client
+  can tell when a player is inside one. X,Z are absolute world cells; each
+  chunk owns 32×32 cells. No object transforms, child relationships or rule
+  data are needed by the receiver.
+* Both sides consume the same tile catalog bytes; the engine's sample is
+  `Samples~/WorldSurvey/Tiles.json` (IDs 101–103 houses, 20 tree, 21 shrub,
+  30 wreck, 40 floor). A game passes its own with `STATIC_VOID_CATALOG`. Boxes are
   centred horizontally on the tile; base is an offset from its height sample.
   Format or asset hash mismatch rejects the frame. Independent objects, doors
   and dropped items aren't part of the protocol.
@@ -84,6 +88,42 @@ chunks loaded around the room's players.
   A step cannot request arbitrary coordinates. Eviction follows movement and
   disconnect. Finite precision guard: ±9,999,800 cells, not a pregenerated map.
   The two rooms are disposable Host/Join fixtures, not access-controlled lobbies.
+
+## World packs: seeds, structures and WFC buildings
+
+A game describes its world as data in one JSON file and passes it with
+`STATIC_VOID_WORLD=/absolute/path/world.json` (default: the engine's
+[sample](../../Packages/com.brooswit.staticvoid/Samples~/WorldSurvey/World.json)).
+`stage.cjs` copies it into the build as `worlddata.ts`; `pack.ts` checks it
+when the module loads and the build loads it once, so a bad pack fails the
+build. The pack never carries code; the generators stay in the engine.
+
+* `seeds`: a room starts on one of these (alpha on the first, beta on the
+  second). The same seed and pack always give the same world, for every
+  player and every server. `actionIntent` with the choice the game's
+  `encounterRequest` maps to `'world'` (choice 100 in the default rules) moves
+  the whole room to the next seed: chunks regenerate, everyone returns to the
+  start and the creature is placed again. A new host starts on the first seed.
+* `terrain`: amplitude and scale of the seeded gradient field.
+* `spawn.clear`: no root structure comes within this many cells of the
+  origin, so players always start on open ground.
+* `structures`: placement rules (`root`, `radius`, `oneIn`, height and slope
+  limits, `children` with offsets and turns) with one of `object` (a catalog
+  id), `objects` (one picked by the placement's seed) or `build` (a WFC
+  building from a tileset, `width` × `depth` tiles). `landmark: {min,max}`
+  places a root exactly once per world on the square ring that many cells from
+  the origin; it skips rarity and terrain tests and wins overlaps. `flatten`
+  levels the ground under the footprint and eases it back over three cells.
+* `tilesets`: a tile is an arrangement of reusable catalog objects on a
+  `tileSize` square, with a socket label on each side (north +Z, east +X,
+  south −Z, west −X). Neighbours fit when their shared sides carry the same
+  label. `rotate` adds the quarter turns. `border` is the label every outer
+  side must show, `entrance` the label of one doorway on the south side, and
+  `connected` rejects layouts where an open cell can't be reached from it.
+
+`NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/generation.test.cjs
+[--world F --catalog F]` checks the solver, every tileset, the pack checks,
+determinism, seed differences, seams, the spawn clearing and the landmark.
 
 ## Build and inspect
 
@@ -118,64 +158,12 @@ transfers row changes; the adapter sends a complete bounded window locally to
 Unity. Clear before changing sessions. No endpoint selection, auth, transport,
 save lifecycle or input binding is supplied by this sample.
 
-## Town example
-
-The optional [SurveyTown.json](../../Assets/Editor/SurveyTown.json) is **one
-existing Rule array**, edited in a text editor from the Unity source project.
-With the build tools above, run from the repo root, using a new absolute path:
-
-```bash
-bash tools/world/town.sh /absolute/fresh/town-a
-```
-
-Add `/absolute/fresh/town-a/Survey` in Unity Hub (6000.3.30f1). In an empty
-scene use **Tools → Static Void → Inspect Survey (offline)**. Select
-`Chunk_-1_0` and press F in Scene view. At seed 351 the western town has
-a house at (−17,2), a dungeon centred at (−17,13), a tree and a shrub.
-The eastern town uses the same plan at a different rotation. No Play Mode.
-Change the house's slot turns to 1, save the JSON in the source project,
-and run the same command with a different output, e.g. `town-b`. The anchor
-and style stay put but the long side rotates. The bake does not watch edits.
-
-* Town 10 is invisible. Child offsets are in parent cells. A quarter-turn maps
-  (x,z) to (−z,x); child turns add to the town rotation. Keep each child
-  inside the parent radius. Earlier siblings win touching/overlapping squares.
-* This small JSON example uses a single slot per rule ID. Keep dungeon 40
-  (radius at least 7) and house 11. The module picks one of the three existing
-  dungeon layouts and a house variant from the derived seeds. Higher oneIn
-  values make a town rarer. Filters can leave no usable preview at spawn.
-* Only `build.sh OUT --town` binds the editor asset to the typed initializer
-  in the disposable server build. The ordinary build still copies survey.ts
-  verbatim. The generated editor project receives the flat view snapshot in
-  Assets/Editor, not the rules, hierarchy, or source seeds. It omits both the
-  runtime demo entry and the original world's pinned wreck replay.
-* Stock fixture regression (before custom edits):
-  `NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/town.test.cjs /absolute/fresh/town-a/module`.
-  This uses real reducer/view functions with in-memory storage, not a server.
-
-## One nested structure (opt-in)
-
-From the repo root with the same offline prerequisites as the town bake:
-
-    bash tools/world/town.sh /absolute/fresh/wreck --structure BeachedWreck.json
-    node network/world/structure.test.cjs /absolute/fresh/wreck/module
+## One nested structure
 
 A rendered child may sit on its rendered parent's cell. The server streams one
 tile per cell and the parent keeps it; Unity rejects a chunk with two.
-`NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/overlap.test.cjs` checks this.
-
-Copy `Assets/Editor/BeachedWreck.json` to another simple JSON filename there
-and pass its basename after `--structure`. Use a fresh output each time.
-One root per file, one rule per ID, at most three levels below the root.
-Stay inside the parent's radius and keep visible tiles on distinct cells.
-The wreck (30) has a shrub (21) at local (3,1). Both rotate with the root.
-No water or new assets. Only flat tiles and heights reach the preview.
-
-Open the output's **Survey** project → **Tools → Static Void → Inspect Survey
-(offline)**. The stock example places the wreck at (21,−15), shrub at
-(20,−12). No house or dungeon required. This is a baked snapshot. The existing
-Unity inspector smoke still expects a solid and a chunk with at least two
-tiles; sparse custom arrangements may export without meeting that smoke.
+`NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/overlap.test.cjs` checks this
+with a small world pack of its own.
 
 ## Replay the survey grid (offline)
 

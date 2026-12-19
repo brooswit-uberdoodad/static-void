@@ -10,15 +10,15 @@ out=$(mktemp -d "${TMPDIR:?private scratch}/prediction.XXXXXXXX")
 export TMPDIR="$out" DOTNET_CLI_HOME="$out" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
 pkg=Packages/com.brooswit.staticvoid
 sample="$pkg/Samples~/WorldSurvey"
-mkdir "$out/src"
-cp network/world/{index,survey,structures,terrain,dungeon,layouts,rules}.ts "$out/src/"
 if [[ "$sourceDir" == --seam-retry ]]; then
   [[ $# == 1 ]] || exit 2
   # Standalone synthetic collision replay; no generated game inputs required.
+  node network/world/stage.cjs "$out"
   cp tools/world/SeamFixture.ts "$out/src/catalog.ts"
-  cp tools/world/SeamFixture.ts "$out/src/layouts.ts"
+  cp tools/world/SeamFixture.ts "$out/src/worlddata.ts"
 else
-  cp "$sourceDir"/src/catalog.ts "$out/src/"
+  mkdir "$out/src"
+  cp "$sourceDir"/src/*.ts "$out/src/"
 fi
 node "$NODE_PATH/typescript/bin/tsc" --skipLibCheck --strict --target es2020 --module commonjs --outDir "$out/check" "$out/src/survey.ts"
 if [[ "$sourceDir" == --seam-retry ]]; then
