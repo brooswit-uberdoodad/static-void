@@ -39,10 +39,21 @@ network client into `OUT/web`. It needs the same toolchain variables as the
 world checks, plus `UNITY` set to the editor executable.
 
 **Playtester goals.** A game can ship a versioned list of goals for a
-milestone as data (`PlaytestGoals.json`) and add `PlaytestGoals` to its
-scene: an opt-in panel (F1) ticks goals off from real game and server events,
-keeps progress for that build, and copies or downloads a report. Nothing is
-sent anywhere. See [Playtester goals](Packages/com.brooswit.staticvoid/Runtime/PlaytestGoals.cs).
+milestone as data (`Resources/PlaytestGoals.json`) and add `PlaytestGoals` to
+its scene. The panel is opt-in (press G or the Goals button, then Start
+tracking). Goals of kind `event` are ticked only by events the engine or game
+raises for things that really happened; goals of kind `observation` are the
+tester's own explicit answer, with an optional note. Progress is kept on that
+device for that build and list, and the tester copies or downloads a report
+with the build, milestone, seeds seen and each goal's result and evidence.
+Nothing is sent anywhere and no player identity is recorded. The runner never
+changes between milestones: a new milestone ships a new list with a new
+`version`. The engine raises `world.chunkCrossed`, `world.regionReached`,
+`world.regionEntered`, `world.seedChanged` and `room.shared` from the windows
+and snapshots the server sends; games raise their own with
+`PlaytestEvents.Raise`. A sample list is in
+[Samples~/WorldSurvey/PlaytestGoals.json](Packages/com.brooswit.staticvoid/Samples~/WorldSurvey/PlaytestGoals.json),
+and the runner is [PlaytestRun.cs](Packages/com.brooswit.staticvoid/Runtime/PlaytestRun.cs).
 
 ## Develop against a local package
 

@@ -23,6 +23,10 @@ namespace StaticVoid
             }
         }
 
+        /// Raised once per session with its streamed world, for optional tools
+        /// such as PlaytestGoals that watch what the server sends.
+        public static event Action<StaticVoidRoomSession, StreamedWorld> SessionStarted;
+
         static TextAsset catalog;
         static Material ground;
 
@@ -52,6 +56,7 @@ namespace StaticVoid
             world.Configure(catalog);
             session.world = world;
             view.world = world;
+            SessionStarted?.Invoke(session, world);
             return world;
         }
     }
