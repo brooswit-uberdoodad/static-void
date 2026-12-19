@@ -21,17 +21,39 @@ namespace StaticVoid
         public int format;
         public TileDefinition[] definitions;
     }
+    /// The bounds of a generated building, in inclusive world cells. kind "wfc"
+    /// marks a wave function collapse building from the world pack.
+    [Serializable] public sealed class WorldRegion
+    {
+        public string name, kind;
+        public int minX, minZ, maxX, maxZ;
+        public bool Contains(int x, int z) => x >= minX && x <= maxX && z >= minZ && z <= maxZ;
+        /// Cells between a cell and the region's edge; zero inside.
+        public int Distance(int x, int z) =>
+            Math.Max(Math.Max(minX - x, x - maxX), Math.Max(Math.Max(minZ - z, z - maxZ), 0));
+    }
     [Serializable] public sealed class ChunkData
     {
         public int format, cx, cz;
+        public long seed;
         public string roomId;
         public float[] heights;
         public string catalog;
         public WorldTile[] tiles;
+        public WorldRegion[] regions;
+    }
+    /// One applied window: the server-confirmed cell and the nine chunks around it.
+    public sealed class WorldWindow
+    {
+        public string RoomId;
+        public int X, Z;
+        public long Seed;
+        public IReadOnlyList<ChunkData> Chunks;
     }
 
     // Receive only complete SDK frames; the server chooses all vertices,
-    // placements, rotations and occupied dungeon tiles. No seed on this client.
+    // placements, rotations and building tiles. The seed only names the world:
+    // this client never generates anything from it.
     public sealed class StreamedWorld : MonoBehaviour
     {
         [Serializable] sealed class Frame
@@ -57,6 +79,10 @@ namespace StaticVoid
                 catalogHash = BitConverter.ToString(sha.ComputeHash(source.bytes)).Replace("-", "").ToLowerInvariant();
         }
         public event Action<int,int> Positioned;
+        /// After every applied window, with the chunks it holds.
+        public event Action<WorldWindow> WindowApplied;
+        /// The seed of the world on screen; -1 before the first window.
+        public long Seed { get; private set; } = -1;
         // Keep ownership of the generated mesh, not a potentially reassigned sharedMesh.
         readonly Dictionary<Vector2Int,(GameObject tile, Mesh mesh)> cache =
             new Dictionary<Vector2Int,(GameObject, Mesh)>();
@@ -83,6 +109,7 @@ namespace StaticVoid
                 if (chunk == null || chunk.format != 2 || chunk.roomId != frame.roomId ||
                     chunk.catalog != catalogHash || chunk.heights?.Length != stride*stride ||
                     chunk.tiles == null || chunk.tiles.Length > Size*Size ||
+                    chunk.seed < 0 || chunk.seed > uint.MaxValue || chunk.seed != frame.chunks[0].seed ||
                     chunk.cx < cx-1 || chunk.cx > cx+1 || chunk.cz < cz-1 || chunk.cz > cz+1)
                     return false;
                 var key = new Vector2Int(chunk.cx,chunk.cz);
@@ -94,6 +121,12 @@ namespace StaticVoid
                     if (p == null || !definitions.ContainsKey(p.id) || p.turns < 0 || p.turns > 3 ||
                         ChunkAt(p.x) != chunk.cx || ChunkAt(p.z) != chunk.cz ||
                         !occupied.Add(new Vector2Int(p.x,p.z))) return false;
+                if (chunk.regions != null)
+                {
+                    if (chunk.regions.Length > 64) return false;
+                    foreach (var r in chunk.regions)
+                        if (r == null || r.minX > r.maxX || r.minZ > r.maxZ) return false;
+                }
             }
 
             // Nine unique in-range addresses cover the square. Check each seam once.
@@ -118,6 +151,10 @@ namespace StaticVoid
             var window = new Dictionary<Vector2Int,ChunkData>(9);
             if (!ValidWindow(frame,window)) { ClearWorld(""); return; }
             room = frame.roomId;
+            // A new seed is a new world: the same addresses hold different chunks.
+            long seed = frame.chunks[0].seed;
+            if (seed != Seed) foreach (var key in new List<Vector2Int>(cache.Keys)) Retire(key);
+            Seed = seed;
             foreach (var key in new List<Vector2Int>(cache.Keys))
                 if (!window.ContainsKey(key)) Retire(key);
             foreach (var chunk in frame.chunks)
@@ -147,6 +184,7 @@ namespace StaticVoid
                 Placed?.Invoke(chunk,tile.transform,definitions);
             }
             Positioned?.Invoke(frame.x,frame.z);
+            WindowApplied?.Invoke(new WorldWindow { RoomId = frame.roomId, X = frame.x, Z = frame.z, Seed = seed, Chunks = frame.chunks });
         }
 
         /// Ground height at a world cell, in this component's local space, if its chunk is loaded.
@@ -201,6 +239,7 @@ namespace StaticVoid
         {
             foreach (var key in new List<Vector2Int>(cache.Keys)) Retire(key);
             room = null;
+            Seed = -1;
         }
 
         void OnDisable() { ClearWorld(""); }

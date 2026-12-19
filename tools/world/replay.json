@@ -2,7 +2,7 @@
   "version": 1,
   "format": 2,
   "roomId": "alpha",
-  "frameSha256": "6a3d69ee80eb496d9877d49c80280b8b49d6e293b58bb86680e67950b68e486d",
+  "frameSha256": "8568fc56ae37476621e2c58d73cb97787ae0d01bc9c8e7b33765c9db2100b964",
   "catalogSha256": "f65a4b9f718edd04c5921717a5632ac65dbd0ff7cc75577b929830c9e078a10e",
   "routes": [
     {"name":"seam","x":0,"z":0,"steps":[{"dx":-1,"dz":0,"result":"open"},{"dx":-1,"dz":0,"result":"open"},{"dx":1,"dz":0,"result":"open"},{"dx":1,"dz":0,"result":"open"}]},
@@ -10,6 +10,8 @@
     {"name":"wreck-west","x":18,"z":-15,"steps":[{"dx":1,"dz":0,"result":"open"},{"dx":1,"dz":0,"result":"open"},{"dx":1,"dz":0,"result":"blocked"}]},
     {"name":"loaded-empty","x":-8,"z":31,"steps":[{"dx":0,"dz":1,"result":"open"}]},
     {"name":"missing","x":-8,"z":31,"omit":true,"cx":-1,"cz":1,"steps":[{"dx":0,"dz":1,"result":"missing"}]},
-    {"name":"missing-halo","x":0,"z":0,"omit":true,"cx":-1,"cz":-1,"steps":[{"dx":-1,"dz":0,"result":"missing"}]}
+    {"name":"missing-halo","x":0,"z":0,"omit":true,"cx":-1,"cz":-1,"steps":[{"dx":-1,"dz":0,"result":"missing"}]},
+    {"name":"hedge-wall","x":6,"z":3,"steps":[{"dx":0,"dz":1,"result":"open"},{"dx":0,"dz":1,"result":"blocked"},{"dx":0,"dz":1,"result":"blocked"}]},
+    {"name":"hedge-door","x":9,"z":3,"steps":[{"dx":0,"dz":1,"result":"open"},{"dx":0,"dz":1,"result":"open"},{"dx":0,"dz":1,"result":"open"}]}
   ]
 }

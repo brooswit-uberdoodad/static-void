@@ -32,8 +32,13 @@ export function primaryAction(_player:Cell & {equipment:string}, entity:Cell & {
                               _ground:Ground):Hit {
   return entity.health;
 }
-// Optional: map a choice number to 'recover' (a downed player stands up) or
-// 'next' (replace a defeated creature). Optional: nextEntity places that creature.
-export const encounterRequest: ((choice:number) => 'recover' | 'next' | undefined) | undefined = undefined;
+// Optional: map a choice number to 'recover' (a downed player stands up),
+// 'next' (replace a defeated creature) or 'world' (move the whole room to the
+// world pack's next seed, everyone back at the start). Optional: nextEntity
+// places that creature. The default offers only 'world', on choice 100.
+export const worldChoice = 100;
+export function encounterRequest(choice:number): 'recover' | 'next' | 'world' | undefined {
+  return choice === worldChoice ? 'world' : undefined;
+}
 export const nextEntity: ((origin:Cell, requester:Cell, occupied:Cell[], ground:Ground) =>
   (Cell & {health:number}) | undefined) | undefined = undefined;

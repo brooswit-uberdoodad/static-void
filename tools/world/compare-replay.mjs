@@ -11,7 +11,9 @@ const frame = resolve(project, 'Assets/Resources/Frame.json')
 const tiles = resolve(project, 'Assets/Resources/Tiles.json')
 const read = file => readFileSync(file, 'utf8')
 assert.equal(read(resolve(project, 'Assets/Editor/replay.json')), read(fixture))
-assert.equal(read(resolve(moduleDir, 'src/survey.ts')), read('network/world/survey.ts'))
+for (const f of ['survey', 'structures', 'terrain', 'wfc', 'building', 'pack'])
+  assert.equal(read(resolve(moduleDir, 'src/' + f + '.ts')), read('network/world/' + f + '.ts'))
+assert.equal(read(resolve(moduleDir, 'src/worlddata.ts')), 'export const world=' + JSON.stringify(JSON.parse(read('Packages/com.brooswit.staticvoid/Samples~/WorldSurvey/World.json'))) + ';\n')
 assert.equal(read(tiles), read('Packages/com.brooswit.staticvoid/Samples~/WorldSurvey/Tiles.json'))
 
 // Check the fixture still exercises the properties named in the traces.
@@ -26,7 +28,7 @@ assert.deepEqual([wreck.halfX, wreck.halfZ], [2, 0])
 const expected = []
 const {routes} = JSON.parse(read(fixture))
 assert.deepEqual(routes.map(r => r.name),
-  ['seam', 'wreck-south', 'wreck-west', 'loaded-empty', 'missing', 'missing-halo'])
+  ['seam', 'wreck-south', 'wreck-west', 'loaded-empty', 'missing', 'missing-halo', 'hedge-wall', 'hedge-door'])
 for (const route of routes) {
   let {x, z} = route
   for (const [i, {dx, dz, result}] of route.steps.entries()) {
@@ -34,7 +36,7 @@ for (const route of routes) {
     expected.push([route.name, i, result, x, z].join(' '))
   }
 }
-assert.equal(expected.length, 12)
+assert.equal(expected.length, 18)
 const server = execFileSync(process.execPath, [
   resolve('network/world/replay.cjs'), resolve(moduleDir, 'check/survey.js'), frame, tiles, fixture
 ], {encoding:'utf8'}).trimEnd().split('\n')
@@ -44,4 +46,4 @@ assert.deepEqual(lines.filter(s => s.startsWith('GRID FACE ')), ['GRID FACE 21 -
 assert.deepEqual(server, expected)
 assert.deepEqual(editor, server)
 console.log(editor.join('\n'))
-console.log('PASS grid v1: 6 routes / 12 steps, TS blocked + Unity sampler + rotated BoxCollider')
+console.log('PASS grid v1: 8 routes / 18 steps, through a WFC hedge wall and doorway, TS blocked + Unity sampler + rotated BoxCollider')

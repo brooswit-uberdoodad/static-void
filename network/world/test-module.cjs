@@ -15,7 +15,7 @@ module.exports = function testModule(out) {
       delete:r=>data.delete(r[name]), count:()=>data.size}
   }
   const db = {explorer:rows('identity'),chunk:rows('key'),player:rows('identity'),lastTile:rows('identity'),
-    entity:rows('roomId'),entityClock:rows('roomId'),reaction:rows('roomId')}
+    entity:rows('roomId'),entityClock:rows('roomId'),reaction:rows('roomId'),room:rows('roomId')}
   const last = (...args)=>args.at(-1)
   const column = new Proxy({}, {get:()=>()=>column})
   const server = {

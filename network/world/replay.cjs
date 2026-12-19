@@ -13,7 +13,7 @@ const replay = JSON.parse(readFileSync(replayFile, 'utf8'))
 assert.equal(replay.version, 1)
 assert.equal(replay.format, 2)
 assert.equal(replay.roomId, 'alpha')
-assert.equal(replay.frameSha256, '6a3d69ee80eb496d9877d49c80280b8b49d6e293b58bb86680e67950b68e486d')
+assert.equal(replay.frameSha256, '8568fc56ae37476621e2c58d73cb97787ae0d01bc9c8e7b33765c9db2100b964')
 assert.equal(replay.catalogSha256, 'f65a4b9f718edd04c5921717a5632ac65dbd0ff7cc75577b929830c9e078a10e')
 
 function pinned(file, digest) {

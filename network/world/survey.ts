@@ -1,31 +1,131 @@
-// Opt-in game content. No settings, positions or recipes supplied by clients.
-import { PerlinTerrain, heights } from './terrain';
+// The world a room explores: the game's data pack (worlddata, written by
+// build.sh) run through the engine's generators. Terrain comes from the room's
+// seed; structures are placed by structures.ts plan(); a structure that builds
+// is laid out by building.ts from its tileset. No settings, positions or
+// recipes come from clients.
+import { PerlinTerrain, heights, type HeightField } from './terrain';
 import { catalog, hash } from './catalog';
-import { type Rule, plan, transform } from './structures';
-import { layouts } from './layouts';
+import { world as data } from './worlddata';
+import { type Placement, plan, transform } from './structures';
+import { compile, type WorldPack } from './pack';
+import { layout, type Layout } from './building';
 
 export const size = 32;
 export const maxPlayers = 4;
 export const radius = 1;
 export const joinBudget = 9;
 export const crossingBudget = 3;
-const house: Rule = {id:11, radius:2};
-const rules: Rule[] = [
-  {id:10, radius:6, oneIn:2, minHeight:-1, maxSlope:.42, children:[
-    {rule:house,x:-3,z:-3}, {rule:house,x:3,z:-3,turns:1}, {rule:house,x:0,z:3,turns:2}
-  ]},
-  {id:20, radius:1, minHeight:-.5},
-  {id:21, radius:1, maxSlope:.35},
-  {id:30, radius:3, oneIn:2, maxHeight:-1},
-  {id:40, radius:7, oneIn:2}
-];
-const fields = {
-  alpha: {seed:351, field:new PerlinTerrain(351,6,24)},
-  beta: {seed:783, field:new PerlinTerrain(783,6,24)}
-};
-export function world(id:string) {
-  if (id !== 'alpha' && id !== 'beta') throw Error('Unknown survey');
-  return fields[id];
+export const rooms = ['alpha', 'beta'];
+const blend = 3; // cells over which levelled ground eases back into the terrain
+
+type Tile = {id:number,x:number,z:number,turns:number};
+const definitions = new Map(catalog.definitions.map(d=>[d.id,d]));
+if (catalog.format!==2 || definitions.size!==catalog.definitions.length) throw Error('Invalid catalog');
+const world = compile(data as unknown as WorldPack, id => definitions.has(id));
+// A footprint and its levelling must stay inside the neighbouring chunk, so the
+// 3x3 plans a chunk reads always hold every owner of its cells and vertices.
+if (2 * world.largest + blend + 1 >= size) throw Error('World pack: structure radius too large for 32-cell chunks');
+export const seeds = world.pack.seeds;
+
+// A room's seed: rooms start on different seeds and step through the list.
+export function seedFor(roomId:string, index:number) {
+  const room = rooms.indexOf(roomId);
+  if (room < 0) throw Error('Unknown survey');
+  return seeds[(room + index) % seeds.length];
+}
+
+const fields = new Map<number, PerlinTerrain>();
+function terrain(seed:number) {
+  let f = fields.get(seed);
+  if (!f) {
+    f = new PerlinTerrain(seed, world.pack.terrain.amplitude, world.pack.terrain.scale);
+    if (fields.size >= 16) fields.delete(fields.keys().next().value!);
+    fields.set(seed, f);
+  }
+  return f;
+}
+
+// Building layouts are pure, so a small cache saves repeating them for the
+// neighbouring chunks that read the same plan.
+const built = new Map<string, Layout | null>();
+function building(seed:number, p:Placement) {
+  const key = seed + '|' + p.id + '|' + p.seed;
+  if (built.has(key)) return built.get(key) ?? undefined;
+  const def = world.byId.get(p.id)!.build!;
+  const result = layout(world.pack.tilesets[def.tileset], def.width, def.depth, p.seed, id => {
+    const d = definitions.get(id)!;
+    return {halfX:d.halfX, halfZ:d.halfZ, solid:d.solidHeight>0};
+  }) ?? null;
+  if (built.size >= 512) built.delete(built.keys().next().value!);
+  built.set(key, result);
+  return result ?? undefined;
+}
+
+// Every placement whose cells or levelling can reach chunk (cx,cz).
+function placements(seed:number, cx:number, cz:number) {
+  const field = terrain(seed);
+  const out:Placement[] = [];
+  for (let i=cx-1; i<=cx+1; i++) for (let j=cz-1; j<=cz+1; j++)
+    out.push(...plan(seed,field,i,j,size,world.roots,{maxDepth:4,maxPlacements:48,keepOut:world.keepOut}));
+  return out;
+}
+
+export type Region = {name:string,kind:string,minX:number,minZ:number,maxX:number,maxZ:number};
+
+// One tile per cell: clients reject a chunk with two. plan() lists every parent
+// before its children, so a parent keeps a cell it shares with a child.
+export function materialize(roomId:string, seed:number, cx:number, cz:number) {
+  if (!rooms.includes(roomId)) throw Error('Unknown survey');
+  const raw = terrain(seed);
+  const tiles:Tile[] = [];
+  const regions:Region[] = [];
+  const flats:{x:number,z:number,radius:number,height:number}[] = [];
+  const taken = new Set<string>();
+  const x0 = cx*size, z0 = cz*size, x1 = x0+size-1, z1 = z0+size-1;
+  function emit(id:number, x:number, z:number, turns:number) {
+    if (x<x0 || x>x1 || z<z0 || z>z1) return;
+    if (!definitions.has(id)) throw Error('Unknown tile');
+    if (taken.has(x+','+z)) return;
+    taken.add(x+','+z);
+    tiles.push({id,x,z,turns:turns&3});
+  }
+  for (const p of placements(seed,cx,cz)) {
+    const def = world.byId.get(p.id)!;
+    if (def.flatten) flats.push({x:p.x,z:p.z,radius:p.radius,height:p.height});
+    if (def.build) {
+      const lay = building(seed,p);
+      if (!lay) continue;
+      const ox = Math.floor(lay.width/2), oz = Math.floor(lay.depth/2);
+      let minX=Infinity, minZ=Infinity, maxX=-Infinity, maxZ=-Infinity;
+      for (const corner of [[0,0],[lay.width-1,0],[0,lay.depth-1],[lay.width-1,lay.depth-1]]) {
+        const c = transform(p, corner[0]-ox, corner[1]-oz);
+        minX=Math.min(minX,c.x); maxX=Math.max(maxX,c.x); minZ=Math.min(minZ,c.z); maxZ=Math.max(maxZ,c.z);
+      }
+      if (maxX>=x0 && minX<=x1 && maxZ>=z0 && minZ<=z1)
+        regions.push({name:def.name,kind:'wfc',minX,minZ,maxX,maxZ});
+      for (const c of lay.cells) {
+        const at = transform(p, c.x-ox, c.z-oz);
+        emit(c.id, at.x, at.z, c.turns+p.turns);
+      }
+    } else if (def.object !== undefined) {
+      emit(def.object, p.x, p.z, p.turns);
+    } else if (def.objects) {
+      emit(def.objects[(p.seed>>>0)%def.objects.length], p.x, p.z, p.turns);
+    }
+  }
+  // Level the ground under footprints that ask for it, easing out over a few cells.
+  const shaped:HeightField = {sample(x,z) {
+    const h = raw.sample(x,z);
+    let weight = 0, target = h;
+    for (const f of flats) {
+      const d = Math.max(Math.abs(x-f.x), Math.abs(z-f.z));
+      const w = d<=f.radius ? 1 : d<=f.radius+blend ? 1-(d-f.radius)/(blend+1) : 0;
+      if (w>weight) { weight = w; target = f.height; }
+    }
+    return h + (target-h)*weight;
+  }};
+  return JSON.stringify({format:catalog.format,catalog:hash,roomId,seed,cx,cz,
+    heights:heights(shaped,cx,cz,size),tiles,regions});
 }
 
 export type Position = {roomId:string, x:number, z:number};
@@ -36,45 +136,6 @@ export function windowFor(p:Position) {
     for (let cx=x-radius; cx<=x+radius; ++cx)
       rows.push({key:p.roomId+':'+cx+':'+cz,cx,cz});
   return rows;
-}
-
-type Tile = {id:number,x:number,z:number,turns:number};
-const definitions = new Map(catalog.definitions.map(d=>[d.id,d]));
-if (catalog.format!==2 || definitions.size!==catalog.definitions.length) throw Error('Invalid catalog');
-
-// Resolve neighbouring owners as well: a building or dungeon floor belongs
-// to its *cell's* chunk on the wire, even when the root anchor lies outside.
-// One tile per cell: clients reject a chunk with two. A rendered child may sit
-// on its rendered parent's cell, so the first tile emitted keeps the cell.
-// plan() lists every parent before its children, so the parent wins.
-export function materialize(roomId:string, cx:number, cz:number) {
-  const {seed,field} = world(roomId);
-  const tiles:Tile[] = [];
-  const taken = new Set<string>();
-  function emit(id:number, x:number, z:number, turns:number) {
-    if (Math.floor(x/size)!==cx || Math.floor(z/size)!==cz) return;
-    if (!definitions.has(id)) throw Error('Unknown tile');
-    if (taken.has(x+','+z)) return;
-    taken.add(x+','+z);
-    tiles.push({id,x,z,turns});
-  }
-  for (let i=cx-1; i<=cx+1; i++) for (let j=cz-1; j<=cz+1; j++) {
-    for (const p of plan(seed,field,i,j,size,rules,3,24)) {
-      if (p.id===10) continue; // Towns are containers, not visible objects.
-      if (p.id===40) {
-        const rows=layouts[(p.seed>>>0)%layouts.length];
-        for(let v=0;v<rows.length;v++) for(let u=0;u<rows[v].length;u++) {
-          if(rows[v][u]!=='.') continue;
-          const cell=transform(p,u-7,v-7);
-          emit(40,cell.x,cell.z,p.turns);
-        }
-      } else {
-        emit(p.id===11 ? 101+(p.seed>>>0)%3 : p.id,p.x,p.z,p.turns);
-      }
-    }
-  }
-  return JSON.stringify({format:catalog.format,catalog:hash,roomId,cx,cz,
-    heights:heights(field,cx,cz,size),tiles});
 }
 
 export function tilesOf(payload:string):Tile[] {
@@ -97,7 +158,7 @@ export function solid(tiles:Tile[],x:number,z:number) {
 }
 
 export type Chunk = {key:string,roomId:string,payload:string};
-export function reconcile(roomId:string, players:Iterable<Position>, current:Iterable<Chunk>, budget:number) {
+export function reconcile(roomId:string, seed:number, players:Iterable<Position>, current:Iterable<Chunk>, budget:number) {
   const wanted = new Map<string,{cx:number,cz:number}>();
   for (const player of players) if (player.roomId===roomId)
     for (const c of windowFor(player)) wanted.set(c.key,c);
@@ -107,6 +168,6 @@ export function reconcile(roomId:string, players:Iterable<Position>, current:Ite
   if (wanted.size > budget) throw Error('Generation budget exceeded');
   const add:Chunk[] = [];
   for (const [key,{cx,cz}] of wanted)
-    add.push({key,roomId,payload:materialize(roomId,cx,cz)});
+    add.push({key,roomId,payload:materialize(roomId,seed,cx,cz)});
   return {remove,add};
 }
