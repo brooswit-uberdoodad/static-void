@@ -25,6 +25,8 @@ type Session = {
   connection: DbConnection;
   roomId: string;
   subscription?: SubscriptionHandle;
+  // Optional: a world server from before continuous walking has no motion view.
+  motion?: SubscriptionHandle;
   stopWindow?: () => void;
   callbacks: UnityCallbacks;
   watched?: boolean;
@@ -66,6 +68,27 @@ function emitMotion(session: Session) {
     }));
     session.callbacks.onMotion?.({ roomId: session.roomId, rows });
   });
+}
+
+// The motion view arrived with continuous walking. Subscribe to it on its own
+// so a world server without it fails only this query set: admission, terrain
+// and cell steps still run on the required players/entities subscription, and
+// Unity keeps its legacy cell movement until a motion row appears.
+function unsubscribeMotion(session?: Session) {
+  const handle = session?.motion;
+  if (!session || !handle) return;
+  session.motion = undefined;
+  try { if (!handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
+}
+
+function subscribeMotion(session: Session, current: () => boolean) {
+  unsubscribeMotion(session);
+  try {
+    session.motion = session.connection.subscriptionBuilder()
+      .onApplied(() => { if (current()) emitMotion(session); })
+      .onError(() => { /* older world server: stay on cell steps */ })
+      .subscribe(['SELECT * FROM motion_in_my_room']);
+  } catch { session.motion = undefined; }
 }
 
 // One window stream per session, started once the room subscription applies.
@@ -207,7 +230,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       active.delete(key);
       const session = sessions.get(key);
       sessions.delete(key);
-      try { unstream(session); session?.subscription?.unsubscribe(); }
+      try { unstream(session); unsubscribeMotion(session); session?.subscription?.unsubscribe(); }
       finally { socket?.disconnect(); }
     }
     active.set(key, stop);
@@ -318,16 +341,17 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
           (kind === 'action' || row.health > 0));
       session.ready = ready;
       unstream(session);
+      unsubscribeMotion(session);
       session.subscription?.unsubscribe();
       session.subscription = session.connection.subscriptionBuilder().onApplied(() => {
         if (!current()) return;
         applied = true;
         watch(session);
         emit(session);
-        emitMotion(session);
         stream(session);
       })
-        .subscribe(['SELECT * FROM players_in_my_room', 'SELECT * FROM entity_in_my_room', 'SELECT * FROM motion_in_my_room']);
+        .subscribe(['SELECT * FROM players_in_my_room', 'SELECT * FROM entity_in_my_room']);
+      subscribeMotion(session, current);
       const intent = session.resumed ? 'resume' : session.callbacks.onlineAction ?? 'join';
       session.connection.reducers.joinRoom({ roomId, intent }).then(() => {
         if (current()) { joined = true; session.joined(); }

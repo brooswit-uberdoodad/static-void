@@ -1,8 +1,8 @@
 // The world server: streamed terrain and structures, the players exploring it,
 // and an optional creature per room driven by the game's rules.ts.
 import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx} from 'spacetimedb/server';
-import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, rooms, seedFor} from './survey';
-import {slide, cellOf, validInput, refill, TICK_MICROS, BUDGET_MICROS} from './walk';
+import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, reach, rooms, seedFor} from './survey';
+import {slide, cellOf, validInput, refill, held, TICK_MICROS, BUDGET_MICROS} from './walk';
 import * as gameRules from './rules';
 import type {Cell, Ground} from './rules';
 
@@ -292,12 +292,17 @@ function walk(ctx:Context, sequence:number, mx:number, mz:number) {
   ctx.db.pace.identity.update({...budget, allowance:allowance - TICK_MICROS, at:now});
   const creature = ctx.db.entity.roomId.find(p.roomId);
   const live = creature?.health ? creature : undefined;
-  // A cell's owner can sit in a neighbouring chunk; the window around the
-  // player's cell holds every owner of the cells next to it.
-  const loaded = windowFor(p).map(c=>ctx.db.chunk.key.find(c.key));
-  const cells = loaded.map(row=>row ? solidCells(row.payload) : undefined);
+  // Hold until loaded (walk.ts held): a cell whose chunk, or a chunk that
+  // could hold a footprint over it, has no row yet is solid for now. The
+  // Unity predictor applies the same rule to the chunks its window holds.
+  const chunks = new Map<string, ReturnType<typeof solidCells> | undefined>();
+  const chunk = (cx:number, cz:number) => {
+    const key = p.roomId+':'+cx+':'+cz;
+    if (!chunks.has(key)) { const row = ctx.db.chunk.key.find(key); chunks.set(key, row ? solidCells(row.payload) : undefined); }
+    return chunks.get(key);
+  };
   const solid = (x:number, z:number) => Math.max(Math.abs(x),Math.abs(z)) > 9_999_800 ||
-    (!!live && live.x===x && live.z===z) || cells.some(set=>set?.has(x+','+z));
+    (!!live && live.x===x && live.z===z) || held(x, z, reach, size, chunk);
   const next = slide(m.x, m.z, mx, mz, solid);
   ctx.db.motion.identity.update({...m, x:next.x, z:next.z, sequence});
   const x = cellOf(next.x), z = cellOf(next.z);

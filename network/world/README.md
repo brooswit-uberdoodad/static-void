@@ -90,17 +90,26 @@ chunks loaded around the room's players.
   The player's integer cell (`player`, `explorer`, `my_position`) is always
   the cell under that position, so windows, goals, combat and resume work on
   cells as before. Collision is the server's: solid tile footprints (X/Z half
-  extents swapped on odd turns) in the 3×3 window around the player, plus the
-  live creature's cell. No gravity or slopes: height is the triangulated
+  extents swapped on odd turns), plus the live creature's cell. Unknown
+  terrain holds: a cell is solid until every chunk that could hold a footprint
+  over it (within the catalog's widest solid half extent, `reach`) has a row,
+  so a walker waits at a seam whose chunk is still pending and walks on the
+  tick after it arrives (`walk.ts held`). No gravity or slopes: height is the triangulated
   ground under the position. Players don't block each other.
 * The Unity client (`StaticVoidFirstPerson`) predicts its own player with the
   same steps (`StaticVoidWalk.cs`, checked against `walk.ts` by
   `tools/world/WalkParity.cs`), keeps unapplied inputs and replays them from
-  each motion row, and fades small corrections out instead of snapping.
-  Other players are drawn 100 ms behind their motion rows.
+  each motion row, and fades small corrections out instead of snapping. It
+  applies the same hold-until-loaded rule to the chunks its window holds
+  (`StaticVoidWalk.Held`, from `StreamedWorld.IsSolid`). Other players are
+  drawn 100 ms behind their motion rows.
 * The original cardinal step, `moveIntent({dx,dy})`, still works, one cell per
   100 ms, and puts the player at the cell centre. The client uses it only
-  against a server that sends no motion rows.
+  against a server that sends no motion rows. The browser adapter subscribes
+  to `motion_in_my_room` separately from players and entities, so a world
+  server from before walking fails only that subscription: admission, terrain
+  and cell steps still work (`network/test-move-refusal.mjs` with that
+  module's build).
 * Private residency is the union of 3×3 windows, at most four identities per
   room, 72 rows total. Creation budget: nine per join, three per crossing.
   A step cannot request arbitrary coordinates. Eviction follows movement and

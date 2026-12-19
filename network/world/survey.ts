@@ -26,6 +26,9 @@ const world = compile(data as unknown as WorldPack, id => definitions.has(id));
 // 3x3 plans a chunk reads always hold every owner of its cells and vertices.
 if (2 * world.largest + blend + 1 >= size) throw Error('World pack: structure radius too large for 32-cell chunks');
 export const seeds = world.pack.seeds;
+// How far a solid tile's footprint reaches from its own cell, over the whole
+// catalog: the client computes the same from the catalog it loads.
+export const reach = catalog.definitions.reduce((n, d) => d.solidHeight > 0 ? Math.max(n, d.halfX, d.halfZ) : n, 0);
 
 // A room's seed: rooms start on different seeds and step through the list.
 export function seedFor(roomId:string, index:number) {

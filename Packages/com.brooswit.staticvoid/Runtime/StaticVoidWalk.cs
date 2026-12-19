@@ -72,6 +72,24 @@ namespace StaticVoid
             return along + d;
         }
 
+        /// Hold until loaded, as walk.ts held(): a solid footprint reaches at
+        /// most `reach` cells from its tile, so only the chunks overlapping the
+        /// square of that half-width around a cell can make it solid. The cell
+        /// is open only when every one of those chunks is loaded and none marks
+        /// it; a chunk not loaded yet holds the walker at its edge.
+        /// loaded(cx, cz) says whether a chunk is held; marks(cx, cz, x, z)
+        /// whether that chunk's solid tiles cover cell (x, z).
+        public static bool Held(int x, int z, int reach, int size,
+            Func<int, int, bool> loaded, Func<int, int, int, int, bool> marks)
+        {
+            int cx0 = (int)Math.Floor((double)(x - reach) / size), cx1 = (int)Math.Floor((double)(x + reach) / size);
+            int cz0 = (int)Math.Floor((double)(z - reach) / size), cz1 = (int)Math.Floor((double)(z + reach) / size);
+            for (int cx = cx0; cx <= cx1; cx++)
+                for (int cz = cz0; cz <= cz1; cz++)
+                    if (!loaded(cx, cz) || marks(cx, cz, x, z)) return true;
+            return false;
+        }
+
         /// One tick of walking from (x,z) with input (mx,mz): X first, then Z.
         /// solid(x, z) answers for a world cell.
         public static void Slide(ref double x, ref double z, int mx, int mz, Func<int, int, bool> solid)

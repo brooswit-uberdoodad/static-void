@@ -32,7 +32,10 @@ module.exports = function testModule(out) {
   const source = fs.readFileSync(path.join(out,'src/index.ts'),'utf8')
   const js = ts.transpileModule(source, {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText
   const survey=require(path.join(out,'check/survey.js'))
-  const walk=require(path.join(out,'check/walk.js'))
+  // A build from before continuous walking has no walk.js (the refusal test
+  // runs the current adapter against that previous module too).
+  const walkJs=path.join(out,'check/walk.js')
+  const walk=fs.existsSync(walkJs)?require(walkJs):undefined
   const rules={}
   const rulesJs=ts.transpileModule(fs.readFileSync(path.join(out,'src/rules.ts'),'utf8'),
     {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText
@@ -40,7 +43,7 @@ module.exports = function testModule(out) {
   new Function('require','exports',js)(id=>{
     if(id==='spacetimedb/server')return server
     if(id==='./rules')return rules
-    if(id==='./walk')return walk
+    if(id==='./walk'&&walk)return walk
     assert.equal(id,'./survey')
     return survey
   },api)

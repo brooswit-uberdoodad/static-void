@@ -8,7 +8,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const out = process.argv[2]
 const {api, client, db, survey, walk} = require('./test-module.cjs')(out)
-const {slide, cellOf, STEP, RADIUS, TICK_MICROS, BUDGET_MICROS} = walk
+const {slide, cellOf, held, STEP, RADIUS, TICK_MICROS, BUDGET_MICROS} = walk
 
 // --- walk.ts alone ----------------------------------------------------------
 const none = () => false
@@ -63,11 +63,47 @@ for (let n = 0; n < 400; n++) {
   }
   if (cases.length < 60) cases.push({blocks:[...blocks].map(k => k.split(',').map(Number)), start, inputs, path})
 }
+// Hold until loaded: only chunks within reach of a cell decide it, a missing
+// one holds, a marking one blocks.
+{
+  const loaded = new Map([['0,0', new Set()], ['-1,0', new Set(['-1,5'])]])
+  const chunk = (cx, cz) => loaded.get(cx + ',' + cz)
+  assert.equal(held(5, 5, 2, 32, chunk), false, 'deep inside a loaded chunk')
+  assert.equal(held(1, 5, 2, 32, chunk), false, 'near a loaded neighbour')
+  assert.equal(held(-1, 5, 2, 32, chunk), true, 'marked by its chunk')
+  assert.equal(held(-1, 6, 2, 32, chunk), false, 'open beside the mark')
+  assert.equal(held(5, 31, 2, 32, chunk), true, 'within reach of a chunk not loaded (0,1)')
+  assert.equal(held(5, 29, 2, 32, chunk), false, 'out of reach of it')
+  assert.equal(held(5, 31, 0, 32, chunk), false, 'reach 0: own chunk only')
+  assert.equal(held(40, 5, 2, 32, chunk), true, 'own chunk not loaded')
+  assert(survey.reach >= 0 && Number.isInteger(survey.reach), 'catalog reach ' + survey.reach)
+}
+// Held cases for the C# StaticVoidWalk.Held: random loaded chunks and marks.
+const heldCases = []
+for (let n = 0; n < 40; n++) {
+  const reach = n % 4, chunks = new Map()
+  for (let cx = -2; cx <= 1; cx++) for (let cz = -2; cz <= 1; cz++) if (rand() < 0.8) {
+    const set = new Set()
+    for (let i = 0; i < 6; i++) set.add(Math.floor(rand() * 128 - 64) + ',' + Math.floor(rand() * 128 - 64))
+    chunks.set(cx + ',' + cz, set)
+  }
+  const queries = []
+  for (let i = 0; i < 50; i++) {
+    const x = Math.floor(rand() * 128 - 64), z = Math.floor(rand() * 128 - 64)
+    queries.push([x, z, held(x, z, reach, 32, (cx, cz) => chunks.get(cx + ',' + cz)) ? 1 : 0])
+  }
+  heldCases.push({reach, chunks, queries})
+}
 // Plain lines, so the C# check needs no JSON reader: "case", then "b X Z"
 // for each solid cell, "s X Z" for the start and "i MX MZ X Z" for each
 // input and where it ends.
 if (process.argv[3]) fs.writeFileSync(process.argv[3], cases.map(c => ['case', ...c.blocks.map(b => 'b ' + b.join(' ')),
-  's ' + c.start.join(' '), ...c.inputs.map((m, i) => 'i ' + m.join(' ') + ' ' + c.path[i].join(' '))].join('\n')).join('\n') + '\n')
+  's ' + c.start.join(' '), ...c.inputs.map((m, i) => 'i ' + m.join(' ') + ' ' + c.path[i].join(' '))].join('\n'))
+  // "held REACH", then "c CX CZ" for each loaded chunk, "m CX CZ X Z" for each
+  // cell it marks, and "q X Z HELD" for each question and walk.ts's answer.
+  .concat(heldCases.map(h => ['held ' + h.reach, ...[...h.chunks].flatMap(([k, set]) =>
+    ['c ' + k.replace(',', ' '), ...[...set].map(cell => 'm ' + k.replace(',', ' ') + ' ' + cell.replace(',', ' '))]),
+    ...h.queries.map(q => 'q ' + q.join(' '))].join('\n'))).join('\n') + '\n')
 
 // --- the reducer -----------------------------------------------------------
 const a = client('A'), b = client('B')
@@ -143,6 +179,30 @@ const face = target.x + 3 - 0.5 - RADIUS
 assert(near(mine(b).x, face, 1 / 4096), `stopped at the wall face ${face}: ${mine(b).x}`)
 assert.deepEqual(cell(b), {x:target.x + 2, z:target.z}, 'never on the solid cell')
 
+// Hold until loaded at a seam: A stands at the origin with chunk -1's row
+// missing (still pending). Walking west stops at cell -1's face; once the row
+// arrives, the next tick walks on into chunk -1.
+{
+  const origin = {x:0, z:0}
+  for (const t of [db.explorer, db.player, db.motion]) t.identity.update({...t.identity.find('A'), ...origin})
+  const key = 'alpha:-1:0'
+  const pending = db.chunk.key.find(key)
+  assert(pending, 'chunk -1,0 is loaded around the origin')
+  const clear = (x, z) => ![...db.chunk.iter()].some(r => survey.solidCells(r.payload).has(x + ',' + z))
+  assert([-2, -1, 0].every(x => clear(x, 0)), 'the origin row is clear')
+  db.chunk.key.delete(key)
+  for (let i = 0; i < 4; i++) tick(a, ++sequence, -1000, 0)
+  assert(near(mine(a).x, -0.5 + RADIUS, 1 / 4096), 'held at the face of the cell whose chunk is missing: ' + mine(a).x)
+  assert.deepEqual(cell(a), origin)
+  db.chunk.insert(pending)
+  tick(a, ++sequence, -1000, 0)
+  assert(mine(a).x < -0.5 + RADIUS, 'walks on once the row has arrived: ' + mine(a).x)
+  for (let i = 0; i < 2; i++) tick(a, ++sequence, -1000, 0)
+  assert.equal(cell(a).x, -1, 'and enters chunk -1')
+  for (let i = 0; i < 6; i++) tick(a, ++sequence, 1000, 0)
+  for (const t of [db.explorer, db.player, db.motion]) t.identity.update({...t.identity.find('A'), ...origin})
+}
+
 // A chunk seam: A walks west from the origin into chunk -1. The window moves
 // with A, and B (in chunk 0) sees the same position.
 const before = db.chunk.count()
@@ -190,4 +250,4 @@ assert.deepEqual([mine(back).x, mine(back).sequence], [still, 2])
 
 for (const ctx of [back, b]) api.leave(ctx)
 console.log(`PASS walk.ts (stop, diagonal, wall face, slide, gap, 400 corner runs) and walkIntent ` +
-  `(mid-cell stop, shared view, budget ${burst} ticks, wall at ${face}, seam into chunk -1, jump, resume)`)
+  `(mid-cell stop, shared view, budget ${burst} ticks, wall at ${face}, held at a pending chunk then walks on, seam into chunk -1, jump, resume)`)

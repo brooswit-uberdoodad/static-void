@@ -76,6 +76,25 @@ export function slide(x:number, z:number, mx:number, mz:number, solid:Solid):Poi
   return {x:quantize(nx), z:quantize(nz)};
 }
 
+// Hold until loaded. A solid footprint reaches at most `reach` cells from its
+// tile, so only the chunks overlapping the square of that half-width around a
+// cell can make it solid. The cell is open only when every one of those chunks
+// is loaded and none of them marks it: a chunk that hasn't arrived yet holds
+// the walker at its edge, and the next tick after it arrives walks on. The
+// server asks with the chunk rows it has, the client with the chunks its
+// window holds (StaticVoidWalk.Held, StreamedWorld.IsSolid).
+export type Cells = {has(cell:string):boolean};
+export function held(x:number, z:number, reach:number, size:number,
+    chunk:(cx:number, cz:number) => Cells | undefined):boolean {
+  const key = x + ',' + z;
+  for (let cx = Math.floor((x - reach) / size); cx <= Math.floor((x + reach) / size); cx++)
+    for (let cz = Math.floor((z - reach) / size); cz <= Math.floor((z + reach) / size); cz++) {
+      const cells = chunk(cx, cz);
+      if (!cells || cells.has(key)) return true;
+    }
+  return false;
+}
+
 /** The time budget after `elapsed` microseconds, before paying for a tick. */
 export function refill(allowance:bigint, elapsed:bigint) {
   const more = allowance + (elapsed > 0n ? elapsed * REFILL_PERCENT / 100n : 0n);

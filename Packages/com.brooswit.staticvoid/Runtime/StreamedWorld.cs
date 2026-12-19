@@ -68,13 +68,19 @@ namespace StaticVoid
         public event Action<ChunkData,Transform,IReadOnlyDictionary<int,TileDefinition>> Placed;
         private readonly Dictionary<int,TileDefinition> definitions = new Dictionary<int,TileDefinition>();
         private string catalogHash;
+        // How far a solid footprint reaches from its tile (survey.ts reach).
+        private int reach;
 
         public void Configure(TextAsset source)
         {
             if (catalogHash != null) throw new InvalidOperationException("Catalog already bound.");
             var data = JsonUtility.FromJson<WorldCatalog>(source.text);
             if (data.format != 2) throw new ArgumentException("Unknown world catalog version.");
-            foreach (var item in data.definitions) definitions.Add(item.id,item);
+            foreach (var item in data.definitions)
+            {
+                definitions.Add(item.id,item);
+                if (item.solidHeight > 0) reach = Math.Max(reach, Math.Max(item.halfX, item.halfZ));
+            }
             using (var sha = System.Security.Cryptography.SHA256.Create())
                 catalogHash = BitConverter.ToString(sha.ComputeHash(source.bytes)).Replace("-", "").ToLowerInvariant();
         }
@@ -206,15 +212,16 @@ namespace StaticVoid
             return true;
         }
 
-        /// Whether a walker may stand in a world cell, as far as this client
-        /// knows: a cell under a solid tile, or in a chunk that is not loaded,
-        /// is solid. The server decides; this only predicts.
+        /// Whether a walker may not stand in a world cell, as far as this
+        /// client knows, by the world server's hold-until-loaded rule
+        /// (StaticVoidWalk.Held, walk.ts held): solid if a chunk that could
+        /// hold a footprint over the cell is not loaded, or one marks it. The
+        /// server decides; this only predicts.
         public bool IsSolid(int x, int z)
         {
-            if (!heights.ContainsKey(new Vector2Int(ChunkAt(x), ChunkAt(z)))) return true;
-            var cell = new Vector2Int(x, z);
-            foreach (var set in solids.Values) if (set.Contains(cell)) return true;
-            return false;
+            return StaticVoidWalk.Held(x, z, reach, Size,
+                (cx, cz) => solids.ContainsKey(new Vector2Int(cx, cz)),
+                (cx, cz, cellX, cellZ) => solids[new Vector2Int(cx, cz)].Contains(new Vector2Int(cellX, cellZ)));
         }
 
         /// Ground height anywhere on the surface, in this component's local
