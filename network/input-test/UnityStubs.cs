@@ -51,14 +51,29 @@ namespace UnityEngine
     }
     public static class Time { public static float time, deltaTime = .016f; }
     public static class Input {
-        public static float vertical = 1, mouseY;
-        public static float GetAxisRaw(string s) => s=="Vertical" ? vertical : 0;
+        public static float vertical = 1, horizontal, mouseY;
+        public static float GetAxisRaw(string s) => s=="Vertical" ? vertical : s=="Horizontal" ? horizontal : 0;
         public static float GetAxis(string s) => s == "Mouse Y" ? mouseY : 0;
     }
     public static class Mathf {
         public static int Abs(int n) => System.Math.Abs(n);
         public static float Clamp(float v,float a,float b) => v;
+        public static float Clamp01(float v) => System.Math.Max(0,System.Math.Min(1,v));
+        public static float Max(float a,float b) => System.Math.Max(a,b);
+        public static float Min(float a,float b) => System.Math.Min(a,b);
+        public static float Exp(float v) => (float)System.Math.Exp(v);
     }
-    public static class JsonUtility { public static T FromJson<T>(string s) where T:new() => new T(); }
+    // Fills public string fields from flat JSON; enough for connection info.
+    public static class JsonUtility {
+        public static T FromJson<T>(string s) where T:new() {
+            object value = new T();
+            foreach (var field in typeof(T).GetFields())
+                if (field.FieldType == typeof(string)) {
+                    var match = System.Text.RegularExpressions.Regex.Match(s ?? "", "\"" + field.Name + "\":\"([^\"]*)\"");
+                    if (match.Success) field.SetValue(value, match.Groups[1].Value);
+                }
+            return (T)value;
+        }
+    }
     public static class Application { public static string absoluteURL; }
 }

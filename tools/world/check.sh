@@ -17,6 +17,12 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/generation.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/overlap.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/session.test.cjs "$out/module"
 node --experimental-default-type=module network/world/observe.test.mjs "$out/module"
+# Continuous walking: the reducer and view, then the client's C# copy of
+# walk.ts against the same cases.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/walk.test.cjs "$out/module" "$out/walk-cases.txt"
+"$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/WalkParity.exe" \
+  tools/world/WalkParity.cs "$rt/StaticVoidWalk.cs"
+"$data/MonoBleedingEdge/bin/mono" "$out/WalkParity.exe" "$out/walk-cases.txt"
 bash tools/world/prepare-demo.sh "$out/Survey" "$out/module/Frame.json"
 refs=("-r:$data/NetStandard/ref/2.1.0/netstandard.dll")
 for reference in "$data"/PlaybackEngines/WebGLSupport/Managed/UnityEngine.{CoreModule,PhysicsModule,JSONSerializeModule,InputLegacyModule,IMGUIModule}.dll; do

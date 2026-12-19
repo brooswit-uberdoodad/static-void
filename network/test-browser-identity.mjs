@@ -87,7 +87,7 @@ console.log('PASS fresh Host/Join rejection, already active, unknown error, expl
 // One session: room rows become a snapshot in world cells, and the terrain
 // window streams to Unity until the session stops.
 {
-  const hooks=new Set(), sent=[], snapshots=[], subs=[]
+  const hooks=new Set(), sent=[], snapshots=[], subs=[], motion=[]
   const rows=n=>({iter:()=>n.values(),onInsert:f=>hooks.add(f),onUpdate:f=>hooks.add(f),onDelete:f=>hooks.add(f),
     removeOnInsert:f=>hooks.delete(f),removeOnUpdate:f=>hooks.delete(f),removeOnDelete:f=>hooks.delete(f)})
   const chunk=(cx,cz)=>({roomId:'alpha',payload:JSON.stringify({cx,cz})})
@@ -95,6 +95,7 @@ console.log('PASS fresh Host/Join rejection, already active, unknown error, expl
   const db={playersInMyRoom:rows([{identity:'fixture-user',roomId:'alpha',x:3,z:-2,loadout:0,equipment:'',
       manualEquipment:false,actionSeq:0,health:10}]),
     entityInMyRoom:rows([{roomId:'alpha',x:5,z:1,health:4,revision:2}]),
+    motionInMyRoom:rows([{identity:'fixture-user',roomId:'alpha',x:3.25,z:-2.5,sequence:7,jump:1}]),
     myPosition:rows([{roomId:'alpha',x:3,z:-2}]),myChunks:rows(window)}
   let connected
   const conn={db,disconnect(){},reducers:{joinRoom:async()=>{}},subscriptionBuilder(){
@@ -107,14 +108,17 @@ console.log('PASS fresh Host/Join rejection, already active, unknown error, expl
     onConnectError(){return this},onDisconnect(){return this},withToken(){return this},build(){return conn}}
   const bridge=make({builder:()=>builder})
   bridge.connect({...opts,uri:'ws://127.0.0.1:3000',pageTemplate:undefined,onConnected(){bridge.joinRoom('player','alpha')},
-    onError(){throw Error('unexpected error')},onSnapshot:s=>snapshots.push(s),
+    onError(){throw Error('unexpected error')},onSnapshot:s=>snapshots.push(s),onMotion:m=>motion.push(m),
     onWindow:f=>sent.push(['window',JSON.parse(f)]),onClearWorld:()=>sent.push(['clear'])})
   connected(conn,'fixture-user','fixture-only')
   await Promise.resolve()
-  assert.deepEqual(subs[0].sql,['SELECT * FROM players_in_my_room','SELECT * FROM entity_in_my_room'])
+  assert.deepEqual(subs[0].sql,['SELECT * FROM players_in_my_room','SELECT * FROM entity_in_my_room','SELECT * FROM motion_in_my_room'])
   subs[0].applied()
   assert.deepEqual(snapshots.at(-1),{roomId:'alpha',players:[{identity:'fixture-user',roomId:'alpha',x:3,z:-2,loadout:0,
     equipment:'',manualEquipment:false,actionSeq:0,health:10}],entities:[{roomId:'alpha',x:5,z:1,health:4,revision:2}]})
+  await Promise.resolve()
+  assert.deepEqual(motion.at(-1),{roomId:'alpha',rows:[{identity:'fixture-user',roomId:'alpha',x:3.25,z:-2.5,sequence:7,jump:1}]},
+    'motion rows reach Unity between cells')
   assert.deepEqual(subs[1].sql,['SELECT * FROM my_position','SELECT * FROM my_chunks'])
   subs[1].applied()
   await new Promise(resolve=>setImmediate(resolve))
@@ -129,7 +133,7 @@ console.log('PASS fresh Host/Join rejection, already active, unknown error, expl
   await new Promise(resolve=>setImmediate(resolve))
   assert.deepEqual(sent.map(e=>e[0]),['window','clear'],'nothing after stop')
 }
-console.log('PASS world snapshot in x,z cells, entity rows, one terrain window stream, cleared on stop')
+console.log('PASS world snapshot in x,z cells, entity rows, motion rows, one terrain window stream, cleared on stop')
 const old='sv.session.1:fixture:'+path('b')
 const other=['sv.session.1:fixture:'+path('b').replace('/play/', '/other/'),'another-app','sv.session.1:other:'+path('b'),'sv.session.1:fixture:/unrelated']
 for(const name of [old,...other])data.set(name,JSON.stringify({owner:'old',token:'dummy',until:1}))

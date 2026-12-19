@@ -88,6 +88,10 @@ namespace StaticVoid
             new Dictionary<Vector2Int,(GameObject, Mesh)>();
         // Heights of the resident chunks, so players and creatures stand on the ground.
         readonly Dictionary<Vector2Int,float[]> heights = new Dictionary<Vector2Int,float[]>();
+        // Cells under each resident chunk's solid tiles, as the world server
+        // counts them for walking (network/world/survey.ts solidCells). A
+        // footprint can reach into a neighbouring chunk.
+        readonly Dictionary<Vector2Int,HashSet<Vector2Int>> solids = new Dictionary<Vector2Int,HashSet<Vector2Int>>();
         string room;
 
         // Match the module's half-open cells, including negative coordinates.
@@ -168,6 +172,7 @@ namespace StaticVoid
                 tile.AddComponent<MeshFilter>().sharedMesh = mesh;
                 tile.AddComponent<MeshCollider>().sharedMesh = mesh;
                 tile.AddComponent<MeshRenderer>().sharedMaterial = surface;
+                var solid = new HashSet<Vector2Int>();
                 foreach (var p in chunk.tiles)
                 {
                     var d = definitions[p.id];
@@ -177,10 +182,14 @@ namespace StaticVoid
                     var box = tile.AddComponent<BoxCollider>();
                     box.center = new Vector3(x, y+(d.solidHeight-1)*.5f, z);
                     bool turn = (p.turns & 1) != 0;
-                    box.size = new Vector3(2*(turn?d.halfZ:d.halfX)+1, d.solidHeight+1, 2*(turn?d.halfX:d.halfZ)+1);
+                    int hx = turn?d.halfZ:d.halfX, hz = turn?d.halfX:d.halfZ;
+                    box.size = new Vector3(2*hx+1, d.solidHeight+1, 2*hz+1);
+                    for (int sx = p.x-hx; sx <= p.x+hx; sx++)
+                        for (int sz = p.z-hz; sz <= p.z+hz; sz++) solid.Add(new Vector2Int(sx,sz));
                 }
                 cache.Add(key,(tile,mesh));
                 heights.Add(key,chunk.heights);
+                solids.Add(key,solid);
                 Placed?.Invoke(chunk,tile.transform,definitions);
             }
             Positioned?.Invoke(frame.x,frame.z);
@@ -194,6 +203,39 @@ namespace StaticVoid
             height = 0;
             if (!heights.TryGetValue(key, out var h)) return false;
             height = h[(z - key.y*Size)*(Size+1) + (x - key.x*Size)];
+            return true;
+        }
+
+        /// Whether a walker may stand in a world cell, as far as this client
+        /// knows: a cell under a solid tile, or in a chunk that is not loaded,
+        /// is solid. The server decides; this only predicts.
+        public bool IsSolid(int x, int z)
+        {
+            if (!heights.ContainsKey(new Vector2Int(ChunkAt(x), ChunkAt(z)))) return true;
+            var cell = new Vector2Int(x, z);
+            foreach (var set in solids.Values) if (set.Contains(cell)) return true;
+            return false;
+        }
+
+        /// Ground height anywhere on the surface, in this component's local
+        /// space, on the same triangles as the drawn mesh (each square split
+        /// from (x,z) to (x+1,z+1)). False if a corner's chunk is not loaded.
+        public bool TryGround(double x, double z, out float height)
+        {
+            int x0 = (int)Math.Floor(x), z0 = (int)Math.Floor(z);
+            float fx = (float)(x - x0), fz = (float)(z - z0);
+            height = 0;
+            if (!TryHeight(x0, z0, out var h00) || !TryHeight(x0+1, z0+1, out var h11)) return false;
+            if (fz >= fx)
+            {
+                if (!TryHeight(x0, z0+1, out var h01)) return false;
+                height = h00 + fz*(h01-h00) + fx*(h11-h01);
+            }
+            else
+            {
+                if (!TryHeight(x0+1, z0, out var h10)) return false;
+                height = h00 + fx*(h10-h00) + fz*(h11-h10);
+            }
             return true;
         }
 
@@ -224,6 +266,7 @@ namespace StaticVoid
             var owned = cache[key];
             cache.Remove(key);
             heights.Remove(key);
+            solids.Remove(key);
             if (owned.tile) owned.tile.SetActive(false);
             if (!Application.isPlaying)
             {

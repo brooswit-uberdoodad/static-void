@@ -13,6 +13,8 @@ type UnityCallbacks = {
   onDisconnected?: () => void;
   onConnected: (info: { identity: string }) => void;
   onSnapshot: (snapshot: { roomId: string; players: unknown[]; entities: unknown[] }) => void;
+  // Where everyone in the room stands between cells, and my last applied walk input.
+  onMotion?: (frame: { roomId: string; rows: unknown[] }) => void;
   // The streamed terrain around this player: StreamedWorld.ApplyWindow / ClearWorld.
   onWindow?: (frame: string) => void;
   onClearWorld?: () => void;
@@ -26,6 +28,7 @@ type Session = {
   stopWindow?: () => void;
   callbacks: UnityCallbacks;
   watched?: boolean;
+  motionQueued?: boolean;
   live: () => boolean;
   identity: string;
   ready?: (kind: 'movement' | 'action') => boolean;
@@ -47,6 +50,22 @@ function emit(session: Session) {
     roomId: row.roomId, x: row.x, z: row.z, health: row.health, revision: row.revision,
   }));
   session.callbacks.onSnapshot({ roomId: session.roomId, players, entities });
+}
+
+// Motion rows change on every walk tick. Send one frame per committed
+// transaction, not one per row event.
+function emitMotion(session: Session) {
+  if (!session.live() || session.motionQueued || !session.callbacks.onMotion) return;
+  session.motionQueued = true;
+  queueMicrotask(() => {
+    session.motionQueued = false;
+    if (!session.live()) return;
+    const rows = [...session.connection.db.motionInMyRoom.iter()].map(row => ({
+      identity: identityText(row.identity), roomId: row.roomId, x: row.x, z: row.z,
+      sequence: row.sequence, jump: row.jump,
+    }));
+    session.callbacks.onMotion?.({ roomId: session.roomId, rows });
+  });
 }
 
 // One window stream per session, started once the room subscription applies.
@@ -76,6 +95,11 @@ function watch(session: Session) {
     table.onDelete(refresh);
     table.onUpdate?.(refresh);
   }
+  const { motionInMyRoom } = session.connection.db;
+  const moved = () => emitMotion(session);
+  motionInMyRoom.onInsert(moved);
+  motionInMyRoom.onDelete(moved);
+  motionInMyRoom.onUpdate?.(moved);
 }
 
 export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnection) {
@@ -300,9 +324,10 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
         applied = true;
         watch(session);
         emit(session);
+        emitMotion(session);
         stream(session);
       })
-        .subscribe(['SELECT * FROM players_in_my_room', 'SELECT * FROM entity_in_my_room']);
+        .subscribe(['SELECT * FROM players_in_my_room', 'SELECT * FROM entity_in_my_room', 'SELECT * FROM motion_in_my_room']);
       const intent = session.resumed ? 'resume' : session.callbacks.onlineAction ?? 'join';
       session.connection.reducers.joinRoom({ roomId, intent }).then(() => {
         if (current()) { joined = true; session.joined(); }
@@ -318,6 +343,17 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       session.connection.reducers.moveIntent({ dx, dy }).catch(error => {
         // A refused step (blocked, too soon, downed) leaves the player where the
         // server has them; only a failed call ends the session.
+        if (error instanceof Error && error.name === 'SenderError') return;
+        if (sessions.get(gameObject) === session) session.callbacks.onError('Room intent rejected');
+      });
+    },
+    // One 50 ms tick of continuous walking: a world-frame direction scaled to
+    // 1000. The server applies it in order and publishes where it put us.
+    walkIntent(gameObject: string, sequence: number, mx: number, mz: number) {
+      const session = sessions.get(gameObject); if (!session?.ready?.('movement')) return;
+      session.connection.reducers.walkIntent({ sequence, mx, mz }).catch(error => {
+        // A refused input (malformed, not in the room) leaves us where the
+        // server has us; only a failed call ends the session.
         if (error instanceof Error && error.name === 'SenderError') return;
         if (sessions.get(gameObject) === session) session.callbacks.onError('Room intent rejected');
       });

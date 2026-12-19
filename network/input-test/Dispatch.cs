@@ -9,6 +9,10 @@ class Dispatch
     [DllImport("libbridge.so")] static extern int moves();
     [DllImport("libbridge.so")] static extern int last_x();
     [DllImport("libbridge.so")] static extern int last_y();
+    [DllImport("libbridge.so")] static extern int walk_count();
+    [DllImport("libbridge.so")] static extern uint walk_sequence();
+    [DllImport("libbridge.so")] static extern int walk_x();
+    [DllImport("libbridge.so")] static extern int walk_z();
     static readonly StaticVoidFirstPerson player = new StaticVoidFirstPerson();
     static int failures;
 
@@ -32,6 +36,35 @@ class Dispatch
         else Console.WriteLine("PASS "+label);
     }
 
+    static double Field(string name) =>
+        (double)typeof(StaticVoidFirstPerson).GetField(name,BindingFlags.NonPublic|BindingFlags.Instance).GetValue(player);
+
+    static void Check(string label,bool ok,string detail="")
+    {
+        if (!ok) { failures++; Console.WriteLine("FAIL "+label+" "+detail); }
+        else Console.WriteLine("PASS "+label);
+    }
+
+    // One 50 ms frame of continuous walking: at most one walk input, never a
+    // cardinal step or a local controller move.
+    static void Walk(string label,int yaw,uint sequence=0,int mx=0,int mz=0)
+    {
+        int before = walk_count(), steps = moves(), prior = CharacterController.moves;
+        Time.time += .05f;
+        Time.deltaTime = .05f;
+        player.transform.localEulerAngles = new Vector3(0,yaw,0);
+        Call("Update");
+        bool send = sequence != 0;
+        Check(label, walk_count()-before == (send ? 1 : 0) && moves() == steps && CharacterController.moves == prior &&
+            (!send || (walk_sequence()==sequence && walk_x()==mx && walk_z()==mz)),
+            "walks="+(walk_count()-before)+" seq="+walk_sequence()+" m="+walk_x()+","+walk_z());
+    }
+
+    static StaticVoidMotionFrame Row(StaticVoidRoomSession session,double x,double z,uint sequence,uint jump=0) =>
+        new StaticVoidMotionFrame { roomId = session.roomId, rows = new[] {
+            new StaticVoidMotionState { identity = "other", roomId = session.roomId, x = 9, z = 9 },
+            new StaticVoidMotionState { identity = session.Identity, roomId = session.roomId, x = x, z = z, sequence = sequence, jump = jump } } };
+
     static void Main()
     {
         Call("Awake");
@@ -42,7 +75,7 @@ class Dispatch
             session = player.session = new StaticVoidRoomSession {databaseUri=uri};
             Frame(uri+" pending");
             // Simulate an admitted transport callback, not address validation.
-            session.StaticVoidSession_OnConnected("{}");
+            session.StaticVoidSession_OnConnected("{\"identity\":\"me\"}");
             Input.mouseY = 3;
             Frame(uri+" connected",dx:-1,yaw:270);
             if (player.transform.localEulerAngles.x == 0) throw new Exception("missing pitch");
@@ -50,8 +83,43 @@ class Dispatch
             player.ResetNetworkInput();
             Frame(uri+" fresh input",dy:1,advance:.01f);
             if (player.transform.localEulerAngles.x != 0) throw new Exception("inherited pitch");
+
+            // The server reports where this player stands between cells:
+            // walking replaces cardinal steps, in 50 ms ticks facing west.
+            session.world = new StreamedWorld();
+            session.ApplyMotion(Row(session,.25,0,0));
+            Walk(uri+" walk west",yaw:270,sequence:1,mx:-1000,mz:0);
+            Walk(uri+" keep walking",yaw:270,sequence:2,mx:-1000,mz:0);
+            Check(uri+" predicted two ticks", Field("x") == StaticVoidWalk.Quantize(StaticVoidWalk.Quantize(.25 - .2) - .2), "x="+Field("x"));
+            var predicted = Field("x");
+            // The server applied the first input only: replay the second.
+            session.ApplyMotion(Row(session,StaticVoidWalk.Quantize(.25 - .2),0,1));
+            Call("Follow");
+            Check(uri+" replays unapplied input", Field("x") == predicted && Field("offsetX") == 0, "x="+Field("x"));
+            // The server put us a little further on: fold the difference into
+            // the view instead of snapping.
+            session.ApplyMotion(Row(session,-.1,0,2));
+            Call("Follow");
+            Check(uri+" small correction fades", Field("x") == -.1 && Math.Abs(Field("offsetX") - (predicted + .1)) < 1e-9, "offset="+Field("offsetX"));
+            Input.horizontal = 1;
+            Walk(uri+" diagonal is normalized",yaw:0,sequence:3,mx:707,mz:707);
+            Input.horizontal = 0;
+            Input.vertical = 0;
+            Walk(uri+" stops mid-cell",yaw:0);
+            Input.vertical = 1;
+            for (uint s = 4; s < 30; s++) Walk(uri+" toward the wall "+s,yaw:270,sequence:s,mx:-1000,mz:0);
+            Check(uri+" stops at the wall face", Math.Abs(Field("x") - (-2.5 + StaticVoidWalk.Radius)) < 1e-3, "x="+Field("x"));
+            // A jump (new world, recovery) snaps; a new join renumbers.
+            session.ApplyMotion(Row(session,20,20,29,1));
+            Call("Follow");
+            Check(uri+" jump snaps", Field("x") == 20 && Field("offsetX") == 0, "x="+Field("x"));
+            Walk(uri+" numbering continues after a jump",yaw:0,sequence:30,mx:0,mz:1000);
+            session.ApplyMotion(Row(session,0,0,0));
+            Walk(uri+" a new join numbers from one",yaw:0,sequence:1,mx:0,mz:1000);
             session.Disconnect();
             Frame(uri+" disconnected");
+            Walk(uri+" no walking after disconnect",yaw:0);
+            Time.deltaTime = .016f;
         }
         Environment.ExitCode = failures == 0 ? 0 : 1;
     }

@@ -23,6 +23,7 @@ mergeInto(LibraryManager.library, {
           onDisconnected: function () { SendMessage(gameObject, 'StaticVoidSession_OnDisconnected', ''); },
           onConnected: function (info) { SendMessage(gameObject, 'StaticVoidSession_OnConnected', JSON.stringify(info || {})); },
           onSnapshot: function (snapshot) { SendMessage(gameObject, 'StaticVoidSession_OnSnapshot', JSON.stringify(snapshot || {})); },
+          onMotion: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnMotion', JSON.stringify(frame || {})); },
           onWindow: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnWindow', String(frame)); },
           onClearWorld: function () { SendMessage(gameObject, 'StaticVoidSession_OnClearWorld', ''); },
           onError: function (error) { SendMessage(gameObject, 'StaticVoidSession_OnError', String(error || 'session error')); }
@@ -74,6 +75,10 @@ mergeInto(LibraryManager.library, {
   StaticVoidSession_MoveIntent: function (gameObjectPtr, dx, dy) {
     var adapter = globalThis.StaticVoidSpacetimeBridge;
     if (adapter && typeof adapter.moveIntent === 'function') adapter.moveIntent(UTF8ToString(gameObjectPtr), dx, dy);
+  },
+  StaticVoidSession_Walk: function (gameObjectPtr, sequence, mx, mz) {
+    var adapter = globalThis.StaticVoidSpacetimeBridge;
+    if (adapter && typeof adapter.walkIntent === 'function') adapter.walkIntent(UTF8ToString(gameObjectPtr), sequence >>> 0, mx | 0, mz | 0);
   },
   StaticVoidSession_ActionIntent: function (gameObjectPtr, sequence, choice) {
     var adapter = globalThis.StaticVoidSpacetimeBridge;
