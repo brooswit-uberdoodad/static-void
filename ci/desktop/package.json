@@ -1,0 +1,6 @@
+{
+  "name": "static-void-desktop-shell",
+  "private": true,
+  "main": "main.cjs",
+  "description": "Desktop window for a Static Void game's production site"
+}

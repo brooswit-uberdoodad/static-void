@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Static Void deploy receiver. Installed root-owned and run as the forced
+# command of one restricted SSH account per site, for example in that account's
+# authorized_keys:
+#   restrict,command="/usr/local/lib/static-void/static-void-receive" ssh-ed25519 AAAA… ci-staging
+#
+# Protocol: the client runs `deploy <40-hex commit>` and sends a gzip tarball on
+# stdin holding only index.html, bundle.js and game/**, or runs
+# `verify <40-hex commit>` (no input) to check from the server itself that the
+# landing page, that build and its database are live, without any public route. Everything else (web
+# root, database, SpacetimeDB server, CLI) is fixed by root in
+# /etc/static-void/accounts/<account>.env, so the account can only update its
+# own site. It needs no shell, no sudo and no other files.
+#
+# The account must own WEB_ROOT/versions and be able to replace
+# WEB_ROOT/index.html (write access to WEB_ROOT, or WEB_ROOT owned by it).
+set -euo pipefail
+umask 022
+export PATH=/usr/local/bin:/usr/bin:/bin LC_ALL=C
+
+die() { echo "static-void-receive: $*" >&2; exit 1; }
+
+account=$(id -un)
+conf=/etc/static-void/accounts/$account.env
+[[ -f $conf && ! -L $conf && $(stat -c %u "$conf") == 0 ]] || die "no root-owned $conf"
+WEB_ROOT= DATABASE= SPACETIME_SERVER= SPACETIME_CLI= KEEP=5 MAX_MB=512
+# Only KEY=value lines with known keys are read; nothing is executed.
+while IFS='=' read -r key value; do
+  case $key in
+    WEB_ROOT|DATABASE|SPACETIME_SERVER|SPACETIME_CLI|KEEP|MAX_MB) printf -v "$key" '%s' "$value" ;;
+    ''|'#'*) ;;
+    *) die "unknown setting $key in $conf" ;;
+  esac
+done < "$conf"
+[[ $WEB_ROOT == /* && -d $WEB_ROOT ]] || die "WEB_ROOT must be an existing absolute path"
+[[ $DATABASE =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || die "bad DATABASE"
+server_re='^https?://[][A-Za-z0-9.:-]+$'
+[[ $SPACETIME_SERVER =~ $server_re ]] || die "bad SPACETIME_SERVER"
+[[ $SPACETIME_CLI == /* && -x $SPACETIME_CLI ]] || die "SPACETIME_CLI must be an executable absolute path"
+[[ $KEEP =~ ^[1-9][0-9]?$ && $MAX_MB =~ ^[1-9][0-9]{0,4}$ ]] || die "bad KEEP or MAX_MB"
+
+[[ ${SSH_ORIGINAL_COMMAND:-} =~ ^(deploy|verify)\ ([0-9a-f]{40})$ ]] || die "usage: deploy|verify <40-hex commit>"
+action=${BASH_REMATCH[1]} commit=${BASH_REMATCH[2]}
+version=$WEB_ROOT/versions/$commit
+
+if [[ $action == verify ]]; then
+  [[ -f $WEB_ROOT/index.html ]] && grep -qF "/versions/$commit/game/" "$WEB_ROOT/index.html" \
+    || die "landing page does not point at $commit"
+  [[ -f $version/.static-void && -f $version/game/index.html ]] || die "build $commit is not installed"
+  [[ $(cat "$version/game/online.route") == "/v1/database/$DATABASE/subscribe" ]] || die "build $commit points at another database"
+  curl -fs --retry 3 --retry-delay 3 --retry-all-errors -m 30 -o /dev/null \
+    "$SPACETIME_SERVER/v1/database/$DATABASE/schema?version=9" || die "database does not answer"
+  echo "Verified $commit: landing page, build and database"
+  exit 0
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+limit=$((MAX_MB * 1024 * 1024))
+head -c $((limit + 1)) > "$work/build.tgz"
+(( $(stat -c %s "$work/build.tgz") <= limit )) || die "package larger than ${MAX_MB} MB"
+
+# Only plain files and folders with safe names, under the three allowed roots.
+tar tvzf "$work/build.tgz" > "$work/listing" || die "not a gzip tarball"
+while read -r mode _ _ _ _ name rest; do
+  [[ -z $rest ]] || die "unexpected entry: $name $rest"
+  [[ $mode == -* || $mode == d* ]] || die "only files and folders allowed: $name"
+  name=${name#./}; name=${name%/}
+  [[ -z $name ]] && continue
+  [[ $name =~ ^(index\.html|bundle\.js|game(/[A-Za-z0-9_][A-Za-z0-9._-]*)*)$ ]] || die "unexpected path: $name"
+done < "$work/listing"
+mkdir "$work/pkg"
+tar xzf "$work/build.tgz" -C "$work/pkg" --no-same-owner --no-same-permissions
+[[ -f $work/pkg/index.html && -f $work/pkg/bundle.js && -f $work/pkg/game/index.html ]] || die "incomplete package"
+printf '/v1/database/%s/subscribe' "$DATABASE" > "$work/pkg/game/online.route"
+
+# 1. Server module first, so the new client never meets the old schema. A
+#    change that would delete data fails here and nothing else changes.
+"$SPACETIME_CLI" --root-dir "$HOME/.static-void-spacetime" publish --no-config \
+  -s "$SPACETIME_SERVER" -j "$work/pkg/bundle.js" \
+  --delete-data=never --yes=remote,migrate,break-clients,skip-login "$DATABASE"
+
+# 2. Web build into its own version folder, then switch the landing page.
+mkdir -p "$WEB_ROOT/versions"
+rm -rf "$version.new"
+mkdir "$version.new"
+cp -R "$work/pkg/game" "$version.new/game"
+touch "$version.new/.static-void"
+chmod -R a+rX "$version.new"
+rm -rf "$version"
+mv "$version.new" "$version"
+cp "$work/pkg/index.html" "$WEB_ROOT/.index.html.new"
+chmod a+r "$WEB_ROOT/.index.html.new"
+mv -f "$WEB_ROOT/.index.html.new" "$WEB_ROOT/index.html"
+
+# 3. Keep the newest CI builds; leave anything CI didn't put there.
+for marker in "$WEB_ROOT"/versions/*/.static-void; do
+  [[ -e $marker ]] && echo "$(stat -c %Y "$marker") ${marker%/.static-void}"
+done | sort -rn | tail -n +$((KEEP + 1)) | cut -d' ' -f2- | while read -r old; do
+  [[ $old != "$version" ]] && rm -rf "$old"
+done
+echo "Deployed $commit to $DATABASE"
