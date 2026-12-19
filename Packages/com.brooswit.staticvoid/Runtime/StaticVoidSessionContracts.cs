@@ -32,6 +32,25 @@ namespace StaticVoid
         public StaticVoidEntityState[] entities;
     }
 
+    /// Where one player stands between cells (x east, z north, cells centred
+    /// on whole numbers), with the last walk input the server applied for them
+    /// and a counter that changes when the server moves them in a jump.
+    [Serializable]
+    public struct StaticVoidMotionState
+    {
+        public string identity;
+        public string roomId;
+        public double x, z;
+        public uint sequence, jump;
+    }
+
+    [Serializable]
+    public sealed class StaticVoidMotionFrame
+    {
+        public string roomId;
+        public StaticVoidMotionState[] rows;
+    }
+
     [Serializable]
     public sealed class StaticVoidConnectionInfo
     {
@@ -73,6 +92,7 @@ namespace StaticVoid
         public string Identity { get; private set; }
         public string RoomId { get; private set; }
         public StaticVoidPlayerState[] Players { get; private set; } = Array.Empty<StaticVoidPlayerState>();
+        public StaticVoidEntityState[] Entities { get; private set; } = Array.Empty<StaticVoidEntityState>();
 
         public void MarkConnected(string identity)
         {
@@ -86,6 +106,7 @@ namespace StaticVoid
             if (!string.IsNullOrEmpty(RoomId) && RoomId != snapshot.roomId) return false;
             RoomId = snapshot.roomId;
             Players = snapshot.players ?? Array.Empty<StaticVoidPlayerState>();
+            Entities = snapshot.entities ?? Array.Empty<StaticVoidEntityState>();
             return true;
         }
 
@@ -94,6 +115,7 @@ namespace StaticVoid
             IsConnected = false;
             Identity = RoomId = string.Empty;
             Players = Array.Empty<StaticVoidPlayerState>();
+            Entities = Array.Empty<StaticVoidEntityState>();
         }
     }
 }

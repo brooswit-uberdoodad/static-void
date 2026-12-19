@@ -8,6 +8,10 @@
 // disconnect, which runs the module's clientDisconnected hook and deletes the
 // player. A step into a blocked cell, a diagonal and a step too soon must leave
 // the same host in the room, and the next valid step must move that player.
+// Continuous walking (walkIntent) goes through the same adapter, and a second
+// player sees the motion. Given a world build from before continuous walking
+// (no motion view), the motion subscription fails on its own and admission,
+// the terrain window and cell steps still work: the fallback Unity uses.
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {pathToFileURL} from 'node:url'
@@ -22,12 +26,15 @@ const {createStaticVoidSpacetimeBridge: make} =
 globalThis.location = {protocol: 'https:', host: 'fixture.invalid', pathname: '/fixture'}
 let micros = 1_000_000n
 const tick = ms => { micros += BigInt(ms) * 1000n }
+// One database: a committed call notifies every connection's subscriptions.
+const listeners = new Set()
+const preWalk = !api.motionInMyRoom
+const subscribeErrors = []
 
 // One DbConnection-shaped object over the module, for one player.
 function connection(name) {
   const ctx = client(name)
   Object.defineProperty(ctx, 'timestamp', {get: () => ({microsSinceUnixEpoch: micros})})
-  const listeners = new Set()
   const changed = () => { for (const f of [...listeners]) f() }
   const table = view => ({
     iter: () => (connected ? view(ctx) : [])[Symbol.iterator](),
@@ -46,12 +53,24 @@ function connection(name) {
   const conn = {
     ctx,
     db: {playersInMyRoom: table(api.playersInMyRoom), entityInMyRoom: table(api.entityInMyRoom),
+         motionInMyRoom: table(api.motionInMyRoom ?? (() => [])),
          myChunks: table(api.myChunks), myPosition: table(api.myPosition)},
-    reducers: {joinRoom: call(api.joinRoom), moveIntent: call(api.moveIntent)},
+    reducers: {joinRoom: call(api.joinRoom), moveIntent: call(api.moveIntent),
+               walkIntent: call(api.walkIntent)},
     subscriptionBuilder() {
-      let applied
-      const b = {onApplied(f) { applied = f; return b }, onError() { return b },
-        subscribe() { queueMicrotask(() => connected && applied?.()); return {unsubscribe() {}, isEnded: () => false} }}
+      let applied, failed, ended = false
+      const b = {onApplied(f) { applied = f; return b }, onError(f) { failed = f; return b },
+        subscribe(sql) {
+          // A server rejects a query set naming a view it doesn't have.
+          const missing = sql.some(q => q.includes('motion_in_my_room')) && !api.motionInMyRoom
+          if (missing) subscribeErrors.push(sql)
+          queueMicrotask(() => {
+            if (!connected) return
+            if (missing) { ended = true; failed?.({}, new Error('no such table: motion_in_my_room')) }
+            else applied?.()
+          })
+          return {unsubscribe() { ended = true }, isEnded: () => ended}
+        }}
       return b
     },
     disconnect() {
@@ -74,7 +93,8 @@ async function player(name, onlineAction) {
   const bridge = make({builder: () => builder})
   const out = {conn, errors: [], bridge}
   bridge.connect({gameObject: name, database: 'fixture', uri: 'wss://other.invalid', onlineAction,
-    onConnected() { bridge.joinRoom(name, 'alpha') }, onSnapshot() {},
+    onConnected() { bridge.joinRoom(name, 'alpha') }, onSnapshot() { out.snapshots = (out.snapshots ?? 0) + 1 },
+    onMotion(frame) { out.motion = frame }, onWindow() { out.windows = (out.windows ?? 0) + 1 },
     onError(e) { out.errors.push(e); bridge.disconnect(name) }})
   for (let i = 0; i < 5; i++) await new Promise(r => setTimeout(r, 0))
   return out
@@ -86,6 +106,13 @@ const at = p => { const r = row(p); return r && [r.x, r.z] }
 const host = await player('H', 'host')
 const guest = await player('G', 'join')
 assert(row(host) && row(guest), 'both players joined alpha')
+for (const p of [host, guest]) {
+  assert.deepEqual(p.errors, [], 'admission is not a session error')
+  assert(p.snapshots > 0, 'the room snapshot reaches Unity')
+  assert(p.windows > 0, 'the terrain window reaches Unity')
+}
+assert.equal(subscribeErrors.length, preWalk ? 2 : 0,
+  preWalk ? 'only the motion subscription fails on a pre-walk server' : 'no subscription fails')
 
 // Walk the host (over free cells of the resident window) to the nearest cell
 // with a world-blocked cardinal neighbour.
@@ -136,6 +163,27 @@ assert.deepEqual(at(host), [x0, z0], 'and the next one moves')
 assert.deepEqual(host.errors, [])
 assert.deepEqual(guest.errors, [])
 assert(row(guest), 'the guest is still in the room')
+
+if (preWalk) {
+  assert(!host.motion?.rows.length && !guest.motion?.rows.length, 'no motion rows from a pre-walk server')
+  console.log(`move refusal (pre-walk module): admitted, terrain streamed, blocked cell at ${x0 + wall[0]},${z0 + wall[1]} refused, cell steps work`)
+  process.exit(0)
+}
+
+// Continuous walking through the same adapter: two 50 ms ticks toward the
+// open cell move the host 0.4 of a cell, and the guest's motion frame shows it.
+const mine = (p, who) => p.motion?.rows.find(r => r.identity === who)
+const start = mine(guest, 'H')
+assert(start && mine(host, 'H'), 'both players get motion rows for the host')
+for (const sequence of [1, 2]) { tick(50); host.bridge.walkIntent('H', sequence, open[0] * 1000, open[1] * 1000); await settle() }
+const walked = mine(guest, 'H')
+assert(Math.abs(walked.x - start.x - open[0] * 0.4) < 1e-3 && Math.abs(walked.z - start.z - open[1] * 0.4) < 1e-3,
+  'the guest sees the host 0.4 of a cell along')
+assert.equal(walked.sequence, 2)
+assert.deepEqual(at(host), [x0, z0], 'still inside the first cell')
+tick(50); host.bridge.walkIntent('H', 3, 5000, 0); await settle()
+assert.deepEqual(host.errors, [], 'a malformed walk input is not a session error')
+assert.equal(mine(guest, 'H').sequence, 2, 'and does not move the host')
 
 // A failed call (not a refusal) still ends the session, as before.
 host.conn.reducers.moveIntent = () => Promise.reject(new Error('socket closed'))

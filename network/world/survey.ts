@@ -26,6 +26,9 @@ const world = compile(data as unknown as WorldPack, id => definitions.has(id));
 // 3x3 plans a chunk reads always hold every owner of its cells and vertices.
 if (2 * world.largest + blend + 1 >= size) throw Error('World pack: structure radius too large for 32-cell chunks');
 export const seeds = world.pack.seeds;
+// How far a solid tile's footprint reaches from its own cell, over the whole
+// catalog: the client computes the same from the catalog it loads.
+export const reach = catalog.definitions.reduce((n, d) => d.solidHeight > 0 ? Math.max(n, d.halfX, d.halfZ) : n, 0);
 
 // A room's seed: rooms start on different seeds and step through the list.
 export function seedFor(roomId:string, index:number) {
@@ -146,6 +149,24 @@ export function tilesOf(payload:string):Tile[] {
 
 export function blocked(payload:string,x:number,z:number) {
   return solid(tilesOf(payload),x,z);
+}
+
+// Every cell covered by a solid tile in this chunk payload, as "x,z". Walking
+// asks about a few cells per tick, so each payload is read once.
+const solids = new Map<string, Set<string>>();
+export function solidCells(payload:string):Set<string> {
+  let cells = solids.get(payload);
+  if (cells) return cells;
+  cells = new Set();
+  for (const p of tilesOf(payload)) {
+    const d = definitions.get(p.id)!;
+    if (!(d.solidHeight > 0)) continue;
+    const rotated = (p.turns&1)!==0, hx = rotated?d.halfZ:d.halfX, hz = rotated?d.halfX:d.halfZ;
+    for (let x=p.x-hx; x<=p.x+hx; x++) for (let z=p.z-hz; z<=p.z+hz; z++) cells.add(x+','+z);
+  }
+  if (solids.size >= 64) solids.delete(solids.keys().next().value!);
+  solids.set(payload, cells);
+  return cells;
 }
 
 export function solid(tiles:Tile[],x:number,z:number) {

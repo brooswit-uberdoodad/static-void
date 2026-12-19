@@ -16,6 +16,7 @@ namespace StaticVoid
 
         private readonly StaticVoidSessionState state = new StaticVoidSessionState();
         private bool bridgeConnected;
+        private StaticVoidMotionFrame motion;
 
         // The endpoint survives disconnect: wait for reconnect instead of predicting locally.
         internal bool UsesAuthoritativeMovement => !string.IsNullOrEmpty(databaseUri);
@@ -24,8 +25,24 @@ namespace StaticVoid
         public string Identity => state.Identity;
         public string RoomId => state.RoomId;
         public StaticVoidPlayerState[] Players => state.Players;
+        public StaticVoidEntityState[] Entities => state.Entities;
         public event Action<StaticVoidRoomSnapshot> StateChanged;
         public event Action<string> ConnectionFailed;
+        /// Where every player in the room stands between cells. A server
+        /// without continuous walking never sends one.
+        public event Action<StaticVoidMotionFrame> MotionChanged;
+        /// Changes with every applied motion frame and on disconnect.
+        internal int MotionVersion { get; private set; }
+
+        /// This player's latest row from the server, once it has sent one.
+        internal bool TryLocalMotion(out StaticVoidMotionState row)
+        {
+            row = default(StaticVoidMotionState);
+            if (motion == null || motion.rows == null || string.IsNullOrEmpty(state.Identity)) return false;
+            foreach (var candidate in motion.rows)
+                if (candidate.identity == state.Identity) { row = candidate; return true; }
+            return false;
+        }
 
         public void Connect()
         {
@@ -50,6 +67,8 @@ namespace StaticVoid
         {
             if (!bridgeConnected || string.IsNullOrEmpty(requestedRoomId)) return;
             roomId = requestedRoomId;
+            motion = null;
+            MotionVersion++;
 #if UNITY_WEBGL && !UNITY_EDITOR
             StaticVoidSessionBridge.JoinRoom(name, requestedRoomId);
 #endif
@@ -60,6 +79,16 @@ namespace StaticVoid
             if (!bridgeConnected || Mathf.Abs(dx) > 1 || Mathf.Abs(dy) > 1 || (dx == 0 && dy == 0)) return;
 #if UNITY_WEBGL && !UNITY_EDITOR
             StaticVoidSessionBridge.MoveIntent(name, dx, dy);
+#endif
+        }
+
+        /// One 50 ms tick of continuous walking (StaticVoidWalk): a world-frame
+        /// direction scaled to StaticVoidWalk.InputScale, numbered in order.
+        public void SendWalk(uint sequence, int mx, int mz)
+        {
+            if (!bridgeConnected || sequence == 0 || !StaticVoidWalk.ValidInput(mx, mz)) return;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            StaticVoidSessionBridge.Walk(name, sequence, mx, mz);
 #endif
         }
 
@@ -84,6 +113,8 @@ namespace StaticVoid
         {
             bridgeConnected = false;
             state.MarkDisconnected();
+            motion = null;
+            MotionVersion++;
             if (world != null) world.ClearWorld(string.Empty);
             StateChanged?.Invoke(new StaticVoidRoomSnapshot { players = state.Players });
         }
@@ -101,6 +132,20 @@ namespace StaticVoid
         {
             var snapshot = JsonUtility.FromJson<StaticVoidRoomSnapshot>(payload);
             if (state.Apply(snapshot)) StateChanged?.Invoke(snapshot);
+        }
+
+        public void StaticVoidSession_OnMotion(string payload)
+        {
+            ApplyMotion(JsonUtility.FromJson<StaticVoidMotionFrame>(payload));
+        }
+
+        internal void ApplyMotion(StaticVoidMotionFrame frame)
+        {
+            if (!bridgeConnected || frame == null || string.IsNullOrEmpty(frame.roomId) || frame.roomId != roomId) return;
+            if (frame.rows == null) frame.rows = Array.Empty<StaticVoidMotionState>();
+            motion = frame;
+            MotionVersion++;
+            MotionChanged?.Invoke(frame);
         }
 
         public void StaticVoidSession_OnWindow(string frame)
@@ -124,12 +169,14 @@ namespace StaticVoid
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Connect")] internal static extern void Connect(string gameObject, string uri, string database, string pageTemplate);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_JoinRoom")] internal static extern void JoinRoom(string gameObject, string room);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_MoveIntent")] internal static extern void MoveIntent(string gameObject, int dx, int dy);
+            [DllImport("__Internal", EntryPoint = "StaticVoidSession_Walk")] internal static extern void Walk(string gameObject, uint sequence, int mx, int mz);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_ActionIntent")] internal static extern void ActionIntent(string gameObject, uint sequence, uint choice);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Disconnect")] internal static extern void Disconnect(string gameObject);
 #else
             internal static void Connect(string gameObject, string uri, string database, string pageTemplate) { }
             internal static void JoinRoom(string gameObject, string room) { }
             internal static void MoveIntent(string gameObject, int dx, int dy) { }
+            internal static void Walk(string gameObject, uint sequence, int mx, int mz) { }
             internal static void ActionIntent(string gameObject, uint sequence, uint choice) { }
             internal static void Disconnect(string gameObject) { }
 #endif
@@ -138,7 +185,10 @@ namespace StaticVoid
 
     /// Displays the server's sender-scoped rows as capsules standing on the
     /// streamed ground. It is inert until a StaticVoidRoomSession receives an
-    /// authoritative snapshot. One world cell is one Unity unit.
+    /// authoritative snapshot. One world cell is one Unity unit. Players the
+    /// server reports between cells (motion rows) glide between those reports a
+    /// little behind real time; the local player is left to
+    /// StaticVoidFirstPerson once it walks.
     public sealed class StaticVoidReplicatedMovement : MonoBehaviour
     {
         public StaticVoidRoomSession session;
@@ -146,17 +196,93 @@ namespace StaticVoid
         public StreamedWorld world;
         public float eyeHeight = 1.6f;
         public float avatarHeight = 1f;
+        /// How far behind the newest motion row other players are drawn, so
+        /// there are two rows to move between.
+        public float interpolationDelay = .1f;
         private readonly Dictionary<string, GameObject> avatars = new Dictionary<string, GameObject>();
         private readonly Dictionary<string, GameObject> creatures = new Dictionary<string, GameObject>();
+        private struct Sample { public float time; public double x, z; public uint jump; }
+        private readonly Dictionary<string, List<Sample>> samples = new Dictionary<string, List<Sample>>();
+        private const int KeptSamples = 8;
 
         private void OnEnable()
         {
-            if (session != null) session.StateChanged += ApplySnapshot;
+            if (session == null) return;
+            session.StateChanged += ApplySnapshot;
+            session.MotionChanged += ApplyMotion;
         }
 
         private void OnDisable()
         {
-            if (session != null) session.StateChanged -= ApplySnapshot;
+            if (session == null) return;
+            session.StateChanged -= ApplySnapshot;
+            session.MotionChanged -= ApplyMotion;
+            samples.Clear();
+        }
+
+        private bool Local(string identity) => identity == session.Identity;
+
+        private void ApplyMotion(StaticVoidMotionFrame frame)
+        {
+            var now = Time.time;
+            var present = new HashSet<string>();
+            foreach (var row in frame.rows)
+            {
+                if (string.IsNullOrEmpty(row.identity) || Local(row.identity)) continue;
+                present.Add(row.identity);
+                if (!samples.TryGetValue(row.identity, out var list)) samples.Add(row.identity, list = new List<Sample>());
+                if (list.Count > 0)
+                {
+                    var last = list[list.Count - 1];
+                    if (last.jump != row.jump) list.Clear();
+                    else if (last.x == row.x && last.z == row.z) continue;
+                    // Starting off after standing still: begin from rest one
+                    // tick ago, not from when it stopped.
+                    else if (now - last.time > interpolationDelay)
+                        list.Add(new Sample { time = now - (float)StaticVoidWalk.TickSeconds, x = last.x, z = last.z, jump = last.jump });
+                }
+                list.Add(new Sample { time = now, x = row.x, z = row.z, jump = row.jump });
+                if (list.Count > KeptSamples) list.RemoveAt(0);
+            }
+            var gone = new List<string>();
+            foreach (var key in samples.Keys) if (!present.Contains(key)) gone.Add(key);
+            foreach (var key in gone) samples.Remove(key);
+        }
+
+        private void Update()
+        {
+            if (samples.Count == 0) return;
+            var at = Time.time - interpolationDelay;
+            foreach (var pair in samples)
+            {
+                if (!avatars.TryGetValue(pair.Key, out var avatar) || pair.Value.Count == 0) continue;
+                var list = pair.Value;
+                var b = list[list.Count - 1];
+                double px = b.x, pz = b.z;
+                for (int i = list.Count - 1; i > 0; i--)
+                {
+                    var a = list[i - 1];
+                    b = list[i];
+                    if (at >= b.time) break;
+                    if (at >= a.time || i == 1)
+                    {
+                        var t = Mathf.Clamp01((at - a.time) / Mathf.Max(b.time - a.time, 1e-4f));
+                        px = a.x + (b.x - a.x) * t;
+                        pz = a.z + (b.z - a.z) * t;
+                        break;
+                    }
+                }
+                avatar.transform.position = Ground(px, pz, avatarHeight);
+            }
+        }
+
+        // Ground under a position between cells, or zero before its chunk arrives.
+        private Vector3 Ground(double x, double z, float lift)
+        {
+            float ground = 0;
+            if (world != null && !world.TryGround(x, z, out ground)) ground = 0;
+            var local = new Vector3((float)x, ground + lift, (float)z);
+            return world != null ? world.transform.TransformPoint(local) : local;
         }
 
         // Ground under a cell, or zero before its chunk arrives.
@@ -175,11 +301,17 @@ namespace StaticVoid
             {
                 if (string.IsNullOrEmpty(player.identity)) continue;
                 present.Add(player.identity);
-                if (player.identity == session.Identity && localPlayer != null)
-                    localPlayer.position = Cell(player.x, player.z, eyeHeight);
-                else
-                    Avatar(avatars, player.identity, "Static Void Player ", new Color(.16f, .84f, .74f, 1f))
-                        .transform.position = Cell(player.x, player.z, avatarHeight);
+                if (Local(player.identity))
+                {
+                    // Once the server reports where this player stands between
+                    // cells, StaticVoidFirstPerson walks the camera.
+                    if (localPlayer != null && !session.TryLocalMotion(out var walking))
+                        localPlayer.position = Cell(player.x, player.z, eyeHeight);
+                    continue;
+                }
+                var avatar = Avatar(avatars, player.identity, "Static Void Player ", new Color(.16f, .84f, .74f, 1f));
+                if (!samples.ContainsKey(player.identity))
+                    avatar.transform.position = Cell(player.x, player.z, avatarHeight);
             }
             Sweep(avatars, present);
             present.Clear();

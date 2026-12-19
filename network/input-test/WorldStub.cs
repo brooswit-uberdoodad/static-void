@@ -7,5 +7,8 @@ namespace StaticVoid
         public void ApplyWindow(string frame) {}
         public void ClearWorld(string reason) {}
         public bool TryHeight(int x, int z, out float height) { height = 0; return false; }
+        public bool TryGround(double x, double z, out float height) { height = 0; return false; }
+        // One wall: the column of cells at x = -3.
+        public bool IsSolid(int x, int z) => x == -3;
     }
 }

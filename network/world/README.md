@@ -76,13 +76,40 @@ chunks loaded around the room's players.
   centred horizontally on the tile; base is an offset from its height sample.
   Format or asset hash mismatch rejects the frame. Independent objects, doors
   and dropped items aren't part of the protocol.
-* Only a bound connection can issue a step, one cardinal cell per 100 ms
-  (dx,dy maps to X,Z). The server rejects occupied solid rectangles, swapping
-  X/Z half extents on odd turns. Unity extrudes their inclusive cells into
-  colliders and triangulates heights. This is **not shared 3D physics**:
-  no server gravity, slope traversal or swept-volume solver, and no local
-  prediction/reconciliation in the connected client. Survey movement does not
-  model player collisions.
+* Players walk continuously; the world stays on the cell grid. A player is
+  a square of half-width 0.3 cells that slides along solid cells
+  (`walk.ts`). `walkIntent({sequence,mx,mz})` is one 50 ms tick: a
+  world-frame direction (x east, z north) scaled to 1000, longer input
+  normalized, so diagonals are no faster. 4 cells per second at full input.
+  Sequences must increase; an older one is ignored. Each player has a 500 ms
+  budget of ticks ahead of the server clock, refilled at 102% of real time; a
+  tick over budget, or from a downed player, is consumed without moving.
+  Positions are kept on a 1/4096 grid in the private `motion` table and shown
+  to the room by `motion_in_my_room` (x, z, last applied sequence, and a
+  `jump` counter that changes on a teleport: next world, recover, resume).
+  The player's integer cell (`player`, `explorer`, `my_position`) is always
+  the cell under that position, so windows, goals, combat and resume work on
+  cells as before. Collision is the server's: solid tile footprints (X/Z half
+  extents swapped on odd turns), plus the live creature's cell. Unknown
+  terrain holds: a cell is solid until every chunk that could hold a footprint
+  over it (within the catalog's widest solid half extent, `reach`) has a row,
+  so a walker waits at a seam whose chunk is still pending and walks on the
+  tick after it arrives (`walk.ts held`). No gravity or slopes: height is the triangulated
+  ground under the position. Players don't block each other.
+* The Unity client (`StaticVoidFirstPerson`) predicts its own player with the
+  same steps (`StaticVoidWalk.cs`, checked against `walk.ts` by
+  `tools/world/WalkParity.cs`), keeps unapplied inputs and replays them from
+  each motion row, and fades small corrections out instead of snapping. It
+  applies the same hold-until-loaded rule to the chunks its window holds
+  (`StaticVoidWalk.Held`, from `StreamedWorld.IsSolid`). Other players are
+  drawn 100 ms behind their motion rows.
+* The original cardinal step, `moveIntent({dx,dy})`, still works, one cell per
+  100 ms, and puts the player at the cell centre. The client uses it only
+  against a server that sends no motion rows. The browser adapter subscribes
+  to `motion_in_my_room` separately from players and entities, so a world
+  server from before walking fails only that subscription: admission, terrain
+  and cell steps still work (`network/test-move-refusal.mjs` with that
+  module's build).
 * Private residency is the union of 3×3 windows, at most four identities per
   room, 72 rows total. Creation budget: nine per join, three per crossing.
   A step cannot request arbitrary coordinates. Eviction follows movement and
@@ -153,7 +180,7 @@ on a fresh GameObject; configure StreamedWorld with the exact Tiles TextAsset.
 Compile observe.ts beside the generated bindings. Supply an already approved
 connection to `observe(conn,(method,json)=>unity.SendMessage("Survey",method,json))`.
 Use the matching object name. Join via joinRoom({roomId,intent}) then send
-moveIntent({dx,dy}); dispose the returned observer on exit/disconnect. The SDK
+walkIntent({sequence,mx,mz}) ticks (or the cardinal moveIntent({dx,dy})); dispose the returned observer on exit/disconnect. The SDK
 transfers row changes; the adapter sends a complete bounded window locally to
 Unity. Clear before changing sessions. No endpoint selection, auth, transport,
 save lifecycle or input binding is supplied by this sample.

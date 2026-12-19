@@ -25,7 +25,7 @@ export function primaryAction(player:Cell & {equipment:string}, entity:Cell & {h
   if (!ground.walkable(player.x, player.z)) return entity.health;
   return near(player,entity) ? {health:entity.health-1, cooldownMicros:500_000n} : entity.health;
 }
-export function encounterRequest(choice:number) {
+export function encounterRequest(choice:number): 'recover' | 'next' | 'world' | undefined {
   if (choice === 10) return 'recover' as const;
   if (choice === 11) return 'next' as const;
 }

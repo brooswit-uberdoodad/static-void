@@ -13,6 +13,8 @@ type UnityCallbacks = {
   onDisconnected?: () => void;
   onConnected: (info: { identity: string }) => void;
   onSnapshot: (snapshot: { roomId: string; players: unknown[]; entities: unknown[] }) => void;
+  // Where everyone in the room stands between cells, and my last applied walk input.
+  onMotion?: (frame: { roomId: string; rows: unknown[] }) => void;
   // The streamed terrain around this player: StreamedWorld.ApplyWindow / ClearWorld.
   onWindow?: (frame: string) => void;
   onClearWorld?: () => void;
@@ -23,9 +25,12 @@ type Session = {
   connection: DbConnection;
   roomId: string;
   subscription?: SubscriptionHandle;
+  // Optional: a world server from before continuous walking has no motion view.
+  motion?: SubscriptionHandle;
   stopWindow?: () => void;
   callbacks: UnityCallbacks;
   watched?: boolean;
+  motionQueued?: boolean;
   live: () => boolean;
   identity: string;
   ready?: (kind: 'movement' | 'action') => boolean;
@@ -47,6 +52,43 @@ function emit(session: Session) {
     roomId: row.roomId, x: row.x, z: row.z, health: row.health, revision: row.revision,
   }));
   session.callbacks.onSnapshot({ roomId: session.roomId, players, entities });
+}
+
+// Motion rows change on every walk tick. Send one frame per committed
+// transaction, not one per row event.
+function emitMotion(session: Session) {
+  if (!session.live() || session.motionQueued || !session.callbacks.onMotion) return;
+  session.motionQueued = true;
+  queueMicrotask(() => {
+    session.motionQueued = false;
+    if (!session.live()) return;
+    const rows = [...session.connection.db.motionInMyRoom.iter()].map(row => ({
+      identity: identityText(row.identity), roomId: row.roomId, x: row.x, z: row.z,
+      sequence: row.sequence, jump: row.jump,
+    }));
+    session.callbacks.onMotion?.({ roomId: session.roomId, rows });
+  });
+}
+
+// The motion view arrived with continuous walking. Subscribe to it on its own
+// so a world server without it fails only this query set: admission, terrain
+// and cell steps still run on the required players/entities subscription, and
+// Unity keeps its legacy cell movement until a motion row appears.
+function unsubscribeMotion(session?: Session) {
+  const handle = session?.motion;
+  if (!session || !handle) return;
+  session.motion = undefined;
+  try { if (!handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
+}
+
+function subscribeMotion(session: Session, current: () => boolean) {
+  unsubscribeMotion(session);
+  try {
+    session.motion = session.connection.subscriptionBuilder()
+      .onApplied(() => { if (current()) emitMotion(session); })
+      .onError(() => { /* older world server: stay on cell steps */ })
+      .subscribe(['SELECT * FROM motion_in_my_room']);
+  } catch { session.motion = undefined; }
 }
 
 // One window stream per session, started once the room subscription applies.
@@ -76,6 +118,11 @@ function watch(session: Session) {
     table.onDelete(refresh);
     table.onUpdate?.(refresh);
   }
+  const { motionInMyRoom } = session.connection.db;
+  const moved = () => emitMotion(session);
+  motionInMyRoom.onInsert(moved);
+  motionInMyRoom.onDelete(moved);
+  motionInMyRoom.onUpdate?.(moved);
 }
 
 export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnection) {
@@ -183,7 +230,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       active.delete(key);
       const session = sessions.get(key);
       sessions.delete(key);
-      try { unstream(session); session?.subscription?.unsubscribe(); }
+      try { unstream(session); unsubscribeMotion(session); session?.subscription?.unsubscribe(); }
       finally { socket?.disconnect(); }
     }
     active.set(key, stop);
@@ -294,6 +341,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
           (kind === 'action' || row.health > 0));
       session.ready = ready;
       unstream(session);
+      unsubscribeMotion(session);
       session.subscription?.unsubscribe();
       session.subscription = session.connection.subscriptionBuilder().onApplied(() => {
         if (!current()) return;
@@ -303,6 +351,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
         stream(session);
       })
         .subscribe(['SELECT * FROM players_in_my_room', 'SELECT * FROM entity_in_my_room']);
+      subscribeMotion(session, current);
       const intent = session.resumed ? 'resume' : session.callbacks.onlineAction ?? 'join';
       session.connection.reducers.joinRoom({ roomId, intent }).then(() => {
         if (current()) { joined = true; session.joined(); }
@@ -318,6 +367,17 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       session.connection.reducers.moveIntent({ dx, dy }).catch(error => {
         // A refused step (blocked, too soon, downed) leaves the player where the
         // server has them; only a failed call ends the session.
+        if (error instanceof Error && error.name === 'SenderError') return;
+        if (sessions.get(gameObject) === session) session.callbacks.onError('Room intent rejected');
+      });
+    },
+    // One 50 ms tick of continuous walking: a world-frame direction scaled to
+    // 1000. The server applies it in order and publishes where it put us.
+    walkIntent(gameObject: string, sequence: number, mx: number, mz: number) {
+      const session = sessions.get(gameObject); if (!session?.ready?.('movement')) return;
+      session.connection.reducers.walkIntent({ sequence, mx, mz }).catch(error => {
+        // A refused input (malformed, not in the room) leaves us where the
+        // server has us; only a failed call ends the session.
         if (error instanceof Error && error.name === 'SenderError') return;
         if (sessions.get(gameObject) === session) session.callbacks.onError('Room intent rejected');
       });

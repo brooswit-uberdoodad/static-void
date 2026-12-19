@@ -31,7 +31,7 @@ globalThis.fetch=async()=>{throw Error('offline fixture')}
 async function tab(mode,options=opts){
   const result={prior:false}
   let connected,failed,rejectLate
-  const conn={disconnect(){},subscriptionBuilder(){return {onApplied(){return this},subscribe(){return {unsubscribe(){}}}}},
+  const conn={disconnect(){},subscriptionBuilder(){return {onApplied(){return this},onError(){return this},subscribe(){return {unsubscribe(){}}}}},
     reducers:{joinRoom:({roomId,intent})=>{
       assert.equal(roomId,'alpha')
       result.intent=intent
@@ -85,9 +85,11 @@ globalThis.document=dom
 assert.equal(timers.size+pages.size,0)
 console.log('PASS fresh Host/Join rejection, already active, unknown error, explicit menu, canceled, local and missing dialog')
 // One session: room rows become a snapshot in world cells, and the terrain
-// window streams to Unity until the session stops.
-{
-  const hooks=new Set(), sent=[], snapshots=[], subs=[]
+// window streams to Unity until the session stops. Motion is its own optional
+// subscription: against a world server from before continuous walking it
+// fails alone, and admission, the snapshot and the terrain window still work.
+for(const preWalk of [false,true]){
+  const hooks=new Set(), sent=[], snapshots=[], subs=[], motion=[]
   const rows=n=>({iter:()=>n.values(),onInsert:f=>hooks.add(f),onUpdate:f=>hooks.add(f),onDelete:f=>hooks.add(f),
     removeOnInsert:f=>hooks.delete(f),removeOnUpdate:f=>hooks.delete(f),removeOnDelete:f=>hooks.delete(f)})
   const chunk=(cx,cz)=>({roomId:'alpha',payload:JSON.stringify({cx,cz})})
@@ -95,33 +97,46 @@ console.log('PASS fresh Host/Join rejection, already active, unknown error, expl
   const db={playersInMyRoom:rows([{identity:'fixture-user',roomId:'alpha',x:3,z:-2,loadout:0,equipment:'',
       manualEquipment:false,actionSeq:0,health:10}]),
     entityInMyRoom:rows([{roomId:'alpha',x:5,z:1,health:4,revision:2}]),
+    motionInMyRoom:rows(preWalk?[]:[{identity:'fixture-user',roomId:'alpha',x:3.25,z:-2.5,sequence:7,jump:1}]),
     myPosition:rows([{roomId:'alpha',x:3,z:-2}]),myChunks:rows(window)}
   let connected
   const conn={db,disconnect(){},reducers:{joinRoom:async()=>{}},subscriptionBuilder(){
     const sub={sql:undefined,ended:false}
     subs.push(sub)
-    return {onApplied(f){sub.applied=f;return this},onError(){return this},
-      subscribe(sql){sub.sql=sql;return {isEnded:()=>sub.ended,unsubscribe(){sub.ended=true}}}}
+    return {onApplied(f){sub.applied=f;return this},onError(f){sub.error=f;return this},
+      subscribe(sql){sub.sql=sql;return {isEnded:()=>sub.ended,unsubscribe(){
+        if(sub.ended)throw Error('already ended');sub.ended=true}}}}
   }}
   const builder={withUri(){return this},withDatabaseName(){return this},onConnect(f){connected=f;return this},
     onConnectError(){return this},onDisconnect(){return this},withToken(){return this},build(){return conn}}
   const bridge=make({builder:()=>builder})
   bridge.connect({...opts,uri:'ws://127.0.0.1:3000',pageTemplate:undefined,onConnected(){bridge.joinRoom('player','alpha')},
-    onError(){throw Error('unexpected error')},onSnapshot:s=>snapshots.push(s),
+    onError(){throw Error('unexpected error')},onSnapshot:s=>snapshots.push(s),onMotion:m=>motion.push(m),
     onWindow:f=>sent.push(['window',JSON.parse(f)]),onClearWorld:()=>sent.push(['clear'])})
   connected(conn,'fixture-user','fixture-only')
   await Promise.resolve()
-  assert.deepEqual(subs[0].sql,['SELECT * FROM players_in_my_room','SELECT * FROM entity_in_my_room'])
+  assert.deepEqual(subs[0].sql,['SELECT * FROM players_in_my_room','SELECT * FROM entity_in_my_room'],
+    'users and entities stay one required subscription')
+  assert.deepEqual(subs[1].sql,['SELECT * FROM motion_in_my_room'],'motion is subscribed on its own')
+  if(preWalk){
+    // An older module has no motion view: only that query set fails.
+    subs[1].error({},new Error('no such table: motion_in_my_room'))
+    subs[1].ended=true
+  }else subs[1].applied()
   subs[0].applied()
   assert.deepEqual(snapshots.at(-1),{roomId:'alpha',players:[{identity:'fixture-user',roomId:'alpha',x:3,z:-2,loadout:0,
     equipment:'',manualEquipment:false,actionSeq:0,health:10}],entities:[{roomId:'alpha',x:5,z:1,health:4,revision:2}]})
-  assert.deepEqual(subs[1].sql,['SELECT * FROM my_position','SELECT * FROM my_chunks'])
-  subs[1].applied()
+  await Promise.resolve()
+  if(preWalk)assert.equal(motion.length,0,'no motion frames from a pre-walk server')
+  else assert.deepEqual(motion.at(-1),{roomId:'alpha',rows:[{identity:'fixture-user',roomId:'alpha',x:3.25,z:-2.5,sequence:7,jump:1}]},
+    'motion rows reach Unity between cells')
+  assert.deepEqual(subs[2].sql,['SELECT * FROM my_position','SELECT * FROM my_chunks'])
+  subs[2].applied()
   await new Promise(resolve=>setImmediate(resolve))
   assert.equal(sent.length,1)
   assert.deepEqual([sent[0][0],sent[0][1].roomId,sent[0][1].x,sent[0][1].z,sent[0][1].chunks.length],['window','alpha',3,-2,9])
   subs[0].applied()
-  assert.equal(subs.length,2,'one window stream per session')
+  assert.equal(subs.length,3,'one window stream per session')
   bridge.disconnect('player')
   assert(subs.every(sub=>sub.ended))
   assert.deepEqual(sent.at(-1),['clear'])
@@ -129,7 +144,7 @@ console.log('PASS fresh Host/Join rejection, already active, unknown error, expl
   await new Promise(resolve=>setImmediate(resolve))
   assert.deepEqual(sent.map(e=>e[0]),['window','clear'],'nothing after stop')
 }
-console.log('PASS world snapshot in x,z cells, entity rows, one terrain window stream, cleared on stop')
+console.log('PASS world snapshot in x,z cells, entity rows, optional motion rows (pre-walk server still admits and streams), one terrain window stream, cleared on stop')
 const old='sv.session.1:fixture:'+path('b')
 const other=['sv.session.1:fixture:'+path('b').replace('/play/', '/other/'),'another-app','sv.session.1:other:'+path('b'),'sv.session.1:fixture:/unrelated']
 for(const name of [old,...other])data.set(name,JSON.stringify({owner:'old',token:'dummy',until:1}))
@@ -255,7 +270,7 @@ const fixture=make({builder(){
     onDisconnect(fn){cb.end=fn;return this},build(){
       builds++
       return cb.conn={disconnect(){cb.end()},subscriptionBuilder(){return {
-        onApplied(){return this},subscribe(){return {unsubscribe(){}}}
+        onApplied(){return this},onError(){return this},subscribe(){return {unsubscribe(){}}}
       }},reducers:{async joinRoom({intent}){lastIntent=intent}}}
     }}
 }})

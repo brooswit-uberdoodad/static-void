@@ -1,7 +1,8 @@
 // The world server: streamed terrain and structures, the players exploring it,
 // and an optional creature per room driven by the game's rules.ts.
 import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx} from 'spacetimedb/server';
-import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, rooms, seedFor} from './survey';
+import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, reach, rooms, seedFor} from './survey';
+import {slide, cellOf, validInput, refill, held, TICK_MICROS, BUDGET_MICROS} from './walk';
 import * as gameRules from './rules';
 import type {Cell, Ground} from './rules';
 
@@ -53,7 +54,21 @@ const reaction = table({name:'reaction', public:false}, {
 const room = table({name:'room', public:false}, {
   roomId:t.string().primaryKey(), seedIndex:t.u32().name('seed_index')
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room});
+// Where each player really stands, between cell centres (walk.ts). explorer
+// and player keep the cell this position is in, so everything that works in
+// cells (chunks, rules, resume, goals) is unchanged. sequence is the last walk
+// input applied; jump counts moves that weren't walking (join, resume,
+// recover, a new world), so a client snaps instead of gliding.
+const motionRow = () => ({
+  identity:t.identity().primaryKey(), roomId:t.string(), x:t.f64(), z:t.f64(),
+  sequence:t.u32(), jump:t.u32()
+});
+const motion = table({name:'motion', public:false}, motionRow());
+// The walk time budget (walk.ts). Never subscribed.
+const pace = table({name:'pace', public:false}, {
+  identity:t.identity().primaryKey(), allowance:t.u64(), at:t.u64()
+});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,motion,pace});
 export default db;
 type Context = ReducerCtx<typeof db.schemaType>;
 type Equipped = {loadout:number, equipment:string, manualEquipment:boolean};
@@ -63,6 +78,13 @@ type Player = NonNullable<ReturnType<Context['db']['player']['identity']['find']
 const origin:Cell = {x:0, z:0};
 const same = (a:Cell, b:Cell) => a.x===b.x && a.z===b.z;
 const inRoom = (ctx:Context, roomId:string) => [...ctx.db.player.iter()].filter(p=>p.roomId===roomId);
+
+// Stand a player on a cell centre. A jump is any move that isn't walking.
+function place(ctx:Context, identity:Player['identity'], roomId:string, at:Cell, jump:boolean) {
+  const m = ctx.db.motion.identity.find(identity);
+  if (!m) { ctx.db.motion.insert({identity,roomId,x:at.x,z:at.z,sequence:0,jump:0}); return; }
+  ctx.db.motion.identity.update({...m,roomId,x:at.x,z:at.z,jump:jump ? (m.jump+1)>>>0 : m.jump});
+}
 
 // Collision over the chunks loaded for this room. A footprint can reach across
 // a chunk edge, so a cell needs its chunk and all eight neighbours loaded.
@@ -163,6 +185,11 @@ function join(ctx:Context, roomId:string, intent:string, sequenced:boolean) {
   const joinId = sequenced ? ctx.newUuidV4().toString() : '';
   ctx.db.explorer.insert({identity:ctx.sender,connection,roomId,...start,nextStep:0n,joinId,processed:0,
     readyAt:intent==='host' ? 0n : fresh?.readyAt ?? 0n});
+  // A new connection starts its walk sequence again from zero.
+  ctx.db.motion.identity.delete(ctx.sender);
+  ctx.db.pace.identity.delete(ctx.sender);
+  place(ctx, ctx.sender, roomId, start, false);
+  ctx.db.pace.insert({identity:ctx.sender, allowance:BUDGET_MICROS, at:now});
   update(ctx,roomId,joinBudget);
   if (intent === 'host') {
     // A new host starts a fresh encounter. Chunks are loaded, so ground is known.
@@ -236,6 +263,53 @@ function step(ctx:Context, dx:number, dy:number, input?:{joinId:string,sequence:
   if (live && live.x===x && live.z===z) return refuse('Blocked cell');
   ctx.db.explorer.identity.update({...p,x,z,processed,nextStep:now+100000n});
   ctx.db.player.identity.update({...self,x,z,equipment:equip(self,{x,z},live)});
+  place(ctx, ctx.sender, p.roomId, {x,z}, false);
+  if (Math.floor(x/size)!==Math.floor(p.x/size) || Math.floor(z/size)!==Math.floor(p.z/size))
+    update(ctx,p.roomId,crossingBudget);
+}
+
+// One tick of continuous walking (walk.ts). The server decides where the
+// player ends up: its own collision over the chunks loaded around the player
+// and the creature's cell. A refused input (downed, over the time budget) is
+// still consumed, so the client's replay stays in order.
+function walk(ctx:Context, sequence:number, mx:number, mz:number) {
+  const p = ctx.db.explorer.identity.find(ctx.sender);
+  if (!p || !ctx.connectionId || !p.connection.isEqual(ctx.connectionId) ||
+      !Number.isInteger(sequence) || !validInput(mx, mz)) throw new SenderError('Invalid walk');
+  const m = ctx.db.motion.identity.find(ctx.sender);
+  const budget = ctx.db.pace.identity.find(ctx.sender);
+  if (!m || !budget) throw new SenderError('Invalid walk');
+  // Inputs arrive in order on one connection; an old one is ignored.
+  if (sequence <= m.sequence) return;
+  const now = ctx.timestamp.microsSinceUnixEpoch;
+  const allowance = refill(budget.allowance, now - budget.at);
+  const self = ctx.db.player.identity.find(ctx.sender)!;
+  if (!self.health || allowance < TICK_MICROS) {
+    ctx.db.pace.identity.update({...budget, allowance, at:now});
+    ctx.db.motion.identity.update({...m, sequence});
+    return;
+  }
+  ctx.db.pace.identity.update({...budget, allowance:allowance - TICK_MICROS, at:now});
+  const creature = ctx.db.entity.roomId.find(p.roomId);
+  const live = creature?.health ? creature : undefined;
+  // Hold until loaded (walk.ts held): a cell whose chunk, or a chunk that
+  // could hold a footprint over it, has no row yet is solid for now. The
+  // Unity predictor applies the same rule to the chunks its window holds.
+  const chunks = new Map<string, ReturnType<typeof solidCells> | undefined>();
+  const chunk = (cx:number, cz:number) => {
+    const key = p.roomId+':'+cx+':'+cz;
+    if (!chunks.has(key)) { const row = ctx.db.chunk.key.find(key); chunks.set(key, row ? solidCells(row.payload) : undefined); }
+    return chunks.get(key);
+  };
+  const solid = (x:number, z:number) => Math.max(Math.abs(x),Math.abs(z)) > 9_999_800 ||
+    (!!live && live.x===x && live.z===z) || held(x, z, reach, size, chunk);
+  const next = slide(m.x, m.z, mx, mz, solid);
+  ctx.db.motion.identity.update({...m, x:next.x, z:next.z, sequence});
+  const x = cellOf(next.x), z = cellOf(next.z);
+  if (x===p.x && z===p.z) return;
+  // The cell changed: keep explorer and player on it, as a step would.
+  ctx.db.explorer.identity.update({...p,x,z});
+  ctx.db.player.identity.update({...self,x,z,equipment:equip(self,{x,z},live)});
   if (Math.floor(x/size)!==Math.floor(p.x/size) || Math.floor(z/size)!==Math.floor(p.z/size))
     update(ctx,p.roomId,crossingBudget);
 }
@@ -243,6 +317,8 @@ function step(ctx:Context, dx:number, dy:number, input?:{joinId:string,sequence:
 export const moveIntent = db.reducer({dx:t.i32(),dy:t.i32()}, (ctx,{dx,dy})=>step(ctx,dx,dy));
 export const moveIntentV1 = db.reducer({joinId:t.string(),sequence:t.u32(),dx:t.i32(),dy:t.i32()},
   (ctx,input)=>step(ctx,input.dx,input.dy,input));
+export const walkIntent = db.reducer({sequence:t.u32(),mx:t.i32(),mz:t.i32()},
+  (ctx,{sequence,mx,mz})=>walk(ctx,sequence,mx,mz));
 
 export const leave = db.clientDisconnected(ctx=>{
   const p = ctx.db.explorer.identity.find(ctx.sender);
@@ -250,6 +326,8 @@ export const leave = db.clientDisconnected(ctx=>{
   const self = ctx.db.player.identity.find(ctx.sender);
   ctx.db.explorer.identity.delete(ctx.sender);
   ctx.db.player.identity.delete(ctx.sender);
+  ctx.db.motion.identity.delete(ctx.sender);
+  ctx.db.pace.identity.delete(ctx.sender);
   if (self) remember(ctx, self, p.readyAt);
   const pending = ctx.db.reaction.roomId.find(p.roomId);
   if (pending && !inRoom(ctx,p.roomId).some(q=>q.identity.isEqual(pending.target)))
@@ -405,7 +483,10 @@ function nextWorld(ctx:Context, roomId:string, actor:Player, sequence:number) {
   ctx.db.reaction.roomId.delete(roomId);
   ctx.db.entityClock.roomId.delete(roomId);
   for (const e of [...ctx.db.explorer.iter()])
-    if (e.roomId===roomId) ctx.db.explorer.identity.update({...e,...origin});
+    if (e.roomId===roomId) {
+      ctx.db.explorer.identity.update({...e,...origin});
+      place(ctx, e.identity, roomId, origin, true);
+    }
   update(ctx, roomId, joinBudget);
   const g = ground(ctx, roomId);
   const old = ctx.db.entity.roomId.find(roomId);
@@ -436,6 +517,7 @@ function remember(ctx:Context, self:Player, readyAt:bigint) {
 function moveExplorer(ctx:Context, identity:Player['identity'], at:Cell) {
   const p = ctx.db.explorer.identity.find(identity)!;
   ctx.db.explorer.identity.update({...p,x:at.x,z:at.z});
+  place(ctx, identity, p.roomId, at, true);
   if (Math.floor(at.x/size)!==Math.floor(p.x/size) || Math.floor(at.z/size)!==Math.floor(p.z/size))
     update(ctx,p.roomId,crossingBudget);
 }
@@ -446,6 +528,15 @@ export const playersInMyRoom = db.view({name:'players_in_my_room', public:true},
     const self = ctx.db.player.identity.find(ctx.sender);
     return self ? ctx.from.player.where(row=>row.roomId.eq(self.roomId)).build()
                 : ctx.from.player.where(row=>row.identity.eq(ctx.sender)).build();
+  });
+
+// Sender-scoped: where everyone in my room stands between cells, and for my own
+// row the last walk input the server applied.
+export const motionInMyRoom = db.view({name:'motion_in_my_room', public:true},
+  t.array(t.row('WalkerInMyRoom', motionRow())), ctx => {
+    const self = ctx.db.player.identity.find(ctx.sender);
+    return self ? ctx.from.motion.where(row=>row.roomId.eq(self.roomId)).build()
+                : ctx.from.motion.where(row=>row.identity.eq(ctx.sender)).build();
   });
 
 export const entityInMyRoom = db.view({name:'entity_in_my_room', public:true},
