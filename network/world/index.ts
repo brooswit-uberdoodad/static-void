@@ -10,6 +10,7 @@ import {type Defs, type Held, checkDefs, planMove, freePack, hands, canGrip, kit
 import {type Shot, type Target, type Vec, checkShot, aimOf, fly, flightTime, space, terrain, eyeOf, MUZZLE} from './arrow';
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type State,
   checkOdds, checkDurations, checkBash, ratio, roll, apply, active, knocksBack, putsDown, bashKind, inFront, awayStep} from './impact';
+import {type SweepRules, type SweepTarget, checkSweep, nextSide, arcOf, sweep} from './sweep';
 import * as gameRules from './rules';
 import type {Cell, Ground} from './rules';
 
@@ -42,7 +43,18 @@ type OptionalHooks = {
   reactionMicros?: Partial<Durations>;
   // The Bash control's shield bash and kick (impact.ts defaultBash).
   bash?: Partial<Record<BashKind, BashMove>>;
+  // The front-arc melee sweep (sweep.ts): reach, baseline arc, degrees per
+  // point of Cleave, widest arc and recovery (defaultSweep).
+  sweep?: Partial<SweepRules>;
+  // The damage a swing does to one target it meets, or undefined when the
+  // target doesn't count (a friendly NPC, another player without PvP): the
+  // blade passes it by without stopping. 0 counts as a hit that does no
+  // damage. Without this hook swingIntent does nothing and primaryAction
+  // (actionIntent) is the game's swing.
+  sweepHit?: (attacker:Cell & {equipment:string}, target:SweepVictim, ground:Ground) => number | undefined;
 };
+// Who a swing meets: the room's creature, an NPC, or another player.
+export type SweepVictim = {kind:'creature' | 'npc' | 'player', name:string, stance:string, health:number, x:number, z:number};
 const rules: typeof gameRules & OptionalHooks = gameRules;
 const itemsOn = !!rules.items;
 const defs:Defs = rules.items ?? {};
@@ -51,6 +63,9 @@ const backpack = rules.backpackSize ?? 24;
 if (itemsOn) checkDefs(defs, armour, backpack);
 const durations = checkDurations(rules.reactionMicros);
 const bashMoves = checkBash(rules.bash);
+const sweepRules = checkSweep(rules.sweep);
+// A swing's blade crosses at chest height: this share of the body over the feet.
+const CHEST = 0.55;
 
 const explorer = table({name:'explorer', public:false}, {
   identity:t.identity().primaryKey(), connection:t.connectionId(), roomId:t.string(),
@@ -173,6 +188,17 @@ const npcRow = () => ({
   health:t.u32(), revision:t.u32()
 });
 const npc = table({name:'npc', public:false}, npcRow());
+// Each player's latest confirmed swing (sweep.ts), for animation: seq counts
+// their swings so a client plays each once; side is 'rl' or 'lr'; arc the
+// swing's width in degrees (wider with Cleave); stop how far it swept, in
+// degrees, before it stopped (the arc when it swept all the way), and reason
+// why ('pierce': on the last target it could hit, 'wall', 'end'); fx, fz the
+// facing it swept around; hits how many targets it met; weapon its name.
+const swingRow = () => ({
+  identity:t.identity().primaryKey(), roomId:t.string(), seq:t.u32(), side:t.string(), arc:t.f64(), stop:t.f64(),
+  reason:t.string(), fx:t.f64(), fz:t.f64(), hits:t.u32(), weapon:t.string()
+});
+const swing = table({name:'swing', public:false}, swingRow());
 // Hit reactions (impact.ts): each target's latest flinch, stagger or
 // knockdown. key is 'creature:ROOM' or 'player:HEX'; who is the room id or
 // the player's identity in hex, by the attacker's identity in hex (empty for
@@ -185,7 +211,7 @@ const hitFields = () => ({
   state:t.string(), cause:t.string(), seq:t.u32(), duration:t.u64(), fromX:t.f64(), fromZ:t.f64()
 });
 const hitState = table({name:'hit_state', public:false}, {...hitFields(), until:t.u64()});
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,motion,pace,item,stance,npc,projectile,flight,shotClock,hitState});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,motion,pace,item,stance,npc,projectile,flight,shotClock,hitState,swing});
 export default db;
 type Context = ReducerCtx<typeof db.schemaType>;
 type Equipped = {loadout:number, equipment:string, manualEquipment:boolean};
@@ -600,6 +626,7 @@ export const leave = db.clientDisconnected(ctx=>{
   ctx.db.player.identity.delete(ctx.sender);
   ctx.db.motion.identity.delete(ctx.sender);
   ctx.db.pace.identity.delete(ctx.sender);
+  ctx.db.swing.identity.delete(ctx.sender);
   forgetHit(ctx, ctx.sender);
   if (self) remember(ctx, self, p.readyAt, feet);
   if (itemsOn) {
@@ -802,7 +829,13 @@ function forgetHit(ctx:Context, identity:Player['identity']) {
 // Knocked down: no walking or steps until it ends (actions wait on readyAt).
 const knockedDown = (lease:{downUntil?:bigint}, now:bigint) => (lease.downUntil ?? 0n) > now;
 
-type HitTarget = {kind:'creature', roomId:string, x:number, z:number} | {kind:'player', player:Player};
+type Npc = NonNullable<ReturnType<Context['db']['npc']['key']['find']>>;
+type HitTarget = {kind:'creature', roomId:string, x:number, z:number} | {kind:'player', player:Player} | {kind:'npc', npc:Npc};
+const npcKey = (key:string) => 'npc:'+key;
+const roomOf = (target:HitTarget) => target.kind === 'creature' ? target.roomId : target.kind === 'npc' ? target.npc.roomId : target.player.roomId;
+const keyOf = (target:HitTarget) => target.kind === 'creature' ? creatureKey(target.roomId)
+  : target.kind === 'npc' ? npcKey(target.npc.key) : playerKey(target.player.identity);
+const whoOf = (target:HitTarget) => target.kind === 'creature' ? target.roomId : target.kind === 'npc' ? target.npc.key : hexOf(target.player.identity);
 
 // Roll a surviving target's reaction to a hit it just took (damage off health
 // it had before), and apply what it does: every reaction interrupts (the
@@ -816,18 +849,18 @@ function react(ctx:Context, target:HitTarget, damage:number, before:number, acto
     cause:by.cause, weapon:by.weapon}));
   const rolled = odds ? roll(odds, ctx.random()) : 'none';
   const shove = by.shove ?? 0;
-  const roomId = target.kind === 'creature' ? target.roomId : target.player.roomId;
+  const roomId = roomOf(target);
   // Nothing rolled and nothing shoves: the target goes on as it was.
   if (rolled === 'none' && shove <= 0)
     return target.kind === 'creature' && reactionOf(ctx, creatureKey(roomId)) !== 'normal';
-  const key = target.kind === 'creature' ? creatureKey(roomId) : playerKey(target.player.identity);
+  const key = keyOf(target);
   const row = ctx.db.hitState.key.find(key);
   const next = apply(row, now, rolled, durations);
   const push = Math.max(shove, next.changed && knocksBack(next.state) ? 1 : 0);
   let moved = false;
   for (let i=0; i<push; i++) if (knock(ctx, target, by.from, g)) moved = true; else break;
   if (next.changed || moved) {
-    const value = {key, roomId, target:target.kind, who:target.kind === 'creature' ? roomId : hexOf(target.player.identity),
+    const value = {key, roomId, target:target.kind, who:whoOf(target),
       by:actor ? hexOf(actor.identity) : '', state:next.state, cause:by.cause, seq:((row?.seq ?? 0) + 1)>>>0,
       duration:next.changed ? next.until - now : (row && next.state !== 'normal' ? row.duration : 0n),
       fromX:by.from.x, fromZ:by.from.z, until:next.until};
@@ -847,6 +880,8 @@ function react(ctx:Context, target:HitTarget, damage:number, before:number, acto
 // Push a target one cell straight away from where a hit came from, if that
 // cell is open ground with nobody on it. Returns whether it moved.
 function knock(ctx:Context, target:HitTarget, from:{x:number, z:number}, g:Ground):boolean {
+  // NPCs belong to their chunk's spawn list and stay where they spawned.
+  if (target.kind === 'npc') return false;
   if (target.kind === 'creature') {
     const c = ctx.db.entity.roomId.find(target.roomId);
     if (!c?.health) return false;
@@ -1109,6 +1144,122 @@ export const bashIntent = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32()},
   hurt(ctx, current, Math.max(0, current.health - move.damage), actor, ground(ctx, actor.roomId),
     {impact, cause:kind === 'shield' ? 'bash' : 'kick', weapon:kind, from:at, shove:move.shove});
 });
+
+// The melee swing (sweep.ts): the server picks the strike's side from the
+// last one and the strafe input, sweeps the drawn weapon's arc (wider with
+// Cleave) in front of the player, and hits the targets the game counts in the
+// order the blade meets them, each once, up to Pierce + 1, stopping at solid
+// geometry. Each hit goes through the same path as any other (Impact,
+// reactions, death). The swing is replicated (swings_in_my_room) so every
+// client draws the same direction, width and stop. strafe: -1 left, 1 right,
+// 0 neither. ax, az: where the player faces, like bashIntent. It shares the
+// action sequence and recovery time with actionIntent, shootIntent and
+// bashIntent.
+export const swingIntent = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32(), strafe:t.i32()}, (ctx,{sequence,ax,az,strafe}) => {
+  const actor = ctx.db.player.identity.find(ctx.sender);
+  const lease = ctx.db.explorer.identity.find(ctx.sender);
+  if (!actor || !lease || !ctx.connectionId || !lease.connection.isEqual(ctx.connectionId))
+    throw new SenderError('Not an active player');
+  if (sequence !== actor.actionSeq + 1) return;
+  ctx.db.player.identity.update({...actor,actionSeq:sequence});
+  const now = ctx.timestamp.microsSinceUnixEpoch;
+  if (!rules.sweepHit || !actor.health || now < lease.readyAt || !Number.isInteger(ax) || !Number.isInteger(az) ||
+      !Number.isInteger(strafe) || Math.abs(ax) > 1_000_000 || Math.abs(az) > 1_000_000 || Math.abs(strafe) > 1) return;
+  // A drawn kit's weapon swings as it is; otherwise the loadout's equipment,
+  // unless the game's weapons come only from kits (kitsOnly): then a
+  // holstered player swings nothing, even with an old loadout kept on a resume.
+  const weapon = wielded(ctx, actor.identity) ?? (rules.kitsOnly || !actor.loadout ? undefined : actor.equipment);
+  if (!weapon) return;
+  if (sweepRules.cooldownMicros > 0n) ctx.db.explorer.identity.update({...lease,readyAt:now+sweepRules.cooldownMicros});
+  const {roomId} = actor;
+  const hand = holding(ctx, actor.identity);
+  const pierce = hand?.pierce ?? 0, arc = arcOf(sweepRules, hand?.cleave ?? 0);
+  const at = standing(ctx, actor);
+  const facing = ax || az ? {x:ax, z:az} : {x:0, z:1};
+  const g = ground(ctx, roomId);
+  const world = arrowWorld(ctx, roomId);
+  const m = ctx.db.motion.identity.find(actor.identity);
+  const feetOf = (p:Player, there:{x:number, z:number}) => {
+    const pm = ctx.db.motion.identity.find(p.identity);
+    return pm && pm.roomId===roomId ? world.feet(pm) : world.floor(there.x, there.z);
+  };
+  const feet = feetOf(actor, at);
+  const attacker = {x:actor.x, z:actor.z, equipment:weapon};
+  // Who the game counts, and how much each hit does.
+  const damage = new Map<string, number>();
+  const targets:SweepTarget[] = [];
+  // Only what the blade could reach is put to the game: in reach, and on the
+  // same floor (feet less than a body apart, so not a storey up or down).
+  const count = (key:string, x:number, z:number, y:number, victim:SweepVictim) => {
+    if (Math.hypot(x - at.x, z - at.z) - 0.4 > sweepRules.reach || Math.abs(y - feet) >= BODY) return;
+    const d = rules.sweepHit!(attacker, victim, g);
+    if (d === undefined || !Number.isFinite(d) || d < 0) return;
+    damage.set(key, Math.floor(d));
+    targets.push({key, x, z, radius:0.4});
+  };
+  const creature = ctx.db.entity.roomId.find(roomId);
+  if (creature?.health) count('creature', creature.x, creature.z, world.floor(creature.x, creature.z),
+    {kind:'creature', name:'creature', stance:'hostile', health:creature.health, x:creature.x, z:creature.z});
+  for (const n of ctx.db.npc.iter()) if (n.roomId===roomId && n.health)
+    count('npc:'+n.key, n.x, n.z, world.floor(n.x, n.z), {kind:'npc', name:n.creature, stance:n.stance, health:n.health, x:n.x, z:n.z});
+  for (const p of inRoom(ctx, roomId)) if (p.health && !p.identity.isEqual(actor.identity)) {
+    const there = standing(ctx, p);
+    count('player:'+hexOf(p.identity), there.x, there.z, feetOf(p, there),
+      {kind:'player', name:p.equipment, stance:'player', health:p.health, x:p.x, z:p.z});
+  }
+  // The blade travels at chest height: solid geometry there stops it.
+  const chest = feet + (m?.crouch ? CROUCH : BODY) * CHEST;
+  const clear = (dx:number, dz:number, distance:number) => {
+    for (let d = 0.05; d < distance; d += 0.05) if (world.solid(at.x + dx*d, chest, at.z + dz*d)) return d;
+    return distance;
+  };
+  const last = ctx.db.swing.identity.find(actor.identity);
+  const side = nextSide(last && last.roomId===roomId ? last.side : '', strafe);
+  const result = sweep(at, facing, side, arc, sweepRules.reach, pierce, targets, clear, sweepRules.step);
+  const len = Math.hypot(facing.x, facing.z);
+  const value = {identity:actor.identity, roomId, seq:((last?.seq ?? 0) + 1)>>>0, side, arc, stop:result.stop,
+    reason:result.reason, fx:facing.x/len, fz:facing.z/len, hits:result.hits.length, weapon};
+  if (last) ctx.db.swing.identity.update(value); else ctx.db.swing.insert(value);
+  const impact = hand?.impact ?? 0;
+  for (const key of result.hits) {
+    const dealt = damage.get(key) ?? 0;
+    const by:HitBy = {impact, cause:'swing', weapon, from:at};
+    if (key === 'creature') {
+      const current = ctx.db.entity.roomId.find(roomId);
+      if (current?.health) hurt(ctx, current, Math.max(0, current.health - dealt), actor, g, by);
+    } else if (key.startsWith('npc:')) {
+      const n = ctx.db.npc.key.find(key.slice(4));
+      if (n?.health) hurtNpc(ctx, n, dealt, actor, g, by);
+    } else {
+      const p = inRoom(ctx, roomId).find(o => 'player:'+hexOf(o.identity) === key);
+      if (p?.health) hurtPlayer(ctx, p, dealt, actor, g, by);
+    }
+  }
+});
+
+// An NPC hit by a swing: it loses health and may react; at zero it is
+// defeated (its row stays at 0 until its chunk unloads).
+function hurtNpc(ctx:Context, n:Npc, damage:number, actor:Player, g:Ground, by:HitBy) {
+  const health = Math.max(0, n.health - damage);
+  if (health !== n.health) ctx.db.npc.key.update({...n, health, revision:n.revision+1});
+  if (!health) { ctx.db.hitState.key.delete(npcKey(n.key)); return; }
+  react(ctx, {kind:'npc', npc:{...n, health}}, n.health - health, n.health, actor, by, g);
+}
+
+// A player hit by another's swing, as the creature's counter hits them.
+function hurtPlayer(ctx:Context, target:Player, damage:number, actor:Player, g:Ground, by:HitBy) {
+  const health = Math.max(0, target.health - damage);
+  if (health !== target.health) ctx.db.player.identity.update({...target, health});
+  if (!health) { forgetHit(ctx, target.identity); syncClock(ctx, target.roomId); return; }
+  react(ctx, {kind:'player', player:{...target, health}}, target.health - health, target.health, actor, by, g);
+}
+
+// Sender-scoped: the latest swing of everyone in my room.
+export const swingsInMyRoom = db.view({name:'swings_in_my_room', public:true},
+  t.array(t.row('SwingInMyRoom', swingRow())), ctx => {
+    const self = ctx.db.player.identity.find(ctx.sender);
+    return ctx.from.swing.where(row=>row.roomId.eq(self?.roomId ?? '-')).build();
+  });
 
 export const stanceInMyRoom = db.view({name:'stance_in_my_room', public:true},
   t.array(t.row('VisibleStance', stanceRow())), ctx => {

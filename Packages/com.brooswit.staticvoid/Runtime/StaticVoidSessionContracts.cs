@@ -168,6 +168,29 @@ namespace StaticVoid
         public bool initial;
     }
 
+    /// A player's latest confirmed melee swing (the front-arc sweep). side:
+    /// "rl" (right to left) or "lr"; arc: its width in degrees (wider with
+    /// Cleave); stop: how far it swept, in degrees, before it stopped (arc when
+    /// it swept all the way); reason: "pierce" (on the last target it could
+    /// hit), "wall" or "end"; fx, fz: the facing it swept around, in the
+    /// world frame; hits: how many targets it met.
+    [Serializable]
+    public struct StaticVoidSwing
+    {
+        public string identity, roomId, side, reason, weapon;
+        public uint seq, hits;
+        public double arc, stop, fx, fz;
+    }
+
+    [Serializable]
+    public sealed class StaticVoidSwingFrame
+    {
+        public string roomId;
+        public StaticVoidSwing[] rows;
+        /// The room's first frame: its swings already happened, not new ones.
+        public bool initial;
+    }
+
     [Serializable]
     public sealed class StaticVoidConnectionInfo
     {

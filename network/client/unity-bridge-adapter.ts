@@ -29,6 +29,10 @@ type UnityCallbacks = {
   // shoves): StaticVoidRoomSession.ApplyHits. seq goes up with each new one.
   // initial: the subscription's first frame, where things stand (not new).
   onHits?: (frame: { roomId: string; rows: unknown[]; initial: boolean }) => void;
+  // Each player's latest confirmed melee swing (side, arc, where it stopped):
+  // StaticVoidRoomSession.ApplySwings. seq goes up with each swing; initial as
+  // for onHits.
+  onSwings?: (frame: { roomId: string; rows: unknown[]; initial: boolean }) => void;
   onError: (error: unknown) => void;
 };
 
@@ -46,6 +50,8 @@ type Session = {
   shots?: SubscriptionHandle;
   // Optional too: a world server from before hit reactions has no hit view.
   hits?: SubscriptionHandle;
+  // Optional too: a world server from before the melee sweep has no swing view.
+  swings?: SubscriptionHandle;
   stopWindow?: () => void;
   callbacks: UnityCallbacks;
   watched?: boolean;
@@ -57,6 +63,9 @@ type Session = {
   hitsQueued?: boolean;
   hitsWatched?: boolean;
   hitsInitial?: boolean;
+  swingsQueued?: boolean;
+  swingsWatched?: boolean;
+  swingsInitial?: boolean;
   live: () => boolean;
   identity: string;
   ready?: (kind: 'movement' | 'action') => boolean;
@@ -235,6 +244,55 @@ function subscribeHits(session: Session, current: () => boolean) {
       .onError(() => { /* older world server: no hit reactions */ })
       .subscribe(['SELECT * FROM hit_states_in_my_room']);
   } catch { session.hits = undefined; }
+}
+
+// Melee swings: one frame per committed transaction, like hit reactions.
+function emitSwings(session: Session) {
+  if (!session.live() || session.swingsQueued || !session.callbacks.onSwings) return;
+  session.swingsQueued = true;
+  queueMicrotask(() => {
+    session.swingsQueued = false;
+    const table = session.connection.db.swingsInMyRoom;
+    if (!session.live() || !table) return;
+    const rows = [...table.iter()].map(row => ({
+      identity: identityText(row.identity), roomId: row.roomId, seq: row.seq, side: row.side, arc: row.arc,
+      stop: row.stop, reason: row.reason, fx: row.fx, fz: row.fz, hits: row.hits, weapon: row.weapon,
+    }));
+    const initial = !!session.swingsInitial;
+    session.swingsInitial = false;
+    session.callbacks.onSwings?.({ roomId: session.roomId, rows, initial });
+  });
+}
+
+function unsubscribeSwings(session?: Session) {
+  const handle = session?.swings;
+  if (!session || !handle) return;
+  session.swings = undefined;
+  try { if (!handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
+}
+
+// Only for a game that draws swings (onSwings), on its own subscription.
+function subscribeSwings(session: Session, current: () => boolean) {
+  unsubscribeSwings(session);
+  if (!session.callbacks.onSwings || !session.connection.db?.swingsInMyRoom) return;
+  try {
+    session.swings = session.connection.subscriptionBuilder()
+      .onApplied(() => {
+        if (!current()) return;
+        if (!session.swingsWatched) {
+          session.swingsWatched = true;
+          const table = session.connection.db.swingsInMyRoom;
+          const changed = () => emitSwings(session);
+          table.onInsert(changed);
+          table.onDelete(changed);
+          table.onUpdate?.(changed);
+        }
+        session.swingsInitial = true;
+        emitSwings(session);
+      })
+      .onError(() => { /* older world server: no melee sweep */ })
+      .subscribe(['SELECT * FROM swings_in_my_room']);
+  } catch { session.swings = undefined; }
 }
 
 // The motion view arrived with continuous walking. Subscribe to it on its own
@@ -465,7 +523,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       active.delete(key);
       const session = sessions.get(key);
       sessions.delete(key);
-      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); session?.subscription?.unsubscribe(); }
+      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); session?.subscription?.unsubscribe(); }
       finally { socket?.disconnect(); }
     }
     active.set(key, stop);
@@ -578,7 +636,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       unstream(session);
       unsubscribeMotion(session);
       unsubscribeNpcs(session);
-      unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session);
+      unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session);
       session.subscription?.unsubscribe();
       session.subscription = session.connection.subscriptionBuilder().onApplied(() => {
         if (!current()) return;
@@ -593,6 +651,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       subscribeItems(session, current);
       subscribeShots(session, current);
       subscribeHits(session, current);
+      subscribeSwings(session, current);
       const intent = session.resumed ? 'resume' : session.callbacks.onlineAction ?? 'join';
       session.connection.reducers.joinRoom({ roomId, intent }).then(() => {
         if (current()) { joined = true; session.joined(); }
@@ -683,6 +742,16 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       const session = sessions.get(gameObject);
       if (!session?.ready?.('action')) return;
       session.connection.reducers.bashIntent({ sequence, ax, az }).catch(() => {
+        if (session.live()) session.callbacks.onError('Action unavailable');
+      });
+    },
+    // A melee swing (the front-arc sweep). ax, az: the way the player faces,
+    // world frame, each at most 1000000; strafe: -1 left, 1 right, 0 neither.
+    // The server picks the side and the targets. Shares the action sequence.
+    swingIntent(gameObject: string, sequence: number, ax: number, az: number, strafe: number) {
+      const session = sessions.get(gameObject);
+      if (!session?.ready?.('action')) return;
+      session.connection.reducers.swingIntent({ sequence, ax, az, strafe }).catch(() => {
         if (session.live()) session.callbacks.onError('Action unavailable');
       });
     },

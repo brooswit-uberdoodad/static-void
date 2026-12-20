@@ -97,7 +97,9 @@ namespace StaticVoid
     /// Hit reactions the server rolled play as flinch, stagger or knockdown
     /// (held for as long as it lasts), falling back to hurt on a rig without
     /// them; a landed bash or kick plays on the attacker, and a raised shield
-    /// holds the block pose.
+    /// holds the block pose. A melee swing the server confirmed (the front-arc
+    /// sweep) turns across its arc in its direction and stops where the blade
+    /// stopped, with a recoil.
     public sealed class StaticVoidCharacterDriver : MonoBehaviour
     {
         public StaticVoidRoomSession session;
@@ -114,7 +116,7 @@ namespace StaticVoid
         void Start() { Bind(); }
         void OnDisable()
         {
-            if (bound != null) { bound.StateChanged -= Apply; bound.ItemsChanged -= ItemsChanged; bound.HitsChanged -= HitsChanged; }
+            if (bound != null) { bound.StateChanged -= Apply; bound.ItemsChanged -= ItemsChanged; bound.HitsChanged -= HitsChanged; bound.SwingsChanged -= SwingsChanged; }
             bound = null;
             StaticVoidShots.Released -= Release;
         }
@@ -122,13 +124,16 @@ namespace StaticVoid
         void Bind()
         {
             if (session == null || bound == session) return;
-            if (bound != null) { bound.StateChanged -= Apply; bound.ItemsChanged -= ItemsChanged; bound.HitsChanged -= HitsChanged; }
+            if (bound != null) { bound.StateChanged -= Apply; bound.ItemsChanged -= ItemsChanged; bound.HitsChanged -= HitsChanged; bound.SwingsChanged -= SwingsChanged; }
             bound = session;
             bound.StateChanged += Apply;
             bound.ItemsChanged += ItemsChanged;
             bound.HitsChanged += HitsChanged;
+            bound.SwingsChanged += SwingsChanged;
             hitSeq.Clear();
             foreach (var h in bound.Hits) if (!string.IsNullOrEmpty(h.key)) hitSeq[h.key] = h.seq;
+            swingSeq.Clear();
+            foreach (var w in bound.Swings) if (!string.IsNullOrEmpty(w.identity)) swingSeq[w.identity] = w.seq;
             Apply(new StaticVoidRoomSnapshot { roomId = session.RoomId, players = session.Players, entities = session.Entities });
         }
 
@@ -170,7 +175,8 @@ namespace StaticVoid
                 present.Add(h.key);
                 bool known = hitSeq.TryGetValue(h.key, out var before);
                 hitSeq[h.key] = h.seq;
-                if (frame.initial || (known && h.seq == before)) continue;
+                // NPCs have no rigged character yet.
+                if (frame.initial || (known && h.seq == before) || h.target == "npc") continue;
                 var kind = h.target == "creature" ? StaticVoidCharacters.Creature : StaticVoidCharacters.Player;
                 var c = StaticVoidCharacters.Find(kind, h.who);
                 if (c != null) PlayReaction(c, h.state, (float)(h.duration / 1e6));
@@ -184,6 +190,42 @@ namespace StaticVoid
             var gone = new List<string>();
             foreach (var key in hitSeq.Keys) if (!present.Contains(key)) gone.Add(key);
             foreach (var key in gone) hitSeq.Remove(key);
+        }
+
+        // A new swing (a new row, or its seq went up) plays once, like hits.
+        readonly Dictionary<string, uint> swingSeq = new Dictionary<string, uint>();
+        void SwingsChanged(StaticVoidSwingFrame frame)
+        {
+            if (frame == null) return;
+            var present = new HashSet<string>();
+            foreach (var w in frame.rows ?? Array.Empty<StaticVoidSwing>())
+            {
+                if (string.IsNullOrEmpty(w.identity)) continue;
+                present.Add(w.identity);
+                bool known = swingSeq.TryGetValue(w.identity, out var before);
+                swingSeq[w.identity] = w.seq;
+                if (frame.initial || (known && w.seq == before)) continue;
+                var c = StaticVoidCharacters.Find(StaticVoidCharacters.Player, w.identity);
+                if (c != null) PlaySwing(c, w);
+                SwingConfirmed?.Invoke(w);
+            }
+            var gone = new List<string>();
+            foreach (var key in swingSeq.Keys) if (!present.Contains(key)) gone.Add(key);
+            foreach (var key in gone) swingSeq.Remove(key);
+        }
+
+        /// A confirmed melee swing, for the first-person view model.
+        public static event Action<StaticVoidSwing> SwingConfirmed;
+
+        /// The rig's swing_rl or swing_lr clip, else attack, turned across the
+        /// swing's arc and stopped where the server says the blade stopped.
+        internal static void PlaySwing(VoxelCharacter c, StaticVoidSwing w)
+        {
+            bool rightToLeft = w.side != "lr";
+            var state = rightToLeft ? "swing_rl" : "swing_lr";
+            if (!c.Has(state)) state = "attack";
+            float stop = w.arc > 0 ? (float)(w.stop / w.arc) : 1f;
+            c.Swing(state, (float)w.arc, rightToLeft, w.reason == "end" ? 1f : stop);
         }
 
         internal static bool IsReaction(string state) => state == "flinch" || state == "stagger" || state == "knockdown";
@@ -236,7 +278,9 @@ namespace StaticVoid
             }
             var swinger = CharacterEvents.ConfirmedSwing(steps, creatureHit);
             if (swinger == null) return;
-            StaticVoidCharacters.Find(StaticVoidCharacters.Player, swinger)?.Play("attack");
+            // A sweep's own swing (SwingsChanged) already shows it.
+            var who = StaticVoidCharacters.Find(StaticVoidCharacters.Player, swinger);
+            if (who != null && !who.Swinging) who.Play("attack");
             Swung?.Invoke(swinger);
         }
 
@@ -356,6 +400,7 @@ namespace StaticVoid
             session.StateChanged += Apply;
             session.ItemsChanged += ItemsChanged;
             StaticVoidCharacterDriver.Swung += Swing;
+            StaticVoidCharacterDriver.SwingConfirmed += Sweep;
             Apply(new StaticVoidRoomSnapshot { players = session.Players });
         }
 
@@ -365,11 +410,17 @@ namespace StaticVoid
         {
             if (session != null) { session.StateChanged -= Apply; session.ItemsChanged -= ItemsChanged; }
             StaticVoidCharacterDriver.Swung -= Swing;
+            StaticVoidCharacterDriver.SwingConfirmed -= Sweep;
         }
 
         void Swing(string identity)
         {
-            if (arms != null && session != null && identity == session.Identity) arms.Play("attack");
+            if (arms != null && session != null && identity == session.Identity && !arms.Swinging) arms.Play("attack");
+        }
+
+        void Sweep(StaticVoidSwing swing)
+        {
+            if (arms != null && session != null && swing.identity == session.Identity) StaticVoidCharacterDriver.PlaySwing(arms, swing);
         }
 
         void Apply(StaticVoidRoomSnapshot snapshot)

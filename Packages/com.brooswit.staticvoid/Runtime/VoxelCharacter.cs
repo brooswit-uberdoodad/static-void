@@ -152,6 +152,11 @@ namespace StaticVoid
         float baseTime, fromTime, fade = 1;
         string overlayState;
         float overlayTime, overlayHold;
+        // A melee swing over the overlay: how wide, which way, and where along
+        // it (0..1) the blade stopped. 1 sweeps all the way.
+        bool swinging, swingRightToLeft;
+        float swingArc, swingStop = 1;
+        const float RecoilSeconds = .12f, RecoilBack = .5f, SwingSettle = .15f;
         bool dead, crouching, guarding;
         float guardWeight;
         public float Speed { get; set; }
@@ -270,6 +275,44 @@ namespace StaticVoid
             overlayState = state;
             overlayTime = 0;
             overlayHold = Mathf.Max(0, hold);
+            swinging = false;
+        }
+
+        /// A confirmed melee swing: plays the state's clip while the rig's
+        /// swing bone turns across arcDegrees, right to left or left to right
+        /// around the way the character faces. stopFraction (0..1) is where
+        /// along the arc the blade stopped (on a target it couldn't pass, or a
+        /// wall): there the swing halts, recoils back a little and recovers.
+        /// 1 sweeps all the way. Does nothing on a rig without the clip.
+        public void Swing(string state, float arcDegrees, bool rightToLeft, float stopFraction)
+        {
+            if (dead || Clip(state) == null) return;
+            Play(state);
+            swinging = true;
+            swingArc = Mathf.Clamp(arcDegrees, 0, 360);
+            swingRightToLeft = rightToLeft;
+            swingStop = Mathf.Clamp01(stopFraction);
+        }
+
+        /// A melee swing is playing.
+        public bool Swinging => swinging && overlayState != null;
+
+        /// Where in its clip the overlay is: a swing that stopped short holds
+        /// at the stop and recoils back by RecoilBack of the time it is past it.
+        float OverlaySample(float len)
+        {
+            if (!swinging || swingStop >= 1) return overlayTime;
+            float stop = len * swingStop;
+            if (overlayTime <= stop) return overlayTime;
+            return Mathf.Max(0, stop - Mathf.Min(overlayTime - stop, RecoilSeconds) * RecoilBack);
+        }
+
+        /// How long the overlay lasts: a swing that stopped short ends after
+        /// its recoil and a short settle.
+        float OverlayLength(ClipData c)
+        {
+            float len = Mathf.Max(c.length, overlayHold, .01f);
+            return swinging && swingStop < 1 ? len * swingStop + RecoilSeconds + SwingSettle : len;
         }
 
         /// Whether this character's rig has a clip for a state.
@@ -285,6 +328,7 @@ namespace StaticVoid
             dead = value;
             overlayState = null;
             overlayHold = 0;
+            swinging = false;
             SetBase(dead ? "death" : "idle");
         }
 
@@ -329,8 +373,9 @@ namespace StaticVoid
             {
                 overlayTime += dt;
                 var c = Clip(overlayState);
-                if (c == null || overlayTime >= Mathf.Max(c.length, overlayHold, .01f)) overlayState = null;
+                if (c == null || overlayTime >= OverlayLength(c)) { overlayState = null; swinging = false; }
             }
+            var swingBone = string.IsNullOrEmpty(Rig.swingBone) ? "spine" : Rig.swingBone;
             var guardClip = Clip("block");
             guardWeight = Mathf.MoveTowards(guardWeight, guarding && !dead && guardClip != null ? 1 : 0, dt / .12f);
             for (int i = 0; i < boneList.Length; i++)
@@ -349,12 +394,24 @@ namespace StaticVoid
                     pos = Vector3.Lerp(pos, pg, guardWeight);
                 }
                 var overlay = Clip(overlayState);
-                if (overlay != null && Sample(overlay, name, overlayTime, out var ro, out var po))
+                if (overlay != null)
                 {
-                    float len = Mathf.Max(overlay.length, overlayHold, .01f);
+                    float clipLen = Mathf.Max(overlay.length, overlayHold, .01f);
+                    float len = OverlayLength(overlay), at = OverlaySample(clipLen);
                     float w = Mathf.Clamp01(Mathf.Min(overlayTime / .06f, (len - overlayTime) / .1f));
-                    rot = Quaternion.Slerp(rot, ro, w);
-                    pos = Vector3.Lerp(pos, po, w);
+                    if (Sample(overlay, name, at, out var ro, out var po))
+                    {
+                        rot = Quaternion.Slerp(rot, ro, w);
+                        pos = Vector3.Lerp(pos, po, w);
+                    }
+                    // The swing turns its bone from one side of the arc to the
+                    // other as the clip plays (positive yaw turns to the right).
+                    if (swinging && name == swingBone)
+                    {
+                        float u = Mathf.Clamp01(at / clipLen);
+                        float right = swingRightToLeft ? swingArc / 2 - u * swingArc : u * swingArc - swingArc / 2;
+                        rot = Quaternion.Slerp(Quaternion.identity, Quaternion.AngleAxis(right, Vector3.up), w) * rot;
+                    }
                 }
                 boneList[i].localRotation = restRotation[i] * rot;
                 boneList[i].localPosition = restPosition[i] + pos;

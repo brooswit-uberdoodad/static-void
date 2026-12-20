@@ -21,6 +21,7 @@ namespace StaticVoid
         private StaticVoidItemsFrame items;
         private StaticVoidShotState[] shots = Array.Empty<StaticVoidShotState>();
         private StaticVoidHitState[] hits = Array.Empty<StaticVoidHitState>();
+        private StaticVoidSwing[] swings = Array.Empty<StaticVoidSwing>();
 
         // The endpoint survives disconnect: wait for reconnect instead of predicting locally.
         internal bool UsesAuthoritativeMovement => !string.IsNullOrEmpty(databaseUri);
@@ -55,6 +56,10 @@ namespace StaticVoid
         internal int KnockdownVersion { get; private set; }
         /// Whether this player is in a knockdown the server is still holding.
         public bool KnockedDown => Time.time < KnockedDownUntil;
+        /// Each player's latest confirmed melee swing; SwingsChanged fires on
+        /// every frame (a new swing has a higher seq).
+        public StaticVoidSwing[] Swings => swings;
+        public event Action<StaticVoidSwingFrame> SwingsChanged;
         /// The NPCs resident in the room, whenever they change. A server
         /// without spawn lists never sends one.
         public event Action<StaticVoidNpcFrame> NpcsChanged;
@@ -140,6 +145,7 @@ namespace StaticVoid
             MotionVersion++;
             ClearShots();
             ClearHits();
+            ClearSwings();
             ClearNpcs();
 #if UNITY_WEBGL && !UNITY_EDITOR
             StaticVoidSessionBridge.JoinRoom(name, requestedRoomId);
@@ -213,6 +219,30 @@ namespace StaticVoid
             }
 #if UNITY_WEBGL && !UNITY_EDITOR
             StaticVoidSessionBridge.Bash(name, sequence, ax, az);
+#endif
+        }
+
+        /// A melee swing: the front-arc sweep with the drawn weapon. direction:
+        /// the way the player faces in this scene's space (only its flat part
+        /// counts). strafe: -1 strafing left, 1 right, 0 neither (standing or
+        /// moving forward or back). The server picks the side (R→L then L→R,
+        /// or the strafe's), the targets and where the blade stops; the
+        /// confirmed swing arrives in SwingsChanged. It shares the action
+        /// sequence with SendActionIntent.
+        public void SendSwing(uint sequence, Vector3 direction, int strafe)
+        {
+            if (!bridgeConnected || sequence == 0) return;
+            if (world != null) direction = world.transform.InverseTransformDirection(direction);
+            direction.y = 0f;
+            int ax = 0, az = 0;
+            if (direction.sqrMagnitude > 1e-12f)
+            {
+                direction /= Mathf.Max(Mathf.Abs(direction.x), Mathf.Abs(direction.z));
+                ax = Mathf.RoundToInt(direction.x * AimScale); az = Mathf.RoundToInt(direction.z * AimScale);
+            }
+            strafe = Math.Sign(strafe);
+#if UNITY_WEBGL && !UNITY_EDITOR
+            StaticVoidSessionBridge.Swing(name, sequence, ax, az, strafe);
 #endif
         }
 
@@ -315,6 +345,7 @@ namespace StaticVoid
             if (items != null) { items = null; ItemsChanged?.Invoke(new StaticVoidItemsFrame()); }
             ClearShots();
             ClearHits();
+            ClearSwings();
             if (world != null) world.ClearWorld(string.Empty);
             StateChanged?.Invoke(new StaticVoidRoomSnapshot { players = state.Players });
         }
@@ -437,6 +468,26 @@ namespace StaticVoid
             else KnockedDownUntil = float.NegativeInfinity;
         }
 
+        public void StaticVoidSession_OnSwings(string payload)
+        {
+            ApplySwings(JsonUtility.FromJson<StaticVoidSwingFrame>(payload));
+        }
+
+        internal void ApplySwings(StaticVoidSwingFrame frame)
+        {
+            if (!bridgeConnected || frame == null || string.IsNullOrEmpty(frame.roomId) || frame.roomId != roomId) return;
+            if (frame.rows == null) frame.rows = Array.Empty<StaticVoidSwing>();
+            swings = frame.rows;
+            SwingsChanged?.Invoke(frame);
+        }
+
+        private void ClearSwings()
+        {
+            if (swings.Length == 0) return;
+            swings = Array.Empty<StaticVoidSwing>();
+            SwingsChanged?.Invoke(new StaticVoidSwingFrame { roomId = roomId, rows = swings, initial = true });
+        }
+
         private void ClearHits()
         {
             localHitKnown = false;
@@ -479,6 +530,7 @@ namespace StaticVoid
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Shoot")] internal static extern void Shoot(string gameObject, uint sequence, int ax, int ay, int az);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Bash")] internal static extern void Bash(string gameObject, uint sequence, int ax, int az);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_SetBlocking")] internal static extern void SetBlocking(string gameObject, int blocking);
+            [DllImport("__Internal", EntryPoint = "StaticVoidSession_Swing")] internal static extern void Swing(string gameObject, uint sequence, int ax, int az, int strafe);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Disconnect")] internal static extern void Disconnect(string gameObject);
 #else
             internal static void Connect(string gameObject, string uri, string database, string pageTemplate) { }
@@ -496,6 +548,7 @@ namespace StaticVoid
             internal static void Shoot(string gameObject, uint sequence, int ax, int ay, int az) { }
             internal static void Bash(string gameObject, uint sequence, int ax, int az) { }
             internal static void SetBlocking(string gameObject, int blocking) { }
+            internal static void Swing(string gameObject, uint sequence, int ax, int az, int strafe) { }
             internal static void Disconnect(string gameObject) { }
 #endif
         }
