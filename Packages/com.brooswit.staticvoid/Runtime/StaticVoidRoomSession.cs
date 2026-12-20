@@ -285,8 +285,10 @@ namespace StaticVoid
             foreach (var key in gone) samples.Remove(key);
         }
 
-        // NPCs stand on their spawn cells. A row can arrive before the ground
-        // under it, so they are placed again once the chunk is there (Update).
+        // NPCs stand on their spawn cells. The room-wide rows can arrive before
+        // this client has the ground under them (or for a cell only another
+        // player has loaded), so an NPC stays hidden until its chunk is here
+        // and hides again when the chunk leaves (Update).
         private void ApplyNpcs(StaticVoidNpcFrame frame)
         {
             var present = new HashSet<string>();
@@ -299,7 +301,7 @@ namespace StaticVoid
                 var shown = npcs.ContainsKey(row.key);
                 var avatar = Avatar(npcs, row.key, "Static Void NPC " + row.creature + " ", StanceColor(row.stance));
                 if (!shown) avatar.transform.localScale = new Vector3(.8f, npcHeight, .8f);
-                avatar.transform.position = Cell(row.x, row.z, npcHeight);
+                PlaceNpc(avatar, row);
             }
             Sweep(npcs, present);
         }
@@ -314,13 +316,24 @@ namespace StaticVoid
         private void PlaceNpcs()
         {
             foreach (var pair in npcCells)
-                if (npcs.TryGetValue(pair.Key, out var avatar))
-                    avatar.transform.position = Cell(pair.Value.x, pair.Value.z, npcHeight);
+                if (npcs.TryGetValue(pair.Key, out var avatar)) PlaceNpc(avatar, pair.Value);
+        }
+
+        // Shown on the loaded ground under its cell, never at a fallback height.
+        private void PlaceNpc(GameObject avatar, StaticVoidNpcState row)
+        {
+            if (world == null || !world.TryHeight(row.x, row.z, out var ground))
+            {
+                if (avatar.activeSelf) avatar.SetActive(false);
+                return;
+            }
+            avatar.transform.position = world.transform.TransformPoint(new Vector3(row.x, ground + npcHeight, row.z));
+            if (!avatar.activeSelf) avatar.SetActive(true);
         }
 
         private void Update()
         {
-            if (npcCells.Count > 0 && world != null) PlaceNpcs();
+            if (npcCells.Count > 0) PlaceNpcs();
             if (samples.Count == 0) return;
             var at = Time.time - interpolationDelay;
             foreach (var pair in samples)
