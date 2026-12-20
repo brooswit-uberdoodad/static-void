@@ -78,9 +78,11 @@ namespace StaticVoid
     /// server may refuse, so the screen never moves an item itself.
     ///
     /// Raises playtest events from what the server confirmed (no identities):
-    /// items.pickedUp, items.equipped, items.drawn, items.used, items.dropped,
+    /// items.pickedUp, items.equipped, items.drawn, items.dropped,
     /// items.takenByOther (an item this player dropped was picked up or worn by
-    /// another player).
+    /// another player). There is no items.used yet: the server confirms no swing
+    /// today (a changed action sequence also covers selections and refused
+    /// attacks), so weapon use waits for the combat follow-up's confirmed event.
     public sealed class StaticVoidInventory : MonoBehaviour
     {
         public const float ReachCells = 1.5f;
@@ -133,8 +135,6 @@ namespace StaticVoid
         readonly Dictionary<string, StaticVoidItemState> last = new Dictionary<string, StaticVoidItemState>();
         readonly HashSet<string> droppedByMe = new HashSet<string>();
         bool wasDrawn;
-        uint lastActionSeq;
-        bool haveActionSeq;
 
         public bool IsOpen => open;
 
@@ -143,7 +143,6 @@ namespace StaticVoid
             LoadKeys();
             if (session == null) return;
             session.ItemsChanged += Apply;
-            session.StateChanged += Snapshot;
             if (session.Items != null) Apply(session.Items);
         }
 
@@ -152,7 +151,6 @@ namespace StaticVoid
             if (session != null)
             {
                 session.ItemsChanged -= Apply;
-                session.StateChanged -= Snapshot;
             }
             Close();
             Clear(grounded);
@@ -321,22 +319,6 @@ namespace StaticVoid
         }
 
         static bool Worn(string slot) => !string.IsNullOrEmpty(slot) && !slot.StartsWith("pack:", StringComparison.Ordinal);
-
-        // A primary action the server accepted while a weapon from a kit was drawn.
-        void Snapshot(StaticVoidRoomSnapshot snapshot)
-        {
-            foreach (var p in snapshot?.players ?? Array.Empty<StaticVoidPlayerState>())
-            {
-                if (p.identity != Me || string.IsNullOrEmpty(Me)) continue;
-                if (haveActionSeq && p.actionSeq != lastActionSeq && TryStance(out var stance) && stance.drawn &&
-                    TryMine(KitSlot(stance.activeKit, true), out var weapon))
-                    PlaytestEvents.Raise("items.used", ("item", weapon.def), ("twoHanded", stance.twoHanded));
-                lastActionSeq = p.actionSeq;
-                haveActionSeq = true;
-                return;
-            }
-            haveActionSeq = false;
-        }
 
         // ---- Input ----
 

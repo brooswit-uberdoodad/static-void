@@ -108,8 +108,9 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   a placeholder block in hand for each drawn weapon (first person, and on
   other players' capsules, with holstered weapons on the back) until the rig's
   grip sockets arrive. It raises playtest events `items.pickedUp`,
-  `items.equipped`, `items.drawn`, `items.used`, `items.dropped` and
-  `items.takenByOther` from server frames only. `NODE_PATH="$STATIC_VOID_SDK_ROOT"
+  `items.equipped`, `items.drawn`, `items.dropped` and
+  `items.takenByOther` from server frames only, and no `items.used` until the
+  server confirms a swing. `NODE_PATH="$STATIC_VOID_SDK_ROOT"
   node network/test-items-bridge.mjs OVERLAY` drives the emitted adapter through
   pick up, wield, draw, swap, drop and the other player's pick up.
 
