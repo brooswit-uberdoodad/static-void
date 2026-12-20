@@ -35,6 +35,13 @@ export type ItemDef = {
   // reach or hit count.
   pierce?: number;
   cleave?: number;
+  // Impact (impact.ts): how much more likely a hit from this item is to
+  // flinch, stagger or knock down, without dealing more damage. A mace's hits
+  // carry +1. A shield's is added to its shield bash.
+  impact?: number;
+  // The player can raise it to block while it is drawn (a shield); blocking
+  // turns the Bash control into a shield bash.
+  block?: boolean;
 };
 export type Defs = Record<string, ItemDef>;
 export type Held = {id: bigint, def: string, slot: string};
@@ -133,7 +140,18 @@ export function hands(defs: Defs, carried: readonly Held[], stance: Stance) {
     // The drawn main-hand weapon's stats, 0 when nothing is drawn.
     pierce: stance.drawn && mainDef ? mainDef.pierce ?? 0 : 0,
     cleave: stance.drawn && mainDef ? mainDef.cleave ?? 0 : 0,
+    impact: stance.drawn && mainDef ? mainDef.impact ?? 0 : 0,
+    // A drawn kit with a blocking item (a shield) in either hand can block.
+    // shieldImpact is that item's Impact, for its shield bash.
+    canBlock: stance.drawn && !!blocker(defs, main, off),
+    shieldImpact: stance.drawn ? defs[blocker(defs, main, off)?.def ?? '']?.impact ?? 0 : 0,
   };
+}
+
+// The held item that blocks, the off hand's first.
+function blocker(defs: Defs, main: Held | undefined, off: Held | undefined): Held | undefined {
+  if (off && defs[off.def]?.block) return off;
+  if (main && defs[main.def]?.block) return main;
 }
 
 // May the active kit switch its versatile weapon's grip?
@@ -154,7 +172,8 @@ export function checkDefs(defs: Defs, armour: readonly string[], backpack: numbe
     for (const s of def.slots ?? []) if (!armour.includes(s)) throw Error(id + ' names unknown slot ' + s);
     if (def.hand && !['one', 'versatile', 'two', 'off'].includes(def.hand)) throw Error(id + ' has unknown hand ' + def.hand);
     if (def.dual && def.hand !== 'one' && def.hand !== 'versatile') throw Error(id + ': only one-handed weapons are dual');
-    for (const stat of ['pierce', 'cleave'] as const) {
+    if (def.block !== undefined && (typeof def.block !== 'boolean' || (def.block && !def.hand))) throw Error(id + ': block needs an item that is held');
+    for (const stat of ['pierce', 'cleave', 'impact'] as const) {
       const v = def[stat];
       if (v !== undefined && (!Number.isInteger(v) || v < 0 || v > 16)) throw Error(id + ': ' + stat + ' must be a whole number 0 to 16');
     }

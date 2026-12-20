@@ -1,12 +1,15 @@
 // The world server: streamed terrain and structures, the players exploring it,
 // an optional creature per room driven by the game's rules.ts, and the NPCs the
-// world pack's spawn lists place in structures (spawns.ts).
+// world pack's spawn lists place in structures (spawns.ts). Landed hits may
+// flinch, stagger or knock down their target (impact.ts).
 import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx} from 'spacetimedb/server';
 import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, towersOf, surfaceOf, heightAt, reach, rooms, seedFor, spawnsIn} from './survey';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {climb, move, cellOf, validInput, validAct, refill, held, reseat, floors, BODY, INPUT_SCALE, TICK_MICROS, BUDGET_MICROS, type Columns} from './walk';
 import {type Defs, type Held, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells} from './items';
 import {type Shot, type Target, type Vec, checkShot, aimOf, fly, flightTime, space, terrain, eyeOf, MUZZLE} from './arrow';
+import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type State,
+  checkOdds, checkDurations, checkBash, ratio, roll, apply, active, knocksBack, putsDown, bashKind, inFront, awayStep} from './impact';
 import * as gameRules from './rules';
 import type {Cell, Ground} from './rules';
 
@@ -31,6 +34,14 @@ type OptionalHooks = {
   // older choice. So whatever a player can fight with is a drawn kit, which
   // keeps the hands busy for mantling. Leave it out to keep loadouts.
   kitsOnly?: boolean;
+  // Hit reactions (impact.ts): the chance a landed hit flinches, staggers or
+  // knocks down its target, from how much of its current health the hit took
+  // and the attack's Impact. Without it no hit causes a reaction.
+  reactionOdds?: (hit:HitFacts) => Odds | undefined;
+  // How long each reaction lasts, in microseconds.
+  reactionMicros?: Partial<Durations>;
+  // The Bash control's shield bash and kick (impact.ts defaultBash).
+  bash?: Partial<Record<BashKind, BashMove>>;
 };
 const rules: typeof gameRules & OptionalHooks = gameRules;
 const itemsOn = !!rules.items;
@@ -38,6 +49,8 @@ const defs:Defs = rules.items ?? {};
 const armour:readonly string[] = rules.equipmentSlots ?? [];
 const backpack = rules.backpackSize ?? 24;
 if (itemsOn) checkDefs(defs, armour, backpack);
+const durations = checkDurations(rules.reactionMicros);
+const bashMoves = checkBash(rules.bash);
 
 const explorer = table({name:'explorer', public:false}, {
   identity:t.identity().primaryKey(), connection:t.connectionId(), roomId:t.string(),
@@ -45,7 +58,9 @@ const explorer = table({name:'explorer', public:false}, {
   // Empty only for unsequenced explorers. Never change modes in place.
   joinId:t.string(), processed:t.u32(),
   // Server clock for the game's attack recovery. Never subscribed.
-  readyAt:t.u64()
+  readyAt:t.u64(),
+  // When a knockdown ends: no walking or steps before it. Never subscribed.
+  downUntil:t.u64().name('down_until').default(0n)
 });
 const row = () => ({key:t.string().primaryKey(),roomId:t.string(),payload:t.string()});
 const chunk = table({name:'chunk',public:false},row());
@@ -118,7 +133,10 @@ const item = table({name:'item', public:false}, {id:t.u64().primaryKey().autoInc
 // Kept across reconnects; roomId is empty while the player is away.
 const stanceRow = () => ({
   identity:t.identity().primaryKey(), roomId:t.string(), activeKit:t.u8().name('active_kit'), drawn:t.bool(),
-  gripMask:t.u8().name('grip_mask'), twoHanded:t.bool().name('two_handed'), handsFree:t.bool().name('hands_free')
+  gripMask:t.u8().name('grip_mask'), twoHanded:t.bool().name('two_handed'), handsFree:t.bool().name('hands_free'),
+  // Raising a blocking item (a shield) in a drawn kit (setBlocking). Lowered
+  // whenever the kit can no longer block. Added last so the table migrates.
+  blocking:t.bool().default(false)
 });
 const stance = table({name:'stance', public:false}, stanceRow());
 // Shots in flight (arrow.ts). The row is what clients draw: where the shot
@@ -138,7 +156,7 @@ const projectile = table({name:'projectile', public:false}, {id:t.u64().primaryK
 // hit, space separated. Never subscribed.
 const flight = table({name:'flight', public:false}, {
   id:t.u64().primaryKey(), launchedAt:t.u64(), flown:t.u64(), end:t.u64(),
-  pierce:t.u32(), damage:t.u32(), struck:t.string()
+  pierce:t.u32(), damage:t.u32(), struck:t.string(), impact:t.u32().default(0)
 });
 // One clock per room while it has shots.
 const shotClock = table({name:'shot_clock', public:false}, {
@@ -155,7 +173,19 @@ const npcRow = () => ({
   health:t.u32(), revision:t.u32()
 });
 const npc = table({name:'npc', public:false}, npcRow());
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,motion,pace,item,stance,npc,projectile,flight,shotClock});
+// Hit reactions (impact.ts): each target's latest flinch, stagger or
+// knockdown. key is 'creature:ROOM' or 'player:HEX'; who is the room id or
+// the player's identity in hex, by the attacker's identity in hex (empty for
+// the creature). seq counts the reactions this target has had, so a client
+// plays each once; duration is how long it lasts and fromX, fromZ where the
+// hit came from. until is the server's clock for when it ends: never
+// subscribed (view hit_states_in_my_room leaves it out).
+const hitFields = () => ({
+  key:t.string().primaryKey(), roomId:t.string(), target:t.string(), who:t.string(), by:t.string(),
+  state:t.string(), cause:t.string(), seq:t.u32(), duration:t.u64(), fromX:t.f64(), fromZ:t.f64()
+});
+const hitState = table({name:'hit_state', public:false}, {...hitFields(), until:t.u64()});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,motion,pace,item,stance,npc,projectile,flight,shotClock,hitState});
 export default db;
 type Context = ReducerCtx<typeof db.schemaType>;
 type Equipped = {loadout:number, equipment:string, manualEquipment:boolean};
@@ -171,7 +201,7 @@ const hexOf = (identity:Player['identity']) => identity.toHexString();
 const carried = (ctx:Context, owner:string):Held[] =>
   [...ctx.db.item.iter()].filter(i=>i.owner===owner).map(({id,def,slot})=>({id,def,slot}));
 const scopeFor = (owner:string, slot:string, roomId:string) => slot.startsWith('pack:') ? 'pack:'+owner : roomId;
-const noStance = {activeKit:0, drawn:false, gripMask:0};
+const noStance = {activeKit:0, drawn:false, gripMask:0, blocking:false};
 
 // Work out a player's grip and free hands again after their items or stance
 // change, and keep the row in their room. Without items, no row is kept.
@@ -181,7 +211,7 @@ function refreshStance(ctx:Context, identity:Player['identity'], roomId:string, 
   const next = {...noStance, ...(old ?? {}), ...change};
   const held = hands(defs, carried(ctx, hexOf(identity)), next);
   const value = {identity, roomId, activeKit:next.activeKit, drawn:next.drawn, gripMask:next.gripMask,
-    twoHanded:held.twoHanded, handsFree:held.handsFree};
+    twoHanded:held.twoHanded, handsFree:held.handsFree, blocking:next.blocking && held.canBlock};
   if (old) ctx.db.stance.identity.update(value); else ctx.db.stance.insert(value);
 }
 
@@ -204,8 +234,13 @@ function takesHands(ctx:Context, identity:Player['identity'], items:Held[], chan
 
 // The drawn main-hand weapon's name for the game's primaryAction, if any.
 function wielded(ctx:Context, identity:Player['identity']):string|undefined {
+  return holding(ctx, identity)?.equipment;
+}
+
+// What a player holds in the active kit, and how (items.ts hands).
+function holding(ctx:Context, identity:Player['identity']) {
   if (!itemsOn) return;
-  return hands(defs, carried(ctx, hexOf(identity)), ctx.db.stance.identity.find(identity) ?? noStance).equipment;
+  return hands(defs, carried(ctx, hexOf(identity)), ctx.db.stance.identity.find(identity) ?? noStance);
 }
 
 // A new world: the ground's items belong to the old one. Carried items stay.
@@ -397,7 +432,7 @@ function join(ctx:Context, roomId:string, intent:string, sequenced:boolean) {
   // A resume starts where the player left off. Host and join start at the origin.
   const start = intent==='resume' ? {x:fresh!.x, z:fresh!.z} : origin;
   const joinId = sequenced ? ctx.newUuidV4().toString() : '';
-  ctx.db.explorer.insert({identity:ctx.sender,connection,roomId,...start,nextStep:0n,joinId,processed:0,
+  ctx.db.explorer.insert({identity:ctx.sender,connection,roomId,...start,nextStep:0n,joinId,processed:0,downUntil:0n,
     readyAt:intent==='host' ? 0n : fresh?.readyAt ?? 0n});
   // A new connection starts its walk sequence again from zero.
   ctx.db.motion.identity.delete(ctx.sender);
@@ -480,7 +515,7 @@ function step(ctx:Context, dx:number, dy:number, input?:{joinId:string,sequence:
   for (const c of windowFor(p))
     if (blocked(ctx.db.chunk.key.find(c.key)!.payload,x,z)) return refuse('Blocked cell');
   const self = ctx.db.player.identity.find(ctx.sender)!;
-  if (!self.health) return refuse('Downed');
+  if (!self.health || knockedDown(p, now)) return refuse('Downed');
   const creature = ctx.db.entity.roomId.find(p.roomId);
   const live = creature?.health ? creature : undefined;
   if (live && live.x===x && live.z===z) return refuse('Blocked cell');
@@ -511,7 +546,7 @@ function walk(ctx:Context, sequence:number, mx:number, mz:number, act?:number) {
   const now = ctx.timestamp.microsSinceUnixEpoch;
   const allowance = refill(budget.allowance, now - budget.at);
   const self = ctx.db.player.identity.find(ctx.sender)!;
-  if (!self.health || allowance < TICK_MICROS) {
+  if (!self.health || allowance < TICK_MICROS || knockedDown(p, now)) {
     ctx.db.pace.identity.update({...budget, allowance, at:now});
     ctx.db.motion.identity.update({...m, sequence});
     return;
@@ -565,6 +600,7 @@ export const leave = db.clientDisconnected(ctx=>{
   ctx.db.player.identity.delete(ctx.sender);
   ctx.db.motion.identity.delete(ctx.sender);
   ctx.db.pace.identity.delete(ctx.sender);
+  forgetHit(ctx, ctx.sender);
   if (self) remember(ctx, self, p.readyAt, feet);
   if (itemsOn) {
     // Worn items leave with the player and come back when they return.
@@ -613,6 +649,8 @@ export const entityTurn = db.reducer({onSchedule:entityClock}, {clock:entityCloc
   const current = ctx.db.entity.roomId.find(roomId);
   const players = inRoom(ctx,roomId);
   if (!current?.health || !players.length) return;
+  // Flinching, staggered or knocked down: it does nothing this turn.
+  if (reactionOf(ctx, creatureKey(roomId)) !== 'normal') return;
   const g = ground(ctx,roomId);
   const pending = ctx.db.reaction.roomId.find(roomId);
   if (pending) {
@@ -624,7 +662,9 @@ export const entityTurn = db.reducer({onSchedule:entityClock}, {clock:entityCloc
       if (damage > 0) {
         const health = Math.max(0,target.health-damage);
         ctx.db.player.identity.update({...target,health});
-        if (!health) syncClock(ctx,roomId);
+        if (!health) { forgetHit(ctx, target.identity); syncClock(ctx,roomId); }
+        else react(ctx, {kind:'player', player:{...target, health}}, target.health - health, target.health, undefined,
+          {impact:0, cause:'counter', weapon:'', from:{x:current.x, z:current.z}}, g);
         return;
       }
     }
@@ -662,6 +702,7 @@ export const actionIntent = db.reducer({sequence:t.u32(), choice:t.u32()}, (ctx,
     if (!point) return;
     ctx.db.player.identity.update({...actor,...point,equipment:equip(actor,point,current.health ? current : undefined),
       health:rules.initialPlayerHealth,actionSeq:sequence});
+    forgetHit(ctx, actor.identity);
     moveExplorer(ctx,actor.identity,point);
     syncClock(ctx,roomId);
     return;
@@ -678,6 +719,7 @@ export const actionIntent = db.reducer({sequence:t.u32(), choice:t.u32()}, (ctx,
     if (!point) return;
     // Replace only the defeated creature. Never heal the room or reset anyone's recovery.
     ctx.db.reaction.roomId.delete(roomId);
+    ctx.db.hitState.key.delete(creatureKey(roomId));
     ctx.db.entity.roomId.update({...current,...point,health:next.health,revision:current.revision+1});
     for (const p of players) {
       const actionSeq = p.identity.isEqual(actor.identity) ? sequence : p.actionSeq;
@@ -713,23 +755,129 @@ export const actionIntent = db.reducer({sequence:t.u32(), choice:t.u32()}, (ctx,
   const {health, cooldownMicros} = typeof hit === 'number' ? {health:hit, cooldownMicros:0n} : hit;
   if (health === current.health) return;
   if (cooldownMicros > 0n) ctx.db.explorer.identity.update({...lease,readyAt:now+cooldownMicros});
-  hurt(ctx, current, health, actor, g);
+  hurt(ctx, current, health, actor, g, {impact:holding(ctx, actor.identity)?.impact ?? 0, cause:'swing',
+    weapon:weapon ?? actor.equipment, from:standing(ctx, actor)});
 });
 
-// The creature's health after a hit, by a swing or a shot. A defeated
-// creature stops its clock; a wounded one may arm one reaction against the
-// player who hit it, by the game's counterDamage.
-function hurt(ctx:Context, current:NonNullable<ReturnType<Context['db']['entity']['roomId']['find']>>,
-              health:number, actor:Player|undefined, g:Ground) {
+type Creature = NonNullable<ReturnType<Context['db']['entity']['roomId']['find']>>;
+// How a hit landed, for its reaction roll (impact.ts): the attack's Impact,
+// what landed it, the weapon's name, where it came from and how many cells it
+// shoves the target back whatever it rolls (a kick).
+type HitBy = {impact:number, cause:Cause, weapon:string, from:{x:number, z:number}, shove?:number};
+
+// The creature's health after a hit, by a swing, a shot or a bash. A defeated
+// creature stops its clock. A surviving one may flinch, stagger or be knocked
+// down (react); if it isn't reacting, a wound may arm one counterattack
+// against the player who hit it, by the game's counterDamage.
+function hurt(ctx:Context, current:Creature, health:number, actor:Player|undefined, g:Ground, by:HitBy) {
   const {roomId} = current;
-  ctx.db.entity.roomId.update({...current,health,revision:current.revision+1});
+  if (health !== current.health) ctx.db.entity.roomId.update({...current,health,revision:current.revision+1});
   if (!health) {
     ctx.db.reaction.roomId.delete(roomId);
     ctx.db.entityClock.roomId.delete(roomId);
-  } else if (actor && actor.roomId===roomId && health < current.health && rules.turnMicros > 0n &&
-             rules.counterDamage(current,actor,g) > 0 && !ctx.db.reaction.roomId.find(roomId)) {
+    ctx.db.hitState.key.delete('creature:'+roomId);
+    return;
+  }
+  const reacting = react(ctx, {kind:'creature', roomId, x:current.x, z:current.z}, current.health - health,
+    current.health, actor, by, g);
+  if (reacting) ctx.db.reaction.roomId.delete(roomId);
+  else if (actor && actor.roomId===roomId && health < current.health && rules.turnMicros > 0n &&
+           rules.counterDamage(current,actor,g) > 0 && !ctx.db.reaction.roomId.find(roomId)) {
     ctx.db.reaction.insert({roomId,target:actor.identity,armedAt:ctx.timestamp.microsSinceUnixEpoch});
   }
+}
+
+// The state a hit target is in now (impact.ts active).
+function reactionOf(ctx:Context, key:string):State {
+  const row = ctx.db.hitState.key.find(key);
+  return active(row, ctx.timestamp.microsSinceUnixEpoch);
+}
+const creatureKey = (roomId:string) => 'creature:'+roomId;
+const playerKey = (identity:Player['identity']) => 'player:'+hexOf(identity);
+// Clear a player's reaction (left, downed or recovered). Most of the time
+// nobody is reacting, so an empty table needs no lookup.
+function forgetHit(ctx:Context, identity:Player['identity']) {
+  if (Number(ctx.db.hitState.count()) > 0) ctx.db.hitState.key.delete(playerKey(identity));
+}
+// Knocked down: no walking or steps until it ends (actions wait on readyAt).
+const knockedDown = (lease:{downUntil?:bigint}, now:bigint) => (lease.downUntil ?? 0n) > now;
+
+type HitTarget = {kind:'creature', roomId:string, x:number, z:number} | {kind:'player', player:Player};
+
+// Roll a surviving target's reaction to a hit it just took (damage off health
+// it had before), and apply what it does: every reaction interrupts (the
+// creature's armed counter is dropped and it skips its turns; a player can't
+// act), a stagger knocks the target back a cell, a knockdown puts it down
+// (no turns, no walking). A kick shoves it back anyway. Returns whether the
+// target is reacting now. The roll is the server's (ctx.random).
+function react(ctx:Context, target:HitTarget, damage:number, before:number, actor:Player|undefined, by:HitBy, g:Ground):boolean {
+  const now = ctx.timestamp.microsSinceUnixEpoch;
+  const odds = checkOdds(rules.reactionOdds?.({ratio:ratio(damage, before), impact:by.impact, damage, health:before,
+    cause:by.cause, weapon:by.weapon}));
+  const rolled = odds ? roll(odds, ctx.random()) : 'none';
+  const shove = by.shove ?? 0;
+  const roomId = target.kind === 'creature' ? target.roomId : target.player.roomId;
+  // Nothing rolled and nothing shoves: the target goes on as it was.
+  if (rolled === 'none' && shove <= 0)
+    return target.kind === 'creature' && reactionOf(ctx, creatureKey(roomId)) !== 'normal';
+  const key = target.kind === 'creature' ? creatureKey(roomId) : playerKey(target.player.identity);
+  const row = ctx.db.hitState.key.find(key);
+  const next = apply(row, now, rolled, durations);
+  const push = Math.max(shove, next.changed && knocksBack(next.state) ? 1 : 0);
+  let moved = false;
+  for (let i=0; i<push; i++) if (knock(ctx, target, by.from, g)) moved = true; else break;
+  if (next.changed || moved) {
+    const value = {key, roomId, target:target.kind, who:target.kind === 'creature' ? roomId : hexOf(target.player.identity),
+      by:actor ? hexOf(actor.identity) : '', state:next.state, cause:by.cause, seq:((row?.seq ?? 0) + 1)>>>0,
+      duration:next.changed ? next.until - now : (row && next.state !== 'normal' ? row.duration : 0n),
+      fromX:by.from.x, fromZ:by.from.z, until:next.until};
+    if (row) ctx.db.hitState.key.update(value); else ctx.db.hitState.insert(value);
+  }
+  if (next.state === 'normal') return false;
+  // A player can't act until a reaction ends, nor walk while knocked down
+  // (the creature skips its turns, entityTurn).
+  if (target.kind === 'player' && next.changed) {
+    const lease = ctx.db.explorer.identity.find(target.player.identity);
+    if (lease) ctx.db.explorer.identity.update({...lease, readyAt:lease.readyAt < next.until ? next.until : lease.readyAt,
+      downUntil:putsDown(next.state) ? next.until : (lease.downUntil ?? 0n)});
+  }
+  return true;
+}
+
+// Push a target one cell straight away from where a hit came from, if that
+// cell is open ground with nobody on it. Returns whether it moved.
+function knock(ctx:Context, target:HitTarget, from:{x:number, z:number}, g:Ground):boolean {
+  if (target.kind === 'creature') {
+    const c = ctx.db.entity.roomId.find(target.roomId);
+    if (!c?.health) return false;
+    const to = awayStep(from.x, from.z, c.x, c.z);
+    if (same(to, c) || !g.walkable(to.x, to.z) || inRoom(ctx, c.roomId).some(p=>same(p, to))) return false;
+    ctx.db.entity.roomId.update({...c, x:to.x, z:to.z, revision:c.revision+1});
+    for (const p of inRoom(ctx, c.roomId)) {
+      if (!p.health) continue;
+      const equipment = equip(p,p,to);
+      if (equipment !== p.equipment) ctx.db.player.identity.update({...p,equipment});
+    }
+    target.x = to.x; target.z = to.z;
+    return true;
+  }
+  const p = ctx.db.player.identity.find(target.player.identity);
+  if (!p?.health) return false;
+  const here = standing(ctx, p);
+  const step = awayStep(from.x, from.z, here.x, here.z);
+  const to = {x:Math.round(step.x), z:Math.round(step.z)};
+  // Only on open ground and with the feet down: a tower floor or a jump has a
+  // height that a one-cell shove here would lose (place() stands at ground level).
+  const m = ctx.db.motion.identity.find(p.identity);
+  const columns = columnsFor(ctx, p.roomId);
+  if ((m && m.vy !== 0) || columns(here.x, here.z) || columns(to.x, to.z)) return false;
+  const creature = ctx.db.entity.roomId.find(p.roomId);
+  if (same(to, p) || !g.walkable(to.x, to.z) || (creature?.health && same(creature, to)) ||
+      inRoom(ctx, p.roomId).some(o=>!o.identity.isEqual(p.identity) && same(o, to))) return false;
+  ctx.db.player.identity.update({...p, x:to.x, z:to.z, equipment:equip(p, to, creature?.health ? creature : undefined)});
+  moveExplorer(ctx, p.identity, to);
+  target.player = ctx.db.player.identity.find(p.identity)!;
+  return true;
 }
 
 // Move the whole room to the pack's next seed: new terrain and structures for
@@ -741,6 +889,7 @@ function nextWorld(ctx:Context, roomId:string, actor:Player, sequence:number) {
   ctx.db.reaction.roomId.delete(roomId);
   ctx.db.entityClock.roomId.delete(roomId);
   clearShots(ctx, roomId);
+  for (const h of [...ctx.db.hitState.iter()]) if (h.roomId===roomId) ctx.db.hitState.key.delete(h.key);
   for (const e of [...ctx.db.explorer.iter()])
     if (e.roomId===roomId) {
       ctx.db.explorer.identity.update({...e,...origin});
@@ -914,6 +1063,49 @@ export const myBackpack = db.view({name:'my_backpack', public:true},
     ctx.from.item.where(row=>row.scope.eq('pack:'+ctx.sender.toHexString())).build());
 
 // Sender-scoped: every player's active kit, drawn state, grip and free hands.
+// Raise or lower a blocking item (a shield) in the drawn kit. Refused
+// without one; lowered by itself when the kit is holstered, switched or
+// loses the shield (refreshStance).
+export const setBlocking = db.reducer({blocking:t.bool()}, (ctx,{blocking}) => {
+  const actor = holder(ctx);
+  if (!actor) return;
+  if (blocking && !holding(ctx, actor.identity)?.canBlock) return;
+  refreshStance(ctx, actor.identity, actor.roomId, {blocking:!!blocking});
+});
+
+// The Bash control (impact.ts): a shield bash while blocking with a shield,
+// else a kick with both feet on the ground. ax, az: the way the player
+// faces, in world axes (0, 0 counts anything in reach). It shares the action
+// sequence and recovery time with actionIntent and shootIntent; a bash that
+// meets nobody still uses them. A landed bash takes its damage (none by
+// default) and rolls a reaction with its Impact (a shield's own Impact adds
+// to a shield bash; a kick also shoves the target back).
+export const bashIntent = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32()}, (ctx,{sequence,ax,az}) => {
+  const actor = ctx.db.player.identity.find(ctx.sender);
+  const lease = ctx.db.explorer.identity.find(ctx.sender);
+  if (!actor || !lease || !ctx.connectionId || !lease.connection.isEqual(ctx.connectionId))
+    throw new SenderError('Not an active player');
+  if (sequence !== actor.actionSeq + 1) return;
+  ctx.db.player.identity.update({...actor,actionSeq:sequence});
+  const now = ctx.timestamp.microsSinceUnixEpoch;
+  if (!actor.health || now < lease.readyAt || !Number.isInteger(ax) || !Number.isInteger(az) ||
+      Math.abs(ax) > 1_000_000 || Math.abs(az) > 1_000_000) return;
+  const m = ctx.db.motion.identity.find(actor.identity);
+  // In the air (a jump) there is no kick; a walker without vertical speed is on the ground.
+  const grounded = !m || m.vy === 0;
+  const stance = ctx.db.stance.identity.find(actor.identity);
+  const kind = bashKind(!!stance?.blocking, grounded);
+  if (!kind) return;
+  const move = bashMoves[kind];
+  if (move.cooldownMicros > 0n) ctx.db.explorer.identity.update({...lease,readyAt:now+move.cooldownMicros});
+  const current = ctx.db.entity.roomId.find(actor.roomId);
+  const at = standing(ctx, actor);
+  if (!current?.health || !inFront(at.x, at.z, ax, az, current.x, current.z, move.reach, move.arc)) return;
+  const impact = move.impact + (kind === 'shield' ? holding(ctx, actor.identity)?.shieldImpact ?? 0 : 0);
+  hurt(ctx, current, Math.max(0, current.health - move.damage), actor, ground(ctx, actor.roomId),
+    {impact, cause:kind === 'shield' ? 'bash' : 'kick', weapon:kind, from:at, shove:move.shove});
+});
+
 export const stanceInMyRoom = db.view({name:'stance_in_my_room', public:true},
   t.array(t.row('VisibleStance', stanceRow())), ctx => {
     const self = ctx.db.player.identity.find(ctx.sender);
@@ -996,7 +1188,7 @@ export const shootIntent = db.reducer({sequence:t.u32(), ax:t.i32(), ay:t.i32(),
   const row = ctx.db.projectile.insert({id:0n, roomId, owner:actor.identity, kind:shot.kind, ...launch,
     vx:aim.x*shot.speed, vy:aim.y*shot.speed, vz:aim.z*shot.speed, gravity:shot.gravity, stopped:0n, stuck:false, hits:0});
   ctx.db.flight.insert({id:row.id, launchedAt:now, flown:0n, end:micros(flightTime(shot)),
-    pierce:shot.pierce, damage:shot.damage, struck:''});
+    pierce:shot.pierce, damage:shot.damage, struck:'', impact:shot.impact});
   if (!ctx.db.shotClock.roomId.find(roomId))
     ctx.db.shotClock.insert({scheduledId:0n, scheduledAt:ScheduleAt.interval(TICK_MICROS), roomId});
 });
@@ -1039,7 +1231,8 @@ export const shotTurn = db.reducer({onSchedule:shotClock}, {clock:shotClock.rowT
       done.add(h.key);
       const current = ctx.db.entity.roomId.find(roomId);
       if (h.key==='creature' && current?.health)
-        hurt(ctx, current, Math.max(0, current.health - f.damage), shooter, g);
+        hurt(ctx, current, Math.max(0, current.health - f.damage), shooter, g, {impact:f.impact, cause:'shot', weapon:shot.kind,
+          from:{x:current.x - shot.vx, z:current.z - shot.vz}});
     }
     let stopped = leg.stop === undefined ? 0n : micros(leg.stop);
     if (leg.stop !== undefined && stopped < 1n) stopped = 1n;
@@ -1055,4 +1248,12 @@ export const projectilesInMyRoom = db.view({name:'projectiles_in_my_room', publi
   t.array(t.row('ShotInMyRoom', {id:t.u64(), ...shotFields()})), ctx => {
     const self = ctx.db.player.identity.find(ctx.sender);
     return ctx.from.projectile.where(row=>row.roomId.eq(self?.roomId ?? '-')).build();
+  });
+
+// Sender-scoped: the hit reactions in my room, without the server's clock.
+export const hitStatesInMyRoom = db.view({name:'hit_states_in_my_room', public:true},
+  t.array(t.row('HitStateInMyRoom', hitFields())), ctx => {
+    const self = ctx.db.player.identity.find(ctx.sender);
+    if (!self) return [];
+    return [...ctx.db.hitState.iter()].filter(h=>h.roomId===self.roomId).map(({until:_, ...h})=>h);
   });

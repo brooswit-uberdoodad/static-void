@@ -18,6 +18,12 @@ class Dispatch
     [DllImport("libbridge.so")] static extern int shot_x();
     [DllImport("libbridge.so")] static extern int shot_y();
     [DllImport("libbridge.so")] static extern int shot_z();
+    [DllImport("libbridge.so")] static extern int bash_count();
+    [DllImport("libbridge.so")] static extern uint bash_sequence();
+    [DllImport("libbridge.so")] static extern int bash_x();
+    [DllImport("libbridge.so")] static extern int bash_z();
+    [DllImport("libbridge.so")] static extern int block_count();
+    [DllImport("libbridge.so")] static extern int block_last();
     static readonly StaticVoidFirstPerson player = new StaticVoidFirstPerson();
     static int failures;
 
@@ -105,6 +111,27 @@ class Dispatch
             Check(uri+" ignores another room's shots", session.Shots.Length == 0);
             session.ApplyShots(new StaticVoidShotFrame { roomId = session.roomId, rows = new[] { new StaticVoidShotState { id = "1" } } });
             Check(uri+" keeps the room's shots", session.Shots.Length == 1);
+            // A bash goes out flat, its facing scaled so the longer axis is 1000000;
+            // with no facing it still goes (anything in reach counts).
+            int bashesBefore = bash_count();
+            session.SendBash(9, new Vector3(2, 5, -1));
+            Check(uri+" bashes", bash_count()-bashesBefore == 1 && bash_sequence() == 9 &&
+                bash_x() == 1000000 && bash_z() == -500000, "bashes="+(bash_count()-bashesBefore)+" aim="+bash_x()+","+bash_z());
+            session.SendBash(10, Vector3.up);
+            Check(uri+" bash without facing", bash_count()-bashesBefore == 2 && bash_x() == 0 && bash_z() == 0);
+            session.SendBash(0, Vector3.forward);
+            Check(uri+" no bash without a number", bash_count()-bashesBefore == 2);
+            int blocksBefore = block_count();
+            session.SetBlocking(true);
+            Check(uri+" raises a block", block_count()-blocksBefore == 1 && block_last() == 1);
+            session.SetBlocking(false);
+            Check(uri+" lowers a block", block_count()-blocksBefore == 2 && block_last() == 0);
+            session.ApplyHits(new StaticVoidHitFrame { roomId = "elsewhere", rows = new[] { new StaticVoidHitState { target = "creature", who = "x" } } });
+            Check(uri+" ignores another room's hits", session.Hits.Length == 0);
+            session.ApplyHits(new StaticVoidHitFrame { roomId = session.roomId, rows = new[] {
+                new StaticVoidHitState { target = "creature", who = session.roomId, state = "stagger", seq = 2 } } });
+            Check(uri+" keeps the room's hits", session.TryHit("creature", session.roomId, out var hit) && hit.state == "stagger" && hit.seq == 2 &&
+                !session.TryHit("player", session.roomId, out _));
             session.ApplyMotion(Row(session,.25,0,0));
             Walk(uri+" walk west",yaw:270,sequence:1,mx:-1000,mz:0);
             Walk(uri+" keep walking",yaw:270,sequence:2,mx:-1000,mz:0);
@@ -138,6 +165,7 @@ class Dispatch
             Frame(uri+" disconnected");
             Walk(uri+" no walking after disconnect",yaw:0);
             Check(uri+" disconnect clears shots", session.Shots.Length == 0);
+            Check(uri+" disconnect clears hits", session.Hits.Length == 0);
             Time.deltaTime = .016f;
         }
         Environment.ExitCode = failures == 0 ? 0 : 1;

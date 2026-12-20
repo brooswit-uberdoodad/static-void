@@ -94,6 +94,10 @@ namespace StaticVoid
     /// speed and facing from how they move, attack on a swing the server
     /// confirmed (CharacterEvents.ConfirmedSwing), hurt when health drops,
     /// death at zero health. A creature attacks when a player next to it is hurt.
+    /// Hit reactions the server rolled play as flinch, stagger or knockdown
+    /// (held for as long as it lasts), falling back to hurt on a rig without
+    /// them; a landed bash or kick plays on the attacker, and a raised shield
+    /// holds the block pose.
     public sealed class StaticVoidCharacterDriver : MonoBehaviour
     {
         public StaticVoidRoomSession session;
@@ -110,7 +114,7 @@ namespace StaticVoid
         void Start() { Bind(); }
         void OnDisable()
         {
-            if (bound != null) { bound.StateChanged -= Apply; bound.ItemsChanged -= ItemsChanged; }
+            if (bound != null) { bound.StateChanged -= Apply; bound.ItemsChanged -= ItemsChanged; bound.HitsChanged -= HitsChanged; }
             bound = null;
             StaticVoidShots.Released -= Release;
         }
@@ -118,10 +122,13 @@ namespace StaticVoid
         void Bind()
         {
             if (session == null || bound == session) return;
-            if (bound != null) { bound.StateChanged -= Apply; bound.ItemsChanged -= ItemsChanged; }
+            if (bound != null) { bound.StateChanged -= Apply; bound.ItemsChanged -= ItemsChanged; bound.HitsChanged -= HitsChanged; }
             bound = session;
             bound.StateChanged += Apply;
             bound.ItemsChanged += ItemsChanged;
+            bound.HitsChanged += HitsChanged;
+            hitSeq.Clear();
+            foreach (var h in bound.Hits) if (!string.IsNullOrEmpty(h.key)) hitSeq[h.key] = h.seq;
             Apply(new StaticVoidRoomSnapshot { roomId = session.RoomId, players = session.Players, entities = session.Entities });
         }
 
@@ -141,8 +148,52 @@ namespace StaticVoid
             foreach (var p in latest?.players ?? Array.Empty<StaticVoidPlayerState>())
             {
                 if (string.IsNullOrEmpty(p.identity)) continue;
-                StaticVoidCharacters.Find(StaticVoidCharacters.Player, p.identity)?.Apply(StaticVoidCharacters.LookFor(p, bound));
+                var c = StaticVoidCharacters.Find(StaticVoidCharacters.Player, p.identity);
+                if (c == null) continue;
+                c.Apply(StaticVoidCharacters.LookFor(p, bound));
+                c.SetGuarding(bound != null && bound.TryStance(p.identity, out var stance) && stance.blocking);
             }
+        }
+
+        // A new reaction (a new row, or its seq went up) plays once. Rows
+        // already there when the driver binds or a room's first frame arrives
+        // may be over, so they only set the starting numbers.
+        readonly Dictionary<string, uint> hitSeq = new Dictionary<string, uint>();
+        void HitsChanged(StaticVoidHitFrame frame)
+        {
+            if (frame == null) return;
+            var rows = frame.rows ?? Array.Empty<StaticVoidHitState>();
+            var present = new HashSet<string>();
+            foreach (var h in rows)
+            {
+                if (string.IsNullOrEmpty(h.key)) continue;
+                present.Add(h.key);
+                bool known = hitSeq.TryGetValue(h.key, out var before);
+                hitSeq[h.key] = h.seq;
+                if (frame.initial || (known && h.seq == before)) continue;
+                var kind = h.target == "creature" ? StaticVoidCharacters.Creature : StaticVoidCharacters.Player;
+                var c = StaticVoidCharacters.Find(kind, h.who);
+                if (c != null) PlayReaction(c, h.state, (float)(h.duration / 1e6));
+                if ((h.cause == "bash" || h.cause == "kick") && !string.IsNullOrEmpty(h.by))
+                {
+                    var attacker = StaticVoidCharacters.Find(StaticVoidCharacters.Player, h.by);
+                    if (attacker != null) attacker.Play(attacker.Has(h.cause) ? h.cause : "attack");
+                }
+            }
+            // A target whose row went (dead, left, a new creature) starts again from nothing.
+            var gone = new List<string>();
+            foreach (var key in hitSeq.Keys) if (!present.Contains(key)) gone.Add(key);
+            foreach (var key in gone) hitSeq.Remove(key);
+        }
+
+        internal static bool IsReaction(string state) => state == "flinch" || state == "stagger" || state == "knockdown";
+
+        // flinch, stagger or knockdown (held down for its duration), or hurt on
+        // a rig without that clip. A shove with no reaction (a kick) is a hurt.
+        static void PlayReaction(VoxelCharacter c, string state, float seconds)
+        {
+            if (IsReaction(state) && c.Has(state)) c.Play(state, state == "knockdown" ? seconds : 0);
+            else c.Play("hurt", state == "knockdown" ? seconds : 0);
         }
 
         readonly HashSet<VoxelCharacter> synced = new HashSet<VoxelCharacter>();
@@ -163,7 +214,7 @@ namespace StaticVoid
                 if (known && e.health < before) creatureHit = true;
                 if (c == null) continue;
                 c.SetDead(e.health == 0);
-                if (known && e.health < before && e.health > 0) c.Play("hurt");
+                if (known && e.health < before && e.health > 0 && !IsReaction(c.State)) c.Play("hurt");
             }
             steps.Clear();
             foreach (var p in snapshot.players ?? Array.Empty<StaticVoidPlayerState>())
@@ -180,7 +231,8 @@ namespace StaticVoid
                 if (c == null) continue;
                 c.Apply(StaticVoidCharacters.LookFor(p, bound));
                 c.SetDead(p.health == 0);
-                if (known && p.health < was.health && p.health > 0) c.Play("hurt");
+                c.SetGuarding(bound != null && bound.TryStance(p.identity, out var stance) && stance.blocking);
+                if (known && p.health < was.health && p.health > 0 && !IsReaction(c.State)) c.Play("hurt");
             }
             var swinger = CharacterEvents.ConfirmedSwing(steps, creatureHit);
             if (swinger == null) return;
@@ -216,6 +268,7 @@ namespace StaticVoid
                     if (p.identity != id) continue;
                     c.Apply(StaticVoidCharacters.LookFor(p, bound));
                     c.SetDead(p.health == 0);
+                    c.SetGuarding(bound != null && bound.TryStance(p.identity, out var guard) && guard.blocking);
                 }
             else if (kind == StaticVoidCharacters.Creature)
                 foreach (var e in latest.entities ?? Array.Empty<StaticVoidEntityState>())

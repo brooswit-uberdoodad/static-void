@@ -29,6 +29,7 @@ mergeInto(LibraryManager.library, {
           onWindow: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnWindow', String(frame)); },
           onClearWorld: function () { SendMessage(gameObject, 'StaticVoidSession_OnClearWorld', ''); },
           onItems: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnItems', JSON.stringify(frame || {})); },
+          onHits: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnHits', JSON.stringify(frame || {})); },
           onError: function (error) { SendMessage(gameObject, 'StaticVoidSession_OnError', String(error || 'session error')); }
         });
       } catch (error) { SendMessage(gameObject, 'StaticVoidSession_OnError', String(error)); }
@@ -118,6 +119,14 @@ mergeInto(LibraryManager.library, {
   StaticVoidSession_Shoot: function (gameObjectPtr, sequence, ax, ay, az) {
     var adapter = globalThis.StaticVoidSpacetimeBridge;
     if (adapter && typeof adapter.shootIntent === 'function') adapter.shootIntent(UTF8ToString(gameObjectPtr), sequence >>> 0, ax | 0, ay | 0, az | 0);
+  },
+  StaticVoidSession_Bash: function (gameObjectPtr, sequence, ax, az) {
+    var adapter = globalThis.StaticVoidSpacetimeBridge;
+    if (adapter && typeof adapter.bashIntent === 'function') adapter.bashIntent(UTF8ToString(gameObjectPtr), sequence >>> 0, ax | 0, az | 0);
+  },
+  StaticVoidSession_SetBlocking: function (gameObjectPtr, blocking) {
+    var adapter = globalThis.StaticVoidSpacetimeBridge;
+    if (adapter && typeof adapter.setBlocking === 'function') adapter.setBlocking(UTF8ToString(gameObjectPtr), !!blocking);
   },
   StaticVoidSession_Disconnect: function (gameObjectPtr) {
     if (globalThis.StaticVoidPending) globalThis.StaticVoidPending.delete(UTF8ToString(gameObjectPtr));

@@ -48,7 +48,45 @@ chunks loaded around the room's players.
   the reducers with `fixtures/archery-rules.ts`.
 * While a live creature has a live player, a scheduled turn runs every
   `turnMicros`: one counter against the last player who hit it, or one
-  cardinal step from `entityStep`.
+  cardinal step from `entityStep`. A creature in a hit reaction skips its turns.
+* Hit reactions (`impact.ts`). Every damaging hit that leaves its target alive
+  (a swing, a shot, a bash or kick, the creature's counter) may roll one
+  reaction on the server: a flinch (interrupts), a stagger (interrupts and
+  knocks the target a cell straight back from where the hit came) or a
+  knockdown (puts it down: a player can't walk, step or act, a creature skips
+  its turns). The game's optional `reactionOdds(hit)` turns
+  `{ratio, impact, damage, health, cause, weapon}` into
+  `{flinch?, stagger?, knockdown?}` chances (each 0 to 1, together at most 1);
+  `ratio` is the damage dealt divided by the target's health just before the
+  hit, not its maximum, and `impact` is the attack's Impact, which raises the
+  odds without dealing more damage. Without the hook there are no reactions.
+  A roll goes through one explicit table, never an additive rule: from
+  normal the rolled reaction applies; while flinching a flinch escalates to a
+  stagger and a stagger or knockdown is a knockdown; while staggered a flinch
+  is ignored and a stagger or knockdown is a knockdown; knockdown is the cap.
+  No reaction changes nothing, and once a reaction's window ends the normal
+  row applies again. `reactionMicros` sets each window (defaults 0.3 s, 0.6 s
+  and 1.5 s); a roll that leaves the state as it is keeps the window it had
+  (how long repeated knockdowns last is not decided yet). A lethal hit is a
+  death, never a reaction. Impact comes from item data (`impact`, a mace's
+  +1), a shot's `impact`, or the Bash control.
+* The Bash control, `bashIntent(sequence, ax, az)`: one button. While a
+  blocking item (a shield) is raised it is a shield bash (Impact 1, plus the
+  shield's own `impact`); otherwise, with both feet on the ground, a forward
+  kick (Impact 2) that shoves the target a cell back. Neither deals damage by
+  default; the game's optional `bash` export changes `{impact, damage, shove,
+  reach, arc, cooldownMicros}` for `shield` and `kick`. It reaches the room's
+  creature within `reach` cells in front of the facing `ax, az`, shares the
+  action sequence and recovery with `actionIntent`, and a bash that meets
+  nobody still recovers. `setBlocking({blocking})` raises or lowers a drawn
+  blocking item (refused with none; holstering lowers it); it changes the
+  Bash control and the stance only, not damage taken.
+* View `hit_states_in_my_room`: each target's latest reaction in the room
+  (`target` creature or player, `who`, `by`, `state`, `cause`, a `seq` that
+  goes up with each new reaction or shove, its `duration` and where the hit
+  came from), never the recovery clock. `impact.test.cjs` checks the table and
+  the numbers; `reactions.test.cjs` runs the reducers with
+  `fixtures/impact-rules.ts`.
 * Views `players_in_my_room` and `entity_in_my_room` are sender-scoped. Player
   rows carry position and game state, never connections or server clocks.
 * `NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/combat.test.cjs` compiles
@@ -66,7 +104,7 @@ A game opts in by exporting item data from its `rules.ts` (see
 `fixtures/item-rules.ts`); without an `items` export the module has no items
 and nothing below runs. `items.ts` holds the checks; it never copies an item.
 
-* `items`: item id → `{slots?, hand?, dual?, equipment?, twoHandedEquipment?, pierce?, cleave?}`.
+* `items`: item id → `{slots?, hand?, dual?, equipment?, twoHandedEquipment?, pierce?, cleave?, impact?, block?}`.
   `slots` are armour and accessory slots from `equipmentSlots` (a quiver goes
   in an ammo slot and is never held). `hand` is how it is held in a weapon kit:
   `one`, `versatile` (one hand, or two while the off hand is empty), `two` (the
@@ -77,7 +115,9 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   sweep or arrow passes through before it stops at the next; 0 hits one) and
   `cleave` (how far the swing's angle widens past the narrow front arc; 0 is
   the baseline) are whole numbers 0 to 16 kept for the game's combat rules;
-  this module only checks them.
+  this module only checks them. `impact` (0 to 16) is the Impact a drawn
+  main-hand weapon adds to its hits (a shield's adds to a shield bash), and
+  `block` marks a held item that can be raised to block.
 * `equipmentSlots` (armour and accessories), `backpackSize` (1 to 64, default
   24) and `roomItems(origin, ground)`: items lying on open ground when a room
   is hosted or moves to a new world (at most 32).
@@ -114,13 +154,20 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   when they return. A new host or a new world replaces only the ground items.
 * Views: `items_in_my_room` (ground items and everyone's worn and held items),
   `my_backpack` (only my backpack) and `stance_in_my_room` (each player's
-  active kit, drawn state, grip, `twoHanded` and `handsFree`), so first- and
-  third-person views agree.
+  active kit, drawn state, grip, `twoHanded`, `handsFree` and `blocking`), so
+  first- and third-person views agree.
 * Unity: the browser adapter subscribes to those views on their own (only when
   the game passes `onItems`; a server without them fails only that query set)
   and sends one item frame per transaction, ids as decimal strings.
   `StaticVoidRoomSession` raises `ItemsChanged` and has `PickUp`, `MoveItem`,
-  `DropItem`, `SetKit`, `SetDrawn`, `SetGrip`, `TryStance` and `HandsFree`.
+  `DropItem`, `SetKit`, `SetDrawn`, `SetGrip`, `SetBlocking`, `TryStance`,
+  `HandsFree` and `Blocking`. For reactions it has `SendBash(sequence,
+  facing)`, `Hits`, `TryHit` and `HitsChanged` (only for a game whose adapter
+  passes `onHits`); `StaticVoidCharacterDriver` plays a new reaction as the
+  rig's `flinch`, `stagger` or `knockdown` clip (a knockdown held for as long
+  as it lasts; `hurt` on a rig without them), a landed bash or kick as the
+  attacker's `bash` or `kick` (else `attack`), and a raised shield as the
+  rig's `block` pose on its arms.
   `StaticVoidInventory.Install(itemsJson)` adds the equipment screen to each
   session: ground items drawn where they lie, a pick-up prompt in reach, armour
   slots laid out from the game's JSON, both kits, the backpack, rebindable keys

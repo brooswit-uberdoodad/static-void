@@ -20,6 +20,7 @@ namespace StaticVoid
         private StaticVoidNpcFrame npcs;
         private StaticVoidItemsFrame items;
         private StaticVoidShotState[] shots = Array.Empty<StaticVoidShotState>();
+        private StaticVoidHitState[] hits = Array.Empty<StaticVoidHitState>();
 
         // The endpoint survives disconnect: wait for reconnect instead of predicting locally.
         internal bool UsesAuthoritativeMovement => !string.IsNullOrEmpty(databaseUri);
@@ -38,6 +39,11 @@ namespace StaticVoid
         /// never sends any; on leaving or disconnecting the list empties.
         public StaticVoidShotState[] Shots => shots;
         public event Action<StaticVoidShotFrame> ShotsChanged;
+        /// Each target's latest hit reaction in the room (flinch, stagger,
+        /// knockdown, or a bash or kick shove). A server without hit
+        /// reactions never sends any; on leaving or disconnecting it empties.
+        public StaticVoidHitState[] Hits => hits;
+        public event Action<StaticVoidHitFrame> HitsChanged;
         /// The NPCs resident in the room, whenever they change. A server
         /// without spawn lists never sends one.
         public event Action<StaticVoidNpcFrame> NpcsChanged;
@@ -63,6 +69,19 @@ namespace StaticVoid
         /// Whether this player's hands are free for ledges, mantling and
         /// climbing: true with nothing drawn, or with no item stance at all.
         public bool HandsFree => !TryStance(state.Identity, out var mine) || mine.handsFree;
+
+        /// Whether this player has a blocking item raised.
+        public bool Blocking => TryStance(state.Identity, out var mine) && mine.blocking;
+
+        /// A target's latest hit reaction: a creature by its room id, a player by identity.
+        public bool TryHit(string target, string who, out StaticVoidHitState hit)
+        {
+            hit = default(StaticVoidHitState);
+            if (string.IsNullOrEmpty(who)) return false;
+            foreach (var candidate in hits)
+                if (candidate.target == target && candidate.who == who) { hit = candidate; return true; }
+            return false;
+        }
 
         /// This player's latest row from the server, once it has sent one.
         internal bool TryLocalMotion(out StaticVoidMotionState row)
@@ -109,6 +128,7 @@ namespace StaticVoid
             items = null;
             MotionVersion++;
             ClearShots();
+            ClearHits();
             ClearNpcs();
 #if UNITY_WEBGL && !UNITY_EDITOR
             StaticVoidSessionBridge.JoinRoom(name, requestedRoomId);
@@ -161,6 +181,38 @@ namespace StaticVoid
                 Math.Abs(mx) > StaticVoidWalk.InputScale || Math.Abs(mz) > StaticVoidWalk.InputScale) return;
 #if UNITY_WEBGL && !UNITY_EDITOR
             StaticVoidSessionBridge.Step(name, sequence, mx, mz, act);
+#endif
+        }
+
+        /// The Bash control: a shield bash while blocking with a shield, else a
+        /// kick with both feet on the ground. direction: the way the player
+        /// faces in this scene's space (only its flat part counts). It shares
+        /// the action sequence with SendActionIntent; the server decides
+        /// which bash it is and whether it lands.
+        public void SendBash(uint sequence, Vector3 direction)
+        {
+            if (!bridgeConnected || sequence == 0) return;
+            if (world != null) direction = world.transform.InverseTransformDirection(direction);
+            direction.y = 0f;
+            int ax = 0, az = 0;
+            if (direction.sqrMagnitude > 1e-12f)
+            {
+                direction /= Mathf.Max(Mathf.Abs(direction.x), Mathf.Abs(direction.z));
+                ax = Mathf.RoundToInt(direction.x * AimScale); az = Mathf.RoundToInt(direction.z * AimScale);
+            }
+#if UNITY_WEBGL && !UNITY_EDITOR
+            StaticVoidSessionBridge.Bash(name, sequence, ax, az);
+#endif
+        }
+
+        /// Raise or lower a blocking item (a shield) in the drawn kit. The
+        /// server refuses it with nothing drawn that blocks; the next item
+        /// frame's stance shows the result.
+        public void SetBlocking(bool blocking)
+        {
+            if (!bridgeConnected) return;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            StaticVoidSessionBridge.SetBlocking(name, blocking ? 1 : 0);
 #endif
         }
 
@@ -251,6 +303,7 @@ namespace StaticVoid
             ClearNpcs();
             if (items != null) { items = null; ItemsChanged?.Invoke(new StaticVoidItemsFrame()); }
             ClearShots();
+            ClearHits();
             if (world != null) world.ClearWorld(string.Empty);
             StateChanged?.Invoke(new StaticVoidRoomSnapshot { players = state.Players });
         }
@@ -338,6 +391,26 @@ namespace StaticVoid
             ShotsChanged?.Invoke(new StaticVoidShotFrame { roomId = roomId, rows = shots });
         }
 
+        public void StaticVoidSession_OnHits(string payload)
+        {
+            ApplyHits(JsonUtility.FromJson<StaticVoidHitFrame>(payload));
+        }
+
+        internal void ApplyHits(StaticVoidHitFrame frame)
+        {
+            if (!bridgeConnected || frame == null || string.IsNullOrEmpty(frame.roomId) || frame.roomId != roomId) return;
+            if (frame.rows == null) frame.rows = Array.Empty<StaticVoidHitState>();
+            hits = frame.rows;
+            HitsChanged?.Invoke(frame);
+        }
+
+        private void ClearHits()
+        {
+            if (hits.Length == 0) return;
+            hits = Array.Empty<StaticVoidHitState>();
+            HitsChanged?.Invoke(new StaticVoidHitFrame { roomId = roomId, rows = hits, initial = true });
+        }
+
         public void StaticVoidSession_OnWindow(string frame)
         {
             if (world != null && bridgeConnected) world.ApplyWindow(frame);
@@ -369,6 +442,8 @@ namespace StaticVoid
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_SetDrawn")] internal static extern void SetDrawn(string gameObject, int drawn);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_SetGrip")] internal static extern void SetGrip(string gameObject, int twoHanded);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Shoot")] internal static extern void Shoot(string gameObject, uint sequence, int ax, int ay, int az);
+            [DllImport("__Internal", EntryPoint = "StaticVoidSession_Bash")] internal static extern void Bash(string gameObject, uint sequence, int ax, int az);
+            [DllImport("__Internal", EntryPoint = "StaticVoidSession_SetBlocking")] internal static extern void SetBlocking(string gameObject, int blocking);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Disconnect")] internal static extern void Disconnect(string gameObject);
 #else
             internal static void Connect(string gameObject, string uri, string database, string pageTemplate) { }
@@ -384,6 +459,8 @@ namespace StaticVoid
             internal static void SetDrawn(string gameObject, int drawn) { }
             internal static void SetGrip(string gameObject, int twoHanded) { }
             internal static void Shoot(string gameObject, uint sequence, int ax, int ay, int az) { }
+            internal static void Bash(string gameObject, uint sequence, int ax, int az) { }
+            internal static void SetBlocking(string gameObject, int blocking) { }
             internal static void Disconnect(string gameObject) { }
 #endif
         }

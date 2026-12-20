@@ -115,10 +115,12 @@ assert.deepEqual(pieces.map(h=>h.key),whole.hits.map(h=>h.key))
 near(stop,whole.stop,'stops at the same time')
 
 // A game's numbers are checked; defaults fill the rest.
-assert.deepEqual(checkShot({speed:30,range:20}),{speed:30,range:20,pierce:0,gravity:0,damage:1,cooldownMicros:0n,kind:'arrow'})
+assert.deepEqual(checkShot({speed:30,range:20}),{speed:30,range:20,pierce:0,gravity:0,damage:1,cooldownMicros:0n,kind:'arrow',impact:0})
+assert.equal(checkShot({speed:30,range:20,impact:3}).impact,3,'a bow may add Impact')
 for(const bad of [{speed:0,range:5},{speed:30,range:0},{speed:30,range:5,pierce:1.5},{speed:30,range:5,pierce:-1},
   {speed:1e9,range:5},{speed:30,range:1e9},{speed:NaN,range:5},{speed:30,range:5,cooldownMicros:-1n},
-  {speed:30,range:5,damage:.5},{speed:30,range:5,gravity:-1}])
+  {speed:30,range:5,damage:.5},{speed:30,range:5,gravity:-1},
+  {speed:30,range:5,impact:1.5},{speed:30,range:5,impact:-1},{speed:30,range:5,impact:17}])
   assert.equal(checkShot(bad),undefined,JSON.stringify(bad,(k,v)=>typeof v==='bigint'?String(v):v))
 assert.equal(checkShot(undefined),undefined)
 near(flightTime({speed:30,range:15}),.5,'flight time')

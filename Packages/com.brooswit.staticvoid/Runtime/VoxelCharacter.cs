@@ -151,8 +151,9 @@ namespace StaticVoid
         string baseState = "idle", fromState;
         float baseTime, fromTime, fade = 1;
         string overlayState;
-        float overlayTime;
-        bool dead, crouching;
+        float overlayTime, overlayHold;
+        bool dead, crouching, guarding;
+        float guardWeight;
         public float Speed { get; set; }
 
         public static VoxelCharacter Create(CharacterLibrary library, string rigId, Transform parent, string name, int layer = 0)
@@ -260,18 +261,30 @@ namespace StaticVoid
         public bool HasSocket(string name) => sockets.ContainsKey(name);
 
         /// One-shot states (attack, hurt, jump) play over the locomotion.
-        public void Play(string state)
+        /// hold: seconds to stay in it at least; a clip shorter than that
+        /// keeps its last pose until then (a knockdown lies down for as long
+        /// as the server says it lasts).
+        public void Play(string state, float hold = 0)
         {
             if (dead || Clip(state) == null) return;
             overlayState = state;
             overlayTime = 0;
+            overlayHold = Mathf.Max(0, hold);
         }
+
+        /// Whether this character's rig has a clip for a state.
+        public bool Has(string state) => Clip(state) != null;
+
+        /// A raised guard (a blocking shield): the rig's block pose held over
+        /// the locomotion, under any one-shot. No block clip, no pose.
+        public void SetGuarding(bool value) => guarding = value;
 
         public void SetDead(bool value)
         {
             if (dead == value) return;
             dead = value;
             overlayState = null;
+            overlayHold = 0;
             SetBase(dead ? "death" : "idle");
         }
 
@@ -316,8 +329,10 @@ namespace StaticVoid
             {
                 overlayTime += dt;
                 var c = Clip(overlayState);
-                if (c == null || overlayTime >= Mathf.Max(c.length, .01f)) overlayState = null;
+                if (c == null || overlayTime >= Mathf.Max(c.length, overlayHold, .01f)) overlayState = null;
             }
+            var guardClip = Clip("block");
+            guardWeight = Mathf.MoveTowards(guardWeight, guarding && !dead && guardClip != null ? 1 : 0, dt / .12f);
             for (int i = 0; i < boneList.Length; i++)
             {
                 var name = boneList[i].name;
@@ -327,10 +342,16 @@ namespace StaticVoid
                     rot = Quaternion.Slerp(r0, rot, fade);
                     pos = Vector3.Lerp(p0, pos, fade);
                 }
+                // Only the bones the block clip poses (its arms): the legs keep walking.
+                if (guardWeight > 0 && Tracks(guardClip, name) && Sample(guardClip, name, guardClip.loop ? baseTime : guardClip.length, out var rg, out var pg))
+                {
+                    rot = Quaternion.Slerp(rot, rg, guardWeight);
+                    pos = Vector3.Lerp(pos, pg, guardWeight);
+                }
                 var overlay = Clip(overlayState);
                 if (overlay != null && Sample(overlay, name, overlayTime, out var ro, out var po))
                 {
-                    float len = Mathf.Max(overlay.length, .01f);
+                    float len = Mathf.Max(overlay.length, overlayHold, .01f);
                     float w = Mathf.Clamp01(Mathf.Min(overlayTime / .06f, (len - overlayTime) / .1f));
                     rot = Quaternion.Slerp(rot, ro, w);
                     pos = Vector3.Lerp(pos, po, w);
@@ -363,6 +384,13 @@ namespace StaticVoid
             if (track.positions != null && track.positions.Length >= times.Length * 3)
                 pos = Vector3.Lerp(Key(track.positions, a), Key(track.positions, b), u);
             return true;
+        }
+
+        static bool Tracks(ClipData clip, string bone)
+        {
+            if (clip?.tracks == null) return false;
+            foreach (var t in clip.tracks) if (t != null && t.bone == bone && t.times != null && t.times.Length > 0) return true;
+            return false;
         }
 
         static Vector3 Key(float[] values, int i) => new Vector3(values[i * 3], values[i * 3 + 1], values[i * 3 + 2]);

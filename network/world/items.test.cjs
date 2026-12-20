@@ -78,7 +78,7 @@ for (const i of all()) spawned.add(i.id)
 assert.equal(all().length,8,'eight known items placed, the unknown one skipped')
 assert.ok(ground().every(i=>i.roomId==='alpha'))
 api.joinRoom(b,{roomId:'alpha',intent:'join'})
-assert.deepEqual(stance(a),{identity:ids.A,roomId:'alpha',activeKit:0,drawn:false,gripMask:0,twoHanded:false,handsFree:true})
+assert.deepEqual(stance(a),{identity:ids.A,roomId:'alpha',activeKit:0,drawn:false,gripMask:0,twoHanded:false,handsFree:true,blocking:false})
 assert.equal(api.itemsInMyRoom(b).length,8,'everyone in the room sees the ground items')
 intact('host')
 

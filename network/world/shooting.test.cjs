@@ -29,7 +29,7 @@ const moduleErrors=ts.getPreEmitDiagnostics(moduleCheck)
 assert.equal(moduleErrors.length,0,ts.formatDiagnostics(moduleErrors,{getCanonicalFileName:f=>f,getCurrentDirectory:()=>out,getNewLine:()=>'\n'}))
 
 const {api,client,timer,db,survey}=require('./test-module.cjs')(out)
-const ids={}, id=name=>ids[name]??={name,isEqual(o){return o===this}}
+const ids={}, id=name=>ids[name]??={name,isEqual(o){return o===this},toHexString(){return 'c0ffee'+name}}
 const a=client(id('A')), b=client(id('B')), c=client(id('C'))
 const at=(p,micros)=>{p.timestamp.microsSinceUnixEpoch=micros}
 const me=p=>db.player.identity.find(p.sender)
