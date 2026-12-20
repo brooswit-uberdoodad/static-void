@@ -76,7 +76,8 @@ chunks loaded around the room's players.
   kick (Impact 2) that shoves the target a cell back. Neither deals damage by
   default; the game's optional `bash` export changes `{impact, damage, shove,
   reach, arc, cooldownMicros}` for `shield` and `kick`. It reaches the room's
-  creature within `reach` cells in front of the facing `ax, az`, shares the
+  creature within `reach` cells in front of the facing `ax, az` and on the
+  same floor (feet less than `BODY` apart, so not a storey up), shares the
   action sequence and recovery with `actionIntent`, and a bash that meets
   nobody still recovers. `setBlocking({blocking})` raises or lowers a drawn
   blocking item (refused with none; holstering lowers it); it changes the
@@ -167,7 +168,11 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   rig's `flinch`, `stagger` or `knockdown` clip (a knockdown held for as long
   as it lasts; `hurt` on a rig without them), a landed bash or kick as the
   attacker's `bash` or `kick` (else `attack`), and a raised shield as the
-  rig's `block` pose on its arms.
+  rig's `block` pose on its arms. `KnockedDown` is true while the server
+  holds this player's own knockdown (timed from when it arrived);
+  `StaticVoidFirstPerson` then drops the steps it predicted that the server
+  hasn't applied, settles on the server's row and sends nothing, held keys
+  included, until it ends.
   `StaticVoidInventory.Install(itemsJson)` adds the equipment screen to each
   session: ground items drawn where they lie, a pick-up prompt in reach, armour
   slots laid out from the game's JSON, both kits, the backpack, rebindable keys

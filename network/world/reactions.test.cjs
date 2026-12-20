@@ -205,6 +205,13 @@ assert.deepEqual({...lastSeen()},{ratio:0,impact:2,damage:0,health:7,cause:'bash
 assert.equal(creatureHit().state,'knockdown'); assert.equal(creatureHit().cause,'bash')
 assert.deepEqual([slime().x,slime().z],[bashFrom.x,bashFrom.z],'a shield bash shoves nothing')
 db.motion.identity.update({...db.motion.identity.find(a.sender),vy:0})
+// Reach is on the same floor: the same x, z a storey up meets nobody.
+at(a,clock+=1_000_000n)
+const seenLow=rules.seen.length, upSeq=me(a).actionSeq
+db.motion.identity.update({...db.motion.identity.find(a.sender),y:2.5})
+bash(a,1,0)
+assert.equal(rules.seen.length,seenLow,'a bash a storey up misses'); assert.equal(me(a).actionSeq,upSeq+1)
+db.motion.identity.update({...db.motion.identity.find(a.sender),y:0})
 
 // A mace hit carries the mace's Impact; a sword's carries none.
 at(a,clock=creatureHit().until+1n)
@@ -223,4 +230,4 @@ assert.ok(hitOf('player:c0ffeeA'),'a finished reaction stays until replaced')
 api.leave(a)
 assert.equal(hitOf('player:c0ffeeA'),undefined)
 
-console.log('PASS reactions: Impact and health-share odds, flinch→stagger→knockdown table, no downgrade, cap, window reset, knockback, view, player knockdown stops walking and actions, lethal hit is death, kick shoves, shield bash while blocking, bash recovery and miss, no kick in the air, mace Impact')
+console.log('PASS reactions: Impact and health-share odds, flinch→stagger→knockdown table, no downgrade, cap, window reset, knockback, view, player knockdown stops walking and actions, lethal hit is death, kick shoves, shield bash while blocking, bash recovery and miss, no bash across floors, no kick in the air, mace Impact')

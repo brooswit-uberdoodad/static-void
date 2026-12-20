@@ -44,6 +44,17 @@ namespace StaticVoid
         /// reactions never sends any; on leaving or disconnecting it empties.
         public StaticVoidHitState[] Hits => hits;
         public event Action<StaticVoidHitFrame> HitsChanged;
+        // This player's own knockdown, as the server rolled it: the server
+        // takes their inputs without moving them until the window ends. The
+        // row carries the window's length, not its clock, so it runs from
+        // when the reaction arrived (a little after the server's, never
+        // before). KnockdownVersion goes up at each new one.
+        private uint localHitSeq;
+        private bool localHitKnown;
+        internal float KnockedDownUntil { get; private set; } = float.NegativeInfinity;
+        internal int KnockdownVersion { get; private set; }
+        /// Whether this player is in a knockdown the server is still holding.
+        public bool KnockedDown => Time.time < KnockedDownUntil;
         /// The NPCs resident in the room, whenever they change. A server
         /// without spawn lists never sends one.
         public event Action<StaticVoidNpcFrame> NpcsChanged;
@@ -401,11 +412,35 @@ namespace StaticVoid
             if (!bridgeConnected || frame == null || string.IsNullOrEmpty(frame.roomId) || frame.roomId != roomId) return;
             if (frame.rows == null) frame.rows = Array.Empty<StaticVoidHitState>();
             hits = frame.rows;
+            NoteOwnReaction(frame);
             HitsChanged?.Invoke(frame);
+        }
+
+        // A new reaction on this player (not a room's first frame, whose rows
+        // may be over): a knockdown starts its window, anything else ends it.
+        private void NoteOwnReaction(StaticVoidHitFrame frame)
+        {
+            bool found = false;
+            StaticVoidHitState mine = default(StaticVoidHitState);
+            foreach (var row in frame.rows)
+                if (row.target == "player" && !string.IsNullOrEmpty(row.who) && row.who == Identity) { mine = row; found = true; break; }
+            if (!found) { localHitKnown = false; KnockedDownUntil = float.NegativeInfinity; return; }
+            bool fresh = !frame.initial && (!localHitKnown || mine.seq != localHitSeq);
+            localHitKnown = true;
+            localHitSeq = mine.seq;
+            if (!fresh) return;
+            if (mine.state == "knockdown")
+            {
+                KnockedDownUntil = Time.time + (float)(mine.duration / 1e6);
+                KnockdownVersion++;
+            }
+            else KnockedDownUntil = float.NegativeInfinity;
         }
 
         private void ClearHits()
         {
+            localHitKnown = false;
+            KnockedDownUntil = float.NegativeInfinity;
             if (hits.Length == 0) return;
             hits = Array.Empty<StaticVoidHitState>();
             HitsChanged?.Invoke(new StaticVoidHitFrame { roomId = roomId, rows = hits, initial = true });

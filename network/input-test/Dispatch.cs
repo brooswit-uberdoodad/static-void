@@ -159,6 +159,27 @@ class Dispatch
             Call("Follow");
             Check(uri+" jump snaps", Field("x") == 20 && Field("offsetX") == 0, "x="+Field("x"));
             Walk(uri+" numbering continues after a jump",yaw:0,sequence:30,mx:0,mz:1000);
+            // A knockdown on this player: the server takes inputs without
+            // moving them, so the client drops what it predicted, sends
+            // nothing while the key is held, and walks on once it ends. A
+            // room's first frame only sets where things stand.
+            Func<uint,bool,StaticVoidHitFrame> downed = (seq,initial) => new StaticVoidHitFrame { roomId = session.roomId, initial = initial,
+                rows = new[] { new StaticVoidHitState { target = "player", who = session.Identity, state = "knockdown", seq = seq, duration = 300000 } } };
+            session.ApplyHits(downed(1,true));
+            Check(uri+" an old knockdown is not a new one", !session.KnockedDown);
+            session.ApplyHits(downed(1,false));
+            Check(uri+" the same knockdown again is not a new one", !session.KnockedDown);
+            session.ApplyHits(downed(2,false));
+            Check(uri+" knocked down", session.KnockedDown);
+            Walk(uri+" knocked down: held keys send nothing",yaw:0);
+            Check(uri+" knockdown drops predicted steps", Field("z") == 20 && Field("x") == 20, "z="+Field("z"));
+            session.ApplyMotion(Row(session,20,20,30,1));
+            Call("Follow");
+            Walk(uri+" still knocked down",yaw:0);
+            Check(uri+" no pull back during a knockdown", Field("z") == 20, "z="+Field("z"));
+            Time.time += .3f;
+            Check(uri+" knockdown ends", !session.KnockedDown);
+            Walk(uri+" held keys walk on after a knockdown",yaw:0,sequence:31,mx:0,mz:1000);
             session.ApplyMotion(Row(session,0,0,0));
             Walk(uri+" a new join numbers from one",yaw:0,sequence:1,mx:0,mz:1000);
             session.Disconnect();

@@ -5,7 +5,7 @@
 import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx} from 'spacetimedb/server';
 import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, towersOf, surfaceOf, heightAt, reach, rooms, seedFor, spawnsIn} from './survey';
 import {resident, type SpawnRow, type Stance} from './spawns';
-import {climb, move, cellOf, validInput, validAct, refill, held, reseat, floors, BODY, INPUT_SCALE, TICK_MICROS, BUDGET_MICROS, type Columns} from './walk';
+import {climb, move, cellOf, validInput, validAct, refill, held, reseat, floors, BODY, CROUCH, INPUT_SCALE, TICK_MICROS, BUDGET_MICROS, type Columns} from './walk';
 import {type Defs, type Held, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells} from './items';
 import {type Shot, type Target, type Vec, checkShot, aimOf, fly, flightTime, space, terrain, eyeOf, MUZZLE} from './arrow';
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type State,
@@ -1101,6 +1101,10 @@ export const bashIntent = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32()},
   const current = ctx.db.entity.roomId.find(actor.roomId);
   const at = standing(ctx, actor);
   if (!current?.health || !inFront(at.x, at.z, ax, az, current.x, current.z, move.reach, move.arc)) return;
+  // Only on the same floor: the same x, z a storey up or down is out of reach.
+  const world = arrowWorld(ctx, actor.roomId);
+  const mine = m && m.roomId === actor.roomId ? world.feet(m) : world.floor(at.x, at.z);
+  if (Math.abs(mine - world.floor(current.x, current.z)) >= BODY) return;
   const impact = move.impact + (kind === 'shield' ? holding(ctx, actor.identity)?.shieldImpact ?? 0 : 0);
   hurt(ctx, current, Math.max(0, current.health - move.damage), actor, ground(ctx, actor.roomId),
     {impact, cause:kind === 'shield' ? 'bash' : 'kick', weapon:kind, from:at, shove:move.shove});
@@ -1148,7 +1152,12 @@ function arrowWorld(ctx:Context, roomId:string) {
     return h;
   };
   const eye = (m:{x:number, z:number, y:number, vy:number, crouch:boolean, grip?:number}) => eyeOf(columns, ground, m);
-  return {solid:space(columns, ground, wall), eye,
+  // Where a walker's feet are, as eyeOf has them.
+  const feet = (m:{x:number, z:number, y:number, vy:number, crouch:boolean, grip?:number}) => {
+    const col = columns(cellOf(m.x), cellOf(m.z));
+    return !col ? (ground(m.x, m.z) ?? 0) + m.y : m.vy !== 0 || m.grip ? m.y : reseat(columns, m.x, m.z, m.y, m.crouch ? CROUCH : BODY);
+  };
+  return {solid:space(columns, ground, wall), eye, feet,
     floor:(x:number, z:number) => { const col = columns(x, z); return col ? reseat(columns, x, z, col.base) : corner(x, z) ?? 0; }};
 }
 

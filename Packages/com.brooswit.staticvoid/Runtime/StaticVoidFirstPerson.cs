@@ -51,6 +51,7 @@ namespace StaticVoid
         private int grip;
         private bool crouch, jumpPressed;
         private float clock, eyeScale = 1;
+        private int seenKnockdown;
 
         // Explicit leave only. Automatic reconnect keeps the player's view.
         internal void ResetNetworkInput()
@@ -62,6 +63,7 @@ namespace StaticVoid
             acked = 0;
             nextSequence = 1;
             pending.Clear();
+            seenKnockdown = session != null ? session.KnockdownVersion : 0;
         }
 
         private void Awake()
@@ -81,6 +83,7 @@ namespace StaticVoid
             if (Input.GetKeyDown(jumpKey)) jumpPressed = true;
             if (session != null && session.UsesAuthoritativeMovement)
             {
+                KnockdownOnset();
                 Follow();
                 if (walking) Walk(input);
                 else if (session.IsConnected && Time.time >= nextNetworkIntent &&
@@ -131,6 +134,27 @@ namespace StaticVoid
             if (dx * dx + dz * dz + dy * dy > SnapDistance * SnapDistance) { Snap(row); return; }
             // Keep the view where it is and let the difference fade out.
             x = rx; z = rz; y = ry; vy = rvy; crouch = rc; grip = rg;
+            previousX += dx; previousZ += dz; previousY += dy;
+            offsetX -= dx; offsetZ -= dz; offsetY -= dy;
+        }
+
+        // A knockdown just landed on this player. The server has stopped
+        // moving them, so inputs it hasn't applied yet will come back as
+        // steps not taken: drop them now and stand where its newest row says
+        // (the difference fades out), instead of predicting on and being
+        // pulled back through the whole reaction.
+        private void KnockdownOnset()
+        {
+            if (session.KnockdownVersion == seenKnockdown) return;
+            seenKnockdown = session.KnockdownVersion;
+            pending.Clear();
+            jumpPressed = false;
+            StaticVoidMotionState row;
+            if (!walking || !session.TryLocalMotion(out row) || row.jump != jump) return;
+            acked = Math.Max(acked, row.sequence);
+            double rx = row.x, rz = row.z, ry = row.vy != 0 ? row.y : Columns(row.x, row.z, row.y);
+            double dx = rx - x, dz = rz - z, dy = ry - y;
+            x = rx; z = rz; y = ry; vy = row.vy; crouch = row.crouch;
             previousX += dx; previousZ += dz; previousY += dy;
             offsetX -= dx; offsetZ -= dz; offsetY -= dy;
         }
@@ -220,9 +244,11 @@ namespace StaticVoid
             return world == null ? py : StaticVoidWalk.Reseat(world.Column, px, pz, py);
         }
 
-        // The server consumes a downed player's input without moving them.
+        // The server consumes a downed or knocked-down player's input without
+        // moving them, so nothing is predicted or sent until it lets go.
         private bool Downed()
         {
+            if (session.KnockedDown) return true;
             foreach (var player in session.Players)
                 if (player.identity == session.Identity) return player.health == 0;
             return false;
