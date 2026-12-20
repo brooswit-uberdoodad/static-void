@@ -24,6 +24,7 @@ mergeInto(LibraryManager.library, {
           onConnected: function (info) { SendMessage(gameObject, 'StaticVoidSession_OnConnected', JSON.stringify(info || {})); },
           onSnapshot: function (snapshot) { SendMessage(gameObject, 'StaticVoidSession_OnSnapshot', JSON.stringify(snapshot || {})); },
           onMotion: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnMotion', JSON.stringify(frame || {})); },
+          onNpcs: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnNpcs', JSON.stringify(frame || {})); },
           onWindow: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnWindow', String(frame)); },
           onClearWorld: function () { SendMessage(gameObject, 'StaticVoidSession_OnClearWorld', ''); },
           onItems: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnItems', JSON.stringify(frame || {})); },

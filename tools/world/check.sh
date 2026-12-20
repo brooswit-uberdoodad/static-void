@@ -15,6 +15,7 @@ node "$out/module/check/structures.test.cjs"
 echo 'PASS seeded Perlin, seams, bounds, rules, rotation, load order, suppression, recursion, landmarks'
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/generation.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/overlap.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/spawns.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/session.test.cjs "$out/module"
 # Row type names must not clash with generated table and view types.
 node network/world/names.test.cjs

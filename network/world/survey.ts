@@ -11,6 +11,7 @@ import { compile, type WorldPack } from './pack';
 import { layout, type Layout } from './building';
 import { towerLayout, type Tower, type Shape } from './tower';
 import { type Span, SLAB, floors } from './walk';
+import { spawnsOf, type Spawn } from './spawns';
 
 export const size = 32;
 export const maxPlayers = 4;
@@ -304,4 +305,57 @@ export function reconcile(roomId:string, seed:number, players:Iterable<Position>
   for (const [key,{cx,cz}] of wanted)
     add.push({key,roomId,payload:materialize(roomId,seed,cx,cz)});
   return {remove,add};
+}
+
+// NPCs the world pack's spawn lists put in chunk (cx,cz): every spawn point of
+// every structure placed nearby whose cell is in this chunk, rolled from the
+// room's seed, the structure instance and the point (spawns.ts). One owner per
+// point, so a spawn appears once whichever chunks are loaded and in what order.
+// A point that lands on a solid tile spawns nothing; neither does one inside
+// the origin's clearing, where players start. A caller that has just made this
+// chunk's payload may pass it, to save making it again.
+// Cells an NPC can't stand on: solid tiles, and a tower's blocks on any
+// storey (as the cell grid sees them, tilesOf), so no spawn lands in a wall.
+function standingBlocked(payload:string):Set<string> {
+  const cells = solidCells(payload);
+  const blocks = (parse(payload).cubes ?? []).filter(c => definitions.get(c.id)!.shape==='block');
+  if (!blocks.length) return cells;
+  const all = new Set(cells);
+  for (const c of blocks) all.add(c.x+','+c.z);
+  return all;
+}
+
+export function spawnsIn(roomId:string, seed:number, cx:number, cz:number, payload?:string):Spawn[] {
+  if (!rooms.includes(roomId)) throw Error('Unknown survey');
+  const lists = world.pack.spawnLists ?? {};
+  const x0 = cx*size, z0 = cz*size;
+  const owned = (c:{x:number,z:number}) => c.x>=x0 && c.x<x0+size && c.z>=z0 && c.z<z0+size;
+  const out:Spawn[] = [];
+  for (const p of placements(seed,cx,cz)) {
+    const points = world.byId.get(p.id)!.spawns;
+    if (!points?.length) continue;
+    for (const s of spawnsOf(seed, p, points, lists, (x,z) => transform(p,x,z)))
+      if (owned(s) && Math.max(Math.abs(s.x),Math.abs(s.z)) > world.keepOut) out.push(s);
+  }
+  if (!out.length) return out;
+  // Solid cells around this chunk: its own tiles and any footprint reaching in.
+  const payloads = new Map<string,Set<string>>();
+  if (payload !== undefined) payloads.set(cx+','+cz, standingBlocked(payload));
+  const solidAt = (x:number, z:number) => {
+    for (let i=Math.floor((x-reach)/size); i<=Math.floor((x+reach)/size); i++)
+      for (let j=Math.floor((z-reach)/size); j<=Math.floor((z+reach)/size); j++) {
+        const key = i+','+j;
+        if (!payloads.has(key)) payloads.set(key, standingBlocked(materialize(roomId,seed,i,j)));
+        if (payloads.get(key)!.has(x+','+z)) return true;
+      }
+    return false;
+  };
+  // Two points on one cell: the first planned (a parent before its children) keeps it.
+  const taken = new Set<string>();
+  return out.filter(s => {
+    const key = s.x+','+s.z;
+    if (taken.has(key) || solidAt(s.x,s.z)) return false;
+    taken.add(key);
+    return true;
+  });
 }

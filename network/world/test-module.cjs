@@ -20,7 +20,7 @@ module.exports = function testModule(out) {
   }
   const db = {explorer:rows('identity'),chunk:rows('key'),player:rows('identity'),lastTile:rows('identity'),
     entity:rows('roomId'),entityClock:rows('roomId'),reaction:rows('roomId'),room:rows('roomId'),
-    motion:rows('identity'),pace:rows('identity'),item:rows('id',true),stance:rows('identity')}
+    motion:rows('identity'),pace:rows('identity'),item:rows('id',true),stance:rows('identity'),npc:rows('key')}
   const last = (...args)=>args.at(-1)
   const column = new Proxy({}, {get:()=>()=>column})
   const server = {
@@ -51,6 +51,7 @@ module.exports = function testModule(out) {
     if(id==='spacetimedb/server')return server
     if(id==='./rules')return rules
     if(id==='./walk'&&walk)return walk
+    if(id==='./spawns')return require(path.join(out,'check/spawns.js'))
     if(id==='./items'&&items)return items
     assert.equal(id,'./survey')
     return survey

@@ -54,6 +54,27 @@ namespace StaticVoid
         public StaticVoidMotionState[] rows;
     }
 
+    /// One NPC a world pack's spawn list placed in a structure. The server owns
+    /// it; key stays the same for that spawn point in every session on the same
+    /// seed. creature is the game's own name; stance is friendly, neutral or hostile.
+    [Serializable]
+    public struct StaticVoidNpcState
+    {
+        public string key;
+        public string roomId;
+        public string creature;
+        public string stance;
+        public int x, z;
+        public uint health, revision;
+    }
+
+    [Serializable]
+    public sealed class StaticVoidNpcFrame
+    {
+        public string roomId;
+        public StaticVoidNpcState[] rows;
+    }
+
     /// One item the server lets this player see: on the ground in the room
     /// (owner empty, slot empty, at x,z), worn or held by someone in the room
     /// (an armour slot or kitK.mainHand / kitK.offHand), or in this player's
