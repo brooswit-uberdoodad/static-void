@@ -740,7 +740,7 @@ export const myBackpack = db.view({name:'my_backpack', public:true},
 
 // Sender-scoped: every player's active kit, drawn state, grip and free hands.
 export const stanceInMyRoom = db.view({name:'stance_in_my_room', public:true},
-  t.array(t.row('StanceInMyRoom', stanceRow())), ctx => {
+  t.array(t.row('VisibleStance', stanceRow())), ctx => {
     const self = ctx.db.player.identity.find(ctx.sender);
     return ctx.from.stance.where(row=>row.roomId.eq(self?.roomId ?? '-')).build();
   });
