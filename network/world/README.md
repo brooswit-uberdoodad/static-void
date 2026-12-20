@@ -82,6 +82,30 @@ chunks loaded around the room's players.
   nobody still recovers. `setBlocking({blocking})` raises or lowers a drawn
   blocking item (refused with none; holstering lowers it); it changes the
   Bash control and the stance only, not damage taken.
+* The front-arc melee sweep, `swingIntent(sequence, ax, az, strafe)` (only
+  for a game that exports `sweepHit`; without it `actionIntent` stays the
+  swing). The blade crosses a narrow arc in front of the facing `ax, az`:
+  standing or moving forward the swings alternate right to left, then left
+  to right, starting right to left; `strafe` -1 (strafing left) makes every
+  swing right to left and 1 makes every swing left to right. The server
+  finds contacts in sweep order and hits each player, NPC or creature at most
+  once. `pierce` N on the drawn weapon passes through and damages N targets,
+  then damages and stops at the next (Pierce 0 hits one, Pierce 3 up to
+  four); `cleave` widens the arc by `perCleave` degrees each and changes
+  neither reach nor hit count. Only targets on the attacker's floor count
+  (feet less than `BODY` apart). The blade crosses at chest height: walls
+  end the sweep where it meets them, and a target behind solid geometry is
+  not reached. The game's
+  `sweepHit(attacker, target, ground)` returns the damage, 0 to hit without
+  damage, or undefined to let the blade pass (a friendly NPC); each hit adds
+  the weapon's Impact and may roll a reaction. The game's optional `sweep`
+  export sets `{reach, arc, perCleave, maxArc, step, cooldownMicros}`
+  (defaults 1.5 cells, 60°, 20°, 240°, 5°, 0.6 s); `sweep.ts` holds the
+  geometry. View `swings_in_my_room`: each player's latest swing (`seq`,
+  `side` rl or lr, `arc`, `stop` in degrees along the sweep, `reason` pierce,
+  wall or end, the facing, `hits`, `weapon`) so every client animates the
+  confirmed swing. `sweep.test.cjs` checks the geometry; `swings.test.cjs`
+  runs the reducer with `fixtures/sweep-rules.ts`.
 * View `hit_states_in_my_room`: each target's latest reaction in the room
   (`target` creature or player, `who`, `by`, `state`, `cause`, a `seq` that
   goes up with each new reaction or shove, its `duration` and where the hit
@@ -173,6 +197,13 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   `StaticVoidFirstPerson` then drops the steps it predicted that the server
   hasn't applied, settles on the server's row and sends nothing, held keys
   included, until it ends.
+  For the sweep it has `SendSwing(sequence,
+  facing, strafe)`, `Swings` and `SwingsChanged` (adapter `onSwings`); a new
+  confirmed swing plays as the rig's `swing_rl` or `swing_lr` clip (else
+  `attack`), turned through the confirmed arc on the rig's `swingBone`
+  (default `spine`; a viewmodel sets its own), held where the blade stopped
+  with a short recoil and recovery. `StaticVoidViewModel` plays the local
+  player's confirmed swing on the arms.
   `StaticVoidInventory.Install(itemsJson)` adds the equipment screen to each
   session: ground items drawn where they lie, a pick-up prompt in reach, armour
   slots laid out from the game's JSON, both kits, the backpack, rebindable keys

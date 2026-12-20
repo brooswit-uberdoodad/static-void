@@ -21,7 +21,7 @@ module.exports = function testModule(out) {
   const db = {explorer:rows('identity'),chunk:rows('key'),player:rows('identity'),lastTile:rows('identity'),
     entity:rows('roomId'),entityClock:rows('roomId'),reaction:rows('roomId'),room:rows('roomId'),
     motion:rows('identity'),pace:rows('identity'),item:rows('id',true),stance:rows('identity'),npc:rows('key'),
-    projectile:rows('id',true),flight:rows('id'),shotClock:rows('roomId'),hitState:rows('key')}
+    projectile:rows('id',true),flight:rows('id'),shotClock:rows('roomId'),hitState:rows('key'),swing:rows('identity')}
   const last = (...args)=>args.at(-1)
   const column = new Proxy({}, {get:()=>()=>column})
   const server = {
@@ -64,6 +64,15 @@ module.exports = function testModule(out) {
       {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText)(id=>{
       throw Error('impact.ts imports '+id)},impact)
   }
+  // sweep.ts imports nothing either.
+  const sweepTs=path.join(out,'src/sweep.ts')
+  let sweep
+  if(fs.existsSync(sweepTs)){
+    sweep={}
+    new Function('require','exports',ts.transpileModule(fs.readFileSync(sweepTs,'utf8'),
+      {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText)(id=>{
+      throw Error('sweep.ts imports '+id)},sweep)
+  }
   // ctx.random: the next queued number, or 0.99 (no reaction under any odds
   // that leave room for none) once the queue is empty. Tests push their rolls.
   const rolls=[]
@@ -80,6 +89,7 @@ module.exports = function testModule(out) {
     if(id==='./items'&&items)return items
     if(id==='./arrow'&&arrow)return arrow
     if(id==='./impact'&&impact)return impact
+    if(id==='./sweep'&&sweep)return sweep
     assert.equal(id,'./survey')
     return survey
   },api)
@@ -97,5 +107,5 @@ module.exports = function testModule(out) {
   const databaseIdentity={isEqual:id=>id===databaseIdentity}
   const timer=micros=>({db,from,random,sender:databaseIdentity,databaseIdentity,connectionId:null,
     timestamp:{microsSinceUnixEpoch:micros}})
-  return {api, client, timer, db, survey, rules, walk, items, arrow, impact, rolls}
+  return {api, client, timer, db, survey, rules, walk, items, arrow, impact, sweep, rolls}
 }

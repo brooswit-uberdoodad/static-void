@@ -1,0 +1,98 @@
+// sweep.ts on its own: strike sides and strafing, contacts in sweep order,
+// each target once, Pierce N hits N+1 and stops there, Cleave widens the arc
+// without more reach or hits, walls stop the blade and hide what's behind.
+//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/sweep.test.cjs
+'use strict'
+const assert=require('node:assert/strict')
+const fs=require('node:fs')
+const path=require('node:path')
+const ts=require('typescript')
+
+const lib={}
+new Function('require','exports',ts.transpileModule(fs.readFileSync(path.join(__dirname,'sweep.ts'),'utf8'),
+  {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText)(id=>{throw Error('imports '+id)},lib)
+const {nextSide,arcOf,checkSweep,defaultSweep,angleRight,direction,progress,sweep}=lib
+
+// Sides: start R→L, alternate standing or forward, strafing forces a side.
+assert.equal(nextSide('',0),'rl')
+assert.equal(nextSide('rl',0),'lr')
+assert.equal(nextSide('lr',0),'rl')
+for (const last of ['','rl','lr']) {
+  assert.equal(nextSide(last,-1),'rl','strafing left is always R→L')
+  assert.equal(nextSide(last,1),'lr','strafing right is always L→R')
+}
+let side='', seen=[]
+for (let i=0;i<4;i++) { side=nextSide(side,0); seen.push(side) }
+assert.deepEqual(seen,['rl','lr','rl','lr'])
+
+// Geometry: facing +z has +x on its right.
+assert.equal(Math.round(angleRight(0,1,1,0)),90)
+assert.equal(Math.round(angleRight(0,1,-1,0)),-90)
+assert.equal(Math.round(angleRight(0,1,0,1)),0)
+const d=direction(0,1,90); assert(Math.abs(d.x-1)<1e-9 && Math.abs(d.z)<1e-9)
+assert.equal(progress('rl',60,30),0); assert.equal(progress('lr',60,-30),0)
+
+// Cleave widens only the arc.
+const rules=checkSweep(undefined)
+assert.deepEqual(rules,defaultSweep)
+assert.equal(arcOf(rules,0),60); assert.equal(arcOf(rules,2),100); assert.equal(arcOf(rules,16),240)
+for (const bad of [{reach:0},{arc:400},{arc:90,maxArc:60},{perCleave:-1},{step:0},{cooldownMicros:1}])
+  assert.throws(()=>checkSweep(bad))
+
+const open=(dx,dz,distance)=>distance
+const at={x:0,z:0}, north={x:0,z:1}
+const t=(key,x,z)=>({key,x,z,radius:0.3})
+// Three in a row across the front, right to left: a (right), b (centre), c (left).
+const row=[t('c',-0.5,1),t('a',0.5,1),t('b',0,1)]
+let r=sweep(at,north,'rl',100,1.5,5,row,open)
+assert.deepEqual(r.hits,['a','b','c'],'R→L meets the right one first')
+assert.equal(r.reason,'end'); assert.equal(r.stop,100)
+r=sweep(at,north,'lr',100,1.5,5,row,open)
+assert.deepEqual(r.hits,['c','b','a'],'L→R meets the left one first')
+
+// Pierce 0 hits one and stops on it; Pierce N hits N+1.
+r=sweep(at,north,'rl',100,1.5,0,row,open)
+assert.deepEqual(r.hits,['a']); assert.equal(r.reason,'pierce'); assert(r.stop<50)
+r=sweep(at,north,'rl',100,1.5,1,row,open)
+assert.deepEqual(r.hits,['a','b']); assert.equal(r.reason,'pierce')
+// Pierce 3 hits up to four: four targets, all hit, stopping on the fourth.
+const four=[t('w',0.9,0.9),t('x',0.35,1.2),t('y',-0.35,1.2),t('z',-0.9,0.9)]
+r=sweep(at,north,'rl',120,1.5,3,four,open)
+assert.deepEqual(r.hits,['w','x','y','z']); assert.equal(r.reason,'pierce')
+// Fewer targets than the limit: all hit and the blade carries on.
+r=sweep(at,north,'rl',120,1.5,3,[t('x',0.2,1)],open)
+assert.deepEqual(r.hits,['x']); assert.equal(r.reason,'end')
+// Each target at most once, even listed twice.
+r=sweep(at,north,'rl',120,1.5,3,[t('x',0.2,1),t('x',0.2,1)],open)
+assert.deepEqual(r.hits,['x'])
+
+// Cleave: the narrow arc misses a target off to the side; a wider arc meets it.
+const side90=[t('s',1,0.2)]
+assert.deepEqual(sweep(at,north,'rl',arcOf(rules,0),1.5,0,side90,open).hits,[])
+assert.deepEqual(sweep(at,north,'rl',arcOf(rules,4),1.5,0,side90,open).hits,['s'])
+// Cleave never adds reach: too far away stays missed.
+assert.deepEqual(sweep(at,north,'rl',arcOf(rules,16),1.5,0,[t('far',0,2)],open).hits,[])
+// …or hits: Pierce still limits a wide arc.
+assert.equal(sweep(at,north,'rl',arcOf(rules,8),1.5,0,four,open).hits.length,1)
+
+// A wall to the left at 1 cell stops an R→L swing partway: what's left of it
+// isn't hit, and the stop is where the blade met the wall.
+const wallLeft=(dx,dz,distance)=>dx<-0.3 ? Math.min(distance,0.8) : distance
+r=sweep(at,north,'rl',120,1.5,5,[t('a',0.5,1),t('c',-1,0.6)],wallLeft)
+assert.deepEqual(r.hits,['a']); assert.equal(r.reason,'wall'); assert(r.stop>0 && r.stop<120)
+// L→R starts at the wall: it stops at once and hits nothing.
+r=sweep(at,north,'lr',120,1.5,5,[t('a',0.5,1)],wallLeft)
+assert.deepEqual(r.hits,[]); assert.equal(r.reason,'wall'); assert.equal(r.stop,0)
+// A target straight behind a low wall in front is out of reach, but the
+// blade still sweeps where the wall isn't within reach.
+const thin=(dx,dz,distance)=>Math.abs(dx)<0.2 && dz>0 ? Math.min(distance,0.5) : distance
+r=sweep(at,north,'rl',60,1.5,5,[t('hid',0,1.2)],thin)
+assert.deepEqual(r.hits,[])
+
+// Facing any way: rotate the whole picture and the order holds.
+r=sweep({x:5,z:5},{x:1,z:0},'rl',100,1.5,5,[t('right',6,4.5),t('left',6,5.5)],open)
+assert.deepEqual(r.hits,['right','left'],'facing +x, -z is on the right')
+// No facing reads as +z.
+assert.deepEqual(sweep(at,{x:0,z:0},'rl',100,1.5,5,row,open).hits,['a','b','c'])
+
+console.log('PASS sweep.ts: sides alternate from R→L, strafing forces them, contacts in sweep order, Pierce N hits N+1 and stops, Cleave widens only the arc, walls stop the blade and hide targets, any facing')

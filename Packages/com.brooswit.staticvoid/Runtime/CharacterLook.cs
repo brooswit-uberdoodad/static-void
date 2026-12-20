@@ -59,6 +59,9 @@ namespace StaticVoid
         public StateClipData[] states;
         /// Speeds (units per second) where walking and running start.
         public float walkSpeed, runSpeed;
+        /// The bone a melee swing turns across its arc (the torso, or a first
+        /// person view's root); "spine" when empty.
+        public string swingBone;
     }
 
     [Serializable] public sealed class BoneData { public string name, parent; public float[] pivot, rest; }

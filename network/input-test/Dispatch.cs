@@ -24,6 +24,11 @@ class Dispatch
     [DllImport("libbridge.so")] static extern int bash_z();
     [DllImport("libbridge.so")] static extern int block_count();
     [DllImport("libbridge.so")] static extern int block_last();
+    [DllImport("libbridge.so")] static extern int swing_count();
+    [DllImport("libbridge.so")] static extern uint swing_sequence();
+    [DllImport("libbridge.so")] static extern int swing_x();
+    [DllImport("libbridge.so")] static extern int swing_z();
+    [DllImport("libbridge.so")] static extern int swing_strafe();
     static readonly StaticVoidFirstPerson player = new StaticVoidFirstPerson();
     static int failures;
 
@@ -121,6 +126,20 @@ class Dispatch
             Check(uri+" bash without facing", bash_count()-bashesBefore == 2 && bash_x() == 0 && bash_z() == 0);
             session.SendBash(0, Vector3.forward);
             Check(uri+" no bash without a number", bash_count()-bashesBefore == 2);
+            // A swing goes out like a bash, with the strafe as -1, 0 or 1.
+            int swingsBefore = swing_count();
+            session.SendSwing(11, new Vector3(-4, 3, 2), -7);
+            Check(uri+" swings", swing_count()-swingsBefore == 1 && swing_sequence() == 11 && swing_x() == -1000000 &&
+                swing_z() == 500000 && swing_strafe() == -1, "swings="+(swing_count()-swingsBefore)+" aim="+swing_x()+","+swing_z()+" strafe="+swing_strafe());
+            session.SendSwing(12, Vector3.forward, 0);
+            Check(uri+" swing forward", swing_count()-swingsBefore == 2 && swing_x() == 0 && swing_z() == 1000000 && swing_strafe() == 0);
+            session.SendSwing(0, Vector3.forward, 1);
+            Check(uri+" no swing without a number", swing_count()-swingsBefore == 2);
+            session.ApplySwings(new StaticVoidSwingFrame { roomId = "elsewhere", rows = new[] { new StaticVoidSwing { identity = "x", seq = 1 } } });
+            Check(uri+" ignores another room's swings", session.Swings.Length == 0);
+            session.ApplySwings(new StaticVoidSwingFrame { roomId = session.roomId, rows = new[] {
+                new StaticVoidSwing { identity = "x", seq = 3, side = "lr", arc = 100, stop = 40, reason = "pierce" } } });
+            Check(uri+" keeps the room's swings", session.Swings.Length == 1 && session.Swings[0].side == "lr" && session.Swings[0].seq == 3);
             int blocksBefore = block_count();
             session.SetBlocking(true);
             Check(uri+" raises a block", block_count()-blocksBefore == 1 && block_last() == 1);
@@ -187,6 +206,7 @@ class Dispatch
             Walk(uri+" no walking after disconnect",yaw:0);
             Check(uri+" disconnect clears shots", session.Shots.Length == 0);
             Check(uri+" disconnect clears hits", session.Hits.Length == 0);
+            Check(uri+" disconnect clears swings", session.Swings.Length == 0);
             Time.deltaTime = .016f;
         }
         Environment.ExitCode = failures == 0 ? 0 : 1;

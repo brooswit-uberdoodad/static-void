@@ -32,6 +32,16 @@ int bash_x(void) { return bx; }
 int bash_z(void) { return bz; }
 int block_count(void) { return blocks; }
 int block_last(void) { return blocking; }
+static int swings, sx, sz, sstrafe;
+static unsigned int swing_seq;
+void StaticVoidSession_Swing(const char *name, unsigned int seq, int ax, int az, int strafe) {
+    swings++; swing_seq = seq; sx = ax; sz = az; sstrafe = strafe;
+}
+int swing_count(void) { return swings; }
+unsigned int swing_sequence(void) { return swing_seq; }
+int swing_x(void) { return sx; }
+int swing_z(void) { return sz; }
+int swing_strafe(void) { return sstrafe; }
 int moves(void) { return count; }
 int last_x(void) { return x; }
 int last_y(void) { return y; }

@@ -1,0 +1,172 @@
+// The front-arc melee sweep on the world server (sweep.ts through
+// swingIntent), using the module's real reducers and views with in-memory
+// tables and fixtures/sweep-rules.ts as the game's rules: strike sides and
+// strafing, contacts in sweep order across players, the slime and NPCs, each
+// once, Pierce N hits N+1 and stops there, only on the same floor, Cleave widens the arc on its own,
+// friendly NPCs pass by, damage and the replicated swing row.
+//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/swings.test.cjs
+'use strict'
+const assert=require('node:assert/strict')
+const fs=require('node:fs')
+const os=require('node:os')
+const path=require('node:path')
+const ts=require('typescript')
+
+const world=__dirname
+const out=fs.mkdtempSync(path.join(os.tmpdir(),'swings-'))
+require('./stage.cjs').stage(out,{rules:path.join(world,'fixtures/sweep-rules.ts')})
+const program=ts.createProgram(['survey','walk','items','impact','sweep','rules'].map(f=>out+'/src/'+f+'.ts'),
+  {strict:true,skipLibCheck:true,target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS,outDir:out+'/check'})
+const errors=ts.getPreEmitDiagnostics(program)
+assert.equal(errors.length,0,ts.formatDiagnostics(errors,{getCanonicalFileName:f=>f,getCurrentDirectory:()=>out,getNewLine:()=>'\n'}))
+program.emit()
+const sdk=process.env.STATIC_VOID_SDK_ROOT||(process.env.NODE_PATH||'').split(path.delimiter)[0]
+assert.ok(sdk&&fs.existsSync(path.join(sdk,'spacetimedb')),'set STATIC_VOID_SDK_ROOT or NODE_PATH to the locked dependencies')
+fs.symlinkSync(sdk,out+'/node_modules','dir')
+const moduleCheck=ts.createProgram([out+'/src/index.ts'],{strict:true,skipLibCheck:true,noEmit:true,isolatedModules:true,
+  target:ts.ScriptTarget.ESNext,module:ts.ModuleKind.ESNext,moduleResolution:ts.ModuleResolutionKind.Bundler,
+  lib:['lib.es2021.d.ts','lib.dom.d.ts']})
+const moduleErrors=ts.getPreEmitDiagnostics(moduleCheck)
+assert.equal(moduleErrors.length,0,ts.formatDiagnostics(moduleErrors,{getCanonicalFileName:f=>f,getCurrentDirectory:()=>out,getNewLine:()=>'\n'}))
+
+const {api,client,db,rules}=require('./test-module.cjs')(out)
+const ids={}, id=name=>ids[name]??={name,isEqual(o){return o===this},toHexString(){return 'c0ffee'+name}}
+const a=client(id('A')), b=client(id('B')), c=client(id('C')), d=client(id('D'))
+const at=(p,micros)=>{p.timestamp.microsSinceUnixEpoch=micros}
+const me=p=>db.player.identity.find(p.sender)
+const slime=()=>db.entity.roomId.find('alpha')
+let clock=0n
+function goTo(p,x,z) {
+  for (let i=0; i<200 && (me(p).x!==x||me(p).z!==z); i++) {
+    at(p,clock+=100000n)
+    // Along z first: the slime sits east of the start on z=0.
+    const dz=Math.sign(z-me(p).z)
+    api.moveIntent(p,dz?{dx:0,dy:dz}:{dx:Math.sign(x-me(p).x),dy:0})
+  }
+  assert.deepEqual([me(p).x,me(p).z],[x,z],'reached '+x+','+z)
+}
+const item=def=>[...db.item.iter()].find(i=>i.def===def)
+let held, stowed=0
+function wield(def) {
+  const back={x:me(a).x,z:me(a).z}
+  if (held) {
+    const to='pack:'+stowed++
+    api.moveItem(a,{itemId:held.id,to})
+    assert.equal(item(held.def).slot,to,'stowed '+held.def)
+  }
+  const it=item(def); goTo(a,it.x,it.z); api.pickUp(a,{itemId:it.id})
+  api.moveItem(a,{itemId:it.id,to:'kit0.mainHand'})
+  assert.equal(item(def).slot,'kit0.mainHand',def+' in hand')
+  held=item(def)
+  goTo(a,back.x,back.z)
+}
+const north={ax:0,az:1_000_000}
+const swing=(strafe=0,face=north)=>{
+  at(a,clock+=1_000_000n)
+  rules.swept.length=0
+  api.swingIntent(a,{sequence:me(a).actionSeq+1,ax:face.ax,az:face.az,strafe})
+  return db.swing.identity.find(a.sender)
+}
+const health=p=>me(p).health
+
+api.joinRoom(a,{roomId:'alpha',intent:'host'})
+for (const p of [b,c,d]) api.joinRoom(p,{roomId:'alpha',intent:'join'})
+const s0=slime()
+assert.deepEqual([s0.x,s0.z],[2,0],'the slime starts east of the start')
+// A at (1,0) facing +z: B front-right, C straight ahead, D front-left, the
+// slime hard right (outside the narrow arc, inside a cleaved one).
+goTo(b,2,1); goTo(c,1,1); goTo(d,0,1)
+wield('sword'); api.setDrawn(a,{drawn:true}); goTo(a,1,0)
+
+// Pierce 0: R→L meets B first and stops on it; the next strike is L→R and
+// meets D first. Each hit takes 1.
+let row=swing()
+assert.equal(row.side,'rl'); assert.equal(row.seq,1); assert.equal(row.reason,'pierce'); assert.equal(row.hits,1)
+assert.equal(row.arc,60); assert.equal(row.weapon,'sword')
+assert.deepEqual([health(b),health(c),health(d)],[3,4,4])
+assert(row.stop>=0 && row.stop<30,'stopped on the right-hand target, at the start of the arc')
+row=swing()
+assert.equal(row.side,'lr'); assert.equal(row.seq,2)
+assert.deepEqual([health(b),health(c),health(d)],[3,4,3])
+// Strafing left: R→L every time; strafing right: L→R every time.
+assert.equal(swing(-1).side,'rl'); assert.equal(swing(-1).side,'rl')
+assert.deepEqual([health(b),health(d)],[1,3])
+assert.equal(swing(1).side,'lr'); assert.equal(swing(1).side,'lr')
+assert.deepEqual([health(b),health(d)],[1,1])
+// Back to standing: it alternates from the last strike.
+assert.equal(swing().side,'rl')
+assert.equal(health(b),0,'a player at 0 is down')
+// Recovery: a swing before it ends does nothing but spend the sequence.
+const seq=db.swing.identity.find(a.sender).seq
+api.swingIntent(a,{sequence:me(a).actionSeq+1,ax:0,az:1_000_000,strafe:0})
+assert.equal(db.swing.identity.find(a.sender).seq,seq,'no swing inside recovery')
+
+// Fresh targets: B recovers (choice 10) and walks back; everyone back to 4.
+at(b,clock+=100000n); api.actionIntent(b,{sequence:me(b).actionSeq+1,choice:10})
+goTo(b,2,1)
+const heal=()=>{ for (const p of [b,c,d]) db.player.identity.update({...me(p),health:4}) }
+heal()
+const hp=()=>[health(b),health(c),health(d),slime().health]
+
+// Pierce 1 (a hand axe): passes through one, stops at the next.
+wield('handaxe')
+let before=hp(); row=swing()
+assert.equal(row.side,'lr'); assert.equal(row.reason,'pierce'); assert.equal(row.hits,2)
+assert.deepEqual(hp(),[before[0],before[1]-1,before[2]-1,before[3]],'L→R: D then C')
+
+// Pierce 3, no Cleave (a pike): all three ahead, never the slime off to the
+// side; three is under the limit of four, so the blade sweeps to the end.
+wield('pike')
+heal()
+before=hp(); row=swing()
+assert.equal(row.arc,60); assert.equal(row.hits,3); assert.equal(row.reason,'end'); assert.equal(row.stop,60)
+assert.deepEqual(hp(),[before[0]-1,before[1]-1,before[2]-1,before[3]])
+// Reach is on the same floor: C a storey up is passed over, the other two hit.
+// (Strafing left keeps the alternation the next checks expect.)
+heal()
+const cm=db.motion.identity.find(c.sender)
+db.motion.identity.update({...cm,y:2.5})
+before=hp(); row=swing(-1)
+assert.equal(row.hits,2); assert.deepEqual(hp(),[before[0]-1,before[1],before[2]-1,before[3]],'a storey up is out of reach')
+db.motion.identity.update({...db.motion.identity.find(c.sender),y:0})
+
+// Cleave 4, no Pierce (a scythe): the arc is wider (140) and reaches the
+// slime, but still hits only the first thing it meets.
+wield('scythe')
+before=hp(); row=swing()
+assert.equal(row.arc,140); assert.equal(row.side,'lr'); assert.equal(row.hits,1)
+assert.deepEqual(hp(),[before[0],before[1],before[2]-1,before[3]],'L→R meets D first')
+before=hp(); row=swing()
+assert.equal(row.side,'rl'); assert.deepEqual(hp(),[before[0],before[1],before[2],before[3]-1],'R→L meets the slime first')
+
+// Pierce 3 and Cleave 4 (a battle axe): the slime, B, C and D in order,
+// stopping on the fourth.
+wield('battleaxe')
+heal()
+before=hp(); row=swing(-1)
+assert.equal(row.side,'rl'); assert.equal(row.hits,4); assert.equal(row.reason,'pierce'); assert(row.stop<140)
+assert.deepEqual(hp(),before.map(h=>h-1))
+assert.deepEqual(rules.swept.map(s=>s.target.kind).sort(),['creature','player','player','player'],'every candidate in reach asked once, nothing out of reach')
+assert.equal(rules.swept[0].attacker,'battleaxe')
+
+// NPCs: a friendly one in front is passed by; a hostile one behind it is hit.
+api.leave(b); api.leave(c); api.leave(d)
+const npc=(key,stance,x,z)=>db.npc.insert({key:'alpha/'+key,roomId:'alpha',spawn:key,chunk:'alpha:0:0',creature:'villager',
+  stance,structure:0,x,z,health:3,revision:1})
+npc('friend','friendly',1,1); npc('foe','hostile',0,1)
+wield('sword')
+row=swing(-1)
+assert.equal(row.hits,1)
+assert.equal(db.npc.key.find('alpha/friend').health,3,'friendly NPC untouched')
+assert.equal(db.npc.key.find('alpha/foe').health,2,'hostile NPC hit through the friendly one')
+
+// The replicated row: everyone in the room sees it; leaving removes it.
+const e=client(id('E')); api.joinRoom(e,{roomId:'alpha',intent:'join'})
+const seen=api.swingsInMyRoom(e)
+assert.equal(seen.length,1); assert.equal(seen[0].identity,ids.A)
+assert(Math.abs(seen[0].fz-1)<1e-9 && Math.abs(seen[0].fx)<1e-9)
+api.leave(a)
+assert.equal(db.swing.identity.find(a.sender),undefined)
+assert.equal(api.swingsInMyRoom(e).length,0)
+
+console.log('PASS swings: R→L then L→R from R→L, strafing forces the side, contacts in sweep order across players, the slime and NPCs, Pierce 0/1/3 hit 1/2/up to 4, only on the same floor, Cleave widens the arc on its own, both together, friendly NPCs pass by, recovery, damage and downed, replicated swing row, leave')
