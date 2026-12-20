@@ -72,10 +72,22 @@ namespace StaticVoid
             return shown;
         }
 
-        /// What the server says a player wears and holds. Until rows carry
-        /// worn items, kit and grip, the one equipment string is read as ids.
+        /// What the server says a player wears and holds, from the equipment
+        /// string alone (a server without items).
         public static CharacterLook LookFor(StaticVoidPlayerState player) =>
             CharacterLook.FromEquipment(player.equipment, Library?.items);
+
+        /// What the server says a player wears and holds: their items' slots
+        /// and weapon stance once the session has them, with the equipment
+        /// string (CharacterLook.FromItems); the string alone before then.
+        public static CharacterLook LookFor(StaticVoidPlayerState player, StaticVoidRoomSession session)
+        {
+            if (session == null || !session.TryStance(player.identity, out var stance)) return LookFor(player);
+            var carried = new List<KeyValuePair<string, string>>();
+            foreach (var item in session.Items?.items ?? Array.Empty<StaticVoidItemState>())
+                if (item.owner == player.identity) carried.Add(new KeyValuePair<string, string>(item.slot, item.def));
+            return CharacterLook.FromItems(carried, stance.activeKit, stance.drawn, stance.twoHanded, player.equipment, Library?.items);
+        }
     }
 
     /// Animates the session's characters from what the server sends: walking
@@ -98,7 +110,7 @@ namespace StaticVoid
         void Start() { Bind(); }
         void OnDisable()
         {
-            if (bound != null) bound.StateChanged -= Apply;
+            if (bound != null) { bound.StateChanged -= Apply; bound.ItemsChanged -= ItemsChanged; }
             bound = null;
             StaticVoidShots.Released -= Release;
         }
@@ -106,9 +118,10 @@ namespace StaticVoid
         void Bind()
         {
             if (session == null || bound == session) return;
-            if (bound != null) bound.StateChanged -= Apply;
+            if (bound != null) { bound.StateChanged -= Apply; bound.ItemsChanged -= ItemsChanged; }
             bound = session;
             bound.StateChanged += Apply;
+            bound.ItemsChanged += ItemsChanged;
             Apply(new StaticVoidRoomSnapshot { roomId = session.RoomId, players = session.Players, entities = session.Entities });
         }
 
@@ -119,6 +132,17 @@ namespace StaticVoid
             if (string.IsNullOrEmpty(owner)) return;
             StaticVoidCharacters.Find(StaticVoidCharacters.Player, owner)?.Play("attack");
             Swung?.Invoke(owner);
+        }
+
+        // Picking up, wearing, switching kits or drawing changes looks without
+        // a new snapshot.
+        void ItemsChanged(StaticVoidItemsFrame frame)
+        {
+            foreach (var p in latest?.players ?? Array.Empty<StaticVoidPlayerState>())
+            {
+                if (string.IsNullOrEmpty(p.identity)) continue;
+                StaticVoidCharacters.Find(StaticVoidCharacters.Player, p.identity)?.Apply(StaticVoidCharacters.LookFor(p, bound));
+            }
         }
 
         readonly HashSet<VoxelCharacter> synced = new HashSet<VoxelCharacter>();
@@ -154,7 +178,7 @@ namespace StaticVoid
                 if (known && p.health < was.health && p.health > 0) CreatureStrikes(snapshot, p);
                 var c = StaticVoidCharacters.Find(StaticVoidCharacters.Player, p.identity);
                 if (c == null) continue;
-                c.Apply(StaticVoidCharacters.LookFor(p));
+                c.Apply(StaticVoidCharacters.LookFor(p, bound));
                 c.SetDead(p.health == 0);
                 if (known && p.health < was.health && p.health > 0) c.Play("hurt");
             }
@@ -190,7 +214,7 @@ namespace StaticVoid
                 foreach (var p in latest.players ?? Array.Empty<StaticVoidPlayerState>())
                 {
                     if (p.identity != id) continue;
-                    c.Apply(StaticVoidCharacters.LookFor(p));
+                    c.Apply(StaticVoidCharacters.LookFor(p, bound));
                     c.SetDead(p.health == 0);
                 }
             else if (kind == StaticVoidCharacters.Creature)
@@ -264,13 +288,16 @@ namespace StaticVoid
             lastPosition = transform.position;
             if (session == null) return;
             session.StateChanged += Apply;
+            session.ItemsChanged += ItemsChanged;
             StaticVoidCharacterDriver.Swung += Swing;
             Apply(new StaticVoidRoomSnapshot { players = session.Players });
         }
 
+        void ItemsChanged(StaticVoidItemsFrame frame) => Apply(new StaticVoidRoomSnapshot { players = session.Players });
+
         void OnDestroy()
         {
-            if (session != null) session.StateChanged -= Apply;
+            if (session != null) { session.StateChanged -= Apply; session.ItemsChanged -= ItemsChanged; }
             StaticVoidCharacterDriver.Swung -= Swing;
         }
 
@@ -285,7 +312,7 @@ namespace StaticVoid
             foreach (var p in snapshot.players ?? Array.Empty<StaticVoidPlayerState>())
             {
                 if (string.IsNullOrEmpty(p.identity) || p.identity != session.Identity) continue;
-                arms.Apply(StaticVoidCharacters.LookFor(p));
+                arms.Apply(StaticVoidCharacters.LookFor(p, session));
                 arms.gameObject.SetActive(p.health > 0);
             }
         }

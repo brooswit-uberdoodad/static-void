@@ -102,6 +102,34 @@ static class CharacterLookCheck
         Expect(legacy.SameAs(CharacterLook.FromEquipment("bow boots_leather", items)) &&
                !legacy.SameAs(CharacterLook.FromEquipment("bow", items)), "looks compare by value");
 
+        // A server with items: armour slots are worn, the active kit is held.
+        var kv = (Func<string, string, KeyValuePair<string, string>>)((slot, id) => new KeyValuePair<string, string>(slot, id));
+        var carried = new[] { kv("feet", "boots_leather"), kv("ammo", "quiver"), kv("kit0.mainHand", "sword"),
+                              kv("kit0.offHand", "shield"), kv("kit1.mainHand", "bow"), kv("pack:0", "boots_iron") };
+        var fromItems = CharacterLook.FromItems(carried, 0, true, false, "", items);
+        Expect(fromItems.mainHand == "sword" && fromItems.offHand == "shield" && fromItems.drawn && fromItems.grip == 1,
+               "the active kit is drawn in both hands");
+        Expect(fromItems.worn.Length == 2 && fromItems.worn[0] == "quiver" && fromItems.worn[1] == "boots_leather",
+               "armour slots are worn in slot order; the backpack and the other kit don't show");
+        CharacterLookResolver.Resolve(rig, items, fromItems, parts, sockets);
+        Expect(parts["foot.l"] == "boot_leather_l" && parts["foot.r"] == "boot_leather_r" && parts.Count == 4,
+               "boots in the feet slot replace both feet, no extras");
+        CharacterLookResolver.Resolve(rig, items, CharacterLook.FromItems(new[] { kv("kit0.mainHand", "sword") }, 0, true, false, "", items), parts, sockets);
+        Expect(parts["foot.l"] == "foot_l" && parts["foot.r"] == "foot_r", "taking the boots out of the feet slot restores base feet");
+        var other = CharacterLook.FromItems(carried, 1, true, true, "", items);
+        Expect(other.mainHand == "bow" && other.offHand == "" && other.grip == 2, "switching kits holds the other kit, two-handed");
+        var holstered = CharacterLook.FromItems(carried, 0, false, false, "", items);
+        Expect(holstered.mainHand == "sword" && !holstered.drawn, "a holstered kit shows on the back");
+        var loadout = CharacterLook.FromItems(carried, 0, false, false, "bow boots_leather", items);
+        Expect(loadout.mainHand == "bow" && loadout.drawn && loadout.grip == 2, "holstered kit: the hands show the equipment string's weapon");
+        Expect(loadout.worn.Length == 2 && loadout.worn[0] == "boots_leather" && loadout.worn[1] == "quiver",
+               "the string's worn ids come first, and an item worn twice shows once");
+        var drawnOverLoadout = CharacterLook.FromItems(carried, 0, true, false, "bow", items);
+        Expect(drawnOverLoadout.mainHand == "sword" && drawnOverLoadout.drawn, "a drawn kit wins over the string's weapon, as on the server");
+        var emptyKit = CharacterLook.FromItems(new[] { kv("feet", "boots_leather") }, 0, true, false, "bow", items);
+        Expect(emptyKit.mainHand == "bow" && emptyKit.drawn, "an empty kit leaves the string's weapon in hand");
+        Expect(CharacterLook.FromItems(null, 0, true, false, "bow boots_leather", items).SameAs(legacy), "no items: the string alone");
+
         // Attacks play only on a swing the server confirmed.
         Expect(CharacterEvents.ConfirmedSwing(new[] { Step("a", 4, 5), Step("b", 2, 2) }, creatureHit: true) == "a",
                "an accepted swing that hits plays the swinger's attack");
@@ -116,6 +144,6 @@ static class CharacterLookCheck
                "a player seen for the first time, or down, plays nothing");
 
         if (failures > 0) Environment.Exit(1);
-        Console.WriteLine("PASS character looks: boots swap and restore, NPC rig parts, order, hiding, hands, holster, two-handed, legacy equipment, confirmed swings");
+        Console.WriteLine("PASS character looks: boots swap and restore, NPC rig parts, order, hiding, hands, holster, two-handed, legacy equipment, item slots and kits, confirmed swings");
     }
 }
