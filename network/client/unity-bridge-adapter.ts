@@ -82,6 +82,7 @@ function emitMotion(session: Session) {
     const rows = [...session.connection.db.motionInMyRoom.iter()].map(row => ({
       identity: identityText(row.identity), roomId: row.roomId, x: row.x, z: row.z,
       y: row.y ?? 0, sequence: row.sequence, jump: row.jump,
+      vy: row.vy ?? 0, crouch: row.crouch ?? false,
     }));
     session.callbacks.onMotion?.({ roomId: session.roomId, rows });
   });
@@ -556,6 +557,20 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       session.connection.reducers.walkIntent({ sequence, mx, mz }).catch(error => {
         // A refused input (malformed, not in the room) leaves us where the
         // server has us; only a failed call ends the session.
+        if (error instanceof Error && error.name === 'SenderError') return;
+        if (sessions.get(gameObject) === session) session.callbacks.onError('Room intent rejected');
+      });
+    },
+    // A tick that may also jump (act 1) and crouch (act 2); the input may be
+    // still. A server from before jumping has no stepIntent: a moving tick
+    // walks instead, and a still one is dropped.
+    stepIntent(gameObject: string, sequence: number, mx: number, mz: number, act: number) {
+      const session = sessions.get(gameObject); if (!session?.ready?.('movement')) return;
+      const reducers = session.connection.reducers as typeof session.connection.reducers & {
+        stepIntent?: (args: { sequence: number, mx: number, mz: number, act: number }) => Promise<void> };
+      const call = reducers.stepIntent ? reducers.stepIntent({ sequence, mx, mz, act })
+        : mx || mz ? reducers.walkIntent({ sequence, mx, mz }) : undefined;
+      call?.catch(error => {
         if (error instanceof Error && error.name === 'SenderError') return;
         if (sessions.get(gameObject) === session) session.callbacks.onError('Room intent rejected');
       });

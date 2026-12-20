@@ -187,6 +187,24 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   applies the same hold-until-loaded rule to the chunks its window holds
   (`StaticVoidWalk.Held`, from `StreamedWorld.IsSolid`). Other players are
   drawn 100 ms behind their motion rows.
+* Jump and crouch: `stepIntent({sequence,mx,mz,act})` is the same tick with
+  an action byte (1 = jump, 2 = crouch; anything else is refused). A grounded,
+  standing walker that sends jump leaves the floor at 7.5 cells/s under 20
+  cells/s² gravity (falls capped at 20 cells/s), so the feet top out about
+  1.22 cells up: a one-cube step can be jumped, a two-cube wall can't.
+  Holding jump in the air does nothing more. In the air the walker keeps
+  its horizontal input, solid cells and tower walls still block, a ceiling
+  stops the head and starts the fall, and it lands on the first floor under
+  its feet; walking off a ledge still stops at the edge, so falling only
+  follows a jump. Crouch lowers the body from 1.8 to 0.9 cells and halves the
+  step, can't jump, and stays crouched under anything lower than a standing
+  body; releasing it stands up once there is room. The motion row adds `vy`
+  (vertical speed) and `crouch`, so other players see both. `walkIntent` is
+  unchanged and still moves a standing walker; sent while crouched or in the
+  air it is a tick with no action (stand up when there's room, keep falling).
+  The Unity client predicts this with `StaticVoidWalk.Move` (Space jumps,
+  Left Ctrl or C crouches) and `WalkParity` checks it against `walk.ts move`
+  over the cases in `jump.test.cjs` and wandering ticks in the real tower.
 * The original cardinal step, `moveIntent({dx,dy})`, still works, one cell per
   100 ms, and puts the player at the cell centre. The client uses it only
   against a server that sends no motion rows. The browser adapter subscribes
@@ -348,7 +366,7 @@ on a fresh GameObject; configure StreamedWorld with the exact Tiles TextAsset.
 Compile observe.ts beside the generated bindings. Supply an already approved
 connection to `observe(conn,(method,json)=>unity.SendMessage("Survey",method,json))`.
 Use the matching object name. Join via joinRoom({roomId,intent}) then send
-walkIntent({sequence,mx,mz}) ticks (or the cardinal moveIntent({dx,dy})); dispose the returned observer on exit/disconnect. The SDK
+walkIntent({sequence,mx,mz}) or stepIntent({sequence,mx,mz,act}) ticks (or the cardinal moveIntent({dx,dy})); dispose the returned observer on exit/disconnect. The SDK
 transfers row changes; the adapter sends a complete bounded window locally to
 Unity. Clear before changing sessions. No endpoint selection, auth, transport,
 save lifecycle or input binding is supplied by this sample.

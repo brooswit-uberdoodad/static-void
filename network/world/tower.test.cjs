@@ -175,6 +175,21 @@ function record(w, found, seed) {
       for (let j = 0; j < 10; j++) tick(mx, mz)
     }
   }
+  // Jumping and crouching over the same tower (walk.ts move).
+  for (const start of [0, 0.5, 1]) {
+    const [x, z, y] = route[Math.min(route.length - 1, Math.floor(start * route.length))]
+    let m = {x, z, y, vy:0, crouch:false}
+    lines.push('w ' + x + ' ' + z + ' ' + y + ' 0 0')
+    for (let i = 0; i < 40; i++) {
+      const mx = Math.round(next() * 2000 - 1000), mz = Math.round(next() * 2000 - 1000)
+      const act = next() < 0.35 ? walk.JUMP : next() < 0.25 ? walk.DUCK : 0
+      for (let j = 0; j < 8; j++) {
+        const a = act === walk.DUCK || j === 0 ? act : 0
+        m = walk.move(m, mx, mz, a, w.solid, w.columns)
+        lines.push('mv ' + mx + ' ' + mz + ' ' + a + ' ' + m.x + ' ' + m.z + ' ' + m.y + ' ' + m.vy + ' ' + (m.crouch ? 1 : 0)); ticks++
+      }
+    }
+  }
   cases.push(lines.join('\n'))
   return ticks
 }

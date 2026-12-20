@@ -318,7 +318,10 @@ namespace StaticVoid
         public bool TryFeet(double x, double z, double y, out float height)
         {
             if (Column(StaticVoidWalk.CellOf(x), StaticVoidWalk.CellOf(z)) != null) { height = (float)y; return true; }
-            return TryGround(x, z, out height);
+            // On open terrain y is 0, or the height of a jump over the ground.
+            if (!TryGround(x, z, out height)) return false;
+            height += (float)y;
+            return true;
         }
 
         // Cube heights in cells stay well inside float precision.

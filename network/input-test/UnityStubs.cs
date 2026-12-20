@@ -60,7 +60,10 @@ namespace UnityEngine
         public static float vertical = 1, horizontal, mouseY;
         public static float GetAxisRaw(string s) => s=="Vertical" ? vertical : s=="Horizontal" ? horizontal : 0;
         public static float GetAxis(string s) => s == "Mouse Y" ? mouseY : 0;
+        public static bool GetKeyDown(KeyCode k) => false;
+        public static bool GetKey(KeyCode k) => false;
     }
+    public enum KeyCode { Space, LeftControl, C }
     public static class Mathf {
         public static int Abs(int n) => System.Math.Abs(n);
         public static float Abs(float n) => System.Math.Abs(n);
@@ -71,6 +74,7 @@ namespace UnityEngine
         public static float Max(float a,float b) => System.Math.Max(a,b);
         public static float Min(float a,float b) => System.Math.Min(a,b);
         public static float Exp(float v) => (float)System.Math.Exp(v);
+        public static float MoveTowards(float a,float b,float d) => System.Math.Abs(b-a) <= d ? b : a + System.Math.Sign(b-a)*d;
     }
     // Fills public string fields from flat JSON; enough for connection info.
     public static class JsonUtility {

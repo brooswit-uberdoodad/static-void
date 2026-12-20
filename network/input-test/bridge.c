@@ -19,6 +19,7 @@ unsigned int shot_sequence(void) { return shot_seq; }
 int shot_x(void) { return sx; }
 int shot_y(void) { return sy; }
 int shot_z(void) { return sz; }
+void StaticVoidSession_Step(const char *name, unsigned int seq, int mx, int mz, int act) {}
 int moves(void) { return count; }
 int last_x(void) { return x; }
 int last_y(void) { return y; }

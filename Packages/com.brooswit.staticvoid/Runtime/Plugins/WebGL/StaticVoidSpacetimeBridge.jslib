@@ -83,6 +83,10 @@ mergeInto(LibraryManager.library, {
     var adapter = globalThis.StaticVoidSpacetimeBridge;
     if (adapter && typeof adapter.walkIntent === 'function') adapter.walkIntent(UTF8ToString(gameObjectPtr), sequence >>> 0, mx | 0, mz | 0);
   },
+  StaticVoidSession_Step: function (gameObjectPtr, sequence, mx, mz, act) {
+    var adapter = globalThis.StaticVoidSpacetimeBridge;
+    if (adapter && typeof adapter.stepIntent === 'function') adapter.stepIntent(UTF8ToString(gameObjectPtr), sequence >>> 0, mx | 0, mz | 0, act | 0);
+  },
   StaticVoidSession_ActionIntent: function (gameObjectPtr, sequence, choice) {
     var adapter = globalThis.StaticVoidSpacetimeBridge;
     if (adapter) adapter.actionIntent(UTF8ToString(gameObjectPtr), sequence >>> 0, choice >>> 0);

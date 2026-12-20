@@ -222,6 +222,18 @@ namespace StaticVoid
                     if (e != null && e.roomId == id) c.SetDead(e.health == 0);
         }
 
+        // A player's crouch, and the start of a jump, from their motion row.
+        readonly Dictionary<VoxelCharacter, bool> airborne = new Dictionary<VoxelCharacter, bool>();
+        void Pose(string key, VoxelCharacter c)
+        {
+            if (session == null || !key.StartsWith(StaticVoidCharacters.Player + "\n")) return;
+            if (!session.TryMotion(key.Substring(key.IndexOf('\n') + 1), out var row)) return;
+            c.SetCrouching(row.crouch);
+            airborne.TryGetValue(c, out var was);
+            if (row.vy > 0 && !was) c.Play("jump");
+            airborne[c] = row.vy != 0;
+        }
+
         void Update()
         {
             var dt = Mathf.Max(Time.deltaTime, 1e-4f);
@@ -230,6 +242,7 @@ namespace StaticVoid
             {
                 var c = pair.Value;
                 Sync(pair.Key, c);
+                Pose(pair.Key, c);
                 var root = c.transform.parent;
                 if (root == null) continue;
                 var at = root.position;
