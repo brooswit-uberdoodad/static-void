@@ -17,6 +17,7 @@ namespace StaticVoid
         private readonly StaticVoidSessionState state = new StaticVoidSessionState();
         private bool bridgeConnected;
         private StaticVoidMotionFrame motion;
+        private StaticVoidNpcFrame npcs;
         private StaticVoidItemsFrame items;
         private StaticVoidShotState[] shots = Array.Empty<StaticVoidShotState>();
 
@@ -37,6 +38,10 @@ namespace StaticVoid
         /// never sends any; on leaving or disconnecting the list empties.
         public StaticVoidShotState[] Shots => shots;
         public event Action<StaticVoidShotFrame> ShotsChanged;
+        /// The NPCs resident in the room, whenever they change. A server
+        /// without spawn lists never sends one.
+        public event Action<StaticVoidNpcFrame> NpcsChanged;
+        public StaticVoidNpcState[] Npcs => npcs == null || npcs.rows == null ? Array.Empty<StaticVoidNpcState>() : npcs.rows;
         /// Changes with every applied motion frame and on disconnect.
         internal int MotionVersion { get; private set; }
         /// Items the server lets this player see and every player's weapon
@@ -96,6 +101,7 @@ namespace StaticVoid
             items = null;
             MotionVersion++;
             ClearShots();
+            ClearNpcs();
 #if UNITY_WEBGL && !UNITY_EDITOR
             StaticVoidSessionBridge.JoinRoom(name, requestedRoomId);
 #endif
@@ -221,6 +227,7 @@ namespace StaticVoid
             state.MarkDisconnected();
             motion = null;
             MotionVersion++;
+            ClearNpcs();
             if (items != null) { items = null; ItemsChanged?.Invoke(new StaticVoidItemsFrame()); }
             ClearShots();
             if (world != null) world.ClearWorld(string.Empty);
@@ -254,6 +261,26 @@ namespace StaticVoid
             motion = frame;
             MotionVersion++;
             MotionChanged?.Invoke(frame);
+        }
+
+        public void StaticVoidSession_OnNpcs(string payload)
+        {
+            ApplyNpcs(JsonUtility.FromJson<StaticVoidNpcFrame>(payload));
+        }
+
+        internal void ApplyNpcs(StaticVoidNpcFrame frame)
+        {
+            if (!bridgeConnected || frame == null || string.IsNullOrEmpty(frame.roomId) || frame.roomId != roomId) return;
+            if (frame.rows == null) frame.rows = Array.Empty<StaticVoidNpcState>();
+            npcs = frame;
+            NpcsChanged?.Invoke(frame);
+        }
+
+        private void ClearNpcs()
+        {
+            if (npcs == null) return;
+            npcs = null;
+            NpcsChanged?.Invoke(new StaticVoidNpcFrame { roomId = roomId, rows = Array.Empty<StaticVoidNpcState>() });
         }
 
         public void StaticVoidSession_OnItems(string payload)
@@ -356,14 +383,24 @@ namespace StaticVoid
         /// How far behind the newest motion row other players are drawn, so
         /// there are two rows to move between.
         public float interpolationDelay = .1f;
-        /// Optional: draws a player ("player") or the room's creature
-        /// ("creature") instead of a capsule. It gets the kind, the identity or
+        /// Optional: draws a player ("player"), the room's creature
+        /// ("creature") or a spawned NPC ("npc:" and its creature name, keyed
+        /// by its spawn) instead of a capsule. It gets the kind, the identity or
         /// room id, and how far above the ground the object will be placed;
         /// null keeps the capsule. While set, a defeated creature stays shown
         /// (StaticVoidCharacters plays its death) instead of vanishing.
         public static Func<string, string, float, GameObject> CreateAvatar;
         private readonly Dictionary<string, GameObject> avatars = new Dictionary<string, GameObject>();
         private readonly Dictionary<string, GameObject> creatures = new Dictionary<string, GameObject>();
+        private readonly Dictionary<string, GameObject> npcs = new Dictionary<string, GameObject>();
+        private readonly Dictionary<string, StaticVoidNpcState> npcCells = new Dictionary<string, StaticVoidNpcState>();
+        // NPCs a game drew itself (CreateAvatar): placed like players, not scaled.
+        private readonly HashSet<string> npcRigs = new HashSet<string>();
+        /// Spawned NPCs are tinted by stance until a game draws its own.
+        public Color friendlyColor = new Color(.35f, .78f, .32f, 1f);
+        public Color neutralColor = new Color(.93f, .78f, .25f, 1f);
+        public Color hostileColor = new Color(.86f, .27f, .22f, 1f);
+        public float npcHeight = .8f;
         private struct Sample { public float time; public double x, z, y; public uint jump; }
         private readonly Dictionary<string, List<Sample>> samples = new Dictionary<string, List<Sample>>();
         private const int KeptSamples = 8;
@@ -373,6 +410,7 @@ namespace StaticVoid
             if (session == null) return;
             session.StateChanged += ApplySnapshot;
             session.MotionChanged += ApplyMotion;
+            session.NpcsChanged += ApplyNpcs;
         }
 
         private void OnDisable()
@@ -380,6 +418,7 @@ namespace StaticVoid
             if (session == null) return;
             session.StateChanged -= ApplySnapshot;
             session.MotionChanged -= ApplyMotion;
+            session.NpcsChanged -= ApplyNpcs;
             samples.Clear();
         }
 
@@ -421,8 +460,61 @@ namespace StaticVoid
             foreach (var key in gone) samples.Remove(key);
         }
 
+        // NPCs stand on their spawn cells. The room-wide rows can arrive before
+        // this client has the ground under them (or for a cell only another
+        // player has loaded), so an NPC stays hidden until its chunk is here
+        // and hides again when the chunk leaves (Update).
+        private void ApplyNpcs(StaticVoidNpcFrame frame)
+        {
+            var present = new HashSet<string>();
+            npcCells.Clear();
+            foreach (var row in frame.rows ?? Array.Empty<StaticVoidNpcState>())
+            {
+                if (string.IsNullOrEmpty(row.key) || row.health == 0) continue;
+                present.Add(row.key);
+                npcCells[row.key] = row;
+                var shown = npcs.ContainsKey(row.key);
+                var avatar = Avatar(npcs, "npc:" + row.creature, row.key, "Static Void NPC " + row.creature + " ", StanceColor(row.stance));
+                if (!shown)
+                {
+                    if (avatar.transform.childCount > 0) npcRigs.Add(row.key);
+                    else avatar.transform.localScale = new Vector3(.8f, npcHeight, .8f);
+                }
+                PlaceNpc(avatar, row);
+            }
+            Sweep(npcs, present);
+            npcRigs.IntersectWith(present);
+        }
+
+        private Color StanceColor(string stance)
+        {
+            if (stance == "friendly") return friendlyColor;
+            if (stance == "hostile") return hostileColor;
+            return neutralColor;
+        }
+
+        private void PlaceNpcs()
+        {
+            foreach (var pair in npcCells)
+                if (npcs.TryGetValue(pair.Key, out var avatar)) PlaceNpc(avatar, pair.Value);
+        }
+
+        // Shown on the loaded ground under its cell, never at a fallback height.
+        private void PlaceNpc(GameObject avatar, StaticVoidNpcState row)
+        {
+            if (world == null || !world.TryHeight(row.x, row.z, out var ground))
+            {
+                if (avatar.activeSelf) avatar.SetActive(false);
+                return;
+            }
+            var lift = npcRigs.Contains(row.key) ? avatarHeight : npcHeight;
+            avatar.transform.position = world.transform.TransformPoint(new Vector3(row.x, ground + lift, row.z));
+            if (!avatar.activeSelf) avatar.SetActive(true);
+        }
+
         private void Update()
         {
+            if (npcCells.Count > 0) PlaceNpcs();
             if (samples.Count == 0) return;
             var at = Time.time - interpolationDelay;
             foreach (var pair in samples)

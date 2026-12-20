@@ -232,6 +232,18 @@ build. The pack never carries code; the generators stay in the engine.
   side must show, `entrance` the label of one doorway on the south side, and
   `connected` rejects layouts where an open cell can't be reached from it.
 
+* `spawnLists`: named weighted lists of NPCs. Each entry names the game's
+  `creature`, a whole-number `weight`, a `stance` (`friendly`, `neutral` or
+  `hostile`) and optional `health` (default 1); `empty` is the weight of
+  rolling nothing. A structure's `spawns` are points `{list,x,z}` in its own
+  cells (inside its radius, turned with the placement, at most 32). Each point
+  of each placed structure rolls once from the room's seed, the structure
+  instance (its id and anchor cell) and the point's index (`spawns.ts`), so
+  the same seed gives the same NPCs whichever chunks load first or which way
+  players walk in. The chunk holding a point owns its spawn; a point on a
+  solid tile, inside the start clearing, or on a cell another point took first
+  spawns nothing.
+
 `NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/generation.test.cjs
 [--world F --catalog F]` checks the solver, every tileset, the pack checks,
 determinism, seed differences, seams, the spawn clearing and the landmark.
@@ -285,6 +297,28 @@ walks the streamed chunks of three worlds from outside to the top storey with
 the real walking ticks (`fixtures/tower-*.json` by default), then runs the
 module's reducers to leave and resume on the top floor; `--cases` writes
 climb cases for `tools/world/WalkParity.cs`.
+
+### Spawned NPCs on the server
+
+The server keeps spawned NPCs in the private `npc` table, keyed by room and
+spawn (`alpha/20@12,-4#2`): creature, stance, structure id, cell, health and a
+revision. A chunk that arrives in the room adds its NPCs; one that leaves takes
+them away; a world switch replaces them all. `npcs_in_my_room` shows them to
+the room. The Unity client subscribes to that view on its own query set (an
+older server fails only that one) and draws each NPC as a capsule on its cell,
+tinted by stance (`StaticVoidReplicatedMovement`), shown only once its ground
+has loaded locally. A character set with a kind named `npc:` plus the creature
+(`npc:knight`) draws that creature as a rigged character instead;
+`StaticVoidRoomSession.Npcs` and `NpcsChanged` give a game the rows to draw its
+own. This pass only places
+them: NPCs don't move, block walking or fight yet, and a defeated NPC would
+come back when its chunk loads again.
+
+`NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/spawns.test.cjs
+[--world F --catalog F]` checks the list and point rules, the weighted rolls,
+one owner per point, the same spawns in any load order and along different
+routes, and the server's rows and view per room, across a world switch and
+when everyone leaves.
 
 ## Build and inspect
 
