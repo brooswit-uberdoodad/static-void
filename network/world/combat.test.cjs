@@ -13,7 +13,7 @@ const ts=require('typescript')
 const world=__dirname
 const out=fs.mkdtempSync(path.join(os.tmpdir(),'combat-'))
 require('./stage.cjs').stage(out,{rules:path.join(world,'fixtures/duel-rules.ts')})
-const program=ts.createProgram([out+'/src/survey.ts',out+'/src/walk.ts',out+'/src/rules.ts'],{strict:true,skipLibCheck:true,
+const program=ts.createProgram([out+'/src/survey.ts',out+'/src/walk.ts',out+'/src/items.ts',out+'/src/rules.ts'],{strict:true,skipLibCheck:true,
   target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS,outDir:out+'/check'})
 const errors=ts.getPreEmitDiagnostics(program)
 assert.equal(errors.length,0,ts.formatDiagnostics(errors,{getCanonicalFileName:f=>f,getCurrentDirectory:()=>out,getNewLine:()=>'\n'}))

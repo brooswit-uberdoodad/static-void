@@ -16,6 +16,10 @@ echo 'PASS seeded Perlin, seams, bounds, rules, rotation, load order, suppressio
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/generation.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/overlap.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/session.test.cjs "$out/module"
+# Row type names must not clash with generated table and view types.
+node network/world/names.test.cjs
+# Items and weapon kits, with the duplication test.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/items.test.cjs
 node --experimental-default-type=module network/world/observe.test.mjs "$out/module"
 # Continuous walking: the reducer and view, then the client's C# copy of
 # walk.ts against the same cases.
