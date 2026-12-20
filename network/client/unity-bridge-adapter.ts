@@ -25,6 +25,10 @@ type UnityCallbacks = {
   // Items lying in the room or worn by anyone in it, my own backpack, and
   // every player's weapon stance (active kit, drawn, grip, hands free).
   onItems?: (frame: { roomId: string; items: unknown[]; stances: unknown[] }) => void;
+  // Hit reactions in the room (flinch, stagger, knockdown, and bash or kick
+  // shoves): StaticVoidRoomSession.ApplyHits. seq goes up with each new one.
+  // initial: the subscription's first frame, where things stand (not new).
+  onHits?: (frame: { roomId: string; rows: unknown[]; initial: boolean }) => void;
   onError: (error: unknown) => void;
 };
 
@@ -40,6 +44,8 @@ type Session = {
   items?: SubscriptionHandle;
   // Optional too: a world server from before shooting has no shots view.
   shots?: SubscriptionHandle;
+  // Optional too: a world server from before hit reactions has no hit view.
+  hits?: SubscriptionHandle;
   stopWindow?: () => void;
   callbacks: UnityCallbacks;
   watched?: boolean;
@@ -48,6 +54,9 @@ type Session = {
   itemsQueued?: boolean;
   itemsWatched?: boolean;
   shotsQueued?: boolean;
+  hitsQueued?: boolean;
+  hitsWatched?: boolean;
+  hitsInitial?: boolean;
   live: () => boolean;
   identity: string;
   ready?: (kind: 'movement' | 'action') => boolean;
@@ -108,6 +117,7 @@ function emitItems(session: Session) {
     const stances = [...stanceInMyRoom.iter()].map(row => ({
       identity: identityText(row.identity), roomId: row.roomId, activeKit: row.activeKit, drawn: row.drawn,
       gripMask: row.gripMask, twoHanded: row.twoHanded, handsFree: row.handsFree,
+      blocking: (row as { blocking?: boolean }).blocking ?? false,
     }));
     session.callbacks.onItems?.({ roomId: session.roomId, items, stances });
   });
@@ -174,6 +184,57 @@ function emitShots(session: Session) {
     }));
     session.callbacks.onShots?.({ roomId: session.roomId, rows });
   });
+}
+
+// Hit reactions: one frame per committed transaction. Durations go to Unity
+// as numbers of microseconds (JSON has no 64-bit integers).
+function emitHits(session: Session) {
+  if (!session.live() || session.hitsQueued || !session.callbacks.onHits) return;
+  session.hitsQueued = true;
+  queueMicrotask(() => {
+    session.hitsQueued = false;
+    const table = session.connection.db.hitStatesInMyRoom;
+    if (!session.live() || !table) return;
+    const rows = [...table.iter()].map(row => ({
+      key: row.key, roomId: row.roomId, target: row.target, who: row.who, by: row.by, state: row.state,
+      cause: row.cause, seq: row.seq, duration: Number(row.duration), fromX: row.fromX, fromZ: row.fromZ,
+    }));
+    const initial = !!session.hitsInitial;
+    session.hitsInitial = false;
+    session.callbacks.onHits?.({ roomId: session.roomId, rows, initial });
+  });
+}
+
+// Only for a game that shows reactions (onHits), on its own subscription, so
+// a world server without the view fails only this query set.
+function unsubscribeHits(session?: Session) {
+  const handle = session?.hits;
+  if (!session || !handle) return;
+  session.hits = undefined;
+  try { if (!handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
+}
+
+function subscribeHits(session: Session, current: () => boolean) {
+  unsubscribeHits(session);
+  if (!session.callbacks.onHits || !session.connection.db?.hitStatesInMyRoom) return;
+  try {
+    session.hits = session.connection.subscriptionBuilder()
+      .onApplied(() => {
+        if (!current()) return;
+        if (!session.hitsWatched) {
+          session.hitsWatched = true;
+          const table = session.connection.db.hitStatesInMyRoom;
+          const changed = () => emitHits(session);
+          table.onInsert(changed);
+          table.onDelete(changed);
+          table.onUpdate?.(changed);
+        }
+        session.hitsInitial = true;
+        emitHits(session);
+      })
+      .onError(() => { /* older world server: no hit reactions */ })
+      .subscribe(['SELECT * FROM hit_states_in_my_room']);
+  } catch { session.hits = undefined; }
 }
 
 // The motion view arrived with continuous walking. Subscribe to it on its own
@@ -404,7 +465,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       active.delete(key);
       const session = sessions.get(key);
       sessions.delete(key);
-      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); session?.subscription?.unsubscribe(); }
+      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); session?.subscription?.unsubscribe(); }
       finally { socket?.disconnect(); }
     }
     active.set(key, stop);
@@ -517,7 +578,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       unstream(session);
       unsubscribeMotion(session);
       unsubscribeNpcs(session);
-      unsubscribeItems(session); unsubscribeShots(session);
+      unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session);
       session.subscription?.unsubscribe();
       session.subscription = session.connection.subscriptionBuilder().onApplied(() => {
         if (!current()) return;
@@ -531,6 +592,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       subscribeNpcs(session, current);
       subscribeItems(session, current);
       subscribeShots(session, current);
+      subscribeHits(session, current);
       const intent = session.resumed ? 'resume' : session.callbacks.onlineAction ?? 'join';
       session.connection.reducers.joinRoom({ roomId, intent }).then(() => {
         if (current()) { joined = true; session.joined(); }
@@ -613,6 +675,21 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       session.connection.reducers.shootIntent({ sequence, ax, ay, az }).catch(() => {
         if (session.live()) session.callbacks.onError('Action unavailable');
       });
+    },
+    // The Bash control: a shield bash while blocking with a shield, else a
+    // kick. ax, az: the way the player faces, world frame, each at most
+    // 1000000. Shares the action sequence with actionIntent.
+    bashIntent(gameObject: string, sequence: number, ax: number, az: number) {
+      const session = sessions.get(gameObject);
+      if (!session?.ready?.('action')) return;
+      session.connection.reducers.bashIntent({ sequence, ax, az }).catch(() => {
+        if (session.live()) session.callbacks.onError('Action unavailable');
+      });
+    },
+    // Raise or lower a blocking item (a shield) in the drawn kit. Refused,
+    // without ending the session, when nothing drawn can block.
+    setBlocking(gameObject: string, blocking: boolean) {
+      itemCall(sessions, gameObject, s => s.connection.reducers.setBlocking({ blocking: !!blocking }));
     },
     disconnect(gameObject: string) {
       active.get(gameObject)?.();

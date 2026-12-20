@@ -31,7 +31,7 @@ assert.equal(moduleErrors.length,0,ts.formatDiagnostics(moduleErrors,{getCanonic
 
 const {api,client,timer,db}=require('./test-module.cjs')(out)
 // Identities compare with isEqual, as SpacetimeDB's do.
-const ids={}, id=name=>ids[name]??={name,isEqual(o){return o===this}}
+const ids={}, id=name=>ids[name]??={name,isEqual(o){return o===this},toHexString(){return 'c0ffee'+name}}
 const a=client(id('A')), b=client(id('B')), c=client(id('C'))
 const at=(p,micros)=>{p.timestamp.microsSinceUnixEpoch=micros}
 const me=p=>db.player.identity.find(p.sender)

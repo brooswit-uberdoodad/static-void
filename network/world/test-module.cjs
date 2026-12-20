@@ -21,7 +21,7 @@ module.exports = function testModule(out) {
   const db = {explorer:rows('identity'),chunk:rows('key'),player:rows('identity'),lastTile:rows('identity'),
     entity:rows('roomId'),entityClock:rows('roomId'),reaction:rows('roomId'),room:rows('roomId'),
     motion:rows('identity'),pace:rows('identity'),item:rows('id',true),stance:rows('identity'),npc:rows('key'),
-    projectile:rows('id',true),flight:rows('id'),shotClock:rows('roomId')}
+    projectile:rows('id',true),flight:rows('id'),shotClock:rows('roomId'),hitState:rows('key')}
   const last = (...args)=>args.at(-1)
   const column = new Proxy({}, {get:()=>()=>column})
   const server = {
@@ -54,6 +54,20 @@ module.exports = function testModule(out) {
       {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText)(id=>{
       assert.equal(id,'./walk'); return walk},arrow)
   }
+  // impact.ts imports nothing, so a test that compiles only some sources gets it
+  // transpiled here. A build from before hit reactions has none.
+  const impactTs=path.join(out,'src/impact.ts')
+  let impact
+  if(fs.existsSync(impactTs)){
+    impact={}
+    new Function('require','exports',ts.transpileModule(fs.readFileSync(impactTs,'utf8'),
+      {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText)(id=>{
+      throw Error('impact.ts imports '+id)},impact)
+  }
+  // ctx.random: the next queued number, or 0.99 (no reaction under any odds
+  // that leave room for none) once the queue is empty. Tests push their rolls.
+  const rolls=[]
+  const random=()=>rolls.length?rolls.shift():0.99
   const rules={}
   const rulesJs=ts.transpileModule(fs.readFileSync(path.join(out,'src/rules.ts'),'utf8'),
     {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText
@@ -65,6 +79,7 @@ module.exports = function testModule(out) {
     if(id==='./spawns')return require(path.join(out,'check/spawns.js'))
     if(id==='./items'&&items)return items
     if(id==='./arrow'&&arrow)return arrow
+    if(id==='./impact'&&impact)return impact
     assert.equal(id,'./survey')
     return survey
   },api)
@@ -76,11 +91,11 @@ module.exports = function testModule(out) {
   function client(sender){
     const hex=(++connections).toString(16).padStart(32,'0')
     const connectionId=Object.freeze({isEqual:id=>id===connectionId,toHexString:()=>hex})
-    return {db,from,sender,connectionId,newUuidV4,timestamp:{microsSinceUnixEpoch:1n}}
+    return {db,from,sender,connectionId,newUuidV4,random,timestamp:{microsSinceUnixEpoch:1n}}
   }
   // The module's own scheduled calls: no connection, sent by the database.
   const databaseIdentity={isEqual:id=>id===databaseIdentity}
-  const timer=micros=>({db,from,sender:databaseIdentity,databaseIdentity,connectionId:null,
+  const timer=micros=>({db,from,random,sender:databaseIdentity,databaseIdentity,connectionId:null,
     timestamp:{microsSinceUnixEpoch:micros}})
-  return {api, client, timer, db, survey, rules, walk, items, arrow}
+  return {api, client, timer, db, survey, rules, walk, items, arrow, impact, rolls}
 }

@@ -18,6 +18,12 @@ class Dispatch
     [DllImport("libbridge.so")] static extern int shot_x();
     [DllImport("libbridge.so")] static extern int shot_y();
     [DllImport("libbridge.so")] static extern int shot_z();
+    [DllImport("libbridge.so")] static extern int bash_count();
+    [DllImport("libbridge.so")] static extern uint bash_sequence();
+    [DllImport("libbridge.so")] static extern int bash_x();
+    [DllImport("libbridge.so")] static extern int bash_z();
+    [DllImport("libbridge.so")] static extern int block_count();
+    [DllImport("libbridge.so")] static extern int block_last();
     static readonly StaticVoidFirstPerson player = new StaticVoidFirstPerson();
     static int failures;
 
@@ -105,6 +111,27 @@ class Dispatch
             Check(uri+" ignores another room's shots", session.Shots.Length == 0);
             session.ApplyShots(new StaticVoidShotFrame { roomId = session.roomId, rows = new[] { new StaticVoidShotState { id = "1" } } });
             Check(uri+" keeps the room's shots", session.Shots.Length == 1);
+            // A bash goes out flat, its facing scaled so the longer axis is 1000000;
+            // with no facing it still goes (anything in reach counts).
+            int bashesBefore = bash_count();
+            session.SendBash(9, new Vector3(2, 5, -1));
+            Check(uri+" bashes", bash_count()-bashesBefore == 1 && bash_sequence() == 9 &&
+                bash_x() == 1000000 && bash_z() == -500000, "bashes="+(bash_count()-bashesBefore)+" aim="+bash_x()+","+bash_z());
+            session.SendBash(10, Vector3.up);
+            Check(uri+" bash without facing", bash_count()-bashesBefore == 2 && bash_x() == 0 && bash_z() == 0);
+            session.SendBash(0, Vector3.forward);
+            Check(uri+" no bash without a number", bash_count()-bashesBefore == 2);
+            int blocksBefore = block_count();
+            session.SetBlocking(true);
+            Check(uri+" raises a block", block_count()-blocksBefore == 1 && block_last() == 1);
+            session.SetBlocking(false);
+            Check(uri+" lowers a block", block_count()-blocksBefore == 2 && block_last() == 0);
+            session.ApplyHits(new StaticVoidHitFrame { roomId = "elsewhere", rows = new[] { new StaticVoidHitState { target = "creature", who = "x" } } });
+            Check(uri+" ignores another room's hits", session.Hits.Length == 0);
+            session.ApplyHits(new StaticVoidHitFrame { roomId = session.roomId, rows = new[] {
+                new StaticVoidHitState { target = "creature", who = session.roomId, state = "stagger", seq = 2 } } });
+            Check(uri+" keeps the room's hits", session.TryHit("creature", session.roomId, out var hit) && hit.state == "stagger" && hit.seq == 2 &&
+                !session.TryHit("player", session.roomId, out _));
             session.ApplyMotion(Row(session,.25,0,0));
             Walk(uri+" walk west",yaw:270,sequence:1,mx:-1000,mz:0);
             Walk(uri+" keep walking",yaw:270,sequence:2,mx:-1000,mz:0);
@@ -132,12 +159,34 @@ class Dispatch
             Call("Follow");
             Check(uri+" jump snaps", Field("x") == 20 && Field("offsetX") == 0, "x="+Field("x"));
             Walk(uri+" numbering continues after a jump",yaw:0,sequence:30,mx:0,mz:1000);
+            // A knockdown on this player: the server takes inputs without
+            // moving them, so the client drops what it predicted, sends
+            // nothing while the key is held, and walks on once it ends. A
+            // room's first frame only sets where things stand.
+            Func<uint,bool,StaticVoidHitFrame> downed = (seq,initial) => new StaticVoidHitFrame { roomId = session.roomId, initial = initial,
+                rows = new[] { new StaticVoidHitState { target = "player", who = session.Identity, state = "knockdown", seq = seq, duration = 300000 } } };
+            session.ApplyHits(downed(1,true));
+            Check(uri+" an old knockdown is not a new one", !session.KnockedDown);
+            session.ApplyHits(downed(1,false));
+            Check(uri+" the same knockdown again is not a new one", !session.KnockedDown);
+            session.ApplyHits(downed(2,false));
+            Check(uri+" knocked down", session.KnockedDown);
+            Walk(uri+" knocked down: held keys send nothing",yaw:0);
+            Check(uri+" knockdown drops predicted steps", Field("z") == 20 && Field("x") == 20, "z="+Field("z"));
+            session.ApplyMotion(Row(session,20,20,30,1));
+            Call("Follow");
+            Walk(uri+" still knocked down",yaw:0);
+            Check(uri+" no pull back during a knockdown", Field("z") == 20, "z="+Field("z"));
+            Time.time += .3f;
+            Check(uri+" knockdown ends", !session.KnockedDown);
+            Walk(uri+" held keys walk on after a knockdown",yaw:0,sequence:31,mx:0,mz:1000);
             session.ApplyMotion(Row(session,0,0,0));
             Walk(uri+" a new join numbers from one",yaw:0,sequence:1,mx:0,mz:1000);
             session.Disconnect();
             Frame(uri+" disconnected");
             Walk(uri+" no walking after disconnect",yaw:0);
             Check(uri+" disconnect clears shots", session.Shots.Length == 0);
+            Check(uri+" disconnect clears hits", session.Hits.Length == 0);
             Time.deltaTime = .016f;
         }
         Environment.ExitCode = failures == 0 ? 0 : 1;

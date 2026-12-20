@@ -103,6 +103,8 @@ namespace StaticVoid
         public string identity, roomId;
         public uint activeKit, gripMask;
         public bool drawn, twoHanded, handsFree;
+        /// A blocking item (a shield) is raised: the Bash control is a shield bash.
+        public bool blocking;
     }
 
     [Serializable]
@@ -138,6 +140,32 @@ namespace StaticVoid
     {
         public string roomId;
         public StaticVoidShotState[] rows;
+    }
+
+    /// One target's latest hit reaction, as the server rolled it. target is
+    /// "creature" (who is its room id) or "player" (who is its identity); by
+    /// is the identity that landed it, if a player did. state is normal,
+    /// flinch, stagger or knockdown; cause is swing, shot, bash, kick or
+    /// counter. seq goes up with each new reaction or shove, so play one
+    /// when it changes, not when a row first shows up (it may be over).
+    /// duration is how long it lasts in microseconds; fromX, fromZ is where
+    /// the hit came from, in world cells. A lethal hit is a death, not a row.
+    [Serializable]
+    public struct StaticVoidHitState
+    {
+        public string key, roomId, target, who, by, state, cause;
+        public uint seq;
+        public double duration, fromX, fromZ;
+    }
+
+    [Serializable]
+    public sealed class StaticVoidHitFrame
+    {
+        public string roomId;
+        public StaticVoidHitState[] rows;
+        /// The room's first frame (or one after leaving): its rows are where
+        /// things stand, not new reactions to play.
+        public bool initial;
     }
 
     [Serializable]

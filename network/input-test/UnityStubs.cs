@@ -46,7 +46,7 @@ namespace UnityEngine
         public Vector2(float x,float y) { this.x=x; this.y=y; }
     }
     public struct Vector3 {
-        public static Vector3 up;
+        public static Vector3 up, forward = new Vector3(0,0,1);
         public float x,y,z;
         public Vector3(float x,float y,float z) { this.x=x; this.y=y; this.z=z; }
         public Vector3 normalized => this;
