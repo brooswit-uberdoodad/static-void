@@ -70,7 +70,11 @@ replaces, which socket it is held or holstered in), and which rig the kinds
 `player`, `creature` and `viewmodel` use. Clients get item ids only and show
 what the set has art for. Wearing or holding something swaps meshes on the
 existing parts and sockets; the skeleton and the playing clip never restart,
-so a pair of boots replaces both feet and taking them off restores them. Each
+so a pair of boots replaces both feet and taking them off restores them.
+With items, a character wears what sits in its armour slots and holds its
+active weapon kit, drawn or on its back, the way the server attacks with it:
+the drawn kit first, else the equipment string's weapon. The first-person arms
+follow the same items. Each
 rig declares the parts and sockets it supports, so one item works on players
 and NPCs alike. An attack plays only on a swing the server confirmed: a
 creature lost health and exactly one player's request advanced in the same

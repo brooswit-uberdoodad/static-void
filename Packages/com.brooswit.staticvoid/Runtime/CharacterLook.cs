@@ -164,6 +164,43 @@ namespace StaticVoid
             return look;
         }
 
+        /// What a server with items says a player wears and holds: that
+        /// player's carried items as (slot, item id) pairs, the active weapon
+        /// kit and its stance, and the older equipment string, which still
+        /// counts. Items in armour slots are worn after the string's worn ids,
+        /// in slot order; the backpack and the other kit don't show. The hands
+        /// show what the server attacks with: the active kit while it is drawn,
+        /// else the string's weapon, else the kit holstered.
+        public static CharacterLook FromItems(IEnumerable<KeyValuePair<string, string>> carried, uint activeKit,
+                                              bool drawn, bool twoHanded, string equipment,
+                                              IReadOnlyDictionary<string, ItemLookData> items)
+        {
+            var look = FromEquipment(equipment, items);
+            string kitMain = string.Empty, kitOff = string.Empty;
+            var armour = new SortedDictionary<string, string>(StringComparer.Ordinal);
+            string main = "kit" + activeKit + ".mainHand", off = "kit" + activeKit + ".offHand";
+            foreach (var pair in carried ?? Array.Empty<KeyValuePair<string, string>>())
+            {
+                if (string.IsNullOrEmpty(pair.Key) || string.IsNullOrEmpty(pair.Value)) continue;
+                if (pair.Key == main) kitMain = pair.Value;
+                else if (pair.Key == off) kitOff = pair.Value;
+                else if (!pair.Key.StartsWith("kit", StringComparison.Ordinal) && !pair.Key.StartsWith("pack:", StringComparison.Ordinal))
+                    armour[pair.Key] = pair.Value;
+            }
+            var worn = new List<string>(look.worn);
+            foreach (var id in armour.Values) if (!worn.Contains(id)) worn.Add(id);
+            look.worn = worn.ToArray();
+            bool kitEmpty = kitMain.Length == 0 && kitOff.Length == 0;
+            if (!kitEmpty && (drawn || look.mainHand.Length == 0))
+            {
+                look.mainHand = kitMain;
+                look.offHand = kitOff;
+                look.grip = twoHanded ? 2 : 1;
+                look.drawn = drawn;
+            }
+            return look;
+        }
+
         public static CharacterLook FromKind(CharacterKindData kind)
         {
             var look = new CharacterLook();
