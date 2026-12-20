@@ -24,6 +24,13 @@ type OptionalHooks = {
   // Ranged weapons (arrow.ts): the shot this player's equipment releases, or
   // undefined if what they hold doesn't shoot. shootIntent flies it.
   projectile?: (player:Cell & {equipment:string}) => Shot | undefined;
+  // Weapons only from item kits. With kitsOnly true, a player fights and
+  // shoots only with a drawn kit weapon: the loadout's equipment never attacks
+  // or shoots, loadout and equipment choices do nothing, and the equipment
+  // string the room sees is always '', also for a player resuming with an
+  // older choice. So whatever a player can fight with is a drawn kit, which
+  // keeps the hands busy for mantling. Leave it out to keep loadouts.
+  kitsOnly?: boolean;
 };
 const rules: typeof gameRules & OptionalHooks = gameRules;
 const itemsOn = !!rules.items;
@@ -334,6 +341,7 @@ function syncClock(ctx:Context, roomId:string) {
 
 // Keep automatic equipment in step with where everyone stands.
 function equip(p:Equipped, at:Cell, creature?:Cell):string {
+  if (rules.kitsOnly) return '';
   return p.manualEquipment ? p.equipment : rules.equipmentFor(p.loadout, at, creature);
 }
 
@@ -682,6 +690,7 @@ export const actionIntent = db.reducer({sequence:t.u32(), choice:t.u32()}, (ctx,
   }
   if (!current.health) return;
   if (choice) {
+    if (rules.kitsOnly) return; // no loadout or equipment choices
     if (!actor.loadout) {
       if (!rules.validLoadout(choice)) return;
       ctx.db.player.identity.update({...actor,loadout:choice,
@@ -693,9 +702,10 @@ export const actionIntent = db.reducer({sequence:t.u32(), choice:t.u32()}, (ctx,
     }
     return; // selection never spends or resets attack recovery
   }
-  // A drawn main-hand weapon is used as it is; otherwise the loadout's equipment.
+  // A drawn main-hand weapon is used as it is; otherwise the loadout's
+  // equipment, unless the game's weapons come only from kits.
   const weapon = wielded(ctx, actor.identity);
-  if (!actor.loadout && !weapon) return;
+  if (!weapon && (rules.kitsOnly || !actor.loadout)) return;
   ctx.db.player.identity.update({...actor,actionSeq:sequence});
   const now = ctx.timestamp.microsSinceUnixEpoch;
   if (now < lease.readyAt) return;
@@ -970,9 +980,11 @@ export const shootIntent = db.reducer({sequence:t.u32(), ax:t.i32(), ay:t.i32(),
   if (sequence !== actor.actionSeq + 1) return;
   ctx.db.player.identity.update({...actor,actionSeq:sequence});
   const now = ctx.timestamp.microsSinceUnixEpoch;
-  // The drawn main-hand weapon shoots as it is; otherwise the loadout's equipment.
+  // The drawn main-hand weapon shoots as it is; otherwise the loadout's
+  // equipment, unless the game's weapons come only from kits.
   const weapon = wielded(ctx, actor.identity);
-  const shot = checkShot(rules.projectile?.(weapon ? {...actor, equipment:weapon} : actor));
+  const shooter = weapon ? {...actor, equipment:weapon} : rules.kitsOnly ? undefined : actor;
+  const shot = shooter && checkShot(rules.projectile?.(shooter));
   const aim = aimOf(ax, ay, az);
   const m = ctx.db.motion.identity.find(actor.identity);
   if (!actor.health || !shot || !aim || now < lease.readyAt || !m || m.roomId!==actor.roomId) return;

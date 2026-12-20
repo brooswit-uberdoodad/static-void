@@ -30,6 +30,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/tower.test.cjs --cases "$ou
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/jump.test.cjs "$out/module" "$out/jump-cases.txt"
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/arrow.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/shooting.test.cjs
+# Weapons only from kits: a legacy loadout resume fights with nothing.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/kits.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/WalkParity.exe" \
   tools/world/WalkParity.cs "$rt/StaticVoidWalk.cs"
 "$data/MonoBleedingEdge/bin/mono" "$out/WalkParity.exe" "$out/walk-cases.txt" "$out/tower-cases.txt" "$out/jump-cases.txt"
