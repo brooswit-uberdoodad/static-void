@@ -4,9 +4,9 @@
 import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx} from 'spacetimedb/server';
 import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, towersOf, surfaceOf, heightAt, reach, rooms, seedFor, spawnsIn} from './survey';
 import {resident, type SpawnRow, type Stance} from './spawns';
-import {climb, move, cellOf, validInput, validAct, refill, held, reseat, floors, BODY, CROUCH, INPUT_SCALE, TICK_MICROS, BUDGET_MICROS, type Columns} from './walk';
+import {climb, move, cellOf, validInput, validAct, refill, held, reseat, floors, BODY, INPUT_SCALE, TICK_MICROS, BUDGET_MICROS, type Columns} from './walk';
 import {type Defs, type Held, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells} from './items';
-import {type Shot, type Target, type Vec, checkShot, aimOf, fly, flightTime, space, terrain} from './arrow';
+import {type Shot, type Target, type Vec, checkShot, aimOf, fly, flightTime, space, terrain, eyeOf, MUZZLE} from './arrow';
 import * as gameRules from './rules';
 import type {Cell, Ground} from './rules';
 
@@ -898,9 +898,7 @@ export const stanceInMyRoom = db.view({name:'stance_in_my_room', public:true},
 // through the room's targets in the order it reaches them, up to Pierce + 1 of
 // them, and never past solid geometry. Each hit takes the shot's damage off
 // the target's health through the same path as a swing (hurt). The eye is
-// EYE over the feet where the shooter really is: up in a jump, and lower
-// crouched by the body's share (walk.ts CROUCH / BODY, as the client's camera).
-const EYE = 1.5, MUZZLE = 0.35;
+// where the shooter really is: up in a jump, lower crouched (arrow.ts eyeOf).
 // How long a stopped shot stays: stuck in a wall for a while, else just long
 // enough for clients to see where it stopped.
 const STUCK_MICROS = 3_000_000n, SPENT_MICROS = 300_000n;
@@ -930,15 +928,8 @@ function arrowWorld(ctx:Context, roomId:string) {
         h = Math.max(h, surface(cx, cz)?.walls.get(k+','+j) ?? 0);
     return h;
   };
-  // A walker's feet in world height: a tower's own cube heights, or on open
-  // terrain the ground plus how far up a jump is. In the air (vy not 0) the
-  // feet are where the motion row has them; standing, where they stand.
-  const feet = (m:{x:number, z:number, y:number, vy:number}) => {
-    const col = columns(cellOf(m.x), cellOf(m.z));
-    if (col) return m.vy !== 0 ? m.y : reseat(columns, m.x, m.z, m.y);
-    return (ground(m.x, m.z) ?? 0) + m.y;
-  };
-  return {solid:space(columns, ground, wall), feet,
+  const eye = (m:{x:number, z:number, y:number, vy:number, crouch:boolean}) => eyeOf(columns, ground, m);
+  return {solid:space(columns, ground, wall), eye,
     floor:(x:number, z:number) => { const col = columns(x, z); return col ? reseat(columns, x, z, col.base) : corner(x, z) ?? 0; }};
 }
 
@@ -970,7 +961,7 @@ export const shootIntent = db.reducer({sequence:t.u32(), ax:t.i32(), ay:t.i32(),
   if (!actor.health || !shot || !aim || now < lease.readyAt || !m || m.roomId!==actor.roomId) return;
   const {roomId} = actor;
   const world = arrowWorld(ctx, roomId);
-  const eye = world.feet(m) + EYE * (m.crouch ? CROUCH / BODY : 1);
+  const eye = world.eye(m);
   const launch:Vec = {x:m.x + aim.x*MUZZLE, y:eye + aim.y*MUZZLE, z:m.z + aim.z*MUZZLE};
   if (shot.cooldownMicros > 0n) ctx.db.explorer.identity.update({...lease,readyAt:now+shot.cooldownMicros});
   const row = ctx.db.projectile.insert({id:0n, roomId, owner:actor.identity, kind:shot.kind, ...launch,

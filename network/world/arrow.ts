@@ -6,7 +6,7 @@
 // Heights here are world heights, as the client draws them: the terrain's own
 // height on open ground, a tower's cube heights inside a tower. x east, z
 // north, y up, one cell per unit, times in seconds since launch.
-import {topOf, cellOf, type Columns} from './walk';
+import {topOf, cellOf, reseat, BODY, CROUCH, type Columns} from './walk';
 
 export type Vec = {x:number, y:number, z:number};
 
@@ -53,6 +53,21 @@ export function aimOf(ax:number, ay:number, az:number):Vec|undefined {
   if (!ok(ax) || !ok(ay) || !ok(az)) return;
   const length = Math.sqrt(ax * ax + ay * ay + az * az);
   return length ? {x:ax / length, y:ay / length, z:az / length} : undefined;
+}
+
+// A shot leaves from the shooter's eye, EYE over their feet (scaled by
+// CROUCH / BODY crouched, as the client camera is), MUZZLE along the aim.
+export const EYE = 1.5, MUZZLE = 0.35;
+
+/** A walker's eye in world height, from its motion row: on open terrain the
+ * ground plus how far up a jump is; in a tower its own cube height, in the
+ * air where the row has it and standing where it stands. */
+export function eyeOf(columns:Columns, ground:(x:number, z:number) => number|undefined,
+    m:{x:number, z:number, y:number, vy:number, crouch:boolean}) {
+  const col = columns(cellOf(m.x), cellOf(m.z));
+  const h = m.crouch ? CROUCH : BODY;
+  const feet = !col ? (ground(m.x, m.z) ?? 0) + m.y : m.vy !== 0 ? m.y : reseat(columns, m.x, m.z, m.y, h);
+  return feet + EYE * h / BODY;
 }
 
 /** Where a shot is t seconds after launch. */
