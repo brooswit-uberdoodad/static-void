@@ -139,7 +139,10 @@ const {api, client, db} = require('./test-module.cjs')(out)
 const expected = (roomId, seed, x, z) => survey.windowFor({roomId, x, z}).flatMap(({key, cx, cz}) =>
   survey.spawnsIn(roomId, seed, cx, cz).map(s => roomId + '/' + s.key + '@' + key)).sort()
 const rowsOf = roomId => [...db.npc.iter()].filter(n => n.roomId === roomId).map(n => n.key + '@' + n.chunk).sort()
-const host = client('H'), guest = client('G'), other = client('O')
+// Identities compare with isEqual and print as hex, as SpacetimeDB's do (a pack
+// with roomItems hands out ground items, which are owned by identity hex).
+const ids = {}, id = name => ids[name] ??= {name, isEqual(o) { return o === this }, toHexString() { return 'c0ffee' + name }}
+const host = client(id('H')), guest = client(id('G')), other = client(id('O'))
 api.joinRoom(host, {roomId: 'alpha', intent: 'host'})
 assert.deepEqual(rowsOf('alpha'), expected('alpha', survey.seedFor('alpha', 0), 0, 0))
 api.joinRoom(guest, {roomId: 'alpha', intent: 'join'})
