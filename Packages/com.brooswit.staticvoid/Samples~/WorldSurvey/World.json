@@ -289,6 +289,28 @@
      "z": 3,
      "turns": 2
     }
+   ],
+   "spawns": [
+    {
+     "list": "villagers",
+     "x": 0,
+     "z": 0
+    },
+    {
+     "list": "villagers",
+     "x": -3,
+     "z": 0
+    },
+    {
+     "list": "villagers",
+     "x": 3,
+     "z": 0
+    },
+    {
+     "list": "villagers",
+     "x": 0,
+     "z": -5
+    }
    ]
   },
   {
@@ -340,7 +362,39 @@
     "tileset": "hedge",
     "width": 4,
     "depth": 4
-   }
+   },
+   "spawns": [
+    {
+     "list": "garden-beasts",
+     "x": -5,
+     "z": -5
+    },
+    {
+     "list": "garden-beasts",
+     "x": -2,
+     "z": 1
+    },
+    {
+     "list": "garden-beasts",
+     "x": 1,
+     "z": -2
+    },
+    {
+     "list": "garden-beasts",
+     "x": 4,
+     "z": 4
+    },
+    {
+     "list": "garden-beasts",
+     "x": 1,
+     "z": 4
+    },
+    {
+     "list": "garden-beasts",
+     "x": -5,
+     "z": 1
+    }
+   ]
   },
   {
    "id": 41,
@@ -354,7 +408,63 @@
     "tileset": "hedge",
     "width": 3,
     "depth": 3
-   }
+   },
+   "spawns": [
+    {
+     "list": "garden-beasts",
+     "x": -3,
+     "z": -3
+    },
+    {
+     "list": "garden-beasts",
+     "x": 0,
+     "z": 0
+    },
+    {
+     "list": "garden-beasts",
+     "x": 3,
+     "z": 3
+    }
+   ]
   }
- ]
+ ],
+ "spawnLists": {
+  "villagers": {
+   "empty": 1,
+   "entries": [
+    {
+     "creature": "villager",
+     "weight": 4,
+     "stance": "friendly"
+    },
+    {
+     "creature": "traveller",
+     "weight": 2,
+     "stance": "neutral"
+    },
+    {
+     "creature": "thief",
+     "weight": 1,
+     "stance": "hostile",
+     "health": 2
+    }
+   ]
+  },
+  "garden-beasts": {
+   "empty": 2,
+   "entries": [
+    {
+     "creature": "hedge-hound",
+     "weight": 3,
+     "stance": "hostile",
+     "health": 2
+    },
+    {
+     "creature": "gardener",
+     "weight": 1,
+     "stance": "friendly"
+    }
+   ]
+  }
+ }
 }

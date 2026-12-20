@@ -11,9 +11,12 @@ namespace UnityEngine
     public class GameObject : MonoBehaviour {
         public static GameObject CreatePrimitive(PrimitiveType p) => new GameObject();
         public T AddComponent<T>() where T : new() => new T();
+        public bool activeSelf = true;
+        public void SetActive(bool b) { activeSelf = b; }
     }
     public class Transform {
-        public Vector3 forward, right, localEulerAngles, position;
+        public Vector3 forward, right, localEulerAngles, position, localScale;
+        public int childCount;
         public GameObject gameObject => new GameObject();
         public void Rotate(float x,float y,float z,Space s) {}
         public void SetParent(Transform t,bool b) {}
