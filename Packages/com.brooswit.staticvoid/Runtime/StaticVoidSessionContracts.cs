@@ -41,6 +41,9 @@ namespace StaticVoid
         public string identity;
         public string roomId;
         public double x, z;
+        /// Height of the feet on a tower's cubes, in cells; 0 on open terrain
+        /// (network/world/walk.ts climb). An older server sends none.
+        public double y;
         public uint sequence, jump;
     }
 

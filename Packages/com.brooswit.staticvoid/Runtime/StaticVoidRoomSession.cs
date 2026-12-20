@@ -354,7 +354,7 @@ namespace StaticVoid
         public Color neutralColor = new Color(.93f, .78f, .25f, 1f);
         public Color hostileColor = new Color(.86f, .27f, .22f, 1f);
         public float npcHeight = .8f;
-        private struct Sample { public float time; public double x, z; public uint jump; }
+        private struct Sample { public float time; public double x, z, y; public uint jump; }
         private readonly Dictionary<string, List<Sample>> samples = new Dictionary<string, List<Sample>>();
         private const int KeptSamples = 8;
 
@@ -399,13 +399,13 @@ namespace StaticVoid
                 {
                     var last = list[list.Count - 1];
                     if (last.jump != row.jump) list.Clear();
-                    else if (last.x == row.x && last.z == row.z) continue;
+                    else if (last.x == row.x && last.z == row.z && last.y == row.y) continue;
                     // Starting off after standing still: begin from rest one
                     // tick ago, not from when it stopped.
                     else if (now - last.time > interpolationDelay)
-                        list.Add(new Sample { time = now - (float)StaticVoidWalk.TickSeconds, x = last.x, z = last.z, jump = last.jump });
+                        list.Add(new Sample { time = now - (float)StaticVoidWalk.TickSeconds, x = last.x, z = last.z, y = last.y, jump = last.jump });
                 }
-                list.Add(new Sample { time = now, x = row.x, z = row.z, jump = row.jump });
+                list.Add(new Sample { time = now, x = row.x, z = row.z, y = row.y, jump = row.jump });
                 if (list.Count > KeptSamples) list.RemoveAt(0);
             }
             var gone = new List<string>();
@@ -475,7 +475,7 @@ namespace StaticVoid
                 if (!avatars.TryGetValue(pair.Key, out var avatar) || pair.Value.Count == 0) continue;
                 var list = pair.Value;
                 var b = list[list.Count - 1];
-                double px = b.x, pz = b.z;
+                double px = b.x, pz = b.z, py = b.y;
                 for (int i = list.Count - 1; i > 0; i--)
                 {
                     var a = list[i - 1];
@@ -486,18 +486,20 @@ namespace StaticVoid
                         var t = Mathf.Clamp01((at - a.time) / Mathf.Max(b.time - a.time, 1e-4f));
                         px = a.x + (b.x - a.x) * t;
                         pz = a.z + (b.z - a.z) * t;
+                        py = a.y + (b.y - a.y) * t;
                         break;
                     }
                 }
-                avatar.transform.position = Ground(px, pz, avatarHeight);
+                avatar.transform.position = Ground(px, pz, py, avatarHeight);
             }
         }
 
-        // Ground under a position between cells, or zero before its chunk arrives.
-        private Vector3 Ground(double x, double z, float lift)
+        // Feet under a position between cells: on a tower's cubes at height y,
+        // else on the terrain, or zero before its chunk arrives.
+        private Vector3 Ground(double x, double z, double y, float lift)
         {
             float ground = 0;
-            if (world != null && !world.TryGround(x, z, out ground)) ground = 0;
+            if (world != null && !world.TryFeet(x, z, y, out ground)) ground = 0;
             var local = new Vector3((float)x, ground + lift, (float)z);
             return world != null ? world.transform.TransformPoint(local) : local;
         }

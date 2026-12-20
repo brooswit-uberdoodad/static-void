@@ -2,9 +2,9 @@
 // an optional creature per room driven by the game's rules.ts, and the NPCs the
 // world pack's spawn lists place in structures (spawns.ts).
 import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx} from 'spacetimedb/server';
-import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, reach, rooms, seedFor, spawnsIn} from './survey';
+import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, towersOf, reach, rooms, seedFor, spawnsIn} from './survey';
 import {resident, type SpawnRow, type Stance} from './spawns';
-import {slide, cellOf, validInput, refill, held, TICK_MICROS, BUDGET_MICROS} from './walk';
+import {climb, cellOf, validInput, refill, held, reseat, floors, BODY, TICK_MICROS, BUDGET_MICROS, type Columns} from './walk';
 import {type Defs, type Held, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells} from './items';
 import * as gameRules from './rules';
 import type {Cell, Ground} from './rules';
@@ -49,8 +49,11 @@ const playerRow = () => ({
 const player = table({name:'player', public:false}, playerRow());
 // Where a disconnected player stood, and their game state, for ten minutes.
 // Never subscribed. A resume restores it; a new host clears the room's rows.
+// feet is the height they stood at (motion y) on the room's seed feetSeed;
+// feetSeed -1 (a row from before towers) means none was kept.
 const lastTile = table({name:'last_tile', public:false}, {
-  ...playerRow(), until:t.u64(), readyAt:t.u64()
+  ...playerRow(), until:t.u64(), readyAt:t.u64(),
+  feet:t.f64().default(0), feetSeed:t.i64().name('feet_seed').default(-1n)
 });
 // One creature per room for now. A revision names one observed state.
 const entityRow = () => ({
@@ -72,10 +75,12 @@ const room = table({name:'room', public:false}, {
 // and player keep the cell this position is in, so everything that works in
 // cells (chunks, rules, resume, goals) is unchanged. sequence is the last walk
 // input applied; jump counts moves that weren't walking (join, resume,
-// recover, a new world), so a client snaps instead of gliding.
+// recover, a new world), so a client snaps instead of gliding. y is the
+// height of the player's feet when standing on a tower's cubes, 0 on open
+// terrain (walk.ts); added last with a default so the table migrates.
 const motionRow = () => ({
   identity:t.identity().primaryKey(), roomId:t.string(), x:t.f64(), z:t.f64(),
-  sequence:t.u32(), jump:t.u32()
+  sequence:t.u32(), jump:t.u32(), y:t.f64().default(0)
 });
 const motion = table({name:'motion', public:false}, motionRow());
 // The walk time budget (walk.ts). Never subscribed.
@@ -177,11 +182,60 @@ function bringItems(ctx:Context, identity:Player['identity'], roomId:string) {
   refreshStance(ctx, identity, roomId);
 }
 
-// Stand a player on a cell centre. A jump is any move that isn't walking.
+// Standing on cubes: the towers over each loaded chunk of a room (walk.ts Columns).
+function columnsFor(ctx:Context, roomId:string):Columns {
+  const towerRows = new Map<string, ReturnType<typeof towersOf> | undefined>();
+  return (x, z) => {
+    const cx = Math.floor(x/size), cz = Math.floor(z/size), key = roomId+':'+cx+':'+cz;
+    if (!towerRows.has(key)) { const row = ctx.db.chunk.key.find(key); towerRows.set(key, row ? towersOf(row.payload) : undefined); }
+    const t = towerRows.get(key);
+    const r = t?.regions.find(r => x>=r.minX && x<=r.maxX && z>=r.minZ && z<=r.maxZ);
+    return r ? {base:r.base!, spans:t!.spans.get(x+','+z) ?? []} : undefined;
+  };
+}
+
+// A same-world resume inside a tower: back on the floor the player left. The
+// floor at the saved cell's centre nearest the saved feet, or if someone
+// stands there at that height (or the creature), the nearest free cell
+// along that same floor. Undefined: resume on the ground grid as before.
+function keptFeet(ctx:Context, roomId:string, saved:{x:number, z:number, feet:number, feetSeed:bigint},
+                  live:Cell|undefined):{at:Cell, y:number}|undefined {
+  if (saved.feetSeed !== BigInt(ctx.db.room.roomId.find(roomId)?.seedIndex ?? 0)) return;
+  const columns = columnsFor(ctx, roomId);
+  // The floor at a cell's centre nearest a height, if within reach of it.
+  const near = (x:number, z:number, y:number, reach:number) => {
+    const col = columns(x, z);
+    if (!col) return;
+    let best:number|undefined;
+    for (const f of floors(col, x, z)) if (best === undefined || Math.abs(f - y) < Math.abs(best - y)) best = f;
+    return best !== undefined && Math.abs(best - y) <= reach ? best : undefined;
+  };
+  // The joining player has no player row yet, so these are the others.
+  const others = inRoom(ctx, roomId).map(o => ctx.db.motion.identity.find(o.identity)).filter(m => !!m);
+  const free = (c:{x:number, z:number, y:number}) => !(live && live.x===c.x && live.z===c.z) &&
+    !others.some(m => cellOf(m!.x)===c.x && cellOf(m!.z)===c.z && Math.abs(m!.y - c.y) < BODY);
+  // A ramp's height at its centre is within half a cell of anywhere on it.
+  const first = near(saved.x, saved.z, saved.feet, 1);
+  if (first === undefined) return;
+  const queue = [{x:saved.x, z:saved.z, y:first}];
+  const seen = new Set([saved.x+','+saved.z]);
+  for (let i=0; i<queue.length && i<=others.length+1; i++) {
+    const c = queue[i];
+    if (free(c)) return {at:{x:c.x, z:c.z}, y:c.y};
+    for (const [dx,dz] of [[0,-1],[1,0],[0,1],[-1,0]]) {
+      const x = c.x+dx, z = c.z+dz, y = near(x, z, c.y, 0.35);
+      if (y !== undefined && !seen.has(x+','+z)) { seen.add(x+','+z); queue.push({x, z, y}); }
+    }
+  }
+}
+
+// Stand a player on a cell centre, at ground level: on a tower's cubes the
+// next walking tick (walk.ts reseat) lifts the feet to the lowest floor there.
+// A jump is any move that isn't walking.
 function place(ctx:Context, identity:Player['identity'], roomId:string, at:Cell, jump:boolean) {
   const m = ctx.db.motion.identity.find(identity);
-  if (!m) { ctx.db.motion.insert({identity,roomId,x:at.x,z:at.z,sequence:0,jump:0}); return; }
-  ctx.db.motion.identity.update({...m,roomId,x:at.x,z:at.z,jump:jump ? (m.jump+1)>>>0 : m.jump});
+  if (!m) { ctx.db.motion.insert({identity,roomId,x:at.x,z:at.z,sequence:0,jump:0,y:0}); return; }
+  ctx.db.motion.identity.update({...m,roomId,x:at.x,z:at.z,y:0,jump:jump ? (m.jump+1)>>>0 : m.jump});
 }
 
 // Collision over the chunks loaded for this room. A footprint can reach across
@@ -319,7 +373,13 @@ function join(ctx:Context, roomId:string, intent:string, sequenced:boolean) {
   const creature = ctx.db.entity.roomId.find(roomId);
   const live = creature?.health ? creature : undefined;
   let at = start;
-  if (intent === 'resume') {
+  // Upstairs in a tower on the same seed: back on that floor (motion y).
+  const upstairs = intent === 'resume' ? keptFeet(ctx, roomId, fresh!, live) : undefined;
+  if (upstairs) {
+    if (!same(upstairs.at,start)) moveExplorer(ctx, ctx.sender, upstairs.at);
+    ctx.db.motion.identity.update({...ctx.db.motion.identity.find(ctx.sender)!, y:upstairs.y});
+    at = upstairs.at;
+  } else if (intent === 'resume') {
     // Someone may stand there now, or the creature, or new ground. Take the nearest free cell.
     const occupied = [...inRoom(ctx,roomId), ...(live ? [live] : [])];
     const free = freeCell(start, occupied, ground(ctx,roomId));
@@ -415,8 +475,9 @@ function walk(ctx:Context, sequence:number, mx:number, mz:number) {
   };
   const solid = (x:number, z:number) => Math.max(Math.abs(x),Math.abs(z)) > 9_999_800 ||
     (!!live && live.x===x && live.z===z) || held(x, z, reach, size, chunk);
-  const next = slide(m.x, m.z, mx, mz, solid);
-  ctx.db.motion.identity.update({...m, x:next.x, z:next.z, sequence});
+  const columns = columnsFor(ctx, p.roomId);
+  const next = climb(m.x, m.z, reseat(columns, m.x, m.z, m.y), mx, mz, solid, columns);
+  ctx.db.motion.identity.update({...m, x:next.x, z:next.z, y:next.y, sequence});
   const x = cellOf(next.x), z = cellOf(next.z);
   if (x===p.x && z===p.z) return;
   // The cell changed: keep explorer and player on it, as a step would.
@@ -436,11 +497,12 @@ export const leave = db.clientDisconnected(ctx=>{
   const p = ctx.db.explorer.identity.find(ctx.sender);
   if (!p || !ctx.connectionId || !p.connection.isEqual(ctx.connectionId)) return;
   const self = ctx.db.player.identity.find(ctx.sender);
+  const feet = ctx.db.motion.identity.find(ctx.sender)?.y ?? 0;
   ctx.db.explorer.identity.delete(ctx.sender);
   ctx.db.player.identity.delete(ctx.sender);
   ctx.db.motion.identity.delete(ctx.sender);
   ctx.db.pace.identity.delete(ctx.sender);
-  if (self) remember(ctx, self, p.readyAt);
+  if (self) remember(ctx, self, p.readyAt, feet);
   if (itemsOn) {
     // Worn items leave with the player and come back when they return.
     const owner = hexOf(ctx.sender);
@@ -627,13 +689,14 @@ function nextWorld(ctx:Context, roomId:string, actor:Player, sequence:number) {
 }
 
 // Keep a leaving player's place for ten minutes, for at most 64 players.
-function remember(ctx:Context, self:Player, readyAt:bigint) {
+function remember(ctx:Context, self:Player, readyAt:bigint, feet:number) {
   const now = ctx.timestamp.microsSinceUnixEpoch;
   const rows = [...ctx.db.lastTile.iter()];
   for (const row of rows) if (row.until <= now) ctx.db.lastTile.delete(row);
   const alive = rows.filter(row => row.until > now);
   if (alive.length >= 64) ctx.db.lastTile.delete(alive.reduce((a,b) => a.until <= b.until ? a : b));
-  ctx.db.lastTile.insert({...self, until:now + 600_000_000n, readyAt});
+  const feetSeed = BigInt(ctx.db.room.roomId.find(self.roomId)?.seedIndex ?? 0);
+  ctx.db.lastTile.insert({...self, until:now + 600_000_000n, readyAt, feet, feetSeed});
 }
 
 // A recovered player stands up on a free cell, which can sit in another chunk.

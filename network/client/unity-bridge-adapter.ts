@@ -76,7 +76,7 @@ function emitMotion(session: Session) {
     if (!session.live()) return;
     const rows = [...session.connection.db.motionInMyRoom.iter()].map(row => ({
       identity: identityText(row.identity), roomId: row.roomId, x: row.x, z: row.z,
-      sequence: row.sequence, jump: row.jump,
+      y: row.y ?? 0, sequence: row.sequence, jump: row.jump,
     }));
     session.callbacks.onMotion?.({ roomId: session.roomId, rows });
   });

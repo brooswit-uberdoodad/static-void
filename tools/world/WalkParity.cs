@@ -1,5 +1,6 @@
 // The client's StaticVoidWalk must land exactly where the server's walk.ts
-// does. Usage: WalkParity.exe CASES (written by network/world/walk.test.cjs).
+// does. Usage: WalkParity.exe CASES [TOWER_CASES] (written by
+// network/world/walk.test.cjs and network/world/tower.test.cjs).
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -14,17 +15,46 @@ static class WalkParity
     {
         var solid = new HashSet<long>();
         Func<int, int, bool> blocked = (x, z) => solid.Contains(((long)x << 32) ^ (uint)z);
-        double x0 = 0, z0 = 0;
-        int cases = 0, ticks = 0, failures = 0, reach = 0, questions = 0;
+        double x0 = 0, z0 = 0, y0 = 0;
+        int cases = 0, ticks = 0, failures = 0, reach = 0, questions = 0, climbs = 0;
+        var columns = new Dictionary<long, WalkColumn>();
+        Func<int, int, WalkColumn> column = (cx, cz) => { WalkColumn c; return columns.TryGetValue(((long)cx << 32) ^ (uint)cz, out c) ? c : null; };
         var loaded = new HashSet<long>();
         var marks = new HashSet<string>();
         Func<int, int, long> pack = (a, b) => ((long)a << 32) ^ (uint)b;
-        foreach (var line in File.ReadAllLines(args[0]))
+        var lines = new List<string>(File.ReadAllLines(args[0]));
+        if (args.Length > 1) lines.AddRange(File.ReadAllLines(args[1]));
+        foreach (var line in lines)
         {
             var part = line.Split(' ');
             switch (part[0])
             {
-                case "case": solid.Clear(); cases++; break;
+                case "case": solid.Clear(); columns.Clear(); cases++; break;
+                case "col":
+                    columns[((long)int.Parse(part[1]) << 32) ^ (uint)int.Parse(part[2])] =
+                        new WalkColumn { Base = Number(part[3]), Spans = new List<WalkSpan>() };
+                    break;
+                case "sp":
+                    column(int.Parse(part[1]), int.Parse(part[2])).Spans.Add(new WalkSpan { Lo = Number(part[3]), Hi = Number(part[4]) });
+                    break;
+                case "rp":
+                    column(int.Parse(part[1]), int.Parse(part[2])).Spans.Add(new WalkSpan { Lo = Number(part[3]), Hi = Number(part[4]), Ramp = true,
+                        X = Number(part[5]), Z = Number(part[6]), Dx = Number(part[7]), Dz = Number(part[8]) });
+                    break;
+                case "t": x0 = Number(part[1]); z0 = Number(part[2]); y0 = Number(part[3]); break;
+                case "ti":
+                {
+                    y0 = StaticVoidWalk.Reseat(column, x0, z0, y0);
+                    StaticVoidWalk.Climb(ref x0, ref z0, ref y0, int.Parse(part[1]), int.Parse(part[2]), blocked, column);
+                    climbs++;
+                    double ex = Number(part[3]), ez = Number(part[4]), ey = Number(part[5]);
+                    if (x0 != ex || z0 != ez || y0 != ey)
+                    {
+                        if (failures++ < 5) Console.WriteLine("FAIL climb case " + cases + ": " + x0.ToString("R") + "," + z0.ToString("R") + "," + y0.ToString("R") + " expected " + part[3] + "," + part[4] + "," + part[5]);
+                        x0 = ex; z0 = ez; y0 = ey;
+                    }
+                    break;
+                }
                 case "held": reach = int.Parse(part[1]); loaded.Clear(); marks.Clear(); break;
                 case "c": loaded.Add(pack(int.Parse(part[1]), int.Parse(part[2]))); break;
                 case "m": marks.Add(part[1] + " " + part[2] + " " + part[3] + " " + part[4]); break;
@@ -53,7 +83,8 @@ static class WalkParity
             }
         }
         if (failures > 0 || ticks == 0 || questions == 0) { Console.WriteLine("FAIL walk parity: " + failures + " of " + ticks + " ticks and " + questions + " held questions"); return 1; }
-        Console.WriteLine("PASS walk parity: " + ticks + " ticks in " + cases + " cases and " + questions + " held questions match walk.ts exactly");
+        if (args.Length > 1 && climbs == 0) { Console.WriteLine("FAIL walk parity: no climb ticks"); return 1; }
+        Console.WriteLine("PASS walk parity: " + ticks + " ticks, " + climbs + " climb ticks in " + cases + " cases and " + questions + " held questions match walk.ts exactly");
         return 0;
     }
 }

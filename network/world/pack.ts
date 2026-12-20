@@ -4,7 +4,8 @@
 // terrain shape, placement rules, building tilesets and NPC spawn lists. The
 // generators stay here.
 import {type Rule} from './structures';
-import {checkTileset, type Tileset} from './building';
+import {checkTileset, expandTile, type Tileset} from './building';
+import {checkTower, type ShapeOf} from './tower';
 import {checkSpawnList, checkSpawnPoints, type SpawnList, type SpawnPoint} from './spawns';
 
 export interface StructureDef {
@@ -21,6 +22,8 @@ export interface StructureDef {
   object?: number;       // one catalog object at the anchor
   objects?: number[];    // or one of these, picked by the placement's seed
   build?: {tileset: string, width: number, depth: number};  // or a WFC building
+  // or a tower of WFC storeys linked by staircases (tower.ts); needs flatten
+  tower?: {tileset: string, width: number, depth: number, storeys: number};
   children?: {structure: string, x: number, z: number, turns?: number}[];
   spawns?: SpawnPoint[]; // NPC spawn points in the structure's own cells (spawns.ts)
 }
@@ -41,7 +44,7 @@ export interface Compiled {
   largest: number;
 }
 
-export function compile(pack: WorldPack, known: (id: number) => boolean): Compiled {
+export function compile(pack: WorldPack, known: (id: number) => boolean, shapeOf: ShapeOf = () => undefined): Compiled {
   const fail = (why: string): never => { throw new RangeError('World pack: ' + why); };
   if (pack?.format !== 1) fail('format must be 1');
   if (!Array.isArray(pack.seeds) || !pack.seeds.length || pack.seeds.length > 64 ||
@@ -63,10 +66,12 @@ export function compile(pack: WorldPack, known: (id: number) => boolean): Compil
       fail('structure names and ids must be unique');
     byName.set(s.name, s);
     byId.set(s.id, s);
-    const shapes = [s.object !== undefined, s.objects !== undefined, s.build !== undefined].filter(Boolean).length;
-    if (shapes > 1) fail(s.name + ' has more than one of object, objects and build');
-    for (const id of s.object !== undefined ? [s.object] : s.objects ?? [])
+    const shapes = [s.object !== undefined, s.objects !== undefined, s.build !== undefined, s.tower !== undefined].filter(Boolean).length;
+    if (shapes > 1) fail(s.name + ' has more than one of object, objects, build and tower');
+    for (const id of s.object !== undefined ? [s.object] : s.objects ?? []) {
       if (!known(id)) fail(s.name + ' uses unknown object ' + id);
+      if (shapeOf(id)) fail(s.name + ' places cube object ' + id + ' on the terrain; cube objects are for towers');
+    }
     if (s.objects && !s.objects.length) fail(s.name + ' has an empty objects list');
     if (s.build) {
       const set = pack.tilesets?.[s.build.tileset];
@@ -75,6 +80,21 @@ export function compile(pack: WorldPack, known: (id: number) => boolean): Compil
       if (![width, depth].every(n => Number.isInteger(n) && n >= 1 && n <= 16)) fail(s.name + ' build size must be 1..16 tiles');
       const reach = Math.floor(Math.max(width, depth) * set!.tileSize / 2);
       if (s.radius < reach) fail(s.name + ' radius ' + s.radius + ' is smaller than its building (' + reach + ')');
+      for (const t of set!.tiles) for (const o of expandTile(set!, t).objects)
+        if (shapeOf(o.id)) fail(s.name + ' builds with cube object ' + o.id + '; cube objects are for towers');
+    }
+    if (s.tower) {
+      const set = pack.tilesets?.[s.tower.tileset];
+      if (!set) fail(s.name + ' names a missing tileset');
+      if (set!.storeyHeight === undefined) fail(s.name + ' needs a tower tileset (storeyHeight)');
+      if (!s.flatten) fail(s.name + ' must flatten: a tower stands on level ground');
+      const {width, depth, storeys} = s.tower;
+      checkTower(s.name, set!, width, depth, storeys, shapeOf);
+      // One cell of level ground all round, so walking in and out stays flat.
+      const reach = Math.floor(Math.max(width, depth) * set!.tileSize / 2) + 1;
+      if (s.radius < reach) fail(s.name + ' radius ' + s.radius + ' is smaller than its tower and a cell around it (' + reach + ')');
+    } else if (s.build && pack.tilesets?.[s.build.tileset]?.storeyHeight !== undefined) {
+      fail(s.name + ' builds from a tower tileset; use tower');
     }
     if (s.spawns !== undefined) checkSpawnPoints(s.name, s.radius, s.spawns, lists);
     if (s.landmark && s.landmark.min - s.radius <= keepOut) fail(s.name + ' landmark sits inside the spawn clearing');

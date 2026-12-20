@@ -116,7 +116,7 @@ const cell = ctx => { const r = db.player.identity.find(ctx.sender); return {x:r
 
 api.joinRoom(at(a, clock), {roomId:'alpha', intent:'host'})
 api.joinRoom(at(b, clock), {roomId:'alpha', intent:'join'})
-assert.deepEqual(mine(a), {identity:'A', roomId:'alpha', x:0, z:0, sequence:0, jump:0})
+assert.deepEqual(mine(a), {identity:'A', roomId:'alpha', x:0, z:0, sequence:0, jump:0, y:0})
 assert.equal(motion(b).length, 2, 'both players see both rows')
 
 // Inputs must come from the bound connection, be whole numbers, within scale.

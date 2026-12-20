@@ -15,12 +15,18 @@ namespace StaticVoid
     // world.regionEntered region, kind, x, z, seed, room
     // world.seedChanged   fromSeed, toSeed, layoutChanged, terrainChanged, seed, room
     // room.shared         players, seed, room
+    // world.storeyReached region, storey, storeys, top, layout, seed, room
     //
-    // layoutChanged compares the WFC buildings the server sent around the start
-    // of each seed (each building's tiles, ids and turns relative to its own
-    // footprint), independent of terrain: "true", "false", or "unknown" when
-    // either seed showed no WFC building there. terrainChanged compares the
-    // heights of chunk (0,0).
+    // layoutChanged compares the WFC buildings and towers the server sent
+    // around the start of each seed (each one's tiles or cubes, ids and turns
+    // relative to its own footprint), independent of terrain: "true", "false",
+    // or "unknown" when either seed showed no building there. terrainChanged
+    // compares the heights of chunk (0,0).
+    //
+    // storeyReached is raised the first time the server's own motion row puts
+    // this player's feet on a tower storey's floor (storey 1 is the ground
+    // floor; top is "true" on the highest). layout is a hash of that tower's
+    // cubes, so two players' reports can be compared for the same tower.
     //
     // Being near or inside a region, or sharing the room, is a standing state.
     // PlaytestEvents.Restate asks for those to be raised again (the goals panel
@@ -48,7 +54,14 @@ namespace StaticVoid
             var watcher = new Watcher();
             current = watcher;
             if (world != null) world.WindowApplied += watcher.Window;
-            if (session != null) session.StateChanged += snapshot => watcher.Players(snapshot);
+            if (session != null)
+            {
+                session.StateChanged += snapshot => watcher.Players(snapshot);
+                session.MotionChanged += frame =>
+                {
+                    if (session.TryLocalMotion(out var row)) watcher.Feet(row.x, row.y, row.z);
+                };
+            }
         }
 
         public sealed class Watcher
@@ -58,6 +71,9 @@ namespace StaticVoid
             string room;
             int players;
             bool sharedRaised;
+            double feetX, feetY, feetZ;
+            bool hasFeet;
+            readonly HashSet<string> storeys = new HashSet<string>();
             WorldWindow last;
             readonly Dictionary<long, string> layouts = new Dictionary<long, string>();
             readonly Dictionary<long, uint> terrains = new Dictionary<long, uint>();
@@ -79,6 +95,8 @@ namespace StaticVoid
                             ("seed", w.Seed), ("room", w.RoomId));
                     near.Clear();
                     inside.Clear();
+                    storeys.Clear();
+                    hasFeet = false;
                     sharedRaised = false;
                 }
                 else if (w.RoomId == room)
@@ -95,7 +113,18 @@ namespace StaticVoid
                 z = w.Z;
                 last = w;
                 Regions();
+                Storey();
                 SharedCheck();
+            }
+
+            /// The server's latest position for this player, feet height included.
+            public void Feet(double fx, double fy, double fz)
+            {
+                feetX = fx;
+                feetY = fy;
+                feetZ = fz;
+                hasFeet = true;
+                Storey();
             }
 
             public void Players(StaticVoidRoomSnapshot snapshot)
@@ -111,9 +140,11 @@ namespace StaticVoid
             {
                 near.Clear();
                 inside.Clear();
+                storeys.Clear();
                 sharedRaised = false;
                 if (last == null) return;
                 Regions();
+                Storey();
                 SharedCheck();
             }
 
@@ -135,6 +166,48 @@ namespace StaticVoid
                     }
             }
 
+            /// Feet standing on a storey's floor inside a tower: raise it once.
+            void Storey()
+            {
+                if (!hasFeet || last == null) return;
+                int cx = (int)Math.Round(feetX), cz = (int)Math.Round(feetZ);
+                foreach (var c in last.Chunks)
+                    foreach (var r in c.regions ?? Array.Empty<WorldRegion>())
+                    {
+                        if (!r.IsTower || r.storeyHeight <= 0 || r.storeys <= 0 || !r.Contains(cx, cz)) continue;
+                        int s = StoreyOf(r, feetY);
+                        if (s < 1) continue;
+                        string key = r.name + "@" + r.minX + "," + r.minZ + "#" + s;
+                        if (!storeys.Add(key)) continue;
+                        PlaytestEvents.Raise("world.storeyReached", ("region", r.name), ("storey", s),
+                            ("storeys", r.storeys), ("top", s == r.storeys ? "true" : "false"),
+                            ("layout", Tower(r, last.Chunks).ToString("x8")), ("seed", seed), ("room", room));
+                    }
+            }
+
+            /// The storey (1 = ground floor) whose floor these feet stand on, or 0
+            /// on a stair between floors or outside the tower's height.
+            public static int StoreyOf(WorldRegion r, double feet)
+            {
+                double above = (feet - r.@base) / r.storeyHeight;
+                int s = (int)Math.Round(above);
+                if (Math.Abs(above - s) * r.storeyHeight > 0.05) return 0;
+                return s >= 0 && s < r.storeys ? s + 1 : 0;
+            }
+
+            /// A tower's cubes relative to its footprint and base: equal only for
+            /// the same maze.
+            static uint Tower(WorldRegion r, IReadOnlyList<ChunkData> chunks)
+            {
+                var cells = new List<string>();
+                foreach (var c in chunks)
+                    foreach (var q in c.cubes ?? Array.Empty<WorldCube>())
+                        if (r.Contains(q.x, q.z))
+                            cells.Add(q.id + ":" + (q.x - r.minX) + ":" + (q.y - r.@base) + ":" + (q.z - r.minZ) + ":" + (q.turns & 3));
+                cells.Sort(StringComparer.Ordinal);
+                return Hash(string.Join(";", cells));
+            }
+
             void SharedCheck()
             {
                 if (sharedRaised || players < 2 || seed < 0) return;
@@ -151,18 +224,23 @@ namespace StaticVoid
 
             static int Chunk(int cell) => (int)Math.Floor((double)cell / StreamedWorld.Size);
 
-            /// Every WFC building in the window, each as its tiles relative to its
-            /// own footprint, sorted: equal only for the same building layouts.
-            /// Empty when the window holds no WFC building.
+            /// Every WFC building and tower in the window, each as its tiles or
+            /// cubes relative to its own footprint, sorted: equal only for the
+            /// same layouts. Empty when the window holds neither.
             static string Buildings(IReadOnlyList<ChunkData> chunks)
             {
                 var regions = new Dictionary<string, WorldRegion>();
                 foreach (var c in chunks)
                     foreach (var r in c.regions ?? Array.Empty<WorldRegion>())
-                        if (r.kind == "wfc") regions[r.name + "@" + r.minX + "," + r.minZ] = r;
+                        if (r.kind == "wfc" || r.IsTower) regions[r.name + "@" + r.minX + "," + r.minZ] = r;
                 var buildings = new List<string>();
                 foreach (var r in regions.Values)
                 {
+                    if (r.IsTower)
+                    {
+                        buildings.Add(r.name + "/" + (r.maxX - r.minX + 1) + "x" + (r.maxZ - r.minZ + 1) + "/" + Tower(r, chunks));
+                        continue;
+                    }
                     var cells = new List<string>();
                     foreach (var c in chunks)
                         foreach (var t in c.tiles ?? Array.Empty<WorldTile>())
