@@ -55,6 +55,23 @@ and snapshots the server sends; games raise their own with
 [Samples~/WorldSurvey/PlaytestGoals.json](Packages/com.brooswit.staticvoid/Samples~/WorldSurvey/PlaytestGoals.json),
 and the runner is [PlaytestRun.cs](Packages/com.brooswit.staticvoid/Runtime/PlaytestRun.cs).
 
+**Rigged voxel characters.** A game can draw other players, its creature and
+the local player's first-person arms as rigged voxel characters instead of
+capsules: `StaticVoidCharacters.Install(characterSetJson, material)` before a
+session starts, with a material whose shader draws vertex colours (the
+package's `Static Void/Vertex Color`, or the game's own). The character set is
+data ([CharacterLook.cs](Packages/com.brooswit.staticvoid/Runtime/CharacterLook.cs)
+describes it): small voxel models, skeletons whose bones carry replaceable
+body-part meshes and named sockets, keyframe clips for idle, walk, run,
+attack, hurt, death, jump and crouch, how each item looks (which parts it
+replaces, which socket it is held or holstered in), and which rig the kinds
+`player`, `creature` and `viewmodel` use. Clients get item ids only and show
+what the set has art for. Wearing or holding something swaps meshes on the
+existing parts and sockets; the skeleton and the playing clip never restart,
+so a pair of boots replaces both feet and taking them off restores them. Each
+rig declares the parts and sockets it supports, so one item works on players
+and NPCs alike. `tools/world/CharacterLookCheck.cs` checks these rules.
+
 ## Develop against a local package
 
 For a **disposable** Unity consumer next to this checkout, omit the consumer's

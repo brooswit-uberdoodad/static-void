@@ -1,0 +1,270 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace StaticVoid
+{
+    /// Rigged voxel characters for a session, from a game's character set.
+    /// Call Install once, before a session starts, with the set (the JSON
+    /// described in CharacterLook.cs) and a material whose shader draws vertex
+    /// colours. Other players use kind "player", the room's creature kind
+    /// "creature", and the local player's first-person arms kind "viewmodel";
+    /// a kind the set lacks keeps the engine's capsule or shows no arms.
+    /// Without Install nothing changes.
+    public static class StaticVoidCharacters
+    {
+        public const string Player = "player", Creature = "creature", ViewModel = "viewmodel";
+        /// The viewmodel draws on its own layer with its own camera so it never
+        /// sinks into walls. The world camera stops drawing this layer.
+        public const int ViewModelLayer = 31;
+
+        public static CharacterLibrary Library { get; private set; }
+        static readonly Dictionary<string, VoxelCharacter> shown = new Dictionary<string, VoxelCharacter>();
+        static bool hooked;
+
+        public static void Install(TextAsset set, Material material)
+        {
+            if (set == null) throw new ArgumentNullException(nameof(set));
+            if (material == null) material = Resources.Load<Material>("StaticVoidVoxel");
+            Library = CharacterLibrary.Load(set, material);
+            StaticVoidReplicatedMovement.CreateAvatar = CreateAvatar;
+            if (hooked) return;
+            hooked = true;
+            StaticVoidSessionMenu.SessionStarted += (session, world) =>
+            {
+                if (Library == null) return;
+                if (session.GetComponent<StaticVoidCharacterDriver>() == null)
+                    session.gameObject.AddComponent<StaticVoidCharacterDriver>().session = session;
+                var player = UnityEngine.Object.FindObjectOfType<StaticVoidFirstPerson>();
+                if (player != null && Library.Kind(ViewModel) != null && player.GetComponent<StaticVoidViewModel>() == null)
+                    player.gameObject.AddComponent<StaticVoidViewModel>().session = session;
+            };
+        }
+
+        /// The character drawn for a player identity or creature room id, if any.
+        public static VoxelCharacter Find(string kind, string key)
+        {
+            if (!shown.TryGetValue(kind + "\n" + key, out var c)) return null;
+            if (c == null) { shown.Remove(kind + "\n" + key); return null; }
+            return c;
+        }
+
+        // StaticVoidReplicatedMovement places the returned object lift units
+        // above the ground, so the character's feet go lift below it.
+        static GameObject CreateAvatar(string kind, string key, float lift)
+        {
+            var k = Library?.Kind(kind);
+            if (k == null) return null;
+            var root = new GameObject();
+            var character = VoxelCharacter.Create(Library, k.rig, root.transform, "Rig");
+            if (character == null) { UnityEngine.Object.Destroy(root); return null; }
+            character.transform.localPosition = new Vector3(0, -lift, 0);
+            character.Apply(CharacterLook.FromKind(k));
+            shown[kind + "\n" + key] = character;
+            return root;
+        }
+
+        internal static IEnumerable<KeyValuePair<string, VoxelCharacter>> Shown()
+        {
+            var gone = new List<string>();
+            foreach (var pair in shown) if (pair.Value == null) gone.Add(pair.Key);
+            foreach (var key in gone) shown.Remove(key);
+            return shown;
+        }
+
+        /// What the server says a player wears and holds. Until rows carry
+        /// worn items, kit and grip, the one equipment string is read as ids.
+        public static CharacterLook LookFor(StaticVoidPlayerState player) =>
+            CharacterLook.FromEquipment(player.equipment, Library?.items);
+    }
+
+    /// Animates the session's characters from what the server sends: walking
+    /// speed and facing from how they move, attack when a player's action
+    /// sequence advances with nothing else changing, hurt when health drops,
+    /// death at zero health. A creature attacks when a player next to it is hurt.
+    public sealed class StaticVoidCharacterDriver : MonoBehaviour
+    {
+        public StaticVoidRoomSession session;
+        struct Seen { public uint actionSeq, health, loadout; public string equipment; public bool manual; public int x, z; }
+        readonly Dictionary<string, Seen> players = new Dictionary<string, Seen>();
+        readonly Dictionary<string, uint> creatures = new Dictionary<string, uint>();
+        readonly Dictionary<VoxelCharacter, Vector3> last = new Dictionary<VoxelCharacter, Vector3>();
+        readonly Dictionary<VoxelCharacter, float> speed = new Dictionary<VoxelCharacter, float>();
+
+        void OnEnable() { if (session != null) session.StateChanged += Apply; }
+        void OnDisable() { if (session != null) session.StateChanged -= Apply; }
+
+        readonly HashSet<VoxelCharacter> synced = new HashSet<VoxelCharacter>();
+        StaticVoidRoomSnapshot latest;
+
+        void Apply(StaticVoidRoomSnapshot snapshot)
+        {
+            latest = snapshot;
+            synced.Clear();
+            bool creatureReplaced = false;
+            foreach (var e in snapshot.entities ?? Array.Empty<StaticVoidEntityState>())
+            {
+                if (e == null || string.IsNullOrEmpty(e.roomId)) continue;
+                var c = StaticVoidCharacters.Find(StaticVoidCharacters.Creature, e.roomId);
+                creatures.TryGetValue(e.roomId, out var before);
+                bool known = creatures.ContainsKey(e.roomId);
+                creatures[e.roomId] = e.health;
+                if (known && e.health > before) creatureReplaced = true;
+                if (c == null) continue;
+                c.SetDead(e.health == 0);
+                if (known && e.health < before && e.health > 0) c.Play("hurt");
+            }
+            foreach (var p in snapshot.players ?? Array.Empty<StaticVoidPlayerState>())
+            {
+                if (string.IsNullOrEmpty(p.identity)) continue;
+                bool known = players.TryGetValue(p.identity, out var was);
+                players[p.identity] = new Seen { actionSeq = p.actionSeq, health = p.health, loadout = p.loadout,
+                    equipment = p.equipment, manual = p.manualEquipment, x = p.x, z = p.z };
+                if (known && p.health < was.health && p.health > 0) CreatureStrikes(snapshot, p);
+                var c = StaticVoidCharacters.Find(StaticVoidCharacters.Player, p.identity);
+                if (c == null) continue;
+                c.Apply(StaticVoidCharacters.LookFor(p));
+                c.SetDead(p.health == 0);
+                if (!known) continue;
+                if (p.health < was.health && p.health > 0) c.Play("hurt");
+                else if (p.actionSeq > was.actionSeq && p.health == was.health && p.health > 0 && !creatureReplaced &&
+                         p.equipment == was.equipment && p.manualEquipment == was.manual && p.loadout == was.loadout)
+                    c.Play("attack");
+            }
+        }
+
+        void CreatureStrikes(StaticVoidRoomSnapshot snapshot, StaticVoidPlayerState target)
+        {
+            foreach (var e in snapshot.entities ?? Array.Empty<StaticVoidEntityState>())
+            {
+                if (e == null || e.health == 0 || Math.Abs(e.x - target.x) + Math.Abs(e.z - target.z) > 1) continue;
+                StaticVoidCharacters.Find(StaticVoidCharacters.Creature, e.roomId)?.Play("attack");
+            }
+        }
+
+        // A character the view made after its snapshot arrived (the view
+        // draws avatars on the same snapshot) takes its look and state here.
+        void Sync(string key, VoxelCharacter c)
+        {
+            if (latest == null || !synced.Add(c)) return;
+            var split = key.IndexOf('\n');
+            var kind = key.Substring(0, split);
+            var id = key.Substring(split + 1);
+            if (kind == StaticVoidCharacters.Player)
+                foreach (var p in latest.players ?? Array.Empty<StaticVoidPlayerState>())
+                {
+                    if (p.identity != id) continue;
+                    c.Apply(StaticVoidCharacters.LookFor(p));
+                    c.SetDead(p.health == 0);
+                }
+            else if (kind == StaticVoidCharacters.Creature)
+                foreach (var e in latest.entities ?? Array.Empty<StaticVoidEntityState>())
+                    if (e != null && e.roomId == id) c.SetDead(e.health == 0);
+        }
+
+        void Update()
+        {
+            var dt = Mathf.Max(Time.deltaTime, 1e-4f);
+            Vector3? viewer = Camera.main != null ? Camera.main.transform.position : (Vector3?)null;
+            foreach (var pair in StaticVoidCharacters.Shown())
+            {
+                var c = pair.Value;
+                Sync(pair.Key, c);
+                var root = c.transform.parent;
+                if (root == null) continue;
+                var at = root.position;
+                var moved = last.TryGetValue(c, out var before) ? at - before : Vector3.zero;
+                last[c] = at;
+                moved.y = 0;
+                // A jump (join, resume, new world) is a snap, not a sprint.
+                var v = moved.magnitude > 2 ? 0 : moved.magnitude / dt;
+                speed.TryGetValue(c, out var s);
+                s = Mathf.Lerp(s, v, 1 - Mathf.Exp(-dt * 10));
+                speed[c] = s;
+                c.Speed = s;
+                Vector3 face = moved;
+                if (moved.sqrMagnitude < 1e-6f && pair.Key.StartsWith(StaticVoidCharacters.Creature + "\n") && viewer.HasValue)
+                {
+                    face = viewer.Value - at;
+                    face.y = 0;
+                }
+                if (face.sqrMagnitude > 1e-6f)
+                    root.rotation = Quaternion.Slerp(root.rotation, Quaternion.LookRotation(face), 1 - Mathf.Exp(-dt * 12));
+            }
+        }
+    }
+
+    /// The local player's first-person arms and what they hold, from the same
+    /// character set and the same replicated items as everyone else sees.
+    public sealed class StaticVoidViewModel : MonoBehaviour
+    {
+        public StaticVoidRoomSession session;
+        VoxelCharacter arms;
+        Camera viewCamera;
+        Vector3 offset, lastPosition;
+        float bob, speed;
+        bool seen;
+        Seen was;
+        struct Seen { public uint actionSeq, health, loadout; public string equipment; public bool manual; }
+
+        void Start()
+        {
+            var library = StaticVoidCharacters.Library;
+            var kind = library?.Kind(StaticVoidCharacters.ViewModel);
+            var world = GetComponent<Camera>();
+            if (kind == null || world == null) { enabled = false; return; }
+            world.cullingMask &= ~(1 << StaticVoidCharacters.ViewModelLayer);
+            var cameraObject = new GameObject("Static Void View Model Camera");
+            cameraObject.transform.SetParent(transform, false);
+            viewCamera = cameraObject.AddComponent<Camera>();
+            viewCamera.clearFlags = CameraClearFlags.Depth;
+            viewCamera.cullingMask = 1 << StaticVoidCharacters.ViewModelLayer;
+            viewCamera.depth = world.depth + 1;
+            viewCamera.nearClipPlane = .01f;
+            viewCamera.farClipPlane = 10;
+            viewCamera.fieldOfView = world.fieldOfView;
+            arms = VoxelCharacter.Create(library, kind.rig, transform, "View Model", StaticVoidCharacters.ViewModelLayer);
+            if (arms == null) { enabled = false; return; }
+            offset = kind.offset != null && kind.offset.Length == 3 ? new Vector3(kind.offset[0], kind.offset[1], kind.offset[2]) : new Vector3(0, -.3f, .35f);
+            arms.transform.localPosition = offset;
+            arms.Apply(CharacterLook.FromKind(kind));
+            lastPosition = transform.position;
+            if (session == null) return;
+            session.StateChanged += Apply;
+            Apply(new StaticVoidRoomSnapshot { players = session.Players });
+        }
+
+        void OnDestroy() { if (session != null) session.StateChanged -= Apply; }
+
+        void Apply(StaticVoidRoomSnapshot snapshot)
+        {
+            if (arms == null) return;
+            foreach (var p in snapshot.players ?? Array.Empty<StaticVoidPlayerState>())
+            {
+                if (string.IsNullOrEmpty(p.identity) || p.identity != session.Identity) continue;
+                arms.Apply(StaticVoidCharacters.LookFor(p));
+                arms.gameObject.SetActive(p.health > 0);
+                if (seen && p.actionSeq > was.actionSeq && p.health == was.health && p.health > 0 &&
+                    p.equipment == was.equipment && p.manualEquipment == was.manual && p.loadout == was.loadout)
+                    arms.Play("attack");
+                was = new Seen { actionSeq = p.actionSeq, health = p.health, loadout = p.loadout, equipment = p.equipment, manual = p.manualEquipment };
+                seen = true;
+            }
+        }
+
+        void LateUpdate()
+        {
+            if (arms == null) return;
+            var dt = Mathf.Max(Time.deltaTime, 1e-4f);
+            var moved = transform.position - lastPosition;
+            lastPosition = transform.position;
+            moved.y = 0;
+            var v = moved.magnitude > 2 ? 0 : moved.magnitude / dt;
+            speed = Mathf.Lerp(speed, v, 1 - Mathf.Exp(-dt * 10));
+            arms.Speed = speed;
+            bob += dt * speed * 2.2f;
+            var sway = Mathf.Min(speed / 4f, 1f);
+            arms.transform.localPosition = offset + new Vector3(Mathf.Sin(bob) * .012f, Mathf.Abs(Mathf.Cos(bob)) * .015f, 0) * sway;
+        }
+    }
+}
