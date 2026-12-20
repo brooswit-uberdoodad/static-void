@@ -94,6 +94,26 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   `my_backpack` (only my backpack) and `stance_in_my_room` (each player's
   active kit, drawn state, grip, `twoHanded` and `handsFree`), so first- and
   third-person views agree.
+* Unity: the browser adapter subscribes to those views on their own (only when
+  the game passes `onItems`; a server without them fails only that query set)
+  and sends one item frame per transaction, ids as decimal strings.
+  `StaticVoidRoomSession` raises `ItemsChanged` and has `PickUp`, `MoveItem`,
+  `DropItem`, `SetKit`, `SetDrawn`, `SetGrip`, `TryStance` and `HandsFree`.
+  `StaticVoidInventory.Install(itemsJson)` adds the equipment screen to each
+  session: ground items drawn where they lie, a pick-up prompt in reach, armour
+  slots laid out from the game's JSON, both kits, the backpack, rebindable keys
+  (defaults: I screen, E pick up, F draw or holster, Q swap kit, V grip, X drop;
+  G stays with the playtest goals panel;
+  a game's JSON may change them, a player's choice is kept in PlayerPrefs) and
+  a placeholder block in hand for each drawn weapon (first person, and on
+  other players' capsules, with holstered weapons on the back) in games without
+  characters; where `StaticVoidCharacters` draws a player or the viewmodel, the
+  rig shows held items instead. It raises playtest events `items.pickedUp`,
+  `items.equipped`, `items.drawn`, `items.dropped` and
+  `items.takenByOther` from server frames only, and no `items.used` until the
+  server confirms a swing. `NODE_PATH="$STATIC_VOID_SDK_ROOT"
+  node network/test-items-bridge.mjs OVERLAY` drives the emitted adapter through
+  pick up, wield, draw, swap, drop and the other player's pick up.
 
 ## Ownership and protocol
 

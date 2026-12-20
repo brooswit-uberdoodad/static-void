@@ -9,6 +9,9 @@ namespace StaticVoid
         public float moveSpeed = 4f;
         public float lookSpeed = 2f;
         public float pitchLimit = 80f;
+        /// Mouse look. A screen that needs the mouse, such as the equipment
+        /// screen, turns it off while open.
+        [NonSerialized] public bool look = true;
         public float gravity = 20f;
         public StaticVoidRoomSession session;
         public float networkIntentInterval = .1f;
@@ -89,6 +92,8 @@ namespace StaticVoid
             {
                 MoveLocally((transform.forward * input.y + transform.right * input.x).normalized);
             }
+            // Off while a screen such as the equipment screen uses the mouse.
+            if (!look) return;
             transform.Rotate(0, Input.GetAxis("Mouse X") * lookSpeed, 0, Space.World);
             pitch = Mathf.Clamp(pitch - Input.GetAxis("Mouse Y") * lookSpeed, -pitchLimit, pitchLimit);
             var angles = transform.localEulerAngles;
