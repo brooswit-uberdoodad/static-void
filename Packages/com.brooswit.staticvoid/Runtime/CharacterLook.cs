@@ -44,8 +44,11 @@ namespace StaticVoid
     /// its parent's space, rest its resting rotation (Euler degrees). Parts are
     /// the replaceable body-part meshes, each bound to one bone; the parts and
     /// sockets a rig lists are the only ones it supports. states maps animation
-    /// states (idle, walk, run, attack, hurt, death, jump, crouch, crouchWalk,
-    /// lowered) to clip names.
+    /// states to clip names. The engine plays idle, walk, run, crouch and
+    /// crouchWalk as locomotion, death as a held pose, and attack, hurt and
+    /// jump as one-shots over the locomotion; any other state a game names
+    /// (a swing direction, a recoil, a flinch) plays the same way through
+    /// VoxelCharacter.Play.
     [Serializable]
     public sealed class RigData
     {
