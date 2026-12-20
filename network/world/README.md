@@ -102,7 +102,8 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   `StaticVoidInventory.Install(itemsJson)` adds the equipment screen to each
   session: ground items drawn where they lie, a pick-up prompt in reach, armour
   slots laid out from the game's JSON, both kits, the backpack, rebindable keys
-  (defaults: I screen, E pick up, F draw or holster, Q swap kit, V grip, G drop;
+  (defaults: I screen, E pick up, F draw or holster, Q swap kit, V grip, X drop;
+  G stays with the playtest goals panel;
   a game's JSON may change them, a player's choice is kept in PlayerPrefs) and
   a placeholder block in hand for each drawn weapon (first person, and on
   other players' capsules, with holstered weapons on the back) until the rig's

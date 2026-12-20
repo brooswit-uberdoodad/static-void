@@ -88,7 +88,7 @@ namespace StaticVoid
         static readonly Dictionary<string, KeyCode> Defaults = new Dictionary<string, KeyCode>
         {
             { "inventory", KeyCode.I }, { "pickUp", KeyCode.E }, { "drawHolster", KeyCode.F },
-            { "swapKit", KeyCode.Q }, { "grip", KeyCode.V }, { "drop", KeyCode.G },
+            { "swapKit", KeyCode.Q }, { "grip", KeyCode.V }, { "drop", KeyCode.X },
         };
         const string PrefsPrefix = "sv.keys.";
 
