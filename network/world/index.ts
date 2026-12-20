@@ -1,7 +1,9 @@
 // The world server: streamed terrain and structures, the players exploring it,
-// and an optional creature per room driven by the game's rules.ts.
+// an optional creature per room driven by the game's rules.ts, and the NPCs the
+// world pack's spawn lists place in structures (spawns.ts).
 import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx} from 'spacetimedb/server';
-import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, reach, rooms, seedFor} from './survey';
+import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, reach, rooms, seedFor, spawnsIn} from './survey';
+import {resident, type SpawnRow, type Stance} from './spawns';
 import {slide, cellOf, validInput, refill, held, TICK_MICROS, BUDGET_MICROS} from './walk';
 import * as gameRules from './rules';
 import type {Cell, Ground} from './rules';
@@ -68,7 +70,18 @@ const motion = table({name:'motion', public:false}, motionRow());
 const pace = table({name:'pace', public:false}, {
   identity:t.identity().primaryKey(), allowance:t.u64(), at:t.u64()
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,motion,pace});
+// NPCs from the world pack's spawn lists, owned by the server. Each row belongs
+// to the resident chunk that holds its spawn point and leaves with it; spawn is
+// the stable key (structure instance and point, spawns.ts), so the same seed
+// gives the same rows whichever chunks loaded first. The game names the
+// creature; stance is friendly, neutral or hostile.
+const npcRow = () => ({
+  key:t.string().primaryKey(), roomId:t.string(), spawn:t.string(), chunk:t.string(),
+  creature:t.string(), stance:t.string(), structure:t.i32(), x:t.i32(), z:t.i32(),
+  health:t.u32(), revision:t.u32()
+});
+const npc = table({name:'npc', public:false}, npcRow());
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,motion,pace,npc});
 export default db;
 type Context = ReducerCtx<typeof db.schemaType>;
 type Equipped = {loadout:number, equipment:string, manualEquipment:boolean};
@@ -150,6 +163,7 @@ function setSeed(ctx:Context, roomId:string, seedIndex:number) {
   if ((row?.seedIndex ?? 0) === seedIndex) return;
   if (row) ctx.db.room.roomId.update({roomId,seedIndex}); else ctx.db.room.insert({roomId,seedIndex});
   for (const c of [...ctx.db.chunk.iter()]) if (c.roomId===roomId) ctx.db.chunk.key.delete(c.key);
+  for (const n of [...ctx.db.npc.iter()]) if (n.roomId===roomId) ctx.db.npc.key.delete(n.key);
 }
 
 // All writes, including eviction, share the position transaction. Two rooms
@@ -159,6 +173,17 @@ function update(ctx:Context, roomId:string, budget:number) {
   const delta = reconcile(roomId,seed,ctx.db.explorer.iter(),ctx.db.chunk.iter(),budget);
   for (const key of delta.remove) ctx.db.chunk.key.delete(key);
   for (const row of delta.add) ctx.db.chunk.insert(row);
+  // NPCs follow their chunks: the ones arriving bring theirs, the ones leaving take theirs.
+  const current:SpawnRow[] = [...ctx.db.npc.iter()].filter(n=>n.roomId===roomId).map(n=>({key:n.spawn,
+    chunk:n.chunk,structure:n.structure,point:0,creature:n.creature,stance:n.stance as Stance,health:n.health,x:n.x,z:n.z}));
+  const npcs = resident(current, delta.remove, delta.add.map(c=>{
+    const [, cx, cz] = c.key.split(':');
+    return {key:c.key, spawns:spawnsIn(roomId,seed,Number(cx),Number(cz),c.payload)};
+  }));
+  for (const spawn of npcs.remove) ctx.db.npc.key.delete(roomId+'/'+spawn);
+  for (const n of npcs.add)
+    ctx.db.npc.insert({key:roomId+'/'+n.key,roomId,spawn:n.key,chunk:n.chunk,creature:n.creature,stance:n.stance,
+      structure:n.structure,x:n.x,z:n.z,health:n.health,revision:1});
 }
 
 function join(ctx:Context, roomId:string, intent:string, sequenced:boolean) {
@@ -537,6 +562,13 @@ export const motionInMyRoom = db.view({name:'motion_in_my_room', public:true},
     const self = ctx.db.player.identity.find(ctx.sender);
     return self ? ctx.from.motion.where(row=>row.roomId.eq(self.roomId)).build()
                 : ctx.from.motion.where(row=>row.identity.eq(ctx.sender)).build();
+  });
+
+// Sender-scoped: the NPCs resident in my room.
+export const npcsInMyRoom = db.view({name:'npcs_in_my_room', public:true},
+  t.array(t.row('VisibleNpc', npcRow())), ctx => {
+    const self = ctx.db.player.identity.find(ctx.sender);
+    return ctx.from.npc.where(row=>row.roomId.eq(self?.roomId ?? '')).build();
   });
 
 export const entityInMyRoom = db.view({name:'entity_in_my_room', public:true},

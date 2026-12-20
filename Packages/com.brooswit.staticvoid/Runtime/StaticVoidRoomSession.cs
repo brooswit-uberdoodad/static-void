@@ -17,6 +17,7 @@ namespace StaticVoid
         private readonly StaticVoidSessionState state = new StaticVoidSessionState();
         private bool bridgeConnected;
         private StaticVoidMotionFrame motion;
+        private StaticVoidNpcFrame npcs;
 
         // The endpoint survives disconnect: wait for reconnect instead of predicting locally.
         internal bool UsesAuthoritativeMovement => !string.IsNullOrEmpty(databaseUri);
@@ -31,6 +32,10 @@ namespace StaticVoid
         /// Where every player in the room stands between cells. A server
         /// without continuous walking never sends one.
         public event Action<StaticVoidMotionFrame> MotionChanged;
+        /// The NPCs resident in the room, whenever they change. A server
+        /// without spawn lists never sends one.
+        public event Action<StaticVoidNpcFrame> NpcsChanged;
+        public StaticVoidNpcState[] Npcs => npcs == null || npcs.rows == null ? Array.Empty<StaticVoidNpcState>() : npcs.rows;
         /// Changes with every applied motion frame and on disconnect.
         internal int MotionVersion { get; private set; }
 
@@ -69,6 +74,7 @@ namespace StaticVoid
             roomId = requestedRoomId;
             motion = null;
             MotionVersion++;
+            ClearNpcs();
 #if UNITY_WEBGL && !UNITY_EDITOR
             StaticVoidSessionBridge.JoinRoom(name, requestedRoomId);
 #endif
@@ -115,6 +121,7 @@ namespace StaticVoid
             state.MarkDisconnected();
             motion = null;
             MotionVersion++;
+            ClearNpcs();
             if (world != null) world.ClearWorld(string.Empty);
             StateChanged?.Invoke(new StaticVoidRoomSnapshot { players = state.Players });
         }
@@ -146,6 +153,26 @@ namespace StaticVoid
             motion = frame;
             MotionVersion++;
             MotionChanged?.Invoke(frame);
+        }
+
+        public void StaticVoidSession_OnNpcs(string payload)
+        {
+            ApplyNpcs(JsonUtility.FromJson<StaticVoidNpcFrame>(payload));
+        }
+
+        internal void ApplyNpcs(StaticVoidNpcFrame frame)
+        {
+            if (!bridgeConnected || frame == null || string.IsNullOrEmpty(frame.roomId) || frame.roomId != roomId) return;
+            if (frame.rows == null) frame.rows = Array.Empty<StaticVoidNpcState>();
+            npcs = frame;
+            NpcsChanged?.Invoke(frame);
+        }
+
+        private void ClearNpcs()
+        {
+            if (npcs == null) return;
+            npcs = null;
+            NpcsChanged?.Invoke(new StaticVoidNpcFrame { roomId = roomId, rows = Array.Empty<StaticVoidNpcState>() });
         }
 
         public void StaticVoidSession_OnWindow(string frame)
@@ -201,6 +228,13 @@ namespace StaticVoid
         public float interpolationDelay = .1f;
         private readonly Dictionary<string, GameObject> avatars = new Dictionary<string, GameObject>();
         private readonly Dictionary<string, GameObject> creatures = new Dictionary<string, GameObject>();
+        private readonly Dictionary<string, GameObject> npcs = new Dictionary<string, GameObject>();
+        private readonly Dictionary<string, StaticVoidNpcState> npcCells = new Dictionary<string, StaticVoidNpcState>();
+        /// Spawned NPCs are tinted by stance until a game draws its own.
+        public Color friendlyColor = new Color(.35f, .78f, .32f, 1f);
+        public Color neutralColor = new Color(.93f, .78f, .25f, 1f);
+        public Color hostileColor = new Color(.86f, .27f, .22f, 1f);
+        public float npcHeight = .8f;
         private struct Sample { public float time; public double x, z; public uint jump; }
         private readonly Dictionary<string, List<Sample>> samples = new Dictionary<string, List<Sample>>();
         private const int KeptSamples = 8;
@@ -210,6 +244,7 @@ namespace StaticVoid
             if (session == null) return;
             session.StateChanged += ApplySnapshot;
             session.MotionChanged += ApplyMotion;
+            session.NpcsChanged += ApplyNpcs;
         }
 
         private void OnDisable()
@@ -217,6 +252,7 @@ namespace StaticVoid
             if (session == null) return;
             session.StateChanged -= ApplySnapshot;
             session.MotionChanged -= ApplyMotion;
+            session.NpcsChanged -= ApplyNpcs;
             samples.Clear();
         }
 
@@ -249,8 +285,42 @@ namespace StaticVoid
             foreach (var key in gone) samples.Remove(key);
         }
 
+        // NPCs stand on their spawn cells. A row can arrive before the ground
+        // under it, so they are placed again once the chunk is there (Update).
+        private void ApplyNpcs(StaticVoidNpcFrame frame)
+        {
+            var present = new HashSet<string>();
+            npcCells.Clear();
+            foreach (var row in frame.rows ?? Array.Empty<StaticVoidNpcState>())
+            {
+                if (string.IsNullOrEmpty(row.key) || row.health == 0) continue;
+                present.Add(row.key);
+                npcCells[row.key] = row;
+                var shown = npcs.ContainsKey(row.key);
+                var avatar = Avatar(npcs, row.key, "Static Void NPC " + row.creature + " ", StanceColor(row.stance));
+                if (!shown) avatar.transform.localScale = new Vector3(.8f, npcHeight, .8f);
+                avatar.transform.position = Cell(row.x, row.z, npcHeight);
+            }
+            Sweep(npcs, present);
+        }
+
+        private Color StanceColor(string stance)
+        {
+            if (stance == "friendly") return friendlyColor;
+            if (stance == "hostile") return hostileColor;
+            return neutralColor;
+        }
+
+        private void PlaceNpcs()
+        {
+            foreach (var pair in npcCells)
+                if (npcs.TryGetValue(pair.Key, out var avatar))
+                    avatar.transform.position = Cell(pair.Value.x, pair.Value.z, npcHeight);
+        }
+
         private void Update()
         {
+            if (npcCells.Count > 0 && world != null) PlaceNpcs();
             if (samples.Count == 0) return;
             var at = Time.time - interpolationDelay;
             foreach (var pair in samples)

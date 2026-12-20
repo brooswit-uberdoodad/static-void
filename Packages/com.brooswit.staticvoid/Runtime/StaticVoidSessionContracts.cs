@@ -51,6 +51,27 @@ namespace StaticVoid
         public StaticVoidMotionState[] rows;
     }
 
+    /// One NPC a world pack's spawn list placed in a structure. The server owns
+    /// it; key stays the same for that spawn point in every session on the same
+    /// seed. creature is the game's own name; stance is friendly, neutral or hostile.
+    [Serializable]
+    public struct StaticVoidNpcState
+    {
+        public string key;
+        public string roomId;
+        public string creature;
+        public string stance;
+        public int x, z;
+        public uint health, revision;
+    }
+
+    [Serializable]
+    public sealed class StaticVoidNpcFrame
+    {
+        public string roomId;
+        public StaticVoidNpcState[] rows;
+    }
+
     [Serializable]
     public sealed class StaticVoidConnectionInfo
     {

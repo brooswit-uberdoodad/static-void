@@ -1,9 +1,11 @@
 // A game's world data pack, checked once when the module loads. The game
 // supplies it at build time (STATIC_VOID_WORLD in build.sh); the engine's
 // Samples~/WorldSurvey/World.json is the default. It holds data only: seeds,
-// terrain shape, placement rules and building tilesets. The generators stay here.
+// terrain shape, placement rules, building tilesets and NPC spawn lists. The
+// generators stay here.
 import {type Rule} from './structures';
 import {checkTileset, type Tileset} from './building';
+import {checkSpawnList, checkSpawnPoints, type SpawnList, type SpawnPoint} from './spawns';
 
 export interface StructureDef {
   id: number;            // stable: seeds derive from it, so renaming keeps the world
@@ -20,6 +22,7 @@ export interface StructureDef {
   objects?: number[];    // or one of these, picked by the placement's seed
   build?: {tileset: string, width: number, depth: number};  // or a WFC building
   children?: {structure: string, x: number, z: number, turns?: number}[];
+  spawns?: SpawnPoint[]; // NPC spawn points in the structure's own cells (spawns.ts)
 }
 export interface WorldPack {
   format: 1;
@@ -28,6 +31,7 @@ export interface WorldPack {
   spawn?: {clear?: number};
   tilesets: Record<string, Tileset>;
   structures: StructureDef[];
+  spawnLists?: Record<string, SpawnList>;  // named weighted lists that spawn points roll from
 }
 export interface Compiled {
   pack: WorldPack;
@@ -48,6 +52,9 @@ export function compile(pack: WorldPack, known: (id: number) => boolean): Compil
   const keepOut = pack.spawn?.clear ?? 4;
   if (!Number.isInteger(keepOut) || keepOut < 0 || keepOut > 64) fail('spawn.clear must be 0..64');
   for (const [name, set] of Object.entries(pack.tilesets ?? {})) checkTileset(name, set, known);
+  const lists = pack.spawnLists ?? {};
+  if (typeof lists !== 'object' || Array.isArray(lists)) fail('spawnLists must be an object of named lists');
+  for (const [name, list] of Object.entries(lists)) checkSpawnList(name, list);
 
   const byName = new Map<string, StructureDef>();
   const byId = new Map<number, StructureDef>();
@@ -69,6 +76,7 @@ export function compile(pack: WorldPack, known: (id: number) => boolean): Compil
       const reach = Math.floor(Math.max(width, depth) * set!.tileSize / 2);
       if (s.radius < reach) fail(s.name + ' radius ' + s.radius + ' is smaller than its building (' + reach + ')');
     }
+    if (s.spawns !== undefined) checkSpawnPoints(s.name, s.radius, s.spawns, lists);
     if (s.landmark && s.landmark.min - s.radius <= keepOut) fail(s.name + ' landmark sits inside the spawn clearing');
   }
   // Rules share objects for shared children, as structures.ts expects.

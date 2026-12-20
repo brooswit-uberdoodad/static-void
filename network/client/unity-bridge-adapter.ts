@@ -15,6 +15,8 @@ type UnityCallbacks = {
   onSnapshot: (snapshot: { roomId: string; players: unknown[]; entities: unknown[] }) => void;
   // Where everyone in the room stands between cells, and my last applied walk input.
   onMotion?: (frame: { roomId: string; rows: unknown[] }) => void;
+  // NPCs the world pack's spawn lists placed in the room's resident chunks.
+  onNpcs?: (frame: { roomId: string; rows: unknown[] }) => void;
   // The streamed terrain around this player: StreamedWorld.ApplyWindow / ClearWorld.
   onWindow?: (frame: string) => void;
   onClearWorld?: () => void;
@@ -27,10 +29,13 @@ type Session = {
   subscription?: SubscriptionHandle;
   // Optional: a world server from before continuous walking has no motion view.
   motion?: SubscriptionHandle;
+  // Optional: a world server from before spawn lists has no NPC view.
+  npcs?: SubscriptionHandle;
   stopWindow?: () => void;
   callbacks: UnityCallbacks;
   watched?: boolean;
   motionQueued?: boolean;
+  npcsQueued?: boolean;
   live: () => boolean;
   identity: string;
   ready?: (kind: 'movement' | 'action') => boolean;
@@ -91,6 +96,43 @@ function subscribeMotion(session: Session, current: () => boolean) {
   } catch { session.motion = undefined; }
 }
 
+// NPC rows change in batches as chunks arrive and leave: one frame per
+// committed transaction.
+function emitNpcs(session: Session) {
+  if (!session.live() || session.npcsQueued || !session.callbacks.onNpcs) return;
+  session.npcsQueued = true;
+  queueMicrotask(() => {
+    session.npcsQueued = false;
+    const table = session.connection.db.npcsInMyRoom;
+    if (!session.live() || !table) return;
+    const rows = [...table.iter()].map(row => ({
+      key: row.key, roomId: row.roomId, creature: row.creature, stance: row.stance,
+      x: row.x, z: row.z, health: row.health, revision: row.revision,
+    }));
+    session.callbacks.onNpcs?.({ roomId: session.roomId, rows });
+  });
+}
+
+// Spawned NPCs arrived after continuous walking. Like motion, they have their
+// own query set, so a world server without the view fails only this one.
+function unsubscribeNpcs(session?: Session) {
+  const handle = session?.npcs;
+  if (!session || !handle) return;
+  session.npcs = undefined;
+  try { if (!handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
+}
+
+function subscribeNpcs(session: Session, current: () => boolean) {
+  unsubscribeNpcs(session);
+  if (!session.connection.db.npcsInMyRoom || !session.callbacks.onNpcs) return;
+  try {
+    session.npcs = session.connection.subscriptionBuilder()
+      .onApplied(() => { if (current()) emitNpcs(session); })
+      .onError(() => { /* older world server: no spawned NPCs */ })
+      .subscribe(['SELECT * FROM npcs_in_my_room']);
+  } catch { session.npcs = undefined; }
+}
+
 // One window stream per session, started once the room subscription applies.
 function stream(session: Session) {
   if (!session.live() || session.stopWindow) return;
@@ -123,6 +165,13 @@ function watch(session: Session) {
   motionInMyRoom.onInsert(moved);
   motionInMyRoom.onDelete(moved);
   motionInMyRoom.onUpdate?.(moved);
+  const { npcsInMyRoom } = session.connection.db;
+  if (npcsInMyRoom) {
+    const spawned = () => emitNpcs(session);
+    npcsInMyRoom.onInsert(spawned);
+    npcsInMyRoom.onDelete(spawned);
+    npcsInMyRoom.onUpdate?.(spawned);
+  }
 }
 
 export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnection) {
@@ -230,7 +279,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       active.delete(key);
       const session = sessions.get(key);
       sessions.delete(key);
-      try { unstream(session); unsubscribeMotion(session); session?.subscription?.unsubscribe(); }
+      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); session?.subscription?.unsubscribe(); }
       finally { socket?.disconnect(); }
     }
     active.set(key, stop);
@@ -342,6 +391,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       session.ready = ready;
       unstream(session);
       unsubscribeMotion(session);
+      unsubscribeNpcs(session);
       session.subscription?.unsubscribe();
       session.subscription = session.connection.subscriptionBuilder().onApplied(() => {
         if (!current()) return;
@@ -352,6 +402,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       })
         .subscribe(['SELECT * FROM players_in_my_room', 'SELECT * FROM entity_in_my_room']);
       subscribeMotion(session, current);
+      subscribeNpcs(session, current);
       const intent = session.resumed ? 'resume' : session.callbacks.onlineAction ?? 'join';
       session.connection.reducers.joinRoom({ roomId, intent }).then(() => {
         if (current()) { joined = true; session.joined(); }
