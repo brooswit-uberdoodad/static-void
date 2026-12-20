@@ -17,6 +17,7 @@ namespace StaticVoid
         private readonly StaticVoidSessionState state = new StaticVoidSessionState();
         private bool bridgeConnected;
         private StaticVoidMotionFrame motion;
+        private StaticVoidItemsFrame items;
 
         // The endpoint survives disconnect: wait for reconnect instead of predicting locally.
         internal bool UsesAuthoritativeMovement => !string.IsNullOrEmpty(databaseUri);
@@ -33,6 +34,25 @@ namespace StaticVoid
         public event Action<StaticVoidMotionFrame> MotionChanged;
         /// Changes with every applied motion frame and on disconnect.
         internal int MotionVersion { get; private set; }
+        /// Items the server lets this player see and every player's weapon
+        /// stance, whenever they change. A server without items never sends one.
+        public event Action<StaticVoidItemsFrame> ItemsChanged;
+        /// The newest item frame for this room, or null before the first.
+        public StaticVoidItemsFrame Items => items;
+
+        /// A player's weapon stance, once the server has sent one.
+        public bool TryStance(string identity, out StaticVoidStanceState stance)
+        {
+            stance = default(StaticVoidStanceState);
+            if (items == null || items.stances == null || string.IsNullOrEmpty(identity)) return false;
+            foreach (var candidate in items.stances)
+                if (candidate.identity == identity) { stance = candidate; return true; }
+            return false;
+        }
+
+        /// Whether this player's hands are free for ledges, mantling and
+        /// climbing: true with nothing drawn, or with no item stance at all.
+        public bool HandsFree => !TryStance(state.Identity, out var mine) || mine.handsFree;
 
         /// This player's latest row from the server, once it has sent one.
         internal bool TryLocalMotion(out StaticVoidMotionState row)
@@ -68,6 +88,7 @@ namespace StaticVoid
             if (!bridgeConnected || string.IsNullOrEmpty(requestedRoomId)) return;
             roomId = requestedRoomId;
             motion = null;
+            items = null;
             MotionVersion++;
 #if UNITY_WEBGL && !UNITY_EDITOR
             StaticVoidSessionBridge.JoinRoom(name, requestedRoomId);
@@ -99,6 +120,67 @@ namespace StaticVoid
 #endif
         }
 
+        /// Item requests. The server checks reach, slots and grip rules and does
+        /// nothing when a request doesn't fit; the next item frame shows the result.
+        public void PickUp(string itemId)
+        {
+            if (!bridgeConnected || !ValidItemId(itemId)) return;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            StaticVoidSessionBridge.PickUp(name, itemId);
+#endif
+        }
+
+        /// to: an armour slot, kit0.mainHand, kit0.offHand, kit1.mainHand,
+        /// kit1.offHand, or pack:N for backpack cell N.
+        public void MoveItem(string itemId, string to)
+        {
+            if (!bridgeConnected || !ValidItemId(itemId) || string.IsNullOrEmpty(to) || to.Length > 64) return;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            StaticVoidSessionBridge.MoveItem(name, itemId, to);
+#endif
+        }
+
+        public void DropItem(string itemId)
+        {
+            if (!bridgeConnected || !ValidItemId(itemId)) return;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            StaticVoidSessionBridge.DropItem(name, itemId);
+#endif
+        }
+
+        /// Make weapon kit 0 or 1 active. A holstered kit stays holstered.
+        public void SetKit(int kit)
+        {
+            if (!bridgeConnected || (kit != 0 && kit != 1)) return;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            StaticVoidSessionBridge.SetKit(name, kit);
+#endif
+        }
+
+        public void SetDrawn(bool drawn)
+        {
+            if (!bridgeConnected) return;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            StaticVoidSessionBridge.SetDrawn(name, drawn ? 1 : 0);
+#endif
+        }
+
+        /// Hold the active kit's versatile weapon in two hands (off hand empty) or one.
+        public void SetGrip(bool twoHanded)
+        {
+            if (!bridgeConnected) return;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            StaticVoidSessionBridge.SetGrip(name, twoHanded ? 1 : 0);
+#endif
+        }
+
+        internal static bool ValidItemId(string id)
+        {
+            if (string.IsNullOrEmpty(id) || id.Length > 20 || id[0] == '0') return false;
+            foreach (var c in id) if (c < '0' || c > '9') return false;
+            return true;
+        }
+
         public void Disconnect()
         {
 #if UNITY_WEBGL && !UNITY_EDITOR
@@ -115,6 +197,7 @@ namespace StaticVoid
             state.MarkDisconnected();
             motion = null;
             MotionVersion++;
+            if (items != null) { items = null; ItemsChanged?.Invoke(new StaticVoidItemsFrame()); }
             if (world != null) world.ClearWorld(string.Empty);
             StateChanged?.Invoke(new StaticVoidRoomSnapshot { players = state.Players });
         }
@@ -148,6 +231,20 @@ namespace StaticVoid
             MotionChanged?.Invoke(frame);
         }
 
+        public void StaticVoidSession_OnItems(string payload)
+        {
+            ApplyItems(JsonUtility.FromJson<StaticVoidItemsFrame>(payload));
+        }
+
+        internal void ApplyItems(StaticVoidItemsFrame frame)
+        {
+            if (!bridgeConnected || frame == null || string.IsNullOrEmpty(frame.roomId) || frame.roomId != roomId) return;
+            if (frame.items == null) frame.items = Array.Empty<StaticVoidItemState>();
+            if (frame.stances == null) frame.stances = Array.Empty<StaticVoidStanceState>();
+            items = frame;
+            ItemsChanged?.Invoke(frame);
+        }
+
         public void StaticVoidSession_OnWindow(string frame)
         {
             if (world != null && bridgeConnected) world.ApplyWindow(frame);
@@ -171,6 +268,12 @@ namespace StaticVoid
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_MoveIntent")] internal static extern void MoveIntent(string gameObject, int dx, int dy);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Walk")] internal static extern void Walk(string gameObject, uint sequence, int mx, int mz);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_ActionIntent")] internal static extern void ActionIntent(string gameObject, uint sequence, uint choice);
+            [DllImport("__Internal", EntryPoint = "StaticVoidSession_PickUp")] internal static extern void PickUp(string gameObject, string itemId);
+            [DllImport("__Internal", EntryPoint = "StaticVoidSession_MoveItem")] internal static extern void MoveItem(string gameObject, string itemId, string to);
+            [DllImport("__Internal", EntryPoint = "StaticVoidSession_DropItem")] internal static extern void DropItem(string gameObject, string itemId);
+            [DllImport("__Internal", EntryPoint = "StaticVoidSession_SetKit")] internal static extern void SetKit(string gameObject, int kit);
+            [DllImport("__Internal", EntryPoint = "StaticVoidSession_SetDrawn")] internal static extern void SetDrawn(string gameObject, int drawn);
+            [DllImport("__Internal", EntryPoint = "StaticVoidSession_SetGrip")] internal static extern void SetGrip(string gameObject, int twoHanded);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Disconnect")] internal static extern void Disconnect(string gameObject);
 #else
             internal static void Connect(string gameObject, string uri, string database, string pageTemplate) { }
@@ -178,6 +281,12 @@ namespace StaticVoid
             internal static void MoveIntent(string gameObject, int dx, int dy) { }
             internal static void Walk(string gameObject, uint sequence, int mx, int mz) { }
             internal static void ActionIntent(string gameObject, uint sequence, uint choice) { }
+            internal static void PickUp(string gameObject, string itemId) { }
+            internal static void MoveItem(string gameObject, string itemId, string to) { }
+            internal static void DropItem(string gameObject, string itemId) { }
+            internal static void SetKit(string gameObject, int kit) { }
+            internal static void SetDrawn(string gameObject, int drawn) { }
+            internal static void SetGrip(string gameObject, int twoHanded) { }
             internal static void Disconnect(string gameObject) { }
 #endif
         }
@@ -221,6 +330,15 @@ namespace StaticVoid
         }
 
         private bool Local(string identity) => identity == session.Identity;
+
+        /// The capsule drawn for another player, for attaching what they hold.
+        public bool TryAvatar(string identity, out Transform avatar)
+        {
+            avatar = null;
+            if (string.IsNullOrEmpty(identity) || !avatars.TryGetValue(identity, out var shown) || shown == null) return false;
+            avatar = shown.transform;
+            return true;
+        }
 
         private void ApplyMotion(StaticVoidMotionFrame frame)
         {

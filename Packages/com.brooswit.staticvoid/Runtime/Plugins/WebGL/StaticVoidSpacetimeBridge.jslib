@@ -26,6 +26,7 @@ mergeInto(LibraryManager.library, {
           onMotion: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnMotion', JSON.stringify(frame || {})); },
           onWindow: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnWindow', String(frame)); },
           onClearWorld: function () { SendMessage(gameObject, 'StaticVoidSession_OnClearWorld', ''); },
+          onItems: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnItems', JSON.stringify(frame || {})); },
           onError: function (error) { SendMessage(gameObject, 'StaticVoidSession_OnError', String(error || 'session error')); }
         });
       } catch (error) { SendMessage(gameObject, 'StaticVoidSession_OnError', String(error)); }
@@ -83,6 +84,30 @@ mergeInto(LibraryManager.library, {
   StaticVoidSession_ActionIntent: function (gameObjectPtr, sequence, choice) {
     var adapter = globalThis.StaticVoidSpacetimeBridge;
     if (adapter) adapter.actionIntent(UTF8ToString(gameObjectPtr), sequence >>> 0, choice >>> 0);
+  },
+  StaticVoidSession_PickUp: function (gameObjectPtr, idPtr) {
+    var adapter = globalThis.StaticVoidSpacetimeBridge;
+    if (adapter && typeof adapter.pickUp === 'function') adapter.pickUp(UTF8ToString(gameObjectPtr), UTF8ToString(idPtr));
+  },
+  StaticVoidSession_MoveItem: function (gameObjectPtr, idPtr, toPtr) {
+    var adapter = globalThis.StaticVoidSpacetimeBridge;
+    if (adapter && typeof adapter.moveItem === 'function') adapter.moveItem(UTF8ToString(gameObjectPtr), UTF8ToString(idPtr), UTF8ToString(toPtr));
+  },
+  StaticVoidSession_DropItem: function (gameObjectPtr, idPtr) {
+    var adapter = globalThis.StaticVoidSpacetimeBridge;
+    if (adapter && typeof adapter.dropItem === 'function') adapter.dropItem(UTF8ToString(gameObjectPtr), UTF8ToString(idPtr));
+  },
+  StaticVoidSession_SetKit: function (gameObjectPtr, kit) {
+    var adapter = globalThis.StaticVoidSpacetimeBridge;
+    if (adapter && typeof adapter.setKit === 'function') adapter.setKit(UTF8ToString(gameObjectPtr), kit | 0);
+  },
+  StaticVoidSession_SetDrawn: function (gameObjectPtr, drawn) {
+    var adapter = globalThis.StaticVoidSpacetimeBridge;
+    if (adapter && typeof adapter.setDrawn === 'function') adapter.setDrawn(UTF8ToString(gameObjectPtr), !!drawn);
+  },
+  StaticVoidSession_SetGrip: function (gameObjectPtr, twoHanded) {
+    var adapter = globalThis.StaticVoidSpacetimeBridge;
+    if (adapter && typeof adapter.setGrip === 'function') adapter.setGrip(UTF8ToString(gameObjectPtr), !!twoHanded);
   },
   StaticVoidSession_Disconnect: function (gameObjectPtr) {
     if (globalThis.StaticVoidPending) globalThis.StaticVoidPending.delete(UTF8ToString(gameObjectPtr));
