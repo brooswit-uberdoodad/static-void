@@ -16,6 +16,11 @@ export interface WfcProblem<P> {
   border?: (x: number, z: number, side: number) => string | undefined;
   // A finished grid the caller rejects (say, not connected) costs one attempt.
   accept?: (grid: WfcTile<P>[]) => boolean;
+  // The key of the tile a cell must take, chosen before solving (say, a
+  // staircase reserved first), or undefined for a free cell.
+  fixed?: (x: number, z: number) => string | undefined;
+  // Tiles a free cell may take; the rest are only placed where fixed.
+  free?: (tile: WfcTile<P>) => boolean;
 }
 
 export interface WfcResult<P> { grid: WfcTile<P>[]; attempt: number }
@@ -78,6 +83,11 @@ export function collapse<P>(problem: WfcProblem<P>, seed: number, attempts = 16)
         }
       }
     };
+    if (problem.fixed || problem.free) for (let z = 0; z < depth; z++) for (let x = 0; x < width; x++) {
+      const key = problem.fixed?.(x, z);
+      if (key !== undefined) remove(at(x, z), t => tiles[t].key === key);
+      else if (problem.free) remove(at(x, z), t => problem.free!(tiles[t]));
+    }
     propagate();
     for (let pick = 0; !broken; pick++) {
       // Fewest options first; a seeded order breaks ties.

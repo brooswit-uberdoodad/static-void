@@ -35,6 +35,109 @@ const EDGE = 1 / 1024;
 
 export type Solid = (x:number, z:number) => boolean;
 export type Point = {x:number, z:number};
+export type Point3 = {x:number, z:number, y:number};
+
+// Standing on cubes (towers). Cells are cubes, one unit on every axis, and y
+// is the height of the walker's feet in cells. A walker is BODY cells tall
+// (about two cubes) and steps up or down at most STEP_UP / STEP_DOWN between
+// cells; anything taller is a wall and anything lower is a ledge it won't
+// walk off. A ramp rises one cell over its own cell, so stairs are ramps.
+export const BODY = 1.8;
+export const STEP_UP = 0.35;
+export const STEP_DOWN = 0.35;
+// A floor object is a slab this thick just under its cube's bottom.
+export const SLAB = 0.25;
+// The part of a cell's column one object fills, from lo up to hi. A ramp's
+// top runs from lo at its low edge to lo + 1 at the edge it faces (dx, dz);
+// (x, z) is its cell.
+export type Span = {lo:number, hi:number, ramp?:{x:number, z:number, dx:number, dz:number}};
+// A cell inside a tower: the height of its ground and the spans over it, in
+// payload order. undefined: a cell of open terrain, walked as before.
+export type Column = {base:number, spans:Span[]} | undefined;
+export type Columns = (x:number, z:number) => Column;
+
+const clamp = (v:number, lo:number, hi:number) => v < lo ? lo : v > hi ? hi : v;
+
+/** The top of a span at a point of its cell. */
+export function topOf(s:Span, px:number, pz:number) {
+  if (!s.ramp) return s.hi;
+  const u = (px - s.ramp.x) * s.ramp.dx + (pz - s.ramp.z) * s.ramp.dz;
+  return s.lo + clamp(u + 0.5, 0, 1);
+}
+
+// Where a walker whose feet are at f stands in a column, at a point of that
+// column: the highest top (the ground first, then spans in order) within a
+// step of f, if the body fits above it. -2: nowhere; -1: the ground; else the
+// span's index. Ties keep the earlier surface.
+function footing(col:{base:number, spans:Span[]}, f:number, px:number, pz:number):{at:number, top:number} {
+  let at = -2, top = 0;
+  const near = (t:number) => t <= f + STEP_UP && t >= f - STEP_DOWN;
+  if (near(col.base)) { at = -1; top = col.base; }
+  for (let i = 0; i < col.spans.length; i++) {
+    const t = topOf(col.spans[i], px, pz);
+    if (near(t) && (at === -2 || t > top)) { at = i; top = t; }
+  }
+  if (at === -2) return {at, top};
+  for (let i = 0; i < col.spans.length; i++) {
+    const s = col.spans[i];
+    // A ramp fills its column up to its slope at this point, not to its hi.
+    if (i !== at && s.lo < top + BODY && topOf(s, px, pz) > top) return {at:-2, top:0};
+  }
+  return {at, top};
+}
+
+// Whether a walker at (px, pz) with feet at f may step into cell (k, j):
+// tested at the point of that cell nearest the walker, from the height the
+// walker's own surface has toward it (so a ramp runs on into the next ramp).
+function fits(columns:Columns, px:number, pz:number, f:number, k:number, j:number) {
+  const target = columns(k, j);
+  const ck = cellOf(px), cj = cellOf(pz);
+  const here = columns(ck, cj);
+  if (!target) return !here || (f <= here.base + STEP_UP && f >= here.base - STEP_DOWN);
+  const tx = clamp(px, k - 0.5, k + 0.5), tz = clamp(pz, j - 0.5, j + 0.5);
+  let ref = target.base;
+  if (here) {
+    ref = f;
+    const on = footing(here, f, px, pz);
+    if (on.at >= 0 && here.spans[on.at].ramp)
+      ref = topOf(here.spans[on.at], clamp(tx, ck - 0.5, ck + 0.5), clamp(tz, cj - 0.5, cj + 0.5));
+  }
+  return footing(target, ref, tx, tz).at !== -2;
+}
+
+/** Where a walker at (x, z) really stands: y if it fits there, else the
+ * column's lowest footing (a jump, a resume or a cardinal step may leave a
+ * stale height); 0 on open terrain. The server and the client both reseat
+ * before walking or drawing a walker. */
+export function reseat(columns:Columns, x:number, z:number, y:number) {
+  const col = columns(cellOf(x), cellOf(z));
+  if (!col) return 0;
+  if (footing(col, y, x, z).at !== -2) return y;
+  const low = footing(col, col.base, x, z);
+  return low.at === -2 ? y : quantize(low.top);
+}
+
+/** Every height a body can stand at in a tower column, at a point of it,
+ * lowest first: the ground or a span's top with headroom over it. For
+ * placing things on tower floors (an NPC spawn) the way walkers stand. */
+export function floors(col:{base:number, spans:Span[]}, px:number, pz:number):number[] {
+  const out:number[] = [];
+  for (const t of [col.base, ...col.spans.map(s => topOf(s, px, pz))]) {
+    const on = footing(col, t, px, pz);
+    if (on.at !== -2 && on.top === t && !out.includes(t)) out.push(t);
+  }
+  return out.sort((a, b) => a - b);
+}
+
+/** The height a walker stands at after moving from (fromX, fromZ) with feet
+ * at f to (x, z): 0 on open terrain. */
+export function settle(columns:Columns, fromX:number, fromZ:number, f:number, x:number, z:number) {
+  const col = columns(cellOf(x), cellOf(z));
+  if (!col) return 0;
+  const ref = columns(cellOf(fromX), cellOf(fromZ)) ? f : col.base;
+  const on = footing(col, ref, x, z);
+  return quantize(on.at === -2 ? ref : on.top);
+}
 
 /** The cell a position stands in: cells are centred on whole numbers. */
 export function cellOf(v:number) { return Math.floor(v + 0.5); }
@@ -68,12 +171,23 @@ function axis(along:number, across:number, d:number, solid:Solid):number {
 
 /** One tick of walking from (x,z) with input (mx,mz): X first, then Z. */
 export function slide(x:number, z:number, mx:number, mz:number, solid:Solid):Point {
+  const next = climb(x, z, 0, mx, mz, solid);
+  return {x:next.x, z:next.z};
+}
+
+/** One tick of walking that also stands on cubes: y is the walker's feet (0
+ * on open terrain), and a cell it can't step onto counts as solid. On open
+ * terrain alone it moves exactly as slide(). */
+export function climb(x:number, z:number, y:number, mx:number, mz:number, solid:Solid, columns?:Columns):Point3 {
   const length = Math.sqrt(mx * mx + mz * mz);
-  if (length === 0) return {x, z};
+  if (length === 0) return {x, z, y};
   const scale = STEP / Math.max(length, INPUT_SCALE);
-  const nx = axis(x, z, mx * scale, solid);
-  const nz = axis(z, nx, mz * scale, (a, c) => solid(c, a));
-  return {x:quantize(nx), z:quantize(nz)};
+  const xs:Solid = columns ? (k, j) => solid(k, j) || !fits(columns, x, z, y, k, j) : solid;
+  const nx = axis(x, z, mx * scale, xs);
+  const zs:Solid = columns ? (a, c) => solid(c, a) || !fits(columns, nx, z, y, c, a) : (a, c) => solid(c, a);
+  const nz = axis(z, nx, mz * scale, zs);
+  const qx = quantize(nx), qz = quantize(nz);
+  return {x:qx, z:qz, y:columns ? settle(columns, x, z, y, qx, qz) : y};
 }
 
 // Hold until loaded. A solid footprint reaches at most `reach` cells from its

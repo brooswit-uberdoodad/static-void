@@ -39,7 +39,7 @@ namespace StaticVoid
         private bool walking;
         private int seenMotion = -1;
         private uint acked, jump, nextSequence = 1;
-        private double x, z, previousX, previousZ, offsetX, offsetZ;
+        private double x, z, y, previousX, previousZ, previousY, offsetX, offsetZ, offsetY;
         private float clock;
 
         // Explicit leave only. Automatic reconnect keeps the player's view.
@@ -111,14 +111,14 @@ namespace StaticVoid
             if (!walking || row.jump != jump || row.sequence < acked) { Snap(row); return; }
             acked = row.sequence;
             pending.RemoveAll(sent => sent.sequence <= row.sequence);
-            double rx = row.x, rz = row.z;
-            foreach (var sent in pending) StaticVoidWalk.Slide(ref rx, ref rz, sent.mx, sent.mz, Solid);
-            double dx = rx - x, dz = rz - z;
-            if (dx * dx + dz * dz > SnapDistance * SnapDistance) { Snap(row); return; }
+            double rx = row.x, rz = row.z, ry = row.y;
+            foreach (var sent in pending) Step(ref rx, ref rz, ref ry, sent.mx, sent.mz);
+            double dx = rx - x, dz = rz - z, dy = ry - y;
+            if (dx * dx + dz * dz + dy * dy > SnapDistance * SnapDistance) { Snap(row); return; }
             // Keep the view where it is and let the difference fade out.
-            x = rx; z = rz;
-            previousX += dx; previousZ += dz;
-            offsetX -= dx; offsetZ -= dz;
+            x = rx; z = rz; y = ry;
+            previousX += dx; previousZ += dz; previousY += dy;
+            offsetX -= dx; offsetZ -= dz; offsetY -= dy;
         }
 
         private void Snap(StaticVoidMotionState row)
@@ -132,7 +132,8 @@ namespace StaticVoid
             pending.Clear();
             x = previousX = row.x;
             z = previousZ = row.z;
-            offsetX = offsetZ = 0;
+            y = previousY = Columns(row.x, row.z, row.y);
+            offsetX = offsetZ = offsetY = 0;
             clock = 0;
         }
 
@@ -145,24 +146,42 @@ namespace StaticVoid
             while (clock >= Tick)
             {
                 clock -= Tick;
-                previousX = x; previousZ = z;
+                previousX = x; previousZ = z; previousY = y;
                 int mx, mz;
                 if (!session.IsConnected || pending.Count >= MaxPending || Downed() ||
                     !StaticVoidWalk.Input(transform.localEulerAngles.y, keys.x, keys.y, out mx, out mz)) continue;
                 var sequence = nextSequence++;
-                StaticVoidWalk.Slide(ref x, ref z, mx, mz, Solid);
+                Step(ref x, ref z, ref y, mx, mz);
                 pending.Add(new Sent { sequence = sequence, mx = mx, mz = mz });
                 session.SendWalk(sequence, mx, mz);
             }
             var fade = Mathf.Exp(-Settle * Time.deltaTime);
-            offsetX *= fade; offsetZ *= fade;
+            offsetX *= fade; offsetZ *= fade; offsetY *= fade;
             var t = clock / Tick;
             double px = previousX + (x - previousX) * t + offsetX, pz = previousZ + (z - previousZ) * t + offsetZ;
+            double py = previousY + (y - previousY) * t + offsetY;
             var world = session.world;
             float ground;
-            if (world == null || !world.TryGround(px, pz, out ground)) ground = 0;
+            if (world == null || !world.TryFeet(px, pz, py, out ground)) ground = 0;
             var local = new Vector3((float)px, ground + eyeHeight, (float)pz);
             transform.position = world != null ? world.transform.TransformPoint(local) : local;
+        }
+
+        // One walking tick, as the server's walkIntent: reseat a stale
+        // height, then walk on the cubes of any tower (StaticVoidWalk.Climb).
+        private void Step(ref double px, ref double pz, ref double py, int mx, int mz)
+        {
+            var world = session.world;
+            if (world == null) { StaticVoidWalk.Slide(ref px, ref pz, mx, mz, Solid); py = 0; return; }
+            py = StaticVoidWalk.Reseat(world.Column, px, pz, py);
+            StaticVoidWalk.Climb(ref px, ref pz, ref py, mx, mz, Solid, world.Column);
+        }
+
+        // Where the server's row would stand after a reseat.
+        private double Columns(double px, double pz, double py)
+        {
+            var world = session.world;
+            return world == null ? py : StaticVoidWalk.Reseat(world.Column, px, pz, py);
         }
 
         // The server consumes a downed player's input without moving them.

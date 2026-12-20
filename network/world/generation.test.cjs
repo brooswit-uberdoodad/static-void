@@ -29,6 +29,7 @@ const {catalog} = require(out + '/check/catalog.js')
 const {world} = require(out + '/check/worlddata.js')
 const defs = new Map(catalog.definitions.map(d => [d.id, d]))
 const known = id => defs.has(id)
+const shapeOf = id => { const d = defs.get(id); return d?.shape ? {shape: d.shape, height: d.shape === 'block' ? d.height : 1} : undefined }
 const size = survey.size
 
 // --- WFC solver ------------------------------------------------------------
@@ -66,7 +67,9 @@ assert.throws(() => collapse({tiles: pipes, width: 40, depth: 40}, 1), RangeErro
 
 // --- Building layout -------------------------------------------------------
 const foot = id => ({halfX: defs.get(id).halfX, halfZ: defs.get(id).halfZ, solid: defs.get(id).solidHeight > 0})
+// Tower tilesets (storeyHeight) are laid out and walked by tower.test.cjs.
 for (const [name, set] of Object.entries(world.tilesets)) {
+  if (set.storeyHeight !== undefined) continue
   let made = 0
   for (let seed = 1; seed <= 30; seed++) {
     const lay = layout(set, 4, 4, seed, foot)
@@ -107,7 +110,7 @@ for (const [name, set] of Object.entries(world.tilesets)) {
 }
 
 // --- World pack checks -----------------------------------------------------
-const bad = change => { const p = JSON.parse(JSON.stringify(world)); change(p); return () => compile(p, known) }
+const bad = change => { const p = JSON.parse(JSON.stringify(world)); change(p); return () => compile(p, known, shapeOf) }
 assert.doesNotThrow(bad(() => {}))
 assert.throws(bad(p => { p.format = 2 }), /format/)
 assert.throws(bad(p => { p.seeds = [] }), /seeds/)
@@ -134,7 +137,7 @@ assert.equal(survey.materialize('alpha', seeds[0], 0, 0).replace('"roomId":"alph
   survey.materialize('beta', seeds[0], 0, 0).replace('"roomId":"beta"', ''), 'the seed, not the room, decides the world')
 const fingerprint = seed => {
   const rows = []
-  for (let cz = -1; cz <= 1; cz++) for (let cx = -1; cx <= 1; cx++) { const c = chunk('alpha', seed, cx, cz); rows.push(c.heights, c.tiles) }
+  for (let cz = -1; cz <= 1; cz++) for (let cx = -1; cx <= 1; cx++) { const c = chunk('alpha', seed, cx, cz); rows.push(c.heights, c.tiles, c.cubes ?? []) }
   return JSON.stringify(rows)
 }
 const prints = new Set(seeds.map(fingerprint))
@@ -144,9 +147,12 @@ const regionsSeen = new Map()
 for (const seed of seeds) {
   const window = new Map()
   for (let cz = -2; cz <= 2; cz++) for (let cx = -2; cx <= 2; cx++) window.set(cx + ':' + cz, chunk('alpha', seed, cx, cz))
-  let wfc = 0
+  let wfc = 0, towers = 0
   for (const [key, c] of window) {
-    assert.deepEqual(Object.keys(c), ['format', 'catalog', 'roomId', 'seed', 'cx', 'cz', 'heights', 'tiles', 'regions'])
+    // cubes only where a tower stands, so other worlds keep their payloads.
+    assert.deepEqual(Object.keys(c), ['format', 'catalog', 'roomId', 'seed', 'cx', 'cz', 'heights', 'tiles', 'regions', ...(c.cubes ? ['cubes'] : [])])
+    if (c.cubes) assert.ok(c.cubes.length > 0 && c.cubes.every(q => Math.floor(q.x / size) === c.cx && Math.floor(q.z / size) === c.cz &&
+      !c.tiles.some(t => t.x === q.x && t.z === q.z)), 'cubes inside their chunk and off flat tiles ' + key)
     assert.equal(c.seed, seed)
     assert.equal(c.heights.length, (size + 1) * (size + 1))
     const cells = new Set()
@@ -168,6 +174,7 @@ for (const seed of seeds) {
       if (regionsSeen.has(k)) assert.deepEqual(regionsSeen.get(k), r, 'a region reads the same in every chunk')
       regionsSeen.set(k, r)
       if (r.kind === 'wfc') wfc++
+      if (r.kind === 'tower') towers++
     }
   }
   // Players start at the origin: the spawn clearing keeps it open.
@@ -178,7 +185,7 @@ for (const seed of seeds) {
   }
   assert.ok(home)
   if (landmarkDef) {
-    assert.ok(wfc > 0, 'seed ' + seed + ' has no WFC building near spawn')
+    assert.ok(wfc + towers > 0, 'seed ' + seed + ' has no WFC building or tower near spawn')
     const lm = [...window.values()].flatMap(c => c.regions).find(r => r.name === landmarkDef.name)
     assert.ok(lm, 'seed ' + seed + ' lacks the ' + landmarkDef.name + ' landmark')
     const reach = Math.max(Math.abs(lm.minX), Math.abs(lm.maxX), Math.abs(lm.minZ), Math.abs(lm.maxZ))
@@ -195,4 +202,4 @@ assert.equal(remove.length, 0)
 assert.equal(add.length, 9)
 assert.ok(add.every(c => JSON.parse(c.payload).seed === seeds[0]))
 console.log('PASS WFC solver, ' + Object.keys(world.tilesets).length + ' tileset(s) connected, pack checks, ' +
-  seeds.length + ' seeds distinct, seams, spawn clear, WFC landmark near spawn (' + ms.toFixed(0) + ' ms for 9 chunks)')
+  seeds.length + ' seeds distinct, seams, spawn clear, landmark near spawn (' + ms.toFixed(0) + ' ms for 9 chunks)')

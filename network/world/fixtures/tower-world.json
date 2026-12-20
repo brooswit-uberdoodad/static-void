@@ -1,0 +1,365 @@
+{
+ "format": 1,
+ "seeds": [
+  1337,
+  2718
+ ],
+ "terrain": {
+  "amplitude": 5,
+  "scale": 22
+ },
+ "spawn": {
+  "clear": 4
+ },
+ "tilesets": {
+  "tower": {
+   "tileSize": 6,
+   "storeyHeight": 3,
+   "border": "wall",
+   "entrance": "hall",
+   "floor": 602,
+   "stairs": {
+    "foot": "stair-foot",
+    "head": "stair-head"
+   },
+   "legend": {
+    "#": {
+     "id": 600
+    },
+    "o": {
+     "id": 601
+    },
+    "a": {
+     "id": 603,
+     "y": 0
+    },
+    "b": {
+     "id": 603,
+     "y": 1
+    },
+    "c": {
+     "id": 603,
+     "y": 2
+    },
+    "v": {
+     "void": true
+    }
+   },
+   "tiles": [
+    {
+     "name": "chamber",
+     "weight": 4,
+     "rotate": false,
+     "sockets": [
+      "room",
+      "room",
+      "room",
+      "room"
+     ],
+     "rows": [
+      "#....#",
+      "......",
+      "......",
+      "......",
+      "......",
+      "#....#"
+     ]
+    },
+    {
+     "name": "pillared",
+     "weight": 2,
+     "rotate": false,
+     "sockets": [
+      "room",
+      "room",
+      "room",
+      "room"
+     ],
+     "rows": [
+      "#....#",
+      "......",
+      ".o..o.",
+      ".o..o.",
+      "......",
+      "#....#"
+     ]
+    },
+    {
+     "name": "chamber-edge",
+     "weight": 3,
+     "rotate": true,
+     "sockets": [
+      "room",
+      "room",
+      "wall",
+      "room"
+     ],
+     "rows": [
+      "#....#",
+      "......",
+      "......",
+      "......",
+      "......",
+      "######"
+     ]
+    },
+    {
+     "name": "chamber-corner",
+     "weight": 3,
+     "rotate": true,
+     "sockets": [
+      "room",
+      "room",
+      "wall",
+      "wall"
+     ],
+     "rows": [
+      "#....#",
+      "#.....",
+      "#.....",
+      "#.....",
+      "#.....",
+      "######"
+     ]
+    },
+    {
+     "name": "chamber-strip",
+     "weight": 2,
+     "rotate": true,
+     "sockets": [
+      "room",
+      "wall",
+      "room",
+      "wall"
+     ],
+     "rows": [
+      "#....#",
+      "#....#",
+      "#....#",
+      "#....#",
+      "#....#",
+      "#....#"
+     ]
+    },
+    {
+     "name": "chamber-door",
+     "weight": 3,
+     "rotate": true,
+     "sockets": [
+      "room",
+      "room",
+      "hall",
+      "room"
+     ],
+     "rows": [
+      "#....#",
+      "......",
+      "......",
+      "......",
+      "......",
+      "##..##"
+     ]
+    },
+    {
+     "name": "room-door",
+     "weight": 2,
+     "rotate": true,
+     "sockets": [
+      "room",
+      "wall",
+      "hall",
+      "wall"
+     ],
+     "rows": [
+      "#....#",
+      "#....#",
+      "#....#",
+      "#....#",
+      "#....#",
+      "##..##"
+     ]
+    },
+    {
+     "name": "corridor",
+     "weight": 2,
+     "rotate": true,
+     "sockets": [
+      "hall",
+      "wall",
+      "hall",
+      "wall"
+     ],
+     "rows": [
+      "##..##",
+      "##..##",
+      "##..##",
+      "##..##",
+      "##..##",
+      "##..##"
+     ]
+    },
+    {
+     "name": "bend",
+     "weight": 3,
+     "rotate": true,
+     "sockets": [
+      "hall",
+      "hall",
+      "wall",
+      "wall"
+     ],
+     "rows": [
+      "##..##",
+      "##..##",
+      "##....",
+      "##....",
+      "######",
+      "######"
+     ]
+    },
+    {
+     "name": "tee",
+     "weight": 2,
+     "rotate": true,
+     "sockets": [
+      "hall",
+      "hall",
+      "wall",
+      "hall"
+     ],
+     "rows": [
+      "##..##",
+      "##..##",
+      "......",
+      "......",
+      "######",
+      "######"
+     ]
+    },
+    {
+     "name": "cross",
+     "weight": 1,
+     "rotate": false,
+     "sockets": [
+      "hall",
+      "hall",
+      "hall",
+      "hall"
+     ],
+     "rows": [
+      "##..##",
+      "##..##",
+      "......",
+      "......",
+      "##..##",
+      "##..##"
+     ]
+    },
+    {
+     "name": "dead-end",
+     "weight": 1,
+     "rotate": true,
+     "sockets": [
+      "hall",
+      "wall",
+      "wall",
+      "wall"
+     ],
+     "rows": [
+      "##..##",
+      "##..##",
+      "##..##",
+      "##..##",
+      "######",
+      "######"
+     ]
+    },
+    {
+     "name": "solid",
+     "weight": 1,
+     "rotate": false,
+     "sockets": [
+      "wall",
+      "wall",
+      "wall",
+      "wall"
+     ],
+     "rows": [
+      "######",
+      "######",
+      "######",
+      "######",
+      "######",
+      "######"
+     ]
+    },
+    {
+     "name": "stair-foot",
+     "weight": 1,
+     "rotate": true,
+     "sockets": [
+      "wall",
+      "wall",
+      "hall",
+      "wall"
+     ],
+     "rows": [
+      "######",
+      "######",
+      "##cc##",
+      "##bb##",
+      "##aa##",
+      "##..##"
+     ]
+    },
+    {
+     "name": "stair-head",
+     "weight": 1,
+     "rotate": true,
+     "sockets": [
+      "hall",
+      "wall",
+      "wall",
+      "wall"
+     ],
+     "rows": [
+      "##..##",
+      "#....#",
+      "##vv##",
+      "##vv##",
+      "##vv##",
+      "######"
+     ]
+    }
+   ]
+  }
+ },
+ "structures": [
+  {
+   "id": 1,
+   "name": "tower",
+   "root": true,
+   "radius": 13,
+   "landmark": {
+    "min": 20,
+    "max": 24
+   },
+   "flatten": true,
+   "tower": {
+    "tileset": "tower",
+    "width": 4,
+    "depth": 4,
+    "storeys": 4
+   }
+  },
+  {
+   "id": 2,
+   "name": "tree",
+   "root": true,
+   "radius": 0,
+   "oneIn": 40,
+   "maxSlope": 1,
+   "object": 20
+  }
+ ]
+}

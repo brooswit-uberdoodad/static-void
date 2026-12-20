@@ -49,8 +49,10 @@ with the build, milestone, seeds seen and each goal's result and evidence.
 Nothing is sent anywhere and no player identity is recorded. The runner never
 changes between milestones: a new milestone ships a new list with a new
 `version`. The engine raises `world.chunkCrossed`, `world.regionReached`,
-`world.regionEntered`, `world.seedChanged` and `room.shared` from the windows
-and snapshots the server sends; games raise their own with
+`world.regionEntered`, `world.seedChanged`, `room.shared` and
+`world.storeyReached` (a tower floor under this player's feet, from the
+server's motion rows) from the windows, snapshots and motion the server sends;
+games raise their own with
 `PlaytestEvents.Raise`. A sample list is in
 [Samples~/WorldSurvey/PlaytestGoals.json](Packages/com.brooswit.staticvoid/Samples~/WorldSurvey/PlaytestGoals.json),
 and the runner is [PlaytestRun.cs](Packages/com.brooswit.staticvoid/Runtime/PlaytestRun.cs).
