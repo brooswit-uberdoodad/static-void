@@ -189,11 +189,12 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   (`StaticVoidWalk.Held`, from `StreamedWorld.IsSolid`). Other players are
   drawn 100 ms behind their motion rows.
 * Jump and crouch: `stepIntent({sequence,mx,mz,act})` is the same tick with
-  an action byte (1 = jump, 2 = crouch; anything else is refused). A grounded,
+  an action byte (1 = jump, 2 = crouch, 4 = jump held; anything else is
+  refused). A grounded,
   standing walker that sends jump leaves the floor at 7.5 cells/s under 20
   cells/s² gravity (falls capped at 20 cells/s), so the feet top out about
   1.22 cells up: a one-cube step can be jumped, a two-cube wall can't.
-  Holding jump in the air does nothing more. In the air the walker keeps
+  Holding jump in the air doesn't jump again. In the air the walker keeps
   its horizontal input, solid cells and tower walls still block, a ceiling
   stops the head and starts the fall, and it lands on the first floor under
   its feet; walking off a ledge still stops at the edge, so falling only
@@ -206,6 +207,22 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   The Unity client predicts this with `StaticVoidWalk.Move` (Space jumps,
   Left Ctrl or C crouches) and `WalkParity` checks it against `walk.ts move`
   over the cases in `jump.test.cjs` and wandering ticks in the real tower.
+* Mantle: in the air, holding jump (act 4, sent every tick it is held) while
+  pushing into a tower wall pulls the walker up onto the ledge, if the top is
+  at most 2 cells over its feet, its hands are free (no weapon drawn; the
+  stance row's `hands_free`), it isn't crouched, and the standing body fits
+  on the ledge and on the way up. With the jump's 1.22 that reaches a
+  three-cube wall and never a four-cube one. It never happens without holding
+  jump, and never from the ground. The walker rises at 5 cells/s to the top,
+  then steps across at walking speed to stand just past the edge, ignoring
+  input until it stands; one that loses its ledge, or whose hands become
+  busy on the way, falls and can't mantle again until it lands. While a
+  player mantles, the server refuses `setDrawn`, `setKit` and `moveItem`
+  changes that would fill their hands (holstering still works). The motion row adds `grip` (0 nothing, 1 to 4
+  mantling toward +x, -x, +z, -z, 5 spent), and the shot eye follows it.
+  `StaticVoidWalk.Move` predicts it with the same hands (`HandsFree`), and
+  `WalkParity` checks the mantle cases and wandering among one- to four-cube
+  walls in `jump.test.cjs`.
 * The original cardinal step, `moveIntent({dx,dy})`, still works, one cell per
   100 ms, and puts the player at the cell centre. The client uses it only
   against a server that sends no motion rows. The browser adapter subscribes

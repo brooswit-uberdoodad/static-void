@@ -223,7 +223,20 @@ namespace StaticVoid
         public const double Crouch = .9;
         public const double CrouchStep = Step / 2;
 
-        public static bool ValidAct(int act) { return act >= 0 && act <= (Jump | Duck); }
+        /// Mantling (walk.ts): Hold on every tick jump is held. In the air,
+        /// holding jump while pushing into a wall pulls the walker up onto a
+        /// ledge at most MantleReach over its feet, if its hands are free (the
+        /// whole way: busy hands let go) and
+        /// the body fits on the ledge and on the way up: three cubes with a
+        /// jump, never four. grip: 0 nothing, 1 to 4 mantling toward +x, -x,
+        /// +z, -z, Spent after a mantle that couldn't finish (until it lands).
+        public const int Hold = 4;
+        public const double MantleReach = 2;
+        public const double MantleSpeed = 5;
+        public const int Spent = 5;
+        static readonly int[] DirX = { 0, 1, -1, 0, 0 }, DirZ = { 0, 0, 0, 1, -1 };
+
+        public static bool ValidAct(int act) { return act >= 0 && act <= (Jump | Duck | Hold); }
 
         // walk.ts around: floor, ceiling and hit over a footprint, in the
         // frame of the centre's column.
@@ -267,6 +280,52 @@ namespace StaticVoid
             return false;
         }
 
+        // walk.ts reframe: a height in the frame of the column at (fromX,
+        // fromZ), seen from the column at (x, z).
+        static double Reframe(Func<int, int, WalkColumn> columns, double fromX, double fromZ, double x, double z, double y)
+        {
+            WalkColumn a = columns(CellOf(fromX), CellOf(fromZ)), b = columns(CellOf(x), CellOf(z));
+            if (a != null && b == null) return Quantize(y - a.Base);
+            if (a == null && b != null) return Quantize(y + b.Base);
+            return y;
+        }
+
+        // walk.ts ledge: where a walker at (x, z) with feet at f stands after
+        // mantling in direction d, t in its own frame.
+        static bool Ledge(Func<int, int, WalkColumn> columns, double x, double z, double f, int d, double above,
+            Func<int, int, bool> solid, out double t)
+        {
+            t = 0;
+            int dx = DirX[d], dz = DirZ[d];
+            var k = dx != 0 ? CellOf(x + dx * (Radius + 2 * Edge)) : CellOf(x);
+            var j = dz != 0 ? CellOf(z + dz * (Radius + 2 * Edge)) : CellOf(z);
+            if (k == CellOf(x) && j == CellOf(z)) return false;
+            var lx = dx != 0 ? Quantize(k - dx * (.5 - Radius - Edge)) : x;
+            var lz = dz != 0 ? Quantize(j - dz * (.5 - Radius - Edge)) : z;
+            for (int a = CellOf(lx - Radius + Edge); a <= CellOf(lx + Radius - Edge); a++)
+                for (int b = CellOf(lz - Radius + Edge); b <= CellOf(lz + Radius - Edge); b++)
+                    if (solid(a, b)) return false;
+            WalkColumn centre = columns(CellOf(x), CellOf(z)), col = columns(k, j);
+            var shift = centre != null ? 0 : col != null ? -col.Base : 0;
+            var tops = new List<double> { col != null ? col.Base + shift : centre != null ? centre.Base : 0 };
+            if (col != null) foreach (var s in col.Spans) tops.Add(Quantize(TopOf(s, lx, lz) + shift));
+            tops.Sort();
+            double floor, ceiling, wayFloor, wayCeiling, fromFloor, fromCeiling;
+            bool hit, wayHit, fromHit;
+            foreach (var top in tops)
+            {
+                if (top <= above || top > f + MantleReach) continue;
+                Around(columns, x, z, top, Body, out wayFloor, out wayCeiling, out wayHit);
+                if (wayHit || wayCeiling < top + Body) continue;
+                Around(columns, x, z, f, Body, out fromFloor, out fromCeiling, out fromHit);
+                if (fromCeiling < top + Body) continue;
+                var ty = Reframe(columns, x, z, lx, lz, top);
+                Around(columns, lx, lz, ty, Body, out floor, out ceiling, out hit);
+                if (!hit && floor == ty && ceiling >= ty + Body) { t = top; return true; }
+            }
+            return false;
+        }
+
         /// One tick of walking, jumping and crouching, as the server's
         /// stepIntent (walk.ts move). On a surface it walks as Climb with the
         /// body's height and speed; a jump, or a walker with nothing under it,
@@ -274,8 +333,44 @@ namespace StaticVoid
         public static void Move(ref double x, ref double z, ref double y, ref double vy, ref bool crouch,
             int mx, int mz, int act, Func<int, int, bool> solid, Func<int, int, WalkColumn> columns)
         {
+            var grip = 0;
+            Move(ref x, ref z, ref y, ref vy, ref crouch, ref grip, mx, mz, act, solid, columns, true);
+        }
+
+        /// Move with mantling: grip as the server's motion row has it, and
+        /// whether the walker's hands are free (no drawn weapon).
+        public static void Move(ref double x, ref double z, ref double y, ref double vy, ref bool crouch, ref int grip,
+            int mx, int mz, int act, Func<int, int, bool> solid, Func<int, int, WalkColumn> columns, bool hands)
+        {
             double floor, ceiling;
             bool hit;
+            double t;
+            if (grip >= 1 && grip <= 4)
+            {
+                int gx = DirX[grip], gz = DirZ[grip];
+                // Busy hands let go of the ledge, whenever they become busy.
+                if (!hands) { vy = -1 / Grid; grip = Spent; return; }
+                if (vy > 0)
+                {
+                    // Rising to the ledge.
+                    if (!Ledge(columns, x, z, y, grip, y - 1 / Grid, solid, out t)) { vy = -1 / Grid; grip = Spent; return; }
+                    var rise = Math.Min(t, Quantize(y + MantleSpeed * TickSeconds));
+                    vy = rise == t ? 0 : MantleSpeed;
+                    y = rise;
+                    return;
+                }
+                // Onto it, at walking speed, to just past the edge.
+                var ck = gx != 0 ? CellOf(x + gx * (Radius + 2 * Edge)) : 0;
+                var cj = gz != 0 ? CellOf(z + gz * (Radius + 2 * Edge)) : 0;
+                var lx = gx != 0 ? Quantize(ck - gx * (.5 - Radius - Edge)) : x;
+                var lz = gz != 0 ? Quantize(cj - gz * (.5 - Radius - Edge)) : z;
+                var nx = gx > 0 ? Math.Min(lx, Quantize(x + Step)) : gx < 0 ? Math.Max(lx, Quantize(x - Step)) : x;
+                var nz = gz > 0 ? Math.Min(lz, Quantize(z + Step)) : gz < 0 ? Math.Max(lz, Quantize(z - Step)) : z;
+                y = Reframe(columns, x, z, nx, nz, y);
+                x = nx; z = nz; vy = 0;
+                if (nx == lx && nz == lz) grip = 0;
+                return;
+            }
             if ((act & Duck) != 0) crouch = true;
             else if (crouch)
             {
@@ -295,27 +390,41 @@ namespace StaticVoid
             {
                 Climb(ref x, ref z, ref y, mx, mz, solid, columns, h, step);
                 vy = 0;
+                grip = 0;
                 return;
             }
             var length = Math.Sqrt((double)mx * mx + (double)mz * mz);
             if (length > 0)
             {
-                var centre = columns(CellOf(x), CellOf(z));
                 var scale = step / Math.Max(length, InputScale);
                 double x0 = x, z0 = z, f0 = y, hh = h;
-                var nx = Axis(x0, z0, mx * scale, (k, j) => AirBlocks(columns, solid, k, j, x0, z0, f0, hh));
-                var nz = Axis(z0, nx, mz * scale, (a, c) => AirBlocks(columns, solid, c, a, nx, z0, f0, hh));
-                x = Quantize(nx);
-                z = Quantize(nz);
-                var after = columns(CellOf(x), CellOf(z));
-                if (centre != null && after == null) y = Quantize(y - centre.Base);
-                else if (centre == null && after != null) y = Quantize(y + after.Base);
+                var ax = Axis(x0, z0, mx * scale, (k, j) => AirBlocks(columns, solid, k, j, x0, z0, f0, hh));
+                var nz = Quantize(Axis(z0, ax, mz * scale, (a, c) => AirBlocks(columns, solid, c, a, ax, z0, f0, hh)));
+                var nx = Quantize(ax);
+                // Pushing into a wall with jump held: mantle, once per time in the air.
+                var d = mx != 0 && Math.Abs(nx - (x0 + mx * scale)) > 2 * Edge ? (mx > 0 ? 1 : 2)
+                    : mz != 0 && Math.Abs(nz - (z0 + mz * scale)) > 2 * Edge ? (mz > 0 ? 3 : 4) : 0;
+                if (d != 0 && grip == 0 && (act & Hold) != 0 && !crouch && hands)
+                {
+                    var from = Reframe(columns, x0, z0, nx, nz, y);
+                    if (Ledge(columns, nx, nz, from, d, from + StepUp, solid, out t))
+                    {
+                        var rise = Math.Min(t, Quantize(from + MantleSpeed * TickSeconds));
+                        x = nx; z = nz; y = rise;
+                        vy = rise == t ? 0 : MantleSpeed;
+                        grip = d;
+                        return;
+                    }
+                }
+                y = Reframe(columns, x0, z0, nx, nz, y);
+                x = nx;
+                z = nz;
             }
             vy = Math.Max(FallSpeed, vy - Gravity * TickSeconds);
             Around(columns, x, z, y, h, out floor, out ceiling, out hit);
             var next = Quantize(y + vy * TickSeconds);
             if (vy > 0 && next + h > ceiling) { next = Math.Floor((ceiling - h) * Grid) / Grid; vy = -1.0 / 4096; }
-            else if (vy <= 0 && next <= floor) { next = floor; vy = 0; }
+            else if (vy <= 0 && next <= floor) { next = floor; vy = 0; grip = 0; }
             y = next;
         }
 

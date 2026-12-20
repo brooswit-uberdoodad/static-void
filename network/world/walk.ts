@@ -207,10 +207,27 @@ export const FALL_SPEED = -20;
 // Crouched, a walker is one cube tall (with room) and walks at half speed.
 export const CROUCH = 0.9;
 export const CROUCH_STEP = STEP / 2;
-export type Walker = {x:number, z:number, y:number, vy:number, crouch:boolean};
+export type Walker = {x:number, z:number, y:number, vy:number, crouch:boolean, grip?:number};
+
+// Mantling. HOLD is set on every tick jump is held. In the air, holding jump
+// while pushing into a wall pulls the walker up onto a ledge at most
+// MANTLE_REACH above its feet, if its hands are free (no drawn weapon) and
+// the body fits on the ledge and on the way up: with a jump's 1.225 that
+// makes three cubes reachable and four not. grip says what the hands do:
+// 0 nothing, 1 to 4 mantling toward +x, -x, +z, -z (DIRS), SPENT after a
+// mantle that couldn't finish, so a walker mantles once per time in the air.
+// A mantle rises at MANTLE_SPEED to the ledge, then moves onto it at walking
+// speed, and it ignores movement input until it stands. The hands stay
+// required the whole way: if they become busy mid-mantle the walker lets go
+// and falls, spent, until it lands.
+export const HOLD = 4;
+export const MANTLE_REACH = 2;
+export const MANTLE_SPEED = 5;
+export const SPENT = 5;
+const DIRS = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]];
 
 /** Valid act bits. */
-export function validAct(act:number) { return Number.isInteger(act) && act >= 0 && act <= (JUMP | DUCK); }
+export function validAct(act:number) { return Number.isInteger(act) && act >= 0 && act <= (JUMP | DUCK | HOLD); }
 
 // The cells a footprint at (x, z) covers, as axis() counts them.
 function under(x:number, z:number, visit:(k:number, j:number) => void) {
@@ -262,11 +279,72 @@ function airAxis(columns:Columns, x:number, z:number, f:number, h:number, dx:num
   return {x:quantize(nx), z:quantize(nz)};
 }
 
+// A height in the frame of the column at (fromX, fromZ), seen from the
+// column at (x, z): a tower counts from its base, open terrain from the
+// ground at the tower.
+function reframe(columns:Columns, fromX:number, fromZ:number, x:number, z:number, y:number) {
+  const a = columns(cellOf(fromX), cellOf(fromZ)), b = columns(cellOf(x), cellOf(z));
+  if (a && !b) return quantize(y - a.base);
+  if (!a && b) return quantize(y + b.base);
+  return y;
+}
+
+// Where a walker at (x, z) with feet at f would stand after mantling in
+// direction d: the lowest top in the next cell over, above `above` and at
+// most MANTLE_REACH over f, with the body clear standing on it just past the
+// cell's edge and clear over its own footprint at that height (the way up
+// and across: the footprints between the two cover the same cells). t is in
+// the walker's frame; lx, lz is where it stands, ty its height there.
+function ledge(columns:Columns, x:number, z:number, f:number, d:number, above:number, solid:Solid) {
+  const [dx, dz] = DIRS[d];
+  const k = dx ? cellOf(x + dx * (RADIUS + 2 * EDGE)) : cellOf(x);
+  const j = dz ? cellOf(z + dz * (RADIUS + 2 * EDGE)) : cellOf(z);
+  if (k === cellOf(x) && j === cellOf(z)) return undefined;
+  const lx = dx ? quantize(k - dx * (0.5 - RADIUS - EDGE)) : x;
+  const lz = dz ? quantize(j - dz * (0.5 - RADIUS - EDGE)) : z;
+  let blocked = false;
+  under(lx, lz, (a, b) => { if (solid(a, b)) blocked = true; });
+  if (blocked) return undefined;
+  const centre = columns(cellOf(x), cellOf(z)), col = columns(k, j);
+  const shift = centre ? 0 : col ? -col.base : 0;
+  const tops = [col ? col.base + shift : centre ? centre.base : 0];
+  if (col) for (const s of col.spans) tops.push(quantize(topOf(s, lx, lz) + shift));
+  tops.sort((a, b) => a - b);
+  for (const t of tops) {
+    if (t <= above || t > f + MANTLE_REACH) continue;
+    const way = around(columns, x, z, t, BODY);
+    if (way.hit || way.ceiling < t + BODY || around(columns, x, z, f, BODY).ceiling < t + BODY) continue;
+    const ty = reframe(columns, x, z, lx, lz, t);
+    const on = around(columns, lx, lz, ty, BODY);
+    if (!on.hit && on.floor === ty && on.ceiling >= ty + BODY) return {t, lx, lz};
+  }
+  return undefined;
+}
+
 /** One tick of walking, jumping and crouching (stepIntent). On a surface it
  * walks as climb() does, with the body's height and speed. A jump, or a
  * walker left with nothing under it, moves under gravity until it lands. */
-export function move(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:Columns):Walker {
+export function move(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:Columns, hands = true):Walker {
   let {x, z, y, vy, crouch} = w;
+  let grip = w.grip ?? 0;
+  if (grip >= 1 && grip <= 4) {
+    const [dx, dz] = DIRS[grip];
+    if (!hands) return {x, z, y, vy:-1 / GRID, crouch, grip:SPENT};
+    if (vy > 0) {
+      // Rising to the ledge (it is still there: nothing changed under it).
+      const up = ledge(columns, x, z, y, grip, y - 1 / GRID, solid);
+      if (!up) return {x, z, y, vy:-1 / GRID, crouch, grip:SPENT};
+      const f = Math.min(up.t, quantize(y + MANTLE_SPEED * TICK_SECONDS));
+      return {x, z, y:f, vy:f === up.t ? 0 : MANTLE_SPEED, crouch, grip};
+    }
+    // Onto it, at walking speed, to just past the edge.
+    const k = dx ? cellOf(x + dx * (RADIUS + 2 * EDGE)) : 0, j = dz ? cellOf(z + dz * (RADIUS + 2 * EDGE)) : 0;
+    const lx = dx ? quantize(k - dx * (0.5 - RADIUS - EDGE)) : x, lz = dz ? quantize(j - dz * (0.5 - RADIUS - EDGE)) : z;
+    const nx = dx > 0 ? Math.min(lx, quantize(x + STEP)) : dx < 0 ? Math.max(lx, quantize(x - STEP)) : x;
+    const nz = dz > 0 ? Math.min(lz, quantize(z + STEP)) : dz < 0 ? Math.max(lz, quantize(z - STEP)) : z;
+    const ny = reframe(columns, x, z, nx, nz, y);
+    return {x:nx, z:nz, y:ny, vy:0, crouch, grip:nx === lx && nz === lz ? 0 : grip};
+  }
   // Crouch while DUCK is held; stand up again where there is room.
   if (act & DUCK) crouch = true;
   else if (crouch && !around(columns, x, z, y, BODY).hit) crouch = false;
@@ -282,19 +360,27 @@ export function move(w:Walker, mx:number, mz:number, act:number, solid:Solid, co
   if (!air && (act & JUMP) && !crouch) { air = true; vy = JUMP_SPEED; }
   if (!air) {
     const next = climb(x, z, y, mx, mz, solid, columns, h, step);
-    return {x:next.x, z:next.z, y:next.y, vy:0, crouch};
+    return {x:next.x, z:next.z, y:next.y, vy:0, crouch, grip:0};
   }
   // In the air: across at the height it was at, then up or down.
   const length = Math.sqrt(mx * mx + mz * mz);
   if (length > 0) {
-    const centre = columns(cellOf(x), cellOf(z));
     const scale = step / Math.max(length, INPUT_SCALE);
     const next = airAxis(columns, x, z, y, h, mx * scale, mz * scale, solid);
+    // Pushing into a wall with jump held: mantle, once per time in the air.
+    const short = (v:number, to:number) => Math.abs(v - to) > 2 * EDGE;
+    const d = mx !== 0 && short(next.x, x + mx * scale) ? (mx > 0 ? 1 : 2)
+      : mz !== 0 && short(next.z, z + mz * scale) ? (mz > 0 ? 3 : 4) : 0;
+    if (d && grip === 0 && (act & HOLD) && !crouch && hands) {
+      const up = ledge(columns, next.x, next.z, reframe(columns, x, z, next.x, next.z, y), d, reframe(columns, x, z, next.x, next.z, y) + STEP_UP, solid);
+      if (up) {
+        const f0 = reframe(columns, x, z, next.x, next.z, y);
+        const f = Math.min(up.t, quantize(f0 + MANTLE_SPEED * TICK_SECONDS));
+        return {x:next.x, z:next.z, y:f, vy:f === up.t ? 0 : MANTLE_SPEED, crouch, grip:d};
+      }
+    }
+    y = reframe(columns, x, z, next.x, next.z, y);
     x = next.x; z = next.z;
-    // Into or out of a tower: its heights count from its base.
-    const after = columns(cellOf(x), cellOf(z));
-    if (centre && !after) y = quantize(y - centre.base);
-    else if (!centre && after) y = quantize(y + after.base);
   }
   vy = Math.max(FALL_SPEED, vy - GRAVITY * TICK_SECONDS);
   const near = around(columns, x, z, y, h);
@@ -302,8 +388,8 @@ export function move(w:Walker, mx:number, mz:number, act:number, solid:Solid, co
   // A ceiling stops the rise; the next tick falls from there (vy stays
   // non-zero: only a landing sets it to 0).
   if (vy > 0 && f + h > near.ceiling) { f = Math.floor((near.ceiling - h) * GRID) / GRID; vy = -1 / 4096; }
-  else if (vy <= 0 && f <= near.floor) { f = near.floor; vy = 0; }
-  return {x, z, y:f, vy, crouch};
+  else if (vy <= 0 && f <= near.floor) { f = near.floor; vy = 0; grip = 0; }
+  return {x, z, y:f, vy, crouch, grip};
 }
 // Hold until loaded. A solid footprint reaches at most `reach` cells from its
 // tile, so only the chunks overlapping the square of that half-width around a

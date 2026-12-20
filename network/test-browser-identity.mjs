@@ -97,9 +97,11 @@ for(const preWalk of [false,true]){
   const db={playersInMyRoom:rows([{identity:'fixture-user',roomId:'alpha',x:3,z:-2,loadout:0,equipment:'',
       manualEquipment:false,actionSeq:0,health:10}]),
     entityInMyRoom:rows([{roomId:'alpha',x:5,z:1,health:4,revision:2}]),
-    // An older row has no y, vy or crouch; a newer one is mid-jump and crouched.
+    // An older row has no y, vy, crouch or grip; a jump/crouch row is mid-jump
+    // and crouched with no grip; a newer one is mantling (grip 3, toward +z).
     motionInMyRoom:rows(preWalk?[]:[{identity:'fixture-user',roomId:'alpha',x:3.25,z:-2.5,sequence:7,jump:1},
-      {identity:'fixture-other',roomId:'alpha',x:4,z:-1.5,y:0.6,vy:5.5,crouch:true,sequence:3,jump:0}]),
+      {identity:'fixture-other',roomId:'alpha',x:4,z:-1.5,y:0.6,vy:5.5,crouch:true,sequence:3,jump:0},
+      {identity:'fixture-third',roomId:'alpha',x:2,z:0.75,y:2.5,vy:5,crouch:false,grip:3,sequence:9,jump:0}]),
     projectilesInMyRoom:rows(preWalk?[]:[{id:5n,owner:'fixture-user',roomId:'alpha',kind:'arrow',x:3.5,y:1.5,z:-2.5,
       vx:20,vy:0,vz:0,gravity:0,stopped:120000n,stuck:true,hits:0}]),
     myPosition:rows([{roomId:'alpha',x:3,z:-2}]),myChunks:rows(window)}
@@ -136,9 +138,10 @@ for(const preWalk of [false,true]){
   await Promise.resolve()
   if(preWalk)assert.equal(motion.length,0,'no motion frames from a pre-walk server')
   else assert.deepEqual(motion.at(-1),{roomId:'alpha',rows:[
-    {identity:'fixture-user',roomId:'alpha',x:3.25,z:-2.5,y:0,sequence:7,jump:1,vy:0,crouch:false},
-    {identity:'fixture-other',roomId:'alpha',x:4,z:-1.5,y:0.6,sequence:3,jump:0,vy:5.5,crouch:true}]},
-    'motion rows reach Unity between cells, with jump and crouch (an older row reads as standing upright)')
+    {identity:'fixture-user',roomId:'alpha',x:3.25,z:-2.5,y:0,sequence:7,jump:1,vy:0,crouch:false,grip:0},
+    {identity:'fixture-other',roomId:'alpha',x:4,z:-1.5,y:0.6,sequence:3,jump:0,vy:5.5,crouch:true,grip:0},
+    {identity:'fixture-third',roomId:'alpha',x:2,z:0.75,y:2.5,sequence:9,jump:0,vy:5,crouch:false,grip:3}]},
+    'motion rows reach Unity between cells, with jump, crouch and mantle grip (older rows read as standing upright, hands free)')
   if(preWalk)assert.equal(shots.length,0,'no shots from an older server')
   else assert.deepEqual(shots.at(-1),{roomId:'alpha',rows:[{id:'5',owner:'fixture-user',roomId:'alpha',kind:'arrow',
     x:3.5,y:1.5,z:-2.5,vx:20,vy:0,vz:0,gravity:0,stopped:120000,stuck:true,hits:0}]},'shots reach Unity with ids as text')
@@ -156,7 +159,7 @@ for(const preWalk of [false,true]){
   await new Promise(resolve=>setImmediate(resolve))
   assert.deepEqual(sent.map(e=>e[0]),['window','clear'],'nothing after stop')
 }
-console.log('PASS world snapshot in x,z cells, entity rows, optional motion rows with jump and crouch, and shot rows (an older server still admits and streams), one terrain window stream, cleared on stop')
+console.log('PASS world snapshot in x,z cells, entity rows, optional motion rows with jump, crouch and mantle grip, and shot rows (an older server still admits and streams), one terrain window stream, cleared on stop')
 const old='sv.session.1:fixture:'+path('b')
 const other=['sv.session.1:fixture:'+path('b').replace('/play/', '/other/'),'another-app','sv.session.1:other:'+path('b'),'sv.session.1:fixture:/unrelated']
 for(const name of [old,...other])data.set(name,JSON.stringify({owner:'old',token:'dummy',until:1}))

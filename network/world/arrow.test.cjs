@@ -146,5 +146,10 @@ leg=fly({x:MUZZLE,y:under,z:0},{x:20,y:0,z:0},0,0,1,1,beamSpace,[],none,1)
 assert.equal(leg.reason,'spent','flies under the beam to the end of its range')
 near(eyeOf(beam,()=>0,{x:9,z:0,y:0,vy:0,crouch:false}),1.5,'open terrain past the tower')
 near(eyeOf((k,j)=>({base:2,spans:[]}),()=>0,{x:0,z:0,y:3.2,vy:2.5,crouch:false}),4.7,'in a jump in a tower: its own height')
+// Mid-mantle, stepping onto a three-cube ledge (vy 0, grip set): the eye is
+// over the row's feet, not reseated down to the floor below the edge.
+const ledgeWall=(k,j)=>({base:0,spans:k>=2?[{lo:0,hi:3}]:[]})
+near(eyeOf(ledgeWall,()=>0,{x:1.4,z:0,y:3,vy:0,crouch:false,grip:1}),4.5,'stepping onto a ledge')
+near(eyeOf(ledgeWall,()=>0,{x:1.4,z:0,y:3,vy:0,crouch:false}),1.5,'a standing row there reseats to the floor')
 
-console.log('PASS arrows: travel order, Pierce N hits N+1, walls and ground stop them, towers, gravity, flight in pieces, checked numbers, eye height (open ground, jump, crouch, under a beam)')
+console.log('PASS arrows: travel order, Pierce N hits N+1, walls and ground stop them, towers, gravity, flight in pieces, checked numbers, eye height (open ground, jump, crouch, under a beam, mid-mantle)')

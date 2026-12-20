@@ -82,7 +82,7 @@ function emitMotion(session: Session) {
     const rows = [...session.connection.db.motionInMyRoom.iter()].map(row => ({
       identity: identityText(row.identity), roomId: row.roomId, x: row.x, z: row.z,
       y: row.y ?? 0, sequence: row.sequence, jump: row.jump,
-      vy: row.vy ?? 0, crouch: row.crouch ?? false,
+      vy: row.vy ?? 0, crouch: row.crouch ?? false, grip: row.grip ?? 0,
     }));
     session.callbacks.onMotion?.({ roomId: session.roomId, rows });
   });
@@ -561,9 +561,9 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
         if (sessions.get(gameObject) === session) session.callbacks.onError('Room intent rejected');
       });
     },
-    // A tick that may also jump (act 1) and crouch (act 2); the input may be
-    // still. A server from before jumping has no stepIntent: a moving tick
-    // walks instead, and a still one is dropped.
+    // A tick that may also jump (act 1), crouch (act 2) and hold jump to
+    // mantle (act 4); the input may be still. A server from before jumping
+    // has no stepIntent: a moving tick walks instead, and a still one is dropped.
     stepIntent(gameObject: string, sequence: number, mx: number, mz: number, act: number) {
       const session = sessions.get(gameObject); if (!session?.ready?.('movement')) return;
       const reducers = session.connection.reducers as typeof session.connection.reducers & {

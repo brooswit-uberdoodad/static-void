@@ -17,7 +17,8 @@ namespace StaticVoid
         public float networkIntentInterval = .1f;
         /// Camera height over the ground while walking online.
         public float eyeHeight = 1.6f;
-        /// Jump on the press, crouch while held (StaticVoidWalk.Move).
+        /// Jump on the press, crouch while held (StaticVoidWalk.Move). Holding
+        /// jump in the air while pushing into a wall mantles up to two cubes.
         public KeyCode jumpKey = KeyCode.Space;
         public KeyCode crouchKey = KeyCode.LeftControl;
         public KeyCode crouchKeyAlt = KeyCode.C;
@@ -47,6 +48,7 @@ namespace StaticVoid
         private uint acked, jump, nextSequence = 1;
         private double x, z, y, previousX, previousZ, previousY, offsetX, offsetZ, offsetY;
         private double vy;
+        private int grip;
         private bool crouch, jumpPressed;
         private float clock, eyeScale = 1;
 
@@ -123,11 +125,12 @@ namespace StaticVoid
             pending.RemoveAll(sent => sent.sequence <= row.sequence);
             double rx = row.x, rz = row.z, ry = row.y, rvy = row.vy;
             var rc = row.crouch;
-            foreach (var sent in pending) Step(ref rx, ref rz, ref ry, ref rvy, ref rc, sent);
+            var rg = row.grip;
+            foreach (var sent in pending) Step(ref rx, ref rz, ref ry, ref rvy, ref rc, ref rg, sent);
             double dx = rx - x, dz = rz - z, dy = ry - y;
             if (dx * dx + dz * dz + dy * dy > SnapDistance * SnapDistance) { Snap(row); return; }
             // Keep the view where it is and let the difference fade out.
-            x = rx; z = rz; y = ry; vy = rvy; crouch = rc;
+            x = rx; z = rz; y = ry; vy = rvy; crouch = rc; grip = rg;
             previousX += dx; previousZ += dz; previousY += dy;
             offsetX -= dx; offsetZ -= dz; offsetY -= dy;
         }
@@ -145,7 +148,8 @@ namespace StaticVoid
             z = previousZ = row.z;
             vy = row.vy;
             crouch = row.crouch;
-            y = previousY = vy != 0 ? row.y : Columns(row.x, row.z, row.y);
+            grip = row.grip;
+            y = previousY = vy != 0 || (grip >= 1 && grip <= 4) ? row.y : Columns(row.x, row.z, row.y);
             offsetX = offsetZ = offsetY = 0;
             clock = 0;
         }
@@ -163,15 +167,18 @@ namespace StaticVoid
                 int mx, mz;
                 var duck = Input.GetKey(crouchKey) || Input.GetKey(crouchKeyAlt);
                 var moving = StaticVoidWalk.Input(transform.localEulerAngles.y, keys.x, keys.y, out mx, out mz);
-                var act = (jumpPressed ? StaticVoidWalk.Jump : 0) | (duck ? StaticVoidWalk.Duck : 0);
+                // Hold on every tick jump is held: in the air, into a wall, it mantles.
+                var act = (jumpPressed ? StaticVoidWalk.Jump : 0) | (duck ? StaticVoidWalk.Duck : 0)
+                    | (Input.GetKey(jumpKey) ? StaticVoidWalk.Hold : 0);
                 jumpPressed = false;
                 // A tick is sent to move, to jump, to crouch or stand, and
-                // for every tick in the air.
-                var needed = moving || vy != 0 || (act & StaticVoidWalk.Jump) != 0 || duck != crouch;
+                // for every tick in the air or mantling.
+                var mantling = grip >= 1 && grip <= 4;
+                var needed = moving || vy != 0 || mantling || (act & StaticVoidWalk.Jump) != 0 || duck != crouch;
                 if (!session.IsConnected || pending.Count >= MaxPending || Downed() || !needed) continue;
                 var sent = new Sent { sequence = nextSequence++, mx = mx, mz = mz, act = act,
-                    walked = act == 0 && !crouch && vy == 0 && moving };
-                Step(ref x, ref z, ref y, ref vy, ref crouch, sent);
+                    walked = act == 0 && !crouch && vy == 0 && !mantling && moving };
+                Step(ref x, ref z, ref y, ref vy, ref crouch, ref grip, sent);
                 pending.Add(sent);
                 if (sent.walked) session.SendWalk(sent.sequence, mx, mz);
                 else session.SendStep(sent.sequence, mx, mz, act);
@@ -191,19 +198,19 @@ namespace StaticVoid
 
         // One tick, as the server runs it. walkIntent: reseat a stale height,
         // then walk on the cubes of any tower (StaticVoidWalk.Climb).
-        // stepIntent: walk, jump and crouch (StaticVoidWalk.Move).
-        private void Step(ref double px, ref double pz, ref double py, ref double pvy, ref bool pc, Sent sent)
+        // stepIntent: walk, jump, crouch and mantle (StaticVoidWalk.Move), with the hands free unless a weapon is drawn.
+        private void Step(ref double px, ref double pz, ref double py, ref double pvy, ref bool pc, ref int pg, Sent sent)
         {
             var world = session.world;
             Func<int, int, WalkColumn> columns = world != null ? (Func<int, int, WalkColumn>)world.Column : (cx, cz) => null;
-            if (sent.walked && pvy == 0 && !pc)
+            if (sent.walked && pvy == 0 && !pc && pg == 0)
             {
                 if (world == null) { StaticVoidWalk.Slide(ref px, ref pz, sent.mx, sent.mz, Solid); py = 0; return; }
                 py = StaticVoidWalk.Reseat(world.Column, px, pz, py);
                 StaticVoidWalk.Climb(ref px, ref pz, ref py, sent.mx, sent.mz, Solid, world.Column);
                 return;
             }
-            StaticVoidWalk.Move(ref px, ref pz, ref py, ref pvy, ref pc, sent.mx, sent.mz, sent.act, Solid, columns);
+            StaticVoidWalk.Move(ref px, ref pz, ref py, ref pvy, ref pc, ref pg, sent.mx, sent.mz, sent.act, Solid, columns, session.HandsFree);
         }
 
         // Where the server's row would stand after a reseat.
