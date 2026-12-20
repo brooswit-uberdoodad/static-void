@@ -4,9 +4,9 @@
 import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx} from 'spacetimedb/server';
 import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, towersOf, surfaceOf, heightAt, reach, rooms, seedFor, spawnsIn} from './survey';
 import {resident, type SpawnRow, type Stance} from './spawns';
-import {climb, cellOf, validInput, refill, held, reseat, floors, BODY, TICK_MICROS, BUDGET_MICROS, type Columns} from './walk';
+import {climb, move, cellOf, validInput, validAct, refill, held, reseat, floors, BODY, INPUT_SCALE, TICK_MICROS, BUDGET_MICROS, type Columns} from './walk';
 import {type Defs, type Held, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells} from './items';
-import {type Shot, type Target, type Vec, checkShot, aimOf, fly, flightTime, space, terrain} from './arrow';
+import {type Shot, type Target, type Vec, checkShot, aimOf, fly, flightTime, space, terrain, eyeOf, MUZZLE} from './arrow';
 import * as gameRules from './rules';
 import type {Cell, Ground} from './rules';
 
@@ -82,9 +82,13 @@ const room = table({name:'room', public:false}, {
 // recover, a new world), so a client snaps instead of gliding. y is the
 // height of the player's feet when standing on a tower's cubes, 0 on open
 // terrain (walk.ts); added last with a default so the table migrates.
+// vy and crouch (stepIntent) are the walker's vertical speed, 0 standing,
+// and whether it is crouched; on open terrain a jumping y is the height
+// above the ground.
 const motionRow = () => ({
   identity:t.identity().primaryKey(), roomId:t.string(), x:t.f64(), z:t.f64(),
-  sequence:t.u32(), jump:t.u32(), y:t.f64().default(0)
+  sequence:t.u32(), jump:t.u32(), y:t.f64().default(0),
+  vy:t.f64().default(0), crouch:t.bool().default(false)
 });
 const motion = table({name:'motion', public:false}, motionRow());
 // The walk time budget (walk.ts). Never subscribed.
@@ -261,8 +265,8 @@ function keptFeet(ctx:Context, roomId:string, saved:{x:number, z:number, feet:nu
 // A jump is any move that isn't walking.
 function place(ctx:Context, identity:Player['identity'], roomId:string, at:Cell, jump:boolean) {
   const m = ctx.db.motion.identity.find(identity);
-  if (!m) { ctx.db.motion.insert({identity,roomId,x:at.x,z:at.z,sequence:0,jump:0,y:0}); return; }
-  ctx.db.motion.identity.update({...m,roomId,x:at.x,z:at.z,y:0,jump:jump ? (m.jump+1)>>>0 : m.jump});
+  if (!m) { ctx.db.motion.insert({identity,roomId,x:at.x,z:at.z,sequence:0,jump:0,y:0,vy:0,crouch:false}); return; }
+  ctx.db.motion.identity.update({...m,roomId,x:at.x,z:at.z,y:0,vy:0,crouch:false,jump:jump ? (m.jump+1)>>>0 : m.jump});
 }
 
 // Collision over the chunks loaded for this room. A footprint can reach across
@@ -472,10 +476,14 @@ function step(ctx:Context, dx:number, dy:number, input?:{joinId:string,sequence:
 // player ends up: its own collision over the chunks loaded around the player
 // and the creature's cell. A refused input (downed, over the time budget) is
 // still consumed, so the client's replay stays in order.
-function walk(ctx:Context, sequence:number, mx:number, mz:number) {
+// stepIntent (act set) also jumps and crouches (walk.ts move); its input may
+// be still. walkIntent keeps its own path for a walker standing upright.
+function walk(ctx:Context, sequence:number, mx:number, mz:number, act?:number) {
   const p = ctx.db.explorer.identity.find(ctx.sender);
+  const input = act === undefined ? validInput(mx, mz) :
+    validAct(act) && Number.isInteger(mx) && Number.isInteger(mz) && Math.abs(mx) <= INPUT_SCALE && Math.abs(mz) <= INPUT_SCALE;
   if (!p || !ctx.connectionId || !p.connection.isEqual(ctx.connectionId) ||
-      !Number.isInteger(sequence) || !validInput(mx, mz)) throw new SenderError('Invalid walk');
+      !Number.isInteger(sequence) || !input) throw new SenderError('Invalid walk');
   const m = ctx.db.motion.identity.find(ctx.sender);
   const budget = ctx.db.pace.identity.find(ctx.sender);
   if (!m || !budget) throw new SenderError('Invalid walk');
@@ -504,8 +512,10 @@ function walk(ctx:Context, sequence:number, mx:number, mz:number) {
   const solid = (x:number, z:number) => Math.max(Math.abs(x),Math.abs(z)) > 9_999_800 ||
     (!!live && live.x===x && live.z===z) || held(x, z, reach, size, chunk);
   const columns = columnsFor(ctx, p.roomId);
-  const next = climb(m.x, m.z, reseat(columns, m.x, m.z, m.y), mx, mz, solid, columns);
-  ctx.db.motion.identity.update({...m, x:next.x, z:next.z, y:next.y, sequence});
+  const next = act === undefined && m.vy === 0 && !m.crouch
+    ? {...climb(m.x, m.z, reseat(columns, m.x, m.z, m.y), mx, mz, solid, columns), vy:0, crouch:false}
+    : move({x:m.x, z:m.z, y:m.y, vy:m.vy, crouch:m.crouch}, mx, mz, act ?? 0, solid, columns);
+  ctx.db.motion.identity.update({...m, x:next.x, z:next.z, y:next.y, vy:next.vy, crouch:next.crouch, sequence});
   const x = cellOf(next.x), z = cellOf(next.z);
   if (x===p.x && z===p.z) return;
   // The cell changed: keep explorer and player on it, as a step would.
@@ -520,6 +530,11 @@ export const moveIntentV1 = db.reducer({joinId:t.string(),sequence:t.u32(),dx:t.
   (ctx,input)=>step(ctx,input.dx,input.dy,input));
 export const walkIntent = db.reducer({sequence:t.u32(),mx:t.i32(),mz:t.i32()},
   (ctx,{sequence,mx,mz})=>walk(ctx,sequence,mx,mz));
+// One tick that may also jump (act 1, the tick it is pressed) and crouch
+// (act 2, while held); mx and mz may both be 0, for a tick in the air or
+// crouching in place.
+export const stepIntent = db.reducer({sequence:t.u32(),mx:t.i32(),mz:t.i32(),act:t.u8()},
+  (ctx,{sequence,mx,mz,act})=>walk(ctx,sequence,mx,mz,act));
 
 export const leave = db.clientDisconnected(ctx=>{
   const p = ctx.db.explorer.identity.find(ctx.sender);
@@ -882,8 +897,8 @@ export const stanceInMyRoom = db.view({name:'stance_in_my_room', public:true},
 // in the direction they aim, and flies a little each tick of its room's clock:
 // through the room's targets in the order it reaches them, up to Pierce + 1 of
 // them, and never past solid geometry. Each hit takes the shot's damage off
-// the target's health through the same path as a swing (hurt).
-const EYE = 1.5, MUZZLE = 0.35;
+// the target's health through the same path as a swing (hurt). The eye is
+// where the shooter really is: up in a jump, lower crouched (arrow.ts eyeOf).
 // How long a stopped shot stays: stuck in a wall for a while, else just long
 // enough for clients to see where it stopped.
 const STUCK_MICROS = 3_000_000n, SPENT_MICROS = 300_000n;
@@ -913,11 +928,8 @@ function arrowWorld(ctx:Context, roomId:string) {
         h = Math.max(h, surface(cx, cz)?.walls.get(k+','+j) ?? 0);
     return h;
   };
-  const feet = (x:number, z:number, y:number) => {
-    const col = columns(cellOf(x), cellOf(z));
-    return col ? reseat(columns, x, z, y) : ground(x, z) ?? 0;
-  };
-  return {solid:space(columns, ground, wall), feet,
+  const eye = (m:{x:number, z:number, y:number, vy:number, crouch:boolean}) => eyeOf(columns, ground, m);
+  return {solid:space(columns, ground, wall), eye,
     floor:(x:number, z:number) => { const col = columns(x, z); return col ? reseat(columns, x, z, col.base) : corner(x, z) ?? 0; }};
 }
 
@@ -949,7 +961,7 @@ export const shootIntent = db.reducer({sequence:t.u32(), ax:t.i32(), ay:t.i32(),
   if (!actor.health || !shot || !aim || now < lease.readyAt || !m || m.roomId!==actor.roomId) return;
   const {roomId} = actor;
   const world = arrowWorld(ctx, roomId);
-  const eye = world.feet(m.x, m.z, m.y) + EYE;
+  const eye = world.eye(m);
   const launch:Vec = {x:m.x + aim.x*MUZZLE, y:eye + aim.y*MUZZLE, z:m.z + aim.z*MUZZLE};
   if (shot.cooldownMicros > 0n) ctx.db.explorer.identity.update({...lease,readyAt:now+shot.cooldownMicros});
   const row = ctx.db.projectile.insert({id:0n, roomId, owner:actor.identity, kind:shot.kind, ...launch,

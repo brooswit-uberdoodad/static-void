@@ -15,7 +15,7 @@ const load=(file,deps={})=>{
   return exports
 }
 const walk=load('walk.ts')
-const {fly,at,space,checkShot,aimOf,flightTime}=load('arrow.ts',{'./walk':walk})
+const {fly,at,space,checkShot,aimOf,flightTime,eyeOf,MUZZLE}=load('arrow.ts',{'./walk':walk})
 
 const near=(a,b,msg)=>assert.ok(Math.abs(a-b)<1e-3,msg+': '+a+' vs '+b)
 const none=new Set()
@@ -127,4 +127,24 @@ near(Math.hypot(...Object.values(aimOf(3,4,12))),1,'unit aim')
 assert.equal(aimOf(0,0,0),undefined)
 assert.equal(aimOf(1.5,0,0),undefined)
 assert.equal(aimOf(2_000_000,0,0),undefined)
-console.log('PASS arrows: travel order, Pierce N hits N+1, walls and ground stop them, towers, gravity, flight in pieces, checked numbers')
+// The eye a shot leaves from follows the walker's motion row. Flat ground at
+// 3: standing 1.5 over it, up with a jump, half as high crouched.
+const ground3=()=>3, open=()=>undefined
+near(eyeOf(open,ground3,{x:0,z:0,y:0,vy:0,crouch:false}),4.5,'standing on open ground')
+near(eyeOf(open,ground3,{x:0,z:0,y:.325,vy:6.5,crouch:false}),4.825,'in a jump on open ground')
+near(eyeOf(open,ground3,{x:0,z:0,y:0,vy:0,crouch:true}),3.75,'crouched on open ground')
+// A one-cube beam over a tower floor: crouched under it the eye is below the
+// beam, in open space, and a level shot flies under it to the end of its
+// range; the standing eye would have been inside the beam.
+const beam=(k,j)=>j===0&&k>=-1&&k<=6?{base:0,spans:[{lo:1,hi:2}]}:undefined
+const beamSpace=space(beam,()=>0,()=>0)
+const under=eyeOf(beam,()=>0,{x:0,z:0,y:0,vy:0,crouch:true})
+near(under,.75,'crouched under the beam')
+assert.equal(beamSpace(MUZZLE,under,0),false,'the crouched launch is in open space')
+assert.equal(beamSpace(MUZZLE,1.5,0),true,'a standing eye there is inside the beam')
+leg=fly({x:MUZZLE,y:under,z:0},{x:20,y:0,z:0},0,0,1,1,beamSpace,[],none,1)
+assert.equal(leg.reason,'spent','flies under the beam to the end of its range')
+near(eyeOf(beam,()=>0,{x:9,z:0,y:0,vy:0,crouch:false}),1.5,'open terrain past the tower')
+near(eyeOf((k,j)=>({base:2,spans:[]}),()=>0,{x:0,z:0,y:3.2,vy:2.5,crouch:false}),4.7,'in a jump in a tower: its own height')
+
+console.log('PASS arrows: travel order, Pierce N hits N+1, walls and ground stop them, towers, gravity, flight in pieces, checked numbers, eye height (open ground, jump, crouch, under a beam)')

@@ -68,9 +68,17 @@ namespace StaticVoid
         internal bool TryLocalMotion(out StaticVoidMotionState row)
         {
             row = default(StaticVoidMotionState);
-            if (motion == null || motion.rows == null || string.IsNullOrEmpty(state.Identity)) return false;
+            return !string.IsNullOrEmpty(state.Identity) && TryMotion(state.Identity, out row);
+        }
+
+        /// A player's latest motion row (where they stand, whether they are
+        /// in the air or crouched), once the server has sent one.
+        public bool TryMotion(string identity, out StaticVoidMotionState row)
+        {
+            row = default(StaticVoidMotionState);
+            if (motion == null || motion.rows == null || string.IsNullOrEmpty(identity)) return false;
             foreach (var candidate in motion.rows)
-                if (candidate.identity == state.Identity) { row = candidate; return true; }
+                if (candidate.identity == identity) { row = candidate; return true; }
             return false;
         }
 
@@ -140,6 +148,18 @@ namespace StaticVoid
             int ax = Mathf.RoundToInt(direction.x * AimScale), ay = Mathf.RoundToInt(direction.y * AimScale), az = Mathf.RoundToInt(direction.z * AimScale);
 #if UNITY_WEBGL && !UNITY_EDITOR
             StaticVoidSessionBridge.Shoot(name, sequence, ax, ay, az);
+#endif
+        }
+
+        /// One tick that may also jump and crouch (StaticVoidWalk.Move):
+        /// act is StaticVoidWalk.Jump on the tick the jump is pressed and
+        /// StaticVoidWalk.Duck while crouch is held; the input may be still.
+        public void SendStep(uint sequence, int mx, int mz, int act)
+        {
+            if (!bridgeConnected || sequence == 0 || !StaticVoidWalk.ValidAct(act) ||
+                Math.Abs(mx) > StaticVoidWalk.InputScale || Math.Abs(mz) > StaticVoidWalk.InputScale) return;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            StaticVoidSessionBridge.Step(name, sequence, mx, mz, act);
 #endif
         }
 
@@ -339,6 +359,7 @@ namespace StaticVoid
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_JoinRoom")] internal static extern void JoinRoom(string gameObject, string room);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_MoveIntent")] internal static extern void MoveIntent(string gameObject, int dx, int dy);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Walk")] internal static extern void Walk(string gameObject, uint sequence, int mx, int mz);
+            [DllImport("__Internal", EntryPoint = "StaticVoidSession_Step")] internal static extern void Step(string gameObject, uint sequence, int mx, int mz, int act);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_ActionIntent")] internal static extern void ActionIntent(string gameObject, uint sequence, uint choice);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_PickUp")] internal static extern void PickUp(string gameObject, string itemId);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_MoveItem")] internal static extern void MoveItem(string gameObject, string itemId, string to);
@@ -353,6 +374,7 @@ namespace StaticVoid
             internal static void JoinRoom(string gameObject, string room) { }
             internal static void MoveIntent(string gameObject, int dx, int dy) { }
             internal static void Walk(string gameObject, uint sequence, int mx, int mz) { }
+            internal static void Step(string gameObject, uint sequence, int mx, int mz, int act) { }
             internal static void ActionIntent(string gameObject, uint sequence, uint choice) { }
             internal static void PickUp(string gameObject, string itemId) { }
             internal static void MoveItem(string gameObject, string itemId, string to) { }

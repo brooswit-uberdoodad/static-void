@@ -45,6 +45,10 @@ namespace StaticVoid
         /// (network/world/walk.ts climb). An older server sends none.
         public double y;
         public uint sequence, jump;
+        /// Vertical speed in cells per second (0 standing) and whether the
+        /// walker is crouched (walk.ts move). An older server sends none.
+        public double vy;
+        public bool crouch;
     }
 
     [Serializable]

@@ -1,6 +1,6 @@
 // The client's StaticVoidWalk must land exactly where the server's walk.ts
-// does. Usage: WalkParity.exe CASES [TOWER_CASES] (written by
-// network/world/walk.test.cjs and network/world/tower.test.cjs).
+// does. Usage: WalkParity.exe CASES [TOWER_CASES [JUMP_CASES]] (written by
+// network/world/walk.test.cjs, tower.test.cjs and jump.test.cjs).
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -16,14 +16,16 @@ static class WalkParity
         var solid = new HashSet<long>();
         Func<int, int, bool> blocked = (x, z) => solid.Contains(((long)x << 32) ^ (uint)z);
         double x0 = 0, z0 = 0, y0 = 0;
-        int cases = 0, ticks = 0, failures = 0, reach = 0, questions = 0, climbs = 0;
+        int cases = 0, ticks = 0, failures = 0, reach = 0, questions = 0, climbs = 0, moves = 0;
+        double vy0 = 0;
+        bool crouch0 = false;
         var columns = new Dictionary<long, WalkColumn>();
         Func<int, int, WalkColumn> column = (cx, cz) => { WalkColumn c; return columns.TryGetValue(((long)cx << 32) ^ (uint)cz, out c) ? c : null; };
         var loaded = new HashSet<long>();
         var marks = new HashSet<string>();
         Func<int, int, long> pack = (a, b) => ((long)a << 32) ^ (uint)b;
         var lines = new List<string>(File.ReadAllLines(args[0]));
-        if (args.Length > 1) lines.AddRange(File.ReadAllLines(args[1]));
+        for (int a = 1; a < args.Length; a++) lines.AddRange(File.ReadAllLines(args[a]));
         foreach (var line in lines)
         {
             var part = line.Split(' ');
@@ -52,6 +54,20 @@ static class WalkParity
                     {
                         if (failures++ < 5) Console.WriteLine("FAIL climb case " + cases + ": " + x0.ToString("R") + "," + z0.ToString("R") + "," + y0.ToString("R") + " expected " + part[3] + "," + part[4] + "," + part[5]);
                         x0 = ex; z0 = ez; y0 = ey;
+                    }
+                    break;
+                }
+                case "w": x0 = Number(part[1]); z0 = Number(part[2]); y0 = Number(part[3]); vy0 = Number(part[4]); crouch0 = part[5] == "1"; break;
+                case "mv":
+                {
+                    StaticVoidWalk.Move(ref x0, ref z0, ref y0, ref vy0, ref crouch0, int.Parse(part[1]), int.Parse(part[2]), int.Parse(part[3]), blocked, column);
+                    moves++;
+                    double ex = Number(part[4]), ez = Number(part[5]), ey = Number(part[6]), evy = Number(part[7]);
+                    bool ec = part[8] == "1";
+                    if (x0 != ex || z0 != ez || y0 != ey || vy0 != evy || crouch0 != ec)
+                    {
+                        if (failures++ < 5) Console.WriteLine("FAIL move case " + cases + ": " + x0.ToString("R") + "," + z0.ToString("R") + "," + y0.ToString("R") + "," + vy0.ToString("R") + "," + crouch0 + " expected " + string.Join(",", part, 4, 5));
+                        x0 = ex; z0 = ez; y0 = ey; vy0 = evy; crouch0 = ec;
                     }
                     break;
                 }
@@ -84,7 +100,8 @@ static class WalkParity
         }
         if (failures > 0 || ticks == 0 || questions == 0) { Console.WriteLine("FAIL walk parity: " + failures + " of " + ticks + " ticks and " + questions + " held questions"); return 1; }
         if (args.Length > 1 && climbs == 0) { Console.WriteLine("FAIL walk parity: no climb ticks"); return 1; }
-        Console.WriteLine("PASS walk parity: " + ticks + " ticks, " + climbs + " climb ticks in " + cases + " cases and " + questions + " held questions match walk.ts exactly");
+        if (args.Length > 2 && moves == 0) { Console.WriteLine("FAIL walk parity: no jump/crouch ticks"); return 1; }
+        Console.WriteLine("PASS walk parity: " + ticks + " ticks, " + climbs + " climb ticks, " + moves + " jump/crouch ticks in " + cases + " cases and " + questions + " held questions match walk.ts exactly");
         return 0;
     }
 }
