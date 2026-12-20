@@ -232,4 +232,41 @@ namespace StaticVoid
             return index;
         }
     }
+    /// One player's row between two snapshots, for CharacterEvents.
+    public struct PlayerStep
+    {
+        public string identity;
+        /// False the first time a player is seen: nothing to compare yet.
+        public bool known;
+        public uint actionSeqBefore, actionSeq, health;
+        /// Equipment, loadout or manual choice changed: a selection, not a swing.
+        public bool lookChanged;
+    }
+
+    /// Which one-shot states the server has confirmed. actionSeq only says the
+    /// server took a request, including one it refused during attack recovery,
+    /// so a press alone never plays an attack. A creature losing health is the
+    /// server's word that a swing landed. The server writes the swinger's
+    /// actionSeq and the creature's health in one transaction, and the client
+    /// applies a transaction whole, so both show in the same snapshot.
+    public static class CharacterEvents
+    {
+        /// The player whose swing this snapshot confirms, or null: a creature
+        /// was hit and exactly one living player's request advanced without a
+        /// change of equipment. Two such players at once can't be told apart,
+        /// so neither plays. A swing that misses has no server signal yet and
+        /// plays nothing.
+        public static string ConfirmedSwing(IReadOnlyList<PlayerStep> players, bool creatureHit)
+        {
+            if (!creatureHit || players == null) return null;
+            string who = null;
+            foreach (var p in players)
+            {
+                if (!p.known || p.actionSeq <= p.actionSeqBefore || p.health == 0 || p.lookChanged) continue;
+                if (who != null) return null;
+                who = p.identity;
+            }
+            return who;
+        }
+    }
 }

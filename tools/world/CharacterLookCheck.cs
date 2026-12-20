@@ -47,6 +47,11 @@ static class CharacterLookCheck
         new ItemLookData { id = "bow", held = "bow", grip = 2, socket = "grip.l", holster = "back" },
         new ItemLookData { id = "quiver", parts = new[] { new PartSwapData { part = "quiver", model = "quiver" } } } });
 
+    static PlayerStep Step(string id, uint before, uint after, uint health = 3, bool look = false, bool known = true)
+    {
+        return new PlayerStep { identity = id, known = known, actionSeqBefore = before, actionSeq = after, health = health, lookChanged = look };
+    }
+
     static void Main()
     {
         var parts = new Dictionary<string, string>();
@@ -97,7 +102,20 @@ static class CharacterLookCheck
         Expect(legacy.SameAs(CharacterLook.FromEquipment("bow boots_leather", items)) &&
                !legacy.SameAs(CharacterLook.FromEquipment("bow", items)), "looks compare by value");
 
+        // Attacks play only on a swing the server confirmed.
+        Expect(CharacterEvents.ConfirmedSwing(new[] { Step("a", 4, 5), Step("b", 2, 2) }, creatureHit: true) == "a",
+               "an accepted swing that hits plays the swinger's attack");
+        Expect(CharacterEvents.ConfirmedSwing(new[] { Step("a", 5, 6), Step("b", 2, 2) }, creatureHit: false) == null,
+               "a request refused during recovery plays nothing");
+        Expect(CharacterEvents.ConfirmedSwing(new[] { Step("a", 5, 6), Step("b", 2, 3) }, creatureHit: true) == null,
+               "two requests and one hit: can't tell whose landed, so neither plays");
+        Expect(CharacterEvents.ConfirmedSwing(new[] { Step("a", 5, 6, look: true), Step("b", 2, 3) }, creatureHit: true) == "b",
+               "a weapon switch in the same snapshot is not a swing");
+        Expect(CharacterEvents.ConfirmedSwing(new[] { Step("a", 0, 6, known: false) }, creatureHit: true) == null &&
+               CharacterEvents.ConfirmedSwing(new[] { Step("a", 5, 6, health: 0) }, creatureHit: true) == null,
+               "a player seen for the first time, or down, plays nothing");
+
         if (failures > 0) Environment.Exit(1);
-        Console.WriteLine("PASS character looks: boots swap and restore, NPC rig parts, order, hiding, hands, holster, two-handed, legacy equipment");
+        Console.WriteLine("PASS character looks: boots swap and restore, NPC rig parts, order, hiding, hands, holster, two-handed, legacy equipment, confirmed swings");
     }
 }

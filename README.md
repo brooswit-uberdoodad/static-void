@@ -70,7 +70,11 @@ what the set has art for. Wearing or holding something swaps meshes on the
 existing parts and sockets; the skeleton and the playing clip never restart,
 so a pair of boots replaces both feet and taking them off restores them. Each
 rig declares the parts and sockets it supports, so one item works on players
-and NPCs alike. `tools/world/CharacterLookCheck.cs` checks these rules.
+and NPCs alike. An attack plays only on a swing the server confirmed: a
+creature lost health and exactly one player's request advanced in the same
+snapshot. A request the server refused during recovery plays nothing, and so,
+for now, does a miss, until the server sends a swing of its own.
+`tools/world/CharacterLookCheck.cs` checks these rules.
 
 ## Develop against a local package
 

@@ -79,8 +79,8 @@ namespace StaticVoid
     }
 
     /// Animates the session's characters from what the server sends: walking
-    /// speed and facing from how they move, attack when a player's action
-    /// sequence advances with nothing else changing, hurt when health drops,
+    /// speed and facing from how they move, attack on a swing the server
+    /// confirmed (CharacterEvents.ConfirmedSwing), hurt when health drops,
     /// death at zero health. A creature attacks when a player next to it is hurt.
     public sealed class StaticVoidCharacterDriver : MonoBehaviour
     {
@@ -101,7 +101,7 @@ namespace StaticVoid
         {
             latest = snapshot;
             synced.Clear();
-            bool creatureReplaced = false;
+            bool creatureHit = false;
             foreach (var e in snapshot.entities ?? Array.Empty<StaticVoidEntityState>())
             {
                 if (e == null || string.IsNullOrEmpty(e.roomId)) continue;
@@ -109,29 +109,38 @@ namespace StaticVoid
                 creatures.TryGetValue(e.roomId, out var before);
                 bool known = creatures.ContainsKey(e.roomId);
                 creatures[e.roomId] = e.health;
-                if (known && e.health > before) creatureReplaced = true;
+                if (known && e.health < before) creatureHit = true;
                 if (c == null) continue;
                 c.SetDead(e.health == 0);
                 if (known && e.health < before && e.health > 0) c.Play("hurt");
             }
+            steps.Clear();
             foreach (var p in snapshot.players ?? Array.Empty<StaticVoidPlayerState>())
             {
                 if (string.IsNullOrEmpty(p.identity)) continue;
                 bool known = players.TryGetValue(p.identity, out var was);
                 players[p.identity] = new Seen { actionSeq = p.actionSeq, health = p.health, loadout = p.loadout,
                     equipment = p.equipment, manual = p.manualEquipment, x = p.x, z = p.z };
+                steps.Add(new PlayerStep { identity = p.identity, known = known, actionSeqBefore = was.actionSeq,
+                    actionSeq = p.actionSeq, health = p.health,
+                    lookChanged = p.equipment != was.equipment || p.manualEquipment != was.manual || p.loadout != was.loadout });
                 if (known && p.health < was.health && p.health > 0) CreatureStrikes(snapshot, p);
                 var c = StaticVoidCharacters.Find(StaticVoidCharacters.Player, p.identity);
                 if (c == null) continue;
                 c.Apply(StaticVoidCharacters.LookFor(p));
                 c.SetDead(p.health == 0);
-                if (!known) continue;
-                if (p.health < was.health && p.health > 0) c.Play("hurt");
-                else if (p.actionSeq > was.actionSeq && p.health == was.health && p.health > 0 && !creatureReplaced &&
-                         p.equipment == was.equipment && p.manualEquipment == was.manual && p.loadout == was.loadout)
-                    c.Play("attack");
+                if (known && p.health < was.health && p.health > 0) c.Play("hurt");
             }
+            var swinger = CharacterEvents.ConfirmedSwing(steps, creatureHit);
+            if (swinger == null) return;
+            StaticVoidCharacters.Find(StaticVoidCharacters.Player, swinger)?.Play("attack");
+            Swung?.Invoke(swinger);
         }
+
+        readonly List<PlayerStep> steps = new List<PlayerStep>();
+        /// A player identity whose swing the server confirmed (the viewmodel
+        /// plays its own attack from this).
+        public static event Action<string> Swung;
 
         void CreatureStrikes(StaticVoidRoomSnapshot snapshot, StaticVoidPlayerState target)
         {
@@ -203,9 +212,6 @@ namespace StaticVoid
         Camera viewCamera;
         Vector3 offset, lastPosition;
         float bob, speed;
-        bool seen;
-        Seen was;
-        struct Seen { public uint actionSeq, health, loadout; public string equipment; public bool manual; }
 
         void Start()
         {
@@ -231,10 +237,20 @@ namespace StaticVoid
             lastPosition = transform.position;
             if (session == null) return;
             session.StateChanged += Apply;
+            StaticVoidCharacterDriver.Swung += Swing;
             Apply(new StaticVoidRoomSnapshot { players = session.Players });
         }
 
-        void OnDestroy() { if (session != null) session.StateChanged -= Apply; }
+        void OnDestroy()
+        {
+            if (session != null) session.StateChanged -= Apply;
+            StaticVoidCharacterDriver.Swung -= Swing;
+        }
+
+        void Swing(string identity)
+        {
+            if (arms != null && session != null && identity == session.Identity) arms.Play("attack");
+        }
 
         void Apply(StaticVoidRoomSnapshot snapshot)
         {
@@ -244,11 +260,6 @@ namespace StaticVoid
                 if (string.IsNullOrEmpty(p.identity) || p.identity != session.Identity) continue;
                 arms.Apply(StaticVoidCharacters.LookFor(p));
                 arms.gameObject.SetActive(p.health > 0);
-                if (seen && p.actionSeq > was.actionSeq && p.health == was.health && p.health > 0 &&
-                    p.equipment == was.equipment && p.manualEquipment == was.manual && p.loadout == was.loadout)
-                    arms.Play("attack");
-                was = new Seen { actionSeq = p.actionSeq, health = p.health, loadout = p.loadout, equipment = p.equipment, manual = p.manualEquipment };
-                seen = true;
             }
         }
 
