@@ -1,0 +1,371 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace StaticVoid
+{
+    /// One loaded character set: meshes built once per model and shared by
+    /// every character that shows them.
+    public sealed class CharacterLibrary
+    {
+        public readonly CharacterSetData data;
+        public readonly IReadOnlyDictionary<string, ItemLookData> items;
+        public readonly Material material;
+        readonly Dictionary<string, VoxelModelData> models = new Dictionary<string, VoxelModelData>();
+        readonly Dictionary<string, Mesh> meshes = new Dictionary<string, Mesh>();
+        readonly Dictionary<string, RigData> rigs = new Dictionary<string, RigData>();
+        readonly Dictionary<string, ClipData> clips = new Dictionary<string, ClipData>();
+        readonly Dictionary<string, CharacterKindData> kinds = new Dictionary<string, CharacterKindData>();
+
+        public float Voxel => data.voxel > 0 ? data.voxel : 1f / 16f;
+
+        public CharacterLibrary(CharacterSetData set, Material material)
+        {
+            if (set == null || set.format != 1) throw new ArgumentException("Character set is missing or not format 1");
+            data = set;
+            this.material = material;
+            items = CharacterLookResolver.Index(set.items);
+            foreach (var m in set.models ?? Array.Empty<VoxelModelData>()) if (!string.IsNullOrEmpty(m?.id)) models[m.id] = m;
+            foreach (var r in set.rigs ?? Array.Empty<RigData>()) if (!string.IsNullOrEmpty(r?.id)) rigs[r.id] = r;
+            foreach (var c in set.clips ?? Array.Empty<ClipData>()) if (!string.IsNullOrEmpty(c?.name)) clips[c.name] = c;
+            foreach (var k in set.kinds ?? Array.Empty<CharacterKindData>()) if (!string.IsNullOrEmpty(k?.kind)) kinds[k.kind] = k;
+        }
+
+        public static CharacterLibrary Load(TextAsset json, Material material) =>
+            new CharacterLibrary(JsonUtility.FromJson<CharacterSetData>(json.text), material);
+
+        public CharacterKindData Kind(string kind) => kind != null && kinds.TryGetValue(kind, out var k) ? k : null;
+        public RigData Rig(string id) => id != null && rigs.TryGetValue(id, out var r) ? r : null;
+        public ClipData Clip(string name) => name != null && clips.TryGetValue(name, out var c) ? c : null;
+
+        /// The mesh for a model id, or null for "" or an id this set lacks.
+        public Mesh Mesh(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return null;
+            if (meshes.TryGetValue(id, out var mesh)) return mesh;
+            mesh = models.TryGetValue(id, out var model) ? VoxelMeshBuilder.Build(model, Voxel) : null;
+            meshes[id] = mesh;
+            return mesh;
+        }
+    }
+
+    /// Visible faces only, coloured per voxel from the palette with a little
+    /// fixed shading per face direction baked in (top brightest), so it reads
+    /// without lights. Shaders read the vertex colour.
+    public static class VoxelMeshBuilder
+    {
+        static readonly Vector3Int[] Normals = {
+            new Vector3Int(1,0,0), new Vector3Int(-1,0,0), new Vector3Int(0,1,0),
+            new Vector3Int(0,-1,0), new Vector3Int(0,0,1), new Vector3Int(0,0,-1) };
+        static readonly float[] Shade = { .82f, .74f, 1f, .55f, .9f, .66f };
+
+        public static Mesh Build(VoxelModelData model, float voxel)
+        {
+            var palette = new Dictionary<char, Color>();
+            foreach (var entry in model.palette ?? Array.Empty<string>())
+                if (entry != null && entry.Length >= 3 && entry[1] == '=' && ColorUtility.TryParseHtmlString(entry.Substring(2), out var c))
+                    palette[entry[0]] = c;
+            var layers = model.layers ?? Array.Empty<string>();
+            var grid = new char[layers.Length][][];
+            for (int y = 0; y < layers.Length; y++)
+            {
+                var rows = (layers[y] ?? string.Empty).Split('/');
+                grid[y] = new char[rows.Length][];
+                for (int z = 0; z < rows.Length; z++) grid[y][z] = rows[z].ToCharArray();
+            }
+            bool Filled(int x, int y, int z)
+            {
+                if (y < 0 || y >= grid.Length || z < 0 || z >= grid[y].Length || x < 0 || x >= grid[y][z].Length) return false;
+                var ch = grid[y][z][x];
+                return ch != '.' && ch != ' ' && palette.ContainsKey(ch);
+            }
+            var pivot = model.pivot != null && model.pivot.Length == 3
+                ? new Vector3(model.pivot[0], model.pivot[1], model.pivot[2]) : Vector3.zero;
+            var vertices = new List<Vector3>();
+            var colors = new List<Color>();
+            var triangles = new List<int>();
+            for (int y = 0; y < grid.Length; y++)
+            for (int z = 0; z < grid[y].Length; z++)
+            for (int x = 0; x < grid[y][z].Length; x++)
+            {
+                if (!Filled(x, y, z)) continue;
+                var color = palette[grid[y][z][x]];
+                for (int f = 0; f < 6; f++)
+                {
+                    var n = Normals[f];
+                    if (Filled(x + n.x, y + n.y, z + n.z)) continue;
+                    Face(new Vector3(x, y, z) - pivot, f, color * Shade[f], voxel, vertices, colors, triangles);
+                }
+            }
+            var mesh = new Mesh { name = model.id };
+            if (vertices.Count > 65000) mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
+            mesh.SetVertices(vertices);
+            mesh.SetColors(colors);
+            mesh.SetTriangles(triangles, 0);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        // Corners of each face, wound clockwise seen from outside.
+        static readonly Vector3[][] Corners = {
+            new[]{ new Vector3(1,0,0), new Vector3(1,1,0), new Vector3(1,1,1), new Vector3(1,0,1) },
+            new[]{ new Vector3(0,0,1), new Vector3(0,1,1), new Vector3(0,1,0), new Vector3(0,0,0) },
+            new[]{ new Vector3(0,1,0), new Vector3(0,1,1), new Vector3(1,1,1), new Vector3(1,1,0) },
+            new[]{ new Vector3(0,0,1), new Vector3(0,0,0), new Vector3(1,0,0), new Vector3(1,0,1) },
+            new[]{ new Vector3(1,0,1), new Vector3(1,1,1), new Vector3(0,1,1), new Vector3(0,0,1) },
+            new[]{ new Vector3(0,0,0), new Vector3(0,1,0), new Vector3(1,1,0), new Vector3(1,0,0) } };
+
+        static void Face(Vector3 at, int face, Color color, float voxel, List<Vector3> v, List<Color> c, List<int> t)
+        {
+            int start = v.Count;
+            foreach (var corner in Corners[face]) { v.Add((at + corner) * voxel); c.Add(color); }
+            t.Add(start); t.Add(start + 1); t.Add(start + 2);
+            t.Add(start); t.Add(start + 2); t.Add(start + 3);
+        }
+    }
+
+    /// A character drawn from a rig: bone transforms built once, a renderer per
+    /// body part under its bone, and sockets for held items. Changing what it
+    /// wears or holds only swaps meshes on those renderers; the skeleton, its
+    /// pivots and the clip that is playing carry on untouched.
+    public sealed class VoxelCharacter : MonoBehaviour
+    {
+        public CharacterLibrary Library { get; private set; }
+        public RigData Rig { get; private set; }
+        public CharacterLook Look { get; private set; }
+        public int RigBuilds { get; private set; }
+
+        readonly Dictionary<string, Transform> bones = new Dictionary<string, Transform>();
+        readonly Dictionary<string, MeshFilter> parts = new Dictionary<string, MeshFilter>();
+        readonly Dictionary<string, Transform> sockets = new Dictionary<string, Transform>();
+        readonly Dictionary<string, MeshFilter> held = new Dictionary<string, MeshFilter>();
+        readonly Dictionary<string, string> partModels = new Dictionary<string, string>();
+        readonly Dictionary<string, string> socketModels = new Dictionary<string, string>();
+        Transform[] boneList;
+        Vector3[] restPosition;
+        Quaternion[] restRotation;
+        int layer;
+
+        // Animation.
+        string baseState = "idle", fromState;
+        float baseTime, fromTime, fade = 1;
+        string overlayState;
+        float overlayTime;
+        bool dead, crouching;
+        public float Speed { get; set; }
+
+        public static VoxelCharacter Create(CharacterLibrary library, string rigId, Transform parent, string name, int layer = 0)
+        {
+            var rig = library.Rig(rigId);
+            if (rig == null) return null;
+            var go = new GameObject(name);
+            go.layer = layer;
+            go.transform.SetParent(parent, false);
+            var character = go.AddComponent<VoxelCharacter>();
+            character.Build(library, rig, layer);
+            return character;
+        }
+
+        void Build(CharacterLibrary library, RigData rig, int layer)
+        {
+            Library = library;
+            Rig = rig;
+            this.layer = layer;
+            var list = new List<Transform>();
+            foreach (var bone in rig.bones ?? Array.Empty<BoneData>())
+            {
+                if (string.IsNullOrEmpty(bone?.name) || bones.ContainsKey(bone.name)) continue;
+                var t = Child(bone.name, !string.IsNullOrEmpty(bone.parent) && bones.TryGetValue(bone.parent, out var p) ? p : transform);
+                t.localPosition = V(bone.pivot);
+                t.localRotation = Quaternion.Euler(V(bone.rest));
+                bones[bone.name] = t;
+                list.Add(t);
+            }
+            boneList = list.ToArray();
+            restPosition = new Vector3[boneList.Length];
+            restRotation = new Quaternion[boneList.Length];
+            for (int i = 0; i < boneList.Length; i++) { restPosition[i] = boneList[i].localPosition; restRotation[i] = boneList[i].localRotation; }
+            foreach (var part in rig.parts ?? Array.Empty<PartData>())
+            {
+                if (string.IsNullOrEmpty(part?.name) || parts.ContainsKey(part.name) || !bones.TryGetValue(part.bone ?? "", out var bone)) continue;
+                var t = Child("part " + part.name, bone);
+                t.localPosition = V(part.offset);
+                parts[part.name] = Renderer(t);
+            }
+            foreach (var socket in rig.sockets ?? Array.Empty<SocketData>())
+            {
+                if (string.IsNullOrEmpty(socket?.name) || sockets.ContainsKey(socket.name) || !bones.TryGetValue(socket.bone ?? "", out var bone)) continue;
+                var t = Child("socket " + socket.name, bone);
+                t.localPosition = V(socket.offset);
+                t.localRotation = Quaternion.Euler(V(socket.rotation));
+                sockets[socket.name] = t;
+            }
+            RigBuilds++;
+            Apply(new CharacterLook());
+        }
+
+        Transform Child(string name, Transform parent)
+        {
+            var go = new GameObject(name);
+            go.layer = layer;
+            go.transform.SetParent(parent, false);
+            return go.transform;
+        }
+
+        MeshFilter Renderer(Transform t)
+        {
+            var filter = t.gameObject.AddComponent<MeshFilter>();
+            var renderer = t.gameObject.AddComponent<MeshRenderer>();
+            renderer.sharedMaterial = Library.material;
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            return filter;
+        }
+
+        /// Show this look: swaps part and held meshes, nothing else.
+        public void Apply(CharacterLook look)
+        {
+            if (look == null) look = new CharacterLook();
+            if (Look != null && Look.SameAs(look)) return;
+            Look = look;
+            CharacterLookResolver.Resolve(Rig, Library.items, look, partModels, socketModels);
+            foreach (var pair in parts)
+            {
+                var mesh = partModels.TryGetValue(pair.Key, out var id) ? Library.Mesh(id) : null;
+                pair.Value.sharedMesh = mesh;
+                pair.Value.GetComponent<MeshRenderer>().enabled = mesh != null;
+            }
+            foreach (var pair in sockets)
+            {
+                var mesh = socketModels.TryGetValue(pair.Key, out var id) ? Library.Mesh(id) : null;
+                if (!held.TryGetValue(pair.Key, out var filter))
+                {
+                    if (mesh == null) continue;
+                    held[pair.Key] = filter = Renderer(Child("held", pair.Value));
+                }
+                filter.sharedMesh = mesh;
+                filter.GetComponent<MeshRenderer>().enabled = mesh != null;
+            }
+        }
+
+        /// The model a part or socket shows now, for checks ("" if none).
+        public string ShownModel(string partOrSocket)
+        {
+            if (parts.TryGetValue(partOrSocket, out var p)) return p.sharedMesh != null ? p.sharedMesh.name : "";
+            if (held.TryGetValue(partOrSocket, out var h)) return h.sharedMesh != null ? h.sharedMesh.name : "";
+            return "";
+        }
+
+        public bool HasPart(string name) => parts.ContainsKey(name);
+        public bool HasSocket(string name) => sockets.ContainsKey(name);
+
+        /// One-shot states (attack, hurt, jump) play over the locomotion.
+        public void Play(string state)
+        {
+            if (dead || Clip(state) == null) return;
+            overlayState = state;
+            overlayTime = 0;
+        }
+
+        public void SetDead(bool value)
+        {
+            if (dead == value) return;
+            dead = value;
+            overlayState = null;
+            SetBase(dead ? "death" : "idle");
+        }
+
+        public void SetCrouching(bool value) => crouching = value;
+
+        ClipData Clip(string state)
+        {
+            if (Rig.states == null) return null;
+            foreach (var s in Rig.states) if (s != null && s.state == state) return Library.Clip(s.clip);
+            return null;
+        }
+
+        void SetBase(string state)
+        {
+            if (state == baseState) return;
+            fromState = baseState;
+            fromTime = baseTime;
+            baseState = state;
+            baseTime = 0;
+            fade = 0;
+        }
+
+        public string State => dead ? "death" : overlayState ?? baseState;
+
+        void Update()
+        {
+            if (boneList == null) return;
+            var dt = Time.deltaTime;
+            if (!dead)
+            {
+                float walk = Rig.walkSpeed > 0 ? Rig.walkSpeed : .3f, run = Rig.runSpeed > 0 ? Rig.runSpeed : 4.5f;
+                string want = Speed >= run ? "run" : Speed >= walk ? "walk" : "idle";
+                if (crouching) want = want == "idle" ? "crouch" : "crouchWalk";
+                if (Clip(want) == null && want == "crouchWalk") want = "crouch";
+                if (Clip(want) == null && want == "run") want = "walk";
+                SetBase(want);
+            }
+            baseTime += dt;
+            fromTime += dt;
+            fade = Mathf.Min(1, fade + dt / .15f);
+            if (overlayState != null)
+            {
+                overlayTime += dt;
+                var c = Clip(overlayState);
+                if (c == null || overlayTime >= Mathf.Max(c.length, .01f)) overlayState = null;
+            }
+            for (int i = 0; i < boneList.Length; i++)
+            {
+                var name = boneList[i].name;
+                Sample(Clip(baseState), name, baseTime, out var rot, out var pos);
+                if (fade < 1 && Sample(Clip(fromState), name, fromTime, out var r0, out var p0))
+                {
+                    rot = Quaternion.Slerp(r0, rot, fade);
+                    pos = Vector3.Lerp(p0, pos, fade);
+                }
+                var overlay = Clip(overlayState);
+                if (overlay != null && Sample(overlay, name, overlayTime, out var ro, out var po))
+                {
+                    float len = Mathf.Max(overlay.length, .01f);
+                    float w = Mathf.Clamp01(Mathf.Min(overlayTime / .06f, (len - overlayTime) / .1f));
+                    rot = Quaternion.Slerp(rot, ro, w);
+                    pos = Vector3.Lerp(pos, po, w);
+                }
+                boneList[i].localRotation = restRotation[i] * rot;
+                boneList[i].localPosition = restPosition[i] + pos;
+            }
+        }
+
+        // Pose of one bone in a clip at a time; identity when the clip has no track for it.
+        static bool Sample(ClipData clip, string bone, float time, out Quaternion rot, out Vector3 pos)
+        {
+            rot = Quaternion.identity;
+            pos = Vector3.zero;
+            if (clip?.tracks == null) return false;
+            TrackData track = null;
+            foreach (var t in clip.tracks) if (t != null && t.bone == bone) { track = t; break; }
+            if (track?.times == null || track.times.Length == 0) return clip != null;
+            float len = Mathf.Max(clip.length, .01f);
+            time = clip.loop ? Mathf.Repeat(time, len) : Mathf.Min(time, len);
+            var times = track.times;
+            int b = 0;
+            while (b < times.Length && times[b] < time) b++;
+            int a = Mathf.Max(0, b - 1);
+            if (b >= times.Length) b = clip.loop ? 0 : times.Length - 1;
+            float span = b == a ? 0 : (b > a ? times[b] - times[a] : len - times[a] + times[b]);
+            float u = span <= 0 ? 0 : Mathf.Clamp01((time - times[a] + (time < times[a] ? len : 0)) / span);
+            if (track.rotations != null && track.rotations.Length >= times.Length * 3)
+                rot = Quaternion.Slerp(Quaternion.Euler(Key(track.rotations, a)), Quaternion.Euler(Key(track.rotations, b)), u);
+            if (track.positions != null && track.positions.Length >= times.Length * 3)
+                pos = Vector3.Lerp(Key(track.positions, a), Key(track.positions, b), u);
+            return true;
+        }
+
+        static Vector3 Key(float[] values, int i) => new Vector3(values[i * 3], values[i * 3 + 1], values[i * 3 + 2]);
+        static Vector3 V(float[] v) => v != null && v.Length == 3 ? new Vector3(v[0], v[1], v[2]) : Vector3.zero;
+    }
+}
