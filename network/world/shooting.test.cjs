@@ -169,4 +169,28 @@ for(const aim of [{ax:0,ay:0,az:0},{ax:2_000_000,ay:0,az:0}]){
   shoot(b,aim)
   assert.equal(shots().length,n)
 }
-console.log('PASS shooting: bows release travelling arrows, hits go through combat, Pierce flies on, ground sticks, rooms and new worlds')
+// The arrow leaves from the eye where the shooter really is: half as high
+// over the feet crouched, and up with the feet in a jump.
+const motion=p=>db.motion.identity.find(p.sender)
+const step=(p,act)=>api.stepIntent(p,{sequence:motion(p).sequence+1,mx:0,mz:0,act})
+const eyeShot=()=>{
+  b.timestamp.microsSinceUnixEpoch=clock+=4_000_000n
+  const n=shots().length
+  shoot(b,{ax:1000,ay:0,az:0})
+  assert.equal(shots().length,n+1,'b shoots')
+  return shots().reduce((x,s)=>s.id>x.id?s:x).y
+}
+const ground=height(motion(b).x,motion(b).z)
+const standing=eyeShot()
+assert.ok(Math.abs(standing-(ground+1.5))<1e-9,'standing: 1.5 over the ground '+standing)
+step(b,2)
+assert.equal(motion(b).crouch,true)
+const low=eyeShot()
+assert.ok(Math.abs(standing-low-0.75)<1e-9,'crouched: the eye is 0.75 lower '+low)
+step(b,0)
+assert.equal(motion(b).crouch,false,'stands up again')
+step(b,1)
+assert.ok(motion(b).vy>0&&motion(b).y>0,'in a jump')
+const high=eyeShot()
+assert.ok(Math.abs(high-standing-motion(b).y)<1e-9,'in a jump: up with the feet '+high)
+console.log('PASS shooting: bows release travelling arrows, hits go through combat, Pierce flies on, ground sticks, rooms and new worlds, eye height follows jump and crouch')

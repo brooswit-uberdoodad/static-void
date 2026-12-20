@@ -32,7 +32,8 @@ chunks loaded around the room's players.
   the game for `recover` (a downed player stands up near the start), `next`
   (replace a defeated creature) or `world` (the room moves to the pack's next seed).
 * `shootIntent(sequence, ax, ay, az)` releases a shot (an arrow) along an
-  integer aim from the shooter's eye, when the game's optional
+  integer aim from the shooter's eye (1.5 cells over their feet, half that
+  crouched, and up with them in a jump), when the game's optional
   `projectile(player)` hook returns `{speed, range, pierce?, gravity?, damage?,
   cooldownMicros?, kind?}` for what they hold. It shares the action sequence
   with `actionIntent`. The server flies the shot on a room clock
