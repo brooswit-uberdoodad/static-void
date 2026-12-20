@@ -29,6 +29,8 @@ const tick = ms => { micros += BigInt(ms) * 1000n }
 // One database: a committed call notifies every connection's subscriptions.
 const listeners = new Set()
 const preWalk = !api.motionInMyRoom
+// A build from before shooting has no shots view either.
+const preShots = !api.projectilesInMyRoom
 const subscribeErrors = []
 
 // One DbConnection-shaped object over the module, for one player.
@@ -54,6 +56,7 @@ function connection(name) {
     ctx,
     db: {playersInMyRoom: table(api.playersInMyRoom), entityInMyRoom: table(api.entityInMyRoom),
          motionInMyRoom: table(api.motionInMyRoom ?? (() => [])),
+         projectilesInMyRoom: table(api.projectilesInMyRoom ?? (() => [])),
          myChunks: table(api.myChunks), myPosition: table(api.myPosition)},
     reducers: {joinRoom: call(api.joinRoom), moveIntent: call(api.moveIntent),
                walkIntent: call(api.walkIntent)},
@@ -62,11 +65,12 @@ function connection(name) {
       const b = {onApplied(f) { applied = f; return b }, onError(f) { failed = f; return b },
         subscribe(sql) {
           // A server rejects a query set naming a view it doesn't have.
-          const missing = sql.some(q => q.includes('motion_in_my_room')) && !api.motionInMyRoom
+          const missing = (sql.some(q => q.includes('motion_in_my_room')) && !api.motionInMyRoom) ||
+            (sql.some(q => q.includes('projectiles_in_my_room')) && preShots)
           if (missing) subscribeErrors.push(sql)
           queueMicrotask(() => {
             if (!connected) return
-            if (missing) { ended = true; failed?.({}, new Error('no such table: motion_in_my_room')) }
+            if (missing) { ended = true; failed?.({}, new Error('no such table: ' + sql.join(' '))) }
             else applied?.()
           })
           return {unsubscribe() { ended = true }, isEnded: () => ended}
@@ -111,8 +115,8 @@ for (const p of [host, guest]) {
   assert(p.snapshots > 0, 'the room snapshot reaches Unity')
   assert(p.windows > 0, 'the terrain window reaches Unity')
 }
-assert.equal(subscribeErrors.length, preWalk ? 2 : 0,
-  preWalk ? 'only the motion subscription fails on a pre-walk server' : 'no subscription fails')
+assert.equal(subscribeErrors.length, (preWalk ? 2 : 0) + (preShots ? 2 : 0),
+  preWalk || preShots ? 'only the optional motion and shots subscriptions fail on an older server' : 'no subscription fails')
 
 // Walk the host (over free cells of the resident window) to the nearest cell
 // with a world-blocked cardinal neighbour.

@@ -13,6 +13,11 @@ class Dispatch
     [DllImport("libbridge.so")] static extern uint walk_sequence();
     [DllImport("libbridge.so")] static extern int walk_x();
     [DllImport("libbridge.so")] static extern int walk_z();
+    [DllImport("libbridge.so")] static extern int shot_count();
+    [DllImport("libbridge.so")] static extern uint shot_sequence();
+    [DllImport("libbridge.so")] static extern int shot_x();
+    [DllImport("libbridge.so")] static extern int shot_y();
+    [DllImport("libbridge.so")] static extern int shot_z();
     static readonly StaticVoidFirstPerson player = new StaticVoidFirstPerson();
     static int failures;
 
@@ -87,6 +92,19 @@ class Dispatch
             // The server reports where this player stands between cells:
             // walking replaces cardinal steps, in 50 ms ticks facing west.
             session.world = new StreamedWorld();
+            // A shot goes out with its aim scaled so the longest axis is 1000000.
+            int shotsBefore = shot_count();
+            session.SendShoot(7, new Vector3(0, .5f, -2));
+            Check(uri+" shoots", shot_count()-shotsBefore == 1 && shot_sequence() == 7 &&
+                shot_x() == 0 && shot_y() == 250000 && shot_z() == -1000000,
+                "shots="+(shot_count()-shotsBefore)+" aim="+shot_x()+","+shot_y()+","+shot_z());
+            session.SendShoot(8, new Vector3(0, 0, 0));
+            session.SendShoot(0, new Vector3(1, 0, 0));
+            Check(uri+" no shot without aim or number", shot_count()-shotsBefore == 1, "shots="+(shot_count()-shotsBefore));
+            session.ApplyShots(new StaticVoidShotFrame { roomId = "elsewhere", rows = new[] { new StaticVoidShotState { id = "1" } } });
+            Check(uri+" ignores another room's shots", session.Shots.Length == 0);
+            session.ApplyShots(new StaticVoidShotFrame { roomId = session.roomId, rows = new[] { new StaticVoidShotState { id = "1" } } });
+            Check(uri+" keeps the room's shots", session.Shots.Length == 1);
             session.ApplyMotion(Row(session,.25,0,0));
             Walk(uri+" walk west",yaw:270,sequence:1,mx:-1000,mz:0);
             Walk(uri+" keep walking",yaw:270,sequence:2,mx:-1000,mz:0);
@@ -119,6 +137,7 @@ class Dispatch
             session.Disconnect();
             Frame(uri+" disconnected");
             Walk(uri+" no walking after disconnect",yaw:0);
+            Check(uri+" disconnect clears shots", session.Shots.Length == 0);
             Time.deltaTime = .016f;
         }
         Environment.ExitCode = failures == 0 ? 0 : 1;

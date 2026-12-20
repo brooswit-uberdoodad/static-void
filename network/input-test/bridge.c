@@ -9,6 +9,16 @@ void StaticVoidSession_MoveIntent(const char *name, int dx, int dy) {
 void StaticVoidSession_Walk(const char *name, unsigned int seq, int mx, int mz) {
     walks++; sequence = seq; wx = mx; wz = mz;
 }
+static int shots, sx, sy, sz;
+static unsigned int shot_seq;
+void StaticVoidSession_Shoot(const char *name, unsigned int seq, int ax, int ay, int az) {
+    shots++; shot_seq = seq; sx = ax; sy = ay; sz = az;
+}
+int shot_count(void) { return shots; }
+unsigned int shot_sequence(void) { return shot_seq; }
+int shot_x(void) { return sx; }
+int shot_y(void) { return sy; }
+int shot_z(void) { return sz; }
 int moves(void) { return count; }
 int last_x(void) { return x; }
 int last_y(void) { return y; }

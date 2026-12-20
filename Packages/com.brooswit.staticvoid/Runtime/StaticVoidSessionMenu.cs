@@ -56,6 +56,9 @@ namespace StaticVoid
             world.Configure(catalog);
             session.world = world;
             view.world = world;
+            var shots = session.gameObject.AddComponent<StaticVoidShots>();
+            shots.session = session;
+            shots.world = world;
             SessionStarted?.Invoke(session, world);
             return world;
         }

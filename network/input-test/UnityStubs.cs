@@ -18,6 +18,7 @@ namespace UnityEngine
         public void Rotate(float x,float y,float z,Space s) {}
         public void SetParent(Transform t,bool b) {}
         public Vector3 TransformPoint(Vector3 v) => v;
+        public Vector3 InverseTransformDirection(Vector3 v) => v;
     }
     public enum PrimitiveType { Capsule }
     public enum Space { World }
@@ -48,6 +49,8 @@ namespace UnityEngine
         public Vector3 normalized => this;
         public static Vector3 operator +(Vector3 v,Vector3 w) => v;
         public static Vector3 operator *(Vector3 v,float f) => v;
+        public static Vector3 operator /(Vector3 v,float f) => new Vector3(v.x/f,v.y/f,v.z/f);
+        public float sqrMagnitude => x*x+y*y+z*z;
     }
     public static class Time { public static float time, deltaTime = .016f; }
     public static class Input {
@@ -57,6 +60,9 @@ namespace UnityEngine
     }
     public static class Mathf {
         public static int Abs(int n) => System.Math.Abs(n);
+        public static float Abs(float n) => System.Math.Abs(n);
+        public static float Max(float a,float b,float c) => System.Math.Max(a,System.Math.Max(b,c));
+        public static int RoundToInt(float v) => (int)System.Math.Round(v);
         public static float Clamp(float v,float a,float b) => v;
         public static float Clamp01(float v) => System.Math.Max(0,System.Math.Min(1,v));
         public static float Max(float a,float b) => System.Math.Max(a,b);

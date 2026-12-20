@@ -20,7 +20,8 @@ module.exports = function testModule(out) {
   }
   const db = {explorer:rows('identity'),chunk:rows('key'),player:rows('identity'),lastTile:rows('identity'),
     entity:rows('roomId'),entityClock:rows('roomId'),reaction:rows('roomId'),room:rows('roomId'),
-    motion:rows('identity'),pace:rows('identity'),item:rows('id',true),stance:rows('identity')}
+    motion:rows('identity'),pace:rows('identity'),item:rows('id',true),stance:rows('identity'),
+    projectile:rows('id',true),flight:rows('id'),shotClock:rows('roomId')}
   const last = (...args)=>args.at(-1)
   const column = new Proxy({}, {get:()=>()=>column})
   const server = {
@@ -43,6 +44,16 @@ module.exports = function testModule(out) {
   // Likewise a build from before items has no items.js.
   const itemsJs=path.join(out,'check/items.js')
   const items=fs.existsSync(itemsJs)?require(itemsJs):undefined
+  // And one from before arrows has no arrow.ts. A test that compiles only
+  // some sources gets arrow.ts transpiled here.
+  const arrowJs=path.join(out,'check/arrow.js'), arrowTs=path.join(out,'src/arrow.ts')
+  let arrow=fs.existsSync(arrowJs)?require(arrowJs):undefined
+  if(!arrow&&walk&&fs.existsSync(arrowTs)){
+    arrow={}
+    new Function('require','exports',ts.transpileModule(fs.readFileSync(arrowTs,'utf8'),
+      {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText)(id=>{
+      assert.equal(id,'./walk'); return walk},arrow)
+  }
   const rules={}
   const rulesJs=ts.transpileModule(fs.readFileSync(path.join(out,'src/rules.ts'),'utf8'),
     {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText
@@ -52,6 +63,7 @@ module.exports = function testModule(out) {
     if(id==='./rules')return rules
     if(id==='./walk'&&walk)return walk
     if(id==='./items'&&items)return items
+    if(id==='./arrow'&&arrow)return arrow
     assert.equal(id,'./survey')
     return survey
   },api)
@@ -69,5 +81,5 @@ module.exports = function testModule(out) {
   const databaseIdentity={isEqual:id=>id===databaseIdentity}
   const timer=micros=>({db,from,sender:databaseIdentity,databaseIdentity,connectionId:null,
     timestamp:{microsSinceUnixEpoch:micros}})
-  return {api, client, timer, db, survey, rules, walk, items}
+  return {api, client, timer, db, survey, rules, walk, items, arrow}
 }

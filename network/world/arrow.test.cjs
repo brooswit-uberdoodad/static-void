@@ -1,0 +1,130 @@
+// arrow.ts on its own: travel order, Pierce, geometry stopping a shot, towers,
+// gravity and the checks on a game's numbers. Needs only typescript.
+//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/arrow.test.cjs
+'use strict'
+const assert=require('node:assert/strict')
+const fs=require('node:fs')
+const path=require('node:path')
+const ts=require('typescript')
+
+const load=(file,deps={})=>{
+  const js=ts.transpileModule(fs.readFileSync(path.join(__dirname,file),'utf8'),
+    {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText
+  const exports={}
+  new Function('require','exports',js)(id=>{ if(!(id in deps))throw Error(file+' imports '+id); return deps[id] },exports)
+  return exports
+}
+const walk=load('walk.ts')
+const {fly,at,space,checkShot,aimOf,flightTime}=load('arrow.ts',{'./walk':walk})
+
+const near=(a,b,msg)=>assert.ok(Math.abs(a-b)<1e-3,msg+': '+a+' vs '+b)
+const none=new Set()
+const flat=space(()=>undefined,()=>0,()=>0)
+const target=(key,x,z=0)=>({key,x,z,y:0,radius:.4,height:1.8})
+const east={x:0,y:1,z:0}, v={x:20,y:0,z:0}
+const shoot=(solid,targets,room,options={})=>fly(options.launch??east,options.velocity??v,options.gravity??0,
+  options.from??0,options.to??10,options.end??1,solid,targets,options.done??none,room)
+
+// One target, no Pierce: the arrow stops in it where it reaches its edge.
+let leg=shoot(flat,[target('a',5)],1)
+assert.deepEqual(leg.hits.map(h=>h.key),['a'])
+near(leg.stop,(5-.4)/20,'stops at the near edge')
+assert.equal(leg.reason,'target')
+
+// Travel order, whatever order the targets are listed in. Pierce 0 hits only
+// the nearest; Pierce 1 passes through it into the next; Pierce N hits N+1.
+const line=[target('far',9),target('mid',6),target('near',3)]
+assert.deepEqual(shoot(flat,line,1).hits.map(h=>h.key),['near'],'default bows don\'t pierce')
+assert.deepEqual(shoot(flat,line,2).hits.map(h=>h.key),['near','mid'],'Pierce 1: two targets')
+leg=shoot(flat,line,3)
+assert.deepEqual(leg.hits.map(h=>h.key),['near','mid','far'],'Pierce 2: three targets in travel order')
+assert.ok(leg.hits[0].t<leg.hits[1].t && leg.hits[1].t<leg.hits[2].t)
+leg=shoot(flat,line,4)
+assert.deepEqual(leg.hits.map(h=>h.key),['near','mid','far'],'more Pierce than targets: all of them')
+assert.equal(leg.reason,'spent','then flies on until spent')
+near(leg.stop,1,'spent at the end of its range')
+
+// A target that was already hit is passed through, not hit twice.
+leg=shoot(flat,line,1,{done:new Set(['near'])})
+assert.deepEqual(leg.hits.map(h=>h.key),['mid'])
+
+// Two targets at the same distance: one pass hits both in a fixed order.
+assert.deepEqual(shoot(flat,[target('b',4,.1),target('a',4,-.1)],2).hits.map(h=>h.key),['a','b'])
+
+// Solid geometry stops it: nothing past the wall is hit, Pierce or not.
+const wall=(x,z,h)=>(k,j)=>k===x&&j===z?h:0
+let walled=space(()=>undefined,()=>0,wall(4,0,2))
+leg=shoot(walled,line,3)
+assert.deepEqual(leg.hits.map(h=>h.key),['near'],'the wall stops it after the first target')
+assert.equal(leg.reason,'wall')
+near(at(east,v,0,leg.stop).x,3.5,'stops at the face of the wall cell')
+// A low wall: the arrow flies over it and on into the target behind it.
+walled=space(()=>undefined,()=>0,wall(4,0,.5))
+assert.deepEqual(shoot(walled,line,2).hits.map(h=>h.key),['near','mid'])
+// The ground stops it too: shot downward, it lands.
+leg=shoot(flat,[],1,{velocity:{x:10,y:-5,z:0}})
+assert.equal(leg.reason,'wall')
+near(at(east,{x:10,y:-5,z:0},0,leg.stop).y,0,'lands on the ground')
+// Terrain the server hasn't loaded stops it.
+leg=shoot(space(()=>undefined,x=>x<2?0:undefined,()=>0),line,3)
+assert.deepEqual(leg.hits.map(h=>h.key),[])
+near(at(east,v,0,leg.stop).x,2,'stops where loaded ground ends')
+// Launched from inside geometry, it stops at once.
+assert.deepEqual(shoot(flat,line,1,{launch:{x:0,y:-1,z:0}}),{hits:[],stop:0,reason:'wall'})
+
+// Gravity: shot level from 1.5 cells up, it lands after sqrt(2h/g).
+leg=shoot(flat,[],1,{launch:{x:0,y:1.5,z:0},velocity:{x:10,y:0,z:0},gravity:9.8,end:5})
+near(leg.stop,Math.sqrt(2*1.5/9.8),'falls to the ground')
+near(at({x:0,y:1.5,z:0},{x:0,y:0,z:0},9.8,1).y,1.5-4.9,'at() applies gravity')
+
+// Towers: inside a tower's cells, its cubes and its ground are solid.
+// A floor slab at height 3 over cells x 2..6 stops a shot fired up into it.
+const tower=(k,j)=>k>=2&&k<=6&&j===0?{base:0,spans:[{lo:3-walk.SLAB,hi:3}]}:undefined
+const towered=space(tower,()=>0,()=>0)
+leg=shoot(towered,[],1,{velocity:{x:10,y:5,z:0}})
+assert.equal(leg.reason,'wall')
+const hit=at(east,{x:10,y:5,z:0},0,leg.stop)
+near(hit.y,3-walk.SLAB,'stops under the floor slab')
+assert.ok(hit.x>=1.5,'over the tower')
+// Standing on that floor and shooting level, it flies over the floor.
+leg=shoot(towered,[{key:'up',x:5,z:0,y:3,radius:.4,height:1.8}],1,{launch:{x:2,y:4.5,z:0}})
+assert.deepEqual(leg.hits.map(h=>h.key),['up'],'hits a target standing on the floor')
+// A block cube is a wall at its height; a ramp is solid under its slope.
+const blocks=(k,j)=>j===0&&k===3?{base:0,spans:[{lo:0,hi:2}]}:j===0&&k===1?{base:0,spans:[]}:undefined
+assert.equal(shoot(space(blocks,()=>0,()=>0),[target('b',6)],1).reason,'wall')
+const ramp=(k,j)=>j===0&&k===3?{base:0,spans:[{lo:0,hi:1,ramp:{x:3,z:0,dx:1,dz:0}}]}:undefined
+const sloped=space(ramp,()=>0,()=>0)
+assert.equal(sloped(2.6,.05,0),true,'under the ramp near its low edge')
+assert.equal(sloped(2.6,.5,0),false,'over it')
+assert.equal(sloped(3.4,.8,0),true,'under it near its high edge')
+// A tower's ground below its base is solid.
+const based=space((k,j)=>j===0&&k===3?{base:2,spans:[]}:undefined,()=>0,()=>0)
+assert.equal(based(3,1.9,0),true)
+assert.equal(based(3,2.1,0),false)
+
+// One flight in pieces is the same flight: the server flies a piece a tick.
+const walked=space(()=>undefined,()=>0,wall(12,0,3))
+const whole=shoot(walked,line,3,{end:2})
+let pieces=[], done=new Set(), stop
+for(let t=0;t<2&&stop===undefined;t+=.05){
+  const piece=shoot(walked,line,3-done.size,{from:t,to:t+.05,end:2,done})
+  for(const h of piece.hits){pieces.push(h);done.add(h.key)}
+  stop=piece.stop
+}
+assert.deepEqual(pieces.map(h=>h.key),whole.hits.map(h=>h.key))
+near(stop,whole.stop,'stops at the same time')
+
+// A game's numbers are checked; defaults fill the rest.
+assert.deepEqual(checkShot({speed:30,range:20}),{speed:30,range:20,pierce:0,gravity:0,damage:1,cooldownMicros:0n,kind:'arrow'})
+for(const bad of [{speed:0,range:5},{speed:30,range:0},{speed:30,range:5,pierce:1.5},{speed:30,range:5,pierce:-1},
+  {speed:1e9,range:5},{speed:30,range:1e9},{speed:NaN,range:5},{speed:30,range:5,cooldownMicros:-1n},
+  {speed:30,range:5,damage:.5},{speed:30,range:5,gravity:-1}])
+  assert.equal(checkShot(bad),undefined,JSON.stringify(bad,(k,v)=>typeof v==='bigint'?String(v):v))
+assert.equal(checkShot(undefined),undefined)
+near(flightTime({speed:30,range:15}),.5,'flight time')
+assert.deepEqual(aimOf(0,0,1000),{x:0,y:0,z:1})
+near(Math.hypot(...Object.values(aimOf(3,4,12))),1,'unit aim')
+assert.equal(aimOf(0,0,0),undefined)
+assert.equal(aimOf(1.5,0,0),undefined)
+assert.equal(aimOf(2_000_000,0,0),undefined)
+console.log('PASS arrows: travel order, Pierce N hits N+1, walls and ground stop them, towers, gravity, flight in pieces, checked numbers')
