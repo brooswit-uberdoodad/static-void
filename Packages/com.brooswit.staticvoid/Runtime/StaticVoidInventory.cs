@@ -73,7 +73,8 @@ namespace StaticVoid
     /// one is in reach, the equipment screen (armour slots, two weapon kits,
     /// the backpack), keys to draw or holster the active kit and swap kits,
     /// and a placeholder in hand for whatever each player has drawn (in first
-    /// person for this player, on the capsule for others). Everything shown
+    /// person for this player, on the capsule for others), left out where a
+    /// game's characters draw held items themselves. Everything shown
     /// comes from the server's item frames; every action is a request the
     /// server may refuse, so the screen never moves an item itself.
     ///
@@ -366,6 +367,10 @@ namespace StaticVoid
             {
                 var local = stance.identity == Me;
                 Transform anchor = null;
+                // A game's characters draw held items themselves, from the item
+                // ids: the rig's viewmodel in first person, its sockets on others.
+                if (local && Camera.main != null && Camera.main.TryGetComponent<StaticVoidViewModel>(out var arms) && arms.enabled) continue;
+                if (!local && StaticVoidCharacters.Find(StaticVoidCharacters.Player, stance.identity) != null) continue;
                 if (local) anchor = Camera.main != null ? Camera.main.transform : player != null ? player.transform : null;
                 else if (view != null) view.TryAvatar(stance.identity, out anchor);
                 if (anchor == null) continue;
@@ -401,8 +406,8 @@ namespace StaticVoid
             return false;
         }
 
-        // Placeholder poses until the rig's grip sockets arrive: blades point
-        // forward and up from the hand that holds them.
+        // Placeholder poses for games without characters: blades point forward
+        // and up from the hand that holds them.
         static void Pose(Transform t, bool local, bool main, bool drawn, bool twoHanded)
         {
             if (!drawn)

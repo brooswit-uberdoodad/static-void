@@ -106,8 +106,9 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   G stays with the playtest goals panel;
   a game's JSON may change them, a player's choice is kept in PlayerPrefs) and
   a placeholder block in hand for each drawn weapon (first person, and on
-  other players' capsules, with holstered weapons on the back) until the rig's
-  grip sockets arrive. It raises playtest events `items.pickedUp`,
+  other players' capsules, with holstered weapons on the back) in games without
+  characters; where `StaticVoidCharacters` draws a player or the viewmodel, the
+  rig shows held items instead. It raises playtest events `items.pickedUp`,
   `items.equipped`, `items.drawn`, `items.dropped` and
   `items.takenByOther` from server frames only, and no `items.used` until the
   server confirms a swing. `NODE_PATH="$STATIC_VOID_SDK_ROOT"
