@@ -128,7 +128,7 @@ for(const preWalk of [false,true]){
     equipment:'',manualEquipment:false,actionSeq:0,health:10}],entities:[{roomId:'alpha',x:5,z:1,health:4,revision:2}]})
   await Promise.resolve()
   if(preWalk)assert.equal(motion.length,0,'no motion frames from a pre-walk server')
-  else assert.deepEqual(motion.at(-1),{roomId:'alpha',rows:[{identity:'fixture-user',roomId:'alpha',x:3.25,z:-2.5,sequence:7,jump:1}]},
+  else assert.deepEqual(motion.at(-1),{roomId:'alpha',rows:[{identity:'fixture-user',roomId:'alpha',x:3.25,z:-2.5,y:0,sequence:7,jump:1}]},
     'motion rows reach Unity between cells')
   assert.deepEqual(subs[2].sql,['SELECT * FROM my_position','SELECT * FROM my_chunks'])
   subs[2].applied()

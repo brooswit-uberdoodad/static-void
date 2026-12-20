@@ -202,6 +202,49 @@ build. The pack never carries code; the generators stay in the engine.
 [--world F --catalog F]` checks the solver, every tileset, the pack checks,
 determinism, seed differences, seams, the spawn clearing and the landmark.
 
+### Towers: storeys on whole cubes
+
+A structure with `tower: {tileset, width, depth, storeys}` (and `flatten`) is
+a building of stacked storeys that players walk up. Cells are cubes: one unit
+wide, deep and tall, and a walker is `BODY` (1.8) cubes tall, so a doorway or
+ceiling needs two clear cubes. Each storey is a flat WFC maze from the same
+solver; the storeys are joined by real staircases, reserved first from the
+seed, and a storey is kept only when every open cell on it is reachable from
+where you arrive. That guarantees a walking route from the entrance to the top.
+
+* The tower's tileset adds `storeyHeight` (cubes per storey), `floor` (the
+  catalog object laid as a slab under each upper storey's open cells),
+  `stairs: {foot, head}` and a `legend`. A tile may be drawn as `rows`
+  (north row first), one character per cell: a legend entry names an object
+  and its height `y` in the storey (`{"id":603,"y":1}`), `{"void":true}` leaves
+  the cell open with no floor (a stairwell), and `.` is open floor. The stair
+  foot is entered from its south side and climbs north; the stair head sits
+  on the same tile one storey up and leads out north.
+* Catalog objects for towers carry `shape`: `block` (fills `height` cubes),
+  `floor` (a slab just under its cube) or `ramp` (rises one cube over its own
+  cell toward the side its turns face), with `halfX`/`halfZ` 0 and `rgb` for
+  their colour. A shaped object is only for towers, and a tower uses only
+  shaped objects.
+* Chunk payloads gain `cubes: [{id,x,y,z,turns}]` (only when a chunk has
+  some, so other worlds keep their exact payloads) and a `tower` region with
+  its ground height `base`, `storeys` and `storeyHeight`.
+* Walking is floor-aware (`walk.ts climb`): inside a tower region the motion
+  row's `y` is the walker's feet. It steps up or down at most 0.35 cubes
+  between cells, needs `BODY` headroom, won't walk off a ledge and walks up a
+  ramp. Open terrain is walked exactly as before with `y` 0. Creatures and
+  cardinal steps still use the cell grid, where a tower block on any storey
+  is a solid cell. The client draws the cubes (`StreamedWorld`), predicts the
+  same climb with `StaticVoidWalk.Climb` over `StreamedWorld.Column`, and
+  places walkers with `StreamedWorld.TryFeet`. Anything that needs to stand a
+  body on a tower floor (an NPC spawn, say) can use `walk.ts reseat` over
+  `survey.ts towersOf` columns, as `index.ts walk` does.
+
+`NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/tower.test.cjs
+[--world F --catalog F] [--cases OUT]` lays out towers, checks spans, then
+walks the streamed chunks of three worlds from outside to the top storey with
+the real walking ticks (`fixtures/tower-*.json` by default); `--cases` writes
+climb cases for `tools/world/WalkParity.cs`.
+
 ## Build and inspect
 
 On an offline build host with the pinned toolchain set UNITY_DATA to the Unity

@@ -9,6 +9,8 @@ import { world as data } from './worlddata';
 import { type Placement, plan, transform } from './structures';
 import { compile, type WorldPack } from './pack';
 import { layout, type Layout } from './building';
+import { towerLayout, type Tower, type Shape } from './tower';
+import { type Span, SLAB, floors } from './walk';
 
 export const size = 32;
 export const maxPlayers = 4;
@@ -19,9 +21,21 @@ export const rooms = ['alpha', 'beta'];
 const blend = 3; // cells over which levelled ground eases back into the terrain
 
 type Tile = {id:number,x:number,z:number,turns:number};
-const definitions = new Map(catalog.definitions.map(d=>[d.id,d]));
+type Cube = {id:number,x:number,y:number,z:number,turns:number};
+// A catalog object with a shape stands on whole cubes (towers); one without is
+// a flat tile on the terrain. Their shape and height are the walking contract.
+type Definition = {id:number,halfX:number,halfZ:number,solidHeight:number,shape?:Shape,height?:number};
+const definitions = new Map<number,Definition>((catalog.definitions as Definition[]).map(d=>[d.id,d]));
 if (catalog.format!==2 || definitions.size!==catalog.definitions.length) throw Error('Invalid catalog');
-const world = compile(data as unknown as WorldPack, id => definitions.has(id));
+for (const d of definitions.values()) if (d.shape !== undefined &&
+    (!['block','floor','ramp'].includes(d.shape) || d.halfX !== 0 || d.halfZ !== 0 ||
+     (d.shape === 'block' && !(Number.isInteger(d.height) && d.height! >= 1 && d.height! <= 8))))
+  throw Error('Invalid catalog shape ' + d.id);
+const shapeOf = (id:number) => {
+  const d = definitions.get(id);
+  return d?.shape ? {shape:d.shape, height:d.shape==='block' ? d.height! : 1} : undefined;
+};
+const world = compile(data as unknown as WorldPack, id => definitions.has(id), shapeOf);
 // A footprint and its levelling must stay inside the neighbouring chunk, so the
 // 3x3 plans a chunk reads always hold every owner of its cells and vertices.
 if (2 * world.largest + blend + 1 >= size) throw Error('World pack: structure radius too large for 32-cell chunks');
@@ -64,6 +78,19 @@ function building(seed:number, p:Placement) {
   return result ?? undefined;
 }
 
+const towers = new Map<string, Tower | null>();
+function tower(seed:number, p:Placement) {
+  const key = seed + '|' + p.id + '|' + p.seed;
+  if (towers.has(key)) return towers.get(key) ?? undefined;
+  const def = world.byId.get(p.id)!.tower!;
+  const result = towerLayout(world.pack.tilesets[def.tileset], def.width, def.depth, def.storeys, p.seed, shapeOf) ?? null;
+  if (towers.size >= 64) towers.delete(towers.keys().next().value!);
+  towers.set(key, result);
+  return result ?? undefined;
+}
+// A tower stands on whole cubes, so its ground is levelled to a whole cell.
+const groundOf = (p:Placement) => Math.round(p.height);
+
 // Every placement whose cells or levelling can reach chunk (cx,cz).
 function placements(seed:number, cx:number, cz:number) {
   const field = terrain(seed);
@@ -73,7 +100,11 @@ function placements(seed:number, cx:number, cz:number) {
   return out;
 }
 
-export type Region = {name:string,kind:string,minX:number,minZ:number,maxX:number,maxZ:number};
+// kind 'wfc' is a building; kind 'tower' also gives the height of its ground
+// (base) and its storeys, so a cube at height y is on storey
+// floor((y - base) / storeyHeight).
+export type Region = {name:string,kind:string,minX:number,minZ:number,maxX:number,maxZ:number,
+  base?:number,storeys?:number,storeyHeight?:number};
 
 // One tile per cell: clients reject a chunk with two. plan() lists every parent
 // before its children, so a parent keeps a cell it shares with a child.
@@ -81,21 +112,50 @@ export function materialize(roomId:string, seed:number, cx:number, cz:number) {
   if (!rooms.includes(roomId)) throw Error('Unknown survey');
   const raw = terrain(seed);
   const tiles:Tile[] = [];
+  const cubes:Cube[] = [];
   const regions:Region[] = [];
   const flats:{x:number,z:number,radius:number,height:number}[] = [];
   const taken = new Set<string>();
+  // A column holds flat tiles or cubes, never both: the first owner keeps it.
+  const stacked = new Map<string,string>();
   const x0 = cx*size, z0 = cz*size, x1 = x0+size-1, z1 = z0+size-1;
   function emit(id:number, x:number, z:number, turns:number) {
     if (x<x0 || x>x1 || z<z0 || z>z1) return;
-    if (!definitions.has(id)) throw Error('Unknown tile');
+    const d = definitions.get(id);
+    if (!d || d.shape) throw Error('Unknown tile');
     if (taken.has(x+','+z)) return;
     taken.add(x+','+z);
     tiles.push({id,x,z,turns:turns&3});
   }
+  function emitCube(id:number, x:number, y:number, z:number, turns:number, owner:string) {
+    if (x<x0 || x>x1 || z<z0 || z>z1) return;
+    if (!definitions.get(id)?.shape) throw Error('Unknown cube');
+    const column = x+','+z, key = column+','+y;
+    if (taken.has(column) && stacked.get(column)!==owner) return;
+    if (taken.has(key)) return;
+    taken.add(column); taken.add(key); stacked.set(column, owner);
+    cubes.push({id,x,y,z,turns:turns&3});
+  }
   for (const p of placements(seed,cx,cz)) {
     const def = world.byId.get(p.id)!;
-    if (def.flatten) flats.push({x:p.x,z:p.z,radius:p.radius,height:p.height});
-    if (def.build) {
+    if (def.flatten) flats.push({x:p.x,z:p.z,radius:p.radius,height:def.tower ? groundOf(p) : p.height});
+    if (def.tower) {
+      const t = tower(seed,p);
+      if (!t) continue;
+      const ox = Math.floor(t.width/2), oz = Math.floor(t.depth/2), base = groundOf(p);
+      let minX=Infinity, minZ=Infinity, maxX=-Infinity, maxZ=-Infinity;
+      for (const corner of [[0,0],[t.width-1,0],[0,t.depth-1],[t.width-1,t.depth-1]]) {
+        const c = transform(p, corner[0]-ox, corner[1]-oz);
+        minX=Math.min(minX,c.x); maxX=Math.max(maxX,c.x); minZ=Math.min(minZ,c.z); maxZ=Math.max(maxZ,c.z);
+      }
+      if (maxX>=x0 && minX<=x1 && maxZ>=z0 && minZ<=z1)
+        regions.push({name:def.name,kind:'tower',minX,minZ,maxX,maxZ,base,storeys:t.storeys,storeyHeight:t.storeyHeight});
+      const owner = p.id+':'+p.x+':'+p.z;
+      for (const c of t.cubes) {
+        const at = transform(p, c.x-ox, c.z-oz);
+        emitCube(c.id, at.x, base+c.y, at.z, c.turns+p.turns, owner);
+      }
+    } else if (def.build) {
       const lay = building(seed,p);
       if (!lay) continue;
       const ox = Math.floor(lay.width/2), oz = Math.floor(lay.depth/2);
@@ -127,8 +187,9 @@ export function materialize(roomId:string, seed:number, cx:number, cz:number) {
     }
     return h + (target-h)*weight;
   }};
+  // Old worlds keep their exact payload: cubes appear only when there are some.
   return JSON.stringify({format:catalog.format,catalog:hash,roomId,seed,cx,cz,
-    heights:heights(shaped,cx,cz,size),tiles,regions});
+    heights:heights(shaped,cx,cz,size),tiles,regions,...(cubes.length ? {cubes} : {})});
 }
 
 export type Position = {roomId:string, x:number, z:number};
@@ -141,10 +202,21 @@ export function windowFor(p:Position) {
   return rows;
 }
 
-export function tilesOf(payload:string):Tile[] {
-  const chunk=JSON.parse(payload) as {format:number,catalog:string,tiles:Tile[]};
+type Payload = {format:number,catalog:string,tiles:Tile[],cubes?:Cube[],regions:Region[]};
+function parse(payload:string):Payload {
+  const chunk=JSON.parse(payload) as Payload;
   if(chunk.format!==catalog.format || chunk.catalog!==hash) throw Error('Collision contract mismatch');
-  return chunk.tiles;
+  return chunk;
+}
+
+// The cell grid's view of a chunk, for everything that moves a cell at a
+// time (creatures, rules, cardinal steps): flat tiles, and a tower's blocks
+// as one-cell footprints whatever storey they are on.
+export function tilesOf(payload:string):Tile[] {
+  const chunk=parse(payload);
+  const blocks=(chunk.cubes ?? []).filter(c=>definitions.get(c.id)!.shape==='block')
+    .map(c=>({id:c.id,x:c.x,z:c.z,turns:0}));
+  return blocks.length ? chunk.tiles.concat(blocks) : chunk.tiles;
 }
 
 export function blocked(payload:string,x:number,z:number) {
@@ -158,7 +230,7 @@ export function solidCells(payload:string):Set<string> {
   let cells = solids.get(payload);
   if (cells) return cells;
   cells = new Set();
-  for (const p of tilesOf(payload)) {
+  for (const p of parse(payload).tiles) {
     const d = definitions.get(p.id)!;
     if (!(d.solidHeight > 0)) continue;
     const rotated = (p.turns&1)!==0, hx = rotated?d.halfZ:d.halfX, hz = rotated?d.halfX:d.halfZ;
@@ -172,10 +244,51 @@ export function solidCells(payload:string):Set<string> {
 export function solid(tiles:Tile[],x:number,z:number) {
   return tiles.some(p=>{
     const d=definitions.get(p.id)!;
+    if (d.shape) return d.shape==='block' && p.x===x && p.z===z;
     const rotated=(p.turns&1)!==0;
     return d.solidHeight>0 && Math.abs(x-p.x)<=(rotated?d.halfZ:d.halfX)
       && Math.abs(z-p.z)<=(rotated?d.halfX:d.halfZ);
   });
+}
+
+// What standing on cubes needs from a chunk payload (walk.ts Columns): the
+// towers over it and, for each cell holding cubes, their spans from the
+// bottom up. Read once per payload, like solidCells.
+export type Towers = {regions:Region[], spans:Map<string,Span[]>};
+const columns = new Map<string, Towers>();
+export function towersOf(payload:string):Towers {
+  let t = columns.get(payload);
+  if (t) return t;
+  const chunk = parse(payload);
+  t = {regions:(chunk.regions ?? []).filter(r=>r.kind==='tower'), spans:new Map()};
+  for (const c of chunk.cubes ?? []) {
+    const key = c.x+','+c.z;
+    let list = t.spans.get(key);
+    if (!list) t.spans.set(key, list = []);
+    list.push(spanOf(c));
+  }
+  if (columns.size >= 64) columns.delete(columns.keys().next().value!);
+  columns.set(payload, t);
+  return t;
+}
+
+/** The heights a body can stand at on cell (x, z) of a chunk payload, lowest
+ * first, if the cell is inside a tower (walk.ts floors); undefined on open
+ * terrain, where things stand on the ground as before. */
+export function floorsAt(payload:string, x:number, z:number):number[] | undefined {
+  const t = towersOf(payload);
+  const r = t.regions.find(r => x>=r.minX && x<=r.maxX && z>=r.minZ && z<=r.maxZ);
+  return r ? floors({base:r.base!, spans:t.spans.get(x+','+z) ?? []}, x, z) : undefined;
+}
+
+// The part of a cube column one placed object fills.
+const ramps = [[0,1],[-1,0],[0,-1],[1,0]];
+export function spanOf(c:Cube):Span {
+  const d = definitions.get(c.id)!;
+  if (d.shape==='block') return {lo:c.y, hi:c.y+d.height!};
+  if (d.shape==='floor') return {lo:c.y-SLAB, hi:c.y};
+  const [dx,dz] = ramps[c.turns&3];
+  return {lo:c.y, hi:c.y+1, ramp:{x:c.x, z:c.z, dx, dz}};
 }
 
 export type Chunk = {key:string,roomId:string,payload:string};
