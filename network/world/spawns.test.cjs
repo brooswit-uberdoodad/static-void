@@ -18,7 +18,7 @@ const options = {}
 for (let i = 0; i < args.length; i += 2) options[args[i].replace(/^--/, '')] = args[i + 1]
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'spawns-'))
 stage(out, options)
-const program = ts.createProgram(['survey', 'walk', 'spawns', 'pack'].map(f => out + '/src/' + f + '.ts'),
+const program = ts.createProgram(['survey', 'walk', 'items', 'spawns', 'pack'].map(f => out + '/src/' + f + '.ts'),
   {strict: true, skipLibCheck: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, outDir: out + '/check'})
 const errors = ts.getPreEmitDiagnostics(program)
 assert.equal(errors.length, 0, ts.formatDiagnostics(errors, {getCanonicalFileName: f => f, getCurrentDirectory: () => out, getNewLine: () => '\n'}))

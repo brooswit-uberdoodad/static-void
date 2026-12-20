@@ -6,17 +6,21 @@ const path = require('node:path')
 const ts = require('typescript')
 
 module.exports = function testModule(out) {
-  const rows = name => {
+  // autoInc: an inserted key of 0n takes the next number, as SpacetimeDB does.
+  const rows = (name, autoInc) => {
     const data = new Map()
+    let next = 0n
     return {iter:()=>data.values(), [name]:{
       find:key=>data.get(key), delete:key=>data.delete(key),
       update:r=>{assert(data.has(r[name])); data.set(r[name],r)}
-    }, insert:r=>{assert(!data.has(r[name])); data.set(r[name],r)},
+    }, insert:r=>{
+      if (autoInc && r[name]===0n) r={...r,[name]:++next}
+      assert(!data.has(r[name])); data.set(r[name],r); return r},
       delete:r=>data.delete(r[name]), count:()=>data.size}
   }
   const db = {explorer:rows('identity'),chunk:rows('key'),player:rows('identity'),lastTile:rows('identity'),
     entity:rows('roomId'),entityClock:rows('roomId'),reaction:rows('roomId'),room:rows('roomId'),
-    motion:rows('identity'),pace:rows('identity'),npc:rows('key')}
+    motion:rows('identity'),pace:rows('identity'),item:rows('id',true),stance:rows('identity'),npc:rows('key')}
   const last = (...args)=>args.at(-1)
   const column = new Proxy({}, {get:()=>()=>column})
   const server = {
@@ -36,6 +40,9 @@ module.exports = function testModule(out) {
   // runs the current adapter against that previous module too).
   const walkJs=path.join(out,'check/walk.js')
   const walk=fs.existsSync(walkJs)?require(walkJs):undefined
+  // Likewise a build from before items has no items.js.
+  const itemsJs=path.join(out,'check/items.js')
+  const items=fs.existsSync(itemsJs)?require(itemsJs):undefined
   const rules={}
   const rulesJs=ts.transpileModule(fs.readFileSync(path.join(out,'src/rules.ts'),'utf8'),
     {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText
@@ -45,6 +52,7 @@ module.exports = function testModule(out) {
     if(id==='./rules')return rules
     if(id==='./walk'&&walk)return walk
     if(id==='./spawns')return require(path.join(out,'check/spawns.js'))
+    if(id==='./items'&&items)return items
     assert.equal(id,'./survey')
     return survey
   },api)
@@ -62,5 +70,5 @@ module.exports = function testModule(out) {
   const databaseIdentity={isEqual:id=>id===databaseIdentity}
   const timer=micros=>({db,from,sender:databaseIdentity,databaseIdentity,connectionId:null,
     timestamp:{microsSinceUnixEpoch:micros}})
-  return {api, client, timer, db, survey, rules, walk}
+  return {api, client, timer, db, survey, rules, walk, items}
 }

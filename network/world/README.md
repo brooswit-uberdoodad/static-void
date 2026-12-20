@@ -45,6 +45,56 @@ chunks loaded around the room's players.
   adapter against these reducers, walks the host to a blocked cell, and checks
   that the same host stays and then moves. Its onError disconnects, as Unity does.
 
+## Items and weapon kits
+
+A game opts in by exporting item data from its `rules.ts` (see
+`fixtures/item-rules.ts`); without an `items` export the module has no items
+and nothing below runs. `items.ts` holds the checks; it never copies an item.
+
+* `items`: item id → `{slots?, hand?, dual?, equipment?, twoHandedEquipment?, pierce?, cleave?}`.
+  `slots` are armour and accessory slots from `equipmentSlots` (a quiver goes
+  in an ammo slot and is never held). `hand` is how it is held in a weapon kit:
+  `one`, `versatile` (one hand, or two while the off hand is empty), `two` (the
+  off hand stays empty; a bow, a great axe) or `off` (off hand only, a shield).
+  `dual` lets a one-handed weapon sit in the off hand beside another dual
+  weapon (two knives, two swords). `equipment` is the name `primaryAction`
+  sees while the item is drawn in the main hand. `pierce` (how many targets a
+  sweep or arrow passes through before it stops at the next; 0 hits one) and
+  `cleave` (how far the swing's angle widens past the narrow front arc; 0 is
+  the baseline) are whole numbers 0 to 16 kept for the game's combat rules;
+  this module only checks them.
+* `equipmentSlots` (armour and accessories), `backpackSize` (1 to 64, default
+  24) and `roomItems(origin, ground)`: items lying on open ground when a room
+  is hosted or moves to a new world (at most 32).
+* Every item is one row in the private `item` table: `owner` (holder's
+  identity in hex, empty on the ground), `slot` (`''` on the ground, `pack:N`,
+  an armour slot, or `kit0.mainHand`, `kit0.offHand`, `kit1.mainHand`,
+  `kit1.offHand`) and `x,z` where it lies. Picking up, dropping and moving only
+  change that row, in one transaction, so an item can never be in two places.
+  `items.test.cjs` races two players through thousands of requests to check it.
+* Reducers: `pickUp({itemId})` (within 1.5 cells of where the player stands,
+  into the first free backpack place; the first request the server runs wins),
+  `moveItem({itemId,to})` (an item already in `to` swaps into the old place;
+  the whole layout must stay legal: one item per slot, each in a slot it fits,
+  each kit's hands paired), `dropItem({itemId})` (onto the ground where the
+  player stands), `setKit({kit})`, `setDrawn({drawn})`, `setGrip({twoHanded})`.
+  A refused request changes nothing and is not an error, since a failed call
+  ends a browser session.
+* Two saved weapon kits. `stance` keeps the active kit, whether it is drawn and
+  each kit's grip; switching a holstered kit never draws it. `handsFree` is true
+  unless a kit with something in it is drawn: holstered weapons stay equipped
+  and leave both hands free for ledges, mantling and climbing. Movement code in
+  this module reads it with `handsFree(ctx, identity)` (true for a player with
+  no stance row). A drawn main-hand weapon is used by `actionIntent`'s primary
+  action without a loadout; otherwise the loadout's equipment is used as before.
+* Carried items follow their owner into any room they join. Worn items of a
+  player who disconnects leave the room view (`scope` `away:HEX`) and come back
+  when they return. A new host or a new world replaces only the ground items.
+* Views: `items_in_my_room` (ground items and everyone's worn and held items),
+  `my_backpack` (only my backpack) and `stance_in_my_room` (each player's
+  active kit, drawn state, grip, `twoHanded` and `handsFree`), so first- and
+  third-person views agree.
+
 ## Ownership and protocol
 
 * Server: `terrain.ts` samples a seeded gradient field in integer X/Z cells.
@@ -74,8 +124,8 @@ chunks loaded around the room's players.
   `Samples~/WorldSurvey/Tiles.json` (IDs 101–103 houses, 20 tree, 21 shrub,
   30 wreck, 40 floor). A game passes its own with `STATIC_VOID_CATALOG`. Boxes are
   centred horizontally on the tile; base is an offset from its height sample.
-  Format or asset hash mismatch rejects the frame. Independent objects, doors
-  and dropped items aren't part of the protocol.
+  Format or asset hash mismatch rejects the frame. Independent objects and doors
+  aren't part of the protocol; dropped items have their own table (above).
 * Players walk continuously; the world stays on the cell grid. A player is
   a square of half-width 0.3 cells that slides along solid cells
   (`walk.ts`). `walkIntent({sequence,mx,mz})` is one 50 ms tick: a
@@ -172,8 +222,11 @@ revision. A chunk that arrives in the room adds its NPCs; one that leaves takes
 them away; a world switch replaces them all. `npcs_in_my_room` shows them to
 the room. The Unity client subscribes to that view on its own query set (an
 older server fails only that one) and draws each NPC as a capsule on its cell,
-tinted by stance (`StaticVoidReplicatedMovement`); `StaticVoidRoomSession.Npcs`
-and `NpcsChanged` give a game the rows to draw its own. This pass only places
+tinted by stance (`StaticVoidReplicatedMovement`), shown only once its ground
+has loaded locally. A character set with a kind named `npc:` plus the creature
+(`npc:knight`) draws that creature as a rigged character instead;
+`StaticVoidRoomSession.Npcs` and `NpcsChanged` give a game the rows to draw its
+own. This pass only places
 them: NPCs don't move, block walking or fight yet, and a defeated NPC would
 come back when its chunk loads again.
 

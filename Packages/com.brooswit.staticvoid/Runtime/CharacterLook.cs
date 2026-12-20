@@ -1,0 +1,272 @@
+using System;
+using System.Collections.Generic;
+
+namespace StaticVoid
+{
+    // Character art as data. A game ships one character set (JSON, read with
+    // JsonUtility): voxel models, skeletal rigs, animation clips, how each item
+    // looks, and which rig each kind of character uses. Nothing here depends on
+    // UnityEngine, so the rules for what a character shows are checked without
+    // the editor (tools/world/CharacterLookCheck.cs).
+    //
+    // Coordinates: x right, y up, z forward (the way a character faces).
+    // Bone pivots, offsets and positions are in world units (one world cell is
+    // one unit); voxel model pivots are in voxels.
+
+    [Serializable]
+    public sealed class CharacterSetData
+    {
+        public int format;
+        /// Edge of one voxel, in world units. Zero means 1/16.
+        public float voxel;
+        public VoxelModelData[] models;
+        public RigData[] rigs;
+        public ClipData[] clips;
+        public ItemLookData[] items;
+        public CharacterKindData[] kinds;
+    }
+
+    /// A small voxel model. layers run bottom to top; in each layer rows are
+    /// separated by '/' and run back to front (z), and each character is one
+    /// voxel along x: '.' or ' ' is empty, any other character is a palette key.
+    /// palette entries are "k=#rrggbb". pivot is the point, in voxels, that sits
+    /// on the bone or socket.
+    [Serializable]
+    public sealed class VoxelModelData
+    {
+        public string id;
+        public float[] pivot;
+        public string[] palette;
+        public string[] layers;
+    }
+
+    /// A skeleton. Bones are listed parents first; pivot is the bone's origin in
+    /// its parent's space, rest its resting rotation (Euler degrees). Parts are
+    /// the replaceable body-part meshes, each bound to one bone; the parts and
+    /// sockets a rig lists are the only ones it supports. states maps animation
+    /// states to clip names. The engine plays idle, walk, run, crouch and
+    /// crouchWalk as locomotion, death as a held pose, and attack, hurt and
+    /// jump as one-shots over the locomotion; any other state a game names
+    /// (a swing direction, a recoil, a flinch) plays the same way through
+    /// VoxelCharacter.Play.
+    [Serializable]
+    public sealed class RigData
+    {
+        public string id;
+        public BoneData[] bones;
+        public PartData[] parts;
+        public SocketData[] sockets;
+        public StateClipData[] states;
+        /// Speeds (units per second) where walking and running start.
+        public float walkSpeed, runSpeed;
+    }
+
+    [Serializable] public sealed class BoneData { public string name, parent; public float[] pivot, rest; }
+    [Serializable] public sealed class PartData { public string name, bone, model; public float[] offset; }
+    [Serializable] public sealed class SocketData { public string name, bone; public float[] offset, rotation; }
+    [Serializable] public sealed class StateClipData { public string state, clip; }
+
+    /// Keyframes for bones by name, so one clip serves every rig with those
+    /// bones. rotations holds three Euler degrees per key, applied on top of the
+    /// bone's rest rotation; positions (optional) three offsets per key.
+    [Serializable]
+    public sealed class ClipData
+    {
+        public string name;
+        public bool loop;
+        public float length;
+        public TrackData[] tracks;
+    }
+
+    [Serializable] public sealed class TrackData { public string bone; public float[] times, rotations, positions; }
+
+    /// How one item looks. parts replaces body-part meshes while it is worn
+    /// (model "" hides the part). held is the model shown in a hand socket,
+    /// grip 1 or 2 hands (0: never held). socket/offSocket are the sockets used
+    /// in the main or off hand (defaults grip.r and grip.l); holster/holsterOff
+    /// where it hangs while the kit is holstered.
+    [Serializable]
+    public sealed class ItemLookData
+    {
+        public string id;
+        public PartSwapData[] parts;
+        public string held;
+        public int grip;
+        public string socket, offSocket, holster, holsterOff;
+    }
+
+    [Serializable] public sealed class PartSwapData { public string part, model; }
+
+    /// Which rig a kind of character uses ("player", "viewmodel", or a game's
+    /// NPC kind), and items it shows when the server names none for it.
+    [Serializable]
+    public sealed class CharacterKindData
+    {
+        public string kind, rig;
+        public string[] worn;
+        public string mainHand, offHand;
+        public int grip;
+        public bool drawn;
+        /// Viewmodel only: where the arms sit in front of the camera.
+        public float[] offset;
+    }
+
+    /// What one character is wearing and holding: replicated item ids only.
+    /// mainHand and offHand are the active kit's items whether drawn or not;
+    /// drawn says whether they are in the hands or holstered. grip 2 is a
+    /// two-handed hold (offHand then empty).
+    public sealed class CharacterLook
+    {
+        public string[] worn = Array.Empty<string>();
+        public string mainHand = string.Empty, offHand = string.Empty;
+        public int grip = 1;
+        public bool drawn = true;
+
+        public bool SameAs(CharacterLook other)
+        {
+            if (other == null || mainHand != other.mainHand || offHand != other.offHand ||
+                grip != other.grip || drawn != other.drawn || worn.Length != other.worn.Length) return false;
+            for (int i = 0; i < worn.Length; i++) if (worn[i] != other.worn[i]) return false;
+            return true;
+        }
+
+        /// The replicated slot list: space-separated "slot:item" (or bare item) tokens.
+        public static string[] ParseWorn(string worn)
+        {
+            if (string.IsNullOrEmpty(worn)) return Array.Empty<string>();
+            var ids = new List<string>();
+            foreach (var token in worn.Split(new[] { ' ', ',' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var colon = token.IndexOf(':');
+                var id = colon >= 0 ? token.Substring(colon + 1) : token;
+                if (id.Length > 0) ids.Add(id);
+            }
+            return ids.ToArray();
+        }
+
+        /// A server that still sends one equipment string ("bow", or several ids
+        /// separated by spaces): the first id that can be held is drawn in the
+        /// main hand, everything else is worn.
+        public static CharacterLook FromEquipment(string equipment, IReadOnlyDictionary<string, ItemLookData> items)
+        {
+            var look = new CharacterLook();
+            var worn = new List<string>();
+            foreach (var id in ParseWorn(equipment))
+            {
+                if (look.mainHand.Length == 0 && items != null && items.TryGetValue(id, out var item) && item.grip > 0)
+                {
+                    look.mainHand = id;
+                    look.grip = item.grip;
+                }
+                else worn.Add(id);
+            }
+            look.worn = worn.ToArray();
+            return look;
+        }
+
+        public static CharacterLook FromKind(CharacterKindData kind)
+        {
+            var look = new CharacterLook();
+            if (kind == null) return look;
+            look.worn = kind.worn ?? Array.Empty<string>();
+            look.mainHand = kind.mainHand ?? string.Empty;
+            look.offHand = kind.offHand ?? string.Empty;
+            look.grip = kind.grip == 2 ? 2 : 1;
+            look.drawn = kind.drawn || (look.mainHand.Length == 0 && look.offHand.Length == 0);
+            return look;
+        }
+    }
+
+    public static class CharacterLookResolver
+    {
+        public const string MainSocket = "grip.r", OffSocket = "grip.l";
+
+        /// Which model each of the rig's parts and sockets shows for this look.
+        /// Parts start from the rig's own models; worn items replace only parts
+        /// the rig lists, in order (a later item wins). Held items go to sockets
+        /// the rig lists, or nowhere. Unknown item ids are skipped: a client
+        /// shows what it has assets for. The skeleton is never part of the answer.
+        public static void Resolve(RigData rig, IReadOnlyDictionary<string, ItemLookData> items, CharacterLook look,
+                                   Dictionary<string, string> parts, Dictionary<string, string> sockets)
+        {
+            parts.Clear();
+            sockets.Clear();
+            if (rig == null) return;
+            var socketNames = new HashSet<string>();
+            foreach (var socket in rig.sockets ?? Array.Empty<SocketData>())
+                if (!string.IsNullOrEmpty(socket?.name)) socketNames.Add(socket.name);
+            foreach (var part in rig.parts ?? Array.Empty<PartData>())
+                if (!string.IsNullOrEmpty(part?.name)) parts[part.name] = part.model ?? string.Empty;
+            if (look == null || items == null) return;
+            foreach (var id in look.worn ?? Array.Empty<string>())
+            {
+                if (string.IsNullOrEmpty(id) || !items.TryGetValue(id, out var item)) continue;
+                foreach (var swap in item.parts ?? Array.Empty<PartSwapData>())
+                    if (swap != null && !string.IsNullOrEmpty(swap.part) && parts.ContainsKey(swap.part))
+                        parts[swap.part] = swap.model ?? string.Empty;
+            }
+            Hold(look, look.mainHand, false, items, socketNames, sockets);
+            // A two-handed grip leaves nothing in the off hand.
+            if (look.grip != 2) Hold(look, look.offHand, true, items, socketNames, sockets);
+        }
+
+        private static void Hold(CharacterLook look, string id, bool off, IReadOnlyDictionary<string, ItemLookData> items,
+                                 HashSet<string> socketNames, Dictionary<string, string> sockets)
+        {
+            ItemLookData item;
+            if (string.IsNullOrEmpty(id) || !items.TryGetValue(id, out item) || string.IsNullOrEmpty(item.held)) return;
+            string socket;
+            if (look.drawn) socket = off ? Or(item.offSocket, OffSocket) : Or(item.socket, MainSocket);
+            else socket = off ? Or(item.holsterOff, item.holster) : item.holster;
+            if (string.IsNullOrEmpty(socket) || !socketNames.Contains(socket) || sockets.ContainsKey(socket)) return;
+            sockets[socket] = item.held;
+        }
+
+        private static string Or(string value, string fallback) => string.IsNullOrEmpty(value) ? fallback : value;
+
+        public static Dictionary<string, ItemLookData> Index(ItemLookData[] items)
+        {
+            var index = new Dictionary<string, ItemLookData>();
+            foreach (var item in items ?? Array.Empty<ItemLookData>())
+                if (!string.IsNullOrEmpty(item?.id)) index[item.id] = item;
+            return index;
+        }
+    }
+    /// One player's row between two snapshots, for CharacterEvents.
+    public struct PlayerStep
+    {
+        public string identity;
+        /// False the first time a player is seen: nothing to compare yet.
+        public bool known;
+        public uint actionSeqBefore, actionSeq, health;
+        /// Equipment, loadout or manual choice changed: a selection, not a swing.
+        public bool lookChanged;
+    }
+
+    /// Which one-shot states the server has confirmed. actionSeq only says the
+    /// server took a request, including one it refused during attack recovery,
+    /// so a press alone never plays an attack. A creature losing health is the
+    /// server's word that a swing landed. The server writes the swinger's
+    /// actionSeq and the creature's health in one transaction, and the client
+    /// applies a transaction whole, so both show in the same snapshot.
+    public static class CharacterEvents
+    {
+        /// The player whose swing this snapshot confirms, or null: a creature
+        /// was hit and exactly one living player's request advanced without a
+        /// change of equipment. Two such players at once can't be told apart,
+        /// so neither plays. A swing that misses has no server signal yet and
+        /// plays nothing.
+        public static string ConfirmedSwing(IReadOnlyList<PlayerStep> players, bool creatureHit)
+        {
+            if (!creatureHit || players == null) return null;
+            string who = null;
+            foreach (var p in players)
+            {
+                if (!p.known || p.actionSeq <= p.actionSeqBefore || p.health == 0 || p.lookChanged) continue;
+                if (who != null) return null;
+                who = p.identity;
+            }
+            return who;
+        }
+    }
+}
