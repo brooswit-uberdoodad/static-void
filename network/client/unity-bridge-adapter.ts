@@ -243,7 +243,7 @@ function unsubscribeNpcs(session?: Session) {
 
 function subscribeNpcs(session: Session, current: () => boolean) {
   unsubscribeNpcs(session);
-  if (!session.connection.db.npcsInMyRoom || !session.callbacks.onNpcs) return;
+  if (!session.callbacks.onNpcs || !session.connection.db?.npcsInMyRoom) return;
   try {
     session.npcs = session.connection.subscriptionBuilder()
       .onApplied(() => { if (current()) emitNpcs(session); })
