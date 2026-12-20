@@ -1165,7 +1165,10 @@ export const swingIntent = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32(),
   const now = ctx.timestamp.microsSinceUnixEpoch;
   if (!rules.sweepHit || !actor.health || now < lease.readyAt || !Number.isInteger(ax) || !Number.isInteger(az) ||
       !Number.isInteger(strafe) || Math.abs(ax) > 1_000_000 || Math.abs(az) > 1_000_000 || Math.abs(strafe) > 1) return;
-  const weapon = wielded(ctx, actor.identity) ?? (actor.loadout ? actor.equipment : undefined);
+  // A drawn kit's weapon swings as it is; otherwise the loadout's equipment,
+  // unless the game's weapons come only from kits (kitsOnly): then a
+  // holstered player swings nothing, even with an old loadout kept on a resume.
+  const weapon = wielded(ctx, actor.identity) ?? (rules.kitsOnly || !actor.loadout ? undefined : actor.equipment);
   if (!weapon) return;
   if (sweepRules.cooldownMicros > 0n) ctx.db.explorer.identity.update({...lease,readyAt:now+sweepRules.cooldownMicros});
   const {roomId} = actor;

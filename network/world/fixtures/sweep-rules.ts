@@ -73,3 +73,5 @@ export function sweepHit(attacker:Cell & {equipment:string}, target:Victim, _gro
   swept.push({attacker:attacker.equipment, target});
   return target.kind === 'npc' && target.stance === 'friendly' ? undefined : 1;
 }
+// Weapons only from drawn kits, as an opt-in game has it.
+export const kitsOnly = true;

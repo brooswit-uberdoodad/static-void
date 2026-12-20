@@ -97,20 +97,30 @@ export function sweep(at:{x:number, z:number}, facing:{x:number, z:number}, side
     listed.add(t.key);
     const dx = t.x - at.x, dz = t.z - at.z, distance = Math.hypot(dx, dz);
     if (distance - t.radius > reach) continue;
+    // The blade is a segment from the attacker out to `reach`, never a ray:
+    // `width` is how far either side of the target's own angle any part of
+    // it still touches the target's circle. Within reach of the tangent
+    // points that is the silhouette; beyond, only the blade's tip touches.
     let p:number, width:number;
     if (distance <= t.radius || distance < 1e-9) { p = 0; width = 0; }
     else {
       p = progress(side, arc, angleRight(fx, fz, dx, dz));
-      width = Math.asin(Math.min(1, t.radius / distance)) * DEG;
+      const r = t.radius, tangent = Math.sqrt(distance * distance - r * r);
+      width = tangent <= reach
+        ? Math.asin(Math.min(1, r / distance)) * DEG
+        : Math.acos(Math.max(-1, Math.min(1, (distance * distance + reach * reach - r * r) / (2 * distance * reach)))) * DEG;
     }
     if (p + width < 0 || p - width > arc) continue;
     const first = Math.max(0, p - width);
     if (first > wall) continue;
-    // Behind something solid: the blade can't reach it.
+    // Behind something solid: check the ray the blade is on when it first
+    // touches, out to where it enters the target's circle.
     if (distance > t.radius) {
-      const d = direction(fx, fz, angleAt(side, arc, Math.min(arc, Math.max(0, p))));
-      const near = Math.max(0, distance - t.radius);
-      if (clear(d.x, d.z, near) < near) continue;
+      const d = direction(fx, fz, angleAt(side, arc, first));
+      const off = (p - first) / DEG, along = distance * Math.cos(off), across = distance * Math.sin(off);
+      const enter = along - Math.sqrt(Math.max(0, t.radius * t.radius - across * across));
+      const near = Math.max(0, Math.min(reach, enter));
+      if (near > 0 && clear(d.x, d.z, near) < near) continue;
     }
     contacts.push({key:t.key, p:first, distance});
   }

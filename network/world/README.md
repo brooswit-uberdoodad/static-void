@@ -84,7 +84,11 @@ chunks loaded around the room's players.
   Bash control and the stance only, not damage taken.
 * The front-arc melee sweep, `swingIntent(sequence, ax, az, strafe)` (only
   for a game that exports `sweepHit`; without it `actionIntent` stays the
-  swing). The blade crosses a narrow arc in front of the facing `ax, az`:
+  swing). A drawn kit's weapon swings, else the loadout's equipment; with
+  `kitsOnly` only a drawn kit does, so a holstered player swings nothing.
+  The blade, a segment from the attacker out to `reach`, crosses a narrow
+  arc in front of the facing `ax, az`; a target counts where some blade
+  position touches it, so at the edge of reach only the tip does:
   standing or moving forward the swings alternate right to left, then left
   to right, starting right to left; `strafe` -1 (strafing left) makes every
   swing right to left and 1 makes every swing left to right. The server

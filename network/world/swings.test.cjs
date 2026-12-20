@@ -77,6 +77,15 @@ assert.deepEqual([s0.x,s0.z],[2,0],'the slime starts east of the start')
 // slime hard right (outside the narrow arc, inside a cleaved one).
 goTo(b,2,1); goTo(c,1,1); goTo(d,0,1)
 wield('sword'); api.setDrawn(a,{drawn:true}); goTo(a,1,0)
+// Kits only (kitsOnly): holstered, an old loadout string (as a resume can
+// keep) swings nothing; the sequence is spent and no swing is recorded.
+api.setDrawn(a,{drawn:false})
+db.player.identity.update({...me(a),loadout:1,equipment:'sword'})
+const holsteredSeq=me(a).actionSeq
+assert.equal(swing(),undefined,'a holstered player never swings a loadout weapon')
+assert.equal(me(a).actionSeq,holsteredSeq+1); assert.deepEqual([health(b),health(c),health(d)],[4,4,4])
+db.player.identity.update({...me(a),loadout:0,equipment:''})
+api.setDrawn(a,{drawn:true})
 
 // Pierce 0: R→L meets B first and stops on it; the next strike is L→R and
 // meets D first. Each hit takes 1.
@@ -169,4 +178,4 @@ api.leave(a)
 assert.equal(db.swing.identity.find(a.sender),undefined)
 assert.equal(api.swingsInMyRoom(e).length,0)
 
-console.log('PASS swings: R→L then L→R from R→L, strafing forces the side, contacts in sweep order across players, the slime and NPCs, Pierce 0/1/3 hit 1/2/up to 4, only on the same floor, Cleave widens the arc on its own, both together, friendly NPCs pass by, recovery, damage and downed, replicated swing row, leave')
+console.log('PASS swings: R→L then L→R from R→L, strafing forces the side, contacts in sweep order across players, the slime and NPCs, Pierce 0/1/3 hit 1/2/up to 4, kit only (no loadout fallback), only on the same floor, Cleave widens the arc on its own, both together, friendly NPCs pass by, recovery, damage and downed, replicated swing row, leave')

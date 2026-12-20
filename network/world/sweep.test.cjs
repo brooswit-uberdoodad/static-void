@@ -85,9 +85,33 @@ r=sweep(at,north,'lr',120,1.5,5,[t('a',0.5,1)],wallLeft)
 assert.deepEqual(r.hits,[]); assert.equal(r.reason,'wall'); assert.equal(r.stop,0)
 // A target straight behind a low wall in front is out of reach, but the
 // blade still sweeps where the wall isn't within reach.
-const thin=(dx,dz,distance)=>Math.abs(dx)<0.2 && dz>0 ? Math.min(distance,0.5) : distance
+// The wall is a real slab at z = 0.5, |x| < 0.2: a ray meets it where it
+// crosses that line.
+const thin=(dx,dz,distance)=>dz>0 && Math.abs(dx*0.5/dz)<0.2 ? Math.min(distance,0.5/dz) : distance
 r=sweep(at,north,'rl',60,1.5,5,[t('hid',0,1.2)],thin)
 assert.deepEqual(r.hits,[])
+
+// The blade is a finite segment, not a ray. At the edge of reach a target
+// whose silhouette crosses into the arc but which no blade position touches
+// is missed: 1.89 cells away at +40°, radius 0.4, with a 60° arc and 1.5 reach
+// the nearest any blade gets is about 0.49 cells from its centre.
+const fat=(key,x,z)=>({key,x,z,radius:0.4})
+const polar=(key,deg,d)=>fat(key,d*Math.sin(deg*Math.PI/180),d*Math.cos(deg*Math.PI/180))
+r=sweep(at,north,'rl',60,1.5,0,[polar('edge',40,1.89)],open)
+assert.deepEqual(r.hits,[],'no blade position reaches an edge target'); assert.equal(r.reason,'end')
+// Straight ahead the tip still reaches a target whose near side is in reach.
+assert.deepEqual(sweep(at,north,'rl',60,1.5,0,[polar('tip',0,1.8)],open).hits,['tip'])
+// Near max range only the tip touches, and later than the silhouette says:
+// a nearer target the blade really reaches first takes Pierce 0's hit.
+r=sweep(at,north,'rl',60,1.5,0,[polar('far',20,1.85),polar('near',5,1)],open)
+assert.deepEqual(r.hits,['near'],'first real contact wins near max range')
+r=sweep(at,north,'rl',60,1.5,1,[polar('far',20,1.85),polar('near',5,1)],open)
+assert.deepEqual(r.hits,['near','far'])
+// Obstruction is checked on the ray the blade is on when it first touches:
+// a post on the line to the target's centre doesn't hide its near edge.
+const post=(dx,dz,distance)=>Math.abs(Math.atan2(dx,dz)*180/Math.PI-10)<5 ? Math.min(distance,0.4) : distance
+r=sweep(at,north,'rl',60,1.5,0,[t('edge-seen',1*Math.sin(Math.PI/18),1*Math.cos(Math.PI/18))],post)
+assert.deepEqual(r.hits,['edge-seen']); assert.equal(r.reason,'pierce')
 
 // Facing any way: rotate the whole picture and the order holds.
 r=sweep({x:5,z:5},{x:1,z:0},'rl',100,1.5,5,[t('right',6,4.5),t('left',6,5.5)],open)
@@ -95,4 +119,4 @@ assert.deepEqual(r.hits,['right','left'],'facing +x, -z is on the right')
 // No facing reads as +z.
 assert.deepEqual(sweep(at,{x:0,z:0},'rl',100,1.5,5,row,open).hits,['a','b','c'])
 
-console.log('PASS sweep.ts: sides alternate from R→L, strafing forces them, contacts in sweep order, Pierce N hits N+1 and stops, Cleave widens only the arc, walls stop the blade and hide targets, any facing')
+console.log('PASS sweep.ts: sides alternate from R→L, strafing forces them, contacts in sweep order, Pierce N hits N+1 and stops, Cleave widens only the arc, walls stop the blade and hide targets, finite blade at the edge of reach, first real contact near max range, obstruction on the contact ray, any facing')
