@@ -1,0 +1,148 @@
+// Items: one record per item instance, so picking up, dropping and moving an
+// item only ever changes where that one record says it is. Nothing here copies
+// an item. index.ts stores the records and calls these checks; a game supplies
+// its item definitions as data in rules.ts (see README "Items and weapon kits").
+//
+// Places an item can be:
+//   ''              on the ground in its room, at x,z
+//   'pack:N'        in its owner's backpack, N from 0 to backpackSize-1
+//   an armour slot  one of the game's equipmentSlots ('head', 'feet', 'ammo', ...)
+//   'kitK.mainHand' / 'kitK.offHand'  a hand of saved weapon kit K (0 or 1)
+
+// How an item is held, when it is held at all.
+//   one        a one-handed weapon (main hand; off hand too when dual)
+//   versatile  a one-handed weapon that may switch to a two-handed grip when the
+//              off hand is empty
+//   two        two-handed (a great axe, a bow): the off hand must stay empty
+//   off        off hand only, like a shield
+export type Hand = 'one' | 'versatile' | 'two' | 'off';
+export type ItemDef = {
+  // Armour and accessory slots the item fits, from the game's equipmentSlots.
+  slots?: string[];
+  // How it is held in a weapon kit. Leave out for items that are never held.
+  hand?: Hand;
+  // A one-handed weapon that may also go in the off hand beside another dual
+  // weapon: two knives, two swords.
+  dual?: boolean;
+  // The name the game's primaryAction sees while it is drawn in the main hand,
+  // and optionally another for a two-handed grip.
+  equipment?: string;
+  twoHandedEquipment?: string;
+};
+export type Defs = Record<string, ItemDef>;
+export type Held = {id: bigint, def: string, slot: string};
+
+export const kitCount = 2;
+export const reachCells = 1.5;
+export const maxBackpack = 64;
+export const kitSlot = (kit: number, hand: 'mainHand' | 'offHand') => 'kit' + kit + '.' + hand;
+export const packSlot = (i: number) => 'pack:' + i;
+const packIndex = (slot: string) => /^pack:(0|[1-9][0-9]?)$/.test(slot) ? Number(slot.slice(5)) : -1;
+const kitOf = (slot: string) => {
+  const m = /^kit([0-9])\.(mainHand|offHand)$/.exec(slot);
+  return m && Number(m[1]) < kitCount ? {kit: Number(m[1]), hand: m[2] as 'mainHand' | 'offHand'} : undefined;
+};
+
+// Every slot an item may name, for a game's armour slots and backpack size.
+export function validSlotName(slot: string, armour: readonly string[], backpack: number): boolean {
+  const n = packIndex(slot);
+  if (n >= 0) return n < backpack;
+  return !!kitOf(slot) || armour.includes(slot);
+}
+
+// Does this one item fit this slot, on its own?
+function fits(def: ItemDef | undefined, slot: string, armour: readonly string[], backpack: number): boolean {
+  if (!def || !validSlotName(slot, armour, backpack)) return false;
+  if (packIndex(slot) >= 0) return true;
+  const k = kitOf(slot);
+  if (!k) return !!def.slots?.includes(slot);
+  if (k.hand === 'mainHand') return def.hand === 'one' || def.hand === 'versatile' || def.hand === 'two';
+  return def.hand === 'off' || (!!def.dual && (def.hand === 'one' || def.hand === 'versatile'));
+}
+
+// Do a kit's two hands go together? A two-handed item keeps the off hand empty,
+// an off-hand weapon needs a dual weapon (or nothing) in the main hand.
+function pairs(main: ItemDef | undefined, off: ItemDef | undefined): boolean {
+  if (!off) return true;
+  if (main?.hand === 'two') return false;
+  if (off.hand === 'off') return true;
+  return !main || !!main.dual;
+}
+
+// Is a player's whole set of carried items a legal layout? One item per slot,
+// each item in a slot it fits, and each kit's hands paired.
+export function validLayout(defs: Defs, carried: readonly Held[], armour: readonly string[], backpack: number): boolean {
+  const used = new Set<string>();
+  for (const it of carried) {
+    if (used.has(it.slot) || !fits(defs[it.def], it.slot, armour, backpack)) return false;
+    used.add(it.slot);
+  }
+  for (let kit = 0; kit < kitCount; kit++) {
+    const at = (hand: 'mainHand' | 'offHand') => carried.find(i => i.slot === kitSlot(kit, hand));
+    const main = at('mainHand'), off = at('offHand');
+    if (!pairs(main && defs[main.def], off && defs[off.def])) return false;
+  }
+  return true;
+}
+
+// Moving one carried item to a slot. An item already there swaps into the
+// moving item's old place. Returns the new slot of every item that moves, or
+// undefined if the result would not be a legal layout.
+export function planMove(defs: Defs, carried: readonly Held[], id: bigint, to: string,
+                         armour: readonly string[], backpack: number): {id: bigint, slot: string}[] | undefined {
+  const moving = carried.find(i => i.id === id);
+  if (!moving || moving.slot === to || !validSlotName(to, armour, backpack)) return;
+  const occupant = carried.find(i => i.slot === to);
+  const changes = [{id, slot: to}, ...(occupant ? [{id: occupant.id, slot: moving.slot}] : [])];
+  const next = carried.map(i => ({...i, slot: changes.find(c => c.id === i.id)?.slot ?? i.slot}));
+  return validLayout(defs, next, armour, backpack) ? changes : undefined;
+}
+
+// The first free backpack place, or undefined when the backpack is full.
+export function freePack(carried: readonly Held[], backpack: number): string | undefined {
+  const used = new Set(carried.map(i => i.slot));
+  for (let n = 0; n < backpack; n++) if (!used.has(packSlot(n))) return packSlot(n);
+}
+
+// What a player holds in the active kit's hands, and how.
+export type Stance = {activeKit: number, drawn: boolean, gripMask: number};
+export function hands(defs: Defs, carried: readonly Held[], stance: Stance) {
+  const at = (hand: 'mainHand' | 'offHand') => carried.find(i => i.slot === kitSlot(stance.activeKit, hand));
+  const main = at('mainHand'), off = at('offHand');
+  const mainDef = main ? defs[main.def] : undefined;
+  // A versatile weapon takes the two-handed grip only while the off hand is empty.
+  const twoHanded = mainDef?.hand === 'two' ||
+    (mainDef?.hand === 'versatile' && !off && (stance.gripMask >> stance.activeKit & 1) === 1);
+  const empty = !main && !off;
+  return {
+    main, off, twoHanded,
+    // Holstered weapons stay equipped but leave both hands free for ledges,
+    // mantling and climbing. An empty kit leaves them free too.
+    handsFree: !stance.drawn || empty,
+    // The name primaryAction sees: only a drawn main-hand weapon counts.
+    equipment: stance.drawn && mainDef
+      ? (twoHanded && mainDef.twoHandedEquipment ? mainDef.twoHandedEquipment : mainDef.equipment)
+      : undefined,
+  };
+}
+
+// May the active kit switch its versatile weapon's grip?
+export function canGrip(defs: Defs, carried: readonly Held[], stance: Stance, twoHanded: boolean): boolean {
+  const {main, off} = hands(defs, carried, stance);
+  const def = main ? defs[main.def] : undefined;
+  return def?.hand === 'versatile' && (!twoHanded || !off);
+}
+
+// A game's item data, checked once when the module loads.
+export function checkDefs(defs: Defs, armour: readonly string[], backpack: number) {
+  if (!Number.isInteger(backpack) || backpack < 1 || backpack > maxBackpack) throw Error('backpackSize must be 1 to ' + maxBackpack);
+  if (new Set(armour).size !== armour.length) throw Error('equipmentSlots repeats a slot');
+  for (const s of armour) if (!/^[a-zA-Z][a-zA-Z0-9]{0,31}$/.test(s) || s.startsWith('kit') || s.startsWith('pack'))
+    throw Error('Invalid equipment slot ' + s);
+  for (const [id, def] of Object.entries(defs)) {
+    if (!/^[a-z0-9][a-z0-9_-]{0,47}$/.test(id)) throw Error('Invalid item id ' + id);
+    for (const s of def.slots ?? []) if (!armour.includes(s)) throw Error(id + ' names unknown slot ' + s);
+    if (def.hand && !['one', 'versatile', 'two', 'off'].includes(def.hand)) throw Error(id + ' has unknown hand ' + def.hand);
+    if (def.dual && def.hand !== 'one' && def.hand !== 'versatile') throw Error(id + ': only one-handed weapons are dual');
+  }
+}

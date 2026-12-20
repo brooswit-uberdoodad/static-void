@@ -10,7 +10,7 @@ const {createHash} = require('node:crypto')
 
 const world = __dirname
 const sample = path.join(world, '../../Packages/com.brooswit.staticvoid/Samples~/WorldSurvey')
-const sources = ['index', 'survey', 'walk', 'structures', 'terrain', 'wfc', 'building', 'pack', 'rules']
+const sources = ['index', 'survey', 'walk', 'items', 'structures', 'terrain', 'wfc', 'building', 'pack', 'rules']
 const defaults = {
   rules: path.join(world, 'rules.ts'),
   world: path.join(sample, 'World.json'),

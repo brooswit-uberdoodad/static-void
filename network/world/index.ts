@@ -3,6 +3,7 @@
 import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx} from 'spacetimedb/server';
 import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, reach, rooms, seedFor} from './survey';
 import {slide, cellOf, validInput, refill, held, TICK_MICROS, BUDGET_MICROS} from './walk';
+import {type Defs, type Held, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells} from './items';
 import * as gameRules from './rules';
 import type {Cell, Ground} from './rules';
 
@@ -11,8 +12,19 @@ type OptionalHooks = {
   // 'world' moves the room to the next seed in the world pack.
   encounterRequest?: (choice:number) => 'recover' | 'next' | 'world' | undefined;
   nextEntity?: (origin:Cell, requester:Cell, occupied:Cell[], ground:Ground) => (Cell & {health:number}) | undefined;
+  // Items (items.ts). A game without an items export has no items at all.
+  items?: Defs;
+  equipmentSlots?: readonly string[];
+  backpackSize?: number;
+  // Items lying on the ground when a room is hosted or moves to a new world.
+  roomItems?: (origin:Cell, ground:Ground) => {item:string, x:number, z:number}[];
 };
 const rules: typeof gameRules & OptionalHooks = gameRules;
+const itemsOn = !!rules.items;
+const defs:Defs = rules.items ?? {};
+const armour:readonly string[] = rules.equipmentSlots ?? [];
+const backpack = rules.backpackSize ?? 24;
+if (itemsOn) checkDefs(defs, armour, backpack);
 
 const explorer = table({name:'explorer', public:false}, {
   identity:t.identity().primaryKey(), connection:t.connectionId(), roomId:t.string(),
@@ -68,7 +80,25 @@ const motion = table({name:'motion', public:false}, motionRow());
 const pace = table({name:'pace', public:false}, {
   identity:t.identity().primaryKey(), allowance:t.u64(), at:t.u64()
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,motion,pace});
+// Items (items.ts): one row per item instance, never copied. owner is the
+// holder's identity in hex, empty on the ground. slot is '' on the ground,
+// 'pack:N', an armour slot or a weapon kit's hand. scope is what the views
+// filter on: the room for ground and worn items, 'pack:HEX' for a backpack,
+// 'away:HEX' for worn items of a player who isn't connected.
+const itemFields = () => ({
+  roomId:t.string(), def:t.string(), owner:t.string(), slot:t.string(), scope:t.string(), x:t.f64(), z:t.f64()
+});
+const item = table({name:'item', public:false}, {id:t.u64().primaryKey().autoInc(), ...itemFields()});
+// Which weapon kit a player has active, whether it is drawn, and each kit's
+// grip (bit K set: kit K's versatile weapon is held two-handed). twoHanded and
+// handsFree are worked out from these and the items, for the room to see.
+// Kept across reconnects; roomId is empty while the player is away.
+const stanceRow = () => ({
+  identity:t.identity().primaryKey(), roomId:t.string(), activeKit:t.u8().name('active_kit'), drawn:t.bool(),
+  gripMask:t.u8().name('grip_mask'), twoHanded:t.bool().name('two_handed'), handsFree:t.bool().name('hands_free')
+});
+const stance = table({name:'stance', public:false}, stanceRow());
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,motion,pace,item,stance});
 export default db;
 type Context = ReducerCtx<typeof db.schemaType>;
 type Equipped = {loadout:number, equipment:string, manualEquipment:boolean};
@@ -78,6 +108,61 @@ type Player = NonNullable<ReturnType<Context['db']['player']['identity']['find']
 const origin:Cell = {x:0, z:0};
 const same = (a:Cell, b:Cell) => a.x===b.x && a.z===b.z;
 const inRoom = (ctx:Context, roomId:string) => [...ctx.db.player.iter()].filter(p=>p.roomId===roomId);
+
+// Items (items.ts). Everything a player carries is keyed by their identity in hex.
+const hexOf = (identity:Player['identity']) => identity.toHexString();
+const carried = (ctx:Context, owner:string):Held[] =>
+  [...ctx.db.item.iter()].filter(i=>i.owner===owner).map(({id,def,slot})=>({id,def,slot}));
+const scopeFor = (owner:string, slot:string, roomId:string) => slot.startsWith('pack:') ? 'pack:'+owner : roomId;
+const noStance = {activeKit:0, drawn:false, gripMask:0};
+
+// Work out a player's grip and free hands again after their items or stance
+// change, and keep the row in their room. Without items, no row is kept.
+function refreshStance(ctx:Context, identity:Player['identity'], roomId:string, change:Partial<typeof noStance> = {}) {
+  if (!itemsOn) return;
+  const old = ctx.db.stance.identity.find(identity);
+  const next = {...noStance, ...(old ?? {}), ...change};
+  const held = hands(defs, carried(ctx, hexOf(identity)), next);
+  const value = {identity, roomId, activeKit:next.activeKit, drawn:next.drawn, gripMask:next.gripMask,
+    twoHanded:held.twoHanded, handsFree:held.handsFree};
+  if (old) ctx.db.stance.identity.update(value); else ctx.db.stance.insert(value);
+}
+
+// Whether a player's hands are free for ledges, mantling and climbing: true
+// unless a weapon kit with something in it is drawn. A player without a
+// stance row (no items in this game) always has free hands.
+function handsFree(ctx:Context, identity:Player['identity']):boolean {
+  return ctx.db.stance.identity.find(identity)?.handsFree ?? true;
+}
+
+// The drawn main-hand weapon's name for the game's primaryAction, if any.
+function wielded(ctx:Context, identity:Player['identity']):string|undefined {
+  if (!itemsOn) return;
+  return hands(defs, carried(ctx, hexOf(identity)), ctx.db.stance.identity.find(identity) ?? noStance).equipment;
+}
+
+// A new world: the ground's items belong to the old one. Carried items stay.
+function resetGroundItems(ctx:Context, roomId:string, g:Ground) {
+  if (!itemsOn) return;
+  for (const i of [...ctx.db.item.iter()]) if (i.roomId===roomId && i.owner==='') ctx.db.item.id.delete(i.id);
+  let placed = 0;
+  for (const p of rules.roomItems?.(origin, g) ?? []) {
+    if (placed >= 32) break;
+    if (!defs[p.item] || !Number.isFinite(p.x) || !Number.isFinite(p.z) ||
+        !g.walkable(Math.round(p.x), Math.round(p.z))) continue;
+    ctx.db.item.insert({id:0n, roomId, def:p.item, owner:'', slot:'', scope:roomId, x:p.x, z:p.z});
+    placed++;
+  }
+}
+
+// A player's carried items come with them into the room they join.
+function bringItems(ctx:Context, identity:Player['identity'], roomId:string) {
+  if (!itemsOn) return;
+  const owner = hexOf(identity);
+  for (const i of [...ctx.db.item.iter()]) if (i.owner===owner)
+    ctx.db.item.id.update({...i, roomId, scope:scopeFor(owner, i.slot, roomId)});
+  refreshStance(ctx, identity, roomId);
+}
 
 // Stand a player on a cell centre. A jump is any move that isn't walking.
 function place(ctx:Context, identity:Player['identity'], roomId:string, at:Cell, jump:boolean) {
@@ -204,6 +289,7 @@ function join(ctx:Context, roomId:string, intent:string, sequenced:boolean) {
       const value = {roomId,x:next.x,z:next.z,health:next.health,revision:(old?.revision ?? 0) + 1};
       if (old) ctx.db.entity.roomId.update(value); else ctx.db.entity.insert(value);
     } else if (old) ctx.db.entity.roomId.delete(roomId);
+    resetGroundItems(ctx, roomId, ground(ctx,roomId));
   }
   const creature = ctx.db.entity.roomId.find(roomId);
   const live = creature?.health ? creature : undefined;
@@ -223,6 +309,7 @@ function join(ctx:Context, roomId:string, intent:string, sequenced:boolean) {
                 equipment:back?.equipment ?? ''};
   ctx.db.player.insert({identity:ctx.sender, roomId, ...at, health:back?.health ?? rules.initialPlayerHealth,
     ...kept, equipment:equip(kept, at, live), actionSeq:back?.actionSeq ?? 0});
+  bringItems(ctx, ctx.sender, roomId);
   syncClock(ctx,roomId);
 }
 
@@ -329,6 +416,14 @@ export const leave = db.clientDisconnected(ctx=>{
   ctx.db.motion.identity.delete(ctx.sender);
   ctx.db.pace.identity.delete(ctx.sender);
   if (self) remember(ctx, self, p.readyAt);
+  if (itemsOn) {
+    // Worn items leave with the player and come back when they return.
+    const owner = hexOf(ctx.sender);
+    for (const i of [...ctx.db.item.iter()]) if (i.owner===owner && i.scope===i.roomId)
+      ctx.db.item.id.update({...i, scope:'away:'+owner});
+    const s = ctx.db.stance.identity.find(ctx.sender);
+    if (s) ctx.db.stance.identity.update({...s, roomId:''});
+  }
   const pending = ctx.db.reaction.roomId.find(p.roomId);
   if (pending && !inRoom(ctx,p.roomId).some(q=>q.identity.isEqual(pending.target)))
     ctx.db.reaction.roomId.delete(p.roomId);
@@ -456,11 +551,13 @@ export const actionIntent = db.reducer({sequence:t.u32(), choice:t.u32()}, (ctx,
     }
     return; // selection never spends or resets attack recovery
   }
-  if (!actor.loadout) return;
+  // A drawn main-hand weapon is used as it is; otherwise the loadout's equipment.
+  const weapon = wielded(ctx, actor.identity);
+  if (!actor.loadout && !weapon) return;
   ctx.db.player.identity.update({...actor,actionSeq:sequence});
   const now = ctx.timestamp.microsSinceUnixEpoch;
   if (now < lease.readyAt) return;
-  const hit = rules.primaryAction(actor, current, g);
+  const hit = rules.primaryAction(weapon ? {...actor, equipment:weapon} : actor, current, g);
   const {health, cooldownMicros} = typeof hit === 'number' ? {health:hit, cooldownMicros:0n} : hit;
   if (health === current.health) return;
   if (cooldownMicros > 0n) ctx.db.explorer.identity.update({...lease,readyAt:now+cooldownMicros});
@@ -495,6 +592,7 @@ function nextWorld(ctx:Context, roomId:string, actor:Player, sequence:number) {
     const value = {roomId,x:next.x,z:next.z,health:next.health,revision:(old?.revision ?? 0) + 1};
     if (old) ctx.db.entity.roomId.update(value); else ctx.db.entity.insert(value);
   } else if (old) ctx.db.entity.roomId.delete(roomId);
+  resetGroundItems(ctx, roomId, g);
   const creature = ctx.db.entity.roomId.find(roomId);
   const live = creature?.health ? creature : undefined;
   for (const p of inRoom(ctx, roomId))
@@ -543,4 +641,106 @@ export const entityInMyRoom = db.view({name:'entity_in_my_room', public:true},
   t.array(t.row('VisibleEntity', entityRow())), ctx => {
     const self = ctx.db.player.identity.find(ctx.sender);
     return ctx.from.entity.where(row=>row.roomId.eq(self?.roomId ?? '')).build();
+  });
+
+// Items and weapon kits (items.ts). A refused request changes nothing and is
+// not an error: a failed call would end the player's browser session, and two
+// players reaching for one item at once is ordinary play.
+function holder(ctx:Context) {
+  const actor = ctx.db.player.identity.find(ctx.sender);
+  const lease = ctx.db.explorer.identity.find(ctx.sender);
+  if (!itemsOn || !actor || !lease || !ctx.connectionId || !lease.connection.isEqual(ctx.connectionId)) return;
+  return actor;
+}
+
+// Where the player really stands, between cell centres.
+function standing(ctx:Context, actor:Player) {
+  const m = ctx.db.motion.identity.find(actor.identity);
+  return m && m.roomId===actor.roomId ? {x:m.x, z:m.z} : {x:actor.x, z:actor.z};
+}
+
+// Pick an item up off the ground within reach, into the first free backpack
+// place. If two players ask for it, the first request the server runs gets it.
+export const pickUp = db.reducer({itemId:t.u64()}, (ctx,{itemId}) => {
+  const actor = holder(ctx);
+  if (!actor?.health) return;
+  const it = ctx.db.item.id.find(itemId);
+  if (!it || it.owner!=='' || it.roomId!==actor.roomId) return;
+  const at = standing(ctx, actor);
+  if (Math.hypot(it.x-at.x, it.z-at.z) > reachCells) return;
+  const owner = hexOf(actor.identity);
+  const slot = freePack(carried(ctx, owner), backpack);
+  if (!slot) return;
+  ctx.db.item.id.update({...it, owner, slot, scope:scopeFor(owner, slot, actor.roomId)});
+});
+
+// Move one of my items to a backpack place, an armour slot or a kit's hand.
+// Whatever is already there swaps into its old place, if that layout is legal.
+export const moveItem = db.reducer({itemId:t.u64(), to:t.string()}, (ctx,{itemId,to}) => {
+  const actor = holder(ctx);
+  if (!actor) return;
+  const owner = hexOf(actor.identity);
+  const plan = planMove(defs, carried(ctx, owner), itemId, to, armour, backpack);
+  if (!plan) return;
+  for (const c of plan) {
+    const it = ctx.db.item.id.find(c.id)!;
+    ctx.db.item.id.update({...it, slot:c.slot, scope:scopeFor(owner, c.slot, actor.roomId)});
+  }
+  refreshStance(ctx, actor.identity, actor.roomId);
+});
+
+// Put one of my items on the ground where I stand.
+export const dropItem = db.reducer({itemId:t.u64()}, (ctx,{itemId}) => {
+  const actor = holder(ctx);
+  if (!actor) return;
+  const it = ctx.db.item.id.find(itemId);
+  if (!it || it.owner!==hexOf(actor.identity)) return;
+  const at = standing(ctx, actor);
+  ctx.db.item.id.update({...it, roomId:actor.roomId, owner:'', slot:'', scope:actor.roomId, x:at.x, z:at.z});
+  refreshStance(ctx, actor.identity, actor.roomId);
+});
+
+// Make another saved weapon kit active. Drawn stays as it was: switching a
+// holstered kit never draws it.
+export const setKit = db.reducer({kit:t.u8()}, (ctx,{kit}) => {
+  const actor = holder(ctx);
+  if (!actor || !Number.isInteger(kit) || kit < 0 || kit >= kitCount) return;
+  refreshStance(ctx, actor.identity, actor.roomId, {activeKit:kit});
+});
+
+// Draw or holster the active kit. Holstered items stay equipped.
+export const setDrawn = db.reducer({drawn:t.bool()}, (ctx,{drawn}) => {
+  const actor = holder(ctx);
+  if (!actor) return;
+  refreshStance(ctx, actor.identity, actor.roomId, {drawn:!!drawn});
+});
+
+// Switch the active kit's versatile weapon between one and two hands. Two
+// hands only while the off hand is empty.
+export const setGrip = db.reducer({twoHanded:t.bool()}, (ctx,{twoHanded}) => {
+  const actor = holder(ctx);
+  if (!actor) return;
+  const s = {...noStance, ...(ctx.db.stance.identity.find(actor.identity) ?? {})};
+  if (!canGrip(defs, carried(ctx, hexOf(actor.identity)), s, !!twoHanded)) return;
+  const bit = 1 << s.activeKit;
+  refreshStance(ctx, actor.identity, actor.roomId, {gripMask:twoHanded ? s.gripMask | bit : s.gripMask & ~bit});
+});
+
+// Sender-scoped: items on the ground in my room and everyone's worn and held items.
+export const itemsInMyRoom = db.view({name:'items_in_my_room', public:true},
+  t.array(t.row('ItemInMyRoom', {id:t.u64(), ...itemFields()})), ctx => {
+    const self = ctx.db.player.identity.find(ctx.sender);
+    return ctx.from.item.where(row=>row.scope.eq(self?.roomId ?? '-')).build();
+  });
+
+// Sender-scoped: what is in my backpack.
+export const myBackpack = db.view({name:'my_backpack', public:true},
+  t.array(t.row('BackpackItem', {id:t.u64(), ...itemFields()})), ctx =>
+    ctx.from.item.where(row=>row.scope.eq('pack:'+ctx.sender.toHexString())).build());
+
+// Sender-scoped: every player's active kit, drawn state, grip and free hands.
+export const stanceInMyRoom = db.view({name:'stance_in_my_room', public:true},
+  t.array(t.row('StanceInMyRoom', stanceRow())), ctx => {
+    const self = ctx.db.player.identity.find(ctx.sender);
+    return ctx.from.stance.where(row=>row.roomId.eq(self?.roomId ?? '-')).build();
   });
