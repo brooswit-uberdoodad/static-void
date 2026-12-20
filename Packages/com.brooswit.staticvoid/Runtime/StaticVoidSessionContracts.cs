@@ -51,6 +51,37 @@ namespace StaticVoid
         public StaticVoidMotionState[] rows;
     }
 
+    /// One item the server lets this player see: on the ground in the room
+    /// (owner empty, slot empty, at x,z), worn or held by someone in the room
+    /// (an armour slot or kitK.mainHand / kitK.offHand), or in this player's
+    /// own backpack (pack:N). id is the server's u64 in decimal.
+    [Serializable]
+    public struct StaticVoidItemState
+    {
+        public string id, roomId, def, owner, slot;
+        public double x, z;
+        public bool OnGround => string.IsNullOrEmpty(owner);
+    }
+
+    /// A player's weapon stance: the active kit (0 or 1), whether it is drawn,
+    /// each kit's two-handed grip (bit K), and what that leaves free. Holstered
+    /// weapons stay equipped but free both hands.
+    [Serializable]
+    public struct StaticVoidStanceState
+    {
+        public string identity, roomId;
+        public uint activeKit, gripMask;
+        public bool drawn, twoHanded, handsFree;
+    }
+
+    [Serializable]
+    public sealed class StaticVoidItemsFrame
+    {
+        public string roomId;
+        public StaticVoidItemState[] items;
+        public StaticVoidStanceState[] stances;
+    }
+
     [Serializable]
     public sealed class StaticVoidConnectionInfo
     {

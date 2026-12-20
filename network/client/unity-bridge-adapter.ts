@@ -18,6 +18,9 @@ type UnityCallbacks = {
   // The streamed terrain around this player: StreamedWorld.ApplyWindow / ClearWorld.
   onWindow?: (frame: string) => void;
   onClearWorld?: () => void;
+  // Items lying in the room or worn by anyone in it, my own backpack, and
+  // every player's weapon stance (active kit, drawn, grip, hands free).
+  onItems?: (frame: { roomId: string; items: unknown[]; stances: unknown[] }) => void;
   onError: (error: unknown) => void;
 };
 
@@ -27,10 +30,14 @@ type Session = {
   subscription?: SubscriptionHandle;
   // Optional: a world server from before continuous walking has no motion view.
   motion?: SubscriptionHandle;
+  // Optional too: a world server from before items has no item views.
+  items?: SubscriptionHandle;
   stopWindow?: () => void;
   callbacks: UnityCallbacks;
   watched?: boolean;
   motionQueued?: boolean;
+  itemsQueued?: boolean;
+  itemsWatched?: boolean;
   live: () => boolean;
   identity: string;
   ready?: (kind: 'movement' | 'action') => boolean;
@@ -69,6 +76,77 @@ function emitMotion(session: Session) {
     session.callbacks.onMotion?.({ roomId: session.roomId, rows });
   });
 }
+
+// Item rows change together in one transaction (a pick up moves one row and
+// changes a stance). Send one frame per transaction. Ids are u64: strings for Unity.
+function emitItems(session: Session) {
+  if (!session.live() || session.itemsQueued || !session.callbacks.onItems) return;
+  session.itemsQueued = true;
+  queueMicrotask(() => {
+    session.itemsQueued = false;
+    if (!session.live()) return;
+    const { itemsInMyRoom, myBackpack, stanceInMyRoom } = session.connection.db;
+    const seen = new Set<string>();
+    const items: unknown[] = [];
+    for (const row of [...itemsInMyRoom.iter(), ...myBackpack.iter()]) {
+      const id = String(row.id);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      items.push({ id, roomId: row.roomId, def: row.def, owner: row.owner, slot: row.slot, x: row.x, z: row.z });
+    }
+    const stances = [...stanceInMyRoom.iter()].map(row => ({
+      identity: identityText(row.identity), roomId: row.roomId, activeKit: row.activeKit, drawn: row.drawn,
+      gripMask: row.gripMask, twoHanded: row.twoHanded, handsFree: row.handsFree,
+    }));
+    session.callbacks.onItems?.({ roomId: session.roomId, items, stances });
+  });
+}
+
+function unsubscribeItems(session?: Session) {
+  const handle = session?.items;
+  if (!session || !handle) return;
+  session.items = undefined;
+  try { if (!handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
+}
+
+// Only for a game that shows items (onItems), and on its own subscription, so a
+// world server without the item views fails only this query set.
+function subscribeItems(session: Session, current: () => boolean) {
+  unsubscribeItems(session);
+  if (!session.callbacks.onItems) return;
+  try {
+    session.items = session.connection.subscriptionBuilder()
+      .onApplied(() => {
+        if (!current()) return;
+        if (!session.itemsWatched) {
+          session.itemsWatched = true;
+          const { itemsInMyRoom, myBackpack, stanceInMyRoom } = session.connection.db;
+          const changed = () => emitItems(session);
+          for (const table of [itemsInMyRoom, myBackpack, stanceInMyRoom]) {
+            table.onInsert(changed);
+            table.onDelete(changed);
+            table.onUpdate?.(changed);
+          }
+        }
+        emitItems(session);
+      })
+      .onError(() => { /* older world server: no items */ })
+      .subscribe(['SELECT * FROM items_in_my_room', 'SELECT * FROM my_backpack', 'SELECT * FROM stance_in_my_room']);
+  } catch { session.items = undefined; }
+}
+
+// The world server refuses an item request it can't honour (out of reach, a
+// slot the item doesn't fit) by doing nothing. Only a failed call ends the session.
+function itemCall(sessions: Map<string, Session>, gameObject: string, send: (session: Session) => Promise<void>) {
+  const session = sessions.get(gameObject); if (!session?.ready?.('action') || !session.callbacks.onItems) return;
+  send(session).catch(error => {
+    if (error instanceof Error && error.name === 'SenderError') return;
+    if (sessions.get(gameObject) === session) session.callbacks.onError('Room intent rejected');
+  });
+}
+
+// Unity sends item ids as decimal strings.
+const itemId = (id: string) => /^[1-9][0-9]{0,19}$/.test(id) ? BigInt(id) : undefined;
 
 // The motion view arrived with continuous walking. Subscribe to it on its own
 // so a world server without it fails only this query set: admission, terrain
@@ -230,7 +308,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       active.delete(key);
       const session = sessions.get(key);
       sessions.delete(key);
-      try { unstream(session); unsubscribeMotion(session); session?.subscription?.unsubscribe(); }
+      try { unstream(session); unsubscribeMotion(session); unsubscribeItems(session); session?.subscription?.unsubscribe(); }
       finally { socket?.disconnect(); }
     }
     active.set(key, stop);
@@ -342,6 +420,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       session.ready = ready;
       unstream(session);
       unsubscribeMotion(session);
+      unsubscribeItems(session);
       session.subscription?.unsubscribe();
       session.subscription = session.connection.subscriptionBuilder().onApplied(() => {
         if (!current()) return;
@@ -352,6 +431,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       })
         .subscribe(['SELECT * FROM players_in_my_room', 'SELECT * FROM entity_in_my_room']);
       subscribeMotion(session, current);
+      subscribeItems(session, current);
       const intent = session.resumed ? 'resume' : session.callbacks.onlineAction ?? 'join';
       session.connection.reducers.joinRoom({ roomId, intent }).then(() => {
         if (current()) { joined = true; session.joined(); }
@@ -388,6 +468,29 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       session.connection.reducers.actionIntent({ sequence, choice }).catch(() => {
         if (session.live()) session.callbacks.onError('Action unavailable');
       });
+    },
+    pickUp(gameObject: string, id: string) {
+      const value = itemId(id); if (value === undefined) return;
+      itemCall(sessions, gameObject, s => s.connection.reducers.pickUp({ itemId: value }));
+    },
+    // to: an armour slot, kit0.mainHand / kit0.offHand / kit1..., or pack:N.
+    moveItem(gameObject: string, id: string, to: string) {
+      const value = itemId(id); if (value === undefined || typeof to !== 'string' || to.length > 64) return;
+      itemCall(sessions, gameObject, s => s.connection.reducers.moveItem({ itemId: value, to }));
+    },
+    dropItem(gameObject: string, id: string) {
+      const value = itemId(id); if (value === undefined) return;
+      itemCall(sessions, gameObject, s => s.connection.reducers.dropItem({ itemId: value }));
+    },
+    setKit(gameObject: string, kit: number) {
+      if (kit !== 0 && kit !== 1) return;
+      itemCall(sessions, gameObject, s => s.connection.reducers.setKit({ kit }));
+    },
+    setDrawn(gameObject: string, drawn: boolean) {
+      itemCall(sessions, gameObject, s => s.connection.reducers.setDrawn({ drawn: !!drawn }));
+    },
+    setGrip(gameObject: string, twoHanded: boolean) {
+      itemCall(sessions, gameObject, s => s.connection.reducers.setGrip({ twoHanded: !!twoHanded }));
     },
     disconnect(gameObject: string) {
       active.get(gameObject)?.();
