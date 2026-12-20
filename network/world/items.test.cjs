@@ -240,6 +240,20 @@ assert.ok(fresh.every(i=>i.id>Math.max(...[...spawned].map(Number))),'new rows, 
 for (const i of fresh) spawned.add(i.id)
 intact('next world')
 
+// Pierce and Cleave are kept for the game's combat rules: checked, and read off
+// the drawn main-hand weapon only.
+{
+  const axe=[{id:1n,def:'axe',slot:logic.kitSlot(0,'mainHand')}]
+  const drawn=logic.hands(rules.items,axe,{activeKit:0,drawn:true,gripMask:0})
+  assert.deepEqual([drawn.pierce,drawn.cleave],[3,2],'drawn axe stats')
+  const holstered=logic.hands(rules.items,axe,{activeKit:0,drawn:false,gripMask:0})
+  assert.deepEqual([holstered.pierce,holstered.cleave],[0,0],'holstered axe stats')
+  const knife=logic.hands(rules.items,[{id:2n,def:'knife',slot:logic.kitSlot(0,'mainHand')}],{activeKit:0,drawn:true,gripMask:0})
+  assert.deepEqual([knife.pierce,knife.cleave],[0,0],'knife stats default to 0')
+  for (const bad of [{pierce:-1},{pierce:1.5},{cleave:17}])
+    assert.throws(()=>logic.checkDefs({x:{hand:'two',...bad}},rules.equipmentSlots,4),/whole number/)
+}
+
 console.log('PASS items: ground items, reach, private backpack, equip, holstered and drawn use, sword+shield, ' +
   'versatile grip, two-handed limits, quiver and boots slots, two kits, drop and pick up by another player, ' +
-  'away and back, 2000 racing requests with no copies, new world')
+  'away and back, 2000 racing requests with no copies, new world, pierce and cleave data')

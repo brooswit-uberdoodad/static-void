@@ -28,6 +28,13 @@ export type ItemDef = {
   // and optionally another for a two-handed grip.
   equipment?: string;
   twoHandedEquipment?: string;
+  // Melee and bow stats for the game's combat rules, read here only to check
+  // them. Pierce N: a sweep or arrow passes through and damages N targets, then
+  // damages and stops at the next (0 hits one). Cleave: how far the swing's
+  // angle widens past the narrow front arc (0 is the baseline), never its
+  // reach or hit count.
+  pierce?: number;
+  cleave?: number;
 };
 export type Defs = Record<string, ItemDef>;
 export type Held = {id: bigint, def: string, slot: string};
@@ -123,6 +130,9 @@ export function hands(defs: Defs, carried: readonly Held[], stance: Stance) {
     equipment: stance.drawn && mainDef
       ? (twoHanded && mainDef.twoHandedEquipment ? mainDef.twoHandedEquipment : mainDef.equipment)
       : undefined,
+    // The drawn main-hand weapon's stats, 0 when nothing is drawn.
+    pierce: stance.drawn && mainDef ? mainDef.pierce ?? 0 : 0,
+    cleave: stance.drawn && mainDef ? mainDef.cleave ?? 0 : 0,
   };
 }
 
@@ -144,5 +154,9 @@ export function checkDefs(defs: Defs, armour: readonly string[], backpack: numbe
     for (const s of def.slots ?? []) if (!armour.includes(s)) throw Error(id + ' names unknown slot ' + s);
     if (def.hand && !['one', 'versatile', 'two', 'off'].includes(def.hand)) throw Error(id + ' has unknown hand ' + def.hand);
     if (def.dual && def.hand !== 'one' && def.hand !== 'versatile') throw Error(id + ': only one-handed weapons are dual');
+    for (const stat of ['pierce', 'cleave'] as const) {
+      const v = def[stat];
+      if (v !== undefined && (!Number.isInteger(v) || v < 0 || v > 16)) throw Error(id + ': ' + stat + ' must be a whole number 0 to 16');
+    }
   }
 }

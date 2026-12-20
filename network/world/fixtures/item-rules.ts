@@ -35,11 +35,11 @@ export function encounterRequest(choice:number): 'recover' | 'next' | 'world' | 
 type Hand = 'one' | 'versatile' | 'two' | 'off';
 export const equipmentSlots = ['head', 'chest', 'hands', 'feet', 'ammo'];
 export const backpackSize = 4;
-export const items: Record<string, {slots?:string[], hand?:Hand, dual?:boolean, equipment?:string, twoHandedEquipment?:string}> = {
+export const items: Record<string, {slots?:string[], hand?:Hand, dual?:boolean, equipment?:string, twoHandedEquipment?:string, pierce?:number, cleave?:number}> = {
   sword: {hand:'versatile', dual:true, equipment:'sword', twoHandedEquipment:'sword'},
-  knife: {hand:'one', dual:true, equipment:'sword'},
+  knife: {hand:'one', dual:true, equipment:'sword', pierce:0},
   shield: {hand:'off'},
-  axe: {hand:'two', equipment:'sword'},
+  axe: {hand:'two', equipment:'sword', pierce:3, cleave:2},
   bow: {hand:'two', equipment:'bow'},
   quiver: {slots:['ammo']},
   boots: {slots:['feet']},

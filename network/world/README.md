@@ -51,14 +51,18 @@ A game opts in by exporting item data from its `rules.ts` (see
 `fixtures/item-rules.ts`); without an `items` export the module has no items
 and nothing below runs. `items.ts` holds the checks; it never copies an item.
 
-* `items`: item id → `{slots?, hand?, dual?, equipment?, twoHandedEquipment?}`.
+* `items`: item id → `{slots?, hand?, dual?, equipment?, twoHandedEquipment?, pierce?, cleave?}`.
   `slots` are armour and accessory slots from `equipmentSlots` (a quiver goes
   in an ammo slot and is never held). `hand` is how it is held in a weapon kit:
   `one`, `versatile` (one hand, or two while the off hand is empty), `two` (the
   off hand stays empty; a bow, a great axe) or `off` (off hand only, a shield).
   `dual` lets a one-handed weapon sit in the off hand beside another dual
   weapon (two knives, two swords). `equipment` is the name `primaryAction`
-  sees while the item is drawn in the main hand.
+  sees while the item is drawn in the main hand. `pierce` (how many targets a
+  sweep or arrow passes through before it stops at the next; 0 hits one) and
+  `cleave` (how far the swing's angle widens past the narrow front arc; 0 is
+  the baseline) are whole numbers 0 to 16 kept for the game's combat rules;
+  this module only checks them.
 * `equipmentSlots` (armour and accessories), `backpackSize` (1 to 64, default
   24) and `roomItems(origin, ground)`: items lying on open ground when a room
   is hosted or moves to a new world (at most 32).
