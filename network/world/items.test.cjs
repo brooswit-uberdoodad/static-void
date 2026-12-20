@@ -191,6 +191,33 @@ api.setDrawn(b,{drawn:true})
 assert.equal(stance(b).handsFree,false)
 intact('handover')
 
+// Mid-mantle (motion grip 1 to 4) the hands stay on the ledge: nothing that
+// would take them goes through, holstering still does, and a spent mantle
+// (grip 5) or the ground lets the hands go again.
+const grip=(p,g)=>db.motion.identity.update({...db.motion.identity.find(p.sender),grip:g})
+const handsOf=p=>[stance(p).activeKit,stance(p).drawn,stance(p).handsFree]
+const swordAt=()=>db.item.id.find(sword.id).slot
+grip(b,1)
+api.setDrawn(b,{drawn:false})
+assert.deepEqual(handsOf(b),[0,false,true],'holstering mid-mantle is fine')
+api.setDrawn(b,{drawn:true})
+assert.deepEqual(handsOf(b),[0,false,true],'no drawing during the rise')
+grip(b,5)
+api.setDrawn(b,{drawn:true})
+assert.deepEqual(handsOf(b),[0,true,false],'a spent mantle lets the hands go')
+api.setKit(b,{kit:1})
+assert.deepEqual(handsOf(b),[1,true,true],'an empty drawn kit leaves the hands free')
+grip(b,3)
+api.setKit(b,{kit:0})
+assert.deepEqual(handsOf(b),[1,true,true],'no switching to a loaded drawn kit mid-mantle')
+api.moveItem(b,{itemId:sword.id,to:'kit1.mainHand'})
+assert.equal(swordAt(),'kit0.mainHand','no arming the drawn kit mid-mantle')
+assert.equal(stance(b).handsFree,true)
+grip(b,0)
+api.setKit(b,{kit:0})
+assert.deepEqual(handsOf(b),[0,true,false],'standing again, the switch goes through')
+intact('mantle')
+
 // Away and back: worn items leave the room view with the player and return with them.
 const worn=mine(a).filter(i=>!i.slot.startsWith('pack:')).map(i=>i.id)
 api.leave(a)

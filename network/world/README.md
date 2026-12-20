@@ -215,8 +215,10 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   three-cube wall and never a four-cube one. It never happens without holding
   jump, and never from the ground. The walker rises at 5 cells/s to the top,
   then steps across at walking speed to stand just past the edge, ignoring
-  input until it stands; one that loses its ledge falls and can't mantle
-  again until it lands. The motion row adds `grip` (0 nothing, 1 to 4
+  input until it stands; one that loses its ledge, or whose hands become
+  busy on the way, falls and can't mantle again until it lands. While a
+  player mantles, the server refuses `setDrawn`, `setKit` and `moveItem`
+  changes that would fill their hands (holstering still works). The motion row adds `grip` (0 nothing, 1 to 4
   mantling toward +x, -x, +z, -z, 5 spent), and the shot eye follows it.
   `StaticVoidWalk.Move` predicts it with the same hands (`HandsFree`), and
   `WalkParity` checks the mantle cases and wandering among one- to four-cube

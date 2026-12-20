@@ -225,7 +225,8 @@ namespace StaticVoid
 
         /// Mantling (walk.ts): Hold on every tick jump is held. In the air,
         /// holding jump while pushing into a wall pulls the walker up onto a
-        /// ledge at most MantleReach over its feet, if its hands are free and
+        /// ledge at most MantleReach over its feet, if its hands are free (the
+        /// whole way: busy hands let go) and
         /// the body fits on the ledge and on the way up: three cubes with a
         /// jump, never four. grip: 0 nothing, 1 to 4 mantling toward +x, -x,
         /// +z, -z, Spent after a mantle that couldn't finish (until it lands).
@@ -347,6 +348,8 @@ namespace StaticVoid
             if (grip >= 1 && grip <= 4)
             {
                 int gx = DirX[grip], gz = DirZ[grip];
+                // Busy hands let go of the ledge, whenever they become busy.
+                if (!hands) { vy = -1 / Grid; grip = Spent; return; }
                 if (vy > 0)
                 {
                     // Rising to the ledge.

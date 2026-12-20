@@ -185,6 +185,16 @@ function handsFree(ctx:Context, identity:Player['identity']):boolean {
   return ctx.db.stance.identity.find(identity)?.handsFree ?? true;
 }
 
+// A player rising onto a ledge keeps their hands on it: a stance or item change
+// that would take the hands while they mantle (grip 1 to 4) is refused, so
+// nobody finishes a climb with a weapon drawn. Holstering still works.
+function takesHands(ctx:Context, identity:Player['identity'], items:Held[], change:Partial<typeof noStance> = {}):boolean {
+  const g = ctx.db.motion.identity.find(identity)?.grip ?? 0;
+  if (g < 1 || g > 4) return false;
+  const next = {...noStance, ...(ctx.db.stance.identity.find(identity) ?? {}), ...change};
+  return !hands(defs, items, next).handsFree;
+}
+
 // The drawn main-hand weapon's name for the game's primaryAction, if any.
 function wielded(ctx:Context, identity:Player['identity']):string|undefined {
   if (!itemsOn) return;
@@ -830,8 +840,11 @@ export const moveItem = db.reducer({itemId:t.u64(), to:t.string()}, (ctx,{itemId
   const actor = holder(ctx);
   if (!actor) return;
   const owner = hexOf(actor.identity);
-  const plan = planMove(defs, carried(ctx, owner), itemId, to, armour, backpack);
+  const now = carried(ctx, owner);
+  const plan = planMove(defs, now, itemId, to, armour, backpack);
   if (!plan) return;
+  const after = now.map(i => ({...i, slot:plan.find(c => c.id===i.id)?.slot ?? i.slot}));
+  if (takesHands(ctx, actor.identity, after)) return;
   for (const c of plan) {
     const it = ctx.db.item.id.find(c.id)!;
     ctx.db.item.id.update({...it, slot:c.slot, scope:scopeFor(owner, c.slot, actor.roomId)});
@@ -855,6 +868,7 @@ export const dropItem = db.reducer({itemId:t.u64()}, (ctx,{itemId}) => {
 export const setKit = db.reducer({kit:t.u8()}, (ctx,{kit}) => {
   const actor = holder(ctx);
   if (!actor || !Number.isInteger(kit) || kit < 0 || kit >= kitCount) return;
+  if (takesHands(ctx, actor.identity, carried(ctx, hexOf(actor.identity)), {activeKit:kit})) return;
   refreshStance(ctx, actor.identity, actor.roomId, {activeKit:kit});
 });
 
@@ -862,6 +876,7 @@ export const setKit = db.reducer({kit:t.u8()}, (ctx,{kit}) => {
 export const setDrawn = db.reducer({drawn:t.bool()}, (ctx,{drawn}) => {
   const actor = holder(ctx);
   if (!actor) return;
+  if (takesHands(ctx, actor.identity, carried(ctx, hexOf(actor.identity)), {drawn:!!drawn})) return;
   refreshStance(ctx, actor.identity, actor.roomId, {drawn:!!drawn});
 });
 

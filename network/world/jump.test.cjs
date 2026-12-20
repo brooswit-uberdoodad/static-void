@@ -18,9 +18,12 @@ function tower(base, spansAt) {
   return (x, z) => x >= -6 && x <= 12 && z >= -6 && z <= 6 ? {base, spans:spansAt(x, z)} : undefined
 }
 // Run ticks of [mx, mz, act] from a walker, recording a parity case.
-// hands: whether the walker's hands are free to mantle (no drawn weapon).
+// hands: whether the walker's hands are free to mantle (no drawn weapon), or
+// a function of the tick for hands that change on the way.
 function run(name, columns, start, inputs, solid = none, hands = true) {
-  const lines = ['case', 'hands ' + (hands ? 1 : 0)]
+  const free = typeof hands === 'function' ? hands : () => hands
+  let was = free(0)
+  const lines = ['case', 'hands ' + (was ? 1 : 0)]
   for (let x = -8; x <= 14; x++) for (let z = -8; z <= 8; z++) {
     if (solid(x, z)) lines.push('b ' + x + ' ' + z)
     const c = columns(x, z)
@@ -31,8 +34,10 @@ function run(name, columns, start, inputs, solid = none, hands = true) {
   let w = {...start}
   lines.push('w ' + w.x + ' ' + w.z + ' ' + w.y + ' ' + w.vy + ' ' + (w.crouch ? 1 : 0) + ' ' + (w.grip ?? 0))
   const path = []
-  for (const [mx, mz, act] of inputs) {
-    w = move(w, mx, mz, act, solid, columns, hands)
+  for (const [i, [mx, mz, act]] of inputs.entries()) {
+    const now = free(i)
+    if (now !== was) { lines.push('hands ' + (now ? 1 : 0)); was = now }
+    w = move(w, mx, mz, act, solid, columns, now)
     lines.push('mv ' + mx + ' ' + mz + ' ' + act + ' ' + w.x + ' ' + w.z + ' ' + w.y + ' ' + w.vy + ' ' + (w.crouch ? 1 : 0) + ' ' + (w.grip ?? 0))
     path.push(w)
   }
@@ -188,6 +193,13 @@ const near = (a, b) => Math.abs(a - b) <= 1 / 512
   stays(run('mantle-no-hold', three, face, [[1000, 0, JUMP], ...repeat(40, [1000, 0, 0])]), 'no mantle without holding jump')
   // A drawn weapon keeps the hands busy.
   stays(run('mantle-hands', three, face, climbUp, none, false), 'no mantle with a weapon drawn')
+  // The hands stay required the whole way: busy hands just after the mantle
+  // starts let go, and the walker falls back down, spent until it lands.
+  const starts = up.findIndex(w => w.grip === 1)
+  const letGo = run('mantle-let-go', three, face, climbUp, none, i => i <= starts)
+  assert.equal(letGo[starts + 1].grip, SPENT, 'busy hands let go of the ledge')
+  stays(letGo, 'drawing mid-mantle drops the walker')
+  assert(top(letGo) < 2, 'never on top: ' + top(letGo))
   // No room on top (a span over the ledge), or no room on the way up (a
   // ceiling over the walker under the body's reach), means no mantle.
   stays(run('mantle-capped', tower(0, x => x >= 2 ? [{lo:0, hi:3}, {lo:4, hi:5}] : []), face, climbUp), 'no mantle into a blocked top')
@@ -207,7 +219,7 @@ const near = (a, b) => Math.abs(a - b) <= 1 / 512
   const edge = tower(1, x => x === 12 ? [{lo:1, hi:4}] : [])
   const outside = run('mantle-in', edge, {x:12.5 + RADIUS + 1 / 4096, z:0, y:0, vy:0, crouch:false}, [[-1000, 0, JUMP | HOLD], ...repeat(40, [-1000, 0, HOLD])])
   assert(outside.at(-1).y === 4 && walk.cellOf(outside.at(-1).x) === 12 && outside.at(-1).vy === 0, 'onto the tower: ' + JSON.stringify(outside.at(-1)))
-  notes.push('mantle three cubes yes, four no, only held, hands free, room on top and on the way, once per jump')
+  notes.push('mantle three cubes yes, four no, only held, hands free the whole way, room on top and on the way, once per jump')
 }
 // Seeded wandering that jumps and holds jump among walls one to four cubes
 // high: never inside a cube, and some walls get mantled.

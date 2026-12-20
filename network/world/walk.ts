@@ -217,7 +217,9 @@ export type Walker = {x:number, z:number, y:number, vy:number, crouch:boolean, g
 // 0 nothing, 1 to 4 mantling toward +x, -x, +z, -z (DIRS), SPENT after a
 // mantle that couldn't finish, so a walker mantles once per time in the air.
 // A mantle rises at MANTLE_SPEED to the ledge, then moves onto it at walking
-// speed, and once started it finishes: it ignores input until it stands.
+// speed, and it ignores movement input until it stands. The hands stay
+// required the whole way: if they become busy mid-mantle the walker lets go
+// and falls, spent, until it lands.
 export const HOLD = 4;
 export const MANTLE_REACH = 2;
 export const MANTLE_SPEED = 5;
@@ -327,6 +329,7 @@ export function move(w:Walker, mx:number, mz:number, act:number, solid:Solid, co
   let grip = w.grip ?? 0;
   if (grip >= 1 && grip <= 4) {
     const [dx, dz] = DIRS[grip];
+    if (!hands) return {x, z, y, vy:-1 / GRID, crouch, grip:SPENT};
     if (vy > 0) {
       // Rising to the ledge (it is still there: nothing changed under it).
       const up = ledge(columns, x, z, y, grip, y - 1 / GRID, solid);
