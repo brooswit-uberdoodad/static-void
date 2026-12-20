@@ -28,15 +28,16 @@ const {compile} = require(out + '/check/pack.js')
 const {catalog} = require(out + '/check/catalog.js')
 const {world} = require(out + '/check/worlddata.js')
 const known = id => catalog.definitions.some(d => d.id === id)
+const shapeOf = id => { const d = catalog.definitions.find(d => d.id === id); return d?.shape ? {shape: d.shape, height: d.shape === 'block' ? d.height : 1} : undefined }
 const clone = v => JSON.parse(JSON.stringify(v))
 
 // --- Pack checks -----------------------------------------------------------
 assert.ok(world.spawnLists && Object.keys(world.spawnLists).length, 'the pack under test should have spawn lists')
-compile(world, known)
+compile(world, known, shapeOf)
 const broken = (why, edit) => {
   const pack = clone(world)
   edit(pack)
-  assert.throws(() => compile(pack, known), RangeError, why)
+  assert.throws(() => compile(pack, known, shapeOf), RangeError, why)
 }
 const firstList = Object.keys(world.spawnLists)[0]
 const withSpawns = world.structures.find(s => s.spawns?.length)
@@ -51,7 +52,7 @@ broken('missing list', p => { p.structures.find(s => s.name === withSpawns.name)
 broken('outside radius', p => { const s = p.structures.find(s => s.name === withSpawns.name); s.spawns[0].x = s.radius + 1 })
 broken('two points on one cell', p => { const s = p.structures.find(s => s.name === withSpawns.name); s.spawns.push(clone(s.spawns[0])) })
 broken('spawnLists not an object', p => { p.spawnLists = [] })
-compile({...clone(world), spawnLists: undefined, structures: clone(world.structures).map(s => ({...s, spawns: undefined}))}, known)
+compile({...clone(world), spawnLists: undefined, structures: clone(world.structures).map(s => ({...s, spawns: undefined}))}, known, shapeOf)
 
 // --- Weighted rolls --------------------------------------------------------
 const list = {empty: 2, entries: [{creature: 'a', weight: 6, stance: 'hostile'}, {creature: 'b', weight: 2, stance: 'friendly'}]}
