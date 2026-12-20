@@ -18,7 +18,8 @@ static class WalkParity
         double x0 = 0, z0 = 0, y0 = 0;
         int cases = 0, ticks = 0, failures = 0, reach = 0, questions = 0, climbs = 0, moves = 0;
         double vy0 = 0;
-        bool crouch0 = false;
+        bool crouch0 = false, hands = true;
+        int grip0 = 0, mantles = 0;
         var columns = new Dictionary<long, WalkColumn>();
         Func<int, int, WalkColumn> column = (cx, cz) => { WalkColumn c; return columns.TryGetValue(((long)cx << 32) ^ (uint)cz, out c) ? c : null; };
         var loaded = new HashSet<long>();
@@ -31,7 +32,8 @@ static class WalkParity
             var part = line.Split(' ');
             switch (part[0])
             {
-                case "case": solid.Clear(); columns.Clear(); cases++; break;
+                case "case": solid.Clear(); columns.Clear(); cases++; hands = true; break;
+                case "hands": hands = part[1] == "1"; break;
                 case "col":
                     columns[((long)int.Parse(part[1]) << 32) ^ (uint)int.Parse(part[2])] =
                         new WalkColumn { Base = Number(part[3]), Spans = new List<WalkSpan>() };
@@ -57,17 +59,22 @@ static class WalkParity
                     }
                     break;
                 }
-                case "w": x0 = Number(part[1]); z0 = Number(part[2]); y0 = Number(part[3]); vy0 = Number(part[4]); crouch0 = part[5] == "1"; break;
+                case "w":
+                    x0 = Number(part[1]); z0 = Number(part[2]); y0 = Number(part[3]); vy0 = Number(part[4]); crouch0 = part[5] == "1";
+                    grip0 = part.Length > 6 ? int.Parse(part[6]) : 0;
+                    break;
                 case "mv":
                 {
-                    StaticVoidWalk.Move(ref x0, ref z0, ref y0, ref vy0, ref crouch0, int.Parse(part[1]), int.Parse(part[2]), int.Parse(part[3]), blocked, column);
+                    StaticVoidWalk.Move(ref x0, ref z0, ref y0, ref vy0, ref crouch0, ref grip0, int.Parse(part[1]), int.Parse(part[2]), int.Parse(part[3]), blocked, column, hands);
                     moves++;
+                    if (grip0 >= 1 && grip0 <= 4) mantles++;
                     double ex = Number(part[4]), ez = Number(part[5]), ey = Number(part[6]), evy = Number(part[7]);
                     bool ec = part[8] == "1";
-                    if (x0 != ex || z0 != ez || y0 != ey || vy0 != evy || crouch0 != ec)
+                    int eg = part.Length > 9 ? int.Parse(part[9]) : 0;
+                    if (x0 != ex || z0 != ez || y0 != ey || vy0 != evy || crouch0 != ec || grip0 != eg)
                     {
-                        if (failures++ < 5) Console.WriteLine("FAIL move case " + cases + ": " + x0.ToString("R") + "," + z0.ToString("R") + "," + y0.ToString("R") + "," + vy0.ToString("R") + "," + crouch0 + " expected " + string.Join(",", part, 4, 5));
-                        x0 = ex; z0 = ez; y0 = ey; vy0 = evy; crouch0 = ec;
+                        if (failures++ < 5) Console.WriteLine("FAIL move case " + cases + ": " + x0.ToString("R") + "," + z0.ToString("R") + "," + y0.ToString("R") + "," + vy0.ToString("R") + "," + crouch0 + "," + grip0 + " expected " + string.Join(",", part, 4, part.Length - 4));
+                        x0 = ex; z0 = ez; y0 = ey; vy0 = evy; crouch0 = ec; grip0 = eg;
                     }
                     break;
                 }
@@ -101,7 +108,8 @@ static class WalkParity
         if (failures > 0 || ticks == 0 || questions == 0) { Console.WriteLine("FAIL walk parity: " + failures + " of " + ticks + " ticks and " + questions + " held questions"); return 1; }
         if (args.Length > 1 && climbs == 0) { Console.WriteLine("FAIL walk parity: no climb ticks"); return 1; }
         if (args.Length > 2 && moves == 0) { Console.WriteLine("FAIL walk parity: no jump/crouch ticks"); return 1; }
-        Console.WriteLine("PASS walk parity: " + ticks + " ticks, " + climbs + " climb ticks, " + moves + " jump/crouch ticks in " + cases + " cases and " + questions + " held questions match walk.ts exactly");
+        if (args.Length > 2 && mantles == 0) { Console.WriteLine("FAIL walk parity: no mantling ticks"); return 1; }
+        Console.WriteLine("PASS walk parity: " + ticks + " ticks, " + climbs + " climb ticks, " + moves + " jump/crouch ticks (" + mantles + " mantling) in " + cases + " cases and " + questions + " held questions match walk.ts exactly");
         return 0;
     }
 }

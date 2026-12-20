@@ -49,6 +49,9 @@ namespace StaticVoid
         /// walker is crouched (walk.ts move). An older server sends none.
         public double vy;
         public bool crouch;
+        /// What the walker's hands hold onto: 0 nothing, 1 to 4 mantling,
+        /// 5 a spent mantle (walk.ts). An older server sends none.
+        public int grip;
     }
 
     [Serializable]

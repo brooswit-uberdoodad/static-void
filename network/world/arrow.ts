@@ -63,10 +63,10 @@ export const EYE = 1.5, MUZZLE = 0.35;
  * ground plus how far up a jump is; in a tower its own cube height, in the
  * air where the row has it and standing where it stands. */
 export function eyeOf(columns:Columns, ground:(x:number, z:number) => number|undefined,
-    m:{x:number, z:number, y:number, vy:number, crouch:boolean}) {
+    m:{x:number, z:number, y:number, vy:number, crouch:boolean, grip?:number}) {
   const col = columns(cellOf(m.x), cellOf(m.z));
   const h = m.crouch ? CROUCH : BODY;
-  const feet = !col ? (ground(m.x, m.z) ?? 0) + m.y : m.vy !== 0 ? m.y : reseat(columns, m.x, m.z, m.y, h);
+  const feet = !col ? (ground(m.x, m.z) ?? 0) + m.y : m.vy !== 0 || m.grip ? m.y : reseat(columns, m.x, m.z, m.y, h);
   return feet + EYE * h / BODY;
 }
 

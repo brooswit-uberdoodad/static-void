@@ -9,7 +9,7 @@ const fs = require('node:fs')
 const out = process.argv[2]
 const casesOut = process.argv[3]
 const {api, client, walk} = require('./test-module.cjs')(out)
-const {move, JUMP, DUCK, BODY, CROUCH, STEP, CROUCH_STEP, RADIUS, TICK_MICROS} = walk
+const {move, JUMP, DUCK, HOLD, SPENT, BODY, CROUCH, STEP, CROUCH_STEP, RADIUS, TICK_MICROS} = walk
 
 const none = () => false
 const cases = []
@@ -18,8 +18,9 @@ function tower(base, spansAt) {
   return (x, z) => x >= -6 && x <= 12 && z >= -6 && z <= 6 ? {base, spans:spansAt(x, z)} : undefined
 }
 // Run ticks of [mx, mz, act] from a walker, recording a parity case.
-function run(name, columns, start, inputs, solid = none) {
-  const lines = ['case']
+// hands: whether the walker's hands are free to mantle (no drawn weapon).
+function run(name, columns, start, inputs, solid = none, hands = true) {
+  const lines = ['case', 'hands ' + (hands ? 1 : 0)]
   for (let x = -8; x <= 14; x++) for (let z = -8; z <= 8; z++) {
     if (solid(x, z)) lines.push('b ' + x + ' ' + z)
     const c = columns(x, z)
@@ -28,11 +29,11 @@ function run(name, columns, start, inputs, solid = none) {
     for (const s of c.spans) lines.push('sp ' + x + ' ' + z + ' ' + s.lo + ' ' + s.hi)
   }
   let w = {...start}
-  lines.push('w ' + w.x + ' ' + w.z + ' ' + w.y + ' ' + w.vy + ' ' + (w.crouch ? 1 : 0))
+  lines.push('w ' + w.x + ' ' + w.z + ' ' + w.y + ' ' + w.vy + ' ' + (w.crouch ? 1 : 0) + ' ' + (w.grip ?? 0))
   const path = []
   for (const [mx, mz, act] of inputs) {
-    w = move(w, mx, mz, act, solid, columns)
-    lines.push('mv ' + mx + ' ' + mz + ' ' + act + ' ' + w.x + ' ' + w.z + ' ' + w.y + ' ' + w.vy + ' ' + (w.crouch ? 1 : 0))
+    w = move(w, mx, mz, act, solid, columns, hands)
+    lines.push('mv ' + mx + ' ' + mz + ' ' + act + ' ' + w.x + ' ' + w.z + ' ' + w.y + ' ' + w.vy + ' ' + (w.crouch ? 1 : 0) + ' ' + (w.grip ?? 0))
     path.push(w)
   }
   cases.push(lines.join('\n'))
@@ -154,6 +155,88 @@ const near = (a, b) => Math.abs(a - b) <= 1 / 512
   notes.push(path.length + ' wandering ticks')
 }
 
+// Mantling: in the air, holding jump (HOLD) while pushing into a wall pulls
+// the walker up onto a ledge at most two cubes above its feet. With a jump's
+// 1.225 that reaches three cubes and not four.
+{
+  const inside = (columns, w) => {
+    const h = w.crouch ? CROUCH : BODY
+    for (let k = walk.cellOf(w.x - RADIUS + 1 / 1024); k <= walk.cellOf(w.x + RADIUS - 1 / 1024); k++)
+      for (let j = walk.cellOf(w.z - RADIUS + 1 / 1024); j <= walk.cellOf(w.z + RADIUS - 1 / 1024); j++)
+        for (const s of columns(k, j)?.spans ?? [])
+          if (s.lo < w.y + h - 1e-9 && s.hi > w.y + walk.STEP_UP + 1e-9) return true
+    return false
+  }
+  const face = {x:1.5 - RADIUS, z:0, y:0, vy:0, crouch:false}
+  const climbUp = [[1000, 0, JUMP | HOLD], ...repeat(40, [1000, 0, HOLD])]
+  const stays = (path, why) => assert(path.every(w => w.x <= 1.5 - RADIUS + 1 / 1024) && path.at(-1).y === 0 && path.at(-1).vy === 0, why + ': ' + JSON.stringify(path.at(-1)))
+  // Three cubes: up and onto the top, standing, a smooth rise of whole ticks.
+  const three = tower(0, x => x >= 2 ? [{lo:0, hi:3}] : [])
+  const up = run('mantle-3', three, face, climbUp)
+  const on = up.at(-1)
+  assert(on.y === 3 && on.vy === 0 && on.grip === 0 && on.x > 1.5, 'mantles three cubes: ' + JSON.stringify(on))
+  assert(up.every(w => !inside(three, w)), 'never inside the wall')
+  const rising = up.filter(w => w.grip >= 1 && w.grip <= 4)
+  assert(rising.length > 0 && rising.every(w => w.grip === 1), 'mantles toward +x')
+  for (let i = 1; i < up.length; i++) assert(Math.abs(up[i].y - up[i - 1].y) <= walk.JUMP_SPEED * 0.05 + 1 / 4096 && Math.abs(up[i].x - up[i - 1].x) <= STEP + 1 / 4096, 'a smooth sweep, no snap, at tick ' + i)
+  // Two cubes, which no jump clears alone, mantle too.
+  const two = tower(0, x => x >= 2 ? [{lo:0, hi:2}] : [])
+  assert.equal(run('mantle-2', two, face, climbUp).at(-1).y, 2)
+  // Four cubes stay out of reach.
+  stays(run('mantle-4', tower(0, x => x >= 2 ? [{lo:0, hi:4}] : []), face, climbUp), 'four cubes are a wall')
+  // Only on purpose: without HOLD the jump falls back.
+  stays(run('mantle-no-hold', three, face, [[1000, 0, JUMP], ...repeat(40, [1000, 0, 0])]), 'no mantle without holding jump')
+  // A drawn weapon keeps the hands busy.
+  stays(run('mantle-hands', three, face, climbUp, none, false), 'no mantle with a weapon drawn')
+  // No room on top (a span over the ledge), or no room on the way up (a
+  // ceiling over the walker under the body's reach), means no mantle.
+  stays(run('mantle-capped', tower(0, x => x >= 2 ? [{lo:0, hi:3}, {lo:4, hi:5}] : []), face, climbUp), 'no mantle into a blocked top')
+  stays(run('mantle-roof', tower(0, x => x >= 2 ? [{lo:0, hi:3}] : x === 1 ? [{lo:4.2, hi:5}] : []), face, climbUp), 'no mantle under a low roof')
+  // Once on top, standing: holding jump toward the next wall does nothing
+  // until a new jump.
+  const terrace = tower(0, x => x >= 4 ? [{lo:0, hi:5}] : x >= 2 ? [{lo:0, hi:3}] : [])
+  const first = run('mantle-terrace', terrace, face, [...climbUp, ...repeat(20, [1000, 0, HOLD])])
+  assert(first.at(-1).y === 3 && first.at(-1).x <= 3.5 - RADIUS + 1 / 1024, 'stands at the next wall: ' + JSON.stringify(first.at(-1)))
+  const second = run('mantle-again', terrace, first.at(-1), climbUp)
+  assert.equal(second.at(-1).y, 5, 'a new jump mantles the next wall')
+  // A spent mantle (one that couldn't finish) waits for a landing.
+  const spent = run('mantle-spent', two, {x:1.5 - RADIUS, z:0, y:0.5, vy:2, crouch:false, grip:SPENT}, repeat(30, [1000, 0, HOLD]))
+  stays(spent, 'spent until it lands')
+  assert.equal(spent.at(-1).grip, 0)
+  // From the terrain outside onto a tower's three-cube wall (its own base 1).
+  const edge = tower(1, x => x === 12 ? [{lo:1, hi:4}] : [])
+  const outside = run('mantle-in', edge, {x:12.5 + RADIUS + 1 / 4096, z:0, y:0, vy:0, crouch:false}, [[-1000, 0, JUMP | HOLD], ...repeat(40, [-1000, 0, HOLD])])
+  assert(outside.at(-1).y === 4 && walk.cellOf(outside.at(-1).x) === 12 && outside.at(-1).vy === 0, 'onto the tower: ' + JSON.stringify(outside.at(-1)))
+  notes.push('mantle three cubes yes, four no, only held, hands free, room on top and on the way, once per jump')
+}
+// Seeded wandering that jumps and holds jump among walls one to four cubes
+// high: never inside a cube, and some walls get mantled.
+{
+  const walls = tower(0, (x, z) => {
+    const h = ((x * 7 + z * 13) % 5 + 5) % 5
+    return (x + z) % 3 === 0 && h > 0 ? [{lo:0, hi:h}] : []
+  })
+  let rng = 7
+  const next = () => (rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0) / 4294967296
+  const inputs = []
+  for (let i = 0; i < 150; i++) {
+    const a = next() * 2 * Math.PI, hold = next() < 0.6
+    for (let j = 0; j < 8; j++) inputs.push([Math.round(Math.sin(a) * 1000), Math.round(Math.cos(a) * 1000), (j === 0 ? JUMP : 0) | (hold ? HOLD : 0)])
+  }
+  // Kept inside the tower: its edge to the open terrain is the climb tests' business.
+  const fence = (x, z) => x < -5 || x > 11 || z < -5 || z > 5
+  const path = run('wander-mantle', walls, {x:0.5, z:0.5, y:0, vy:0, crouch:false}, inputs, fence)
+  for (const w of path) {
+    for (let k = walk.cellOf(w.x - RADIUS + 1 / 1024); k <= walk.cellOf(w.x + RADIUS - 1 / 1024); k++)
+      for (let j = walk.cellOf(w.z - RADIUS + 1 / 1024); j <= walk.cellOf(w.z + RADIUS - 1 / 1024); j++)
+        for (const s of walls(k, j)?.spans ?? [])
+          assert(!(s.lo < w.y + BODY - 1e-9 && s.hi > w.y + walk.STEP_UP + 1e-9), 'inside a cube at ' + JSON.stringify(w))
+  }
+  const mantles = path.filter((w, i) => w.grip >= 1 && w.grip <= 4 && !(path[i - 1]?.grip >= 1 && path[i - 1]?.grip <= 4)).length
+  assert(mantles >= 3, 'mantled ' + mantles + ' times')
+  notes.push(mantles + ' mantles in ' + path.length + ' wandering ticks')
+}
+
 // --- the stepIntent reducer --------------------------------------------------
 {
   const a = client('A'), b = client('B')
@@ -164,7 +247,7 @@ const near = (a, b) => Math.abs(a - b) <= 1 / 512
   const mine = ctx => api.motionInMyRoom(ctx).find(r => r.identity === ctx.sender)
   let sequence = 0
   const step = (ctx, mx, mz, act) => { clock += TICK_MICROS; return api.stepIntent(at(ctx, clock), {sequence:++sequence, mx, mz, act}) }
-  assert.throws(() => api.stepIntent(at(a, clock), {sequence:1, mx:0, mz:0, act:4}), /Invalid walk/)
+  assert.throws(() => api.stepIntent(at(a, clock), {sequence:1, mx:0, mz:0, act:8}), /Invalid walk/)
   assert.throws(() => api.stepIntent(at(a, clock), {sequence:1, mx:1001, mz:0, act:0}), /Invalid walk/)
   step(a, 0, 0, JUMP)
   assert.deepEqual([mine(a).y, mine(a).vy, mine(a).sequence], [walk.quantize(0.325), 6.5, 1])
@@ -172,6 +255,9 @@ const near = (a, b) => Math.abs(a - b) <= 1 / 512
   assert.deepEqual([seen.y, seen.vy, seen.crouch], [walk.quantize(0.325), 6.5, false], 'the other player sees the jump')
   for (let i = 0; i < 13; i++) step(a, 0, 0, 0)
   assert.deepEqual([mine(a).y, mine(a).vy], [0, 0])
+  // Holding jump on the ground (act 4) is accepted and moves nothing.
+  step(a, 0, 0, HOLD)
+  assert.deepEqual([mine(a).y, mine(a).vy, mine(a).grip], [0, 0, 0])
   step(a, 0, 0, DUCK)
   assert.equal(mine(a).crouch, true)
   assert.equal(api.motionInMyRoom(b).find(r => r.identity === 'A').crouch, true, 'and the crouch')
@@ -180,7 +266,7 @@ const near = (a, b) => Math.abs(a - b) <= 1 / 512
   api.walkIntent(at(a, clock), {sequence:++sequence, mx:1000, mz:0})
   assert.deepEqual([mine(a).crouch, mine(a).x], [false, walk.quantize(STEP)])
   api.leave(a); api.leave(b)
-  notes.push('stepIntent jump and crouch shared')
+  notes.push('stepIntent jump, crouch and held jump shared')
 }
 
 if (casesOut) fs.writeFileSync(casesOut, cases.join('\n') + '\n')

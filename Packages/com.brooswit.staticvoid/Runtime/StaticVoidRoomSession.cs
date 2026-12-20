@@ -151,9 +151,10 @@ namespace StaticVoid
 #endif
         }
 
-        /// One tick that may also jump and crouch (StaticVoidWalk.Move):
-        /// act is StaticVoidWalk.Jump on the tick the jump is pressed and
-        /// StaticVoidWalk.Duck while crouch is held; the input may be still.
+        /// One tick that may also jump, crouch and mantle (StaticVoidWalk.Move):
+        /// act is StaticVoidWalk.Jump on the tick the jump is pressed,
+        /// StaticVoidWalk.Duck while crouch is held and StaticVoidWalk.Hold
+        /// while jump is held; the input may be still.
         public void SendStep(uint sequence, int mx, int mz, int act)
         {
             if (!bridgeConnected || sequence == 0 || !StaticVoidWalk.ValidAct(act) ||
