@@ -23,7 +23,7 @@ const casesOut = options.cases
 delete options.cases
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'tower-'))
 stage(out, options)
-const program = ts.createProgram(['survey', 'walk', 'tower'].map(f => out + '/src/' + f + '.ts'),
+const program = ts.createProgram(['survey', 'walk', 'tower', 'items'].map(f => out + '/src/' + f + '.ts'),
   {strict: true, skipLibCheck: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, outDir: out + '/check'})
 const errors = ts.getPreEmitDiagnostics(program)
 assert.equal(errors.length, 0, ts.formatDiagnostics(errors, {getCanonicalFileName: f => f, getCurrentDirectory: () => out, getNewLine: () => '\n'}))
@@ -180,6 +180,7 @@ function record(w, found, seed) {
 }
 
 const seen = new Set()
+let alphaTop
 for (const [roomId, seed] of [['alpha', world.seeds[0]], ['alpha', world.seeds[1]], ['beta', 7]]) {
   const w = streamed(roomId, seed)
   const r = w.region
@@ -206,10 +207,63 @@ for (const [roomId, seed] of [['alpha', world.seeds[0]], ['alpha', world.seeds[1
   const at = survey.floorsAt(w.chunks.get(Math.floor(tx / size) + ':' + Math.floor(tz / size)), tx, tz)
   assert(at && at.includes(ty), 'floorsAt lists the top floor: ' + at)
   assert.equal(survey.floorsAt(w.chunks.get('0:0'), 0, 0), undefined, 'open terrain has no floors list')
+  if (roomId === 'alpha' && seed === survey.seedFor('alpha', 0)) alphaTop = found.reached
   const ticks = casesOut ? record(w, found, seed) : 0
   notes.push(roomId + ' ' + seed + ' (' + cubes.length + ' cubes, top at ' + found.top + (ticks ? ', ' + ticks + ' parity ticks' : '') + ')')
 }
 assert.equal(seen.size, 3, 'a new seed changes the tower')
+
+// --- the world server: leaving upstairs and coming back -------------------
+// The module's own reducers over in-memory tables (test-module.cjs). A player
+// who disconnects on the top floor resumes on that floor, not at its foot; a
+// fresh join and a new seed start on the ground.
+{
+  assert(alphaTop, 'room alpha streams its first seed above')
+  const {api, client, db, rules} = require('./test-module.cjs')(out)
+  const [tx, tz, ty] = alphaTop
+  let clock = 1n
+  const at = ctx => { ctx.timestamp.microsSinceUnixEpoch = (clock += 1_000_000n); return ctx }
+  const mine = id => db.motion.identity.find(id)
+  const host = client('H')
+  api.joinRoom(at(host), {roomId: 'alpha', intent: 'host'})
+  let a = client('A')
+  api.joinRoom(at(a), {roomId: 'alpha', intent: 'join'})
+  // Where walking up the stairs left this player (the search above).
+  db.explorer.identity.update({...db.explorer.identity.find('A'), x: tx, z: tz})
+  db.player.identity.update({...db.player.identity.find('A'), x: tx, z: tz})
+  db.motion.identity.update({...mine('A'), x: tx, z: tz, y: ty})
+  api.leave(a)
+  a = client('A')
+  api.joinRoom(at(a), {roomId: 'alpha', intent: 'resume'})
+  assert.deepEqual([mine('A').x, mine('A').z, mine('A').y], [tx, tz, ty], 'a resume stands on the floor the player left')
+  // A slow walking tick keeps that floor: the server's walk agrees.
+  api.walkIntent(at(a), {sequence: 1, mx: 1, mz: 0})
+  assert.equal(mine('A').y, ty, 'the next walking tick stays upstairs')
+  // Someone already standing there at that height: the resume doesn't stack them.
+  api.leave(a)
+  const b = client('B')
+  api.joinRoom(at(b), {roomId: 'alpha', intent: 'join'})
+  db.motion.identity.update({...mine('B'), x: tx, z: tz, y: ty})
+  a = client('A')
+  api.joinRoom(at(a), {roomId: 'alpha', intent: 'resume'})
+  const moved = mine('A')
+  assert.equal(moved.y, ty, 'a taken spot resumes on the same floor')
+  assert.equal(Math.abs(moved.x - tx) + Math.abs(moved.z - tz), 1, 'on the next free cell of that floor')
+  assert.deepEqual([db.player.identity.find('A').x, db.player.identity.find('A').z], [moved.x, moved.z])
+  api.leave(a)
+  api.leave(b)
+  // A fresh join starts on the ground at the origin.
+  a = client('A')
+  api.joinRoom(at(a), {roomId: 'alpha', intent: 'join'})
+  assert.equal(mine('A').y, 0, 'a fresh join starts on the ground')
+  // A new seed: the room's saved places are dropped, so nothing comes back upstairs.
+  db.motion.identity.update({...mine('A'), x: tx, z: tz, y: ty})
+  api.leave(a)
+  api.actionIntent(at(host), {sequence: db.player.identity.find('H').actionSeq + 1, choice: rules.worldChoice})
+  a = client('A')
+  assert.throws(() => api.joinRoom(at(a), {roomId: 'alpha', intent: 'resume'}), 'no resume into a changed world')
+  notes.push('resume upstairs (same seed keeps the floor, a taken spot moves along it, fresh join and new seed start on the ground)')
+}
 
 if (casesOut) fs.writeFileSync(casesOut, cases.join('\n') + '\n')
 console.log('PASS tower: ' + notes.join(', '))

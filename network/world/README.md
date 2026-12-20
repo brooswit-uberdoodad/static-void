@@ -237,12 +237,19 @@ where you arrive. That guarantees a walking route from the entrance to the top.
   same climb with `StaticVoidWalk.Climb` over `StreamedWorld.Column`, and
   places walkers with `StreamedWorld.TryFeet`. Anything that needs to stand a
   body on a tower floor (an NPC spawn, say) can use `walk.ts reseat` over
-  `survey.ts towersOf` columns, as `index.ts walk` does.
+  `survey.ts towersOf` columns, as `index.ts walk` does, or
+  `survey.ts floorsAt` for every floor at a cell.
+* A player who disconnects upstairs keeps that floor: `last_tile` saves the
+  feet (`feet`, with the room's seed index in `feet_seed`), and a resume on
+  the same seed stands them on the floor at that cell nearest those feet, or
+  the nearest free cell along that floor if someone stands there. A fresh
+  join, a new host and a new seed start on the ground as before.
 
 `NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/tower.test.cjs
 [--world F --catalog F] [--cases OUT]` lays out towers, checks spans, then
 walks the streamed chunks of three worlds from outside to the top storey with
-the real walking ticks (`fixtures/tower-*.json` by default); `--cases` writes
+the real walking ticks (`fixtures/tower-*.json` by default), then runs the
+module's reducers to leave and resume on the top floor; `--cases` writes
 climb cases for `tools/world/WalkParity.cs`.
 
 ## Build and inspect
