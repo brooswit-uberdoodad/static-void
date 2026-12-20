@@ -1,0 +1,188 @@
+// Arrows and other things a player shoots: a point that travels from a launch
+// point at a fixed velocity, pulled down by gravity, through the world's solid
+// geometry and its targets. Pure, so the server's tick and the tests share it;
+// the client draws the same path from the same row (Unity ShotFlight).
+//
+// Heights here are world heights, as the client draws them: the terrain's own
+// height on open ground, a tower's cube heights inside a tower. x east, z
+// north, y up, one cell per unit, times in seconds since launch.
+import {topOf, cellOf, type Columns} from './walk';
+
+export type Vec = {x:number, y:number, z:number};
+
+// What a game's rules give a ranged weapon (rules.ts projectile). speed and
+// range in cells and cells per second; the shot is spent once it has flown
+// range / speed seconds. pierce: how many targets it passes through, so it
+// hits up to pierce + 1 different targets, nearest along its path first.
+// gravity pulls it down in cells per second squared. damage comes off each
+// target's health. cooldownMicros: recovery after releasing a shot, hit or not.
+export type Shot = {speed:number, range:number, pierce?:number, gravity?:number, damage?:number,
+  cooldownMicros?:bigint, kind?:string};
+
+// Something an arrow can hit: an upright cylinder standing on y.
+export type Target = {key:string, x:number, z:number, y:number, radius:number, height:number};
+
+// true where a point is inside solid geometry, or in space the server can't
+// see yet (a chunk that isn't loaded). Arrows stop there.
+export type Space = (x:number, y:number, z:number) => boolean;
+
+// Never sample further apart than this, in cells: thinner than any floor slab.
+const SAMPLE = 0.1;
+// How finely to find where a sampled step went into geometry.
+const REFINE = 12;
+// Limits a game's shot can't exceed, so one row can't run the tick for long.
+export const MAX_SPEED = 120, MAX_RANGE = 64, MAX_PIERCE = 15, MAX_GRAVITY = 100;
+
+/** A game's shot with its numbers checked and its defaults filled in, or
+ * undefined if it can't be flown. */
+export function checkShot(s:Shot|undefined) {
+  if (!s) return;
+  const ok = (v:number, max:number, min = 0) => Number.isFinite(v) && v >= min && v <= max;
+  const pierce = s.pierce ?? 0, gravity = s.gravity ?? 0, damage = s.damage ?? 1;
+  const cooldownMicros = s.cooldownMicros ?? 0n;
+  if (!ok(s.speed, MAX_SPEED) || s.speed <= 0 || !ok(s.range, MAX_RANGE) || s.range <= 0 ||
+      !Number.isInteger(pierce) || !ok(pierce, MAX_PIERCE) || !ok(gravity, MAX_GRAVITY) ||
+      !Number.isInteger(damage) || !ok(damage, 0xffffffff) || typeof cooldownMicros !== 'bigint' ||
+      cooldownMicros < 0n) return;
+  return {speed:s.speed, range:s.range, pierce, gravity, damage, cooldownMicros, kind:s.kind ?? 'arrow'};
+}
+
+/** A unit aim from a client's integer direction, or undefined if it has none. */
+export function aimOf(ax:number, ay:number, az:number):Vec|undefined {
+  const ok = (v:number) => Number.isInteger(v) && Math.abs(v) <= 1_000_000;
+  if (!ok(ax) || !ok(ay) || !ok(az)) return;
+  const length = Math.sqrt(ax * ax + ay * ay + az * az);
+  return length ? {x:ax / length, y:ay / length, z:az / length} : undefined;
+}
+
+/** Where a shot is t seconds after launch. */
+export function at(launch:Vec, velocity:Vec, gravity:number, t:number):Vec {
+  return {x:launch.x + velocity.x * t, y:launch.y + velocity.y * t - gravity * t * t / 2, z:launch.z + velocity.z * t};
+}
+
+/** How long a shot flies before it is spent. */
+export function flightTime(shot:{speed:number, range:number}) { return shot.range / shot.speed; }
+
+/** The terrain's height anywhere, on the same triangles the client draws
+ * (StreamedWorld.TryGround: each square split from (x, z) to (x+1, z+1)).
+ * corner gives the height at whole cells, undefined where not loaded. */
+export function terrain(corner:(x:number, z:number) => number|undefined, x:number, z:number):number|undefined {
+  const x0 = Math.floor(x), z0 = Math.floor(z), fx = x - x0, fz = z - z0;
+  const h00 = corner(x0, z0), h11 = corner(x0 + 1, z0 + 1);
+  if (h00 === undefined || h11 === undefined) return;
+  if (fz >= fx) {
+    const h01 = corner(x0, z0 + 1);
+    return h01 === undefined ? undefined : h00 + fz * (h01 - h00) + fx * (h11 - h01);
+  }
+  const h10 = corner(x0 + 1, z0);
+  return h10 === undefined ? undefined : h00 + fx * (h10 - h00) + fz * (h11 - h10);
+}
+
+/** Solid geometry for arrows, from what walking already knows. columns: the
+ * cells inside towers (walk.ts), whose ground is base and whose cubes fill
+ * their spans. ground: the terrain's height anywhere else, undefined where it
+ * isn't loaded. wall: how tall a solid tile stands over a cell's ground, 0
+ * where there is none. */
+export function space(columns:Columns, ground:(x:number, z:number) => number|undefined,
+    wall:(x:number, z:number) => number):Space {
+  return (x, y, z) => {
+    const k = cellOf(x), j = cellOf(z);
+    const col = columns(k, j);
+    let floor:number;
+    if (col) {
+      if (y < col.base) return true;
+      for (const s of col.spans) if (y >= s.lo && y < topOf(s, x, z)) return true;
+      floor = col.base;
+    } else {
+      const g = ground(x, z);
+      if (g === undefined || y < g) return true;
+      floor = ground(k, j) ?? g;
+    }
+    const w = wall(k, j);
+    return w > 0 && y < floor + w;
+  };
+}
+
+// Where a straight piece of path from p to q (s from 0 to 1) is inside a
+// target's cylinder: the first s, or undefined if it never is.
+function enters(p:Vec, q:Vec, c:Target):number|undefined {
+  const dx = q.x - p.x, dz = q.z - p.z, fx = p.x - c.x, fz = p.z - c.z;
+  const a = dx * dx + dz * dz, b = 2 * (fx * dx + fz * dz), k = fx * fx + fz * fz - c.radius * c.radius;
+  let lo = 0, hi = 1;
+  if (a === 0) { if (k > 0) return; }
+  else {
+    const disc = b * b - 4 * a * k;
+    if (disc < 0) return;
+    const r = Math.sqrt(disc);
+    lo = Math.max(lo, (-b - r) / (2 * a));
+    hi = Math.min(hi, (-b + r) / (2 * a));
+  }
+  const dy = q.y - p.y, bottom = c.y, top = c.y + c.height;
+  if (dy === 0) { if (p.y < bottom || p.y > top) return; }
+  else {
+    const s1 = (bottom - p.y) / dy, s2 = (top - p.y) / dy;
+    lo = Math.max(lo, Math.min(s1, s2));
+    hi = Math.min(hi, Math.max(s1, s2));
+  }
+  return lo <= hi ? lo : undefined;
+}
+
+export type Leg = {
+  // Targets hit on this part of the flight, in the order the shot reached them.
+  hits:{key:string, t:number}[],
+  // When the shot stopped, if it did: in geometry ('wall'), in its last
+  // target ('target'), or spent at the end of its range ('spent').
+  stop?:number, reason?:'wall' | 'target' | 'spent'
+};
+
+/** Fly a shot from time `from` to time `to` (seconds since launch). Targets
+ * in `done` were hit earlier and are passed through; at most `room` more are
+ * hit before the shot stops in the last of them. Solid geometry stops it
+ * where it first meets it, and no target beyond that point is hit. `end` is
+ * when it is spent. */
+export function fly(launch:Vec, velocity:Vec, gravity:number, from:number, to:number, end:number,
+    solid:Space, targets:readonly Target[], done:ReadonlySet<string>, room:number):Leg {
+  const hits:{key:string, t:number}[] = [];
+  const last = Math.min(to, end);
+  if (room <= 0) return {hits, stop:from, reason:'target'};
+  if (from === 0) {
+    const p = launch;
+    if (solid(p.x, p.y, p.z)) return {hits, stop:0, reason:'wall'};
+  }
+  const fastest = Math.hypot(velocity.x, velocity.y, velocity.z) + gravity * last;
+  const dt = SAMPLE / Math.max(fastest, 1);
+  const taken = new Set(done);
+  let t0 = from, p = at(launch, velocity, gravity, from);
+  while (t0 < last) {
+    const t1 = Math.min(last, t0 + dt);
+    const q = at(launch, velocity, gravity, t1);
+    // Where this step first goes into geometry, if it does.
+    let wall:number|undefined;
+    if (solid(q.x, q.y, q.z)) {
+      let a = t0, b = t1;
+      for (let i = 0; i < REFINE; i++) {
+        const m = (a + b) / 2, r = at(launch, velocity, gravity, m);
+        if (solid(r.x, r.y, r.z)) b = m; else a = m;
+      }
+      wall = b;
+    }
+    const step:{key:string, t:number}[] = [];
+    for (const c of targets) {
+      if (taken.has(c.key)) continue;
+      const s = enters(p, q, c);
+      if (s === undefined) continue;
+      const t = t0 + (t1 - t0) * s;
+      if (wall === undefined || t <= wall) step.push({key:c.key, t});
+    }
+    step.sort((a, b) => a.t - b.t || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    for (const h of step) {
+      hits.push(h);
+      taken.add(h.key);
+      if (hits.length >= room) return {hits, stop:h.t, reason:'target'};
+    }
+    if (wall !== undefined) return {hits, stop:wall, reason:'wall'};
+    t0 = t1;
+    p = q;
+  }
+  return last >= end ? {hits, stop:end, reason:'spent'} : {hits};
+}

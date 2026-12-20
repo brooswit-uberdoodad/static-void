@@ -242,6 +242,35 @@ export function solidCells(payload:string):Set<string> {
   return cells;
 }
 
+// What arrows need from a chunk payload (arrow.ts): the terrain's height at
+// each of the chunk's (size+1) by (size+1) cell corners, as the client draws
+// it (StreamedWorld.TryHeight), and how tall solid tiles stand over each cell
+// they cover, as "x,z". Read once per payload, like solidCells.
+export type Surface = {cx:number, cz:number, heights:number[], walls:Map<string, number>};
+const surfaces = new Map<string, Surface>();
+export function surfaceOf(payload:string):Surface {
+  let s = surfaces.get(payload);
+  if (s) return s;
+  const chunk = parse(payload) as Payload & {cx:number, cz:number, heights:number[]};
+  s = {cx:chunk.cx, cz:chunk.cz, heights:chunk.heights, walls:new Map()};
+  for (const p of chunk.tiles) {
+    const d = definitions.get(p.id)!;
+    if (d.shape || !(d.solidHeight > 0)) continue;
+    const rotated = (p.turns&1)!==0, hx = rotated?d.halfZ:d.halfX, hz = rotated?d.halfX:d.halfZ;
+    for (let x=p.x-hx; x<=p.x+hx; x++) for (let z=p.z-hz; z<=p.z+hz; z++) {
+      const key = x+','+z;
+      s.walls.set(key, Math.max(s.walls.get(key) ?? 0, d.solidHeight));
+    }
+  }
+  if (surfaces.size >= 64) surfaces.delete(surfaces.keys().next().value!);
+  surfaces.set(payload, s);
+  return s;
+}
+/** A surface's terrain height at a whole cell of its chunk. */
+export function heightAt(s:Surface, x:number, z:number):number {
+  return s.heights[(z - s.cz*size)*(size+1) + (x - s.cx*size)];
+}
+
 export function solid(tiles:Tile[],x:number,z:number) {
   return tiles.some(p=>{
     const d=definitions.get(p.id)!;

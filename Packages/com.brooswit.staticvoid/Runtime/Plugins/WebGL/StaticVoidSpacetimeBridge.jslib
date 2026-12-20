@@ -24,6 +24,7 @@ mergeInto(LibraryManager.library, {
           onConnected: function (info) { SendMessage(gameObject, 'StaticVoidSession_OnConnected', JSON.stringify(info || {})); },
           onSnapshot: function (snapshot) { SendMessage(gameObject, 'StaticVoidSession_OnSnapshot', JSON.stringify(snapshot || {})); },
           onMotion: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnMotion', JSON.stringify(frame || {})); },
+          onShots: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnShots', JSON.stringify(frame || {})); },
           onNpcs: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnNpcs', JSON.stringify(frame || {})); },
           onWindow: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnWindow', String(frame)); },
           onClearWorld: function () { SendMessage(gameObject, 'StaticVoidSession_OnClearWorld', ''); },
@@ -109,6 +110,10 @@ mergeInto(LibraryManager.library, {
   StaticVoidSession_SetGrip: function (gameObjectPtr, twoHanded) {
     var adapter = globalThis.StaticVoidSpacetimeBridge;
     if (adapter && typeof adapter.setGrip === 'function') adapter.setGrip(UTF8ToString(gameObjectPtr), !!twoHanded);
+  },
+  StaticVoidSession_Shoot: function (gameObjectPtr, sequence, ax, ay, az) {
+    var adapter = globalThis.StaticVoidSpacetimeBridge;
+    if (adapter && typeof adapter.shootIntent === 'function') adapter.shootIntent(UTF8ToString(gameObjectPtr), sequence >>> 0, ax | 0, ay | 0, az | 0);
   },
   StaticVoidSession_Disconnect: function (gameObjectPtr) {
     if (globalThis.StaticVoidPending) globalThis.StaticVoidPending.delete(UTF8ToString(gameObjectPtr));

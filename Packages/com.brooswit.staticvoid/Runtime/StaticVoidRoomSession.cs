@@ -19,6 +19,7 @@ namespace StaticVoid
         private StaticVoidMotionFrame motion;
         private StaticVoidNpcFrame npcs;
         private StaticVoidItemsFrame items;
+        private StaticVoidShotState[] shots = Array.Empty<StaticVoidShotState>();
 
         // The endpoint survives disconnect: wait for reconnect instead of predicting locally.
         internal bool UsesAuthoritativeMovement => !string.IsNullOrEmpty(databaseUri);
@@ -33,6 +34,10 @@ namespace StaticVoid
         /// Where every player in the room stands between cells. A server
         /// without continuous walking never sends one.
         public event Action<StaticVoidMotionFrame> MotionChanged;
+        /// Shots in flight in the room (arrows). A server without shooting
+        /// never sends any; on leaving or disconnecting the list empties.
+        public StaticVoidShotState[] Shots => shots;
+        public event Action<StaticVoidShotFrame> ShotsChanged;
         /// The NPCs resident in the room, whenever they change. A server
         /// without spawn lists never sends one.
         public event Action<StaticVoidNpcFrame> NpcsChanged;
@@ -95,6 +100,7 @@ namespace StaticVoid
             motion = null;
             items = null;
             MotionVersion++;
+            ClearShots();
             ClearNpcs();
 #if UNITY_WEBGL && !UNITY_EDITOR
             StaticVoidSessionBridge.JoinRoom(name, requestedRoomId);
@@ -116,6 +122,24 @@ namespace StaticVoid
             if (!bridgeConnected || sequence == 0 || !StaticVoidWalk.ValidInput(mx, mz)) return;
 #if UNITY_WEBGL && !UNITY_EDITOR
             StaticVoidSessionBridge.Walk(name, sequence, mx, mz);
+#endif
+        }
+
+        /// The largest aim axis sent to shootIntent.
+        public const int AimScale = 1000000;
+
+        /// Releases a shot (an arrow) toward a direction in this scene's
+        /// space; the server checks what the player holds and the recovery
+        /// time. It shares the action sequence with SendActionIntent.
+        public void SendShoot(uint sequence, Vector3 direction)
+        {
+            if (!bridgeConnected || sequence == 0) return;
+            if (world != null) direction = world.transform.InverseTransformDirection(direction);
+            if (!(direction.sqrMagnitude > 1e-12f)) return;
+            direction /= Mathf.Max(Mathf.Abs(direction.x), Mathf.Abs(direction.y), Mathf.Abs(direction.z));
+            int ax = Mathf.RoundToInt(direction.x * AimScale), ay = Mathf.RoundToInt(direction.y * AimScale), az = Mathf.RoundToInt(direction.z * AimScale);
+#if UNITY_WEBGL && !UNITY_EDITOR
+            StaticVoidSessionBridge.Shoot(name, sequence, ax, ay, az);
 #endif
         }
 
@@ -205,6 +229,7 @@ namespace StaticVoid
             MotionVersion++;
             ClearNpcs();
             if (items != null) { items = null; ItemsChanged?.Invoke(new StaticVoidItemsFrame()); }
+            ClearShots();
             if (world != null) world.ClearWorld(string.Empty);
             StateChanged?.Invoke(new StaticVoidRoomSnapshot { players = state.Players });
         }
@@ -272,6 +297,26 @@ namespace StaticVoid
             ItemsChanged?.Invoke(frame);
         }
 
+        public void StaticVoidSession_OnShots(string payload)
+        {
+            ApplyShots(JsonUtility.FromJson<StaticVoidShotFrame>(payload));
+        }
+
+        internal void ApplyShots(StaticVoidShotFrame frame)
+        {
+            if (!bridgeConnected || frame == null || string.IsNullOrEmpty(frame.roomId) || frame.roomId != roomId) return;
+            if (frame.rows == null) frame.rows = Array.Empty<StaticVoidShotState>();
+            shots = frame.rows;
+            ShotsChanged?.Invoke(frame);
+        }
+
+        private void ClearShots()
+        {
+            if (shots.Length == 0) return;
+            shots = Array.Empty<StaticVoidShotState>();
+            ShotsChanged?.Invoke(new StaticVoidShotFrame { roomId = roomId, rows = shots });
+        }
+
         public void StaticVoidSession_OnWindow(string frame)
         {
             if (world != null && bridgeConnected) world.ApplyWindow(frame);
@@ -301,6 +346,7 @@ namespace StaticVoid
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_SetKit")] internal static extern void SetKit(string gameObject, int kit);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_SetDrawn")] internal static extern void SetDrawn(string gameObject, int drawn);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_SetGrip")] internal static extern void SetGrip(string gameObject, int twoHanded);
+            [DllImport("__Internal", EntryPoint = "StaticVoidSession_Shoot")] internal static extern void Shoot(string gameObject, uint sequence, int ax, int ay, int az);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Disconnect")] internal static extern void Disconnect(string gameObject);
 #else
             internal static void Connect(string gameObject, string uri, string database, string pageTemplate) { }
@@ -314,6 +360,7 @@ namespace StaticVoid
             internal static void SetKit(string gameObject, int kit) { }
             internal static void SetDrawn(string gameObject, int drawn) { }
             internal static void SetGrip(string gameObject, int twoHanded) { }
+            internal static void Shoot(string gameObject, uint sequence, int ax, int ay, int az) { }
             internal static void Disconnect(string gameObject) { }
 #endif
         }

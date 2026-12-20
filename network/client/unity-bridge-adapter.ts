@@ -15,6 +15,8 @@ type UnityCallbacks = {
   onSnapshot: (snapshot: { roomId: string; players: unknown[]; entities: unknown[] }) => void;
   // Where everyone in the room stands between cells, and my last applied walk input.
   onMotion?: (frame: { roomId: string; rows: unknown[] }) => void;
+  // Shots in flight in the room (arrows): StaticVoidRoomSession.ApplyShots.
+  onShots?: (frame: { roomId: string; rows: unknown[] }) => void;
   // NPCs the world pack's spawn lists placed in the room's resident chunks.
   onNpcs?: (frame: { roomId: string; rows: unknown[] }) => void;
   // The streamed terrain around this player: StreamedWorld.ApplyWindow / ClearWorld.
@@ -36,6 +38,8 @@ type Session = {
   npcs?: SubscriptionHandle;
   // Optional too: a world server from before items has no item views.
   items?: SubscriptionHandle;
+  // Optional too: a world server from before shooting has no shots view.
+  shots?: SubscriptionHandle;
   stopWindow?: () => void;
   callbacks: UnityCallbacks;
   watched?: boolean;
@@ -43,6 +47,7 @@ type Session = {
   npcsQueued?: boolean;
   itemsQueued?: boolean;
   itemsWatched?: boolean;
+  shotsQueued?: boolean;
   live: () => boolean;
   identity: string;
   ready?: (kind: 'movement' | 'action') => boolean;
@@ -153,6 +158,23 @@ function itemCall(sessions: Map<string, Session>, gameObject: string, send: (ses
 // Unity sends item ids as decimal strings.
 const itemId = (id: string) => /^[1-9][0-9]{0,19}$/.test(id) ? BigInt(id) : undefined;
 
+// Shots in flight: one frame per committed transaction, as for motion. Ids
+// and times go to Unity as text and numbers (JSON has no 64-bit integers).
+function emitShots(session: Session) {
+  if (!session.live() || session.shotsQueued || !session.callbacks.onShots) return;
+  session.shotsQueued = true;
+  queueMicrotask(() => {
+    session.shotsQueued = false;
+    if (!session.live()) return;
+    const rows = [...session.connection.db.projectilesInMyRoom.iter()].map(row => ({
+      id: String(row.id), owner: identityText(row.owner), roomId: row.roomId, kind: row.kind,
+      x: row.x, y: row.y, z: row.z, vx: row.vx, vy: row.vy, vz: row.vz, gravity: row.gravity,
+      stopped: Number(row.stopped), stuck: row.stuck, hits: row.hits,
+    }));
+    session.callbacks.onShots?.({ roomId: session.roomId, rows });
+  });
+}
+
 // The motion view arrived with continuous walking. Subscribe to it on its own
 // so a world server without it fails only this query set: admission, terrain
 // and cell steps still run on the required players/entities subscription, and
@@ -172,6 +194,25 @@ function subscribeMotion(session: Session, current: () => boolean) {
       .onError(() => { /* older world server: stay on cell steps */ })
       .subscribe(['SELECT * FROM motion_in_my_room']);
   } catch { session.motion = undefined; }
+}
+
+// The shots view arrived with shooting, and is subscribed on its own for the
+// same reason as motion: an older world server fails only this query set.
+function unsubscribeShots(session?: Session) {
+  const handle = session?.shots;
+  if (!session || !handle) return;
+  session.shots = undefined;
+  try { if (!handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
+}
+
+function subscribeShots(session: Session, current: () => boolean) {
+  unsubscribeShots(session);
+  try {
+    session.shots = session.connection.subscriptionBuilder()
+      .onApplied(() => { if (current()) emitShots(session); })
+      .onError(() => { /* older world server: no shots */ })
+      .subscribe(['SELECT * FROM projectiles_in_my_room']);
+  } catch { session.shots = undefined; }
 }
 
 // NPC rows change in batches as chunks arrive and leave: one frame per
@@ -202,7 +243,7 @@ function unsubscribeNpcs(session?: Session) {
 
 function subscribeNpcs(session: Session, current: () => boolean) {
   unsubscribeNpcs(session);
-  if (!session.connection.db.npcsInMyRoom || !session.callbacks.onNpcs) return;
+  if (!session.callbacks.onNpcs || !session.connection.db?.npcsInMyRoom) return;
   try {
     session.npcs = session.connection.subscriptionBuilder()
       .onApplied(() => { if (current()) emitNpcs(session); })
@@ -243,6 +284,11 @@ function watch(session: Session) {
   motionInMyRoom.onInsert(moved);
   motionInMyRoom.onDelete(moved);
   motionInMyRoom.onUpdate?.(moved);
+  const { projectilesInMyRoom } = session.connection.db;
+  const shot = () => emitShots(session);
+  projectilesInMyRoom.onInsert(shot);
+  projectilesInMyRoom.onDelete(shot);
+  projectilesInMyRoom.onUpdate?.(shot);
   const { npcsInMyRoom } = session.connection.db;
   if (npcsInMyRoom) {
     const spawned = () => emitNpcs(session);
@@ -357,7 +403,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       active.delete(key);
       const session = sessions.get(key);
       sessions.delete(key);
-      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); session?.subscription?.unsubscribe(); }
+      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); session?.subscription?.unsubscribe(); }
       finally { socket?.disconnect(); }
     }
     active.set(key, stop);
@@ -470,7 +516,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       unstream(session);
       unsubscribeMotion(session);
       unsubscribeNpcs(session);
-      unsubscribeItems(session);
+      unsubscribeItems(session); unsubscribeShots(session);
       session.subscription?.unsubscribe();
       session.subscription = session.connection.subscriptionBuilder().onApplied(() => {
         if (!current()) return;
@@ -483,6 +529,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       subscribeMotion(session, current);
       subscribeNpcs(session, current);
       subscribeItems(session, current);
+      subscribeShots(session, current);
       const intent = session.resumed ? 'resume' : session.callbacks.onlineAction ?? 'join';
       session.connection.reducers.joinRoom({ roomId, intent }).then(() => {
         if (current()) { joined = true; session.joined(); }
@@ -542,6 +589,15 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
     },
     setGrip(gameObject: string, twoHanded: boolean) {
       itemCall(sessions, gameObject, s => s.connection.reducers.setGrip({ twoHanded: !!twoHanded }));
+    },
+    // Release a shot (an arrow) toward a world-frame aim, each axis scaled to
+    // at most 1000000. Shares the action sequence with actionIntent.
+    shootIntent(gameObject: string, sequence: number, ax: number, ay: number, az: number) {
+      const session = sessions.get(gameObject);
+      if (!session?.ready?.('action')) return;
+      session.connection.reducers.shootIntent({ sequence, ax, ay, az }).catch(() => {
+        if (session.live()) session.callbacks.onError('Action unavailable');
+      });
     },
     disconnect(gameObject: string) {
       active.get(gameObject)?.();

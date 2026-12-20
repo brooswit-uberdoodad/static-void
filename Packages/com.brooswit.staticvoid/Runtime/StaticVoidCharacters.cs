@@ -91,8 +91,35 @@ namespace StaticVoid
         readonly Dictionary<VoxelCharacter, Vector3> last = new Dictionary<VoxelCharacter, Vector3>();
         readonly Dictionary<VoxelCharacter, float> speed = new Dictionary<VoxelCharacter, float>();
 
-        void OnEnable() { if (session != null) session.StateChanged += Apply; }
-        void OnDisable() { if (session != null) session.StateChanged -= Apply; }
+        // Install adds the driver and then sets its session, after OnEnable
+        // has run, so Start binds it too.
+        StaticVoidRoomSession bound;
+        void OnEnable() { Bind(); StaticVoidShots.Released += Release; }
+        void Start() { Bind(); }
+        void OnDisable()
+        {
+            if (bound != null) bound.StateChanged -= Apply;
+            bound = null;
+            StaticVoidShots.Released -= Release;
+        }
+
+        void Bind()
+        {
+            if (session == null || bound == session) return;
+            if (bound != null) bound.StateChanged -= Apply;
+            bound = session;
+            bound.StateChanged += Apply;
+            Apply(new StaticVoidRoomSnapshot { roomId = session.RoomId, players = session.Players, entities = session.Entities });
+        }
+
+        // A shot the server launched is a confirmed release: the shooter
+        // plays its attack, and the viewmodel its own.
+        void Release(string owner, string kind)
+        {
+            if (string.IsNullOrEmpty(owner)) return;
+            StaticVoidCharacters.Find(StaticVoidCharacters.Player, owner)?.Play("attack");
+            Swung?.Invoke(owner);
+        }
 
         readonly HashSet<VoxelCharacter> synced = new HashSet<VoxelCharacter>();
         StaticVoidRoomSnapshot latest;
@@ -138,8 +165,8 @@ namespace StaticVoid
         }
 
         readonly List<PlayerStep> steps = new List<PlayerStep>();
-        /// A player identity whose swing the server confirmed (the viewmodel
-        /// plays its own attack from this).
+        /// A player identity whose swing or shot the server confirmed (the
+        /// viewmodel plays its own attack from this).
         public static event Action<string> Swung;
 
         void CreatureStrikes(StaticVoidRoomSnapshot snapshot, StaticVoidPlayerState target)

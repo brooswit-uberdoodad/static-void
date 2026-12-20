@@ -31,6 +31,20 @@ chunks loaded around the room's players.
   creature, so a game can stop shots at walls and buildings. Other choices pick a loadout, then equipment, or ask
   the game for `recover` (a downed player stands up near the start), `next`
   (replace a defeated creature) or `world` (the room moves to the pack's next seed).
+* `shootIntent(sequence, ax, ay, az)` releases a shot (an arrow) along an
+  integer aim from the shooter's eye, when the game's optional
+  `projectile(player)` hook returns `{speed, range, pierce?, gravity?, damage?,
+  cooldownMicros?, kind?}` for what they hold. It shares the action sequence
+  with `actionIntent`. The server flies the shot on a room clock
+  (`arrow.ts`): it hits targets in travel order, up to `pierce + 1` different
+  ones (0 by default), and stops at the first solid ground, wall or tower
+  cube, or at its range. A hit wounds the creature exactly as a primary
+  action does. A shot in a wall or the ground stays visible for 3 s; others
+  go after 0.3 s. View `projectiles_in_my_room` sends launch point, velocity,
+  gravity and the flight time at which it stopped (0 while flying), so a
+  client draws it without per-tick rows. `NODE_PATH="$STATIC_VOID_SDK_ROOT" node
+  network/world/arrow.test.cjs` tests the flight, and `shooting.test.cjs` runs
+  the reducers with `fixtures/archery-rules.ts`.
 * While a live creature has a live player, a scheduled turn runs every
   `turnMicros`: one counter against the last player who hit it, or one
   cardinal step from `entityStep`.

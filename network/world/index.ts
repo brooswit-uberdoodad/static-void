@@ -2,10 +2,11 @@
 // an optional creature per room driven by the game's rules.ts, and the NPCs the
 // world pack's spawn lists place in structures (spawns.ts).
 import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx} from 'spacetimedb/server';
-import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, towersOf, reach, rooms, seedFor, spawnsIn} from './survey';
+import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, towersOf, surfaceOf, heightAt, reach, rooms, seedFor, spawnsIn} from './survey';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {climb, cellOf, validInput, refill, held, reseat, floors, BODY, TICK_MICROS, BUDGET_MICROS, type Columns} from './walk';
 import {type Defs, type Held, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells} from './items';
+import {type Shot, type Target, type Vec, checkShot, aimOf, fly, flightTime, space, terrain} from './arrow';
 import * as gameRules from './rules';
 import type {Cell, Ground} from './rules';
 
@@ -20,6 +21,9 @@ type OptionalHooks = {
   backpackSize?: number;
   // Items lying on the ground when a room is hosted or moves to a new world.
   roomItems?: (origin:Cell, ground:Ground) => {item:string, x:number, z:number}[];
+  // Ranged weapons (arrow.ts): the shot this player's equipment releases, or
+  // undefined if what they hold doesn't shoot. shootIntent flies it.
+  projectile?: (player:Cell & {equipment:string}) => Shot | undefined;
 };
 const rules: typeof gameRules & OptionalHooks = gameRules;
 const itemsOn = !!rules.items;
@@ -105,6 +109,29 @@ const stanceRow = () => ({
   gripMask:t.u8().name('grip_mask'), twoHanded:t.bool().name('two_handed'), handsFree:t.bool().name('hands_free')
 });
 const stance = table({name:'stance', public:false}, stanceRow());
+// Shots in flight (arrow.ts). The row is what clients draw: where the shot
+// left, its velocity and gravity, and once it stops, how long it flew
+// (stopped, in microseconds; 0 while it flies) and whether it stuck in
+// geometry. It doesn't change while it flies, so the room sees an insert when
+// a shot is released, an update when it stops and a delete when it's cleared
+// away. Clients time a flight from when its row arrives.
+const shotFields = () => ({
+  roomId:t.string(), owner:t.identity(), kind:t.string(),
+  x:t.f64(), y:t.f64(), z:t.f64(), vx:t.f64(), vy:t.f64(), vz:t.f64(), gravity:t.f64(),
+  stopped:t.u64(), stuck:t.bool(), hits:t.u32()
+});
+const projectile = table({name:'projectile', public:false}, {id:t.u64().primaryKey().autoInc(), ...shotFields()});
+// The server's side of each shot: when it left, how far the room's tick has
+// flown it, when it is spent, its Pierce and damage, and the targets it has
+// hit, space separated. Never subscribed.
+const flight = table({name:'flight', public:false}, {
+  id:t.u64().primaryKey(), launchedAt:t.u64(), flown:t.u64(), end:t.u64(),
+  pierce:t.u32(), damage:t.u32(), struck:t.string()
+});
+// One clock per room while it has shots.
+const shotClock = table({name:'shot_clock', public:false}, {
+  scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
+});
 // NPCs from the world pack's spawn lists, owned by the server. Each row belongs
 // to the resident chunk that holds its spawn point and leaves with it; spawn is
 // the stable key (structure instance and point, spawns.ts), so the same seed
@@ -116,7 +143,7 @@ const npcRow = () => ({
   health:t.u32(), revision:t.u32()
 });
 const npc = table({name:'npc', public:false}, npcRow());
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,motion,pace,item,stance,npc});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,motion,pace,item,stance,npc,projectile,flight,shotClock});
 export default db;
 type Context = ReducerCtx<typeof db.schemaType>;
 type Equipped = {loadout:number, equipment:string, manualEquipment:boolean};
@@ -360,6 +387,7 @@ function join(ctx:Context, roomId:string, intent:string, sequenced:boolean) {
     for (const row of [...ctx.db.lastTile.iter()]) if (row.roomId===roomId) ctx.db.lastTile.delete(row);
     ctx.db.reaction.roomId.delete(roomId);
     ctx.db.entityClock.roomId.delete(roomId);
+    clearShots(ctx, roomId);
     const old = ctx.db.entity.roomId.find(roomId);
     const next = rules.initialEntity(origin, ground(ctx,roomId));
     if (next) {
@@ -648,15 +676,24 @@ export const actionIntent = db.reducer({sequence:t.u32(), choice:t.u32()}, (ctx,
   const {health, cooldownMicros} = typeof hit === 'number' ? {health:hit, cooldownMicros:0n} : hit;
   if (health === current.health) return;
   if (cooldownMicros > 0n) ctx.db.explorer.identity.update({...lease,readyAt:now+cooldownMicros});
+  hurt(ctx, current, health, actor, g);
+});
+
+// The creature's health after a hit, by a swing or a shot. A defeated
+// creature stops its clock; a wounded one may arm one reaction against the
+// player who hit it, by the game's counterDamage.
+function hurt(ctx:Context, current:NonNullable<ReturnType<Context['db']['entity']['roomId']['find']>>,
+              health:number, actor:Player|undefined, g:Ground) {
+  const {roomId} = current;
   ctx.db.entity.roomId.update({...current,health,revision:current.revision+1});
   if (!health) {
     ctx.db.reaction.roomId.delete(roomId);
     ctx.db.entityClock.roomId.delete(roomId);
-  } else if (health < current.health && rules.turnMicros > 0n && rules.counterDamage(current,actor,g) > 0 &&
-             !ctx.db.reaction.roomId.find(roomId)) {
-    ctx.db.reaction.insert({roomId,target:actor.identity,armedAt:now});
+  } else if (actor && actor.roomId===roomId && health < current.health && rules.turnMicros > 0n &&
+             rules.counterDamage(current,actor,g) > 0 && !ctx.db.reaction.roomId.find(roomId)) {
+    ctx.db.reaction.insert({roomId,target:actor.identity,armedAt:ctx.timestamp.microsSinceUnixEpoch});
   }
-});
+}
 
 // Move the whole room to the pack's next seed: new terrain and structures for
 // everyone in it, all back at the origin, and a fresh creature on the new ground.
@@ -666,6 +703,7 @@ function nextWorld(ctx:Context, roomId:string, actor:Player, sequence:number) {
   for (const row of [...ctx.db.lastTile.iter()]) if (row.roomId===roomId) ctx.db.lastTile.delete(row);
   ctx.db.reaction.roomId.delete(roomId);
   ctx.db.entityClock.roomId.delete(roomId);
+  clearShots(ctx, roomId);
   for (const e of [...ctx.db.explorer.iter()])
     if (e.roomId===roomId) {
       ctx.db.explorer.identity.update({...e,...origin});
@@ -838,4 +876,142 @@ export const stanceInMyRoom = db.view({name:'stance_in_my_room', public:true},
   t.array(t.row('VisibleStance', stanceRow())), ctx => {
     const self = ctx.db.player.identity.find(ctx.sender);
     return ctx.from.stance.where(row=>row.roomId.eq(self?.roomId ?? '-')).build();
+  });
+
+// Shooting (arrow.ts). A shot leaves from just in front of the shooter's eye,
+// in the direction they aim, and flies a little each tick of its room's clock:
+// through the room's targets in the order it reaches them, up to Pierce + 1 of
+// them, and never past solid geometry. Each hit takes the shot's damage off
+// the target's health through the same path as a swing (hurt).
+const EYE = 1.5, MUZZLE = 0.35;
+// How long a stopped shot stays: stuck in a wall for a while, else just long
+// enough for clients to see where it stopped.
+const STUCK_MICROS = 3_000_000n, SPENT_MICROS = 300_000n;
+const seconds = (micros:bigint) => Number(micros) / 1e6;
+const micros = (s:number) => BigInt(Math.round(s * 1e6));
+
+// What arrows meet in a room: its loaded terrain, towers and solid tiles
+// (arrow.ts space), and where something standing on a cell has its feet.
+function arrowWorld(ctx:Context, roomId:string) {
+  const columns = columnsFor(ctx, roomId);
+  const surfaces = new Map<string, ReturnType<typeof surfaceOf> | undefined>();
+  const surface = (cx:number, cz:number) => {
+    const key = roomId+':'+cx+':'+cz;
+    if (!surfaces.has(key)) { const row = ctx.db.chunk.key.find(key); surfaces.set(key, row ? surfaceOf(row.payload) : undefined); }
+    return surfaces.get(key);
+  };
+  const corner = (x:number, z:number) => {
+    const s = surface(Math.floor(x/size), Math.floor(z/size));
+    return s ? heightAt(s, x, z) : undefined;
+  };
+  const ground = (x:number, z:number) => terrain(corner, x, z);
+  // A solid tile reaches at most `reach` cells from its own chunk's tile.
+  const wall = (k:number, j:number) => {
+    let h = 0;
+    for (let cx = Math.floor((k-reach)/size); cx <= Math.floor((k+reach)/size); cx++)
+      for (let cz = Math.floor((j-reach)/size); cz <= Math.floor((j+reach)/size); cz++)
+        h = Math.max(h, surface(cx, cz)?.walls.get(k+','+j) ?? 0);
+    return h;
+  };
+  const feet = (x:number, z:number, y:number) => {
+    const col = columns(cellOf(x), cellOf(z));
+    return col ? reseat(columns, x, z, y) : ground(x, z) ?? 0;
+  };
+  return {solid:space(columns, ground, wall), feet,
+    floor:(x:number, z:number) => { const col = columns(x, z); return col ? reseat(columns, x, z, col.base) : corner(x, z) ?? 0; }};
+}
+
+function clearShots(ctx:Context, roomId:string) {
+  for (const p of [...ctx.db.projectile.iter()]) if (p.roomId===roomId) {
+    ctx.db.projectile.id.delete(p.id);
+    ctx.db.flight.id.delete(p.id);
+  }
+  ctx.db.shotClock.roomId.delete(roomId);
+}
+
+// Release a shot. Shares the action sequence with actionIntent, so a press
+// is never counted twice. A refused shot (nothing that shoots, recovering,
+// downed, no aim) uses up its sequence number and changes nothing else.
+// ax, ay, az: the aim in world axes, any length up to 1000000 on each.
+export const shootIntent = db.reducer({sequence:t.u32(), ax:t.i32(), ay:t.i32(), az:t.i32()}, (ctx,{sequence,ax,ay,az}) => {
+  const actor = ctx.db.player.identity.find(ctx.sender);
+  const lease = ctx.db.explorer.identity.find(ctx.sender);
+  if (!actor || !lease || !ctx.connectionId || !lease.connection.isEqual(ctx.connectionId))
+    throw new SenderError('Not an active player');
+  if (sequence !== actor.actionSeq + 1) return;
+  ctx.db.player.identity.update({...actor,actionSeq:sequence});
+  const now = ctx.timestamp.microsSinceUnixEpoch;
+  // The drawn main-hand weapon shoots as it is; otherwise the loadout's equipment.
+  const weapon = wielded(ctx, actor.identity);
+  const shot = checkShot(rules.projectile?.(weapon ? {...actor, equipment:weapon} : actor));
+  const aim = aimOf(ax, ay, az);
+  const m = ctx.db.motion.identity.find(actor.identity);
+  if (!actor.health || !shot || !aim || now < lease.readyAt || !m || m.roomId!==actor.roomId) return;
+  const {roomId} = actor;
+  const world = arrowWorld(ctx, roomId);
+  const eye = world.feet(m.x, m.z, m.y) + EYE;
+  const launch:Vec = {x:m.x + aim.x*MUZZLE, y:eye + aim.y*MUZZLE, z:m.z + aim.z*MUZZLE};
+  if (shot.cooldownMicros > 0n) ctx.db.explorer.identity.update({...lease,readyAt:now+shot.cooldownMicros});
+  const row = ctx.db.projectile.insert({id:0n, roomId, owner:actor.identity, kind:shot.kind, ...launch,
+    vx:aim.x*shot.speed, vy:aim.y*shot.speed, vz:aim.z*shot.speed, gravity:shot.gravity, stopped:0n, stuck:false, hits:0});
+  ctx.db.flight.insert({id:row.id, launchedAt:now, flown:0n, end:micros(flightTime(shot)),
+    pierce:shot.pierce, damage:shot.damage, struck:''});
+  if (!ctx.db.shotClock.roomId.find(roomId))
+    ctx.db.shotClock.insert({scheduledId:0n, scheduledAt:ScheduleAt.interval(TICK_MICROS), roomId});
+});
+
+// Fly every shot in a room up to now, and clear away the ones that stopped a
+// while ago. The clock stops when the room has none left.
+export const shotTurn = db.reducer({onSchedule:shotClock}, {clock:shotClock.rowType}, (ctx,{clock}) => {
+  if (ctx.connectionId !== null || !ctx.sender.isEqual(ctx.databaseIdentity))
+    throw new SenderError('server timer only');
+  const {roomId} = clock;
+  if (ctx.db.shotClock.roomId.find(roomId)?.scheduledId !== clock.scheduledId) return;
+  const now = ctx.timestamp.microsSinceUnixEpoch;
+  const shots = [...ctx.db.projectile.iter()].filter(p=>p.roomId===roomId).sort((a,b)=>a.id<b.id ? -1 : a.id>b.id ? 1 : 0);
+  const world = arrowWorld(ctx, roomId);
+  const g = ground(ctx, roomId);
+  for (const shot of shots) {
+    const f = ctx.db.flight.id.find(shot.id);
+    if (!f) { ctx.db.projectile.id.delete(shot.id); continue; }
+    if (shot.stopped) {
+      if (now >= f.launchedAt + shot.stopped + (shot.stuck ? STUCK_MICROS : SPENT_MICROS)) {
+        ctx.db.projectile.id.delete(shot.id);
+        ctx.db.flight.id.delete(shot.id);
+      }
+      continue;
+    }
+    const elapsed = now > f.launchedAt ? now - f.launchedAt : 0n;
+    const to = elapsed < f.end ? elapsed : f.end;
+    if (to <= f.flown && to < f.end) continue;
+    // The room's creature is the only target for now.
+    const creature = ctx.db.entity.roomId.find(roomId);
+    const targets:Target[] = creature?.health
+      ? [{key:'creature', x:creature.x, z:creature.z, y:world.floor(creature.x, creature.z), radius:0.4, height:BODY}] : [];
+    const done = new Set<string>(f.struck ? f.struck.split(' ') : []);
+    const leg = fly({x:shot.x, y:shot.y, z:shot.z}, {x:shot.vx, y:shot.vy, z:shot.vz}, shot.gravity,
+      seconds(f.flown), seconds(to), seconds(f.end), world.solid, targets, done, f.pierce + 1 - done.size);
+    // The shooter may have left while the arrow flew: it still lands, with no
+    // counterattack against a missing player.
+    const shooter = ctx.db.player.identity.find(shot.owner) ?? undefined;
+    for (const h of leg.hits) {
+      done.add(h.key);
+      const current = ctx.db.entity.roomId.find(roomId);
+      if (h.key==='creature' && current?.health)
+        hurt(ctx, current, Math.max(0, current.health - f.damage), shooter, g);
+    }
+    let stopped = leg.stop === undefined ? 0n : micros(leg.stop);
+    if (leg.stop !== undefined && stopped < 1n) stopped = 1n;
+    ctx.db.flight.id.update({...f, flown:stopped || to, struck:[...done].join(' ')});
+    if (stopped || leg.hits.length)
+      ctx.db.projectile.id.update({...shot, stopped, stuck:leg.reason==='wall', hits:done.size});
+  }
+  if (![...ctx.db.projectile.iter()].some(p=>p.roomId===roomId)) ctx.db.shotClock.roomId.delete(roomId);
+});
+
+// Sender-scoped: the shots in my room.
+export const projectilesInMyRoom = db.view({name:'projectiles_in_my_room', public:true},
+  t.array(t.row('ShotInMyRoom', {id:t.u64(), ...shotFields()})), ctx => {
+    const self = ctx.db.player.identity.find(ctx.sender);
+    return ctx.from.projectile.where(row=>row.roomId.eq(self?.roomId ?? '-')).build();
   });

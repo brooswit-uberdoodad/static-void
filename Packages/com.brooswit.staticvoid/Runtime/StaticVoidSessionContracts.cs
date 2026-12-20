@@ -106,6 +106,33 @@ namespace StaticVoid
         public StaticVoidStanceState[] stances;
     }
 
+    /// One shot in flight (an arrow), as the server launched it: launch point
+    /// and velocity in world cells (y up, absolute height) and gravity in
+    /// cells/s². Where it is at flight time t is launch + v t - ½ g t² on y
+    /// (ShotFlight.Pose). stopped is the flight time in microseconds at
+    /// which it hit a wall, the ground, its last target or its range, and 0
+    /// while it flies; stuck says it stopped in a wall or the ground and
+    /// stays shown there. hits counts the targets it struck.
+    [Serializable]
+    public struct StaticVoidShotState
+    {
+        public string id;
+        public string owner;
+        public string roomId;
+        public string kind;
+        public double x, y, z, vx, vy, vz, gravity;
+        public double stopped;
+        public bool stuck;
+        public uint hits;
+    }
+
+    [Serializable]
+    public sealed class StaticVoidShotFrame
+    {
+        public string roomId;
+        public StaticVoidShotState[] rows;
+    }
+
     [Serializable]
     public sealed class StaticVoidConnectionInfo
     {
