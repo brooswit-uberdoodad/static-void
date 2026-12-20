@@ -292,7 +292,8 @@ namespace StaticVoid
         }
     }
 
-    /// Displays the server's sender-scoped rows as capsules standing on the
+    /// Displays the server's sender-scoped rows as capsules (or, through
+    /// CreateAvatar, a game's characters) standing on the
     /// streamed ground. It is inert until a StaticVoidRoomSession receives an
     /// authoritative snapshot. One world cell is one Unity unit. Players the
     /// server reports between cells (motion rows) glide between those reports a
@@ -308,6 +309,12 @@ namespace StaticVoid
         /// How far behind the newest motion row other players are drawn, so
         /// there are two rows to move between.
         public float interpolationDelay = .1f;
+        /// Optional: draws a player ("player") or the room's creature
+        /// ("creature") instead of a capsule. It gets the kind, the identity or
+        /// room id, and how far above the ground the object will be placed;
+        /// null keeps the capsule. While set, a defeated creature stays shown
+        /// (StaticVoidCharacters plays its death) instead of vanishing.
+        public static Func<string, string, float, GameObject> CreateAvatar;
         private readonly Dictionary<string, GameObject> avatars = new Dictionary<string, GameObject>();
         private readonly Dictionary<string, GameObject> creatures = new Dictionary<string, GameObject>();
         private struct Sample { public float time; public double x, z; public uint jump; }
@@ -427,7 +434,7 @@ namespace StaticVoid
                         localPlayer.position = Cell(player.x, player.z, eyeHeight);
                     continue;
                 }
-                var avatar = Avatar(avatars, player.identity, "Static Void Player ", new Color(.16f, .84f, .74f, 1f));
+                var avatar = Avatar(avatars, "player", player.identity, "Static Void Player ", new Color(.16f, .84f, .74f, 1f));
                 if (!samples.ContainsKey(player.identity))
                     avatar.transform.position = Cell(player.x, player.z, avatarHeight);
             }
@@ -435,9 +442,9 @@ namespace StaticVoid
             present.Clear();
             foreach (var entity in snapshot.entities ?? Array.Empty<StaticVoidEntityState>())
             {
-                if (entity == null || string.IsNullOrEmpty(entity.roomId) || entity.health == 0) continue;
+                if (entity == null || string.IsNullOrEmpty(entity.roomId) || (entity.health == 0 && CreateAvatar == null)) continue;
                 present.Add(entity.roomId);
-                Avatar(creatures, entity.roomId, "Static Void Creature ", new Color(.86f, .27f, .22f, 1f))
+                Avatar(creatures, "creature", entity.roomId, "Static Void Creature ", new Color(.86f, .27f, .22f, 1f))
                     .transform.position = Cell(entity.x, entity.z, avatarHeight);
             }
             Sweep(creatures, present);
@@ -450,9 +457,17 @@ namespace StaticVoid
             foreach (var key in stale) { Destroy(shown[key]); shown.Remove(key); }
         }
 
-        private GameObject Avatar(Dictionary<string, GameObject> shown, string key, string label, Color color)
+        private GameObject Avatar(Dictionary<string, GameObject> shown, string kind, string key, string label, Color color)
         {
             if (shown.TryGetValue(key, out var existing)) return existing;
+            var drawn = CreateAvatar?.Invoke(kind, key, avatarHeight);
+            if (drawn != null)
+            {
+                drawn.name = label + key;
+                drawn.transform.SetParent(transform, true);
+                shown.Add(key, drawn);
+                return drawn;
+            }
             var avatar = GameObject.CreatePrimitive(PrimitiveType.Capsule);
             // WebGL may strip the default primitive shader. Reuse the package's
             // included flat shader without cloning materials.
