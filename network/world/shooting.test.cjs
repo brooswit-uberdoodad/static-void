@@ -152,10 +152,14 @@ at(a,clock)
 shoot(a,atCreature())
 const before=slime().health
 api.leave(a)
+// SpacetimeDB's lookup gives null, not undefined, for a missing row.
+const lookup=db.player.identity.find
+db.player.identity.find=key=>lookup(key)??null
 t=clock
 while(shots().length&&!shots()[0].stopped&&t<clock+2_000_000n)tick(t+=50_000n)
+db.player.identity.find=lookup
 assert.equal(slime().health,before-1,'it still lands')
-assert.equal(db.reaction.roomId.find('alpha'),undefined)
+assert.equal(db.reaction.roomId.find('alpha'),undefined,'and no counter against a missing player')
 
 // A malformed aim, or none, is refused without an arrow.
 for(const aim of [{ax:0,ay:0,az:0},{ax:2_000_000,ay:0,az:0}]){

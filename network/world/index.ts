@@ -959,7 +959,9 @@ export const shotTurn = db.reducer({onSchedule:shotClock}, {clock:shotClock.rowT
     const done = new Set<string>(f.struck ? f.struck.split(' ') : []);
     const leg = fly({x:shot.x, y:shot.y, z:shot.z}, {x:shot.vx, y:shot.vy, z:shot.vz}, shot.gravity,
       seconds(f.flown), seconds(to), seconds(f.end), world.solid, targets, done, f.pierce + 1 - done.size);
-    const shooter = ctx.db.player.identity.find(shot.owner);
+    // The shooter may have left while the arrow flew: it still lands, with no
+    // counterattack against a missing player.
+    const shooter = ctx.db.player.identity.find(shot.owner) ?? undefined;
     for (const h of leg.hits) {
       done.add(h.key);
       const current = ctx.db.entity.roomId.find(roomId);
