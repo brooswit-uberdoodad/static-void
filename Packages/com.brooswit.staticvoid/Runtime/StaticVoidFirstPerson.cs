@@ -152,9 +152,10 @@ namespace StaticVoid
             StaticVoidMotionState row;
             if (!walking || !session.TryLocalMotion(out row) || row.jump != jump) return;
             acked = Math.Max(acked, row.sequence);
-            double rx = row.x, rz = row.z, ry = row.vy != 0 ? row.y : Columns(row.x, row.z, row.y);
+            // As Snap has it: in the air or mid-mantle the row's height stands.
+            double rx = row.x, rz = row.z, ry = row.vy != 0 || (row.grip >= 1 && row.grip <= 4) ? row.y : Columns(row.x, row.z, row.y);
             double dx = rx - x, dz = rz - z, dy = ry - y;
-            x = rx; z = rz; y = ry; vy = row.vy; crouch = row.crouch;
+            x = rx; z = rz; y = ry; vy = row.vy; crouch = row.crouch; grip = row.grip;
             previousX += dx; previousZ += dz; previousY += dy;
             offsetX -= dx; offsetZ -= dz; offsetY -= dy;
         }
