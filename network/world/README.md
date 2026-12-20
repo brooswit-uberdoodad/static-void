@@ -102,6 +102,13 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   this module reads it with `handsFree(ctx, identity)` (true for a player with
   no stance row). A drawn main-hand weapon is used by `actionIntent`'s primary
   action without a loadout; otherwise the loadout's equipment is used as before.
+* `export const kitsOnly = true` in the rules makes drawn kits the only weapons:
+  the loadout's equipment never attacks (`actionIntent`) or shoots
+  (`shootIntent`), loadout and equipment choices do nothing, and every
+  player's `equipment` is `''`, also a player who resumes with a choice made
+  before the game turned it on. Whatever can fight is then a drawn kit, so it
+  keeps the hands busy for mantling. Leave it out and loadouts work as before.
+  `kits.test.cjs` resumes such a legacy player.
 * Carried items follow their owner into any room they join. Worn items of a
   player who disconnects leave the room view (`scope` `away:HEX`) and come back
   when they return. A new host or a new world replaces only the ground items.
