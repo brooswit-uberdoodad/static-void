@@ -143,7 +143,26 @@ static class CharacterLookCheck
                CharacterEvents.ConfirmedSwing(new[] { Step("a", 5, 6, health: 0) }, creatureHit: true) == null,
                "a player seen for the first time, or down, plays nothing");
 
+        // Items shown by themselves (on the ground, in a slot): which models, which way up.
+        Expect(string.Join(",", ItemDisplay.Models(items["sword"])) == "sword", "a held item shows its held model");
+        Expect(string.Join(",", ItemDisplay.Models(items["boots_leather"])) == "boot_leather_l,boot_leather_r", "boots show both boots");
+        Expect(string.Join(",", ItemDisplay.Models(items["hood"])) == "hood_hair", "a hidden part adds no model");
+        Expect(ItemDisplay.Models(new ItemLookData { id = "rock" }).Length == 0 && ItemDisplay.Models(null).Length == 0,
+               "an item with no art shows no model, so the engine keeps its block");
+        ItemDisplay.Axes(3, 20, 1, out var along, out var up);
+        Expect(along == 1 && up == 2, "a blade lies along its length, flat side up");
+        ItemDisplay.Axes(10, 2, 12, out along, out up);
+        Expect(along == 2 && up == 1, "a shield lies on its face");
+        ItemDisplay.Axes(7, 7, 7.2f, out along, out up);
+        Expect(up == 1 && along != 1, "a helmet with no clearly thin side keeps its own y up");
+        ItemDisplay.Axes(1.2f, .14f, .14f, out along, out up);
+        Expect(along == 0 && up == 1, "a long block lies along its length, its own top up");
+        ItemDisplay.Axes(3, 12, 3, out along, out up);
+        Expect(along == 1 && up != 1, "a mace lies down along its haft");
+        ItemDisplay.Axes(9, 3, 6, out along, out up);
+        Expect(along == 0 && up == 1, "a pair of boots stands on its soles");
+
         if (failures > 0) Environment.Exit(1);
-        Console.WriteLine("PASS character looks: boots swap and restore, NPC rig parts, order, hiding, hands, holster, two-handed, legacy equipment, item slots and kits, confirmed swings");
+        Console.WriteLine("PASS character looks: boots swap and restore, NPC rig parts, order, hiding, hands, holster, two-handed, legacy equipment, item slots and kits, confirmed swings, items shown by themselves");
     }
 }

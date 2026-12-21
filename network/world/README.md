@@ -230,7 +230,13 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   a placeholder block in hand for each drawn weapon (first person, and on
   other players' capsules, with holstered weapons on the back) in games without
   characters; where `StaticVoidCharacters` draws a player or the viewmodel, the
-  rig shows held items instead. It raises playtest events `items.pickedUp`,
+  rig shows held items instead. Where the character set has art for an item
+  (its `held` model, else the models its `parts` put on, side by side),
+  `StaticVoidItemModels` draws it on the ground (flat side down, a little
+  larger than in hand, tilted with the slope and resting on it, on a tower's
+  ground floor inside a tower, hidden until its terrain is loaded) and as the
+  picture in its equipment-screen slots; items without art keep the coloured
+  block and swatch from the items JSON. It raises playtest events `items.pickedUp`,
   `items.equipped`, `items.drawn`, `items.dropped` and
   `items.takenByOther` from server frames only, and no `items.used` until the
   server confirms a swing. `NODE_PATH="$STATIC_VOID_SDK_ROOT"
