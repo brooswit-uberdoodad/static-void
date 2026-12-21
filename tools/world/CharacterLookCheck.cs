@@ -43,8 +43,8 @@ static class CharacterLookCheck
         new ItemLookData { id = "hood", parts = new[] { new PartSwapData { part = "head", model = "" },
                                                           new PartSwapData { part = "hair", model = "hood_hair" } } },
         new ItemLookData { id = "sword", held = "sword", grip = 1, holster = "back" },
-        new ItemLookData { id = "shield", held = "shield", grip = 1, holsterOff = "back" },
-        new ItemLookData { id = "bow", held = "bow", grip = 2, socket = "grip.l", holster = "back" },
+        new ItemLookData { id = "shield", held = "shield", grip = 1, holsterOff = "back", offPose = "shieldRest" },
+        new ItemLookData { id = "bow", held = "bow", grip = 2, socket = "grip.l", holster = "back", pose = "bowReady", offPose = "bowReady" },
         new ItemLookData { id = "quiver", parts = new[] { new PartSwapData { part = "quiver", model = "quiver" } } } });
 
     static PlayerStep Step(string id, uint before, uint after, uint health = 3, bool look = false, bool known = true)
@@ -162,7 +162,23 @@ static class CharacterLookCheck
         ItemDisplay.Axes(9, 3, 6, out along, out up);
         Expect(along == 0 && up == 1, "a pair of boots stands on its soles");
 
+        // Held poses: a drawn item's pose (main hand) or offPose (off hand).
+        var poses = new List<string>();
+        var held = Items();
+        CharacterLookResolver.HeldPoses(held, new CharacterLook { mainHand = "sword", offHand = "shield" }, poses);
+        Expect(poses.Count == 1 && poses[0] == "shieldRest", "a drawn shield in the off hand holds its rest pose");
+        CharacterLookResolver.HeldPoses(held, new CharacterLook { mainHand = "sword", offHand = "shield", drawn = false }, poses);
+        Expect(poses.Count == 0, "holstered, nothing is held");
+        CharacterLookResolver.HeldPoses(held, new CharacterLook { mainHand = "shield" }, poses);
+        Expect(poses.Count == 0, "a shield in the main hand names no main-hand pose");
+        CharacterLookResolver.HeldPoses(held, new CharacterLook { mainHand = "bow", offHand = "shield", grip = 2 }, poses);
+        Expect(poses.Count == 1 && poses[0] == "bowReady", "a two-handed bow holds its pose and the off hand none");
+        CharacterLookResolver.HeldPoses(held, new CharacterLook { mainHand = "bow", offHand = "bow" }, poses);
+        Expect(poses.Count == 1, "each pose once");
+        CharacterLookResolver.HeldPoses(held, null, poses);
+        Expect(poses.Count == 0, "no look, no pose");
+
         if (failures > 0) Environment.Exit(1);
-        Console.WriteLine("PASS character looks: boots swap and restore, NPC rig parts, order, hiding, hands, holster, two-handed, legacy equipment, item slots and kits, confirmed swings, items shown by themselves");
+        Console.WriteLine("PASS character looks: boots swap and restore, NPC rig parts, order, hiding, hands, holster, two-handed, legacy equipment, item slots and kits, confirmed swings, items shown by themselves, held poses");
     }
 }

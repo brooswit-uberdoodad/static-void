@@ -48,7 +48,10 @@ namespace StaticVoid
     /// crouchWalk as locomotion, death as a held pose, and attack, hurt and
     /// jump as one-shots over the locomotion; any other state a game names
     /// (a swing direction, a recoil, a flinch) plays the same way through
-    /// VoxelCharacter.Play.
+    /// VoxelCharacter.Play. block is held over the locomotion while a shield
+    /// is raised; shoot plays on a released shot (else attack); blockHit is
+    /// added on top (VoxelCharacter.Jolt) when a raised shield takes a strike;
+    /// an item's pose/offPose state is held while it is drawn.
     [Serializable]
     public sealed class RigData
     {
@@ -87,7 +90,11 @@ namespace StaticVoid
     /// (model "" hides the part). held is the model shown in a hand socket,
     /// grip 1 or 2 hands (0: never held). socket/offSocket are the sockets used
     /// in the main or off hand (defaults grip.r and grip.l); holster/holsterOff
-    /// where it hangs while the kit is holstered.
+    /// where it hangs while the kit is holstered. pose/offPose name a rig
+    /// state whose clip holds the arms while the item is drawn in the main or
+    /// off hand (a shield carried low, a bow held ready), over the
+    /// locomotion on the bones that clip poses; a raised guard and one-shots
+    /// play over it. "" or a state the rig lacks holds nothing.
     [Serializable]
     public sealed class ItemLookData
     {
@@ -96,6 +103,7 @@ namespace StaticVoid
         public string held;
         public int grip;
         public string socket, offSocket, holster, holsterOff;
+        public string pose, offPose;
     }
 
     [Serializable] public sealed class PartSwapData { public string part, model; }
@@ -226,6 +234,24 @@ namespace StaticVoid
         /// the rig lists, in order (a later item wins). Held items go to sockets
         /// the rig lists, or nowhere. Unknown item ids are skipped: a client
         /// shows what it has assets for. The skeleton is never part of the answer.
+        /// The states a look's drawn items hold (ItemLookData.pose for the main
+        /// hand, offPose for the off hand unless the main hand grips with both),
+        /// main hand first, each once. Nothing while holstered.
+        public static void HeldPoses(IReadOnlyDictionary<string, ItemLookData> items, CharacterLook look, List<string> poses)
+        {
+            poses.Clear();
+            if (look == null || !look.drawn || items == null) return;
+            AddPose(items, look.mainHand, false, poses);
+            if (look.grip != 2) AddPose(items, look.offHand, true, poses);
+        }
+
+        static void AddPose(IReadOnlyDictionary<string, ItemLookData> items, string id, bool off, List<string> poses)
+        {
+            if (string.IsNullOrEmpty(id) || !items.TryGetValue(id, out var item) || item == null) return;
+            var state = off ? item.offPose : item.pose;
+            if (!string.IsNullOrEmpty(state) && !poses.Contains(state)) poses.Add(state);
+        }
+
         public static void Resolve(RigData rig, IReadOnlyDictionary<string, ItemLookData> items, CharacterLook look,
                                    Dictionary<string, string> parts, Dictionary<string, string> sockets)
         {

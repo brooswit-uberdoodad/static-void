@@ -240,7 +240,16 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   `attack`), turned through the confirmed arc on the rig's `swingBone`
   (default `spine`; a viewmodel sets its own), held where the blade stopped
   with a short recoil and recovery. `StaticVoidViewModel` plays the local
-  player's confirmed swing on the arms.
+  player's confirmed swing on the arms, holds the rig's `block` pose while
+  the server has the local shield raised, plays `shoot` on a released shot
+  (else `attack`, on every character) and adds `blockHit` on top
+  (`VoxelCharacter.Jolt`, never the camera) when a raised shield takes a
+  strike (a new `blocks_in_my_room` row; `StaticVoidCharacterDriver.BlockConfirmed`
+  and `Shot` let a game add its own effects). An item's `pose`/`offPose`
+  (character set `items`) names a state held on the arms while it is drawn,
+  such as a shield carried low or a bow held ready; `block` plays over it.
+  `VoxelCharacter.Bone`, `Socket`, `HeldIn` and `StateTime` let a game draw
+  effects that follow the body, a held item or a clip.
   `StaticVoidInventory.Install(itemsJson)` adds the equipment screen to each
   session: ground items drawn where they lie, a pick-up prompt in reach, armour
   slots laid out from the game's JSON, both kits, the backpack, rebindable keys

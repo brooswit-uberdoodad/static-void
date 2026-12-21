@@ -159,6 +159,14 @@ namespace StaticVoid
         const float RecoilSeconds = .12f, RecoilBack = .5f, SwingSettle = .15f;
         bool dead, crouching, guarding;
         float guardWeight;
+        // States held while an item is drawn (ItemLookData.pose / offPose),
+        // faded in over PoseFade when they change.
+        readonly List<string> heldPoses = new List<string>();
+        float poseWeight = 1;
+        const float PoseFade = .15f, GuardFade = .12f;
+        // An additive one-shot (Jolt) over everything else.
+        string joltState;
+        float joltTime;
         public float Speed { get; set; }
 
         public static VoxelCharacter Create(CharacterLibrary library, string rigId, Transform parent, string name, int layer = 0)
@@ -235,6 +243,7 @@ namespace StaticVoid
             if (Look != null && Look.SameAs(look)) return;
             Look = look;
             CharacterLookResolver.Resolve(Rig, Library.items, look, partModels, socketModels);
+            HeldPoses(look);
             foreach (var pair in parts)
             {
                 var mesh = partModels.TryGetValue(pair.Key, out var id) ? Library.Mesh(id) : null;
@@ -253,6 +262,48 @@ namespace StaticVoid
                 filter.GetComponent<MeshRenderer>().enabled = mesh != null;
             }
         }
+
+        // The drawn items' held poses this rig has clips for, main hand first;
+        // a change fades the new ones in.
+        void HeldPoses(CharacterLook look)
+        {
+            var before = string.Join("\n", heldPoses);
+            CharacterLookResolver.HeldPoses(Library.items, look, heldPoses);
+            heldPoses.RemoveAll(state => Clip(state) == null);
+            if (string.Join("\n", heldPoses) != before) poseWeight = 0;
+        }
+
+        /// The held poses the drawn items hold now (ItemLookData.pose), for checks.
+        public IReadOnlyList<string> HeldPoseStates => heldPoses;
+
+        /// A bone's transform, for effects that follow the body (null if the rig lacks it).
+        public Transform Bone(string name) => name != null && bones.TryGetValue(name, out var t) ? t : null;
+
+        /// A socket's transform (null if the rig lacks it).
+        public Transform Socket(string name) => name != null && sockets.TryGetValue(name, out var t) ? t : null;
+
+        /// The transform of what a socket shows now, for effects that follow a
+        /// held item (a blade's tip, a bow's string); null when it shows nothing.
+        public Transform HeldIn(string socket) =>
+            socket != null && held.TryGetValue(socket, out var f) && f.sharedMesh != null && f.GetComponent<MeshRenderer>().enabled ? f.transform : null;
+
+        /// Seconds into the state State names (a one-shot, or the locomotion).
+        public float StateTime => dead ? 0 : overlayState != null ? overlayTime : baseTime;
+
+        /// An additive one-shot: the state's clip is added on top of whatever
+        /// plays (its keys are offsets from the current pose, starting and
+        /// ending at zero), without interrupting it. For a small recoil, such
+        /// as a shield taking a blocked strike. Does nothing on a rig without
+        /// the clip.
+        public void Jolt(string state)
+        {
+            if (dead || Clip(state) == null) return;
+            joltState = state;
+            joltTime = 0;
+        }
+
+        /// The additive one-shot playing, if any.
+        public string Jolting => joltState;
 
         /// The model a part or socket shows now, for checks ("" if none).
         public string ShownModel(string partOrSocket)
@@ -329,6 +380,7 @@ namespace StaticVoid
             overlayState = null;
             overlayHold = 0;
             swinging = false;
+            joltState = null;
             SetBase(dead ? "death" : "idle");
         }
 
@@ -377,7 +429,15 @@ namespace StaticVoid
             }
             var swingBone = string.IsNullOrEmpty(Rig.swingBone) ? "spine" : Rig.swingBone;
             var guardClip = Clip("block");
-            guardWeight = Mathf.MoveTowards(guardWeight, guarding && !dead && guardClip != null ? 1 : 0, dt / .12f);
+            guardWeight = Mathf.MoveTowards(guardWeight, guarding && !dead && guardClip != null ? 1 : 0, dt / GuardFade);
+            poseWeight = Mathf.MoveTowards(poseWeight, 1, dt / PoseFade);
+            ClipData jolt = null;
+            if (joltState != null)
+            {
+                joltTime += dt;
+                jolt = Clip(joltState);
+                if (jolt == null || joltTime >= jolt.length) { joltState = null; jolt = null; }
+            }
             for (int i = 0; i < boneList.Length; i++)
             {
                 var name = boneList[i].name;
@@ -387,6 +447,18 @@ namespace StaticVoid
                     rot = Quaternion.Slerp(r0, rot, fade);
                     pos = Vector3.Lerp(p0, pos, fade);
                 }
+                // A drawn item's held pose (a shield carried low, a bow held
+                // ready), on the bones its clip poses; not while dead.
+                if (!dead)
+                    foreach (var state in heldPoses)
+                    {
+                        var poseClip = Clip(state);
+                        if (Tracks(poseClip, name) && Sample(poseClip, name, poseClip.loop ? baseTime : poseClip.length, out var rh, out var ph))
+                        {
+                            rot = Quaternion.Slerp(rot, rh, poseWeight);
+                            pos = Vector3.Lerp(pos, ph, poseWeight);
+                        }
+                    }
                 // Only the bones the block clip poses (its arms): the legs keep walking.
                 if (guardWeight > 0 && Tracks(guardClip, name) && Sample(guardClip, name, guardClip.loop ? baseTime : guardClip.length, out var rg, out var pg))
                 {
@@ -412,6 +484,12 @@ namespace StaticVoid
                         float right = swingRightToLeft ? swingArc / 2 - u * swingArc : u * swingArc - swingArc / 2;
                         rot = Quaternion.Slerp(Quaternion.identity, Quaternion.AngleAxis(right, Vector3.up), w) * rot;
                     }
+                }
+                // The additive one-shot, on top of everything.
+                if (jolt != null && Tracks(jolt, name) && Sample(jolt, name, joltTime, out var rj, out var pj))
+                {
+                    rot = rot * rj;
+                    pos += pj;
                 }
                 boneList[i].localRotation = restRotation[i] * rot;
                 boneList[i].localPosition = restPosition[i] + pos;
