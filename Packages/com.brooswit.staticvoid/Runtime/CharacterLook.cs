@@ -272,6 +272,56 @@ namespace StaticVoid
             return index;
         }
     }
+
+    /// An item shown off a character, lying on the ground or in an inventory
+    /// slot, drawn from the same voxel models the character set already uses
+    /// for it. Pure rules, checked without Unity; StaticVoidItemModels draws.
+    public static class ItemDisplay
+    {
+        /// The models that show an item by itself: the model held in hand,
+        /// else every model it puts on the body (both boots, a helmet, a
+        /// quiver), in order, each once. Empty when the set gives the item no
+        /// art, and the engine then keeps its placeholder block and swatch.
+        public static string[] Models(ItemLookData item)
+        {
+            if (item == null) return Array.Empty<string>();
+            if (!string.IsNullOrEmpty(item.held)) return new[] { item.held };
+            var models = new List<string>();
+            foreach (var swap in item.parts ?? Array.Empty<PartSwapData>())
+                if (!string.IsNullOrEmpty(swap?.model) && !models.Contains(swap.model)) models.Add(swap.model);
+            return models.ToArray();
+        }
+
+        /// Which of a model's axes (0 x, 1 y, 2 z) to lay along a direction
+        /// (a blade along the ground, or across an icon) and which to turn up
+        /// (to the sky, or to the viewer), from its size. Something clearly
+        /// long (a mace, a quiver) lies along its length; otherwise up is the
+        /// clearly thinnest axis, so a blade or a shield lies flat, and a model
+        /// with neither (a helmet, a pot) keeps its own y up. Along is then the
+        /// longer of the other two.
+        public static void Axes(float sx, float sy, float sz, out int along, out int up)
+        {
+            var size = new[] { sx, sy, sz };
+            int thin = 0, wide = 0;
+            for (int i = 1; i < 3; i++)
+            {
+                if (size[i] < size[thin]) thin = i;
+                if (size[i] > size[wide]) wide = i;
+            }
+            int p = (wide + 1) % 3, q = (wide + 2) % 3;
+            if (size[wide] >= 2 * Math.Max(size[p], size[q]))
+            {
+                along = wide;
+                // The thinner of the rest faces up; on a tie, y if it is one of them.
+                up = size[p] < size[q] ? p : size[q] < size[p] ? q : p == 1 || q == 1 ? 1 : p;
+                return;
+            }
+            float middle = Math.Min(size[(thin + 1) % 3], size[(thin + 2) % 3]);
+            up = size[thin] < .8f * middle ? thin : 1;
+            int a = (up + 1) % 3, b = (up + 2) % 3;
+            along = size[b] > size[a] ? b : a;
+        }
+    }
     /// One player's row between two snapshots, for CharacterEvents.
     public struct PlayerStep
     {

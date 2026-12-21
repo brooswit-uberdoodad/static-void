@@ -21,7 +21,8 @@ namespace StaticVoid
         }
 
         /// One item id from the game's items: its name, a colour (#rrggbb)
-        /// and the size of the placeholder drawn on the ground and in hand.
+        /// and the size of the placeholder drawn in hand, and on the ground and
+        /// in slots when the game's character set has no art for the item.
         [Serializable]
         public sealed class Item
         {
@@ -69,7 +70,8 @@ namespace StaticVoid
         }
     }
 
-    /// Items on the client: ground items drawn where they lie, "pick up" when
+    /// Items on the client: ground items drawn where they lie (from the item's
+    /// own voxel art in the game's character set, else a coloured block), "pick up" when
     /// one is in reach, the equipment screen (armour slots, two weapon kits,
     /// the backpack), keys to draw or holster the active kit and swap kits,
     /// and a placeholder in hand for whatever each player has drawn (in first
@@ -123,7 +125,7 @@ namespace StaticVoid
         }
 
         readonly Dictionary<string, KeyCode> keys = new Dictionary<string, KeyCode>();
-        readonly Dictionary<string, GameObject> grounded = new Dictionary<string, GameObject>();
+        readonly Dictionary<string, Drop> grounded = new Dictionary<string, Drop>();
         readonly Dictionary<string, (GameObject shown, string def)> held = new Dictionary<string, (GameObject, string)>();
         StaticVoidItemsFrame frame;
         StaticVoidFirstPerson player;
@@ -154,7 +156,7 @@ namespace StaticVoid
                 session.ItemsChanged -= Apply;
             }
             Close();
-            Clear(grounded);
+            ClearGround();
             foreach (var pair in held) if (pair.Value.shown != null) Destroy(pair.Value.shown);
             held.Clear();
         }
@@ -243,7 +245,7 @@ namespace StaticVoid
 
         void Apply(StaticVoidItemsFrame next)
         {
-            if (next == null || next.items == null) { frame = null; last.Clear(); Clear(grounded); return; }
+            if (next == null || next.items == null) { frame = null; last.Clear(); ClearGround(); return; }
             frame = next;
             Notice(next);
             var present = new HashSet<string>();
@@ -251,15 +253,19 @@ namespace StaticVoid
             {
                 if (!item.OnGround || string.IsNullOrEmpty(item.id)) continue;
                 present.Add(item.id);
-                if (!grounded.TryGetValue(item.id, out var shown) || shown == null)
-                    grounded[item.id] = shown = Block("Static Void Item " + item.def, item.def, true);
-                shown.transform.position = Ground(item.x, item.z, .06f);
-                // A steady turn per item so a row of items doesn't look stamped.
-                shown.transform.rotation = Quaternion.Euler(0, (Hash(item.id) % 180), 0);
+                if (!grounded.TryGetValue(item.id, out var drop) || drop.shown == null || drop.def != item.def)
+                {
+                    if (drop?.shown != null) Destroy(drop.shown);
+                    grounded[item.id] = drop = MakeDrop(item.def);
+                }
+                drop.x = item.x;
+                drop.z = item.z;
+                drop.yaw = Hash(item.id) % 180;
+                Place(drop);
             }
             var stale = new List<string>();
             foreach (var key in grounded.Keys) if (!present.Contains(key)) stale.Add(key);
-            foreach (var key in stale) { if (grounded[key] != null) Destroy(grounded[key]); grounded.Remove(key); }
+            foreach (var key in stale) { if (grounded[key].shown != null) Destroy(grounded[key].shown); grounded.Remove(key); }
             if (selected != null && !TryOwned(selected, out _)) selected = null;
         }
 
@@ -326,6 +332,14 @@ namespace StaticVoid
         void Update()
         {
             if (session == null || !session.IsConnected) { if (open) Close(); return; }
+            // Items whose ground wasn't all streamed in yet are placed again
+            // until it is (hidden while none of it is).
+            foreach (var drop in grounded.Values) if (!drop.settled && drop.shown != null) Place(drop);
+            // Pictures of carried items, drawn once each, before the screen opens.
+            var library = StaticVoidCharacters.Library;
+            if (library != null)
+                foreach (var item in Items)
+                    if (item.owner == Me && !string.IsNullOrEmpty(Me)) StaticVoidItemModels.Thumbnail(library, item.def);
             if (player == null) player = FindObjectOfType<StaticVoidFirstPerson>();
             if (rebinding != null) return;
             if (open && Input.GetKeyDown(KeyCode.Escape)) { Close(); return; }
@@ -455,12 +469,106 @@ namespace StaticVoid
             return block;
         }
 
-        Vector3 Ground(double x, double z, float lift)
+        // ---- On the ground ----
+
+        // Art is drawn a little larger than in hand so it reads at a glance,
+        // and never shorter than half a cell.
+        const float DropScale = 1.25f, DropMinLength = .5f, DropLift = .02f;
+
+        sealed class Drop
         {
+            public GameObject shown;
+            public string def;
+            /// The art's size (or the block's), and its scale on the ground.
+            public Vector3 size;
+            public float scale = 1;
+            /// settled: placed on ground that was all loaded, so it stays put.
+            public bool art, settled;
+            public double x, z;
+            public float yaw;
+        }
+
+        Drop MakeDrop(string def)
+        {
+            var drop = new Drop { def = def };
+            var model = StaticVoidItemModels.Create(StaticVoidCharacters.Library, def, "Static Void Item " + def, 0, out var size);
+            if (model != null)
+            {
+                model.transform.SetParent(transform, false);
+                var longest = Mathf.Max(size.x, size.y, size.z, .01f);
+                drop.scale = Mathf.Clamp(Mathf.Max(DropScale, DropMinLength / longest), DropScale, 3f);
+                model.transform.localScale = Vector3.one * drop.scale;
+                drop.shown = model;
+                drop.size = size;
+                drop.art = true;
+            }
+            else
+            {
+                // No art for it: the coloured block, its size in its own scale.
+                drop.shown = Block("Static Void Item " + def, def, true);
+                drop.size = drop.shown.transform.localScale;
+            }
+            drop.shown.SetActive(false);
+            return drop;
+        }
+
+        /// Lay an item on the ground the world streamed in: flat side down, its
+        /// long side at a steady turn per item (so a row of items doesn't look
+        /// stamped), tilted with the slope under it and resting on its highest
+        /// point, so it neither floats nor sinks into a hillside. Inside a
+        /// tower it lies on the tower's ground floor. Hidden until the ground
+        /// under it is loaded.
+        void Place(Drop drop)
+        {
+            var flat = Quaternion.Euler(0, drop.yaw, 0);
+            Vector3 along = flat * Vector3.forward, across = flat * Vector3.right;
+            var normal = Vector3.up;
+            var lengthwise = along;
             float ground = 0;
-            if (world != null && !world.TryGround(x, z, out ground)) ground = 0;
-            var local = new Vector3((float)x, ground + lift, (float)z);
-            return world != null ? world.transform.TransformPoint(local) : local;
+            var settled = true;
+            if (world != null)
+            {
+                var column = world.Column(StaticVoidWalk.CellOf(drop.x), StaticVoidWalk.CellOf(drop.z));
+                if (column != null) ground = (float)column.Base;
+                else if (!world.TryGround(drop.x, drop.z, out ground)) { drop.settled = false; drop.shown.SetActive(false); return; }
+                else
+                {
+                    settled = false;
+                    var reach = Mathf.Max(Mathf.Max(drop.size.x, drop.size.y, drop.size.z) * .5f * drop.scale, .25f);
+                    if (Sample(drop.x, drop.z, along, reach, out var a0, out var a1) && Sample(drop.x, drop.z, across, reach, out var c0, out var c1))
+                    {
+                        var lengthDir = along * (2 * reach) + Vector3.up * (a1 - a0);
+                        var acrossDir = across * (2 * reach) + Vector3.up * (c1 - c0);
+                        normal = Vector3.Cross(lengthDir, acrossDir).normalized;
+                        if (normal.y < 0) normal = -normal;
+                        lengthwise = Vector3.ProjectOnPlane(lengthDir, normal).normalized;
+                        ground = Mathf.Max(ground, (a0 + a1) * .5f, (c0 + c1) * .5f);
+                        settled = true;
+                    }
+                }
+            }
+            var rotation = StaticVoidItemModels.Lay(drop.size, lengthwise, normal);
+            var rest = StaticVoidItemModels.Reach(drop.size, rotation, drop.art ? drop.scale : 1, normal) + DropLift;
+            var local = new Vector3((float)drop.x, ground, (float)drop.z) + normal * rest;
+            var t = drop.shown.transform;
+            if (world != null) t.SetPositionAndRotation(world.transform.TransformPoint(local), world.transform.rotation * rotation);
+            else t.SetPositionAndRotation(local, rotation);
+            drop.settled = settled;
+            drop.shown.SetActive(true);
+        }
+
+        // Ground heights a distance either side of a point along a direction.
+        bool Sample(double x, double z, Vector3 direction, float distance, out float before, out float after)
+        {
+            after = 0;
+            return world.TryGround(x - direction.x * distance, z - direction.z * distance, out before) &&
+                   world.TryGround(x + direction.x * distance, z + direction.z * distance, out after);
+        }
+
+        void ClearGround()
+        {
+            foreach (var pair in grounded) if (pair.Value.shown != null) Destroy(pair.Value.shown);
+            grounded.Clear();
         }
 
         static int Hash(string s)
@@ -471,12 +579,6 @@ namespace StaticVoid
                 foreach (var c in s) h = h * 31 + c;
                 return h & 0x7fffffff;
             }
-        }
-
-        static void Clear(Dictionary<string, GameObject> shown)
-        {
-            foreach (var pair in shown) if (pair.Value != null) Destroy(pair.Value);
-            shown.Clear();
         }
 
         // ---- Screen ----
@@ -597,10 +699,16 @@ namespace StaticVoid
             if (filled)
             {
                 var swatch = new Rect(r.x + 6, r.y + 6, r.width - 12, r.height - 26);
-                var tint = GUI.color;
-                GUI.color = catalog.ColorOf(item.def);
-                GUI.DrawTexture(swatch, Texture2D.whiteTexture);
-                GUI.color = tint;
+                // The item's own art where the game has some, else its colour.
+                var picture = StaticVoidItemModels.Cached(StaticVoidCharacters.Library, item.def);
+                if (picture != null) GUI.DrawTexture(swatch, picture, ScaleMode.ScaleToFit, true);
+                else
+                {
+                    var tint = GUI.color;
+                    GUI.color = catalog.ColorOf(item.def);
+                    GUI.DrawTexture(swatch, Texture2D.whiteTexture);
+                    GUI.color = tint;
+                }
                 GUI.Label(new Rect(r.x + 2, r.yMax - 19, r.width - 4, 18), catalog.Name(item.def));
             }
             if (!clicked) return;
