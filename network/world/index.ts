@@ -211,11 +211,18 @@ const hitFields = () => ({
   state:t.string(), cause:t.string(), seq:t.u32(), duration:t.u64(), fromX:t.f64(), fromZ:t.f64()
 });
 const hitState = table({name:'hit_state', public:false}, {...hitFields(), until:t.u64()});
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,motion,pace,item,stance,npc,projectile,flight,shotClock,hitState,swing});
+// When each player's bound connection last showed it was alive (join or
+// heartbeat). Never subscribed. Tells a closed tab whose disconnect never
+// arrived from a live one. No row reads as not alive.
+const presence = table({name:'presence', public:false}, {
+  identity:t.identity().primaryKey(), connection:t.connectionId(), seenAt:t.u64().name('seen_at')
+});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,motion,pace,item,stance,npc,projectile,flight,shotClock,hitState,swing,presence});
 export default db;
 type Context = ReducerCtx<typeof db.schemaType>;
 type Equipped = {loadout:number, equipment:string, manualEquipment:boolean};
 type Player = NonNullable<ReturnType<Context['db']['player']['identity']['find']>>;
+type Explorer = NonNullable<ReturnType<Context['db']['explorer']['identity']['find']>>;
 
 // Every room starts its players at the world origin.
 const origin:Cell = {x:0, z:0};
@@ -436,7 +443,7 @@ function update(ctx:Context, roomId:string, budget:number) {
       structure:n.structure,x:n.x,z:n.z,health:n.health,revision:1});
 }
 
-function join(ctx:Context, roomId:string, intent:string, sequenced:boolean) {
+function join(ctx:Context, roomId:string, intent:string, sequenced:boolean, replace = false) {
   const connection = ctx.connectionId;
   if (!connection || !rooms.includes(roomId) ||
       (intent !== 'host' && intent !== 'join' && intent !== 'resume')) throw new SenderError('Invalid survey');
@@ -444,7 +451,12 @@ function join(ctx:Context, roomId:string, intent:string, sequenced:boolean) {
   if (prior) {
     if (prior.roomId===roomId && prior.connection.isEqual(connection) &&
         (prior.joinId!=='')===sequenced) return;
-    throw new SenderError('Already active');
+    // Another connection of this same player. A closed or silent one is let go
+    // as if it had disconnected, keeping the player's place; a live one only
+    // when this connection asks to replace it. Never anyone else's.
+    if (prior.connection.isEqual(connection) || (!replace && alive(ctx, prior)))
+      throw new SenderError('Already active');
+    depart(ctx, prior);
   }
   const count = [...ctx.db.explorer.iter()].filter(p=>p.roomId===roomId).length;
   const now = ctx.timestamp.microsSinceUnixEpoch;
@@ -465,6 +477,7 @@ function join(ctx:Context, roomId:string, intent:string, sequenced:boolean) {
   ctx.db.pace.identity.delete(ctx.sender);
   place(ctx, ctx.sender, roomId, start, false);
   ctx.db.pace.insert({identity:ctx.sender, allowance:BUDGET_MICROS, at:now});
+  seen(ctx, connection);
   update(ctx,roomId,joinBudget);
   if (intent === 'host') {
     // A new host starts a fresh encounter. Chunks are loaded, so ground is known.
@@ -514,6 +527,34 @@ export const joinRoom = db.reducer({roomId:t.string(),intent:t.string()},
   (ctx,{roomId,intent})=>join(ctx,roomId,intent,false));
 export const joinRoomV1 = db.reducer({roomId:t.string(),intent:t.string()},
   (ctx,{roomId,intent})=>join(ctx,roomId,intent,true));
+// "Play in this tab": this connection takes the player over from another
+// connection of theirs that is still live, and resumes where they stand. Only
+// the sender's own player changes; the old connection's late disconnect finds
+// a different connection bound and leaves it alone.
+export const playHere = db.reducer({roomId:t.string()},
+  (ctx,{roomId})=>join(ctx,roomId,'resume',false,true));
+
+// A connection in a room that stops sending this for LIVE_MICROS counts as
+// gone: the next join by the same player lets it go. Browsers may slow a
+// hidden tab's timers to one a minute, so a client sends it every 30 s.
+const LIVE_MICROS = 90_000_000n;
+function seen(ctx:Context, connection:NonNullable<Context['connectionId']>) {
+  const value = {identity:ctx.sender, connection, seenAt:ctx.timestamp.microsSinceUnixEpoch};
+  if (ctx.db.presence.identity.find(ctx.sender)) ctx.db.presence.identity.update(value);
+  else ctx.db.presence.insert(value);
+}
+function alive(ctx:Context, p:Explorer):boolean {
+  const last = ctx.db.presence.identity.find(p.identity);
+  return !!last && last.connection.isEqual(p.connection) &&
+    ctx.timestamp.microsSinceUnixEpoch - last.seenAt < LIVE_MICROS;
+}
+// 'Replaced': another connection now plays this player ("Play in this tab").
+export const heartbeat = db.reducer({}, ctx=>{
+  const p = ctx.db.explorer.identity.find(ctx.sender);
+  if (!p || !ctx.connectionId) throw new SenderError('Not in a room');
+  if (!p.connection.isEqual(ctx.connectionId)) throw new SenderError('Replaced');
+  seen(ctx, ctx.connectionId);
+});
 
 function step(ctx:Context, dx:number, dy:number, input?:{joinId:string,sequence:number}) {
   const p = ctx.db.explorer.identity.find(ctx.sender);
@@ -617,24 +658,33 @@ export const walkIntent = db.reducer({sequence:t.u32(),mx:t.i32(),mz:t.i32()},
 export const stepIntent = db.reducer({sequence:t.u32(),mx:t.i32(),mz:t.i32(),act:t.u8()},
   (ctx,{sequence,mx,mz,act})=>walk(ctx,sequence,mx,mz,act));
 
+// Only the connection bound to the player removes them. A late disconnect
+// from a connection that was let go or replaced finds another one bound.
 export const leave = db.clientDisconnected(ctx=>{
   const p = ctx.db.explorer.identity.find(ctx.sender);
   if (!p || !ctx.connectionId || !p.connection.isEqual(ctx.connectionId)) return;
-  const self = ctx.db.player.identity.find(ctx.sender);
-  const feet = ctx.db.motion.identity.find(ctx.sender)?.y ?? 0;
-  ctx.db.explorer.identity.delete(ctx.sender);
-  ctx.db.player.identity.delete(ctx.sender);
-  ctx.db.motion.identity.delete(ctx.sender);
-  ctx.db.pace.identity.delete(ctx.sender);
-  ctx.db.swing.identity.delete(ctx.sender);
-  forgetHit(ctx, ctx.sender);
+  depart(ctx, p);
+});
+
+// A player's connection leaves the room: they keep their place for ten minutes.
+function depart(ctx:Context, p:Explorer) {
+  const who = p.identity;
+  const self = ctx.db.player.identity.find(who);
+  const feet = ctx.db.motion.identity.find(who)?.y ?? 0;
+  ctx.db.explorer.identity.delete(who);
+  ctx.db.player.identity.delete(who);
+  ctx.db.motion.identity.delete(who);
+  ctx.db.pace.identity.delete(who);
+  ctx.db.swing.identity.delete(who);
+  ctx.db.presence.identity.delete(who);
+  forgetHit(ctx, who);
   if (self) remember(ctx, self, p.readyAt, feet);
   if (itemsOn) {
     // Worn items leave with the player and come back when they return.
-    const owner = hexOf(ctx.sender);
+    const owner = hexOf(who);
     for (const i of [...ctx.db.item.iter()]) if (i.owner===owner && i.scope===i.roomId)
       ctx.db.item.id.update({...i, scope:'away:'+owner});
-    const s = ctx.db.stance.identity.find(ctx.sender);
+    const s = ctx.db.stance.identity.find(who);
     if (s) ctx.db.stance.identity.update({...s, roomId:''});
   }
   const pending = ctx.db.reaction.roomId.find(p.roomId);
@@ -642,7 +692,7 @@ export const leave = db.clientDisconnected(ctx=>{
     ctx.db.reaction.roomId.delete(p.roomId);
   update(ctx,p.roomId,0);
   syncClock(ctx,p.roomId);
-});
+}
 
 export const myChunks = db.view({name:'my_chunks',public:true},t.array(t.row('VisibleChunk',row())),ctx=>{
   const p = ctx.db.explorer.identity.find(ctx.sender);

@@ -19,27 +19,37 @@ globalThis.localStorage={
   get length(){return data.size},key:i=>[...data.keys()][i],
   getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)
 }
-let button,returned
+let button,buttons=[],returned,reloaded=0
 globalThis.location.replace=path=>{returned=path}
-globalThis.document={createElement:()=>({append(b){button=b},showModal(){notices.push(this.textContent)}}),body:{append(){}}}
+globalThis.location.reload=()=>{reloaded++}
+globalThis.document={createElement:()=>({append(...b){buttons.push(...b);button=b.at(-1)},showModal(){notices.push(this.textContent)}}),body:{append(){}}}
+const tabData=new Map()
+globalThis.sessionStorage={getItem:k=>tabData.get(k)??null,setItem:(k,v)=>tabData.set(k,v),removeItem:k=>tabData.delete(k)}
 globalThis.addEventListener=(event,fn)=>{if(event==='pagehide')pages.add(fn)}
 globalThis.removeEventListener=(event,fn)=>{if(event==='pagehide')pages.delete(fn)}
 globalThis.setInterval=(f,ms)=>{assert.equal(ms,30000);timers.add(f);return f}
 globalThis.clearInterval=f=>timers.delete(f)
 const opts={pageTemplate,gameObject:'player',database:'fixture',uri:'wss://fixture.invalid',onlineAction:'host',onDisconnected(){}}
 globalThis.fetch=async()=>{throw Error('offline fixture')}
-async function tab(mode,options=opts){
-  const result={prior:false}
+// beat: what the world server's heartbeat answers (a SenderError message), or
+// undefined to leave heartbeats out, as a server from before them has none.
+async function tab(mode,options=opts,beat){
+  const result={prior:false,beats:0}
   let connected,failed,rejectLate
-  const conn={disconnect(){},subscriptionBuilder(){return {onApplied(){return this},onError(){return this},subscribe(){return {unsubscribe(){}}}}},
-    reducers:{joinRoom:({roomId,intent})=>{
+  const entry=({roomId,intent})=>{
       assert.equal(roomId,'alpha')
       result.intent=intent
       if(mode==='late')return new Promise((_,reject)=>{rejectLate=reject})
       if(mode instanceof Error)return Promise.reject(mode)
       if(mode)return Promise.reject(Object.assign(new Error(mode),{name:'SenderError'}))
       return Promise.resolve()
-    }}}
+    }
+  const conn={disconnect(){},subscriptionBuilder(){return {onApplied(){return this},onError(){return this},subscribe(){return {unsubscribe(){}}}}},
+    reducers:{joinRoom:entry,playHere:({roomId})=>entry({roomId,intent:'playHere'}),
+      ...(beat===undefined?{}:{heartbeat(args){
+        assert.deepEqual(args,{})
+        result.beats++
+        return beat?Promise.reject(Object.assign(new Error(beat),{name:'SenderError'})):Promise.resolve()}})}}
   const builder={withUri(){return this},withDatabaseName(){return this},onConnect(f){connected=f;return this},
     onConnectError(f){failed=f;return this},onDisconnect(){return this},withToken(){result.prior=true;return this},build(){return conn}}
   const bridge=make({builder:()=>builder})
@@ -47,7 +57,7 @@ async function tab(mode,options=opts){
   if(mode==='offline')failed(conn,new Error('temporary failure'))
   else connected(conn,'fixture-user','fixture-only')
   await Promise.resolve()
-  return {...result,stop:()=>bridge.disconnect('player'),rejectLate}
+  return Object.assign(result,{stop:()=>bridge.disconnect('player'),rejectLate})
 }
 for(const [onlineAction,reason,expected] of [
   ['join','Unavailable',/No game is running, or it is full.*Host/],
@@ -173,6 +183,59 @@ for(const failure of ['Already active','Invalid survey','offline']){
   b.stop()
 }
 assert(notices.some(t=>t.includes('another tab')))
+{
+  // A resumed tab told the player is live elsewhere offers Play in this tab,
+  // which reloads this page once to take the player over.
+  notices.length=0; buttons=[]; returned=undefined
+  const conflicted=await tab('Already active')
+  assert(conflicted.prior&&conflicted.error&&conflicted.intent==='resume')
+  assert.match(notices.pop(),/already playing in another tab/)
+  assert.deepEqual(buttons.map(b=>b.textContent),['Play in this tab','Return to menu'])
+  buttons[0].onclick()
+  assert.equal(reloaded,1)
+  assert.equal(returned,undefined)
+  assert.equal(tabData.get('sv.takeover.1:'+storageKey),'1')
+  conflicted.stop()
+  const taken=await tab()
+  assert(taken.prior&&taken.intent==='playHere'&&!taken.error,'the reloaded page takes the player over')
+  assert.equal(tabData.size,0,'once')
+  taken.stop()
+  const after=await tab()
+  assert(after.prior&&after.intent==='resume','later pages resume as before')
+  after.stop()
+  // Without a saved player there is nothing to take over: a fresh entry.
+  tabData.set('sv.takeover.1:'+storageKey,'1')
+  const keep=stored(); data.delete(storageKey)
+  const none=await tab()
+  assert(!none.prior&&none.intent==='host'&&tabData.size===0)
+  none.stop(); data.set(storageKey,keep)
+  // Joined tabs tell the server they are still here every 30 s; told the
+  // player now plays in another tab, this one says so and stops.
+  const timersBefore=timers.size
+  const live=await tab(undefined,opts,'')
+  assert.equal(timers.size,timersBefore+2,'saved-player renewal and heartbeat')
+  for(const f of [...timers])f()
+  await Promise.resolve()
+  assert.equal(live.beats,1)
+  assert(!live.error)
+  live.stop()
+  assert.equal(timers.size,timersBefore,'stop clears the heartbeat')
+  const gone=await tab(undefined,opts,'Replaced')
+  for(const f of [...timers])f()
+  await Promise.resolve(); await Promise.resolve()
+  assert(gone.beats===1&&gone.error)
+  assert.match(notices.pop(),/now playing in another tab/)
+  assert.equal(timers.size,timersBefore,'a replaced tab stops beating')
+  gone.stop()
+  const quiet=await tab(undefined,opts,'Not in a room')
+  for(const f of [...timers])f()
+  await Promise.resolve(); await Promise.resolve()
+  assert(!quiet.error&&notices.length===0,'other heartbeat refusals change nothing')
+  quiet.stop()
+  // Joined tabs above renewed the saved player: put back the one the next cases expect.
+  data.set(storageKey,before)
+}
+console.log('PASS Play in this tab reloads once to take over, heartbeats every 30 s, a replaced tab stops')
 const late=await tab('late')
 late.stop()
 late.rejectLate(Object.assign(new Error('Unavailable'),{name:'SenderError'}))

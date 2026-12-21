@@ -26,6 +26,19 @@ chunks loaded around the room's players.
   everyone stands now, since the creature may have moved. A plain `join` to the
   same room keeps that state but starts at the origin. A new host clears the
   room's saved places.
+* One connection plays a player at a time. A second connection of the same
+  player (another tab, or a reopened one) joining while the first is bound
+  is refused with `Already active` only while the first still looks live: a
+  connection in a room calls `heartbeat` every 30 s (the browser adapter does),
+  and one silent for 90 s, or one from before heartbeats, is let go as if it
+  had disconnected, so the player resumes with their place and state. While
+  it is live, `playHere(roomId)` ("Play in this tab") lets this connection
+  take the player over and resume where they stand; nobody else's rows
+  change. The replaced connection's `heartbeat` answers `Replaced`, its inputs
+  are refused, and its late disconnect leaves the new connection alone, as
+  any disconnect from a connection that is no longer bound does. Host still
+  needs a room with no other player in it. `reconnect.test.cjs` covers a
+  reopened tab, a silent tab, a late disconnect and Play in this tab.
 * `actionIntent(sequence, choice)`: choice 0 is the primary action, with an
   optional recovery time. `primaryAction` gets the same `Ground` as the
   creature, so a game can stop shots at walls and buildings. Other choices pick a loadout, then equipment, or ask
