@@ -103,7 +103,7 @@ assert.equal(row.arc,60); assert.equal(row.weapon,'sword')
 assert.deepEqual([health(b),health(c),health(d)],[3,4,4])
 assert(row.stop>=0 && row.stop<30,'stopped on the right-hand target, at the start of the arc')
 assert.deepEqual(strikes(),[B+' hit'],'the strike row names the one target it met')
-const b0=[...db.strike.iter()][0]; assert.deepEqual([b0.x,b0.z],[2,1],'where it stood')
+const b0=[...db.strike.iter()][0]; assert.deepEqual([b0.x,b0.z],[2,1],'where it stood'); assert(b0.y>=0 && b0.y<1,'on the ground floor')
 row=swing()
 assert.equal(row.side,'lr'); assert.equal(row.seq,2)
 assert.deepEqual(strikes(),[D+' hit'],'a new swing replaces the last one\'s rows')
@@ -152,6 +152,17 @@ db.motion.identity.update({...cm,y:2.5})
 before=hp(); row=swing(-1)
 assert.equal(row.hits,2); assert.deepEqual(hp(),[before[0]-1,before[1],before[2]-1,before[3]],'a storey up is out of reach')
 db.motion.identity.update({...db.motion.identity.find(c.sender),y:0})
+// Upstairs: A and C a storey up, D standing right under C. The strike row
+// names C alone and carries its feet height, so its effect lands upstairs.
+heal()
+const lift=(p,y,x,z)=>{ const m=db.motion.identity.find(p.sender); db.motion.identity.update({...m,y,...(x===undefined?{}:{x,z})}) }
+const dHome=db.motion.identity.find(d.sender)
+lift(a,2.5); lift(c,2.5); lift(d,0,1,1)
+row=swing(-1)
+assert.deepEqual(strikes(),[C+' hit'],'only the target on the attacker\'s floor')
+const up=[...db.strike.iter()][0]
+assert.deepEqual([up.x,up.z],[1,1]); assert(Math.abs(up.y-2.5)<.05,'the strike row carries the feet height upstairs, not the floor under it')
+lift(a,0); lift(c,0); lift(d,0,dHome.x,dHome.z)
 
 // Cleave 4, no Pierce (a scythe): the arc is wider (140) and reaches the
 // slime, but still hits only the first thing it meets.
@@ -201,4 +212,4 @@ assert.equal(db.swing.identity.find(a.sender),undefined)
 assert.equal(api.swingsInMyRoom(e).length,0)
 assert.equal(api.strikesInMyRoom(e).length,0,'leaving clears the strike rows')
 
-console.log('PASS swings: R→L then L→R from R→L, strafing forces the side, contacts in sweep order across players, the slime and NPCs, Pierce 0/1/3 hit 1/2/up to 4, kit only (no loadout fallback), only on the same floor, Cleave widens the arc on its own, both together, friendly NPCs pass by, recovery, damage and downed, replicated swing row, strike rows naming each target in blade order with hit or kill (a miss names nobody), leave')
+console.log('PASS swings: R→L then L→R from R→L, strafing forces the side, contacts in sweep order across players, the slime and NPCs, Pierce 0/1/3 hit 1/2/up to 4, kit only (no loadout fallback), only on the same floor, Cleave widens the arc on its own, both together, friendly NPCs pass by, recovery, damage and downed, replicated swing row, strike rows naming each target in blade order with hit or kill and its height, upstairs over a bystander (a miss names nobody), leave')

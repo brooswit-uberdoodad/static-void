@@ -203,13 +203,15 @@ namespace StaticVoid
     /// "creature" (the room's creature), "npc:KEY" or "player:IDENTITY";
     /// outcome: "hit" (it took the blow and lived), "kill" (the blow took its
     /// last health) or "blocked" (a raised shield took it); x, z: where it
-    /// stood, in world cells. A swing that met nobody has no rows.
+    /// stood, in world cells, and y its feet height, so an effect lands on the
+    /// right floor with no model to anchor it. A swing that met nobody has no
+    /// rows.
     [Serializable]
     public struct StaticVoidStrike
     {
         public string roomId, by, target, outcome;
         public uint swing, place;
-        public double x, z;
+        public double x, y, z;
     }
 
     [Serializable]

@@ -345,7 +345,7 @@ function unsubscribeBlocks(session?: Session) {
 }
 
 // Who swings met: one frame per committed transaction, like swings.
-type StrikeRow = { id: string; roomId: string; by: string; swing: number; place: number; target: string; outcome: string; x: number; z: number };
+type StrikeRow = { id: string; roomId: string; by: string; swing: number; place: number; target: string; outcome: string; x: number; z: number; y?: number };
 type StrikeTable = { iter(): Iterable<StrikeRow>; onInsert(f: () => void): void; onDelete(f: () => void): void; onUpdate?(f: () => void): void };
 const strikeTable = (session: Session) => (session.connection.db as unknown as { strikesInMyRoom?: StrikeTable }).strikesInMyRoom;
 function emitStrikes(session: Session) {
@@ -357,7 +357,7 @@ function emitStrikes(session: Session) {
     if (!session.live() || !table) return;
     const rows = [...table.iter()].map(row => ({
       roomId: row.roomId, by: row.by, swing: row.swing, place: row.place,
-      target: row.target, outcome: row.outcome, x: row.x, z: row.z,
+      target: row.target, outcome: row.outcome, x: row.x, z: row.z, y: row.y ?? 0,
     }));
     const initial = !!session.strikesInitial;
     session.strikesInitial = false;

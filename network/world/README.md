@@ -141,7 +141,7 @@ chunks loaded around the room's players.
   confirmed swing. View `strikes_in_my_room`: who each player's latest swing
   met, one row per target in blade order (`by`, `swing` the swing's `seq`,
   `place` from 0, `target` creature, npc:KEY or player:HEX, `outcome` hit,
-  kill or blocked, where it stood), so impact effects show on the real
+  kill or blocked, where it stood and its feet `y`), so impact effects show on the real
   targets; a miss leaves none, and the swing row's shape is unchanged.
   `sweep.test.cjs` checks the geometry; `swings.test.cjs` runs the reducer
   with `fixtures/sweep-rules.ts`.

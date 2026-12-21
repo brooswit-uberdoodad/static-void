@@ -177,8 +177,8 @@ class Dispatch
             session.ApplyStrikes(new StaticVoidStrikeFrame { roomId = "elsewhere", rows = new[] { new StaticVoidStrike { by = "x", swing = 1 } } });
             Check(uri+" ignores another room's strikes", session.Strikes.Length == 0);
             session.ApplyStrikes(new StaticVoidStrikeFrame { roomId = session.roomId, rows = new[] {
-                new StaticVoidStrike { by = "y", swing = 7, place = 0, target = "creature", outcome = "kill" } } });
-            Check(uri+" keeps the room's strikes", session.Strikes.Length == 1 && session.Strikes[0].swing == 7 && session.Strikes[0].outcome == "kill");
+                new StaticVoidStrike { by = "y", swing = 7, place = 0, target = "creature", outcome = "kill", y = 2.5 } } });
+            Check(uri+" keeps the room's strikes", session.Strikes.Length == 1 && session.Strikes[0].swing == 7 && session.Strikes[0].outcome == "kill" && session.Strikes[0].y == 2.5);
             session.ApplyHits(new StaticVoidHitFrame { roomId = "elsewhere", rows = new[] { new StaticVoidHitState { target = "creature", who = "x" } } });
             Check(uri+" ignores another room's hits", session.Hits.Length == 0);
             session.ApplyHits(new StaticVoidHitFrame { roomId = session.roomId, rows = new[] {

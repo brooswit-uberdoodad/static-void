@@ -236,11 +236,12 @@ const block = table({name:'block', public:false}, blockRow());
 // belongs to; place its order along the blade, from 0; target 'creature' (the
 // room's creature), 'npc:KEY' or 'player:HEX'; outcome 'hit' (it took the blow
 // and lived), 'kill' (the blow took its last health) or 'blocked' (a raised
-// shield took it: no damage, no reaction); x, z where it stood. Each swing
-// replaces the swinger's rows, so a miss leaves none.
+// shield took it: no damage, no reaction); x, z where it stood and y its
+// feet, so an effect lands on the right floor even with no model to anchor
+// it. Each swing replaces the swinger's rows, so a miss leaves none.
 const strikeRow = () => ({
   id:t.string().primaryKey(), roomId:t.string(), by:t.string(), swing:t.u32(), place:t.u32(),
-  target:t.string(), outcome:t.string(), x:t.f64(), z:t.f64()
+  target:t.string(), outcome:t.string(), x:t.f64(), z:t.f64(), y:t.f64()
 });
 const strike = table({name:'strike', public:false}, strikeRow());
 // Hit reactions (impact.ts): each target's latest flinch, stagger or
@@ -1342,6 +1343,7 @@ export const swingIntent = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32(),
   const attacker = {x:actor.x, z:actor.z, equipment:weapon};
   // Who the game counts, and how much each hit does.
   const damage = new Map<string, number>();
+  const heights = new Map<string, number>();
   const targets:SweepTarget[] = [];
   // Only what the blade could reach is put to the game: in reach, and on the
   // same floor (feet less than a body apart, so not a storey up or down).
@@ -1350,6 +1352,7 @@ export const swingIntent = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32(),
     const d = rules.sweepHit!(attacker, victim, g);
     if (d === undefined || !Number.isFinite(d) || d < 0) return;
     damage.set(key, Math.floor(d));
+    heights.set(key, y);
     targets.push({key, x, z, radius:0.4});
   };
   const creature = ctx.db.entity.roomId.find(roomId);
@@ -1388,7 +1391,7 @@ export const swingIntent = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32(),
   const struck = (place:number, key:string, outcome:'hit' | 'kill' | 'blocked') => {
     const where = targets.find(target => target.key === key);
     ctx.db.strike.insert({id:swinger+':'+place, roomId, by:swinger, swing:seq, place, target:key, outcome,
-      x:where?.x ?? 0, z:where?.z ?? 0});
+      x:where?.x ?? 0, z:where?.z ?? 0, y:heights.get(key) ?? feet});
   };
   result.hits.forEach((key, place) => {
     const dealt = damage.get(key) ?? 0;
