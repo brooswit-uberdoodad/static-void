@@ -6,7 +6,7 @@ import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx} from 'spacet
 import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, towersOf, surfaceOf, heightAt, reach, rooms, seedFor, spawnsIn} from './survey';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {climb, move, cellOf, validInput, validAct, refill, held, reseat, floors, clinging, BODY, CROUCH, INPUT_SCALE, TICK_MICROS, BUDGET_MICROS, type Columns} from './walk';
-import {type Defs, type Held, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells} from './items';
+import {type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells} from './items';
 import {type Shot, type Target, type Vec, checkShot, aimOf, fly, flightTime, space, terrain, eyeOf, MUZZLE} from './arrow';
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type State,
   checkOdds, checkDurations, checkBash, ratio, roll, apply, active, knocksBack, putsDown, bashKind, inFront, awayStep} from './impact';
@@ -69,6 +69,12 @@ type OptionalHooks = {
   // stepped away). A reaction cancels it. Without it (or 0) the counter lands
   // on the creature's next turn with no wind-up.
   counterWindupMicros?: bigint;
+  // How long the creature's counter strike itself sweeps, and how long it
+  // recovers after, in microseconds, for every client's rig (melee_timings).
+  // Presentation only: when the counter lands is counterWindupMicros. Without
+  // them (or 0) the rig's clip plays as authored.
+  counterActiveMicros?: bigint;
+  counterRecoveryMicros?: bigint;
 };
 // Who a swing meets: the room's creature, an NPC, or another player.
 export type SweepVictim = {kind:'creature' | 'npc' | 'player', name:string, stance:string, health:number, x:number, z:number};
@@ -87,6 +93,18 @@ const sweepRules = checkSweep(rules.sweep);
 const counterWindup = rules.counterWindupMicros ?? 0n;
 if (typeof counterWindup !== 'bigint' || counterWindup < 0n || counterWindup > 5_000_000n)
   throw Error('counterWindupMicros must be 0 to 5 s');
+const counterActive = rules.counterActiveMicros ?? 0n, counterRecovery = rules.counterRecoveryMicros ?? 0n;
+if (typeof counterActive !== 'bigint' || counterActive < 0n || counterActive > 1_000_000n)
+  throw Error('counterActiveMicros must be 0 to 1 s');
+if (typeof counterRecovery !== 'bigint' || counterRecovery < 0n || counterRecovery > 10_000_000n)
+  throw Error('counterRecoveryMicros must be 0 to 10 s');
+// Telegraphed melee: a press winds up and the strike follows by itself, when
+// the game's sweep or any of its weapons has a wind-up timing.
+const telegraphed = sweepRules.windupMicros > 0n || Object.values(defs).some(d => !!d.swing);
+// A swing's timing: the drawn weapon's own (items.ts ItemDef.swing), else the
+// game's sweep timing.
+const timingOf = (own:SwingTiming | undefined):SwingTiming => own ??
+  {windupMicros:sweepRules.windupMicros, activeMicros:sweepRules.activeMicros, recoveryMicros:sweepRules.cooldownMicros};
 // A swing's blade crosses at chest height: this share of the body over the feet.
 const CHEST = 0.55;
 
@@ -259,16 +277,18 @@ const strike = table({name:'strike', public:false}, strikeRow());
 // strike, so every client shows the same tell before the blow. key is
 // 'player:HEX' or 'creature:ROOM'; target 'player' or 'creature' (the kind of
 // attacker), who the player's identity in hex or the room id. seq counts this
-// attacker's attacks, so a client plays each once. phase: 'windup' (readied,
-// held or not yet due), 'release' (let go, the strike lands once the shortest
-// wind-up has passed), 'strike' (it landed: the swing row and strikes say
-// what it met) or 'cancel' (interrupted, nothing lands). delay is how long
-// after this write the wind-up begins (an attack pressed during recovery
-// waits for it), in microseconds; windup the shortest wind-up. weapon, side
-// and arc are what the swing will be, as the swing row has them. The rest is
-// the server's: when the wind-up began and the strike is due (0 while held),
-// the aim and strafe it swings with, and one buffered next press (queued 1:
-// pressed and held, 2: pressed and let go) with its aim. Never subscribed
+// attacker's attacks, so a client plays each once. phase: 'windup' (the
+// creature's counter winding up), 'release' (a player's press: winding up,
+// and the strike lands by itself once the wind-up has run), 'strike' (it
+// landed: the swing row and strikes say what it met) or 'cancel'
+// (interrupted, nothing lands). delay is how long after this write the
+// wind-up begins (an attack pressed during a cut or its recovery waits for
+// it), in microseconds; windup the wind-up's length (the weapon's own).
+// weapon, side and arc are what the swing will be, as the swing row has
+// them; melee_timings has its cut and recovery. The rest is the server's:
+// when the wind-up began and the strike is due, the aim and strafe it swings
+// with (taken at the press), and one buffered next press (queued 1) with its
+// aim. Never subscribed
 // (view attacks_in_my_room leaves them out).
 const attackFields = () => ({
   key:t.string().primaryKey(), roomId:t.string(), target:t.string(), who:t.string(), seq:t.u32(),
@@ -1236,7 +1256,7 @@ export const dropItem = db.reducer({itemId:t.u64()}, (ctx,{itemId}) => {
 });
 
 // The melee weapon a wind-up shows and its arc, '' with none: an item change
-// that alters it drops a readied, released or buffered attack, so the tell
+// that alters it drops a winding-up or buffered attack, so the tell
 // never shows one weapon and the strike lands with another. Moving anything
 // else (a backpack item, armour) leaves it.
 function readied(ctx:Context, actor:Player):string {
@@ -1390,25 +1410,23 @@ export const bashIntent = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32()},
     {impact, cause:kind === 'shield' ? 'bash' : 'kick', weapon:kind, from:at, shove:move.shove});
 });
 
-// The melee swing (sweep.ts): the server picks the strike's side from the
-// last one and the strafe input, sweeps the drawn weapon's arc (wider with
+// The melee swing (sweep.ts): the server picks the strike's side, the other
+// way from the last one whatever the movement, sweeps the drawn weapon's arc (wider with
 // Cleave) in front of the player, and hits the targets the game counts in the
 // order the blade meets them, each once, up to Pierce + 1, stopping at solid
 // geometry. Each hit goes through the same path as any other (Impact,
 // reactions, death). The swing is replicated (swings_in_my_room) so every
-// client draws the same direction, width and stop. strafe: -1 left, 1 right,
-// 0 neither. ax, az: where the player faces, like bashIntent. It shares the
+// client draws the same direction, width and stop. strafe is accepted from
+// older clients and no longer picks a side. ax, az: where the player faces, like bashIntent. It shares the
 // action sequence and recovery time with actionIntent, shootIntent and
-// bashIntent. With a wind-up (sweep.windupMicros) it is a press and an
-// immediate release (windUp, releaseAttack): the strike lands once the
-// shortest wind-up has passed.
+// bashIntent. Telegraphed (a wind-up in the sweep or a weapon's timing) it
+// is a press, exactly like windUp: the strike lands once the wind-up has run.
 export const swingIntent = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32(), strafe:t.i32()}, (ctx,{sequence,ax,az,strafe}) => {
   const {actor, lease} = attacker(ctx);
   if (sequence !== actor.actionSeq + 1) return;
   ctx.db.player.identity.update({...actor,actionSeq:sequence});
-  if (sweepRules.windupMicros > 0n) {
+  if (telegraphed) {
     press(ctx, {...actor, actionSeq:sequence}, lease, ax, az, strafe);
-    letGo(ctx, actor.identity, ax, az, strafe);
     return;
   }
   const now = ctx.timestamp.microsSinceUnixEpoch;
@@ -1434,20 +1452,21 @@ const aimed = (ax:number, az:number, strafe:number) => Number.isInteger(ax) && N
 const meleeWeapon = (ctx:Context, actor:Player) =>
   wielded(ctx, actor.identity) ?? (rules.kitsOnly || !actor.loadout ? undefined : actor.equipment);
 
-// Telegraphed melee. windUp readies an attack (mouse down): the wind-up shows
-// at once, or when recovery ends if it is pressed during a swing or its
-// recovery, and holds for as long as the player holds it, never striking by
-// itself. releaseAttack commits exactly one swing (mouse up), which lands
-// once the shortest wind-up (sweep.windupMicros) has passed since the wind-up
-// began, so even a quick tap shows it. A press while a released attack is
-// still winding up buffers one next attack, which winds up as soon as the
-// recovery ends and swings when it is let go (or at once if it was). Nothing
-// repeats while held. cancelAttack drops what is held and anything buffered
-// (focus or pointer lock lost); a released attack already winding up still
-// lands. A reaction, going down, leaving, a kit change or a bash drops it
-// all. windUp shares the action sequence with the other actions; ax, az and
-// strafe are as for swingIntent, and the release's aim and strafe are the
-// ones the swing uses.
+// Telegraphed melee. windUp is one press (mouse down): it starts the drawn
+// weapon's wind-up (its swing timing, else sweep.windupMicros), which every
+// client sees, and the strike follows by itself once that has run: a quick
+// cut (activeMicros), then the weapon's recovery (recoveryMicros) before the
+// next wind-up can begin. Nothing about the button after the press matters:
+// letting go early neither cancels nor changes the strike, and holding it
+// neither delays it nor repeats it. A press during a wind-up, a cut or a
+// recovery buffers one next attack (one only: a further press is dropped),
+// which winds up as soon as the recovery ends and then strikes by itself.
+// cancelAttack drops the buffered attack (focus or pointer lock lost); one
+// already winding up still lands. A reaction, going down, leaving, a kit
+// change, a change of the weapon in hand or a bash drops it all. windUp
+// shares the action sequence with the other actions; ax, az and strafe are as
+// for swingIntent, taken at the press. releaseAttack is kept for older
+// clients and does nothing.
 export const windUp = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32(), strafe:t.i32()}, (ctx,{sequence,ax,az,strafe}) => {
   const {actor, lease} = attacker(ctx);
   if (sequence !== actor.actionSeq + 1) return;
@@ -1455,9 +1474,8 @@ export const windUp = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32(), stra
   press(ctx, {...actor, actionSeq:sequence}, lease, ax, az, strafe);
 });
 
-export const releaseAttack = db.reducer({ax:t.i32(), az:t.i32(), strafe:t.i32()}, (ctx,{ax,az,strafe}) => {
-  const {actor} = attacker(ctx);
-  letGo(ctx, actor.identity, ax, az, strafe);
+export const releaseAttack = db.reducer({ax:t.i32(), az:t.i32(), strafe:t.i32()}, ctx => {
+  attacker(ctx);
 });
 
 export const cancelAttack = db.reducer({}, ctx => {
@@ -1475,54 +1493,40 @@ const pendingAttack = (ctx:Context, key:string) => {
   return !!row && pending(row);
 };
 
-// Mouse down.
+// Mouse down: start a wind-up now, or buffer one next attack.
 function press(ctx:Context, actor:Player, lease:Explorer, ax:number, az:number, strafe:number) {
   if (!rules.sweepHit || !actor.health || !aimed(ax, az, strafe)) return;
   const weapon = meleeWeapon(ctx, actor);
   if (!weapon) return;
   const key = playerKey(actor.identity);
   const row = ctx.db.attack.key.find(key);
+  const now = ctx.timestamp.microsSinceUnixEpoch;
   if (row && pending(row)) {
-    // Held already, or a buffered press waiting: one at a time.
-    if (!row.strikeAt || row.queued) return;
+    // Winding up: this press is the one buffered next attack. One already
+    // buffered, or this attack itself waiting out a recovery: dropped.
+    if (row.queued || row.startsAt > now) return;
     writeAttack(ctx, {...row, queued:1, qax:ax, qaz:az, qstrafe:strafe});
     return;
   }
   // No readying while flinching, staggered or knocked down.
   if (reactionOf(ctx, key) !== 'normal') return;
-  const now = ctx.timestamp.microsSinceUnixEpoch;
-  begin(ctx, actor, weapon, row?.seq ?? 0, lease.readyAt > now ? lease.readyAt : now, ax, az, strafe, false);
+  // During a cut or its recovery it waits for the recovery to end.
+  begin(ctx, actor, weapon, row?.seq ?? 0, lease.readyAt > now ? lease.readyAt : now, ax, az, strafe);
 }
 
-// A new attack's wind-up, from startsAt; let go already (the buffered press
-// was released) or held.
-function begin(ctx:Context, actor:Player, weapon:string, lastSeq:number, startsAt:bigint, ax:number, az:number, strafe:number, released:boolean) {
+// A new attack's wind-up, from startsAt: the strike is due when the drawn
+// weapon's wind-up has run.
+function begin(ctx:Context, actor:Player, weapon:string, lastSeq:number, startsAt:bigint, ax:number, az:number, strafe:number) {
   const hand = holding(ctx, actor.identity);
+  const {windupMicros} = timingOf(hand?.swing);
   const last = ctx.db.swing.identity.find(actor.identity);
+  const strikeAt = startsAt + windupMicros;
   writeAttack(ctx, {key:playerKey(actor.identity), roomId:actor.roomId, target:'player', who:hexOf(actor.identity),
-    seq:(lastSeq + 1)>>>0, phase:released ? 'release' : 'windup', delay:0n, windup:sweepRules.windupMicros, weapon,
+    seq:(lastSeq + 1)>>>0, phase:'release', delay:0n, windup:windupMicros, weapon,
     side:nextSide(last && last.roomId===actor.roomId ? last.side : '', strafe), arc:arcOf(sweepRules, hand?.cleave ?? 0),
-    startsAt, strikeAt:released ? startsAt + sweepRules.windupMicros : 0n, ax, az, strafe, queued:0, qax:0, qaz:0, qstrafe:0});
-  if (released) tickAttacks(ctx, actor.roomId);
-}
-
-// Mouse up: commit the held attack, or the buffered press.
-function letGo(ctx:Context, identity:Player['identity'], ax:number, az:number, strafe:number) {
-  const row = ctx.db.attack.key.find(playerKey(identity));
-  if (!row || !pending(row)) return;
-  if (row.strikeAt) {
-    if (row.queued === 1) writeAttack(ctx, {...row, queued:2, ...(aimed(ax, az, strafe) ? {qax:ax, qaz:az, qstrafe:strafe} : {})});
-    return;
-  }
-  const aim = aimed(ax, az, strafe) ? {ax, az, strafe} : {ax:row.ax, az:row.az, strafe:row.strafe};
-  const actor = ctx.db.player.identity.find(identity);
-  const last = actor && ctx.db.swing.identity.find(identity);
-  const now = ctx.timestamp.microsSinceUnixEpoch;
-  const due = row.startsAt + row.windup;
-  writeAttack(ctx, {...row, ...aim, phase:'release', strikeAt:due > now ? due : now,
-    side:nextSide(last && last.roomId===row.roomId ? last.side : '', aim.strafe)});
-  if (due <= now) strikeDue(ctx, ctx.db.attack.key.find(row.key)!);
-  else tickAttacks(ctx, row.roomId);
+    startsAt, strikeAt, ax, az, strafe, queued:0, qax:0, qaz:0, qstrafe:0});
+  if (strikeAt <= ctx.timestamp.microsSinceUnixEpoch) strikeDue(ctx, ctx.db.attack.key.find(playerKey(actor.identity))!);
+  else tickAttacks(ctx, actor.roomId);
 }
 
 // Write an attack row, with its delay counted from now.
@@ -1598,16 +1602,17 @@ function strikeDue(ctx:Context, row:Attack) {
   if (row.queued) {
     const after = ctx.db.explorer.identity.find(actor.identity)!;
     const me = ctx.db.player.identity.find(actor.identity)!;
-    begin(ctx, me, weapon, row.seq, after.readyAt > now ? after.readyAt : now, row.qax, row.qaz, row.qstrafe, row.queued === 2);
+    begin(ctx, me, weapon, row.seq, after.readyAt > now ? after.readyAt : now, row.qax, row.qaz, row.qstrafe);
   }
 }
 
-// One swing now, with its recovery.
+// One swing now: its cut, then its recovery, before the next can begin.
 function swingNow(ctx:Context, actor:Player, lease:Explorer, weapon:string, ax:number, az:number, strafe:number) {
   const now = ctx.timestamp.microsSinceUnixEpoch;
-  if (sweepRules.cooldownMicros > 0n) ctx.db.explorer.identity.update({...lease,readyAt:now+sweepRules.cooldownMicros});
-  const {roomId} = actor;
   const hand = holding(ctx, actor.identity);
+  const {activeMicros, recoveryMicros} = timingOf(hand?.swing);
+  if (activeMicros + recoveryMicros > 0n) ctx.db.explorer.identity.update({...lease,readyAt:now+activeMicros+recoveryMicros});
+  const {roomId} = actor;
   const pierce = hand?.pierce ?? 0, arc = arcOf(sweepRules, hand?.cleave ?? 0);
   const at = standing(ctx, actor);
   const facing = ax || az ? {x:ax, z:az} : {x:0, z:1};
@@ -1752,6 +1757,29 @@ export const attacksInMyRoom = db.view({name:'attacks_in_my_room', public:true},
     return [...ctx.db.attack.iter()].filter(a=>a.roomId===self.roomId)
       .map(({startsAt:_s, strikeAt:_t, ax:_x, az:_z, strafe:_f, queued:_q, qax:_qx, qaz:_qz, qstrafe:_qf, ...a})=>a);
   });
+
+// Every melee weapon's swing timing, in microseconds, so each client plays a
+// wind-up, cut and recovery as long as the server's: weapon is the name a
+// swing or attack row names (an item's equipment, or its two-handed one), ''
+// the room creature's counter, '*' any weapon without its own timing (the
+// game's sweep). active 0: the rig's clip as authored. The same for everyone.
+const meleeTimingRow = () => ({weapon:t.string(), windup:t.u64(), active:t.u64(), recovery:t.u64()});
+const meleeTimings = (() => {
+  const rows = new Map<string, {weapon:string, windup:bigint, active:bigint, recovery:bigint}>();
+  const add = (weapon:string, own:SwingTiming | undefined) => {
+    const t = timingOf(own);
+    if (!rows.has(weapon)) rows.set(weapon, {weapon, windup:t.windupMicros, active:t.activeMicros, recovery:t.recoveryMicros});
+  };
+  for (const def of Object.values(defs)) if (def.hand && def.hand !== 'off') {
+    if (def.equipment) add(def.equipment, def.swing);
+    if (def.twoHandedEquipment) add(def.twoHandedEquipment, def.swing);
+  }
+  add('*', undefined);
+  rows.set('', {weapon:'', windup:counterWindup, active:counterActive, recovery:counterRecovery});
+  return [...rows.values()];
+})();
+export const meleeTimingsView = db.view({name:'melee_timings', public:true},
+  t.array(t.row('MeleeTiming', meleeTimingRow())), _ctx => meleeTimings);
 
 export const stanceInMyRoom = db.view({name:'stance_in_my_room', public:true},
   t.array(t.row('VisibleStance', stanceRow())), ctx => {

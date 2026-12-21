@@ -42,7 +42,15 @@ export type ItemDef = {
   // The player can raise it to block while it is drawn (a shield); blocking
   // turns the Bash control into a shield bash.
   block?: boolean;
+  // A melee weapon's swing timing, in microseconds: one press starts a
+  // wind-up this long that every client sees, then the cut sweeps for
+  // activeMicros (the blade's whole arc, kept short so it reads as one quick
+  // cut) and the weapon recovers for recoveryMicros before the next wind-up
+  // can begin. Put a weapon's weight in its wind-up and recovery, not its cut.
+  // Without it the game's sweep timing applies (sweep.ts).
+  swing?: SwingTiming;
 };
+export type SwingTiming = {windupMicros: bigint, activeMicros: bigint, recoveryMicros: bigint};
 export type Defs = Record<string, ItemDef>;
 export type Held = {id: bigint, def: string, slot: string};
 
@@ -141,6 +149,8 @@ export function hands(defs: Defs, carried: readonly Held[], stance: Stance) {
     pierce: stance.drawn && mainDef ? mainDef.pierce ?? 0 : 0,
     cleave: stance.drawn && mainDef ? mainDef.cleave ?? 0 : 0,
     impact: stance.drawn && mainDef ? mainDef.impact ?? 0 : 0,
+    // The drawn main-hand weapon's own swing timing, if it has one.
+    swing: stance.drawn && mainDef ? mainDef.swing : undefined,
     // A drawn kit with a blocking item (a shield) in either hand can block.
     // shieldImpact is that item's Impact, for its shield bash.
     canBlock: stance.drawn && !!blocker(defs, main, off),
@@ -177,5 +187,29 @@ export function checkDefs(defs: Defs, armour: readonly string[], backpack: numbe
       const v = def[stat];
       if (v !== undefined && (!Number.isInteger(v) || v < 0 || v > 16)) throw Error(id + ': ' + stat + ' must be a whole number 0 to 16');
     }
+    if (def.swing !== undefined) checkSwing(id, def);
   }
+  // Clients look a swing's timing up by the name it swings under, so every
+  // weapon swinging under one name has the same timing.
+  const timed = new Map<string, string>();
+  const timing = (def: ItemDef) => def.swing ? [def.swing.windupMicros, def.swing.activeMicros, def.swing.recoveryMicros].join('/') : '';
+  for (const [id, def] of Object.entries(defs)) if (def.hand && def.hand !== 'off')
+    for (const name of [def.equipment, def.twoHandedEquipment]) {
+      if (!name) continue;
+      const before = timed.get(name);
+      if (before !== undefined && before !== timing(def)) throw Error(id + ': every weapon swinging as ' + name + ' needs the same swing timing');
+      timed.set(name, timing(def));
+    }
+}
+
+// A held weapon's swing timing: a wind-up of 0 to 2 s, a cut of 10 ms to 1 s
+// and a recovery of 0 to 10 s.
+function checkSwing(id: string, def: ItemDef) {
+  const t = def.swing as Partial<SwingTiming> | null;
+  const micros = (v: unknown, lo: bigint, hi: bigint) => typeof v === 'bigint' && v >= lo && v <= hi;
+  if (!def.hand || def.hand === 'off') throw Error(id + ': swing needs a weapon held in the main hand');
+  if (!t || typeof t !== 'object') throw Error(id + ': swing must be {windupMicros, activeMicros, recoveryMicros}');
+  if (!micros(t.windupMicros, 0n, 2_000_000n)) throw Error(id + ': swing.windupMicros must be 0 to 2 s');
+  if (!micros(t.activeMicros, 10_000n, 1_000_000n)) throw Error(id + ': swing.activeMicros must be 10 ms to 1 s');
+  if (!micros(t.recoveryMicros, 0n, 10_000_000n)) throw Error(id + ': swing.recoveryMicros must be 0 to 10 s');
 }

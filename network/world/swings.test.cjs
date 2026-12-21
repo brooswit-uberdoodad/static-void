@@ -67,6 +67,9 @@ const swing=(strafe=0,face=north)=>{
   api.swingIntent(a,{sequence:me(a).actionSeq+1,ax:face.ax,az:face.az,strafe})
   return db.swing.identity.find(a.sender)
 }
+// The next checks need an R→L swing: the last swing is set to L→R first, as
+// sides only alternate.
+const swingRL=(face=north)=>{ const w=db.swing.identity.find(a.sender); if (w) db.swing.identity.update({...w,side:'lr'}); return swing(0,face) }
 const health=p=>me(p).health
 // Who A's latest swing met, in blade order, and how it went (strike rows).
 const strikes=()=>{
@@ -108,12 +111,12 @@ row=swing()
 assert.equal(row.side,'lr'); assert.equal(row.seq,2)
 assert.deepEqual(strikes(),[D+' hit'],'a new swing replaces the last one\'s rows')
 assert.deepEqual([health(b),health(c),health(d)],[3,4,3])
-// Strafing left: R→L every time; strafing right: L→R every time.
-assert.equal(swing(-1).side,'rl'); assert.equal(swing(-1).side,'rl')
-assert.deepEqual([health(b),health(d)],[1,3])
-assert.equal(swing(1).side,'lr'); assert.equal(swing(1).side,'lr')
+// Strafing left or right doesn't pick a side: cuts keep alternating.
+assert.equal(swing(-1).side,'rl'); assert.equal(swing(-1).side,'lr')
+assert.deepEqual([health(b),health(d)],[2,2])
+assert.equal(swing(1).side,'rl'); assert.equal(swing(1).side,'lr')
 assert.deepEqual([health(b),health(d)],[1,1])
-// Back to standing: it alternates from the last strike.
+// Standing again: it alternates on from the last strike.
 assert.equal(swing().side,'rl')
 assert.equal(health(b),0,'a player at 0 is down')
 assert.deepEqual(strikes(),[B+' kill'],'the finishing blow is a kill, on B alone with C and D beside it')
@@ -145,11 +148,10 @@ assert.equal(row.arc,60); assert.equal(row.hits,3); assert.equal(row.reason,'end
 assert.deepEqual(hp(),[before[0]-1,before[1]-1,before[2]-1,before[3]])
 assert.equal(strikes().length,3)
 // Reach is on the same floor: C a storey up is passed over, the other two hit.
-// (Strafing left keeps the alternation the next checks expect.)
 heal()
 const cm=db.motion.identity.find(c.sender)
 db.motion.identity.update({...cm,y:2.5})
-before=hp(); row=swing(-1)
+before=hp(); row=swingRL()
 assert.equal(row.hits,2); assert.deepEqual(hp(),[before[0]-1,before[1],before[2]-1,before[3]],'a storey up is out of reach')
 db.motion.identity.update({...db.motion.identity.find(c.sender),y:0})
 // Upstairs: A and C a storey up, D standing right under C. The strike row
@@ -158,7 +160,7 @@ heal()
 const lift=(p,y,x,z)=>{ const m=db.motion.identity.find(p.sender); db.motion.identity.update({...m,y,...(x===undefined?{}:{x,z})}) }
 const dHome=db.motion.identity.find(d.sender)
 lift(a,2.5); lift(c,2.5); lift(d,0,1,1)
-row=swing(-1)
+row=swingRL()
 assert.deepEqual(strikes(),[C+' hit'],'only the target on the attacker\'s floor')
 const up=[...db.strike.iter()][0]
 assert.deepEqual([up.x,up.z],[1,1]); assert(Math.abs(up.y-2.5)<.05,'the strike row carries the feet height upstairs, not the floor under it')
@@ -177,7 +179,7 @@ assert.equal(row.side,'rl'); assert.deepEqual(hp(),[before[0],before[1],before[2
 // stopping on the fourth.
 wield('battleaxe')
 heal()
-before=hp(); row=swing(-1)
+before=hp(); row=swingRL()
 assert.equal(row.side,'rl'); assert.equal(row.hits,4); assert.equal(row.reason,'pierce'); assert(row.stop<140)
 assert.deepEqual(hp(),before.map(h=>h-1))
 assert.deepEqual(strikes(),['creature hit',B+' hit',C+' hit',D+' hit'],'the slime, B, C and D, in blade order')
@@ -190,16 +192,16 @@ const npc=(key,stance,x,z)=>db.npc.insert({key:'alpha/'+key,roomId:'alpha',spawn
   stance,structure:0,x,z,health:3,revision:1})
 npc('friend','friendly',1,1); npc('foe','hostile',0,1)
 wield('sword')
-row=swing(-1)
+row=swingRL()
 assert.equal(row.hits,1)
 assert.equal(db.npc.key.find('alpha/friend').health,3,'friendly NPC untouched')
 assert.equal(db.npc.key.find('alpha/foe').health,2,'hostile NPC hit through the friendly one')
 assert.deepEqual(strikes(),['npc:alpha/foe hit'],'the friendly NPC is never a strike')
 // A miss leaves no strike rows; a kill of an NPC is a kill.
-row=swing(-1, {ax:0,az:-1_000_000})
+row=swingRL({ax:0,az:-1_000_000})
 assert.equal(row.hits,0); assert.deepEqual(strikes(),[],'a miss names nobody')
 db.npc.key.update({...db.npc.key.find('alpha/foe'),health:1})
-row=swing(-1); assert.deepEqual(strikes(),['npc:alpha/foe kill'])
+row=swingRL(); assert.deepEqual(strikes(),['npc:alpha/foe kill'])
 
 // The replicated row: everyone in the room sees it; leaving removes it.
 const e=client(id('E')); api.joinRoom(e,{roomId:'alpha',intent:'join'})
@@ -212,4 +214,4 @@ assert.equal(db.swing.identity.find(a.sender),undefined)
 assert.equal(api.swingsInMyRoom(e).length,0)
 assert.equal(api.strikesInMyRoom(e).length,0,'leaving clears the strike rows')
 
-console.log('PASS swings: R→L then L→R from R→L, strafing forces the side, contacts in sweep order across players, the slime and NPCs, Pierce 0/1/3 hit 1/2/up to 4, kit only (no loadout fallback), only on the same floor, Cleave widens the arc on its own, both together, friendly NPCs pass by, recovery, damage and downed, replicated swing row, strike rows naming each target in blade order with hit or kill and its height, upstairs over a bystander (a miss names nobody), leave')
+console.log('PASS swings: R→L then L→R from R→L, alternating sides while strafing either way, contacts in sweep order across players, the slime and NPCs, Pierce 0/1/3 hit 1/2/up to 4, kit only (no loadout fallback), only on the same floor, Cleave widens the arc on its own, both together, friendly NPCs pass by, recovery, damage and downed, replicated swing row, strike rows naming each target in blade order with hit or kill and its height, upstairs over a bystander (a miss names nobody), leave')

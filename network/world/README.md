@@ -119,9 +119,10 @@ chunks loaded around the room's players.
   The blade, a segment from the attacker out to `reach`, crosses a narrow
   arc in front of the facing `ax, az`; a target counts where some blade
   position touches it, so at the edge of reach only the tip does:
-  standing or moving forward the swings alternate right to left, then left
-  to right, starting right to left; `strafe` -1 (strafing left) makes every
-  swing right to left and 1 makes every swing left to right. The server
+  successive swings alternate right to left, then left to right, starting
+  right to left, whether the attacker stands or moves in any direction, with
+  the facing at the arc's centre (`strafe` is still accepted but no longer
+  picks a side). The server
   finds contacts in sweep order and hits each player, NPC or creature at most
   once. `pierce` N on the drawn weapon passes through and damages N targets,
   then damages and stops at the next (Pierce 0 hits one, Pierce 3 up to
@@ -133,8 +134,9 @@ chunks loaded around the room's players.
   `sweepHit(attacker, target, ground)` returns the damage, 0 to hit without
   damage, or undefined to let the blade pass (a friendly NPC); each hit adds
   the weapon's Impact and may roll a reaction. The game's optional `sweep`
-  export sets `{reach, arc, perCleave, maxArc, step, cooldownMicros, windupMicros}`
-  (defaults 1.5 cells, 60°, 20°, 240°, 5°, 0.6 s, 0 s); `sweep.ts` holds the
+  export sets `{reach, arc, perCleave, maxArc, step, cooldownMicros, windupMicros, activeMicros}`
+  (defaults 1.5 cells, 60°, 20°, 240°, 5°, 0.6 s, 0 s, 0 s); a weapon's own
+  `swing` timing (below) replaces the last three for it; `sweep.ts` holds the
   geometry. View `swings_in_my_room`: each player's latest swing (`seq`,
   `side` rl or lr, `arc`, `stop` in degrees along the sweep, `reason` pierce,
   wall or end, the facing, `hits`, `weapon`) so every client animates the
@@ -145,30 +147,46 @@ chunks loaded around the room's players.
   targets; a miss leaves none, and the swing row's shape is unchanged.
   `sweep.test.cjs` checks the geometry; `swings.test.cjs` runs the reducer
   with `fixtures/sweep-rules.ts`.
-* Telegraphed melee (`sweep.windupMicros`, default 0 for the old instant
-  swing). `windUp(sequence, ax, az, strafe)` (mouse down) readies an attack:
-  the wind-up shows at once, or as the recovery ends when pressed during a
-  swing or its recovery, and holds without striking. `releaseAttack(ax, az,
-  strafe)` (mouse up) commits exactly one swing, which lands once
-  `windupMicros` has passed since the wind-up began, so a quick tap still
-  shows it; the strike runs the same sweep as `swingIntent` on the room's
-  attack clock. One press while a released attack is still winding up is
-  buffered and winds up as the recovery ends; nothing repeats while held.
-  `cancelAttack()` (focus or pointer lock lost) drops what is held or
-  buffered; a released attack already winding up still lands. A reaction,
+* Telegraphed melee (a weapon's `swing` timing, or `sweep.windupMicros`;
+  with neither, the old instant swing). Each main-hand weapon's item def may
+  carry `swing: {windupMicros, activeMicros, recoveryMicros}`: the wind-up
+  after a press (0 to 2 s), the active cut, the blade crossing its arc (10 ms
+  to 1 s), and the recovery after it before the next wind-up may begin (0 to
+  10 s). Put a weapon's weight in its wind-up and recovery and keep its cut
+  short. Weapons swinging under one name (`equipment` or
+  `twoHandedEquipment`) must share one timing. One press, `windUp(sequence,
+  ax, az, strafe)`, commits an attack: its wind-up shows at once and the
+  strike lands by itself once it has run, on the room's attack clock, with
+  the same sweep as `swingIntent`. Letting go early neither cancels nor
+  strikes (`releaseAttack` is kept for older clients and does nothing), and
+  the server never repeats a strike on its own: a client repeats a held
+  button by pressing again as each strike lands (`StaticVoidMeleeHold`),
+  and that wind-up begins the moment the cut and recovery end. A press
+  during a wind-up, cut or recovery buffers exactly one next attack, which
+  winds up as soon as it may; a further press is dropped. `cancelAttack()`
+  (letting go of a held button, focus or pointer lock lost) drops a buffered
+  attack or one still waiting out the recovery; one already winding up
+  still lands. A reaction,
   going down, leaving, a kit or grip change, holstering, a bash, and an item
   move or drop that changes the weapon in hand (or its arc) drop it all, so
   the tell and the strike always show the same weapon; moving other items
-  leaves it. With a wind-up, the legacy `swingIntent` is a tap. The creature's
-  counter gets the same tell with the game's `counterWindupMicros`: the
+  leaves it. With a wind-up, the legacy `swingIntent` is a press. The creature's
+  counter gets the same tell with the game's `counterWindupMicros` (its cut
+  and follow-through drawn over the optional `counterActiveMicros` and
+  `counterRecoveryMicros`): the
   wind-up is replicated when a wound arms it, the creature holds still, and
   the strike lands at its end on the server's clock (a target who stepped
   away is missed); a reaction cancels it. View `attacks_in_my_room`: each
   attacker's latest attack (`key` player:HEX or creature:ROOM, `target`,
-  `who`, `seq`, `phase` windup, release, strike or cancel, `delay` until the
-  wind-up begins and `windup` in microseconds, `weapon`, `side`, `arc`),
-  never the server's clock, aim or buffered press. `windup.test.cjs` runs it
-  with `fixtures/block-rules.ts` plus a wind-up.
+  `who`, `seq`, `phase` windup for the creature's tell, release for a
+  player's committed press, strike or cancel, `delay` until the wind-up
+  begins and `windup` in microseconds, `weapon`, `side`, `arc`), never the
+  server's clock, aim or buffered press. View `melee_timings`: every swing
+  name's `windup`, `active` and `recovery` in microseconds (`*` the default
+  for a weapon without its own, `''` the creature's counter), fixed by the
+  item data, so clients draw each cut over its weapon's short active time
+  and time effects with it. `windup.test.cjs` runs it with
+  `fixtures/block-rules.ts` plus per-weapon timings.
 * View `hit_states_in_my_room`: each target's latest reaction in the room
   (`target` creature or player, `who`, `by`, `state`, `cause`, a `seq` that
   goes up with each new reaction or shove, its `duration` and where the hit

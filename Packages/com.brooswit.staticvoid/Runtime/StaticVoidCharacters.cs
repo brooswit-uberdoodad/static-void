@@ -306,7 +306,7 @@ namespace StaticVoid
                 swingSeq[w.identity] = w.seq;
                 if (frame.initial || (known && w.seq == before)) continue;
                 var c = StaticVoidCharacters.Find(StaticVoidCharacters.Player, w.identity);
-                if (c != null) PlaySwing(c, w);
+                if (c != null) PlaySwing(c, w, bound);
                 SwingConfirmed?.Invoke(w);
             }
             var gone = new List<string>();
@@ -333,7 +333,7 @@ namespace StaticVoid
                 attackSeen[a.key] = (a.seq, a.phase);
                 if (known && before.seq == a.seq && before.phase == a.phase) continue;
                 var c = StaticVoidCharacters.Find(AttackKind(a), a.who);
-                if (c != null) PlayAttack(c, a, known && before.seq == a.seq, frame.initial);
+                if (c != null) PlayAttack(c, a, known && before.seq == a.seq, frame.initial, bound);
             }
             var gone = new List<string>();
             foreach (var key in attackSeen.Keys) if (!present.Contains(key)) gone.Add(key);
@@ -357,12 +357,14 @@ namespace StaticVoid
         public static event Action<StaticVoidAttackFrame> AttackChanged;
 
         /// One attack row on its character. windup and release show the tell
-        /// (after the server's delay); a release of the same attack only
+        /// (after the server's delay); a later row of the same attack only
         /// settles which way it will swing. cancel drops it. A player's strike
         /// is drawn by its swing row (SwingsChanged), which ends the wind-up;
         /// a creature's or NPC's plays its attack clip here, on the server's
-        /// timing, not after the damage.
-        internal static void PlayAttack(VoxelCharacter c, StaticVoidAttack a, bool sameAttack, bool initial)
+        /// timing, not after the damage, cut as fast as its timing says
+        /// (timings: the session's swing timings, or null for the clip as
+        /// authored).
+        internal static void PlayAttack(VoxelCharacter c, StaticVoidAttack a, bool sameAttack, bool initial, StaticVoidRoomSession timings = null)
         {
             bool rightToLeft = a.side != "lr";
             switch (a.phase)
@@ -378,7 +380,8 @@ namespace StaticVoid
                 case "strike":
                     if (a.target == "player" || initial) break;
                     c.EndWindUp();
-                    if (a.side == "rl" || a.side == "lr") PlaySwing(c, new StaticVoidSwing { side = a.side, arc = a.arc, stop = a.arc, reason = "end" });
+                    if (a.side == "rl" || a.side == "lr") PlaySwing(c, new StaticVoidSwing { side = a.side, arc = a.arc, stop = a.arc, reason = "end", weapon = a.weapon }, timings);
+                    else if (Timing(timings, a.weapon, out var active, out var recovery)) c.Swing("attack", 0, true, 1, active, recovery);
                     else c.Play("attack");
                     break;
             }
@@ -386,13 +389,29 @@ namespace StaticVoid
 
         /// The rig's swing_rl or swing_lr clip, else attack, turned across the
         /// swing's arc and stopped where the server says the blade stopped.
-        internal static void PlaySwing(VoxelCharacter c, StaticVoidSwing w)
+        /// With the weapon's swing timing (timings: the session, or null) the
+        /// blade crosses in the weapon's short active time and the clip's
+        /// follow-through plays over its recovery; without, the clip plays as
+        /// authored.
+        internal static void PlaySwing(VoxelCharacter c, StaticVoidSwing w, StaticVoidRoomSession timings = null)
         {
             bool rightToLeft = w.side != "lr";
             var state = rightToLeft ? "swing_rl" : "swing_lr";
             if (!c.Has(state)) state = "attack";
             float stop = w.arc > 0 ? (float)(w.stop / w.arc) : 1f;
-            c.Swing(state, (float)w.arc, rightToLeft, w.reason == "end" ? 1f : stop);
+            Timing(timings, w.weapon, out var active, out var recovery);
+            c.Swing(state, (float)w.arc, rightToLeft, w.reason == "end" ? 1f : stop, active, recovery);
+        }
+
+        /// A weapon's cut and recovery in seconds, when the server sends swing
+        /// timings and the weapon's (or the default) has an active time.
+        internal static bool Timing(StaticVoidRoomSession timings, string weapon, out float active, out float recovery)
+        {
+            active = recovery = 0;
+            if (timings == null || !timings.TryMeleeTiming(weapon, out var t) || t.active <= 0) return false;
+            active = t.ActiveSeconds;
+            recovery = t.RecoverySeconds;
+            return true;
         }
 
         internal static bool IsReaction(string state) => state == "flinch" || state == "stagger" || state == "knockdown";
@@ -622,33 +641,37 @@ namespace StaticVoid
             if (arms != null && session != null && swing.identity == session.Identity)
             {
                 predicted = false;
-                StaticVoidCharacterDriver.PlaySwing(arms, swing);
+                StaticVoidCharacterDriver.PlaySwing(arms, swing, session);
             }
         }
 
         // The press shows in view at once, before the server's row arrives:
         // drawn back toward the side the last confirmed attack said, for as
-        // long as its wind-up ran. During a swing the press is buffered, and
-        // the server's row says when its wind-up begins, so nothing is
-        // predicted then. Only on a server that sends attack rows (an older
-        // one swings on release with no wind-up).
+        // long as the drawn weapon's wind-up runs (its swing timing, else the
+        // last confirmed wind-up). During a wind-up or a swing the press is
+        // buffered, and the server's row says when its wind-up begins, so
+        // nothing is predicted then. Only on a server that sends attack rows.
         bool predicted;
         float predictedAt, lastWindup = .2f, lastArc = 90;
         bool nextRightToLeft = true;
         uint ownSeq;
-        string ownPhase;
+        string ownPhase, ownWeapon;
         const float PredictionTimeout = .6f;
         void WindUpSent(uint sequence)
         {
-            if (arms == null || session == null || !session.AttacksSeen || arms.Swinging) return;
-            arms.WindUp(lastArc, nextRightToLeft, lastWindup);
+            if (arms == null || session == null || !session.AttacksSeen || arms.Swinging || arms.WindingUp) return;
+            float windup = lastWindup;
+            if (!string.IsNullOrEmpty(ownWeapon) && session.TryMeleeTiming(ownWeapon, out var t)) windup = t.WindupSeconds;
+            arms.WindUp(lastArc, nextRightToLeft, windup);
             predicted = true;
             predictedAt = Time.unscaledTime;
         }
 
+        // A cancel drops only a buffered attack or one still waiting out the
+        // recovery; a wind-up already under way still lands, so it stays.
         void CancelSent()
         {
-            if (arms == null) return;
+            if (arms == null || !arms.WindUpWaiting) return;
             predicted = false;
             arms.EndWindUp();
         }
@@ -666,12 +689,20 @@ namespace StaticVoid
                 ownSeq = a.seq; ownPhase = a.phase;
                 if (a.arc > 0) lastArc = (float)a.arc;
                 if (a.windup > 0) lastWindup = (float)(a.windup / 1e6);
+                if (!string.IsNullOrEmpty(a.weapon)) ownWeapon = a.weapon;
                 if (a.phase == "windup" || a.phase == "release")
                 {
                     bool rightToLeft = a.side != "lr";
                     // The swing after this one goes the other way.
                     nextRightToLeft = !rightToLeft;
-                    if (same || (predicted && a.delay <= 0)) arms.WindUpSide(rightToLeft);
+                    if (same) arms.WindUpSide(rightToLeft);
+                    else if (predicted && a.delay <= 0)
+                    {
+                        // The press's own wind-up: its side and length as the
+                        // server has them, from when it was pressed.
+                        arms.WindUpSide(rightToLeft);
+                        arms.RetimeWindUp((float)(a.windup / 1e6));
+                    }
                     else arms.WindUp((float)a.arc, rightToLeft, (float)(a.windup / 1e6), (float)(a.delay / 1e6));
                     predicted = false;
                 }
