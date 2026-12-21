@@ -230,6 +230,19 @@ const blockRow = () => ({
   swing:t.u32(), fromX:t.f64(), fromZ:t.f64()
 });
 const block = table({name:'block', public:false}, blockRow());
+// Who each player's latest confirmed swing met (sweep.ts), for impact
+// effects: one row per target, in the order the blade met them. id is
+// 'BY:PLACE'; by the swinger's identity in hex; swing the swing row's seq it
+// belongs to; place its order along the blade, from 0; target 'creature' (the
+// room's creature), 'npc:KEY' or 'player:HEX'; outcome 'hit' (it took the blow
+// and lived), 'kill' (the blow took its last health) or 'blocked' (a raised
+// shield took it: no damage, no reaction); x, z where it stood. Each swing
+// replaces the swinger's rows, so a miss leaves none.
+const strikeRow = () => ({
+  id:t.string().primaryKey(), roomId:t.string(), by:t.string(), swing:t.u32(), place:t.u32(),
+  target:t.string(), outcome:t.string(), x:t.f64(), z:t.f64()
+});
+const strike = table({name:'strike', public:false}, strikeRow());
 // Hit reactions (impact.ts): each target's latest flinch, stagger or
 // knockdown. key is 'creature:ROOM' or 'player:HEX'; who is the room id or
 // the player's identity in hex, by the attacker's identity in hex (empty for
@@ -248,7 +261,7 @@ const hitState = table({name:'hit_state', public:false}, {...hitFields(), until:
 const presence = table({name:'presence', public:false}, {
   identity:t.identity().primaryKey(), connection:t.connectionId(), seenAt:t.u64().name('seen_at')
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,motion,pace,item,stance,npc,projectile,flight,shotClock,hitState,swing,presence,block,guard});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,motion,pace,item,stance,npc,projectile,flight,shotClock,hitState,swing,presence,block,guard,strike});
 export default db;
 type Context = ReducerCtx<typeof db.schemaType>;
 type Equipped = {loadout:number, equipment:string, manualEquipment:boolean};
@@ -709,6 +722,7 @@ function depart(ctx:Context, p:Explorer) {
   ctx.db.swing.identity.delete(who);
   ctx.db.block.identity.delete(who);
   ctx.db.guard.identity.delete(who);
+  if (Number(ctx.db.strike.count()) > 0) clearStrikes(ctx, hexOf(who));
   ctx.db.presence.identity.delete(who);
   forgetHit(ctx, who);
   if (self) remember(ctx, self, p.readyAt, feet);
@@ -1369,26 +1383,45 @@ export const swingIntent = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32(),
     reason:result.reason, fx:facing.x/len, fz:facing.z/len, hits:result.hits.length, weapon};
   if (last) ctx.db.swing.identity.update(value); else ctx.db.swing.insert(value);
   const impact = hand?.impact ?? 0;
-  for (const key of result.hits) {
+  const swinger = hexOf(actor.identity);
+  clearStrikes(ctx, swinger);
+  const struck = (place:number, key:string, outcome:'hit' | 'kill' | 'blocked') => {
+    const where = targets.find(target => target.key === key);
+    ctx.db.strike.insert({id:swinger+':'+place, roomId, by:swinger, swing:seq, place, target:key, outcome,
+      x:where?.x ?? 0, z:where?.z ?? 0});
+  };
+  result.hits.forEach((key, place) => {
     const dealt = damage.get(key) ?? 0;
     const by:HitBy = {impact, cause:'swing', weapon, from:at};
     if (blocked.has(key)) {
       const p = playerOf(key);
-      if (p) recordBlock(ctx, p, hexOf(actor.identity), 'swing', seq, at);
-      continue;
+      if (p) { recordBlock(ctx, p, swinger, 'swing', seq, at); struck(place, key, 'blocked'); }
+      return;
     }
     if (key === 'creature') {
       const current = ctx.db.entity.roomId.find(roomId);
-      if (current?.health) hurt(ctx, current, Math.max(0, current.health - dealt), actor, g, by);
+      if (!current?.health) return;
+      const left = Math.max(0, current.health - dealt);
+      hurt(ctx, current, left, actor, g, by);
+      struck(place, key, left ? 'hit' : 'kill');
     } else if (key.startsWith('npc:')) {
       const n = ctx.db.npc.key.find(key.slice(4));
-      if (n?.health) hurtNpc(ctx, n, dealt, actor, g, by);
+      if (!n?.health) return;
+      hurtNpc(ctx, n, dealt, actor, g, by);
+      struck(place, key, n.health > dealt ? 'hit' : 'kill');
     } else {
       const p = playerOf(key);
-      if (p?.health) hurtPlayer(ctx, p, dealt, actor, g, by);
+      if (!p?.health) return;
+      hurtPlayer(ctx, p, dealt, actor, g, by);
+      struck(place, key, p.health > dealt ? 'hit' : 'kill');
     }
-  }
+  });
 });
+
+// Forget who a player's last swing met (a new swing, or they left).
+function clearStrikes(ctx:Context, by:string) {
+  for (const row of [...ctx.db.strike.iter()]) if (row.by === by) ctx.db.strike.id.delete(row.id);
+}
 
 // An NPC hit by a swing: it loses health and may react; at zero it is
 // defeated (its row stays at 0 until its chunk unloads).
@@ -1419,6 +1452,13 @@ export const blocksInMyRoom = db.view({name:'blocks_in_my_room', public:true},
   t.array(t.row('BlockInMyRoom', blockRow())), ctx => {
     const self = ctx.db.player.identity.find(ctx.sender);
     return ctx.from.block.where(row=>row.roomId.eq(self?.roomId ?? '-')).build();
+  });
+
+// Sender-scoped: who everyone in my room last struck, and how it went.
+export const strikesInMyRoom = db.view({name:'strikes_in_my_room', public:true},
+  t.array(t.row('StrikeInMyRoom', strikeRow())), ctx => {
+    const self = ctx.db.player.identity.find(ctx.sender);
+    return ctx.from.strike.where(row=>row.roomId.eq(self?.roomId ?? '-')).build();
   });
 
 export const stanceInMyRoom = db.view({name:'stance_in_my_room', public:true},
