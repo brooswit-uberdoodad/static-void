@@ -41,6 +41,12 @@ type UnityCallbacks = {
   // StaticVoidRoomSession.ApplyStrikes. Rows carry the swing's seq; initial as
   // for onHits.
   onStrikes?: (frame: { roomId: string; rows: unknown[]; initial: boolean }) => void;
+  // Each fighter's current or latest telegraphed melee attack (a player's
+  // wind-up, hold and release, or the room creature's tell): phase windup,
+  // release, strike or cancel, the server's wait before it begins (delay, µs)
+  // and its wind-up (µs): StaticVoidRoomSession.ApplyAttacks. initial as for
+  // onHits.
+  onAttacks?: (frame: { roomId: string; rows: unknown[]; initial: boolean }) => void;
   onError: (error: unknown) => void;
 };
 
@@ -64,6 +70,8 @@ type Session = {
   blocks?: SubscriptionHandle;
   // Optional too: a world server from before strike rows has no strike view.
   strikes?: SubscriptionHandle;
+  // Optional too: a world server from before telegraphed melee has no attack view.
+  attacks?: SubscriptionHandle;
   stopWindow?: () => void;
   callbacks: UnityCallbacks;
   watched?: boolean;
@@ -84,6 +92,9 @@ type Session = {
   strikesQueued?: boolean;
   strikesWatched?: boolean;
   strikesInitial?: boolean;
+  attacksQueued?: boolean;
+  attacksWatched?: boolean;
+  attacksInitial?: boolean;
   live: () => boolean;
   identity: string;
   ready?: (kind: 'movement' | 'action') => boolean;
@@ -396,6 +407,59 @@ function subscribeStrikes(session: Session, current: () => boolean) {
   } catch { session.strikes = undefined; }
 }
 
+// Telegraphed melee: one frame per committed transaction, like swings.
+type AttackRow = { key: string; roomId: string; target: string; who: string; seq: number; phase: string; delay: bigint | number; windup: bigint | number; weapon: string; side: string; arc: number };
+type AttackTable = { iter(): Iterable<AttackRow>; onInsert(f: () => void): void; onDelete(f: () => void): void; onUpdate?(f: () => void): void };
+const attackTable = (session: Session) => (session.connection.db as unknown as { attacksInMyRoom?: AttackTable }).attacksInMyRoom;
+function emitAttacks(session: Session) {
+  if (!session.live() || session.attacksQueued || !session.callbacks.onAttacks) return;
+  session.attacksQueued = true;
+  queueMicrotask(() => {
+    session.attacksQueued = false;
+    const table = attackTable(session);
+    if (!session.live() || !table) return;
+    const rows = [...table.iter()].map(row => ({
+      key: row.key, roomId: row.roomId, target: row.target, who: row.who, seq: row.seq,
+      phase: row.phase, delay: Number(row.delay), windup: Number(row.windup),
+      weapon: row.weapon, side: row.side, arc: row.arc,
+    }));
+    const initial = !!session.attacksInitial;
+    session.attacksInitial = false;
+    session.callbacks.onAttacks?.({ roomId: session.roomId, rows, initial });
+  });
+}
+
+function unsubscribeAttacks(session?: Session) {
+  const handle = session?.attacks;
+  if (!session || !handle) return;
+  session.attacks = undefined;
+  try { if (!handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
+}
+
+// Only for a game that shows attacks (onAttacks), on its own subscription.
+function subscribeAttacks(session: Session, current: () => boolean) {
+  unsubscribeAttacks(session);
+  if (!session.callbacks.onAttacks || !attackTable(session)) return;
+  try {
+    session.attacks = session.connection.subscriptionBuilder()
+      .onApplied(() => {
+        if (!current()) return;
+        const table = attackTable(session);
+        if (!session.attacksWatched && table) {
+          session.attacksWatched = true;
+          const changed = () => emitAttacks(session);
+          table.onInsert(changed);
+          table.onDelete(changed);
+          table.onUpdate?.(changed);
+        }
+        session.attacksInitial = true;
+        emitAttacks(session);
+      })
+      .onError(() => { /* older world server: no attack rows */ })
+      .subscribe(['SELECT * FROM attacks_in_my_room']);
+  } catch { session.attacks = undefined; }
+}
+
 // Only for a game that shows blocks (onBlocks), on its own subscription.
 function subscribeBlocks(session: Session, current: () => boolean) {
   unsubscribeBlocks(session);
@@ -543,6 +607,13 @@ function watch(session: Session) {
   }
 }
 
+type AttackReducers = {
+  windUp?: (args: { sequence: number; ax: number; az: number; strafe: number }) => Promise<void>;
+  releaseAttack?: (args: { ax: number; az: number; strafe: number }) => Promise<void>;
+  cancelAttack?: (args: Record<string, never>) => Promise<void>;
+};
+const attackReducers = (session: Session) => session.connection.reducers as unknown as AttackReducers;
+
 export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnection) {
   const sessions = new Map<string, Session>();
   const active = new Map<string, () => void>();
@@ -688,7 +759,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       active.delete(key);
       const session = sessions.get(key);
       sessions.delete(key);
-      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); session?.subscription?.unsubscribe(); }
+      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); unsubscribeAttacks(session); session?.subscription?.unsubscribe(); }
       finally { socket?.disconnect(); }
     }
     active.set(key, stop);
@@ -811,6 +882,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session);
       unsubscribeBlocks(session);
       unsubscribeStrikes(session);
+      unsubscribeAttacks(session);
       session.subscription?.unsubscribe();
       session.subscription = session.connection.subscriptionBuilder().onApplied(() => {
         if (!current()) return;
@@ -828,6 +900,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       subscribeSwings(session, current);
       subscribeBlocks(session, current);
       subscribeStrikes(session, current);
+      subscribeAttacks(session, current);
       const intent = session.resumed ? 'resume' : session.callbacks.onlineAction ?? 'join';
       const reducers = session.connection.reducers as typeof session.connection.reducers & {
         playHere?: (args: { roomId: string }) => Promise<void> };
@@ -932,6 +1005,49 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       const session = sessions.get(gameObject);
       if (!session?.ready?.('action')) return;
       session.connection.reducers.swingIntent({ sequence, ax, az, strafe }).catch(() => {
+        if (session.live()) session.callbacks.onError('Action unavailable');
+      });
+    },
+    // Telegraphed melee. Mouse down: begin a wind-up (or, during a swing's
+    // recovery, buffer one next attack). Shares the action sequence. A server
+    // from before wind-ups has no windUp: the press does nothing, and the
+    // release swings at once with swingIntent instead.
+    windUp(gameObject: string, sequence: number, ax: number, az: number, strafe: number) {
+      const session = sessions.get(gameObject);
+      if (!session?.ready?.('action')) return;
+      const reducers = attackReducers(session);
+      if (typeof reducers.windUp !== 'function') return;
+      reducers.windUp({ sequence, ax, az, strafe }).catch(() => {
+        if (session.live()) session.callbacks.onError('Action unavailable');
+      });
+    },
+    // Mouse up: commit the held (or buffered) attack, exactly one swing.
+    // Refused quietly when nothing is held. sequence is only for the fallback
+    // swingIntent on a server from before wind-ups.
+    releaseAttack(gameObject: string, sequence: number, ax: number, az: number, strafe: number) {
+      const session = sessions.get(gameObject);
+      if (!session?.ready?.('action')) return;
+      const reducers = attackReducers(session);
+      if (typeof reducers.releaseAttack !== 'function') {
+        session.connection.reducers.swingIntent({ sequence, ax, az, strafe }).catch(() => {
+          if (session.live()) session.callbacks.onError('Action unavailable');
+        });
+        return;
+      }
+      reducers.releaseAttack({ ax, az, strafe }).catch(error => {
+        if (error instanceof Error && error.name === 'SenderError') return;
+        if (session.live()) session.callbacks.onError('Action unavailable');
+      });
+    },
+    // Focus or pointer-lock loss, a panel, a weapon change: drop a held or
+    // buffered attack so no stale press fires later.
+    cancelAttack(gameObject: string) {
+      const session = sessions.get(gameObject);
+      if (!session?.ready?.('action')) return;
+      const reducers = attackReducers(session);
+      if (typeof reducers.cancelAttack !== 'function') return;
+      reducers.cancelAttack({}).catch(error => {
+        if (error instanceof Error && error.name === 'SenderError') return;
         if (session.live()) session.callbacks.onError('Action unavailable');
       });
     },

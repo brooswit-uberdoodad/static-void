@@ -31,6 +31,17 @@ class Dispatch
     [DllImport("libbridge.so")] static extern int swing_x();
     [DllImport("libbridge.so")] static extern int swing_z();
     [DllImport("libbridge.so")] static extern int swing_strafe();
+    [DllImport("libbridge.so")] static extern int windup_count();
+    [DllImport("libbridge.so")] static extern uint windup_sequence();
+    [DllImport("libbridge.so")] static extern int windup_x();
+    [DllImport("libbridge.so")] static extern int windup_z();
+    [DllImport("libbridge.so")] static extern int windup_strafe();
+    [DllImport("libbridge.so")] static extern int release_count();
+    [DllImport("libbridge.so")] static extern uint release_sequence();
+    [DllImport("libbridge.so")] static extern int release_x();
+    [DllImport("libbridge.so")] static extern int release_z();
+    [DllImport("libbridge.so")] static extern int release_strafe();
+    [DllImport("libbridge.so")] static extern int cancel_count();
     static readonly StaticVoidFirstPerson player = new StaticVoidFirstPerson();
     static int failures;
 
@@ -142,6 +153,31 @@ class Dispatch
             session.ApplySwings(new StaticVoidSwingFrame { roomId = session.roomId, rows = new[] {
                 new StaticVoidSwing { identity = "x", seq = 3, side = "lr", arc = 100, stop = 40, reason = "pierce" } } });
             Check(uri+" keeps the room's swings", session.Swings.Length == 1 && session.Swings[0].side == "lr" && session.Swings[0].seq == 3);
+            // Telegraphed melee: the press winds up (numbered, flat aim, strafe
+            // as a sign), the release commits it, and a cancel drops it.
+            int windupsBefore = windup_count(), releasesBefore = release_count(), cancelsBefore = cancel_count();
+            uint sentWindUp = 0; int sentCancel = 0;
+            Action<uint> onWindUp = seq => sentWindUp = seq; Action onCancel = () => sentCancel++;
+            session.WindUpSent += onWindUp; session.CancelSent += onCancel;
+            session.SendWindUp(13, new Vector3(2, 9, 4), 5);
+            Check(uri+" winds up", windup_count()-windupsBefore == 1 && windup_sequence() == 13 && windup_x() == 500000 &&
+                windup_z() == 1000000 && windup_strafe() == 1 && sentWindUp == 13, "aim="+windup_x()+","+windup_z()+" strafe="+windup_strafe());
+            session.SendWindUp(0, Vector3.forward, 0);
+            Check(uri+" no wind-up without a number", windup_count()-windupsBefore == 1 && sentWindUp == 13);
+            session.SendReleaseAttack(13, new Vector3(-1, 0, 0), -3);
+            Check(uri+" releases", release_count()-releasesBefore == 1 && release_sequence() == 13 && release_x() == -1000000 &&
+                release_z() == 0 && release_strafe() == -1);
+            session.SendCancelAttack();
+            Check(uri+" cancels", cancel_count()-cancelsBefore == 1 && sentCancel == 1);
+            session.WindUpSent -= onWindUp; session.CancelSent -= onCancel;
+            Check(uri+" no attack rows yet", session.Attacks.Length == 0 && !session.AttacksSeen);
+            session.ApplyAttacks(new StaticVoidAttackFrame { roomId = "elsewhere", rows = new[] { new StaticVoidAttack { key = "x", seq = 1 } } });
+            Check(uri+" ignores another room's attacks", session.Attacks.Length == 0 && !session.AttacksSeen);
+            session.ApplyAttacks(new StaticVoidAttackFrame { roomId = session.roomId, initial = true, rows = new StaticVoidAttack[0] });
+            Check(uri+" an empty first frame shows the server has attacks", session.AttacksSeen);
+            session.ApplyAttacks(new StaticVoidAttackFrame { roomId = session.roomId, rows = new[] {
+                new StaticVoidAttack { key = "creature:"+session.roomId, target = "creature", who = session.roomId, seq = 2, phase = "windup", windup = 600000, delay = 0, side = "rl", arc = 120 } } });
+            Check(uri+" keeps the room's attacks", session.Attacks.Length == 1 && session.Attacks[0].phase == "windup" && session.Attacks[0].windup == 600000);
             int blocksBefore = block_count();
             session.SetBlocking(true);
             Check(uri+" raises a block", block_count()-blocksBefore == 1 && block_last() == 1);
@@ -242,6 +278,7 @@ class Dispatch
             Check(uri+" disconnect clears hits", session.Hits.Length == 0);
             Check(uri+" disconnect clears swings", session.Swings.Length == 0);
             Check(uri+" disconnect clears strikes", session.Strikes.Length == 0);
+            Check(uri+" disconnect clears attacks", session.Attacks.Length == 0 && !session.AttacksSeen);
             Time.deltaTime = .016f;
         }
         Environment.ExitCode = failures == 0 ? 0 : 1;

@@ -159,6 +159,14 @@ namespace StaticVoid
         const float RecoilSeconds = .12f, RecoilBack = .5f, SwingSettle = .15f;
         bool dead, crouching, guarding;
         float guardWeight;
+        // A telegraphed melee attack's wind-up (WindUp): the clip it poses
+        // from, whether that is the swing clip held at its start, which way the
+        // swing will go, how wide, how long the wind-up runs, how long until it
+        // begins, and how far it has faded in.
+        string windupState;
+        bool windupFromSwing, windupRightToLeft, windupShown;
+        float windupArc, windupSeconds, windupDelay, windupTime, windupWeight, windupYaw;
+        const float WindupFadeOut = .1f, WindupTurn = 900f;
         // States held while an item is drawn (ItemLookData.pose / offPose),
         // faded in over PoseFade when they change.
         readonly List<string> heldPoses = new List<string>();
@@ -339,6 +347,9 @@ namespace StaticVoid
         {
             if (dead || Clip(state) == null) return;
             Play(state);
+            // The swing starts from where the wind-up drew back to.
+            windupState = null;
+            windupWeight = 0;
             swinging = true;
             swingArc = Mathf.Clamp(arcDegrees, 0, 360);
             swingRightToLeft = rightToLeft;
@@ -347,6 +358,57 @@ namespace StaticVoid
 
         /// A melee swing is playing.
         public bool Swinging => swinging && overlayState != null;
+
+        /// The tell before a melee strike: the rig draws back toward the side
+        /// its swing will start from (rightToLeft: the right) over seconds,
+        /// then holds there, readied, until Swing or EndWindUp. It poses from
+        /// the rig's windup_rl / windup_lr (or windup) clip, played once and
+        /// held on its last pose, else from the swing clip held at its first
+        /// pose, and turns the swing bone to the start of the arc. delay:
+        /// seconds before it begins (an attack buffered during a swing's
+        /// recovery). A swing ends it; a hurt or other one-shot plays over it.
+        /// Does nothing on a rig with neither clip.
+        public void WindUp(float arcDegrees, bool rightToLeft, float seconds, float delay = 0)
+        {
+            if (dead || !WindUpClip(rightToLeft, out var state, out var fromSwing)) return;
+            bool fresh = windupState == null || windupWeight <= 0;
+            windupTime = 0;
+            windupState = state;
+            windupFromSwing = fromSwing;
+            windupRightToLeft = rightToLeft;
+            windupArc = Mathf.Clamp(arcDegrees, 0, 360);
+            if (fresh) windupYaw = rightToLeft ? windupArc / 2 : -windupArc / 2;
+            windupSeconds = Mathf.Max(seconds, .06f);
+            windupDelay = Mathf.Max(0, delay);
+            windupShown = true;
+        }
+
+        /// The side of the wind-up's swing changed (the release's strafe).
+        public void WindUpSide(bool rightToLeft)
+        {
+            if (windupState == null || windupRightToLeft == rightToLeft || !WindUpClip(rightToLeft, out var state, out var fromSwing)) return;
+            windupState = state;
+            windupFromSwing = fromSwing;
+            windupRightToLeft = rightToLeft;
+        }
+
+        bool WindUpClip(bool rightToLeft, out string state, out bool fromSwing)
+        {
+            var own = rightToLeft ? "windup_rl" : "windup_lr";
+            if (!Has(own)) own = "windup";
+            var swing = rightToLeft ? "swing_rl" : "swing_lr";
+            if (!Has(swing)) swing = "attack";
+            fromSwing = !Has(own);
+            state = fromSwing ? swing : own;
+            return Has(state);
+        }
+
+        /// Drop a wind-up (cancelled, or the strike came from another clip): it
+        /// fades back out quickly.
+        public void EndWindUp() => windupShown = false;
+
+        /// A wind-up is showing (begun, not ended).
+        public bool WindingUp => windupState != null && windupShown && windupDelay <= 0;
 
         /// Where in its clip the overlay is: a swing that stopped short holds
         /// at the stop and recoils back by RecoilBack of the time it is past it.
@@ -381,6 +443,8 @@ namespace StaticVoid
             overlayHold = 0;
             swinging = false;
             joltState = null;
+            windupState = null;
+            windupWeight = 0;
             SetBase(dead ? "death" : "idle");
         }
 
@@ -431,6 +495,21 @@ namespace StaticVoid
             var guardClip = Clip("block");
             guardWeight = Mathf.MoveTowards(guardWeight, guarding && !dead && guardClip != null ? 1 : 0, dt / GuardFade);
             poseWeight = Mathf.MoveTowards(poseWeight, 1, dt / PoseFade);
+            ClipData windup = null;
+            if (windupState != null)
+            {
+                if (windupShown && windupDelay > 0) windupDelay = Mathf.Max(0, windupDelay - dt);
+                else if (windupShown) windupTime += dt;
+                // Fades in over the wind-up (eased, so the draw-back reads),
+                // and out quickly once dropped.
+                float want = windupShown && windupDelay <= 0 ? Mathf.SmoothStep(0, 1, Mathf.Clamp01(windupTime / windupSeconds)) : 0;
+                windupWeight = windupShown ? (windupDelay > 0 ? Mathf.MoveTowards(windupWeight, 0, dt / WindupFadeOut) : Mathf.Max(want, windupWeight))
+                    : Mathf.MoveTowards(windupWeight, 0, dt / WindupFadeOut);
+                if (!windupShown && windupWeight <= 0) windupState = null;
+                // Turns, not snaps, if the release changed the swing's side.
+                windupYaw = Mathf.MoveTowards(windupYaw, windupRightToLeft ? windupArc / 2 : -windupArc / 2, dt * WindupTurn);
+                windup = Clip(windupState);
+            }
             ClipData jolt = null;
             if (joltState != null)
             {
@@ -466,6 +545,22 @@ namespace StaticVoid
                 {
                     rot = Quaternion.Slerp(rot, rg, guardWeight);
                     pos = Vector3.Lerp(pos, pg, guardWeight);
+                }
+                // The wind-up, under any one-shot: its own clip played once and
+                // held, or the swing's first pose, with the swing bone turned
+                // to the side the swing starts from.
+                if (windup != null && windupWeight > 0)
+                {
+                    float at = windupFromSwing ? 0 : Mathf.Min(windupTime, windup.length);
+                    if ((!held || Tracks(windup, name)) && Sample(windup, name, at, out var rw, out var pw))
+                    {
+                        rot = Quaternion.Slerp(rot, rw, windupWeight);
+                        pos = Vector3.Lerp(pos, pw, windupWeight);
+                    }
+                    if (name == swingBone)
+                    {
+                        rot = Quaternion.Slerp(Quaternion.identity, Quaternion.AngleAxis(windupYaw, Vector3.up), windupWeight) * rot;
+                    }
                 }
                 var overlay = Clip(overlayState);
                 if (overlay != null)

@@ -111,7 +111,10 @@ namespace StaticVoid
     /// Animates the session's characters from what the server sends: walking
     /// speed and facing from how they move, attack on a swing the server
     /// confirmed (CharacterEvents.ConfirmedSwing), hurt when health drops,
-    /// death at zero health. A creature attacks when a player next to it is hurt.
+    /// death at zero health. A telegraphed melee attack (a player's held
+    /// wind-up, the creature's tell) draws back on the shared rig before it
+    /// strikes, on the server's timing; on a server without attack rows a
+    /// creature attacks when a player next to it is hurt.
     /// Hit reactions the server rolled play as flinch, stagger or knockdown
     /// (held for as long as it lasts), falling back to hurt on a rig without
     /// them; a landed bash or kick plays on the attacker, and a raised shield
@@ -156,6 +159,9 @@ namespace StaticVoid
             bound.HitsChanged += HitsChanged;
             bound.SwingsChanged += SwingsChanged;
             bound.BlocksChanged += BlocksChanged;
+            bound.AttacksChanged += AttacksChanged;
+            attackSeen.Clear();
+            AttacksChanged(new StaticVoidAttackFrame { roomId = session.RoomId, rows = bound.Attacks, initial = true });
             blockSeq.Clear();
             foreach (var b in bound.Blocks ?? Array.Empty<StaticVoidBlock>()) if (!string.IsNullOrEmpty(b.identity)) blockSeq[b.identity] = b.seq;
             hitSeq.Clear();
@@ -171,6 +177,7 @@ namespace StaticVoid
         {
             s.StateChanged -= Apply; s.ItemsChanged -= ItemsChanged; s.HitsChanged -= HitsChanged;
             s.SwingsChanged -= SwingsChanged; s.BlocksChanged -= BlocksChanged; s.NpcsChanged -= NpcsChanged;
+            s.AttacksChanged -= AttacksChanged;
         }
 
         // An NPC whose health dropped (and is still standing) plays hurt,
@@ -310,6 +317,73 @@ namespace StaticVoid
         /// A confirmed melee swing, for the first-person view model.
         public static event Action<StaticVoidSwing> SwingConfirmed;
 
+        // A telegraphed attack's row: a new seq or phase plays once. The
+        // room's first frame shows a wind-up already under way (someone
+        // holding one) but plays no strike.
+        readonly Dictionary<string, (uint seq, string phase)> attackSeen = new Dictionary<string, (uint, string)>();
+        void AttacksChanged(StaticVoidAttackFrame frame)
+        {
+            if (frame == null) return;
+            var present = new HashSet<string>();
+            foreach (var a in frame.rows ?? Array.Empty<StaticVoidAttack>())
+            {
+                if (string.IsNullOrEmpty(a.key)) continue;
+                present.Add(a.key);
+                bool known = attackSeen.TryGetValue(a.key, out var before);
+                attackSeen[a.key] = (a.seq, a.phase);
+                if (known && before.seq == a.seq && before.phase == a.phase) continue;
+                var c = StaticVoidCharacters.Find(AttackKind(a), a.who);
+                if (c != null) PlayAttack(c, a, known && before.seq == a.seq, frame.initial);
+            }
+            var gone = new List<string>();
+            foreach (var key in attackSeen.Keys) if (!present.Contains(key)) gone.Add(key);
+            foreach (var key in gone)
+            {
+                // Its row went (left the room, a new world): nothing stays readied.
+                var split = key.IndexOf(':');
+                var kind = split > 0 ? key.Substring(0, split) : key;
+                attackSeen.Remove(key);
+                if (split > 0) StaticVoidCharacters.Find(kind == "creature" ? StaticVoidCharacters.Creature
+                    : kind == "npc" ? StaticVoidCharacters.Npc : StaticVoidCharacters.Player, key.Substring(split + 1))?.EndWindUp();
+            }
+            AttackChanged?.Invoke(frame);
+        }
+
+        internal static string AttackKind(StaticVoidAttack a) => a.target == "creature" ? StaticVoidCharacters.Creature
+            : a.target == "npc" ? StaticVoidCharacters.Npc : StaticVoidCharacters.Player;
+
+        /// Each telegraphed attack frame, after the characters played it (for
+        /// the first-person view model).
+        public static event Action<StaticVoidAttackFrame> AttackChanged;
+
+        /// One attack row on its character. windup and release show the tell
+        /// (after the server's delay); a release of the same attack only
+        /// settles which way it will swing. cancel drops it. A player's strike
+        /// is drawn by its swing row (SwingsChanged), which ends the wind-up;
+        /// a creature's or NPC's plays its attack clip here, on the server's
+        /// timing, not after the damage.
+        internal static void PlayAttack(VoxelCharacter c, StaticVoidAttack a, bool sameAttack, bool initial)
+        {
+            bool rightToLeft = a.side != "lr";
+            switch (a.phase)
+            {
+                case "windup":
+                case "release":
+                    if (sameAttack) c.WindUpSide(rightToLeft);
+                    else c.WindUp((float)a.arc, rightToLeft, (float)(a.windup / 1e6), (float)(a.delay / 1e6));
+                    break;
+                case "cancel":
+                    c.EndWindUp();
+                    break;
+                case "strike":
+                    if (a.target == "player" || initial) break;
+                    c.EndWindUp();
+                    if (a.side == "rl" || a.side == "lr") PlaySwing(c, new StaticVoidSwing { side = a.side, arc = a.arc, stop = a.arc, reason = "end" });
+                    else c.Play("attack");
+                    break;
+            }
+        }
+
         /// The rig's swing_rl or swing_lr clip, else attack, turned across the
         /// swing's arc and stopped where the server says the blade stopped.
         internal static void PlaySwing(VoxelCharacter c, StaticVoidSwing w)
@@ -361,7 +435,9 @@ namespace StaticVoid
                 steps.Add(new PlayerStep { identity = p.identity, known = known, actionSeqBefore = was.actionSeq,
                     actionSeq = p.actionSeq, health = p.health,
                     lookChanged = p.equipment != was.equipment || p.manualEquipment != was.manual || p.loadout != was.loadout });
-                if (known && p.health < was.health && p.health > 0) CreatureStrikes(snapshot, p);
+                // A server with attack rows shows the creature's strike on its
+                // own timing (AttacksChanged); an older one is guessed here.
+                if (known && p.health < was.health && p.health > 0 && (bound == null || !bound.AttacksSeen)) CreatureStrikes(snapshot, p);
                 var c = StaticVoidCharacters.Find(StaticVoidCharacters.Player, p.identity);
                 if (c == null) continue;
                 c.Apply(StaticVoidCharacters.LookFor(p, bound));
@@ -501,6 +577,9 @@ namespace StaticVoid
             StaticVoidCharacterDriver.SwingConfirmed += Sweep;
             StaticVoidCharacterDriver.Shot += Shoot;
             StaticVoidCharacterDriver.BlockConfirmed += Blocked;
+            StaticVoidCharacterDriver.AttackChanged += Attacks;
+            session.WindUpSent += WindUpSent;
+            session.CancelSent += CancelSent;
             Apply(new StaticVoidRoomSnapshot { players = session.Players });
         }
 
@@ -508,7 +587,12 @@ namespace StaticVoid
 
         void OnDestroy()
         {
-            if (session != null) { session.StateChanged -= Apply; session.ItemsChanged -= ItemsChanged; }
+            if (session != null)
+            {
+                session.StateChanged -= Apply; session.ItemsChanged -= ItemsChanged;
+                session.WindUpSent -= WindUpSent; session.CancelSent -= CancelSent;
+            }
+            StaticVoidCharacterDriver.AttackChanged -= Attacks;
             StaticVoidCharacterDriver.Swung -= Swing;
             StaticVoidCharacterDriver.SwingConfirmed -= Sweep;
             StaticVoidCharacterDriver.Shot -= Shoot;
@@ -535,7 +619,64 @@ namespace StaticVoid
 
         void Sweep(StaticVoidSwing swing)
         {
-            if (arms != null && session != null && swing.identity == session.Identity) StaticVoidCharacterDriver.PlaySwing(arms, swing);
+            if (arms != null && session != null && swing.identity == session.Identity)
+            {
+                predicted = false;
+                StaticVoidCharacterDriver.PlaySwing(arms, swing);
+            }
+        }
+
+        // The press shows in view at once, before the server's row arrives:
+        // drawn back toward the side the last confirmed attack said, for as
+        // long as its wind-up ran. During a swing the press is buffered, and
+        // the server's row says when its wind-up begins, so nothing is
+        // predicted then. Only on a server that sends attack rows (an older
+        // one swings on release with no wind-up).
+        bool predicted;
+        float predictedAt, lastWindup = .2f, lastArc = 90;
+        bool nextRightToLeft = true;
+        uint ownSeq;
+        string ownPhase;
+        const float PredictionTimeout = .6f;
+        void WindUpSent(uint sequence)
+        {
+            if (arms == null || session == null || !session.AttacksSeen || arms.Swinging) return;
+            arms.WindUp(lastArc, nextRightToLeft, lastWindup);
+            predicted = true;
+            predictedAt = Time.unscaledTime;
+        }
+
+        void CancelSent()
+        {
+            if (arms == null) return;
+            predicted = false;
+            arms.EndWindUp();
+        }
+
+        // My own attack rows: the server's wind-up (its side, arc, length and
+        // delay) replaces the prediction; a cancel drops it.
+        void Attacks(StaticVoidAttackFrame frame)
+        {
+            if (arms == null || session == null || frame == null) return;
+            foreach (var a in frame.rows ?? Array.Empty<StaticVoidAttack>())
+            {
+                if (a.target != "player" || a.who != session.Identity) continue;
+                bool same = a.seq == ownSeq;
+                if (same && a.phase == ownPhase) continue;
+                ownSeq = a.seq; ownPhase = a.phase;
+                if (a.arc > 0) lastArc = (float)a.arc;
+                if (a.windup > 0) lastWindup = (float)(a.windup / 1e6);
+                if (a.phase == "windup" || a.phase == "release")
+                {
+                    bool rightToLeft = a.side != "lr";
+                    // The swing after this one goes the other way.
+                    nextRightToLeft = !rightToLeft;
+                    if (same || (predicted && a.delay <= 0)) arms.WindUpSide(rightToLeft);
+                    else arms.WindUp((float)a.arc, rightToLeft, (float)(a.windup / 1e6), (float)(a.delay / 1e6));
+                    predicted = false;
+                }
+                else if (a.phase == "cancel") { predicted = false; arms.EndWindUp(); }
+            }
         }
 
         void Apply(StaticVoidRoomSnapshot snapshot)
@@ -555,6 +696,9 @@ namespace StaticVoid
         void LateUpdate()
         {
             if (arms == null) return;
+            // The server never confirmed the press (refused: no melee weapon
+            // drawn, a reaction): the arms let go.
+            if (predicted && Time.unscaledTime - predictedAt > PredictionTimeout) { predicted = false; arms.EndWindUp(); }
             var dt = Mathf.Max(Time.deltaTime, 1e-4f);
             var moved = transform.position - lastPosition;
             lastPosition = transform.position;

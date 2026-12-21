@@ -24,6 +24,7 @@ namespace StaticVoid
         private StaticVoidSwing[] swings = Array.Empty<StaticVoidSwing>();
         private StaticVoidBlock[] blocks = Array.Empty<StaticVoidBlock>();
         private StaticVoidStrike[] strikes = Array.Empty<StaticVoidStrike>();
+        private StaticVoidAttack[] attacks = Array.Empty<StaticVoidAttack>();
         // HoldGuard: what was last sent and when.
         private bool guardSent;
         private Vector3 guardFacingSent;
@@ -76,6 +77,20 @@ namespace StaticVoid
         /// is the StaticVoidSwing seq it belongs to.
         public StaticVoidStrike[] Strikes => strikes;
         public event Action<StaticVoidStrikeFrame> StrikesChanged;
+        /// Each fighter's current or latest telegraphed melee attack (its
+        /// wind-up, release, strike or cancel); AttacksChanged fires on every
+        /// frame. A server from before wind-ups sends none.
+        public StaticVoidAttack[] Attacks => attacks;
+        public event Action<StaticVoidAttackFrame> AttacksChanged;
+        /// Whether this room's server sends attack rows (it has the view): a
+        /// game then shows the creature's tell from them instead of guessing
+        /// from damage, and predicts its own wind-up.
+        public bool AttacksSeen { get; private set; }
+        /// A wind-up this client just asked for (SendWindUp), with its
+        /// sequence, before the server confirms it: for the view model.
+        public event Action<uint> WindUpSent;
+        /// A held or buffered attack this client just dropped (SendCancelAttack).
+        public event Action CancelSent;
         /// The NPCs resident in the room, whenever they change. A server
         /// without spawn lists never sends one.
         public event Action<StaticVoidNpcFrame> NpcsChanged;
@@ -164,6 +179,7 @@ namespace StaticVoid
             ClearSwings();
             ClearBlocks();
             ClearStrikes();
+            ClearAttacks();
             ClearNpcs();
 #if UNITY_WEBGL && !UNITY_EDITOR
             StaticVoidSessionBridge.JoinRoom(name, requestedRoomId);
@@ -262,6 +278,52 @@ namespace StaticVoid
 #if UNITY_WEBGL && !UNITY_EDITOR
             StaticVoidSessionBridge.Swing(name, sequence, ax, az, strafe);
 #endif
+        }
+
+        /// Telegraphed melee, mouse down: begin a visible wind-up with the drawn
+        /// melee weapon, held readied without striking until SendReleaseAttack.
+        /// During the last swing's recovery it buffers one next attack instead,
+        /// whose wind-up begins as the recovery ends (still held) and which
+        /// swings only once released. direction and strafe are as for SendSwing;
+        /// it shares the action sequence with SendActionIntent. The server's
+        /// row arrives in AttacksChanged. A server from before wind-ups ignores
+        /// it, and the release swings at once.
+        public void SendWindUp(uint sequence, Vector3 direction, int strafe)
+        {
+            if (!bridgeConnected || sequence == 0) return;
+            Flat(direction, out var ax, out var az);
+            strafe = Math.Sign(strafe);
+#if UNITY_WEBGL && !UNITY_EDITOR
+            StaticVoidSessionBridge.WindUp(name, sequence, ax, az, strafe);
+#endif
+            WindUpSent?.Invoke(sequence);
+        }
+
+        /// Telegraphed melee, mouse up: commit the held (or buffered) attack,
+        /// exactly one swing, aimed and sided by this direction and strafe. It
+        /// lands once its wind-up has run, so a quick tap still shows a brief
+        /// one. sequence is used only by a server from before wind-ups, which
+        /// swings now (as SendSwing); pass the press's sequence or a new one.
+        public void SendReleaseAttack(uint sequence, Vector3 direction, int strafe)
+        {
+            if (!bridgeConnected) return;
+            Flat(direction, out var ax, out var az);
+            strafe = Math.Sign(strafe);
+#if UNITY_WEBGL && !UNITY_EDITOR
+            StaticVoidSessionBridge.ReleaseAttack(name, sequence, ax, az, strafe);
+#endif
+        }
+
+        /// Drop a held or buffered attack (focus or pointer-lock loss, a panel,
+        /// a weapon change) so no stale press fires later. An attack already
+        /// released keeps its swing.
+        public void SendCancelAttack()
+        {
+            if (!bridgeConnected) return;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            StaticVoidSessionBridge.CancelAttack(name);
+#endif
+            CancelSent?.Invoke();
         }
 
         /// Raise or lower a blocking item (a shield) in the drawn kit, facing
@@ -411,6 +473,7 @@ namespace StaticVoid
             ClearSwings();
             ClearBlocks();
             ClearStrikes();
+            ClearAttacks();
             guardSent = false;
             if (world != null) world.ClearWorld(string.Empty);
             StateChanged?.Invoke(new StaticVoidRoomSnapshot { players = state.Players });
@@ -573,6 +636,28 @@ namespace StaticVoid
             StrikesChanged?.Invoke(frame);
         }
 
+        public void StaticVoidSession_OnAttacks(string payload)
+        {
+            ApplyAttacks(JsonUtility.FromJson<StaticVoidAttackFrame>(payload));
+        }
+
+        internal void ApplyAttacks(StaticVoidAttackFrame frame)
+        {
+            if (!bridgeConnected || frame == null || string.IsNullOrEmpty(frame.roomId) || frame.roomId != roomId) return;
+            if (frame.rows == null) frame.rows = Array.Empty<StaticVoidAttack>();
+            attacks = frame.rows;
+            AttacksSeen = true;
+            AttacksChanged?.Invoke(frame);
+        }
+
+        private void ClearAttacks()
+        {
+            AttacksSeen = false;
+            if (attacks.Length == 0) return;
+            attacks = Array.Empty<StaticVoidAttack>();
+            AttacksChanged?.Invoke(new StaticVoidAttackFrame { roomId = roomId, rows = attacks, initial = true });
+        }
+
         private void ClearStrikes()
         {
             if (strikes.Length == 0) return;
@@ -637,6 +722,9 @@ namespace StaticVoid
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Bash")] internal static extern void Bash(string gameObject, uint sequence, int ax, int az);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_SetBlocking")] internal static extern void SetBlocking(string gameObject, int blocking, int ax, int az);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Swing")] internal static extern void Swing(string gameObject, uint sequence, int ax, int az, int strafe);
+            [DllImport("__Internal", EntryPoint = "StaticVoidSession_WindUp")] internal static extern void WindUp(string gameObject, uint sequence, int ax, int az, int strafe);
+            [DllImport("__Internal", EntryPoint = "StaticVoidSession_ReleaseAttack")] internal static extern void ReleaseAttack(string gameObject, uint sequence, int ax, int az, int strafe);
+            [DllImport("__Internal", EntryPoint = "StaticVoidSession_CancelAttack")] internal static extern void CancelAttack(string gameObject);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Disconnect")] internal static extern void Disconnect(string gameObject);
 #else
             internal static void Connect(string gameObject, string uri, string database, string pageTemplate) { }
@@ -655,6 +743,9 @@ namespace StaticVoid
             internal static void Bash(string gameObject, uint sequence, int ax, int az) { }
             internal static void SetBlocking(string gameObject, int blocking, int ax, int az) { }
             internal static void Swing(string gameObject, uint sequence, int ax, int az, int strafe) { }
+            internal static void WindUp(string gameObject, uint sequence, int ax, int az, int strafe) { }
+            internal static void ReleaseAttack(string gameObject, uint sequence, int ax, int az, int strafe) { }
+            internal static void CancelAttack(string gameObject) { }
             internal static void Disconnect(string gameObject) { }
 #endif
         }

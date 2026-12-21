@@ -214,6 +214,35 @@ namespace StaticVoid
         public double x, y, z;
     }
 
+    /// A fighter's current or latest telegraphed melee attack (a game whose
+    /// sweep has a wind-up): its tell, played before the strike on the shared
+    /// rig. target: "player", "creature" (the room's creature) or "npc", as
+    /// for hits; who: the player's identity, the room id or the NPC's key.
+    /// phase: "windup" (pressed or held, not yet released),
+    /// "release" (let go: it lands once the wind-up has run), "strike" (it
+    /// landed; a player's swing arrives as a StaticVoidSwing) or "cancel"
+    /// (dropped: a reaction, a holster, a lost focus). delay: how long, in
+    /// microseconds, until the wind-up begins (a press buffered during the
+    /// last swing's recovery waits that long); windup: the wind-up's length in
+    /// microseconds; side: "rl" or "lr", the way the swing will go; arc: its
+    /// width in degrees. seq goes up with each new attack.
+    [Serializable]
+    public struct StaticVoidAttack
+    {
+        public string key, roomId, target, who, phase, weapon, side;
+        public uint seq;
+        public double delay, windup, arc;
+    }
+
+    [Serializable]
+    public sealed class StaticVoidAttackFrame
+    {
+        public string roomId;
+        public StaticVoidAttack[] rows;
+        /// The room's first frame: where attacks stand, not new ones.
+        public bool initial;
+    }
+
     [Serializable]
     public sealed class StaticVoidStrikeFrame
     {
