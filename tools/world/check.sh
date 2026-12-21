@@ -17,6 +17,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/generation.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/overlap.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/spawns.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/session.test.cjs "$out/module"
+# One connection per player: closed tabs, Play in this tab, late disconnects.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/reconnect.test.cjs
 # Row type names must not clash with generated table and view types.
 node network/world/names.test.cjs
 # Items and weapon kits, with the duplication test.

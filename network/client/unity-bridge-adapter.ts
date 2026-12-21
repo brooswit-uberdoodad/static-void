@@ -70,6 +70,9 @@ type Session = {
   identity: string;
   ready?: (kind: 'movement' | 'action') => boolean;
   resumed: boolean;
+  // This page was reloaded by "Play in this tab": take the player over from
+  // another live connection of theirs instead of resuming beside it.
+  takeover?: boolean;
   joined: () => void;
   rejected: (error: unknown) => void;
 };
@@ -446,6 +449,16 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
     let heartbeat: ReturnType<typeof setInterval> | undefined;
     let retried = false;
     let checking: AbortController | undefined;
+    // Tells the world server this connection is still here (its heartbeat
+    // reducer), so a closed tab whose disconnect never arrived can be let go.
+    let pulse: ReturnType<typeof setInterval> | undefined;
+    // Set by "Play in this tab" just before it reloads the page; used once.
+    const takeoverKey = 'sv.takeover.1:' + storageKey;
+    let takeover = false;
+    if (persist) try {
+      takeover = sessionStorage.getItem(takeoverKey) === '1';
+      sessionStorage.removeItem(takeoverKey);
+    } catch {} // Storage denied: no takeover, the player resumes as before.
     function read(name: string) {
       const raw = localStorage.getItem(name);
       if (raw === null) return;
@@ -500,16 +513,44 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       heartbeat = setInterval(renew, tick);
       globalThis.addEventListener('pagehide', departed);
     }
-    function notice(text: string) {
+    function notice(text: string, play?: () => void) {
       if (!persist || typeof document === 'undefined') return;
       const dialog = document.createElement('dialog');
       dialog.textContent = text + ' ';
+      if (play) {
+        const here = document.createElement('button');
+        here.textContent = 'Play in this tab';
+        here.onclick = play;
+        dialog.append(here);
+      }
       const back = document.createElement('button');
       back.textContent = 'Return to menu';
       back.onclick = () => location.replace('../');
       dialog.append(back);
       document.body.append(dialog);
       dialog.showModal();
+    }
+    // Reload this page to take the player over from the other tab. Only this
+    // player's connection is replaced; the other tab is told it was.
+    function playHere() {
+      try { sessionStorage.setItem(takeoverKey, '1'); } catch { return; }
+      location.reload();
+    }
+    function beat(connection: DbConnection) {
+      clearInterval(pulse);
+      const reducers = connection.reducers as typeof connection.reducers & {
+        heartbeat?: (args: Record<string, never>) => Promise<void> };
+      // A world server from before heartbeats has none: nothing to send.
+      if (typeof reducers.heartbeat !== 'function') return;
+      pulse = setInterval(() => {
+        reducers.heartbeat!({}).catch(error => {
+          if (!(error instanceof Error) || error.name !== 'SenderError' || error.message !== 'Replaced') return;
+          if (active.get(key) !== stop || sessions.get(key)?.connection !== connection) return;
+          try { notice('This player is now playing in another tab.'); } catch { /* Unity shows its failure panel. */ }
+          stop();
+          options.onError('Playing in another tab');
+        });
+      }, tick);
     }
     function invalid() {
       write();
@@ -518,6 +559,8 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
     let socket: DbConnection | undefined;
     function stop() {
       clearTimeout(retry);
+      clearInterval(pulse);
+      pulse = undefined;
       checking?.abort();
       departed();
       active.delete(key);
@@ -534,6 +577,8 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       function end() {
         if (!live()) return;
         closed = true;
+        clearInterval(pulse);
+        pulse = undefined;
         departed();
         try { unstream(sessions.get(key)); } catch { /* the socket is already gone */ }
         sessions.delete(key);
@@ -588,8 +633,12 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
             const id = identityText(identity);
             if (prior && id !== prior.owner) { invalid(); connection.disconnect(); end(); return; }
             socket = connection;
+            // Only the page load that "Play in this tab" asked for takes over.
+            const taking = takeover && !!prior;
+            takeover = false;
             sessions.set(key, { connection, roomId: '', callbacks: options, live, identity: id,
-              resumed: !!prior, joined() { joined=true; remember(id,issued); },
+              resumed: !!prior, takeover: taking,
+              joined() { joined=true; remember(id,issued); beat(connection); },
               rejected(error) {
                 if (!prior && persist) {
                   // Only a fresh, explicit browser entry can infer availability
@@ -608,7 +657,8 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
                 }
                 if (!prior || !(error instanceof Error) || error.name !== "SenderError") return;
                 if (error.message === "Unavailable") invalid();
-                else if (error.message === "Already active") notice("Player already active in another tab. Close it before retrying.");
+                else if (error.message === "Already active")
+                  notice("This player is already playing in another tab.", playHere);
               } });
             options.onConnected({ identity: id });
           })
@@ -653,7 +703,11 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       subscribeHits(session, current);
       subscribeSwings(session, current);
       const intent = session.resumed ? 'resume' : session.callbacks.onlineAction ?? 'join';
-      session.connection.reducers.joinRoom({ roomId, intent }).then(() => {
+      const reducers = session.connection.reducers as typeof session.connection.reducers & {
+        playHere?: (args: { roomId: string }) => Promise<void> };
+      const entry = session.takeover && typeof reducers.playHere === 'function'
+        ? reducers.playHere({ roomId }) : reducers.joinRoom({ roomId, intent });
+      entry.then(() => {
         if (current()) { joined = true; session.joined(); }
       }, error => {
         if (current()) {
