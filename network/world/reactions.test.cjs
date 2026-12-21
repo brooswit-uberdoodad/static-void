@@ -185,9 +185,9 @@ const airSeq=me(a).actionSeq
 bash(a,1,0)
 assert.equal(rules.seen.length,kicked); assert.equal(me(a).actionSeq,airSeq+1)
 // Nor hanging on a wall with no vertical speed: a climb stopped at a capped
-// face (grip 6 to 9) or a mantle (1 to 4), with the target in reach as for
+// face (grip 6 to 9), a mantle (1 to 4) or a hang from a ledge (10 to 13), with the target in reach as for
 // the grounded kick above.
-for (const grip of [6,9,1]) {
+for (const grip of [6,9,1,11]) {
   at(a,clock+=1_000_000n)
   db.motion.identity.update({...db.motion.identity.find(a.sender),vy:0,grip})
   const hangSeq=me(a).actionSeq

@@ -152,7 +152,7 @@ namespace StaticVoid
             StaticVoidMotionState row;
             if (!walking || !session.TryLocalMotion(out row) || row.jump != jump) return;
             acked = Math.Max(acked, row.sequence);
-            // As Snap has it: in the air, mid-mantle or climbing the row's height stands.
+            // As Snap has it: in the air, mid-mantle, climbing or hanging the row's height stands.
             double rx = row.x, rz = row.z, ry = row.vy != 0 || StaticVoidWalk.Clinging(row.grip) ? row.y : Columns(row.x, row.z, row.y);
             double dx = rx - x, dz = rz - z, dy = ry - y;
             x = rx; z = rz; y = ry; vy = row.vy; crouch = row.crouch; grip = row.grip;
@@ -197,7 +197,7 @@ namespace StaticVoid
                     | (Input.GetKey(jumpKey) ? StaticVoidWalk.Hold : 0);
                 jumpPressed = false;
                 // A tick is sent to move, to jump, to crouch or stand, and
-                // for every tick in the air, mantling or climbing.
+                // for every tick in the air, mantling, climbing or hanging.
                 var clinging = StaticVoidWalk.Clinging(grip);
                 var needed = moving || vy != 0 || clinging || (act & StaticVoidWalk.Jump) != 0 || duck != crouch;
                 if (!session.IsConnected || pending.Count >= MaxPending || Downed() || !needed) continue;

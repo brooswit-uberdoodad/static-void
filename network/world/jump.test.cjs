@@ -189,8 +189,12 @@ const near = (a, b) => Math.abs(a - b) <= 1 / 512
   assert.equal(run('mantle-2', two, face, climbUp).at(-1).y, 2)
   // Four cubes stay out of reach.
   stays(run('mantle-4', tower(0, x => x >= 2 ? [{lo:0, hi:4}] : []), face, climbUp), 'four cubes are a wall')
-  // Only on purpose: without HOLD the jump falls back.
-  stays(run('mantle-no-hold', three, face, [[1000, 0, JUMP], ...repeat(40, [1000, 0, 0])]), 'no mantle without holding jump')
+  // Only on purpose: without HOLD the jump never gets on top. Falling back,
+  // the hands catch the ledge and hang there (ledge.test.cjs).
+  const offTop = (path, why) => assert(path.every(w => w.x <= 1.5 - RADIUS + 1 / 1024 && !inside(three, w)), why + ': ' + JSON.stringify(path.at(-1)))
+  const noHold = run('mantle-no-hold', three, face, [[1000, 0, JUMP], ...repeat(40, [1000, 0, 0])])
+  offTop(noHold, 'no mantle without holding jump')
+  assert(walk.hanging(noHold.at(-1).grip) && noHold.at(-1).y === 1, 'it hangs instead: ' + JSON.stringify(noHold.at(-1)))
   // A drawn weapon keeps the hands busy.
   stays(run('mantle-hands', three, face, climbUp, none, false), 'no mantle with a weapon drawn')
   // The hands stay required the whole way: busy hands just after the mantle
@@ -201,9 +205,14 @@ const near = (a, b) => Math.abs(a - b) <= 1 / 512
   stays(letGo, 'drawing mid-mantle drops the walker')
   assert(top(letGo) < 2, 'never on top: ' + top(letGo))
   // No room on top (a span over the ledge), or no room on the way up (a
-  // ceiling over the walker under the body's reach), means no mantle.
-  stays(run('mantle-capped', tower(0, x => x >= 2 ? [{lo:0, hi:3}, {lo:4, hi:5}] : []), face, climbUp), 'no mantle into a blocked top')
-  stays(run('mantle-roof', tower(0, x => x >= 2 ? [{lo:0, hi:3}] : x === 1 ? [{lo:4.2, hi:5}] : []), face, climbUp), 'no mantle under a low roof')
+  // ceiling over the walker under the body's reach), means no mantle: the
+  // walker can only hang there and peek (ledge.test.cjs).
+  const capped = tower(0, x => x >= 2 ? [{lo:0, hi:3}, {lo:4, hi:5}] : [])
+  const roof = tower(0, x => x >= 2 ? [{lo:0, hi:3}] : x === 1 ? [{lo:4.2, hi:5}] : [])
+  for (const [name, columns, why] of [['mantle-capped', capped, 'no mantle into a blocked top'], ['mantle-roof', roof, 'no mantle under a low roof']]) {
+    const path = run(name, columns, face, climbUp)
+    assert(path.every(w => w.x <= 1.5 - RADIUS + 1 / 1024 && !inside(columns, w) && w.grip === 0 || walk.hanging(w.grip)) && top(path) < 3, why + ': ' + JSON.stringify(path.at(-1)))
+  }
   // Once on top, standing: holding jump toward the next wall does nothing
   // until a new jump.
   const terrace = tower(0, x => x >= 4 ? [{lo:0, hi:5}] : x >= 2 ? [{lo:0, hi:3}] : [])

@@ -250,7 +250,7 @@ function handsFree(ctx:Context, identity:Player['identity']):boolean {
 
 // A player rising onto a ledge or climbing a tagged face keeps their hands on
 // it: a stance or item change that would take the hands while they cling
-// (walk.ts clinging: grip 1 to 4 or 6 to 9) is refused, so nobody finishes a
+// (walk.ts clinging: grip 1 to 4, 6 to 9 or 10 to 13) is refused, so nobody finishes a
 // climb with a weapon drawn. Holstering still works.
 function takesHands(ctx:Context, identity:Player['identity'], items:Held[], change:Partial<typeof noStance> = {}):boolean {
   if (!clinging(ctx.db.motion.identity.find(identity)?.grip ?? 0)) return false;
@@ -1127,8 +1127,8 @@ export const bashIntent = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32()},
       Math.abs(ax) > 1_000_000 || Math.abs(az) > 1_000_000) return;
   const m = ctx.db.motion.identity.find(actor.identity);
   // In the air (a jump) there is no kick, nor with hands on a wall or ledge
-  // (walk.ts clinging: a mantle, or a climb stopped at a capped face with no
-  // vertical speed). Otherwise a walker without vertical speed is on the ground.
+  // (walk.ts clinging: a mantle, a hang from a ledge, or a climb stopped at a
+  // capped face, all with no vertical speed). Otherwise a walker without vertical speed is on the ground.
   const grounded = !m || (m.vy === 0 && !clinging(m.grip));
   const stance = ctx.db.stance.identity.find(actor.identity);
   const kind = bashKind(!!stance?.blocking, grounded);

@@ -177,13 +177,13 @@ const pair = tower(0, (x, z) => x >= 2 ? [z >= 0 ? {lo:0, hi:5, climb:2} : {lo:0
   const front = run(east, {x:1.5 - RADIUS, z:0, y:0, vy:0, crouch:false}, repeat(80, [1000, 0, HOLD]))
   assert.equal(front.at(-1).y, 5, 'its tagged west face does')
 }
-// A blocked top: no room on the ledge, so the climb stops a cube under the
-// tagged top and hangs there, never through the slab over it.
+// A blocked top: no room on the ledge, so the climb hangs from it and the
+// held pull peeks a cube under it (ledge.test.cjs), never through the slab over it.
 {
   const capped = tower(0, x => x >= 2 ? [{lo:0, hi:5, climb:2}, {lo:5.5, hi:7}] : [])
   const path = run(capped, face, up)
   const end = path.at(-1)
-  assert(end.y === 4 && climbing(end.grip) && end.vy === 0, 'hangs a cube under a blocked top: ' + JSON.stringify(end))
+  assert(end.y === 4 && walk.hanging(end.grip) && end.vy === 0, 'hangs a cube under a blocked top: ' + JSON.stringify(end))
   assert(path.every(w => w.x === face.x), 'never onto it')
   neverInside(capped, path, 'blocked top')
 }
