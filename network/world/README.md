@@ -92,22 +92,26 @@ chunks loaded around the room's players.
   creature within `reach` cells in front of the facing `ax, az` and on the
   same floor (feet less than `BODY` apart, so not a storey up), shares the
   action sequence and recovery with `actionIntent`, and a bash that meets
-  nobody still recovers. `setBlocking({blocking, ax, az})` raises or lowers a
-  drawn blocking item facing `ax, az` (refused with none; holstering lowers
-  it); without `meleeBlockArc` it changes the Bash control and the stance
-  only, not damage taken.
+  nobody still recovers. `setBlocking({blocking})` raises or lowers a drawn
+  blocking item (refused with none; holstering lowers it), with no facing;
+  `setGuard({blocking, ax, az})` does the same facing `ax, az` (send it again
+  as the player turns). Without `meleeBlockArc` either changes the Bash
+  control and the stance only, not damage taken. `setBlocking` keeps its
+  one-argument contract so clients built before `setGuard` still raise and
+  lower the shield; the facing lives in the private `guard` table, so no
+  existing row a client reads changed shape.
 * Melee blocking, only for a game that exports `meleeBlockArc` (degrees
   either side of the shield's facing). A melee strike (another player's
   swing, the creature's counter) from within that arc into a raised shield
   deals no damage and rolls no reaction; the guard stays up. From behind,
-  outside the arc, with the shield lowered or raised with no facing (`ax, az`
-  0, 0) it lands as usual. Arrows and bashes are never blocked. Any reaction
-  (flinch, stagger, knockdown) lowers a raised shield, and `setBlocking`
-  refuses to raise it again until the reaction ends. View `blocks_in_my_room`:
-  each player's latest blocked strike (`seq`, `by` the attacker's identity or
-  '' for the creature, `cause` swing or counter, `swing` the attacker's swing
-  `seq`, where it came from); a swing row's `blocked` counts the hits a
-  shield took. `block.test.cjs` runs it with `fixtures/block-rules.ts`.
+  outside the arc, with the shield lowered or raised with no facing
+  (`setBlocking`, or `setGuard` with `ax, az` 0, 0) it lands as usual. Arrows
+  and bashes are never blocked. Any reaction (flinch, stagger, knockdown)
+  lowers a raised shield, and both reducers refuse to raise it again until
+  the reaction ends. View `blocks_in_my_room`: each player's latest blocked
+  strike (`seq`, `by` the attacker's identity or '' for the creature, `cause`
+  swing or counter, `swing` the attacker's swing `seq`, where it came from).
+  `block.test.cjs` runs it with `fixtures/block-rules.ts`.
 * The front-arc melee sweep, `swingIntent(sequence, ax, az, strafe)` (only
   for a game that exports `sweepHit`; without it `actionIntent` stays the
   swing). A drawn kit's weapon swings, else the loadout's equipment; with

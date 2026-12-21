@@ -269,7 +269,6 @@ function emitSwings(session: Session) {
     const rows = [...table.iter()].map(row => ({
       identity: identityText(row.identity), roomId: row.roomId, seq: row.seq, side: row.side, arc: row.arc,
       stop: row.stop, reason: row.reason, fx: row.fx, fz: row.fz, hits: row.hits, weapon: row.weapon,
-      blocked: (row as { blocked?: number }).blocked ?? 0,
     }));
     const initial = !!session.swingsInitial;
     session.swingsInitial = false;
@@ -876,9 +875,18 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
     // Raise or lower a blocking item (a shield) in the drawn kit. Refused,
     // without ending the session, when nothing drawn can block or a hit
     // reaction broke the guard. ax, az: where the shield faces, world frame,
-    // each at most 1000000 (0, 0: no facing).
+    // each at most 1000000 (0, 0: no facing). Raising sends the facing with
+    // setGuard; lowering, or a server from before setGuard, uses the
+    // one-argument setBlocking that every client version calls.
     setBlocking(gameObject: string, blocking: boolean, ax = 0, az = 0) {
-      itemCall(sessions, gameObject, s => s.connection.reducers.setBlocking({ blocking: !!blocking, ax: ax | 0, az: az | 0 }));
+      itemCall(sessions, gameObject, s => {
+        const reducers = s.connection.reducers as typeof s.connection.reducers & {
+          setGuard?: (args: { blocking: boolean; ax: number; az: number }) => Promise<void>;
+        };
+        return blocking && typeof reducers.setGuard === 'function'
+          ? reducers.setGuard({ blocking: true, ax: ax | 0, az: az | 0 })
+          : reducers.setBlocking({ blocking: !!blocking });
+      });
     },
     disconnect(gameObject: string) {
       active.get(gameObject)?.();

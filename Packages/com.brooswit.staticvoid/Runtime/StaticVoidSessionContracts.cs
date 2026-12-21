@@ -173,13 +173,13 @@ namespace StaticVoid
     /// Cleave); stop: how far it swept, in degrees, before it stopped (arc when
     /// it swept all the way); reason: "pierce" (on the last target it could
     /// hit), "wall" or "end"; fx, fz: the facing it swept around, in the
-    /// world frame; hits: how many targets it met; blocked: how many of those
-    /// a raised shield took (each also a StaticVoidBlock with this swing's seq).
+    /// world frame; hits: how many targets it met (a raised shield that took
+    /// the blade shows as a StaticVoidBlock naming this swing's seq).
     [Serializable]
     public struct StaticVoidSwing
     {
         public string identity, roomId, side, reason, weapon;
-        public uint seq, hits, blocked;
+        public uint seq, hits;
         public double arc, stop, fx, fz;
     }
 
