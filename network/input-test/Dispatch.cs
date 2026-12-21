@@ -24,6 +24,8 @@ class Dispatch
     [DllImport("libbridge.so")] static extern int bash_z();
     [DllImport("libbridge.so")] static extern int block_count();
     [DllImport("libbridge.so")] static extern int block_last();
+    [DllImport("libbridge.so")] static extern int block_x();
+    [DllImport("libbridge.so")] static extern int block_z();
     [DllImport("libbridge.so")] static extern int swing_count();
     [DllImport("libbridge.so")] static extern uint swing_sequence();
     [DllImport("libbridge.so")] static extern int swing_x();
@@ -145,6 +147,33 @@ class Dispatch
             Check(uri+" raises a block", block_count()-blocksBefore == 1 && block_last() == 1);
             session.SetBlocking(false);
             Check(uri+" lowers a block", block_count()-blocksBefore == 2 && block_last() == 0);
+            session.SetBlocking(true, Vector3.forward);
+            Check(uri+" raises facing forward", block_count()-blocksBefore == 3 && block_last() == 1 && block_x() == 0 && block_z() == 1000000);
+            session.SetBlocking(false);
+            // A held guard: raised once, the facing again only after a turn,
+            // and again while held if the server shows it lowered.
+            blocksBefore = block_count();
+            Time.unscaledTime = 100f;
+            session.HoldGuard(true, Vector3.forward);
+            Check(uri+" a held guard raises", block_count()-blocksBefore == 1 && block_last() == 1 && block_z() == 1000000);
+            Time.unscaledTime = 100.05f;
+            session.HoldGuard(true, Vector3.forward);
+            Check(uri+" held, nothing new to send", block_count()-blocksBefore == 1);
+            Time.unscaledTime = 100.2f;
+            session.HoldGuard(true, Vector3.right);
+            Check(uri+" turning sends the new facing", block_count()-blocksBefore == 2 && block_x() == 1000000 && block_z() == 0);
+            Time.unscaledTime = 100.6f;
+            session.HoldGuard(true, Vector3.right);
+            Check(uri+" asks again while the server shows it lowered", block_count()-blocksBefore == 3 && block_last() == 1);
+            session.HoldGuard(false, Vector3.right);
+            Check(uri+" letting go lowers it", block_count()-blocksBefore == 4 && block_last() == 0);
+            session.HoldGuard(false, Vector3.right);
+            Check(uri+" and only once", block_count()-blocksBefore == 4);
+            session.ApplyBlocks(new StaticVoidBlockFrame { roomId = "elsewhere", rows = new[] { new StaticVoidBlock { identity = "x", seq = 1 } } });
+            Check(uri+" ignores another room's blocks", session.Blocks.Length == 0);
+            session.ApplyBlocks(new StaticVoidBlockFrame { roomId = session.roomId, rows = new[] {
+                new StaticVoidBlock { identity = "x", seq = 2, by = "y", cause = "swing", swing = 7 } } });
+            Check(uri+" keeps the room's blocks", session.Blocks.Length == 1 && session.Blocks[0].swing == 7 && session.Blocks[0].seq == 2);
             session.ApplyHits(new StaticVoidHitFrame { roomId = "elsewhere", rows = new[] { new StaticVoidHitState { target = "creature", who = "x" } } });
             Check(uri+" ignores another room's hits", session.Hits.Length == 0);
             session.ApplyHits(new StaticVoidHitFrame { roomId = session.roomId, rows = new[] {

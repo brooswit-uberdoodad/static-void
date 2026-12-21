@@ -31,6 +31,7 @@ mergeInto(LibraryManager.library, {
           onItems: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnItems', JSON.stringify(frame || {})); },
           onHits: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnHits', JSON.stringify(frame || {})); },
           onSwings: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnSwings', JSON.stringify(frame || {})); },
+          onBlocks: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnBlocks', JSON.stringify(frame || {})); },
           onError: function (error) { SendMessage(gameObject, 'StaticVoidSession_OnError', String(error || 'session error')); }
         });
       } catch (error) { SendMessage(gameObject, 'StaticVoidSession_OnError', String(error)); }
@@ -129,9 +130,9 @@ mergeInto(LibraryManager.library, {
     var adapter = globalThis.StaticVoidSpacetimeBridge;
     if (adapter && typeof adapter.swingIntent === 'function') adapter.swingIntent(UTF8ToString(gameObjectPtr), sequence >>> 0, ax | 0, az | 0, strafe | 0);
   },
-  StaticVoidSession_SetBlocking: function (gameObjectPtr, blocking) {
+  StaticVoidSession_SetBlocking: function (gameObjectPtr, blocking, ax, az) {
     var adapter = globalThis.StaticVoidSpacetimeBridge;
-    if (adapter && typeof adapter.setBlocking === 'function') adapter.setBlocking(UTF8ToString(gameObjectPtr), !!blocking);
+    if (adapter && typeof adapter.setBlocking === 'function') adapter.setBlocking(UTF8ToString(gameObjectPtr), !!blocking, ax | 0, az | 0);
   },
   StaticVoidSession_Disconnect: function (gameObjectPtr) {
     if (globalThis.StaticVoidPending) globalThis.StaticVoidPending.delete(UTF8ToString(gameObjectPtr));

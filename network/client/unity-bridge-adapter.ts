@@ -33,6 +33,10 @@ type UnityCallbacks = {
   // StaticVoidRoomSession.ApplySwings. seq goes up with each swing; initial as
   // for onHits.
   onSwings?: (frame: { roomId: string; rows: unknown[]; initial: boolean }) => void;
+  // Each player's latest melee strike their raised shield took (who struck,
+  // the swing it was, where from): StaticVoidRoomSession.ApplyBlocks. seq goes
+  // up with each block; initial as for onHits.
+  onBlocks?: (frame: { roomId: string; rows: unknown[]; initial: boolean }) => void;
   onError: (error: unknown) => void;
 };
 
@@ -52,6 +56,8 @@ type Session = {
   hits?: SubscriptionHandle;
   // Optional too: a world server from before the melee sweep has no swing view.
   swings?: SubscriptionHandle;
+  // Optional too: a world server from before melee blocking has no block view.
+  blocks?: SubscriptionHandle;
   stopWindow?: () => void;
   callbacks: UnityCallbacks;
   watched?: boolean;
@@ -66,6 +72,9 @@ type Session = {
   swingsQueued?: boolean;
   swingsWatched?: boolean;
   swingsInitial?: boolean;
+  blocksQueued?: boolean;
+  blocksWatched?: boolean;
+  blocksInitial?: boolean;
   live: () => boolean;
   identity: string;
   ready?: (kind: 'movement' | 'action') => boolean;
@@ -296,6 +305,58 @@ function subscribeSwings(session: Session, current: () => boolean) {
       .onError(() => { /* older world server: no melee sweep */ })
       .subscribe(['SELECT * FROM swings_in_my_room']);
   } catch { session.swings = undefined; }
+}
+
+// Blocked strikes: one frame per committed transaction, like swings.
+type BlockRow = { identity: unknown; roomId: string; seq: number; by: string; cause: string; swing: number; fromX: number; fromZ: number };
+type BlockTable = { iter(): Iterable<BlockRow>; onInsert(f: () => void): void; onDelete(f: () => void): void; onUpdate?(f: () => void): void };
+const blockTable = (session: Session) => (session.connection.db as unknown as { blocksInMyRoom?: BlockTable }).blocksInMyRoom;
+function emitBlocks(session: Session) {
+  if (!session.live() || session.blocksQueued || !session.callbacks.onBlocks) return;
+  session.blocksQueued = true;
+  queueMicrotask(() => {
+    session.blocksQueued = false;
+    const table = blockTable(session);
+    if (!session.live() || !table) return;
+    const rows = [...table.iter()].map(row => ({
+      identity: identityText(row.identity), roomId: row.roomId, seq: row.seq,
+      by: row.by, cause: row.cause, swing: row.swing, fromX: row.fromX, fromZ: row.fromZ,
+    }));
+    const initial = !!session.blocksInitial;
+    session.blocksInitial = false;
+    session.callbacks.onBlocks?.({ roomId: session.roomId, rows, initial });
+  });
+}
+
+function unsubscribeBlocks(session?: Session) {
+  const handle = session?.blocks;
+  if (!session || !handle) return;
+  session.blocks = undefined;
+  try { if (!handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
+}
+
+// Only for a game that shows blocks (onBlocks), on its own subscription.
+function subscribeBlocks(session: Session, current: () => boolean) {
+  unsubscribeBlocks(session);
+  if (!session.callbacks.onBlocks || !blockTable(session)) return;
+  try {
+    session.blocks = session.connection.subscriptionBuilder()
+      .onApplied(() => {
+        if (!current()) return;
+        const table = blockTable(session);
+        if (!session.blocksWatched && table) {
+          session.blocksWatched = true;
+          const changed = () => emitBlocks(session);
+          table.onInsert(changed);
+          table.onDelete(changed);
+          table.onUpdate?.(changed);
+        }
+        session.blocksInitial = true;
+        emitBlocks(session);
+      })
+      .onError(() => { /* older world server: no melee blocking */ })
+      .subscribe(['SELECT * FROM blocks_in_my_room']);
+  } catch { session.blocks = undefined; }
 }
 
 // The motion view arrived with continuous walking. Subscribe to it on its own
@@ -566,7 +627,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       active.delete(key);
       const session = sessions.get(key);
       sessions.delete(key);
-      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); session?.subscription?.unsubscribe(); }
+      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); session?.subscription?.unsubscribe(); }
       finally { socket?.disconnect(); }
     }
     active.set(key, stop);
@@ -687,6 +748,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       unsubscribeMotion(session);
       unsubscribeNpcs(session);
       unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session);
+      unsubscribeBlocks(session);
       session.subscription?.unsubscribe();
       session.subscription = session.connection.subscriptionBuilder().onApplied(() => {
         if (!current()) return;
@@ -702,6 +764,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       subscribeShots(session, current);
       subscribeHits(session, current);
       subscribeSwings(session, current);
+      subscribeBlocks(session, current);
       const intent = session.resumed ? 'resume' : session.callbacks.onlineAction ?? 'join';
       const reducers = session.connection.reducers as typeof session.connection.reducers & {
         playHere?: (args: { roomId: string }) => Promise<void> };
@@ -810,9 +873,20 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       });
     },
     // Raise or lower a blocking item (a shield) in the drawn kit. Refused,
-    // without ending the session, when nothing drawn can block.
-    setBlocking(gameObject: string, blocking: boolean) {
-      itemCall(sessions, gameObject, s => s.connection.reducers.setBlocking({ blocking: !!blocking }));
+    // without ending the session, when nothing drawn can block or a hit
+    // reaction broke the guard. ax, az: where the shield faces, world frame,
+    // each at most 1000000 (0, 0: no facing). Raising sends the facing with
+    // setGuard; lowering, or a server from before setGuard, uses the
+    // one-argument setBlocking that every client version calls.
+    setBlocking(gameObject: string, blocking: boolean, ax = 0, az = 0) {
+      itemCall(sessions, gameObject, s => {
+        const reducers = s.connection.reducers as typeof s.connection.reducers & {
+          setGuard?: (args: { blocking: boolean; ax: number; az: number }) => Promise<void>;
+        };
+        return blocking && typeof reducers.setGuard === 'function'
+          ? reducers.setGuard({ blocking: true, ax: ax | 0, az: az | 0 })
+          : reducers.setBlocking({ blocking: !!blocking });
+      });
     },
     disconnect(gameObject: string) {
       active.get(gameObject)?.();

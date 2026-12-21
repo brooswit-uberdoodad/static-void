@@ -46,7 +46,7 @@ namespace UnityEngine
         public Vector2(float x,float y) { this.x=x; this.y=y; }
     }
     public struct Vector3 {
-        public static Vector3 up, forward = new Vector3(0,0,1);
+        public static Vector3 up, zero, forward = new Vector3(0,0,1), right = new Vector3(1,0,0);
         public float x,y,z;
         public Vector3(float x,float y,float z) { this.x=x; this.y=y; this.z=z; }
         public Vector3 normalized => this;
@@ -54,8 +54,13 @@ namespace UnityEngine
         public static Vector3 operator *(Vector3 v,float f) => v;
         public static Vector3 operator /(Vector3 v,float f) => new Vector3(v.x/f,v.y/f,v.z/f);
         public float sqrMagnitude => x*x+y*y+z*z;
+        public void Normalize() { var m = (float)System.Math.Sqrt(sqrMagnitude); if (m > 0) { x/=m; y/=m; z/=m; } }
+        public static float Angle(Vector3 a, Vector3 b) {
+            var m = System.Math.Sqrt(a.sqrMagnitude*b.sqrMagnitude);
+            return m < 1e-12 ? 0f : (float)(System.Math.Acos(System.Math.Max(-1, System.Math.Min(1, (a.x*b.x+a.y*b.y+a.z*b.z)/m)))*180/System.Math.PI);
+        }
     }
-    public static class Time { public static float time, deltaTime = .016f; }
+    public static class Time { public static float time, unscaledTime, deltaTime = .016f; }
     public static class Input {
         public static float vertical = 1, horizontal, mouseY;
         public static float GetAxisRaw(string s) => s=="Vertical" ? vertical : s=="Horizontal" ? horizontal : 0;
