@@ -202,10 +202,11 @@ namespace StaticVoid
         }
 
         // A shot the server launched is a confirmed release: the shooter
-        // plays its shoot clip (else attack), and the viewmodel its own.
+        // plays its shoot clip (else attack), and the viewmodel its own. A
+        // melee crescent is not: its swing row already played the cut.
         void Release(string owner, string kind)
         {
-            if (string.IsNullOrEmpty(owner)) return;
+            if (string.IsNullOrEmpty(owner) || kind == StaticVoidCrescentView.Kind) return;
             var c = StaticVoidCharacters.Find(StaticVoidCharacters.Player, owner);
             if (c != null) c.Play(c.Has(ShootState) ? ShootState : "attack");
             Shot?.Invoke(owner, kind);

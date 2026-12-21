@@ -1,5 +1,10 @@
-// The front-arc melee sweep: pure functions, no imports, so the server and
-// tests share them.
+// Front-arc melee geometry: pure functions, no imports, so the server and
+// tests share them. The server swings with a crescent (crescentRange,
+// crescentContact, crescentLeg at the end): one fast, short projectile per
+// committed swing that meets targets nearest first as its front travels.
+// sweep() below is the older instant sweep of a blade across the arc, kept
+// for its tests and for games that call it; the server no longer uses it to
+// land swings.
 //
 // A swing sweeps a blade across an arc in front of the attacker, from one
 // side to the other. Facing a direction f, an angle a in degrees is how far a
@@ -8,9 +13,8 @@
 // left-to-right the other way. Progress p (0..arc) is how far the blade has
 // swept: what it meets first has the smallest p.
 //
-// Strikes alternate R→L then L→R, starting R→L, while standing still or
-// moving forward (or back). Strafing left makes every strike R→L, strafing
-// right every strike L→R.
+// Strikes alternate R→L then L→R, starting R→L, whichever way the attacker
+// moves (nextSide).
 //
 // Pierce N: the blade passes through and damages N targets, then damages the
 // next and stops there (0 hits one). Cleave widens the arc, never its reach
@@ -144,4 +148,88 @@ export function sweep(at:{x:number, z:number}, facing:{x:number, z:number}, side
   }
   const hits = contacts.map(c => c.key);
   return wall <= arc ? {hits, stop:wall, reason:'wall'} : {hits, stop:arc, reason:'end'};
+}
+
+// The melee crescent. A swing no longer sweeps its arc in an instant: once
+// its wind-up has run it releases one crescent, a short projectile the server
+// flies in the room's shot tick. The crescent is the swing's arc (the facing
+// ± arc/2, wider with Cleave) at a radius that grows from the attacker at a
+// fixed speed, up to the swing's reach: it meets a target when its front
+// first touches the target's circle. It meets nearer targets first, whatever
+// the side (the side now only says which way the rig cuts). Pierce N: it
+// passes through N targets and stops on the next. Solid geometry stops it
+// where it first meets it anywhere along its width, and it never meets what
+// is behind a wall. Each target is met at most once.
+
+export const CRESCENT = 'crescent';
+
+// The crescent's speed in cells a second: across the swing's reach in the
+// weapon's cut (activeMicros), or in a tenth of a second when there is none.
+export function crescentSpeed(reach:number, activeMicros:bigint):number {
+  const s = activeMicros > 0n ? Number(activeMicros) / 1e6 : 0.1;
+  return reach / Math.max(0.02, s);
+}
+
+// How far the crescent travels before something solid (walled) or out to
+// reach: the nearest wall along any of its rays, sampled every `step` degrees
+// across the arc and on both edges.
+export function crescentRange(facing:{x:number, z:number}, arc:number, reach:number,
+    clear:(dx:number, dz:number, distance:number) => number, step = defaultSweep.step):{range:number, walled:boolean} {
+  const fx = facing.x || facing.z ? facing.x : 0, fz = facing.x || facing.z ? facing.z : 1;
+  const span = Math.min(360, arc), steps = Math.max(1, Math.ceil(span / step));
+  let range = reach;
+  for (let i = 0; i <= steps; i++) {
+    const d = direction(fx, fz, -span / 2 + i * span / steps);
+    range = Math.min(range, clear(d.x, d.z, range));
+  }
+  return {range, walled:range < reach};
+}
+
+// Where along its travel the crescent's front touches a target's circle:
+// enter and leave are radii from the crescent's origin (undefined when it
+// never does), a the angle (degrees right of facing) of the ray it touches
+// on, and near how far out along that ray the circle begins.
+export type Contact = {enter:number, leave:number, a:number, near:number};
+export function crescentContact(at:{x:number, z:number}, facing:{x:number, z:number}, arc:number,
+    t:SweepTarget):Contact | undefined {
+  const fx = facing.x || facing.z ? facing.x : 0, fz = facing.x || facing.z ? facing.z : 1;
+  const dx = t.x - at.x, dz = t.z - at.z, d = Math.hypot(dx, dz), r = t.radius;
+  // Standing in it: met at once.
+  if (d <= r || d < 1e-9) return {enter:0, leave:d + r, a:0, near:0};
+  const a = angleRight(fx, fz, dx, dz), half = arc / 2;
+  if (arc >= 360 || Math.abs(a) <= half) return {enter:d - r, leave:d + r, a, near:d - r};
+  // Off to one side: only the edge ray nearer the target can touch it.
+  const edge = a > 0 ? half : -half, u = direction(fx, fz, edge);
+  const along = dx * u.x + dz * u.z, across = Math.abs(dx * u.z - dz * u.x);
+  if (across > r) return undefined;
+  const half2 = Math.sqrt(r * r - across * across);
+  if (along + half2 <= 0) return undefined;
+  const enter = Math.max(0, along - half2);
+  return {enter, leave:along + half2, a:edge, near:enter};
+}
+
+// One leg of a crescent's flight, its front moving from radius `from` to `to`
+// (a first leg passes from < 0, so what it starts inside counts): the targets
+// it meets on the way, nearest first (then by key), up to `left`, skipping
+// those in `done` and any behind a wall. range is how far it can travel.
+export function crescentLeg(at:{x:number, z:number}, facing:{x:number, z:number}, arc:number, range:number,
+    from:number, to:number, targets:readonly SweepTarget[], clear:(dx:number, dz:number, distance:number) => number,
+    done:ReadonlySet<string>, left:number):{key:string, at:number}[] {
+  const fx = facing.x || facing.z ? facing.x : 0, fz = facing.x || facing.z ? facing.z : 1;
+  const front = Math.min(to, range);
+  const met:{key:string, at:number}[] = [];
+  const listed = new Set<string>();
+  for (const t of targets) {
+    if (done.has(t.key) || listed.has(t.key)) continue;
+    listed.add(t.key);
+    const c = crescentContact(at, facing, arc, t);
+    if (!c || c.enter > front || c.leave < from) continue;
+    // Behind something solid: the ray it touches on, out to the circle.
+    const near = Math.min(range, c.near);
+    const ray = direction(fx, fz, c.a);
+    if (near > 0 && clear(ray.x, ray.z, near) < near) continue;
+    met.push({key:t.key, at:Math.max(0, c.enter)});
+  }
+  met.sort((p, q) => p.at - q.at || (p.key < q.key ? -1 : p.key > q.key ? 1 : 0));
+  return met.slice(0, Math.max(0, left));
 }

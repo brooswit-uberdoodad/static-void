@@ -23,7 +23,7 @@ module.exports = function testModule(out) {
     motion:rows('identity'),pace:rows('identity'),item:rows('id',true),stance:rows('identity'),npc:rows('key'),
     projectile:rows('id',true),flight:rows('id'),shotClock:rows('roomId'),hitState:rows('key'),swing:rows('identity'),
     presence:rows('identity'),block:rows('identity'),guard:rows('identity'),strike:rows('id'),
-    attack:rows('key'),attackClock:rows('roomId')}
+    attack:rows('key'),attackClock:rows('roomId'),crescent:rows('id')}
   const last = (...args)=>args.at(-1)
   const column = new Proxy({}, {get:()=>()=>column})
   const server = {

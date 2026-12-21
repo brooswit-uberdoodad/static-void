@@ -228,7 +228,7 @@ function emitShots(session: Session) {
     const rows = [...session.connection.db.projectilesInMyRoom.iter()].map(row => ({
       id: String(row.id), owner: identityText(row.owner), roomId: row.roomId, kind: row.kind,
       x: row.x, y: row.y, z: row.z, vx: row.vx, vy: row.vy, vz: row.vz, gravity: row.gravity,
-      stopped: Number(row.stopped), stuck: row.stuck, hits: row.hits,
+      stopped: Number(row.stopped), stuck: row.stuck, hits: row.hits, until: Number(row.until ?? 0n),
     }));
     session.callbacks.onShots?.({ roomId: session.roomId, rows });
   });

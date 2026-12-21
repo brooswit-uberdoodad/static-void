@@ -10,7 +10,7 @@ import {type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, h
 import {type Shot, type Target, type Vec, checkShot, aimOf, fly, flightTime, space, terrain, eyeOf, MUZZLE} from './arrow';
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type State,
   checkOdds, checkDurations, checkBash, ratio, roll, apply, active, knocksBack, putsDown, bashKind, inFront, awayStep} from './impact';
-import {type SweepRules, type SweepTarget, checkSweep, nextSide, arcOf, sweep} from './sweep';
+import {type SweepRules, type SweepTarget, checkSweep, nextSide, arcOf, crescentRange, crescentSpeed, crescentLeg, CRESCENT} from './sweep';
 import * as gameRules from './rules';
 import type {Cell, Ground} from './rules';
 
@@ -206,11 +206,15 @@ const guard = table({name:'guard', public:false}, {identity:t.identity().primary
 // (stopped, in microseconds; 0 while it flies) and whether it stuck in
 // geometry. It doesn't change while it flies, so the room sees an insert when
 // a shot is released, an update when it stops and a delete when it's cleared
-// away. Clients time a flight from when its row arrives.
+// away. Clients time a flight from when its row arrives. until is the
+// longest it can fly, in microseconds (0: no bound known at launch): a melee
+// crescent's reach, or less where a wall stops it, so a client holds it there
+// rather than drawing it past its stop while that update is on its way. Added
+// last with a default so the table migrates.
 const shotFields = () => ({
   roomId:t.string(), owner:t.identity(), kind:t.string(),
   x:t.f64(), y:t.f64(), z:t.f64(), vx:t.f64(), vy:t.f64(), vz:t.f64(), gravity:t.f64(),
-  stopped:t.u64(), stuck:t.bool(), hits:t.u32()
+  stopped:t.u64(), stuck:t.bool(), hits:t.u32(), until:t.u64().default(0n)
 });
 const projectile = table({name:'projectile', public:false}, {id:t.u64().primaryKey().autoInc(), ...shotFields()});
 // The server's side of each shot: when it left, how far the room's tick has
@@ -219,6 +223,17 @@ const projectile = table({name:'projectile', public:false}, {id:t.u64().primaryK
 const flight = table({name:'flight', public:false}, {
   id:t.u64().primaryKey(), launchedAt:t.u64(), flown:t.u64(), end:t.u64(),
   pierce:t.u32(), damage:t.u32(), struck:t.string(), impact:t.u32().default(0)
+});
+// The server's side of a melee crescent (sweep.ts), by its projectile row
+// (kind 'crescent', released where the swinger stood at chest height, its
+// velocity the facing at the crescent's speed, no gravity): the swing row's
+// seq it belongs to, the weapon, the arc in degrees, the floor it was
+// released on (feet) and the height it travels at (chest), and how far it can
+// travel (range: its reach, or less where it meets a wall, walled). Never
+// subscribed; clients take the arc from the swinger's swing row.
+const crescent = table({name:'crescent', public:false}, {
+  id:t.u64().primaryKey(), seq:t.u32(), weapon:t.string(), arc:t.f64(), feet:t.f64(), chest:t.f64(),
+  range:t.f64(), walled:t.bool()
 });
 // One clock per room while it has shots.
 const shotClock = table({name:'shot_clock', public:false}, {
@@ -235,12 +250,14 @@ const npcRow = () => ({
   health:t.u32(), revision:t.u32()
 });
 const npc = table({name:'npc', public:false}, npcRow());
-// Each player's latest confirmed swing (sweep.ts), for animation: seq counts
-// their swings so a client plays each once; side is 'rl' or 'lr'; arc the
-// swing's width in degrees (wider with Cleave); stop how far it swept, in
-// degrees, before it stopped (the arc when it swept all the way), and reason
-// why ('pierce': on the last target it could hit, 'wall', 'end'); fx, fz the
-// facing it swept around; hits how many targets it met; weapon its name.
+// Each player's latest confirmed swing (sweep.ts), for animation, written as
+// its crescent leaves: seq counts their swings so a client plays each once;
+// side is 'rl' or 'lr' (which hand cuts); arc the swing's width in degrees
+// (wider with Cleave), its crescent's width; stop the arc (kept for older
+// clients); reason '' while its crescent flies, then why it stopped
+// ('pierce': on the last target it could hit, 'wall', 'end'); fx, fz the
+// facing it flew along; hits how many targets it met, once it stopped;
+// weapon its name.
 const swingRow = () => ({
   identity:t.identity().primaryKey(), roomId:t.string(), seq:t.u32(), side:t.string(), arc:t.f64(), stop:t.f64(),
   reason:t.string(), fx:t.f64(), fz:t.f64(), hits:t.u32(), weapon:t.string()
@@ -260,9 +277,9 @@ const blockRow = () => ({
 });
 const block = table({name:'block', public:false}, blockRow());
 // Who each player's latest confirmed swing met (sweep.ts), for impact
-// effects: one row per target, in the order the blade met them. id is
+// effects: one row per target, added as the swing's crescent meets it. id is
 // 'BY:PLACE'; by the swinger's identity in hex; swing the swing row's seq it
-// belongs to; place its order along the blade, from 0; target 'creature' (the
+// belongs to; place the order it was met in, from 0; target 'creature' (the
 // room's creature), 'npc:KEY' or 'player:HEX'; outcome 'hit' (it took the blow
 // and lived), 'kill' (the blow took its last health) or 'blocked' (a raised
 // shield took it: no damage, no reaction); x, z where it stood and y its
@@ -319,12 +336,15 @@ const hitState = table({name:'hit_state', public:false}, {...hitFields(), until:
 const presence = table({name:'presence', public:false}, {
   identity:t.identity().primaryKey(), connection:t.connectionId(), seenAt:t.u64().name('seen_at')
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,motion,pace,item,stance,npc,projectile,flight,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,motion,pace,item,stance,npc,projectile,flight,crescent,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock});
 export default db;
 type Context = ReducerCtx<typeof db.schemaType>;
 type Equipped = {loadout:number, equipment:string, manualEquipment:boolean};
 type Player = NonNullable<ReturnType<Context['db']['player']['identity']['find']>>;
 type Explorer = NonNullable<ReturnType<Context['db']['explorer']['identity']['find']>>;
+type Projectile = NonNullable<ReturnType<Context['db']['projectile']['id']['find']>>;
+type Flight = NonNullable<ReturnType<Context['db']['flight']['id']['find']>>;
+type Crescent = NonNullable<ReturnType<Context['db']['crescent']['id']['find']>>;
 
 // Every room starts its players at the world origin.
 const origin:Cell = {x:0, z:0};
@@ -1606,8 +1626,12 @@ function strikeDue(ctx:Context, row:Attack) {
   }
 }
 
-// One swing now: its cut, then its recovery, before the next can begin.
-function swingNow(ctx:Context, actor:Player, lease:Explorer, weapon:string, ax:number, az:number, strafe:number) {
+// One swing now: it releases its crescent (sweep.ts), then its recovery runs
+// before the next can begin. The swing row says what the swing is at once
+// (seq, side, arc, facing, weapon) with reason '' and no hits while the
+// crescent flies; the shot tick fills reason and hits in when it stops, and
+// adds a strike row for each target as the crescent meets it.
+function swingNow(ctx:Context, actor:Player, lease:Explorer, weapon:string, ax:number, az:number, _strafe:number) {
   const now = ctx.timestamp.microsSinceUnixEpoch;
   const hand = holding(ctx, actor.identity);
   const {activeMicros, recoveryMicros} = timingOf(hand?.swing);
@@ -1615,27 +1639,56 @@ function swingNow(ctx:Context, actor:Player, lease:Explorer, weapon:string, ax:n
   const {roomId} = actor;
   const pierce = hand?.pierce ?? 0, arc = arcOf(sweepRules, hand?.cleave ?? 0);
   const at = standing(ctx, actor);
-  const facing = ax || az ? {x:ax, z:az} : {x:0, z:1};
-  const g = ground(ctx, roomId);
+  const len = Math.hypot(ax, az);
+  const facing = len ? {x:ax/len, z:az/len} : {x:0, z:1};
   const world = arrowWorld(ctx, roomId);
   const m = ctx.db.motion.identity.find(actor.identity);
+  const feet = m && m.roomId===roomId ? world.feet(m) : world.floor(at.x, at.z);
+  // The crescent travels at chest height: solid geometry there stops it.
+  const chest = feet + (m?.crouch ? CROUCH : BODY) * CHEST;
+  const {range, walled} = crescentRange(facing, arc, sweepRules.reach, clearFrom(world, at, chest), sweepRules.step);
+  const last = ctx.db.swing.identity.find(actor.identity);
+  const side = nextSide(last && last.roomId===roomId ? last.side : '');
+  const seq = ((last?.seq ?? 0) + 1)>>>0;
+  const value = {identity:actor.identity, roomId, seq, side, arc, stop:arc, reason:'', fx:facing.x, fz:facing.z, hits:0, weapon};
+  if (last) ctx.db.swing.identity.update(value); else ctx.db.swing.insert(value);
+  clearStrikes(ctx, hexOf(actor.identity));
+  const speed = crescentSpeed(sweepRules.reach, activeMicros);
+  let end = micros(range / speed);
+  if (end < 1n) end = 1n;
+  const row = ctx.db.projectile.insert({id:0n, roomId, owner:actor.identity, kind:CRESCENT, x:at.x, y:chest, z:at.z,
+    vx:facing.x*speed, vy:0, vz:facing.z*speed, gravity:0, stopped:0n, stuck:false, hits:0, until:end});
+  ctx.db.flight.insert({id:row.id, launchedAt:now, flown:0n, end, pierce, damage:0, struck:'', impact:hand?.impact ?? 0});
+  ctx.db.crescent.insert({id:row.id, seq, weapon, arc, feet, chest, range, walled});
+  if (!ctx.db.shotClock.roomId.find(roomId))
+    ctx.db.shotClock.insert({scheduledId:0n, scheduledAt:ScheduleAt.interval(TICK_MICROS), roomId});
+}
+
+// How far from `at` a crescent travels along unit direction (dx, dz) at
+// height y before something solid, up to distance.
+const clearFrom = (world:ReturnType<typeof arrowWorld>, at:{x:number, z:number}, y:number) =>
+  (dx:number, dz:number, distance:number) => {
+    for (let d = 0.05; d < distance; d += 0.05) if (world.solid(at.x + dx*d, y, at.z + dz*d)) return d;
+    return distance;
+  };
+
+// What a player's crescent could meet: in reach of where it was released
+// (at) and on that floor (feet less than a body apart, so not a storey up or
+// down), with where each target's feet are and what the game is told about
+// it (sweepHit, asked only once the crescent meets it).
+function meleeTargets(ctx:Context, actor:Player, at:{x:number, z:number}, feet:number,
+    world:ReturnType<typeof arrowWorld>) {
+  const {roomId} = actor;
+  const victims = new Map<string, SweepVictim>();
+  const heights = new Map<string, number>();
+  const targets:SweepTarget[] = [];
   const feetOf = (p:Player, there:{x:number, z:number}) => {
     const pm = ctx.db.motion.identity.find(p.identity);
     return pm && pm.roomId===roomId ? world.feet(pm) : world.floor(there.x, there.z);
   };
-  const feet = feetOf(actor, at);
-  const attacker = {x:actor.x, z:actor.z, equipment:weapon};
-  // Who the game counts, and how much each hit does.
-  const damage = new Map<string, number>();
-  const heights = new Map<string, number>();
-  const targets:SweepTarget[] = [];
-  // Only what the blade could reach is put to the game: in reach, and on the
-  // same floor (feet less than a body apart, so not a storey up or down).
   const count = (key:string, x:number, z:number, y:number, victim:SweepVictim) => {
     if (Math.hypot(x - at.x, z - at.z) - 0.4 > sweepRules.reach || Math.abs(y - feet) >= BODY) return;
-    const d = rules.sweepHit!(attacker, victim, g);
-    if (d === undefined || !Number.isFinite(d) || d < 0) return;
-    damage.set(key, Math.floor(d));
+    victims.set(key, victim);
     heights.set(key, y);
     targets.push({key, x, z, radius:0.4});
   };
@@ -1649,60 +1702,83 @@ function swingNow(ctx:Context, actor:Player, lease:Explorer, weapon:string, ax:n
     count('player:'+hexOf(p.identity), there.x, there.z, feetOf(p, there),
       {kind:'player', name:p.equipment, stance:'player', health:p.health, x:p.x, z:p.z});
   }
-  // The blade travels at chest height: solid geometry there stops it.
-  const chest = feet + (m?.crouch ? CROUCH : BODY) * CHEST;
-  const clear = (dx:number, dz:number, distance:number) => {
-    for (let d = 0.05; d < distance; d += 0.05) if (world.solid(at.x + dx*d, chest, at.z + dz*d)) return d;
-    return distance;
-  };
-  const last = ctx.db.swing.identity.find(actor.identity);
-  const side = nextSide(last && last.roomId===roomId ? last.side : '', strafe);
-  const result = sweep(at, facing, side, arc, sweepRules.reach, pierce, targets, clear, sweepRules.step);
-  const len = Math.hypot(facing.x, facing.z);
-  const seq = ((last?.seq ?? 0) + 1)>>>0;
-  // Players whose raised shield faces the attacker take the blade on it.
-  const playerOf = (key:string) => inRoom(ctx, roomId).find(o => 'player:'+hexOf(o.identity) === key);
-  const blocked = new Set(result.hits.filter(key => {
-    const p = key.startsWith('player:') ? playerOf(key) : undefined;
-    return !!p && shieldTakes(ctx, p, at);
-  }));
-  const value = {identity:actor.identity, roomId, seq, side, arc, stop:result.stop,
-    reason:result.reason, fx:facing.x/len, fz:facing.z/len, hits:result.hits.length, weapon};
-  if (last) ctx.db.swing.identity.update(value); else ctx.db.swing.insert(value);
-  const impact = hand?.impact ?? 0;
-  const swinger = hexOf(actor.identity);
-  clearStrikes(ctx, swinger);
-  const struck = (place:number, key:string, outcome:'hit' | 'kill' | 'blocked') => {
-    const where = targets.find(target => target.key === key);
-    ctx.db.strike.insert({id:swinger+':'+place, roomId, by:swinger, swing:seq, place, target:key, outcome,
-      x:where?.x ?? 0, z:where?.z ?? 0, y:heights.get(key) ?? feet});
-  };
-  result.hits.forEach((key, place) => {
-    const dealt = damage.get(key) ?? 0;
-    const by:HitBy = {impact, cause:'swing', weapon, from:at};
-    if (blocked.has(key)) {
-      const p = playerOf(key);
-      if (p) { recordBlock(ctx, p, swinger, 'swing', seq, at); struck(place, key, 'blocked'); }
-      return;
+  return {targets, victims, heights};
+}
+
+// One shot tick of a crescent: it flies up to now, lands on what it meets
+// (each target once, Pierce + 1 at most) and stops on its last target, on a
+// wall or at its reach. The game's sweepHit is asked once for each target
+// the crescent meets: one it doesn't count (a friendly NPC) is passed through
+// and kept in struck with a leading '~', so it is never asked again and
+// takes none of the Pierce. A swinger who left the room takes their crescent
+// with them; one who went down still has theirs land.
+function crescentTurn(ctx:Context, shot:Projectile, f:Flight, c:Crescent, now:bigint,
+    world:ReturnType<typeof arrowWorld>, g:Ground) {
+  const elapsed = now > f.launchedAt ? now - f.launchedAt : 0n;
+  const to = elapsed < f.end ? elapsed : f.end;
+  if (to <= f.flown && to < f.end) return;
+  const speed = Math.hypot(shot.vx, shot.vz) || 1;
+  const facing = {x:shot.vx/speed, z:shot.vz/speed}, at = {x:shot.x, z:shot.z};
+  const {roomId} = shot;
+  const owner = ctx.db.player.identity.find(shot.owner);
+  const actor = owner && owner.roomId === roomId ? owner : undefined;
+  const seen:string[] = f.struck ? f.struck.split(' ') : [];
+  const done = seen.filter(key => !key.startsWith('~'));
+  const limit = f.pierce + 1;
+  const from = f.flown ? seconds(f.flown) * speed : -1;
+  const front = to >= f.end ? c.range : seconds(to) * speed;
+  let stopAt:number | undefined;
+  if (actor) {
+    const {targets, victims, heights} = meleeTargets(ctx, actor, at, c.feet, world);
+    const met = crescentLeg(at, facing, c.arc, c.range, from, front, targets, clearFrom(world, at, c.chest),
+      new Set(seen.map(key => key.replace(/^~/, ''))), targets.length);
+    const attacker = {x:actor.x, z:actor.z, equipment:c.weapon};
+    const swinger = hexOf(actor.identity);
+    const playerOf = (key:string) => inRoom(ctx, roomId).find(o => 'player:'+hexOf(o.identity) === key);
+    const struck = (place:number, key:string, outcome:'hit' | 'kill' | 'blocked') => {
+      const where = targets.find(target => target.key === key);
+      ctx.db.strike.insert({id:swinger+':'+place, roomId, by:swinger, swing:c.seq, place, target:key, outcome,
+        x:where?.x ?? 0, z:where?.z ?? 0, y:heights.get(key) ?? c.feet});
+    };
+    for (const {key, at:distance} of met) {
+      if (done.length >= limit) break;
+      const d = rules.sweepHit!(attacker, victims.get(key)!, g);
+      if (d === undefined || !Number.isFinite(d) || d < 0) { seen.push('~'+key); continue; }
+      const dealt = Math.floor(d);
+      const place = done.length;
+      done.push(key); seen.push(key);
+      if (done.length >= limit) stopAt = Math.max(distance, from, 0);
+      const by:HitBy = {impact:f.impact, cause:'swing', weapon:c.weapon, from:at};
+      const p = key.startsWith('player:') ? playerOf(key) : undefined;
+      // A raised shield facing where the crescent came from takes it.
+      if (p && shieldTakes(ctx, p, at)) { recordBlock(ctx, p, swinger, 'swing', c.seq, at); struck(place, key, 'blocked'); continue; }
+      if (key === 'creature') {
+        const current = ctx.db.entity.roomId.find(roomId);
+        if (!current?.health) continue;
+        const left = Math.max(0, current.health - dealt);
+        hurt(ctx, current, left, actor, g, by);
+        struck(place, key, left ? 'hit' : 'kill');
+      } else if (key.startsWith('npc:')) {
+        const n = ctx.db.npc.key.find(key.slice(4));
+        if (!n?.health) continue;
+        hurtNpc(ctx, n, dealt, actor, g, by);
+        struck(place, key, n.health > dealt ? 'hit' : 'kill');
+      } else if (p?.health) {
+        hurtPlayer(ctx, p, dealt, actor, g, by);
+        struck(place, key, p.health > dealt ? 'hit' : 'kill');
+      }
     }
-    if (key === 'creature') {
-      const current = ctx.db.entity.roomId.find(roomId);
-      if (!current?.health) return;
-      const left = Math.max(0, current.health - dealt);
-      hurt(ctx, current, left, actor, g, by);
-      struck(place, key, left ? 'hit' : 'kill');
-    } else if (key.startsWith('npc:')) {
-      const n = ctx.db.npc.key.find(key.slice(4));
-      if (!n?.health) return;
-      hurtNpc(ctx, n, dealt, actor, g, by);
-      struck(place, key, n.health > dealt ? 'hit' : 'kill');
-    } else {
-      const p = playerOf(key);
-      if (!p?.health) return;
-      hurtPlayer(ctx, p, dealt, actor, g, by);
-      struck(place, key, p.health > dealt ? 'hit' : 'kill');
-    }
-  });
+  }
+  let stopped = 0n, reason = '';
+  if (stopAt !== undefined) { stopped = micros(stopAt / speed); reason = 'pierce'; }
+  else if (to >= f.end) { stopped = f.end; reason = c.walled ? 'wall' : 'end'; }
+  else if (!actor) { stopped = to; reason = 'end'; }
+  if (reason && stopped < 1n) stopped = 1n;
+  ctx.db.flight.id.update({...f, flown:stopped || to, struck:seen.join(' ')});
+  if (stopped || done.length !== shot.hits) ctx.db.projectile.id.update({...shot, stopped, hits:done.length});
+  if (!reason) return;
+  const row = ctx.db.swing.identity.find(shot.owner);
+  if (row && row.seq === c.seq && row.roomId === roomId) ctx.db.swing.identity.update({...row, reason, hits:done.length});
 }
 
 // Forget who a player's last swing met (a new swing, or they left).
@@ -1836,6 +1912,7 @@ function clearShots(ctx:Context, roomId:string) {
   for (const p of [...ctx.db.projectile.iter()]) if (p.roomId===roomId) {
     ctx.db.projectile.id.delete(p.id);
     ctx.db.flight.id.delete(p.id);
+    ctx.db.crescent.id.delete(p.id);
   }
   ctx.db.shotClock.roomId.delete(roomId);
 }
@@ -1866,7 +1943,7 @@ export const shootIntent = db.reducer({sequence:t.u32(), ax:t.i32(), ay:t.i32(),
   const launch:Vec = {x:m.x + aim.x*MUZZLE, y:eye + aim.y*MUZZLE, z:m.z + aim.z*MUZZLE};
   if (shot.cooldownMicros > 0n) ctx.db.explorer.identity.update({...lease,readyAt:now+shot.cooldownMicros});
   const row = ctx.db.projectile.insert({id:0n, roomId, owner:actor.identity, kind:shot.kind, ...launch,
-    vx:aim.x*shot.speed, vy:aim.y*shot.speed, vz:aim.z*shot.speed, gravity:shot.gravity, stopped:0n, stuck:false, hits:0});
+    vx:aim.x*shot.speed, vy:aim.y*shot.speed, vz:aim.z*shot.speed, gravity:shot.gravity, stopped:0n, stuck:false, hits:0, until:0n});
   ctx.db.flight.insert({id:row.id, launchedAt:now, flown:0n, end:micros(flightTime(shot)),
     pierce:shot.pierce, damage:shot.damage, struck:'', impact:shot.impact});
   if (!ctx.db.shotClock.roomId.find(roomId))
@@ -1886,14 +1963,18 @@ export const shotTurn = db.reducer({onSchedule:shotClock}, {clock:shotClock.rowT
   const g = ground(ctx, roomId);
   for (const shot of shots) {
     const f = ctx.db.flight.id.find(shot.id);
-    if (!f) { ctx.db.projectile.id.delete(shot.id); continue; }
+    if (!f) { ctx.db.projectile.id.delete(shot.id); ctx.db.crescent.id.delete(shot.id); continue; }
     if (shot.stopped) {
       if (now >= f.launchedAt + shot.stopped + (shot.stuck ? STUCK_MICROS : SPENT_MICROS)) {
         ctx.db.projectile.id.delete(shot.id);
         ctx.db.flight.id.delete(shot.id);
+        ctx.db.crescent.id.delete(shot.id);
       }
       continue;
     }
+    // A melee crescent flies by its own rules.
+    const c = ctx.db.crescent.id.find(shot.id);
+    if (c) { crescentTurn(ctx, shot, f, c, now, world, g); continue; }
     const elapsed = now > f.launchedAt ? now - f.launchedAt : 0n;
     const to = elapsed < f.end ? elapsed : f.end;
     if (to <= f.flown && to < f.end) continue;

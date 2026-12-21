@@ -52,7 +52,7 @@ export const items: Record<string, {slots?:string[], hand?:Hand, dual?:boolean, 
 // On the open ground north-east of the start, off the slime's row.
 export function roomItems(_origin:Cell, _ground:Ground) {
   return [{item:'sword', x:0, z:2}, {item:'handaxe', x:0, z:3}, {item:'pike', x:0, z:4}, {item:'scythe', x:0, z:5},
-    {item:'battleaxe', x:0, z:6}];
+    {item:'battleaxe', x:0, z:6}, {item:'mace', x:0, z:7}];
 }
 
 // Long windows, so a test can land several hits inside one reaction.

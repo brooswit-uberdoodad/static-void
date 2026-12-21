@@ -41,9 +41,10 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/kits.test.cjs
 # Hit reactions, Impact and the Bash control: the table on its own, then the server.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/impact.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/reactions.test.cjs
-# The front-arc melee sweep: its geometry on its own, then swings on the server.
+# Front-arc melee: its geometry on its own, then swings and their crescents on the server.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/sweep.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/swings.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/crescent.test.cjs
 # Melee blocking: front strikes into a raised shield, guard breaks on a reaction.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/block.test.cjs
 # Telegraphed melee: one press, per-weapon timing, buffering, held repeats, cancels, sides, the creature's tell.

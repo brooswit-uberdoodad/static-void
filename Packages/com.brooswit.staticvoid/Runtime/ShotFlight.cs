@@ -23,12 +23,14 @@ namespace StaticVoid
         /// The same path the server flies (network/world/arrow.ts at): launch
         /// + v t, with gravity pulling y down, held where it stopped. A shot
         /// that stopped on a target or ran out of range is hidden from then
-        /// on; one stuck in a wall or the ground stays.
+        /// on; one stuck in a wall or the ground stays. untilMicros, when
+        /// above 0, is the longest it can fly: it is held there, still shown,
+        /// until its stop arrives.
         public static ShotPose Pose(double x, double y, double z, double vx, double vy, double vz,
-            double gravity, double stoppedMicros, bool stuck, double seconds)
+            double gravity, double stoppedMicros, bool stuck, double seconds, double untilMicros = 0)
         {
             var stop = StopSeconds(stoppedMicros);
-            var t = Math.Max(0, Math.Min(seconds, stop));
+            var t = Math.Max(0, Math.Min(seconds, Math.Min(stop, StopSeconds(untilMicros))));
             return new ShotPose {
                 x = x + vx * t, y = y + vy * t - gravity * t * t / 2, z = z + vz * t,
                 dx = vx, dy = vy - gravity * t, dz = vz,
@@ -40,6 +42,31 @@ namespace StaticVoid
         /// already stopped is drawn where it stopped.
         public static double Origin(double now, double stoppedMicros) =>
             stoppedMicros > 0 ? now - stoppedMicros / 1e6 : now;
+
+        /// Whether a newly seen shot that launches (a melee crescent) is drawn
+        /// at all: always when the view was already showing the room, even if
+        /// it stopped before its first row arrived (a point-blank hit, a short
+        /// cut); never when it was there, already stopped, when the view
+        /// joined, so old swings don't replay.
+        public static bool Launches(bool primed, double stoppedMicros) => primed || stoppedMicros <= 0;
+
+        /// The local time a launching shot counts its flight from: now, even
+        /// when it already stopped, so the view sees it leave and travel.
+        public static double LaunchOrigin(double now) => now;
+
+        /// The flight time to draw a launching shot at, seconds after it was
+        /// first seen: its own flight, slowed when its whole flight (its
+        /// bound, else its stop) is shorter than minimumSeconds, so even a
+        /// flight of one server tick visibly leaves and travels before it
+        /// stops. The pace is fixed by the bound, known from the first row, so
+        /// a stop that arrives later never moves it backwards; Pose still
+        /// holds it at the bound and hides it at its stop.
+        public static double LaunchTime(double seconds, double stoppedMicros, double untilMicros, double minimumSeconds)
+        {
+            var whole = untilMicros > 0 ? untilMicros / 1e6 : StopSeconds(stoppedMicros);
+            if (double.IsPositiveInfinity(whole) || minimumSeconds <= 0 || whole >= minimumSeconds) return seconds;
+            return Math.Max(0, seconds) * whole / minimumSeconds;
+        }
 
         /// Whether a newly seen shot is a release worth animating: one still
         /// flying in a room the view was already showing, not one that was

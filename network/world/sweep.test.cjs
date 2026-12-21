@@ -11,7 +11,7 @@ const ts=require('typescript')
 const lib={}
 new Function('require','exports',ts.transpileModule(fs.readFileSync(path.join(__dirname,'sweep.ts'),'utf8'),
   {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText)(id=>{throw Error('imports '+id)},lib)
-const {nextSide,arcOf,checkSweep,defaultSweep,angleRight,direction,progress,sweep}=lib
+const {nextSide,arcOf,checkSweep,defaultSweep,angleRight,direction,progress,sweep,crescentSpeed,crescentRange,crescentContact,crescentLeg,CRESCENT}=lib
 
 // Sides: start R→L, then alternate whether standing or moving any way;
 // strafing no longer picks a side.
@@ -121,4 +121,41 @@ assert.deepEqual(r.hits,['right','left'],'facing +x, -z is on the right')
 // No facing reads as +z.
 assert.deepEqual(sweep(at,{x:0,z:0},'rl',100,1.5,5,row,open).hits,['a','b','c'])
 
-console.log('PASS sweep.ts: sides alternate from R→L whatever the strafe, contacts in sweep order, Pierce N hits N+1 and stops, Cleave widens only the arc, walls stop the blade and hide targets, finite blade at the edge of reach, first real contact near max range, obstruction on the contact ray, any facing')
+// The melee crescent: the arc at a radius that grows from the attacker.
+assert.equal(CRESCENT,'crescent')
+assert.equal(crescentSpeed(1.5,100_000n),15,'across the reach in the cut')
+assert.equal(crescentSpeed(1.5,0n),15,'a tenth of a second with no cut')
+assert.equal(crescentSpeed(1.5,300_000n),5)
+// Contact: straight ahead its circle starts at d - r; off to the side only
+// an edge ray can touch it; behind, never; standing in it, at once.
+const near=(c,enter)=>{ assert.ok(c); assert(Math.abs(c.enter-enter)<1e-9,c.enter+' vs '+enter) }
+near(crescentContact(at,north,60,t('ahead',0,1)),0.7)
+const edge=crescentContact(at,north,80,t('edge',1,1))
+assert.ok(edge && edge.a===40 && edge.enter>1.13 && edge.enter<1.14,'45° right of an 80° arc: met by its right edge')
+assert.equal(crescentContact(at,north,60,t('edge',1,1)),undefined,'past a 60° arc\'s edge by more than its radius: never')
+assert.equal(crescentContact(at,north,60,t('wide',1,0)),undefined,'90° right of a 60° arc: never')
+const wide=crescentContact(at,north,150,t('wide',1,0))
+assert.ok(wide && wide.a===75 && wide.enter>0.81 && wide.enter<0.82,'a Cleave-wide arc meets it on its edge')
+assert.equal(crescentContact(at,north,60,t('behind',0,-1)),undefined,'behind: never')
+near(crescentContact(at,north,360,t('behind',0,-1)),0.7)
+near(crescentContact(at,north,60,t('on',0.1,0)),0)
+// Range: the nearest wall on any of its rays, or its reach.
+assert.deepEqual(crescentRange(north,60,1.5,open),{range:1.5,walled:false})
+const leftWall=(dx,dz,distance)=>dx<-0.4 ? Math.min(distance,0.9) : distance
+assert.deepEqual(crescentRange(north,60,1.5,leftWall),{range:0.9,walled:true},'a wall off the left edge stops all of it')
+assert.deepEqual(crescentRange(north,40,1.5,leftWall),{range:1.5,walled:false},'a narrower arc misses it')
+// A leg meets what its front passes, nearest first, up to `left`, never what
+// is done, behind a wall, already passed or not yet reached.
+const field=[t('far',0,1.3),t('near',0,0.9),t('side',-0.5,1)]
+assert.deepEqual(crescentLeg(at,north,60,1.5,-1,0.75,field,open,new Set(),9).map(h=>h.key),['near'])
+assert.deepEqual(crescentLeg(at,north,60,1.5,0.75,1.5,field,open,new Set(['near']),9).map(h=>h.key),['side','far'])
+assert.deepEqual(crescentLeg(at,north,60,1.5,-1,1.5,field,open,new Set(),1).map(h=>h.key),['near'],'left 1')
+assert.deepEqual(crescentLeg(at,north,60,1.5,1.45,1.5,[t('passed',0,0.5)],open,new Set(),9),[],'its front is past it')
+assert.deepEqual(crescentLeg(at,north,60,0.4,-1,1.5,field,open,new Set(),9),[],'nothing past its range')
+const slab=(dx,dz,distance)=>Math.abs(dx)<0.1 ? Math.min(distance,0.3) : distance
+assert.deepEqual(crescentLeg(at,north,60,1.5,-1,1.5,[t('hidden',0,1),t('beside',0.8,0.9)],slab,new Set(),9).map(h=>h.key),['beside'],
+  'behind a post on its ray: hidden; beside it: met')
+// Ties go by key, so every server meets them in the same order.
+assert.deepEqual(crescentLeg(at,north,120,1.5,-1,1.5,[t('b',0.5,0.8),t('a',-0.5,0.8)],open,new Set(),9).map(h=>h.key),['a','b'])
+
+console.log('PASS sweep.ts: the crescent\'s speed, contacts ahead, on its edges, never behind, its range on walls, legs nearest first, each once, hidden behind a post, ties by key; sides alternate from R→L whatever the strafe, contacts in sweep order, Pierce N hits N+1 and stops, Cleave widens only the arc, walls stop the blade and hide targets, finite blade at the edge of reach, first real contact near max range, obstruction on the contact ray, any facing')

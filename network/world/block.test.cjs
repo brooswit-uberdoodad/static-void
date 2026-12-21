@@ -59,9 +59,18 @@ function wield(p,def,x,z,slot='kit0.mainHand') {
 const north={ax:0,az:1_000_000}, south={ax:0,az:-1_000_000}, east={ax:1_000_000,az:0}, west={ax:-1_000_000,az:0}
 const guard=(p,face,up=true)=>api.setGuard(p,{blocking:up,...face})
 const facing=p=>{ const g=db.guard.identity.find(p.sender); return g&&[g.x,g.z] }
+// The room's shot tick, 50 ms at a time, until every melee crescent stops:
+// a swing lands only as its crescent travels.
+const fly=()=>{
+  for (let i=0; i<40 && [...db.projectile.iter()].some(s=>s.kind==='crescent'&&!s.stopped); i++) {
+    clock+=50_000n
+    api.shotTurn(timer(clock),{clock:db.shotClock.roomId.find('alpha')})
+  }
+}
 const swing=(p,face)=>{
   later()
   api.swingIntent(p,{sequence:me(p).actionSeq+1,...face,strafe:0})
+  fly()
   return db.swing.identity.find(p.sender)
 }
 const health=p=>me(p).health
