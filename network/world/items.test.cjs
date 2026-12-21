@@ -191,7 +191,7 @@ api.setDrawn(b,{drawn:true})
 assert.equal(stance(b).handsFree,false)
 intact('handover')
 
-// Mid-mantle (motion grip 1 to 4) the hands stay on the ledge: nothing that
+// Mid-mantle (motion grip 1 to 4) or climbing the hands stay on the wall: nothing that
 // would take them goes through, holstering still does, and a spent mantle
 // (grip 5) or the ground lets the hands go again.
 const grip=(p,g)=>db.motion.identity.update({...db.motion.identity.find(p.sender),grip:g})
@@ -213,6 +213,10 @@ assert.deepEqual(handsOf(b),[1,true,true],'no switching to a loaded drawn kit mi
 api.moveItem(b,{itemId:sword.id,to:'kit1.mainHand'})
 assert.equal(swordAt(),'kit0.mainHand','no arming the drawn kit mid-mantle')
 assert.equal(stance(b).handsFree,true)
+// Climbing a tagged face (grip 6 to 9) holds on the same way.
+grip(b,7)
+api.setKit(b,{kit:0})
+assert.deepEqual(handsOf(b),[1,true,true],'no switching to a loaded drawn kit while climbing')
 grip(b,0)
 api.setKit(b,{kit:0})
 assert.deepEqual(handsOf(b),[0,true,false],'standing again, the switch goes through')

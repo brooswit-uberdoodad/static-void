@@ -49,8 +49,8 @@ export const STEP_DOWN = 0.35;
 export const SLAB = 0.25;
 // The part of a cell's column one object fills, from lo up to hi. A ramp's
 // top runs from lo at its low edge to lo + 1 at the edge it faces (dx, dz);
-// (x, z) is its cell.
-export type Span = {lo:number, hi:number, ramp?:{x:number, z:number, dx:number, dz:number}};
+// (x, z) is its cell. climb: the block's climbable faces (climbFaces), if any.
+export type Span = {lo:number, hi:number, ramp?:{x:number, z:number, dx:number, dz:number}, climb?:number};
 // A cell inside a tower: the height of its ground and the spans over it, in
 // payload order. undefined: a cell of open terrain, walked as before.
 export type Column = {base:number, spans:Span[]} | undefined;
@@ -215,7 +215,8 @@ export type Walker = {x:number, z:number, y:number, vy:number, crouch:boolean, g
 // the body fits on the ledge and on the way up: with a jump's 1.225 that
 // makes three cubes reachable and four not. grip says what the hands do:
 // 0 nothing, 1 to 4 mantling toward +x, -x, +z, -z (DIRS), SPENT after a
-// mantle that couldn't finish, so a walker mantles once per time in the air.
+// mantle that couldn't finish, so a walker mantles once per time in the air,
+// and CLIMB + 1 to 4 climbing a tagged face (below).
 // A mantle rises at MANTLE_SPEED to the ledge, then moves onto it at walking
 // speed, and it ignores movement input until it stands. The hands stay
 // required the whole way: if they become busy mid-mantle the walker lets go
@@ -225,6 +226,40 @@ export const MANTLE_REACH = 2;
 export const MANTLE_SPEED = 5;
 export const SPENT = 5;
 const DIRS = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]];
+
+// Climbing tagged faces. A block's catalog definition may tag some of its
+// sides climbable (a ladder, vines, a brick face): Span.climb has bit 1 for
+// its face toward +x, 2 toward -x, 4 toward +z, 8 toward -z. Pushing into
+// such a face with jump held (HOLD) and free hands climbs it, on the ground or
+// in the air: grip CLIMB + d (6 to 9, d as DIRS, toward the face). The walker
+// rises at CLIMB_SPEED while the tagged surface goes on, and stops a cube
+// under its top or at a ceiling over its own footprint. Once a ledge is
+// within MANTLE_REACH and the body fits on it (the mantle's own headroom
+// checks), the climb tops out as a mantle toward the face. Releasing jump,
+// pushing any other way, ducking or busy hands let go: the walker falls,
+// spent, until it lands. Untagged walls are only mantled, as before.
+export const CLIMB = SPENT;
+export const CLIMB_SPEED = 3;
+/** Climbing a tagged face (grip CLIMB + 1 to CLIMB + 4). */
+export function climbing(grip:number) { return grip > CLIMB && grip <= CLIMB + 4; }
+/** Hands on a wall or a ledge: mantling or climbing. Feet are where the row
+ * says, not reseated on a floor. */
+export function clinging(grip:number) { return (grip >= 1 && grip <= 4) || climbing(grip); }
+// The face of the next cell a walker moving toward DIRS[d] touches.
+const FACING = [0, 2, 1, 8, 4];
+// Sides in a catalog definition's own frame: n +z, e +x, s -z, w -x.
+const SIDES:{[side:string]:[number, number]} = {n:[0, 1], e:[1, 0], s:[0, -1], w:[-1, 0]};
+/** The climbable faces of a block turned `turns` quarter turns, as Span.climb
+ * bits. A quarter turn takes (dx, dz) to (-dz, dx), as ramps turn. */
+export function climbFaces(sides:readonly string[], turns:number):number {
+  let mask = 0;
+  for (const side of sides) {
+    let [dx, dz] = SIDES[side];
+    for (let i = 0; i < (turns & 3); i++) [dx, dz] = [-dz, dx];
+    mask |= dx > 0 ? 1 : dx < 0 ? 2 : dz > 0 ? 4 : 8;
+  }
+  return mask;
+}
 
 /** Valid act bits. */
 export function validAct(act:number) { return Number.isInteger(act) && act >= 0 && act <= (JUMP | DUCK | HOLD); }
@@ -321,12 +356,74 @@ function ledge(columns:Columns, x:number, z:number, f:number, d:number, above:nu
   return undefined;
 }
 
+// The top of the tagged surface a walker at (x, z) with feet at f and height
+// h touches toward d: a climbable face of the cells just past its edge that
+// overlaps the body, run on up through the climbable faces stacked on it.
+// Heights in the walker's frame. undefined: no such face (or not touching).
+function surface(columns:Columns, x:number, z:number, f:number, h:number, d:number):number | undefined {
+  const [dx, dz] = DIRS[d];
+  const k = dx ? cellOf(x + dx * (RADIUS + 2 * EDGE)) : cellOf(x);
+  const j = dz ? cellOf(z + dz * (RADIUS + 2 * EDGE)) : cellOf(z);
+  if (k === cellOf(x) && j === cellOf(z)) return undefined;
+  const centre = columns(cellOf(x), cellOf(z));
+  const parts:number[][] = [];
+  const visit = (a:number, b:number) => {
+    const col = columns(a, b);
+    if (!col) return;
+    const shift = centre ? 0 : -col.base;
+    for (const s of col.spans) if (s.climb && (s.climb & FACING[d])) parts.push([s.lo + shift, s.hi + shift]);
+  };
+  if (dx) for (let b = cellOf(z - RADIUS + EDGE); b <= cellOf(z + RADIUS - EDGE); b++) visit(k, b);
+  else for (let a = cellOf(x - RADIUS + EDGE); a <= cellOf(x + RADIUS - EDGE); a++) visit(a, j);
+  parts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  let top:number | undefined;
+  for (const [lo, hi] of parts) {
+    if (top === undefined) { if (lo < f + h && hi > f) top = hi; }
+    else if (lo <= top) top = Math.max(top, hi);
+  }
+  return top;
+}
+
+// The direction input (mx, mz) pushes into a tagged face the walker touches:
+// x first, then z. 0: none.
+function toward(columns:Columns, x:number, z:number, f:number, mx:number, mz:number) {
+  const dx = mx > 0 ? 1 : mx < 0 ? 2 : 0, dz = mz > 0 ? 3 : mz < 0 ? 4 : 0;
+  if (dx && surface(columns, x, z, f, BODY, dx) !== undefined) return dx;
+  if (dz && surface(columns, x, z, f, BODY, dz) !== undefined) return dz;
+  return 0;
+}
+
+// One tick on a tagged face toward d: top out as a mantle where a ledge is
+// in reach with room on it, else rise, a cube under the surface's top at
+// most and never into a ceiling. With nothing left to hold, let go.
+function clamber(columns:Columns, x:number, z:number, y:number, d:number, solid:Solid, crouch:boolean):Walker {
+  const top = surface(columns, x, z, y, BODY, d);
+  if (top === undefined) return {x, z, y, vy:-1 / GRID, crouch, grip:SPENT};
+  const up = ledge(columns, x, z, y, d, y, solid);
+  if (up) {
+    const f = Math.min(up.t, quantize(y + MANTLE_SPEED * TICK_SECONDS));
+    return {x, z, y:f, vy:f === up.t ? 0 : MANTLE_SPEED, crouch, grip:d};
+  }
+  let f = Math.min(quantize(y + CLIMB_SPEED * TICK_SECONDS), quantize(top - 1));
+  const ceiling = around(columns, x, z, y, BODY).ceiling;
+  if (f + BODY > ceiling) f = Math.floor((ceiling - BODY) * GRID) / GRID;
+  if (f < y) f = y;
+  return {x, z, y:f, vy:f > y ? CLIMB_SPEED : 0, crouch, grip:CLIMB + d};
+}
+
 /** One tick of walking, jumping and crouching (stepIntent). On a surface it
  * walks as climb() does, with the body's height and speed. A jump, or a
  * walker left with nothing under it, moves under gravity until it lands. */
 export function move(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:Columns, hands = true):Walker {
   let {x, z, y, vy, crouch} = w;
   let grip = w.grip ?? 0;
+  if (climbing(grip)) {
+    // Still holding on: jump held, pushing toward the face, hands free.
+    const d = grip - CLIMB, [dx, dz] = DIRS[d];
+    if (!hands || !(act & HOLD) || (act & DUCK) || mx * dx + mz * dz <= 0)
+      return {x, z, y, vy:-1 / GRID, crouch, grip:SPENT};
+    return clamber(columns, x, z, y, d, solid, crouch);
+  }
   if (grip >= 1 && grip <= 4) {
     const [dx, dz] = DIRS[grip];
     if (!hands) return {x, z, y, vy:-1 / GRID, crouch, grip:SPENT};
@@ -357,6 +454,11 @@ export function move(w:Walker, mx:number, mz:number, act:number, solid:Solid, co
     const near = around(columns, x, z, y, h);
     if (near.hit || near.floor < y - STEP_DOWN) y = reseat(columns, x, z, y, h);
   }
+  // Pushing into a tagged face with jump held: climb it.
+  if (!air && grip === 0 && (act & HOLD) && !crouch && hands) {
+    const d = toward(columns, x, z, y, mx, mz);
+    if (d) return clamber(columns, x, z, y, d, solid, crouch);
+  }
   if (!air && (act & JUMP) && !crouch) { air = true; vy = JUMP_SPEED; }
   if (!air) {
     const next = climb(x, z, y, mx, mz, solid, columns, h, step);
@@ -372,6 +474,8 @@ export function move(w:Walker, mx:number, mz:number, act:number, solid:Solid, co
     const d = mx !== 0 && short(next.x, x + mx * scale) ? (mx > 0 ? 1 : 2)
       : mz !== 0 && short(next.z, z + mz * scale) ? (mz > 0 ? 3 : 4) : 0;
     if (d && grip === 0 && (act & HOLD) && !crouch && hands) {
+      const from = reframe(columns, x, z, next.x, next.z, y);
+      if (surface(columns, next.x, next.z, from, BODY, d) !== undefined) return clamber(columns, next.x, next.z, from, d, solid, crouch);
       const up = ledge(columns, next.x, next.z, reframe(columns, x, z, next.x, next.z, y), d, reframe(columns, x, z, next.x, next.z, y) + STEP_UP, solid);
       if (up) {
         const f0 = reframe(columns, x, z, next.x, next.z, y);

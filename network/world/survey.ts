@@ -10,7 +10,7 @@ import { type Placement, plan, transform } from './structures';
 import { compile, type WorldPack } from './pack';
 import { layout, type Layout } from './building';
 import { towerLayout, type Tower, type Shape } from './tower';
-import { type Span, SLAB, floors } from './walk';
+import { type Span, SLAB, floors, climbFaces } from './walk';
 import { spawnsOf, type Spawn } from './spawns';
 
 export const size = 32;
@@ -25,13 +25,19 @@ type Tile = {id:number,x:number,z:number,turns:number};
 type Cube = {id:number,x:number,y:number,z:number,turns:number};
 // A catalog object with a shape stands on whole cubes (towers); one without is
 // a flat tile on the terrain. Their shape and height are the walking contract.
-type Definition = {id:number,halfX:number,halfZ:number,solidHeight:number,shape?:Shape,height?:number};
+// A block may tag sides climbable (walk.ts climbFaces): "n", "e", "s" and "w"
+// in its own frame, turned with it.
+type Definition = {id:number,halfX:number,halfZ:number,solidHeight:number,shape?:Shape,height?:number,climb?:string[]};
 const definitions = new Map<number,Definition>((catalog.definitions as Definition[]).map(d=>[d.id,d]));
 if (catalog.format!==2 || definitions.size!==catalog.definitions.length) throw Error('Invalid catalog');
 for (const d of definitions.values()) if (d.shape !== undefined &&
     (!['block','floor','ramp'].includes(d.shape) || d.halfX !== 0 || d.halfZ !== 0 ||
      (d.shape === 'block' && !(Number.isInteger(d.height) && d.height! >= 1 && d.height! <= 8))))
   throw Error('Invalid catalog shape ' + d.id);
+for (const d of definitions.values()) if (d.climb !== undefined &&
+    (d.shape !== 'block' || !Array.isArray(d.climb) || d.climb.length < 1 || d.climb.length > 4 ||
+     new Set(d.climb).size !== d.climb.length || !d.climb.every(side => ['n','e','s','w'].includes(side))))
+  throw Error('Invalid catalog climb ' + d.id);
 const shapeOf = (id:number) => {
   const d = definitions.get(id);
   return d?.shape ? {shape:d.shape, height:d.shape==='block' ? d.height! : 1} : undefined;
@@ -315,7 +321,7 @@ export function floorsAt(payload:string, x:number, z:number):number[] | undefine
 const ramps = [[0,1],[-1,0],[0,-1],[1,0]];
 export function spanOf(c:Cube):Span {
   const d = definitions.get(c.id)!;
-  if (d.shape==='block') return {lo:c.y, hi:c.y+d.height!};
+  if (d.shape==='block') return d.climb ? {lo:c.y, hi:c.y+d.height!, climb:climbFaces(d.climb, c.turns)} : {lo:c.y, hi:c.y+d.height!};
   if (d.shape==='floor') return {lo:c.y-SLAB, hi:c.y};
   const [dx,dz] = ramps[c.turns&3];
   return {lo:c.y, hi:c.y+1, ramp:{x:c.x, z:c.z, dx, dz}};

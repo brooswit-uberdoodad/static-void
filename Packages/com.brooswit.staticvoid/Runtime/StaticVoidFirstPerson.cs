@@ -152,8 +152,8 @@ namespace StaticVoid
             StaticVoidMotionState row;
             if (!walking || !session.TryLocalMotion(out row) || row.jump != jump) return;
             acked = Math.Max(acked, row.sequence);
-            // As Snap has it: in the air or mid-mantle the row's height stands.
-            double rx = row.x, rz = row.z, ry = row.vy != 0 || (row.grip >= 1 && row.grip <= 4) ? row.y : Columns(row.x, row.z, row.y);
+            // As Snap has it: in the air, mid-mantle or climbing the row's height stands.
+            double rx = row.x, rz = row.z, ry = row.vy != 0 || StaticVoidWalk.Clinging(row.grip) ? row.y : Columns(row.x, row.z, row.y);
             double dx = rx - x, dz = rz - z, dy = ry - y;
             x = rx; z = rz; y = ry; vy = row.vy; crouch = row.crouch; grip = row.grip;
             previousX += dx; previousZ += dz; previousY += dy;
@@ -174,7 +174,7 @@ namespace StaticVoid
             vy = row.vy;
             crouch = row.crouch;
             grip = row.grip;
-            y = previousY = vy != 0 || (grip >= 1 && grip <= 4) ? row.y : Columns(row.x, row.z, row.y);
+            y = previousY = vy != 0 || StaticVoidWalk.Clinging(grip) ? row.y : Columns(row.x, row.z, row.y);
             offsetX = offsetZ = offsetY = 0;
             clock = 0;
         }
@@ -197,12 +197,12 @@ namespace StaticVoid
                     | (Input.GetKey(jumpKey) ? StaticVoidWalk.Hold : 0);
                 jumpPressed = false;
                 // A tick is sent to move, to jump, to crouch or stand, and
-                // for every tick in the air or mantling.
-                var mantling = grip >= 1 && grip <= 4;
-                var needed = moving || vy != 0 || mantling || (act & StaticVoidWalk.Jump) != 0 || duck != crouch;
+                // for every tick in the air, mantling or climbing.
+                var clinging = StaticVoidWalk.Clinging(grip);
+                var needed = moving || vy != 0 || clinging || (act & StaticVoidWalk.Jump) != 0 || duck != crouch;
                 if (!session.IsConnected || pending.Count >= MaxPending || Downed() || !needed) continue;
                 var sent = new Sent { sequence = nextSequence++, mx = mx, mz = mz, act = act,
-                    walked = act == 0 && !crouch && vy == 0 && !mantling && moving };
+                    walked = act == 0 && !crouch && vy == 0 && !clinging && moving };
                 Step(ref x, ref z, ref y, ref vy, ref crouch, ref grip, sent);
                 pending.Add(sent);
                 if (sent.walked) session.SendWalk(sent.sequence, mx, mz);
