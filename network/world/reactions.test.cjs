@@ -184,6 +184,17 @@ db.motion.identity.update({...m,vy:2})
 const airSeq=me(a).actionSeq
 bash(a,1,0)
 assert.equal(rules.seen.length,kicked); assert.equal(me(a).actionSeq,airSeq+1)
+// Nor hanging on a wall with no vertical speed: a climb stopped at a capped
+// face (grip 6 to 9) or a mantle (1 to 4), with the target in reach as for
+// the grounded kick above.
+for (const grip of [6,9,1]) {
+  at(a,clock+=1_000_000n)
+  db.motion.identity.update({...db.motion.identity.find(a.sender),vy:0,grip})
+  const hangSeq=me(a).actionSeq
+  bash(a,1,0)
+  assert.equal(rules.seen.length,kicked,'no kick while clinging, grip '+grip); assert.equal(me(a).actionSeq,hangSeq+1)
+}
+db.motion.identity.update({...db.motion.identity.find(a.sender),vy:2,grip:0})
 
 // Blocking needs a drawn blocking item; holstering lowers it.
 api.setBlocking(a,{blocking:true})
@@ -230,4 +241,4 @@ assert.ok(hitOf('player:c0ffeeA'),'a finished reaction stays until replaced')
 api.leave(a)
 assert.equal(hitOf('player:c0ffeeA'),undefined)
 
-console.log('PASS reactions: Impact and health-share odds, flinch→stagger→knockdown table, no downgrade, cap, window reset, knockback, view, player knockdown stops walking and actions, lethal hit is death, kick shoves, shield bash while blocking, bash recovery and miss, no bash across floors, no kick in the air, mace Impact')
+console.log('PASS reactions: Impact and health-share odds, flinch→stagger→knockdown table, no downgrade, cap, window reset, knockback, view, player knockdown stops walking and actions, lethal hit is death, kick shoves, shield bash while blocking, bash recovery and miss, no bash across floors, no kick in the air or while clinging, mace Impact')
