@@ -40,8 +40,14 @@ namespace StaticVoid
         /// The owner identity and kind of a shot that has just been released
         /// in the room (StaticVoidCharacterDriver plays the release from it).
         public static event Action<string, string> Released;
+        /// The shortest time a melee crescent takes to draw from leaving the
+        /// hand to its stop, in seconds: a cut whose crescent covers its reach
+        /// in one server tick, or stops point-blank, still visibly launches
+        /// and travels instead of flashing at its end. Display only; hits stay
+        /// the server's.
+        public static float MinimumLaunchSeconds = .09f;
 
-        sealed class Drawn { public StaticVoidShotState row; public double origin; public GameObject shape; public IStaticVoidShotView view; }
+        sealed class Drawn { public StaticVoidShotState row; public double origin; public GameObject shape; public IStaticVoidShotView view; public bool launches; }
         readonly Dictionary<string, Drawn> drawn = new Dictionary<string, Drawn>();
         string primedRoom;
 
@@ -70,8 +76,13 @@ namespace StaticVoid
                 if (string.IsNullOrEmpty(row.id)) continue;
                 present.Add(row.id);
                 if (drawn.TryGetValue(row.id, out var d)) { d.row = row; continue; }
-                var shape = Shape(row);
-                drawn.Add(row.id, new Drawn { row = row, origin = ShotFlight.Origin(now, row.stopped), shape = shape,
+                // A melee crescent always launches from the hand when the room
+                // was already showing, even if its first row already says it
+                // stopped; one that was over before the view joined isn't drawn.
+                bool launches = row.kind == StaticVoidCrescentView.Kind;
+                var shape = !launches || ShotFlight.Launches(primed, row.stopped) ? Shape(row) : null;
+                drawn.Add(row.id, new Drawn { row = row, shape = shape, launches = launches,
+                    origin = launches ? ShotFlight.LaunchOrigin(now) : ShotFlight.Origin(now, row.stopped),
                     view = shape != null ? shape.GetComponent<IStaticVoidShotView>() : null });
                 if (ShotFlight.Released(primed, row.stopped)) Released?.Invoke(row.owner, row.kind);
             }
@@ -90,7 +101,8 @@ namespace StaticVoid
             {
                 if (d.shape == null) continue;
                 var r = d.row;
-                var pose = ShotFlight.Pose(r.x, r.y, r.z, r.vx, r.vy, r.vz, r.gravity, r.stopped, r.stuck, now - d.origin, r.until);
+                var flown = d.launches ? ShotFlight.LaunchTime(now - d.origin, r.stopped, r.until, MinimumLaunchSeconds) : now - d.origin;
+                var pose = ShotFlight.Pose(r.x, r.y, r.z, r.vx, r.vy, r.vz, r.gravity, r.stopped, r.stuck, flown, r.until);
                 var at = new Vector3((float)pose.x, (float)pose.y, (float)pose.z);
                 var along = new Vector3((float)pose.dx, (float)pose.dy, (float)pose.dz);
                 if (space != null) { at = space.TransformPoint(at); along = space.TransformDirection(along); }

@@ -301,7 +301,12 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   (default `spine`; a viewmodel sets its own) with a short recoil and
   recovery. `StaticVoidShots` draws each crescent from its projectile row
   (`StaticVoidCrescentView`, a pale ribbon on the swing's arc at the
-  distance it has flown, fading where it stopped); a game draws its own by
+  distance it has flown, fading where it stopped). A crescent always
+  launches from the hand in a room the view was already showing, even when
+  its first row arrives already stopped (a point-blank hit), and a flight
+  shorter than `StaticVoidShots.MinimumLaunchSeconds` (0.09 s) is drawn over
+  that long at the pace of its bound, so it visibly leaves and travels;
+  crescents already over when the view joins aren't replayed. A game draws its own by
   setting `StaticVoidShots.CreateShotFor` to return an object with an
   `IStaticVoidShotView`, which gets the row, its release point, where it is
   now and its direction every frame. A crescent plays no `shoot` clip. `StaticVoidViewModel` plays the local

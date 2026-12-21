@@ -46,12 +46,30 @@ static class ShotFlightCheck
         Expect(Near(ShotFlight.Origin(10, 0), 10), "a flying shot counts from when it is seen");
         Expect(Near(ShotFlight.Pose(0, 0, 0, 0, 0, 8, 0, 250000, true, 10 - origin).z, 2), "late joiners see it stuck");
 
+        // A crescent across 1.5 cells in 20 ms (75 cells/s), first seen
+        // already stopped point-blank at 8 ms: drawn from the hand over the
+        // minimum 0.09 s, at the bound's pace, then hidden at its stop.
+        Expect(ShotFlight.Launches(true, 8000), "a point-blank crescent first seen stopped still launches in a live room");
+        Expect(!ShotFlight.Launches(false, 8000), "but not one already over when the view joined");
+        Expect(ShotFlight.Launches(false, 0), "one still flying on joining is drawn");
+        Func<double, double, double> Launch = (s, end) => ShotFlight.LaunchTime(s, end, 20000, .09);
+        var leaving = ShotFlight.Pose(0, 0, 0, 0, 0, 75, 0, 8000, false, Launch(0, 8000), 20000);
+        Expect(leaving.shown && Near(leaving.z, 0), "it leaves from the hand");
+        var travelling = ShotFlight.Pose(0, 0, 0, 0, 0, 75, 0, 8000, false, Launch(.018, 8000), 20000);
+        Expect(travelling.shown && Near(travelling.z, .3), "it travels, slowed to the minimum: " + travelling.z);
+        Expect(!ShotFlight.Pose(0, 0, 0, 0, 0, 75, 0, 8000, false, Launch(.037, 8000), 20000).shown, "and goes at its stop");
+        var whole = ShotFlight.Pose(0, 0, 0, 0, 0, 75, 0, 0, false, Launch(.089, 0), 20000);
+        Expect(whole.shown && whole.z < 1.5 && whole.z > 1.45, "an unstopped one reaches its bound over the minimum");
+        Expect(Near(ShotFlight.Pose(0, 0, 0, 0, 0, 75, 0, 0, false, Launch(.5, 0), 20000).z, 1.5), "and holds there");
+        Expect(Near(ShotFlight.LaunchTime(.05, 0, 200000, .09), .05), "a flight longer than the minimum is drawn at its own pace");
+        Expect(Near(ShotFlight.LaunchTime(.05, 0, 0, .09), .05), "and one with no bound or stop too");
+
         Expect(ShotFlight.Released(true, 0), "a new flying shot is a release");
         Expect(!ShotFlight.Released(false, 0), "shots already there on joining are not");
         Expect(!ShotFlight.Released(true, 1), "nor is one first seen already stopped");
         Expect(double.IsPositiveInfinity(ShotFlight.StopSeconds(0)), "a flying shot has no stop");
 
-        Console.WriteLine(failures == 0 ? "PASS shot flight: server path, facing, stop, stuck, bound, late join, release" : "FAIL shot flight");
+        Console.WriteLine(failures == 0 ? "PASS shot flight: server path, facing, stop, stuck, bound, late join, crescent launch, release" : "FAIL shot flight");
         return failures == 0 ? 0 : 1;
     }
 }

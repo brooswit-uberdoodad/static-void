@@ -160,7 +160,23 @@ place(c,1,-1)
 shot=swing({ax:0,az:-1_000_000}); for (let i=0; i<4; i++) tick()
 shot=db.projectile.id.find(shot.id)
 assert.deepEqual([health(c),shot.stopped,swingRow().reason],[3,100_000n,'end'],'clear the other way')
+// Contact uses where targets are as it flies, not at release: C steps in
+// behind the wall after the release, before the first tick, and still isn't met.
+heal(); place(c,5,5)
+shot=swing(); place(c,1,1.6); for (let i=0; i<4; i++) tick()
+shot=db.projectile.id.find(shot.id)
+assert.deepEqual([health(c),strikes(),swingRow().reason],[4,[],'wall'],'stepping in behind the wall after the release is still safe')
 db.chunk.key.update({...db.chunk.key.find(key),payload:plain})
+
+// Without the wall: B steps into the path after the release, before the
+// first tick, and is met; stepping out of it the same way is a miss.
+heal(); place(b,5,5); place(c,5,6)
+shot=swing(); place(b,1,1); for (let i=0; i<4; i++) tick()
+assert.deepEqual([health(b),strikes()],[3,[B+' hit']],'a target that steps in after the release is met where it is as the crescent flies')
+heal(); place(b,1,1)
+shot=swing(); place(b,5,5); for (let i=0; i<4; i++) tick()
+shot=db.projectile.id.find(shot.id)
+assert.deepEqual([health(b),strikes(),shot.stopped,swingRow().reason],[4,[],100_000n,'end'],'and one that steps out before it arrives is missed')
 
 // Impact, the cause, the weapon and where it came from reach the reaction
 // roll: a mace (Impact 1) against B.
@@ -178,4 +194,4 @@ assert.equal(health(b),4,'nothing lands once the swinger has left')
 for (let i=0; i<8; i++) tick()
 assert.deepEqual([crescents().length,db.crescent.count()],[0,0],'and it is cleared away')
 
-console.log('PASS crescent: one crescent per swing, a projectile the room sees, no instant hit; near met on the first tick, far later, none beyond reach; Pierce 0/1/3 stop on the 1st/2nd/at reach; bounded at its reach or a wall for clients; a wall stops it and hides what is behind; each target once per crescent; Impact, cause and weapon on the reaction roll; leaving takes it away; spent crescents cleared and the clock stops')
+console.log('PASS crescent: one crescent per swing, a projectile the room sees, no instant hit; near met on the first tick, far later, none beyond reach; Pierce 0/1/3 stop on the 1st/2nd/at reach; bounded at its reach or a wall for clients; a wall stops it and hides what is behind; contact where targets are as it flies (stepping in after release is met, stepping out is missed, behind the wall still safe); each target once per crescent; Impact, cause and weapon on the reaction roll; leaving takes it away; spent crescents cleared and the clock stops')
