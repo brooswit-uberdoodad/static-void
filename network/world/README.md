@@ -156,8 +156,10 @@ chunks loaded around the room's players.
   buffered and winds up as the recovery ends; nothing repeats while held.
   `cancelAttack()` (focus or pointer lock lost) drops what is held or
   buffered; a released attack already winding up still lands. A reaction,
-  going down, leaving, a kit or grip change, holstering and a bash drop it
-  all. With a wind-up, the legacy `swingIntent` is a tap. The creature's
+  going down, leaving, a kit or grip change, holstering, a bash, and an item
+  move or drop that changes the weapon in hand (or its arc) drop it all, so
+  the tell and the strike always show the same weapon; moving other items
+  leaves it. With a wind-up, the legacy `swingIntent` is a tap. The creature's
   counter gets the same tell with the game's `counterWindupMicros`: the
   wind-up is replicated when a wound arms it, the creature holds still, and
   the strike lands at its end on the server's clock (a target who stepped

@@ -6,8 +6,9 @@
 // (a quick tap still shows it), a press during the swing or its recovery is
 // buffered and winds up as the recovery ends, one press during a tap's
 // wind-up is queued, nothing repeats while held, cancelAttack and every
-// interruption (a reaction, holstering, a kit change, a bash, leaving) drop
-// what is readied, the legacy swingIntent is a tap, and the creature's
+// interruption (a reaction, holstering, a kit change, a change of the weapon
+// in hand, a bash, leaving) drop what is readied, while moving other items
+// doesn't, the legacy swingIntent is a tap, and the creature's
 // counter is replicated as a wind-up before it lands on the server's clock,
 // where a step away makes it miss and a reaction cancels it.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/windup.test.cjs
@@ -196,6 +197,39 @@ assert.equal(attackOf(a).phase,'cancel','a kit change drops it')
 api.setKit(a,{kit:0}); api.setDrawn(a,{drawn:true}); release(a); run(500_000n)
 assert.equal(swingSeq(a),n,'nothing lands after switching back')
 
+// Changing the weapon in hand drops what is readied, released or buffered, so
+// the tell never shows one weapon and the strike lands with another; moving
+// something else in the backpack leaves it.
+const bow=itemAt('bow',1,3); assert.ok(bow,'the bow lies at 1,3')
+const sword=[...db.item.iter()].find(i=>i.owner===hex(a)&&i.slot==='kit0.mainHand')
+goTo(a,1,3); api.pickUp(a,{itemId:bow.id}); goTo(a,0,4)
+assert.match(db.item.id.find(bow.id).slot,/^pack:/,'the bow is in the backpack')
+later(); n=swingSeq(a)
+press(a); release(a)
+assert.equal(attackOf(a).phase,'release','a tap waits out its wind-up')
+api.moveItem(a,{itemId:bow.id,to:'kit0.mainHand'})
+assert.equal(attackOf(a).phase,'cancel','putting the bow in hand drops the released tap')
+run(500_000n)
+assert.equal(swingSeq(a),n,'and no swing lands')
+api.moveItem(a,{itemId:sword.id,to:'kit0.mainHand'}); api.setDrawn(a,{drawn:true})
+assert.equal(db.item.id.find(sword.id).slot,'kit0.mainHand','the sword is back in hand')
+later()
+press(a)
+const freeSlot='pack:'+[...Array(8).keys()].find(i=>![...db.item.iter()].some(it=>it.owner===hex(a)&&it.slot==='pack:'+i))
+api.moveItem(a,{itemId:bow.id,to:freeSlot})
+assert.equal(db.item.id.find(bow.id).slot,freeSlot,'the bow moved within the backpack')
+assert.equal(attackOf(a).phase,'windup','which leaves the held attack readied')
+release(a); run(250_000n)
+assert.equal(swingSeq(a),n+1,'and it still swings once')
+press(a)
+assert.ok(attackOf(a).delay>0n,'a press in the recovery is buffered')
+api.dropItem(a,{itemId:sword.id})
+assert.equal(attackOf(a).phase,'cancel','dropping the sword drops the buffered press')
+run(1_000_000n); release(a); run(500_000n)
+assert.equal(swingSeq(a),n+1,'and nothing more lands')
+api.pickUp(a,{itemId:sword.id}); api.moveItem(a,{itemId:sword.id,to:'kit0.mainHand'}); api.setDrawn(a,{drawn:true})
+assert.equal(db.item.id.find(sword.id).slot,'kit0.mainHand','the sword is back in hand')
+
 // A reaction interrupts: B's legacy swing (a tap) flinches A while A holds.
 later()
 const legacy=swingSeq(b)
@@ -249,8 +283,9 @@ goTo(a,0,0)
 run(600_000n)
 assert.deepEqual([creatureAttack().phase,creatureAttack().seq,health(a)],['strike',2,18],'it swings at the air')
 // A reaction cancels it: B taps the slime during its wind-up and flinches it.
+// A swings right to left (strafing left), so the blade meets the slime before B.
 goTo(b,2,1); goTo(a,1,0); later()
-press(a, east); release(a, east); run(200_000n)
+press(a, east, -1); release(a, east, -1); run(200_000n)
 assert.equal(creatureAttack().phase,'windup')
 press(b, south); release(b, south); rolls.push(0.6); run(200_000n)
 assert.equal(db.hitState.key.find('creature:alpha').state,'flinch','the slime flinches')
@@ -264,4 +299,4 @@ press(a, east)
 api.leave(a)
 assert.equal(attackOf(a),undefined,'leaving clears it')
 
-console.log('PASS windup: press shows and holds the wind-up, release commits one swing after the shortest wind-up, a tap still shows it, recovery buffering, one queued press, no repeat, cancelAttack, holster/kit/reaction/bash interrupts, legacy swingIntent as a tap, creature tell (holds still, lands on the clock, misses when dodged, cancelled by a reaction), leave')
+console.log('PASS windup: press shows and holds the wind-up, release commits one swing after the shortest wind-up, a tap still shows it, recovery buffering, one queued press, no repeat, cancelAttack, holster/kit/weapon-in-hand/reaction/bash interrupts (a backpack move leaves it), legacy swingIntent as a tap, creature tell (holds still, lands on the clock, misses when dodged, cancelled by a reaction), leave')

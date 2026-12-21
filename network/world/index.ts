@@ -1213,11 +1213,13 @@ export const moveItem = db.reducer({itemId:t.u64(), to:t.string()}, (ctx,{itemId
   if (!plan) return;
   const after = now.map(i => ({...i, slot:plan.find(c => c.id===i.id)?.slot ?? i.slot}));
   if (takesHands(ctx, actor.identity, after)) return;
+  const was = readied(ctx, actor);
   for (const c of plan) {
     const it = ctx.db.item.id.find(c.id)!;
     ctx.db.item.id.update({...it, slot:c.slot, scope:scopeFor(owner, c.slot, actor.roomId)});
   }
   refreshStance(ctx, actor.identity, actor.roomId);
+  weaponChanged(ctx, actor.identity, was);
 });
 
 // Put one of my items on the ground where I stand.
@@ -1227,9 +1229,24 @@ export const dropItem = db.reducer({itemId:t.u64()}, (ctx,{itemId}) => {
   const it = ctx.db.item.id.find(itemId);
   if (!it || it.owner!==hexOf(actor.identity)) return;
   const at = standing(ctx, actor);
+  const was = readied(ctx, actor);
   ctx.db.item.id.update({...it, roomId:actor.roomId, owner:'', slot:'', scope:actor.roomId, x:at.x, z:at.z});
   refreshStance(ctx, actor.identity, actor.roomId);
+  weaponChanged(ctx, actor.identity, was);
 });
+
+// The melee weapon a wind-up shows and its arc, '' with none: an item change
+// that alters it drops a readied, released or buffered attack, so the tell
+// never shows one weapon and the strike lands with another. Moving anything
+// else (a backpack item, armour) leaves it.
+function readied(ctx:Context, actor:Player):string {
+  const weapon = meleeWeapon(ctx, actor);
+  return weapon ? weapon + '/' + arcOf(sweepRules, holding(ctx, actor.identity)?.cleave ?? 0) : '';
+}
+function weaponChanged(ctx:Context, identity:Player['identity'], was:string) {
+  const now = ctx.db.player.identity.find(identity);
+  if (now && readied(ctx, now) !== was) dropAttack(ctx, playerKey(identity));
+}
 
 // Make another saved weapon kit active. Drawn stays as it was: switching a
 // holstered kit never draws it.
@@ -1570,9 +1587,12 @@ function strikeDue(ctx:Context, row:Attack) {
   const lease = actor && ctx.db.explorer.identity.find(actor.identity);
   const weapon = actor && meleeWeapon(ctx, actor);
   const now = ctx.timestamp.microsSinceUnixEpoch;
+  // The strike lands with the weapon and arc the wind-up showed, or not at all.
+  const arc = actor && arcOf(sweepRules, holding(ctx, actor.identity)?.cleave ?? 0);
   if (!actor || !lease || !weapon || !actor.health || actor.roomId !== row.roomId || now < lease.readyAt ||
+      weapon !== row.weapon || arc !== row.arc ||
       reactionOf(ctx, row.key) !== 'normal') { dropAttack(ctx, row.key); return; }
-  writeAttack(ctx, {...row, phase:'strike', weapon, strikeAt:0n, queued:0});
+  writeAttack(ctx, {...row, phase:'strike', strikeAt:0n, queued:0});
   swingNow(ctx, actor, lease, weapon, row.ax, row.az, row.strafe);
   // The buffered press winds up as the recovery ends.
   if (row.queued) {
