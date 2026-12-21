@@ -33,6 +33,7 @@ mergeInto(LibraryManager.library, {
           onSwings: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnSwings', JSON.stringify(frame || {})); },
           onBlocks: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnBlocks', JSON.stringify(frame || {})); },
           onStrikes: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnStrikes', JSON.stringify(frame || {})); },
+          onAttacks: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnAttacks', JSON.stringify(frame || {})); },
           onError: function (error) { SendMessage(gameObject, 'StaticVoidSession_OnError', String(error || 'session error')); }
         });
       } catch (error) { SendMessage(gameObject, 'StaticVoidSession_OnError', String(error)); }
@@ -130,6 +131,19 @@ mergeInto(LibraryManager.library, {
   StaticVoidSession_Swing: function (gameObjectPtr, sequence, ax, az, strafe) {
     var adapter = globalThis.StaticVoidSpacetimeBridge;
     if (adapter && typeof adapter.swingIntent === 'function') adapter.swingIntent(UTF8ToString(gameObjectPtr), sequence >>> 0, ax | 0, az | 0, strafe | 0);
+  },
+  StaticVoidSession_WindUp: function (gameObjectPtr, sequence, ax, az, strafe) {
+    var adapter = globalThis.StaticVoidSpacetimeBridge;
+    if (adapter && typeof adapter.windUp === 'function') adapter.windUp(UTF8ToString(gameObjectPtr), sequence >>> 0, ax | 0, az | 0, strafe | 0);
+  },
+  StaticVoidSession_ReleaseAttack: function (gameObjectPtr, sequence, ax, az, strafe) {
+    var adapter = globalThis.StaticVoidSpacetimeBridge;
+    if (adapter && typeof adapter.releaseAttack === 'function') adapter.releaseAttack(UTF8ToString(gameObjectPtr), sequence >>> 0, ax | 0, az | 0, strafe | 0);
+    else if (adapter && typeof adapter.swingIntent === 'function') adapter.swingIntent(UTF8ToString(gameObjectPtr), sequence >>> 0, ax | 0, az | 0, strafe | 0);
+  },
+  StaticVoidSession_CancelAttack: function (gameObjectPtr) {
+    var adapter = globalThis.StaticVoidSpacetimeBridge;
+    if (adapter && typeof adapter.cancelAttack === 'function') adapter.cancelAttack(UTF8ToString(gameObjectPtr));
   },
   StaticVoidSession_SetBlocking: function (gameObjectPtr, blocking, ax, az) {
     var adapter = globalThis.StaticVoidSpacetimeBridge;

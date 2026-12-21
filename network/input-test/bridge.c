@@ -51,3 +51,23 @@ int walk_count(void) { return walks; }
 unsigned int walk_sequence(void) { return sequence; }
 int walk_x(void) { return wx; }
 int walk_z(void) { return wz; }
+static int windups, releases, cancels, wax, waz, wstrafe, rax, raz, rstrafe;
+static unsigned int windup_seq, release_seq;
+void StaticVoidSession_WindUp(const char *name, unsigned int seq, int ax, int az, int strafe) {
+    windups++; windup_seq = seq; wax = ax; waz = az; wstrafe = strafe;
+}
+void StaticVoidSession_ReleaseAttack(const char *name, unsigned int seq, int ax, int az, int strafe) {
+    releases++; release_seq = seq; rax = ax; raz = az; rstrafe = strafe;
+}
+void StaticVoidSession_CancelAttack(const char *name) { cancels++; }
+int windup_count(void) { return windups; }
+unsigned int windup_sequence(void) { return windup_seq; }
+int windup_x(void) { return wax; }
+int windup_z(void) { return waz; }
+int windup_strafe(void) { return wstrafe; }
+int release_count(void) { return releases; }
+unsigned int release_sequence(void) { return release_seq; }
+int release_x(void) { return rax; }
+int release_z(void) { return raz; }
+int release_strafe(void) { return rstrafe; }
+int cancel_count(void) { return cancels; }
