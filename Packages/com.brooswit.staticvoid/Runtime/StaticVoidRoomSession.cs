@@ -23,6 +23,7 @@ namespace StaticVoid
         private StaticVoidHitState[] hits = Array.Empty<StaticVoidHitState>();
         private StaticVoidSwing[] swings = Array.Empty<StaticVoidSwing>();
         private StaticVoidBlock[] blocks = Array.Empty<StaticVoidBlock>();
+        private StaticVoidStrike[] strikes = Array.Empty<StaticVoidStrike>();
         // HoldGuard: what was last sent and when.
         private bool guardSent;
         private Vector3 guardFacingSent;
@@ -69,6 +70,12 @@ namespace StaticVoid
         /// BlocksChanged fires on every frame (a new block has a higher seq).
         public StaticVoidBlock[] Blocks => blocks;
         public event Action<StaticVoidBlockFrame> BlocksChanged;
+        /// Who each player's latest swing met and how it went, one row per
+        /// target in the order the blade met them (a server from before strike
+        /// rows sends none); StrikesChanged fires on every frame. A row's swing
+        /// is the StaticVoidSwing seq it belongs to.
+        public StaticVoidStrike[] Strikes => strikes;
+        public event Action<StaticVoidStrikeFrame> StrikesChanged;
         /// The NPCs resident in the room, whenever they change. A server
         /// without spawn lists never sends one.
         public event Action<StaticVoidNpcFrame> NpcsChanged;
@@ -156,6 +163,7 @@ namespace StaticVoid
             ClearHits();
             ClearSwings();
             ClearBlocks();
+            ClearStrikes();
             ClearNpcs();
 #if UNITY_WEBGL && !UNITY_EDITOR
             StaticVoidSessionBridge.JoinRoom(name, requestedRoomId);
@@ -402,6 +410,7 @@ namespace StaticVoid
             ClearHits();
             ClearSwings();
             ClearBlocks();
+            ClearStrikes();
             guardSent = false;
             if (world != null) world.ClearWorld(string.Empty);
             StateChanged?.Invoke(new StaticVoidRoomSnapshot { players = state.Players });
@@ -549,6 +558,26 @@ namespace StaticVoid
             if (frame.rows == null) frame.rows = Array.Empty<StaticVoidBlock>();
             blocks = frame.rows;
             BlocksChanged?.Invoke(frame);
+        }
+
+        public void StaticVoidSession_OnStrikes(string payload)
+        {
+            ApplyStrikes(JsonUtility.FromJson<StaticVoidStrikeFrame>(payload));
+        }
+
+        internal void ApplyStrikes(StaticVoidStrikeFrame frame)
+        {
+            if (!bridgeConnected || frame == null || string.IsNullOrEmpty(frame.roomId) || frame.roomId != roomId) return;
+            if (frame.rows == null) frame.rows = Array.Empty<StaticVoidStrike>();
+            strikes = frame.rows;
+            StrikesChanged?.Invoke(frame);
+        }
+
+        private void ClearStrikes()
+        {
+            if (strikes.Length == 0) return;
+            strikes = Array.Empty<StaticVoidStrike>();
+            StrikesChanged?.Invoke(new StaticVoidStrikeFrame { roomId = roomId, rows = strikes, initial = true });
         }
 
         private void ClearBlocks()

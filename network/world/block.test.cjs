@@ -110,6 +110,8 @@ assert.equal(stance(b).blocking,true,'a clean block keeps the guard')
 let blk=blockOf(b)
 assert.deepEqual({...blk,identity:'B'},{identity:'B',roomId:'alpha',seq:1,by:hex(a),cause:'swing',swing:row.seq,fromX:0,fromZ:4})
 assert.deepEqual(api.blocksInMyRoom(c).map(r=>r.seq),[1],'the room sees the block')
+const struck=()=>api.strikesInMyRoom(c).filter(r=>r.by===hex(a)).map(r=>r.target+' '+r.outcome+' '+r.swing)
+assert.deepEqual(struck(),['player:'+hex(b)+' blocked '+row.seq],'the strike row says the shield took it')
 // The next strike is a new block; each strike counts once.
 row=swing(a,north)
 assert.equal(blockOf(b).seq,2); assert.equal(blockOf(b).swing,row.seq)
@@ -119,6 +121,7 @@ guard(b,{ax:1_000_000,az:-1_000_000})
 row=swing(a,north); assert.equal(blockOf(b).seq,3); assert.equal(health(b),20)
 guard(b,east)
 row=swing(a,north); assert.equal(health(b),19,'from the side, outside the arc, it lands')
+assert.deepEqual(struck(),['player:'+hex(b)+' hit '+row.seq],'a strike that lands is a hit')
 assert.equal(blockOf(b).seq,3)
 
 // From behind: the shield faces north, away from A, and the strike lands.
@@ -196,4 +199,4 @@ assert.equal(health(b),hp-1,'a counter from behind lands'); assert.equal(blockOf
 // Leaving clears the block row. (A game without meleeBlockArc blocks
 // nothing: reactions.test.cjs raises its shields that way.)
 api.leave(b); assert.equal(blockOf(b),undefined,'leaving clears the block row'); assert.equal(facing(b),undefined,'and the facing')
-console.log('PASS block: front strike into a raised shield blocks (no damage, no reaction, guard kept, one block row per strike), inside vs outside the arc, behind, lowered and no facing land, the one-argument setBlocking keeps working with no facing, flinch/stagger/knockdown break the guard and refuse raising it until recovery, creature counter front and behind, arrows never blocked, leave')
+console.log('PASS block: front strike into a raised shield blocks (no damage, no reaction, guard kept, one block row per strike, a blocked strike row), inside vs outside the arc, behind, lowered and no facing land, the one-argument setBlocking keeps working with no facing, flinch/stagger/knockdown break the guard and refuse raising it until recovery, creature counter front and behind, arrows never blocked, leave')

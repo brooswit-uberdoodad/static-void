@@ -138,8 +138,13 @@ chunks loaded around the room's players.
   geometry. View `swings_in_my_room`: each player's latest swing (`seq`,
   `side` rl or lr, `arc`, `stop` in degrees along the sweep, `reason` pierce,
   wall or end, the facing, `hits`, `weapon`) so every client animates the
-  confirmed swing. `sweep.test.cjs` checks the geometry; `swings.test.cjs`
-  runs the reducer with `fixtures/sweep-rules.ts`.
+  confirmed swing. View `strikes_in_my_room`: who each player's latest swing
+  met, one row per target in blade order (`by`, `swing` the swing's `seq`,
+  `place` from 0, `target` creature, npc:KEY or player:HEX, `outcome` hit,
+  kill or blocked, where it stood and its feet `y`), so impact effects show on the real
+  targets; a miss leaves none, and the swing row's shape is unchanged.
+  `sweep.test.cjs` checks the geometry; `swings.test.cjs` runs the reducer
+  with `fixtures/sweep-rules.ts`.
 * View `hit_states_in_my_room`: each target's latest reaction in the room
   (`target` creature or player, `who`, `by`, `state`, `cause`, a `seq` that
   goes up with each new reaction or shove, its `duration` and where the hit
@@ -223,7 +228,8 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   `HoldGuard(held, facing)` (call every frame with the block input: it sends
   the facing again as the player turns and asks again after a reaction broke
   the guard), `TryStance`, `HandsFree` and `Blocking`; with melee blocking,
-  `Blocks` and `BlocksChanged` (only when the adapter passes `onBlocks`). For reactions it has `SendBash(sequence,
+  `Blocks` and `BlocksChanged` (only when the adapter passes `onBlocks`). With the melee sweep, `Strikes` and
+  `StrikesChanged` (only when the adapter passes `onStrikes`). For reactions it has `SendBash(sequence,
   facing)`, `Hits`, `TryHit` and `HitsChanged` (only for a game whose adapter
   passes `onHits`); `StaticVoidCharacterDriver` plays a new reaction as the
   rig's `flinch`, `stagger` or `knockdown` clip (a knockdown held for as long

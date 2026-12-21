@@ -32,6 +32,7 @@ mergeInto(LibraryManager.library, {
           onHits: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnHits', JSON.stringify(frame || {})); },
           onSwings: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnSwings', JSON.stringify(frame || {})); },
           onBlocks: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnBlocks', JSON.stringify(frame || {})); },
+          onStrikes: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnStrikes', JSON.stringify(frame || {})); },
           onError: function (error) { SendMessage(gameObject, 'StaticVoidSession_OnError', String(error || 'session error')); }
         });
       } catch (error) { SendMessage(gameObject, 'StaticVoidSession_OnError', String(error)); }

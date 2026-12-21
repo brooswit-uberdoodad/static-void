@@ -197,6 +197,32 @@ namespace StaticVoid
         public double fromX, fromZ;
     }
 
+    /// One target a player's latest confirmed swing met (sweep order), for
+    /// impact effects. by: the swinger's identity; swing: the StaticVoidSwing
+    /// seq it belongs to; place: its order along the blade, from 0; target:
+    /// "creature" (the room's creature), "npc:KEY" or "player:IDENTITY";
+    /// outcome: "hit" (it took the blow and lived), "kill" (the blow took its
+    /// last health) or "blocked" (a raised shield took it); x, z: where it
+    /// stood, in world cells, and y its feet height, so an effect lands on the
+    /// right floor with no model to anchor it. A swing that met nobody has no
+    /// rows.
+    [Serializable]
+    public struct StaticVoidStrike
+    {
+        public string roomId, by, target, outcome;
+        public uint swing, place;
+        public double x, y, z;
+    }
+
+    [Serializable]
+    public sealed class StaticVoidStrikeFrame
+    {
+        public string roomId;
+        public StaticVoidStrike[] rows;
+        /// The room's first frame: its strikes already happened, not new ones.
+        public bool initial;
+    }
+
     [Serializable]
     public sealed class StaticVoidBlockFrame
     {

@@ -37,6 +37,10 @@ type UnityCallbacks = {
   // the swing it was, where from): StaticVoidRoomSession.ApplyBlocks. seq goes
   // up with each block; initial as for onHits.
   onBlocks?: (frame: { roomId: string; rows: unknown[]; initial: boolean }) => void;
+  // Who each player's latest swing met and how it went (hit, kill, blocked):
+  // StaticVoidRoomSession.ApplyStrikes. Rows carry the swing's seq; initial as
+  // for onHits.
+  onStrikes?: (frame: { roomId: string; rows: unknown[]; initial: boolean }) => void;
   onError: (error: unknown) => void;
 };
 
@@ -58,6 +62,8 @@ type Session = {
   swings?: SubscriptionHandle;
   // Optional too: a world server from before melee blocking has no block view.
   blocks?: SubscriptionHandle;
+  // Optional too: a world server from before strike rows has no strike view.
+  strikes?: SubscriptionHandle;
   stopWindow?: () => void;
   callbacks: UnityCallbacks;
   watched?: boolean;
@@ -75,6 +81,9 @@ type Session = {
   blocksQueued?: boolean;
   blocksWatched?: boolean;
   blocksInitial?: boolean;
+  strikesQueued?: boolean;
+  strikesWatched?: boolean;
+  strikesInitial?: boolean;
   live: () => boolean;
   identity: string;
   ready?: (kind: 'movement' | 'action') => boolean;
@@ -333,6 +342,58 @@ function unsubscribeBlocks(session?: Session) {
   if (!session || !handle) return;
   session.blocks = undefined;
   try { if (!handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
+}
+
+// Who swings met: one frame per committed transaction, like swings.
+type StrikeRow = { id: string; roomId: string; by: string; swing: number; place: number; target: string; outcome: string; x: number; z: number; y?: number };
+type StrikeTable = { iter(): Iterable<StrikeRow>; onInsert(f: () => void): void; onDelete(f: () => void): void; onUpdate?(f: () => void): void };
+const strikeTable = (session: Session) => (session.connection.db as unknown as { strikesInMyRoom?: StrikeTable }).strikesInMyRoom;
+function emitStrikes(session: Session) {
+  if (!session.live() || session.strikesQueued || !session.callbacks.onStrikes) return;
+  session.strikesQueued = true;
+  queueMicrotask(() => {
+    session.strikesQueued = false;
+    const table = strikeTable(session);
+    if (!session.live() || !table) return;
+    const rows = [...table.iter()].map(row => ({
+      roomId: row.roomId, by: row.by, swing: row.swing, place: row.place,
+      target: row.target, outcome: row.outcome, x: row.x, z: row.z, y: row.y ?? 0,
+    }));
+    const initial = !!session.strikesInitial;
+    session.strikesInitial = false;
+    session.callbacks.onStrikes?.({ roomId: session.roomId, rows, initial });
+  });
+}
+
+function unsubscribeStrikes(session?: Session) {
+  const handle = session?.strikes;
+  if (!session || !handle) return;
+  session.strikes = undefined;
+  try { if (!handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
+}
+
+// Only for a game that shows strikes (onStrikes), on its own subscription.
+function subscribeStrikes(session: Session, current: () => boolean) {
+  unsubscribeStrikes(session);
+  if (!session.callbacks.onStrikes || !strikeTable(session)) return;
+  try {
+    session.strikes = session.connection.subscriptionBuilder()
+      .onApplied(() => {
+        if (!current()) return;
+        const table = strikeTable(session);
+        if (!session.strikesWatched && table) {
+          session.strikesWatched = true;
+          const changed = () => emitStrikes(session);
+          table.onInsert(changed);
+          table.onDelete(changed);
+          table.onUpdate?.(changed);
+        }
+        session.strikesInitial = true;
+        emitStrikes(session);
+      })
+      .onError(() => { /* older world server: no strike rows */ })
+      .subscribe(['SELECT * FROM strikes_in_my_room']);
+  } catch { session.strikes = undefined; }
 }
 
 // Only for a game that shows blocks (onBlocks), on its own subscription.
@@ -627,7 +688,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       active.delete(key);
       const session = sessions.get(key);
       sessions.delete(key);
-      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); session?.subscription?.unsubscribe(); }
+      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); session?.subscription?.unsubscribe(); }
       finally { socket?.disconnect(); }
     }
     active.set(key, stop);
@@ -749,6 +810,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       unsubscribeNpcs(session);
       unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session);
       unsubscribeBlocks(session);
+      unsubscribeStrikes(session);
       session.subscription?.unsubscribe();
       session.subscription = session.connection.subscriptionBuilder().onApplied(() => {
         if (!current()) return;
@@ -765,6 +827,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       subscribeHits(session, current);
       subscribeSwings(session, current);
       subscribeBlocks(session, current);
+      subscribeStrikes(session, current);
       const intent = session.resumed ? 'resume' : session.callbacks.onlineAction ?? 'join';
       const reducers = session.connection.reducers as typeof session.connection.reducers & {
         playHere?: (args: { roomId: string }) => Promise<void> };
