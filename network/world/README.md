@@ -313,10 +313,27 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   busy on the way, falls and can't mantle again until it lands. While a
   player mantles, the server refuses `setDrawn`, `setKit` and `moveItem`
   changes that would fill their hands (holstering still works). The motion row adds `grip` (0 nothing, 1 to 4
-  mantling toward +x, -x, +z, -z, 5 spent), and the shot eye follows it.
+  mantling toward +x, -x, +z, -z, 5 spent, 6 to 9 climbing), and the shot eye follows it.
   `StaticVoidWalk.Move` predicts it with the same hands (`HandsFree`), and
   `WalkParity` checks the mantle cases and wandering among one- to four-cube
   walls in `jump.test.cjs`.
+* Climbing tagged faces: pushing into a block's climbable face (catalog
+  `climb`) with jump held climbs it, from the floor or caught in the air, if
+  the hands are free and the walker isn't crouched. It rises at 3 cells/s in
+  place against the face (grip 6 to 9, toward +x, -x, +z, -z) as long as the
+  tagged surface goes on over the body, through tagged blocks stacked on each
+  other, and stops a cube under the surface's top or at a ceiling over its
+  own cells. Once a ledge is in mantle reach with room for the standing body,
+  the climb tops out as a mantle, with the mantle's headroom checks, so a
+  tagged wall of any height can be climbed and a blocked top never can.
+  Releasing jump, pushing any other way, crouching or busy hands let go: the
+  walker falls, spent, and can't grab again until it lands. Untagged walls
+  keep the jump-plus-mantle limit of three cubes. The same hands rule holds
+  as for a mantle (no drawing while climbing), and `StaticVoidWalk.Move`
+  predicts it. `climb.test.cjs` checks a five-cube tagged wall beside a plain
+  one, letting go, blocked tops, ceilings, stacked and ending surfaces, the
+  tower's outer wall and wandering among tagged and plain walls, and
+  `WalkParity` checks its cases.
 * The original cardinal step, `moveIntent({dx,dy})`, still works, one cell per
   100 ms, and puts the player at the cell centre. The client uses it only
   against a server that sends no motion rows. The browser adapter subscribes
@@ -400,7 +417,11 @@ where you arrive. That guarantees a walking route from the entrance to the top.
   `floor` (a slab just under its cube) or `ramp` (rises one cube over its own
   cell toward the side its turns face), with `halfX`/`halfZ` 0 and `rgb` for
   their colour. A shaped object is only for towers, and a tower uses only
-  shaped objects.
+  shaped objects. A `block` may tag sides climbable with `climb`: some of
+  `"n"`, `"e"`, `"s"` and `"w"` in its own frame (north is +z), each once,
+  turned with the block (a quarter turn takes north to west, as ramps turn).
+  `climbRgb` colours those faces (0: a darker `rgb`). A ladder, vines or a
+  brick face is a block with its open side tagged; untagged walls stay walls.
 * Chunk payloads gain `cubes: [{id,x,y,z,turns}]` (only when a chunk has
   some, so other worlds keep their exact payloads) and a `tower` region with
   its ground height `base`, `storeys` and `storeyHeight`.

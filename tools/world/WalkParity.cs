@@ -1,6 +1,7 @@
 // The client's StaticVoidWalk must land exactly where the server's walk.ts
-// does. Usage: WalkParity.exe CASES [TOWER_CASES [JUMP_CASES]] (written by
-// network/world/walk.test.cjs, tower.test.cjs and jump.test.cjs).
+// does. Usage: WalkParity.exe CASES [TOWER_CASES [JUMP_CASES [CLIMB_CASES]]]
+// (written by network/world/walk.test.cjs, tower.test.cjs, jump.test.cjs and
+// climb.test.cjs).
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -19,7 +20,7 @@ static class WalkParity
         int cases = 0, ticks = 0, failures = 0, reach = 0, questions = 0, climbs = 0, moves = 0;
         double vy0 = 0;
         bool crouch0 = false, hands = true;
-        int grip0 = 0, mantles = 0;
+        int grip0 = 0, mantles = 0, climbing = 0;
         var columns = new Dictionary<long, WalkColumn>();
         Func<int, int, WalkColumn> column = (cx, cz) => { WalkColumn c; return columns.TryGetValue(((long)cx << 32) ^ (uint)cz, out c) ? c : null; };
         var loaded = new HashSet<long>();
@@ -39,7 +40,8 @@ static class WalkParity
                         new WalkColumn { Base = Number(part[3]), Spans = new List<WalkSpan>() };
                     break;
                 case "sp":
-                    column(int.Parse(part[1]), int.Parse(part[2])).Spans.Add(new WalkSpan { Lo = Number(part[3]), Hi = Number(part[4]) });
+                    column(int.Parse(part[1]), int.Parse(part[2])).Spans.Add(new WalkSpan { Lo = Number(part[3]), Hi = Number(part[4]),
+                        Climb = part.Length > 5 ? int.Parse(part[5]) : 0 });
                     break;
                 case "rp":
                     column(int.Parse(part[1]), int.Parse(part[2])).Spans.Add(new WalkSpan { Lo = Number(part[3]), Hi = Number(part[4]), Ramp = true,
@@ -68,6 +70,7 @@ static class WalkParity
                     StaticVoidWalk.Move(ref x0, ref z0, ref y0, ref vy0, ref crouch0, ref grip0, int.Parse(part[1]), int.Parse(part[2]), int.Parse(part[3]), blocked, column, hands);
                     moves++;
                     if (grip0 >= 1 && grip0 <= 4) mantles++;
+                    if (StaticVoidWalk.Climbing(grip0)) climbing++;
                     double ex = Number(part[4]), ez = Number(part[5]), ey = Number(part[6]), evy = Number(part[7]);
                     bool ec = part[8] == "1";
                     int eg = part.Length > 9 ? int.Parse(part[9]) : 0;
@@ -109,7 +112,8 @@ static class WalkParity
         if (args.Length > 1 && climbs == 0) { Console.WriteLine("FAIL walk parity: no climb ticks"); return 1; }
         if (args.Length > 2 && moves == 0) { Console.WriteLine("FAIL walk parity: no jump/crouch ticks"); return 1; }
         if (args.Length > 2 && mantles == 0) { Console.WriteLine("FAIL walk parity: no mantling ticks"); return 1; }
-        Console.WriteLine("PASS walk parity: " + ticks + " ticks, " + climbs + " climb ticks, " + moves + " jump/crouch ticks (" + mantles + " mantling) in " + cases + " cases and " + questions + " held questions match walk.ts exactly");
+        if (args.Length > 3 && climbing == 0) { Console.WriteLine("FAIL walk parity: no ticks on a tagged face"); return 1; }
+        Console.WriteLine("PASS walk parity: " + ticks + " ticks, " + climbs + " climb ticks, " + moves + " jump/crouch ticks (" + mantles + " mantling, " + climbing + " on tagged faces) in " + cases + " cases and " + questions + " held questions match walk.ts exactly");
         return 0;
     }
 }

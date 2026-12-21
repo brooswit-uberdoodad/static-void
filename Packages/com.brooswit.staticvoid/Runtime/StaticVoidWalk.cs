@@ -5,12 +5,14 @@ namespace StaticVoid
 {
     /// The part of a cell's column one tower object fills, from Lo up to Hi
     /// (walk.ts Span). A ramp's top runs from Lo at its low edge to Lo + 1 at
-    /// the edge it faces (Dx, Dz); (X, Z) is its cell.
+    /// the edge it faces (Dx, Dz); (X, Z) is its cell. Climb: the block's
+    /// climbable faces (StaticVoidWalk.ClimbFaces), 0 for none.
     public struct WalkSpan
     {
         public double Lo, Hi;
         public bool Ramp;
         public double X, Z, Dx, Dz;
+        public int Climb;
     }
 
     /// A cell inside a tower: the height of its ground and the spans over it
@@ -229,12 +231,44 @@ namespace StaticVoid
         /// whole way: busy hands let go) and
         /// the body fits on the ledge and on the way up: three cubes with a
         /// jump, never four. grip: 0 nothing, 1 to 4 mantling toward +x, -x,
-        /// +z, -z, Spent after a mantle that couldn't finish (until it lands).
+        /// +z, -z, Spent after a mantle that couldn't finish (until it lands),
+        /// ClimbGrip + 1 to 4 climbing a tagged face (below).
         public const int Hold = 4;
         public const double MantleReach = 2;
         public const double MantleSpeed = 5;
         public const int Spent = 5;
         static readonly int[] DirX = { 0, 1, -1, 0, 0 }, DirZ = { 0, 0, 0, 1, -1 };
+
+        /// Climbing tagged faces (walk.ts): pushing into a climbable face with
+        /// jump held and free hands climbs it at ClimbSpeed, grip ClimbGrip + 1 to
+        /// 4 (toward +x, -x, +z, -z), to a cube under the surface's top or a
+        /// ceiling, topping out as a mantle where a ledge with room is in
+        /// reach. Releasing jump, pushing elsewhere, ducking or busy hands let
+        /// go (Spent until it lands).
+        public const int ClimbGrip = Spent;
+        public const double ClimbSpeed = 3;
+        public static bool Climbing(int grip) { return grip > ClimbGrip && grip <= ClimbGrip + 4; }
+        /// Mantling or climbing: the feet are where the row says, not reseated.
+        public static bool Clinging(int grip) { return (grip >= 1 && grip <= 4) || Climbing(grip); }
+        // The face of the next cell a walker moving toward direction d touches.
+        static readonly int[] Facing = { 0, 2, 1, 8, 4 };
+
+        /// walk.ts climbFaces: a block's climbable sides ("n" +z, "e" +x,
+        /// "s" -z, "w" -x in its own frame) turned by turns, as WalkSpan.Climb
+        /// bits (1 +x, 2 -x, 4 +z, 8 -z). A quarter turn takes (dx, dz) to (-dz, dx).
+        public static int ClimbFaces(IEnumerable<string> sides, int turns)
+        {
+            var mask = 0;
+            if (sides == null) return 0;
+            foreach (var side in sides)
+            {
+                int dx = side == "e" ? 1 : side == "w" ? -1 : 0, dz = side == "n" ? 1 : side == "s" ? -1 : 0;
+                if (dx == 0 && dz == 0) continue;
+                for (var i = 0; i < (turns & 3); i++) { var t = dx; dx = -dz; dz = t; }
+                mask |= dx > 0 ? 1 : dx < 0 ? 2 : dz > 0 ? 4 : 8;
+            }
+            return mask;
+        }
 
         public static bool ValidAct(int act) { return act >= 0 && act <= (Jump | Duck | Hold); }
 
@@ -326,6 +360,71 @@ namespace StaticVoid
             return false;
         }
 
+        // walk.ts surface: the top of the tagged surface the walker touches
+        // toward d, run up through climbable faces stacked on it.
+        static bool Surface(Func<int, int, WalkColumn> columns, double x, double z, double f, double h, int d, out double top)
+        {
+            top = 0;
+            int dx = DirX[d], dz = DirZ[d];
+            var k = dx != 0 ? CellOf(x + dx * (Radius + 2 * Edge)) : CellOf(x);
+            var j = dz != 0 ? CellOf(z + dz * (Radius + 2 * Edge)) : CellOf(z);
+            if (k == CellOf(x) && j == CellOf(z)) return false;
+            var centre = columns(CellOf(x), CellOf(z));
+            var parts = new List<KeyValuePair<double, double>>();
+            int from = dx != 0 ? CellOf(z - Radius + Edge) : CellOf(x - Radius + Edge);
+            int to = dx != 0 ? CellOf(z + Radius - Edge) : CellOf(x + Radius - Edge);
+            for (var c = from; c <= to; c++)
+            {
+                var col = dx != 0 ? columns(k, c) : columns(c, j);
+                if (col == null) continue;
+                var shift = centre != null ? 0 : -col.Base;
+                foreach (var s in col.Spans)
+                    if (s.Climb != 0 && (s.Climb & Facing[d]) != 0) parts.Add(new KeyValuePair<double, double>(s.Lo + shift, s.Hi + shift));
+            }
+            parts.Sort((a, b) => a.Key != b.Key ? a.Key.CompareTo(b.Key) : a.Value.CompareTo(b.Value));
+            var found = false;
+            foreach (var p in parts)
+            {
+                if (!found) { if (p.Key < f + h && p.Value > f) { top = p.Value; found = true; } }
+                else if (p.Key <= top) top = Math.Max(top, p.Value);
+            }
+            return found;
+        }
+
+        // walk.ts toward: the direction the input pushes into a touched face.
+        static int Toward(Func<int, int, WalkColumn> columns, double x, double z, double f, int mx, int mz)
+        {
+            double top;
+            int dx = mx > 0 ? 1 : mx < 0 ? 2 : 0, dz = mz > 0 ? 3 : mz < 0 ? 4 : 0;
+            if (dx != 0 && Surface(columns, x, z, f, Body, dx, out top)) return dx;
+            if (dz != 0 && Surface(columns, x, z, f, Body, dz, out top)) return dz;
+            return 0;
+        }
+
+        // walk.ts clamber: one tick on a tagged face toward d.
+        static void Clamber(Func<int, int, WalkColumn> columns, ref double y, ref double vy, ref int grip,
+            double x, double z, int d, Func<int, int, bool> solid)
+        {
+            double top, t, floor, ceiling;
+            bool hit;
+            if (!Surface(columns, x, z, y, Body, d, out top)) { vy = -1 / Grid; grip = Spent; return; }
+            if (Ledge(columns, x, z, y, d, y, solid, out t))
+            {
+                var rise = Math.Min(t, Quantize(y + MantleSpeed * TickSeconds));
+                vy = rise == t ? 0 : MantleSpeed;
+                y = rise;
+                grip = d;
+                return;
+            }
+            var f = Math.Min(Quantize(y + ClimbSpeed * TickSeconds), Quantize(top - 1));
+            Around(columns, x, z, y, Body, out floor, out ceiling, out hit);
+            if (f + Body > ceiling) f = Math.Floor((ceiling - Body) * Grid) / Grid;
+            if (f < y) f = y;
+            vy = f > y ? ClimbSpeed : 0;
+            y = f;
+            grip = ClimbGrip + d;
+        }
+
         /// One tick of walking, jumping and crouching, as the server's
         /// stepIntent (walk.ts move). On a surface it walks as Climb with the
         /// body's height and speed; a jump, or a walker with nothing under it,
@@ -345,6 +444,15 @@ namespace StaticVoid
             double floor, ceiling;
             bool hit;
             double t;
+            if (Climbing(grip))
+            {
+                // Still holding on: jump held, pushing toward the face, hands free.
+                var cd = grip - ClimbGrip;
+                if (!hands || (act & Hold) == 0 || (act & Duck) != 0 || (double)mx * DirX[cd] + (double)mz * DirZ[cd] <= 0)
+                { vy = -1 / Grid; grip = Spent; return; }
+                Clamber(columns, ref y, ref vy, ref grip, x, z, cd, solid);
+                return;
+            }
             if (grip >= 1 && grip <= 4)
             {
                 int gx = DirX[grip], gz = DirZ[grip];
@@ -385,6 +493,12 @@ namespace StaticVoid
                 Around(columns, x, z, y, h, out floor, out ceiling, out hit);
                 if (hit || floor < y - StepDown) y = Reseat(columns, x, z, y, h);
             }
+            // Pushing into a tagged face with jump held: climb it.
+            if (!air && grip == 0 && (act & Hold) != 0 && !crouch && hands)
+            {
+                var td = Toward(columns, x, z, y, mx, mz);
+                if (td != 0) { Clamber(columns, ref y, ref vy, ref grip, x, z, td, solid); return; }
+            }
             if (!air && (act & Jump) != 0 && !crouch) { air = true; vy = JumpSpeed; }
             if (!air)
             {
@@ -407,6 +521,13 @@ namespace StaticVoid
                 if (d != 0 && grip == 0 && (act & Hold) != 0 && !crouch && hands)
                 {
                     var from = Reframe(columns, x0, z0, nx, nz, y);
+                    double top;
+                    if (Surface(columns, nx, nz, from, Body, d, out top))
+                    {
+                        x = nx; z = nz; y = from;
+                        Clamber(columns, ref y, ref vy, ref grip, x, z, d, solid);
+                        return;
+                    }
                     if (Ledge(columns, nx, nz, from, d, from + StepUp, solid, out t))
                     {
                         var rise = Math.Min(t, Quantize(from + MantleSpeed * TickSeconds));

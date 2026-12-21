@@ -5,7 +5,7 @@
 import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx} from 'spacetimedb/server';
 import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, towersOf, surfaceOf, heightAt, reach, rooms, seedFor, spawnsIn} from './survey';
 import {resident, type SpawnRow, type Stance} from './spawns';
-import {climb, move, cellOf, validInput, validAct, refill, held, reseat, floors, BODY, CROUCH, INPUT_SCALE, TICK_MICROS, BUDGET_MICROS, type Columns} from './walk';
+import {climb, move, cellOf, validInput, validAct, refill, held, reseat, floors, clinging, BODY, CROUCH, INPUT_SCALE, TICK_MICROS, BUDGET_MICROS, type Columns} from './walk';
 import {type Defs, type Held, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells} from './items';
 import {type Shot, type Target, type Vec, checkShot, aimOf, fly, flightTime, space, terrain, eyeOf, MUZZLE} from './arrow';
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type State,
@@ -248,12 +248,12 @@ function handsFree(ctx:Context, identity:Player['identity']):boolean {
   return ctx.db.stance.identity.find(identity)?.handsFree ?? true;
 }
 
-// A player rising onto a ledge keeps their hands on it: a stance or item change
-// that would take the hands while they mantle (grip 1 to 4) is refused, so
-// nobody finishes a climb with a weapon drawn. Holstering still works.
+// A player rising onto a ledge or climbing a tagged face keeps their hands on
+// it: a stance or item change that would take the hands while they cling
+// (walk.ts clinging: grip 1 to 4 or 6 to 9) is refused, so nobody finishes a
+// climb with a weapon drawn. Holstering still works.
 function takesHands(ctx:Context, identity:Player['identity'], items:Held[], change:Partial<typeof noStance> = {}):boolean {
-  const g = ctx.db.motion.identity.find(identity)?.grip ?? 0;
-  if (g < 1 || g > 4) return false;
+  if (!clinging(ctx.db.motion.identity.find(identity)?.grip ?? 0)) return false;
   const next = {...noStance, ...(ctx.db.stance.identity.find(identity) ?? {}), ...change};
   return !hands(defs, items, next).handsFree;
 }
@@ -1126,8 +1126,10 @@ export const bashIntent = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32()},
   if (!actor.health || now < lease.readyAt || !Number.isInteger(ax) || !Number.isInteger(az) ||
       Math.abs(ax) > 1_000_000 || Math.abs(az) > 1_000_000) return;
   const m = ctx.db.motion.identity.find(actor.identity);
-  // In the air (a jump) there is no kick; a walker without vertical speed is on the ground.
-  const grounded = !m || m.vy === 0;
+  // In the air (a jump) there is no kick, nor with hands on a wall or ledge
+  // (walk.ts clinging: a mantle, or a climb stopped at a capped face with no
+  // vertical speed). Otherwise a walker without vertical speed is on the ground.
+  const grounded = !m || (m.vy === 0 && !clinging(m.grip));
   const stance = ctx.db.stance.identity.find(actor.identity);
   const kind = bashKind(!!stance?.blocking, grounded);
   if (!kind) return;

@@ -25,6 +25,10 @@ namespace StaticVoid
         /// face. Empty for a flat tile. rgb colours the cube's faces.
         public string shape;
         public int height, rgb;
+        /// A block's climbable sides, "n", "e", "s" and "w" in its own frame
+        /// (walk.ts climbFaces), drawn in climbRgb (0: a darker rgb).
+        public string[] climb;
+        public int climbRgb;
     }
     [Serializable] public sealed class WorldCatalog
     {
@@ -352,7 +356,7 @@ namespace StaticVoid
 
         static WalkSpan SpanOf(TileDefinition d, WorldCube c)
         {
-            if (d.shape == "block") return new WalkSpan { Lo = c.y, Hi = c.y + d.height };
+            if (d.shape == "block") return new WalkSpan { Lo = c.y, Hi = c.y + d.height, Climb = StaticVoidWalk.ClimbFaces(d.climb, c.turns) };
             if (d.shape == "floor") return new WalkSpan { Lo = c.y - StaticVoidWalk.Slab, Hi = c.y };
             return new WalkSpan { Lo = c.y, Hi = c.y + 1, Ramp = true, X = c.x, Z = c.z,
                 Dx = Rise[c.turns & 3, 0], Dz = Rise[c.turns & 3, 1] };
@@ -438,17 +442,23 @@ namespace StaticVoid
                 }
                 float lo = d.shape == "block" ? c.y : c.y - (float)StaticVoidWalk.Slab;
                 float hi = d.shape == "block" ? c.y + d.height : c.y;
+                // Climbable faces stand out: their own colour, or a darker one.
+                var climb = d.shape == "block" ? StaticVoidWalk.ClimbFaces(d.climb, c.turns) : 0;
+                var climbColor = d.climbRgb != 0
+                    ? new Color(((d.climbRgb >> 16) & 255) / 255f, ((d.climbRgb >> 8) & 255) / 255f, (d.climbRgb & 255) / 255f)
+                    : Shade(color, .5f);
+                Color Side(int bit, float k) => (climb & bit) != 0 ? Shade(climbColor, k) : Shade(color, k);
                 if (!Covered(c.x, c.z, hi, hi + .001f) || d.shape != "block")
                     Face(new Vector3(x0, hi, z0), new Vector3(x0, hi, z1), new Vector3(x1, hi, z1), new Vector3(x1, hi, z0), Vector3.up, color);
                 Face(new Vector3(x0, lo, z0), new Vector3(x1, lo, z0), new Vector3(x1, lo, z1), new Vector3(x0, lo, z1), Vector3.down, Shade(color, .6f));
                 if (!Covered(c.x + 1, c.z, lo, hi))
-                    Face(new Vector3(x1, lo, z0), new Vector3(x1, lo, z1), new Vector3(x1, hi, z1), new Vector3(x1, hi, z0), Vector3.right, Shade(color, .85f));
+                    Face(new Vector3(x1, lo, z0), new Vector3(x1, lo, z1), new Vector3(x1, hi, z1), new Vector3(x1, hi, z0), Vector3.right, Side(1, .85f));
                 if (!Covered(c.x - 1, c.z, lo, hi))
-                    Face(new Vector3(x0, lo, z0), new Vector3(x0, hi, z0), new Vector3(x0, hi, z1), new Vector3(x0, lo, z1), Vector3.left, Shade(color, .85f));
+                    Face(new Vector3(x0, lo, z0), new Vector3(x0, hi, z0), new Vector3(x0, hi, z1), new Vector3(x0, lo, z1), Vector3.left, Side(2, .85f));
                 if (!Covered(c.x, c.z + 1, lo, hi))
-                    Face(new Vector3(x0, lo, z1), new Vector3(x1, lo, z1), new Vector3(x1, hi, z1), new Vector3(x0, hi, z1), Vector3.forward, Shade(color, .75f));
+                    Face(new Vector3(x0, lo, z1), new Vector3(x1, lo, z1), new Vector3(x1, hi, z1), new Vector3(x0, hi, z1), Vector3.forward, Side(4, .75f));
                 if (!Covered(c.x, c.z - 1, lo, hi))
-                    Face(new Vector3(x0, lo, z0), new Vector3(x0, hi, z0), new Vector3(x1, hi, z0), new Vector3(x1, lo, z0), Vector3.back, Shade(color, .75f));
+                    Face(new Vector3(x0, lo, z0), new Vector3(x0, hi, z0), new Vector3(x1, hi, z0), new Vector3(x1, lo, z0), Vector3.back, Side(8, .75f));
             }
             var mesh = new Mesh { indexFormat = points.Count > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
             mesh.SetVertices(points);
