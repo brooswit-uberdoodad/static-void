@@ -178,6 +178,16 @@ class Dispatch
             session.ApplyAttacks(new StaticVoidAttackFrame { roomId = session.roomId, rows = new[] {
                 new StaticVoidAttack { key = "creature:"+session.roomId, target = "creature", who = session.roomId, seq = 2, phase = "windup", windup = 600000, delay = 0, side = "rl", arc = 120 } } });
             Check(uri+" keeps the room's attacks", session.Attacks.Length == 1 && session.Attacks[0].phase == "windup" && session.Attacks[0].windup == 600000);
+            StaticVoidMeleeTiming timing;
+            Check(uri+" no swing timings yet", session.MeleeTimings.Length == 0 && !session.TryMeleeTiming("sword", out timing));
+            session.ApplyMeleeTimings(new StaticVoidMeleeTimingFrame { rows = new[] {
+                new StaticVoidMeleeTiming { weapon = "sword", windup = 200000, active = 90000, recovery = 330000 },
+                new StaticVoidMeleeTiming { weapon = "*", windup = 0, active = 0, recovery = 600000 },
+                new StaticVoidMeleeTiming { weapon = "", windup = 600000, active = 110000, recovery = 0 } } });
+            Check(uri+" a weapon's own swing timing", session.TryMeleeTiming("sword", out timing) && timing.active == 90000
+                && Math.Abs(timing.ActiveSeconds - .09f) < 1e-6 && Math.Abs(timing.WindupSeconds - .2f) < 1e-6 && Math.Abs(timing.RecoverySeconds - .33f) < 1e-6);
+            Check(uri+" an untimed weapon takes the default", session.TryMeleeTiming("club", out timing) && timing.weapon == "*" && timing.recovery == 600000);
+            Check(uri+" the creature's timing", session.TryMeleeTiming("", out timing) && timing.windup == 600000 && timing.active == 110000);
             int blocksBefore = block_count();
             session.SetBlocking(true);
             Check(uri+" raises a block", block_count()-blocksBefore == 1 && block_last() == 1);

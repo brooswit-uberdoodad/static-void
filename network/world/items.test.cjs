@@ -291,6 +291,28 @@ intact('next world')
     assert.throws(()=>logic.checkDefs({x:{hand:'two',...bad}},rules.equipmentSlots,4),/whole number/)
 }
 
+// A weapon's swing timing: wind-up, cut and recovery, checked against their
+// ranges; only a main-hand weapon swings, and weapons swinging under one name
+// share one timing, since clients look the timing up by that name.
+{
+  const ok={windupMicros:200_000n,activeMicros:90_000n,recoveryMicros:300_000n}
+  logic.checkDefs({x:{hand:'one',equipment:'sword',swing:ok}},rules.equipmentSlots,4)
+  for (const [bad,why] of [[{...ok,windupMicros:-1n},/windupMicros/],[{...ok,windupMicros:2_000_001n},/windupMicros/],
+    [{...ok,activeMicros:0n},/activeMicros/],[{...ok,activeMicros:1_500_000n},/activeMicros/],
+    [{...ok,recoveryMicros:10_000_001n},/recoveryMicros/],[{...ok,windupMicros:200},/windupMicros/],[null,/must be/]])
+    assert.throws(()=>logic.checkDefs({x:{hand:'one',swing:bad}},rules.equipmentSlots,4),why)
+  assert.throws(()=>logic.checkDefs({x:{hand:'off',swing:ok}},rules.equipmentSlots,4),/main hand/)
+  assert.throws(()=>logic.checkDefs({x:{swing:ok}},rules.equipmentSlots,4),/main hand/)
+  assert.throws(()=>logic.checkDefs({a:{hand:'one',equipment:'sword',swing:ok},b:{hand:'one',equipment:'sword'}},rules.equipmentSlots,4),/same swing timing/)
+  assert.throws(()=>logic.checkDefs({a:{hand:'one',equipment:'sword',swing:ok},
+    b:{hand:'versatile',equipment:'axe',twoHandedEquipment:'sword',swing:{...ok,activeMicros:100_000n}}},rules.equipmentSlots,4),/same swing timing/)
+  logic.checkDefs({a:{hand:'one',equipment:'sword',swing:ok},b:{hand:'one',equipment:'sword',swing:{...ok}}},rules.equipmentSlots,4)
+  const blade=[{id:1n,def:'blade',slot:logic.kitSlot(0,'mainHand')}]
+  const bladeDefs={...rules.items,blade:{hand:'one',equipment:'sword',swing:ok}}
+  assert.deepEqual(logic.hands(bladeDefs,blade,{activeKit:0,drawn:true,gripMask:0}).swing,ok,'drawn weapon swing timing')
+  assert.equal(logic.hands(bladeDefs,blade,{activeKit:0,drawn:false,gripMask:0}).swing,undefined,'holstered: no swing timing')
+}
+
 console.log('PASS items: ground items, reach, private backpack, equip, holstered and drawn use, sword+shield, ' +
   'versatile grip, two-handed limits, quiver and boots slots, two kits, drop and pick up by another player, ' +
-  'away and back, 2000 racing requests with no copies, new world, pierce and cleave data')
+  'away and back, 2000 racing requests with no copies, new world, pierce and cleave data, swing timing data')

@@ -13,13 +13,15 @@ new Function('require','exports',ts.transpileModule(fs.readFileSync(path.join(__
   {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText)(id=>{throw Error('imports '+id)},lib)
 const {nextSide,arcOf,checkSweep,defaultSweep,angleRight,direction,progress,sweep}=lib
 
-// Sides: start R→L, alternate standing or forward, strafing forces a side.
+// Sides: start R→L, then alternate whether standing or moving any way;
+// strafing no longer picks a side.
 assert.equal(nextSide('',0),'rl')
 assert.equal(nextSide('rl',0),'lr')
 assert.equal(nextSide('lr',0),'rl')
-for (const last of ['','rl','lr']) {
-  assert.equal(nextSide(last,-1),'rl','strafing left is always R→L')
-  assert.equal(nextSide(last,1),'lr','strafing right is always L→R')
+for (const strafe of [-1,1]) {
+  assert.equal(nextSide('',strafe),'rl','strafing: still R→L first')
+  assert.equal(nextSide('rl',strafe),'lr','strafing: still alternates to L→R')
+  assert.equal(nextSide('lr',strafe),'rl','strafing: still alternates to R→L')
 }
 let side='', seen=[]
 for (let i=0;i<4;i++) { side=nextSide(side,0); seen.push(side) }
@@ -119,4 +121,4 @@ assert.deepEqual(r.hits,['right','left'],'facing +x, -z is on the right')
 // No facing reads as +z.
 assert.deepEqual(sweep(at,{x:0,z:0},'rl',100,1.5,5,row,open).hits,['a','b','c'])
 
-console.log('PASS sweep.ts: sides alternate from R→L, strafing forces them, contacts in sweep order, Pierce N hits N+1 and stops, Cleave widens only the arc, walls stop the blade and hide targets, finite blade at the edge of reach, first real contact near max range, obstruction on the contact ray, any facing')
+console.log('PASS sweep.ts: sides alternate from R→L whatever the strafe, contacts in sweep order, Pierce N hits N+1 and stops, Cleave widens only the arc, walls stop the blade and hide targets, finite blade at the edge of reach, first real contact near max range, obstruction on the contact ray, any facing')

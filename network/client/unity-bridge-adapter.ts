@@ -47,6 +47,10 @@ type UnityCallbacks = {
   // and its wind-up (µs): StaticVoidRoomSession.ApplyAttacks. initial as for
   // onHits.
   onAttacks?: (frame: { roomId: string; rows: unknown[]; initial: boolean }) => void;
+  // Every weapon's swing timing, from the world's item data: wind-up, active
+  // cut and recovery (µs) by the weapon name swing rows carry ('*' the
+  // default, '' the room creature): StaticVoidRoomSession.ApplyMeleeTimings.
+  onMeleeTimings?: (frame: { rows: unknown[] }) => void;
   onError: (error: unknown) => void;
 };
 
@@ -72,6 +76,8 @@ type Session = {
   strikes?: SubscriptionHandle;
   // Optional too: a world server from before telegraphed melee has no attack view.
   attacks?: SubscriptionHandle;
+  // Optional: a world server from before swing timings has no timing view.
+  timings?: SubscriptionHandle;
   stopWindow?: () => void;
   callbacks: UnityCallbacks;
   watched?: boolean;
@@ -95,6 +101,7 @@ type Session = {
   attacksQueued?: boolean;
   attacksWatched?: boolean;
   attacksInitial?: boolean;
+  timingsWatched?: boolean;
   live: () => boolean;
   identity: string;
   ready?: (kind: 'movement' | 'action') => boolean;
@@ -460,6 +467,49 @@ function subscribeAttacks(session: Session, current: () => boolean) {
   } catch { session.attacks = undefined; }
 }
 
+// Swing timings: fixed by the world's item data, sent whole whenever they
+// arrive (each room join), like the other optional views.
+type MeleeTimingRow = { weapon: string; windup: bigint | number; active: bigint | number; recovery: bigint | number };
+type MeleeTimingTable = { iter(): Iterable<MeleeTimingRow>; onInsert(f: () => void): void; onDelete(f: () => void): void };
+const timingTable = (session: Session) => (session.connection.db as unknown as { meleeTimings?: MeleeTimingTable }).meleeTimings;
+function emitTimings(session: Session) {
+  const table = timingTable(session);
+  if (!session.live() || !table) return;
+  const rows = [...table.iter()].map(row => ({
+    weapon: row.weapon, windup: Number(row.windup), active: Number(row.active), recovery: Number(row.recovery),
+  }));
+  session.callbacks.onMeleeTimings?.({ rows });
+}
+
+function unsubscribeTimings(session?: Session) {
+  const handle = session?.timings;
+  if (!session || !handle) return;
+  session.timings = undefined;
+  try { if (!handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
+}
+
+// Only for a game that times its swings (onMeleeTimings), on its own subscription.
+function subscribeTimings(session: Session, current: () => boolean) {
+  unsubscribeTimings(session);
+  if (!session.callbacks.onMeleeTimings || !timingTable(session)) return;
+  try {
+    session.timings = session.connection.subscriptionBuilder()
+      .onApplied(() => {
+        if (!current()) return;
+        const table = timingTable(session);
+        if (!session.timingsWatched && table) {
+          session.timingsWatched = true;
+          const changed = () => queueMicrotask(() => emitTimings(session));
+          table.onInsert(changed);
+          table.onDelete(changed);
+        }
+        emitTimings(session);
+      })
+      .onError(() => { /* older world server: no swing timings */ })
+      .subscribe(['SELECT * FROM melee_timings']);
+  } catch { session.timings = undefined; }
+}
+
 // Only for a game that shows blocks (onBlocks), on its own subscription.
 function subscribeBlocks(session: Session, current: () => boolean) {
   unsubscribeBlocks(session);
@@ -759,7 +809,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       active.delete(key);
       const session = sessions.get(key);
       sessions.delete(key);
-      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); unsubscribeAttacks(session); session?.subscription?.unsubscribe(); }
+      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); unsubscribeAttacks(session); unsubscribeTimings(session); session?.subscription?.unsubscribe(); }
       finally { socket?.disconnect(); }
     }
     active.set(key, stop);
@@ -883,6 +933,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       unsubscribeBlocks(session);
       unsubscribeStrikes(session);
       unsubscribeAttacks(session);
+      unsubscribeTimings(session);
       session.subscription?.unsubscribe();
       session.subscription = session.connection.subscriptionBuilder().onApplied(() => {
         if (!current()) return;
@@ -901,6 +952,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       subscribeBlocks(session, current);
       subscribeStrikes(session, current);
       subscribeAttacks(session, current);
+      subscribeTimings(session, current);
       const intent = session.resumed ? 'resume' : session.callbacks.onlineAction ?? 'join';
       const reducers = session.connection.reducers as typeof session.connection.reducers & {
         playHere?: (args: { roomId: string }) => Promise<void> };
@@ -999,8 +1051,9 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       });
     },
     // A melee swing (the front-arc sweep). ax, az: the way the player faces,
-    // world frame, each at most 1000000; strafe: -1 left, 1 right, 0 neither.
-    // The server picks the side and the targets. Shares the action sequence.
+    // world frame, each at most 1000000; strafe: -1 left, 1 right, 0 neither
+    // (an older server's side; a current one alternates sides whatever the
+    // movement). The server picks the side and the targets. Shares the action sequence.
     swingIntent(gameObject: string, sequence: number, ax: number, az: number, strafe: number) {
       const session = sessions.get(gameObject);
       if (!session?.ready?.('action')) return;

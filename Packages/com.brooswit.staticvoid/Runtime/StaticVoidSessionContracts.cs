@@ -218,10 +218,11 @@ namespace StaticVoid
     /// sweep has a wind-up): its tell, played before the strike on the shared
     /// rig. target: "player", "creature" (the room's creature) or "npc", as
     /// for hits; who: the player's identity, the room id or the NPC's key.
-    /// phase: "windup" (pressed or held, not yet released),
-    /// "release" (let go: it lands once the wind-up has run), "strike" (it
-    /// landed; a player's swing arrives as a StaticVoidSwing) or "cancel"
-    /// (dropped: a reaction, a holster, a lost focus). delay: how long, in
+    /// phase: "windup" (the creature's tell; an older server's held press),
+    /// "release" (a player's press: it lands by itself once the wind-up has
+    /// run), "strike" (it landed; a player's swing arrives as a
+    /// StaticVoidSwing) or "cancel" (dropped: a reaction, a holster, a lost
+    /// focus, a buffered press let go). delay: how long, in
     /// microseconds, until the wind-up begins (a press buffered during the
     /// last swing's recovery waits that long); windup: the wind-up's length in
     /// microseconds; side: "rl" or "lr", the way the swing will go; arc: its
@@ -232,6 +233,29 @@ namespace StaticVoid
         public string key, roomId, target, who, phase, weapon, side;
         public uint seq;
         public double delay, windup, arc;
+    }
+
+    /// How long a weapon's swing takes, in microseconds: its wind-up (the
+    /// tell after the press), its active cut (the blade crossing the arc) and
+    /// its recovery (until the next wind-up may begin). weapon: the name a
+    /// swing row carries (StaticVoidSwing.weapon); "*" is the default for a
+    /// weapon with no timing of its own, "" the room creature's strike. Fixed
+    /// by the world's item data; a server from before swing timings sends
+    /// none.
+    [Serializable]
+    public struct StaticVoidMeleeTiming
+    {
+        public string weapon;
+        public double windup, active, recovery;
+        public float WindupSeconds => (float)(windup / 1e6);
+        public float ActiveSeconds => (float)(active / 1e6);
+        public float RecoverySeconds => (float)(recovery / 1e6);
+    }
+
+    [Serializable]
+    public sealed class StaticVoidMeleeTimingFrame
+    {
+        public StaticVoidMeleeTiming[] rows;
     }
 
     [Serializable]

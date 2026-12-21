@@ -46,7 +46,7 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/sweep.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/swings.test.cjs
 # Melee blocking: front strikes into a raised shield, guard breaks on a reaction.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/block.test.cjs
-# Telegraphed melee: press, hold and release, buffering, cancels, the creature's tell.
+# Telegraphed melee: one press, per-weapon timing, buffering, held repeats, cancels, sides, the creature's tell.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/windup.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/WalkParity.exe" \
   tools/world/WalkParity.cs "$rt/StaticVoidWalk.cs"
@@ -55,6 +55,10 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/windup.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/CharacterLookCheck.exe" \
   tools/world/CharacterLookCheck.cs "$rt/CharacterLook.cs"
 "$data/MonoBleedingEdge/bin/mono" "$out/CharacterLookCheck.exe"
+# Holding the melee button: tap once, held repeats, letting go, pointer recapture.
+"$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/MeleeHoldCheck.exe" \
+  tools/world/MeleeHoldCheck.cs "$rt/StaticVoidMeleeHold.cs"
+"$data/MonoBleedingEdge/bin/mono" "$out/MeleeHoldCheck.exe"
 # Shots: where an arrow from the server is drawn, and when it counts as a release.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/ShotFlightCheck.exe" \
   tools/world/ShotFlightCheck.cs "$rt/ShotFlight.cs"

@@ -25,11 +25,16 @@ export type SweepResult = {hits:string[], stop:number, reason:StopReason};
 // Game data (the optional sweep export): reach in cells from the attacker's
 // centre, the baseline arc in degrees, how many degrees each point of Cleave
 // adds, the widest arc, how finely the blade's path is checked for walls, and
-// the recovery after a swing in microseconds, and the shortest wind-up before
-// a strike lands, in microseconds (windUp, releaseAttack): even a quick tap
-// shows the wind-up this long. 0 keeps the old instant swing.
-export type SweepRules = {reach:number, arc:number, perCleave:number, maxArc:number, step:number, cooldownMicros:bigint, windupMicros:bigint};
-export const defaultSweep:SweepRules = {reach:1.5, arc:60, perCleave:20, maxArc:240, step:5, cooldownMicros:600_000n, windupMicros:0n};
+// the recovery after a swing's cut in microseconds, the wind-up before a
+// strike lands in microseconds (windUp: one press starts it and the strike
+// follows by itself; 0 keeps the old instant swing), and how long the cut
+// itself sweeps, for every client's rig, trail and effects (0: the rig's clip
+// as authored). A weapon's own swing timing (items.ts ItemDef.swing) takes
+// the place of all three for that weapon.
+export type SweepRules = {reach:number, arc:number, perCleave:number, maxArc:number, step:number,
+  cooldownMicros:bigint, windupMicros:bigint, activeMicros:bigint};
+export const defaultSweep:SweepRules = {reach:1.5, arc:60, perCleave:20, maxArc:240, step:5,
+  cooldownMicros:600_000n, windupMicros:0n, activeMicros:0n};
 
 export function checkSweep(s:Partial<SweepRules>|undefined):SweepRules {
   const r = {...defaultSweep, ...(s ?? {})};
@@ -42,14 +47,16 @@ export function checkSweep(s:Partial<SweepRules>|undefined):SweepRules {
     throw Error('sweep.cooldownMicros must be 0 to 10 s');
   if (typeof r.windupMicros !== 'bigint' || r.windupMicros < 0n || r.windupMicros > 2_000_000n)
     throw Error('sweep.windupMicros must be 0 to 2 s');
+  if (typeof r.activeMicros !== 'bigint' || r.activeMicros < 0n || r.activeMicros > 1_000_000n)
+    throw Error('sweep.activeMicros must be 0 to 1 s');
   return r;
 }
 
-// The next strike's side: strafe < 0 is left, > 0 right, 0 neither. last is
-// the previous strike's side ('' for none).
-export function nextSide(last:string, strafe:number):Side {
-  if (strafe < 0) return 'rl';
-  if (strafe > 0) return 'lr';
+// The next strike's side: successive strikes alternate, R→L first, whether
+// the attacker stands or moves in any direction, so a swing's direction stays
+// readable. last is the previous strike's side ('' for none). strafe is still
+// accepted from clients but no longer chooses a side.
+export function nextSide(last:string, _strafe = 0):Side {
   return last === 'rl' ? 'lr' : 'rl';
 }
 

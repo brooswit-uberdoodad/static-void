@@ -25,6 +25,7 @@ namespace StaticVoid
         private StaticVoidBlock[] blocks = Array.Empty<StaticVoidBlock>();
         private StaticVoidStrike[] strikes = Array.Empty<StaticVoidStrike>();
         private StaticVoidAttack[] attacks = Array.Empty<StaticVoidAttack>();
+        private StaticVoidMeleeTiming[] meleeTimings = Array.Empty<StaticVoidMeleeTiming>();
         // HoldGuard: what was last sent and when.
         private bool guardSent;
         private Vector3 guardFacingSent;
@@ -86,6 +87,26 @@ namespace StaticVoid
         /// game then shows the creature's tell from them instead of guessing
         /// from damage, and predicts its own wind-up.
         public bool AttacksSeen { get; private set; }
+        /// Every weapon's swing timing (wind-up, cut, recovery), from the
+        /// world's item data; MeleeTimingsChanged fires when it arrives. Empty
+        /// from a server from before swing timings.
+        public StaticVoidMeleeTiming[] MeleeTimings => meleeTimings;
+        public event Action<StaticVoidMeleeTimingFrame> MeleeTimingsChanged;
+        /// The swing timing for a weapon (a swing row's weapon; "" the room
+        /// creature): its own, else the default "*". False when the server
+        /// sends no timings, or the creature's has none.
+        public bool TryMeleeTiming(string weapon, out StaticVoidMeleeTiming timing)
+        {
+            if (weapon == null) weapon = "";
+            bool fallback = false;
+            timing = default(StaticVoidMeleeTiming);
+            foreach (var t in meleeTimings)
+            {
+                if (t.weapon == weapon) { timing = t; return true; }
+                if (t.weapon == "*" && weapon != "") { timing = t; fallback = true; }
+            }
+            return fallback;
+        }
         /// A wind-up this client just asked for (SendWindUp), with its
         /// sequence, before the server confirms it: for the view model.
         public event Action<uint> WindUpSent;
@@ -258,9 +279,10 @@ namespace StaticVoid
 
         /// A melee swing: the front-arc sweep with the drawn weapon. direction:
         /// the way the player faces in this scene's space (only its flat part
-        /// counts). strafe: -1 strafing left, 1 right, 0 neither (standing or
-        /// moving forward or back). The server picks the side (R→L then L→R,
-        /// or the strafe's), the targets and where the blade stops; the
+        /// counts). strafe: -1 strafing left, 1 right, 0 neither; kept for older
+        /// servers, a current one ignores it. The server picks the side (R→L
+        /// then L→R, alternating whatever the movement), the targets and where
+        /// the blade stops; the
         /// confirmed swing arrives in SwingsChanged. It shares the action
         /// sequence with SendActionIntent.
         public void SendSwing(uint sequence, Vector3 direction, int strafe)
@@ -280,14 +302,18 @@ namespace StaticVoid
 #endif
         }
 
-        /// Telegraphed melee, mouse down: begin a visible wind-up with the drawn
-        /// melee weapon, held readied without striking until SendReleaseAttack.
-        /// During the last swing's recovery it buffers one next attack instead,
-        /// whose wind-up begins as the recovery ends (still held) and which
-        /// swings only once released. direction and strafe are as for SendSwing;
-        /// it shares the action sequence with SendActionIntent. The server's
-        /// row arrives in AttacksChanged. A server from before wind-ups ignores
-        /// it, and the release swings at once.
+        /// Telegraphed melee, one press: begin the drawn melee weapon's
+        /// wind-up, after which the strike lands by itself; holding the button
+        /// doesn't delay it, and letting go early neither cancels nor sets it
+        /// off. A held button repeats by pressing again (StaticVoidMeleeHold
+        /// says when). A press during a wind-up or the last
+        /// swing's recovery buffers one next attack (one only: a further press
+        /// is dropped), whose wind-up begins as soon as it may. direction and
+        /// strafe are as for SendSwing; it shares the action sequence with
+        /// SendActionIntent. The server's row arrives in AttacksChanged. A
+        /// server from before wind-ups ignores it (a game swings with SendSwing
+        /// there); one from before one-press melee holds it until
+        /// SendReleaseAttack.
         public void SendWindUp(uint sequence, Vector3 direction, int strafe)
         {
             if (!bridgeConnected || sequence == 0) return;
@@ -299,11 +325,10 @@ namespace StaticVoid
             WindUpSent?.Invoke(sequence);
         }
 
-        /// Telegraphed melee, mouse up: commit the held (or buffered) attack,
-        /// exactly one swing, aimed and sided by this direction and strafe. It
-        /// lands once its wind-up has run, so a quick tap still shows a brief
-        /// one. sequence is used only by a server from before wind-ups, which
-        /// swings now (as SendSwing); pass the press's sequence or a new one.
+        /// For a server from before one-press melee only: there the press
+        /// holds its wind-up until this commits it. A current server ignores
+        /// it (the press already committed the strike), and one from before
+        /// wind-ups swings now (as SendSwing) with this sequence.
         public void SendReleaseAttack(uint sequence, Vector3 direction, int strafe)
         {
             if (!bridgeConnected) return;
@@ -314,9 +339,9 @@ namespace StaticVoid
 #endif
         }
 
-        /// Drop a held or buffered attack (focus or pointer-lock loss, a panel,
-        /// a weapon change) so no stale press fires later. An attack already
-        /// released keeps its swing.
+        /// Drop a buffered press (focus or pointer-lock loss, a panel, a weapon
+        /// change) so no stale press fires later. A wind-up already under way
+        /// keeps its strike.
         public void SendCancelAttack()
         {
             if (!bridgeConnected) return;
@@ -634,6 +659,18 @@ namespace StaticVoid
             if (frame.rows == null) frame.rows = Array.Empty<StaticVoidStrike>();
             strikes = frame.rows;
             StrikesChanged?.Invoke(frame);
+        }
+
+        public void StaticVoidSession_OnMeleeTimings(string payload)
+        {
+            ApplyMeleeTimings(JsonUtility.FromJson<StaticVoidMeleeTimingFrame>(payload));
+        }
+
+        internal void ApplyMeleeTimings(StaticVoidMeleeTimingFrame frame)
+        {
+            if (!bridgeConnected || frame == null) return;
+            meleeTimings = frame.rows ?? Array.Empty<StaticVoidMeleeTiming>();
+            MeleeTimingsChanged?.Invoke(frame);
         }
 
         public void StaticVoidSession_OnAttacks(string payload)

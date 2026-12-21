@@ -157,6 +157,11 @@ namespace StaticVoid
         bool swinging, swingRightToLeft;
         float swingArc, swingStop = 1;
         const float RecoilSeconds = .12f, RecoilBack = .5f, SwingSettle = .15f;
+        // A timed swing (Swing with an active time): the clip's cut, up to its
+        // active marker (or its end), plays over swingActive seconds and the
+        // rest, its follow-through, over swingRecovery. 0: the clip as authored.
+        float swingActive, swingRecovery;
+        const float TimedFadeIn = .015f, TimedRecoilBack = .15f;
         bool dead, crouching, guarding;
         float guardWeight;
         // A telegraphed melee attack's wind-up (WindUp): the clip it poses
@@ -335,6 +340,7 @@ namespace StaticVoid
             overlayTime = 0;
             overlayHold = Mathf.Max(0, hold);
             swinging = false;
+            swingActive = swingRecovery = 0;
         }
 
         /// A confirmed melee swing: plays the state's clip while the rig's
@@ -343,10 +349,23 @@ namespace StaticVoid
         /// along the arc the blade stopped (on a target it couldn't pass, or a
         /// wall): there the swing halts, recoils back a little and recovers.
         /// 1 sweeps all the way. Does nothing on a rig without the clip.
-        public void Swing(string state, float arcDegrees, bool rightToLeft, float stopFraction)
+        public void Swing(string state, float arcDegrees, bool rightToLeft, float stopFraction) =>
+            Swing(state, arcDegrees, rightToLeft, stopFraction, 0, 0);
+
+        /// A timed melee swing: as Swing, but the blade crosses the arc in
+        /// activeSeconds, the weapon's short cut, however long the clip is. The
+        /// clip's cut (up to its active marker, or all of it) plays over that
+        /// time, then the rest of the clip, its follow-through, over
+        /// recoverySeconds; a clip with no follow-through holds its last pose
+        /// and eases out over the recovery. The weight of a heavy weapon shows
+        /// in its wind-up and recovery, not a slow cut. A stop still halts the
+        /// blade, recoils and settles. activeSeconds 0: the clip as authored.
+        public void Swing(string state, float arcDegrees, bool rightToLeft, float stopFraction, float activeSeconds, float recoverySeconds)
         {
             if (dead || Clip(state) == null) return;
             Play(state);
+            swingActive = Mathf.Max(0, activeSeconds);
+            swingRecovery = swingActive > 0 ? Mathf.Max(0, recoverySeconds) : 0;
             // The swing starts from where the wind-up drew back to.
             windupState = null;
             windupWeight = 0;
@@ -383,7 +402,14 @@ namespace StaticVoid
             windupShown = true;
         }
 
-        /// The side of the wind-up's swing changed (the release's strafe).
+        /// The wind-up's length changed (the server's, for one this client
+        /// predicted): it keeps its progress and runs to the new length.
+        public void RetimeWindUp(float seconds)
+        {
+            if (windupState != null) windupSeconds = Mathf.Max(seconds, .06f);
+        }
+
+        /// The side of the wind-up's swing changed.
         public void WindUpSide(bool rightToLeft)
         {
             if (windupState == null || windupRightToLeft == rightToLeft || !WindUpClip(rightToLeft, out var state, out var fromSwing)) return;
@@ -407,26 +433,84 @@ namespace StaticVoid
         /// fades back out quickly.
         public void EndWindUp() => windupShown = false;
 
+        /// A wind-up is waiting to begin (its delay: a buffered attack).
+        public bool WindUpWaiting => windupState != null && windupShown && windupDelay > 0;
+
         /// A wind-up is showing (begun, not ended).
         public bool WindingUp => windupState != null && windupShown && windupDelay <= 0;
 
+        bool Timed => swinging && swingActive > 0;
+
+        /// Where a timed swing's cut ends in its clip: the clip's active
+        /// marker, else its end.
+        static float CutEnd(ClipData c, float len) => c.active > 0 && c.active < len ? c.active : len;
+
         /// Where in its clip the overlay is: a swing that stopped short holds
         /// at the stop and recoils back by RecoilBack of the time it is past it.
-        float OverlaySample(float len)
+        /// A timed swing maps its cut onto swingActive and its follow-through
+        /// onto swingRecovery.
+        float OverlaySample(ClipData c, float len)
         {
+            if (Timed)
+            {
+                float cut = CutEnd(c, len), t = overlayTime;
+                if (swingStop < 1)
+                {
+                    float stopAt = swingActive * swingStop, stop = cut * swingStop;
+                    if (t <= stopAt) return cut * t / swingActive;
+                    return Mathf.Max(0, stop - Mathf.Min(t - stopAt, RecoilSeconds) / RecoilSeconds * Mathf.Min(stop, cut * TimedRecoilBack));
+                }
+                if (t <= swingActive) return cut * t / swingActive;
+                if (cut >= len) return len;
+                return cut + (len - cut) * Mathf.Clamp01((t - swingActive) / Mathf.Max(swingRecovery, .01f));
+            }
             if (!swinging || swingStop >= 1) return overlayTime;
-            float stop = len * swingStop;
-            if (overlayTime <= stop) return overlayTime;
-            return Mathf.Max(0, stop - Mathf.Min(overlayTime - stop, RecoilSeconds) * RecoilBack);
+            float stopped = len * swingStop;
+            if (overlayTime <= stopped) return overlayTime;
+            return Mathf.Max(0, stopped - Mathf.Min(overlayTime - stopped, RecoilSeconds) * RecoilBack);
         }
 
         /// How long the overlay lasts: a swing that stopped short ends after
-        /// its recoil and a short settle.
+        /// its recoil and a short settle; a timed swing after its cut and
+        /// recovery.
         float OverlayLength(ClipData c)
         {
             float len = Mathf.Max(c.length, overlayHold, .01f);
+            if (Timed) return swingStop < 1 ? swingActive * swingStop + RecoilSeconds + SwingSettle : swingActive + Mathf.Max(swingRecovery, .1f);
             return swinging && swingStop < 1 ? len * swingStop + RecoilSeconds + SwingSettle : len;
         }
+
+        /// How much of the overlay shows: fades in, then out at its end. A
+        /// timed swing fades in almost at once (it starts from the wind-up's
+        /// pose) and, with no follow-through in its clip, eases out over its
+        /// whole recovery.
+        float OverlayWeight(ClipData c, float len)
+        {
+            float total = OverlayLength(c);
+            if (!Timed) return Mathf.Clamp01(Mathf.Min(overlayTime / .06f, (total - overlayTime) / .1f));
+            float fadeOut = swingStop >= 1 && CutEnd(c, len) >= len ? Mathf.Max(swingRecovery, .1f) : .1f;
+            float outW = Mathf.Clamp01((total - overlayTime) / fadeOut);
+            return Mathf.Clamp01(Mathf.Min(overlayTime / TimedFadeIn, fadeOut > .1f ? Mathf.SmoothStep(0, 1, outW) : outW));
+        }
+
+        /// How far across its arc a playing swing's blade is (0..1): for
+        /// effects that follow the cut (a trail). A timed swing crosses in its
+        /// active time; otherwise over the clip. -1 when no swing is playing.
+        public float SwingProgress
+        {
+            get
+            {
+                if (!Swinging) return -1;
+                var c = Clip(overlayState);
+                if (c == null) return -1;
+                float len = Mathf.Max(c.length, overlayHold, .01f);
+                return Mathf.Clamp01(OverlaySample(c, len) / (Timed ? CutEnd(c, len) : len));
+            }
+        }
+
+        /// The timed swing's cut length (seconds), 0 for a swing played as
+        /// authored or none.
+        public float SwingActiveSeconds => Swinging ? swingActive : 0;
 
         /// Whether this character's rig has a clip for a state.
         public bool Has(string state) => Clip(state) != null;
@@ -442,6 +526,7 @@ namespace StaticVoid
             overlayState = null;
             overlayHold = 0;
             swinging = false;
+            swingActive = swingRecovery = 0;
             joltState = null;
             windupState = null;
             windupWeight = 0;
@@ -489,7 +574,7 @@ namespace StaticVoid
             {
                 overlayTime += dt;
                 var c = Clip(overlayState);
-                if (c == null || overlayTime >= OverlayLength(c)) { overlayState = null; swinging = false; }
+                if (c == null || overlayTime >= OverlayLength(c)) { overlayState = null; swinging = false; swingActive = swingRecovery = 0; }
             }
             var swingBone = string.IsNullOrEmpty(Rig.swingBone) ? "spine" : Rig.swingBone;
             var guardClip = Clip("block");
@@ -566,8 +651,7 @@ namespace StaticVoid
                 if (overlay != null)
                 {
                     float clipLen = Mathf.Max(overlay.length, overlayHold, .01f);
-                    float len = OverlayLength(overlay), at = OverlaySample(clipLen);
-                    float w = Mathf.Clamp01(Mathf.Min(overlayTime / .06f, (len - overlayTime) / .1f));
+                    float at = OverlaySample(overlay, clipLen), w = OverlayWeight(overlay, clipLen);
                     // A one-shot poses its own bones; a bone it leaves alone
                     // that a held pose holds (a shield arm during a sword
                     // swing) stays where the held pose put it.
@@ -577,10 +661,11 @@ namespace StaticVoid
                         pos = Vector3.Lerp(pos, po, w);
                     }
                     // The swing turns its bone from one side of the arc to the
-                    // other as the clip plays (positive yaw turns to the right).
+                    // other as the clip plays, or over a timed swing's cut
+                    // (positive yaw turns to the right).
                     if (swinging && name == swingBone)
                     {
-                        float u = Mathf.Clamp01(at / clipLen);
+                        float u = Mathf.Clamp01(at / (Timed ? CutEnd(overlay, clipLen) : clipLen));
                         float right = swingRightToLeft ? swingArc / 2 - u * swingArc : u * swingArc - swingArc / 2;
                         rot = Quaternion.Slerp(Quaternion.identity, Quaternion.AngleAxis(right, Vector3.up), w) * rot;
                     }

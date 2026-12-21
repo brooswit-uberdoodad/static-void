@@ -75,12 +75,17 @@ namespace StaticVoid
     /// Keyframes for bones by name, so one clip serves every rig with those
     /// bones. rotations holds three Euler degrees per key, applied on top of the
     /// bone's rest rotation; positions (optional) three offsets per key.
+    /// active (optional, a swing clip): seconds into the clip where its cut
+    /// ends and its follow-through begins. A timed swing plays the cut over the
+    /// weapon's short active time and the follow-through over its recovery
+    /// (VoxelCharacter.Swing). 0: the whole clip is the cut.
     [Serializable]
     public sealed class ClipData
     {
         public string name;
         public bool loop;
         public float length;
+        public float active;
         public TrackData[] tracks;
     }
 
