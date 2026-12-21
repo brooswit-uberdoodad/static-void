@@ -99,7 +99,9 @@ namespace StaticVoid
     /// them; a landed bash or kick plays on the attacker, and a raised shield
     /// holds the block pose. A melee swing the server confirmed (the front-arc
     /// sweep) turns across its arc in its direction and stops where the blade
-    /// stopped, with a recoil.
+    /// stopped, with a recoil. A shot the server released plays the rig's
+    /// shoot clip (else attack). A strike a raised shield took (a new block
+    /// row) plays the rig's blockHit clip on top as a small recoil (Jolt).
     public sealed class StaticVoidCharacterDriver : MonoBehaviour
     {
         public StaticVoidRoomSession session;
@@ -116,7 +118,7 @@ namespace StaticVoid
         void Start() { Bind(); }
         void OnDisable()
         {
-            if (bound != null) { bound.StateChanged -= Apply; bound.ItemsChanged -= ItemsChanged; bound.HitsChanged -= HitsChanged; bound.SwingsChanged -= SwingsChanged; }
+            if (bound != null) { bound.StateChanged -= Apply; bound.ItemsChanged -= ItemsChanged; bound.HitsChanged -= HitsChanged; bound.SwingsChanged -= SwingsChanged; bound.BlocksChanged -= BlocksChanged; }
             bound = null;
             StaticVoidShots.Released -= Release;
         }
@@ -124,12 +126,15 @@ namespace StaticVoid
         void Bind()
         {
             if (session == null || bound == session) return;
-            if (bound != null) { bound.StateChanged -= Apply; bound.ItemsChanged -= ItemsChanged; bound.HitsChanged -= HitsChanged; bound.SwingsChanged -= SwingsChanged; }
+            if (bound != null) { bound.StateChanged -= Apply; bound.ItemsChanged -= ItemsChanged; bound.HitsChanged -= HitsChanged; bound.SwingsChanged -= SwingsChanged; bound.BlocksChanged -= BlocksChanged; }
             bound = session;
             bound.StateChanged += Apply;
             bound.ItemsChanged += ItemsChanged;
             bound.HitsChanged += HitsChanged;
             bound.SwingsChanged += SwingsChanged;
+            bound.BlocksChanged += BlocksChanged;
+            blockSeq.Clear();
+            foreach (var b in bound.Blocks ?? Array.Empty<StaticVoidBlock>()) if (!string.IsNullOrEmpty(b.identity)) blockSeq[b.identity] = b.seq;
             hitSeq.Clear();
             foreach (var h in bound.Hits) if (!string.IsNullOrEmpty(h.key)) hitSeq[h.key] = h.seq;
             swingSeq.Clear();
@@ -138,13 +143,49 @@ namespace StaticVoid
         }
 
         // A shot the server launched is a confirmed release: the shooter
-        // plays its attack, and the viewmodel its own.
+        // plays its shoot clip (else attack), and the viewmodel its own.
         void Release(string owner, string kind)
         {
             if (string.IsNullOrEmpty(owner)) return;
-            StaticVoidCharacters.Find(StaticVoidCharacters.Player, owner)?.Play("attack");
+            var c = StaticVoidCharacters.Find(StaticVoidCharacters.Player, owner);
+            if (c != null) c.Play(c.Has(ShootState) ? ShootState : "attack");
+            Shot?.Invoke(owner, kind);
             Swung?.Invoke(owner);
         }
+
+        /// The state a confirmed shot plays (a release, recovery, nock and draw
+        /// back to ready), on a rig that has it.
+        public const string ShootState = "shoot";
+        /// The additive state a blocked strike plays on the shield arm.
+        public const string BlockHitState = "blockHit";
+
+        /// A shot the server released: the shooter's identity and the shot's kind.
+        public static event Action<string, string> Shot;
+
+        // A new block (a new row, or its seq went up) recoils once, like hits.
+        readonly Dictionary<string, uint> blockSeq = new Dictionary<string, uint>();
+        void BlocksChanged(StaticVoidBlockFrame frame)
+        {
+            if (frame == null) return;
+            var present = new HashSet<string>();
+            foreach (var b in frame.rows ?? Array.Empty<StaticVoidBlock>())
+            {
+                if (string.IsNullOrEmpty(b.identity)) continue;
+                present.Add(b.identity);
+                bool known = blockSeq.TryGetValue(b.identity, out var before);
+                blockSeq[b.identity] = b.seq;
+                if (frame.initial || (known && b.seq == before)) continue;
+                StaticVoidCharacters.Find(StaticVoidCharacters.Player, b.identity)?.Jolt(BlockHitState);
+                BlockConfirmed?.Invoke(b);
+            }
+            var gone = new List<string>();
+            foreach (var key in blockSeq.Keys) if (!present.Contains(key)) gone.Add(key);
+            foreach (var key in gone) blockSeq.Remove(key);
+        }
+
+        /// A strike a raised shield took, once per block (never on a frame
+        /// already there when the driver binds or a room's first frame).
+        public static event Action<StaticVoidBlock> BlockConfirmed;
 
         // Picking up, wearing, switching kits or drawing changes looks without
         // a new snapshot.
@@ -280,7 +321,8 @@ namespace StaticVoid
             if (swinger == null) return;
             // A sweep's own swing (SwingsChanged) already shows it.
             var who = StaticVoidCharacters.Find(StaticVoidCharacters.Player, swinger);
-            if (who != null && !who.Swinging) who.Play("attack");
+            // A shot's own release (Release) already shows it.
+            if (who != null && !who.Swinging && who.State != ShootState) who.Play("attack");
             Swung?.Invoke(swinger);
         }
 
@@ -365,7 +407,10 @@ namespace StaticVoid
     }
 
     /// The local player's first-person arms and what they hold, from the same
-    /// character set and the same replicated items as everyone else sees.
+    /// character set and the same replicated items as everyone else sees. They
+    /// play the confirmed swing, shot (shoot) and blocked-strike recoil
+    /// (blockHit) like the other characters, and hold the rig's block pose
+    /// while the server has the local player's shield raised.
     public sealed class StaticVoidViewModel : MonoBehaviour
     {
         public StaticVoidRoomSession session;
@@ -401,6 +446,8 @@ namespace StaticVoid
             session.ItemsChanged += ItemsChanged;
             StaticVoidCharacterDriver.Swung += Swing;
             StaticVoidCharacterDriver.SwingConfirmed += Sweep;
+            StaticVoidCharacterDriver.Shot += Shoot;
+            StaticVoidCharacterDriver.BlockConfirmed += Blocked;
             Apply(new StaticVoidRoomSnapshot { players = session.Players });
         }
 
@@ -411,11 +458,26 @@ namespace StaticVoid
             if (session != null) { session.StateChanged -= Apply; session.ItemsChanged -= ItemsChanged; }
             StaticVoidCharacterDriver.Swung -= Swing;
             StaticVoidCharacterDriver.SwingConfirmed -= Sweep;
+            StaticVoidCharacterDriver.Shot -= Shoot;
+            StaticVoidCharacterDriver.BlockConfirmed -= Blocked;
         }
 
         void Swing(string identity)
         {
-            if (arms != null && session != null && identity == session.Identity && !arms.Swinging) arms.Play("attack");
+            if (arms != null && session != null && identity == session.Identity && !arms.Swinging
+                && arms.State != StaticVoidCharacterDriver.ShootState) arms.Play("attack");
+        }
+
+        void Shoot(string identity, string kind)
+        {
+            if (arms == null || session == null || identity != session.Identity) return;
+            arms.Play(arms.Has(StaticVoidCharacterDriver.ShootState) ? StaticVoidCharacterDriver.ShootState : "attack");
+        }
+
+        // A strike my raised shield took: the shield arm recoils, never the camera.
+        void Blocked(StaticVoidBlock block)
+        {
+            if (arms != null && session != null && block.identity == session.Identity) arms.Jolt(StaticVoidCharacterDriver.BlockHitState);
         }
 
         void Sweep(StaticVoidSwing swing)
@@ -430,6 +492,9 @@ namespace StaticVoid
             {
                 if (string.IsNullOrEmpty(p.identity) || p.identity != session.Identity) continue;
                 arms.Apply(StaticVoidCharacters.LookFor(p, session));
+                // The shield comes up in view only once the server raised it,
+                // and drops when it lowers it (a release, a holster, a reaction).
+                arms.SetGuarding(session.TryStance(p.identity, out var stance) && stance.blocking);
                 arms.gameObject.SetActive(p.health > 0);
             }
         }
