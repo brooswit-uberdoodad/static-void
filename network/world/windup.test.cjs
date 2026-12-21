@@ -87,8 +87,12 @@ const readyAt=p=>db.explorer.identity.find(p.sender).readyAt
 const attackOf=p=>db.attack.key.find('player:'+hex(p))
 const creatureAttack=()=>db.attack.key.find('creature:alpha')
 const swingSeq=p=>db.swing.identity.find(p.sender)?.seq ?? 0
-// The room's attack clock at the current time, if it runs.
-const tick=()=>{ const clockRow=db.attackClock.roomId.find('alpha'); if (clockRow) api.attackTurn(timer(clock),{clock:clockRow}) }
+// The room's attack clock at the current time, if it runs, then its shot
+// clock, which flies the melee crescents a strike releases.
+const tick=()=>{
+  const clockRow=db.attackClock.roomId.find('alpha'); if (clockRow) api.attackTurn(timer(clock),{clock:clockRow})
+  const shotRow=db.shotClock.roomId.find('alpha'); if (shotRow) api.shotTurn(timer(clock),{clock:shotRow})
+}
 // Step the clock in 50 ms ticks, as the room's attack clock runs.
 const run=micros=>{ for (let t=0n; t<micros; t+=50_000n) { later(50_000n); tick() } }
 
@@ -127,8 +131,14 @@ assert.deepEqual([attackOf(a).phase,swingSeq(a),health(b)],['release',0,20],'an 
 run(100_000n)
 assert.equal(swingSeq(a),0,'not before the wind-up has run (150 ms)')
 run(50_000n)
-assert.deepEqual([attackOf(a).phase,swingSeq(a),health(b),clock-pressedAt],['strike',1,19,200_000n],'it lands 200 ms after the press')
+assert.deepEqual([attackOf(a).phase,swingSeq(a),health(b),clock-pressedAt],['strike',1,20,200_000n],'it strikes 200 ms after the press')
 const struck1=clock
+// The strike releases one crescent, which the room's shot tick flies: B,
+// a cell ahead, is met on the next tick.
+const crescents=()=>[...db.projectile.iter()].filter(s=>s.kind==='crescent')
+assert.equal(crescents().length,1,'one crescent'); assert.equal(crescents()[0].stopped,0n,'in flight')
+run(50_000n)
+assert.deepEqual([health(b),crescents()[0].hits,db.swing.identity.find(a.sender).reason],[19,1,'pierce'],'it lands on B and stops there')
 assert.equal(readyAt(a),struck1+500_000n,'the next wind-up waits out the 100 ms cut and 400 ms recovery')
 // The server never repeats a strike on its own (a held button repeats by
 // pressing again as each strike lands: below), and a late release delays nothing.
@@ -289,19 +299,19 @@ run(1_300_000n)
 assert.equal(swingSeq(a),n+2)
 api.setKit(a,{kit:0}); api.setDrawn(a,{drawn:true})
 
-// A reaction interrupts: B's legacy swing (a press, just before A's) lands
-// first and flinches A, which drops A's wind-up.
+// A reaction interrupts: B's legacy swing (a press, before A's) lands first
+// and flinches A, which drops A's wind-up.
 later(3_000_000n)
 const legacy=swingSeq(b)
 api.swingIntent(b,{sequence:me(b).actionSeq+1,...south,strafe:0})
 assert.equal(attackOf(b).phase,'release','the legacy swing is a press: it winds up first')
 assert.equal(health(a),20,'and lands nothing yet')
-run(50_000n)
+run(100_000n)
 press(a, north)
 assert.deepEqual([attackOf(a).phase,attackOf(a).weapon],['release','sword'],'A winds up its sword')
 rolls.push(0.6)
 run(150_000n)
-assert.deepEqual([swingSeq(b),health(a)],[legacy+1,19],'B lands')
+assert.deepEqual([swingSeq(b),health(a)],[legacy+1,19],'B lands: its strike at 200 ms, its crescent a tick later')
 assert.equal(db.hitState.key.find('player:'+hex(a)).state,'flinch')
 assert.equal(attackOf(a).phase,'cancel','the flinch drops A\'s wind-up')
 n=swingSeq(a)
@@ -323,8 +333,8 @@ assert.equal(swingSeq(a),n,'and nothing lands')
 // the attack clock; meanwhile its own turns do nothing.
 goTo(b,0,8); goTo(a,1,0); later()
 const s0=slime().health
-press(a, east); run(200_000n)
-assert.equal(slime().health,s0-1,'A hits the slime')
+press(a, east); run(250_000n)
+assert.equal(slime().health,s0-1,'A hits the slime (its crescent a tick after the strike)')
 let tell=creatureAttack()
 assert.deepEqual([tell.phase,tell.seq,tell.target,tell.who,tell.windup,tell.delay],['windup',1,'creature','alpha',600_000n,0n],
   'the slime\'s counter winds up')
@@ -339,19 +349,17 @@ assert.deepEqual([creatureAttack().phase,creatureAttack().seq,health(a)],['strik
 assert.equal(db.reaction.roomId.find('alpha'),undefined,'the counter is spent')
 // Stepping away during the wind-up makes it miss.
 later()
-press(a, east); run(200_000n)
+press(a, east); run(250_000n)
 assert.equal(creatureAttack().phase,'windup')
 goTo(a,0,0)
 run(600_000n)
 assert.deepEqual([creatureAttack().phase,creatureAttack().seq,health(a)],['strike',2,18],'it swings at the air')
 // A reaction cancels it: B swings at the slime during its wind-up and flinches
-// it. A swings right to left (its last swing set to L→R, as sides only
-// alternate), so the blade meets the slime before B.
+// it. A's crescent meets the slime, a cell ahead, before B beside it.
 goTo(b,2,1); goTo(a,1,0); later()
-db.swing.identity.update({...db.swing.identity.find(a.sender),side:'lr'})
-press(a, east); run(200_000n)
+press(a, east); run(250_000n)
 assert.equal(creatureAttack().phase,'windup')
-press(b, south); rolls.push(0.6); run(200_000n)
+press(b, south); rolls.push(0.6); run(250_000n)
 assert.equal(db.hitState.key.find('creature:alpha').state,'flinch','the slime flinches')
 assert.equal(creatureAttack().phase,'cancel','its counter is cancelled')
 run(1_000_000n)

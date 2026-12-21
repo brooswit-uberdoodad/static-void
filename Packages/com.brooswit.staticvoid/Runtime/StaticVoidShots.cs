@@ -4,12 +4,27 @@ using UnityEngine;
 
 namespace StaticVoid
 {
-    /// Draws the room's shots (arrows) from the server's rows: each one flies
-    /// its launch path from when it was first seen (ShotFlight), so the
-    /// server sends a row only when a shot starts, stops or hits. One world
-    /// cell is one Unity unit. A shot uses the character set's model
+    /// A drawn shot that poses itself, in place of being moved along its
+    /// path and hidden when it stops: put a component that implements it on
+    /// what CreateShotFor or CreateShot returns. Each frame it gets its row,
+    /// where the shot left and where it is now (world space), its direction
+    /// of travel, whether it still flies (false once it stopped, unless it
+    /// stuck) and how long since it left, in seconds, so it can fade where it
+    /// stopped. It is never deactivated for it; it is destroyed when its row
+    /// goes.
+    public interface IStaticVoidShotView
+    {
+        void Fly(StaticVoidShotState row, Vector3 from, Vector3 at, Vector3 along, bool flying, double seconds);
+    }
+
+    /// Draws the room's shots (arrows and melee crescents) from the server's
+    /// rows: each one flies its launch path from when it was first seen
+    /// (ShotFlight), so the server sends a row only when a shot starts, stops
+    /// or hits. One world cell is one Unity unit. A shot uses what the game's
+    /// CreateShotFor or CreateShot draws, else the character set's model
     /// "shot_" + kind when Install was given one, pointing along +z, else a
-    /// thin box. The menus add one per session.
+    /// thin box; a melee crescent (kind "crescent") falls back to
+    /// StaticVoidCrescentView. The menus add one per session.
     public sealed class StaticVoidShots : MonoBehaviour
     {
         public StaticVoidRoomSession session;
@@ -17,11 +32,16 @@ namespace StaticVoid
         /// Optional: draws a shot of a kind (say "arrow"), pointing along +z,
         /// in place of the default; null falls back to it.
         public static Func<string, GameObject> CreateShot;
+        /// Optional, asked before CreateShot: draws a shot from its whole row
+        /// (its owner, where it left and its velocity), say a melee crescent
+        /// that takes its arc from its owner's swing row. Null, or a null
+        /// result, falls back to CreateShot.
+        public static Func<StaticVoidShotState, GameObject> CreateShotFor;
         /// The owner identity and kind of a shot that has just been released
         /// in the room (StaticVoidCharacterDriver plays the release from it).
         public static event Action<string, string> Released;
 
-        sealed class Drawn { public StaticVoidShotState row; public double origin; public GameObject shape; }
+        sealed class Drawn { public StaticVoidShotState row; public double origin; public GameObject shape; public IStaticVoidShotView view; }
         readonly Dictionary<string, Drawn> drawn = new Dictionary<string, Drawn>();
         string primedRoom;
 
@@ -50,7 +70,9 @@ namespace StaticVoid
                 if (string.IsNullOrEmpty(row.id)) continue;
                 present.Add(row.id);
                 if (drawn.TryGetValue(row.id, out var d)) { d.row = row; continue; }
-                drawn.Add(row.id, new Drawn { row = row, origin = ShotFlight.Origin(now, row.stopped), shape = Shape(row.kind) });
+                var shape = Shape(row);
+                drawn.Add(row.id, new Drawn { row = row, origin = ShotFlight.Origin(now, row.stopped), shape = shape,
+                    view = shape != null ? shape.GetComponent<IStaticVoidShotView>() : null });
                 if (ShotFlight.Released(primed, row.stopped)) Released?.Invoke(row.owner, row.kind);
             }
             var gone = new List<string>();
@@ -69,19 +91,31 @@ namespace StaticVoid
                 if (d.shape == null) continue;
                 var r = d.row;
                 var pose = ShotFlight.Pose(r.x, r.y, r.z, r.vx, r.vy, r.vz, r.gravity, r.stopped, r.stuck, now - d.origin);
-                if (d.shape.activeSelf != pose.shown) d.shape.SetActive(pose.shown);
-                if (!pose.shown) continue;
                 var at = new Vector3((float)pose.x, (float)pose.y, (float)pose.z);
                 var along = new Vector3((float)pose.dx, (float)pose.dy, (float)pose.dz);
                 if (space != null) { at = space.TransformPoint(at); along = space.TransformDirection(along); }
+                if (d.view != null)
+                {
+                    // It poses, shows and hides itself, from where it left.
+                    var from = new Vector3((float)r.x, (float)r.y, (float)r.z);
+                    if (space != null) from = space.TransformPoint(from);
+                    d.view.Fly(r, from, at, along, pose.shown, now - d.origin);
+                    continue;
+                }
+                if (d.shape.activeSelf != pose.shown) d.shape.SetActive(pose.shown);
+                if (!pose.shown) continue;
                 d.shape.transform.position = at;
                 if (along.sqrMagnitude > 1e-8f) d.shape.transform.rotation = Quaternion.LookRotation(along);
             }
         }
 
-        GameObject Shape(string kind)
+        GameObject Shape(StaticVoidShotState row)
         {
-            var made = CreateShot?.Invoke(kind);
+            var kind = row.kind;
+            var made = CreateShotFor?.Invoke(row);
+            if (made == null) made = CreateShot?.Invoke(kind);
+            if (made == null && kind == StaticVoidCrescentView.Kind)
+                made = StaticVoidCrescentView.Create(session, row);
             if (made == null)
             {
                 var library = StaticVoidCharacters.Library;
@@ -110,7 +144,8 @@ namespace StaticVoid
             }
             made.name = "Static Void Shot " + kind;
             made.transform.SetParent(transform, true);
-            made.SetActive(false);
+            // A view that poses itself shows itself too.
+            if (made.GetComponent<IStaticVoidShotView>() == null) made.SetActive(false);
             return made;
         }
     }

@@ -116,48 +116,58 @@ chunks loaded around the room's players.
   for a game that exports `sweepHit`; without it `actionIntent` stays the
   swing). A drawn kit's weapon swings, else the loadout's equipment; with
   `kitsOnly` only a drawn kit does, so a holstered player swings nothing.
-  The blade, a segment from the attacker out to `reach`, crosses a narrow
-  arc in front of the facing `ax, az`; a target counts where some blade
-  position touches it, so at the edge of reach only the tip does:
-  successive swings alternate right to left, then left to right, starting
-  right to left, whether the attacker stands or moves in any direction, with
-  the facing at the arc's centre (`strafe` is still accepted but no longer
-  picks a side). The server
-  finds contacts in sweep order and hits each player, NPC or creature at most
-  once. `pierce` N on the drawn weapon passes through and damages N targets,
-  then damages and stops at the next (Pierce 0 hits one, Pierce 3 up to
-  four); `cleave` widens the arc by `perCleave` degrees each and changes
-  neither reach nor hit count. Only targets on the attacker's floor count
-  (feet less than `BODY` apart). The blade crosses at chest height: walls
-  end the sweep where it meets them, and a target behind solid geometry is
-  not reached. The game's
-  `sweepHit(attacker, target, ground)` returns the damage, 0 to hit without
-  damage, or undefined to let the blade pass (a friendly NPC); each hit adds
-  the weapon's Impact and may roll a reaction. The game's optional `sweep`
-  export sets `{reach, arc, perCleave, maxArc, step, cooldownMicros, windupMicros, activeMicros}`
+  Each committed swing (the instant one, or the end of a wind-up) launches
+  exactly one crescent: a projectile row in `projectiles_in_my_room` with
+  kind `crescent`, released where the attacker stands at chest height
+  (feet + 0.55 of the body), moving along the facing `ax, az` with no
+  gravity at `reach` per active window (0.1 s when the weapon has none), so
+  it covers `reach` and stops. Its front is an arc around the facing as
+  wide as the swing's `arc`; the room's shot tick flies it on the server and
+  a target counts once the front reaches it. Successive swings alternate
+  right to left, then left to right, starting right to left, whether the
+  attacker stands or moves in any direction (`strafe` is still accepted but
+  no longer picks a side); the side only picks the hand that cuts, and the
+  crescent meets targets nearest first (ties by target key). It hits each
+  player, NPC or creature at most once. `pierce` N on the drawn weapon
+  passes through and damages N targets, then damages and stops at the next
+  (Pierce 0 hits one, Pierce 3 up to four); `cleave` widens the arc by
+  `perCleave` degrees each and changes neither reach nor hit count. Only
+  targets on the attacker's floor count (feet less than `BODY` apart). It
+  travels at chest height: a wall anywhere across its width stops the whole
+  crescent there (reason wall), and a target behind solid geometry is not
+  reached. If the attacker leaves the room it stops with no hits. The
+  game's `sweepHit(attacker, target, ground)` returns the damage, 0 to hit
+  without damage, or undefined to let the crescent pass (a friendly NPC; it
+  is asked once per crescent and uses up no Pierce); each hit adds the
+  weapon's Impact and may roll a reaction, and a raised shield facing the
+  crescent's origin blocks it as it did the sweep. The game's optional
+  `sweep` export sets `{reach, arc, perCleave, maxArc, step, cooldownMicros, windupMicros, activeMicros}`
   (defaults 1.5 cells, 60°, 20°, 240°, 5°, 0.6 s, 0 s, 0 s); a weapon's own
   `swing` timing (below) replaces the last three for it; `sweep.ts` holds the
-  geometry. View `swings_in_my_room`: each player's latest swing (`seq`,
-  `side` rl or lr, `arc`, `stop` in degrees along the sweep, `reason` pierce,
-  wall or end, the facing, `hits`, `weapon`) so every client animates the
-  confirmed swing. View `strikes_in_my_room`: who each player's latest swing
-  met, one row per target in blade order (`by`, `swing` the swing's `seq`,
-  `place` from 0, `target` creature, npc:KEY or player:HEX, `outcome` hit,
-  kill or blocked, where it stood and its feet `y`), so impact effects show on the real
-  targets; a miss leaves none, and the swing row's shape is unchanged.
-  `sweep.test.cjs` checks the geometry; `swings.test.cjs` runs the reducer
-  with `fixtures/sweep-rules.ts`.
+  geometry (`step` is how finely the crescent's width is checked for
+  walls). View `swings_in_my_room`: each player's latest swing (`seq`,
+  `side` rl or lr, `arc`, `stop` the arc, `reason` empty while its crescent
+  flies, then pierce, wall or end, the facing, `hits` once it stops,
+  `weapon`) so every client animates the confirmed swing. View
+  `strikes_in_my_room`: who each player's latest swing met, one row per
+  target in the order the crescent met them, added as it meets them (`by`,
+  `swing` the swing's `seq`, `place` from 0, `target` creature, npc:KEY or
+  player:HEX, `outcome` hit, kill or blocked, where it stood and its feet
+  `y`), so impact effects show on the real targets; a miss leaves none.
+  `sweep.test.cjs` checks the geometry; `swings.test.cjs` and
+  `crescent.test.cjs` run the reducers with `fixtures/sweep-rules.ts`.
 * Telegraphed melee (a weapon's `swing` timing, or `sweep.windupMicros`;
   with neither, the old instant swing). Each main-hand weapon's item def may
   carry `swing: {windupMicros, activeMicros, recoveryMicros}`: the wind-up
-  after a press (0 to 2 s), the active cut, the blade crossing its arc (10 ms
+  after a press (0 to 2 s), the active cut, the time its crescent takes to
+  cover the weapon's reach (10 ms
   to 1 s), and the recovery after it before the next wind-up may begin (0 to
   10 s). Put a weapon's weight in its wind-up and recovery and keep its cut
   short. Weapons swinging under one name (`equipment` or
   `twoHandedEquipment`) must share one timing. One press, `windUp(sequence,
   ax, az, strafe)`, commits an attack: its wind-up shows at once and the
   strike lands by itself once it has run, on the room's attack clock, with
-  the same sweep as `swingIntent`. Letting go early neither cancels nor
+  the same crescent as `swingIntent`. Letting go early neither cancels nor
   strikes (`releaseAttack` is kept for older clients and does nothing), and
   the server never repeats a strike on its own: a client repeats a held
   button by pressing again as each strike lands (`StaticVoidMeleeHold`),
@@ -286,8 +296,13 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   facing, strafe)`, `Swings` and `SwingsChanged` (adapter `onSwings`); a new
   confirmed swing plays as the rig's `swing_rl` or `swing_lr` clip (else
   `attack`), turned through the confirmed arc on the rig's `swingBone`
-  (default `spine`; a viewmodel sets its own), held where the blade stopped
-  with a short recoil and recovery. `StaticVoidViewModel` plays the local
+  (default `spine`; a viewmodel sets its own) with a short recoil and
+  recovery. `StaticVoidShots` draws each crescent from its projectile row
+  (`StaticVoidCrescentView`, a pale ribbon on the swing's arc at the
+  distance it has flown, fading where it stopped); a game draws its own by
+  setting `StaticVoidShots.CreateShotFor` to return an object with an
+  `IStaticVoidShotView`, which gets the row, its release point, where it is
+  now and its direction every frame. A crescent plays no `shoot` clip. `StaticVoidViewModel` plays the local
   player's confirmed swing on the arms, holds the rig's `block` pose while
   the server has the local shield raised, plays `shoot` on a released shot
   (else `attack`, on every character) and adds `blockHit` on top
