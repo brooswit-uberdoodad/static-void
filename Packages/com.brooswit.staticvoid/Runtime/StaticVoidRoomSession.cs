@@ -22,6 +22,11 @@ namespace StaticVoid
         private StaticVoidShotState[] shots = Array.Empty<StaticVoidShotState>();
         private StaticVoidHitState[] hits = Array.Empty<StaticVoidHitState>();
         private StaticVoidSwing[] swings = Array.Empty<StaticVoidSwing>();
+        private StaticVoidBlock[] blocks = Array.Empty<StaticVoidBlock>();
+        // HoldGuard: what was last sent and when.
+        private bool guardSent;
+        private Vector3 guardFacingSent;
+        private float guardSentAt = float.NegativeInfinity;
 
         // The endpoint survives disconnect: wait for reconnect instead of predicting locally.
         internal bool UsesAuthoritativeMovement => !string.IsNullOrEmpty(databaseUri);
@@ -60,6 +65,10 @@ namespace StaticVoid
         /// every frame (a new swing has a higher seq).
         public StaticVoidSwing[] Swings => swings;
         public event Action<StaticVoidSwingFrame> SwingsChanged;
+        /// Each player's latest blocked strike (a raised shield took it);
+        /// BlocksChanged fires on every frame (a new block has a higher seq).
+        public StaticVoidBlock[] Blocks => blocks;
+        public event Action<StaticVoidBlockFrame> BlocksChanged;
         /// The NPCs resident in the room, whenever they change. A server
         /// without spawn lists never sends one.
         public event Action<StaticVoidNpcFrame> NpcsChanged;
@@ -146,6 +155,7 @@ namespace StaticVoid
             ClearShots();
             ClearHits();
             ClearSwings();
+            ClearBlocks();
             ClearNpcs();
 #if UNITY_WEBGL && !UNITY_EDITOR
             StaticVoidSessionBridge.JoinRoom(name, requestedRoomId);
@@ -246,15 +256,60 @@ namespace StaticVoid
 #endif
         }
 
-        /// Raise or lower a blocking item (a shield) in the drawn kit. The
-        /// server refuses it with nothing drawn that blocks; the next item
-        /// frame's stance shows the result.
-        public void SetBlocking(bool blocking)
+        /// Raise or lower a blocking item (a shield) in the drawn kit, facing
+        /// this way in this scene's space (only its flat part counts). The
+        /// server refuses to raise it with nothing drawn that blocks, or while
+        /// a hit reaction has broken the guard; the next item frame's stance
+        /// shows the result. A game with melee blocking measures which
+        /// strikes the shield takes from this facing (zero: none).
+        public void SetBlocking(bool blocking, Vector3 facing)
         {
             if (!bridgeConnected) return;
+            Flat(facing, out var ax, out var az);
 #if UNITY_WEBGL && !UNITY_EDITOR
-            StaticVoidSessionBridge.SetBlocking(name, blocking ? 1 : 0);
+            StaticVoidSessionBridge.SetBlocking(name, blocking ? 1 : 0, ax, az);
 #endif
+        }
+
+        /// Raise or lower with no facing: the shield blocks no strike.
+        public void SetBlocking(bool blocking) => SetBlocking(blocking, Vector3.zero);
+
+        /// The guard while a block input is held, called every frame: raises
+        /// as the input goes down and lowers as it comes up, sends the facing
+        /// again as the player turns, and asks again while it is held but the
+        /// server shows it lowered (a hit reaction broke it, which the server
+        /// refuses to undo until the reaction ends), so a held input raises
+        /// the guard again once the player recovers.
+        public void HoldGuard(bool held, Vector3 facing)
+        {
+            if (!bridgeConnected) return;
+            facing.y = 0f;
+            if (facing.sqrMagnitude > 1e-12f) facing.Normalize();
+            var now = Time.unscaledTime;
+            if (!held)
+            {
+                if (guardSent) { SetBlocking(false, Vector3.zero); guardSent = false; guardSentAt = now; }
+                return;
+            }
+            var turned = Vector3.Angle(facing, guardFacingSent) > GuardTurnDegrees && now - guardSentAt >= GuardTurnSeconds;
+            var refused = !Blocking && now - guardSentAt >= GuardRetrySeconds;
+            if (guardSent && !turned && !refused) return;
+            SetBlocking(true, facing);
+            guardSent = true; guardFacingSent = facing; guardSentAt = now;
+        }
+
+        const float GuardTurnDegrees = 6f, GuardTurnSeconds = 0.1f, GuardRetrySeconds = 0.25f;
+
+        // A direction in this scene's space as the server's flat world axes,
+        // the larger axis at AimScale.
+        void Flat(Vector3 direction, out int ax, out int az)
+        {
+            if (world != null) direction = world.transform.InverseTransformDirection(direction);
+            direction.y = 0f;
+            ax = 0; az = 0;
+            if (direction.sqrMagnitude <= 1e-12f) return;
+            direction /= Mathf.Max(Mathf.Abs(direction.x), Mathf.Abs(direction.z));
+            ax = Mathf.RoundToInt(direction.x * AimScale); az = Mathf.RoundToInt(direction.z * AimScale);
         }
 
         public void SendActionIntent(uint sequence, uint choice = 0)
@@ -346,6 +401,8 @@ namespace StaticVoid
             ClearShots();
             ClearHits();
             ClearSwings();
+            ClearBlocks();
+            guardSent = false;
             if (world != null) world.ClearWorld(string.Empty);
             StateChanged?.Invoke(new StaticVoidRoomSnapshot { players = state.Players });
         }
@@ -481,6 +538,26 @@ namespace StaticVoid
             SwingsChanged?.Invoke(frame);
         }
 
+        public void StaticVoidSession_OnBlocks(string payload)
+        {
+            ApplyBlocks(JsonUtility.FromJson<StaticVoidBlockFrame>(payload));
+        }
+
+        internal void ApplyBlocks(StaticVoidBlockFrame frame)
+        {
+            if (!bridgeConnected || frame == null || string.IsNullOrEmpty(frame.roomId) || frame.roomId != roomId) return;
+            if (frame.rows == null) frame.rows = Array.Empty<StaticVoidBlock>();
+            blocks = frame.rows;
+            BlocksChanged?.Invoke(frame);
+        }
+
+        private void ClearBlocks()
+        {
+            if (blocks.Length == 0) return;
+            blocks = Array.Empty<StaticVoidBlock>();
+            BlocksChanged?.Invoke(new StaticVoidBlockFrame { roomId = roomId, rows = blocks, initial = true });
+        }
+
         private void ClearSwings()
         {
             if (swings.Length == 0) return;
@@ -529,7 +606,7 @@ namespace StaticVoid
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_SetGrip")] internal static extern void SetGrip(string gameObject, int twoHanded);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Shoot")] internal static extern void Shoot(string gameObject, uint sequence, int ax, int ay, int az);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Bash")] internal static extern void Bash(string gameObject, uint sequence, int ax, int az);
-            [DllImport("__Internal", EntryPoint = "StaticVoidSession_SetBlocking")] internal static extern void SetBlocking(string gameObject, int blocking);
+            [DllImport("__Internal", EntryPoint = "StaticVoidSession_SetBlocking")] internal static extern void SetBlocking(string gameObject, int blocking, int ax, int az);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Swing")] internal static extern void Swing(string gameObject, uint sequence, int ax, int az, int strafe);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Disconnect")] internal static extern void Disconnect(string gameObject);
 #else
@@ -547,7 +624,7 @@ namespace StaticVoid
             internal static void SetGrip(string gameObject, int twoHanded) { }
             internal static void Shoot(string gameObject, uint sequence, int ax, int ay, int az) { }
             internal static void Bash(string gameObject, uint sequence, int ax, int az) { }
-            internal static void SetBlocking(string gameObject, int blocking) { }
+            internal static void SetBlocking(string gameObject, int blocking, int ax, int az) { }
             internal static void Swing(string gameObject, uint sequence, int ax, int az, int strafe) { }
             internal static void Disconnect(string gameObject) { }
 #endif

@@ -173,13 +173,37 @@ namespace StaticVoid
     /// Cleave); stop: how far it swept, in degrees, before it stopped (arc when
     /// it swept all the way); reason: "pierce" (on the last target it could
     /// hit), "wall" or "end"; fx, fz: the facing it swept around, in the
-    /// world frame; hits: how many targets it met.
+    /// world frame; hits: how many targets it met; blocked: how many of those
+    /// a raised shield took (each also a StaticVoidBlock with this swing's seq).
     [Serializable]
     public struct StaticVoidSwing
     {
         public string identity, roomId, side, reason, weapon;
-        public uint seq, hits;
+        public uint seq, hits, blocked;
         public double arc, stop, fx, fz;
+    }
+
+    /// A player's latest melee strike their raised shield took (a game with
+    /// melee blocking): no damage and no reaction, only the shield's recoil.
+    /// by: the attacker's identity ("" for the room's creature); cause:
+    /// "swing" or "counter"; swing: the attacker's StaticVoidSwing seq it took
+    /// (0 for a counter); fromX, fromZ: where the strike came from, in world
+    /// cells. seq goes up with each block, so play one when it changes.
+    [Serializable]
+    public struct StaticVoidBlock
+    {
+        public string identity, roomId, by, cause;
+        public uint seq, swing;
+        public double fromX, fromZ;
+    }
+
+    [Serializable]
+    public sealed class StaticVoidBlockFrame
+    {
+        public string roomId;
+        public StaticVoidBlock[] rows;
+        /// The room's first frame: its blocks already happened, not new ones.
+        public bool initial;
     }
 
     [Serializable]

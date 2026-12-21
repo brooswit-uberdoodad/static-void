@@ -52,12 +52,24 @@ type OptionalHooks = {
   // damage. Without this hook swingIntent does nothing and primaryAction
   // (actionIntent) is the game's swing.
   sweepHit?: (attacker:Cell & {equipment:string}, target:SweepVictim, ground:Ground) => number | undefined;
+  // Melee blocking: a player holding a blocking item raised (setBlocking)
+  // takes a melee strike on it, with no damage and no reaction, when the
+  // strike comes from within this many degrees either side of where the
+  // shield faces. Melee strikes are another player's swing and the creature's
+  // counter; arrows and bashes are never blocked. Any reaction (flinch,
+  // stagger, knockdown) lowers a raised shield, and it can't be raised again
+  // until the reaction ends. Without it (or 0) a raised shield blocks nothing
+  // and only turns Bash into a shield bash.
+  meleeBlockArc?: number;
 };
 // Who a swing meets: the room's creature, an NPC, or another player.
 export type SweepVictim = {kind:'creature' | 'npc' | 'player', name:string, stance:string, health:number, x:number, z:number};
 const rules: typeof gameRules & OptionalHooks = gameRules;
 const itemsOn = !!rules.items;
 const defs:Defs = rules.items ?? {};
+// Melee blocking (meleeBlockArc). Between 0 and 180; 0 when the game leaves it out.
+const blockArc = typeof rules.meleeBlockArc === 'number' && Number.isFinite(rules.meleeBlockArc) && rules.meleeBlockArc > 0
+  ? Math.min(180, rules.meleeBlockArc) : 0;
 const armour:readonly string[] = rules.equipmentSlots ?? [];
 const backpack = rules.backpackSize ?? 24;
 if (itemsOn) checkDefs(defs, armour, backpack);
@@ -151,7 +163,11 @@ const stanceRow = () => ({
   gripMask:t.u8().name('grip_mask'), twoHanded:t.bool().name('two_handed'), handsFree:t.bool().name('hands_free'),
   // Raising a blocking item (a shield) in a drawn kit (setBlocking). Lowered
   // whenever the kit can no longer block. Added last so the table migrates.
-  blocking:t.bool().default(false)
+  blocking:t.bool().default(false),
+  // Where a raised shield faces, in world axes (unit length; 0, 0 while
+  // lowered or before the client sent a facing). setBlocking sends it as it
+  // raises and again as the player turns. Added last so the table migrates.
+  guardX:t.f64().default(0), guardZ:t.f64().default(0)
 });
 const stance = table({name:'stance', public:false}, stanceRow());
 // Shots in flight (arrow.ts). The row is what clients draw: where the shot
@@ -196,9 +212,24 @@ const npc = table({name:'npc', public:false}, npcRow());
 // facing it swept around; hits how many targets it met; weapon its name.
 const swingRow = () => ({
   identity:t.identity().primaryKey(), roomId:t.string(), seq:t.u32(), side:t.string(), arc:t.f64(), stop:t.f64(),
-  reason:t.string(), fx:t.f64(), fz:t.f64(), hits:t.u32(), weapon:t.string()
+  reason:t.string(), fx:t.f64(), fz:t.f64(), hits:t.u32(), weapon:t.string(),
+  // How many of those hits a raised shield took (meleeBlockArc): each also
+  // shows as the target's block row. Added last so the table migrates.
+  blocked:t.u32().default(0)
 });
 const swing = table({name:'swing', public:false}, swingRow());
+// Each player's latest melee strike that their raised shield took
+// (meleeBlockArc), for the shield's recoil: seq counts their blocks so a
+// client plays each once; by is the attacker's identity in hex ('' for the
+// room's creature); cause 'swing' or 'counter'; swing the attacker's swing seq
+// it took (0 for a counter), so one strike is never counted twice; fromX, fromZ
+// where the strike came from. A blocked strike deals no damage and rolls no
+// reaction. Arrows are never blocked.
+const blockRow = () => ({
+  identity:t.identity().primaryKey(), roomId:t.string(), seq:t.u32(), by:t.string(), cause:t.string(),
+  swing:t.u32(), fromX:t.f64(), fromZ:t.f64()
+});
+const block = table({name:'block', public:false}, blockRow());
 // Hit reactions (impact.ts): each target's latest flinch, stagger or
 // knockdown. key is 'creature:ROOM' or 'player:HEX'; who is the room id or
 // the player's identity in hex, by the attacker's identity in hex (empty for
@@ -217,7 +248,7 @@ const hitState = table({name:'hit_state', public:false}, {...hitFields(), until:
 const presence = table({name:'presence', public:false}, {
   identity:t.identity().primaryKey(), connection:t.connectionId(), seenAt:t.u64().name('seen_at')
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,motion,pace,item,stance,npc,projectile,flight,shotClock,hitState,swing,presence});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,motion,pace,item,stance,npc,projectile,flight,shotClock,hitState,swing,presence,block});
 export default db;
 type Context = ReducerCtx<typeof db.schemaType>;
 type Equipped = {loadout:number, equipment:string, manualEquipment:boolean};
@@ -234,7 +265,7 @@ const hexOf = (identity:Player['identity']) => identity.toHexString();
 const carried = (ctx:Context, owner:string):Held[] =>
   [...ctx.db.item.iter()].filter(i=>i.owner===owner).map(({id,def,slot})=>({id,def,slot}));
 const scopeFor = (owner:string, slot:string, roomId:string) => slot.startsWith('pack:') ? 'pack:'+owner : roomId;
-const noStance = {activeKit:0, drawn:false, gripMask:0, blocking:false};
+const noStance = {activeKit:0, drawn:false, gripMask:0, blocking:false, guardX:0, guardZ:0};
 
 // Work out a player's grip and free hands again after their items or stance
 // change, and keep the row in their room. Without items, no row is kept.
@@ -244,7 +275,8 @@ function refreshStance(ctx:Context, identity:Player['identity'], roomId:string, 
   const next = {...noStance, ...(old ?? {}), ...change};
   const held = hands(defs, carried(ctx, hexOf(identity)), next);
   const value = {identity, roomId, activeKit:next.activeKit, drawn:next.drawn, gripMask:next.gripMask,
-    twoHanded:held.twoHanded, handsFree:held.handsFree, blocking:next.blocking && held.canBlock};
+    twoHanded:held.twoHanded, handsFree:held.handsFree, blocking:next.blocking && held.canBlock,
+    guardX:next.blocking && held.canBlock ? next.guardX : 0, guardZ:next.blocking && held.canBlock ? next.guardZ : 0};
   if (old) ctx.db.stance.identity.update(value); else ctx.db.stance.insert(value);
 }
 
@@ -676,6 +708,7 @@ function depart(ctx:Context, p:Explorer) {
   ctx.db.motion.identity.delete(who);
   ctx.db.pace.identity.delete(who);
   ctx.db.swing.identity.delete(who);
+  ctx.db.block.identity.delete(who);
   ctx.db.presence.identity.delete(who);
   forgetHit(ctx, who);
   if (self) remember(ctx, self, p.readyAt, feet);
@@ -736,6 +769,10 @@ export const entityTurn = db.reducer({onSchedule:entityClock}, {clock:entityCloc
     const target = ctx.db.player.identity.find(pending.target);
     if (target?.roomId === roomId && target.health) {
       const damage = rules.counterDamage(current,target,g);
+      if (damage > 0 && shieldTakes(ctx, target, current)) {
+        recordBlock(ctx, target, '', 'counter', 0, current);
+        return;
+      }
       if (damage > 0) {
         const health = Math.max(0,target.health-damage);
         ctx.db.player.identity.update({...target,health});
@@ -918,8 +955,13 @@ function react(ctx:Context, target:HitTarget, damage:number, before:number, acto
   }
   if (next.state === 'normal') return false;
   // A player can't act until a reaction ends, nor walk while knocked down
-  // (the creature skips its turns, entityTurn).
+  // (the creature skips its turns, entityTurn). With melee blocking on
+  // (meleeBlockArc), any reaction also breaks a raised guard: the shield drops,
+  // and setBlocking refuses to raise it again until the reaction is over. (A
+  // strike the shield took rolls no reaction.)
   if (target.kind === 'player' && next.changed) {
+    if (blockArc && ctx.db.stance.identity.find(target.player.identity)?.blocking)
+      refreshStance(ctx, target.player.identity, target.player.roomId, {blocking:false});
     const lease = ctx.db.explorer.identity.find(target.player.identity);
     if (lease) ctx.db.explorer.identity.update({...lease, readyAt:lease.readyAt < next.until ? next.until : lease.readyAt,
       downUntil:putsDown(next.state) ? next.until : (lease.downUntil ?? 0n)});
@@ -1151,12 +1193,47 @@ export const myBackpack = db.view({name:'my_backpack', public:true},
 // Raise or lower a blocking item (a shield) in the drawn kit. Refused
 // without one; lowered by itself when the kit is holstered, switched or
 // loses the shield (refreshStance).
-export const setBlocking = db.reducer({blocking:t.bool()}, (ctx,{blocking}) => {
+// ax, az: where the player faces as they raise it, in world axes like
+// swingIntent's (each up to 1000000); send it again as they turn while
+// blocking, so meleeBlockArc measures from where the shield faces. 0, 0
+// leaves the shield raised with no facing, which blocks nothing.
+export const setBlocking = db.reducer({blocking:t.bool(), ax:t.i32(), az:t.i32()}, (ctx,{blocking,ax,az}) => {
   const actor = holder(ctx);
   if (!actor) return;
   if (blocking && !holding(ctx, actor.identity)?.canBlock) return;
-  refreshStance(ctx, actor.identity, actor.roomId, {blocking:!!blocking});
+  // With melee blocking on, no guard while flinching, staggered or knocked
+  // down: the reaction broke it.
+  if (blockArc && blocking && reactionOf(ctx, playerKey(actor.identity)) !== 'normal') return;
+  const facing = Number.isInteger(ax) && Number.isInteger(az) && Math.abs(ax) <= 1_000_000 && Math.abs(az) <= 1_000_000
+    ? Math.hypot(ax, az) : 0;
+  refreshStance(ctx, actor.identity, actor.roomId, {blocking:!!blocking,
+    guardX:blocking && facing ? ax/facing : 0, guardZ:blocking && facing ? az/facing : 0});
 });
+
+
+// Whether a target's raised shield takes a melee strike that comes from
+// `from`: the game turns blocking on, the target holds a blocking item raised
+// in a drawn kit with a facing, and the strike comes from within blockArc of
+// that facing. From behind, from the very spot it stands on, or with the
+// shield lowered, the strike lands as usual.
+function shieldTakes(ctx:Context, target:Player, from:{x:number, z:number}):boolean {
+  if (!blockArc || !target.health) return false;
+  const s = ctx.db.stance.identity.find(target.identity);
+  if (!s?.blocking || (!s.guardX && !s.guardZ) || !holding(ctx, target.identity)?.canBlock) return false;
+  const here = standing(ctx, target);
+  if (Math.hypot(from.x - here.x, from.z - here.z) < 1e-6) return false;
+  return inFront(here.x, here.z, s.guardX, s.guardZ, from.x, from.z, Infinity, blockArc);
+}
+
+// Record a strike a raised shield took, once: the same attacker's same swing
+// never counts twice for one target.
+function recordBlock(ctx:Context, target:Player, by:string, cause:'swing' | 'counter', swingSeq:number, from:{x:number, z:number}) {
+  const last = ctx.db.block.identity.find(target.identity);
+  if (last && cause === 'swing' && last.cause === 'swing' && last.by === by && last.swing === swingSeq) return;
+  const value = {identity:target.identity, roomId:target.roomId, seq:((last?.seq ?? 0) + 1)>>>0, by, cause,
+    swing:swingSeq, fromX:from.x, fromZ:from.z};
+  if (last) ctx.db.block.identity.update(value); else ctx.db.block.insert(value);
+}
 
 // The Bash control (impact.ts): a shield bash while blocking with a shield,
 // else a kick with both feet on the ground. ax, az: the way the player
@@ -1269,13 +1346,25 @@ export const swingIntent = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32(),
   const side = nextSide(last && last.roomId===roomId ? last.side : '', strafe);
   const result = sweep(at, facing, side, arc, sweepRules.reach, pierce, targets, clear, sweepRules.step);
   const len = Math.hypot(facing.x, facing.z);
-  const value = {identity:actor.identity, roomId, seq:((last?.seq ?? 0) + 1)>>>0, side, arc, stop:result.stop,
-    reason:result.reason, fx:facing.x/len, fz:facing.z/len, hits:result.hits.length, weapon};
+  const seq = ((last?.seq ?? 0) + 1)>>>0;
+  // Players whose raised shield faces the attacker take the blade on it.
+  const playerOf = (key:string) => inRoom(ctx, roomId).find(o => 'player:'+hexOf(o.identity) === key);
+  const blocked = new Set(result.hits.filter(key => {
+    const p = key.startsWith('player:') ? playerOf(key) : undefined;
+    return !!p && shieldTakes(ctx, p, at);
+  }));
+  const value = {identity:actor.identity, roomId, seq, side, arc, stop:result.stop,
+    reason:result.reason, fx:facing.x/len, fz:facing.z/len, hits:result.hits.length, weapon, blocked:blocked.size};
   if (last) ctx.db.swing.identity.update(value); else ctx.db.swing.insert(value);
   const impact = hand?.impact ?? 0;
   for (const key of result.hits) {
     const dealt = damage.get(key) ?? 0;
     const by:HitBy = {impact, cause:'swing', weapon, from:at};
+    if (blocked.has(key)) {
+      const p = playerOf(key);
+      if (p) recordBlock(ctx, p, hexOf(actor.identity), 'swing', seq, at);
+      continue;
+    }
     if (key === 'creature') {
       const current = ctx.db.entity.roomId.find(roomId);
       if (current?.health) hurt(ctx, current, Math.max(0, current.health - dealt), actor, g, by);
@@ -1283,7 +1372,7 @@ export const swingIntent = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32(),
       const n = ctx.db.npc.key.find(key.slice(4));
       if (n?.health) hurtNpc(ctx, n, dealt, actor, g, by);
     } else {
-      const p = inRoom(ctx, roomId).find(o => 'player:'+hexOf(o.identity) === key);
+      const p = playerOf(key);
       if (p?.health) hurtPlayer(ctx, p, dealt, actor, g, by);
     }
   }
@@ -1311,6 +1400,13 @@ export const swingsInMyRoom = db.view({name:'swings_in_my_room', public:true},
   t.array(t.row('SwingInMyRoom', swingRow())), ctx => {
     const self = ctx.db.player.identity.find(ctx.sender);
     return ctx.from.swing.where(row=>row.roomId.eq(self?.roomId ?? '-')).build();
+  });
+
+// Sender-scoped: the latest blocked strike of everyone in my room.
+export const blocksInMyRoom = db.view({name:'blocks_in_my_room', public:true},
+  t.array(t.row('BlockInMyRoom', blockRow())), ctx => {
+    const self = ctx.db.player.identity.find(ctx.sender);
+    return ctx.from.block.where(row=>row.roomId.eq(self?.roomId ?? '-')).build();
   });
 
 export const stanceInMyRoom = db.view({name:'stance_in_my_room', public:true},

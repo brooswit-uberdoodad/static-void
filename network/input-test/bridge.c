@@ -20,18 +20,20 @@ int shot_x(void) { return sx; }
 int shot_y(void) { return sy; }
 int shot_z(void) { return sz; }
 void StaticVoidSession_Step(const char *name, unsigned int seq, int mx, int mz, int act) {}
-static int bashes, bx, bz, blocks, blocking;
+static int bashes, bx, bz, blocks, blocking, gx, gz;
 static unsigned int bash_seq;
 void StaticVoidSession_Bash(const char *name, unsigned int seq, int ax, int az) {
     bashes++; bash_seq = seq; bx = ax; bz = az;
 }
-void StaticVoidSession_SetBlocking(const char *name, int on) { blocks++; blocking = on; }
+void StaticVoidSession_SetBlocking(const char *name, int on, int ax, int az) { blocks++; blocking = on; gx = ax; gz = az; }
 int bash_count(void) { return bashes; }
 unsigned int bash_sequence(void) { return bash_seq; }
 int bash_x(void) { return bx; }
 int bash_z(void) { return bz; }
 int block_count(void) { return blocks; }
 int block_last(void) { return blocking; }
+int block_x(void) { return gx; }
+int block_z(void) { return gz; }
 static int swings, sx, sz, sstrafe;
 static unsigned int swing_seq;
 void StaticVoidSession_Swing(const char *name, unsigned int seq, int ax, int az, int strafe) {
