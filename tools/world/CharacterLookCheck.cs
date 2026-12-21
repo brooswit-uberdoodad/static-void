@@ -178,7 +178,25 @@ static class CharacterLookCheck
         CharacterLookResolver.HeldPoses(held, null, poses);
         Expect(poses.Count == 0, "no look, no pose");
 
+        // Spawned NPCs: the creature's own kind, else the default NPC kind,
+        // else nothing (the engine keeps its plain block).
+        var npcSet = new HashSet<string> { "player", "npc:trader", "npc" };
+        Func<string, bool> has = npcSet.Contains;
+        Expect(NpcKinds.For("trader", has) == "npc:trader", "an NPC with its own kind uses it");
+        Expect(NpcKinds.For("bandit", has) == "npc", "an NPC without its own kind uses the default NPC kind");
+        Expect(NpcKinds.For("", has) == "npc" && NpcKinds.For(null, has) == "npc", "an unnamed NPC uses the default NPC kind");
+        Func<string, bool> playersOnly = new HashSet<string> { "player", "creature", "viewmodel" }.Contains;
+        Expect(NpcKinds.For("trader", playersOnly) == null, "a set with no NPC kinds keeps the plain block");
+        Expect(NpcKinds.For("trader", null) == null, "no character set keeps the plain block");
+        Func<string, bool> ownOnly = new HashSet<string> { "npc:trader" }.Contains;
+        Expect(NpcKinds.For("trader", ownOnly) == "npc:trader" && NpcKinds.For("bandit", ownOnly) == null,
+               "without a default, only NPCs with their own kind get a rig");
+        Expect(NpcKinds.Creature("npc:trader") == "trader" && NpcKinds.Creature("npc:") == "",
+               "the creature name comes from the asked kind");
+        Expect(NpcKinds.Creature("player") == null && NpcKinds.Creature("npc") == null && NpcKinds.Creature(null) == null,
+               "other kinds are not NPCs");
+
         if (failures > 0) Environment.Exit(1);
-        Console.WriteLine("PASS character looks: boots swap and restore, NPC rig parts, order, hiding, hands, holster, two-handed, legacy equipment, item slots and kits, confirmed swings, items shown by themselves, held poses");
+        Console.WriteLine("PASS character looks: boots swap and restore, NPC rig parts, order, hiding, hands, holster, two-handed, legacy equipment, item slots and kits, confirmed swings, items shown by themselves, held poses, spawned NPC kinds");
     }
 }

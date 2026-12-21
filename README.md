@@ -80,6 +80,13 @@ and NPCs alike. An attack plays only on a swing the server confirmed: a
 creature lost health and exactly one player's request advanced in the same
 snapshot. A request the server refused during recovery plays nothing, and so,
 for now, does a miss, until the server sends a swing of its own.
+NPCs that a world pack's spawn lists place in structures are drawn with a rig
+too when the set has a kind for them: `npc:` and the spawn list's creature name
+(`npc:trader`) for that creature's own look, else `npc` for every NPC. The
+kind's rig, worn items and held items are that NPC's look; it plays hurt and
+the reactions the server rolls for it, and faces the viewer while it stands
+still. What NPCs do stays on the server. A set with neither kind, or a game
+that never calls Install, keeps the plain block tinted by stance.
 `tools/world/CharacterLookCheck.cs` checks these rules.
 
 ## Develop against a local package
