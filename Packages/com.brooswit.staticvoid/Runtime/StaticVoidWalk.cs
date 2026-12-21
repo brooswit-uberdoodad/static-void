@@ -248,8 +248,22 @@ namespace StaticVoid
         public const int ClimbGrip = Spent;
         public const double ClimbSpeed = 3;
         public static bool Climbing(int grip) { return grip > ClimbGrip && grip <= ClimbGrip + 4; }
-        /// Mantling or climbing: the feet are where the row says, not reseated.
-        public static bool Clinging(int grip) { return (grip >= 1 && grip <= 4) || Climbing(grip); }
+
+        /// Hanging from a ledge (walk.ts): falling past a ledge the hands can
+        /// reach, toward any wall the walker touches, catches it if the hands
+        /// are free, the walker isn't ducking, the ledge has HandRoom over it
+        /// and the body hangs clear of the floor, feet HangReach under it:
+        /// grip HangGrip + 1 to 4 (toward +x, -x, +z, -z). Holding jump pulls up
+        /// at MantleSpeed, onto the ledge once the feet reach it if there is
+        /// room to stand there (else a cube under it, a peek); releasing
+        /// lowers back to the hang. Ducking or busy hands let go (Spent until
+        /// it lands). A climb reaching a ledge with room to hang hangs from it.
+        public const int HangGrip = ClimbGrip + 4;
+        public const double HangReach = 2;
+        public const double HandRoom = .5;
+        public static bool Hanging(int grip) { return grip > HangGrip && grip <= HangGrip + 4; }
+        /// Mantling, climbing or hanging: the feet are where the row says, not reseated.
+        public static bool Clinging(int grip) { return (grip >= 1 && grip <= 4) || Climbing(grip) || Hanging(grip); }
         // The face of the next cell a walker moving toward direction d touches.
         static readonly int[] Facing = { 0, 2, 1, 8, 4 };
 
@@ -401,6 +415,102 @@ namespace StaticVoid
             return 0;
         }
 
+        // walk.ts holds: the tops a hand can hold in the cell just past the
+        // walker's edge toward d, lowest first.
+        static List<double> Holds(Func<int, int, WalkColumn> columns, double x, double z, int d)
+        {
+            var found = new List<double>();
+            int dx = DirX[d], dz = DirZ[d];
+            var k = dx != 0 ? CellOf(x + dx * (Radius + 2 * Edge)) : CellOf(x);
+            var j = dz != 0 ? CellOf(z + dz * (Radius + 2 * Edge)) : CellOf(z);
+            if (k == CellOf(x) && j == CellOf(z)) return found;
+            double lx = dx != 0 ? k - dx * .5 : x, lz = dz != 0 ? j - dz * .5 : z;
+            WalkColumn centre = columns(CellOf(x), CellOf(z)), col = columns(k, j);
+            var shift = centre != null ? 0 : col != null ? -col.Base : 0;
+            var los = new List<double>();
+            var tops = new List<double>();
+            if (col != null)
+                foreach (var s in col.Spans) { los.Add(s.Lo + shift); tops.Add(Quantize(TopOf(s, lx, lz) + shift)); }
+            var all = new List<double> { col != null ? col.Base + shift : centre != null ? centre.Base : 0 };
+            all.AddRange(tops);
+            foreach (var t in all)
+            {
+                var room = true;
+                for (var i = 0; i < tops.Count; i++) if (!(tops[i] <= t || los[i] >= t + HandRoom)) room = false;
+                if (room) found.Add(t);
+            }
+            found.Sort();
+            return found;
+        }
+
+        // walk.ts hangs: the body, HangReach tall under a hold at t, overlaps
+        // nothing, has no ceiling under t, and no floor holds it up.
+        static bool Hangs(Func<int, int, WalkColumn> columns, double x, double z, double t)
+        {
+            double floor, ceiling;
+            bool hit;
+            var f = Quantize(t - HangReach);
+            Around(columns, x, z, f, HangReach, out floor, out ceiling, out hit);
+            return !hit && ceiling >= t && floor < f - StepUp;
+        }
+
+        // walk.ts holding: the hold a walker hanging toward d with feet at y has.
+        static bool Holding(Func<int, int, WalkColumn> columns, double x, double z, double y, int d, out double t)
+        {
+            foreach (var hold in Holds(columns, x, z, d))
+                if (hold > y && hold <= y + HangReach && Hangs(columns, x, z, hold)) { t = hold; return true; }
+            t = 0;
+            return false;
+        }
+
+        // walk.ts caught: a hold the hands pass falling from `from` to `to`,
+        // toward the input first, then any way the walker touches.
+        static readonly int[] Any = { 1, 2, 3, 4 };
+        static bool Caught(Func<int, int, WalkColumn> columns, double x, double z, double from, double to, int mx, int mz,
+            out int d, out double t)
+        {
+            var order = new List<int> { mx > 0 ? 1 : mx < 0 ? 2 : 0, mz > 0 ? 3 : mz < 0 ? 4 : 0 };
+            order.AddRange(Any);
+            foreach (var cd in order)
+            {
+                if (cd == 0) continue;
+                var holds = Holds(columns, x, z, cd);
+                for (var i = holds.Count - 1; i >= 0; i--)
+                    if (holds[i] <= from + HangReach && holds[i] >= to + HangReach && Hangs(columns, x, z, holds[i]))
+                    { d = cd; t = holds[i]; return true; }
+            }
+            d = 0; t = 0;
+            return false;
+        }
+
+        // walk.ts hang: one tick hanging toward d.
+        static void Hang(Func<int, int, WalkColumn> columns, ref double y, ref double vy, ref int grip,
+            double x, double z, int d, int act, Func<int, int, bool> solid, bool hands)
+        {
+            double t;
+            if (!hands || (act & Duck) != 0 || !Holding(columns, x, z, y, d, out t)) { vy = -1 / Grid; grip = Spent; return; }
+            if ((act & Hold) != 0)
+            {
+                double lt, floor, ceiling;
+                bool hit;
+                var clear = Ledge(columns, x, z, y, d, t - 1 / Grid, solid, out lt) && lt == t;
+                var cap = clear ? t : Quantize(t - 1);
+                Around(columns, x, z, y, Body, out floor, out ceiling, out hit);
+                if (cap + Body > ceiling) cap = Math.Floor((ceiling - Body) * Grid) / Grid;
+                var f = Math.Max(y, Math.Min(cap, Quantize(y + MantleSpeed * TickSeconds)));
+                if (clear && f == t) { y = f; vy = 0; grip = d; return; }
+                vy = f > y ? MantleSpeed : 0;
+                y = f;
+                grip = HangGrip + d;
+                return;
+            }
+            var rest = Quantize(t - HangReach);
+            var g = y <= rest ? y : Math.Max(rest, Quantize(y - MantleSpeed * TickSeconds));
+            vy = g < y ? -MantleSpeed : 0;
+            y = g;
+            grip = HangGrip + d;
+        }
+
         // walk.ts clamber: one tick on a tagged face toward d.
         static void Clamber(Func<int, int, WalkColumn> columns, ref double y, ref double vy, ref int grip,
             double x, double z, int d, Func<int, int, bool> solid)
@@ -408,6 +518,7 @@ namespace StaticVoid
             double top, t, floor, ceiling;
             bool hit;
             if (!Surface(columns, x, z, y, Body, d, out top)) { vy = -1 / Grid; grip = Spent; return; }
+            if (Holding(columns, x, z, y, d, out t)) { Hang(columns, ref y, ref vy, ref grip, x, z, d, Hold, solid, true); return; }
             if (Ledge(columns, x, z, y, d, y, solid, out t))
             {
                 var rise = Math.Min(t, Quantize(y + MantleSpeed * TickSeconds));
@@ -444,6 +555,12 @@ namespace StaticVoid
             double floor, ceiling;
             bool hit;
             double t;
+            if (Hanging(grip))
+            {
+                var hd = grip - HangGrip;
+                Hang(columns, ref y, ref vy, ref grip, x, z, hd, act, solid, hands);
+                return;
+            }
             if (Climbing(grip))
             {
                 // Still holding on: jump held, pushing toward the face, hands free.
@@ -545,7 +662,15 @@ namespace StaticVoid
             Around(columns, x, z, y, h, out floor, out ceiling, out hit);
             var next = Quantize(y + vy * TickSeconds);
             if (vy > 0 && next + h > ceiling) { next = Math.Floor((ceiling - h) * Grid) / Grid; vy = -1.0 / 4096; }
-            else if (vy <= 0 && next <= floor) { next = floor; vy = 0; grip = 0; }
+            else if (vy <= 0)
+            {
+                // Falling past a ledge in reach: catch it and hang.
+                int cd;
+                double ct;
+                if (grip == 0 && hands && !crouch && Caught(columns, x, z, y, next, mx, mz, out cd, out ct))
+                { y = Quantize(ct - HangReach); vy = 0; grip = HangGrip + cd; return; }
+                if (next <= floor) { next = floor; vy = 0; grip = 0; }
+            }
             y = next;
         }
 

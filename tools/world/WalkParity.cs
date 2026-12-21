@@ -20,7 +20,7 @@ static class WalkParity
         int cases = 0, ticks = 0, failures = 0, reach = 0, questions = 0, climbs = 0, moves = 0;
         double vy0 = 0;
         bool crouch0 = false, hands = true;
-        int grip0 = 0, mantles = 0, climbing = 0;
+        int grip0 = 0, mantles = 0, climbing = 0, hanging = 0;
         var columns = new Dictionary<long, WalkColumn>();
         Func<int, int, WalkColumn> column = (cx, cz) => { WalkColumn c; return columns.TryGetValue(((long)cx << 32) ^ (uint)cz, out c) ? c : null; };
         var loaded = new HashSet<long>();
@@ -71,6 +71,7 @@ static class WalkParity
                     moves++;
                     if (grip0 >= 1 && grip0 <= 4) mantles++;
                     if (StaticVoidWalk.Climbing(grip0)) climbing++;
+                    if (StaticVoidWalk.Hanging(grip0)) hanging++;
                     double ex = Number(part[4]), ez = Number(part[5]), ey = Number(part[6]), evy = Number(part[7]);
                     bool ec = part[8] == "1";
                     int eg = part.Length > 9 ? int.Parse(part[9]) : 0;
@@ -113,7 +114,8 @@ static class WalkParity
         if (args.Length > 2 && moves == 0) { Console.WriteLine("FAIL walk parity: no jump/crouch ticks"); return 1; }
         if (args.Length > 2 && mantles == 0) { Console.WriteLine("FAIL walk parity: no mantling ticks"); return 1; }
         if (args.Length > 3 && climbing == 0) { Console.WriteLine("FAIL walk parity: no ticks on a tagged face"); return 1; }
-        Console.WriteLine("PASS walk parity: " + ticks + " ticks, " + climbs + " climb ticks, " + moves + " jump/crouch ticks (" + mantles + " mantling, " + climbing + " on tagged faces) in " + cases + " cases and " + questions + " held questions match walk.ts exactly");
+        if (args.Length > 4 && hanging == 0) { Console.WriteLine("FAIL walk parity: no ticks hanging from a ledge"); return 1; }
+        Console.WriteLine("PASS walk parity: " + ticks + " ticks, " + climbs + " climb ticks, " + moves + " jump/crouch ticks (" + mantles + " mantling, " + climbing + " on tagged faces, " + hanging + " hanging) in " + cases + " cases and " + questions + " held questions match walk.ts exactly");
         return 0;
     }
 }

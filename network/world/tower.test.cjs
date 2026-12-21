@@ -186,7 +186,7 @@ function record(w, found, seed) {
       for (let j = 0; j < 8; j++) {
         const a = act === walk.DUCK || j === 0 ? act : 0
         m = walk.move(m, mx, mz, a, w.solid, w.columns)
-        lines.push('mv ' + mx + ' ' + mz + ' ' + a + ' ' + m.x + ' ' + m.z + ' ' + m.y + ' ' + m.vy + ' ' + (m.crouch ? 1 : 0)); ticks++
+        lines.push('mv ' + mx + ' ' + mz + ' ' + a + ' ' + m.x + ' ' + m.z + ' ' + m.y + ' ' + m.vy + ' ' + (m.crouch ? 1 : 0) + ' ' + (m.grip ?? 0)); ticks++
       }
     }
   }

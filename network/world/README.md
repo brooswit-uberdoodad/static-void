@@ -307,13 +307,14 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   stance row's `hands_free`), it isn't crouched, and the standing body fits
   on the ledge and on the way up. With the jump's 1.22 that reaches a
   three-cube wall and never a four-cube one. It never happens without holding
-  jump, and never from the ground. The walker rises at 5 cells/s to the top,
+  jump while rising, and never from the ground (falling past a ledge catches
+  it and hangs instead, below). The walker rises at 5 cells/s to the top,
   then steps across at walking speed to stand just past the edge, ignoring
   input until it stands; one that loses its ledge, or whose hands become
   busy on the way, falls and can't mantle again until it lands. While a
   player mantles, the server refuses `setDrawn`, `setKit` and `moveItem`
   changes that would fill their hands (holstering still works). The motion row adds `grip` (0 nothing, 1 to 4
-  mantling toward +x, -x, +z, -z, 5 spent, 6 to 9 climbing), and the shot eye follows it.
+  mantling toward +x, -x, +z, -z, 5 spent, 6 to 9 climbing, 10 to 13 hanging), and the shot eye follows it.
   `StaticVoidWalk.Move` predicts it with the same hands (`HandsFree`), and
   `WalkParity` checks the mantle cases and wandering among one- to four-cube
   walls in `jump.test.cjs`.
@@ -334,6 +335,25 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   one, letting go, blocked tops, ceilings, stacked and ending surfaces, the
   tower's outer wall and wandering among tagged and plain walls, and
   `WalkParity` checks its cases.
+* Ledge hang: falling past a ledge in reach of the hands (2 cells over the
+  feet, so a jump catches a three-cube ledge and never a four), in any
+  direction the walker touches a wall, catches it and hangs (grip 10 to 13,
+  toward +x, -x, +z, -z) if the hands are free, the walker isn't ducking, the
+  ledge has half a cube of room over it and the hanging body fits under it,
+  clear of the floor. Catching needs no held jump; climbing out does: holding
+  jump pulls up at 5 cells/s, releasing it before the feet reach the ledge
+  lowers the walker back to the hang (a peek), and reaching the ledge with
+  room to stand commits to the mantle's step across. With no room on top the
+  pull only peeks a cube under the ledge, and a ceiling over the walker caps
+  it. Ducking lets go (as busy hands do): the walker falls, spent, and
+  catches nothing until it lands. There is no jump from a hang. Climbing a
+  tagged face to a ledge with room to hang enters the same hang, so a
+  ladder's top needs the held pull; a short climb with no room under the hang
+  still tops out as a mantle. The hands rule is the mantle's (no drawing
+  while hanging). `StaticVoidWalk.Move` predicts it, `ledge.test.cjs` checks
+  catching off a jump and off an edge, three-, four- and two-cube walls,
+  pulls, peeks, capped tops, roofs, ducking, drawn weapons, ladder tops, the
+  tower's storeys and seeded wandering, and `WalkParity` checks its cases.
 * The original cardinal step, `moveIntent({dx,dy})`, still works, one cell per
   100 ms, and puts the player at the cell centre. The client uses it only
   against a server that sends no motion rows. The browser adapter subscribes
