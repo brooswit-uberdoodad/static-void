@@ -20,7 +20,11 @@ namespace StaticVoid
         /// The button is held, with the game focused and input enabled.
         public bool Held { get; private set; }
 
-        bool auto, awaiting, dropped;
+        bool auto, awaiting;
+        // A press went out since the last cancel. Kept apart from the held and
+        // retry state: a press can still be in flight, or buffered on the
+        // server, after the button came up and before any row shows it.
+        bool sent;
         float sentAt;
         uint seenSeq;
         string seenPhase = "";
@@ -32,7 +36,7 @@ namespace StaticVoid
             Held = true;
             auto = false;
             awaiting = true;
-            dropped = false;
+            sent = true;
             sentAt = now;
             return Act.Press;
         }
@@ -44,19 +48,23 @@ namespace StaticVoid
             if (!Held) return Act.None;
             Held = false;
             awaiting = false;
-            return auto ? Act.Cancel : Act.None;
+            if (!auto) return Act.None;
+            auto = sent = false;
+            return Act.Cancel;
         }
 
         /// Focus, pointer lock or input lost (a panel, pause, a weapon change):
         /// the loop stops and anything buffered is dropped, an explicit tap
         /// waiting out a recovery included, so it can't land after the loss.
-        /// Safe to call every frame the loss lasts: it asks for one cancel.
+        /// It cancels whenever a press went out since the last cancel, whether
+        /// or not the server's row has shown it yet (a cancel never stops a
+        /// wind-up that has begun). Safe to call every frame the loss lasts:
+        /// it asks for one cancel.
         public Act Lost()
         {
-            bool had = !dropped && (Held || auto || awaiting || seenPhase == "windup" || seenPhase == "release");
+            bool had = sent || Held || auto;
             Held = false;
-            auto = awaiting = false;
-            if (had) dropped = true;
+            auto = awaiting = sent = false;
             return had ? Act.Cancel : Act.None;
         }
 
@@ -68,13 +76,13 @@ namespace StaticVoid
         public Act Update(float now, uint seq, string phase)
         {
             if (phase == null) phase = "";
-            if (seq != seenSeq || phase != seenPhase) awaiting = dropped = false;
+            if (seq != seenSeq || phase != seenPhase) awaiting = false;
             seenSeq = seq;
             seenPhase = phase;
             if (!Held) return Act.None;
             if (phase == "windup" || phase == "release") return Act.None;
             if (awaiting && now - sentAt < RetrySeconds) return Act.None;
-            awaiting = true;
+            awaiting = sent = true;
             sentAt = now;
             auto = true;
             return Act.Press;

@@ -166,13 +166,30 @@ static class MeleeHoldCheck
         // A tap buffered during a recovery, then focus lost before it begins:
         // it is dropped, so it can't land while the game is away or on return.
         // A loss that lasts many frames asks for one cancel.
-        var away = new Sim();
-        away.Down(); away.Run(.02); away.Up(); away.Run(.3);
-        away.Down(); away.Run(.02); away.Up(); away.Run(.1);
-        for (int i = 0; i < 30; i++) { away.Lost(); away.Run(Sim.Frame); }
-        away.Run(3);
-        Expect(away.S.Strikes.Count == 1, "focus lost: a buffered tap never lands (got " + away.S.Strikes.Count + ")");
-        Expect(away.Cancels == 1, "focus lost: one cancel for the whole loss (got " + away.Cancels + ")");
+        // Checked after the server's row showed the buffered tap, and while the
+        // tap is still in flight (the client still sees the first cut's strike
+        // row); and with the game calling Lost every frame of the loss or only
+        // once, since it may not read the attack row again until it is back.
+        foreach (var settle in new[] { .1, 0 })
+        foreach (var calls in new[] { 30, 1 })
+        {
+            var away = new Sim();
+            away.Down(); away.Run(.02); away.Up(); away.Run(.3);
+            away.Down(); away.Run(.02); away.Up(); if (settle > 0) away.Run(settle);
+            string when = (settle > 0 ? " (after the server showed it" : " (still in flight") + (calls > 1 ? ", every frame)" : ", called once)");
+            for (int i = 0; i < calls; i++) { away.Lost(); away.Run(Sim.Frame); }
+            away.Run(3);
+            Expect(away.S.Strikes.Count == 1, "focus lost: a buffered tap never lands" + when + " (got " + away.S.Strikes.Count + ")");
+            Expect(away.Cancels == 1, "focus lost: one cancel for the whole loss" + when + " (got " + away.Cancels + ")");
+        }
+
+        // Focus lost long after a tap finished: a harmless cancel at most, and
+        // only the one.
+        var idle = new Sim();
+        idle.Down(); idle.Run(.02); idle.Up(); idle.Run(2);
+        for (int i = 0; i < 30; i++) { idle.Lost(); idle.Run(Sim.Frame); }
+        idle.Run(1);
+        Expect(idle.S.Strikes.Count == 1 && idle.Cancels <= 1, "focus lost when idle: nothing lands, one cancel at most");
 
         // Pointer lock lost while held: the loop ends and the waiting repeat is
         // dropped; the click that recaptures the pointer is not a press.
@@ -194,7 +211,7 @@ static class MeleeHoldCheck
         Expect(!hit.S.EverQueuedWhileHeld, "held through a reaction: no backlog");
 
         if (failures > 0) return 1;
-        Console.WriteLine("PASS melee hold: tap once, held repeat (0.7 s apart, no backlog), release stops in a recovery, completes mid wind-up, buffered tap kept, a buffered tap dropped on focus loss, recapture never attacks, resumes after a reaction");
+        Console.WriteLine("PASS melee hold: tap once, held repeat (0.7 s apart, no backlog), release stops in a recovery, completes mid wind-up, buffered tap kept, a buffered tap dropped on focus loss (shown or still in flight), recapture never attacks, resumes after a reaction");
         return 0;
     }
 }
