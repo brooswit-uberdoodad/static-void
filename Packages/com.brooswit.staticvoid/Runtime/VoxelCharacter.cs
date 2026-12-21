@@ -449,6 +449,7 @@ namespace StaticVoid
                 }
                 // A drawn item's held pose (a shield carried low, a bow held
                 // ready), on the bones its clip poses; not while dead.
+                bool held = false;
                 if (!dead)
                     foreach (var state in heldPoses)
                     {
@@ -457,6 +458,7 @@ namespace StaticVoid
                         {
                             rot = Quaternion.Slerp(rot, rh, poseWeight);
                             pos = Vector3.Lerp(pos, ph, poseWeight);
+                            held = true;
                         }
                     }
                 // Only the bones the block clip poses (its arms): the legs keep walking.
@@ -471,7 +473,10 @@ namespace StaticVoid
                     float clipLen = Mathf.Max(overlay.length, overlayHold, .01f);
                     float len = OverlayLength(overlay), at = OverlaySample(clipLen);
                     float w = Mathf.Clamp01(Mathf.Min(overlayTime / .06f, (len - overlayTime) / .1f));
-                    if (Sample(overlay, name, at, out var ro, out var po))
+                    // A one-shot poses its own bones; a bone it leaves alone
+                    // that a held pose holds (a shield arm during a sword
+                    // swing) stays where the held pose put it.
+                    if ((!held || Tracks(overlay, name)) && Sample(overlay, name, at, out var ro, out var po))
                     {
                         rot = Quaternion.Slerp(rot, ro, w);
                         pos = Vector3.Lerp(pos, po, w);

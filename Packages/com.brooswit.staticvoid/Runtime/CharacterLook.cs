@@ -93,8 +93,9 @@ namespace StaticVoid
     /// where it hangs while the kit is holstered. pose/offPose name a rig
     /// state whose clip holds the arms while the item is drawn in the main or
     /// off hand (a shield carried low, a bow held ready), over the
-    /// locomotion on the bones that clip poses; a raised guard and one-shots
-    /// play over it. "" or a state the rig lacks holds nothing.
+    /// locomotion on the bones that clip poses; a raised guard, and one-shots
+    /// on the bones their own clips pose, play over it.
+    /// "" or a state the rig lacks holds nothing.
     [Serializable]
     public sealed class ItemLookData
     {

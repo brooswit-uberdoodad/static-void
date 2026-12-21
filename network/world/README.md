@@ -247,7 +247,7 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   strike (a new `blocks_in_my_room` row; `StaticVoidCharacterDriver.BlockConfirmed`
   and `Shot` let a game add its own effects). An item's `pose`/`offPose`
   (character set `items`) names a state held on the arms while it is drawn,
-  such as a shield carried low or a bow held ready; `block` plays over it.
+  such as a shield carried low or a bow held ready; `block` plays over it, and a one-shot (a swing, a shot) only on the bones its own clip poses.
   `VoxelCharacter.Bone`, `Socket`, `HeldIn` and `StateTime` let a game draw
   effects that follow the body, a held item or a clip.
   `StaticVoidInventory.Install(itemsJson)` adds the equipment screen to each
