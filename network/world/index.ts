@@ -61,6 +61,14 @@ type OptionalHooks = {
   // until the reaction ends. Without it (or 0) a raised shield blocks nothing
   // and only turns Bash into a shield bash.
   meleeBlockArc?: number;
+  // The creature's tell: how long its counterattack winds up, in
+  // microseconds, from the hit that arms it to the strike. The wind-up is
+  // replicated (attacks_in_my_room) before the strike lands, the creature
+  // holds still meanwhile, and the strike lands at the end of it, on the
+  // server's clock, whether it hits, is blocked or meets nobody (the target
+  // stepped away). A reaction cancels it. Without it (or 0) the counter lands
+  // on the creature's next turn with no wind-up.
+  counterWindupMicros?: bigint;
 };
 // Who a swing meets: the room's creature, an NPC, or another player.
 export type SweepVictim = {kind:'creature' | 'npc' | 'player', name:string, stance:string, health:number, x:number, z:number};
@@ -76,6 +84,9 @@ if (itemsOn) checkDefs(defs, armour, backpack);
 const durations = checkDurations(rules.reactionMicros);
 const bashMoves = checkBash(rules.bash);
 const sweepRules = checkSweep(rules.sweep);
+const counterWindup = rules.counterWindupMicros ?? 0n;
+if (typeof counterWindup !== 'bigint' || counterWindup < 0n || counterWindup > 5_000_000n)
+  throw Error('counterWindupMicros must be 0 to 5 s');
 // A swing's blade crosses at chest height: this share of the body over the feet.
 const CHEST = 0.55;
 
@@ -244,6 +255,32 @@ const strikeRow = () => ({
   target:t.string(), outcome:t.string(), x:t.f64(), z:t.f64(), y:t.f64()
 });
 const strike = table({name:'strike', public:false}, strikeRow());
+// Telegraphed melee: each attacker's latest attack, from its wind-up to its
+// strike, so every client shows the same tell before the blow. key is
+// 'player:HEX' or 'creature:ROOM'; target 'player' or 'creature' (the kind of
+// attacker), who the player's identity in hex or the room id. seq counts this
+// attacker's attacks, so a client plays each once. phase: 'windup' (readied,
+// held or not yet due), 'release' (let go, the strike lands once the shortest
+// wind-up has passed), 'strike' (it landed: the swing row and strikes say
+// what it met) or 'cancel' (interrupted, nothing lands). delay is how long
+// after this write the wind-up begins (an attack pressed during recovery
+// waits for it), in microseconds; windup the shortest wind-up. weapon, side
+// and arc are what the swing will be, as the swing row has them. The rest is
+// the server's: when the wind-up began and the strike is due (0 while held),
+// the aim and strafe it swings with, and one buffered next press (queued 1:
+// pressed and held, 2: pressed and let go) with its aim. Never subscribed
+// (view attacks_in_my_room leaves them out).
+const attackFields = () => ({
+  key:t.string().primaryKey(), roomId:t.string(), target:t.string(), who:t.string(), seq:t.u32(),
+  phase:t.string(), delay:t.u64(), windup:t.u64(), weapon:t.string(), side:t.string(), arc:t.f64()
+});
+const attack = table({name:'attack', public:false}, {...attackFields(),
+  startsAt:t.u64(), strikeAt:t.u64(), ax:t.i32(), az:t.i32(), strafe:t.i32(),
+  queued:t.u8(), qax:t.i32(), qaz:t.i32(), qstrafe:t.i32()});
+// One clock per room while an attack's strike is due.
+const attackClock = table({name:'attack_clock', public:false}, {
+  scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
+});
 // Hit reactions (impact.ts): each target's latest flinch, stagger or
 // knockdown. key is 'creature:ROOM' or 'player:HEX'; who is the room id or
 // the player's identity in hex, by the attacker's identity in hex (empty for
@@ -262,7 +299,7 @@ const hitState = table({name:'hit_state', public:false}, {...hitFields(), until:
 const presence = table({name:'presence', public:false}, {
   identity:t.identity().primaryKey(), connection:t.connectionId(), seenAt:t.u64().name('seen_at')
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,motion,pace,item,stance,npc,projectile,flight,shotClock,hitState,swing,presence,block,guard,strike});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,motion,pace,item,stance,npc,projectile,flight,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock});
 export default db;
 type Context = ReducerCtx<typeof db.schemaType>;
 type Equipped = {loadout:number, equipment:string, manualEquipment:boolean};
@@ -725,6 +762,7 @@ function depart(ctx:Context, p:Explorer) {
   ctx.db.guard.identity.delete(who);
   if (Number(ctx.db.strike.count()) > 0) clearStrikes(ctx, hexOf(who));
   ctx.db.presence.identity.delete(who);
+  if (Number(ctx.db.attack.count()) > 0) ctx.db.attack.key.delete(playerKey(who));
   forgetHit(ctx, who);
   if (self) remember(ctx, self, p.readyAt, feet);
   if (itemsOn) {
@@ -736,8 +774,10 @@ function depart(ctx:Context, p:Explorer) {
     if (s) ctx.db.stance.identity.update({...s, roomId:''});
   }
   const pending = ctx.db.reaction.roomId.find(p.roomId);
-  if (pending && !inRoom(ctx,p.roomId).some(q=>q.identity.isEqual(pending.target)))
+  if (pending && !inRoom(ctx,p.roomId).some(q=>q.identity.isEqual(pending.target))) {
     ctx.db.reaction.roomId.delete(p.roomId);
+    dropAttack(ctx, creatureKey(p.roomId));
+  }
   update(ctx,p.roomId,0);
   syncClock(ctx,p.roomId);
 }
@@ -779,23 +819,13 @@ export const entityTurn = db.reducer({onSchedule:entityClock}, {clock:entityCloc
   const g = ground(ctx,roomId);
   const pending = ctx.db.reaction.roomId.find(roomId);
   if (pending) {
+    // A counter with a wind-up (counterWindupMicros) lands on the attack
+    // clock; the creature holds still while it winds up.
+    if (counterWindup > 0n && pendingAttack(ctx, creatureKey(roomId))) return;
     if (ctx.timestamp.microsSinceUnixEpoch <= pending.armedAt) return;
-    ctx.db.reaction.roomId.delete(roomId);
-    const target = ctx.db.player.identity.find(pending.target);
-    if (target?.roomId === roomId && target.health) {
-      const damage = rules.counterDamage(current,target,g);
-      if (damage > 0 && shieldTakes(ctx, target, current)) {
-        recordBlock(ctx, target, '', 'counter', 0, current);
-        return;
-      }
-      if (damage > 0) {
-        const health = Math.max(0,target.health-damage);
-        ctx.db.player.identity.update({...target,health});
-        if (!health) { forgetHit(ctx, target.identity); syncClock(ctx,roomId); }
-        else react(ctx, {kind:'player', player:{...target, health}}, target.health - health, target.health, undefined,
-          {impact:0, cause:'counter', weapon:'', from:{x:current.x, z:current.z}}, g);
-        return;
-      }
+    if (counterStrike(ctx, current, g)) {
+      creatureAttack(ctx, roomId, {phase:'strike'});
+      return;
     }
   }
   const dest = rules.entityStep(current, players.filter(p=>p.health>0).map(({x,z})=>({x,z})), g);
@@ -809,6 +839,31 @@ export const entityTurn = db.reducer({onSchedule:entityClock}, {clock:entityCloc
     if (equipment !== p.equipment) ctx.db.player.identity.update({...p,equipment});
   }
 });
+
+// The creature's armed counter lands on the player it is armed against: a
+// raised shield facing it takes it, else it does the game's counterDamage
+// (which may roll a reaction). Returns whether it met them (hit or blocked);
+// a target who left, is down or stepped out of reach is missed.
+function counterStrike(ctx:Context, current:Creature, g:Ground):boolean {
+  const {roomId} = current;
+  const pending = ctx.db.reaction.roomId.find(roomId);
+  if (!pending) return false;
+  ctx.db.reaction.roomId.delete(roomId);
+  const target = ctx.db.player.identity.find(pending.target);
+  if (target?.roomId !== roomId || !target.health) return false;
+  const damage = rules.counterDamage(current,target,g);
+  if (damage <= 0) return false;
+  if (shieldTakes(ctx, target, current)) {
+    recordBlock(ctx, target, '', 'counter', 0, current);
+    return true;
+  }
+  const health = Math.max(0,target.health-damage);
+  ctx.db.player.identity.update({...target,health});
+  if (!health) { forgetHit(ctx, target.identity); dropAttack(ctx, playerKey(target.identity)); syncClock(ctx,roomId); }
+  else react(ctx, {kind:'player', player:{...target, health}}, target.health - health, target.health, undefined,
+    {impact:0, cause:'counter', weapon:'', from:{x:current.x, z:current.z}}, g);
+  return true;
+}
 
 // One sequence stream per player. Choice zero is the primary action; other
 // choices pick a loadout, then equipment, or ask the game for an encounter step.
@@ -848,6 +903,7 @@ export const actionIntent = db.reducer({sequence:t.u32(), choice:t.u32()}, (ctx,
     if (!point) return;
     // Replace only the defeated creature. Never heal the room or reset anyone's recovery.
     ctx.db.reaction.roomId.delete(roomId);
+    dropAttack(ctx, creatureKey(roomId));
     ctx.db.hitState.key.delete(creatureKey(roomId));
     ctx.db.entity.roomId.update({...current,...point,health:next.health,revision:current.revision+1});
     for (const p of players) {
@@ -903,16 +959,23 @@ function hurt(ctx:Context, current:Creature, health:number, actor:Player|undefin
   if (health !== current.health) ctx.db.entity.roomId.update({...current,health,revision:current.revision+1});
   if (!health) {
     ctx.db.reaction.roomId.delete(roomId);
+    dropAttack(ctx, creatureKey(roomId));
     ctx.db.entityClock.roomId.delete(roomId);
     ctx.db.hitState.key.delete('creature:'+roomId);
     return;
   }
   const reacting = react(ctx, {kind:'creature', roomId, x:current.x, z:current.z}, current.health - health,
     current.health, actor, by, g);
-  if (reacting) ctx.db.reaction.roomId.delete(roomId);
+  if (reacting) { ctx.db.reaction.roomId.delete(roomId); dropAttack(ctx, creatureKey(roomId)); }
   else if (actor && actor.roomId===roomId && health < current.health && rules.turnMicros > 0n &&
            rules.counterDamage(current,actor,g) > 0 && !ctx.db.reaction.roomId.find(roomId)) {
-    ctx.db.reaction.insert({roomId,target:actor.identity,armedAt:ctx.timestamp.microsSinceUnixEpoch});
+    const now = ctx.timestamp.microsSinceUnixEpoch;
+    ctx.db.reaction.insert({roomId,target:actor.identity,armedAt:now});
+    // With a wind-up the room sees the tell now and the strike lands at its end.
+    if (counterWindup > 0n) {
+      creatureAttack(ctx, roomId, {phase:'windup', startsAt:now, strikeAt:now + counterWindup, windup:counterWindup});
+      tickAttacks(ctx, roomId);
+    }
   }
 }
 
@@ -975,6 +1038,8 @@ function react(ctx:Context, target:HitTarget, damage:number, before:number, acto
   // and setBlocking and setGuard refuse to raise it again until the reaction is over. (A
   // strike the shield took rolls no reaction.)
   if (target.kind === 'player' && next.changed) {
+    // It interrupts a readied or released attack too: nothing stale lands.
+    dropAttack(ctx, playerKey(target.player.identity));
     if (blockArc && ctx.db.stance.identity.find(target.player.identity)?.blocking)
       refreshStance(ctx, target.player.identity, target.player.roomId, {blocking:false});
     const lease = ctx.db.explorer.identity.find(target.player.identity);
@@ -1031,6 +1096,8 @@ function nextWorld(ctx:Context, roomId:string, actor:Player, sequence:number) {
   ctx.db.reaction.roomId.delete(roomId);
   ctx.db.entityClock.roomId.delete(roomId);
   clearShots(ctx, roomId);
+  for (const a of [...ctx.db.attack.iter()]) if (a.roomId===roomId) ctx.db.attack.key.delete(a.key);
+  ctx.db.attackClock.roomId.delete(roomId);
   for (const h of [...ctx.db.hitState.iter()]) if (h.roomId===roomId) ctx.db.hitState.key.delete(h.key);
   for (const e of [...ctx.db.explorer.iter()])
     if (e.roomId===roomId) {
@@ -1171,6 +1238,7 @@ export const setKit = db.reducer({kit:t.u8()}, (ctx,{kit}) => {
   if (!actor || !Number.isInteger(kit) || kit < 0 || kit >= kitCount) return;
   if (takesHands(ctx, actor.identity, carried(ctx, hexOf(actor.identity)), {activeKit:kit})) return;
   refreshStance(ctx, actor.identity, actor.roomId, {activeKit:kit});
+  dropAttack(ctx, playerKey(actor.identity));
 });
 
 // Draw or holster the active kit. Holstered items stay equipped.
@@ -1179,6 +1247,7 @@ export const setDrawn = db.reducer({drawn:t.bool()}, (ctx,{drawn}) => {
   if (!actor) return;
   if (takesHands(ctx, actor.identity, carried(ctx, hexOf(actor.identity)), {drawn:!!drawn})) return;
   refreshStance(ctx, actor.identity, actor.roomId, {drawn:!!drawn});
+  dropAttack(ctx, playerKey(actor.identity));
 });
 
 // Switch the active kit's versatile weapon between one and two hands. Two
@@ -1190,6 +1259,7 @@ export const setGrip = db.reducer({twoHanded:t.bool()}, (ctx,{twoHanded}) => {
   if (!canGrip(defs, carried(ctx, hexOf(actor.identity)), s, !!twoHanded)) return;
   const bit = 1 << s.activeKit;
   refreshStance(ctx, actor.identity, actor.roomId, {gripMask:twoHanded ? s.gripMask | bit : s.gripMask & ~bit});
+  dropAttack(ctx, playerKey(actor.identity));
 });
 
 // Sender-scoped: items on the ground in my room and everyone's worn and held items.
@@ -1287,6 +1357,8 @@ export const bashIntent = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32()},
   const stance = ctx.db.stance.identity.find(actor.identity);
   const kind = bashKind(!!stance?.blocking, grounded);
   if (!kind) return;
+  // A bash takes the place of a readied melee attack.
+  dropAttack(ctx, playerKey(actor.identity));
   const move = bashMoves[kind];
   if (move.cooldownMicros > 0n) ctx.db.explorer.identity.update({...lease,readyAt:now+move.cooldownMicros});
   const current = ctx.db.entity.roomId.find(actor.roomId);
@@ -1310,22 +1382,209 @@ export const bashIntent = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32()},
 // client draws the same direction, width and stop. strafe: -1 left, 1 right,
 // 0 neither. ax, az: where the player faces, like bashIntent. It shares the
 // action sequence and recovery time with actionIntent, shootIntent and
-// bashIntent.
+// bashIntent. With a wind-up (sweep.windupMicros) it is a press and an
+// immediate release (windUp, releaseAttack): the strike lands once the
+// shortest wind-up has passed.
 export const swingIntent = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32(), strafe:t.i32()}, (ctx,{sequence,ax,az,strafe}) => {
+  const {actor, lease} = attacker(ctx);
+  if (sequence !== actor.actionSeq + 1) return;
+  ctx.db.player.identity.update({...actor,actionSeq:sequence});
+  if (sweepRules.windupMicros > 0n) {
+    press(ctx, {...actor, actionSeq:sequence}, lease, ax, az, strafe);
+    letGo(ctx, actor.identity, ax, az, strafe);
+    return;
+  }
+  const now = ctx.timestamp.microsSinceUnixEpoch;
+  if (!aimed(ax, az, strafe) || now < lease.readyAt) return;
+  const weapon = meleeWeapon(ctx, actor);
+  if (!rules.sweepHit || !actor.health || !weapon) return;
+  swingNow(ctx, actor, lease, weapon, ax, az, strafe);
+});
+
+// The bound connection's player and their lease, or a SenderError.
+function attacker(ctx:Context) {
   const actor = ctx.db.player.identity.find(ctx.sender);
   const lease = ctx.db.explorer.identity.find(ctx.sender);
   if (!actor || !lease || !ctx.connectionId || !lease.connection.isEqual(ctx.connectionId))
     throw new SenderError('Not an active player');
+  return {actor, lease};
+}
+const aimed = (ax:number, az:number, strafe:number) => Number.isInteger(ax) && Number.isInteger(az) &&
+  Number.isInteger(strafe) && Math.abs(ax) <= 1_000_000 && Math.abs(az) <= 1_000_000 && Math.abs(strafe) <= 1;
+// A drawn kit's weapon swings as it is; otherwise the loadout's equipment,
+// unless the game's weapons come only from kits (kitsOnly): then a holstered
+// player swings nothing, even with an old loadout kept on a resume.
+const meleeWeapon = (ctx:Context, actor:Player) =>
+  wielded(ctx, actor.identity) ?? (rules.kitsOnly || !actor.loadout ? undefined : actor.equipment);
+
+// Telegraphed melee. windUp readies an attack (mouse down): the wind-up shows
+// at once, or when recovery ends if it is pressed during a swing or its
+// recovery, and holds for as long as the player holds it, never striking by
+// itself. releaseAttack commits exactly one swing (mouse up), which lands
+// once the shortest wind-up (sweep.windupMicros) has passed since the wind-up
+// began, so even a quick tap shows it. A press while a released attack is
+// still winding up buffers one next attack, which winds up as soon as the
+// recovery ends and swings when it is let go (or at once if it was). Nothing
+// repeats while held. cancelAttack drops what is held and anything buffered
+// (focus or pointer lock lost); a released attack already winding up still
+// lands. A reaction, going down, leaving, a kit change or a bash drops it
+// all. windUp shares the action sequence with the other actions; ax, az and
+// strafe are as for swingIntent, and the release's aim and strafe are the
+// ones the swing uses.
+export const windUp = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32(), strafe:t.i32()}, (ctx,{sequence,ax,az,strafe}) => {
+  const {actor, lease} = attacker(ctx);
   if (sequence !== actor.actionSeq + 1) return;
   ctx.db.player.identity.update({...actor,actionSeq:sequence});
+  press(ctx, {...actor, actionSeq:sequence}, lease, ax, az, strafe);
+});
+
+export const releaseAttack = db.reducer({ax:t.i32(), az:t.i32(), strafe:t.i32()}, (ctx,{ax,az,strafe}) => {
+  const {actor} = attacker(ctx);
+  letGo(ctx, actor.identity, ax, az, strafe);
+});
+
+export const cancelAttack = db.reducer({}, ctx => {
+  const {actor} = attacker(ctx);
+  const row = ctx.db.attack.key.find(playerKey(actor.identity));
+  if (!row || !pending(row)) return;
   const now = ctx.timestamp.microsSinceUnixEpoch;
-  if (!rules.sweepHit || !actor.health || now < lease.readyAt || !Number.isInteger(ax) || !Number.isInteger(az) ||
-      !Number.isInteger(strafe) || Math.abs(ax) > 1_000_000 || Math.abs(az) > 1_000_000 || Math.abs(strafe) > 1) return;
-  // A drawn kit's weapon swings as it is; otherwise the loadout's equipment,
-  // unless the game's weapons come only from kits (kitsOnly): then a
-  // holstered player swings nothing, even with an old loadout kept on a resume.
-  const weapon = wielded(ctx, actor.identity) ?? (rules.kitsOnly || !actor.loadout ? undefined : actor.equipment);
+  if (!row.strikeAt || row.startsAt > now) dropAttack(ctx, row.key);
+  else if (row.queued) writeAttack(ctx, {...row, queued:0});
+});
+
+const pending = (row:{phase:string}) => row.phase === 'windup' || row.phase === 'release';
+const pendingAttack = (ctx:Context, key:string) => {
+  const row = Number(ctx.db.attack.count()) ? ctx.db.attack.key.find(key) : undefined;
+  return !!row && pending(row);
+};
+
+// Mouse down.
+function press(ctx:Context, actor:Player, lease:Explorer, ax:number, az:number, strafe:number) {
+  if (!rules.sweepHit || !actor.health || !aimed(ax, az, strafe)) return;
+  const weapon = meleeWeapon(ctx, actor);
   if (!weapon) return;
+  const key = playerKey(actor.identity);
+  const row = ctx.db.attack.key.find(key);
+  if (row && pending(row)) {
+    // Held already, or a buffered press waiting: one at a time.
+    if (!row.strikeAt || row.queued) return;
+    writeAttack(ctx, {...row, queued:1, qax:ax, qaz:az, qstrafe:strafe});
+    return;
+  }
+  // No readying while flinching, staggered or knocked down.
+  if (reactionOf(ctx, key) !== 'normal') return;
+  const now = ctx.timestamp.microsSinceUnixEpoch;
+  begin(ctx, actor, weapon, row?.seq ?? 0, lease.readyAt > now ? lease.readyAt : now, ax, az, strafe, false);
+}
+
+// A new attack's wind-up, from startsAt; let go already (the buffered press
+// was released) or held.
+function begin(ctx:Context, actor:Player, weapon:string, lastSeq:number, startsAt:bigint, ax:number, az:number, strafe:number, released:boolean) {
+  const hand = holding(ctx, actor.identity);
+  const last = ctx.db.swing.identity.find(actor.identity);
+  writeAttack(ctx, {key:playerKey(actor.identity), roomId:actor.roomId, target:'player', who:hexOf(actor.identity),
+    seq:(lastSeq + 1)>>>0, phase:released ? 'release' : 'windup', delay:0n, windup:sweepRules.windupMicros, weapon,
+    side:nextSide(last && last.roomId===actor.roomId ? last.side : '', strafe), arc:arcOf(sweepRules, hand?.cleave ?? 0),
+    startsAt, strikeAt:released ? startsAt + sweepRules.windupMicros : 0n, ax, az, strafe, queued:0, qax:0, qaz:0, qstrafe:0});
+  if (released) tickAttacks(ctx, actor.roomId);
+}
+
+// Mouse up: commit the held attack, or the buffered press.
+function letGo(ctx:Context, identity:Player['identity'], ax:number, az:number, strafe:number) {
+  const row = ctx.db.attack.key.find(playerKey(identity));
+  if (!row || !pending(row)) return;
+  if (row.strikeAt) {
+    if (row.queued === 1) writeAttack(ctx, {...row, queued:2, ...(aimed(ax, az, strafe) ? {qax:ax, qaz:az, qstrafe:strafe} : {})});
+    return;
+  }
+  const aim = aimed(ax, az, strafe) ? {ax, az, strafe} : {ax:row.ax, az:row.az, strafe:row.strafe};
+  const actor = ctx.db.player.identity.find(identity);
+  const last = actor && ctx.db.swing.identity.find(identity);
+  const now = ctx.timestamp.microsSinceUnixEpoch;
+  const due = row.startsAt + row.windup;
+  writeAttack(ctx, {...row, ...aim, phase:'release', strikeAt:due > now ? due : now,
+    side:nextSide(last && last.roomId===row.roomId ? last.side : '', aim.strafe)});
+  if (due <= now) strikeDue(ctx, ctx.db.attack.key.find(row.key)!);
+  else tickAttacks(ctx, row.roomId);
+}
+
+// Write an attack row, with its delay counted from now.
+function writeAttack(ctx:Context, value:Attack) {
+  const now = ctx.timestamp.microsSinceUnixEpoch;
+  const v = {...value, delay:pending(value) && value.startsAt > now ? value.startsAt - now : 0n};
+  if (ctx.db.attack.key.find(v.key)) ctx.db.attack.key.update(v); else ctx.db.attack.insert(v);
+}
+type Attack = NonNullable<ReturnType<Context['db']['attack']['key']['find']>>;
+
+// Interrupted: whatever was readied, released or buffered never lands.
+function dropAttack(ctx:Context, key:string) {
+  if (!Number(ctx.db.attack.count())) return;
+  const row = ctx.db.attack.key.find(key);
+  if (row && pending(row)) writeAttack(ctx, {...row, phase:'cancel', strikeAt:0n, queued:0});
+}
+
+// The creature's counter as an attack row (counterWindupMicros).
+function creatureAttack(ctx:Context, roomId:string, change:Partial<Attack> & {phase:string}) {
+  const key = creatureKey(roomId);
+  const old = ctx.db.attack.key.find(key);
+  const fresh = change.phase === 'windup' || !old || !pending(old);
+  writeAttack(ctx, {key, roomId, target:'creature', who:roomId, seq:((old?.seq ?? 0) + (fresh ? 1 : 0))>>>0,
+    delay:0n, windup:counterWindup, weapon:'', side:'', arc:0, startsAt:0n, strikeAt:0n,
+    ax:0, az:0, strafe:0, queued:0, qax:0, qaz:0, qstrafe:0, ...(fresh ? {} : old), ...change});
+}
+
+// Keep the room's attack clock running while a strike is due.
+function tickAttacks(ctx:Context, roomId:string) {
+  if (!ctx.db.attackClock.roomId.find(roomId))
+    ctx.db.attackClock.insert({scheduledId:0n, scheduledAt:ScheduleAt.interval(TICK_MICROS), roomId});
+}
+
+// Land every strike that is due in a room. The clock stops when none is left.
+export const attackTurn = db.reducer({onSchedule:attackClock}, {clock:attackClock.rowType}, (ctx,{clock}) => {
+  if (ctx.connectionId !== null || !ctx.sender.isEqual(ctx.databaseIdentity))
+    throw new SenderError('server timer only');
+  const {roomId} = clock;
+  if (ctx.db.attackClock.roomId.find(roomId)?.scheduledId !== clock.scheduledId) return;
+  const now = ctx.timestamp.microsSinceUnixEpoch;
+  const due = [...ctx.db.attack.iter()].filter(a=>a.roomId===roomId && pending(a) && a.strikeAt && a.strikeAt <= now)
+    .sort((a,b)=>a.strikeAt<b.strikeAt ? -1 : a.strikeAt>b.strikeAt ? 1 : a.key<b.key ? -1 : 1);
+  for (const a of due) {
+    const row = ctx.db.attack.key.find(a.key);
+    if (row && pending(row) && row.strikeAt && row.strikeAt <= now) strikeDue(ctx, row);
+  }
+  if (![...ctx.db.attack.iter()].some(a=>a.roomId===roomId && pending(a) && a.strikeAt))
+    ctx.db.attackClock.roomId.delete(roomId);
+});
+
+// A due strike lands: the player's swing, or the creature's counter.
+function strikeDue(ctx:Context, row:Attack) {
+  if (row.target === 'creature') {
+    const current = ctx.db.entity.roomId.find(row.roomId);
+    if (!current?.health || !ctx.db.reaction.roomId.find(row.roomId) ||
+        reactionOf(ctx, creatureKey(row.roomId)) !== 'normal') { dropAttack(ctx, row.key); return; }
+    counterStrike(ctx, current, ground(ctx, row.roomId));
+    creatureAttack(ctx, row.roomId, {phase:'strike'});
+    return;
+  }
+  const actor = [...ctx.db.player.iter()].find(p=>playerKey(p.identity)===row.key);
+  const lease = actor && ctx.db.explorer.identity.find(actor.identity);
+  const weapon = actor && meleeWeapon(ctx, actor);
+  const now = ctx.timestamp.microsSinceUnixEpoch;
+  if (!actor || !lease || !weapon || !actor.health || actor.roomId !== row.roomId || now < lease.readyAt ||
+      reactionOf(ctx, row.key) !== 'normal') { dropAttack(ctx, row.key); return; }
+  writeAttack(ctx, {...row, phase:'strike', weapon, strikeAt:0n, queued:0});
+  swingNow(ctx, actor, lease, weapon, row.ax, row.az, row.strafe);
+  // The buffered press winds up as the recovery ends.
+  if (row.queued) {
+    const after = ctx.db.explorer.identity.find(actor.identity)!;
+    const me = ctx.db.player.identity.find(actor.identity)!;
+    begin(ctx, me, weapon, row.seq, after.readyAt > now ? after.readyAt : now, row.qax, row.qaz, row.qstrafe, row.queued === 2);
+  }
+}
+
+// One swing now, with its recovery.
+function swingNow(ctx:Context, actor:Player, lease:Explorer, weapon:string, ax:number, az:number, strafe:number) {
+  const now = ctx.timestamp.microsSinceUnixEpoch;
   if (sweepRules.cooldownMicros > 0n) ctx.db.explorer.identity.update({...lease,readyAt:now+sweepRules.cooldownMicros});
   const {roomId} = actor;
   const hand = holding(ctx, actor.identity);
@@ -1419,7 +1678,7 @@ export const swingIntent = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32(),
       struck(place, key, p.health > dealt ? 'hit' : 'kill');
     }
   });
-});
+}
 
 // Forget who a player's last swing met (a new swing, or they left).
 function clearStrikes(ctx:Context, by:string) {
@@ -1439,7 +1698,7 @@ function hurtNpc(ctx:Context, n:Npc, damage:number, actor:Player, g:Ground, by:H
 function hurtPlayer(ctx:Context, target:Player, damage:number, actor:Player, g:Ground, by:HitBy) {
   const health = Math.max(0, target.health - damage);
   if (health !== target.health) ctx.db.player.identity.update({...target, health});
-  if (!health) { forgetHit(ctx, target.identity); syncClock(ctx, target.roomId); return; }
+  if (!health) { forgetHit(ctx, target.identity); dropAttack(ctx, playerKey(target.identity)); syncClock(ctx, target.roomId); return; }
   react(ctx, {kind:'player', player:{...target, health}}, target.health - health, target.health, actor, by, g);
 }
 
@@ -1462,6 +1721,16 @@ export const strikesInMyRoom = db.view({name:'strikes_in_my_room', public:true},
   t.array(t.row('StrikeInMyRoom', strikeRow())), ctx => {
     const self = ctx.db.player.identity.find(ctx.sender);
     return ctx.from.strike.where(row=>row.roomId.eq(self?.roomId ?? '-')).build();
+  });
+
+// Sender-scoped: everyone's latest attack in my room (telegraphed melee),
+// without the server's clock, aim or buffered press.
+export const attacksInMyRoom = db.view({name:'attacks_in_my_room', public:true},
+  t.array(t.row('AttackInMyRoom', attackFields())), ctx => {
+    const self = ctx.db.player.identity.find(ctx.sender);
+    if (!self) return [];
+    return [...ctx.db.attack.iter()].filter(a=>a.roomId===self.roomId)
+      .map(({startsAt:_s, strikeAt:_t, ax:_x, az:_z, strafe:_f, queued:_q, qax:_qx, qaz:_qz, qstrafe:_qf, ...a})=>a);
   });
 
 export const stanceInMyRoom = db.view({name:'stance_in_my_room', public:true},

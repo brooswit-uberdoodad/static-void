@@ -133,8 +133,8 @@ chunks loaded around the room's players.
   `sweepHit(attacker, target, ground)` returns the damage, 0 to hit without
   damage, or undefined to let the blade pass (a friendly NPC); each hit adds
   the weapon's Impact and may roll a reaction. The game's optional `sweep`
-  export sets `{reach, arc, perCleave, maxArc, step, cooldownMicros}`
-  (defaults 1.5 cells, 60°, 20°, 240°, 5°, 0.6 s); `sweep.ts` holds the
+  export sets `{reach, arc, perCleave, maxArc, step, cooldownMicros, windupMicros}`
+  (defaults 1.5 cells, 60°, 20°, 240°, 5°, 0.6 s, 0 s); `sweep.ts` holds the
   geometry. View `swings_in_my_room`: each player's latest swing (`seq`,
   `side` rl or lr, `arc`, `stop` in degrees along the sweep, `reason` pierce,
   wall or end, the facing, `hits`, `weapon`) so every client animates the
@@ -145,6 +145,28 @@ chunks loaded around the room's players.
   targets; a miss leaves none, and the swing row's shape is unchanged.
   `sweep.test.cjs` checks the geometry; `swings.test.cjs` runs the reducer
   with `fixtures/sweep-rules.ts`.
+* Telegraphed melee (`sweep.windupMicros`, default 0 for the old instant
+  swing). `windUp(sequence, ax, az, strafe)` (mouse down) readies an attack:
+  the wind-up shows at once, or as the recovery ends when pressed during a
+  swing or its recovery, and holds without striking. `releaseAttack(ax, az,
+  strafe)` (mouse up) commits exactly one swing, which lands once
+  `windupMicros` has passed since the wind-up began, so a quick tap still
+  shows it; the strike runs the same sweep as `swingIntent` on the room's
+  attack clock. One press while a released attack is still winding up is
+  buffered and winds up as the recovery ends; nothing repeats while held.
+  `cancelAttack()` (focus or pointer lock lost) drops what is held or
+  buffered; a released attack already winding up still lands. A reaction,
+  going down, leaving, a kit or grip change, holstering and a bash drop it
+  all. With a wind-up, the legacy `swingIntent` is a tap. The creature's
+  counter gets the same tell with the game's `counterWindupMicros`: the
+  wind-up is replicated when a wound arms it, the creature holds still, and
+  the strike lands at its end on the server's clock (a target who stepped
+  away is missed); a reaction cancels it. View `attacks_in_my_room`: each
+  attacker's latest attack (`key` player:HEX or creature:ROOM, `target`,
+  `who`, `seq`, `phase` windup, release, strike or cancel, `delay` until the
+  wind-up begins and `windup` in microseconds, `weapon`, `side`, `arc`),
+  never the server's clock, aim or buffered press. `windup.test.cjs` runs it
+  with `fixtures/block-rules.ts` plus a wind-up.
 * View `hit_states_in_my_room`: each target's latest reaction in the room
   (`target` creature or player, `who`, `by`, `state`, `cause`, a `seq` that
   goes up with each new reaction or shove, its `duration` and where the hit
