@@ -206,11 +206,15 @@ const guard = table({name:'guard', public:false}, {identity:t.identity().primary
 // (stopped, in microseconds; 0 while it flies) and whether it stuck in
 // geometry. It doesn't change while it flies, so the room sees an insert when
 // a shot is released, an update when it stops and a delete when it's cleared
-// away. Clients time a flight from when its row arrives.
+// away. Clients time a flight from when its row arrives. until is the
+// longest it can fly, in microseconds (0: no bound known at launch): a melee
+// crescent's reach, or less where a wall stops it, so a client holds it there
+// rather than drawing it past its stop while that update is on its way. Added
+// last with a default so the table migrates.
 const shotFields = () => ({
   roomId:t.string(), owner:t.identity(), kind:t.string(),
   x:t.f64(), y:t.f64(), z:t.f64(), vx:t.f64(), vy:t.f64(), vz:t.f64(), gravity:t.f64(),
-  stopped:t.u64(), stuck:t.bool(), hits:t.u32()
+  stopped:t.u64(), stuck:t.bool(), hits:t.u32(), until:t.u64().default(0n)
 });
 const projectile = table({name:'projectile', public:false}, {id:t.u64().primaryKey().autoInc(), ...shotFields()});
 // The server's side of each shot: when it left, how far the room's tick has
@@ -1650,10 +1654,10 @@ function swingNow(ctx:Context, actor:Player, lease:Explorer, weapon:string, ax:n
   if (last) ctx.db.swing.identity.update(value); else ctx.db.swing.insert(value);
   clearStrikes(ctx, hexOf(actor.identity));
   const speed = crescentSpeed(sweepRules.reach, activeMicros);
-  const row = ctx.db.projectile.insert({id:0n, roomId, owner:actor.identity, kind:CRESCENT, x:at.x, y:chest, z:at.z,
-    vx:facing.x*speed, vy:0, vz:facing.z*speed, gravity:0, stopped:0n, stuck:false, hits:0});
   let end = micros(range / speed);
   if (end < 1n) end = 1n;
+  const row = ctx.db.projectile.insert({id:0n, roomId, owner:actor.identity, kind:CRESCENT, x:at.x, y:chest, z:at.z,
+    vx:facing.x*speed, vy:0, vz:facing.z*speed, gravity:0, stopped:0n, stuck:false, hits:0, until:end});
   ctx.db.flight.insert({id:row.id, launchedAt:now, flown:0n, end, pierce, damage:0, struck:'', impact:hand?.impact ?? 0});
   ctx.db.crescent.insert({id:row.id, seq, weapon, arc, feet, chest, range, walled});
   if (!ctx.db.shotClock.roomId.find(roomId))
@@ -1939,7 +1943,7 @@ export const shootIntent = db.reducer({sequence:t.u32(), ax:t.i32(), ay:t.i32(),
   const launch:Vec = {x:m.x + aim.x*MUZZLE, y:eye + aim.y*MUZZLE, z:m.z + aim.z*MUZZLE};
   if (shot.cooldownMicros > 0n) ctx.db.explorer.identity.update({...lease,readyAt:now+shot.cooldownMicros});
   const row = ctx.db.projectile.insert({id:0n, roomId, owner:actor.identity, kind:shot.kind, ...launch,
-    vx:aim.x*shot.speed, vy:aim.y*shot.speed, vz:aim.z*shot.speed, gravity:shot.gravity, stopped:0n, stuck:false, hits:0});
+    vx:aim.x*shot.speed, vy:aim.y*shot.speed, vz:aim.z*shot.speed, gravity:shot.gravity, stopped:0n, stuck:false, hits:0, until:0n});
   ctx.db.flight.insert({id:row.id, launchedAt:now, flown:0n, end:micros(flightTime(shot)),
     pierce:shot.pierce, damage:shot.damage, struck:'', impact:shot.impact});
   if (!ctx.db.shotClock.roomId.find(roomId))

@@ -121,7 +121,9 @@ namespace StaticVoid
     /// (ShotFlight.Pose). stopped is the flight time in microseconds at
     /// which it hit a wall, the ground, its last target or its range, and 0
     /// while it flies; stuck says it stopped in a wall or the ground and
-    /// stays shown there. hits counts the targets it struck.
+    /// stays shown there. hits counts the targets it struck. until is the
+    /// longest it can fly, in microseconds (0: no bound), so a melee crescent
+    /// is held at its reach, or at a wall, until its stop arrives.
     [Serializable]
     public struct StaticVoidShotState
     {
@@ -130,7 +132,7 @@ namespace StaticVoid
         public string roomId;
         public string kind;
         public double x, y, z, vx, vy, vz, gravity;
-        public double stopped;
+        public double stopped, until;
         public bool stuck;
         public uint hits;
     }

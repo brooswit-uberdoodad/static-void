@@ -90,7 +90,7 @@ namespace StaticVoid
             {
                 if (d.shape == null) continue;
                 var r = d.row;
-                var pose = ShotFlight.Pose(r.x, r.y, r.z, r.vx, r.vy, r.vz, r.gravity, r.stopped, r.stuck, now - d.origin);
+                var pose = ShotFlight.Pose(r.x, r.y, r.z, r.vx, r.vy, r.vz, r.gravity, r.stopped, r.stuck, now - d.origin, r.until);
                 var at = new Vector3((float)pose.x, (float)pose.y, (float)pose.z);
                 var along = new Vector3((float)pose.dx, (float)pose.dy, (float)pose.dz);
                 if (space != null) { at = space.TransformPoint(at); along = space.TransformDirection(along); }

@@ -33,6 +33,13 @@ static class ShotFlightCheck
         var stuck = ShotFlight.Pose(0, 0, 0, 0, 0, 8, 0, 250000, true, 2);
         Expect(stuck.shown && Near(stuck.z, 2), "a shot in a wall stays where it stopped");
 
+        // A crescent bounded at 0.1 s: held there, still shown, until its stop
+        // arrives; once it stopped earlier, held where it stopped.
+        var held = ShotFlight.Pose(0, 0, 0, 0, 0, 15, 0, 0, false, .4, 100000);
+        Expect(held.shown && Near(held.z, 1.5), "a bounded shot holds at its bound until it stops");
+        Expect(Near(ShotFlight.Pose(0, 0, 0, 0, 0, 15, 0, 40000, false, .03, 100000).z, .45), "and flies normally before it");
+        Expect(!ShotFlight.Pose(0, 0, 0, 0, 0, 15, 0, 40000, false, .05, 100000).shown, "and goes at its own stop");
+
         // First seen after it stopped: drawn where it stopped at once.
         var origin = ShotFlight.Origin(10, 250000);
         Expect(Near(origin, 9.75), "a stopped shot counts from its launch");
@@ -44,7 +51,7 @@ static class ShotFlightCheck
         Expect(!ShotFlight.Released(true, 1), "nor is one first seen already stopped");
         Expect(double.IsPositiveInfinity(ShotFlight.StopSeconds(0)), "a flying shot has no stop");
 
-        Console.WriteLine(failures == 0 ? "PASS shot flight: server path, facing, stop, stuck, late join, release" : "FAIL shot flight");
+        Console.WriteLine(failures == 0 ? "PASS shot flight: server path, facing, stop, stuck, bound, late join, release" : "FAIL shot flight");
         return failures == 0 ? 0 : 1;
     }
 }

@@ -23,12 +23,14 @@ namespace StaticVoid
         /// The same path the server flies (network/world/arrow.ts at): launch
         /// + v t, with gravity pulling y down, held where it stopped. A shot
         /// that stopped on a target or ran out of range is hidden from then
-        /// on; one stuck in a wall or the ground stays.
+        /// on; one stuck in a wall or the ground stays. untilMicros, when
+        /// above 0, is the longest it can fly: it is held there, still shown,
+        /// until its stop arrives.
         public static ShotPose Pose(double x, double y, double z, double vx, double vy, double vz,
-            double gravity, double stoppedMicros, bool stuck, double seconds)
+            double gravity, double stoppedMicros, bool stuck, double seconds, double untilMicros = 0)
         {
             var stop = StopSeconds(stoppedMicros);
-            var t = Math.Max(0, Math.Min(seconds, stop));
+            var t = Math.Max(0, Math.Min(seconds, Math.Min(stop, StopSeconds(untilMicros))));
             return new ShotPose {
                 x = x + vx * t, y = y + vy * t - gravity * t * t / 2, z = z + vz * t,
                 dx = vx, dy = vy - gravity * t, dz = vz,

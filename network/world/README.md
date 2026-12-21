@@ -55,8 +55,10 @@ chunks loaded around the room's players.
   cube, or at its range. A hit wounds the creature exactly as a primary
   action does. A shot in a wall or the ground stays visible for 3 s; others
   go after 0.3 s. View `projectiles_in_my_room` sends launch point, velocity,
-  gravity and the flight time at which it stopped (0 while flying), so a
-  client draws it without per-tick rows. `NODE_PATH="$STATIC_VOID_SDK_ROOT" node
+  gravity, the flight time at which it stopped (0 while flying) and `until`,
+  the longest it can fly (0 for an arrow; a melee crescent's reach or the
+  wall it will meet), so a client draws it without per-tick rows and never
+  past its stop. `NODE_PATH="$STATIC_VOID_SDK_ROOT" node
   network/world/arrow.test.cjs` tests the flight, and `shooting.test.cjs` runs
   the reducers with `fixtures/archery-rules.ts`.
 * While a live creature has a live player, a scheduled turn runs every
