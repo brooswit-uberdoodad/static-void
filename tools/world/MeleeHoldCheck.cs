@@ -163,6 +163,17 @@ static class MeleeHoldCheck
         buffered.Down(); buffered.Run(.02); buffered.Up(); buffered.Run(3);
         Expect(buffered.S.Strikes.Count == 2 && Spaced(buffered.S.Strikes, .7), "a buffered tap is kept and lands after the recovery");
 
+        // A tap buffered during a recovery, then focus lost before it begins:
+        // it is dropped, so it can't land while the game is away or on return.
+        // A loss that lasts many frames asks for one cancel.
+        var away = new Sim();
+        away.Down(); away.Run(.02); away.Up(); away.Run(.3);
+        away.Down(); away.Run(.02); away.Up(); away.Run(.1);
+        for (int i = 0; i < 30; i++) { away.Lost(); away.Run(Sim.Frame); }
+        away.Run(3);
+        Expect(away.S.Strikes.Count == 1, "focus lost: a buffered tap never lands (got " + away.S.Strikes.Count + ")");
+        Expect(away.Cancels == 1, "focus lost: one cancel for the whole loss (got " + away.Cancels + ")");
+
         // Pointer lock lost while held: the loop ends and the waiting repeat is
         // dropped; the click that recaptures the pointer is not a press.
         var lost = new Sim();
@@ -183,7 +194,7 @@ static class MeleeHoldCheck
         Expect(!hit.S.EverQueuedWhileHeld, "held through a reaction: no backlog");
 
         if (failures > 0) return 1;
-        Console.WriteLine("PASS melee hold: tap once, held repeat (0.7 s apart, no backlog), release stops in a recovery, completes mid wind-up, buffered tap kept, recapture never attacks, resumes after a reaction");
+        Console.WriteLine("PASS melee hold: tap once, held repeat (0.7 s apart, no backlog), release stops in a recovery, completes mid wind-up, buffered tap kept, a buffered tap dropped on focus loss, recapture never attacks, resumes after a reaction");
         return 0;
     }
 }

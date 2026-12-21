@@ -20,7 +20,7 @@ namespace StaticVoid
         /// The button is held, with the game focused and input enabled.
         public bool Held { get; private set; }
 
-        bool auto, awaiting;
+        bool auto, awaiting, dropped;
         float sentAt;
         uint seenSeq;
         string seenPhase = "";
@@ -32,6 +32,7 @@ namespace StaticVoid
             Held = true;
             auto = false;
             awaiting = true;
+            dropped = false;
             sentAt = now;
             return Act.Press;
         }
@@ -47,12 +48,15 @@ namespace StaticVoid
         }
 
         /// Focus, pointer lock or input lost (a panel, pause, a weapon change):
-        /// the loop stops and anything buffered is dropped.
+        /// the loop stops and anything buffered is dropped, an explicit tap
+        /// waiting out a recovery included, so it can't land after the loss.
+        /// Safe to call every frame the loss lasts: it asks for one cancel.
         public Act Lost()
         {
-            bool had = Held || auto;
+            bool had = !dropped && (Held || auto || awaiting || seenPhase == "windup" || seenPhase == "release");
             Held = false;
             auto = awaiting = false;
+            if (had) dropped = true;
             return had ? Act.Cancel : Act.None;
         }
 
@@ -64,7 +68,7 @@ namespace StaticVoid
         public Act Update(float now, uint seq, string phase)
         {
             if (phase == null) phase = "";
-            if (seq != seenSeq || phase != seenPhase) awaiting = false;
+            if (seq != seenSeq || phase != seenPhase) awaiting = dropped = false;
             seenSeq = seq;
             seenPhase = phase;
             if (!Held) return Act.None;

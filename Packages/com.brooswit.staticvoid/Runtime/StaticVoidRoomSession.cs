@@ -304,8 +304,9 @@ namespace StaticVoid
 
         /// Telegraphed melee, one press: begin the drawn melee weapon's
         /// wind-up, after which the strike lands by itself; holding the button
-        /// neither delays it nor repeats it, and letting go early neither
-        /// cancels nor sets it off. A press during a wind-up or the last
+        /// doesn't delay it, and letting go early neither cancels nor sets it
+        /// off. A held button repeats by pressing again (StaticVoidMeleeHold
+        /// says when). A press during a wind-up or the last
         /// swing's recovery buffers one next attack (one only: a further press
         /// is dropped), whose wind-up begins as soon as it may. direction and
         /// strafe are as for SendSwing; it shares the action sequence with
