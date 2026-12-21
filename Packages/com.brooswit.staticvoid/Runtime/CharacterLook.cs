@@ -109,8 +109,11 @@ namespace StaticVoid
 
     [Serializable] public sealed class PartSwapData { public string part, model; }
 
-    /// Which rig a kind of character uses ("player", "viewmodel", or a game's
-    /// NPC kind), and items it shows when the server names none for it.
+    /// Which rig a kind of character uses ("player", "creature", "viewmodel",
+    /// or an NPC kind), and items it shows when the server names none for it.
+    /// A spawned NPC uses the kind "npc:" and its creature name (the name the
+    /// world pack's spawn list gives it), else the kind "npc", else no rig at
+    /// all (NpcKinds.For): a set without either keeps the engine's plain block.
     [Serializable]
     public sealed class CharacterKindData
     {
@@ -121,6 +124,29 @@ namespace StaticVoid
         public bool drawn;
         /// Viewmodel only: where the arms sit in front of the camera.
         public float[] offset;
+    }
+
+    /// Which character kind draws a spawned NPC, from its creature name.
+    public static class NpcKinds
+    {
+        /// The kind for every NPC a set gives no kind of its own.
+        public const string Default = "npc";
+        /// Put before a creature name for that creature's own kind ("npc:trader").
+        public const string Prefix = "npc:";
+
+        /// "npc:" + creature when the set has that kind, else "npc" when it has
+        /// that, else null (the NPC keeps the engine's plain block).
+        public static string For(string creature, Func<string, bool> has)
+        {
+            if (has == null) return null;
+            if (!string.IsNullOrEmpty(creature) && has(Prefix + creature)) return Prefix + creature;
+            return has(Default) ? Default : null;
+        }
+
+        /// The creature name in a kind the session asks to draw ("npc:trader"
+        /// gives "trader"), or null for any other kind.
+        public static string Creature(string kind) =>
+            kind != null && kind.StartsWith(Prefix, StringComparison.Ordinal) ? kind.Substring(Prefix.Length) : null;
     }
 
     /// What one character is wearing and holding: replicated item ids only.

@@ -8,12 +8,16 @@ namespace StaticVoid
     /// Call Install once, before a session starts, with the set (the JSON
     /// described in CharacterLook.cs) and a material whose shader draws vertex
     /// colours. Other players use kind "player", the room's creature kind
-    /// "creature", and the local player's first-person arms kind "viewmodel";
-    /// a kind the set lacks keeps the engine's capsule or shows no arms.
-    /// Without Install nothing changes.
+    /// "creature", the local player's first-person arms kind "viewmodel", and
+    /// each NPC a spawn list placed its creature's kind "npc:NAME", else "npc"
+    /// (NpcKinds.For); a kind the set lacks keeps the engine's capsule or
+    /// block, or shows no arms. Without Install nothing changes.
     public static class StaticVoidCharacters
     {
         public const string Player = "player", Creature = "creature", ViewModel = "viewmodel";
+        /// The kind Find takes for a spawned NPC, keyed by its spawn key,
+        /// whichever set kind draws it.
+        public const string Npc = NpcKinds.Default;
         /// The viewmodel draws on its own layer with its own camera so it never
         /// sinks into walls. The world camera stops drawing this layer.
         public const int ViewModelLayer = 31;
@@ -41,9 +45,12 @@ namespace StaticVoid
             };
         }
 
-        /// The character drawn for a player identity or creature room id, if any.
+        /// The character drawn for a player identity, creature room id or
+        /// spawned NPC key (kind Npc, or "npc:" and its creature name), if any.
         public static VoxelCharacter Find(string kind, string key)
         {
+            // "npc:NAME" (the kind the session asks for) finds the same NPC.
+            if (NpcKinds.Creature(kind) != null) kind = Npc;
             if (!shown.TryGetValue(kind + "\n" + key, out var c)) return null;
             if (c == null) { shown.Remove(kind + "\n" + key); return null; }
             return c;
@@ -53,14 +60,25 @@ namespace StaticVoid
         // above the ground, so the character's feet go lift below it.
         static GameObject CreateAvatar(string kind, string key, float lift)
         {
-            var k = Library?.Kind(kind);
+            var library = Library;
+            if (library == null) return null;
+            // A spawned NPC: its creature's own kind, else the set's default
+            // NPC kind, else null and the session keeps its plain block, tinted by stance.
+            var creature = NpcKinds.Creature(kind);
+            var shownAs = kind;
+            if (creature != null)
+            {
+                kind = NpcKinds.For(creature, name => library.Kind(name) != null);
+                shownAs = Npc;
+            }
+            var k = library.Kind(kind);
             if (k == null) return null;
             var root = new GameObject();
-            var character = VoxelCharacter.Create(Library, k.rig, root.transform, "Rig");
+            var character = VoxelCharacter.Create(library, k.rig, root.transform, "Rig");
             if (character == null) { UnityEngine.Object.Destroy(root); return null; }
             character.transform.localPosition = new Vector3(0, -lift, 0);
             character.Apply(CharacterLook.FromKind(k));
-            shown[kind + "\n" + key] = character;
+            shown[shownAs + "\n" + key] = character;
             return root;
         }
 
@@ -102,12 +120,16 @@ namespace StaticVoid
     /// stopped, with a recoil. A shot the server released plays the rig's
     /// shoot clip (else attack). A strike a raised shield took (a new block
     /// row) plays the rig's blockHit clip on top as a small recoil (Jolt).
+    /// A spawned NPC drawn with a rig plays hurt when its health drops and the
+    /// reactions the server rolls for it, and turns to face the viewer while it
+    /// stands still, like the creature; what it does is the server's alone.
     public sealed class StaticVoidCharacterDriver : MonoBehaviour
     {
         public StaticVoidRoomSession session;
         struct Seen { public uint actionSeq, health, loadout; public string equipment; public bool manual; public int x, z; }
         readonly Dictionary<string, Seen> players = new Dictionary<string, Seen>();
         readonly Dictionary<string, uint> creatures = new Dictionary<string, uint>();
+        readonly Dictionary<string, uint> npcs = new Dictionary<string, uint>();
         readonly Dictionary<VoxelCharacter, Vector3> last = new Dictionary<VoxelCharacter, Vector3>();
         readonly Dictionary<VoxelCharacter, float> speed = new Dictionary<VoxelCharacter, float>();
 
@@ -118,7 +140,7 @@ namespace StaticVoid
         void Start() { Bind(); }
         void OnDisable()
         {
-            if (bound != null) { bound.StateChanged -= Apply; bound.ItemsChanged -= ItemsChanged; bound.HitsChanged -= HitsChanged; bound.SwingsChanged -= SwingsChanged; bound.BlocksChanged -= BlocksChanged; }
+            if (bound != null) Unbind(bound);
             bound = null;
             StaticVoidShots.Released -= Release;
         }
@@ -126,8 +148,9 @@ namespace StaticVoid
         void Bind()
         {
             if (session == null || bound == session) return;
-            if (bound != null) { bound.StateChanged -= Apply; bound.ItemsChanged -= ItemsChanged; bound.HitsChanged -= HitsChanged; bound.SwingsChanged -= SwingsChanged; bound.BlocksChanged -= BlocksChanged; }
+            if (bound != null) Unbind(bound);
             bound = session;
+            bound.NpcsChanged += NpcsChanged;
             bound.StateChanged += Apply;
             bound.ItemsChanged += ItemsChanged;
             bound.HitsChanged += HitsChanged;
@@ -139,7 +162,36 @@ namespace StaticVoid
             foreach (var h in bound.Hits) if (!string.IsNullOrEmpty(h.key)) hitSeq[h.key] = h.seq;
             swingSeq.Clear();
             foreach (var w in bound.Swings) if (!string.IsNullOrEmpty(w.identity)) swingSeq[w.identity] = w.seq;
+            npcs.Clear();
+            NpcsChanged(new StaticVoidNpcFrame { roomId = session.RoomId, rows = session.Npcs });
             Apply(new StaticVoidRoomSnapshot { roomId = session.RoomId, players = session.Players, entities = session.Entities });
+        }
+
+        void Unbind(StaticVoidRoomSession s)
+        {
+            s.StateChanged -= Apply; s.ItemsChanged -= ItemsChanged; s.HitsChanged -= HitsChanged;
+            s.SwingsChanged -= SwingsChanged; s.BlocksChanged -= BlocksChanged; s.NpcsChanged -= NpcsChanged;
+        }
+
+        // An NPC whose health dropped (and is still standing) plays hurt,
+        // unless a reaction the server rolled is already playing. An NPC seen
+        // for the first time only sets its starting health.
+        void NpcsChanged(StaticVoidNpcFrame frame)
+        {
+            var present = new HashSet<string>();
+            foreach (var row in frame?.rows ?? Array.Empty<StaticVoidNpcState>())
+            {
+                if (string.IsNullOrEmpty(row.key)) continue;
+                present.Add(row.key);
+                bool known = npcs.TryGetValue(row.key, out var before);
+                npcs[row.key] = row.health;
+                if (!known || row.health >= before || row.health == 0) continue;
+                var c = StaticVoidCharacters.Find(StaticVoidCharacters.Npc, row.key);
+                if (c != null && !IsReaction(c.State)) c.Play("hurt");
+            }
+            var gone = new List<string>();
+            foreach (var key in npcs.Keys) if (!present.Contains(key)) gone.Add(key);
+            foreach (var key in gone) npcs.Remove(key);
         }
 
         // A shot the server launched is a confirmed release: the shooter
@@ -216,9 +268,9 @@ namespace StaticVoid
                 present.Add(h.key);
                 bool known = hitSeq.TryGetValue(h.key, out var before);
                 hitSeq[h.key] = h.seq;
-                // NPCs have no rigged character yet.
-                if (frame.initial || (known && h.seq == before) || h.target == "npc") continue;
-                var kind = h.target == "creature" ? StaticVoidCharacters.Creature : StaticVoidCharacters.Player;
+                if (frame.initial || (known && h.seq == before)) continue;
+                var kind = h.target == "creature" ? StaticVoidCharacters.Creature
+                    : h.target == "npc" ? StaticVoidCharacters.Npc : StaticVoidCharacters.Player;
                 var c = StaticVoidCharacters.Find(kind, h.who);
                 if (c != null) PlayReaction(c, h.state, (float)(h.duration / 1e6));
                 if ((h.cause == "bash" || h.cause == "kick") && !string.IsNullOrEmpty(h.by))
@@ -395,7 +447,8 @@ namespace StaticVoid
                 speed[c] = s;
                 c.Speed = s;
                 Vector3 face = moved;
-                if (moved.sqrMagnitude < 1e-6f && pair.Key.StartsWith(StaticVoidCharacters.Creature + "\n") && viewer.HasValue)
+                if (moved.sqrMagnitude < 1e-6f && viewer.HasValue && (pair.Key.StartsWith(StaticVoidCharacters.Creature + "\n")
+                                                                       || pair.Key.StartsWith(StaticVoidCharacters.Npc + "\n")))
                 {
                     face = viewer.Value - at;
                     face.y = 0;
