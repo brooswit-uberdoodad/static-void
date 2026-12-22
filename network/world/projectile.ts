@@ -23,7 +23,10 @@
 // crescent passes a friendly NPC; one that passes is kept, marked, so it is
 // never asked about again. Pierce N stops the shot on the (N+1)th counted
 // contact, at the moment it meets it.
-// Stop: the first of that Pierce stop and the shape's own stop. A stopped
+// Stop: the first of that Pierce stop and the shape's own stop, and no
+// contact after the shape's stop counts; a shot whose shape reports no stop
+// by its end is spent there, so none flies (or keeps its room's clock
+// running) forever. A stopped
 // shot is written once (its stopped time, whether it stuck, its hit count)
 // and never flies again.
 // Expire: a stopped shot stays for clients to see where it stopped, longer
@@ -92,6 +95,9 @@ export function advance(p:Progress, now:bigint, shape:(w:Window) => Leg,
   else {
     const leg = shape({from:p.flown, to, end:p.end, skip});
     for (const contact of leg.contacts) {
+      // Nothing past where the shape stops by itself; one met at that very
+      // moment still counts.
+      if (leg.stop && micros(contact.t) > leg.stop.at) continue;
       if (skip.has(contact.key)) continue;
       skip.add(contact.key);
       if (resolve(contact, hits) === 'passed') { struck.push(PASSED + contact.key); continue; }
@@ -99,6 +105,8 @@ export function advance(p:Progress, now:bigint, shape:(w:Window) => Leg,
       if (++hits >= limit) { stop = {at:micros(contact.t), reason:'pierce', stuck:false}; break; }
     }
     stop ??= leg.stop;
+    // Every shot is spent at its end, whatever its shape reports.
+    if (!stop && to >= p.end) stop = {at:p.end, reason:'spent', stuck:false};
   }
   if (stop && stop.at < 1n) stop = {...stop, at:1n};
   const stopped = stop?.at ?? 0n;

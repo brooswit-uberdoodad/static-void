@@ -5,7 +5,8 @@
 // in one leg); Pierce N stops on the (N+1)th counted contact, at that
 // contact's time; a contact the game passes through counts for nothing, is
 // marked and is never asked about again; otherwise the shape's own stop
-// stands; a stop is never at 0; stopped shots expire after a short while,
+// stands, and nothing after it counts; a shot is spent at its end even when
+// its shape reports no stop; a stop is never at 0; stopped shots expire after a short while,
 // stuck ones later.
 // In one room (fixtures/block-rules.ts: a bow and swords, the slime): an
 // arrow and a crescent in flight at once each land on the slime exactly once,
@@ -75,6 +76,24 @@ out=advance(progress(),2_000n,legOf([],{at:0n,reason:'wall',stuck:true}),counts)
 assert.equal(out.stopped,1n,'a stop is never at 0, which reads as flying')
 out=advance(progress(),2_000n,legOf([{key:'a',t:0}]),counts)
 assert.equal(out.stopped,1n,'nor a Pierce stop at once')
+
+// Nothing past the shape's own stop counts, whatever order the shape lists
+// it in; one at that very moment still does.
+asked.length=0
+out=advance(progress({pierce:2}),101_000n,legOf([{key:'a',t:.04},{key:'b',t:.05}],{at:40_000n,reason:'wall',stuck:true}),counts)
+assert.deepEqual(asked,['a@0'],'the contact at the wall counts, the one behind it does not')
+assert.deepEqual(out,{flown:40_000n,struck:'a',hits:1,stopped:40_000n,stop:{at:40_000n,reason:'wall',stuck:true}},'stopped at the wall')
+asked.length=0
+out=advance(progress(),101_000n,legOf([{key:'b',t:.05}],{at:40_000n,reason:'wall',stuck:true}),counts)
+assert.deepEqual([asked,out.hits,out.stop.reason,out.stopped],[[],0,'wall',40_000n],'no Pierce stop behind a wall')
+out=advance(progress(),101_000n,legOf([{key:'a',t:.04}],{at:40_000n,reason:'wall',stuck:true}),counts)
+assert.deepEqual([out.hits,out.stop.reason,out.stopped],[1,'pierce',40_000n],'a tie still goes to the contact')
+
+// A shape that reports no stop is still spent at its end, and not before.
+out=advance(progress({flown:150_000n}),5_000_000n,legOf([]),counts)
+assert.deepEqual(out,{flown:200_000n,struck:'',hits:0,stopped:200_000n,stop:{at:200_000n,reason:'spent',stuck:false}},'spent at its end')
+out=advance(progress({flown:150_000n}),180_000n,legOf([]),counts)
+assert.equal(out.stopped,0n,'still flying before its end')
 
 // Expiry: spent after a short while, stuck later, flying never.
 assert.equal(expired(1_000n,0n,false,10_000_000n),false,'still flying')

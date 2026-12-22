@@ -71,7 +71,8 @@ chunks loaded around the room's players.
   stops the shot on its `pierce + 1`th counted contact at that moment
   (a contact the game passes through, such as a friendly NPC for a
   crescent, counts for nothing and is never asked about again), and
-  otherwise takes the kind's own stop; `expired` says when a stopped shot
+  otherwise takes the kind's own stop, counting nothing past it, and a shot
+  is spent at its end even if its shape never says so; `expired` says when a stopped shot
   goes (3 s stuck, 0.3 s otherwise), and `forgetShot` clears every row of
   it. A kind is an entry in `shotKinds` (`index.ts`) with three parts:
   its shape strategy, which says what the shot meets between where the last
