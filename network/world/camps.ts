@@ -25,7 +25,16 @@ export interface WaveUnit {
   health?:number;        // default 1
   pace?:number;          // how fast it walks, as a share of a player's walking speed (default 1)
   rest?:number;          // after the weapon's own recovery, before it attacks again (default 0)
+  // Real items it is sent out with, by slot (items.ts: 'kit0.mainHand', an
+  // armour slot, 'pack:0'): one of these sets for each member, picked at random,
+  // so a set listed twice comes twice as often. It then fights with what is in
+  // its hand, and drops all of it when it dies. Without gear it has only the
+  // name in equipment, and nothing to drop.
+  gear?:Gear[];
+  scavenge?:number;      // how far off, in cells, it notices better gear on the ground (default 0: never)
 }
+/** Slot to item id. */
+export type Gear = Record<string, string>;
 export interface CampDef {
   name:string;
   structure:string;      // a landmark root structure: one per world, at a seeded spot
@@ -42,7 +51,7 @@ const whole = (n:unknown, min:number, max:number):n is number =>
 const span = (n:unknown, min:number, max:number) => typeof n === 'number' && Number.isFinite(n) && n >= min && n <= max;
 const named = (n:unknown) => typeof n === 'string' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(n);
 
-export const maxCamps = 8, maxCap = 32;
+export const maxCamps = 8, maxCap = 32, maxScavenge = 16;
 
 /** Check the world pack's camps once, as the module loads. */
 export function checkCamps(camps:CampDef[], structures:ReadonlyMap<string, StructureDef>):void {
@@ -70,6 +79,12 @@ export function checkCamps(camps:CampDef[], structures:ReadonlyMap<string, Struc
       if (!whole(u.health ?? 1, 1, 1_000_000)) fail(u.creature + ' health must be 1..1000000');
       if (!span(u.pace ?? 1, 0.1, 1)) fail(u.creature + ' pace must be 0.1 to 1');
       if (!span(u.rest ?? 0, 0, 60)) fail(u.creature + ' rest must be 0 to 60 seconds');
+      if (!span(u.scavenge ?? 0, 0, maxScavenge)) fail(u.creature + ' scavenge must be 0 to ' + maxScavenge + ' cells');
+      // Which items and slots there are is the rules' business (index.ts).
+      if (u.gear !== undefined && (!Array.isArray(u.gear) || !u.gear.length || u.gear.length > 16 ||
+          u.gear.some(set => !set || typeof set !== 'object' || Array.isArray(set) || !Object.keys(set).length ||
+            Object.values(set).some(id => typeof id !== 'string'))))
+        fail(u.creature + ' gear must be a list of 1..16 sets of slot and item');
     }
     if (!span(c.first ?? c.every, 0, 3600)) fail('first must be 0 to 3600 seconds');
     if (!span(c.every, 1, 3600)) fail('every must be 1 to 3600 seconds');
@@ -143,6 +158,39 @@ export function stepToward(from:Cell, goal:Cell, open:(x:number, z:number) => bo
     }
   }
   return best.first;
+}
+
+/** Every open cell within `steps` cardinal steps of a cell, itself left out, in
+ * the order a walk reaches them, with the first step of a shortest way there.
+ * One search answers for any number of goals, so nothing out of reach can keep
+ * wayTo from finding what isn't. */
+export type Reach = ReadonlyMap<string, {order:number, first:Cell}>;
+export function reachOf(from:Cell, open:(x:number, z:number) => boolean, steps:number):Reach {
+  const start = from.x + ',' + from.z, out = new Map<string, {order:number, first:Cell}>();
+  let edge:(Cell & {first?:Cell})[] = [from];
+  for (let i = 0; i < steps && edge.length; i++) {
+    const next:typeof edge = [];
+    for (const n of edge) for (const [dx, dz] of ways) {
+      const x = n.x + dx, z = n.z + dz, key = x + ',' + z;
+      if (key === start || out.has(key) || !open(x, z)) continue;
+      const first = n.first ?? {x, z};
+      out.set(key, {order:out.size, first});
+      next.push({x, z, first});
+    }
+    edge = next;
+  }
+  return out;
+}
+
+/** The first step of a shortest way to the nearest of the goals: a real way
+ * there, or undefined. Unlike stepToward it never settles for getting closer. */
+export function wayTo(reach:Reach, goals:readonly Cell[]):Cell | undefined {
+  let best:{order:number, first:Cell} | undefined;
+  for (const g of goals) {
+    const r = reach.get(g.x + ',' + g.z);
+    if (r && (!best || r.order < best.order)) best = r;
+  }
+  return best?.first;
 }
 
 /** The nearest open cell to a muster cell, itself included, within a few

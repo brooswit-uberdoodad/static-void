@@ -123,6 +123,7 @@ namespace StaticVoid
     /// stopped, with a recoil. A shot the server released plays the rig's
     /// shoot clip (else attack). A strike a raised shield took (a new block
     /// row) plays the rig's blockHit clip on top as a small recoil (Jolt).
+    /// An NPC that carries items of its own shows those (FromCarried).
     /// A spawned NPC drawn with a rig plays hurt when its health drops and the
     /// reactions the server rolls for it, and turns to face the viewer while it
     /// stands still, like the creature; what it does is the server's alone.
@@ -169,6 +170,8 @@ namespace StaticVoid
             swingSeq.Clear();
             foreach (var w in bound.Swings) if (!string.IsNullOrEmpty(w.identity)) swingSeq[w.identity] = w.seq;
             npcs.Clear();
+            carriers.Clear();
+            Carried(bound.Items);
             NpcsChanged(new StaticVoidNpcFrame { roomId = session.RoomId, rows = session.Npcs });
             Apply(new StaticVoidRoomSnapshot { roomId = session.RoomId, players = session.Players, entities = session.Entities });
         }
@@ -202,7 +205,24 @@ namespace StaticVoid
             }
             var gone = new List<string>();
             foreach (var key in npcs.Keys) if (!present.Contains(key)) gone.Add(key);
-            foreach (var key in gone) npcs.Remove(key);
+            foreach (var key in gone) { npcs.Remove(key); carriers.Remove(key); }
+        }
+
+        // The slots and items of every NPC that carries any, or has since it
+        // appeared: one that dropped everything shows nothing, not its kind's
+        // items again. The server owns an NPC's item as "npc:KEY".
+        readonly Dictionary<string, List<KeyValuePair<string, string>>> carriers = new Dictionary<string, List<KeyValuePair<string, string>>>();
+        void Carried(StaticVoidItemsFrame frame)
+        {
+            const string npc = "npc:";
+            foreach (var list in carriers.Values) list.Clear();
+            foreach (var item in frame?.items ?? Array.Empty<StaticVoidItemState>())
+            {
+                if (item.owner == null || !item.owner.StartsWith(npc, StringComparison.Ordinal)) continue;
+                var key = item.owner.Substring(npc.Length);
+                if (!carriers.TryGetValue(key, out var list)) carriers[key] = list = new List<KeyValuePair<string, string>>();
+                list.Add(new KeyValuePair<string, string>(item.slot, item.def));
+            }
         }
 
         // A shot the server launched is a confirmed release: the shooter
@@ -263,6 +283,10 @@ namespace StaticVoid
                 c.Apply(StaticVoidCharacters.LookFor(p, bound));
                 c.SetGuarding(bound != null && bound.TryStance(p.identity, out var stance) && stance.blocking);
             }
+            Carried(frame);
+            foreach (var pair in carriers)
+                StaticVoidCharacters.Find(StaticVoidCharacters.Npc, pair.Key)
+                    ?.Apply(CharacterLook.FromCarried(pair.Value, StaticVoidCharacters.Library?.items));
         }
 
         // A new reaction (a new row, or its seq went up) plays once. Rows
@@ -513,8 +537,12 @@ namespace StaticVoid
                     c.SetGuarding(bound != null && bound.TryStance(p.identity, out var guard) && guard.blocking);
                 }
             else if (kind == StaticVoidCharacters.Creature)
+            {
                 foreach (var e in latest.entities ?? Array.Empty<StaticVoidEntityState>())
                     if (e != null && e.roomId == id) c.SetDead(e.health == 0);
+            }
+            else if (kind == StaticVoidCharacters.Npc && carriers.TryGetValue(id, out var carried))
+                c.Apply(CharacterLook.FromCarried(carried, StaticVoidCharacters.Library?.items));
         }
 
         // A player's crouch, and the start of a jump, from their motion row.

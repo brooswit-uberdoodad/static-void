@@ -257,14 +257,15 @@ things stay apart:
 * **State and execution.** A `Character` has a body, health, clocks for when it
   may act and walk, and a faction. `perform` in `index.ts` is the only place
   anyone walks (`walk.ts`, with its collision, stairs, jumps and climbs),
-  swings (wind-up, strike, crescent, recovery) or shoots; `hitCharacter` is the
-  only place one loses health, reacts, is knocked back or goes down.
-* **Intents.** `walk`, `swing` and `shoot` say what a character wants next. A
-  person's come through the reducers, which check what only a person has: the
-  connection, the input's order and the time budget. An AI's come from the
-  server: `think` for a camp's NPC, `provoked` and `counter` for the creature,
-  which answers a wound with a `swing` at whoever dealt it. Neither moves or
-  hurts anyone by itself.
+  swings (wind-up, strike, crescent, recovery), shoots, or takes and drops an
+  item; `hitCharacter` is the only place one loses health, reacts, is knocked
+  back or goes down.
+* **Intents.** `walk`, `swing`, `shoot`, `take` and `drop` say what a character
+  wants next. A person's come through the reducers, which check what only a
+  person has: the connection, the input's order and the time budget. An AI's
+  come from the server: `think` for a camp's NPC, `provoked` and `counter` for
+  the creature, which answers a wound with a `swing` at whoever dealt it.
+  Neither moves or hurts anyone by itself.
 * **Policy.** Who spawns, whom an AI goes after, and factions. A faction is a
   name on any character, a player too (the private `allegiance` table). The
   same faction are allies, factions at war and grudges make foes, anyone else is
@@ -300,8 +301,10 @@ What still differs, and isn't solved yet:
   a room, as saves and clients have them.
 * NPCs from a spawn list have no body, so nothing moves them or knocks them
   back. They are hit like anyone else.
-* An NPC's equipment is a name whose numbers come from the item with that
-  equipment. It has no items, kits or shield, so it can't guard or change weapon.
+* A camp's NPC can carry real items (`gear`, [Rival camps](#rival-camps)) but has
+  no kits to switch between and never raises a shield. One without gear, and
+  every NPC from a spawn list, has only the name of its weapon, or nothing:
+  it drops nothing when it dies.
 * Bash works for players only, and only on the creature.
 * `swing`, `block` and `guard` rows are keyed by identity, so an NPC's swing
   shows as its attack row instead.
@@ -315,7 +318,7 @@ A game opts in by exporting item data from its `rules.ts` (see
 `fixtures/item-rules.ts`); without an `items` export the module has no items
 and nothing below runs. `items.ts` holds the checks; it never copies an item.
 
-* `items`: item id → `{slots?, hand?, dual?, equipment?, twoHandedEquipment?, pierce?, cleave?, impact?, block?}`.
+* `items`: item id → `{slots?, hand?, dual?, equipment?, twoHandedEquipment?, pierce?, cleave?, impact?, block?, worth?}`.
   `slots` are armour and accessory slots from `equipmentSlots` (a quiver goes
   in an ammo slot and is never held). `hand` is how it is held in a weapon kit:
   `one`, `versatile` (one hand, or two while the off hand is empty), `two` (the
@@ -328,18 +331,25 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   the baseline) are whole numbers 0 to 16 kept for the game's combat rules;
   this module only checks them. `impact` (0 to 16) is the Impact a drawn
   main-hand weapon adds to its hits (a shield's adds to a shield bash), and
-  `block` marks a held item that can be raised to block.
+  `block` marks a held item that can be raised to block. `worth` (whole, 0 to
+  1000) is how good the item is to an NPC choosing gear; nothing else reads it,
+  and an item without one is of no interest to them.
 * `equipmentSlots` (armour and accessories), `backpackSize` (1 to 64, default
   24) and `roomItems(origin, ground)`: items lying on open ground when a room
   is hosted or moves to a new world (at most 32).
 * Every item is one row in the private `item` table: `owner` (holder's
-  identity in hex, empty on the ground), `slot` (`''` on the ground, `pack:N`,
+  identity in hex, `npc:KEY` for an NPC's, empty on the ground), `slot` (`''` on the ground, `pack:N`,
   an armour slot, or `kit0.mainHand`, `kit0.offHand`, `kit1.mainHand`,
   `kit1.offHand`) and `x,z` where it lies. Picking up, dropping and moving only
   change that row, in one transaction, so an item can never be in two places.
   `items.test.cjs` races two players through thousands of requests to check it.
-* Reducers: `pickUp({itemId})` (within 1.5 cells of where the player stands,
-  into the first free backpack place; the first request the server runs wins),
+* Players and NPCs take and drop through the same `take` and `drop` intents,
+  so the same rules hold for both: within 1.5 cells, on the same floor with
+  nothing solid between (inside a tower, where an item's floor isn't kept, only
+  the distance counts), and whoever the server hears first gets it. `take` can
+  also go straight into a slot; what doesn't fit beside the new item is then
+  laid on the ground.
+* Reducers: `pickUp({itemId})` (a `take` into the first free backpack place),
   `moveItem({itemId,to})` (an item already in `to` swaps into the old place;
   the whole layout must stay legal: one item per slot, each in a slot it fits,
   each kit's hands paired), `dropItem({itemId})` (onto the ground where the
@@ -367,6 +377,9 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   `my_backpack` (only my backpack) and `stance_in_my_room` (each player's
   active kit, drawn state, grip, `twoHanded`, `handsFree` and `blocking`), so
   first- and third-person views agree.
+* Unity: `StaticVoidCharacterDriver` draws an NPC that has items from those rows,
+  as it does a player, and bare once it has dropped them; an NPC that never had
+  any keeps the items its character kind names.
 * Unity: the browser adapter subscribes to those views on their own (only when
   the game passes `onItems`; a server without them fails only that query set)
   and sends one item frame per transaction, ids as decimal strings.
@@ -762,6 +775,15 @@ each other. All of it is data, checked as the module loads (`camps.ts`):
   recovered, default 0). `equipment` is what the game's rules know: a kind whose
   equipment makes a `projectile` is an archer, any other swings by `sweepHit`
   with that weapon's Pierce, Cleave, Impact and timing.
+* `gear` (optional, in a kind of the wave): what its members really carry, a
+  list of 1 to 16 sets of slot and item id, such as
+  `{"kit0.mainHand":"sword","head":"helmet"}`. Each member is sent out with one
+  of them, picked at random; a set listed twice comes twice as often. They are
+  ordinary item rows, so the room sees them worn, and the weapon in
+  `kit0.mainHand` is what the member fights with. Without `gear` it has only
+  the name in `equipment` and drops nothing.
+* `scavenge` (optional, 0 to 16 cells, default 0): how far off a member notices
+  better gear on the ground.
 * `first` and `every`: seconds until the first wave and between waves. `cap`
   (1 to 32): the most living members a camp keeps in a room; a wave only fills
   up to it, one of each kind in turn. Waves are only sent while a living player
@@ -777,6 +799,29 @@ round anything solid or occupied; with no foe it stands. A fighter swings where
 its wind-up faced, so stepping away dodges it; an archer only shoots when the
 flight would reach. Its attacks pass through anyone its camp isn't fighting.
 Members keep out of towers.
+
+When a member dies, everything it carries lies on the ground around it: the same
+rows, once. Anyone can take them. A scavenging member goes for an item when no
+foe is within 8 cells or could hit it from where they are, and the item
+
+* is worth strictly more (`worth`) than all it would push out of the slot, so
+  equal gear is never swapped and what it lays down never calls it back;
+* suits how it fights: an archer keeps to weapons that shoot, a fighter to ones
+  that don't;
+* lies on open ground, with a whole walkable path to a cell it can be reached
+  from; and
+* isn't what another living member of its camp is already going for.
+
+It walks there as it walks anywhere, takes the item into the slot, fights with it
+from then on, and leaves the old one where it stands. If somebody else gets there
+first, or the way closes, it lets go. A room keeps the latest 40 items that only
+NPCs have had lying about (private `issued` table); an item a player has had is
+never cleared away. A member that leaves without dying, as when its chunk
+unloads, takes its own gear with it and lays down what it took off a player.
+
+`gear.test.cjs` checks all of this on the real reducers: two killing blows at
+once, player against NPC for one item, the whole loop from a fighter's fall to
+a player picking up the finder's old sword, and what must not move anyone.
 
 A player who lands the killing blow on a member, with a swing or a shot, turns
 that camp, and only that camp, on themselves: every member out now and every

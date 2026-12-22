@@ -116,6 +116,7 @@ namespace StaticVoid
 
     /// Which rig a kind of character uses ("player", "creature", "viewmodel",
     /// or an NPC kind), and items it shows when the server names none for it.
+    /// An NPC that carries real items shows those (CharacterLook.FromCarried).
     /// A spawned NPC uses the kind "npc:" and its creature name (the name the
     /// world pack's spawn list gives it), else the kind "npc", else no rig at
     /// all (NpcKinds.For): a set without either keeps the engine's plain block.
@@ -242,6 +243,20 @@ namespace StaticVoid
                 look.drawn = drawn;
             }
             return look;
+        }
+
+        /// What an NPC with items of its own wears and holds: those and nothing
+        /// else, its first kit always drawn, in two hands when that is how the
+        /// weapon is held. With nothing left (it fell and dropped it all) it
+        /// is bare: it doesn't go back to the items its kind shows.
+        public static CharacterLook FromCarried(IReadOnlyCollection<KeyValuePair<string, string>> carried,
+                                                IReadOnlyDictionary<string, ItemLookData> items)
+        {
+            bool twoHanded = false;
+            foreach (var pair in carried ?? Array.Empty<KeyValuePair<string, string>>())
+                if (pair.Key == "kit0.mainHand" && pair.Value != null && items != null && items.TryGetValue(pair.Value, out var held))
+                    twoHanded = held.grip == 2;
+            return FromItems(carried, 0, true, twoHanded, string.Empty, items);
         }
 
         public static CharacterLook FromKind(CharacterKindData kind)
