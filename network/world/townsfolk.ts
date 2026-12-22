@@ -1036,7 +1036,9 @@ export function townsfolk(h: Hooks) {
         const goal = {x: cellOf(foe.x), z: cellOf(foe.z), y: foe.y}, [ax, az] = f.job === 'foe' ? f.at.split(',').map(Number) : [Infinity, 0];
         if (f.job !== 'foe' || far(goal, {x: ax, z: az}) > 2 || !going(me)) {
           const y = scene.columns(goal.x, goal.z) ? foe.y : 0;
-          const r = route(me, [{...goal, y}], {close: 1, budget: unit.waits || up ? 12000 : 2500}, 'foe', goal.x + ',' + goal.z);
+          // Beside them already, and what they hold doesn't get there past a corner: right up to them.
+          const beside = far(goal, {x: cellOf(c.body.x), z: cellOf(c.body.z)}) <= 1;
+          const r = route(me, [{...goal, y}], {close: beside ? 0 : 1, budget: unit.waits || up ? 12000 : 2500}, 'foe', goal.x + ',' + goal.z);
           if (r === 'none') save({shun: foe.key, job: '', at: '', foe: ''});
           if (r !== 'found') { if (r === 'later') save(); return; }
         }

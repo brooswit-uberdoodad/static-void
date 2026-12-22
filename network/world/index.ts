@@ -3305,8 +3305,8 @@ const AIM = 1_000_000;
 // what is in its hands; undefined when none would. A shot goes from its eye at
 // the foe's chest, raised for the drop on the way there, if that flight, flown
 // ahead of time as the shot itself will be (arrow.ts fly), reaches them. A
-// swing needs them within its reach, on its floor and with nothing solid
-// between.
+// swing needs them within its reach, on its floor, with nothing solid between
+// and nothing beside the way that would stop it short of them.
 function attackOn(ctx:Context, c:Actor, foe:Target, facing:{x:number, z:number},
     world:ReturnType<typeof arrowWorld>):Intent | undefined {
   const here = spot(c), dx = foe.x-here.x, dz = foe.z-here.z, hand = handOf(ctx, c), shot = shotFrom(c, hand);
@@ -3321,7 +3321,11 @@ function attackOn(ctx:Context, c:Actor, foe:Target, facing:{x:number, z:number},
   }
   const distance = Math.hypot(dx, dz), feet = feetOf(world, c), way = toward(here, foe);
   if (!hand.weapon || distance > sweepRules.reach || Math.abs(foe.y-feet) >= BODY) return;
-  if (way && clearFrom(world, here, feet + (c.body ? heightOf(c.body) : BODY)*CHEST)(way.x, way.z, distance) < distance) return;
+  const clear = clearFrom(world, here, feet + (c.body ? heightOf(c.body) : BODY)*CHEST);
+  if (way && clear(way.x, way.z, distance) < distance) return;
+  // Nor to either side: the first wall or post across its arc stops it (releaseCrescent).
+  const {arc} = cutOf(ctx, c, hand), {range} = crescentRange(facing, arc, sweepRules.reach, clear, sweepRules.step);
+  if (range < sweepRules.reach && !crescentLeg(here, facing, arc, range, -1, range, [foe], clear, new Set(), 1).length) return;
   return {act:'swing', ax:Math.round(facing.x*AIM), az:Math.round(facing.z*AIM), press:true};
 }
 
