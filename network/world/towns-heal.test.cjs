@@ -145,7 +145,9 @@ run(5); { const was = mends; run(10); assert.equal(mends, was, 'and then they le
   const holds = f => [...db.item.iter()].filter(i => i.owner === 'npc:' + f.key).map(i => i.def)
   const none = () => { for (const id of wrong) { const i = db.item.id.find(id), by = i.owner && [...db.folk.iter()].find(f => i.owner === 'npc:' + f.key); if (by) assert.ok(kindOf(by) === (i.def === 'yew' ? 'archer' : 'healer'), i.def + ' in the hands of a ' + kindOf(by)) } }
   const right = lay(h, 'crook')
-  until(() => folk('ember', 'healer').some(f => holds(f).includes('crook')), 120, 'a healer takes the better staff', none)
+  // It stays by them as they walk, for they look about them only now and then.
+  const follow = () => { none(); const i = db.item.id.find(right); if (!i.owner) db.item.id.update({...i, x: Math.round(body(h).x), z: Math.round(body(h).z)}) }
+  until(() => folk('ember', 'healer').some(f => holds(f).includes('crook')), 120, 'a healer takes the better staff', follow)
   run(10, none)
   for (const id of [...wrong, right]) if (!db.item.id.find(id).owner) db.item.id.delete(id)
 }
@@ -162,7 +164,9 @@ const behind = () => {
   return Math.min(...with_.flatMap(f => men.map(o => Math.hypot(body(o).x - body(f).x, body(o).z - body(f).z))))
 }
 const atHome = () => { for (const f of folk('ember', 'healer')) if (!f.raid) assert.ok(inTown('ember', body(f)), 'the one at home is at home') }
-s = until(() => { const f = folk('ember', 'healer').find(f => f.raid); return f && inTown('tide', body(f)) && behind() < 8 }, 200, 'they come up with the soldiers at the rival\'s', atHome)
+// However many the rival has by now: the raid is not lost before the healers are up with it.
+const onTheWay = () => { atHome(); for (const f of folk('ember')) if (f.raid && kindOf(f) !== 'healer') db.npc.key.update({...npc(f), health: whole[kindOf(f)]}) }
+s = until(() => { const f = folk('ember', 'healer').find(f => f.raid); return f && inTown('tide', body(f)) && behind() < 8 }, 200, 'they come up with the soldiers at the rival\'s', onTheWay)
 { // and are of use there
   const soldier = folk('ember').filter(f => f.raid && kindOf(f) === 'fighter')[0], was = mends
   db.npc.key.update({...npc(soldier), health: 1})
