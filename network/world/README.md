@@ -930,7 +930,8 @@ those can still be paid. The piece lies in the room with `forge` in its name. A
 soldier who has something worse walks in for it, `scavenge` or not, and leaves
 the old one; a player may get there first. With nobody in want of anything
 nothing is made. Both trades stop while the building is mostly knocked down, as
-does the training of units that need it.
+does the training of units that need it. One already paid for waits, and comes
+once the building they learn in and all they need stand again, for nothing more.
 
 Gear in a town lies on the ground floor, where it is drawn. A player or a
 townsperson takes it from beside it, not through a wall or a floor: the line from

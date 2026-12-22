@@ -490,11 +490,16 @@ export function townsfolk(h: Hooks) {
     }
     save({nextAt: now + SECOND});
     const works = worksIn(t, town), mine = t.folk.filter(f => f.town === town.key);
-    // Those whose training is over.
+    // Those whose training is over. With the place they learn at or a building
+    // they need in ruins, they wait for it, paid for already.
+    const canLearn = (u: TownUnit, w: Work) => inUse(w) && (u.needs ?? []).every(n => has(works, n));
     const rows = [...ctx.db.training.iter()].filter(r => r.town === town.key), learning = rows.filter(r => !r.unit.startsWith(FORGE));
-    for (const r of learning) if (now >= r.until) {
+    const inTraining: typeof rows = [], held = new Set<string>();
+    for (const r of learning) {
+      const unit = unitOf(town, r.unit), place = works.find(w => w.key === r.key);
+      if (unit && place && !canLearn(unit, place)) held.add(r.key);
+      if (now < r.until || held.has(r.key)) { inTraining.push(r); continue; }
       ctx.db.training.key.delete(r.key);
-      const unit = unitOf(town, r.unit);
       if (unit) town = arrive(t, town, here, unit, Number(r.key.slice(town.key.length + 1)));
     }
     // The next thing to build, once the last one stands.
@@ -515,8 +520,7 @@ export function townsfolk(h: Hooks) {
       if (gold || wood) save({gold: town.gold - gold, wood: town.wood - wood, warGold: town.warGold + gold, warWood: town.warWood + wood});
     }
     // Somebody new, where there is food for them and a place to learn it.
-    const inTraining = learning.filter(r => now < r.until), count = (u: TownUnit) =>
-      mine.filter(f => f.unit === u.creature).length + inTraining.filter(r => r.unit === u.creature).length;
+    const count = (u: TownUnit) => mine.filter(f => f.unit === u.creature).length + inTraining.filter(r => r.unit === u.creature).length;
     const food = works.reduce((n, w) => n + (inUse(w) ? towns!.buildings[w.name]?.food ?? 0 : 0), 0);
     let fed = food - mine.length - inTraining.length;
     const apart = garrisoned(ctx, town);
@@ -524,7 +528,7 @@ export function townsfolk(h: Hooks) {
     for (const w of works) {
       if (fed <= 0) break;
       if (!inUse(w) || inTraining.some(r => r.key === w.key)) continue;
-      const open = units.filter(u => u.at === w.name && (u.needs ?? []).every(n => has(works, n)) &&
+      const open = units.filter(u => u.at === w.name && canLearn(u, w) &&
         (u.role === 'soldier' || workers < towns!.workers));
       const pick = open.sort((a, b) => count(a) / (a.share ?? 1) - count(b) / (b.share ?? 1) || units.indexOf(a) - units.indexOf(b))[0];
       if (!pick) continue;
@@ -538,8 +542,9 @@ export function townsfolk(h: Hooks) {
       fed--;
     }
     smiths(t, town, here, works, rows.filter(r => r.unit.startsWith(FORGE)), mine, fed > 0, save);
-    // Never quite gone: with nobody left to work, one more comes, for nothing.
-    if (!workers) town = arrive(t, town, here, worker, 0);
+    // Never quite gone: with nobody left to work, nor on the way, one more comes, for nothing.
+    const waiting = inTraining.filter(r => held.has(r.key) && unitOf(town, r.unit)?.role === 'worker').length;
+    if (workers <= waiting) town = arrive(t, town, here, worker, 0);
     // Out to a rival, all of them together, and home again after a while.
     const soldiers = mine.filter(f => unitOf(town, f.unit)?.role === 'soldier'), out = soldiers.filter(f => f.raid);
     if (town.raidUntil && (now >= town.raidUntil || !out.length)) {

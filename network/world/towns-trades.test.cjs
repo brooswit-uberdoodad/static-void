@@ -151,20 +151,57 @@ const quiet = forged.length
 run(20); assert.equal(forged.length, quiet, 'and nothing more is made once nobody needs it')
 
 // ---- A mill knocked down ----
-// Its wood goes to the hall, and no archer is trained, until it is mended.
+// Its wood goes to the hall, and no archer is trained, until it is mended. One
+// who was paid for before comes then, once, for nothing more.
 wild = true
-const mill = workOf('ember', 'mill'), all = blocksOf(mill.key)
-for (const s of [...db.townBlocks.iter()]) if (s.work === mill.key) db.townBlocks.key.update({...s, state: s.state.replace(/./g, '0')})
-db.townWork.key.update({...mill, missing: all.length, hurt: 0, stamp: clock + 1n})
-db.town.key.update({...row('ember'), gold: 0, wood: 0, warGold: 5000, warWood: 5000})
-const fell = () => { for (const f of soldiers('ember')) db.npc.key.update({...db.npc.key.find(f.key), health: 0}) }
-fell()
+const archers = () => soldiers('ember').filter(f => f.unit === 'ember-archer').length
+const ruin = what => {
+  const w = workOf('ember', what), rows = [...db.townBlocks.iter()].filter(s => s.work === w.key)
+  for (const s of rows) db.townBlocks.key.update({...s, state: s.state.replace(/./g, '0')})
+  db.townWork.key.update({...w, missing: w.total, hurt: 0, stamp: clock + 1n})
+  return () => { for (const s of rows) db.townBlocks.key.update(s); db.townWork.key.update({...w, stamp: clock + 2n}) } // as it was, at once
+}
+const purse = (warGold, warWood, more = {}) => db.town.key.update({...row('ember'), gold: 0, wood: 0, warGold, warWood, ...more})
+// Somebody whose training was paid for before, and is over in a moment.
+const order = (unit, at) => {
+  const job = {key: at.key, roomId: 'alpha', town: key('ember'), unit, until: clock + 100_000n}
+  if (db.training.key.find(at.key)) db.training.key.delete(at.key)
+  db.training.insert(job); return () => text(db.training.key.find(at.key)) === text(job)
+}
+const text = v => JSON.stringify(v, (_, x) => typeof x === 'bigint' ? String(x) : x)
+const fell = (who = soldiers('ember')) => { for (const f of who) db.npc.key.update({...db.npc.key.find(f.key), health: 0}) }
+ruin('mill'); purse(5000, 5000); fell()
+const kept = order('ember-archer', workOf('ember', 'smith'))
+const mended = (most = .5) => { const w = workOf('ember', 'mill'); return w.missing < w.total * most }
 run(4)
-const mended = () => { const w = workOf('ember', 'mill'); return w.missing * 2 < w.total }
-let trained = 0
-for (let s = 0; s < 600 && !mended(); s++) { run(1); if (!mended()) trained += [...db.training.iter()].filter(r => r.unit === 'ember-archer').length }
-assert.ok(mended(), 'its people raise it again'); assert.equal(trained, 0, 'no archers meanwhile')
-fell(); run(60); assert.ok([...db.training.iter()].some(r => r.unit === 'ember-archer') || soldiers('ember').some(f => f.unit === 'ember-archer'), 'and then again')
+for (let s = 0; s < 600 && !mended(.6); s++) {
+  run(1); assert.equal(archers(), 0, 'no archer without the mill')
+  assert.ok(kept(), 'the one paid for waits'); assert.ok(![...db.training.iter()].some(r => r.unit === 'ember-archer' && r.key !== workOf('ember', 'smith').key), 'and no other begins')
+}
+// Nothing left to pay another with: whoever comes is the one paid for.
+for (let s = 0; s < 600 && !mended(); s++) { purse(0, 0, {gold: 40, wood: 40}); run(1); if (!mended()) assert.ok(kept() && !archers(), 'until half of it stands') }
+assert.ok(mended(), 'its people raise it again')
+for (let s = 0; s < 8; s++) { purse(0, 0); run(1) }
+assert.ok(!kept()); assert.equal(archers(), 1, 'then the one who was paid for comes, once')
+// The same with the place they learn at in ruins.
+fell()
+{
+  const mend = ruin('smith'), waits = order('ember-archer', workOf('ember', 'smith'))
+  for (let s = 0; s < 5; s++) { purse(0, 0); run(1); assert.ok(waits() && !archers(), 'nobody learns in a ruin') }
+  mend(); for (let s = 0; s < 5; s++) { purse(0, 0); run(1) }
+  assert.ok(!waits()); assert.equal(archers(), 1, 'nor pays twice once it is mended')
+}
+// A worker who waits on a ruined hall is no reason for a town to die out.
+{
+  const hands = () => [...db.folk.iter()].filter(f => f.town === key('ember') && f.unit === 'ember-worker' && db.npc.key.find(f.key)?.health)
+  const mend = ruin('hall'), waits = order('ember-worker', workOf('ember', 'hall'))
+  fell(hands()); purse(0, 0); run(3)
+  assert.ok(waits()); assert.equal(hands().length, 1, 'one comes to mend it')
+  mend(); for (let s = 0; s < 3; s++) { purse(0, 0); run(1) }
+  assert.ok(!waits()); assert.equal(hands().length, 2, 'and the one paid for after')
+}
+purse(5000, 5000); fell(); run(60)
+assert.ok(archers() || [...db.training.iter()].some(r => r.unit === 'ember-archer'), 'and archers are trained again')
 
 // ---- What a player may do about it ----
 // A piece by the anvil is anybody's: a player who gets there first keeps it.
