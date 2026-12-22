@@ -4,7 +4,9 @@
 // Run with HOME pointing at an NSS store that trusts only the smoke test's CA.
 // Evidence for a failure goes to OUT: canvases right after each admission and
 // at the failure, the module's log, and a per-key record of what reached the
-// host page, what it sent, and what the server did.
+// host page, what it sent, and what the server did. The guest must then be
+// handed the host's new cell: a watcher on the page's Spacetime bridge records
+// each room snapshot the guest's page passes to the game (guest-view.json).
 import {chromium} from 'playwright'
 import {PNG} from 'pngjs'
 import {execFileSync} from 'node:child_process'
@@ -67,6 +69,31 @@ const probe = () => {
   document.addEventListener('visibilitychange', () => s.events.push([at(), document.visibilityState]))
   const tick = () => { s.frames++; requestAnimationFrame(tick) }
   requestAnimationFrame(tick)
+  // The page installs globalThis.StaticVoidSpacetimeBridge; wrap its connect so
+  // each snapshot is noted only after the game's own handler took it. The
+  // snapshot itself is passed on unchanged.
+  s.self = null; s.view = []; s.snapshots = 0
+  let bridge
+  Object.defineProperty(globalThis, 'StaticVoidSpacetimeBridge', {configurable: true, get: () => bridge, set: value => {
+    bridge = value
+    if (!value || typeof value.connect !== 'function' || value.connect.smoke) return
+    const connect = value.connect
+    value.connect = Object.assign(function (options) {
+      const onConnected = options.onConnected, onSnapshot = options.onSnapshot
+      return connect.call(this, {...options,
+        onConnected: info => { const r = onConnected(info); s.self = info?.identity ?? null; return r },
+        onSnapshot: snapshot => {
+          const r = onSnapshot(snapshot)
+          s.snapshots++
+          const others = (snapshot?.players ?? []).filter(p => p.identity !== s.self)
+            .map(p => [p.identity, p.roomId, p.x, p.z])
+          const key = JSON.stringify([snapshot?.roomId, others])
+          if (s.view.at(-1)?.key !== key) s.view.push({at: at(), key, room: snapshot?.roomId, others})
+          if (s.view.length > 200) s.view.shift()
+          return r
+        }})
+    }, {smoke: true})
+  }})
 }
 const state = page => page.evaluate(() => ({focused: document.hasFocus(), visibility: document.visibilityState,
   active: document.activeElement?.id || document.activeElement?.tagName, keys: __smoke.keys.length,
@@ -162,11 +189,33 @@ try {
   }
   console.log(`server confirmed the host's move to ${moved.x},${moved.z}`)
 
+  // The guest's page must be handed the host at the server's current cell,
+  // which differs from where the host joined. Only the server's row and the
+  // guest's last snapshot are compared; nothing is sent to the game.
+  const view = () => guest.evaluate(() => ({self: __smoke.self, snapshots: __smoke.snapshots, view: __smoke.view}))
+  let seen
+  for (const end = Date.now() + 15000; !seen && Date.now() < end; await sleep(1000)) {
+    const r = players().find(r => r.id === a.id), v = await view(), last = v.view.at(-1)
+    const others = last?.others ?? []
+    if (r && (r.x !== a.x || r.z !== a.z) && others.length === 1 && String(last.room) === String(a.room) &&
+      others[0][2] === r.x && others[0][3] === r.z) seen = {server: r, guest: others[0], snapshots: v.snapshots}
+  }
+  const v = await view()
+  writeFileSync(`${OUT}/guest-view.json`, JSON.stringify({hostJoinedAt: [a.x, a.z], room: a.room, ...v}, null, 1))
+  if (!seen) {
+    const r = players().find(r => r.id === a.id), last = v.view.at(-1)
+    const where = v.snapshots === 0 ? 'the guest page passed the game no room snapshots'
+      : !last?.others.length ? 'the guest\'s last snapshot has no other player'
+      : `the guest's last snapshot shows ${JSON.stringify(last.others)} in room ${last.room}`
+    fail(`the guest was not handed the host's move: server has the host at ${r ? `${r.room} ${r.x},${r.z}` : 'no row'}; ${where}`)
+  }
+  console.log(`guest page was handed the host at ${seen.guest[2]},${seen.guest[3]} (server ${seen.server.x},${seen.server.z}) after ${seen.snapshots} snapshots`)
+
   await sleep(3000)
   await shot(host, 'host')
   await shot(guest, 'guest')
   if (errors.length) fail(`page errors:\n${errors.join('\n')}`)
-  console.log('Smoke passed: two players joined through the landing page and the server confirmed a move.')
+  console.log('Smoke passed: two players joined through the landing page, the server confirmed a move, and the guest was handed it.')
 } catch (e) {
   for (const [name, page] of Object.entries(pages)) await capture(page, `${name}-at-failure`)
   console.log(`server rows at failure: ${JSON.stringify(players())}`)
