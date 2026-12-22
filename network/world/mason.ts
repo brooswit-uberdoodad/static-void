@@ -1,0 +1,526 @@
+// Town structures (halls, houses, walls, gates) on whole cubes, generated from
+// a game's tile data. Where building.ts and tower.ts let wave function collapse
+// decide the ways through and then ask whether they happen to join, here the
+// ways through come first:
+//
+//   1. destinations  The seed picks where the doors, rooms, stair and ladder
+//                    landings and wall-walk ends go.
+//   2. routes        A seeded walk over the tile grid joins all of them on every
+//                    level. Every tile side a route crosses must be open.
+//   3. locks         Each route tile and each connector (stairs, spiral stair,
+//                    ladder) gets its tile, before anything else is solved.
+//   4. collapse      wfc.ts fills the rest around those fixed tiles. A
+//                    contradiction, or a layout with a closed-off corner, is
+//                    solved again with the next roll: same destinations, same
+//                    routes, same locks.
+//   5. validation    The finished cubes are walked (nav.ts, on walk.ts's own
+//                    collision) from the door to every destination and back.
+//
+// The result is a blueprint: the whole list of blocks, one cube each, and
+// nothing here places any of them. A place holds one block, and a floor lies
+// under whatever stands on it, so the two can share a place. Pure and
+// deterministic: same data, size and seed, same blueprint.
+import {collapse, type WfcTile} from './wfc';
+import {expandTile, variants, type ObjectCell, type Tileset, type TileDef, type Variant} from './building';
+import {mix} from './terrain';
+import {climbFaces, SLAB, type Columns, type Span} from './walk';
+import {reachable, type Node} from './nav';
+import {type Cube, type ShapeOf} from './tower';
+
+/** A tile of a structure. Its rows draw only what stands inside it: the walls
+ * along its sides come from its sockets and the level's frame. A socket may
+ * list alternatives ("open|door|solid"): the tile stands for one tile of each. */
+export interface MasonTile extends TileDef {
+  group: string;         // what levels name to use it (Level.groups)
+  room?: string;         // the destination it furnishes; used only there
+}
+/** What a socket label puts along a side: columns of blocks from the floor up,
+ * one per cell, west to east seen from outside the south side; 0 is a gap. */
+export interface Frame { [socket: string]: number[][] }
+/** A way between two levels, drawn as two tiles on the same spot: foot on the
+ * lower level and head on the one above. enter and leave are the sides (0
+ * north, 1 east, 2 south, 3 west) a walker comes in by below and goes out by
+ * above, from and to the cells it starts and ends on. */
+export interface LinkDef {
+  kind: string; weight?: number; foot: string; head: string;
+  enter: number; leave: number; from: {x: number, z: number}; to: {x: number, z: number};
+}
+export interface MasonSet {
+  tileSize: number;
+  storeyHeight: number;
+  floor: number;         // the slab under every level above the ground
+  legend: Tileset['legend'];
+  frames: Record<string, Frame>;
+  passable: string[];    // the sockets a route may cross
+  wide: string[];        // those open along their whole side: nothing may stand along it
+  weights?: Record<string, number>; // how much a tile showing this socket is favoured
+  tiles: MasonTile[];
+  links: LinkDef[];
+}
+export interface Level {
+  groups: string[];
+  frame: string;
+  height?: number;       // cubes of headroom under the next level; the set's by default
+  rooms?: string[];      // destinations on this level, one tile each
+}
+/** An opening in the outer sides: on level, the side it is on and the tile
+ * column or row; a column left out is rolled from the seed. */
+export interface Opening { level: number; side: number; at?: number; socket: string; name: string }
+export interface StructurePlan {
+  tileset: string;
+  width: number; depth: number; // in tiles
+  levels: Level[];
+  border: string;        // the socket of every other outer side
+  openings: Opening[];   // the first is the front door
+  links?: string[];      // the kinds of connector this structure may use, all by default
+  climb?: boolean;       // false: no connector here; upper levels are reached from a neighbour's
+  roof?: boolean;        // a slab over the top level
+}
+export interface Spot { name: string; x: number; z: number; y: number }
+export interface Way { kind: string; from: Spot; to: Spot }
+/** One storey's fixed decisions, for tests and tools: what was locked before the collapse. */
+export interface Lock { level: number; tx: number; tz: number; key: string; route: number[] }
+export interface Blueprint {
+  cubes: Cube[];         // structure space: x in [0,width), z in [0,depth), y up from the ground
+  width: number; depth: number; height: number; // in cells
+  spots: Spot[];         // every destination; the first is the front door
+  ways: Way[];
+  locks: Lock[];
+  attempt: number;       // collapses it took over all levels
+}
+
+const step = [[0, 1], [1, 0], [0, -1], [-1, 0]];
+const opposite = (s: number) => (s + 2) & 3;
+const side = (s: number, turns: number) => (s + 3 * turns) & 3;
+
+export function checkMason(name: string, set: MasonSet, known: (id: number) => boolean, shapeOf: ShapeOf): void {
+  const fail = (why: string): never => { throw new RangeError('Structure tileset ' + name + ': ' + why); };
+  const n = set.tileSize;
+  const shows = (t: MasonTile, s: number, of: string[]) => t.sockets[s].split('|').some(l => of.includes(l));
+  if (!Number.isInteger(n) || n < 4 || n > 8 || n & 1) fail('tileSize must be 4, 6 or 8');
+  if (!Number.isInteger(set.storeyHeight) || set.storeyHeight < 3 || set.storeyHeight > 8) fail('storeyHeight must be 3..8');
+  if (shapeOf(set.floor)?.shape !== 'floor') fail('the floor object must have shape floor');
+  if (!Array.isArray(set.passable) || !set.passable.length) fail('needs passable sockets');
+  for (const [frame, sides] of Object.entries(set.frames ?? {})) for (const [socket, columns] of Object.entries(sides)) {
+    if (!Array.isArray(columns) || columns.length !== n) fail('frame ' + frame + '.' + socket + ' needs ' + n + ' columns');
+    for (const id of columns.flat()) if (id && shapeOf(id)?.shape !== 'block') fail('frame ' + frame + '.' + socket + ' uses ' + id + ', not a block');
+  }
+  const names = new Set<string>();
+  for (const t of set.tiles) {
+    if (names.has(t.name)) fail('tile names must be unique');
+    names.add(t.name);
+    if (!t.group) fail(t.name + ' needs a group');
+    if (!t.rows || t.rows.length !== n || t.rows.some(r => [...r].length !== n)) fail(t.name + ' rows must be ' + n + ' by ' + n);
+    for (const o of expandTile(tileset(set), t).objects) {
+      if (!known(o.id) || !shapeOf(o.id)) fail(t.name + ' uses object ' + o.id + ', which is no cube');
+      if (shapeOf(o.id)!.height !== 1) fail(t.name + ' uses object ' + o.id + ', which is taller than one cube; stack it with tall');
+    }
+    // The lanes a route takes: from the middle to every side it may cross.
+    const link = set.links.some(l => l.foot === t.name || l.head === t.name);
+    if (link && !t.rotate) fail(t.name + ' is a connector and must rotate');
+    if (link) continue;
+    const taken = new Set(expandTile(tileset(set), t).objects.map(o => o.x + ',' + o.z));
+    const m = n / 2;
+    for (let s = 0; s < 4; s++) if (shows(t, s, set.wide)) for (let i = 0; i < n; i++)
+      if (taken.has(s === 0 ? i + ',' + (n - 1) : s === 2 ? i + ',0' : s === 1 ? (n - 1) + ',' + i : '0,' + i)) fail(t.name + ' stands something along its open side ' + s);
+    for (let s = 0; s < 4; s++) if (shows(t, s, set.passable))
+      for (let i = 0; i < m + 1; i++) for (const lane of [m - 1, m]) {
+        const x = s === 1 ? n - 1 - i : s === 3 ? i : lane, z = s === 0 ? n - 1 - i : s === 2 ? i : lane;
+        if (taken.has(x + ',' + z)) fail(t.name + ' stands something in the way to side ' + s);
+      }
+  }
+  for (const l of set.links) for (const t of [l.foot, l.head]) if (!names.has(t)) fail('link ' + l.kind + ' names a missing tile ' + t);
+}
+export function checkStructure(name: string, plan: StructurePlan, sets: Record<string, MasonSet>): void {
+  const fail = (why: string): never => { throw new RangeError('Structure ' + name + ': ' + why); };
+  const set = sets[plan.tileset];
+  if (!set) fail('names a missing tileset ' + plan.tileset);
+  if (![plan.width, plan.depth].every(n => Number.isInteger(n) && n >= 1 && n <= 16)) fail('size must be 1..16 tiles');
+  if (!plan.levels?.length || plan.levels.length > 6) fail('needs 1..6 levels');
+  if (!plan.openings?.length || plan.openings[0].level !== 0) fail('needs a front door on the ground');
+  for (const l of plan.levels) {
+    if (!set.frames[l.frame]) fail('names a missing frame ' + l.frame);
+    if (!set.tiles.some(t => l.groups.includes(t.group))) fail('has a level with no tiles: ' + l.groups);
+    for (const r of l.rooms ?? []) if (!set.tiles.some(t => l.groups.includes(t.group) && t.room === r)) fail('has no tile for its room ' + r);
+  }
+  for (const k of plan.links ?? []) if (!set.links.some(l => l.kind === k)) fail('names a missing connector ' + k);
+}
+
+const tileset = (set: MasonSet): Tileset => ({tileSize: set.tileSize, border: '', legend: set.legend, tiles: set.tiles,
+  storeyHeight: set.storeyHeight});
+type Tile = WfcTile<Variant & {group: string, room?: string, link: boolean}>;
+const cooked = new WeakMap<MasonSet, Tile[]>();
+function tilesOf(set: MasonSet): Tile[] {
+  let all = cooked.get(set);
+  if (!all) {
+    all = [];
+    const links = new Set(set.links.flatMap(l => [l.foot, l.head]));
+    for (const t of set.tiles) {
+      // One tile for each choice of its sockets, weighed by what they show.
+      let shown: string[][] = [[]];
+      for (const s of t.sockets) shown = shown.flatMap(had => s.split('|').map(l => [...had, l]));
+      const defs = shown.map((sockets, i): TileDef => ({...t, name: t.name + '~' + i, sockets: sockets as TileDef['sockets'],
+        weight: Math.max(1, Math.round(sockets.reduce((w, l) => w * (set.weights?.[l] ?? 1), t.weight ?? 1)))}));
+      const seen = new Set<string>();
+      for (const v of variants({...tileset(set), tiles: defs})) {
+        const twin = v.payload.turns + '|' + v.sockets.join('|'), flat = v.sockets.join('|') + '#' +
+          JSON.stringify(v.payload.objects.slice().sort((a, b) => a.x - b.x || a.z - b.z)) + JSON.stringify(v.payload.void);
+        if (seen.has(links.has(t.name) ? twin : flat)) continue; // a turn that draws one had already
+        seen.add(links.has(t.name) ? twin : flat);
+        all.push({...v, payload: {...v.payload, name: t.name, group: t.group, room: t.room, link: links.has(t.name)}});
+      }
+    }
+    cooked.set(set, all);
+  }
+  return all;
+}
+
+type Rolled = {def: LinkDef, tx: number, tz: number, turns: number};
+type Need = {sides: Set<number>, room?: string, link?: {name: string, turns: number}};
+
+/** The blueprint for a plan and a seed; undefined if no roll of the bounded
+ * retries gives one whose every destination can be walked to. */
+export function blueprint(set: MasonSet, plan: StructurePlan, seed: number, shapeOf: ShapeOf, rolls = 64): Blueprint | undefined {
+  for (let roll = 0; roll < rolls; roll++) {
+    const b = draft(set, plan, mix(seed, roll, plan.width * 64 + plan.depth, 0x4d53), shapeOf);
+    if (b) return b;
+  }
+  return undefined;
+}
+
+function draft(set: MasonSet, plan: StructurePlan, seed: number, shapeOf: ShapeOf): Blueprint | undefined {
+  const {width, depth} = plan, size = set.tileSize, all = tilesOf(set), levels = plan.levels.length;
+  const passable = new Set(set.passable);
+  let count = 0;
+  const roll = (n: number) => (mix(seed, ++count, 0, 0x526f) >>> 0) % n;
+  const inGrid = (x: number, z: number) => x >= 0 && x < width && z >= 0 && z < depth;
+  const at = (x: number, z: number) => z * width + x;
+
+  // 1. Destinations. Openings first, then one connector per gap, then rooms.
+  const openings = plan.openings.map(o => {
+    const along = o.at ?? roll(o.side & 1 ? depth : width);
+    const [tx, tz] = o.side === 0 ? [along, depth - 1] : o.side === 2 ? [along, 0] : o.side === 1 ? [width - 1, along] : [0, along];
+    return {...o, tx, tz};
+  });
+  const links: Rolled[] = [];
+  const climbs = plan.climb !== false && levels > 1;
+  for (let k = 0; climbs && k < levels - 1; k++) {
+    const options: Rolled[] = [];
+    for (const def of set.links) {
+      if (plan.links && !plan.links.includes(def.kind)) continue;
+      const group = (name: string) => set.tiles.find(t => t.name === name)!.group;
+      if (!plan.levels[k].groups.includes(group(def.foot)) || !plan.levels[k + 1].groups.includes(group(def.head))) continue;
+      for (let tz = 0; tz < depth; tz++) for (let tx = 0; tx < width; tx++) for (let turns = 0; turns < 4; turns++) {
+        const enter = side(def.enter, turns), leave = side(def.leave, turns);
+        if (!inGrid(tx + step[enter][0], tz + step[enter][1]) || !inGrid(tx + step[leave][0], tz + step[leave][1])) continue;
+        if (openings.some(o => (o.level === k || o.level === k + 1) && o.tx === tx && o.tz === tz)) continue;
+        const below = links[k - 1];
+        if (below && ((below.tx === tx && below.tz === tz) ||
+            same(below, side(below.def.leave, below.turns), tx, tz) || same({tx, tz}, enter, below.tx, below.tz))) continue;
+        for (let w = def.weight ?? 1; w > 0; w--) options.push({def, tx, tz, turns});
+      }
+    }
+    // A kind first, so the kind with the most room doesn't always win.
+    if (!options.length) return undefined;
+    const kinds = [...new Set(options.map(o => o.def.kind))];
+    const kind = kinds[roll(kinds.length)], of = options.filter(o => o.def.kind === kind);
+    links.push(of[roll(of.length)]);
+  }
+  const needs: Map<number, Need>[] = plan.levels.map(() => new Map());
+  const need = (level: number, tx: number, tz: number) => {
+    let n = needs[level].get(at(tx, tz));
+    if (!n) needs[level].set(at(tx, tz), n = {sides: new Set()});
+    return n;
+  };
+  const linkOn = (level: number, tx: number, tz: number) =>
+    links.findIndex((l, k) => (k === level || k === level - 1) && l.tx === tx && l.tz === tz);
+  const rooms: {level: number, name: string, tx: number, tz: number}[] = [];
+  for (let k = 0; k < levels; k++) for (const name of plan.levels[k].rooms ?? []) {
+    // Clear of the connectors and of the tiles they are entered and left by.
+    const kept = (tx: number, tz: number) => links.some((l, i) => (i === k && same(l, side(l.def.enter, l.turns), tx, tz)) ||
+      (i === k - 1 && same(l, side(l.def.leave, l.turns), tx, tz)));
+    const free: number[][] = [];
+    for (let tz = 0; tz < depth; tz++) for (let tx = 0; tx < width; tx++)
+      if (linkOn(k, tx, tz) < 0 && !kept(tx, tz) && !rooms.some(r => r.level === k && r.tx === tx && r.tz === tz) &&
+          !openings.some(o => o.level === k && o.tx === tx && o.tz === tz)) free.push([tx, tz]);
+    if (!free.length) return undefined;
+    const [tx, tz] = free[roll(free.length)];
+    rooms.push({level: k, name, tx, tz});
+    need(k, tx, tz).room = name;
+  }
+
+  // 2. Routes: on each level, from where a walker arrives to every
+  // destination, the cheapest way over seeded side costs. A connector is
+  // entered and left only by its own sides, so no route runs through one.
+  for (let k = 0; k < levels; k++) {
+    const up = links[k], down = links[k - 1];
+    const targets: number[] = [];
+    let start: number;
+    if (k > 0 && down) {
+      const s = side(down.def.leave, down.turns);
+      start = at(down.tx + step[s][0], down.tz + step[s][1]);
+      need(k, down.tx, down.tz).link = {name: down.def.head, turns: down.turns};
+      need(k, down.tx, down.tz).sides.add(s);
+      need(k, down.tx + step[s][0], down.tz + step[s][1]).sides.add(opposite(s));
+    } else {
+      const o = openings.find(o => o.level === k);
+      if (!o) return undefined; // nothing leads here
+      start = at(o.tx, o.tz);
+    }
+    for (const o of openings) if (o.level === k) { need(k, o.tx, o.tz); targets.push(at(o.tx, o.tz)); }
+    for (const r of rooms) if (r.level === k) targets.push(at(r.tx, r.tz));
+    if (up) {
+      const s = side(up.def.enter, up.turns), nx = up.tx + step[s][0], nz = up.tz + step[s][1];
+      need(k, up.tx, up.tz).link = {name: up.def.foot, turns: up.turns};
+      need(k, up.tx, up.tz).sides.add(s);
+      need(k, nx, nz).sides.add(opposite(s));
+      targets.push(at(nx, nz));
+    }
+    const salt = mix(seed, k, 0, 0x5257);
+    // The cost of crossing between two tiles, the same from either side.
+    const cost = (a: number, b: number) => 4 + (mix(salt, Math.min(a, b), Math.max(a, b), 1) >>> 0) % 7;
+    const joined = new Set([start]);
+    need(k, start % width, Math.floor(start / width));
+    for (const target of targets) {
+      if (joined.has(target)) continue;
+      const best = new Map<number, number>(), from = new Map<number, number>(), open = new Set<number>(joined);
+      for (const c of joined) best.set(c, 0);
+      while (open.size) {
+        let c = -1;
+        for (const o of open) if (c < 0 || best.get(o)! < best.get(c)! || (best.get(o) === best.get(c) && o < c)) c = o;
+        open.delete(c);
+        if (c === target) break;
+        // A room is the end of a way, not part of one.
+        if (needs[k].get(c)?.room) continue;
+        const x = c % width, z = (c - x) / width;
+        for (let s = 0; s < 4; s++) {
+          const nx = x + step[s][0], nz = z + step[s][1];
+          if (!inGrid(nx, nz) || linkOn(k, nx, nz) >= 0) continue;
+          const n = at(nx, nz), d = best.get(c)! + cost(c, n);
+          if (d < (best.get(n) ?? Infinity)) { best.set(n, d); from.set(n, c); open.add(n); }
+        }
+      }
+      if (!best.has(target)) return undefined;
+      for (let c = target; !joined.has(c);) {
+        const p = from.get(c)!;
+        const s = step.findIndex(([dx, dz]) => at((p % width) + dx, Math.floor(p / width) + dz) === c &&
+          inGrid((p % width) + dx, Math.floor(p / width) + dz));
+        need(k, p % width, Math.floor(p / width)).sides.add(s);
+        need(k, c % width, Math.floor(c / width)).sides.add(opposite(s));
+        joined.add(c);
+        c = p;
+      }
+    }
+  }
+
+  const border = (level: number, x: number, z: number, s: number) =>
+    openings.find(o => o.level === level && o.side === s && o.tx === x && o.tz === z)?.socket ?? plan.border;
+  const placeable = (t: Tile, k: number) => {
+    for (let z = 0; z < depth; z++) for (let x = 0; x < width; x++)
+      if (step.every(([dx, dz], s) => inGrid(x + dx, z + dz) ? t.sockets[s] !== plan.border : t.sockets[s] === border(k, x, z, s))) return true;
+    return false;
+  };
+  const locks: Lock[] = [];
+  const grids: Tile[][] = [];
+  let attempts = 0;
+  for (let k = 0; k < levels; k++) {
+    // 3. Locks: a tile for every tile on a route, before the collapse. A
+    // short search that backs up when two of them can't stand side by side.
+    // Tiles this level may use, less those no cell's outer sides allow.
+    const group = all.filter(t => plan.levels[k].groups.includes(t.payload.group) && placeable(t, k));
+    const cells = [...needs[k].keys()].sort((a, b) => a - b);
+    const could = new Map(cells.map(c => {
+      const n = needs[k].get(c)!, x = c % width, z = (c - x) / width;
+      return [c, group.filter(t => (n.link ? t.payload.name === n.link.name && t.payload.turns === n.link.turns : !t.payload.link && t.payload.room === n.room) &&
+        step.every(([dx, dz], s) => (!n.sides.has(s) || passable.has(t.sockets[s])) &&
+          (inGrid(x + dx, z + dz) || t.sockets[s] === border(k, x, z, s))))];
+    }));
+    let grid: Tile[] | undefined, picked = new Map<number, Tile>();
+    for (let l = 0; l < 6 && !grid; l++) {
+      picked = new Map();
+      let budget = 400;
+      const lock = (): boolean => {
+        // The tile with the fewest choices left goes next.
+        let c = -1, fits: Tile[] = [];
+        for (const o of cells) if (!picked.has(o)) {
+          const x = o % width, z = (o - x) / width;
+          const beside = step.map(([dx, dz]) => inGrid(x + dx, z + dz) ? picked.get(at(x + dx, z + dz)) : undefined);
+          const left = could.get(o)!.filter(t => beside.every((n, s) => !n || n.sockets[opposite(s)] === t.sockets[s]));
+          if (!left.length) return false;
+          if (c < 0 || left.length < fits.length) { c = o; fits = left; }
+        }
+        if (c < 0) return true;
+        for (const t of shuffled(fits, mix(seed, k * 64 + l, c, 0x4c4f))) {
+          if (--budget < 0) return false;
+          picked.set(c, t);
+          if (lock()) return true;
+          picked.delete(c);
+        }
+        return false;
+      };
+      if (!lock()) continue;
+      // 4. The rest, around them. Every open cell must join the routes.
+      const first = cells.find(c => !needs[k].get(c)!.link)!;
+      const m = size / 2, w = width * size;
+      const origin = (Math.floor(first / width) * size + m) * w + (first % width) * size + m;
+      for (let a = 0; a < 6 && !grid; a++) {
+        attempts++;
+        const solved = collapse({
+          tiles: group.filter(t => (!t.payload.link && !t.payload.room) || [...picked.values()].includes(t)), width, depth,
+          border: (x, z, s) => border(k, x, z, s),
+          fixed: (x, z) => picked.get(at(x, z))?.key,
+          free: t => !t.payload.link && !t.payload.room,
+          accept: g => joinedUp(set, plan.levels[k], g, width, depth, shapeOf, origin)
+        }, mix(seed, k * 64 + l, a, 0x4653), 4);
+        grid = solved?.grid;
+      }
+    }
+    if (!grid) return undefined;
+    for (const [c, t] of picked) locks.push({level: k, tx: c % width, tz: Math.floor(c / width), key: t.key, route: [...needs[k].get(c)!.sides].sort()});
+    grids.push(grid);
+  }
+
+  // The blocks, bottom up: each level's slab, its walls and what stands in it.
+  const cubes: Cube[] = [], w = width * size, d = depth * size;
+  let base = 0;
+  const bases: number[] = [];
+  const filledUnder = new Set<string>(); // cells whose level below reaches this floor
+  const put = (id: number, x: number, y: number, z: number, turns: number) => cubes.push({id, x, y, z, turns: turns & 3});
+  for (let k = 0; k <= levels; k++) {
+    bases.push(base);
+    const roof = k === levels;
+    if (roof && !plan.roof) break;
+    const voids = new Set<string>();
+    if (!roof) grids[k].forEach((t, i) => { for (const v of t.payload.void) voids.add((i % width * size + v.x) + ',' + (Math.floor(i / width) * size + v.z)); });
+    if (k > 0) for (let z = 0; z < d; z++) for (let x = 0; x < w; x++)
+      if (!voids.has(x + ',' + z) && !filledUnder.has(x + ',' + z)) put(set.floor, x, base, z, 0);
+    if (roof) break;
+    filledUnder.clear();
+    const height = plan.levels[k].height ?? set.storeyHeight;
+    for (const c of standing(set, plan.levels[k], grids[k], width)) {
+      put(c.id, c.x, base + c.y, c.z, c.turns);
+      if (shapeOf(c.id)!.shape === 'block' && c.y + 1 === height) filledUnder.add(c.x + ',' + c.z);
+    }
+    base += height;
+  }
+
+  // Where everyone is going, in cells.
+  const m = size / 2;
+  const spot = (name: string, tx: number, tz: number, level: number): Spot => ({name, x: tx * size + m, z: tz * size + m, y: bases[level]});
+  const turned = (l: Rolled, c: {x: number, z: number}) => {
+    let {x, z} = c;
+    for (let i = 0; i < l.turns; i++) [x, z] = [size - 1 - z, x];
+    return {x: l.tx * size + x, z: l.tz * size + z};
+  };
+  const spots = [...openings.map(o => {
+    // Just inside the opening, on its threshold.
+    const s = spot(o.name, o.tx, o.tz, o.level);
+    if (o.side === 0) s.z = d - 1; else if (o.side === 2) s.z = 0; else if (o.side === 1) s.x = w - 1; else s.x = 0;
+    return s;
+  }), ...rooms.map(r => spot(r.name, r.tx, r.tz, r.level))];
+  const ways = links.map((l, k): Way => ({kind: l.def.kind,
+    from: {name: l.def.kind, ...turned(l, l.def.from), y: bases[k]}, to: {name: l.def.kind, ...turned(l, l.def.to), y: bases[k + 1]}}));
+
+  // 5. Walk it. A level with no way up of its own (a wall section between two
+  // stairs) is walked from its own ends.
+  const columns = columnsOf(cubes, w, d, shapeOf);
+  const inside = (x: number, z: number) => x >= -1 && z >= -1 && x <= w && z <= d;
+  for (let k = 0; k < levels; k++) {
+    if (k > 0 && climbs) break;
+    const from = spots.find(s => s.y === bases[k])!;
+    const goals: Node[] = [...spots, ...ways.map(l => l.to)].filter(s => climbs || s.y === bases[k]);
+    if (!reachable(columns, () => false, from, goals, {inside})) return undefined;
+    if (climbs && !goals.every(g => reachable(columns, () => false, g, [from], {inside}))) return undefined;
+  }
+  return {cubes, width: w, depth: d, height: base, spots, ways, locks, attempt: attempts};
+}
+
+const same = (a: {tx: number, tz: number}, s: number, tx: number, tz: number) => a.tx + step[s][0] === tx && a.tz + step[s][1] === tz;
+function shuffled(list: Tile[], seed: number): Tile[] {
+  // Heavier tiles tend to come first; ties by key keep it stable.
+  return list.map((t, i) => ({t, r: Math.pow(((mix(seed, i, 0, 7) >>> 0) + 1) / 4294967297, 1 / t.weight)}))
+    .sort((a, b) => b.r - a.r || (a.t.key < b.t.key ? -1 : 1)).map(o => o.t);
+}
+
+/** The blocks standing on a level: what its tiles draw, and the frame along
+ * their sides, a wall winning over furniture. */
+function standing(set: MasonSet, level: Level, grid: Tile[], width: number): (ObjectCell & {y: number})[] {
+  const size = set.tileSize, out: (ObjectCell & {y: number})[] = [], frame = set.frames[level.frame];
+  grid.forEach((t, i) => {
+    const tx = i % width, tz = Math.floor(i / width), ox = tx * size, oz = tz * size;
+    const cells = new Map<string, ObjectCell[]>();
+    for (const o of t.payload.objects) {
+      const list: ObjectCell[] = [], y = o.y ?? 0;
+      if (o.under) for (let h = 0; h < y; h++) list.push({id: o.under, x: ox + o.x, z: oz + o.z, turns: 0, y: h});
+      for (let h = 0; h < (o.tall ?? 1); h++) list.push({id: o.id, x: ox + o.x, z: oz + o.z, turns: o.turns, y: y + h});
+      cells.set(o.x + ',' + o.z, list);
+    }
+    const last = size - 1;
+    for (let s = 0; s < 4; s++) {
+      const columns = frame[t.sockets[s]];
+      // Between two tiles the one to the south or west draws the wall.
+      if (!columns || (s === 2 && tz > 0) || (s === 3 && tx > 0)) continue;
+      columns.forEach((column, c) => {
+        const x = s === 0 ? last - c : s === 2 ? c : s === 1 ? last : 0, z = s === 1 ? c : s === 3 ? last - c : s === 0 ? last : 0;
+        const list = column.map((id, y) => ({id, x: ox + x, z: oz + z, turns: 0, y})).filter(o => o.id);
+        // Where two sides meet, the corner takes the taller of the two.
+        const key = x + ',' + z, had = cells.get(key);
+        if (list.length && !(had && had.length >= list.length && frameOwned.has(had))) { cells.set(key, list); frameOwned.add(list); }
+      });
+    }
+    for (const list of cells.values()) out.push(...list as (ObjectCell & {y: number})[]);
+  });
+  return out;
+}
+const frameOwned = new WeakSet<ObjectCell[]>();
+
+// Every cell of a level a body can stand on joins the routes: no block in the
+// way from the floor to two cubes up, and no void.
+function joinedUp(set: MasonSet, level: Level, grid: Tile[], width: number, depth: number, shapeOf: ShapeOf, origin: number): boolean {
+  const size = set.tileSize, w = width * size, d = depth * size, open = new Uint8Array(w * d).fill(1);
+  for (const c of standing(set, level, grid, width)) if (c.y < 2 && shapeOf(c.id)!.shape !== 'floor') open[c.z * w + c.x] = 0;
+  grid.forEach((t, i) => { for (const v of t.payload.void) { open[(Math.floor(i / width) * size + v.z) * w + i % width * size + v.x] = 0; } });
+  const linkCells = new Set<number>(); // a connector's own nooks are its tile's business
+  grid.forEach((t, i) => { if (t.payload.link)
+    for (let z = 0; z < size; z++) for (let x = 0; x < size; x++) linkCells.add((Math.floor(i / width) * size + z) * w + i % width * size + x); });
+  if (!open[origin]) return false;
+  const seen = new Uint8Array(w * d);
+  const fill = (from: number) => {
+    const queue = [from];
+    seen[from] = 1;
+    for (let head = 0; head < queue.length; head++) {
+      const c = queue[head], x = c % w, z = (c - x) / w;
+      for (const [dx, dz] of step) {
+        const nx = x + dx, nz = z + dz, n = nz * w + nx;
+        if (nx >= 0 && nx < w && nz >= 0 && nz < d && open[n] && !seen[n]) { seen[n] = 1; queue.push(n); }
+      }
+    }
+    return queue;
+  };
+  fill(origin);
+  // A gap behind furniture is no room; anything bigger that is shut off is.
+  for (let c = 0; c < w * d; c++) if (open[c] && !seen[c] && !linkCells.has(c) && fill(c).length > size) return false;
+  return true;
+}
+
+const rise = [[0, 1], [-1, 0], [0, -1], [1, 0]];
+/** The part of a column one block fills (survey.ts spanOf). climb: the sides
+ * of it that can be climbed, in its own frame. */
+export function spanAt(c: Cube, shape: {shape: string, height: number, climb?: string[]}): Span {
+  if (shape.shape === 'block') return shape.climb ? {lo: c.y, hi: c.y + shape.height, climb: climbFaces(shape.climb, c.turns)} : {lo: c.y, hi: c.y + shape.height};
+  if (shape.shape === 'floor') return {lo: c.y - SLAB, hi: c.y};
+  const [dx, dz] = rise[c.turns & 3];
+  return {lo: c.y, hi: c.y + 1, ramp: {x: c.x, z: c.z, dx, dz}};
+}
+export function columnsOf(cubes: Cube[], w: number, d: number, shapeOf: ShapeOf): Columns {
+  const spans = new Map<number, Span[]>(), none = {base: 0, spans: []};
+  for (const c of cubes) {
+    const key = c.z * w + c.x, list = spans.get(key), s = spanAt(c, shapeOf(c.id)!);
+    if (list) list.push(s); else spans.set(key, [s]);
+  }
+  return (x, z) => {
+    if (x < 0 || z < 0 || x >= w || z >= d) return none;
+    const list = spans.get(z * w + x);
+    return list ? {base: 0, spans: list} : none;
+  };
+}

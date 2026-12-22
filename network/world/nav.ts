@@ -1,0 +1,242 @@
+// Finding a way on foot. Nodes are the places a body can stand: a whole cell
+// and the height of the surface there, whether that is open ground, a floor, a
+// stair or the top of a wall. The ways between them are what walk.ts lets a
+// character do, and each is taken with the same input a player would give:
+//
+//   walk   onto a neighbouring surface a step up or down away (stairs included)
+//   jump   up onto one cube
+//   climb  a tagged face (a ladder), pushing into it with the hold kept
+//   drop   off a ledge, ducking so the hands don't catch it
+//
+// steer() turns the path back into that input one tick at a time. Nothing here
+// moves anybody: a path is only ever walked by walk.ts, so a wrong path gets a
+// character stuck and replanned, never through a wall. Pure and deterministic.
+import {BODY, DUCK, HOLD, INPUT_SCALE, JUMP, STEP, STEP_DOWN, STEP_UP, clinging, footing, topOf,
+  type Columns, type Solid, type Span, type Walker} from './walk';
+
+export type Node = {x: number, z: number, y: number};
+export type Move = 'walk' | 'jump' | 'climb' | 'drop';
+/** One step of a path: where it leads and how it is taken. */
+export type Leg = Node & {move: Move};
+export interface Ground {
+  columns: Columns;
+  solid: Solid;
+}
+export interface Search {
+  inside?: (x: number, z: number) => boolean; // cells the search may use
+  extra?: (x: number, z: number, y: number) => number; // added cost of standing there (0 or more)
+  hands?: boolean;   // free to climb; true by default
+  budget?: number;   // nodes looked at before giving up
+  close?: number;    // stop this near the goal (cells across, a body up or down); 0: on it
+}
+
+const way = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+const DROP = 8;      // cubes a character will drop
+const LEAP = 1.2;    // what a jump's 1.225 clears with something to spare
+const COST = {walk: 1, jump: 5, climb: 4, drop: 6};
+
+const topIn = (spans: Span[], base: number, at: number, x: number, z: number) => at < 0 ? base : topOf(spans[at], x, z);
+/** Whether a body standing at height top in a column has `room` clear over it. */
+function clear(spans: Span[], top: number, room: number, x: number, z: number): boolean {
+  for (const s of spans) if (s.lo < top + room && topOf(s, x, z) > top) return false;
+  return true;
+}
+/** The surface under feet at y in a cell, or undefined where nobody can stand. */
+export function standAt(g: Ground, x: number, z: number, y: number): number | undefined {
+  if (g.solid(x, z)) return undefined;
+  const col = g.columns(x, z);
+  if (!col) return 0;
+  const on = footing(col, y, x, z);
+  return on.at === -2 ? undefined : on.top;
+}
+
+function visitFrom(g: Ground, n: Node, hands: boolean, visit: (x: number, z: number, y: number, move: Move) => void): void {
+  const here = g.columns(n.x, n.z);
+  const on = here && footing(here, n.y, n.x, n.z);
+  if (on && on.at === -2) return;
+  const flat = [false, false, false, false];
+  way.forEach(([dx, dz], s) => {
+    const x = n.x + dx, z = n.z + dz;
+    if (g.solid(x, z)) return;
+    const there = g.columns(x, z);
+    // Walking: this surface at the shared edge, onto theirs, then to their middle.
+    if (!there) {
+      if (!here || (n.y <= here.base + STEP_UP && n.y >= here.base - STEP_DOWN)) { flat[s] = true; visit(x, z, 0, 'walk'); }
+      return;
+    }
+    const ex = n.x + dx / 2, ez = n.z + dz / 2;
+    const from = here ? topIn(here.spans, here.base, on!.at, ex, ez) : there.base;
+    let step = footing(there, from, ex, ez);
+    for (let i = 1; i <= 4 && step.at !== -2; i++) step = footing(there, step.top, ex + dx * i / 8, ez + dz * i / 8);
+    if (step.at !== -2) {
+      flat[s] = Math.abs(step.top - n.y) < 0.01 || !here;
+      visit(x, z, step.top, 'walk');
+      return;
+    }
+    if (!here) return;
+    const tops = [there.base, ...there.spans.map(t => topOf(t, x, z))];
+    // One cube up: over the edge from a flat stand, with room to rise.
+    for (const t of tops) if (t > n.y + STEP_UP && t <= n.y + LEAP && clear(there.spans, t, BODY, x, z) &&
+        clear(here.spans, n.y, t - n.y + BODY, n.x, n.z) && !here.spans.some(p => p.ramp && p.lo <= n.y && p.hi >= n.y)) {
+      visit(x, z, t, 'jump');
+      return;
+    }
+    // A tagged face in front: up to the top of what is stacked on it.
+    const face = dx > 0 ? 2 : dx < 0 ? 1 : dz > 0 ? 8 : 4;
+    if (hands && there.spans.some(t => t.climb && (t.climb & face) && t.lo <= n.y + 1 && t.hi > n.y)) {
+      let top = n.y;
+      for (let more = true; more;) {
+        more = false;
+        for (const t of there.spans) if (t.climb && (t.climb & face) && t.lo <= top + 0.01 && t.hi > top) { top = t.hi; more = true; }
+      }
+      const ledge = tops.filter(t => t > n.y + STEP_UP && t <= top + 0.01 && clear(there.spans, t, BODY, x, z)).sort((a, b) => b - a)[0];
+      if (ledge !== undefined && clear(here.spans, n.y, ledge - n.y + BODY, n.x, n.z)) { visit(x, z, ledge, 'climb'); return; }
+    }
+    // Off the edge: open air from here down to the first surface.
+    if (there.spans.some(t => t.hi > n.y + 0.01 && t.lo < n.y + BODY)) return;
+    const under = tops.filter(t => t < n.y - STEP_DOWN).sort((a, b) => b - a)[0];
+    if (under !== undefined && under >= n.y - DROP && !there.spans.some(t => t.ramp && t.hi >= under && t.lo <= under))
+      visit(x, z, under, 'drop');
+  });
+  // Corners, where both ways round are level too.
+  for (const a of [0, 1]) for (const b of [2, 3]) if (flat[a] && flat[b]) {
+    const x = n.x + way[a][0], z = n.z + way[b][1], y = standAt(g, x, z, n.y);
+    const there = g.columns(x, z);
+    if (y !== undefined && !!there === !!here && (!here || Math.abs(y - n.y) < 0.01)) visit(x, z, y, 'walk');
+  }
+}
+
+// A node's key: cells within ±32768, heights to an eighth of a cube.
+const keyOf = (x: number, z: number, y: number) => ((x + 32768) * 65536 + (z + 32768)) * 2048 + Math.round(y * 8) + 512;
+
+class Heap {
+  private f: number[] = [];
+  private v: number[] = [];
+  get size() { return this.v.length; }
+  push(f: number, v: number) {
+    const F = this.f, V = this.v;
+    let i = V.length;
+    F.push(f); V.push(v);
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (F[p] < f || (F[p] === f && V[p] <= v)) break;
+      F[i] = F[p]; V[i] = V[p]; i = p;
+    }
+    F[i] = f; V[i] = v;
+  }
+  pop(): number {
+    const F = this.f, V = this.v, top = V[0], f = F.pop()!, v = V.pop()!, n = V.length;
+    if (n) {
+      let i = 0;
+      for (;;) {
+        let c = i * 2 + 1;
+        if (c >= n) break;
+        if (c + 1 < n && (F[c + 1] < F[c] || (F[c + 1] === F[c] && V[c + 1] < V[c]))) c++;
+        if (F[c] > f || (F[c] === f && V[c] >= v)) break;
+        F[i] = F[c]; V[i] = V[c]; i = c;
+      }
+      F[i] = f; V[i] = v;
+    }
+    return top;
+  }
+}
+
+/** The cheapest way from a node to a goal, each leg in turn, without the start
+ * itself; [] when already there. undefined: none within the budget. goals:
+ * any one of them will do. */
+export function findPath(g: Ground, from: Node, goals: Node[], search: Search = {}): Leg[] | undefined {
+  const {inside, extra, hands = true, budget = 20000, close = 0} = search;
+  const y = standAt(g, from.x, from.z, from.y);
+  if (y === undefined || !goals.length) return undefined;
+  const done = (n: Node) => goals.some(t => close
+    ? Math.max(Math.abs(t.x - n.x), Math.abs(t.z - n.z)) <= close && Math.abs(t.y - n.y) <= 2.2
+    : t.x === n.x && t.z === n.z && Math.abs(t.y - n.y) <= STEP_UP);
+  const left = (x: number, z: number) => {
+    let best = Infinity;
+    for (const t of goals) {
+      const dx = Math.abs(t.x - x), dz = Math.abs(t.z - z);
+      best = Math.min(best, Math.max(dx, dz) + Math.min(dx, dz) * 0.4);
+    }
+    return Math.max(0, best - close * 1.4);
+  };
+  type Seen = Leg & {cost: number, back: number, shut: boolean};
+  const seen: Seen[] = [{x: from.x, z: from.z, y, move: 'walk', cost: 0, back: -1, shut: false}];
+  const index = new Map<number, number>([[keyOf(from.x, from.z, y), 0]]);
+  const open = new Heap();
+  open.push(left(from.x, from.z), 0);
+  for (let looked = 0; open.size && looked < budget;) {
+    const at = open.pop(), n = seen[at];
+    if (n.shut) continue;
+    n.shut = true;
+    looked++;
+    if (done(n)) {
+      const path: Leg[] = [];
+      for (let i = at; i > 0; i = seen[i].back) path.push({x: seen[i].x, z: seen[i].z, y: seen[i].y, move: seen[i].move});
+      return path.reverse();
+    }
+    visitFrom(g, n, hands, (x, z, y, move) => {
+      if (inside && !inside(x, z)) return;
+      const cost = n.cost + (x !== n.x && z !== n.z ? 1.4 : COST[move]) + (extra ? extra(x, z, y) : 0);
+      const key = keyOf(x, z, y), i = index.get(key);
+      if (i !== undefined) {
+        const s = seen[i];
+        if (s.shut || s.cost <= cost) return;
+        s.cost = cost; s.back = at; s.move = move; s.y = y;
+        open.push(cost + left(x, z), i);
+      } else {
+        index.set(key, seen.length);
+        open.push(cost + left(x, z), seen.length);
+        seen.push({x, z, y, move, cost, back: at, shut: false});
+      }
+    });
+  }
+  return undefined;
+}
+
+/** Every node that can be reached from one, up to a limit. */
+export function flood(g: Ground, from: Node, search: Search = {}): Node[] {
+  const y = standAt(g, from.x, from.z, from.y);
+  if (y === undefined) return [];
+  const out: Node[] = [{x: from.x, z: from.z, y}], seen = new Set([keyOf(from.x, from.z, y)]);
+  for (let head = 0; head < out.length && head < (search.budget ?? 50000); head++)
+    visitFrom(g, out[head], search.hands ?? true, (x, z, y) => {
+      if (search.inside && !search.inside(x, z)) return;
+      const key = keyOf(x, z, y);
+      if (!seen.has(key)) { seen.add(key); out.push({x, z, y}); }
+    });
+  return out;
+}
+/** Whether every goal can be walked to from one place. */
+export function reachable(columns: Columns, solid: Solid, from: Node, goals: Node[], search: Search = {}): boolean {
+  const got = new Map<number, number[]>();
+  for (const n of flood({columns, solid}, from, search)) {
+    const k = keyOf(n.x, n.z, 0), had = got.get(k);
+    if (had) had.push(n.y); else got.set(k, [n.y]);
+  }
+  return goals.every(t => got.get(keyOf(t.x, t.z, 0))?.some(y => Math.abs(y - t.y) <= STEP_UP));
+}
+
+export type Steer = {mx: number, mz: number, act: number, at: number};
+/** This tick's input toward leg `at` of a path, and the leg it is on now
+ * (path.length once the path is walked). */
+export function steer(w: Walker, path: Leg[], at: number): Steer {
+  const held = clinging(w.grip ?? 0), standing = w.vy === 0 && !held;
+  // On to the next leg: near this one's middle, on its surface.
+  while (at < path.length) {
+    const t = path[at], next = path[at + 1];
+    const slack = next && next.move === 'walk' && t.move === 'walk' ? STEP : STEP / 2;
+    if (!standing || Math.abs(t.x - w.x) > slack || Math.abs(t.z - w.z) > slack || Math.abs(t.y - w.y) > 0.6) break;
+    at++;
+  }
+  if (at >= path.length) return {mx: 0, mz: 0, act: 0, at};
+  const t = path[at];
+  const dx = t.x - w.x, dz = t.z - w.z, far = Math.max(Math.abs(dx), Math.abs(dz));
+  // Whole steps until the last one, which is only as long as it needs to be.
+  const length = Math.sqrt(dx * dx + dz * dz), scale = length > STEP ? INPUT_SCALE / length : INPUT_SCALE / STEP;
+  const mx = Math.round(dx * scale), mz = Math.round(dz * scale);
+  let act = 0;
+  if (t.move === 'climb') act = HOLD;
+  else if (t.move === 'jump') act = standing && far < 1.05 ? JUMP : 0;
+  else if (t.move === 'drop') act = standing ? (far < 1.05 && w.y > t.y + STEP_DOWN ? JUMP : 0) : DUCK;
+  return {mx, mz, act, at};
+}

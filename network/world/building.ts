@@ -5,7 +5,7 @@
 import {collapse, turnSockets, type Sockets, type WfcTile} from './wfc';
 import {mix} from './terrain';
 
-export type ObjectCell = {id: number, x: number, z: number, turns: number, y?: number};
+export type ObjectCell = {id: number, x: number, z: number, turns: number, y?: number, tall?: number, under?: number};
 export type Cell2 = {x: number, z: number};
 export interface TileDef {
   name: string;
@@ -20,7 +20,9 @@ export interface TileDef {
 }
 // What a legend character puts on its cell: an object, a void (no floor), or
 // nothing (absent from the legend, or null).
-export type LegendEntry = {id: number, y?: number, turns?: number} | {void: true} | null;
+// tall (a stack of that many, one on the other) and under (the block filling
+// the cubes below its y) are for mason.ts only.
+export type LegendEntry = {id: number, y?: number, turns?: number, tall?: number, under?: number} | {void: true} | null;
 export interface Tileset {
   tileSize: number;
   border: string;        // socket every outer side must show
@@ -48,7 +50,7 @@ export function expandTile(set: Tileset, t: TileDef): {objects: ObjectCell[], vo
     if (!entry) return;
     const z = set.tileSize - 1 - r;
     if ('void' in entry) voids.push({x, z});
-    else objects.push({id: entry.id, x, z, turns: entry.turns ?? 0, ...(entry.y !== undefined ? {y: entry.y} : {})});
+    else objects.push({id: entry.id, x, z, turns: entry.turns ?? 0, ...(entry.y !== undefined ? {y: entry.y} : {}), ...(entry.tall ? {tall: entry.tall} : {}), ...(entry.under ? {under: entry.under} : {})});
   }));
   return {objects, void: voids};
 }
