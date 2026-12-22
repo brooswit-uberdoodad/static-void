@@ -1339,6 +1339,14 @@ until nine works). A building its order never had is not asked for by units that
 now need it until its own has once stood. An order changed without that founds
 grown towns anew.
 
+In a full town what is new can take the ground of what the old order still had to
+come. `keeps` is the number of an order, counted through `former` with `order`
+last: from that one on, a town that was begun by an order before first sets
+ground aside for what that one still had to come, with a way to its door, and
+only then lays out what is new. A town laid out by orders before `keeps` lies as
+it did, so set it to the order that is new when it comes in, and leave it there
+for good.
+
 Only a town that no longer lies where it was, or whose first works lie
 otherwise, or with blocks of an object the catalog no longer has, is founded anew,
 and only that one. Members of a camp the pack no longer has are cleared away.
