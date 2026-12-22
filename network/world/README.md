@@ -250,8 +250,9 @@ chunks loaded around the room's players.
 
 ## Characters
 
-A player and an NPC are both characters (`character.ts`), with one
-implementation of what a character does. Three things stay apart:
+A player, an NPC and the room's one creature are all characters
+(`character.ts`), with one implementation of what a character does. Three
+things stay apart:
 
 * **State and execution.** A `Character` has a body, health, clocks for when it
   may act and walk, and a faction. `perform` in `index.ts` is the only place
@@ -260,30 +261,43 @@ implementation of what a character does. Three things stay apart:
   only place one loses health, reacts, is knocked back or goes down.
 * **Intents.** `walk`, `swing` and `shoot` say what a character wants next. A
   person's come through the reducers, which check what only a person has: the
-  connection, the input's order and the time budget. An AI's come from
-  `think` on the server. Neither moves or hurts anyone by itself.
+  connection, the input's order and the time budget. An AI's come from the
+  server: `think` for a camp's NPC, `provoked` and `counter` for the creature,
+  which answers a wound with a `swing` at whoever dealt it. Neither moves or
+  hurts anyone by itself.
 * **Policy.** Who spawns, whom an AI goes after, and factions. A faction is a
   name on any character, a player too (the private `allegiance` table). The
   same faction are allies, factions at war and grudges make foes, anyone else is
   neutral. No attack lands on an ally. An AI's lands only on foes; a player's
-  swing may also hit a neutral, and their arrows a neutral NPC, as before.
+  swing may also hit a neutral, and their arrows a neutral NPC, as before. The
+  creature is hostile, but only goes after a player who wounded it.
 
-The tables, saves and views that clients know are as they were: `playerCharacter`
-and `npcCharacter` read a character from its rows, and `saveBody`, `saveHealth`
-and `delay` write it back. An NPC that walks has a private `npc_body` row and
+The tables, saves and views that clients know are as they were: `playerCharacter`,
+`npcCharacter` and `creatureCharacter` read a character from its rows, and
+`saveBody`, `saveHealth` and `delay` write it back. An NPC that walks has a private `npc_body` row and
 shows in `npc_motion_in_my_room`. `by` in `hit_state`, `strikes` and `blocks`
-is the player's identity, or `npc:KEY`. A knock back never ends on a cell a
-living NPC stands on.
+is the player's identity, `npc:KEY`, or empty for the creature. A knock back
+never ends on a cell another living character stands on, whoever is knocked.
 
 `NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/character.test.cjs` gives a
 player, through the reducers, and a camp's NPC the same intents from the same
 start and compares every tick: walking through a tower, and swings and shots
 for each pairing of player and NPC with every reaction, then factions.
+`creature.test.cjs` lands the same blows on a player, a camp's NPC and the
+creature, then runs its counter from the wound to the hit, block, miss,
+interruption or death that ends it.
 
 What still differs, and isn't solved yet:
 
-* The room's one creature is not a character. It has its own rows, health,
-  counterattack and turn clock, and only players can fight it.
+* The creature moves by its own rule. It has no body: `entityTurn` takes one
+  cardinal step from the game's `entityStep` on its own clock, not a `walk`
+  intent, so it can't take stairs, jump or climb.
+* The creature's counter is the shared attack up to the moment it lands (its
+  wind-up, clock, seq and cancelling). Then it does the game's `counterDamage`
+  to the one player it is set on, where any other swing lets a crescent go. Its
+  recovery is only drawn, and it has no other attack. It fights only players.
+* The creature keeps its own rows (`entity`, `entity_clock`, `reaction`), one to
+  a room, as saves and clients have them.
 * NPCs from a spawn list have no body, so nothing moves them or knocks them
   back. They are hit like anyone else.
 * An NPC's equipment is a name whose numbers come from the item with that
