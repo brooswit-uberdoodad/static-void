@@ -63,6 +63,8 @@ export class Fabric {
     if (!s) this.standing.set(k, s = (this.columns.get(k) ?? []).filter(i => this.state[i]).map(i => this.spans[i]));
     return s;
   }
+  /** The blocks of its blueprint over a cell, there or not. */
+  over(x: number, z: number): readonly number[] { return this.columns.get(cell(x, z)) ?? []; }
   /** The block that fills a point, if one is there. */
   blockAt(x: number, y: number, z: number): number | undefined {
     const k = Math.floor(x + 0.5), j = Math.floor(z + 0.5);

@@ -85,6 +85,9 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/silhouette.test.cjs --cases
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/mason.test.cjs
 # Autonomous towns: 17 minutes unattended with exact books, one paid block a stroke, a breach and its mending, trees and stumps.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns.test.cjs --cases "$out/town-cases.txt"
+# What holds a town's blocks up: the rule on its own, then blocks that come down with what they leant on, what workers put back, saved towns.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/support.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-collapse.test.cjs
 # A town's soldiers: real gear, a better weapon taken and the old one left, all of it dropped once.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-gear.test.cjs
 # Publishing over a running room: its towns go on, and no table it already has changes.
