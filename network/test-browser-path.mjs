@@ -30,12 +30,15 @@ async function run(page, expected, pattern = template) {
 }
 await run(url + '?online=host', 'host')
 await run(url + '?online=join', 'join')
+await run(url + '?online=playtest', 'playtest')
+for (const query of ['?online=playtest2', '?online=playtest&room=alpha', '?online=Playtest', '?room=playtest', '?online=playtest#x'])
+  await run(url + query, null)
 for (const invalid of [url.replace('https:', 'http:'), url.replace('fixture.', 'other.'),
   url.replace('/play/', '/else/'), url.replace('a'.repeat(40), 'A'.repeat(40)), url + '/extra'])
   await run(invalid + '?online=join', null)
 await run(url + '?online=host', null, '')
 await run(url, null)
-console.log('PASS configured page, Host/Join and rejection before fetch on wrong or missing input')
+console.log('PASS configured page, Host/Join/playtest and rejection before fetch on wrong or missing input')
 
 // The desktop app's own page names its local or LAN server; no route fetch.
 async function desktop(page, uri, expected) {
@@ -57,6 +60,7 @@ const app = 'staticvoid://app/index.html'
 await desktop(app + '?online=host&server=127.0.0.1:3000&database=fixture', 'ws://127.0.0.1:3000', 'host')
 await desktop(app + '?online=join&server=192.168.1.20:3000&database=fixture', 'ws://192.168.1.20:3000', 'join')
 for (const [page, uri] of [[app + '?online=join&server=192.168.1.20:3000&database=fixture', 'ws://192.168.1.21:3000'],
+  [app + '?online=playtest&server=192.168.1.20:3000&database=fixture', 'ws://192.168.1.20:3000'],
   [app + '?online=join&server=192.168.1.20:3000&database=fixture', 'wss://192.168.1.20:3000'],
   [app + '?online=join', 'ws://192.168.1.20:3000'],
   [app + '?online=join&server=192.168.1.20:3000&database=fixture#x', 'ws://192.168.1.20:3000'],

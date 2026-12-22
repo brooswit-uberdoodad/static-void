@@ -14,12 +14,16 @@ namespace StaticVoid
         public sealed class BrowserRoute
         {
             internal readonly string Authority, Database, PageTemplate;
+            internal readonly bool Playtest;
 
-            public BrowserRoute(string authority, string database, string pageTemplate)
+            /// playtest: ?online=playtest opens the world's playtest room, if
+            /// its pack has one (network/world/README.md).
+            public BrowserRoute(string authority, string database, string pageTemplate, bool playtest = false)
             {
                 Authority = authority;
                 Database = database;
                 PageTemplate = pageTemplate;
+                Playtest = playtest;
             }
         }
 
@@ -43,7 +47,7 @@ namespace StaticVoid
             // landing page asks for one; the desktop app's menu also names its
             // local or LAN server. A request with no configured route fails.
             BrowserSessionMenu.Install(online?.Authority, online?.Database,
-                facing, online?.PageTemplate, bind);
+                facing, online?.PageTemplate, bind, online != null && online.Playtest);
 #endif
 #endif
         }

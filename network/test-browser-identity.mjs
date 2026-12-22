@@ -23,8 +23,11 @@ let button,buttons=[],returned,reloaded=0
 globalThis.location.replace=path=>{returned=path}
 globalThis.location.reload=()=>{reloaded++}
 globalThis.document={createElement:()=>({append(...b){buttons.push(...b);button=b.at(-1)},showModal(){notices.push(this.textContent)}}),body:{append(){}}}
-const tabData=new Map()
-globalThis.sessionStorage={getItem:k=>tabData.get(k)??null,setItem:(k,v)=>tabData.set(k,v),removeItem:k=>tabData.delete(k)}
+let tabData=new Map()
+globalThis.sessionStorage={
+  get length(){return tabData.size},key:i=>[...tabData.keys()][i],
+  getItem:k=>tabData.get(k)??null,setItem:(k,v)=>tabData.set(k,v),removeItem:k=>tabData.delete(k)
+}
 globalThis.addEventListener=(event,fn)=>{if(event==='pagehide')pages.add(fn)}
 globalThis.removeEventListener=(event,fn)=>{if(event==='pagehide')pages.delete(fn)}
 globalThis.setInterval=(f,ms)=>{assert.equal(ms,30000);timers.add(f);return f}
@@ -33,27 +36,27 @@ const opts={pageTemplate,gameObject:'player',database:'fixture',uri:'wss://fixtu
 globalThis.fetch=async()=>{throw Error('offline fixture')}
 // beat: what the world server's heartbeat answers (a SenderError message), or
 // undefined to leave heartbeats out, as a server from before them has none.
-async function tab(mode,options=opts,beat){
+async function tab(mode,options=opts,beat,room='alpha'){
   const result={prior:false,beats:0}
   let connected,failed,rejectLate
   const entry=({roomId,intent})=>{
-      assert.equal(roomId,'alpha')
+      assert.equal(roomId,room)
       result.intent=intent
       if(mode==='late')return new Promise((_,reject)=>{rejectLate=reject})
       if(mode instanceof Error)return Promise.reject(mode)
       if(mode)return Promise.reject(Object.assign(new Error(mode),{name:'SenderError'}))
       return Promise.resolve()
     }
-  const conn={disconnect(){},subscriptionBuilder(){return {onApplied(){return this},onError(){return this},subscribe(){return {unsubscribe(){}}}}},
+  const conn={db:{},disconnect(){},subscriptionBuilder(){return {onApplied(){return this},onError(){return this},subscribe(){return {unsubscribe(){}}}}},
     reducers:{joinRoom:entry,playHere:({roomId})=>entry({roomId,intent:'playHere'}),
       ...(beat===undefined?{}:{heartbeat(args){
         assert.deepEqual(args,{})
         result.beats++
         return beat?Promise.reject(Object.assign(new Error(beat),{name:'SenderError'})):Promise.resolve()}})}}
   const builder={withUri(){return this},withDatabaseName(){return this},onConnect(f){connected=f;return this},
-    onConnectError(f){failed=f;return this},onDisconnect(){return this},withToken(){result.prior=true;return this},build(){return conn}}
+    onConnectError(f){failed=f;return this},onDisconnect(){return this},withToken(t){result.prior=true;result.token=t;return this},build(){return conn}}
   const bridge=make({builder:()=>builder})
-  bridge.connect({...options,onConnected(){bridge.joinRoom('player','alpha')},onError(){result.error=true}})
+  bridge.connect({...options,onConnected(){bridge.joinRoom('player',room)},onError(){result.error=true}})
   if(mode==='offline')failed(conn,new Error('temporary failure'))
   else connected(conn,'fixture-user','fixture-only')
   await Promise.resolve()
@@ -154,7 +157,7 @@ for(const preWalk of [false,true]){
     'motion rows reach Unity between cells, with jump, crouch and mantle grip (older rows read as standing upright, hands free)')
   if(preWalk)assert.equal(shots.length,0,'no shots from an older server')
   else assert.deepEqual(shots.at(-1),{roomId:'alpha',rows:[{id:'5',owner:'fixture-user',roomId:'alpha',kind:'arrow',
-    x:3.5,y:1.5,z:-2.5,vx:20,vy:0,vz:0,gravity:0,stopped:120000,stuck:true,hits:0}]},'shots reach Unity with ids as text')
+    x:3.5,y:1.5,z:-2.5,vx:20,vy:0,vz:0,gravity:0,stopped:120000,stuck:true,hits:0,until:0}]},'shots reach Unity with ids as text')
   assert.deepEqual(subs[3].sql,['SELECT * FROM my_position','SELECT * FROM my_chunks'])
   subs[3].applied()
   await new Promise(resolve=>setImmediate(resolve))
@@ -284,6 +287,59 @@ console.log('PASS 11-minute play then reload, pagehide, stop, expiry and timer c
   Object.assign(globalThis.location,web)
 }
 console.log('PASS desktop keeps one resumable player per server, apart from web sessions')
+{
+  // The playtest room: a player for each tab, kept in the tab. The player this
+  // browser plays the game with is neither read nor written.
+  const playtest={...opts,onlineAction:'playtest'}, open=(mode,beat)=>tab(mode,playtest,beat,'playtest')
+  const key='sv.playtest.1:fixture:'+path('a'), game=JSON.stringify([...data]), page=document.title
+  data.set(storageKey,JSON.stringify({owner:'fixture-user',token:'game-only',until:now+600000}))
+  const played=JSON.stringify([...data]), first=tabData, second=new Map()
+  assert.equal(tabData.size,0)
+  const one=await open()
+  assert(!one.prior&&!one.error&&one.intent==='join','the saved player of the game is not used')
+  assert.equal(document.title,'Playtest room')
+  assert.deepEqual([...tabData.keys()],[key])
+  tabData=second
+  const two=await open()
+  assert(!two.prior&&two.intent==='join'&&second.has(key),'another tab is another player')
+  two.stop()
+  tabData=first
+  one.stop()
+  const again=await open()
+  assert(again.prior&&again.token==='fixture-only'&&again.intent==='resume','a reloaded tab is the same player')
+  again.stop()
+  // A game page in the same tab, and the playtest beside it, know nothing of each other.
+  const beside=await tab()
+  assert(beside.prior&&beside.token==='game-only'&&beside.intent==='resume')
+  beside.stop()
+  data.set(storageKey,JSON.stringify({owner:'fixture-user',token:'game-only',until:now+600000}))
+  notices.length=0
+  const lost=await open('Unavailable')
+  assert(lost.error&&!tabData.has(key))
+  assert.match(notices.pop(),/playtest room is gone, or the room is full\. Reload/)
+  lost.stop()
+  const refused=await open('Unavailable')
+  assert(refused.error&&refused.intent==='join')
+  assert.match(notices.pop(),/Could not open the playtest room/)
+  refused.stop()
+  // The ten minutes after leaving are over: a new player.
+  const kept=await open(); kept.stop(); now+=600001
+  const late=await open()
+  assert(!late.prior&&late.intent==='join')
+  late.stop()
+  assert.equal(JSON.stringify([...data]),played,'the game’s own storage is as it was')
+  // The desktop app has no playtest page.
+  const web={...globalThis.location}
+  Object.assign(globalThis.location,{protocol:'staticvoid:',host:'app',pathname:'/index.html'})
+  tabData=new Map()
+  const app=await tab(undefined,{...playtest,uri:'ws://127.0.0.1:3000',pageTemplate:''},undefined,'playtest')
+  app.stop(); assert.equal(tabData.size,0)
+  Object.assign(globalThis.location,web)
+  data.clear(); for(const [k,v] of JSON.parse(game))data.set(k,v)
+  tabData=first; tabData.clear(); document.title=page
+  assert.equal(timers.size+pages.size,0)
+}
+console.log('PASS playtest room: one player per tab, resumed on reload, apart from the saved game')
 const replaced=await tab('late')
 data.set(storageKey,JSON.stringify({owner:'other',token:'dummy',until:now+5000}))
 const newer=stored()
@@ -347,7 +403,7 @@ const fixture=make({builder(){
     onConnect(fn){cb.connect=fn;return this},onConnectError(fn){cb.fail=fn;return this},
     onDisconnect(fn){cb.end=fn;return this},build(){
       builds++
-      return cb.conn={disconnect(){cb.end()},subscriptionBuilder(){return {
+      return cb.conn={db:{},disconnect(){cb.end()},subscriptionBuilder(){return {
         onApplied(){return this},onError(){return this},subscribe(){return {unsubscribe(){}}}
       }},reducers:{async joinRoom({intent}){lastIntent=intent}}}
     }}

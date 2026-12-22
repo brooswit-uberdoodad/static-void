@@ -587,10 +587,42 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   and cell steps still work (`network/test-move-refusal.mjs` with that
   module's build).
 * Private residency is the union of 3×3 windows, at most four identities per
-  room, 72 rows total. Creation budget: nine per join, three per crossing.
+  room, 36 rows a room. Creation budget: nine per join, three per crossing.
   A step cannot request arbitrary coordinates. Eviction follows movement and
   disconnect. Finite precision guard: ±9,999,800 cells, not a pregenerated map.
   The two rooms are disposable Host/Join fixtures, not access-controlled lobbies.
+  A game may ask for a third, for tests ([The playtest room](#the-playtest-room)).
+
+## The playtest room
+
+`"playtest": true` in the world pack adds a room, `playtest`, for trying a
+running server without touching what its players have in alpha and beta. It is
+off without it, and then a join there is refused like any unknown room.
+
+It goes through the same reducers, clocks and views as the others, on alpha's
+ground. Four things differ:
+
+* Nobody hosts it. Whoever comes first makes it, whether they ask to host or
+  join, and everyone after joins what is there, up to four. Opening it never
+  resets it.
+* Nobody crosses. Whoever has gear or a saved place in alpha or beta is refused
+  here, and the other way round, so neither can be lost to the other.
+* Each side has its own list of 64 saved places.
+* It clears itself away: once nobody is in it and nobody who left can still come
+  back (ten minutes), its own timer deletes every row of it, its players' gear
+  included, and stops. Somebody whose connection went quiet for 90 seconds counts
+  as having left. That code reads and deletes rows of this room only; alpha and
+  beta are never cleared by it.
+
+A web page opens it with `?online=playtest`, if the game's route says so
+(`BrowserRoute`, `playtest: true`); the desktop app has no such page. Everybody
+uses the same address. The page keeps its player in the tab (`sessionStorage`):
+a reload is the same player, another tab is another one, and the player this
+browser plays the game with is neither read nor changed. A *duplicated* tab
+copies its player, so open the address anew instead.
+
+It is not a second server: it shares the database, and its processor time, with
+the rooms in use. `playtest.test.cjs` compares every row before and after.
 
 ## World packs: seeds, structures and WFC buildings
 
@@ -624,6 +656,7 @@ build. The pack never carries code; the generators stay in the engine.
   someone next joins it or walks into a new chunk there. Until then a page left
   open keeps the ones it has, and the server reads that ground as the new build
   makes it, so walking and shots there go on (survey.ts `currentPayload`).
+* `playtest`: optional, `true` adds [the playtest room](#the-playtest-room).
 * `terrain`: amplitude and scale of the seeded gradient field. With a
   `profile` some or all seeds get a landscape instead
   ([Coast to summit](#coast-to-summit-sea-mountains-and-distant-land)).

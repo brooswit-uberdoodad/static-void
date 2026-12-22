@@ -47,6 +47,9 @@ export interface WorldPack {
   // Give it when the list changes on a server that has such rooms, and never
   // change it after: it is that old list, not the last one.
   formerSeeds?: number[];
+  // Also have the playtest room (index.ts PLAYTEST), which nobody hosts and
+  // which clears itself away after use. Off without it.
+  playtest?: boolean;
   // Rolling ground of one kind; a profile puts a landscape on some or all seeds.
   terrain: {amplitude: number, scale: number, profile?: TerrainProfile};
   spawn?: {clear?: number};
@@ -72,6 +75,7 @@ export function compile(pack: WorldPack, known: (id: number) => boolean, shapeOf
       pack.seeds.some(s => !Number.isInteger(s) || s < 0 || s > 0xffffffff)) fail('seeds must be 1..64 integers in 0..2^32-1');
   if (pack.formerSeeds !== undefined && (!Array.isArray(pack.formerSeeds) || !pack.formerSeeds.length ||
       pack.formerSeeds.some(s => !pack.seeds.includes(s)))) fail('formerSeeds must be some of the seeds');
+  if (pack.playtest !== undefined && typeof pack.playtest !== 'boolean') fail('playtest must be true or false');
   const {amplitude, scale} = pack.terrain ?? ({} as WorldPack['terrain']);
   if (!(Number.isFinite(amplitude) && amplitude >= 0 && amplitude <= 64 && Number.isFinite(scale) && scale >= 1 && scale <= 4096))
     fail('terrain needs amplitude 0..64 and scale 1..4096');
