@@ -595,9 +595,16 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
 
 ## The playtest room
 
-`"playtest": true` in the world pack adds a room, `playtest`, for trying a
-running server without touching what its players have in alpha and beta. It is
-off without it, and then a join there is refused like any unknown room.
+`"playtest": ["DATABASE_IDENTITY"]` in the world pack adds a room, `playtest`,
+for trying a running server without touching what its players have in alpha and
+beta. It names the databases that have the room, by the public identity that
+`spacetime publish` prints (64 hex digits, not a credential). The server reads
+which database it runs in from SpacetimeDB, so one and the same module opens the
+room in staging and refuses it in production, in a desktop app's own server and
+in any other database, whatever a client sends. A refused join is refused like
+one to an unknown room. A database that is deleted and made anew has another
+identity, and no playtest room until the pack names it. The server alone decides
+this; a page that asks for the room is only a page.
 
 It goes through the same reducers, clocks and views as the others, on alpha's
 ground. Four things differ:
@@ -656,7 +663,7 @@ build. The pack never carries code; the generators stay in the engine.
   someone next joins it or walks into a new chunk there. Until then a page left
   open keeps the ones it has, and the server reads that ground as the new build
   makes it, so walking and shots there go on (survey.ts `currentPayload`).
-* `playtest`: optional, `true` adds [the playtest room](#the-playtest-room).
+* `playtest`: optional, the databases that have [the playtest room](#the-playtest-room).
 * `terrain`: amplitude and scale of the seeded gradient field. With a
   `profile` some or all seeds get a landscape instead
   ([Coast to summit](#coast-to-summit-sea-mountains-and-distant-land)).

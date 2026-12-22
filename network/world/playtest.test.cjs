@@ -1,6 +1,7 @@
 // The playtest room (pack.ts playtest, index.ts), with the module's real
 // reducers and in-memory tables over two rival towns that carry gear:
-//   - it is off unless the pack asks for it;
+//   - it is off unless the pack names databases for it, and then the one same
+//     module has it in those and refuses it in every other;
 //   - whoever opens it first makes it and everyone after joins what is there,
 //     also two at the same moment, whatever either of them asks for;
 //   - its players have their own gear and their own saved places;
@@ -38,18 +39,51 @@ const ids = {}, id = name => ids[name] ??= {name, isEqual(o) { return o === this
 const refused = f => assert.throws(f, /Unavailable/)
 
 // ---- Off by default ----
-for (const off of [build(), build(false)]) {
+const database = n => 'c200' + n.toString(16).padStart(60, '0'), STAGING = database(0xa1), OTHER = database(0xa2), PRODUCTION = database(0xb1), DESKTOP = database(0xc1)
+for (const off of [build(), build([])]) {
+  off.runIn(STAGING)
   assert.deepEqual(off.survey.rooms, ['alpha', 'beta'])
   for (const intent of ['host', 'join', 'resume'])
     assert.throws(() => off.api.joinRoom(off.client(id('A')), {roomId: 'playtest', intent}), /Invalid survey/)
   assert.equal(Object.values(off.db).reduce((n, t) => n + t.count(), 0), 0)
 }
-assert.throws(() => build('yes'), /playtest must be true or false/)
+for (const bad of [true, false, null, 'yes', STAGING, [''], [true], [STAGING.toUpperCase()], [STAGING.slice(1)], [STAGING + '0'], ['0x' + STAGING], ['prototype'], [STAGING, STAGING],
+  Array.from({length: 17}, (_, i) => database(i))]) assert.throws(() => build(bad), /playtest must be at most 16 different database identities/)
 
-const {api, client, db, timer, survey} = build(true)
+const {api, client, db, timer, runIn, survey} = build([STAGING, OTHER])
 assert.deepEqual(survey.rooms, ['alpha', 'beta', 'playtest'])
 for (let i = 0; i < 4; i++) assert.equal(survey.seedFor('playtest', i), survey.seedFor('alpha', i), 'the same ground as alpha')
 assert.notEqual(survey.seedFor('playtest', 0), survey.seedFor('beta', 0))
+
+// ---- One module, in databases it names and in others ----
+{
+  const text = () => JSON.stringify(Object.entries(db).map(([name, t]) => [name, [...t.iter()]]), (_, x) => typeof x === 'bigint' ? x + 'n' : x)
+  const ask = (name, roomId, intent, call = 'joinRoom') => { const p = client(id(name)); api[call](p, {roomId, intent}); return p }
+  const shut = hex => {
+    runIn(hex); const was = text()
+    for (const name of ['P', 'H']) for (const call of ['joinRoom', 'joinRoomV1']) for (const intent of ['host', 'join', 'resume'])
+      assert.throws(() => ask(name, 'playtest', intent, call), /Invalid survey/, hex)
+    assert.throws(() => api.playHere(client(id('P')), {roomId: 'playtest'}), /Invalid survey/)
+    assert.equal(text(), was, 'a refusal writes nothing')
+  }
+  const elsewhere = [PRODUCTION, DESKTOP, STAGING.toUpperCase(), STAGING.slice(0, 63), '', undefined]
+  elsewhere.forEach(shut)
+  // Alpha and beta are open in all of them, on the same ground, and playing there opens nothing.
+  for (const hex of [STAGING, ...elsewhere]) {
+    runIn(hex); const h = ask('H', 'alpha', 'host'), j = ask('J', 'beta', 'host')
+    if (hex !== STAGING) shut(hex)
+    assert.deepEqual(['alpha', 'beta'].map(r => db.roomSeed.roomId.find(r).seed), ['alpha', 'beta'].map(r => survey.seedFor(r, 0))); api.leave(h); api.leave(j)
+  }
+  // A client can't say which database it is in: only the server's own word counts.
+  runIn(PRODUCTION); assert.throws(() => api.joinRoom(client(id('P')), {roomId: 'playtest', intent: 'join', database: STAGING, databaseIdentity: STAGING}), /Invalid survey/)
+  assert.equal(db.playtestClock.count(), 0)
+  // Taken off the list while somebody is in it: nobody new, and it still clears itself away once they are gone.
+  runIn(OTHER); const was = text(), p = ask('P', 'playtest', 'join'); assert.equal(db.playtestClock.count(), 1)
+  shut(PRODUCTION); api.leave(p); shut(PRODUCTION)
+  api.playtestTurn(timer(11n * MINUTE), {clock: db.playtestClock.roomId.find('playtest')}); assert.equal(text(), was)
+  for (const t of Object.values(db)) for (const row of [...t.iter()]) t.delete(row)
+}
+runIn(STAGING)
 
 // ---- A server in use ----
 let clock = 1000n * SECOND, ticks = 0
@@ -241,7 +275,7 @@ refused(() => open('Z', 'alpha', 'host')); refused(() => open('Z', 'beta', 'join
 // Every table that says which room a row is in is cleared of this one's rows,
 // and of no other's: one row of each room in each, whatever else it holds.
 {
-  const tables = require('./fixtures/saved-schema.json'), {api, db, timer} = build(true), camel = name => name.replace(/_(.)/g, (_, c) => c.toUpperCase())
+  const tables = require('./fixtures/saved-schema.json'), {api, db, timer} = build([STAGING]), camel = name => name.replace(/_(.)/g, (_, c) => c.toUpperCase())
   const roomed = Object.keys(tables).filter(name => tables[name].columns.some(c => c.startsWith('roomId '))).map(camel)
   // Those of a player who is there: they are let go first (session above).
   const present = ['explorer', 'player', 'motion', 'swing', 'block']
@@ -256,4 +290,4 @@ refused(() => open('Z', 'alpha', 'host')); refused(() => open('Z', 'beta', 'join
 }
 
 for (const out of made) fs.rmSync(out, {recursive: true, force: true})
-console.log('PASS playtest room: off by default, joined and never reset, its own gear and places, nothing crosses, and cleared away without a trace elsewhere')
+console.log('PASS playtest room: off by default, open only in the databases the pack names, joined and never reset, its own gear and places, nothing crosses, and cleared away without a trace elsewhere')
