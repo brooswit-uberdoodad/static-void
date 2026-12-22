@@ -52,7 +52,8 @@ type UnityCallbacks = {
   // default, '' the room creature): StaticVoidRoomSession.ApplyMeleeTimings.
   onMeleeTimings?: (frame: { rows: unknown[] }) => void;
   // How sprinting works in this world (the game's rules): speed in cells per
-  // second and recovery (µs), one row or none: StaticVoidRoomSession.ApplySprint.
+  // second and recovery (µs), and whether it builds up and the player's skills
+  // for it, one row or none: StaticVoidRoomSession.ApplySprint.
   onSprint?: (frame: { rows: unknown[] }) => void;
   // How players wallrun in this world (the game's rules): seconds and damper,
   // and how they leap off a wall (0 each where they don't), one row or none: StaticVoidRoomSession.ApplyWallrun.
@@ -100,6 +101,7 @@ type Session = {
   // Optional: a world server from before swing timings has no timing view.
   timings?: SubscriptionHandle;
   sprint?: SubscriptionHandle;
+  sprintSkills?: SubscriptionHandle;
   wallrun?: SubscriptionHandle;
   walljump?: SubscriptionHandle;
   // Optional too: a world server from before distant land has no such views.
@@ -144,6 +146,7 @@ type Session = {
   attacksInitial?: boolean;
   timingsWatched?: boolean;
   sprintWatched?: boolean;
+  sprintSkillsWatched?: boolean;
   wallrunWatched?: boolean;
   walljumpWatched?: boolean;
   live: () => boolean;
@@ -202,6 +205,7 @@ function emitMotion(session: Session) {
       vy: row.vy ?? 0, crouch: row.crouch ?? false, grip: row.grip ?? 0,
       wallran: identityText(row.identity) === session.identity ? wallran(session) : 0,
       kick: identityText(row.identity) === session.identity ? kicked(session) : 0,
+      ...identityText(row.identity) === session.identity ? rushed(session) : { pace: 0, way: 0 },
     }));
     session.callbacks.onMotion?.({ roomId: session.roomId, rows });
   });
@@ -580,10 +584,22 @@ function subscribeTimings(session: Session, current: () => boolean) {
 type SprintRow = { speed: number; recovery: bigint | number };
 type SprintTable = { iter(): Iterable<SprintRow>; onInsert(f: () => void): void; onDelete(f: () => void): void };
 const sprintTable = (session: Session) => (session.connection.db as unknown as { sprintRulesView?: SprintTable }).sprintRulesView;
+// Sprints that build up speed: the player's skills for it, one row or none,
+// and their own pace and way (walk.ts), which go into their motion row
+// (emitMotion). A subscription of their own: a server from before them sprints
+// at one speed.
+type RushTable<Row> = { iter(): Iterable<Row>; onInsert(f: () => void): void; onDelete(f: () => void): void };
+const rushTables = (session: Session) => session.connection.db as unknown as {
+  sprintSkillsView?: RushTable<{ sprint: number; acceleration: number; juke: number; turnRate: number }>; mySprint?: RushTable<{ pace: number; way: number }> };
+function rushed(session: Session) {
+  const row = [...rushTables(session).mySprint?.iter() ?? []][0];
+  return { pace: row?.pace ?? 0, way: row?.way ?? 0 };
+}
 function emitSprint(session: Session) {
-  const table = sprintTable(session);
+  const table = sprintTable(session), skills = [...rushTables(session).sprintSkillsView?.iter() ?? []][0];
   if (!session.live() || !table) return;
-  session.callbacks.onSprint?.({ rows: [...table.iter()].map(row => ({ speed: row.speed, recovery: Number(row.recovery) })) });
+  session.callbacks.onSprint?.({ rows: [...table.iter()].map(row => ({ speed: row.speed, recovery: Number(row.recovery),
+    builds: !!skills, sprint: skills?.sprint ?? 0, acceleration: skills?.acceleration ?? 0, juke: skills?.juke ?? 0, turnRate: skills?.turnRate ?? 0 })) });
 }
 
 function unsubscribeSprint(session?: Session) {
@@ -612,6 +628,35 @@ function subscribeSprint(session: Session, current: () => boolean) {
       .onError(() => { /* older world server: nobody sprints */ })
       .subscribe(['SELECT * FROM sprint_rules']);
   } catch { session.sprint = undefined; }
+}
+
+function unsubscribeSprintSkills(session?: Session) {
+  const handle = session?.sprintSkills;
+  if (!session || !handle) return;
+  session.sprintSkills = undefined;
+  try { if (!handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
+}
+
+function subscribeSprintSkills(session: Session, current: () => boolean) {
+  unsubscribeSprintSkills(session);
+  const { sprintSkillsView, mySprint } = rushTables(session);
+  if (!session.callbacks.onSprint || !sprintSkillsView || !mySprint) return;
+  try {
+    session.sprintSkills = session.connection.subscriptionBuilder()
+      .onApplied(() => {
+        if (!current()) return;
+        if (!session.sprintSkillsWatched) {
+          session.sprintSkillsWatched = true;
+          const changed = () => queueMicrotask(() => emitSprint(session)), moved = () => emitMotion(session);
+          sprintSkillsView.onInsert(changed); sprintSkillsView.onDelete(changed);
+          mySprint.onInsert(moved); mySprint.onDelete(moved);
+        }
+        emitSprint(session);
+        emitMotion(session);
+      })
+      .onError(() => { /* older world server: a sprint is one speed */ })
+      .subscribe(['SELECT * FROM sprint_skills', 'SELECT * FROM my_sprint']);
+  } catch { session.sprintSkills = undefined; }
 }
 
 // Wallrunning, the same way: the game's rule for players, one row or none, and
@@ -1233,7 +1278,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       active.delete(key);
       const session = sessions.get(key);
       sessions.delete(key);
-      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); unsubscribeAttacks(session); unsubscribeTimings(session); unsubscribeSprint(session); unsubscribeWallrun(session); unsubscribeWalljump(session); unsubscribeLand(session); unsubscribeDistantWorks(session); unsubscribeTowns(session); session?.subscription?.unsubscribe(); }
+      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); unsubscribeAttacks(session); unsubscribeTimings(session); unsubscribeSprint(session); unsubscribeSprintSkills(session); unsubscribeWallrun(session); unsubscribeWalljump(session); unsubscribeLand(session); unsubscribeDistantWorks(session); unsubscribeTowns(session); session?.subscription?.unsubscribe(); }
       finally { socket?.disconnect(); }
     }
     active.set(key, stop);
@@ -1361,6 +1406,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       unsubscribeAttacks(session);
       unsubscribeTimings(session);
       unsubscribeSprint(session);
+      unsubscribeSprintSkills(session);
       unsubscribeWallrun(session);
       unsubscribeWalljump(session);
       unsubscribeLand(session); unsubscribeDistantWorks(session);
@@ -1385,6 +1431,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       subscribeAttacks(session, current);
       subscribeTimings(session, current);
       subscribeSprint(session, current);
+      subscribeSprintSkills(session, current);
       subscribeWallrun(session, current);
       subscribeWalljump(session, current);
       subscribeLand(session, current);

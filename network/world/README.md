@@ -235,9 +235,45 @@ chunks loaded around the room's players.
   item data, so clients draw each cut over its weapon's short active time
   and time effects with it. `windup.test.cjs` runs it with
   `fixtures/block-rules.ts` plus per-weapon timings.
-* Sprinting is the game's optional `sprint` hook, `{speed, recoveryMicros}`:
-  cells per second (over the walking 4, at most 6.5) and how long a character
-  recovers after its last sprinting tick. A character sprints on every
+* A character has skills (`skills.ts`): `sprint`, `acceleration` and `juke` (0 to
+  10 each) and `wallrun` (seconds, 0 to 60), numbers in the game's data and 0
+  wherever it gives none. The `skills` hook has the players', and `skills` of a
+  camp's or town's unit in the world pack has an NPC's, one set for a creature
+  name wherever it is. The two mean the same and neither is given the other's.
+  `wallrun.playerSeconds` and a unit's `wallrun`, from before the others, still
+  set that one skill; giving it both ways is refused.
+* Sprinting is the game's optional `sprint` hook, `{recoveryMicros, turnRate, speed}`.
+  Without `speed` a sprint builds up (`walk.ts` `paced`): it starts at 1.5 times
+  the walking speed of 4 cells/s and gains evenly up to (2 + `sprint` skill)
+  times, in 4 / (1 + `acceleration` skill) seconds: 8 cells/s in 4 seconds
+  without skills, 12 with a sprint skill of 1. Turning takes speed off, down to
+  half a walk at the least, and it builds up again from there. A turn is the
+  shortest angle between the ways it is asked to go on one tick and on the next:
+  looking elsewhere while the keys keep the way, or sliding along a wall, is
+  none. Any tick that is no sprint, and being knocked down, ends it, and the next
+  starts at 1.5 again. It builds up in the air and against a wall too. With
+  `speed`, cells per second over the walking 4 and at most 6.5, everyone sprints
+  at just that instead, whatever their skills, and turns for free.
+* What a turn costs is `turnLoss` in `walk.ts` and `TurnLoss` in
+  `StaticVoidWalk.cs`, in times the walking speed:
+  `degrees / (turnRate * (1 + juke skill) * tick seconds)`. **At the default
+  `turnRate` of 15 that is a strong brake**, since a tick is 1/20 of a second:
+  1 degree in one tick costs 1.33 of a walking speed, and 1.9 degrees take a
+  player at 3 times straight to the least, 0.5, which is slower than walking.
+  They get back 0.019 a tick, so any steady turn of more than about 0.3 of a
+  degree a second loses speed all the while, and from 0.5 to 3 again takes 6.7
+  seconds. `turnRate` (1 to 100000) is the game's to
+  tune, with no change to the engine: twice the rate is half the cost, and it is
+  about the degrees a second one may turn for one walking speed a tick. A `juke`
+  skill of 1 halves the cost as well.
+* A sprinting tick that goes further than 0.325 of a cell, a tick at 6.5 cells/s,
+  is made in as many equal steps as it takes (`walk.ts` `run`), each checked like
+  a walker's own. That is what 6.5 is the most for: one step up a ramp stays
+  inside what a walker may step up, and one step can't get past a corner, an edge
+  or somebody. So nobody goes through at speed what stops a walk, and a sprint of
+  one step is what it was before.
+* `recoveryMicros` is how long a character recovers after its last sprinting
+  tick, however fast it was. A character sprints on every
   `stepIntent` tick that has act 8 and an input, on the ground or in the air
   and in any direction; crouched it crawls and on a wall or ledge it climbs as
   usual. While it sprints and until it has recovered, the server refuses its
@@ -248,16 +284,20 @@ chunks loaded around the room's players.
   standing still, a lost connection), and leaving and coming back doesn't
   shorten it. Players and NPCs are the same here: an NPC sprints when its AI
   asks for a walk with that bit, and none does yet. Who sprinted is in the private
-  `sprint` table; view `sprint_rules` gives every client the two numbers, or no
-  row in a game without the hook, where act 8 walks. `sprint.test.cjs`
-  covers it.
+  `sprint` table, and how fast and which way in the private table `rush`; view
+  `sprint_rules` gives every client the speed (the one it starts at, where it
+  builds up) and the recovery, or no row in a game without the hook, where act 8
+  walks. `sprint_skills` adds the player's three skills and `turnRate` where it
+  builds up, and `my_sprint` a player's own speed and way. A client from before
+  those two predicts one speed and is corrected; a server from before them gives
+  one speed. `sprint.test.cjs` and `rush.test.cjs` cover it, and `WalkParity`
+  runs their cases through `StaticVoidWalk` and `StaticVoidBodies.Run`.
 * Wallrunning is the game's optional `wallrun` hook, `{playerSeconds, damper,
   walljump}`: how long a player can do it for (0 to 60, 0 not at all) and the
   part of its falling speed that a tick beside a wall takes off (0 to 1, default
-  .2, which settles at about 4 cells/s). An NPC's seconds are its own, in the
-  world pack: `wallrun` of a camp's or town's unit, 0 unless given, and one
-  creature name has one value wherever it is. Both are the character's
-  `wallrun`, and one rule in `walk.ts` (`move`) reads it. In the air, on a
+  .2, which settles at about 4 cells/s). The seconds are the
+  character's `wallrun` skill (above), a player's or an NPC's, and one rule in
+  `walk.ts` (`move`) reads it. In the air, on a
   `stepIntent` tick with jump held (act 4) and a wall within 1/16 of a cell of
   its side, a character with both hands free and time left rises under half the
   gravity, or falls with the damper on, and has used one tick of its time.

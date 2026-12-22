@@ -59,6 +59,10 @@ namespace StaticVoid
         /// Where this walker is with leaping off a wall (walk.ts kick), told
         /// the same way.
         public int kick;
+        /// How fast this walker sprints, in millionths of its walking speed,
+        /// and where to, in thousandths of a degree, while it builds up speed
+        /// (walk.ts pace and way), told the same way. 0 when it isn't.
+        public int pace, way;
     }
 
     [Serializable]
@@ -289,6 +293,11 @@ namespace StaticVoid
     public struct StaticVoidSprintRule
     {
         public double speed, recovery;
+        /// Whether a sprint builds up speed here and loses some in a turn, by
+        /// the player's skills and the game's turnRate (walk.ts paced): speed is then what it starts
+        /// at. From an older server it doesn't.
+        public bool builds;
+        public double sprint, acceleration, juke, turnRate;
         public float RecoverySeconds => (float)(recovery / 1e6);
     }
 

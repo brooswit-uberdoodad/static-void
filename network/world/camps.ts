@@ -14,8 +14,9 @@
 // becomes its enemy, and only its, for every member it has now or sends out
 // later.
 //
-// Pure: the only import is a type.
+// Pure: no tables.
 import {type StructureDef} from './pack';
+import {skillsOf, type Skills} from './skills';
 
 /** One kind of NPC in a camp's wave. Times are in seconds. */
 export interface WaveUnit {
@@ -32,7 +33,8 @@ export interface WaveUnit {
   // name in equipment, and nothing to drop.
   gear?:Gear[];
   scavenge?:number;      // how far off, in cells, it notices better gear on the ground (default 0: never)
-  wallrun?:number;       // how many seconds it can wallrun for (walk.ts, default 0: not at all)
+  skills?:Partial<Skills>; // how well it sprints and wallruns (skills.ts, default 0 each)
+  wallrun?:number;       // skills.wallrun, as packs had it before there were others
 }
 /** Slot to item id. */
 export type Gear = Record<string, string>;
@@ -52,7 +54,7 @@ const whole = (n:unknown, min:number, max:number):n is number =>
 const span = (n:unknown, min:number, max:number) => typeof n === 'number' && Number.isFinite(n) && n >= min && n <= max;
 const named = (n:unknown) => typeof n === 'string' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(n);
 
-export const maxCamps = 8, maxCap = 32, maxScavenge = 16, maxWallrun = 60;
+export const maxCamps = 8, maxCap = 32, maxScavenge = 16;
 
 /** Check the world pack's camps once, as the module loads. */
 export function checkCamps(camps:CampDef[], structures:ReadonlyMap<string, StructureDef>):void {
@@ -81,7 +83,7 @@ export function checkCamps(camps:CampDef[], structures:ReadonlyMap<string, Struc
       if (!span(u.pace ?? 1, 0.1, 1)) fail(u.creature + ' pace must be 0.1 to 1');
       if (!span(u.rest ?? 0, 0, 60)) fail(u.creature + ' rest must be 0 to 60 seconds');
       if (!span(u.scavenge ?? 0, 0, maxScavenge)) fail(u.creature + ' scavenge must be 0 to ' + maxScavenge + ' cells');
-      if (!span(u.wallrun ?? 0, 0, maxWallrun)) fail(u.creature + ' wallrun must be 0 to ' + maxWallrun + ' seconds');
+      try { skillsOf(u.creature, u.skills, u.wallrun); } catch (e) { fail((e as Error).message); }
       // Which items and slots there are is the rules' business (index.ts).
       if (u.gear !== undefined && (!Array.isArray(u.gear) || !u.gear.length || u.gear.length > 16 ||
           u.gear.some(set => !set || typeof set !== 'object' || Array.isArray(set) || !Object.keys(set).length ||

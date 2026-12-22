@@ -301,7 +301,8 @@ export const CROUCH_STEP = STEP / 2;
 export const heightOf = (m:{crouch:boolean}) => m.crouch ? CROUCH : BODY;
 // wallran: the ticks of wallrunning used since this walker last stood on
 // stable ground (below); none is 0. kick: what a walljump goes by (below).
-export type Walker = {x:number, z:number, y:number, vy:number, crouch:boolean, grip?:number, wallran?:number, kick?:number};
+// pace and way: how fast it sprints and where to (below).
+export type Walker = {x:number, z:number, y:number, vy:number, crouch:boolean, grip?:number, wallran?:number, kick?:number, pace?:number, way?:number};
 
 // Mantling. HOLD is set on every tick jump is held. In the air, holding jump
 // while pushing into a wall pulls the walker up onto a ledge at most
@@ -383,14 +384,86 @@ export function climbFaces(sides:readonly string[], turns:number):number {
 // its usual speed. A game without a sprint speed walks on as if the bit
 // weren't there.
 export const SPRINT = 8;
-// The fastest sprint, in cells per second: a tick of it up a ramp (a cell up
-// over a cell) stays inside STEP_UP, with room for the rounding.
+// The fastest sprint one step of walking can take, in cells per second: a tick
+// of it up a ramp (a cell up over a cell) stays inside STEP_UP, with room for
+// the rounding. Faster than this a tick is several steps (run below).
 export const SPRINT_MAX = 6.5;
 /** Whether a tick of move() was a sprint: `before` and `after` are the walker
  * either side of it. */
 export function sprinted(before:Walker, after:Walker, mx:number, mz:number, act:number) {
   return (act & SPRINT) !== 0 && (mx !== 0 || mz !== 0) && !after.crouch &&
     !clinging(before.grip ?? 0) && !clinging(after.grip ?? 0);
+}
+
+// Building up speed. In a game that names no sprint speed a sprint starts at
+// SPRINT_START times the walking speed and builds up to SPRINT_TOP plus the
+// character's sprint skill, as its acceleration skill has it, in rampSeconds.
+// A turn takes speed off (turnLoss) down to SPRINT_LEAST, and it builds up again
+// from there. What counts as a turn is the way the walker is asked to go, not
+// the way it looks or the way it gets past a wall or somebody. Any tick that is
+// no sprint ends it: the next one starts over.
+export type SprintSkills = {sprint:number, acceleration:number, juke:number};
+export const SPRINT_START = 1.5, SPRINT_TOP = 2, SPRINT_LEAST = 0.5, TURN_RATE = 15;
+const skill = (n:number) => Number.isFinite(n) && n > 0 ? n : 0;
+/** How many seconds a sprint takes from its start to its top speed. */
+export const rampSeconds = (acceleration:number) => 4 * ((4 / (1 + skill(acceleration))) / 4);
+/** What turning so many degrees in one tick takes off a sprint, in times the
+ * walking speed: degrees / (rate * (1 + juke skill) * the tick in seconds). A
+ * tick is only a twentieth of a second, so this is a strong brake: at the
+ * rate of TURN_RATE and no juke, 0.75 of a degree in one tick costs a whole
+ * walking speed, and 1.9 of them take a sprint at three times down to the
+ * least there is. A game sets the rate (rules.ts sprint.turnRate): twice the
+ * rate, half the cost. */
+export const turnLoss = (degrees:number, juke:number, rate = TURN_RATE) => degrees / (rate * (1 + skill(juke)) * TICK_SECONDS);
+/** The most times the walking speed a sprint gets to. */
+export const sprintTop = (sprint:number) => SPRINT_TOP + skill(sprint);
+
+// A walker keeps both as whole numbers, which every side rounds alike: pace is
+// its sprint in millionths of the walking speed (0: it isn't sprinting), way
+// where it was last asked to go, in thousandths of a degree from +z toward +x.
+export const PACE = 1_000_000;
+const whole = (n:number) => Math.floor(n + 0.5);
+export const heading = (mx:number, mz:number) => whole(Math.atan2(mx, mz) * 180_000 / Math.PI);
+/** The shortest way round between two headings, in degrees: 0 to 180. */
+export function turn(a:number, b:number) {
+  const d = Math.abs(a - b) % 360_000;
+  return Math.min(d, 360_000 - d) / 1000;
+}
+/** The pace and way of a walker's next sprinting tick. */
+export function paced(w:Walker, mx:number, mz:number, skills:SprintSkills, turnRate?:number):{pace:number, way:number} {
+  const way = heading(mx, mz), top = sprintTop(skills.sprint);
+  if (!w.pace) return {pace:SPRINT_START * PACE, way};
+  const gain = whole((top - SPRINT_START) * TICK_SECONDS / rampSeconds(skills.acceleration) * PACE);
+  const loss = whole(turnLoss(turn(w.way ?? 0, way), skills.juke, turnRate) * PACE);
+  return {pace:Math.max(SPRINT_LEAST * PACE, Math.min(whole(top * PACE), w.pace + gain - loss)), way};
+}
+
+/** How a character sprints: step cells every tick, or, with skills, building up
+ * by them, turnRate the game's (turnLoss). Neither (a step of 0): it walks. */
+export type Sprint = {step:number, skills?:SprintSkills, turnRate?:number};
+/** The most cells a tick of it can go, walking included. */
+export const farthest = (s:Sprint) => Math.max(STEP, s.skills ? STEP * sprintTop(s.skills.sprint) : s.step);
+// One step of walking is only sure of its ramps, edges and corners, and of
+// whom it meets (bodies.ts), up to this far. So a tick that goes further is as
+// many equal steps as it takes: the first is the whole tick (it jumps, falls,
+// lands, catches a ledge), and the rest only carry the walker on across, on the
+// ground or at the height it is at in the air (GLIDE, an act bit of these steps
+// alone, never a client's). Each is checked like any other step, so nobody
+// passes through at speed what stops a walk.
+const LEG = SPRINT_MAX * TICK_SECONDS;
+export const GLIDE = 32;
+/** One tick for a character that may sprint. leg is one step of it: move(),
+ * on its own or among others, from w with these act bits, step cells far. */
+export function run(w:Walker, mx:number, mz:number, act:number, sprint:Sprint, leg:(w:Walker, act:number, step:number) => Walker):Walker {
+  const {pace, way, ...from} = w, asked = (act & SPRINT) !== 0 && (mx !== 0 || mz !== 0);
+  const going = asked && sprint.skills ? paced(w, mx, mz, sprint.skills, sprint.turnRate) : undefined;
+  const far = going ? STEP * going.pace / PACE : sprint.step;
+  const legs = asked && far > LEG ? Math.ceil(far / LEG) : 1;
+  let next = leg(from, act, far / legs);
+  if (!sprinted(w, next, mx, mz, act)) return next;
+  // A leap off a wall goes at its own speed.
+  for (let i = 1; i < legs && !((next.kick ?? 0) % KICK); i++) next = leg(next, act | GLIDE, far / legs);
+  return going ? {...next, ...going} : next;
 }
 
 /** Valid act bits. */
@@ -427,6 +500,20 @@ function around(columns:Columns, x:number, z:number, f:number, h:number) {
     }
   });
   return {floor, ceiling, hit};
+}
+
+// Whether anything reaches into the body there at all, in the same frame.
+function overlaps(columns:Columns, x:number, z:number, f:number, h:number) {
+  const centre = columns(cellOf(x), cellOf(z));
+  let hit = false;
+  under(x, z, (k, j) => {
+    const col = columns(k, j);
+    const tx = clamp(x, k - 0.5, k + 0.5), tz = clamp(z, j - 0.5, j + 0.5);
+    const shift = centre ? 0 : col ? -col.base : 0;
+    if ((col ? col.base + shift : centre ? centre.base : 0) > f) hit = true;
+    if (col) for (const s of col.spans) if (s.lo + shift < f + h && quantize(topOf(s, tx, tz) + shift) > f) hit = true;
+  });
+  return hit;
 }
 
 // Across while airborne: a cell blocks if it is solid or the body at f
@@ -716,11 +803,27 @@ function flanked(columns:Columns, x:number, z:number, f:number, h:number, wall:W
  * slopes: the ground's, in a game with ground too steep to stand on.
  * wallrun: this character's, if it has any. */
 export function move(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:Columns, hands = true, sprint = 0, slopes?:Slopes, wallrun?:Wallrun):Walker {
+  if (act & GLIDE) return glide(w, mx, mz, solid, columns, sprint, slopes);
   const ran = {used:w.wallran ?? 0, kick:0};
   const {wallran:_, ...next} = tick(w, mx, mz, act, solid, columns, hands, sprint, slopes, wallrun, ran);
   if (ran.used > 0) (next as Walker).wallran = ran.used;
   if (ran.kick > 0) next.kick = ran.kick;
   return next;
+}
+
+// One more step across within a tick (run above). A slope carries the walker
+// itself, and in the air it stops short of what rises into it: the next tick
+// lands on that, as it would have.
+function glide(w:Walker, mx:number, mz:number, solid:Solid, columns:Columns, step:number, slopes?:Slopes):Walker {
+  const {x, z, y} = w, h = heightOf(w);
+  if (w.vy === 0) {
+    if (slopes && downhill(slopes, columns, solid, cellOf(x), cellOf(z))) return w;
+    return {...w, ...climb(x, z, y, mx, mz, solid, columns, h, step, slopes)};
+  }
+  const scale = step / Math.max(Math.sqrt(mx * mx + mz * mz), INPUT_SCALE);
+  const to = airAxis(columns, x, z, y, h, mx * scale, mz * scale, solid, slopes);
+  const f = reframe(columns, x, z, to.x, to.z, y);
+  return overlaps(columns, to.x, to.z, f, h) ? w : {...w, x:to.x, z:to.z, y:f};
 }
 
 // move() itself. ran: the wallrun ticks used, which this one may add to or

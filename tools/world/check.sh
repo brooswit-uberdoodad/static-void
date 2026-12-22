@@ -44,6 +44,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-rest.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/slope.test.cjs "$out/slope-cases.txt"
 # Sprinting: its speed, no attacks in it or in the recovery after it, for players and NPCs alike.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/sprint.test.cjs "$out/sprint-cases.txt"
+# Sprints that build up speed: by whose skills, what a turn costs, what ends them, and nobody through anything at the most there may be.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/rush.test.cjs "$out/rush-cases.txt"
 # Wallrunning: its time, its half gravity and damped fall, what is a wall, the time back on the ground, and the leap off a wall, for players and NPCs alike.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/wallrun.test.cjs "$out/wallrun-cases.txt"
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/arrow.test.cjs
@@ -90,7 +92,7 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-upgrade.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/WalkParity.exe" \
   tools/world/WalkParity.cs "$rt/StaticVoidWalk.cs" "$rt/StaticVoidBodies.cs"
-"$data/MonoBleedingEdge/bin/mono" "$out/WalkParity.exe" "$out/walk-cases.txt" "$out/tower-cases.txt" "$out/jump-cases.txt" "$out/climb-cases.txt" "$out/ledge-cases.txt" "$out/sprint-cases.txt" "$out/body-cases.txt" "$out/slope-cases.txt" "$out/wallrun-cases.txt"
+"$data/MonoBleedingEdge/bin/mono" "$out/WalkParity.exe" "$out/walk-cases.txt" "$out/tower-cases.txt" "$out/jump-cases.txt" "$out/climb-cases.txt" "$out/ledge-cases.txt" "$out/sprint-cases.txt" "$out/body-cases.txt" "$out/slope-cases.txt" "$out/wallrun-cases.txt" "$out/rush-cases.txt"
 # Rigged characters: what each body part and hand socket shows for what is worn and held.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/CharacterLookCheck.exe" \
   tools/world/CharacterLookCheck.cs "$rt/CharacterLook.cs"
