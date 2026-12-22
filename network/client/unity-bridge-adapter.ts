@@ -55,7 +55,7 @@ type UnityCallbacks = {
   // second and recovery (µs), one row or none: StaticVoidRoomSession.ApplySprint.
   onSprint?: (frame: { rows: unknown[] }) => void;
   // How players wallrun in this world (the game's rules): seconds and damper,
-  // one row or none: StaticVoidRoomSession.ApplyWallrun.
+  // and how they leap off a wall (0 each where they don't), one row or none: StaticVoidRoomSession.ApplyWallrun.
   onWallrun?: (frame: { rows: unknown[] }) => void;
   // Distant land: this player's view (seed, cells, most, tiles), the keys of
   // every coarse square now in it and the squares not sent before, as JSON:
@@ -101,6 +101,7 @@ type Session = {
   timings?: SubscriptionHandle;
   sprint?: SubscriptionHandle;
   wallrun?: SubscriptionHandle;
+  walljump?: SubscriptionHandle;
   // Optional too: a world server from before distant land has no such views.
   land?: SubscriptionHandle;
   landSent?: Set<string>;
@@ -144,6 +145,7 @@ type Session = {
   timingsWatched?: boolean;
   sprintWatched?: boolean;
   wallrunWatched?: boolean;
+  walljumpWatched?: boolean;
   live: () => boolean;
   identity: string;
   ready?: (kind: 'movement' | 'action') => boolean;
@@ -199,6 +201,7 @@ function emitMotion(session: Session) {
       y: row.y ?? 0, sequence: row.sequence, jump: row.jump,
       vy: row.vy ?? 0, crouch: row.crouch ?? false, grip: row.grip ?? 0,
       wallran: identityText(row.identity) === session.identity ? wallran(session) : 0,
+      kick: identityText(row.identity) === session.identity ? kicked(session) : 0,
     }));
     session.callbacks.onMotion?.({ roomId: session.roomId, rows });
   });
@@ -612,21 +615,34 @@ function subscribeSprint(session: Session, current: () => boolean) {
 }
 
 // Wallrunning, the same way: the game's rule for players, one row or none, and
-// this player's own used ticks, which go into its motion row (emitMotion).
+// this player's own used ticks, which go into its motion row (emitMotion). The
+// leaps off a wall have a subscription of their own, so a server from before
+// them still says how to wallrun.
 type WallrunTable<Row> = { iter(): Iterable<Row>; onInsert(f: () => void): void; onDelete(f: () => void): void };
 const wallrunTables = (session: Session) => session.connection.db as unknown as {
-  wallrunRulesView?: WallrunTable<{ seconds: number; damper: number }>; myWallrun?: WallrunTable<{ used: number }> };
+  wallrunRulesView?: WallrunTable<{ seconds: number; damper: number }>; myWallrun?: WallrunTable<{ used: number }>;
+  walljumpRulesView?: WallrunTable<{ up: number; out: number; push: number; grace: number }>; myWalljump?: WallrunTable<{ kick: number }> };
 const wallran = (session: Session) => [...wallrunTables(session).myWallrun?.iter() ?? []][0]?.used ?? 0;
+const kicked = (session: Session) => [...wallrunTables(session).myWalljump?.iter() ?? []][0]?.kick ?? 0;
 function emitWallrun(session: Session) {
-  const table = wallrunTables(session).wallrunRulesView;
+  const { wallrunRulesView: table, walljumpRulesView: leaps } = wallrunTables(session);
   if (!session.live() || !table) return;
-  session.callbacks.onWallrun?.({ rows: [...table.iter()].map(row => ({ seconds: row.seconds, damper: row.damper })) });
+  const leap = [...leaps?.iter() ?? []][0];
+  session.callbacks.onWallrun?.({ rows: [...table.iter()].map(row => ({ seconds: row.seconds, damper: row.damper,
+    leapUp: leap?.up ?? 0, leapOut: leap?.out ?? 0, leapPush: leap?.push ?? 0, leapGrace: leap?.grace ?? 0 })) });
 }
 
 function unsubscribeWallrun(session?: Session) {
   const handle = session?.wallrun;
   if (!session || !handle) return;
   session.wallrun = undefined;
+  try { if (!handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
+}
+
+function unsubscribeWalljump(session?: Session) {
+  const handle = session?.walljump;
+  if (!session || !handle) return;
+  session.walljump = undefined;
   try { if (!handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
 }
 
@@ -650,6 +666,28 @@ function subscribeWallrun(session: Session, current: () => boolean) {
       .onError(() => { /* older world server: nobody wallruns */ })
       .subscribe(['SELECT * FROM wallrun_rules', 'SELECT * FROM my_wallrun']);
   } catch { session.wallrun = undefined; }
+}
+
+function subscribeWalljump(session: Session, current: () => boolean) {
+  unsubscribeWalljump(session);
+  const { walljumpRulesView, myWalljump } = wallrunTables(session);
+  if (!session.callbacks.onWallrun || !walljumpRulesView || !myWalljump) return;
+  try {
+    session.walljump = session.connection.subscriptionBuilder()
+      .onApplied(() => {
+        if (!current()) return;
+        if (!session.walljumpWatched) {
+          session.walljumpWatched = true;
+          const changed = () => queueMicrotask(() => emitWallrun(session)), moved = () => emitMotion(session);
+          walljumpRulesView.onInsert(changed); walljumpRulesView.onDelete(changed);
+          myWalljump.onInsert(moved); myWalljump.onDelete(moved);
+        }
+        emitWallrun(session);
+        emitMotion(session);
+      })
+      .onError(() => { /* older world server: nobody leaps off a wall */ })
+      .subscribe(['SELECT * FROM walljump_rules', 'SELECT * FROM my_walljump']);
+  } catch { session.walljump = undefined; }
 }
 
 // Distant land (network/world/horizon.ts): two sender-scoped views that change
@@ -1195,7 +1233,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       active.delete(key);
       const session = sessions.get(key);
       sessions.delete(key);
-      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); unsubscribeAttacks(session); unsubscribeTimings(session); unsubscribeSprint(session); unsubscribeWallrun(session); unsubscribeLand(session); unsubscribeDistantWorks(session); unsubscribeTowns(session); session?.subscription?.unsubscribe(); }
+      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); unsubscribeAttacks(session); unsubscribeTimings(session); unsubscribeSprint(session); unsubscribeWallrun(session); unsubscribeWalljump(session); unsubscribeLand(session); unsubscribeDistantWorks(session); unsubscribeTowns(session); session?.subscription?.unsubscribe(); }
       finally { socket?.disconnect(); }
     }
     active.set(key, stop);
@@ -1324,6 +1362,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       unsubscribeTimings(session);
       unsubscribeSprint(session);
       unsubscribeWallrun(session);
+      unsubscribeWalljump(session);
       unsubscribeLand(session); unsubscribeDistantWorks(session);
       unsubscribeTowns(session);
       session.subscription?.unsubscribe();
@@ -1347,6 +1386,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       subscribeTimings(session, current);
       subscribeSprint(session, current);
       subscribeWallrun(session, current);
+      subscribeWalljump(session, current);
       subscribeLand(session, current);
       subscribeDistantWorks(session, current);
       subscribeTowns(session, current);

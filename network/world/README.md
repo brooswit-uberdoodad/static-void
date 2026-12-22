@@ -251,7 +251,7 @@ chunks loaded around the room's players.
   `sprint` table; view `sprint_rules` gives every client the two numbers, or no
   row in a game without the hook, where act 8 walks. `sprint.test.cjs`
   covers it.
-* Wallrunning is the game's optional `wallrun` hook, `{playerSeconds, damper}`:
+* Wallrunning is the game's optional `wallrun` hook, `{playerSeconds, damper, walljump}`:
   how long a player can do it for (0 to 60, 0 not at all) and the part of its
   falling speed that a tick beside a wall takes off (0 to 1, default .2, which
   settles at about 4 cells/s). An NPC's seconds are its own, in the world pack:
@@ -275,6 +275,27 @@ chunks loaded around the room's players.
   after a lost connection, puts a player on the ground, with all its time.
   `wallrun.test.cjs` covers it, and `WalkParity` runs its cases through
   `StaticVoidWalk.Move`, by which the client predicts it.
+* `walljump` in that hook, `{up, out, push, grace}`, adds a leap off the wall;
+  without it there is none. A character in the air that lets go of jump during a
+  wallrun, or up to `grace` seconds after its last tick of one (default .15, as
+  moving away leaves the wall's reach in a tick), while it moves away from a wall
+  beside it and toward none, and has more than a second of wallrun left, uses
+  exactly one second and leaves at `up` cells/s (default 7.5, a jump's) and at
+  `out` cells/s (6) straight out from that wall, whichever way it was heading,
+  for `push` seconds (.3) or until something stops it. Then its keys steer it
+  again. Beside a wall means in the next cell, at the height of the body, by the
+  same walls as wallrunning. Moving at all toward any of them is no leap, and
+  moving away by less than about 14 degrees off a wall's line is only along it.
+  In a corner, away from both, it leaps off
+  the one it leaves the faster, and off the one on x if that is even; where
+  walls face each other a cell apart, away from one is toward the other, so
+  there is no leap. When any of this fails, letting go is what it was: it stops
+  the count. One wallrun gives one chance, taken or not, and only the ground
+  gives time back. A leap turns round nobody: with somebody in its way it goes
+  up alone, for the same second. Players and NPCs have the same numbers. The
+  private table `walljump` has a character's chance or leap while there is one,
+  `my_walljump` a player's own and `walljump_rules` the numbers, which clients
+  from before it don't ask for. The same test and parity cases cover it.
 * View `hit_states_in_my_room`: each target's latest reaction in the room
   (`target` creature or player, `who`, `by`, `state`, `cause`, a `seq` that
   goes up with each new reaction or shove, its `duration` and where the hit

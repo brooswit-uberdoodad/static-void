@@ -8,8 +8,8 @@
 // again; a room nobody has fought in says so too, so its first swing is new.
 // What happens after that arrives in frames that aren't. Each weapon's swing
 // timing comes with them, and the game's sprint and wallrun, unless the server
-// is from before those, and a player's own used wallrun ticks come in its own
-// motion row alone. The tables carry the names in the overlay's own generated
+// is from before those, and a player's own used wallrun ticks, and where it is
+// with a leap off a wall, come in its own motion row alone. The tables carry the names in the overlay's own generated
 // client, and the adapter may ask for no other.
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
@@ -27,7 +27,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 // The module with the sweep fixture as its rules, a sprint and a wallrun.
 const out = mkdtempSync(join(tmpdir(), 'combat-bridge-'))
 writeFileSync(join(out, 'rules.ts'), readFileSync(join(here, 'world/fixtures/sweep-rules.ts'), 'utf8') +
-  '\nexport const sprint = {speed: 6, recoveryMicros: 350_000n};\nexport const wallrun = {playerSeconds: 3, damper: .25};\n')
+  '\nexport const sprint = {speed: 6, recoveryMicros: 350_000n};\nexport const wallrun = {playerSeconds: 3, damper: .25, walljump: {out: 5}};\n')
 require('./world/stage.cjs').stage(out, {rules: join(out, 'rules.ts')})
 const program = ts.createProgram(['survey', 'walk', 'items', 'impact', 'sweep', 'rules'].map(f => out + '/src/' + f + '.ts'),
   {strict: true, skipLibCheck: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, outDir: out + '/check'})
@@ -43,7 +43,7 @@ const {createStaticVoidSpacetimeBridge: make} =
 // made up here would hide it from this test.
 const generated = [...readFileSync(join(overlay, 'network/client/index.js'), 'utf8')
   .matchAll(/(\w+):\s*__table\(\{\s*name:\s*['"](\w+)['"]/g)].map(([, property, name]) => ({property, name}))
-const newer = ['sprint_rules', 'wallrun_rules', 'my_wallrun']
+const leaps = ['walljump_rules', 'my_walljump'], newer = ['sprint_rules', 'wallrun_rules', 'my_wallrun', ...leaps]
 for (const name of newer) assert(generated.some(t => t.name === name), 'the generated client has the ' + name + ' view')
 for (const t of generated) assert.equal(typeof api[t.property], 'function', 'the module exports the view behind ' + t.property)
 
@@ -81,7 +81,7 @@ function connection(name, older) {
   const reducers = {joinRoom: async args => { await new Promise(r => setTimeout(r, 0)); return call(api.joinRoom)(args) }}
   const conn = {
     ctx, reducers,
-    db: new Proxy(Object.fromEntries(generated.filter(t => !(older && newer.includes(t.name))).map(t => [t.property, table(api[t.property])])),
+    db: new Proxy(Object.fromEntries(generated.filter(t => !older?.includes(t.name)).map(t => [t.property, table(api[t.property])])),
       {get(tables, name) { if (!generated.some(t => t.property === name)) unknown.add(name); return tables[name] }}),
     subscriptionBuilder() {
       let applied, ended = false
@@ -148,7 +148,7 @@ const host = await player('H', 'host')
 for (const s of streams) assert(host.frames.some(f => f.s === s && f.initial && !f.rows.length), 'a quiet room says there is nothing standing: ' + s)
 assert(!host.frames.some(f => !f.initial), 'and nothing new')
 assert.deepEqual(host.sprint, {rows: [{speed: 6, recovery: 350_000}]}, 'the page hears how sprinting works here')
-assert.deepEqual(host.wallrun, {rows: [{seconds: 3, damper: .25}]}, 'and how wallrunning does')
+assert.deepEqual(host.wallrun, {rows: [{seconds: 3, damper: .25, leapUp: 7.5, leapOut: 5, leapPush: 6, leapGrace: 3}]}, 'and how wallrunning does, and leaping off a wall')
 const timings = api.meleeTimingsView(host.conn.ctx).map(r => ({weapon: r.weapon, windup: Number(r.windup), active: Number(r.active), recovery: Number(r.recovery)}))
 assert(timings.some(r => r.weapon === '*') && timings.length > 2)
 assert.deepEqual(host.timings, {rows: timings}, 'and how long each weapon\'s swing takes')
@@ -178,24 +178,30 @@ assert.deepEqual(back.sprint, host.sprint); assert.deepEqual(back.wallrun, host.
 
 // Used wallrun ticks come in the player's own motion row and nobody else's, in
 // the frame of the tick that used them, and so does having them all back.
-const ran = p => p.motion.at(-1).map(r => [r.identity, r.wallran]).sort()
-const uses = used => { // a tick of the host's, in one transaction
+const ran = p => p.motion.at(-1).map(r => [r.identity, r.wallran, r.kick]).sort()
+const uses = (used, kick) => { // a tick of the host's, in one transaction
   const key = 'player:' + host.conn.ctx.sender.toHexString(), row = db.motion.identity.find(host.conn.ctx.sender)
   if (!used) db.wallrun.key.delete(key)
   else if (db.wallrun.key.find(key)) db.wallrun.key.update({key, roomId: 'alpha', used})
   else db.wallrun.insert({key, roomId: 'alpha', used})
+  db.walljump.key.delete(key)
+  if (kick) db.walljump.insert({key, roomId: 'alpha', kick})
   db.motion.identity.update({...row, sequence: row.sequence + 1})
   for (const f of [...listeners]) f()
 }
-for (const used of [1, 2, 0]) {
+for (const [used, kick] of [[1, 32], [2, 32], [22, 50], [22, 0], [0, 0]]) {
   host.motion.length = back.motion.length = 0
-  uses(used); await settle()
+  uses(used, kick); await settle()
   assert.equal(host.motion.length, 1, 'one frame for one transaction')
-  assert.deepEqual(ran(host), [['H', used], ['L', 0]]); assert.deepEqual(ran(back), [['H', 0], ['L', 0]], 'nobody else is told')
+  assert.deepEqual(ran(host), [['H', used, kick], ['L', 0, 0]]); assert.deepEqual(ran(back), [['H', 0, 0], ['L', 0, 0]], 'nobody else is told')
 }
-// A server from before both has no such views.
-const old = await player('O', 'join', true)
+// A server from before leaps off a wall still says how to wallrun, and one from
+// before all of these has no such views.
+const plain = await player('P', 'join', leaps)
+assert.deepEqual(plain.wallrun, {rows: [{seconds: 3, damper: .25, leapUp: 0, leapOut: 0, leapPush: 0, leapGrace: 0}]})
+assert(plain.motion.at(-1).every(r => r.kick === 0))
+const old = await player('O', 'join', newer)
 assert.deepEqual([old.sprint, old.wallrun], [undefined, undefined])
-assert(old.motion.at(-1).every(r => r.wallran === 0))
+assert(old.motion.at(-1).every(r => r.wallran === 0 && r.kick === 0))
 assert.deepEqual([...unknown], [], 'every table the adapter reads is in the generated client')
-console.log('combat bridge: a room\'s standing swings, strikes and attacks are initial to whoever joins or comes back, each later one is new once, the sprint and the wallrun are known where there are any, and so is each weapon\'s swing; every table it reads is a generated one')
+console.log('combat bridge: a room\'s standing swings, strikes and attacks are initial to whoever joins or comes back, each later one is new once, the sprint, the wallrun and the leap off a wall are known where there are any, and so is each weapon\'s swing; every table it reads is a generated one')

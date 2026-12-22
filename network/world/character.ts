@@ -20,8 +20,9 @@
 // Pure: no imports.
 
 /** Where a character's body is (walk.ts Walker), whoever moves it. wallran: the
- * ticks of its wallrun it has used since it last stood on stable ground. */
-export type Body = {x:number, z:number, y:number, vy:number, crouch:boolean, grip:number, wallran?:number};
+ * ticks of its wallrun it has used since it last stood on stable ground. kick:
+ * how it stands with a leap off a wall (walk.ts Walljump). */
+export type Body = {x:number, z:number, y:number, vy:number, crouch:boolean, grip:number, wallran?:number, kick?:number};
 
 export type Character = {
   /** 'player:HEX', 'npc:KEY' or 'creature:ROOM': the name attack and hit rows call it by. */

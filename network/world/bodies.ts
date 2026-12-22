@@ -20,7 +20,7 @@
 // are given in doesn't matter.
 //
 // Pure: no tables. The dead are nobody's obstacle, so callers leave them out.
-import {BODY, DUCK, HOLD, INPUT_SCALE, RADIUS, SPENT, SPRINT, STEP, CROUCH_STEP, cellOf, clinging, heightOf, quantize, reseat, stand,
+import {BODY, DUCK, HOLD, INPUT_SCALE, KICK, RADIUS, SPENT, SPRINT, SPRINT_MAX, STAY, STEP, TICK_SECONDS, CROUCH_STEP, cellOf, clinging, heightOf, quantize, reseat, stand,
   type Columns, type Walker} from './walk';
 
 /** How near two bodies may stand, centre to centre. */
@@ -95,8 +95,10 @@ export function among(w:Walker, mx:number, mz:number, act:number, step:(mx:numbe
     others:readonly Other[], columns:Columns, sprint = 0, tall = 0):Walker {
   const speed = w.crouch || (act & DUCK) ? CROUCH_STEP : (act & SPRINT) && sprint > 0 ? sprint : STEP;
   const first = step(mx, mz, act);
+  // On a leap off a wall (walk.ts Walljump), which goes its own way.
+  const flung = ((first.kick ?? 0) % KICK || (w.kick ?? 0) % KICK) > 0;
   // Nobody within a tick of here: most ticks end so.
-  const reach = CLEAR + Math.max(speed, STEP) + 4 * GAP;
+  const reach = CLEAR + Math.max(speed, flung ? SPRINT_MAX * TICK_SECONDS : STEP) + 4 * GAP;
   const near = others.map(o => ({o, d:(w.x - o.x) * (w.x - o.x) + (w.z - o.z) * (w.z - o.z)})).filter(n => n.d < reach * reach)
     .sort((a, b) => a.d - b.d || a.o.x - b.o.x || a.o.z - b.o.z || a.o.y - b.o.y || a.o.height - b.o.height);
   if (!near.length) return first;
@@ -133,7 +135,7 @@ export function among(w:Walker, mx:number, mz:number, act:number, step:(mx:numbe
   };
   const ended = settled(first);
   // On a head with nowhere asked for: slip off it, away from its middle.
-  if (ended && (ended.y === first.y || mx !== 0 || mz !== 0)) return ended;
+  if (ended && (flung || ended.y === first.y || mx !== 0 || mz !== 0)) return ended;
   let dx = 0, dz = 0;
   if (ended) {
     for (const {o} of near) if (!beside(o, here, w.y, high(w))) { dx += w.x - o.x; dz += w.z - o.z; }
@@ -146,28 +148,30 @@ export function among(w:Walker, mx:number, mz:number, act:number, step:(mx:numbe
   const take = () => step(Math.floor(dx / speed * INPUT_SCALE + 0.5), Math.floor(dz / speed * INPUT_SCALE + 0.5), act);
   if (ended) return settled(take()) ?? ended;
   // Up to whoever is first in the way and round them; then round a second one.
+  // A leap isn't turned: it goes up from where it is.
   let hit = near[meets(first)].o;
-  for (let turn = 0; turn < 2; turn++) {
+  for (let turn = flung ? 2 : 0; turn < 2; turn++) {
     [dx, dz] = round(hit, w, dx, dz);
     const next = take(), ends = settled(next);
     if (ends) return ends;
     hit = near[meets(next)].o;
   }
   // Wedged: stand, or go on falling, where it is.
-  const still = step(0, 0, act), ends = settled(still);
+  const stay = (act:number) => flung ? step(mx, mz, act | STAY) : step(0, 0, act);
+  const still = stay(act), ends = settled(still);
   if (ends) return ends;
   if (!still.crouch && w.crouch) {
     // Somebody overhead: stay down.
-    const low = settled(step(0, 0, act | DUCK));
+    const low = settled(stay(act | DUCK));
     if (low) return low;
   }
-  const grip = w.grip ?? 0;
+  const grip = w.grip ?? 0, {kick:_, ...kept} = w;
   // A ledge or a ladder with somebody on it: wait for them with the hands
   // kept, for as long as they are asked to hold.
-  if (clinging(grip) && !(act & HOLD)) return {...w, vy:FALLING, grip:SPENT};
+  if (clinging(grip) && !(act & HOLD)) return {...kept, vy:FALLING, grip:SPENT};
   // Jumping up into somebody: fall from here.
-  if (!clinging(grip) && still.y > was(still) && w.vy !== 0) return {...w, vy:FALLING};
-  return {...w};
+  if (!clinging(grip) && still.y > was(still) && w.vy !== 0) return {...kept, vy:FALLING};
+  return kept;
 }
 
 /** The inputs that take a body out of those it overlaps, the likeliest first,
