@@ -121,6 +121,7 @@ module.exports = function testModule(out, tables) {
   const loaded=new Map()
   const load=id=>{
     const file=id.slice(2)
+    if(file==='walk'&&walk)return walk
     if(file==='catalog'||file==='survey'||fs.existsSync(path.join(out,'check',file+'.js')))return require(path.join(out,'check',file+'.js'))
     if(!loaded.has(file)){
       const exports={}
@@ -143,7 +144,7 @@ module.exports = function testModule(out, tables) {
     if(id==='./impact'&&impact)return impact
     if(id==='./sweep'&&sweep)return sweep
     if(id==='./projectile'&&projectile)return projectile
-    if(id==='./townsfolk'||id==='./towns'||id==='./masonry')return load(id)
+    if(id==='./townsfolk'||id==='./towns'||id==='./masonry'||id==='./bodies'||id==='./manners')return load(id)
     assert.equal(id,'./survey')
     return survey
   },api)

@@ -50,13 +50,8 @@ const seen=p=>new Set(api.itemsInMyRoom(p).map(i=>i.id))
 let clock=0n
 const tick=(...ps)=>{clock+=100000n; for (const p of ps) at(p,clock)}
 // Walk a player, a cell at a time, to a cell on the open ground.
-function goTo(p,x,z) {
-  while (me(p).x!==x||me(p).z!==z) {
-    tick(p)
-    const dx=Math.sign(x-me(p).x)
-    api.moveIntent(p,dx?{dx,dy:0}:{dx:0,dy:Math.sign(z-me(p).z)})
-  }
-}
+const go=require('./fixtures/go.cjs')
+const goTo=(p,x,z)=>go({api,me,tick},p,x,z)
 
 // Every item is one row in one consistent place, and every carried layout is legal.
 const spawned=new Set()
@@ -95,6 +90,7 @@ assert.deepEqual(api.myBackpack(b),[])
 api.pickUp(b,{itemId:sword.id})
 assert.equal(db.item.id.find(sword.id).owner,hex(a))
 intact('pickup')
+goTo(b,-2,0)
 
 // Equip it in kit 0's main hand: holstered, so hands stay free and it can't attack yet.
 api.moveItem(a,{itemId:sword.id,to:'kit0.mainHand'})
@@ -181,7 +177,7 @@ assert.deepEqual([dropped.owner,dropped.slot,dropped.scope,dropped.x,dropped.z],
 assert.equal(stance(a).handsFree,false,'drawn with the knife still in the off hand')
 api.pickUp(b,{itemId:sword.id})
 assert.equal(db.item.id.find(sword.id).owner,'','B is too far away at first')
-goTo(b,Math.round(where.x),Math.round(where.z))
+goTo(b,Math.round(where.x)-1,Math.round(where.z))
 api.pickUp(b,{itemId:sword.id})
 assert.equal(db.item.id.find(sword.id).owner,hex(b))
 assert.equal(mine(a).some(i=>i.id===sword.id),false)

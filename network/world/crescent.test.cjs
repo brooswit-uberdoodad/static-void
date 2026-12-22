@@ -41,14 +41,8 @@ const at=(p,micros)=>{p.timestamp.microsSinceUnixEpoch=micros}
 const me=p=>db.player.identity.find(p.sender)
 const health=p=>me(p).health
 let clock=0n
-function goTo(p,x,z) {
-  for (let i=0; i<200 && (me(p).x!==x||me(p).z!==z); i++) {
-    at(p,clock+=100000n)
-    const dz=Math.sign(z-me(p).z)
-    api.moveIntent(p,dz?{dx:0,dy:dz}:{dx:Math.sign(x-me(p).x),dy:0})
-  }
-  assert.deepEqual([me(p).x,me(p).z],[x,z],'reached '+x+','+z)
-}
+const go=require('./fixtures/go.cjs')
+const goTo=(p,x,z)=>go({api,me,tick:p=>at(p,clock+=100000n),zFirst:true},p,x,z)
 const item=def=>[...db.item.iter()].find(i=>i.def===def)
 let held, stowed=0
 function wield(def) {
@@ -82,6 +76,7 @@ const heal=()=>{ for (const p of [b,c,d]) db.player.identity.update({...me(p),he
 
 api.joinRoom(a,{roomId:'alpha',intent:'host'})
 for (const p of [b,c,d]) api.joinRoom(p,{roomId:'alpha',intent:'join'})
+for (const [p,z] of [[b,-2],[c,-3],[d,-4]]) goTo(p,-2,z)
 wield('pike'); api.setDrawn(a,{drawn:true}); goTo(a,1,0)
 // Out of the way until each case places them.
 place(b,5,5); place(c,6,5); place(d,7,5)

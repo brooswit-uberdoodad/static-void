@@ -15,7 +15,8 @@ import {angerFor, atWar} from './towns';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, mayMend, canWalk, spot} from './character';
 import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, reachOf, wayTo, openNear, type Reach} from './camps';
-import {climb, move, sprinted, cellOf, validInput, validAct, refill, held, reseat, floors, clinging, heightOf, BODY, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, type Columns} from './walk';
+import {climb, move, sprinted, cellOf, validInput, validAct, refill, held, reseat, floors, clinging, heightOf, BODY, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, type Columns, type Walker} from './walk';
+import {CLEAR, type Other, Crowd, among, apart, open, other} from './bodies';
 import {type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade} from './items';
 import {type Breaks, type Shot, type Target, type Vec, at as shotAt, checkBreaks, checkShot, aimOf, fly, flightTime, burstPoint, inBurst, settle, lob, space, terrain, eyeOf, MUZZLE} from './arrow';
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type State,
@@ -769,11 +770,9 @@ const builtOver = (columns:Columns) => (x:number, z:number) => {
 };
 
 // A same-world resume inside a tower: back on the floor the player left. The
-// floor at the saved cell's centre nearest the saved feet, or if someone
-// stands there at that height (or the creature), the nearest free cell
-// along that same floor. Undefined: resume on the ground grid as before.
-function keptFeet(ctx:Context, roomId:string, saved:{x:number, z:number, feet:number, feetSeed:bigint},
-                  live:Cell|undefined):{at:Cell, y:number}|undefined {
+// floor at the saved cell's centre nearest the saved feet, or if someone is in
+// the way there (roomFor), the nearest free cell along that same floor. Undefined: resume on the ground grid as before.
+function keptFeet(ctx:Context, roomId:string, saved:{x:number, z:number, feet:number, feetSeed:bigint}):{at:Cell, y:number}|undefined {
   if (saved.feetSeed !== BigInt(ctx.db.room.roomId.find(roomId)?.seedIndex ?? 0)) return;
   const columns = columnsFor(ctx, roomId);
   // The floor at a cell's centre nearest a height, if within reach of it.
@@ -784,18 +783,16 @@ function keptFeet(ctx:Context, roomId:string, saved:{x:number, z:number, feet:nu
     for (const f of floors(col, x, z)) if (best === undefined || Math.abs(f - y) < Math.abs(best - y)) best = f;
     return best !== undefined && Math.abs(best - y) <= reach ? best : undefined;
   };
-  // The joining player has no player row yet, so these are the others.
-  const others = inRoom(ctx, roomId).map(o => ctx.db.motion.identity.find(o.identity)).filter(m => !!m);
-  const free = (c:{x:number, z:number, y:number}) => !(live && live.x===c.x && live.z===c.z) &&
-    !others.some(m => cellOf(m!.x)===c.x && cellOf(m!.z)===c.z && Math.abs(m!.y - c.y) < BODY);
+  // The joining player has no player row yet, so everyone in the room is another.
+  const free = roomFor(ctx, roomId);
   // A ramp's height at its centre is within half a cell of anywhere on it.
   const first = near(saved.x, saved.z, saved.feet, 1);
   if (first === undefined) return;
   const queue = [{x:saved.x, z:saved.z, y:first}];
   const seen = new Set([saved.x+','+saved.z]);
-  for (let i=0; i<queue.length && i<=others.length+1; i++) {
+  for (let i=0; i<queue.length && i<PLACES; i++) {
     const c = queue[i];
-    if (free(c)) return {at:{x:c.x, z:c.z}, y:c.y};
+    if (free(c, c.y)) return {at:{x:c.x, z:c.z}, y:c.y};
     for (const [dx,dz] of [[0,-1],[1,0],[0,1],[-1,0]]) {
       const x = c.x+dx, z = c.z+dz, y = near(x, z, c.y, 0.35);
       if (y !== undefined && !seen.has(x+','+z)) { seen.add(x+','+z); queue.push({x, z, y}); }
@@ -836,23 +833,31 @@ function ground(ctx:Context, roomId:string):Ground {
   }};
 }
 
-// Breadth-first over walkable cells from a start, skipping occupied cells.
+// Cells looked at for one with room: a body off a cell's centre can be in the
+// way of four, and a whole town's worth of people may stand round one place.
+const PLACES = 512;
+// Breadth-first over walkable cells from a start, skipping those without room.
 // Fixed south/east/north/west order breaks distance ties. Bounded probes.
-function freeCell(from:Cell, occupied:Cell[], g:Ground):Cell|undefined {
+function freeCell(from:Cell, free:(c:Cell)=>boolean, g:Ground):Cell|undefined {
   const key = (c:Cell) => c.x+','+c.z;
-  const taken = new Set(occupied.map(key));
   if (!g.walkable(from.x,from.z)) return;
   const queue:Cell[] = [{x:from.x,z:from.z}];
   const seen = new Set([key(from)]);
-  for (let i=0; i<queue.length && i<=taken.size; i++) {
+  for (let i=0; i<queue.length && i<PLACES; i++) {
     const c = queue[i];
-    if (!taken.has(key(c))) return c;
+    if (free(c)) return c;
     for (const [dx,dz] of [[0,-1],[1,0],[0,1],[-1,0]]) {
       const next = {x:c.x+dx, z:c.z+dz};
       if (!seen.has(key(next)) && g.walkable(next.x,next.z)) { seen.add(key(next)); queue.push(next); }
     }
   }
 }
+
+// Where somebody who arrives is put. A town may have built over the place, or
+// over all ways from it: then it is the nearest open ground. Nobody is ever put
+// where somebody is, so with no room at all they can't come in (yet).
+const placeNear = (from:Cell, free:(c:Cell)=>boolean, g:Ground):Cell|undefined =>
+  freeCell(from, free, g) ?? openNear(from, (x, z)=>g.walkable(x, z) && free({x, z}), 16);
 
 // One clock only while a live creature has a live player. A disconnected or
 // downed last player must not leave a periodic job behind.
@@ -967,7 +972,8 @@ function join(ctx:Context, roomId:string, asked:string, sequenced:boolean, repla
   if (saved) ctx.db.lastTile.delete(saved);
   // A new host always starts on the pack's first seed for the room: same seed, same world.
   if (intent === 'host') setSeed(ctx, roomId, 0);
-  // A resume starts where the player left off. Host and join start at the origin.
+  // A resume starts where the player left off. Host and join start at the origin,
+  // or beside it with somebody there.
   const start = intent==='resume' ? {x:fresh!.x, z:fresh!.z} : origin;
   const joinId = sequenced ? ctx.newUuidV4().toString() : '';
   ctx.db.explorer.insert({identity:ctx.sender,connection,roomId,...start,nextStep:0n,joinId,processed:0,downUntil:0n,
@@ -1000,18 +1006,14 @@ function join(ctx:Context, roomId:string, asked:string, sequenced:boolean, repla
   const live = creature?.health ? creature : undefined;
   let at = start;
   // Upstairs in a tower on the same seed: back on that floor (motion y).
-  const upstairs = intent === 'resume' ? keptFeet(ctx, roomId, fresh!, live) : undefined;
+  const upstairs = intent === 'resume' ? keptFeet(ctx, roomId, fresh!) : undefined;
   if (upstairs) {
     if (!same(upstairs.at,start)) moveExplorer(ctx, ctx.sender, upstairs.at);
     ctx.db.motion.identity.update({...ctx.db.motion.identity.find(ctx.sender)!, y:upstairs.y});
     at = upstairs.at;
-  } else if (intent === 'resume') {
+  } else {
     // Someone may stand there now, or the creature, or new ground. Take the nearest free cell.
-    const occupied = [...inRoom(ctx,roomId), ...(live ? [live] : [])];
-    // A town may have built over it meanwhile: then the nearest open ground.
-    const open = ground(ctx,roomId);
-    const free = freeCell(start, occupied, open) ??
-      (towns && openNear(start, (x, z)=>!occupied.some(o=>o.x===x && o.z===z) && open.walkable(x, z), 16));
+    const free = placeNear(start, roomFor(ctx, roomId), ground(ctx,roomId));
     if (!free) throw new SenderError('Unavailable');
     if (!same(free,start)) moveExplorer(ctx, ctx.sender, free);
     at = free;
@@ -1148,7 +1150,7 @@ function step(ctx:Context, dx:number, dy:number, input?:{joinId:string,sequence:
   if (!self.health || knockedDown(p, now)) return refuse('Downed');
   const creature = ctx.db.entity.roomId.find(p.roomId);
   const live = creature?.health ? creature : undefined;
-  if (live && live.x===x && live.z===z) return refuse('Blocked cell');
+  if (live && live.x===x && live.z===z || !passes(ctx, playerCharacter(ctx, self), {x,z})) return refuse('Blocked cell');
   ctx.db.explorer.identity.update({...p,x,z,processed,nextStep:now+100000n});
   ctx.db.player.identity.update({...self,x,z,equipment:equip(self,{x,z},live)});
   place(ctx, ctx.sender, p.roomId, {x,z}, false);
@@ -1284,7 +1286,7 @@ export const entityTurn = db.reducer({onSchedule:entityClock}, {clock:entityCloc
   const dest = rules.entityStep({x:c.x,z:c.z}, players.filter(p=>p.health>0).map(({x,z})=>({x,z})), g);
   if (!dest) return;
   if (Math.abs(dest.x-c.x)+Math.abs(dest.z-c.z)!==1 || !g.walkable(dest.x,dest.z) ||
-      players.some(p=>same(p,dest))) return;
+      !roomFor(ctx, roomId, c.key)(dest)) return;
   stand(ctx, c, dest);
 });
 
@@ -1341,8 +1343,7 @@ export const actionIntent = db.reducer({sequence:t.u32(), choice:t.u32()}, (ctx,
   const g = ground(ctx,roomId);
   if (request === 'recover') {
     if (actor.health) return;
-    const others = inRoom(ctx,roomId).filter(p=>!p.identity.isEqual(actor.identity));
-    const point = freeCell(origin, [...others, ...(current.health ? [current] : [])], g);
+    const point = freeCell(origin, roomFor(ctx, roomId, playerKey(actor.identity)), g);
     if (!point) return;
     ctx.db.player.identity.update({...actor,...point,equipment:equip(actor,point,current.health ? current : undefined),
       health:rules.initialPlayerHealth,actionSeq:sequence});
@@ -1359,7 +1360,7 @@ export const actionIntent = db.reducer({sequence:t.u32(), choice:t.u32()}, (ctx,
       ? rules.nextEntity(origin, {x:actor.x,z:actor.z}, players.map(({x,z})=>({x,z})), g)
       : rules.initialEntity(origin, g);
     if (!next?.health || !g.walkable(next.x,next.z)) return;
-    const point = freeCell(next, players, g);
+    const point = freeCell(next, roomFor(ctx, roomId), g);
     if (!point) return;
     // Replace only the defeated creature. Never heal the room or reset anyone's recovery.
     ctx.db.reaction.roomId.delete(roomId);
@@ -1480,7 +1481,7 @@ function react(ctx:Context, target:Actor, damage:number, before:number, by:HitBy
 }
 
 // Push a character one cell straight away from where a hit came from, if that
-// cell is open ground with nobody on it. Returns whether it moved. An NPC that
+// cell is open ground and nobody is in the way. Returns whether it moved. An NPC that
 // keeps to its post (no body) is never knocked off it.
 function knock(ctx:Context, target:Actor, from:{x:number, z:number}, g:Ground):boolean {
   const {roomId} = target;
@@ -1496,8 +1497,7 @@ function knock(ctx:Context, target:Actor, from:{x:number, z:number}, g:Ground):b
     const columns = columnsFor(ctx, roomId);
     if (c.body.vy !== 0 || columns(here.x, here.z) || columns(to.x, to.z)) return false;
   }
-  if (same(to, c) || !g.walkable(to.x, to.z) ||
-      charactersIn(ctx, roomId).some(o=>o.key !== c.key && same(o, to))) return false;
+  if (same(to, c) || !g.walkable(to.x, to.z) || !passes(ctx, c, to)) return false;
   stand(ctx, c, to);
   return true;
 }
@@ -1562,6 +1562,49 @@ const charactersIn = (ctx:Context, roomId:string):Actor[] => [
   ...[ctx.db.entity.roomId.find(roomId)].flatMap(e=>e?.health ? [creatureCharacter(ctx, e)] : []),
   ...[...ctx.db.npc.iter()].filter(n=>n.roomId===roomId && n.health).map(n=>npcCharacter(ctx, n)),
   ...inRoom(ctx, roomId).map(p=>playerCharacter(ctx, p))];
+
+// Everybody living in a room by their cell, to find who is near a place without
+// looking at the others' bodies. The npc table is published without an index by
+// place (schema.test.cjs), so this reads its rows once a call: for a player's
+// step that is one pass, for a turn of all the room's NPCs one for them all.
+// Only the cells are kept, bodiesNear reads each body as it is by then.
+type Whereabouts = Crowd<{key:string, x:number, z:number}>;
+function crowdOf(ctx:Context, roomId:string):Whereabouts {
+  const crowd:Whereabouts = new Crowd();
+  for (const n of ctx.db.npc.iter()) if (n.health && n.roomId===roomId) crowd.put({key:npcKey(n.key), x:n.x, z:n.z});
+  for (const p of inRoom(ctx, roomId)) if (p.health) crowd.put({key:playerKey(p.identity), x:p.x, z:p.z});
+  return crowd;
+}
+// The bodies within some cells of a place, as they stand now: the living but
+// for one. The creature is not among them. Its whole cell is solid (sceneOf).
+// cells: one more than is asked about, for who was knocked aside meanwhile.
+function bodiesNear(ctx:Context, crowd:Whereabouts, columns:Columns, at:{x:number, z:number}, but:string, cells = 2):Other[] {
+  return crowd.near(at.x, at.z, but, cells).flatMap(({key}) => {
+    if (key.startsWith('npc:')) {
+      const n = ctx.db.npc.key.find(whoOf(key)), b = n?.health ? ctx.db.npcBody.key.find(n.key) ?? undefined : undefined;
+      return n?.health ? [other(columns, key, n, b, mounted.get(n.creature))] : [];
+    }
+    const p = playerOf(ctx, key);
+    return p?.health ? [other(columns, key, p, ctx.db.motion.identity.find(p.identity) ?? undefined)] : [];
+  });
+}
+// Whether somebody put on a cell's centre in a room would be clear of everyone
+// living there, but for one: on the lowest floor there, or with the feet at y.
+function roomFor(ctx:Context, roomId:string, but = '', crowd?:Whereabouts):(at:Cell, y?:number) => boolean {
+  const columns = columnsFor(ctx, roomId), creature = but.startsWith('creature:') ? undefined : ctx.db.entity.roomId.find(roomId);
+  return (at, y = other(columns, but, at).y) => !(creature?.health && same(creature, at)) &&
+    open(columns, {...at, y}, bodiesNear(ctx, crowd ??= crowdOf(ctx, roomId), columns, at, but));
+}
+// Whether one can be shoved straight to a cell's centre next to it, on the
+// ground it is on, with nobody in the way there or in between.
+function passes(ctx:Context, c:Actor, to:Cell):boolean {
+  const {roomId} = c, columns = columnsFor(ctx, roomId), from = spot(c), y = c.body && !columns(from.x, from.z) ? c.body.y : 0;
+  const creature = c.kind === 'creature' ? undefined : ctx.db.entity.roomId.find(roomId);
+  if (creature?.health && same(creature, to)) return false;
+  const others = bodiesNear(ctx, crowdOf(ctx, roomId), columns, to, c.key, 3);
+  return [0.25, 0.5, 0.75, 1].every(d => open(columns, {x:from.x + (to.x-from.x)*d, z:from.z + (to.z-from.z)*d, y}, others,
+    c.body ? Math.max(c.tall ?? 0, heightOf(c.body)) : BODY));
+}
 
 function saveHealth(ctx:Context, c:Actor, health:number) {
   if (c.kind === 'npc') {
@@ -1739,8 +1782,9 @@ function sceneOf(ctx:Context, roomId:string, everywhere = false) {
     return chunks.get(key);
   };
   const over = landOverlay(ctx, roomId), far = everywhere && over ? seedOf(ctx, roomId) : undefined;
-  let world:ReturnType<typeof arrowWorld> | undefined;
-  return {columns:columnsFor(ctx, roomId, everywhere, over), over, get world() { return world ??= arrowWorld(ctx, roomId, over); },
+  let world:ReturnType<typeof arrowWorld> | undefined, crowd:Whereabouts | undefined;
+  return {/** Who is about (bodiesNear), kept up as they walk. */ get crowd() { return crowd ??= crowdOf(ctx, roomId); },
+    columns:columnsFor(ctx, roomId, everywhere, over), over, get world() { return world ??= arrowWorld(ctx, roomId, over); },
     // A felled tree leaves a stump to stand on (columnsFor) in place of its cell.
     solid:(x:number, z:number) => Math.max(Math.abs(x),Math.abs(z)) > 9_999_800 ||
       (!!live && live.x===x && live.z===z) || (held(x, z, reach, size, chunk) && !over?.felled(x, z)),
@@ -1765,29 +1809,52 @@ function perform(ctx:Context, c:Actor, intent:Intent, scene:Scene = sceneOf(ctx,
 }
 
 // One tick of walking (walk.ts): past the room's solid cells and up its
-// towers. Characters walk past each other.
+// towers, and round everybody else (bodies.ts).
 function walkTick(ctx:Context, c:Actor, mx:number, mz:number, bits:number | undefined, scene:Scene) {
   stride(ctx, c, 1, () => ({mx, mz, bits}), scene);
 }
 // Several ticks of it in one call, for an AI looked at less often than that:
 // each tick's input from where the last one left the body, until there is none.
-function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body) => {mx:number, mz:number, bits?:number} | undefined, {solid, columns}:Scene) {
+// It is told who is near and where an input would take it (Ahead).
+type Ahead = (mx:number, mz:number, bits?:number) => Walker;
+function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body, others:readonly Other[], tick:Ahead) => {mx:number, mz:number, bits?:number} | undefined, {solid, columns, crowd}:Scene) {
   let b:Body | undefined = c.body;
   if (!b || !canWalk(c, ctx.timestamp.microsSinceUnixEpoch)) return;
-  const free = handsFreeOf(ctx, c);
+  const free = handsFreeOf(ctx, c), others = bodiesNear(ctx, crowd, columns, b, c.key, 2 + Math.floor(ticks*STEP));
   let done = 0, ran = false;
   for (; done < ticks; done++) {
-    const i = input(b);
+    const from:Body = b, tick:Ahead = (mx, mz, bits) => among(from, mx, mz, bits ?? 0, (mx, mz, act) =>
+      bits === undefined && from.vy === 0 && !from.crouch && !from.grip
+        ? {...climb(from.x, from.z, reseat(columns, from.x, from.z, from.y), mx, mz, solid, columns), vy:0, crouch:false, grip:0}
+        : move(from, mx, mz, act, solid, columns, free, sprintStep), others, columns, sprintStep, c.tall);
+    const i = input(from, others, tick);
     if (!i) break;
-    const {mx, mz, bits} = i;
-    const next:Omit<Body, 'grip'> & {grip?:number} = bits === undefined && b.vy === 0 && !b.crouch && !b.grip
-      ? {...climb(b.x, b.z, reseat(columns, b.x, b.z, b.y), mx, mz, solid, columns), vy:0, crouch:false, grip:0}
-      : move(b, mx, mz, bits ?? 0, solid, columns, free, sprintStep);
-    if (sprintStep && sprinted(b, next, mx, mz, bits ?? 0)) ran = true;
+    const {mx, mz, bits} = i, next = tick(mx, mz, bits);
+    if (sprintStep && sprinted(from, next, mx, mz, bits ?? 0)) ran = true;
     b = {x:next.x, z:next.z, y:next.y, vy:next.vy, crouch:next.crouch, grip:next.grip ?? 0};
   }
-  if (done) saveBody(ctx, c, b);
+  if (done) {
+    saveBody(ctx, c, b);
+    crowd.put({key:c.key, x:cellOf(b.x), z:cellOf(b.z)});
+  }
   if (ran) winds(ctx, c);
+}
+
+// For an AI on one spot with somebody else, as saved rooms may have them, or
+// beside two who are: a few ticks of getting clear, by whichever way it can go
+// without a fall. Whether it had to and could.
+function part(ctx:Context, c:Actor, ticks:number, scene:Scene):boolean {
+  let moved = false;
+  if (c.body && !c.body.vy && !c.body.grip) stride(ctx, c, ticks, (b, others, tick) => {
+    if (!others.length) return;
+    for (const [mx, mz] of apart(scene.columns, other(scene.columns, c.key, b, b, c.tall), others)) {
+      const n = tick(mx, mz, 0);
+      if (n.vy || Math.abs(n.y-b.y) > 0.6 || Math.hypot(n.x-b.x, n.z-b.z) < 0.05) continue;
+      moved = true;
+      return {mx, mz, bits:0};
+    }
+  }, scene);
+  return moved;
 }
 
 // Whether a character is sprinting or still recovering from it: it can't act.
@@ -2045,9 +2112,18 @@ function nextWorld(ctx:Context, roomId:string, actor:Player, sequence:number) {
   } else if (old) ctx.db.entity.roomId.delete(roomId);
   resetGroundItems(ctx, roomId, g);
   const creature = ctx.db.entity.roomId.find(roomId);
-  const live = creature?.health ? creature : undefined;
-  for (const p of inRoom(ctx, roomId))
-    ctx.db.player.identity.update({...p,...origin,equipment:equip(p,origin,live)});
+  const live = creature?.health ? creature : undefined, here = inRoom(ctx, roomId);
+  // Side by side, whoever asked in the middle: each clear of those before.
+  const crowd = crowdOf(ctx, roomId), free = roomFor(ctx, roomId, '', crowd);
+  for (const p of here) crowd.drop(playerKey(p.identity));
+  const asked = playerKey(actor.identity), first = here.filter(p => playerKey(p.identity)===asked);
+  for (const p of [...first, ...here.filter(p => !first.includes(p))]) {
+    const at = p.health ? placeNear(origin, free, g) : origin;
+    if (!at) throw new SenderError('Unavailable'); // and all stay in the world they are in
+    if (!same(at, origin)) moveExplorer(ctx, p.identity, at);
+    ctx.db.player.identity.update({...p,...at,equipment:equip(p,at,live)});
+    if (p.health) crowd.put({key:playerKey(p.identity), ...at});
+  }
   ctx.db.player.identity.update({...ctx.db.player.identity.find(actor.identity)!,actionSeq:sequence});
   syncClock(ctx, roomId);
 }
@@ -3163,6 +3239,8 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
   for (const u of units()) {
     const c = characterOf(ctx, npcKey(u.key));
     if (!c?.health) continue;
+    // In somebody, as in a room saved before bodies were solid: out of them first.
+    if (c.body && reactionOf(ctx, c.key) === 'normal' && !pendingAttack(ctx, c.key) && part(ctx, c, WALK_TICKS, scene)) continue;
     for (const intent of think(ctx, c, u, scene)) perform(ctx, characterOf(ctx, c.key)!, intent, scene);
   }
   if (towns) people.turn(ctx, roomId, sceneOf(ctx, roomId, true));
@@ -3170,9 +3248,10 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
 });
 
 // The towns' people, and all a town does (townsfolk.ts): on the camps' clock.
-const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, delay, attackOn, targetOf, feudIn, sightIn, chunkAt, issue, dropNpc,
+const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, part, delay, attackOn, targetOf, feudIn, sightIn, chunkAt, issue, dropNpc,
   idle:(ctx, key) => reactionOf(ctx, key) === 'normal' && !pendingAttack(ctx, key),
   prizes:(ctx, c, round, scene, theirs) => prizesFor(ctx, c, round, scene, theirs, 0n, true),
+  clear:(ctx, roomId, scene) => { const free = roomFor(ctx, roomId, '', scene.crowd); return at => free(at, at.y); },
   wants:(ctx, c, item) => !!betterWith(ctx, c)(item),
   shoots(ctx, c) { const shot = shotFrom(c, handOf(ctx, c)); return shot && !shot.mends ? shot.range : 0; },
   mends(ctx, c) { const shot = shotFrom(c, handOf(ctx, c)); return shot?.mends ? shot.range : 0; },
@@ -3196,18 +3275,21 @@ const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, de
   reaches:(scene, c, at, it) => reaches(scene, {...c, ...at, body:{...c.body!, ...at}}, it),
   show(ctx, c, facing) { const hand = handOf(ctx, c); showSwing(ctx, c, {weapon:hand.weapon ?? '', ...cutOf(ctx, c, hand), facing}); }});
 
-// Where a camp's NPC may head: open ground outside towers that nobody stands
-// on or is walking to. A choice of theirs, not a rule: characters can walk
-// past each other, and a crowd that spreads out reads better.
+// Where a camp's NPC may head: open ground outside towers with room for it
+// beside everybody there, that nobody else of a camp is walking to.
 function freeCells(ctx:Context, roomId:string, scene:Scene, self = '') {
-  const taken = new Set(charactersIn(ctx, roomId).filter(c=>c.key !== self).map(c=>c.x+','+c.z));
+  const others = charactersIn(ctx, roomId).filter(c=>c.key !== self && c.health), bodies = new Crowd<Other>();
+  for (const c of others) bodies.put(other(scene.columns, c.key, c, c.body, c.tall));
+  const taken = new Set(others.map(c=>c.x+','+c.z));
   for (const u of ctx.db.campUnit.iter())
     if (u.roomId===roomId && npcKey(u.key) !== self && ctx.db.npc.key.find(u.key)?.health) taken.add(u.wx+','+u.wz);
-  return (x:number, z:number) => !taken.has(x+','+z) && !scene.solid(x, z) && !scene.columns(x, z);
+  const clear = (x:number, z:number) => open(scene.columns, {x, z, y:0}, bodies.near(x, z));
+  return Object.assign((x:number, z:number) => !taken.has(x+','+z) && !scene.solid(x, z) && !scene.columns(x, z) && clear(x, z), {clear});
 }
 
 // Send out each wave that is due, up to the camp's cap of living members. A
-// camp whose ground isn't loaded waits until it is; waves never add up.
+// camp whose ground isn't loaded waits until it is; waves never add up. One with
+// no room round its muster cell stays home, and the next wave makes up for it.
 function sendWaves(ctx:Context, roomId:string, scene:Scene) {
   const now = ctx.timestamp.microsSinceUnixEpoch;
   for (const {camp:def, structure, muster} of campSites(seedOf(ctx, roomId))) {
@@ -3219,7 +3301,7 @@ function sendWaves(ctx:Context, roomId:string, scene:Scene) {
     let {sent} = row;
     for (const [i, unit] of nextWave(def, living).entries()) {
       const at = openNear(muster[i % muster.length], freeCells(ctx, roomId, scene));
-      if (at) sendOut(ctx, roomId, {def, unit, structure}, 'camp:'+def.name+'#'+(++sent), at);
+      if (at) sendOut(ctx, roomId, scene, {def, unit, structure}, 'camp:'+def.name+'#'+(++sent), at);
     }
     ctx.db.camp.key.update({...row, nextAt:now + micros(def.every), sent});
   }
@@ -3227,13 +3309,14 @@ function sendWaves(ctx:Context, roomId:string, scene:Scene) {
 
 // One new member of a camp: an NPC with a body, its camp for a faction, and a
 // mind to go after its foes.
-function sendOut(ctx:Context, roomId:string, {def, unit, structure}:{def:(typeof camps)[number], unit:WaveUnit, structure:number}, spawn:string, at:Cell) {
+function sendOut(ctx:Context, roomId:string, scene:Scene, {def, unit, structure}:{def:(typeof camps)[number], unit:WaveUnit, structure:number}, spawn:string, at:Cell) {
   const key = roomId+'/'+spawn;
   ctx.db.npc.insert({key, roomId, spawn, chunk:chunkAt(roomId, at), creature:unit.creature, stance:'neutral',
     structure, x:at.x, z:at.z, health:unit.health ?? 1, revision:1});
   ctx.db.npcBody.insert({key, roomId, x:at.x, z:at.z, y:0, vy:0, crouch:false, grip:0, readyAt:0n, downUntil:0n,
     equipment:unit.equipment, side:''});
   if (unit.gear) issue(ctx, key, roomId, unit.gear[Math.min(unit.gear.length - 1, Math.floor(ctx.random()*unit.gear.length))]);
+  scene.crowd.put({key:npcKey(key), ...at});
   ctx.db.allegiance.insert({key:npcKey(key), roomId, faction:def.name});
   ctx.db.campUnit.insert({key, roomId, camp:def.name, kind:def.wave.indexOf(unit), foe:'', fx:0, fz:1, wx:at.x, wz:at.z, thinkAt:0n, loot:0n, lootAt:0n});
 }
@@ -3277,11 +3360,12 @@ function think(ctx:Context, c:Actor, u:Mind, scene:Scene):Intent[] {
   };
   // On its way: from cell centre to cell centre, looking for the way again at
   // each. Knocked off it, or not getting there, it starts again from the
-  // centre of the cell it is in.
+  // centre of the cell it is in. Somebody on the place it was going to, or on
+  // that centre: it looks for another way from where it is.
+  const free = freeCells(ctx, c.roomId, scene, c.key);
   let to = {x:u.wx, z:u.wz}, {thinkAt} = u;
   if (Math.abs(to.x-c.x) + Math.abs(to.z-c.z) > 1 || now >= thinkAt) to = {x:c.x, z:c.z};
-  if (Math.hypot(to.x-here.x, to.z-here.z) < 0.02) {
-    const free = freeCells(ctx, c.roomId, scene, c.key);
+  if (Math.hypot(to.x-here.x, to.z-here.z) < 0.02 || !free.clear(to.x, to.z)) {
     let next:Cell | undefined;
     // The best it can get to, however many better ones it can't: one search of
     // the ground around it, bounded by scavenge, does for all of them. Nothing

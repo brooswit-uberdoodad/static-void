@@ -308,6 +308,59 @@ for each pairing of player and NPC with every reaction, then factions.
 creature, then runs its counter from the wound to the hit, block, miss,
 interruption or death that ends it.
 
+### Bodies: characters are solid
+
+No two living characters stand in the same place, whoever they are. A body is an
+upright cylinder, 0.3 cells round and as tall as it is now: 1.8 standing, 0.9
+crouched, a rider's own `tall`. `among` (`bodies.ts`) takes one tick of `climb` or
+`move` and never lets it end with two centres nearer than 0.6 cells where their
+heights overlap too. A walker stops at contact or slides round. People on two
+floors aren't in each other's way, one can jump over somebody who crouches, and
+one who comes down on a head slips off it. Nobody is ever pushed by another's step.
+The dead are in nobody's way. The creature's whole cell is solid, as before.
+
+* Everybody's ticks go through it: a player's `walkIntent` and `stepIntent` at any
+  speed, and all an AI's (`stride`). The old one-cell steps are refused where
+  somebody stands. A knock back or stagger lands only where there is room on the
+  way and at its end.
+* Joining, resuming, recovering, the next world, camp members and trained
+  townspeople take the nearest free place to where they would have stood
+  (`freeCell`, `roomFor`). A resumed player whose own place is free keeps it to
+  the fraction. With no free place near, nobody is put on anybody: a join or a move
+  to the next world is refused (`Unavailable`), and a camp's member stays home until
+  its next wave.
+* Rooms saved with people on one spot are left as they are. Two who are too near
+  may only move apart, so nobody is stuck and nobody gets deeper. An AI there steps
+  aside by itself (`part`).
+* To find who is near, a call reads the room's NPC and player rows once into cells
+  (`Crowd`) and then only the bodies in the cells around the walker: one pass
+  for a player's step, and one for a whole turn of the towns or camps. No pair of
+  characters is ever compared unless they are near. The `npc` table is published
+  without an index by place, which can't be added to it later.
+* The Unity client predicts with the same steps (`StaticVoidBodies.cs`, held to
+  `bodies.ts` by `tools/world/WalkParity.cs`), against the others' newest rows.
+  They have walked on since, so a brush with somebody on the move can still end in
+  a small correction. No row tells a client how tall somebody rides, or that an NPC
+  crouches: it takes both for standing. Met on the level that changes nothing. Who
+  comes down on a rider from above is held up a little higher by the server, and
+  put right as after any other correction (`bodies.test.cjs`).
+
+An AI on its way goes round whoever is there, to the right when either side would do
+(`manners.ts skirt`). Where two of a town's people can't pass, in a doorway or on a
+stair or ladder, one of them goes back to the nearest place off the other's way and
+lets them by (`townsfolk.ts heldUp`, `letsBy`). One held up for longer looks for another way,
+through another door too, or leaves that work for some other for a while: a worker who
+can't get to the stores with a full load builds meanwhile. Job reservations are kept
+and let go as before.
+
+`bodies.test.cjs` checks the rule by itself. `solid.test.cjs` has players and NPCs
+meet on the server in every pairing, walking and sprinting, and then blows, joins,
+the dead and old overlaps. `towns-doorway.test.cjs` is the crowded doorway: loads in and
+people out past somebody standing in half the door, the whole door stood in, a second
+door, and a soldier whose foe stands in it. `towns-rest.test.cjs` is a gate whose last
+blocks wait for two at rest who lean over their place: they step back
+(`townsfolk.ts rest`), and it is finished.
+
 What still differs, and isn't solved yet:
 
 * The creature moves by its own rule. It has no body: `entityTurn` takes one
@@ -519,13 +572,15 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   over it (within the catalog's widest solid half extent, `reach`) has a row,
   so a walker waits at a seam whose chunk is still pending and walks on the
   tick after it arrives (`walk.ts held`). No gravity or slopes: height is the triangulated
-  ground under the position. Players don't block each other.
+  ground under the position. Characters block each other
+  ([Bodies](#bodies-characters-are-solid)).
 * The Unity client (`StaticVoidFirstPerson`) predicts its own player with the
   same steps (`StaticVoidWalk.cs`, checked against `walk.ts` by
   `tools/world/WalkParity.cs`), keeps unapplied inputs and replays them from
   each motion row, and fades small corrections out instead of snapping. It
   applies the same hold-until-loaded rule to the chunks its window holds
-  (`StaticVoidWalk.Held`, from `StreamedWorld.IsSolid`). Other players are
+  (`StaticVoidWalk.Held`, from `StreamedWorld.IsSolid`), and keeps off the other
+  living players and NPCs, where the server last had them. Other players are
   drawn 100 ms behind their motion rows.
 * Jump and crouch: `stepIntent({sequence,mx,mz,act})` is the same tick with
   an action byte (1 = jump, 2 = crouch, 4 = jump held, 8 = sprint;
@@ -1048,7 +1103,7 @@ same steps by the same rules as everybody (`stride`, `walk.ts`), `pace` times as
 many of them in the same time (1 to 2, in quarters, on top of the unit's own
 `pace`; counted on the clock, so as many near a player as with nobody about),
 and keeps off ladders. `tall` is how high the two reach together, in
-cells: that is what an arrow may hit. What they pass under is still a body's
+cells: that is what an arrow may hit, and how high they are in others' way. What they pass under is still a body's
 height, so keep it below the doorways (2.9 at most). It is one character with one
 health; the client draws `npc:CREATURE`, whatever that sits on. Players have no
 mount yet: theirs would have to be predicted by the client as well.
