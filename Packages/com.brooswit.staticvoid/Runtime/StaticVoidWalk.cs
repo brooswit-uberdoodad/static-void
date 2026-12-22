@@ -1011,15 +1011,82 @@ namespace StaticVoid
             int wallran, int ticks, Func<int, int, double> wall, out int wallX, out int wallZ)
         {
             wallX = wallZ = 0;
-            if (vy == 0 || Clinging(grip) || grip == Stepped || wallran >= ticks) return false;
-            var found = false;
+            var walls = Walls(columns, x, z, y, vy, crouch, grip, wallran, ticks, wall);
             for (int d = 1; d <= 4; d++)
+                if ((walls & 1 << d) != 0) { wallX += DirX[d]; wallZ += DirZ[d]; }
+            return walls != 0;
+        }
+
+        /// The same walls one by one, for the hand that reaches to one
+        /// (StaticVoidHands): the bit 1 << d for each way d, 1 to 4 as WayX and
+        /// WayZ have them, so two walls facing each other both show.
+        public static int Walls(Func<int, int, WalkColumn> columns, double x, double z, double y, double vy, bool crouch, int grip,
+            int wallran, int ticks, Func<int, int, double> wall)
+        {
+            if (vy == 0 || Clinging(grip) || grip == Stepped || wallran >= ticks) return 0;
+            var walls = 0;
+            for (int d = 1; d <= 4; d++)
+                if (Flank(columns, x, z, y, crouch ? Crouch : Body, wall, d, CellOf((DirX[d] != 0 ? x : z) + (DirX[d] + DirZ[d]) * (Radius + WallrunReach))))
+                    walls |= 1 << d;
+            return walls;
+        }
+
+        /// For the view alone: whether another character wallran between two of
+        /// its rows, ticks apart. A row doesn't say so itself, only how fast it
+        /// goes up or down; anything short of Gravity, off the ground, is one.
+        public static bool Riding(double before, double after, uint ticks)
+        {
+            const double Slack = .04;
+            if (before == 0 || after == 0 || ticks == 0 || (after > before && after > 0)) return false;
+            return after - Math.Max(FallSpeed, before - Gravity * TickSeconds * ticks) > Slack;
+        }
+
+        /// The ways 1 to 4 that grip and Walls speak of: +x, -x, +z, -z.
+        public static int WayX(int d) { return DirX[d]; }
+        public static int WayZ(int d) { return DirZ[d]; }
+
+        /// For the view alone: the ledge a walker's hands are on while it hangs
+        /// or mantles, from its row as it stands: the way to it and how high its
+        /// top is, in the walker's own heights. False for none, and on a ladder.
+        public static bool Edged(Func<int, int, WalkColumn> columns, Func<int, int, bool> solid, double x, double z, double y, double vy, int grip,
+            out int d, out double top)
+        {
+            top = y;
+            d = Hanging(grip) ? grip - HangGrip : grip >= 1 && grip <= 4 ? grip : 0;
+            if (d == 0) return false;
+            if (Hanging(grip)) return Holding(columns, x, z, y, d, out top);
+            // Once up, it goes onto the ledge level with it.
+            return vy <= 0 || Ledge(columns, x, z, y, d, y - 1 / Grid, solid, out top);
+        }
+
+        /// For the view alone: whether that ledge goes on at across, along it.
+        public static bool EdgeAt(Func<int, int, WalkColumn> columns, double x, double z, int d, double across, double top)
+        {
+            foreach (var hold in DirX[d] != 0 ? Holds(columns, x, across, d) : Holds(columns, across, z, d))
+                if (Math.Abs(hold - top) < 1.0 / 64) return true;
+            return false;
+        }
+
+        /// For the view alone: the highest place from high down to low where a
+        /// hand's width of the wall toward d stands at across, along it, for a
+        /// walker with feet at y. All in the walker's own heights.
+        public static bool Palm(Func<int, int, WalkColumn> columns, Func<int, int, double> wall, double x, double z, int d, double across,
+            double high, double low, out double at)
+        {
+            const double Half = .1;
+            var next = CellOf((DirX[d] != 0 ? x : z) + (DirX[d] + DirZ[d]) * (Radius + WallrunReach));
+            for (at = high; at >= low; at -= 1.0 / 16)
             {
-                if (!Flank(columns, x, z, y, crouch ? Crouch : Body, wall, d, CellOf((DirX[d] != 0 ? x : z) + (DirX[d] + DirZ[d]) * (Radius + WallrunReach)))) continue;
-                wallX += DirX[d]; wallZ += DirZ[d];
-                found = true;
+                var all = true;
+                for (int i = 0; i < 4 && all; i++)
+                {
+                    int c = CellOf(across + (i % 2 == 0 ? -Half : Half));
+                    var h = at + (i < 2 ? -Half : Half);
+                    all = DirX[d] != 0 ? Stands(columns, x, z, h, Edge, wall, next, c) : Stands(columns, x, z, h, Edge, wall, c, next);
+                }
+                if (all) return true;
             }
-            return found;
+            return false;
         }
 
         static bool Stands(Func<int, int, WalkColumn> columns, double x, double z, double f, double h, Func<int, int, double> wall, int k, int j)

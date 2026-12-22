@@ -82,7 +82,20 @@ namespace StaticVoid
             return root;
         }
 
-        internal static IEnumerable<KeyValuePair<string, VoxelCharacter>> Shown()
+        // The world as the hands of characters find it (StaticVoidHands).
+        static StreamedWorld grounded;
+        static StaticVoidHands.Ground ground;
+        internal static StaticVoidHands.Ground GroundOf(StreamedWorld world)
+        {
+            if (ground == null || grounded != world)
+            {
+                grounded = world;
+                ground = new StaticVoidHands.Ground { Columns = world.Column, Solid = world.IsSolid, Wall = world.WallHeight, Feet = world.TryFeet };
+            }
+            return ground;
+        }
+
+        internal static ICollection<KeyValuePair<string, VoxelCharacter>> Shown()
         {
             var gone = new List<string>();
             foreach (var pair in shown) if (pair.Value == null) gone.Add(pair.Key);
@@ -557,6 +570,69 @@ namespace StaticVoid
             airborne[c] = row.vy != 0;
         }
 
+        // Everybody's hands on walls and ledges (StaticVoidHands), from their
+        // motion rows. A row doesn't say that somebody wallruns, so that is told
+        // from how fast they fell since the one before (StaticVoidWalk.Riding),
+        // for as long as rows keep coming.
+        sealed class Grasp
+        {
+            public readonly StaticVoidHands Hands = new StaticVoidHands();
+            public uint Sequence, Jump;
+            public double Vy;
+            public bool Seen, Riding;
+            public float Since;
+        }
+        readonly Dictionary<VoxelCharacter, Grasp> hands = new Dictionary<VoxelCharacter, Grasp>();
+        const float RideTimeout = .25f;
+
+        // After every character has been moved (Update) and posed by its clips.
+        void LateUpdate()
+        {
+            var world = session != null ? session.world : null;
+            if (world == null) return;
+            var ground = StaticVoidCharacters.GroundOf(world);
+            foreach (var pair in StaticVoidCharacters.Shown())
+            {
+                var c = pair.Value;
+                var root = c.transform.parent;
+                if (root == null || !pair.Key.StartsWith(StaticVoidCharacters.Player + "\n")) continue;
+                var id = pair.Key.Substring(pair.Key.IndexOf('\n') + 1);
+                if (!session.TryMotion(id, out var row)) continue;
+                if (!hands.TryGetValue(c, out var its)) hands[c] = its = new Grasp();
+                its.Since += Time.deltaTime;
+                if (!its.Seen || row.jump != its.Jump || row.sequence < its.Sequence)
+                {
+                    its.Hands.Reset();
+                    its.Riding = false;
+                }
+                else if (row.sequence != its.Sequence)
+                {
+                    its.Riding = StaticVoidWalk.Riding(its.Vy, row.vy, row.sequence - its.Sequence);
+                    its.Since = 0;
+                }
+                its.Seen = true; its.Jump = row.jump; its.Sequence = row.sequence; its.Vy = row.vy;
+                var able = Alive(id) && (!session.TryStance(id, out var stance) || stance.handsFree);
+                var walls = able && its.Riding && its.Since < RideTimeout && session.CanWallrun
+                    ? StaticVoidWalk.Walls(world.Column, row.x, row.z, row.y, row.vy, row.crouch, row.grip, 0, 1, world.WallHeight) : 0;
+                var forward = world.transform.InverseTransformDirection(root.forward);
+                forward.y = 0;
+                its.Hands.Follow(ground, new StaticVoidHands.Body { x = row.x, z = row.z, y = row.y, vy = row.vy, crouch = row.crouch, grip = row.grip,
+                    able = able, walls = walls, feet = world.transform.InverseTransformPoint(c.transform.position), forward = forward.normalized }, Time.deltaTime);
+                its.Hands.Pose(c.Bone, world.transform);
+            }
+            if (hands.Count > StaticVoidCharacters.Shown().Count) Forget();
+        }
+
+        bool Alive(string id) { return !players.TryGetValue(id, out var seen) || seen.health > 0; }
+
+        // Hands of characters that are gone.
+        void Forget()
+        {
+            var gone = new List<VoxelCharacter>();
+            foreach (var c in hands.Keys) if (c == null) gone.Add(c);
+            foreach (var c in gone) hands.Remove(c);
+        }
+
         void Update()
         {
             var dt = Mathf.Max(Time.deltaTime, 1e-4f);
@@ -587,6 +663,9 @@ namespace StaticVoid
                     face = viewer.Value - at;
                     face.y = 0;
                 }
+                // One on a ledge faces it, however it got there.
+                if (hands.TryGetValue(c, out var its) && its.Hands.Holding(out var ledge))
+                    face = root.parent != null ? root.parent.TransformDirection(ledge) : ledge;
                 if (face.sqrMagnitude > 1e-6f)
                     root.rotation = Quaternion.Slerp(root.rotation, Quaternion.LookRotation(face), 1 - Mathf.Exp(-dt * 12));
             }
@@ -779,6 +858,21 @@ namespace StaticVoid
             bob += dt * speed * 2.2f;
             var sway = Mathf.Min(speed / 4f, 1f);
             arms.transform.localPosition = offset + new Vector3(Mathf.Sin(bob) * .012f, Mathf.Abs(Mathf.Cos(bob)) * .015f, 0) * sway;
+            Reach();
+        }
+
+        // The hands on the wall or the ledge itself, over the clips.
+        readonly StaticVoidHands hands = new StaticVoidHands();
+        StaticVoidFirstPerson walker;
+        void Reach()
+        {
+            if (walker == null) walker = GetComponent<StaticVoidFirstPerson>();
+            var world = session != null ? session.world : null;
+            if (world == null || walker == null || !walker.TryBody(out var body, out var feet, out var walls, out var able)) { hands.Reset(); return; }
+            var forward = world.transform.InverseTransformDirection(transform.right);
+            hands.Follow(StaticVoidCharacters.GroundOf(world), new StaticVoidHands.Body { x = body.x, z = body.z, y = body.y, vy = body.vy, crouch = body.crouch,
+                grip = body.grip, able = able, walls = walls, feet = feet, forward = new Vector3(-forward.z, 0, forward.x).normalized }, Time.deltaTime);
+            hands.View(arms.Bone, world.transform);
         }
     }
 }

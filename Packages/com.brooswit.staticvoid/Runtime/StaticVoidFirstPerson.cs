@@ -66,6 +66,7 @@ namespace StaticVoid
         private bool crouch, jumpPressed;
         private float clock, eyeScale = 1;
         private int seenKnockdown;
+        private Vector3 drawn;
 
         // Explicit leave only. Automatic reconnect keeps the player's view.
         internal void ResetNetworkInput()
@@ -144,12 +145,32 @@ namespace StaticVoid
         // Degrees to lean: away from the wall as long as the wallrun goes on.
         private float WallLean()
         {
-            var world = session.world;
             int wallX, wallZ;
-            if (world == null || !session.CanWallrun || !session.HandsFree || !session.IsConnected || !Running() || Downed() ||
-                !StaticVoidWalk.Ridden(world.Column, x, z, y, vy, crouch, grip, wallran, StaticVoidWalk.WallrunTicks(session.WallrunRule.seconds),
-                    world.WallHeight, out wallX, out wallZ)) return 0;
+            if (!Wallruns() || !StaticVoidWalk.Ridden(session.world.Column, x, z, y, vy, crouch, grip, wallran,
+                StaticVoidWalk.WallrunTicks(session.WallrunRule.seconds), session.world.WallHeight, out wallX, out wallZ)) return 0;
             return wallLean * StaticVoidWallLean.Away(transform.localEulerAngles.y, wallX, wallZ);
+        }
+
+        // Whether this player wallruns beside a wall: the run key held, with free hands.
+        private bool Wallruns()
+        {
+            return session.world != null && session.CanWallrun && session.HandsFree && session.IsConnected && Running() && !Downed();
+        }
+
+        /// Where this player is as predicted, for its own arms (StaticVoidViewModel):
+        /// feet as the view goes by them, in the world's own space, the walls it
+        /// wallruns on (StaticVoidWalk.Walls) and whether its hands can hold on to
+        /// anything. False while the server doesn't walk it.
+        internal bool TryBody(out StaticVoidBodies.Walker body, out Vector3 feet, out int walls, out bool able)
+        {
+            body = new StaticVoidBodies.Walker { x = x, z = z, y = y, vy = vy, crouch = crouch, grip = grip, wallran = wallran };
+            feet = drawn;
+            walls = 0;
+            able = walking && session != null && session.world != null && session.IsConnected && session.HandsFree && !Downed();
+            if (able && Wallruns())
+                walls = StaticVoidWalk.Walls(session.world.Column, x, z, y, vy, crouch, grip, wallran,
+                    StaticVoidWalk.WallrunTicks(session.WallrunRule.seconds), session.world.WallHeight);
+            return walking;
         }
 
         private void OnApplicationFocus(bool focused) { if (!focused) lean.Reset(transform); }
@@ -271,6 +292,7 @@ namespace StaticVoid
             var world = session.world;
             float ground;
             if (world == null || !world.TryFeet(px, pz, py, out ground)) ground = 0;
+            drawn = new Vector3((float)px, ground, (float)pz);
             var local = new Vector3((float)px, ground + eyeHeight * eyeScale, (float)pz);
             transform.position = world != null ? world.transform.TransformPoint(local) : local;
             lean.Aim(WallLean());
