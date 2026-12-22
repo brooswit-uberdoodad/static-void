@@ -3,6 +3,7 @@
 // their jobs. change(pack, catalog) edits the data first. coast: on the two
 // coast worlds instead, so rooms alpha and beta each stand on one. metal: what
 // they begin with of it, for guards and soldiers; without, there are only militia.
+// ruled(source) returns the rules to use for these.
 // gather: a town that begins with none and comes by it: stone, ore, gems and
 // berries lie round it, a smelter makes ore into metal, and it pays for its ground.
 //
@@ -52,7 +53,7 @@ function homely(pack, metal, gather, catalog) {
 const copied = v => v && Object.getPrototypeOf(v) === Object.prototype ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, copied(x)])) : v
 const [STONE, ORE, GEMS, BUSH] = [730, 731, 732, 733]
 
-module.exports = function stageHomes({coast, metal, gather, change} = {}) {
+module.exports = function stageHomes({coast, metal, gather, change, ruled} = {}) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'homes-'))
   process.on('exit', () => fs.rmSync(out, {recursive: true, force: true}))
   const {towns, catalog} = require('./towns.cjs')(out, (pack, tiles) => {
@@ -61,7 +62,7 @@ module.exports = function stageHomes({coast, metal, gather, change} = {}) {
       pack.terrain.profile = {name: 'coast-to-summit', version: 1, seeds: COAST, view: {default: 512, max: 768}}
     }
     homely(pack, metal, gather, tiles); change?.(pack, tiles)
-  })
+  }, ruled)
   const names = ['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'masonry', 'towns', 'ledger', 'jobs']
   const program = ts.createProgram(names.map(f => out + '/src/' + f + '.ts'),
     {strict: true, skipLibCheck: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, outDir: out + '/check'})

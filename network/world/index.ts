@@ -570,6 +570,12 @@ const townSite = table({name:'town_site', public:false}, {
 const townBlocks = table({name:'town_blocks', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), work:t.string(), section:t.u32(), state:t.string()
 });
+// What is still to fall in a town: more came loose at once than one turn takes
+// away (townsfolk.ts collapse). Its blocks, work#block,... and the key of who
+// broke what held them up, a line for each of those; no row once all is down.
+const townFall = table({name:'town_fall', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), blocks:t.string()
+});
 // Trees somebody has cut into: the wood left, and once there is none the
 // height of the ground its stump stands on.
 const felling = table({name:'felling', public:false}, {
@@ -638,7 +644,7 @@ const rush = table({name:'rush', public:false}, {key:t.string().primaryKey(), ro
 const playtestClock = table({name:'playtest_clock', public:false}, {
   scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,rush,anger,townStock,growth,burden,hiring});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,rush,anger,townStock,growth,burden,hiring,townFall});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.

@@ -51,11 +51,12 @@ import {answer, circuit, onward, type Call, type Holder} from './guards';
 import {ROLES, fights, holds, inArms, patrols, smithed, nearest as closest, openings, raises, type Job} from './jobs';
 import {RESOURCES, covers, least, less, most as greatest, parts, plus, stock, total, type Price, type Resource, type Stock} from './ledger';
 import {outlooks, packBlocks, unpackBlocks, workReach, Fabric, SECTION} from './masonry';
+import {Support, type Piece} from './support';
 import {CLEAR, type Other} from './bodies';
 import {clearOf, nearest, onLadder, skirt, through} from './manners';
 import {findPath, flood, standAt, steer, type Ground, type Leg, type Node, type Search} from './nav';
 import {landChunk, raisedAt, shapeOf, size, spanOf, towns, townSince, townsOf, type TownHere} from './survey';
-import {along, atWar, blockOf, landOf, studied, wallWatch, type CalledUnit, type Study, type TownUnit} from './towns';
+import {along, atWar, blockOf, landOf, studied, wallWatch, weighty, type CalledUnit, type Study, type TownUnit} from './towns';
 import {BODY, INPUT_SCALE, RADIUS, TICK_MICROS, cellOf, clinging, footing as surface, topOf, type Span, type Walker} from './walk';
 import type {Context, Actor, Scene, Sight} from './index';
 
@@ -144,6 +145,8 @@ const LETS = 8_000_000n;         // out of somebody's way at the most, before go
 const AWAY = 8;                  // cells off that still count as on their way past
 const LOOK = 8n;                 // seconds between looks for better gear
 const AHEAD = 48;                // blocks of a work that may be placed now
+const FALLS = 160;               // blocks that come down in one call, all that broke by itself apart, before the rest wait for the next turn
+const WEIGHED = 400_000;         // and pieces looked at for what holds them up before they do
 /** Where a swing meets a wall, from the top of it down: a hole two blocks high
  * opens to somebody who only strikes straight ahead, and so do low things. */
 export const strokes = (feet: number, height = BODY) => [feet + height * 0.85, feet + height * 0.5, feet + 0.4];
@@ -228,15 +231,142 @@ const later = (ctx: Context, stamp: bigint) => {
   const now = ctx.timestamp.microsSinceUnixEpoch;
   return now > stamp ? now : stamp + 1n;
 };
-/** Change one block, and the rows that say so. */
-function setBlock(ctx: Context, work: Work, f: Fabric, i: number, hits: number) {
-  f.set(i, hits);
-  const section = Math.floor(i / SECTION), key = work.key + '/' + section, row = ctx.db.townBlocks.key.find(key);
-  const value = {key, roomId: work.roomId, work: work.key, section, state: f.text(section)};
-  if (row) ctx.db.townBlocks.key.update(value); else ctx.db.townBlocks.insert(value);
+/** Change some blocks of a work, and the rows that say so, each once. */
+function setBlocks(ctx: Context, work: Work, f: Fabric, list: Iterable<number>, hits: number) {
+  const sections = new Set<number>();
+  for (const i of list) { f.set(i, hits); sections.add(Math.floor(i / SECTION)); }
+  for (const section of sections) {
+    const key = work.key + '/' + section, row = ctx.db.townBlocks.key.find(key);
+    const value = {key, roomId: work.roomId, work: work.key, section, state: f.text(section)};
+    if (row) ctx.db.townBlocks.key.update(value); else ctx.db.townBlocks.insert(value);
+  }
   const {missing, hurt} = f.tally(), stamp = later(ctx, work.stamp);
   f.stamp = stamp;
   ctx.db.townWork.key.update({...work, missing, hurt, stamp, finished: work.finished || !missing});
+  frames.get(work.town)?.told(work, f, list);
+}
+const setBlock = (ctx: Context, work: Work, f: Fabric, i: number, hits: number) => setBlocks(ctx, work, f, [i], hits);
+
+// ---- What holds a town up ----
+
+const heavy = !!towns && weighty(towns);
+type Loose = Piece & {work: number, block: number};
+/** A town's blocks as support.ts has them: all its works together, for a wall
+ * holds up what is built against it, and whatever chunks they are in. Pieces are
+ * made as somebody asks for them, and only the works they belong to are read. */
+class Frame {
+  readonly support: Support;
+  private readonly works = new Map<number, {fabric: Fabric, stamp: bigint, pieces: Loose[]} | undefined>();
+  private readonly columns = new Map<number, readonly Loose[]>();
+  private seen = -1n;
+  constructor(private ctx: Context, private readonly town: string, readonly plan: string, private readonly here: TownHere) {
+    this.support = new Support((x, z) => this.over(x, z), () => here.site.base);
+  }
+  private workOf(index: number) {
+    if (!this.works.has(index)) {
+      const fabric = fabricOf(this.ctx, workKey(this.town, index));
+      this.works.set(index, fabric && {fabric, stamp: fabric.stamp, pieces: []});
+    }
+    return this.works.get(index);
+  }
+  private over(x: number, z: number): readonly Loose[] {
+    const {site} = this.here, k = (x - site.x) * 65536 + z - site.z;
+    let all = this.columns.get(k);
+    if (!all) {
+      const inside = x >= site.x && z >= site.z && x < site.x + site.size && z < site.z + site.size;
+      this.columns.set(k, all = (inside ? this.here.worksAt(x, z) : []).flatMap(index => {
+        const w = this.workOf(index);
+        return (w?.fabric.over(x, z) ?? []).map(block => {
+          const cube = w!.fabric.blocks[block], {lo, hi} = spanOf(cube), {strength, bears} = blockOf(towns!, this.here.index, cube.id);
+          return w!.pieces[block] = {x, z, lo, hi, strength, bears, there: !!w!.fabric.state[block], work: index, block};
+        });
+      }));
+    }
+    return all;
+  }
+  /** Whether it is still as the rows have it: a call that failed leaves another here. Read once a call. */
+  sound(ctx: Context): boolean {
+    const at = ctx.timestamp.microsSinceUnixEpoch;
+    if (this.ctx === ctx && this.seen === at) return true;
+    this.ctx = ctx;
+    for (const [index, w] of this.works) if (w && (fabricOf(ctx, workKey(this.town, index)) !== w.fabric || w.stamp !== w.fabric.stamp)) return false;
+    this.seen = at;
+    return true;
+  }
+  piece(index: number, block: number): Loose | undefined {
+    const w = this.workOf(index), at = w?.fabric.blocks[block];
+    if (at) this.over(at.x, at.z);
+    return w?.pieces[block];
+  }
+  /** Some blocks of a work were placed, mended or struck, or are gone. */
+  told(work: Work, f: Fabric, list: Iterable<number>) {
+    const w = this.works.get(work.index);
+    if (w?.fabric !== f || w.stamp !== work.stamp) return; // not as it was here either: sound() sees to it
+    w.stamp = f.stamp;
+    for (const i of list) {
+      const p = w.pieces[i];
+      if (p && f.state[i]) this.support.place(p); else if (p) this.support.fall([p]);
+    }
+  }
+}
+const frames = new Map<string, Frame>();
+/** What holds a town's blocks up now, in a game where they need it. */
+function frameOf(ctx: Context, key: string): Frame | undefined {
+  const town = heavy ? ctx.db.town.key.find(key) : undefined;
+  if (!town) return undefined;
+  let frame = frames.get(key);
+  if (frame && frame.plan === town.plan && frame.sound(ctx)) return frame;
+  const here = townsIn(ctx, town.roomId, parseInt(town.plan)).find(t => t.index === town.index);
+  frames.delete(key);
+  if (!here) return undefined;
+  if (frames.size >= 64) frames.delete(frames.keys().next().value!);
+  frames.set(key, frame = new Frame(ctx, key, town.plan, here));
+  return frame;
+}
+/** Blocks of a town come down: these, which somebody broke or cleared, or none
+ * new; and whatever nothing holds up without them, and without that in turn, until
+ * all that is left near them stands. Nobody is given anything for them, and the
+ * blueprint keeps them, to be placed and paid for again. What is more than one
+ * call may take away is written down (town_fall) and goes on with the next turn.
+ * who: the key of who broke these, a player or an NPC, and it stays with
+ * everything that comes down for it, in later turns too; none is ''. */
+function collapse(ctx: Context, key: string, broken: {work: string, block: number}[], who = '') {
+  const down = new Map<string, Map<number, string>>(), frame = frameOf(ctx, key);
+  const take = (work: string, block: number, who: string) => { const all = down.get(work); if (all) all.set(block, who); else down.set(work, new Map([[block, who]])); };
+  for (const {work, block} of broken) take(work, block, who);
+  if (frame) {
+    const {support} = frame, was = ctx.db.townFall.key.find(key), looked = support.looked;
+    // What was put off, but for what somebody has propped up since.
+    let loose = new Map<Loose, string>();
+    for (const line of was?.blocks.split('\n') ?? []) {
+      const cut = line.indexOf(' ');
+      for (const b of line.slice(0, cut).split(',')) { const [work, block] = b.split('#').map(Number), p = frame.piece(work, block); if (p) loose.set(p, line.slice(cut + 1)); }
+    }
+    let next = broken.flatMap(({work, block}): [Loose, string][] => { const p = frame.piece(Number(work.slice(key.length + 1)), block); return p ? [[p, who]] : []; });
+    for (let left = FALLS;;) {
+      for (const [who, all] of grouped(next)) for (const p of support.fall(all) as Loose[]) if (!loose.has(p)) loose.set(p, who);
+      loose = new Map([...loose].filter(([p]) => p.there && !support.stands(p)));
+      if (!loose.size || !left || (left < FALLS && support.looked - looked > WEIGHED)) break; // some of it at least, each time
+      next = [...loose].slice(0, left);
+      left -= next.length;
+      for (const [p, who] of next) { loose.delete(p); take(workKey(key, p.work), p.block, who); }
+    }
+    const blocks = [...grouped(loose)].map(([who, all]) => all.map(p => p.work + '#' + p.block).join() + ' ' + who).join('\n');
+    if (blocks) {
+      const row = {key, roomId: ctx.db.town.key.find(key)!.roomId, blocks};
+      if (was) ctx.db.townFall.key.update(row); else ctx.db.townFall.insert(row);
+    } else if (was) ctx.db.townFall.key.delete(key);
+  }
+  for (const [work, blocks] of down) {
+    const row = ctx.db.townWork.key.find(work), f = row && fabricOf(ctx, work);
+    if (f) setBlocks(ctx, row!, f, blocks.keys(), 0);
+  }
+}
+/** What has come loose, by who it is for. */
+function grouped(all: Iterable<[Loose, string]>): Map<string, Loose[]> {
+  const by = new Map<string, Loose[]>();
+  for (const [p, who] of all) { const same = by.get(who); if (same) same.push(p); else by.set(who, [p]); }
+  return by;
 }
 
 /** What towns and fallen trees change about a room's ground, over the chunks
@@ -351,10 +481,17 @@ export function townsfolk(h: Hooks) {
     return true;
   }
 
-  /** One blow lands on a block: whoever struck it. */
-  function hurt(ctx: Context, key: string, i: number, blows = 1) {
-    const work = ctx.db.townWork.key.find(key), f = work && fabricOf(ctx, key);
-    if (work && f?.state[i]) setBlock(ctx, work, f, i, Math.max(0, f.state[i] - blows));
+  /** Somebody's blows land on some blocks, all at once. Those that take their last of it are
+   * gone, and with them, only then, what they held up. */
+  function hurt(ctx: Context, by: Side, hit: Iterable<[string, Iterable<number>]>, blows = 1) {
+    const broken = new Map<string, {work: string, block: number}[]>();
+    for (const [key, blocks] of hit) for (const i of blocks) {
+      const work = ctx.db.townWork.key.find(key), f = work && fabricOf(ctx, key);
+      if (!work || !f?.state[i]) continue;
+      if (f.state[i] > blows) setBlock(ctx, work, f, i, f.state[i] - blows);
+      else broken.set(work.town, [...broken.get(work.town) ?? [], {work: key, block: i}]);
+    }
+    for (const [town, blocks] of broken) collapse(ctx, town, blocks, by.key);
   }
   /** Cut wood from a standing tree; how much came off. The last of it leaves a stump. */
   function chop(ctx: Context, roomId: string, x: number, z: number, most: number): number {
@@ -381,7 +518,7 @@ export function townsfolk(h: Hooks) {
       if (hit) {
         const town = ctx.db.town.key.find(ctx.db.townWork.key.find(hit.work)!.town);
         if (by.sparing && !(town && atWar(towns, by.faction, town.name))) return;
-        hurt(ctx, hit.work, hit.block);
+        hurt(ctx, by, [[hit.work, [hit.block]]]);
         return town?.name;
       }
       if (!by.sparing && scene.tree(cellOf(x), cellOf(z)) && scene.world.solid(x, y, z)) {
@@ -395,7 +532,7 @@ export function townsfolk(h: Hooks) {
   /** Where a shot that breaks walls came down: every block that near takes its
    * blows, behind another or not. An AI's counts only against its enemies'. The towns it did anything to. */
   function breach(ctx: Context, by: Side, at: Vec, {blows, burst: r}: {blows: number, burst: number}, scene: Scene): Set<string> {
-    const over = scene.over, hit = new Map<string, Set<number>>(), harmed = new Set<string>();
+    const over = scene.over, hit = new Map<string, Set<number>>(), dealt: [string, Set<number>][] = [], harmed = new Set<string>();
     if (!over) return harmed;
     // Every quarter up, half across: no block is thinner than that.
     const n = Math.floor(r * 2), m = Math.floor(r * 4);
@@ -407,9 +544,10 @@ export function townsfolk(h: Hooks) {
     for (const [work, blocks] of hit) {
       const town = ctx.db.town.key.find(ctx.db.townWork.key.find(work)!.town);
       if (by.sparing && !(town && atWar(towns, by.faction, town.name))) continue;
-      for (const i of blocks) hurt(ctx, work, i, blows);
+      dealt.push([work, blocks]);
       if (town) harmed.add(town.name);
     }
+    hurt(ctx, by, dealt, blows);
     return harmed;
   }
 
@@ -432,7 +570,7 @@ export function townsfolk(h: Hooks) {
       const block = fabric.blocks[i];
       if (task.clear) {   // shut in: out through its own wall
         if (!fabric.state[i]) return false;
-        setBlock(ctx, row, fabric, i, 0);
+        collapse(ctx, town.key, [{work: row.key, block: i}], c.key);
       } else {
         const price = blockOf(towns, town.index, block.id);
         if (fabric.state[i] >= fabric.full[i] || !covers(ownedBy(ctx, town).town, price)) return false;
@@ -440,6 +578,9 @@ export function townsfolk(h: Hooks) {
           const at = o.body ?? {x: o.x, z: o.z, y: scene.world.floor(o.x, o.z)};
           return o.health && fabric.meets(i, at.x, at.z, at.y, RADIUS, BODY);
         })) return false;
+        // Nothing goes up that would only come down again.
+        const frame = fabric.state[i] ? undefined : frameOf(ctx, town.key), piece = frame?.piece(row.index, i);
+        if (piece && !frame!.support.stands(piece)) return false;
         spend(ctx, town, price);
         setBlock(ctx, row, fabric, i, fabric.full[i]);
       }
@@ -628,7 +769,7 @@ export function townsfolk(h: Hooks) {
   function clear(ctx: Context, roomId: string, town?: string) {
     if (!towns) return;
     for (const f of [...ctx.db.folk.iter()]) if (f.roomId === roomId && (!town || f.town === town)) h.dropNpc(ctx, f.key);
-    for (const table of ['town', 'townWork', 'townPlan', 'townSite', 'townBlocks', 'training', 'felling', 'townStock', 'growth'] as const) {
+    for (const table of ['town', 'townWork', 'townPlan', 'townSite', 'townBlocks', 'training', 'felling', 'townStock', 'growth', 'townFall'] as const) {
       if (town && table === 'felling') continue; // no town's own
       const rows = ctx.db[table] as unknown as {iter(): Iterable<{key: string, roomId: string}>, key: {delete(key: string): boolean}};
       for (const row of [...rows.iter()])
@@ -806,6 +947,7 @@ export function townsfolk(h: Hooks) {
     const seed = h.seedOf(ctx, roomId), now = ctx.timestamp.microsSinceUnixEpoch;
     const rows = found(ctx, roomId, seed);
     dismiss(ctx, roomId, now);
+    if (heavy) for (const {key} of rows) if (ctx.db.townFall.key.find(key)) collapse(ctx, key, []);
     const alive = [...ctx.db.folk.iter()].filter(f => f.roomId === roomId && ctx.db.npc.key.find(f.key)?.health)
       .sort((a, b) => a.key < b.key ? -1 : 1).filter(f => {
         const known = rows.some(r => r.key === f.town && unitOf(r, f.unit));
@@ -1854,10 +1996,13 @@ export function townsfolk(h: Hooks) {
     .flatMap(o => { const f = m.t.ctx.db.folk.key.find(o.key); return f && unitOf(m.town, f.unit)?.role === 'worker' ? [claimOf(f)] : []; });
 
   /** The blocks of a work that could go up or be mended now, for what the town
-   * has and with nobody else standing where they go. */
-  function wanted(m: Me, w: Work): {fabric: Fabric, blocks: number[], cost: Stock} | undefined {
+   * has and with nobody else standing where they go. What nothing would hold up
+   * yet is not to do at all until something does. todo: how many are, up to AHEAD. */
+  function wanted(m: Me, w: Work): {fabric: Fabric, blocks: number[], cost: Stock, todo: number} | undefined {
     const fabric = fabricOf(m.t.ctx, w.key), town = m.t.ctx.db.town.key.find(m.town.key)!;
     if (!fabric) return undefined;
+    const frame = w.missing ? frameOf(m.t.ctx, town.key) : undefined;
+    const todo = fabric.todo(AHEAD, frame && (i => { const p = fabric.state[i] ? undefined : frame!.piece(w.index, i); return !!p && !frame!.support.stands(p); }));
     // Short of hands, nothing is built with what the next worker costs; and in a town with folk never,
     // so that whoever is raised after the last of them is gone can be paid to begin again.
     const units = defOf(m.town).units, hand = units.find(u => u.role === 'worker')!.cost;
@@ -1871,13 +2016,13 @@ export function townsfolk(h: Hooks) {
     // A town that keeps by pay (`wages`) and has too little for the next of those hands earns that first.
     const poor = few && towns!.folk?.wages !== undefined && !covers(has, hand);
     const cost = stock();
-    const blocks = fabric.todo(AHEAD).filter(i => {
+    const blocks = todo.filter(i => {
       const p = blockOf(towns!, town.index, fabric.blocks[i].id);
       for (const what of RESOURCES) cost[what] += p[what];
       return !poor && covers(has, p, towns!.folk ? Object.fromEntries(parts(p).map(([what]) => [what, kept[what]])) : kept) &&
         !leaving.some(b => far(b, fabric.blocks[i]) <= 2.5) && (!!fabric.state[i] || !bodies.some(b => fabric.meets(i, b.x, b.z, b.y, RADIUS, BODY)));
     });
-    return {fabric, blocks, cost};
+    return {fabric, blocks, cost, todo: todo.length};
   }
 
   function toil(m: Me) {
@@ -1979,7 +2124,7 @@ export function townsfolk(h: Hooks) {
       for (const what of RESOURCES) needs[what] += want.cost[what];
       // Enough in stock to be worth the walk, or to finish it; and somebody
       // always fetches more.
-      const worth = want.blocks.length >= Math.min(12, want.fabric.todo(12).length);
+      const worth = want.blocks.length >= Math.min(12, want.todo);
       if (!worth || busy('block', w.key) >= (w.finished ? 2 : Math.max(1, crew - 1)) || shut(w.key)) continue;
       if (w.finished && nearestFoe(t, c, f, SIGHT)) continue;
       // Of the blocks nobody has spoken for, those farthest from where the others are at work, up to

@@ -1201,6 +1201,36 @@ its hits, whoever swings; at none it is gone, from collision, from everybody's
 paths and from the next view, so a hole two blocks high is a way in. Workers
 mend finished works before they go on with the open one.
 
+**What holds a block up.** Off until a pack gives its `blocks` a `strength`, 0 to
+16, all of them or none. A block then stands as long as some way from it to the
+ground its town is laid on costs no more than its own strength: a step to a block
+under it, straight or cornerwise, costs 0, one to a block level with it 1, one to
+a block over it 2 (`support.ts`). So a pillar stands however tall, the first cell
+beside its top lies on its corner for nothing, and from there a beam reaches as
+many cells as it is strong. A ring or an island with no way down falls whatever
+it is made of. Blocks touch at faces, edges and corners. Everything of a town
+counts, across its works and across chunks, from the saved rows and never from
+what somebody has loaded. `bears: false`, for furniture, is a block that has to be
+held up but holds up nothing but more of its kind. The ground itself never gives.
+
+What breaks a block, a blow, a stone or a worker shut in, takes down in the same
+call whatever nothing holds up without it, and without that in turn. Nobody is
+paid for any of it and the blueprint keeps it all, so workers put it back at its
+price; but they neither set out for nor pay for a block that would not stand yet,
+and a town goes on with other work when there is no more than that to do. Only
+what is round the broken block is looked at. One call takes down no more than 160
+blocks; the rest is kept in `town_fall` and comes down over the next turns, after
+a restart too, but for what somebody props up in the meantime.
+Each block goes with the key of who broke what held it up, a player or an NPC, in
+`town_fall` too (`collapse` in `townsfolk.ts`). Whoever stood on it is put on the
+ground at their next step, as over any block that is broken under somebody.
+
+Nothing looks for what doesn't stand when a pack turns this on. A town saved
+before keeps every block it has, hanging ones too, until something that touches or
+leans on one of them breaks. A pack that uses it should check that its own buildings
+stand (`raisedAt` and `Support`): the engine doesn't, for it would have to raise them all.
+`support.test.cjs` checks the rule, `towns-collapse.test.cjs` a room.
+
 **People** are Characters: a town is their faction, and `townsfolk.ts` only
 decides what they intend. They walk paths `nav.ts` finds with the input a player
 would send, stairs and ladders included, look for another way when a block

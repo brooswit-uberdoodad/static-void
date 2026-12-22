@@ -24,6 +24,7 @@ import {skillsOf, type Skills} from './skills';
 import {inArms, isRole, noJob, type FolkDef, type JobRole} from './jobs';
 import {RESOURCES, isResource, noPrice, parts, plus, stock, total, type Price, type Resource, type Stock} from './ledger';
 import {maxHits} from './masonry';
+import {maxStrength} from './support';
 import {mix} from './terrain';
 import {type Cube, type ShapeOf} from './tower';
 import {BODY} from './walk';
@@ -31,8 +32,12 @@ import {BODY} from './walk';
 export type Cell = {x: number, z: number};
 export type {Price} from './ledger';
 /** What one block of an object costs to place, and to mend, and how many
- * blows it takes. */
-export interface BlockDef extends Price {hits?: number}
+ * blows it takes. strength: how far from what holds it up it can be (support.ts),
+ * 0 for only what stands straight or slanting on the ground through others; once
+ * one block says so all of them must, and buildings fall when what holds them up
+ * goes. In a game where none does, everything stays where it is, as before.
+ * bears: false for furniture and the like, which holds up nothing of a building. */
+export interface BlockDef extends Price {hits?: number; strength?: number; bears?: boolean}
 /** A piece of gear a smith makes: an item of the game's, and what it takes. */
 export interface Forging {item: string; cost: Price; seconds: number}
 /** What a building turns into something else: a batch is paid for from the
@@ -257,6 +262,8 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
     if (!shapeOf(Number(id))) fail('blocks names ' + id + ', which is no cube');
     price(b, 'block ' + id);
     if (!whole(b.hits ?? 1, 1, maxHits)) fail('block ' + id + ' hits must be 1..' + maxHits);
+    if (b.strength !== undefined ? !whole(b.strength, 0, maxStrength) : weighty(def)) fail('block ' + id + ' strength must be 0..' + maxStrength + ', for all blocks or none');
+    if (b.bears !== undefined && (typeof b.bears !== 'boolean' || b.strength === undefined)) fail('block ' + id + ' bears must be true or false, beside a strength');
   }
   if (shapeOf(def.road)?.shape !== 'floor') fail('road must be a floor object');
   for (const [name, b] of Object.entries(buildings)) {
@@ -801,12 +808,14 @@ export interface Raised {
   cubes: Cube[];         // in the town's cells, y up from its ground, in the order they are placed
   spots: Spot[];         // its destinations (mason.ts), in the town's cells
 }
-/** What a block of a town costs and how many blows it takes: its own numbers,
- * or those of the object it is painted over. */
-export function blockOf(def: TownsDef, town: number, id: number): Stock & {hits: number} {
+/** Whether the blocks of a game's towns need holding up (BlockDef strength). */
+export const weighty = (def: TownsDef) => Object.values(def.blocks ?? {}).some(b => b.strength !== undefined);
+/** What a block of a town costs, how many blows it takes and what it can bear:
+ * its own numbers, or those of the object it is painted over. */
+export function blockOf(def: TownsDef, town: number, id: number): Stock & {hits: number, strength: number, bears: boolean} {
   const from = Object.entries(def.towns[town].paint ?? {}).find(([, to]) => to === id)?.[0];
   const b = def.blocks[id] ?? (from === undefined ? undefined : def.blocks[from]) ?? {};
-  return {...stock(b), hits: b.hits ?? 1};
+  return {...stock(b), hits: b.hits ?? 1, strength: b.strength ?? maxStrength, bears: b.bears ?? true};
 }
 /** Along one course of a work, tile by tile, there and back (cells of the town). */
 export function along(tile: number, a: {x: number, z: number}, b: {x: number, z: number}): number {
