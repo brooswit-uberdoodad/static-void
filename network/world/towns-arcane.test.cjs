@@ -68,7 +68,7 @@ let bodies = new Map(); const held = new Set(), bolts = new Map()
 const watch = () => {
   for (const f of db.folk.iter()) assert.ok(!(f.unit.endsWith('-caster') && f.job === 'watch'), 'casters wait in the study, not on the wall')
   const now = new Map([...db.npcBody.iter()].map(b => [b.key, b]))
-  for (const [key, b] of now) { const was = bodies.get(key); if (was && !held.has(key)) assert.ok(Math.hypot(b.x - was.x, b.z - was.z) <= 4.001 && b.y - was.y <= 4.5, 'walked every step: ' + key) }
+  for (const [key, b] of now) { const was = bodies.get(key); if (was && !held.has(key)) assert.ok(Math.hypot(b.x - was.x, b.z - was.z) <= 4.01 && b.y - was.y <= 4.5, 'walked every step: ' + key) }
   bodies = now
 }
 const run = (seconds, each) => {

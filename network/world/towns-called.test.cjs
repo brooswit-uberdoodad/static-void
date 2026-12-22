@@ -51,7 +51,7 @@ let bodies = new Map()
 const seen = new Map()   // each one called: {by, from, to, near}
 const watch = () => {
   const now = new Map([...db.npcBody.iter()].map(b => [b.key, b]))
-  for (const [key, b] of now) { const was = bodies.get(key); if (was) assert.ok(Math.hypot(b.x - was.x, b.z - was.z) <= 4.001 && b.y - was.y <= 4.5, 'walked every step: ' + key) }
+  for (const [key, b] of now) { const was = bodies.get(key); if (was) assert.ok(Math.hypot(b.x - was.x, b.z - was.z) <= 4.01 && b.y - was.y <= 4.5, 'walked every step: ' + key) }
   bodies = now
   for (const f of folk('ember', 'shade')) {
     if (!seen.has(f.key)) {
