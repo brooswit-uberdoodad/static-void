@@ -118,6 +118,9 @@ assert.ok(there.size >= 2); for (const [k, h] of there) assert.equal(db.npc.key.
 assert.equal(folk('ember', 'worker').every(f => health(f) === 3), true, 'and nothing for the workers')
 
 // ---- All of it, in time, with soldiers trained meanwhile ----
+// The towns may be full by now, so each loses two whose places are there to fill.
+for (const n of names) for (const u of ['fighter', 'archer']) db.npc.key.update({...db.npc.key.find(folk(n, u)[0].key), health: 0})
+run(1)
 const count = names.map(n => mine(n).length)
 const took = until(() => names.every(n => studies(n).every(s => state(n, s.name) === 'known')), 1800, 'everything learnt')
 run(40)

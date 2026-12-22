@@ -978,6 +978,18 @@ the block is whole, the stock is short, the block is out of reach, a character
 stands in it, or the worker is not of that town. An empty stock stops the work
 until somebody brings more.
 
+**One job, one worker.** Before workers set out they speak for one block or one
+tree and for a place of their own to stand at it, and nobody else of their town
+goes for either: the next one takes the next that is free, at a building the
+one farthest from the others, and with none free does something else or rests.
+At the mine and the stores it is the place alone. All of it is in the worker's
+own `folk` row, in `job` and `at` as `TARGET@PLACE`, so nothing is left behind
+when they finish, die, are called off, find no way or get nowhere for three
+seconds, or somebody else has done it meanwhile, and the others may have it.
+A row saved without a place reads as one who has spoken for none. Only the
+stores are ever shared, by who has twice found no place left there.
+`towns-jobs.test.cjs` checks it.
+
 **Blocks break.** A melee blow that reaches a block of a town takes one from
 its hits, whoever swings; at none it is gone, from collision, from everybody's
 paths and from the next view, so a hole two blocks high is a way in. Workers
