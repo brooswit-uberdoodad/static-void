@@ -10,8 +10,9 @@
 // timing comes with them, and the game's sprint and wallrun, unless the server
 // is from before those, and a player's own used wallrun ticks, and where it is
 // with a leap off a wall, come in its own motion row alone, as does how fast it
-// sprints where a sprint builds up. The tables carry the names in the overlay's own generated
-// client, and the adapter may ask for no other.
+// sprints where a sprint builds up. How an NPC jumps, falls, crouches or holds on
+// comes with its row, all at once. The tables carry the names in the overlay's
+// own generated client, and the adapter may ask for no other.
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {pathToFileURL} from 'node:url'
@@ -45,7 +46,7 @@ const {createStaticVoidSpacetimeBridge: make} =
 const generated = [...readFileSync(join(overlay, 'network/client/index.js'), 'utf8')
   .matchAll(/(\w+):\s*__table\(\{\s*name:\s*['"](\w+)['"]/g)].map(([, property, name]) => ({property, name}))
 const leaps = ['walljump_rules', 'my_walljump'], rushes = ['sprint_skills', 'my_sprint'],
-  newer = ['sprint_rules', 'wallrun_rules', 'my_wallrun', ...leaps, ...rushes]
+  moves = ['npc_moves_in_my_room'], newer = ['sprint_rules', 'wallrun_rules', 'my_wallrun', ...leaps, ...rushes, ...moves]
 for (const name of newer) assert(generated.some(t => t.name === name), 'the generated client has the ' + name + ' view')
 for (const t of generated) assert.equal(typeof api[t.property], 'function', 'the module exports the view behind ' + t.property)
 
@@ -114,7 +115,7 @@ const streams = ['Swings', 'Strikes', 'Attacks']
 async function player(name, onlineAction, older) {
   const {conn, builder} = connection(name, older)
   const bridge = make({builder: () => builder})
-  const out = {conn, errors: [], frames: [], sprint: undefined, wallrun: undefined, motion: []}
+  const out = {conn, errors: [], frames: [], sprint: undefined, wallrun: undefined, motion: [], npcs: []}
   const options = {gameObject: name, database: 'fixture', uri: 'wss://other.invalid', onlineAction,
     onConnected() { bridge.joinRoom(name, 'alpha') }, onSnapshot() {}, onMotion(frame) { out.motion.push(frame.rows) }, onWindow() {},
     onError(e) { out.errors.push(e); bridge.disconnect(name) }}
@@ -123,7 +124,8 @@ async function player(name, onlineAction, older) {
   options.onWallrun = frame => { out.wallrun = frame }
   options.onMeleeTimings = frame => { out.timings = frame }
   // The rest of what a page may ask for, so that every table is looked for.
-  for (const on of ['Shots', 'Npcs', 'Items', 'Hits', 'Blocks', 'Land', 'Towns']) options['on' + on] = () => {}
+  options.onNpcs = frame => { out.npcs.push(frame.rows) }
+  for (const on of ['Shots', 'Items', 'Hits', 'Blocks', 'Land', 'Towns']) options['on' + on] = () => {}
   bridge.connect(options)
   await settle()
   assert.deepEqual(out.errors, [])
@@ -210,6 +212,28 @@ for (const [pace, way] of [[1_500_000, -90_000], [1_518_750, -90_000], [0, 0]]) 
   assert.equal(host.motion.length, 1, 'one frame for one transaction')
   assert.deepEqual(runs(host), [['H', pace, way], ['L', 0, 0]]); assert.deepEqual(runs(back), [['H', 0, 0], ['L', 0, 0]], 'nobody else is told')
 }
+// An NPC's row says how it moves, in the one frame of the tick, and that it
+// only stands or walks once it does.
+const spot = (vy, crouch, grip) => {
+  const body = {key: 'n', roomId: 'alpha', x: 1.25, z: 2, y: vy ? 1.5 : 0, vy, crouch, grip, readyAt: 0n, downUntil: 0n, equipment: '', side: ''}
+  if (db.npcBody.key.find('n')) db.npcBody.key.update(body)
+  else { db.npc.insert({key: 'n', roomId: 'alpha', creature: 'slime', stance: 'neutral', x: 1, z: 2, health: 3, revision: 0, spawn: 'n'}); db.npcBody.insert(body) }
+  for (const f of [...listeners]) f()
+}
+const doing = p => { const n = p.npcs.at(-1).find(r => r.key === 'n'); return [n.walks, n.px, n.y, n.vy, n.crouch, n.grip] }
+for (const [vy, crouch, grip] of [[0, false, 0], [6.5, false, 0], [-3, true, 0], [0, false, 11], [0, false, 0]]) {
+  host.npcs.length = back.npcs.length = 0
+  spot(vy, crouch, grip); await settle()
+  for (const p of [host, back]) {
+    assert.equal(p.npcs.length, 1, 'one frame for one transaction')
+    assert.deepEqual(doing(p), [true, 1.25, vy ? 1.5 : 0, vy, crouch, grip], 'an NPC moves as it does')
+  }
+}
+// A server from before that says only where they are.
+spot(6.5, true, 0); await settle()
+const still = await player('S', 'join', moves)
+assert.deepEqual(doing(still), [true, 1.25, 1.5, 0, false, 0])
+still.conn.disconnect(); await settle()
 // A server from before sprints built up gives one speed.
 const flat = await player('F', 'join', rushes)
 assert.deepEqual(flat.sprint, {rows: [{speed: 6, recovery: 350_000, builds: false, sprint: 0, acceleration: 0, juke: 0, turnRate: 0}]})

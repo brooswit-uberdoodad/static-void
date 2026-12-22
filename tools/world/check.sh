@@ -118,6 +118,11 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/CombatEventsCheck.exe" \
   tools/world/CombatEventsCheck.cs "$rt/CombatEvents.cs" "$rt/StaticVoidSessionContracts.cs"
 "$data/MonoBleedingEdge/bin/mono" "$out/CombatEventsCheck.exe"
+# Moving as heard: feet by the distance covered, takeoffs, landings, ledges and climbs, the same told as a player, this one or an NPC.
+"$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/MovementEventsCheck.exe" \
+  tools/world/MovementEventsCheck.cs "$rt/MovementEvents.cs" "$rt/CombatEvents.cs" "$rt/StaticVoidBodies.cs" "$rt/StaticVoidWalk.cs" \
+  "$rt/StaticVoidSessionContracts.cs"
+"$data/MonoBleedingEdge/bin/mono" "$out/MovementEventsCheck.exe"
 # Distant land as drawn: no cracks between tiles, no jumps when the view moves, the chunks' hole and riser.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/FarMeshCheck.exe" \
   tools/world/FarMeshCheck.cs "$rt/FarMesh.cs"
