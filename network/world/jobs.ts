@@ -17,8 +17,13 @@
 //
 // They keep their job until they die. A place somebody leaves is open again.
 //
+// Who holds the town, and what with: guards and militia stay and defend it, and
+// soldiers are the ones who raid. Training any of the three takes gold. Guards
+// and soldiers take metal as well; militia have wooden clubs, and never do. So a
+// town has somebody to defend it before it has smelted anything.
+//
 // Pure: no tables. townsfolk.ts keeps the rows, and asks here.
-import {covers, plus, type Price} from './ledger';
+import {covers, parts, plus, type Price, type Resource} from './ledger';
 
 /** What each kind of job does; whoever adds one says all of it here, and nobody
  * asks for a role by name to find out. */
@@ -28,13 +33,15 @@ interface Role {
   raids: boolean;        // goes out to a rival; who fights as well counts towards the size of a raid
   mends: boolean;        // sees to the hurt
   purse: 'town' | 'war'; // whose stock pays for them: what is put by for soldiers, or the rest
+  takes?: readonly Resource[]; // what learning it always costs some of (noJob)
+  spares?: readonly Resource[]; // and what it never does
 }
 export const ROLES = {
   folk: {works: false, fights: false, raids: false, mends: false, purse: 'town'},
   worker: {works: true, fights: false, raids: false, mends: false, purse: 'town'},
-  guard: {works: false, fights: true, raids: false, mends: false, purse: 'war'},
-  militia: {works: false, fights: true, raids: false, mends: false, purse: 'war'},
-  soldier: {works: false, fights: true, raids: true, mends: false, purse: 'war'},
+  guard: {works: false, fights: true, raids: false, mends: false, purse: 'war', takes: ['gold', 'metal']},
+  militia: {works: false, fights: true, raids: false, mends: false, purse: 'war', takes: ['gold', 'wood'], spares: ['metal']},
+  soldier: {works: false, fights: true, raids: true, mends: false, purse: 'war', takes: ['gold', 'metal']},
   healer: {works: false, fights: false, raids: true, mends: true, purse: 'war'}
 } as const satisfies Record<string, Role>;
 export type JobRole = keyof typeof ROLES;
@@ -50,8 +57,13 @@ export interface Job {
   needs?: string[];      // other buildings it takes
   cost: Price;
   seconds: number;       // to learn it, once there and paid for
-  places?: number;       // how many may hold it for each such building in use; as many as there are townsfolk if not said
+  places?: number;       // how many may hold it for each such building in use; as many as its share allows if not said
   share?: number;        // how many of these for each of the others in arms (default 1)
+}
+/** Why a town with townsfolk can't offer this job at its price, if it can't. */
+export function noJob({role, cost}: Pick<Job, 'role' | 'cost'>): string | undefined {
+  const {takes = [], spares = []}: Role = ROLES[role], lacks = takes.find(r => !cost[r]), has = spares.find(r => cost[r]);
+  return lacks ? 'is a ' + role + ', and must cost some ' + lacks : has ? 'is a ' + role + ', and must cost no ' + has : undefined;
 }
 /** How a town with townsfolk goes about it (towns.ts TownsDef folk). */
 export interface FolkDef {
@@ -79,15 +91,19 @@ export function openings(h: Hiring, building: string): Job[] {
     h.count(j.creature) < (j.places ?? Infinity) * h.stands(j.at);
   const part = (j: Job) => h.count(j.creature) / (j.share ?? 1);
   const works = (j: Job) => ROLES[j.role].works, workers = h.jobs.filter(works).reduce((n, j) => n + h.count(j.creature), 0);
-  // Nobody gets a whole share ahead of those the town has fewest of, so what is put by adds up for the dearer ones.
-  const arms = h.jobs.filter(j => !works(j) && open(j)), fewest = Math.min(Infinity, ...arms.map(part));
   const armed = h.jobs.filter(j => inArms(j.role)).reduce((n, j) => n + h.count(j.creature), 0);
-  const pays = (j: Job) => covers(h.purse[ROLES[j.role].purse], j.cost);
+  const purse = (j: Job) => h.purse[ROLES[j.role].purse], pays = (j: Job) => covers(purse(j), j.cost);
+  // Nobody gets a whole share ahead of those the town has fewest of, so what is put by adds up for the dearer ones.
+  // But only where it does: whoever wants something this one doesn't cost, metal say, is no nearer to it for their
+  // waiting. Then they may go on past their share, up to the places there are; a job that says none keeps to it.
+  const arms = h.jobs.filter(j => !works(j) && open(j)), fewest = (of: Job[]) => Math.min(Infinity, ...of.map(part));
+  const saving = (o: Job, j: Job) => parts(o.cost).every(([r, n]) => (purse(o)[r] ?? 0) >= n || !!j.cost[r]);
+  const due = (j: Job) => part(j) < fewest(j.places === undefined ? arms : arms.filter(o => saving(o, j))) + 1;
   const wanted = (j: Job) => {
-    if (!works(j)) return workers >= h.hands && part(j) < fewest + 1;
+    if (!works(j)) return workers >= h.hands && due(j);
     if (workers < h.hands) return true;
     // Past the hands it cannot do without, turn and turn about with those in arms, where any of them can be had.
-    return workers < h.workers && (workers <= armed || !arms.some(pays));
+    return workers < h.workers && (workers <= armed || !arms.some(j => due(j) && pays(j)));
   };
   return h.jobs.filter(j => j.at === building && open(j) && wanted(j) && pays(j))
     .sort((a, b) => Number(works(b)) - Number(works(a)) || part(a) - part(b) || h.jobs.indexOf(a) - h.jobs.indexOf(b));

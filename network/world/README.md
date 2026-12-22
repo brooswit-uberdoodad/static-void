@@ -1331,7 +1331,7 @@ the units of a town:
 
 ```json
 {"creature": "ember-guard", "role": "guard", "at": "guardhouse", "places": 2,
- "cost": {"gold": 20}, "seconds": 10, "needs": ["barracks"], "share": 1}
+ "cost": {"gold": 20, "metal": 2}, "seconds": 10, "needs": ["barracks"], "share": 1}
 ```
 
 - `role` is one of `folk`, `worker`, `guard`, `militia`, `soldier` and `healer`.
@@ -1349,8 +1349,15 @@ it until they die, and then the place is open again.
 `openings` gives a building's jobs in the order they are filled. Until a town has its
 first `hands` workers nobody takes another job; after that whoever is furthest behind
 their share comes first, and more workers turn and turn about with those in arms.
-Guards and militia are paid from what is put by for soldiers, and stay when a raid
-goes. Militia with a club cost wood; what a soldier's metal costs is the pack's to say.
+What is put by adds up for the dearer ones, and those ahead of their share wait for it.
+They don't wait for whoever lacks something they don't cost themselves: a town without
+metal goes on taking militia, up to their `places`.
+
+Guards and militia hold the town and stay when a raid goes; soldiers are who raids. All
+three are paid from what is put by for soldiers, and all three cost gold. Guards and
+soldiers cost metal as well. Militia have wooden clubs: they cost wood, and never metal.
+How much is the pack's to say, and `noJob` says what is wrong with a price that breaks this.
+
 `raises` tells a home when to raise one more: a bed free, nobody much without a job, and
 food for it, with the next one's food kept by once there are two workers, so that a town
 that loses everybody can start again. `jobs.test.cjs` checks all of it.

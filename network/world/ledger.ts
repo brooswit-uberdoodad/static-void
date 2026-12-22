@@ -20,9 +20,10 @@ export const stock = (p: Price = {}): Stock => each(r => p[r] ?? 0);
 export const plus = (a: Price, b: Price, times = 1): Stock => each(r => (a[r] ?? 0) + (b[r] ?? 0) * times);
 /** What is left once that is taken away, and none of what there is too little of. */
 export const less = (a: Price, b: Price): Stock => each(r => Math.max(0, (a[r] ?? 0) - (b[r] ?? 0)));
-/** Whether there is all of a price, with this much left over besides. */
+/** Whether there is all of a price, with this much left over besides: of every
+ * resource that is to be left, those the price has none of too. */
 export const covers = (have: Price, price: Price, over: Price = {}): boolean =>
-  RESOURCES.every(r => !price[r] || (have[r] ?? 0) >= price[r]! + (over[r] ?? 0));
+  RESOURCES.every(r => (have[r] ?? 0) >= (price[r] ?? 0) + (over[r] ?? 0));
 /** Of each resource the least and the most any of these has. */
 export const least = (a: Price, b: Price): Stock => each(r => Math.min(a[r] ?? 0, b[r] ?? 0));
 export const most = (...all: Price[]): Stock => each(r => Math.max(0, ...all.map(p => p[r] ?? 0)));
