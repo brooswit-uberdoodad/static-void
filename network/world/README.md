@@ -606,6 +606,14 @@ build. The pack never carries code; the generators stay in the engine.
   `encounterRequest` maps to `'world'` (choice 100 in the default rules) moves
   the whole room to the next seed: chunks regenerate, everyone returns to the
   start and the creature is placed again. A new host starts on the first seed.
+  A room keeps the seed it is on (`room.seed`), so changing the list moves
+  nobody: only a new host or a switch reads the new one, and both clear the
+  room's saved places, items and creature with its ground.
+* `formerSeeds`: optional. Rooms saved before `room.seed` existed kept only
+  their place in the list. When the list changes on a server that has such
+  rooms, give the list as it was; every one of them must still be in `seeds`,
+  and no landscape profile may cover them. `upgrade.test.cjs` publishes a new
+  list over rooms in use.
 * `terrain`: amplitude and scale of the seeded gradient field. With a
   `profile` some or all seeds get a landscape instead
   ([Coast to summit](#coast-to-summit-sea-mountains-and-distant-land)).
@@ -858,7 +866,9 @@ the detailed chunks.
 
 * **Old worlds stay as they are.** Without `profile`, or on a seed that its
   `seeds` leaves out (no `seeds` means every seed), the world and its chunk
-  payloads are byte for byte what they were. `version` names the landscape's
+  payloads are byte for byte what they were. To put coast seeds at the front of
+  the list of a game that is already running, also give `formerSeeds`, so rooms
+  in use stay on the ground they have. `version` names the landscape's
   rules: a change that would move the ground of a published world gets a new
   number, and the old one keeps working.
 * **The land** (`land.ts`) is a function of the seed alone. Islands stand on a

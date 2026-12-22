@@ -9,7 +9,8 @@ const ts = require('typescript')
 if (!String.prototype.toHexString)
   Object.defineProperty(String.prototype,'toHexString',{value(){return String(this)}})
 
-module.exports = function testModule(out) {
+// tables: another build's, to go on with what it saved, as a publish does.
+module.exports = function testModule(out, tables) {
   // autoInc: an inserted key of 0n takes the next number, as SpacetimeDB does.
   const rows = (name, autoInc) => {
     const data = new Map()
@@ -30,7 +31,7 @@ module.exports = function testModule(out) {
     attack:rows('key'),attackClock:rows('roomId'),crescent:rows('id'),
     npcBody:rows('key'),allegiance:rows('key'),grudge:rows('key'),shotBy:rows('id'),
     camp:rows('key'),campUnit:rows('key'),campClock:rows('roomId'),
-    vista:rows('identity'),farLand:rows('key'),farClock:rows('roomId'),farNext:rows('roomId')}
+    vista:rows('identity'),farLand:rows('key'),farClock:rows('roomId'),farNext:rows('roomId'),...tables}
   const last = (...args)=>args.at(-1)
   const column = new Proxy({}, {get:()=>()=>column})
   const server = {

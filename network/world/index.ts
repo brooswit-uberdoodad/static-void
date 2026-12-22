@@ -6,7 +6,7 @@
 // a person or an AI says what to do. Landed hits may flinch, stagger or knock
 // down their target (impact.ts).
 import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx} from 'spacetimedb/server';
-import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, waterOf, towersOf, surfaceOf, heightAt, reach, rooms, seedFor, spawnsIn, camps, campSites, viewFor, farTile} from './survey';
+import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, waterOf, towersOf, surfaceOf, heightAt, reach, rooms, seeds, seedFor, formerSeedFor, spawnsIn, camps, campSites, viewFor, farTile} from './survey';
 import {farTiles, farKey, farReach, centreOf, viewCells, takeTurns} from './horizon';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, canWalk, spot} from './character';
@@ -160,9 +160,12 @@ const entityClock = table({name:'entity_clock', public:false}, {
 const reaction = table({name:'reaction', public:false}, {
   roomId:t.string().primaryKey(), target:t.identity(), armedAt:t.u64()
 });
-// Which of the world pack's seeds a room is on. No row means the first.
+// Which seed a room is on, and how many switches past the pack's first for it.
+// The seed itself is kept, so a new list in the pack changes no room in use:
+// only a new host or a switch reads the list. seed -1 (a row from before this
+// was kept) or no row: the place seedIndex, or the first, in the former list.
 const room = table({name:'room', public:false}, {
-  roomId:t.string().primaryKey(), seedIndex:t.u32().name('seed_index')
+  roomId:t.string().primaryKey(), seedIndex:t.u32().name('seed_index'), seed:t.i64().default(-1n)
 });
 // Where each player really stands, between cell centres (walk.ts). explorer
 // and player keep the cell this position is in, so everything that works in
@@ -696,12 +699,19 @@ function dropNpc(ctx:Context, key:string) {
   if (Number(ctx.db.strike.count()) > 0) clearStrikes(ctx, npcKey(key));
 }
 
+// The seed a room is on now. Everything asks here, never the pack's list.
+function seedOf(ctx:Context, roomId:string):number {
+  const row = ctx.db.room.roomId.find(roomId);
+  return row && row.seed >= 0n ? Number(row.seed) : formerSeedFor(roomId, row?.seedIndex ?? 0);
+}
+
 // Put a room on one of the pack's seeds. Its chunks belong to the old seed.
-// No row means the first seed, so a room that never switched keeps no row.
 function setSeed(ctx:Context, roomId:string, seedIndex:number) {
   const row = ctx.db.room.roomId.find(roomId);
-  if ((row?.seedIndex ?? 0) === seedIndex) return;
-  if (row) ctx.db.room.roomId.update({roomId,seedIndex}); else ctx.db.room.insert({roomId,seedIndex});
+  const before = seedOf(ctx, roomId), seed = seedFor(roomId, seedIndex);
+  const next = {roomId, seedIndex, seed:BigInt(seed)};
+  if (row) ctx.db.room.roomId.update(next); else ctx.db.room.insert(next);
+  if ((row?.seedIndex ?? 0) === seedIndex && before === seed) return;
   for (const c of [...ctx.db.chunk.iter()]) if (c.roomId===roomId) ctx.db.chunk.key.delete(c.key);
   for (const n of [...ctx.db.npc.iter()]) if (n.roomId===roomId) dropNpc(ctx, n.key);
 }
@@ -709,7 +719,7 @@ function setSeed(ctx:Context, roomId:string, seedIndex:number) {
 // All writes, including eviction, share the position transaction. Two rooms
 // times four players times nine rows is the absolute residency limit.
 function update(ctx:Context, roomId:string, budget:number) {
-  const seed = seedFor(roomId, ctx.db.room.roomId.find(roomId)?.seedIndex ?? 0);
+  const seed = seedOf(ctx, roomId);
   const delta = reconcile(roomId,seed,ctx.db.explorer.iter(),ctx.db.chunk.iter(),budget);
   for (const key of delta.remove) ctx.db.chunk.key.delete(key);
   for (const row of delta.add) ctx.db.chunk.insert(row);
@@ -1606,7 +1616,10 @@ function hitCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy) {
 // Move the whole room to the pack's next seed: new terrain and structures for
 // everyone in it, all back at the origin, and a fresh creature on the new ground.
 function nextWorld(ctx:Context, roomId:string, actor:Player, sequence:number) {
-  const seedIndex = (ctx.db.room.roomId.find(roomId)?.seedIndex ?? 0) + 1;
+  // The next on the list that isn't this one: a former list may have had it elsewhere.
+  const now = seedOf(ctx, roomId);
+  let seedIndex = (ctx.db.room.roomId.find(roomId)?.seedIndex ?? 0) + 1;
+  for (let i=1; i < seeds.length && seedFor(roomId, seedIndex) === now; i++) seedIndex++;
   setSeed(ctx, roomId, seedIndex >= 0xffffffff ? 0 : seedIndex);
   for (const row of [...ctx.db.lastTile.iter()]) if (row.roomId===roomId) ctx.db.lastTile.delete(row);
   ctx.db.reaction.roomId.delete(roomId);
@@ -2539,7 +2552,7 @@ function freeCells(ctx:Context, roomId:string, scene:Scene, self = '') {
 // camp whose ground isn't loaded waits until it is; waves never add up.
 function sendWaves(ctx:Context, roomId:string, scene:Scene) {
   const now = ctx.timestamp.microsSinceUnixEpoch;
-  for (const {camp:def, structure, muster} of campSites(seedFor(roomId, ctx.db.room.roomId.find(roomId)?.seedIndex ?? 0))) {
+  for (const {camp:def, structure, muster} of campSites(seedOf(ctx, roomId))) {
     const key = roomId+'/'+def.name;
     const row = ctx.db.camp.key.find(key) ??
       ctx.db.camp.insert({key, roomId, name:def.name, nextAt:now + micros(def.first ?? def.every), sent:0});
@@ -2791,7 +2804,7 @@ export const farTurn = db.reducer({onSchedule:farClock}, {clock:farClock.rowType
     throw new SenderError('server timer only');
   const {roomId} = clock;
   if (ctx.db.farClock.roomId.find(roomId)?.scheduledId !== clock.scheduledId) return;
-  const seed = seedFor(roomId, ctx.db.room.roomId.find(roomId)?.seedIndex ?? 0);
+  const seed = seedOf(ctx, roomId);
   // Players take turns, across ticks too: however many wait, and however long
   // one view stays unfinished, each gets every nth tile.
   const wanting = new Map([...ctx.db.vista.iter()].filter(v=>v.roomId===roomId).map(v=>[v.identity.toHexString(),
