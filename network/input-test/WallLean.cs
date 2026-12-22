@@ -38,7 +38,9 @@ partial class Dispatch
         Lean(uri, " straight into a corner", inner, side, side, 45, 0, turned: true);
         Lean(uri, " a wall out of reach", east, side - .1, 0, 0, 0);
         Lean(uri, " no wall", none, 0, 0, 0, 0);
-        Lean(uri, " jump not held", east, side, 0, 0, 0, held: false);
+        Lean(uri, " Shift not held", east, side, 0, 0, 0, held: false);
+        Lean(uri, " only Space held", east, side, 0, 0, 0, held: false, space: true);
+        Lean(uri, " Space held too", east, side, 0, 0, most, space: true);
         Lean(uri, " on the ground", east, side, 0, 0, 0, y: 0, vy: 0, ticks: 0);
         Lean(uri, " the time used up", east, side, 0, 0, 0, used: 60);
         Lean(uri, " a game without wallruns", east, side, 0, 0, 0, seconds: 0);
@@ -51,14 +53,14 @@ partial class Dispatch
 
         // Held, let go, held again, and used up: it follows, with no jump on screen.
         LeanStart(east, side, 0, 0, 20, 4, 25, 0, 3);
-        Input.held.Add(KeyCode.Space);
+        Input.held.Add(KeyCode.LeftShift);
         float worst = 0, before = 0;
         Action<int> frames = n => { for (int i = 0; i < n; i++) { LeanFrame(); worst = Math.Max(worst, Math.Abs(lean.Roll - before)); before = lean.Roll; } };
         frames(30); float on = lean.Roll;
-        Input.held.Remove(KeyCode.Space); frames(30); float off = lean.Roll;
-        Input.held.Add(KeyCode.Space); frames(18); float again = lean.Roll;
+        Input.held.Remove(KeyCode.LeftShift); frames(30); float off = lean.Roll;
+        Input.held.Add(KeyCode.LeftShift); frames(18); float again = lean.Roll;
         frames(120);
-        Check(uri + " comes and goes with the held jump", on > most * .9f && off < most * .1f && again > most * .6f, on + " " + off + " " + again);
+        Check(uri + " comes and goes with the held Shift", on > most * .9f && off < most * .1f && again > most * .6f, on + " " + off + " " + again);
         Check(uri + " goes when the time is used up", Used() == 60 && lean.Roll == 0, "used=" + Used() + " roll=" + lean.Roll);
         Check(uri + " never more than a degree and a half in a frame", worst < 1.5f, "most=" + worst);
 
@@ -67,7 +69,7 @@ partial class Dispatch
         foreach (int way in new[] { 1, -1 })
         {
             LeanStart(way > 0 ? east : west, side * way, 0, 0, 20, 4, 0, 0, 3);
-            Input.held.Add(KeyCode.Space); worst = before = 0;
+            Input.held.Add(KeyCode.LeftShift); worst = before = 0;
             frames(30); on = lean.Roll; int ran = Used();
             Stance(player.session, true); frames(3); again = lean.Roll; frames(60); off = lean.Roll;
             Check(uri + " a weapon drawn on a wallrun ends it, " + way, on * way > most * .9f && again * way < on * way && off == 0 && Used() - ran <= 1 && Kick() == 0,
@@ -79,16 +81,16 @@ partial class Dispatch
         // Along a wall that ends, round nothing: back to level. And turning all the
         // way round in a corner, no step bigger than the turn accounts for.
         LeanStart((x, z) => x == 1 && z < 3, side, 0, 0, 5, 4, 0, 0, 3);
-        Input.held.Add(KeyCode.Space); Input.vertical = 1; frames(20); on = lean.Roll; frames(80);
+        Input.held.Add(KeyCode.LeftShift); Input.vertical = 1; frames(20); on = lean.Roll; frames(80);
         Check(uri + " goes when the wall ends", on > most * .8f && Field("z") > 3 && lean.Roll == 0, on + " z=" + Field("z") + " roll=" + lean.Roll);
         LeanStart(inner, side, side, 0, 6, 4, 0, 0, 3);
-        Input.held.Add(KeyCode.Space); frames(30); worst = 0;
+        Input.held.Add(KeyCode.LeftShift); frames(30); worst = 0;
         Input.mouseX = 1.5f; frames(120); Input.mouseX = 0;
         Check(uri + " steady turning about in a corner", worst < 1 && Used() < 60, "most=" + worst + " used=" + Used());
 
         // What puts it back: at once on leaving, on losing the window or being
         // switched off, and eased when down or cut off.
-        Action up = () => { LeanStart(east, side, 0, 0, 3, 4, 0, 0, 3); Input.held.Add(KeyCode.Space); for (int i = 0; i < 30; i++) LeanFrame(); };
+        Action up = () => { LeanStart(east, side, 0, 0, 3, 4, 0, 0, 3); Input.held.Add(KeyCode.LeftShift); for (int i = 0; i < 30; i++) LeanFrame(); };
         Func<bool> level = () => lean.Roll == 0 && Math.Abs(player.transform.up.x) < 1e-6 && Math.Abs(player.transform.up.y - 1) < 1e-6;
         up(); Check(uri + " leant before each of these", !level() && lean.Roll > most * .9f);
         player.ResetNetworkInput(); Check(uri + " level on leaving", level());
@@ -149,7 +151,7 @@ partial class Dispatch
     static int Whole(string field) => Convert.ToInt32(typeof(StaticVoidFirstPerson).GetField(field, BindingFlags.NonPublic | BindingFlags.Instance).GetValue(player));
 
     static void Lean(string uri, string label, Func<int, int, bool> walls, double x, double z, float yaw, float want, double y = 3, double vy = 4,
-        bool held = true, int used = 0, double seconds = 3, int grip = 0, bool duck = false, int ticks = 14, bool predict = true, bool turned = false, bool drawn = false)
+        bool held = true, int used = 0, double seconds = 3, int grip = 0, bool duck = false, int ticks = 14, bool predict = true, bool turned = false, bool drawn = false, bool space = false)
     {
         float most = player.wallLean;
         var runs = new List<string>[2];
@@ -159,10 +161,11 @@ partial class Dispatch
         {
             player.wallLean = run == 0 ? most : 0;
             LeanStart(walls, x, z, yaw, y, vy, used, grip, seconds);
-            if (held) Input.held.Add(KeyCode.Space);
+            if (held) Input.held.Add(KeyCode.LeftShift);
+            if (space) Input.held.Add(KeyCode.Space);
             if (duck) Input.held.Add(KeyCode.C);
             if (drawn) Stance(player.session, true);
-            // On the ground a held jump leaves it: only the keys' first look counts there.
+            // On the ground nothing is sent for a held Shift: only the keys' first look counts there.
             if (ticks == 0) { Call("Follow"); Check(uri + label + " leans nowhere", (float)typeof(StaticVoidFirstPerson).GetMethod("WallLean",
                 BindingFlags.NonPublic | BindingFlags.Instance).Invoke(player, null) == 0); break; }
             // A grip kept by hand: what the server's row says is what counts.

@@ -122,13 +122,14 @@ namespace StaticVoid
         /// (over 0 seconds).
         public bool CanWallrun => wallrun.seconds > 0;
         public StaticVoidWallrunRule WallrunRule => wallrun;
-        /// Whether this player is sprinting or still recovering from it. The
+        /// Whether this player is sprinting or wallrunning, or still recovering
+        /// from it, where characters sprint. The
         /// server refuses their attacks, bashes and guard until it is over and
         /// keeps none of them for later, so meanwhile SendSwing, SendWindUp,
         /// SendShoot, SendBash and the primary action send nothing and HoldGuard
         /// waits. A game checks this before it takes the next action number.
         public bool Winded => Time.time < windedUntil;
-        // This client just sent a sprinting tick (StaticVoidFirstPerson). One
+        // This client just sent a sprinting or wallrunning tick (StaticVoidFirstPerson). One
         // tick longer than the server's own time, so that an action sent as it
         // ends doesn't arrive a moment early.
         internal void Sprinted()
@@ -276,7 +277,8 @@ namespace StaticVoid
         /// act is StaticVoidWalk.Jump on the tick the jump is pressed,
         /// StaticVoidWalk.Duck while crouch is held, StaticVoidWalk.Hold
         /// while jump is held and StaticVoidWalk.Sprint while sprinting (only
-        /// where CanSprint); the input may be still.
+        /// where CanSprint) or, in the air, while the run key is held (only
+        /// where CanWallrun); the input may be still.
         public void SendStep(uint sequence, int mx, int mz, int act)
         {
             if (!bridgeConnected || sequence == 0 || !StaticVoidWalk.ValidAct(act) ||

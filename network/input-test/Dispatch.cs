@@ -509,7 +509,7 @@ partial class Dispatch
         session.world = world;
     }
 
-    // Beside the wall at x = -3 with Space held and no way pressed: each tick is
+    // Beside the wall at x = -3 with Shift held and no way pressed: each tick is
     // predicted as the server runs it (StaticVoidWalk.Move, WalkParity.cs), from
     // whatever its row says is used of the time, in one go or replayed.
     static void Wallrun(string uri,StaticVoidRoomSession session)
@@ -524,7 +524,7 @@ partial class Dispatch
         bool free = true;
         Action<int,int,int> does = (mx, mz, act) => StaticVoidWalk.Move(ref body.x, ref body.z, ref body.y, ref body.vy, ref body.crouch, ref body.grip, ref body.wallran, ref body.kick,
             mx, mz, act, (x, z) => x == -3, (x, z) => null, free, 0, null, has);
-        Action tick = () => does(0, 0, StaticVoidWalk.Hold);
+        Action tick = () => does(0, 0, StaticVoidWalk.Sprint);
         Func<uint,uint,StaticVoidMotionFrame> row = (sequence, jump) => {
             var frame = Row(session,body.x,body.z,sequence,jump);
             frame.rows[1].y = body.y; frame.rows[1].vy = body.vy; frame.rows[1].wallran = body.wallran; frame.rows[1].kick = body.kick;
@@ -539,17 +539,22 @@ partial class Dispatch
             Call("Follow");
         };
         Input.vertical = 0;
-        Input.held.Add(KeyCode.Space);
+        Input.held.Add(KeyCode.LeftShift);
         uint s = 0;
         Action<string,int> run = (label, ticks) => {
             for (int i = 0; i < ticks; i++) {
-                Step(uri+label+" "+i,yaw:0,sequence:++s,mx:0,mz:0,act:StaticVoidWalk.Hold);
+                Step(uri+label+" "+i,yaw:0,sequence:++s,mx:0,mz:0,act:StaticVoidWalk.Sprint);
                 tick();
                 Check(uri+label+" as the server "+i, same(), both());
             }
         };
+        // A game that wallruns and doesn't sprint, till further down.
+        session.ApplySprint(new StaticVoidSprintFrame { rows = new StaticVoidSprintRule[0] });
         put(3,2,0,11);
-        run(" an older server's wall is only a wall",6);
+        for (int i = 0; i < 6; i++) {
+            Step(uri+" an older server's wall is only a wall "+i,yaw:0,sequence:++s,mx:0,mz:0,act:0); does(0, 0, 0);
+            Check(uri+" and a held Shift nothing "+i, same(), both());
+        }
         Check(uri+" and uses nothing", body.wallran == 0);
         session.ApplyWallrun(new StaticVoidWallrunFrame { rows = new StaticVoidWallrunRule[0] });
         Check(uri+" no row, no wallrun", !session.CanWallrun);
@@ -560,9 +565,9 @@ partial class Dispatch
         run(" wallruns",4);
         Check(uri+" and uses its time", body.wallran == 4);
         // The server has applied two of the next five: the rest are replayed from its row.
-        for (int i = 0; i < 2; i++) { Step(uri+" ahead "+i,yaw:0,sequence:++s,mx:0,mz:0,act:StaticVoidWalk.Hold); tick(); }
+        for (int i = 0; i < 2; i++) { Step(uri+" ahead "+i,yaw:0,sequence:++s,mx:0,mz:0,act:StaticVoidWalk.Sprint); tick(); }
         var applied = row(s,12);
-        for (int i = 0; i < 3; i++) { Step(uri+" further ahead "+i,yaw:0,sequence:++s,mx:0,mz:0,act:StaticVoidWalk.Hold); tick(); }
+        for (int i = 0; i < 3; i++) { Step(uri+" further ahead "+i,yaw:0,sequence:++s,mx:0,mz:0,act:StaticVoidWalk.Sprint); tick(); }
         session.ApplyMotion(applied);
         Call("Follow");
         Check(uri+" replays a wallrun from the server's row", same() && body.wallran == 9, both());
@@ -574,6 +579,27 @@ partial class Dispatch
         Call("Follow");
         Check(uri+" takes the server's word for the time used", same() && body.wallran == 20, both());
         run(" falls as ever once it is used up",3);
+        // Either Shift does it, crouched or going somewhere too, and Space alone
+        // does nothing there; nor is a leap lost or made by letting go of Space.
+        Action<string,KeyCode[],float,int> keyed = (label, keys, forward, act) => {
+            Input.held.Clear(); foreach (var key in keys) Input.held.Add(key); Input.vertical = forward;
+            int mz = forward > 0 ? 1000 : 0;
+            for (int i = 0; i < 3; i++) {
+                Step(uri+label+" "+i,yaw:0,sequence:++s,mx:0,mz:mz,act:act); does(0, mz, act);
+                Check(uri+label+" as the server "+i, same(), both());
+            }
+        };
+        s = 0; put(6,-1,0,40);
+        keyed(" Space beside a wall",new[] { KeyCode.Space },0,StaticVoidWalk.Hold);
+        Check(uri+" which is no wallrun", body.wallran == 0);
+        keyed(" the right Shift",new[] { KeyCode.RightShift },0,StaticVoidWalk.Sprint);
+        keyed(" Shift with Space held too",new[] { KeyCode.LeftShift, KeyCode.Space },0,StaticVoidWalk.Sprint | StaticVoidWalk.Hold);
+        keyed(" Shift crouched",new[] { KeyCode.LeftShift, KeyCode.C },0,StaticVoidWalk.Sprint | StaticVoidWalk.Duck);
+        Check(uri+" which are", body.wallran == 9);
+        s = 0; put(6,-1,0,41);
+        keyed(" Shift along it",new[] { KeyCode.LeftShift },1,StaticVoidWalk.Sprint);
+        Check(uri+" where nobody sprints", body.wallran == 3 && !session.CanSprint && !session.Winded);
+        Input.held.Clear(); Input.held.Add(KeyCode.LeftShift); Input.vertical = 0;
         // Somewhere new in mid-air, as a page that comes back finds it.
         s = 0; put(6,-1,17,13);
         run(" goes on with what the row leaves",5);
@@ -583,11 +609,11 @@ partial class Dispatch
         Check(uri+" which gives it back", body.vy == 0 && body.wallran == 0, both());
         // Letting go on the way out only drops it, until the server says how it leaps.
         Action<string> away = label => {
-            Input.held.Remove(KeyCode.Space); Input.vertical = 1;
+            Input.held.Remove(KeyCode.LeftShift); Input.vertical = 1;
             Step(uri+label,yaw:90,sequence:++s,mx:1000,mz:0,act:0); does(1000, 0, 0);
             Check(uri+label+" as the server", same(), both());
         };
-        Action<string> hold = label => { Input.held.Add(KeyCode.Space); Input.vertical = 0; run(label,3); };
+        Action<string> hold = label => { Input.held.Add(KeyCode.LeftShift); Input.vertical = 0; run(label,3); };
         rule.seconds = 3; has.Ticks = 60;
         session.ApplyWallrun(new StaticVoidWallrunFrame { rows = new[] { rule } });
         s = 0; put(6,-1,0,15);
@@ -611,6 +637,27 @@ partial class Dispatch
         session.ApplyMotion(applied); Call("Follow");
         Check(uri+" replays a leap once", same() && body.wallran == 23, both());
         for (int i = 0; i < 6; i++) away(" to the end of it "+i);
+        // Space let go on the way out, with Shift still held, leaps off nothing.
+        s = 0; put(6,-1,0,42);
+        Input.held.Add(KeyCode.LeftShift); Input.vertical = 0;
+        keyed(" with Space held as well",new[] { KeyCode.LeftShift, KeyCode.Space },0,StaticVoidWalk.Sprint | StaticVoidWalk.Hold);
+        Input.held.Remove(KeyCode.Space); Input.vertical = 1;
+        Step(uri+" Space let go on the way out",yaw:90,sequence:++s,mx:1000,mz:0,act:StaticVoidWalk.Sprint); does(1000, 0, StaticVoidWalk.Sprint);
+        Check(uri+" which is no leap", same() && body.wallran == 3 && body.vy < 0, both());
+        away(" and then Shift"); Check(uri+" which is one", body.wallran == 23 && body.vy > 6, both());
+        // Where characters sprint, neither the run nor the time after it leaves a hand free to attack.
+        session.ApplySprint(new StaticVoidSprintFrame { rows = new[] { new StaticVoidSprintRule { speed = 6, recovery = 350000 } } });
+        s = 0; Time.time += 5; put(6,-1,0,43);
+        keyed(" Space where characters sprint",new[] { KeyCode.Space },0,StaticVoidWalk.Hold);
+        Check(uri+" leaves the hands free", !session.Winded);
+        keyed(" Shift where characters sprint",new[] { KeyCode.LeftShift },0,StaticVoidWalk.Sprint);
+        Check(uri+" doesn't, on the wall", session.Winded && body.wallran == 3);
+        Time.time += .3f; Check(uri+" nor just after", session.Winded); Time.time += .2f; Check(uri+" and does later", !session.Winded);
+        put(20,-1,60,44); s = 0;
+        keyed(" Shift with the time used up",new[] { KeyCode.LeftShift },0,StaticVoidWalk.Sprint);
+        Check(uri+" takes nothing", !session.Winded && body.wallran == 60);
+        session.ApplySprint(new StaticVoidSprintFrame { rows = new StaticVoidSprintRule[0] });
+        Input.held.Clear();
         // A row that leaves a second and no more: it lets go and nothing else.
         body = new StaticVoidBodies.Walker { x = beside, y = 6, vy = -1, wallran = 40, kick = StaticVoidWalk.Kick * 4 };
         s = 0; player.ResetNetworkInput(); session.ApplyMotion(row(0,18)); Call("Follow");
@@ -635,13 +682,14 @@ partial class Dispatch
         // without a wallrun, and the rest are replayed that way.
         s = 0; put(6,-1,0,22);
         hold(" before word of it"); free = false; tick(); tick(); applied = row(s + 2,22);
-        for (int i = 0; i < 3; i++) Step(uri+" without word of it "+i,yaw:0,sequence:++s,mx:0,mz:0,act:StaticVoidWalk.Hold);
+        for (int i = 0; i < 3; i++) Step(uri+" without word of it "+i,yaw:0,sequence:++s,mx:0,mz:0,act:StaticVoidWalk.Sprint);
         Check(uri+" runs on until then", Used() == 6);
         tick(); drawn(true); session.ApplyMotion(applied); Call("Follow");
         Check(uri+" and then stops where the server has", same() && body.wallran == 3, both());
         drawn(false);
         Input.held.Clear();
         Input.vertical = 1;
+        session.ApplySprint(new StaticVoidSprintFrame { rows = new[] { new StaticVoidSprintRule { speed = 6, recovery = 350000 } } });
         session.world = world;
         player.ResetNetworkInput();
         session.ApplyMotion(Row(session,0,0,0));

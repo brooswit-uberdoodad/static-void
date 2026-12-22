@@ -8,7 +8,8 @@
 //   2. what a client is told (sprint_rules, sprint_skills, my_sprint) lands it
 //      in the same place, from the start or from any tick in between;
 //   3. letting go, standing, a knockdown, silence and leaving end it;
-//   4. no attack during it or in the recovery after it, however fast it is;
+//   4. no attack during it or in the recovery after it, however fast it is, nor
+//      in a wallrun on the same key;
 //   5. numbers a game or a pack may not have are refused as the module loads.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/rush.test.cjs [CASES_OUT]
 // CASES_OUT, if given, receives ticks the C# StaticVoidBodies.Run must match
@@ -52,7 +53,7 @@ const BUILDS=`export const sprint = {recoveryMicros:${RECOVERY}n};`
 const PLAYERS={sprint:1,acceleration:0,juke:0}, ZERO={sprint:0,acceleration:0,juke:0}, MOST={sprint:10,acceleration:10,juke:10}
 const game=build('on',BUILDS+' export const skills = {sprint:1, wallrun:3};',{ember:{skills:{sprint:1,wallrun:3}}})
 const {walk,bodies}=game
-const {move,quantize,heading,turn,rampSeconds,turnLoss,sprintTop,farthest,sprinted,cellOf,topOf,heightOf,
+const {move,quantize,heading,turn,rampSeconds,turnLoss,sprintTop,farthest,sprinted,ran,cellOf,topOf,heightOf,
   SPRINT,JUMP,DUCK,HOLD,STEP,SPEED,RADIUS,PACE,STEP_UP,TICK_MICROS,TICK_SECONDS}=walk
 const {CLEAR,other}=bodies
 const notes=[]
@@ -75,12 +76,14 @@ const none=()=>false, open=()=>undefined
 const boxed=(x,z)=>x>=-10&&x<=30&&z>=-10&&z<=10
 const act=(w,a)=>({x:w.x,z:w.z,y:w.y,vy:w.vy,crouch:w.crouch,grip:w.grip??0,...a})
 // Ticks of [mx, mz, act], recorded for the C# copy unless keep is false.
-function run(columns,start,inputs,{skills=PLAYERS,turnRate,step=0,solid=none,others,slopes,wallrun,keep=true}={}) {
+function run(columns,start,inputs,{skills=PLAYERS,turnRate,step=0,solid=none,others,slopes,wallrun,hands=true,keep=true}={}) {
   const lines=['case','sprint '+step], all=columns, walls=solid
   if (skills) lines.push('skills '+[skills.sprint,skills.acceleration,skills.juke,turnRate??15].join(' '))
   // What the cases can say: one box of cells, open ground past it.
   columns=(x,z)=>boxed(x,z)?all(x,z):undefined; solid=(x,z)=>boxed(x,z)&&walls(x,z)
   if (slopes) lines.push('steep 1')
+  if (!hands) lines.push('hands 0')
+  if (wallrun) { const {ticks,damper,jump:j}=wallrun; lines.push('wr '+ticks+' '+damper,['wj',j.up,j.out,j.push,j.grace].join(' ')) }
   for (let x=-10; x<=30; x++) for (let z=-10; z<=10; z++) {
     if (solid(x,z)) lines.push('b '+x+' '+z)
     if (slopes) lines.push(['g',x,z,...slopes.corners(x,z)].join(' '))
@@ -99,14 +102,14 @@ function run(columns,start,inputs,{skills=PLAYERS,turnRate,step=0,solid=none,oth
     const was=w; let legs=0
     w=walk.run(was,mx,mz,bits,{step,skills,turnRate},(from,act,far)=>{
       legs++
-      const one=(mx,mz,act)=>move(from,mx,mz,act,solid,columns,true,far,slopes?.at,wallrun)
+      const one=(mx,mz,act)=>move(from,mx,mz,act,solid,columns,hands,far,slopes?.at,wallrun)
       return others?bodies.among(from,mx,mz,act,one,others,columns,far,0):one(mx,mz,act)
     })
     w={...w,grip:w.grip??0}
     lines.push('ru '+[mx,mz,bits].join(' ')+' '+say(w))
-    const ran=sprinted(was,w,mx,mz,bits)
-    path.push({...w,ran,legs,far:Math.hypot(w.x-was.x,w.z-was.z)})
-    if (ran) { seen.ran++; if (legs>1) seen.legs++; if (w.vy) seen.air++; if (w.y>was.y&&!w.vy) seen.up++
+    const sprint=sprinted(was,w,mx,mz,bits), used=(w.wallran??0)-(was.wallran??0)
+    path.push({...w,ran:sprint,busy:ran(was,w,mx,mz,bits),used,legs,far:Math.hypot(w.x-was.x,w.z-was.z)})
+    if (sprint) { seen.ran++; if (legs>1) seen.legs++; if (w.vy) seen.air++; if (w.y>was.y&&!w.vy) seen.up++
       if (w.pace===PACE/2) seen.floor++; if (skills&&w.pace===sprintTop(skills.sprint)*PACE) seen.top++ }
     if (others&&others.some(o=>Math.hypot(o.x-w.x,o.z-w.z)<CLEAR+.05)) seen.met++
   }
@@ -182,6 +185,48 @@ const EAST=[1000,0,SPRINT], times=w=>(w.pace??0)/PACE
   const flat=run(open,{},repeat(5,EAST),{skills:null,step:.3})
   assert.ok(flat.every(w=>w.ran&&!w.pace&&w.legs===1&&near(w.far,.3)))
   notes.push('what ends it, and hands, jumps and a game of one speed as before')
+}
+
+{
+  // The same key wallruns (wallrun.test.cjs), at any speed and without one: a
+  // tick of several steps is one of falling and uses one tick of the time.
+  const wall=x=>({base:0,spans:x===1?[{lo:0,hi:60}]:[]}), beside={x:.5-RADIUS,z:-9,y:40,vy:-1}
+  const wallrun={ticks:60,damper:.2,wall:()=>0,jump:{up:7.5,out:6,push:6,grace:3}}, less=({wallran,used,kick,busy,...w})=>w
+  const NORTH=[0,1000,SPRINT], OUT=[-1000,0,0], fast={...beside,pace:3*PACE,way:0}
+  const slow=run(wall,beside,repeat(20,[0,0,SPRINT]),{wallrun}), quick=run(wall,fast,repeat(20,NORTH),{wallrun})
+  assert.ok(slow.every(w=>w.used===1&&w.x===beside.x&&w.z===beside.z&&!w.pace&&!w.ran&&w.busy),'by itself it is no sprint, though it leaves no hand free')
+  assert.ok(quick.every((w,i)=>w.used===1&&w.legs===2&&w.ran&&w.busy&&times(w)===3&&near(w.far,3*STEP)&&w.vy===slow[i].vy&&w.y===slow[i].y))
+  // It builds up there as on the ground, from the start if there was none before, and doesn't without a way or crouched.
+  const start=run(wall,beside,[[0,0,SPRINT],NORTH,NORTH,[0,0,SPRINT],NORTH,[0,1000,SPRINT|DUCK],NORTH],{wallrun})
+  assert.deepEqual(start.map(w=>[times(w)>=1.5,w.used,w.busy]),[0,1,1,0,1,0,1].map(n=>[n===1,1,true])); assert.ok(start[2].pace>start[1].pace)
+  assert.deepEqual([start[4],start[6]].map(times),[1.5,1.5])
+  // Away from any wall it does nothing in the air by itself, nor does Space beside one.
+  assert.ok(run(open,beside,repeat(5,[0,0,SPRINT]),{wallrun}).every(w=>!w.used&&!w.busy))
+  assert.ok(run(wall,beside,repeat(5,[0,0,JUMP|HOLD]),{wallrun}).every(w=>!w.used&&!w.busy))
+  // Let go on the way out it leaps at its own speed, straight out, whatever the sprint's was; Space let go doesn't.
+  for (const from of [beside,fast]) {
+    const p=run(wall,from,[...repeat(5,[0,1000,SPRINT|HOLD]),OUT,...repeat(9,NORTH)],{wallrun})
+    assert.deepEqual(p.map(w=>w.used).slice(0,7),[1,1,1,1,1,20,0]); assert.equal(times(p[5]),0,'and the sprint is over')
+    p.slice(5,11).forEach((w,i)=>assert.ok(near(w.x,beside.x-.3*(i+1),1/512)&&w.z===p[4].z&&w.legs===1,'carried out '+i))
+    assert.ok(p[11].z>p[10].z&&p[11].x===p[10].x,'then it goes where it is asked to')
+    const spaced=[...repeat(5,[0,1000,SPRINT|HOLD]),...repeat(5,NORTH)]
+    assert.deepEqual(run(wall,from,spaced,{wallrun}),run(wall,from,spaced.map(([x,z])=>[x,z,SPRINT]),{wallrun}),'Space has no part in it')
+  }
+  // Along the wall, into it or nowhere it leaps off nothing, then or once it turns away.
+  for (const [mx,mz] of [[0,1000],[0,-1000],[1000,0],[700,700],[0,0]]) {
+    const p=run(wall,fast,[...repeat(5,NORTH),[mx,mz,0],OUT,OUT],{wallrun})
+    assert.deepEqual(p.map(w=>w.used),[1,1,1,1,1,0,0,0],mx+' '+mz); assert.ok(p[5].vy<p[4].vy)
+  }
+  // Turning to face away costs the speed, so it is still in reach of the wall as it lets go; the most agile are gone sooner.
+  for (const [skills,least] of [[PLAYERS,2],[ZERO,2],[{...ZERO,juke:10},1]]) {
+    const leapt=n=>run(wall,{...beside,pace:2*PACE,way:0},[...repeat(5,NORTH),...repeat(n,[-1000,0,SPRINT]),OUT],{wallrun,skills}).at(-1).used===20
+    for (let n=0; n<=least; n++) assert.ok(leapt(n),JSON.stringify(skills)+' '+n+' ticks after it turned')
+    assert.ok(!leapt(4))
+  }
+  // With something in hand it sprints past the wall as if there were none to run on.
+  const keys=[...repeat(8,NORTH),...repeat(3,[0,0,SPRINT]),OUT,OUT], full=run(wall,fast,keys,{wallrun,hands:false})
+  assert.deepEqual(full.map(less),run(wall,fast,keys).map(less)); assert.ok(full.every(w=>!w.used)&&!full[9].busy)
+  notes.push('wallruns and leaps at every speed, and with no way asked for')
 }
 
 // What stops a walk stops it at any speed, the engine's most (48 cells per second) included.
@@ -297,7 +342,7 @@ function room({api,client,timer,db,survey}) {
         const cell={x:cellOf(at.x),z:cellOf(at.z)}
         db.player.identity.update({...me(),...cell,health:20})
         db.explorer.identity.update({...db.explorer.identity.find(who),...cell,readyAt:0n,downUntil:0n})
-        db.motion.identity.update({...c.body(),y:0,vy:0,crouch:false,grip:0,...at}); db.rush.key.delete(key); db.sprint.key.delete(key); load(who)
+        db.motion.identity.update({...c.body(),y:0,vy:0,crouch:false,grip:0,...at}); db.rush.key.delete(key); db.sprint.key.delete(key); db.wallrun.key.delete(key); load(who)
       },
       hold(def) {
         const back={...c.body()}, it=[...db.item.iter()].find(i=>i.def===def&&!i.owner); assert.ok(it)
@@ -309,10 +354,10 @@ function room({api,client,timer,db,survey}) {
   }
   const npc=camp=>{
     const row=[...db.campUnit.iter()].find(u=>u.camp===camp).key, key='npc:'+row, act=intent=>perform(timer(clock),characterOf(timer(clock),key),intent)
-    return {key,body:()=>db.npcBody.key.find(row),walk:(mx,mz,bits)=>act({act:'walk',mx,mz,bits}),press:()=>act({act:'swing',ax:1_000_000,az:0,press:true}),
+    return {key,body:()=>db.npcBody.key.find(row),arm:equipment=>db.npcBody.key.update({...db.npcBody.key.find(row),equipment}),walk:(mx,mz,bits)=>act({act:'walk',mx,mz,bits}),press:()=>act({act:'swing',ax:1_000_000,az:0,press:true}),
       set(at) {
         db.npc.key.update({...db.npc.key.find(row),x:cellOf(at.x),z:cellOf(at.z),health:20})
-        db.npcBody.key.update({...db.npcBody.key.find(row),y:0,vy:0,crouch:false,grip:0,readyAt:0n,downUntil:0n,...at}); db.rush.key.delete(key); db.sprint.key.delete(key)
+        db.npcBody.key.update({...db.npcBody.key.find(row),y:0,vy:0,crouch:false,grip:0,readyAt:0n,downUntil:0n,...at}); db.rush.key.delete(key); db.sprint.key.delete(key); db.wallrun.key.delete(key)
       }}
   }
   return {api,db,tabs,tick,id,A:player('A'),B:player('B'),E:npc('ember'),T:npc('tide'),clock:()=>clock,
@@ -386,7 +431,23 @@ const paceOf=c=>(r.rush(c)?.pace??0)/PACE
     r.tick(); c.press(); assert.ok(r.armed(c),'and one as that ends')
     c.walk(...EAST); assert.ok(!r.armed(c),'which a new sprint drops')
   }
-  notes.push('no attack in it or for 0.35 s after')
+  // Nor in a wallrun on the same key with no way asked for, or for as long after
+  // it: hands free, as it takes, and a weapon drawn right after. It is no sprint otherwise.
+  const sword=[...r.db.item.iter()].find(i=>i.def==='sword'&&i.owner), arm=(c,on)=>c===A?r.api.setDrawn(r.tabs.A,{drawn:on}):c.arm(on?'sword':'')
+  assert.ok(sword)
+  const beside={x:-19+.5-RADIUS,z:-28,y:6,vy:-1}, used=c=>r.db.wallrun.key.find(c.key)?.used??0, until=c=>r.db.sprint.key.find(c.key)?.until
+  for (const c of [A,E]) for (const bits of [SPRINT,SPRINT|DUCK]) {
+    (c===A?E:A).set({x:-9,z:9}); for (let i=0; i<30; i++) r.tick()
+    r.db.attack.key.delete(c.key); arm(c,false); c.set(beside)
+    r.tick(); c.walk(0,0,HOLD); assert.deepEqual([used(c),until(c)],[0,undefined],'Space alone is neither')
+    for (let i=1; i<=4; i++) { r.tick(); c.walk(0,0,bits); assert.deepEqual([used(c),until(c),paceOf(c)],[i,r.clock()+RECOVERY,0]) }
+    const last=r.clock(); arm(c,true); c.press(); assert.ok(!r.armed(c),'none on the wall')
+    while (r.clock()+TICK_MICROS<last+RECOVERY) { r.tick(); c.walk(0,0,bits); assert.equal(used(c),4); c.press(); assert.ok(!r.armed(c),'nor right after') }
+    r.tick(); c.press(); assert.ok(r.armed(c),'and one as that ends')
+    // In the open air the key alone takes nothing from it.
+    c.walk(0,0,bits); assert.ok(r.armed(c))
+  }
+  notes.push('no attack in it or for 0.35 s after, a wallrun on the same key included')
 }
 {
   // Skills no game gave: everybody has none.

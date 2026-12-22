@@ -377,7 +377,8 @@ export function climbFaces(sides:readonly string[], turns:number):number {
   return mask;
 }
 
-// Sprinting. SPRINT is set on every tick sprint is held while moving. The
+// Sprinting. SPRINT is set on every tick the run key is held while moving, and
+// in the air also when it isn't: wallrunning goes by it too (below). The
 // game's sprint speed (rules.ts sprint) then takes the place of the walking
 // one for that tick, on the ground and in the air, in any direction. A crouched
 // walker never sprints, and one with its hands on a wall or a ledge climbs at
@@ -393,6 +394,13 @@ export const SPRINT_MAX = 6.5;
 export function sprinted(before:Walker, after:Walker, mx:number, mz:number, act:number) {
   return (act & SPRINT) !== 0 && (mx !== 0 || mz !== 0) && !after.crouch &&
     !clinging(before.grip ?? 0) && !clinging(after.grip ?? 0);
+}
+
+/** Whether a tick was on the run: a sprint, or one that used wallrun time, which
+ * with no way asked for or crouched is no sprint. Neither leaves the hands or
+ * the feet for an attack, so whoever does either can't act for a while. */
+export function ran(before:Walker, after:Walker, mx:number, mz:number, act:number) {
+  return sprinted(before, after, mx, mz, act) || (act & SPRINT) !== 0 && (after.wallran ?? 0) > (before.wallran ?? 0);
 }
 
 // Building up speed. In a game that names no sprint speed a sprint starts at
@@ -696,19 +704,19 @@ function clamber(columns:Columns, x:number, z:number, y:number, d:number, solid:
   return {x, z, y:f, vy:f > y ? CLIMB_SPEED : 0, crouch, grip:CLIMB + d};
 }
 
-// Wallrunning. In the air with jump held (HOLD) beside a wall, a character
-// with free hands and wallrun time left rises under half gravity, and falls
+// Wallrunning. In the air with the run key held (SPRINT) beside a wall, whether
+// or not it is asked to go anywhere, crouched or not, a character with free hands and wallrun time left rises under half gravity, and falls
 // with part of its speed taken off every tick (the damper: 0.2 settles at 4
 // cells a second).
 // It is never pushed up or moved to the wall: a jump goes on from the speed it
 // had. Every such tick uses one of the character's; the tick a jump starts
-// doesn't, nor one with jump let go, with no wall beside it or with the hands
+// doesn't, nor one with the key let go, with no wall beside it or with the hands
 // on a ledge or a climbable face, so it can be spent a little at a time. Only
 // standing on ground that holds it gives a character its whole time back:
 // not the air, the wall, a slope it slides down or somebody's head.
 // Hands are free as they are for a ledge (move's hands: no weapon or shield
 // drawn). The tick they are busy a wallrun is over: gravity is whole again,
-// nothing more is used, and jump let go leaps off nothing, also once they are
+// nothing more is used, and the key let go leaps off nothing, also once they are
 // free again, until it has run a wall anew.
 // A wall is a cube or a solid tile that overlaps the body's own height, within
 // WALLRUN_REACH of its side. Ground, deep water, chunks that haven't arrived
@@ -722,7 +730,7 @@ export type Wallrun = {ticks:number, damper:number, wall:(x:number, z:number) =>
 /** The whole ticks in some seconds of wallrunning. */
 export const wallrunTicks = (seconds:number) => Math.floor(seconds / TICK_SECONDS + 0.5);
 
-// Walljumping. Letting go of jump just after a wallrun, on the way out from a
+// Walljumping. Letting go of the run key just after a wallrun, on the way out from a
 // wall, leaps off it: up at `up` and straight out from the wall's face, never
 // along the way the walker was going. It costs WALLJUMP_TICKS of the wallrun
 // time, and takes more than that left. The walls it asks about are those that
@@ -737,7 +745,8 @@ export const wallrunTicks = (seconds:number) => Math.floor(seconds / TICK_SECOND
 //     the other: no leap.
 // Otherwise letting go is what it was, and uses nothing. A walker heading out
 // leaves the wall within a tick, so it still counts for `grace` ticks after the
-// last one it ran, all with jump held. Letting go ends that, leap or not: the
+// last one it ran, all with the key held. Jump, held or let go, has no say in
+// any of this: it still only jumps, mantles, climbs and pulls up. Letting go ends that, leap or not: the
 // next leap takes another wallrun. So do busy hands; a leap already made goes on.
 // The leap goes out at `out` cells a second for `push` ticks, in place of what
 // the walker asks for, and ends early against something or on another wallrun.
@@ -881,11 +890,11 @@ function tick(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:C
     const next = climb(x, z, y, mx, mz, solid, columns, h, step, slopes);
     return {x:next.x, z:next.z, y:next.y, vy:0, crouch, grip:0};
   }
-  // Jump let go after a wallrun: a leap off the wall, or one that goes on.
+  // The run key let go after a wallrun: a leap off the wall, or one that goes on.
   const leap = wallrun?.jump;
   let kick = leap ? w.kick ?? 0 : 0, way = kick % KICK;
   if (!hands && !way) kick = 0;
-  if (wallrun && leap && kick && !way && !(act & HOLD) && wallrun.ticks - ran.used > WALLJUMP_TICKS) {
+  if (wallrun && leap && kick && !way && !(act & SPRINT) && wallrun.ticks - ran.used > WALLJUMP_TICKS) {
     way = leaps(columns, x, z, y, h, mx, mz, wallrun.wall);
     if (way) { ran.used += WALLJUMP_TICKS; vy = Math.max(vy, leap.up); kick = KICK * leap.push + way; }
   }
@@ -917,9 +926,9 @@ function tick(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:C
     if (d) way = 0;
   } else way = 0;
   // What is left of the leap, or of the time to let go in.
-  kick = way || act & HOLD && !(kick % KICK) ? Math.max(0, kick - KICK) : 0;
+  kick = way || act & SPRINT && !(kick % KICK) ? Math.max(0, kick - KICK) : 0;
   if (kick < KICK) kick = 0;
-  if (wallrun && hands && w.vy !== 0 && (act & HOLD) && ran.used < wallrun.ticks && flanked(columns, x, z, y, h, wallrun.wall)) {
+  if (wallrun && hands && w.vy !== 0 && (act & SPRINT) && ran.used < wallrun.ticks && flanked(columns, x, z, y, h, wallrun.wall)) {
     ran.used++;
     if (leap) kick = KICK * (1 + leap.grace);
     vy = vy > 0 ? vy - GRAVITY / 2 * TICK_SECONDS : Math.max(FALL_SPEED, quantize((vy - GRAVITY * TICK_SECONDS) * (1 - wallrun.damper)));

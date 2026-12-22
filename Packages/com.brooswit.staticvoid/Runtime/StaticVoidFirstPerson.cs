@@ -28,7 +28,9 @@ namespace StaticVoid
         public KeyCode crouchKey = KeyCode.LeftControl;
         public KeyCode crouchKeyAlt = KeyCode.C;
         /// Sprint while held and moving, where the server has a sprint
-        /// (StaticVoidRoomSession.CanSprint). Crouching wins over it.
+        /// (StaticVoidRoomSession.CanSprint). Crouching wins over it. In the air
+        /// beside a wall, holding it wallruns, moving or not, and letting go on
+        /// the way out leaps off (StaticVoidWalk.Move).
         public KeyCode sprintKey = KeyCode.LeftShift;
         public KeyCode sprintKeyAlt = KeyCode.RightShift;
         // A server without continuous walking accepts one step per 100 ms.
@@ -136,12 +138,15 @@ namespace StaticVoid
             transform.localEulerAngles = new Vector3(pitch, angles.y, 0);
         }
 
+        // Whether the run key is held, either of them.
+        private bool Running() { return Input.GetKey(sprintKey) || Input.GetKey(sprintKeyAlt); }
+
         // Degrees to lean: away from the wall as long as the wallrun goes on.
         private float WallLean()
         {
             var world = session.world;
             int wallX, wallZ;
-            if (world == null || !session.CanWallrun || !session.HandsFree || !session.IsConnected || !Input.GetKey(jumpKey) || Downed() ||
+            if (world == null || !session.CanWallrun || !session.HandsFree || !session.IsConnected || !Running() || Downed() ||
                 !StaticVoidWalk.Ridden(world.Column, x, z, y, vy, crouch, grip, wallran, StaticVoidWalk.WallrunTicks(session.WallrunRule.seconds),
                     world.WallHeight, out wallX, out wallZ)) return 0;
             return wallLean * StaticVoidWallLean.Away(transform.localEulerAngles.y, wallX, wallZ);
@@ -237,9 +242,10 @@ namespace StaticVoid
                 var act = (jumpPressed ? StaticVoidWalk.Jump : 0) | (duck ? StaticVoidWalk.Duck : 0)
                     | (Input.GetKey(jumpKey) ? StaticVoidWalk.Hold : 0);
                 jumpPressed = false;
-                // Sprint on every tick it is held while moving on foot.
-                if (moving && !duck && session.CanSprint && !StaticVoidWalk.Clinging(grip) &&
-                    (Input.GetKey(sprintKey) || Input.GetKey(sprintKeyAlt))) act |= StaticVoidWalk.Sprint;
+                // Sprint on every tick it is held while moving on foot, and in
+                // the air whatever the other keys ask for: a wallrun goes by it.
+                if (Running() && !StaticVoidWalk.Clinging(grip) &&
+                    (moving && !duck && session.CanSprint || vy != 0 && session.CanWallrun)) act |= StaticVoidWalk.Sprint;
                 // A tick is sent to move, to jump, to crouch or stand, and
                 // for every tick in the air, mantling, climbing or hanging, or
                 // sliding down ground too steep to stand on. One more after a
@@ -249,9 +255,9 @@ namespace StaticVoid
                 if (!session.IsConnected || pending.Count >= MaxPending || Downed() || !needed) continue;
                 var sent = new Sent { sequence = nextSequence++, mx = mx, mz = mz, act = act,
                     walked = act == 0 && !crouch && vy == 0 && !clinging && moving };
-                var held = grip;
+                int held = grip, ran = wallran;
                 Step(ref x, ref z, ref y, ref vy, ref crouch, ref grip, ref wallran, ref kick, ref pace, ref way, sent);
-                if (StaticVoidWalk.Sprinted(held, grip, crouch, mx, mz, act)) session.Sprinted();
+                if (session.CanSprint && StaticVoidWalk.Ran(held, grip, crouch, ran, wallran, mx, mz, act)) session.Sprinted();
                 pending.Add(sent);
                 if (sent.walked) session.SendWalk(sent.sequence, mx, mz);
                 else session.SendStep(sent.sequence, mx, mz, act);
