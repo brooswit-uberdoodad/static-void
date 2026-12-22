@@ -108,7 +108,7 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$out/MeleeHoldCheck.exe"
 # Hands on the wall of a wallrun and on a ledge: where they are put, that they stay there, and the arms and body to them.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/HandPoseCheck.exe" \
-  tools/world/HandPoseCheck.cs "$rt/StaticVoidHands.cs" "$rt/StaticVoidWalk.cs"
+  tools/world/HandPoseCheck.cs "$rt/StaticVoidHands.cs" "$rt/StaticVoidGrasp.cs" "$rt/StaticVoidWalk.cs" "$rt/StaticVoidSessionContracts.cs"
 "$data/MonoBleedingEdge/bin/mono" "$out/HandPoseCheck.exe"
 # Shots: where an arrow from the server is drawn, and when it counts as a release.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/ShotFlightCheck.exe" \

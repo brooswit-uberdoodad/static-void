@@ -179,6 +179,7 @@ namespace StaticVoid
             blockSeq.Clear();
             foreach (var b in bound.Blocks ?? Array.Empty<StaticVoidBlock>()) if (!string.IsNullOrEmpty(b.identity)) blockSeq[b.identity] = b.seq;
             hitSeq.Clear();
+            knockdowns.Read(new StaticVoidHitFrame { rows = bound.Hits, initial = true }, Time.time);
             foreach (var h in bound.Hits) if (!string.IsNullOrEmpty(h.key)) hitSeq[h.key] = h.seq;
             swingSeq.Clear();
             foreach (var w in bound.Swings) if (!string.IsNullOrEmpty(w.identity)) swingSeq[w.identity] = w.seq;
@@ -309,6 +310,7 @@ namespace StaticVoid
         void HitsChanged(StaticVoidHitFrame frame)
         {
             if (frame == null) return;
+            knockdowns.Read(frame, Time.time);
             var rows = frame.rows ?? Array.Empty<StaticVoidHitState>();
             var present = new HashSet<string>();
             foreach (var h in rows)
@@ -570,20 +572,10 @@ namespace StaticVoid
             airborne[c] = row.vy != 0;
         }
 
-        // Everybody's hands on walls and ledges (StaticVoidHands), from their
-        // motion rows. A row doesn't say that somebody wallruns, so that is told
-        // from how fast they fell since the one before (StaticVoidWalk.Riding),
-        // for as long as rows keep coming.
-        sealed class Grasp
-        {
-            public readonly StaticVoidHands Hands = new StaticVoidHands();
-            public uint Sequence, Jump;
-            public double Vy;
-            public bool Seen, Riding;
-            public float Since;
-        }
-        readonly Dictionary<VoxelCharacter, Grasp> hands = new Dictionary<VoxelCharacter, Grasp>();
-        const float RideTimeout = .25f;
+        // Everybody else's hands on walls and ledges (StaticVoidGrasp), but
+        // for those who are knocked down.
+        readonly Dictionary<VoxelCharacter, StaticVoidGrasp> hands = new Dictionary<VoxelCharacter, StaticVoidGrasp>();
+        readonly StaticVoidKnockdowns knockdowns = new StaticVoidKnockdowns();
 
         // After every character has been moved (Update) and posed by its clips.
         void LateUpdate()
@@ -598,32 +590,16 @@ namespace StaticVoid
                 if (root == null || !pair.Key.StartsWith(StaticVoidCharacters.Player + "\n")) continue;
                 var id = pair.Key.Substring(pair.Key.IndexOf('\n') + 1);
                 if (!session.TryMotion(id, out var row)) continue;
-                if (!hands.TryGetValue(c, out var its)) hands[c] = its = new Grasp();
-                its.Since += Time.deltaTime;
-                if (!its.Seen || row.jump != its.Jump || row.sequence < its.Sequence)
-                {
-                    its.Hands.Reset();
-                    its.Riding = false;
-                }
-                else if (row.sequence != its.Sequence)
-                {
-                    its.Riding = StaticVoidWalk.Riding(its.Vy, row.vy, row.sequence - its.Sequence);
-                    its.Since = 0;
-                }
-                its.Seen = true; its.Jump = row.jump; its.Sequence = row.sequence; its.Vy = row.vy;
-                var able = Alive(id) && (!session.TryStance(id, out var stance) || stance.handsFree);
-                var walls = able && its.Riding && its.Since < RideTimeout && session.CanWallrun
-                    ? StaticVoidWalk.Walls(world.Column, row.x, row.z, row.y, row.vy, row.crouch, row.grip, 0, 1, world.WallHeight) : 0;
+                if (!hands.TryGetValue(c, out var its)) hands[c] = its = new StaticVoidGrasp();
+                var able = StaticVoidGrasp.Able(players.TryGetValue(id, out var player) ? player.health : 1,
+                    !session.TryStance(id, out var stance) || stance.handsFree, knockdowns.Down("player", id, Time.time));
                 var forward = world.transform.InverseTransformDirection(root.forward);
                 forward.y = 0;
-                its.Hands.Follow(ground, new StaticVoidHands.Body { x = row.x, z = row.z, y = row.y, vy = row.vy, crouch = row.crouch, grip = row.grip,
-                    able = able, walls = walls, feet = world.transform.InverseTransformPoint(c.transform.position), forward = forward.normalized }, Time.deltaTime);
+                its.Follow(ground, row, able, session.CanWallrun, world.transform.InverseTransformPoint(c.transform.position), forward.normalized, Time.deltaTime);
                 its.Hands.Pose(c.Bone, world.transform);
             }
             if (hands.Count > StaticVoidCharacters.Shown().Count) Forget();
         }
-
-        bool Alive(string id) { return !players.TryGetValue(id, out var seen) || seen.health > 0; }
 
         // Hands of characters that are gone.
         void Forget()

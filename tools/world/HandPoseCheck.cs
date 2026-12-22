@@ -2,7 +2,8 @@
 // from (Runtime/StaticVoidHands.cs), checked without Unity: real ticks of
 // StaticVoidWalk.Move drawn at 60 frames a second, a rig with a player's
 // measures bent to them, and where every box of it ends up. The stand-ins for
-// Unity's own math are at the end. Exit code 1 on failure.
+// Unity's own math are at the end. Somebody else's hands go by their rows and
+// hit reactions (Runtime/StaticVoidGrasp.cs). Exit code 1 on failure.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -379,6 +380,106 @@ static class HandPoseCheck
             "a jump, a leap, a full fall, a landing or the same row is no wallrun");
     }
 
+    // Somebody else, from their rows, hit while their hands are on something.
+    // The server holds a knocked down character still but leaves its row, so
+    // the grip and the last row stay as they were, and health above 0.
+    sealed class Other
+    {
+        public readonly StaticVoidGrasp grasp = new StaticVoidGrasp();
+        public readonly StaticVoidKnockdowns knockdowns = new StaticVoidKnockdowns();
+        public readonly Man man = new Man { yaw = 90 };
+        public StaticVoidMotionState row;
+        public float now = 100;
+        public int health = 40;
+        uint hits;
+        public void Row(int mx, int act)
+        {
+            man.Tick(mx, 0, act);
+            row = new StaticVoidMotionState { identity = "b", x = man.x, z = man.z, y = man.y, vy = man.vy, crouch = man.crouch, grip = man.grip, sequence = row.sequence + 1 };
+        }
+        public void Draw()
+        {
+            now += Frame;
+            grasp.Follow(Ground(), row, StaticVoidGrasp.Able(health, man.free, knockdowns.Down("player", "b", now)), true,
+                new Vector3((float)row.x, (float)row.y, (float)row.z), man.Forward, Frame);
+        }
+        public void Hit(string state, double seconds = 1, bool initial = false, string target = "player", string who = "b")
+        {
+            knockdowns.Read(new StaticVoidHitFrame { initial = initial, rows = new[] {
+                new StaticVoidHitState { key = target + ":" + who, target = target, who = who, state = state, seq = ++hits, duration = seconds * 1e6 } } }, now);
+        }
+        // The same rows again, as other rows change.
+        public void Again(string state, double seconds)
+        {
+            knockdowns.Read(new StaticVoidHitFrame { rows = new[] {
+                new StaticVoidHitState { key = "player:b", target = "player", who = "b", state = state, seq = hits, duration = seconds * 1e6 } } }, now);
+        }
+        public bool Any { get { return grasp.Hands.Down(L) || grasp.Hands.Down(R); } }
+    }
+    static Other Hanger()
+    {
+        Cliff(5, (x, z) => x >= 2);
+        var other = new Other();
+        other.man.Put(1.2 - 1 / 4096.0, 0, 3.3, -1);
+        for (int i = 0; i < 12; i++) { other.Row(0, 0); for (int f = 0; f < 3; f++) other.Draw(); }
+        Expect(other.row.grip == W.HangGrip + 1 && other.grasp.Hands.Down(L) && other.grasp.Hands.Down(R) && other.grasp.Hands.Weight(L) == 1 && other.grasp.Hands.Weight(R) == 1,
+            "somebody else hangs from a ledge by both hands");
+        return other;
+    }
+    static void Others()
+    {
+        // Alive and still gripping in their last row, and knocked down.
+        var other = Hanger();
+        other.Hit("knockdown", 1);
+        other.Draw();
+        Expect(other.health > 0 && other.row.grip == W.HangGrip + 1 && !other.grasp.Hands.Down(L) && !other.grasp.Hands.Down(R),
+            "knocked down at a ledge: both hands off it the next frame, whatever the last row says");
+        for (int i = 0; i < 12; i++) other.Draw();
+        Expect(other.grasp.Hands.Idle, "knocked down at a ledge: the knockdown has the arms within a fifth of a second");
+        // The same hit seen again makes it no longer, and it ends by itself.
+        var end = other.now + 1 - 13 * Frame;
+        other.Again("knockdown", 1);
+        while (other.now + 2 * Frame < end) { other.Draw(); if (other.Any) break; }
+        Expect(!other.Any, "knocked down at a ledge: hands off it for as long as it lasts");
+        for (int i = 0; i < 4; i++) other.Draw();
+        Expect(other.grasp.Hands.Down(L) && other.grasp.Hands.Down(R), "up again and still gripping: both hands back on the ledge");
+
+        // Neither a lighter reaction, nor somebody else's, nor one from before.
+        other = Hanger();
+        other.Hit("flinch"); other.Draw();
+        Expect(other.Any, "a flinch at a ledge: the hands stay");
+        other.Hit("stagger"); other.Draw();
+        Expect(other.Any, "a stagger at a ledge: the hands stay");
+        other.Hit("knockdown", 1, false, "player", "c"); other.Draw();
+        Expect(other.Any, "another player knocked down: the hands stay");
+        other.Hit("knockdown", 1, false, "npc", "b"); other.Draw();
+        Expect(other.Any, "an NPC knocked down: the hands stay");
+        other.Hit("knockdown", 1, true); other.Draw();
+        Expect(other.Any, "a knockdown from before the room was seen: the hands stay");
+
+        // A later reaction, or the row going, ends one.
+        other = Hanger();
+        other.Hit("knockdown", 5); other.Draw();
+        other.Hit("flinch"); other.Draw();
+        Expect(other.Any, "a flinch after a knockdown: up, and back to the ledge");
+        other.Hit("knockdown", 5); other.Draw();
+        Expect(!other.Any, "and down again");
+        other.knockdowns.Read(new StaticVoidHitFrame(), other.now); other.Draw();
+        Expect(other.Any, "no reaction left: back to the ledge");
+
+        // The same at a wall, where rows stop coming too.
+        tiles = (x, z) => z == -2 ? 9 : 0; columns = (x, z) => null; land = 0;
+        other = new Other();
+        other.man.Put(0, -1.2 + 1 / 4096.0, 0, 0);
+        for (int i = 0; i < 10; i++) { other.Row(1000, (i == 0 ? W.Jump : 0) | W.Sprint); for (int f = 0; f < 3; f++) other.Draw(); }
+        Expect(other.grasp.Hands.Down(R) && !other.grasp.Hands.Down(L), "somebody else wallruns with the near hand on the wall");
+        other.Hit("knockdown", 1); other.Draw();
+        Expect(!other.Any, "knocked down on a wall: the hand is off it the next frame");
+        // Dead or armed still counts, knocked down or not.
+        Expect(StaticVoidGrasp.Able(1, true, false) && !StaticVoidGrasp.Able(0, true, false) && !StaticVoidGrasp.Able(1, false, false) && !StaticVoidGrasp.Able(1, true, true),
+            "only the living, on their feet and with free hands, hold on");
+    }
+
     // The first-person arms: forearms and hands alone, at the same places.
     static void Own()
     {
@@ -448,12 +549,13 @@ static class HandPoseCheck
         Wallrun(1, .4, elsewhere, 3.5f, "on high ground in a turned world");
         Cut("a weapon drawn mid-run", m => m.free = false);
         Cut("the run key let go mid-run", m => { });
-        Cut("knocked down mid-run", m => m.alive = false);
+        Cut("dead mid-run", m => m.alive = false);
         for (int d = 1; d <= 4; d++) Hang(d, null, false, "a ledge toward " + W.WayX(d) + "," + W.WayZ(d));
         Hang(1, elsewhere, false, "a ledge in a turned world");
         Hang(3, null, true, "lowered onto a ledge from a crouch");
         Edges();
         Rows();
+        Others();
         Own();
         if (failures > 0) { Console.Error.WriteLine(failures + " failures"); return 1; }
         Console.WriteLine("PASS hands on walls and ledges: planted places never move, the near hand on either side, gone with free hands, both on a ledge until the body is up");

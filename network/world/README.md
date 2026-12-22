@@ -364,7 +364,8 @@ chunks loaded around the room's players.
   bend over the ledge are worked out on the rig after its clips, for other
   players' characters (`StaticVoidCharacterDriver`) and a player's own arms
   (`StaticVoidViewModel`), and ease away within an eighth of a second when the
-  hands are no longer free, or whatever held them ends. Where the hands go is
+  hands are no longer free, a knockdown comes (`StaticVoidKnockdowns`: the last
+  row still says they grip), or whatever held them ends. Where the hands go is
   read off the same rows and rules as the walking: `StaticVoidWalk.Walls` and
   `Edged`, and `Riding` for others' wallruns, which their rows show only by how
   slowly they fall. NPCs' hands aren't posed yet: what clients see of an NPC has
