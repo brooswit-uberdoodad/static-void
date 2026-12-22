@@ -326,7 +326,9 @@ The dead are in nobody's way. The creature's whole cell is solid, as before.
 * Joining, resuming, recovering, the next world, camp members and trained
   townspeople take the nearest free place to where they would have stood
   (`freeCell`, `roomFor`). A resumed player whose own place is free keeps it to
-  the fraction.
+  the fraction. With no free place near, nobody is put on anybody: a join or a move
+  to the next world is refused (`Unavailable`), and a camp's member stays home until
+  its next wave.
 * Rooms saved with people on one spot are left as they are. Two who are too near
   may only move apart, so nobody is stuck and nobody gets deeper. An AI there steps
   aside by itself (`part`).
@@ -338,7 +340,10 @@ The dead are in nobody's way. The creature's whole cell is solid, as before.
 * The Unity client predicts with the same steps (`StaticVoidBodies.cs`, held to
   `bodies.ts` by `tools/world/WalkParity.cs`), against the others' newest rows.
   They have walked on since, so a brush with somebody on the move can still end in
-  a small correction.
+  a small correction. No row tells a client how tall somebody rides, or that an NPC
+  crouches: it takes both for standing. Met on the level that changes nothing. Who
+  comes down on a rider from above is held up a little higher by the server, and
+  put right as after any other correction (`bodies.test.cjs`).
 
 An AI on its way goes round whoever is there, to the right when either side would do
 (`manners.ts skirt`). Where two of a town's people can't pass, in a doorway or on a
@@ -352,7 +357,9 @@ and let go as before.
 meet on the server in every pairing, walking and sprinting, and then blows, joins,
 the dead and old overlaps. `towns-doorway.test.cjs` is the crowded doorway: loads in and
 people out past somebody standing in half the door, the whole door stood in, a second
-door, and a soldier whose foe stands in it.
+door, and a soldier whose foe stands in it. `towns-rest.test.cjs` is a gate whose last
+blocks wait for two at rest who lean over their place: they step back
+(`townsfolk.ts rest`), and it is finished.
 
 What still differs, and isn't solved yet:
 

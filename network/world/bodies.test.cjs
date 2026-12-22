@@ -22,10 +22,10 @@ const casesOut = process.argv[2], cases = [], notes = []
 const flat = () => undefined, none = () => false
 const at = (x, z, y = 0, more = {}) => ({x, z, y, vy: 0, crouch: false, grip: 0, ...more})
 // One tick of w among people, as the server takes it, kept as a parity case.
-function tick(w, [mx, mz, act = 0], people, {columns = flat, solid = none, hands = true, sprint = 0, tall = 0} = {}) {
+function tick(w, [mx, mz, act = 0], people, {columns = flat, solid = none, hands = true, sprint = 0, tall = 0, keep = true} = {}) {
   const others = people.map((p, i) => other(columns, 'o' + i, p, p.vy === undefined ? undefined : p, p.tall))
   const next = among(w, mx, mz, act, (x, z, a) => move(w, x, z, a, solid, columns, hands, sprint), others, columns, sprint, tall)
-  if (casesOut && cases.length < 4000) cases.push({w, input: [mx, mz, act], hands, sprint, tall, others, next, ground: ground(columns, solid, w)})
+  if (casesOut && keep && cases.length < 4000) cases.push({w, input: [mx, mz, act], hands, sprint, tall, others, next, ground: ground(columns, solid, w)})
   return {grip: 0, ...next}
 }
 function ground(columns, solid, w) {
@@ -253,6 +253,51 @@ for (let i = 0; i < 2000; i++) {
 }
 // Alone, it is walk.ts to the bit.
 for (let i = 0; i < 200; i++) { const w = at(quantize(random()), quantize(random())), input = [Math.round(random() * 1000), 500, i % 3 ? 0 : JUMP]; assert.deepEqual(tick(w, input, [at(5, 5)]), {grip: 0, ...move(w, ...input, none, flat, true)}) }
+
+// A client isn't told how tall a rider is: it takes everybody for BODY
+// (StaticVoidFirstPerson.cs Gather). From the ground, and jumping, that makes no
+// difference to any tick. It does to one who comes from above: the server holds
+// them up by the rider's real height. The client goes on from the server's last
+// row with the inputs still on their way, so it is off by no more than those,
+// and right again once they have come.
+{
+  const RIDER = 2.4, LATE = 6
+  // Not a parity case each: there are enough of those above.
+  const step = (w, input, people, more) => tick(w, input, people, {...more, keep: false})
+  for (let i = 0; i < 4000; i++) {
+    const angle = random() * 2 * Math.PI, from = 0.62 + random(), rider = p => [{...p, tall: RIDER}]
+    let w = at(quantize(from * Math.cos(angle)), quantize(from * Math.sin(angle)))
+    const mx = Math.round(-1000 * Math.cos(angle + random() - 0.5)), mz = Math.round(-1000 * Math.sin(angle + random() - 0.5)), act = i % 2 ? SPRINT : 0
+    for (let t = 0; t < 20; t++) {
+      const input = [mx, mz, act | (t === i % 7 ? JUMP : 0)], next = step(w, input, rider(at(0, 0)), {sprint: 0.3})
+      assert.deepEqual(next, step(w, input, [at(0, 0)], {sprint: 0.3}), 'a rider met on the level')
+      w = next
+    }
+  }
+  // Down over one, as off a wall, and on past them.
+  const real = [at(0, 0, 0, {tall: RIDER})], seen = [at(0, 0)], last = 60
+  let runs = 0, off = 0, most = 0
+  for (let i = 0; i < 400; i++) {
+    const angle = random() * 2 * Math.PI, input = [Math.round(1000 * Math.cos(angle)), Math.round(1000 * Math.sin(angle)), 0]
+    const rows = [at(quantize(-random() * 2 * Math.cos(angle)), quantize(-random() * 2 * Math.sin(angle)), quantize(2.45 + random()), {vy: -1 / 4096})]
+    let wrong = -LATE
+    for (let t = 1; t < last; t++) {
+      rows.push(step(rows[t - 1], input, real))
+      const d = gap(flat, rows[t], real[0])
+      assert(d === undefined || d >= CLEAR, 'the server lets nobody into a rider')
+      if (JSON.stringify(step(rows[t - 1], input, seen)) !== JSON.stringify(rows[t])) wrong = t
+      let w = rows[Math.max(0, t - LATE)]
+      for (let k = Math.max(0, t - LATE); k < t; k++) w = step(w, input, seen)
+      if (JSON.stringify(w) === JSON.stringify(rows[t])) continue
+      assert(t < wrong + LATE, 'right again within ' + LATE + ' ticks')
+      off++; most = Math.max(most, Math.hypot(w.x - rows[t].x, w.z - rows[t].z))
+    }
+    if (wrong > 0) runs++
+    assert(wrong < last - LATE && Math.hypot(rows[last - 1].x, rows[last - 1].z) >= CLEAR && rows[last - 1].y === 0, 'past the rider in the end')
+  }
+  assert(runs > 50 && most <= LATE * STEP + 0.01, 'some do come down on one: ' + runs + ', ' + most)
+  notes.push('a rider\'s height unknown to a client: no difference on the level, from above ' + runs + ' of 400 were off, for ' + (off / runs).toFixed(1) + ' ticks and by ' + most.toFixed(2) + ' at most, then right')
+}
 
 if (casesOut) fs.writeFileSync(casesOut, cases.map(c => ['case bodies', ...c.ground, 'hands ' + (c.hands ? 1 : 0), 'sprint ' + c.sprint, 'tall ' + c.tall,
   ...c.others.map(o => 'o ' + [o.x, o.z, o.y, o.height, o.base ?? 'open'].join(' ')),

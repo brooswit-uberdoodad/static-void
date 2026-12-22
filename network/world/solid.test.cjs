@@ -8,7 +8,9 @@
 //      put a player beside whoever is there;
 //   5. the dead are nobody's obstacle, and somebody back up among others is;
 //   6. people a room was saved with on one spot walk out of each other, and
-//      never through anybody else.
+//      never through anybody else;
+//   7. with no room left nobody is put on anybody: a camp's next member stays
+//      home until there is, and who joins is told no.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/solid.test.cjs
 'use strict'
 const assert = require('node:assert/strict')
@@ -204,5 +206,30 @@ notes.push('the dead')
   for (; i < 40 && !clear(); i++) { tick(true); check('out of each other') }
   assert.ok(clear(), 'all apart: ' + all.map(c => c.body().x + ',' + c.body().z).join(' '))
   notes.push('four saved on one spot apart in ' + (i * TICK_SECONDS).toFixed(1) + ' s')
+}
+{
+  // ---- 7. No room ----
+  const row = db.npc.key.find(all[2].row), seed = survey.seedFor('alpha', db.room.roomId.find('alpha')?.seedIndex ?? 0)
+  const fill = (at, r) => {
+    const keys = []
+    for (let x = at.x - r; x <= at.x + r; x++) for (let z = at.z - r; z <= at.z + r; z++) {
+      const key = 'filler ' + x + ',' + z; keys.push(key); db.npc.insert({...row, key, spawn: key, x, z, health: 20})
+    }
+    return () => keys.forEach(key => db.npc.key.delete(key))
+  }
+  const camp = () => db.camp.key.find('alpha/ember'), members = () => [...db.campUnit.iter()].filter(u => u.camp === 'ember' && db.npc.key.find(u.key)?.health)
+  const {muster: [at]} = survey.campSites(seed).find(s => s.camp.name === 'ember'), due = () => { db.camp.key.update({...camp(), nextAt: clock}); tick(true); tick(true) }
+  for (const u of members()) db.npc.key.update({...db.npc.key.find(u.key), health: 0})
+  const away = fill(at, 4)
+  due(); assert.ok(!members().length && camp().nextAt > clock, 'nobody comes out onto somebody')
+  away(); due(); assert.equal(members().length, 1, 'and with room there the next wave does')
+  api.leave(tabs.B)
+  const clear = fill({x: 0, z: 0}, 30)
+  assert.throws(() => api.joinRoom(tabs.B, {roomId: 'alpha', intent: 'join'}), /Unavailable/)
+  assert.ok(!db.player.identity.find(B.who), 'nobody joins onto somebody')
+  // The host takes back what a refused call wrote.
+  db.explorer.identity.delete(B.who); db.motion.identity.delete(B.who); db.pace.identity.delete(B.who); clear()
+  api.joinRoom(tabs.B, {roomId: 'alpha', intent: 'join'}); assert.ok(B.living(), 'with room again they do')
+  notes.push('with no room a camp and a player wait')
 }
 console.log('PASS solid: ' + notes.join('; '))

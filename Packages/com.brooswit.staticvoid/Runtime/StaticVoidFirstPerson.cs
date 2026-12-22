@@ -266,6 +266,10 @@ namespace StaticVoid
         // within what a full queue of inputs covers. The creature's whole cell
         // is a wall instead (Solid). A server that lets characters through
         // each other says otherwise in its next row, and Follow goes by that.
+        // No row tells how tall somebody rides, or that an NPC crouches, so all
+        // count as standing here. That is right for whoever meets them on the
+        // level. Who comes down on a rider from above is held up by the server a
+        // little higher, and Follow puts it right (bodies.test.cjs).
         private void Gather(double px, double pz)
         {
             others.Clear();

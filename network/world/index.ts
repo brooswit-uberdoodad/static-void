@@ -832,6 +832,12 @@ function freeCell(from:Cell, free:(c:Cell)=>boolean, g:Ground):Cell|undefined {
   }
 }
 
+// Where somebody who arrives is put. A town may have built over the place, or
+// over all ways from it: then it is the nearest open ground. Nobody is ever put
+// where somebody is, so with no room at all they can't come in (yet).
+const placeNear = (from:Cell, free:(c:Cell)=>boolean, g:Ground):Cell|undefined =>
+  freeCell(from, free, g) ?? openNear(from, (x, z)=>g.walkable(x, z) && free({x, z}), 16);
+
 // One clock only while a live creature has a live player. A disconnected or
 // downed last player must not leave a periodic job behind.
 function syncClock(ctx:Context, roomId:string) {
@@ -986,10 +992,7 @@ function join(ctx:Context, roomId:string, asked:string, sequenced:boolean, repla
     at = upstairs.at;
   } else {
     // Someone may stand there now, or the creature, or new ground. Take the nearest free cell.
-    const room = roomFor(ctx, roomId), g = ground(ctx,roomId);
-    // A town may have built over it meanwhile: then the nearest open ground.
-    const free = freeCell(start, room, g) ??
-      (towns && openNear(start, (x, z)=>g.walkable(x, z) && room({x, z}), 16)) ?? (intent === 'resume' ? undefined : start);
+    const free = placeNear(start, roomFor(ctx, roomId), ground(ctx,roomId));
     if (!free) throw new SenderError('Unavailable');
     if (!same(free,start)) moveExplorer(ctx, ctx.sender, free);
     at = free;
@@ -1557,11 +1560,11 @@ function crowdOf(ctx:Context, roomId:string):Whereabouts {
 function bodiesNear(ctx:Context, crowd:Whereabouts, columns:Columns, at:{x:number, z:number}, but:string, cells = 2):Other[] {
   return crowd.near(at.x, at.z, but, cells).flatMap(({key}) => {
     if (key.startsWith('npc:')) {
-      const n = ctx.db.npc.key.find(whoOf(key)), b = n?.health ? ctx.db.npcBody.key.find(n.key) : undefined;
+      const n = ctx.db.npc.key.find(whoOf(key)), b = n?.health ? ctx.db.npcBody.key.find(n.key) ?? undefined : undefined;
       return n?.health ? [other(columns, key, n, b, mounted.get(n.creature))] : [];
     }
     const p = playerOf(ctx, key);
-    return p?.health ? [other(columns, key, p, ctx.db.motion.identity.find(p.identity))] : [];
+    return p?.health ? [other(columns, key, p, ctx.db.motion.identity.find(p.identity) ?? undefined)] : [];
   });
 }
 // Whether somebody put on a cell's centre in a room would be clear of everyone
@@ -2094,7 +2097,8 @@ function nextWorld(ctx:Context, roomId:string, actor:Player, sequence:number) {
   for (const p of here) crowd.drop(playerKey(p.identity));
   const asked = playerKey(actor.identity), first = here.filter(p => playerKey(p.identity)===asked);
   for (const p of [...first, ...here.filter(p => !first.includes(p))]) {
-    const at = freeCell(origin, free, g) ?? origin;
+    const at = p.health ? placeNear(origin, free, g) : origin;
+    if (!at) throw new SenderError('Unavailable'); // and all stay in the world they are in
     if (!same(at, origin)) moveExplorer(ctx, p.identity, at);
     ctx.db.player.identity.update({...p,...at,equipment:equip(p,at,live)});
     if (p.health) crowd.put({key:playerKey(p.identity), ...at});
@@ -3263,7 +3267,8 @@ function freeCells(ctx:Context, roomId:string, scene:Scene, self = '') {
 }
 
 // Send out each wave that is due, up to the camp's cap of living members. A
-// camp whose ground isn't loaded waits until it is; waves never add up.
+// camp whose ground isn't loaded waits until it is; waves never add up. One with
+// no room round its muster cell stays home, and the next wave makes up for it.
 function sendWaves(ctx:Context, roomId:string, scene:Scene) {
   const now = ctx.timestamp.microsSinceUnixEpoch;
   for (const {camp:def, structure, muster} of campSites(seedOf(ctx, roomId))) {
