@@ -56,6 +56,7 @@ export interface TownUnit {
   rides?: {pace: number, tall: number}; // what it sits on: how many times as fast that goes (1..2, in quarters), and how tall the two are together, in cells
   rest?: number;         // seconds between attacks, past the weapon's own
   scavenge?: number;     // how far off, in cells, it notices better gear on the ground (default 0: never)
+  waits?: string;        // while at home with nothing to do: in the room of the building it was trained in with this in its name, on any floor (healers: 'ward', on the ground)
   share?: number;        // how many of these for each of the others in its role, wherever they are trained (default 1)
 }
 export interface TownDef {
@@ -204,6 +205,9 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
     for (const u of t.units) {
       if (!named(u.creature) || !['worker', 'soldier', 'healer'].includes(u.role)) fail(t.name + ' unit ' + u.creature);
       for (const n of [u.at, ...u.needs ?? []]) if (!buildings[n]) fail(u.creature + ' needs a missing building ' + n);
+      if (u.waits !== undefined && (u.role === 'worker' || !u.waits || typeof u.waits !== 'string' ||
+          !def.structures[buildings[u.at].structure].levels.some(l => l.rooms?.some(r => r.includes(u.waits!)))))
+        fail(u.creature + ' waits must name a room of the ' + u.at + ', and workers never wait');
       price(u.cost, u.creature);
       if (typeof u.equipment !== 'string' || !u.equipment) fail(u.creature + ' needs equipment');
       if (!(u.seconds >= 0 && u.seconds <= 3600) || !whole(u.health ?? 1, 1, 1_000_000) ||

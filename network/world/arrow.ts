@@ -19,8 +19,12 @@ export type Vec = {x:number, y:number, z:number};
 // impact (impact.ts) raises each hit's chance to flinch, stagger or knock down.
 // mends: it hurts nobody. It gives this much health back to a hurt friend it
 // reaches, up to what they began with, and passes everybody else by.
+// burst: where it stops, in somebody, in a wall or at the end of its flight, it
+// does `damage` to everybody else it could have hit within `radius` cells of
+// there, unless a wall is between (inBurst).
 export type Shot = {speed:number, range:number, pierce?:number, gravity?:number, damage?:number,
-  cooldownMicros?:bigint, kind?:string, impact?:number, mends?:number};
+  cooldownMicros?:bigint, kind?:string, impact?:number, mends?:number, burst?:Burst};
+export type Burst = {radius:number, damage:number};
 
 // Something an arrow can hit: an upright cylinder standing on y.
 export type Target = {key:string, x:number, z:number, y:number, radius:number, height:number};
@@ -34,7 +38,7 @@ const SAMPLE = 0.1;
 // How finely to find where a sampled step went into geometry.
 const REFINE = 12;
 // Limits a game's shot can't exceed, so one row can't run the tick for long.
-export const MAX_SPEED = 120, MAX_RANGE = 64, MAX_PIERCE = 15, MAX_GRAVITY = 100;
+export const MAX_SPEED = 120, MAX_RANGE = 64, MAX_PIERCE = 15, MAX_GRAVITY = 100, MAX_BURST = 6;
 
 /** A game's shot with its numbers checked and its defaults filled in, or
  * undefined if it can't be flown. */
@@ -43,14 +47,15 @@ export function checkShot(s:Shot|undefined) {
   const ok = (v:number, max:number, min = 0) => Number.isFinite(v) && v >= min && v <= max;
   const pierce = s.pierce ?? 0, gravity = s.gravity ?? 0, mends = s.mends ?? 0;
   const damage = s.damage ?? (mends ? 0 : 1), impact = s.impact ?? 0;
-  const cooldownMicros = s.cooldownMicros ?? 0n;
+  const cooldownMicros = s.cooldownMicros ?? 0n, {burst} = s;
   if (!ok(s.speed, MAX_SPEED) || s.speed <= 0 || !ok(s.range, MAX_RANGE) || s.range <= 0 ||
       !Number.isInteger(pierce) || !ok(pierce, MAX_PIERCE) || !ok(gravity, MAX_GRAVITY) ||
       !Number.isInteger(damage) || !ok(damage, 0xffffffff) || !Number.isInteger(impact) || !ok(impact, 16) ||
-      !Number.isInteger(mends) || !ok(mends, 0xffffffff) || (mends && (damage || impact)) ||
+      !Number.isInteger(mends) || !ok(mends, 0xffffffff) || (mends && (damage || impact || burst)) ||
+      (burst && (!ok(burst.radius, MAX_BURST) || burst.radius <= 0 || !Number.isInteger(burst.damage) || !ok(burst.damage, 0xffffffff, 1))) ||
       typeof cooldownMicros !== 'bigint' ||
       cooldownMicros < 0n) return;
-  return {speed:s.speed, range:s.range, pierce, gravity, damage, cooldownMicros, kind:s.kind ?? (mends ? 'mend' : 'arrow'), impact, mends};
+  return {speed:s.speed, range:s.range, pierce, gravity, damage, cooldownMicros, kind:s.kind ?? (mends ? 'mend' : 'arrow'), impact, mends, ...burst && {burst}};
 }
 
 /** A unit aim from a client's integer direction, or undefined if it has none. */
@@ -146,6 +151,21 @@ function enters(p:Vec, q:Vec, c:Target):number|undefined {
     hi = Math.min(hi, Math.max(s1, s2));
   }
   return lo <= hi ? lo : undefined;
+}
+
+/** Whether a burst at p reaches a target: some of it is within radius, and
+ * nothing solid is between p and its head, its middle or its feet. A burst
+ * comes off what stopped it, so p is a point in the open. */
+export function inBurst(p:Vec, radius:number, c:Target, solid:Space):boolean {
+  const flat = Math.max(0, Math.hypot(c.x - p.x, c.z - p.z) - c.radius);
+  const up = Math.max(0, c.y - p.y, p.y - c.y - c.height);
+  if (flat * flat + up * up > radius * radius) return false;
+  return [0.9, 0.5, 0.1].some(h => {
+    const dx = c.x - p.x, dy = c.y + c.height * h - p.y, dz = c.z - p.z;
+    const steps = Math.ceil(Math.hypot(dx, dy, dz) / SAMPLE);
+    for (let i = 0; i < steps; i++) if (solid(p.x + dx * i / steps, p.y + dy * i / steps, p.z + dz * i / steps)) return false;
+    return true;
+  });
 }
 
 export type Leg = {

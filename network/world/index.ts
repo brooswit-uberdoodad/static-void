@@ -16,7 +16,7 @@ import {type Character, type Body, type Intent, type Side, type Feud, relation, 
 import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, reachOf, wayTo, openNear, type Reach} from './camps';
 import {climb, move, cellOf, validInput, validAct, refill, held, reseat, floors, clinging, heightOf, BODY, INPUT_SCALE, STEP, TICK_MICROS, BUDGET_MICROS, type Columns} from './walk';
 import {type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade} from './items';
-import {type Shot, type Target, type Vec, checkShot, aimOf, fly, flightTime, space, terrain, eyeOf, MUZZLE} from './arrow';
+import {type Shot, type Target, type Vec, at as shotAt, checkShot, aimOf, fly, flightTime, inBurst, space, terrain, eyeOf, MUZZLE} from './arrow';
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type State,
   checkOdds, checkDurations, checkBash, ratio, roll, apply, active, knocksBack, putsDown, bashKind, inFront, awayStep} from './impact';
 import {type SweepRules, type SweepTarget, checkSweep, swingSide, arcOf, crescentRange, crescentSpeed, crescentLeg, CRESCENT} from './sweep';
@@ -321,6 +321,8 @@ const campClock = table({name:'camp_clock', public:false}, {
 });
 // What a shot that mends gives back (arrow.ts mends), by its projectile row.
 const balm = table({name:'balm', public:false}, {id:t.u64().primaryKey(), mends:t.u32()});
+// What a shot that bursts does where it stops (arrow.ts burst), by its projectile row.
+const blast = table({name:'blast', public:false}, {id:t.u64().primaryKey(), radius:t.f64(), damage:t.u32()});
 // Whom each shot is from, by its projectile row, so it lands as theirs even
 // once they have gone (character.ts Side): their key, faction and whether it
 // spares neutrals. An NPC's shot has the database itself as its projectile
@@ -491,7 +493,7 @@ const folk = table({name:'folk', public:false}, {
 const route = table({name:'route', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), legs:t.string()
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 type Equipped = {loadout:number, equipment:string, manualEquipment:boolean};
@@ -1702,6 +1704,7 @@ function shoot(ctx:Context, c:Actor, ax:number, ay:number, az:number, world:Retu
     velocity:{x:aim.x*shot.speed, y:aim.y*shot.speed, z:aim.z*shot.speed}, gravity:shot.gravity,
     end:micros(flightTime(shot)), until:0n, pierce:shot.pierce, damage:shot.damage, impact:shot.impact}, c);
   if (shot.mends) ctx.db.balm.insert({id, mends:shot.mends});
+  if (shot.burst) ctx.db.blast.insert({id, ...shot.burst});
   if (!c.identity) showAttack(ctx, c, hand.shoots!, 'shot', 0);
 }
 const muzzle = (b:Body, aim:Vec, world:ReturnType<typeof arrowWorld>):Vec =>
@@ -2543,20 +2546,35 @@ const pointShape = (shot:Projectile, world:ReturnType<typeof arrowWorld>, target
 
 // A bow's shot (projectile.ts kind), at whom its shooter may hurt
 // (shotTargets). A shooter who left while it flew still
-// has it land, with no counterattack against a missing player.
+// has it land, with no counterattack against a missing player. One that bursts
+// (its blast row) then does so where it stopped, to everybody else it could
+// have hit who is near enough with no wall between.
 const arrowKind:ShotKind = {
   turn(ctx, shot, f, world, g) {
     const {roomId} = shot;
     const side = sideOf(ctx, shot);
     const shape = pointShape(shot, world, shotTargets(ctx, roomId, side, world));
+    const met = new Set(f.struck.split(' '));
     const resolve = ({key}:Contact):Resolution => {
       const c = targetNamed(ctx, roomId, key);
       if (c?.health) hitCharacter(ctx, c, f.damage, g,
         {who:side.key, impact:f.impact, cause:'shot', weapon:shot.kind, from:{x:c.x - shot.vx, z:c.z - shot.vz}});
+      met.add(key);
       return 'counted';
     };
-    return {shape, resolve};
-  }
+    const row = ctx.db.blast.id.find(shot.id);
+    const stopped = row ? (({at, stuck}:Stop) => {
+      const v = {x:shot.vx, y:shot.vy, z:shot.vz}, speed = Math.hypot(v.x, v.y - shot.gravity*seconds(at), v.z);
+      // Off the face it went into, not inside it.
+      const p = shotAt(shot, v, shot.gravity, Math.max(0, seconds(at) - (stuck ? 0.1/speed : 0)));
+      for (const target of shotTargets(ctx, roomId, side, world)) {
+        const c = !met.has(target.key) && inBurst(p, row.radius, target, world.solid) ? targetNamed(ctx, roomId, target.key) : undefined;
+        if (c?.health) hitCharacter(ctx, c, row.damage, g, {who:side.key, impact:f.impact, cause:'shot', weapon:shot.kind, from:{x:p.x, z:p.z}});
+      }
+    }) : undefined;
+    return {shape, resolve, stopped};
+  },
+  forget:(ctx, id) => { ctx.db.blast.id.delete(id); }
 };
 
 // A shot that mends (projectile.ts kind), by its balm row. It meets only those
@@ -2641,10 +2659,11 @@ const WALK_TICKS = Number(CAMP_TICK / TICK_MICROS);
 type Mind = NonNullable<ReturnType<Context['db']['campUnit']['key']['find']>>;
 const unitOf = (u:Mind) => camps.find(d=>d.name===u.camp)?.wave[u.kind];
 
-// How whoever holds it fights, if at all. An AI keeps to its own way.
-const wayOf = (equipment:string):'shoots' | 'mends' | 'swings' | undefined => {
+// How whoever holds it fights, if at all: a shooter by the kind of its shot.
+// An AI keeps to its own way: an archer has no use for a wand, however good.
+const wayOf = (equipment:string):`shoots ${string}` | 'mends' | 'swings' | undefined => {
   const shot = checkShot(rules.projectile?.({...origin, equipment}));
-  return shot ? shot.mends ? 'mends' : 'shoots' : !rules.sweepHit ? undefined : 'swings';
+  return shot ? shot.mends ? 'mends' : `shoots ${shot.kind}` : !rules.sweepHit ? undefined : 'swings';
 };
 const inKit = (set:Record<string, string>) => hands(defs, Object.entries(set).map(([slot, def], i)=>({id:BigInt(i), def, slot})), npcStance).equipment;
 for (const c of camps) for (const u of c.wave) {

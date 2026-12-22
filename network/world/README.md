@@ -48,7 +48,7 @@ chunks loaded around the room's players.
   integer aim from the shooter's eye (1.5 cells over their feet, half that
   crouched, and up with them in a jump), when the game's optional
   `projectile(player)` hook returns `{speed, range, pierce?, gravity?, damage?,
-  cooldownMicros?, impact?, kind?, mends?}` for what they hold. It shares the action sequence
+  cooldownMicros?, impact?, kind?, mends?, burst?}` for what they hold. It shares the action sequence
   with `actionIntent`. The server flies the shot on a room clock
   (`arrow.ts`): it hits targets in travel order, up to `pierce + 1` different
   ones (0 by default), and stops at the first solid ground, wall or tower
@@ -84,7 +84,7 @@ chunks loaded around the room's players.
   `crescentLeg`, ending at its reach or a wall); its contact handling, which
   applies the game's damage, reactions, blocking and attribution and says
   whether the contact counts; and any row of its own (the crescent row, and
-  what a shot that mends gives back),
+  what a shot that mends gives back or one that bursts does where it stops),
   cleared with the shot. To add a kind: call `launchShot` with its
   descriptor (and insert its own row with the id it returns), then add a
   `ShotKind` whose `turn` claims its shots and returns `shape`, `resolve`
@@ -954,6 +954,27 @@ others go along with a raid behind the soldiers and mend on the march those with
 for the next one and tried again now and then. In a camp's waves such equipment is
 refused.
 
+**Casters.** A shot with `burst: {radius, damage}` (up to 6 cells, whole damage) also
+hurts whoever is near where it stops, be that in somebody, in a wall, on the ground or
+at the end of its range: everybody else the shot itself could have hit who is within
+`radius` of there with no wall between. Nobody takes both. It is a shot like any
+other but for that, released with the same `shoot` intent by a player or an NPC, by the
+same rules on whom it may hurt: never the shooter's own faction, and for an NPC nobody
+neutral either. It does not break blocks. A caster is a unit with the role `soldier`
+and such equipment, so nothing else about it is new: `at`, `needs`, `cost`, `seconds`,
+`rest` and `share` say what it takes to have some, and it defends and marches with the
+rest. `kind` on the shot tells the client how to draw it, and an AI only trades what it
+holds for something that shoots the same kind, so an archer leaves a wand where it
+lies and a caster a bow. A town comes to a building where its `order` puts it, so a
+large one for casters can go after the first `ring`.
+
+**Upstairs.** `waits` on a soldier or a healer names a room of the building it was
+trained in, on any floor. With nothing to do it goes there by the building's own
+stairs, spirals or ladders and takes a place of its own, instead of standing about at
+the muster. From upstairs it notices a foe within 24 cells, two floors down as well,
+and comes down and out to them. While the building is in ruins, or there is no way to
+the room, it waits outside with the others.
+
 **Trees.** `wood.trees` are the flat objects anybody may fell with a weapon.
 What is left is `wood.stump`, a cube: it stops a walk and is jumped onto. It
 stays in the room as the town's blocks do.
@@ -1049,7 +1070,11 @@ there is no food left over, as when a farm is broken or soldiers were there firs
 over what it can feed by the hands it was missing at most. It pays for them as ever. A town with fewer than half its first hands takes the next worker for whatever gold it has, and one with none left gets one for nothing, so it is never quite gone. `towns-hands.test.cjs` takes workers from a full town.
 `towns-heal.test.cjs` gives both towns a temple and healers, hurts a worker, a
 player and those on the march, puts one where nobody can get to, lays better
-gear about, and holds a player's mending to an NPC's. Not
+gear about, and holds a player's mending to an NPC's.
+`towns-arcane.test.cjs` has both towns raise a building of three floors after the first of
+their wall, follows its casters up to the study at the top and down to a foe at the
+door, and holds a player's bursts to an NPC's: near and far, among their own, into the
+ground and at a wall. Not
 here yet: arrows and thrown crescents stop at a town's blocks without damaging
 them, and nobody wins the war for good.
 
