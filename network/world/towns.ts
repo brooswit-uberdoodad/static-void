@@ -39,6 +39,7 @@ export interface TownBuilding {
   needs?: string[];      // buildings that must stand before it is begun
   takes?: ('gold' | 'wood')[]; // loads that may be brought here as well as to the hall; it stands by the gate they come in at
   forges?: Forging[];    // gear made here for soldiers who have worse, whichever most of them would take, the first of those that tie
+  watch?: number;        // how many of the town's archers look out from its room with 'lookout' in the name, upstairs; it stands by the front gate
 }
 export interface TownUnit {
   creature: string;      // the game's name for it; clients draw npc:CREATURE
@@ -150,6 +151,8 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
       if (typeof p?.item !== 'string' || !(p.seconds >= 0 && p.seconds <= 3600)) fail(name + ' forges an item in 0..3600 seconds');
       price(p.cost, name + ' ' + p.item);
     }
+    if (b.watch !== undefined && (!whole(b.watch, 1, 8) || !def.structures[b.structure].levels.some((l, k) => k && l.rooms?.some(r => r.includes('lookout')))))
+      fail(name + ' watch must be 1..8, and its structure have a lookout on an upper level');
   }
   if (!buildings[def.hall]) fail('hall must be a building');
   if (def.order?.[0] !== def.hall) fail('order must begin with the hall');
@@ -459,8 +462,9 @@ function draw(def: TownsDef, seed: number, front: number, anyFit: boolean, by: P
   };
 
   const c = (n - 1) / 2;
-  /** The tile a building would be nearest to: the middle, or inside the gate its loads come in at. */
+  /** The tile a building would be nearest to: the middle, or inside the gate its loads come in at, or the front one to watch over. */
   const wish = (b: TownBuilding): Cell => {
+    if (b.watch) return gates[0] ? {x: gates[0].tx, z: gates[0].tz} : {x: c + step[front][0] * c * 0.6, z: c + step[front][1] * c * 0.6};
     const from = b.takes && by[b.takes[0]];
     if (!from) return {x: c, z: c};
     const off = (at: Cell) => Math.hypot(at.x - from.x, at.z - from.z);

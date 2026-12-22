@@ -924,6 +924,19 @@ height, so keep it below the doorways (2.9 at most). It is one character with on
 health; the client draws `npc:CREATURE`, whatever that sits on. Players have no
 mount yet: theirs would have to be predicted by the client as well.
 
+**Watch.** A building with `watch: 2` is a lookout for two of the town's archers:
+its structure has a room with `lookout` in the name on a level above the ground,
+and it is laid out near the front gate. They climb to it by the building's own
+stairs and take the places at the edge from which most of the ground around can be
+seen, over a railing or through the gaps of a parapet (`outlooks`, `masonry.ts`),
+nearer to a foe when there is one. `watch` may be up to 8, but a small lookout, or
+one with holes in its floor, has fewer places: only as many archers as it has
+places for are kept from the march. From there they shoot at whoever what they hold
+reaches, up to 32 cells off, and do not run after anybody. Those who shoot
+farthest go, riders never; the town marches without them. When one falls another
+takes the place, and a lookout that is mostly knocked down is left. Whoever is
+shot at from up there shoots back.
+
 **Trees.** `wood.trees` are the flat objects anybody may fell with a weapon.
 What is left is `wood.stump`, a cube: it stops a walk and is jumped onto. It
 stays in the room as the town's blocks do.
@@ -1003,6 +1016,11 @@ the mill down, and has a player take a piece from the anvil.
 their speed, and shoots over a soldier's head into a rider at the same height.
 `towns-paces.test.cjs` times riders at one and a quarter and one and three
 quarters, near a player and far from one, and has two barracks choose in one look.
+`towns-watch.test.cjs` sends two archers of each town up a tower, keeps them there
+while the rest march, has them hit a foe on the ground and be shot at, replaces
+one that falls and takes the tower away from under them.
+`towns-watch-room.test.cjs` asks for eight where there is room and where there is
+not, breaks the floor under three, and counts who marches and who stays.
 `towns-upgrade.test.cjs` publishes seven other builds over a room eight minutes
 old and holds each to the paragraph above. `schema.test.cjs` fails when a
 table that published databases already have changes: such a publish would want

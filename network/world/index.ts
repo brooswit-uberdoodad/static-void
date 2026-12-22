@@ -2689,6 +2689,7 @@ const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, de
   idle:(ctx, key) => reactionOf(ctx, key) === 'normal' && !pendingAttack(ctx, key),
   prizes:(ctx, c, round, scene, theirs) => prizesFor(ctx, c, round, scene, theirs, 0n, true),
   wants:(ctx, c, item) => !!betterWith(ctx, c)(item),
+  shoots:(ctx, c) => shotFrom(c, handOf(ctx, c))?.range ?? 0,
   lying:(ctx, roomId, at) => [...ctx.db.item.iter()].filter(i=>i.owner==='' && i.roomId===roomId && Math.hypot(i.x-at.x, i.z-at.z) < 1).map(i=>i.def),
   make(ctx, roomId, item, at) {
     const {id} = ctx.db.item.insert({id:0n, roomId, def:item, owner:'', slot:'', scope:roomId, x:at.x, z:at.z});
