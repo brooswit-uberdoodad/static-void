@@ -23,6 +23,14 @@ namespace StaticVoid
         public IList<WalkSpan> Spans;
     }
 
+    /// The ground at a cell (walk.ts Grade): its height, and whether it is too
+    /// steep to stand on. Known is false where its chunk isn't loaded.
+    public struct WalkGrade
+    {
+        public bool Known, Steep;
+        public double Y;
+    }
+
     /// Continuous walking over the cell grid, the same steps as the world
     /// server's network/world/walk.ts. The client runs them to predict its own
     /// player; the server runs them to decide where that player is. Keep the two
@@ -54,7 +62,97 @@ namespace StaticVoid
         /// The cell a position stands in: cells are centred on whole numbers.
         public static int CellOf(double v) { return (int)Math.Floor(v + .5); }
 
+        // walk.ts inward: half a step from v toward the middle of its cell.
+        static double Inward(double v)
+        {
+            double c = CellOf(v), s = Step / 2;
+            return c > v ? Math.Min(c, v + s) : Math.Max(c, v - s);
+        }
+
         public static double Quantize(double v) { return Math.Floor(v * Grid + .5) / Grid; }
+
+        /// Whether a square of ground is too steep, as survey.ts tooSteep: the heights
+        /// of its corner, of those a cell east and north of it and of the far one, as
+        /// the two triangles it is drawn as (StreamedWorld.Surface), against how much
+        /// the ground may rise over one cell (0: it may rise as it likes).
+        public static bool TooSteep(float corner, float east, float north, float far, double steep)
+        {
+            return steep > 0 && (Rises((double)east - corner, (double)far - east, steep) ||
+                Rises((double)far - north, (double)north - corner, steep));
+        }
+
+        static bool Rises(double dx, double dz, double steep) { return dx * dx + dz * dz > steep * steep; }
+
+        // walk.ts sheer.
+        static bool Sheer(Func<int, int, WalkGrade> slopes, Func<int, int, WalkColumn> columns, int k, int j)
+        {
+            return slopes(k, j).Steep && (columns == null || columns(k, j) == null);
+        }
+
+        /// The way a steep cell slides (walk.ts downhill): toward the lower
+        /// neighbours it could go to, the further down the more. False: this cell
+        /// holds a walker, being level enough, a slope's foot or the bottom of a pit.
+        public static bool Downhill(Func<int, int, WalkGrade> slopes, Func<int, int, WalkColumn> columns,
+            Func<int, int, bool> solid, int k, int j, out double dx, out double dz)
+        {
+            dx = dz = 0;
+            if (slopes == null || !Sheer(slopes, columns, k, j)) return false;
+            var y = slopes(k, j).Y;
+            double e = Drop(slopes, columns, solid, y, k, j, k + 1, j), w = Drop(slopes, columns, solid, y, k, j, k - 1, j),
+                n = Drop(slopes, columns, solid, y, k, j, k, j + 1), s = Drop(slopes, columns, solid, y, k, j, k, j - 1);
+            double x = e >= w ? e : -w, z = n >= s ? n : -s;
+            var length = Math.Sqrt(x * x + z * z);
+            if (length == 0) return false;
+            dx = x / length;
+            dz = z / length;
+            return true;
+        }
+
+        static double Drop(Func<int, int, WalkGrade> slopes, Func<int, int, WalkColumn> columns, Func<int, int, bool> solid,
+            double y, int k, int j, int a, int b)
+        {
+            var g = slopes(a, b);
+            return g.Known && g.Y < y && Open(columns, solid, k, j, a, b) ? y - g.Y : 0;
+        }
+
+        static bool Open(Func<int, int, WalkColumn> columns, Func<int, int, bool> solid, int k, int j, int a, int b)
+        {
+            return !solid(a, b) && (columns == null || Fits(columns, k, j, 0, a, b));
+        }
+
+        // Whether a walker on open ground at y in one cell can go on into the next without going up.
+        static bool Out(Func<int, int, WalkGrade> slopes, Func<int, int, WalkColumn> columns, Func<int, int, bool> solid,
+            double y, int k, int j, int a, int b)
+        {
+            var g = slopes(a, b);
+            return g.Known && g.Y <= y && Open(columns, solid, k, j, a, b);
+        }
+
+        // walk.ts bars: whether a slope keeps a walker, feet at f, out of the next cell.
+        static bool Bars(Func<int, int, WalkGrade> slopes, Func<int, int, WalkColumn> columns, Func<int, int, bool> solid,
+            double f, int k, int j, int k2, int j2)
+        {
+            if (k == k2 && j == j2) return false;
+            WalkGrade a = slopes(k, j), b = slopes(k2, j2);
+            if (!a.Known || !b.Known || (!a.Steep && !b.Steep)) return false;
+            bool on = columns != null && columns(k, j) != null, from = a.Steep && !on;
+            if (!from && !(b.Steep && (columns == null || columns(k2, j2) == null))) return false;
+            if (b.Y <= (on ? Math.Max(a.Y, f) : a.Y)) return false;
+            return !from || Out(slopes, columns, solid, a.Y, k, j, k + 1, j) || Out(slopes, columns, solid, a.Y, k, j, k - 1, j) ||
+                Out(slopes, columns, solid, a.Y, k, j, k, j + 1) || Out(slopes, columns, solid, a.Y, k, j, k, j - 1);
+        }
+
+        // walk.ts reach: how far along one axis before a slope bars the centre.
+        static double Reach(Func<int, int, WalkGrade> slopes, Func<int, int, WalkColumn> columns, Func<int, int, bool> solid,
+            double f, double x, double z, double nx, double nz, bool alongX)
+        {
+            int k = CellOf(nx), j = CellOf(nz);
+            double to = alongX ? nx : nz;
+            if (!Bars(slopes, columns, solid, f, CellOf(x), CellOf(z), k, j)) return to;
+            double from = alongX ? x : z;
+            int c = alongX ? k : j;
+            return to > from ? Math.Max(from, c - .5 - Edge) : Math.Min(from, c + .5);
+        }
 
         /// Not both zero, each within the scale.
         public static bool ValidInput(int mx, int mz)
@@ -194,21 +292,41 @@ namespace StaticVoid
 
         /// One tick of walking that also stands on cubes (walk.ts climb): y
         /// is the walker's feet, 0 on open terrain, and a cell it can't step
-        /// onto counts as solid. With no columns it is exactly Slide.
+        /// onto counts as solid. With no columns it is exactly Slide. With
+        /// slopes, ground too steep to stand on is only gone down, and slides
+        /// whoever is on it, input or none.
         public static void Climb(ref double x, ref double z, ref double y, int mx, int mz,
-            Func<int, int, bool> solid, Func<int, int, WalkColumn> columns, double h = Body, double step = Step)
+            Func<int, int, bool> solid, Func<int, int, WalkColumn> columns, double h = Body, double step = Step,
+            Func<int, int, WalkGrade> slopes = null)
         {
             var length = Math.Sqrt((double)mx * mx + (double)mz * mz);
-            if (length == 0) return;
+            double downX, downZ;
+            var down = Downhill(slopes, columns, solid, CellOf(x), CellOf(z), out downX, out downZ);
+            if (length == 0 && !down) return;
             var scale = step / Math.Max(length, InputScale);
+            double dx = mx * scale, dz = mz * scale;
+            if (down)
+            {
+                // Always a whole step, so it is never further than a walk.
+                scale = Step / 2 / Math.Max(length, InputScale);
+                dx = downX * Step + mx * scale;
+                dz = downZ * Step + mz * scale;
+                var slid = Step / Math.Sqrt(dx * dx + dz * dz);
+                dx *= slid;
+                dz *= slid;
+            }
             double x0 = x, z0 = z, y0 = y;
             Func<int, int, bool> xs = columns == null ? solid : (k, j) => solid(k, j) || !Fits(columns, x0, z0, y0, k, j, h);
-            var nx = Axis(x0, z0, mx * scale, xs);
+            var nx = Axis(x0, z0, dx, xs);
+            if (slopes != null) nx = Reach(slopes, columns, solid, y0, x0, z0, nx, z0, true);
             Func<int, int, bool> zs = columns == null ? (Func<int, int, bool>)((a, c) => solid(c, a))
                 : (a, c) => solid(c, a) || !Fits(columns, nx, z0, y0, c, a, h);
-            var nz = Axis(z0, nx, mz * scale, zs);
+            var nz = Axis(z0, nx, dz, zs);
+            if (slopes != null) nz = Reach(slopes, columns, solid, y0, nx, z0, nx, nz, false);
             x = Quantize(nx);
             z = Quantize(nz);
+            // Sliding, but caught on the corner of something beside the way down.
+            if (down && x == x0 && z == z0) { x = Quantize(Inward(x0)); z = Quantize(Inward(z0)); }
             if (columns != null) y = Settle(columns, x0, z0, y0, x, z, h);
         }
 
@@ -561,9 +679,11 @@ namespace StaticVoid
 
         /// Move with mantling: grip as the server's motion row has it, and
         /// whether the walker's hands are free (no drawn weapon). sprint: how far
-        /// a Sprint tick goes, in cells; 0 for a game without one.
+        /// a Sprint tick goes, in cells; 0 for a game without one. slopes: the
+        /// ground's, in a world with ground too steep to stand on.
         public static void Move(ref double x, ref double z, ref double y, ref double vy, ref bool crouch, ref int grip,
-            int mx, int mz, int act, Func<int, int, bool> solid, Func<int, int, WalkColumn> columns, bool hands, double sprint = 0)
+            int mx, int mz, int act, Func<int, int, bool> solid, Func<int, int, WalkColumn> columns, bool hands, double sprint = 0,
+            Func<int, int, WalkGrade> slopes = null)
         {
             double floor, ceiling;
             bool hit;
@@ -623,16 +743,19 @@ namespace StaticVoid
                 Around(columns, x, z, y, h, out floor, out ceiling, out hit);
                 if (hit || floor < y - StepDown) y = Reseat(columns, x, z, y, h);
             }
+            // Sliding down a slope, the feet have nothing to push off from.
+            double downX, downZ;
+            var slips = !air && Downhill(slopes, columns, solid, CellOf(x), CellOf(z), out downX, out downZ);
             // Pushing into a tagged face with jump held: climb it.
-            if (!air && grip == 0 && (act & Hold) != 0 && !crouch && hands)
+            if (!air && !slips && grip == 0 && (act & Hold) != 0 && !crouch && hands)
             {
                 var td = Toward(columns, x, z, y, mx, mz);
                 if (td != 0) { Clamber(columns, ref y, ref vy, ref grip, x, z, td, solid); return; }
             }
-            if (!air && (act & Jump) != 0 && !crouch) { air = true; vy = JumpSpeed; }
+            if (!air && !slips && (act & Jump) != 0 && !crouch) { air = true; vy = JumpSpeed; }
             if (!air)
             {
-                Climb(ref x, ref z, ref y, mx, mz, solid, columns, h, step);
+                Climb(ref x, ref z, ref y, mx, mz, solid, columns, h, step, slopes);
                 vy = 0;
                 grip = 0;
                 return;
@@ -643,7 +766,10 @@ namespace StaticVoid
                 var scale = step / Math.Max(length, InputScale);
                 double x0 = x, z0 = z, f0 = y, hh = h;
                 var ax = Axis(x0, z0, mx * scale, (k, j) => AirBlocks(columns, solid, k, j, x0, z0, f0, hh));
-                var nz = Quantize(Axis(z0, ax, mz * scale, (a, c) => AirBlocks(columns, solid, c, a, ax, z0, f0, hh)));
+                if (slopes != null) ax = Reach(slopes, columns, solid, f0, x0, z0, ax, z0, true);
+                var az = Axis(z0, ax, mz * scale, (a, c) => AirBlocks(columns, solid, c, a, ax, z0, f0, hh));
+                if (slopes != null) az = Reach(slopes, columns, solid, f0, ax, z0, ax, az, false);
+                var nz = Quantize(az);
                 var nx = Quantize(ax);
                 // Pushing into a wall with jump held: mantle, once per time in the air.
                 var d = mx != 0 && Math.Abs(nx - (x0 + mx * scale)) > 2 * Edge ? (mx > 0 ? 1 : 2)

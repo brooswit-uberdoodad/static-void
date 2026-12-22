@@ -53,7 +53,10 @@ export interface WorldPack {
   // room in every other database, and everywhere if this is missing or empty.
   playtest?: string[];
   // Rolling ground of one kind; a profile puts a landscape on some or all seeds.
-  terrain: {amplitude: number, scale: number, profile?: TerrainProfile};
+  // steep: how much the ground may rise over a cell's run before nobody can
+  // stand on it (1 is 45 degrees). Walkers slide down steeper ground, can't go up
+  // it and find ways round it (walk.ts Slopes). Any ground will do without.
+  terrain: {amplitude: number, scale: number, steep?: number, profile?: TerrainProfile};
   spawn?: {clear?: number};
   tilesets: Record<string, Tileset>;
   structures: StructureDef[];
@@ -80,9 +83,10 @@ export function compile(pack: WorldPack, known: (id: number) => boolean, shapeOf
   if (pack.playtest !== undefined && (!Array.isArray(pack.playtest) || pack.playtest.length > 16 ||
       pack.playtest.some(d => typeof d !== 'string' || !/^[0-9a-f]{64}$/.test(d)) || new Set(pack.playtest).size !== pack.playtest.length))
     fail('playtest must be at most 16 different database identities, 64 lowercase hex digits each');
-  const {amplitude, scale} = pack.terrain ?? ({} as WorldPack['terrain']);
+  const {amplitude, scale, steep} = pack.terrain ?? ({} as WorldPack['terrain']);
   if (!(Number.isFinite(amplitude) && amplitude >= 0 && amplitude <= 64 && Number.isFinite(scale) && scale >= 1 && scale <= 4096))
     fail('terrain needs amplitude 0..64 and scale 1..4096');
+  if (steep !== undefined && !(Number.isFinite(steep) && steep >= 0.5 && steep <= 8)) fail('terrain.steep must be 0.5..8');
   const profile = pack.terrain.profile;
   if (profile !== undefined) {
     if (profile?.name !== 'coast-to-summit' || profile.version !== landVersion)

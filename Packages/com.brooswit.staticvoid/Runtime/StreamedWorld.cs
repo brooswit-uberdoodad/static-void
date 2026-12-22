@@ -70,6 +70,9 @@ namespace StaticVoid
         /// land is empty in every other world.
         public float sea;
         public string land;
+        /// How much the ground may rise over one cell before nobody can stand
+        /// on it (network/world/walk.ts Slopes); 0 in a world without the rule.
+        public double steep;
         public bool HasLand => !string.IsNullOrEmpty(land);
     }
     /// One applied window: the server-confirmed cell and the nine chunks around it.
@@ -174,7 +177,7 @@ namespace StaticVoid
                 if (chunk == null || chunk.format != 2 || chunk.roomId != frame.roomId ||
                     chunk.catalog != catalogHash || chunk.heights?.Length != stride*stride ||
                     chunk.tiles == null || chunk.tiles.Length > Size*Size ||
-                    chunk.seed < 0 || chunk.seed > uint.MaxValue || chunk.seed != frame.chunks[0].seed ||
+                    chunk.seed < 0 || chunk.seed > uint.MaxValue || chunk.seed != frame.chunks[0].seed || chunk.steep != frame.chunks[0].steep ||
                     chunk.cx < cx-1 || chunk.cx > cx+1 || chunk.cz < cz-1 || chunk.cz > cz+1)
                     return false;
                 var key = new Vector2Int(chunk.cx,chunk.cz);
@@ -182,6 +185,7 @@ namespace StaticVoid
                 window.Add(key,chunk);
                 foreach (float h in chunk.heights)
                     if (float.IsNaN(h) || float.IsInfinity(h)) return false;
+                if (double.IsNaN(chunk.steep) || double.IsInfinity(chunk.steep) || chunk.steep < 0) return false;
                 if (chunk.HasLand)
                 {
                     if (chunk.land.Length != stride*stride || float.IsNaN(chunk.sea) || float.IsInfinity(chunk.sea)) return false;
@@ -237,6 +241,7 @@ namespace StaticVoid
             long seed = frame.chunks[0].seed;
             if (seed != Seed) foreach (var key in new List<Vector2Int>(cache.Keys)) Retire(key);
             Seed = seed;
+            steepest = frame.chunks[0].steep;
             foreach (var key in new List<Vector2Int>(cache.Keys))
                 if (!window.ContainsKey(key)) Retire(key);
             foreach (var chunk in frame.chunks)
@@ -311,6 +316,28 @@ namespace StaticVoid
             height = h[(z - key.y*Size)*(Size+1) + (x - key.x*Size)];
             return true;
         }
+
+        /// The ground at a world cell as walkers take it (StaticVoidWalk), the
+        /// same as the server's (survey.ts gradeAt): not known in a chunk that
+        /// is not loaded, and never steep under a tower.
+        public WalkGrade Slope(int x, int z)
+        {
+            var key = new Vector2Int(ChunkAt(x), ChunkAt(z));
+            if (!heights.TryGetValue(key, out var h)) return default;
+            int n = (z - key.y*Size)*(Size+1) + (x - key.x*Size);
+            var grade = new WalkGrade { Known = true, Y = h[n] };
+            if (steepest <= 0 || !StaticVoidWalk.TooSteep(h[n], h[n+1], h[n+Size+1], h[n+Size+2], steepest)) return grade;
+            grade.Steep = true;
+            if (towers.TryGetValue(key, out var t) && t.regions != null)
+                foreach (var r in t.regions) if (r.Contains(x, z)) grade.Steep = false;
+            return grade;
+        }
+
+        // How steep the ground may be in the world shown; 0 for as it likes.
+        double steepest;
+
+        /// Whether this world has ground too steep to stand on.
+        public bool HasSlopes => steepest > 0;
 
         /// Whether a walker may not stand in a world cell, as far as this
         /// client knows, by the world server's hold-until-loaded rule

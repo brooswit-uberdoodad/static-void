@@ -471,7 +471,7 @@ export function materialize(roomId:string, seed:number, cx:number, cz:number) {
   const shaped = levelled(raw, flatsOf(seed, found));
   // Old worlds keep their exact payload: cubes appear only when there are some,
   // and the sea's level with a biome digit for every vertex only with a sea.
-  return JSON.stringify({format:catalog.format,catalog:hash,roomId,seed,cx,cz,
+  return JSON.stringify({format:catalog.format,catalog:hash,roomId,seed,...steepness,cx,cz,
     heights:heights(shaped,cx,cz,size),tiles,regions,...(cubes.length ? {cubes} : {}),
     ...(raw.sea !== undefined && raw.land ? {sea:raw.sea, land:digits(raw,x0,z0)} : {})});
 }
@@ -501,6 +501,13 @@ export function campSites(seed:number):CampSite[] {
   return list;
 }
 
+// How steep the ground may be, as a chunk carries it: after the seed, so the
+// start of a payload says all it was made by but its place (reconcile). A world
+// that sets none has the payload it always had.
+const steepness:{steep?:number} = world.pack.terrain.steep === undefined ? {} : {steep:world.pack.terrain.steep};
+/** Whether this world has ground nobody can stand on for its slope. */
+export const hasSlopes = steepness.steep !== undefined;
+
 export type Position = {roomId:string, x:number, z:number};
 export function windowFor(p:Position) {
   const rows = [];
@@ -511,7 +518,7 @@ export function windowFor(p:Position) {
   return rows;
 }
 
-type Payload = {format:number,catalog:string,cx:number,cz:number,heights:number[],tiles:Tile[],cubes?:Cube[],regions:Region[],sea?:number};
+type Payload = {format:number,catalog:string,cx:number,cz:number,heights:number[],tiles:Tile[],cubes?:Cube[],regions:Region[],sea?:number,steep?:number};
 function parse(payload:string):Payload {
   const chunk=JSON.parse(payload) as Payload;
   if(chunk.format!==catalog.format || chunk.catalog!==hash) throw Error('Collision contract mismatch');
@@ -588,14 +595,24 @@ export function solidCells(payload:string):Set<string> {
 // What arrows need from a chunk payload (arrow.ts): the terrain's height at
 // each of the chunk's (size+1) by (size+1) cell corners, as the client draws
 // it (StreamedWorld.TryHeight), and how tall solid tiles stand over each cell
-// they cover, as "x,z". Read once per payload, like solidCells.
-export type Surface = {cx:number, cz:number, heights:number[], walls:Map<string, number>};
+// they cover, as "x,z"; and the open cells too steep to stand on (walk.ts
+// Slopes): either triangle the square from there to the next cells east and north
+// is drawn as rises more than the chunk says it may. The client works them out the
+// same way, in floats (StreamedWorld.Slope). Read once per payload, like solidCells.
+/** Whether a square of ground is steeper than limit, a rise over a run: its
+ * corners' heights, split from the first to the far one as the client draws it
+ * (StreamedWorld.Surface, TryGround). C# copy: StaticVoidWalk.TooSteep. */
+export function tooSteep(corner:number, east:number, north:number, far:number, limit:number) {
+  const rise = (dx:number, dz:number) => dx*dx + dz*dz > limit*limit;
+  return rise(east-corner, far-east) || rise(far-north, north-corner);
+}
+export type Surface = {cx:number, cz:number, heights:number[], walls:Map<string, number>, steep:Set<string>};
 const surfaces = new Map<string, Surface>();
 export function surfaceOf(payload:string):Surface {
   let s = surfaces.get(payload);
   if (s) return s;
   const chunk = parse(payload);
-  s = {cx:chunk.cx, cz:chunk.cz, heights:chunk.heights, walls:new Map()};
+  s = {cx:chunk.cx, cz:chunk.cz, heights:chunk.heights, walls:new Map(), steep:new Set()};
   for (const p of chunk.tiles) {
     const d = definitions.get(p.id)!;
     if (d.shape || !(d.solidHeight > 0)) continue;
@@ -605,6 +622,14 @@ export function surfaceOf(payload:string):Surface {
       s.walls.set(key, Math.max(s.walls.get(key) ?? 0, d.solidHeight));
     }
   }
+  if (chunk.steep !== undefined) {
+    const at = (i:number) => Math.fround(chunk.heights[i]);
+    const level = chunk.regions.filter(r => r.kind==='tower');
+    for (let j=0; j<size; j++) for (let i=0; i<size; i++) {
+      const n = j*(size+1)+i, x = s.cx*size+i, z = s.cz*size+j;
+      if (tooSteep(at(n), at(n+1), at(n+size+1), at(n+size+2), chunk.steep) && !level.some(r => x>=r.minX && x<=r.maxX && z>=r.minZ && z<=r.maxZ)) s.steep.add(x+','+z);
+    }
+  }
   if (surfaces.size >= 64) surfaces.delete(surfaces.keys().next().value!);
   surfaces.set(payload, s);
   return s;
@@ -612,6 +637,11 @@ export function surfaceOf(payload:string):Surface {
 /** A surface's terrain height at a whole cell of its chunk. */
 export function heightAt(s:Surface, x:number, z:number):number {
   return s.heights[(z - s.cz*size)*(size+1) + (x - s.cx*size)];
+}
+
+/** The ground at a cell of its chunk, as walkers take it (walk.ts Slopes). */
+export function gradeAt(s:Surface, x:number, z:number) {
+  return {y:Math.fround(heightAt(s, x, z)), steep:s.steep.size > 0 && s.steep.has(x+','+z)};
 }
 
 export function solid(tiles:Tile[],x:number,z:number) {
@@ -672,10 +702,10 @@ export function reconcile(roomId:string, seed:number, players:Iterable<Position>
   for (const player of players) if (player.roomId===roomId)
     for (const c of windowFor(player)) wanted.set(c.key,c);
   const remove:string[] = [];
-  // A chunk kept from before a publish that changed the room's seed or catalog
-  // is made again; that doesn't count against the caller's budget.
+  // A chunk kept from before a publish that changed the room's seed, the catalog
+  // or how steep its ground may be is made again; that doesn't count against the caller's budget.
   let stale = 0;
-  const stamp = JSON.stringify({format:catalog.format,catalog:hash,roomId,seed}).slice(0,-1) + ',';
+  const stamp = JSON.stringify({format:catalog.format,catalog:hash,roomId,seed,...steepness}).slice(0,-1) + ',"cx":';
   for (const c of current) {
     if (c.roomId!==roomId) continue;
     const old = !c.payload.startsWith(stamp);
@@ -697,12 +727,14 @@ export function reconcile(roomId:string, seed:number, players:Iterable<Position>
 // the origin's clearing, where players start. A caller that has just made this
 // chunk's payload may pass it, to save making it again.
 // Cells an NPC can't stand on: solid tiles, and a tower's blocks on any
-// storey (as the cell grid sees them, tilesOf), so no spawn lands in a wall.
+// storey (as the cell grid sees them, tilesOf), so no spawn lands in a wall;
+// and ground too steep to stay on.
 function standingBlocked(payload:string):Set<string> {
   const cells = solidCells(payload);
   const blocks = (parse(payload).cubes ?? []).filter(c => definitions.get(c.id)!.shape==='block');
-  if (!blocks.length) return cells;
-  const all = new Set(cells);
+  const {steep} = surfaceOf(payload);
+  if (!blocks.length && !steep.size) return cells;
+  const all = new Set([...cells, ...steep]);
   for (const c of blocks) all.add(c.x+','+c.z);
   return all;
 }

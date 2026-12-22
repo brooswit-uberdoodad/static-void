@@ -7,7 +7,7 @@
 // a person or an AI says what to do. Landed hits may flinch, stagger or knock
 // down their target (impact.ts).
 import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx, type ViewCtx} from 'spacetimedb/server';
-import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, waterOf, towersOf, surfaceOf, heightAt, reach, rooms, PLAYTEST, playtestDatabases, seeds, seedFor, formerSeedFor, spawnsIn, camps, campSites, viewFor, farTile, farLook, workBoxes, towns, townsOf, landChunk, currentPayload} from './survey';
+import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, waterOf, towersOf, surfaceOf, heightAt, gradeAt, hasSlopes, reach, rooms, PLAYTEST, playtestDatabases, seeds, seedFor, formerSeedFor, spawnsIn, camps, campSites, viewFor, farTile, farLook, workBoxes, towns, townsOf, landChunk, currentPayload} from './survey';
 import {farTiles, farKey, farReach, centreOf, viewCells, takeTurns} from './horizon';
 import {townsfolk, overlayOf, strokes} from './townsfolk';
 import {SECTION, unpackBlocks} from './masonry';
@@ -15,7 +15,7 @@ import {angerFor, atWar, floorLaid} from './towns';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, mayMend, canWalk, spot} from './character';
 import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, reachOf, wayTo, openNear, type Reach} from './camps';
-import {climb, move, sprinted, cellOf, validInput, validAct, refill, held, reseat, floors, clinging, heightOf, BODY, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, type Columns, type Walker} from './walk';
+import {climb, move, bars, downhill, sprinted, cellOf, validInput, validAct, refill, held, reseat, floors, clinging, heightOf, BODY, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, type Columns, type Slopes, type Walker} from './walk';
 import {CLEAR, type Other, Crowd, among, apart, open, other} from './bodies';
 import {type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade} from './items';
 import {type Breaks, type Shot, type Target, type Vec, at as shotAt, checkBreaks, checkShot, aimOf, fly, flightTime, burstPoint, inBurst, settle, lob, space, terrain, eyeOf, MUZZLE} from './arrow';
@@ -763,6 +763,21 @@ function columnsFor(ctx:Context, roomId:string, everywhere = false, over = landO
     return {base:r.base!, spans:built?.length ? spans.concat(built) : spans};
   };
 }
+// The slope of the ground at each cell (walk.ts Slopes), for a world with ground
+// too steep to stand on: over the same chunks as columnsFor.
+function slopesFor(ctx:Context, roomId:string, everywhere = false):Slopes | undefined {
+  if (!hasSlopes) return undefined;
+  const chunks = new Map<string, ReturnType<typeof surfaceOf> | undefined>(), far = everywhere && towns ? seedOf(ctx, roomId) : undefined;
+  return (x, z) => {
+    const cx = Math.floor(x/size), cz = Math.floor(z/size), key = roomId+':'+cx+':'+cz;
+    if (!chunks.has(key)) {
+      const row = far === undefined ? payloadAt(ctx, key) : undefined;
+      chunks.set(key, row ? surfaceOf(row) : far === undefined ? undefined : landChunk(roomId, far, cx, cz).surface);
+    }
+    const s = chunks.get(key);
+    return s && gradeAt(s, x, z);
+  };
+}
 // Whether what a town built stands in the way of somebody on the ground there.
 const builtOver = (columns:Columns) => (x:number, z:number) => {
   const c = columns(x, z);
@@ -821,7 +836,7 @@ function ground(ctx:Context, roomId:string):Ground {
     }
     return cache.get(key);
   };
-  const over = landOverlay(ctx, roomId), built = over && builtOver(columnsFor(ctx, roomId, false, over));
+  const over = landOverlay(ctx, roomId), built = over && builtOver(columnsFor(ctx, roomId, false, over)), slopes = slopesFor(ctx, roomId);
   return {walkable(x, z) {
     if (!Number.isInteger(x) || !Number.isInteger(z)) return false;
     const cx = Math.floor(x/size), cz = Math.floor(z/size);
@@ -829,7 +844,7 @@ function ground(ctx:Context, roomId:string):Ground {
       const c = loaded(i,j);
       if (!c || solid(c.tiles,x,z) || c.water.has(x+','+z)) return false;
     }
-    return !built?.(x, z);
+    return !built?.(x, z) && !slopes?.(x, z)?.steep;
   }};
 }
 
@@ -1146,6 +1161,8 @@ function step(ctx:Context, dx:number, dy:number, input?:{joinId:string,sequence:
   for (const c of windowFor(p))
     if (blocked(payloadAt(ctx, c.key)!,x,z)) return refuse('Blocked cell');
   if (towns && builtOver(columnsFor(ctx, p.roomId))(x, z)) return refuse('Blocked cell');
+  const slopes = slopesFor(ctx, p.roomId);
+  if (slopes && bars(slopes, columnsFor(ctx, p.roomId), sceneOf(ctx, p.roomId).solid, 0, p.x, p.z, x, z)) return refuse('Blocked cell');
   const self = ctx.db.player.identity.find(ctx.sender)!;
   if (!self.health || knockedDown(p, now)) return refuse('Downed');
   const creature = ctx.db.entity.roomId.find(p.roomId);
@@ -1784,7 +1801,7 @@ function sceneOf(ctx:Context, roomId:string, everywhere = false) {
   const over = landOverlay(ctx, roomId), far = everywhere && over ? seedOf(ctx, roomId) : undefined;
   let world:ReturnType<typeof arrowWorld> | undefined, crowd:Whereabouts | undefined;
   return {/** Who is about (bodiesNear), kept up as they walk. */ get crowd() { return crowd ??= crowdOf(ctx, roomId); },
-    columns:columnsFor(ctx, roomId, everywhere, over), over, get world() { return world ??= arrowWorld(ctx, roomId, over); },
+    columns:columnsFor(ctx, roomId, everywhere, over), slopes:slopesFor(ctx, roomId, everywhere), over, get world() { return world ??= arrowWorld(ctx, roomId, over); },
     // A felled tree leaves a stump to stand on (columnsFor) in place of its cell.
     solid:(x:number, z:number) => Math.max(Math.abs(x),Math.abs(z)) > 9_999_800 ||
       (!!live && live.x===x && live.z===z) || (held(x, z, reach, size, chunk) && !over?.felled(x, z)),
@@ -1817,7 +1834,7 @@ function walkTick(ctx:Context, c:Actor, mx:number, mz:number, bits:number | unde
 // each tick's input from where the last one left the body, until there is none.
 // It is told who is near and where an input would take it (Ahead).
 type Ahead = (mx:number, mz:number, bits?:number) => Walker;
-function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body, others:readonly Other[], tick:Ahead) => {mx:number, mz:number, bits?:number} | undefined, {solid, columns, crowd}:Scene) {
+function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body, others:readonly Other[], tick:Ahead) => {mx:number, mz:number, bits?:number} | undefined, {solid, columns, slopes, crowd}:Scene) {
   let b:Body | undefined = c.body;
   if (!b || !canWalk(c, ctx.timestamp.microsSinceUnixEpoch)) return;
   const free = handsFreeOf(ctx, c), others = bodiesNear(ctx, crowd, columns, b, c.key, 2 + Math.floor(ticks*STEP));
@@ -1825,8 +1842,8 @@ function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body, others:readon
   for (; done < ticks; done++) {
     const from:Body = b, tick:Ahead = (mx, mz, bits) => among(from, mx, mz, bits ?? 0, (mx, mz, act) =>
       bits === undefined && from.vy === 0 && !from.crouch && !from.grip
-        ? {...climb(from.x, from.z, reseat(columns, from.x, from.z, from.y), mx, mz, solid, columns), vy:0, crouch:false, grip:0}
-        : move(from, mx, mz, act, solid, columns, free, sprintStep), others, columns, sprintStep, c.tall);
+        ? {...climb(from.x, from.z, reseat(columns, from.x, from.z, from.y), mx, mz, solid, columns, BODY, STEP, slopes), vy:0, crouch:false, grip:0}
+        : move(from, mx, mz, act, solid, columns, free, sprintStep, slopes), others, columns, sprintStep, c.tall);
     const i = input(from, others, tick);
     if (!i) break;
     const {mx, mz, bits} = i, next = tick(mx, mz, bits);
@@ -1842,9 +1859,20 @@ function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body, others:readon
 
 // For an AI on one spot with somebody else, as saved rooms may have them, or
 // beside two who are: a few ticks of getting clear, by whichever way it can go
-// without a fall. Whether it had to and could.
+// without a fall. On ground too steep to stand on it slides first, as a person's
+// client has them do. Whether it had to and could.
 function part(ctx:Context, c:Actor, ticks:number, scene:Scene):boolean {
   let moved = false;
+  const {slopes, columns, solid} = scene;
+  if (slopes && c.body) stride(ctx, c, ticks, (b, _, tick) => {
+    if (b.vy || b.grip || !downhill(slopes, columns, solid, cellOf(b.x), cellOf(b.z))) return;
+    // Unless somebody it can't slide past is in the way: then it is up to where it was going.
+    const n = tick(0, 0, 0);
+    if (n.x === b.x && n.z === b.z) return;
+    moved = true;
+    return {mx:0, mz:0, bits:0};
+  }, scene);
+  if (moved) return true;
   if (c.body && !c.body.vy && !c.body.grip) stride(ctx, c, ticks, (b, others, tick) => {
     if (!others.length) return;
     for (const [mx, mz] of apart(scene.columns, other(scene.columns, c.key, b, b, c.tall), others)) {
@@ -3284,7 +3312,7 @@ function freeCells(ctx:Context, roomId:string, scene:Scene, self = '') {
   for (const u of ctx.db.campUnit.iter())
     if (u.roomId===roomId && npcKey(u.key) !== self && ctx.db.npc.key.find(u.key)?.health) taken.add(u.wx+','+u.wz);
   const clear = (x:number, z:number) => open(scene.columns, {x, z, y:0}, bodies.near(x, z));
-  return Object.assign((x:number, z:number) => !taken.has(x+','+z) && !scene.solid(x, z) && !scene.columns(x, z) && clear(x, z), {clear});
+  return Object.assign((x:number, z:number) => !taken.has(x+','+z) && !scene.solid(x, z) && !scene.columns(x, z) && !scene.slopes?.(x, z)?.steep && clear(x, z), {clear});
 }
 
 // Send out each wave that is due, up to the camp's cap of living members. A
