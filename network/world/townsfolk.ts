@@ -706,13 +706,16 @@ export function townsfolk(h: Hooks) {
   }
   /** Shut in, with no way to the hall: a worker takes out what is in front of
    * them on the way their town's own blocks keep them from, and goes out by it.
+   * That may be a floor laid at their head while they stood on a rack below it.
    * Nobody fills it until they are through; then it is mended like any breach. */
   function breakOut(m: Me): boolean {
     const {t, here, town} = m, b = h.characterOf(t.ctx, m.c.key)!.body!, over = t.scene.over!;
     if (m.unit.role !== 'worker' || t.spent.looked >= LOOKS) return false;
     const x = cellOf(b.x), z = cellOf(b.z), from = {x, z, y: standAt(t.ground, x, z, b.y) ?? b.y}, out = [doorOf(here, 0)];
     const look: Search = {close: 3, budget: 12000, greed: 2, inside: insideTown(here), spent: t.spent};
-    if (findPath(t.ground, from, out, look)) return false;
+    const way = findPath(t.ground, from, out, look);
+    // Through: off by it before the hole is mended, not back to work inside.
+    if (way) return m.f.job === 'out' && way.length > 0 && route(m, out, look, 'out', '') === 'found';
     // The same, were nothing of the town's standing at their height.
     const mine = (x: number, y: number, z: number) => {
       const hit = over.blockAt(x, y, z);
@@ -722,8 +725,14 @@ export function townsfolk(h: Hooks) {
       const col = t.ground.columns(x, z);
       return col && {...col, spans: col.spans.filter(s => s.lo < from.y - 0.01 || s.lo >= from.y + BODY || !mine(x, (s.lo + s.hi) / 2, z))};
     }};
-    for (const leg of findPath(ghost, from, out, look) ?? []) for (const up of [BODY * 0.7, 0.4]) {
-      const hit = far(leg, from) <= 2 && mine(leg.x, from.y + up, leg.z);
+    // Going corner to corner takes both cells beside it as well.
+    const past = findPath(ghost, from, out, look) ?? [];
+    const cells = past.flatMap((leg, i) => {
+      const at = past[i - 1] ?? from;
+      return leg.x === at.x || leg.z === at.z ? [leg] : [{x: leg.x, z: at.z}, {x: at.x, z: leg.z}, leg];
+    });
+    for (const cell of cells) for (const up of [BODY * 0.7, 0.4, BODY - 0.01]) {
+      const hit = far(cell, from) <= 2 && mine(cell.x, from.y + up, cell.z);
       if (!hit) continue;
       m.save({job: 'out', at: '', tries: m.f.tries});
       h.perform(t.ctx, h.characterOf(t.ctx, m.c.key)!, {act: 'work', task: {on: 'block', ...hit, clear: true}}, t.scene);
