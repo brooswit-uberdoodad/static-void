@@ -1352,10 +1352,12 @@ function playerCharacter(ctx:Context, p:Player):Actor {
     readyAt:lease?.readyAt ?? 0n, downUntil:lease?.downUntil ?? 0n, faction:factionOf(ctx, key, roomId), sparing:false};
 }
 
+// How tall those who ride are, by the name clients draw them under.
+const mounted = new Map((towns?.towns ?? []).flatMap(t => t.units.flatMap(u => u.rides ? [[u.creature, u.rides.tall] as [string, number]] : [])));
 function npcCharacter(ctx:Context, n:Npc):Actor {
   const key = npcKey(n.key), {roomId} = n;
   const b = Number(ctx.db.npcBody.count()) ? ctx.db.npcBody.key.find(n.key) : undefined;
-  return {key, kind:'npc', roomId, name:n.creature, stance:n.stance, x:n.x, z:n.z, health:n.health,
+  return {key, kind:'npc', roomId, name:n.creature, stance:n.stance, x:n.x, z:n.z, health:n.health, tall:mounted.get(n.creature),
     body:b ? {x:b.x, z:b.z, y:b.y, vy:b.vy, crouch:b.crouch, grip:b.grip} : undefined,
     readyAt:b?.readyAt ?? 0n, downUntil:b?.downUntil ?? 0n, faction:factionOf(ctx, key, roomId), sparing:true};
 }
@@ -2493,10 +2495,11 @@ export const shootIntent = db.reducer({sequence:t.u32(), ax:t.i32(), ay:t.i32(),
 });
 
 // What of a character a shot can hit: a cylinder on its feet, as tall as its
-// pose makes it (walk.ts heightOf), so a crouch lets one pass overhead. An AI
+// pose makes it (walk.ts heightOf), so a crouch lets one pass overhead, or as
+// tall as it sits (Character tall). An AI
 // aims at the same one.
 function targetOf(world:ReturnType<typeof arrowWorld>, c:Actor):Target {
-  return {key:c.key, ...spot(c), y:feetOf(world, c), radius:0.4, height:c.body ? heightOf(c.body) : BODY};
+  return {key:c.key, ...spot(c), y:feetOf(world, c), radius:0.4, height:c.body ? c.tall && !c.body.crouch ? c.tall : heightOf(c.body) : BODY};
 }
 
 // What a shot with these numbers does to one target it reaches is the shot's

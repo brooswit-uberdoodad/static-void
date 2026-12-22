@@ -23,6 +23,7 @@ import {maxScavenge} from './camps';
 import {maxHits} from './masonry';
 import {mix} from './terrain';
 import {type Cube, type ShapeOf} from './tower';
+import {BODY} from './walk';
 
 export type Cell = {x: number, z: number};
 export interface Price {gold?: number; wood?: number}
@@ -51,9 +52,10 @@ export interface TownUnit {
   gear?: Record<string, string>[]; // or real items by slot, one of these sets (camps.ts WaveUnit)
   health?: number;
   pace?: number;         // share of a player's walking speed
+  rides?: {pace: number, tall: number}; // what it sits on: how many times as fast that goes (1..2, in quarters), and how tall the two are together, in cells
   rest?: number;         // seconds between attacks, past the weapon's own
   scavenge?: number;     // how far off, in cells, it notices better gear on the ground (default 0: never)
-  share?: number;        // how many of these for each of the others in its role (default 1)
+  share?: number;        // how many of these for each of the others in its role, wherever they are trained (default 1)
 }
 export interface TownDef {
   name: string;          // its faction
@@ -181,6 +183,11 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
   if (!whole(def.raid?.size, 1, 30) || !(def.raid.first >= 0) || !(def.raid.for >= 1)) fail('raid needs size, first and for');
   if (!Array.isArray(def.towns) || def.towns.length < 1 || def.towns.length > maxTowns) fail('there must be 1..' + maxTowns + ' towns');
   const names = new Set(def.towns.map(t => t.name));
+  const seat = new Map<string, number | undefined>(); // one name, one look
+  for (const u of def.towns.flatMap(t => t.units ?? [])) {
+    if (seat.has(u.creature) && seat.get(u.creature) !== u.rides?.tall) fail(u.creature + ' must ride the same in every town that has it');
+    seat.set(u.creature, u.rides?.tall);
+  }
   if (names.size !== def.towns.length) fail('names must be unique');
   for (const t of def.towns) {
     if (!named(t.name)) fail('town name ' + t.name);
@@ -199,6 +206,9 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
       if (!(u.seconds >= 0 && u.seconds <= 3600) || !whole(u.health ?? 1, 1, 1_000_000) ||
           !((u.pace ?? 1) >= 0.1 && (u.pace ?? 1) <= 1) || !((u.rest ?? 0) >= 0 && (u.rest ?? 0) <= 60) || !whole(u.share ?? 1, 1, 20))
         fail(u.creature + ' seconds, health, pace, rest or share');
+      if (u.rides && (!whole(u.rides.pace * 4, 4, 8) || !(u.rides.tall >= BODY && u.rides.tall <= 2.9)))
+        fail(u.creature + ' rides needs pace 1..2 in quarters and tall ' + BODY + '..2.9 cells, or it would not fit a door');
+      if (u.rides && u.role === 'worker') fail(u.creature + ' rides, and a worker needs both hands and every ladder');
       if (!((u.scavenge ?? 0) >= 0 && (u.scavenge ?? 0) <= maxScavenge)) fail(u.creature + ' scavenge must be 0..' + maxScavenge + ' cells');
     }
   }

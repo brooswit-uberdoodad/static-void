@@ -127,7 +127,10 @@ function books() {
     }
     for (const [key, t] of now.training) if (!was.training.has(key)) {
       const {cost} = towns.towns[now.towns[t.town.slice(6)].index].units.find(u => u.creature === t.unit)
-      due[t.town.slice(6)].gold -= cost.gold ?? 0; due[t.town.slice(6)].wood -= cost.wood ?? 0; paid.people++
+      // A town with less than half its first hands left takes the next worker for whatever it has.
+      const name = t.town.slice(6), hands = [...was.folk.values(), ...was.training.values()].filter(f => f.town === t.town && f.unit.endsWith('-worker')).length
+      const short = t.unit.endsWith('-worker') && hands * 2 < towns.start.workers, pays = what => Math.min(cost[what] ?? 0, short ? was.towns[name][what] : Infinity)
+      due[name].gold -= pays('gold'); due[name].wood -= pays('wood'); paid.people++
     }
     for (const [key, f] of was.folk) if (!now.folk.has(key)) { const d = due[f.town.slice(6)]; d.gold -= f.gold; d.wood -= f.wood }
     const has = (r, name) => { let gold = r.towns[name].gold + r.towns[name].warGold, wood = r.towns[name].wood + r.towns[name].warWood
@@ -178,6 +181,18 @@ for (const {name, plan} of sites) {
 assert.ok(still < 45, 'nobody stands about for long: ' + still + ' s')
 assert.deepEqual([me(a).x, me(a).z, me(a).health], [0, 0, 20], 'the only player never moved, and was left alone')
 notes.push('17 minutes with nobody near: ' + paid.blocks + ' blocks and ' + paid.people + ' people paid for to the coin')
+
+// The rest wants a whole town, whichever of them the war went against: no more raids, until it has mended and has its hands again.
+{
+  const mended = () => worksOf('ember').every(w => !w.finished || !w.missing) && folkOf('ember').filter(f => roleOf(f) === 'worker').length >= towns.start.workers
+  for (const {name} of sites) db.town.key.update({...townRow(name), raidUntil: townRow(name).raidUntil && clock})
+  run(2, books) // called home, if they were out
+  for (const {name} of sites) db.town.key.update({...townRow(name), raidAt: clock + 100_000_000_000n})
+  let s = 0
+  while (s < 600 && !mended()) { run(1, books); s++ }
+  assert.ok(mended(), 'a town left alone recovers')
+  notes.push('ember recovered from the war in ' + s + ' s')
+}
 
 // ---- 2. One stroke of work ----
 const {inside} = api, ctx = () => ({...timer(clock), timestamp: {microsSinceUnixEpoch: clock}})
