@@ -190,6 +190,21 @@ export function crescentRange(facing:{x:number, z:number}, arc:number, reach:num
   return {range, walled:range < reach};
 }
 
+// Where that wall is: the nearest solid point across the arc, as an offset from
+// the crescent's origin, on the ray closest to the facing where several are as
+// near. Undefined when nothing is in the way.
+export function crescentWall(facing:{x:number, z:number}, arc:number, reach:number,
+    clear:(dx:number, dz:number, distance:number) => number, step = defaultSweep.step):{x:number, z:number} | undefined {
+  const fx = facing.x || facing.z ? facing.x : 0, fz = facing.x || facing.z ? facing.z : 1;
+  const half = Math.min(360, arc) / 2, steps = Math.max(1, Math.ceil(half / step));
+  let range = reach, met:{x:number, z:number} | undefined;
+  for (let i = 0; i <= steps; i++) for (const side of i ? [-1, 1] : [1]) {
+    const d = direction(fx, fz, side * i * half / steps), at = clear(d.x, d.z, range);
+    if (at < range) { range = at; met = {x:d.x * at, z:d.z * at}; }
+  }
+  return met;
+}
+
 // Where along its travel the crescent's front touches a target's circle:
 // enter and leave are radii from the crescent's origin (undefined when it
 // never does), a the angle (degrees right of facing) of the ray it touches

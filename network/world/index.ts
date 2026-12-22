@@ -19,7 +19,7 @@ import {type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, h
 import {type Breaks, type Shot, type Target, type Vec, at as shotAt, checkBreaks, checkShot, aimOf, fly, flightTime, burstPoint, inBurst, lob, space, terrain, eyeOf, MUZZLE} from './arrow';
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type State,
   checkOdds, checkDurations, checkBash, ratio, roll, apply, active, knocksBack, putsDown, bashKind, inFront, awayStep} from './impact';
-import {type SweepRules, type SweepTarget, checkSweep, swingSide, arcOf, crescentRange, crescentSpeed, crescentLeg, CRESCENT} from './sweep';
+import {type SweepRules, type SweepTarget, checkSweep, swingSide, arcOf, crescentRange, crescentWall, crescentSpeed, crescentLeg, CRESCENT} from './sweep';
 import {type Launch, type Leg, type Window, type Contact, type Resolution, type Stop, advance, expired, seconds, micros} from './projectile';
 import * as gameRules from './rules';
 import type {Cell, Ground} from './rules';
@@ -363,16 +363,19 @@ const blockRow = () => ({
   swing:t.u32(), fromX:t.f64(), fromZ:t.f64()
 });
 const block = table({name:'block', public:false}, blockRow());
-// Who each player's latest confirmed swing met (sweep.ts), for impact
+// What each character's latest confirmed swing met (sweep.ts), for impact
 // effects: one row per target, added as the swing's crescent meets it. id is
-// 'BY:PLACE'; by the swinger's identity in hex ('npc:KEY' for an NPC,
-// whose swing is its attack row's seq); swing the swing row's seq it
-// belongs to; place the order it was met in, from 0; target 'creature' (the
-// room's creature), 'npc:KEY' or 'player:HEX'; outcome 'hit' (it took the blow
+// 'BY:PLACE'; by the swinger's identity in hex ('npc:KEY' for an NPC and ''
+// for the room's creature, whose swing is its attack row's seq); swing the
+// swing row's seq it belongs to; place the order it was met in, from 0;
+// target 'creature' (the room's creature), 'npc:KEY' or 'player:HEX'; outcome 'hit' (it took the blow
 // and lived), 'kill' (the blow took its last health) or 'blocked' (a raised
 // shield took it: no damage, no reaction); x, z where it stood and y its
 // feet, so an effect lands on the right floor even with no model to anchor
-// it. Each swing replaces the swinger's rows, so a miss leaves none.
+// it. A crescent that solid ground or a wall stopped adds a last row, target ''
+// and outcome 'wall', with where it met it (y still the swinger's feet: it
+// flies at chest height over them). Each swing replaces the swinger's rows, so
+// a miss leaves none.
 const strikeRow = () => ({
   id:t.string().primaryKey(), roomId:t.string(), by:t.string(), swing:t.u32(), place:t.u32(),
   target:t.string(), outcome:t.string(), x:t.f64(), z:t.f64(), y:t.f64()
@@ -1857,6 +1860,7 @@ function nextWorld(ctx:Context, roomId:string, actor:Player, sequence:number) {
   clearShots(ctx, roomId);
   clearCamps(ctx, roomId);
   for (const a of [...ctx.db.attack.iter()]) if (a.roomId===roomId) ctx.db.attack.key.delete(a.key);
+  ctx.db.strike.id.delete(creatureKey(roomId)+':0');
   ctx.db.attackClock.roomId.delete(roomId);
   for (const h of [...ctx.db.hitState.iter()]) if (h.roomId===roomId) ctx.db.hitState.key.delete(h.key);
   for (const e of [...ctx.db.explorer.iter()])
@@ -2308,7 +2312,7 @@ function swingNow(ctx:Context, c:Actor, hand:Hand, weapon:string, ax:number, az:
   const len = Math.hypot(ax, az);
   const facing = len ? {x:ax/len, z:az/len} : {x:0, z:1};
   const seq = showSwing(ctx, c, {weapon, ...cut, facing}, landed);
-  if (hand.only) { landCounter(ctx, c); return; }
+  if (hand.only) { landCounter(ctx, c, seq); return; }
   const world = arrowWorld(ctx, c.roomId);
   clearStrikes(ctx, byOf(c.key));
   releaseCrescent(ctx, world, c, {feet:feetOf(world, c), facing, arc, pierce:hand.pierce, impact:hand.impact, weapon, seq, activeMicros});
@@ -2316,12 +2320,17 @@ function swingNow(ctx:Context, c:Actor, hand:Hand, weapon:string, ax:number, az:
 
 // The counter reaches the one it was meant for, if they are still there and
 // within the game's counterDamage of its cell; hit or miss, it is spent.
-function landCounter(ctx:Context, c:Actor) {
+function landCounter(ctx:Context, c:Actor, seq:number) {
+  const id = c.key+':0';
+  ctx.db.strike.id.delete(id);
   const foe = setOn(ctx, c), g = ground(ctx, c.roomId);
   ctx.db.reaction.roomId.delete(c.roomId);
   const damage = foe ? rules.counterDamage(c, foe, g) : 0;
-  if (foe && damage > 0) strikeCharacter(ctx, foe, damage, g,
+  if (!foe || damage <= 0) return;
+  const at = spot(foe), y = feetOf(arrowWorld(ctx, c.roomId), foe);
+  const outcome = strikeCharacter(ctx, foe, damage, g,
     {who:c.key, impact:0, cause:'counter', weapon:'', from:{x:c.x, z:c.z}}, 0);
+  ctx.db.strike.insert({id, roomId:c.roomId, by:byOf(c.key), swing:seq, place:0, target:targetName(foe.key), outcome, ...at, y});
 }
 
 // Release a swing's crescent from where the swinger stands. It travels at
@@ -2426,6 +2435,13 @@ const crescentKind:ShotKind = {
     const stopped = (stop:Stop, hits:number) => {
       const row = ctx.db.swing.identity.find(shot.owner);
       if (row && row.seq === c.seq && row.roomId === roomId) ctx.db.swing.identity.update({...row, reason:stop.reason, hits});
+      if (actor && stop.reason === 'wall') {
+        const met = crescentWall(facing, c.arc, sweepRules.reach, clearFrom(world, at, c.chest), sweepRules.step)
+          ?? {x:facing.x * c.range, z:facing.z * c.range};
+        const who = byOf(side.key);
+        ctx.db.strike.insert({id:who+':'+hits, roomId, by:who, swing:c.seq, place:hits, target:'', outcome:'wall',
+          x:at.x + met.x, z:at.z + met.z, y:c.feet});
+      }
       // What it cut into, if it met nobody: a town's wall, or a tree.
       if (towns && actor && !hits) people.struck(ctx, roomId, side, at, facing, strokes(c.feet, (c.chest - c.feet) / CHEST), sweepRules.reach, sceneOf(ctx, roomId, true));
     };

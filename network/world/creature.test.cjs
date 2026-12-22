@@ -155,6 +155,9 @@ function counter({roll=0.99,during=()=>{}}={}) {
   return steps
 }
 assert.deepEqual(counter(),[{phase:'windup',at:0,seq:0,health:20},{phase:'strike',at:600,seq:0,health:19}],'a wound, its tell, its blow')
+// Whom the blow landed on, and where they stood, is a strike of its own.
+const landed=()=>[...db.strike.iter()].filter(s=>!s.by).map(({swing,place,target,outcome,x,z})=>({swing,place,target,outcome,x,z}))
+assert.deepEqual(landed(),[{swing:attack().seq,place:0,target:A.key,outcome:'hit',x:0,z:1}])
 assert.deepEqual([hitOf(A.key),db.block.identity.find(a.sender),db.reaction.roomId.find('alpha')],[undefined,undefined,undefined],'spent')
 // The blow is a hit like any other: it can stagger, from where the creature stands.
 let steps=counter({during:i=>{ if (i===1) { rolls.length=0; rolls.push(0.4) } }})
@@ -168,6 +171,7 @@ assert.deepEqual(steps.map(s=>[s.phase,s.seq,s.health]),[['windup',0,20],['cance
 assert.equal(me(a).health,20)
 // A step out of its reach: it still swings, at nothing.
 assert.deepEqual(counter({during:i=>{ if (i===3) A.set({x:0,z:-1,health:20}) }}).map(s=>[s.phase,s.health]),[['windup',20],['strike',20]],'a miss')
+assert.deepEqual(landed(),[],'which strikes nobody')
 // Killed while it winds up: nothing of it is left to land.
 steps=counter({during:i=>{ if (i===4) { C.set({x:0,z:2,health:1}); db.explorer.identity.update({...A.clocks(),readyAt:0n}); db.attack.key.delete(A.key); swing() } }})
 assert.equal(slime().health,0,'it dies')
@@ -179,6 +183,7 @@ for (let i=0; i<20 && slime().health===20; i++) tick()
 assert.equal(attack().phase,'windup')
 for (let i=0; i<16; i++) { api.setGuard(b,{blocking:true,ax:0,az:1_000_000}); tick() }
 { const {by,cause,swing,fromX,fromZ}=db.block.identity.find(b.sender); assert.deepEqual([attack().phase,me(b).health,by,cause,swing,fromX,fromZ],['strike',20,'','counter',0,0,1],'blocked') }
+assert.deepEqual(landed().map(s=>[s.target,s.outcome]),[[B.key,'blocked']])
 
 // ---- 4. Its rows and views ----
 const [seen]=api.attacksInMyRoom(b).filter(r=>r.key===CREATURE)

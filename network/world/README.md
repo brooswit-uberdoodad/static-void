@@ -184,11 +184,13 @@ chunks loaded around the room's players.
   `side` rl or lr, `arc`, `stop` the arc, `reason` empty while its crescent
   flies, then pierce, wall or end, the facing, `hits` once it stops,
   `weapon`) so every client animates the confirmed swing. View
-  `strikes_in_my_room`: who each player's latest swing met, one row per
+  `strikes_in_my_room`: what each character's latest swing met, one row per
   target in the order the crescent met them, added as it meets them (`by`,
   `swing` the swing's `seq`, `place` from 0, `target` creature, npc:KEY or
   player:HEX, `outcome` hit, kill or blocked, where it stood and its feet
-  `y`), so impact effects show on the real targets; a miss leaves none.
+  `y`), and last, if solid ground, a wall or a building stopped it, one with
+  `outcome` wall, no `target`, that spot and the swinger's feet `y`. So impact
+  effects and sounds are at the real contact; a miss leaves none.
   `sweep.test.cjs` checks the geometry; `swings.test.cjs` and
   `crescent.test.cjs` run the reducers with `fixtures/sweep-rules.ts`.
 * Telegraphed melee (a weapon's `swing` timing, or `sweep.windupMicros`;
@@ -390,7 +392,8 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   the facing again as the player turns and asks again after a reaction broke
   the guard), `TryStance`, `HandsFree` and `Blocking`; with melee blocking,
   `Blocks` and `BlocksChanged` (only when the adapter passes `onBlocks`). With the melee sweep, `Strikes` and
-  `StrikesChanged` (only when the adapter passes `onStrikes`). For reactions it has `SendBash(sequence,
+  `StrikesChanged` (only when the adapter passes `onStrikes`); see Combat
+  sounds below. For reactions it has `SendBash(sequence,
   facing)`, `Hits`, `TryHit` and `HitsChanged` (only for a game whose adapter
   passes `onHits`); `StaticVoidCharacterDriver` plays a new reaction as the
   rig's `flinch`, `stagger` or `knockdown` clip (a knockdown held for as long
@@ -901,6 +904,41 @@ the way it faces. A member keeps an ordinary `npcs_in_my_room` row (spawn
 their grudges stay private. In `strikes` and `blocks`, `by` is `npc:KEY` for a
 member's swing, which has no `swings` row: clients draw its crescent at the
 default arc.
+
+### Combat sounds
+
+Every character's melee is heard through one path. `CombatEvents` (Unity
+runtime) turns the `swings`, `attacks` and `strikes` frames into one event per
+swing let go (a player's `swings` row, an NPC's or the creature's `attacks` row
+reaching `strike`; never a wind-up) and one per confirmed impact (`flesh`,
+`block` or `wall`, from its `strikes` row, with where it was). Rows already told,
+a room's first frame and any frame marked `initial` make no event. The browser
+adapter marks what stood in the room when this player joined it `initial` for
+these three, though their subscriptions were open before the join. An impact is
+matched to its own swing by who and `seq`, for its weapon and its timing, even
+when the next swing is already let go. Only the latest 256 swings are remembered.
+Changing room, or coming back to one, raises `Cleared`: sounds stop, and impacts
+still on their way are dropped.
+
+`StaticVoidCombatSounds.Install(table)` plays them for every session: swings at
+the swinger's drawn character, impacts where they landed as the crescent gets
+there, each quieter with distance and silent from `far`. This player's own
+swings and hits come the same way, so a game needs no sound callbacks of its
+own. Which clips, how loud and how far is the game's, as JSON:
+`{"format": 1, "sounds": [{"event": "swing", "weapon": "", "clips":
+["Folder/name"], "volume": 0.7, "near": 1, "far": 30}]}` with `event` swing,
+flesh, block or wall, `weapon` "" for any, and `clips` under Resources, taken in
+turn.
+
+Not covered yet: arrows and bolts, bashes and kicks, and a worker's strokes make
+no sound, and an NPC's impacts are heard but not drawn by the engine. `hits` and
+`blocks` frames are not yet marked `initial` on a join. The next small step is
+to draw every character's contact effects from the same `CombatEvents`.
+
+`tools/world/CombatEventsCheck.cs` (run by `tools/world/check.sh`) checks the
+events, the choice of clip and the falloff without Unity; `NODE_PATH="$STATIC_VOID_SDK_ROOT"
+node network/test-combat-bridge.mjs OVERLAY` runs a real room through the
+adapter: a first swing, a late joiner and a reconnect.
 
 `NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/camps.test.cjs` checks
 the pack rules, waves and pathing, then two regressions on the real reducers:

@@ -209,15 +209,18 @@ namespace StaticVoid
         public double fromX, fromZ;
     }
 
-    /// One target a player's latest confirmed swing met (sweep order), for
-    /// impact effects. by: the swinger's identity; swing: the StaticVoidSwing
-    /// seq it belongs to; place: its order along the blade, from 0; target:
-    /// "creature" (the room's creature), "npc:KEY" or "player:IDENTITY";
-    /// outcome: "hit" (it took the blow and lived), "kill" (the blow took its
-    /// last health) or "blocked" (a raised shield took it); x, z: where it
-    /// stood, in world cells, and y its feet height, so an effect lands on the
-    /// right floor with no model to anchor it. A swing that met nobody has no
-    /// rows.
+    /// One thing a character's latest confirmed swing met (sweep order), for
+    /// impact effects. by: the swinger: a player's identity, "npc:KEY" or ""
+    /// (the room's creature); swing: the seq of the StaticVoidSwing it belongs
+    /// to (an NPC's or the creature's: of its StaticVoidAttack); place: its
+    /// order along the blade, from 0; target: "creature" (the room's
+    /// creature), "npc:KEY", "player:IDENTITY" or "" for a wall; outcome:
+    /// "hit" (it took the blow and lived), "kill" (the blow took its last
+    /// health), "blocked" (a raised shield took it) or "wall" (ground, a wall
+    /// or a building stopped the swing there); x, z: where the target stood or
+    /// the wall was met, in world cells, and y the target's feet height (a
+    /// wall's: the swinger's), so an effect lands on the right floor with no
+    /// model to anchor it. A swing that met nothing has no rows.
     [Serializable]
     public struct StaticVoidStrike
     {

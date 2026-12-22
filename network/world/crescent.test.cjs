@@ -151,7 +151,10 @@ db.chunk.key.update({...chunk,payload:JSON.stringify(walled)})
 assert.ok(survey.solidCells(db.chunk.key.find(key).payload).has('1,1'),'the wall stands on the row ahead')
 shot=swing(); for (let i=0; i<4; i++) tick()
 shot=db.projectile.id.find(shot.id)
-assert.deepEqual([health(c),strikes()],[4,[]],'nothing behind the wall')
+assert.deepEqual([health(c),strikes()],[4,[' wall']],'nothing behind the wall, and the wall itself in the strikes')
+// That row says which swing and where: on the wall's face, straight ahead, over A's feet.
+{ const {swing:seq,place:order,x,y,z}=[...db.strike.iter()].find(r=>r.outcome==='wall')
+  assert.deepEqual([seq,order,x],[swingRow().seq,0,1]); assert(Math.abs(z-0.5)<1e-9&&Math.abs(y-(shot.y-0.99))<1e-9,z+' '+y) }
 assert(shot.stopped>0n && shot.stopped<50_000n,'stopped short, on the wall: '+shot.stopped)
 assert(shot.until>0n && shot.until<50_000n && shot.stopped<=shot.until,'bounded at the wall from the start: '+shot.until)
 assert.deepEqual([shot.stuck,swingRow().reason],[false,'wall'])
@@ -165,7 +168,7 @@ assert.deepEqual([health(c),shot.stopped,swingRow().reason],[3,100_000n,'end'],'
 heal(); place(c,5,5)
 shot=swing(); place(c,1,1.6); for (let i=0; i<4; i++) tick()
 shot=db.projectile.id.find(shot.id)
-assert.deepEqual([health(c),strikes(),swingRow().reason],[4,[],'wall'],'stepping in behind the wall after the release is still safe')
+assert.deepEqual([health(c),strikes(),swingRow().reason],[4,[' wall'],'wall'],'stepping in behind the wall after the release is still safe')
 db.chunk.key.update({...db.chunk.key.find(key),payload:plain})
 
 // Without the wall: B steps into the path after the release, before the
