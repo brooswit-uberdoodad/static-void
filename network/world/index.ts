@@ -7,7 +7,7 @@
 // a person or an AI says what to do. Landed hits may flinch, stagger or knock
 // down their target (impact.ts).
 import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx, type ViewCtx} from 'spacetimedb/server';
-import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, waterOf, towersOf, surfaceOf, heightAt, reach, rooms, seeds, seedFor, formerSeedFor, spawnsIn, camps, campSites, viewFor, farTile, towns, landChunk} from './survey';
+import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, waterOf, towersOf, surfaceOf, heightAt, reach, rooms, seeds, seedFor, formerSeedFor, spawnsIn, camps, campSites, viewFor, farTile, towns, landChunk, currentPayload} from './survey';
 import {farTiles, farKey, farReach, centreOf, viewCells, takeTurns} from './horizon';
 import {townsfolk, overlayOf, strokes} from './townsfolk';
 import {atWar} from './towns';
@@ -642,6 +642,12 @@ function bringItems(ctx:Context, identity:Player['identity'], roomId:string) {
 
 const landOverlay = (ctx:Context, roomId:string) => towns ? overlayOf(ctx, roomId, seedOf(ctx, roomId)) : undefined;
 
+// What a loaded chunk holds, as this build reads it (survey.ts currentPayload).
+function payloadAt(ctx:Context, key:string):string|undefined {
+  const row = ctx.db.chunk.key.find(key);
+  return row ? currentPayload(row, seedOf(ctx, row.roomId)) : undefined;
+}
+
 // Standing on cubes: the towers over each loaded chunk of a room (walk.ts
 // Columns), with what its towns have built and the stumps of felled trees.
 // everywhere: also over chunks no player has loaded, straight from the seed,
@@ -652,8 +658,8 @@ function columnsFor(ctx:Context, roomId:string, everywhere = false, over = landO
   return (x, z) => {
     const cx = Math.floor(x/size), cz = Math.floor(z/size), key = roomId+':'+cx+':'+cz;
     if (!towerRows.has(key)) {
-      const row = far === undefined ? ctx.db.chunk.key.find(key) : undefined;
-      towerRows.set(key, row ? towersOf(row.payload) : far === undefined ? undefined : landChunk(roomId, far, cx, cz).towers);
+      const row = far === undefined ? payloadAt(ctx, key) : undefined;
+      towerRows.set(key, row ? towersOf(row) : far === undefined ? undefined : landChunk(roomId, far, cx, cz).towers);
     }
     const t = towerRows.get(key);
     if (!t) return undefined;
@@ -723,8 +729,8 @@ function ground(ctx:Context, roomId:string):Ground {
   const loaded = (cx:number, cz:number) => {
     const key = roomId+':'+cx+':'+cz;
     if (!cache.has(key)) {
-      const row = ctx.db.chunk.key.find(key);
-      cache.set(key, row ? {tiles:tilesOf(row.payload), water:waterOf(row.payload)} : undefined);
+      const row = payloadAt(ctx, key);
+      cache.set(key, row ? {tiles:tilesOf(row), water:waterOf(row)} : undefined);
     }
     return cache.get(key);
   };
@@ -977,7 +983,7 @@ function step(ctx:Context, dx:number, dy:number, input?:{joinId:string,sequence:
   // The current radius includes every possible owner of a blocking footprint
   // at the next cardinal step, including children over a chunk boundary.
   for (const c of windowFor(p))
-    if (blocked(ctx.db.chunk.key.find(c.key)!.payload,x,z)) return refuse('Blocked cell');
+    if (blocked(payloadAt(ctx, c.key)!,x,z)) return refuse('Blocked cell');
   if (towns && builtOver(columnsFor(ctx, p.roomId))(x, z)) return refuse('Blocked cell');
   const self = ctx.db.player.identity.find(ctx.sender)!;
   if (!self.health || knockedDown(p, now)) return refuse('Downed');
@@ -1567,8 +1573,8 @@ function sceneOf(ctx:Context, roomId:string, everywhere = false) {
   const chunk = (cx:number, cz:number) => {
     const key = roomId+':'+cx+':'+cz;
     if (!chunks.has(key)) {
-      const row = far === undefined ? ctx.db.chunk.key.find(key) : undefined;
-      chunks.set(key, row ? solidCells(row.payload) : far === undefined ? undefined : landChunk(roomId, far, cx, cz).solid);
+      const row = far === undefined ? payloadAt(ctx, key) : undefined;
+      chunks.set(key, row ? solidCells(row) : far === undefined ? undefined : landChunk(roomId, far, cx, cz).solid);
     }
     return chunks.get(key);
   };
@@ -2434,8 +2440,8 @@ function arrowWorld(ctx:Context, roomId:string, over = landOverlay(ctx, roomId))
   const surface = (cx:number, cz:number) => {
     const key = roomId+':'+cx+':'+cz;
     if (!surfaces.has(key)) {
-      const row = far === undefined ? ctx.db.chunk.key.find(key) : undefined;
-      surfaces.set(key, row ? surfaceOf(row.payload) : far === undefined ? undefined : landChunk(roomId, far, cx, cz).surface);
+      const row = far === undefined ? payloadAt(ctx, key) : undefined;
+      surfaces.set(key, row ? surfaceOf(row) : far === undefined ? undefined : landChunk(roomId, far, cx, cz).surface);
     }
     return surfaces.get(key);
   };

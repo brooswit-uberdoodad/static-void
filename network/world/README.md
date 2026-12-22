@@ -620,6 +620,10 @@ build. The pack never carries code; the generators stay in the engine.
   through later list changes, for as long as a server may be upgraded from
   before `room_seed`: another list there would put its rooms on other ground.
   `upgrade.test.cjs` publishes a new list over rooms in use.
+  A new catalog is another matter: a room's loaded chunks are made again when
+  someone next joins it or walks into a new chunk there. Until then a page left
+  open keeps the ones it has, and the server reads that ground as the new build
+  makes it, so walking and shots there go on (survey.ts `currentPayload`).
 * `terrain`: amplitude and scale of the seeded gradient field. With a
   `profile` some or all seeds get a landscape instead
   ([Coast to summit](#coast-to-summit-sea-mountains-and-distant-land)).
