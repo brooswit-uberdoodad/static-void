@@ -72,6 +72,20 @@ namespace StaticVoid
         public StaticVoidMotionState[] rows;
     }
 
+    /// How one character moves at one moment, whoever it is: the numbers of its
+    /// motion row (StaticVoidMotionState), or of a predicted tick.
+    public struct StaticVoidMovementState
+    {
+        public double x, z, y, vy;
+        public bool crouch;
+        public int grip;
+        /// Along a wall: 0 not, WallRun covering ground beside it, WallSlide
+        /// coming down it. leaps: goes up by one with each leap off a wall, and
+        /// back to 0 on the ground. Nothing sets either yet.
+        public int ride, leaps;
+        public const int WallRun = 1, WallSlide = 2;
+    }
+
     /// One NPC in the room: placed in a structure by a world pack's spawn list,
     /// or sent out by one of its camps. The server owns it; key stays the same
     /// for a spawn point in every session on the same seed. creature is the
@@ -93,6 +107,12 @@ namespace StaticVoid
         public bool walks;
         public double px, pz, y, fx, fz;
         public string faction, foe;
+        /// As StaticVoidMotionState has players: the speed up or down in cells
+        /// per second (0 standing), whether it is crouched and what its hands
+        /// hold on to. An older server sends none.
+        public double vy;
+        public bool crouch;
+        public int grip;
     }
 
     [Serializable]

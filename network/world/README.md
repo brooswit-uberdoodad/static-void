@@ -1139,6 +1139,10 @@ the way it faces. A member keeps an ordinary `npcs_in_my_room` row (spawn
 their grudges stay private. In `strikes` and `blocks`, `by` is `npc:KEY` for a
 member's swing, which has no `swings` row: clients draw its crescent at the
 default arc.
+`npc_moves_in_my_room` adds what players' motion rows also have: `vy`, `crouch`
+and `grip`, by the same key, with a row only for an NPC off the ground, crouched
+or holding on. The browser adapter puts them in its NPC rows, 0 where there is no
+row or the server is older.
 
 ### Combat sounds
 
@@ -1179,6 +1183,55 @@ adapter: a first swing, a late joiner and a reconnect.
 the pack rules, waves and pathing, then two regressions on the real reducers:
 the two camps fighting while a player stands by, and a player's killing blow by
 sword and by arrow with the wave cap.
+
+### Movement sounds
+
+Every character's movement is heard through one path too. `MovementEvents`
+(Unity runtime) is told where characters are, tick by tick, in the same few
+numbers for all (`StaticVoidMovementState`): other players from `MotionChanged`,
+NPCs from `NpcsChanged`, the room's creature from its cell, and this player from
+its own prediction (`OwnMoved`). It makes one `MovementEvent` for each:
+
+* `step`: a foot down, by the distance really covered: half a stride from
+  standing, then one each `stride` cells and `lengthen` more for each cell per
+  second, so 1.8 apart at a walk. Not in the air, and not walking against a
+  wall. Coming down softer than 2 cells per second, or down a small step (grip
+  14), is a step too.
+* `wallstep`: the same along the wall of a wallrun. `climb`: a hold taken, each
+  `rung` cells climbed.
+* `jump`: a takeoff, from the ground, a wall, a climb or a hang.
+* `land`: down after a fall, with how fast, in cells per second (5.5 for a jump on
+  level ground, 20 at most; `MovementEvents.Landing`). On somebody's head counts,
+  and slipping off it to the ground is the same landing.
+* `catch`: hands take hold of a ledge. `mantle`: up on top of it.
+* `slide`: scraping down a wall starts, and lasts while `Sliding` says so.
+
+`wallstep` and `slide` wait for `StaticVoidMovementState.ride`, which nothing
+sets yet, and so does a leap that `leaps` counts.
+
+This player's own row makes no events, and a correction of its prediction repeats
+none. Whoever is new to the room, back in it, or put somewhere (a respawn, a
+knock over a cell) only says where they start from. Whoever is gone is forgotten.
+
+`StaticVoidMovementSounds.Install(table)` plays them for every session, at the
+character's feet: this player's at once, everybody else's as late as they are
+drawn. It has voices of its own (24, and 8 slides), so a crowd's feet never cost a
+blow its sound. Which clips, how loud and how far is the game's, as JSON:
+`{"format": 1, "stride": 0.8, "lengthen": 0.25, "rung": 0.6, "sounds":
+[{"event": "land", "from": 0, "full": 16, "soft": 0.3, "clips": ["Folder/name"],
+"volume": 0.8, "near": 1, "far": 24}]}`. `clips` are under Resources and taken in
+turn (`slide` loops its first). `from` picks another sound at that speed and over,
+and `soft` is the part of `volume` left at speed 0, rising to all of it at `full`.
+An event without a sound is silent.
+
+Not covered yet: a rider sounds as if on foot, and an NPC's row comes every other tick, so its landing may be told up to 1 cell per second
+slower or faster than it was.
+
+`tools/world/MovementEventsCheck.cs` (run by `tools/world/check.sh`) walks,
+sprints, jumps, falls, climbs, hangs and mantles with the real
+`StaticVoidWalk`, each told as this player, another and an NPC. `camps.test.cjs`
+checks the view, `test-combat-bridge.mjs` the NPC rows through the adapter, and
+`network/input-test` what this player's prediction tells.
 
 ### Autonomous towns
 

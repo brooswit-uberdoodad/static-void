@@ -48,6 +48,11 @@ namespace StaticVoid
         /// Where every player in the room stands between cells. A server
         /// without continuous walking never sends one.
         public event Action<StaticVoidMotionFrame> MotionChanged;
+        /// How this player moves, as StaticVoidFirstPerson predicts it: each tick
+        /// with how far it went, and each correction by the server, which went
+        /// nowhere (0). True: put there, not moved there.
+        public event Action<StaticVoidMovementState, double, bool> OwnMoved;
+        internal void Moved(StaticVoidMovementState at, double distance, bool fresh) { OwnMoved?.Invoke(at, distance, fresh); }
         /// Shots in flight in the room (arrows). A server without shooting
         /// never sends any; on leaving or disconnecting the list empties.
         public StaticVoidShotState[] Shots => shots;

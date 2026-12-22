@@ -300,6 +300,7 @@ partial class Dispatch
             session.ApplyMotion(Row(session,0,0,0));
             Walk(uri+" a new join numbers from one",yaw:0,sequence:1,mx:0,mz:1000);
             Edge(uri, session);
+            Moves(uri,session);
             Sprint(uri, session);
             Rush(uri, session);
             Wallrun(uri, session);
@@ -352,6 +353,40 @@ partial class Dispatch
         player.ResetNetworkInput();
         session.ApplyMotion(Row(session,0,0,0));
         Walk(uri+" walks on in the open",yaw:0,sequence:1,mx:0,mz:1000);
+    }
+
+    // What is told of how this player moves (StaticVoidMovementSounds): every
+    // tick with how far it went, a correction as going nowhere, and being put
+    // somewhere as that. Leaves one walked tick (sequence 1) sent.
+    static void Moves(string uri,StaticVoidRoomSession session)
+    {
+        var told = new System.Collections.Generic.List<string>();
+        StaticVoidMovementState last = default(StaticVoidMovementState);
+        Action<StaticVoidMovementState,double,bool> onMoved = (at, distance, fresh) => { last = at; told.Add(fresh ? "put" : distance == 0 ? "stays" : distance.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)); };
+        Func<string> all = () => { var s = string.Join(" ", told.ToArray()); told.Clear(); return s; };
+        session.OwnMoved += onMoved;
+        player.ResetNetworkInput();
+        session.ApplyMotion(Row(session,5,5,0,60));
+        Walk(uri+" walks, telling",yaw:0,sequence:1,mx:0,mz:1000);
+        string said = all();
+        Check(uri+" tells where it is put, then each tick", said == "put 0.2" && last.x == 5 && last.z == Field("z"), said);
+        session.ApplyMotion(Row(session,5,5.1,1,60));
+        Call("Follow");
+        said = all();
+        Check(uri+" tells a correction as no distance", said == "stays" && last.z == Field("z"), said);
+        Input.held.Add(KeyCode.Space);
+        typeof(StaticVoidFirstPerson).GetField("jumpPressed",BindingFlags.NonPublic|BindingFlags.Instance).SetValue(player,true);
+        Step(uri+" jumps, telling",yaw:0,sequence:2,mx:0,mz:1000,act:StaticVoidWalk.Jump | StaticVoidWalk.Hold);
+        Input.held.Clear();
+        said = all();
+        Check(uri+" tells the takeoff", said == "0.2" && last.vy > 6 && last.y > 0, said+" vy="+last.vy);
+        session.ApplyMotion(Row(session,0,0,0,61));
+        Call("Follow");
+        Check(uri+" tells being put elsewhere", all() == "put" && last.x == 0 && last.vy == 0);
+        session.OwnMoved -= onMoved;
+        player.ResetNetworkInput();
+        session.ApplyMotion(Row(session,0,0,0));
+        Walk(uri+" walks on after it",yaw:0,sequence:1,mx:0,mz:1000);
     }
 
     // Holding Shift, facing north, with one walked tick (sequence 1) sent so far.

@@ -152,6 +152,19 @@ assert.ok([...db.camp.iter()].every(c=>c.sent>3),'members fell and later waves r
 const sides=api.npcMotionInMyRoom(a)
 assert.deepEqual(sides.map(s=>s.key).sort(),units().map(u=>u.key).sort())
 for (const s of sides) assert.deepEqual(Object.keys(s).sort(),['faction','foe','fx','fz','key','roomId','x','y','z'],'the view shows no clock or weapon')
+{ // How they move besides: only who is off the ground, crouched or holding on, and only in this room.
+  const [jumper,sneak,climber,walker]=units().map(u=>db.npcBody.key.find(u.key)), was=[...db.npcBody.iter()]
+  for (const b of was) db.npcBody.key.update({...b,vy:0,crouch:false,grip:0})
+  assert.deepEqual(api.npcMovesInMyRoom(a),[],'whoever just walks has no row')
+  const now=[[jumper,{vy:6.5,crouch:false,grip:0}],[sneak,{vy:0,crouch:true,grip:0}],[climber,{vy:0,crouch:false,grip:7}]]
+  for (const [b,how] of now) db.npcBody.key.update({...b,...how})
+  const shown=()=>api.npcMovesInMyRoom(a).sort((p,q)=>p.key<q.key?-1:1)
+  assert.deepEqual(shown(),now.map(([b,how])=>({key:b.key,...how})).sort((p,q)=>p.key<q.key?-1:1))
+  assert.equal(api.npcMotionInMyRoom(a).length,sides.length,'and everybody is still where they are')
+  db.npcBody.key.update({...walker,vy:-3,crouch:false,grip:0,roomId:'elsewhere'}); assert.equal(shown().length,3)
+  assert.deepEqual(api.npcMovesInMyRoom({...a,sender:'nobody'}),[],'nor for whoever is in no room')
+  for (const b of was) db.npcBody.key.update(b)
+}
 assert.equal(db.grudge.count(),0,'nobody holds anything against a bystander')
 
 // ---- 2. Retaliation: only the camp, only the killer, later members too ----

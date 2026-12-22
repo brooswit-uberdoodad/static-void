@@ -84,6 +84,8 @@ type Session = {
   npcs?: SubscriptionHandle;
   // Optional too: a world server from before NPCs could walk has no such view.
   npcMotion?: SubscriptionHandle;
+  // Optional too: a world server from before movement sounds doesn't say how they move.
+  npcMoves?: SubscriptionHandle;
   // Optional too: a world server from before items has no item views.
   items?: SubscriptionHandle;
   // Optional too: a world server from before shooting has no shots view.
@@ -1018,6 +1020,11 @@ function subscribeShots(session: Session, current: () => boolean) {
 type NpcMotionRow = { key: string; x: number; z: number; y: number; faction: string; foe: string; fx: number; fz: number };
 type NpcMotionTable = { iter(): Iterable<NpcMotionRow>; onInsert(f: () => void): void; onDelete(f: () => void): void; onUpdate?(f: () => void): void };
 const npcMotionTable = (session: Session) => (session.connection.db as unknown as { npcMotionInMyRoom?: NpcMotionTable }).npcMotionInMyRoom;
+// How those jumping, falling, crouched or holding on do so, as motion rows have
+// players; nobody else has a row. A server or client build may lack this too.
+type NpcMovesRow = { key: string; vy: number; crouch: boolean; grip: number };
+type NpcMovesTable = { iter(): Iterable<NpcMovesRow>; onInsert(f: () => void): void; onDelete(f: () => void): void; onUpdate?(f: () => void): void };
+const npcMovesTable = (session: Session) => (session.connection.db as unknown as { npcMovesInMyRoom?: NpcMovesTable }).npcMovesInMyRoom;
 
 // NPC rows change in batches as chunks arrive and leave, or as NPCs
 // walk: one frame per committed transaction.
@@ -1029,13 +1036,15 @@ function emitNpcs(session: Session) {
     const table = session.connection.db.npcsInMyRoom;
     if (!session.live() || !table) return;
     const motion = new Map([...(session.npcMotion && npcMotionTable(session)?.iter() || [])].map(m => [m.key, m]));
+    const moves = new Map([...(session.npcMoves && npcMovesTable(session)?.iter() || [])].map(m => [m.key, m]));
     const rows = [...table.iter()].map(row => {
-      const m = motion.get(row.key);
+      const m = motion.get(row.key), how = moves.get(row.key);
       return {
         key: row.key, roomId: row.roomId, creature: row.creature, stance: row.stance,
         x: row.x, z: row.z, health: row.health, revision: row.revision,
         walks: !!m, px: m?.x ?? 0, pz: m?.z ?? 0, y: m?.y ?? 0, fx: m?.fx ?? 0, fz: m?.fz ?? 0,
         faction: m?.faction ?? '', foe: m?.foe ?? '',
+        vy: how?.vy ?? 0, crouch: how?.crouch ?? false, grip: how?.grip ?? 0,
       };
     });
     session.callbacks.onNpcs?.({ roomId: session.roomId, rows });
@@ -1046,8 +1055,8 @@ function emitNpcs(session: Session) {
 // own query set, so a world server without the view fails only this one.
 function unsubscribeNpcs(session?: Session) {
   if (!session) return;
-  const handles = [session.npcs, session.npcMotion];
-  session.npcs = session.npcMotion = undefined;
+  const handles = [session.npcs, session.npcMotion, session.npcMoves];
+  session.npcs = session.npcMotion = session.npcMoves = undefined;
   for (const handle of handles) try { if (handle && !handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
 }
 
@@ -1067,6 +1076,13 @@ function subscribeNpcs(session: Session, current: () => boolean) {
       .onError(() => { /* older world server: no NPC walks */ })
       .subscribe(['SELECT * FROM npc_motion_in_my_room']);
   } catch { session.npcMotion = undefined; }
+  if (!npcMovesTable(session)) return;
+  try {
+    session.npcMoves = session.connection.subscriptionBuilder()
+      .onApplied(() => { if (current()) emitNpcs(session); })
+      .onError(() => { /* older world server: they only walk */ })
+      .subscribe(['SELECT * FROM npc_moves_in_my_room']);
+  } catch { session.npcMoves = undefined; }
 }
 
 // One window stream per session, started once the room subscription applies.
@@ -1112,10 +1128,11 @@ function watch(session: Session) {
     npcsInMyRoom.onInsert(spawned);
     npcsInMyRoom.onDelete(spawned);
     npcsInMyRoom.onUpdate?.(spawned);
-    const moved = npcMotionTable(session);
-    moved?.onInsert(spawned);
-    moved?.onDelete(spawned);
-    moved?.onUpdate?.(spawned);
+    for (const table of [npcMotionTable(session), npcMovesTable(session)]) {
+      table?.onInsert(spawned);
+      table?.onDelete(spawned);
+      table?.onUpdate?.(spawned);
+    }
   }
 }
 

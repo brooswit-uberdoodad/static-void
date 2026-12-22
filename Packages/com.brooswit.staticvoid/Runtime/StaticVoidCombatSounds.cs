@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using UnityEngine;
 
 namespace StaticVoid
@@ -54,17 +53,13 @@ namespace StaticVoid
 
         CombatEvents events;
         readonly CombatSoundQueue queue = new CombatSoundQueue();
-        readonly Dictionary<string, AudioClip> clips = new Dictionary<string, AudioClip>();
-        readonly List<AudioSource> voices = new List<AudioSource>();
-        AudioListener ears;
+        SoundVoices voices;
 
         void OnEnable()
         {
             if (session == null) return;
-            // Loaded now: a browser decodes a clip only once it is asked for,
-            // too late for the first swing.
-            foreach (var sound in table.sounds ?? System.Array.Empty<CombatSoundTable.Sound>())
-                foreach (var path in sound?.clips ?? System.Array.Empty<string>()) Clip(path);
+            if (voices == null) voices = new SoundVoices(transform, "combat", Voices);
+            foreach (var sound in table.sounds ?? System.Array.Empty<CombatSoundTable.Sound>()) voices.Load(sound?.clips);
             events = new CombatEvents();
             events.Happened += Happened;
             events.Cleared += Quiet;
@@ -87,8 +82,7 @@ namespace StaticVoid
             }
             events = null;
             queue.Clear();
-            foreach (var voice in voices) if (voice != null) Destroy(voice.gameObject);
-            voices.Clear();
+            voices?.Close();
         }
 
         // Another room, or this one again after a gap: nothing of the fight
@@ -96,7 +90,7 @@ namespace StaticVoid
         void Quiet()
         {
             queue.Clear();
-            foreach (var voice in voices) if (voice != null) voice.Stop();
+            voices.Quiet();
         }
 
         void Happened(CombatEvent e)
@@ -151,58 +145,7 @@ namespace StaticVoid
         void Play(CombatEvent e, Vector3 at)
         {
             var sound = table.For(e.kind, e.weapon);
-            if (sound == null || !Listening()) return;
-            float volume = sound.volume * CombatSoundTable.Falloff(Vector3.Distance(ears.transform.position, at), sound.near, sound.far);
-            if (volume <= .001f) return;
-            var clip = Clip(CombatSoundTable.Clip(sound, e));
-            var voice = clip != null ? Voice(volume) : null;
-            if (voice == null) return;
-            voice.transform.position = at;
-            voice.volume = volume;
-            // The volume above is the falloff: Unity only places it left and right.
-            voice.minDistance = Mathf.Max(1, sound.far);
-            voice.maxDistance = voice.minDistance + 1;
-            voice.clip = clip;
-            voice.Play();
-        }
-
-        // Something to hear with: the scene's own, else the camera.
-        bool Listening()
-        {
-            if (ears != null && ears.isActiveAndEnabled) return true;
-            ears = FindAnyObjectByType<AudioListener>();
-            if (ears == null && Camera.main != null) ears = Camera.main.gameObject.AddComponent<AudioListener>();
-            return ears != null;
-        }
-
-        AudioClip Clip(string path)
-        {
-            AudioClip clip;
-            if (clips.TryGetValue(path, out clip)) return clip;
-            clip = Resources.Load<AudioClip>(path);
-            if (clip == null) Debug.LogWarning("Static Void combat sounds: no clip at Resources/" + path);
-            clips[path] = clip;
-            return clip;
-        }
-
-        // A free voice, else the quietest one that this is louder than.
-        AudioSource Voice(float volume)
-        {
-            AudioSource quietest = null;
-            foreach (var voice in voices)
-            {
-                if (!voice.isPlaying) return voice;
-                if (quietest == null || voice.volume < quietest.volume) quietest = voice;
-            }
-            if (voices.Count >= Voices) return quietest.volume < volume ? quietest : null;
-            var made = new GameObject("Static Void Combat Voice").AddComponent<AudioSource>();
-            made.transform.SetParent(transform, false);
-            made.playOnAwake = false;
-            made.spatialBlend = 1;
-            made.dopplerLevel = 0;
-            made.rolloffMode = AudioRolloffMode.Linear;
-            voices.Add(made);
-            return made;
+            if (sound != null) voices.Play(CombatSoundTable.Clip(sound, e), at, sound.volume, sound.near, sound.far);
         }
     }
 }

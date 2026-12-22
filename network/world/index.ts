@@ -3680,6 +3680,17 @@ export const npcMotionInMyRoom = db.view({name:'npc_motion_in_my_room', public:t
         foe:u?.foe ?? '', fx:u?.fx ?? 0, fz:u?.fz ?? 1};
     });
   });
+// How they move besides, as motion_in_my_room has the players: the speed up or
+// down, whether crouched and what the hands do. Only those doing any of it have
+// a row. A view of its own, because a published view can't gain a column.
+const npcMovesRow = () => ({key:t.string().primaryKey(), vy:t.f64(), crouch:t.bool(), grip:t.u8()});
+export const npcMovesInMyRoom = db.view({name:'npc_moves_in_my_room', public:true},
+  t.array(t.row('NpcMoves', npcMovesRow())), ctx => {
+    const self = ctx.db.player.identity.find(ctx.sender);
+    if (!self) return [];
+    return [...ctx.db.npcBody.iter()].filter(b=>b.roomId===self.roomId && (b.vy !== 0 || b.crouch || b.grip !== 0)).filter(sees(ctx, self))
+      .map(({key, vy, crouch, grip})=>({key, vy, crouch, grip}));
+  });
 
 // Distant land (horizon.ts). Each player's view follows them loosely; its tiles
 // are samples of the room's terrain, made a couple per tick, nearest first, and

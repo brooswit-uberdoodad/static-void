@@ -198,6 +198,13 @@ namespace StaticVoid
             x = rx; z = rz; y = ry; vy = rvy; crouch = rc; grip = rg; wallran = rw; kick = rk; pace = rp; way = ra;
             previousX += dx; previousZ += dz; previousY += dy;
             offsetX -= dx; offsetZ -= dz; offsetY -= dy;
+            Moved(0);
+        }
+
+        // For whoever hears or draws how this player moves.
+        private void Moved(double distance, bool fresh = false)
+        {
+            session.Moved(new StaticVoidMovementState { x = x, z = z, y = y, vy = vy, crouch = crouch, grip = grip }, distance, fresh);
         }
 
         // A knockdown just landed on this player. The server has stopped
@@ -243,6 +250,7 @@ namespace StaticVoid
             y = previousY = Feet(row);
             offsetX = offsetZ = offsetY = 0;
             clock = 0;
+            Moved(0, true);
         }
 
         // Fixed 50 ms ticks, one input each, predicted at once and sent. The
@@ -278,6 +286,7 @@ namespace StaticVoid
                     walked = act == 0 && !crouch && vy == 0 && !clinging && moving };
                 int held = grip, ran = wallran;
                 Step(ref x, ref z, ref y, ref vy, ref crouch, ref grip, ref wallran, ref kick, ref pace, ref way, sent);
+                Moved(Math.Sqrt((x - previousX) * (x - previousX) + (z - previousZ) * (z - previousZ)));
                 if (session.CanSprint && StaticVoidWalk.Ran(held, grip, crouch, ran, wallran, mx, mz, act)) session.Sprinted();
                 pending.Add(sent);
                 if (sent.walked) session.SendWalk(sent.sequence, mx, mz);
