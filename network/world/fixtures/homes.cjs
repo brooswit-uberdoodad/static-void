@@ -136,15 +136,15 @@ module.exports = function stageHomes({coast, metal, change} = {}) {
         for (const [key, t] of now.training) if (!was.training.has(key)) {
           const name = t.town.split('/')[1], {cost, role} = w.unit(name, t.unit)
           assert.equal(role, 'folk', 'nobody is trained out of nothing')
-          // The hall's last resort is for whatever there is to eat.
-          const none = !w.people(name, 'worker').length && !w.people(name, 'folk').length
+          // Only a pack that grants relief has somebody for whatever there is to eat.
+          const none = towns.folk.relief && !w.people(name, 'worker').length && !w.people(name, 'folk').length
           pay(name, none ? {food: Math.min(cost.food, was.towns[name].has.food)} : cost); L.raised++
         }
         for (const [key, t] of now.hiring) if (t.until && !was.hiring.get(key)?.until) {
           const name = t.town.split('/')[1], {cost, role} = w.unit(name, t.unit), n = L.fees.get(key) ?? 0
           assert.ok(!n, 'paid for once: ' + key); L.fees.set(key, 1)
           const least = Object.fromEntries(Object.entries(cost).map(([r, v]) => [r, Math.min(v, was.towns[name].has[r])]))
-          pay(name, role === 'worker' ? least : cost); L.learnt++
+          pay(name, role === 'worker' && towns.folk.relief ? least : cost); L.learnt++
         }
         for (const [key, g] of now.growth) {
           const name = key.split('/')[1], work = db.townWork.key.find(key), each = towns.buildings[work.name].grows.each, b = was.growth.get(key)

@@ -115,7 +115,7 @@ export interface TownsDef {
   ring?: {gate: string, corner: string, runs: string[], watch?: number};
   start: Price & {built: number, workers: number}; // works standing on the first day, and who is there
   /** Homes raise townsfolk for food, and the nearest of them take the jobs its buildings offer (jobs.ts): nobody
-   * is trained out of nothing, and nobody comes for free. Each town has one unit of the role 'folk' then.
+   * is trained out of nothing, and nobody comes for free (unless it asks for `relief`). Each town has one unit of the role 'folk' then.
    * Without this a building trains whoever the town has food for, as ever. */
   folk?: FolkDef;
   wood: {trees: number[], stump: number, each: number, radius: number}; // trees are flat objects, the stump a cube
@@ -200,6 +200,7 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
   };
   if (folk && (!whole(folk.start, 0, 30) || !whole(folk.hands, 1, def.workers) || !whole(folk.near, 1, 400) || !whole(folk.idle, 1, 30)))
     fail('folk needs a start of 0..30, hands of 1 to all its workers, near of 1..400 cells and idle of 1..30');
+  if (folk?.relief !== undefined && typeof folk.relief !== 'boolean') fail('folk relief must be true or false');
   // They wait in the middle of the town: a job out of hearing from there would never be anybody's.
   if (folk && folk.near < def.size * [...sizes][0]) fail('folk near must be at least ' + def.size * [...sizes][0] + ' cells, to hear across the town');
   for (const [id, b] of Object.entries(def.blocks ?? {})) {

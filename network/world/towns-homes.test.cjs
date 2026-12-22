@@ -20,6 +20,7 @@ const bad = (change, why) => { const t = JSON.parse(JSON.stringify(towns)); chan
 const unit = (t, role) => t.towns[0].units.find(u => u.role === role)
 bad(t => { delete t.folk }, /takes folk/)
 bad(t => { t.folk.hands = 0 }, /folk needs/)
+bad(t => { t.folk.relief = 1 }, /relief must be true or false/)
 bad(t => { t.folk.near = 119 }, /hear across the town/)
 bad(t => { t.folk.start = 0 }, /nobody there on the first day/)
 bad(t => { delete t.buildings.hall.homes }, /hall must have homes/)
