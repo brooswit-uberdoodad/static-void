@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 using StaticVoid;
 using UnityEngine;
 
-class Dispatch
+partial class Dispatch
 {
     [DllImport("libbridge.so")] static extern int moves();
     [DllImport("libbridge.so")] static extern int last_x();
@@ -302,6 +302,8 @@ class Dispatch
             Edge(uri, session);
             Sprint(uri, session);
             Wallrun(uri, session);
+            WallLean(uri);
+            player.session = session;
             session.Disconnect();
             Check(uri+" disconnect forgets the sprint", !session.CanSprint);
             Check(uri+" disconnect forgets the wallrun", !session.CanWallrun);

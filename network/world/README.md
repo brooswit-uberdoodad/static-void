@@ -296,6 +296,12 @@ chunks loaded around the room's players.
   private table `walljump` has a character's chance or leap while there is one,
   `my_walljump` a player's own and `walljump_rules` the numbers, which clients
   from before it don't ask for. The same test and parity cases cover it.
+* The first-person view leans away from the wall of a wallrun while it goes on:
+  `wallLean` degrees (11, 0 for none) with the wall square beside, less the more
+  it is ahead or behind, eased over about `wallLeanSeconds` (.3), both on
+  `StaticVoidFirstPerson`. It is a roll of the picture alone
+  (`StaticVoidWallLean.cs`), taken off again before anything is worked out from
+  the view, and the server knows nothing of it. `network/input-test` covers it.
 * View `hit_states_in_my_room`: each target's latest reaction in the room
   (`target` creature or player, `who`, `by`, `state`, `cause`, a `seq` that
   goes up with each new reaction or shove, its `duration` and where the hit
