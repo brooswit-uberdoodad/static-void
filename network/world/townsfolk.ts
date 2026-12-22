@@ -599,21 +599,23 @@ export function townsfolk(h: Hooks) {
       gold = Math.max(0, Math.min(gold, most.gold - town.warGold)); wood = Math.max(0, Math.min(wood, most.wood - town.warWood));
       if (gold || wood) save({gold: town.gold - gold, wood: town.wood - wood, warGold: town.warGold + gold, warWood: town.warWood + wood});
     }
-    // Somebody new, where there is food for them and a place to learn it.
+    // Somebody new, where there is food for them and a place to learn it. The hands a town
+    // started with come first: what they eat is kept for them while any is missing, and they
+    // come even where soldiers eat it all already, so that a town can always work its way back.
     const food = works.reduce((n, w) => n + (inUse(w) ? towns!.buildings[w.name]?.food ?? 0 : 0), 0);
     let fed = food - [...numbers.values()].reduce((n, m) => n + m, 0);
     const apart = garrisoned(ctx, town);
     const workers = () => units.reduce((n, u) => n + (u.role === 'worker' ? count(u.creature) : 0), 0);
+    const missing = () => Math.max(0, Math.min(towns!.start.workers, towns!.workers) - workers());
     const part = (u: TownUnit) => count(u.creature) / (u.share ?? 1);
     // Soldiers keep to their shares across the buildings they are trained in: nobody
     // gets a whole share ahead of those the town has fewest of, so what is put by adds up for the dearer ones.
     const soldiery = units.filter(u => u.role === 'soldier' && works.some(w => w.name === u.at && canLearn(u, w)));
     for (const w of works) {
-      if (fed <= 0) break;
       if (!inUse(w) || inTraining.some(r => r.key === w.key)) continue;
       const fewest = Math.min(Infinity, ...soldiery.map(part));
       const open = units.filter(u => u.at === w.name && canLearn(u, w) &&
-        (u.role === 'soldier' ? part(u) < fewest + 1 : workers() < towns!.workers));
+        (u.role === 'soldier' ? fed > missing() && part(u) < fewest + 1 : missing() || fed > 0 && workers() < towns!.workers));
       const pick = open.sort((a, b) => part(a) - part(b) || units.indexOf(a) - units.indexOf(b))[0];
       if (!pick) continue;
       // Soldiers are paid from what was put by for them, workers never.
@@ -626,7 +628,7 @@ export function townsfolk(h: Hooks) {
       add(pick.creature);
       fed--;
     }
-    smiths(t, town, here, works, rows.filter(r => r.unit.startsWith(FORGE)), mine, fed > 0, save);
+    smiths(t, town, here, works, rows.filter(r => r.unit.startsWith(FORGE)), mine, fed > missing(), save);
     // Never quite gone: with nobody left to work, nor on the way, one more comes, for nothing.
     const waiting = inTraining.filter(r => held.has(r.key) && unitOf(town, r.unit)?.role === 'worker').length;
     if (workers() <= waiting) town = arrive(t, town, here, worker, 0);
@@ -637,7 +639,7 @@ export function townsfolk(h: Hooks) {
     if (town.raidUntil && (now >= town.raidUntil || !out.length)) {
       for (const f of out) release(ctx, f, {raid: false});
       save({raidUntil: 0n, raidAt: now + micros(towns.raid.first) / 2n});
-    } else if (!town.raidUntil && now >= town.raidAt && free.length && (fed > 0 ? free : soldiers).length >= towns.raid.size && rivalOf(t, town)) {
+    } else if (!town.raidUntil && now >= town.raidAt && free.length && (fed > missing() ? free : soldiers).length >= towns.raid.size && rivalOf(t, town)) {
       for (const f of free) release(ctx, f, {raid: true});
       save({raidUntil: now + micros(towns.raid.for), raids: town.raids + 1});
     }
