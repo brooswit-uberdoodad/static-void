@@ -10,9 +10,9 @@ import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, bloc
 import {farTiles, farKey, farReach, centreOf, viewCells} from './horizon';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, canWalk, spot} from './character';
-import {type WaveUnit, rivals, nextWave, nearest, stepToward, openNear} from './camps';
+import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, reachOf, wayTo, openNear, type Reach} from './camps';
 import {climb, move, cellOf, validInput, validAct, refill, held, reseat, floors, clinging, heightOf, BODY, INPUT_SCALE, STEP, TICK_MICROS, BUDGET_MICROS, type Columns} from './walk';
-import {type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells} from './items';
+import {type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade} from './items';
 import {type Shot, type Target, type Vec, checkShot, aimOf, fly, flightTime, space, terrain, eyeOf, MUZZLE} from './arrow';
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type State,
   checkOdds, checkDurations, checkBash, ratio, roll, apply, active, knocksBack, putsDown, bashKind, inFront, awayStep} from './impact';
@@ -186,14 +186,20 @@ const pace = table({name:'pace', public:false}, {
   identity:t.identity().primaryKey(), allowance:t.u64(), at:t.u64()
 });
 // Items (items.ts): one row per item instance, never copied. owner is the
-// holder's identity in hex, empty on the ground. slot is '' on the ground,
-// 'pack:N', an armour slot or a weapon kit's hand. scope is what the views
+// holder's identity in hex, 'npc:KEY' for an NPC's (the npc row's key), empty
+// on the ground. slot is '' on the ground, 'pack:N', an armour slot or a
+// weapon kit's hand. scope is what the views
 // filter on: the room for ground and worn items, 'pack:HEX' for a backpack,
 // 'away:HEX' for worn items of a player who isn't connected.
 const itemFields = () => ({
   roomId:t.string(), def:t.string(), owner:t.string(), slot:t.string(), scope:t.string(), x:t.f64(), z:t.f64()
 });
 const item = table({name:'item', public:false}, {id:t.u64().primaryKey().autoInc(), ...itemFields()});
+// Which items were made for an NPC (camps.ts gear) and no player has had yet:
+// they go when it leaves the room alive, and a room keeps only so many of them
+// on the ground, the latest (maxSpoils). at is when it was last laid down, 0
+// while an NPC has it. Never subscribed.
+const issued = table({name:'issued', public:false}, {id:t.u64().primaryKey(), roomId:t.string(), at:t.u64()});
 // Which weapon kit a player has active, whether it is drawn, and each kit's
 // grip (bit K set: kit K's versatile weapon is held two-handed). twoHanded and
 // handsFree are worked out from these and the items, for the room to see.
@@ -265,9 +271,10 @@ const npc = table({name:'npc', public:false}, npcRow());
 // What an NPC that walks and fights has beside its npc row, as a player has
 // motion and explorer beside theirs (character.ts): where its body is between
 // cell centres (npc keeps the cell it is in), when it may attack and walk
-// again, what is in its hands, by the name the game's rules know, and which
-// way it swung last. An NPC without one keeps to its post. Never subscribed as
-// it is (npc_motion_in_my_room).
+// again, what is in its hand (arm: worked out from its items, or for one
+// without any the name the game's rules know), and which way it swung last.
+// An NPC without a row here keeps to its post. Never subscribed as it is
+// (npc_motion_in_my_room).
 const npcBody = table({name:'npc_body', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), x:t.f64(), z:t.f64(), y:t.f64(), vy:t.f64(), crouch:t.bool(), grip:t.u8(),
   readyAt:t.u64(), downUntil:t.u64(), equipment:t.string(), side:t.string()
@@ -286,11 +293,14 @@ const grudge = table({name:'grudge', public:false}, {
 });
 // The mind of a camp's NPC (think): its camp and which kind of its wave it is,
 // the foe it is after ('' with none), the way it faces (unit length), the cell
-// it is walking to and when it looks for its way again. Only decisions: what
-// it can do is npc_body and the rules everyone shares.
+// it is walking to, when it looks for its way again, the item on the ground it
+// is going for (0 for none) and when it next looks for one. Only decisions:
+// what it can do is npc_body and the rules everyone shares.
 const campUnit = table({name:'camp_unit', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), camp:t.string(), kind:t.u32(),
-  foe:t.string(), fx:t.f64(), fz:t.f64(), wx:t.i32(), wz:t.i32(), thinkAt:t.u64()
+  foe:t.string(), fx:t.f64(), fz:t.f64(), wx:t.i32(), wz:t.i32(), thinkAt:t.u64(),
+  // Added last so the table migrates.
+  loot:t.u64().default(0n), lootAt:t.u64().default(0n)
 });
 // Each camp's clock in a room: when its next wave is due and how many NPCs it
 // has sent, which numbers them. Never subscribed.
@@ -411,7 +421,7 @@ const farLand = table({name:'far_land', public:false}, {key:t.string().primaryKe
 const farClock = table({name:'far_clock', public:false}, {
   scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,motion,pace,item,stance,npc,projectile,flight,crescent,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,motion,pace,item,issued,stance,npc,projectile,flight,crescent,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock});
 export default db;
 type Context = ReducerCtx<typeof db.schemaType>;
 type Equipped = {loadout:number, equipment:string, manualEquipment:boolean};
@@ -426,7 +436,8 @@ const origin:Cell = {x:0, z:0};
 const same = (a:Cell, b:Cell) => a.x===b.x && a.z===b.z;
 const inRoom = (ctx:Context, roomId:string) => [...ctx.db.player.iter()].filter(p=>p.roomId===roomId);
 
-// Items (items.ts). Everything a player carries is keyed by their identity in hex.
+// Items (items.ts). Everything a character carries is keyed by its owner: a
+// player's identity in hex, an NPC's 'npc:KEY' (carrierOf).
 const hexOf = (identity:Player['identity']) => identity.toHexString();
 const carried = (ctx:Context, owner:string):Held[] =>
   [...ctx.db.item.iter()].filter(i=>i.owner===owner).map(({id,def,slot})=>({id,def,slot}));
@@ -473,10 +484,65 @@ function holding(ctx:Context, identity:Player['identity']) {
   return hands(defs, carried(ctx, hexOf(identity)), ctx.db.stance.identity.find(identity) ?? noStance);
 }
 
+function unmake(ctx:Context, id:bigint) {
+  ctx.db.item.id.delete(id);
+  ctx.db.issued.id.delete(id);
+}
+
+// Lay an item on the ground: the one way anything gets there from someone's
+// hands. The row stays the same item; only where it is changes.
+const maxSpoils = 40;
+function lay(ctx:Context, id:bigint, roomId:string, at:{x:number, z:number}) {
+  ctx.db.item.id.update({...ctx.db.item.id.find(id)!, roomId, owner:'', slot:'', scope:roomId, x:at.x, z:at.z});
+  const mark = ctx.db.issued.id.find(id);
+  if (!mark) return;
+  ctx.db.issued.id.update({...mark, roomId, at:ctx.timestamp.microsSinceUnixEpoch});
+  // Camps fight for as long as somebody is there, so the oldest gear nobody
+  // picked up makes way. Whatever a player has had is never among it.
+  const lying = [...ctx.db.issued.iter()].filter(i=>i.roomId===roomId && i.at > 0n)
+    .sort((a,b)=>a.at < b.at ? -1 : a.at > b.at ? 1 : a.id < b.id ? -1 : 1);
+  for (const old of lying.slice(0, Math.max(0, lying.length - maxSpoils))) unmake(ctx, old.id);
+}
+
+// Items an NPC is sent out with: rows like any other, in its slots.
+function issue(ctx:Context, key:string, roomId:string, gear:Gear) {
+  for (const [slot, def] of Object.entries(gear)) {
+    const {id} = ctx.db.item.insert({id:0n, roomId, def, owner:npcKey(key), slot, scope:scopeFor(npcKey(key), slot, roomId), x:0, z:0});
+    ctx.db.issued.insert({id, roomId, at:0n});
+  }
+  arm(ctx, key);
+}
+
+// What an NPC has in hand, worked out again after its items change, as
+// refreshStance does for a player: kit 0, always drawn. ':' is in no name the
+// rules know, so an item is never taken for a bare name.
+const npcStance = {activeKit:0, drawn:true, gripMask:0};
+const inHand = 'item:';
+function arm(ctx:Context, key:string) {
+  const b = ctx.db.npcBody.key.find(key);
+  const {main} = hands(defs, carried(ctx, npcKey(key)), npcStance);
+  if (b) ctx.db.npcBody.key.update({...b, equipment:main ? inHand + main.def : ''});
+}
+
+// Everything a fallen NPC had goes on the ground around it, each its own item
+// still. Once: from then on it has nothing.
+function spill(ctx:Context, c:Actor) {
+  const mine = carried(ctx, carrierOf(c));
+  if (!mine.length) return;
+  const at = spot(c), {solid, columns} = sceneOf(ctx, c.roomId);
+  for (const [i, it] of mine.entries()) {
+    // Side by side, so each can be seen and reached for; never into a wall.
+    const turn = 2*Math.PI*i/mine.length, r = mine.length > 1 ? 0.4 : 0;
+    const to = {x:at.x + r*Math.cos(turn), z:at.z + r*Math.sin(turn)};
+    lay(ctx, it.id, c.roomId, solid(cellOf(to.x), cellOf(to.z)) || columns(cellOf(to.x), cellOf(to.z)) ? at : to);
+  }
+  arm(ctx, whoOf(c.key));
+}
+
 // A new world: the ground's items belong to the old one. Carried items stay.
 function resetGroundItems(ctx:Context, roomId:string, g:Ground) {
   if (!itemsOn) return;
-  for (const i of [...ctx.db.item.iter()]) if (i.roomId===roomId && i.owner==='') ctx.db.item.id.delete(i.id);
+  for (const i of [...ctx.db.item.iter()]) if (i.roomId===roomId && i.owner==='') unmake(ctx, i.id);
   let placed = 0;
   for (const p of rules.roomItems?.(origin, g) ?? []) {
     if (placed >= 32) break;
@@ -615,7 +681,12 @@ function equip(p:Equipped, at:Cell, creature?:Cell):string {
 function dropNpc(ctx:Context, key:string) {
   ctx.db.npc.key.delete(key);
   if (Number(ctx.db.hitState.count()) > 0) ctx.db.hitState.key.delete(npcKey(key));
-  if (!ctx.db.npcBody.key.find(key)) return;
+  const body = ctx.db.npcBody.key.find(key);
+  if (!body) return;
+  // It goes with what it was sent out with; what it took off a player stays.
+  if (itemsOn) for (const it of carried(ctx, npcKey(key))) {
+    if (ctx.db.issued.id.find(it.id)) unmake(ctx, it.id); else lay(ctx, it.id, body.roomId, body);
+  }
   ctx.db.npcBody.key.delete(key);
   ctx.db.campUnit.key.delete(key);
   ctx.db.allegiance.key.delete(npcKey(key));
@@ -1276,8 +1347,9 @@ function stand(ctx:Context, c:Actor, at:Cell) {
 
 // What is in its hands: the melee weapon it swings and what it shoots with, by
 // the names the game's rules know, and the weapon's own numbers. A player's
-// come from their drawn kit or loadout; an NPC has no items, only the name of
-// what it was sent out with, and gets that item's numbers. The creature has
+// come from their drawn kit or loadout, an NPC's from the item in its hand
+// (arm); one sent out without items has only a weapon's name, and gets that
+// weapon's numbers. The creature has
 // its counter, named '' as in melee_timings, and only while it is set on
 // somebody: a blow for that one player and nobody else (only).
 type Hand = {weapon?:string, shoots?:string, pierce:number, cleave:number, impact:number, swing?:SwingTiming, only?:boolean};
@@ -1285,11 +1357,18 @@ const counterHand:Hand = {weapon:'', only:true, pierce:0, cleave:0, impact:0,
   swing:{windupMicros:counterWindup, activeMicros:counterActive, recoveryMicros:counterRecovery}};
 const weaponOf = new Map(Object.values(defs).flatMap(def => def.hand && def.hand !== 'off'
   ? [def.twoHandedEquipment, def.equipment].filter(name => !!name).map(name => [name!, def] as const) : []));
+// An item as an NPC would have it in hand.
+const wielding = (def:string) => hands(defs, [{id:0n, def, slot:kitSlot(npcStance.activeKit, 'mainHand')}], npcStance);
 function handOf(ctx:Context, c:Actor):Hand {
   if (c.kind === 'creature')
     return ctx.db.reaction.roomId.find(c.roomId) ? counterHand : {pierce:0, cleave:0, impact:0};
   if (c.kind === 'npc') {
-    const weapon = ctx.db.npcBody.key.find(whoOf(c.key))?.equipment || undefined, def = weapon ? weaponOf.get(weapon) : undefined;
+    const name = ctx.db.npcBody.key.find(whoOf(c.key))?.equipment || undefined;
+    if (name?.startsWith(inHand)) {
+      const held = wielding(name.slice(inHand.length));
+      return {weapon:held.equipment, shoots:held.equipment, pierce:held.pierce, cleave:held.cleave, impact:held.impact, swing:held.swing};
+    }
+    const weapon = name, def = weapon ? weaponOf.get(weapon) : undefined;
     return {weapon, shoots:weapon, pierce:def?.pierce ?? 0, cleave:def?.cleave ?? 0, impact:def?.impact ?? 0, swing:def?.swing};
   }
   const p = playerRowOf(ctx, c)!, held = holding(ctx, p.identity);
@@ -1378,12 +1457,14 @@ function sceneOf(ctx:Context, roomId:string) {
 }
 
 // Do what a character wants to do, if it can: the one place anyone walks,
-// swings or shoots, whoever decided it. A refused intent changes nothing. Who
-// may ask, how often and in what order is the asker's business: the reducers'
+// swings, shoots, takes or drops, whoever decided it. A refused intent
+// changes nothing. Who may ask, how often and in what order is the asker's business: the reducers'
 // for a person, the camps' clock or the creature's for an AI.
 function perform(ctx:Context, c:Actor, intent:Intent, scene:Scene = sceneOf(ctx, c.roomId)) {
   if (intent.act === 'walk') walkTick(ctx, c, intent.mx, intent.mz, intent.bits, scene);
   else if (intent.act === 'shoot') shoot(ctx, c, intent.ax, intent.ay, intent.az, scene.world);
+  else if (intent.act === 'take') take(ctx, c, intent.item, intent.to, scene);
+  else if (intent.act === 'drop') drop(ctx, c, intent.item);
   else swingAt(ctx, c, intent.ax, intent.az, intent.strafe ?? 0, telegraphed || !!intent.press);
 }
 
@@ -1396,6 +1477,73 @@ function walkTick(ctx:Context, c:Actor, mx:number, mz:number, bits:number | unde
     ? {...climb(b.x, b.z, reseat(columns, b.x, b.z, b.y), mx, mz, solid, columns), vy:0, crouch:false, grip:0}
     : move(b, mx, mz, bits ?? 0, solid, columns, handsFreeOf(ctx, c));
   saveBody(ctx, c, {x:next.x, z:next.z, y:next.y, vy:next.vy, crouch:next.crouch, grip:next.grip ?? 0});
+}
+
+// Whose items a character's are, in item rows.
+const carrierOf = (c:Actor) => c.identity ? hexOf(c.identity) : c.key;
+
+// Whether it can reach an item on the ground from where it stands: near, on
+// its floor and with nothing solid between. Items keep no height, so of one
+// inside a tower only the distance is known.
+type OnGround = {x:number, z:number};
+function reaches({columns, world}:Scene, c:Actor, it:OnGround):boolean {
+  const at = spot(c), dx = it.x-at.x, dz = it.z-at.z, distance = Math.hypot(dx, dz);
+  if (distance > reachCells) return false;
+  if (columns(cellOf(it.x), cellOf(it.z))) return true;
+  const feet = feetOf(world, c), low = world.feet({x:it.x, z:it.z, y:0, vy:0, crouch:false});
+  if (Math.abs(low-feet) >= BODY) return false;
+  const from = feet + (c.body ? heightOf(c.body) : BODY)*CHEST, to = low + BODY/4;
+  for (let d = 0.1; d < distance; d += 0.1) {
+    const share = d/distance;
+    if (world.solid(at.x + dx*share, from + (to-from)*share, at.z + dz*share)) return false;
+  }
+  return true;
+}
+
+// Take an item off the ground: into the backpack's first free place, or
+// straight into the slot asked for, laying what has to make room for it at its
+// feet. Whoever asks first gets it: the row says whose it is, and is read
+// again here. For everyone, person or AI.
+function take(ctx:Context, c:Actor, id:bigint, to:string|undefined, scene:Scene) {
+  const it = itemsOn && c.health ? ctx.db.item.id.find(id) : undefined;
+  if (!it || it.owner!=='' || it.roomId!==c.roomId || !reaches(scene, c, it)) return;
+  const owner = carrierOf(c), now = carried(ctx, owner);
+  const slot = to ?? freePack(now, backpack);
+  const out = to === undefined ? [] : makeRoom(defs, now, it.def, to, armour, backpack);
+  if (!slot || !out) return;
+  const after = [...now.filter(i=>!out.includes(i)), {id, def:it.def, slot}];
+  if (to !== undefined && c.identity && takesHands(ctx, c.identity, after)) return;
+  const was = readied(ctx, c);
+  for (const o of out) lay(ctx, o.id, c.roomId, spot(c));
+  ctx.db.item.id.update({...it, owner, slot, scope:scopeFor(owner, slot, c.roomId)});
+  const mark = ctx.db.issued.id.find(id);
+  if (mark && c.kind === 'player') ctx.db.issued.id.delete(id);
+  else if (mark) ctx.db.issued.id.update({...mark, at:0n});
+  rearmed(ctx, c, was);
+}
+
+// Put one of its items on the ground where it stands.
+function drop(ctx:Context, c:Actor, id:bigint) {
+  const it = itemsOn ? ctx.db.item.id.find(id) : undefined;
+  if (!it || it.owner !== carrierOf(c)) return;
+  const was = readied(ctx, c);
+  lay(ctx, id, c.roomId, spot(c));
+  rearmed(ctx, c, was);
+}
+
+// The melee weapon a wind-up shows and its arc, '' with none: an item change
+// that alters it drops a winding-up or buffered attack, so the tell
+// never shows one weapon and the strike lands with another. Moving anything
+// else (a backpack item, armour) leaves it.
+function readied(ctx:Context, c:Actor):string {
+  const {weapon, cleave} = handOf(ctx, c);
+  return weapon ? weapon + '/' + arcOf(sweepRules, cleave) : '';
+}
+// After its items changed: its stance or what it has in hand, worked out again.
+function rearmed(ctx:Context, c:Actor, was:string) {
+  if (c.identity) refreshStance(ctx, c.identity, c.roomId); else arm(ctx, whoOf(c.key));
+  const now = characterOf(ctx, c.key);
+  if (now && readied(ctx, now) !== was) dropAttack(ctx, c.key);
 }
 
 // Swing the weapon in hand: wind up first (press), or cut at once.
@@ -1448,7 +1596,9 @@ function hitCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy) {
   dropAttack(ctx, c.key);
   if (c.kind === 'creature') ctx.db.reaction.roomId.delete(c.roomId);
   if (c.kind !== 'npc') syncClock(ctx, c.roomId);
-  if (c.health) fallen(ctx, c, by.who);
+  if (!c.health) return;   // it was down already
+  fallen(ctx, c, by.who);
+  if (c.kind === 'npc') spill(ctx, c);
 }
 
 // Move the whole room to the pack's next seed: new terrain and structures for
@@ -1556,15 +1706,7 @@ function standing(ctx:Context, actor:Player) {
 // place. If two players ask for it, the first request the server runs gets it.
 export const pickUp = db.reducer({itemId:t.u64()}, (ctx,{itemId}) => {
   const actor = holder(ctx);
-  if (!actor?.health) return;
-  const it = ctx.db.item.id.find(itemId);
-  if (!it || it.owner!=='' || it.roomId!==actor.roomId) return;
-  const at = standing(ctx, actor);
-  if (Math.hypot(it.x-at.x, it.z-at.z) > reachCells) return;
-  const owner = hexOf(actor.identity);
-  const slot = freePack(carried(ctx, owner), backpack);
-  if (!slot) return;
-  ctx.db.item.id.update({...it, owner, slot, scope:scopeFor(owner, slot, actor.roomId)});
+  if (actor) perform(ctx, playerCharacter(ctx, actor), {act:'take', item:itemId});
 });
 
 // Move one of my items to a backpack place, an armour slot or a kit's hand.
@@ -1578,40 +1720,19 @@ export const moveItem = db.reducer({itemId:t.u64(), to:t.string()}, (ctx,{itemId
   if (!plan) return;
   const after = now.map(i => ({...i, slot:plan.find(c => c.id===i.id)?.slot ?? i.slot}));
   if (takesHands(ctx, actor.identity, after)) return;
-  const was = readied(ctx, actor);
+  const me = playerCharacter(ctx, actor), was = readied(ctx, me);
   for (const c of plan) {
     const it = ctx.db.item.id.find(c.id)!;
     ctx.db.item.id.update({...it, slot:c.slot, scope:scopeFor(owner, c.slot, actor.roomId)});
   }
-  refreshStance(ctx, actor.identity, actor.roomId);
-  weaponChanged(ctx, actor.identity, was);
+  rearmed(ctx, me, was);
 });
 
 // Put one of my items on the ground where I stand.
 export const dropItem = db.reducer({itemId:t.u64()}, (ctx,{itemId}) => {
   const actor = holder(ctx);
-  if (!actor) return;
-  const it = ctx.db.item.id.find(itemId);
-  if (!it || it.owner!==hexOf(actor.identity)) return;
-  const at = standing(ctx, actor);
-  const was = readied(ctx, actor);
-  ctx.db.item.id.update({...it, roomId:actor.roomId, owner:'', slot:'', scope:actor.roomId, x:at.x, z:at.z});
-  refreshStance(ctx, actor.identity, actor.roomId);
-  weaponChanged(ctx, actor.identity, was);
+  if (actor) perform(ctx, playerCharacter(ctx, actor), {act:'drop', item:itemId});
 });
-
-// The melee weapon a wind-up shows and its arc, '' with none: an item change
-// that alters it drops a winding-up or buffered attack, so the tell
-// never shows one weapon and the strike lands with another. Moving anything
-// else (a backpack item, armour) leaves it.
-function readied(ctx:Context, actor:Player):string {
-  const weapon = meleeWeapon(ctx, actor);
-  return weapon ? weapon + '/' + arcOf(sweepRules, holding(ctx, actor.identity)?.cleave ?? 0) : '';
-}
-function weaponChanged(ctx:Context, identity:Player['identity'], was:string) {
-  const now = ctx.db.player.identity.find(identity);
-  if (now && readied(ctx, now) !== was) dropAttack(ctx, playerKey(identity));
-}
 
 // Make another saved weapon kit active. Drawn stays as it was: switching a
 // holstered kit never draws it.
@@ -2328,9 +2449,17 @@ const CAMP_TICK = 100_000n;
 const WALK_TICKS = Number(CAMP_TICK / TICK_MICROS);
 type Mind = NonNullable<ReturnType<Context['db']['campUnit']['key']['find']>>;
 
-for (const c of camps) for (const u of c.wave)
-  if (!rules.sweepHit && !checkShot(rules.projectile?.({...origin, equipment:u.equipment})))
-    throw Error('Camp ' + c.name + ': ' + u.creature + ' needs the game\'s sweepHit, or equipment that shoots');
+const releases = (equipment:string) => !!checkShot(rules.projectile?.({...origin, equipment}));
+for (const c of camps) for (const u of c.wave) {
+  const fail = (why:string):never => { throw Error('Camp ' + c.name + ': ' + u.creature + ' ' + why); };
+  if (!rules.sweepHit && !releases(u.equipment)) fail('needs the game\'s sweepHit, or equipment that shoots');
+  for (const set of u.gear ?? []) {
+    const worn = Object.entries(set).map(([slot, def], i)=>({id:BigInt(i), def, slot}));
+    if (!itemsOn || !validLayout(defs, worn, armour, backpack)) fail('has gear that doesn\'t fit: ' + JSON.stringify(set));
+    const {equipment} = hands(defs, worn, npcStance);
+    if (!equipment || (!rules.sweepHit && !releases(equipment))) fail('has gear with nothing to fight with in kit0.mainHand');
+  }
+}
 
 const chunkAt = (roomId:string, c:Cell) => roomId+':'+Math.floor(c.x/size)+':'+Math.floor(c.z/size);
 
@@ -2431,14 +2560,17 @@ function sendOut(ctx:Context, roomId:string, {def, unit, structure}:{def:(typeof
     structure, x:at.x, z:at.z, health:unit.health ?? 1, revision:1});
   ctx.db.npcBody.insert({key, roomId, x:at.x, z:at.z, y:0, vy:0, crouch:false, grip:0, readyAt:0n, downUntil:0n,
     equipment:unit.equipment, side:''});
+  if (unit.gear) issue(ctx, key, roomId, unit.gear[Math.min(unit.gear.length - 1, Math.floor(ctx.random()*unit.gear.length))]);
   ctx.db.allegiance.insert({key:npcKey(key), roomId, faction:def.name});
-  ctx.db.campUnit.insert({key, roomId, camp:def.name, kind:def.wave.indexOf(unit), foe:'', fx:0, fz:1, wx:at.x, wz:at.z, thinkAt:0n});
+  ctx.db.campUnit.insert({key, roomId, camp:def.name, kind:def.wave.indexOf(unit), foe:'', fx:0, fz:1, wx:at.x, wz:at.z, thinkAt:0n, loot:0n, lootAt:0n});
 }
 
 // What a camp's NPC wants to do now: go after its nearest foe, whoever of the
 // room's characters that is; in reach, attack; else walk on the way there. It
 // stands while it winds up, recovers or reels from a hit, and when there is
-// nobody to fight. Only this decides; none of it moves or hurts anyone.
+// nobody to fight. A scavenger with no foe near goes for better gear on the
+// ground first (prizesFor), as long as there is a way to it. Only this
+// decides; none of it moves or hurts anyone, or picks anything up.
 function think(ctx:Context, c:Actor, u:Mind, scene:Scene):Intent[] {
   const unit = camps.find(d=>d.name===u.camp)?.wave[u.kind];
   if (!unit || !c.body || reactionOf(ctx, c.key) !== 'normal' || pendingAttack(ctx, c.key)) return [];
@@ -2450,26 +2582,56 @@ function think(ctx:Context, c:Actor, u:Mind, scene:Scene):Intent[] {
   const feud = feudIn(ctx, c.roomId);
   const foe = nearest(here, charactersIn(ctx, c.roomId).filter(o=>o.health && relation(c, o, feud) === 'foe')
     .map(o=>targetOf(world, o)));
-  if (!foe) { mind({foe:''}); return []; }
-  const facing = toward(here, foe) ?? {x:u.fx, z:u.fz};
-  const attack = attackOn(ctx, c, foe, facing, world);
-  if (attack || now < c.readyAt) {
-    mind({foe:foe.key, fx:facing.x, fz:facing.z});
+  const facing = (foe && toward(here, foe)) ?? {x:u.fx, z:u.fz};
+  const attack = foe && attackOn(ctx, c, foe, facing, world);
+  if (foe && (attack || now < c.readyAt)) {
+    mind({foe:foe.key, fx:facing.x, fz:facing.z, loot:0n});
     return attack && now >= c.readyAt + micros(unit.rest ?? 0) ? [attack] : [];
   }
+  // Gear comes after staying alive: not with a foe near, nor with one who
+  // could hit it from where they are.
+  const looks = !!unit.scavenge && (u.loot !== 0n || now >= u.lootAt);
+  let prizes = looks && !(foe && Math.hypot(foe.x-here.x, foe.z-here.z) <= WARY) ? prizesFor(ctx, c, u, unit.scavenge!, scene) : [];
+  if (foe && prizes.length) {
+    const them = characterOf(ctx, foe.key), me = targetOf(world, c);
+    if (them && attackOn(ctx, them, me, toward(spot(them), me) ?? facing, world)) prizes = [];
+  }
+  let loot = 0n, lootAt = looks && !prizes.length ? now + LOOK : u.lootAt;
+  if (!foe && !prizes.length) { mind({foe:'', loot, lootAt}); return []; }
+  const grab = (p:Prize):Intent[] => {
+    mind({foe:'', loot:0n});
+    return [{act:'take', item:p.it.id, to:p.to}];
+  };
   // On its way: from cell centre to cell centre, looking for the way again at
   // each. Knocked off it, or not getting there, it starts again from the
   // centre of the cell it is in.
   let to = {x:u.wx, z:u.wz}, {thinkAt} = u;
   if (Math.abs(to.x-c.x) + Math.abs(to.z-c.z) > 1 || now >= thinkAt) to = {x:c.x, z:c.z};
   if (Math.hypot(to.x-here.x, to.z-here.z) < 0.02) {
-    const next = stepToward(c, {x:cellOf(foe.x), z:cellOf(foe.z)}, freeCells(ctx, c.roomId, scene, c.key));
-    if (!next) { mind({foe:foe.key, fx:facing.x, fz:facing.z, wx:to.x, wz:to.z}); return []; }
+    const free = freeCells(ctx, c.roomId, scene, c.key);
+    let next:Cell | undefined;
+    // The best it can get to, however many better ones it can't: one search of
+    // the ground around it, bounded by scavenge, does for all of them. Nothing
+    // is remembered, so when a way opens its next look finds it.
+    const reach = prizes.length ? reachOf(c, free, 2*Math.ceil(unit.scavenge!)) : undefined;
+    for (const p of prizes) {
+      if (reaches(scene, c, p.it)) return grab(p);
+      next = wayTo(reach!, graspFrom(scene, c, p.it, reach!));
+      if (next) { loot = p.it.id; break; }
+    }
+    if (prizes.length && !loot) lootAt = now + LOOK;   // nothing it can get to
+    next ??= foe && stepToward(c, {x:cellOf(foe.x), z:cellOf(foe.z)}, free);
+    if (!next) { mind({foe:foe?.key ?? '', fx:facing.x, fz:facing.z, wx:to.x, wz:to.z, loot, lootAt}); return []; }
     to = next;
+  } else {
+    // Between two cells it keeps to what it went for, if that is still there.
+    const p = prizes.find(p=>p.it.id === u.loot);
+    if (p && reaches(scene, c, p.it)) return grab(p);
+    if (p) loot = u.loot;
   }
   if (to.x !== u.wx || to.z !== u.wz || now >= thinkAt) thinkAt = now + ARRIVE;
   const way = toward(here, to)!, left = Math.hypot(to.x-here.x, to.z-here.z) / STEP;
-  mind({foe:foe.key, fx:way.x, fz:way.z, wx:to.x, wz:to.z, thinkAt});
+  mind({foe:loot || !foe ? '' : foe.key, fx:way.x, fz:way.z, wx:to.x, wz:to.z, thinkAt, loot, lootAt});
   const speed = unit.pace ?? 1, walk:Intent[] = [];
   for (let i=0; i<WALK_TICKS && left - i*speed > 1e-6; i++) {
     const share = Math.min(speed, left - i*speed) * INPUT_SCALE;
@@ -2477,8 +2639,46 @@ function think(ctx:Context, c:Actor, u:Mind, scene:Scene):Intent[] {
   }
   return walk;
 }
-// How long it gives itself to reach the next cell.
-const ARRIVE = 3_000_000n;
+// How long it gives itself to reach the next cell, how long before it looks for
+// gear again after finding none, and how near a foe keeps its mind off gear.
+const ARRIVE = 3_000_000n, LOOK = 500_000n, WARY = 8;
+
+// Gear on the ground that would leave it better off, the best first: within
+// what it notices, on open ground (it never walks into a tower), worth more
+// than all it pushes out (items.ts upgrade), and a weapon only if it fights
+// the way it does now: an archer keeps to bows, a fighter to blades. What
+// another of its camp is already going for is theirs.
+type Prize = {it:OnGround & {id:bigint}, to:string, gain:number, far:number};
+function prizesFor(ctx:Context, c:Actor, u:Mind, within:number, scene:Scene):Prize[] {
+  const here = spot(c), out:Prize[] = [];
+  const near = [...ctx.db.item.iter()].filter(i=>i.owner==='' && i.roomId===c.roomId && defs[i.def]?.worth &&
+    Math.hypot(i.x-here.x, i.z-here.z) <= within);
+  if (!near.length) return out;
+  const theirs = new Set([...ctx.db.campUnit.iter()].filter(o=>o.roomId===c.roomId && o.camp===u.camp && o.key!==u.key &&
+    ctx.db.npc.key.find(o.key)?.health).map(o=>o.loot));
+  const held = carried(ctx, carrierOf(c)), mine = handOf(ctx, c).shoots;
+  for (const it of near) {
+    if (theirs.has(it.id) || scene.columns(cellOf(it.x), cellOf(it.z))) continue;
+    const better = upgrade(defs, held, it.def, npcStance.activeKit, armour, backpack);
+    if (!better) continue;
+    if (better.to === kitSlot(npcStance.activeKit, 'mainHand')) {
+      const {equipment} = wielding(it.def);
+      if (!equipment || (mine && releases(mine) !== releases(equipment)) || (!rules.sweepHit && !releases(equipment))) continue;
+    }
+    out.push({it, ...better, far:Math.hypot(it.x-here.x, it.z-here.z)});
+  }
+  const going = (p:Prize) => p.it.id === u.loot ? 0 : 1;
+  return out.sort((a,b)=>b.gain-a.gain || going(a)-going(b) || a.far-b.far || (a.it.id < b.it.id ? -1 : 1));
+}
+
+// The cells it can walk to that an item can be taken from, standing in the middle.
+function graspFrom(scene:Scene, c:Actor, it:OnGround, reach:Reach):Cell[] {
+  const at = {x:cellOf(it.x), z:cellOf(it.z)}, out:Cell[] = [], r = Math.ceil(reachCells);
+  for (let x = at.x-r; x <= at.x+r; x++) for (let z = at.z-r; z <= at.z+r; z++)
+    if (reach.has(x + ',' + z) && Math.hypot(it.x-x, it.z-z) <= reachCells - 0.1 && !scene.columns(x, z) &&
+        reaches(scene, {...c, x, z, body:{x, z, y:0, vy:0, crouch:false, grip:0}}, it)) out.push({x, z});
+  return out;
+}
 
 const toward = (a:{x:number, z:number}, b:{x:number, z:number}) => {
   const d = Math.hypot(b.x-a.x, b.z-a.z);

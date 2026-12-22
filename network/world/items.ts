@@ -49,6 +49,11 @@ export type ItemDef = {
   // can begin. Put a weapon's weight in its wind-up and recovery, not its cut.
   // Without it the game's sweep timing applies (sweep.ts).
   swing?: SwingTiming;
+  // How good it is to whoever could use it, for an AI choosing gear (a camp's
+  // scavengers, camps.ts): it takes an item only for one worth strictly less,
+  // so equal gear is never swapped. Without it (or 0) no AI wants the item.
+  // Nothing else reads it: a player decides for themselves.
+  worth?: number;
 };
 export type SwingTiming = {windupMicros: bigint, activeMicros: bigint, recoveryMicros: bigint};
 export type Defs = Record<string, ItemDef>;
@@ -120,6 +125,39 @@ export function planMove(defs: Defs, carried: readonly Held[], id: bigint, to: s
   return validLayout(defs, next, armour, backpack) ? changes : undefined;
 }
 
+// What has to leave a carrier's slots for one more item to go straight into a
+// slot: whoever is in it, and the other hand's item when the two don't pair (a
+// two-handed sword over a sword and shield). undefined when it can't go there.
+export function makeRoom(defs: Defs, carried: readonly Held[], def: string, to: string,
+                         armour: readonly string[], backpack: number): Held[] | undefined {
+  const fitsWithout = (out: readonly Held[]) =>
+    validLayout(defs, [...carried.filter(i => !out.includes(i)), {id: 0n, def, slot: to}], armour, backpack);
+  const out = carried.filter(i => i.slot === to);
+  if (fitsWithout(out)) return out;
+  const k = kitOf(to);
+  if (!k) return;
+  const other = kitSlot(k.kit, k.hand === 'mainHand' ? 'offHand' : 'mainHand');
+  const both = carried.filter(i => i.slot === to || i.slot === other);
+  return fitsWithout(both) ? both : undefined;
+}
+
+// Where an item would leave its carrier best off, and by how much it is worth
+// more than all it pushes out; undefined unless that is strictly more. Looks at
+// one kit's main hand and the armour slots: an AI has no use yet for an off
+// hand (it can't raise a shield) or a backpack.
+export function upgrade(defs: Defs, carried: readonly Held[], def: string, kit: number,
+                        armour: readonly string[], backpack: number): {to: string, gain: number} | undefined {
+  const worth = defs[def]?.worth ?? 0;
+  let best: {to: string, gain: number} | undefined;
+  if (worth > 0) for (const to of [kitSlot(kit, 'mainHand'), ...(defs[def].slots ?? [])]) {
+    const out = makeRoom(defs, carried, def, to, armour, backpack);
+    if (!out) continue;
+    const gain = worth - out.reduce((n, i) => n + (defs[i.def]?.worth ?? 0), 0);
+    if (gain > (best?.gain ?? 0)) best = {to, gain};
+  }
+  return best;
+}
+
 // The first free backpack place, or undefined when the backpack is full.
 export function freePack(carried: readonly Held[], backpack: number): string | undefined {
   const used = new Set(carried.map(i => i.slot));
@@ -187,6 +225,8 @@ export function checkDefs(defs: Defs, armour: readonly string[], backpack: numbe
       const v = def[stat];
       if (v !== undefined && (!Number.isInteger(v) || v < 0 || v > 16)) throw Error(id + ': ' + stat + ' must be a whole number 0 to 16');
     }
+    if (def.worth !== undefined && (!Number.isInteger(def.worth) || def.worth < 0 || def.worth > 1000))
+      throw Error(id + ': worth must be a whole number 0 to 1000');
     if (def.swing !== undefined) checkSwing(id, def);
   }
   // Clients look a swing's timing up by the name it swings under, so every
