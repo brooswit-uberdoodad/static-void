@@ -325,29 +325,42 @@ chunks loaded around the room's players.
   player on the ground, with all its time. `wallrun.test.cjs` covers it, and
   `WalkParity` runs its cases through `StaticVoidWalk.Move`, by which the client
   predicts it.
+* On a wall a character runs or slides, and which goes by how it really moves,
+  not by what it is asked for: rising, or going along the wall at 3.5 cells/s, it
+  runs, and goes on running down to 2.5, so that a speed between the two doesn't
+  flicker; falling with less way along it, it slides (`walk.ts` `rideOf`). With
+  two walls in reach it stays with the one it was on, else takes the one it pushes
+  toward most. The private table `wallride` has it for players and NPCs alike,
+  and view `wallride_in_my_room` (`key`, `ride` 1 running or 2 sliding, `wall` 1
+  to 4 for the way to it, +x, -x, +z and -z, and `leaps`, one more for each leap
+  off a wall until it stands again) tells it to everybody in the room, in the
+  frame of the tick. The client has it on its motion and NPC rows, all 0 from a
+  server without the view.
 * `walljump` in that hook, `{up, out, push, grace}`, adds a leap off the wall;
   without it there is none. A character in the air that lets go of the run key
   during a wallrun, or up to `grace` seconds after its last tick of one (default
-  .15, as moving away leaves the wall's reach in a tick), while it moves away
-  from a wall beside it and toward none, and has more than a second of wallrun
-  left, uses exactly one second and leaves at `up` cells/s (default 7.5, a
-  jump's) and at `out` cells/s (6) straight out from that wall, whichever way it
-  was heading, for `push` seconds (.3) or until something stops it. Then its
-  keys steer it again. Beside a wall means in the next cell, at the height of
-  the body, by the same walls as wallrunning. Moving at all toward any of them
-  is no leap, and moving away by less than about 14 degrees off a wall's line is
-  only along it. In a corner, away from both, it leaps off the one it leaves the
-  faster, and off the one on x if that is even; where walls face each other a
-  cell apart, away from one is toward the other, so there is no leap. When any
-  of this fails, letting go is what it was: it stops the count. Letting go of
+  .15), with more than a second of wallrun left, uses exactly one second and
+  leaps, whichever way it is asked to go. Off a run it leaves at `up` cells/s
+  (default 7.5, a jump's) and goes on across as its keys say, not pushed off the
+  wall. Off a slide it leaves at `out` cells/s (6) straight out from the wall, for
+  `push` seconds (.3) or until something stops it, and falls as it did; then its
+  keys steer it again. The wall must still stand in the next cell, by the same
+  walls as wallrunning, and the leap needs room for its first tick: overhead for
+  a run, which also may not rise faster already, outward for a slide. When any of
+  this fails, letting go only stops the count and uses nothing more. Letting go of
   jump with the run key held is nothing. One wallrun gives one chance, taken or
   not, and only the ground gives time back. Drawing a weapon or shield loses the
   chance, and holstering it again doesn't bring it back; a leap already made
-  goes on. A leap turns round nobody: with somebody in its way it goes up alone,
-  for the same second. Players and NPCs have the same numbers. The private table
-  `walljump` has a character's chance or leap while there is one, `my_walljump`
-  a player's own and `walljump_rules` the numbers, which clients from before it
-  don't ask for. The same test and parity cases cover it.
+  goes on. A leap turns round nobody: one out with somebody in its way isn't
+  made. Players and NPCs have the same numbers, though no NPC's AI holds the run
+  key in the air yet. The private table `walljump` has a character's chance or
+  leap while there is one, `my_walljump` a player's own and `walljump_rules` the
+  numbers, which clients from before it don't ask for. `walk.ts` `leapOff`
+  (`StaticVoidWalk.LeapOff`) is the one rule for both leaps: given a place, the
+  way to the wall, run or slide, and what has been used, it says how the leap goes
+  or that there is none, so a search for a way can ask it too. `pushOff` is the
+  outward half, for a leap off anything else a character holds. The same test and
+  parity cases cover it.
 * The first-person view leans away from the wall of a wallrun while it goes on:
   `wallLean` degrees (11, 0 for none) with the wall square beside, less the more
   it is ahead or behind, eased over about `wallLeanSeconds` (.3), both on
@@ -366,10 +379,9 @@ chunks loaded around the room's players.
   (`StaticVoidViewModel`), and ease away within an eighth of a second when the
   hands are no longer free, a knockdown comes (`StaticVoidKnockdowns`: the last
   row still says they grip), or whatever held them ends. Where the hands go is
-  read off the same rows and rules as the walking: `StaticVoidWalk.Walls` and
-  `Edged`, and `Riding` for others' wallruns, which their rows show only by how
-  slowly they fall. NPCs' hands aren't posed yet: what clients see of an NPC has
-  no grip or vertical speed. `tools/world/HandPoseCheck.cs` runs real ticks of
+  read off the same rows and rules as the walking: the wall the row says is
+  ridden, `StaticVoidWalk.Edged` and the grip. NPCs' hands aren't posed yet.
+  `tools/world/HandPoseCheck.cs` runs real ticks of
   the walk with a rig of a player's measures.
 * View `hit_states_in_my_room`: each target's latest reaction in the room
   (`target` creature or player, `who`, `by`, `state`, `cause`, a `seq` that
@@ -1206,8 +1218,9 @@ its own prediction (`OwnMoved`). It makes one `MovementEvent` for each:
 * `catch`: hands take hold of a ledge. `mantle`: up on top of it.
 * `slide`: scraping down a wall starts, and lasts while `Sliding` says so.
 
-`wallstep` and `slide` wait for `StaticVoidMovementState.ride`, which nothing
-sets yet, and so does a leap that `leaps` counts.
+`wallstep` and `slide` go by what the rows, or this player's own ticks, say is
+done on a wall (`StaticVoidMovementState.ride`), and a leap out from one, which
+gains no height, by their count of `leaps`.
 
 This player's own row makes no events, and a correction of its prediction repeats
 none. Whoever is new to the room, back in it, or put somewhere (a respawn, a

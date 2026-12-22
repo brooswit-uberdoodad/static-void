@@ -316,8 +316,9 @@ export const CROUCH_STEP = STEP / 2;
 export const heightOf = (m:{crouch:boolean}) => m.crouch ? CROUCH : BODY;
 // wallran: the ticks of wallrunning used since this walker last stood on
 // stable ground (below); none is 0. kick: what a walljump goes by (below).
+// ride: whether it runs or slides on a wall, which, and its leaps (rideOf below).
 // pace and way: how fast it sprints and where to (below).
-export type Walker = {x:number, z:number, y:number, vy:number, crouch:boolean, grip?:number, wallran?:number, kick?:number, pace?:number, way?:number};
+export type Walker = {x:number, z:number, y:number, vy:number, crouch:boolean, grip?:number, wallran?:number, kick?:number, ride?:number, pace?:number, way?:number};
 
 // Mantling. HOLD is set on every tick jump is held. In the air, holding jump
 // while pushing into a wall pulls the walker up onto a ledge at most
@@ -502,7 +503,9 @@ export function run(w:Walker, mx:number, mz:number, act:number, sprint:Sprint, l
   let next = leg(from, act, far / legs);
   if (!sprinted(w, next, mx, mz, act)) return next;
   // A leap off a wall goes at its own speed.
-  for (let i = 1; i < legs && !((next.kick ?? 0) % KICK); i++) next = leg(next, act | GLIDE, far / legs);
+  for (let i = 1; i < legs && !leaping(next.kick); i++) next = leg(next, act | GLIDE, far / legs);
+  // How fast it went along a wall is the whole tick's.
+  if (legs > 1) next = rated(w, next);
   return going ? {...next, ...going} : next;
 }
 
@@ -856,50 +859,112 @@ export type Wallrun = {ticks:number, damper:number, wall:(x:number, z:number) =>
 /** The whole ticks in some seconds of wallrunning. */
 export const wallrunTicks = (seconds:number) => Math.floor(seconds / TICK_SECONDS + 0.5);
 
-// Walljumping. Letting go of the run key just after a wallrun, on the way out from a
-// wall, leaps off it: up at `up` and straight out from the wall's face, never
-// along the way the walker was going. It costs WALLJUMP_TICKS of the wallrun
-// time, and takes more than that left. The walls it asks about are those that
-// stand in the four cells next to the walker's own (what a wall is, as above):
-//   - it must move toward none of them, however little.
-//   - it must move away from one, by more than about 14 degrees off that wall's
-//     own line (ALONG). Less is along it.
-//   - away from two at once, out of a corner, it leaps off the one it goes away
-//     from the faster; just as fast from both, off the first of DIRS, so off
-//     the one to its +x or -x.
-//   - between two that face each other, a cell apart, away from one is toward
-//     the other: no leap.
-// Otherwise letting go is what it was, and uses nothing. A walker heading out
-// leaves the wall within a tick, so it still counts for `grace` ticks after the
+// Running and sliding. A wallrunning character does one or the other, by how it
+// really moves and not by what it is asked for: rising, or going along the wall
+// fast, it runs; falling with little or no way along it, it slides. RUN_START
+// cells a second along the wall make a run of a slide, and it stays one down to
+// RUN_KEEP, so that a speed in between doesn't flicker. Everything that tells
+// the two apart goes by this: the leap below, poses and sounds.
+// ride keeps it as one whole number: what it does (RUN, SLIDE or 0), the wall as
+// DIRS, toward it, and how many leaps off walls it has made since it last stood
+// on stable ground, so that whoever watches sees each of them. A character stays
+// with the wall it was on while that is in reach; else, of several, it takes the
+// one it pushes toward most.
+export const RUN = 1, SLIDE = 2;
+export const RUN_START = 3.5, RUN_KEEP = 2.5;
+const LEAPS = 32;
+const riding = (state:number, wall:number, leaps:number) => state + 4 * wall + LEAPS * leaps;
+/** What a walker's ride says: state is 0 for neither, RUN or SLIDE; wall the
+ * way to the wall, 1 to 4 for +x, -x, +z and -z, or 0; leaps the count. */
+export function rideOf(w:{ride?:number}) {
+  const ride = w.ride ?? 0;
+  return {state:ride % 4, wall:Math.floor(ride % LEAPS / 4), leaps:Math.floor(ride / LEAPS)};
+}
+/** The same, off the wall: only its leaps are left. */
+export const unridden = (ride = 0) => ride - ride % LEAPS;
+
+// The tick from `before` to `after`, with what it did on its wall by how far it
+// went. Its time to leap off (kick below) goes by the same.
+function rated(before:Walker, after:Walker):Walker {
+  const {wall, leaps} = rideOf(after);
+  if (!wall) return after;
+  const along = Math.abs(DIRS[wall][0] ? after.z - before.z : after.x - before.x) / TICK_SECONDS;
+  const ran = rideOf(before).state === RUN || graceOf(before.kick).state === RUN;
+  const state = after.vy > 0 || along >= (ran ? RUN_KEEP : RUN_START) ? RUN : SLIDE;
+  const next = {...after, ride:riding(state, wall, leaps)};
+  if (after.kick) next.kick = after.kick - after.kick % KICK + 4 * state + wall;
+  return next;
+}
+
+// Walljumping. Letting go of the run key just after a wallrun leaps off the wall,
+// whatever way the character is asked to go. A run leaps up, at `up`, and goes on
+// across as it is asked to: nothing pushes it off the wall. A slide leaps
+// straight out from the wall's face, at `out` for `push` ticks in place of what
+// it asks for, and falls as it did. Either costs WALLJUMP_TICKS of the wallrun
+// time, and takes more than that left. The wall must still stand in the cell
+// next to the walker's own, and there must be room for the leap's first tick:
+// over the head for a run, out from the wall for a slide. Without those letting
+// go only ends the wallrun, and uses nothing.
+// A character that comes off its wall may still leap for `grace` ticks after the
 // last one it ran, all with the key held. Jump, held or let go, has no say in
-// any of this: it still only jumps, mantles, climbs and pulls up. Letting go ends that, leap or not: the
-// next leap takes another wallrun. So do busy hands; a leap already made goes on.
-// The leap goes out at `out` cells a second for `push` ticks, in place of what
-// the walker asks for, and ends early against something or on another wallrun.
-// kick is 0, or KICK * ticks + d: with d 0 the ticks in which letting go may
-// still leap, else those the leap goes on for, toward DIRS[d].
+// any of this: it still only jumps, mantles, climbs and pulls up. Letting go
+// ends that, leap or not: the next leap takes another wallrun. So do busy hands;
+// a leap already made goes on. One out ends early against something or on
+// another wallrun.
+// kick is 0, or KICK * ticks + d for a leap that goes on so long toward DIRS[d],
+// or KICK * ticks + 4 * RUN or SLIDE + d for the ticks in which letting go may
+// still leap off the wall toward DIRS[d], after a run or a slide.
 export type Walljump = {up:number, out:number, push:number, grace:number};
 /** A leap's numbers in a game that names none: seconds for push and grace. */
 export const WALLJUMP = {up:JUMP_SPEED, out:6, push:0.3, grace:0.15};
+/** The same in ticks, for a leap by a character with no wallrun of its own. */
+export const LEAP:Walljump = {up:WALLJUMP.up, out:WALLJUMP.out, push:wallrunTicks(WALLJUMP.push), grace:wallrunTicks(WALLJUMP.grace)};
 /** What a leap costs: one second of wallrunning. */
 export const WALLJUMP_TICKS = 20;
-export const KICK = 8;
-const ALONG = 1 / 4;
+export const KICK = 16;
+/** The way a kick carries its walker out from a wall, as DIRS; 0 for none. */
+export const leaping = (kick = 0) => kick % KICK <= 4 ? kick % KICK : 0;
+// The wall a kick may still leap off, and what was done on it.
+function graceOf(kick = 0) {
+  const code = kick % KICK;
+  return code > 4 && code <= 12 ? {state:code <= 8 ? RUN : SLIDE, wall:(code - 1) % 4 + 1} : {state:0, wall:0};
+}
 /** An act bit of bodies.ts alone, never a client's: somebody is in the way of
- * the leap, so it goes up and not out. */
+ * a leap out, so there is none, or it hangs in the air. */
 export const STAY = 16;
 
-// The way a leap off the walls round a body goes, as DIRS; 0 for none.
-function leaps(columns:Columns, x:number, z:number, f:number, h:number, mx:number, mz:number, wall:Wallrun['wall']) {
-  let way = 0, most = 0;
-  for (let d = 1; d <= 4; d++) {
-    const [dx, dz] = DIRS[d], into = mx * dx + mz * dz;
-    if (into <= 0 && into * into <= ALONG * ALONG * (mx * mx + mz * mz)) continue;
-    if (!flank(columns, x, z, f, h, wall, d, cellOf(dx ? x : z) + dx + dz)) continue;
-    if (into > 0) return 0;
-    if (-into > most) { most = -into; way = d % 2 ? d + 1 : d - 1; }
+/** The kick that sends a body at (x, z), feet at y and h tall, straight out
+ * from the wall or face toward DIRS[d] beside it, or 0 with no room for a tick
+ * of it: for a walljump off a slide, and for whoever leaps off anything else
+ * they hold on to. */
+export function pushOff(columns:Columns, x:number, z:number, y:number, h:number, d:number, solid:Solid, slopes?:Slopes, leap:Walljump = LEAP):number {
+  const way = d % 2 ? d + 1 : d - 1, far = leap.out * TICK_SECONDS;
+  const tx = x + DIRS[way][0] * far, tz = z + DIRS[way][1] * far;
+  const to = airAxis(columns, x, z, y, h, DIRS[way][0] * far, DIRS[way][1] * far, solid, slopes);
+  if (Math.abs(to.x - tx) > 2 * EDGE || Math.abs(to.z - tz) > 2 * EDGE) return 0;
+  return KICK * leap.push + way;
+}
+
+/** A walljump off the wall toward DIRS[d] by a body at (x, z), feet at y and h
+ * tall, that ran (RUN) or slid (SLIDE) on it: its new vy and kick, and the
+ * wallrun ticks used and leaps made after it; or undefined, with nothing used,
+ * when it can't. The one rule for whoever decides to leap: letting go of the run
+ * key goes through it, and a search for a way asks it the same. stay: somebody
+ * stands where it would go. */
+export function leapOff(columns:Columns, x:number, z:number, y:number, h:number, vy:number, d:number, state:number, had:{used:number, leaps:number},
+    wallrun:Wallrun, solid:Solid, slopes?:Slopes, stay = false):{vy:number, kick:number, used:number, leaps:number} | undefined {
+  const leap = wallrun.jump, [dx, dz] = DIRS[d];
+  if (!leap || wallrun.ticks - had.used <= WALLJUMP_TICKS) return undefined;
+  if (!flank(columns, x, z, y, h, wallrun.wall, d, cellOf(dx ? x : z) + dx + dz)) return undefined;
+  let kick = 0;
+  if (state === SLIDE) {
+    if (!stay) kick = pushOff(columns, x, z, y, h, d, solid, slopes, leap);
+    if (!kick) return undefined;
+  } else {
+    if (state !== RUN || vy >= leap.up || y + leap.up * TICK_SECONDS + h > around(columns, x, z, y, h).ceiling) return undefined;
+    vy = leap.up;
   }
-  return way;
+  return {vy, kick, used:had.used + WALLJUMP_TICKS, leaps:had.leaps + 1};
 }
 
 // Whether a wall stands in the row of cells `next` along DIRS[d], beside a body
@@ -922,13 +987,17 @@ function flank(columns:Columns, x:number, z:number, f:number, h:number, wall:Wal
   return false;
 }
 
-// Whether that body has a wall within WALLRUN_REACH of its side.
-function flanked(columns:Columns, x:number, z:number, f:number, h:number, wall:Wallrun['wall']) {
+// The wall that body has within WALLRUN_REACH of its side, as DIRS, or 0: the
+// one toward `was` if it is there, else the one it pushes toward most.
+function flanked(columns:Columns, x:number, z:number, f:number, h:number, mx:number, mz:number, wall:Wallrun['wall'], was:number) {
+  let found = 0, most = 0;
   for (let d = 1; d <= 4; d++) {
-    const [dx, dz] = DIRS[d];
-    if (flank(columns, x, z, f, h, wall, d, cellOf((dx ? x : z) + (dx + dz) * (RADIUS + WALLRUN_REACH)))) return true;
+    const [dx, dz] = DIRS[d], into = mx * dx + mz * dz;
+    if (!flank(columns, x, z, f, h, wall, d, cellOf((dx ? x : z) + (dx + dz) * (RADIUS + WALLRUN_REACH)))) continue;
+    if (d === was) return d;
+    if (!found || into > most) { found = d; most = into; }
   }
-  return false;
+  return found;
 }
 
 /** One tick of walking, jumping and crouching (stepIntent). On a surface it
@@ -939,11 +1008,12 @@ function flanked(columns:Columns, x:number, z:number, f:number, h:number, wall:W
  * wallrun: this character's, if it has any. */
 export function move(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:Columns, hands = true, sprint = 0, slopes?:Slopes, wallrun?:Wallrun):Walker {
   if (act & GLIDE) return glide(w, mx, mz, act, solid, columns, hands, sprint, slopes);
-  const ran = {used:w.wallran ?? 0, kick:0};
+  const ran = {used:w.wallran ?? 0, kick:0, wall:0, leaps:rideOf(w).leaps};
   const {wallran:_, ...next} = tick(w, mx, mz, act, solid, columns, hands, sprint, slopes, wallrun, ran);
   if (ran.used > 0) (next as Walker).wallran = ran.used;
   if (ran.kick > 0) next.kick = ran.kick;
-  return next;
+  if (ran.wall > 0 || ran.leaps > 0) next.ride = riding(0, ran.wall, ran.leaps);
+  return rated(w, next);
 }
 
 // One more step across within a tick (run above). A slope carries the walker
@@ -961,10 +1031,10 @@ function glide(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:
   return overlaps(columns, to.x, to.z, f, h) ? w : {...w, x:to.x, z:to.z, y:f};
 }
 
-// move() itself. ran: the wallrun ticks used, which this one may add to or
-// clear, and the kick it leaves.
+// move() itself. ran: the wallrun ticks used and the leaps made, which this one
+// may add to or clear, and the kick and the wall it leaves.
 function tick(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:Columns, hands:boolean, sprint:number, slopes:Slopes | undefined,
-    wallrun:Wallrun | undefined, ran:{used:number, kick:number}):Walker {
+    wallrun:Wallrun | undefined, ran:{used:number, kick:number, wall:number, leaps:number}):Walker {
   let {x, z, y, vy, crouch} = w;
   let grip = w.grip ?? 0;
   if (hanging(grip)) return hang(columns, x, z, y, grip - HANG, act, solid, crouch, hands);
@@ -991,7 +1061,7 @@ function tick(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:C
     const nx = dx > 0 ? Math.min(lx, quantize(x + STEP)) : dx < 0 ? Math.max(lx, quantize(x - STEP)) : x;
     const nz = dz > 0 ? Math.min(lz, quantize(z + STEP)) : dz < 0 ? Math.max(lz, quantize(z - STEP)) : z;
     const ny = reframe(columns, x, z, nx, nz, y);
-    if (nx === lx && nz === lz) { grip = 0; ran.used = 0; }
+    if (nx === lx && nz === lz) { grip = 0; ran.used = 0; ran.leaps = 0; }
     return {x:nx, z:nz, y:ny, vy:0, crouch, grip};
   }
   // Crouch while DUCK is held; stand up again where there is room.
@@ -1005,7 +1075,7 @@ function tick(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:C
   if (!air) y = stand(columns, x, z, y, h);
   // Sliding down a slope, the feet have nothing to push off from.
   const slips = !air && !!slopes && !!downhill(slopes, columns, solid, cellOf(x), cellOf(z));
-  if (!air && !slips) ran.used = 0;
+  if (!air && !slips) { ran.used = 0; ran.leaps = 0; }
   // Pushing into a tagged face with jump held: climb it.
   if (!air && !slips && grip === 0 && (act & HOLD) && !crouch && hands) {
     const d = toward(columns, x, z, y, mx, mz);
@@ -1016,15 +1086,15 @@ function tick(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:C
   if (!air) return tread(columns, x, z, y, mx, mz, act, solid, h, step, slopes, crouch, hands);
   // The run key let go after a wallrun: a leap off the wall, or one that goes on.
   const leap = wallrun?.jump;
-  let kick = leap ? w.kick ?? 0 : 0, way = kick % KICK;
-  if (!hands && !way) kick = 0;
-  if (wallrun && leap && kick && !way && !(act & SPRINT) && wallrun.ticks - ran.used > WALLJUMP_TICKS) {
-    way = leaps(columns, x, z, y, h, mx, mz, wallrun.wall);
-    if (way) { ran.used += WALLJUMP_TICKS; vy = Math.max(vy, leap.up); kick = KICK * leap.push + way; }
+  let kick = w.kick ?? 0, way = leaping(kick);
+  if (!way && (!leap || !hands)) kick = 0;
+  if (wallrun && leap && kick && !way && !(act & SPRINT)) {
+    const {state, wall:d} = graceOf(kick), gone = d ? leapOff(columns, x, z, y, h, vy, d, state, ran, wallrun, solid, slopes, !!(act & STAY)) : undefined;
+    if (gone) { ({vy, kick} = gone); way = leaping(kick); ran.used = gone.used; ran.leaps = gone.leaps; }
   }
-  if (leap && way) {
+  if (way) {
     const out = act & STAY ? 0 : INPUT_SCALE;
-    mx = DIRS[way][0] * out; mz = DIRS[way][1] * out; step = leap.out * TICK_SECONDS;
+    mx = DIRS[way][0] * out; mz = DIRS[way][1] * out; step = (leap ?? LEAP).out * TICK_SECONDS;
   }
   // In the air: across at the height it was at, then up or down.
   const length = Math.sqrt(mx * mx + mz * mz);
@@ -1050,9 +1120,12 @@ function tick(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:C
     if (d) way = 0;
   } else way = 0;
   // What is left of the leap, or of the time to let go in.
-  kick = way || act & SPRINT && !(kick % KICK) ? Math.max(0, kick - KICK) : 0;
+  kick = way || act & SPRINT && !leaping(kick) ? Math.max(0, kick - KICK) : 0;
   if (kick < KICK) kick = 0;
-  if (wallrun && hands && !stepped && w.vy !== 0 && (act & SPRINT) && ran.used < wallrun.ticks && flanked(columns, x, z, y, h, wallrun.wall)) {
+  let wall = 0;
+  if (wallrun && hands && !stepped && w.vy !== 0 && (act & SPRINT) && ran.used < wallrun.ticks)
+    wall = flanked(columns, x, z, y, h, mx, mz, wallrun.wall, rideOf(w).wall || graceOf(w.kick).wall);
+  if (wallrun && wall) {
     ran.used++;
     if (leap) kick = KICK * (1 + leap.grace);
     vy = vy > 0 ? vy - GRAVITY / 2 * TICK_SECONDS : Math.max(FALL_SPEED, quantize((vy - GRAVITY * TICK_SECONDS) * (1 - wallrun.damper)));
@@ -1070,10 +1143,10 @@ function tick(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:C
     if (c) return {x, z, y:quantize(c.t - HANG_REACH), vy:0, crouch, grip:HANG + c.d};
     if (f <= near.floor) {
       f = near.floor; vy = 0; grip = 0;
-      if (!slopes || !downhill(slopes, columns, solid, cellOf(x), cellOf(z))) ran.used = 0;
+      if (!slopes || !downhill(slopes, columns, solid, cellOf(x), cellOf(z))) { ran.used = 0; ran.leaps = 0; }
     }
   }
-  if (vy !== 0) ran.kick = kick;
+  if (vy !== 0) { ran.kick = kick; ran.wall = wall; }
   return {x, z, y:f, vy, crouch, grip};
 }
 // Hold until loaded. A solid footprint reaches at most `reach` cells from its

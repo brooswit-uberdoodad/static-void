@@ -131,7 +131,7 @@ namespace StaticVoid
                 bool known = players.TryGetValue(row.identity, out t);
                 if (!known) players.Add(row.identity, t = new Track { who = CombatEvents.Player(row.identity) });
                 t.stamp = stamp;
-                var at = new StaticVoidMovementState { x = row.x, z = row.z, y = row.y, vy = row.vy, crouch = row.crouch, grip = row.grip };
+                var at = new StaticVoidMovementState { x = row.x, z = row.z, y = row.y, vy = row.vy, crouch = row.crouch, grip = row.grip, ride = row.ride, leaps = row.leaps };
                 Follow(t, at, known && t.jump == row.jump, MostMoved, now);
                 t.jump = row.jump;
             }
@@ -150,7 +150,7 @@ namespace StaticVoid
                 bool known = npcs.TryGetValue(row.key, out t);
                 if (!known) npcs.Add(row.key, t = new Track { who = "npc:" + row.key });
                 t.stamp = stamp;
-                Follow(t, new StaticVoidMovementState { x = row.px, z = row.pz, y = row.y, vy = row.vy, crouch = row.crouch, grip = row.grip }, known, MostNpcMoved, now);
+                Follow(t, new StaticVoidMovementState { x = row.px, z = row.pz, y = row.y, vy = row.vy, crouch = row.crouch, grip = row.grip, ride = row.ride, leaps = row.leaps }, known, MostNpcMoved, now);
             }
             Forget(npcs);
         }

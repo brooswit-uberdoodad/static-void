@@ -45,38 +45,27 @@ namespace StaticVoid
     }
 
     /// The hands of somebody else's character on walls and ledges
-    /// (StaticVoidHands), frame by frame from their motion rows. A row doesn't
-    /// say that somebody wallruns, so that is told from how fast they fell
-    /// since the one before (StaticVoidWalk.Riding), for as long as rows keep
-    /// coming.
+    /// (StaticVoidHands), frame by frame from their motion rows: on the wall a
+    /// row says they are on (rideWall), for as long as rows keep coming.
     public sealed class StaticVoidGrasp
     {
         public readonly StaticVoidHands Hands = new StaticVoidHands();
         const float RideTimeout = .25f;
         uint sequence, jump;
-        double fell;
-        bool seen, riding;
+        bool seen;
         float since;
 
         /// able: alive, on its feet and with nothing in its hands. Their last
         /// row says nothing of that: a server that knocks somebody down leaves
-        /// it as it was, grip and all. wallruns: whether this game has it.
-        public void Follow(StaticVoidHands.Ground ground, StaticVoidMotionState row, bool able, bool wallruns, Vector3 feet, Vector3 forward, float delta)
+        /// it as it was, grip and all.
+        public void Follow(StaticVoidHands.Ground ground, StaticVoidMotionState row, bool able, Vector3 feet, Vector3 forward, float delta)
         {
             since += delta;
             if (!seen || row.jump != jump || row.sequence < sequence)
-            {
                 Hands.Reset();
-                riding = false;
-            }
-            else if (row.sequence != sequence)
-            {
-                riding = StaticVoidWalk.Riding(fell, row.vy, row.sequence - sequence);
-                since = 0;
-            }
-            seen = true; jump = row.jump; sequence = row.sequence; fell = row.vy;
-            var walls = able && wallruns && riding && since < RideTimeout
-                ? StaticVoidWalk.Walls(ground.Columns, row.x, row.z, row.y, row.vy, row.crouch, row.grip, 0, 1, ground.Wall) : 0;
+            if (!seen || row.jump != jump || row.sequence != sequence) since = 0;
+            seen = true; jump = row.jump; sequence = row.sequence;
+            var walls = able && row.rideWall != 0 && since < RideTimeout ? 1 << row.rideWall : 0;
             Hands.Follow(ground, new StaticVoidHands.Body { x = row.x, z = row.z, y = row.y, vy = row.vy, crouch = row.crouch, grip = row.grip,
                 able = able, walls = walls, feet = feet, forward = forward }, delta);
         }

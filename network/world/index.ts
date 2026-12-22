@@ -15,7 +15,7 @@ import {angerFor, atWar} from './towns';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, mayMend, canWalk, spot} from './character';
 import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, reachOf, wayTo, openNear, type Reach} from './camps';
-import {move, run, farthest, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, validInput, validAct, SPRINT, refill, held, reseat, floors, clinging, heightOf, BODY, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun} from './walk';
+import {move, run, farthest, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, validInput, validAct, SPRINT, refill, held, reseat, rideOf, floors, clinging, heightOf, BODY, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun} from './walk';
 import {skillsOf, UNSKILLED, type Skills} from './skills';
 import {CLEAR, type Other, Crowd, among, apart, open, other} from './bodies';
 import {type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade} from './items';
@@ -113,12 +113,11 @@ type OptionalHooks = {
   // part of its falling speed a tick beside a wall takes off (0 to 1: 0 leaves
   // the fall alone, 1 stops it; default WALLRUN_DAMPER). playerSeconds is every
   // player's skills.wallrun, as games had it before there were other skills.
-  // walljump: letting go of the run key on the
-  // way out from a wall leaps off it, for a second of that time (walk.ts
-  // Walljump), players and NPCs alike. Its numbers: the speeds up and straight
-  // out from the wall in cells per second (up 0 to 20, out over 0 to
-  // SPRINT_MAX), how many seconds it is carried out (.1 to 1), and for how many
-  // after its last touch of the wall letting go still counts (0 to .5). Those
+  // walljump: letting go of the run key leaps off the wall, for a second of that
+  // time: up from a run, straight out from a slide (walk.ts Walljump), players
+  // and NPCs alike. Its numbers: those two speeds in cells per second (up 0 to
+  // 20, out over 0 to SPRINT_MAX), how many seconds a leap out goes on (.1 to 1),
+  // and for how many after its last touch of the wall letting go still counts (0 to .5). Those
   // left out are WALLJUMP's. Without it letting go only drops them.
   wallrun?: {playerSeconds?:number, damper?:number, walljump?:Partial<Walljump>};
 };
@@ -636,6 +635,11 @@ const wallrun = table({name:'wallrun', public:false}, {key:t.string().primaryKey
 // Where a character is with leaping off a wall (walk.ts Walker.kick), kept the
 // same way: while it is just off a wallrun, or in the air on such a leap.
 const walljumps = table({name:'walljump', public:false}, {key:t.string().primaryKey(), roomId:t.string(), kick:t.u32()});
+// What a character does on a wall, which, and its leaps off walls (walk.ts
+// Walker.ride), kept the same way: from the first tick of either until it stands
+// on stable ground again. A table of its own, so that a world from before it
+// takes this server as it is.
+const wallride = table({name:'wallride', public:false}, {key:t.string().primaryKey(), roomId:t.string(), ride:t.u32()});
 // How fast a character sprints and where to (walk.ts paced), from its last
 // sprinting tick, at, until one that is none. Kept the same way too.
 const rush = table({name:'rush', public:false}, {key:t.string().primaryKey(), roomId:t.string(), pace:t.u32(), way:t.i32(), at:t.u64()});
@@ -644,7 +648,7 @@ const rush = table({name:'rush', public:false}, {key:t.string().primaryKey(), ro
 const playtestClock = table({name:'playtest_clock', public:false}, {
   scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,rush,anger,townStock,growth,burden,hiring,townFall});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,rush,anger,townStock,growth,burden,hiring,townFall});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.
@@ -1148,7 +1152,7 @@ function clearPlaytest(ctx:Context) {
   for (const i of [...ctx.db.item.iter()]) if (i.roomId===PLAYTEST) unmake(ctx, i.id);
   for (const name of ['chunk', 'lastTile', 'entity', 'entityClock', 'reaction', 'room', 'roomSeed', 'issued', 'stance',
     'npcBody', 'allegiance', 'campUnit', 'strike', 'attack', 'attackClock', 'hitState', 'vista', 'farLand', 'farClock',
-    'farNext', 'folk', 'route', 'burden', 'hiring', 'playtestClock', 'sprint', 'wallrun', 'walljump', 'rush'] as const) {
+    'farNext', 'folk', 'route', 'burden', 'hiring', 'playtestClock', 'sprint', 'wallrun', 'walljump', 'wallride', 'rush'] as const) {
     const rows = ctx.db[name] as unknown as {iter():Iterable<{roomId:string}>, delete(row:{roomId:string}):boolean};
     for (const row of [...rows.iter()]) if (ofPlaytest(row.roomId)) rows.delete(row);
   }
@@ -1601,6 +1605,13 @@ function factionOf(ctx:Reading, key:string, roomId:string):string {
 // The wallrun ticks a character has used since it last stood on stable ground.
 const wallranOf = (ctx:Reading, key:string) => Number(ctx.db.wallrun.count()) ? ctx.db.wallrun.key.find(key)?.used ?? 0 : 0;
 const kickOf = (ctx:Reading, key:string) => Number(ctx.db.walljump.count()) ? ctx.db.walljump.key.find(key)?.kick ?? 0 : 0;
+const ridesOf = (ctx:Reading, key:string) => Number(ctx.db.wallride.count()) ? ctx.db.wallride.key.find(key)?.ride ?? 0 : 0;
+function saveRide(ctx:Context, key:string, roomId:string, ride:number) {
+  if (ride === ridesOf(ctx, key)) return;
+  if (!ride) ctx.db.wallride.key.delete(key);
+  else if (ctx.db.wallride.key.find(key)) ctx.db.wallride.key.update({key, roomId, ride});
+  else ctx.db.wallride.insert({key, roomId, ride});
+}
 // A sprint the server has heard nothing of for as long as a client may be
 // behind (BUDGET_MICROS) is over: standing still doesn't keep its speed.
 function rushOf(ctx:Reading & {timestamp?:Context['timestamp']}, key:string):{pace?:number, way?:number} {
@@ -1608,9 +1619,10 @@ function rushOf(ctx:Reading & {timestamp?:Context['timestamp']}, key:string):{pa
   return row && !(ctx.timestamp && ctx.timestamp.microsSinceUnixEpoch - row.at > BUDGET_MICROS) ? {pace:row.pace, way:row.way} : {};
 }
 // What a character's last tick leaves for its next, apart from where it is.
-type Moves = Pick<Body, 'wallran' | 'kick' | 'pace' | 'way'>;
-const movesOf = (ctx:Context, key:string):Moves => ({wallran:wallranOf(ctx, key), kick:kickOf(ctx, key), ...rushOf(ctx, key)});
-function saveMoves(ctx:Context, key:string, roomId:string, {wallran: used = 0, kick = 0, pace = 0, way = 0}:Moves) {
+type Moves = Pick<Body, 'wallran' | 'kick' | 'ride' | 'pace' | 'way'>;
+const movesOf = (ctx:Context, key:string):Moves => ({wallran:wallranOf(ctx, key), kick:kickOf(ctx, key), ride:ridesOf(ctx, key), ...rushOf(ctx, key)});
+function saveMoves(ctx:Context, key:string, roomId:string, {wallran: used = 0, kick = 0, ride = 0, pace = 0, way = 0}:Moves) {
+  saveRide(ctx, key, roomId, ride);
   const running = Number(ctx.db.rush.count()) ? ctx.db.rush.key.find(key) : undefined, at = ctx.timestamp.microsSinceUnixEpoch;
   if (!pace) { if (running) ctx.db.rush.key.delete(key); }
   else if (running) ctx.db.rush.key.update({key, roomId, pace, way, at});
@@ -1741,8 +1753,8 @@ function delay(ctx:Context, c:Actor, readyAt:bigint, downUntil = c.downUntil) {
 // Its body after a tick of walking. When that is another cell, whatever is
 // kept by cell follows: a player's chunks and automatic equipment, an NPC's
 // row and the chunk it belongs to.
-function saveBody(ctx:Context, c:Actor, {wallran, kick, pace, way, ...b}:Body) {
-  saveMoves(ctx, c.key, c.roomId, {wallran, kick, pace, way});
+function saveBody(ctx:Context, c:Actor, {wallran, kick, ride, pace, way, ...b}:Body) {
+  saveMoves(ctx, c.key, c.roomId, {wallran, kick, ride, pace, way});
   const at = {x:cellOf(b.x), z:cellOf(b.z)};
   if (c.kind === 'npc') {
     const key = whoOf(c.key), n = ctx.db.npc.key.find(key)!;
@@ -1960,7 +1972,7 @@ function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body, others:readon
     if (!i) break;
     const {mx, mz, bits} = i, next = tick(mx, mz, bits);
     if (rules.sprint && onTheRun(from, next, mx, mz, bits ?? 0)) ran = true;
-    b = {x:next.x, z:next.z, y:next.y, vy:next.vy, crouch:next.crouch, grip:next.grip ?? 0, wallran:next.wallran, kick:next.kick, pace:next.pace, way:next.way};
+    b = {x:next.x, z:next.z, y:next.y, vy:next.vy, crouch:next.crouch, grip:next.grip ?? 0, wallran:next.wallran, kick:next.kick, ride:next.ride, pace:next.pace, way:next.way};
   }
   if (done) {
     saveBody(ctx, c, b);
@@ -2959,6 +2971,26 @@ export const myWalljump = db.view({name:'my_walljump', public:true},
   t.array(t.row('WalljumpKick', {kick:t.u32()})), ctx => {
     const kick = kickOf(ctx, playerKey(ctx.sender));
     return kick ? [{kick}] : [];
+  });
+// Who is on a wall in my room, and who has leapt off one since they last stood on
+// stable ground: every character, player:HEX or npc:KEY, me among them. ride: 0
+// for on none now, 1 running, 2 sliding; wall: the way to it, 1 to 4 for +x, -x,
+// +z and -z; leaps goes up with each leap. What poses and sounds go by. NPCs whom
+// npc_motion_in_my_room leaves out are left out here.
+export const wallrideInMyRoom = db.view({name:'wallride_in_my_room', public:true},
+  t.array(t.row('WallrideInRoom', {key:t.string().primaryKey(), ride:t.u32(), wall:t.u32(), leaps:t.u32()})), ctx => {
+    const self = Number(ctx.db.wallride.count()) ? ctx.db.player.identity.find(ctx.sender) : undefined;
+    const rows = self ? [...ctx.db.wallride.iter()].filter(r => r.roomId === self.roomId) : [];
+    if (!self || !rows.length) return [];
+    const seen = sees(ctx, self);
+    return rows.filter(r => {
+      if (!r.key.startsWith('npc:')) return true;
+      const body = ctx.db.npcBody.key.find(whoOf(r.key));
+      return !!body && seen(body);
+    }).map(r => {
+      const {state, wall, leaps} = rideOf(r);
+      return {key:r.key, ride:state, wall, leaps};
+    });
   });
 
 export const stanceInMyRoom = db.view({name:'stance_in_my_room', public:true},

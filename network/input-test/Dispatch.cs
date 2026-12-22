@@ -464,7 +464,7 @@ partial class Dispatch
         var body = new StaticVoidBodies.Walker();
         SprintSkills skills = null;
         Action<int,int,int> does = (mx, mz, act) => body = StaticVoidBodies.Run(body, mx, mz, act, 6 * StaticVoidWalk.TickSeconds, skills, (at, bits, step) => {
-            StaticVoidWalk.Move(ref at.x, ref at.z, ref at.y, ref at.vy, ref at.crouch, ref at.grip, ref at.wallran, ref at.kick, mx, mz, bits, (x, z) => x == -3, (x, z) => null, true, step, null, null);
+            StaticVoidWalk.Move(ref at.x, ref at.z, ref at.y, ref at.vy, ref at.crouch, ref at.grip, ref at.wallran, ref at.kick, ref at.ride, mx, mz, bits, (x, z) => x == -3, (x, z) => null, true, step, null, null);
             return at;
         });
         Func<uint,StaticVoidMotionFrame> row = sequence => {
@@ -557,16 +557,17 @@ partial class Dispatch
         var body = new StaticVoidBodies.Walker();
         WalkWallrun has = null;
         bool free = true;
-        Action<int,int,int> does = (mx, mz, act) => StaticVoidWalk.Move(ref body.x, ref body.z, ref body.y, ref body.vy, ref body.crouch, ref body.grip, ref body.wallran, ref body.kick,
+        Action<int,int,int> does = (mx, mz, act) => StaticVoidWalk.Move(ref body.x, ref body.z, ref body.y, ref body.vy, ref body.crouch, ref body.grip, ref body.wallran, ref body.kick, ref body.ride,
             mx, mz, act, (x, z) => x == -3, (x, z) => null, free, 0, null, has);
         Action tick = () => does(0, 0, StaticVoidWalk.Sprint);
         Func<uint,uint,StaticVoidMotionFrame> row = (sequence, jump) => {
             var frame = Row(session,body.x,body.z,sequence,jump);
             frame.rows[1].y = body.y; frame.rows[1].vy = body.vy; frame.rows[1].wallran = body.wallran; frame.rows[1].kick = body.kick;
+            frame.rows[1].ride = StaticVoidWalk.RideState(body.ride); frame.rows[1].rideWall = StaticVoidWalk.RideWall(body.ride); frame.rows[1].leaps = StaticVoidWalk.RideLeaps(body.ride);
             return frame;
         };
-        Func<bool> same = () => Field("y") == body.y && Field("vy") == body.vy && Used() == body.wallran && Kick() == body.kick && Field("x") == body.x && Field("z") == body.z;
-        Func<string> both = () => "y="+Field("y")+" vy="+Field("vy")+" used="+Used()+" kick="+Kick()+" x="+Field("x")+" server y="+body.y+" vy="+body.vy+" used="+body.wallran+" kick="+body.kick+" x="+body.x;
+        Func<bool> same = () => Field("y") == body.y && Field("vy") == body.vy && Used() == body.wallran && Kick() == body.kick && Int("ride") == body.ride && Field("x") == body.x && Field("z") == body.z;
+        Func<string> both = () => "y="+Field("y")+" vy="+Field("vy")+" used="+Used()+" kick="+Kick()+" ride="+Int("ride")+" x="+Field("x")+" server y="+body.y+" vy="+body.vy+" used="+body.wallran+" kick="+body.kick+" ride="+body.ride+" x="+body.x;
         Action<double,double,int,uint> put = (y, vy, used, jump) => {
             body = new StaticVoidBodies.Walker { x = beside, y = y, vy = vy, wallran = used };
             player.ResetNetworkInput();
@@ -576,6 +577,8 @@ partial class Dispatch
         Input.vertical = 0;
         Input.held.Add(KeyCode.LeftShift);
         uint s = 0;
+        StaticVoidMovementState? told = null;
+        Action<StaticVoidMovementState,double,bool> onMoved = (at, distance, fresh) => told = at;
         Action<string,int> run = (label, ticks) => {
             for (int i = 0; i < ticks; i++) {
                 Step(uri+label+" "+i,yaw:0,sequence:++s,mx:0,mz:0,act:StaticVoidWalk.Sprint);
@@ -642,7 +645,7 @@ partial class Dispatch
         s = 0; put(1,-4,5,14);
         for (int i = 0; i < 40 && body.vy != 0; i++) run(" down to the ground "+i,1);
         Check(uri+" which gives it back", body.vy == 0 && body.wallran == 0, both());
-        // Letting go on the way out only drops it, until the server says how it leaps.
+        // Letting go only drops it, until the server says how it leaps.
         Action<string> away = label => {
             Input.held.Remove(KeyCode.LeftShift); Input.vertical = 1;
             Step(uri+label,yaw:90,sequence:++s,mx:1000,mz:0,act:0); does(1000, 0, 0);
@@ -659,7 +662,7 @@ partial class Dispatch
         session.ApplyWallrun(new StaticVoidWallrunFrame { rows = new[] { rule } });
         s = 0; put(6,-1,0,16);
         hold(" with leaps"); away(" leaps off the wall");
-        Check(uri+" for a second, up and out", body.wallran == 23 && body.vy > 6 && body.x > beside + .29);
+        Check(uri+" for a second, out from a slide and no higher", body.wallran == 23 && body.vy < 0 && body.x > beside + .29);
         away(" is carried on");
         // Replayed from the server's rows: from on the leap, and from before it.
         applied = row(s,16);
@@ -672,6 +675,17 @@ partial class Dispatch
         session.ApplyMotion(applied); Call("Follow");
         Check(uri+" replays a leap once", same() && body.wallran == 23, both());
         for (int i = 0; i < 6; i++) away(" to the end of it "+i);
+        // From a run it goes up, and out no further than it is asked to.
+        s = 0; put(1,4,0,45);
+        hold(" on the way up"); told = null; session.OwnMoved += onMoved;
+        Input.held.Remove(KeyCode.LeftShift);
+        Step(uri+" leaps up from a run",yaw:0,sequence:++s,mx:0,mz:0,act:0); does(0, 0, 0);
+        Check(uri+" for a second, up alone", same() && body.wallran == 23 && body.vy > 6 && body.x == beside, both());
+        Check(uri+" and says so", told != null && told.Value.leaps == 1 && told.Value.ride == 0);
+        hold(" back on the wall"); Check(uri+" which it runs on", told.Value.ride == StaticVoidMovementState.WallRun);
+        for (int i = 0; i < 40 && told.Value.ride == StaticVoidMovementState.WallRun; i++) hold(" till it falls "+i);
+        Check(uri+" and then slides down", told.Value.ride == StaticVoidMovementState.WallSlide && body.vy < 0, both());
+        session.OwnMoved -= onMoved;
         // Space let go on the way out, with Shift still held, leaps off nothing.
         s = 0; put(6,-1,0,42);
         Input.held.Add(KeyCode.LeftShift); Input.vertical = 0;
@@ -679,7 +693,7 @@ partial class Dispatch
         Input.held.Remove(KeyCode.Space); Input.vertical = 1;
         Step(uri+" Space let go on the way out",yaw:90,sequence:++s,mx:1000,mz:0,act:StaticVoidWalk.Sprint); does(1000, 0, StaticVoidWalk.Sprint);
         Check(uri+" which is no leap", same() && body.wallran == 3 && body.vy < 0, both());
-        away(" and then Shift"); Check(uri+" which is one", body.wallran == 23 && body.vy > 6, both());
+        away(" and then Shift"); Check(uri+" which is one", body.wallran == 23 && body.x > beside + .29, both());
         // Where characters sprint, neither the run nor the time after it leaves a hand free to attack.
         session.ApplySprint(new StaticVoidSprintFrame { rows = new[] { new StaticVoidSprintRule { speed = 6, recovery = 350000 } } });
         s = 0; Time.time += 5; put(6,-1,0,43);
@@ -694,7 +708,7 @@ partial class Dispatch
         session.ApplySprint(new StaticVoidSprintFrame { rows = new StaticVoidSprintRule[0] });
         Input.held.Clear();
         // A row that leaves a second and no more: it lets go and nothing else.
-        body = new StaticVoidBodies.Walker { x = beside, y = 6, vy = -1, wallran = 40, kick = StaticVoidWalk.Kick * 4 };
+        body = new StaticVoidBodies.Walker { x = beside, y = 6, vy = -1, wallran = 40, kick = StaticVoidWalk.Kick * 4 + 4 * StaticVoidWalk.Slides + 2, ride = StaticVoidWalk.Ride(StaticVoidWalk.Slides, 2, 0) };
         s = 0; player.ResetNetworkInput(); session.ApplyMotion(row(0,18)); Call("Follow");
         away(" with a second left it only lets go");
         Check(uri+" and keeps that second", body.wallran == 40 && body.vy < 0);
@@ -711,7 +725,7 @@ partial class Dispatch
         Check(uri+" until it runs again", body.wallran == 3 && body.vy < 0);
         s = 0; put(6,-1,0,21);
         hold(" once more before drawing"); drawn(true); hold(" drawn once more"); drawn(false); hold(" put away"); away(" leaps again");
-        Check(uri+" after another wallrun", body.wallran == 26 && body.vy > 6);
+        Check(uri+" after another wallrun", body.wallran == 26 && StaticVoidWalk.RideLeaps(body.ride) == 1);
         drawn(true); away(" goes on with that leap when it is drawn"); drawn(false);
         // Ticks sent before this client heard of it: the server's row has them
         // without a wallrun, and the rest are replayed that way.

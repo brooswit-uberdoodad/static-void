@@ -905,11 +905,101 @@ namespace StaticVoid
         public const double WallrunReach = 1.0 / 16;
         public static int WallrunTicks(double seconds) { return (int)Math.Floor(seconds / TickSeconds + .5); }
 
+        /// What a wallrunning character does (walk.ts RUN and SLIDE): it runs
+        /// while it rises or goes along the wall fast, and slides while it falls
+        /// with little or no way along it. RunStart cells a second make a run of
+        /// a slide, which stays one down to RunKeep.
+        public const int Run = 1, Slides = 2;
+        public const double RunStart = 3.5, RunKeep = 2.5;
+        const int Leaps = 32;
+
+        /// A walker's ride as one number: Run, Slides or 0, the way to the wall,
+        /// 1 to 4 as WayX and WayZ have them or 0, and the leaps off walls since
+        /// it last stood on stable ground.
+        public static int Ride(int state, int wall, int leaps) { return state + 4 * wall + Leaps * leaps; }
+        /// What a ride says, each on its own.
+        public static int RideState(int ride) { return ride % 4; }
+        public static int RideWall(int ride) { return ride % Leaps / 4; }
+        public static int RideLeaps(int ride) { return ride / Leaps; }
+        /// The same, off the wall: only its leaps are left.
+        public static int Unridden(int ride) { return ride - ride % Leaps; }
+
+        /// The tick from (x0, z0), ride0 and kick0 to where a walker is now, with
+        /// what it did on its wall by how far it went (walk.ts rated).
+        public static void Rate(double x0, double z0, int ride0, int kick0, double x, double z, double vy, ref int kick, ref int ride)
+        {
+            var wall = RideWall(ride);
+            if (wall == 0) return;
+            var along = Math.Abs(DirX[wall] != 0 ? z - z0 : x - x0) / TickSeconds;
+            int graceState, graceWall;
+            GraceOf(kick0, out graceState, out graceWall);
+            var ran = RideState(ride0) == Run || graceState == Run;
+            var state = vy > 0 || along >= (ran ? RunKeep : RunStart) ? Run : Slides;
+            ride = Ride(state, wall, RideLeaps(ride));
+            if (kick != 0) kick = kick - kick % Kick + 4 * state + wall;
+        }
+
         /// Walljumping (walk.ts): what a leap off a wall costs in wallrun
         /// ticks, how kick is made up, and the act bit StaticVoidBodies gives a
         /// leap with somebody in its way.
-        public const int WalljumpTicks = 20, Kick = 8, Stay = 16;
-        const double Along = 1.0 / 4;
+        public const int WalljumpTicks = 20, Kick = 16, Stay = 16;
+        // A leap by a character with no wallrun of its own (walk.ts LEAP).
+        static readonly WalkWallrun Bare = new WalkWallrun { LeapUp = JumpSpeed, LeapOut = 6, LeapPush = WallrunTicks(.3), LeapGrace = WallrunTicks(.15) };
+        /// The way a kick carries its walker out from a wall, 1 to 4; 0 for none.
+        public static int Leaping(int kick) { return kick % Kick <= 4 ? kick % Kick : 0; }
+        // The wall a kick may still leap off, and what was done on it.
+        static void GraceOf(int kick, out int state, out int wall)
+        {
+            var code = kick % Kick;
+            state = code > 4 && code <= 12 ? code <= 8 ? Run : Slides : 0;
+            wall = state != 0 ? (code - 1) % 4 + 1 : 0;
+        }
+
+        /// The kick that sends a body straight out from the wall or face toward d
+        /// beside it, or 0 with no room for a tick of it (walk.ts pushOff). leap:
+        /// what it leaps by, or null for a game's defaults.
+        public static int PushOff(Func<int, int, WalkColumn> columns, double x, double z, double y, double h, int d,
+            Func<int, int, bool> solid, Func<int, int, WalkGrade> slopes = null, WalkWallrun leap = null)
+        {
+            if (leap == null) leap = Bare;
+            var way = d % 2 != 0 ? d + 1 : d - 1;
+            var far = leap.LeapOut * TickSeconds;
+            double tx = x + DirX[way] * far, tz = z + DirZ[way] * far, nx = x, nz = z;
+            Over(ref nx, ref nz, y, h, DirX[way] * far, DirZ[way] * far, solid, columns, slopes, false);
+            if (Math.Abs(nx - tx) > 2 * Edge || Math.Abs(nz - tz) > 2 * Edge) return 0;
+            return Kick * leap.LeapPush + way;
+        }
+
+        /// A walljump off the wall toward d by a body that ran (Run) or slid
+        /// (Slides) on it (walk.ts leapOff): its new vy and kick, and the wallrun
+        /// ticks used and leaps made after it. False, with nothing changed, when it
+        /// can't. stay: somebody stands where it would go.
+        public static bool LeapOff(Func<int, int, WalkColumn> columns, double x, double z, double y, double h, int d, int state, WalkWallrun wallrun,
+            Func<int, int, bool> solid, Func<int, int, WalkGrade> slopes, bool stay, ref double vy, ref int kick, ref int used, ref int leaps)
+        {
+            if (wallrun.LeapPush <= 0 || wallrun.Ticks - used <= WalljumpTicks) return false;
+            if (!Flank(columns, x, z, y, h, wallrun.Wall, d, CellOf(DirX[d] != 0 ? x : z) + DirX[d] + DirZ[d])) return false;
+            var to = 0;
+            if (state == Slides)
+            {
+                if (!stay) to = PushOff(columns, x, z, y, h, d, solid, slopes, wallrun);
+                if (to == 0) return false;
+            }
+            else
+            {
+                if (state != Run || vy >= wallrun.LeapUp) return false;
+                double floor, ceiling;
+                bool hit;
+                Around(columns, x, z, y, h, out floor, out ceiling, out hit);
+                if (y + wallrun.LeapUp * TickSeconds + h > ceiling) return false;
+                vy = wallrun.LeapUp;
+            }
+            kick = to;
+            used += WalljumpTicks;
+            leaps++;
+            return true;
+        }
+
         /// The fastest one step of walking goes, and the act bit
         /// StaticVoidBodies.Run gives the steps after a tick's first (walk.ts
         /// GLIDE).
@@ -951,35 +1041,25 @@ namespace StaticVoid
             Func<int, int, bool> solid, Func<int, int, WalkColumn> columns, Func<int, int, WalkGrade> slopes, bool stepped)
         {
             var scale = step / Math.Max(Math.Sqrt((double)mx * mx + (double)mz * mz), InputScale);
+            Over(ref x, ref z, y, h, mx * scale, mz * scale, solid, columns, slopes, stepped);
+        }
+
+        static void Over(ref double x, ref double z, double y, double h, double dx, double dz,
+            Func<int, int, bool> solid, Func<int, int, WalkColumn> columns, Func<int, int, WalkGrade> slopes, bool stepped)
+        {
             double x0 = x, z0 = z;
             var on = stepped ? Bearing(columns, x0, z0, y) : 0;
-            var ax = Axis(x0, z0, mx * scale, (k, j) =>
+            var ax = Axis(x0, z0, dx, (k, j) =>
                 AirBlocks(columns, solid, k, j, x0, z0, y, h, stepped, stepped ? Math.Max(on, Row(columns, x0, z0, y, k, true)) : 0));
             if (slopes != null) ax = Reach(slopes, columns, solid, y, x0, z0, ax, z0, true);
             // Its feet as the column it is in by now counts them.
             var f = Reframe(columns, x0, z0, ax, z0, y);
             var next = stepped ? Bearing(columns, ax, z0, f) : 0;
-            var az = Axis(z0, ax, mz * scale, (a, c) =>
+            var az = Axis(z0, ax, dz, (a, c) =>
                 AirBlocks(columns, solid, c, a, ax, z0, f, h, stepped, stepped ? Math.Max(next, Row(columns, ax, z0, f, a, false)) : 0));
             if (slopes != null) az = Reach(slopes, columns, solid, f, ax, z0, ax, az, false);
             z = Quantize(az);
             x = Quantize(ax);
-        }
-
-        // walk.ts leaps: the way a leap off the walls round a body goes, as DirX and DirZ; 0 for none.
-        static int Leaps(Func<int, int, WalkColumn> columns, double x, double z, double f, double h, double mx, double mz, Func<int, int, double> wall)
-        {
-            int way = 0;
-            double most = 0;
-            for (int d = 1; d <= 4; d++)
-            {
-                double into = mx * DirX[d] + mz * DirZ[d];
-                if (into <= 0 && into * into <= Along * Along * (mx * mx + mz * mz)) continue;
-                if (!Flank(columns, x, z, f, h, wall, d, CellOf(DirX[d] != 0 ? x : z) + DirX[d] + DirZ[d])) continue;
-                if (into > 0) return 0;
-                if (-into > most) { most = -into; way = d % 2 != 0 ? d + 1 : d - 1; }
-            }
-            return way;
         }
 
         // walk.ts flank: whether a wall stands in the row of cells next, beside a body that doesn't reach into it.
@@ -992,14 +1072,20 @@ namespace StaticVoid
             return false;
         }
 
-        // walk.ts flanked: whether a body at (x, z), feet at f and h tall, has a wall beside it.
-        static bool Flanked(Func<int, int, WalkColumn> columns, double x, double z, double f, double h, Func<int, int, double> wall)
+        // walk.ts flanked: the wall within reach of that body's side, 1 to 4, or 0:
+        // the one toward was if it is there, else the one it pushes toward most.
+        static int Flanked(Func<int, int, WalkColumn> columns, double x, double z, double f, double h, int mx, int mz, Func<int, int, double> wall, int was)
         {
+            int found = 0;
+            double most = 0;
             for (int d = 1; d <= 4; d++)
             {
-                if (Flank(columns, x, z, f, h, wall, d, CellOf((DirX[d] != 0 ? x : z) + (DirX[d] + DirZ[d]) * (Radius + WallrunReach)))) return true;
+                var into = (double)mx * DirX[d] + (double)mz * DirZ[d];
+                if (!Flank(columns, x, z, f, h, wall, d, CellOf((DirX[d] != 0 ? x : z) + (DirX[d] + DirZ[d]) * (Radius + WallrunReach)))) continue;
+                if (d == was) return d;
+                if (found == 0 || into > most) { found = d; most = into; }
             }
-            return false;
+            return found;
         }
 
         /// For the view alone, which leans away from it (StaticVoidWallLean): the
@@ -1017,10 +1103,8 @@ namespace StaticVoid
             return walls != 0;
         }
 
-        /// The same walls one by one, for the hand that reaches to one
-        /// (StaticVoidHands): the bit 1 << d for each way d, 1 to 4 as WayX and
-        /// WayZ have them, so two walls facing each other both show.
-        public static int Walls(Func<int, int, WalkColumn> columns, double x, double z, double y, double vy, bool crouch, int grip,
+        // The same walls one by one, the bit 1 << d for each way d.
+        static int Walls(Func<int, int, WalkColumn> columns, double x, double z, double y, double vy, bool crouch, int grip,
             int wallran, int ticks, Func<int, int, double> wall)
         {
             if (vy == 0 || Clinging(grip) || grip == Stepped || wallran >= ticks) return 0;
@@ -1031,17 +1115,7 @@ namespace StaticVoid
             return walls;
         }
 
-        /// For the view alone: whether another character wallran between two of
-        /// its rows, ticks apart. A row doesn't say so itself, only how fast it
-        /// goes up or down; anything short of Gravity, off the ground, is one.
-        public static bool Riding(double before, double after, uint ticks)
-        {
-            const double Slack = .04;
-            if (before == 0 || after == 0 || ticks == 0 || (after > before && after > 0)) return false;
-            return after - Math.Max(FallSpeed, before - Gravity * TickSeconds * ticks) > Slack;
-        }
-
-        /// The ways 1 to 4 that grip and Walls speak of: +x, -x, +z, -z.
+        /// The ways 1 to 4 that grip and ride speak of: +x, -x, +z, -z.
         public static int WayX(int d) { return DirX[d]; }
         public static int WayZ(int d) { return DirZ[d]; }
 
@@ -1121,24 +1195,38 @@ namespace StaticVoid
             int mx, int mz, int act, Func<int, int, bool> solid, Func<int, int, WalkColumn> columns, bool hands, double sprint = 0,
             Func<int, int, WalkGrade> slopes = null)
         {
-            int wallran = 0, kick = 0;
-            Move(ref x, ref z, ref y, ref vy, ref crouch, ref grip, ref wallran, ref kick, mx, mz, act, solid, columns, hands, sprint, slopes, null);
+            int wallran = 0, kick = 0, ride = 0;
+            Move(ref x, ref z, ref y, ref vy, ref crouch, ref grip, ref wallran, ref kick, ref ride, mx, mz, act, solid, columns, hands, sprint, slopes, null);
         }
 
         /// Move with wallrunning: wallran is the ticks of it used since the
         /// walker last stood on stable ground, kick where it is with leaping
-        /// off a wall, wallrun what it has, or null.
-        public static void Move(ref double x, ref double z, ref double y, ref double vy, ref bool crouch, ref int grip, ref int wallran, ref int kick,
+        /// off a wall, ride what it does on one (Ride), wallrun what it has, or
+        /// null.
+        public static void Move(ref double x, ref double z, ref double y, ref double vy, ref bool crouch, ref int grip, ref int wallran, ref int kick, ref int ride,
             int mx, int mz, int act, Func<int, int, bool> solid, Func<int, int, WalkColumn> columns, bool hands, double sprint,
             Func<int, int, WalkGrade> slopes, WalkWallrun wallrun)
         {
             if ((act & Glide) != 0) { Onward(ref x, ref z, ref y, ref vy, ref crouch, ref grip, mx, mz, act, solid, columns, hands, sprint, slopes); return; }
+            double x0 = x, z0 = z;
+            int ride0 = ride, kick0 = kick, leaps = RideLeaps(ride), wall = 0;
+            Ticked(ref x, ref z, ref y, ref vy, ref crouch, ref grip, ref wallran, ref kick, ref leaps, ref wall, RideWall(ride), mx, mz, act, solid, columns, hands, sprint, slopes, wallrun);
+            ride = Ride(0, wall, leaps);
+            Rate(x0, z0, ride0, kick0, x, z, vy, ref kick, ref ride);
+        }
+
+        // Move itself. leaps: made since stable ground, which this may add to or
+        // clear; wall: the one it runs on now; was: the one it was on.
+        static void Ticked(ref double x, ref double z, ref double y, ref double vy, ref bool crouch, ref int grip, ref int wallran, ref int kick, ref int leaps, ref int wall, int was,
+            int mx, int mz, int act, Func<int, int, bool> solid, Func<int, int, WalkColumn> columns, bool hands, double sprint,
+            Func<int, int, WalkGrade> slopes, WalkWallrun wallrun)
+        {
             double floor, ceiling;
             bool hit;
             double t;
             var falling = vy != 0;
             // Only a tick that ends in the air leaves any.
-            var kicked = wallrun != null && wallrun.LeapPush > 0 ? kick : 0;
+            var kicked = kick;
             kick = 0;
             if (Hanging(grip))
             {
@@ -1178,7 +1266,7 @@ namespace StaticVoid
                 var nz = gz > 0 ? Math.Min(lz, Quantize(z + Step)) : gz < 0 ? Math.Max(lz, Quantize(z - Step)) : z;
                 y = Reframe(columns, x, z, nx, nz, y);
                 x = nx; z = nz; vy = 0;
-                if (nx == lx && nz == lz) { grip = 0; wallran = 0; }
+                if (nx == lx && nz == lz) { grip = 0; wallran = 0; leaps = 0; }
                 return;
             }
             if ((act & Duck) != 0) crouch = true;
@@ -1194,7 +1282,7 @@ namespace StaticVoid
             // Sliding down a slope, the feet have nothing to push off from.
             double downX, downZ;
             var slips = !air && Downhill(slopes, columns, solid, CellOf(x), CellOf(z), out downX, out downZ);
-            if (!air && !slips) wallran = 0;
+            if (!air && !slips) { wallran = 0; leaps = 0; }
             // Pushing into a tagged face with jump held: climb it.
             if (!air && !slips && grip == 0 && (act & Hold) != 0 && !crouch && hands)
             {
@@ -1209,17 +1297,16 @@ namespace StaticVoid
             }
             var stepped = grip == Stepped;
             // The run key let go after a wallrun: a leap off the wall, or one that goes on.
-            var way = kicked % Kick;
-            if (!hands && way == 0) kicked = 0;
-            if (kicked != 0 && way == 0 && (act & Sprint) == 0 && wallrun.Ticks - wallran > WalljumpTicks)
-            {
-                way = Leaps(columns, x, z, y, h, mx, mz, wallrun.Wall);
-                if (way != 0) { wallran += WalljumpTicks; vy = Math.Max(vy, wallrun.LeapUp); kicked = Kick * wallrun.LeapPush + way; }
-            }
+            var leap = wallrun != null && wallrun.LeapPush > 0 ? wallrun : null;
+            int way = Leaping(kicked), graceState, graceWall;
+            GraceOf(kicked, out graceState, out graceWall);
+            if (way == 0 && (leap == null || !hands)) kicked = 0;
+            if (kicked != 0 && way == 0 && (act & Sprint) == 0 && graceWall != 0 &&
+                LeapOff(columns, x, z, y, h, graceWall, graceState, leap, solid, slopes, (act & Stay) != 0, ref vy, ref kicked, ref wallran, ref leaps)) way = Leaping(kicked);
             if (way != 0)
             {
                 var full = (act & Stay) != 0 ? 0 : InputScale;
-                mx = DirX[way] * full; mz = DirZ[way] * full; step = wallrun.LeapOut * TickSeconds;
+                mx = DirX[way] * full; mz = DirZ[way] * full; step = (leap ?? Bare).LeapOut * TickSeconds;
             }
             var length = Math.Sqrt((double)mx * mx + (double)mz * mz);
             if (length > 0)
@@ -1256,12 +1343,14 @@ namespace StaticVoid
             }
             else way = 0;
             // What is left of the leap, or of the time to let go in.
-            kicked = way != 0 || ((act & Sprint) != 0 && kicked % Kick == 0) ? Math.Max(0, kicked - Kick) : 0;
+            kicked = way != 0 || ((act & Sprint) != 0 && Leaping(kicked) == 0) ? Math.Max(0, kicked - Kick) : 0;
             if (kicked < Kick) kicked = 0;
-            if (wallrun != null && hands && !stepped && falling && (act & Sprint) != 0 && wallran < wallrun.Ticks && Flanked(columns, x, z, y, h, wallrun.Wall))
+            var beside = wallrun != null && hands && !stepped && falling && (act & Sprint) != 0 && wallran < wallrun.Ticks
+                ? Flanked(columns, x, z, y, h, mx, mz, wallrun.Wall, was != 0 ? was : graceWall) : 0;
+            if (beside != 0)
             {
                 wallran++;
-                if (wallrun.LeapPush > 0) kicked = Kick * (1 + wallrun.LeapGrace);
+                if (leap != null) kicked = Kick * (1 + wallrun.LeapGrace);
                 vy = vy > 0 ? vy - Gravity / 2 * TickSeconds : Math.Max(FallSpeed, Quantize((vy - Gravity * TickSeconds) * (1 - wallrun.Damper)));
             }
             else vy = Math.Max(FallSpeed, vy - Gravity * TickSeconds);
@@ -1280,10 +1369,10 @@ namespace StaticVoid
                 if (next <= floor)
                 {
                     next = floor; vy = 0; grip = 0;
-                    if (!Downhill(slopes, columns, solid, CellOf(x), CellOf(z), out downX, out downZ)) wallran = 0;
+                    if (!Downhill(slopes, columns, solid, CellOf(x), CellOf(z), out downX, out downZ)) { wallran = 0; leaps = 0; }
                 }
             }
-            if (vy != 0) kick = kicked;
+            if (vy != 0) { kick = kicked; wall = beside; }
             y = next;
         }
 

@@ -59,6 +59,12 @@ namespace StaticVoid
         /// Where this walker is with leaping off a wall (walk.ts kick), told
         /// the same way.
         public int kick;
+        /// What this walker does on a wall (walk.ts rideOf), for everybody in
+        /// the room: 0 nothing, 1 running, 2 sliding down it; rideWall the way
+        /// to that wall, 1 to 4 for +x, -x, +z and -z, or 0; leaps goes up with
+        /// each leap off one until it stands on stable ground. An older server
+        /// sends none.
+        public int ride, rideWall, leaps;
         /// How fast this walker sprints, in millionths of its walking speed,
         /// and where to, in thousandths of a degree, while it builds up speed
         /// (walk.ts pace and way), told the same way. 0 when it isn't.
@@ -81,7 +87,7 @@ namespace StaticVoid
         public int grip;
         /// Along a wall: 0 not, WallRun covering ground beside it, WallSlide
         /// coming down it. leaps: goes up by one with each leap off a wall, and
-        /// back to 0 on the ground. Nothing sets either yet.
+        /// back to 0 on the ground.
         public int ride, leaps;
         public const int WallRun = 1, WallSlide = 2;
     }
@@ -108,11 +114,11 @@ namespace StaticVoid
         public double px, pz, y, fx, fz;
         public string faction, foe;
         /// As StaticVoidMotionState has players: the speed up or down in cells
-        /// per second (0 standing), whether it is crouched and what its hands
-        /// hold on to. An older server sends none.
+        /// per second (0 standing), whether it is crouched, what its hands
+        /// hold on to and what it does on a wall. An older server sends none.
         public double vy;
         public bool crouch;
-        public int grip;
+        public int grip, ride, rideWall, leaps;
     }
 
     [Serializable]
@@ -331,8 +337,8 @@ namespace StaticVoid
     /// and the part of its falling speed a tick beside a wall takes off (0 to
     /// 1). One row, or none where players don't; a server from before
     /// wallrunning sends none. leapUp and leapOut: the speeds, in cells per
-    /// second, of a leap off a wall; leapPush and leapGrace the ticks it is
-    /// carried out, and those after the wall in which letting go of the run key still
+    /// second, of a leap up from a run and out from a slide; leapPush and
+    /// leapGrace the ticks the one out goes on, and those after the wall in which letting go of the run key still
     /// leaps. A leapPush of 0: nobody leaps, as on a server from before that.
     [Serializable]
     public struct StaticVoidWallrunRule

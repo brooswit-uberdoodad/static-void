@@ -26,6 +26,8 @@ namespace StaticVoid
             public int wallran;
             /// Where it is with leaping off a wall (walk.ts kick).
             public int kick;
+            /// What it does on a wall, which, and its leaps (StaticVoidWalk.Ride).
+            public int ride;
             /// How fast it sprints and where to, while it builds up speed
             /// (walk.ts pace and way).
             public int pace, way;
@@ -63,7 +65,9 @@ namespace StaticVoid
             w.pace = w.way = 0;
             var next = leg(w, act, far / legs);
             if (!StaticVoidWalk.Sprinted(held, next.grip, next.crouch, mx, mz, act)) return next;
-            for (int i = 1; i < legs && next.kick % StaticVoidWalk.Kick == 0; i++) next = leg(next, act | StaticVoidWalk.Glide, far / legs);
+            for (int i = 1; i < legs && StaticVoidWalk.Leaping(next.kick) == 0; i++) next = leg(next, act | StaticVoidWalk.Glide, far / legs);
+            // How fast it went along a wall is the whole tick's.
+            if (legs > 1) StaticVoidWalk.Rate(w.x, w.z, w.ride, w.kick, next.x, next.z, next.vy, ref next.kick, ref next.ride);
             if (going) { next.pace = pace; next.way = way; }
             return next;
         }
@@ -184,6 +188,7 @@ namespace StaticVoid
                 ended.vy = Falling;
                 // It never got to the ground under them.
                 ended.wallran = Math.Max(n.wallran, w.wallran);
+                ended.ride = Math.Max(n.ride, StaticVoidWalk.Unridden(w.ride));
                 return ended.y > n.y && Meets(ended) < 0;
             }
         }
@@ -198,8 +203,8 @@ namespace StaticVoid
             var speed = w.crouch || (act & StaticVoidWalk.Duck) != 0 ? StaticVoidWalk.CrouchStep
                 : (act & StaticVoidWalk.Sprint) != 0 && sprint > 0 ? sprint : StaticVoidWalk.Step;
             var first = step(mx, mz, act);
-            // On a leap off a wall (StaticVoidWalk.Leaps), which goes its own way.
-            var flung = first.kick % StaticVoidWalk.Kick > 0 || w.kick % StaticVoidWalk.Kick > 0;
+            // On a leap off a wall (StaticVoidWalk.LeapOff), which goes its own way.
+            var flung = StaticVoidWalk.Leaping(first.kick) > 0 || StaticVoidWalk.Leaping(w.kick) > 0;
             var reach = Clear + Math.Max(speed, flung ? StaticVoidWalk.SprintMax * StaticVoidWalk.TickSeconds : StaticVoidWalk.Step) + 4 * Gap;
             List<Near> near = null;
             for (int i = 0; i < others.Count; i++)
@@ -248,6 +253,7 @@ namespace StaticVoid
             if (!still.crouch && w.crouch && asked.Settled(stay(act | StaticVoidWalk.Duck), out other)) return other;
             var held = w;
             held.kick = 0;
+            held.ride = StaticVoidWalk.Unridden(w.ride);
             if (StaticVoidWalk.Clinging(w.grip))
             {
                 if ((act & StaticVoidWalk.Hold) == 0) { held.vy = Falling; held.grip = StaticVoidWalk.Spent; }

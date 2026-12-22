@@ -595,7 +595,7 @@ namespace StaticVoid
                     !session.TryStance(id, out var stance) || stance.handsFree, knockdowns.Down("player", id, Time.time));
                 var forward = world.transform.InverseTransformDirection(root.forward);
                 forward.y = 0;
-                its.Follow(ground, row, able, session.CanWallrun, world.transform.InverseTransformPoint(c.transform.position), forward.normalized, Time.deltaTime);
+                its.Follow(ground, row, able, world.transform.InverseTransformPoint(c.transform.position), forward.normalized, Time.deltaTime);
                 its.Hands.Pose(c.Bone, world.transform);
             }
             if (hands.Count > StaticVoidCharacters.Shown().Count) Forget();

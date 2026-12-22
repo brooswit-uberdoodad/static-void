@@ -45,8 +45,8 @@ const {createStaticVoidSpacetimeBridge: make} =
 // made up here would hide it from this test.
 const generated = [...readFileSync(join(overlay, 'network/client/index.js'), 'utf8')
   .matchAll(/(\w+):\s*__table\(\{\s*name:\s*['"](\w+)['"]/g)].map(([, property, name]) => ({property, name}))
-const leaps = ['walljump_rules', 'my_walljump'], rushes = ['sprint_skills', 'my_sprint'],
-  moves = ['npc_moves_in_my_room'], newer = ['sprint_rules', 'wallrun_rules', 'my_wallrun', ...leaps, ...rushes, ...moves]
+const leaps = ['walljump_rules', 'my_walljump'], rushes = ['sprint_skills', 'my_sprint'], rides = ['wallride_in_my_room'],
+  moves = ['npc_moves_in_my_room'], newer = ['sprint_rules', 'wallrun_rules', 'my_wallrun', ...leaps, ...rushes, ...moves, ...rides]
 for (const name of newer) assert(generated.some(t => t.name === name), 'the generated client has the ' + name + ' view')
 for (const t of generated) assert.equal(typeof api[t.property], 'function', 'the module exports the view behind ' + t.property)
 
@@ -199,6 +199,23 @@ for (const [used, kick] of [[1, 32], [2, 32], [22, 50], [22, 0], [0, 0]]) {
   assert.equal(host.motion.length, 1, 'one frame for one transaction')
   assert.deepEqual(ran(host), [['H', used, kick], ['L', 0, 0]]); assert.deepEqual(ran(back), [['H', 0, 0], ['L', 0, 0]], 'nobody else is told')
 }
+// What somebody does on a wall everybody in the room is told, in the row they
+// move by and in the same frame, and that they have left it.
+const onWall = (row) => [row.ride, row.rideWall, row.leaps]
+const riding = p => p.motion.at(-1).map(r => [r.identity, ...onWall(r)]).sort()
+for (const [ride, ...is] of [[9, 1, 2, 0], [10, 2, 2, 0], [32, 0, 0, 1], [0, 0, 0, 0]]) {
+  host.motion.length = back.motion.length = 0
+  const key = 'player:' + host.conn.ctx.sender.toHexString(), row = db.motion.identity.find(host.conn.ctx.sender)
+  db.wallride.key.delete(key)
+  if (ride) db.wallride.insert({key, roomId: 'alpha', ride})
+  db.motion.identity.update({...row, sequence: row.sequence + 1})
+  for (const f of [...listeners]) f()
+  await settle()
+  for (const p of [host, back]) {
+    assert.equal(p.motion.length, 1, 'one frame for one transaction')
+    assert.deepEqual(riding(p), [['H', ...is], ['L', 0, 0, 0]], 'everybody is told what it does on a wall')
+  }
+}
 // So does how fast it sprints and where to, until it stops.
 const runs = p => p.motion.at(-1).map(r => [r.identity, r.pace, r.way]).sort()
 for (const [pace, way] of [[1_500_000, -90_000], [1_518_750, -90_000], [0, 0]]) {
@@ -229,6 +246,12 @@ for (const [vy, crouch, grip] of [[0, false, 0], [6.5, false, 0], [-3, true, 0],
     assert.deepEqual(doing(p), [true, 1.25, vy ? 1.5 : 0, vy, crouch, grip], 'an NPC moves as it does')
   }
 }
+// And what it does on a wall, by the same view.
+db.wallride.insert({key: 'npc:n', roomId: 'alpha', ride: 38}); spot(-1, false, 0); await settle()
+for (const p of [host, back]) assert.deepEqual(onWall(p.npcs.at(-1).find(r => r.key === 'n')), [2, 1, 1])
+const before = await player('W', 'join', rides)
+assert.deepEqual(onWall(before.npcs.at(-1).find(r => r.key === 'n')), [0, 0, 0], 'an older server has no such view')
+before.conn.disconnect(); db.wallride.key.delete('npc:n'); await settle()
 // A server from before that says only where they are.
 spot(6.5, true, 0); await settle()
 const still = await player('S', 'join', moves)
