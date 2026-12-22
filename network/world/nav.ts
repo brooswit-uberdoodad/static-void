@@ -6,12 +6,13 @@
 //   walk   onto a neighbouring surface a step up or down away (stairs included)
 //   jump   up onto one cube
 //   climb  a tagged face (a ladder), pushing into it with the hold kept
-//   drop   off a ledge, ducking so the hands don't catch it
+//   drop   off a ledge: down one cube just by walking on, down more over the
+//          edge with a jump, ducking so the hands don't catch it
 //
 // steer() turns the path back into that input one tick at a time. Nothing here
 // moves anybody: a path is only ever walked by walk.ts, so a wrong path gets a
 // character stuck and replanned, never through a wall. Pure and deterministic.
-import {BODY, DUCK, HOLD, INPUT_SCALE, JUMP, STEP, STEP_DOWN, STEP_UP, bars, clinging, downhill, footing, sheer, topOf,
+import {BODY, DUCK, HOLD, INPUT_SCALE, JUMP, STEP, STEP_DOWN, STEP_OFF, STEPPED, STEP_UP, bars, clinging, downhill, footing, sheer, topOf,
   type Columns, type Slopes, type Solid, type Span, type Walker} from './walk';
 
 export type Node = {x: number, z: number, y: number};
@@ -255,7 +256,7 @@ export type Steer = {mx: number, mz: number, act: number, at: number};
  * (path.length once the path is walked). taken: whether somebody stands on a
  * leg's middle, so beside them is as near as it gets. */
 export function steer(w: Walker, path: Leg[], at: number, taken?: (at: Leg) => boolean): Steer {
-  const held = clinging(w.grip ?? 0), standing = w.vy === 0 && !held;
+  const grip = w.grip ?? 0, held = clinging(grip), standing = w.vy === 0 && !held;
   // On to the next leg: near this one's middle, on its surface.
   while (at < path.length) {
     const t = path[at], next = path[at + 1];
@@ -274,6 +275,6 @@ export function steer(w: Walker, path: Leg[], at: number, taken?: (at: Leg) => b
   let act = 0;
   if (t.move === 'climb') act = HOLD;
   else if (t.move === 'jump') act = standing && far < 1.05 ? JUMP : 0;
-  else if (t.move === 'drop') act = standing ? (far < 1.05 && w.y > t.y + STEP_DOWN ? JUMP : 0) : DUCK;
+  else if (t.move === 'drop') act = grip === STEPPED ? 0 : standing ? (far < 1.05 && w.y > t.y + STEP_OFF ? JUMP : 0) : DUCK;
   return {mx, mz, act, at};
 }

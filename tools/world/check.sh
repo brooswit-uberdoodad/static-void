@@ -34,6 +34,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/jump.test.cjs "$out/module"
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/climb.test.cjs "$out/climb-cases.txt"
 # Ledge catch and hang: the held pull, the peek, duck drops, ladder tops.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/ledge.test.cjs "$out/ledge-cases.txt"
+# Off an edge: down a cube on foot, a stop at anything deeper, ducking over it into a hang or a fall, seams, stairs, NPCs and the reducers.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/stepdown.test.cjs "$out/stepdown-cases.txt"
 # Characters are solid to each other: the rule on its own, then players and NPCs meeting, joining, being thrown and saved
 # on one spot, and a town's people at a crowded doorway: past each other, round by another door, or on to other work.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/bodies.test.cjs "$out/body-cases.txt"
@@ -95,7 +97,7 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-upgrade.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/WalkParity.exe" \
   tools/world/WalkParity.cs "$rt/StaticVoidWalk.cs" "$rt/StaticVoidBodies.cs"
-"$data/MonoBleedingEdge/bin/mono" "$out/WalkParity.exe" "$out/walk-cases.txt" "$out/tower-cases.txt" "$out/jump-cases.txt" "$out/climb-cases.txt" "$out/ledge-cases.txt" "$out/sprint-cases.txt" "$out/body-cases.txt" "$out/slope-cases.txt" "$out/wallrun-cases.txt" "$out/rush-cases.txt"
+"$data/MonoBleedingEdge/bin/mono" "$out/WalkParity.exe" "$out/walk-cases.txt" "$out/tower-cases.txt" "$out/jump-cases.txt" "$out/climb-cases.txt" "$out/ledge-cases.txt" "$out/sprint-cases.txt" "$out/body-cases.txt" "$out/slope-cases.txt" "$out/wallrun-cases.txt" "$out/rush-cases.txt" "$out/stepdown-cases.txt"
 # Rigged characters: what each body part and hand socket shows for what is worn and held.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/CharacterLookCheck.exe" \
   tools/world/CharacterLookCheck.cs "$rt/CharacterLook.cs"

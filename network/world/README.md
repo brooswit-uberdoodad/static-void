@@ -707,17 +707,30 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   Holding jump in the air doesn't jump again. In the air the walker keeps
   its horizontal input, solid cells and tower walls still block, a ceiling
   stops the head and starts the fall, and it lands on the first floor under
-  its feet; walking off a ledge still stops at the edge, so falling only
-  follows a jump. Crouch lowers the body from 1.8 to 0.9 cells and halves the
+  its feet; from a floor it falls by a jump or over an edge (Edges, below).
+  Crouch lowers the body from 1.8 to 0.9 cells and halves the
   step, can't jump, and stays crouched under anything lower than a standing
   body; releasing it stands up once there is room. The motion row adds `vy`
   (vertical speed) and `crouch`, so other players see both. `walkIntent` is
-  unchanged and still moves a standing walker; sent while crouched or in the
-  air it is a tick with no action (stand up when there's room, keep falling).
+  the same tick with no action (stand up when there's room, keep falling).
   The Unity client predicts this with `StaticVoidWalk.Move` (Space jumps,
   Left Ctrl or C crouches, either Shift sprints and wallruns) and `WalkParity`
   checks it against `walk.ts move`
   over the cases in `jump.test.cjs` and wandering ticks in the real tower.
+* Edges (`walk.ts` `STEP_OFF`): walking or sprinting goes over an edge when the
+  next surface is one cube below the feet or less, exactly one included, and
+  stops at the edge for anything deeper. It is the real height between the two
+  surfaces: a slab, a ramp, the ground a tower stands on and open terrain beside
+  it all count by where their tops are, in loaded chunks and across their seams
+  alike. Nothing puts the walker down there: it leaves the edge into the
+  ordinary fall (grip 14 on the way), against every wall and ceiling, and until it
+  lands it isn't carried past the far edge of what it is coming down on if that
+  is deeper again. Holding crouch goes over any edge. With free hands and room
+  for the body under it that lowers the walker into a hang from the edge it left
+  (Ledge hang, below), and otherwise it is a fall. NPCs move by the same rule: a
+  route walks down one cube, and where it goes down more the NPC leaps, as before.
+  `stepdown.test.cjs` checks it at every speed: the exact limit and 1/4096 more,
+  no floor at all, stairs, corners, seams, hangs, falls and seeded wandering.
 * Mantle: in the air, holding jump (act 4, sent every tick it is held) while
   pushing into a tower wall pulls the walker up onto the ledge, if the top is
   at most 2 cells over its feet, its hands are free (no weapon drawn; the
@@ -732,7 +745,8 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   busy on the way, falls and can't mantle again until it lands. While a
   player mantles, the server refuses `setDrawn`, `setKit` and `moveItem`
   changes that would fill their hands (holstering still works). The motion row adds `grip` (0 nothing, 1 to 4
-  mantling toward +x, -x, +z, -z, 5 spent, 6 to 9 climbing, 10 to 13 hanging), and the shot eye follows it.
+  mantling toward +x, -x, +z, -z, 5 spent, 6 to 9 climbing, 10 to 13 hanging,
+  14 falling off a small edge), and the shot eye follows it.
   `StaticVoidWalk.Move` predicts it with the same hands (`HandsFree`), and
   `WalkParity` checks the mantle cases and wandering among one- to four-cube
   walls in `jump.test.cjs`.
@@ -764,7 +778,10 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   room to stand commits to the mantle's step across. With no room on top the
   pull only peeks a cube under the ledge, and a ceiling over the walker caps
   it. Ducking lets go (as busy hands do): the walker falls, spent, and
-  catches nothing until it lands. There is no jump from a hang. Climbing a
+  catches nothing until it lands. A walker that crouched off an edge is lowered
+  at the same 5 cells/s into the hang it would have caught there, crouched until
+  crouch is released: that press doesn't let go, the next one does. There is no
+  jump from a hang. Climbing a
   tagged face to a ledge with room to hang enters the same hang, so a
   ladder's top needs the held pull; a short climb with no room under the hang
   still tops out as a mantle. The hands rule is the mantle's (no drawing
@@ -936,7 +953,7 @@ where you arrive. That guarantees a walking route from the entrance to the top.
   its ground height `base`, `storeys` and `storeyHeight`.
 * Walking is floor-aware (`walk.ts climb`): inside a tower region the motion
   row's `y` is the walker's feet. It steps up or down at most 0.35 cubes
-  between cells, needs `BODY` headroom, won't walk off a ledge and walks up a
+  between cells, needs `BODY` headroom, goes over an edge only as Edges (above) has it, and walks up a
   ramp. Open terrain is walked exactly as before with `y` 0. Creatures and
   cardinal steps still use the cell grid, where a tower block on any storey
   is a solid cell. The client draws the cubes (`StreamedWorld`), predicts the
