@@ -34,6 +34,11 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/jump.test.cjs "$out/module"
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/climb.test.cjs "$out/climb-cases.txt"
 # Ledge catch and hang: the held pull, the peek, duck drops, ladder tops.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/ledge.test.cjs "$out/ledge-cases.txt"
+# Characters are solid to each other: the rule on its own, then players and NPCs meeting, joining, being thrown and saved
+# on one spot, and a town's people at a crowded doorway: past each other, round by another door, or on to other work.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/bodies.test.cjs "$out/body-cases.txt"
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/solid.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-doorway.test.cjs
 # Sprinting: its speed, no attacks in it or in the recovery after it, for players and NPCs alike.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/sprint.test.cjs "$out/sprint-cases.txt"
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/arrow.test.cjs
@@ -79,8 +84,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-gear.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-upgrade.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/WalkParity.exe" \
-  tools/world/WalkParity.cs "$rt/StaticVoidWalk.cs"
-"$data/MonoBleedingEdge/bin/mono" "$out/WalkParity.exe" "$out/walk-cases.txt" "$out/tower-cases.txt" "$out/jump-cases.txt" "$out/climb-cases.txt" "$out/ledge-cases.txt" "$out/sprint-cases.txt"
+  tools/world/WalkParity.cs "$rt/StaticVoidWalk.cs" "$rt/StaticVoidBodies.cs"
+"$data/MonoBleedingEdge/bin/mono" "$out/WalkParity.exe" "$out/walk-cases.txt" "$out/tower-cases.txt" "$out/jump-cases.txt" "$out/climb-cases.txt" "$out/ledge-cases.txt" "$out/sprint-cases.txt" "$out/body-cases.txt"
 # Rigged characters: what each body part and hand socket shows for what is worn and held.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/CharacterLookCheck.exe" \
   tools/world/CharacterLookCheck.cs "$rt/CharacterLook.cs"

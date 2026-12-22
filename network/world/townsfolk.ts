@@ -591,8 +591,10 @@ export function townsfolk(h: Hooks) {
     hurt: Map<string, Actor[]>; // of each faction, who is
     works: Map<string, Work[]>;
     watch: Map<string, Map<string, Watch>>;
-    still?: Map<number, {key: string, y: number}[]>; // who stands where (standersIn)
+    still?: Map<number, Stander[]>; // who stands where (standersIn)
   }
+  /** Somebody on a cell, and their town if they have one (standersIn). */
+  interface Stander {key: string; y: number; town: string}
   /** Whose watch it is: the work they look out from, the places there, and which
    * of those have a floor now. stays: also while the rest go out on a raid, and
    * whatever goes on below; on the wall nobody does. shun: what who finds no way up
@@ -1117,16 +1119,17 @@ export function townsfolk(h: Hooks) {
   }
   const cellNo = (x: number, z: number) => (x + 2 ** 20) * 2 ** 21 + z + 2 ** 20;
   /** Who stands about as this turn began, not on their way anywhere, by the cells whose middle they are on. */
-  function standersIn(t: Turn): Map<number, {key: string, y: number}[]> {
+  function standersIn(t: Turn): Map<number, Stander[]> {
     if (t.still) return t.still;
     t.still = new Map();
-    const walks = new Set(t.folk.filter(f => f.leg < pathOf(t.ctx, f).length).map(f => npcKey(f.key)));
+    const towns = new Map(t.folk.map(f => [npcKey(f.key), f.town])), walks = new Set(t.folk.filter(f => f.leg < pathOf(t.ctx, f).length).map(f => npcKey(f.key)));
     for (const c of t.people) if (!walks.has(c.key)) {
       const {x, z, y} = c.body ?? {...c, y: 0}, r = CLEAR - 1 / 64;
       for (let i = cellOf(x - r); i <= cellOf(x + r); i++) for (let j = cellOf(z - r); j <= cellOf(z + r); j++) {
         if (Math.hypot(i - x, j - z) >= r) continue;
         const no = cellNo(i, j), there = t.still.get(no);
-        if (there) there.push({key: c.key, y}); else t.still.set(no, [{key: c.key, y}]);
+        const one = {key: c.key, y, town: towns.get(c.key) ?? ''};
+        if (there) there.push(one); else t.still.set(no, [one]);
       }
     }
     return t.still;
@@ -1136,10 +1139,12 @@ export function townsfolk(h: Hooks) {
     !!standersIn(t).get(cellNo(x, z))?.some(o => o.key !== but && o.key !== or && Math.abs(o.y - y) < BODY);
 
   /** Where a way for somebody starts: their own cell, or the nearest free one beside it
-   * if somebody else has that already (aside), which is the first they go to then. */
+   * if somebody else has that already (aside), which is the first they go to then.
+   * So too if going round somebody took them over the edge of their floor, beside
+   * stairs that go down there: their cell is the stairs' and has no footing as high. */
   function startOf(t: Turn, b: Body, key: string): Node & {aside?: boolean} {
-    const x = cellOf(b.x), z = cellOf(b.z), from = {x, z, y: standAt(t.ground, x, z, b.y) ?? b.y};
-    if (b.vy || b.grip || !stoodOn(t, x, z, from.y, key)) return from;
+    const x = cellOf(b.x), z = cellOf(b.z), under = standAt(t.ground, x, z, b.y), from = {x, z, y: under ?? b.y};
+    if (b.vy || b.grip || under !== undefined && !stoodOn(t, x, z, from.y, key)) return from;
     let best: Node | undefined;
     for (let i = x - 1; i <= x + 1; i++) for (let j = z - 1; j <= z + 1; j++) {
       const y = standAt(t.ground, i, j, from.y);
@@ -1173,9 +1178,13 @@ export function townsfolk(h: Hooks) {
     const from = startOf(t, b, c.key), left = path.length - f.leg;
     const inWay = (x: number, z: number, y: number) => Math.hypot(x - met.x, z - met.z) < CLEAR - 1 / 64 && Math.abs(y - met.y) < BODY;
     if (inWay(end.x, end.z, end.y)) return false;
-    const way = findPath(t.ground, from, [end], {greed: 1.4, budget: Math.min(3000, 500 + left * 60), hands: !m.unit.rides, spent: t.spent,
-      extra: (x, z, y) => inWay(x, z, y) ? Infinity : stoodOn(t, x, z, y, c.key) ? CROWDED : 0});
-    if (!way?.length || way.length > left + 40) return false;
+    // Those of their own would make way for them. Nobody else does, however many stand beside that one:
+    // past them all, by a longer way too, or else past that one.
+    const strange = (x: number, z: number, y: number) => !!standersIn(t).get(cellNo(x, z))?.some(o => o.key !== c.key && o.town !== f.town && Math.abs(o.y - y) < BODY);
+    const past = (all: boolean) => findPath(t.ground, from, [end], {greed: 1.4, budget: Math.min(3000, 500 + left * 60), hands: !m.unit.rides, spent: t.spent,
+      extra: (x, z, y) => inWay(x, z, y) || all && strange(x, z, y) ? Infinity : stoodOn(t, x, z, y, c.key) ? CROWDED : 0});
+    const wide = past(true), way = wide ?? past(false);
+    if (!way?.length || way.length > left + (wide && strange(cellOf(met.x), cellOf(met.z), met.y) ? 80 : 40)) return false;
     setOut(ctx, f, from.aside ? [{x: from.x, z: from.z, y: from.y, move: 'walk'}, ...way] : way);
     m.save({leg: 0});
     return true;
@@ -1361,7 +1370,7 @@ export function townsfolk(h: Hooks) {
   function breakOut(m: Me): boolean {
     const {t, here, town} = m, b = h.characterOf(t.ctx, m.c.key)!.body!, over = t.scene.over!;
     if (m.unit.role !== 'worker' || t.spent.looked >= LOOKS) return false;
-    const x = cellOf(b.x), z = cellOf(b.z), from = {x, z, y: standAt(t.ground, x, z, b.y) ?? b.y}, out = [doorOf(here, 0)];
+    const from = startOf(t, b, m.c.key), out = [doorOf(here, 0)];
     const look: Search = {close: 3, budget: 12000, greed: 2, inside: insideTown(here), spent: t.spent};
     const way = findPath(t.ground, from, out, look);
     // Through: off by it before the hole is mended, not back to work inside.
@@ -1480,9 +1489,9 @@ export function townsfolk(h: Hooks) {
       if (stroke({on: 'store'})) return;
     }
 
-    // Something else, then. A full load goes home first.
+    // Something else, then. A full load goes home first, or after some other work if they were just kept from it.
     const {here, town} = m, later = () => m.save({at: ''}); // nothing is kept for who isn't on their way
-    if (carrying >= def.load) { fetchOrCarry(m, places); return; }
+    if (carrying >= def.load && f.shun !== 'store') { fetchOrCarry(m, places); return; }
     const busy = (job: string, work?: string) => claims.filter(o => o.job === job && (work === undefined || blockIn(o.target).work === work)).length;
     const crew = Math.max(1, claims.length);
     const works = worksOf(ctx, town), stock = ctx.db.town.key.find(town.key)!;

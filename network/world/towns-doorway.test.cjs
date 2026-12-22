@@ -1,0 +1,211 @@
+// A crowded doorway. A town's loads go into its hall, so everybody goes in and
+// out by its one door, two cells wide. Nobody walks through anybody (bodies.ts),
+// and still nobody is stuck there for good (townsfolk.ts heldUp, manners.ts):
+//   1. eight at once, four in with full loads and four out, past somebody who
+//      stands in half of the door: all of them get by;
+//   2. the whole door stood in: those with a load they can't bring in build
+//      meanwhile, and bring it in once the door is free again;
+//   3. a hall with a second door: they take that way;
+//   4. somebody left half over the edge beside some stairs: they find their way down;
+//   5. a soldier with a foe right in the door, as near as two bodies come: they
+//      hit them, and their next foe behind the wall beside it as well.
+// Every tick nobody is nearer to anybody on their floor than two bodies are.
+//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-doorway.test.cjs
+'use strict'
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const ts = require('typescript')
+const said = []
+
+function town(name, change) {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'towns-doorway-' + name + '-'))
+  require('./fixtures/towns.cjs')(out, pack => {
+    const t = pack.towns
+    t.order = ['hall', 'farm', 'barracks', 'farm', 'farm']
+    t.start = {gold: 9000, wood: 9000, built: 4, workers: 8}; t.workers = 8; t.raid = {size: 20, first: 3600, for: 60}
+    for (const town of t.towns) for (const u of town.units) { u.health = 40; if (u.role === 'soldier') u.cost = {gold: 90000} }
+    change?.(pack)
+  })
+  ts.createProgram(['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'masonry', 'towns', 'bodies'].map(f => out + '/src/' + f + '.ts'),
+    {strict: true, skipLibCheck: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, outDir: out + '/check'}).emit()
+  const {api, client, timer, db} = require('./test-module.cjs')(out), {unpackBlocks} = require(out + '/check/masonry.js'), {CLEAR} = require(out + '/check/bodies.js')
+  const tabs = ['A', 'B', 'C', 'D'].map(n => client({name: n, isEqual(o) { return o === this }, toHexString() { return 'c0ffee' + n }})), [a] = tabs
+  let clock = 1_000_000n, ticks = 0
+  const stamp = () => { for (const p of tabs) p.timestamp.microsSinceUnixEpoch = clock }
+  stamp()
+  tabs.forEach((p, i) => api.joinRoom(p, {roomId: 'alpha', intent: i ? 'join' : 'host'}))
+  const npc = f => db.npc.key.find(f.key), body = f => db.npcBody.key.find(f.key), folkOf = f => db.folk.key.find(f.key)
+  const folk = (n, kind) => [...db.folk.iter()].filter(f => f.unit === n + '-' + kind && npc(f)?.health)
+
+  // Nobody in anybody, all over the room, but for those who already are.
+  function check() {
+    const cells = new Map(), all = []
+    for (const n of db.npc.iter()) { const b = n.health && db.npcBody.key.find(n.key); if (b) all.push({who: n.key, ...b}) }
+    for (const p of db.player.iter()) { const b = p.health && db.motion.identity.find(p.identity); if (b) all.push({...b, who: 'player ' + p.identity.name}) }
+    for (const b of all) {
+      const x = Math.round(b.x), z = Math.round(b.z)
+      for (let i = x - 1; i <= x + 1; i++) for (let j = z - 1; j <= z + 1; j++) for (const o of cells.get(i + ',' + j) ?? []) {
+        if (Math.abs(o.y - b.y) >= 0.89) continue
+        const d = Math.hypot(o.x - b.x, o.z - b.z)
+        assert.ok(d >= CLEAR, o.who + ' in ' + b.who + ' at ' + [b.x, b.z, b.y] + ': ' + d)
+      }
+      const cell = x + ',' + z; if (!cells.has(cell)) cells.set(cell, []); cells.get(cell).push(b)
+    }
+  }
+  const run = (seconds, done = () => false) => {
+    let i = 0
+    for (; i < seconds * 20 && !done(); i++) {
+      clock += 50_000n; stamp()
+      const {roomId} = {roomId: 'alpha'}
+      if (++ticks % 2 === 0) api.campTurn(timer(clock), {clock: db.campClock.roomId.find(roomId)})
+      const attack = db.attackClock.roomId.find(roomId); if (attack) api.attackTurn(timer(clock), {clock: attack})
+      const shot = db.shotClock.roomId.find(roomId); if (shot) api.shotTurn(timer(clock), {clock: shot})
+      check()
+    }
+    return i / 20
+  }
+  for (let i = 0; i < 60 && !(folk('ember', 'worker').length === 8 && folk('tide', 'worker').length); i++) run(1)
+  const hall = [...db.townWork.iter()].find(w => w.town === 'alpha/ember' && w.name === 'hall')
+  assert.ok(hall?.finished, 'a hall to go into')
+
+  // Its doors: where its outer wall is open at the ground, and the way in from there.
+  const {solid, floor} = api.inside.sceneOf(a, 'alpha', true).world
+  const blocks = unpackBlocks(db.townPlan.key.find(hall.key).blocks), base = Math.min(...blocks.map(b => b.y))
+  const xs = blocks.map(b => b.x), zs = blocks.map(b => b.z), [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)]
+  const doors = []
+  for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
+    if (x !== x0 && x !== x1 && z !== z0 && z !== z1) continue
+    const y = floor(x, z); if (solid(x, y + 0.5, z) || solid(x, y + 1.5, z) || y > base + 1.5) continue
+    const dx = x === x0 ? 1 : x === x1 ? -1 : 0, dz = z === z0 ? 1 : z === z1 ? -1 : 0, beside = doors.find(d => d.some(c => Math.abs(c.x - x) + Math.abs(c.z - z) === 1))
+    if (beside) beside.push({x, z, y, dx, dz}); else doors.push([{x, z, y, dx, dz}])
+  }
+  const inHall = b => b.x > x0 && b.x < x1 && b.z > z0 && b.z < z1
+  // k cells into the hall from a cell of a door, or out of it.
+  const from = (c, k) => { const x = c.x + k * c.dx, z = c.z + k * c.dz; return {x, z, y: floor(x, z)} }
+
+  const free = (f, change = {}) => {
+    if (db.route.key.find(f.key)) db.route.key.delete(f.key)
+    db.folk.key.update({...folkOf(f), nextAt: clock, foe: '', shun: '', job: '', at: '', leg: 0, tries: 0, gold: 0, wood: 0, ...change})
+  }
+  const put = (f, at, change) => {
+    db.npcBody.key.update({...body(f), ...at, vy: 0, crouch: false, grip: 0, downUntil: 0n, readyAt: 0n})
+    db.npc.key.update({...npc(f), x: Math.round(at.x), z: Math.round(at.z), health: 40}); free(f, change)
+  }
+  // A player who just stands somewhere, as one does who is reading something.
+  const stand = (i, at) => {
+    const who = tabs[i].sender, x = Math.round(at.x), z = Math.round(at.z)
+    db.player.identity.update({...db.player.identity.find(who), x, z}); db.explorer.identity.update({...db.explorer.identity.find(who), x, z})
+    db.motion.identity.update({...db.motion.identity.find(who), y: 0, vy: 0, crouch: false, grip: 0, ...at})
+  }
+  tabs.forEach((_, i) => stand(i, {x: 300 + 2 * i, z: 300}))
+  return {api, db, folk, npc, body, folkOf, run, put, free, stand, doors, from, inHall, CLEAR, solid, floor, box: [x0, x1, z0, z1], client: a, nav: require(out + '/check/nav.js'), now: () => clock}
+}
+
+{
+  const T = town('one'), {folk, body, folkOf, run, put, stand, doors, from, inHall} = T
+  assert.ok(doors.length === 1 && doors[0].length === 2, 'one door, two cells wide: ' + JSON.stringify(doors))
+  const [door] = doors, workers = folk('ember', 'worker'), purse = n => T.db.town.key.update({...T.db.town.key.find('alpha/ember'), gold: n, wood: n})
+  const [ins, outs] = [workers.slice(0, 4), workers.slice(4)]
+  const crowd = () => {
+    ins.forEach((f, i) => put(f, from(door[i % 2], -2 - (i >> 1)), {gold: 100}))
+    outs.forEach((f, i) => put(f, from(door[i % 2], 2 + (i >> 1))))
+  }
+
+  // ---- 1. In and out at once, by half a door ----
+  // Off to the side first, so that nobody is put into anybody.
+  workers.forEach((f, i) => put(f, {x: 200 + 2 * i, z: 200, y: 0}))
+  // Nothing to build with: those inside have to fetch some.
+  stand(0, door[0]); crowd(); purse(0)
+  const left = new Set(ins.map(f => f.key)), went = new Set(outs.map(f => f.key))
+  const time = run(60, () => {
+    for (const f of ins) if (!folkOf(f).gold) left.delete(f.key)
+    for (const f of outs) if (!inHall(body(f))) went.delete(f.key)
+    return !left.size && !went.size
+  })
+  assert.ok(!left.size && !went.size, 'all by within a minute, not yet: ' + JSON.stringify([...left, ...went].map(key => { const f = folkOf({key}), b = body({key}); return [key, f.job, f.at, b.x, b.z] })))
+  said.push('four in with loads and four out through one cell of doorway in ' + time + ' s')
+
+  // ---- 2. No way in at all ----
+  purse(9000); stand(0, {x: 300, z: 300}); workers.forEach((f, i) => put(f, {x: 200 + 2 * i, z: 200, y: 0}))
+  door.forEach((c, i) => stand(i, c))
+  ins.forEach((f, i) => put(f, from(door[i % 2], -2 - (i >> 1)), {gold: 100}))
+  const built = new Set(), total = () => [...T.db.townWork.iter()].filter(w => w.town === 'alpha/ember').reduce((n, w) => n + w.missing, 0), missing = total()
+  run(90, () => { for (const f of ins) if (folkOf(f).job === 'block') built.add(f.key); return false })
+  assert.ok(ins.every(f => folkOf(f).gold === 100), 'nobody gets in')
+  assert.ok(built.size >= 3 && total() < missing, 'they build meanwhile: ' + built.size)
+  door.forEach((c, i) => stand(i, {x: 300 + 2 * i, z: 300}))
+  const again = run(90, () => ins.every(f => !folkOf(f).gold))
+  assert.ok(ins.every(f => !folkOf(f).gold), 'in once it is free')
+  said.push('with nobody let in they build ' + (missing - total()) + ' blocks, and are in ' + again + ' s after')
+
+  // ---- 4. Pushed off the line ----
+  // Beside stairs, half over them, as going round somebody can leave one: their
+  // cell is the stairs' there and the floor they stand on is the next one's.
+  const ground = T.api.inside.sceneOf(T.client, 'alpha', true), {standAt} = T.nav, [x0, x1, z0, z1] = T.box
+  const edges = []
+  for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) for (const {hi, ramp} of ground.columns(x, z)?.spans ?? []) {
+    if (!ramp || standAt(ground, x, z, hi) !== undefined) continue
+    for (const k of [-1, 1]) {
+      const at = {x: x + k * 0.34 * Math.abs(ramp.dz) - 0.07 * ramp.dx, z: z + k * 0.34 * Math.abs(ramp.dx) - 0.07 * ramp.dz, y: hi}
+      if (standAt(ground, x + k * Math.abs(ramp.dz), z + k * Math.abs(ramp.dx), hi) === hi) edges.push(at)
+    }
+  }
+  assert.ok(edges.length, 'stairs with a floor beside them')
+  workers.forEach((f, i) => put(f, {x: 200 + 2 * i, z: 200, y: 0}))
+  put(workers[0], edges[0])
+  const down = () => body(workers[0]).y < edges[0].y - 2 && folkOf(workers[0]).job
+  const off = run(30, down)
+  assert.ok(down(), 'down and at work again: ' + JSON.stringify([edges[0], body(workers[0]), folkOf(workers[0]).job], (_, v) => typeof v === 'bigint' ? '' + v : v))
+  said.push('from the edge beside the stairs down in ' + off + ' s')
+}
+{
+  const T = town('two', pack => {
+    const t = pack.towns
+    t.start.built = 7
+    t.structures.hall.openings.push({...t.structures.hall.openings[0], side: 0, name: 'back'})
+    const {tiles} = t.tilesets.town, front = tiles.find(t => t.name === 'entrance'), [north, east, south, west] = front.sockets
+    tiles.push({...front, name: 'exit', sockets: [south, west, north, east]})
+    for (const town of t.towns) for (const u of town.units) if (u.creature.startsWith('ember') && u.role === 'soldier') u.cost = {gold: 80}
+  })
+  const {folk, npc, body, folkOf, run, put, stand, doors, from, inHall, solid, floor} = T
+  assert.ok(doors.length === 2 && doors.every(d => d.length === 2), 'a door on either side: ' + JSON.stringify(doors))
+  const workers = folk('ember', 'worker')
+  const aside = () => { [0, 1, 2, 3].forEach(i => stand(i, {x: 300 + 2 * i, z: 300})); workers.forEach((f, i) => put(f, {x: 200 + 2 * i, z: 200, y: 0})) }
+
+  // ---- 3. Another way in ----
+  for (const [shut, open] of [doors, [...doors].reverse()]) {
+    aside(); shut.forEach((c, i) => stand(i, c))
+    const four = workers.slice(0, 4), by = new Set()
+    four.forEach((f, i) => put(f, from(shut[i % 2], -2 - (i >> 1)), {gold: 100}))
+    const time = run(60, () => {
+      for (const f of four) if (open.some(c => Math.hypot(c.x - body(f).x, c.z - body(f).z) < 0.8)) by.add(f.key)
+      return four.every(f => !folkOf(f).gold)
+    })
+    assert.ok(four.every(f => !folkOf(f).gold), 'in by the other door')
+    assert.equal(by.size, 4)
+    said.push('round by the other door in ' + time + ' s')
+  }
+
+  // ---- 5. A foe in the door, and one behind its jamb ----
+  aside(); T.db.town.key.update({...T.db.town.key.find('alpha/ember'), warGold: 2000, warWood: 2000})
+  run(60, () => folk('ember', 'fighter').length)
+  const [fighter] = folk('ember', 'fighter'), [foe] = folk('tide', 'worker'), [cell, mate] = doors[0]
+  assert.ok(fighter, 'a soldier')
+  const never = {nextAt: T.now() + 9_000_000_000n}
+  for (const f of [...T.db.folk.iter()]) if (f.key !== fighter.key) T.db.folk.key.update({...folkOf(f), ...never})
+  const side = {x: cell.x - mate.x, z: cell.z - mate.z} // from the one cell of the door to the other's jamb
+  const behind = {x: cell.x + 0.65 * cell.dx + 0.9 * side.x, z: cell.z + 0.8 * cell.dz + 0.9 * side.z}
+  for (const [what, at, start] of [['in the door', cell, from(cell, -3)], ['behind its jamb', {...behind, y: cell.y}, from(cell, -1)]]) {
+    assert.ok(!solid(Math.round(at.x), at.y + 0.5, Math.round(at.z)), 'room ' + what)
+    put(fighter, start, {nextAt: T.now()}); put(foe, at, never)
+    let swings = 0, was = body(fighter).readyAt
+    const time = run(20, () => { const {readyAt} = body(fighter); if (readyAt > was) swings++; was = readyAt; return npc(foe).health < 40 })
+    const d = Math.hypot(body(fighter).x - body(foe).x, body(fighter).z - body(foe).z)
+    assert.ok(npc(foe).health < 40 && d >= T.CLEAR, what + ': hit from where they stand')
+    assert.equal(swings, 1, what + ': by the first swing')
+    said.push('a foe ' + what + ' hit from ' + d.toFixed(2) + ' off after ' + time + ' s')
+  }
+}
+console.log('PASS ' + said.join('; '))
