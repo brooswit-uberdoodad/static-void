@@ -21,7 +21,7 @@ namespace StaticVoid
         public Material masonry;
         /// One block was placed (Was 0), mended (Now higher), damaged or knocked
         /// out (Now 0), while this player was near. Not raised for what already
-        /// stood when they came.
+        /// stood when they came, nor for the floor laid with a building.
         public event Action<TownBlocks.Change> BlockChanged;
         /// A tree near this player fell, and left a stump at its cell.
         public event Action<int,int> TreeFelled;
@@ -86,7 +86,7 @@ namespace StaticVoid
             seen.UnionWith(cache.Keys);
             ShowTowns();
             if (!Application.isPlaying) while (remake.Count > 0) RemakeNext();
-            foreach (var c in changes) BlockChanged?.Invoke(c);
+            foreach (var c in changes) if (!c.Work.Blocks[c.Block].Laid) BlockChanged?.Invoke(c);
         }
 
         // Trees that fell since the last frame, or that stand again in a new world.

@@ -1041,6 +1041,15 @@ data, checked as the module loads (`towns.ts`, `TownsDef`):
   `order` they go up in. `ring` names the structures of the town's wall: gates
   over its two roads, corners, and runs between them. `former` lists the orders
   the game had before (below).
+* **What it stands on.** `road`, the `floor` object roads are laid with, and
+  `ground` (optional), the one every building's ground storey is laid with, in
+  the town's `paint`: a slab level with the ground on every cell the building
+  covers. It is no block of the blueprint. It costs nothing, nobody places or
+  breaks it, and it changes no height: `floorLaid` puts it down with the
+  building's first quarter of blocks and leaves it there once the building was
+  finished. Only the views send it, after the building's own blocks (a `full` of
+  0 marks it), so towns saved without it have it too
+  (`towns-floor.test.cjs`). Without `ground` the terrain is the floor.
 * **What it costs.** `blocks` gives every object a price in gold or wood and
   the blows it takes; `units` have a cost, a time, a building they are trained
   in, a role, and what they hold (`equipment`, or `gear` as a camp's units
