@@ -2978,7 +2978,7 @@ export const myWalljump = db.view({name:'my_walljump', public:true},
 // +z and -z; leaps goes up with each leap. What poses and sounds go by. NPCs whom
 // npc_motion_in_my_room leaves out are left out here.
 export const wallrideInMyRoom = db.view({name:'wallride_in_my_room', public:true},
-  t.array(t.row('Wallride', {key:t.string().primaryKey(), ride:t.u32(), wall:t.u32(), leaps:t.u32()})), ctx => {
+  t.array(t.row('WallrideInRoom', {key:t.string().primaryKey(), ride:t.u32(), wall:t.u32(), leaps:t.u32()})), ctx => {
     const self = Number(ctx.db.wallride.count()) ? ctx.db.player.identity.find(ctx.sender) : undefined;
     const rows = self ? [...ctx.db.wallride.iter()].filter(r => r.roomId === self.roomId) : [];
     if (!self || !rows.length) return [];
