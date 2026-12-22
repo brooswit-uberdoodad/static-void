@@ -557,9 +557,11 @@ function subscribeTimings(session: Session, current: () => boolean) {
 // Sprinting: fixed by the game's rules, sent whole whenever it arrives, like
 // the swing timings. An older server has no such view, so its players are never
 // told they can sprint and never send it a sprinting step it would refuse.
+// The generated client names a table after the view's export in
+// network/world/index.ts (sprintRulesView), not after its SQL name (sprint_rules).
 type SprintRow = { speed: number; recovery: bigint | number };
 type SprintTable = { iter(): Iterable<SprintRow>; onInsert(f: () => void): void; onDelete(f: () => void): void };
-const sprintTable = (session: Session) => (session.connection.db as unknown as { sprintRules?: SprintTable }).sprintRules;
+const sprintTable = (session: Session) => (session.connection.db as unknown as { sprintRulesView?: SprintTable }).sprintRulesView;
 function emitSprint(session: Session) {
   const table = sprintTable(session);
   if (!session.live() || !table) return;

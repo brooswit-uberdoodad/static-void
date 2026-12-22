@@ -7,7 +7,8 @@
 // strikes and attacks in frames marked initial, so nothing already over plays
 // again; a room nobody has fought in says so too, so its first swing is new.
 // What happens after that arrives in frames that aren't. The game's sprint comes
-// with them, unless the server is from before sprinting.
+// with them, unless the server is from before sprinting. The tables carry the
+// names in the overlay's own generated client.
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {pathToFileURL} from 'node:url'
@@ -34,6 +35,14 @@ program.emit()
 const {api, client, db} = require('./world/test-module.cjs')(out)
 const {createStaticVoidSpacetimeBridge: make} =
   await import(pathToFileURL(join(overlay, 'network/client/unity-bridge-adapter.js')))
+
+// The connection's tables, under the names the generated client really gives
+// them: a cast in the adapter hides a wrong one from the compiler, and a name
+// made up here would hide it from this test.
+const generated = [...readFileSync(join(overlay, 'network/client/index.js'), 'utf8')
+  .matchAll(/(\w+):\s*__table\(\{\s*name:\s*['"](\w+)['"]/g)].map(([, property, name]) => ({property, name}))
+assert(generated.some(t => t.name === 'sprint_rules'), 'the generated client has the sprint_rules view')
+for (const t of generated) assert.equal(typeof api[t.property], 'function', 'the module exports the view behind ' + t.property)
 
 globalThis.location = {protocol: 'https:', host: 'fixture.invalid', pathname: '/fixture'}
 let micros = 1_000_000n
@@ -66,10 +75,7 @@ function connection(name, older) {
   const reducers = {joinRoom: async args => { await new Promise(r => setTimeout(r, 0)); return call(api.joinRoom)(args) }}
   const conn = {
     ctx, reducers,
-    db: {playersInMyRoom: table(api.playersInMyRoom), entityInMyRoom: table(api.entityInMyRoom),
-         motionInMyRoom: table(api.motionInMyRoom), myChunks: table(api.myChunks), myPosition: table(api.myPosition),
-         projectilesInMyRoom: table(api.projectilesInMyRoom), swingsInMyRoom: table(api.swingsInMyRoom), strikesInMyRoom: table(api.strikesInMyRoom),
-         attacksInMyRoom: table(api.attacksInMyRoom), ...(older ? {} : {sprintRules: table(api.sprintRulesView)})},
+    db: Object.fromEntries(generated.filter(t => !(older && t.name === 'sprint_rules')).map(t => [t.property, table(api[t.property])])),
     subscriptionBuilder() {
       let applied, ended = false
       const b = {onApplied(f) { applied = f; return b }, onError() { return b },
