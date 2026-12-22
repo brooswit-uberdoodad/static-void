@@ -67,6 +67,7 @@ on:
       deploy: {type: boolean, default: true}
       staging-tailscale-tag: {type: string, default: "tag:ci", description: "Tailscale tag of the staging job's OIDC federated identity"}
       staging-check: {type: string, default: "", description: "If set (public or private), the staging environment's DEPLOY_CHECK must equal it or staging stops before connecting"}
+      staging-guard: {type: boolean, default: false, description: "Only let a build that contains the live staging build replace it: the staging job reads the live commit from https://STAGING-HOST/ and the server, and an older build ends as superseded, not staged. Turn it on after the first staging deploy"}
       smoke-host: {type: string, default: "", description: "If set (a name under .test whose first label is the database), run the deploy-free two-player browser smoke on it before staging; staging needs it to pass"}
       engine-commit: {type: string, default: "", description: "For a check only (deploy must be false): build the game against this Static Void commit instead of the one its engine-lock names"}
       engine-lock: {type: string, default: "", description: "With engine-commit: the game's lock file (JSON with a 40-hex commit) whose commit, there and in Packages/manifest.json, engine-commit replaces"}
@@ -153,6 +154,8 @@ jobs:
           done
       - uses: actions/upload-artifact@v6
         with: {name: server-packages, path: build/server-packages, if-no-files-found: error}
+      - name: Test the staging guard (no deploy)
+        run: node .static-void-ci/ci/deploy/staging-guard.test.mjs
 
   # Unity credentials come only from the caller's unity-build environment, and
   # only main pushes or manual runs on main reach it.
@@ -317,7 +320,9 @@ jobs:
     environment: {name: staging, url: "https://${{ inputs.staging-host }}/"}
     # Only what the deploy needs: read the code, and an OIDC token for Tailscale.
     permissions: {contents: read, id-token: write}
-    concurrency: {group: "static-void-staging-${{ github.repository }}", cancel-in-progress: false}
+    # The one lock for writing staging. queue: max keeps every waiting build in
+    # line; by default a late older build would cancel a newer one that waits.
+    concurrency: {group: "static-void-staging-${{ github.repository }}", cancel-in-progress: false, queue: max}
     runs-on: ubuntu-24.04
     env:
       LINODE_HOST: ${{ secrets.LINODE_HOST }}
@@ -381,6 +386,24 @@ jobs:
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
           printf '%s\n' "$KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
           printf '%s\n' "$HOST_KEY" > ~/.ssh/known_hosts && chmod 600 ~/.ssh/known_hosts
+      # Last thing before the deploy, inside this job's lock: the deploy is one
+      # server command that publishes the module and then switches the landing
+      # page, so this comes before both. If it can't tell, the job stops here.
+      - name: Compare with the build live on staging
+        id: guard
+        if: inputs.staging-guard
+        env: {GITHUB_TOKEN: "${{ github.token }}", SITE: "${{ inputs.staging-host }}"}
+        run: node engine/ci/deploy/staging-guard.mjs "$SITE"
+      # A superseded build fails here on purpose. Production takes any successful
+      # main run of a commit, so a run that never staged its build must not be one.
+      - name: Superseded by a newer live build, not staged
+        if: inputs.staging-guard && steps.guard.outputs.decision != 'deploy'
+        env: {LIVE: "${{ steps.guard.outputs.live }}"}
+        run: |
+          text="Staging already runs $LIVE, which contains $GITHUB_SHA. Nothing was deployed, and this run can't be released."
+          echo "::error title=Superseded, not staged::$text"
+          printf '### Superseded, not staged\n\n%s\n' "$text" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
       - name: Deploy staging
         run: engine/ci/deploy/ship.sh
       - name: Check staging

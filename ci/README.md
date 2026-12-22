@@ -39,6 +39,8 @@ jobs:
       staging-tailscale-tag: tag:my-game-ci
       # Optional: the deploy-free browser smoke; its first label names the database.
       smoke-host: my-game-smoke.test
+      # From the second staging deploy on: never replace a newer staging build.
+      staging-guard: true
       engine-ref: <commit>
 ```
 
@@ -105,6 +107,20 @@ landing page links to that release.
   `staging-check` input; production defaults to `public`. Before it connects,
   the staging job checks that `DEPLOY_CHECK`, the Tailscale identity and the
   SSH settings are all present, and stops without deploying if any is missing.
+- `deploy/staging-guard.mjs` runs when the caller sets `staging-guard: true`:
+  last thing before the staging deploy, inside the staging job's lock, it reads
+  the live commit from the public landing page, has the server confirm it
+  (`ship.sh verify`) and asks GitHub how the candidate relates to it. The live
+  build or a descendant deploys, whatever newer commits are still building. An
+  ancestor is superseded: nothing is published, the landing page stays, and the
+  job fails at the step "Superseded by a newer live build, not staged", so the
+  run isn't a successful main build and can't be released. If the live commit
+  can't be read or confirmed, or neither commit contains the other, the job
+  fails without deploying. A site with no landing page yet has nothing to
+  compare with, so turn it on after the first staging deploy. A re-run uses
+  the workflow of its own commit, so runs from before the guard don't have it.
+  `deploy/staging-guard.test.mjs` tests it with the real receiver and no
+  deploy, in every build.
 - `landing.mjs` writes the landing page.
 - `smoke/run.sh` is the deploy-free two-player browser smoke (`serve.mjs`
   is its HTTPS origin, `smoke.mjs` the browsers).
