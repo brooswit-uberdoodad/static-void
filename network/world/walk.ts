@@ -147,12 +147,14 @@ export function cellOf(v:number) { return Math.floor(v + 0.5); }
 // no Slopes and everything here walks as before. A walker is always in the cell
 // under its centre, so that is what the rule goes by: its footprint may lean
 // over a slope as it leans over nothing else, and never wedges on one.
-// Between two cells where either is steep, a walker only goes down, or off a
-// slope's foot onto level ground no higher: walking or in the air, so a jump
-// gains nothing on a slope either. Standing on a steep
+// Between two cells where either is steep, a walker never goes up: walking or
+// in the air, so a jump gains nothing on a slope either. Standing on a steep
 // cell it slides down it, whatever it is doing: input only steers, half as
-// strongly, and it can't jump until it is off. The ground of a tower or a
-// town, and a stump, is level and has its own surfaces, so it is never steep.
+// strongly, and it can't jump until it is off. A steep cell with nothing lower
+// beside it is a slope's foot and holds it; where ground was levelled up to a
+// bank, that is the way along the bank, so it is walked like the level ground
+// it is as high as. The ground of a tower or a town, and a stump, is level and
+// has its own surfaces, so it is never steep.
 /** The ground at a cell: its height, and whether it is too steep to stand on.
  * undefined: not known (its chunk isn't loaded, which holds a walker anyway). */
 export type Grade = {y:number, steep:boolean} | undefined;
@@ -165,16 +167,14 @@ export function sheer(slopes:Slopes, columns:Columns, k:number, j:number) {
 }
 
 /** The way a steep cell slides, as a unit direction: toward the lower
- * neighbours it could go to, the further down the more, and toward level
- * ground as high as it is. undefined: this cell
- * holds a walker, being level enough or the bottom of a pit. */
+ * neighbours it could go to, the further down the more. undefined: this cell
+ * holds a walker, being level enough, a slope's foot or the bottom of a pit. */
 export function downhill(slopes:Slopes, columns:Columns, solid:Solid, k:number, j:number):{x:number, z:number} | undefined {
   if (!sheer(slopes, columns, k, j)) return undefined;
   const y = slopes(k, j)!.y;
   const drop = (a:number, b:number) => {
     const g = slopes(a, b);
-    if (!g || g.y > y || (g.y === y && sheer(slopes, columns, a, b)) || solid(a, b) || !fits(columns, k, j, 0, a, b)) return 0;
-    return Math.max(y - g.y, EDGE);
+    return g && g.y < y && !solid(a, b) && fits(columns, k, j, 0, a, b) ? y - g.y : 0;
   };
   const e = drop(k + 1, j), w = drop(k - 1, j), n = drop(k, j + 1), s = drop(k, j - 1);
   const dx = e >= w ? e : -w, dz = n >= s ? n : -s;
@@ -189,9 +189,10 @@ export function bars(slopes:Slopes, columns:Columns, solid:Solid, f:number, k:nu
   if (!a || !b || (!a.steep && !b.steep)) return false;
   const on = columns(k, j), from = !!a.steep && !on;
   if (!from && !(b.steep && !columns(k2, j2))) return false;
-  if (b.y < (on ? Math.max(a.y, f) : a.y) || (from && b.y === a.y && !sheer(slopes, columns, k2, j2))) return false;
-  // Out of a pit it may climb any way it can.
-  return !from || !!downhill(slopes, columns, solid, k, j);
+  if (b.y <= (on ? Math.max(a.y, f) : a.y)) return false;
+  // Out of a pit, with no way on that isn't up, it may climb any way it can.
+  const out = (c:number, d:number) => { const g = slopes(c, d); return !!g && g.y <= a.y && !solid(c, d) && fits(columns, k, j, 0, c, d); };
+  return !from || out(k + 1, j) || out(k - 1, j) || out(k, j + 1) || out(k, j - 1);
 }
 
 // How far a walker gets along one axis before a slope bars its centre. x and z
@@ -201,6 +202,12 @@ function reach(slopes:Slopes, columns:Columns, solid:Solid, f:number, x:number, 
   if (!bars(slopes, columns, solid, f, cellOf(x), cellOf(z), k, j)) return to;
   const from = along === 'x' ? x : z, c = along === 'x' ? k : j;
   return to > from ? Math.max(from, c - 0.5 - EDGE) : Math.min(from, c + 0.5);
+}
+
+// Half a step from v toward the middle of its cell.
+function inward(v:number) {
+  const c = cellOf(v), s = STEP / 2;
+  return c > v ? Math.min(c, v + s) : Math.max(c, v - s);
 }
 
 export function quantize(v:number) { return Math.floor(v * GRID + 0.5) / GRID; }
@@ -258,7 +265,9 @@ export function climb(x:number, z:number, y:number, mx:number, mz:number, solid:
   const zs:Solid = columns ? (a, c) => solid(c, a) || !fits(columns, nx, z, y, c, a, h) : (a, c) => solid(c, a);
   let nz = axis(z, nx, dz, zs);
   if (slopes) nz = reach(slopes, columns ?? FLAT, solid, y, nx, z, nx, nz, 'z');
-  const qx = quantize(nx), qz = quantize(nz);
+  let qx = quantize(nx), qz = quantize(nz);
+  // Sliding, but caught on the corner of something beside the way down: in toward the middle of the cell, clear of it.
+  if (down && qx === x && qz === z) { qx = quantize(inward(x)); qz = quantize(inward(z)); }
   return {x:qx, z:qz, y:columns ? settle(columns, x, z, y, qx, qz, h) : y};
 }
 

@@ -62,16 +62,26 @@ namespace StaticVoid
         /// The cell a position stands in: cells are centred on whole numbers.
         public static int CellOf(double v) { return (int)Math.Floor(v + .5); }
 
+        // walk.ts inward: half a step from v toward the middle of its cell.
+        static double Inward(double v)
+        {
+            double c = CellOf(v), s = Step / 2;
+            return c > v ? Math.Min(c, v + s) : Math.Max(c, v - s);
+        }
+
         public static double Quantize(double v) { return Math.Floor(v * Grid + .5) / Grid; }
 
-        /// The steepness of a cell of ground, as survey.ts surfaceOf: its corner's
-        /// height and those a cell east and north of it, against how much the
-        /// ground may rise over one cell (0: it may rise as it likes).
-        public static bool TooSteep(float corner, float east, float north, double steep)
+        /// Whether a square of ground is too steep, as survey.ts tooSteep: the heights
+        /// of its corner, of those a cell east and north of it and of the far one, as
+        /// the two triangles it is drawn as (StreamedWorld.Surface), against how much
+        /// the ground may rise over one cell (0: it may rise as it likes).
+        public static bool TooSteep(float corner, float east, float north, float far, double steep)
         {
-            double e = (double)east - corner, n = (double)north - corner;
-            return steep > 0 && e * e + n * n > steep * steep;
+            return steep > 0 && (Rises((double)east - corner, (double)far - east, steep) ||
+                Rises((double)far - north, (double)north - corner, steep));
         }
+
+        static bool Rises(double dx, double dz, double steep) { return dx * dx + dz * dz > steep * steep; }
 
         // walk.ts sheer.
         static bool Sheer(Func<int, int, WalkGrade> slopes, Func<int, int, WalkColumn> columns, int k, int j)
@@ -80,9 +90,8 @@ namespace StaticVoid
         }
 
         /// The way a steep cell slides (walk.ts downhill): toward the lower
-        /// neighbours it could go to, the further down the more, and toward
-        /// level ground as high as it is. False: this
-        /// cell holds a walker, being level enough or the bottom of a pit.
+        /// neighbours it could go to, the further down the more. False: this cell
+        /// holds a walker, being level enough, a slope's foot or the bottom of a pit.
         public static bool Downhill(Func<int, int, WalkGrade> slopes, Func<int, int, WalkColumn> columns,
             Func<int, int, bool> solid, int k, int j, out double dx, out double dz)
         {
@@ -103,9 +112,20 @@ namespace StaticVoid
             double y, int k, int j, int a, int b)
         {
             var g = slopes(a, b);
-            if (!g.Known || g.Y > y || (g.Y == y && Sheer(slopes, columns, a, b)) || solid(a, b) ||
-                (columns != null && !Fits(columns, k, j, 0, a, b))) return 0;
-            return Math.Max(y - g.Y, Edge);
+            return g.Known && g.Y < y && Open(columns, solid, k, j, a, b) ? y - g.Y : 0;
+        }
+
+        static bool Open(Func<int, int, WalkColumn> columns, Func<int, int, bool> solid, int k, int j, int a, int b)
+        {
+            return !solid(a, b) && (columns == null || Fits(columns, k, j, 0, a, b));
+        }
+
+        // Whether a walker on open ground at y in one cell can go on into the next without going up.
+        static bool Out(Func<int, int, WalkGrade> slopes, Func<int, int, WalkColumn> columns, Func<int, int, bool> solid,
+            double y, int k, int j, int a, int b)
+        {
+            var g = slopes(a, b);
+            return g.Known && g.Y <= y && Open(columns, solid, k, j, a, b);
         }
 
         // walk.ts bars: whether a slope keeps a walker, feet at f, out of the next cell.
@@ -117,9 +137,9 @@ namespace StaticVoid
             if (!a.Known || !b.Known || (!a.Steep && !b.Steep)) return false;
             bool on = columns != null && columns(k, j) != null, from = a.Steep && !on;
             if (!from && !(b.Steep && (columns == null || columns(k2, j2) == null))) return false;
-            if (b.Y < (on ? Math.Max(a.Y, f) : a.Y) || (from && b.Y == a.Y && !Sheer(slopes, columns, k2, j2))) return false;
-            double dx, dz;
-            return !from || Downhill(slopes, columns, solid, k, j, out dx, out dz);
+            if (b.Y <= (on ? Math.Max(a.Y, f) : a.Y)) return false;
+            return !from || Out(slopes, columns, solid, a.Y, k, j, k + 1, j) || Out(slopes, columns, solid, a.Y, k, j, k - 1, j) ||
+                Out(slopes, columns, solid, a.Y, k, j, k, j + 1) || Out(slopes, columns, solid, a.Y, k, j, k, j - 1);
         }
 
         // walk.ts reach: how far along one axis before a slope bars the centre.
@@ -305,6 +325,8 @@ namespace StaticVoid
             if (slopes != null) nz = Reach(slopes, columns, solid, y0, nx, z0, nx, nz, false);
             x = Quantize(nx);
             z = Quantize(nz);
+            // Sliding, but caught on the corner of something beside the way down.
+            if (down && x == x0 && z == z0) { x = Quantize(Inward(x0)); z = Quantize(Inward(z0)); }
             if (columns != null) y = Settle(columns, x0, z0, y0, x, z, h);
         }
 

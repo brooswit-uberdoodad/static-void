@@ -2,8 +2,9 @@
 // walk.ts on its own over hand-made and random ground, then the module's real
 // reducers on in-memory tables, on hilly ground, for a player and for an NPC of
 // a camp:
-//   1. nobody gets up a slope: walking, sprinting, jumping, holding jump or a
-//      cell at a time; along its foot they walk on;
+//   1. steep is what the client draws steep: either triangle of a square;
+//      nobody gets up it: walking, sprinting, jumping, holding jump or a cell at
+//      a time; along its foot they walk on, and out of a door that opens on one;
 //   2. whoever is on one slides down it, with nothing asked for, against it or
 //      across it, and can't jump until they are off; the bottom of a pit holds
 //      them and lets them out;
@@ -45,7 +46,7 @@ function build(name, change) {
 }
 const steep = build('steep', {steep: LIMIT}), {walk} = steep.on()
 const nav = require(steep.out + '/check/nav.js')
-const {move, climb, reseat, sheer, downhill, bars, cellOf, clinging, quantize, JUMP, DUCK, HOLD, SPRINT, STEP, RADIUS, TICK_SECONDS, TICK_MICROS} = walk
+const {tooSteep} = steep.on().survey, {move, climb, reseat, sheer, downhill, bars, cellOf, clinging, quantize, JUMP, DUCK, HOLD, SPRINT, STEP, RADIUS, TICK_SECONDS, TICK_MICROS} = walk
 
 // ---- walk.ts on its own ----
 const cases = [], BOX = 14, none = () => false, open = () => undefined
@@ -56,7 +57,7 @@ function land(height) {
   const slopes = (x, z) => {
     if (Math.abs(x) > BOX || Math.abs(z) > BOX) return undefined
     const key = x * 100 + z
-    if (!known.has(key)) { const e = h(x + 1, z) - h(x, z), n = h(x, z + 1) - h(x, z); known.set(key, {y: h(x, z), steep: e * e + n * n > LIMIT * LIMIT}) }
+    if (!known.has(key)) known.set(key, {y: h(x, z), steep: tooSteep(h(x, z), h(x + 1, z), h(x, z + 1), h(x + 1, z + 1), LIMIT)})
     return known.get(key)
   }
   return {slopes, height: h}
@@ -65,7 +66,7 @@ function land(height) {
 function run(ground, start, inputs, {solid = none, columns = open, plain = false} = {}) {
   const lines = ['case', 'hands 1', 'sprint ' + SPEED * TICK_SECONDS, 'steep ' + LIMIT]
   for (let x = -BOX; x <= BOX; x++) for (let z = -BOX; z <= BOX; z++) {
-    lines.push('g ' + [x, z, ground.height(x, z), ground.height(x + 1, z), ground.height(x, z + 1)].join(' '))
+    lines.push('g ' + [x, z, ground.height(x, z), ground.height(x + 1, z), ground.height(x, z + 1), ground.height(x + 1, z + 1)].join(' '))
     if (solid(x, z)) lines.push('b ' + x + ' ' + z)
     const c = columns(x, z)
     if (c) { lines.push('col ' + x + ' ' + z + ' ' + c.base); for (const s of c.spans) lines.push('sp ' + [x, z, s.lo, s.hi].join(' ')) }
@@ -85,45 +86,80 @@ function run(ground, start, inputs, {solid = none, columns = open, plain = false
     // Along one axis at a time, a step to or from a slope is a step down.
     const k2 = cellOf(w.x), j2 = cellOf(w.z)
     if (k2 !== k && j2 !== j || k2 === k && j2 === j || clinging(was.grip)) continue
-    if (sheer(slopes, columns, k2, j2) && !sheer(slopes, columns, k, j) && !columns(k, j)) assert.ok(slopes(k2, j2).y < slopes(k, j).y, 'onto a slope only from above')
-    if (sliding) assert.ok(slopes(k2, j2).y < slopes(k, j).y || (slopes(k2, j2).y === slopes(k, j).y && !sheer(slopes, columns, k2, j2)), 'a slope is only gone down')
+    if (sheer(slopes, columns, k2, j2) && !sheer(slopes, columns, k, j) && !columns(k, j)) assert.ok(slopes(k2, j2).y <= slopes(k, j).y, 'nobody goes up onto a slope')
+    if (sliding) assert.ok(slopes(k2, j2).y <= slopes(k, j).y, 'a slope is never gone up')
   }
   cases.push(lines.join('\n'))
   return track
 }
 const repeat = (n, input) => Array.from({length: n}, () => input)
-// Level to x 3, up 1.5 a cell to x 8, level from there.
+{
+  // Steep by the slope of the ground as it is drawn, taken off StreamedWorld.TryGround's triangles at a point in each.
+  const drawn = ([a, e, n, f]) => {
+    const y = (x, z) => z >= x ? a + z * (n - a) + x * (f - n) : a + x * (e - a) + z * (f - e), d = 1 / 64
+    return [[0.75, 0.25], [0.25, 0.75]].some(([x, z]) => Math.hypot(y(x + d, z) - y(x, z), y(x, z + d) - y(x, z)) / d > LIMIT)
+  }
+  for (const [corners, is] of [[[0, 0, 0, 0], false], [[0, 0, 0, 3], true], [[3, 0, 0, 0], true], [[0, 1.5, 1.5, 0], true], // only the far corner, only the near one, a saddle
+    [[0, 0.875, 0.875, 0.875], false], [[0, 0.875, 0.875, 1.75], true],   // both edges at once are over the limit, which neither triangle need be
+    [[0, 1.5, 0, 0], true], [[0, 0, 1.5, 0], true], [[0, 1.5, 0, 1.5], true]]) {
+    assert.equal(tooSteep(...corners, LIMIT), is, 'steep: ' + corners)
+    assert.equal(drawn(corners), is, 'as drawn: ' + corners)
+  }
+  let seed = 3, both = [0, 0]
+  const random = () => (seed = Math.imul(seed, 1103515245) + 12345 & 0x7fffffff) / 0x7fffffff
+  for (let i = 0; i < 20000; i++) {
+    const corners = Array.from({length: 4}, () => Math.round(random() * 192) / 64), is = tooSteep(...corners, LIMIT)
+    assert.equal(is, drawn(corners), 'steep as drawn: ' + corners); both[+is]++
+  }
+  assert.ok(both.every(n => n > 1000), 'some of each: ' + both)
+  // A single corner pushed up in a field: nobody walks up the square that leads to it cornerwise either.
+  const peak = land((x, z) => x === 4 && z === 4 ? 3 : 0)
+  assert.ok(sheer(peak.slopes, open, 3, 3) && !sheer(peak.slopes, open, 2, 2))
+  assert.ok(run(peak, {x: 0, z: 0}, repeat(60, [1000, 1000])).every(w => cellOf(w.x) !== 4 || cellOf(w.z) !== 4), 'not up a peak from its corner')
+}
+// Level to x 3, up 1.5 a cell to x 8, level from there. The cell at 3 is its foot: as high as the level, and as far as anybody gets.
 const bank = land(x => 1.5 * Math.min(5, Math.max(0, x - 3)))
 {
   // Up it, however hard: the centre stays on the level.
   for (const [what, inputs] of [['walking', repeat(40, [1000, 0])], ['sprinting', repeat(30, [1000, 0, SPRINT])], ['at a slant', repeat(40, [900, 435])],
     ['jumping', repeat(60, [1000, 0, JUMP | HOLD])], ['sprinting and jumping', repeat(60, [1000, 0, SPRINT | JUMP | HOLD])], ['crouched', repeat(60, [1000, 0, DUCK])]]) {
     const to = run(bank, {x: 0, z: -5}, inputs), last = to.at(-1)
-    assert.ok(to.every(w => w.x < 2.5) && last.x > 2.49, what + ' stops at the foot: ' + last.x)
+    assert.ok(to.every(w => w.x < 3.5) && last.x > 3.49, what + ' stops at the foot: ' + last.x)
     if (inputs[0][1]) assert.ok(last.z > -2, 'and goes on along it: ' + last.z)
     held++
   }
-  assert.ok(run(bank, {x: 0, z: 0}, repeat(30, [1000, 0]), {plain: true}).at(-1).x < 2.5)
+  assert.ok(run(bank, {x: 0, z: 0}, repeat(30, [1000, 0]), {plain: true}).at(-1).x < 3.5)
   // Off the top: down all of it, at a walk and no faster.
   const off = run(bank, {x: 9, z: 0}, repeat(60, [-1000, 0]))
   assert.ok(off.at(-1).x < 0 && off.every((w, i) => !i || off[i - 1].x - w.x <= STEP + 1 / 1024))
   // Put down in the middle, by either call: down to the foot, asked for nothing, and there they stay.
   for (const plain of [false, true]) {
     const down = run(bank, {x: 6.2, z: 0.1}, repeat(60, [0, 0]), {plain}), rest = down.at(-1)
-    assert.ok(rest.x < 2.5 && rest.x > 2 && rest.x === down.at(-2).x && Math.abs(rest.z - 0.1) < 1 / 1024, 'slides to the foot: ' + rest.x)
+    assert.ok(rest.x < 3.5 && rest.x > 3 && rest.x === down.at(-2).x && Math.abs(rest.z - 0.1) < 1 / 1024, 'slides to the foot: ' + rest.x)
     assert.deepEqual(down.map(w => w.x), down.map(w => w.x).sort((a, b) => b - a), 'without ever stopping or turning')
   }
   // Pushing up it all the while saves nobody; pushing along it steers, where that way is lower too.
-  for (const act of [0, SPRINT, JUMP | HOLD, DUCK]) assert.ok(run(bank, {x: 7, z: 0}, repeat(60, [1000, 0, act])).slice(35).every(w => w.x < 2.5), 'no holding on')
+  for (const act of [0, SPRINT, JUMP | HOLD, DUCK]) assert.ok(run(bank, {x: 7, z: 0}, repeat(60, [1000, 0, act])).slice(35).every(w => w.x < 3.5), 'no holding on')
   const tilted = land((x, z) => 1.5 * Math.min(5, Math.max(0, x - 3)) - 0.2 * z), across = run(tilted, {x: 7, z: -5}, repeat(20, [0, 1000]))
   assert.ok(across.at(-1).x < 5 && across.at(-1).z > -4, 'steers as it slides: ' + [across.at(-1).x, across.at(-1).z])
   for (let i = 1; i < 20; i++) assert.ok(Math.hypot(across[i].x - across[i - 1].x, across[i].z - across[i - 1].z) <= STEP + 1 / 1024, 'a slide is a walk long')
   // A jump from the top over it lands on it and slides on.
   const leap = run(bank, {x: 8.4, z: 0}, [[-1000, 0, JUMP], ...repeat(8, [-1000, 0]), ...repeat(60, [0, 0])])
-  assert.ok(leap.some(w => w.vy) && leap.at(-1).x < 2.5)
+  assert.ok(leap.some(w => w.vy) && leap.at(-1).x < 3.5)
   // A wall across the slope holds them there: nothing lower to go to, so they may walk along it, and slide on from its end.
   const caught = run(bank, {x: 6, z: 0}, [...repeat(30, [0, 0]), ...repeat(90, [0, 1000])], {solid: (x, z) => x === 5 && Math.abs(z) < 3})
-  assert.ok(caught[30].x > 5.5 && caught.at(-1).x < 2.5, 'a wall holds them, and lets them round it: ' + [caught[30].x, caught.at(-1).x])
+  assert.ok(caught[30].x > 5.5 && caught.at(-1).x < 3.5, 'a wall holds them, and lets them round it: ' + [caught[30].x, caught.at(-1).x])
+  // Ground levelled right up to a bank, and a house on it whose only door is on that side: out along the bank's foot,
+  // on foot and by the ways the finder gives, and never up it.
+  const wall = (x, z) => Math.abs(x) <= 2 && z >= -2 && z <= 2 && !(Math.abs(x) < 2 && Math.abs(z) < 2) && !(x === 2 && z === 0)
+  const out = run(bank, {x: 0, z: 0}, [...repeat(20, [1000, 0]), ...repeat(20, [0, 1000]), ...repeat(30, [-1000, 0])], {solid: wall})
+  assert.ok(out.every(w => w.x < 3.5) && out.at(-1).x < -1, 'out of the door and away: ' + [out.at(-1).x, out.at(-1).z])
+  const inside = (x, z) => Math.abs(x) < 12 && Math.abs(z) < 12, house = {columns: open, solid: wall, slopes: bank.slopes}
+  for (const [from, to] of [[[0, 0], [-5, 0]], [[-5, 0], [0, 0]]]) {
+    const way = nav.findPath(house, {x: from[0], z: from[1], y: 0}, [{x: to[0], z: to[1], y: 0}], {inside, limit: 6000})
+    assert.ok(way && way.every(l => l.x <= 3), 'a way through the door')
+  }
+  assert.ok(!nav.findPath(house, {x: 0, z: 0, y: 0}, [{x: 9, z: 0, y: 0}], {inside, limit: 6000}), 'and none up the bank')
   // A floor laid over it is a floor: the same height all over, and walked on.
   const deck = run(bank, {x: 2, z: 0, y: 0}, repeat(60, [1000, 0]), {columns: (x, z) => x >= 2 && x <= 9 && Math.abs(z) < 3 ? {base: 0, spans: []} : undefined})
   assert.ok(deck.at(-1).x > 8)
@@ -262,7 +298,7 @@ const E = g.npc('ember'), P = g.player, T = g.npc('tide')
     const way = nav.findPath(ground, from, [to], {inside, limit: 6000}), before = nav.findPath(plain, from, [to], {inside, limit: 6000})
     if (!way) continue
     ways++
-    assert.ok(way.every(l => !sheer(s.slopes, s.columns, l.x, l.z)), 'no way goes over a slope')
+    assert.ok(way.every(l => !downhill(s.slopes, s.columns, s.solid, l.x, l.z)), 'no way goes over a slope')
     if (way.length > before.length || before.some(l => sheer(s.slopes, s.columns, l.x, l.z))) longer++
   }
   assert.ok(ways > 20 && longer > 5, 'routes: ' + [ways, longer])

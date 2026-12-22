@@ -1577,22 +1577,25 @@ one rule for players and NPCs, in the same ticks they already walk by
 (`walk.ts` `Slopes`, `downhill`, `bars`):
 
 * **Nobody goes up it.** Where either of two cells is too steep, a walker's
-  middle only crosses to lower ground, or off a slope's foot onto level ground.
+  middle only crosses to ground as low or lower.
   That holds walking, sprinting, jumping, for a push from a hit and for the
   cardinal step, so there is no hopping up a cliff.
 * **Whoever is on it slides down**, at walking speed and with no key held. Keys
   steer at half strength; there is no jumping or climbing until they are off. An
-  NPC slides before it does anything else on its turn. A cell with no way down
-  (a wall across the slope, the bottom of a hollow) holds them, and lets them
-  leave by any side.
+  NPC slides before it does anything else on its turn. A cell with nothing lower
+  beside it holds them: the foot of a bank, walked along like the level ground
+  it is as high as (so a bank against a levelled doorway doesn't shut it), or the
+  bottom of a hollow. Only a hollow with no way on but up lets them climb out.
 * **No route goes over it** (`nav.ts` `Ground.slopes`), but for the way down
-  from it, and nobody is placed on it: joins, waves and what a town sends out
+  from it and along a foot, and nobody is placed on it: joins, waves and what a town sends out
   take the nearest ground that is level enough.
 * **What was levelled is level**: ground under a `flatten`, a tower, a town's
   blocks or a stump is never steep.
 
-The steepness of a cell is its own corner's height against those one cell east
-and north, from the chunk's `heights`. Payloads carry the number as `steep`
+A cell is too steep when either of the two triangles its square is drawn as is
+(`survey.ts` `tooSteep`): its own corner's height, those one cell east and north
+and the far one, from the chunk's `heights`, split from the first to the far one
+as `StreamedWorld` draws and measures it. Payloads carry the number as `steep`
 right after `seed`, and the client works out the same cells from it
 (`StreamedWorld.Slope`) and predicts the slide with the same arithmetic
 (`StaticVoidWalk`, checked tick for tick by `tools/world/WalkParity.cs`).

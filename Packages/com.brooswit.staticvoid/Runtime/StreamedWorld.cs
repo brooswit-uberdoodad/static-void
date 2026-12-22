@@ -326,7 +326,7 @@ namespace StaticVoid
             if (!heights.TryGetValue(key, out var h)) return default;
             int n = (z - key.y*Size)*(Size+1) + (x - key.x*Size);
             var grade = new WalkGrade { Known = true, Y = h[n] };
-            if (steepest <= 0 || !StaticVoidWalk.TooSteep(h[n], h[n+1], h[n+Size+1], steepest)) return grade;
+            if (steepest <= 0 || !StaticVoidWalk.TooSteep(h[n], h[n+1], h[n+Size+1], h[n+Size+2], steepest)) return grade;
             grade.Steep = true;
             if (towers.TryGetValue(key, out var t) && t.regions != null)
                 foreach (var r in t.regions) if (r.Contains(x, z)) grade.Steep = false;

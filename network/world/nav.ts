@@ -11,7 +11,7 @@
 // steer() turns the path back into that input one tick at a time. Nothing here
 // moves anybody: a path is only ever walked by walk.ts, so a wrong path gets a
 // character stuck and replanned, never through a wall. Pure and deterministic.
-import {BODY, DUCK, HOLD, INPUT_SCALE, JUMP, STEP, STEP_DOWN, STEP_UP, bars, clinging, footing, sheer, topOf,
+import {BODY, DUCK, HOLD, INPUT_SCALE, JUMP, STEP, STEP_DOWN, STEP_UP, bars, clinging, downhill, footing, sheer, topOf,
   type Columns, type Slopes, type Solid, type Span, type Walker} from './walk';
 
 export type Node = {x: number, z: number, y: number};
@@ -60,12 +60,15 @@ function visitFrom(g: Ground, n: Node, hands: boolean, visit: (x: number, z: num
   const on = here && footing(here, n.y, n.x, n.z);
   if (on && on.at === -2) return;
   const flat = [false, false, false, false], {slopes} = g;
-  // Nobody sets foot on a slope. One who is on it already may go down it.
+  // Nobody sets foot on a slope, but for along its foot where that is as high as
+  // they are and holds them. One who is on it already may go down it.
   const slid = !!slopes && sheer(slopes, g.columns, n.x, n.z);
+  const slips = (x: number, z: number) => sheer(slopes!, g.columns, x, z) &&
+    (slopes!(x, z)!.y !== slopes!(n.x, n.z)?.y || !!downhill(slopes!, g.columns, g.solid, x, z));
   way.forEach(([dx, dz], s) => {
     const x = n.x + dx, z = n.z + dz;
     if (g.solid(x, z)) return;
-    if (slopes && ((!slid && sheer(slopes, g.columns, x, z)) || bars(slopes, g.columns, g.solid, n.y, n.x, n.z, x, z))) return;
+    if (slopes && ((!slid && slips(x, z)) || bars(slopes, g.columns, g.solid, n.y, n.x, n.z, x, z))) return;
     const there = g.columns(x, z);
     // Walking: this surface at the shared edge, onto theirs, then to their middle.
     if (!there) {

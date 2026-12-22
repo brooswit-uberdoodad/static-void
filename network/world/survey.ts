@@ -596,9 +596,16 @@ export function solidCells(payload:string):Set<string> {
 // each of the chunk's (size+1) by (size+1) cell corners, as the client draws
 // it (StreamedWorld.TryHeight), and how tall solid tiles stand over each cell
 // they cover, as "x,z"; and the open cells too steep to stand on (walk.ts
-// Slopes): the ground rises more to the next cells east and north than the
-// chunk says it may. The client works them out the same way, in floats
-// (StreamedWorld.Slope). Read once per payload, like solidCells.
+// Slopes): either triangle the square from there to the next cells east and north
+// is drawn as rises more than the chunk says it may. The client works them out the
+// same way, in floats (StreamedWorld.Slope). Read once per payload, like solidCells.
+/** Whether a square of ground is steeper than limit, a rise over a run: its
+ * corners' heights, split from the first to the far one as the client draws it
+ * (StreamedWorld.Surface, TryGround). C# copy: StaticVoidWalk.TooSteep. */
+export function tooSteep(corner:number, east:number, north:number, far:number, limit:number) {
+  const rise = (dx:number, dz:number) => dx*dx + dz*dz > limit*limit;
+  return rise(east-corner, far-east) || rise(far-north, north-corner);
+}
 export type Surface = {cx:number, cz:number, heights:number[], walls:Map<string, number>, steep:Set<string>};
 const surfaces = new Map<string, Surface>();
 export function surfaceOf(payload:string):Surface {
@@ -616,11 +623,11 @@ export function surfaceOf(payload:string):Surface {
     }
   }
   if (chunk.steep !== undefined) {
-    const at = (i:number) => Math.fround(chunk.heights[i]), limit = chunk.steep*chunk.steep;
+    const at = (i:number) => Math.fround(chunk.heights[i]);
     const level = chunk.regions.filter(r => r.kind==='tower');
     for (let j=0; j<size; j++) for (let i=0; i<size; i++) {
-      const n = j*(size+1)+i, east = at(n+1)-at(n), north = at(n+size+1)-at(n), x = s.cx*size+i, z = s.cz*size+j;
-      if (east*east + north*north > limit && !level.some(r => x>=r.minX && x<=r.maxX && z>=r.minZ && z<=r.maxZ)) s.steep.add(x+','+z);
+      const n = j*(size+1)+i, x = s.cx*size+i, z = s.cz*size+j;
+      if (tooSteep(at(n), at(n+1), at(n+size+1), at(n+size+2), chunk.steep) && !level.some(r => x>=r.minX && x<=r.maxX && z>=r.minZ && z<=r.maxZ)) s.steep.add(x+','+z);
     }
   }
   if (surfaces.size >= 64) surfaces.delete(surfaces.keys().next().value!);

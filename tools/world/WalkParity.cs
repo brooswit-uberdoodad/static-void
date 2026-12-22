@@ -52,9 +52,9 @@ static class WalkParity
                 case "g":
                 {
                     // The client has the payload's numbers as floats.
-                    float corner = (float)Number(part[3]), east = (float)Number(part[4]), north = (float)Number(part[5]);
+                    float corner = (float)Number(part[3]), east = (float)Number(part[4]), north = (float)Number(part[5]), far = (float)Number(part[6]);
                     grades[((long)int.Parse(part[1]) << 32) ^ (uint)int.Parse(part[2])] =
-                        new WalkGrade { Known = true, Y = corner, Steep = StaticVoidWalk.TooSteep(corner, east, north, steep) };
+                        new WalkGrade { Known = true, Y = corner, Steep = StaticVoidWalk.TooSteep(corner, east, north, far, steep) };
                     break;
                 }
                 case "col":
