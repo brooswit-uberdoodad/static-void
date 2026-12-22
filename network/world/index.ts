@@ -7,7 +7,7 @@
 // a person or an AI says what to do. Landed hits may flinch, stagger or knock
 // down their target (impact.ts).
 import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx, type ViewCtx} from 'spacetimedb/server';
-import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, waterOf, towersOf, surfaceOf, heightAt, reach, rooms, seeds, seedFor, formerSeedFor, spawnsIn, camps, campSites, viewFor, farTile, towns, landChunk, currentPayload} from './survey';
+import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, waterOf, towersOf, surfaceOf, heightAt, reach, rooms, PLAYTEST, seeds, seedFor, formerSeedFor, spawnsIn, camps, campSites, viewFor, farTile, towns, landChunk, currentPayload} from './survey';
 import {farTiles, farKey, farReach, centreOf, viewCells, takeTurns} from './horizon';
 import {townsfolk, overlayOf, strokes} from './townsfolk';
 import {atWar} from './towns';
@@ -217,7 +217,8 @@ const issued = table({name:'issued', public:false}, {id:t.u64().primaryKey(), ro
 // Which weapon kit a player has active, whether it is drawn, and each kit's
 // grip (bit K set: kit K's versatile weapon is held two-handed). twoHanded and
 // handsFree are worked out from these and the items, for the room to see.
-// Kept across reconnects; roomId is empty while the player is away.
+// Kept across reconnects; roomId is empty while the player is away (or
+// 'away:playtest', awayFrom).
 const stanceRow = () => ({
   identity:t.identity().primaryKey(), roomId:t.string(), activeKit:t.u8().name('active_kit'), drawn:t.bool(),
   gripMask:t.u8().name('grip_mask'), twoHanded:t.bool().name('two_handed'), handsFree:t.bool().name('hands_free'),
@@ -499,7 +500,12 @@ const folk = table({name:'folk', public:false}, {
 const route = table({name:'route', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), legs:t.string()
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route});
+// The playtest room's clock (playtestTurn), from its first player until it is
+// cleared away.
+const playtestClock = table({name:'playtest_clock', public:false}, {
+  scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
+});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 type Equipped = {loadout:number, equipment:string, manualEquipment:boolean};
@@ -820,8 +826,8 @@ function setSeed(ctx:Context, roomId:string, seedIndex:number) {
   for (const n of [...ctx.db.npc.iter()]) if (n.roomId===roomId) dropNpc(ctx, n.key);
 }
 
-// All writes, including eviction, share the position transaction. Two rooms
-// times four players times nine rows is the absolute residency limit.
+// All writes, including eviction, share the position transaction. Each room's
+// share is four players times nine rows at most.
 function update(ctx:Context, roomId:string, budget:number) {
   const seed = seedOf(ctx, roomId);
   const delta = reconcile(roomId,seed,ctx.db.explorer.iter(),ctx.db.chunk.iter(),budget);
@@ -842,10 +848,10 @@ function update(ctx:Context, roomId:string, budget:number) {
   syncVistas(ctx, roomId, seed);
 }
 
-function join(ctx:Context, roomId:string, intent:string, sequenced:boolean, replace = false) {
+function join(ctx:Context, roomId:string, asked:string, sequenced:boolean, replace = false) {
   const connection = ctx.connectionId;
   if (!connection || !rooms.includes(roomId) ||
-      (intent !== 'host' && intent !== 'join' && intent !== 'resume')) throw new SenderError('Invalid survey');
+      (asked !== 'host' && asked !== 'join' && asked !== 'resume')) throw new SenderError('Invalid survey');
   const prior = ctx.db.explorer.identity.find(ctx.sender);
   if (prior) {
     if (prior.roomId===roomId && prior.connection.isEqual(connection) &&
@@ -857,11 +863,20 @@ function join(ctx:Context, roomId:string, intent:string, sequenced:boolean, repl
       throw new SenderError('Already active');
     depart(ctx, prior);
   }
+  // Nobody hosts the playtest room, so nobody can reset it for the others:
+  // whoever comes first makes it, and everyone after joins what is there.
+  const playtest = roomId === PLAYTEST;
+  if (playtest) {
+    letGoSilent(ctx);
+    if (playtestOver(ctx)) clearPlaytest(ctx);
+  }
+  if (keptElsewhere(ctx, roomId)) throw new SenderError('Unavailable');
+  const intent = !playtest || asked === 'resume' ? asked : ctx.db.roomSeed.roomId.find(roomId) ? 'join' : 'host';
   const count = [...ctx.db.explorer.iter()].filter(p=>p.roomId===roomId).length;
   const now = ctx.timestamp.microsSinceUnixEpoch;
   const saved = ctx.db.lastTile.identity.find(ctx.sender);
   const fresh = saved && saved.roomId===roomId && saved.until > now ? saved : undefined;
-  if (count >= maxPlayers || (intent==='resume' ? !fresh : (intent==='host') !== (count===0)))
+  if (count >= maxPlayers || (intent==='resume' ? !fresh : !playtest && (intent==='host') !== (count===0)))
     throw new SenderError('Unavailable');
   if (saved) ctx.db.lastTile.delete(saved);
   // A new host always starts on the pack's first seed for the room: same seed, same world.
@@ -924,7 +939,61 @@ function join(ctx:Context, roomId:string, intent:string, sequenced:boolean, repl
     ...kept, equipment:equip(kept, at, live), actionSeq:back?.actionSeq ?? 0});
   bringItems(ctx, ctx.sender, roomId);
   syncClock(ctx,roomId);
+  if (playtest && !ctx.db.playtestClock.roomId.find(roomId))
+    ctx.db.playtestClock.insert({scheduledId:0n, scheduledAt:ScheduleAt.interval(PLAYTEST_TICK), roomId});
 }
+
+// ---- The playtest room (pack.ts playtest) ----
+//
+// An ordinary room, but for three things. Opening it never resets it. Nothing
+// passes between it and the others: a player is on one side or the other, with
+// their gear and their saved place, and each side has its own list of saved
+// places. And it clears itself away, once nobody is in it and nobody who left
+// can still come back to their place. All that clears it is below, and looks
+// at no other room's rows.
+const PLAYTEST_TICK = 60_000_000n;
+// Where a stance is kept while its player is away (stance.roomId).
+const awayFrom = (roomId:string) => roomId === PLAYTEST ? 'away:'+PLAYTEST : '';
+const ofPlaytest = (roomId:string) => roomId === PLAYTEST || roomId === awayFrom(PLAYTEST);
+
+// Whether the sender still has a place or gear on the other side.
+function keptElsewhere(ctx:Context, roomId:string):boolean {
+  const other = (at:string) => ofPlaytest(at) !== ofPlaytest(roomId), owner = hexOf(ctx.sender);
+  const place = ctx.db.lastTile.identity.find(ctx.sender), kept = ctx.db.stance.identity.find(ctx.sender);
+  return !!place && place.until > ctx.timestamp.microsSinceUnixEpoch && other(place.roomId) || !!kept && other(kept.roomId) ||
+    itemsOn && [...ctx.db.item.iter()].some(i=>i.owner===owner && other(i.roomId));
+}
+
+// Players whose connection went quiet without closing leave the room, so it
+// neither fills up with them nor stays for their sake.
+function letGoSilent(ctx:Context) {
+  for (const p of [...ctx.db.explorer.iter()]) if (p.roomId===PLAYTEST && !alive(ctx, p)) depart(ctx, p);
+}
+
+const playtestOver = (ctx:Context) => ![...ctx.db.explorer.iter()].some(p=>p.roomId===PLAYTEST) &&
+  ![...ctx.db.lastTile.iter()].some(p=>p.roomId===PLAYTEST && p.until > ctx.timestamp.microsSinceUnixEpoch);
+
+// Every row of the room, its players' gear and stances with it.
+function clearPlaytest(ctx:Context) {
+  for (const n of [...ctx.db.npc.iter()]) if (n.roomId===PLAYTEST) dropNpc(ctx, n.key);
+  clearShots(ctx, PLAYTEST);
+  clearCamps(ctx, PLAYTEST);
+  for (const i of [...ctx.db.item.iter()]) if (i.roomId===PLAYTEST) unmake(ctx, i.id);
+  for (const name of ['chunk', 'lastTile', 'entity', 'entityClock', 'reaction', 'room', 'roomSeed', 'issued', 'stance',
+    'npcBody', 'allegiance', 'campUnit', 'strike', 'attack', 'attackClock', 'hitState', 'vista', 'farLand', 'farClock',
+    'farNext', 'folk', 'route', 'playtestClock'] as const) {
+    const rows = ctx.db[name] as unknown as {iter():Iterable<{roomId:string}>, delete(row:{roomId:string}):boolean};
+    for (const row of [...rows.iter()]) if (ofPlaytest(row.roomId)) rows.delete(row);
+  }
+}
+
+export const playtestTurn = db.reducer({onSchedule:playtestClock}, {clock:playtestClock.rowType}, (ctx,{clock}) => {
+  if (ctx.connectionId !== null || !ctx.sender.isEqual(ctx.databaseIdentity))
+    throw new SenderError('server timer only');
+  if (ctx.db.playtestClock.roomId.find(PLAYTEST)?.scheduledId !== clock.scheduledId) return;
+  letGoSilent(ctx);
+  if (playtestOver(ctx)) clearPlaytest(ctx);
+});
 
 export const joinRoom = db.reducer({roomId:t.string(),intent:t.string()},
   (ctx,{roomId,intent})=>join(ctx,roomId,intent,false));
@@ -1067,7 +1136,7 @@ function depart(ctx:Context, p:Explorer) {
     for (const i of [...ctx.db.item.iter()]) if (i.owner===owner && i.scope===i.roomId)
       ctx.db.item.id.update({...i, scope:'away:'+owner});
     const s = ctx.db.stance.identity.find(who);
-    if (s) ctx.db.stance.identity.update({...s, roomId:''});
+    if (s) ctx.db.stance.identity.update({...s, roomId:awayFrom(p.roomId)});
   }
   const pending = ctx.db.reaction.roomId.find(p.roomId);
   if (pending && !inRoom(ctx,p.roomId).some(q=>q.identity.isEqual(pending.target))) {
@@ -1807,10 +1876,11 @@ function nextWorld(ctx:Context, roomId:string, actor:Player, sequence:number) {
   syncClock(ctx, roomId);
 }
 
-// Keep a leaving player's place for ten minutes, for at most 64 players.
+// Keep a leaving player's place for ten minutes, for at most 64 players: 64 of
+// the playtest room's, and 64 of all the others' together.
 function remember(ctx:Context, self:Player, readyAt:bigint, feet:number) {
   const now = ctx.timestamp.microsSinceUnixEpoch;
-  const rows = [...ctx.db.lastTile.iter()];
+  const rows = [...ctx.db.lastTile.iter()].filter(row => ofPlaytest(row.roomId) === ofPlaytest(self.roomId));
   for (const row of rows) if (row.until <= now) ctx.db.lastTile.delete(row);
   const alive = rows.filter(row => row.until > now);
   if (alive.length >= 64) ctx.db.lastTile.delete(alive.reduce((a,b) => a.until <= b.until ? a : b));

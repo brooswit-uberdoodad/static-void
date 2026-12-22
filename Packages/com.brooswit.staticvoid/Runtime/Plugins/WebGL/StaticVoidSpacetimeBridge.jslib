@@ -60,7 +60,7 @@ mergeInto(LibraryManager.library, {
             location.pathname !== parts[0] + revision + parts[1] ||
             location.hash || location.username || location.password ||
             uri !== 'wss://' + location.host || !/^[a-z0-9-]+$/.test(database) ||
-            !/^\?online=(host|join)$/.test(location.search)) throw Error('Invalid online session');
+            !/^\?online=(host|join|playtest)$/.test(location.search)) throw Error('Invalid online session');
         action = location.search.slice(8);
         return fetch(new URL('./online.route', location.href), {
           mode: 'same-origin', credentials: 'omit', cache: 'no-store', redirect: 'error'

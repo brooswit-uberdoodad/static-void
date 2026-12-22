@@ -9,6 +9,9 @@ namespace StaticVoid
     internal static class BrowserSessionAddress
     {
         internal static string Authority, Database, PageTemplate;
+        // Whether this route's pages may open the playtest room (?online=playtest).
+        internal static bool Playtest;
+        const string PlaytestQuery = "?online=playtest";
         const string DesktopPage = "staticvoid://app/index.html?";
 
         internal static bool Desktop(string page) => page != null && page.StartsWith(DesktopPage, StringComparison.Ordinal);
@@ -61,7 +64,8 @@ namespace StaticVoid
             if (Desktop(page)) return DesktopEndpoint(page);
             if (!Uri.TryCreate(page, UriKind.Absolute, out var url) ||
                 url.Port != 443 ||
-                (url.Query != "?online=host" && url.Query != "?online=join")) return null;
+                (url.Query != "?online=host" && url.Query != "?online=join" &&
+                 !(Playtest && url.Query == PlaytestQuery))) return null;
             string authority = Authority;
             if (string.IsNullOrEmpty(authority) || authority != url.Host || url.HostNameType != UriHostNameType.Dns) return null;
             if (string.IsNullOrEmpty(PageTemplate)) return null;
@@ -74,6 +78,10 @@ namespace StaticVoid
                 return null;
             return "wss://" + authority;
         }
+
+        // The room a page plays in. Only a web page Endpoint takes gets this far.
+        internal static string RoomFor(string page) =>
+            Playtest && !Desktop(page) && page != null && page.EndsWith(PlaytestQuery, StringComparison.Ordinal) ? "playtest" : "alpha";
 
         internal static bool Allowed(string page, string address, string database)
         {

@@ -59,6 +59,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/creature.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/camps.test.cjs
 # NPC gear: real items, dropped once at death, one winner, a scavenger's real upgrade and none for equal gear.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/gear.test.cjs
+# The playtest room: joined and never reset, apart from the other rooms' players, gear and places, gone without a trace.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/playtest.test.cjs
 # A new seed list published over rooms in use: they keep their ground, places and items.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/upgrade.test.cjs
 # Coast to summit: one sea, seams, the distant land's budget, an ocean-to-snow walk through real chunk loading.

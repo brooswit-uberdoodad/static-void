@@ -22,7 +22,6 @@ export const maxPlayers = 4;
 export const radius = 1;
 export const joinBudget = 9;
 export const crossingBudget = 3;
-export const rooms = ['alpha', 'beta'];
 const TOWN_STOREY = 4, TOWN_STOREYS = 4; // how a town's cubes count storeys
 const blend = 3; // cells over which levelled ground eases back into the terrain
 
@@ -55,19 +54,24 @@ const world = compile(data as unknown as WorldPack, id => definitions.has(id), s
 // 3x3 plans a chunk reads always hold every owner of its cells and vertices.
 if (2 * world.largest + blend + 1 >= size) throw Error('World pack: structure radius too large for 32-cell chunks');
 export const seeds = world.pack.seeds;
+// The room for tests, in packs that ask for one (index.ts keeps it apart from
+// the others). It starts where alpha does, so a test sees the same ground.
+export const PLAYTEST = 'playtest';
+export const rooms = ['alpha', 'beta', ...(world.pack.playtest ? [PLAYTEST] : [])];
+const placeOf = (roomId:string) => roomId === PLAYTEST && rooms.includes(roomId) ? 0 : rooms.indexOf(roomId);
 // How far a solid tile's footprint reaches from its own cell, over the whole
 // catalog: the client computes the same from the catalog it loads.
 export const reach = catalog.definitions.reduce((n, d) => d.solidHeight > 0 ? Math.max(n, d.halfX, d.halfZ) : n, 0);
 
 // A room's seed: rooms start on different seeds and step through the list.
 export function seedFor(roomId:string, index:number) {
-  const room = rooms.indexOf(roomId);
+  const room = placeOf(roomId);
   if (room < 0) throw Error('Unknown survey');
   return seeds[(room + index) % seeds.length];
 }
 // The same for a room saved when only its place in the list was kept.
 export function formerSeedFor(roomId:string, index:number) {
-  const list = world.pack.formerSeeds ?? seeds, room = rooms.indexOf(roomId);
+  const list = world.pack.formerSeeds ?? seeds, room = placeOf(roomId);
   if (room < 0) throw Error('Unknown survey');
   return list[(room + index) % list.length];
 }

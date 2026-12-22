@@ -4,7 +4,8 @@ using UnityEngine;
 namespace StaticVoid
 {
     // The page asks to host or join: the web landing page's two links, or the
-    // desktop app's menu, which also names the local or LAN server.
+    // desktop app's menu, which also names the local or LAN server. Or, where
+    // the game's route allows it, a web page asks for the playtest room.
     public sealed class BrowserSessionMenu : MonoBehaviour
     {
         StaticVoidFirstPerson player;
@@ -16,11 +17,13 @@ namespace StaticVoid
 
         private static Vector3 initialFacing;
         public static void Install(string host, string database,
-                                   Vector3 facing, string pageTemplate, System.Action<StaticVoidRoomSession> bind = null)
+                                   Vector3 facing, string pageTemplate, System.Action<StaticVoidRoomSession> bind = null,
+                                   bool playtest = false)
         {
             BrowserSessionAddress.Authority = host;
             BrowserSessionAddress.Database = database;
             BrowserSessionAddress.PageTemplate = pageTemplate;
+            BrowserSessionAddress.Playtest = playtest;
             initialFacing = facing;
             if (BrowserSessionAddress.Requested(Application.absoluteURL))
                 new GameObject("StaticVoidBrowser").AddComponent<BrowserSessionMenu>().onSession = bind;
@@ -37,6 +40,7 @@ namespace StaticVoid
             player.transform.rotation = Quaternion.LookRotation(initialFacing);
             session.databaseName = BrowserSessionAddress.DatabaseFor(Application.absoluteURL);
             session.databaseUri = uri;
+            session.roomId = BrowserSessionAddress.RoomFor(Application.absoluteURL);
             var view = gameObject.AddComponent<StaticVoidReplicatedMovement>();
             view.enabled = false;
             view.session = session;

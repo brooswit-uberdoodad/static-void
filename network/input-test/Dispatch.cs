@@ -291,6 +291,35 @@ class Dispatch
             Check(uri+" disconnect clears attacks", session.Attacks.Length == 0 && !session.AttacksSeen);
             Time.deltaTime = .016f;
         }
+        Addresses();
         Environment.ExitCode = failures == 0 ? 0 : 1;
+    }
+
+    // Which room a page opens, and that only a route that allows it opens the playtest room.
+    static void Addresses()
+    {
+        BrowserSessionAddress.Authority = "fixture.invalid";
+        BrowserSessionAddress.Database = "fixture";
+        BrowserSessionAddress.PageTemplate = "/builds/{revision}/play/index.html";
+        string page = "https://fixture.invalid/builds/" + new string('a', 40) + "/play/index.html";
+        string desktop = "staticvoid://app/index.html?online=playtest&server=127.0.0.1:3000&database=fixture";
+        foreach (bool playtest in new[] {false, true})
+        {
+            BrowserSessionAddress.Playtest = playtest;
+            string say = playtest ? "with a playtest room: " : "without: ";
+            foreach (string way in new[] {"host", "join"})
+            {
+                Check(say + way + " connects", BrowserSessionAddress.Endpoint(page + "?online=" + way) == "wss://fixture.invalid");
+                Check(say + way + " plays in alpha", BrowserSessionAddress.RoomFor(page + "?online=" + way) == "alpha");
+            }
+            Check(say + "the playtest page", BrowserSessionAddress.Endpoint(page + "?online=playtest") == (playtest ? "wss://fixture.invalid" : null));
+            Check(say + "its room", BrowserSessionAddress.RoomFor(page + "?online=playtest") == (playtest ? "playtest" : "alpha"));
+            foreach (string query in new[] {"", "?online=Playtest", "?online=playtest&room=beta", "?x&?online=playtest", "?online=playtests"})
+                Check(say + "refuses '" + query + "'", BrowserSessionAddress.Endpoint(page + query) == null);
+            Check(say + "another host", BrowserSessionAddress.Endpoint(page.Replace("fixture.", "other.") + "?online=playtest") == null);
+            Check(say + "the desktop app has none", BrowserSessionAddress.Endpoint(desktop) == null);
+            Check(say + "nor its room", BrowserSessionAddress.RoomFor(desktop) == "alpha" && BrowserSessionAddress.RoomFor(null) == "alpha");
+        }
+        BrowserSessionAddress.Playtest = false;
     }
 }

@@ -9,7 +9,7 @@ type UnityCallbacks = {
   uri: string;
   database: string;
   pageTemplate?: string;
-  onlineAction?: 'host' | 'join';
+  onlineAction?: 'host' | 'join' | 'playtest';
   onDisconnected?: () => void;
   onConnected: (info: { identity: string }) => void;
   onSnapshot: (snapshot: { roomId: string; players: unknown[]; entities: unknown[] }) => void;
@@ -878,11 +878,17 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       /^[0-9a-f]{40}$/.test(path.slice(parts[0].length, -parts[1].length));
     const desktop = location.protocol === 'staticvoid:' && location.host === 'app' &&
       location.pathname === '/index.html' && /^ws:\/\/[a-z0-9.-]+:[1-9][0-9]{0,4}$/.test(options.uri);
-    const prefix = 'sv.session.1:' + options.database + ':';
+    // The playtest room's player belongs to this tab alone, so two tabs are two
+    // players, and neither is the one this browser plays the game with: that one
+    // is in localStorage, which a playtest never reads or writes.
+    const playtest = options.onlineAction === 'playtest';
+    const store = () => playtest ? sessionStorage : localStorage;
+    const prefix = (playtest ? 'sv.playtest.1:' : 'sv.session.1:') + options.database + ':';
     const storageKey = prefix + (desktop ? options.uri : location.pathname);
     const persist = (desktop || (location.protocol === 'https:' && options.uri === 'wss://' + location.host &&
       version(location.pathname))) && /^[a-z0-9-]+$/.test(options.database) &&
-      (options.onlineAction === 'host' || options.onlineAction === 'join');
+      (options.onlineAction === 'host' || options.onlineAction === 'join' || playtest && !desktop);
+    if (persist && playtest && typeof document !== 'undefined') document.title = 'Playtest room';
     const windowMs = 600_000, tick = 30_000;
     type Saved = { owner: string; token: string; until: number };
     let saved: Saved | undefined, stored: string | null = null;
@@ -901,7 +907,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       sessionStorage.removeItem(takeoverKey);
     } catch {} // Storage denied: no takeover, the player resumes as before.
     function read(name: string) {
-      const raw = localStorage.getItem(name);
+      const raw = store().getItem(name);
       if (raw === null) return;
       try {
         const v = JSON.parse(raw);
@@ -911,12 +917,12 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
           return;
         }
       } catch {}
-      if (localStorage.getItem(name) === raw) localStorage.removeItem(name);
+      if (store().getItem(name) === raw) store().removeItem(name);
     }
     if (persist) try {
       read(storageKey);
-      for (let i = localStorage.length - 1; i >= 0; --i) {
-        const name = localStorage.key(i);
+      for (let i = store().length - 1; i >= 0; --i) {
+        const name = store().key(i);
         if (!desktop && name && name !== storageKey && name.startsWith(prefix) && version(name.slice(prefix.length))) read(name);
       }
     } catch {} // Storage denied: only in-memory retry is possible.
@@ -925,13 +931,13 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       if (!persist) return;
       try {
         // A superseded tab must not overwrite or remove a newer browser session.
-        if (localStorage.getItem(storageKey) !== stored) return;
+        if (store().getItem(storageKey) !== stored) return;
         if (value) {
           const next = JSON.stringify(value);
-          localStorage.setItem(storageKey, next);
+          store().setItem(storageKey, next);
           stored = next;
         } else if (stored !== null) {
-          localStorage.removeItem(storageKey);
+          store().removeItem(storageKey);
           stored = null;
         }
       } catch {}
@@ -995,7 +1001,8 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
     }
     function invalid() {
       write();
-      notice('Saved player no longer valid. Local resume data cleared. Choose Host or Join again.');
+      notice(playtest ? 'Your place in the playtest room is gone, or the room is full. Reload this page to open it again.'
+        : 'Saved player no longer valid. Local resume data cleared. Choose Host or Join again.');
     }
     let socket: DbConnection | undefined;
     function stop() {
@@ -1050,8 +1057,8 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
           });
           if (live() && !check.signal.aborted && response.status === 401 &&
               response.headers.get('X-StaticVoid-Identity') === 'invalid-room-v1' &&
-              stored !== null && localStorage.getItem(storageKey) === stored) {
-            localStorage.removeItem(storageKey);
+              stored !== null && store().getItem(storageKey) === stored) {
+            store().removeItem(storageKey);
             stored = null;
             saved = undefined;
             reset = true;
@@ -1088,7 +1095,8 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
                   const hosting = options.onlineAction === 'host';
                   // The world server says only 'Unavailable': for Host, a game is
                   // already running; for Join, none is running or the room is full.
-                  const message = reason === 'Unavailable'
+                  const message = playtest ? 'Could not open the playtest room. It may be full, or this server has none.'
+                    : reason === 'Unavailable'
                     ? (hosting ? 'A game is already running. Choose Join from the menu.'
                                : 'No game is running, or it is full. Ask your host, or choose Host yourself.')
                     : (hosting ? 'Could not host this game.' : 'Could not join this game.') + ' Try again from the menu.';
@@ -1155,7 +1163,9 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       subscribeTimings(session, current);
       subscribeLand(session, current);
       subscribeTowns(session, current);
-      const intent = session.resumed ? 'resume' : session.callbacks.onlineAction ?? 'join';
+      // Everyone joins the playtest room: the server makes it for the first.
+      const wanted = session.callbacks.onlineAction ?? 'join';
+      const intent = session.resumed ? 'resume' : wanted === 'playtest' ? 'join' : wanted;
       const reducers = session.connection.reducers as typeof session.connection.reducers & {
         playHere?: (args: { roomId: string }) => Promise<void> };
       const entry = session.takeover && typeof reducers.playHere === 'function'
