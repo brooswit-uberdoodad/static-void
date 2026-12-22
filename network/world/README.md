@@ -833,6 +833,10 @@ where you arrive. That guarantees a walking route from the entrance to the top.
   body on a tower floor (an NPC spawn, say) can use `walk.ts reseat` over
   `survey.ts towersOf` columns, as `index.ts walk` does, or
   `survey.ts floorsAt` for every floor at a cell.
+* Somebody at rest half over a floor's edge, as after a jump that landed there,
+  stands on that floor for everybody: for their own next step, for whoever
+  bumps into them, and for where their shots start and what hits them
+  (`walk.ts stand`). They fall only once nothing under their footprint holds them.
 * A player who disconnects upstairs keeps that floor: `last_tile` saves the
   feet (`feet`, with the room's seed index in `feet_seed`), and a resume on
   the same seed stands them on the floor at that cell nearest those feet, or

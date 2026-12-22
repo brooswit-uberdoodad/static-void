@@ -18,7 +18,7 @@ import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, reachOf
 import {climb, move, bars, downhill, sprinted, cellOf, validInput, validAct, refill, held, reseat, floors, clinging, heightOf, BODY, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, type Columns, type Slopes, type Walker} from './walk';
 import {CLEAR, type Other, Crowd, among, apart, open, other} from './bodies';
 import {type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade} from './items';
-import {type Breaks, type Shot, type Target, type Vec, at as shotAt, checkBreaks, checkShot, aimOf, fly, flightTime, burstPoint, inBurst, settle, lob, space, terrain, eyeOf, MUZZLE} from './arrow';
+import {type Breaks, type Shot, type Target, type Vec, at as shotAt, checkBreaks, checkShot, aimOf, fly, flightTime, burstPoint, inBurst, settle, lob, space, terrain, eyeOf, feetOf as rowFeet, MUZZLE} from './arrow';
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type State,
   checkOdds, checkDurations, checkBash, ratio, roll, apply, active, knocksBack, putsDown, bashKind, inFront, awayStep} from './impact';
 import {type SweepRules, type SweepTarget, checkSweep, swingSide, arcOf, crescentRange, crescentWall, crescentSpeed, crescentLeg, CRESCENT} from './sweep';
@@ -2849,11 +2849,7 @@ function arrowWorld(ctx:Context, roomId:string, over = landOverlay(ctx, roomId))
     return h && over?.felled(k, j) ? 0 : h;
   };
   const eye = (m:{x:number, z:number, y:number, vy:number, crouch:boolean, grip?:number}) => eyeOf(columns, ground, m);
-  // Where a walker's feet are, as eyeOf has them.
-  const feet = (m:{x:number, z:number, y:number, vy:number, crouch:boolean, grip?:number}) => {
-    const col = columns(cellOf(m.x), cellOf(m.z));
-    return !col ? (ground(m.x, m.z) ?? 0) + m.y : m.vy !== 0 || m.grip ? m.y : reseat(columns, m.x, m.z, m.y, heightOf(m));
-  };
+  const feet = (m:{x:number, z:number, y:number, vy:number, crouch:boolean, grip?:number}) => rowFeet(columns, ground, m);
   return {solid:space(columns, ground, wall), eye, feet,
     floor:(x:number, z:number) => { const col = columns(x, z); return col ? reseat(columns, x, z, col.base) : corner(x, z) ?? 0; }};
 }

@@ -160,8 +160,7 @@ namespace StaticVoid
             StaticVoidMotionState row;
             if (!walking || !session.TryLocalMotion(out row) || row.jump != jump) return;
             acked = Math.Max(acked, row.sequence);
-            // As Snap has it: in the air, mid-mantle, climbing or hanging the row's height stands.
-            double rx = row.x, rz = row.z, ry = row.vy != 0 || StaticVoidWalk.Clinging(row.grip) ? row.y : Columns(row.x, row.z, row.y);
+            double rx = row.x, rz = row.z, ry = Feet(row);
             double dx = rx - x, dz = rz - z, dy = ry - y;
             x = rx; z = rz; y = ry; vy = row.vy; crouch = row.crouch; grip = row.grip;
             previousX += dx; previousZ += dz; previousY += dy;
@@ -182,7 +181,7 @@ namespace StaticVoid
             vy = row.vy;
             crouch = row.crouch;
             grip = row.grip;
-            y = previousY = vy != 0 || StaticVoidWalk.Clinging(grip) ? row.y : Columns(row.x, row.z, row.y);
+            y = previousY = Feet(row);
             offsetX = offsetZ = offsetY = 0;
             clock = 0;
         }
@@ -318,11 +317,14 @@ namespace StaticVoid
             Meet(columns, new StaticVoidBodies.Walker { x = cellX, z = cellZ, y = col == null ? 0 : col.Base });
         }
 
-        // Where the server's row would stand after a reseat.
-        private double Columns(double px, double pz, double py)
+        // Where the server's row has the feet: in the air, mid-mantle, climbing
+        // or hanging at its own height, else standing, as tall as they are: at a
+        // floor's edge still on that floor, crouched under a low ceiling too.
+        private double Feet(StaticVoidMotionState row)
         {
             var world = session.world;
-            return world == null ? py : StaticVoidWalk.Reseat(world.Column, px, pz, py);
+            if (world == null || row.vy != 0 || StaticVoidWalk.Clinging(row.grip)) return row.y;
+            return StaticVoidWalk.Stand(world.Column, row.x, row.z, row.y, row.crouch ? StaticVoidWalk.Crouch : StaticVoidWalk.Body);
         }
 
         // The server consumes a downed or knocked-down player's input without

@@ -44,7 +44,7 @@ namespace StaticVoid
             var col = columns(StaticVoidWalk.CellOf(w.x), StaticVoidWalk.CellOf(w.z));
             var h = Tall(w.crouch);
             var y = col == null || w.vy != 0 || StaticVoidWalk.Clinging(w.grip) ? w.y
-                : StaticVoidWalk.Reseat(columns, w.x, w.z, w.y, h);
+                : StaticVoidWalk.Stand(columns, w.x, w.z, w.y, h);
             return new Other { x = w.x, z = w.z, y = y, height = Math.Max(tall, h), built = col != null, ground = col != null ? col.Base : 0 };
         }
 

@@ -299,6 +299,7 @@ class Dispatch
             Walk(uri+" held keys walk on after a knockdown",yaw:0,sequence:31,mx:0,mz:1000);
             session.ApplyMotion(Row(session,0,0,0));
             Walk(uri+" a new join numbers from one",yaw:0,sequence:1,mx:0,mz:1000);
+            Edge(uri, session);
             Sprint(uri, session);
             session.Disconnect();
             Check(uri+" disconnect forgets the sprint", !session.CanSprint);
@@ -313,6 +314,39 @@ class Dispatch
         }
         Addresses();
         Environment.ExitCode = failures == 0 ? 0 : 1;
+    }
+
+    // Crouched half over a floor's edge with a low ceiling beyond it, where
+    // nobody could stand: the server's row stands on that floor, and so does
+    // this client, both when it takes the row whole and when a knockdown lands.
+    static void Edge(string uri,StaticVoidRoomSession session)
+    {
+        var world = session.world;
+        var floor = new WalkColumn { Base = 0, Spans = new[] { new WalkSpan { Lo = 2.75, Hi = 3 } } };
+        var ceiling = new WalkColumn { Base = 0, Spans = new[] { new WalkSpan { Lo = 4.1, Hi = 4.35 } } };
+        session.world = new StreamedWorld { tower = (x, z) => x <= 0 ? floor : ceiling };
+        foreach (var crouch in new[] { true, false }) {
+            string who = crouch ? " crouched" : " with no room to stand";
+            double feet = crouch ? 3 : 0;
+            Func<uint,StaticVoidMotionFrame> row = jump => {
+                var frame = Row(session,.6,0,1,jump);
+                frame.rows[1].y = 3;
+                frame.rows[1].crouch = crouch;
+                return frame;
+            };
+            session.ApplyMotion(row(5));
+            player.ResetNetworkInput();
+            Call("Follow");
+            Check(uri+" snaps to a floor's edge"+who, Field("x") == .6 && Field("y") == feet, "y="+Field("y"));
+            typeof(StaticVoidFirstPerson).GetField("y",BindingFlags.NonPublic|BindingFlags.Instance).SetValue(player,3.5);
+            typeof(StaticVoidFirstPerson).GetField("seenKnockdown",BindingFlags.NonPublic|BindingFlags.Instance).SetValue(player,-1);
+            Call("KnockdownOnset");
+            Check(uri+" knocked down at a floor's edge"+who, Field("y") == feet && Field("offsetY") == 3.5 - feet, "y="+Field("y"));
+        }
+        session.world = world;
+        player.ResetNetworkInput();
+        session.ApplyMotion(Row(session,0,0,0));
+        Walk(uri+" walks on in the open",yaw:0,sequence:1,mx:0,mz:1000);
     }
 
     // Holding Shift, facing north, with one walked tick (sequence 1) sent so far.
