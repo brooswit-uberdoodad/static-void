@@ -15,7 +15,7 @@ const load=(file,deps={})=>{
   return exports
 }
 const walk=load('walk.ts')
-const {fly,at,space,checkShot,aimOf,flightTime,eyeOf,MUZZLE}=load('arrow.ts',{'./walk':walk})
+const {fly,at,space,burstPoint,inBurst,checkShot,aimOf,flightTime,eyeOf,MUZZLE}=load('arrow.ts',{'./walk':walk})
 
 const near=(a,b,msg)=>assert.ok(Math.abs(a-b)<1e-3,msg+': '+a+' vs '+b)
 const none=new Set()
@@ -157,4 +157,39 @@ const ledgeWall=(k,j)=>({base:0,spans:k>=2?[{lo:0,hi:3}]:[]})
 near(eyeOf(ledgeWall,()=>0,{x:1.4,z:0,y:3,vy:0,crouch:false,grip:1}),4.5,'stepping onto a ledge')
 near(eyeOf(ledgeWall,()=>0,{x:1.4,z:0,y:3,vy:0,crouch:false}),1.5,'a standing row there reseats to the floor')
 
-console.log('PASS arrows: travel order, Pierce N hits N+1, walls and ground stop them, towers, gravity, flight in pieces, checked numbers, eye height (open ground, jump, crouch, under a beam, mid-mantle)')
+// Where a shot that bursts does so against something solid: in the open, by
+// where it went in, whatever is left of its speed there.
+const apart=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z)
+const bursts=(launch,velocity,gravity,solid,end=3.2)=>{
+  const leg=fly(launch,velocity,gravity,0,end,end,solid,[],none,Infinity)
+  assert.equal(leg.reason,'wall')
+  const t=Math.round(leg.stop*1e6)/1e6, met=at(launch,velocity,gravity,t), p=burstPoint(launch,velocity,gravity,t,solid)
+  assert.ok(apart(p,met)<=.1+1e-6,'within a tenth of a cell of where it went in: '+apart(p,met))
+  return {t,met,p}
+}
+// Straight up into a ceiling just under the top of its flight, with a tenth of
+// a cell a second left: a tenth of a cell back is .14 s ago, not 1 s and 5 cells.
+const ceiling=(x,y)=>y>=20, up20={x:0,y:20,z:0}
+let burst=bursts({x:0,y:.0005,z:0},up20,10,ceiling)
+near(burst.t,1.99,'it meets the ceiling next to its top')
+assert.ok(!ceiling(burst.p.x,burst.p.y)&&burst.p.y>19.89,'just below the ceiling: '+burst.p.y)
+assert.ok(inBurst(burst.p,2,{key:'near',x:0,z:0,y:17.9,radius:.4,height:1.8},ceiling),'somebody right below it')
+assert.ok(!inBurst(burst.p,2,{key:'low',x:0,z:0,y:12.9,radius:.4,height:1.8},ceiling),'not somebody five cells lower')
+// With no speed left at all, on the way up, over the top and down onto a
+// ledge, and slowly: always there, and in the open.
+for(const y of [1e-9,1e-6,1e-4,.01,.5]) assert.ok(!ceiling(0,bursts({x:0,y,z:0},up20,10,ceiling).p.y),'near its top from '+y)
+for(const [launch,velocity,gravity,solid] of [
+  [{x:0,y:1,z:0},{x:.02,y:2,z:0},10,(x,y)=>x>=.0041],                 // a wall at its very top
+  [{x:0,y:1,z:0},{x:1,y:4,z:0},10,(x,y)=>x>.41&&y<1.799],             // down onto a ledge just past it
+  [{x:0,y:1,z:0},{x:20,y:0,z:0},0,x=>x>=5],                           // a level shot
+  [{x:0,y:1,z:0},{x:.01,y:0,z:0},0,x=>x>=.02],                        // a very slow one
+  [{x:0,y:1,z:0},{x:60,y:60,z:0},100,(x,y)=>y<0],                     // a lob into the ground
+]) { const {p}=bursts(launch,velocity,gravity,solid); assert.ok(!solid(p.x,p.y,p.z),'in the open: '+JSON.stringify(p)) }
+// A level one is as far off the wall as it ever was.
+near(bursts(east,v,0,x=>x>=5).p.x,4.9,'a tenth of a cell off the wall')
+// Something solid right where it leaves: it goes back no further than that,
+// and where it left from inside a wall it stays there and reaches nobody.
+burst=bursts(east,v,0,x=>x>=.03); near(burst.p.x,0,'no further back than it came from')
+burst=bursts(east,v,0,()=>true); assert.deepEqual(burst.p,burst.met); assert.ok(!inBurst(burst.p,2,target('a',.5),()=>true))
+
+console.log('PASS arrows: travel order, Pierce N hits N+1, walls and ground stop them, towers, gravity, flight in pieces, checked numbers, eye height (open ground, jump, crouch, under a beam, mid-mantle), bursts beside what they hit whatever their speed')
