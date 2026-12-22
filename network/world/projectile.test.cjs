@@ -188,7 +188,7 @@ for (let i=0; i<3 && live().length; i++) tick()
 arrow=db.projectile.id.find(arrow.id)
 assert.equal(slime().health,5,'then the arrow, once')
 assert.deepEqual([arrow.hits,arrow.stuck,arrow.stopped>0n],[1,false,true],'the arrow stopped in the slime')
-assert.deepEqual([db.flight.id.find(arrow.id).struck,db.flight.id.find(crescent.id).struck],['creature','creature'])
+assert.deepEqual([db.flight.id.find(arrow.id).struck,db.flight.id.find(crescent.id).struck],['creature:alpha','creature:alpha'])
 // Overlapping the slime for more ticks lands nothing more, and both are
 // cleared away 300 ms after they stopped, the clock with them.
 for (let i=0; i<10; i++) tick()

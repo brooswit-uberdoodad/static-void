@@ -1,4 +1,4 @@
-// Characters: everyone who walks and fights, a player and an NPC alike. This
+// Characters: everyone who fights: a player, an NPC and the room's creature. This
 // file is the model they share and the rules about them that need no tables;
 // index.ts keeps the rows and does what an intent asks (perform).
 //
@@ -11,7 +11,7 @@
 //   intents               What it wants to do next (Intent). A person's client
 //                         sends theirs through the reducers, which check the
 //                         connection, the sequence and the time budget; an AI
-//                         (index.ts think) makes them on the server. Both go
+//                         (index.ts think, counter) makes them on the server. Both go
 //                         to the same perform().
 //   policy                Whose side it is on, who spawns and whom an AI goes
 //                         after (camps.ts). A faction is a name that any
@@ -23,19 +23,20 @@
 export type Body = {x:number, z:number, y:number, vy:number, crouch:boolean, grip:number};
 
 export type Character = {
-  /** 'player:HEX' or 'npc:KEY': the name attack, strike and hit rows call it by. */
+  /** 'player:HEX', 'npc:KEY' or 'creature:ROOM': the name attack and hit rows call it by. */
   key:string;
-  kind:'player' | 'npc';
+  kind:'player' | 'npc' | 'creature';
   roomId:string;
   /** What the game calls it: an NPC's creature, a player's equipment. */
   name:string;
-  /** An NPC's stance (friendly, neutral or hostile), or 'player'. */
+  /** An NPC's stance (friendly, neutral or hostile), 'player', or hostile for the creature. */
   stance:string;
   /** The cell it is in. */
   x:number; z:number;
   health:number;
-  /** Undefined for an NPC that keeps to its post (a spawn list's), which
-   * nothing moves: it stands on its cell. */
+  /** Undefined for one who stands on its cell and never walks: an NPC that
+   * keeps to its post (a spawn list's), which nothing moves, and the creature,
+   * which steps from cell to cell. */
   body?:Body;
   /** Server clock: no new attack before readyAt, no walking before downUntil. */
   readyAt:bigint; downUntil:bigint;
@@ -87,7 +88,7 @@ export function mayStrike(by:Side, target:Character, feud:Feud):boolean {
  * a friendly NPC and any player its shooter has no quarrel with. */
 export function mayShoot(by:Side, target:Character, feud:Feud):boolean {
   return mayStrike(by, target, feud) &&
-    (relation(by, target, feud) === 'foe' || (target.kind === 'npc' && target.stance !== 'friendly'));
+    (relation(by, target, feud) === 'foe' || (target.kind !== 'player' && target.stance !== 'friendly'));
 }
 
 /** Whether it can walk at all now. */

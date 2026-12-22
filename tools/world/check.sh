@@ -53,6 +53,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/block.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/windup.test.cjs
 # Players and NPCs as characters: the same intents walk, swing, shoot and hurt alike, a faction works on either.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/character.test.cjs
+# The room's creature as a character: hit, knocked back and countering through the same code.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/creature.test.cjs
 # Rival camps: the two fight each other, a killing blow turns one on the killer, waves stop at the cap.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/camps.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/WalkParity.exe" \
