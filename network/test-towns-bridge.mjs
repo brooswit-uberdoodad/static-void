@@ -21,6 +21,7 @@ const ts = require('typescript')
 const out = mkdtempSync(join(tmpdir(), 'towns-bridge-'))
 require('./world/fixtures/towns.cjs')(out, pack => { // the first room's world has distant land
   pack.terrain.profile = {name: 'coast-to-summit', version: 1, seeds: [pack.seeds[0]], view: {default: 512, max: 768}}
+  pack.towns.reputation = {kill: {loss: 40, gain: 20}, block: {loss: 2, gain: 1}, fade: 3, least: -320, most: 200}
 })
 const program = ts.createProgram(['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'masonry', 'towns', 'horizon'].map(f => out + '/src/' + f + '.ts'),
   {strict: true, skipLibCheck: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, outDir: out + '/check'})
@@ -135,27 +136,31 @@ function same(page, why) {
     masonry.map(m => m.key + '=' + m.state).sort(), why)
   assert.deepEqual(page.stumps, api.stumpsInMyWindow(ctx).map(({object, x, z, base}) => ({object, x, z, base})), why)
   assert.deepEqual(page.towns.map(t => [t.name, t.gold, t.wood, t.missing]), api.townsInMyRoom(ctx).map(t => [t.name, t.gold, t.wood, t.missing]), why)
+  assert.deepEqual(page.towns.map(t => ({town: t.name, score: t.score, least: t.least, most: t.most})), api.myReputation(ctx), why)
   assert.deepEqual([...page.far].sort(), api.distantWorks(ctx).map(w => [w.key, JSON.stringify(JSON.parse(w.payload))]).sort(), why + ', from afar')
+}
+
+// Put down beside what the first town is building, or on the ground at a spot.
+const place = (p, spot) => {
+  const {site} = survey.townsOf(survey.seedFor('alpha', 0))[0], me = p.conn.ctx.sender
+  const work = [...db.townWork.iter()].filter(w => w.town === 'alpha/ember').sort((a, b) => b.index - a.index)[0]
+  const {x, z} = spot ?? unpackBlocks(db.townPlan.key.find(work.key).blocks)[0]
+  api.leave(p.conn.ctx)
+  db.lastTile.identity.update({...db.lastTile.identity.find(me), x, z, feet: site.base, feetSeed: spot ? -1n : BigInt(survey.seedFor('alpha', 0))})
+  p.conn.ctx.timestamp.microsSinceUnixEpoch = clock
+  api.joinRoom(p.conn.ctx, {roomId: 'alpha', intent: 'resume'})
 }
 
 const ann = await player('A', 'host')
 assert.deepEqual(ann.errors, [])
-run(150); changed(); await settle()
+run(1); assert(api.worksInMyWindow(ann.conn.ctx).length, 'somebody new comes in at one of the towns')
+place(ann, {x: 0, z: 0}); run(150); changed(); await settle()
 same(ann, 'far from both towns')
 assert.equal(ann.works.size, 0, 'no blueprint for a town out of sight')
 assert.equal(ann.towns.length, 2, 'but both ledgers')
-assert(ann.far.size >= 4 && ann.pictures >= ann.far.size, 'and what stands of both, from afar: ' + ann.far.size)
+assert(ann.far.size >= 3 && ann.pictures >= ann.far.size, 'and what stands of both, from afar: ' + ann.far.size)
 
-// To the first town, beside what it is building: every work near, each blueprint once.
-const place = p => {
-  const {site} = survey.townsOf(survey.seedFor('alpha', 0))[0], me = p.conn.ctx.sender
-  const work = [...db.townWork.iter()].filter(w => w.town === 'alpha/ember').sort((a, b) => b.index - a.index)[0]
-  const [{x, z}] = unpackBlocks(db.townPlan.key.find(work.key).blocks)
-  api.leave(p.conn.ctx)
-  db.lastTile.identity.update({...db.lastTile.identity.find(me), x, z, feet: site.base, feetSeed: BigInt(survey.seedFor('alpha', 0))})
-  p.conn.ctx.timestamp.microsSinceUnixEpoch = clock
-  api.joinRoom(p.conn.ctx, {roomId: 'alpha', intent: 'resume'})
-}
+// To the first town: every work near, each blueprint once.
 place(ann); changed(); await settle()
 assert(ann.works.size > 1, 'the town is sent: ' + ann.works.size)
 same(ann, 'in the town')
@@ -170,6 +175,13 @@ place(bob); changed(); await settle()
 assert.equal(db.explorer.count(), 2, 'let in though a wall went up where they left')
 same(bob, 'somebody who comes later')
 assert.deepEqual([...bob.works].sort(), [...ann.works].sort(), 'two pages, one town')
+
+// What the towns make of each player goes to that player alone, as soon as it changes.
+assert.deepEqual([ann, bob].flatMap(p => p.towns.map(t => t.score)), [0, 0, 0, 0], 'nobody to either town yet')
+db.reputation.insert({key: 'alpha/ember/player:A', roomId: 'alpha', faction: 'ember', who: 'player:A', score: -40, at: clock})
+db.reputation.insert({key: 'alpha/tide/player:A', roomId: 'alpha', faction: 'tide', who: 'player:A', score: 20, at: clock})
+changed(); await settle(); same(ann, 'after a killing'); same(bob, 'seen by another')
+assert.deepEqual([ann, bob].map(p => p.towns.map(t => t.score)), [[-40, 20], [0, 0]], 'the killer\'s scores, not the other\'s')
 
 const plain = await player('P', 'join', false)
 assert(!subscriptions.some(s => s.name === 'P' && s.sql.some(q => q.includes('works'))), 'no town subscription without onTowns or onDistantWorks')

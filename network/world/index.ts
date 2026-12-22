@@ -9,9 +9,10 @@
 import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx, type ViewCtx} from 'spacetimedb/server';
 import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, waterOf, towersOf, surfaceOf, heightAt, gradeAt, hasSlopes, reach, rooms, PLAYTEST, playtestDatabases, seeds, seedFor, formerSeedFor, spawnsIn, camps, campSites, viewFor, farTile, farLook, workBoxes, towns, townsOf, landChunk, currentPayload} from './survey';
 import {farTiles, farKey, farReach, centreOf, viewCells, takeTurns} from './horizon';
-import {townsfolk, overlayOf, strokes} from './townsfolk';
+import {townsfolk, overlayOf, strokes, type Lost} from './townsfolk';
 import {SECTION, unpackBlocks} from './masonry';
 import {angerFor, atWar} from './towns';
+import {faded, owed, shifted, type Weight} from './repute';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, mayMend, canWalk, spot} from './character';
 import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, reachOf, wayTo, openNear, type Reach} from './camps';
@@ -375,6 +376,18 @@ const grudge = table({name:'grudge', public:false}, {
 const anger = table({name:'anger', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), faction:t.string(), who:t.string(), times:t.u32(), until:t.u64()
 });
+// In place of both where the game's towns keep scores (repute.ts): what a town
+// makes of one player, by the same key; no row is 0. at: when it was that, or
+// when it last climbed a point back toward 0. Players see their own (myReputation).
+const reputation = table({name:'reputation', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), faction:t.string(), who:t.string(), score:t.i32(), at:t.u64()
+});
+// How far down a player has already been given credit for each block of a
+// section (masonry.ts SECTION): its least health then, '.' for one they never
+// hurt. key is 'SECTION/WHO'. A block mended and struck again is worth nothing more.
+const townDent = table({name:'town_dent', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), who:t.string(), state:t.string()
+});
 // The mind of a camp's NPC (think): its camp and which kind of its wave it is,
 // the foe it is after ('' with none), the way it faces (unit length), the cell
 // it is walking to, when it looks for its way again, the item on the ground it
@@ -655,7 +668,7 @@ const rush = table({name:'rush', public:false}, {key:t.string().primaryKey(), ro
 const playtestClock = table({name:'playtest_clock', public:false}, {
   scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,rush,anger,townStock,growth,burden,hiring,townFall});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,rush,anger,townStock,growth,burden,hiring,townFall,reputation,townDent});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.
@@ -778,11 +791,11 @@ function spill(ctx:Context, c:Actor) {
 }
 
 // A new world: the ground's items belong to the old one. Carried items stay.
-function resetGroundItems(ctx:Context, roomId:string, g:Ground) {
+function resetGroundItems(ctx:Context, roomId:string, g:Ground, near:Cell = origin) {
   if (!itemsOn) return;
   for (const i of [...ctx.db.item.iter()]) if (i.roomId===roomId && i.owner==='') unmake(ctx, i.id);
   let placed = 0;
-  for (const p of rules.roomItems?.(origin, g) ?? []) {
+  for (const p of rules.roomItems?.(near, g) ?? []) {
     if (placed >= 32) break;
     if (!defs[p.item] || !Number.isFinite(p.x) || !Number.isFinite(p.z) ||
         !g.walkable(Math.round(p.x), Math.round(p.z))) continue;
@@ -896,7 +909,9 @@ function place(ctx:Context, identity:Player['identity'], roomId:string, at:Cell,
 
 // Collision over the chunks loaded for this room. A footprint can reach across
 // a chunk edge, so a cell needs its chunk and all eight neighbours loaded.
-function ground(ctx:Context, roomId:string):Ground {
+// everywhere: chunks nobody has loaded are read from the seed instead (columnsFor).
+function ground(ctx:Context, roomId:string, everywhere = false):Ground {
+  const seed = everywhere ? seedOf(ctx, roomId) : 0;
   const cache = new Map<string, {tiles:ReturnType<typeof tilesOf>, water:Set<string>} | undefined>();
   const loaded = (cx:number, cz:number) => {
     const key = roomId+':'+cx+':'+cz;
@@ -906,13 +921,13 @@ function ground(ctx:Context, roomId:string):Ground {
     }
     return cache.get(key);
   };
-  const over = landOverlay(ctx, roomId), built = over && builtOver(columnsFor(ctx, roomId, false, over)), slopes = slopesFor(ctx, roomId);
+  const over = landOverlay(ctx, roomId), built = over && builtOver(columnsFor(ctx, roomId, everywhere, over)), slopes = slopesFor(ctx, roomId, everywhere);
   return {walkable(x, z) {
     if (!Number.isInteger(x) || !Number.isInteger(z)) return false;
     const cx = Math.floor(x/size), cz = Math.floor(z/size);
     for (let i=cx-1; i<=cx+1; i++) for (let j=cz-1; j<=cz+1; j++) {
       const c = loaded(i,j);
-      if (!c || solid(c.tiles,x,z) || c.water.has(x+','+z)) return false;
+      if (c ? solid(c.tiles,x,z) || c.water.has(x+','+z) : !everywhere || landChunk(roomId, seed, i, j).solid.has(x+','+z)) return false;
     }
     return !built?.(x, z) && !slopes?.(x, z)?.steep;
   }};
@@ -1059,8 +1074,10 @@ function join(ctx:Context, roomId:string, asked:string, sequenced:boolean, repla
   // A new host always starts on the pack's first seed for the room: same seed, same world.
   if (intent === 'host') setSeed(ctx, roomId, 0);
   // A resume starts where the player left off. Host and join start at the origin,
-  // or beside it with somebody there.
-  const start = intent==='resume' ? {x:fresh!.x, z:fresh!.z} : origin;
+  // or beside it with somebody there; where towns keep scores, at a town (arrival),
+  // unless they still have a place in the room: nobody gets another by coming again.
+  const kept = intent === 'resume' || (intent === 'join' && repute) ? fresh : undefined;
+  const start = kept ? {x:kept.x, z:kept.z} : origin;
   const joinId = sequenced ? ctx.newUuidV4().toString() : '';
   ctx.db.explorer.insert({identity:ctx.sender,connection,roomId,...start,nextStep:0n,joinId,processed:0,downUntil:0n,
     readyAt:intent==='host' ? 0n : fresh?.readyAt ?? 0n});
@@ -1086,14 +1103,14 @@ function join(ctx:Context, roomId:string, asked:string, sequenced:boolean, repla
       const value = {roomId,x:next.x,z:next.z,health:next.health,revision:(old?.revision ?? 0) + 1};
       if (old) ctx.db.entity.roomId.update(value); else ctx.db.entity.insert(value);
     } else if (old) ctx.db.entity.roomId.delete(roomId);
-    resetGroundItems(ctx, roomId, ground(ctx,roomId));
   }
   const creature = ctx.db.entity.roomId.find(roomId);
   const live = creature?.health ? creature : undefined;
   let at = start;
   // Upstairs in a tower on the same seed: back on that floor (motion y).
-  const upstairs = intent === 'resume' ? keptFeet(ctx, roomId, fresh!) : undefined;
-  if (upstairs) {
+  const upstairs = kept && keptFeet(ctx, roomId, kept), town = kept ? undefined : arrival(ctx, roomId, ctx.sender);
+  if (town) at = settleIn(ctx, ctx.sender, town);
+  else if (upstairs) {
     if (!same(upstairs.at,start)) moveExplorer(ctx, ctx.sender, upstairs.at);
     ctx.db.motion.identity.update({...ctx.db.motion.identity.find(ctx.sender)!, y:upstairs.y});
     at = upstairs.at;
@@ -1104,13 +1121,15 @@ function join(ctx:Context, roomId:string, asked:string, sequenced:boolean, repla
     if (!same(free,start)) moveExplorer(ctx, ctx.sender, free);
     at = free;
   }
+  // What there is to begin with lies where whoever opened the room begins.
+  if (intent === 'host') resetGroundItems(ctx, roomId, ground(ctx,roomId), town ? at : origin);
   // A returning player keeps their health, choices and action sequence in the same
   // room, whether they resume or join again. A new host resets the room.
   const back = intent !== 'host' ? fresh : undefined;
-  const kept = {loadout:back?.loadout ?? 0, manualEquipment:back?.manualEquipment ?? false,
-                equipment:back?.equipment ?? ''};
+  const chosen = {loadout:back?.loadout ?? 0, manualEquipment:back?.manualEquipment ?? false,
+                  equipment:back?.equipment ?? ''};
   ctx.db.player.insert({identity:ctx.sender, roomId, ...at, health:back?.health ?? rules.initialPlayerHealth,
-    ...kept, equipment:equip(kept, at, live), actionSeq:back?.actionSeq ?? 0});
+    ...chosen, equipment:equip(chosen, at, live), actionSeq:back?.actionSeq ?? 0});
   bringItems(ctx, ctx.sender, roomId);
   syncClock(ctx,roomId);
   if (playtest && !ctx.db.playtestClock.roomId.find(roomId))
@@ -1432,12 +1451,14 @@ export const actionIntent = db.reducer({sequence:t.u32(), choice:t.u32()}, (ctx,
   const g = ground(ctx,roomId);
   if (request === 'recover') {
     if (actor.health) return;
-    const point = freeCell(origin, roomFor(ctx, roomId, playerKey(actor.identity)), g);
+    const town = arrival(ctx, roomId, actor.identity);
+    // They may have gone down anywhere, with nobody near the origin.
+    const point = town ? {x:town.x, z:town.z} : freeCell(origin, roomFor(ctx, roomId, playerKey(actor.identity)), ground(ctx, roomId, true));
     if (!point) return;
     ctx.db.player.identity.update({...actor,...point,equipment:equip(actor,point,current.health ? current : undefined),
       health:rules.initialPlayerHealth,actionSeq:sequence});
     forgetHit(ctx, actor.identity);
-    moveExplorer(ctx,actor.identity,point);
+    if (town) settleIn(ctx, actor.identity, town); else moveExplorer(ctx,actor.identity,point,joinBudget);
     syncClock(ctx,roomId);
     return;
   }
@@ -1890,7 +1911,8 @@ function showAttack(ctx:Context, c:Actor, weapon:string, side:string, arc:number
 const grudgeKey = (roomId:string, faction:string, who:string) => roomId + '/' + faction + '/' + who;
 const feudIn = (ctx:Reading, roomId:string):Feud => ({
   enemies:(a, b) => rivals(camps, a, b) || atWar(towns, a, b),
-  grudge:(faction, who) => Number(ctx.db.grudge.count()) > 0 && !!ctx.db.grudge.key.find(grudgeKey(roomId, faction, who))});
+  grudge:(faction, who) => Number(ctx.db.grudge.count()) > 0 && !!ctx.db.grudge.key.find(grudgeKey(roomId, faction, who)) ||
+    scored(faction) && scoreOf(ctx, roomId, faction, who) < 0});
 
 // The room as a body moves through it, read once for all who move in one call.
 // Hold until loaded (walk.ts held): a cell whose chunk, or a chunk that
@@ -2291,22 +2313,43 @@ function nextWorld(ctx:Context, roomId:string, actor:Player, sequence:number) {
     const value = {roomId,x:next.x,z:next.z,health:next.health,revision:(old?.revision ?? 0) + 1};
     if (old) ctx.db.entity.roomId.update(value); else ctx.db.entity.insert(value);
   } else if (old) ctx.db.entity.roomId.delete(roomId);
-  resetGroundItems(ctx, roomId, g);
   const creature = ctx.db.entity.roomId.find(roomId);
   const live = creature?.health ? creature : undefined, here = inRoom(ctx, roomId);
   // Side by side, whoever asked in the middle: each clear of those before.
   const crowd = crowdOf(ctx, roomId), free = roomFor(ctx, roomId, '', crowd);
   for (const p of here) crowd.drop(playerKey(p.identity));
   const asked = playerKey(actor.identity), first = here.filter(p => playerKey(p.identity)===asked);
+  let begins:Cell = origin;
   for (const p of [...first, ...here.filter(p => !first.includes(p))]) {
-    const at = p.health ? placeNear(origin, free, g) : origin;
+    const town = p.health ? arrival(ctx, roomId, p.identity, crowd) : undefined;
+    const at = town ? {x:town.x, z:town.z} : p.health ? placeNear(origin, free, g) : origin;
     if (!at) throw new SenderError('Unavailable'); // and all stay in the world they are in
-    if (!same(at, origin)) moveExplorer(ctx, p.identity, at);
+    if (town) settleIn(ctx, p.identity, town); else if (!same(at, origin)) moveExplorer(ctx, p.identity, at);
+    if (town && first.includes(p)) begins = at;
     ctx.db.player.identity.update({...p,...at,equipment:equip(p,at,live)});
     if (p.health) crowd.put({key:playerKey(p.identity), ...at});
   }
+  resetGroundItems(ctx, roomId, ground(ctx, roomId), begins);
   ctx.db.player.identity.update({...ctx.db.player.identity.find(actor.identity)!,actionSeq:sequence});
   syncClock(ctx, roomId);
+}
+
+// Where a player comes into the world who has no place in it yet, or gets up
+// again, where towns keep scores: at the town that thinks most of them
+// (townsfolk.ts arrival). Undefined for a game where they don't, or when none
+// has room for them: at the origin then, as ever. crowd: who is there meanwhile.
+function arrival(ctx:Context, roomId:string, identity:Player['identity'], crowd?:Whereabouts) {
+  if (!repute) return;
+  settleScores(ctx, roomId);
+  const key = playerKey(identity), scene = sceneOf(ctx, roomId, true), who = {key, faction:ctx.db.allegiance.key.find(key)?.faction ?? ''};
+  return people.arrival(ctx, roomId, who, scene, town => scoreOf(ctx, roomId, town, key),
+    at => open(scene.columns, at, bodiesNear(ctx, crowd ?? scene.crowd, scene.columns, at, key)));
+}
+// Put them there, with the ground all round it, on its floor.
+function settleIn(ctx:Context, identity:Player['identity'], {x, z, y}:{x:number, z:number, y:number}):Cell {
+  moveExplorer(ctx, identity, {x, z}, joinBudget);
+  ctx.db.motion.identity.update({...ctx.db.motion.identity.find(identity)!, y});
+  return {x, z};
 }
 
 // Keep a leaving player's place for ten minutes, for at most 64 players: 64 of
@@ -2322,12 +2365,12 @@ function remember(ctx:Context, self:Player, readyAt:bigint, feet:number) {
 }
 
 // A recovered player stands up on a free cell, which can sit in another chunk.
-function moveExplorer(ctx:Context, identity:Player['identity'], at:Cell) {
+function moveExplorer(ctx:Context, identity:Player['identity'], at:Cell, budget = crossingBudget) {
   const p = ctx.db.explorer.identity.find(identity)!;
   ctx.db.explorer.identity.update({...p,x:at.x,z:at.z});
   place(ctx, identity, p.roomId, at, true);
   if (Math.floor(at.x/size)!==Math.floor(p.x/size) || Math.floor(at.z/size)!==Math.floor(p.z/size))
-    update(ctx,p.roomId,crossingBudget);
+    update(ctx,p.roomId,budget);
 }
 
 // Sender-scoped: everyone in my room, filtered on the server.
@@ -3385,14 +3428,77 @@ for (const [name, b] of Object.entries(towns?.buildings ?? {})) for (const {item
 const chunkAt = (roomId:string, c:Cell) => roomId+':'+Math.floor(c.x/size)+':'+Math.floor(c.z/size);
 
 // A character went down: its faction turns on the player who landed the blow,
-// and only it does.
-const fallen = (ctx:Context, c:Actor, by:string) => wronged(ctx, c.roomId, c.faction, by, true);
+// and only it does; or, a town that keeps scores, what it and its enemies make of them changes.
+const fallen = (ctx:Context, c:Actor, by:string) => c.faction && scored(c.faction)
+  ? credit(ctx, c.roomId, c.faction, by, repute!.kill) : wronged(ctx, c.roomId, c.faction, by, true);
+
+// ---- What towns make of a player (repute.ts) ----
+
+const repute = towns?.reputation;
+const scored = (faction:string) => !!repute && towns!.towns.some(t=>t.name===faction);
+const scoreOf = (ctx:Reading, roomId:string, town:string, who:string) => ctx.db.reputation.key.find(grudgeKey(roomId, town, who))?.score ?? 0;
+
+// The one place where a deed changes a score: something was done to a town, once,
+// and by is the key of who is to answer for it. Only a player's counts: what an
+// NPC does is the towns' war, and what nobody did ('') is nobody's.
+// times, gained: how many times over it counts, for the town and for its enemies.
+function credit(ctx:Context, roomId:string, town:string, by:string, {loss, gain}:Weight, times = 1, gained = times) {
+  if (!by.startsWith('player:')) return;
+  const now = ctx.timestamp.microsSinceUnixEpoch;
+  for (const {name} of towns!.towns) {
+    const change = name === town ? -loss*times : atWar(towns, name, town) ? gain*gained : 0;
+    if (!change) continue;
+    const key = grudgeKey(roomId, name, by), row = ctx.db.reputation.key.find(key), next = shifted(repute!, row ?? undefined, now, change);
+    if (!next.score) { if (row) ctx.db.reputation.key.delete(key); }
+    else if (row) ctx.db.reputation.key.update({...row, ...next}); else ctx.db.reputation.insert({key, roomId, faction:name, who:by, ...next});
+  }
+}
+// Blocks of a town lost health: all of it counts against whoever did it, but its
+// enemies thank them only for what they had not done to that block before.
+function harmed(ctx:Context, town:{name:string, roomId:string}, who:string, lost:Lost[]) {
+  if (!scored(town.name) || !who.startsWith('player:')) return;
+  let all = 0, first = 0;
+  const dents = new Map<string, string[]>();
+  for (const {work, block, was, now} of lost) {
+    const key = work+'/'+Math.floor(block/SECTION)+'/'+who, i = block%SECTION;
+    let dent = dents.get(key);
+    if (!dent) dents.set(key, dent = [...ctx.db.townDent.key.find(key)?.state ?? '.'.repeat(SECTION)]);
+    const least = dent[i] === '.' ? was : Math.min(was, parseInt(dent[i], 36));
+    all += was - now;
+    if (now < least) { first += least - now; dent[i] = now.toString(36); }
+  }
+  for (const [key, dent] of dents) {
+    const row = {key, roomId:town.roomId, who, state:dent.join('')};
+    if (ctx.db.townDent.key.find(key)) ctx.db.townDent.key.update(row); else ctx.db.townDent.insert(row);
+  }
+  credit(ctx, town.roomId, town.name, who, repute!.block, all, first);
+}
+// Scores below 0 climb back by the server's clock, whoever is there meanwhile.
+// What a town held against somebody before the game kept scores becomes one that
+// is back at 0 when that would have ended, or a killing's worth if it had no end.
+function settleScores(ctx:Context, roomId:string) {
+  if (!repute) return;
+  const now = ctx.timestamp.microsSinceUnixEpoch;
+  if (Number(ctx.db.grudge.count()) || Number(ctx.db.anger.count())) {
+    for (const g of [...ctx.db.grudge.iter()]) if (g.roomId===roomId && scored(g.faction)) {
+      const until = ctx.db.anger.key.find(g.key)?.until;
+      const score = until === undefined ? Math.max(repute.least, -repute.kill.loss) : owed(repute, Number(until - now)/1e6);
+      if (score && !ctx.db.reputation.key.find(g.key)) ctx.db.reputation.insert({key:g.key, roomId, faction:g.faction, who:g.who, score, at:now});
+      ctx.db.grudge.key.delete(g.key);
+    }
+    for (const a of [...ctx.db.anger.iter()]) if (a.roomId===roomId && scored(a.faction)) ctx.db.anger.key.delete(a.key);
+  }
+  for (const row of [...ctx.db.reputation.iter()]) if (row.roomId===roomId && row.score < 0) {
+    const next = faded(repute, row, now);
+    if (!next.score) ctx.db.reputation.key.delete(row.key); else if (next.score !== row.score) ctx.db.reputation.key.update({...row, ...next});
+  }
+}
 
 // A player did something to a faction's people or its buildings. Only a killing
 // starts a quarrel; anything more while it lasts keeps a town that forgives
 // angry as long again, and another killing longer (towns.ts angerFor).
 function wronged(ctx:Context, roomId:string, faction:string | undefined, by:string, killed = false) {
-  if (!faction || !by.startsWith('player:')) return;
+  if (!faction || scored(faction) || !by.startsWith('player:')) return;
   const key = grudgeKey(roomId, faction, by), held = ctx.db.grudge.key.find(key);
   if (!held && !killed) return;
   if (!held) ctx.db.grudge.insert({key, roomId, faction, who:by});
@@ -3422,22 +3528,24 @@ function forgive(ctx:Context, roomId:string) {
 
 // Grudges against players who can no longer come back to where they left are
 // let go, and so is their own faction, so a busy room doesn't collect them.
-// One with a time of its own (anger) waits for that: nobody is forgiven for leaving.
+// One with a time of its own (anger) waits for that, and a town's score stays: nobody is forgiven for leaving.
 function forgetGrudges(ctx:Context, roomId:string) {
-  if (!Number(ctx.db.grudge.count()) && !Number(ctx.db.allegiance.count())) return;
+  if (!Number(ctx.db.grudge.count()) && !Number(ctx.db.allegiance.count()) && !Number(ctx.db.townDent.count())) return;
   const known = new Set([...inRoom(ctx, roomId), ...[...ctx.db.lastTile.iter()].filter(p=>p.roomId===roomId)].map(p=>playerKey(p.identity)));
   for (const g of [...ctx.db.grudge.iter()])
-    if (g.roomId===roomId && !known.has(g.who) && !ctx.db.anger.key.find(g.key)) ctx.db.grudge.key.delete(g.key);
+    if (g.roomId===roomId && !known.has(g.who) && !ctx.db.anger.key.find(g.key) && !scored(g.faction)) ctx.db.grudge.key.delete(g.key);
+  for (const d of [...ctx.db.townDent.iter()]) if (d.roomId===roomId && !known.has(d.who)) ctx.db.townDent.key.delete(d.key);
   for (const a of [...ctx.db.allegiance.iter()])
     if (a.roomId===roomId && a.key.startsWith('player:') && !known.has(a.key)) ctx.db.allegiance.key.delete(a.key);
 }
 
-// A fresh room or a new world: nobody out, no grudges, every camp's clock anew.
+// A fresh room or a new world: nobody out, no grudges or scores, every camp's clock anew.
 function clearCamps(ctx:Context, roomId:string) {
   for (const u of [...ctx.db.campUnit.iter()]) if (u.roomId===roomId) dropNpc(ctx, u.key);
   for (const c of [...ctx.db.camp.iter()]) if (c.roomId===roomId) ctx.db.camp.key.delete(c.key);
   for (const g of [...ctx.db.grudge.iter()]) if (g.roomId===roomId) ctx.db.grudge.key.delete(g.key);
   for (const a of [...ctx.db.anger.iter()]) if (a.roomId===roomId) ctx.db.anger.key.delete(a.key);
+  for (const r of [...ctx.db.reputation.iter()]) if (r.roomId===roomId) ctx.db.reputation.key.delete(r.key);
   for (const v of [...ctx.db.veil.iter()]) if (v.roomId===roomId) ctx.db.veil.key.delete(v.key);
   people.clear(ctx, roomId);
   for (const w of [...ctx.db.farWork.iter()]) if (w.roomId===roomId) ctx.db.farWork.key.delete(w.key);
@@ -3472,6 +3580,7 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
   if (towns) for (const f of [...ctx.db.folk.iter()])
     if (f.roomId===roomId && !ctx.db.npc.key.find(f.key)?.health && !flying.has(npcKey(f.key))) dropNpc(ctx, f.key);
   for (const v of [...ctx.db.veil.iter()]) if (v.roomId===roomId && v.until <= ctx.timestamp.microsSinceUnixEpoch) ctx.db.veil.key.delete(v.key);
+  settleScores(ctx, roomId);
   forgive(ctx, roomId);
   const scene = sceneOf(ctx, roomId);
   sendWaves(ctx, roomId, scene);
@@ -3487,7 +3596,7 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
 });
 
 // The towns' people, and all a town does (townsfolk.ts): on the camps' clock.
-const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, part, delay, attackOn, targetOf, feudIn, sightIn, chunkAt, issue, dropNpc,
+const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, part, delay, attackOn, targetOf, feudIn, sightIn, chunkAt, issue, dropNpc, harmed,
   idle:(ctx, key) => reactionOf(ctx, key) === 'normal' && !pendingAttack(ctx, key),
   harm:speed => fallRules ? fallDamage(fallRules, speed) : 0,
   prizes:(ctx, c, round, scene, theirs) => prizesFor(ctx, c, round, scene, theirs, 0n, true),
@@ -3958,4 +4067,12 @@ export const townsInMyRoom = db.view({name:'towns_in_my_room', public:true},
     building:t.string(), missing:t.u32(), hurt:t.u32()})), ctx => {
     const n = nearOf(ctx);
     return n ? people.standings(ctx, n.roomId) : [];
+  });
+
+/** What each town of a player's room makes of them, where towns keep scores: 0
+ * to begin with, and the town is after them below it. least and most are as far as it goes. */
+export const myReputation = db.view({name:'my_reputation', public:true},
+  t.array(t.row('TownReputation', {town:t.string(), score:t.i32(), least:t.i32(), most:t.i32()})), ctx => {
+    const p = repute && ctx.db.explorer.identity.find(ctx.sender);
+    return p ? towns!.towns.map(({name}) => ({town:name, score:scoreOf(ctx, p.roomId, name, playerKey(ctx.sender)), least:repute!.least, most:repute!.most})) : [];
   });

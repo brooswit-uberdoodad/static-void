@@ -24,6 +24,7 @@ import {skillsOf, type Skills} from './skills';
 import {inArms, isRole, noJob, type FolkDef, type JobRole} from './jobs';
 import {RESOURCES, isResource, noPrice, parts, plus, stock, total, type Price, type Resource, type Stock} from './ledger';
 import {maxHits} from './masonry';
+import {badReputation, type ReputationDef} from './repute';
 import {maxStrength} from './support';
 import {mix} from './terrain';
 import {type Cube, type ShapeOf} from './tower';
@@ -150,6 +151,10 @@ export interface TownsDef {
   /** How a town gets over what a player did to it, in seconds: it leaves them be `after` so long without another blow from them. Each more of
    * its people they kill doubles that, up to `most`; it remembers as long again. Default: it holds a killing against them for good. */
   forgive?: {after: number, most: number};
+  /** In place of `forgive`: each player has a score with every town (repute.ts). Killing its people and breaking
+   * its blocks lowers it, and raises that with each town at war with it. A town is after them only while it is below 0,
+   * and they come into the world in the town they have the highest with. */
+  reputation?: ReputationDef;
   load: number;          // what a worker carries
   bite: number;          // what one stroke brings
   workers: number;       // how many workers a town keeps
@@ -329,6 +334,11 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
   if (!flat(def.gold?.mine) || !whole(def.gold.each, 1, 1_000_000_000)) fail('gold.mine must be a flat solid object, and each what it holds');
   if (def.forgive !== undefined && !(whole(def.forgive?.after, 1, 86400) && whole(def.forgive.most, def.forgive.after, 86400)))
     fail('forgive needs after and most, whole seconds of 1..86400, most no less than after');
+  if (def.reputation !== undefined) {
+    if (def.forgive !== undefined) fail('a game has either forgive or reputation');
+    const why = badReputation(def.reputation);
+    if (why) fail(why);
+  }
   if (!whole(def.load, 1, 10000) || !whole(def.bite, 1, def.load) || !whole(def.workers, 1, 30)) fail('load, bite and workers');
   if (!whole(def.raid?.size, 1, 30) || !(def.raid.first >= 0) || !(def.raid.for >= 1)) fail('raid needs size, first and for');
   if (def.raid.spares !== undefined && !whole(def.raid.spares, 1, 30)) fail('raid.spares is 1 to 30 soldiers');
