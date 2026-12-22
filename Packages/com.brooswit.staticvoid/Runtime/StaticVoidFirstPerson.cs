@@ -318,11 +318,11 @@ namespace StaticVoid
             Meet(columns, new StaticVoidBodies.Walker { x = cellX, z = cellZ, y = col == null ? 0 : col.Base });
         }
 
-        // Where the server's row would stand after a reseat.
+        // Where the server's row stands: at a floor's edge still on that floor.
         private double Columns(double px, double pz, double py)
         {
             var world = session.world;
-            return world == null ? py : StaticVoidWalk.Reseat(world.Column, px, pz, py);
+            return world == null ? py : StaticVoidWalk.Stand(world.Column, px, pz, py);
         }
 
         // The server consumes a downed or knocked-down player's input without

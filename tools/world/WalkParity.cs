@@ -113,6 +113,14 @@ static class WalkParity
                     others.Add(new StaticVoidBodies.Other { x = Number(part[1]), z = Number(part[2]), y = Number(part[3]), height = Number(part[4]),
                         built = part[5] != "open", ground = part[5] != "open" ? Number(part[5]) : 0 });
                     break;
+                case "at":
+                {
+                    // Where somebody at rest is for everybody else.
+                    var stands = StaticVoidBodies.At(column, new StaticVoidBodies.Walker { x = Number(part[1]), z = Number(part[2]), y = Number(part[3]) });
+                    if (stands.y != Number(part[4]) && failures++ < 5) Console.WriteLine("FAIL standing case " + cases + ": " + stands.y.ToString("R") + " expected " + part[4]);
+                    crowded++;
+                    break;
+                }
                 case "am":
                 {
                     // One tick among the others from the walker "w" set.

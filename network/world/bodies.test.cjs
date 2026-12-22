@@ -17,7 +17,7 @@ for (const f of ['walk', 'bodies']) fs.writeFileSync(path.join(out, f + '.js'), 
 const walk = require(out + '/walk.js'), bodies = require(out + '/bodies.js')
 const {BODY, CROUCH, STEP, RADIUS, JUMP, DUCK, HOLD, SPRINT, SPENT, HANG, cellOf, climb, move, quantize, climbFaces, hanging, heightOf} = walk
 const {among, apart, open, other, Crowd, CLEAR} = bodies
-const casesOut = process.argv[2], cases = [], notes = []
+const casesOut = process.argv[2], cases = [], stands = [], notes = []
 
 const flat = () => undefined, none = () => false
 const at = (x, z, y = 0, more = {}) => ({x, z, y, vy: 0, crouch: false, grip: 0, ...more})
@@ -97,6 +97,31 @@ const tower = spansAt => (x, z) => x >= -6 && x <= 12 && z >= -6 && z <= 6 ? {ba
   assert(w.x <= 1 - CLEAR && w.x > 0.38, 'stopped at the edge of a tower: ' + w.x)
   // Just put there, with no height yet (0 in a tower): on its lowest floor.
   assert.equal(other(edge, 'o', at(1, 0, 0), at(1, 0, 0)).y, 5)
+  // Somebody who landed half over a floor's edge stands on that floor,
+  // whatever is below, and nobody on it walks into them; and only there: nobody
+  // who walks below, and once off it they fall as ever. An upper floor over a
+  // room, a wall's top, and a slab right on the ground.
+  for (const [lo, hi] of [[9, 9.25], [2, 9], [2, 2.25]]) {
+    const floor = tower(x => x <= 0 ? [{lo, hi}] : []), more = {columns: floor}
+    let w = at(0, 0, hi)
+    for (let i = 0; i < 40; i++) w = tick(w, [w.x < 0.5 ? 1000 : 0, 0, i ? 0 : JUMP], [], more)
+    assert(w.x > 0.5 && w.x < 0.5 + RADIUS && w.y === hi && w.vy === 0, 'landed half over the edge: ' + JSON.stringify(w))
+    w = tick(w, [0, 0], [], more)
+    assert(w.y === hi && other(floor, 'o', w, w).y === hi, 'stands up there')
+    for (const x of [0, 0.6, w.x, 0.79, 0.9]) { const p = at(x, 0, hi); stands.push({w: p, y: other(floor, 'o', p, p).y, ground: ground(floor, none, p)}) }
+    assert(stands.at(-1).y === (hi > 4 ? 2 : hi) && stands.at(-3).y === hi, 'not past it, but for a step down')
+    let mate = at(-2, 0, hi)
+    for (let i = 0; i < 40; i++) mate = tick(mate, [1000, 0], [w], more)
+    assert(mate.x <= w.x - CLEAR && mate.x > w.x - CLEAR - 0.01, 'stopped at contact: ' + (w.x - mate.x))
+    if (hi > 4) {
+      let low = at(4, 0, 2)
+      for (let i = 0; i < 30; i++) low = tick(low, [-1000, 0], [w], more)
+      assert(low.x < 2, 'on by below: ' + low.x)
+      let falls = 0
+      for (let i = 0; i < 80 && w.y > 2; i++) { const y = w.y; w = tick(w, [1000, 0, i ? 0 : JUMP], [], more); assert(y - w.y < 2, 'no drop but by falling'); if (w.vy < 0) falls++ }
+      assert(w.y === 2 && falls > 10, 'jumps off and falls: ' + falls)
+    }
+  }
   // Over one who crouches, not over one who stands.
   for (const [crouch, over] of [[true, true], [false, false]]) {
     let w = at(-0.9, 0), top = 0
@@ -299,9 +324,9 @@ for (let i = 0; i < 200; i++) { const w = at(quantize(random()), quantize(random
   notes.push('a rider\'s height unknown to a client: no difference on the level, from above ' + runs + ' of 400 were off, for ' + (off / runs).toFixed(1) + ' ticks and by ' + most.toFixed(2) + ' at most, then right')
 }
 
-if (casesOut) fs.writeFileSync(casesOut, cases.map(c => ['case bodies', ...c.ground, 'hands ' + (c.hands ? 1 : 0), 'sprint ' + c.sprint, 'tall ' + c.tall,
+if (casesOut) fs.writeFileSync(casesOut, stands.map(s => ['case stands', ...s.ground, 'at ' + [s.w.x, s.w.z, s.w.y, s.y].join(' ')].join('\n')).join('\n') + '\n' + cases.map(c => ['case bodies', ...c.ground, 'hands ' + (c.hands ? 1 : 0), 'sprint ' + c.sprint, 'tall ' + c.tall,
   ...c.others.map(o => 'o ' + [o.x, o.z, o.y, o.height, o.base ?? 'open'].join(' ')),
   'w ' + [c.w.x, c.w.z, c.w.y, c.w.vy, c.w.crouch ? 1 : 0, c.w.grip ?? 0].join(' '),
   'am ' + [...c.input, c.next.x, c.next.z, c.next.y, c.next.vy, c.next.crouch ? 1 : 0, c.next.grip ?? 0].join(' ')].join('\n')).join('\n') + '\n')
 fs.rmSync(out, {recursive: true, force: true})
-console.log('PASS bodies: contact from every side, round one off-centre, between two, along a wall, a sprint; two floors, a tower\'s edge, over a crouched one, riders; off a head, under one, ladders; ' + notes.join('; '))
+console.log('PASS bodies: contact from every side, round one off-centre, between two, along a wall, a sprint; two floors, a tower\'s edge, half over a floor\'s, over a crouched one, riders; off a head, under one, ladders; ' + notes.join('; '))

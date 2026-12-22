@@ -117,6 +117,14 @@ export function reseat(columns:Columns, x:number, z:number, y:number, h = BODY) 
   return low.at === -2 ? y : quantize(low.top);
 }
 
+/** Where a body at rest at height y really is: there while anything under its
+ * footprint holds it, as after a landing half over a floor's edge, else
+ * reseated. Everybody who asks about a standing walker goes by this. */
+export function stand(columns:Columns, x:number, z:number, y:number, h = BODY) {
+  const near = around(columns, x, z, y, h);
+  return near.hit || near.floor < y - STEP_DOWN ? reseat(columns, x, z, y, h) : y;
+}
+
 /** Every height a body can stand at in a tower column, at a point of it,
  * lowest first: the ground or a span's top with headroom over it. For
  * placing things on tower floors (an NPC spawn) the way walkers stand. */
@@ -641,10 +649,7 @@ export function move(w:Walker, mx:number, mz:number, act:number, solid:Solid, co
   // vy is 0 only on a surface. Standing where nothing holds the body (a
   // join or resume left a stale height): reseat as walkIntent does.
   let air = vy !== 0;
-  if (!air) {
-    const near = around(columns, x, z, y, h);
-    if (near.hit || near.floor < y - STEP_DOWN) y = reseat(columns, x, z, y, h);
-  }
+  if (!air) y = stand(columns, x, z, y, h);
   // Sliding down a slope, the feet have nothing to push off from.
   const slips = !air && !!slopes && !!downhill(slopes, columns, solid, cellOf(x), cellOf(z));
   // Pushing into a tagged face with jump held: climb it.

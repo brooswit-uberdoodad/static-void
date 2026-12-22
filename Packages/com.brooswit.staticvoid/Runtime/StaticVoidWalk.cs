@@ -290,6 +290,17 @@ namespace StaticVoid
             return Footing(col, col.Base, x, z, out top, h) == -2 ? y : Quantize(top);
         }
 
+        /// Where a body at rest at height y really is: there while anything
+        /// under its footprint holds it, as after a landing half over a
+        /// floor's edge, else reseated (walk.ts stand).
+        public static double Stand(Func<int, int, WalkColumn> columns, double x, double z, double y, double h = Body)
+        {
+            double floor, ceiling;
+            bool hit;
+            Around(columns, x, z, y, h, out floor, out ceiling, out hit);
+            return hit || floor < y - StepDown ? Reseat(columns, x, z, y, h) : y;
+        }
+
         /// One tick of walking that also stands on cubes (walk.ts climb): y
         /// is the walker's feet, 0 on open terrain, and a cell it can't step
         /// onto counts as solid. With no columns it is exactly Slide. With
@@ -738,11 +749,7 @@ namespace StaticVoid
             var h = crouch ? Crouch : Body;
             var step = crouch ? CrouchStep : (act & Sprint) != 0 && sprint > 0 ? sprint : Step;
             var air = vy != 0;
-            if (!air)
-            {
-                Around(columns, x, z, y, h, out floor, out ceiling, out hit);
-                if (hit || floor < y - StepDown) y = Reseat(columns, x, z, y, h);
-            }
+            if (!air) y = Stand(columns, x, z, y, h);
             // Sliding down a slope, the feet have nothing to push off from.
             double downX, downZ;
             var slips = !air && Downhill(slopes, columns, solid, CellOf(x), CellOf(z), out downX, out downZ);

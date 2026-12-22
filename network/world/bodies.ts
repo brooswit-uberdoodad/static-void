@@ -20,7 +20,7 @@
 // are given in doesn't matter.
 //
 // Pure: no tables. The dead are nobody's obstacle, so callers leave them out.
-import {BODY, DUCK, HOLD, INPUT_SCALE, RADIUS, SPENT, SPRINT, STEP, CROUCH_STEP, cellOf, clinging, heightOf, quantize, reseat,
+import {BODY, DUCK, HOLD, INPUT_SCALE, RADIUS, SPENT, SPRINT, STEP, CROUCH_STEP, cellOf, clinging, heightOf, quantize, reseat, stand,
   type Columns, type Walker} from './walk';
 
 /** How near two bodies may stand, centre to centre. */
@@ -44,7 +44,7 @@ export function other(columns:Columns, key:string, at:{x:number, z:number}, body
   const height = Math.max(tall ?? 0, body ? heightOf(body) : BODY);
   // Whoever was just put somewhere has no height of its own there until it walks.
   const y = !col ? body?.y ?? 0 : body && (body.vy !== 0 || clinging(body.grip ?? 0)) ? body.y
-    : reseat(columns, x, z, body?.y ?? col.base, body ? heightOf(body) : BODY);
+    : body ? stand(columns, x, z, body.y, heightOf(body)) : reseat(columns, x, z, col.base);
   return {key, x, z, y, height, base:col?.base};
 }
 
