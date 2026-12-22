@@ -11,7 +11,7 @@ const ts=require('typescript')
 const lib={}
 new Function('require','exports',ts.transpileModule(fs.readFileSync(path.join(__dirname,'sweep.ts'),'utf8'),
   {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText)(id=>{throw Error('imports '+id)},lib)
-const {nextSide,arcOf,checkSweep,defaultSweep,angleRight,direction,progress,sweep,crescentSpeed,crescentRange,crescentContact,crescentLeg,CRESCENT}=lib
+const {nextSide,swingSide,arcOf,checkSweep,defaultSweep,angleRight,direction,progress,sweep,crescentSpeed,crescentRange,crescentContact,crescentLeg,CRESCENT}=lib
 
 // Sides: start R→L, then alternate whether standing or moving any way;
 // strafing no longer picks a side.
@@ -36,6 +36,10 @@ assert.equal(progress('rl',60,30),0); assert.equal(progress('lr',60,-30),0)
 
 // Cleave widens only the arc.
 const rules=checkSweep(undefined)
+assert.equal(swingSide(rules,'rl'),'lr')
+const fixed=checkSweep({fixedSide:'rl'})
+for (const last of ['', 'rl', 'lr']) assert.equal(swingSide(fixed,last),'rl')
+assert.throws(()=>checkSweep({fixedSide:'up'}), /fixedSide/)
 assert.deepEqual(rules,defaultSweep)
 assert.equal(arcOf(rules,0),60); assert.equal(arcOf(rules,2),100); assert.equal(arcOf(rules,16),240)
 for (const bad of [{reach:0},{arc:400},{arc:90,maxArc:60},{perCleave:-1},{step:0},{cooldownMicros:1}])

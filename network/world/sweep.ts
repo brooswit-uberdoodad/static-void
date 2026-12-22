@@ -36,7 +36,7 @@ export type SweepResult = {hits:string[], stop:number, reason:StopReason};
 // as authored). A weapon's own swing timing (items.ts ItemDef.swing) takes
 // the place of all three for that weapon.
 export type SweepRules = {reach:number, arc:number, perCleave:number, maxArc:number, step:number,
-  cooldownMicros:bigint, windupMicros:bigint, activeMicros:bigint};
+  cooldownMicros:bigint, windupMicros:bigint, activeMicros:bigint, fixedSide?:Side};
 export const defaultSweep:SweepRules = {reach:1.5, arc:60, perCleave:20, maxArc:240, step:5,
   cooldownMicros:600_000n, windupMicros:0n, activeMicros:0n};
 
@@ -53,6 +53,8 @@ export function checkSweep(s:Partial<SweepRules>|undefined):SweepRules {
     throw Error('sweep.windupMicros must be 0 to 2 s');
   if (typeof r.activeMicros !== 'bigint' || r.activeMicros < 0n || r.activeMicros > 1_000_000n)
     throw Error('sweep.activeMicros must be 0 to 1 s');
+  if (r.fixedSide !== undefined && r.fixedSide !== 'rl' && r.fixedSide !== 'lr')
+    throw Error('sweep.fixedSide must be rl or lr');
   return r;
 }
 
@@ -63,6 +65,9 @@ export function checkSweep(s:Partial<SweepRules>|undefined):SweepRules {
 export function nextSide(last:string, _strafe = 0):Side {
   return last === 'rl' ? 'lr' : 'rl';
 }
+
+// Games may opt into a single side; use the same side for the tell and cut.
+export const swingSide = (rules:SweepRules, last:string):Side => rules.fixedSide ?? nextSide(last);
 
 // The swing's arc in degrees for a weapon's Cleave.
 export const arcOf = (rules:SweepRules, cleave:number) => Math.min(rules.maxArc, rules.arc + Math.max(0, cleave) * rules.perCleave);
