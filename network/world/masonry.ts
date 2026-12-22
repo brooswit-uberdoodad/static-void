@@ -4,7 +4,8 @@
 // in anybody's way. index.ts keeps that as text, a character per block, so a
 // placed block changes one short row; this file reads and writes that text,
 // and turns it into what walking, shooting and pathfinding ask about a cell.
-import {topOf, type Span} from './walk';
+import {BODY, topOf, type Span} from './walk';
+import {flood, type Node} from './nav';
 import {type Cube} from './tower';
 
 /** Blocks in one row of a work's state. */
@@ -88,4 +89,43 @@ export class Fabric {
     for (let i = 0; i < this.state.length; i++) if (!this.state[i]) missing++; else if (this.state[i] < this.full[i]) hurt++;
     return {missing, hurt};
   }
+}
+
+const RINGS = [3, 8, 14], AROUND = 16; // cells out from its walls that a lookout ought to see, and in how many directions
+/** Where to stand on one level of a building to see the most of the ground
+ * round it, over its own parapets, were all of it there: the best place first,
+ * and each after it for what those before it miss. from: a place on that level. */
+export function outlooks(work: Fabric, spanOf: (c: Cube) => Span, from: Node, ground: number, eye: number, most = 8): Node[] {
+  const f = new Fabric(work.blocks, work.full, spanOf);
+  f.state.set(work.full);
+  const xs = f.blocks.map(b => b.x), zs = f.blocks.map(b => b.z), top = f.blocks.reduce((y, b) => Math.max(y, b.y + 1), 0);
+  const x0 = xs.reduce((a, b) => Math.min(a, b)), x1 = xs.reduce((a, b) => Math.max(a, b)), z0 = zs.reduce((a, b) => Math.min(a, b)), z1 = zs.reduce((a, b) => Math.max(a, b));
+  const inside = (x: number, z: number) => x >= x0 && x <= x1 && z >= z0 && z <= z1;
+  const marks = RINGS.flatMap(r => Array.from({length: AROUND}, (_, i) => {
+    const a = i / AROUND * 2 * Math.PI, u = Math.cos(a), v = Math.sin(a), k = 1 / Math.max(Math.abs(u) / ((x1 - x0 + 1) / 2), Math.abs(v) / ((z1 - z0 + 1) / 2));
+    return {x: (x0 + x1) / 2 + u * (k + r), y: ground + BODY * 0.7, z: (z0 + z1) / 2 + v * (k + r)};
+  }));
+  const sees = (n: Node, m: {x: number, y: number, z: number}) => {
+    const dx = m.x - n.x, dy = m.y - n.y - eye, dz = m.z - n.z, steps = Math.ceil(Math.hypot(dx, dy, dz) * 4);
+    for (let i = 1; i < steps; i++) {
+      const x = n.x + dx * i / steps, y = n.y + eye + dy * i / steps, z = n.z + dz * i / steps;
+      if (!inside(Math.round(x), Math.round(z))) return true;
+      if (y < top && f.blockAt(x, y, z) !== undefined) return false;
+    }
+    return true;
+  };
+  // By the edge is where there is anything to see: a place in a gap of the parapet, or the one behind it.
+  const edge = (n: Node) => Math.min(n.x - x0, x1 - n.x, n.z - z0, z1 - n.z) <= 1;
+  const places = flood({solid: () => false, columns: (x, z) => ({base: ground, spans: f.spansAt(x, z)})}, from, {inside: (x, z) => inside(x, z)})
+    .filter(n => edge(n) && Math.abs(n.y - from.y) <= 1.1).sort((a, b) => a.x - b.x || a.z - b.z || a.y - b.y)
+    .map(n => ({n, seen: marks.map(m => sees(n, m))}));
+  const out: Node[] = [], had = marks.map(() => false);
+  while (out.length < most) {
+    let best: typeof places[0] | undefined, gain = 0;
+    for (const p of places) { const g = p.seen.reduce((k, s, i) => k + (s && !had[i] ? 1 : 0), 0); if (g > gain) { gain = g; best = p; } }
+    if (!best) break;
+    out.push(best.n);
+    best.seen.forEach((s, i) => { had[i] ||= s; });
+  }
+  return out;
 }

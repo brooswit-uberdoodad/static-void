@@ -9,7 +9,9 @@
 //   soldiers  keep inside the front gate, go after foes they see, and march on
 //             a rival when enough of them have gathered; between two things to
 //             do they take up better gear than their own that lies about, and
-//             fetch what the town's smith has made for them
+//             fetch what the town's smith has made for them. Where a building
+//             has a lookout, the archers with the longest reach keep watch from
+//             the top of it while the rest march
 //
 // Two rules hold it together. What a town builds is known from the start and
 // stands only as far as somebody has placed it: a block takes a worker within
@@ -22,9 +24,9 @@
 // second's worth of walking at once, so a town far from everybody goes on at
 // the same pace for a tenth of the work.
 import {type Body, type Character, type Feud, type Intent, type Side, type Task, relation} from './character';
-import {type Target} from './arrow';
+import {EYE as AIMS, type Target} from './arrow';
 import {reachCells} from './items';
-import {packBlocks, unpackBlocks, workReach, Fabric, SECTION} from './masonry';
+import {outlooks, packBlocks, unpackBlocks, workReach, Fabric, SECTION} from './masonry';
 import {findPath, standAt, steer, type Ground, type Leg, type Node, type Search} from './nav';
 import {landChunk, raisedAt, shapeOf, size, spanOf, towns, townSince, townsOf, type TownHere} from './survey';
 import {atWar, blockOf, type TownUnit} from './towns';
@@ -59,6 +61,8 @@ export interface Hooks {
   prizes(ctx: Context, c: Actor, round: {x: number, z: number, within: number}[], scene: Scene, theirs: Set<bigint>): {it: {id: bigint, x: number, z: number}, to: string}[];
   /** Whether they would be better off with one of these. */
   wants(ctx: Context, c: Actor, item: string): boolean;
+  /** How far what they hold shoots, in cells; 0 for what doesn't. */
+  shoots(ctx: Context, c: Actor): number;
   /** What lies on the ground just there. */
   lying(ctx: Context, roomId: string, at: {x: number, z: number}): string[];
   /** A new item, on the ground. */
@@ -71,6 +75,7 @@ const TURN = 100_000n;           // between looks at someone near a player
 const WORKING = 800_000n;       // between two strokes of work
 const NEAR = 72;                 // cells from a player that count as near
 const SIGHT = 14;                // cells a soldier notices a foe at
+const WATCH = 32;                // and one on watch, from up there, if what it holds carries that far
 const EYE = BODY * 0.9;
 const STALL = 3_000_000n;       // without getting anywhere, before looking for another way
 const LOOK = 8n;                 // seconds between looks for better gear
@@ -366,6 +371,15 @@ export function townsfolk(h: Hooks) {
     });
     return [0, ...more.map(w => w.index)].map(i => roomOf(ctx, town, here, i, 'stores'));
   }
+  /** The places on a building's lookout, those with the most to see first (masonry.ts outlooks). */
+  const posts = new WeakMap<Fabric, Node[]>();
+  function postsOf(ctx: Context, here: TownHere, work: Work): Node[] {
+    const f = fabricOf(ctx, work.key), at = f && spotsOf(ctx, work.key).find(s => s.name.includes('lookout'));
+    if (!f || !at) return [];
+    let all = posts.get(f);
+    if (!all) posts.set(f, all = outlooks(f, spanOf, at, here.site.base, AIMS));
+    return all;
+  }
   /** The road cell in front of a building. */
   const doorOf = (here: TownHere, work: number): Node => {
     const w = here.plan.works[work], at = w.front ?? here.plan.muster;
@@ -470,12 +484,36 @@ export function townsfolk(h: Hooks) {
     opened: boolean;     // a work was laid out: one a turn, it takes a while
     foes: Map<string, Target[]>;
     works: Map<string, Work[]>;
+    watch: Map<string, Map<string, Watch>>;
   }
+  /** Whose watch it is: the work they look out from, and the places there. */
+  interface Watch {work: string; posts: Node[]}
   const worksIn = (t: Turn, town: Town) => {
     let w = t.works.get(town.key);
     if (!w) t.works.set(town.key, w = worksOf(t.ctx, town));
     return w;
   };
+  /** Who of a town keeps watch, by their key: of its archers who are at home
+   * those who shoot farthest, as many as its lookouts take, each at the one they
+   * are at already if they can be. Worked out afresh each turn: when one falls or
+   * a lookout does, that is all there is to change. */
+  function watchOf(t: Turn, town: Town, here: TownHere): Map<string, Watch> {
+    let out = t.watch.get(town.key);
+    if (out) return out;
+    t.watch.set(town.key, out = new Map());
+    const {ctx} = t, places = worksIn(t, town).filter(w => towns!.buildings[w.name]?.watch && inUse(w))
+      .map(w => ({work: w.key, posts: postsOf(ctx, here, w), left: towns!.buildings[w.name].watch!})).filter(p => p.posts.length);
+    if (!places.length) return out;
+    const able = t.folk.filter(f => f.town === town.key).flatMap(o => {
+      const f = ctx.db.folk.key.find(o.key), unit = f && unitOf(town, f.unit), c = f && h.characterOf(ctx, npcKey(f.key));
+      if (!c?.health || unit!.role !== 'soldier' || unit!.rides || f!.raid || f!.shun === 'watch') return [];
+      const reach = h.shoots(ctx, c), at = f!.job === 'watch' ? f!.at.split('#')[0] : '';
+      return reach ? [{key: f!.key, reach, at}] : [];
+    }).sort((a, b) => b.reach - a.reach || +!!b.at - +!!a.at || (a.key < b.key ? -1 : 1)).slice(0, places.reduce((n, p) => n + p.left, 0));
+    for (const same of [true, false]) for (const p of places) for (const a of able)
+      if (p.left > 0 && !out.has(a.key) && (!same || a.at === p.work)) { out.set(a.key, p); p.left--; }
+    return out;
+  }
 
   function turn(ctx: Context, roomId: string, scene: Scene) {
     if (!towns) return;
@@ -491,7 +529,7 @@ export function townsfolk(h: Hooks) {
     if (!due.length && !ready.length) return;
     const people = h.charactersIn(ctx, roomId).filter(c => c.health);
     const t: Turn = {ctx, roomId, now, seed, scene, ground: {columns: scene.columns, solid: scene.solid}, here: townsIn(ctx, roomId, seed), people,
-      watchers: people.filter(c => c.kind === 'player'), folk: alive, spent: {looked: 0}, opened: false, foes: new Map(), works: new Map()};
+      watchers: people.filter(c => c.kind === 'player'), folk: alive, spent: {looked: 0}, opened: false, foes: new Map(), works: new Map(), watch: new Map()};
     for (const town of ready) manage(t, town);
     for (const f of due) act(t, f);
   }
@@ -586,13 +624,15 @@ export function townsfolk(h: Hooks) {
     // Never quite gone: with nobody left to work, nor on the way, one more comes, for nothing.
     const waiting = inTraining.filter(r => held.has(r.key) && unitOf(town, r.unit)?.role === 'worker').length;
     if (workers() <= waiting) town = arrive(t, town, here, worker, 0);
-    // Out to a rival, all of them together, and home again after a while.
+    // Out to a rival, all of them together but those on watch, and home again after a while. A
+    // town that can feed no more goes with those it has.
     const soldiers = mine.filter(f => unitOf(town, f.unit)?.role === 'soldier'), out = soldiers.filter(f => f.raid);
+    const watch = watchOf(t, town, here), free = soldiers.filter(f => !watch.has(f.key));
     if (town.raidUntil && (now >= town.raidUntil || !out.length)) {
       for (const f of out) release(ctx, f, {raid: false});
       save({raidUntil: 0n, raidAt: now + micros(towns.raid.first) / 2n});
-    } else if (!town.raidUntil && now >= town.raidAt && soldiers.length >= towns.raid.size && rivalOf(t, town)) {
-      for (const f of soldiers) release(ctx, f, {raid: true});
+    } else if (!town.raidUntil && now >= town.raidAt && free.length && (fed > 0 ? free : soldiers).length >= towns.raid.size && rivalOf(t, town)) {
+      for (const f of free) release(ctx, f, {raid: true});
       save({raidUntil: now + micros(towns.raid.for), raids: town.raids + 1});
     }
   }
@@ -685,9 +725,11 @@ export function townsfolk(h: Hooks) {
   }
 
   function act(t: Turn, was: Folk) {
-    const {ctx, now, scene} = t, c = h.characterOf(ctx, npcKey(was.key)), town = ctx.db.town.key.find(was.town);
+    const {ctx, now, scene} = t, town = ctx.db.town.key.find(was.town);
+    const who = h.characterOf(ctx, npcKey(was.key));
     const here = town && t.here.find(o => o.index === town.index), unit = town && unitOf(town, was.unit);
-    if (!c?.body || !c.health || !town || !here || !unit) return;
+    if (!who?.body || !who.health || !town || !here || !unit) return;
+    let c = who as Actor & {body: Body};
     const near = t.watchers.some(w => far(w, c) <= NEAR), wait = near ? TURN : SECOND;
     // Their own second, whatever turn it falls in.
     let f: Folk = {...was, nextAt: near ? now + TURN : was.nextAt + SECOND > now ? was.nextAt + SECOND : now + SECOND};
@@ -697,19 +739,31 @@ export function townsfolk(h: Hooks) {
     // on the clock, so the parts of a step this look leaves over are in the next one's,
     // however long either is: as many in a second near a player as far from everybody.
     const quarters = BigInt((unit.rides?.pace ?? 1) * 4), stepsBy = (at: bigint) => at / TICK_MICROS * quarters / 4n;
-    const me: Me = {t, c, town, here, unit, ticks: Number(stepsBy(now) - stepsBy(now - wait)), get f() { return f; }, save};
+    const ticks = Number(stepsBy(now) - stepsBy(now - wait));
+    // Nobody hangs in the air, in a fight or not: down with whoever the floor has gone from
+    // under while they only stood there.
+    const {x, z, y, vy, grip} = c.body, loose = !vy && !grip && (standAt(t.ground, cellOf(x), cellOf(z), y) ?? -Infinity) < y - 0.05;
+    if (loose || (vy && f.leg >= pathOf(ctx, f).length)) {
+      let first = loose;
+      h.stride(ctx, c, ticks, b => b.vy || b.grip || first ? (first = false, {mx: 0, mz: 0, bits: 0}) : undefined, scene);
+      c = h.characterOf(ctx, c.key) as typeof c;
+      if (c.body.vy) { save({legAt: now}); return; }
+    }
+    const me: Me = {t, c, town, here, unit, ticks, get f() { return f; }, save};
 
-    // Whoever is in the way comes first.
-    const foe = nearestFoe(t, c, f, unit.role === 'soldier' ? SIGHT : 3);
+    // Whoever is in the way comes first. Up on watch it is whoever they can hit, and they
+    // stay where they are; from the ground they shoot back at somebody that high.
+    const soldier = unit.role === 'soldier', up = soldier && c.body.y > here.site.base + 1.5 && watchOf(t, town, here).has(f.key);
+    const foe = (up ? undefined : nearestFoe(t, c, f, soldier ? SIGHT : 3)) ?? (soldier && !c.body.vy && !c.body.grip ? inShot(t, c, f, up ? WATCH : SIGHT) : undefined);
     if (foe) {
       const d = Math.hypot(foe.x - c.body.x, foe.z - c.body.z) || 1, facing = {x: (foe.x - c.body.x) / d, z: (foe.z - c.body.z) / d};
       const attack = h.attackOn(ctx, c, foe, facing, scene.world);
-      if (attack || (now < c.readyAt && unit.role === 'soldier')) {
+      if (attack || (now < c.readyAt && soldier)) {
         save({foe: foe.key, fx: facing.x, fz: facing.z, legAt: now});
         if (attack && now >= c.readyAt + micros(unit.rest ?? 0)) h.perform(ctx, c, attack, scene);
         return;
       }
-      if (unit.role === 'soldier') {
+      if (soldier) {
         // After them, looking again for the way when they have moved off it.
         const goal = {x: cellOf(foe.x), z: cellOf(foe.z), y: foe.y}, [ax, az] = f.job === 'foe' ? f.at.split(',').map(Number) : [Infinity, 0];
         if (f.job !== 'foe' || far(goal, {x: ax, z: az}) > 2 || !going(me)) {
@@ -738,12 +792,16 @@ export function townsfolk(h: Hooks) {
   }
   const going = (m: Me) => m.f.leg < pathOf(m.t.ctx, m.f).length;
 
-  function nearestFoe(t: Turn, c: Actor, f: Folk, sight: number): Target | undefined {
+  function foesOf(t: Turn, c: Actor): Target[] {
     let list = t.foes.get(c.faction);
     if (!list) {
       const feud = h.feudIn(t.ctx, t.roomId);
       t.foes.set(c.faction, list = t.people.filter(o => relation(c as Character, o, feud) === 'foe').map(o => h.targetOf(t.scene.world, o)));
     }
+    return list;
+  }
+  function nearestFoe(t: Turn, c: Actor, f: Folk, sight: number): Target | undefined {
+    const list = foesOf(t, c);
     if (!list.length) return undefined;
     let best: Target | undefined, at = sight;
     const y = h.targetOf(t.scene.world, c).y;
@@ -752,6 +810,13 @@ export function townsfolk(h: Hooks) {
       if (d <= at && Math.abs(o.y - y) < 7 && o.key !== f.shun) { at = d; best = o; }
     }
     return best;
+  }
+  /** The nearest foe that what they hold would hit from where they stand, however far up or down. */
+  function inShot(t: Turn, c: Actor, f: Folk, sight: number): Target | undefined {
+    const at = c.body!, off = (o: Target) => Math.hypot(o.x - at.x, o.z - at.z);
+    const near = foesOf(t, c).filter(o => off(o) <= sight && o.key !== f.shun).sort((a, b) => off(a) - off(b)).slice(0, 6);
+    if (!near.length || !h.shoots(t.ctx, c)) return undefined;
+    return near.find(o => { const d = off(o) || 1; return h.attackOn(t.ctx, c, o, {x: (o.x - at.x) / d, z: (o.z - at.z) / d}, t.scene.world); });
   }
 
   /** The near side of the gate to take for a place on the other side of a town's
@@ -1034,7 +1099,30 @@ export function townsfolk(h: Hooks) {
     return false;
   }
 
+  /** On watch: at the place on the lookout nearest whoever is coming, or else the
+   * first that nobody else has. */
+  function keepWatch(m: Me, {work, posts}: Watch) {
+    const {t, c, f} = m, {ctx} = t, b = h.characterOf(ctx, c.key)!.body!;
+    const off = (p: {x: number, z: number}, q: {x: number, z: number}) => Math.hypot(p.x - q.x, p.z - q.z);
+    const foe = foesOf(t, c).filter(o => off(o, b) <= WATCH && o.key !== f.shun).sort((p, q) => off(p, b) - off(q, b))[0];
+    if (!foe && gather(m)) return;
+    const taken = new Set(t.folk.filter(o => o.town === f.town && o.key !== f.key).map(o => ctx.db.folk.key.find(o.key)).flatMap(o => o?.job === 'watch' ? [o.at] : []));
+    const at = posts.findIndex(p => p.x === cellOf(b.x) && p.z === cellOf(b.z) && Math.abs(p.y - b.y) <= 0.6);
+    const open = posts.map((_, i) => i).filter(i => !taken.has(work + '#' + i));
+    let to = open.includes(at) ? at : open[0];
+    if (to === undefined) { rest(m); return; }
+    if (foe) {
+      const best = open.reduce((a, i) => off(posts[i], foe) < off(posts[a], foe) ? i : a);
+      if (at !== to || off(posts[best], foe) < off(posts[to], foe) - 3) to = best;
+    }
+    if (to === at) { m.save({job: 'watch', at: work + '#' + at, nextAt: t.now + (foe ? TURN * 3n : SECOND)}); return; }
+    const r = route(m, [posts[to]], {budget: 12000, greed: 2, inside: insideTown(m.here)}, 'watch', work + '#' + to);
+    if (r === 'none') giveUp(m, 'watch'); else if (r === 'later') m.save();
+  }
+
   function patrol(m: Me) {
+    const watch = watchOf(m.t, m.town, m.here).get(m.f.key);
+    if (watch) { keepWatch(m, watch); return; }
     if (gather(m)) return;
     const {t, c, town} = m, {ctx, now, scene} = t, {f} = m;
     if (!f.raid) { rest(m); return; }
