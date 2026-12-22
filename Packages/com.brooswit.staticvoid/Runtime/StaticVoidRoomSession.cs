@@ -27,6 +27,7 @@ namespace StaticVoid
         private StaticVoidAttack[] attacks = Array.Empty<StaticVoidAttack>();
         private StaticVoidMeleeTiming[] meleeTimings = Array.Empty<StaticVoidMeleeTiming>();
         private StaticVoidSprintRule sprint;
+        private SprintSkills skills;
         private StaticVoidWallrunRule wallrun;
         private float windedUntil = float.NegativeInfinity;
         // HoldGuard: what was last sent and when.
@@ -115,6 +116,8 @@ namespace StaticVoid
         public bool CanSprint => sprint.speed > 0;
         public StaticVoidSprintRule SprintRule => sprint;
         internal double SprintStep => sprint.speed * StaticVoidWalk.TickSeconds;
+        // What this player's sprint builds up speed by; null where it goes at one speed.
+        internal SprintSkills Skills => skills;
         /// Whether players wallrun in this world: the server has sent its rule
         /// (over 0 seconds).
         public bool CanWallrun => wallrun.seconds > 0;
@@ -531,6 +534,7 @@ namespace StaticVoid
             ClearAttacks();
             guardSent = false;
             sprint = default(StaticVoidSprintRule);
+            skills = null;
             wallrun = default(StaticVoidWallrunRule);
             if (world != null) world.ClearWorld(string.Empty);
             StateChanged?.Invoke(new StaticVoidRoomSnapshot { players = state.Players });
@@ -714,6 +718,8 @@ namespace StaticVoid
         {
             if (!bridgeConnected || frame == null) return;
             sprint = frame.rows != null && frame.rows.Length > 0 ? frame.rows[0] : default(StaticVoidSprintRule);
+            skills = CanSprint && sprint.builds
+                ? new SprintSkills { Sprint = sprint.sprint, Acceleration = sprint.acceleration, Juke = sprint.juke, TurnRate = sprint.turnRate } : null;
         }
 
         public void StaticVoidSession_OnWallrun(string payload)

@@ -1,4 +1,4 @@
-// Wallrunning (walk.ts Wallrun, Character.wallrun). First walk.ts move() over
+// Wallrunning (walk.ts Wallrun, Character.skills). First walk.ts move() over
 // hand-built walls: how long 0, 1 and 3 seconds of it last, half gravity on the
 // way up and the damper on the way down, jump let go and held again, a wall
 // lost and found, what is a wall at the body's own height, and what gives the
@@ -475,7 +475,7 @@ tile(on,3,3)
 assert.deepEqual([on.scene().wall(3,3),on.scene().wall(4,3),on.scene().wall(-18,-28)],[2,0,0])
 
 // 1. The same rule for both kinds.
-assert.deepEqual([A,E,T].map(c=>on.character(c).wallrun),[3,3,0],"a player's from the rules, an NPC's from its pack or none")
+assert.deepEqual([A,E,T].map(c=>on.character(c).skills.wallrun),[3,3,0],"a player's from the rules, an NPC's from its pack or none")
 const path1=[LEAP,...repeat(6,STILL),LET,LET,...repeat(3,[0,1000,HOLD]),...repeat(5,STILL),...repeat(12,STILL),...repeat(20,LET),LEAP,...repeat(4,STILL)]
 let most=0, high={}
 for (const c of [A,E,T]) {
@@ -596,9 +596,9 @@ for (const [name,hook,npc] of [['off',undefined,0],['zero','{playerSeconds:0}',u
 }
 {
   const one=room(build('one','{playerSeconds:1, damper:.5}'))
-  assert.deepEqual(one.api.wallrunRulesView(one.tabs.A),[{seconds:1,damper:.5}]); assert.equal(one.character(one.A).wallrun,1)
+  assert.deepEqual(one.api.wallrunRulesView(one.tabs.A),[{seconds:1,damper:.5}]); assert.equal(one.character(one.A).skills.wallrun,1)
 }
-for (const [hook,pack,why] of [['{playerSeconds:-1}',{},/playerSeconds/],['{playerSeconds:61}',{},/playerSeconds/],['{playerSeconds:NaN}',{},/playerSeconds/],
+for (const [hook,pack,why] of [['{playerSeconds:-1}',{},/a player wallrun/],['{playerSeconds:61}',{},/a player wallrun/],['{playerSeconds:NaN}',{},/a player wallrun/],
   ['{playerSeconds:3, damper:1.1}',{},/damper/],['{playerSeconds:3, damper:-.1}',{},/damper/],
   ...['up:-1','up:21','out:0','out:6.6','push:0','push:1.1','push:NaN','grace:-1','grace:.6'].map(n=>['{playerSeconds:3, walljump:{'+n+'}}',{},new RegExp('walljump.'+n.split(':')[0])]),
   [undefined,{ember:-1},/runner wallrun/],[undefined,{tide:'3'},/plodder wallrun/]])

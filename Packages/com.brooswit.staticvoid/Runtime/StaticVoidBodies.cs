@@ -26,6 +26,9 @@ namespace StaticVoid
             public int wallran;
             /// Where it is with leaping off a wall (walk.ts kick).
             public int kick;
+            /// How fast it sprints and where to, while it builds up speed
+            /// (walk.ts pace and way).
+            public int pace, way;
         }
 
         /// Somebody else's body (bodies.ts Other): y is its feet, in the
@@ -38,6 +41,32 @@ namespace StaticVoid
 
         /// One tick of walking from a walker, with the input it is given.
         public delegate Walker Tick(int mx, int mz, int act);
+
+        /// One step of a tick: Move, on its own or Among others, from w with
+        /// these act bits, a Sprint one step cells far.
+        public delegate Walker Leg(Walker w, int act, double step);
+
+        /// One tick for a character that may sprint (walk.ts run): step is the
+        /// game's own sprint step, skills what it builds up speed by instead,
+        /// or null. One that goes further than a step of walking may is
+        /// several.
+        public static Walker Run(Walker w, int mx, int mz, int act, double step, SprintSkills skills, Leg leg)
+        {
+            const double Most = StaticVoidWalk.SprintMax * StaticVoidWalk.TickSeconds;
+            int pace = w.pace, way = w.way;
+            var asked = (act & StaticVoidWalk.Sprint) != 0 && (mx != 0 || mz != 0);
+            var going = asked && skills != null;
+            if (going) StaticVoidWalk.Paced(ref pace, ref way, mx, mz, skills);
+            var far = going ? StaticVoidWalk.Step * pace / StaticVoidWalk.Pace : step;
+            var legs = asked && far > Most ? (int)Math.Ceiling(far / Most) : 1;
+            var held = w.grip;
+            w.pace = w.way = 0;
+            var next = leg(w, act, far / legs);
+            if (!StaticVoidWalk.Sprinted(held, next.grip, next.crouch, mx, mz, act)) return next;
+            for (int i = 1; i < legs && next.kick % StaticVoidWalk.Kick == 0; i++) next = leg(next, act | StaticVoidWalk.Glide, far / legs);
+            if (going) { next.pace = pace; next.way = way; }
+            return next;
+        }
 
         static double Tall(bool crouch) { return crouch ? StaticVoidWalk.Crouch : StaticVoidWalk.Body; }
 

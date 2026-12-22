@@ -301,6 +301,7 @@ partial class Dispatch
             Walk(uri+" a new join numbers from one",yaw:0,sequence:1,mx:0,mz:1000);
             Edge(uri, session);
             Sprint(uri, session);
+            Rush(uri, session);
             Wallrun(uri, session);
             WallLean(uri);
             player.session = session;
@@ -414,6 +415,98 @@ partial class Dispatch
         Step(uri+" crouching wins over it",yaw:0,sequence:1,mx:0,mz:1000,act:StaticVoidWalk.Duck);
         Check(uri+" and is no sprint", !session.Winded);
         Input.held.Clear();
+    }
+
+    // A sprint that builds up speed and loses some in a turn: each tick is
+    // predicted as the server runs it (StaticVoidBodies.Run, WalkParity.cs), in
+    // one go or replayed from the pace and heading its row tells.
+    static void Rush(string uri,StaticVoidRoomSession session)
+    {
+        var world = session.world;
+        session.world = new StreamedWorld();
+        var rule = new StaticVoidSprintRule { speed = 6, recovery = 350000, builds = true, sprint = 1, turnRate = 15 };
+        // The server's own body, and what it does with a tick.
+        var body = new StaticVoidBodies.Walker();
+        SprintSkills skills = null;
+        Action<int,int,int> does = (mx, mz, act) => body = StaticVoidBodies.Run(body, mx, mz, act, 6 * StaticVoidWalk.TickSeconds, skills, (at, bits, step) => {
+            StaticVoidWalk.Move(ref at.x, ref at.z, ref at.y, ref at.vy, ref at.crouch, ref at.grip, ref at.wallran, ref at.kick, mx, mz, bits, (x, z) => x == -3, (x, z) => null, true, step, null, null);
+            return at;
+        });
+        Func<uint,StaticVoidMotionFrame> row = sequence => {
+            var frame = Row(session,body.x,body.z,sequence,40);
+            frame.rows[1].y = body.y; frame.rows[1].vy = body.vy; frame.rows[1].pace = body.pace; frame.rows[1].way = body.way;
+            return frame;
+        };
+        Func<bool> same = () => Field("x") == body.x && Field("z") == body.z && Int("pace") == body.pace && Int("way") == body.way;
+        Func<string> both = () => "x="+Field("x")+" z="+Field("z")+" pace="+Int("pace")+" way="+Int("way")+" server x="+body.x+" z="+body.z+" pace="+body.pace+" way="+body.way;
+        uint s = 0;
+        Action begin = () => { body = new StaticVoidBodies.Walker { x = 20 }; s = 0; player.ResetNetworkInput(); session.ApplyMotion(row(0)); Call("Follow"); };
+        Action<string,int,int,int,int> run = (label, ticks, yaw, mx, mz) => {
+            bool sent = true, alike = true;
+            string wrong = "";
+            for (int i = 0; i < ticks; i++) {
+                int before = step_count();
+                Time.time += .05f; Time.deltaTime = .05f;
+                player.transform.localEulerAngles = new Vector3(0,yaw,0);
+                Call("Update");
+                sent &= step_count()-before == 1 && step_sequence() == ++s && step_x() == mx && step_z() == mz && step_act() == StaticVoidWalk.Sprint;
+                does(mx, mz, StaticVoidWalk.Sprint);
+                // A long run hears from the server now and then.
+                if (i % 16 == 15) { session.ApplyMotion(row(s)); Call("Follow"); }
+                if (alike && !same()) { alike = false; wrong = "tick "+i+" "+both(); }
+            }
+            Check(uri+label+" is sent", sent, "seq="+step_sequence()+" m="+step_x()+","+step_z()+" act="+step_act());
+            Check(uri+label+" as the server", alike, wrong);
+        };
+        Input.held.Add(KeyCode.LeftShift);
+        // A rule that says nothing of building up is one speed.
+        session.ApplySprint(new StaticVoidSprintFrame { rows = new[] { new StaticVoidSprintRule { speed = 6, recovery = 350000 } } });
+        Check(uri+" an older server's sprint builds up nothing", session.Skills == null);
+        begin(); run(" one speed",10,0,0,1000);
+        Check(uri+" and stays at it", body.pace == 0);
+        session.ApplySprint(new StaticVoidSprintFrame { rows = new[] { rule } });
+        skills = session.Skills;
+        Check(uri+" the player's skills", skills != null && skills.Sprint == 1 && skills.Acceleration == 0 && skills.Juke == 0 && skills.TurnRate == 15);
+        begin(); run(" starts to sprint",1,0,0,1000);
+        Check(uri+" from half as fast again as a walk", body.pace == 1500000, "pace="+body.pace);
+        run(" builds up speed",90,0,0,1000);
+        Check(uri+" to three times a walk", body.pace == 3000000, "pace="+body.pace);
+        // Looking elsewhere while the keys keep the way is no turn.
+        Input.vertical = 0; Input.horizontal = -1;
+        run(" looks aside",5,90,0,1000);
+        Check(uri+" and loses nothing by it", body.pace == 3000000, "pace="+body.pace);
+        Input.vertical = 1; Input.horizontal = 0;
+        run(" turns a little",1,1,17,1000);
+        Check(uri+" which costs speed", body.pace < 2000000 && body.pace > 500000, "pace="+body.pace);
+        run(" turns",1,90,1000,0);
+        Check(uri+" down to half a walk", body.pace == 500000, "pace="+body.pace);
+        run(" builds it up again",20,90,1000,0);
+        Check(uri+" from there", body.pace > 500000 && body.pace < 1000000, "pace="+body.pace);
+        // The server has applied some ticks of the next: the rest, a turn among them, are replayed from its row.
+        run(" ahead",2,90,1000,0);
+        var applied = row(s);
+        run(" further ahead",3,90,1000,0); run(" and turning",1,0,0,1000); run(" and on",3,0,0,1000);
+        session.ApplyMotion(applied);
+        Call("Follow");
+        Check(uri+" replays them alike", same(), both());
+        // Let go, standing: one more tick says so, and the next sprint starts over.
+        Input.held.Clear(); Input.vertical = 0;
+        Step(uri+" tells the server it stopped",yaw:0,sequence:++s,mx:0,mz:0,act:0);
+        body = StaticVoidBodies.Run(body, 0, 0, 0, 6 * StaticVoidWalk.TickSeconds, skills, (at, bits, step) => at);
+        Check(uri+" and forgets its speed", same() && body.pace == 0 && body.way == 0, both());
+        Walk(uri+" and then nothing",yaw:0);
+        Input.vertical = 1; Input.held.Add(KeyCode.LeftShift);
+        run(" sprints again",1,0,0,1000);
+        Check(uri+" from the start", body.pace == 1500000, "pace="+body.pace);
+        // Other data turns more gently.
+        rule.juke = 1; rule.turnRate = 300;
+        session.ApplySprint(new StaticVoidSprintFrame { rows = new[] { rule } });
+        skills = session.Skills;
+        begin(); run(" better at turning",90,0,0,1000); run(" turns with it",1,1,17,1000);
+        Check(uri+" and loses less", body.pace > 2900000 && body.pace < 3000000, "pace="+body.pace);
+        Input.held.Clear();
+        session.ApplySprint(new StaticVoidSprintFrame { rows = new[] { new StaticVoidSprintRule { speed = 6, recovery = 350000 } } });
+        session.world = world;
     }
 
     // Beside the wall at x = -3 with Space held and no way pressed: each tick is
@@ -558,6 +651,7 @@ partial class Dispatch
     // The server's stance row for this player: something drawn, or nothing.
     static void Stance(StaticVoidRoomSession session, bool drawn) => session.ApplyItems(new StaticVoidItemsFrame { roomId = session.roomId,
         stances = new[] { new StaticVoidStanceState { identity = session.Identity, roomId = session.roomId, drawn = drawn, handsFree = !drawn } } });
+    static int Int(string name) => (int)typeof(StaticVoidFirstPerson).GetField(name,BindingFlags.NonPublic|BindingFlags.Instance).GetValue(player);
     static int Kick() => (int)typeof(StaticVoidFirstPerson).GetField("kick",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(player);
     static int Used() => (int)typeof(StaticVoidFirstPerson).GetField("wallran",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(player);
 

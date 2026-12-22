@@ -45,6 +45,13 @@ namespace StaticVoid
         public int LeapPush, LeapGrace;
     }
 
+    /// How well a character sprints (walk.ts SprintSkills), in a game where
+    /// sprints build up, and that game's TurnRate (walk.ts turnLoss).
+    public sealed class SprintSkills
+    {
+        public double Sprint, Acceleration, Juke, TurnRate = 15;
+    }
+
     /// Continuous walking over the cell grid, the same steps as the world
     /// server's network/world/walk.ts. The client runs them to predict its own
     /// player; the server runs them to decide where that player is. Keep the two
@@ -439,6 +446,45 @@ namespace StaticVoid
             return (act & Sprint) != 0 && (mx != 0 || mz != 0) && !crouchAfter && !Clinging(gripBefore) && !Clinging(gripAfter);
         }
 
+        // Building up speed (walk.ts SPRINT_START to paced): from SprintStart
+        // times the walking speed to SprintTop and the sprint skill on top of
+        // it, less what turning takes off, never under SprintLeast.
+        public const double SprintStart = 1.5, SprintLeast = .5;
+        /// One times the walking speed, as a pace has it.
+        public const int Pace = 1000000;
+        static double Skill(double n) { return !double.IsNaN(n) && !double.IsInfinity(n) && n > 0 ? n : 0; }
+        public static double RampSeconds(double acceleration) { return 4 * ((4 / (1 + Skill(acceleration))) / 4); }
+        public static double TurnLoss(double degrees, double juke, double rate) { return degrees / (rate * (1 + Skill(juke)) * TickSeconds); }
+        public static double SprintTop(double sprint) { return 2 + Skill(sprint); }
+        /// Which way input goes, in thousandths of a degree from +z toward +x.
+        public static int Heading(int mx, int mz) { return (int)Math.Floor(Math.Atan2(mx, mz) * 180000 / Math.PI + .5); }
+        /// The shortest way round between two headings, in degrees.
+        public static double Turn(int a, int b)
+        {
+            var d = Math.Abs(a - b) % 360000;
+            return Math.Min(d, 360000 - d) / 1000.0;
+        }
+        /// The pace and way of a walker's next sprinting tick.
+        public static void Paced(ref int pace, ref int way, int mx, int mz, SprintSkills skills)
+        {
+            int next = Heading(mx, mz);
+            var top = SprintTop(skills.Sprint);
+            if (pace == 0) pace = (int)(SprintStart * Pace);
+            else
+            {
+                var gain = Math.Floor((top - SprintStart) * TickSeconds / RampSeconds(skills.Acceleration) * Pace + .5);
+                var loss = Math.Floor(TurnLoss(Turn(way, next), skills.Juke, skills.TurnRate) * Pace + .5);
+                pace = (int)Math.Max(SprintLeast * Pace, Math.Min(Math.Floor(top * Pace + .5), pace + gain - loss));
+            }
+            way = next;
+        }
+        /// The most cells a tick may go, walking included: step is the game's
+        /// own sprint step, skills what the walker builds up by instead, or null.
+        public static double Farthest(double step, SprintSkills skills)
+        {
+            return Math.Max(Step, skills != null ? Step * SprintTop(skills.Sprint) : step);
+        }
+
         public static bool ValidAct(int act) { return act >= 0 && act <= (Jump | Duck | Hold | Sprint); }
 
         // walk.ts around: floor, ceiling and hit over a footprint, in the
@@ -466,6 +512,24 @@ namespace StaticVoid
                         else if (top > f + StepUp) hit = true;
                     }
                 }
+        }
+
+        // walk.ts overlaps: whether anything reaches into the body there at all.
+        static bool Overlaps(Func<int, int, WalkColumn> columns, double x, double z, double f, double h)
+        {
+            var centre = columns(CellOf(x), CellOf(z));
+            for (int k = CellOf(x - Radius + Edge); k <= CellOf(x + Radius - Edge); k++)
+                for (int j = CellOf(z - Radius + Edge); j <= CellOf(z + Radius - Edge); j++)
+                {
+                    var col = columns(k, j);
+                    double tx = Clamp(x, k - .5, k + .5), tz = Clamp(z, j - .5, j + .5);
+                    var shift = centre != null ? 0 : col != null ? -col.Base : 0;
+                    if ((col != null ? col.Base + shift : centre != null ? centre.Base : 0) > f) return true;
+                    if (col == null) continue;
+                    foreach (var s in col.Spans)
+                        if (s.Lo + shift < f + h && Quantize(TopOf(s, tx, tz) + shift) > f) return true;
+                }
+            return false;
         }
 
         // walk.ts airAxis.
@@ -703,7 +767,44 @@ namespace StaticVoid
         /// leap with somebody in its way.
         public const int WalljumpTicks = 20, Kick = 8, Stay = 16;
         const double Along = 1.0 / 4;
+        /// The fastest one step of walking goes, and the act bit
+        /// StaticVoidBodies.Run gives the steps after a tick's first (walk.ts
+        /// GLIDE).
         public const double SprintMax = 6.5;
+        public const int Glide = 32;
+
+        // walk.ts glide: one more step across within a tick.
+        static void Onward(ref double x, ref double z, ref double y, double vy, bool crouch, int mx, int mz,
+            Func<int, int, bool> solid, Func<int, int, WalkColumn> columns, double step, Func<int, int, WalkGrade> slopes)
+        {
+            var h = crouch ? Crouch : Body;
+            if (vy == 0)
+            {
+                double downX, downZ;
+                if (!Downhill(slopes, columns, solid, CellOf(x), CellOf(z), out downX, out downZ))
+                    Climb(ref x, ref z, ref y, mx, mz, solid, columns, h, step, slopes);
+                return;
+            }
+            double nx = x, nz = z;
+            Across(ref nx, ref nz, y, h, mx, mz, step, solid, columns, slopes);
+            var f = Reframe(columns, x, z, nx, nz, y);
+            if (Overlaps(columns, nx, nz, f, h)) return;
+            x = nx; z = nz; y = f;
+        }
+
+        // walk.ts airAxis: X first, then Z, at the height a body in the air is at.
+        static void Across(ref double x, ref double z, double y, double h, int mx, int mz, double step,
+            Func<int, int, bool> solid, Func<int, int, WalkColumn> columns, Func<int, int, WalkGrade> slopes)
+        {
+            var scale = step / Math.Max(Math.Sqrt((double)mx * mx + (double)mz * mz), InputScale);
+            double x0 = x, z0 = z;
+            var ax = Axis(x0, z0, mx * scale, (k, j) => AirBlocks(columns, solid, k, j, x0, z0, y, h));
+            if (slopes != null) ax = Reach(slopes, columns, solid, y, x0, z0, ax, z0, true);
+            var az = Axis(z0, ax, mz * scale, (a, c) => AirBlocks(columns, solid, c, a, ax, z0, y, h));
+            if (slopes != null) az = Reach(slopes, columns, solid, y, ax, z0, ax, az, false);
+            z = Quantize(az);
+            x = Quantize(ax);
+        }
 
         // walk.ts leaps: the way a leap off the walls round a body goes, as DirX and DirZ; 0 for none.
         static int Leaps(Func<int, int, WalkColumn> columns, double x, double z, double f, double h, double mx, double mz, Func<int, int, double> wall)
@@ -804,6 +905,7 @@ namespace StaticVoid
             int mx, int mz, int act, Func<int, int, bool> solid, Func<int, int, WalkColumn> columns, bool hands, double sprint,
             Func<int, int, WalkGrade> slopes, WalkWallrun wallrun)
         {
+            if ((act & Glide) != 0) { Onward(ref x, ref z, ref y, vy, crouch, mx, mz, solid, columns, sprint, slopes); return; }
             double floor, ceiling;
             bool hit;
             double t;
@@ -897,13 +999,8 @@ namespace StaticVoid
             if (length > 0)
             {
                 var scale = step / Math.Max(length, InputScale);
-                double x0 = x, z0 = z, f0 = y, hh = h;
-                var ax = Axis(x0, z0, mx * scale, (k, j) => AirBlocks(columns, solid, k, j, x0, z0, f0, hh));
-                if (slopes != null) ax = Reach(slopes, columns, solid, f0, x0, z0, ax, z0, true);
-                var az = Axis(z0, ax, mz * scale, (a, c) => AirBlocks(columns, solid, c, a, ax, z0, f0, hh));
-                if (slopes != null) az = Reach(slopes, columns, solid, f0, ax, z0, ax, az, false);
-                var nz = Quantize(az);
-                var nx = Quantize(ax);
+                double x0 = x, z0 = z, nx = x, nz = z;
+                Across(ref nx, ref nz, y, h, mx, mz, step, solid, columns, slopes);
                 // Pushing into a wall with jump held: mantle, once per time in the air.
                 var d = mx != 0 && Math.Abs(nx - (x0 + mx * scale)) > 2 * Edge ? (mx > 0 ? 1 : 2)
                     : mz != 0 && Math.Abs(nz - (z0 + mz * scale)) > 2 * Edge ? (mz > 0 ? 3 : 4) : 0;

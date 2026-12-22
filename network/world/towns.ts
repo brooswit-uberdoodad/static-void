@@ -19,7 +19,8 @@
 //
 // Pure and deterministic: same data and seed, same towns.
 import {blueprint, checkMason, checkStructure, type MasonSet, type Spot, type StructurePlan} from './mason';
-import {maxScavenge, maxWallrun} from './camps';
+import {maxScavenge} from './camps';
+import {skillsOf, type Skills} from './skills';
 import {inArms, isRole, noJob, type FolkDef, type JobRole} from './jobs';
 import {RESOURCES, isResource, noPrice, parts, plus, stock, total, type Price, type Resource, type Stock} from './ledger';
 import {maxHits} from './masonry';
@@ -76,7 +77,8 @@ export interface TownUnit {
   rides?: {pace: number, tall: number}; // what it sits on: how many times as fast that goes (1..2, in quarters), and how tall the two are together, in cells
   rest?: number;         // seconds between attacks, past the weapon's own
   scavenge?: number;     // how far off, in cells, it notices better gear on the ground (default 0: never)
-  wallrun?: number;      // how many seconds it can wallrun for (walk.ts, default 0: not at all)
+  skills?: Partial<Skills>; // how well it sprints and wallruns (skills.ts, default 0 each)
+  wallrun?: number;      // skills.wallrun, as packs had it before there were others
   waits?: string;        // while at home with nothing to do: in the room of the building it was trained in with this in its name, on any floor (healers: 'ward', on the ground)
   share?: number;        // how many of these for each of the others in its role, wherever they are trained (default 1)
   places?: number;       // with folk: how many may have this job for each such building in use (default: as many as its share comes to)
@@ -86,7 +88,7 @@ export interface TownUnit {
 }
 /** What nobody trains: it comes when somebody calls it, fights like a soldier,
  * eats nothing, never leaves anything behind and is gone when its time is up. */
-export interface CalledUnit extends Pick<TownUnit, 'creature' | 'label' | 'equipment' | 'health' | 'pace' | 'rest' | 'wallrun'> {
+export interface CalledUnit extends Pick<TownUnit, 'creature' | 'label' | 'equipment' | 'health' | 'pace' | 'rest' | 'skills' | 'wallrun'> {
   stays: number;         // seconds
 }
 /** What a town learns for good, once and paid for, at a building of its own:
@@ -324,11 +326,11 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
   if (def.raid.spares !== undefined && !whole(def.raid.spares, 1, 30)) fail('raid.spares is 1 to 30 soldiers');
   if (!Array.isArray(def.towns) || def.towns.length < 1 || def.towns.length > maxTowns) fail('there must be 1..' + maxTowns + ' towns');
   const names = new Set(def.towns.map(t => t.name));
-  const body = (u: Pick<TownUnit, 'creature' | 'equipment' | 'health' | 'pace' | 'rest' | 'wallrun'>) => {
+  const body = (u: Pick<TownUnit, 'creature' | 'equipment' | 'health' | 'pace' | 'rest' | 'skills' | 'wallrun'>) => {
     if (typeof u.equipment !== 'string' || !u.equipment && (u as TownUnit).role !== 'folk') fail(u.creature + ' needs equipment');
     if (!whole(u.health ?? 1, 1, 1_000_000) || !((u.pace ?? 1) >= 0.1 && (u.pace ?? 1) <= 1) || !((u.rest ?? 0) >= 0 && (u.rest ?? 0) <= 60))
       fail(u.creature + ' health, pace or rest');
-    if (!((u.wallrun ?? 0) >= 0 && (u.wallrun ?? 0) <= maxWallrun)) fail(u.creature + ' wallrun must be 0..' + maxWallrun + ' seconds');
+    try { skillsOf(u.creature, u.skills, u.wallrun); } catch (e) { fail((e as Error).message); }
   };
   const seat = new Map<string, number | undefined>(); // one name, one look
   for (const u of def.towns.flatMap((t): Pick<TownUnit, 'creature' | 'rides'>[] => [...t.units ?? [], ...t.called ?? []])) {
@@ -349,7 +351,7 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
     if (new Set([...t.units, ...called].map(u => u.creature)).size !== t.units.length + called.length) fail(t.name + ' units must be unique');
     for (const u of called) {
       if (!named(u.creature) || !(u.stays >= 1 && u.stays <= 600)) fail(u.creature + ' stays must be 1..600 seconds');
-      for (const k of Object.keys(u)) if (!['creature', 'label', 'equipment', 'health', 'pace', 'rest', 'wallrun', 'stays'].includes(k)) fail(u.creature + ' is called, and has no ' + k);
+      for (const k of Object.keys(u)) if (!['creature', 'label', 'equipment', 'health', 'pace', 'rest', 'skills', 'wallrun', 'stays'].includes(k)) fail(u.creature + ' is called, and has no ' + k);
       if (!t.units.some(o => o.calls?.creature === u.creature)) fail(u.creature + ' is called by nobody');
       body(u);
     }
