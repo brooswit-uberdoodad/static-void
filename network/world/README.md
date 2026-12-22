@@ -1410,8 +1410,8 @@ nobody wins the war for good.
 #### Jobs and what a town owns
 
 Two modules without tables hold the rules that a town with homes, jobs and seven
-resources goes by. Nothing uses them yet: they are the ground the rest is built
-on, and what a new kind of job is added to.
+resources goes by, and are what a new kind of job is added to. "Homes, jobs and
+food" below is how a pack turns them on.
 
 `ledger.ts` counts **gold, wood, stone, ore, metal, gems and food** in whole units.
 A price is so many of any of them, and is paid whole or not at all.
@@ -1451,6 +1451,62 @@ How much is the pack's to say, and `noJob` says what is wrong with a price that 
 `raises` tells a home when to raise one more: a bed free, nobody much without a job, and
 food for it, with the next one's food kept by once there are two workers, so that a town
 that loses everybody can start again. `jobs.test.cjs` checks all of it.
+
+#### Homes, jobs and food
+
+A pack turns this on with `folk`. Without it towns feed and train their people as above.
+
+```json
+"folk": {"start": 1, "hands": 4, "near": 120, "idle": 2},
+"start": {"gold": 200, "wood": 150, "built": 4, "workers": 0},
+"buildings": {
+  "hall":  {"structure": "hall", "homes": 4},
+  "house": {"structure": "house", "homes": 6},
+  "farm":  {"structure": "farm", "grows": {"each": 40, "again": 90, "room": "granary"}}
+}
+```
+
+- `homes` is how many have a bed there. While there are more beds than people, each home
+  raises one at a time for the price of the unit with the role `folk`, which is food.
+- `grows` is a field: `each` food at a time, ripe again `again` seconds after it was
+  picked bare. A worker goes to the `room` it names (the middle if none), picks it a
+  `bite` at a time and carries it home. Something to eat comes before other work while
+  the next one couldn't be raised.
+- `folk.start` is how many are there on the first day, `hands` how many workers come before
+  any other job, `idle` how many may be without a job before no more are raised. `near` is
+  how far a job is heard of, and must reach across the town.
+- `start` may name any resource, and a price may name any that a town can come by: gold,
+  wood, food where some grows, and what it starts with. `food` caps are for packs without `folk`.
+- `places` on a unit says how many may hold that job for each such building.
+
+Nobody comes for free: every resident is paid for in food and every job at its price. A town looks
+after its own way back. It keeps by what the next resident eats and the next worker is paid, and
+builds with neither. With nobody left who works or could, the hall, even in ruins, raises one more
+for that food, and what was put by for war may help pay. A town that has lost everybody and
+that too is gone.
+
+`"relief": true` in `folk` is an emergency for a pack that would rather have such a town back. The hall
+then raises one more for whatever there is to eat, even nothing, and a town with fewer than half its
+`hands` takes a worker for whatever gold it has. It is off by default.
+
+The tables are private: `town_stock` (what a town owns besides gold and wood; no row yet means what
+the pack starts it with), `growth` (what is left in a field), `burden` (food in somebody's hands)
+and `hiring` (who is on the way to a job, unpaid, or learning it, paid). An NPC that takes a job
+keeps its key and changes its `creature`; the Unity adapter draws it again.
+
+A pack in use can turn this on. Everybody keeps their trade, homes go up as later works
+do (`former`), and who is missing from then on is raised and takes a job.
+
+Not here yet: guards and militia only stay near and fight, as soldiers at home do. Metal, stone,
+ore and gems are only what a town starts with; nothing brings in more.
+
+`towns-start.test.cjs` starts both towns on both coast worlds with one resident each and no
+metal. The resident takes a job, a harvest raises the next, and they fill up to all their workers and
+wooden-clubbed militia. Then each loses a worker, its farms with all its food, and everybody, and pays
+its own way back. Last, everybody goes and all it had: it stays gone, and with `relief` it comes back. `towns-homes.test.cjs` holds a job to one
+payment and a field to what has grown, and sees that only soldiers raid.
+In both, every tick accounts for all seven resources. `towns-upgrade.test.cjs` turns
+homes and jobs on in saved towns.
 
 ### Coast to summit: sea, mountains and distant land
 

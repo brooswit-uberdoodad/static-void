@@ -20,13 +20,15 @@
 // Pure and deterministic: same data and seed, same towns.
 import {blueprint, checkMason, checkStructure, type MasonSet, type Spot, type StructurePlan} from './mason';
 import {maxScavenge} from './camps';
+import {inArms, isRole, noJob, type FolkDef, type JobRole} from './jobs';
+import {isResource, noPrice, stock, type Price, type Resource, type Stock} from './ledger';
 import {maxHits} from './masonry';
 import {mix} from './terrain';
 import {type Cube, type ShapeOf} from './tower';
 import {BODY} from './walk';
 
 export type Cell = {x: number, z: number};
-export interface Price {gold?: number; wood?: number}
+export type {Price} from './ledger';
 /** What one block of an object costs to place, and to mend, and how many
  * blows it takes. */
 export interface BlockDef extends Price {hits?: number}
@@ -35,17 +37,21 @@ export interface Forging {item: string; cost: Price; seconds: number}
 export interface TownBuilding {
   structure: string;     // the generated structure it is
   label?: string;        // what players read
-  food?: number;         // how many people it feeds
+  food?: number;         // how many people it feeds, in a town without townsfolk (TownsDef folk)
+  homes?: number;        // in one with them: how many people have a bed here. It raises townsfolk while there are more beds than people
+  /** What is picked here for food: so much of it, and seconds until it has grown again once the last is gone. It
+   * is picked in the ground-floor room with this in its name, or else just inside the door. */
+  grows?: {each: number, again: number, room?: string};
   needs?: string[];      // buildings that must stand before it is begun
-  takes?: ('gold' | 'wood')[]; // loads that may be brought here as well as to the hall; it stands by the gate they come in at
+  takes?: Resource[];    // loads that may be brought here as well as to the hall; it stands by the gate they come in at
   forges?: Forging[];    // gear made here for soldiers who have worse, whichever most of them would take, the first of those that tie
   watch?: number;        // how many of the town's archers look out from its room with 'lookout' in the name, upstairs; it stands by the front gate
 }
 export interface TownUnit {
   creature: string;      // the game's name for it; clients draw npc:CREATURE
   label?: string;
-  role: 'worker' | 'soldier' | 'healer'; // a healer holds what mends (arrow.ts), and does nothing else with it
-  at: string;            // the building it is trained in
+  role: JobRole;         // what it does (jobs.ts): 'worker', 'soldier' or 'healer', who holds what mends (arrow.ts) and does nothing else with it; with folk also 'guard', 'militia' and 'folk'
+  at: string;            // the building it is trained in; with folk, the one that offers the job
   needs?: string[];      // other buildings it takes
   cost: Price;
   seconds: number;       // to train one
@@ -58,6 +64,7 @@ export interface TownUnit {
   scavenge?: number;     // how far off, in cells, it notices better gear on the ground (default 0: never)
   waits?: string;        // while at home with nothing to do: in the room of the building it was trained in with this in its name, on any floor (healers: 'ward', on the ground)
   share?: number;        // how many of these for each of the others in its role, wherever they are trained (default 1)
+  places?: number;       // with folk: how many may have this job for each such building in use (default: as many as its share comes to)
   /** Which of the town's called ones they call up when a foe is near, and how many of theirs there may be at once, the fallen counted until their time is up.
    * With `fallen` one comes only where somebody fell near them, within so many seconds, and each who fell is good for one. Healers need that; soldiers may have it. */
   calls?: {creature: string, most: number, fallen?: number};
@@ -113,6 +120,10 @@ export interface TownsDef {
    * the other pieces with a way up of their own. They go when a raid does. */
   ring?: {gate: string, corner: string, runs: string[], watch?: number};
   start: Price & {built: number, workers: number}; // works standing on the first day, and who is there
+  /** Homes raise townsfolk for food, and the nearest of them take the jobs its buildings offer (jobs.ts): nobody
+   * is trained out of nothing, and nobody comes for free (unless it asks for `relief`). Each town has one unit of the role 'folk' then.
+   * Without this a building trains whoever the town has food for, as ever. */
+  folk?: FolkDef;
   wood: {trees: number[], stump: number, each: number, radius: number}; // trees are flat objects, the stump a cube
   gold: {mine: number, each: number}; // a flat solid object; what it holds
   /** How a town gets over what a player did to it, in seconds: it leaves them be `after` so long without another blow from them. Each more of
@@ -181,9 +192,23 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
   const sizes = new Set(Object.values(def.structures ?? {}).map(p => def.tilesets[p.tileset].tileSize));
   if (sizes.size !== 1) fail('every structure must use one tile size');
   if (!whole(def.size, 8, 24)) fail('size must be 8..24 tiles');
-  const price = (p: Price | undefined, of: string) => {
+  const buildings = def.buildings ?? {}, folk = def.folk;
+  // What a town can come by: gold from its mine, wood from its trees, food where any grows, and whatever it begins with.
+  const had = (what: Resource) => what === 'gold' || what === 'wood' || !!folk &&
+    (!!def.start?.[what] || what === 'food' && Object.values(buildings).some(b => b.grows));
+  const price = (p: Price & {hits?: number} | undefined, of: string) => {
     if (!p || !whole(p.gold ?? 0, 0, 100000) || !whole(p.wood ?? 0, 0, 100000)) fail(of + ' needs gold and wood of 0..100000');
+    for (const [what, n] of Object.entries(p!)) if (isResource(what)) {
+      const why = noPrice({[what]: n});
+      if (why) fail(of + ' ' + why);
+      if (n && !had(what)) fail(of + ' takes ' + what + ', which no town can come by');
+    }
   };
+  if (folk && (!whole(folk.start, 0, 30) || !whole(folk.hands, 1, def.workers) || !whole(folk.near, 1, 400) || !whole(folk.idle, 1, 30)))
+    fail('folk needs a start of 0..30, hands of 1 to all its workers, near of 1..400 cells and idle of 1..30');
+  if (folk?.relief !== undefined && typeof folk.relief !== 'boolean') fail('folk relief must be true or false');
+  // They wait in the middle of the town: a job out of hearing from there would never be anybody's.
+  if (folk && folk.near < def.size * [...sizes][0]) fail('folk near must be at least ' + def.size * [...sizes][0] + ' cells, to hear across the town');
   for (const [id, b] of Object.entries(def.blocks ?? {})) {
     if (!shapeOf(Number(id))) fail('blocks names ' + id + ', which is no cube');
     price(b, 'block ' + id);
@@ -191,14 +216,18 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
   }
   if (def.ground !== undefined && shapeOf(def.ground)?.shape !== 'floor') fail('ground must be a floor object');
   if (shapeOf(def.road)?.shape !== 'floor') fail('road must be a floor object');
-  const buildings = def.buildings ?? {};
   for (const [name, b] of Object.entries(buildings)) {
     if (!named(name) || name === 'road' || name === 'ring') fail('building name ' + name);
     if (!def.structures[b.structure]) fail(name + ' names a missing structure ' + b.structure);
     if (!whole(b.food ?? 0, 0, 100)) fail(name + ' food must be 0..100');
+    if (folk ? b.food : b.homes || b.grows) fail(name + (folk ? ' has food, and with folk it has homes, or grows it' : ' has homes or grows food, which takes folk'));
+    if (!whole(b.homes ?? 0, 0, 100)) fail(name + ' homes must be 0..100');
+    if (b.grows && (!whole(b.grows.each, 1, 100000) || !(b.grows.again >= 1 && b.grows.again <= 86400) || (b.grows.room !== undefined &&
+        !def.structures[b.structure].levels[0].rooms?.some(r => r.includes(b.grows!.room!)))))
+      fail(name + ' grows needs each, again of 1..86400 seconds, and a room of its ground floor if it names one');
     for (const n of b.needs ?? []) if (!buildings[n]) fail(name + ' needs a missing building ' + n);
-    if (b.takes && (!Array.isArray(b.takes) || !b.takes.length || new Set(b.takes).size !== b.takes.length || b.takes.some(t => t !== 'gold' && t !== 'wood')))
-      fail(name + ' takes must list gold, wood or both');
+    if (b.takes && (!Array.isArray(b.takes) || !b.takes.length || new Set(b.takes).size !== b.takes.length || b.takes.some(t => !isResource(t) || !had(t))))
+      fail(name + ' takes must list gold, wood or both' + (folk ? ', or what else the towns come by' : ''));
     // Which items there are is the rules' business (index.ts).
     if (b.forges && (!Array.isArray(b.forges) || !b.forges.length || b.forges.length > 16)) fail(name + ' forges must list 1..16 pieces');
     for (const p of b.forges ?? []) {
@@ -210,6 +239,7 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
   }
   if (!buildings[def.hall]) fail('hall must be a building');
   if (def.order?.[0] !== def.hall) fail('order must begin with the hall');
+  if (folk && !buildings[def.hall].homes) fail('the hall must have homes, for somebody to begin again from');
   const before = new Set<string>();
   for (const n of def.order) {
     if (n !== 'ring' && !buildings[n]) fail('order names a missing building ' + n);
@@ -233,7 +263,8 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
   const room = def.size * def.tilesets[Object.values(def.structures)[0].tileset].tileSize / 2 + apron + ease + 24;
   if (def.distance.min < Math.ceil(room * Math.SQRT2)) fail('distance.min must be at least ' + Math.ceil(room * Math.SQRT2));
   price(def.start, 'start');
-  if (!whole(def.start.built, 1, 1000) || !whole(def.start.workers, 1, 30)) fail('start needs built and workers');
+  if (!whole(def.start.built, 1, 1000) || !whole(def.start.workers, folk ? 0 : 1, 30)) fail('start needs built and workers');
+  if (folk && !folk.start && !def.start.workers) fail('start and folk leave nobody there on the first day');
   if (!def.wood?.trees?.length || !def.wood.trees.every(flat)) fail('wood.trees must be flat solid objects');
   if (shapeOf(def.wood.stump)?.shape !== 'block' || shapeOf(def.wood.stump)!.height !== 1) fail('wood.stump must be a block one cube high');
   if (!whole(def.wood.each, 1, 100000) || !whole(def.wood.radius, 6, 40)) fail('wood needs each and a radius of 6..40');
@@ -246,7 +277,7 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
   if (!Array.isArray(def.towns) || def.towns.length < 1 || def.towns.length > maxTowns) fail('there must be 1..' + maxTowns + ' towns');
   const names = new Set(def.towns.map(t => t.name));
   const body = (u: Pick<TownUnit, 'creature' | 'equipment' | 'health' | 'pace' | 'rest'>) => {
-    if (typeof u.equipment !== 'string' || !u.equipment) fail(u.creature + ' needs equipment');
+    if (typeof u.equipment !== 'string' || !u.equipment && (u as TownUnit).role !== 'folk') fail(u.creature + ' needs equipment');
     if (!whole(u.health ?? 1, 1, 1_000_000) || !((u.pace ?? 1) >= 0.1 && (u.pace ?? 1) <= 1) || !((u.rest ?? 0) >= 0 && (u.rest ?? 0) <= 60))
       fail(u.creature + ' health, pace or rest');
   };
@@ -264,6 +295,7 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
       if (!a || !b || a.shape !== b.shape || a.height !== b.height) fail(t.name + ' paints ' + from + ' as ' + to + ', which is not the same shape');
     }
     if (!t.units?.some(u => u.role === 'worker' && u.at === def.hall && !u.needs?.length)) fail(t.name + ' needs a worker trained at the hall');
+    if (folk && t.units.filter(u => u.role === 'folk').length !== 1) fail(t.name + ' needs one unit of the role folk, and no more');
     const called = t.called ?? [];
     if (new Set([...t.units, ...called].map(u => u.creature)).size !== t.units.length + called.length) fail(t.name + ' units must be unique');
     for (const u of called) {
@@ -273,21 +305,25 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
       body(u);
     }
     for (const u of t.units) {
-      if (!named(u.creature) || !['worker', 'soldier', 'healer'].includes(u.role)) fail(t.name + ' unit ' + u.creature);
+      if (!named(u.creature) || !(folk ? isRole(u.role) : ['worker', 'soldier', 'healer'].includes(u.role))) fail(t.name + ' unit ' + u.creature);
+      if (u.places !== undefined && (!folk || u.role === 'folk' || !whole(u.places, 1, 30))) fail(u.creature + ' places must be 1..30, of a job in a town with folk');
+      if (folk && noJob(u)) fail(u.creature + ' ' + noJob(u));
+      if (u.role === 'folk' && (!buildings[u.at]?.homes || u.needs?.length || !u.cost?.food || u.gear || u.scavenge))
+        fail(u.creature + ' is raised in a home for some food, needs nothing else and has nothing of its own');
       for (const n of [u.at, ...u.needs ?? []]) if (!buildings[n]) fail(u.creature + ' needs a missing building ' + n);
-      if (u.waits !== undefined && (u.role === 'worker' || !u.waits || typeof u.waits !== 'string' ||
+      if (u.waits !== undefined && (!inArms(u.role) || !u.waits || typeof u.waits !== 'string' ||
           !def.structures[buildings[u.at].structure].levels.some(l => l.rooms?.some(r => r.includes(u.waits!)))))
         fail(u.creature + ' waits must name a room of the ' + u.at + ', and workers never wait');
       price(u.cost, u.creature);
       body(u);
       if (!(u.seconds >= 0 && u.seconds <= 3600) || !whole(u.share ?? 1, 1, 20)) fail(u.creature + ' seconds or share');
-      if (u.calls && (u.role === 'worker' || !called.some(o => o.creature === u.calls!.creature) || !whole(u.calls.most, 1, 4)))
+      if (u.calls && (!inArms(u.role) || !called.some(o => o.creature === u.calls!.creature) || !whole(u.calls.most, 1, 4)))
         fail(u.creature + ' calls must name one of the called ones of ' + t.name + ', 1..4 at once, and no worker calls');
       if (u.calls && (u.calls.fallen === undefined ? u.role === 'healer' : !(u.calls.fallen >= 1 && u.calls.fallen <= 120)))
         fail(u.creature + ' calls fallen must be 1..120 seconds, and a healer calls nobody without');
       if (u.rides && (!whole(u.rides.pace * 4, 4, 8) || !(u.rides.tall >= BODY && u.rides.tall <= 2.9)))
         fail(u.creature + ' rides needs pace 1..2 in quarters and tall ' + BODY + '..2.9 cells, or it would not fit a door');
-      if (u.rides && u.role === 'worker') fail(u.creature + ' rides, and a worker needs both hands and every ladder');
+      if (u.rides && !inArms(u.role)) fail(u.creature + ' rides, and a worker needs both hands and every ladder');
       if (!((u.scavenge ?? 0) >= 0 && (u.scavenge ?? 0) <= maxScavenge)) fail(u.creature + ' scavenge must be 0..' + maxScavenge + ' cells');
     }
     if (t.studies !== undefined && (!Array.isArray(t.studies) || t.studies.length > 32)) fail(t.name + ' studies must list up to 32');
@@ -434,7 +470,7 @@ export function turned(x: number, z: number, w: number, d: number, turns: number
  * former orders a town was laid out by before the game had this one. What it
  * had by then lies where it did, and what the order has that the town lacks
  * comes next, on ground that is still free. */
-export function planTown(def: TownsDef, seed: number, front: number, by: Partial<Record<'gold' | 'wood', Cell>> = {}, past: Stage[] = []): TownPlan {
+export function planTown(def: TownsDef, seed: number, front: number, by: Partial<Record<Resource, Cell>> = {}, past: Stage[] = []): TownPlan {
   const stages = [...past.map(p => ({order: def.former![p.order], until: p.until})), {order: def.order, until: Infinity}];
   for (let roll = 0; roll < 64; roll++) {
     const on = mix(seed, roll, front, 0x7436), first = draw(def, on, front, roll > 48, by, [{order: stages[0].order, until: Infinity}]);
@@ -443,7 +479,7 @@ export function planTown(def: TownsDef, seed: number, front: number, by: Partial
   throw new RangeError('World pack towns: no room for every building in ' + def.size + ' by ' + def.size + ' tiles');
 }
 
-function draw(def: TownsDef, seed: number, front: number, anyFit: boolean, by: Partial<Record<'gold' | 'wood', Cell>>,
+function draw(def: TownsDef, seed: number, front: number, anyFit: boolean, by: Partial<Record<Resource, Cell>>,
     stages: {order: string[], until: number}[]): TownPlan | undefined {
   const n = def.size, tile = Object.values(def.tilesets)[0].tileSize, r = dice(seed, 3);
   const at = (x: number, z: number) => z * n + x;
@@ -679,10 +715,10 @@ export interface Raised {
 }
 /** What a block of a town costs and how many blows it takes: its own numbers,
  * or those of the object it is painted over. */
-export function blockOf(def: TownsDef, town: number, id: number): Required<BlockDef> {
+export function blockOf(def: TownsDef, town: number, id: number): Stock & {hits: number} {
   const from = Object.entries(def.towns[town].paint ?? {}).find(([, to]) => to === id)?.[0];
   const b = def.blocks[id] ?? (from === undefined ? undefined : def.blocks[from]) ?? {};
-  return {gold: b.gold ?? 0, wood: b.wood ?? 0, hits: b.hits ?? 1};
+  return {...stock(b), hits: b.hits ?? 1};
 }
 /** How much of a building's ground floor lies: as much more of it as of the
  * building stands, so it is all there once a quarter of the blocks are, and
