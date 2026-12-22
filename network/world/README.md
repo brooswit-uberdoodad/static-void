@@ -1022,6 +1022,11 @@ are no free waves. Half of every load is put by for them, and so is whatever the
 next stretch of building and one more worker will not need, up to the price of a
 raid.
 
+`raid.spares`, if given, lets a beaten town get up again: nobody sets out against
+one with fewer soldiers than that (its own, not those it called up), and they go as
+soon as it has them, if their hour has come. Those already there stay their time.
+Without it every rival is fair game, as before.
+
 Soldiers are trained by `share`, whichever buildings they come from: none is
 begun while the town has a whole share more of that kind than of the one it is
 shortest of, so what is put by adds up for the dear ones too.
@@ -1272,6 +1277,8 @@ coin again, until every soldier has walked over for a better weapon; then knocks
 the mill down, and has a player take a piece from the anvil.
 `towns-riders.test.cjs` gives them a stable, holds riders to their share and
 their speed, and shoots over a soldier's head into a rider at the same height.
+`towns-spares.test.cjs` holds a raid back from a town with too few soldiers and sends it
+when there are enough.
 `towns-paces.test.cjs` times riders at one and a quarter and one and three
 quarters, near a player and far from one, and has two barracks choose in one look.
 `towns-corner.test.cjs` puts two foes round a corner from each other, near enough to

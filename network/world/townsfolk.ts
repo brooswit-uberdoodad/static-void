@@ -752,7 +752,7 @@ export function townsfolk(h: Hooks) {
     if (town.raidUntil && (now >= town.raidUntil || !out.length)) {
       for (const f of all) if (f.raid) release(ctx, f, {raid: false});
       save({raidUntil: 0n, raidAt: now + micros(towns.raid.first) / 2n});
-    } else if (!town.raidUntil && now >= town.raidAt && free.length && (fed > missing() ? free : soldiers).length >= towns.raid.size && rivalOf(t, town)) {
+    } else if (!town.raidUntil && now >= town.raidAt && free.length && (fed > missing() ? free : soldiers).length >= towns.raid.size && rivalsOf(t, town).some(o => !spared(t, o))) {
       for (const f of [...free, ...healers.slice(1)]) release(ctx, f, {raid: true, ...f.shun.startsWith(WALL) && {shun: ''}});
       t.watch.delete(town.key);
       save({raidUntil: now + micros(towns.raid.for), raids: town.raids + 1});
@@ -825,10 +825,20 @@ export function townsfolk(h: Hooks) {
       ctx.db.training.insert({key: studyKey(was, s), roomId: t.roomId, town: was.key, unit: STUDY + s.name, until: now + micros(s.seconds)});
     }
   }
-  /** The nearest town it is at war with. */
-  function rivalOf(t: Turn, town: Town): TownHere | undefined {
+  /** The towns it is at war with, nearest first. */
+  function rivalsOf(t: Turn, town: Town): TownHere[] {
     const own = t.here.find(o => o.index === town.index)!;
-    return t.here.filter(o => atWar(towns, town.name, o.name)).sort((a, b) => far(a.site, own.site) - far(b.site, own.site))[0];
+    return t.here.filter(o => atWar(towns, town.name, o.name)).sort((a, b) => far(a.site, own.site) - far(b.site, own.site));
+  }
+  /** Has it too few soldiers of its own for anybody to set out against it? Those it called up or raised are none. */
+  function spared(t: Turn, o: TownHere): boolean {
+    const least = towns!.raid.spares ?? 0, units = towns!.towns[o.index].units, key = t.roomId + '/' + o.name;
+    return !!least && t.folk.filter(f => f.town === key && units.some(u => u.creature === f.unit && u.role === 'soldier')).length < least;
+  }
+  /** The one a raid goes to: the nearest not spared, or for those already out when all are, the nearest. */
+  function rivalOf(t: Turn, town: Town): TownHere | undefined {
+    const all = rivalsOf(t, town);
+    return all.find(o => !spared(t, o)) ?? all[0];
   }
   /** Drop what somebody was doing, so they think again at once. */
   function release(ctx: Context, f: Folk, change: Partial<Folk> = {}): Folk {
