@@ -23,6 +23,9 @@
 //             nobody. One stays at home for the workers, by the place they
 //             learnt it; the rest go along with a raid
 //
+// What is put by for soldiers also pays for what the town learns (towns.ts
+// studies): once, for good, and for everybody it is for, those there already too.
+//
 // Two rules hold it together. What a town builds is known from the start and
 // stands only as far as somebody has placed it: a block takes a worker within
 // reach, an action, and its price out of the town's stock, all in one call.
@@ -39,7 +42,7 @@ import {reachCells} from './items';
 import {outlooks, packBlocks, unpackBlocks, workReach, Fabric, SECTION} from './masonry';
 import {findPath, standAt, steer, type Ground, type Leg, type Node, type Search} from './nav';
 import {landChunk, raisedAt, shapeOf, size, spanOf, towns, townSince, townsOf, type TownHere} from './survey';
-import {atWar, blockOf, type CalledUnit, type TownUnit} from './towns';
+import {atWar, blockOf, studied, type CalledUnit, type Price, type Study, type TownUnit} from './towns';
 import {BODY, INPUT_SCALE, RADIUS, TICK_MICROS, cellOf, topOf, type Span} from './walk';
 import type {Context, Actor, Scene} from './index';
 
@@ -106,6 +109,8 @@ export const strokes = (feet: number, height = BODY) => [feet + height * 0.85, f
 const LOOKS = 9000;              // places looked at for ways in one turn, all towns together, before the rest wait
 const FORGE = 'forge:';          // a training row that is a piece of work at a smith's, its key the work's and this after it
 const CALLED = 'called:';        // or somebody called up, until when they stay: who called them after this, its key the town's, /called/ and their number
+const STUDY = 'study:';          // or something the town is learning, its name after this, its key the town's, /study/ and the name
+const KNOWN = 'known:';          // which stays, as this, once it has been learnt
 const npcKey = (key: string) => 'npc:' + key;
 const workKey = (town: string, index: number) => town + '/' + index;
 const treeKey = (roomId: string, x: number, z: number) => roomId + '/' + x + '/' + z;
@@ -378,9 +383,18 @@ export function townsfolk(h: Hooks) {
     return u && guests.get(u);
   }
   const unitOf = (town: Town, creature: string): TownUnit | undefined => defOf(town).units.find(u => u.creature === creature) ?? guestOf(town, creature);
-  /** What one of a town's people came with. */
+  /** What a town has learnt. */
+  const known = (ctx: Context, town: Town): Study[] =>
+    (defOf(town).studies ?? []).filter(s => ctx.db.training.key.find(studyKey(town, s))?.unit === KNOWN + s.name);
+  const studyKey = (town: Town, s: Study) => town.key + '/study/' + s.name;
+  /** One of its people as they are with all of that. */
+  const asLearnt = (ctx: Context, town: Town, creature: string): TownUnit | undefined => {
+    const u = unitOf(town, creature);
+    return u && studied(u, known(ctx, town));
+  };
+  /** What one of a town's people has with nothing the matter with them. */
   function wholeOf(ctx: Context, key: string): number | undefined {
-    const f = towns && ctx.db.folk.key.find(key), town = f && ctx.db.town.key.find(f.town), unit = town && unitOf(town, f.unit);
+    const f = towns && ctx.db.folk.key.find(key), town = f && ctx.db.town.key.find(f.town), unit = town && asLearnt(ctx, town, f.unit);
     return unit ? unit.health ?? 1 : undefined;
   }
   const garrisoned = (ctx: Context, town: Town) => {
@@ -391,10 +405,11 @@ export function townsfolk(h: Hooks) {
   const dearest = (town: Town, what: 'gold' | 'wood') =>
     Math.max(0, ...defOf(town).units.filter(u => u.role !== 'worker').map(u => u.cost[what] ?? 0));
   /** The most a town puts by for soldiers: what the dearest raid would cost it,
-   * or one of them and the dearest thing its smiths make, if that is more. */
+   * or one of them and the dearest thing its smiths make or it could learn, if that is more. */
   const chest = (ctx: Context, town: Town) => {
     if (!garrisoned(ctx, town)) return {gold: 0, wood: 0};
-    const pieces = worksOf(ctx, town).flatMap(w => inUse(w) ? towns!.buildings[w.name]?.forges ?? [] : []);
+    const works = worksOf(ctx, town), pieces: {cost: Price}[] = works.flatMap(w => inUse(w) ? towns!.buildings[w.name]?.forges ?? [] : []);
+    for (const s of defOf(town).studies ?? []) if (!ctx.db.training.key.find(studyKey(town, s)) && works.some(w => w.name === s.at && inUse(w))) pieces.push(s);
     const most = (what: 'gold' | 'wood') => {
       const each = dearest(town, what), piece = Math.max(0, ...pieces.map(p => p.cost[what] ?? 0));
       return Math.max(towns!.raid.size * each, piece && piece + each);
@@ -629,7 +644,7 @@ export function townsfolk(h: Hooks) {
     // A town begun before the game had such a building does without until its own has once stood.
     const met = (n: string) => has(works, n) || here.plan.late.includes(n) && !works.some(w => w.name === n && w.finished);
     const canLearn = (u: TownUnit, w: Work) => inUse(w) && (u.needs ?? []).every(met);
-    const rows = [...ctx.db.training.iter()].filter(r => r.town === town.key), learning = rows.filter(r => !r.unit.startsWith(FORGE) && !r.unit.startsWith(CALLED));
+    const rows = [...ctx.db.training.iter()].filter(r => r.town === town.key), learning = rows.filter(r => ![FORGE, CALLED, STUDY, KNOWN].some(other => r.unit.startsWith(other)));
     const inTraining: typeof rows = [], held = new Set<string>();
     // How many there are of each, those in training too: kept up as they arrive and
     // begin below, so that everything decided in this look goes by the same numbers.
@@ -693,6 +708,7 @@ export function townsfolk(h: Hooks) {
       fed--;
     }
     smiths(t, town, here, works, rows.filter(r => r.unit.startsWith(FORGE)), mine, fed > missing(), save);
+    learn(t, town, works, met, fed > missing(), save);
     // Never quite gone: with nobody left to work, nor on the way, one more comes, for nothing.
     const waiting = inTraining.filter(r => held.has(r.key) && unitOf(town, r.unit)?.role === 'worker').length;
     if (workers() <= waiting) town = arrive(t, town, here, worker, 0);
@@ -741,6 +757,42 @@ export function townsfolk(h: Hooks) {
       ctx.db.training.insert({key: w.key + FORGE, roomId, town: town.key, unit: FORGE + next.item, until: now + micros(next.seconds)});
     }
   }
+  /** What the town learns for good: the first on its list that it can, one at a
+   * time at each building, paid from what was put by for soldiers, so long as
+   * the next of those can still be trained. While the place is mostly knocked
+   * down it waits. Those it is for are the better for it the moment it is done. */
+  function learn(t: Turn, was: Town, works: Work[], met: (name: string) => boolean, room: boolean, save: (change: Partial<Town>) => void) {
+    const {ctx, now} = t, studies = defOf(was).studies ?? [], busy = new Set<string>();
+    if (!studies.length) return;
+    const stands = (name: string) => works.some(w => w.name === name && inUse(w));
+    let {warGold, warWood} = ctx.db.town.key.find(was.key)!;
+    for (const s of studies) {
+      const row = ctx.db.training.key.find(studyKey(was, s));
+      if (row?.unit !== STUDY + s.name) continue;
+      if (!stands(s.at)) ctx.db.training.key.update({...row, until: row.until + SECOND});
+      else if (now >= row.until) {
+        ctx.db.training.key.update({...row, unit: KNOWN + s.name});
+        // Whoever came this very second too, and as this turn sees them, or a healer would take them for hurt.
+        if (s.health) for (const f of [...ctx.db.folk.iter()]) if (f.town === was.key && s.units.includes(f.unit)) {
+          const n = ctx.db.npc.key.find(f.key), i = t.people.findIndex(c => c.key === npcKey(f.key));
+          if (!n?.health) continue;
+          ctx.db.npc.key.update({...n, health: n.health + s.health, revision: n.revision + 1});
+          if (i >= 0) t.people[i] = h.characterOf(ctx, npcKey(f.key))!;
+        }
+        continue;
+      }
+      busy.add(s.at);
+    }
+    const learnt = new Set(known(ctx, was).map(s => s.name));
+    for (const s of studies) {
+      if (busy.has(s.at) || !stands(s.at) || !(s.needs ?? []).every(met) || (s.after && !learnt.has(s.after)) || ctx.db.training.key.find(studyKey(was, s))) continue;
+      busy.add(s.at); // nothing further down the list goes before it
+      const gold = s.cost.gold ?? 0, wood = s.cost.wood ?? 0;
+      if (warGold < gold + (room ? dearest(was, 'gold') : 0) || warWood < wood + (room ? dearest(was, 'wood') : 0)) continue;
+      save({warGold: warGold -= gold, warWood: warWood -= wood});
+      ctx.db.training.insert({key: studyKey(was, s), roomId: t.roomId, town: was.key, unit: STUDY + s.name, until: now + micros(s.seconds)});
+    }
+  }
   /** The nearest town it is at war with. */
   function rivalOf(t: Turn, town: Town): TownHere | undefined {
     const own = t.here.find(o => o.index === town.index)!;
@@ -776,7 +828,7 @@ export function townsfolk(h: Hooks) {
     const {roomId} = town, now = ctx.timestamp.microsSinceUnixEpoch;
     const spawn = spawnOf(town, town.born + 1), key = roomId + '/' + spawn, {x, z, y} = at;
     ctx.db.npc.insert({key, roomId, spawn, chunk: h.chunkAt(roomId, at), creature: u.creature, stance: 'neutral', structure: 0,
-      x, z, health: u.health ?? 1, revision: 1});
+      x, z, health: asLearnt(ctx, town, u.creature)!.health ?? 1, revision: 1});
     ctx.db.npcBody.insert({key, roomId, x, z, y, vy: 0, crouch: false, grip: 0, readyAt: 0n, downUntil: 0n,
       equipment: u.equipment, side: ''});
     if (u.gear) h.issue(ctx, key, roomId, u.gear[Math.min(u.gear.length - 1, Math.floor(ctx.random() * u.gear.length))]);
@@ -852,7 +904,7 @@ export function townsfolk(h: Hooks) {
   function act(t: Turn, was: Folk) {
     const {ctx, now, scene} = t, town = ctx.db.town.key.find(was.town);
     const who = h.characterOf(ctx, npcKey(was.key));
-    const here = town && t.here.find(o => o.index === town.index), unit = town && unitOf(town, was.unit);
+    const here = town && t.here.find(o => o.index === town.index), unit = town && asLearnt(ctx, town, was.unit);
     if (!who?.body || !who.health || !town || !here || !unit) return;
     let c = who as Actor & {body: Body};
     const near = t.watchers.some(w => far(w, c) <= NEAR), wait = near ? TURN : SECOND;
