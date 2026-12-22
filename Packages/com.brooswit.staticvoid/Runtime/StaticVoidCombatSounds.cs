@@ -17,9 +17,8 @@ namespace StaticVoid
     {
         // How many sounds at once, before the quietest gives way.
         const int Voices = 16;
-        // Where a crescent flies over the feet, and how far a target's body
-        // reaches from its centre (the server's BODY * CHEST, and radius).
-        const float Chest = 1.8f * .55f, Radius = .4f;
+        // Where a crescent flies over the feet (the server's BODY * CHEST).
+        const float Chest = 1.8f * .55f;
 
         static CombatSoundTable installed;
 
@@ -54,10 +53,7 @@ namespace StaticVoid
         }
 
         CombatEvents events;
-        struct Swing { public Vector3 from; public float at; }
-        readonly Dictionary<string, Swing> swings = new Dictionary<string, Swing>();
-        struct Due { public CombatEvent what; public Vector3 at; public float when; }
-        readonly List<Due> due = new List<Due>();
+        readonly CombatSoundQueue queue = new CombatSoundQueue();
         readonly Dictionary<string, AudioClip> clips = new Dictionary<string, AudioClip>();
         readonly List<AudioSource> voices = new List<AudioSource>();
         AudioListener ears;
@@ -71,6 +67,7 @@ namespace StaticVoid
                 foreach (var path in sound?.clips ?? System.Array.Empty<string>()) Clip(path);
             events = new CombatEvents();
             events.Happened += Happened;
+            events.Cleared += Quiet;
             // What already stands in the room is over.
             events.Swings(new StaticVoidSwingFrame { roomId = session.RoomId, rows = session.Swings, initial = true });
             events.Attacks(new StaticVoidAttackFrame { roomId = session.RoomId, rows = session.Attacks, initial = true });
@@ -89,10 +86,17 @@ namespace StaticVoid
                 session.StrikesChanged -= events.Strikes;
             }
             events = null;
-            due.Clear();
-            swings.Clear();
+            queue.Clear();
             foreach (var voice in voices) if (voice != null) Destroy(voice.gameObject);
             voices.Clear();
+        }
+
+        // Another room, or this one again after a gap: nothing of the fight
+        // before is heard any more, nor what was still to land.
+        void Quiet()
+        {
+            queue.Clear();
+            foreach (var voice in voices) if (voice != null) voice.Stop();
         }
 
         void Happened(CombatEvent e)
@@ -100,43 +104,22 @@ namespace StaticVoid
             if (e.kind == CombatEvent.Swing)
             {
                 Vector3 chest;
-                if (!ChestOf(e.by, out chest)) { swings.Remove(e.by); return; }
-                swings[e.by] = new Swing { from = chest, at = Time.time };
-                Play(e, chest);
+                bool seen = ChestOf(e.by, out chest);
+                queue.Released(e, seen, chest.x, chest.z, Time.time);
+                if (seen) Play(e, chest);
                 return;
             }
             var at = new Vector3((float)e.x, (float)e.y + Chest, (float)e.z);
             if (world != null) at = world.transform.TransformPoint(at);
-            // The creature's counter lands with its swing; anyone else's blow
-            // is heard as the crescent they let go is seen to get there.
-            Swing swing;
-            float when = Time.time;
-            if (e.by != "creature" && swings.TryGetValue(e.by, out swing))
-            {
-                var back = swing.from - at;
-                back.y = 0;
-                float distance = back.magnitude;
-                if (e.kind != CombatEvent.Wall)
-                {
-                    // On the near side of the body it met.
-                    var skin = Mathf.Min(Radius, distance);
-                    at += back.normalized * skin;
-                    distance -= skin;
-                }
-                when = swing.at + (float)CombatSoundTable.ContactSeconds(distance, StaticVoidShots.MinimumLaunchSeconds);
-            }
-            if (when <= Time.time) Play(e, at);
-            else due.Add(new Due { what = e, at = at, when = when });
+            e.x = at.x; e.y = at.y; e.z = at.z;
+            queue.Landed(e, Time.time, StaticVoidShots.MinimumLaunchSeconds);
+            Update();
         }
 
         void Update()
         {
-            for (int i = 0; i < due.Count; i++)
-            {
-                if (due[i].when > Time.time) continue;
-                Play(due[i].what, due[i].at);
-                due.RemoveAt(i--);
-            }
+            CombatEvent e;
+            while (queue.Next(Time.time, out e)) Play(e, new Vector3((float)e.x, (float)e.y, (float)e.z));
         }
 
         // Where a character's chest is drawn.

@@ -907,7 +907,11 @@ reaching `strike`; never a wind-up) and one per confirmed impact (`flesh`,
 `block` or `wall`, from its `strikes` row, with where it was). Rows already told,
 a room's first frame and any frame marked `initial` make no event. The browser
 adapter marks what stood in the room when this player joined it `initial` for
-these three, though their subscriptions were open before the join.
+these three, though their subscriptions were open before the join. An impact is
+matched to its own swing by who and `seq`, for its weapon and its timing, even
+when the next swing is already let go. Only the latest 256 swings are remembered.
+Changing room, or coming back to one, raises `Cleared`: sounds stop, and impacts
+still on their way are dropped.
 
 `StaticVoidCombatSounds.Install(table)` plays them for every session: swings at
 the swinger's drawn character, impacts where they landed as the crescent gets

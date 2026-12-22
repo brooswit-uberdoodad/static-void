@@ -55,6 +55,36 @@ static class CombatEventsCheck
         Expect(got == expected, what + ": \"" + got + "\", not \"" + expected + "\"");
     }
 
+    // What a player of sounds does with them, on a clock of its own.
+    static CombatSoundQueue queue;
+    static double now;
+    const double Launch = .16;
+    static void StartPlaying()
+    {
+        Start();
+        queue = new CombatSoundQueue();
+        now = 0;
+        events.Cleared += queue.Clear;
+        events.Happened += e => {
+            if (e.kind == CombatEvent.Swing) queue.Released(e, true, 0, 1, now);
+            else queue.Landed(e, now, Launch);
+        };
+    }
+    // The impacts that sound by then.
+    static string Sounds(double then)
+    {
+        now = then;
+        var all = new List<string>();
+        CombatEvent e;
+        while (queue.Next(now, out e)) all.Add(e.kind + " " + e.by + (e.target == "" ? "" : ">" + e.target) + " " + e.weapon + " " + e.seq);
+        return string.Join(", ", all.ToArray());
+    }
+    static void Sounds(double then, string expected, string what)
+    {
+        var got = Sounds(then);
+        Expect(got == expected, what + ": \"" + got + "\", not \"" + expected + "\"");
+    }
+
     static void Start()
     {
         events = new CombatEvents();
@@ -122,8 +152,8 @@ static class CombatEventsCheck
         Hears("swing npc:y mace 9", "but the swing that was winding up as they came");
         Join("a"); Join("a", standing, fought, struck);
         Hears("", "a dropped connection that comes back, twice over");
-        Strikes(false, "a", Strike("aa", 8, 0, "npc:x", "hit"));
-        Hears("flesh player:aa>npc:x sword 8", "and the next blow is heard");
+        Swings(false, "a", Swing("aa", 8)); Strikes(false, "a", Strike("aa", 8, 0, "npc:x", "hit"));
+        Hears("swing player:aa sword 8, flesh player:aa>npc:x sword 8", "and the next swing and blow are heard");
         Swings(false, "b", Swing("cc", 2)); Strikes(false, "b", Strike("cc", 2, 0, "", "wall"));
         Hears("", "another room's first frame, marked or not");
 
@@ -131,6 +161,81 @@ static class CombatEventsCheck
         Start(); Join("a", new[] { Swing("aa", 1) });
         Swings(false, "a"); Swings(false, "a", Swing("aa", 1));
         Hears("swing player:aa sword 1", "back in the room, a first swing is new");
+
+        // An impact belongs to its own swing, not to the latest: its weapon, and
+        // when it is heard. Strikes are at 3,1; swings leave from 0,1.
+        var axe = Swing("aa", 2); axe.weapon = "axe";
+        StartPlaying(); Join("a");
+        Swings(false, "a", Swing("aa", 1));
+        now = .1;
+        Swings(false, "a", axe);
+        Strikes(false, "a", Strike("aa", 1, 0, "npc:x", "hit"));
+        Expect(last.weapon == "sword" && last.seq == 1, "a blow of the swing before is that swing's, not " + last.weapon);
+        Strikes(false, "a", Strike("aa", 2, 0, "npc:y", "hit"));
+        Expect(last.weapon == "axe" && last.seq == 2, "and the next one's its own, not " + last.weapon);
+        Sounds(.15, "", "neither crescent is there yet");
+        Sounds(.17, "flesh player:aa>npc:x sword 1", "the first gets there first");
+        Sounds(.25, "", "the second is still on its way");
+        Sounds(.27, "flesh player:aa>npc:y axe 2", "then it is there too");
+
+        // On the near side of a body; at the place itself for a wall.
+        CombatEvent met;
+        queue.Landed(new CombatEvent { kind = "flesh", by = "player:aa", seq = 2, x = 3, y = 2, z = 1 }, now, Launch);
+        Expect(queue.Next(now, out met) && Math.Abs(met.x - 2.6) < 1e-9 && met.y == 2 && met.z == 1, "a blow is heard at the near side of the body");
+        queue.Landed(new CombatEvent { kind = "wall", by = "player:aa", seq = 2, x = 3, y = 2, z = 1 }, now, Launch);
+        Expect(queue.Next(now, out met) && met.x == 3, "a wall at the wall");
+        queue.Released(new CombatEvent { kind = "swing", by = "npc:far", seq = 1 }, false, 0, 1, now);
+        queue.Landed(new CombatEvent { kind = "flesh", by = "npc:far", seq = 1, x = 3, z = 1 }, now, Launch);
+        Expect(queue.Next(now, out met) && met.x == 3, "one whose swinger is not drawn is heard at once, where it was");
+
+        // One swing through several: one confirmation each, however often the
+        // rows are sent again.
+        StartPlaying(); Join("a");
+        Swings(false, "a", Swing("aa", 1));
+        var three = new[] { Strike("aa", 1, 0, "npc:x", "hit"), Strike("aa", 1, 1, "npc:y", "kill"), Strike("aa", 1, 2, "player:bb", "blocked") };
+        Strikes(false, "a", three[0]); Strikes(false, "a", three[0], three[1]);
+        Strikes(false, "a", three); Strikes(false, "a", three);
+        Sounds(1, "flesh player:aa>npc:x sword 1, flesh player:aa>npc:y sword 1, block player:aa>player:bb sword 1", "three met, three heard");
+        Strikes(false, "a", three);
+        Sounds(2, "", "and no more");
+
+        // A blow still on its way when this page goes to another room, or loses
+        // this one and comes back, is never heard.
+        foreach (var next in new[] { "b", "a" })
+        {
+            StartPlaying(); Join("a");
+            Swings(false, "a", Swing("aa", 1));
+            Strikes(false, "a", three);
+            Expect(queue.Remembered == 4, "a swing and three blows wait");
+            Join(next);
+            Expect(queue.Remembered == 0, "nothing waits after joining " + next);
+            Sounds(5, "", "the fight before joining " + next);
+            Swings(false, next, Swing("cc", 1)); Strikes(false, next, Strike("cc", 1, 0, "", "wall"));
+            Sounds(6, "wall player:cc sword 1", "a new fight in " + next + " is heard");
+        }
+        StartPlaying(); Join("a");
+        Swings(false, "a", Swing("aa", 1)); Strikes(false, "a", three);
+        Strikes(false, "b");
+        Sounds(5, "", "nor when the other room's first frame is not marked");
+
+        // A town that lives long: thousands are born, swing, land a blow and are
+        // gone, and no more is remembered than of the latest few.
+        StartPlaying(); Join("a");
+        int most = 0, landed = 0;
+        for (uint n = 0; n < 5000; n++)
+        {
+            string key = "Town/" + n, by = "npc:" + key;
+            Attacks(false, "a", Attack("npc", key, 1, "strike"));
+            Strikes(false, "a", Strike(by, 1, 0, "npc:x", "hit"));
+            if (Sounds(now + 1) == "flesh " + by + ">npc:x mace 1") landed++;
+            most = Math.Max(most, events.Remembered + queue.Remembered);
+        }
+        Attacks(false, "a"); Strikes(false, "a");
+        Expect(landed == 5000, "every one of them is heard once: " + landed);
+        Expect(most <= 2 * RecentSwings<int>.Most + 3, "thousands gone leave " + most + " behind");
+        // Nor does a page nobody looks at hoard what it cannot play.
+        for (uint n = 0; n < 1000; n++) queue.Landed(new CombatEvent { kind = "wall", by = "npc:y", seq = n }, now, Launch);
+        Expect(queue.Remembered <= RecentSwings<int>.Most + CombatSoundQueue.Most, "a hidden page keeps " + queue.Remembered);
 
         // What a game plays for them.
         var any = new CombatSoundTable.Sound { @event = "swing", clips = new[] { "a", "b" } };
@@ -156,7 +261,7 @@ static class CombatEventsCheck
         Expect(CombatSoundTable.ContactSeconds(1.5, .16) == .16 && CombatSoundTable.ContactSeconds(9, .16) == .16
             && CombatSoundTable.ContactSeconds(0, .16) == 0 && Math.Abs(CombatSoundTable.ContactSeconds(.75, .16) - .08) < 1e-9, "heard as the crescent gets there");
 
-        if (failures == 0) Console.WriteLine("PASS combat events: one per swing let go and per confirmed impact, players, NPCs and the creature alike; none for a wind-up, a repeat, a late join or a reconnect");
+        if (failures == 0) Console.WriteLine("PASS combat events: one per swing let go and per confirmed impact, players, NPCs and the creature alike; none for a wind-up, a repeat, a late join or a reconnect; each impact timed by its own swing, none carried between rooms, nothing hoarded");
         return failures == 0 ? 0 : 1;
     }
 }

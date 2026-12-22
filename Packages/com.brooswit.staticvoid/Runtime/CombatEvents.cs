@@ -38,6 +38,10 @@ namespace StaticVoid
     public sealed class CombatEvents
     {
         public event Action<CombatEvent> Happened;
+        /// The fight so far is over for this page: it joined, came back or went
+        /// to another room. Whatever is still to be shown of it should not be.
+        /// Up to once for each stream.
+        public event Action Cleared;
 
         // One stream's rows as last seen: the swing each one told.
         sealed class Stream
@@ -77,11 +81,19 @@ namespace StaticVoid
                 foreach (var key in told.Keys) if (!present.Contains(key)) gone.Add(key);
                 foreach (var key in gone) told.Remove(key);
             }
+
+            public int Count => told.Count;
         }
 
         readonly Stream swings = new Stream(), attacks = new Stream(), strikes = new Stream();
-        // What each character last swung with, for its impacts.
-        readonly Dictionary<string, string> weapons = new Dictionary<string, string>();
+        // What the latest swings were made with, for their own impacts: one can
+        // land after its swinger has let the next go, or has gone.
+        readonly RecentSwings<string> weapons = new RecentSwings<string>();
+        string room;
+
+        /// How much is remembered: no more than stands in the room and the
+        /// latest swings, however many have come and gone.
+        internal int Remembered => swings.Count + attacks.Count + strikes.Count + weapons.Count;
 
         /// A player's identity as it is written in a CombatEvent.
         public static string Player(string identity)
@@ -94,10 +106,20 @@ namespace StaticVoid
         static string Who(string by) => string.IsNullOrEmpty(by) ? "creature"
             : by.StartsWith("npc:", StringComparison.Ordinal) ? by : Player(by);
 
+        bool Open(Stream stream, string roomId, bool initial)
+        {
+            bool moved = room != roomId;
+            if (moved) weapons.Clear();
+            room = roomId;
+            bool live = stream.Open(roomId, initial);
+            if (moved || initial) Cleared?.Invoke();
+            return live;
+        }
+
         public void Swings(StaticVoidSwingFrame frame)
         {
             if (frame == null) return;
-            bool live = swings.Open(frame.roomId, frame.initial);
+            bool live = Open(swings, frame.roomId, frame.initial);
             foreach (var w in frame.rows ?? Array.Empty<StaticVoidSwing>())
                 if (!string.IsNullOrEmpty(w.identity)) Released(swings, live, Player(w.identity), w.seq, w.weapon);
             swings.Close();
@@ -106,7 +128,7 @@ namespace StaticVoid
         public void Attacks(StaticVoidAttackFrame frame)
         {
             if (frame == null) return;
-            bool live = attacks.Open(frame.roomId, frame.initial);
+            bool live = Open(attacks, frame.roomId, frame.initial);
             foreach (var a in frame.rows ?? Array.Empty<StaticVoidAttack>())
             {
                 // A player's release is its swing row; an NPC's "shot" is an
@@ -122,21 +144,21 @@ namespace StaticVoid
         void Released(Stream stream, bool live, string by, uint seq, string weapon)
         {
             if (!stream.Tells(by, seq)) return;
-            weapons[by] = weapon ?? "";
+            weapons.Add(by, seq, weapon ?? "");
             if (live) Happened?.Invoke(new CombatEvent { kind = CombatEvent.Swing, by = by, target = "", weapon = weapon ?? "", seq = seq });
         }
 
         public void Strikes(StaticVoidStrikeFrame frame)
         {
             if (frame == null) return;
-            bool live = strikes.Open(frame.roomId, frame.initial);
+            bool live = Open(strikes, frame.roomId, frame.initial);
             foreach (var s in frame.rows ?? Array.Empty<StaticVoidStrike>())
             {
                 var by = Who(s.by);
                 var kind = Kind(s.outcome);
                 if (kind == null || !strikes.Tells(by + "\n" + s.place, s.swing) || !live) continue;
                 string weapon;
-                weapons.TryGetValue(by, out weapon);
+                weapons.TryGet(by, s.swing, out weapon);
                 var target = s.target ?? "";
                 Happened?.Invoke(new CombatEvent {
                     kind = kind, by = by, weapon = weapon ?? "", seq = s.swing, place = s.place, x = s.x, y = s.y, z = s.z,
@@ -147,6 +169,113 @@ namespace StaticVoid
 
         static string Kind(string outcome) => outcome == "hit" || outcome == "kill" ? CombatEvent.Flesh
             : outcome == "blocked" ? CombatEvent.Block : outcome == "wall" ? CombatEvent.Wall : null;
+    }
+
+    /// Something to know of each of the latest swings, by whose it was and which:
+    /// a fixed number of them, the oldest giving way, so a town that is born and
+    /// dies all day takes no more room than a duel.
+    internal sealed class RecentSwings<T>
+    {
+        // Many times what a room lets go while one crescent is in flight.
+        public const int Most = 256;
+        struct Entry { public string by; public uint seq; public T what; }
+        readonly Entry[] entries = new Entry[Most];
+        int next;
+        public int Count { get; private set; }
+
+        public void Add(string by, uint seq, T what)
+        {
+            entries[next] = new Entry { by = by, seq = seq, what = what };
+            next = (next + 1) % Most;
+            if (Count < Most) Count++;
+        }
+
+        /// The latest swing of that number: somebody who came back counts from
+        /// 1 again.
+        public bool TryGet(string by, uint seq, out T what)
+        {
+            for (int i = 1; i <= Count; i++)
+            {
+                var e = entries[(next - i + Most) % Most];
+                if (e.seq != seq || e.by != by) continue;
+                what = e.what;
+                return true;
+            }
+            what = default(T);
+            return false;
+        }
+
+        public void Clear()
+        {
+            Array.Clear(entries, 0, Most);
+            next = Count = 0;
+        }
+    }
+
+    /// Impacts waiting to be heard. The server may settle a blow in a tick, but
+    /// it is heard as the crescent of the very swing it belongs to is drawn
+    /// getting there. Also free of UnityEngine; times are the caller's clock, in
+    /// seconds, and places are in its scene.
+    public sealed class CombatSoundQueue
+    {
+        // More than this waiting means nobody is taking them (a hidden page).
+        public const int Most = 64;
+        // How far a target's body reaches from its centre (the server's radius).
+        const double Radius = .4;
+
+        struct Swing { public bool seen; public double x, z, at; }
+        struct Due { public CombatEvent what; public double when; }
+        readonly RecentSwings<Swing> swings = new RecentSwings<Swing>();
+        readonly List<Due> due = new List<Due>();
+
+        internal int Remembered => swings.Count + due.Count;
+
+        /// A swing let go now, from there; seen is whether it is drawn at all.
+        public void Released(CombatEvent e, bool seen, double x, double z, double now) =>
+            swings.Add(e.by, e.seq, new Swing { seen = seen, x = x, z = z, at = now });
+
+        /// An impact, told now. Its place comes back moved to the near side of
+        /// the body it met. One of the creature's counter, which lands with its
+        /// swing, or of a swing nobody saw let go, is due at once.
+        public void Landed(CombatEvent e, double now, double launchSeconds)
+        {
+            Swing swing;
+            var when = now;
+            if (e.by != "creature" && swings.TryGet(e.by, e.seq, out swing) && swing.seen)
+            {
+                double bx = swing.x - e.x, bz = swing.z - e.z, distance = Math.Sqrt(bx * bx + bz * bz);
+                if (e.kind != CombatEvent.Wall && distance > 0)
+                {
+                    var skin = Math.Min(Radius, distance);
+                    e.x += bx / distance * skin;
+                    e.z += bz / distance * skin;
+                    distance -= skin;
+                }
+                when = swing.at + CombatSoundTable.ContactSeconds(distance, launchSeconds);
+            }
+            if (due.Count == Most) due.RemoveAt(0);
+            due.Add(new Due { what = e, when = when });
+        }
+
+        /// Takes one impact that is due, if any is.
+        public bool Next(double now, out CombatEvent e)
+        {
+            for (int i = 0; i < due.Count; i++)
+            {
+                if (due[i].when > now) continue;
+                e = due[i].what;
+                due.RemoveAt(i);
+                return true;
+            }
+            e = default(CombatEvent);
+            return false;
+        }
+
+        public void Clear()
+        {
+            swings.Clear();
+            due.Clear();
+        }
     }
 
     /// Which clips a game plays for each CombatEvent, how loud and how far,
