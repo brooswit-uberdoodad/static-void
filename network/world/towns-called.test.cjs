@@ -56,7 +56,7 @@ const watch = () => {
       const r = db.training.key.find('alpha/ember/called/' + f.key.split('#')[1]), by = r.unit.slice('called:'.length), c = db.npcBody.key.find(by), b = body(f)
       assert.ok(Math.hypot(c.x - b.x, c.z - b.z) <= 3.6 && Math.abs(c.y - b.y) <= 0.7, 'beside who called it')
       assert.equal(r.until, clock + BigInt(STAYS) * 1_000_000n)
-      const {columns} = sceneOf(a, 'alpha', true); assert.ok(columns(Math.floor(b.x + .5), Math.floor(b.z + .5)), 'on open ground')
+      assert.ok(!sceneOf(a, 'alpha', true).solid(Math.floor(b.x + .5), Math.floor(b.z + .5)), 'on open ground')
       seen.set(f.key, {by, from: clock, raid: f.raid})
     }
     seen.get(f.key).to = clock
@@ -76,6 +76,36 @@ const until = (done, seconds, what, each) => { let s = 0; for (; s < seconds && 
 
 until(() => folk('ember', 'caller').length >= 2 && folk('tide', 'fighter').length >= 2, 400, 'soldiers on both sides')
 run(30); assert.equal(seen.size, 0, 'nobody is called with no foe about')
+{ // asked for outright by one who may call, rested and on their feet: only a living foe near by will do
+  const f = folk('ember', 'caller')[0], foe = folk('tide', 'fighter')[0], own = folk('ember', 'worker')[0], b = {...body(f)}
+  const ask = (f, who, change = {}, health) => { // with somebody put there for just this one look
+    const at = who && {...body(who)}, was = who && {...npc(who)}, n = db.npc.count()
+    if (who) { db.npcBody.key.update({...at, ...change}); if (health !== undefined) db.npc.key.update({...was, health}) }
+    db.npcBody.key.update({...body(f), vy: 0, grip: 0, readyAt: 0n}); perform(a, characterOf(a, 'npc:' + f.key), {act: 'work', task: {on: 'call'}}, sceneOf(a, 'alpha', true))
+    if (who) { db.npcBody.key.update(at); db.npc.key.update(was) }
+    return db.npc.count() - n
+  }
+  assert.equal(ask(f), 0, 'no foe anywhere near')
+  assert.equal(ask(f, own, {x: b.x + 2, z: b.z, y: b.y}), 0, 'their own do not count')
+  assert.equal(ask(f, foe, {x: b.x + 14.5, z: b.z, y: b.y}), 0, 'nor one out of sight')
+  assert.equal(ask(f, foe, {x: b.x + 6, z: b.z, y: b.y + 3, vy: 1}), 0, 'nor one well above')
+  assert.equal(ask(f, foe, {x: b.x + 6, z: b.z, y: b.y}, 0), 0, 'nor a dead one')
+  assert.equal(ask(f, foe, {x: b.x + 6, z: b.z, y: b.y}), 1, 'a living foe near by does')
+  // Out in open country, where a body's height counts from the ground: near is near there too, and nobody is stood on.
+  const {columns, solid, world} = sceneOf(a, 'alpha', true), hill = (x, z) => world.floor(x, z)
+  let at; for (let r = 40; r < 400 && !at; r += 3) for (let k = 0; k < 24 && !at; k++) {
+    const x = Math.round(b.x + r * Math.cos(k / 24 * 6.283)), z = Math.round(b.z + r * Math.sin(k / 24 * 6.283)), all = [-6, -4, -2, 0, 2, 4, 6].flatMap(i => [-6, -4, -2, 0, 2, 4, 6].map(j => [x + i, z + j]))
+    if (Math.min(Math.abs(hill(x, z)), Math.abs(hill(x - 6, z))) > 2.2 && all.every(([i, j]) => !columns(i, j) && !solid(i, j) && Math.abs(hill(i, j) - hill(x, z)) < 1.5)) at = {x, z, y: 0}
+  }
+  assert.ok(at, 'open country well above or below')
+  const g = folk('ember', 'caller')[1], home = {...body(g)}, {fx, fz} = db.folk.key.find(g.key), stood = {...body(own)}, ahead = ([i, j]) => i * fx + j * fz - Math.abs(Math.hypot(i, j) - 1.5)
+  const [i, j] = [-2, -1, 0, 1, 2].flatMap(i => [-2, -1, 0, 1, 2].map(j => [i, j])).filter(([i, j]) => i || j).sort((p, q) => ahead(q) - ahead(p))[0]
+  db.npcBody.key.update({...home, ...at}); db.npcBody.key.update({...stood, ...at, x: at.x + i, z: at.z + j}) // somebody right where they would call it
+  assert.equal(ask(g, foe, {...at, x: at.x - 6}), 1, 'called out there')
+  const shade = folk('ember', 'shade').at(-1), s = body(shade), w = body(own)
+  assert.ok(!columns(Math.round(s.x), Math.round(s.z)) && Math.hypot(s.x - at.x, s.z - at.z) <= 3.6 && Math.hypot(s.x - w.x, s.z - w.z) >= 1, 'beside them, on nobody')
+  db.npcBody.key.update(home); db.npcBody.key.update(stood); for (const o of folk('ember', 'shade')) seen.set(o.key, {})
+  run(STAYS + 1); assert.equal(seen.size, 2); assert.equal(folk('ember', 'shade').length, 0, 'gone again'); seen.clear() }
 { // asked for by one who may not, it changes nothing
   const w = folk('ember', 'worker')[0], n = db.npc.count(); perform(a, characterOf(a, 'npc:' + w.key), {act: 'work', task: {on: 'call'}}, sceneOf(a, 'alpha', true)); assert.equal(db.npc.count(), n) }
 

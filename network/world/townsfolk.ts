@@ -791,18 +791,27 @@ export function townsfolk(h: Hooks) {
 
   /** Who somebody has called whose time is not up, the fallen among them too. */
   const calledBy = (ctx: Context, f: Folk) => [...ctx.db.training.iter()].filter(r => r.town === f.town && r.unit === CALLED + f.key).length;
+  /** Near enough to call somebody up against: in sight, and their feet about as high. */
+  const against = (foe: Target, me: Target) => Math.hypot(foe.x - me.x, foe.z - me.z) <= SIGHT && Math.abs(foe.y - me.y) <= 2;
   /** Call one up, on open ground beside them with nothing between; where, or
-   * nothing if there is no such place or they have called all they may. */
+   * nothing if no living foe of theirs is near, there is no such place or they
+   * have called all they may. */
   function call(ctx: Context, c: Actor & {body: Body}, f: Folk, town: Town, scene: Scene): Node | undefined {
     const calls = unitOf(town, f.unit)?.calls, def = calls && defOf(town).called?.find(u => u.creature === calls.creature), b = c.body;
     if (!def || b.vy || b.grip || calledBy(ctx, f) >= calls!.most) return undefined;
-    const ground: Ground = {columns: scene.columns, solid: scene.solid}, taken = h.charactersIn(ctx, c.roomId).filter(o => o.health).map(o => ({...h.targetOf(scene.world, o)}));
+    const ground: Ground = {columns: scene.columns, solid: scene.solid}, feud = h.feudIn(ctx, c.roomId);
+    // Feet by the heights of the world, as targets have them: a body's own y counts from the ground where the land has no blocks.
+    const feet = (p: Node) => h.targetOf(scene.world, {...c, ...p, body: {...b, ...p}}).y, me = h.targetOf(scene.world, c);
+    const alive = h.charactersIn(ctx, c.roomId).filter(o => o.health), taken = alive.map(o => h.targetOf(scene.world, o));
+    if (!alive.some((o, i) => relation(c as Character, o, feud) === 'foe' && against(taken[i], me))) return undefined;
     const spots: Node[] = [];
     for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
       const x = cellOf(b.x) + dx, z = cellOf(b.z) + dz, y = standAt(ground, x, z, b.y);
-      if (y === undefined || Math.abs(y - b.y) > 0.6 || taken.some(o => Math.hypot(o.x - x, o.z - z) < 1 && Math.abs(o.y - y) < BODY)) continue;
+      if (y === undefined || Math.abs(y - b.y) > 0.6) continue;
+      const low = feet({x, z, y});
+      if (taken.some(o => Math.hypot(o.x - x, o.z - z) < 1 && Math.abs(o.y - low) < BODY)) continue;
       const d = Math.hypot(x - b.x, z - b.z), n = Math.ceil(d * 4);
-      if (![0.7, BODY * 0.9].some(up => Array.from({length: n}, (_, i) => (i + 1) / n).some(s => scene.world.solid(b.x + (x - b.x) * s, Math.max(b.y, y) + up, b.z + (z - b.z) * s)))) spots.push({x, z, y});
+      if (![0.7, BODY * 0.9].some(up => Array.from({length: n}, (_, i) => (i + 1) / n).some(s => scene.world.solid(b.x + (x - b.x) * s, Math.max(me.y, low) + up, b.z + (z - b.z) * s)))) spots.push({x, z, y});
     }
     // In front of them, towards whoever they are at.
     const ahead = (p: Node) => (p.x - b.x) * f.fx + (p.z - b.z) * f.fz - Math.abs(Math.hypot(p.x - b.x, p.z - b.z) - 1.5);
@@ -879,7 +888,7 @@ export function townsfolk(h: Hooks) {
     const foe = unit.role === 'healer' ? undefined : (up ? undefined : unit.waits && (f.job === 'foe' || c.body.y > here.site.base + 1.5) ? nearestFoe(t, c, f, HEARS, SIGHT) : nearestFoe(t, c, f, soldier ? SIGHT : 3)) ?? (soldier && !c.body.vy && !c.body.grip ? inShot(t, c, f, up ? WATCH : SIGHT) : undefined);
     if (foe) {
       const d = Math.hypot(foe.x - c.body.x, foe.z - c.body.z) || 1, facing = {x: (foe.x - c.body.x) / d, z: (foe.z - c.body.z) / d};
-      if (unit.calls && now >= c.readyAt && Math.abs(foe.y - c.body.y) <= 2 && calledBy(ctx, f) < unit.calls.most) {
+      if (unit.calls && now >= c.readyAt && against(foe, h.targetOf(scene.world, c)) && calledBy(ctx, f) < unit.calls.most) {
         save({foe: foe.key, fx: facing.x, fz: facing.z, legAt: now});
         h.perform(ctx, c, {act: 'work', task: {on: 'call'}}, scene);
         if (ctx.db.npcBody.key.find(f.key)!.readyAt > now) return;
