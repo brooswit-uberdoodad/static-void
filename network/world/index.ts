@@ -497,7 +497,8 @@ const felling = table({name:'felling', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), x:t.i32(), z:t.i32(), left:t.u32(), base:t.f64()
 });
 // Who is being trained, by the building it happens in: the unit's creature,
-// which stays theirs when the game's list of units changes.
+// which stays theirs when the game's list of units changes. And whatever else of
+// a town's has a time it is up: townsfolk.ts has the kinds, by how unit begins.
 const training = table({name:'training', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), town:t.string(), unit:t.string(), until:t.u64()
 });
@@ -1855,6 +1856,7 @@ function hitCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy):'
   if (c.kind !== 'npc') syncClock(ctx, c.roomId);
   if (!c.health) return 'kill';   // it was down already
   fallen(ctx, c, by.who);
+  people.fell(ctx, c);
   if (c.kind === 'npc') spill(ctx, c);
   return 'kill';
 }

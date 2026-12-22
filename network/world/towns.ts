@@ -58,7 +58,9 @@ export interface TownUnit {
   scavenge?: number;     // how far off, in cells, it notices better gear on the ground (default 0: never)
   waits?: string;        // while at home with nothing to do: in the room of the building it was trained in with this in its name, on any floor (healers: 'ward', on the ground)
   share?: number;        // how many of these for each of the others in its role, wherever they are trained (default 1)
-  calls?: {creature: string, most: number}; // soldiers: which of the town's called ones they call up when a foe is near, and how many of theirs there may be at once, the fallen counted until their time is up
+  /** Which of the town's called ones they call up when a foe is near, and how many of theirs there may be at once, the fallen counted until their time is up.
+   * With `fallen` one comes only where somebody fell near them, within so many seconds, and each who fell is good for one. Healers need that; soldiers may have it. */
+  calls?: {creature: string, most: number, fallen?: number};
 }
 /** What nobody trains: it comes when somebody calls it, fights like a soldier,
  * eats nothing, never leaves anything behind and is gone when its time is up. */
@@ -256,8 +258,10 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
       price(u.cost, u.creature);
       body(u);
       if (!(u.seconds >= 0 && u.seconds <= 3600) || !whole(u.share ?? 1, 1, 20)) fail(u.creature + ' seconds or share');
-      if (u.calls && (u.role !== 'soldier' || !called.some(o => o.creature === u.calls!.creature) || !whole(u.calls.most, 1, 4)))
-        fail(u.creature + ' calls must name one of the called ones of ' + t.name + ', 1..4 at once, and only soldiers call');
+      if (u.calls && (u.role === 'worker' || !called.some(o => o.creature === u.calls!.creature) || !whole(u.calls.most, 1, 4)))
+        fail(u.creature + ' calls must name one of the called ones of ' + t.name + ', 1..4 at once, and no worker calls');
+      if (u.calls && (u.calls.fallen === undefined ? u.role === 'healer' : !(u.calls.fallen >= 1 && u.calls.fallen <= 120)))
+        fail(u.creature + ' calls fallen must be 1..120 seconds, and a healer calls nobody without');
       if (u.rides && (!whole(u.rides.pace * 4, 4, 8) || !(u.rides.tall >= BODY && u.rides.tall <= 2.9)))
         fail(u.creature + ' rides needs pace 1..2 in quarters and tall ' + BODY + '..2.9 cells, or it would not fit a door');
       if (u.rides && u.role === 'worker') fail(u.creature + ' rides, and a worker needs both hands and every ladder');
