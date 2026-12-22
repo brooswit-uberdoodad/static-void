@@ -910,6 +910,17 @@ are paid for one by one: there are no free waves.
 What is left is `wood.stump`, a cube: it stops a walk and is jumped onto. It
 stays in the room as the town's blocks do.
 
+**Gear.** A soldier sent out with `gear` carries real items, as a camp's members
+do, and drops them where they fall. With `scavenge` (0 to 16 cells, default 0)
+one that has nothing to fight goes over to better gear it notices and can walk
+to, indoors too, takes it and leaves what it replaces. The rules of what is
+better are the camps' own; an archer keeps to bows. No two of a town go for the
+same item.
+
+Gear in a town lies on the ground floor, where it is drawn. A player or a
+townsperson takes it from beside it, not through a wall or a floor: the line from
+their chest to it must be clear of blocks, bar those of its own cell.
+
 Everything runs on the room's camp clock while somebody is in the room, near or
 not. People within 72 cells of a player are looked after ten times a second; the
 rest take a second's walking at once. Hosting a room founds its towns anew;
@@ -920,7 +931,7 @@ What was laid out keeps its saved blueprint, its damage, and the stock and peopl
 that built it; new prices, people, looks, structures and later works count from
 then on. Only a town that no longer lies where it was, or whose first works lie
 otherwise, or with blocks of an object the catalog no longer has, is founded anew,
-and only that one.
+and only that one. Members of a camp the pack no longer has are cleared away.
 
 Four sender-scoped views serve the client: `works_in_my_window` (blueprints of
 what is near), `masonry_in_my_window` (a digit a block for what stands, 128 to a
@@ -939,8 +950,10 @@ opened by hand, walked through and mended for its price, two players' views, and
 a felled tree. `--cases` writes the blocks for `tools/world/TownBlocksCheck.cs`,
 which holds the client's columns against the server's. `node
 network/test-towns-bridge.mjs OVERLAY` runs the same towns through the browser
-adapter. `towns-upgrade.test.cjs` publishes six other builds over a room eight
-minutes old and holds each to the paragraph above. `schema.test.cjs` fails when a
+adapter. `towns-gear.test.cjs` lays axes and a bow by two fighters and an archer
+and sees who takes what, and that a wall is in the way until it is opened.
+`towns-upgrade.test.cjs` publishes seven other builds over a room eight minutes
+old and holds each to the paragraph above. `schema.test.cjs` fails when a
 table that published databases already have changes: such a publish would want
 their data deleted or everybody disconnected.
 

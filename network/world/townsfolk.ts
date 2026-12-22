@@ -7,7 +7,8 @@
 //   workers   dig, fell, carry the load to the hall, place the open work's
 //             blocks one at a time, and mend what has been knocked about
 //   soldiers  keep inside the front gate, go after foes they see, and march on
-//             a rival when enough of them have gathered
+//             a rival when enough of them have gathered; between two things to
+//             do they take up better gear than their own that lies about
 //
 // Two rules hold it together. What a town builds is known from the start and
 // stands only as far as somebody has placed it: a block takes a worker within
@@ -52,6 +53,9 @@ export interface Hooks {
   chunkAt(roomId: string, at: {x: number, z: number}): string;
   issue(ctx: Context, key: string, roomId: string, gear: Record<string, string>): void;
   dropNpc(ctx: Context, key: string): void;
+  /** Gear on the ground that would leave them better off, the best first, but for what others are after. */
+  prizes(ctx: Context, c: Actor, within: number, scene: Scene, theirs: Set<bigint>): {it: {id: bigint, x: number, z: number}, to: string}[];
+  reaches(scene: Scene, c: Actor, at: {x: number, z: number, y: number}, it: {x: number, z: number}): boolean;
 }
 
 const SECOND = 1_000_000n;
@@ -61,6 +65,7 @@ const NEAR = 72;                 // cells from a player that count as near
 const SIGHT = 14;                // cells a soldier notices a foe at
 const EYE = BODY * 0.9;
 const STALL = 3_000_000n;       // without getting anywhere, before looking for another way
+const LOOK = 8n;                 // seconds between looks for better gear
 const AHEAD = 48;                // blocks of a work that may be placed now
 /** Where a swing meets a wall, from the top of it down: a hole two blocks high
  * opens to somebody who only strikes straight ahead, and so do low things. */
@@ -133,13 +138,21 @@ function setBlock(ctx: Context, work: Work, f: Fabric, i: number, hits: number) 
 export interface Overlay {
   spans(x: number, z: number): readonly Span[];
   felled(x: number, z: number): {base: number} | undefined;
+  /** Ground a town or a stump stands on, as against a generated tower's. */
+  open(x: number, z: number): boolean;
   blockAt(x: number, y: number, z: number): {work: string, block: number} | undefined;
 }
 export function overlayOf(ctx: Context, roomId: string, seed: number): Overlay | undefined {
   if (!towns) return undefined;
   const sites = townsOf(seed), known = new Map<string, Fabric | undefined>();
+  const townAt = (x: number, z: number) =>
+    sites.find(t => x >= t.site.x && z >= t.site.z && x < t.site.x + t.site.size && z < t.site.z + t.site.size);
+  const felled = (x: number, z: number) => {
+    const row = ctx.db.felling.key.find(treeKey(roomId, x, z));
+    return row && !row.left ? row : undefined;
+  };
   const over = (x: number, z: number): [string, Fabric][] => {
-    const t = sites.find(t => x >= t.site.x && z >= t.site.z && x < t.site.x + t.site.size && z < t.site.z + t.site.size);
+    const t = townAt(x, z);
     const out: [string, Fabric][] = [];
     if (t) for (const i of t.worksAt(x, z)) {
       const key = workKey(roomId + '/' + t.name, i);
@@ -156,10 +169,8 @@ export function overlayOf(ctx: Context, roomId: string, seed: number): Overlay |
       for (const [, f] of over(x, z)) { const s = f.spansAt(x, z); if (s.length) all = all.length ? all.concat(s) : s; }
       return all;
     },
-    felled(x, z) {
-      const row = ctx.db.felling.key.find(treeKey(roomId, x, z));
-      return row && !row.left ? row : undefined;
-    },
+    felled,
+    open: (x, z) => !!townAt(x, z) || !!felled(x, z),
     blockAt(x, y, z) {
       for (const [work, f] of over(cellOf(x), cellOf(z))) { const block = f.blockAt(x, y, z); if (block !== undefined) return {work, block}; }
       return undefined;
@@ -859,7 +870,32 @@ export function townsfolk(h: Hooks) {
 
   // ---- Soldiers ----
 
+  /** Better gear on the ground nearby: over to it, and take it, leaving what it
+   * takes the place of. Looked for now and then, each at their own second. */
+  function gather(m: Me): boolean {
+    const {t, c, unit} = m, {ctx, scene} = t, second = t.now / SECOND;
+    if (!unit.scavenge || (m.f.job !== 'loot' && (second + BigInt(share(m.f.key))) % LOOK)) return false;
+    const theirs = new Set(t.folk.filter(o => o.town === m.f.town && o.key !== m.f.key).map(o => ctx.db.folk.key.find(o.key))
+      .flatMap(o => o?.job === 'loot' ? [BigInt(o.at)] : []));
+    const me = h.characterOf(ctx, c.key)!, b = me.body!, here = {x: b.x, z: b.z, y: b.y};
+    const prizes = h.prizes(ctx, me, unit.scavenge, scene, theirs);
+    for (const p of prizes) if (h.reaches(scene, me, here, p.it)) {
+      h.perform(ctx, me, {act: 'take', item: p.it.id, to: p.to}, scene);
+      m.save({job: '', at: '', legAt: t.now});
+      return true;
+    }
+    if (prizes.length && m.f.job !== 'loot') {
+      const graspable = (n: Node) => prizes.find(p => far(n, p.it) <= 2 && h.reaches(scene, me, n, p.it));
+      const r = route(m, prizes.map(({it}) => ({x: cellOf(it.x), z: cellOf(it.z), y: b.y})),
+        {close: 1, budget: 2500, done: n => !!graspable(n)}, 'loot', end => String(graspable(end)?.it.id ?? 0n));
+      if (r === 'found') return true;
+    }
+    if (m.f.job === 'loot') m.save({job: '', at: ''});
+    return false;
+  }
+
   function patrol(m: Me) {
+    if (gather(m)) return;
     const {t, c, town} = m, {ctx, now, scene} = t, {f} = m;
     if (!f.raid) { rest(m); return; }
     const rival = rivalOf(t, town), theirs = rival && ctx.db.town.key.find(t.roomId + '/' + rival.name);
