@@ -13,6 +13,8 @@ namespace StaticVoid
     [Serializable] public sealed class TileBox
     {
         public float width, depth, height, @base;
+        /// Cube objects only: where its middle is, from the middle of the cube.
+        public float x, z;
         public int rgb;
     }
     [Serializable] public sealed class TileDefinition
@@ -22,7 +24,10 @@ namespace StaticVoid
         public TileBox[] boxes;
         /// Cube objects only: "block" fills height cubes, "floor" is a slab
         /// under its cube, "ramp" rises one cube toward the side its turns
-        /// face. Empty for a flat tile. rgb colours the cube's faces.
+        /// face. Empty for a flat tile. rgb colours the cube's faces. A block
+        /// with boxes is drawn as those instead, from the bottom of its cube
+        /// (a table, a rack). It still stops people as the whole cube, so the
+        /// boxes should reach its sides and its top.
         public string shape;
         public int height, rgb;
         /// A block's climbable sides, "n", "e", "s" and "w" in its own frame
@@ -415,6 +420,9 @@ namespace StaticVoid
         }
         Cube Shown(WorldCube c) => new Cube { d = definitions[c.id], x = c.x, y = c.y, z = c.z, turns = c.turns, tone = 1 };
 
+        // Whether it fills its cube to look at, so what touches it can't be seen.
+        static bool Hides(TileDefinition d) => d.shape == "block" && (d.boxes == null || d.boxes.Length == 0);
+
         // Whether a chunk's own blocks cover a face at a cell, from lo to hi.
         Func<int,int,float,float,bool> Filled(ChunkData chunk)
         {
@@ -422,7 +430,7 @@ namespace StaticVoid
             foreach (var c in chunk.cubes)
             {
                 var d = definitions[c.id];
-                if (d.shape != "block") continue;
+                if (!Hides(d)) continue;
                 var cell = new Vector2Int(c.x, c.z);
                 if (!filled.TryGetValue(cell, out var list)) filled.Add(cell, list = new List<(float, float)>());
                 list.Add((c.y, c.y + d.height));
@@ -464,10 +472,30 @@ namespace StaticVoid
                 triangles.Add(i); triangles.Add(flip ? i+2 : i+1); triangles.Add(flip ? i+1 : i+2);
             }
             Color Shade(Color tone, float k) => new Color(tone.r * k, tone.g * k, tone.b * k, 1);
+            Color Paint(int rgb) => new Color(((rgb >> 16) & 255) / 255f, ((rgb >> 8) & 255) / 255f, (rgb & 255) / 255f);
             foreach (var c in cubes)
             {
                 var d = c.d;
-                var color = Shade(new Color(((d.rgb >> 16) & 255) / 255f, ((d.rgb >> 8) & 255) / 255f, (d.rgb & 255) / 255f), c.tone);
+                var color = Shade(Paint(d.rgb), c.tone);
+                if (d.shape == "block" && !Hides(d))
+                {
+                    foreach (var b in d.boxes)
+                    {
+                        // The server's quarter turns: (x, z) to (-z, x).
+                        float bx = b.x, bz = b.z, hx = b.width / 2, hz = b.depth / 2;
+                        for (int k = c.turns & 3; k > 0; k--) { (bx, bz) = (-bz, bx); (hx, hz) = (hz, hx); }
+                        Vector3 low = new Vector3(c.x + bx - hx, c.y + b.@base, c.z + bz - hz), high = low + new Vector3(2 * hx, b.height, 2 * hz);
+                        var tint = Shade(Paint(b.rgb), c.tone);
+                        Vector3 At(int px, int py, int pz) => new Vector3(px == 0 ? low.x : high.x, py == 0 ? low.y : high.y, pz == 0 ? low.z : high.z);
+                        Face(At(0, 1, 0), At(0, 1, 1), At(1, 1, 1), At(1, 1, 0), Vector3.up, tint);
+                        if (b.@base > 0) Face(At(0, 0, 0), At(1, 0, 0), At(1, 0, 1), At(0, 0, 1), Vector3.down, Shade(tint, .6f));
+                        Face(At(1, 0, 0), At(1, 0, 1), At(1, 1, 1), At(1, 1, 0), Vector3.right, Shade(tint, .85f));
+                        Face(At(0, 0, 0), At(0, 1, 0), At(0, 1, 1), At(0, 0, 1), Vector3.left, Shade(tint, .85f));
+                        Face(At(0, 0, 1), At(1, 0, 1), At(1, 1, 1), At(0, 1, 1), Vector3.forward, Shade(tint, .75f));
+                        Face(At(0, 0, 0), At(0, 1, 0), At(1, 1, 0), At(1, 0, 0), Vector3.back, Shade(tint, .75f));
+                    }
+                    continue;
+                }
                 float x0 = c.x - .5f, x1 = c.x + .5f, z0 = c.z - .5f, z1 = c.z + .5f;
                 if (d.shape == "ramp")
                 {
@@ -503,7 +531,7 @@ namespace StaticVoid
                 // Climbable faces stand out: their own colour, or a darker one.
                 var climb = d.shape == "block" ? StaticVoidWalk.ClimbFaces(d.climb, c.turns) : 0;
                 var climbColor = d.climbRgb != 0
-                    ? new Color(((d.climbRgb >> 16) & 255) / 255f, ((d.climbRgb >> 8) & 255) / 255f, (d.climbRgb & 255) / 255f)
+                    ? Shade(Paint(d.climbRgb), c.tone)
                     : Shade(color, .5f);
                 Color Side(int bit, float k) => (climb & bit) != 0 ? Shade(climbColor, k) : Shade(color, k);
                 if (!Covered(c.x, c.z, hi, hi + .001f) || d.shape != "block")

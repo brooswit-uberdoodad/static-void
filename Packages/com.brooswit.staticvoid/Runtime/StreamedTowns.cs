@@ -201,7 +201,7 @@ namespace StaticVoid
                 foreach (int i in work.At(x, z))
                 {
                     var b = work.Blocks[i];
-                    if (b.Hits > 0 && !b.Span.Ramp && b.Span.Lo <= lo && b.Span.Hi >= hi && definitions[b.Id].shape == "block") return true;
+                    if (b.Hits > 0 && !b.Span.Ramp && b.Span.Lo <= lo && b.Span.Hi >= hi && Hides(definitions[b.Id])) return true;
                 }
                 return false;
             });
