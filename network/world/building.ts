@@ -29,16 +29,15 @@ export interface Tileset {
   entrance?: string;     // socket of the one doorway on the south side
   connected?: boolean;   // every open cell reachable from the doorway
   legend?: Record<string, LegendEntry>;
-  // The floor of a building's ground storey: an object laid on every cell of
-  // it that nothing else takes. It changes nobody's height and no way through.
-  // For a tower a floor object, else a flat tile. Without it the terrain shows.
-  ground?: number;
-  // Towers (tower.ts) only: objects stand at a height y (in cubes) inside a
-  // storey this many cubes tall, every storey above the first gets the
-  // catalog's floor object on each cell nothing else fills, and the two
-  // stair tiles are reserved before the rest of each storey is solved.
-  storeyHeight?: number;
+  // The catalog's floor object, a slab with its top at a storey's height. A
+  // tower gets one on every storey, on each cell nothing else fills; a building
+  // on the ground, if it names one, under every cell of it. On the ground its
+  // top is level with it, so it changes nobody's height and no way through.
   floor?: number;
+  // Towers (tower.ts) only: objects stand at a height y (in cubes) inside a
+  // storey this many cubes tall, and the two stair tiles are reserved before
+  // the rest of each storey is solved.
+  storeyHeight?: number;
   stairs?: {foot: string, head: string};
   tiles: TileDef[];
 }
@@ -64,11 +63,11 @@ export function checkTileset(name: string, set: Tileset, known: (id: number) => 
   if (!Number.isInteger(set.tileSize) || set.tileSize < 1 || set.tileSize > 8) fail('tileSize must be 1..8');
   if (typeof set.border !== 'string' || !Array.isArray(set.tiles) || !set.tiles.length) fail('needs border and tiles');
   if (set.connected && !set.entrance) fail('connected needs an entrance');
-  if (set.ground !== undefined && !known(set.ground)) fail('ground uses unknown object ' + set.ground);
+  if (set.floor !== undefined && !known(set.floor)) fail('floor uses unknown object ' + set.floor);
   const tower = set.storeyHeight !== undefined;
   if (tower) {
     if (!Number.isInteger(set.storeyHeight) || set.storeyHeight! < 2 || set.storeyHeight! > 8) fail('storeyHeight must be 2..8');
-    if (set.floor === undefined || !known(set.floor)) fail('a tower tileset needs a known floor object');
+    if (set.floor === undefined) fail('a tower tileset needs a known floor object');
     if (!set.entrance) fail('a tower tileset needs an entrance');
     const {foot, head} = set.stairs ?? ({} as {foot: string, head: string});
     for (const stair of [foot, head]) {
@@ -77,7 +76,7 @@ export function checkTileset(name: string, set: Tileset, known: (id: number) => 
       if (!t!.rotate) fail('stair tile ' + stair + ' must rotate');
     }
     if (foot === head) fail('stair foot and head must differ');
-  } else if (set.floor !== undefined || set.stairs) fail('floor and stairs need storeyHeight');
+  } else if (set.stairs) fail('stairs need storeyHeight');
   for (const [ch, entry] of Object.entries(set.legend ?? {})) {
     if ([...ch].length !== 1) fail('legend keys must be single characters');
     if (entry && !('void' in entry) && !known(entry.id)) fail('legend ' + ch + ' uses unknown object ' + entry.id);
@@ -167,12 +166,7 @@ export function layout(set: Tileset, width: number, depth: number, seed: number,
     }
   }, seed, attempts);
   if (!result) return undefined;
-  const cells = cellsOf(result.grid, width, size);
-  if (set.ground !== undefined) {
-    const taken = new Set(cells.map(c => c.z * w + c.x));
-    for (let z = 0; z < d; z++) for (let x = 0; x < w; x++) if (!taken.has(z * w + x)) cells.push({id: set.ground, x, z, turns: 0});
-  }
-  return {cells, width: w, depth: d, attempt: result.attempt};
+  return {cells: cellsOf(result.grid, width, size), width: w, depth: d, attempt: result.attempt};
 }
 
 // Open cells reachable from the doorway's south row by cardinal steps, against

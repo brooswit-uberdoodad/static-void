@@ -48,7 +48,7 @@ export interface LinkDef {
 export interface MasonSet {
   tileSize: number;
   storeyHeight: number;
-  floor: number;         // the slab under every level above the ground
+  floor: number;         // the slab under every level; the ground's lie in it, their tops level with it
   legend: Tileset['legend'];
   frames: Record<string, Frame>;
   passable: string[];    // the sockets a route may cross
@@ -392,7 +392,7 @@ function draft(set: MasonSet, plan: StructurePlan, seed: number, shapeOf: ShapeO
     if (roof && !plan.roof) break;
     const voids = new Set<string>();
     if (!roof) grids[k].forEach((t, i) => { for (const v of t.payload.void) voids.add((i % width * size + v.x) + ',' + (Math.floor(i / width) * size + v.z)); });
-    if (k > 0) for (let z = 0; z < d; z++) for (let x = 0; x < w; x++)
+    for (let z = 0; z < d; z++) for (let x = 0; x < w; x++)
       if (!voids.has(x + ',' + z) && !filledUnder.has(x + ',' + z)) put(set.floor, x, base, z, 0);
     if (roof) break;
     filledUnder.clear();

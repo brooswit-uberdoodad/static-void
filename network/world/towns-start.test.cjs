@@ -85,9 +85,10 @@ for (const [i, room] of ['alpha', 'beta'].entries()) {
     w.until(n + ' has something kept by', 10 * MINUTE, () => store().amount >= eats, w.books)
     from = at(); had = born()
     for (const f of w.people(n)) w.kill(f)
-    const kept = w.stores(n).food
+    // Whoever is raised, or being raised, by the time the first is there has been paid for by then.
+    const kept = w.stores(n).food, raising = () => born() + [...db.training.iter()].filter(t => t.town === room + '/' + n && t.unit === w.defOf(n).units.find(u => u.role === 'folk').creature).length, by = raising()
     w.until(n + ' raises somebody for food', MINUTE, () => born() > had, w.books)
-    assert.equal(w.stores(n).food, kept - eats, 'at the full price')
+    assert.ok(raising() > by); assert.equal(w.stores(n).food, kept - eats * (raising() - by), 'at the full price')
     w.until(n + ' is a town again', 40 * MINUTE, () => workers() === full, w.books)
     notes.push(room + ' ' + n + ' back after a worker in ' + one + ' s, its farms ' + farms + ' s, everybody ' + (at() - from) + ' s')
   }

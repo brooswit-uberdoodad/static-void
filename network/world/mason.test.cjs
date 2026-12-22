@@ -44,6 +44,8 @@ for (const [name, plan] of Object.entries(plans)) {
     // under whatever stands on it, so it has a place of its own.
     const places = new Set(b.cubes.map(c => [c.x, c.y, c.z, shapeOf(c.id).shape === 'floor'].join()))
     assert.equal(places.size, b.cubes.length, name + ' ' + seed + ' puts one block in each place')
+    // Every storey's floor is the same slab, the ground's too: under all of it.
+    assert.equal(b.cubes.filter(c => c.id === set.floor && c.y === 0).length, b.width * b.depth, name + ' ' + seed + ' has a floor on the ground')
     for (const c of b.cubes) assert(c.x >= 0 && c.x < b.width && c.z >= 0 && c.z < b.depth && c.y >= 0 && c.y <= b.height)
     // Every destination it was asked for is there.
     for (const o of plan.openings) assert(b.spots.some(s => s.name === o.name), name + ' has its ' + o.name)
@@ -135,7 +137,7 @@ assert.equal(go(rungs, ladder.spots[0], ladder.ways[0].to, false), undefined, 'f
     extra.push({id: set.frames.house.solid[0][0], x, y, z: 0, turns: 0})
   assert(extra.length >= 4, 'the door is bricked up')
   assert.equal(go(columns(), outside, room), undefined, 'and nobody gets in')
-  const gone = b.cubes.filter(c => c.x === b.width - 1 && c.z === 3 && c.y < 2)
+  const gone = b.cubes.filter(c => c.x === b.width - 1 && c.z === 3 && c.y < 2 && shapeOf(c.id).shape === 'block')
   assert.equal(gone.length, 2)
   const breached = columnsOf([...b.cubes.filter(c => !gone.includes(c)), ...extra], b.width, b.depth, shapeOf)
   const round = go(breached, outside, room)

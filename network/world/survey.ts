@@ -10,7 +10,7 @@ import { type Box, type Solid, UNIT, chunkOf, join, packBoxes, silhouette } from
 import { catalog, hash } from './catalog';
 import { world as data } from './worlddata';
 import { type Placement, plan, transform, landmarks, stands } from './structures';
-import { compile, type WorldPack } from './pack';
+import { compile, type StructureDef, type WorldPack } from './pack';
 import { layout, type Layout } from './building';
 import { towerLayout, type Tower, type Shape } from './tower';
 import { type Span, SLAB, floors, climbFaces } from './walk';
@@ -142,8 +142,10 @@ function tower(seed:number, p:Placement) {
   towers.set(key, result);
   return result ?? undefined;
 }
-// A tower stands on whole cubes, so its ground is levelled to a whole cell.
+// A tower stands on whole cubes, and so does a building's floor: their ground is
+// levelled to a whole cell.
 const groundOf = (p:Placement) => Math.round(p.height);
+const floorOf = (def:StructureDef) => def.build && world.pack.tilesets[def.build.tileset].floor;
 
 // What stands in a square of chunks, always in the same order. A plan is pure,
 // and neighbouring chunks and far tiles read the same ones.
@@ -174,7 +176,7 @@ function flatsOf(seed:number, found:readonly Placement[]):Flat[] {
   const flats:Flat[] = [];
   for (const p of found) {
     const def = world.byId.get(p.id)!;
-    if (def.flatten) flats.push({x:p.x,z:p.z,radius:p.radius,height:def.tower ? groundOf(p) : p.height,ease:blend});
+    if (def.flatten) flats.push({x:p.x,z:p.z,radius:p.radius,height:def.tower || floorOf(def) !== undefined ? groundOf(p) : p.height,ease:blend});
   }
   for (const {site} of townsOf(seed)) {
     const half = site.size/2, {mine} = site;
@@ -390,16 +392,18 @@ export function materialize(roomId:string, seed:number, cx:number, cz:number) {
   const tiles:Tile[] = [];
   const cubes:Cube[] = [];
   const regions:Region[] = [];
-  const taken = new Set<string>();
-  // A column holds flat tiles or cubes, never both: the first owner keeps it.
+  const taken = new Set<string>(), flat = new Set<string>();
+  // A column holds flat tiles or cubes, never both, but for a building's floor
+  // under its own tiles: the first owner keeps it.
   const stacked = new Map<string,string>();
   const x0 = cx*size, z0 = cz*size, x1 = x0+size-1, z1 = z0+size-1;
-  function emit(id:number, x:number, z:number, turns:number) {
+  function emit(id:number, x:number, z:number, turns:number, owner?:string) {
     if (x<x0 || x>x1 || z<z0 || z>z1) return;
     const d = definitions.get(id);
     if (!d || d.shape) throw Error('Unknown tile');
-    if (taken.has(x+','+z)) return;
-    taken.add(x+','+z);
+    const column = x+','+z;
+    if (flat.has(column) || taken.has(column) && stacked.get(column)!==owner) return;
+    taken.add(column); flat.add(column);
     tiles.push({id,x,z,turns:turns&3});
   }
   function emitCube(id:number, x:number, y:number, z:number, turns:number, owner:string) {
@@ -441,9 +445,12 @@ export function materialize(roomId:string, seed:number, cx:number, cz:number) {
       }
       if (maxX>=x0 && minX<=x1 && maxZ>=z0 && minZ<=z1)
         regions.push({name:def.name,kind:'wfc',minX,minZ,maxX,maxZ});
+      const floor = floorOf(def), owner = p.id+':'+p.x+':'+p.z;
+      if (floor!==undefined) for (let z=Math.max(minZ,z0); z<=Math.min(maxZ,z1); z++) for (let x=Math.max(minX,x0); x<=Math.min(maxX,x1); x++)
+        emitCube(floor, x, groundOf(p), z, 0, owner);
       for (const c of lay.cells) {
         const at = transform(p, c.x-ox, c.z-oz);
-        emit(c.id, at.x, at.z, c.turns+p.turns);
+        emit(c.id, at.x, at.z, c.turns+p.turns, owner);
       }
     } else if (def.object !== undefined) {
       emit(def.object, p.x, p.z, p.turns);

@@ -14,14 +14,12 @@ namespace StaticVoid
         const int Lot = 512;
         // Meshes made again in one frame, so a town coming into view doesn't stop it.
         const int LotsPerFrame = 3;
-        /// How far over the ground it lies in a road is drawn.
-        const float Road = .03f;
 
         /// Draws the towns' blocks; without one they use surface.
         public Material masonry;
         /// One block was placed (Was 0), mended (Now higher), damaged or knocked
         /// out (Now 0), while this player was near. Not raised for what already
-        /// stood when they came, nor for the floor laid with a building.
+        /// stood when they came.
         public event Action<TownBlocks.Change> BlockChanged;
         /// A tree near this player fell, and left a stump at its cell.
         public event Action<int,int> TreeFelled;
@@ -85,8 +83,12 @@ namespace StaticVoid
             seen.Clear();
             seen.UnionWith(cache.Keys);
             ShowTowns();
-            if (!Application.isPlaying) while (remake.Count > 0) RemakeNext();
-            foreach (var c in changes) if (!c.Work.Blocks[c.Block].Laid) BlockChanged?.Invoke(c);
+            if (!Application.isPlaying)
+            {
+                while (remake.Count > 0) RemakeNext();
+                while (recut.Count > 0) CutNext();
+            }
+            foreach (var c in changes) BlockChanged?.Invoke(c);
         }
 
         // Trees that fell since the last frame, or that stand again in a new world.
@@ -172,6 +174,8 @@ namespace StaticVoid
         void LateUpdate()
         {
             for (int n = 0; n < LotsPerFrame && remake.Count > 0; n++) RemakeNext();
+            // The ground in the same frame as the floors that now lie in it, or no longer do.
+            while (recut.Count > 0) CutNext();
         }
 
         void RemakeNext()
@@ -195,10 +199,10 @@ namespace StaticVoid
             for (int i = lot * Lot; i < Math.Min(work.Blocks.Length, (lot + 1) * Lot); i++)
             {
                 var b = work.Blocks[i];
-                if (b.Hits == 0) continue;
                 var d = definitions[b.Id];
-                cubes.Add(new Cube { d = d, x = b.X, y = b.Y, z = b.Z, turns = b.Turns, tone = .55f + .45f * Math.Min(1f, (float)b.Hits / b.Full),
-                    raise = d.shape == "floor" && Grounded(b) ? Road : 0 });
+                if (d.shape == "floor") Floor(b.X, b.Y, b.Z, b.Hits > 0);
+                if (b.Hits == 0) continue;
+                cubes.Add(new Cube { d = d, x = b.X, y = b.Y, z = b.Z, turns = b.Turns, tone = .55f + .45f * Math.Min(1f, (float)b.Hits / b.Full) });
             }
             var (part, old) = lots.parts[lot];
             if (cubes.Count == 0)
@@ -231,14 +235,6 @@ namespace StaticVoid
             lots.parts[lot] = (part, mesh);
         }
 
-        // A slab right on the town's ground, which would flicker with it.
-        bool Grounded(TownBlocks.Block b)
-        {
-            if (!towers.TryGetValue(new Vector2Int(ChunkAt(b.X), ChunkAt(b.Z)), out var t) || t.regions == null) return true;
-            foreach (var r in t.regions) if (r.Contains(b.X, b.Z)) return r.@base == b.Y;
-            return false;
-        }
-
         // Blocks over ground that isn't there would hang in the air.
         void ShowTowns()
         {
@@ -249,6 +245,7 @@ namespace StaticVoid
         {
             if (!drawn.TryGetValue(work, out var lots)) return;
             drawn.Remove(work);
+            foreach (var b in work.Blocks) if (definitions[b.Id].shape == "floor") Floor(b.X, b.Y, b.Z, false);
             if (Application.isPlaying) Destroy(lots.root); else DestroyImmediate(lots.root);
         }
 
