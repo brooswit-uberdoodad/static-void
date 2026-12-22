@@ -69,7 +69,7 @@ export function topOf(s:Span, px:number, pz:number) {
 // column: the highest top (the ground first, then spans in order) within a
 // step of f, if the body fits above it. -2: nowhere; -1: the ground; else the
 // span's index. Ties keep the earlier surface.
-function footing(col:{base:number, spans:Span[]}, f:number, px:number, pz:number, h = BODY):{at:number, top:number} {
+export function footing(col:{base:number, spans:Span[]}, f:number, px:number, pz:number, h = BODY):{at:number, top:number} {
   let at = -2, top = 0;
   const near = (t:number) => t <= f + STEP_UP && t >= f - STEP_DOWN;
   if (near(col.base)) { at = -1; top = col.base; }

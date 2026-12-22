@@ -693,6 +693,47 @@ the real walking ticks (`fixtures/tower-*.json` by default), then runs the
 module's reducers to leave and resume on the top floor; `--cases` writes
 climb cases for `tools/world/WalkParity.cs`.
 
+### Town structures: routes first, then the rest
+
+`mason.ts` generates the bigger buildings a town raises: halls, barracks,
+farms, wall runs, gates and corners, from a game's tile data on the same cubes
+as towers. Where a tower solves its storeys and then asks whether they joined
+up, here the ways through come first:
+
+1. The seed places the destinations: doors, rooms, stair and ladder landings,
+   the ends where a wall joins its neighbour.
+2. A seeded walk over the tile grid joins them all, level by level. Rooms are
+   ends of a way, never part of one.
+3. Every tile on a route, and every connector, is locked.
+4. `wfc.ts` fills in around the locked tiles. A contradiction or a shut-off
+   corner is solved again with the next roll, a bounded number of times, with
+   the routes kept.
+5. The finished cubes are walked, from the door to every destination and back,
+   on `walk.ts`'s own collision. A layout that fails is never returned.
+
+The result is a `Blueprint`: a list of blocks and where everything is. Nothing
+in the module places it, and nothing in the module uses it yet.
+
+* A `MasonSet` has tiles as towers do, plus `group` (what a level names to use
+  a tile), `room` (the destination a tile furnishes) and sockets that may list
+  alternatives (`"open|door|solid"`). `frames` says what blocks a socket puts
+  along a side. `links` are the connectors, each a `foot` and `head` tile with
+  the sides it is entered and left by: straight stairs, spiral stairs, ladders.
+* A `StructurePlan` is a size in tiles, its `levels` (tile groups, frame,
+  rooms), its `openings` (the first is the front door) and the connector kinds
+  it may use. `climb: false` is a wall run with no way up of its own.
+
+`nav.ts` finds the way: `findPath` searches the places a body can stand, over
+walks (stairs included), jumps, tagged faces and drops, and `steer` turns the
+path into one tick's input for `walk.ts`, the same a player sends. It never
+moves anybody, so a path that no longer holds leaves a walker short of its next
+step, not inside a wall.
+
+`NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/mason.test.cjs` generates
+seven structures over eight seeds from `fixtures/town-structures.json`, then
+walks a body to every destination and back, tick by tick, up each kind of
+connector.
+
 ### Spawned NPCs on the server
 
 The server keeps spawned NPCs in the private `npc` table, keyed by room and
