@@ -286,7 +286,7 @@ namespace StaticVoid
             Mesh cubeMesh = null;
             if (chunk.cubes != null && chunk.cubes.Length > 0)
             {
-                cubeMesh = Cubes(Array.ConvertAll(chunk.cubes, Shown), Filled(chunk));
+                cubeMesh = Cubes(Array.ConvertAll(chunk.cubes, c => Shown(c, chunk)), Filled(chunk));
                 var built = new GameObject("Cubes");
                 built.transform.SetParent(tile.transform,false);
                 built.transform.localPosition = new Vector3(-chunk.cx*Size,0,-chunk.cz*Size);
@@ -410,7 +410,7 @@ namespace StaticVoid
         }
 
         // One cube to draw: where it is, how high its bottom, how much higher to
-        // draw a slab's top (a road over the ground it lies in), and how much of
+        // draw a slab's top (a road or a floor over the ground it lies in), and how much of
         // its colour is left (a damaged block's is darker).
         struct Cube
         {
@@ -418,7 +418,12 @@ namespace StaticVoid
             public int x, z, turns;
             public float y, raise, tone;
         }
-        Cube Shown(WorldCube c) => new Cube { d = definitions[c.id], x = c.x, y = c.y, z = c.z, turns = c.turns, tone = 1 };
+        Cube Shown(WorldCube c, ChunkData chunk)
+        {
+            var d = definitions[c.id];
+            bool laid = d.shape == "floor" && chunk.regions != null && Array.Exists(chunk.regions, r => r.IsTower && r.@base == c.y && r.Contains(c.x, c.z));
+            return new Cube { d = d, x = c.x, y = c.y, z = c.z, turns = c.turns, tone = 1, raise = laid ? Road : 0 };
+        }
 
         // Whether it fills its cube to look at, so what touches it can't be seen.
         static bool Hides(TileDefinition d) => d.shape == "block" && (d.boxes == null || d.boxes.Length == 0);
@@ -473,6 +478,9 @@ namespace StaticVoid
             }
             Color Shade(Color tone, float k) => new Color(tone.r * k, tone.g * k, tone.b * k, 1);
             Color Paint(int rgb) => new Color(((rgb >> 16) & 255) / 255f, ((rgb >> 8) & 255) / 255f, (rgb & 255) / 255f);
+            // Slabs laid in the ground, side by side: only what is over it shows.
+            var laid = new HashSet<(int, float, int)>();
+            foreach (var c in cubes) if (c.raise > 0) laid.Add((c.x, c.y, c.z));
             foreach (var c in cubes)
             {
                 var d = c.d;
@@ -536,14 +544,16 @@ namespace StaticVoid
                 Color Side(int bit, float k) => (climb & bit) != 0 ? Shade(climbColor, k) : Shade(color, k);
                 if (!Covered(c.x, c.z, hi, hi + .001f) || d.shape != "block")
                     Face(new Vector3(x0, hi, z0), new Vector3(x0, hi, z1), new Vector3(x1, hi, z1), new Vector3(x1, hi, z0), Vector3.up, color);
-                Face(new Vector3(x0, lo, z0), new Vector3(x1, lo, z0), new Vector3(x1, lo, z1), new Vector3(x0, lo, z1), Vector3.down, Shade(color, .6f));
-                if (!Covered(c.x + 1, c.z, lo, hi))
+                bool Joined(int x, int z) => c.raise > 0 && laid.Contains((x, c.y, z));
+                if (c.raise <= 0)
+                    Face(new Vector3(x0, lo, z0), new Vector3(x1, lo, z0), new Vector3(x1, lo, z1), new Vector3(x0, lo, z1), Vector3.down, Shade(color, .6f));
+                if (!Joined(c.x + 1, c.z) && !Covered(c.x + 1, c.z, lo, hi))
                     Face(new Vector3(x1, lo, z0), new Vector3(x1, lo, z1), new Vector3(x1, hi, z1), new Vector3(x1, hi, z0), Vector3.right, Side(1, .85f));
-                if (!Covered(c.x - 1, c.z, lo, hi))
+                if (!Joined(c.x - 1, c.z) && !Covered(c.x - 1, c.z, lo, hi))
                     Face(new Vector3(x0, lo, z0), new Vector3(x0, hi, z0), new Vector3(x0, hi, z1), new Vector3(x0, lo, z1), Vector3.left, Side(2, .85f));
-                if (!Covered(c.x, c.z + 1, lo, hi))
+                if (!Joined(c.x, c.z + 1) && !Covered(c.x, c.z + 1, lo, hi))
                     Face(new Vector3(x0, lo, z1), new Vector3(x1, lo, z1), new Vector3(x1, hi, z1), new Vector3(x0, hi, z1), Vector3.forward, Side(4, .75f));
-                if (!Covered(c.x, c.z - 1, lo, hi))
+                if (!Joined(c.x, c.z - 1) && !Covered(c.x, c.z - 1, lo, hi))
                     Face(new Vector3(x0, lo, z0), new Vector3(x0, hi, z0), new Vector3(x1, hi, z0), new Vector3(x1, lo, z0), Vector3.back, Side(8, .75f));
             }
             var mesh = new Mesh { indexFormat = points.Count > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16 };

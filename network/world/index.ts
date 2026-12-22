@@ -11,7 +11,7 @@ import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, bloc
 import {farTiles, farKey, farReach, centreOf, viewCells, takeTurns} from './horizon';
 import {townsfolk, overlayOf, strokes} from './townsfolk';
 import {SECTION, unpackBlocks} from './masonry';
-import {angerFor, atWar} from './towns';
+import {angerFor, atWar, floorLaid} from './towns';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, mayMend, canWalk, spot} from './character';
 import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, reachOf, wayTo, openNear, type Reach} from './camps';
@@ -3669,12 +3669,28 @@ const worksNear = (ctx:Seeing) => {
     s.minX<=n.maxX && s.maxX>=n.minX && s.minZ<=n.maxZ && s.maxZ>=n.minZ) : [];
 };
 
+// The floor of a building's ground storey (towns.ts ground): a slab on every
+// cell the building covers, sent after its own blocks as if it were more of
+// them, each taking 0 blows, which no block does. Made from where the building
+// is and how much of it stands, so a town saved without any has one as well.
+const floorCells = (s:{name:string, minX:number, minZ:number, maxX:number, maxZ:number}) =>
+  towns?.ground === undefined || s.name==='road' ? 0 : (s.maxX-s.minX+1)*(s.maxZ-s.minZ+1);
+
 /** The blueprints of every work over a player's chunks. */
 export const worksInMyWindow = db.view({name:'works_in_my_window', public:true},
   t.array(t.row('VisibleWork', {key:t.string(), town:t.string(), name:t.string(), index:t.u32(), blocks:t.string(), full:t.string()})), ctx =>
-    worksNear(ctx).flatMap(({key, town, name, index}) => {
-      const plan = ctx.db.townPlan.key.find(key);
-      return plan ? [{key, town:town.slice(town.lastIndexOf('/')+1), name, index, blocks:plan.blocks, full:plan.full}] : [];
+    worksNear(ctx).flatMap(s => {
+      const {key, name, index} = s, town = s.town.slice(s.town.lastIndexOf('/')+1), plan = ctx.db.townPlan.key.find(key), cells = floorCells(s);
+      if (!plan) return [];
+      let {blocks, full} = plan;
+      if (cells) {
+        // Blocks go from the ground up: the first lies on it.
+        const y = Number(blocks.split(',', 3)[2]), id = towns!.towns.find(t=>t.name===town)?.paint?.[towns!.ground!] ?? towns!.ground!, floor:number[] = [];
+        for (let z = s.minZ; z <= s.maxZ; z++) for (let x = s.minX; x <= s.maxX; x++) floor.push(id, x, y, z, 0);
+        blocks = blocks.slice(0, -1)+','+floor.join()+']';
+        full += '0'.repeat(cells);
+      }
+      return [{key, town, name, index, blocks, full}];
     }));
 
 /** What stands of them, a section of blocks to a row; none for a section with nothing yet. */
@@ -3682,9 +3698,15 @@ export const masonryInMyWindow = db.view({name:'masonry_in_my_window', public:tr
   t.array(t.row('VisibleMasonry', {key:t.string(), work:t.string(), section:t.u32(), state:t.string()})), ctx =>
     worksNear(ctx).flatMap(s => {
       const out:{key:string, work:string, section:number, state:string}[] = [];
-      for (let i = 0; i < s.sections; i++) {
-        const b = ctx.db.townBlocks.key.find(s.key+'/'+i);
-        if (b) out.push({key:b.key, work:b.work, section:b.section, state:b.state});
+      const cells = floorCells(s), w = cells ? ctx.db.townWork.key.find(s.key) : undefined;
+      const total = w?.total ?? 0, end = w ? total+floorLaid(cells, w) : 0;
+      for (let i = 0; i < Math.max(s.sections, Math.ceil(end/SECTION)); i++) {
+        const key = s.key+'/'+i, b = i<s.sections ? ctx.db.townBlocks.key.find(key) : undefined, from = i*SECTION;
+        let state = b?.state ?? '';
+        // The floor that lies follows the last of the blocks, in their section too.
+        const floor = Math.min(end, from+SECTION)-Math.max(total, from);
+        if (floor>0) state = state.padEnd(Math.max(0, total-from), '0')+'1'.repeat(floor);
+        if (state) out.push({key, work:s.key, section:i, state});
       }
       return out;
     }));

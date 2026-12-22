@@ -23,7 +23,7 @@ assert.equal(errors.length, 0, ts.formatDiagnostics(errors, {getCanonicalFileNam
 program.emit()
 const survey = require(out + '/check/survey.js')
 const {collapse, turnSockets} = require(out + '/check/wfc.js')
-const {layout} = require(out + '/check/building.js')
+const {layout, checkTileset} = require(out + '/check/building.js')
 const {compile} = require(out + '/check/pack.js')
 const {catalog} = require(out + '/check/catalog.js')
 const {world} = require(out + '/check/worlddata.js')
@@ -31,6 +31,7 @@ const defs = new Map(catalog.definitions.map(d => [d.id, d]))
 const known = id => defs.has(id)
 const solid = id => { const d = defs.get(id); return !!d && !d.shape && d.solidHeight > 0 } // as survey.ts tells it
 const shapeOf = id => { const d = defs.get(id); return d?.shape ? {shape: d.shape, height: d.shape === 'block' ? d.height : 1} : undefined }
+const flat = catalog.definitions.find(d => !d.shape && !(d.solidHeight > 0)).id // lies on the ground and stops nobody
 const size = survey.size
 
 // --- WFC solver ------------------------------------------------------------
@@ -108,6 +109,19 @@ for (const [name, set] of Object.entries(world.tilesets)) {
     }
   }
   assert.ok(made >= 25, name + ' failed to lay out too often: ' + made + '/30')
+  // With a ground object the same building, and a tile of it on every cell that
+  // was left open, the doorway's too.
+  const {ground, ...bare} = set, laid = ground ?? flat
+  assert.throws(() => checkTileset(name, {...set, ground: 987654}, known), /ground uses unknown object/)
+  for (let seed = 1; seed <= 30; seed++) {
+    const was = layout(bare, 4, 4, seed, foot), now = layout({...bare, ground: laid}, 4, 4, seed, foot)
+    assert.equal(!was, !now)
+    if (!was) continue
+    assert.deepEqual(now.cells.slice(0, was.cells.length), was.cells, name + ' builds the same with a floor')
+    assert.ok(now.cells.slice(was.cells.length).every(c => c.id === laid && c.turns === 0))
+    assert.equal(now.cells.length, now.width * now.depth, name + ' has a floor everywhere')
+    assert.equal(new Set(now.cells.map(c => c.x + ',' + c.z)).size, now.cells.length, name + ' has one object to a cell')
+  }
 }
 
 // --- World pack checks -----------------------------------------------------
@@ -120,6 +134,15 @@ assert.throws(bad(p => { p.structures[0].children = [{structure: 'nowhere', x: 0
 assert.throws(bad(p => { p.structures.find(s => s.object !== undefined).object = 987654 }), /unknown object/)
 const built = world.structures.find(s => s.build)
 if (built) {
+  const lay = (ground, change = () => {}) => bad(p => { p.tilesets[built.build.tileset].ground = ground; change(p) })
+  const reach = Math.floor(Math.max(built.build.width, built.build.depth) * world.tilesets[built.build.tileset].tileSize / 2)
+  const roomy = p => { for (const s of p.structures) if (s.build) { s.flatten = true; s.radius = Math.max(s.radius, reach + 1); delete s.landmark } }
+  assert.doesNotThrow(lay(flat, roomy))
+  assert.throws(lay(flat, p => { roomy(p); p.structures.find(s => s.name === built.name).radius = reach }), /on a slope/)
+  assert.throws(lay(catalog.definitions.find(d => d.solidHeight > 0).id), /no flat tile to walk on/)
+  const cube = catalog.definitions.find(d => d.shape)
+  if (cube) assert.throws(lay(cube.id), /no flat tile to walk on/)
+  assert.throws(lay(flat, p => { for (const s of p.structures) if (s.build) delete s.flatten }), /must flatten: a laid floor/)
   assert.throws(bad(p => { p.structures.find(s => s.name === built.name).radius = 1 }), /smaller than its building/)
   assert.throws(bad(p => { p.structures.find(s => s.name === built.name).build.tileset = 'nowhere' }), /missing tileset/)
 }
@@ -145,6 +168,7 @@ const prints = new Set(seeds.map(fingerprint))
 assert.equal(prints.size, seeds.length, 'every seed gives a different spawn area')
 
 const regionsSeen = new Map()
+let floors = 0
 for (const seed of seeds) {
   const window = new Map()
   for (let cz = -2; cz <= 2; cz++) for (let cx = -2; cx <= 2; cx++) window.set(cx + ':' + cz, chunk('alpha', seed, cx, cz))
@@ -178,6 +202,19 @@ for (const seed of seeds) {
       const k = seed + ':' + r.name + ':' + r.minX + ':' + r.minZ
       if (regionsSeen.has(k)) assert.deepEqual(regionsSeen.get(k), r, 'a region reads the same in every chunk')
       regionsSeen.set(k, r)
+      // A laid floor covers its building, on ground level to its outer edge.
+      const set = world.tilesets[world.structures.find(s => s.name === r.name)?.build?.tileset]
+      if (set?.ground !== undefined) {
+        const level = new Set()
+        for (let z = Math.max(r.minZ - 1, c.cz * size); z <= Math.min(r.maxZ + 1, (c.cz + 1) * size); z++)
+          for (let x = Math.max(r.minX - 1, c.cx * size); x <= Math.min(r.maxX + 1, (c.cx + 1) * size); x++) {
+            level.add(c.heights[(z - c.cz * size) * (size + 1) + x - c.cx * size])
+            const inside = x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ && x < (c.cx + 1) * size && z < (c.cz + 1) * size
+            if (inside) assert.ok(cells.has(x + ',' + z), r.name + ' has bare ground at ' + x + ',' + z)
+          }
+        assert.ok(level.size <= 1, r.name + ' lies on ground of ' + level.size + ' heights')
+        floors++
+      }
       if (r.kind === 'wfc') wfc++
       if (r.kind === 'tower') towers++
     }
@@ -197,6 +234,7 @@ for (const seed of seeds) {
     assert.ok(reach < 2 * size, 'landmark outside the window a player sees from spawn')
   }
 }
+if (world.structures.some(s => s.build && world.tilesets[s.build.tileset].ground !== undefined)) assert.ok(floors > 0, 'no building with a laid floor near spawn')
 // The chunk loader stays within its budgets.
 const t0 = process.hrtime.bigint()
 for (let cz = 4; cz < 7; cz++) for (let cx = 4; cx < 7; cx++) survey.materialize('alpha', seeds[1], cx, cz)

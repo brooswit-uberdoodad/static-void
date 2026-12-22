@@ -11,7 +11,9 @@
 // Cells are cubes: a cell is one unit wide, deep and tall. Objects stand at a
 // height y (in cubes) inside their storey; every storey above the first gets
 // the tileset's floor object on each cell that no object or void fills. The
-// first storey stands on the levelled ground.
+// first storey stands on the levelled ground, and gets the tileset's ground
+// object the same way if it names one: a slab in the ground, its top level
+// with it.
 import {collapse, type WfcTile} from './wfc';
 import {variants, type Tileset, type Variant} from './building';
 import {mix} from './terrain';
@@ -46,6 +48,7 @@ export function checkTower(name: string, set: Tileset, width: number, depth: num
   if (!Number.isInteger(storeys) || storeys < 2 || storeys > 8) fail('storeys must be 2..8');
   if (set.storeyHeight === undefined || !set.stairs || set.floor === undefined) fail('needs a tower tileset');
   if (shapeOf(set.floor!)?.shape !== 'floor') fail('the floor object must have shape floor');
+  if (set.ground !== undefined && shapeOf(set.ground)?.shape !== 'floor') fail('the ground object must have shape floor');
   for (const v of variants(set)) for (const o of v.payload.objects) {
     const s = shapeOf(o.id);
     if (!s) fail('tile ' + v.payload.name + ' uses object ' + o.id + ', which has no shape');
@@ -156,8 +159,9 @@ export function towerLayout(set: Tileset, width: number, depth: number, storeys:
         }
         for (const v of tile.payload.void) filled[(tz * size + v.z) * w + tx * size + v.x] = 1;
       });
-      if (k > 0) for (let z = 0; z < d; z++) for (let x = 0; x < w; x++)
-        if (!filled[z * w + x]) cubes.push({id: set.floor!, x, y: base, z, turns: 0});
+      const slab = k ? set.floor : set.ground;
+      if (slab !== undefined) for (let z = 0; z < d; z++) for (let x = 0; x < w; x++)
+        if (!filled[z * w + x]) cubes.push({id: slab, x, y: base, z, turns: 0});
     });
     return {cubes, width: w, depth: d, storeys, storeyHeight: height, stairs, door, attempt};
   }
