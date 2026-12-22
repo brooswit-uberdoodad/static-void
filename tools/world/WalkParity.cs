@@ -116,7 +116,7 @@ static class WalkParity
                 case "at":
                 {
                     // Where somebody at rest is for everybody else.
-                    var stands = StaticVoidBodies.At(column, new StaticVoidBodies.Walker { x = Number(part[1]), z = Number(part[2]), y = Number(part[3]) });
+                    var stands = StaticVoidBodies.At(column, new StaticVoidBodies.Walker { x = Number(part[1]), z = Number(part[2]), y = Number(part[3]), crouch = part[5] == "1" });
                     if (stands.y != Number(part[4]) && failures++ < 5) Console.WriteLine("FAIL standing case " + cases + ": " + stands.y.ToString("R") + " expected " + part[4]);
                     crowded++;
                     break;

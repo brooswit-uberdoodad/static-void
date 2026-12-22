@@ -122,6 +122,15 @@ const tower = spansAt => (x, z) => x >= -6 && x <= 12 && z >= -6 && z <= 6 ? {ba
       assert(w.y === 2 && falls > 10, 'jumps off and falls: ' + falls)
     }
   }
+  // Half over the edge with a low ceiling beyond it: there is room up there
+  // for one who crouches only.
+  const eaves = tower(x => x <= 0 ? [{lo: 4.75, hi: 5}] : [{lo: 6.1, hi: 6.35}])
+  for (const crouch of [true, false]) {
+    const p = at(0.6, 0, 5, {crouch}), y = other(eaves, 'o', p, p).y
+    assert.equal(y, crouch ? 5 : 2, crouch ? 'crouched, on the edge' : 'no room to stand there')
+    assert.equal(tick(p, [0, 0, crouch ? DUCK : 0], [], {columns: eaves}).y, y, 'as their own next step has it')
+    stands.push({w: p, y, ground: ground(eaves, none, p)})
+  }
   // Over one who crouches, not over one who stands.
   for (const [crouch, over] of [[true, true], [false, false]]) {
     let w = at(-0.9, 0), top = 0
@@ -324,7 +333,7 @@ for (let i = 0; i < 200; i++) { const w = at(quantize(random()), quantize(random
   notes.push('a rider\'s height unknown to a client: no difference on the level, from above ' + runs + ' of 400 were off, for ' + (off / runs).toFixed(1) + ' ticks and by ' + most.toFixed(2) + ' at most, then right')
 }
 
-if (casesOut) fs.writeFileSync(casesOut, stands.map(s => ['case stands', ...s.ground, 'at ' + [s.w.x, s.w.z, s.w.y, s.y].join(' ')].join('\n')).join('\n') + '\n' + cases.map(c => ['case bodies', ...c.ground, 'hands ' + (c.hands ? 1 : 0), 'sprint ' + c.sprint, 'tall ' + c.tall,
+if (casesOut) fs.writeFileSync(casesOut, stands.map(s => ['case stands', ...s.ground, 'at ' + [s.w.x, s.w.z, s.w.y, s.y, s.w.crouch ? 1 : 0].join(' ')].join('\n')).join('\n') + '\n' + cases.map(c => ['case bodies', ...c.ground, 'hands ' + (c.hands ? 1 : 0), 'sprint ' + c.sprint, 'tall ' + c.tall,
   ...c.others.map(o => 'o ' + [o.x, o.z, o.y, o.height, o.base ?? 'open'].join(' ')),
   'w ' + [c.w.x, c.w.z, c.w.y, c.w.vy, c.w.crouch ? 1 : 0, c.w.grip ?? 0].join(' '),
   'am ' + [...c.input, c.next.x, c.next.z, c.next.y, c.next.vy, c.next.crouch ? 1 : 0, c.next.grip ?? 0].join(' ')].join('\n')).join('\n') + '\n')
