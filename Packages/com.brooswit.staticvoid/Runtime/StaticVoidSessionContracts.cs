@@ -308,6 +308,42 @@ namespace StaticVoid
         public float sea;
         public int[] heights;
         public string land;
+        /// The buildings on it; none from a server from before them.
+        public StaticVoidFarBoxes built;
+    }
+
+    /// Distant buildings as plain boxes, seven whole numbers each
+    /// (network/world/silhouette.ts packBoxes; FarBuilt.cs draws them).
+    [Serializable]
+    public sealed class StaticVoidFarBoxes
+    {
+        public int[] colors, boxes;
+    }
+
+    /// What stands of one work of a town, for a player who sees it from afar:
+    /// boxes from the cell x, z (network/world/survey.ts workBoxes).
+    [Serializable]
+    public sealed class StaticVoidFarWork
+    {
+        public int format, x, z;
+        public long seed;
+        public int[] colors, boxes;
+    }
+
+    [Serializable]
+    public sealed class StaticVoidFarWorkRow
+    {
+        public string key;
+        public StaticVoidFarWork work;
+    }
+
+    /// keys names every work in this player's view; add holds the ones that are
+    /// new or look different now, over several frames when there are many.
+    [Serializable]
+    public sealed class StaticVoidFarWorksFrame
+    {
+        public string[] keys;
+        public StaticVoidFarWorkRow[] add;
     }
 
     /// This player's view past the chunks: cells is how far (0 none), most how

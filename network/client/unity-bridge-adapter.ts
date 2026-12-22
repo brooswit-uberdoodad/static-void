@@ -58,6 +58,10 @@ type UnityCallbacks = {
   // every coarse square now in it and the squares not sent before, as JSON:
   // StaticVoidRoomSession.ApplyLand. A few squares a frame when there are many.
   onLand?: (frame: string) => void;
+  // The towns in that view, as plain boxes of what stands in them: the keys of
+  // every work, and those that are new or look different now, as JSON:
+  // StaticVoidRoomSession.ApplyDistantWorks. A few a frame when there are many.
+  onDistantWorks?: (frame: string) => void;
   // Towns: how each town of the room is doing, the keys of every work (a road,
   // a building, a piece of a wall) near this player, the blueprints not sent
   // before, each section of one whose blocks changed, and every stump near, as
@@ -98,6 +102,11 @@ type Session = {
   landSent?: Set<string>;
   landTimer?: ReturnType<typeof setTimeout>;
   stopLand?: () => void;
+  // Optional too: a world server from before distant towns has no such view.
+  distantWorks?: SubscriptionHandle;
+  distantWorksSent?: Map<string, string>;
+  distantWorksTimer?: ReturnType<typeof setTimeout>;
+  stopDistantWorks?: () => void;
   // Optional too: a world server from before towns has no such views.
   towns?: SubscriptionHandle;
   worksSent?: Map<string, { blueprint: string; sections: Map<number, string> }>;
@@ -663,6 +672,66 @@ function subscribeLand(session: Session, current: () => boolean) {
   } catch { session.land = undefined; }
 }
 
+// Distant towns (network/world/index.ts distantWorks): one sender-scoped view, a
+// row a work. Each goes to the page once, and again when what stands of it has
+// changed or it is near enough, or far enough, to be drawn differently.
+const distantWorksTable = (session: Session) =>
+  (session.connection.db as unknown as { distantWorks?: LandTable<LandRow> }).distantWorks;
+function emitDistantWorks(session: Session) {
+  const table = distantWorksTable(session);
+  if (!session.live() || !session.distantWorks || !table) return;
+  const rows = [...table.iter()], sent = session.distantWorksSent ??= new Map(), here = new Set(rows.map(row => row.key));
+  for (const key of sent.keys()) if (!here.has(key)) sent.delete(key);
+  const stale = rows.filter(row => sent.get(row.key) !== row.payload), add: string[] = [];
+  let room = WORK_TEXT_PER_FRAME, waiting = false;
+  for (const row of stale) {
+    if (room <= 0) { waiting = true; break; }
+    room -= row.payload.length;
+    sent.set(row.key, row.payload);
+    add.push('{"key":' + JSON.stringify(row.key) + ',"work":' + row.payload + '}');
+  }
+  session.callbacks.onDistantWorks?.(JSON.stringify({ keys: [...here] }).slice(0, -1) + ',"add":[' + add.join(',') + ']}');
+  if (waiting && session.distantWorksTimer === undefined)
+    session.distantWorksTimer = setTimeout(() => { session.distantWorksTimer = undefined; emitDistantWorks(session); }, 16);
+}
+
+function unsubscribeDistantWorks(session?: Session) {
+  if (!session) return;
+  session.stopDistantWorks?.();
+  session.stopDistantWorks = undefined;
+  if (session.distantWorksTimer !== undefined) clearTimeout(session.distantWorksTimer);
+  session.distantWorksTimer = undefined;
+  session.distantWorksSent = undefined;
+  const handle = session.distantWorks;
+  session.distantWorks = undefined;
+  try { if (handle && !handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
+}
+
+// Only for a game that draws them (onDistantWorks), on a subscription of its
+// own: a server without the view refuses this one and keeps the land's.
+function subscribeDistantWorks(session: Session, current: () => boolean) {
+  unsubscribeDistantWorks(session);
+  const table = distantWorksTable(session);
+  if (!session.callbacks.onDistantWorks || !table) return;
+  let queued = false;
+  const changed = () => {
+    if (queued) return;
+    queued = true;
+    queueMicrotask(() => { queued = false; if (current()) emitDistantWorks(session); });
+  };
+  try {
+    session.distantWorks = session.connection.subscriptionBuilder()
+      .onApplied(() => {
+        if (!current() || session.stopDistantWorks) return;
+        table.onInsert(changed); table.onDelete(changed);
+        session.stopDistantWorks = () => { table.removeOnInsert(changed); table.removeOnDelete(changed); };
+        changed();
+      })
+      .onError(() => { /* older world server: no distant towns */ })
+      .subscribe(['SELECT * FROM distant_works']);
+  } catch { session.distantWorks = undefined; }
+}
+
 // Towns (network/world/townsfolk.ts): four sender-scoped views. A blueprint goes
 // to the page once while its work is near; after that only the sections in which
 // a block was placed, damaged or knocked out.
@@ -1079,7 +1148,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       active.delete(key);
       const session = sessions.get(key);
       sessions.delete(key);
-      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); unsubscribeAttacks(session); unsubscribeTimings(session); unsubscribeSprint(session); unsubscribeLand(session); unsubscribeTowns(session); session?.subscription?.unsubscribe(); }
+      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); unsubscribeAttacks(session); unsubscribeTimings(session); unsubscribeSprint(session); unsubscribeLand(session); unsubscribeDistantWorks(session); unsubscribeTowns(session); session?.subscription?.unsubscribe(); }
       finally { socket?.disconnect(); }
     }
     active.set(key, stop);
@@ -1093,7 +1162,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
         clearInterval(pulse);
         pulse = undefined;
         departed();
-        try { unstream(sessions.get(key)); unsubscribeLand(sessions.get(key)); unsubscribeTowns(sessions.get(key)); } catch { /* the socket is already gone */ }
+        try { unstream(sessions.get(key)); unsubscribeLand(sessions.get(key)); unsubscribeDistantWorks(sessions.get(key)); unsubscribeTowns(sessions.get(key)); } catch { /* the socket is already gone */ }
         sessions.delete(key);
         socket = undefined;
         options.onDisconnected?.();
@@ -1207,7 +1276,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       unsubscribeAttacks(session);
       unsubscribeTimings(session);
       unsubscribeSprint(session);
-      unsubscribeLand(session);
+      unsubscribeLand(session); unsubscribeDistantWorks(session);
       unsubscribeTowns(session);
       session.subscription?.unsubscribe();
       session.subscription = session.connection.subscriptionBuilder().onApplied(() => {
@@ -1230,6 +1299,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       subscribeTimings(session, current);
       subscribeSprint(session, current);
       subscribeLand(session, current);
+      subscribeDistantWorks(session, current);
       subscribeTowns(session, current);
       // Everyone joins the playtest room: the server makes it for the first.
       const wanted = session.callbacks.onlineAction ?? 'join';

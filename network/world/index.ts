@@ -7,9 +7,10 @@
 // a person or an AI says what to do. Landed hits may flinch, stagger or knock
 // down their target (impact.ts).
 import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx, type ViewCtx} from 'spacetimedb/server';
-import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, waterOf, towersOf, surfaceOf, heightAt, reach, rooms, PLAYTEST, playtestDatabases, seeds, seedFor, formerSeedFor, spawnsIn, camps, campSites, viewFor, farTile, towns, landChunk, currentPayload} from './survey';
+import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, waterOf, towersOf, surfaceOf, heightAt, reach, rooms, PLAYTEST, playtestDatabases, seeds, seedFor, formerSeedFor, spawnsIn, camps, campSites, viewFor, farTile, farLook, workBoxes, towns, townsOf, landChunk, currentPayload} from './survey';
 import {farTiles, farKey, farReach, centreOf, viewCells, takeTurns} from './horizon';
 import {townsfolk, overlayOf, strokes} from './townsfolk';
+import {SECTION, unpackBlocks} from './masonry';
 import {angerFor, atWar} from './towns';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, mayMend, canWalk, spot} from './character';
@@ -485,6 +486,14 @@ const farClock = table({name:'far_clock', public:false}, {
 });
 // Who had the last tile made in each room, so the next tick starts after them.
 const farNext = table({name:'far_next', public:false}, {roomId:t.string().primaryKey(), after:t.string()});
+// What stands of each work of a town, as players far from it see it
+// (drawWorks): around x, z, in more boxes (near) and in fewer (far), '' while
+// nothing of it does; which state of the work that shows (stamp), what it was
+// drawn from (look), and when.
+const farWork = table({name:'far_work', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), x:t.i32(), z:t.i32(), near:t.string(), far:t.string(),
+  stamp:t.u64(), look:t.string(), at:t.u64()
+});
 // Towns (townsfolk.ts). A town: what it has in stock, and put by for soldiers
 // (war_), what its mine still holds, how much of its plan has been opened
 // (next), how many people it has had, its raids, when it is looked at next, and
@@ -555,7 +564,7 @@ const sprint = table({name:'sprint', public:false}, {key:t.string().primaryKey()
 const playtestClock = table({name:'playtest_clock', public:false}, {
   scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,anger});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,anger});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.
@@ -3095,6 +3104,7 @@ function clearCamps(ctx:Context, roomId:string) {
   for (const a of [...ctx.db.anger.iter()]) if (a.roomId===roomId) ctx.db.anger.key.delete(a.key);
   for (const v of [...ctx.db.veil.iter()]) if (v.roomId===roomId) ctx.db.veil.key.delete(v.key);
   people.clear(ctx, roomId);
+  for (const w of [...ctx.db.farWork.iter()]) if (w.roomId===roomId) ctx.db.farWork.key.delete(w.key);
   ctx.db.campClock.roomId.delete(roomId);
 }
 
@@ -3135,6 +3145,7 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
     for (const intent of think(ctx, c, u, scene)) perform(ctx, characterOf(ctx, c.key)!, intent, scene);
   }
   if (towns) people.turn(ctx, roomId, sceneOf(ctx, roomId, true));
+  if (towns) drawWorks(ctx, roomId);
 });
 
 // The towns' people, and all a town does (townsfolk.ts): on the camps' clock.
@@ -3428,13 +3439,13 @@ function settleVistas(ctx:Context, roomId:string, seed:number) {
   for (const v of [...ctx.db.vista.iter()]) {
     if (v.roomId!==roomId) continue;
     watched = true;
-    const next = nextTiles(v).map(tile=>farKey(roomId, seed, tile));
+    const next = nextTiles(v).map(tile=>farKey(roomId, seed, tile, farLook));
     const ready = next.every(key=>ctx.db.farLand.key.find(key));
     if (!ready) missing = true;
     else if (v.x!==v.nextX || v.z!==v.nextZ || v.cells!==v.nextCells)
       ctx.db.vista.identity.update({...v, x:v.nextX, z:v.nextZ, cells:v.nextCells});
     for (const key of next) keep.add(key);
-    if (!ready) for (const tile of shownTiles(v)) keep.add(farKey(roomId, seed, tile));
+    if (!ready) for (const tile of shownTiles(v)) keep.add(farKey(roomId, seed, tile, farLook));
   }
   for (const row of [...ctx.db.farLand.iter()]) if (row.roomId===roomId && !keep.has(row.key)) ctx.db.farLand.key.delete(row.key);
   if (!watched && ctx.db.farNext.roomId.find(roomId)) ctx.db.farNext.roomId.delete(roomId);
@@ -3452,7 +3463,7 @@ export const farTurn = db.reducer({onSchedule:farClock}, {clock:farClock.rowType
   // Players take turns, across ticks too: however many wait, and however long
   // one view stays unfinished, each gets every nth tile.
   const wanting = new Map([...ctx.db.vista.iter()].filter(v=>v.roomId===roomId).map(v=>[v.identity.toHexString(),
-    nextTiles(v).map(tile=>({key:farKey(roomId, seed, tile), tile})).filter(({key})=>!ctx.db.farLand.key.find(key))]));
+    nextTiles(v).map(tile=>({key:farKey(roomId, seed, tile, farLook), tile})).filter(({key})=>!ctx.db.farLand.key.find(key))]));
   const before = ctx.db.farNext.roomId.find(roomId);
   const {made, after} = takeTurns(wanting, before?.after ?? '', FAR_PER_TICK);
   for (const {key, tile} of made) ctx.db.farLand.insert({key, roomId, payload:farTile(seed, tile)});
@@ -3460,6 +3471,34 @@ export const farTurn = db.reducer({onSchedule:farClock}, {clock:farClock.rowType
   else if (before.after !== after) ctx.db.farNext.roomId.update({roomId, after});
   settleVistas(ctx, roomId, seed);
 });
+
+// Keep the distant picture of a room's towns up with what stands in them: a few
+// works a tick, the longest out of date first, and one that is being built or
+// knocked down only every so often. It reads the towns' rows and changes none.
+const WORKS_PER_TICK = 2, WORK_EVERY = 5_000_000n;
+function drawWorks(ctx:Context, roomId:string) {
+  const works = new Map([...ctx.db.townWork.iter()].filter(w=>w.roomId===roomId && w.total).map(w=>[w.key, w]));
+  for (const row of [...ctx.db.farWork.iter()]) if (row.roomId===roomId && !works.has(row.key)) ctx.db.farWork.key.delete(row.key);
+  if (!works.size || ![...ctx.db.vista.iter()].some(v=>v.roomId===roomId && v.nextCells)) return;
+  const seed = seedOf(ctx, roomId), now = ctx.timestamp.microsSinceUnixEpoch, look = farLook+':'+seed;
+  const stale = [...works.values()].map(work=>({work, row:ctx.db.farWork.key.find(work.key)}))
+    .filter(({work, row})=>row?.look !== look || row.stamp !== work.stamp && now-row.at >= WORK_EVERY)
+    .sort((a, b)=>{ const d = (a.row?.at ?? 0n)-(b.row?.at ?? 0n); return d<0n ? -1 : d>0n ? 1 : a.work.key<b.work.key ? -1 : 1; });
+  for (const {work, row} of stale.slice(0, WORKS_PER_TICK)) {
+    const plan = ctx.db.townPlan.key.find(work.key), site = ctx.db.townSite.key.find(work.key);
+    const base = townsOf(seed).find(here=>roomId+'/'+here.name === work.town)?.site.base;
+    if (!plan || !site || base === undefined) continue;
+    const state = new Map<number, string>();
+    const stands = unpackBlocks(plan.blocks).filter((_, i)=>{
+      const section = Math.floor(i/SECTION);
+      if (!state.has(section)) state.set(section, ctx.db.townBlocks.key.find(work.key+'/'+section)?.state ?? '');
+      return (state.get(section)![i%SECTION] ?? '0') !== '0';
+    });
+    const next = {key:work.key, roomId, x:Math.round((site.minX+site.maxX)/2), z:Math.round((site.minZ+site.maxZ)/2),
+      near:workBoxes(seed, base, stands, 1), far:workBoxes(seed, base, stands, 2), stamp:work.stamp, look, at:now};
+    if (row) ctx.db.farWork.key.update(next); else ctx.db.farWork.insert(next);
+  }
+}
 
 /** How far to draw distant land, in cells: 0 off, else rounded to whole tiles
  * and held to the pack's most. It changes nothing but this player's drawing. */
@@ -3478,8 +3517,22 @@ export const distantLand = db.view({name:'distant_land', public:true},
     const v = ctx.db.vista.identity.find(ctx.sender);
     if (!v) return [];
     return shownTiles(v).flatMap(tile=>{
-      const row = ctx.db.farLand.key.find(farKey(v.roomId, Number(v.seed), tile));
+      const row = ctx.db.farLand.key.find(farKey(v.roomId, Number(v.seed), tile, farLook));
       return row ? [{key:row.key, payload:row.payload}] : [];
+    });
+  });
+
+/** What stands of the towns inside a player's view: one row a work, its blocks
+ * as plain boxes, fewer of them for a town further off. A client leaves out the
+ * works it has block by block (works_near). */
+const WORK_NEAR = 192;
+export const distantWorks = db.view({name:'distant_works', public:true},
+  t.array(t.row('DistantWork', {key:t.string(), payload:t.string()})), ctx => {
+    const v = towns && ctx.db.vista.identity.find(ctx.sender);
+    if (!v || !v.cells) return [];
+    return [...ctx.db.farWork.iter()].flatMap(w=>{
+      const away = Math.hypot(w.x-v.x, w.z-v.z), payload = away<WORK_NEAR ? w.near : w.far;
+      return w.roomId===v.roomId && away<v.cells && payload ? [{key:w.key, payload}] : [];
     });
   });
 

@@ -116,18 +116,19 @@ for (const [cx, cz] of [[0, 0], [-4, 3], [6, 6], [9, -8]]) {
     assert.equal(a.heights[size * n1 + i], b.heights[i]); assert.equal(a.land[size * n1 + i], b.land[i])
   }
 }
-// Every corner of a distant tile is a vertex of the chunks, at its height,
-// away from ground a structure has levelled; and levels agree with each other.
+// Every corner of a distant tile is a vertex of the chunks, at its height, and
+// levels agree with each other (silhouette.test.cjs has them on levelled ground).
 const far = (seed, t) => JSON.parse(survey.farTile(seed, t))
 const row = farQuads + 1 + 2 * farBorder, corner = (tile, i, j) => tile.heights[(j + farBorder) * row + i + farBorder]
-let matched = 0, levelled = 0
+let matched = 0
 for (const t of farTiles(0, 0, 512).filter(t => t.level < 2).slice(0, 18)) {
   const tile = far(11, t), s = farSize(t.level), d = farStep(t.level)
   assert.deepEqual([tile.heights.length, tile.land.length, tile.step, tile.sea], [row * row, (farQuads + 1) ** 2, d, 0])
   const cx = t.x * s / size, cz = t.z * s / size, near = chunk(11, cx, cz)
   for (let j = 0; j <= size / d; j++) for (let i = 0; i <= size / d; i++) {
     const at = j * d * n1 + i * d
-    if (Math.round(near.heights[at] * 1000) === corner(tile, i, j)) matched++; else levelled++
+    assert.equal(Math.round(near.heights[at] * 1000), corner(tile, i, j))
+    matched++
     assert.equal(tile.land[j * (farQuads + 1) + i], near.land[at])
   }
   const east = far(11, {...t, x: t.x + 1})
@@ -138,7 +139,7 @@ for (const t of farTiles(0, 0, 512).filter(t => t.level < 2).slice(0, 18)) {
     for (let j = 0; j <= farQuads; j += 2) for (let i = 0; i <= farQuads; i += 2) assert.equal(corner(tile, i, j), corner(coarse, i / 2, j / 2))
   }
 }
-assert.ok(matched > 500 && levelled < matched / 10, 'tiles match chunks: ' + matched + ', levelled under structures: ' + levelled)
+assert.ok(matched > 500, 'tiles match chunks: ' + matched)
 
 // --- Which tiles, and what they cost -----------------------------------------
 let most = 0
@@ -335,7 +336,7 @@ four.forEach((who, i) => {
   db.explorer.identity.update({...e, x: i * 4000, z: 0})
   call(who, 'setViewDistance', {cells: 768})
 })
-const wants = who => { const v = db.vista.identity.find(who.sender); return farTiles(v.nextX, v.nextZ, v.nextCells + farReach).map(t => farKey('alpha', 11, t)) }
+const wants = who => { const v = db.vista.identity.find(who.sender); return farTiles(v.nextX, v.nextZ, v.nextCells + farReach).map(t => farKey('alpha', 11, t, survey.farLook)) }
 const madeFor = who => wants(who).filter(key => db.farLand.key.find(key)).length
 assert.equal(new Set(four.flatMap(wants)).size, four.reduce((n, who) => n + wants(who).length, 0), 'four views with nothing in common')
 const before = four.map(madeFor), start = db.farLand.count()

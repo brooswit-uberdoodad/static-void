@@ -32,7 +32,7 @@ module.exports = function testModule(out, tables) {
     attack:rows('key'),attackClock:rows('roomId'),crescent:rows('id'),
     npcBody:rows('key'),allegiance:rows('key'),grudge:rows('key'),shotBy:rows('id'),balm:rows('id'),blast:rows('id'),left:rows('id'),ward:rows('id'),veil:rows('key'),omen:rows('id'),
     camp:rows('key'),campUnit:rows('key'),campClock:rows('roomId'),
-    vista:rows('identity'),farLand:rows('key'),farClock:rows('roomId'),farNext:rows('roomId'),
+    vista:rows('identity'),farLand:rows('key'),farClock:rows('roomId'),farNext:rows('roomId'),farWork:rows('key'),
     town:rows('key'),townWork:rows('key'),townPlan:rows('key'),townSite:rows('key'),townBlocks:rows('key'),felling:rows('key'),
     training:rows('key'),folk:rows('key'),route:rows('key'),playtestClock:rows('roomId'),sprint:rows('key'),anger:rows('key'),...tables}
   const last = (...args)=>args.at(-1)
@@ -142,7 +142,7 @@ module.exports = function testModule(out, tables) {
     if(id==='./impact'&&impact)return impact
     if(id==='./sweep'&&sweep)return sweep
     if(id==='./projectile'&&projectile)return projectile
-    if(id==='./townsfolk'||id==='./towns')return load(id)
+    if(id==='./townsfolk'||id==='./towns'||id==='./masonry')return load(id)
     assert.equal(id,'./survey')
     return survey
   },api)

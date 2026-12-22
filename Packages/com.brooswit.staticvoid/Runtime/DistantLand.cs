@@ -11,7 +11,8 @@ namespace StaticVoid
     //
     // A new view is built hidden, a couple of tiles a frame, and swapped in
     // whole, so land never blinks. The squares under the loaded chunks are cut
-    // out in the same frame the chunks arrive (FarMesh.cs).
+    // out in the same frame the chunks arrive (FarMesh.cs), and with them the
+    // boxes of the buildings on them (FarBuilt.cs), which each tile brings along.
     public sealed class DistantLand : MonoBehaviour
     {
         const int BuildsPerFrame = 2;
@@ -24,11 +25,15 @@ namespace StaticVoid
             public Mesh Mesh;
             public int Finer, Triangles;
             public bool Holed;
+            // The buildings on it, if any.
+            public int[] Boxes;
+            public Mesh Built;
+            public int BuiltTriangles;
         }
 
         StaticVoidRoomSession session;
         StreamedWorld world;
-        Material land, water;
+        Material land, water, built;
         readonly Dictionary<string, Drawn> tiles = new Dictionary<string, Drawn>();
         // Which built tiles are on screen, by level and place.
         readonly Dictionary<(int, int, int), Drawn> shown = new Dictionary<(int, int, int), Drawn>();
@@ -55,12 +60,13 @@ namespace StaticVoid
         /// Every tile of a view (cells, seed) is on screen.
         public event Action<int, long> Shown;
 
-        internal void Bind(StaticVoidRoomSession source, StreamedWorld target, Material landMaterial, Material seaMaterial)
+        internal void Bind(StaticVoidRoomSession source, StreamedWorld target, Material landMaterial, Material seaMaterial, Material builtMaterial)
         {
             session = source;
             world = target;
             land = landMaterial;
             water = seaMaterial;
+            built = builtMaterial;
             session.LandChanged += Changed;
             world.WindowApplied += Window;
             Shader.SetGlobalFloat(ViewId, 0);
@@ -143,6 +149,7 @@ namespace StaticVoid
 
         void Build(string key)
         {
+            var sent = waiting[key].built;
             var shape = Shape(waiting[key]);
             waiting.Remove(key);
             var tile = new GameObject("Distant " + shape.Level + " " + shape.X + "," + shape.Z);
@@ -152,12 +159,49 @@ namespace StaticVoid
             var mesh = new Mesh { name = "Distant land" };
             var drawn = new Drawn { Shape = shape, Object = tile, Mesh = mesh };
             Fill(drawn, true);
+            if (built != null && sent != null && FarBuilt.Count(sent.boxes) > 0)
+            {
+                if (FarBuilt.Valid(sent.colors, sent.boxes))
+                {
+                    drawn.Boxes = sent.boxes;
+                    drawn.Built = BuiltMesh(sent.colors, sent.boxes);
+                    var on = new GameObject("Built");
+                    on.transform.SetParent(tile.transform, false);
+                    Renderer(on, drawn.Built, built);
+                }
+                else Debug.LogWarning("Distant buildings refused: " + key);
+            }
             Cut(drawn, true);
             Renderer(tile, mesh, land);
             tiles.Add(key, drawn);
         }
 
-        static void Renderer(GameObject on, Mesh mesh, Material material)
+        static readonly List<Vector3> corners = new List<Vector3>();
+        static readonly List<Color32> paints = new List<Color32>();
+        /// The corners of some distant boxes, each face in its shade; which of
+        /// them to draw (its triangles) is the caller's.
+        internal static Mesh BuiltMesh(int[] colors, int[] boxes)
+        {
+            corners.Clear();
+            paints.Clear();
+            for (int box = 0; box < FarBuilt.Count(boxes); box++)
+            {
+                int rgb = colors[boxes[box * FarBuilt.Numbers + 6]];
+                for (int n = 0; n < FarBuilt.Corners; n++)
+                {
+                    FarBuilt.Corner(boxes, box, n, out float x, out float y, out float z, out int face);
+                    float k = FarBuilt.Shade[face];
+                    corners.Add(new Vector3(x, y, z));
+                    paints.Add(new Color32((byte)(((rgb >> 16) & 255) * k), (byte)(((rgb >> 8) & 255) * k), (byte)((rgb & 255) * k), 255));
+                }
+            }
+            var mesh = new Mesh { name = "Distant buildings" };
+            mesh.SetVertices(corners);
+            mesh.SetColors(paints);
+            return mesh;
+        }
+
+        internal static void Renderer(GameObject on, Mesh mesh, Material material)
         {
             on.AddComponent<MeshFilter>().sharedMesh = mesh;
             var renderer = on.AddComponent<MeshRenderer>();
@@ -216,7 +260,7 @@ namespace StaticVoid
         void Holes()
         {
             Triangles = 0;
-            foreach (var drawn in shown.Values) { Cut(drawn, false); Triangles += drawn.Triangles; }
+            foreach (var drawn in shown.Values) { Cut(drawn, false); Triangles += drawn.Triangles + drawn.BuiltTriangles; }
             Risers();
             Triangles += riserTriangles;
         }
@@ -271,6 +315,11 @@ namespace StaticVoid
             drawn.Triangles = triangles.Count / 3;
             // Bending only moves a corner between its neighbours: the bounds hold.
             if (first) drawn.Mesh.RecalculateBounds();
+            if (drawn.Boxes == null) return;
+            FarBuilt.Triangles(drawn.Boxes, t.Left, t.Bottom, StreamedWorld.Size, over ? Loaded : (Func<int, int, bool>)null, triangles);
+            drawn.Built.SetTriangles(triangles, 0);
+            drawn.BuiltTriangles = triangles.Count / 3;
+            if (first) drawn.Built.RecalculateBounds();
         }
 
         static readonly List<FarMesh.Post> posts = new List<FarMesh.Post>(StreamedWorld.Size + 1);
@@ -382,6 +431,7 @@ namespace StaticVoid
         void Drop(Drawn drawn)
         {
             Destroy(drawn.Mesh);
+            if (drawn.Built != null) Destroy(drawn.Built);
             Destroy(drawn.Object);
         }
 

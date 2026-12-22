@@ -46,6 +46,16 @@ namespace StaticVoid
         /// The works near this player, for a game that adds to them.
         public IReadOnlyList<TownBlocks.Work> Works => town == null ? Array.Empty<TownBlocks.Work>() : town.Works;
 
+        /// Whether a work is here and none of its meshes waits to be made.
+        internal bool Whole(string key)
+        {
+            var w = town?.Find(key);
+            if (w == null) return false;
+            foreach (var (work, _) in waiting) if (work == w) return false;
+            return true;
+        }
+        internal bool Near(string key) => town?.Find(key) != null;
+
         WalkSpan? TownSpan(int id, int x, int y, int z, int turns) =>
             definitions.TryGetValue(id, out var d) && IsCube(d) ? SpanOf(d, new WorldCube { id = id, x = x, y = y, z = z, turns = turns }) : (WalkSpan?)null;
 
