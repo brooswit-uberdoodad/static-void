@@ -3214,6 +3214,8 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
   for (const u of units()) {
     const c = characterOf(ctx, npcKey(u.key));
     if (!c?.health) continue;
+    // In somebody, as in a room saved before bodies were solid: out of them first.
+    if (c.body && reactionOf(ctx, c.key) === 'normal' && !pendingAttack(ctx, c.key) && part(ctx, c, WALK_TICKS, scene)) continue;
     for (const intent of think(ctx, c, u, scene)) perform(ctx, characterOf(ctx, c.key)!, intent, scene);
   }
   if (towns) people.turn(ctx, roomId, sceneOf(ctx, roomId, true));
@@ -3248,14 +3250,16 @@ const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, pa
   reaches:(scene, c, at, it) => reaches(scene, {...c, ...at, body:{...c.body!, ...at}}, it),
   show(ctx, c, facing) { const hand = handOf(ctx, c); showSwing(ctx, c, {weapon:hand.weapon ?? '', ...cutOf(ctx, c, hand), facing}); }});
 
-// Where a camp's NPC may head: open ground outside towers that nobody stands
-// on or is walking to. A choice of theirs, not a rule: characters can walk
-// past each other, and a crowd that spreads out reads better.
+// Where a camp's NPC may head: open ground outside towers with room for it
+// beside everybody there, that nobody else of a camp is walking to.
 function freeCells(ctx:Context, roomId:string, scene:Scene, self = '') {
-  const taken = new Set(charactersIn(ctx, roomId).filter(c=>c.key !== self).map(c=>c.x+','+c.z));
+  const others = charactersIn(ctx, roomId).filter(c=>c.key !== self && c.health), bodies = new Crowd<Other>();
+  for (const c of others) bodies.put(other(scene.columns, c.key, c, c.body, c.tall));
+  const taken = new Set(others.map(c=>c.x+','+c.z));
   for (const u of ctx.db.campUnit.iter())
     if (u.roomId===roomId && npcKey(u.key) !== self && ctx.db.npc.key.find(u.key)?.health) taken.add(u.wx+','+u.wz);
-  return (x:number, z:number) => !taken.has(x+','+z) && !scene.solid(x, z) && !scene.columns(x, z);
+  const clear = (x:number, z:number) => open(scene.columns, {x, z, y:0}, bodies.near(x, z));
+  return Object.assign((x:number, z:number) => !taken.has(x+','+z) && !scene.solid(x, z) && !scene.columns(x, z) && clear(x, z), {clear});
 }
 
 // Send out each wave that is due, up to the camp's cap of living members. A
@@ -3271,7 +3275,7 @@ function sendWaves(ctx:Context, roomId:string, scene:Scene) {
     let {sent} = row;
     for (const [i, unit] of nextWave(def, living).entries()) {
       const at = openNear(muster[i % muster.length], freeCells(ctx, roomId, scene));
-      if (at) sendOut(ctx, roomId, {def, unit, structure}, 'camp:'+def.name+'#'+(++sent), at);
+      if (at) sendOut(ctx, roomId, scene, {def, unit, structure}, 'camp:'+def.name+'#'+(++sent), at);
     }
     ctx.db.camp.key.update({...row, nextAt:now + micros(def.every), sent});
   }
@@ -3279,13 +3283,14 @@ function sendWaves(ctx:Context, roomId:string, scene:Scene) {
 
 // One new member of a camp: an NPC with a body, its camp for a faction, and a
 // mind to go after its foes.
-function sendOut(ctx:Context, roomId:string, {def, unit, structure}:{def:(typeof camps)[number], unit:WaveUnit, structure:number}, spawn:string, at:Cell) {
+function sendOut(ctx:Context, roomId:string, scene:Scene, {def, unit, structure}:{def:(typeof camps)[number], unit:WaveUnit, structure:number}, spawn:string, at:Cell) {
   const key = roomId+'/'+spawn;
   ctx.db.npc.insert({key, roomId, spawn, chunk:chunkAt(roomId, at), creature:unit.creature, stance:'neutral',
     structure, x:at.x, z:at.z, health:unit.health ?? 1, revision:1});
   ctx.db.npcBody.insert({key, roomId, x:at.x, z:at.z, y:0, vy:0, crouch:false, grip:0, readyAt:0n, downUntil:0n,
     equipment:unit.equipment, side:''});
   if (unit.gear) issue(ctx, key, roomId, unit.gear[Math.min(unit.gear.length - 1, Math.floor(ctx.random()*unit.gear.length))]);
+  scene.crowd.put({key:npcKey(key), ...at});
   ctx.db.allegiance.insert({key:npcKey(key), roomId, faction:def.name});
   ctx.db.campUnit.insert({key, roomId, camp:def.name, kind:def.wave.indexOf(unit), foe:'', fx:0, fz:1, wx:at.x, wz:at.z, thinkAt:0n, loot:0n, lootAt:0n});
 }
@@ -3329,11 +3334,12 @@ function think(ctx:Context, c:Actor, u:Mind, scene:Scene):Intent[] {
   };
   // On its way: from cell centre to cell centre, looking for the way again at
   // each. Knocked off it, or not getting there, it starts again from the
-  // centre of the cell it is in.
+  // centre of the cell it is in. Somebody on the place it was going to, or on
+  // that centre: it looks for another way from where it is.
+  const free = freeCells(ctx, c.roomId, scene, c.key);
   let to = {x:u.wx, z:u.wz}, {thinkAt} = u;
   if (Math.abs(to.x-c.x) + Math.abs(to.z-c.z) > 1 || now >= thinkAt) to = {x:c.x, z:c.z};
-  if (Math.hypot(to.x-here.x, to.z-here.z) < 0.02) {
-    const free = freeCells(ctx, c.roomId, scene, c.key);
+  if (Math.hypot(to.x-here.x, to.z-here.z) < 0.02 || !free.clear(to.x, to.z)) {
     let next:Cell | undefined;
     // The best it can get to, however many better ones it can't: one search of
     // the ground around it, bounded by scavenge, does for all of them. Nothing
