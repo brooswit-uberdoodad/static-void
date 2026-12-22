@@ -1241,7 +1241,16 @@ data, checked as the module loads (`towns.ts`, `TownsDef`):
 
 * **Where.** `distance` from the origin to a town's middle, in cells. Each town
   takes a seeded spot on ground the terrain calls buildable, levelled for it,
-  with its own forest and gold mine in walking distance.
+  with its own forest and gold mine in walking distance. The first two in
+  `towns` stand across the origin from each other, and lie where they lie
+  whatever comes after them. Each further one takes the widest gap left round
+  it, or room farther out: dry, low where there is any, on nobody else's
+  ground, and within a walk of the others. So a game adds a town at the end of
+  the list, never between or before others, and a saved world keeps those it
+  has, where they are and with all they have; the new one is founded beside
+  them (`towns-upgrade.test.cjs`). Ruins that stood on its ground are gone.
+  Every two of them are at war, each has its own stores, and a player's
+  quarrel is with one town only (`towns-four.test.cjs`).
 * **What it builds.** `tilesets` and `structures` (above), `buildings`, each
   with the `needs` that must stand first and the people it feeds, and the
   `order` they go up in. `ring` names the structures of the town's wall: gates

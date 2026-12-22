@@ -45,3 +45,9 @@ module.exports = function stageTowns(out, change, ruled = source => source) {
   require('../stage.cjs').stage(out, {rules: out + '/town-rules.ts', world: out + '/World.json', catalog: out + '/Tiles.json'})
   return {towns: pack.towns, catalog, STUMP}
 }
+
+/** More towns after a pack's own: each with the people of one of those, under its own name. */
+module.exports.more = (towns, ...names) => names.forEach((name, i) => {
+  const like = towns.towns[i % 2]
+  towns.towns.push({...JSON.parse(JSON.stringify(like).split(like.name + '-').join(name + '-')), name})
+})
