@@ -19,6 +19,7 @@
 //
 // Pure and deterministic: same data and seed, same towns.
 import {blueprint, checkMason, checkStructure, type MasonSet, type Spot, type StructurePlan} from './mason';
+import {maxScavenge} from './camps';
 import {maxHits} from './masonry';
 import {mix} from './terrain';
 import {type Cube, type ShapeOf} from './tower';
@@ -47,6 +48,7 @@ export interface TownUnit {
   health?: number;
   pace?: number;         // share of a player's walking speed
   rest?: number;         // seconds between attacks, past the weapon's own
+  scavenge?: number;     // how far off, in cells, it notices better gear on the ground (default 0: never)
   share?: number;        // how many of these for each of the others in its role (default 1)
 }
 export interface TownDef {
@@ -176,6 +178,7 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
       if (!(u.seconds >= 0 && u.seconds <= 3600) || !whole(u.health ?? 1, 1, 1_000_000) ||
           !((u.pace ?? 1) >= 0.1 && (u.pace ?? 1) <= 1) || !((u.rest ?? 0) >= 0 && (u.rest ?? 0) <= 60) || !whole(u.share ?? 1, 1, 20))
         fail(u.creature + ' seconds, health, pace, rest or share');
+      if (!((u.scavenge ?? 0) >= 0 && (u.scavenge ?? 0) <= maxScavenge)) fail(u.creature + ' scavenge must be 0..' + maxScavenge + ' cells');
     }
   }
 }

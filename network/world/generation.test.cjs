@@ -29,6 +29,7 @@ const {catalog} = require(out + '/check/catalog.js')
 const {world} = require(out + '/check/worlddata.js')
 const defs = new Map(catalog.definitions.map(d => [d.id, d]))
 const known = id => defs.has(id)
+const solid = id => { const d = defs.get(id); return !!d && !d.shape && d.solidHeight > 0 } // as survey.ts tells it
 const shapeOf = id => { const d = defs.get(id); return d?.shape ? {shape: d.shape, height: d.shape === 'block' ? d.height : 1} : undefined }
 const size = survey.size
 
@@ -110,7 +111,7 @@ for (const [name, set] of Object.entries(world.tilesets)) {
 }
 
 // --- World pack checks -----------------------------------------------------
-const bad = change => { const p = JSON.parse(JSON.stringify(world)); change(p); return () => compile(p, known, shapeOf) }
+const bad = change => { const p = JSON.parse(JSON.stringify(world)); change(p); return () => compile(p, known, shapeOf, solid) }
 assert.doesNotThrow(bad(() => {}))
 assert.throws(bad(p => { p.format = 2 }), /format/)
 assert.throws(bad(p => { p.seeds = [] }), /seeds/)

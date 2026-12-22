@@ -2,17 +2,18 @@
 // town-structures.json, small prices, and rules for a sword, staged as a
 // module's sources in a directory. Returns the towns' data and the catalog.
 // change(pack, catalog), if given, edits both first: the game's next version.
+// ruled(source), if given, returns the rules to use for these.
 'use strict'
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 
-module.exports = function stageTowns(out, change) {
+module.exports = function stageTowns(out, change, ruled = source => source) {
   let fixture = fs.readFileSync(path.join(__dirname, 'block-rules.ts'), 'utf8')
   const slime = "    if (ground.walkable(x, origin.z)) return {x, z:origin.z, health:7};"
   assert.ok(fixture.includes(slime))
   fixture = fixture.replace(slime, "    if (!ground) return {x, z:origin.z, health:7};")
-  fs.writeFileSync(out + '/town-rules.ts', fixture + '\nexport const sweep = {cooldownMicros:600_000n};\n')
+  fs.writeFileSync(out + '/town-rules.ts', ruled(fixture) + '\nexport const sweep = {cooldownMicros:600_000n};\n')
 
   const built = JSON.parse(fs.readFileSync(path.join(__dirname, 'town-structures.json'), 'utf8'))
   const TREE = 20, STUMP = 721, MINE = 22, ROAD = 707

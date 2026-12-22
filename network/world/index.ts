@@ -2592,6 +2592,7 @@ export const hitStatesInMyRoom = db.view({name:'hit_states_in_my_room', public:t
 const CAMP_TICK = 100_000n;
 const WALK_TICKS = Number(CAMP_TICK / TICK_MICROS);
 type Mind = NonNullable<ReturnType<Context['db']['campUnit']['key']['find']>>;
+const unitOf = (u:Mind) => camps.find(d=>d.name===u.camp)?.wave[u.kind];
 
 const releases = (equipment:string) => !!checkShot(rules.projectile?.({...origin, equipment}));
 for (const c of camps) for (const u of c.wave) {
@@ -2658,7 +2659,8 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
   // as a downed player's does.
   const flying = new Set([...ctx.db.crescent.iter()].filter(c=>!ctx.db.projectile.id.find(c.id)?.stopped)
     .map(c=>ctx.db.shotBy.id.find(c.id)?.who));
-  for (const u of units()) if (!ctx.db.npc.key.find(u.key)?.health && !flying.has(npcKey(u.key))) dropNpc(ctx, u.key);
+  // Members of a camp the world no longer has (published again with other data) go too.
+  for (const u of units()) if (!unitOf(u) || (!ctx.db.npc.key.find(u.key)?.health && !flying.has(npcKey(u.key)))) dropNpc(ctx, u.key);
   if (towns) for (const f of [...ctx.db.folk.iter()])
     if (f.roomId===roomId && !ctx.db.npc.key.find(f.key)?.health && !flying.has(npcKey(f.key))) dropNpc(ctx, f.key);
   const scene = sceneOf(ctx, roomId);
@@ -2674,6 +2676,8 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
 // The towns' people, and all a town does (townsfolk.ts): on the camps' clock.
 const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, delay, attackOn, targetOf, feudIn, chunkAt, issue, dropNpc,
   idle:(ctx, key) => reactionOf(ctx, key) === 'normal' && !pendingAttack(ctx, key),
+  prizes:(ctx, c, within, scene, theirs) => prizesFor(ctx, c, within, scene, theirs, 0n, true),
+  reaches:(scene, c, at, it) => reaches(scene, {...c, ...at, body:{...c.body!, ...at}}, it),
   show(ctx, c, facing) { const hand = handOf(ctx, c); showSwing(ctx, c, {weapon:hand.weapon ?? '', ...cutOf(ctx, c, hand), facing}); }});
 
 // Where a camp's NPC may head: open ground outside towers that nobody stands
@@ -2725,7 +2729,7 @@ function sendOut(ctx:Context, roomId:string, {def, unit, structure}:{def:(typeof
 // ground first (prizesFor), as long as there is a way to it. Only this
 // decides; none of it moves or hurts anyone, or picks anything up.
 function think(ctx:Context, c:Actor, u:Mind, scene:Scene):Intent[] {
-  const unit = camps.find(d=>d.name===u.camp)?.wave[u.kind];
+  const unit = unitOf(u);
   if (!unit || !c.body || reactionOf(ctx, c.key) !== 'normal' || pendingAttack(ctx, c.key)) return [];
   const now = ctx.timestamp.microsSinceUnixEpoch, here = spot(c), {world} = scene;
   const mind = (change:Partial<Mind>) => {
@@ -2744,7 +2748,7 @@ function think(ctx:Context, c:Actor, u:Mind, scene:Scene):Intent[] {
   // Gear comes after staying alive: not with a foe near, nor with one who
   // could hit it from where they are.
   const looks = !!unit.scavenge && (u.loot !== 0n || now >= u.lootAt);
-  let prizes = looks && !(foe && Math.hypot(foe.x-here.x, foe.z-here.z) <= WARY) ? prizesFor(ctx, c, u, unit.scavenge!, scene) : [];
+  let prizes = looks && !(foe && Math.hypot(foe.x-here.x, foe.z-here.z) <= WARY) ? prizesFor(ctx, c, unit.scavenge!, scene, going(ctx, u), u.loot) : [];
   if (foe && prizes.length) {
     const them = characterOf(ctx, foe.key), me = targetOf(world, c);
     if (them && attackOn(ctx, them, me, toward(spot(them), me) ?? facing, world)) prizes = [];
@@ -2799,29 +2803,30 @@ const ARRIVE = 3_000_000n, LOOK = 500_000n, WARY = 8;
 // Gear on the ground that would leave it better off, the best first: within
 // what it notices, on open ground (it never walks into a tower), worth more
 // than all it pushes out (items.ts upgrade), and a weapon only if it fights
-// the way it does now: an archer keeps to bows, a fighter to blades. What
-// another of its camp is already going for is theirs.
+// the way it does now: an archer keeps to bows, a fighter to blades. Not what
+// others of its side are already going for (theirs); what it is going for
+// itself (mine) comes first of its equals.
 type Prize = {it:OnGround & {id:bigint}, to:string, gain:number, far:number};
-function prizesFor(ctx:Context, c:Actor, u:Mind, within:number, scene:Scene):Prize[] {
+const going = (ctx:Context, u:Mind) => new Set([...ctx.db.campUnit.iter()].filter(o=>o.roomId===u.roomId && o.camp===u.camp && o.key!==u.key &&
+  ctx.db.npc.key.find(o.key)?.health).map(o=>o.loot));
+function prizesFor(ctx:Context, c:Actor, within:number, scene:Scene, theirs:Set<bigint>, mine:bigint, indoors = false):Prize[] {
   const here = spot(c), out:Prize[] = [];
   const near = [...ctx.db.item.iter()].filter(i=>i.owner==='' && i.roomId===c.roomId && defs[i.def]?.worth &&
     Math.hypot(i.x-here.x, i.z-here.z) <= within);
   if (!near.length) return out;
-  const theirs = new Set([...ctx.db.campUnit.iter()].filter(o=>o.roomId===c.roomId && o.camp===u.camp && o.key!==u.key &&
-    ctx.db.npc.key.find(o.key)?.health).map(o=>o.loot));
-  const held = carried(ctx, carrierOf(c)), mine = handOf(ctx, c).shoots;
+  const held = carried(ctx, carrierOf(c)), shoots = handOf(ctx, c).shoots;
   for (const it of near) {
-    if (theirs.has(it.id) || scene.columns(cellOf(it.x), cellOf(it.z))) continue;
+    if (theirs.has(it.id) || (!indoors && scene.columns(cellOf(it.x), cellOf(it.z)))) continue;
     const better = upgrade(defs, held, it.def, npcStance.activeKit, armour, backpack);
     if (!better) continue;
     if (better.to === kitSlot(npcStance.activeKit, 'mainHand')) {
       const {equipment} = wielding(it.def);
-      if (!equipment || (mine && releases(mine) !== releases(equipment)) || (!rules.sweepHit && !releases(equipment))) continue;
+      if (!equipment || (shoots && releases(shoots) !== releases(equipment)) || (!rules.sweepHit && !releases(equipment))) continue;
     }
     out.push({it, ...better, far:Math.hypot(it.x-here.x, it.z-here.z)});
   }
-  const going = (p:Prize) => p.it.id === u.loot ? 0 : 1;
-  return out.sort((a,b)=>b.gain-a.gain || going(a)-going(b) || a.far-b.far || (a.it.id < b.it.id ? -1 : 1));
+  const other = (p:Prize) => p.it.id === mine ? 0 : 1;
+  return out.sort((a,b)=>b.gain-a.gain || other(a)-other(b) || a.far-b.far || (a.it.id < b.it.id ? -1 : 1));
 }
 
 // The cells it can walk to that an item can be taken from, standing in the middle.

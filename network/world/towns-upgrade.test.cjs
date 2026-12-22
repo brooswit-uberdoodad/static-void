@@ -123,6 +123,16 @@ keeps('more to build after the rest', ({towns}) => { towns.order.push('farm') })
   assert.ok([...now.db.folk.iter()].every(f => !f.unit.endsWith('-archer')) && gone.every(f => !now.db.npc.key.find(f.key)))
   assert.ok(rows(now.db, 'townPlan') === rows(old.db, 'townPlan'), 'nothing they built goes with them')
 }
+// Before it had towns the game had a camp here: its members go, and nobody else does.
+{
+  const now = publish(() => {}), {db} = now, f = saved.folk[0], key = 'alpha/camp:old#1'
+  db.npc.insert({...copy(saved.npc.find(n => n.key === f.key)), key, spawn: 'camp:old#1', creature: 'old-fighter'})
+  db.npcBody.insert({...copy(saved.npcBody.find(b => b.key === f.key)), key})
+  db.campUnit.insert({key, roomId: 'alpha', camp: 'old', kind: 0, foe: '', fx: 0, fz: 0, wx: 0, wz: 0, thinkAt: 0n, loot: 0n, lootAt: 0n})
+  run(now, 0.5)
+  assert.ok(!db.campUnit.key.find(key) && !db.npc.key.find(key) && !db.npcBody.key.find(key), 'nobody is left of a camp the game no longer has')
+  assert.ok(saved.folk.every(o => db.folk.key.find(o.key)), 'and the townspeople stay')
+}
 // Where a town lies, or what its blocks are, changed: founded again, with what a town starts with.
 function refounds(why, change, which) {
   const now = publish(change), {db, towns} = now, names = towns.towns.map(t => t.name)
