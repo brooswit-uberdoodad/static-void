@@ -48,7 +48,7 @@ chunks loaded around the room's players.
   integer aim from the shooter's eye (1.5 cells over their feet, half that
   crouched, and up with them in a jump), when the game's optional
   `projectile(player)` hook returns `{speed, range, pierce?, gravity?, damage?,
-  cooldownMicros?, kind?}` for what they hold. It shares the action sequence
+  cooldownMicros?, impact?, kind?, mends?}` for what they hold. It shares the action sequence
   with `actionIntent`. The server flies the shot on a room clock
   (`arrow.ts`): it hits targets in travel order, up to `pierce + 1` different
   ones (0 by default), and stops at the first solid ground, wall or tower
@@ -83,7 +83,8 @@ chunks loaded around the room's players.
   stuck in geometry; the crescent's expanding arc front through `sweep.ts`
   `crescentLeg`, ending at its reach or a wall); its contact handling, which
   applies the game's damage, reactions, blocking and attribution and says
-  whether the contact counts; and any row of its own (the crescent row),
+  whether the contact counts; and any row of its own (the crescent row, and
+  what a shot that mends gives back),
   cleared with the shot. To add a kind: call `launchShot` with its
   descriptor (and insert its own row with the id it returns), then add a
   `ShotKind` whose `turn` claims its shots and returns `shape`, `resolve`
@@ -937,6 +938,22 @@ farthest go, riders never; the town marches without them. When one falls another
 takes the place, and a lookout that is mostly knocked down is left. Whoever is
 shot at from up there shoots back.
 
+**Healers.** A unit with the role `healer` holds equipment whose shot `mends` (a
+whole number of health, for the game's `projectile` hook). That is a shot like any
+other, released with the same `shoot` intent by any character who holds such a
+thing, a player too, but it hurts nobody: it gives that much health back to the
+first friend it reaches who is hurt, up to what they came with, and passes by
+everybody else. A friend is somebody of the shooter's own faction, so a player who
+has none mends nobody. Healers are trained and paid for like soldiers, with a
+`share` and a place in the raid's cost, from the building named in `at`, and fight
+nobody. Anywhere inside the town they walk to whoever is hurt, each to somebody else
+where there are several; with nobody hurt they wait in the ground-floor room of that
+building with `ward` in its name, or in another of its rooms. One stays at home, the
+others go along with a raid behind the soldiers and mend on the march those within
+28 cells. A raid's `size` does not count them. Somebody they cannot get to is left
+for the next one and tried again now and then. In a camp's waves such equipment is
+refused.
+
 **Trees.** `wood.trees` are the flat objects anybody may fell with a weapon.
 What is left is `wood.stump`, a cube: it stops a walk and is jumped onto. It
 stays in the room as the town's blocks do.
@@ -1029,7 +1046,10 @@ their data deleted or everybody disconnected.
 The hands a town started with (`start.workers`, or `workers` where that is fewer) come before its
 soldiers. What they eat is kept for them while any is missing, and they are trained even where
 there is no food left over, as when a farm is broken or soldiers were there first; so a town is
-over what it can feed by the hands it was missing at most. It pays for them as ever. A town with fewer than half its first hands takes the next worker for whatever gold it has, and one with none left gets one for nothing, so it is never quite gone. `towns-hands.test.cjs` takes workers from a full town. Not
+over what it can feed by the hands it was missing at most. It pays for them as ever. A town with fewer than half its first hands takes the next worker for whatever gold it has, and one with none left gets one for nothing, so it is never quite gone. `towns-hands.test.cjs` takes workers from a full town.
+`towns-heal.test.cjs` gives both towns a temple and healers, hurts a worker, a
+player and those on the march, puts one where nobody can get to, lays better
+gear about, and holds a player's mending to an NPC's. Not
 here yet: arrows and thrown crescents stop at a town's blocks without damaging
 them, and nobody wins the war for good.
 

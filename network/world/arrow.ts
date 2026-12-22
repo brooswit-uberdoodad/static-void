@@ -17,8 +17,10 @@ export type Vec = {x:number, y:number, z:number};
 // gravity pulls it down in cells per second squared. damage comes off each
 // target's health. cooldownMicros: recovery after releasing a shot, hit or not.
 // impact (impact.ts) raises each hit's chance to flinch, stagger or knock down.
+// mends: it hurts nobody. It gives this much health back to a hurt friend it
+// reaches, up to what they began with, and passes everybody else by.
 export type Shot = {speed:number, range:number, pierce?:number, gravity?:number, damage?:number,
-  cooldownMicros?:bigint, kind?:string, impact?:number};
+  cooldownMicros?:bigint, kind?:string, impact?:number, mends?:number};
 
 // Something an arrow can hit: an upright cylinder standing on y.
 export type Target = {key:string, x:number, z:number, y:number, radius:number, height:number};
@@ -39,14 +41,16 @@ export const MAX_SPEED = 120, MAX_RANGE = 64, MAX_PIERCE = 15, MAX_GRAVITY = 100
 export function checkShot(s:Shot|undefined) {
   if (!s) return;
   const ok = (v:number, max:number, min = 0) => Number.isFinite(v) && v >= min && v <= max;
-  const pierce = s.pierce ?? 0, gravity = s.gravity ?? 0, damage = s.damage ?? 1, impact = s.impact ?? 0;
+  const pierce = s.pierce ?? 0, gravity = s.gravity ?? 0, mends = s.mends ?? 0;
+  const damage = s.damage ?? (mends ? 0 : 1), impact = s.impact ?? 0;
   const cooldownMicros = s.cooldownMicros ?? 0n;
   if (!ok(s.speed, MAX_SPEED) || s.speed <= 0 || !ok(s.range, MAX_RANGE) || s.range <= 0 ||
       !Number.isInteger(pierce) || !ok(pierce, MAX_PIERCE) || !ok(gravity, MAX_GRAVITY) ||
       !Number.isInteger(damage) || !ok(damage, 0xffffffff) || !Number.isInteger(impact) || !ok(impact, 16) ||
+      !Number.isInteger(mends) || !ok(mends, 0xffffffff) || (mends && (damage || impact)) ||
       typeof cooldownMicros !== 'bigint' ||
       cooldownMicros < 0n) return;
-  return {speed:s.speed, range:s.range, pierce, gravity, damage, cooldownMicros, kind:s.kind ?? 'arrow', impact};
+  return {speed:s.speed, range:s.range, pierce, gravity, damage, cooldownMicros, kind:s.kind ?? (mends ? 'mend' : 'arrow'), impact, mends};
 }
 
 /** A unit aim from a client's integer direction, or undefined if it has none. */

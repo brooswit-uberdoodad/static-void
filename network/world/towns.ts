@@ -44,7 +44,7 @@ export interface TownBuilding {
 export interface TownUnit {
   creature: string;      // the game's name for it; clients draw npc:CREATURE
   label?: string;
-  role: 'worker' | 'soldier';
+  role: 'worker' | 'soldier' | 'healer'; // a healer holds what mends (arrow.ts), and does nothing else with it
   at: string;            // the building it is trained in
   needs?: string[];      // other buildings it takes
   cost: Price;
@@ -83,7 +83,7 @@ export interface TownsDef {
   load: number;          // what a worker carries
   bite: number;          // what one stroke brings
   workers: number;       // how many workers a town keeps
-  raid: {size: number, first: number, for: number}; // soldiers in a raid; seconds until the first may leave, and before it turns back
+  raid: {size: number, first: number, for: number}; // soldiers in a raid, healers not counted; seconds until the first may leave, and before it turns back
   towns: TownDef[];
 }
 
@@ -202,7 +202,7 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
     if (!t.units?.some(u => u.role === 'worker' && u.at === def.hall && !u.needs?.length)) fail(t.name + ' needs a worker trained at the hall');
     if (new Set(t.units.map(u => u.creature)).size !== t.units.length) fail(t.name + ' units must be unique');
     for (const u of t.units) {
-      if (!named(u.creature) || !['worker', 'soldier'].includes(u.role)) fail(t.name + ' unit ' + u.creature);
+      if (!named(u.creature) || !['worker', 'soldier', 'healer'].includes(u.role)) fail(t.name + ' unit ' + u.creature);
       for (const n of [u.at, ...u.needs ?? []]) if (!buildings[n]) fail(u.creature + ' needs a missing building ' + n);
       price(u.cost, u.creature);
       if (typeof u.equipment !== 'string' || !u.equipment) fail(u.creature + ' needs equipment');

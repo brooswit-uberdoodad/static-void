@@ -58,7 +58,7 @@ export type Intent =
   | {act:'walk', mx:number, mz:number, bits?:number}
   /** Swing the weapon in hand. press: wind up first, whatever its timing. */
   | {act:'swing', ax:number, az:number, strafe?:number, press?:boolean}
-  /** Shoot with what is in hand. */
+  /** Shoot with what is in hand: at a foe, or at a friend with what mends. */
   | {act:'shoot', ax:number, ay:number, az:number}
   /** Take an item off the ground within reach: into the backpack, or with `to`
    * straight into that slot, laying what it displaces at its own feet. */
@@ -105,6 +105,11 @@ export function mayShoot(by:Side, target:Character, feud:Feud):boolean {
   return mayStrike(by, target, feud) &&
     (relation(by, target, feud) === 'foe' || (target.kind !== 'player' && target.stance !== 'friendly'));
 }
+
+/** Whether a shot that mends may take: on a hurt ally's body, never one's own,
+ * and on nobody else, a neutral or a foe, whoever sent it. */
+export const mayMend = (by:Side, target:Character, feud:Feud):boolean =>
+  target.health > 0 && target.key !== by.key && relation(by, target, feud) === 'ally';
 
 /** Whether it can walk at all now. */
 export const canWalk = (c:Character, now:bigint) => c.health > 0 && c.downUntil <= now;
