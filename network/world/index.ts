@@ -7,7 +7,7 @@
 // a person or an AI says what to do. Landed hits may flinch, stagger or knock
 // down their target (impact.ts).
 import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx, type ViewCtx} from 'spacetimedb/server';
-import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, waterOf, towersOf, surfaceOf, heightAt, reach, rooms, PLAYTEST, seeds, seedFor, formerSeedFor, spawnsIn, camps, campSites, viewFor, farTile, towns, landChunk, currentPayload} from './survey';
+import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, waterOf, towersOf, surfaceOf, heightAt, reach, rooms, PLAYTEST, playtestDatabases, seeds, seedFor, formerSeedFor, spawnsIn, camps, campSites, viewFor, farTile, towns, landChunk, currentPayload} from './survey';
 import {farTiles, farKey, farReach, centreOf, viewCells, takeTurns} from './horizon';
 import {townsfolk, overlayOf, strokes} from './townsfolk';
 import {atWar} from './towns';
@@ -854,7 +854,8 @@ function update(ctx:Context, roomId:string, budget:number) {
 function join(ctx:Context, roomId:string, asked:string, sequenced:boolean, replace = false) {
   const connection = ctx.connectionId;
   if (!connection || !rooms.includes(roomId) ||
-      (asked !== 'host' && asked !== 'join' && asked !== 'resume')) throw new SenderError('Invalid survey');
+      (asked !== 'host' && asked !== 'join' && asked !== 'resume') ||
+      roomId === PLAYTEST && !hasPlaytest(ctx)) throw new SenderError('Invalid survey');
   const prior = ctx.db.explorer.identity.find(ctx.sender);
   if (prior) {
     if (prior.roomId===roomId && prior.connection.isEqual(connection) &&
@@ -955,6 +956,10 @@ function join(ctx:Context, roomId:string, asked:string, sequenced:boolean, repla
 // can still come back to their place. All that clears it is below, and looks
 // at no other room's rows.
 const PLAYTEST_TICK = 60_000_000n;
+// One module may run in several databases, such as a game's staging and its
+// production. SpacetimeDB says which this is, no caller can: the room is only
+// in those that the pack names, and an unknown one has none.
+const hasPlaytest = (ctx:Context) => playtestDatabases.includes(hexOf(ctx.databaseIdentity));
 // Where a stance is kept while its player is away (stance.roomId).
 const awayFrom = (roomId:string) => roomId === PLAYTEST ? 'away:'+PLAYTEST : '';
 const ofPlaytest = (roomId:string) => roomId === PLAYTEST || roomId === awayFrom(PLAYTEST);
