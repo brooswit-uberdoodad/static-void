@@ -48,8 +48,8 @@ chunks loaded around the room's players.
   integer aim from the shooter's eye (1.5 cells over their feet, half that
   crouched, and up with them in a jump), when the game's optional
   `projectile(player)` hook returns `{speed, range, pierce?, gravity?, damage?,
-  cooldownMicros?, impact?, kind?, mends?, burst?, leaves?}` for what they hold. It shares the action sequence
-  with `actionIntent`. The server flies the shot on a room clock
+  cooldownMicros?, impact?, kind?, mends?, burst?, leaves?, wards?}` for what they hold. It shares the action
+  sequence with `actionIntent`. The server flies the shot on a room clock
   (`arrow.ts`): it hits targets in travel order, up to `pierce + 1` different
   ones (0 by default), and stops at the first solid ground, wall or tower
   cube, or at its range. A player or NPC is as tall a target as its pose
@@ -84,8 +84,8 @@ chunks loaded around the room's players.
   `crescentLeg`, ending at its reach or a wall); its contact handling, which
   applies the game's damage, reactions, blocking and attribution and says
   whether the contact counts; and any row of its own (the crescent row, and
-  what a shot that mends gives back, or what one that bursts or leaves
-  something does where it stops),
+  what a shot that mends gives back and the ward it lays, or what one that
+  bursts or leaves something does where it stops),
   cleared with the shot. To add a kind: call `launchShot` with its
   descriptor (and insert its own row with the id it returns), then add a
   `ShotKind` whose `turn` claims its shots and returns `shape`, `resolve`
@@ -1066,6 +1066,19 @@ floor, with no velocity and `until` the time it stays; so a game draws it with
 `StaticVoidShots.CreateShot` as it does its shots. A town's caster needs nothing but the
 equipment. Nobody's AI walks round one yet. `towns-left.test.cjs` checks it, the same
 for a player and a town's caster.
+
+**Wards.** A shot that mends may have `wards: {kind, radius, seconds, takes}`. The first
+friend it mends then has a ward left on the floor by them for `seconds` (0.25 to 30);
+one that finds nobody hurt leaves none. The ward takes what would hurt its sender or a
+friend of theirs within `radius` cells of it (up to 6) with no wall between, whoever or
+whatever it is from, until it has taken `takes` in all, and is over then. Where several
+reach somebody, the oldest is used first. A blow it takes the whole of is `blocked`,
+as by a raised shield: no harm and no reaction. Of a bigger one the rest goes
+through. It moves with nobody, shelters none of the other side and does not protect the
+blocks of a building. In every other way it is like what a shot leaves: one row of
+its own `kind` with no velocity, and a new one from the same hands in the same room
+ends the last. A town's healer needs nothing but the equipment, and players and NPCs
+have it by the same rules. `towns-ward.test.cjs` checks it for both.
 
 **Those who are called.** A soldier with `calls: {creature, most}` calls up a fighter
 beside them when a foe is near: one of its town's `called`, a list of `{creature, label?,

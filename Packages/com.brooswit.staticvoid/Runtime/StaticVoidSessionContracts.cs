@@ -216,11 +216,11 @@ namespace StaticVoid
     /// order along the blade, from 0; target: "creature" (the room's
     /// creature), "npc:KEY", "player:IDENTITY" or "" for a wall; outcome:
     /// "hit" (it took the blow and lived), "kill" (the blow took its last
-    /// health), "blocked" (a raised shield took it) or "wall" (ground, a wall
-    /// or a building stopped the swing there); x, z: where the target stood or
-    /// the wall was met, in world cells, and y the target's feet height (a
-    /// wall's: the swinger's), so an effect lands on the right floor with no
-    /// model to anchor it. A swing that met nothing has no rows.
+    /// health), "blocked" (a raised shield, or a ward by them, took it) or
+    /// "wall" (ground, a wall or a building stopped the swing there); x, z:
+    /// where the target stood or the wall was met, in world cells, and y the
+    /// target's feet height (a wall's: the swinger's), so an effect lands on
+    /// the right floor with no model to anchor it. A swing that met nothing has no rows.
     [Serializable]
     public struct StaticVoidStrike
     {

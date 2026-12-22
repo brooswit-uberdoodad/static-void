@@ -26,10 +26,15 @@ export type Vec = {x:number, y:number, z:number};
 // below (settle) for `seconds`, which every `every` seconds, the first time
 // that long after it is left, does `damage` to everybody the shot could have
 // hit who is then within `radius` cells of it, unless a wall is between.
+// wards: for one that mends. The first friend it mends has something of its own
+// `kind` left on the floor by them for `seconds`. Until it has taken `takes`
+// damage in all, it takes what would hurt its sender or a friend of theirs
+// within `radius` cells of it, unless a wall is between.
 export type Shot = {speed:number, range:number, pierce?:number, gravity?:number, damage?:number,
-  cooldownMicros?:bigint, kind?:string, impact?:number, mends?:number, burst?:Burst, leaves?:Leaves};
+  cooldownMicros?:bigint, kind?:string, impact?:number, mends?:number, burst?:Burst, leaves?:Leaves, wards?:Wards};
 export type Burst = {radius:number, damage:number};
 export type Leaves = Burst & {kind:string, seconds:number, every:number};
+export type Wards = {kind:string, radius:number, seconds:number, takes:number};
 
 // Something an arrow can hit: an upright cylinder standing on y.
 export type Target = {key:string, x:number, z:number, y:number, radius:number, height:number};
@@ -52,18 +57,20 @@ export function checkShot(s:Shot|undefined) {
   const ok = (v:number, max:number, min = 0) => Number.isFinite(v) && v >= min && v <= max;
   const pierce = s.pierce ?? 0, gravity = s.gravity ?? 0, mends = s.mends ?? 0;
   const damage = s.damage ?? (mends ? 0 : 1), impact = s.impact ?? 0;
-  const cooldownMicros = s.cooldownMicros ?? 0n, {burst, leaves} = s;
-  const round = (b:Burst) => ok(b.radius, MAX_BURST) && b.radius > 0 && Number.isInteger(b.damage) && ok(b.damage, 0xffffffff, 1);
+  const cooldownMicros = s.cooldownMicros ?? 0n, {burst, leaves, wards} = s;
+  const round = (radius:number, n:number) => ok(radius, MAX_BURST) && radius > 0 && Number.isInteger(n) && ok(n, 0xffffffff, 1);
+  const kind = s.kind ?? (mends ? 'mend' : 'arrow');
+  const stays = (l:{kind:string, seconds:number}) => typeof l.kind === 'string' && !!l.kind && l.kind !== 'crescent' && l.kind !== kind && ok(l.seconds, MAX_LEFT, MIN_EVERY);
   if (!ok(s.speed, MAX_SPEED) || s.speed <= 0 || !ok(s.range, MAX_RANGE) || s.range <= 0 ||
       !Number.isInteger(pierce) || !ok(pierce, MAX_PIERCE) || !ok(gravity, MAX_GRAVITY) ||
       !Number.isInteger(damage) || !ok(damage, 0xffffffff) || !Number.isInteger(impact) || !ok(impact, 16) ||
       !Number.isInteger(mends) || !ok(mends, 0xffffffff) || (mends && (damage || impact || burst || leaves)) ||
-      (burst && !round(burst)) || (leaves && (!round(leaves) || typeof leaves.kind !== 'string' || !leaves.kind ||
-        leaves.kind === 'crescent' || leaves.kind === (s.kind ?? 'arrow') ||
-        !ok(leaves.seconds, MAX_LEFT, MIN_EVERY) || !ok(leaves.every, leaves.seconds, MIN_EVERY))) ||
+      (burst && !round(burst.radius, burst.damage)) ||
+      (leaves && (!round(leaves.radius, leaves.damage) || !stays(leaves) || !ok(leaves.every, leaves.seconds, MIN_EVERY))) ||
+      (wards && (!mends || !round(wards.radius, wards.takes) || !stays(wards))) ||
       typeof cooldownMicros !== 'bigint' ||
       cooldownMicros < 0n) return;
-  return {speed:s.speed, range:s.range, pierce, gravity, damage, cooldownMicros, kind:s.kind ?? (mends ? 'mend' : 'arrow'), impact, mends, ...burst && {burst}, ...leaves && {leaves}};
+  return {speed:s.speed, range:s.range, pierce, gravity, damage, cooldownMicros, kind, impact, mends, ...burst && {burst}, ...leaves && {leaves}, ...wards && {wards}};
 }
 
 /** What a kind of shot does to the blocks of a town it lands in (rules.ts

@@ -336,6 +336,12 @@ const blast = table({name:'blast', public:false}, {id:t.u64().primaryKey(), radi
 const left = table({name:'left', public:false}, {
   id:t.u64().primaryKey(), kind:t.string(), radius:t.f64(), damage:t.u32(), every:t.u64(), lasts:t.u64(), nextAt:t.u64()
 });
+// What a shot that mends leaves by whom it mends (arrow.ts wards), by its
+// projectile row: first the shot's own, not up yet, then that of the ward it
+// left, a shot of its kind that goes nowhere, with what it can still take.
+const ward = table({name:'ward', public:false}, {
+  id:t.u64().primaryKey(), kind:t.string(), radius:t.f64(), takes:t.u32(), lasts:t.u64(), up:t.bool()
+});
 // Whom each shot is from, by its projectile row, so it lands as theirs even
 // once they have gone (character.ts Side): their key, faction and whether it
 // spares neutrals. An NPC's shot has the database itself as its projectile
@@ -376,7 +382,7 @@ const block = table({name:'block', public:false}, blockRow());
 // swing row's seq it belongs to; place the order it was met in, from 0;
 // target 'creature' (the room's creature), 'npc:KEY' or 'player:HEX'; outcome 'hit' (it took the blow
 // and lived), 'kill' (the blow took its last health) or 'blocked' (a raised
-// shield took it: no damage, no reaction); x, z where it stood and y its
+// shield, or a ward by them, took it: no damage, no reaction); x, z where it stood and y its
 // feet, so an effect lands on the right floor even with no model to anchor
 // it. A crescent that solid ground or a wall stopped adds a last row, target ''
 // and outcome 'wall', with where it met it (y still the swinger's feet: it
@@ -514,7 +520,7 @@ const route = table({name:'route', public:false}, {
 const playtestClock = table({name:'playtest_clock', public:false}, {
   scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 type Equipped = {loadout:number, equipment:string, manualEquipment:boolean};
@@ -1802,6 +1808,10 @@ function shoot(ctx:Context, c:Actor, ax:number, ay:number, az:number, world:Retu
     velocity:{x:aim.x*shot.speed, y:aim.y*shot.speed, z:aim.z*shot.speed}, gravity:shot.gravity,
     end:micros(flightTime(shot)), until:0n, pierce:shot.pierce, damage:shot.damage, impact:shot.impact}, c);
   if (shot.mends) ctx.db.balm.insert({id, mends:shot.mends});
+  if (shot.wards) {
+    const {kind, radius, takes, seconds} = shot.wards;
+    ctx.db.ward.insert({id, kind, radius, takes, lasts:micros(seconds), up:false});
+  }
   if (shot.burst) ctx.db.blast.insert({id, ...shot.burst});
   if (shot.leaves) {
     const {kind, radius, damage, every, seconds} = shot.leaves;
@@ -1820,30 +1830,53 @@ function strikeCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy
     recordBlock(ctx, p, byOf(by.who), by.cause === 'counter' ? 'counter' : 'swing', swing, by.from);
     return 'blocked';
   }
-  hitCharacter(ctx, c, damage, g, by);
-  return c.health > damage ? 'hit' : 'kill';
+  return hitCharacter(ctx, c, damage, g, by);
 }
 
 // A character hit by another's blow, shot or bash: it loses health and may
 // react. At zero it goes down: a player until they recover, an NPC until its
 // chunk unloads (a camp's until the camp's next turn), the creature until
 // someone asks for the next one. This is the one place a character falls.
-function hitCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy) {
-  const health = Math.max(0, c.health - damage);
+// One that a ward by it takes the whole of is blocked, and does nothing to it.
+function hitCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy):'hit' | 'kill' | 'blocked' {
+  const past = damage && c.health ? damage - warded(ctx, c, damage) : damage;
+  if (damage && !past) return 'blocked';
+  const health = Math.max(0, c.health - past);
   if (health !== c.health) saveHealth(ctx, c, health);
   if (health) {
     // Steady harm, a little at a time, throws nobody off what they are doing.
     const reacting = by.steady ? reactionOf(ctx, c.key) !== 'normal' : react(ctx, c, c.health - health, c.health, by, g);
     if (c.kind === 'creature') provoked(ctx, c, health < c.health, reacting, by, g);
-    return;
+    return 'hit';
   }
   if (Number(ctx.db.hitState.count()) > 0) ctx.db.hitState.key.delete(c.key);
   dropAttack(ctx, c.key);
   if (c.kind === 'creature') ctx.db.reaction.roomId.delete(c.roomId);
   if (c.kind !== 'npc') syncClock(ctx, c.roomId);
-  if (!c.health) return;   // it was down already
+  if (!c.health) return 'kill';   // it was down already
   fallen(ctx, c, by.who);
   if (c.kind === 'npc') spill(ctx, c);
+  return 'kill';
+}
+
+// How much of what would hurt a character the wards by them take (ward rows),
+// the oldest first: those of an ally or their own, near enough with no wall
+// between. One with nothing more to take is over.
+function warded(ctx:Context, c:Actor, damage:number):number {
+  if (!Number(ctx.db.ward.count())) return 0;
+  const now = ctx.timestamp.microsSinceUnixEpoch, {roomId} = c;
+  let left = damage, seen:{world:ReturnType<typeof arrowWorld>, feud:Feud} | undefined;
+  for (const row of [...ctx.db.ward.iter()].sort((a,b)=>a.id<b.id ? -1 : 1)) {
+    const shot = left && row.up && row.takes ? ctx.db.projectile.id.find(row.id) : undefined, f = shot && ctx.db.flight.id.find(row.id);
+    if (!shot || !f || shot.roomId !== roomId || f.launchedAt + f.end <= now) continue;
+    seen ??= {world:arrowWorld(ctx, roomId), feud:feudIn(ctx, roomId)};
+    if (relation(sideOf(ctx, shot), c, seen.feud) !== 'ally' || !inBurst(shot, row.radius, targetOf(seen.world, c), seen.world.solid)) continue;
+    const taken = Math.min(left, row.takes);
+    left -= taken;
+    ctx.db.ward.id.update({...row, takes:row.takes - taken});
+    if (taken === row.takes) endEarly(ctx, f);
+  }
+  return damage - left;
 }
 
 // What a character has when nothing ails it: a player as they join, one of a
@@ -2700,19 +2733,26 @@ const arrowKind:ShotKind = {
   },
   forget:(ctx, id) => { ctx.db.blast.id.delete(id); }
 };
-// What it leaves is a shot too, one that stays where it is until it is spent, so
-// the room draws it and clears it away like any other. The one before it from
-// the same hands in the same room ends, so nobody stacks them.
 function leaveBehind(ctx:Context, shot:Projectile, side:Side, {id:_, ...row}:Left, origin:Vec) {
-  const {roomId, owner} = shot, now = ctx.timestamp.microsSinceUnixEpoch;
-  for (const o of [...ctx.db.left.iter()]) {
-    const f = o.nextAt && o.kind === row.kind && ctx.db.shotBy.id.find(o.id)?.who === side.key &&
-      ctx.db.projectile.id.find(o.id)?.roomId === roomId && ctx.db.flight.id.find(o.id);
-    if (f && f.launchedAt + f.end > now) ctx.db.flight.id.update({...f, end:now > f.launchedAt ? now - f.launchedAt : 1n});
+  const id = layDown(ctx, shot, side, row, origin);
+  ctx.db.left.insert({...row, id, nextAt:ctx.timestamp.microsSinceUnixEpoch + row.every});
+}
+// What a shot leaves is a shot too, one that stays where it is until it is
+// spent, so the room draws it and clears it away like any other. The one of its
+// kind before it from the same hands in the same room ends, so nobody stacks them.
+function layDown(ctx:Context, {roomId, owner}:Projectile, side:Side, {kind, lasts}:{kind:string, lasts:bigint}, origin:Vec) {
+  const now = ctx.timestamp.microsSinceUnixEpoch;
+  for (const p of [...ctx.db.projectile.iter()]) {
+    const f = p.roomId === roomId && p.kind === kind && !p.vx && !p.vy && !p.vz && ctx.db.shotBy.id.find(p.id)?.who === side.key && ctx.db.flight.id.find(p.id);
+    if (f && f.launchedAt + f.end > now) endEarly(ctx, f);
   }
-  const id = launchShot(ctx, {roomId, owner, kind:row.kind, origin, velocity:{x:0, y:0, z:0}, gravity:0,
-    end:row.lasts, until:row.lasts, pierce:0, damage:0, impact:0}, side);
-  ctx.db.left.insert({...row, id, nextAt:now + row.every});
+  return launchShot(ctx, {roomId, owner, kind, origin, velocity:{x:0, y:0, z:0}, gravity:0,
+    end:lasts, until:lasts, pierce:0, damage:0, impact:0}, side);
+}
+// A shot is spent as of now, whatever it had left.
+function endEarly(ctx:Context, f:Flight) {
+  const now = ctx.timestamp.microsSinceUnixEpoch;
+  ctx.db.flight.id.update({...f, end:now > f.launchedAt ? now - f.launchedAt : 1n});
 }
 const inward = (p:Vec, v:Vec):Vec => { const n = 0.05 / (Math.hypot(v.x, v.y, v.z) || 1); return {x:p.x + v.x*n, y:p.y + v.y*n, z:p.z + v.z*n}; };
 
@@ -2730,11 +2770,24 @@ const mendKind:ShotKind = {
       const c = targetNamed(ctx, roomId, key), whole = c && ails(ctx, c) ? wholeOf(ctx, c)! : 0;
       if (!c || !whole) return 'passed';
       saveHealth(ctx, c, Math.min(whole, c.health + row.mends));
+      const wards = ctx.db.ward.id.find(shot.id);
+      if (wards) {
+        const {id:_, ...kept} = wards, {x, y, z} = targetOf(world, c);
+        ctx.db.ward.id.delete(shot.id);
+        ctx.db.ward.insert({...kept, id:layDown(ctx, shot, side, kept, settle({x, y:y + 0.5, z}, world.solid)), up:true});
+      }
       return 'counted';
     };
     return {shape:pointShape(shot, world, targets), resolve};
   },
   forget:(ctx, id) => { ctx.db.balm.id.delete(id); }
+};
+
+// A ward one of them left (projectile.ts kind), by its ward row. It goes
+// nowhere and meets nobody: what would hurt somebody by it asks it (warded).
+const wardKind:ShotKind = {
+  turn:(ctx, shot) => ctx.db.ward.id.find(shot.id)?.up ? {shape:() => ({contacts:[]}), resolve:() => 'passed'} : undefined,
+  forget:(ctx, id) => { ctx.db.ward.id.delete(id); }
 };
 
 // What a shot left where it stopped (projectile.ts kind), by its left row. It
@@ -2758,7 +2811,7 @@ const leftKind:ShotKind = {
 };
 
 // The first that claims a shot flies it.
-const shotKinds:ShotKind[] = [crescentKind, mendKind, leftKind, arrowKind];
+const shotKinds:ShotKind[] = [crescentKind, mendKind, wardKind, leftKind, arrowKind];
 
 // Fly every shot in a room up to now, and clear away the ones that stopped a
 // while ago. The clock stops when the room has none left.
