@@ -143,6 +143,8 @@ namespace StaticVoid
         // counts them for walking (network/world/survey.ts solidCells). A
         // footprint can reach into a neighbouring chunk.
         readonly Dictionary<Vector2Int,HashSet<Vector2Int>> solids = new Dictionary<Vector2Int,HashSet<Vector2Int>>();
+        // How high the solid tiles over those cells stand on their ground.
+        readonly Dictionary<Vector2Int,Dictionary<Vector2Int,float>> walls = new Dictionary<Vector2Int,Dictionary<Vector2Int,float>>();
         // Towers over each resident chunk, for floor-aware walking: their
         // regions, and the spans of every cell that holds cubes
         // (network/world/survey.ts towersOf).
@@ -268,6 +270,7 @@ namespace StaticVoid
             tile.AddComponent<MeshCollider>().sharedMesh = mesh;
             tile.AddComponent<MeshRenderer>().sharedMaterial = surface;
             var solid = new HashSet<Vector2Int>();
+            var wall = new Dictionary<Vector2Int,float>();
             foreach (var p in chunk.tiles)
             {
                 var d = definitions[p.id];
@@ -280,7 +283,13 @@ namespace StaticVoid
                 int hx = turn?d.halfZ:d.halfX, hz = turn?d.halfX:d.halfZ;
                 box.size = new Vector3(2*hx+1, d.solidHeight+1, 2*hz+1);
                 for (int sx = p.x-hx; sx <= p.x+hx; sx++)
-                    for (int sz = p.z-hz; sz <= p.z+hz; sz++) solid.Add(new Vector2Int(sx,sz));
+                    for (int sz = p.z-hz; sz <= p.z+hz; sz++)
+                    {
+                        var cell = new Vector2Int(sx,sz);
+                        solid.Add(cell);
+                        wall.TryGetValue(cell, out var high);
+                        wall[cell] = Mathf.Max(high, d.solidHeight);
+                    }
             }
             // Deep water holds a walker back like a solid tile (survey.ts waterOf).
             if (chunk.HasLand)
@@ -302,6 +311,7 @@ namespace StaticVoid
             cache.Add(key,(tile,mesh,cubeMesh));
             heights.Add(key,chunk.heights);
             solids.Add(key,solid);
+            walls.Add(key,wall);
             towers.Add(key,Columns(chunk));
             Stumps(chunk,tile.transform);
             Placed?.Invoke(chunk,tile.transform,definitions);
@@ -349,6 +359,19 @@ namespace StaticVoid
             return StaticVoidWalk.Held(x, z, reach, Size,
                 (cx, cz) => solids.ContainsKey(new Vector2Int(cx, cz)),
                 (cx, cz, cellX, cellZ) => solids[new Vector2Int(cx, cz)].Contains(new Vector2Int(cellX, cellZ)));
+        }
+
+        /// How high the solid tile over a world cell stands on its ground, in
+        /// cells, as the server has it for a wallrun (walk.ts Wallrun): 0 where
+        /// there is none, and in a chunk that is not loaded.
+        public double WallHeight(int x, int z)
+        {
+            float high = 0;
+            var cell = new Vector2Int(x, z);
+            for (int cx = ChunkAt(x - reach); cx <= ChunkAt(x + reach); cx++)
+                for (int cz = ChunkAt(z - reach); cz <= ChunkAt(z + reach); cz++)
+                    if (walls.TryGetValue(new Vector2Int(cx, cz), out var chunk) && chunk.TryGetValue(cell, out var here)) high = Mathf.Max(high, here);
+            return high;
         }
 
         /// Ground height anywhere on the surface, in this component's local
@@ -621,6 +644,7 @@ namespace StaticVoid
             cache.Remove(key);
             heights.Remove(key);
             solids.Remove(key);
+            walls.Remove(key);
             towers.Remove(key);
             sent.Remove(key);
             if (owned.tile) owned.tile.SetActive(false);

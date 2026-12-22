@@ -251,6 +251,30 @@ chunks loaded around the room's players.
   `sprint` table; view `sprint_rules` gives every client the two numbers, or no
   row in a game without the hook, where act 8 walks. `sprint.test.cjs`
   covers it.
+* Wallrunning is the game's optional `wallrun` hook, `{playerSeconds, damper}`:
+  how long a player can do it for (0 to 60, 0 not at all) and the part of its
+  falling speed that a tick beside a wall takes off (0 to 1, default .2, which
+  settles at about 4 cells/s). An NPC's seconds are its own, in the world pack:
+  `wallrun` of a camp's or town's unit, 0 unless given, and one creature name
+  has one value wherever it is. Both are the character's `wallrun`, and one rule
+  in `walk.ts` (`move`) reads it. In the air, on a `stepIntent` tick with jump
+  held (act 4) and a wall within 1/16 of a cell of its side, a character with
+  time left rises under half the gravity, or falls with the damper on, and has
+  used one tick of its time. Letting go of jump, or leaving the wall, stops the
+  count and never gives any back, nor does touching a wall; standing on ground
+  that holds it gives back all of it. A wall is a tower's or town's cube at the
+  height of the body, or a solid tile whose top is over the feet: not the
+  world's edge, deep water, an unloaded chunk or another character. Nothing
+  pushes the walker up or toward the wall, and mantling, climbing and hanging
+  go first. A held jump of 1.22 cells comes to 2.27 beside a wall, so that jump
+  reaches a ledge one cube higher than the mantle does below. No NPC's AI holds
+  jump in the air yet; one that is given such an intent wallruns like a player.
+  The ticks used are in the private table `wallrun` while there are any, and
+  `my_wallrun` gives a player its own. `wallrun_rules` gives every client the
+  players' two numbers, or no row in a game without it. Coming into a room, also
+  after a lost connection, puts a player on the ground, with all its time.
+  `wallrun.test.cjs` covers it, and `WalkParity` runs its cases through
+  `StaticVoidWalk.Move`, by which the client predicts it.
 * View `hit_states_in_my_room`: each target's latest reaction in the room
   (`target` creature or player, `who`, `by`, `state`, `cause`, a `seq` that
   goes up with each new reaction or shove, its `duration` and where the hit
@@ -608,7 +632,7 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   at most 2 cells over its feet, its hands are free (no weapon drawn; the
   stance row's `hands_free`), it isn't crouched, and the standing body fits
   on the ledge and on the way up. With the jump's 1.22 that reaches a
-  three-cube wall and never a four-cube one. It never happens without holding
+  three-cube wall and never a four-cube one (a wallrun, above, reaches that). It never happens without holding
   jump while rising, and never from the ground (falling past a ledge catches
   it and hangs instead, below). The walker rises at 5 cells/s to the top,
   then steps across at walking speed to stand just past the edge, ignoring

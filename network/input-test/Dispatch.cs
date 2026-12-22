@@ -301,8 +301,10 @@ class Dispatch
             Walk(uri+" a new join numbers from one",yaw:0,sequence:1,mx:0,mz:1000);
             Edge(uri, session);
             Sprint(uri, session);
+            Wallrun(uri, session);
             session.Disconnect();
             Check(uri+" disconnect forgets the sprint", !session.CanSprint);
+            Check(uri+" disconnect forgets the wallrun", !session.CanWallrun);
             Frame(uri+" disconnected");
             Walk(uri+" no walking after disconnect",yaw:0);
             Check(uri+" disconnect clears shots", session.Shots.Length == 0);
@@ -411,6 +413,86 @@ class Dispatch
         Check(uri+" and is no sprint", !session.Winded);
         Input.held.Clear();
     }
+
+    // Beside the wall at x = -3 with Space held and no way pressed: each tick is
+    // predicted as the server runs it (StaticVoidWalk.Move, WalkParity.cs), from
+    // whatever its row says is used of the time, in one go or replayed.
+    static void Wallrun(string uri,StaticVoidRoomSession session)
+    {
+        var world = session.world;
+        session.world = new StreamedWorld();
+        double beside = -2.5 + StaticVoidWalk.Radius;
+        var rule = new StaticVoidWallrunRule { seconds = 1, damper = .5 };
+        // The server's own body, and what it does with a tick.
+        var body = new StaticVoidBodies.Walker();
+        WalkWallrun has = null;
+        Action tick = () => StaticVoidWalk.Move(ref body.x, ref body.z, ref body.y, ref body.vy, ref body.crouch, ref body.grip, ref body.wallran,
+            0, 0, StaticVoidWalk.Hold, (x, z) => x == -3, (x, z) => null, true, 0, null, has);
+        Func<uint,uint,StaticVoidMotionFrame> row = (sequence, jump) => {
+            var frame = Row(session,body.x,body.z,sequence,jump);
+            frame.rows[1].y = body.y; frame.rows[1].vy = body.vy; frame.rows[1].wallran = body.wallran;
+            return frame;
+        };
+        Func<bool> same = () => Field("y") == body.y && Field("vy") == body.vy && Used() == body.wallran;
+        Func<string> both = () => "y="+Field("y")+" vy="+Field("vy")+" used="+Used()+" server y="+body.y+" vy="+body.vy+" used="+body.wallran;
+        Action<double,double,int,uint> put = (y, vy, used, jump) => {
+            body = new StaticVoidBodies.Walker { x = beside, y = y, vy = vy, wallran = used };
+            player.ResetNetworkInput();
+            session.ApplyMotion(row(0,jump));
+            Call("Follow");
+        };
+        Input.vertical = 0;
+        Input.held.Add(KeyCode.Space);
+        uint s = 0;
+        Action<string,int> run = (label, ticks) => {
+            for (int i = 0; i < ticks; i++) {
+                Step(uri+label+" "+i,yaw:0,sequence:++s,mx:0,mz:0,act:StaticVoidWalk.Hold);
+                tick();
+                Check(uri+label+" as the server "+i, same(), both());
+            }
+        };
+        put(3,2,0,11);
+        run(" an older server's wall is only a wall",6);
+        Check(uri+" and uses nothing", body.wallran == 0);
+        session.ApplyWallrun(new StaticVoidWallrunFrame { rows = new StaticVoidWallrunRule[0] });
+        Check(uri+" no row, no wallrun", !session.CanWallrun);
+        session.ApplyWallrun(new StaticVoidWallrunFrame { rows = new[] { rule } });
+        Check(uri+" the server's wallrun", session.CanWallrun && session.WallrunRule.seconds == 1 && session.WallrunRule.damper == .5);
+        has = new WalkWallrun { Ticks = 20, Damper = .5, Wall = (x, z) => x == -3 ? 8 : 0 };
+        s = 0; put(3,4,0,12);
+        run(" wallruns",4);
+        Check(uri+" and uses its time", body.wallran == 4);
+        // The server has applied two of the next five: the rest are replayed from its row.
+        for (int i = 0; i < 2; i++) { Step(uri+" ahead "+i,yaw:0,sequence:++s,mx:0,mz:0,act:StaticVoidWalk.Hold); tick(); }
+        var applied = row(s,12);
+        for (int i = 0; i < 3; i++) { Step(uri+" further ahead "+i,yaw:0,sequence:++s,mx:0,mz:0,act:StaticVoidWalk.Hold); tick(); }
+        session.ApplyMotion(applied);
+        Call("Follow");
+        Check(uri+" replays a wallrun from the server's row", same() && body.wallran == 9, both());
+        // It had used more than this client thought: the replay runs out where the server does.
+        body = new StaticVoidBodies.Walker { x = beside, y = body.y + .1, vy = body.vy, wallran = 19 };
+        var spent = row(s - 2,12);
+        for (int i = 0; i < 2; i++) tick();
+        session.ApplyMotion(spent);
+        Call("Follow");
+        Check(uri+" takes the server's word for the time used", same() && body.wallran == 20, both());
+        run(" falls as ever once it is used up",3);
+        // Somewhere new in mid-air, as a page that comes back finds it.
+        s = 0; put(6,-1,17,13);
+        run(" goes on with what the row leaves",5);
+        Check(uri+" which was three ticks", body.wallran == 20);
+        s = 0; put(1,-4,5,14);
+        for (int i = 0; i < 40 && body.vy != 0; i++) run(" down to the ground "+i,1);
+        Check(uri+" which gives it back", body.vy == 0 && body.wallran == 0, both());
+        Input.held.Clear();
+        Input.vertical = 1;
+        session.world = world;
+        player.ResetNetworkInput();
+        session.ApplyMotion(Row(session,0,0,0));
+        Walk(uri+" walks on after a wallrun",yaw:0,sequence:1,mx:0,mz:1000);
+    }
+
+    static int Used() => (int)typeof(StaticVoidFirstPerson).GetField("wallran",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(player);
 
     // Which room a page opens, and that only a route that allows it opens the playtest room.
     static void Addresses()
