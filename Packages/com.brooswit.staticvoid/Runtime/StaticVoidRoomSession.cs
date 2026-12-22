@@ -825,6 +825,8 @@ namespace StaticVoid
         public float npcHeight = .8f;
         private struct Sample { public float time; public double x, z, y; public uint jump; }
         private readonly Dictionary<string, List<Sample>> samples = new Dictionary<string, List<Sample>>();
+        // The same for the NPCs that walk (StaticVoidNpcState.walks).
+        private readonly Dictionary<string, List<Sample>> npcSamples = new Dictionary<string, List<Sample>>();
         private const int KeptSamples = 8;
 
         private void OnEnable()
@@ -842,6 +844,7 @@ namespace StaticVoid
             session.MotionChanged -= ApplyMotion;
             session.NpcsChanged -= ApplyNpcs;
             samples.Clear();
+            npcSamples.Clear();
         }
 
         private bool Local(string identity) => identity == session.Identity;
@@ -863,31 +866,66 @@ namespace StaticVoid
             {
                 if (string.IsNullOrEmpty(row.identity) || Local(row.identity)) continue;
                 present.Add(row.identity);
-                if (!samples.TryGetValue(row.identity, out var list)) samples.Add(row.identity, list = new List<Sample>());
-                if (list.Count > 0)
-                {
-                    var last = list[list.Count - 1];
-                    if (last.jump != row.jump) list.Clear();
-                    else if (last.x == row.x && last.z == row.z && last.y == row.y) continue;
-                    // Starting off after standing still: begin from rest one
-                    // tick ago, not from when it stopped.
-                    else if (now - last.time > interpolationDelay)
-                        list.Add(new Sample { time = now - (float)StaticVoidWalk.TickSeconds, x = last.x, z = last.z, y = last.y, jump = last.jump });
-                }
-                list.Add(new Sample { time = now, x = row.x, z = row.z, y = row.y, jump = row.jump });
-                if (list.Count > KeptSamples) list.RemoveAt(0);
+                Keep(samples, row.identity, now, row.x, row.z, row.y, row.jump);
             }
-            var gone = new List<string>();
-            foreach (var key in samples.Keys) if (!present.Contains(key)) gone.Add(key);
-            foreach (var key in gone) samples.Remove(key);
+            Forget(samples, present);
         }
 
-        // NPCs stand on their spawn cells. The room-wide rows can arrive before
+        // Where a character, player or NPC, was reported to be, and when.
+        private void Keep(Dictionary<string, List<Sample>> of, string key, float now, double x, double z, double y, uint jump)
+        {
+            if (!of.TryGetValue(key, out var list)) of.Add(key, list = new List<Sample>());
+            if (list.Count > 0)
+            {
+                var last = list[list.Count - 1];
+                if (last.jump != jump) list.Clear();
+                else if (last.x == x && last.z == z && last.y == y) return;
+                // Starting off after standing still: begin from rest one
+                // tick ago, not from when it stopped.
+                else if (now - last.time > interpolationDelay)
+                    list.Add(new Sample { time = now - (float)StaticVoidWalk.TickSeconds, x = last.x, z = last.z, y = last.y, jump = last.jump });
+            }
+            list.Add(new Sample { time = now, x = x, z = z, y = y, jump = jump });
+            if (list.Count > KeptSamples) list.RemoveAt(0);
+        }
+
+        private static void Forget(Dictionary<string, List<Sample>> of, HashSet<string> present)
+        {
+            var gone = new List<string>();
+            foreach (var key in of.Keys) if (!present.Contains(key)) gone.Add(key);
+            foreach (var key in gone) of.Remove(key);
+        }
+
+        // Where to draw it now: between the two reports around a moment ago.
+        private Sample Between(List<Sample> list)
+        {
+            var at = Time.time - interpolationDelay;
+            var b = list[list.Count - 1];
+            for (int i = list.Count - 1; i > 0; i--)
+            {
+                var a = list[i - 1];
+                b = list[i];
+                if (at >= b.time) break;
+                if (at >= a.time || i == 1)
+                {
+                    var t = Mathf.Clamp01((at - a.time) / Mathf.Max(b.time - a.time, 1e-4f));
+                    b.x = a.x + (b.x - a.x) * t;
+                    b.z = a.z + (b.z - a.z) * t;
+                    b.y = a.y + (b.y - a.y) * t;
+                    break;
+                }
+            }
+            return b;
+        }
+
+        // NPCs stand on their cells, or walk between them as players do
+        // (StaticVoidNpcState.walks). The room-wide rows can arrive before
         // this client has the ground under them (or for a cell only another
         // player has loaded), so an NPC stays hidden until its chunk is here
         // and hides again when the chunk leaves (Update).
         private void ApplyNpcs(StaticVoidNpcFrame frame)
         {
+            var now = Time.time;
             var present = new HashSet<string>();
             npcCells.Clear();
             foreach (var row in frame.rows ?? Array.Empty<StaticVoidNpcState>())
@@ -895,6 +933,7 @@ namespace StaticVoid
                 if (string.IsNullOrEmpty(row.key) || row.health == 0) continue;
                 present.Add(row.key);
                 npcCells[row.key] = row;
+                if (row.walks) Keep(npcSamples, row.key, now, row.px, row.pz, row.y, 0);
                 var shown = npcs.ContainsKey(row.key);
                 var avatar = Avatar(npcs, "npc:" + row.creature, row.key, "Static Void NPC " + row.creature + " ", StanceColor(row.stance));
                 if (!shown)
@@ -906,6 +945,7 @@ namespace StaticVoid
             }
             Sweep(npcs, present);
             npcRigs.IntersectWith(present);
+            Forget(npcSamples, present);
         }
 
         private Color StanceColor(string stance)
@@ -921,7 +961,7 @@ namespace StaticVoid
                 if (npcs.TryGetValue(pair.Key, out var avatar)) PlaceNpc(avatar, pair.Value);
         }
 
-        // Shown on the loaded ground under its cell, never at a fallback height.
+        // Shown on the loaded ground under it, never at a fallback height.
         private void PlaceNpc(GameObject avatar, StaticVoidNpcState row)
         {
             if (world == null || !world.TryHeight(row.x, row.z, out var ground))
@@ -930,7 +970,12 @@ namespace StaticVoid
                 return;
             }
             var lift = npcRigs.Contains(row.key) ? avatarHeight : npcHeight;
-            avatar.transform.position = world.transform.TransformPoint(new Vector3(row.x, ground + lift, row.z));
+            if (row.walks && npcSamples.TryGetValue(row.key, out var walked) && walked.Count > 0)
+            {
+                var at = Between(walked);
+                avatar.transform.position = Ground(at.x, at.z, at.y, lift);
+            }
+            else avatar.transform.position = world.transform.TransformPoint(new Vector3(row.x, ground + lift, row.z));
             if (!avatar.activeSelf) avatar.SetActive(true);
         }
 
@@ -938,28 +983,11 @@ namespace StaticVoid
         {
             if (npcCells.Count > 0) PlaceNpcs();
             if (samples.Count == 0) return;
-            var at = Time.time - interpolationDelay;
             foreach (var pair in samples)
             {
                 if (!avatars.TryGetValue(pair.Key, out var avatar) || pair.Value.Count == 0) continue;
-                var list = pair.Value;
-                var b = list[list.Count - 1];
-                double px = b.x, pz = b.z, py = b.y;
-                for (int i = list.Count - 1; i > 0; i--)
-                {
-                    var a = list[i - 1];
-                    b = list[i];
-                    if (at >= b.time) break;
-                    if (at >= a.time || i == 1)
-                    {
-                        var t = Mathf.Clamp01((at - a.time) / Mathf.Max(b.time - a.time, 1e-4f));
-                        px = a.x + (b.x - a.x) * t;
-                        pz = a.z + (b.z - a.z) * t;
-                        py = a.y + (b.y - a.y) * t;
-                        break;
-                    }
-                }
-                avatar.transform.position = Ground(px, pz, py, avatarHeight);
+                var at = Between(pair.Value);
+                avatar.transform.position = Ground(at.x, at.z, at.y, avatarHeight);
             }
         }
 

@@ -1,11 +1,16 @@
 // The world server: streamed terrain and structures, the players exploring it,
-// an optional creature per room driven by the game's rules.ts, and the NPCs the
-// world pack's spawn lists place in structures (spawns.ts). Landed hits may
-// flinch, stagger or knock down their target (impact.ts).
+// an optional creature per room driven by the game's rules.ts, the NPCs the
+// world pack's spawn lists place in structures (spawns.ts), and its rival
+// camps, which send out waves of them (camps.ts). Players and NPCs are both
+// characters (character.ts): one way to walk, swing, shoot and be hit, whether
+// a person or an AI says what to do. Landed hits may flinch, stagger or knock
+// down their target (impact.ts).
 import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx} from 'spacetimedb/server';
-import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, towersOf, surfaceOf, heightAt, reach, rooms, seedFor, spawnsIn} from './survey';
+import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, towersOf, surfaceOf, heightAt, reach, rooms, seedFor, spawnsIn, camps, campSites} from './survey';
 import {resident, type SpawnRow, type Stance} from './spawns';
-import {climb, move, cellOf, validInput, validAct, refill, held, reseat, floors, clinging, BODY, CROUCH, INPUT_SCALE, TICK_MICROS, BUDGET_MICROS, type Columns} from './walk';
+import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, canWalk, spot} from './character';
+import {type WaveUnit, rivals, nextWave, nearest, stepToward, openNear} from './camps';
+import {climb, move, cellOf, validInput, validAct, refill, held, reseat, floors, clinging, BODY, CROUCH, INPUT_SCALE, STEP, TICK_MICROS, BUDGET_MICROS, type Columns} from './walk';
 import {type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells} from './items';
 import {type Shot, type Target, type Vec, checkShot, aimOf, fly, flightTime, space, terrain, eyeOf, MUZZLE} from './arrow';
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type State,
@@ -51,7 +56,9 @@ type OptionalHooks = {
   // target doesn't count (a friendly NPC, another player without PvP): the
   // blade passes it by without stopping. 0 counts as a hit that does no
   // damage. Without this hook swingIntent does nothing and primaryAction
-  // (actionIntent) is the game's swing.
+  // (actionIntent) is the game's swing. Asked the same way whoever swings, a
+  // player or an NPC, but only about targets their factions let them strike
+  // (character.ts mayStrike): never an ally, and for an NPC only a foe.
   sweepHit?: (attacker:Cell & {equipment:string}, target:SweepVictim, ground:Ground) => number | undefined;
   // Melee blocking: a player holding a blocking item raised (setBlocking)
   // takes a melee strike on it, with no damage and no reaction, when the
@@ -77,8 +84,10 @@ type OptionalHooks = {
   counterActiveMicros?: bigint;
   counterRecoveryMicros?: bigint;
 };
-// Who a swing meets: the room's creature, an NPC, or another player.
-export type SweepVictim = {kind:'creature' | 'npc' | 'player', name:string, stance:string, health:number, x:number, z:number};
+// Who a swing meets: the room's creature, an NPC, or another player. foe: the
+// two are at odds by faction or grudge, so a game without PvP can still let
+// an NPC hurt the player it is after.
+export type SweepVictim = {kind:'creature' | 'npc' | 'player', name:string, stance:string, health:number, x:number, z:number, foe:boolean};
 const rules: typeof gameRules & OptionalHooks = gameRules;
 const itemsOn = !!rules.items;
 const defs:Defs = rules.items ?? {};
@@ -252,6 +261,52 @@ const npcRow = () => ({
   health:t.u32(), revision:t.u32()
 });
 const npc = table({name:'npc', public:false}, npcRow());
+// What an NPC that walks and fights has beside its npc row, as a player has
+// motion and explorer beside theirs (character.ts): where its body is between
+// cell centres (npc keeps the cell it is in), when it may attack and walk
+// again, what is in its hands, by the name the game's rules know, and which
+// way it swung last. An NPC without one keeps to its post. Never subscribed as
+// it is (npc_motion_in_my_room).
+const npcBody = table({name:'npc_body', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), x:t.f64(), z:t.f64(), y:t.f64(), vy:t.f64(), crouch:t.bool(), grip:t.u8(),
+  readyAt:t.u64(), downUntil:t.u64(), equipment:t.string(), side:t.string()
+});
+// The faction a character is in, by its key ('npc:KEY' or 'player:HEX'); no
+// row means none. Who is at war with whom is the world pack's (camps.ts).
+const allegiance = table({name:'allegiance', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), faction:t.string()
+});
+// A faction that has turned on one character: a player who killed one of its
+// members. key is 'ROOM/FACTION/WHO', who their character key. It holds for
+// members who come later too, until the room is hosted again or moves to a new
+// world. Never subscribed.
+const grudge = table({name:'grudge', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), faction:t.string(), who:t.string()
+});
+// The mind of a camp's NPC (think): its camp and which kind of its wave it is,
+// the foe it is after ('' with none), the way it faces (unit length), the cell
+// it is walking to and when it looks for its way again. Only decisions: what
+// it can do is npc_body and the rules everyone shares.
+const campUnit = table({name:'camp_unit', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), camp:t.string(), kind:t.u32(),
+  foe:t.string(), fx:t.f64(), fz:t.f64(), wx:t.i32(), wz:t.i32(), thinkAt:t.u64()
+});
+// Each camp's clock in a room: when its next wave is due and how many NPCs it
+// has sent, which numbers them. Never subscribed.
+const camp = table({name:'camp', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), name:t.string(), nextAt:t.u64(), sent:t.u32()
+});
+// One clock per room while it has camps and a live player.
+const campClock = table({name:'camp_clock', public:false}, {
+  scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
+});
+// Whom each shot is from, by its projectile row, so it lands as theirs even
+// once they have gone (character.ts Side): their key, faction and whether it
+// spares neutrals. An NPC's shot has the database itself as its projectile
+// row's owner, which is no player's.
+const shotBy = table({name:'shot_by', public:false}, {
+  id:t.u64().primaryKey(), who:t.string(), faction:t.string(), sparing:t.bool()
+});
 // Each player's latest confirmed swing (sweep.ts), for animation, written as
 // its crescent leaves: seq counts their swings so a client plays each once;
 // side is 'rl' or 'lr' (which hand cuts); arc the swing's width in degrees
@@ -280,7 +335,8 @@ const blockRow = () => ({
 const block = table({name:'block', public:false}, blockRow());
 // Who each player's latest confirmed swing met (sweep.ts), for impact
 // effects: one row per target, added as the swing's crescent meets it. id is
-// 'BY:PLACE'; by the swinger's identity in hex; swing the swing row's seq it
+// 'BY:PLACE'; by the swinger's identity in hex ('npc:KEY' for an NPC,
+// whose swing is its attack row's seq); swing the swing row's seq it
 // belongs to; place the order it was met in, from 0; target 'creature' (the
 // room's creature), 'npc:KEY' or 'player:HEX'; outcome 'hit' (it took the blow
 // and lived), 'kill' (the blow took its last health) or 'blocked' (a raised
@@ -294,10 +350,12 @@ const strikeRow = () => ({
 const strike = table({name:'strike', public:false}, strikeRow());
 // Telegraphed melee: each attacker's latest attack, from its wind-up to its
 // strike, so every client shows the same tell before the blow. key is
-// 'player:HEX' or 'creature:ROOM'; target 'player' or 'creature' (the kind of
-// attacker), who the player's identity in hex or the room id. seq counts this
+// 'player:HEX', 'creature:ROOM' or 'npc:KEY'; target 'player', 'creature' or
+// 'npc' (the kind of attacker), who the player's identity in hex, the room id
+// or the NPC's key. An NPC's shot has a row too, with side 'shot' and phase
+// 'strike', since the room has no other sign of who shot. seq counts this
 // attacker's attacks, so a client plays each once. phase: 'windup' (the
-// creature's counter winding up), 'release' (a player's press: winding up,
+// creature's counter winding up), 'release' (a character's press: winding up,
 // and the strike lands by itself once the wind-up has run), 'strike' (it
 // landed: the swing row and strikes say what it met) or 'cancel'
 // (interrupted, nothing lands). delay is how long after this write the
@@ -321,11 +379,11 @@ const attackClock = table({name:'attack_clock', public:false}, {
   scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
 });
 // Hit reactions (impact.ts): each target's latest flinch, stagger or
-// knockdown. key is 'creature:ROOM' or 'player:HEX'; who is the room id or
-// the player's identity in hex, by the attacker's identity in hex (empty for
-// the creature). seq counts the reactions this target has had, so a client
-// plays each once; duration is how long it lasts and fromX, fromZ where the
-// hit came from. until is the server's clock for when it ends: never
+// knockdown. key is 'creature:ROOM', 'player:HEX' or 'npc:KEY'; who is the
+// room id, the player's identity in hex or the NPC's key, by the attacker's
+// identity in hex ('npc:KEY' for an NPC, empty for the creature). seq counts
+// the reactions this target has had, so a client plays each once; duration is
+// how long it lasts and fromX, fromZ where the hit came from. until is the server's clock for when it ends: never
 // subscribed (view hit_states_in_my_room leaves it out).
 const hitFields = () => ({
   key:t.string().primaryKey(), roomId:t.string(), target:t.string(), who:t.string(), by:t.string(),
@@ -338,7 +396,7 @@ const hitState = table({name:'hit_state', public:false}, {...hitFields(), until:
 const presence = table({name:'presence', public:false}, {
   identity:t.identity().primaryKey(), connection:t.connectionId(), seenAt:t.u64().name('seen_at')
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,motion,pace,item,stance,npc,projectile,flight,crescent,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,motion,pace,item,stance,npc,projectile,flight,crescent,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy});
 export default db;
 type Context = ReducerCtx<typeof db.schemaType>;
 type Equipped = {loadout:number, equipment:string, manualEquipment:boolean};
@@ -346,6 +404,7 @@ type Player = NonNullable<ReturnType<Context['db']['player']['identity']['find']
 type Explorer = NonNullable<ReturnType<Context['db']['explorer']['identity']['find']>>;
 type Projectile = NonNullable<ReturnType<Context['db']['projectile']['id']['find']>>;
 type Flight = NonNullable<ReturnType<Context['db']['flight']['id']['find']>>;
+type Npc = NonNullable<ReturnType<Context['db']['npc']['key']['find']>>;
 
 // Every room starts its players at the world origin.
 const origin:Cell = {x:0, z:0};
@@ -528,12 +587,25 @@ function syncClock(ctx:Context, roomId:string) {
   if (running && !needed) ctx.db.entityClock.roomId.delete(roomId);
   if (!running && needed)
     ctx.db.entityClock.insert({roomId,scheduledId:0n,scheduledAt:ScheduleAt.interval(rules.turnMicros)});
+  syncCamps(ctx, roomId);
 }
 
 // Keep automatic equipment in step with where everyone stands.
 function equip(p:Equipped, at:Cell, creature?:Cell):string {
   if (rules.kitsOnly) return '';
   return p.manualEquipment ? p.equipment : rules.equipmentFor(p.loadout, at, creature);
+}
+
+// An NPC leaves the room: its row, and everything kept beside it.
+function dropNpc(ctx:Context, key:string) {
+  ctx.db.npc.key.delete(key);
+  if (Number(ctx.db.hitState.count()) > 0) ctx.db.hitState.key.delete(npcKey(key));
+  if (!ctx.db.npcBody.key.find(key)) return;
+  ctx.db.npcBody.key.delete(key);
+  ctx.db.campUnit.key.delete(key);
+  ctx.db.allegiance.key.delete(npcKey(key));
+  ctx.db.attack.key.delete(npcKey(key));
+  if (Number(ctx.db.strike.count()) > 0) clearStrikes(ctx, npcKey(key));
 }
 
 // Put a room on one of the pack's seeds. Its chunks belong to the old seed.
@@ -543,7 +615,7 @@ function setSeed(ctx:Context, roomId:string, seedIndex:number) {
   if ((row?.seedIndex ?? 0) === seedIndex) return;
   if (row) ctx.db.room.roomId.update({roomId,seedIndex}); else ctx.db.room.insert({roomId,seedIndex});
   for (const c of [...ctx.db.chunk.iter()]) if (c.roomId===roomId) ctx.db.chunk.key.delete(c.key);
-  for (const n of [...ctx.db.npc.iter()]) if (n.roomId===roomId) ctx.db.npc.key.delete(n.key);
+  for (const n of [...ctx.db.npc.iter()]) if (n.roomId===roomId) dropNpc(ctx, n.key);
 }
 
 // All writes, including eviction, share the position transaction. Two rooms
@@ -560,7 +632,7 @@ function update(ctx:Context, roomId:string, budget:number) {
     const [, cx, cz] = c.key.split(':');
     return {key:c.key, spawns:spawnsIn(roomId,seed,Number(cx),Number(cz),c.payload)};
   }));
-  for (const spawn of npcs.remove) ctx.db.npc.key.delete(roomId+'/'+spawn);
+  for (const spawn of npcs.remove) dropNpc(ctx, roomId+'/'+spawn);
   for (const n of npcs.add)
     ctx.db.npc.insert({key:roomId+'/'+n.key,roomId,spawn:n.key,chunk:n.chunk,creature:n.creature,stance:n.stance,
       structure:n.structure,x:n.x,z:n.z,health:n.health,revision:1});
@@ -608,6 +680,7 @@ function join(ctx:Context, roomId:string, intent:string, sequenced:boolean, repl
     ctx.db.reaction.roomId.delete(roomId);
     ctx.db.entityClock.roomId.delete(roomId);
     clearShots(ctx, roomId);
+    clearCamps(ctx, roomId);
     const old = ctx.db.entity.roomId.find(roomId);
     const next = rules.initialEntity(origin, ground(ctx,roomId));
     if (next) {
@@ -716,10 +789,11 @@ function step(ctx:Context, dx:number, dy:number, input?:{joinId:string,sequence:
     update(ctx,p.roomId,crossingBudget);
 }
 
-// One tick of continuous walking (walk.ts). The server decides where the
-// player ends up: its own collision over the chunks loaded around the player
-// and the creature's cell. A refused input (downed, over the time budget) is
-// still consumed, so the client's replay stays in order.
+// A person's walk input: one tick of continuous walking (walk.ts), done as any
+// character's is (perform). What is theirs alone is checked here: the bound
+// connection, the input's order and the time budget. A refused input (downed,
+// over the time budget) is still consumed, so the client's replay stays in
+// order.
 // stepIntent (act set) also jumps and crouches (walk.ts move); its input may
 // be still. walkIntent keeps its own path for a walker standing upright.
 function walk(ctx:Context, sequence:number, mx:number, mz:number, act?:number) {
@@ -735,39 +809,11 @@ function walk(ctx:Context, sequence:number, mx:number, mz:number, act?:number) {
   if (sequence <= m.sequence) return;
   const now = ctx.timestamp.microsSinceUnixEpoch;
   const allowance = refill(budget.allowance, now - budget.at);
-  const self = ctx.db.player.identity.find(ctx.sender)!;
-  if (!self.health || allowance < TICK_MICROS || knockedDown(p, now)) {
-    ctx.db.pace.identity.update({...budget, allowance, at:now});
-    ctx.db.motion.identity.update({...m, sequence});
-    return;
-  }
-  ctx.db.pace.identity.update({...budget, allowance:allowance - TICK_MICROS, at:now});
-  const creature = ctx.db.entity.roomId.find(p.roomId);
-  const live = creature?.health ? creature : undefined;
-  // Hold until loaded (walk.ts held): a cell whose chunk, or a chunk that
-  // could hold a footprint over it, has no row yet is solid for now. The
-  // Unity predictor applies the same rule to the chunks its window holds.
-  const chunks = new Map<string, ReturnType<typeof solidCells> | undefined>();
-  const chunk = (cx:number, cz:number) => {
-    const key = p.roomId+':'+cx+':'+cz;
-    if (!chunks.has(key)) { const row = ctx.db.chunk.key.find(key); chunks.set(key, row ? solidCells(row.payload) : undefined); }
-    return chunks.get(key);
-  };
-  const solid = (x:number, z:number) => Math.max(Math.abs(x),Math.abs(z)) > 9_999_800 ||
-    (!!live && live.x===x && live.z===z) || held(x, z, reach, size, chunk);
-  const columns = columnsFor(ctx, p.roomId);
-  const next = act === undefined && m.vy === 0 && !m.crouch && !m.grip
-    ? {...climb(m.x, m.z, reseat(columns, m.x, m.z, m.y), mx, mz, solid, columns), vy:0, crouch:false, grip:0}
-    : move({x:m.x, z:m.z, y:m.y, vy:m.vy, crouch:m.crouch, grip:m.grip}, mx, mz, act ?? 0, solid, columns,
-        handsFree(ctx, ctx.sender));
-  ctx.db.motion.identity.update({...m, x:next.x, z:next.z, y:next.y, vy:next.vy, crouch:next.crouch, grip:next.grip ?? 0, sequence});
-  const x = cellOf(next.x), z = cellOf(next.z);
-  if (x===p.x && z===p.z) return;
-  // The cell changed: keep explorer and player on it, as a step would.
-  ctx.db.explorer.identity.update({...p,x,z});
-  ctx.db.player.identity.update({...self,x,z,equipment:equip(self,{x,z},live)});
-  if (Math.floor(x/size)!==Math.floor(p.x/size) || Math.floor(z/size)!==Math.floor(p.z/size))
-    update(ctx,p.roomId,crossingBudget);
+  ctx.db.motion.identity.update({...m, sequence});
+  const self = playerCharacter(ctx, ctx.db.player.identity.find(ctx.sender)!);
+  const walks = allowance >= TICK_MICROS && canWalk(self, now);
+  ctx.db.pace.identity.update({...budget, allowance:walks ? allowance - TICK_MICROS : allowance, at:now});
+  if (walks) perform(ctx, self, {act:'walk', mx, mz, bits:act});
 }
 
 export const moveIntent = db.reducer({dx:t.i32(),dy:t.i32()}, (ctx,{dx,dy})=>step(ctx,dx,dy));
@@ -820,6 +866,7 @@ function depart(ctx:Context, p:Explorer) {
     dropAttack(ctx, creatureKey(p.roomId));
   }
   update(ctx,p.roomId,0);
+  forgetGrudges(ctx, p.roomId);
   syncClock(ctx,p.roomId);
 }
 
@@ -898,11 +945,8 @@ function counterStrike(ctx:Context, current:Creature, g:Ground):boolean {
     recordBlock(ctx, target, '', 'counter', 0, current);
     return true;
   }
-  const health = Math.max(0,target.health-damage);
-  ctx.db.player.identity.update({...target,health});
-  if (!health) { forgetHit(ctx, target.identity); dropAttack(ctx, playerKey(target.identity)); syncClock(ctx,roomId); }
-  else react(ctx, {kind:'player', player:{...target, health}}, target.health - health, target.health, undefined,
-    {impact:0, cause:'counter', weapon:'', from:{x:current.x, z:current.z}}, g);
+  hitCharacter(ctx, playerCharacter(ctx, target), damage, g,
+    {who:'', impact:0, cause:'counter', weapon:'', from:{x:current.x, z:current.z}});
   return true;
 }
 
@@ -981,15 +1025,16 @@ export const actionIntent = db.reducer({sequence:t.u32(), choice:t.u32()}, (ctx,
   const {health, cooldownMicros} = typeof hit === 'number' ? {health:hit, cooldownMicros:0n} : hit;
   if (health === current.health) return;
   if (cooldownMicros > 0n) ctx.db.explorer.identity.update({...lease,readyAt:now+cooldownMicros});
-  hurt(ctx, current, health, actor, g, {impact:holding(ctx, actor.identity)?.impact ?? 0, cause:'swing',
+  hurt(ctx, current, health, actor, g, {who:playerKey(actor.identity), impact:holding(ctx, actor.identity)?.impact ?? 0, cause:'swing',
     weapon:weapon ?? actor.equipment, from:standing(ctx, actor)});
 });
 
 type Creature = NonNullable<ReturnType<Context['db']['entity']['roomId']['find']>>;
 // How a hit landed, for its reaction roll (impact.ts): the attack's Impact,
-// what landed it, the weapon's name, where it came from and how many cells it
-// shoves the target back whatever it rolls (a kick).
-type HitBy = {impact:number, cause:Cause, weapon:string, from:{x:number, z:number}, shove?:number};
+// who landed it (a character's key, '' for the creature) and with what, where
+// it came from and how many cells it shoves the target back whatever it rolls
+// (a kick).
+type HitBy = {who:string, impact:number, cause:Cause, weapon:string, from:{x:number, z:number}, shove?:number};
 
 // The creature's health after a hit, by a swing, a shot or a bash. A defeated
 // creature stops its clock. A surviving one may flinch, stagger or be knocked
@@ -1005,8 +1050,8 @@ function hurt(ctx:Context, current:Creature, health:number, actor:Player|undefin
     ctx.db.hitState.key.delete('creature:'+roomId);
     return;
   }
-  const reacting = react(ctx, {kind:'creature', roomId, x:current.x, z:current.z}, current.health - health,
-    current.health, actor, by, g);
+  const reacting = react(ctx, {key:creatureKey(roomId), kind:'creature', roomId}, current.health - health,
+    current.health, by, g);
   if (reacting) { ctx.db.reaction.roomId.delete(roomId); dropAttack(ctx, creatureKey(roomId)); }
   else if (actor && actor.roomId===roomId && health < current.health && rules.turnMicros > 0n &&
            rules.counterDamage(current,actor,g) > 0 && !ctx.db.reaction.roomId.find(roomId)) {
@@ -1027,6 +1072,13 @@ function reactionOf(ctx:Context, key:string):State {
 }
 const creatureKey = (roomId:string) => 'creature:'+roomId;
 const playerKey = (identity:Player['identity']) => 'player:'+hexOf(identity);
+const npcKey = (key:string) => 'npc:'+key;
+// What follows the kind in a key: a player's identity in hex, an NPC's row key
+// or the creature's room.
+const whoOf = (key:string) => key.slice(key.indexOf(':') + 1);
+// How strike, block and hit rows name an attacker: a player by their identity
+// in hex, as they always have, an NPC by its key, the creature by ''.
+const byOf = (key:string) => key.startsWith('player:') ? whoOf(key) : key;
 // Clear a player's reaction (left, downed or recovered). Most of the time
 // nobody is reacting, so an empty table needs no lookup.
 function forgetHit(ctx:Context, identity:Player['identity']) {
@@ -1035,68 +1087,62 @@ function forgetHit(ctx:Context, identity:Player['identity']) {
 // Knocked down: no walking or steps until it ends (actions wait on readyAt).
 const knockedDown = (lease:{downUntil?:bigint}, now:bigint) => (lease.downUntil ?? 0n) > now;
 
-type Npc = NonNullable<ReturnType<Context['db']['npc']['key']['find']>>;
-type HitTarget = {kind:'creature', roomId:string, x:number, z:number} | {kind:'player', player:Player} | {kind:'npc', npc:Npc};
-const npcKey = (key:string) => 'npc:'+key;
-const roomOf = (target:HitTarget) => target.kind === 'creature' ? target.roomId : target.kind === 'npc' ? target.npc.roomId : target.player.roomId;
-const keyOf = (target:HitTarget) => target.kind === 'creature' ? creatureKey(target.roomId)
-  : target.kind === 'npc' ? npcKey(target.npc.key) : playerKey(target.player.identity);
-const whoOf = (target:HitTarget) => target.kind === 'creature' ? target.roomId : target.kind === 'npc' ? target.npc.key : hexOf(target.player.identity);
+// Who a hit may make react: a character, or the room's creature.
+type HitTarget = {key:string, kind:'creature' | Character['kind'], roomId:string};
 
 // Roll a surviving target's reaction to a hit it just took (damage off health
 // it had before), and apply what it does: every reaction interrupts (the
-// creature's armed counter is dropped and it skips its turns; a player can't
-// act), a stagger knocks the target back a cell, a knockdown puts it down
-// (no turns, no walking). A kick shoves it back anyway. Returns whether the
+// creature's armed counter is dropped and it skips its turns; a character
+// can't act), a stagger knocks the target back a cell, a knockdown puts it
+// down (no turns, no walking). A kick shoves it back anyway. Returns whether the
 // target is reacting now. The roll is the server's (ctx.random).
-function react(ctx:Context, target:HitTarget, damage:number, before:number, actor:Player|undefined, by:HitBy, g:Ground):boolean {
+function react(ctx:Context, target:HitTarget, damage:number, before:number, by:HitBy, g:Ground):boolean {
   const now = ctx.timestamp.microsSinceUnixEpoch;
   const odds = checkOdds(rules.reactionOdds?.({ratio:ratio(damage, before), impact:by.impact, damage, health:before,
     cause:by.cause, weapon:by.weapon}));
   const rolled = odds ? roll(odds, ctx.random()) : 'none';
   const shove = by.shove ?? 0;
-  const roomId = roomOf(target);
+  const {key, roomId} = target;
   // Nothing rolled and nothing shoves: the target goes on as it was.
   if (rolled === 'none' && shove <= 0)
-    return target.kind === 'creature' && reactionOf(ctx, creatureKey(roomId)) !== 'normal';
-  const key = keyOf(target);
+    return target.kind === 'creature' && reactionOf(ctx, key) !== 'normal';
   const row = ctx.db.hitState.key.find(key);
   const next = apply(row, now, rolled, durations);
   const push = Math.max(shove, next.changed && knocksBack(next.state) ? 1 : 0);
   let moved = false;
   for (let i=0; i<push; i++) if (knock(ctx, target, by.from, g)) moved = true; else break;
   if (next.changed || moved) {
-    const value = {key, roomId, target:target.kind, who:whoOf(target),
-      by:actor ? hexOf(actor.identity) : '', state:next.state, cause:by.cause, seq:((row?.seq ?? 0) + 1)>>>0,
+    const value = {key, roomId, target:target.kind, who:whoOf(key),
+      by:byOf(by.who), state:next.state, cause:by.cause, seq:((row?.seq ?? 0) + 1)>>>0,
       duration:next.changed ? next.until - now : (row && next.state !== 'normal' ? row.duration : 0n),
       fromX:by.from.x, fromZ:by.from.z, until:next.until};
     if (row) ctx.db.hitState.key.update(value); else ctx.db.hitState.insert(value);
   }
   if (next.state === 'normal') return false;
-  // A player can't act until a reaction ends, nor walk while knocked down
+  // A character can't act until a reaction ends, nor walk while knocked down
   // (the creature skips its turns, entityTurn). With melee blocking on
   // (meleeBlockArc), any reaction also breaks a raised guard: the shield drops,
   // and setBlocking and setGuard refuse to raise it again until the reaction is over. (A
   // strike the shield took rolls no reaction.)
-  if (target.kind === 'player' && next.changed) {
+  if (target.kind !== 'creature' && next.changed) {
     // It interrupts a readied or released attack too: nothing stale lands.
-    dropAttack(ctx, playerKey(target.player.identity));
-    if (blockArc && ctx.db.stance.identity.find(target.player.identity)?.blocking)
-      refreshStance(ctx, target.player.identity, target.player.roomId, {blocking:false});
-    const lease = ctx.db.explorer.identity.find(target.player.identity);
-    if (lease) ctx.db.explorer.identity.update({...lease, readyAt:lease.readyAt < next.until ? next.until : lease.readyAt,
-      downUntil:putsDown(next.state) ? next.until : (lease.downUntil ?? 0n)});
+    dropAttack(ctx, key);
+    const p = target.kind === 'player' && blockArc ? playerOf(ctx, key) : undefined;
+    if (p && ctx.db.stance.identity.find(p.identity)?.blocking) refreshStance(ctx, p.identity, p.roomId, {blocking:false});
+    const c = characterOf(ctx, key);
+    if (c) delay(ctx, c, c.readyAt < next.until ? next.until : c.readyAt, putsDown(next.state) ? next.until : c.downUntil);
   }
   return true;
 }
 
 // Push a target one cell straight away from where a hit came from, if that
-// cell is open ground with nobody on it. Returns whether it moved.
+// cell is open ground with nobody on it. Returns whether it moved. An NPC that
+// keeps to its post (no body) is never knocked off it.
 function knock(ctx:Context, target:HitTarget, from:{x:number, z:number}, g:Ground):boolean {
-  // NPCs belong to their chunk's spawn list and stay where they spawned.
-  if (target.kind === 'npc') return false;
+  const {roomId} = target;
+  const creature = ctx.db.entity.roomId.find(roomId);
   if (target.kind === 'creature') {
-    const c = ctx.db.entity.roomId.find(target.roomId);
+    const c = creature;
     if (!c?.health) return false;
     const to = awayStep(from.x, from.z, c.x, c.z);
     if (same(to, c) || !g.walkable(to.x, to.z) || inRoom(ctx, c.roomId).some(p=>same(p, to))) return false;
@@ -1106,26 +1152,259 @@ function knock(ctx:Context, target:HitTarget, from:{x:number, z:number}, g:Groun
       const equipment = equip(p,p,to);
       if (equipment !== p.equipment) ctx.db.player.identity.update({...p,equipment});
     }
-    target.x = to.x; target.z = to.z;
     return true;
   }
-  const p = ctx.db.player.identity.find(target.player.identity);
-  if (!p?.health) return false;
-  const here = standing(ctx, p);
+  const c = characterOf(ctx, target.key);
+  if (!c?.health || !c.body) return false;
+  const here = spot(c);
   const step = awayStep(from.x, from.z, here.x, here.z);
   const to = {x:Math.round(step.x), z:Math.round(step.z)};
   // Only on open ground and with the feet down: a tower floor or a jump has a
-  // height that a one-cell shove here would lose (place() stands at ground level).
-  const m = ctx.db.motion.identity.find(p.identity);
-  const columns = columnsFor(ctx, p.roomId);
-  if ((m && m.vy !== 0) || columns(here.x, here.z) || columns(to.x, to.z)) return false;
-  const creature = ctx.db.entity.roomId.find(p.roomId);
-  if (same(to, p) || !g.walkable(to.x, to.z) || (creature?.health && same(creature, to)) ||
-      inRoom(ctx, p.roomId).some(o=>!o.identity.isEqual(p.identity) && same(o, to))) return false;
-  ctx.db.player.identity.update({...p, x:to.x, z:to.z, equipment:equip(p, to, creature?.health ? creature : undefined)});
-  moveExplorer(ctx, p.identity, to);
-  target.player = ctx.db.player.identity.find(p.identity)!;
+  // height that a one-cell shove here would lose (stand() is at ground level).
+  const columns = columnsFor(ctx, roomId);
+  if (c.body.vy !== 0 || columns(here.x, here.z) || columns(to.x, to.z)) return false;
+  if (same(to, c) || !g.walkable(to.x, to.z) || (creature?.health && same(creature, to)) ||
+      charactersIn(ctx, roomId).some(o=>o.key !== c.key && same(o, to))) return false;
+  stand(ctx, c, to);
   return true;
+}
+
+// ---- Characters (character.ts) ----
+// Players and NPCs behind one model. These adapters are the only place that
+// knows which rows a character is kept in: a player in player, explorer,
+// motion and their items, as saves and clients have them; an NPC in npc and
+// npc_body. Everything a character does goes through perform() below them.
+
+// A character with, for a player, the identity their rows are kept under.
+type Actor = Character & {identity?:Player['identity']};
+const playerRowOf = (ctx:Context, c:Actor) => c.identity && ctx.db.player.identity.find(c.identity) || undefined;
+const playerOf = (ctx:Context, key:string):Player | undefined =>
+  key.startsWith('player:') ? [...ctx.db.player.iter()].find(p=>playerKey(p.identity) === key) : undefined;
+
+function factionOf(ctx:Context, key:string, roomId:string):string {
+  const row = Number(ctx.db.allegiance.count()) ? ctx.db.allegiance.key.find(key) : undefined;
+  return row?.roomId === roomId ? row.faction : '';
+}
+
+function playerCharacter(ctx:Context, p:Player):Actor {
+  const key = playerKey(p.identity), {roomId} = p;
+  const m = ctx.db.motion.identity.find(p.identity), lease = ctx.db.explorer.identity.find(p.identity);
+  return {key, identity:p.identity, kind:'player', roomId, name:p.equipment, stance:'player', x:p.x, z:p.z, health:p.health,
+    body:m && m.roomId === roomId ? {x:m.x, z:m.z, y:m.y, vy:m.vy, crouch:m.crouch, grip:m.grip} : undefined,
+    readyAt:lease?.readyAt ?? 0n, downUntil:lease?.downUntil ?? 0n, faction:factionOf(ctx, key, roomId), sparing:false};
+}
+
+function npcCharacter(ctx:Context, n:Npc):Actor {
+  const key = npcKey(n.key), {roomId} = n;
+  const b = Number(ctx.db.npcBody.count()) ? ctx.db.npcBody.key.find(n.key) : undefined;
+  return {key, kind:'npc', roomId, name:n.creature, stance:n.stance, x:n.x, z:n.z, health:n.health,
+    body:b ? {x:b.x, z:b.z, y:b.y, vy:b.vy, crouch:b.crouch, grip:b.grip} : undefined,
+    readyAt:b?.readyAt ?? 0n, downUntil:b?.downUntil ?? 0n, faction:factionOf(ctx, key, roomId), sparing:true};
+}
+
+function characterOf(ctx:Context, key:string):Actor | undefined {
+  if (key.startsWith('npc:')) { const n = ctx.db.npc.key.find(whoOf(key)); return n ? npcCharacter(ctx, n) : undefined; }
+  const p = playerOf(ctx, key);
+  return p && playerCharacter(ctx, p);
+}
+
+// Everyone present in a room: its living NPCs, then its players, the downed
+// included (they still take up their cell).
+const charactersIn = (ctx:Context, roomId:string):Actor[] => [
+  ...[...ctx.db.npc.iter()].filter(n=>n.roomId===roomId && n.health).map(n=>npcCharacter(ctx, n)),
+  ...inRoom(ctx, roomId).map(p=>playerCharacter(ctx, p))];
+
+function saveHealth(ctx:Context, c:Actor, health:number) {
+  if (c.kind === 'npc') {
+    const n = ctx.db.npc.key.find(whoOf(c.key))!;
+    ctx.db.npc.key.update({...n, health, revision:n.revision+1});
+  } else ctx.db.player.identity.update({...playerRowOf(ctx, c)!, health});
+}
+
+// When it may attack again, and when it may walk again.
+function delay(ctx:Context, c:Actor, readyAt:bigint, downUntil = c.downUntil) {
+  if (c.kind === 'npc') {
+    const b = ctx.db.npcBody.key.find(whoOf(c.key));
+    if (b) ctx.db.npcBody.key.update({...b, readyAt, downUntil});
+    return;
+  }
+  const p = playerRowOf(ctx, c), lease = p && ctx.db.explorer.identity.find(p.identity);
+  if (lease) ctx.db.explorer.identity.update({...lease, readyAt, downUntil});
+}
+
+// Its body after a tick of walking. When that is another cell, whatever is
+// kept by cell follows: a player's chunks and automatic equipment, an NPC's
+// row and the chunk it belongs to.
+function saveBody(ctx:Context, c:Actor, b:Body) {
+  const at = {x:cellOf(b.x), z:cellOf(b.z)};
+  if (c.kind === 'npc') {
+    const key = whoOf(c.key), n = ctx.db.npc.key.find(key)!;
+    ctx.db.npcBody.key.update({...ctx.db.npcBody.key.find(key)!, ...b});
+    if (!same(at, n)) ctx.db.npc.key.update({...n, ...at, chunk:chunkAt(n.roomId, at), revision:n.revision+1});
+    return;
+  }
+  const p = playerRowOf(ctx, c)!, lease = ctx.db.explorer.identity.find(p.identity)!;
+  ctx.db.motion.identity.update({...ctx.db.motion.identity.find(p.identity)!, ...b});
+  if (same(at, lease)) return;
+  // The cell changed: keep explorer and player on it, as a step would.
+  const creature = ctx.db.entity.roomId.find(p.roomId);
+  ctx.db.explorer.identity.update({...lease, ...at});
+  ctx.db.player.identity.update({...p, ...at, equipment:equip(p, at, creature?.health ? creature : undefined)});
+  if (chunkAt(p.roomId, at) !== chunkAt(p.roomId, lease)) update(ctx, p.roomId, crossingBudget);
+}
+
+// Stand it on a cell centre at ground level, however it got there but by
+// walking (a knock back).
+function stand(ctx:Context, c:Actor, at:Cell) {
+  if (c.kind === 'npc') { saveBody(ctx, c, {x:at.x, z:at.z, y:0, vy:0, crouch:false, grip:0}); return; }
+  const p = playerRowOf(ctx, c)!, creature = ctx.db.entity.roomId.find(p.roomId);
+  ctx.db.player.identity.update({...p, x:at.x, z:at.z, equipment:equip(p, at, creature?.health ? creature : undefined)});
+  moveExplorer(ctx, p.identity, at);
+}
+
+// What is in its hands: the melee weapon it swings and what it shoots with, by
+// the names the game's rules know, and the weapon's own numbers. A player's
+// come from their drawn kit or loadout; an NPC has no items, only the name of
+// what it was sent out with, and gets that item's numbers.
+type Hand = {weapon?:string, shoots?:string, pierce:number, cleave:number, impact:number, swing?:SwingTiming};
+const weaponOf = new Map(Object.values(defs).flatMap(def => def.hand && def.hand !== 'off'
+  ? [def.twoHandedEquipment, def.equipment].filter(name => !!name).map(name => [name!, def] as const) : []));
+function handOf(ctx:Context, c:Actor):Hand {
+  if (c.kind === 'npc') {
+    const weapon = ctx.db.npcBody.key.find(whoOf(c.key))?.equipment || undefined, def = weapon ? weaponOf.get(weapon) : undefined;
+    return {weapon, shoots:weapon, pierce:def?.pierce ?? 0, cleave:def?.cleave ?? 0, impact:def?.impact ?? 0, swing:def?.swing};
+  }
+  const p = playerRowOf(ctx, c)!, held = holding(ctx, p.identity);
+  return {weapon:meleeWeapon(ctx, p), shoots:held?.equipment ?? (rules.kitsOnly ? undefined : p.equipment),
+    pierce:held?.pierce ?? 0, cleave:held?.cleave ?? 0, impact:held?.impact ?? 0, swing:held?.swing};
+}
+const shotFrom = (c:Actor, hand:Hand) => hand.shoots === undefined ? undefined
+  : checkShot(rules.projectile?.({x:c.x, z:c.z, equipment:hand.shoots}));
+const handsFreeOf = (ctx:Context, c:Actor) =>
+  c.kind === 'npc' ? !handOf(ctx, c).weapon : handsFree(ctx, c.identity!);
+// The shot row's owner is an identity; an NPC has none, so its shots carry the
+// database's, which is no player's (shot_by says whose they are).
+const ownerOf = (ctx:Context, c:Actor) => c.kind === 'npc' ? ctx.databaseIdentity : c.identity!;
+
+// Where its feet are, in the heights shots fly at.
+const feetOf = (world:ReturnType<typeof arrowWorld>, c:Actor) => c.body ? world.feet(c.body) : world.floor(c.x, c.z);
+
+// The side its latest swing cut from, which the next one goes against.
+function lastSide(ctx:Context, c:Actor):string {
+  if (c.kind === 'npc') return ctx.db.npcBody.key.find(whoOf(c.key))?.side ?? '';
+  const last = ctx.db.swing.identity.find(c.identity!);
+  return last && last.roomId === c.roomId ? last.side : '';
+}
+
+// Show the room a swing as it leaves, and return its number: a player's swing
+// row; for an NPC, which has none (the row is keyed by identity), its attack
+// row, which already says all of it but the facing (npc_motion_in_my_room).
+function showSwing(ctx:Context, c:Actor, s:{weapon:string, side:string, arc:number, facing:{x:number, z:number}}, landed?:Attack):number {
+  const {weapon, side, arc, facing} = s, {roomId} = c;
+  if (c.kind === 'npc') {
+    const b = ctx.db.npcBody.key.find(whoOf(c.key));
+    if (b) ctx.db.npcBody.key.update({...b, side});
+    return landed ? landed.seq : showAttack(ctx, c, weapon, side, arc);
+  }
+  const identity = c.identity!, last = ctx.db.swing.identity.find(identity);
+  const seq = ((last?.seq ?? 0) + 1)>>>0;
+  const value = {identity, roomId, seq, side, arc, stop:arc, reason:'', fx:facing.x, fz:facing.z, hits:0, weapon};
+  if (last) ctx.db.swing.identity.update(value); else ctx.db.swing.insert(value);
+  return seq;
+}
+
+// An NPC's attack that had no wind-up, as an attack row that has just struck.
+// Presentation only: one that is winding up keeps its row.
+function showAttack(ctx:Context, c:Actor, weapon:string, side:string, arc:number):number {
+  const row = ctx.db.attack.key.find(c.key), seq = ((row?.seq ?? 0) + 1)>>>0;
+  if (row && pending(row)) return row.seq;
+  writeAttack(ctx, {key:c.key, roomId:c.roomId, target:c.kind, who:whoOf(c.key), seq, phase:'strike', delay:0n, windup:0n,
+    weapon, side, arc, startsAt:0n, strikeAt:0n, ax:0, az:0, strafe:0, queued:0, qax:0, qaz:0, qstrafe:0});
+  return seq;
+}
+
+// The quarrels in a room: the world pack's camps at war, and the grudges
+// factions hold against a character.
+const grudgeKey = (roomId:string, faction:string, who:string) => roomId + '/' + faction + '/' + who;
+const feudIn = (ctx:Context, roomId:string):Feud => ({
+  enemies:(a, b) => rivals(camps, a, b),
+  grudge:(faction, who) => Number(ctx.db.grudge.count()) > 0 && !!ctx.db.grudge.key.find(grudgeKey(roomId, faction, who))});
+
+// The room as a body moves through it, read once for all who move in one call.
+// Hold until loaded (walk.ts held): a cell whose chunk, or a chunk that
+// could hold a footprint over it, has no row yet is solid for now. The
+// Unity predictor applies the same rule to the chunks its window holds.
+type Scene = ReturnType<typeof sceneOf>;
+function sceneOf(ctx:Context, roomId:string) {
+  const creature = ctx.db.entity.roomId.find(roomId);
+  const live = creature?.health ? creature : undefined;
+  const chunks = new Map<string, ReturnType<typeof solidCells> | undefined>();
+  const chunk = (cx:number, cz:number) => {
+    const key = roomId+':'+cx+':'+cz;
+    if (!chunks.has(key)) { const row = ctx.db.chunk.key.find(key); chunks.set(key, row ? solidCells(row.payload) : undefined); }
+    return chunks.get(key);
+  };
+  let world:ReturnType<typeof arrowWorld> | undefined;
+  return {columns:columnsFor(ctx, roomId), get world() { return world ??= arrowWorld(ctx, roomId); },
+    solid:(x:number, z:number) => Math.max(Math.abs(x),Math.abs(z)) > 9_999_800 ||
+      (!!live && live.x===x && live.z===z) || held(x, z, reach, size, chunk)};
+}
+
+// Do what a character wants to do, if it can: the one place anyone walks,
+// swings or shoots, whoever decided it. A refused intent changes nothing. Who
+// may ask, how often and in what order is the asker's business: the reducers'
+// for a person, the camps' clock for an AI.
+function perform(ctx:Context, c:Actor, intent:Intent, scene:Scene = sceneOf(ctx, c.roomId)) {
+  if (intent.act === 'walk') walkTick(ctx, c, intent.mx, intent.mz, intent.bits, scene);
+  else if (intent.act === 'shoot') shoot(ctx, c, intent.ax, intent.ay, intent.az, scene.world);
+  else swingAt(ctx, c, intent.ax, intent.az, intent.strafe ?? 0, telegraphed || !!intent.press);
+}
+
+// One tick of walking (walk.ts): past the room's solid cells and up its
+// towers. Characters walk past each other.
+function walkTick(ctx:Context, c:Actor, mx:number, mz:number, bits:number | undefined, {solid, columns}:Scene) {
+  const b = c.body;
+  if (!b || !canWalk(c, ctx.timestamp.microsSinceUnixEpoch)) return;
+  const next = bits === undefined && b.vy === 0 && !b.crouch && !b.grip
+    ? {...climb(b.x, b.z, reseat(columns, b.x, b.z, b.y), mx, mz, solid, columns), vy:0, crouch:false, grip:0}
+    : move(b, mx, mz, bits ?? 0, solid, columns, handsFreeOf(ctx, c));
+  saveBody(ctx, c, {x:next.x, z:next.z, y:next.y, vy:next.vy, crouch:next.crouch, grip:next.grip ?? 0});
+}
+
+// Swing the weapon in hand: wind up first (press), or cut at once.
+function swingAt(ctx:Context, c:Actor, ax:number, az:number, strafe:number, windsUp:boolean) {
+  if (windsUp) { press(ctx, c, ax, az, strafe); return; }
+  if (!rules.sweepHit || !c.health || !aimed(ax, az, strafe) || ctx.timestamp.microsSinceUnixEpoch < c.readyAt) return;
+  const hand = handOf(ctx, c);
+  if (hand.weapon) swingNow(ctx, c, hand, hand.weapon, ax, az);
+}
+
+// Shoot with what is in hand, from its eye.
+function shoot(ctx:Context, c:Actor, ax:number, ay:number, az:number, world:ReturnType<typeof arrowWorld>) {
+  const now = ctx.timestamp.microsSinceUnixEpoch, hand = handOf(ctx, c);
+  const shot = shotFrom(c, hand), aim = aimOf(ax, ay, az);
+  if (!c.health || !shot || !aim || now < c.readyAt || !c.body) return;
+  if (shot.cooldownMicros > 0n) delay(ctx, c, now + shot.cooldownMicros);
+  launchShot(ctx, {roomId:c.roomId, owner:ownerOf(ctx, c), kind:shot.kind, origin:muzzle(c.body, aim, world),
+    velocity:{x:aim.x*shot.speed, y:aim.y*shot.speed, z:aim.z*shot.speed}, gravity:shot.gravity,
+    end:micros(flightTime(shot)), until:0n, pierce:shot.pierce, damage:shot.damage, impact:shot.impact}, c);
+  if (c.kind === 'npc') showAttack(ctx, c, hand.shoots!, 'shot', 0);
+}
+const muzzle = (b:Body, aim:Vec, world:ReturnType<typeof arrowWorld>):Vec =>
+  ({x:b.x + aim.x*MUZZLE, y:world.eye(b) + aim.y*MUZZLE, z:b.z + aim.z*MUZZLE});
+
+// A character hit by another's swing or shot, or by the creature's counter: it
+// loses health and may react. At zero it goes down: a player until they
+// recover, an NPC until its chunk unloads (a camp's until the camp's next
+// turn). This is the one place a character falls.
+function hitCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy) {
+  const health = Math.max(0, c.health - damage);
+  if (health !== c.health) saveHealth(ctx, c, health);
+  if (health) { react(ctx, c, c.health - health, c.health, by, g); return; }
+  if (Number(ctx.db.hitState.count()) > 0) ctx.db.hitState.key.delete(c.key);
+  dropAttack(ctx, c.key);
+  if (c.kind === 'player') syncClock(ctx, c.roomId);
+  if (c.health) fallen(ctx, c, by.who);
 }
 
 // Move the whole room to the pack's next seed: new terrain and structures for
@@ -1137,6 +1416,7 @@ function nextWorld(ctx:Context, roomId:string, actor:Player, sequence:number) {
   ctx.db.reaction.roomId.delete(roomId);
   ctx.db.entityClock.roomId.delete(roomId);
   clearShots(ctx, roomId);
+  clearCamps(ctx, roomId);
   for (const a of [...ctx.db.attack.iter()]) if (a.roomId===roomId) ctx.db.attack.key.delete(a.key);
   ctx.db.attackClock.roomId.delete(roomId);
   for (const h of [...ctx.db.hitState.iter()]) if (h.roomId===roomId) ctx.db.hitState.key.delete(h.key);
@@ -1428,7 +1708,7 @@ export const bashIntent = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32()},
   if (Math.abs(mine - world.floor(current.x, current.z)) >= BODY) return;
   const impact = move.impact + (kind === 'shield' ? holding(ctx, actor.identity)?.shieldImpact ?? 0 : 0);
   hurt(ctx, current, Math.max(0, current.health - move.damage), actor, ground(ctx, actor.roomId),
-    {impact, cause:kind === 'shield' ? 'bash' : 'kick', weapon:kind, from:at, shove:move.shove});
+    {who:playerKey(actor.identity), impact, cause:kind === 'shield' ? 'bash' : 'kick', weapon:kind, from:at, shove:move.shove});
 });
 
 // The melee swing (sweep.ts): the server picks the strike's side, the other
@@ -1443,18 +1723,10 @@ export const bashIntent = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32()},
 // bashIntent. Telegraphed (a wind-up in the sweep or a weapon's timing) it
 // is a press, exactly like windUp: the strike lands once the wind-up has run.
 export const swingIntent = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32(), strafe:t.i32()}, (ctx,{sequence,ax,az,strafe}) => {
-  const {actor, lease} = attacker(ctx);
+  const {actor} = attacker(ctx);
   if (sequence !== actor.actionSeq + 1) return;
   ctx.db.player.identity.update({...actor,actionSeq:sequence});
-  if (telegraphed) {
-    press(ctx, {...actor, actionSeq:sequence}, lease, ax, az, strafe);
-    return;
-  }
-  const now = ctx.timestamp.microsSinceUnixEpoch;
-  if (!aimed(ax, az, strafe) || now < lease.readyAt) return;
-  const weapon = meleeWeapon(ctx, actor);
-  if (!rules.sweepHit || !actor.health || !weapon) return;
-  swingNow(ctx, actor, lease, weapon, ax, az, strafe);
+  perform(ctx, playerCharacter(ctx, actor), {act:'swing', ax, az, strafe});
 });
 
 // The bound connection's player and their lease, or a SenderError.
@@ -1489,10 +1761,10 @@ const meleeWeapon = (ctx:Context, actor:Player) =>
 // for swingIntent, taken at the press. releaseAttack is kept for older
 // clients and does nothing.
 export const windUp = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32(), strafe:t.i32()}, (ctx,{sequence,ax,az,strafe}) => {
-  const {actor, lease} = attacker(ctx);
+  const {actor} = attacker(ctx);
   if (sequence !== actor.actionSeq + 1) return;
   ctx.db.player.identity.update({...actor,actionSeq:sequence});
-  press(ctx, {...actor, actionSeq:sequence}, lease, ax, az, strafe);
+  perform(ctx, playerCharacter(ctx, actor), {act:'swing', ax, az, strafe, press:true});
 });
 
 export const releaseAttack = db.reducer({ax:t.i32(), az:t.i32(), strafe:t.i32()}, ctx => {
@@ -1514,12 +1786,13 @@ const pendingAttack = (ctx:Context, key:string) => {
   return !!row && pending(row);
 };
 
-// Mouse down: start a wind-up now, or buffer one next attack.
-function press(ctx:Context, actor:Player, lease:Explorer, ax:number, az:number, strafe:number) {
-  if (!rules.sweepHit || !actor.health || !aimed(ax, az, strafe)) return;
-  const weapon = meleeWeapon(ctx, actor);
-  if (!weapon) return;
-  const key = playerKey(actor.identity);
+// Mouse down, or an AI's mind made up: start a wind-up now, or buffer one next
+// attack.
+function press(ctx:Context, c:Actor, ax:number, az:number, strafe:number) {
+  if (!rules.sweepHit || !c.health || !aimed(ax, az, strafe)) return;
+  const hand = handOf(ctx, c);
+  if (!hand.weapon) return;
+  const {key} = c;
   const row = ctx.db.attack.key.find(key);
   const now = ctx.timestamp.microsSinceUnixEpoch;
   if (row && pending(row)) {
@@ -1532,22 +1805,20 @@ function press(ctx:Context, actor:Player, lease:Explorer, ax:number, az:number, 
   // No readying while flinching, staggered or knocked down.
   if (reactionOf(ctx, key) !== 'normal') return;
   // During a cut or its recovery it waits for the recovery to end.
-  begin(ctx, actor, weapon, row?.seq ?? 0, lease.readyAt > now ? lease.readyAt : now, ax, az, strafe);
+  begin(ctx, c, hand, hand.weapon, row?.seq ?? 0, c.readyAt > now ? c.readyAt : now, ax, az, strafe);
 }
 
-// A new attack's wind-up, from startsAt: the strike is due when the drawn
-// weapon's wind-up has run.
-function begin(ctx:Context, actor:Player, weapon:string, lastSeq:number, startsAt:bigint, ax:number, az:number, strafe:number) {
-  const hand = holding(ctx, actor.identity);
-  const {windupMicros} = timingOf(hand?.swing);
-  const last = ctx.db.swing.identity.find(actor.identity);
+// A new attack's wind-up, from startsAt: the strike is due when the weapon in
+// hand's wind-up has run.
+function begin(ctx:Context, c:Actor, hand:Hand, weapon:string, lastSeq:number, startsAt:bigint, ax:number, az:number, strafe:number) {
+  const {windupMicros} = timingOf(hand.swing);
   const strikeAt = startsAt + windupMicros;
-  writeAttack(ctx, {key:playerKey(actor.identity), roomId:actor.roomId, target:'player', who:hexOf(actor.identity),
+  writeAttack(ctx, {key:c.key, roomId:c.roomId, target:c.kind, who:whoOf(c.key),
     seq:(lastSeq + 1)>>>0, phase:'release', delay:0n, windup:windupMicros, weapon,
-    side:swingSide(sweepRules, last && last.roomId===actor.roomId ? last.side : ''), arc:arcOf(sweepRules, hand?.cleave ?? 0),
+    side:swingSide(sweepRules, lastSide(ctx, c)), arc:arcOf(sweepRules, hand.cleave),
     startsAt, strikeAt, ax, az, strafe, queued:0, qax:0, qaz:0, qstrafe:0});
-  if (strikeAt <= ctx.timestamp.microsSinceUnixEpoch) strikeDue(ctx, ctx.db.attack.key.find(playerKey(actor.identity))!);
-  else tickAttacks(ctx, actor.roomId);
+  if (strikeAt <= ctx.timestamp.microsSinceUnixEpoch) strikeDue(ctx, ctx.db.attack.key.find(c.key)!);
+  else tickAttacks(ctx, c.roomId);
 }
 
 // Write an attack row, with its delay counted from now.
@@ -1598,7 +1869,7 @@ export const attackTurn = db.reducer({onSchedule:attackClock}, {clock:attackCloc
     ctx.db.attackClock.roomId.delete(roomId);
 });
 
-// A due strike lands: the player's swing, or the creature's counter.
+// A due strike lands: a character's swing, or the creature's counter.
 function strikeDue(ctx:Context, row:Attack) {
   if (row.target === 'creature') {
     const current = ctx.db.entity.roomId.find(row.roomId);
@@ -1608,57 +1879,51 @@ function strikeDue(ctx:Context, row:Attack) {
     creatureAttack(ctx, row.roomId, {phase:'strike'});
     return;
   }
-  const actor = [...ctx.db.player.iter()].find(p=>playerKey(p.identity)===row.key);
-  const lease = actor && ctx.db.explorer.identity.find(actor.identity);
-  const weapon = actor && meleeWeapon(ctx, actor);
+  const c = characterOf(ctx, row.key), hand = c && handOf(ctx, c);
   const now = ctx.timestamp.microsSinceUnixEpoch;
   // The strike lands with the weapon and arc the wind-up showed, or not at all.
-  const arc = actor && arcOf(sweepRules, holding(ctx, actor.identity)?.cleave ?? 0);
-  if (!actor || !lease || !weapon || !actor.health || actor.roomId !== row.roomId || now < lease.readyAt ||
-      weapon !== row.weapon || arc !== row.arc ||
+  if (!c || !hand?.weapon || !c.health || c.roomId !== row.roomId || now < c.readyAt ||
+      hand.weapon !== row.weapon || arcOf(sweepRules, hand.cleave) !== row.arc ||
       reactionOf(ctx, row.key) !== 'normal') { dropAttack(ctx, row.key); return; }
   writeAttack(ctx, {...row, phase:'strike', strikeAt:0n, queued:0});
-  swingNow(ctx, actor, lease, weapon, row.ax, row.az, row.strafe);
+  swingNow(ctx, c, hand, hand.weapon, row.ax, row.az, row);
   // The buffered press winds up as the recovery ends.
   if (row.queued) {
-    const after = ctx.db.explorer.identity.find(actor.identity)!;
-    const me = ctx.db.player.identity.find(actor.identity)!;
-    begin(ctx, me, weapon, row.seq, after.readyAt > now ? after.readyAt : now, row.qax, row.qaz, row.qstrafe);
+    const after = characterOf(ctx, row.key)!;
+    begin(ctx, after, hand, hand.weapon, row.seq, after.readyAt > now ? after.readyAt : now, row.qax, row.qaz, row.qstrafe);
   }
 }
 
 // One swing now: it releases its crescent (sweep.ts), then its recovery runs
-// before the next can begin. The swing row says what the swing is at once
+// before the next can begin. A player's swing row says what the swing is at once
 // (seq, side, arc, facing, weapon) with reason '' and no hits while the
 // crescent flies; the shot tick fills reason and hits in when it stops, and
-// adds a strike row for each target as the crescent meets it.
-function swingNow(ctx:Context, actor:Player, lease:Explorer, weapon:string, ax:number, az:number, _strafe:number) {
-  const now = ctx.timestamp.microsSinceUnixEpoch;
-  const hand = holding(ctx, actor.identity);
-  const {activeMicros, recoveryMicros} = timingOf(hand?.swing);
-  if (activeMicros + recoveryMicros > 0n) ctx.db.explorer.identity.update({...lease,readyAt:now+activeMicros+recoveryMicros});
-  const {roomId} = actor;
-  const pierce = hand?.pierce ?? 0, arc = arcOf(sweepRules, hand?.cleave ?? 0);
-  const at = standing(ctx, actor);
+// adds a strike row for each target as the crescent meets it. landed is the
+// attack row whose wind-up this ends, if it had one.
+function swingNow(ctx:Context, c:Actor, hand:Hand, weapon:string, ax:number, az:number, landed?:Attack) {
+  const {activeMicros, recoveryMicros} = timingOf(hand.swing);
+  if (activeMicros + recoveryMicros > 0n) delay(ctx, c, ctx.timestamp.microsSinceUnixEpoch+activeMicros+recoveryMicros);
+  const arc = arcOf(sweepRules, hand.cleave);
   const len = Math.hypot(ax, az);
   const facing = len ? {x:ax/len, z:az/len} : {x:0, z:1};
-  const world = arrowWorld(ctx, roomId);
-  const m = ctx.db.motion.identity.find(actor.identity);
-  const feet = m && m.roomId===roomId ? world.feet(m) : world.floor(at.x, at.z);
-  // The crescent travels at chest height: solid geometry there stops it.
-  const chest = feet + (m?.crouch ? CROUCH : BODY) * CHEST;
+  const world = arrowWorld(ctx, c.roomId);
+  const seq = showSwing(ctx, c, {weapon, side:swingSide(sweepRules, lastSide(ctx, c)), arc, facing}, landed);
+  clearStrikes(ctx, byOf(c.key));
+  releaseCrescent(ctx, world, c, {feet:feetOf(world, c), facing, arc, pierce:hand.pierce, impact:hand.impact, weapon, seq, activeMicros});
+}
+
+// Release a swing's crescent from where the swinger stands. It travels at
+// chest height: solid geometry there stops it.
+function releaseCrescent(ctx:Context, world:ReturnType<typeof arrowWorld>, c:Actor, s:{feet:number,
+    facing:{x:number, z:number}, arc:number, pierce:number, impact:number, weapon:string, seq:number, activeMicros:bigint}) {
+  const {facing, arc, feet, seq, weapon} = s, at = spot(c);
+  const chest = feet + (c.body?.crouch ? CROUCH : BODY) * CHEST;
   const {range, walled} = crescentRange(facing, arc, sweepRules.reach, clearFrom(world, at, chest), sweepRules.step);
-  const last = ctx.db.swing.identity.find(actor.identity);
-  const side = swingSide(sweepRules, last && last.roomId===roomId ? last.side : '');
-  const seq = ((last?.seq ?? 0) + 1)>>>0;
-  const value = {identity:actor.identity, roomId, seq, side, arc, stop:arc, reason:'', fx:facing.x, fz:facing.z, hits:0, weapon};
-  if (last) ctx.db.swing.identity.update(value); else ctx.db.swing.insert(value);
-  clearStrikes(ctx, hexOf(actor.identity));
-  const speed = crescentSpeed(sweepRules.reach, activeMicros);
+  const speed = crescentSpeed(sweepRules.reach, s.activeMicros);
   let end = micros(range / speed);
   if (end < 1n) end = 1n;
-  const id = launchShot(ctx, {roomId, owner:actor.identity, kind:CRESCENT, origin:{x:at.x, y:chest, z:at.z},
-    velocity:{x:facing.x*speed, y:0, z:facing.z*speed}, gravity:0, end, until:end, pierce, damage:0, impact:hand?.impact ?? 0});
+  const id = launchShot(ctx, {roomId:c.roomId, owner:ownerOf(ctx, c), kind:CRESCENT, origin:{x:at.x, y:chest, z:at.z},
+    velocity:{x:facing.x*speed, y:0, z:facing.z*speed}, gravity:0, end, until:end, pierce:s.pierce, damage:0, impact:s.impact}, c);
   ctx.db.crescent.insert({id, seq, weapon, arc, feet, chest, range, walled});
 }
 
@@ -1670,35 +1935,41 @@ const clearFrom = (world:ReturnType<typeof arrowWorld>, at:{x:number, z:number},
     return distance;
   };
 
-// What a player's crescent could meet: in reach of where it was released
+// Whose a shot is (shot_by). One without a row is its owner's.
+function sideOf(ctx:Context, shot:Projectile):Side {
+  const row = ctx.db.shotBy.id.find(shot.id);
+  return row ? {key:row.who, faction:row.faction, sparing:row.sparing} : {key:playerKey(shot.owner), faction:'', sparing:false};
+}
+
+// What a crescent could meet: in reach of where it was released
 // (at) and on that floor (feet less than a body apart, so not a storey up or
 // down), with where each target's feet are and what the game is told about
-// it (sweepHit, asked only once the crescent meets it).
-function meleeTargets(ctx:Context, actor:Player, at:{x:number, z:number}, feet:number,
+// it (sweepHit, asked only once the crescent meets it). Only whom the
+// swinger's side may strike (character.ts mayStrike); the room's creature is
+// on no side, so an AI spares it.
+function meleeTargets(ctx:Context, roomId:string, by:Side, at:{x:number, z:number}, feet:number,
     world:ReturnType<typeof arrowWorld>) {
-  const {roomId} = actor;
   const victims = new Map<string, SweepVictim>();
   const heights = new Map<string, number>();
   const targets:SweepTarget[] = [];
-  const feetOf = (p:Player, there:{x:number, z:number}) => {
-    const pm = ctx.db.motion.identity.find(p.identity);
-    return pm && pm.roomId===roomId ? world.feet(pm) : world.floor(there.x, there.z);
-  };
+  const feud = feudIn(ctx, roomId);
+  const inReach = (x:number, z:number, y:number) =>
+    Math.hypot(x - at.x, z - at.z) - 0.4 <= sweepRules.reach && Math.abs(y - feet) < BODY;
   const count = (key:string, x:number, z:number, y:number, victim:SweepVictim) => {
-    if (Math.hypot(x - at.x, z - at.z) - 0.4 > sweepRules.reach || Math.abs(y - feet) >= BODY) return;
     victims.set(key, victim);
     heights.set(key, y);
     targets.push({key, x, z, radius:0.4});
   };
   const creature = ctx.db.entity.roomId.find(roomId);
-  if (creature?.health) count('creature', creature.x, creature.z, world.floor(creature.x, creature.z),
-    {kind:'creature', name:'creature', stance:'hostile', health:creature.health, x:creature.x, z:creature.z});
-  for (const n of ctx.db.npc.iter()) if (n.roomId===roomId && n.health)
-    count('npc:'+n.key, n.x, n.z, world.floor(n.x, n.z), {kind:'npc', name:n.creature, stance:n.stance, health:n.health, x:n.x, z:n.z});
-  for (const p of inRoom(ctx, roomId)) if (p.health && !p.identity.isEqual(actor.identity)) {
-    const there = standing(ctx, p);
-    count('player:'+hexOf(p.identity), there.x, there.z, feetOf(p, there),
-      {kind:'player', name:p.equipment, stance:'player', health:p.health, x:p.x, z:p.z});
+  if (creature?.health && !by.sparing) {
+    const {x, z} = creature, y = world.floor(x, z);
+    if (inReach(x, z, y)) count('creature', x, z, y, {kind:'creature', name:'creature', stance:'hostile', health:creature.health, x, z, foe:false});
+  }
+  for (const c of charactersIn(ctx, roomId)) {
+    if (!c.health || c.key === by.key) continue;
+    const here = spot(c), y = feetOf(world, c);
+    if (inReach(here.x, here.z, y) && mayStrike(by, c, feud)) count(c.key, here.x, here.z, y,
+      {kind:c.kind, name:c.name, stance:c.stance, health:c.health, x:c.x, z:c.z, foe:relation(by, c, feud) === 'foe'});
   }
   return {targets, victims, heights};
 }
@@ -1707,11 +1978,12 @@ function meleeTargets(ctx:Context, actor:Player, at:{x:number, z:number}, feet:n
 // expanding from where it was released (sweep.ts crescentLeg), meeting
 // targets where they stand as it reaches them, nearest first; it stops by
 // itself on a wall or at its reach (reason 'wall' or 'end', never stuck), or
-// at once when its swinger has left the room. The game's sweepHit is asked
+// at once when its swinger has left the room. A character's is the same
+// whoever they are. The game's sweepHit is asked
 // once for each target it meets: one it doesn't count (a friendly NPC)
 // passes through and takes none of the Pierce. A raised shield facing where
 // the crescent came from takes it. A swinger who went down still has theirs
-// land. When it stops, the swing row says why and how many it met.
+// land. When it stops, a player's swing row says why and how many it met.
 const crescentKind:ShotKind = {
   turn(ctx, shot, f, world, g) {
     const c = ctx.db.crescent.id.find(shot.id);
@@ -1719,9 +1991,9 @@ const crescentKind:ShotKind = {
     const speed = Math.hypot(shot.vx, shot.vz) || 1;
     const facing = {x:shot.vx/speed, z:shot.vz/speed}, at = {x:shot.x, z:shot.z};
     const {roomId} = shot;
-    const owner = ctx.db.player.identity.find(shot.owner);
-    const actor = owner && owner.roomId === roomId ? owner : undefined;
-    const scene = actor && meleeTargets(ctx, actor, at, c.feet, world);
+    const side = sideOf(ctx, shot), swinger = characterOf(ctx, side.key);
+    const actor = swinger?.roomId === roomId ? swinger : undefined;
+    const scene = actor && meleeTargets(ctx, roomId, side, at, c.feet, world);
     const shape = (w:Window):Leg => {
       const from = w.from ? seconds(w.from) * speed : -1;
       const front = w.to >= w.end ? c.range : seconds(w.to) * speed;
@@ -1734,34 +2006,28 @@ const crescentKind:ShotKind = {
     };
     const resolve = ({key}:Contact, place:number):Resolution => {
       const {targets, victims, heights} = scene!;
-      const attacker = {x:actor!.x, z:actor!.z, equipment:c.weapon};
-      const d = rules.sweepHit!(attacker, victims.get(key)!, g);
+      const d = rules.sweepHit!({x:actor!.x, z:actor!.z, equipment:c.weapon}, victims.get(key)!, g);
       if (d === undefined || !Number.isFinite(d) || d < 0) return 'passed';
-      const dealt = Math.floor(d);
-      const swinger = hexOf(actor!.identity);
+      const dealt = Math.floor(d), who = byOf(side.key);
       const struck = (outcome:'hit' | 'kill' | 'blocked') => {
         const where = targets.find(target => target.key === key);
-        ctx.db.strike.insert({id:swinger+':'+place, roomId, by:swinger, swing:c.seq, place, target:key, outcome,
+        ctx.db.strike.insert({id:who+':'+place, roomId, by:who, swing:c.seq, place, target:key, outcome,
           x:where?.x ?? 0, z:where?.z ?? 0, y:heights.get(key) ?? c.feet});
       };
-      const by:HitBy = {impact:f.impact, cause:'swing', weapon:c.weapon, from:at};
-      const p = key.startsWith('player:') ? inRoom(ctx, roomId).find(o => 'player:'+hexOf(o.identity) === key) : undefined;
-      if (p && shieldTakes(ctx, p, at)) { recordBlock(ctx, p, swinger, 'swing', c.seq, at); struck('blocked'); return 'counted'; }
+      const by:HitBy = {who:side.key, impact:f.impact, cause:'swing', weapon:c.weapon, from:at};
       if (key === 'creature') {
         const current = ctx.db.entity.roomId.find(roomId);
         if (!current?.health) return 'counted';
         const left = Math.max(0, current.health - dealt);
-        hurt(ctx, current, left, actor!, g, by);
+        hurt(ctx, current, left, playerOf(ctx, side.key), g, by);
         struck(left ? 'hit' : 'kill');
-      } else if (key.startsWith('npc:')) {
-        const n = ctx.db.npc.key.find(key.slice(4));
-        if (!n?.health) return 'counted';
-        hurtNpc(ctx, n, dealt, actor!, g, by);
-        struck(n.health > dealt ? 'hit' : 'kill');
-      } else if (p?.health) {
-        hurtPlayer(ctx, p, dealt, actor!, g, by);
-        struck(p.health > dealt ? 'hit' : 'kill');
+        return 'counted';
       }
+      const target = characterOf(ctx, key), p = playerOf(ctx, key);
+      if (!target?.health) return 'counted';
+      if (p && shieldTakes(ctx, p, at)) { recordBlock(ctx, p, who, 'swing', c.seq, at); struck('blocked'); return 'counted'; }
+      hitCharacter(ctx, target, dealt, g, by);
+      struck(target.health > dealt ? 'hit' : 'kill');
       return 'counted';
     };
     const stopped = (stop:Stop, hits:number) => {
@@ -1773,26 +2039,9 @@ const crescentKind:ShotKind = {
   forget(ctx, id) { ctx.db.crescent.id.delete(id); }
 };
 
-// Forget who a player's last swing met (a new swing, or they left).
+// Forget who a swinger's last swing met (a new swing, or they left).
 function clearStrikes(ctx:Context, by:string) {
   for (const row of [...ctx.db.strike.iter()]) if (row.by === by) ctx.db.strike.id.delete(row.id);
-}
-
-// An NPC hit by a swing: it loses health and may react; at zero it is
-// defeated (its row stays at 0 until its chunk unloads).
-function hurtNpc(ctx:Context, n:Npc, damage:number, actor:Player, g:Ground, by:HitBy) {
-  const health = Math.max(0, n.health - damage);
-  if (health !== n.health) ctx.db.npc.key.update({...n, health, revision:n.revision+1});
-  if (!health) { ctx.db.hitState.key.delete(npcKey(n.key)); return; }
-  react(ctx, {kind:'npc', npc:{...n, health}}, n.health - health, n.health, actor, by, g);
-}
-
-// A player hit by another's swing, as the creature's counter hits them.
-function hurtPlayer(ctx:Context, target:Player, damage:number, actor:Player, g:Ground, by:HitBy) {
-  const health = Math.max(0, target.health - damage);
-  if (health !== target.health) ctx.db.player.identity.update({...target, health});
-  if (!health) { forgetHit(ctx, target.identity); dropAttack(ctx, playerKey(target.identity)); syncClock(ctx, target.roomId); return; }
-  react(ctx, {kind:'player', player:{...target, health}}, target.health - health, target.health, actor, by, g);
 }
 
 // Sender-scoped: the latest swing of everyone in my room.
@@ -1914,13 +2163,14 @@ type ShotKind = {
 };
 
 // Launch a shot: its projectile and flight rows, and its room's clock if the
-// room had no shots. Returns its id, for a kind's own row.
-function launchShot(ctx:Context, d:Launch<Player['identity']>) {
+// room had no shots. by is who released it. Returns its id, for a kind's own row.
+function launchShot(ctx:Context, d:Launch<Player['identity']>, by:Side) {
   const {roomId} = d;
   const row = ctx.db.projectile.insert({id:0n, roomId, owner:d.owner, kind:d.kind, x:d.origin.x, y:d.origin.y, z:d.origin.z,
     vx:d.velocity.x, vy:d.velocity.y, vz:d.velocity.z, gravity:d.gravity, stopped:0n, stuck:false, hits:0, until:d.until});
   ctx.db.flight.insert({id:row.id, launchedAt:ctx.timestamp.microsSinceUnixEpoch, flown:0n, end:d.end,
     pierce:d.pierce, damage:d.damage, struck:'', impact:d.impact});
+  ctx.db.shotBy.insert({id:row.id, who:by.key, faction:by.faction, sparing:by.sparing});
   if (!ctx.db.shotClock.roomId.find(roomId))
     ctx.db.shotClock.insert({scheduledId:0n, scheduledAt:ScheduleAt.interval(TICK_MICROS), roomId});
   return row.id;
@@ -1931,6 +2181,7 @@ function forgetShot(ctx:Context, id:bigint) {
   ctx.db.projectile.id.delete(id);
   ctx.db.flight.id.delete(id);
   for (const kind of shotKinds) kind.forget?.(ctx, id);
+  ctx.db.shotBy.id.delete(id);
 }
 
 function clearShots(ctx:Context, roomId:string) {
@@ -1949,37 +2200,36 @@ export const shootIntent = db.reducer({sequence:t.u32(), ax:t.i32(), ay:t.i32(),
     throw new SenderError('Not an active player');
   if (sequence !== actor.actionSeq + 1) return;
   ctx.db.player.identity.update({...actor,actionSeq:sequence});
-  const now = ctx.timestamp.microsSinceUnixEpoch;
-  // The drawn main-hand weapon shoots as it is; otherwise the loadout's
-  // equipment, unless the game's weapons come only from kits.
-  const weapon = wielded(ctx, actor.identity);
-  const shooter = weapon ? {...actor, equipment:weapon} : rules.kitsOnly ? undefined : actor;
-  const shot = shooter && checkShot(rules.projectile?.(shooter));
-  const aim = aimOf(ax, ay, az);
-  const m = ctx.db.motion.identity.find(actor.identity);
-  if (!actor.health || !shot || !aim || now < lease.readyAt || !m || m.roomId!==actor.roomId) return;
-  const {roomId} = actor;
-  const world = arrowWorld(ctx, roomId);
-  const eye = world.eye(m);
-  const origin:Vec = {x:m.x + aim.x*MUZZLE, y:eye + aim.y*MUZZLE, z:m.z + aim.z*MUZZLE};
-  if (shot.cooldownMicros > 0n) ctx.db.explorer.identity.update({...lease,readyAt:now+shot.cooldownMicros});
-  launchShot(ctx, {roomId, owner:actor.identity, kind:shot.kind, origin,
-    velocity:{x:aim.x*shot.speed, y:aim.y*shot.speed, z:aim.z*shot.speed}, gravity:shot.gravity,
-    end:micros(flightTime(shot)), until:0n, pierce:shot.pierce, damage:shot.damage, impact:shot.impact});
+  perform(ctx, playerCharacter(ctx, actor), {act:'shoot', ax, ay, az});
 });
 
+// What a shot with these numbers does to one target it reaches is the shot's
+// own damage, through the same path as a swing (hurt, hitCharacter). It meets
+// whom its shooter's side may shoot (character.ts mayShoot) and passes through
+// everyone else; the room's creature is on no side, so an AI spares it.
+// Shields never take one.
+function shotTargets(ctx:Context, roomId:string, by:Side, world:ReturnType<typeof arrowWorld>):Target[] {
+  const out:Target[] = [];
+  const add = (key:string, x:number, z:number, y:number) => { out.push({key, x, z, y, radius:0.4, height:BODY}); };
+  const creature = ctx.db.entity.roomId.find(roomId);
+  if (!by.sparing && creature?.health) add('creature', creature.x, creature.z, world.floor(creature.x, creature.z));
+  const feud = feudIn(ctx, roomId);
+  for (const c of charactersIn(ctx, roomId)) if (c.health && mayShoot(by, c, feud)) {
+    const {x, z} = spot(c);
+    add(c.key, x, z, feetOf(world, c));
+  }
+  return out;
+}
+
 // A bow's shot (projectile.ts kind): its shape is a point on a straight or
-// falling path (arrow.ts fly), meeting the room's creature (the only target
-// for now) and stopping in geometry (stuck) or when spent. Each hit takes
-// the shot's damage through the same path as a swing (hurt). A shooter who
-// left while it flew still has it land, with no counterattack against a
-// missing player.
+// falling path (arrow.ts fly), meeting its targets (shotTargets) and stopping
+// in geometry (stuck) or when spent. A shooter who left while it flew still
+// has it land, with no counterattack against a missing player.
 const arrowKind:ShotKind = {
   turn(ctx, shot, f, world, g) {
     const {roomId} = shot;
-    const creature = ctx.db.entity.roomId.find(roomId);
-    const targets:Target[] = creature?.health
-      ? [{key:'creature', x:creature.x, z:creature.z, y:world.floor(creature.x, creature.z), radius:0.4, height:BODY}] : [];
+    const side = sideOf(ctx, shot);
+    const targets = shotTargets(ctx, roomId, side, world);
     const shape = (w:Window):Leg => {
       // Pierce is counted by the shared lifecycle, so fly reports every target.
       const leg = fly({x:shot.x, y:shot.y, z:shot.z}, {x:shot.vx, y:shot.vy, z:shot.vz}, shot.gravity,
@@ -1987,12 +2237,16 @@ const arrowKind:ShotKind = {
       return {contacts:leg.hits,
         stop:leg.stop === undefined ? undefined : {at:micros(leg.stop), reason:leg.reason!, stuck:leg.reason === 'wall'}};
     };
-    const shooter = ctx.db.player.identity.find(shot.owner) ?? undefined;
     const resolve = ({key}:Contact):Resolution => {
-      const current = ctx.db.entity.roomId.find(roomId);
-      if (key==='creature' && current?.health)
-        hurt(ctx, current, Math.max(0, current.health - f.damage), shooter, g,
-          {impact:f.impact, cause:'shot', weapon:shot.kind, from:{x:current.x - shot.vx, z:current.z - shot.vz}});
+      const by = (x:number, z:number):HitBy =>
+        ({who:side.key, impact:f.impact, cause:'shot', weapon:shot.kind, from:{x:x - shot.vx, z:z - shot.vz}});
+      if (key==='creature') {
+        const current = ctx.db.entity.roomId.find(roomId);
+        if (current?.health) hurt(ctx, current, Math.max(0, current.health - f.damage), playerOf(ctx, side.key), g, by(current.x, current.z));
+      } else {
+        const c = characterOf(ctx, key);
+        if (c?.health) hitCharacter(ctx, c, f.damage, g, by(c.x, c.z));
+      }
       return 'counted';
     };
     return {shape, resolve};
@@ -2045,4 +2299,215 @@ export const hitStatesInMyRoom = db.view({name:'hit_states_in_my_room', public:t
     const self = ctx.db.player.identity.find(ctx.sender);
     if (!self) return [];
     return [...ctx.db.hitState.iter()].filter(h=>h.roomId===self.roomId).map(({until:_, ...h})=>h);
+  });
+
+// ---- Rival camps (camps.ts) ----
+// The first policy over characters. The world pack says where each camp
+// stands, who its enemies are, what a wave is and how often one leaves; the
+// server decides who spawns, whose side they are on and whom they go after
+// (think). What they then do is what any character does: think only returns
+// intents, and perform() carries them out.
+
+// How often a room's camps are looked at, and the walking ticks in between.
+const CAMP_TICK = 100_000n;
+const WALK_TICKS = Number(CAMP_TICK / TICK_MICROS);
+type Mind = NonNullable<ReturnType<Context['db']['campUnit']['key']['find']>>;
+
+for (const c of camps) for (const u of c.wave)
+  if (!rules.sweepHit && !checkShot(rules.projectile?.({...origin, equipment:u.equipment})))
+    throw Error('Camp ' + c.name + ': ' + u.creature + ' needs the game\'s sweepHit, or equipment that shoots');
+
+const chunkAt = (roomId:string, c:Cell) => roomId+':'+Math.floor(c.x/size)+':'+Math.floor(c.z/size);
+
+// A character went down: its faction turns on the player who landed the blow,
+// and only it does.
+function fallen(ctx:Context, c:Actor, by:string) {
+  if (!c.faction || !by.startsWith('player:')) return;
+  const key = grudgeKey(c.roomId, c.faction, by);
+  if (!ctx.db.grudge.key.find(key)) ctx.db.grudge.insert({key, roomId:c.roomId, faction:c.faction, who:by});
+}
+
+// Grudges against players who can no longer come back to where they left are
+// let go, and so is their own faction, so a busy room doesn't collect them.
+function forgetGrudges(ctx:Context, roomId:string) {
+  if (!Number(ctx.db.grudge.count()) && !Number(ctx.db.allegiance.count())) return;
+  const known = new Set([...inRoom(ctx, roomId), ...[...ctx.db.lastTile.iter()].filter(p=>p.roomId===roomId)].map(p=>playerKey(p.identity)));
+  for (const g of [...ctx.db.grudge.iter()])
+    if (g.roomId===roomId && !known.has(g.who)) ctx.db.grudge.key.delete(g.key);
+  for (const a of [...ctx.db.allegiance.iter()])
+    if (a.roomId===roomId && a.key.startsWith('player:') && !known.has(a.key)) ctx.db.allegiance.key.delete(a.key);
+}
+
+// A fresh room or a new world: nobody out, no grudges, every camp's clock anew.
+function clearCamps(ctx:Context, roomId:string) {
+  for (const u of [...ctx.db.campUnit.iter()]) if (u.roomId===roomId) dropNpc(ctx, u.key);
+  for (const c of [...ctx.db.camp.iter()]) if (c.roomId===roomId) ctx.db.camp.key.delete(c.key);
+  for (const g of [...ctx.db.grudge.iter()]) if (g.roomId===roomId) ctx.db.grudge.key.delete(g.key);
+  ctx.db.campClock.roomId.delete(roomId);
+}
+
+// The camps' clock runs only while a live player is in the room, so an empty
+// room, or one whose players are all down, sends nobody out.
+function syncCamps(ctx:Context, roomId:string) {
+  if (!camps.length) return;
+  const running = ctx.db.campClock.roomId.find(roomId);
+  const needed = inRoom(ctx, roomId).some(p=>p.health>0);
+  if (running && !needed) ctx.db.campClock.roomId.delete(roomId);
+  if (!running && needed) ctx.db.campClock.insert({roomId, scheduledId:0n, scheduledAt:ScheduleAt.interval(CAMP_TICK)});
+}
+
+// One look at a room's camps: clear away their dead, send out any wave that is
+// due, then let every member make up its mind and do it.
+export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowType}, (ctx,{clock}) => {
+  if (ctx.connectionId !== null || !ctx.sender.isEqual(ctx.databaseIdentity))
+    throw new SenderError('server timer only');
+  const {roomId} = clock;
+  if (ctx.db.campClock.roomId.find(roomId)?.scheduledId !== clock.scheduledId) return;
+  if (!inRoom(ctx, roomId).some(p=>p.health>0)) return;
+  const units = () => [...ctx.db.campUnit.iter()].filter(u=>u.roomId===roomId).sort((a,b)=>a.key<b.key ? -1 : a.key>b.key ? 1 : 0);
+  // The dead lie where they fell until a swing they had released has landed,
+  // as a downed player's does.
+  const flying = new Set([...ctx.db.crescent.iter()].filter(c=>!ctx.db.projectile.id.find(c.id)?.stopped)
+    .map(c=>ctx.db.shotBy.id.find(c.id)?.who));
+  for (const u of units()) if (!ctx.db.npc.key.find(u.key)?.health && !flying.has(npcKey(u.key))) dropNpc(ctx, u.key);
+  const scene = sceneOf(ctx, roomId);
+  sendWaves(ctx, roomId, scene);
+  for (const u of units()) {
+    const c = characterOf(ctx, npcKey(u.key));
+    if (!c?.health) continue;
+    for (const intent of think(ctx, c, u, scene)) perform(ctx, characterOf(ctx, c.key)!, intent, scene);
+  }
+});
+
+// Where a camp's NPC may head: open ground outside towers that nobody stands
+// on or is walking to. A choice of theirs, not a rule: characters can walk
+// past each other, and a crowd that spreads out reads better.
+function freeCells(ctx:Context, roomId:string, scene:Scene, self = '') {
+  const taken = new Set(charactersIn(ctx, roomId).filter(c=>c.key !== self).map(c=>c.x+','+c.z));
+  for (const u of ctx.db.campUnit.iter())
+    if (u.roomId===roomId && npcKey(u.key) !== self && ctx.db.npc.key.find(u.key)?.health) taken.add(u.wx+','+u.wz);
+  return (x:number, z:number) => !taken.has(x+','+z) && !scene.solid(x, z) && !scene.columns(x, z);
+}
+
+// Send out each wave that is due, up to the camp's cap of living members. A
+// camp whose ground isn't loaded waits until it is; waves never add up.
+function sendWaves(ctx:Context, roomId:string, scene:Scene) {
+  const now = ctx.timestamp.microsSinceUnixEpoch;
+  for (const {camp:def, structure, muster} of campSites(seedFor(roomId, ctx.db.room.roomId.find(roomId)?.seedIndex ?? 0))) {
+    const key = roomId+'/'+def.name;
+    const row = ctx.db.camp.key.find(key) ??
+      ctx.db.camp.insert({key, roomId, name:def.name, nextAt:now + micros(def.first ?? def.every), sent:0});
+    if (now < row.nextAt || !muster.every(m=>ctx.db.chunk.key.find(chunkAt(roomId, m)))) continue;
+    const living = [...ctx.db.campUnit.iter()].filter(u=>u.roomId===roomId && u.camp===def.name && ctx.db.npc.key.find(u.key)?.health).length;
+    let {sent} = row;
+    for (const [i, unit] of nextWave(def, living).entries()) {
+      const at = openNear(muster[i % muster.length], freeCells(ctx, roomId, scene));
+      if (at) sendOut(ctx, roomId, {def, unit, structure}, 'camp:'+def.name+'#'+(++sent), at);
+    }
+    ctx.db.camp.key.update({...row, nextAt:now + micros(def.every), sent});
+  }
+}
+
+// One new member of a camp: an NPC with a body, its camp for a faction, and a
+// mind to go after its foes.
+function sendOut(ctx:Context, roomId:string, {def, unit, structure}:{def:(typeof camps)[number], unit:WaveUnit, structure:number}, spawn:string, at:Cell) {
+  const key = roomId+'/'+spawn;
+  ctx.db.npc.insert({key, roomId, spawn, chunk:chunkAt(roomId, at), creature:unit.creature, stance:'neutral',
+    structure, x:at.x, z:at.z, health:unit.health ?? 1, revision:1});
+  ctx.db.npcBody.insert({key, roomId, x:at.x, z:at.z, y:0, vy:0, crouch:false, grip:0, readyAt:0n, downUntil:0n,
+    equipment:unit.equipment, side:''});
+  ctx.db.allegiance.insert({key:npcKey(key), roomId, faction:def.name});
+  ctx.db.campUnit.insert({key, roomId, camp:def.name, kind:def.wave.indexOf(unit), foe:'', fx:0, fz:1, wx:at.x, wz:at.z, thinkAt:0n});
+}
+
+// What a camp's NPC wants to do now: go after its nearest foe, whoever of the
+// room's characters that is; in reach, attack; else walk on the way there. It
+// stands while it winds up, recovers or reels from a hit, and when there is
+// nobody to fight. Only this decides; none of it moves or hurts anyone.
+function think(ctx:Context, c:Actor, u:Mind, scene:Scene):Intent[] {
+  const unit = camps.find(d=>d.name===u.camp)?.wave[u.kind];
+  if (!unit || !c.body || reactionOf(ctx, c.key) !== 'normal' || pendingAttack(ctx, c.key)) return [];
+  const now = ctx.timestamp.microsSinceUnixEpoch, here = spot(c), {world} = scene;
+  const mind = (change:Partial<Mind>) => {
+    const next = {...u, ...change};
+    if ((Object.keys(next) as (keyof Mind)[]).some(k=>next[k] !== u[k])) ctx.db.campUnit.key.update(next);
+  };
+  const feud = feudIn(ctx, c.roomId);
+  const foe = nearest(here, charactersIn(ctx, c.roomId).filter(o=>o.health && relation(c, o, feud) === 'foe')
+    .map(o=>({key:o.key, ...spot(o), feet:feetOf(world, o)})));
+  if (!foe) { mind({foe:''}); return []; }
+  const facing = toward(here, foe) ?? {x:u.fx, z:u.fz};
+  const attack = attackOn(ctx, c, foe, facing, world);
+  if (attack || now < c.readyAt) {
+    mind({foe:foe.key, fx:facing.x, fz:facing.z});
+    return attack && now >= c.readyAt + micros(unit.rest ?? 0) ? [attack] : [];
+  }
+  // On its way: from cell centre to cell centre, looking for the way again at
+  // each. Knocked off it, or not getting there, it starts again from the
+  // centre of the cell it is in.
+  let to = {x:u.wx, z:u.wz}, {thinkAt} = u;
+  if (Math.abs(to.x-c.x) + Math.abs(to.z-c.z) > 1 || now >= thinkAt) to = {x:c.x, z:c.z};
+  if (Math.hypot(to.x-here.x, to.z-here.z) < 0.02) {
+    const next = stepToward(c, {x:cellOf(foe.x), z:cellOf(foe.z)}, freeCells(ctx, c.roomId, scene, c.key));
+    if (!next) { mind({foe:foe.key, fx:facing.x, fz:facing.z, wx:to.x, wz:to.z}); return []; }
+    to = next;
+  }
+  if (to.x !== u.wx || to.z !== u.wz || now >= thinkAt) thinkAt = now + ARRIVE;
+  const way = toward(here, to)!, left = Math.hypot(to.x-here.x, to.z-here.z) / STEP;
+  mind({foe:foe.key, fx:way.x, fz:way.z, wx:to.x, wz:to.z, thinkAt});
+  const speed = unit.pace ?? 1, walk:Intent[] = [];
+  for (let i=0; i<WALK_TICKS && left - i*speed > 1e-6; i++) {
+    const share = Math.min(speed, left - i*speed) * INPUT_SCALE;
+    walk.push({act:'walk', mx:Math.round(way.x*share), mz:Math.round(way.z*share)});
+  }
+  return walk;
+}
+// How long it gives itself to reach the next cell.
+const ARRIVE = 3_000_000n;
+
+const toward = (a:{x:number, z:number}, b:{x:number, z:number}) => {
+  const d = Math.hypot(b.x-a.x, b.z-a.z);
+  return d > 1e-6 ? {x:(b.x-a.x)/d, z:(b.z-a.z)/d} : undefined;
+};
+const AIM = 1_000_000;
+
+// The attack that would reach a foe who stays put, from where it stands, with
+// what is in its hands; undefined when none would. A shot goes from its eye at
+// the foe's chest, raised for the drop on the way there, if that flight, flown
+// ahead of time as the shot itself will be (arrow.ts fly), reaches them. A
+// swing needs them within its reach, on its floor and with nothing solid
+// between.
+function attackOn(ctx:Context, c:Actor, foe:{key:string, x:number, z:number, feet:number}, facing:{x:number, z:number},
+    world:ReturnType<typeof arrowWorld>):Intent | undefined {
+  const here = spot(c), dx = foe.x-here.x, dz = foe.z-here.z, hand = handOf(ctx, c), shot = shotFrom(c, hand);
+  if (shot && c.body) {
+    const dy = foe.feet + BODY*CHEST - world.eye(c.body), t = Math.hypot(dx, dy, dz) / shot.speed;
+    const up = dy + shot.gravity*t*t/2, len = Math.hypot(dx, up, dz);
+    if (len < 1e-6) return;
+    const [ax, ay, az] = [dx, up, dz].map(v=>Math.round(v/len*AIM)), aim = aimOf(ax, ay, az)!, end = flightTime(shot);
+    const leg = fly(muzzle(c.body, aim, world), {x:aim.x*shot.speed, y:aim.y*shot.speed, z:aim.z*shot.speed}, shot.gravity,
+      0, end, end, world.solid, [{key:foe.key, x:foe.x, z:foe.z, y:foe.feet, radius:0.4, height:BODY}], new Set(), 1);
+    return leg.hits.length ? {act:'shoot', ax, ay, az} : undefined;
+  }
+  const distance = Math.hypot(dx, dz), feet = feetOf(world, c), way = toward(here, foe);
+  if (!hand.weapon || distance > sweepRules.reach || Math.abs(foe.feet-feet) >= BODY) return;
+  if (way && clearFrom(world, here, feet + BODY*CHEST)(way.x, way.z, distance) < distance) return;
+  return {act:'swing', ax:Math.round(facing.x*AIM), az:Math.round(facing.z*AIM), press:true};
+}
+
+// Sender-scoped: where each NPC in my room that walks really stands, between
+// cell centres and, y, above the ground, as motion_in_my_room has the players;
+// its faction, whom it is after ('npc:KEY', 'player:HEX' or '') and the way it
+// faces, by npc row key.
+const npcMotionRow = () => ({key:t.string().primaryKey(), roomId:t.string(), x:t.f64(), z:t.f64(), y:t.f64(),
+  faction:t.string(), foe:t.string(), fx:t.f64(), fz:t.f64()});
+export const npcMotionInMyRoom = db.view({name:'npc_motion_in_my_room', public:true},
+  t.array(t.row('NpcMotion', npcMotionRow())), ctx => {
+    const self = ctx.db.player.identity.find(ctx.sender);
+    if (!self) return [];
+    return [...ctx.db.npcBody.iter()].filter(b=>b.roomId===self.roomId).map(({key, roomId, x, z, y})=>{
+      const u = ctx.db.campUnit.key.find(key);
+      return {key, roomId, x, z, y, faction:ctx.db.allegiance.key.find('npc:'+key)?.faction ?? '',
+        foe:u?.foe ?? '', fx:u?.fx ?? 0, fz:u?.fz ?? 1};
+    });
   });

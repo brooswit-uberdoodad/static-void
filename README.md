@@ -85,8 +85,12 @@ too when the set has a kind for them: `npc:` and the spawn list's creature name
 (`npc:trader`) for that creature's own look, else `npc` for every NPC. The
 kind's rig, worn items and held items are that NPC's look; it plays hurt and
 the reactions the server rolls for it, and faces the viewer while it stands
-still. What NPCs do stays on the server. A set with neither kind, or a game
-that never calls Install, keeps the plain block tinted by stance.
+still. An NPC that walks (a [rival camp's](network/world/README.md#rival-camps))
+is drawn between its reported positions as players are, faces where the server
+says and plays its swings and shots. What NPCs do stays on the server, where
+players and NPCs are [the same characters](network/world/README.md#characters).
+A set with neither kind, or a game that never calls Install, keeps the plain
+block tinted by stance.
 `tools/world/CharacterLookCheck.cs` checks these rules.
 
 ## Develop against a local package

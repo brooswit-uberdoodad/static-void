@@ -6,12 +6,13 @@
 import { PerlinTerrain, heights, type HeightField } from './terrain';
 import { catalog, hash } from './catalog';
 import { world as data } from './worlddata';
-import { type Placement, plan, transform } from './structures';
+import { type Placement, plan, transform, landmarks, stands } from './structures';
 import { compile, type WorldPack } from './pack';
 import { layout, type Layout } from './building';
 import { towerLayout, type Tower, type Shape } from './tower';
 import { type Span, SLAB, floors, climbFaces } from './walk';
 import { spawnsOf, type Spawn } from './spawns';
+import { type CampDef } from './camps';
 
 export const size = 32;
 export const maxPlayers = 4;
@@ -197,6 +198,26 @@ export function materialize(roomId:string, seed:number, cx:number, cz:number) {
   // Old worlds keep their exact payload: cubes appear only when there are some.
   return JSON.stringify({format:catalog.format,catalog:hash,roomId,seed,cx,cz,
     heights:heights(shaped,cx,cz,size),tiles,regions,...(cubes.length ? {cubes} : {})});
+}
+
+// The world pack's camps (camps.ts), and where each stands on a seed: the cells
+// its waves muster on, in the world, and its structure's id. The spot depends
+// only on the seed, so it is known before any of its chunks are loaded.
+export const camps:readonly CampDef[] = world.pack.camps ?? [];
+export type CampSite = {camp:CampDef, structure:number, muster:{x:number, z:number}[]};
+const sites = new Map<number, CampSite[]>();
+export function campSites(seed:number):CampSite[] {
+  let list = sites.get(seed);
+  if (list) return list;
+  list = [];
+  const spots = camps.length ? landmarks(seed, terrain(seed), world.roots) : [];
+  for (const camp of camps) {
+    const p = spots.find(p => world.byId.get(p.id)!.name === camp.structure)!;
+    if (stands(p, spots)) list.push({camp, structure:p.id, muster:camp.muster.map(m => transform(p, m.x, m.z))});
+  }
+  if (sites.size >= 16) sites.delete(sites.keys().next().value!);
+  sites.set(seed, list);
+  return list;
 }
 
 export type Position = {roomId:string, x:number, z:number};

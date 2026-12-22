@@ -1,0 +1,97 @@
+// Characters: everyone who walks and fights, a player and an NPC alike. This
+// file is the model they share and the rules about them that need no tables;
+// index.ts keeps the rows and does what an intent asks (perform).
+//
+// Three things stay apart:
+//   state and execution   What a character is (Character) and what it does:
+//                         walking and collision (walk.ts), swings and shots
+//                         (sweep.ts, arrow.ts, projectile.ts), hits and
+//                         reactions (impact.ts), and what is in its hands
+//                         (items.ts). One implementation for everyone.
+//   intents               What it wants to do next (Intent). A person's client
+//                         sends theirs through the reducers, which check the
+//                         connection, the sequence and the time budget; an AI
+//                         (index.ts think) makes them on the server. Both go
+//                         to the same perform().
+//   policy                Whose side it is on, who spawns and whom an AI goes
+//                         after (camps.ts). A faction is a name that any
+//                         character may carry.
+//
+// Pure: no imports.
+
+/** Where a character's body is (walk.ts Walker), whoever moves it. */
+export type Body = {x:number, z:number, y:number, vy:number, crouch:boolean, grip:number};
+
+export type Character = {
+  /** 'player:HEX' or 'npc:KEY': the name attack, strike and hit rows call it by. */
+  key:string;
+  kind:'player' | 'npc';
+  roomId:string;
+  /** What the game calls it: an NPC's creature, a player's equipment. */
+  name:string;
+  /** An NPC's stance (friendly, neutral or hostile), or 'player'. */
+  stance:string;
+  /** The cell it is in. */
+  x:number; z:number;
+  health:number;
+  /** Undefined for an NPC that keeps to its post (a spawn list's), which
+   * nothing moves: it stands on its cell. */
+  body?:Body;
+  /** Server clock: no new attack before readyAt, no walking before downUntil. */
+  readyAt:bigint; downUntil:bigint;
+  /** '' for none. */
+  faction:string;
+  /** Its attacks pass through whoever it isn't at odds with. True for an AI:
+   * only a person may pick a fight with a neutral. */
+  sparing:boolean;
+};
+
+/** What a character wants to do now. Aims are in world axes, up to 1000000 on
+ * each. mx and mz are up to walk.ts INPUT_SCALE, which is full speed. */
+export type Intent =
+  /** One tick of walking. bits: jump, crouch, mantle (walk.ts); without them
+   * it only walks. */
+  | {act:'walk', mx:number, mz:number, bits?:number}
+  /** Swing the weapon in hand. press: wind up first, whatever its timing. */
+  | {act:'swing', ax:number, az:number, strafe?:number, press?:boolean}
+  /** Shoot with what is in hand. */
+  | {act:'shoot', ax:number, ay:number, az:number};
+
+/** Whom an attack comes from: all of it that a hit needs, kept apart from the
+ * character so a shot still lands as theirs once they have gone. */
+export type Side = {key:string, faction:string, sparing:boolean};
+
+/** The quarrels there are: enemies says whether two factions are at war,
+ * grudge whether a faction has turned on one character. */
+export type Feud = {enemies(a:string, b:string):boolean, grudge(faction:string, key:string):boolean};
+export type Relation = 'ally' | 'neutral' | 'foe';
+
+/** How two characters stand to each other. A grudge comes before a shared
+ * faction; without a faction on both sides nobody else is an ally or a foe. */
+export function relation(a:{key:string, faction:string}, b:{key:string, faction:string}, feud:Feud):Relation {
+  if (a.key === b.key) return 'ally';
+  if ((a.faction && feud.grudge(a.faction, b.key)) || (b.faction && feud.grudge(b.faction, a.key))) return 'foe';
+  if (!a.faction || !b.faction) return 'neutral';
+  return a.faction === b.faction ? 'ally' : feud.enemies(a.faction, b.faction) ? 'foe' : 'neutral';
+}
+
+/** Whether a swing may land on a character: never on an ally, always on a foe,
+ * and on a neutral unless the swinger spares them. What it then does is the
+ * game's sweepHit, asked the same way whoever swings. */
+export function mayStrike(by:Side, target:Character, feud:Feud):boolean {
+  const r = relation(by, target, feud);
+  return r === 'foe' || (r === 'neutral' && !by.sparing);
+}
+
+/** Whether a shot may land: as a swing may, except that it also passes through
+ * a friendly NPC and any player its shooter has no quarrel with. */
+export function mayShoot(by:Side, target:Character, feud:Feud):boolean {
+  return mayStrike(by, target, feud) &&
+    (relation(by, target, feud) === 'foe' || (target.kind === 'npc' && target.stance !== 'friendly'));
+}
+
+/** Whether it can walk at all now. */
+export const canWalk = (c:Character, now:bigint) => c.health > 0 && c.downUntil <= now;
+
+/** Where it stands, between cell centres when it has a body. */
+export const spot = (c:Character):{x:number, z:number} => c.body ? {x:c.body.x, z:c.body.z} : {x:c.x, z:c.z};
