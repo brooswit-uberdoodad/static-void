@@ -6,7 +6,7 @@
 // Heights here are world heights, as the client draws them: the terrain's own
 // height on open ground, a tower's cube heights inside a tower. x east, z
 // north, y up, one cell per unit, times in seconds since launch.
-import {topOf, cellOf, reseat, BODY, CROUCH, type Columns} from './walk';
+import {topOf, cellOf, reseat, BODY, heightOf, type Columns} from './walk';
 
 export type Vec = {x:number, y:number, z:number};
 
@@ -67,7 +67,7 @@ export const EYE = 1.5, MUZZLE = 0.35;
 export function eyeOf(columns:Columns, ground:(x:number, z:number) => number|undefined,
     m:{x:number, z:number, y:number, vy:number, crouch:boolean, grip?:number}) {
   const col = columns(cellOf(m.x), cellOf(m.z));
-  const h = m.crouch ? CROUCH : BODY;
+  const h = heightOf(m);
   const feet = !col ? (ground(m.x, m.z) ?? 0) + m.y : m.vy !== 0 || m.grip ? m.y : reseat(columns, m.x, m.z, m.y, h);
   return feet + EYE * h / BODY;
 }

@@ -61,9 +61,15 @@ namespace StaticVoid
         public StaticVoidMotionState[] rows;
     }
 
-    /// One NPC a world pack's spawn list placed in a structure. The server owns
-    /// it; key stays the same for that spawn point in every session on the same
-    /// seed. creature is the game's own name; stance is friendly, neutral or hostile.
+    /// One NPC in the room: placed in a structure by a world pack's spawn list,
+    /// or sent out by one of its camps. The server owns it; key stays the same
+    /// for a spawn point in every session on the same seed. creature is the
+    /// game's own name; stance is friendly, neutral or hostile. One that walks
+    /// (walks) is a character like a player: px, pz and y are where it really
+    /// is, as StaticVoidMotionState has players (x, z is the cell that is in),
+    /// fx, fz the way it faces, unit length, faction whose side it is on and
+    /// foe whom it is after: "npc:KEY", "player:IDENTITY" or empty. For one that
+    /// keeps to its post these are empty and zero.
     [Serializable]
     public struct StaticVoidNpcState
     {
@@ -73,6 +79,9 @@ namespace StaticVoid
         public string stance;
         public int x, z;
         public uint health, revision;
+        public bool walks;
+        public double px, pz, y, fx, fz;
+        public string faction, foe;
     }
 
     [Serializable]
@@ -227,8 +236,9 @@ namespace StaticVoid
     /// focus, a buffered press let go). delay: how long, in
     /// microseconds, until the wind-up begins (a press buffered during the
     /// last swing's recovery waits that long); windup: the wind-up's length in
-    /// microseconds; side: "rl" or "lr", the way the swing will go; arc: its
-    /// width in degrees. seq goes up with each new attack.
+    /// microseconds; side: "rl" or "lr", the way the swing will go, or "shot"
+    /// for an NPC that shoots; arc: its width in degrees (0 for a shot). seq
+    /// goes up with each new attack.
     [Serializable]
     public struct StaticVoidAttack
     {

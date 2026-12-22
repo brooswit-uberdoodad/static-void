@@ -52,7 +52,9 @@ chunks loaded around the room's players.
   with `actionIntent`. The server flies the shot on a room clock
   (`arrow.ts`): it hits targets in travel order, up to `pierce + 1` different
   ones (0 by default), and stops at the first solid ground, wall or tower
-  cube, or at its range. A hit wounds the creature exactly as a primary
+  cube, or at its range. A player or NPC is as tall a target as its pose
+  (1.8 cells, 0.9 crouched), so a crouch lets a high shot pass over; the
+  creature is always 1.8. A hit wounds the creature exactly as a primary
   action does. A shot in a wall or the ground stays visible for 3 s; others
   go after 0.3 s. View `projectiles_in_my_room` sends launch point, velocity,
   gravity, the flight time at which it stopped (0 while flying) and `until`,
@@ -245,6 +247,53 @@ chunks loaded around the room's players.
   node network/test-move-refusal.mjs WORLD_BUILD OVERLAY` drives the emitted Unity
   adapter against these reducers, walks the host to a blocked cell, and checks
   that the same host stays and then moves. Its onError disconnects, as Unity does.
+
+## Characters
+
+A player and an NPC are both characters (`character.ts`), with one
+implementation of what a character does. Three things stay apart:
+
+* **State and execution.** A `Character` has a body, health, clocks for when it
+  may act and walk, and a faction. `perform` in `index.ts` is the only place
+  anyone walks (`walk.ts`, with its collision, stairs, jumps and climbs),
+  swings (wind-up, strike, crescent, recovery) or shoots; `hitCharacter` is the
+  only place one loses health, reacts, is knocked back or goes down.
+* **Intents.** `walk`, `swing` and `shoot` say what a character wants next. A
+  person's come through the reducers, which check what only a person has: the
+  connection, the input's order and the time budget. An AI's come from
+  `think` on the server. Neither moves or hurts anyone by itself.
+* **Policy.** Who spawns, whom an AI goes after, and factions. A faction is a
+  name on any character, a player too (the private `allegiance` table). The
+  same faction are allies, factions at war and grudges make foes, anyone else is
+  neutral. No attack lands on an ally. An AI's lands only on foes; a player's
+  swing may also hit a neutral, and their arrows a neutral NPC, as before.
+
+The tables, saves and views that clients know are as they were: `playerCharacter`
+and `npcCharacter` read a character from its rows, and `saveBody`, `saveHealth`
+and `delay` write it back. An NPC that walks has a private `npc_body` row and
+shows in `npc_motion_in_my_room`. `by` in `hit_state`, `strikes` and `blocks`
+is the player's identity, or `npc:KEY`. A knock back never ends on a cell a
+living NPC stands on.
+
+`NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/character.test.cjs` gives a
+player, through the reducers, and a camp's NPC the same intents from the same
+start and compares every tick: walking through a tower, and swings and shots
+for each pairing of player and NPC with every reaction, then factions.
+
+What still differs, and isn't solved yet:
+
+* The room's one creature is not a character. It has its own rows, health,
+  counterattack and turn clock, and only players can fight it.
+* NPCs from a spawn list have no body, so nothing moves them or knocks them
+  back. They are hit like anyone else.
+* An NPC's equipment is a name whose numbers come from the item with that
+  equipment. It has no items, kits or shield, so it can't guard or change weapon.
+* Bash works for players only, and only on the creature.
+* `swing`, `block` and `guard` rows are keyed by identity, so an NPC's swing
+  shows as its attack row instead.
+* The older one-cell steps (`moveIntent`, `moveIntentV1`) are for players only
+  and don't go through `perform`.
+* Nothing sets a player's faction yet; only the tests do.
 
 ## Items and weapon kits
 
@@ -629,15 +678,69 @@ tinted by stance (`StaticVoidReplicatedMovement`), shown only once its ground
 has loaded locally. A character set with a kind named `npc:` plus the creature
 (`npc:knight`) draws that creature as a rigged character instead;
 `StaticVoidRoomSession.Npcs` and `NpcsChanged` give a game the rows to draw its
-own. This pass only places
-them: NPCs don't move, block walking or fight yet, and a defeated NPC would
-come back when its chunk loads again.
+own. NPCs from a spawn list only stand where they were placed, and a defeated
+one would come back when its chunk loads again; the ones that walk and fight
+belong to camps, below. No NPC blocks a player's walking.
 
 `NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/spawns.test.cjs
 [--world F --catalog F]` checks the list and point rules, the weighted rolls,
 one owner per point, the same spawns in any load order and along different
 routes, and the server's rows and view per room, across a world switch and
 when everyone leaves.
+
+### Rival camps
+
+`camps` in the world pack (up to 8) names groups that send out NPCs and fight
+each other. All of it is data, checked as the module loads (`camps.ts`):
+
+* `name`, and `structure`: a root structure with a `landmark` ring, one per
+  camp, so each camp stands exactly once per world at a seeded spot. Landmarks
+  that would overlap an earlier one take another seeded spot on their ring; a
+  world with a single landmark is laid out as before.
+* `enemies`: the camps it fights on sight; naming one side is enough. A camp is
+  neutral to everyone else, players included.
+* `muster`: where a wave appears, in the structure's own cells (the nearest
+  open cell when somebody stands there).
+* `wave`: up to 8 kinds of `{creature, equipment, count}`, with optional
+  `health` (default 1), `pace` (0.1 to 1, its share of a player's walking
+  speed, default 1) and `rest` (seconds it waits after its weapon has
+  recovered, default 0). `equipment` is what the game's rules know: a kind whose
+  equipment makes a `projectile` is an archer, any other swings by `sweepHit`
+  with that weapon's Pierce, Cleave, Impact and timing.
+* `first` and `every`: seconds until the first wave and between waves. `cap`
+  (1 to 32): the most living members a camp keeps in a room; a wave only fills
+  up to it, one of each kind in turn. Waves are only sent while a living player
+  is in the room and the camp's ground is loaded, and never add up.
+
+A camp is a faction, and only policy: its members are
+[characters](#characters), and everything they do goes the way a player's
+walking and fighting goes. What is a camp's own is deciding (`index.ts campTurn`
+and `think`, ten times a second): each member picks the nearest living foe in
+its room, a character of an enemy faction or one its camp has turned on. In
+reach it wants to attack, else to walk on, from cell centre to cell centre
+round anything solid or occupied; with no foe it stands. A fighter swings where
+its wind-up faced, so stepping away dodges it; an archer only shoots when the
+flight would reach. Its attacks pass through anyone its camp isn't fighting.
+Members keep out of towers.
+
+A player who lands the killing blow on a member, with a swing or a shot, turns
+that camp, and only that camp, on themselves: every member out now and every
+one it sends later, until the room is hosted afresh or moves to a new world.
+Wounding one, or finishing it as another camp's NPC, turns nobody. Players'
+arrows hit any NPC whose stance isn't `friendly`.
+
+`npc_motion_in_my_room` shows the room where each member really stands between
+cells, as `motion_in_my_room` has players, its faction, the foe it is after and
+the way it faces. A member keeps an ordinary `npcs_in_my_room` row (spawn
+`camp:NAME#N`, stance `neutral`); its weapon, clock, the camps' own clocks and
+their grudges stay private. In `strikes` and `blocks`, `by` is `npc:KEY` for a
+member's swing, which has no `swings` row: clients draw its crescent at the
+default arc.
+
+`NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/camps.test.cjs` checks
+the pack rules, waves and pathing, then two regressions on the real reducers:
+the two camps fighting while a player stands by, and a player's killing blow by
+sword and by arrow with the wave cap.
 
 ## Build and inspect
 

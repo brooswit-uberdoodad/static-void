@@ -10,6 +10,8 @@ export interface Rule {
   children?: {rule: Rule, x: number, z: number, turns?: number}[];
   // A root placed once per world, at a seeded spot on the square ring this many
   // cells from the origin. It skips rarity and terrain tests and wins overlaps.
+  // Landmarks keep clear of each other: in id order, one whose spot is taken
+  // tries further seeded spots on its ring.
   landmark?: {min: number, max: number};
 }
 
@@ -101,11 +103,12 @@ function higher(a: Placement, b: Placement): boolean {
   return a.z < b.z;
 }
 
-// The one anchor of a landmark root: a seeded cell on the square ring at a
-// seeded distance from the origin. Same seed, same spot, whichever chunk asks.
-function landmark(seed: number, field: HeightField, rule: Rule): Placement {
+// One possible anchor of a landmark root: a seeded cell on the square ring at
+// a seeded distance from the origin. Same seed, same spot, whichever chunk asks.
+function landmark(seed: number, field: HeightField, rule: Rule, attempt: number): Placement {
   const {min, max} = rule.landmark!;
-  const roll = mix(seed, 0x4c4d, rule.id, 5);
+  const first = mix(seed, 0x4c4d, rule.id, 5);
+  const roll = attempt ? mix(first, attempt, 0, 6) : first;
   const d = min + (mix(roll, 0, 0, 1) >>> 0) % (max - min + 1);
   const t = (mix(roll, 0, 0, 2) >>> 0) % (2 * d + 1) - d;
   const side = (mix(roll, 0, 0, 3) >>> 0) & 3;
@@ -113,6 +116,25 @@ function landmark(seed: number, field: HeightField, rule: Rule): Placement {
   return {id: rule.id, x, z, height: field.sample(x, z), turns: roll & 3, depth: 0, seed: roll,
     radius: rule.radius, landmark: true};
 }
+
+// Where a world's landmarks stand, in id order. Each takes the first of its
+// seeded spots clear of the ones before it, so a world with one landmark, or
+// whose landmarks never met, is unchanged. A ring too crowded for that keeps
+// its first spot, and the usual overlap rule decides (plan).
+const landmarkTries = 64;
+export function landmarks(seed: number, field: HeightField, rules: Rule[]): Placement[] {
+  const out: Placement[] = [];
+  for (const rule of rules.filter(r => r.landmark).sort((a, b) => a.id - b.id)) {
+    const first = landmark(seed, field, rule, 0);
+    let p = first;
+    for (let i = 1; i < landmarkTries && out.some(o => overlaps(o, p)); i++) p = landmark(seed, field, rule, i);
+    out.push(out.some(o => overlaps(o, p)) ? first : p);
+  }
+  return out;
+}
+/** Whether plan builds this landmark: none that outranks it is in its way. */
+export const stands = (p: Placement, all: Placement[]): boolean =>
+  !all.some(o => higher(o, p) && overlaps(o, p));
 
 // A plan owns roots by half-open anchor coordinates, and all their descendants,
 // even across edges. No generated neighbour or prior load order is an input.
@@ -132,9 +154,7 @@ export function plan(seed: number, field: HeightField, cx: number, cz: number, s
   const nearby: Placement[] = [];
   const owned: Placement[] = [];
   const clear = (p: Placement) => Math.max(Math.abs(p.x), Math.abs(p.z)) - p.radius > keepOut;
-  for (const rule of roots) {
-    if (!rule.landmark) continue;
-    const p = landmark(seed, field, rule);
+  for (const p of landmarks(seed, field, roots)) {
     const i = Math.floor(p.x / size), j = Math.floor(p.z / size);
     if (Math.abs(i - cx) > halo || Math.abs(j - cz) > halo) continue;
     nearby.push(p);

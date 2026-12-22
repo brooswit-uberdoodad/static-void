@@ -1,11 +1,12 @@
 // A game's world data pack, checked once when the module loads. The game
 // supplies it at build time (STATIC_VOID_WORLD in build.sh); the engine's
 // Samples~/WorldSurvey/World.json is the default. It holds data only: seeds,
-// terrain shape, placement rules, building tilesets and NPC spawn lists. The
-// generators stay here.
+// terrain shape, placement rules, building tilesets, NPC spawn lists and rival
+// camps. The generators stay here.
 import {type Rule} from './structures';
 import {checkTileset, expandTile, type Tileset} from './building';
 import {checkTower, type ShapeOf} from './tower';
+import {checkCamps, type CampDef} from './camps';
 import {checkSpawnList, checkSpawnPoints, type SpawnList, type SpawnPoint} from './spawns';
 
 export interface StructureDef {
@@ -35,6 +36,7 @@ export interface WorldPack {
   tilesets: Record<string, Tileset>;
   structures: StructureDef[];
   spawnLists?: Record<string, SpawnList>;  // named weighted lists that spawn points roll from
+  camps?: CampDef[];     // groups of NPCs that send out waves and fight each other (camps.ts)
 }
 export interface Compiled {
   pack: WorldPack;
@@ -99,6 +101,7 @@ export function compile(pack: WorldPack, known: (id: number) => boolean, shapeOf
     if (s.spawns !== undefined) checkSpawnPoints(s.name, s.radius, s.spawns, lists);
     if (s.landmark && s.landmark.min - s.radius <= keepOut) fail(s.name + ' landmark sits inside the spawn clearing');
   }
+  if (pack.camps !== undefined) checkCamps(pack.camps, byName);
   // Rules share objects for shared children, as structures.ts expects.
   const rules = new Map<string, Rule>();
   const rule = (s: StructureDef): Rule => {

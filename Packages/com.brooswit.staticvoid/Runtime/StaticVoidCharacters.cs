@@ -182,14 +182,18 @@ namespace StaticVoid
 
         // An NPC whose health dropped (and is still standing) plays hurt,
         // unless a reaction the server rolled is already playing. An NPC seen
-        // for the first time only sets its starting health.
+        // for the first time only sets its starting health. An NPC that
+        // walks faces the way the server says while it stands (facing).
+        readonly Dictionary<string, Vector3> facing = new Dictionary<string, Vector3>();
         void NpcsChanged(StaticVoidNpcFrame frame)
         {
             var present = new HashSet<string>();
+            facing.Clear();
             foreach (var row in frame?.rows ?? Array.Empty<StaticVoidNpcState>())
             {
                 if (string.IsNullOrEmpty(row.key)) continue;
                 present.Add(row.key);
+                if (row.walks) facing[StaticVoidCharacters.Npc + "\n" + row.key] = new Vector3((float)row.fx, 0, (float)row.fz);
                 bool known = npcs.TryGetValue(row.key, out var before);
                 npcs[row.key] = row.health;
                 if (!known || row.health >= before || row.health == 0) continue;
@@ -357,6 +361,9 @@ namespace StaticVoid
         /// the first-person view model).
         public static event Action<StaticVoidAttackFrame> AttackChanged;
 
+        /// The side of an attack that shoots rather than swings.
+        const string Shoots = "shot";
+
         /// One attack row on its character. windup and release show the tell
         /// (after the server's delay); a later row of the same attack only
         /// settles which way it will swing. cancel drops it. A player's strike
@@ -381,7 +388,8 @@ namespace StaticVoid
                 case "strike":
                     if (a.target == "player" || initial) break;
                     c.EndWindUp();
-                    if (a.side == "rl" || a.side == "lr") PlaySwing(c, new StaticVoidSwing { side = a.side, arc = a.arc, stop = a.arc, reason = "end", weapon = a.weapon }, timings);
+                    if (a.side == Shoots) c.Play(c.Has(ShootState) ? ShootState : "attack");
+                    else if (a.side == "rl" || a.side == "lr") PlaySwing(c, new StaticVoidSwing { side = a.side, arc = a.arc, stop = a.arc, reason = "end", weapon = a.weapon }, timings);
                     else if (Timing(timings, a.weapon, out var active, out var recovery)) c.Swing("attack", 0, true, 1, active, recovery);
                     else c.Play("attack");
                     break;
@@ -543,7 +551,9 @@ namespace StaticVoid
                 speed[c] = s;
                 c.Speed = s;
                 Vector3 face = moved;
-                if (moved.sqrMagnitude < 1e-6f && viewer.HasValue && (pair.Key.StartsWith(StaticVoidCharacters.Creature + "\n")
+                if (moved.sqrMagnitude < 1e-6f && facing.TryGetValue(pair.Key, out var way))
+                    face = root.parent != null ? root.parent.TransformDirection(way) : way;
+                else if (moved.sqrMagnitude < 1e-6f && viewer.HasValue && (pair.Key.StartsWith(StaticVoidCharacters.Creature + "\n")
                                                                        || pair.Key.StartsWith(StaticVoidCharacters.Npc + "\n")))
                 {
                     face = viewer.Value - at;

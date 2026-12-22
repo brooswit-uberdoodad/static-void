@@ -5,6 +5,10 @@ const fs = require('node:fs')
 const path = require('node:path')
 const ts = require('typescript')
 
+// Some tests name their players with plain strings: their own hex.
+if (!String.prototype.toHexString)
+  Object.defineProperty(String.prototype,'toHexString',{value(){return String(this)}})
+
 module.exports = function testModule(out) {
   // autoInc: an inserted key of 0n takes the next number, as SpacetimeDB does.
   const rows = (name, autoInc) => {
@@ -23,7 +27,9 @@ module.exports = function testModule(out) {
     motion:rows('identity'),pace:rows('identity'),item:rows('id',true),stance:rows('identity'),npc:rows('key'),
     projectile:rows('id',true),flight:rows('id'),shotClock:rows('roomId'),hitState:rows('key'),swing:rows('identity'),
     presence:rows('identity'),block:rows('identity'),guard:rows('identity'),strike:rows('id'),
-    attack:rows('key'),attackClock:rows('roomId'),crescent:rows('id')}
+    attack:rows('key'),attackClock:rows('roomId'),crescent:rows('id'),
+    npcBody:rows('key'),allegiance:rows('key'),grudge:rows('key'),shotBy:rows('id'),
+    camp:rows('key'),campUnit:rows('key'),campClock:rows('roomId')}
   const last = (...args)=>args.at(-1)
   const column = new Proxy({}, {get:()=>()=>column})
   const server = {
@@ -85,6 +91,15 @@ module.exports = function testModule(out) {
       {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText)(id=>{
       throw Error('projectile.ts imports '+id)},projectile)
   }
+  // character.ts imports nothing either. A build from before characters has none.
+  const characterTs=path.join(out,'src/character.ts')
+  let character
+  if(fs.existsSync(characterTs)){
+    character={}
+    new Function('require','exports',ts.transpileModule(fs.readFileSync(characterTs,'utf8'),
+      {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText)(id=>{
+      throw Error('character.ts imports '+id)},character)
+  }
   // ctx.random: the next queued number, or 0.99 (no reaction under any odds
   // that leave room for none) once the queue is empty. Tests push their rolls.
   const rolls=[]
@@ -93,11 +108,16 @@ module.exports = function testModule(out) {
   const rulesJs=ts.transpileModule(fs.readFileSync(path.join(out,'src/rules.ts'),'utf8'),
     {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText
   new Function('require','exports',rulesJs)(id=>{throw Error('rules.ts imports '+id)},rules)
-  new Function('require','exports',js)(id=>{
+  // What the module doesn't export, because only reducers and views may be:
+  // the character path itself, for the tests that give an NPC an intent.
+  const inside=/\bfunction perform\(/.test(js)?'\nexports.inside={perform,characterOf}':''
+  new Function('require','exports',js+inside)(id=>{
     if(id==='spacetimedb/server')return server
     if(id==='./rules')return rules
     if(id==='./walk'&&walk)return walk
     if(id==='./spawns')return require(path.join(out,'check/spawns.js'))
+    if(id==='./character')return character
+    if(id==='./camps')return require(path.join(out,'check/camps.js'))
     if(id==='./items'&&items)return items
     if(id==='./arrow'&&arrow)return arrow
     if(id==='./impact'&&impact)return impact
