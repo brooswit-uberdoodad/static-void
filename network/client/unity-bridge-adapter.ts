@@ -515,7 +515,7 @@ function subscribeAttacks(session: Session, current: () => boolean) {
 // arrive (each room join), like the other optional views.
 type MeleeTimingRow = { weapon: string; windup: bigint | number; active: bigint | number; recovery: bigint | number };
 type MeleeTimingTable = { iter(): Iterable<MeleeTimingRow>; onInsert(f: () => void): void; onDelete(f: () => void): void };
-const timingTable = (session: Session) => (session.connection.db as unknown as { meleeTimings?: MeleeTimingTable }).meleeTimings;
+const timingTable = (session: Session) => (session.connection.db as unknown as { meleeTimingsView?: MeleeTimingTable }).meleeTimingsView;
 function emitTimings(session: Session) {
   const table = timingTable(session);
   if (!session.live() || !table) return;
