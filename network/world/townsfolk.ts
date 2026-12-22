@@ -630,9 +630,10 @@ export function townsfolk(h: Hooks) {
     }
     const lists = [places, walls.filter(p => p.left)];
     if (!lists.some(p => p.length)) return out;
+    const home = insideTown(here); // not still on the way back from the others' town
     const able = t.folk.filter(f => f.town === town.key).flatMap(o => {
       const f = ctx.db.folk.key.find(o.key), unit = f && unitOf(town, f.unit), c = f && h.characterOf(ctx, npcKey(f.key));
-      if (!c?.health || unit!.role !== 'soldier' || guestOf(town, f!.unit) || unit!.rides || f!.raid || f!.shun === 'watch' || h.breaks(ctx, c)) return [];
+      if (!c?.health || unit!.role !== 'soldier' || guestOf(town, f!.unit) || unit!.rides || f!.raid || f!.shun === 'watch' || h.breaks(ctx, c) || !home(c.x, c.z)) return [];
       const reach = h.shoots(ctx, c), at = f!.job === 'watch' ? f!.at.split('#')[0] : '';
       return reach ? [{key: f!.key, reach, at, waits: !!unit!.waits}] : [];
     });
@@ -1134,6 +1135,19 @@ export function townsfolk(h: Hooks) {
   const stoodOn = (t: Turn, x: number, z: number, y: number, but: string, or = '') =>
     !!standersIn(t).get(cellNo(x, z))?.some(o => o.key !== but && o.key !== or && Math.abs(o.y - y) < BODY);
 
+  /** Where a way for somebody starts: their own cell, or the nearest free one beside it
+   * if somebody else has that already (aside), which is the first they go to then. */
+  function startOf(t: Turn, b: Body, key: string): Node & {aside?: boolean} {
+    const x = cellOf(b.x), z = cellOf(b.z), from = {x, z, y: standAt(t.ground, x, z, b.y) ?? b.y};
+    if (b.vy || b.grip || !stoodOn(t, x, z, from.y, key)) return from;
+    let best: Node | undefined;
+    for (let i = x - 1; i <= x + 1; i++) for (let j = z - 1; j <= z + 1; j++) {
+      const y = standAt(t.ground, i, j, from.y);
+      if (y !== undefined && Math.abs(y - from.y) <= 0.6 && !stoodOn(t, i, j, y, key) && (!best || far({x: i, z: j}, b) < far(best, b))) best = {x: i, z: j, y};
+    }
+    return best && far(best, b) <= 1.1 ? {...best, aside: true} : from;
+  }
+
   /** Somebody is right in the way, with no room to go round. */
   function heldUp(m: Me, met: Other) {
     const {t, c, f} = m, {ctx, now, scene} = t, waited = now - f.legAt, turn = waited / SECOND !== (waited - m.every) / SECOND;
@@ -1156,13 +1170,13 @@ export function townsfolk(h: Hooks) {
   function roundThem(m: Me, b: Body, met: Other): boolean {
     const {t, c, f} = m, {ctx} = t, path = pathOf(ctx, f), end = path[path.length - 1];
     if (!end || b.vy || b.grip) return false;
-    const x = cellOf(b.x), z = cellOf(b.z), from = {x, z, y: standAt(t.ground, x, z, b.y) ?? b.y}, left = path.length - f.leg;
+    const from = startOf(t, b, c.key), left = path.length - f.leg;
     const inWay = (x: number, z: number, y: number) => Math.hypot(x - met.x, z - met.z) < CLEAR - 1 / 64 && Math.abs(y - met.y) < BODY;
     if (inWay(end.x, end.z, end.y)) return false;
     const way = findPath(t.ground, from, [end], {greed: 1.4, budget: Math.min(3000, 500 + left * 60), hands: !m.unit.rides, spent: t.spent,
       extra: (x, z, y) => inWay(x, z, y) ? Infinity : stoodOn(t, x, z, y, c.key) ? CROWDED : 0});
     if (!way?.length || way.length > left + 40) return false;
-    setOut(ctx, f, way);
+    setOut(ctx, f, from.aside ? [{x: from.x, z: from.z, y: from.y, move: 'walk'}, ...way] : way);
     m.save({leg: 0});
     return true;
   }
@@ -1256,12 +1270,12 @@ export function townsfolk(h: Hooks) {
     const {t, c, f} = m, {ctx} = t;
     if (t.spent.looked >= LOOKS) return 'later';
     const b = h.characterOf(ctx, c.key)!.body!; // where the last step of this turn took them: not back on the ladder they just got off
-    const x = cellOf(b.x), z = cellOf(b.z), from = {x, z, y: standAt(t.ground, x, z, b.y) ?? b.y};
+    const from = startOf(t, b, c.key), {x, z} = from;
     const hands = !m.unit.rides; // nothing that is ridden climbs a ladder
     // Round whoever stands about, where there is a way round, and never to where somebody does.
     const crowded = standersIn(t).size > 0, extra = crowded ? (x: number, z: number, y: number) => stoodOn(t, x, z, y, c.key) ? CROWDED : 0 : undefined;
     const {inside, ...rest} = search, how = {budget: 6000 << Math.min(f.tries, 2), greed: 1.4, hands, extra, ...rest, spent: t.spent,
-      taken: crowded && !search.close ? (n: Node) => (n.x !== x || n.z !== z) && stoodOn(t, n.x, n.z, n.y, c.key) : undefined,
+      taken: crowded && !search.close && job !== 'foe' ? (n: Node) => (n.x !== x || n.z !== z) && stoodOn(t, n.x, n.z, n.y, c.key) : undefined,
       inside: inside?.(x, z) ? inside : undefined};
     // In or out of a town with a wall: to its gate first. To shoot into one, only out of their own.
     const gate = job !== 'foe' && gateTo(t, from, goals[0], job === 'siege' ? m.town.name : undefined);
@@ -1272,7 +1286,7 @@ export function townsfolk(h: Hooks) {
     const to = typeof at === 'string' ? at : at(path[path.length - 1] ?? from);
     // Already there, and it came to nothing: no use standing about.
     if (!path.length && f.job === job && f.at === to && !f.leg) return 'none';
-    setOut(ctx, f, path);
+    setOut(ctx, f, from.aside && path.length ? [{x, z, y: from.y, move: 'walk'}, ...path] : path);
     m.save({job, at: to, leg: 0, legAt: t.now, tries: 0, shun: f.shun.startsWith(WALL) ? f.shun : ''});
     return 'found';
   }
@@ -1288,10 +1302,12 @@ export function townsfolk(h: Hooks) {
     const climbing = path.slice(leg, leg + 3).some(l => l.move === 'climb') || c.body!.grip > 0;
     if (m.f.climbing !== climbing) m.save({climbing});
     let met: Other | undefined;
-    /** Somebody who stays on a place, so that beside them is as near to it as it gets. */
+    // Somebody stays on a place of theirs: beside them is as near to it as it gets. But up to a foe
+    // they go as far as the two bodies let them, for a clear swing.
+    const last = m.f.job === 'foe' ? path[path.length - 1] : undefined;
     const on = (at: Leg, others: readonly Other[]) => others.find(o => Math.hypot(o.x - at.x, o.z - at.z) < CLEAR && Math.abs(o.y - at.y) < BODY);
     if (!lost) h.stride(ctx, c, m.ticks, (b, others, tick) => {
-      const s = steer({...b}, path, leg, others.length ? at => { const o = on(at, others); return !!o && stoodOn(t, at.x, at.z, at.y, c.key); } : undefined);
+      const s = steer({...b}, path, leg, others.length ? at => at !== last && !!on(at, others) && stoodOn(t, at.x, at.z, at.y, c.key) : undefined);
       if (s.at !== leg) {
         leg = s.at;
         // Something may have been built or knocked down there since.
@@ -1312,6 +1328,7 @@ export function townsfolk(h: Hooks) {
       // A ladder takes one at a time, and nobody jumps to where somebody is.
       met = move === 'climb' ? onLadder(b, path, leg, others) : move === 'walk' ? undefined : on(path[leg], others);
       if (met) return undefined;
+      if (move === 'jump' || move === 'drop') return input;
       const go = skirt(b, input.mx, input.mz, s.act, others, tick);
       met = go.met;
       return met ? undefined : {mx: go.mx, mz: go.mz, bits: s.act};
@@ -1607,7 +1624,7 @@ export function townsfolk(h: Hooks) {
     if (!foe && gather(m)) return;
     const taken = new Set(t.folk.filter(o => o.town === f.town && o.key !== f.key).map(o => ctx.db.folk.key.find(o.key)).flatMap(o => o && asWas(o).job === 'watch' ? [asWas(o).at] : []));
     const at = posts.findIndex(p => p.x === cellOf(b.x) && p.z === cellOf(b.z) && Math.abs(p.y - b.y) <= 0.6);
-    const open = there.filter(i => !taken.has(work + '#' + i));
+    const open = there.filter(i => !taken.has(work + '#' + i) && !stoodOn(t, posts[i].x, posts[i].z, posts[i].y, c.key));
     let to = open.includes(at) ? at : open[0];
     if (to === undefined) { rest(m); return; }
     if (foe) {
@@ -1663,7 +1680,7 @@ export function townsfolk(h: Hooks) {
     const {t, c, town, here, unit} = m, {ctx} = t, b = h.characterOf(ctx, c.key)!.body!;
     const taken = new Set(t.people.filter(o => o.key !== c.key).map(o => o.x + ',' + o.z)), {shun} = m.f; // out of reach still, for all this
     const go = (at: Node, within: number, search: Search, job: string) => {
-      if (far(b, at) <= within && Math.abs(b.y - at.y) < 1) { m.save({job, at: '', nextAt: t.now + SECOND}); return; }
+      if (far({x: cellOf(b.x), z: cellOf(b.z)}, at) <= within && Math.abs(b.y - at.y) < 1) { m.save({job, at: '', nextAt: t.now + SECOND}); return; }
       const r = route(m, [at], {...search, done: n => far(n, at) <= within && Math.abs(n.y - at.y) < 1 && !taken.has(n.x + ',' + n.z)}, job, '');
       if (r === 'none') giveUp(m, shun); else if (r === 'later') m.save(); else m.save({shun});
     };
@@ -1689,10 +1706,11 @@ export function townsfolk(h: Hooks) {
     const {t, c, town, here, f} = m, at = f.shun === 'room' ? undefined : waitsIn(t, town, m.unit);
     if (!at) return false;
     const b = h.characterOf(t.ctx, c.key)!.body!, there = (n: {x: number, z: number, y: number}) => far(n, at) <= 2 && Math.abs(n.y - at.y) < 1;
-    if (there(b)) { m.save({job: 'wait', at: cellOf(b.x) + ',' + cellOf(b.z), tries: 0, nextAt: t.now + SECOND}); return true; }
     // A place of their own there: nobody's in it or on the way to it.
     const taken = new Set([...t.people.filter(o => o.key !== c.key).map(o => cellOf(o.x) + ',' + cellOf(o.z)),
       ...t.folk.filter(o => o.town === f.town && o.key !== f.key).map(o => t.ctx.db.folk.key.find(o.key)).flatMap(o => o && asWas(o).job === 'wait' ? [asWas(o).at] : [])]);
+    const x = cellOf(b.x), z = cellOf(b.z), spot = x + ',' + z, own = f.job === 'wait' && f.at === spot && far(b, {x, z}) <= 0.3;
+    if (there({x, z, y: b.y}) && (own || !taken.has(spot))) { m.save({job: 'wait', at: spot, tries: 0, nextAt: t.now + SECOND}); return true; }
     const r = route(m, [at], {budget: 12000, greed: 2, inside: insideTown(here), done: n => there(n) && !taken.has(n.x + ',' + n.z)}, 'wait', end => end.x + ',' + end.z);
     if (r === 'none') giveUp(m, 'room'); else if (r === 'later') m.save();
     return true;

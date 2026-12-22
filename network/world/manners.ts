@@ -12,7 +12,7 @@
 // Pure: no tables.
 import {CLEAR, open, type Other} from './bodies';
 import {findPath, type Ground, type Leg, type Node} from './nav';
-import {INPUT_SCALE, STEP, cellOf, clinging, type Columns, type Walker} from './walk';
+import {BODY, INPUT_SCALE, STEP, cellOf, clinging, type Columns, type Walker} from './walk';
 
 type Tick = (mx: number, mz: number, act: number) => Walker;
 const TURNS = [[0.82, 0.57], [0.34, 0.94]]; // how far to a side: a little, or nearly across
@@ -24,7 +24,8 @@ export function skirt(b: Walker, mx: number, mz: number, act: number, others: re
   if (want < 1 / 64) return {mx, mz};
   const ux = mx / size, uz = mz / size, ahead = (o: Other) => (o.x - b.x) * ux + (o.z - b.z) * uz;
   const off = (o: Other) => Math.hypot(o.x - b.x, o.z - b.z);
-  const near = others.filter(o => off(o) < CLEAR + want + 1 / 16 && ahead(o) > 0).sort((p, q) => off(p) - off(q));
+  // Whoever is a floor above or below is in nobody's way.
+  const near = others.filter(o => o.y < b.y + BODY + 0.6 && b.y < o.y + o.height + 0.6 && off(o) < CLEAR + want + 1 / 16 && ahead(o) > 0).sort((p, q) => off(p) - off(q));
   if (!near.length) return {mx, mz};
   // How far that gets them, and how far along; nowhere, if it is off an edge.
   const go = (x: number, z: number) => {

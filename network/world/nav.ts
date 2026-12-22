@@ -24,7 +24,7 @@ export interface Ground {
 }
 export interface Search {
   inside?: (x: number, z: number) => boolean; // cells the search may use
-  extra?: (x: number, z: number, y: number) => number; // added cost of standing there (0 or more)
+  extra?: (x: number, z: number, y: number) => number; // added cost of standing there (0 or more); from corner to corner, also the less of the two beside it
   hands?: boolean;   // free to climb; true by default
   budget?: number;   // nodes looked at before giving up
   close?: number;    // stop this near the goal (cells across, a body up or down); 0: on it
@@ -198,7 +198,8 @@ export function findPath(g: Ground, from: Node, goals: Node[], search: Search = 
     }
     visitFrom(g, n, hands, (x, z, y, move) => {
       if (!within(x, z) || (inside && !inside(x, z))) return;
-      const cost = n.cost + (x !== n.x && z !== n.z ? 1.4 : COST[move]) + (extra ? extra(x, z, y) : 0);
+      const across = x !== n.x && z !== n.z;
+      const cost = n.cost + (across ? 1.4 : COST[move]) + (extra ? extra(x, z, y) + (across ? Math.min(extra(x, n.z, y), extra(n.x, z, y)) : 0) : 0);
       if (cost === Infinity) return;
       const i = index.get(x, z, y);
       if (i !== undefined) {
