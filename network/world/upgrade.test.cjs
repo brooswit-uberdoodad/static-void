@@ -140,7 +140,9 @@ for (const [roomId, index] of uses) {
     const [next, ...more] = seedsIn(db, roomId)
     assert.ok(!more.length && next !== seed && pack.seeds.includes(next), why + ': switches to ' + next)
     assert.equal(db.roomSeed.roomId.find(roomId).seed, next)
-    assert.deepEqual([db.player.identity.find('A').x, db.player.identity.find('A').z], [0, 0])
+    const together = [...db.player.iter()].filter(p => p.roomId === roomId)
+    assert.ok(together.every(p => Math.abs(p.x) <= 1 && Math.abs(p.z) <= 1), why + ': back at the start')
+    assert.equal(new Set(together.map(p => p.x + ',' + p.z)).size, together.length, why + ': side by side')
     assert.ok(![...db.item.iter()].some(i => i.roomId === roomId && i.x === 2 && i.z === -1), why + ': the old ground is cleared')
 
     // Everyone leaves. A new host starts on the new list's first; nobody resumes from the last world.

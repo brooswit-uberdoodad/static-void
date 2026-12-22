@@ -47,6 +47,9 @@ namespace StaticVoid
         // the server runs as Climb; otherwise stepIntent, run as Move.
         private struct Sent { public uint sequence; public int mx, mz, act; public bool walked; }
         private readonly List<Sent> pending = new List<Sent>();
+        // Everybody else near enough to be in the way, where the server last
+        // had them (Gather).
+        private readonly List<StaticVoidBodies.Other> others = new List<StaticVoidBodies.Other>();
         private bool walking;
         private int seenMotion = -1;
         private uint acked, jump, nextSequence = 1;
@@ -133,6 +136,7 @@ namespace StaticVoid
             double rx = row.x, rz = row.z, ry = row.y, rvy = row.vy;
             var rc = row.crouch;
             var rg = row.grip;
+            if (pending.Count > 0) Gather(rx, rz);
             foreach (var sent in pending) Step(ref rx, ref rz, ref ry, ref rvy, ref rc, ref rg, sent);
             double dx = rx - x, dz = rz - z, dy = ry - y;
             if (dx * dx + dz * dz + dy * dy > SnapDistance * SnapDistance) { Snap(row); return; }
@@ -189,6 +193,7 @@ namespace StaticVoid
         private void Walk(Vector2 keys)
         {
             clock = Mathf.Min(clock + Time.deltaTime, 5 * Tick);
+            if (clock >= Tick) Gather(x, z);
             while (clock >= Tick)
             {
                 clock -= Tick;
@@ -233,18 +238,72 @@ namespace StaticVoid
         // One tick, as the server runs it. walkIntent: reseat a stale height,
         // then walk on the cubes of any tower (StaticVoidWalk.Climb).
         // stepIntent: walk, sprint, jump, crouch and mantle (StaticVoidWalk.Move), with the hands free unless a weapon is drawn.
+        // Either way round everybody else (StaticVoidBodies.Among).
         private void Step(ref double px, ref double pz, ref double py, ref double pvy, ref bool pc, ref int pg, Sent sent)
         {
             var world = session.world;
-            Func<int, int, WalkColumn> columns = world != null ? (Func<int, int, WalkColumn>)world.Column : (cx, cz) => null;
-            if (sent.walked && pvy == 0 && !pc && pg == 0)
+            Func<int, int, WalkColumn> columns = world != null ? (Func<int, int, WalkColumn>)world.Column : NoColumn;
+            var from = new StaticVoidBodies.Walker { x = px, z = pz, y = py, vy = pvy, crouch = pc, grip = pg };
+            var next = StaticVoidBodies.Among(from, sent.mx, sent.mz, sent.act, (mx, mz, act) =>
             {
-                if (world == null) { StaticVoidWalk.Slide(ref px, ref pz, sent.mx, sent.mz, Solid); py = 0; return; }
-                py = StaticVoidWalk.Reseat(world.Column, px, pz, py);
-                StaticVoidWalk.Climb(ref px, ref pz, ref py, sent.mx, sent.mz, Solid, world.Column);
-                return;
+                var w = from;
+                if (sent.walked && w.vy == 0 && !w.crouch && w.grip == 0)
+                {
+                    if (world == null) { StaticVoidWalk.Slide(ref w.x, ref w.z, mx, mz, Solid); w.y = 0; return w; }
+                    w.y = StaticVoidWalk.Reseat(columns, w.x, w.z, w.y);
+                    StaticVoidWalk.Climb(ref w.x, ref w.z, ref w.y, mx, mz, Solid, columns);
+                    return w;
+                }
+                StaticVoidWalk.Move(ref w.x, ref w.z, ref w.y, ref w.vy, ref w.crouch, ref w.grip, mx, mz, act, Solid, columns, session.HandsFree, session.SprintStep);
+                return w;
+            }, others, columns, session.SprintStep);
+            px = next.x; pz = next.z; py = next.y; pvy = next.vy; pc = next.crouch; pg = next.grip;
+        }
+
+        private static WalkColumn NoColumn(int cellX, int cellZ) { return null; }
+
+        // Who the next ticks could run into: the living players and NPCs
+        // within what a full queue of inputs covers. The creature's whole cell
+        // is a wall instead (Solid). A server that lets characters through
+        // each other says otherwise in its next row, and Follow goes by that.
+        // No row tells how tall somebody rides, or that an NPC crouches, so all
+        // count as standing here. That is right for whoever meets them on the
+        // level. Who comes down on a rider from above is held up by the server a
+        // little higher, and Follow puts it right (bodies.test.cjs).
+        private void Gather(double px, double pz)
+        {
+            others.Clear();
+            var world = session.world;
+            Func<int, int, WalkColumn> columns = world != null ? (Func<int, int, WalkColumn>)world.Column : NoColumn;
+            var reach = MaxPending * Math.Max(StaticVoidWalk.Step, session.SprintStep) + 2;
+            foreach (var player in session.Players)
+            {
+                if (player.health == 0 || player.identity == session.Identity || Far(player.x - px, player.z - pz, reach)) continue;
+                StaticVoidMotionState row;
+                if (session.TryMotion(player.identity, out row))
+                    Meet(columns, new StaticVoidBodies.Walker { x = row.x, z = row.z, y = row.y, vy = row.vy, crouch = row.crouch, grip = row.grip });
+                else Post(columns, player.x, player.z);
             }
-            StaticVoidWalk.Move(ref px, ref pz, ref py, ref pvy, ref pc, ref pg, sent.mx, sent.mz, sent.act, Solid, columns, session.HandsFree, session.SprintStep);
+            foreach (var npc in session.Npcs)
+            {
+                if (npc.health == 0 || Far(npc.x - px, npc.z - pz, reach)) continue;
+                if (npc.walks) Meet(columns, new StaticVoidBodies.Walker { x = npc.px, z = npc.pz, y = npc.y });
+                else Post(columns, npc.x, npc.z);
+            }
+        }
+
+        private static bool Far(double dx, double dz, double reach) { return dx * dx + dz * dz > reach * reach; }
+
+        private void Meet(Func<int, int, WalkColumn> columns, StaticVoidBodies.Walker body)
+        {
+            others.Add(StaticVoidBodies.At(columns, body));
+        }
+
+        // Somebody who stands on their cell: on the lowest floor there.
+        private void Post(Func<int, int, WalkColumn> columns, int cellX, int cellZ)
+        {
+            var col = columns(cellX, cellZ);
+            Meet(columns, new StaticVoidBodies.Walker { x = cellX, z = cellZ, y = col == null ? 0 : col.Base });
         }
 
         // Where the server's row would stand after a reseat.

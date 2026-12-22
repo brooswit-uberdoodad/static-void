@@ -24,11 +24,12 @@ export interface Ground {
 }
 export interface Search {
   inside?: (x: number, z: number) => boolean; // cells the search may use
-  extra?: (x: number, z: number, y: number) => number; // added cost of standing there (0 or more)
+  extra?: (x: number, z: number, y: number) => number; // added cost of standing there (0 or more); from corner to corner, also the less of the two beside it
   hands?: boolean;   // free to climb; true by default
   budget?: number;   // nodes looked at before giving up
   close?: number;    // stop this near the goal (cells across, a body up or down); 0: on it
   done?: (n: Node) => boolean; // whether a place will do; the goals then only say which way to look
+  taken?: (n: Node) => boolean; // whether somebody has a place already that would do
   spent?: {looked: number};    // has the nodes looked at added to it, found or not
   greed?: number;    // over 1: look further toward the goal first, for a way that may be that much longer
 }
@@ -190,14 +191,16 @@ export function findPath(g: Ground, from: Node, goals: Node[], search: Search = 
     n.shut = true;
     looked++;
     if (search.spent) search.spent.looked++;
-    if (done(n)) {
+    if (done(n) && !search.taken?.(n)) {
       const path: Leg[] = [];
       for (let i = at; i > 0; i = seen[i].back) path.push({x: seen[i].x, z: seen[i].z, y: seen[i].y, move: seen[i].move});
       return path.reverse();
     }
     visitFrom(g, n, hands, (x, z, y, move) => {
       if (!within(x, z) || (inside && !inside(x, z))) return;
-      const cost = n.cost + (x !== n.x && z !== n.z ? 1.4 : COST[move]) + (extra ? extra(x, z, y) : 0);
+      const across = x !== n.x && z !== n.z;
+      const cost = n.cost + (across ? 1.4 : COST[move]) + (extra ? extra(x, z, y) + (across ? Math.min(extra(x, n.z, y), extra(n.x, z, y)) : 0) : 0);
+      if (cost === Infinity) return;
       const i = index.get(x, z, y);
       if (i !== undefined) {
         const s = seen[i];
@@ -237,14 +240,17 @@ export function reachable(columns: Columns, solid: Solid, from: Node, goals: Nod
 
 export type Steer = {mx: number, mz: number, act: number, at: number};
 /** This tick's input toward leg `at` of a path, and the leg it is on now
- * (path.length once the path is walked). */
-export function steer(w: Walker, path: Leg[], at: number): Steer {
+ * (path.length once the path is walked). taken: whether somebody stands on a
+ * leg's middle, so beside them is as near as it gets. */
+export function steer(w: Walker, path: Leg[], at: number, taken?: (at: Leg) => boolean): Steer {
   const held = clinging(w.grip ?? 0), standing = w.vy === 0 && !held;
   // On to the next leg: near this one's middle, on its surface.
   while (at < path.length) {
     const t = path[at], next = path[at + 1];
-    const slack = next && next.move === 'walk' && t.move === 'walk' ? STEP : STEP / 2;
-    if (!standing || Math.abs(t.x - w.x) > slack || Math.abs(t.z - w.z) > slack || Math.abs(t.y - w.y) > 0.6) break;
+    const walks = t.move === 'walk' && (!next || next.move === 'walk'), slack = next && walks ? STEP : STEP / 2;
+    if (!standing || Math.abs(t.y - w.y) > 0.6) break;
+    const off = Math.max(Math.abs(t.x - w.x), Math.abs(t.z - w.z));
+    if (off > slack && !(walks && off < 0.85 && taken?.(t))) break;
     at++;
   }
   if (at >= path.length) return {mx: 0, mz: 0, act: 0, at};

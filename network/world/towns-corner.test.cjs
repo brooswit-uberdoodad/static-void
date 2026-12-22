@@ -1,7 +1,8 @@
 // Two foes on either side of a post, near enough to hit but for the post: a
 // swing's arc meets it first and stops there (sweep.ts crescentRange). So
 // nobody swings into it over and over (index.ts attackOn): a soldier steps up
-// until their swing lands, and a worker goes on with their work.
+// until their swing lands, no nearer than two bodies come (bodies.ts), and a
+// worker goes on with their work.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-corner.test.cjs
 'use strict'
 const assert = require('node:assert/strict')
@@ -17,9 +18,10 @@ require('./fixtures/towns.cjs')(out, pack => {
   t.start = {gold: 3000, wood: 3000, built: 6, workers: 6}; t.workers = 6; t.raid = {size: 4, first: 3600, for: 400}
   for (const town of t.towns) for (const u of town.units) u.health = 40
 })
-ts.createProgram(['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'masonry', 'towns'].map(f => out + '/src/' + f + '.ts'),
+ts.createProgram(['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'masonry', 'towns', 'bodies'].map(f => out + '/src/' + f + '.ts'),
   {strict: true, skipLibCheck: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, outDir: out + '/check'}).emit()
 const {api, client, timer, db} = require('./test-module.cjs')(out)
+const {CLEAR} = require(out + '/check/bodies.js')
 const who = {name: 'A', isEqual(o) { return o === this }, toHexString() { return 'c0ffeeA' }}
 const a = client(who); let clock = 1_000_000n, ticks = 0
 a.timestamp.microsSinceUnixEpoch = clock
@@ -65,7 +67,7 @@ const from = [1, 0.2], to = [0.2, 1]
 /** How often somebody has begun a swing in so many seconds, or until done() says so. */
 const seen = (f, seconds, done = () => false) => {
   let n = 0, was = body(f).readyAt, i = 0
-  for (; i < seconds * 20 && !done(); i++) { run(0.05); const {readyAt} = body(f); if (readyAt > was) n++; was = readyAt }
+  for (; i < seconds * 20 && !done(); i++) { run(0.05); assert.ok(Math.hypot(body(f).x - body(foe).x, body(f).z - body(foe).z) >= CLEAR, 'two bodies'); const {readyAt} = body(f); if (readyAt > was) n++; was = readyAt }
   return {n, seconds: i / 20}
 }
 

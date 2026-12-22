@@ -36,15 +36,9 @@ const at=(p,micros)=>{p.timestamp.microsSinceUnixEpoch=micros}
 const me=p=>db.player.identity.find(p.sender)
 const slime=()=>db.entity.roomId.find('alpha')
 let clock=0n
-function goTo(p,x,z) {
-  for (let i=0; i<200 && (me(p).x!==x||me(p).z!==z); i++) {
-    at(p,clock+=100000n)
-    // Along z first: the slime sits east of the start on z=0.
-    const dz=Math.sign(z-me(p).z)
-    api.moveIntent(p,dz?{dx:0,dy:dz}:{dx:Math.sign(x-me(p).x),dy:0})
-  }
-  assert.deepEqual([me(p).x,me(p).z],[x,z],'reached '+x+','+z)
-}
+const go=require('./fixtures/go.cjs')
+// Along z first: the slime sits east of the start on z=0.
+const goTo=(p,x,z)=>go({api,me,tick:p=>at(p,clock+=100000n),zFirst:true},p,x,z)
 const item=def=>[...db.item.iter()].find(i=>i.def===def)
 let held, stowed=0
 function wield(def) {
@@ -95,7 +89,7 @@ const s0=slime()
 assert.deepEqual([s0.x,s0.z],[2,0],'the slime starts east of the start')
 // A at (1,0) facing +z: B front-right, C straight ahead, D front-left, the
 // slime hard right (outside the narrow arc, inside a cleaved one).
-goTo(b,2,1); goTo(c,1,1); goTo(d,0,1)
+goTo(d,-1,1); goTo(b,2,1); goTo(c,1,1); goTo(d,0,1)
 wield('sword'); api.setDrawn(a,{drawn:true}); goTo(a,1,0)
 // Kits only (kitsOnly): holstered, an old loadout string (as a resume can
 // keep) swings nothing; the sequence is spent and no swing is recorded.
