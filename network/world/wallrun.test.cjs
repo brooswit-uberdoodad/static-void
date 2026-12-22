@@ -305,8 +305,17 @@ const used=p=>p.reduce((n,w)=>n+Math.max(0,w.used),0)
   // Two walls. In a corner: along one of them is away from the other alone.
   const corner=(x,z)=>({base:0,spans:x===1||z===1?[{lo:0,hi:40}]:[]}), nook={...high,z:EAST}
   const went=(columns,from,mx,mz,more)=>{ const q=run(columns,from,[STILL,[mx,mz,0]],{jump,...more}); return leaps(q).length?[Math.sign(quantize(q[1].x-q[0].x)),Math.sign(quantize(q[1].z-q[0].z))]:undefined }
-  for (const [mx,mz,to] of [[-1000,0,[-1,0]],[0,-1000,[0,-1]],[-1000,100,[-1,0]],[-1000,400,undefined],[400,-1000,undefined],
+  for (const [mx,mz,to] of [[-1000,0,[-1,0]],[0,-1000,[0,-1]],[-1000,-100,[-1,0]],[-1000,100,undefined],[100,-1000,undefined],
+    [-1000,1,undefined],[1,-1000,undefined],[-1000,400,undefined],[400,-1000,undefined],
     [-800,-600,[-1,0]],[-600,-800,[0,-1]],[-707,-707,[-1,0]],[707,707,undefined]]) assert.deepEqual(went(corner,nook,mx,mz),to,mx+' '+mz)
+  // Every way out of it, a degree at a time: never with any of it toward either
+  // wall, and then letting go only drops it, for nothing.
+  for (let a=0; a<360; a++) {
+    const [mx,mz]=[Math.round(Math.cos(a*Math.PI/180)*1000),Math.round(Math.sin(a*Math.PI/180)*1000)], keys=[STILL,[mx,mz,0],...repeat(3,LET)]
+    const q=run(corner,nook,keys,{jump}), away=mx<=0&&mz<=0
+    assert.equal(leaps(q).length,away?1:0,'corner '+a)
+    if (!away) assert.deepEqual(q.map(({kick,...w})=>w),run(corner,nook,keys),'corner '+a+': feathering as before')
+  }
   // Facing each other a cell apart: away from one is toward the other. Two apart it isn't.
   const shaft=wide=>x=>({base:0,spans:x===1||x===-wide?[{lo:0,hi:40}]:[]})
   for (const [x,mx] of [[EAST,-1000],[-EAST,1000],[EAST,1000],[EAST,-300]]) assert.equal(went(shaft(1),{...high,x},mx,mx===-300?954:0),undefined)

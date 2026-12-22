@@ -635,8 +635,9 @@ export const wallrunTicks = (seconds:number) => Math.floor(seconds / TICK_SECOND
 // along the way the walker was going. It costs WALLJUMP_TICKS of the wallrun
 // time, and takes more than that left. The walls it asks about are those that
 // stand in the four cells next to the walker's own (what a wall is, as above):
-//   - it must move away from one of them, and toward none of the others. Within
-//     about 14 degrees of a wall's own line (ALONG) is along it: neither.
+//   - it must move toward none of them, however little.
+//   - it must move away from one, by more than about 14 degrees off that wall's
+//     own line (ALONG). Less is along it.
 //   - away from two at once, out of a corner, it leaps off the one it goes away
 //     from the faster; just as fast from both, off the first of DIRS, so off
 //     the one to its +x or -x.
@@ -666,7 +667,7 @@ function leaps(columns:Columns, x:number, z:number, f:number, h:number, mx:numbe
   let way = 0, most = 0;
   for (let d = 1; d <= 4; d++) {
     const [dx, dz] = DIRS[d], into = mx * dx + mz * dz;
-    if (into * into <= ALONG * ALONG * (mx * mx + mz * mz)) continue;
+    if (into <= 0 && into * into <= ALONG * ALONG * (mx * mx + mz * mz)) continue;
     if (!flank(columns, x, z, f, h, wall, d, cellOf(dx ? x : z) + dx + dz)) continue;
     if (into > 0) return 0;
     if (-into > most) { most = -into; way = d % 2 ? d + 1 : d - 1; }

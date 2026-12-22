@@ -713,7 +713,7 @@ namespace StaticVoid
             for (int d = 1; d <= 4; d++)
             {
                 double into = mx * DirX[d] + mz * DirZ[d];
-                if (into * into <= Along * Along * (mx * mx + mz * mz)) continue;
+                if (into <= 0 && into * into <= Along * Along * (mx * mx + mz * mz)) continue;
                 if (!Flank(columns, x, z, f, h, wall, d, CellOf(DirX[d] != 0 ? x : z) + DirX[d] + DirZ[d])) continue;
                 if (into > 0) return 0;
                 if (-into > most) { most = -into; way = d % 2 != 0 ? d + 1 : d - 1; }

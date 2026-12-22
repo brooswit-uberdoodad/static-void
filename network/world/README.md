@@ -284,8 +284,9 @@ chunks loaded around the room's players.
   `out` cells/s (6) straight out from that wall, whichever way it was heading,
   for `push` seconds (.3) or until something stops it. Then its keys steer it
   again. Beside a wall means in the next cell, at the height of the body, by the
-  same walls as wallrunning. Moving within about 14 degrees of a wall's line is
-  along it, neither away nor toward. In a corner, away from both, it leaps off
+  same walls as wallrunning. Moving at all toward any of them is no leap, and
+  moving away by less than about 14 degrees off a wall's line is only along it.
+  In a corner, away from both, it leaps off
   the one it leaves the faster, and off the one on x if that is even; where
   walls face each other a cell apart, away from one is toward the other, so
   there is no leap. When any of this fails, letting go is what it was: it stops
