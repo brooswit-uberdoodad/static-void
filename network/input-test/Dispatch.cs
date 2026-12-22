@@ -304,11 +304,13 @@ partial class Dispatch
             Sprint(uri, session);
             Rush(uri, session);
             Wallrun(uri, session);
+            Feather(uri, session);
             WallLean(uri);
             player.session = session;
             session.Disconnect();
             Check(uri+" disconnect forgets the sprint", !session.CanSprint);
             Check(uri+" disconnect forgets the wallrun", !session.CanWallrun);
+            Check(uri+" disconnect forgets feathering", session.FeatherRule.seconds == 0);
             Frame(uri+" disconnected");
             Walk(uri+" no walking after disconnect",yaw:0);
             Check(uri+" disconnect clears shots", session.Shots.Length == 0);
@@ -464,7 +466,7 @@ partial class Dispatch
         var body = new StaticVoidBodies.Walker();
         SprintSkills skills = null;
         Action<int,int,int> does = (mx, mz, act) => body = StaticVoidBodies.Run(body, mx, mz, act, 6 * StaticVoidWalk.TickSeconds, skills, (at, bits, step) => {
-            StaticVoidWalk.Move(ref at.x, ref at.z, ref at.y, ref at.vy, ref at.crouch, ref at.grip, ref at.wallran, ref at.kick, ref at.ride, mx, mz, bits, (x, z) => x == -3, (x, z) => null, true, step, null, null);
+            StaticVoidWalk.Move(ref at.x, ref at.z, ref at.y, ref at.vy, ref at.crouch, ref at.grip, ref at.wallran, ref at.kick, ref at.ride, ref at.feathered, mx, mz, bits, (x, z) => x == -3, (x, z) => null, true, step, null, null, 0);
             return at;
         });
         Func<uint,StaticVoidMotionFrame> row = sequence => {
@@ -557,8 +559,8 @@ partial class Dispatch
         var body = new StaticVoidBodies.Walker();
         WalkWallrun has = null;
         bool free = true;
-        Action<int,int,int> does = (mx, mz, act) => StaticVoidWalk.Move(ref body.x, ref body.z, ref body.y, ref body.vy, ref body.crouch, ref body.grip, ref body.wallran, ref body.kick, ref body.ride,
-            mx, mz, act, (x, z) => x == -3, (x, z) => null, free, 0, null, has);
+        Action<int,int,int> does = (mx, mz, act) => StaticVoidWalk.Move(ref body.x, ref body.z, ref body.y, ref body.vy, ref body.crouch, ref body.grip, ref body.wallran, ref body.kick, ref body.ride, ref body.feathered,
+            mx, mz, act, (x, z) => x == -3, (x, z) => null, free, 0, null, has, 0);
         Action tick = () => does(0, 0, StaticVoidWalk.Sprint);
         Func<uint,uint,StaticVoidMotionFrame> row = (sequence, jump) => {
             var frame = Row(session,body.x,body.z,sequence,jump);
@@ -743,6 +745,105 @@ partial class Dispatch
         player.ResetNetworkInput();
         session.ApplyMotion(Row(session,0,0,0));
         Walk(uri+" walks on after a wallrun",yaw:0,sequence:1,mx:0,mz:1000);
+    }
+
+    // In the air with Space held, beside the wall at x = -3 or away from it:
+    // each tick is predicted as the server runs it (StaticVoidWalk.Move,
+    // WalkParity.cs), from whatever its row says is used of the time.
+    static void Feather(string uri,StaticVoidRoomSession session)
+    {
+        var world = session.world;
+        session.world = new StreamedWorld();
+        double beside = -2.5 + StaticVoidWalk.Radius;
+        var body = new StaticVoidBodies.Walker();
+        WalkWallrun has = null;
+        int ticks = 0;
+        Action<int> does = act => StaticVoidWalk.Move(ref body.x, ref body.z, ref body.y, ref body.vy, ref body.crouch, ref body.grip, ref body.wallran, ref body.kick, ref body.ride, ref body.feathered,
+            0, 0, act, (x, z) => x == -3, (x, z) => null, true, 0, null, has, ticks);
+        Func<uint,uint,StaticVoidMotionFrame> row = (sequence, jump) => {
+            var frame = Row(session,body.x,body.z,sequence,jump);
+            frame.rows[1].y = body.y; frame.rows[1].vy = body.vy; frame.rows[1].wallran = body.wallran; frame.rows[1].feathered = body.feathered;
+            return frame;
+        };
+        Func<bool> same = () => Field("y") == body.y && Field("vy") == body.vy && Used() == body.wallran && Int("feathered") == body.feathered;
+        Func<string> both = () => "y="+Field("y")+" vy="+Field("vy")+" used="+Int("feathered")+","+Used()+" server y="+body.y+" vy="+body.vy+" used="+body.feathered+","+body.wallran;
+        // Speeds are whole numbers of 1/4096.
+        Func<double,bool> near = vy => Math.Abs(body.vy - vy) < .001;
+        uint s = 0;
+        Action<double,double,double,int,uint> put = (x, y, vy, used, jump) => {
+            body = new StaticVoidBodies.Walker { x = x, y = y, vy = vy, feathered = used };
+            s = 0;
+            player.ResetNetworkInput();
+            session.ApplyMotion(row(0,jump));
+            Call("Follow");
+        };
+        Action<string,int,bool,bool> run = (label, n, space, shift) => {
+            Input.held.Clear();
+            if (space) Input.held.Add(KeyCode.Space);
+            if (shift) Input.held.Add(KeyCode.LeftShift);
+            int act = (space ? StaticVoidWalk.Hold : 0) | (shift ? StaticVoidWalk.Sprint : 0);
+            for (int i = 0; i < n; i++) {
+                Step(uri+label+" "+i,yaw:0,sequence:++s,mx:0,mz:0,act:act);
+                does(act);
+                Check(uri+label+" as the server "+i, same(), both());
+            }
+        };
+        Input.vertical = 0;
+        session.ApplySprint(new StaticVoidSprintFrame { rows = new StaticVoidSprintRule[0] });
+        session.ApplyWallrun(new StaticVoidWallrunFrame { rows = new StaticVoidWallrunRule[0] });
+        put(5,6,-1,0,50);
+        run(" Space held on an older server",3,true,false);
+        Check(uri+" is a fall", body.vy == -4 && body.feathered == 0, both());
+        session.ApplyFeather(new StaticVoidFeatherFrame { rows = new StaticVoidFeatherRule[0] });
+        Check(uri+" no row, no feathering", session.FeatherRule.seconds == 0);
+        session.ApplyFeather(new StaticVoidFeatherFrame { rows = new[] { new StaticVoidFeatherRule { seconds = 1 } } });
+        ticks = 20;
+        put(5,6,2,0,51);
+        run(" Space held",6,true,false);
+        Check(uri+" is half the gravity, up and down", near(-1) && body.feathered == 6, both());
+        run(" let go",2,false,false);
+        Check(uri+" is all of it", near(-3) && body.feathered == 6, both());
+        run(" held again",3,true,false);
+        Check(uri+" goes on", near(-4.5) && body.feathered == 9, both());
+        // The server has applied two of the next five: the rest are replayed from its row.
+        run(" ahead",2,true,false); var applied = row(s,51); run(" further ahead",3,true,false);
+        session.ApplyMotion(applied); Call("Follow");
+        Check(uri+" replays feathering from the server's row", same() && body.feathered == 14, both());
+        // It had used more than this client thought: the replay runs out where the server does.
+        body = new StaticVoidBodies.Walker { x = 5, y = body.y + .1, vy = body.vy, feathered = 19 };
+        applied = row(s - 2,51);
+        does(StaticVoidWalk.Hold); does(StaticVoidWalk.Hold);
+        session.ApplyMotion(applied); Call("Follow");
+        Check(uri+" takes the server's word for the feathering used", same() && body.feathered == 20, both());
+        put(5,1,-3,12,52);
+        // Heard by whoever listens to it (StaticVoidMovementSounds): down once, at that speed.
+        double told = -3, came = 0, landing = 0;
+        int landings = 0;
+        Action<StaticVoidMovementState,double,bool> hears = (at, distance, fresh) => { if (told < 0 && at.vy == 0) { landings++; landing = told; } told = at.vy; };
+        session.OwnMoved += hears;
+        for (int i = 0; i < 40 && body.vy != 0; i++) { came = body.vy; run(" down to the ground "+i,1,true,false); session.ApplyMotion(row(s,52)); Call("Follow"); }
+        session.OwnMoved -= hears;
+        Check(uri+" gives it all back", body.y == 0 && body.vy == 0 && body.feathered == 0, both());
+        Check(uri+" lands once, as fast as it came", landings == 1 && landing == came && came > -8, landings+" at "+landing+", not "+came);
+        // With a wallrun: a quarter of it going up, and two times that run out apart.
+        session.ApplyWallrun(new StaticVoidWallrunFrame { rows = new[] { new StaticVoidWallrunRule { seconds = .5f, damper = .5 } } });
+        has = new WalkWallrun { Ticks = 10, Damper = .5, Wall = (x, z) => x == -3 ? 8 : 0 };
+        put(beside,6,4,0,53);
+        run(" both beside a wall",4,true,true);
+        Check(uri+" is a quarter of the gravity", near(3) && body.feathered == 4 && body.wallran == 4, both());
+        run(" both on",6,true,true); run(" the wall's spent",4,true,true);
+        Check(uri+" and feathers on", near(-.5) && body.feathered == 14 && body.wallran == 10, both());
+        put(beside,4,2,15,54);
+        run(" both with little left",5,true,true); run(" feathering spent",5,true,true);
+        Check(uri+" and wallruns on", body.feathered == 20 && body.wallran == 10, both());
+        Input.held.Clear();
+        Input.vertical = 1;
+        session.ApplyWallrun(new StaticVoidWallrunFrame { rows = new StaticVoidWallrunRule[0] });
+        session.ApplySprint(new StaticVoidSprintFrame { rows = new[] { new StaticVoidSprintRule { speed = 6, recovery = 350000 } } });
+        session.world = world;
+        player.ResetNetworkInput();
+        session.ApplyMotion(Row(session,0,0,0));
+        Walk(uri+" walks on after feathering",yaw:0,sequence:1,mx:0,mz:1000);
     }
 
     // The server's stance row for this player: something drawn, or nothing.

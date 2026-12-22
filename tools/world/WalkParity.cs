@@ -38,6 +38,8 @@ static class WalkParity
         // The walker's wallrun, null for none, and how high the solid tiles are.
         WalkWallrun wallrun = null;
         int wallran0 = 0, wallran = 0, kick0 = 0, ride0 = 0, leaps = 0, slides = 0;
+        // Its ticks of feathering in all, and those used.
+        int feather = 0, feathered0 = 0, feathers = 0, both = 0;
         // What the walker's sprint builds up by, null for one speed.
         SprintSkills skills = null;
         int pace0 = 0, way0 = 0, rushed = 0;
@@ -55,13 +57,14 @@ static class WalkParity
             var part = line.Split(' ');
             switch (part[0])
             {
-                case "case": solid.Clear(); columns.Clear(); cases++; hands = true; sprint = 0; tall = 0; others.Clear(); grades.Clear(); steep = 0; wallrun = null; walls.Clear(); skills = null; break;
+                case "case": solid.Clear(); columns.Clear(); cases++; hands = true; sprint = 0; tall = 0; others.Clear(); grades.Clear(); steep = 0; wallrun = null; walls.Clear(); skills = null; feather = 0; break;
                 case "hands": hands = part[1] == "1"; break;
                 case "sprint": sprint = Number(part[1]); break;
                 case "skills": skills = new SprintSkills { Sprint = Number(part[1]), Acceleration = Number(part[2]), Juke = Number(part[3]), TurnRate = Number(part[4]) }; break;
                 case "steep": steep = Number(part[1]); break;
                 case "wr": wallrun = new WalkWallrun { Ticks = int.Parse(part[1]), Damper = Number(part[2]), Wall = wall }; break;
                 case "wj": wallrun.LeapUp = Number(part[1]); wallrun.LeapOut = Number(part[2]); wallrun.LeapPush = int.Parse(part[3]); wallrun.LeapGrace = int.Parse(part[4]); break;
+                case "fe": feather = int.Parse(part[1]); break;
                 case "tw": walls[((long)int.Parse(part[1]) << 32) ^ (uint)int.Parse(part[2])] = (float)Number(part[3]); break;
                 case "g":
                 {
@@ -105,19 +108,20 @@ static class WalkParity
                     ride0 = part.Length > 9 ? int.Parse(part[9]) : 0;
                     pace0 = part.Length > 10 ? int.Parse(part[10]) : 0;
                     way0 = part.Length > 11 ? int.Parse(part[11]) : 0;
+                    feathered0 = part.Length > 12 ? int.Parse(part[12]) : 0;
                     break;
                 case "ru":
                 {
                     // One tick of somebody who may sprint, among the others if there are any.
                     int mx = int.Parse(part[1]), mz = int.Parse(part[2]), steps = 0;
-                    var from = new StaticVoidBodies.Walker { x = x0, z = z0, y = y0, vy = vy0, crouch = crouch0, grip = grip0, wallran = wallran0, kick = kick0, ride = ride0, pace = pace0, way = way0 };
+                    var from = new StaticVoidBodies.Walker { x = x0, z = z0, y = y0, vy = vy0, crouch = crouch0, grip = grip0, wallran = wallran0, kick = kick0, ride = ride0, feathered = feathered0, pace = pace0, way = way0 };
                     var to = StaticVoidBodies.Run(from, mx, mz, int.Parse(part[3]), sprint, skills, (at, bits, step) =>
                     {
                         steps++;
                         StaticVoidBodies.Tick tick = (ax, az, act) =>
                         {
                             var n = at;
-                            StaticVoidWalk.Move(ref n.x, ref n.z, ref n.y, ref n.vy, ref n.crouch, ref n.grip, ref n.wallran, ref n.kick, ref n.ride, ax, az, act, blocked, column, hands, step, slopes(), wallrun);
+                            StaticVoidWalk.Move(ref n.x, ref n.z, ref n.y, ref n.vy, ref n.crouch, ref n.grip, ref n.wallran, ref n.kick, ref n.ride, ref n.feathered, ax, az, act, blocked, column, hands, step, slopes(), wallrun, feather);
                             return n;
                         };
                         return others.Count > 0 ? StaticVoidBodies.Among(at, mx, mz, bits, tick, others, column, step, tall) : tick(mx, mz, bits);
@@ -125,11 +129,11 @@ static class WalkParity
                     if (steps > 1) rushed++;
                     moves++;
                     var expected = new StaticVoidBodies.Walker { x = Number(part[4]), z = Number(part[5]), y = Number(part[6]), vy = Number(part[7]), crouch = part[8] == "1",
-                        grip = int.Parse(part[9]), wallran = int.Parse(part[10]), kick = int.Parse(part[11]), ride = int.Parse(part[12]), pace = int.Parse(part[13]), way = int.Parse(part[14]) };
+                        grip = int.Parse(part[9]), wallran = int.Parse(part[10]), kick = int.Parse(part[11]), ride = int.Parse(part[12]), pace = int.Parse(part[13]), way = int.Parse(part[14]), feathered = part.Length > 15 ? int.Parse(part[15]) : 0 };
                     if (!to.Equals(expected) && failures++ < 5)
-                        Console.WriteLine("FAIL sprint case " + cases + ": " + to.x.ToString("R") + "," + to.z.ToString("R") + "," + to.y.ToString("R") + "," + to.vy.ToString("R") + "," + to.crouch + "," + to.grip + "," + to.wallran + "," + to.kick + "," + to.ride + "," + to.pace + "," + to.way + " expected " + string.Join(",", part, 4, part.Length - 4));
+                        Console.WriteLine("FAIL sprint case " + cases + ": " + to.x.ToString("R") + "," + to.z.ToString("R") + "," + to.y.ToString("R") + "," + to.vy.ToString("R") + "," + to.crouch + "," + to.grip + "," + to.wallran + "," + to.kick + "," + to.ride + "," + to.pace + "," + to.way + "," + to.feathered + " expected " + string.Join(",", part, 4, part.Length - 4));
                     x0 = expected.x; z0 = expected.z; y0 = expected.y; vy0 = expected.vy; crouch0 = expected.crouch;
-                    grip0 = expected.grip; wallran0 = expected.wallran; kick0 = expected.kick; ride0 = expected.ride; pace0 = expected.pace; way0 = expected.way;
+                    grip0 = expected.grip; wallran0 = expected.wallran; kick0 = expected.kick; ride0 = expected.ride; feathered0 = expected.feathered; pace0 = expected.pace; way0 = expected.way;
                     break;
                 }
                 case "mv":
@@ -137,11 +141,12 @@ static class WalkParity
                     int act = int.Parse(part[3]), held = grip0;
                     double goX, goZ;
                     if (vy0 == 0 && StaticVoidWalk.Downhill(slopes(), column, blocked, StaticVoidWalk.CellOf(x0), StaticVoidWalk.CellOf(z0), out goX, out goZ)) slid++;
-                    int used = wallran0;
-                    StaticVoidWalk.Move(ref x0, ref z0, ref y0, ref vy0, ref crouch0, ref grip0, ref wallran0, ref kick0, ref ride0, int.Parse(part[1]), int.Parse(part[2]), act, blocked, column, hands, sprint, slopes(), wallrun);
+                    int used = wallran0, floated = feathered0;
+                    StaticVoidWalk.Move(ref x0, ref z0, ref y0, ref vy0, ref crouch0, ref grip0, ref wallran0, ref kick0, ref ride0, ref feathered0, int.Parse(part[1]), int.Parse(part[2]), act, blocked, column, hands, sprint, slopes(), wallrun, feather);
                     if (wallran0 > used) wallran++;
                     if (wallran0 > used + 1) leaps++;
                     if (StaticVoidWalk.RideState(ride0) == StaticVoidWalk.Slides) slides++;
+                    if (feathered0 > floated) { feathers++; if (wallran0 == used + 1) both++; }
                     if (sprint > 0 && StaticVoidWalk.Sprinted(held, grip0, crouch0, int.Parse(part[1]), int.Parse(part[2]), act)) sprints++;
                     moves++;
                     if (grip0 >= 1 && grip0 <= 4) mantles++;
@@ -153,10 +158,11 @@ static class WalkParity
                     int ew = part.Length > 10 ? int.Parse(part[10]) : 0;
                     int ek = part.Length > 11 ? int.Parse(part[11]) : 0;
                     int er = part.Length > 12 ? int.Parse(part[12]) : 0;
-                    if (x0 != ex || z0 != ez || y0 != ey || vy0 != evy || crouch0 != ec || grip0 != eg || wallran0 != ew || kick0 != ek || ride0 != er)
+                    int ef = part.Length > 13 ? int.Parse(part[13]) : 0;
+                    if (x0 != ex || z0 != ez || y0 != ey || vy0 != evy || crouch0 != ec || grip0 != eg || wallran0 != ew || kick0 != ek || ride0 != er || feathered0 != ef)
                     {
-                        if (failures++ < 5) Console.WriteLine("FAIL move case " + cases + ": " + x0.ToString("R") + "," + z0.ToString("R") + "," + y0.ToString("R") + "," + vy0.ToString("R") + "," + crouch0 + "," + grip0 + "," + wallran0 + "," + kick0 + "," + ride0 + " expected " + string.Join(",", part, 4, part.Length - 4));
-                        x0 = ex; z0 = ez; y0 = ey; vy0 = evy; crouch0 = ec; grip0 = eg; wallran0 = ew; kick0 = ek; ride0 = er;
+                        if (failures++ < 5) Console.WriteLine("FAIL move case " + cases + ": " + x0.ToString("R") + "," + z0.ToString("R") + "," + y0.ToString("R") + "," + vy0.ToString("R") + "," + crouch0 + "," + grip0 + "," + wallran0 + "," + kick0 + "," + ride0 + "," + feathered0 + " expected " + string.Join(",", part, 4, part.Length - 4));
+                        x0 = ex; z0 = ez; y0 = ey; vy0 = evy; crouch0 = ec; grip0 = eg; wallran0 = ew; kick0 = ek; ride0 = er; feathered0 = ef;
                     }
                     break;
                 }
@@ -177,11 +183,11 @@ static class WalkParity
                 {
                     // One tick among the others from the walker "w" set.
                     int mx = int.Parse(part[1]), mz = int.Parse(part[2]), act = int.Parse(part[3]);
-                    var from = new StaticVoidBodies.Walker { x = x0, z = z0, y = y0, vy = vy0, crouch = crouch0, grip = grip0, wallran = wallran0, kick = kick0, ride = ride0 };
+                    var from = new StaticVoidBodies.Walker { x = x0, z = z0, y = y0, vy = vy0, crouch = crouch0, grip = grip0, wallran = wallran0, kick = kick0, ride = ride0, feathered = feathered0 };
                     StaticVoidBodies.Tick tick = (ax, az, bits) =>
                     {
                         var n = from;
-                        StaticVoidWalk.Move(ref n.x, ref n.z, ref n.y, ref n.vy, ref n.crouch, ref n.grip, ref n.wallran, ref n.kick, ref n.ride, ax, az, bits, blocked, column, hands, sprint, slopes(), wallrun);
+                        StaticVoidWalk.Move(ref n.x, ref n.z, ref n.y, ref n.vy, ref n.crouch, ref n.grip, ref n.wallran, ref n.kick, ref n.ride, ref n.feathered, ax, az, bits, blocked, column, hands, sprint, slopes(), wallrun, feather);
                         return n;
                     };
                     var to = StaticVoidBodies.Among(from, mx, mz, act, tick, others, column, sprint, tall);
@@ -189,9 +195,9 @@ static class WalkParity
                     crowded++;
                     if (to.x != alone.x || to.z != alone.z || to.y != alone.y) turned++;
                     if (to.x != Number(part[4]) || to.z != Number(part[5]) || to.y != Number(part[6]) || to.vy != Number(part[7]) ||
-                        to.crouch != (part[8] == "1") || to.grip != int.Parse(part[9]) || to.wallran != (part.Length > 10 ? int.Parse(part[10]) : 0) || to.kick != (part.Length > 11 ? int.Parse(part[11]) : 0) || to.ride != (part.Length > 12 ? int.Parse(part[12]) : 0))
+                        to.crouch != (part[8] == "1") || to.grip != int.Parse(part[9]) || to.wallran != (part.Length > 10 ? int.Parse(part[10]) : 0) || to.kick != (part.Length > 11 ? int.Parse(part[11]) : 0) || to.ride != (part.Length > 12 ? int.Parse(part[12]) : 0) || to.feathered != (part.Length > 13 ? int.Parse(part[13]) : 0))
                     {
-                        if (failures++ < 5) Console.WriteLine("FAIL body case " + cases + ": " + to.x.ToString("R") + "," + to.z.ToString("R") + "," + to.y.ToString("R") + "," + to.vy.ToString("R") + "," + to.crouch + "," + to.grip + "," + to.wallran + "," + to.kick + "," + to.ride + " expected " + string.Join(",", part, 4, part.Length - 4));
+                        if (failures++ < 5) Console.WriteLine("FAIL body case " + cases + ": " + to.x.ToString("R") + "," + to.z.ToString("R") + "," + to.y.ToString("R") + "," + to.vy.ToString("R") + "," + to.crouch + "," + to.grip + "," + to.wallran + "," + to.kick + "," + to.ride + "," + to.feathered + " expected " + string.Join(",", part, 4, part.Length - 4));
                     }
                     break;
                 }
@@ -235,7 +241,8 @@ static class WalkParity
         if (args.Length > 8 && leaps == 0) { Console.WriteLine("FAIL walk parity: no leaps off a wall"); return 1; }
         if (args.Length > 8 && slides == 0) { Console.WriteLine("FAIL walk parity: nobody slides on a wall"); return 1; }
         if (args.Length > 9 && rushed == 0) { Console.WriteLine("FAIL walk parity: no sprinting ticks of several steps"); return 1; }
-        Console.WriteLine("PASS walk parity: " + ticks + " ticks, " + climbs + " climb ticks, " + moves + " jump/crouch ticks (" + mantles + " mantling, " + climbing + " on tagged faces, " + hanging + " hanging, " + sprints + " sprinting, " + rushed + " sprinting in several steps, " + slid + " sliding, " + wallran + " wallrunning (" + slides + " sliding down one), " + leaps + " leaping off a wall), " + crowded + " ticks among others (" + turned + " stopped or turned) in " + cases + " cases and " + questions + " held questions match walk.ts exactly");
+        if (args.Length > 10 && (feathers == 0 || both == 0)) { Console.WriteLine("FAIL walk parity: no feathering ticks, or none in a wallrun"); return 1; }
+        Console.WriteLine("PASS walk parity: " + ticks + " ticks, " + climbs + " climb ticks, " + moves + " jump/crouch ticks (" + mantles + " mantling, " + climbing + " on tagged faces, " + hanging + " hanging, " + sprints + " sprinting, " + rushed + " sprinting in several steps, " + slid + " sliding, " + wallran + " wallrunning (" + slides + " sliding down one), " + leaps + " leaping off a wall, " + feathers + " feathering, " + both + " of them in a wallrun), " + crowded + " ticks among others (" + turned + " stopped or turned) in " + cases + " cases and " + questions + " held questions match walk.ts exactly");
         return 0;
     }
 }

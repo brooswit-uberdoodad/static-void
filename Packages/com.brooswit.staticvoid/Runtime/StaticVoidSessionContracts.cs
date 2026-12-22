@@ -65,6 +65,8 @@ namespace StaticVoid
         /// each leap off one until it stands on stable ground. An older server
         /// sends none.
         public int ride, rideWall, leaps;
+        /// Ticks of feathering used (walk.ts feathered), told the same way.
+        public int feathered;
         /// How fast this walker sprints, in millionths of its walking speed,
         /// and where to, in thousandths of a degree, while it builds up speed
         /// (walk.ts pace and way), told the same way. 0 when it isn't.
@@ -351,6 +353,21 @@ namespace StaticVoid
     public sealed class StaticVoidWallrunFrame
     {
         public StaticVoidWallrunRule[] rows;
+    }
+
+    /// For how many seconds in the air a player can feather in this world: half
+    /// the gravity with jump held (walk.ts featherTicks). One row, or none where
+    /// players don't; a server from before it sends none.
+    [Serializable]
+    public struct StaticVoidFeatherRule
+    {
+        public double seconds;
+    }
+
+    [Serializable]
+    public sealed class StaticVoidFeatherFrame
+    {
+        public StaticVoidFeatherRule[] rows;
     }
 
     /// One coarse square of distant land (network/world/horizon.ts farPayload;

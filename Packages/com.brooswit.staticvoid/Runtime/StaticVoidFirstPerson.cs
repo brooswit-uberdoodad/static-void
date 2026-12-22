@@ -62,7 +62,7 @@ namespace StaticVoid
         private uint acked, jump, nextSequence = 1;
         private double x, z, y, previousX, previousZ, previousY, offsetX, offsetZ, offsetY;
         private double vy;
-        private int grip, wallran, kick, ride, pace, way;
+        private int grip, wallran, kick, ride, feathered, pace, way;
         private bool crouch, jumpPressed;
         private float clock, eyeScale = 1;
         private int seenKnockdown;
@@ -190,13 +190,13 @@ namespace StaticVoid
             pending.RemoveAll(sent => sent.sequence <= row.sequence);
             double rx = row.x, rz = row.z, ry = row.y, rvy = row.vy;
             var rc = row.crouch;
-            int rg = row.grip, rw = row.wallran, rk = row.kick, rr = Ride(row), rp = row.pace, ra = row.way;
+            int rg = row.grip, rw = row.wallran, rk = row.kick, rr = Ride(row), rf = row.feathered, rp = row.pace, ra = row.way;
             if (pending.Count > 0) Gather(rx, rz);
-            foreach (var sent in pending) Step(ref rx, ref rz, ref ry, ref rvy, ref rc, ref rg, ref rw, ref rk, ref rr, ref rp, ref ra, sent);
+            foreach (var sent in pending) Step(ref rx, ref rz, ref ry, ref rvy, ref rc, ref rg, ref rw, ref rk, ref rr, ref rf, ref rp, ref ra, sent);
             double dx = rx - x, dz = rz - z, dy = ry - y;
             if (dx * dx + dz * dz + dy * dy > SnapDistance * SnapDistance) { Snap(row); return; }
             // Keep the view where it is and let the difference fade out.
-            x = rx; z = rz; y = ry; vy = rvy; crouch = rc; grip = rg; wallran = rw; kick = rk; ride = rr; pace = rp; way = ra;
+            x = rx; z = rz; y = ry; vy = rvy; crouch = rc; grip = rg; wallran = rw; kick = rk; ride = rr; feathered = rf; pace = rp; way = ra;
             previousX += dx; previousZ += dz; previousY += dy;
             offsetX -= dx; offsetZ -= dz; offsetY -= dy;
             Moved(0);
@@ -225,7 +225,7 @@ namespace StaticVoid
             acked = Math.Max(acked, row.sequence);
             double rx = row.x, rz = row.z, ry = Feet(row);
             double dx = rx - x, dz = rz - z, dy = ry - y;
-            x = rx; z = rz; y = ry; vy = row.vy; crouch = row.crouch; grip = row.grip; wallran = row.wallran; kick = row.kick; ride = Ride(row);
+            x = rx; z = rz; y = ry; vy = row.vy; crouch = row.crouch; grip = row.grip; wallran = row.wallran; kick = row.kick; ride = Ride(row); feathered = row.feathered;
             pace = way = 0;
             previousX += dx; previousZ += dz; previousY += dy;
             offsetX -= dx; offsetZ -= dz; offsetY -= dy;
@@ -251,6 +251,7 @@ namespace StaticVoid
             wallran = row.wallran;
             kick = row.kick;
             ride = Ride(row);
+            feathered = row.feathered;
             pace = row.pace;
             way = row.way;
             y = previousY = Feet(row);
@@ -291,7 +292,7 @@ namespace StaticVoid
                 var sent = new Sent { sequence = nextSequence++, mx = mx, mz = mz, act = act,
                     walked = act == 0 && !crouch && vy == 0 && !clinging && moving };
                 int held = grip, ran = wallran;
-                Step(ref x, ref z, ref y, ref vy, ref crouch, ref grip, ref wallran, ref kick, ref ride, ref pace, ref way, sent);
+                Step(ref x, ref z, ref y, ref vy, ref crouch, ref grip, ref wallran, ref kick, ref ride, ref feathered, ref pace, ref way, sent);
                 Moved(Math.Sqrt((x - previousX) * (x - previousX) + (z - previousZ) * (z - previousZ)));
                 if (session.CanSprint && StaticVoidWalk.Ran(held, grip, crouch, ran, wallran, mx, mz, act)) session.Sprinted();
                 pending.Add(sent);
@@ -314,12 +315,12 @@ namespace StaticVoid
         }
 
         // One tick, as the server runs it, walkIntent (nothing held) and
-        // stepIntent alike: walk, off an edge, sprint, jump, wallrun, leap off a
+        // stepIntent alike: walk, off an edge, sprint, jump, feather, wallrun, leap off a
         // wall, crouch and mantle (StaticVoidWalk.Move), with the hands free unless
         // a weapon is drawn.
         // Either way round everybody else (StaticVoidBodies.Among), in several
         // steps when it is a fast sprint (StaticVoidBodies.Run).
-        private void Step(ref double px, ref double pz, ref double py, ref double pvy, ref bool pc, ref int pg, ref int pw, ref int pk, ref int pr, ref int pp, ref int pa, Sent sent)
+        private void Step(ref double px, ref double pz, ref double py, ref double pvy, ref bool pc, ref int pg, ref int pw, ref int pk, ref int pr, ref int pf, ref int pp, ref int pa, Sent sent)
         {
             var world = session.world;
             Func<int, int, WalkColumn> columns = world != null ? (Func<int, int, WalkColumn>)world.Column : NoColumn;
@@ -328,14 +329,15 @@ namespace StaticVoid
             var wallrun = session.CanWallrun && world != null
                 ? new WalkWallrun { Ticks = StaticVoidWalk.WallrunTicks(rule.seconds), Damper = rule.damper, Wall = world.WallHeight,
                     LeapUp = rule.leapUp, LeapOut = rule.leapOut, LeapPush = rule.leapPush, LeapGrace = rule.leapGrace } : null;
-            var from = new StaticVoidBodies.Walker { x = px, z = pz, y = py, vy = pvy, crouch = pc, grip = pg, wallran = pw, kick = pk, ride = pr, pace = pp, way = pa };
+            var feather = StaticVoidWalk.FeatherTicks(session.FeatherRule.seconds);
+            var from = new StaticVoidBodies.Walker { x = px, z = pz, y = py, vy = pvy, crouch = pc, grip = pg, wallran = pw, kick = pk, ride = pr, feathered = pf, pace = pp, way = pa };
             var next = StaticVoidBodies.Run(from, sent.mx, sent.mz, sent.act, session.SprintStep, session.Skills, (at, bits, step) => StaticVoidBodies.Among(at, sent.mx, sent.mz, bits, (mx, mz, act) =>
             {
                 var w = at;
-                StaticVoidWalk.Move(ref w.x, ref w.z, ref w.y, ref w.vy, ref w.crouch, ref w.grip, ref w.wallran, ref w.kick, ref w.ride, mx, mz, act, Solid, columns, session.HandsFree, step, slopes, wallrun);
+                StaticVoidWalk.Move(ref w.x, ref w.z, ref w.y, ref w.vy, ref w.crouch, ref w.grip, ref w.wallran, ref w.kick, ref w.ride, ref w.feathered, mx, mz, act, Solid, columns, session.HandsFree, step, slopes, wallrun, feather);
                 return w;
             }, others, columns, step));
-            px = next.x; pz = next.z; py = next.y; pvy = next.vy; pc = next.crouch; pg = next.grip; pw = next.wallran; pk = next.kick; pr = next.ride; pp = next.pace; pa = next.way;
+            px = next.x; pz = next.z; py = next.y; pvy = next.vy; pc = next.crouch; pg = next.grip; pw = next.wallran; pk = next.kick; pr = next.ride; pf = next.feathered; pp = next.pace; pa = next.way;
         }
 
         // Whether the ground under the player gives way: standing on a slope that

@@ -33,7 +33,7 @@ export interface WaveUnit {
   // name in equipment, and nothing to drop.
   gear?:Gear[];
   scavenge?:number;      // how far off, in cells, it notices better gear on the ground (default 0: never)
-  skills?:Partial<Skills>; // how well it sprints and wallruns (skills.ts, default 0 each)
+  skills?:Partial<Skills>; // how well it sprints, wallruns and feathers (skills.ts, default 0 each)
   wallrun?:number;       // skills.wallrun, as packs had it before there were others
 }
 /** Slot to item id. */

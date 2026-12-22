@@ -75,7 +75,7 @@ static class MovementEventsCheck
         var path = new List<Move> { told() };
         foreach (var k in keys.SelectMany(k => k))
         {
-            W.Move(ref w.x, ref w.z, ref w.y, ref w.vy, ref w.crouch, ref w.grip, ref w.wallran, ref w.kick, ref w.ride, k.mx, k.mz, k.act, (x, z) => z == -2, columns, true, Sprint, null, skill);
+            W.Move(ref w.x, ref w.z, ref w.y, ref w.vy, ref w.crouch, ref w.grip, ref w.wallran, ref w.kick, ref w.ride, ref w.feathered, k.mx, k.mz, k.act, (x, z) => z == -2, columns, true, Sprint, null, skill, 0);
             path.Add(told());
         }
         return path;
@@ -182,6 +182,28 @@ static class MovementEventsCheck
         Expect(heard[1].speed == 5.5 && heard[1].y == 0, "it lands at the speed it came down: " + heard[1].speed);
         AsMe(Path(new Move(), Enumerable.Repeat(Hold(Tick, 0, 0, W.Jump).Concat(Hold(.65, 0, 0, 0)), 5).SelectMany(k => k)));
         Hears("jump land jump land jump land jump land jump land", "jumping on and on");
+
+        // Feathered with jump held: the same takeoff and one landing, later, at
+        // the speed it really came down.
+        var body = new Move();
+        int used = 0;
+        var feathered = new List<Move> { body };
+        for (int i = 0; i < 40; i++)
+        {
+            int rode = 0, kick = 0, ride = 0;
+            W.Move(ref body.x, ref body.z, ref body.y, ref body.vy, ref body.crouch, ref body.grip, ref rode, ref kick, ref ride, ref used, 0, 0,
+                (i == 0 ? W.Jump : 0) | (i < 32 ? W.Hold : 0), solid, columns, true, 0, null, null, 20);
+            feathered.Add(body);
+        }
+        int touch = feathered.FindIndex(1, m => m.vy == 0);
+        double came = -feathered[touch - 1].vy;
+        Expect(touch > 15 && feathered[40].vy == 0 && used == 0, "feathering 20 ticks of a jump takes longer: " + touch);
+        Everybody("jump land", "a feathered jump", feathered);
+        foreach (var way in new Action<List<Move>>[] { AsMe, AsPlayer })
+        {
+            way(feathered);
+            Expect(heard[1].speed == came && came != 5.5 && heard[1].y == 0, "it lands at the speed it came down: " + heard[1].speed + ", not " + came);
+        }
 
         // Down from a height: a landing by how far it fell. (Walking stops at an edge.)
         columns = (x, z) => x < 1 ? Column(new WalkSpan { Lo = 0, Hi = 10 }) : Column();

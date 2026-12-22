@@ -58,6 +58,9 @@ type UnityCallbacks = {
   // How players wallrun in this world (the game's rules): seconds and damper,
   // and how they leap off a wall (0 each where they don't), one row or none: StaticVoidRoomSession.ApplyWallrun.
   onWallrun?: (frame: { rows: unknown[] }) => void;
+  // How long players feather for in this world (the game's skills): seconds,
+  // one row or none: StaticVoidRoomSession.ApplyFeather.
+  onFeather?: (frame: { rows: unknown[] }) => void;
   // Distant land: this player's view (seed, cells, most, tiles), the keys of
   // every coarse square now in it and the squares not sent before, as JSON:
   // StaticVoidRoomSession.ApplyLand. A few squares a frame when there are many.
@@ -107,6 +110,7 @@ type Session = {
   wallrun?: SubscriptionHandle;
   walljump?: SubscriptionHandle;
   wallride?: SubscriptionHandle;
+  feather?: SubscriptionHandle;
   // Optional too: a world server from before distant land has no such views.
   land?: SubscriptionHandle;
   landSent?: Set<string>;
@@ -153,6 +157,7 @@ type Session = {
   wallrunWatched?: boolean;
   walljumpWatched?: boolean;
   wallrideWatched?: boolean;
+  featherWatched?: boolean;
   live: () => boolean;
   identity: string;
   ready?: (kind: 'movement' | 'action') => boolean;
@@ -211,6 +216,7 @@ function emitMotion(session: Session) {
       wallran: identityText(row.identity) === session.identity ? wallran(session) : 0,
       kick: identityText(row.identity) === session.identity ? kicked(session) : 0,
       ...rides('player:' + identityText(row.identity)),
+      feathered: identityText(row.identity) === session.identity ? feathered(session) : 0,
       ...identityText(row.identity) === session.identity ? rushed(session) : { pace: 0, way: 0 },
     }));
     session.callbacks.onMotion?.({ roomId: session.roomId, rows });
@@ -780,6 +786,46 @@ function subscribeWallride(session: Session, current: () => boolean) {
   } catch { session.wallride = undefined; }
 }
 
+// Feathering, the same way again: the players' seconds and this player's own
+// used ticks, on a subscription of their own.
+const featherTables = (session: Session) => session.connection.db as unknown as {
+  featherRulesView?: WallrunTable<{ seconds: number }>; myFeather?: WallrunTable<{ used: number }> };
+const feathered = (session: Session) => [...featherTables(session).myFeather?.iter() ?? []][0]?.used ?? 0;
+function emitFeather(session: Session) {
+  const { featherRulesView: table } = featherTables(session);
+  if (!session.live() || !table) return;
+  session.callbacks.onFeather?.({ rows: [...table.iter()].map(row => ({ seconds: row.seconds })) });
+}
+
+function unsubscribeFeather(session?: Session) {
+  const handle = session?.feather;
+  if (!session || !handle) return;
+  session.feather = undefined;
+  try { if (!handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
+}
+
+function subscribeFeather(session: Session, current: () => boolean) {
+  unsubscribeFeather(session);
+  const { featherRulesView, myFeather } = featherTables(session);
+  if (!session.callbacks.onFeather || !featherRulesView || !myFeather) return;
+  try {
+    session.feather = session.connection.subscriptionBuilder()
+      .onApplied(() => {
+        if (!current()) return;
+        if (!session.featherWatched) {
+          session.featherWatched = true;
+          const changed = () => queueMicrotask(() => emitFeather(session)), moved = () => emitMotion(session);
+          featherRulesView.onInsert(changed); featherRulesView.onDelete(changed);
+          myFeather.onInsert(moved); myFeather.onDelete(moved);
+        }
+        emitFeather(session);
+        emitMotion(session);
+      })
+      .onError(() => { /* older world server: nobody feathers */ })
+      .subscribe(['SELECT * FROM feather_rules', 'SELECT * FROM my_feather']);
+  } catch { session.feather = undefined; }
+}
+
 // Distant land (network/world/horizon.ts): two sender-scoped views that change
 // together. A square never changes, so each is sent to the page once while it
 // stays in view, and a whole new view goes over a few animation frames.
@@ -1344,7 +1390,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       active.delete(key);
       const session = sessions.get(key);
       sessions.delete(key);
-      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); unsubscribeAttacks(session); unsubscribeTimings(session); unsubscribeSprint(session); unsubscribeSprintSkills(session); unsubscribeWallrun(session); unsubscribeWalljump(session); unsubscribeWallride(session); unsubscribeLand(session); unsubscribeDistantWorks(session); unsubscribeTowns(session); session?.subscription?.unsubscribe(); }
+      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); unsubscribeAttacks(session); unsubscribeTimings(session); unsubscribeSprint(session); unsubscribeSprintSkills(session); unsubscribeWallrun(session); unsubscribeWalljump(session); unsubscribeWallride(session); unsubscribeFeather(session); unsubscribeLand(session); unsubscribeDistantWorks(session); unsubscribeTowns(session); session?.subscription?.unsubscribe(); }
       finally { socket?.disconnect(); }
     }
     active.set(key, stop);
@@ -1476,6 +1522,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       unsubscribeWallrun(session);
       unsubscribeWalljump(session);
       unsubscribeWallride(session);
+      unsubscribeFeather(session);
       unsubscribeLand(session); unsubscribeDistantWorks(session);
       unsubscribeTowns(session);
       session.subscription?.unsubscribe();
@@ -1502,6 +1549,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       subscribeWallrun(session, current);
       subscribeWalljump(session, current);
       subscribeWallride(session, current);
+      subscribeFeather(session, current);
       subscribeLand(session, current);
       subscribeDistantWorks(session, current);
       subscribeTowns(session, current);

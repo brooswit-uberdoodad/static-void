@@ -317,8 +317,9 @@ export const heightOf = (m:{crouch:boolean}) => m.crouch ? CROUCH : BODY;
 // wallran: the ticks of wallrunning used since this walker last stood on
 // stable ground (below); none is 0. kick: what a walljump goes by (below).
 // ride: whether it runs or slides on a wall, which, and its leaps (rideOf below).
+// feathered: the ticks of feathering used, as wallran (below).
 // pace and way: how fast it sprints and where to (below).
-export type Walker = {x:number, z:number, y:number, vy:number, crouch:boolean, grip?:number, wallran?:number, kick?:number, ride?:number, pace?:number, way?:number};
+export type Walker = {x:number, z:number, y:number, vy:number, crouch:boolean, grip?:number, wallran?:number, kick?:number, ride?:number, feathered?:number, pace?:number, way?:number};
 
 // Mantling. HOLD is set on every tick jump is held. In the air, holding jump
 // while pushing into a wall pulls the walker up onto a ledge at most
@@ -859,6 +860,18 @@ export type Wallrun = {ticks:number, damper:number, wall:(x:number, z:number) =>
 /** The whole ticks in some seconds of wallrunning. */
 export const wallrunTicks = (seconds:number) => Math.floor(seconds / TICK_SECONDS + 0.5);
 
+// Feathering. In the air with jump held (HOLD), a character with feather time
+// left has half the gravity, up and down, whatever is beside it or in its hands.
+// It never adds speed, so it is no second jump. Every such tick uses one of its
+// own; the tick a jump starts doesn't, nor one on the ground, mantling,
+// climbing or hanging. Letting go stops the count, and what gives a wallrun its
+// time back gives this back too: standing on ground that holds it.
+// The two are apart, each with its own key and time, and where both go on both
+// count: up a wall a quarter of the gravity, down it the damper on a fall under
+// half of it (0.2 settles at 2 cells a second).
+/** The whole ticks in some seconds of feathering. */
+export const featherTicks = wallrunTicks;
+
 // Running and sliding. A wallrunning character does one or the other, by how it
 // really moves and not by what it is asked for: rising, or going along the wall
 // fast, it runs; falling with little or no way along it, it slides. RUN_START
@@ -1005,12 +1018,13 @@ function flanked(columns:Columns, x:number, z:number, f:number, h:number, mx:num
  * walker left with nothing under it, moves under gravity until it lands.
  * sprint: how far a SPRINT tick goes, in cells; 0 for a game without one.
  * slopes: the ground's, in a game with ground too steep to stand on.
- * wallrun: this character's, if it has any. */
-export function move(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:Columns, hands = true, sprint = 0, slopes?:Slopes, wallrun?:Wallrun):Walker {
+ * wallrun: this character's, if it has any. feather: the ticks it can feather for. */
+export function move(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:Columns, hands = true, sprint = 0, slopes?:Slopes, wallrun?:Wallrun, feather = 0):Walker {
   if (act & GLIDE) return glide(w, mx, mz, act, solid, columns, hands, sprint, slopes);
-  const ran = {used:w.wallran ?? 0, kick:0, wall:0, leaps:rideOf(w).leaps};
-  const {wallran:_, ...next} = tick(w, mx, mz, act, solid, columns, hands, sprint, slopes, wallrun, ran);
+  const ran = {used:w.wallran ?? 0, kick:0, wall:0, leaps:rideOf(w).leaps, feathered:w.feathered ?? 0};
+  const {wallran:_, ...next} = tick(w, mx, mz, act, solid, columns, hands, sprint, slopes, wallrun, feather, ran);
   if (ran.used > 0) (next as Walker).wallran = ran.used;
+  if (ran.feathered > 0) next.feathered = ran.feathered;
   if (ran.kick > 0) next.kick = ran.kick;
   if (ran.wall > 0 || ran.leaps > 0) next.ride = riding(0, ran.wall, ran.leaps);
   return rated(w, next);
@@ -1031,10 +1045,10 @@ function glide(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:
   return overlaps(columns, to.x, to.z, f, h) ? w : {...w, x:to.x, z:to.z, y:f};
 }
 
-// move() itself. ran: the wallrun ticks used and the leaps made, which this one
-// may add to or clear, and the kick and the wall it leaves.
+// move() itself. ran: the wallrun and feather ticks used and the leaps made,
+// which this one may add to or clear, and the kick and the wall it leaves.
 function tick(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:Columns, hands:boolean, sprint:number, slopes:Slopes | undefined,
-    wallrun:Wallrun | undefined, ran:{used:number, kick:number, wall:number, leaps:number}):Walker {
+    wallrun:Wallrun | undefined, feather:number, ran:{used:number, kick:number, wall:number, leaps:number, feathered:number}):Walker {
   let {x, z, y, vy, crouch} = w;
   let grip = w.grip ?? 0;
   if (hanging(grip)) return hang(columns, x, z, y, grip - HANG, act, solid, crouch, hands);
@@ -1061,7 +1075,7 @@ function tick(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:C
     const nx = dx > 0 ? Math.min(lx, quantize(x + STEP)) : dx < 0 ? Math.max(lx, quantize(x - STEP)) : x;
     const nz = dz > 0 ? Math.min(lz, quantize(z + STEP)) : dz < 0 ? Math.max(lz, quantize(z - STEP)) : z;
     const ny = reframe(columns, x, z, nx, nz, y);
-    if (nx === lx && nz === lz) { grip = 0; ran.used = 0; ran.leaps = 0; }
+    if (nx === lx && nz === lz) { grip = 0; ran.used = 0; ran.leaps = 0; ran.feathered = 0; }
     return {x:nx, z:nz, y:ny, vy:0, crouch, grip};
   }
   // Crouch while DUCK is held; stand up again where there is room.
@@ -1075,7 +1089,7 @@ function tick(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:C
   if (!air) y = stand(columns, x, z, y, h);
   // Sliding down a slope, the feet have nothing to push off from.
   const slips = !air && !!slopes && !!downhill(slopes, columns, solid, cellOf(x), cellOf(z));
-  if (!air && !slips) { ran.used = 0; ran.leaps = 0; }
+  if (!air && !slips) { ran.used = 0; ran.leaps = 0; ran.feathered = 0; }
   // Pushing into a tagged face with jump held: climb it.
   if (!air && !slips && grip === 0 && (act & HOLD) && !crouch && hands) {
     const d = toward(columns, x, z, y, mx, mz);
@@ -1122,14 +1136,17 @@ function tick(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:C
   // What is left of the leap, or of the time to let go in.
   kick = way || act & SPRINT && !leaping(kick) ? Math.max(0, kick - KICK) : 0;
   if (kick < KICK) kick = 0;
+  // What gravity takes off this tick: half while it feathers, on a wall or not.
+  let pull = GRAVITY * TICK_SECONDS;
+  if (w.vy !== 0 && (act & HOLD) && ran.feathered < feather) { ran.feathered++; pull /= 2; }
   let wall = 0;
   if (wallrun && hands && !stepped && w.vy !== 0 && (act & SPRINT) && ran.used < wallrun.ticks)
     wall = flanked(columns, x, z, y, h, mx, mz, wallrun.wall, rideOf(w).wall || graceOf(w.kick).wall);
   if (wallrun && wall) {
     ran.used++;
     if (leap) kick = KICK * (1 + leap.grace);
-    vy = vy > 0 ? vy - GRAVITY / 2 * TICK_SECONDS : Math.max(FALL_SPEED, quantize((vy - GRAVITY * TICK_SECONDS) * (1 - wallrun.damper)));
-  } else vy = Math.max(FALL_SPEED, vy - GRAVITY * TICK_SECONDS);
+    vy = vy > 0 ? vy - pull / 2 : Math.max(FALL_SPEED, quantize((vy - pull) * (1 - wallrun.damper)));
+  } else vy = Math.max(FALL_SPEED, vy - pull);
   // In the air: 0 would say it stands.
   if (vy === 0) vy = -1 / 4096;
   const near = around(columns, x, z, y, h);
@@ -1143,7 +1160,7 @@ function tick(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:C
     if (c) return {x, z, y:quantize(c.t - HANG_REACH), vy:0, crouch, grip:HANG + c.d};
     if (f <= near.floor) {
       f = near.floor; vy = 0; grip = 0;
-      if (!slopes || !downhill(slopes, columns, solid, cellOf(x), cellOf(z))) { ran.used = 0; ran.leaps = 0; }
+      if (!slopes || !downhill(slopes, columns, solid, cellOf(x), cellOf(z))) { ran.used = 0; ran.leaps = 0; ran.feathered = 0; }
     }
   }
   if (vy !== 0) { ran.kick = kick; ran.wall = wall; }

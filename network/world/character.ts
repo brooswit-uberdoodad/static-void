@@ -23,9 +23,10 @@ import {type Skills} from './skills';
 /** Where a character's body is (walk.ts Walker), whoever moves it. wallran: the
  * ticks of its wallrun it has used since it last stood on stable ground. kick:
  * how it stands with a leap off a wall (walk.ts Walljump). ride: whether it runs
- * or slides on a wall, which, and its leaps (walk.ts rideOf). pace and way: how
- * fast it sprints, and where to (walk.ts paced). */
-export type Body = {x:number, z:number, y:number, vy:number, crouch:boolean, grip:number, wallran?:number, kick?:number, ride?:number, pace?:number, way?:number};
+ * or slides on a wall, which, and its leaps (walk.ts rideOf). feathered: the
+ * ticks it has feathered for, as wallran. pace and way: how fast it sprints, and
+ * where to (walk.ts paced). */
+export type Body = {x:number, z:number, y:number, vy:number, crouch:boolean, grip:number, wallran?:number, kick?:number, ride?:number, feathered?:number, pace?:number, way?:number};
 
 export type Character = {
   /** 'player:HEX', 'npc:KEY' or 'creature:ROOM': the name attack and hit rows call it by. */
@@ -42,7 +43,7 @@ export type Character = {
   /** How tall it is on its feet, for what may hit it, when that is not walk.ts
    * BODY: someone riding. What it can pass under is a body's, for everyone. */
   tall?:number;
-  /** How well it sprints and wallruns (skills.ts). A player's come from the
+  /** How well it sprints, wallruns and feathers (skills.ts). A player's come from the
    * game's rules, an NPC's from the world pack, which leaves most at 0. */
   skills:Skills;
   /** Undefined for one who stands on its cell and never walks: an NPC that
