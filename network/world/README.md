@@ -348,7 +348,8 @@ The dead are in nobody's way. The creature's whole cell is solid, as before.
 An AI on its way goes round whoever is there, to the right when either side would do
 (`manners.ts skirt`). Where two of a town's people can't pass, in a doorway or on a
 stair or ladder, one of them goes back to the nearest place off the other's way and
-lets them by (`townsfolk.ts heldUp`, `letsBy`). One held up for longer looks for another way,
+lets them by (`townsfolk.ts heldUp`, `letsBy`), never to a place behind the other; and
+if going there gets them nowhere for two seconds, the other makes way. One held up for longer looks for another way,
 through another door too, or leaves that work for some other for a while: a worker who
 can't get to the stores with a full load builds meanwhile. Job reservations are kept
 and let go as before.
@@ -357,7 +358,8 @@ and let go as before.
 meet on the server in every pairing, walking and sprinting, and then blows, joins,
 the dead and old overlaps. `towns-doorway.test.cjs` is the crowded doorway: loads in and
 people out past somebody standing in half the door, the whole door stood in, a second
-door, and a soldier whose foe stands in it. `towns-rest.test.cjs` is a gate whose last
+door, a soldier whose foe stands in it, and two who meet over one step of a narrow
+stair. `towns-rest.test.cjs` is a gate whose last
 blocks wait for two at rest who lean over their place: they step back
 (`townsfolk.ts rest`), and it is finished.
 
