@@ -390,7 +390,7 @@ static class HandPoseCheck
         public readonly Man man = new Man { yaw = 90 };
         public StaticVoidMotionState row;
         public float now = 100;
-        public int health = 40;
+        public StaticVoidPlayerState player = new StaticVoidPlayerState { identity = "b", health = 40 };
         uint hits;
         public void Row(int mx, int act)
         {
@@ -400,7 +400,7 @@ static class HandPoseCheck
         public void Draw()
         {
             now += Frame;
-            grasp.Follow(Ground(), row, StaticVoidGrasp.Able(health, man.free, knockdowns.Down("player", "b", now)), true,
+            grasp.Follow(Ground(), row, StaticVoidGrasp.Able(player.health, man.free, knockdowns.Down("player", "b", now)), true,
                 new Vector3((float)row.x, (float)row.y, (float)row.z), man.Forward, Frame);
         }
         public void Hit(string state, double seconds = 1, bool initial = false, string target = "player", string who = "b")
@@ -432,7 +432,7 @@ static class HandPoseCheck
         var other = Hanger();
         other.Hit("knockdown", 1);
         other.Draw();
-        Expect(other.health > 0 && other.row.grip == W.HangGrip + 1 && !other.grasp.Hands.Down(L) && !other.grasp.Hands.Down(R),
+        Expect(other.player.health > 0 && other.row.grip == W.HangGrip + 1 && !other.grasp.Hands.Down(L) && !other.grasp.Hands.Down(R),
             "knocked down at a ledge: both hands off it the next frame, whatever the last row says");
         for (int i = 0; i < 12; i++) other.Draw();
         Expect(other.grasp.Hands.Idle, "knocked down at a ledge: the knockdown has the arms within a fifth of a second");

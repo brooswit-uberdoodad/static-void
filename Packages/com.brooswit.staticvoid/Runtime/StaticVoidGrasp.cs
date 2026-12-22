@@ -83,6 +83,6 @@ namespace StaticVoid
 
         /// Whether somebody's hands may be on anything: health as their player
         /// row has it, whether they are free of gear, and not knocked down.
-        public static bool Able(int health, bool handsFree, bool knockedDown) { return health > 0 && handsFree && !knockedDown; }
+        public static bool Able(uint health, bool handsFree, bool knockedDown) { return health > 0 && handsFree && !knockedDown; }
     }
 }
