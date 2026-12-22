@@ -130,6 +130,15 @@ static class CharacterLookCheck
         Expect(emptyKit.mainHand == "bow" && emptyKit.drawn, "an empty kit leaves the string's weapon in hand");
         Expect(CharacterLook.FromItems(null, 0, true, false, "bow boots_leather", items).SameAs(legacy), "no items: the string alone");
 
+        // An NPC with items of its own: those alone, drawn, and bare once it dropped them.
+        var fighter = CharacterLook.FromCarried(new[] { kv("feet", "boots_leather"), kv("kit0.mainHand", "sword"), kv("pack:0", "bow") }, items);
+        Expect(fighter.mainHand == "sword" && fighter.drawn && fighter.grip == 1 && fighter.worn.Length == 1 && fighter.worn[0] == "boots_leather",
+               "an NPC shows the items it carries, its weapon drawn");
+        var bowman = CharacterLook.FromCarried(new[] { kv("kit0.mainHand", "bow") }, items);
+        Expect(bowman.mainHand == "bow" && bowman.grip == 2, "an NPC holds a two-handed weapon in both hands");
+        Expect(CharacterLook.FromCarried(new KeyValuePair<string, string>[0], items).SameAs(new CharacterLook()),
+               "an NPC that dropped everything is bare");
+
         // Attacks play only on a swing the server confirmed.
         Expect(CharacterEvents.ConfirmedSwing(new[] { Step("a", 4, 5), Step("b", 2, 2) }, creatureHit: true) == "a",
                "an accepted swing that hits plays the swinger's attack");
@@ -197,6 +206,6 @@ static class CharacterLookCheck
                "other kinds are not NPCs");
 
         if (failures > 0) Environment.Exit(1);
-        Console.WriteLine("PASS character looks: boots swap and restore, NPC rig parts, order, hiding, hands, holster, two-handed, legacy equipment, item slots and kits, confirmed swings, items shown by themselves, held poses, spawned NPC kinds");
+        Console.WriteLine("PASS character looks: boots swap and restore, NPC rig parts, order, hiding, hands, holster, two-handed, legacy equipment, item slots and kits, an NPC's own items, confirmed swings, items shown by themselves, held poses, spawned NPC kinds");
     }
 }

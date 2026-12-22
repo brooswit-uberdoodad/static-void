@@ -261,11 +261,11 @@ things stay apart:
   item; `hitCharacter` is the only place one loses health, reacts, is knocked
   back or goes down.
 * **Intents.** `walk`, `swing`, `shoot`, `take` and `drop` say what a character
-  wants next. A person's come through the reducers, which check what only a person has: the
-  connection, the input's order and the time budget. An AI's come from the
-  server: `think` for a camp's NPC, `provoked` and `counter` for the creature,
-  which answers a wound with a `swing` at whoever dealt it. Neither moves or
-  hurts anyone by itself.
+  wants next. A person's come through the reducers, which check what only a
+  person has: the connection, the input's order and the time budget. An AI's
+  come from the server: `think` for a camp's NPC, `provoked` and `counter` for
+  the creature, which answers a wound with a `swing` at whoever dealt it.
+  Neither moves or hurts anyone by itself.
 * **Policy.** Who spawns, whom an AI goes after, and factions. A faction is a
   name on any character, a player too (the private `allegiance` table). The
   same faction are allies, factions at war and grudges make foes, anyone else is
@@ -377,6 +377,9 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   `my_backpack` (only my backpack) and `stance_in_my_room` (each player's
   active kit, drawn state, grip, `twoHanded`, `handsFree` and `blocking`), so
   first- and third-person views agree.
+* Unity: `StaticVoidCharacterDriver` draws an NPC that has items from those rows,
+  as it does a player, and bare once it has dropped them; an NPC that never had
+  any keeps the items its character kind names.
 * Unity: the browser adapter subscribes to those views on their own (only when
   the game passes `onItems`; a server without them fails only that query set)
   and sends one item frame per transaction, ids as decimal strings.

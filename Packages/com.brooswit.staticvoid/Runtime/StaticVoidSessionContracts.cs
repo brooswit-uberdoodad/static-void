@@ -94,7 +94,8 @@ namespace StaticVoid
     /// One item the server lets this player see: on the ground in the room
     /// (owner empty, slot empty, at x,z), worn or held by someone in the room
     /// (an armour slot or kitK.mainHand / kitK.offHand), or in this player's
-    /// own backpack (pack:N). id is the server's u64 in decimal.
+    /// own backpack (pack:N). id is the server's u64 in decimal; owner is a
+    /// player's identity, or "npc:KEY" for an NPC's (key: its NPC row's).
     [Serializable]
     public struct StaticVoidItemState
     {
