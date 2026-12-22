@@ -1317,6 +1317,44 @@ fights, is never more than it may be, and goes when its time is up.
 a smith down in between, and times the same fighters before and after. Not here yet:
 nobody wins the war for good.
 
+#### Jobs and what a town owns
+
+Two modules without tables hold the rules that a town with homes, jobs and seven
+resources goes by. Nothing uses them yet: they are the ground the rest is built
+on, and what a new kind of job is added to.
+
+`ledger.ts` counts **gold, wood, stone, ore, metal, gems and food** in whole units.
+A price is so many of any of them, and is paid whole or not at all.
+
+`jobs.ts` says who does what. A building offers a job, and the world pack says so on
+the units of a town:
+
+```json
+{"creature": "ember-guard", "role": "guard", "at": "guardhouse", "places": 2,
+ "cost": {"gold": 20}, "seconds": 10, "needs": ["barracks"], "share": 1}
+```
+
+- `role` is one of `folk`, `worker`, `guard`, `militia`, `soldier` and `healer`.
+  `ROLES` says what each does: works, fights, goes on raids, mends, and whose stock pays
+  for it. Code asks that table, never whether somebody "is no worker".
+- `at` is the building that offers it, `places` how many may hold it for each of
+  those in use, `cost` and `seconds` what learning it takes, `needs` and `share` as before.
+- `folk` have no job. Homes raise them for food; they are never offered as a job.
+
+A job goes to the nearest townsperson without one within hearing (`nearest`). They
+speak for it, walk to the building, and only there is it paid for, once. They learn it
+inside and are then the same person with another unit: same key, same place. They keep
+it until they die, and then the place is open again.
+
+`openings` gives a building's jobs in the order they are filled. Until a town has its
+first `hands` workers nobody takes another job; after that whoever is furthest behind
+their share comes first, and more workers turn and turn about with those in arms.
+Guards and militia are paid from what is put by for soldiers, and stay when a raid
+goes. Militia with a club cost wood; what a soldier's metal costs is the pack's to say.
+`raises` tells a home when to raise one more: a bed free, nobody much without a job, and
+food for it, with the next one's food kept by once there are two workers, so that a town
+that loses everybody can start again. `jobs.test.cjs` checks all of it.
+
 ### Coast to summit: sea, mountains and distant land
 
 A pack can give its seeds a landscape: open sea, beaches, plains with woods,

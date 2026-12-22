@@ -1,0 +1,107 @@
+// Who does what in a town, and how somebody comes to do it.
+//
+// A job is offered by a building. The world pack says so on the units of a town
+// (towns.ts TownUnit): `at` is the building, `role` what the job is, `cost` and
+// `seconds` what learning it takes, `needs` the other buildings it takes,
+// `places` how many may hold it for each such building, and `share` how many of
+// them for each of the others.
+//
+// Where a town has a unit of the role 'folk', that is the only way in:
+//
+//   homes     raise townsfolk, for food, as long as there is a bed for them
+//   townsfolk have no job. The nearest of them within hearing of a building with
+//             a job to give speaks for it, and walks there
+//   the job   is paid for when they get there, once, and learnt inside. Then the
+//             same person is a worker, a guard, whatever it was: same key, same
+//             place, another unit. Nobody comes out of nothing
+//
+// They keep their job until they die. A place somebody leaves is open again.
+//
+// Pure: no tables. townsfolk.ts keeps the rows, and asks here.
+import {covers, plus, type Price} from './ledger';
+
+/** What each kind of job does; whoever adds one says all of it here, and nobody
+ * asks for a role by name to find out. */
+interface Role {
+  works: boolean;        // gathers, carries, builds and mends
+  fights: boolean;       // goes after foes, and is one of those who hold the town
+  raids: boolean;        // goes out to a rival; who fights as well counts towards the size of a raid
+  mends: boolean;        // sees to the hurt
+  purse: 'town' | 'war'; // whose stock pays for them: what is put by for soldiers, or the rest
+}
+export const ROLES = {
+  folk: {works: false, fights: false, raids: false, mends: false, purse: 'town'},
+  worker: {works: true, fights: false, raids: false, mends: false, purse: 'town'},
+  guard: {works: false, fights: true, raids: false, mends: false, purse: 'war'},
+  militia: {works: false, fights: true, raids: false, mends: false, purse: 'war'},
+  soldier: {works: false, fights: true, raids: true, mends: false, purse: 'war'},
+  healer: {works: false, fights: false, raids: true, mends: true, purse: 'war'}
+} as const satisfies Record<string, Role>;
+export type JobRole = keyof typeof ROLES;
+export const isRole = (r: unknown): r is JobRole => typeof r === 'string' && Object.prototype.hasOwnProperty.call(ROLES, r);
+/** Neither a worker nor without a job: whoever is paid from what was put by for soldiers. */
+export const inArms = (r: JobRole): boolean => ROLES[r].purse === 'war';
+
+/** What a unit says of its job. */
+export interface Job {
+  creature: string;      // the unit; what somebody is once they have the job
+  role: JobRole;
+  at: string;            // the building that offers it
+  needs?: string[];      // other buildings it takes
+  cost: Price;
+  seconds: number;       // to learn it, once there and paid for
+  places?: number;       // how many may hold it for each such building in use; as many as there are townsfolk if not said
+  share?: number;        // how many of these for each of the others in arms (default 1)
+}
+/** How a town with townsfolk goes about it (towns.ts TownsDef folk). */
+export interface FolkDef {
+  start: number;         // how many of them are there on the first day
+  hands: number;         // while there are fewer workers than this, nobody takes any other job
+  near: number;          // how far off a building's jobs are heard of, in cells, straight over
+  idle: number;          // no more are raised while so many are without a job
+}
+
+/** A town as those who hand out jobs see it. */
+export interface Hiring {
+  jobs: readonly Job[];
+  stands(building: string): number;        // how many of them are in use
+  met(building: string): boolean;          // whether one of the `needs` is
+  count(creature: string): number;         // who has the job, is learning it or on their way to it
+  workers: number;                         // the most workers a town keeps
+  hands: number;
+  purse: Record<'town' | 'war', Price>;    // what may be spent, those on their way counted as spent
+}
+/** The jobs there are to have at one building of this name, the first to fill
+ * first: workers while the town is short of them, and then whichever of the
+ * rest is furthest behind its share. Only what can be paid for now. */
+export function openings(h: Hiring, building: string): Job[] {
+  const open = (j: Job) => j.role !== 'folk' && h.stands(j.at) > 0 && (j.needs ?? []).every(h.met) &&
+    h.count(j.creature) < (j.places ?? Infinity) * h.stands(j.at);
+  const part = (j: Job) => h.count(j.creature) / (j.share ?? 1);
+  const works = (j: Job) => ROLES[j.role].works, workers = h.jobs.filter(works).reduce((n, j) => n + h.count(j.creature), 0);
+  // Nobody gets a whole share ahead of those the town has fewest of, so what is put by adds up for the dearer ones.
+  const arms = h.jobs.filter(j => !works(j) && open(j)), fewest = Math.min(Infinity, ...arms.map(part));
+  const armed = h.jobs.filter(j => inArms(j.role)).reduce((n, j) => n + h.count(j.creature), 0);
+  const pays = (j: Job) => covers(h.purse[ROLES[j.role].purse], j.cost);
+  const wanted = (j: Job) => {
+    if (!works(j)) return workers >= h.hands && part(j) < fewest + 1;
+    if (workers < h.hands) return true;
+    // Past the hands it cannot do without, turn and turn about with those in arms, where any of them can be had.
+    return workers < h.workers && (workers <= armed || !arms.some(pays));
+  };
+  return h.jobs.filter(j => j.at === building && open(j) && wanted(j) && pays(j))
+    .sort((a, b) => Number(works(b)) - Number(works(a)) || part(a) - part(b) || h.jobs.indexOf(a) - h.jobs.indexOf(b));
+}
+/** Who hears of a job first: the nearest of these to the building's door, no
+ * further than `near`. Of two as near, the first by key. */
+export function nearest<T extends {key: string, x: number, z: number}>(folk: readonly T[], door: {x: number, z: number}, near: number): T | undefined {
+  const off = (f: T) => Math.hypot(f.x - door.x, f.z - door.z);
+  return folk.filter(f => off(f) <= near).sort((a, b) => off(a) - off(b) || (a.key < b.key ? -1 : 1))[0];
+}
+/** Whether a home raises one more: a bed free, nobody much without a job, and
+ * the food for it. A town with two hands or more also keeps by what the next
+ * one eats, so that whatever becomes of the rest, somebody can be raised again. */
+export function raises(folk: Job, town: {beds: number, living: number, idle: number, workers: number, food: Price}, def: FolkDef): boolean {
+  return town.living < town.beds && town.idle < def.idle &&
+    covers(town.food, town.workers > 1 ? plus(folk.cost, folk.cost) : folk.cost);
+}
