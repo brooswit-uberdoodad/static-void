@@ -112,7 +112,9 @@ export interface TownsDef {
   load: number;          // what a worker carries
   bite: number;          // what one stroke brings
   workers: number;       // how many workers a town keeps
-  raid: {size: number, first: number, for: number}; // soldiers in a raid, healers not counted; seconds until the first may leave, and before it turns back
+  /** Soldiers in a raid, healers not counted; seconds until the first may leave, and before it turns back.
+   * spares: nobody sets out against a town with fewer soldiers than this. Without it every rival is fair game. */
+  raid: {size: number, first: number, for: number, spares?: number};
   towns: TownDef[];
 }
 
@@ -228,6 +230,7 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
   if (!flat(def.gold?.mine) || !whole(def.gold.each, 1, 1_000_000_000)) fail('gold.mine must be a flat solid object, and each what it holds');
   if (!whole(def.load, 1, 10000) || !whole(def.bite, 1, def.load) || !whole(def.workers, 1, 30)) fail('load, bite and workers');
   if (!whole(def.raid?.size, 1, 30) || !(def.raid.first >= 0) || !(def.raid.for >= 1)) fail('raid needs size, first and for');
+  if (def.raid.spares !== undefined && !whole(def.raid.spares, 1, 30)) fail('raid.spares is 1 to 30 soldiers');
   if (!Array.isArray(def.towns) || def.towns.length < 1 || def.towns.length > maxTowns) fail('there must be 1..' + maxTowns + ' towns');
   const names = new Set(def.towns.map(t => t.name));
   const body = (u: Pick<TownUnit, 'creature' | 'equipment' | 'health' | 'pace' | 'rest'>) => {
