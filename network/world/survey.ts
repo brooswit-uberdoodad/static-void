@@ -65,6 +65,12 @@ export function seedFor(roomId:string, index:number) {
   if (room < 0) throw Error('Unknown survey');
   return seeds[(room + index) % seeds.length];
 }
+// The same for a room saved when only its place in the list was kept.
+export function formerSeedFor(roomId:string, index:number) {
+  const list = world.pack.formerSeeds ?? seeds, room = rooms.indexOf(roomId);
+  if (room < 0) throw Error('Unknown survey');
+  return list[(room + index) % list.length];
+}
 
 // A seed the pack's terrain profile covers has a sea and mountains (land.ts);
 // any other is the rolling ground it always was, byte for byte.
