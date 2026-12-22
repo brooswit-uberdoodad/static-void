@@ -8,7 +8,8 @@
 //   3. A player opens a breach blow by blow, walks through it, and the town's
 //      people come and mend it for exactly its price. Two players see the same.
 //   4. A player fells a tree; its stump blocks, and can be jumped onto.
-//   5. Nobody stays shut in; what a new host clears and a resume keeps.
+//   5. A worker shut in by their own town's blocks gets out, and they are mended.
+//   6. What a new host clears and a resume keeps.
 // Before them, the parts that need no tables: pack checks, sites and plans.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns.test.cjs [--cases FILE]
 // FILE receives what the C# client must make of the same rows (tools/world/TownBlocksCheck.cs).
@@ -38,7 +39,7 @@ const notes = []
 
 // ---- The parts without tables ----
 const {checkTowns, atWar, blockOf} = require(out + '/check/towns.js')
-const {SECTION, unpackBlocks} = require(out + '/check/masonry.js')
+const {SECTION, packBlocks, unpackBlocks} = require(out + '/check/masonry.js')
 const objects = new Map(catalog.definitions.map(o => [o.id, o]))
 const shapeOf = id => { const o = objects.get(id); return o?.shape && {shape: o.shape, height: o.height ?? 1, climb: o.climb} }
 const check = def => checkTowns(def, id => objects.has(id), shapeOf, id => !!objects.get(id) && !shapeOf(id) && objects.get(id).solidHeight > 0)
@@ -365,7 +366,52 @@ const views = p => ({works: api.worksInMyWindow(p), masonry: api.masonryInMyWind
   walkOn(a, 1, 0, 0.5); assert.ok(bodyOf(a).x < x - 0.5, 'the stump is still there')
 }
 
-// ---- 5. Saves ----
+// ---- 5. Shut in ----
+// Four posts round a worker, the corners between them open: nothing stands on
+// the way out itself, only beside it. The worker takes some down and leaves by
+// it, and only then is it made good, for its price.
+{
+  const farm = worksOf('ember').find(w => w.name === 'farm' && w.finished).key, {base} = ember.site
+  const plan = db.townPlan.key.find(farm), rows = [...db.townBlocks.iter()].filter(s => s.work === farm), blocks = blocksOf(farm)
+  const scene = inside.sceneOf(ctx(), 'alpha', true), ring = [-2, -1, 0, 1, 2].flatMap(dx => [-2, -1, 0, 1, 2].map(dz => [dx, dz]))
+  const open = (x, z) => { const c = scene.columns(x, z); return c && c.spans.every(s => s.hi <= base + 0.01 || s.lo >= base + 3) && !scene.solid(x, z) }
+  const at = blocks.find(({x, z}) => ring.every(([dx, dz]) => open(x + dx, z + dz)))
+  assert.ok(at, 'floor enough in a farm')
+  const wood = blocks.find(q => towns.blocks[q.id].wood).id
+  const all = [...blocks, ...[[1, 0], [-1, 0], [0, 1], [0, -1]].flatMap(([dx, dz]) => [0, 1, 2].map(k => ({id: wood, x: at.x + dx, y: base + k, z: at.z + dz, turns: 0})))]
+  const set = blocks => {
+    plans.delete(farm)
+    db.townPlan.key.update({...plan, blocks: packBlocks(blocks), full: blocks.map(q => blockOf(towns, 0, q.id).hits.toString(36)).join('')})
+    for (const s of [...db.townBlocks.iter()]) if (s.work === farm) db.townBlocks.key.delete(s.key)
+    const full = db.townPlan.key.find(farm).full
+    for (let s = 0; s * SECTION < blocks.length; s++) db.townBlocks.insert({...rows[0], key: farm + '/' + s, section: s, state: full.slice(s * SECTION, (s + 1) * SECTION)})
+    db.townSite.key.update({...db.townSite.key.find(farm), sections: Math.ceil(blocks.length / SECTION)})
+    const row = db.townWork.key.find(farm)
+    db.townWork.key.update({...row, total: blocks.length, missing: 0, hurt: 0, stamp: row.stamp + 1n})
+  }
+  set(all)
+  db.town.key.update({...townRow('ember'), gold: 500, wood: 500})
+  const worker = folkOf('ember').find(f => roleOf(f) === 'worker'), where = () => db.npcBody.key.find(worker.key)
+  for (const f of db.folk.iter()) if (f.key !== worker.key && Math.hypot(db.npc.key.find(f.key).x - at.x, db.npc.key.find(f.key).z - at.z) < 8) stand(f, {x: ember.site.x - 30, z: ember.site.z - 30, y: 0})
+  stand(worker, {x: at.x, z: at.z, y: base})
+  if (db.route.key.find(worker.key)) db.route.key.delete(worker.key)
+  db.folk.key.update({...db.folk.key.find(worker.key), job: '', at: '', leg: 0, tries: 0, shun: '', nextAt: 0n})
+  const posts = () => all.slice(blocks.length).filter((_, k) => !stateOf(farm, blocks.length + k)).length
+  let left = 0, most = 0
+  was = undefined
+  run(2, books)
+  assert.ok(Math.hypot(where().x - at.x, where().z - at.z) < 1, 'shut in')
+  for (let s = 1; s <= 60 && !left; s++) { run(1, books); most = Math.max(most, posts()); if (Math.hypot(where().x - at.x, where().z - at.z) > 6) left = s }
+  assert.ok(left && most, 'a worker shut in gets out: ' + most + ' blocks taken down')
+  let whole = 0
+  for (let s = 1; s <= 120 && !whole; s++) { run(1, books); if (!posts()) whole = s }
+  assert.ok(whole && Math.hypot(where().x - at.x, where().z - at.z) > 1.5, 'and it is made good behind them')
+  notes.push('a worker shut in took ' + most + ' blocks down, was out in ' + left + ' s, and all of it stood again ' + whole + ' s later')
+  set(blocks)
+  was = undefined
+}
+
+// ---- 6. Saves ----
 {
   const before = JSON.stringify([...db.townBlocks.iter()].map(r => [r.key, r.state]))
   a = visit(a, 0, 0); b = visit(b, 0, 0)
