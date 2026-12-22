@@ -13,7 +13,9 @@
 //             has a lookout, the archers with the longest reach keep watch from
 //             the top of it while the rest march. Casters are soldiers whose
 //             shot bursts (arrow.ts). Those the game gives a room to wait in
-//             (towns.ts waits) go up to it while there is nothing to do
+//             (towns.ts waits) go up to it while there is nothing to do. Those
+//             whose shot breaks walls (rules.ts breaks) shell the rival's
+//             buildings from a distance on a raid, and run after nobody
 //   healers   go to whoever of their town is hurt and mend them with what they
 //             hold, a shot like any other but for what it does. They fight
 //             nobody. One stays at home for the workers, by the place they
@@ -30,7 +32,7 @@
 // second's worth of walking at once, so a town far from everybody goes on at
 // the same pace for a tenth of the work.
 import {type Body, type Character, type Feud, type Intent, type Side, type Task, relation} from './character';
-import {EYE as AIMS, type Target} from './arrow';
+import {EYE as AIMS, type Target, type Vec} from './arrow';
 import {reachCells} from './items';
 import {outlooks, packBlocks, unpackBlocks, workReach, Fabric, SECTION} from './masonry';
 import {findPath, standAt, steer, type Ground, type Leg, type Node, type Search} from './nav';
@@ -73,6 +75,10 @@ export interface Hooks {
   mends(ctx: Context, c: Actor): number;
   /** Alive, and short of the health they came with. */
   ails(ctx: Context, c: Actor): boolean;
+  /** The same for what breaks walls (rules.ts breaks), and 0 for whatever else shoots. */
+  breaks(ctx: Context, c: Actor): number;
+  /** The shot that would come down at a place, and where it stops if something is in the way of that. */
+  lobAt(ctx: Context, c: Actor, to: Vec, world: Scene['world']): {intent: Intent, lands: Vec} | undefined;
   /** What lies on the ground just there. */
   lying(ctx: Context, roomId: string, at: {x: number, z: number}): string[];
   /** A new item, on the ground. */
@@ -266,6 +272,24 @@ export function townsfolk(h: Hooks) {
         return;
       }
       if (scene.world.solid(x, y, z)) break;
+    }
+  }
+
+  /** Where a shot that breaks walls came down: every block that near takes its
+   * blows, behind another or not. An AI's counts only against its enemies'. */
+  function breach(ctx: Context, by: Side, at: Vec, {blows, burst: r}: {blows: number, burst: number}, scene: Scene) {
+    const over = scene.over, hit = new Map<string, Set<number>>();
+    if (!over) return;
+    // Every quarter up, half across: no block is thinner than that.
+    const n = Math.floor(r * 2), m = Math.floor(r * 4);
+    for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) for (let k = -m; k <= m; k++) {
+      const x = i / 2, z = j / 2, y = k / 4;
+      const b = x * x + y * y + z * z <= r * r + 1e-9 ? over.blockAt(at.x + x, at.y + y, at.z + z) : undefined;
+      if (b) hit.set(b.work, (hit.get(b.work) ?? new Set()).add(b.block));
+    }
+    for (const [work, blocks] of hit) {
+      const town = ctx.db.town.key.find(ctx.db.townWork.key.find(work)!.town);
+      if (!by.sparing || (town && atWar(towns, by.faction, town.name))) for (const i of blocks) hurt(ctx, work, i, blows);
     }
   }
 
@@ -534,7 +558,7 @@ export function townsfolk(h: Hooks) {
     if (!places.length) return out;
     const able = t.folk.filter(f => f.town === town.key).flatMap(o => {
       const f = ctx.db.folk.key.find(o.key), unit = f && unitOf(town, f.unit), c = f && h.characterOf(ctx, npcKey(f.key));
-      if (!c?.health || unit!.role !== 'soldier' || unit!.rides || f!.raid || f!.shun === 'watch') return [];
+      if (!c?.health || unit!.role !== 'soldier' || unit!.rides || f!.raid || f!.shun === 'watch' || h.breaks(ctx, c)) return [];
       const reach = h.shoots(ctx, c), at = f!.job === 'watch' ? f!.at.split('#')[0] : '';
       return reach ? [{key: f!.key, reach, at}] : [];
     }).sort((a, b) => b.reach - a.reach || +!!b.at - +!!a.at || (a.key < b.key ? -1 : 1)).slice(0, places.reduce((n, p) => n + p.left, 0));
@@ -802,7 +826,7 @@ export function townsfolk(h: Hooks) {
         if (attack && now >= c.readyAt + micros(unit.rest ?? 0)) h.perform(ctx, c, attack, scene);
         return;
       }
-      if (soldier) {
+      if (soldier && !h.breaks(ctx, c)) { // what breaks walls is no use at somebody's heels
         // After them, looking again for the way when they have moved off it.
         const goal = {x: cellOf(foe.x), z: cellOf(foe.z), y: foe.y}, [ax, az] = f.job === 'foe' ? f.at.split(',').map(Number) : [Infinity, 0];
         if (f.job !== 'foe' || far(goal, {x: ax, z: az}) > 2 || !going(me)) {
@@ -860,9 +884,10 @@ export function townsfolk(h: Hooks) {
   }
 
   /** The near side of the gate to take for a place on the other side of a town's
-   * wall, once one is being built. */
-  function gateTo(t: Turn, from: Node, to: Node): Node | undefined {
+   * wall, once one is being built: any town's, or only this one's. */
+  function gateTo(t: Turn, from: Node, to: Node, only?: string): Node | undefined {
     for (const o of t.here) {
+      if (only && o.name !== only) continue;
       const {x, z, size: n, base} = o.site, within = (p: Node) => p.x >= x && p.z >= z && p.x < x + n && p.z < z + n;
       const going = within(from);
       if (going === within(to)) continue;
@@ -882,8 +907,8 @@ export function townsfolk(h: Hooks) {
     const hands = !m.unit.rides; // nothing that is ridden climbs a ladder
     const {inside, ...rest} = search, how = {budget: 6000 << Math.min(f.tries, 2), greed: 1.4, hands, ...rest, spent: t.spent,
       inside: inside?.(x, z) ? inside : undefined};
-    // In or out of a town with a wall: to its gate first.
-    const gate = job !== 'foe' && gateTo(t, from, goals[0]);
+    // In or out of a town with a wall: to its gate first. To shoot into one, only out of their own.
+    const gate = job !== 'foe' && gateTo(t, from, goals[0], job === 'siege' ? m.town.name : undefined);
     const pass = gate && findPath(t.ground, from, [gate], {greed: 1.4, budget: how.budget, close: 1, hands, spent: t.spent});
     if (pass && pass.length) { job = 'gate'; at = ''; }
     const path = pass && pass.length ? pass : findPath(t.ground, from, goals, how);
@@ -1239,14 +1264,51 @@ export function townsfolk(h: Hooks) {
     return true;
   }
 
+  /** With something that breaks walls: to within range of the nearest of the
+   * rival's buildings still in use, and at it from there, the near side first.
+   * What of theirs is in the way, as a town's wall may be, is broken as well;
+   * with anything else in the way they go nearer. */
+  function bombard(m: Me, rival: TownHere, theirs: Town) {
+    const {t, c} = m, {ctx, now, scene} = t, {f} = m, reach = h.breaks(ctx, c), b = h.characterOf(ctx, c.key)!.body!;
+    const standing = worksOf(ctx, theirs).filter(w => w.name !== 'road' && w.name !== 'ring' && w.missing < w.total);
+    const [was, step] = f.job === 'siege' ? f.at.split('#') : ['', '0'];
+    let closer = Number(step);
+    const target = standing.find(w => w.key === was);
+    if (target && inUse(target) === standing.some(inUse)) {
+      if (now < c.readyAt + micros(m.unit.rest ?? 0)) { m.save({legAt: now}); return; }
+      const fabric = fabricOf(ctx, target.key)!, off = (i: number) => Math.hypot(fabric.blocks[i].x - b.x, fabric.blocks[i].z - b.z);
+      const left = fabric.blocks.map((_, i) => i).filter(i => fabric.state[i] && off(i) <= reach).sort((p, q) => off(p) - off(q) || p - q);
+      // The nearest, and a few of the rest in case none can be got at.
+      for (let k = 0; k < 6 && k < left.length; k++) {
+        const {x, z} = fabric.blocks[left[Math.floor(k * left.length / 6)]], i = left[Math.floor(k * left.length / 6)];
+        const shot = h.lobAt(ctx, h.characterOf(ctx, c.key)!, {x, z, y: (spanOf(fabric.blocks[i]).lo + spanOf(fabric.blocks[i]).hi) / 2}, scene.world);
+        const {lands} = shot ?? {}, hit = lands && scene.over!.blockAt(lands.x, lands.y, lands.z);
+        if (!hit?.work.startsWith(theirs.key + '/')) continue;
+        const d = off(i) || 1;
+        h.perform(ctx, h.characterOf(ctx, c.key)!, shot!.intent, scene);
+        m.save({fx: (x - b.x) / d, fz: (z - b.z) / d, legAt: now});
+        return;
+      }
+      closer++;
+    }
+    const go = target && closer < 4 ? target : [...standing.some(inUse) ? standing.filter(inUse) : standing]
+      .map(w => ({w, at: doorOf(rival, w.index)})).sort((p, q) => far(p.at, b) - far(q.at, b) || p.w.index - q.w.index)[0]?.w;
+    if (!go) { rest(m); return; }
+    if (go !== target) closer = 0; else if (closer > 3) { giveUp(m); return; }
+    const door = doorOf(rival, go.index), within = reach * (0.8 - closer * 0.2);
+    const r = route(m, [door], {done: n => Math.hypot(n.x - door.x, n.z - door.z) <= within, budget: 24000, greed: 2}, 'siege', go.key + '#' + closer);
+    if (r === 'none') giveUp(m); else if (r === 'later') m.save();
+  }
+
   function patrol(m: Me) {
     const watch = watchOf(m.t, m.town, m.here).get(m.f.key);
     if (watch) { keepWatch(m, watch); return; }
-    if (gather(m)) return;
+    if (!h.breaks(m.t.ctx, m.c) && gather(m)) return;
     const {t, c, town} = m, {ctx, now, scene} = t, {f} = m;
     if (!f.raid) { if (!wait(m)) rest(m); return; }
     const rival = rivalOf(t, town), theirs = rival && ctx.db.town.key.find(t.roomId + '/' + rival.name);
     if (!rival || !theirs) { rest(m); return; }
+    if (h.breaks(ctx, c)) { bombard(m, rival, theirs); return; }
     // At a wall of theirs: knock it about.
     const b = h.characterOf(ctx, c.key)!.body!, x = cellOf(b.x), z = cellOf(b.z);
     const wall = (n: Node) => {
@@ -1272,5 +1334,5 @@ export function townsfolk(h: Hooks) {
     if (r === 'none') giveUp(m); else if (r === 'later') m.save();
   }
 
-  return {turn, clear, work, struck, standings, wholeOf};
+  return {turn, clear, work, struck, breach, standings, wholeOf};
 }

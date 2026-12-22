@@ -962,13 +962,27 @@ open, back along its way and at most 0.1 cells from where it went in, however sl
 was there. Nobody takes both. It is a shot like any
 other but for that, released with the same `shoot` intent by a player or an NPC, by the
 same rules on whom it may hurt: never the shooter's own faction, and for an NPC nobody
-neutral either. It does not break blocks. A caster is a unit with the role `soldier`
+neutral either. It does not break blocks (`breaks` below does). A caster is a unit with the role `soldier`
 and such equipment, so nothing else about it is new: `at`, `needs`, `cost`, `seconds`,
 `rest` and `share` say what it takes to have some, and it defends and marches with the
 rest. `kind` on the shot tells the client how to draw it, and an AI only trades what it
 holds for something that shoots the same kind, so an archer leaves a wand where it
 lies and a caster a bow. A town comes to a building where its `order` puts it, so a
 large one for casters can go after the first `ring`.
+
+**Siege.** The game's optional `breaks` rule, `{KIND: {blows, burst?}}`, names the
+kinds of shot that break a town's blocks: each block within `burst` cells (0 to 3) of
+where one lands takes that many `blows` (1 to 35), or with no `burst` the one it hit.
+That is the damage a swing at a wall does, so blocks go, breaches open to walk through
+and workers put them back at their price the same way. Any other shot leaves blocks as
+they were. A player's breaks anybody's; an NPC's only those of a town its own is at war
+with. The same shot hurts whom it hits as ever, and may have a `burst` for people too.
+A soldier with such equipment is a siege engine's crew, and nothing else about it is new in the
+data. It runs after nobody, leaves gear and the lookout to others, and on a raid keeps
+its distance: from within range of the nearest of the rival's buildings still in use it
+breaks that, the near side first, and what of theirs is in the way, such as the town's
+wall. Where nothing can be got at it goes nearer, up to four times, then leaves it for a
+while.
 
 **Upstairs.** `waits` on a soldier or a healer names a room of the building it was
 trained in, on any floor. With nothing to do it goes there by the building's own
@@ -1076,9 +1090,11 @@ gear about, and holds a player's mending to an NPC's.
 `towns-arcane.test.cjs` has both towns raise a building of three floors after the first of
 their wall, follows its casters up to the study at the top and down to a foe at the
 door, and holds a player's bursts to an NPC's: near and far, among their own, into the
-ground and at a wall. Not
-here yet: arrows and thrown crescents stop at a town's blocks without damaging
-them, and nobody wins the war for good.
+ground and at a wall.
+`towns-siege.test.cjs` sends slingers out with a raid: their stones open the rival's
+buildings from a distance and never touch their own, the rival's workers put every
+block back, and a player's stone breaks a wall where an arrow does nothing. Not
+here yet: nobody wins the war for good.
 
 ### Coast to summit: sea, mountains and distant land
 

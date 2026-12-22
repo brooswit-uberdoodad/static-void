@@ -58,6 +58,35 @@ export function checkShot(s:Shot|undefined) {
   return {speed:s.speed, range:s.range, pierce, gravity, damage, cooldownMicros, kind:s.kind ?? (mends ? 'mend' : 'arrow'), impact, mends, ...burst && {burst}};
 }
 
+/** What a kind of shot does to the blocks of a town it lands in (rules.ts
+ * breaks): blows to each block within burst cells of there, or, with no burst,
+ * to the one it hit. */
+export type Breaks = {blows:number, burst?:number};
+export const MAX_BLOWS = 35, MAX_BREACH = 3;
+export function checkBreaks(all:Record<string, Breaks>|undefined):ReadonlyMap<string, Required<Breaks>> {
+  const out = new Map<string, Required<Breaks>>();
+  for (const [kind, {blows, burst = 0}] of Object.entries(all ?? {})) {
+    if (!Number.isInteger(blows) || blows < 1 || blows > MAX_BLOWS || !(burst >= 0 && burst <= MAX_BREACH))
+      throw Error('breaks ' + kind + ' needs blows 1..' + MAX_BLOWS + ' and burst 0..' + MAX_BREACH);
+    out.set(kind, {blows, burst});
+  }
+  return out;
+}
+
+/** The lowest aim that takes a shot over dx, dy, dz as it falls, or undefined
+ * where it can't be thrown that far. */
+export function lob(dx:number, dy:number, dz:number, speed:number, gravity:number):Vec|undefined {
+  const d = Math.hypot(dx, dz), v = speed * speed;
+  let x = d, y = dy;
+  if (gravity > 0 && d > 1e-6) {
+    const root = v * v - gravity * (gravity * d * d + 2 * dy * v);
+    if (root < 0) return;
+    x = gravity * d; y = v - Math.sqrt(root);
+  }
+  const length = Math.hypot(x, y);
+  return length < 1e-6 ? undefined : {x:d && dx / d * x / length, y:y / length, z:d && dz / d * x / length};
+}
+
 /** A unit aim from a client's integer direction, or undefined if it has none. */
 export function aimOf(ax:number, ay:number, az:number):Vec|undefined {
   const ok = (v:number) => Number.isInteger(v) && Math.abs(v) <= 1_000_000;
