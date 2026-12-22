@@ -523,12 +523,20 @@ export function townsfolk(h: Hooks) {
     const canLearn = (u: TownUnit, w: Work) => inUse(w) && (u.needs ?? []).every(met);
     const rows = [...ctx.db.training.iter()].filter(r => r.town === town.key), learning = rows.filter(r => !r.unit.startsWith(FORGE));
     const inTraining: typeof rows = [], held = new Set<string>();
+    // How many there are of each, those in training too: kept up as they arrive and
+    // begin below, so that everything decided in this look goes by the same numbers.
+    const numbers = new Map<string, number>(), add = (creature: string) => numbers.set(creature, count(creature) + 1);
+    const count = (creature: string) => numbers.get(creature) ?? 0;
+    for (const f of mine) add(f.unit);
     for (const r of learning) {
       const unit = unitOf(town, r.unit), place = works.find(w => w.key === r.key);
       if (unit && place && !canLearn(unit, place)) held.add(r.key);
-      if (now < r.until || held.has(r.key)) { inTraining.push(r); continue; }
+      if (now < r.until || held.has(r.key)) { inTraining.push(r); add(r.unit); continue; }
       ctx.db.training.key.delete(r.key);
-      if (unit) town = arrive(t, town, here, unit, Number(r.key.slice(town.key.length + 1)));
+      if (!unit) continue;
+      const {born} = town;
+      town = arrive(t, town, here, unit, Number(r.key.slice(town.key.length + 1)));
+      if (town.born > born) add(r.unit);
     }
     // The next thing to build, once the last one stands.
     if (!t.opened && works.every(w => w.finished) && town.next < here.plan.works.length) {
@@ -548,34 +556,36 @@ export function townsfolk(h: Hooks) {
       if (gold || wood) save({gold: town.gold - gold, wood: town.wood - wood, warGold: town.warGold + gold, warWood: town.warWood + wood});
     }
     // Somebody new, where there is food for them and a place to learn it.
-    const count = (u: TownUnit) => mine.filter(f => f.unit === u.creature).length + inTraining.filter(r => r.unit === u.creature).length;
     const food = works.reduce((n, w) => n + (inUse(w) ? towns!.buildings[w.name]?.food ?? 0 : 0), 0);
-    let fed = food - mine.length - inTraining.length;
+    let fed = food - [...numbers.values()].reduce((n, m) => n + m, 0);
     const apart = garrisoned(ctx, town);
-    const workers = units.reduce((n, u) => n + (u.role === 'worker' ? count(u) : 0), 0);
+    const workers = () => units.reduce((n, u) => n + (u.role === 'worker' ? count(u.creature) : 0), 0);
+    const part = (u: TownUnit) => count(u.creature) / (u.share ?? 1);
     // Soldiers keep to their shares across the buildings they are trained in: nobody
     // gets a whole share ahead of those the town has fewest of, so what is put by adds up for the dearer ones.
-    const fewest = Math.min(Infinity, ...units.filter(u => u.role === 'soldier' && works.some(w => w.name === u.at && canLearn(u, w))).map(u => count(u) / (u.share ?? 1)));
+    const soldiery = units.filter(u => u.role === 'soldier' && works.some(w => w.name === u.at && canLearn(u, w)));
     for (const w of works) {
       if (fed <= 0) break;
       if (!inUse(w) || inTraining.some(r => r.key === w.key)) continue;
+      const fewest = Math.min(Infinity, ...soldiery.map(part));
       const open = units.filter(u => u.at === w.name && canLearn(u, w) &&
-        (u.role === 'soldier' ? count(u) / (u.share ?? 1) < fewest + 1 : workers < towns!.workers));
-      const pick = open.sort((a, b) => count(a) / (a.share ?? 1) - count(b) / (b.share ?? 1) || units.indexOf(a) - units.indexOf(b))[0];
+        (u.role === 'soldier' ? part(u) < fewest + 1 : workers() < towns!.workers));
+      const pick = open.sort((a, b) => part(a) - part(b) || units.indexOf(a) - units.indexOf(b))[0];
       if (!pick) continue;
       // Soldiers are paid from what was put by for them, workers never.
       // A town short of hands takes the next worker for whatever it can pay.
-      const purse = apart && pick.role === 'soldier', short = !purse && pick.role === 'worker' && workers * 2 < towns!.start.workers;
+      const purse = apart && pick.role === 'soldier', short = !purse && pick.role === 'worker' && workers() * 2 < towns!.start.workers;
       const gold = Math.min(pick.cost.gold ?? 0, short ? town.gold : Infinity), wood = Math.min(pick.cost.wood ?? 0, short ? town.wood : Infinity);
       if (purse ? town.warGold < gold || town.warWood < wood : town.gold < gold || town.wood < wood) continue;
       save(purse ? {warGold: town.warGold - gold, warWood: town.warWood - wood} : {gold: town.gold - gold, wood: town.wood - wood});
       ctx.db.training.insert({key: w.key, roomId: t.roomId, town: town.key, unit: pick.creature, until: now + micros(pick.seconds)});
+      add(pick.creature);
       fed--;
     }
     smiths(t, town, here, works, rows.filter(r => r.unit.startsWith(FORGE)), mine, fed > 0, save);
     // Never quite gone: with nobody left to work, nor on the way, one more comes, for nothing.
     const waiting = inTraining.filter(r => held.has(r.key) && unitOf(town, r.unit)?.role === 'worker').length;
-    if (workers <= waiting) town = arrive(t, town, here, worker, 0);
+    if (workers() <= waiting) town = arrive(t, town, here, worker, 0);
     // Out to a rival, all of them together, and home again after a while.
     const soldiers = mine.filter(f => unitOf(town, f.unit)?.role === 'soldier'), out = soldiers.filter(f => f.raid);
     if (town.raidUntil && (now >= town.raidUntil || !out.length)) {
@@ -683,7 +693,11 @@ export function townsfolk(h: Hooks) {
     let f: Folk = {...was, nextAt: near ? now + TURN : was.nextAt + SECOND > now ? was.nextAt + SECOND : now + SECOND};
     const save = (change: Partial<Folk> = {}) => { f = {...f, ...change}; ctx.db.folk.key.update(f); };
     if (!h.idle(ctx, c.key)) { save({legAt: now}); return; }
-    const me: Me = {t, c, town, here, unit, ticks: Number(wait / TICK_MICROS), get f() { return f; }, save};
+    // What they ride goes the same steps, more of them in the same time. They are counted
+    // on the clock, so the parts of a step this look leaves over are in the next one's,
+    // however long either is: as many in a second near a player as far from everybody.
+    const quarters = BigInt((unit.rides?.pace ?? 1) * 4), stepsBy = (at: bigint) => at / TICK_MICROS * quarters / 4n;
+    const me: Me = {t, c, town, here, unit, ticks: Number(stepsBy(now) - stepsBy(now - wait)), get f() { return f; }, save};
 
     // Whoever is in the way comes first.
     const foe = nearestFoe(t, c, f, unit.role === 'soldier' ? SIGHT : 3);
@@ -786,8 +800,7 @@ export function townsfolk(h: Hooks) {
     // Both hands for a ladder: what they hold is put away while they are on it.
     const climbing = path.slice(leg, leg + 3).some(l => l.move === 'climb') || c.body!.grip > 0;
     if (m.f.climbing !== climbing) m.save({climbing});
-    // What they ride goes the same steps, more of them in the same time.
-    if (!lost) h.stride(ctx, c, Math.round(m.ticks * (unit.rides?.pace ?? 1)), b => {
+    if (!lost) h.stride(ctx, c, m.ticks, b => {
       const s = steer({...b}, path, leg);
       if (s.at !== leg) {
         leg = s.at;

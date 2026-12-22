@@ -1,7 +1,8 @@
 // Soldiers who ride (towns.ts rides), trained in a building of their own: the
 // same walk as everybody, more of it in the same time; no ladders; as tall as
 // they sit for what may hit them; and no more of them, nor fewer, than their
-// share, however dear they are. A town runs with nobody near.
+// share, however dear they are. A town runs with nobody near. (Any pace, near and
+// far, and the shares within one look: towns-paces.test.cjs.)
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-riders.test.cjs
 'use strict'
 const assert = require('node:assert/strict')

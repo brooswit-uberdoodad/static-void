@@ -917,7 +917,8 @@ shortest of, so what is put by adds up for the dear ones too.
 **Riders.** A soldier with `rides: {pace, tall}` sits on something. It takes the
 same steps by the same rules as everybody (`stride`, `walk.ts`), `pace` times as
 many of them in the same time (1 to 2, in quarters, on top of the unit's own
-`pace`), and keeps off ladders. `tall` is how high the two reach together, in
+`pace`; counted on the clock, so as many near a player as with nobody about),
+and keeps off ladders. `tall` is how high the two reach together, in
 cells: that is what an arrow may hit. What they pass under is still a body's
 height, so keep it below the doorways (2.9 at most). It is one character with one
 health; the client draws `npc:CREATURE`, whatever that sits on. Players have no
@@ -1000,12 +1001,14 @@ coin again, until every soldier has walked over for a better weapon; then knocks
 the mill down, and has a player take a piece from the anvil.
 `towns-riders.test.cjs` gives them a stable, holds riders to their share and
 their speed, and shoots over a soldier's head into a rider at the same height.
+`towns-paces.test.cjs` times riders at one and a quarter and one and three
+quarters, near a player and far from one, and has two barracks choose in one look.
 `towns-upgrade.test.cjs` publishes seven other builds over a room eight minutes
 old and holds each to the paragraph above. `schema.test.cjs` fails when a
 table that published databases already have changes: such a publish would want
 their data deleted or everybody disconnected.
 
-A town with no worker left gets one for nothing, so it is never quite gone. Not
+A town with fewer than half its first hands takes the next worker for whatever gold it has, and one with none left gets one for nothing, so it is never quite gone. Not
 here yet: arrows and thrown crescents stop at a town's blocks without damaging
 them, and nobody wins the war for good.
 
