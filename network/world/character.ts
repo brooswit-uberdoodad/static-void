@@ -56,7 +56,12 @@ export type Intent =
   /** Swing the weapon in hand. press: wind up first, whatever its timing. */
   | {act:'swing', ax:number, az:number, strafe?:number, press?:boolean}
   /** Shoot with what is in hand. */
-  | {act:'shoot', ax:number, ay:number, az:number};
+  | {act:'shoot', ax:number, ay:number, az:number}
+  /** Take an item off the ground within reach: into the backpack, or with `to`
+   * straight into that slot, laying what it displaces at its own feet. */
+  | {act:'take', item:bigint, to?:string}
+  /** Put one of its items on the ground where it stands. */
+  | {act:'drop', item:bigint};
 
 /** Whom an attack comes from: all of it that a hit needs, kept apart from the
  * character so a shot still lands as theirs once they have gone. */
