@@ -34,7 +34,8 @@ module.exports = function testModule(out, tables) {
     camp:rows('key'),campUnit:rows('key'),campClock:rows('roomId'),
     vista:rows('identity'),farLand:rows('key'),farClock:rows('roomId'),farNext:rows('roomId'),farWork:rows('key'),
     town:rows('key'),townWork:rows('key'),townPlan:rows('key'),townSite:rows('key'),townBlocks:rows('key'),felling:rows('key'),
-    training:rows('key'),folk:rows('key'),route:rows('key'),playtestClock:rows('roomId'),sprint:rows('key'),anger:rows('key'),...tables}
+    training:rows('key'),folk:rows('key'),route:rows('key'),playtestClock:rows('roomId'),sprint:rows('key'),anger:rows('key'),
+    townStock:rows('key'),growth:rows('key'),burden:rows('key'),hiring:rows('key'),...tables}
   const last = (...args)=>args.at(-1)
   const column = new Proxy({}, {get:()=>()=>column})
   const server = {

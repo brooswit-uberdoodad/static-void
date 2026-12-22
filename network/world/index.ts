@@ -549,6 +549,27 @@ const folk = table({name:'folk', public:false}, {
   gold:t.u32(), wood:t.u32(), foe:t.string(), fx:t.f64(), fz:t.f64(), leg:t.u32(), legAt:t.u64().name('leg_at'),
   nextAt:t.u64().name('next_at'), tries:t.u32(), shun:t.string(), raid:t.bool(), climbing:t.bool()
 });
+// Only towns with townsfolk of their own (towns.ts folk) have rows in these four.
+// What such a town has of everything but gold and wood, which are on its own
+// row, and how much of it is put by for those in arms.
+const townStock = table({name:'town_stock', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), town:t.string(), resource:t.string(), amount:t.u32(), war:t.u32()
+});
+// What grows somewhere, by the key of the work it grows in, once somebody has
+// taken of it: what is left, and with nothing left when it is back.
+const growth = table({name:'growth', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), left:t.u32(), at:t.u64()
+});
+// What one of a town's people carries that is neither gold nor wood.
+const burden = table({name:'burden', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), resource:t.string(), amount:t.u32()
+});
+// Who has spoken for a job: the building that offers it (work), what they will
+// be, and until when they learn it; 0 while they are on their way there, and it
+// isn't paid for yet.
+const hiring = table({name:'hiring', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), town:t.string(), work:t.string(), unit:t.string(), until:t.u64()
+});
 // The way they are on (nav.ts legs).
 const route = table({name:'route', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), legs:t.string()
@@ -564,7 +585,7 @@ const sprint = table({name:'sprint', public:false}, {key:t.string().primaryKey()
 const playtestClock = table({name:'playtest_clock', public:false}, {
   scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,anger});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,anger,townStock,growth,burden,hiring});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.
@@ -864,7 +885,7 @@ function dropNpc(ctx:Context, key:string) {
   }
   ctx.db.npcBody.key.delete(key);
   ctx.db.campUnit.key.delete(key);
-  if (towns) { ctx.db.folk.key.delete(key); ctx.db.route.key.delete(key); }
+  if (towns) for (const name of ['folk', 'route', ...towns.folk ? ['burden', 'hiring'] as const : []] as const) ctx.db[name].key.delete(key);
   ctx.db.allegiance.key.delete(npcKey(key));
   ctx.db.attack.key.delete(npcKey(key));
   if (Number(ctx.db.strike.count()) > 0) clearStrikes(ctx, npcKey(key));
@@ -1050,7 +1071,7 @@ function clearPlaytest(ctx:Context) {
   for (const i of [...ctx.db.item.iter()]) if (i.roomId===PLAYTEST) unmake(ctx, i.id);
   for (const name of ['chunk', 'lastTile', 'entity', 'entityClock', 'reaction', 'room', 'roomSeed', 'issued', 'stance',
     'npcBody', 'allegiance', 'campUnit', 'strike', 'attack', 'attackClock', 'hitState', 'vista', 'farLand', 'farClock',
-    'farNext', 'folk', 'route', 'playtestClock', 'sprint'] as const) {
+    'farNext', 'folk', 'route', 'burden', 'hiring', 'playtestClock', 'sprint'] as const) {
     const rows = ctx.db[name] as unknown as {iter():Iterable<{roomId:string}>, delete(row:{roomId:string}):boolean};
     for (const row of [...rows.iter()]) if (ofPlaytest(row.roomId)) rows.delete(row);
   }

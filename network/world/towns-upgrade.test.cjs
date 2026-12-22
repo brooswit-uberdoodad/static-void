@@ -219,6 +219,36 @@ keeps('new buildings before the rest', ({towns}) => trades(towns), now => {
   assert.ok(!db.campUnit.key.find(key) && !db.npc.key.find(key) && !db.npcBody.key.find(key), 'nobody is left of a camp the game no longer has')
   assert.ok(saved.folk.every(o => db.folk.key.find(o.key)), 'and the townspeople stay')
 }
+// Homes, jobs and food (jobs.ts) come to towns that trained their people before: whoever has a trade keeps
+// it, nobody goes hungry, and from now on whoever is new was raised in a home, for food, and took a job.
+keeps('homes and jobs', ({towns}) => {
+  towns.former = [towns.order]
+  towns.buildings = {
+    hall: {structure: 'hall', homes: 4}, farm: {structure: 'farm', grows: {each: 60, again: 60}}, house: {structure: 'farm', homes: 8},
+    barracks: {structure: 'barracks', needs: ['farm']}}
+  towns.order = ['hall', 'farm', 'house', 'barracks', 'farm', 'house', 'ring']
+  towns.folk = {start: 1, hands: 4, near: 120, idle: 2}
+  towns.start.metal = 60
+  for (const t of towns.towns) {
+    for (const u of t.units) if (u.role === 'soldier') u.cost.metal = 10
+    t.units.push({creature: t.name + '-folk', role: 'folk', at: 'hall', cost: {food: 30}, seconds: 12, equipment: '', health: 2, pace: 0.8},
+      {creature: t.name + '-militia', role: 'militia', at: 'barracks', cost: {gold: 30, wood: 20}, seconds: 8, equipment: 'sword', health: 3, places: 4})
+  }
+}, now => {
+  const {db} = now, folk = n => [...db.folk.iter()].filter(f => f.town === 'alpha/' + n && db.npc.key.find(f.key)?.health)
+  const names = Object.keys(before), known = new Map(saved.folk.map(f => [f.key, f.unit])), workers = n => folk(n).filter(f => f.unit === n + '-worker').length
+  const look = () => { for (const n of names) for (const f of folk(n)) {
+    if (known.has(f.key)) { if (known.get(f.key) !== n + '-folk') assert.equal(f.unit, known.get(f.key), 'everyone keeps their trade') }
+    else assert.equal(f.unit, n + '-folk', 'whoever is new has no job yet')
+    known.set(f.key, f.unit)
+  } }
+  const go = (seconds, yes) => { for (let i = 0; i < seconds * 2; i++) { run(now, 0.5); look(); if (yes()) return true } return false }
+  assert.ok(go(20 * 60, () => names.every(n => [...db.townWork.iter()].some(w => w.town === 'alpha/' + n && w.name === 'house' && w.finished))), 'both build homes')
+  for (const n of names) for (const f of folk(n).filter(f => f.unit === n + '-worker').slice(0, 3)) db.npc.key.update({...db.npc.key.find(f.key), health: 0})
+  const born = worth(db), had = names.map(workers)
+  assert.ok(go(20 * 60, () => names.every((n, i) => worth(db)[n].born > born[n].born && workers(n) >= Math.min(now.towns.workers, had[i] + 1))), 'and raise who is missing: ' + text(worth(db)))
+})
+
 // Where a town lies, or what its blocks are, changed: founded again, with what a town starts with.
 function refounds(why, change, which) {
   const now = publish(change), {db, towns} = now, names = towns.towns.map(t => t.name)

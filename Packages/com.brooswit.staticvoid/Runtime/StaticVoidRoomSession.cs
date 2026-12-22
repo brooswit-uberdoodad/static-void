@@ -1036,6 +1036,13 @@ namespace StaticVoid
         {
             var now = Time.time;
             var present = new HashSet<string>();
+            // Somebody who has become something else, a townsperson with a job
+            // now, is drawn again as that, in the same place.
+            foreach (var row in frame.rows ?? Array.Empty<StaticVoidNpcState>())
+            {
+                if (string.IsNullOrEmpty(row.key) || !npcCells.TryGetValue(row.key, out var was) || was.creature == row.creature) continue;
+                if (npcs.TryGetValue(row.key, out var old)) { Destroy(old); npcs.Remove(row.key); npcRigs.Remove(row.key); }
+            }
             npcCells.Clear();
             foreach (var row in frame.rows ?? Array.Empty<StaticVoidNpcState>())
             {
