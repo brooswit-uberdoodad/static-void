@@ -910,6 +910,19 @@ are no free waves. Half of every load is put by for them, and so is whatever the
 next stretch of building and one more worker will not need, up to the price of a
 raid.
 
+Soldiers are trained by `share`, whichever buildings they come from: none is
+begun while the town has a whole share more of that kind than of the one it is
+shortest of, so what is put by adds up for the dear ones too.
+
+**Riders.** A soldier with `rides: {pace, tall}` sits on something. It takes the
+same steps by the same rules as everybody (`stride`, `walk.ts`), `pace` times as
+many of them in the same time (1 to 2, in quarters, on top of the unit's own
+`pace`), and keeps off ladders. `tall` is how high the two reach together, in
+cells: that is what an arrow may hit. What they pass under is still a body's
+height, so keep it below the doorways (2.9 at most). It is one character with one
+health; the client draws `npc:CREATURE`, whatever that sits on. Players have no
+mount yet: theirs would have to be predicted by the client as well.
+
 **Trees.** `wood.trees` are the flat objects anybody may fell with a weapon.
 What is left is `wood.stump`, a cube: it stops a walk and is jumped onto. It
 stays in the room as the town's blocks do.
@@ -985,6 +998,8 @@ and sees who takes what, and that a wall is in the way until it is opened.
 `towns-trades.test.cjs` runs two towns with a mill and a smithy, stocks to the
 coin again, until every soldier has walked over for a better weapon; then knocks
 the mill down, and has a player take a piece from the anvil.
+`towns-riders.test.cjs` gives them a stable, holds riders to their share and
+their speed, and shoots over a soldier's head into a rider at the same height.
 `towns-upgrade.test.cjs` publishes seven other builds over a room eight minutes
 old and holds each to the paragraph above. `schema.test.cjs` fails when a
 table that published databases already have changes: such a publish would want

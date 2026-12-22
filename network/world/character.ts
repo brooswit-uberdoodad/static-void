@@ -34,6 +34,9 @@ export type Character = {
   /** The cell it is in. */
   x:number; z:number;
   health:number;
+  /** How tall it is on its feet, for what may hit it, when that is not walk.ts
+   * BODY: someone riding. What it can pass under is a body's, for everyone. */
+  tall?:number;
   /** Undefined for one who stands on its cell and never walks: an NPC that
    * keeps to its post (a spawn list's), which nothing moves, and the creature,
    * which steps from cell to cell. */

@@ -553,11 +553,14 @@ export function townsfolk(h: Hooks) {
     let fed = food - mine.length - inTraining.length;
     const apart = garrisoned(ctx, town);
     const workers = units.reduce((n, u) => n + (u.role === 'worker' ? count(u) : 0), 0);
+    // Soldiers keep to their shares across the buildings they are trained in: nobody
+    // gets a whole share ahead of those the town has fewest of, so what is put by adds up for the dearer ones.
+    const fewest = Math.min(Infinity, ...units.filter(u => u.role === 'soldier' && works.some(w => w.name === u.at && canLearn(u, w))).map(u => count(u) / (u.share ?? 1)));
     for (const w of works) {
       if (fed <= 0) break;
       if (!inUse(w) || inTraining.some(r => r.key === w.key)) continue;
       const open = units.filter(u => u.at === w.name && canLearn(u, w) &&
-        (u.role === 'soldier' || workers < towns!.workers));
+        (u.role === 'soldier' ? count(u) / (u.share ?? 1) < fewest + 1 : workers < towns!.workers));
       const pick = open.sort((a, b) => count(a) / (a.share ?? 1) - count(b) / (b.share ?? 1) || units.indexOf(a) - units.indexOf(b))[0];
       if (!pick) continue;
       // Soldiers are paid from what was put by for them, workers never.
@@ -757,11 +760,12 @@ export function townsfolk(h: Hooks) {
     const {t, c, f} = m, {ctx} = t, b = c.body!;
     if (t.spent.looked >= LOOKS) return 'later';
     const x = cellOf(b.x), z = cellOf(b.z), from = {x, z, y: standAt(t.ground, x, z, b.y) ?? b.y};
-    const {inside, ...rest} = search, how = {budget: 6000 << Math.min(f.tries, 2), greed: 1.4, ...rest, spent: t.spent,
+    const hands = !m.unit.rides; // nothing that is ridden climbs a ladder
+    const {inside, ...rest} = search, how = {budget: 6000 << Math.min(f.tries, 2), greed: 1.4, hands, ...rest, spent: t.spent,
       inside: inside?.(x, z) ? inside : undefined};
     // In or out of a town with a wall: to its gate first.
     const gate = job !== 'foe' && gateTo(t, from, goals[0]);
-    const pass = gate && findPath(t.ground, from, [gate], {greed: 1.4, budget: how.budget, close: 1, spent: t.spent});
+    const pass = gate && findPath(t.ground, from, [gate], {greed: 1.4, budget: how.budget, close: 1, hands, spent: t.spent});
     if (pass && pass.length) { job = 'gate'; at = ''; }
     const path = pass && pass.length ? pass : findPath(t.ground, from, goals, how);
     // Already there, and it came to nothing: no use standing about.
@@ -782,7 +786,8 @@ export function townsfolk(h: Hooks) {
     // Both hands for a ladder: what they hold is put away while they are on it.
     const climbing = path.slice(leg, leg + 3).some(l => l.move === 'climb') || c.body!.grip > 0;
     if (m.f.climbing !== climbing) m.save({climbing});
-    if (!lost) h.stride(ctx, c, m.ticks, b => {
+    // What they ride goes the same steps, more of them in the same time.
+    if (!lost) h.stride(ctx, c, Math.round(m.ticks * (unit.rides?.pace ?? 1)), b => {
       const s = steer({...b}, path, leg);
       if (s.at !== leg) {
         leg = s.at;
