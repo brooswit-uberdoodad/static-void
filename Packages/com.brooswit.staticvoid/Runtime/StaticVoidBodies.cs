@@ -1,0 +1,226 @@
+using System;
+using System.Collections.Generic;
+
+namespace StaticVoid
+{
+    /// Characters are solid to each other: the same steps as the world
+    /// server's network/world/bodies.ts, which says what they are for. The
+    /// client runs them round its own prediction (StaticVoidWalk) with the
+    /// others where the server last had them. Keep the two identical, as
+    /// StaticVoidWalk is with walk.ts; tools/world/WalkParity.cs checks it.
+    public static class StaticVoidBodies
+    {
+        /// How near two bodies may stand, centre to centre.
+        public const double Clear = 2 * StaticVoidWalk.Radius;
+        const double Gap = 1.0 / 512;
+        const double Touch = 1.0 / 1024;
+        const double Falling = -1.0 / 4096;
+
+        /// A walker: what StaticVoidWalk.Move takes, kept together.
+        public struct Walker
+        {
+            public double x, z, y, vy;
+            public bool crouch;
+            public int grip;
+        }
+
+        /// Somebody else's body (bodies.ts Other): y is its feet, in the
+        /// heights of the tower column it is in when built, else 0-based.
+        public struct Other
+        {
+            public double x, z, y, height, ground;
+            public bool built;
+        }
+
+        /// One tick of walking from a walker, with the input it is given.
+        public delegate Walker Tick(int mx, int mz, int act);
+
+        static double Tall(bool crouch) { return crouch ? StaticVoidWalk.Crouch : StaticVoidWalk.Body; }
+
+        /// A body as others meet it (bodies.ts other). One that is falling or
+        /// holding on is where it says; anybody else stands on what is there.
+        public static Other At(Func<int, int, WalkColumn> columns, Walker w, double tall = 0)
+        {
+            var col = columns(StaticVoidWalk.CellOf(w.x), StaticVoidWalk.CellOf(w.z));
+            var h = Tall(w.crouch);
+            var y = col == null || w.vy != 0 || StaticVoidWalk.Clinging(w.grip) ? w.y
+                : StaticVoidWalk.Reseat(columns, w.x, w.z, w.y, h);
+            return new Other { x = w.x, z = w.z, y = y, height = Math.Max(tall, h), built = col != null, ground = col != null ? col.Base : 0 };
+        }
+
+        // The ground of the column a place is in, or nothing on open terrain.
+        struct Floor { public bool built; public double ground; }
+        static Floor FloorAt(Func<int, int, WalkColumn> columns, double x, double z)
+        {
+            var col = columns(StaticVoidWalk.CellOf(x), StaticVoidWalk.CellOf(z));
+            return col == null ? new Floor() : new Floor { built = true, ground = col.Base };
+        }
+
+        static double FeetIn(Other o, Floor f)
+        {
+            return o.built && !f.built ? o.y - o.ground : !o.built && f.built ? o.y + f.ground : o.y;
+        }
+
+        static bool Beside(Other o, Floor at, double y, double h)
+        {
+            var f = FeetIn(o, at);
+            return f < y + h - Touch && y < f + o.height - Touch;
+        }
+
+        // Input that would run into o, turned to what goes up to it and then round it.
+        static void Round(Other o, Walker w, ref double dx, ref double dz)
+        {
+            double rx = w.x - o.x, rz = w.z - o.z, far = Clear + Gap;
+            var c = rx * rx + rz * rz - far * far;
+            if (c <= 0)
+            {
+                var r = Math.Sqrt(rx * rx + rz * rz);
+                if (r == 0) return;
+                double ux = rx / r, uz = rz / r, toward = dx * ux + dz * uz;
+                if (toward >= 0) return;
+                var back = Math.Min(Gap, far - r) - toward;
+                dx = dx + ux * back;
+                dz = dz + uz * back;
+                return;
+            }
+            double a = dx * dx + dz * dz, b = rx * dx + rz * dz, under = b * b - a * c;
+            if (a == 0 || b >= 0 || under <= 0) return;
+            var t = (-b - Math.Sqrt(under)) / a;
+            if (t >= 1) return;
+            double nx = (rx + dx * t) / far, nz = (rz + dz * t) / far, left = 1 - t, into = (dx * nx + dz * nz) * left;
+            double ox = dx, oz = dz;
+            dx = ox * t + ox * left - nx * into;
+            dz = oz * t + oz * left - nz * into;
+        }
+
+        struct Near { public Other o; public double d, limit; public int place; }
+
+        static int Compare(Near a, Near b)
+        {
+            var by = a.d.CompareTo(b.d);
+            if (by == 0) by = a.o.x.CompareTo(b.o.x);
+            if (by == 0) by = a.o.z.CompareTo(b.o.z);
+            if (by == 0) by = a.o.y.CompareTo(b.o.y);
+            if (by == 0) by = a.o.height.CompareTo(b.o.height);
+            return by != 0 ? by : a.place.CompareTo(b.place);
+        }
+
+        // One tick's question, so its helpers share what it is asked about.
+        sealed class Asked
+        {
+            public Walker w;
+            public List<Near> near;
+            public Func<int, int, WalkColumn> columns;
+            public Floor here;
+            public double tall;
+
+            public double High(Walker n) { return Math.Max(tall, Tall(n.crouch)); }
+
+            public int Meets(Walker n)
+            {
+                var at = FloorAt(columns, n.x, n.z);
+                var h = High(n);
+                for (int i = 0; i < near.Count; i++)
+                {
+                    double dx = n.x - near[i].o.x, dz = n.z - near[i].o.z;
+                    if (dx * dx + dz * dz < near[i].limit && Beside(near[i].o, at, n.y, h)) return i;
+                }
+                return -1;
+            }
+
+            public double Was(Walker n)
+            {
+                var at = FloorAt(columns, n.x, n.z);
+                return here.built && !at.built ? w.y - here.ground : !here.built && at.built ? w.y + at.ground : w.y;
+            }
+
+            public bool Settled(Walker n, out Walker ended)
+            {
+                ended = n;
+                if (Meets(n) < 0) return true;
+                var from = Was(n);
+                var at = FloorAt(columns, n.x, n.z);
+                if ((w.vy >= 0 && n.vy >= 0) || n.y >= from || StaticVoidWalk.Clinging(n.grip)) return false;
+                var top = n.y;
+                foreach (var other in near)
+                {
+                    double dx = n.x - other.o.x, dz = n.z - other.o.z, head = FeetIn(other.o, at) + other.o.height;
+                    if (dx * dx + dz * dz < other.limit && head <= from + Touch && head > top) top = head;
+                }
+                ended.y = Math.Min(from, StaticVoidWalk.Quantize(top + 1.0 / 8192));
+                ended.vy = Falling;
+                return ended.y > n.y && Meets(ended) < 0;
+            }
+        }
+
+        /// One tick of walking among others (bodies.ts among). step is the
+        /// tick itself, StaticVoidWalk.Climb or Move from w with the input it
+        /// is given; sprint how far a Sprint one goes (Move's own); tall the
+        /// walker's height when it is a rider's.
+        public static Walker Among(Walker w, int mx, int mz, int act, Tick step, IList<Other> others,
+            Func<int, int, WalkColumn> columns, double sprint = 0, double tall = 0)
+        {
+            var speed = w.crouch || (act & StaticVoidWalk.Duck) != 0 ? StaticVoidWalk.CrouchStep
+                : (act & StaticVoidWalk.Sprint) != 0 && sprint > 0 ? sprint : StaticVoidWalk.Step;
+            var first = step(mx, mz, act);
+            var reach = Clear + Math.Max(speed, StaticVoidWalk.Step) + 4 * Gap;
+            List<Near> near = null;
+            for (int i = 0; i < others.Count; i++)
+            {
+                var o = others[i];
+                var d = (w.x - o.x) * (w.x - o.x) + (w.z - o.z) * (w.z - o.z);
+                if (d >= reach * reach) continue;
+                if (near == null) near = new List<Near>();
+                near.Add(new Near { o = o, d = d, place = i });
+            }
+            if (near == null) return first;
+            near.Sort(Compare);
+            var asked = new Asked { w = w, near = near, columns = columns, here = FloorAt(columns, w.x, w.z), tall = tall };
+            for (int i = 0; i < near.Count; i++)
+            {
+                var n = near[i];
+                n.limit = n.d < Clear * Clear && Beside(n.o, asked.here, w.y, asked.High(w)) ? n.d : Clear * Clear;
+                near[i] = n;
+            }
+            Walker ended, other;
+            var ends = asked.Settled(first, out ended);
+            if (ends && (ended.y == first.y || mx != 0 || mz != 0)) return ended;
+            double dx = 0, dz = 0;
+            if (ends)
+            {
+                foreach (var n in near)
+                    if (!Beside(n.o, asked.here, w.y, asked.High(w))) { dx += w.x - n.o.x; dz += w.z - n.o.z; }
+                var r = Math.Sqrt(dx * dx + dz * dz);
+                if (r == 0) dx = speed; else { dx *= speed / r; dz *= speed / r; }
+                return asked.Settled(Take(step, dx, dz, speed, act), out other) ? other : ended;
+            }
+            var scale = speed / Math.Max(Math.Sqrt((double)mx * mx + (double)mz * mz), StaticVoidWalk.InputScale);
+            dx = mx * scale;
+            dz = mz * scale;
+            var hit = near[asked.Meets(first)].o;
+            for (int turn = 0; turn < 2; turn++)
+            {
+                Round(hit, w, ref dx, ref dz);
+                var next = Take(step, dx, dz, speed, act);
+                if (asked.Settled(next, out other)) return other;
+                hit = near[asked.Meets(next)].o;
+            }
+            var still = step(0, 0, act);
+            if (asked.Settled(still, out other)) return other;
+            if (!still.crouch && w.crouch && asked.Settled(step(0, 0, act | StaticVoidWalk.Duck), out other)) return other;
+            var held = w;
+            if (StaticVoidWalk.Clinging(w.grip))
+            {
+                if ((act & StaticVoidWalk.Hold) == 0) { held.vy = Falling; held.grip = StaticVoidWalk.Spent; }
+            }
+            else if (still.y > asked.Was(still) && w.vy != 0) held.vy = Falling;
+            return held;
+        }
+
+        static Walker Take(Tick step, double dx, double dz, double speed, int act)
+        {
+            return step((int)Math.Floor(dx / speed * StaticVoidWalk.InputScale + .5),
+                (int)Math.Floor(dz / speed * StaticVoidWalk.InputScale + .5), act);
+        }
+    }
+}

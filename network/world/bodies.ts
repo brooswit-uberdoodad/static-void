@@ -98,7 +98,7 @@ export function among(w:Walker, mx:number, mz:number, act:number, step:(mx:numbe
   // Nobody within a tick of here: most ticks end so.
   const reach = CLEAR + Math.max(speed, STEP) + 4 * GAP;
   const near = others.map(o => ({o, d:(w.x - o.x) * (w.x - o.x) + (w.z - o.z) * (w.z - o.z)})).filter(n => n.d < reach * reach)
-    .sort((a, b) => a.d - b.d || a.o.x - b.o.x || a.o.z - b.o.z || a.o.y - b.o.y);
+    .sort((a, b) => a.d - b.d || a.o.x - b.o.x || a.o.z - b.o.z || a.o.y - b.o.y || a.o.height - b.o.height);
   if (!near.length) return first;
   const high = (n:Walker) => Math.max(tall, heightOf(n)), here = baseAt(columns, w.x, w.z);
   // How near each may come now: no nearer than it is, if it is too near already.

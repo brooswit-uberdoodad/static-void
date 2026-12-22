@@ -35,7 +35,7 @@ function ground(columns, solid, w) {
     const c = columns(x, z)
     if (!c) continue
     lines.push('col ' + x + ' ' + z + ' ' + c.base)
-    for (const s of c.spans) lines.push('sp ' + x + ' ' + z + ' ' + s.lo + ' ' + s.hi + (s.ramp ? ' ' + s.ramp.dx + ' ' + s.ramp.dz : ' 0 0') + ' ' + (s.climb ?? 0))
+    for (const s of c.spans) lines.push(s.ramp ? 'rp ' + [x, z, s.lo, s.hi, s.ramp.x, s.ramp.z, s.ramp.dx, s.ramp.dz].join(' ') : 'sp ' + [x, z, s.lo, s.hi, s.climb ?? 0].join(' '))
   }
   return lines
 }
@@ -254,8 +254,9 @@ for (let i = 0; i < 2000; i++) {
 // Alone, it is walk.ts to the bit.
 for (let i = 0; i < 200; i++) { const w = at(quantize(random()), quantize(random())), input = [Math.round(random() * 1000), 500, i % 3 ? 0 : JUMP]; assert.deepEqual(tick(w, input, [at(5, 5)]), {grip: 0, ...move(w, ...input, none, flat, true)}) }
 
-if (casesOut) fs.writeFileSync(casesOut, cases.map(c => ['among', ...c.ground, 'w ' + [c.w.x, c.w.z, c.w.y, c.w.vy, c.w.crouch ? 1 : 0, c.w.grip ?? 0, c.tall, c.hands ? 1 : 0, c.sprint].join(' '),
+if (casesOut) fs.writeFileSync(casesOut, cases.map(c => ['case bodies', ...c.ground, 'hands ' + (c.hands ? 1 : 0), 'sprint ' + c.sprint, 'tall ' + c.tall,
   ...c.others.map(o => 'o ' + [o.x, o.z, o.y, o.height, o.base ?? 'open'].join(' ')),
-  'to ' + [...c.input, c.next.x, c.next.z, c.next.y, c.next.vy, c.next.crouch ? 1 : 0, c.next.grip ?? 0].join(' ')].join('\n')).join('\n') + '\n')
+  'w ' + [c.w.x, c.w.z, c.w.y, c.w.vy, c.w.crouch ? 1 : 0, c.w.grip ?? 0].join(' '),
+  'am ' + [...c.input, c.next.x, c.next.z, c.next.y, c.next.vy, c.next.crouch ? 1 : 0, c.next.grip ?? 0].join(' ')].join('\n')).join('\n') + '\n')
 fs.rmSync(out, {recursive: true, force: true})
 console.log('PASS bodies: contact from every side, round one off-centre, between two, along a wall, a sprint; two floors, a tower\'s edge, over a crouched one, riders; off a head, under one, ladders; ' + notes.join('; '))
