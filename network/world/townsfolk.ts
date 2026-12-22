@@ -23,8 +23,7 @@ import {type Body, type Character, type Feud, type Intent, type Side, type Task,
 import {type Target} from './arrow';
 import {packBlocks, unpackBlocks, workReach, Fabric, SECTION} from './masonry';
 import {findPath, standAt, steer, type Ground, type Leg, type Node, type Search} from './nav';
-import {hash} from './catalog';
-import {landChunk, raisedAt, size, spanOf, towns, townsOf, type TownHere} from './survey';
+import {landChunk, raisedAt, shapeOf, size, spanOf, towns, townsOf, type TownHere} from './survey';
 import {atWar, blockOf, type TownUnit} from './towns';
 import {BODY, INPUT_SCALE, RADIUS, TICK_MICROS, cellOf, type Span} from './walk';
 import type {Context, Actor, Scene} from './index';
@@ -73,8 +72,25 @@ const treeKey = (roomId: string, x: number, z: number) => roomId + '/' + x + '/'
 const micros = (seconds: number) => BigInt(Math.round(seconds * 1e6));
 const far = (a: {x: number, z: number}, b: {x: number, z: number}) => Math.max(Math.abs(a.x - b.x), Math.abs(a.z - b.z));
 const share = (key: string) => { let h = 7; for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 0x01000193) >>> 0; return h; };
-/** The towns' data and catalog as they are now: rows founded on others are founded again. */
-const edition = towns ? hash.slice(0, 16) + ':' + share(JSON.stringify(towns)) : '';
+/** What a town row stands on: the seed, where the town is and how the works it
+ * has laid out so far lie. A server published with other data goes on with the
+ * same town as long as that is the same: what has been laid out keeps its saved
+ * blueprint, and other prices, people, looks, blocks or later works count from
+ * then on. */
+const footings = new WeakMap<TownHere, string[]>();
+function footing(seed: number, here: TownHere, laid: number): string | undefined {
+  let all = footings.get(here);
+  if (!all) {
+    const {x, z, size, base, front} = here.site;
+    all = [String(share(JSON.stringify([x, z, size, base, front])))];
+    for (const {kind, name, tx, tz, turns, structure, cells, front: door} of here.plan.works) {
+      const s = towns!.structures[structure!];
+      all.push(String(share(JSON.stringify([all[all.length - 1], kind, name, tx, tz, turns, s?.width, s?.depth, cells, door]))));
+    }
+    footings.set(here, all);
+  }
+  return laid < all.length ? seed + ':' + all[laid] : undefined;
+}
 
 // What stands of each work, kept between calls and never trusted without its
 // row's stamp: a call that failed leaves another here than the row has.
@@ -86,8 +102,9 @@ function fabricOf(ctx: Context, key: string): Fabric | undefined {
   if (f?.stamp === row.stamp) return f;
   const plan = ctx.db.townPlan.key.find(key);
   if (!plan) return undefined;
-  const blocks = unpackBlocks(plan.blocks), index = ctx.db.town.key.find(row.town)?.index ?? 0;
-  f = new Fabric(blocks, Uint8Array.from(blocks, b => blockOf(towns!, index, b.id).hits), spanOf);
+  const blocks = unpackBlocks(plan.blocks);
+  if (blocks.some(b => !shapeOf(b.id))) return undefined; // saved with an object the game no longer has: found() sees to it
+  f = new Fabric(blocks, Uint8Array.from(blocks, (_, i) => parseInt(plan.full[i], 36)), spanOf);
   for (let s = 0; s < f.sections; s++) f.read(s, ctx.db.townBlocks.key.find(key + '/' + s)?.state ?? '');
   f.stamp = row.stamp;
   fabrics.delete(key);
@@ -261,6 +278,7 @@ export function townsfolk(h: Hooks) {
   const inUse = (w: Work) => w.finished && w.missing * 2 < w.total;
   const has = (works: Work[], name: string) => works.some(w => w.name === name && inUse(w));
   const defOf = (town: Town) => towns!.towns[town.index];
+  const unitOf = (town: Town, creature: string): TownUnit | undefined => defOf(town).units.find(u => u.creature === creature);
   const garrisoned = (ctx: Context, town: Town) => {
     const works = worksOf(ctx, town);
     return defOf(town).units.some(u => u.role === 'soldier' && u.at !== towns!.hall && has(works, u.at));
@@ -302,7 +320,8 @@ export function townsfolk(h: Hooks) {
     const works = [...ctx.db.townWork.iter()].filter(w => w.roomId === roomId), folk = [...ctx.db.folk.iter()].filter(f => f.roomId === roomId);
     return [...ctx.db.town.iter()].filter(t => t.roomId === roomId).sort((a, b) => a.index - b.index).map(town => {
       const def = towns!.towns[town.index], own = works.filter(w => w.town === town.key), mine = folk.filter(f => f.town === town.key);
-      const soldiers = mine.filter(f => def?.units[f.unit]?.role === 'soldier'), here = townsOf(Number(town.plan.slice(town.plan.lastIndexOf(':') + 1))).find(t => t.index === town.index);
+      const soldiers = mine.filter(f => def?.units.find(u => u.creature === f.unit)?.role === 'soldier');
+      const here = townsOf(parseInt(town.plan)).find(t => t.index === town.index);
       const todo = own.filter(w => !w.finished).sort((a, b) => a.index - b.index)[0];
       return {key: town.key, name: town.name, label: def?.label ?? town.name,
         x: here ? here.site.x + (here.site.size >> 1) : 0, z: here ? here.site.z + (here.site.size >> 1) : 0,
@@ -314,12 +333,15 @@ export function townsfolk(h: Hooks) {
     });
   }
 
-  function clear(ctx: Context, roomId: string) {
+  /** Everything of a room's towns, or of one of them. */
+  function clear(ctx: Context, roomId: string, town?: string) {
     if (!towns) return;
-    for (const f of [...ctx.db.folk.iter()]) if (f.roomId === roomId) h.dropNpc(ctx, f.key);
-    for (const table of ['town', 'townWork', 'townPlan', 'townSite', 'townBlocks', 'felling', 'training'] as const) {
+    for (const f of [...ctx.db.folk.iter()]) if (f.roomId === roomId && (!town || f.town === town)) h.dropNpc(ctx, f.key);
+    for (const table of ['town', 'townWork', 'townPlan', 'townSite', 'townBlocks', 'training', 'felling'] as const) {
+      if (town && table === 'felling') continue; // no town's own
       const rows = ctx.db[table] as unknown as {iter(): Iterable<{key: string, roomId: string}>, key: {delete(key: string): boolean}};
-      for (const row of [...rows.iter()]) if (row.roomId === roomId) rows.key.delete(row.key);
+      for (const row of [...rows.iter()])
+        if (row.roomId === roomId && (!town || row.key === town || row.key.startsWith(town + '/'))) rows.key.delete(row.key);
     }
   }
   /** Lay out one work: its blocks are known from now on, and none of them stands yet. */
@@ -338,20 +360,40 @@ export function townsfolk(h: Hooks) {
       for (let s = 0; s * SECTION < total; s++)
         ctx.db.townBlocks.insert({key: key + '/' + s, roomId, work: key, section: s, state: full.slice(s * SECTION, (s + 1) * SECTION)});
     }
-    return ctx.db.town.key.update({...town, next: index + 1}), {...town, next: index + 1};
+    const next = {...town, next: index + 1, plan: footing(seed, here, index + 1)!};
+    ctx.db.town.key.update(next);
+    return next;
   }
-  /** The town rows a room should have, founded if they are missing or stand on other data. */
+  // Towns whose saved blocks this server has seen to be objects it still has.
+  const sound = new Set<string>();
+  const stands = (ctx: Context, town: Town) => {
+    const key = town.key + ' ' + town.plan;
+    if (sound.has(key)) return true;
+    if ([...ctx.db.townWork.iter()].some(w => w.town === town.key && w.total && !fabricOf(ctx, w.key))) return false;
+    if (sound.size >= 1024) sound.clear();
+    sound.add(key);
+    return true;
+  };
+  /** The town rows a room should have. One that is missing is founded; one that
+   * no longer lies as the data has it (footing) is founded again, on its own. */
   function found(ctx: Context, roomId: string, seed: number): Town[] {
-    const mine = () => [...ctx.db.town.iter()].filter(t => t.roomId === roomId).sort((a, b) => a.index - b.index);
-    const stamp = edition + ':' + seed;
-    let rows = mine();
-    if (rows.length && rows.every(t => t.plan === stamp)) return rows;
-    clear(ctx, roomId);
-    const now = ctx.timestamp.microsSinceUnixEpoch;
-    for (const t of townsOf(seed)) ctx.db.town.insert({key: roomId + '/' + t.name, roomId, index: t.index, name: t.name,
-      gold: towns!.start.gold ?? 0, wood: towns!.start.wood ?? 0, warGold: 0, warWood: 0, ore: towns!.gold.each, next: 0, born: 0, raids: 0,
-      raidAt: now + micros(towns!.raid.first), raidUntil: 0n, nextAt: now, plan: stamp});
-    return mine();
+    const rows = [...ctx.db.town.iter()].filter(t => t.roomId === roomId), sites = townsOf(seed);
+    const kept = rows.filter(row => {
+      const here = sites.find(t => t.name === row.name && t.index === row.index);
+      return here && row.plan === footing(seed, here, row.next) && stands(ctx, row);
+    });
+    if (kept.length < rows.length || kept.length < sites.length) {
+      for (const row of rows) if (!kept.includes(row)) clear(ctx, roomId, row.key);
+      const now = ctx.timestamp.microsSinceUnixEpoch;
+      for (const here of sites) if (!kept.some(t => t.index === here.index)) {
+        // Its ground and forest start whole, whatever stood there before.
+        for (const f of [...ctx.db.felling.iter()]) if (f.roomId === roomId && here.keeps(f.x, f.z, 0)) ctx.db.felling.key.delete(f.key);
+        kept.push(ctx.db.town.insert({key: roomId + '/' + here.name, roomId, index: here.index, name: here.name,
+          gold: towns!.start.gold ?? 0, wood: towns!.start.wood ?? 0, warGold: 0, warWood: 0, ore: towns!.gold.each, next: 0, born: 0, raids: 0,
+          raidAt: now + micros(towns!.raid.first), raidUntil: 0n, nextAt: now, plan: footing(seed, here, 0)!}));
+      }
+    }
+    return kept.sort((a, b) => a.index - b.index);
   }
 
   // ---- One turn ----
@@ -376,7 +418,11 @@ export function townsfolk(h: Hooks) {
     const seed = h.seedOf(ctx, roomId), now = ctx.timestamp.microsSinceUnixEpoch;
     const rows = found(ctx, roomId, seed);
     const alive = [...ctx.db.folk.iter()].filter(f => f.roomId === roomId && ctx.db.npc.key.find(f.key)?.health)
-      .sort((a, b) => a.key < b.key ? -1 : 1);
+      .sort((a, b) => a.key < b.key ? -1 : 1).filter(f => {
+        const known = rows.some(r => r.key === f.town && unitOf(r, f.unit));
+        if (!known) h.dropNpc(ctx, f.key); // the game has no such people any more
+        return known;
+      });
     const due = alive.filter(f => now >= f.nextAt), ready = rows.filter(t => now >= t.nextAt);
     if (!due.length && !ready.length) return;
     const people = h.charactersIn(ctx, roomId).filter(c => c.health);
@@ -398,7 +444,7 @@ export function townsfolk(h: Hooks) {
       open(ctx, town, t.seed, town.next, true);
       return;
     }
-    const units = defOf(town).units, worker = units.findIndex(u => u.role === 'worker');
+    const units = defOf(town).units, worker = units.find(u => u.role === 'worker')!;
     if (!town.born) {
       for (let i = 0; i < towns.start.workers; i++) town = arrive(t, town, here, worker, 0);
       save({nextAt: now + SECOND});
@@ -410,7 +456,8 @@ export function townsfolk(h: Hooks) {
     const learning = [...ctx.db.training.iter()].filter(r => r.town === town.key);
     for (const r of learning) if (now >= r.until) {
       ctx.db.training.key.delete(r.key);
-      town = arrive(t, town, here, r.unit, Number(r.key.slice(town.key.length + 1)));
+      const unit = unitOf(town, r.unit);
+      if (unit) town = arrive(t, town, here, unit, Number(r.key.slice(town.key.length + 1)));
     }
     // The next thing to build, once the last one stands.
     if (!t.opened && works.every(w => w.finished) && town.next < here.plan.works.length) {
@@ -419,32 +466,32 @@ export function townsfolk(h: Hooks) {
       t.works.delete(town.key);
     }
     // Somebody new, where there is food for them and a place to learn it.
-    const inTraining = learning.filter(r => now < r.until), count = (i: number) =>
-      mine.filter(f => f.unit === i).length + inTraining.filter(r => r.unit === i).length;
+    const inTraining = learning.filter(r => now < r.until), count = (u: TownUnit) =>
+      mine.filter(f => f.unit === u.creature).length + inTraining.filter(r => r.unit === u.creature).length;
     const food = works.reduce((n, w) => n + (inUse(w) ? towns!.buildings[w.name]?.food ?? 0 : 0), 0);
     let fed = food - mine.length - inTraining.length;
     const apart = garrisoned(ctx, town);
-    const workers = units.reduce((n, u, i) => n + (u.role === 'worker' ? count(i) : 0), 0);
+    const workers = units.reduce((n, u) => n + (u.role === 'worker' ? count(u) : 0), 0);
     for (const w of works) {
       if (fed <= 0) break;
       if (!inUse(w) || inTraining.some(r => r.key === w.key)) continue;
-      const open = units.map((u, i) => ({u, i})).filter(({u}) => u.at === w.name && (u.needs ?? []).every(n => has(works, n)) &&
+      const open = units.filter(u => u.at === w.name && (u.needs ?? []).every(n => has(works, n)) &&
         (u.role === 'soldier' || workers < towns!.workers));
-      const pick = open.sort((a, b) => count(a.i) / (a.u.share ?? 1) - count(b.i) / (b.u.share ?? 1) || a.i - b.i)[0];
+      const pick = open.sort((a, b) => count(a) / (a.share ?? 1) - count(b) / (b.share ?? 1) || units.indexOf(a) - units.indexOf(b))[0];
       if (!pick) continue;
       // Soldiers are paid from what was put by for them, workers never.
       // A town short of hands takes the next worker for whatever it can pay.
-      const purse = apart && pick.u.role === 'soldier', short = !purse && pick.u.role === 'worker' && workers * 2 < towns!.start.workers;
-      const gold = Math.min(pick.u.cost.gold ?? 0, short ? town.gold : Infinity), wood = Math.min(pick.u.cost.wood ?? 0, short ? town.wood : Infinity);
+      const purse = apart && pick.role === 'soldier', short = !purse && pick.role === 'worker' && workers * 2 < towns!.start.workers;
+      const gold = Math.min(pick.cost.gold ?? 0, short ? town.gold : Infinity), wood = Math.min(pick.cost.wood ?? 0, short ? town.wood : Infinity);
       if (purse ? town.warGold < gold || town.warWood < wood : town.gold < gold || town.wood < wood) continue;
       save(purse ? {warGold: town.warGold - gold, warWood: town.warWood - wood} : {gold: town.gold - gold, wood: town.wood - wood});
-      ctx.db.training.insert({key: w.key, roomId: t.roomId, town: town.key, unit: pick.i, until: now + micros(pick.u.seconds)});
+      ctx.db.training.insert({key: w.key, roomId: t.roomId, town: town.key, unit: pick.creature, until: now + micros(pick.seconds)});
       fed--;
     }
     // Never quite gone: with nobody left to work, one more comes, for nothing.
     if (!workers) town = arrive(t, town, here, worker, 0);
     // Out to a rival, all of them together, and home again after a while.
-    const soldiers = mine.filter(f => units[f.unit]?.role === 'soldier'), out = soldiers.filter(f => f.raid);
+    const soldiers = mine.filter(f => unitOf(town, f.unit)?.role === 'soldier'), out = soldiers.filter(f => f.raid);
     if (town.raidUntil && (now >= town.raidUntil || !out.length)) {
       for (const f of out) release(ctx, f, {raid: false});
       save({raidUntil: 0n, raidAt: now + micros(towns.raid.first) / 2n});
@@ -468,8 +515,8 @@ export function townsfolk(h: Hooks) {
   }
 
   /** One more of a town's people, in front of the building they come from. */
-  function arrive(t: Turn, town: Town, here: TownHere, unit: number, work: number): Town {
-    const {ctx, roomId, now} = t, u: TownUnit = defOf(town).units[unit], n = town.born + 1;
+  function arrive(t: Turn, town: Town, here: TownHere, u: TownUnit, work: number): Town {
+    const {ctx, roomId, now} = t, n = town.born + 1;
     const door = doorOf(here, work), taken = new Set(t.people.map(c => c.x + ',' + c.z));
     let at: Node | undefined;
     for (let r = 0; r < 12 && !at; r++) for (let dx = -r; dx <= r && !at; dx++) for (let dz = -r; dz <= r && !at; dz++) {
@@ -482,11 +529,11 @@ export function townsfolk(h: Hooks) {
     ctx.db.npc.insert({key, roomId, spawn, chunk: h.chunkAt(roomId, at), creature: u.creature, stance: 'neutral', structure: 0,
       x, z, health: u.health ?? 1, revision: 1});
     ctx.db.npcBody.insert({key, roomId, x, z, y, vy: 0, crouch: false, grip: 0, readyAt: 0n, downUntil: 0n,
-      equipment: u.equipment, side: '', away: false});
+      equipment: u.equipment, side: ''});
     if (u.gear) h.issue(ctx, key, roomId, u.gear[Math.min(u.gear.length - 1, Math.floor(ctx.random() * u.gear.length))]);
     ctx.db.allegiance.insert({key: npcKey(key), roomId, faction: town.name});
-    ctx.db.folk.insert({key, roomId, town: town.key, unit, job: '', at: '', gold: 0, wood: 0, foe: '', fx: 0, fz: 1,
-      leg: 0, legAt: now, nextAt: now + BigInt(share(key) % 10) * TURN, tries: 0, shun: '', raid: false});
+    ctx.db.folk.insert({key, roomId, town: town.key, unit: u.creature, job: '', at: '', gold: 0, wood: 0, foe: '', fx: 0, fz: 1,
+      leg: 0, legAt: now, nextAt: now + BigInt(share(key) % 10) * TURN, tries: 0, shun: '', raid: false, climbing: false});
     t.people.push(h.characterOf(ctx, npcKey(key))!);
     const next = {...town, born: n};
     ctx.db.town.key.update(next);
@@ -512,7 +559,7 @@ export function townsfolk(h: Hooks) {
 
   function act(t: Turn, was: Folk) {
     const {ctx, now, scene} = t, c = h.characterOf(ctx, npcKey(was.key)), town = ctx.db.town.key.find(was.town);
-    const here = town && t.here.find(o => o.index === town.index), unit = town && defOf(town).units[was.unit];
+    const here = town && t.here.find(o => o.index === town.index), unit = town && unitOf(town, was.unit);
     if (!c?.body || !c.health || !town || !here || !unit) return;
     const near = t.watchers.some(w => far(w, c) <= NEAR), wait = near ? TURN : SECOND;
     // Their own second, whatever turn it falls in.
@@ -619,8 +666,8 @@ export function townsfolk(h: Hooks) {
     };
     let {leg} = m.f, lost = !there(path[leg]), {fx, fz} = m.f;
     // Both hands for a ladder: what they hold is put away while they are on it.
-    const body = ctx.db.npcBody.key.find(m.f.key)!, away = path.slice(leg, leg + 3).some(l => l.move === 'climb') || body.grip > 0;
-    if (body.away !== away) ctx.db.npcBody.key.update({...body, away});
+    const climbing = path.slice(leg, leg + 3).some(l => l.move === 'climb') || c.body!.grip > 0;
+    if (m.f.climbing !== climbing) m.save({climbing});
     if (!lost) h.stride(ctx, c, m.ticks, b => {
       const s = steer({...b}, path, leg);
       if (s.at !== leg) {
@@ -684,7 +731,7 @@ export function townsfolk(h: Hooks) {
     if (!fabric) return undefined;
     // Short of hands, nothing is built with what the next worker costs.
     const units = defOf(m.town).units, hand = units.find(u => u.role === 'worker')!.cost;
-    const few = m.t.folk.filter(o => o.town === m.f.town && units[o.unit]?.role === 'worker').length < towns!.start.workers;
+    const few = m.t.folk.filter(o => o.town === m.f.town && unitOf(town, o.unit)?.role === 'worker').length < towns!.start.workers;
     const spare = {gold: town.gold - (few ? hand.gold ?? 0 : 0), wood: town.wood - (few ? hand.wood ?? 0 : 0)};
     const leaving = m.t.folk.map(o => m.t.ctx.db.folk.key.find(o.key)).filter(o => o?.job === 'out' && o.key !== m.f.key)
       .map(o => m.t.ctx.db.npcBody.key.find(o!.key)!);
@@ -737,7 +784,7 @@ export function townsfolk(h: Hooks) {
     if (carrying >= def.load) { fetchOrCarry(m); return; }
     const others = t.folk.filter(o => o.town === f.town && o.key !== f.key).map(o => ctx.db.folk.key.find(o.key)!).filter(o => o);
     const busy = (job: string, at?: string) => others.filter(o => o.job === job && (at === undefined || o.at === at)).length;
-    const crew = Math.max(1, others.filter(o => defOf(town).units[o.unit]?.role === 'worker').length);
+    const crew = Math.max(1, others.filter(o => unitOf(town, o.unit)?.role === 'worker').length);
     const works = worksOf(ctx, town), stock = ctx.db.town.key.find(town.key)!;
     let gold = 0, wood = 0;
     const list = [...works.filter(w => w.finished && (w.missing || w.hurt)), ...works.filter(w => !w.finished)];

@@ -1,12 +1,13 @@
 // Two rival towns for the tests: a world pack with the structures of
 // town-structures.json, small prices, and rules for a sword, staged as a
 // module's sources in a directory. Returns the towns' data and the catalog.
+// change(pack, catalog), if given, edits both first: the game's next version.
 'use strict'
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 
-module.exports = function stageTowns(out) {
+module.exports = function stageTowns(out, change) {
   let fixture = fs.readFileSync(path.join(__dirname, 'block-rules.ts'), 'utf8')
   const slime = "    if (ground.walkable(x, origin.z)) return {x, z:origin.z, health:7};"
   assert.ok(fixture.includes(slime))
@@ -37,8 +38,9 @@ module.exports = function stageTowns(out) {
     {id: MINE, halfX: 1, halfZ: 1, solidHeight: 2.5, boxes: [{width: 3, depth: 3, base: -1, height: 3.5, rgb: 1}]},
     {id: STUMP, halfX: 0, halfZ: 0, solidHeight: 0, boxes: [], shape: 'block', height: 1, rgb: 5}])
     if (!catalog.definitions.some(d => d.id === o.id)) catalog.definitions.push(o)
+  change?.(pack, catalog)
   fs.writeFileSync(out + '/World.json', JSON.stringify(pack))
   fs.writeFileSync(out + '/Tiles.json', JSON.stringify(catalog))
   require('../stage.cjs').stage(out, {rules: out + '/town-rules.ts', world: out + '/World.json', catalog: out + '/Tiles.json'})
-  return {towns, catalog, STUMP}
+  return {towns: pack.towns, catalog, STUMP}
 }

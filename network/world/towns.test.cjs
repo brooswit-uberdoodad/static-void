@@ -68,7 +68,7 @@ const me = p => db.player.identity.find(p.sender), bodyOf = p => db.motion.ident
 const townRow = name => db.town.key.find('alpha/' + name)
 const worksOf = name => [...db.townWork.iter()].filter(w => w.town === 'alpha/' + name).sort((p, q) => p.index - q.index)
 const folkOf = name => [...db.folk.iter()].filter(f => f.town === 'alpha/' + name && db.npc.key.find(f.key)?.health)
-const roleOf = f => towns.towns[townRow(f.town.slice(6)).index].units[f.unit].role
+const roleOf = f => towns.towns[townRow(f.town.slice(6)).index].units.find(u => u.creature === f.unit).role
 const stateOf = (work, i) => parseInt(db.townBlocks.key.find(work + '/' + Math.floor(i / SECTION))?.state[i % SECTION] ?? '0', 36)
 const plans = new Map(), blocksOf = work => {
   if (!plans.has(work)) plans.set(work, unpackBlocks(db.townPlan.key.find(work).blocks))
@@ -125,7 +125,7 @@ function books() {
       }
     }
     for (const [key, t] of now.training) if (!was.training.has(key)) {
-      const {cost} = towns.towns[now.towns[t.town.slice(6)].index].units[t.unit]
+      const {cost} = towns.towns[now.towns[t.town.slice(6)].index].units.find(u => u.creature === t.unit)
       due[t.town.slice(6)].gold -= cost.gold ?? 0; due[t.town.slice(6)].wood -= cost.wood ?? 0; paid.people++
     }
     for (const [key, f] of was.folk) if (!now.folk.has(key)) { const d = due[f.town.slice(6)]; d.gold -= f.gold; d.wood -= f.wood }
@@ -370,10 +370,12 @@ const views = p => ({works: api.worksInMyWindow(p), masonry: api.masonryInMyWind
   const before = JSON.stringify([...db.townBlocks.iter()].map(r => [r.key, r.state]))
   a = visit(a, 0, 0); b = visit(b, 0, 0)
   assert.equal(JSON.stringify([...db.townBlocks.iter()].map(r => [r.key, r.state])), before, 'a resume keeps every block')
-  // Other data under the same town: it is founded again rather than half believed.
-  db.town.key.update({...townRow('tide'), plan: 'old'})
+  // A town that lies otherwise than the data has it is founded again rather than
+  // half believed, and only that one (towns-upgrade.test.cjs).
+  const works = worksOf('ember').length
+  db.town.key.update({...townRow('tide'), plan: seed + ':1'})
   run(3)
-  assert.ok(townRow('tide').plan === townRow('ember').plan && worksOf('ember').length <= 3 && db.felling.count() === 0)
+  assert.ok(townRow('tide').plan !== seed + ':1' && worksOf('tide').length <= 3 && worksOf('ember').length >= works)
   api.leave(a); api.leave(b)
   const standing = clock; run(30)
   assert.ok(worksOf('ember').every(w => w.total) && [...db.folk.iter()].every(f => f.nextAt <= standing + 2_000_000n), 'an empty room stands still')

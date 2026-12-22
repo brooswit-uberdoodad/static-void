@@ -285,9 +285,7 @@ const npc = table({name:'npc', public:false}, npcRow());
 // (npc_motion_in_my_room).
 const npcBody = table({name:'npc_body', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), x:t.f64(), z:t.f64(), y:t.f64(), vy:t.f64(), crouch:t.bool(), grip:t.u8(),
-  readyAt:t.u64(), downUntil:t.u64(), equipment:t.string(), side:t.string(),
-  // Whether what it holds is put away, to climb. Added last so the table migrates.
-  away:t.bool().default(false)
+  readyAt:t.u64(), downUntil:t.u64(), equipment:t.string(), side:t.string()
 });
 // The faction a character is in, by its key ('npc:KEY' or 'player:HEX'); no
 // row means none. Who is at war with whom is the world pack's (camps.ts).
@@ -472,18 +470,20 @@ const townBlocks = table({name:'town_blocks', public:false}, {
 const felling = table({name:'felling', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), x:t.i32(), z:t.i32(), left:t.u32(), base:t.f64()
 });
-// Who is being trained, by the building it happens in.
+// Who is being trained, by the building it happens in: the unit's creature,
+// which stays theirs when the game's list of units changes.
 const training = table({name:'training', public:false}, {
-  key:t.string().primaryKey(), roomId:t.string(), town:t.string(), unit:t.u32(), until:t.u64()
+  key:t.string().primaryKey(), roomId:t.string(), town:t.string(), unit:t.string(), until:t.u64()
 });
 // The mind of one of a town's people: what they are doing (job) and to what
 // (at), the load they carry, whom they are after and the way they face, how
 // far along their way they are and since when, when they are looked at next,
-// what they have tried in vain, and whether they are out on a raid.
+// what they have tried in vain, whether they are out on a raid, and whether
+// what they hold is put away to climb.
 const folk = table({name:'folk', public:false}, {
-  key:t.string().primaryKey(), roomId:t.string(), town:t.string(), unit:t.u32(), job:t.string(), at:t.string(),
+  key:t.string().primaryKey(), roomId:t.string(), town:t.string(), unit:t.string(), job:t.string(), at:t.string(),
   gold:t.u32(), wood:t.u32(), foe:t.string(), fx:t.f64(), fz:t.f64(), leg:t.u32(), legAt:t.u64().name('leg_at'),
-  nextAt:t.u64().name('next_at'), tries:t.u32(), shun:t.string(), raid:t.bool()
+  nextAt:t.u64().name('next_at'), tries:t.u32(), shun:t.string(), raid:t.bool(), climbing:t.bool()
 });
 // The way they are on (nav.ts legs).
 const route = table({name:'route', public:false}, {
@@ -1468,7 +1468,8 @@ function handOf(ctx:Context, c:Actor):Hand {
   if (c.kind === 'creature')
     return ctx.db.reaction.roomId.find(c.roomId) ? counterHand : {pierce:0, cleave:0, impact:0};
   if (c.kind === 'npc') {
-    const b = ctx.db.npcBody.key.find(whoOf(c.key)), name = !b?.away && b?.equipment || undefined;
+    // Somebody of a town on a ladder has both hands to it (townsfolk.ts).
+    const key = whoOf(c.key), name = !(towns && ctx.db.folk.key.find(key)?.climbing) && ctx.db.npcBody.key.find(key)?.equipment || undefined;
     if (name?.startsWith(inHand)) {
       const held = wielding(name.slice(inHand.length));
       return {weapon:held.equipment, shoots:held.equipment, pierce:held.pierce, cleave:held.cleave, impact:held.impact, swing:held.swing};
@@ -2711,7 +2712,7 @@ function sendOut(ctx:Context, roomId:string, {def, unit, structure}:{def:(typeof
   ctx.db.npc.insert({key, roomId, spawn, chunk:chunkAt(roomId, at), creature:unit.creature, stance:'neutral',
     structure, x:at.x, z:at.z, health:unit.health ?? 1, revision:1});
   ctx.db.npcBody.insert({key, roomId, x:at.x, z:at.z, y:0, vy:0, crouch:false, grip:0, readyAt:0n, downUntil:0n,
-    equipment:unit.equipment, side:'', away:false});
+    equipment:unit.equipment, side:''});
   if (unit.gear) issue(ctx, key, roomId, unit.gear[Math.min(unit.gear.length - 1, Math.floor(ctx.random()*unit.gear.length))]);
   ctx.db.allegiance.insert({key:npcKey(key), roomId, faction:def.name});
   ctx.db.campUnit.insert({key, roomId, camp:def.name, kind:def.wave.indexOf(unit), foe:'', fx:0, fz:1, wx:at.x, wz:at.z, thinkAt:0n, loot:0n, lootAt:0n});

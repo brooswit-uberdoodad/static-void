@@ -43,7 +43,7 @@ for (const d of definitions.values()) if (d.climb !== undefined &&
     (d.shape !== 'block' || !Array.isArray(d.climb) || d.climb.length < 1 || d.climb.length > 4 ||
      new Set(d.climb).size !== d.climb.length || !d.climb.every(side => ['n','e','s','w'].includes(side))))
   throw Error('Invalid catalog climb ' + d.id);
-const shapeOf = (id:number) => {
+export const shapeOf = (id:number) => {
   const d = definitions.get(id);
   return d?.shape ? {shape:d.shape, height:d.shape==='block' ? d.height! : 1} : undefined;
 };

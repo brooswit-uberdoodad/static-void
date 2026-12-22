@@ -909,8 +909,14 @@ stays in the room as the town's blocks do.
 Everything runs on the room's camp clock while somebody is in the room, near or
 not. People within 72 cells of a player are looked after ten times a second; the
 rest take a second's walking at once. Hosting a room founds its towns anew;
-joining and resuming find them as they are. A pack published with other town
-data founds them anew too, in the rooms that were running.
+joining and resuming find them as they are.
+
+A server published again with other data goes on with the towns its rooms have.
+What was laid out keeps its saved blueprint, its damage, and the stock and people
+that built it; new prices, people, looks, structures and later works count from
+then on. Only a town that no longer lies where it was, or whose first works lie
+otherwise, or with blocks of an object the catalog no longer has, is founded anew,
+and only that one.
 
 Four sender-scoped views serve the client: `works_in_my_window` (blueprints of
 what is near), `masonry_in_my_window` (a digit a block for what stands, 128 to a
@@ -929,7 +935,10 @@ opened by hand, walked through and mended for its price, two players' views, and
 a felled tree. `--cases` writes the blocks for `tools/world/TownBlocksCheck.cs`,
 which holds the client's columns against the server's. `node
 network/test-towns-bridge.mjs OVERLAY` runs the same towns through the browser
-adapter.
+adapter. `towns-upgrade.test.cjs` publishes six other builds over a room eight
+minutes old and holds each to the paragraph above. `schema.test.cjs` fails when a
+table that published databases already have changes: such a publish would want
+their data deleted or everybody disconnected.
 
 A town with no worker left gets one for nothing, so it is never quite gone. Not
 here yet: arrows and thrown crescents stop at a town's blocks without damaging
