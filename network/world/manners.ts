@@ -73,6 +73,13 @@ export function through(columns: Columns, from: Node, path: readonly Leg[], at: 
   return false;
 }
 
+/** Whether somebody can go straight from here to there without coming any nearer to another than two bodies do. */
+export function clearOf(from: {x: number, z: number}, to: {x: number, z: number}, o: {x: number, z: number}): boolean {
+  const dx = to.x - from.x, dz = to.z - from.z, long = dx * dx + dz * dz;
+  const s = long ? Math.max(0, Math.min(1, ((o.x - from.x) * dx + (o.z - from.z) * dz) / long)) : 0;
+  return s === 0 || Math.hypot(o.x - from.x - dx * s, o.z - from.z - dz * s) >= CLEAR - 1 / 64;
+}
+
 /** The way to the nearest place that will do, wherever that is; [] for right here. cost: of a cell beyond the walk itself, Infinity for no way through. */
 export function nearest(ground: Ground, from: Node, will: (n: Node) => boolean, cost: (x: number, z: number, y: number) => number, spent?: {looked: number}): Leg[] | undefined {
   return findPath(ground, from, [from], {done: will, greed: 0, budget: 700, hands: false, extra: cost, spent});

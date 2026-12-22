@@ -8,7 +8,9 @@
 //   3. a hall with a second door: they take that way;
 //   4. somebody left half over the edge beside some stairs: they find their way down;
 //   5. a soldier with a foe right in the door, as near as two bodies come: they
-//      hit them, and their next foe behind the wall beside it as well.
+//      hit them, and their next foe behind the wall beside it as well;
+//   6. two who meet over one step of a stair with room for one: one goes back off
+//      it, the other gets by, and both go on.
 // Every tick nobody is nearer to anybody on their floor than two bodies are.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-doorway.test.cjs
 'use strict'
@@ -120,6 +122,7 @@ function town(name, change) {
   stand(0, door[0]); crowd(); purse(0)
   const left = new Set(ins.map(f => f.key)), went = new Set(outs.map(f => f.key))
   const time = run(60, () => {
+    purse(0) // what is brought in pays for nothing yet, or they go on building from inside
     for (const f of ins) if (!folkOf(f).gold) left.delete(f.key)
     for (const f of outs) if (!inHall(body(f))) went.delete(f.key)
     return !left.size && !went.size
@@ -159,6 +162,48 @@ function town(name, change) {
   const off = run(30, down)
   assert.ok(down(), 'down and at work again: ' + JSON.stringify([edges[0], body(workers[0]), folkOf(workers[0]).job], (_, v) => typeof v === 'bigint' ? '' + v : v))
   said.push('from the edge beside the stairs down in ' + off + ' s')
+
+  // ---- 6. Two on one step ----
+  // Somebody on their way up and somebody on their way down meet on a stair with room for one,
+  // so near that both are over the same step. The way out behind the other is none: whoever came
+  // to town second goes back by where they came from to a place off the stair, the other gets by
+  // to where they were going, and whoever made way is at some work again. They don't both wait.
+  const {findPath} = T.nav, floors = [], start = from(door[0], 2)
+  for (let x = x0 + 1; x < x1; x++) for (let z = z0 + 1; z < z1; z++) for (const {hi} of ground.columns(x, z)?.spans ?? []) if (hi > start.y + 3 && standAt(ground, x, z, hi) === hi) floors.push({x, z, y: hi})
+  const up = findPath(ground, start, floors); assert.ok(up, 'a way upstairs')
+  const n = up.findIndex((q, i) => {
+    const p = up[i - 1], r = up[i + 1]; if (i < 2 || !up[i + 2]) return false
+    const dx = q.x - p.x, dz = q.z - p.z, shut = k => standAt(ground, q.x + k * dz, q.z + k * dx, q.y) === undefined
+    return Math.abs(dx) + Math.abs(dz) === 1 && r.x - q.x === dx && r.z - q.z === dz && p.y < q.y && q.y < r.y && shut(1) && shut(-1)
+  })
+  assert.ok(n > 0, 'a step with a wall on either side')
+  const step = up[n], [dx, dz] = [step.x - up[n - 1].x, step.z - up[n - 1].z], top = up[up.length - 1]
+  const at = (k, side) => ({x: step.x + k * dx + side * dz, z: step.z + k * dz + side * dx, y: step.y + k / 2})
+  for (const [upper, lower] of [[workers[0], workers[1]], [workers[1], workers[0]]]) {
+    workers.forEach((f, i) => put(f, {x: 200 + 2 * i, z: 200, y: 0}))
+    const way = (f, goal, place) => {
+      put(f, place, {job: 'gate'}); const legs = findPath(ground, {x: step.x, z: step.z, y: step.y}, [goal]).flatMap(l => [l.x, l.z, l.y, l.move])
+      T.db.route.insert({key: f.key, roomId: 'alpha', legs: JSON.stringify(legs)})
+    }
+    way(upper, start, at(0.19, 0.2)); way(lower, top, at(-0.31, -0.16))
+    const [first, second] = [upper, lower].sort((p, q) => p.key < q.key ? -1 : 1), goal = first === upper ? start : top
+    const there = () => Math.hypot(body(first).x - goal.x, body(first).z - goal.z) < 1 && Math.abs(body(first).y - goal.y) < 0.6
+    const which = second === lower ? 'the lower' : 'the upper', busy = () => ['block', 'mine', 'tree', 'store'].includes(folkOf(second).job) && folkOf(second).leg > 0
+    let back, by = false, stayed = 0, still = 0
+    const time = run(20, () => {
+      const f = folkOf(second), b = body(second)
+      if (f.job === 'aside' && !T.db.route.key.find(f.key)?.legs.slice(1, -1).split(',').slice(4 * f.leg).length) back = {...b}
+      by ||= there(); still = f.job === 'aside' && folkOf(first).job === 'aside' ? still + 1 : 0; stayed = Math.max(stayed, still)
+      return by && back && busy()
+    })
+    assert.ok(back, which + ' of two on a step goes back to a place off it')
+    const off = Math.hypot(back.x - step.x, back.z - step.z)
+    assert.ok(off > 1 && standAt(ground, Math.round(back.x), Math.round(back.z), back.y) !== undefined, which + ' stands well off it: ' + off)
+    assert.ok(by, 'the other gets where they were going')
+    assert.ok(busy(), which + ' is at some work again: ' + folkOf(second).job)
+    assert.equal(stayed, 0, 'never both out of the way at once')
+    said.push(which + ' of two on one step went back ' + off.toFixed(1) + ', and the other was by and both at something in ' + time + ' s')
+  }
 }
 {
   const T = town('two', pack => {
