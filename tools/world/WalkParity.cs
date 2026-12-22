@@ -1,7 +1,7 @@
 // The client's StaticVoidWalk must land exactly where the server's walk.ts
-// does. Usage: WalkParity.exe CASES [TOWER_CASES [JUMP_CASES [CLIMB_CASES]]]
-// (written by network/world/walk.test.cjs, tower.test.cjs, jump.test.cjs and
-// climb.test.cjs).
+// does. Usage: WalkParity.exe CASES [TOWER_CASES [JUMP_CASES [CLIMB_CASES [LEDGE_CASES
+// [SPRINT_CASES]]]]] (written by network/world/walk.test.cjs, tower.test.cjs,
+// jump.test.cjs, climb.test.cjs, ledge.test.cjs and sprint.test.cjs).
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -20,7 +20,8 @@ static class WalkParity
         int cases = 0, ticks = 0, failures = 0, reach = 0, questions = 0, climbs = 0, moves = 0;
         double vy0 = 0;
         bool crouch0 = false, hands = true;
-        int grip0 = 0, mantles = 0, climbing = 0, hanging = 0;
+        int grip0 = 0, mantles = 0, climbing = 0, hanging = 0, sprints = 0;
+        double sprint = 0;
         var columns = new Dictionary<long, WalkColumn>();
         Func<int, int, WalkColumn> column = (cx, cz) => { WalkColumn c; return columns.TryGetValue(((long)cx << 32) ^ (uint)cz, out c) ? c : null; };
         var loaded = new HashSet<long>();
@@ -33,8 +34,9 @@ static class WalkParity
             var part = line.Split(' ');
             switch (part[0])
             {
-                case "case": solid.Clear(); columns.Clear(); cases++; hands = true; break;
+                case "case": solid.Clear(); columns.Clear(); cases++; hands = true; sprint = 0; break;
                 case "hands": hands = part[1] == "1"; break;
+                case "sprint": sprint = Number(part[1]); break;
                 case "col":
                     columns[((long)int.Parse(part[1]) << 32) ^ (uint)int.Parse(part[2])] =
                         new WalkColumn { Base = Number(part[3]), Spans = new List<WalkSpan>() };
@@ -67,7 +69,9 @@ static class WalkParity
                     break;
                 case "mv":
                 {
-                    StaticVoidWalk.Move(ref x0, ref z0, ref y0, ref vy0, ref crouch0, ref grip0, int.Parse(part[1]), int.Parse(part[2]), int.Parse(part[3]), blocked, column, hands);
+                    int act = int.Parse(part[3]), held = grip0;
+                    StaticVoidWalk.Move(ref x0, ref z0, ref y0, ref vy0, ref crouch0, ref grip0, int.Parse(part[1]), int.Parse(part[2]), act, blocked, column, hands, sprint);
+                    if (sprint > 0 && StaticVoidWalk.Sprinted(held, grip0, crouch0, int.Parse(part[1]), int.Parse(part[2]), act)) sprints++;
                     moves++;
                     if (grip0 >= 1 && grip0 <= 4) mantles++;
                     if (StaticVoidWalk.Climbing(grip0)) climbing++;
@@ -115,7 +119,8 @@ static class WalkParity
         if (args.Length > 2 && mantles == 0) { Console.WriteLine("FAIL walk parity: no mantling ticks"); return 1; }
         if (args.Length > 3 && climbing == 0) { Console.WriteLine("FAIL walk parity: no ticks on a tagged face"); return 1; }
         if (args.Length > 4 && hanging == 0) { Console.WriteLine("FAIL walk parity: no ticks hanging from a ledge"); return 1; }
-        Console.WriteLine("PASS walk parity: " + ticks + " ticks, " + climbs + " climb ticks, " + moves + " jump/crouch ticks (" + mantles + " mantling, " + climbing + " on tagged faces, " + hanging + " hanging) in " + cases + " cases and " + questions + " held questions match walk.ts exactly");
+        if (args.Length > 5 && sprints == 0) { Console.WriteLine("FAIL walk parity: no sprinting ticks"); return 1; }
+        Console.WriteLine("PASS walk parity: " + ticks + " ticks, " + climbs + " climb ticks, " + moves + " jump/crouch ticks (" + mantles + " mantling, " + climbing + " on tagged faces, " + hanging + " hanging, " + sprints + " sprinting) in " + cases + " cases and " + questions + " held questions match walk.ts exactly");
         return 0;
     }
 }

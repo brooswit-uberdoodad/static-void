@@ -274,6 +274,23 @@ namespace StaticVoid
         public StaticVoidMeleeTiming[] rows;
     }
 
+    /// How sprinting works in this world: its speed in cells per second and
+    /// how long a character recovers after it, in microseconds, before it can
+    /// act again. One row, or none where nobody sprints; a server from before
+    /// sprinting sends none.
+    [Serializable]
+    public struct StaticVoidSprintRule
+    {
+        public double speed, recovery;
+        public float RecoverySeconds => (float)(recovery / 1e6);
+    }
+
+    [Serializable]
+    public sealed class StaticVoidSprintFrame
+    {
+        public StaticVoidSprintRule[] rows;
+    }
+
     /// One coarse square of distant land (network/world/horizon.ts farPayload;
     /// FarMesh.cs draws it).
     [Serializable]

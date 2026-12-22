@@ -51,6 +51,9 @@ type UnityCallbacks = {
   // cut and recovery (µs) by the weapon name swing rows carry ('*' the
   // default, '' the room creature): StaticVoidRoomSession.ApplyMeleeTimings.
   onMeleeTimings?: (frame: { rows: unknown[] }) => void;
+  // How sprinting works in this world (the game's rules): speed in cells per
+  // second and recovery (µs), one row or none: StaticVoidRoomSession.ApplySprint.
+  onSprint?: (frame: { rows: unknown[] }) => void;
   // Distant land: this player's view (seed, cells, most, tiles), the keys of
   // every coarse square now in it and the squares not sent before, as JSON:
   // StaticVoidRoomSession.ApplyLand. A few squares a frame when there are many.
@@ -89,6 +92,7 @@ type Session = {
   attacks?: SubscriptionHandle;
   // Optional: a world server from before swing timings has no timing view.
   timings?: SubscriptionHandle;
+  sprint?: SubscriptionHandle;
   // Optional too: a world server from before distant land has no such views.
   land?: SubscriptionHandle;
   landSent?: Set<string>;
@@ -125,6 +129,7 @@ type Session = {
   attacksWatched?: boolean;
   attacksInitial?: boolean;
   timingsWatched?: boolean;
+  sprintWatched?: boolean;
   live: () => boolean;
   identity: string;
   ready?: (kind: 'movement' | 'action') => boolean;
@@ -547,6 +552,46 @@ function subscribeTimings(session: Session, current: () => boolean) {
       .onError(() => { /* older world server: no swing timings */ })
       .subscribe(['SELECT * FROM melee_timings']);
   } catch { session.timings = undefined; }
+}
+
+// Sprinting: fixed by the game's rules, sent whole whenever it arrives, like
+// the swing timings. An older server has no such view, so its players are never
+// told they can sprint and never send it a sprinting step it would refuse.
+type SprintRow = { speed: number; recovery: bigint | number };
+type SprintTable = { iter(): Iterable<SprintRow>; onInsert(f: () => void): void; onDelete(f: () => void): void };
+const sprintTable = (session: Session) => (session.connection.db as unknown as { sprintRules?: SprintTable }).sprintRules;
+function emitSprint(session: Session) {
+  const table = sprintTable(session);
+  if (!session.live() || !table) return;
+  session.callbacks.onSprint?.({ rows: [...table.iter()].map(row => ({ speed: row.speed, recovery: Number(row.recovery) })) });
+}
+
+function unsubscribeSprint(session?: Session) {
+  const handle = session?.sprint;
+  if (!session || !handle) return;
+  session.sprint = undefined;
+  try { if (!handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
+}
+
+function subscribeSprint(session: Session, current: () => boolean) {
+  unsubscribeSprint(session);
+  if (!session.callbacks.onSprint || !sprintTable(session)) return;
+  try {
+    session.sprint = session.connection.subscriptionBuilder()
+      .onApplied(() => {
+        if (!current()) return;
+        const table = sprintTable(session);
+        if (!session.sprintWatched && table) {
+          session.sprintWatched = true;
+          const changed = () => queueMicrotask(() => emitSprint(session));
+          table.onInsert(changed);
+          table.onDelete(changed);
+        }
+        emitSprint(session);
+      })
+      .onError(() => { /* older world server: nobody sprints */ })
+      .subscribe(['SELECT * FROM sprint_rules']);
+  } catch { session.sprint = undefined; }
 }
 
 // Distant land (network/world/horizon.ts): two sender-scoped views that change
@@ -1032,7 +1077,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       active.delete(key);
       const session = sessions.get(key);
       sessions.delete(key);
-      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); unsubscribeAttacks(session); unsubscribeTimings(session); unsubscribeLand(session); unsubscribeTowns(session); session?.subscription?.unsubscribe(); }
+      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); unsubscribeAttacks(session); unsubscribeTimings(session); unsubscribeSprint(session); unsubscribeLand(session); unsubscribeTowns(session); session?.subscription?.unsubscribe(); }
       finally { socket?.disconnect(); }
     }
     active.set(key, stop);
@@ -1159,6 +1204,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       unsubscribeStrikes(session);
       unsubscribeAttacks(session);
       unsubscribeTimings(session);
+      unsubscribeSprint(session);
       unsubscribeLand(session);
       unsubscribeTowns(session);
       session.subscription?.unsubscribe();
@@ -1180,6 +1226,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       subscribeStrikes(session, current);
       subscribeAttacks(session, current);
       subscribeTimings(session, current);
+      subscribeSprint(session, current);
       subscribeLand(session, current);
       subscribeTowns(session, current);
       // Everyone joins the playtest room: the server makes it for the first.
