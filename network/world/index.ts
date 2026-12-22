@@ -16,7 +16,7 @@ import {type Character, type Body, type Intent, type Side, type Feud, relation, 
 import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, reachOf, wayTo, openNear, type Reach} from './camps';
 import {climb, move, cellOf, validInput, validAct, refill, held, reseat, floors, clinging, heightOf, BODY, INPUT_SCALE, STEP, TICK_MICROS, BUDGET_MICROS, type Columns} from './walk';
 import {type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade} from './items';
-import {type Breaks, type Shot, type Target, type Vec, at as shotAt, checkBreaks, checkShot, aimOf, fly, flightTime, burstPoint, inBurst, lob, space, terrain, eyeOf, MUZZLE} from './arrow';
+import {type Breaks, type Shot, type Target, type Vec, at as shotAt, checkBreaks, checkShot, aimOf, fly, flightTime, burstPoint, inBurst, settle, lob, space, terrain, eyeOf, MUZZLE} from './arrow';
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type State,
   checkOdds, checkDurations, checkBash, ratio, roll, apply, active, knocksBack, putsDown, bashKind, inFront, awayStep} from './impact';
 import {type SweepRules, type SweepTarget, checkSweep, swingSide, arcOf, crescentRange, crescentWall, crescentSpeed, crescentLeg, CRESCENT} from './sweep';
@@ -330,6 +330,12 @@ const campClock = table({name:'camp_clock', public:false}, {
 const balm = table({name:'balm', public:false}, {id:t.u64().primaryKey(), mends:t.u32()});
 // What a shot that bursts does where it stops (arrow.ts burst), by its projectile row.
 const blast = table({name:'blast', public:false}, {id:t.u64().primaryKey(), radius:t.f64(), damage:t.u32()});
+// What a shot leaves where it stops (arrow.ts leaves), by its projectile row:
+// first the shot's own, with nextAt 0, then that of what it left, which is a
+// shot of its kind that goes nowhere, and nextAt when it next does its damage.
+const left = table({name:'left', public:false}, {
+  id:t.u64().primaryKey(), kind:t.string(), radius:t.f64(), damage:t.u32(), every:t.u64(), lasts:t.u64(), nextAt:t.u64()
+});
 // Whom each shot is from, by its projectile row, so it lands as theirs even
 // once they have gone (character.ts Side): their key, faction and whether it
 // spares neutrals. An NPC's shot has the database itself as its projectile
@@ -508,7 +514,7 @@ const route = table({name:'route', public:false}, {
 const playtestClock = table({name:'playtest_clock', public:false}, {
   scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 type Equipped = {loadout:number, equipment:string, manualEquipment:boolean};
@@ -516,6 +522,7 @@ type Player = NonNullable<ReturnType<Context['db']['player']['identity']['find']
 type Explorer = NonNullable<ReturnType<Context['db']['explorer']['identity']['find']>>;
 type Projectile = NonNullable<ReturnType<Context['db']['projectile']['id']['find']>>;
 type Flight = NonNullable<ReturnType<Context['db']['flight']['id']['find']>>;
+type Left = NonNullable<ReturnType<Context['db']['left']['id']['find']>>;
 type Npc = NonNullable<ReturnType<Context['db']['npc']['key']['find']>>;
 
 // Every room starts its players at the world origin.
@@ -1325,7 +1332,7 @@ type Creature = NonNullable<ReturnType<Context['db']['entity']['roomId']['find']
 // How a hit landed, for its reaction roll (impact.ts): the attack's Impact,
 // who landed it (a character's key) and with what, where it came from and how
 // many cells it shoves the target back whatever it rolls (a kick).
-type HitBy = {who:string, impact:number, cause:Cause, weapon:string, from:{x:number, z:number}, shove?:number};
+type HitBy = {who:string, impact:number, cause:Cause, weapon:string, from:{x:number, z:number}, shove?:number, steady?:boolean};
 
 // The state a hit target is in now (impact.ts active).
 function reactionOf(ctx:Context, key:string):State {
@@ -1796,6 +1803,10 @@ function shoot(ctx:Context, c:Actor, ax:number, ay:number, az:number, world:Retu
     end:micros(flightTime(shot)), until:0n, pierce:shot.pierce, damage:shot.damage, impact:shot.impact}, c);
   if (shot.mends) ctx.db.balm.insert({id, mends:shot.mends});
   if (shot.burst) ctx.db.blast.insert({id, ...shot.burst});
+  if (shot.leaves) {
+    const {kind, radius, damage, every, seconds} = shot.leaves;
+    ctx.db.left.insert({id, kind, radius, damage, every:micros(every), lasts:micros(seconds), nextAt:0n});
+  }
   if (!c.identity) showAttack(ctx, c, hand.shoots!, 'shot', 0);
 }
 const muzzle = (b:Body, aim:Vec, world:ReturnType<typeof arrowWorld>):Vec =>
@@ -1821,7 +1832,8 @@ function hitCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy) {
   const health = Math.max(0, c.health - damage);
   if (health !== c.health) saveHealth(ctx, c, health);
   if (health) {
-    const reacting = react(ctx, c, c.health - health, c.health, by, g);
+    // Steady harm, a little at a time, throws nobody off what they are doing.
+    const reacting = by.steady ? reactionOf(ctx, c.key) !== 'normal' : react(ctx, c, c.health - health, c.health, by, g);
     if (c.kind === 'creature') provoked(ctx, c, health < c.health, reacting, by, g);
     return;
   }
@@ -2653,7 +2665,8 @@ const pointShape = (shot:Projectile, world:ReturnType<typeof arrowWorld>, target
 // (shotTargets). A shooter who left while it flew still
 // has it land, with no counterattack against a missing player. One that bursts
 // (its blast row) then does so where it stopped, to everybody else it could
-// have hit who is near enough with no wall between.
+// have hit who is near enough with no wall between; and one that leaves
+// something (its left row) does so there too.
 const arrowKind:ShotKind = {
   turn(ctx, shot, f, world, g) {
     const {roomId} = shot;
@@ -2668,11 +2681,13 @@ const arrowKind:ShotKind = {
       return 'counted';
     };
     const row = ctx.db.blast.id.find(shot.id), heavy = towns && breaking.get(shot.kind);
-    const stopped = row || heavy ? (({at, stuck}:Stop) => {
+    const leaves = ctx.db.left.id.find(shot.id);
+    const stopped = row || heavy || leaves ? (({at, stuck}:Stop) => {
       const v = {x:shot.vx, y:shot.vy, z:shot.vz}, s = seconds(at);
+      // Off the face it went into, not inside it.
+      const p = stuck ? burstPoint(shot, v, shot.gravity, s, world.solid) : shotAt(shot, v, shot.gravity, s);
+      if (leaves) leaveBehind(ctx, shot, side, leaves, settle(p, world.solid));
       if (row) {
-        // Off the face it went into, not inside it.
-        const p = stuck ? burstPoint(shot, v, shot.gravity, s, world.solid) : shotAt(shot, v, shot.gravity, s);
         for (const target of shotTargets(ctx, roomId, side, world)) {
           const c = !met.has(target.key) && inBurst(p, row.radius, target, world.solid) ? targetNamed(ctx, roomId, target.key) : undefined;
           if (c?.health) hitCharacter(ctx, c, row.damage, g, {who:side.key, impact:f.impact, cause:'shot', weapon:shot.kind, from:{x:p.x, z:p.z}});
@@ -2685,6 +2700,20 @@ const arrowKind:ShotKind = {
   },
   forget:(ctx, id) => { ctx.db.blast.id.delete(id); }
 };
+// What it leaves is a shot too, one that stays where it is until it is spent, so
+// the room draws it and clears it away like any other. The one before it from
+// the same hands in the same room ends, so nobody stacks them.
+function leaveBehind(ctx:Context, shot:Projectile, side:Side, {id:_, ...row}:Left, origin:Vec) {
+  const {roomId, owner} = shot, now = ctx.timestamp.microsSinceUnixEpoch;
+  for (const o of [...ctx.db.left.iter()]) {
+    const f = o.nextAt && o.kind === row.kind && ctx.db.shotBy.id.find(o.id)?.who === side.key &&
+      ctx.db.projectile.id.find(o.id)?.roomId === roomId && ctx.db.flight.id.find(o.id);
+    if (f && f.launchedAt + f.end > now) ctx.db.flight.id.update({...f, end:now > f.launchedAt ? now - f.launchedAt : 1n});
+  }
+  const id = launchShot(ctx, {roomId, owner, kind:row.kind, origin, velocity:{x:0, y:0, z:0}, gravity:0,
+    end:row.lasts, until:row.lasts, pierce:0, damage:0, impact:0}, side);
+  ctx.db.left.insert({...row, id, nextAt:now + row.every});
+}
 const inward = (p:Vec, v:Vec):Vec => { const n = 0.05 / (Math.hypot(v.x, v.y, v.z) || 1); return {x:p.x + v.x*n, y:p.y + v.y*n, z:p.z + v.z*n}; };
 
 // A shot that mends (projectile.ts kind), by its balm row. It meets only those
@@ -2708,8 +2737,28 @@ const mendKind:ShotKind = {
   forget:(ctx, id) => { ctx.db.balm.id.delete(id); }
 };
 
+// What a shot left where it stopped (projectile.ts kind), by its left row. It
+// goes nowhere and meets nobody; each time it is due it hurts whoever its
+// shooter's side may shoot (shotTargets) near it with no wall between.
+const leftKind:ShotKind = {
+  turn(ctx, shot, f, world, g) {
+    const row = ctx.db.left.id.find(shot.id);
+    if (!row?.nextAt) return undefined;
+    const now = ctx.timestamp.microsSinceUnixEpoch, over = f.launchedAt + f.end, side = sideOf(ctx, shot);
+    let {nextAt} = row;
+    for (; nextAt <= now && nextAt <= over; nextAt += row.every)
+      for (const target of shotTargets(ctx, shot.roomId, side, world)) {
+        const c = inBurst(shot, row.radius, target, world.solid) ? targetNamed(ctx, shot.roomId, target.key) : undefined;
+        if (c?.health) hitCharacter(ctx, c, row.damage, g, {who:side.key, impact:0, cause:'shot', weapon:shot.kind, from:shot, steady:true});
+      }
+    if (nextAt !== row.nextAt) ctx.db.left.id.update({...row, nextAt});
+    return {shape:() => ({contacts:[]}), resolve:() => 'passed'};
+  },
+  forget:(ctx, id) => { ctx.db.left.id.delete(id); }
+};
+
 // The first that claims a shot flies it.
-const shotKinds:ShotKind[] = [crescentKind, mendKind, arrowKind];
+const shotKinds:ShotKind[] = [crescentKind, mendKind, leftKind, arrowKind];
 
 // Fly every shot in a room up to now, and clear away the ones that stopped a
 // while ago. The clock stops when the room has none left.

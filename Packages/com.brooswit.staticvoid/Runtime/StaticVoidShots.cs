@@ -24,7 +24,9 @@ namespace StaticVoid
     /// CreateShotFor or CreateShot draws, else the character set's model
     /// "shot_" + kind when Install was given one, pointing along +z, else a
     /// thin box; a melee crescent (kind "crescent") falls back to
-    /// StaticVoidCrescentView. The menus add one per session.
+    /// StaticVoidCrescentView. What a shot leaves where it stopped is a row
+    /// too, of its own kind and with no velocity, there until it is spent.
+    /// The menus add one per session.
     public sealed class StaticVoidShots : MonoBehaviour
     {
         public StaticVoidRoomSession session;
@@ -84,7 +86,7 @@ namespace StaticVoid
                 drawn.Add(row.id, new Drawn { row = row, shape = shape, launches = launches,
                     origin = launches ? ShotFlight.LaunchOrigin(now) : ShotFlight.Origin(now, row.stopped),
                     view = shape != null ? shape.GetComponent<IStaticVoidShotView>() : null });
-                if (ShotFlight.Released(primed, row.stopped)) Released?.Invoke(row.owner, row.kind);
+                if (ShotFlight.Released(primed, row.stopped, row.vx != 0 || row.vy != 0 || row.vz != 0)) Released?.Invoke(row.owner, row.kind);
             }
             var gone = new List<string>();
             foreach (var pair in drawn) if (!present.Contains(pair.Key)) gone.Add(pair.Key);

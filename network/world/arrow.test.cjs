@@ -15,7 +15,7 @@ const load=(file,deps={})=>{
   return exports
 }
 const walk=load('walk.ts')
-const {fly,at,space,burstPoint,inBurst,checkShot,aimOf,flightTime,eyeOf,MUZZLE}=load('arrow.ts',{'./walk':walk})
+const {fly,at,space,burstPoint,inBurst,settle,checkShot,aimOf,flightTime,eyeOf,MUZZLE}=load('arrow.ts',{'./walk':walk})
 
 const near=(a,b,msg)=>assert.ok(Math.abs(a-b)<1e-3,msg+': '+a+' vs '+b)
 const none=new Set()
@@ -192,4 +192,15 @@ near(bursts(east,v,0,x=>x>=5).p.x,4.9,'a tenth of a cell off the wall')
 burst=bursts(east,v,0,x=>x>=.03); near(burst.p.x,0,'no further back than it came from')
 burst=bursts(east,v,0,()=>true); assert.deepEqual(burst.p,burst.met); assert.ok(!inBurst(burst.p,2,target('a',.5),()=>true))
 
-console.log('PASS arrows: travel order, Pierce N hits N+1, walls and ground stop them, towers, gravity, flight in pieces, checked numbers, eye height (open ground, jump, crouch, under a beam, mid-mantle), bursts beside what they hit whatever their speed')
+// What a shot leaves behind: numbers that fit, and where it comes to rest.
+const cloud={kind:'cloud',radius:2,damage:1,seconds:4,every:1}, leaving=leaves=>checkShot({speed:10,range:10,...leaves});
+assert.deepEqual(leaving({leaves:cloud}).leaves,cloud); assert.equal(leaving({}).leaves,undefined);
+for(const bad of [{radius:0},{radius:7},{damage:0},{damage:.5},{seconds:31},{seconds:NaN},{every:.2},{every:5},{every:undefined},{kind:''},{kind:undefined},{kind:'crescent'},{kind:'arrow'}])
+  assert.equal(leaving({leaves:{...cloud,...bad}}),undefined,JSON.stringify(bad));
+assert.equal(leaving({mends:1,leaves:cloud}),undefined,'one that mends leaves nothing'); assert.equal(leaving({kind:'cloud',leaves:cloud}),undefined);
+const rests=(y,solid)=>settle({x:0,y,z:0},solid).y, onGround=(_x,y)=>y<0;
+for(const y of [.01,.3,1.4,9]) assert.ok(Math.abs(rests(y,onGround)-.5)<=.11,'half a cell up from '+y+': '+rests(y,onGround));
+assert.ok(rests(5,(x,y)=>y<0||(y>=3&&y<4))>4.3,'on the floor below it and not the ground'); assert.ok(rests(.1,(x,y)=>y<0||y>=.3)<.3,'under a low roof');
+assert.equal(rests(-1,onGround),-1,'and nowhere from inside a wall');
+
+console.log('PASS arrows: travel order, Pierce N hits N+1, walls and ground stop them, towers, gravity, flight in pieces, checked numbers, eye height (open ground, jump, crouch, under a beam, mid-mantle), bursts beside what they hit whatever their speed, what one leaves')

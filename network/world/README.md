@@ -48,7 +48,7 @@ chunks loaded around the room's players.
   integer aim from the shooter's eye (1.5 cells over their feet, half that
   crouched, and up with them in a jump), when the game's optional
   `projectile(player)` hook returns `{speed, range, pierce?, gravity?, damage?,
-  cooldownMicros?, impact?, kind?, mends?, burst?}` for what they hold. It shares the action sequence
+  cooldownMicros?, impact?, kind?, mends?, burst?, leaves?}` for what they hold. It shares the action sequence
   with `actionIntent`. The server flies the shot on a room clock
   (`arrow.ts`): it hits targets in travel order, up to `pierce + 1` different
   ones (0 by default), and stops at the first solid ground, wall or tower
@@ -84,7 +84,8 @@ chunks loaded around the room's players.
   `crescentLeg`, ending at its reach or a wall); its contact handling, which
   applies the game's damage, reactions, blocking and attribution and says
   whether the contact counts; and any row of its own (the crescent row, and
-  what a shot that mends gives back or one that bursts does where it stops),
+  what a shot that mends gives back, or what one that bursts or leaves
+  something does where it stops),
   cleared with the shot. To add a kind: call `launchShot` with its
   descriptor (and insert its own row with the id it returns), then add a
   `ShotKind` whose `turn` claims its shots and returns `shape`, `resolve`
@@ -1051,6 +1052,20 @@ rest. `kind` on the shot tells the client how to draw it, and an AI only trades 
 holds for something that shoots the same kind, so an archer leaves a wand where it
 lies and a caster a bow. A town comes to a building where its `order` puts it, so a
 large one for casters can go after the first `ring`.
+
+**What a shot leaves.** One with `leaves: {kind, radius, damage, seconds, every}` leaves
+something on the floor below where it stops, for `seconds` (0.25 to 30). Every `every`
+seconds (0.25 at least), the first time that long after it lands, it does `damage` to
+everybody the shot itself could have hit who is then within `radius` cells (up to 6)
+with no wall between, by a burst's own rules: so one of the shooter's own may stand in
+it, and whoever steps out in time is not hurt. It is the shooter's doing even after
+they have gone, but rolls no reaction, so nobody is held in it by flinching. A new one of the
+same kind from the same hands in the same room ends the last, so they don't add up. To a client it is
+one more row of `projectiles_in_my_room`, of its own `kind`, half a cell over the
+floor, with no velocity and `until` the time it stays; so a game draws it with
+`StaticVoidShots.CreateShot` as it does its shots. A town's caster needs nothing but the
+equipment. Nobody's AI walks round one yet. `towns-left.test.cjs` checks it, the same
+for a player and a town's caster.
 
 **Those who are called.** A soldier with `calls: {creature, most}` calls up a fighter
 beside them when a foe is near: one of its town's `called`, a list of `{creature, label?,

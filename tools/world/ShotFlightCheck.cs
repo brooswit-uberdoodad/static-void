@@ -67,6 +67,7 @@ static class ShotFlightCheck
         Expect(ShotFlight.Released(true, 0), "a new flying shot is a release");
         Expect(!ShotFlight.Released(false, 0), "shots already there on joining are not");
         Expect(!ShotFlight.Released(true, 1), "nor is one first seen already stopped");
+        Expect(!ShotFlight.Released(true, 0, false), "nor what another shot left, which goes nowhere");
         Expect(double.IsPositiveInfinity(ShotFlight.StopSeconds(0)), "a flying shot has no stop");
 
         Console.WriteLine(failures == 0 ? "PASS shot flight: server path, facing, stop, stuck, bound, late join, crescent launch, release" : "FAIL shot flight");
