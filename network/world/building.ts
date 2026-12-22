@@ -29,6 +29,10 @@ export interface Tileset {
   entrance?: string;     // socket of the one doorway on the south side
   connected?: boolean;   // every open cell reachable from the doorway
   legend?: Record<string, LegendEntry>;
+  // The floor of a building's ground storey: an object laid on every cell of
+  // it that nothing else takes. It changes nobody's height and no way through.
+  // For a tower a floor object, else a flat tile. Without it the terrain shows.
+  ground?: number;
   // Towers (tower.ts) only: objects stand at a height y (in cubes) inside a
   // storey this many cubes tall, every storey above the first gets the
   // catalog's floor object on each cell nothing else fills, and the two
@@ -60,6 +64,7 @@ export function checkTileset(name: string, set: Tileset, known: (id: number) => 
   if (!Number.isInteger(set.tileSize) || set.tileSize < 1 || set.tileSize > 8) fail('tileSize must be 1..8');
   if (typeof set.border !== 'string' || !Array.isArray(set.tiles) || !set.tiles.length) fail('needs border and tiles');
   if (set.connected && !set.entrance) fail('connected needs an entrance');
+  if (set.ground !== undefined && !known(set.ground)) fail('ground uses unknown object ' + set.ground);
   const tower = set.storeyHeight !== undefined;
   if (tower) {
     if (!Number.isInteger(set.storeyHeight) || set.storeyHeight! < 2 || set.storeyHeight! > 8) fail('storeyHeight must be 2..8');
@@ -162,7 +167,12 @@ export function layout(set: Tileset, width: number, depth: number, seed: number,
     }
   }, seed, attempts);
   if (!result) return undefined;
-  return {cells: cellsOf(result.grid, width, size), width: w, depth: d, attempt: result.attempt};
+  const cells = cellsOf(result.grid, width, size);
+  if (set.ground !== undefined) {
+    const taken = new Set(cells.map(c => c.z * w + c.x));
+    for (let z = 0; z < d; z++) for (let x = 0; x < w; x++) if (!taken.has(z * w + x)) cells.push({id: set.ground, x, z, turns: 0});
+  }
+  return {cells, width: w, depth: d, attempt: result.attempt};
 }
 
 // Open cells reachable from the doorway's south row by cardinal steps, against

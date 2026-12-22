@@ -18,6 +18,9 @@ namespace StaticVoid
             public int Id, X, Y, Z, Turns;
             /// Blows it can still take, and when whole.
             public int Hits, Full;
+            /// Of the ground floor laid with its building (towns.ts ground):
+            /// drawn, but no block anybody places, breaks or stands higher on.
+            public bool Laid;
             public WalkSpan Span;
         }
 
@@ -117,7 +120,8 @@ namespace StaticVoid
                 var span = spanOf(id, x, y, z, turns);
                 if (span == null) return null;
                 w.Blocks[i] = new Block { Id = id, X = x, Y = y, Z = z, Turns = turns, Span = span.Value,
-                    Full = Math.Max(1, row.full != null && i < row.full.Length ? Digit(row.full[i]) : 1) };
+                    Full = Math.Max(1, row.full != null && i < row.full.Length ? Digit(row.full[i]) : 1),
+                    Laid = row.full != null && i < row.full.Length && row.full[i] == '0' };
                 w.MinX = Math.Min(w.MinX, x); w.MaxX = Math.Max(w.MaxX, x);
                 w.MinZ = Math.Min(w.MinZ, z); w.MaxZ = Math.Max(w.MaxZ, z);
                 long cell = Cell(x, z);
@@ -136,7 +140,7 @@ namespace StaticVoid
             foreach (var w in order)
             {
                 if (x < w.MinX || x > w.MaxX || z < w.MinZ || z > w.MaxZ) continue;
-                foreach (int i in w.At(x, z)) if (w.Blocks[i].Hits > 0) (all ?? (all = new List<WalkSpan>())).Add(w.Blocks[i].Span);
+                foreach (int i in w.At(x, z)) if (w.Blocks[i].Hits > 0 && !w.Blocks[i].Laid) (all ?? (all = new List<WalkSpan>())).Add(w.Blocks[i].Span);
             }
             IList<WalkSpan> now = all == null ? (IList<WalkSpan>)NoSpans : all;
             if (spans.Count > 20_000) spans.Clear();
