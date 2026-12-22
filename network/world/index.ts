@@ -1053,10 +1053,13 @@ const npcKey = (key:string) => 'npc:'+key;
 // or the creature's room.
 const whoOf = (key:string) => key.slice(key.indexOf(':') + 1);
 // How strike, block and hit rows name an attacker: a player by their identity
-// in hex, as they always have, an NPC by its key, the creature by ''. A strike
-// row names a target by its key, and the room's one creature by 'creature'.
+// in hex, as they always have, an NPC by its key, the creature by ''. Shots and
+// strike rows name a target by its key, and the room's one creature by
+// 'creature': a shot in flight keeps whom it met under that name (flight.struck),
+// so it must stay the same across an update.
 const byOf = (key:string) => key.startsWith('player:') ? whoOf(key) : key.startsWith('creature:') ? '' : key;
 const targetName = (key:string) => key.startsWith('creature:') ? 'creature' : key;
+const targetNamed = (ctx:Context, roomId:string, name:string) => characterOf(ctx, name === 'creature' ? creatureKey(roomId) : name);
 // Clear a player's reaction (left, downed or recovered). Most of the time
 // nobody is reacting, so an empty table needs no lookup.
 function forgetHit(ctx:Context, identity:Player['identity']) {
@@ -1975,9 +1978,10 @@ function meleeTargets(ctx:Context, roomId:string, by:Side, at:{x:number, z:numbe
     if (!c.health || c.key === by.key) continue;
     const here = spot(c), y = feetOf(world, c);
     if (!inReach(here.x, here.z, y) || !mayStrike(by, c, feud)) continue;
-    victims.set(c.key, {kind:c.kind, name:c.name, stance:c.stance, health:c.health, x:c.x, z:c.z, foe:relation(by, c, feud) === 'foe'});
-    heights.set(c.key, y);
-    targets.push({key:c.key, ...here, radius:0.4});
+    const key = targetName(c.key);
+    victims.set(key, {kind:c.kind, name:c.name, stance:c.stance, health:c.health, x:c.x, z:c.z, foe:relation(by, c, feud) === 'foe'});
+    heights.set(key, y);
+    targets.push({key, ...here, radius:0.4});
   }
   return {targets, victims, heights};
 }
@@ -2019,11 +2023,11 @@ const crescentKind:ShotKind = {
       const dealt = Math.floor(d), who = byOf(side.key);
       const struck = (outcome:'hit' | 'kill' | 'blocked') => {
         const where = targets.find(target => target.key === key);
-        ctx.db.strike.insert({id:who+':'+place, roomId, by:who, swing:c.seq, place, target:targetName(key), outcome,
+        ctx.db.strike.insert({id:who+':'+place, roomId, by:who, swing:c.seq, place, target:key, outcome,
           x:where?.x ?? 0, z:where?.z ?? 0, y:heights.get(key) ?? c.feet});
       };
       const by:HitBy = {who:side.key, impact:f.impact, cause:'swing', weapon:c.weapon, from:at};
-      const target = characterOf(ctx, key);
+      const target = targetNamed(ctx, roomId, key);
       if (target?.health) struck(strikeCharacter(ctx, target, dealt, g, by, c.seq));
       return 'counted';
     };
@@ -2215,7 +2219,8 @@ function targetOf(world:ReturnType<typeof arrowWorld>, c:Actor):Target {
 function shotTargets(ctx:Context, roomId:string, by:Side, world:ReturnType<typeof arrowWorld>):Target[] {
   const out:Target[] = [];
   const feud = feudIn(ctx, roomId);
-  for (const c of charactersIn(ctx, roomId)) if (c.health && mayShoot(by, c, feud)) out.push(targetOf(world, c));
+  for (const c of charactersIn(ctx, roomId)) if (c.health && mayShoot(by, c, feud))
+    out.push({...targetOf(world, c), key:targetName(c.key)});
   return out;
 }
 
@@ -2236,7 +2241,7 @@ const arrowKind:ShotKind = {
         stop:leg.stop === undefined ? undefined : {at:micros(leg.stop), reason:leg.reason!, stuck:leg.reason === 'wall'}};
     };
     const resolve = ({key}:Contact):Resolution => {
-      const c = characterOf(ctx, key);
+      const c = targetNamed(ctx, roomId, key);
       if (c?.health) hitCharacter(ctx, c, f.damage, g,
         {who:side.key, impact:f.impact, cause:'shot', weapon:shot.kind, from:{x:c.x - shot.vx, z:c.z - shot.vz}});
       return 'counted';

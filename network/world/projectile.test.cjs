@@ -12,7 +12,8 @@
 // arrow and a crescent in flight at once each land on the slime exactly once,
 // each stopping as its own kind does; a player who joins mid-flight sees both;
 // a swinger who leaves takes their crescent while the arrow flying beside it
-// still lands; every row is cleared away and the clock stops.
+// still lands; every row is cleared away and the clock stops; and a piercing
+// shot saved in flight, having met the slime, doesn't meet it again.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/projectile.test.cjs
 'use strict'
 const assert=require('node:assert/strict')
@@ -188,7 +189,7 @@ for (let i=0; i<3 && live().length; i++) tick()
 arrow=db.projectile.id.find(arrow.id)
 assert.equal(slime().health,5,'then the arrow, once')
 assert.deepEqual([arrow.hits,arrow.stuck,arrow.stopped>0n],[1,false,true],'the arrow stopped in the slime')
-assert.deepEqual([db.flight.id.find(arrow.id).struck,db.flight.id.find(crescent.id).struck],['creature:alpha','creature:alpha'])
+assert.deepEqual([db.flight.id.find(arrow.id).struck,db.flight.id.find(crescent.id).struck],['creature','creature'])
 // Overlapping the slime for more ticks lands nothing more, and both are
 // cleared away 300 ms after they stopped, the clock with them.
 for (let i=0; i<10; i++) tick()
@@ -213,5 +214,30 @@ for (let i=0; i<3 && live().length; i++) tick()
 assert.equal(slime().health,4,'the arrow still lands')
 for (let i=0; i<10; i++) tick()
 assert.deepEqual([shots().length,db.flight.count(),db.crescent.count(),db.shotClock.count()],[0,0,0,0],'all cleared away again')
+
+// Saves and rolling updates: a piercing shot already in flight, with the slime
+// among whom it met as flight rows have always named it ('creature', or
+// '~creature' passed through), is picked up inside the slime. It isn't asked
+// about again, nor counted, and the shot flies on; one that hasn't met it hits.
+api.joinRoom(a,{roomId:'alpha',intent:'resume'})
+place(a,2,-1)
+for (const kind of [arrow.kind,'crescent']) for (const struck of ['creature','~creature','']) {
+  later(2_000_000n)
+  db.entity.roomId.update({...slime(),health:7})
+  if (kind==='crescent') swing(); else shoot()
+  const shot=shots().at(-1); assert.equal(shot.kind,kind)
+  // The arrow set down in the slime, so the next tick starts inside it.
+  const at=kind==='crescent' ? {} : {x:slime().x-0.2,y:height(slime().x,0)+0.9,vy:0}
+  const hits=struck==='creature' ? 1 : 0
+  db.projectile.id.update({...shot,...at,hits})
+  db.flight.id.update({...db.flight.id.find(shot.id),pierce:3,struck})
+  tick()
+  const flight=db.flight.id.find(shot.id), now=db.projectile.id.find(shot.id), what=kind+' with "'+struck+'"'
+  assert.deepEqual([slime().health<7,now.hits,flight.struck],[!struck,struck ? hits : 1,struck||'creature'],what)
+  for (let i=0; i<10; i++) tick()
+  assert.equal(slime().health<7,!struck,what+', to its end')
+  for (let i=0; i<40; i++) tick()
+  assert.equal(shots().length,0,'cleared away')
+}
 
 console.log('PASS projectile: one lifecycle (window, order, each target once, Pierce stops on its last, pass-through marked, the shape\'s own stop, never at 0, expiry); an arrow and a crescent in one room each land once and stop as their kind does, a late joiner sees both, a leaving swinger takes only their crescent, all cleared and the clock stops')
