@@ -54,7 +54,7 @@ function load(camps,check) {
 const {out,api,client,timer,db,survey,items,rules,rolls}=load([ember,tide],true), {inside}=api
 
 // ---- The parts without tables ----
-const {checkCamps,wayTo}=require(out+'/check/camps.js'), {makeRoom,upgrade,checkDefs}=items
+const {checkCamps,reachOf,wayTo}=require(out+'/check/camps.js'), {makeRoom,upgrade,checkDefs}=items
 const byName=new Map(pack.structures.map(s=>[s.name,s]))
 const refused=(change,why)=>assert.throws(()=>checkCamps([{...ember,wave:[{...ember.wave[0],...change}]},tide],byName),why)
 refused({scavenge:17},/scavenge must be/); refused({scavenge:-1},/scavenge must be/)
@@ -71,10 +71,10 @@ assert.equal(best(swordAndBoard,'mace'),undefined,'as good is not better'); asse
 assert.deepEqual(best([of(3n,'helmet','head')],'crown'),{to:'head',gain:5}); assert.equal(best([of(3n,'crown','head')],'crown'),undefined)
 const wall=(x,z)=>!(x===2&&z>-3&&z<3)&&Math.abs(x)<9&&Math.abs(z)<9
 let at={x:0,z:0}, steps=0
-while (at.x!==4||at.z!==0) { at=wayTo(at,[{x:4,z:0}],wall,20); assert.ok(at&&wall(at.x,at.z)); steps++ }
+while (at.x!==4||at.z!==0) { at=wayTo(reachOf(at,wall,20),[{x:4,z:0}]); assert.ok(at&&wall(at.x,at.z)); steps++ }
 assert.equal(steps,10,'the shortest way round a wall')
-assert.equal(wayTo({x:0,z:0},[{x:4,z:0}],wall,9),undefined,'and none within fewer steps')
-assert.equal(wayTo({x:0,z:0},[{x:4,z:0}],(x,z)=>x<2,20),undefined,'none at all: it never settles for nearer')
+assert.equal(wayTo(reachOf({x:0,z:0},wall,9),[{x:4,z:0}]),undefined,'and none within fewer steps')
+assert.equal(wayTo(reachOf({x:0,z:0},(x,z)=>x<2,20),[{x:4,z:0}]),undefined,'none at all: it never settles for nearer')
 // A game's gear is checked against its items when the module loads.
 const misfit=(gear,why)=>assert.throws(()=>load([{...ember,wave:[{...ember.wave[0],gear:[gear]}]},tide]),why)
 misfit(kit('nosuch'),/doesn't fit/); misfit(kit('battleaxe',{'kit0.offHand':'shield'}),/doesn't fit/)
@@ -250,20 +250,32 @@ run(2); assert.equal(db.npcBody.key.find(late.key).x,halted,'somebody has it: it
 const [shut]=field('tide-fighter')
 place(shut,8,8); const walled=lie('handaxe',4,8), chunks=[...db.chunk.iter()].map(c=>({...c}))
 // Stone all round it, two cells out: near, in plain sight from above, no way in.
-for (const row of chunks) {
+const stone=put=>{ for (const row of chunks) {
   const c=JSON.parse(row.payload), size=survey.size
-  for (let x=2;x<=6;x++) for (let z=6;z<=10;z++) if (Math.max(Math.abs(x-4),Math.abs(z-8))===2 && Math.floor(x/size)===c.cx && Math.floor(z/size)===c.cz)
+  for (let x=2;x<=6;x++) for (let z=6;z<=10;z++) if (put && Math.max(Math.abs(x-4),Math.abs(z-8))===2 && Math.floor(x/size)===c.cx && Math.floor(z/size)===c.cz)
     c.tiles.push({id:20,x,z,turns:0})
-  db.chunk.key.update({...row,payload:JSON.stringify(c)})
-}
+  db.chunk.key.update(put ? {...row,payload:JSON.stringify(c)} : row)
+} }
+stone(true)
 run(5,()=>assert.equal(db.npcBody.key.find(shut.key).x,8,'it doesn\'t so much as set out'))
 assert.equal(item(walled).owner,'')
 // Nor does anyone take it through the stone.
 const inner=lie('handaxe',4,10.6); put(b,4,9); db.motion.identity.update({...db.motion.identity.find(b.sender),z:9.2})
 api.pickUp(b,{itemId:inner}); assert.equal(item(inner).owner,'','not through a wall')
-for (const row of chunks) db.chunk.key.update(row)
+stone(false)
 api.pickUp(b,{itemId:inner}); assert.equal(item(inner).owner,hex(b),'with no wall, from the same spot'); put(b,-6,-4)
 run(5); assert.equal(item(walled).owner,'npc:'+shut.key,'with the stone gone it looks again and gets it')
+
+// Better things it can't get to never hide a lesser one it can: four in the
+// stone, the best there is, and a plain upgrade on the open side.
+const [patient]=field('tide-fighter')
+place(patient,8,8); const buried=[3.8,3.9,4.1,4.2].map(x=>lie('battleaxe',x,8)), handy=lie('handaxe',8,5)
+stone(true); run(5)
+assert.equal(item(handy).owner,'npc:'+patient.key,'it takes what it can get'); assert.ok(buried.every(i=>item(i).owner===''))
+const settled=()=>{ const m=db.npcBody.key.find(patient.key); return m.x+','+m.z }
+run(1); const rest=settled(); run(3,()=>assert.equal(settled(),rest,'and doesn\'t fret about the rest'))
+stone(false); run(6)
+assert.ok(buried.some(i=>item(i).owner==='npc:'+patient.key),'once a way opens it finds it'); assert.equal(item(handy).owner,'','and leaves the lesser one')
 
 // ---- 7. A fight comes first ----
 const [brave,threat]=field('tide-fighter','ember-fighter')

@@ -160,25 +160,37 @@ export function stepToward(from:Cell, goal:Cell, open:(x:number, z:number) => bo
   return best.first;
 }
 
-/** The first cardinal step of a shortest way over open cells to any of the
- * goals, at most `steps` long: a real way there, or undefined (none, or it is
- * already on one). Unlike stepToward it never settles for getting closer. */
-export function wayTo(from:Cell, goals:readonly Cell[], open:(x:number, z:number) => boolean, steps:number):Cell | undefined {
-  const ends = new Set(goals.map(g => g.x + ',' + g.z)), seen = new Set([from.x + ',' + from.z]);
-  if (!ends.size || ends.has(from.x + ',' + from.z)) return undefined;
+/** Every open cell within `steps` cardinal steps of a cell, itself left out, in
+ * the order a walk reaches them, with the first step of a shortest way there.
+ * One search answers for any number of goals, so nothing out of reach can keep
+ * wayTo from finding what isn't. */
+export type Reach = ReadonlyMap<string, {order:number, first:Cell}>;
+export function reachOf(from:Cell, open:(x:number, z:number) => boolean, steps:number):Reach {
+  const start = from.x + ',' + from.z, out = new Map<string, {order:number, first:Cell}>();
   let edge:(Cell & {first?:Cell})[] = [from];
   for (let i = 0; i < steps && edge.length; i++) {
     const next:typeof edge = [];
     for (const n of edge) for (const [dx, dz] of ways) {
       const x = n.x + dx, z = n.z + dz, key = x + ',' + z;
-      if (seen.has(key) || !open(x, z)) continue;
-      seen.add(key);
+      if (key === start || out.has(key) || !open(x, z)) continue;
       const first = n.first ?? {x, z};
-      if (ends.has(key)) return first;
+      out.set(key, {order:out.size, first});
       next.push({x, z, first});
     }
     edge = next;
   }
+  return out;
+}
+
+/** The first step of a shortest way to the nearest of the goals: a real way
+ * there, or undefined. Unlike stepToward it never settles for getting closer. */
+export function wayTo(reach:Reach, goals:readonly Cell[]):Cell | undefined {
+  let best:{order:number, first:Cell} | undefined;
+  for (const g of goals) {
+    const r = reach.get(g.x + ',' + g.z);
+    if (r && (!best || r.order < best.order)) best = r;
+  }
+  return best?.first;
 }
 
 /** The nearest open cell to a muster cell, itself included, within a few

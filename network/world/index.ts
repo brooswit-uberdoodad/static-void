@@ -9,7 +9,7 @@ import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx} from 'spacet
 import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, towersOf, surfaceOf, heightAt, reach, rooms, seedFor, spawnsIn, camps, campSites} from './survey';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, canWalk, spot} from './character';
-import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, wayTo, openNear} from './camps';
+import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, reachOf, wayTo, openNear, type Reach} from './camps';
 import {climb, move, cellOf, validInput, validAct, refill, held, reseat, floors, clinging, heightOf, BODY, INPUT_SCALE, STEP, TICK_MICROS, BUDGET_MICROS, type Columns} from './walk';
 import {type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade} from './items';
 import {type Shot, type Target, type Vec, checkShot, aimOf, fly, flightTime, space, terrain, eyeOf, MUZZLE} from './arrow';
@@ -2592,9 +2592,13 @@ function think(ctx:Context, c:Actor, u:Mind, scene:Scene):Intent[] {
   if (Math.hypot(to.x-here.x, to.z-here.z) < 0.02) {
     const free = freeCells(ctx, c.roomId, scene, c.key);
     let next:Cell | undefined;
-    for (const p of prizes.slice(0, 3)) {
+    // The best it can get to, however many better ones it can't: one search of
+    // the ground around it, bounded by scavenge, does for all of them. Nothing
+    // is remembered, so when a way opens its next look finds it.
+    const reach = prizes.length ? reachOf(c, free, 2*Math.ceil(unit.scavenge!)) : undefined;
+    for (const p of prizes) {
       if (reaches(scene, c, p.it)) return grab(p);
-      next = wayTo(c, graspFrom(scene, c, p.it), free, 2*Math.ceil(unit.scavenge!));
+      next = wayTo(reach!, graspFrom(scene, c, p.it, reach!));
       if (next) { loot = p.it.id; break; }
     }
     if (prizes.length && !loot) lootAt = now + LOOK;   // nothing it can get to
@@ -2649,11 +2653,11 @@ function prizesFor(ctx:Context, c:Actor, u:Mind, within:number, scene:Scene):Pri
   return out.sort((a,b)=>b.gain-a.gain || going(a)-going(b) || a.far-b.far || (a.it.id < b.it.id ? -1 : 1));
 }
 
-// The cells an item can be taken from, standing in the middle.
-function graspFrom(scene:Scene, c:Actor, it:OnGround):Cell[] {
+// The cells it can walk to that an item can be taken from, standing in the middle.
+function graspFrom(scene:Scene, c:Actor, it:OnGround, reach:Reach):Cell[] {
   const at = {x:cellOf(it.x), z:cellOf(it.z)}, out:Cell[] = [], r = Math.ceil(reachCells);
   for (let x = at.x-r; x <= at.x+r; x++) for (let z = at.z-r; z <= at.z+r; z++)
-    if (Math.hypot(it.x-x, it.z-z) <= reachCells - 0.1 && !scene.solid(x, z) && !scene.columns(x, z) &&
+    if (reach.has(x + ',' + z) && Math.hypot(it.x-x, it.z-z) <= reachCells - 0.1 && !scene.columns(x, z) &&
         reaches(scene, {...c, x, z, body:{x, z, y:0, vy:0, crouch:false, grip:0}}, it)) out.push({x, z});
   return out;
 }
