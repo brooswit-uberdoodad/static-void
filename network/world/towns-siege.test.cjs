@@ -18,7 +18,7 @@ const {towns: def} = require('./fixtures/towns.cjs')(out, pack => {
   const t = pack.towns
   t.order = ['hall', 'farm', 'barracks', 'ring', 'farm']
   t.start = {gold: 3000, wood: 3000, built: 6, workers: 6}
-  t.workers = 6; t.raid = {size: 2, first: 3600, for: 400}
+  t.workers = 6; t.raid = {size: 2, first: 3600, for: 400}; t.forgive = {after: 100, most: 100}
   // One town of workers and siege, and one of workers alone: what falls in the second is the first's doing.
   t.towns[0].units = [t.towns[0].units[0], {creature: 'ember-slinger', role: 'soldier', at: 'barracks', cost: {gold: 200, wood: 60}, seconds: 8, equipment: 'sling', health: 4, pace: 0.8, rest: 1}]
   t.towns[1].units = [t.towns[1].units[0]]
@@ -136,5 +136,12 @@ const arm = item => { for (const i of [...db.item.iter()]) if (i.owner === a.sen
   assert.equal(lost.bow, 0, 'an arrow breaks nothing'); assert.ok(lost.sling >= 1, "a player's stone breaks a wall, anybody's")
   assert.ok((npc(by)?.health ?? 0) < health, 'and the same stone hurts whoever stands by, as its burst says')
   console.log("a player's stone broke or cracked", lost.sling, 'blocks, an arrow none')
+  // A town angry with them minds its walls alone (towns.ts forgive).
+  for (const f of folk('ember')) db.npcBody.key.update({...body(f), x: at.x + 300, z: at.z + 300}); bodies = new Map()
+  const key = 'alpha/ember/player:' + a.sender.toHexString(), quarrel = {key, roomId: 'alpha', faction: 'ember', who: 'player:' + a.sender.toHexString()}
+  db.grudge.key.delete(key); db.anger.key.delete(key); db.grudge.insert(quarrel); db.anger.insert({...quarrel, times: 1, until: clock + 5_000_000n})
+  const d = lob(wall.x - at.x, wall.y - 1, wall.z - at.z, 14, 10)
+  api.shootIntent(a, {sequence: db.player.identity.find(a.sender).actionSeq + 1, ax: Math.round(d.x * 1000), ay: Math.round(d.y * 1000), az: Math.round(d.z * 1000)}); run(4)
+  assert.ok(db.anger.key.find(key).until > clock + 90_000_000n, 'a stone at its walls starts the time again')
 }
 console.log('PASS siege')

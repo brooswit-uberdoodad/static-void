@@ -1027,6 +1027,18 @@ one with fewer soldiers than that (its own, not those it called up), and they go
 soon as it has them, if their hour has come. Those already there stay their time.
 Without it every rival is fair game, as before.
 
+**Forgiving.** As with a camp, a player who kills one of a town's people turns that town
+on themselves, and wounding one does not. `forgive: {after, most}`, in seconds, lets it
+get over that: `after` so long without another blow from them it leaves them be. While it
+is angry, any blow of theirs at its people or its buildings starts the time again. Each
+more of its people they kill doubles it, up to `most`, and once it is over the town
+remembers for as long again, so a killing then counts as one more. The time goes by on
+the server's clock, with the player gone or the room empty too, and leaving the room ends
+nothing. It is kept in `anger`, a private table beside `grudge`; a grudge saved before the
+game had `forgive` gets its time at the first look after the publish. Towns at war with
+each other stay so: that is the game's data, not a grudge. Without `forgive` a town holds
+it against them until the room is hosted afresh, as a camp does.
+
 Soldiers are trained by `share`, whichever buildings they come from: none is
 begun while the town has a whole share more of that kind than of the one it is
 shortest of, so what is put by adds up for the dear ones too.
@@ -1277,6 +1289,8 @@ coin again, until every soldier has walked over for a better weapon; then knocks
 the mill down, and has a player take a piece from the anvil.
 `towns-riders.test.cjs` gives them a stable, holds riders to their share and
 their speed, and shoots over a soldier's head into a rider at the same height.
+`towns-forgive.test.cjs` has a player kill, wound and strike at walls, wait, leave and come
+back, and publishes `forgive` over a grudge that had none.
 `towns-spares.test.cjs` holds a raid back from a town with too few soldiers and sends it
 when there are enough.
 `towns-paces.test.cjs` times riders at one and a quarter and one and three
