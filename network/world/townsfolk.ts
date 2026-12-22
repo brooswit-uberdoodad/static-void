@@ -11,7 +11,9 @@
 //             do they take up better gear than their own that lies about, and
 //             fetch what the town's smith has made for them. Where a building
 //             has a lookout, the archers with the longest reach keep watch from
-//             the top of it while the rest march. Casters are soldiers whose
+//             the top of it while the rest march; where the game asks for it
+//             (towns.ts ring), others do from the walk on the town wall, until
+//             a raid goes. Casters are soldiers whose
 //             shot bursts (arrow.ts). Those the game gives a room to wait in
 //             (towns.ts waits) go up to it while there is nothing to do. Those
 //             whose shot breaks walls (rules.ts breaks) shell the rival's
@@ -43,7 +45,7 @@ import {reachCells} from './items';
 import {outlooks, packBlocks, unpackBlocks, workReach, Fabric, SECTION} from './masonry';
 import {findPath, standAt, steer, type Ground, type Leg, type Node, type Search} from './nav';
 import {landChunk, raisedAt, shapeOf, size, spanOf, towns, townSince, townsOf, type TownHere} from './survey';
-import {atWar, blockOf, studied, type CalledUnit, type Price, type Study, type TownUnit} from './towns';
+import {atWar, blockOf, studied, wallWatch, type CalledUnit, type Price, type Study, type TownUnit} from './towns';
 import {BODY, INPUT_SCALE, RADIUS, TICK_MICROS, cellOf, topOf, type Span} from './walk';
 import type {Context, Actor, Scene, Sight} from './index';
 
@@ -99,10 +101,11 @@ const WORKING = 800_000n;       // between two strokes of work
 const NEAR = 72;                 // cells from a player that count as near
 const SIGHT = 14;                // cells a soldier notices a foe at
 const FARSEES = 28;              // and one that a spell of their side shows them
-const HEARS = 24;                // and one waiting upstairs, until they are seen to
+const HEARS = 24;                // and one waiting upstairs or on the wall, until they are seen to
 const TENDS = 28;                // and a healer on the march somebody hurt
 const RAISES = 8;                // and who fell, for one who raises them
 const WATCH = 32;                // and one on watch, from up there, if what it holds carries that far
+const WALL = 'wall@';             // before a piece of the wall somebody found no way up to (Folk shun)
 const EYE = BODY * 0.9;
 const STALL = 3_000_000n;       // without getting anywhere, before looking for another way
 const LOOK = 8n;                 // seconds between looks for better gear
@@ -453,13 +456,15 @@ export function townsfolk(h: Hooks) {
     });
     return [0, ...more.map(w => w.index)].map(i => roomOf(ctx, town, here, i, 'stores'));
   }
-  /** The places on a building's lookout, those with the most to see first (masonry.ts outlooks). */
+  /** The places on a building's lookout, those with the most to see first (masonry.ts outlooks).
+   * out: on the walk of a piece of the wall, to look out this way. */
   const posts = new WeakMap<Fabric, Node[]>();
-  function postsOf(ctx: Context, here: TownHere, work: Work): Node[] {
-    const f = fabricOf(ctx, work.key), at = f && spotsOf(ctx, work.key).find(s => s.name.includes('lookout'));
+  function postsOf(ctx: Context, here: TownHere, work: Work, out?: {x: number, z: number}): Node[] {
+    const f = fabricOf(ctx, work.key), named = f ? spotsOf(ctx, work.key) : [];
+    const at = out ? named.find(s => s.y > here.site.base) : named.find(s => s.name.includes('lookout'));
     if (!f || !at) return [];
     let all = posts.get(f);
-    if (!all) posts.set(f, all = outlooks(f, spanOf, at, here.site.base, AIMS));
+    if (!all) posts.set(f, all = outlooks(f, spanOf, at, here.site.base, AIMS, undefined, out));
     return all;
   }
   /** The road cell in front of a building. */
@@ -572,36 +577,55 @@ export function townsfolk(h: Hooks) {
     watch: Map<string, Map<string, Watch>>;
   }
   /** Whose watch it is: the work they look out from, the places there, and which
-   * of those have a floor now. */
-  interface Watch {work: string; posts: Node[]; open: number[]}
+   * of those have a floor now. stays: also while the rest go out on a raid, and
+   * whatever goes on below; on the wall nobody does. shun: what who finds no way up
+   * there turns from: any lookout for now, or this piece until something changes on the wall. */
+  interface Watch {work: string; posts: Node[]; open: number[]; stays: boolean; shun: string}
   const worksIn = (t: Turn, town: Town) => {
     let w = t.works.get(town.key);
     if (!w) t.works.set(town.key, w = worksOf(t.ctx, town));
     return w;
   };
   /** Who of a town keeps watch, by their key: of its archers who are at home
-   * those who shoot farthest, as many as its lookouts take and have places for,
-   * each at the one they are at already if they can be. Worked out afresh each turn: when one falls or
+   * those who shoot farthest, as many as its lookouts and then its wall take and
+   * have places for, each at the one they are at already if they can be. Worked out afresh each turn: when one falls or
    * a lookout does, that is all there is to change. */
   function watchOf(t: Turn, town: Town, here: TownHere): Map<string, Watch> {
     let out = t.watch.get(town.key);
     if (out) return out;
     t.watch.set(town.key, out = new Map());
-    const {ctx} = t, places = worksIn(t, town).filter(w => towns!.buildings[w.name]?.watch && inUse(w))
-      .map(w => {
-        const f = fabricOf(ctx, w.key), posts = postsOf(ctx, here, w);
-        const open = posts.map((_, i) => i).filter(i => f!.spansAt(posts[i].x, posts[i].z).some(s => Math.abs(topOf(s, posts[i].x, posts[i].z) - posts[i].y) < 0.1));
-        return {work: w.key, posts, open, left: Math.min(towns!.buildings[w.name].watch!, open.length)};
-      }).filter(p => p.left);
-    if (!places.length) return out;
+    const {ctx} = t, works = worksIn(t, town);
+    const moved = works.reduce((at, w) => w.name === 'ring' && w.stamp > at ? w.stamp : at, 0n), wallShun = (w: Work) => WALL + w.key + '@' + moved;
+    const place = (w: Work, most: number, side?: {x: number, z: number}) => {
+      const f = fabricOf(ctx, w.key), posts = postsOf(ctx, here, w, side);
+      const open = posts.map((_, i) => i).filter(i => f!.spansAt(posts[i].x, posts[i].z).some(s => Math.abs(topOf(s, posts[i].x, posts[i].z) - posts[i].y) < 0.1));
+      return {work: w.key, posts, open, left: Math.min(most, open.length), stays: !side, shun: side ? wallShun(w) : 'watch'};
+    };
+    const places = works.filter(w => towns!.buildings[w.name]?.watch && inUse(w)).map(w => place(w, towns!.buildings[w.name].watch!)).filter(p => p.left);
+    // One on each piece of the wall, and round again while there are more of them than pieces.
+    const up = new Map(works.map(w => [w.index, w])), shut = new Set(t.folk.filter(f => f.town === town.key).map(f => ctx.db.folk.key.find(f.key)?.shun));
+    // Those with nowhere left to stand don't count, however little of them is gone.
+    const walls = wallWatch(towns!, here.plan, i => up.has(i) && inUse(up.get(i)!)).filter(p => !shut.has(wallShun(up.get(p.work)!)))
+      .map(({work, out}) => place(up.get(work)!, 0, out)).filter(p => p.open.length);
+    for (let left = towns!.ring?.watch ?? 0, on = true; on && left;) {
+      on = false;
+      for (const p of walls) if (left && p.left < p.open.length) { p.left++; left--; on = true; }
+    }
+    const lists = [places, walls.filter(p => p.left)];
+    if (!lists.some(p => p.length)) return out;
     const able = t.folk.filter(f => f.town === town.key).flatMap(o => {
       const f = ctx.db.folk.key.find(o.key), unit = f && unitOf(town, f.unit), c = f && h.characterOf(ctx, npcKey(f.key));
       if (!c?.health || unit!.role !== 'soldier' || guestOf(town, f!.unit) || unit!.rides || f!.raid || f!.shun === 'watch' || h.breaks(ctx, c)) return [];
       const reach = h.shoots(ctx, c), at = f!.job === 'watch' ? f!.at.split('#')[0] : '';
-      return reach ? [{key: f!.key, reach, at}] : [];
-    }).sort((a, b) => b.reach - a.reach || +!!b.at - +!!a.at || (a.key < b.key ? -1 : 1)).slice(0, places.reduce((n, p) => n + p.left, 0));
-    for (const same of [true, false]) for (const p of places) for (const a of able)
-      if (p.left > 0 && !out.has(a.key) && (!same || a.at === p.work)) { out.set(a.key, p); p.left--; }
+      return reach ? [{key: f!.key, reach, at, waits: !!unit!.waits}] : [];
+    });
+    // The lookouts first; whoever has a room to wait in goes on doing that while there is only the wall to stand on.
+    for (const [i, list] of lists.entries()) {
+      const there = (a: {at: string}) => +list.some(p => p.work === a.at);
+      const best = able.filter(a => !out!.has(a.key) && !(i && a.waits)).sort((a, b) => b.reach - a.reach || there(b) - there(a) || (a.key < b.key ? -1 : 1)).slice(0, list.reduce((n, p) => n + p.left, 0));
+      for (const same of [true, false]) for (const p of list) for (const a of best)
+        if (p.left > 0 && !out.has(a.key) && (!same || a.at === p.work)) { out.set(a.key, p); p.left--; }
+    }
     return out;
   }
 
@@ -719,17 +743,18 @@ export function townsfolk(h: Hooks) {
     // Never quite gone: with nobody left to work, nor on the way, one more comes, for nothing.
     const waiting = inTraining.filter(r => held.has(r.key) && unitOf(town, r.unit)?.role === 'worker').length;
     if (workers() <= waiting) town = arrive(t, town, here, worker, 0);
-    // Out to a rival, all of them together but those on watch, and home again after a while. A
+    // Out to a rival, all of them together but those on a lookout, and home again after a while. A
     // town that can feed no more goes with those it has. Healers go along, all but the one who
     // stays for those at home, and are no reason to go or to be out still.
     const soldiers = mine.filter(f => unitOf(town, f.unit)?.role === 'soldier'), out = soldiers.filter(f => f.raid);
     const healers = mine.filter(f => unitOf(town, f.unit)?.role === 'healer');
-    const watch = watchOf(t, town, here), free = soldiers.filter(f => !watch.has(f.key));
+    const watch = watchOf(t, town, here), free = soldiers.filter(f => !watch.get(f.key)?.stays);
     if (town.raidUntil && (now >= town.raidUntil || !out.length)) {
       for (const f of all) if (f.raid) release(ctx, f, {raid: false});
       save({raidUntil: 0n, raidAt: now + micros(towns.raid.first) / 2n});
     } else if (!town.raidUntil && now >= town.raidAt && free.length && (fed > missing() ? free : soldiers).length >= towns.raid.size && rivalOf(t, town)) {
-      for (const f of [...free, ...healers.slice(1)]) release(ctx, f, {raid: true});
+      for (const f of [...free, ...healers.slice(1)]) release(ctx, f, {raid: true, ...f.shun.startsWith(WALL) && {shun: ''}});
+      t.watch.delete(town.key);
       save({raidUntil: now + micros(towns.raid.for), raids: town.raids + 1});
     }
   }
@@ -991,10 +1016,12 @@ export function townsfolk(h: Hooks) {
     }
 
     // Whoever is in the way comes first. Up on watch it is whoever they can hit, and they
-    // stay where they are; from the ground they shoot back at somebody that high.
-    const soldier = unit.role === 'soldier', up = soldier && c.body.y > here.site.base + 1.5 && watchOf(t, town, here).has(f.key);
+    // stay where they are, but come down off the wall to one inside it whom they can't;
+    // from the ground they shoot back at somebody that high.
+    const soldier = unit.role === 'soldier', post = soldier && c.body.y > here.site.base + 1.5 ? watchOf(t, town, here).get(f.key) : undefined, up = !!post;
     const foe = unit.role === 'healer' ? undefined : (up ? undefined : unit.waits && (f.job === 'foe' || c.body.y > here.site.base + 1.5) ? nearestFoe(t, c, f, HEARS, SIGHT) : nearestFoe(t, c, f, soldier ? SIGHT : 3)) ?? (soldier && !c.body.vy && !c.body.grip ? inShot(t, c, f, up ? WATCH : SIGHT) : undefined)
-      ?? (soldier && !up && !unit.waits && !h.breaks(ctx, c) ? nearestFoe(t, c, f, FARSEES, FARSEES, true) : undefined);
+      ?? (soldier && !up && !unit.waits && !h.breaks(ctx, c) ? nearestFoe(t, c, f, FARSEES, FARSEES, true) : undefined)
+      ?? (post && !post.stays ? nearestFoe(t, c, f, HEARS, 7, false, o => within(here, o)) : undefined);
     if (foe) {
       const d = Math.hypot(foe.x - c.body.x, foe.z - c.body.z) || 1, facing = {x: (foe.x - c.body.x) / d, z: (foe.z - c.body.z) / d};
       if (summon(foe)) return;
@@ -1009,7 +1036,7 @@ export function townsfolk(h: Hooks) {
         const goal = {x: cellOf(foe.x), z: cellOf(foe.z), y: foe.y}, [ax, az] = f.job === 'foe' ? f.at.split(',').map(Number) : [Infinity, 0];
         if (f.job !== 'foe' || far(goal, {x: ax, z: az}) > 2 || !going(me)) {
           const y = scene.columns(goal.x, goal.z) ? foe.y : 0;
-          const r = route(me, [{...goal, y}], {close: 1, budget: unit.waits ? 12000 : 2500}, 'foe', goal.x + ',' + goal.z);
+          const r = route(me, [{...goal, y}], {close: 1, budget: unit.waits || up ? 12000 : 2500}, 'foe', goal.x + ',' + goal.z);
           if (r === 'none') save({shun: foe.key, job: '', at: '', foe: ''});
           if (r !== 'found') { if (r === 'later') save(); return; }
         }
@@ -1045,14 +1072,14 @@ export function townsfolk(h: Hooks) {
   }
   /** Within sight, and no more than high above or below them. Those who wait upstairs mind who is at the door.
    * shown: only of those a spell shows them. */
-  function nearestFoe(t: Turn, c: Actor, f: Folk, sight: number, high = 7, shown = false): Target | undefined {
+  function nearestFoe(t: Turn, c: Actor, f: Folk, sight: number, high = 7, shown = false, where = (_: Target) => true): Target | undefined {
     const list = foesOf(t, c);
     if (!list.length) return undefined;
     let best: Target | undefined, at = sight;
     const y = h.targetOf(t.scene.world, c).y;
     for (const o of list) {
       const d = Math.hypot(o.x - c.body!.x, o.z - c.body!.z);
-      if (d <= at && Math.abs(o.y - y) < high && o.key !== f.shun && (!shown || o.shown)) { at = d; best = o; }
+      if (d <= at && Math.abs(o.y - y) < high && o.key !== f.shun && (!shown || o.shown) && where(o)) { at = d; best = o; }
     }
     return best;
   }
@@ -1083,8 +1110,9 @@ export function townsfolk(h: Hooks) {
   /** Look for a way and set out on it. 'later': too many looked this turn.
    * hold: what a worker keeps spoken for (claimOf) while only on the way to a gate. */
   function route(m: Me, goals: Node[], search: Search, job: string, at: string | ((end: Node) => string), hold?: string): 'found' | 'none' | 'later' {
-    const {t, c, f} = m, {ctx} = t, b = c.body!;
+    const {t, c, f} = m, {ctx} = t;
     if (t.spent.looked >= LOOKS) return 'later';
+    const b = h.characterOf(ctx, c.key)!.body!; // where the last step of this turn took them: not back on the ladder they just got off
     const x = cellOf(b.x), z = cellOf(b.z), from = {x, z, y: standAt(t.ground, x, z, b.y) ?? b.y};
     const hands = !m.unit.rides; // nothing that is ridden climbs a ladder
     const {inside, ...rest} = search, how = {budget: 6000 << Math.min(f.tries, 2), greed: 1.4, hands, ...rest, spent: t.spent,
@@ -1100,7 +1128,7 @@ export function townsfolk(h: Hooks) {
     if (!path.length && f.job === job && f.at === to && !f.leg) return 'none';
     const legs = JSON.stringify(path.flatMap(l => [l.x, l.z, l.y, l.move])), row = ctx.db.route.key.find(f.key);
     if (row) ctx.db.route.key.update({...row, legs}); else ctx.db.route.insert({key: f.key, roomId: f.roomId, legs});
-    m.save({job, at: to, leg: 0, legAt: t.now, tries: 0, shun: ''});
+    m.save({job, at: to, leg: 0, legAt: t.now, tries: 0, shun: f.shun.startsWith(WALL) ? f.shun : ''});
     return 'found';
   }
   /** Follow the way they are on, for as many ticks as this look is worth. */
@@ -1346,6 +1374,11 @@ export function townsfolk(h: Hooks) {
       'store', end => claim('', placeOf(end)), '');
     if (r === 'none') giveUp(m); else if (r === 'later') m.save({at: ''});
   }
+  /** Inside a town's walls, or where they will be. */
+  const within = (here: TownHere, {x, z}: {x: number, z: number}) => {
+    const s = here.site;
+    return x >= s.x && z >= s.z && x < s.x + s.size && z < s.z + s.size;
+  };
   /** The town and the ground round it, so a way that isn't there is soon given up on. */
   const insideTown = (here: TownHere) => {
     const {x, z, size: n} = here.site;
@@ -1398,7 +1431,7 @@ export function townsfolk(h: Hooks) {
 
   /** On watch: at the place on the lookout nearest whoever is coming, or else the
    * first that nobody else has. */
-  function keepWatch(m: Me, {work, posts, open: there}: Watch) {
+  function keepWatch(m: Me, {work, posts, open: there, shun}: Watch) {
     const {t, c, f} = m, {ctx} = t, b = h.characterOf(ctx, c.key)!.body!;
     const off = (p: {x: number, z: number}, q: {x: number, z: number}) => Math.hypot(p.x - q.x, p.z - q.z);
     const foe = foesOf(t, c).filter(o => off(o, b) <= WATCH && o.key !== f.shun).sort((p, q) => off(p, b) - off(q, b))[0];
@@ -1414,7 +1447,7 @@ export function townsfolk(h: Hooks) {
     }
     if (to === at) { m.save({job: 'watch', at: work + '#' + at, nextAt: t.now + (foe ? TURN * 3n : SECOND)}); return; }
     const r = route(m, [posts[to]], {budget: 12000, greed: 2, inside: insideTown(m.here)}, 'watch', work + '#' + to);
-    if (r === 'none') giveUp(m, 'watch'); else if (r === 'later') m.save();
+    if (r === 'none') giveUp(m, shun); else if (r === 'later') m.save();
   }
 
   // ---- Healers ----

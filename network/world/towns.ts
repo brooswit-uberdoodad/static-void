@@ -102,7 +102,10 @@ export interface TownsDef {
   buildings: Record<string, TownBuilding>;
   order: string[];       // buildings in the order they go up; 'ring' is the next piece of the wall
   former?: string[][];   // orders the game had before, oldest first; add the last one here when it changes, and never take one out
-  ring?: {gate: string, corner: string, runs: string[]}; // structures that make up the wall
+  /** The structures that make up the wall, and how many archers look out from
+   * the walk on top of it while they are at home: over each gate first, then on
+   * the other pieces with a way up of their own. They go when a raid does. */
+  ring?: {gate: string, corner: string, runs: string[], watch?: number};
   start: Price & {built: number, workers: number}; // works standing on the first day, and who is there
   wood: {trees: number[], stump: number, each: number, radius: number}; // trees are flat objects, the stump a cube
   gold: {mine: number, each: number}; // a flat solid object; what it holds
@@ -112,6 +115,9 @@ export interface TownsDef {
   raid: {size: number, first: number, for: number}; // soldiers in a raid, healers not counted; seconds until the first may leave, and before it turns back
   towns: TownDef[];
 }
+
+/** Whether a structure has a way up of its own to its upper floors. */
+export const climbs = (s: StructurePlan) => s.climb !== false && s.levels.length > 1;
 
 /** One thing to build, in the town's own cells: x east and z north from its
  * south-west corner. */
@@ -207,6 +213,8 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
     for (const s of [def.ring.gate, def.ring.corner, ...def.ring.runs]) if (!def.structures[s]) fail('ring names a missing structure ' + s);
     const corner = def.structures[def.ring.corner];
     if (corner.width !== 1 || corner.depth !== 1) fail('the ring\'s corner must be one tile');
+    if (def.ring.watch !== undefined && !(Number.isInteger(def.ring.watch) && def.ring.watch >= 1 && def.ring.watch <= 8 && climbs(def.structures[def.ring.gate])))
+      fail('the ring\'s watch must be 1..8, with a way up in its gate');
   } else if ([def.order, ...def.former ?? []].some(o => o.includes('ring'))) fail('order has a ring but no ring is described');
   if (!whole(def.distance?.min, 16, 100000) || !whole(def.distance?.max, def.distance.min, 100000)) fail('distance needs min..max cells');
   // Clear of where players start, whichever way the town lies.
@@ -374,6 +382,25 @@ export function treeAt(def: TownsDef, site: TownSite, seed: number, x: number, z
 }
 
 // ---- The plan ----
+
+/** The pieces of a town's wall to look out from, in the order they are manned,
+ * and which way is out: each gate first, then whatever else has a way up of its
+ * own. stands: whether a work is in use. Past the gates only pieces joined to
+ * one all along the wall, since the way in to them is through it. */
+export function wallWatch(def: TownsDef, plan: Pick<TownPlan, 'works'>, stands: (work: number) => boolean): {work: number, out: Cell}[] {
+  if (!def.ring?.watch) return [];
+  const pieces = plan.works.flatMap((w, work) => {
+    if (!w.ring || !stands(work)) return [];
+    const p = def.structures[w.structure], odd = w.turns & 1, [x, z] = step[side(2, w.turns)];
+    return [{work, out: {x, z}, gate: w.structure === def.ring!.gate, up: climbs(p), x0: w.tx, z0: w.tz, x1: w.tx + (odd ? p.depth : p.width), z1: w.tz + (odd ? p.width : p.depth)}];
+  });
+  const joined = pieces.filter(p => p.gate);
+  for (const a of joined) for (const b of pieces) {
+    const x = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0), z = Math.min(a.z1, b.z1) - Math.max(a.z0, b.z0);
+    if (x >= 0 && z >= 0 && x + z > 0 && !joined.includes(b)) joined.push(b);
+  }
+  return joined.filter(p => p.up).sort((a, b) => +b.gate - +a.gate || a.work - b.work).map(({work, out}) => ({work, out}));
+}
 
 /** Where a cell of an unturned plot, w by d, lands once the plot is turned. */
 export function turned(x: number, z: number, w: number, d: number, turns: number): Cell {

@@ -44,7 +44,7 @@ for (const d of definitions.values()) if (d.climb !== undefined &&
   throw Error('Invalid catalog climb ' + d.id);
 export const shapeOf = (id:number) => {
   const d = definitions.get(id);
-  return d?.shape ? {shape:d.shape, height:d.shape==='block' ? d.height! : 1} : undefined;
+  return d?.shape ? {shape:d.shape, height:d.shape==='block' ? d.height! : 1, climb:d.climb} : undefined;
 };
 const world = compile(data as unknown as WorldPack, id => definitions.has(id), shapeOf, id => {
   const d = definitions.get(id);

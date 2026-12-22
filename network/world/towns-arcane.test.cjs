@@ -21,6 +21,7 @@ const {towns: def} = require('./fixtures/towns.cjs')(out, pack => {
   t.buildings.works = {structure: 'works', needs: ['barracks']}
   t.order = ['hall', 'farm', 'barracks', 'ring', 'works', 'farm']
   t.start = {gold: 6000, wood: 5000, built: 6, workers: 6}
+  t.ring.watch = 8 // the study is where they wait, not the wall
   t.workers = 6; t.raid = {size: 30, first: 3600, for: 240}
   for (const town of t.towns) {
     town.units.push({creature: town.name + '-caster', role: 'soldier', at: 'works', waits: 'study', cost: {gold: 120, wood: 10}, seconds: 6, equipment: 'wand', health: 3, rest: 1})
@@ -65,6 +66,7 @@ const site = n => townsOf(Number(db.roomSeed.roomId.find('alpha')?.seed ?? 0)).f
 const works = n => [...db.townWork.iter()].filter(w => w.town === 'alpha/' + n), tower = n => works(n).find(w => w.name === 'works')
 let bodies = new Map(); const held = new Set(), bolts = new Map()
 const watch = () => {
+  for (const f of db.folk.iter()) assert.ok(!(f.unit.endsWith('-caster') && f.job === 'watch'), 'casters wait in the study, not on the wall')
   const now = new Map([...db.npcBody.iter()].map(b => [b.key, b]))
   for (const [key, b] of now) { const was = bodies.get(key); if (was && !held.has(key)) assert.ok(Math.hypot(b.x - was.x, b.z - was.z) <= 4.001 && b.y - was.y <= 4.5, 'walked every step: ' + key) }
   bodies = now

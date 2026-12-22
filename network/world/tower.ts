@@ -32,7 +32,7 @@ export interface Tower {
 // its y, a floor is a slab just under its y, and a ramp rises one cube over
 // its own cell toward the side its turns face.
 export type Shape = 'block' | 'floor' | 'ramp';
-export type ShapeOf = (id: number) => {shape: Shape, height: number} | undefined;
+export type ShapeOf = (id: number) => {shape: Shape, height: number, climb?: string[]} | undefined;
 
 const step = [[0, 1], [1, 0], [0, -1], [-1, 0]];
 // A stair foot is entered from its south side and its head leaves north; a
