@@ -51,6 +51,10 @@ type UnityCallbacks = {
   // cut and recovery (µs) by the weapon name swing rows carry ('*' the
   // default, '' the room creature): StaticVoidRoomSession.ApplyMeleeTimings.
   onMeleeTimings?: (frame: { rows: unknown[] }) => void;
+  // Distant land: this player's view (seed, cells, most, tiles), the keys of
+  // every coarse square now in it and the squares not sent before, as JSON:
+  // StaticVoidRoomSession.ApplyLand. A few squares a frame when there are many.
+  onLand?: (frame: string) => void;
   onError: (error: unknown) => void;
 };
 
@@ -80,6 +84,11 @@ type Session = {
   attacks?: SubscriptionHandle;
   // Optional: a world server from before swing timings has no timing view.
   timings?: SubscriptionHandle;
+  // Optional too: a world server from before distant land has no such views.
+  land?: SubscriptionHandle;
+  landSent?: Set<string>;
+  landTimer?: ReturnType<typeof setTimeout>;
+  stopLand?: () => void;
   stopWindow?: () => void;
   callbacks: UnityCallbacks;
   watched?: boolean;
@@ -512,6 +521,73 @@ function subscribeTimings(session: Session, current: () => boolean) {
   } catch { session.timings = undefined; }
 }
 
+// Distant land (network/world/horizon.ts): two sender-scoped views that change
+// together. A square never changes, so each is sent to the page once while it
+// stays in view, and a whole new view goes over a few animation frames.
+type LandRow = { key: string; payload: string };
+type ViewRow = { seed: bigint | number; cells: number; most: number; tiles: number };
+type LandTable<Row> = { iter(): Iterable<Row>; onInsert(f: () => void): void; onDelete(f: () => void): void;
+  removeOnInsert(f: () => void): void; removeOnDelete(f: () => void): void };
+const landTables = (session: Session) => {
+  const db = session.connection.db as unknown as { distantLand?: LandTable<LandRow>; viewDistance?: LandTable<ViewRow> };
+  return db.distantLand && db.viewDistance ? { tiles: db.distantLand, view: db.viewDistance } : undefined;
+};
+const LAND_PER_FRAME = 4;
+function emitLand(session: Session) {
+  const tables = landTables(session);
+  if (!session.live() || !session.land || !tables) return;
+  const [view] = [...tables.view.iter()], rows = [...tables.tiles.iter()];
+  const sent = session.landSent ??= new Set<string>(), here = new Set(rows.map(row => row.key));
+  for (const key of sent) if (!here.has(key)) sent.delete(key);
+  const add = rows.filter(row => !sent.has(row.key)).slice(0, LAND_PER_FRAME);
+  for (const row of add) sent.add(row.key);
+  // Payloads are JSON already: joined, not parsed and printed again.
+  const head = { seed: Number(view?.seed ?? 0), cells: view?.cells ?? 0, most: view?.most ?? 0, tiles: view?.tiles ?? 0, keys: [...here] };
+  session.callbacks.onLand?.(JSON.stringify(head).slice(0, -1) + ',"add":[' +
+    add.map(row => '{"key":' + JSON.stringify(row.key) + ',"tile":' + row.payload + '}').join(',') + ']}');
+  if (rows.some(row => !sent.has(row.key)) && session.landTimer === undefined)
+    session.landTimer = setTimeout(() => { session.landTimer = undefined; emitLand(session); }, 16);
+}
+
+function unsubscribeLand(session?: Session) {
+  if (!session) return;
+  session.stopLand?.();
+  session.stopLand = undefined;
+  if (session.landTimer !== undefined) clearTimeout(session.landTimer);
+  session.landTimer = undefined;
+  session.landSent = undefined;
+  const handle = session.land;
+  session.land = undefined;
+  try { if (handle && !handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
+}
+
+// Only for a game that draws distant land (onLand), on its own subscription.
+function subscribeLand(session: Session, current: () => boolean) {
+  unsubscribeLand(session);
+  const tables = landTables(session);
+  if (!session.callbacks.onLand || !tables) return;
+  let queued = false;
+  // The committed transaction as a whole: a view and its squares swap together.
+  const changed = () => {
+    if (queued) return;
+    queued = true;
+    queueMicrotask(() => { queued = false; if (current()) emitLand(session); });
+  };
+  try {
+    session.land = session.connection.subscriptionBuilder()
+      .onApplied(() => {
+        if (!current() || session.stopLand) return;
+        for (const table of [tables.tiles, tables.view]) { table.onInsert(changed); table.onDelete(changed); }
+        session.stopLand = () => {
+          for (const table of [tables.tiles, tables.view]) { table.removeOnInsert(changed); table.removeOnDelete(changed); }
+        };
+        changed();
+      })
+      .onError(() => { /* older world server: no distant land */ })
+      .subscribe(['SELECT * FROM distant_land', 'SELECT * FROM view_distance']);
+  } catch { session.land = undefined; }
+}
+
 // Only for a game that shows blocks (onBlocks), on its own subscription.
 function subscribeBlocks(session: Session, current: () => boolean) {
   unsubscribeBlocks(session);
@@ -835,7 +911,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       active.delete(key);
       const session = sessions.get(key);
       sessions.delete(key);
-      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); unsubscribeAttacks(session); unsubscribeTimings(session); session?.subscription?.unsubscribe(); }
+      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); unsubscribeAttacks(session); unsubscribeTimings(session); unsubscribeLand(session); session?.subscription?.unsubscribe(); }
       finally { socket?.disconnect(); }
     }
     active.set(key, stop);
@@ -849,7 +925,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
         clearInterval(pulse);
         pulse = undefined;
         departed();
-        try { unstream(sessions.get(key)); } catch { /* the socket is already gone */ }
+        try { unstream(sessions.get(key)); unsubscribeLand(sessions.get(key)); } catch { /* the socket is already gone */ }
         sessions.delete(key);
         socket = undefined;
         options.onDisconnected?.();
@@ -960,6 +1036,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       unsubscribeStrikes(session);
       unsubscribeAttacks(session);
       unsubscribeTimings(session);
+      unsubscribeLand(session);
       session.subscription?.unsubscribe();
       session.subscription = session.connection.subscriptionBuilder().onApplied(() => {
         if (!current()) return;
@@ -979,6 +1056,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       subscribeStrikes(session, current);
       subscribeAttacks(session, current);
       subscribeTimings(session, current);
+      subscribeLand(session, current);
       const intent = session.resumed ? 'resume' : session.callbacks.onlineAction ?? 'join';
       const reducers = session.connection.reducers as typeof session.connection.reducers & {
         playHere?: (args: { roomId: string }) => Promise<void> };
@@ -1046,6 +1124,14 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
     dropItem(gameObject: string, id: string) {
       const value = itemId(id); if (value === undefined) return;
       itemCall(sessions, gameObject, s => s.connection.reducers.dropItem({ itemId: value }));
+    },
+    // How far this player's distant land is drawn, in cells (0 off). Older
+    // world servers have no such reducer, and no distant land.
+    setViewDistance(gameObject: string, cells: number) {
+      const session = sessions.get(gameObject); if (!session?.live()) return;
+      const reducers = session.connection.reducers as typeof session.connection.reducers & {
+        setViewDistance?: (args: { cells: number }) => Promise<void> };
+      if (Number.isInteger(cells) && cells >= 0) reducers.setViewDistance?.({ cells }).catch(() => { /* the view stays as it is */ });
     },
     setKit(gameObject: string, kit: number) {
       if (kit !== 0 && kit !== 1) return;

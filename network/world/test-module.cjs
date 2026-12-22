@@ -29,7 +29,8 @@ module.exports = function testModule(out) {
     presence:rows('identity'),block:rows('identity'),guard:rows('identity'),strike:rows('id'),
     attack:rows('key'),attackClock:rows('roomId'),crescent:rows('id'),
     npcBody:rows('key'),allegiance:rows('key'),grudge:rows('key'),shotBy:rows('id'),
-    camp:rows('key'),campUnit:rows('key'),campClock:rows('roomId')}
+    camp:rows('key'),campUnit:rows('key'),campClock:rows('roomId'),
+    vista:rows('identity'),farLand:rows('key'),farClock:rows('roomId'),farNext:rows('roomId')}
   const last = (...args)=>args.at(-1)
   const column = new Proxy({}, {get:()=>()=>column})
   const server = {
@@ -117,6 +118,7 @@ module.exports = function testModule(out) {
     if(id==='./walk'&&walk)return walk
     if(id==='./spawns')return require(path.join(out,'check/spawns.js'))
     if(id==='./character')return character
+    if(id==='./horizon')return require(path.join(out,'check/horizon.js'))
     if(id==='./camps')return require(path.join(out,'check/camps.js'))
     if(id==='./items'&&items)return items
     if(id==='./arrow'&&arrow)return arrow

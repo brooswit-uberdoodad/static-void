@@ -673,6 +673,33 @@ namespace StaticVoid
             MeleeTimingsChanged?.Invoke(frame);
         }
 
+        /// This player's distant land, whenever it changes (DistantLand draws
+        /// it). A world with none, and a server from before it, send none.
+        public event Action<StaticVoidLandFrame> LandChanged;
+
+        public void StaticVoidSession_OnLand(string payload)
+        {
+            ApplyLand(JsonUtility.FromJson<StaticVoidLandFrame>(payload));
+        }
+
+        internal void ApplyLand(StaticVoidLandFrame frame)
+        {
+            if (!bridgeConnected || frame == null) return;
+            if (frame.keys == null) frame.keys = Array.Empty<string>();
+            if (frame.add == null) frame.add = Array.Empty<StaticVoidLandTile>();
+            LandChanged?.Invoke(frame);
+        }
+
+        /// How far to draw distant land, in cells; 0 is off. The server rounds
+        /// it to what the world has and answers with a LandChanged.
+        public void SetViewDistance(int cells)
+        {
+            if (!bridgeConnected || cells < 0) return;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            StaticVoidSessionBridge.SetViewDistance(name, cells);
+#endif
+        }
+
         public void StaticVoidSession_OnAttacks(string payload)
         {
             ApplyAttacks(JsonUtility.FromJson<StaticVoidAttackFrame>(payload));
@@ -753,6 +780,7 @@ namespace StaticVoid
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_MoveItem")] internal static extern void MoveItem(string gameObject, string itemId, string to);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_DropItem")] internal static extern void DropItem(string gameObject, string itemId);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_SetKit")] internal static extern void SetKit(string gameObject, int kit);
+            [DllImport("__Internal", EntryPoint = "StaticVoidSession_SetViewDistance")] internal static extern void SetViewDistance(string gameObject, int cells);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_SetDrawn")] internal static extern void SetDrawn(string gameObject, int drawn);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_SetGrip")] internal static extern void SetGrip(string gameObject, int twoHanded);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Shoot")] internal static extern void Shoot(string gameObject, uint sequence, int ax, int ay, int az);
@@ -774,6 +802,7 @@ namespace StaticVoid
             internal static void MoveItem(string gameObject, string itemId, string to) { }
             internal static void DropItem(string gameObject, string itemId) { }
             internal static void SetKit(string gameObject, int kit) { }
+            internal static void SetViewDistance(string gameObject, int cells) { }
             internal static void SetDrawn(string gameObject, int drawn) { }
             internal static void SetGrip(string gameObject, int twoHanded) { }
             internal static void Shoot(string gameObject, uint sequence, int ax, int ay, int az) { }

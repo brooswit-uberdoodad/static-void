@@ -22,7 +22,8 @@ seeded [terrain](network/world/terrain.ts), [structure placement](network/world/
 and a reusable seeded [wave function collapse](network/world/wfc.ts)
 [building generator](network/world/building.ts). A game supplies data, not a
 second generator: see [World packs](network/world/README.md#world-packs-seeds-structures-and-wfc-buildings)
-and the engine's [sample pack](Packages/com.brooswit.staticvoid/Samples~/WorldSurvey/World.json). The Unity [receiver](Packages/com.brooswit.staticvoid/Runtime/StreamedWorld.cs)
+and the engine's [sample pack](Packages/com.brooswit.staticvoid/Samples~/WorldSurvey/World.json). A pack can
+ask for [sea, mountains and a far view](network/world/README.md#coast-to-summit-sea-mountains-and-distant-land). The Unity [receiver](Packages/com.brooswit.staticvoid/Runtime/StreamedWorld.cs)
 consumes chunk rows, heights and placed tile IDs using the [catalog](Packages/com.brooswit.staticvoid/Samples~/WorldSurvey/Tiles.json).
 A game starts a session with `StaticVoidSessionMenu.Install(tiles, facing, ...)`,
 passing the same Tiles.json the server was built with; the session streams the
@@ -49,7 +50,8 @@ with the build, milestone, seeds seen and each goal's result and evidence.
 Nothing is sent anywhere and no player identity is recorded. The runner never
 changes between milestones: a new milestone ships a new list with a new
 `version`. The engine raises `world.chunkCrossed`, `world.regionReached`,
-`world.regionEntered`, `world.seedChanged`, `room.shared` and
+`world.regionEntered`, `world.seedChanged`, `world.biomeReached`,
+`world.viewDrawn`, `room.shared` and
 `world.storeyReached` (a tower floor under this player's feet, from the
 server's motion rows) from the windows, snapshots and motion the server sends;
 games raise their own with

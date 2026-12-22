@@ -60,6 +60,12 @@ namespace StaticVoid
         public WorldTile[] tiles;
         public WorldRegion[] regions;
         public WorldCube[] cubes;
+        /// Worlds with a sea only (network/world/land.ts): its level, and a
+        /// biome digit for each height, an index into StreamedWorld.Biomes.
+        /// land is empty in every other world.
+        public float sea;
+        public string land;
+        public bool HasLand => !string.IsNullOrEmpty(land);
     }
     /// One applied window: the server-confirmed cell and the nine chunks around it.
     public sealed class WorldWindow
@@ -84,6 +90,18 @@ namespace StaticVoid
 
         public const int Size = 32;
         public Material surface;
+        /// The kinds of ground in a world with a sea, by the digit the server
+        /// sends (network/world/land.ts, append only), and what a game wants
+        /// each coloured; near and distant ground both use them.
+        public static readonly string[] Biomes = { "deep", "shallows", "beach", "grass", "forest", "hills", "rock", "snow" };
+        public static Color32[] BiomeColors =
+        {
+            new Color32(20, 44, 74, 255), new Color32(48, 104, 128, 255), new Color32(214, 196, 142, 255), new Color32(104, 140, 70, 255),
+            new Color32(58, 98, 54, 255), new Color32(128, 132, 84, 255), new Color32(118, 112, 106, 255), new Color32(238, 242, 248, 255),
+        };
+        /// A kind of ground this client doesn't know yet looks like grass.
+        public static Color32 BiomeColor(int digit) =>
+            BiomeColors[digit >= 0 && digit < BiomeColors.Length ? digit : Math.Min(3, BiomeColors.Length - 1)];
         public event Action<ChunkData,Transform,IReadOnlyDictionary<int,TileDefinition>> Placed;
         private readonly Dictionary<int,TileDefinition> definitions = new Dictionary<int,TileDefinition>();
         private string catalogHash;
@@ -156,6 +174,11 @@ namespace StaticVoid
                 window.Add(key,chunk);
                 foreach (float h in chunk.heights)
                     if (float.IsNaN(h) || float.IsInfinity(h)) return false;
+                if (chunk.HasLand)
+                {
+                    if (chunk.land.Length != stride*stride || float.IsNaN(chunk.sea) || float.IsInfinity(chunk.sea)) return false;
+                    foreach (char c in chunk.land) if (c < '0' || c > '9') return false;
+                }
                 foreach (var p in chunk.tiles)
                     if (p == null || !definitions.ContainsKey(p.id) || p.turns < 0 || p.turns > 3 ||
                         ChunkAt(p.x) != chunk.cx || ChunkAt(p.z) != chunk.cz ||
@@ -215,7 +238,7 @@ namespace StaticVoid
                 var tile = new GameObject("World " + key);
                 tile.transform.SetParent(transform,false);
                 tile.transform.localPosition = new Vector3(chunk.cx*Size,0,chunk.cz*Size);
-                var mesh = Surface(chunk.heights);
+                var mesh = Surface(chunk);
                 tile.AddComponent<MeshFilter>().sharedMesh = mesh;
                 tile.AddComponent<MeshCollider>().sharedMesh = mesh;
                 tile.AddComponent<MeshRenderer>().sharedMaterial = surface;
@@ -234,6 +257,12 @@ namespace StaticVoid
                     for (int sx = p.x-hx; sx <= p.x+hx; sx++)
                         for (int sz = p.z-hz; sz <= p.z+hz; sz++) solid.Add(new Vector2Int(sx,sz));
                 }
+                // Deep water holds a walker back like a solid tile (survey.ts waterOf).
+                if (chunk.HasLand)
+                    for (int z = 0; z < Size; z++)
+                        for (int x = 0; x < Size; x++)
+                            if (FarMesh.TooDeep(chunk.heights[z*(Size+1)+x], chunk.sea))
+                                solid.Add(new Vector2Int(chunk.cx*Size+x, chunk.cz*Size+z));
                 Mesh cubeMesh = null;
                 if (chunk.cubes != null && chunk.cubes.Length > 0)
                 {
@@ -469,8 +498,9 @@ namespace StaticVoid
             return mesh;
         }
 
-        static Mesh Surface(float[] heights)
+        static Mesh Surface(ChunkData chunk)
         {
+            var heights = chunk.heights;
             var points = new Vector3[heights.Length];
             var colors = new Color[points.Length];
             var triangles = new int[Size*Size*6];
@@ -480,7 +510,7 @@ namespace StaticVoid
             {
                 int i=z*(Size+1)+x;
                 points[i] = new Vector3(x,heights[i],z);
-                colors[i] = Color.Lerp(new Color(.11f,.32f,.41f),new Color(.53f,.72f,.49f),.48f+heights[i]*.15f);
+                colors[i] = chunk.HasLand ? (Color)BiomeColor(chunk.land[i] - '0') : Color.Lerp(new Color(.11f,.32f,.41f),new Color(.53f,.72f,.49f),.48f+heights[i]*.15f);
                 if (x==Size || z==Size) continue;
                 int next=i+Size+1;
                 triangles[n++]=i; triangles[n++]=next; triangles[n++]=next+1;
