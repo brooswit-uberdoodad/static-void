@@ -46,7 +46,7 @@ import {ROLES, inArms, nearest as closest, openings, raises, type Job} from './j
 import {RESOURCES, covers, least, less, most as greatest, parts, plus, stock, total, type Price, type Resource, type Stock} from './ledger';
 import {outlooks, packBlocks, unpackBlocks, workReach, Fabric, SECTION} from './masonry';
 import {CLEAR, type Other} from './bodies';
-import {nearest, onLadder, skirt, through} from './manners';
+import {clearOf, nearest, onLadder, skirt, through} from './manners';
 import {findPath, standAt, steer, type Ground, type Leg, type Node, type Search} from './nav';
 import {landChunk, raisedAt, shapeOf, size, spanOf, towns, townSince, townsOf, type TownHere} from './survey';
 import {atWar, blockOf, studied, wallWatch, type CalledUnit, type Study, type TownUnit} from './towns';
@@ -1406,12 +1406,18 @@ export function townsfolk(h: Hooks) {
     if (b.grip && whom.b.grip && b.y < whom.b.y) { release(ctx, f, asWas(f)); return true; }
     if (b.vy || b.grip) return false;
     const x = cellOf(b.x), z = cellOf(b.z), from = {x, z, y: standAt(t.ground, x, z, b.y) ?? b.y}, by = whom.b;
+    // The other's body takes up the cells it reaches. That may be the one they are on themselves, a step
+    // of a stair, say: then what is beside it but behind the other is no way out either.
+    const taken = (i: number, j: number) => Math.hypot(i - by.x, j - by.z) < CLEAR - 1 / 64, close = taken(x, z);
+    const behind = (i: number, j: number) => close && Math.abs(i - x) <= 1 && Math.abs(j - z) <= 1 && !clearOf(b, {x: i, z: j}, by);
     const way = nearest(t.ground, from, n => !stoodOn(t, n.x, n.z, n.y, who.c.key) && !through(scene.columns, by, path, whom.f.leg, n, PAST),
-      (x, z, y) => Math.hypot(x - by.x, z - by.z) < CLEAR - 1 / 64 && Math.abs(y - by.y) < BODY ? Infinity : stoodOn(t, x, z, y, who.c.key) ? CROWDED : 0, t.spent);
+      (i, j, y) => Math.abs(y - by.y) < BODY && (taken(i, j) || behind(i, j)) ? Infinity : stoodOn(t, i, j, y, who.c.key) ? CROWDED : 0, t.spent);
     if (!way) return false;
+    const {job, at} = asWas(f), first = rankOf(whom.f, by).split('\n')[1], old = pathOf(ctx, f), to = way[way.length - 1] ?? from, end = old[old.length - 1];
+    // Told so already, and on their way there: not from the start again. If that gets them nowhere, the other goes.
+    if (f.job === ASIDE && f.leg < old.length && f.at.startsWith(first + '\n') && end.x === to.x && end.z === to.z && end.y === to.y) return now - f.legAt < QUEUES;
     // Where they were comes first: that is what the other has to be past (letsBy).
     setOut(ctx, f, [{x: b.x, z: b.z, y: from.y, move: 'walk'}, ...way.length ? way : [{...from, move: 'walk' as const}]]);
-    const {job, at} = asWas(f), first = rankOf(whom.f, by).split('\n')[1];
     ctx.db.folk.key.update({...f, job: ASIDE, at: [first, job, at].join('\n'), leg: 1, legAt: now, nextAt: f.key === whom.f.key ? f.nextAt : now});
     return true;
   }
@@ -1554,14 +1560,16 @@ export function townsfolk(h: Hooks) {
     // Somebody has the place they were bound for: they see from here what there is to do.
     const end = path[path.length - 1], at = leg >= path.length && end && h.characterOf(ctx, c.key)!.body!;
     if (at && m.f.job !== ASIDE && far(at, end) > 0.3) { ctx.db.route.key.delete(m.f.key); m.save({leg: 0, legAt: now, fx, fz}); return; }
-    if (lost || (leg === m.f.leg && now - m.f.legAt > (met ? PATIENCE * STALL : STALL))) {
+    // Another way that starts right where they stand gets them no further by itself: only a step does.
+    const to = h.characterOf(ctx, c.key)!.body!, further = leg !== m.f.leg && (to.x !== c.body!.x || to.z !== c.body!.z || to.y !== c.body!.y);
+    if (lost || (!further && now - m.f.legAt > (met ? PATIENCE * STALL : STALL))) {
       ctx.db.route.key.delete(m.f.key);
       m.save({leg: 0, legAt: now, fx, fz, tries: m.f.tries + (lost ? 0 : 1)});
       // A worker who gets nowhere leaves what they had spoken for to the others, and looks at something else first.
       if (m.f.job === ASIDE) m.save(asWas(m.f));
       if (!lost && unit.role === 'worker') { const {job, target} = claimOf(m.f); m.save({at: '', shun: target || job}); }
     } else {
-      m.save({leg, legAt: leg === m.f.leg ? m.f.legAt : now, fx, fz});
+      m.save({leg, legAt: further ? now : m.f.legAt, fx, fz});
       if (met) { heldUp(m, met); m.again(); }
     }
   }

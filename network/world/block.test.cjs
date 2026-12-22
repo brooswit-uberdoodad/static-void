@@ -5,7 +5,8 @@
 // rolls no reaction, keeps the guard and is recorded once as a block; from
 // behind, with the shield lowered or with no facing it lands as usual; any
 // reaction drops a raised guard, which can't be raised again until the
-// reaction ends; arrows are never blocked.
+// reaction ends; arrows are never blocked. Two standing right against each
+// other, as near as their bodies let them, guard the same way.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/block.test.cjs
 'use strict'
 const assert=require('node:assert/strict')
@@ -179,6 +180,23 @@ for (const [roll,state,lasts] of [[0.6,'flinch',2_000_000n],[0.3,'stagger',3_000
   guard(b,south,false)
 }
 
+// As near as two can get: they are solid (bodies.ts), so A walks up to B until
+// B stops them. The shield still takes a strike from the front, and one from
+// behind or into a lowered shield still lands. Nobody ends up inside the
+// shield, where front and behind mean nothing.
+const spot=p=>db.motion.identity.find(p.sender)
+const press=(p,mz)=>{ for (let i=0; i<30; i++) { later(50_000n); api.stepIntent(p,{sequence:spot(p).sequence+1,mx:0,mz,act:0}) } }
+later(5_000_000n); goTo(b,0,5); goTo(a,0,3); guard(b,south)
+const held={x:spot(b).x,z:spot(b).z}; press(a,1000)
+const gap=spot(b).z-spot(a).z
+assert.ok(gap>=.6-1/64&&gap<.7,'A stands right against B, in front: '+gap)
+assert.deepEqual({x:spot(b).x,z:spot(b).z},held,'and B is not pushed')
+let kept=health(b), taken=blockOf(b).seq
+row=swing(a,north); assert.equal(row.hits,1)
+assert.deepEqual([health(b),blockOf(b).seq,stance(b).blocking],[kept,taken+1,true],'touching, the shield takes a strike from the front')
+guard(b,north); swing(a,north); assert.deepEqual([health(b),blockOf(b).seq],[kept-1,taken+1],'touching, a strike from behind lands')
+goTo(b,0,5); guard(b,south,false); swing(a,north); assert.deepEqual([health(b),blockOf(b).seq],[kept-2,taken+1],'touching, a strike into a lowered shield lands')
+
 // The creature's counter is a melee strike too. B hits the slime from the
 // west, it arms one counter, and B raises the shield toward it.
 const turn=micros=>api.entityTurn(timer(micros),{clock:db.entityClock.roomId.find('alpha')})
@@ -203,4 +221,4 @@ assert.equal(health(b),hp-1,'a counter from behind lands'); assert.equal(blockOf
 // Leaving clears the block row. (A game without meleeBlockArc blocks
 // nothing: reactions.test.cjs raises its shields that way.)
 api.leave(b); assert.equal(blockOf(b),undefined,'leaving clears the block row'); assert.equal(facing(b),undefined,'and the facing')
-console.log('PASS block: front strike into a raised shield blocks (no damage, no reaction, guard kept, one block row per strike, a blocked strike row), inside vs outside the arc, behind, lowered and no facing land, the one-argument setBlocking keeps working with no facing, flinch/stagger/knockdown break the guard and refuse raising it until recovery, creature counter front and behind, arrows never blocked, leave')
+console.log('PASS block: front strike into a raised shield blocks (no damage, no reaction, guard kept, one block row per strike, a blocked strike row), inside vs outside the arc, behind, lowered and no facing land, the one-argument setBlocking keeps working with no facing, flinch/stagger/knockdown break the guard and refuse raising it until recovery, creature counter front and behind, arrows never blocked, the same standing right against each other, leave')
