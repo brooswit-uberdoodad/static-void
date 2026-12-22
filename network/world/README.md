@@ -879,7 +879,7 @@ A camp is a faction, and only policy: its members are
 walking and fighting goes. What is a camp's own is deciding (`index.ts campTurn`
 and `think`, ten times a second): each member picks the nearest living foe in
 its room, a character of an enemy faction or one its camp has turned on. In
-reach it wants to attack, else to walk on, from cell centre to cell centre
+reach, with nothing its swing would meet first, it wants to attack, else to walk on, from cell centre to cell centre
 round anything solid or occupied; with no foe it stands. A fighter swings where
 its wind-up faced, so stepping away dodges it; an archer only shoots when the
 flight would reach. Its attacks pass through anyone its camp isn't fighting.
@@ -1274,6 +1274,9 @@ the mill down, and has a player take a piece from the anvil.
 their speed, and shoots over a soldier's head into a rider at the same height.
 `towns-paces.test.cjs` times riders at one and a quarter and one and three
 quarters, near a player and far from one, and has two barracks choose in one look.
+`towns-corner.test.cjs` puts two foes round a corner from each other, near enough to
+hit but for it: a soldier steps up and hits with the first swing, and a worker, who
+can't, goes on with their work.
 `towns-watch.test.cjs` sends two archers of each town up a tower, keeps them there
 while the rest march, has them hit a foe on the ground and be shot at, replaces
 one that falls and takes the tower away from under them.
