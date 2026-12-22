@@ -97,8 +97,8 @@ const RINGS = [3, 8, 14], AROUND = 16; // cells out from its walls that a lookou
  * and each after it for what those before it miss. Once they miss nothing more,
  * the places left that see anything follow, each as far as can be from the ones
  * before. No more than there are, so there may be fewer than asked for.
- * from: a place on that level. */
-export function outlooks(work: Fabric, spanOf: (c: Cube) => Span, from: Node, ground: number, eye: number, most = 8): Node[] {
+ * from: a place on that level. out: only that side of it, and the ground there, counts. */
+export function outlooks(work: Fabric, spanOf: (c: Cube) => Span, from: Node, ground: number, eye: number, most = 8, out?: {x: number, z: number}): Node[] {
   const f = new Fabric(work.blocks, work.full, spanOf);
   f.state.set(work.full);
   const xs = f.blocks.map(b => b.x), zs = f.blocks.map(b => b.z), top = f.blocks.reduce((y, b) => Math.max(y, b.y + 1), 0);
@@ -106,8 +106,8 @@ export function outlooks(work: Fabric, spanOf: (c: Cube) => Span, from: Node, gr
   const inside = (x: number, z: number) => x >= x0 && x <= x1 && z >= z0 && z <= z1;
   const marks = RINGS.flatMap(r => Array.from({length: AROUND}, (_, i) => {
     const a = i / AROUND * 2 * Math.PI, u = Math.cos(a), v = Math.sin(a), k = 1 / Math.max(Math.abs(u) / ((x1 - x0 + 1) / 2), Math.abs(v) / ((z1 - z0 + 1) / 2));
-    return {x: (x0 + x1) / 2 + u * (k + r), y: ground + BODY * 0.7, z: (z0 + z1) / 2 + v * (k + r)};
-  }));
+    return out && u * out.x + v * out.z < 0.3 ? [] : [{x: (x0 + x1) / 2 + u * (k + r), y: ground + BODY * 0.7, z: (z0 + z1) / 2 + v * (k + r)}];
+  }).flat());
   const sees = (n: Node, m: {x: number, y: number, z: number}) => {
     const dx = m.x - n.x, dy = m.y - n.y - eye, dz = m.z - n.z, steps = Math.ceil(Math.hypot(dx, dy, dz) * 4);
     for (let i = 1; i < steps; i++) {
@@ -118,19 +118,20 @@ export function outlooks(work: Fabric, spanOf: (c: Cube) => Span, from: Node, gr
     return true;
   };
   // By the edge is where there is anything to see: a place in a gap of the parapet, or the one behind it.
-  const edge = (n: Node) => Math.min(n.x - x0, x1 - n.x, n.z - z0, z1 - n.z) <= 1;
+  const edge = (n: Node) => Math.min(...[[n.x - x0, -1, 0], [x1 - n.x, 1, 0], [n.z - z0, 0, -1], [z1 - n.z, 0, 1]]
+    .map(([far, x, z]) => out && out.x * x + out.z * z <= 0 ? Infinity : far)) <= 1;
   const places = flood({solid: () => false, columns: (x, z) => ({base: ground, spans: f.spansAt(x, z)})}, from, {inside: (x, z) => inside(x, z)})
     .filter(n => edge(n) && Math.abs(n.y - from.y) <= 1.1).sort((a, b) => a.x - b.x || a.z - b.z || a.y - b.y)
     .map(n => ({n, seen: marks.map(m => sees(n, m))})).filter(p => p.seen.includes(true));
-  const out: Node[] = [], had = marks.map(() => false);
-  const apart = (n: Node) => out.reduce((d, o) => Math.min(d, Math.hypot(n.x - o.x, n.z - o.z)), Infinity);
-  while (out.length < most) {
+  const chosen: Node[] = [], had = marks.map(() => false);
+  const apart = (n: Node) => chosen.reduce((d, o) => Math.min(d, Math.hypot(n.x - o.x, n.z - o.z)), Infinity);
+  while (chosen.length < most) {
     let best: typeof places[0] | undefined, gain = 0;
     for (const p of places) { const g = p.seen.reduce((k, s, i) => k + (s && !had[i] ? 1 : 0), 0); if (g > gain) { gain = g; best = p; } }
     if (!best) for (const p of places) { const g = apart(p.n); if (g > gain) { gain = g; best = p; } }
     if (!best) break;
-    out.push(best.n);
+    chosen.push(best.n);
     best.seen.forEach((s, i) => { had[i] ||= s; });
   }
-  return out;
+  return chosen;
 }

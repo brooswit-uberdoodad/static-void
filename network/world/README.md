@@ -1033,6 +1033,19 @@ farthest go, riders never; the town marches without them. When one falls another
 takes the place, and a lookout that is mostly knocked down is left. Whoever is
 shot at from up there shoots back.
 
+The town wall can be watched from too: `ring.watch` (1 to 8, and the gate needs a
+way up) is how many archers stand on the walks on top of it while they are at
+home, after those the lookouts take. There is one over each gate first, then one on
+each other piece with stairs, a spiral or a ladder of its own, in the order they were
+built, then a second on each (`wallWatch`, `towns.ts`). Each has a place at the
+outer edge that nobody else has, and walks and climbs there. They shoot at what they
+reach outside; at a foe inside the town they can't hit from there they come down.
+They are no garrison: they march with the rest when a raid goes, so a raid's size
+and its hour are the same with them as without. When the floor of a place goes, its
+archer takes another; when a piece is mostly knocked down, or there is no way up to
+it any more, they turn to another piece, and nobody tries that one again until
+something on the wall has been knocked down, mended or built.
+
 **Healers.** A unit with the role `healer` holds equipment whose shot `mends` (a
 whole number of health, for the game's `projectile` hook). That is a shot like any
 other, released with the same `shoot` intent by any character who holds such a
@@ -1247,6 +1260,9 @@ quarters, near a player and far from one, and has two barracks choose in one loo
 `towns-watch.test.cjs` sends two archers of each town up a tower, keeps them there
 while the rest march, has them hit a foe on the ground and be shot at, replaces
 one that falls and takes the tower away from under them.
+`towns-wall-watch.test.cjs` has six towns man their walls by stairs, spirals and
+ladders, one to a piece; puts a foe outside and one inside; takes away a place, the
+way up and the whole piece; and calls the march.
 `towns-watch-room.test.cjs` asks for eight where there is room and where there is
 not, breaks the floor under three, and counts who marches and who stays.
 `towns-upgrade.test.cjs` publishes seven other builds over a room eight minutes
