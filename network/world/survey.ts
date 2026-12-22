@@ -375,6 +375,24 @@ function parse(payload:string):Payload {
   return chunk;
 }
 
+/** A chunk row's payload, to be read by this build. One kept from before a
+ * publish that changed the catalog can't be: a room keeps those until somebody
+ * joins it or crosses a chunk edge (reconcile), and until then its ground is
+ * read as this build makes it from the same seed. */
+export function currentPayload(row:Chunk, seed:number):string {
+  if (row.payload.startsWith(contract)) return row.payload;
+  const key = seed+'/'+row.key;
+  let made = remade.get(key);
+  if (!made) {
+    const [cx, cz] = row.key.slice(row.roomId.length+1).split(':').map(Number);
+    made = materialize(row.roomId, seed, cx, cz);
+    if (remade.size >= 128) remade.delete(remade.keys().next().value!);
+    remade.set(key, made);
+  }
+  return made;
+}
+const contract = JSON.stringify({format:catalog.format, catalog:hash}).slice(0,-1) + ',', remade = new Map<string, string>();
+
 // The cell grid's view of a chunk, for everything that moves a cell at a
 // time (creatures, rules, cardinal steps): flat tiles, and a tower's blocks
 // as one-cell footprints whatever storey they are on.

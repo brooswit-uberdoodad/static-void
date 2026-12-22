@@ -6,7 +6,9 @@
 //     on the ground is still there;
 //   - someone still connected goes on walking on it;
 //   - only a new host or a switch reads the new list, and both clear the room;
-//   - a later list change moves no room either, with or without formerSeeds.
+//   - a later list change moves no room either, with or without formerSeeds;
+//   - with another catalog, somebody still connected walks and shoots as before,
+//     though the chunks their page holds are from the build it came with.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/upgrade.test.cjs
 //     [--world F --catalog F --rules F]   a game's data; its pack needs formerSeeds
 //     [--engine DIR]                      an older engine checkout for the first build
@@ -33,15 +35,16 @@ const former = pack.formerSeeds, coast = pack.terrain.profile?.seeds ?? []
 assert.ok(former && pack.seeds[0] !== former[0], 'this pack should start new rooms on another seed than before')
 
 const clone = v => JSON.parse(JSON.stringify(v))
-function build(world, from = __dirname) {
+function build(world, from = __dirname, more) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'upgrade-'))
   fs.writeFileSync(out + '/World.json', JSON.stringify(world))
-  require(path.join(from, 'stage.cjs')).stage(out, {...options, world: out + '/World.json'})
+  require(path.join(from, 'stage.cjs')).stage(out, {...options, world: out + '/World.json', ...more})
   const roots = ['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules'].map(f => out + '/src/' + f + '.ts')
   const program = ts.createProgram(roots, {strict: true, skipLibCheck: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, outDir: out + '/check'})
   const errors = ts.getPreEmitDiagnostics(program)
   assert.equal(errors.length, 0, ts.formatDiagnostics(errors, {getCanonicalFileName: f => f, getCurrentDirectory: () => out, getNewLine: () => '\n'}))
   program.emit()
+  build.last = out
   return {out, from}
 }
 const publish = ({out, from}, tables) => require(path.join(from, 'test-module.cjs'))(out, tables)
@@ -176,6 +179,31 @@ for (const [roomId, index] of uses) {
   }
 }
 
+// --- Another catalog: a page left open goes on, and so do the shots in its room --
+{
+  const tiles = JSON.parse(fs.readFileSync(options.catalog ?? defaults.catalog, 'utf8')), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'upgrade-'))
+  tiles.definitions.push({...tiles.definitions[0], id: 60001}) // one no world places, so the ground is the same but for whose it is
+  fs.writeFileSync(dir + '/Tiles.json', JSON.stringify(tiles, null, 1) + '\n')
+  const more = {catalog: dir + '/Tiles.json'}
+  if (options.rules === path.join(__dirname, 'fixtures/item-rules.ts')) // whose bow doesn't shoot
+    fs.writeFileSync(more.rules = dir + '/rules.ts', fs.readFileSync(options.rules, 'utf8') +
+      `export const projectile = (p:{equipment:string}) => p.equipment === 'bow' ? {speed:20, range:12, damage:1, cooldownMicros:1_000_000n} : undefined;\n`)
+  const roomId = rooms[0], {old, host, chunks} = saved(roomId, 0, true), {api, db, client, timer} = publish(build(pack, __dirname, more), old.db)
+  const h = {...client('H'), connectionId: host.connectionId}, from = {...db.motion.identity.find('H')}, stale = plain([...db.chunk.iter()])
+  for (let i = 13; i <= 20; i++) api.walkIntent(at(h), {sequence: i, mx: 0, mz: -1000})
+  assert.ok(db.motion.identity.find('H').sequence === 20 && db.motion.identity.find('H').z < from.z, 'an old page walks on')
+  const {x, z} = db.motion.identity.find('H'), bow = db.item.insert({id: 0n, roomId, def: 'bow', owner: '', slot: '', scope: roomId, x: Math.round(x), z: Math.round(z)})
+  api.pickUp(at(h), {itemId: bow.id}); api.moveItem(at(h), {itemId: bow.id, to: 'kit0.mainHand'}); api.setDrawn(at(h), {drawn: true})
+  api.shootIntent(at(h), {sequence: db.player.identity.find('H').actionSeq + 1, ax: 0, ay: 300, az: 1000})
+  const shot = [...db.projectile.iter()].find(p => p.roomId === roomId); assert.ok(shot, 'and shoots')
+  for (let i = 0; i < 200 && db.shotClock.roomId.find(roomId); i++) api.shotTurn(timer(clock += 50_000n), {clock: db.shotClock.roomId.find(roomId)})
+  assert.ok(!db.projectile.id.find(shot.id), 'the shot flies, stops and is cleared away')
+  assert.equal(plain([...db.chunk.iter()]), stale, 'with the chunks of that page left as they are')
+  // The next to join makes the ground again, as before.
+  api.joinRoom(at(client('A')), {roomId, intent: 'resume'})
+  for (const c of db.chunk.iter()) { assert.ok(!chunks.has(c.key) || c.payload !== chunks.get(c.key)); assert.equal(JSON.parse(c.payload).catalog, require(build.last + '/check/catalog.js').hash) }
+}
+
 // --- What the pack may say -------------------------------------------------
 {
   const {compile} = require(second.out + '/check/pack.js'), {catalog} = require(second.out + '/check/catalog.js')
@@ -193,4 +221,4 @@ for (const [roomId, index] of uses) {
 }
 
 console.log('PASS upgrade: saved rooms keep their seed, ground, places and items (' + walked + ' with someone still walking), ' +
-  'a switch and a new host read the new list and clear the room, a later list moves nobody')
+  'a switch and a new host read the new list and clear the room, a later list moves nobody, and a page from before another catalog walks and shoots on')
