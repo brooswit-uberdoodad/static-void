@@ -974,6 +974,18 @@ holds for something that shoots the same kind, so an archer leaves a wand where 
 lies and a caster a bow. A town comes to a building where its `order` puts it, so a
 large one for casters can go after the first `ring`.
 
+**Those who are called.** A soldier with `calls: {creature, most}` calls up a fighter
+beside them when a foe is near: one of its town's `called`, a list of `{creature, label?,
+equipment, health?, pace?, rest?, stays}`. That is a stroke like any other of theirs,
+`{act: 'work', task: {on: 'call'}}`, which the server refuses without room in the open
+within two cells, or while `most` (1 to 4) of theirs have time left, the fallen
+counted. So each caller has at most `most` of them in any `stays` seconds (1 to 600),
+and there is nothing else to pay. What comes is a character of the town like the rest:
+it fights as a soldier does, goes along with its caller's raid and home again, and can
+be hurt and mended. But nobody trains it, it eats nothing, counts neither as a soldier
+for a raid's `size` nor in `towns_in_my_room`, keeps no watch and takes no gear; and
+when its time is up it is gone, with nothing left behind.
+
 **Siege.** The game's optional `breaks` rule, `{KIND: {blows, burst?}}`, names the
 kinds of shot that break a town's blocks: each block within `burst` cells (0 to 3) of
 where one lands takes that many `blows` (1 to 35), or with no `burst` the one it hit.
@@ -1097,8 +1109,10 @@ door, and holds a player's bursts to an NPC's: near and far, among their own, in
 ground and at a wall.
 `towns-siege.test.cjs` sends slingers out with a raid: their stones open the rival's
 buildings from a distance and never touch their own, the rival's workers put every
-block back, and a player's stone breaks a wall where an arrow does nothing. Not
-here yet: nobody wins the war for good.
+block back, and a player's stone breaks a wall where an arrow does nothing.
+`towns-called.test.cjs` sends callers out with a raid: what they call stands beside them,
+fights, is never more than it may be, and goes when its time is up. Not here yet:
+nobody wins the war for good.
 
 ### Coast to summit: sea, mountains and distant land
 

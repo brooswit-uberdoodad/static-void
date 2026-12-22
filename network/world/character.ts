@@ -70,8 +70,9 @@ export type Intent =
 
 /** What one of a town's people puts their hands to (townsfolk.ts): place or
  * mend a block of its town's (or take it out again, to get past), cut a tree,
- * dig at the mine, or lay a load down in the stores. */
-export type Task = {on:'block', work:string, block:number, clear?:boolean} | {on:'tree', x:number, z:number} | {on:'mine'} | {on:'store'};
+ * dig at the mine, lay a load down in the stores, or call something up to
+ * fight beside them. */
+export type Task = {on:'block', work:string, block:number, clear?:boolean} | {on:'tree', x:number, z:number} | {on:'mine'} | {on:'store'} | {on:'call'};
 
 /** Whom an attack comes from: all of it that a hit needs, kept apart from the
  * character so a shot still lands as theirs once they have gone. */
