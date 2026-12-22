@@ -30,7 +30,9 @@ module.exports = function testModule(out) {
     attack:rows('key'),attackClock:rows('roomId'),crescent:rows('id'),
     npcBody:rows('key'),allegiance:rows('key'),grudge:rows('key'),shotBy:rows('id'),
     camp:rows('key'),campUnit:rows('key'),campClock:rows('roomId'),
-    vista:rows('identity'),farLand:rows('key'),farClock:rows('roomId'),farNext:rows('roomId')}
+    vista:rows('identity'),farLand:rows('key'),farClock:rows('roomId'),farNext:rows('roomId'),
+    town:rows('key'),townWork:rows('key'),townPlan:rows('key'),townBlocks:rows('key'),felling:rows('key'),
+    training:rows('key'),folk:rows('key'),route:rows('key')}
   const last = (...args)=>args.at(-1)
   const column = new Proxy({}, {get:()=>()=>column})
   const server = {
@@ -111,7 +113,20 @@ module.exports = function testModule(out) {
   new Function('require','exports',rulesJs)(id=>{throw Error('rules.ts imports '+id)},rules)
   // What the module doesn't export, because only reducers and views may be:
   // the character path itself, for the tests that give an NPC an intent.
-  const inside=/\bfunction perform\(/.test(js)?'\nexports.inside={perform,characterOf}':''
+  const inside=/\bfunction perform\(/.test(js)?'\nexports.inside={perform,characterOf,sceneOf}':''
+  // The rest as the test compiled them, or, those it didn't, transpiled here.
+  const loaded=new Map()
+  const load=id=>{
+    const file=id.slice(2)
+    if(file==='catalog'||file==='survey'||fs.existsSync(path.join(out,'check',file+'.js')))return require(path.join(out,'check',file+'.js'))
+    if(!loaded.has(file)){
+      const exports={}
+      loaded.set(file,exports)
+      new Function('require','exports',ts.transpileModule(fs.readFileSync(path.join(out,'src',file+'.ts'),'utf8'),
+        {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText)(load,exports)
+    }
+    return loaded.get(file)
+  }
   new Function('require','exports',js+inside)(id=>{
     if(id==='spacetimedb/server')return server
     if(id==='./rules')return rules
@@ -125,6 +140,7 @@ module.exports = function testModule(out) {
     if(id==='./impact'&&impact)return impact
     if(id==='./sweep'&&sweep)return sweep
     if(id==='./projectile'&&projectile)return projectile
+    if(id==='./townsfolk'||id==='./towns')return load(id)
     assert.equal(id,'./survey')
     return survey
   },api)

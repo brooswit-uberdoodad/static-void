@@ -447,13 +447,15 @@ export function solid(tiles:Tile[],x:number,z:number) {
 // What standing on cubes needs from a chunk payload (walk.ts Columns): the
 // towers over it and, for each cell holding cubes, their spans from the
 // bottom up. Read once per payload, like solidCells.
-export type Towers = {regions:Region[], spans:Map<string,Span[]>};
+// trees: its cells with a tree a town could fell (towns.ts), as "x,z".
+export type Towers = {regions:Region[], spans:Map<string,Span[]>, trees:Set<string>};
 const columns = new Map<string, Towers>();
 export function towersOf(payload:string):Towers {
   let t = columns.get(payload);
   if (t) return t;
   const chunk = parse(payload);
-  t = {regions:(chunk.regions ?? []).filter(r=>r.kind==='tower'), spans:new Map()};
+  t = {regions:(chunk.regions ?? []).filter(r=>r.kind==='tower'), spans:new Map(),
+    trees:new Set(chunk.tiles.filter(p=>towns?.wood.trees.includes(p.id)).map(p=>p.x+','+p.z))};
   for (const c of chunk.cubes ?? []) {
     const key = c.x+','+c.z;
     let list = t.spans.get(key);

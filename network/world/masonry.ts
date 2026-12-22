@@ -73,9 +73,9 @@ export class Fabric {
     return Math.abs(x - b.x) < 0.5 + radius && Math.abs(z - b.z) < 0.5 + radius && s.lo < y + height && s.hi > y + 1e-6;
   }
   /** Whether hands at an eye height over (x, z) reach block i. */
-  within(i: number, x: number, z: number, eye: number): boolean {
+  within(i: number, x: number, z: number, eye: number, reach = workReach): boolean {
     const b = this.blocks[i];
-    return (b.x - x) ** 2 + (b.z - z) ** 2 + ((this.spans[i].lo + this.spans[i].hi) / 2 - eye) ** 2 <= workReach * workReach;
+    return (b.x - x) ** 2 + (b.z - z) ** 2 + ((this.spans[i].lo + this.spans[i].hi) / 2 - eye) ** 2 <= reach * reach;
   }
   /** The first blocks still to place or mend, in order, up to a count. */
   todo(count: number, skip: (i: number) => boolean = () => false): number[] {

@@ -61,7 +61,14 @@ export type Intent =
    * straight into that slot, laying what it displaces at its own feet. */
   | {act:'take', item:bigint, to?:string}
   /** Put one of its items on the ground where it stands. */
-  | {act:'drop', item:bigint};
+  | {act:'drop', item:bigint}
+  /** One stroke of work for its town. */
+  | {act:'work', task:Task};
+
+/** What one of a town's people puts their hands to (townsfolk.ts): place or
+ * mend a block of its town's (or take it out again, to get past), cut a tree,
+ * dig at the mine, or lay a load down in the stores. */
+export type Task = {on:'block', work:string, block:number, clear?:boolean} | {on:'tree', x:number, z:number} | {on:'mine'} | {on:'store'};
 
 /** Whom an attack comes from: all of it that a hit needs, kept apart from the
  * character so a shot still lands as theirs once they have gone. */
