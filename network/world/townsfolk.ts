@@ -30,7 +30,7 @@ import {outlooks, packBlocks, unpackBlocks, workReach, Fabric, SECTION} from './
 import {findPath, standAt, steer, type Ground, type Leg, type Node, type Search} from './nav';
 import {landChunk, raisedAt, shapeOf, size, spanOf, towns, townSince, townsOf, type TownHere} from './survey';
 import {atWar, blockOf, type TownUnit} from './towns';
-import {BODY, INPUT_SCALE, RADIUS, TICK_MICROS, cellOf, type Span} from './walk';
+import {BODY, INPUT_SCALE, RADIUS, TICK_MICROS, cellOf, topOf, type Span} from './walk';
 import type {Context, Actor, Scene} from './index';
 
 /** What a view may ask of the town tables. */
@@ -486,23 +486,28 @@ export function townsfolk(h: Hooks) {
     works: Map<string, Work[]>;
     watch: Map<string, Map<string, Watch>>;
   }
-  /** Whose watch it is: the work they look out from, and the places there. */
-  interface Watch {work: string; posts: Node[]}
+  /** Whose watch it is: the work they look out from, the places there, and which
+   * of those have a floor now. */
+  interface Watch {work: string; posts: Node[]; open: number[]}
   const worksIn = (t: Turn, town: Town) => {
     let w = t.works.get(town.key);
     if (!w) t.works.set(town.key, w = worksOf(t.ctx, town));
     return w;
   };
   /** Who of a town keeps watch, by their key: of its archers who are at home
-   * those who shoot farthest, as many as its lookouts take, each at the one they
-   * are at already if they can be. Worked out afresh each turn: when one falls or
+   * those who shoot farthest, as many as its lookouts take and have places for,
+   * each at the one they are at already if they can be. Worked out afresh each turn: when one falls or
    * a lookout does, that is all there is to change. */
   function watchOf(t: Turn, town: Town, here: TownHere): Map<string, Watch> {
     let out = t.watch.get(town.key);
     if (out) return out;
     t.watch.set(town.key, out = new Map());
     const {ctx} = t, places = worksIn(t, town).filter(w => towns!.buildings[w.name]?.watch && inUse(w))
-      .map(w => ({work: w.key, posts: postsOf(ctx, here, w), left: towns!.buildings[w.name].watch!})).filter(p => p.posts.length);
+      .map(w => {
+        const f = fabricOf(ctx, w.key), posts = postsOf(ctx, here, w);
+        const open = posts.map((_, i) => i).filter(i => f!.spansAt(posts[i].x, posts[i].z).some(s => Math.abs(topOf(s, posts[i].x, posts[i].z) - posts[i].y) < 0.1));
+        return {work: w.key, posts, open, left: Math.min(towns!.buildings[w.name].watch!, open.length)};
+      }).filter(p => p.left);
     if (!places.length) return out;
     const able = t.folk.filter(f => f.town === town.key).flatMap(o => {
       const f = ctx.db.folk.key.find(o.key), unit = f && unitOf(town, f.unit), c = f && h.characterOf(ctx, npcKey(f.key));
@@ -1101,14 +1106,14 @@ export function townsfolk(h: Hooks) {
 
   /** On watch: at the place on the lookout nearest whoever is coming, or else the
    * first that nobody else has. */
-  function keepWatch(m: Me, {work, posts}: Watch) {
+  function keepWatch(m: Me, {work, posts, open: there}: Watch) {
     const {t, c, f} = m, {ctx} = t, b = h.characterOf(ctx, c.key)!.body!;
     const off = (p: {x: number, z: number}, q: {x: number, z: number}) => Math.hypot(p.x - q.x, p.z - q.z);
     const foe = foesOf(t, c).filter(o => off(o, b) <= WATCH && o.key !== f.shun).sort((p, q) => off(p, b) - off(q, b))[0];
     if (!foe && gather(m)) return;
     const taken = new Set(t.folk.filter(o => o.town === f.town && o.key !== f.key).map(o => ctx.db.folk.key.find(o.key)).flatMap(o => o?.job === 'watch' ? [o.at] : []));
     const at = posts.findIndex(p => p.x === cellOf(b.x) && p.z === cellOf(b.z) && Math.abs(p.y - b.y) <= 0.6);
-    const open = posts.map((_, i) => i).filter(i => !taken.has(work + '#' + i));
+    const open = there.filter(i => !taken.has(work + '#' + i));
     let to = open.includes(at) ? at : open[0];
     if (to === undefined) { rest(m); return; }
     if (foe) {

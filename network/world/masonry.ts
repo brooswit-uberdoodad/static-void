@@ -94,7 +94,10 @@ export class Fabric {
 const RINGS = [3, 8, 14], AROUND = 16; // cells out from its walls that a lookout ought to see, and in how many directions
 /** Where to stand on one level of a building to see the most of the ground
  * round it, over its own parapets, were all of it there: the best place first,
- * and each after it for what those before it miss. from: a place on that level. */
+ * and each after it for what those before it miss. Once they miss nothing more,
+ * the places left that see anything follow, each as far as can be from the ones
+ * before. No more than there are, so there may be fewer than asked for.
+ * from: a place on that level. */
 export function outlooks(work: Fabric, spanOf: (c: Cube) => Span, from: Node, ground: number, eye: number, most = 8): Node[] {
   const f = new Fabric(work.blocks, work.full, spanOf);
   f.state.set(work.full);
@@ -118,11 +121,13 @@ export function outlooks(work: Fabric, spanOf: (c: Cube) => Span, from: Node, gr
   const edge = (n: Node) => Math.min(n.x - x0, x1 - n.x, n.z - z0, z1 - n.z) <= 1;
   const places = flood({solid: () => false, columns: (x, z) => ({base: ground, spans: f.spansAt(x, z)})}, from, {inside: (x, z) => inside(x, z)})
     .filter(n => edge(n) && Math.abs(n.y - from.y) <= 1.1).sort((a, b) => a.x - b.x || a.z - b.z || a.y - b.y)
-    .map(n => ({n, seen: marks.map(m => sees(n, m))}));
+    .map(n => ({n, seen: marks.map(m => sees(n, m))})).filter(p => p.seen.includes(true));
   const out: Node[] = [], had = marks.map(() => false);
+  const apart = (n: Node) => out.reduce((d, o) => Math.min(d, Math.hypot(n.x - o.x, n.z - o.z)), Infinity);
   while (out.length < most) {
     let best: typeof places[0] | undefined, gain = 0;
     for (const p of places) { const g = p.seen.reduce((k, s, i) => k + (s && !had[i] ? 1 : 0), 0); if (g > gain) { gain = g; best = p; } }
+    if (!best) for (const p of places) { const g = apart(p.n); if (g > gain) { gain = g; best = p; } }
     if (!best) break;
     out.push(best.n);
     best.seen.forEach((s, i) => { had[i] ||= s; });
