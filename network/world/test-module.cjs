@@ -30,7 +30,7 @@ module.exports = function testModule(out, tables) {
     projectile:rows('id',true),flight:rows('id'),shotClock:rows('roomId'),hitState:rows('key'),swing:rows('identity'),
     presence:rows('identity'),block:rows('identity'),guard:rows('identity'),strike:rows('id'),
     attack:rows('key'),attackClock:rows('roomId'),crescent:rows('id'),
-    npcBody:rows('key'),allegiance:rows('key'),grudge:rows('key'),shotBy:rows('id'),balm:rows('id'),blast:rows('id'),
+    npcBody:rows('key'),allegiance:rows('key'),grudge:rows('key'),shotBy:rows('id'),balm:rows('id'),blast:rows('id'),left:rows('id'),
     camp:rows('key'),campUnit:rows('key'),campClock:rows('roomId'),
     vista:rows('identity'),farLand:rows('key'),farClock:rows('roomId'),farNext:rows('roomId'),
     town:rows('key'),townWork:rows('key'),townPlan:rows('key'),townSite:rows('key'),townBlocks:rows('key'),felling:rows('key'),

@@ -70,7 +70,8 @@ namespace StaticVoid
 
         /// Whether a newly seen shot is a release worth animating: one still
         /// flying in a room the view was already showing, not one that was
-        /// there when the view joined.
-        public static bool Released(bool primed, double stoppedMicros) => primed && stoppedMicros <= 0;
+        /// there when the view joined, nor what another shot left where it
+        /// stopped, which goes nowhere (moves false).
+        public static bool Released(bool primed, double stoppedMicros, bool moves = true) => primed && moves && stoppedMicros <= 0;
     }
 }

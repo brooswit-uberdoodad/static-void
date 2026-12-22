@@ -22,9 +22,14 @@ export type Vec = {x:number, y:number, z:number};
 // burst: where it stops, in somebody, in a wall or at the end of its flight, it
 // does `damage` to everybody else it could have hit within `radius` cells of
 // there, unless a wall is between (inBurst).
+// leaves: where it stops it leaves something of its own `kind` on the floor
+// below (settle) for `seconds`, which every `every` seconds, the first time
+// that long after it is left, does `damage` to everybody the shot could have
+// hit who is then within `radius` cells of it, unless a wall is between.
 export type Shot = {speed:number, range:number, pierce?:number, gravity?:number, damage?:number,
-  cooldownMicros?:bigint, kind?:string, impact?:number, mends?:number, burst?:Burst};
+  cooldownMicros?:bigint, kind?:string, impact?:number, mends?:number, burst?:Burst, leaves?:Leaves};
 export type Burst = {radius:number, damage:number};
+export type Leaves = Burst & {kind:string, seconds:number, every:number};
 
 // Something an arrow can hit: an upright cylinder standing on y.
 export type Target = {key:string, x:number, z:number, y:number, radius:number, height:number};
@@ -38,7 +43,7 @@ const SAMPLE = 0.1;
 // How finely to find where a sampled step went into geometry.
 const REFINE = 12;
 // Limits a game's shot can't exceed, so one row can't run the tick for long.
-export const MAX_SPEED = 120, MAX_RANGE = 64, MAX_PIERCE = 15, MAX_GRAVITY = 100, MAX_BURST = 6;
+export const MAX_SPEED = 120, MAX_RANGE = 64, MAX_PIERCE = 15, MAX_GRAVITY = 100, MAX_BURST = 6, MAX_LEFT = 30, MIN_EVERY = 0.25;
 
 /** A game's shot with its numbers checked and its defaults filled in, or
  * undefined if it can't be flown. */
@@ -47,15 +52,18 @@ export function checkShot(s:Shot|undefined) {
   const ok = (v:number, max:number, min = 0) => Number.isFinite(v) && v >= min && v <= max;
   const pierce = s.pierce ?? 0, gravity = s.gravity ?? 0, mends = s.mends ?? 0;
   const damage = s.damage ?? (mends ? 0 : 1), impact = s.impact ?? 0;
-  const cooldownMicros = s.cooldownMicros ?? 0n, {burst} = s;
+  const cooldownMicros = s.cooldownMicros ?? 0n, {burst, leaves} = s;
+  const round = (b:Burst) => ok(b.radius, MAX_BURST) && b.radius > 0 && Number.isInteger(b.damage) && ok(b.damage, 0xffffffff, 1);
   if (!ok(s.speed, MAX_SPEED) || s.speed <= 0 || !ok(s.range, MAX_RANGE) || s.range <= 0 ||
       !Number.isInteger(pierce) || !ok(pierce, MAX_PIERCE) || !ok(gravity, MAX_GRAVITY) ||
       !Number.isInteger(damage) || !ok(damage, 0xffffffff) || !Number.isInteger(impact) || !ok(impact, 16) ||
-      !Number.isInteger(mends) || !ok(mends, 0xffffffff) || (mends && (damage || impact || burst)) ||
-      (burst && (!ok(burst.radius, MAX_BURST) || burst.radius <= 0 || !Number.isInteger(burst.damage) || !ok(burst.damage, 0xffffffff, 1))) ||
+      !Number.isInteger(mends) || !ok(mends, 0xffffffff) || (mends && (damage || impact || burst || leaves)) ||
+      (burst && !round(burst)) || (leaves && (!round(leaves) || typeof leaves.kind !== 'string' || !leaves.kind ||
+        leaves.kind === 'crescent' || leaves.kind === (s.kind ?? 'arrow') ||
+        !ok(leaves.seconds, MAX_LEFT, MIN_EVERY) || !ok(leaves.every, leaves.seconds, MIN_EVERY))) ||
       typeof cooldownMicros !== 'bigint' ||
       cooldownMicros < 0n) return;
-  return {speed:s.speed, range:s.range, pierce, gravity, damage, cooldownMicros, kind:s.kind ?? (mends ? 'mend' : 'arrow'), impact, mends, ...burst && {burst}};
+  return {speed:s.speed, range:s.range, pierce, gravity, damage, cooldownMicros, kind:s.kind ?? (mends ? 'mend' : 'arrow'), impact, mends, ...burst && {burst}, ...leaves && {leaves}};
 }
 
 /** What a kind of shot does to the blocks of a town it lands in (rules.ts
@@ -201,6 +209,16 @@ export function burstPoint(launch:Vec, velocity:Vec, gravity:number, t:number, s
     else if (clear) break;
   }
   return clear ?? met;
+}
+
+/** Where what a shot leaves at p comes to rest: half a cell over the floor
+ * below, or as high as there is room for. */
+export function settle(p:Vec, solid:Space):Vec {
+  let y = p.y;
+  if (solid(p.x, y, p.z)) return p;
+  for (let i = 0; i < 2 * MAX_RANGE / SAMPLE && !solid(p.x, y - SAMPLE, p.z); i++) y -= SAMPLE;
+  for (let i = 0; i < 5 && !solid(p.x, y + SAMPLE, p.z); i++) y += SAMPLE;
+  return {...p, y};
 }
 
 /** Whether a burst at p reaches a target: some of it is within radius, and
