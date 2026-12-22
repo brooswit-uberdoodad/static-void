@@ -904,7 +904,9 @@ would send, stairs and ladders included, look for another way when a block
 closes theirs, and give a place up for a while when there is none; a worker
 walled in takes out a block of the town's own to get free. Soldiers
 keep inside the gate, go after foes they see and march on a rival in raids that
-are paid for one by one: there are no free waves.
+are paid for one by one: there are no free waves. Half of every load is put by
+for them, and so is whatever the next stretch of building and one more worker
+will not need, up to the price of a raid.
 
 **Trees.** `wood.trees` are the flat objects anybody may fell with a weapon.
 What is left is `wood.stump`, a cube: it stops a walk and is jumped onto. It
@@ -916,6 +918,19 @@ one that has nothing to fight goes over to better gear it notices and can walk
 to, indoors too, takes it and leaves what it replaces. The rules of what is
 better are the camps' own; an archer keeps to bows. No two of a town go for the
 same item.
+
+**Trades.** A building that `takes` gold, wood or both stands by the gate such
+loads come in at, and a worker carrying nothing else may put them down there: in
+its room with `stores` in the name, or just inside the door. They go to the hall
+or there, whichever is the shorter walk. One that `forges` makes gear: a list of
+items with a `cost` and `seconds`, each of an item with `worth` in the game's
+rules. Its smith makes what most of the soldiers at home would trade up to, one
+piece at a time, paid from what is put by for soldiers and only while the next of
+those can still be paid. The piece lies in the room with `forge` in its name. A
+soldier who has something worse walks in for it, `scavenge` or not, and leaves
+the old one; a player may get there first. With nobody in want of anything
+nothing is made. Both trades stop while the building is mostly knocked down, as
+does the training of units that need it.
 
 Gear in a town lies on the ground floor, where it is drawn. A player or a
 townsperson takes it from beside it, not through a wall or a floor: the line from
@@ -952,6 +967,9 @@ which holds the client's columns against the server's. `node
 network/test-towns-bridge.mjs OVERLAY` runs the same towns through the browser
 adapter. `towns-gear.test.cjs` lays axes and a bow by two fighters and an archer
 and sees who takes what, and that a wall is in the way until it is opened.
+`towns-trades.test.cjs` runs two towns with a mill and a smithy, stocks to the
+coin again, until every soldier has walked over for a better weapon; then knocks
+the mill down, and has a player take a piece from the anvil.
 `towns-upgrade.test.cjs` publishes seven other builds over a room eight minutes
 old and holds each to the paragraph above. `schema.test.cjs` fails when a
 table that published databases already have changes: such a publish would want

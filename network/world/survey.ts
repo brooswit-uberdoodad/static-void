@@ -163,7 +163,8 @@ export function townsOf(seed:number):TownHere[] {
   if (list) return list;
   const def = towns, land:Lay = {height:(x,z) => landAt(seed,x,z).height, buildable:(x,z,r) => buildable(seed,x,z,r)};
   list = townSites(def, seed, land).map(site => {
-    const plan = planTown(def, mix(seed, site.def, 0, 0x7438)>>>0, site.front), n = def.size;
+    const plan = planTown(def, mix(seed, site.def, 0, 0x7438)>>>0, site.front,
+      {wood:{x:site.forest.x-site.x, z:site.forest.z-site.z}, gold:{x:site.mine.x-site.x, z:site.mine.z-site.z}}), n = def.size;
     const tiles:number[][] = Array.from({length:n*n}, () => []);
     const mark = (tx:number, tz:number, i:number) => { const t = tiles[tz*n+tx]; if (!t.includes(i)) t.push(i); };
     plan.works.forEach((w, i) => {

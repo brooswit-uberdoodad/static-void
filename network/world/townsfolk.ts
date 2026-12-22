@@ -8,7 +8,8 @@
 //             blocks one at a time, and mend what has been knocked about
 //   soldiers  keep inside the front gate, go after foes they see, and march on
 //             a rival when enough of them have gathered; between two things to
-//             do they take up better gear than their own that lies about
+//             do they take up better gear than their own that lies about, and
+//             fetch what the town's smith has made for them
 //
 // Two rules hold it together. What a town builds is known from the start and
 // stands only as far as somebody has placed it: a block takes a worker within
@@ -22,6 +23,7 @@
 // the same pace for a tenth of the work.
 import {type Body, type Character, type Feud, type Intent, type Side, type Task, relation} from './character';
 import {type Target} from './arrow';
+import {reachCells} from './items';
 import {packBlocks, unpackBlocks, workReach, Fabric, SECTION} from './masonry';
 import {findPath, standAt, steer, type Ground, type Leg, type Node, type Search} from './nav';
 import {landChunk, raisedAt, shapeOf, size, spanOf, towns, townsOf, type TownHere} from './survey';
@@ -53,8 +55,14 @@ export interface Hooks {
   chunkAt(roomId: string, at: {x: number, z: number}): string;
   issue(ctx: Context, key: string, roomId: string, gear: Record<string, string>): void;
   dropNpc(ctx: Context, key: string): void;
-  /** Gear on the ground that would leave them better off, the best first, but for what others are after. */
-  prizes(ctx: Context, c: Actor, within: number, scene: Scene, theirs: Set<bigint>): {it: {id: bigint, x: number, z: number}, to: string}[];
+  /** Gear on the ground round any of these places that would leave them better off, the best first, but for what others are after. */
+  prizes(ctx: Context, c: Actor, round: {x: number, z: number, within: number}[], scene: Scene, theirs: Set<bigint>): {it: {id: bigint, x: number, z: number}, to: string}[];
+  /** Whether they would be better off with one of these. */
+  wants(ctx: Context, c: Actor, item: string): boolean;
+  /** What lies on the ground just there. */
+  lying(ctx: Context, roomId: string, at: {x: number, z: number}): string[];
+  /** A new item, on the ground. */
+  make(ctx: Context, roomId: string, item: string, at: {x: number, z: number}): void;
   reaches(scene: Scene, c: Actor, at: {x: number, z: number, y: number}, it: {x: number, z: number}): boolean;
 }
 
@@ -71,6 +79,7 @@ const AHEAD = 48;                // blocks of a work that may be placed now
  * opens to somebody who only strikes straight ahead, and so do low things. */
 export const strokes = (feet: number, height = BODY) => [feet + height * 0.85, feet + height * 0.5, feet + 0.4];
 const LOOKS = 9000;              // places looked at for ways in one turn, all towns together, before the rest wait
+const FORGE = 'forge:';          // a training row that is a piece of work at a smith's, its key the work's and this after it
 const npcKey = (key: string) => 'npc:' + key;
 const workKey = (town: string, index: number) => town + '/' + index;
 const treeKey = (roomId: string, x: number, z: number) => roomId + '/' + x + '/' + z;
@@ -269,10 +278,10 @@ export function townsfolk(h: Hooks) {
       ctx.db.folk.key.update({...f, gold: f.gold + dug, ...face(x, z)});
       return true;
     }
-    // Into the hall's stores. Once there is somewhere to train soldiers, half of
+    // Into the hall's stores, or another building's that takes such a load. Once there is somewhere to train soldiers, half of
     // a load is put by for them, up to a raid's worth, so building never spends it all.
-    const store = storeOf(ctx, town, here);
-    if (!(f.gold + f.wood) || !beside(store.x, store.z, 3.5) || Math.abs(store.y - b.y) > BODY) return false;
+    const store = f.gold + f.wood ? storesOf(ctx, town, here, f).find(s => beside(s.x, s.z, 3.5) && Math.abs(s.y - b.y) <= BODY) : undefined;
+    if (!store) return false;
     const most = chest(ctx, town), warGold = Math.max(0, Math.min(f.gold >> 1, most.gold - town.warGold)),
       warWood = Math.max(0, Math.min(f.wood >> 1, most.wood - town.warWood));
     ctx.db.town.key.update({...town, gold: town.gold + f.gold - warGold, wood: town.wood + f.wood - warWood,
@@ -294,10 +303,18 @@ export function townsfolk(h: Hooks) {
     const works = worksOf(ctx, town);
     return defOf(town).units.some(u => u.role === 'soldier' && u.at !== towns!.hall && has(works, u.at));
   };
-  /** The most a town puts by for soldiers: what the dearest raid would cost it. */
+  /** What the dearest soldier costs. */
+  const dearest = (town: Town, what: 'gold' | 'wood') =>
+    Math.max(0, ...defOf(town).units.filter(u => u.role === 'soldier').map(u => u.cost[what] ?? 0));
+  /** The most a town puts by for soldiers: what the dearest raid would cost it,
+   * or one of them and the dearest thing its smiths make, if that is more. */
   const chest = (ctx: Context, town: Town) => {
-    const costs = garrisoned(ctx, town) ? defOf(town).units.filter(u => u.role === 'soldier').map(u => u.cost) : [];
-    const most = (what: 'gold' | 'wood') => towns!.raid.size * Math.max(0, ...costs.map(c => c[what] ?? 0));
+    if (!garrisoned(ctx, town)) return {gold: 0, wood: 0};
+    const pieces = worksOf(ctx, town).flatMap(w => inUse(w) ? towns!.buildings[w.name]?.forges ?? [] : []);
+    const most = (what: 'gold' | 'wood') => {
+      const each = dearest(town, what), piece = Math.max(0, ...pieces.map(p => p.cost[what] ?? 0));
+      return Math.max(towns!.raid.size * each, piece && piece + each);
+    };
     return {gold: most('gold'), wood: most('wood')};
   };
   type Spot = Node & {name: string};
@@ -312,10 +329,20 @@ export function townsfolk(h: Hooks) {
     }
     return s;
   }
-  /** Where a load goes: the hall's stores, or failing that just outside its door. */
-  function storeOf(ctx: Context, town: Town, here: TownHere): Node {
-    const all = spotsOf(ctx, workKey(town.key, 0));
-    return all.find(s => s.name.includes('stores') && s.y === here.site.base) ?? all[0] ?? doorOf(here, 0);
+  /** The room of a building with this in its name, on the ground floor; without
+   * one just inside its door, or failing that outside it. */
+  function roomOf(ctx: Context, town: Town, here: TownHere, work: number, name: string): Node {
+    const all = spotsOf(ctx, workKey(town.key, work));
+    return all.find(s => s.name.includes(name) && s.y === here.site.base) ?? all[0] ?? doorOf(here, work);
+  }
+  /** Where a load may go: the hall's stores, and those of any other building in
+   * use that takes all there is in it. */
+  function storesOf(ctx: Context, town: Town, here: TownHere, load: {gold: number, wood: number}): Node[] {
+    const more = worksOf(ctx, town).filter(w => {
+      const takes = towns!.buildings[w.name]?.takes;
+      return takes && w.index && inUse(w) && (!load.gold || takes.includes('gold')) && (!load.wood || takes.includes('wood'));
+    });
+    return [0, ...more.map(w => w.index)].map(i => roomOf(ctx, town, here, i, 'stores'));
   }
   /** The road cell in front of a building. */
   const doorOf = (here: TownHere, work: number): Node => {
@@ -464,7 +491,7 @@ export function townsfolk(h: Hooks) {
     save({nextAt: now + SECOND});
     const works = worksIn(t, town), mine = t.folk.filter(f => f.town === town.key);
     // Those whose training is over.
-    const learning = [...ctx.db.training.iter()].filter(r => r.town === town.key);
+    const rows = [...ctx.db.training.iter()].filter(r => r.town === town.key), learning = rows.filter(r => !r.unit.startsWith(FORGE));
     for (const r of learning) if (now >= r.until) {
       ctx.db.training.key.delete(r.key);
       const unit = unitOf(town, r.unit);
@@ -475,6 +502,17 @@ export function townsfolk(h: Hooks) {
       t.opened = true;
       town = open(ctx, town, t.seed, town.next, false);
       t.works.delete(town.key);
+    }
+    // What the next stretch of building and one more worker will not need goes to the soldiers too.
+    const most = chest(ctx, town);
+    if (most.gold > town.warGold || most.wood > town.warWood) {
+      let gold = town.gold - (worker.cost.gold ?? 0), wood = town.wood - (worker.cost.wood ?? 0);
+      for (const w of works) if (!w.finished || w.missing || w.hurt) {
+        const f = fabricOf(ctx, w.key);
+        for (const i of f?.todo(AHEAD) ?? []) { const p = blockOf(towns, town.index, f!.blocks[i].id); gold -= p.gold; wood -= p.wood; }
+      }
+      gold = Math.max(0, Math.min(gold, most.gold - town.warGold)); wood = Math.max(0, Math.min(wood, most.wood - town.warWood));
+      if (gold || wood) save({gold: town.gold - gold, wood: town.wood - wood, warGold: town.warGold + gold, warWood: town.warWood + wood});
     }
     // Somebody new, where there is food for them and a place to learn it.
     const inTraining = learning.filter(r => now < r.until), count = (u: TownUnit) =>
@@ -499,6 +537,7 @@ export function townsfolk(h: Hooks) {
       ctx.db.training.insert({key: w.key, roomId: t.roomId, town: town.key, unit: pick.creature, until: now + micros(pick.seconds)});
       fed--;
     }
+    smiths(t, town, here, works, rows.filter(r => r.unit.startsWith(FORGE)), mine, fed > 0, save);
     // Never quite gone: with nobody left to work, one more comes, for nothing.
     if (!workers) town = arrive(t, town, here, worker, 0);
     // Out to a rival, all of them together, and home again after a while.
@@ -509,6 +548,37 @@ export function townsfolk(h: Hooks) {
     } else if (!town.raidUntil && now >= town.raidAt && soldiers.length >= towns.raid.size && rivalOf(t, town)) {
       for (const f of soldiers) release(ctx, f, {raid: true});
       save({raidUntil: now + micros(towns.raid.for), raids: town.raids + 1});
+    }
+  }
+  /** What is on the anvils. A piece that is done lies by it until one of the
+   * soldiers comes for it (gather), or whoever else gets there first. The next
+   * is whichever most of them at home would take, begun once the last wanted one
+   * is gone, and paid from what was put by for soldiers, so long as the next of
+   * those can still be trained. */
+  function smiths(t: Turn, town: Town, here: TownHere, works: Work[], making: {key: string, unit: string, until: bigint}[], mine: Folk[],
+      room: boolean, save: (change: Partial<Town>) => void) {
+    const {ctx, now, roomId} = t;
+    let {warGold, warWood} = ctx.db.town.key.find(town.key)!, home: Actor[] | undefined;
+    for (const r of making) if (!works.some(w => w.key + FORGE === r.key && towns!.buildings[w.name]?.forges)) ctx.db.training.key.delete(r.key);
+    for (const w of works) {
+      const forges = towns!.buildings[w.name]?.forges;
+      if (!forges || !inUse(w)) continue;
+      const at = roomOf(ctx, town, here, w.index, 'forge'), piece = making.find(r => r.key === w.key + FORGE);
+      if (piece) {
+        if (now < piece.until) continue;
+        ctx.db.training.key.delete(piece.key);
+        const item = piece.unit.slice(FORGE.length);
+        if (forges.some(p => p.item === item)) h.make(ctx, roomId, item, at);
+        continue;
+      }
+      home ??= mine.filter(f => !f.raid && unitOf(town, f.unit)?.role === 'soldier').flatMap(f => h.characterOf(ctx, npcKey(f.key)) ?? []);
+      const asked = forges.map(p => home!.filter(c => h.wants(ctx, c, p.item)).length), most = Math.max(...asked);
+      const next = most ? forges[asked.indexOf(most)] : undefined;
+      if (!next || h.lying(ctx, roomId, at).some(item => forges.some(p => p.item === item) && home!.some(c => h.wants(ctx, c, item)))) continue;
+      const gold = next.cost.gold ?? 0, wood = next.cost.wood ?? 0;
+      if (warGold < gold + (room ? dearest(town, 'gold') : 0) || warWood < wood + (room ? dearest(town, 'wood') : 0)) continue;
+      save({warGold: warGold -= gold, warWood: warWood -= wood});
+      ctx.db.training.insert({key: w.key + FORGE, roomId, town: town.key, unit: FORGE + next.item, until: now + micros(next.seconds)});
     }
   }
   /** The nearest town it is at war with. */
@@ -831,7 +901,8 @@ export function townsfolk(h: Hooks) {
     const war = chest(ctx, town);
     gold += war.gold; wood += war.wood;
     const lack = (need: number, have: number, at: number) => (have + at * def.load) / (1 + need);
-    const digs = lack(gold, stock.gold + stock.warGold, busy('mine')), cuts = lack(wood, stock.wood + stock.warWood, busy('tree'));
+    const digs = lack(gold, stock.gold + Math.min(war.gold, stock.warGold), busy('mine')),
+      cuts = lack(wood, stock.wood + Math.min(war.wood, stock.warWood), busy('tree'));
     for (const job of digs < cuts || (digs === cuts && share(f.key) & 1) ? ['mine', 'tree'] : ['tree', 'mine']) {
       if (job === 'mine') {
         const {x, z} = here.site.mine;
@@ -859,8 +930,8 @@ export function townsfolk(h: Hooks) {
     rest(m);
   }
   function fetchOrCarry(m: Me) {
-    const store = storeOf(m.t.ctx, m.town, m.here);
-    const r = route(m, [store], {done: n => far(n, store) <= 2 && Math.abs(n.y - store.y) < 1}, 'store', '');
+    const stores = storesOf(m.t.ctx, m.town, m.here, m.f).sort((a, b) => far(a, m.c) - far(b, m.c));
+    const r = route(m, stores, {done: n => stores.some(s => far(n, s) <= 2 && Math.abs(n.y - s.y) < 1)}, 'store', '');
     if (r === 'none') giveUp(m); else if (r === 'later') m.save();
   }
   /** The town and the ground round it, so a way that isn't there is soon given up on. */
@@ -879,25 +950,32 @@ export function townsfolk(h: Hooks) {
 
   // ---- Soldiers ----
 
-  /** Better gear on the ground nearby: over to it, and take it, leaving what it
-   * takes the place of. Looked for now and then, each at their own second. */
+  /** Better gear on the ground nearby, or by the town's own anvil while they are
+   * at home: over to it, and take it, leaving what it takes the place of. Looked for now and then, each at their own second. */
   function gather(m: Me): boolean {
-    const {t, c, unit} = m, {ctx, scene} = t, second = t.now / SECOND;
-    if (!unit.scavenge || (m.f.job !== 'loot' && (second + BigInt(share(m.f.key))) % LOOK)) return false;
+    const {t, c, unit, town} = m, {ctx, scene} = t, second = t.now / SECOND;
+    if ((m.f.job !== 'loot' && (second + BigInt(share(m.f.key))) % LOOK)) return false;
     const theirs = new Set(t.folk.filter(o => o.town === m.f.town && o.key !== m.f.key).map(o => ctx.db.folk.key.find(o.key))
       .flatMap(o => o?.job === 'loot' ? [BigInt(o.at)] : []));
     const me = h.characterOf(ctx, c.key)!, b = me.body!, here = {x: b.x, z: b.z, y: b.y};
-    const prizes = h.prizes(ctx, me, unit.scavenge, scene, theirs);
+    const anvils = m.f.raid || m.f.shun === 'anvil' ? [] : worksIn(t, town).filter(w => towns!.buildings[w.name]?.forges && inUse(w))
+      .map(w => ({...roomOf(ctx, town, m.here, w.index, 'forge'), within: 1.5}));
+    if (!unit.scavenge && !anvils.length) return false;
+    const prizes = h.prizes(ctx, me, [{...here, within: unit.scavenge ?? 0}, ...anvils], scene, theirs);
     for (const p of prizes) if (h.reaches(scene, me, here, p.it)) {
       h.perform(ctx, me, {act: 'take', item: p.it.id, to: p.to}, scene);
       m.save({job: '', at: '', legAt: t.now});
       return true;
     }
     if (prizes.length && m.f.job !== 'loot') {
-      const graspable = (n: Node) => prizes.find(p => far(n, p.it) <= 2 && h.reaches(scene, me, n, p.it));
+      const made = prizes.some(p => anvils.some(a => far(p.it, a) <= a.within));
+      // A little nearer than arm's length: they stop within a tenth of the middle of a cell.
+      const graspable = (n: Node) => prizes.find(p => Math.hypot(n.x - p.it.x, n.z - p.it.z) <= reachCells - 0.15 && h.reaches(scene, me, n, p.it));
       const r = route(m, prizes.map(({it}) => ({x: cellOf(it.x), z: cellOf(it.z), y: b.y})),
-        {close: 1, budget: 2500, done: n => !!graspable(n)}, 'loot', end => String(graspable(end)?.it.id ?? 0n));
+        {close: 1, budget: made ? 8000 : 2500, inside: insideTown(m.here), done: n => !!graspable(n)}, 'loot', end => String(graspable(end)?.it.id ?? 0n));
       if (r === 'found') return true;
+      // No way to the anvil: not again until they have been somewhere else.
+      if (r === 'none' && made) m.save({shun: 'anvil'});
     }
     if (m.f.job === 'loot') m.save({job: '', at: ''});
     return false;

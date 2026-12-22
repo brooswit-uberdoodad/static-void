@@ -2611,6 +2611,9 @@ for (const c of camps) for (const u of c.wave) {
   }
 }
 
+for (const [name, b] of Object.entries(towns?.buildings ?? {})) for (const {item} of b.forges ?? [])
+  if (!itemsOn || !defs[item]?.worth) throw Error('Town building ' + name + ' forges ' + item + ', which is no item anybody would trade up to');
+
 const chunkAt = (roomId:string, c:Cell) => roomId+':'+Math.floor(c.x/size)+':'+Math.floor(c.z/size);
 
 // A character went down: its faction turns on the player who landed the blow,
@@ -2681,7 +2684,14 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
 // The towns' people, and all a town does (townsfolk.ts): on the camps' clock.
 const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, delay, attackOn, targetOf, feudIn, chunkAt, issue, dropNpc,
   idle:(ctx, key) => reactionOf(ctx, key) === 'normal' && !pendingAttack(ctx, key),
-  prizes:(ctx, c, within, scene, theirs) => prizesFor(ctx, c, within, scene, theirs, 0n, true),
+  prizes:(ctx, c, round, scene, theirs) => prizesFor(ctx, c, round, scene, theirs, 0n, true),
+  wants:(ctx, c, item) => !!betterWith(ctx, c)(item),
+  lying:(ctx, roomId, at) => [...ctx.db.item.iter()].filter(i=>i.owner==='' && i.roomId===roomId && Math.hypot(i.x-at.x, i.z-at.z) < 1).map(i=>i.def),
+  make(ctx, roomId, item, at) {
+    const {id} = ctx.db.item.insert({id:0n, roomId, def:item, owner:'', slot:'', scope:roomId, x:at.x, z:at.z});
+    ctx.db.issued.insert({id, roomId, at:0n});
+    lay(ctx, id, roomId, at);
+  },
   reaches:(scene, c, at, it) => reaches(scene, {...c, ...at, body:{...c.body!, ...at}}, it),
   show(ctx, c, facing) { const hand = handOf(ctx, c); showSwing(ctx, c, {weapon:hand.weapon ?? '', ...cutOf(ctx, c, hand), facing}); }});
 
@@ -2753,7 +2763,7 @@ function think(ctx:Context, c:Actor, u:Mind, scene:Scene):Intent[] {
   // Gear comes after staying alive: not with a foe near, nor with one who
   // could hit it from where they are.
   const looks = !!unit.scavenge && (u.loot !== 0n || now >= u.lootAt);
-  let prizes = looks && !(foe && Math.hypot(foe.x-here.x, foe.z-here.z) <= WARY) ? prizesFor(ctx, c, unit.scavenge!, scene, going(ctx, u), u.loot) : [];
+  let prizes = looks && !(foe && Math.hypot(foe.x-here.x, foe.z-here.z) <= WARY) ? prizesFor(ctx, c, [{...here, within:unit.scavenge!}], scene, going(ctx, u), u.loot) : [];
   if (foe && prizes.length) {
     const them = characterOf(ctx, foe.key), me = targetOf(world, c);
     if (them && attackOn(ctx, them, me, toward(spot(them), me) ?? facing, world)) prizes = [];
@@ -2805,6 +2815,21 @@ function think(ctx:Context, c:Actor, u:Mind, scene:Scene):Intent[] {
 // gear again after finding none, and how near a foe keeps its mind off gear.
 const ARRIVE = 3_000_000n, LOOK = 500_000n, WARY = 8;
 
+// Where an item would leave a character of the server's better off, and by how
+// much; undefined for one it has no use for: worth no more than all it pushes
+// out (items.ts upgrade), or a weapon that fights another way than its own.
+function betterWith(ctx:Context, c:Actor) {
+  const held = carried(ctx, carrierOf(c)), shoots = handOf(ctx, c).shoots;
+  return (def:string) => {
+    const better = upgrade(defs, held, def, npcStance.activeKit, armour, backpack);
+    if (better?.to === kitSlot(npcStance.activeKit, 'mainHand')) {
+      const {equipment} = wielding(def);
+      if (!equipment || (shoots && releases(shoots) !== releases(equipment)) || (!rules.sweepHit && !releases(equipment))) return;
+    }
+    return better;
+  };
+}
+
 // Gear on the ground that would leave it better off, the best first: within
 // what it notices, on open ground (it never walks into a tower; indoors: a
 // town's people know their way about towns), worth more
@@ -2815,22 +2840,17 @@ const ARRIVE = 3_000_000n, LOOK = 500_000n, WARY = 8;
 type Prize = {it:OnGround & {id:bigint}, to:string, gain:number, far:number};
 const going = (ctx:Context, u:Mind) => new Set([...ctx.db.campUnit.iter()].filter(o=>o.roomId===u.roomId && o.camp===u.camp && o.key!==u.key &&
   ctx.db.npc.key.find(o.key)?.health).map(o=>o.loot));
-function prizesFor(ctx:Context, c:Actor, within:number, scene:Scene, theirs:Set<bigint>, mine:bigint, indoors = false):Prize[] {
+function prizesFor(ctx:Context, c:Actor, round:{x:number, z:number, within:number}[], scene:Scene, theirs:Set<bigint>, mine:bigint, indoors = false):Prize[] {
   const here = spot(c), out:Prize[] = [];
   const near = [...ctx.db.item.iter()].filter(i=>i.owner==='' && i.roomId===c.roomId && defs[i.def]?.worth &&
-    Math.hypot(i.x-here.x, i.z-here.z) <= within);
+    round.some(r=>Math.hypot(i.x-r.x, i.z-r.z) <= r.within));
   if (!near.length) return out;
-  const held = carried(ctx, carrierOf(c)), shoots = handOf(ctx, c).shoots;
+  const better = betterWith(ctx, c);
   for (const it of near) {
     const x = cellOf(it.x), z = cellOf(it.z);
     if (theirs.has(it.id) || (scene.columns(x, z) && !(indoors && scene.over?.open(x, z)))) continue;
-    const better = upgrade(defs, held, it.def, npcStance.activeKit, armour, backpack);
-    if (!better) continue;
-    if (better.to === kitSlot(npcStance.activeKit, 'mainHand')) {
-      const {equipment} = wielding(it.def);
-      if (!equipment || (shoots && releases(shoots) !== releases(equipment)) || (!rules.sweepHit && !releases(equipment))) continue;
-    }
-    out.push({it, ...better, far:Math.hypot(it.x-here.x, it.z-here.z)});
+    const gain = better(it.def);
+    if (gain) out.push({it, ...gain, far:Math.hypot(it.x-here.x, it.z-here.z)});
   }
   const other = (p:Prize) => p.it.id === mine ? 0 : 1;
   return out.sort((a,b)=>b.gain-a.gain || other(a)-other(b) || a.far-b.far || (a.it.id < b.it.id ? -1 : 1));

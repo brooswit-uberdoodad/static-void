@@ -29,11 +29,15 @@ export interface Price {gold?: number; wood?: number}
 /** What one block of an object costs to place, and to mend, and how many
  * blows it takes. */
 export interface BlockDef extends Price {hits?: number}
+/** A piece of gear a smith makes: an item of the game's, and what it takes. */
+export interface Forging {item: string; cost: Price; seconds: number}
 export interface TownBuilding {
   structure: string;     // the generated structure it is
   label?: string;        // what players read
   food?: number;         // how many people it feeds
   needs?: string[];      // buildings that must stand before it is begun
+  takes?: ('gold' | 'wood')[]; // loads that may be brought here as well as to the hall; it stands by the gate they come in at
+  forges?: Forging[];    // gear made here for soldiers who have worse, whichever most of them would take, the first of those that tie
 }
 export interface TownUnit {
   creature: string;      // the game's name for it; clients draw npc:CREATURE
@@ -132,6 +136,14 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
     if (!def.structures[b.structure]) fail(name + ' names a missing structure ' + b.structure);
     if (!whole(b.food ?? 0, 0, 100)) fail(name + ' food must be 0..100');
     for (const n of b.needs ?? []) if (!buildings[n]) fail(name + ' needs a missing building ' + n);
+    if (b.takes && (!Array.isArray(b.takes) || !b.takes.length || new Set(b.takes).size !== b.takes.length || b.takes.some(t => t !== 'gold' && t !== 'wood')))
+      fail(name + ' takes must list gold, wood or both');
+    // Which items there are is the rules' business (index.ts).
+    if (b.forges && (!Array.isArray(b.forges) || !b.forges.length || b.forges.length > 16)) fail(name + ' forges must list 1..16 pieces');
+    for (const p of b.forges ?? []) {
+      if (typeof p?.item !== 'string' || !(p.seconds >= 0 && p.seconds <= 3600)) fail(name + ' forges an item in 0..3600 seconds');
+      price(p.cost, name + ' ' + p.item);
+    }
   }
   if (!buildings[def.hall]) fail('hall must be a building');
   if (def.order?.[0] !== def.hall) fail('order must begin with the hall');
@@ -279,15 +291,16 @@ export function turned(x: number, z: number, w: number, d: number, turns: number
   }
 }
 
-export function planTown(def: TownsDef, seed: number, front: number): TownPlan {
+/** by: where its wood and gold come from, in the town's own cells. */
+export function planTown(def: TownsDef, seed: number, front: number, by: Partial<Record<'gold' | 'wood', Cell>> = {}): TownPlan {
   for (let roll = 0; roll < 64; roll++) {
-    const p = draw(def, mix(seed, roll, front, 0x7436), front, roll > 48);
+    const p = draw(def, mix(seed, roll, front, 0x7436), front, roll > 48, by);
     if (p) return p;
   }
   throw new RangeError('World pack towns: no room for every building in ' + def.size + ' by ' + def.size + ' tiles');
 }
 
-function draw(def: TownsDef, seed: number, front: number, anyFit: boolean): TownPlan | undefined {
+function draw(def: TownsDef, seed: number, front: number, anyFit: boolean, by: Partial<Record<'gold' | 'wood', Cell>>): TownPlan | undefined {
   const n = def.size, tile = Object.values(def.tilesets)[0].tileSize, r = dice(seed, 3);
   const at = (x: number, z: number) => z * n + x;
   const inside = (x: number, z: number) => x >= 0 && z >= 0 && x < n && z < n;
@@ -422,8 +435,16 @@ function draw(def: TownsDef, seed: number, front: number, anyFit: boolean): Town
   };
 
   const c = (n - 1) / 2;
+  /** The tile a building would be nearest to: the middle, or inside the gate its loads come in at. */
+  const wish = (b: TownBuilding): Cell => {
+    const from = b.takes && by[b.takes[0]];
+    if (!from) return {x: c, z: c};
+    const off = (at: Cell) => Math.hypot(at.x - from.x, at.z - from.z);
+    const gate = [...gates].sort((a, b) => off(a.out) - off(b.out))[0], edge = (v: number) => Math.max(0, Math.min(n - 1, Math.floor(v / tile)));
+    return gate ? {x: gate.tx, z: gate.tz} : {x: edge(from.x), z: edge(from.z)};
+  };
   const settle = (name: string): boolean => {
-    const b = def.buildings[name], p = def.structures[b.structure], first = !road.size;
+    const b = def.buildings[name], p = def.structures[b.structure], first = !road.size, near = wish(b);
     type Lot = {tx: number, tz: number, turns: number, door: number, score: number};
     const lots: Lot[] = [];
     for (let turns = 0; turns < 4; turns++) {
@@ -435,7 +456,7 @@ function draw(def: TownsDef, seed: number, front: number, anyFit: boolean): Town
         let clear = true;
         for (let x = tx; x < tx + w && clear; x++) for (let z = tz; z < tz + d; z++) if (grid[at(x, z)] !== FREE || road.has(at(x, z))) { clear = false; break; }
         if (!clear) continue;
-        const off = Math.hypot(tx + (w - 1) / 2 - c, tz + (d - 1) / 2 - c);
+        const off = Math.hypot(tx + (w - 1) / 2 - near.x, tz + (d - 1) / 2 - near.z);
         lots.push({tx, tz, turns, door, score: off + r(first ? 2 : 5)});
       }
     }
