@@ -21,7 +21,7 @@
 import {blueprint, checkMason, checkStructure, type MasonSet, type Spot, type StructurePlan} from './mason';
 import {maxScavenge} from './camps';
 import {inArms, isRole, noJob, type FolkDef, type JobRole} from './jobs';
-import {isResource, noPrice, stock, type Price, type Resource, type Stock} from './ledger';
+import {RESOURCES, isResource, noPrice, parts, plus, stock, total, type Price, type Resource, type Stock} from './ledger';
 import {maxHits} from './masonry';
 import {mix} from './terrain';
 import {type Cube, type ShapeOf} from './tower';
@@ -34,6 +34,19 @@ export type {Price} from './ledger';
 export interface BlockDef extends Price {hits?: number}
 /** A piece of gear a smith makes: an item of the game's, and what it takes. */
 export interface Forging {item: string; cost: Price; seconds: number}
+/** What a building turns into something else: a batch is paid for from the
+ * town's stores as it goes in, and is brought back to them once it is done. */
+export interface Making {from: Price; to: Price; seconds: number}
+/** Something else to gather besides gold and wood, round every town: its people walk
+ * there, break it off a stroke at a time and carry it home. With `again` it has
+ * grown back so many seconds after the last of it was taken (a bush); without, what it holds is all there ever is. */
+export interface Deposit {
+  object: number;        // a flat solid object of one cell
+  resource: Resource;    // stone, ore, gems or food
+  count: number;         // how many by each town, up to 15; fewer where the ground is too steep
+  each: number;          // what one of them holds
+  again?: number;
+}
 export interface TownBuilding {
   structure: string;     // the generated structure it is
   label?: string;        // what players read
@@ -44,6 +57,7 @@ export interface TownBuilding {
   grows?: {each: number, again: number, room?: string};
   needs?: string[];      // buildings that must stand before it is begun
   takes?: Resource[];    // loads that may be brought here as well as to the hall; it stands by the gate they come in at
+  makes?: Making;        // in a town with them: what is smelted here, a batch at a time while the town wants for it
   forges?: Forging[];    // gear made here for soldiers who have worse, whichever most of them would take, the first of those that tie
   watch?: number;        // how many of the town's archers look out from its room with 'lookout' in the name, upstairs; it stands by the front gate
 }
@@ -126,6 +140,11 @@ export interface TownsDef {
   folk?: FolkDef;
   wood: {trees: number[], stump: number, each: number, radius: number}; // trees are flat objects, the stump a cube
   gold: {mine: number, each: number}; // a flat solid object; what it holds
+  /** With folk: what else there is to gather. New kinds go at the end: each keeps its place for as long as those before it do. */
+  deposits?: Deposit[];
+  /** What the ground costs a town: road for each cell of a road, plot for each tile a building or a piece
+   * of the wall stands on. Paid once, whole, before the work is begun; what stands on the first day is the town's already. */
+  land?: {road?: Price, plot?: Price};
   /** How a town gets over what a player did to it, in seconds: it leaves them be `after` so long without another blow from them. Each more of
    * its people they kill doubles that, up to `most`; it remembers as long again. Default: it holds a killing against them for good. */
   forgive?: {after: number, most: number};
@@ -184,8 +203,9 @@ export function studied<U extends Pick<TownUnit, 'creature' | 'health' | 'pace' 
   return {...u, health: (u.health ?? 1) + sum('health'), pace: exact((u.pace ?? 1) + sum('pace')), rest: exact((u.rest ?? 0) - sum('rest'))};
 }
 
-/** Check the world pack's towns once, as the module loads. flat: a flat catalog object that blocks the way. */
-export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeOf: ShapeOf, flat: (id: number) => boolean): void {
+/** Check the world pack's towns once, as the module loads. flat: a flat catalog object that blocks the way; narrow: one of a single cell. */
+export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeOf: ShapeOf, flat: (id: number) => boolean,
+    narrow: (id: number) => boolean = flat): void {
   const fail = (why: string): never => { throw new RangeError('World pack towns: ' + why); };
   for (const [name, set] of Object.entries(def.tilesets ?? {})) checkMason(name, set, known, shapeOf);
   for (const [name, plan] of Object.entries(def.structures ?? {})) checkStructure(name, plan, def.tilesets);
@@ -193,9 +213,16 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
   if (sizes.size !== 1) fail('every structure must use one tile size');
   if (!whole(def.size, 8, 24)) fail('size must be 8..24 tiles');
   const buildings = def.buildings ?? {}, folk = def.folk;
-  // What a town can come by: gold from its mine, wood from its trees, food where any grows, and whatever it begins with.
-  const had = (what: Resource) => what === 'gold' || what === 'wood' || !!folk &&
-    (!!def.start?.[what] || what === 'food' && Object.values(buildings).some(b => b.grows));
+  // What a town can come by: gold from its mine, wood from its trees, food where any grows, what else lies round it,
+  // whatever it begins with, and what can be made of any of these.
+  const come = new Set<Resource>(['gold', 'wood']), makers = Object.values(buildings).flatMap(b => b.makes ? [b.makes] : []);
+  if (folk) for (const what of RESOURCES)
+    if (def.start?.[what] || what === 'food' && Object.values(buildings).some(b => b.grows) || def.deposits?.some(d => d.resource === what)) come.add(what);
+  if (folk) for (let n = -1; n < come.size;) {
+    n = come.size;
+    for (const m of makers) if (parts(m.from ?? {}).every(([what]) => come.has(what))) for (const [what] of parts(m.to ?? {})) come.add(what);
+  }
+  const had = (what: Resource) => come.has(what);
   const price = (p: Price & {hits?: number} | undefined, of: string) => {
     if (!p || !whole(p.gold ?? 0, 0, 100000) || !whole(p.wood ?? 0, 0, 100000)) fail(of + ' needs gold and wood of 0..100000');
     for (const [what, n] of Object.entries(p!)) if (isResource(what)) {
@@ -209,6 +236,21 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
   if (folk?.relief !== undefined && typeof folk.relief !== 'boolean') fail('folk relief must be true or false');
   // They wait in the middle of the town: a job out of hearing from there would never be anybody's.
   if (folk && folk.near < def.size * [...sizes][0]) fail('folk near must be at least ' + def.size * [...sizes][0] + ' cells, to hear across the town');
+  if (def.deposits !== undefined) {
+    if (!folk || !Array.isArray(def.deposits)) fail('deposits is a list, and takes folk');
+    const most = 2 * Math.floor(def.size * [...sizes][0] / patchAlong);
+    if (def.deposits.length > most) fail('deposits must be up to ' + most + ' kinds round a town of this size');
+    for (const d of def.deposits) {
+      if (!narrow(d?.object)) fail('deposits object ' + d?.object + ' must be a flat solid object of one cell');
+      if (!['stone', 'ore', 'gems', 'food'].includes(d.resource)) fail('deposits hold stone, ore, gems or food');
+      if (!whole(d.count, 1, patchMost) || !whole(d.each, 1, 1_000_000_000) || (d.again !== undefined && !(d.again >= 1 && d.again <= 86400)))
+        fail('deposits of ' + d.resource + ' need a count of 1..' + patchMost + ', each, and again of 1..86400 seconds if they grow back');
+    }
+  }
+  if (def.land !== undefined) for (const [what, p] of Object.entries(def.land)) {
+    if (what !== 'road' && what !== 'plot') fail('land has no ' + what + ', only road and plot');
+    price(p, 'land ' + what);
+  }
   for (const [id, b] of Object.entries(def.blocks ?? {})) {
     if (!shapeOf(Number(id))) fail('blocks names ' + id + ', which is no cube');
     price(b, 'block ' + id);
@@ -225,6 +267,13 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
     if (b.grows && (!whole(b.grows.each, 1, 100000) || !(b.grows.again >= 1 && b.grows.again <= 86400) || (b.grows.room !== undefined &&
         !def.structures[b.structure].levels[0].rooms?.some(r => r.includes(b.grows!.room!)))))
       fail(name + ' grows needs each, again of 1..86400 seconds, and a room of its ground floor if it names one');
+    if (b.makes) {
+      if (!folk) fail(name + ' makes something, which takes folk');
+      price(b.makes.from, name + ' makes from'); price(b.makes.to, name + ' makes to');
+      if (!total(b.makes.from) || !total(b.makes.to) || parts(b.makes.from).some(([what]) => b.makes!.to[what] || what === 'food'))
+        fail(name + ' makes some of one thing from some of another, and nothing from food');
+      if (!(b.makes.seconds >= 1 && b.makes.seconds <= 3600)) fail(name + ' makes a batch in 1..3600 seconds');
+    }
     for (const n of b.needs ?? []) if (!buildings[n]) fail(name + ' needs a missing building ' + n);
     if (b.takes && (!Array.isArray(b.takes) || !b.takes.length || new Set(b.takes).size !== b.takes.length || b.takes.some(t => !isResource(t) || !had(t))))
       fail(name + ' takes must list gold, wood or both' + (folk ? ', or what else the towns come by' : ''));
@@ -433,6 +482,43 @@ export function treeAt(def: TownsDef, site: TownSite, seed: number, x: number, z
   const gx = Math.floor(x / 3), gz = Math.floor(z / 3), roll = mix(seed, gx, gz, 0x7435) >>> 0;
   if (roll % 10 === 0 || x - gx * 3 !== (roll >>> 4) % 2 || z - gz * 3 !== (roll >>> 5) % 2) return undefined;
   return def.wood.trees[(roll >>> 8) % def.wood.trees.length];
+}
+
+/** Deposits lie in patches just outside the walls, on the two sides without a gate: cells along a side for each patch, and most in one. */
+const patchAlong = 15, patchMost = 15;
+/** The deposits round a town, and which kind each is (TownsDef deposits). They
+ * go by the site alone, so whatever order the town was built in they lie where they did,
+ * and on ground that has always been kept clear round it. good: whether somebody can stand there, and all round it. */
+export function depositsAt(def: TownsDef, site: TownSite, seed: number, good: (x: number, z: number) => boolean): (Cell & {kind: number})[] {
+  const kinds = def.deposits ?? [], out: (Cell & {kind: number})[] = [];
+  if (!kinds.length) return out;
+  const lots = [1, 3].flatMap(turn => Array.from({length: Math.floor(site.size / patchAlong)}, (_, n) => ({s: (site.front + turn) & 3, n})))
+    .map(l => ({...l, roll: mix(seed, l.s, l.n, 0x743a) >>> 0, cells: patchCells(site, seed, l.s, l.n).filter(c => good(c.x, c.z))}))
+    .sort((a, b) => a.roll - b.roll);
+  // The first with room for all a patch may hold comes before one with less: how many a game asks for moves nothing.
+  for (const [kind, d] of kinds.entries()) {
+    const best = lots.reduce((n, l, i) => l.cells.length > lots[n].cells.length ? i : n, 0);
+    const [lot] = lots.splice(best, 1);
+    out.push(...lot.cells.slice(0, d.count).map(c => ({...c, kind})));
+  }
+  return out;
+}
+/** One in every three by three cells, with a cell free all round, in a seeded order. */
+function patchCells(site: TownSite, seed: number, s: number, n: number): Cell[] {
+  const [dx, dz] = step[s];
+  return Array.from({length: patchMost}, (_, i) => {
+    const roll = mix(seed, s * 64 + n, i, 0x743b) >>> 0;
+    const along = n * patchAlong + (i % 5) * 3 + roll % 2, off = apron + 1 + Math.floor(i / 5) * 3 + (roll >>> 1) % 2;
+    const x = dx ? (dx > 0 ? site.x + site.size - 1 + off : site.x - off) : site.x + along;
+    const z = dz ? (dz > 0 ? site.z + site.size - 1 + off : site.z - off) : site.z + along;
+    return {x, z, roll: roll >>> 2};
+  }).sort((a, b) => a.roll - b.roll).map(({x, z}) => ({x, z}));
+}
+/** What the ground under a work costs (TownsDef land). */
+export function landOf(def: TownsDef, work: Work): Stock {
+  if (work.kind === 'road') return plus({}, def.land?.road ?? {}, work.cells!.length);
+  const s = def.structures[work.structure];
+  return plus({}, def.land?.plot ?? {}, s.width * s.depth);
 }
 
 // ---- The plan ----

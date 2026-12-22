@@ -1497,8 +1497,7 @@ keeps its key and changes its `creature`; the Unity adapter draws it again.
 A pack in use can turn this on. Everybody keeps their trade, homes go up as later works
 do (`former`), and who is missing from then on is raised and takes a job.
 
-Not here yet: guards and militia only stay near and fight, as soldiers at home do. Metal, stone,
-ore and gems are only what a town starts with; nothing brings in more.
+Not here yet: guards and militia only stay near and fight, as soldiers at home do.
 
 `towns-start.test.cjs` starts both towns on both coast worlds with one resident each and no
 metal. The resident takes a job, a harvest raises the next, and they fill up to all their workers and
@@ -1507,6 +1506,46 @@ its own way back. Last, everybody goes and all it had: it stays gone, and with `
 payment and a field to what has grown, and sees that only soldiers raid.
 In both, every tick accounts for all seven resources. `towns-upgrade.test.cjs` turns
 homes and jobs on in saved towns.
+
+#### Stone, ore, gems and metal
+
+With `folk`, a pack can also say what else lies round every town, what is made of it, and what
+ground costs. Each part is optional.
+
+```json
+"deposits": [
+  {"object": 731, "resource": "ore", "count": 6, "each": 200},
+  {"object": 733, "resource": "food", "count": 4, "each": 40, "again": 120}
+],
+"land": {"road": {"gold": 1}, "plot": {"gold": 2}},
+"buildings": {
+  "smelter": {"structure": "smithy", "makes": {"from": {"ore": 20, "wood": 5}, "to": {"metal": 10}, "seconds": 15}}
+}
+```
+
+- `deposits` lie in patches just outside the walls, each kind in its own, on the two sides without a
+  gate. `object` is a flat solid object of one cell, and holds `stone`, `ore`, `gems` or `food`. A worker
+  walks there, breaks off a `bite` at a time and carries it to the stores, one kind to a load. With `again`
+  a deposit grows back so many seconds after the last of it went, as a bush does; without, `each` is all
+  there ever is, and the empty deposit stays lying there. A town that builds with stone also repairs
+  with it for as long as it lives, so give that plenty or let it grow back.
+- `makes` turns one thing into another. A batch is paid for from the stores as it goes in and comes back
+  to them `seconds` later, and one is begun only while the town wants for what it makes. Nobody has to stand
+  there, as with a forge. In a ruined building the batch waits and comes out once it is repaired.
+- `land` is the price of ground: `road` for each cell of a road, `plot` for each tile a building or a piece
+  of the wall stands on. A town pays it once, whole, before it begins the work, and only with the
+  next resident's food and the next worker's pay still put by. What stands on the first day is free.
+- Any price may then name these: blocks of stone, soldiers and guards for metal, studies for gems.
+  The pack is refused if a price names something a town could never come by.
+
+Workers fetch whatever the town is shortest of for what it is building, training and learning. New kinds
+of deposit go at the end of the list, so those before them stay where they are. A pack in use can turn any
+of this on: what a town has begun is never charged for ground, and somebody standing where a
+deposit appears walks out of it. What is left in a deposit is kept in `growth`, and a batch in `training`.
+
+`towns-gather.test.cjs` starts both towns on both coast worlds with one resident and none of any of it, and
+sees them dig, smelt, and only then train guards and soldiers and learn what takes gems, with
+every tick accounting for all seven resources. `towns-gather-upgrade.test.cjs` turns it on in saved towns.
 
 ### Coast to summit: sea, mountains and distant land
 

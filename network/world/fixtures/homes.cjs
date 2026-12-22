@@ -3,6 +3,8 @@
 // their jobs. change(pack, catalog) edits the data first. coast: on the two
 // coast worlds instead, so rooms alpha and beta each stand on one. metal: what
 // they begin with of it, for guards and soldiers; without, there are only militia.
+// gather: a town that begins with none and comes by it: stone, ore, gems and
+// berries lie round it, a smelter makes ore into metal, and it pays for its ground.
 //
 // Returns the room to play in, and books(): called on every tick, it accounts
 // for every one of the seven resources against what was really dug, felled,
@@ -16,7 +18,7 @@ const ts = require('typescript')
 
 const COAST = [21, 4242]
 /** The data: two homes to live in besides the hall, and wooden clubs for whoever holds the town. */
-function homely(pack, metal) {
+function homely(pack, metal, gather, catalog) {
   const t = pack.towns
   t.buildings = {
     hall: {structure: 'hall', homes: 4}, house: {structure: 'farm', homes: 6},
@@ -30,14 +32,27 @@ function homely(pack, metal) {
       {creature: n + '-folk', role: 'folk', at: 'hall', cost: {food: 30}, seconds: 12, equipment: '', health: 2, pace: 0.8},
       {creature: n + '-worker', role: 'worker', at: 'hall', cost: {gold: 40}, seconds: 8, equipment: 'handaxe', health: 3, pace: 0.8},
       {creature: n + '-militia', role: 'militia', at: 'barracks', cost: {gold: 30, wood: 20}, seconds: 8, equipment: 'sword', health: 3, places: 4, rest: 1}]
-    // Metal is only what a town begins with, until there is a way to smelt some.
-    if (metal) town.units.push(
+    if (metal || gather) town.units.push(
       {creature: n + '-guard', role: 'guard', at: 'barracks', cost: {gold: 50, metal: 10}, seconds: 10, equipment: 'sword', health: 4, places: 2, rest: 1},
       {creature: n + '-fighter', role: 'soldier', at: 'barracks', cost: {gold: 60, metal: 20}, seconds: 10, equipment: 'sword', health: 4, share: 2, rest: 0.6})
   }
+  if (!gather) return
+  const flat = (id, height, rgb) => catalog.definitions.push({id, halfX: 0, halfZ: 0, solidHeight: height, boxes: [{width: 1, depth: 1, base: 0, height, rgb}]})
+  flat(STONE, 1.2, 1); flat(ORE, 1.2, 2); flat(GEMS, 0.8, 3); flat(BUSH, 0.9, 4)
+  t.deposits = [{object: ORE, resource: 'ore', count: 6, each: 200}, {object: BUSH, resource: 'food', count: 4, each: 40, again: 120},
+    {object: STONE, resource: 'stone', count: 5, each: 500}, {object: GEMS, resource: 'gems', count: 2, each: 40}]
+  t.buildings.smelter = {structure: 'farm', needs: ['farm'], makes: {from: {ore: 20, wood: 5}, to: {metal: 10}, seconds: 15}}
+  t.order = ['hall', 'farm', 'house', 'smelter', 'barracks', 'farm', 'house', 'ring']
+  t.land = {road: {gold: 1}, plot: {gold: 2}}
+  // Gems go into what is learnt, of which there is one thing here.
+  for (const town of t.towns) town.studies = [{name: 'charm', at: 'barracks', cost: {gold: 60, gems: 30}, seconds: 20, units: [town.name + '-fighter'], health: 1}]
+  // Its walls are of stone, and so is the hall's repair.
+  for (const b of Object.values(t.blocks)) if (b.gold) { delete b.gold; b.stone = 1 }
 }
+const copied = v => v && Object.getPrototypeOf(v) === Object.prototype ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, copied(x)])) : v
+const [STONE, ORE, GEMS, BUSH] = [730, 731, 732, 733]
 
-module.exports = function stageHomes({coast, metal, change} = {}) {
+module.exports = function stageHomes({coast, metal, gather, change} = {}) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'homes-'))
   process.on('exit', () => fs.rmSync(out, {recursive: true, force: true}))
   const {towns, catalog} = require('./towns.cjs')(out, (pack, tiles) => {
@@ -45,7 +60,7 @@ module.exports = function stageHomes({coast, metal, change} = {}) {
       pack.seeds = [...COAST, ...pack.seeds]
       pack.terrain.profile = {name: 'coast-to-summit', version: 1, seeds: COAST, view: {default: 512, max: 768}}
     }
-    homely(pack, metal); change?.(pack, tiles)
+    homely(pack, metal, gather, tiles); change?.(pack, tiles)
   })
   const names = ['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'masonry', 'towns', 'ledger', 'jobs']
   const program = ts.createProgram(names.map(f => out + '/src/' + f + '.ts'),
@@ -53,21 +68,24 @@ module.exports = function stageHomes({coast, metal, change} = {}) {
   const errors = ts.getPreEmitDiagnostics(program)
   assert.equal(errors.length, 0, ts.formatDiagnostics(errors, {getCanonicalFileName: f => f, getCurrentDirectory: () => out, getNewLine: () => '\n'}))
   program.emit()
-  const {SECTION, unpackBlocks} = require(out + '/check/masonry.js'), {blockOf, checkTowns} = require(out + '/check/towns.js')
+  const {SECTION, unpackBlocks} = require(out + '/check/masonry.js'), {blockOf, checkTowns, landOf} = require(out + '/check/towns.js')
   const {RESOURCES} = require(out + '/check/ledger.js')
   const objects = new Map(catalog.definitions.map(o => [o.id, o]))
   const shapeOf = id => { const o = objects.get(id); return o?.shape && {shape: o.shape, height: o.height ?? 1, climb: o.climb} }
-  const check = def => checkTowns(def, id => objects.has(id), shapeOf, id => !!objects.get(id) && !shapeOf(id) && objects.get(id).solidHeight > 0)
+  const flat = id => !!objects.get(id) && !shapeOf(id) && objects.get(id).solidHeight > 0
+  const check = def => checkTowns(def, id => objects.has(id), shapeOf, flat, id => flat(id) && !objects.get(id).halfX && !objects.get(id).halfZ)
 
-  /** One room, by itself: its own tables, its own clock and its own dice. */
-  function open(room, dice = 2463534242) {
+  /** One room, by itself: its own tables, its own clock and its own dice. from: another
+   * build's room, whose rows it goes on with, as a publish keeps them. */
+  function open(room, {dice = 2463534242, from} = {}) {
     const m = require('../test-module.cjs')(out), {db, api} = m
-    const w = {...m, room, clock: 1_000_000n}
+    const w = {...m, room, clock: from?.clock ?? 1_000_000n}
     let roll = dice | 0, ticks = 0
     const next = () => { roll ^= roll << 13; roll ^= roll >>> 17; roll ^= roll << 5; return (roll >>> 0) / 4294967296 }
     w.host = m.client({name: 'A', isEqual(o) { return o === this }, toHexString() { return 'c0ffeeA' }})
     w.host.timestamp.microsSinceUnixEpoch = w.clock
-    api.joinRoom(w.host, {roomId: room, intent: 'host'})
+    if (from) for (const [name, table] of Object.entries(from.db)) for (const row of table.iter()) db[name].insert(copied(row))
+    else api.joinRoom(w.host, {roomId: room, intent: 'host'})
     w.seed = db.roomSeed.roomId.find(room)?.seed ?? m.survey.seedFor(room, 0)
     w.sites = m.survey.townsOf(w.seed)
     w.run = (seconds, look = () => {}) => {
@@ -101,9 +119,12 @@ module.exports = function stageHomes({coast, metal, change} = {}) {
       assert.ok(Math.min(t.gold, t.wood, t.warGold, t.warWood) >= 0, name + ' is never in debt')
       return has
     }
+    /** How it lies: by the orders it was begun by, too. */
+    const laid = name => m.survey.townSince(w.seed, w.sites.find(s => s.name === name), (w.town(name).plan.split(':')[2] ?? '').split(',').filter(Boolean)
+      .map(p => { const [order, until] = p.split('@').map(Number); return {order, until} }))
     const plans = new Map(), blocksOf = work => { if (!plans.has(work)) plans.set(work, unpackBlocks(db.townPlan.key.find(work).blocks)); return plans.get(work) }
     const read = () => {
-      const r = {towns: {}, blocks: new Map(), training: new Map(), hiring: new Map(), folk: new Map(), felled: 0, growth: new Map()}
+      const r = {towns: {}, blocks: new Map(), training: new Map(), hiring: new Map(), folk: new Map(), felled: 0, growth: new Map(), works: new Set([...db.townWork.iter()].map(k => k.key))}
       for (const {name} of w.sites) if (w.town(name)) r.towns[name] = {row: {...w.town(name)}, has: w.stores(name)}
       for (const s of db.townBlocks.iter()) r.blocks.set(s.key, {...s})
       for (const t of db.training.iter()) r.training.set(t.key + '@' + t.until, {...t})
@@ -113,7 +134,7 @@ module.exports = function stageHomes({coast, metal, change} = {}) {
       for (const f of db.felling.iter()) r.felled += towns.wood.each - f.left
       return r
     }
-    w.ledger = {blocks: 0, raised: 0, learnt: 0, picked: 0, ticks: 0, fees: new Map()}
+    w.ledger = {blocks: 0, raised: 0, learnt: 0, picked: 0, ticks: 0, got: {}, batches: 0, land: 0, studied: 0, fees: new Map()}
     let was
     // What the test takes away itself is on nobody's books.
     w.lose = change => { change(); was = undefined }
@@ -134,7 +155,20 @@ module.exports = function stageHomes({coast, metal, change} = {}) {
             pay(name, price); L.blocks++
           }
         }
-        for (const [key, t] of now.training) if (!was.training.has(key)) {
+        // The ground of whatever was begun, once.
+        for (const key of now.works) if (!was.works.has(key) && +key.split('/')[2] >= towns.start.built) {
+          const [, name, index] = key.split('/'), price = landOf(towns, laid(name).plan.works[index])
+          pay(name, price); L.land += price.gold
+        }
+        // A batch goes in at its price, and comes out once, when its time is up.
+        const batches = r => new Map([...r.training.values()].filter(o => o.unit.startsWith('make:')).map(o => [o.key, o])), then = batches(was), here = batches(now)
+        for (const [key, o] of here) { const b = then.get(key); if (!b || b.until <= w.clock) { pay(o.town.split('/')[1], towns.buildings[o.unit.slice(5)].makes.from); L.batches++ } }
+        for (const [key, b] of then) if (b.until <= w.clock) for (const [r, n] of Object.entries(towns.buildings[b.unit.slice(5)].makes.to)) due[b.town.split('/')[1]][r] += n
+          else assert.ok(here.has(key), 'a batch is never lost')
+        for (const t of now.training.values()) if (t.unit.startsWith('study:') && ![...was.training.values()].some(o => o.key === t.key)) {
+          const name = t.town.split('/')[1]; pay(name, w.defOf(name).studies.find(s => 'study:' + s.name === t.unit).cost); L.studied++
+        }
+        for (const [key, t] of now.training) if (!was.training.has(key) && !/^(make|study|known):/.test(t.unit)) {
           const name = t.town.split('/')[1], {cost, role} = w.unit(name, t.unit)
           assert.equal(role, 'folk', 'nobody is trained out of nothing')
           // Only a pack that grants relief has somebody for whatever there is to eat.
@@ -148,10 +182,12 @@ module.exports = function stageHomes({coast, metal, change} = {}) {
           pay(name, role === 'worker' && towns.folk.relief ? least : cost); L.learnt++
         }
         for (const [key, g] of now.growth) {
-          const name = key.split('/')[1], work = db.townWork.key.find(key), each = towns.buildings[work.name].grows.each, b = was.growth.get(key)
+          const [, name, , spot] = key.split('/'), b = was.growth.get(key), lies = spot && w.sites.find(s => s.name === name).deposits.find(d => d.x + ',' + d.z === spot)
+          const {each, resource = 'food'} = spot ? towns.deposits[lies.kind] : towns.buildings[db.townWork.key.find(key).name].grows
           if (b && b.left === g.left && b.at === g.at) continue
           const had = b?.left || each
-          due[name].food += had - g.left; L.picked += had - g.left
+          due[name][resource] += had - g.left; L.got[resource] = (L.got[resource] ?? 0) + had - g.left
+          if (!spot) L.picked += had - g.left
         }
         for (const [key, f] of was.folk) if (!now.folk.has(key)) { const d = due[f.town.split('/')[1]]; d.gold -= f.gold; d.wood -= f.wood; if (f.burden.amount) d[f.burden.resource] -= f.burden.amount }
         const all = (r, name) => { const has = {...r.towns[name].has}

@@ -70,7 +70,7 @@ export interface Compiled {
 }
 
 export function compile(pack: WorldPack, known: (id: number) => boolean, shapeOf: ShapeOf = () => undefined,
-    solid: (id: number) => boolean = () => false): Compiled {
+    solid: (id: number) => boolean = () => false, narrow = solid): Compiled {
   const fail = (why: string): never => { throw new RangeError('World pack: ' + why); };
   if (pack?.format !== 1) fail('format must be 1');
   if (!Array.isArray(pack.seeds) || !pack.seeds.length || pack.seeds.length > 64 ||
@@ -155,7 +155,7 @@ export function compile(pack: WorldPack, known: (id: number) => boolean, shapeOf
   }
   if (pack.camps !== undefined) checkCamps(pack.camps, byName);
   if (pack.towns !== undefined) {
-    checkTowns(pack.towns, known, shapeOf, solid);
+    checkTowns(pack.towns, known, shapeOf, solid, narrow);
     for (const t of pack.towns.towns) if (pack.camps?.some(c => c.name === t.name)) fail('a town and a camp are both named ' + t.name);
   }
   // Rules share objects for shared children, as structures.ts expects.
