@@ -11,7 +11,7 @@ const ts=require('typescript')
 const lib={}
 new Function('require','exports',ts.transpileModule(fs.readFileSync(path.join(__dirname,'sweep.ts'),'utf8'),
   {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText)(id=>{throw Error('imports '+id)},lib)
-const {nextSide,swingSide,arcOf,checkSweep,defaultSweep,angleRight,direction,progress,sweep,crescentSpeed,crescentRange,crescentContact,crescentLeg,CRESCENT}=lib
+const {nextSide,swingSide,arcOf,checkSweep,defaultSweep,angleRight,direction,progress,sweep,crescentSpeed,crescentRange,crescentWall,crescentContact,crescentLeg,CRESCENT}=lib
 
 // Sides: start R→L, then alternate whether standing or moving any way;
 // strafing no longer picks a side.
@@ -148,6 +148,10 @@ assert.deepEqual(crescentRange(north,60,1.5,open),{range:1.5,walled:false})
 const leftWall=(dx,dz,distance)=>dx<-0.4 ? Math.min(distance,0.9) : distance
 assert.deepEqual(crescentRange(north,60,1.5,leftWall),{range:0.9,walled:true},'a wall off the left edge stops all of it')
 assert.deepEqual(crescentRange(north,40,1.5,leftWall),{range:1.5,walled:false},'a narrower arc misses it')
+// Where that wall is: the ray that met it nearest, the straightest of equals.
+assert.equal(crescentWall(north,60,1.5,open),undefined,'nothing in the way')
+{ const met=crescentWall(north,60,1.5,leftWall); assert.ok(met.x<-0.4*0.9&&met.z>0); assert(Math.abs(Math.hypot(met.x,met.z)-0.9)<1e-9) }
+{ const met=crescentWall(north,60,1.5,(dx,dz,distance)=>Math.min(distance,0.7)); assert.deepEqual([met.x,met.z],[0,0.7]) }
 // A leg meets what its front passes, nearest first, up to `left`, never what
 // is done, behind a wall, already passed or not yet reached.
 const field=[t('far',0,1.3),t('near',0,0.9),t('side',-0.5,1)]

@@ -111,6 +111,8 @@ type Session = {
   hitsWatched?: boolean;
   hitsInitial?: boolean;
   swingsQueued?: boolean;
+  // This player's row is in roomId (enter).
+  inside?: boolean;
   swingsWatched?: boolean;
   swingsInitial?: boolean;
   blocksQueued?: boolean;
@@ -138,6 +140,7 @@ const identityText = (value: unknown) => typeof value === 'string' ? value : Str
 
 function emit(session: Session) {
   if (!session.live()) return;
+  enter(session);
   const players = [...session.connection.db.playersInMyRoom.iter()].map(row => ({
     identity: identityText(row.identity), roomId: row.roomId, x: row.x, z: row.z,
     loadout: row.loadout, equipment: row.equipment, manualEquipment: row.manualEquipment,
@@ -147,6 +150,21 @@ function emit(session: Session) {
     roomId: row.roomId, x: row.x, z: row.z, health: row.health, revision: row.revision,
   }));
   session.callbacks.onSnapshot({ roomId: session.roomId, players, entities });
+}
+
+// The subscriptions are up before the join is, so a room's standing swings,
+// strikes and attacks arrive with this player's own row, as inserts. They
+// happened before it came in: the frame each stream sends for that transaction
+// (even an empty one, so the next swing is new) is initial, like a
+// subscription's first.
+function enter(session: Session) {
+  const inside = [...session.connection.db.playersInMyRoom.iter()].some(row =>
+    row.roomId === session.roomId && identityText(row.identity) === session.identity);
+  if (inside && !session.inside) {
+    session.swingsInitial = session.strikesInitial = session.attacksInitial = true;
+    emitSwings(session); emitStrikes(session); emitAttacks(session);
+  }
+  session.inside = inside;
 }
 
 // Motion rows change on every walk tick. Send one frame per committed
@@ -1125,6 +1143,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       const session = sessions.get(gameObject); if (!session) return;
       if (session.roomId === roomId) return;
       session.roomId = roomId;
+      session.inside = false;
       let applied = false, joined = false;
       const current = () => session.live() && session.ready === ready;
       const ready = (kind: 'movement' | 'action'): boolean => applied && joined && current() &&

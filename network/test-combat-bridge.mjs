@@ -1,0 +1,151 @@
+// NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/test-combat-bridge.mjs ABS_OVERLAY
+// (the overlay from tools/build-network-overlay.mjs.)
+//
+// What a game may play a sound or an effect for, through the emitted Unity
+// adapter over the world module's real join and views (in-memory tables, no
+// server). A player who joins, or comes back, gets the room's standing swings,
+// strikes and attacks in frames marked initial, so nothing already over plays
+// again; a room nobody has fought in says so too, so its first swing is new.
+// What happens after that arrives in frames that aren't.
+import assert from 'node:assert/strict'
+import {createRequire} from 'node:module'
+import {pathToFileURL} from 'node:url'
+import {join, dirname} from 'node:path'
+import {mkdtempSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {fileURLToPath} from 'node:url'
+const [overlay] = process.argv.slice(2)
+assert(overlay, 'usage: node network/test-combat-bridge.mjs OVERLAY')
+const require = createRequire(import.meta.url)
+const ts = require('typescript')
+const here = dirname(fileURLToPath(import.meta.url))
+
+// The module with the sweep fixture as its rules.
+const out = mkdtempSync(join(tmpdir(), 'combat-bridge-'))
+require('./world/stage.cjs').stage(out, {rules: join(here, 'world/fixtures/sweep-rules.ts')})
+const program = ts.createProgram(['survey', 'walk', 'items', 'impact', 'sweep', 'rules'].map(f => out + '/src/' + f + '.ts'),
+  {strict: true, skipLibCheck: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, outDir: out + '/check'})
+const errors = ts.getPreEmitDiagnostics(program)
+assert.equal(errors.length, 0, ts.formatDiagnostics(errors, {getCanonicalFileName: f => f, getCurrentDirectory: () => out, getNewLine: () => '\n'}))
+program.emit()
+const {api, client, db} = require('./world/test-module.cjs')(out)
+const {createStaticVoidSpacetimeBridge: make} =
+  await import(pathToFileURL(join(overlay, 'network/client/unity-bridge-adapter.js')))
+
+globalThis.location = {protocol: 'https:', host: 'fixture.invalid', pathname: '/fixture'}
+let micros = 1_000_000n
+const listeners = new Set()
+
+// Identities compare with isEqual and print as hex, as SpacetimeDB's do.
+const ids = {}
+const identity = name => ids[name] ??= {name, isEqual(o) { return o === this }, toHexString() { return name }}
+
+function connection(name) {
+  const ctx = client(identity(name))
+  Object.defineProperty(ctx, 'timestamp', {get: () => ({microsSinceUnixEpoch: micros})})
+  const changed = () => { for (const f of [...listeners]) f() }
+  const table = view => ({
+    iter: () => (connected ? view(ctx) : [])[Symbol.iterator](),
+    onInsert: f => listeners.add(f), onDelete: f => listeners.add(f), onUpdate: f => listeners.add(f),
+    removeOnInsert: f => listeners.delete(f), removeOnDelete: f => listeners.delete(f),
+    removeOnUpdate: f => listeners.delete(f),
+  })
+  const call = fn => args => {
+    if (!connected) return Promise.reject(new Error('not connected'))
+    try { fn(ctx, args) } catch (e) {
+      return Promise.reject(Object.assign(new Error(e.message), {name: 'SenderError'}))
+    } finally { changed() }
+    return Promise.resolve()
+  }
+  let connected = true, closed
+  // The server answers in order: the subscriptions, sent first, apply before
+  // the join commits, so the room's rows reach them as inserts.
+  const reducers = {joinRoom: async args => { await new Promise(r => setTimeout(r, 0)); return call(api.joinRoom)(args) }}
+  const conn = {
+    ctx, reducers,
+    db: {playersInMyRoom: table(api.playersInMyRoom), entityInMyRoom: table(api.entityInMyRoom),
+         motionInMyRoom: table(api.motionInMyRoom), myChunks: table(api.myChunks), myPosition: table(api.myPosition),
+         projectilesInMyRoom: table(api.projectilesInMyRoom), swingsInMyRoom: table(api.swingsInMyRoom), strikesInMyRoom: table(api.strikesInMyRoom),
+         attacksInMyRoom: table(api.attacksInMyRoom)},
+    subscriptionBuilder() {
+      let applied, ended = false
+      const b = {onApplied(f) { applied = f; return b }, onError() { return b },
+        subscribe() {
+          queueMicrotask(() => { if (connected) applied?.() })
+          return {unsubscribe() { ended = true }, isEnded: () => ended}
+        }}
+      return b
+    },
+    disconnect() {
+      if (!connected) return
+      connected = false
+      api.leave(ctx)
+      closed?.()
+    },
+  }
+  const builder = {withUri() { return builder }, withDatabaseName() { return builder },
+    withToken() { return builder }, onConnectError() { return builder },
+    onConnect(f) { builder.connected = f; return builder }, onDisconnect(f) { closed = f; return builder },
+    build() { queueMicrotask(() => builder.connected(conn, identity(name), 'fixture-only')); return conn }}
+  return {conn, builder}
+}
+
+const settle = async () => { for (let i = 0; i < 6; i++) await new Promise(r => setTimeout(r, 0)) }
+
+const streams = ['Swings', 'Strikes', 'Attacks']
+async function player(name, onlineAction) {
+  const {conn, builder} = connection(name)
+  const bridge = make({builder: () => builder})
+  const out = {conn, errors: [], frames: []}
+  const options = {gameObject: name, database: 'fixture', uri: 'wss://other.invalid', onlineAction,
+    onConnected() { bridge.joinRoom(name, 'alpha') }, onSnapshot() {}, onMotion() {}, onWindow() {},
+    onError(e) { out.errors.push(e); bridge.disconnect(name) }}
+  for (const s of streams) options['on' + s] = ({roomId, rows, initial}) => out.frames.push({s, roomId, rows, initial})
+  bridge.connect(options)
+  await settle()
+  assert.deepEqual(out.errors, [])
+  assert(db.player.identity.find(conn.ctx.sender), name + ' is in the room')
+  return out
+}
+const seqs = (p, s, initial) => p.frames.filter(f => f.s === s && f.initial === initial).flatMap(f => f.rows.map(r => r.seq ?? r.swing))
+const since = p => { p.frames.length = 0 }
+
+// One swing, whose crescent met something, and an NPC's: what each leaves behind.
+const swung = (who, seq) => {
+  const row = {identity: who.conn.ctx.sender, roomId: 'alpha', seq, side: 'rl', arc: 60, stop: 60, reason: 'end', fx: 0, fz: 1, hits: 1, weapon: 'sword'}
+  if (db.swing.identity.find(row.identity)) db.swing.identity.update(row); else db.swing.insert(row)
+  const by = row.identity.toHexString(), id = by + ':0'
+  db.strike.id.delete(id)
+  db.strike.insert({id, roomId: 'alpha', by, swing: seq, place: 0, target: 'npc:x', outcome: 'hit', x: 0, z: 1, y: 0})
+  db.attack.key.delete('npc:x')
+  db.attack.insert({key: 'npc:x', roomId: 'alpha', target: 'npc', who: 'x', seq, phase: 'strike', delay: 0n, windup: 0n, weapon: 'sword', side: 'rl', arc: 60,
+    startsAt: 0n, strikeAt: 0n, ax: 0, az: 0, strafe: 0, queued: 0, qax: 0, qaz: 0, qstrafe: 0})
+  for (const f of [...listeners]) f()
+}
+
+const host = await player('H', 'host')
+for (const s of streams) assert(host.frames.some(f => f.s === s && f.initial && !f.rows.length), 'a quiet room says there is nothing standing: ' + s)
+assert(!host.frames.some(f => !f.initial), 'and nothing new')
+since(host); swung(host, 1); await settle()
+for (const s of streams) {
+  assert.deepEqual([seqs(host, s, false), seqs(host, s, true)], [[1], []], 'the first swing is new: ' + s)
+  assert.equal(host.frames.filter(f => f.s === s).length, 1, 'one frame of each for one transaction: ' + s)
+}
+
+// Someone joins after it, someone else swings while they are there.
+const late = await player('L', 'join')
+for (const s of streams) {
+  assert.deepEqual(seqs(late, s, false), [], 'nothing old is new to a late joiner: ' + s)
+  assert.deepEqual(new Set(seqs(late, s, true)), new Set([1]), 'they are told where things stand: ' + s)
+}
+since(host); since(late); swung(host, 2); await settle()
+for (const p of [host, late]) for (const s of streams)
+  assert.deepEqual([seqs(p, s, false), seqs(p, s, true)], [[2], []], 'the next swing is new to everyone, once: ' + s)
+
+// The connection drops and comes back.
+late.conn.disconnect(); await settle()
+const back = await player('L', 'join')
+for (const s of streams) assert.deepEqual(seqs(back, s, false), [], 'nothing old is new after a reconnect: ' + s)
+since(back); swung(host, 3); await settle()
+for (const s of streams) assert.deepEqual(seqs(back, s, false), [3], 'and the next one is: ' + s)
+console.log('combat bridge: a room\'s standing swings, strikes and attacks are initial to whoever joins or comes back, and each later one is new once')

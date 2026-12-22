@@ -89,6 +89,10 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/ShotFlightCheck.exe" \
   tools/world/ShotFlightCheck.cs "$rt/ShotFlight.cs"
 "$data/MonoBleedingEdge/bin/mono" "$out/ShotFlightCheck.exe"
+# Melee as heard: one sound per swing let go and per confirmed impact, whoever swings, and nothing replayed.
+"$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/CombatEventsCheck.exe" \
+  tools/world/CombatEventsCheck.cs "$rt/CombatEvents.cs" "$rt/StaticVoidSessionContracts.cs"
+"$data/MonoBleedingEdge/bin/mono" "$out/CombatEventsCheck.exe"
 # Distant land as drawn: no cracks between tiles, no jumps when the view moves, the chunks' hole and riser.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/FarMeshCheck.exe" \
   tools/world/FarMeshCheck.cs "$rt/FarMesh.cs"
@@ -99,7 +103,7 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$out/TownBlocksCheck.exe" "$out/town-cases.txt"
 bash tools/world/prepare-demo.sh "$out/Survey" "$out/module/Frame.json"
 refs=("-r:$data/NetStandard/ref/2.1.0/netstandard.dll")
-for reference in "$data"/PlaybackEngines/WebGLSupport/Managed/UnityEngine.{CoreModule,PhysicsModule,JSONSerializeModule,InputLegacyModule,IMGUIModule}.dll; do
+for reference in "$data"/PlaybackEngines/WebGLSupport/Managed/UnityEngine.{CoreModule,PhysicsModule,AudioModule,JSONSerializeModule,InputLegacyModule,IMGUIModule}.dll; do
   refs+=("-r:$reference")
 done
 compile() {

@@ -176,6 +176,7 @@ function rest() {
   for (let i=0; i<200; i++) tick()   // past every recovery, reaction and shot
   for (const [name,c] of Object.entries(all)) { c.set({...away[name],health:20}); db.attack.key.delete(c.key); db.hitState.key.delete(c.key) }
   assert.equal(db.projectile.count()+db.crescent.count()+db.shotBy.count(),0,'every shot is cleared away')
+  for (const s of [...db.strike.iter()]) db.strike.id.delete(s.id)
   rolls.length=0
 }
 const plain=(row,...drop)=>row&&Object.fromEntries(Object.entries(row).filter(([k])=>!drop.includes(k)))
@@ -194,6 +195,7 @@ function trial(by,target,weapon,{gap,act,reaction,pose={}}) {
     const lag=target.body()
     seen.push({attack:attack&&weapon==='sword' ? {phase:attack.phase,strikeAt:since(attack.strikeAt),weapon:attack.weapon,side:attack.side,arc:attack.arc,windup:attack.windup} : undefined,
       shot:plain(shot,'id','owner','revision'), crescent:plain(crescent,'id','seq'),
+      strikes:[...db.strike.iter()].map(s=>{ assert.equal(s.by,by.key.replace(/^player:/,'')); return {...plain(s,'id','by','swing','target'),on:s.target===target.key} }),
       ready:since(by.clocks().readyAt), health:target.health(),
       reaction:hurt&&{state:hurt.state,cause:hurt.cause,duration:hurt.duration,fromX:hurt.fromX,fromZ:hurt.fromZ,until:since(hurt.until)},
       held:since(target.clocks().readyAt), down:since(target.clocks().downUntil),
@@ -224,6 +226,22 @@ for (const [weapon,how] of [['sword',swing],['bow',shoot]])
     assert.equal(first[10].at.z-how.gap,state==='stagger'?1:0,'a stagger knocks it back a cell')
     same(weapon+' '+state,runs)
   }
+
+// What it strikes is on record where it stood, once, only from the release on.
+for (const [who,by,target] of [['player',A,B],['NPC',E,T]]) {
+  const run=trial(by,target,'sword',{...swing,reaction:0.99})
+  assert.ok(run.every(t=>t.attack?.phase==='strike'||!t.strikes.length),who+': nothing while it winds up')
+  assert.deepEqual(run.at(-1).strikes.map(s=>[s.outcome,s.on,s.x,s.z]),[['hit',true,0,1]],who)
+}
+// A wall that stops the crescent is on record alike, whoever swung at it.
+{ const chunk=db.chunk.key.find('alpha:0:0'), walled=JSON.parse(chunk.payload)
+  walled.tiles=[...(walled.tiles??[]),{id:20,x:0,z:1,turns:0}]
+  db.chunk.key.update({...chunk,payload:JSON.stringify(walled)})
+  const runs=[['a player',A,B],['an NPC',E,T]].map(([who,by,target])=>[who,trial(by,target,'sword',{...swing,gap:2,reaction:0.99})])
+  db.chunk.key.update({...db.chunk.key.find('alpha:0:0'),payload:chunk.payload})
+  const last=runs[0][1].at(-1)
+  assert.deepEqual([last.health,last.strikes.map(s=>[s.outcome,s.on,s.x,Math.round(s.z*1e6)/1e6])],[20,[['wall',false,0,0.5]]],'the wall takes it')
+  same('at a wall',runs) }
 
 // A second press, or a shot before the bow is ready again, is refused alike.
 const twice=c=>{ c.shoot(...aim); c.shoot(...aim); assert.equal([...db.projectile.iter()].length,1,'one arrow at a time') }
