@@ -15,7 +15,7 @@ import {angerFor, atWar} from './towns';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, mayMend, canWalk, spot} from './character';
 import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, reachOf, wayTo, openNear, type Reach} from './camps';
-import {climb, move, run, farthest, SPRINT_START, TURN_RATE, bars, downhill, sprinted, cellOf, validInput, validAct, SPRINT, refill, held, reseat, floors, clinging, heightOf, BODY, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun} from './walk';
+import {climb, move, run, farthest, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, validInput, validAct, SPRINT, refill, held, reseat, floors, clinging, heightOf, BODY, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun} from './walk';
 import {skillsOf, UNSKILLED, type Skills} from './skills';
 import {CLEAR, type Other, Crowd, among, apart, open, other} from './bodies';
 import {type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade} from './items';
@@ -113,7 +113,7 @@ type OptionalHooks = {
   // part of its falling speed a tick beside a wall takes off (0 to 1: 0 leaves
   // the fall alone, 1 stops it; default WALLRUN_DAMPER). playerSeconds is every
   // player's skills.wallrun, as games had it before there were other skills.
-  // walljump: letting go of jump on the
+  // walljump: letting go of the run key on the
   // way out from a wall leaps off it, for a second of that time (walk.ts
   // Walljump), players and NPCs alike. Its numbers: the speeds up and straight
   // out from the wall in cells per second (up 0 to 20, out over 0 to
@@ -616,7 +616,7 @@ const hiring = table({name:'hiring', public:false}, {
 const route = table({name:'route', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), legs:t.string()
 });
-// Who sprinted lately, by character key, and until when they can't act for it
+// Who sprinted or wallran lately, by character key, and until when they can't act for it
 // (rules.ts sprint). Each sprinting tick moves the time on, so it runs out by
 // itself however the sprint ends: let go, stopped, crouched, climbing, or a
 // connection that went quiet. A row outlives its player leaving, so coming
@@ -1955,7 +1955,7 @@ function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body, others:readon
     const i = input(from, others, tick);
     if (!i) break;
     const {mx, mz, bits} = i, next = tick(mx, mz, bits);
-    if (rules.sprint && sprinted(from, next, mx, mz, bits ?? 0)) ran = true;
+    if (rules.sprint && onTheRun(from, next, mx, mz, bits ?? 0)) ran = true;
     b = {x:next.x, z:next.z, y:next.y, vy:next.vy, crouch:next.crouch, grip:next.grip ?? 0, wallran:next.wallran, kick:next.kick, pace:next.pace, way:next.way};
   }
   if (done) {
@@ -1993,12 +1993,13 @@ function part(ctx:Context, c:Actor, ticks:number, scene:Scene):boolean {
   return moved;
 }
 
-// Whether a character is sprinting or still recovering from it: it can't act.
+// Whether a character is sprinting or wallrunning, or still recovering from it:
+// it can't act.
 function winded(ctx:Context, key:string):boolean {
   if (!Number(ctx.db.sprint.count())) return false;
   return (ctx.db.sprint.key.find(key)?.until ?? 0n) > ctx.timestamp.microsSinceUnixEpoch;
 }
-// It sprinted this tick: it can't act for the recovery from now, or until the
+// It sprinted or wallran this tick: it can't act for the recovery from now, or until the
 // next tick is due when the game has none. What it had readied is dropped, a
 // buffered press with it, and its shield comes down. Shots already loosed and
 // blows already struck go on.

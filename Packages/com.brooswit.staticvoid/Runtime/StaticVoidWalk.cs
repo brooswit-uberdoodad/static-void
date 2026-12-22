@@ -434,7 +434,8 @@ namespace StaticVoid
             return mask;
         }
 
-        /// Set on every tick sprint is held while moving (walk.ts SPRINT): the
+        /// Set on every tick the run key is held while moving, and in the air
+        /// also when it isn't, for wallrunning (walk.ts SPRINT): the
         /// tick goes the game's sprint step instead of Step, on the ground and
         /// in the air. A crouched walker never sprints, and one with its hands
         /// on a wall or a ledge climbs at its usual speed.
@@ -444,6 +445,13 @@ namespace StaticVoid
         public static bool Sprinted(int gripBefore, int gripAfter, bool crouchAfter, int mx, int mz, int act)
         {
             return (act & Sprint) != 0 && (mx != 0 || mz != 0) && !crouchAfter && !Clinging(gripBefore) && !Clinging(gripAfter);
+        }
+
+        /// Whether a tick was on the run (walk.ts ran): a sprint, or one that
+        /// used wallrun time. Whoever does either can't attack for a while.
+        public static bool Ran(int gripBefore, int gripAfter, bool crouchAfter, int wallranBefore, int wallranAfter, int mx, int mz, int act)
+        {
+            return Sprinted(gripBefore, gripAfter, crouchAfter, mx, mz, act) || ((act & Sprint) != 0 && wallranAfter > wallranBefore);
         }
 
         // Building up speed (walk.ts SPRINT_START to paced): from SprintStart
@@ -755,7 +763,8 @@ namespace StaticVoid
             grip = ClimbGrip + d;
         }
 
-        /// Wallrunning (walk.ts): in the air with jump held beside a wall, a
+        /// Wallrunning (walk.ts): in the air with the run key held (Sprint)
+        /// beside a wall, whichever way it is asked to go or none, a
         /// character with free hands and time left rises under half gravity and
         /// falls with the damper on. Busy hands end it, and the chance to leap. Each such tick uses one of its ticks; standing on ground
         /// that holds it gives them all back.
@@ -843,7 +852,7 @@ namespace StaticVoid
         }
 
         /// For the view alone, which leans away from it (StaticVoidWallLean): the
-        /// wall a walker with jump held runs on, as Move goes by it. False
+        /// wall a walker with the run key held runs on, as Move goes by it. False
         /// for none: standing, climbing, mantling, hanging, out of ticks, or
         /// beside no wall. wallX and wallZ add up the ways to all it touches, so 0
         /// both between two walls.
@@ -982,10 +991,10 @@ namespace StaticVoid
                 grip = 0;
                 return;
             }
-            // Jump let go after a wallrun: a leap off the wall, or one that goes on.
+            // The run key let go after a wallrun: a leap off the wall, or one that goes on.
             var way = kicked % Kick;
             if (!hands && way == 0) kicked = 0;
-            if (kicked != 0 && way == 0 && (act & Hold) == 0 && wallrun.Ticks - wallran > WalljumpTicks)
+            if (kicked != 0 && way == 0 && (act & Sprint) == 0 && wallrun.Ticks - wallran > WalljumpTicks)
             {
                 way = Leaps(columns, x, z, y, h, mx, mz, wallrun.Wall);
                 if (way != 0) { wallran += WalljumpTicks; vy = Math.Max(vy, wallrun.LeapUp); kicked = Kick * wallrun.LeapPush + way; }
@@ -1030,9 +1039,9 @@ namespace StaticVoid
             }
             else way = 0;
             // What is left of the leap, or of the time to let go in.
-            kicked = way != 0 || ((act & Hold) != 0 && kicked % Kick == 0) ? Math.Max(0, kicked - Kick) : 0;
+            kicked = way != 0 || ((act & Sprint) != 0 && kicked % Kick == 0) ? Math.Max(0, kicked - Kick) : 0;
             if (kicked < Kick) kicked = 0;
-            if (wallrun != null && hands && falling && (act & Hold) != 0 && wallran < wallrun.Ticks && Flanked(columns, x, z, y, h, wallrun.Wall))
+            if (wallrun != null && hands && falling && (act & Sprint) != 0 && wallran < wallrun.Ticks && Flanked(columns, x, z, y, h, wallrun.Wall))
             {
                 wallran++;
                 if (wallrun.LeapPush > 0) kicked = Kick * (1 + wallrun.LeapGrace);

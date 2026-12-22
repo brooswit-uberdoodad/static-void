@@ -273,75 +273,81 @@ chunks loaded around the room's players.
   or somebody. So nobody goes through at speed what stops a walk, and a sprint of
   one step is what it was before.
 * `recoveryMicros` is how long a character recovers after its last sprinting
-  tick, however fast it was. A character sprints on every
-  `stepIntent` tick that has act 8 and an input, on the ground or in the air
-  and in any direction; crouched it crawls and on a wall or ledge it climbs as
-  usual. While it sprints and until it has recovered, the server refuses its
-  swings, shots, bashes, kicks, work, primary action and raised shield. A
-  refused one is never kept for later. Starting to sprint drops an attack that is
-  winding up or buffered and lowers a raised shield; a shot already loosed
-  flies on. It ends with the last tick however that came about (key up,
-  standing still, a lost connection), and leaving and coming back doesn't
-  shorten it. Players and NPCs are the same here: an NPC sprints when its AI
-  asks for a walk with that bit, and none does yet. Who sprinted is in the private
-  `sprint` table, and how fast and which way in the private table `rush`; view
-  `sprint_rules` gives every client the speed (the one it starts at, where it
-  builds up) and the recovery, or no row in a game without the hook, where act 8
-  walks. `sprint_skills` adds the player's three skills and `turnRate` where it
-  builds up, and `my_sprint` a player's own speed and way. A client from before
-  those two predicts one speed and is corrected; a server from before them gives
-  one speed. `sprint.test.cjs` and `rush.test.cjs` cover it, and `WalkParity`
-  runs their cases through `StaticVoidWalk` and `StaticVoidBodies.Run`.
+  tick, however fast it was. A character sprints on every `stepIntent` tick that
+  has act 8 and an input, on the ground or in the air and in any direction;
+  crouched it crawls and on a wall or ledge it climbs as usual. While it sprints
+  and until it has recovered, the server refuses its swings, shots, bashes,
+  kicks, work, primary action and raised shield. A refused one is never kept for
+  later. Starting to sprint drops an attack that is winding up or buffered and
+  lowers a raised shield; a shot already loosed flies on. It ends with the last
+  tick however that came about (key up, standing still, a lost connection), and
+  leaving and coming back doesn't shorten it. A tick that wallruns (below)
+  counts as one for all of this, also with no input or crouched, though it
+  builds up no speed then. Players and NPCs are the same here: an NPC sprints
+  when its AI asks for a walk with that bit, and none does yet. Who sprinted is
+  in the private `sprint` table, and how fast and which way in the private table
+  `rush`; view `sprint_rules` gives every client the speed (the one it starts
+  at, where it builds up) and the recovery, or no row in a game without the
+  hook, where act 8 walks. `sprint_skills` adds the player's three skills and
+  `turnRate` where it builds up, and `my_sprint` a player's own speed and way. A
+  client from before those two predicts one speed and is corrected; a server
+  from before them gives one speed. `sprint.test.cjs` and `rush.test.cjs` cover
+  it, and `WalkParity` runs their cases through `StaticVoidWalk` and
+  `StaticVoidBodies.Run`.
 * Wallrunning is the game's optional `wallrun` hook, `{playerSeconds, damper,
   walljump}`: how long a player can do it for (0 to 60, 0 not at all) and the
   part of its falling speed that a tick beside a wall takes off (0 to 1, default
-  .2, which settles at about 4 cells/s). The seconds are the
-  character's `wallrun` skill (above), a player's or an NPC's, and one rule in
-  `walk.ts` (`move`) reads it. In the air, on a
-  `stepIntent` tick with jump held (act 4) and a wall within 1/16 of a cell of
-  its side, a character with both hands free and time left rises under half the
-  gravity, or falls with the damper on, and has used one tick of its time.
-  Letting go of jump, or leaving the wall, stops the count and never gives any
-  back, nor does touching a wall; standing on ground that holds it gives back
-  all of it. Free hands are those a ledge takes (below): no weapon or shield
-  drawn, for an NPC none in hand. Drawing one on the way is not refused, as it
-  is on a ledge, but ends the run with the next tick and leaves the time it has;
-  put away again, it goes on. A wall is a tower's or town's cube at the height
-  of the body, or a solid tile whose top is over the feet: not the world's edge,
-  deep water, an unloaded chunk or another character. Nothing pushes the walker
-  up or toward the wall, and mantling, climbing and hanging go first. A held
-  jump of 1.22 cells comes to 2.27 beside a wall, so that jump reaches a ledge
-  one cube higher than the mantle does below. No NPC's AI holds jump in the air
-  yet; one that is given such an intent wallruns like a player. The ticks used
-  are in the private table `wallrun` while there are any, and `my_wallrun` gives
-  a player its own. `wallrun_rules` gives every client the players' two numbers,
-  or no row in a game without it. Coming into a room, also after a lost
-  connection, puts a player on the ground, with all its time. `wallrun.test.cjs`
-  covers it, and `WalkParity` runs its cases through `StaticVoidWalk.Move`, by
-  which the client predicts it.
+  .2, which settles at about 4 cells/s). The seconds are the character's
+  `wallrun` skill (above), a player's or an NPC's, and one rule in `walk.ts`
+  (`move`) reads it. In the air, on a `stepIntent` tick with the run key held
+  (act 8, the bit a sprint goes by) and a wall within 1/16 of a cell of its
+  side, whichever way it is asked to go or none, crouched or not, sprinting
+  before or not, a character with both hands free and time left rises under half
+  the gravity, or falls with the damper on, and has used one tick of its time.
+  Letting go of the key, or leaving the wall, stops the count and never gives
+  any back, nor does touching a wall; standing on ground that holds it gives
+  back all of it. Free hands are those a ledge takes (below): no weapon or
+  shield drawn, for an NPC none in hand. Drawing one on the way is not refused,
+  as it is on a ledge, but ends the run with the next tick and leaves the time
+  it has; put away again, it goes on. A wall is a tower's or town's cube at the
+  height of the body, or a solid tile whose top is over the feet: not the
+  world's edge, deep water, an unloaded chunk or another character. Nothing
+  pushes the walker up or toward the wall, and mantling, climbing and hanging go
+  first: those are jump's (act 4), which has no part in this. A jump of 1.22
+  cells comes to 2.27 beside a wall with the key held, so with jump held as well
+  it reaches a ledge one cube higher than the mantle does below. A sprint goes
+  on along the wall as on the ground; one of several steps a tick uses one tick
+  of the time. No NPC's AI holds it in the air yet; one that is given such an
+  intent wallruns like a player. The ticks used are in the private table
+  `wallrun` while there are any, and `my_wallrun` gives a player its own.
+  `wallrun_rules` gives every client the players' two numbers, or no row in a
+  game without it. Coming into a room, also after a lost connection, puts a
+  player on the ground, with all its time. `wallrun.test.cjs` covers it, and
+  `WalkParity` runs its cases through `StaticVoidWalk.Move`, by which the client
+  predicts it.
 * `walljump` in that hook, `{up, out, push, grace}`, adds a leap off the wall;
-  without it there is none. A character in the air that lets go of jump during a
-  wallrun, or up to `grace` seconds after its last tick of one (default .15, as
-  moving away leaves the wall's reach in a tick), while it moves away from a
-  wall beside it and toward none, and has more than a second of wallrun left,
-  uses exactly one second and leaves at `up` cells/s (default 7.5, a jump's) and
-  at `out` cells/s (6) straight out from that wall, whichever way it was
-  heading, for `push` seconds (.3) or until something stops it. Then its keys
-  steer it again. Beside a wall means in the next cell, at the height of the
-  body, by the same walls as wallrunning. Moving at all toward any of them is no
-  leap, and moving away by less than about 14 degrees off a wall's line is only
-  along it. In a corner, away from both, it leaps off the one it leaves the
+  without it there is none. A character in the air that lets go of the run key
+  during a wallrun, or up to `grace` seconds after its last tick of one (default
+  .15, as moving away leaves the wall's reach in a tick), while it moves away
+  from a wall beside it and toward none, and has more than a second of wallrun
+  left, uses exactly one second and leaves at `up` cells/s (default 7.5, a
+  jump's) and at `out` cells/s (6) straight out from that wall, whichever way it
+  was heading, for `push` seconds (.3) or until something stops it. Then its
+  keys steer it again. Beside a wall means in the next cell, at the height of
+  the body, by the same walls as wallrunning. Moving at all toward any of them
+  is no leap, and moving away by less than about 14 degrees off a wall's line is
+  only along it. In a corner, away from both, it leaps off the one it leaves the
   faster, and off the one on x if that is even; where walls face each other a
   cell apart, away from one is toward the other, so there is no leap. When any
-  of this fails, letting go is what it was: it stops the count. One wallrun
-  gives one chance, taken or not, and only the ground gives time back. Drawing a
-  weapon or shield loses the chance, and holstering it again doesn't bring it
-  back; a leap already made goes on. A leap turns round nobody: with somebody in
-  its way it goes up alone, for the same second. Players and NPCs have the same
-  numbers. The private table `walljump` has a character's chance or leap while
-  there is one, `my_walljump` a player's own and `walljump_rules` the numbers,
-  which clients from before it don't ask for. The same test and parity cases
-  cover it.
+  of this fails, letting go is what it was: it stops the count. Letting go of
+  jump with the run key held is nothing. One wallrun gives one chance, taken or
+  not, and only the ground gives time back. Drawing a weapon or shield loses the
+  chance, and holstering it again doesn't bring it back; a leap already made
+  goes on. A leap turns round nobody: with somebody in its way it goes up alone,
+  for the same second. Players and NPCs have the same numbers. The private table
+  `walljump` has a character's chance or leap while there is one, `my_walljump`
+  a player's own and `walljump_rules` the numbers, which clients from before it
+  don't ask for. The same test and parity cases cover it.
 * The first-person view leans away from the wall of a wallrun while it goes on:
   `wallLean` degrees (11, 0 for none) with the wall square beside, less the more
   it is ahead or behind, eased over about `wallLeanSeconds` (.3), both on
@@ -693,7 +699,7 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   living players and NPCs, where the server last had them. Other players are
   drawn 100 ms behind their motion rows.
 * Jump and crouch: `stepIntent({sequence,mx,mz,act})` is the same tick with
-  an action byte (1 = jump, 2 = crouch, 4 = jump held, 8 = sprint;
+  an action byte (1 = jump, 2 = crouch, 4 = jump held, 8 = sprint and wallrun;
   anything else is refused). A grounded,
   standing walker that sends jump leaves the floor at 7.5 cells/s under 20
   cells/s² gravity (falls capped at 20 cells/s), so the feet top out about
@@ -709,14 +715,16 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   unchanged and still moves a standing walker; sent while crouched or in the
   air it is a tick with no action (stand up when there's room, keep falling).
   The Unity client predicts this with `StaticVoidWalk.Move` (Space jumps,
-  Left Ctrl or C crouches, either Shift sprints) and `WalkParity` checks it against `walk.ts move`
+  Left Ctrl or C crouches, either Shift sprints and wallruns) and `WalkParity`
+  checks it against `walk.ts move`
   over the cases in `jump.test.cjs` and wandering ticks in the real tower.
 * Mantle: in the air, holding jump (act 4, sent every tick it is held) while
   pushing into a tower wall pulls the walker up onto the ledge, if the top is
   at most 2 cells over its feet, its hands are free (no weapon drawn; the
   stance row's `hands_free`), it isn't crouched, and the standing body fits
   on the ledge and on the way up. With the jump's 1.22 that reaches a
-  three-cube wall and never a four-cube one (a wallrun, above, reaches that). It never happens without holding
+  three-cube wall and never a four-cube one (a wallrun, above, with jump held too,
+  reaches that). It never happens without holding
   jump while rising, and never from the ground (falling past a ledge catches
   it and hangs instead, below). The walker rises at 5 cells/s to the top,
   then steps across at walking speed to stand just past the edge, ignoring
