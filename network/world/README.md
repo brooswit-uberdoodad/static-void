@@ -355,6 +355,22 @@ chunks loaded around the room's players.
   (`StaticVoidWallLean.cs`), taken off again before anything is worked out from
   the view, and the server knows nothing of it. It ends with the wallrun, so
   also when a weapon or shield is drawn. `network/input-test` covers it.
+* Hands go where they hold on, again for the picture alone
+  (`StaticVoidHands.cs`): the one nearest the wall of a wallrun is put down on
+  that wall, and both on the edge of a ledge while a character hangs from it and
+  until it is drawn standing on top. A hand that is down stays on that spot of
+  the world. On a wall it is lifted, carried over and put down again further on
+  about every half cell; on a ledge it never moves. The arms, the lean and the
+  bend over the ledge are worked out on the rig after its clips, for other
+  players' characters (`StaticVoidCharacterDriver`) and a player's own arms
+  (`StaticVoidViewModel`), and ease away within an eighth of a second when the
+  hands are no longer free, a knockdown comes (`StaticVoidKnockdowns`: the last
+  row still says they grip), or whatever held them ends. Where the hands go is
+  read off the same rows and rules as the walking: `StaticVoidWalk.Walls` and
+  `Edged`, and `Riding` for others' wallruns, which their rows show only by how
+  slowly they fall. NPCs' hands aren't posed yet: what clients see of an NPC has
+  no grip or vertical speed. `tools/world/HandPoseCheck.cs` runs real ticks of
+  the walk with a rig of a player's measures.
 * View `hit_states_in_my_room`: each target's latest reaction in the room
   (`target` creature or player, `who`, `by`, `state`, `cause`, a `seq` that
   goes up with each new reaction or shove, its `duration` and where the hit
