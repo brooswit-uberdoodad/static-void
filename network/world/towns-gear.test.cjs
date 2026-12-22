@@ -71,6 +71,16 @@ const long = lie('longbow', at.x, at.z + 2)
 run(40)
 assert.ok(soldiers('archer').some(f => held(f).id === long), 'and takes a better one')
 
+// A hand's breadth too far, from where one stands about in its cell, cornerwise: it takes the step.
+{
+  const f = soldiers('fighter')[0], b = db.npcBody.key.find(f.key), x = Math.round(b.x), z = Math.round(b.z)
+  for (const o of soldiers('fighter')) if (o.key !== f.key) db.npc.key.update({...db.npc.key.find(o.key), health: 0})
+  db.npcBody.key.update({...b, x: x - 0.09, z: z - 0.09}); db.npc.key.update({...db.npc.key.find(f.key), x, z})
+  const blade = lie('katana', x + 1, z + 1)
+  run(15); assert.equal(item(blade).owner, 'npc:' + f.key, 'taken from the next cell')
+  for (let s = 0; s < 60 && soldiers('fighter').length < 3; s++) run(1)
+}
+
 // Out of reach: they look now and then, and go on standing guard.
 const far = lie('handaxe', at.x + 400, at.z), before = soldiers('fighter').length
 run(10)
