@@ -10,7 +10,7 @@ import {type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, h
 import {type Shot, type Target, type Vec, checkShot, aimOf, fly, flightTime, space, terrain, eyeOf, MUZZLE} from './arrow';
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type State,
   checkOdds, checkDurations, checkBash, ratio, roll, apply, active, knocksBack, putsDown, bashKind, inFront, awayStep} from './impact';
-import {type SweepRules, type SweepTarget, checkSweep, nextSide, arcOf, crescentRange, crescentSpeed, crescentLeg, CRESCENT} from './sweep';
+import {type SweepRules, type SweepTarget, checkSweep, swingSide, arcOf, crescentRange, crescentSpeed, crescentLeg, CRESCENT} from './sweep';
 import * as gameRules from './rules';
 import type {Cell, Ground} from './rules';
 
@@ -1543,7 +1543,7 @@ function begin(ctx:Context, actor:Player, weapon:string, lastSeq:number, startsA
   const strikeAt = startsAt + windupMicros;
   writeAttack(ctx, {key:playerKey(actor.identity), roomId:actor.roomId, target:'player', who:hexOf(actor.identity),
     seq:(lastSeq + 1)>>>0, phase:'release', delay:0n, windup:windupMicros, weapon,
-    side:nextSide(last && last.roomId===actor.roomId ? last.side : '', strafe), arc:arcOf(sweepRules, hand?.cleave ?? 0),
+    side:swingSide(sweepRules, last && last.roomId===actor.roomId ? last.side : ''), arc:arcOf(sweepRules, hand?.cleave ?? 0),
     startsAt, strikeAt, ax, az, strafe, queued:0, qax:0, qaz:0, qstrafe:0});
   if (strikeAt <= ctx.timestamp.microsSinceUnixEpoch) strikeDue(ctx, ctx.db.attack.key.find(playerKey(actor.identity))!);
   else tickAttacks(ctx, actor.roomId);
@@ -1648,7 +1648,7 @@ function swingNow(ctx:Context, actor:Player, lease:Explorer, weapon:string, ax:n
   const chest = feet + (m?.crouch ? CROUCH : BODY) * CHEST;
   const {range, walled} = crescentRange(facing, arc, sweepRules.reach, clearFrom(world, at, chest), sweepRules.step);
   const last = ctx.db.swing.identity.find(actor.identity);
-  const side = nextSide(last && last.roomId===roomId ? last.side : '');
+  const side = swingSide(sweepRules, last && last.roomId===roomId ? last.side : '');
   const seq = ((last?.seq ?? 0) + 1)>>>0;
   const value = {identity:actor.identity, roomId, seq, side, arc, stop:arc, reason:'', fx:facing.x, fz:facing.z, hits:0, weapon};
   if (last) ctx.db.swing.identity.update(value); else ctx.db.swing.insert(value);
