@@ -11,7 +11,7 @@ import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {pathToFileURL, fileURLToPath} from 'node:url'
 import {join, dirname} from 'node:path'
-import {mkdtempSync, rmSync} from 'node:fs'
+import {mkdtempSync, readFileSync, rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 const [overlay] = process.argv.slice(2)
 assert(overlay, 'usage: node network/test-towns-bridge.mjs OVERLAY')
@@ -31,6 +31,14 @@ const {api, client, timer, db, survey} = require('./world/test-module.cjs')(out)
 const {unpackBlocks} = require(join(out, 'check/masonry.js'))
 const {createStaticVoidSpacetimeBridge: make} =
   await import(pathToFileURL(join(overlay, 'network/client/unity-bridge-adapter.js')))
+
+// The connection's tables, under the names the generated client really gives
+// them (a view's export, not its SQL name): a cast in the adapter hides a wrong
+// one from the compiler, and a name made up here would hide it from this test.
+const generated = [...readFileSync(join(overlay, 'network/client/index.js'), 'utf8')
+  .matchAll(/(\w+):\s*__table\(\{\s*name:\s*['"](\w+)['"]/g)].map(([, property, name]) => ({property, name}))
+assert(generated.some(t => t.name === 'distant_works'), 'the generated client has the distant_works view')
+for (const t of generated) assert.equal(typeof api[t.property], 'function', 'the module exports the view behind ' + t.property)
 
 globalThis.location = {protocol: 'https:', host: 'fixture.invalid', pathname: '/fixture'}
 const listeners = new Set(), subscriptions = []
@@ -55,7 +63,7 @@ function connection(name) {
   }}
   const conn = {
     ctx, reducers,
-    db: Object.fromEntries(Object.keys(api).filter(v => /InMyRoom$|InMyWindow$|^my[A-Z]|^distantWorks$/.test(v)).map(v => [v, table(api[v])])),
+    db: Object.fromEntries(generated.filter(t => /_in_my_room$|_in_my_window$|^my_|^distant_works$/.test(t.name)).map(t => [t.property, table(api[t.property])])),
     subscriptionBuilder() {
       let applied, ended = false
       const b = {onApplied(f) { applied = f; return b }, onError() { return b },
