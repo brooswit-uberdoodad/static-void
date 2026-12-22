@@ -1092,6 +1092,16 @@ be hurt and mended. But nobody trains it, it eats nothing, counts neither as a s
 for a raid's `size` nor in `towns_in_my_room`, keeps no watch and takes no gear; and
 when its time is up it is gone, with nothing left behind.
 
+**Those who raise the fallen.** With `fallen` in it, `calls: {creature, most, fallen}`,
+the called one comes only where somebody fell: up to 8 cells from who calls, no more than
+`fallen` seconds ago (1 to 120), with no wall between and a living foe near, on the spot
+or one beside it. It may have been one of a town or a camp, on either side, but no player
+and nobody who was called, and each who fell is good for one. A healer may call this way and no
+other, and does it before they mend; so may a soldier. The rest is as above: `stays`,
+`most` and nothing to pay. While a town has such units the server remembers where people
+fell for as long as the longest `fallen`, in rows of its private `training` table.
+`towns-raise.test.cjs` checks it.
+
 **Siege.** The game's optional `breaks` rule, `{KIND: {blows, burst?}}`, names the
 kinds of shot that break a town's blocks: each block within `burst` cells (0 to 3) of
 where one lands takes that many `blows` (1 to 35), or with no `burst` the one it hit.

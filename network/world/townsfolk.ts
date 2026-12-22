@@ -17,7 +17,8 @@
 //             whose shot breaks walls (rules.ts breaks) shell the rival's
 //             buildings from a distance on a raid, and run after nobody.
 //             Some call up a fighter of another kind when a foe is near
-//             (towns.ts calls): it fights beside them until its time is up
+//             (towns.ts calls): it fights beside them until its time is up.
+//             Some, and healers too, raise one where somebody fell
 //   healers   go to whoever of their town is hurt and mend them with what they
 //             hold, a shot like any other but for what it does. They fight
 //             nobody. One stays at home for the workers, by the place they
@@ -98,6 +99,7 @@ const NEAR = 72;                 // cells from a player that count as near
 const SIGHT = 14;                // cells a soldier notices a foe at
 const HEARS = 24;                // and one waiting upstairs, until they are seen to
 const TENDS = 28;                // and a healer on the march somebody hurt
+const RAISES = 8;                // and who fell, for one who raises them
 const WATCH = 32;                // and one on watch, from up there, if what it holds carries that far
 const EYE = BODY * 0.9;
 const STALL = 3_000_000n;       // without getting anywhere, before looking for another way
@@ -109,6 +111,7 @@ export const strokes = (feet: number, height = BODY) => [feet + height * 0.85, f
 const LOOKS = 9000;              // places looked at for ways in one turn, all towns together, before the rest wait
 const FORGE = 'forge:';          // a training row that is a piece of work at a smith's, its key the work's and this after it
 const CALLED = 'called:';        // or somebody called up, until when they stay: who called them after this, its key the town's, /called/ and their number
+const FELL = 'fell:';            // or where somebody fell, x,z,y after this, for as long as they may be raised (towns.ts calls): its key theirs, of no town
 const STUDY = 'study:';          // or something the town is learning, its name after this, its key the town's, /study/ and the name
 const KNOWN = 'known:';          // which stays, as this, once it has been learnt
 const npcKey = (key: string) => 'npc:' + key;
@@ -845,29 +848,65 @@ export function townsfolk(h: Hooks) {
   const calledBy = (ctx: Context, f: Folk) => [...ctx.db.training.iter()].filter(r => r.town === f.town && r.unit === CALLED + f.key).length;
   /** Near enough to call somebody up against: in sight, and their feet about as high. */
   const against = (foe: Target, me: Target) => Math.hypot(foe.x - me.x, foe.z - me.z) <= SIGHT && Math.abs(foe.y - me.y) <= 2;
-  /** Call one up, on open ground beside them with nothing between; where, or
-   * nothing if no living foe of theirs is near, there is no such place or they
-   * have called all they may. */
+  /** How long the longest-minded of those who raise the fallen may take over it, in seconds. */
+  const lies = Math.max(0, ...towns?.towns.flatMap(t => t.units.map(u => u.calls?.fallen ?? 0)) ?? []);
+  /** Somebody has fallen: kept in mind where, while there may be one who raises them. Nobody who was called rises again. */
+  function fell(ctx: Context, c: Actor) {
+    const id = c.key.slice(npcKey('').length), f = ctx.db.folk.key.find(id), town = f && ctx.db.town.key.find(f.town);
+    if (!lies || c.kind !== 'npc' || !c.body || (town && guestOf(town, f!.unit))) return;
+    const key = id + '/fell', {x, z, y} = c.body;
+    ctx.db.training.key.delete(key);
+    ctx.db.training.insert({key, roomId: c.roomId, town: '', unit: FELL + [x, z, y].join(), until: ctx.timestamp.microsSinceUnixEpoch + micros(lies)});
+  }
+  /** Where somebody fell lately enough and near enough for one of them to raise, the nearest first. */
+  function fallenBy(ctx: Context, roomId: string, b: Node, within: number): (Node & {key: string})[] {
+    const now = ctx.timestamp.microsSinceUnixEpoch, off = (p: Node) => Math.hypot(p.x - b.x, p.z - b.z);
+    return [...ctx.db.training.iter()].flatMap(r => {
+      if (r.roomId !== roomId || !r.unit.startsWith(FELL) || now >= r.until - micros(lies - within)) return [];
+      const [x, z, y] = r.unit.slice(FELL.length).split(',').map(Number);
+      return off({x, z, y}) <= RAISES ? [{x, z, y, key: r.key}] : [];
+    }).sort((p, q) => off(p) - off(q) || (p.key < q.key ? -1 : 1));
+  }
+  /** Call one up: on open ground beside them with nothing between, or right
+   * by where somebody fell, if that is how they call. Where, or nothing if no
+   * living foe of theirs is near, there is no such place or they have called
+   * all they may. */
   function call(ctx: Context, c: Actor & {body: Body}, f: Folk, town: Town, scene: Scene): Node | undefined {
     const calls = unitOf(town, f.unit)?.calls, def = calls && defOf(town).called?.find(u => u.creature === calls.creature), b = c.body;
     if (!def || b.vy || b.grip || calledBy(ctx, f) >= calls!.most) return undefined;
+    const graves = calls!.fallen ? fallenBy(ctx, c.roomId, b, calls!.fallen) : undefined;
+    if (graves && !graves.length) return undefined;
     const ground: Ground = {columns: scene.columns, solid: scene.solid}, feud = h.feudIn(ctx, c.roomId);
     // Feet by the heights of the world, as targets have them: a body's own y counts from the ground where the land has no blocks.
     const feet = (p: Node) => h.targetOf(scene.world, {...c, ...p, body: {...b, ...p}}).y, me = h.targetOf(scene.world, c);
     const alive = h.charactersIn(ctx, c.roomId).filter(o => o.health), taken = alive.map(o => h.targetOf(scene.world, o));
     if (!alive.some((o, i) => relation(c as Character, o, feud) === 'foe' && against(taken[i], me))) return undefined;
-    const spots: Node[] = [];
-    for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
-      const x = cellOf(b.x) + dx, z = cellOf(b.z) + dz, y = standAt(ground, x, z, b.y);
-      if (y === undefined || Math.abs(y - b.y) > 0.6) continue;
-      const low = feet({x, z, y});
-      if (taken.some(o => Math.hypot(o.x - x, o.z - z) < 1 && Math.abs(o.y - low) < BODY)) continue;
-      const d = Math.hypot(x - b.x, z - b.z), n = Math.ceil(d * 4);
-      if (![0.7, BODY * 0.9].some(up => Array.from({length: n}, (_, i) => (i + 1) / n).some(s => scene.world.solid(b.x + (x - b.x) * s, Math.max(me.y, low) + up, b.z + (z - b.z) * s)))) spots.push({x, z, y});
+    /** Standing room for one more within `cells` of there, with nothing between it and who calls. */
+    const room = (by: Node, cells: number, fits: (y: number, low: number) => boolean) => {
+      const spots: Node[] = [];
+      for (let dx = -cells; dx <= cells; dx++) for (let dz = -cells; dz <= cells; dz++) {
+        const x = cellOf(by.x) + dx, z = cellOf(by.z) + dz, y = standAt(ground, x, z, by.y);
+        if (y === undefined) continue;
+        const low = feet({x, z, y});
+        if (!fits(y, low) || taken.some(o => Math.hypot(o.x - x, o.z - z) < 1 && Math.abs(o.y - low) < BODY)) continue;
+        const d = Math.hypot(x - b.x, z - b.z), n = Math.ceil(d * 4);
+        // Beside them it is level enough; further off the look goes down or up to there.
+        const from = graves ? me.y : Math.max(me.y, low), to = graves ? low : from;
+        if (![0.7, BODY * 0.9].some(up => Array.from({length: n}, (_, i) => (i + 1) / n).some(s => scene.world.solid(b.x + (x - b.x) * s, from + (to - from) * s + up, b.z + (z - b.z) * s)))) spots.push({x, z, y});
+      }
+      return spots;
+    };
+    let at: Node | undefined;
+    if (graves) for (const g of graves) {
+      const down = feet(g), off = (p: Node) => Math.hypot(p.x - g.x, p.z - g.z);
+      if (Math.abs(down - me.y) > 4) continue; // they may have fallen in a jump, and lie lower
+      at = room(g, 1, (_, low) => low <= down + 0.6 && low >= down - 2.5 && Math.abs(low - me.y) <= 2).sort((p, q) => off(p) - off(q) || p.x - q.x || p.z - q.z)[0];
+      if (at) { ctx.db.training.key.delete(g.key); break; }
+    } else {
+      // In front of them, towards whoever they are at.
+      const ahead = (p: Node) => (p.x - b.x) * f.fx + (p.z - b.z) * f.fz - Math.abs(Math.hypot(p.x - b.x, p.z - b.z) - 1.5);
+      at = room(b, 2, y => Math.abs(y - b.y) <= 0.6).sort((p, q) => ahead(q) - ahead(p) || p.x - q.x || p.z - q.z)[0];
     }
-    // In front of them, towards whoever they are at.
-    const ahead = (p: Node) => (p.x - b.x) * f.fx + (p.z - b.z) * f.fz - Math.abs(Math.hypot(p.x - b.x, p.z - b.z) - 1.5);
-    const at = spots.sort((p, q) => ahead(q) - ahead(p) || p.x - q.x || p.z - q.z)[0];
     if (!at) return undefined;
     const n = town.born + 1, now = ctx.timestamp.microsSinceUnixEpoch;
     settle(ctx, town, guestOf(town, def.creature)!, at, f.raid);
@@ -877,6 +916,7 @@ export function townsfolk(h: Hooks) {
   }
   /** Gone, whose time is up. */
   function dismiss(ctx: Context, roomId: string, now: bigint) {
+    for (const r of [...ctx.db.training.iter()]) if (r.roomId === roomId && r.unit.startsWith(FELL) && now >= r.until) ctx.db.training.key.delete(r.key);
     for (const r of [...ctx.db.training.iter()]) if (r.roomId === roomId && r.unit.startsWith(CALLED) && now >= r.until) {
       ctx.db.training.key.delete(r.key);
       const town = ctx.db.town.key.find(r.town), key = town && roomId + '/' + spawnOf(town, Number(r.key.split('/').pop()));
@@ -928,8 +968,19 @@ export function townsfolk(h: Hooks) {
     }
     const me: Me = {t, c, town, here, unit, ticks, get f() { return f; }, save};
 
-    // A healer has no use for a foe: whoever of their own is hurt comes first.
+    /** Call somebody up against a foe near by, if they may. */
+    const summon = (foe?: Target) => {
+      if (!foe || !unit.calls || now < c.readyAt || !against(foe, h.targetOf(scene.world, c)) || calledBy(ctx, f) >= unit.calls.most) return false;
+      const d = Math.hypot(foe.x - c.body!.x, foe.z - c.body!.z) || 1;
+      save({fx: (foe.x - c.body!.x) / d, fz: (foe.z - c.body!.z) / d, legAt: now, ...unit.role === 'soldier' && {foe: foe.key}});
+      h.perform(ctx, c, {act: 'work', task: {on: 'call'}}, scene);
+      return ctx.db.npcBody.key.find(f.key)!.readyAt > now;
+    };
+
+    // A healer has no use for a foe but to raise the fallen against them: after
+    // that whoever of their own is hurt comes first.
     if (unit.role === 'healer') {
+      if (unit.calls?.fallen && fallenBy(ctx, t.roomId, c.body, unit.calls.fallen).length && summon(nearestFoe(t, c, f, SIGHT))) return;
       if (tend(me)) return;
       if (f.job === 'mend') f = {...release(ctx, f), nextAt: f.nextAt};
     }
@@ -940,11 +991,7 @@ export function townsfolk(h: Hooks) {
     const foe = unit.role === 'healer' ? undefined : (up ? undefined : unit.waits && (f.job === 'foe' || c.body.y > here.site.base + 1.5) ? nearestFoe(t, c, f, HEARS, SIGHT) : nearestFoe(t, c, f, soldier ? SIGHT : 3)) ?? (soldier && !c.body.vy && !c.body.grip ? inShot(t, c, f, up ? WATCH : SIGHT) : undefined);
     if (foe) {
       const d = Math.hypot(foe.x - c.body.x, foe.z - c.body.z) || 1, facing = {x: (foe.x - c.body.x) / d, z: (foe.z - c.body.z) / d};
-      if (unit.calls && now >= c.readyAt && against(foe, h.targetOf(scene.world, c)) && calledBy(ctx, f) < unit.calls.most) {
-        save({foe: foe.key, fx: facing.x, fz: facing.z, legAt: now});
-        h.perform(ctx, c, {act: 'work', task: {on: 'call'}}, scene);
-        if (ctx.db.npcBody.key.find(f.key)!.readyAt > now) return;
-      }
+      if (summon(foe)) return;
       const attack = h.attackOn(ctx, c, foe, facing, scene.world);
       if (attack || (now < c.readyAt && soldier)) {
         save({foe: foe.key, fx: facing.x, fz: facing.z, legAt: now});
@@ -1459,5 +1506,5 @@ export function townsfolk(h: Hooks) {
     if (r === 'none') giveUp(m); else if (r === 'later') m.save();
   }
 
-  return {turn, clear, work, struck, breach, standings, wholeOf};
+  return {turn, clear, work, fell, struck, breach, standings, wholeOf};
 }

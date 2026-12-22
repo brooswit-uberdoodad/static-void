@@ -33,8 +33,10 @@ check({})
 const called = u => ({called: [{...shade, ...u}]}), calls = u => ({units: [worker, {...caller, ...u}]})
 for (const [bad, why] of [[called({stays: 0}), /stays/], [called({stays: 601}), /stays/], [called({equipment: ''}), /equipment/], [called({health: 0}), /health/], [called({gear: [{}]}), /has no gear/],
   [called({cost: {gold: 1}}), /has no cost/], [{called: []}, /calls must name/], [{called: [shade, shade]}, /unique/], [{called: [shade, {...shade, creature: 'ember-other'}]}, /called by nobody/], [calls({calls: undefined}), /called by nobody/], [called({creature: 'ember-worker'}), /unique/],
-  [calls({calls: {creature: 'ember-shade', most: 5}}), /calls must name/], [{units: [worker, caller, {...caller, creature: 'ember-lost', calls: {creature: 'ember-worker', most: 1}}]}, /calls must name/], [calls({role: 'healer'}), /only soldiers call/]])
+  [calls({calls: {creature: 'ember-shade', most: 5}}), /calls must name/], [{units: [worker, caller, {...caller, creature: 'ember-lost', calls: {creature: 'ember-worker', most: 1}}]}, /calls must name/], [calls({role: 'healer'}), /healer calls nobody without/], [calls({calls: {creature: 'ember-shade', most: 1, fallen: 0}}), /fallen must be/], [calls({calls: {creature: 'ember-shade', most: 1, fallen: 121}}), /fallen must be/],
+  [{units: [{...worker, calls: {creature: 'ember-shade', most: 1, fallen: 5}}, caller]}, /no worker calls/]])
   assert.throws(() => check(bad), why, JSON.stringify(bad))
+check(calls({role: 'healer', calls: {creature: 'ember-shade', most: 1, fallen: 5}})); check(calls({calls: {creature: 'ember-shade', most: 1, fallen: 120}}))
 
 // ---- A room, with nobody near ----
 const {api, client, timer, db} = require('./test-module.cjs')(out), {sceneOf, characterOf, perform} = api.inside
