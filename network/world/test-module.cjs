@@ -9,7 +9,8 @@ const ts = require('typescript')
 if (!String.prototype.toHexString)
   Object.defineProperty(String.prototype,'toHexString',{value(){return String(this)}})
 
-module.exports = function testModule(out) {
+// tables: another build's, to go on with what it saved, as a publish does.
+module.exports = function testModule(out, tables) {
   // autoInc: an inserted key of 0n takes the next number, as SpacetimeDB does.
   const rows = (name, autoInc) => {
     const data = new Map()
@@ -23,14 +24,14 @@ module.exports = function testModule(out) {
       delete:r=>data.delete(r[name]), count:()=>data.size}
   }
   const db = {explorer:rows('identity'),chunk:rows('key'),player:rows('identity'),lastTile:rows('identity'),
-    entity:rows('roomId'),entityClock:rows('roomId'),reaction:rows('roomId'),room:rows('roomId'),
+    entity:rows('roomId'),entityClock:rows('roomId'),reaction:rows('roomId'),room:rows('roomId'),roomSeed:rows('roomId'),
     motion:rows('identity'),pace:rows('identity'),item:rows('id',true),issued:rows('id'),stance:rows('identity'),npc:rows('key'),
     projectile:rows('id',true),flight:rows('id'),shotClock:rows('roomId'),hitState:rows('key'),swing:rows('identity'),
     presence:rows('identity'),block:rows('identity'),guard:rows('identity'),strike:rows('id'),
     attack:rows('key'),attackClock:rows('roomId'),crescent:rows('id'),
     npcBody:rows('key'),allegiance:rows('key'),grudge:rows('key'),shotBy:rows('id'),
     camp:rows('key'),campUnit:rows('key'),campClock:rows('roomId'),
-    vista:rows('identity'),farLand:rows('key'),farClock:rows('roomId'),farNext:rows('roomId')}
+    vista:rows('identity'),farLand:rows('key'),farClock:rows('roomId'),farNext:rows('roomId'),...tables}
   const last = (...args)=>args.at(-1)
   const column = new Proxy({}, {get:()=>()=>column})
   const server = {

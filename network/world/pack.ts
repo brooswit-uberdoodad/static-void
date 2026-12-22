@@ -42,6 +42,10 @@ export interface TerrainProfile {
 export interface WorldPack {
   format: 1;
   seeds: number[];       // a room starts on the first; switching moves to the next
+  // The list as it was when rooms kept only a place in it (index.ts roomSeed).
+  // Give it when the list changes on a server that has such rooms, and never
+  // change it after: it is that old list, not the last one.
+  formerSeeds?: number[];
   // Rolling ground of one kind; a profile puts a landscape on some or all seeds.
   terrain: {amplitude: number, scale: number, profile?: TerrainProfile};
   spawn?: {clear?: number};
@@ -63,6 +67,8 @@ export function compile(pack: WorldPack, known: (id: number) => boolean, shapeOf
   if (pack?.format !== 1) fail('format must be 1');
   if (!Array.isArray(pack.seeds) || !pack.seeds.length || pack.seeds.length > 64 ||
       pack.seeds.some(s => !Number.isInteger(s) || s < 0 || s > 0xffffffff)) fail('seeds must be 1..64 integers in 0..2^32-1');
+  if (pack.formerSeeds !== undefined && (!Array.isArray(pack.formerSeeds) || !pack.formerSeeds.length ||
+      pack.formerSeeds.some(s => !pack.seeds.includes(s)))) fail('formerSeeds must be some of the seeds');
   const {amplitude, scale} = pack.terrain ?? ({} as WorldPack['terrain']);
   if (!(Number.isFinite(amplitude) && amplitude >= 0 && amplitude <= 64 && Number.isFinite(scale) && scale >= 1 && scale <= 4096))
     fail('terrain needs amplitude 0..64 and scale 1..4096');
@@ -72,6 +78,8 @@ export function compile(pack: WorldPack, known: (id: number) => boolean, shapeOf
       fail('terrain.profile must be coast-to-summit version ' + landVersion);
     if (profile.seeds !== undefined && (!Array.isArray(profile.seeds) || !profile.seeds.length ||
         profile.seeds.some(s => !pack.seeds.includes(s)))) fail('terrain.profile.seeds must be some of the seeds');
+    // People may be standing on one of those: its ground can't change under them.
+    if (pack.formerSeeds?.some(s => profile.seeds?.includes(s) ?? true)) fail('terrain.profile must leave the formerSeeds as they are');
     const view = profile.view;
     if (view !== undefined && !(Number.isInteger(view.default) && Number.isInteger(view.max) && view.default >= 0 &&
         view.default <= view.max && view.max <= maxView && view.default % farGrid === 0 && view.max % farGrid === 0))

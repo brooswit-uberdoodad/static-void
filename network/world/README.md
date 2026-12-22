@@ -606,6 +606,19 @@ build. The pack never carries code; the generators stay in the engine.
   `encounterRequest` maps to `'world'` (choice 100 in the default rules) moves
   the whole room to the next seed: chunks regenerate, everyone returns to the
   start and the creature is placed again. A new host starts on the first seed.
+  A room keeps the seed it is on (`room_seed`), so changing the list moves
+  nobody: only a new host or a switch reads the new one, and both clear the
+  room's saved places, items and creature with its ground.
+* `formerSeeds`: optional. Servers from before `room_seed` kept only a room's
+  place in the list. When the list changes on such a server, give that old
+  list; every one of them must still be in `seeds`, and no landscape profile
+  may cover them. A room gets its own seed row from it the first time anyone
+  joins, resumes or walks into a new chunk there after the publish. A room
+  nobody touches has no row, but its saved places last ten minutes, so after
+  that only a new host can open it. Leave `formerSeeds` as the original list
+  through later list changes, for as long as a server may be upgraded from
+  before `room_seed`: another list there would put its rooms on other ground.
+  `upgrade.test.cjs` publishes a new list over rooms in use.
 * `terrain`: amplitude and scale of the seeded gradient field. With a
   `profile` some or all seeds get a landscape instead
   ([Coast to summit](#coast-to-summit-sea-mountains-and-distant-land)).
@@ -858,7 +871,9 @@ the detailed chunks.
 
 * **Old worlds stay as they are.** Without `profile`, or on a seed that its
   `seeds` leaves out (no `seeds` means every seed), the world and its chunk
-  payloads are byte for byte what they were. `version` names the landscape's
+  payloads are byte for byte what they were. To put coast seeds at the front of
+  the list of a game that is already running, also give `formerSeeds`, so rooms
+  in use stay on the ground they have. `version` names the landscape's
   rules: a change that would move the ground of a published world gets a new
   number, and the old one keeps working.
 * **The land** (`land.ts`) is a function of the seed alone. Islands stand on a
