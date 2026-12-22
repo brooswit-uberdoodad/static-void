@@ -299,7 +299,9 @@ export const CROUCH_STEP = STEP / 2;
 /** How tall a walker is now: BODY standing, CROUCH crouched. Its collider, its
  * eye and what an arrow can hit of it all go by this. */
 export const heightOf = (m:{crouch:boolean}) => m.crouch ? CROUCH : BODY;
-export type Walker = {x:number, z:number, y:number, vy:number, crouch:boolean, grip?:number};
+// wallran: the ticks of wallrunning used since this walker last stood on
+// stable ground (below); none is 0.
+export type Walker = {x:number, z:number, y:number, vy:number, crouch:boolean, grip?:number, wallran?:number};
 
 // Mantling. HOLD is set on every tick jump is held. In the air, holding jump
 // while pushing into a wall pulls the walker up onto a ledge at most
@@ -607,12 +609,64 @@ function clamber(columns:Columns, x:number, z:number, y:number, d:number, solid:
   return {x, z, y:f, vy:f > y ? CLIMB_SPEED : 0, crouch, grip:CLIMB + d};
 }
 
+// Wallrunning. In the air with jump held (HOLD) beside a wall, a character
+// with wallrun time left rises under half gravity, and falls with part of its
+// speed taken off every tick (the damper: 0.2 settles at 4 cells a second).
+// It is never pushed up or moved to the wall: a jump goes on from the speed it
+// had. Every such tick uses one of the character's; the tick a jump starts
+// doesn't, nor one with jump let go, with no wall beside it or with the hands
+// on a ledge or a climbable face, so it can be spent a little at a time. Only
+// standing on ground that holds it gives a character its whole time back:
+// not the air, the wall, a slope it slides down or somebody's head.
+// A wall is a cube or a solid tile that overlaps the body's own height, within
+// WALLRUN_REACH of its side. Ground, deep water, chunks that haven't arrived
+// and other characters are none.
+export const WALLRUN_REACH = 1 / 16;
+export const WALLRUN_DAMPER = 0.2;
+/** Wallrunning for one character: the ticks it has in all, the part of its
+ * falling speed a tick takes off (0 to 1), and how high the solid tile over a
+ * cell stands on its ground, 0 for none. */
+export type Wallrun = {ticks:number, damper:number, wall:(x:number, z:number) => number};
+/** The whole ticks in some seconds of wallrunning. */
+export const wallrunTicks = (seconds:number) => Math.floor(seconds / TICK_SECONDS + 0.5);
+
+// Whether a body at (x, z), feet at f and h tall, has a wall beside it.
+function flanked(columns:Columns, x:number, z:number, f:number, h:number, wall:Wallrun['wall']) {
+  const centre = columns(cellOf(x), cellOf(z));
+  const stands = (k:number, j:number) => {
+    const col = columns(k, j);
+    const shift = centre ? 0 : col ? -col.base : 0;
+    const ground = col ? col.base + shift : centre ? centre.base : 0;
+    if (ground <= f && ground + quantize(wall(k, j)) > f) return true;
+    if (!col) return false;
+    const tx = clamp(x, k - 0.5, k + 0.5), tz = clamp(z, j - 0.5, j + 0.5);
+    return col.spans.some(s => s.lo + shift < f + h && topOf(s, tx, tz) + shift > f);
+  };
+  for (let d = 1; d <= 4; d++) {
+    const [dx, dz] = DIRS[d], along = dx ? x : z, across = dx ? z : x, way = dx + dz;
+    const next = cellOf(along + way * (RADIUS + WALLRUN_REACH));
+    if (next === cellOf(along + way * (RADIUS - EDGE))) continue;
+    for (let c = cellOf(across - RADIUS + EDGE); c <= cellOf(across + RADIUS - EDGE); c++)
+      if (dx ? stands(next, c) : stands(c, next)) return true;
+  }
+  return false;
+}
+
 /** One tick of walking, jumping and crouching (stepIntent). On a surface it
  * walks as climb() does, with the body's height and speed. A jump, or a
  * walker left with nothing under it, moves under gravity until it lands.
  * sprint: how far a SPRINT tick goes, in cells; 0 for a game without one.
- * slopes: the ground's, in a game with ground too steep to stand on. */
-export function move(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:Columns, hands = true, sprint = 0, slopes?:Slopes):Walker {
+ * slopes: the ground's, in a game with ground too steep to stand on.
+ * wallrun: this character's, if it has any. */
+export function move(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:Columns, hands = true, sprint = 0, slopes?:Slopes, wallrun?:Wallrun):Walker {
+  const ran = {used:w.wallran ?? 0};
+  const {wallran:_, ...next} = tick(w, mx, mz, act, solid, columns, hands, sprint, slopes, wallrun, ran);
+  return ran.used > 0 ? {...next, wallran:ran.used} : next;
+}
+
+// move() itself. ran: the wallrun ticks used, which this one may add to or clear.
+function tick(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:Columns, hands:boolean, sprint:number, slopes:Slopes | undefined,
+    wallrun:Wallrun | undefined, ran:{used:number}):Walker {
   let {x, z, y, vy, crouch} = w;
   let grip = w.grip ?? 0;
   if (hanging(grip)) return hang(columns, x, z, y, grip - HANG, act, solid, crouch, hands);
@@ -639,7 +693,8 @@ export function move(w:Walker, mx:number, mz:number, act:number, solid:Solid, co
     const nx = dx > 0 ? Math.min(lx, quantize(x + STEP)) : dx < 0 ? Math.max(lx, quantize(x - STEP)) : x;
     const nz = dz > 0 ? Math.min(lz, quantize(z + STEP)) : dz < 0 ? Math.max(lz, quantize(z - STEP)) : z;
     const ny = reframe(columns, x, z, nx, nz, y);
-    return {x:nx, z:nz, y:ny, vy:0, crouch, grip:nx === lx && nz === lz ? 0 : grip};
+    if (nx === lx && nz === lz) { grip = 0; ran.used = 0; }
+    return {x:nx, z:nz, y:ny, vy:0, crouch, grip};
   }
   // Crouch while DUCK is held; stand up again where there is room.
   if (act & DUCK) crouch = true;
@@ -652,6 +707,7 @@ export function move(w:Walker, mx:number, mz:number, act:number, solid:Solid, co
   if (!air) y = stand(columns, x, z, y, h);
   // Sliding down a slope, the feet have nothing to push off from.
   const slips = !air && !!slopes && !!downhill(slopes, columns, solid, cellOf(x), cellOf(z));
+  if (!air && !slips) ran.used = 0;
   // Pushing into a tagged face with jump held: climb it.
   if (!air && !slips && grip === 0 && (act & HOLD) && !crouch && hands) {
     const d = toward(columns, x, z, y, mx, mz);
@@ -684,7 +740,12 @@ export function move(w:Walker, mx:number, mz:number, act:number, solid:Solid, co
     y = reframe(columns, x, z, next.x, next.z, y);
     x = next.x; z = next.z;
   }
-  vy = Math.max(FALL_SPEED, vy - GRAVITY * TICK_SECONDS);
+  if (wallrun && w.vy !== 0 && (act & HOLD) && ran.used < wallrun.ticks && flanked(columns, x, z, y, h, wallrun.wall)) {
+    ran.used++;
+    vy = vy > 0 ? vy - GRAVITY / 2 * TICK_SECONDS : Math.max(FALL_SPEED, quantize((vy - GRAVITY * TICK_SECONDS) * (1 - wallrun.damper)));
+  } else vy = Math.max(FALL_SPEED, vy - GRAVITY * TICK_SECONDS);
+  // In the air: 0 would say it stands.
+  if (vy === 0) vy = -1 / 4096;
   const near = around(columns, x, z, y, h);
   let f = quantize(y + vy * TICK_SECONDS);
   // A ceiling stops the rise; the next tick falls from there (vy stays
@@ -694,7 +755,10 @@ export function move(w:Walker, mx:number, mz:number, act:number, solid:Solid, co
     // Falling past a ledge in reach: catch it and hang.
     const c = grip === 0 && hands && !crouch ? caught(columns, x, z, y, f, mx, mz) : undefined;
     if (c) return {x, z, y:quantize(c.t - HANG_REACH), vy:0, crouch, grip:HANG + c.d};
-    if (f <= near.floor) { f = near.floor; vy = 0; grip = 0; }
+    if (f <= near.floor) {
+      f = near.floor; vy = 0; grip = 0;
+      if (!slopes || !downhill(slopes, columns, solid, cellOf(x), cellOf(z))) ran.used = 0;
+    }
   }
   return {x, z, y:f, vy, crouch, grip};
 }

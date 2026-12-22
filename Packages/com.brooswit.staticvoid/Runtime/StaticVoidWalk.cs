@@ -31,6 +31,16 @@ namespace StaticVoid
         public double Y;
     }
 
+    /// Wallrunning for one character (walk.ts Wallrun): the ticks it has in
+    /// all, the part of its falling speed a tick takes off (0 to 1), and how
+    /// high the solid tile over a cell stands on its ground, 0 for none.
+    public sealed class WalkWallrun
+    {
+        public int Ticks;
+        public double Damper;
+        public Func<int, int, double> Wall;
+    }
+
     /// Continuous walking over the cell grid, the same steps as the world
     /// server's network/world/walk.ts. The client runs them to predict its own
     /// player; the server runs them to decide where that player is. Keep the two
@@ -677,6 +687,40 @@ namespace StaticVoid
             grip = ClimbGrip + d;
         }
 
+        /// Wallrunning (walk.ts): in the air with jump held beside a wall, a
+        /// character with time left rises under half gravity and falls with the
+        /// damper on. Each such tick uses one of its ticks; standing on ground
+        /// that holds it gives them all back.
+        public const double WallrunReach = 1.0 / 16;
+        public static int WallrunTicks(double seconds) { return (int)Math.Floor(seconds / TickSeconds + .5); }
+
+        // walk.ts flanked: whether a body at (x, z), feet at f and h tall, has a wall beside it.
+        static bool Flanked(Func<int, int, WalkColumn> columns, double x, double z, double f, double h, Func<int, int, double> wall)
+        {
+            for (int d = 1; d <= 4; d++)
+            {
+                double along = DirX[d] != 0 ? x : z, across = DirX[d] != 0 ? z : x;
+                int way = DirX[d] + DirZ[d], next = CellOf(along + way * (Radius + WallrunReach));
+                if (next == CellOf(along + way * (Radius - Edge))) continue;
+                for (int c = CellOf(across - Radius + Edge); c <= CellOf(across + Radius - Edge); c++)
+                    if (DirX[d] != 0 ? Stands(columns, x, z, f, h, wall, next, c) : Stands(columns, x, z, f, h, wall, c, next)) return true;
+            }
+            return false;
+        }
+
+        static bool Stands(Func<int, int, WalkColumn> columns, double x, double z, double f, double h, Func<int, int, double> wall, int k, int j)
+        {
+            WalkColumn centre = columns(CellOf(x), CellOf(z)), col = columns(k, j);
+            var shift = centre != null ? 0 : col != null ? -col.Base : 0;
+            var ground = col != null ? col.Base + shift : centre != null ? centre.Base : 0;
+            if (ground <= f && ground + Quantize(wall(k, j)) > f) return true;
+            if (col == null) return false;
+            double tx = Clamp(x, k - .5, k + .5), tz = Clamp(z, j - .5, j + .5);
+            foreach (var s in col.Spans)
+                if (s.Lo + shift < f + h && TopOf(s, tx, tz) + shift > f) return true;
+            return false;
+        }
+
         /// One tick of walking, jumping and crouching, as the server's
         /// stepIntent (walk.ts move). On a surface it walks as Climb with the
         /// body's height and speed; a jump, or a walker with nothing under it,
@@ -696,9 +740,20 @@ namespace StaticVoid
             int mx, int mz, int act, Func<int, int, bool> solid, Func<int, int, WalkColumn> columns, bool hands, double sprint = 0,
             Func<int, int, WalkGrade> slopes = null)
         {
+            var wallran = 0;
+            Move(ref x, ref z, ref y, ref vy, ref crouch, ref grip, ref wallran, mx, mz, act, solid, columns, hands, sprint, slopes, null);
+        }
+
+        /// Move with wallrunning: wallran is the ticks of it used since the
+        /// walker last stood on stable ground, wallrun what it has, or null.
+        public static void Move(ref double x, ref double z, ref double y, ref double vy, ref bool crouch, ref int grip, ref int wallran,
+            int mx, int mz, int act, Func<int, int, bool> solid, Func<int, int, WalkColumn> columns, bool hands, double sprint,
+            Func<int, int, WalkGrade> slopes, WalkWallrun wallrun)
+        {
             double floor, ceiling;
             bool hit;
             double t;
+            var falling = vy != 0;
             if (Hanging(grip))
             {
                 var hd = grip - HangGrip;
@@ -737,7 +792,7 @@ namespace StaticVoid
                 var nz = gz > 0 ? Math.Min(lz, Quantize(z + Step)) : gz < 0 ? Math.Max(lz, Quantize(z - Step)) : z;
                 y = Reframe(columns, x, z, nx, nz, y);
                 x = nx; z = nz; vy = 0;
-                if (nx == lx && nz == lz) grip = 0;
+                if (nx == lx && nz == lz) { grip = 0; wallran = 0; }
                 return;
             }
             if ((act & Duck) != 0) crouch = true;
@@ -753,6 +808,7 @@ namespace StaticVoid
             // Sliding down a slope, the feet have nothing to push off from.
             double downX, downZ;
             var slips = !air && Downhill(slopes, columns, solid, CellOf(x), CellOf(z), out downX, out downZ);
+            if (!air && !slips) wallran = 0;
             // Pushing into a tagged face with jump held: climb it.
             if (!air && !slips && grip == 0 && (act & Hold) != 0 && !crouch && hands)
             {
@@ -804,7 +860,14 @@ namespace StaticVoid
                 x = nx;
                 z = nz;
             }
-            vy = Math.Max(FallSpeed, vy - Gravity * TickSeconds);
+            if (wallrun != null && falling && (act & Hold) != 0 && wallran < wallrun.Ticks && Flanked(columns, x, z, y, h, wallrun.Wall))
+            {
+                wallran++;
+                vy = vy > 0 ? vy - Gravity / 2 * TickSeconds : Math.Max(FallSpeed, Quantize((vy - Gravity * TickSeconds) * (1 - wallrun.Damper)));
+            }
+            else vy = Math.Max(FallSpeed, vy - Gravity * TickSeconds);
+            // In the air: 0 would say it stands.
+            if (vy == 0) vy = -1.0 / 4096;
             Around(columns, x, z, y, h, out floor, out ceiling, out hit);
             var next = Quantize(y + vy * TickSeconds);
             if (vy > 0 && next + h > ceiling) { next = Math.Floor((ceiling - h) * Grid) / Grid; vy = -1.0 / 4096; }
@@ -815,7 +878,11 @@ namespace StaticVoid
                 double ct;
                 if (grip == 0 && hands && !crouch && Caught(columns, x, z, y, next, mx, mz, out cd, out ct))
                 { y = Quantize(ct - HangReach); vy = 0; grip = HangGrip + cd; return; }
-                if (next <= floor) { next = floor; vy = 0; grip = 0; }
+                if (next <= floor)
+                {
+                    next = floor; vy = 0; grip = 0;
+                    if (!Downhill(slopes, columns, solid, CellOf(x), CellOf(z), out downX, out downZ)) wallran = 0;
+                }
             }
             y = next;
         }

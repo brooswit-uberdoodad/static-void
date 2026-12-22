@@ -126,6 +126,9 @@ export function among(w:Walker, mx:number, mz:number, act:number, step:(mx:numbe
       if (dx * dx + dz * dz < limit[i] && head <= from + TOUCH && head > top) top = head;
     });
     const held = {...n, y:Math.min(from, quantize(top + 1 / 8192)), vy:FALLING};
+    // It never got to the ground under them, so it has no wallrun time back.
+    const ran = Math.max(n.wallran ?? 0, w.wallran ?? 0);
+    if (ran > 0) held.wallran = ran;
     return held.y > n.y && meets(held) < 0 ? held : undefined;
   };
   const ended = settled(first);

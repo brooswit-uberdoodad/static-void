@@ -22,6 +22,8 @@ namespace StaticVoid
             public double x, z, y, vy;
             public bool crouch;
             public int grip;
+            /// Ticks of wallrunning used (walk.ts wallran).
+            public int wallran;
         }
 
         /// Somebody else's body (bodies.ts Other): y is its feet, in the
@@ -149,6 +151,8 @@ namespace StaticVoid
                 }
                 ended.y = Math.Min(from, StaticVoidWalk.Quantize(top + 1.0 / 8192));
                 ended.vy = Falling;
+                // It never got to the ground under them.
+                ended.wallran = Math.Max(n.wallran, w.wallran);
                 return ended.y > n.y && Meets(ended) < 0;
             }
         }

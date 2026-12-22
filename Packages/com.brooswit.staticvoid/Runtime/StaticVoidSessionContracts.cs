@@ -52,6 +52,10 @@ namespace StaticVoid
         /// What the walker's hands hold onto: 0 nothing, 1 to 4 mantling,
         /// 5 a spent mantle (walk.ts). An older server sends none.
         public int grip;
+        /// Ticks of wallrunning used since this walker last stood on stable
+        /// ground (walk.ts wallran). Only this player's own row tells; 0 in
+        /// the others' and from an older server.
+        public int wallran;
     }
 
     [Serializable]
@@ -289,6 +293,22 @@ namespace StaticVoid
     public sealed class StaticVoidSprintFrame
     {
         public StaticVoidSprintRule[] rows;
+    }
+
+    /// How a player wallruns in this world: for how many seconds in the air,
+    /// and the part of its falling speed a tick beside a wall takes off (0 to
+    /// 1). One row, or none where players don't; a server from before
+    /// wallrunning sends none.
+    [Serializable]
+    public struct StaticVoidWallrunRule
+    {
+        public double seconds, damper;
+    }
+
+    [Serializable]
+    public sealed class StaticVoidWallrunFrame
+    {
+        public StaticVoidWallrunRule[] rows;
     }
 
     /// One coarse square of distant land (network/world/horizon.ts farPayload;

@@ -27,6 +27,7 @@ namespace StaticVoid
         private StaticVoidAttack[] attacks = Array.Empty<StaticVoidAttack>();
         private StaticVoidMeleeTiming[] meleeTimings = Array.Empty<StaticVoidMeleeTiming>();
         private StaticVoidSprintRule sprint;
+        private StaticVoidWallrunRule wallrun;
         private float windedUntil = float.NegativeInfinity;
         // HoldGuard: what was last sent and when.
         private bool guardSent;
@@ -114,6 +115,10 @@ namespace StaticVoid
         public bool CanSprint => sprint.speed > 0;
         public StaticVoidSprintRule SprintRule => sprint;
         internal double SprintStep => sprint.speed * StaticVoidWalk.TickSeconds;
+        /// Whether players wallrun in this world: the server has sent its rule
+        /// (over 0 seconds).
+        public bool CanWallrun => wallrun.seconds > 0;
+        public StaticVoidWallrunRule WallrunRule => wallrun;
         /// Whether this player is sprinting or still recovering from it. The
         /// server refuses their attacks, bashes and guard until it is over and
         /// keeps none of them for later, so meanwhile SendSwing, SendWindUp,
@@ -526,6 +531,7 @@ namespace StaticVoid
             ClearAttacks();
             guardSent = false;
             sprint = default(StaticVoidSprintRule);
+            wallrun = default(StaticVoidWallrunRule);
             if (world != null) world.ClearWorld(string.Empty);
             StateChanged?.Invoke(new StaticVoidRoomSnapshot { players = state.Players });
         }
@@ -708,6 +714,17 @@ namespace StaticVoid
         {
             if (!bridgeConnected || frame == null) return;
             sprint = frame.rows != null && frame.rows.Length > 0 ? frame.rows[0] : default(StaticVoidSprintRule);
+        }
+
+        public void StaticVoidSession_OnWallrun(string payload)
+        {
+            ApplyWallrun(JsonUtility.FromJson<StaticVoidWallrunFrame>(payload));
+        }
+
+        internal void ApplyWallrun(StaticVoidWallrunFrame frame)
+        {
+            if (!bridgeConnected || frame == null) return;
+            wallrun = frame.rows != null && frame.rows.Length > 0 ? frame.rows[0] : default(StaticVoidWallrunRule);
         }
 
         /// This player's distant land, whenever it changes (DistantLand draws
