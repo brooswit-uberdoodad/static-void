@@ -16,7 +16,7 @@ import {type Character, type Body, type Intent, type Side, type Feud, relation, 
 import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, reachOf, wayTo, openNear, type Reach} from './camps';
 import {climb, move, cellOf, validInput, validAct, refill, held, reseat, floors, clinging, heightOf, BODY, INPUT_SCALE, STEP, TICK_MICROS, BUDGET_MICROS, type Columns} from './walk';
 import {type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade} from './items';
-import {type Shot, type Target, type Vec, at as shotAt, checkShot, aimOf, fly, flightTime, burstPoint, inBurst, space, terrain, eyeOf, MUZZLE} from './arrow';
+import {type Breaks, type Shot, type Target, type Vec, at as shotAt, checkBreaks, checkShot, aimOf, fly, flightTime, burstPoint, inBurst, lob, space, terrain, eyeOf, MUZZLE} from './arrow';
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type State,
   checkOdds, checkDurations, checkBash, ratio, roll, apply, active, knocksBack, putsDown, bashKind, inFront, awayStep} from './impact';
 import {type SweepRules, type SweepTarget, checkSweep, swingSide, arcOf, crescentRange, crescentSpeed, crescentLeg, CRESCENT} from './sweep';
@@ -38,6 +38,10 @@ type OptionalHooks = {
   // Ranged weapons (arrow.ts): the shot this player's equipment releases, or
   // undefined if what they hold doesn't shoot. shootIntent flies it.
   projectile?: (player:Cell & {equipment:string}) => Shot | undefined;
+  // The kinds of shot that break a town's blocks where they land (arrow.ts
+  // Breaks), by the kind projectile gives them. Any other stops there and
+  // leaves them as they were.
+  breaks?: Record<string, Breaks>;
   // Weapons only from item kits. With kitsOnly true, a player fights and
   // shoots only with a drawn kit weapon: the loadout's equipment never attacks
   // or shoots, loadout and equipment choices do nothing, and the equipment
@@ -95,6 +99,8 @@ export type SweepVictim = {kind:'creature' | 'npc' | 'player', name:string, stan
 const rules: typeof gameRules & OptionalHooks = gameRules;
 const itemsOn = !!rules.items;
 const defs:Defs = rules.items ?? {};
+// The shots that break walls (breaks), checked once.
+const breaking = checkBreaks(rules.breaks);
 // Melee blocking (meleeBlockArc). Between 0 and 180; 0 when the game leaves it out.
 const blockArc = typeof rules.meleeBlockArc === 'number' && Number.isFinite(rules.meleeBlockArc) && rules.meleeBlockArc > 0
   ? Math.min(180, rules.meleeBlockArc) : 0;
@@ -2562,20 +2568,25 @@ const arrowKind:ShotKind = {
       met.add(key);
       return 'counted';
     };
-    const row = ctx.db.blast.id.find(shot.id);
-    const stopped = row ? (({at, stuck}:Stop) => {
-      const v = {x:shot.vx, y:shot.vy, z:shot.vz};
-      // Off the face it went into, not inside it.
-      const p = stuck ? burstPoint(shot, v, shot.gravity, seconds(at), world.solid) : shotAt(shot, v, shot.gravity, seconds(at));
-      for (const target of shotTargets(ctx, roomId, side, world)) {
-        const c = !met.has(target.key) && inBurst(p, row.radius, target, world.solid) ? targetNamed(ctx, roomId, target.key) : undefined;
-        if (c?.health) hitCharacter(ctx, c, row.damage, g, {who:side.key, impact:f.impact, cause:'shot', weapon:shot.kind, from:{x:p.x, z:p.z}});
+    const row = ctx.db.blast.id.find(shot.id), heavy = towns && breaking.get(shot.kind);
+    const stopped = row || heavy ? (({at, stuck}:Stop) => {
+      const v = {x:shot.vx, y:shot.vy, z:shot.vz}, s = seconds(at);
+      if (row) {
+        // Off the face it went into, not inside it.
+        const p = stuck ? burstPoint(shot, v, shot.gravity, s, world.solid) : shotAt(shot, v, shot.gravity, s);
+        for (const target of shotTargets(ctx, roomId, side, world)) {
+          const c = !met.has(target.key) && inBurst(p, row.radius, target, world.solid) ? targetNamed(ctx, roomId, target.key) : undefined;
+          if (c?.health) hitCharacter(ctx, c, row.damage, g, {who:side.key, impact:f.impact, cause:'shot', weapon:shot.kind, from:{x:p.x, z:p.z}});
+        }
       }
+      // Walls after people, who had their shelter until now. A little way in from the face it went into.
+      if (heavy && stuck) people.breach(ctx, side, inward(shotAt(shot, v, shot.gravity, s), {...v, y:v.y - shot.gravity*s}), heavy, sceneOf(ctx, roomId, true));
     }) : undefined;
     return {shape, resolve, stopped};
   },
   forget:(ctx, id) => { ctx.db.blast.id.delete(id); }
 };
+const inward = (p:Vec, v:Vec):Vec => { const n = 0.05 / (Math.hypot(v.x, v.y, v.z) || 1); return {x:p.x + v.x*n, y:p.y + v.y*n, z:p.z + v.z*n}; };
 
 // A shot that mends (projectile.ts kind), by its balm row. It meets only those
 // its sender's side may mend (character.ts mayMend) who need it as it comes by,
@@ -2759,6 +2770,16 @@ const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, de
   shoots(ctx, c) { const shot = shotFrom(c, handOf(ctx, c)); return shot && !shot.mends ? shot.range : 0; },
   mends(ctx, c) { const shot = shotFrom(c, handOf(ctx, c)); return shot?.mends ? shot.range : 0; },
   ails,
+  breaks(ctx, c) { const shot = shotFrom(c, handOf(ctx, c)); return shot && breaking.has(shot.kind) ? shot.range : 0; },
+  lobAt(ctx, c, to, world) {
+    const shot = shotFrom(c, handOf(ctx, c)), b = c.body;
+    const way = shot && b && lob(to.x-b.x, to.y-world.eye(b), to.z-b.z, shot.speed, shot.gravity);
+    if (!way) return;
+    const [ax, ay, az] = [way.x, way.y, way.z].map(v=>Math.round(v*AIM)), aim = aimOf(ax, ay, az)!, end = flightTime(shot);
+    const from = muzzle(b, aim, world), v = {x:aim.x*shot.speed, y:aim.y*shot.speed, z:aim.z*shot.speed};
+    const {stop, reason} = fly(from, v, shot.gravity, 0, end, end, world.solid, [], new Set(), 1);
+    return reason === 'wall' ? {intent:{act:'shoot', ax, ay, az}, lands:inward(shotAt(from, v, shot.gravity, stop!), {...v, y:v.y - shot.gravity*stop!})} : undefined;
+  },
   lying:(ctx, roomId, at) => [...ctx.db.item.iter()].filter(i=>i.owner==='' && i.roomId===roomId && Math.hypot(i.x-at.x, i.z-at.z) < 1).map(i=>i.def),
   make(ctx, roomId, item, at) {
     const {id} = ctx.db.item.insert({id:0n, roomId, def:item, owner:'', slot:'', scope:roomId, x:at.x, z:at.z});
