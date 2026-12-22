@@ -610,14 +610,19 @@ function clamber(columns:Columns, x:number, z:number, y:number, d:number, solid:
 }
 
 // Wallrunning. In the air with jump held (HOLD) beside a wall, a character
-// with wallrun time left rises under half gravity, and falls with part of its
-// speed taken off every tick (the damper: 0.2 settles at 4 cells a second).
+// with free hands and wallrun time left rises under half gravity, and falls
+// with part of its speed taken off every tick (the damper: 0.2 settles at 4
+// cells a second).
 // It is never pushed up or moved to the wall: a jump goes on from the speed it
 // had. Every such tick uses one of the character's; the tick a jump starts
 // doesn't, nor one with jump let go, with no wall beside it or with the hands
 // on a ledge or a climbable face, so it can be spent a little at a time. Only
 // standing on ground that holds it gives a character its whole time back:
 // not the air, the wall, a slope it slides down or somebody's head.
+// Hands are free as they are for a ledge (move's hands: no weapon or shield
+// drawn). The tick they are busy a wallrun is over: gravity is whole again,
+// nothing more is used, and jump let go leaps off nothing, also once they are
+// free again, until it has run a wall anew.
 // A wall is a cube or a solid tile that overlaps the body's own height, within
 // WALLRUN_REACH of its side. Ground, deep water, chunks that haven't arrived
 // and other characters are none.
@@ -646,7 +651,7 @@ export const wallrunTicks = (seconds:number) => Math.floor(seconds / TICK_SECOND
 // Otherwise letting go is what it was, and uses nothing. A walker heading out
 // leaves the wall within a tick, so it still counts for `grace` ticks after the
 // last one it ran, all with jump held. Letting go ends that, leap or not: the
-// next leap takes another wallrun.
+// next leap takes another wallrun. So do busy hands; a leap already made goes on.
 // The leap goes out at `out` cells a second for `push` ticks, in place of what
 // the walker asks for, and ends early against something or on another wallrun.
 // kick is 0, or KICK * ticks + d: with d 0 the ticks in which letting go may
@@ -776,6 +781,7 @@ function tick(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:C
   // Jump let go after a wallrun: a leap off the wall, or one that goes on.
   const leap = wallrun?.jump;
   let kick = leap ? w.kick ?? 0 : 0, way = kick % KICK;
+  if (!hands && !way) kick = 0;
   if (wallrun && leap && kick && !way && !(act & HOLD) && wallrun.ticks - ran.used > WALLJUMP_TICKS) {
     way = leaps(columns, x, z, y, h, mx, mz, wallrun.wall);
     if (way) { ran.used += WALLJUMP_TICKS; vy = Math.max(vy, leap.up); kick = KICK * leap.push + way; }
@@ -810,7 +816,7 @@ function tick(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:C
   // What is left of the leap, or of the time to let go in.
   kick = way || act & HOLD && !(kick % KICK) ? Math.max(0, kick - KICK) : 0;
   if (kick < KICK) kick = 0;
-  if (wallrun && w.vy !== 0 && (act & HOLD) && ran.used < wallrun.ticks && flanked(columns, x, z, y, h, wallrun.wall)) {
+  if (wallrun && hands && w.vy !== 0 && (act & HOLD) && ran.used < wallrun.ticks && flanked(columns, x, z, y, h, wallrun.wall)) {
     ran.used++;
     if (leap) kick = KICK * (1 + leap.grace);
     vy = vy > 0 ? vy - GRAVITY / 2 * TICK_SECONDS : Math.max(FALL_SPEED, quantize((vy - GRAVITY * TICK_SECONDS) * (1 - wallrun.damper)));

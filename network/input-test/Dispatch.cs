@@ -428,8 +428,9 @@ partial class Dispatch
         // The server's own body, and what it does with a tick.
         var body = new StaticVoidBodies.Walker();
         WalkWallrun has = null;
+        bool free = true;
         Action<int,int,int> does = (mx, mz, act) => StaticVoidWalk.Move(ref body.x, ref body.z, ref body.y, ref body.vy, ref body.crouch, ref body.grip, ref body.wallran, ref body.kick,
-            mx, mz, act, (x, z) => x == -3, (x, z) => null, true, 0, null, has);
+            mx, mz, act, (x, z) => x == -3, (x, z) => null, free, 0, null, has);
         Action tick = () => does(0, 0, StaticVoidWalk.Hold);
         Func<uint,uint,StaticVoidMotionFrame> row = (sequence, jump) => {
             var frame = Row(session,body.x,body.z,sequence,jump);
@@ -522,6 +523,30 @@ partial class Dispatch
         s = 0; player.ResetNetworkInput(); session.ApplyMotion(row(0,18)); Call("Follow");
         away(" with a second left it only lets go");
         Check(uri+" and keeps that second", body.wallran == 40 && body.vy < 0);
+        // Something drawn on the way, once the server's stance row says so: the
+        // run ends there as on the server, and the chance to leap with it.
+        Action<bool> drawn = on => { free = !on; Stance(session, on); };
+        s = 0; put(6,-1,0,19);
+        hold(" with free hands"); drawn(true); hold(" with a weapon drawn");
+        Check(uri+" which uses nothing", body.wallran == 3 && body.kick == 0);
+        away(" is no leap with it drawn");
+        Check(uri+" and costs nothing", body.wallran == 3 && body.vy < 0);
+        s = 0; put(6,-1,0,20); drawn(false);
+        hold(" before drawing"); drawn(true); hold(" drawn a while"); drawn(false); away(" is no leap once it is put away");
+        Check(uri+" until it runs again", body.wallran == 3 && body.vy < 0);
+        s = 0; put(6,-1,0,21);
+        hold(" once more before drawing"); drawn(true); hold(" drawn once more"); drawn(false); hold(" put away"); away(" leaps again");
+        Check(uri+" after another wallrun", body.wallran == 26 && body.vy > 6);
+        drawn(true); away(" goes on with that leap when it is drawn"); drawn(false);
+        // Ticks sent before this client heard of it: the server's row has them
+        // without a wallrun, and the rest are replayed that way.
+        s = 0; put(6,-1,0,22);
+        hold(" before word of it"); free = false; tick(); tick(); applied = row(s + 2,22);
+        for (int i = 0; i < 3; i++) Step(uri+" without word of it "+i,yaw:0,sequence:++s,mx:0,mz:0,act:StaticVoidWalk.Hold);
+        Check(uri+" runs on until then", Used() == 6);
+        tick(); drawn(true); session.ApplyMotion(applied); Call("Follow");
+        Check(uri+" and then stops where the server has", same() && body.wallran == 3, both());
+        drawn(false);
         Input.held.Clear();
         Input.vertical = 1;
         session.world = world;
@@ -530,6 +555,9 @@ partial class Dispatch
         Walk(uri+" walks on after a wallrun",yaw:0,sequence:1,mx:0,mz:1000);
     }
 
+    // The server's stance row for this player: something drawn, or nothing.
+    static void Stance(StaticVoidRoomSession session, bool drawn) => session.ApplyItems(new StaticVoidItemsFrame { roomId = session.roomId,
+        stances = new[] { new StaticVoidStanceState { identity = session.Identity, roomId = session.roomId, drawn = drawn, handsFree = !drawn } } });
     static int Kick() => (int)typeof(StaticVoidFirstPerson).GetField("kick",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(player);
     static int Used() => (int)typeof(StaticVoidFirstPerson).GetField("wallran",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(player);
 

@@ -251,57 +251,64 @@ chunks loaded around the room's players.
   `sprint` table; view `sprint_rules` gives every client the two numbers, or no
   row in a game without the hook, where act 8 walks. `sprint.test.cjs`
   covers it.
-* Wallrunning is the game's optional `wallrun` hook, `{playerSeconds, damper, walljump}`:
-  how long a player can do it for (0 to 60, 0 not at all) and the part of its
-  falling speed that a tick beside a wall takes off (0 to 1, default .2, which
-  settles at about 4 cells/s). An NPC's seconds are its own, in the world pack:
-  `wallrun` of a camp's or town's unit, 0 unless given, and one creature name
-  has one value wherever it is. Both are the character's `wallrun`, and one rule
-  in `walk.ts` (`move`) reads it. In the air, on a `stepIntent` tick with jump
-  held (act 4) and a wall within 1/16 of a cell of its side, a character with
-  time left rises under half the gravity, or falls with the damper on, and has
-  used one tick of its time. Letting go of jump, or leaving the wall, stops the
-  count and never gives any back, nor does touching a wall; standing on ground
-  that holds it gives back all of it. A wall is a tower's or town's cube at the
-  height of the body, or a solid tile whose top is over the feet: not the
-  world's edge, deep water, an unloaded chunk or another character. Nothing
-  pushes the walker up or toward the wall, and mantling, climbing and hanging
-  go first. A held jump of 1.22 cells comes to 2.27 beside a wall, so that jump
-  reaches a ledge one cube higher than the mantle does below. No NPC's AI holds
-  jump in the air yet; one that is given such an intent wallruns like a player.
-  The ticks used are in the private table `wallrun` while there are any, and
-  `my_wallrun` gives a player its own. `wallrun_rules` gives every client the
-  players' two numbers, or no row in a game without it. Coming into a room, also
-  after a lost connection, puts a player on the ground, with all its time.
-  `wallrun.test.cjs` covers it, and `WalkParity` runs its cases through
-  `StaticVoidWalk.Move`, by which the client predicts it.
+* Wallrunning is the game's optional `wallrun` hook, `{playerSeconds, damper,
+  walljump}`: how long a player can do it for (0 to 60, 0 not at all) and the
+  part of its falling speed that a tick beside a wall takes off (0 to 1, default
+  .2, which settles at about 4 cells/s). An NPC's seconds are its own, in the
+  world pack: `wallrun` of a camp's or town's unit, 0 unless given, and one
+  creature name has one value wherever it is. Both are the character's
+  `wallrun`, and one rule in `walk.ts` (`move`) reads it. In the air, on a
+  `stepIntent` tick with jump held (act 4) and a wall within 1/16 of a cell of
+  its side, a character with both hands free and time left rises under half the
+  gravity, or falls with the damper on, and has used one tick of its time.
+  Letting go of jump, or leaving the wall, stops the count and never gives any
+  back, nor does touching a wall; standing on ground that holds it gives back
+  all of it. Free hands are those a ledge takes (below): no weapon or shield
+  drawn, for an NPC none in hand. Drawing one on the way is not refused, as it
+  is on a ledge, but ends the run with the next tick and leaves the time it has;
+  put away again, it goes on. A wall is a tower's or town's cube at the height
+  of the body, or a solid tile whose top is over the feet: not the world's edge,
+  deep water, an unloaded chunk or another character. Nothing pushes the walker
+  up or toward the wall, and mantling, climbing and hanging go first. A held
+  jump of 1.22 cells comes to 2.27 beside a wall, so that jump reaches a ledge
+  one cube higher than the mantle does below. No NPC's AI holds jump in the air
+  yet; one that is given such an intent wallruns like a player. The ticks used
+  are in the private table `wallrun` while there are any, and `my_wallrun` gives
+  a player its own. `wallrun_rules` gives every client the players' two numbers,
+  or no row in a game without it. Coming into a room, also after a lost
+  connection, puts a player on the ground, with all its time. `wallrun.test.cjs`
+  covers it, and `WalkParity` runs its cases through `StaticVoidWalk.Move`, by
+  which the client predicts it.
 * `walljump` in that hook, `{up, out, push, grace}`, adds a leap off the wall;
   without it there is none. A character in the air that lets go of jump during a
   wallrun, or up to `grace` seconds after its last tick of one (default .15, as
-  moving away leaves the wall's reach in a tick), while it moves away from a wall
-  beside it and toward none, and has more than a second of wallrun left, uses
-  exactly one second and leaves at `up` cells/s (default 7.5, a jump's) and at
-  `out` cells/s (6) straight out from that wall, whichever way it was heading,
-  for `push` seconds (.3) or until something stops it. Then its keys steer it
-  again. Beside a wall means in the next cell, at the height of the body, by the
-  same walls as wallrunning. Moving at all toward any of them is no leap, and
-  moving away by less than about 14 degrees off a wall's line is only along it.
-  In a corner, away from both, it leaps off
-  the one it leaves the faster, and off the one on x if that is even; where
-  walls face each other a cell apart, away from one is toward the other, so
-  there is no leap. When any of this fails, letting go is what it was: it stops
-  the count. One wallrun gives one chance, taken or not, and only the ground
-  gives time back. A leap turns round nobody: with somebody in its way it goes
-  up alone, for the same second. Players and NPCs have the same numbers. The
-  private table `walljump` has a character's chance or leap while there is one,
-  `my_walljump` a player's own and `walljump_rules` the numbers, which clients
-  from before it don't ask for. The same test and parity cases cover it.
+  moving away leaves the wall's reach in a tick), while it moves away from a
+  wall beside it and toward none, and has more than a second of wallrun left,
+  uses exactly one second and leaves at `up` cells/s (default 7.5, a jump's) and
+  at `out` cells/s (6) straight out from that wall, whichever way it was
+  heading, for `push` seconds (.3) or until something stops it. Then its keys
+  steer it again. Beside a wall means in the next cell, at the height of the
+  body, by the same walls as wallrunning. Moving at all toward any of them is no
+  leap, and moving away by less than about 14 degrees off a wall's line is only
+  along it. In a corner, away from both, it leaps off the one it leaves the
+  faster, and off the one on x if that is even; where walls face each other a
+  cell apart, away from one is toward the other, so there is no leap. When any
+  of this fails, letting go is what it was: it stops the count. One wallrun
+  gives one chance, taken or not, and only the ground gives time back. Drawing a
+  weapon or shield loses the chance, and holstering it again doesn't bring it
+  back; a leap already made goes on. A leap turns round nobody: with somebody in
+  its way it goes up alone, for the same second. Players and NPCs have the same
+  numbers. The private table `walljump` has a character's chance or leap while
+  there is one, `my_walljump` a player's own and `walljump_rules` the numbers,
+  which clients from before it don't ask for. The same test and parity cases
+  cover it.
 * The first-person view leans away from the wall of a wallrun while it goes on:
   `wallLean` degrees (11, 0 for none) with the wall square beside, less the more
   it is ahead or behind, eased over about `wallLeanSeconds` (.3), both on
   `StaticVoidFirstPerson`. It is a roll of the picture alone
   (`StaticVoidWallLean.cs`), taken off again before anything is worked out from
-  the view, and the server knows nothing of it. `network/input-test` covers it.
+  the view, and the server knows nothing of it. It ends with the wallrun, so
+  also when a weapon or shield is drawn. `network/input-test` covers it.
 * View `hit_states_in_my_room`: each target's latest reaction in the room
   (`target` creature or player, `who`, `by`, `state`, `cause`, a `seq` that
   goes up with each new reaction or shove, its `duration` and where the hit

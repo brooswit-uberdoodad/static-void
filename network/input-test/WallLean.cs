@@ -46,6 +46,8 @@ partial class Dispatch
         Lean(uri, " climbing", east, side, 0, 0, 0, vy: 1, grip: StaticVoidWalk.ClimbGrip + 1, ticks: 1, predict: false);
         Lean(uri, " mantling", east, side, 0, 0, 0, vy: 1, grip: 1, ticks: 1, predict: false);
         Lean(uri, " crouched in the air", east, side, 0, 0, most, duck: true);
+        Lean(uri, " a weapon drawn, a wall on the right", east, side, 0, 0, 0, drawn: true);
+        Lean(uri, " a weapon drawn, a wall on the left", west, -side, 0, 0, 0, drawn: true);
 
         // Held, let go, held again, and used up: it follows, with no jump on screen.
         LeanStart(east, side, 0, 0, 20, 4, 25, 0, 3);
@@ -59,6 +61,20 @@ partial class Dispatch
         Check(uri + " comes and goes with the held jump", on > most * .9f && off < most * .1f && again > most * .6f, on + " " + off + " " + again);
         Check(uri + " goes when the time is used up", Used() == 60 && lean.Roll == 0, "used=" + Used() + " roll=" + lean.Roll);
         Check(uri + " never more than a degree and a half in a frame", worst < 1.5f, "most=" + worst);
+
+        // Drawn on the way it ends, as smoothly as it came, and starts again when
+        // put away; on either side.
+        foreach (int way in new[] { 1, -1 })
+        {
+            LeanStart(way > 0 ? east : west, side * way, 0, 0, 20, 4, 0, 0, 3);
+            Input.held.Add(KeyCode.Space); worst = before = 0;
+            frames(30); on = lean.Roll; int ran = Used();
+            Stance(player.session, true); frames(3); again = lean.Roll; frames(60); off = lean.Roll;
+            Check(uri + " a weapon drawn on a wallrun ends it, " + way, on * way > most * .9f && again * way < on * way && off == 0 && Used() - ran <= 1 && Kick() == 0,
+                on + " " + again + " " + off + " used " + ran + " to " + Used());
+            Stance(player.session, false); frames(30);
+            Check(uri + " and put away it goes on, " + way, lean.Roll * way > most * .9f && Used() > ran + 5 && worst < 1.5f, "roll=" + lean.Roll + " most=" + worst);
+        }
 
         // Along a wall that ends, round nothing: back to level. And turning all the
         // way round in a corner, no step bigger than the turn accounts for.
@@ -133,7 +149,7 @@ partial class Dispatch
     static int Whole(string field) => Convert.ToInt32(typeof(StaticVoidFirstPerson).GetField(field, BindingFlags.NonPublic | BindingFlags.Instance).GetValue(player));
 
     static void Lean(string uri, string label, Func<int, int, bool> walls, double x, double z, float yaw, float want, double y = 3, double vy = 4,
-        bool held = true, int used = 0, double seconds = 3, int grip = 0, bool duck = false, int ticks = 14, bool predict = true, bool turned = false)
+        bool held = true, int used = 0, double seconds = 3, int grip = 0, bool duck = false, int ticks = 14, bool predict = true, bool turned = false, bool drawn = false)
     {
         float most = player.wallLean;
         var runs = new List<string>[2];
@@ -145,6 +161,7 @@ partial class Dispatch
             LeanStart(walls, x, z, yaw, y, vy, used, grip, seconds);
             if (held) Input.held.Add(KeyCode.Space);
             if (duck) Input.held.Add(KeyCode.C);
+            if (drawn) Stance(player.session, true);
             // On the ground a held jump leaves it: only the keys' first look counts there.
             if (ticks == 0) { Call("Follow"); Check(uri + label + " leans nowhere", (float)typeof(StaticVoidFirstPerson).GetMethod("WallLean",
                 BindingFlags.NonPublic | BindingFlags.Instance).Invoke(player, null) == 0); break; }
