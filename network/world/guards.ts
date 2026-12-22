@@ -18,8 +18,8 @@ export interface Place {x: number; z: number; y: number}
 /** Something to see to: whom or what, where, and whether it is a foe. */
 export interface Call extends Place {key: string; foe: boolean}
 /** One of those who may go: whether they go the rounds, the call they are on
- * already, and the one they found no way to. */
-export interface Holder {key: string; x: number; z: number; rounds: boolean; on: string; shun: string}
+ * already, and those they found no way to. */
+export interface Holder {key: string; x: number; z: number; rounds: boolean; on: string; shun: readonly string[]}
 
 export const ANSWER = 3;       // how many go for one foe
 const KEEP = 6;                // cells nearer somebody else must be to take over a call
@@ -30,7 +30,7 @@ export function answer(holders: readonly Holder[], calls: readonly Call[]): Map<
   const out = new Map<string, Call>();
   const send = (of: readonly Holder[], c: Call) => {
     const off = (h: Holder) => Math.hypot(h.x - c.x, h.z - c.z) - (h.on === c.key ? KEEP : 0);
-    const best = of.filter(h => !out.has(h.key) && h.shun !== c.key).sort((a, b) => off(a) - off(b) || (a.key < b.key ? -1 : 1))[0];
+    const best = of.filter(h => !out.has(h.key) && !h.shun.includes(c.key)).sort((a, b) => off(a) - off(b) || (a.key < b.key ? -1 : 1))[0];
     if (best) out.set(best.key, c);
     return !!best;
   };

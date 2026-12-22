@@ -31,7 +31,9 @@ export interface Search {
   close?: number;    // stop this near the goal (cells across, a body up or down); 0: on it
   done?: (n: Node) => boolean; // whether a place will do; the goals then only say which way to look
   taken?: (n: Node) => boolean; // whether somebody has a place already that would do
-  spent?: {looked: number};    // has the nodes looked at added to it, found or not
+  // Has the nodes looked at added to it, found or not. cut: whether this one ended with some left to look at,
+  // so that finding none says nothing about there being none.
+  spent?: {looked: number, cut?: boolean};
   greed?: number;    // over 1: look further toward the goal first, for a way that may be that much longer
 }
 
@@ -193,9 +195,11 @@ export function findPath(g: Ground, from: Node, goals: Node[], search: Search = 
   index.set(from.x, from.z, y, 0);
   const open = new Heap();
   open.push(left(from.x, from.z), 0);
-  for (let looked = 0; open.size && looked < budget;) {
+  if (search.spent) search.spent.cut = false;
+  for (let looked = 0; open.size;) {
     const at = open.pop(), n = seen[at];
     if (n.shut) continue;
+    if (looked >= budget) { if (search.spent) search.spent.cut = true; break; }
     n.shut = true;
     looked++;
     if (search.spent) search.spent.looked++;

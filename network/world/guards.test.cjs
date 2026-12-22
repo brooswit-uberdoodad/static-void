@@ -9,7 +9,7 @@ const guards = {}
 new Function('require', 'exports', ts.transpileModule(fs.readFileSync(path.join(__dirname, 'guards.ts'), 'utf8'),
   {compilerOptions: {target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS}}).outputText)(id => { throw Error('guards.ts imports ' + id) }, guards)
 
-const holder = (key, x, more = {}) => ({key, x, z: 0, rounds: true, on: '', shun: '', ...more})
+const holder = (key, x, more = {}) => ({key, x, z: 0, rounds: true, on: '', shun: [], ...more})
 const call = (key, x, foe = false) => ({key, x, z: 0, y: 0, foe})
 const sent = (holders, calls) => Object.fromEntries([...guards.answer(holders, calls)].map(([k, c]) => [k, c.key]).sort())
 const four = [holder('a', 0), holder('b', 10), holder('c', 20), holder('d', 30)]
@@ -29,7 +29,7 @@ assert.deepEqual(sent([...militia, holder('e', 90)], [call('hurt', 21), call('fo
 // Whoever is on a call already keeps it unless somebody is a good deal nearer.
 assert.deepEqual(sent([holder('a', 0, {on: 'hurt'}), holder('b', 6)], [call('hurt', 10)]), {a: 'hurt'})
 assert.deepEqual(sent([holder('a', 0, {on: 'hurt'}), holder('b', 7)], [call('hurt', 10)]), {b: 'hurt'})
-assert.deepEqual(sent([holder('a', 0, {shun: 'hurt'}), holder('b', 90)], [call('hurt', 0)]), {b: 'hurt'}, 'and whoever finds no way there leaves it to another')
+assert.deepEqual(sent([holder('a', 0, {shun: ['wall', 'hurt']}), holder('b', 90)], [call('hurt', 0)]), {b: 'hurt'}, 'and whoever finds no way there leaves it to another')
 assert.deepEqual(sent([...four].reverse(), [call('foe', 15, true)]), sent(four, [call('foe', 15, true)]), 'whatever order they come in')
 
 const at = (x, z) => ({x, z}), places = [at(9, 0), at(0, 9), at(-9, 0), at(0, -9), at(4, 0)]
