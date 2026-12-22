@@ -66,6 +66,23 @@ export function farTiles(cx: number, cz: number, radius: number): FarTile[] {
   return out.sort((a, b) => a.d - b.d || a.t.level - b.t.level || a.t.z - b.t.z || a.t.x - b.t.x).map(o => o.t);
 }
 
+/** What to make next, at most `count`: players in a fixed order, one tile each,
+ * starting with the one after `after`, who had the last. A tile two of them want
+ * is made once. Keep the new `after` for the next call and nobody is passed over,
+ * whoever joins, leaves or never finishes. */
+export function takeTurns<T extends {key: string}>(wanting: Map<string, T[]>, after: string, count: number): {made: T[], after: string} {
+  const order = [...wanting.keys()].sort();
+  const start = order.findIndex(who => who > after);
+  const ring = start > 0 ? [...order.slice(start), ...order.slice(0, start)] : order;
+  const made: T[] = [], keys = new Set<string>();
+  for (let idle = 0, i = 0; ring.length && made.length < count && idle < ring.length; i++) {
+    const who = ring[i % ring.length], next = wanting.get(who)!.find(t => !keys.has(t.key));
+    if (!next) { idle++; continue; }
+    idle = 0; made.push(next); keys.add(next.key); after = who;
+  }
+  return {made, after};
+}
+
 export const farBorder = 2;
 
 /** One tile as sent: whole millimetres of height, row by row, with farBorder

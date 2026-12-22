@@ -7,7 +7,7 @@
 // down their target (impact.ts).
 import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx} from 'spacetimedb/server';
 import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, waterOf, towersOf, surfaceOf, heightAt, reach, rooms, seedFor, spawnsIn, camps, campSites, viewFor, farTile} from './survey';
-import {farTiles, farKey, farReach, centreOf, viewCells} from './horizon';
+import {farTiles, farKey, farReach, centreOf, viewCells, takeTurns} from './horizon';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, canWalk, spot} from './character';
 import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, reachOf, wayTo, openNear, type Reach} from './camps';
@@ -421,7 +421,9 @@ const farLand = table({name:'far_land', public:false}, {key:t.string().primaryKe
 const farClock = table({name:'far_clock', public:false}, {
   scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,motion,pace,item,issued,stance,npc,projectile,flight,crescent,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock});
+// Who had the last tile made in each room, so the next tick starts after them.
+const farNext = table({name:'far_next', public:false}, {roomId:t.string().primaryKey(), after:t.string()});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,motion,pace,item,issued,stance,npc,projectile,flight,crescent,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext});
 export default db;
 type Context = ReducerCtx<typeof db.schemaType>;
 type Equipped = {loadout:number, equipment:string, manualEquipment:boolean};
@@ -2765,9 +2767,10 @@ function followView(ctx:Context, roomId:string, identity:Player['identity'], at:
 // nobody sees any more, and run the clock only while some are missing.
 function settleVistas(ctx:Context, roomId:string, seed:number) {
   const keep = new Set<string>();
-  let missing = false;
+  let missing = false, watched = false;
   for (const v of [...ctx.db.vista.iter()]) {
     if (v.roomId!==roomId) continue;
+    watched = true;
     const next = nextTiles(v).map(tile=>farKey(roomId, seed, tile));
     const ready = next.every(key=>ctx.db.farLand.key.find(key));
     if (!ready) missing = true;
@@ -2777,6 +2780,7 @@ function settleVistas(ctx:Context, roomId:string, seed:number) {
     if (!ready) for (const tile of shownTiles(v)) keep.add(farKey(roomId, seed, tile));
   }
   for (const row of [...ctx.db.farLand.iter()]) if (row.roomId===roomId && !keep.has(row.key)) ctx.db.farLand.key.delete(row.key);
+  if (!watched && ctx.db.farNext.roomId.find(roomId)) ctx.db.farNext.roomId.delete(roomId);
   const running = ctx.db.farClock.roomId.find(roomId);
   if (running && !missing) ctx.db.farClock.roomId.delete(roomId);
   if (!running && missing) ctx.db.farClock.insert({roomId, scheduledId:0n, scheduledAt:ScheduleAt.interval(FAR_TICK)});
@@ -2788,17 +2792,15 @@ export const farTurn = db.reducer({onSchedule:farClock}, {clock:farClock.rowType
   const {roomId} = clock;
   if (ctx.db.farClock.roomId.find(roomId)?.scheduledId !== clock.scheduledId) return;
   const seed = seedFor(roomId, ctx.db.room.roomId.find(roomId)?.seedIndex ?? 0);
-  // Take turns between players, so one far away doesn't wait for another's whole view.
-  const lists = [...ctx.db.vista.iter()].filter(v=>v.roomId===roomId)
-    .map(v=>nextTiles(v).filter(tile=>!ctx.db.farLand.key.find(farKey(roomId, seed, tile))));
-  let made = 0;
-  for (let i=0; made < FAR_PER_TICK && lists.some(list=>i < list.length); i++)
-    for (const list of lists) {
-      const key = i < list.length ? farKey(roomId, seed, list[i]) : '';
-      if (made >= FAR_PER_TICK || !key || ctx.db.farLand.key.find(key)) continue;
-      ctx.db.farLand.insert({key, roomId, payload:farTile(seed, list[i])});
-      made++;
-    }
+  // Players take turns, across ticks too: however many wait, and however long
+  // one view stays unfinished, each gets every nth tile.
+  const wanting = new Map([...ctx.db.vista.iter()].filter(v=>v.roomId===roomId).map(v=>[v.identity.toHexString(),
+    nextTiles(v).map(tile=>({key:farKey(roomId, seed, tile), tile})).filter(({key})=>!ctx.db.farLand.key.find(key))]));
+  const before = ctx.db.farNext.roomId.find(roomId);
+  const {made, after} = takeTurns(wanting, before?.after ?? '', FAR_PER_TICK);
+  for (const {key, tile} of made) ctx.db.farLand.insert({key, roomId, payload:farTile(seed, tile)});
+  if (!before) ctx.db.farNext.insert({roomId, after});
+  else if (before.after !== after) ctx.db.farNext.roomId.update({roomId, after});
   settleVistas(ctx, roomId, seed);
 });
 

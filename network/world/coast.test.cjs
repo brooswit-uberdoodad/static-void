@@ -34,7 +34,7 @@ program.emit()
 const survey = require(out + '/check/survey.js')
 const {CoastTerrain, WADE, biomes, buildable} = require(out + '/check/land.js')
 const {PerlinTerrain} = require(out + '/check/terrain.js')
-const {farTiles, farQuads, farSize, farStep, farBudget, farReach, farBorder, maxView, centreOf, viewCells} = require(out + '/check/horizon.js')
+const {farTiles, farQuads, farSize, farStep, farBudget, farReach, farBorder, maxView, centreOf, viewCells, farKey} = require(out + '/check/horizon.js')
 const {compile} = require(out + '/check/pack.js')
 const {size} = survey
 const digest = write => { const h = createHash('sha256'); write(s => h.update(s)); return h.digest('hex').slice(0, 16) }
@@ -322,7 +322,47 @@ const stale = [...db.chunk.iter()][0]
 const again = survey.reconcile('alpha', 12, [{roomId: 'alpha', x: here.x | 0, z: here.z | 0}], [...db.chunk.iter()], 3)
 assert.ok(again.remove.includes(stale.key) && again.add.every(c => JSON.parse(c.payload).seed === 12), 'chunks of another seed are made again')
 call(bob, 'leave'); call(ann, 'leave')
-assert.deepEqual([db.vista.count(), db.farLand.count(), db.farClock.count(), db.chunk.count()], [0, 0, 0, 0], 'an empty room keeps nothing')
+assert.deepEqual([db.vista.count(), db.farLand.count(), db.farClock.count(), db.farNext.count(), db.chunk.count()], [0, 0, 0, 0, 0], 'an empty room keeps nothing')
+
+// --- Four players far apart, the most a room holds -----------------------------------
+// No two share a tile, so every view has to be made on its own. Two tiles a tick
+// go round all four, also while two of them never stop needing more.
+const four = ['c1', 'c2', 'c3', 'c4'].map(player)
+four.forEach((who, i) => {
+  call(who, 'joinRoom', {roomId: 'alpha', intent: i ? 'join' : 'host'})
+  // Stand each 4000 cells from the last, then ask for the largest view from there.
+  const e = db.explorer.identity.find(who.sender)
+  db.explorer.identity.update({...e, x: i * 4000, z: 0})
+  call(who, 'setViewDistance', {cells: 768})
+})
+const wants = who => { const v = db.vista.identity.find(who.sender); return farTiles(v.nextX, v.nextZ, v.nextCells + farReach).map(t => farKey('alpha', 11, t)) }
+const madeFor = who => wants(who).filter(key => db.farLand.key.find(key)).length
+assert.equal(new Set(four.flatMap(wants)).size, four.reduce((n, who) => n + wants(who).length, 0), 'four views with nothing in common')
+const before = four.map(madeFor), start = db.farLand.count()
+for (let t = 1; t <= 10; t++) {
+  tick('alpha')
+  const got = four.map((who, i) => madeFor(who) - before[i])
+  assert.equal(db.farLand.count(), start + 2 * t, 'still two tiles a tick for the room')
+  assert.ok(Math.max(...got) - Math.min(...got) <= 1, 'four players share the ticks evenly, after ' + t + ': ' + got)
+  if (t === 2) assert.deepEqual(got, [1, 1, 1, 1], 'each has a tile within two ticks')
+}
+// The first two keep moving on to land nobody has made, and their lists never empty.
+let waited = 0
+for (; [2, 3].some(i => madeFor(four[i]) < wants(four[i]).length); waited++) {
+  // A quarter of two tiles a tick each: twice as many ticks as one view has tiles.
+  assert.ok(waited < 2 * farBudget.tiles, 'the other two views are finished all the same')
+  if (waited % 10 === 0) for (const i of [0, 1]) {
+    const e = db.explorer.identity.find(four[i].sender)
+    db.explorer.identity.update({...e, z: e.z + 4000})
+    call(four[i], 'setViewDistance', {cells: waited % 20 ? 768 : 640})
+  }
+  tick('alpha')
+  assert.ok([0, 1].every(i => madeFor(four[i]) < wants(four[i]).length), 'the first two never catch up')
+}
+// Back where they joined: they were only stood elsewhere, their chunks never moved.
+for (const who of four) db.explorer.identity.update({...db.explorer.identity.find(who.sender), x: 0, z: 0})
+for (const who of four) call(who, 'leave')
+assert.deepEqual([db.farLand.count(), db.farClock.count(), db.farNext.count()], [0, 0, 0])
 
 fs.rmSync(out, {recursive: true, force: true})
 console.log('PASS coast to summit: one sea and six kinds of ground on 5 seeds, seams, ' + matched + ' shared corners, ' +

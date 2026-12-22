@@ -891,8 +891,10 @@ has 3×3 chunks.
   steps of 128 from 256 up to the pack's `view.max` (768 at most). The view
   `view_distance` tells them `{seed, cells, most, tiles}` and `distant_land`
   holds their squares, `{key, payload}`. The server makes two squares a tick on
-  one clock per room, only while someone lacks one, shares them between
-  players, and shows a new view when all of it is there.
+  one clock per room, only while someone lacks one, and shares them between
+  players. Players take turns, and the next tick starts after whoever had the
+  last square (`far_next`), so nobody waits for another's whole view. A new
+  view shows when all of it is there.
 * The view's middle follows a player loosely, 32 cells at a time, and squares
   reach 48 past the distance, so the whole of it is always there.
 * In Unity, `StaticVoidSessionMenu.Distant(land, sea)` sets the materials
@@ -928,7 +930,8 @@ change the distance. Close other tabs first, and keep the tab in front.
 
 `node network/world/coast.test.cjs` checks old worlds, seeds, the single sea,
 seams, structures, squares against chunks, the budget, and a walk from the
-water to the snow on the real reducers with a second player joining.
+water to the snow on the real reducers with a second player joining, and that
+four players far apart share the making of squares evenly.
 `tools/world/FarMeshCheck.cs` draws its squares as the client does and checks
 that no edge cracks, that nothing jumps when the view moves, and that the hole
 under the chunks fits. `node network/test-land-bridge.mjs OVERLAY` runs the

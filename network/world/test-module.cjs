@@ -30,7 +30,7 @@ module.exports = function testModule(out) {
     attack:rows('key'),attackClock:rows('roomId'),crescent:rows('id'),
     npcBody:rows('key'),allegiance:rows('key'),grudge:rows('key'),shotBy:rows('id'),
     camp:rows('key'),campUnit:rows('key'),campClock:rows('roomId'),
-    vista:rows('identity'),farLand:rows('key'),farClock:rows('roomId')}
+    vista:rows('identity'),farLand:rows('key'),farClock:rows('roomId'),farNext:rows('roomId')}
   const last = (...args)=>args.at(-1)
   const column = new Proxy({}, {get:()=>()=>column})
   const server = {
