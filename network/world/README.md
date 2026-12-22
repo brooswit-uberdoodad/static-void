@@ -1702,6 +1702,31 @@ deposit appears walks out of it. What is left in a deposit is kept in `growth`, 
 sees them dig, smelt, and only then train guards and soldiers and learn what takes gems, with
 every tick accounting for all seven resources. `towns-gather-upgrade.test.cjs` turns it on in saved towns.
 
+#### Outposts: choosing a place
+
+`outposts.ts` says where a town would put an outpost: a small hall of its own, out where the walks are
+long. It only picks the place, and nothing uses it yet: no town builds one, and no pack can turn it on.
+
+```ts
+nextOutpost({plot: 12, margin: 4, far: 130, apart: 80, walk: 260, most: 3, saves: 60, gains: 40},
+  seed, 'ember', posts, wants, land, press)
+```
+
+- `far` is how far from a hall or outpost of its own that stands, at most, so one can lead on to the
+  next. `apart` is how far from anybody's, at least, those in ruins and those only planned among them:
+  add `planned(faction, site)` to `posts` and the next to choose keeps clear of it.
+- `saves` is how much shorter a walk there and back must get to be worth one, to something the town is
+  short of (`wants`). How badly it is needed weighs in. Walks are measured on foot round
+  whatever is in the way, so what is close by but can't be reached counts for nothing. Failing
+  that, with rivals to `press`, it may be a foothold at least `gains` nearer to one.
+- `most` is how many a town may have. It gets no other while one is unbuilt or in ruins.
+- It needs level, free ground of `plot` and `margin`, and a way on foot of at most `walk`, not a
+  road. The site brings that `way` along, for a road to be laid on later.
+
+All are cells, and these numbers are a first guess. `land` must count everything that stands as not
+free and not open, towers and other landmarks too. The same seed, map and needs always give the same
+site, in whatever order they come. `outposts.test.cjs` also tries it on real coasts, against `nav.ts`.
+
 ### Steep ground
 
 `"terrain": {…, "steep": 1.2}` says how much the ground may rise over one cell
