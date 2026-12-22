@@ -4,6 +4,8 @@
 // is laid out by building.ts from its tileset. No settings, positions or
 // recipes come from clients.
 import { PerlinTerrain, heights, mix, type HeightField } from './terrain';
+import { CoastTerrain, WADE, biomes, buildable as sound, type Biome } from './land';
+import { farPayload, type FarTile } from './horizon';
 import { catalog, hash } from './catalog';
 import { world as data } from './worlddata';
 import { type Placement, plan, transform, landmarks, stands } from './structures';
@@ -64,24 +66,40 @@ export function seedFor(roomId:string, index:number) {
   return seeds[(room + index) % seeds.length];
 }
 
-const fields = new Map<number, PerlinTerrain>();
-function terrain(seed:number) {
+// A seed the pack's terrain profile covers has a sea and mountains (land.ts);
+// any other is the rolling ground it always was, byte for byte.
+const profile = world.pack.terrain.profile;
+const coastal = (seed:number) => !!profile && (profile.seeds?.includes(seed) ?? true);
+const fields = new Map<number, HeightField>();
+function terrain(seed:number):HeightField {
   let f = fields.get(seed);
   if (!f) {
-    f = new PerlinTerrain(seed, world.pack.terrain.amplitude, world.pack.terrain.scale);
+    f = coastal(seed) ? new CoastTerrain(seed)
+      : new PerlinTerrain(seed, world.pack.terrain.amplitude, world.pack.terrain.scale);
     if (fields.size >= 16) fields.delete(fields.keys().next().value!);
     fields.set(seed, f);
   }
   return f;
 }
 
-// The bare land at a cell, before anything is levelled or built on it: its
-// height, the height of the sea and what grows there. Whatever chooses a spot
-// asks these two and never the generator itself.
-export function landAt(seed:number, x:number, z:number):{height:number, sea:number, biome:string} {
-  return {height:terrain(seed).sample(x, z), sea:-Infinity, biome:'grass'};
+/** The ground a seed generates at a whole cell, before any levelling, loaded or
+ * not: its height, the sea's (-Infinity where there is none) and its biome. */
+export function landAt(seed:number, x:number, z:number):{height:number, sea:number, biome:Biome} {
+  const f = terrain(seed);
+  if (f.sea === undefined || !f.land) return {height:f.sample(x,z), sea:-Infinity, biome:'grass'};
+  const at = f.land(x,z);
+  return {height:at.height, sea:f.sea, biome:biomes[at.biome]};
 }
-export function buildable(_seed:number, _x:number, _z:number, _radius:number):boolean { return true; }
+/** Whether a square of ground (radius cells each way) is dry and level enough
+ * to build on. Always true on a seed without a sea. */
+export const buildable = (seed:number, x:number, z:number, radius:number):boolean => sound(terrain(seed), x, z, radius);
+
+/** How far a player on this seed sees distant land, in cells: the pack's
+ * default and most. Zero where there is none to draw. */
+export const viewFor = (seed:number):{default:number, max:number} =>
+  coastal(seed) && profile!.view || {default:0, max:0};
+/** One coarse tile of a seed's distant land (horizon.ts). */
+export const farTile = (seed:number, tile:FarTile):string => farPayload(terrain(seed), seed, tile);
 
 // Building layouts are pure, so a small cache saves repeating them for the
 // neighbouring chunks that read the same plan.
@@ -289,9 +307,16 @@ export function materialize(roomId:string, seed:number, cx:number, cz:number) {
     }
     return h + (target-h)*weight;
   }};
-  // Old worlds keep their exact payload: cubes appear only when there are some.
+  // Old worlds keep their exact payload: cubes appear only when there are some,
+  // and the sea's level with a biome digit for every vertex only with a sea.
   return JSON.stringify({format:catalog.format,catalog:hash,roomId,seed,cx,cz,
-    heights:heights(shaped,cx,cz,size),tiles,regions,...(cubes.length ? {cubes} : {})});
+    heights:heights(shaped,cx,cz,size),tiles,regions,...(cubes.length ? {cubes} : {}),
+    ...(raw.sea !== undefined && raw.land ? {sea:raw.sea, land:digits(raw,x0,z0)} : {})});
+}
+function digits(field:HeightField, x0:number, z0:number) {
+  let out = '';
+  for (let z=z0; z<=z0+size; z++) for (let x=x0; x<=x0+size; x++) out += field.land!(x,z).biome;
+  return out;
 }
 
 // The world pack's camps (camps.ts), and where each stands on a seed: the cells
@@ -324,7 +349,7 @@ export function windowFor(p:Position) {
   return rows;
 }
 
-type Payload = {format:number,catalog:string,tiles:Tile[],cubes?:Cube[],regions:Region[]};
+type Payload = {format:number,catalog:string,cx:number,cz:number,heights:number[],tiles:Tile[],cubes?:Cube[],regions:Region[],sea?:number};
 function parse(payload:string):Payload {
   const chunk=JSON.parse(payload) as Payload;
   if(chunk.format!==catalog.format || chunk.catalog!==hash) throw Error('Collision contract mismatch');
@@ -342,16 +367,33 @@ export function tilesOf(payload:string):Tile[] {
 }
 
 export function blocked(payload:string,x:number,z:number) {
-  return solid(tilesOf(payload),x,z);
+  return solid(tilesOf(payload),x,z) || waterOf(payload).has(x+','+z);
 }
 
-// Every cell covered by a solid tile in this chunk payload, as "x,z". Walking
+// Cells of a chunk under water too deep to stand in, as "x,z". A cell's middle
+// is a vertex, so its depth is that vertex's. Empty in a world without a sea.
+const waters = new Map<string, Set<string>>();
+export function waterOf(payload:string):Set<string> {
+  let cells = waters.get(payload);
+  if (cells) return cells;
+  cells = new Set();
+  const chunk = parse(payload);
+  if (chunk.sea !== undefined)
+    for (let z=0; z<size; z++) for (let x=0; x<size; x++)
+      if (chunk.heights[z*(size+1)+x] < chunk.sea - WADE) cells.add((chunk.cx*size+x)+','+(chunk.cz*size+z));
+  if (waters.size >= 64) waters.delete(waters.keys().next().value!);
+  waters.set(payload, cells);
+  return cells;
+}
+
+// Every cell nobody can walk on in this chunk payload, as "x,z": those under
+// a solid tile, and deep water. Walking
 // asks about a few cells per tick, so each payload is read once.
 const solids = new Map<string, Set<string>>();
 export function solidCells(payload:string):Set<string> {
   let cells = solids.get(payload);
   if (cells) return cells;
-  cells = new Set();
+  cells = new Set(waterOf(payload));
   for (const p of parse(payload).tiles) {
     const d = definitions.get(p.id)!;
     if (!(d.solidHeight > 0)) continue;
@@ -372,7 +414,7 @@ const surfaces = new Map<string, Surface>();
 export function surfaceOf(payload:string):Surface {
   let s = surfaces.get(payload);
   if (s) return s;
-  const chunk = parse(payload) as Payload & {cx:number, cz:number, heights:number[]};
+  const chunk = parse(payload);
   s = {cx:chunk.cx, cz:chunk.cz, heights:chunk.heights, walls:new Map()};
   for (const p of chunk.tiles) {
     const d = definitions.get(p.id)!;
@@ -448,9 +490,17 @@ export function reconcile(roomId:string, seed:number, players:Iterable<Position>
   for (const player of players) if (player.roomId===roomId)
     for (const c of windowFor(player)) wanted.set(c.key,c);
   const remove:string[] = [];
-  for (const c of current)
-    if (c.roomId===roomId && !wanted.delete(c.key)) remove.push(c.key);
-  if (wanted.size > budget) throw Error('Generation budget exceeded');
+  // A chunk kept from before a publish that changed the room's seed or catalog
+  // is made again; that doesn't count against the caller's budget.
+  let stale = 0;
+  const stamp = JSON.stringify({format:catalog.format,catalog:hash,roomId,seed}).slice(0,-1) + ',';
+  for (const c of current) {
+    if (c.roomId!==roomId) continue;
+    const old = !c.payload.startsWith(stamp);
+    if (old && wanted.has(c.key)) stale++;
+    if (old || !wanted.delete(c.key)) remove.push(c.key);
+  }
+  if (wanted.size - stale > budget) throw Error('Generation budget exceeded');
   const add:Chunk[] = [];
   for (const [key,{cx,cz}] of wanted)
     add.push({key,roomId,payload:materialize(roomId,seed,cx,cz)});

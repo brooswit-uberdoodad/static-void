@@ -8,6 +8,8 @@ import {checkTileset, expandTile, type Tileset} from './building';
 import {checkTower, type ShapeOf} from './tower';
 import {checkCamps, type CampDef} from './camps';
 import {checkTowns, type TownsDef} from './towns';
+import {biomes, landVersion, type Biome} from './land';
+import {farGrid, maxView} from './horizon';
 import {checkSpawnList, checkSpawnPoints, type SpawnList, type SpawnPoint} from './spawns';
 
 export interface StructureDef {
@@ -27,12 +29,22 @@ export interface StructureDef {
   // or a tower of WFC storeys linked by staircases (tower.ts); needs flatten
   tower?: {tileset: string, width: number, depth: number, storeys: number};
   children?: {structure: string, x: number, z: number, turns?: number}[];
+  biomes?: Biome[];      // coastal land only (land.ts): where it may stand; any dry ground without
   spawns?: SpawnPoint[]; // NPC spawn points in the structure's own cells (spawns.ts)
+}
+/** A landscape a pack opts into (land.ts). Seeds it doesn't name keep the
+ * rolling ground they had, so a game adds new worlds beside its old ones. */
+export interface TerrainProfile {
+  name: 'coast-to-summit';
+  version: number;       // land.ts landVersion: a new shape is a new version
+  seeds?: number[];      // of the pack's seeds; all of them without
+  view?: {default: number, max: number};  // cells of distant land (horizon.ts)
 }
 export interface WorldPack {
   format: 1;
   seeds: number[];       // a room starts on the first; switching moves to the next
-  terrain: {amplitude: number, scale: number};
+  // Rolling ground of one kind; a profile puts a landscape on some or all seeds.
+  terrain: {amplitude: number, scale: number, profile?: TerrainProfile};
   spawn?: {clear?: number};
   tilesets: Record<string, Tileset>;
   structures: StructureDef[];
@@ -57,6 +69,17 @@ export function compile(pack: WorldPack, known: (id: number) => boolean, shapeOf
   const {amplitude, scale} = pack.terrain ?? ({} as WorldPack['terrain']);
   if (!(Number.isFinite(amplitude) && amplitude >= 0 && amplitude <= 64 && Number.isFinite(scale) && scale >= 1 && scale <= 4096))
     fail('terrain needs amplitude 0..64 and scale 1..4096');
+  const profile = pack.terrain.profile;
+  if (profile !== undefined) {
+    if (profile?.name !== 'coast-to-summit' || profile.version !== landVersion)
+      fail('terrain.profile must be coast-to-summit version ' + landVersion);
+    if (profile.seeds !== undefined && (!Array.isArray(profile.seeds) || !profile.seeds.length ||
+        profile.seeds.some(s => !pack.seeds.includes(s)))) fail('terrain.profile.seeds must be some of the seeds');
+    const view = profile.view;
+    if (view !== undefined && !(Number.isInteger(view.default) && Number.isInteger(view.max) && view.default >= 0 &&
+        view.default <= view.max && view.max <= maxView && view.default % farGrid === 0 && view.max % farGrid === 0))
+      fail('terrain.profile.view needs multiples of ' + farGrid + ', default up to max up to ' + maxView);
+  }
   const keepOut = pack.spawn?.clear ?? 4;
   if (!Number.isInteger(keepOut) || keepOut < 0 || keepOut > 64) fail('spawn.clear must be 0..64');
   for (const [name, set] of Object.entries(pack.tilesets ?? {})) checkTileset(name, set, known);
@@ -101,6 +124,8 @@ export function compile(pack: WorldPack, known: (id: number) => boolean, shapeOf
     } else if (s.build && pack.tilesets?.[s.build.tileset]?.storeyHeight !== undefined) {
       fail(s.name + ' builds from a tower tileset; use tower');
     }
+    if (s.biomes !== undefined && (!Array.isArray(s.biomes) || !s.biomes.length || s.biomes.some(b => !biomes.includes(b))))
+      fail(s.name + ' names an unknown biome');
     if (s.spawns !== undefined) checkSpawnPoints(s.name, s.radius, s.spawns, lists);
     if (s.landmark && s.landmark.min - s.radius <= keepOut) fail(s.name + ' landmark sits inside the spawn clearing');
   }
@@ -115,7 +140,8 @@ export function compile(pack: WorldPack, known: (id: number) => boolean, shapeOf
     let r = rules.get(s.name);
     if (r) return r;
     r = {id: s.id, radius: s.radius, oneIn: s.oneIn, minHeight: s.minHeight, maxHeight: s.maxHeight,
-      maxSlope: s.maxSlope, landmark: s.landmark};
+      maxSlope: s.maxSlope, landmark: s.landmark, biomes: s.biomes?.map(b => biomes.indexOf(b)),
+      level: !!(s.flatten || s.build || s.tower)};
     rules.set(s.name, r);
     r.children = (s.children ?? []).map(c => {
       const child = byName.get(c.structure);

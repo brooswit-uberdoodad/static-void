@@ -35,6 +35,7 @@ mergeInto(LibraryManager.library, {
           onStrikes: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnStrikes', JSON.stringify(frame || {})); },
           onAttacks: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnAttacks', JSON.stringify(frame || {})); },
           onMeleeTimings: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnMeleeTimings', JSON.stringify(frame || {})); },
+          onLand: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnLand', String(frame)); },
           onError: function (error) { SendMessage(gameObject, 'StaticVoidSession_OnError', String(error || 'session error')); }
         });
       } catch (error) { SendMessage(gameObject, 'StaticVoidSession_OnError', String(error)); }
@@ -112,6 +113,10 @@ mergeInto(LibraryManager.library, {
   StaticVoidSession_SetKit: function (gameObjectPtr, kit) {
     var adapter = globalThis.StaticVoidSpacetimeBridge;
     if (adapter && typeof adapter.setKit === 'function') adapter.setKit(UTF8ToString(gameObjectPtr), kit | 0);
+  },
+  StaticVoidSession_SetViewDistance: function (gameObjectPtr, cells) {
+    var adapter = globalThis.StaticVoidSpacetimeBridge;
+    if (adapter && typeof adapter.setViewDistance === 'function') adapter.setViewDistance(UTF8ToString(gameObjectPtr), cells);
   },
   StaticVoidSession_SetDrawn: function (gameObjectPtr, drawn) {
     var adapter = globalThis.StaticVoidSpacetimeBridge;
