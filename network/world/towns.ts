@@ -109,6 +109,9 @@ export interface TownsDef {
   start: Price & {built: number, workers: number}; // works standing on the first day, and who is there
   wood: {trees: number[], stump: number, each: number, radius: number}; // trees are flat objects, the stump a cube
   gold: {mine: number, each: number}; // a flat solid object; what it holds
+  /** How a town gets over what a player did to it, in seconds: it leaves them be `after` so long without another blow from them. Each more of
+   * its people they kill doubles that, up to `most`; it remembers as long again. Default: it holds a killing against them for good. */
+  forgive?: {after: number, most: number};
   load: number;          // what a worker carries
   bite: number;          // what one stroke brings
   workers: number;       // how many workers a town keeps
@@ -228,6 +231,8 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
   if (shapeOf(def.wood.stump)?.shape !== 'block' || shapeOf(def.wood.stump)!.height !== 1) fail('wood.stump must be a block one cube high');
   if (!whole(def.wood.each, 1, 100000) || !whole(def.wood.radius, 6, 40)) fail('wood needs each and a radius of 6..40');
   if (!flat(def.gold?.mine) || !whole(def.gold.each, 1, 1_000_000_000)) fail('gold.mine must be a flat solid object, and each what it holds');
+  if (def.forgive !== undefined && !(whole(def.forgive?.after, 1, 86400) && whole(def.forgive.most, def.forgive.after, 86400)))
+    fail('forgive needs after and most, whole seconds of 1..86400, most no less than after');
   if (!whole(def.load, 1, 10000) || !whole(def.bite, 1, def.load) || !whole(def.workers, 1, 30)) fail('load, bite and workers');
   if (!whole(def.raid?.size, 1, 30) || !(def.raid.first >= 0) || !(def.raid.for >= 1)) fail('raid needs size, first and for');
   if (def.raid.spares !== undefined && !whole(def.raid.spares, 1, 30)) fail('raid.spares is 1 to 30 soldiers');
@@ -307,6 +312,9 @@ export function atWar(def: TownsDef | undefined, a: string, b: string): boolean 
   if (!x || !y || a === b) return false;
   return !!(x.enemies ?? [b]).includes(b) || !!(y.enemies ?? [a]).includes(a);
 }
+
+/** Seconds a town stays angry with a player once they stop, after so many killings (TownsDef forgive). */
+export const angerFor = ({after, most}: {after: number, most: number}, times: number) => Math.min(most, after * 2 ** (times - 1));
 
 // ---- Where they stand ----
 

@@ -271,17 +271,18 @@ export function townsfolk(h: Hooks) {
   }
   /** Where a swing that met nobody ends: the block or tree it meets first, at
    * the highest of its heights (strokes) that meets one. An AI's goes only for
-   * its enemies' walls. */
+   * its enemies' walls. The town whose block it was, if it did anything to one. */
   function struck(ctx: Context, roomId: string, by: Side, at: {x: number, z: number}, facing: {x: number, z: number},
-      heights: number[], reach: number, scene: Scene) {
+      heights: number[], reach: number, scene: Scene): string | undefined {
     const over = scene.over;
     if (!over) return;
     for (const y of heights) for (let d = 0.1; d <= reach; d += 0.1) {
       const x = at.x + facing.x * d, z = at.z + facing.z * d, hit = over.blockAt(x, y, z);
       if (hit) {
         const town = ctx.db.town.key.find(ctx.db.townWork.key.find(hit.work)!.town);
-        if (!by.sparing || (town && atWar(towns, by.faction, town.name))) hurt(ctx, hit.work, hit.block);
-        return;
+        if (by.sparing && !(town && atWar(towns, by.faction, town.name))) return;
+        hurt(ctx, hit.work, hit.block);
+        return town?.name;
       }
       if (!by.sparing && scene.tree(cellOf(x), cellOf(z)) && scene.world.solid(x, y, z)) {
         chop(ctx, roomId, cellOf(x), cellOf(z), towns!.bite);
@@ -292,10 +293,10 @@ export function townsfolk(h: Hooks) {
   }
 
   /** Where a shot that breaks walls came down: every block that near takes its
-   * blows, behind another or not. An AI's counts only against its enemies'. */
-  function breach(ctx: Context, by: Side, at: Vec, {blows, burst: r}: {blows: number, burst: number}, scene: Scene) {
-    const over = scene.over, hit = new Map<string, Set<number>>();
-    if (!over) return;
+   * blows, behind another or not. An AI's counts only against its enemies'. The towns it did anything to. */
+  function breach(ctx: Context, by: Side, at: Vec, {blows, burst: r}: {blows: number, burst: number}, scene: Scene): Set<string> {
+    const over = scene.over, hit = new Map<string, Set<number>>(), harmed = new Set<string>();
+    if (!over) return harmed;
     // Every quarter up, half across: no block is thinner than that.
     const n = Math.floor(r * 2), m = Math.floor(r * 4);
     for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) for (let k = -m; k <= m; k++) {
@@ -305,8 +306,11 @@ export function townsfolk(h: Hooks) {
     }
     for (const [work, blocks] of hit) {
       const town = ctx.db.town.key.find(ctx.db.townWork.key.find(work)!.town);
-      if (!by.sparing || (town && atWar(towns, by.faction, town.name))) for (const i of blocks) hurt(ctx, work, i, blows);
+      if (by.sparing && !(town && atWar(towns, by.faction, town.name))) continue;
+      for (const i of blocks) hurt(ctx, work, i, blows);
+      if (town) harmed.add(town.name);
     }
+    return harmed;
   }
 
   /** A stroke of work (character.ts Task) by one of a town's people, if they

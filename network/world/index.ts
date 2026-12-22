@@ -10,7 +10,7 @@ import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx, type ViewCtx
 import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, waterOf, towersOf, surfaceOf, heightAt, reach, rooms, PLAYTEST, playtestDatabases, seeds, seedFor, formerSeedFor, spawnsIn, camps, campSites, viewFor, farTile, towns, landChunk, currentPayload} from './survey';
 import {farTiles, farKey, farReach, centreOf, viewCells, takeTurns} from './horizon';
 import {townsfolk, overlayOf, strokes} from './townsfolk';
-import {atWar} from './towns';
+import {angerFor, atWar} from './towns';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, mayMend, canWalk, spot} from './character';
 import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, reachOf, wayTo, openNear, type Reach} from './camps';
@@ -316,9 +316,15 @@ const allegiance = table({name:'allegiance', public:false}, {
 // A faction that has turned on one character: a player who killed one of its
 // members. key is 'ROOM/FACTION/WHO', who their character key. It holds for
 // members who come later too, until the room is hosted again or moves to a new
-// world. Never subscribed.
+// world, or, for a town that forgives, until its anger is over. Never subscribed.
 const grudge = table({name:'grudge', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), faction:t.string(), who:t.string()
+});
+// How long that lasts where the game's towns forgive (towns.ts), by the same key:
+// how many of its people they killed, and when it lets go of the grudge. With
+// no grudge any more, when it has forgotten that there was one.
+const anger = table({name:'anger', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), faction:t.string(), who:t.string(), times:t.u32(), until:t.u64()
 });
 // The mind of a camp's NPC (think): its camp and which kind of its wave it is,
 // the foe it is after ('' with none), the way it faces (unit length), the cell
@@ -549,7 +555,7 @@ const sprint = table({name:'sprint', public:false}, {key:t.string().primaryKey()
 const playtestClock = table({name:'playtest_clock', public:false}, {
   scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,anger});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.
@@ -1905,6 +1911,7 @@ function strikeCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy
 // One that a ward by it takes the whole of is blocked, and does nothing to it.
 function hitCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy):'hit' | 'kill' | 'blocked' {
   if (by.cause !== 'shot') unveil(ctx, by.who);
+  if (c.health) wronged(ctx, c.roomId, c.faction, by.who);
   const past = damage && c.health ? damage - warded(ctx, c, damage) : damage;
   if (damage && !past) return 'blocked';
   const health = Math.max(0, c.health - past);
@@ -2591,7 +2598,8 @@ const crescentKind:ShotKind = {
           x:at.x + met.x, z:at.z + met.z, y:c.feet});
       }
       // What it cut into, if it met nobody: a town's wall, or a tree.
-      if (towns && actor && !hits) people.struck(ctx, roomId, side, at, facing, strokes(c.feet, (c.chest - c.feet) / CHEST), sweepRules.reach, sceneOf(ctx, roomId, true));
+      if (towns && actor && !hits) wronged(ctx, roomId,
+        people.struck(ctx, roomId, side, at, facing, strokes(c.feet, (c.chest - c.feet) / CHEST), sweepRules.reach, sceneOf(ctx, roomId, true)), side.key);
     };
     return {shape, resolve, stopped};
   },
@@ -2838,7 +2846,8 @@ const arrowKind:ShotKind = {
         }
       }
       // Walls after people, who had their shelter until now. A little way in from the face it went into.
-      if (heavy && stuck) people.breach(ctx, side, inward(shotAt(shot, v, shot.gravity, s), {...v, y:v.y - shot.gravity*s}), heavy, sceneOf(ctx, roomId, true));
+      if (heavy && stuck) for (const town of people.breach(ctx, side, inward(shotAt(shot, v, shot.gravity, s), {...v, y:v.y - shot.gravity*s}), heavy, sceneOf(ctx, roomId, true)))
+        wronged(ctx, roomId, town, side.key);
     }) : undefined;
     return {shape, resolve, stopped};
   },
@@ -3032,19 +3041,48 @@ const chunkAt = (roomId:string, c:Cell) => roomId+':'+Math.floor(c.x/size)+':'+M
 
 // A character went down: its faction turns on the player who landed the blow,
 // and only it does.
-function fallen(ctx:Context, c:Actor, by:string) {
-  if (!c.faction || !by.startsWith('player:')) return;
-  const key = grudgeKey(c.roomId, c.faction, by);
-  if (!ctx.db.grudge.key.find(key)) ctx.db.grudge.insert({key, roomId:c.roomId, faction:c.faction, who:by});
+const fallen = (ctx:Context, c:Actor, by:string) => wronged(ctx, c.roomId, c.faction, by, true);
+
+// A player did something to a faction's people or its buildings. Only a killing
+// starts a quarrel; anything more while it lasts keeps a town that forgives
+// angry as long again, and another killing longer (towns.ts angerFor).
+function wronged(ctx:Context, roomId:string, faction:string | undefined, by:string, killed = false) {
+  if (!faction || !by.startsWith('player:')) return;
+  const key = grudgeKey(roomId, faction, by), held = ctx.db.grudge.key.find(key);
+  if (!held && !killed) return;
+  if (!held) ctx.db.grudge.insert({key, roomId, faction, who:by});
+  if (!forgives(faction)) return;
+  const row = ctx.db.anger.key.find(key), most = !!row && angerFor(towns!.forgive!, row.times) >= towns!.forgive!.most;
+  const times = !row ? 1 : killed && !most ? row.times + 1 : row.times;
+  const next = {key, roomId, faction, who:by, times, until:ctx.timestamp.microsSinceUnixEpoch + angerMicros(times)};
+  if (row) ctx.db.anger.key.update(next); else ctx.db.anger.insert(next);
+}
+const forgives = (faction:string) => !!towns?.forgive && towns.towns.some(t=>t.name===faction);
+const angerMicros = (times:number) => BigInt(angerFor(towns!.forgive!, times)) * 1_000_000n;
+
+// Towns get over it by the server's clock, whoever is there meanwhile. A town's
+// grudge from before they did starts its time now.
+function forgive(ctx:Context, roomId:string) {
+  if (!Number(ctx.db.grudge.count()) && !Number(ctx.db.anger.count())) return;
+  const now = ctx.timestamp.microsSinceUnixEpoch;
+  for (const g of [...ctx.db.grudge.iter()]) if (g.roomId===roomId && forgives(g.faction) && !ctx.db.anger.key.find(g.key))
+    ctx.db.anger.insert({key:g.key, roomId, faction:g.faction, who:g.who, times:1, until:now + angerMicros(1)});
+  for (const a of [...ctx.db.anger.iter()]) {
+    if (a.roomId!==roomId || (forgives(a.faction) && a.until > now)) continue;
+    const until = forgives(a.faction) && ctx.db.grudge.key.find(a.key) ? a.until + angerMicros(a.times) : 0n;
+    if (until) ctx.db.grudge.key.delete(a.key);
+    if (until > now) ctx.db.anger.key.update({...a, until}); else ctx.db.anger.key.delete(a.key);
+  }
 }
 
 // Grudges against players who can no longer come back to where they left are
 // let go, and so is their own faction, so a busy room doesn't collect them.
+// One with a time of its own (anger) waits for that: nobody is forgiven for leaving.
 function forgetGrudges(ctx:Context, roomId:string) {
   if (!Number(ctx.db.grudge.count()) && !Number(ctx.db.allegiance.count())) return;
   const known = new Set([...inRoom(ctx, roomId), ...[...ctx.db.lastTile.iter()].filter(p=>p.roomId===roomId)].map(p=>playerKey(p.identity)));
   for (const g of [...ctx.db.grudge.iter()])
-    if (g.roomId===roomId && !known.has(g.who)) ctx.db.grudge.key.delete(g.key);
+    if (g.roomId===roomId && !known.has(g.who) && !ctx.db.anger.key.find(g.key)) ctx.db.grudge.key.delete(g.key);
   for (const a of [...ctx.db.allegiance.iter()])
     if (a.roomId===roomId && a.key.startsWith('player:') && !known.has(a.key)) ctx.db.allegiance.key.delete(a.key);
 }
@@ -3054,6 +3092,7 @@ function clearCamps(ctx:Context, roomId:string) {
   for (const u of [...ctx.db.campUnit.iter()]) if (u.roomId===roomId) dropNpc(ctx, u.key);
   for (const c of [...ctx.db.camp.iter()]) if (c.roomId===roomId) ctx.db.camp.key.delete(c.key);
   for (const g of [...ctx.db.grudge.iter()]) if (g.roomId===roomId) ctx.db.grudge.key.delete(g.key);
+  for (const a of [...ctx.db.anger.iter()]) if (a.roomId===roomId) ctx.db.anger.key.delete(a.key);
   for (const v of [...ctx.db.veil.iter()]) if (v.roomId===roomId) ctx.db.veil.key.delete(v.key);
   people.clear(ctx, roomId);
   ctx.db.campClock.roomId.delete(roomId);
@@ -3087,6 +3126,7 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
   if (towns) for (const f of [...ctx.db.folk.iter()])
     if (f.roomId===roomId && !ctx.db.npc.key.find(f.key)?.health && !flying.has(npcKey(f.key))) dropNpc(ctx, f.key);
   for (const v of [...ctx.db.veil.iter()]) if (v.roomId===roomId && v.until <= ctx.timestamp.microsSinceUnixEpoch) ctx.db.veil.key.delete(v.key);
+  forgive(ctx, roomId);
   const scene = sceneOf(ctx, roomId);
   sendWaves(ctx, roomId, scene);
   for (const u of units()) {
