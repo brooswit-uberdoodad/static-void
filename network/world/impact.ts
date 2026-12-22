@@ -50,8 +50,9 @@ export type Odds = {flinch?: number, stagger?: number, knockdown?: number};
 /** What a game's reactionOdds sees about one hit. */
 export type HitFacts = {ratio: number, impact: number, damage: number, health: number, cause: Cause, weapon: string};
 /** What landed the hit: a primary action's swing, a shot, a shield bash, a
- * kick, or the creature's counterattack. */
-export type Cause = 'swing' | 'shot' | 'bash' | 'kick' | 'counter';
+ * kick, the creature's counterattack, somebody coming down on the target's head
+ * (landing) or the ground it fell to (fall). */
+export type Cause = 'swing' | 'shot' | 'bash' | 'kick' | 'counter' | 'landing' | 'fall';
 
 /** A game's odds with their numbers checked, or undefined (no reaction) if
  * any is out of range. */
@@ -148,6 +149,34 @@ export const defaultBash: Bash = {
   kick:   {impact: 2, damage: 0, shove: 1, reach: 1.5, arc: 45, cooldownMicros: 700_000n},
 };
 export const maxImpact = 16;
+
+/** What coming down hard does. All speeds are how fast the feet were going down
+ * when they landed, in cells per second. */
+export type Fall = {
+  // Up to this it does nothing.
+  safe?: number,
+  // From this on it does the most.
+  full?: number,
+  // The most, in health.
+  damage?: number,
+  // How it grows between the two: 1 evenly, over 1 slowly at first.
+  curve?: number,
+};
+/** A game's fall numbers with the defaults filled in; throws on a bad one. fastest
+ * is the fastest anybody falls (walk.ts FALL_SPEED), the default for full. */
+export function checkFall(f: Fall, fastest: number): Required<Fall> {
+  const out = {safe: 10, full: fastest, damage: 3, curve: 1, ...f}, bad = (what: string) => Error('fall.' + what);
+  if (!(Number.isFinite(out.safe) && out.safe >= 0 && out.safe < fastest)) throw bad('safe must be 0 or more and below ' + fastest);
+  if (!(out.full > out.safe && out.full <= fastest)) throw bad('full must be over safe and at most ' + fastest);
+  if (!Number.isInteger(out.damage) || out.damage < 0 || out.damage > 0xffff) throw bad('damage must be a whole number');
+  if (!(out.curve >= 0.25 && out.curve <= 4)) throw bad('curve must be 0.25 to 4');
+  return out;
+}
+/** The health a landing at some speed takes. */
+export function fallDamage(f: Required<Fall>, speed: number): number {
+  const part = Math.min(1, (speed - f.safe) / (f.full - f.safe));
+  return part > 0 ? Math.round(f.damage * part ** f.curve) : 0;
+}
 
 /** A game's bash numbers with the defaults filled in; throws on a bad one. */
 export function checkBash(b: Partial<Record<BashKind, BashMove>> | undefined): Bash {

@@ -15,6 +15,8 @@ namespace StaticVoid
         const double Gap = 1.0 / 512;
         const double Touch = 1.0 / 1024;
         const double Falling = -1.0 / 4096;
+        // How fast somebody must come down on a head to land on it (bodies.ts LANDS).
+        const double Lands = 1.5;
 
         /// A walker: what StaticVoidWalk.Move takes, kept together.
         public struct Walker
@@ -226,7 +228,7 @@ namespace StaticVoid
             }
             Walker ended, other;
             var ends = asked.Settled(first, out ended);
-            if (ends && (flung || ended.y == first.y || mx != 0 || mz != 0)) return ended;
+            if (ends && (flung || ended.y == first.y || mx != 0 || mz != 0 || w.vy <= -Lands)) return ended;
             double dx = 0, dz = 0;
             if (ends)
             {

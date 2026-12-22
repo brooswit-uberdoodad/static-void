@@ -16,7 +16,7 @@ for (const f of ['walk', 'bodies']) fs.writeFileSync(path.join(out, f + '.js'), 
   fs.readFileSync(path.join(__dirname, f + '.ts'), 'utf8'), {compilerOptions: {target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS}}).outputText)
 const walk = require(out + '/walk.js'), bodies = require(out + '/bodies.js')
 const {BODY, CROUCH, STEP, RADIUS, JUMP, DUCK, HOLD, SPRINT, SPENT, HANG, cellOf, climb, move, quantize, climbFaces, hanging, heightOf} = walk
-const {among, apart, open, other, Crowd, CLEAR} = bodies
+const {among, apart, open, other, landedOn, landing, Crowd, CLEAR} = bodies
 const casesOut = process.argv[2], cases = [], stands = [], notes = []
 
 const flat = () => undefined, none = () => false
@@ -159,6 +159,34 @@ const tower = spansAt => (x, z) => x >= -6 && x <= 12 && z >= -6 && z <= 6 ? {ba
     const {w, seen} = drop(at(x, z, 5, {vy: -1}), [0, 0], [at(0, 0)])
     assert(w.y === 0 && w.vy === 0 && Math.hypot(w.x, w.z) >= CLEAR, 'slips off a head to the ground: ' + JSON.stringify(w))
     assert(Math.hypot(x, z) > 0.4 || seen.some(s => s.y >= BODY && s.y < BODY + 0.01), 'held up by the head from ' + x + ' ' + z)
+  }
+  // Told once, on the tick it comes down there and with the speed it came at, however fast; it slips off from the
+  // next one on. Then the ground is a landing of its own, from no height to speak of.
+  for (const vy of [0, 2, 4, 7, 10, 13, 16, 19, 20].map(v => -v || -1 / 4096)) for (const input of [[0, 0], [1000, 0]]) {
+    const mate = at(0, 0), others = [other(flat, 'o', mate, mate)], on = [], ground = []
+    let w = input[0] ? at(-0.5, 0, 2.4, {vy}) : at(0.1, 0, 4, {vy})
+    for (let i = 0; i < 100 && w.vy !== 0; i++) {
+      const next = tick(w, input, [mate])
+      if (landedOn(w, next, others, flat)) on.push([-w.vy, next.y])
+      if (landing(w, next)) ground.push(landing(w, next))
+      w = next
+    }
+    assert(on.length === 1 && on[0][0] >= -vy && on[0][1] >= BODY && on[0][1] < BODY + 0.01, 'one landing at ' + -vy + ': ' + JSON.stringify(on))
+    assert(ground.length === 1 && ground[0] <= 9, 'and one on the ground, from their height: ' + ground)
+  }
+  // Off an edge (walk.ts STEP_OFF): a cube down on foot is slower than a jump on the level comes down, with or
+  // without somebody crouching right below; and one who ducks over a deeper one is let down, not landed.
+  for (const [deep, act, crouch] of [[1, 0, false], [1, SPRINT, false], [1, 0, true], [1, SPRINT, true], [4, DUCK, true], [4, DUCK, false], [1, DUCK, true]]) {
+    const cliff = tower(x => x <= 0 ? [{lo: 2, hi: 2 + deep}] : []), more = {columns: cliff, sprint: act & SPRINT ? 0.3 : 0}
+    const mates = crouch || deep > 1 ? [at(1.1, 0, 2, {crouch})] : [], others = mates.map(p => other(cliff, 'o', p, p))
+    let w = at(-0.5, 0, 2 + deep), fast = 0, off = false
+    for (let i = 0; i < 60; i++) {
+      const next = tick(w, [1000, 0, act], mates, more)
+      assert(!landedOn(w, next, others, cliff), 'a step down is no landing on them: ' + JSON.stringify([w, next]))
+      fast = Math.max(fast, landing(w, next)); off ||= next.y < 2 + deep; w = next
+    }
+    assert(off && fast <= 5.01, 'off the edge, and down at ' + fast)
+    if (deep > 1) assert(hanging(w.grip), 'let down to hang there: ' + JSON.stringify(w))
   }
   // Walled in with them: up there, never inside, and down once they go.
   const shaft = (x, z) => x !== 0 || z !== 0
@@ -338,4 +366,4 @@ if (casesOut) fs.writeFileSync(casesOut, stands.map(s => ['case stands', ...s.gr
   'w ' + [c.w.x, c.w.z, c.w.y, c.w.vy, c.w.crouch ? 1 : 0, c.w.grip ?? 0].join(' '),
   'am ' + [...c.input, c.next.x, c.next.z, c.next.y, c.next.vy, c.next.crouch ? 1 : 0, c.next.grip ?? 0].join(' ')].join('\n')).join('\n') + '\n')
 fs.rmSync(out, {recursive: true, force: true})
-console.log('PASS bodies: contact from every side, round one off-centre, between two, along a wall, a sprint; two floors, a tower\'s edge, half over a floor\'s, over a crouched one, riders; off a head, under one, ladders; ' + notes.join('; '))
+console.log('PASS bodies: contact from every side, round one off-centre, between two, along a wall, a sprint; two floors, a tower\'s edge, half over a floor\'s, over a crouched one, riders; onto a head, once at any speed, and off it, under one, ladders; a cube down on foot and a hang from an edge are no landing; ' + notes.join('; '))

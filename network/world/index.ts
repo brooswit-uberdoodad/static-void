@@ -15,13 +15,13 @@ import {angerFor, atWar} from './towns';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, mayMend, canWalk, spot} from './character';
 import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, reachOf, wayTo, openNear, type Reach} from './camps';
-import {move, run, farthest, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, validInput, validAct, SPRINT, refill, held, reseat, rideOf, floors, clinging, heightOf, BODY, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun} from './walk';
+import {move, run, farthest, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, validInput, validAct, SPRINT, refill, held, reseat, rideOf, floors, clinging, heightOf, BODY, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, FALL_SPEED, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun} from './walk';
 import {skillsOf, UNSKILLED, type Skills} from './skills';
-import {CLEAR, type Other, Crowd, among, apart, open, other} from './bodies';
+import {CLEAR, type Other, Crowd, among, apart, landedOn, landing, open, other} from './bodies';
 import {type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade} from './items';
 import {type Breaks, type Shot, type Target, type Vec, at as shotAt, checkBreaks, checkShot, aimOf, fly, flightTime, burstPoint, inBurst, settle, lob, space, terrain, eyeOf, feetOf as rowFeet, MUZZLE} from './arrow';
-import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type State,
-  checkOdds, checkDurations, checkBash, ratio, roll, apply, active, knocksBack, putsDown, bashKind, inFront, awayStep} from './impact';
+import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type Fall, type State,
+  checkOdds, checkDurations, checkBash, checkFall, fallDamage, ratio, roll, apply, active, knocksBack, putsDown, bashKind, inFront, awayStep} from './impact';
 import {type SweepRules, type SweepTarget, checkSweep, swingSide, arcOf, crescentRange, crescentWall, crescentSpeed, crescentLeg, CRESCENT} from './sweep';
 import {type Launch, type Leg, type Window, type Contact, type Resolution, type Stop, advance, expired, seconds, micros} from './projectile';
 import * as gameRules from './rules';
@@ -60,6 +60,12 @@ type OptionalHooks = {
   reactionMicros?: Partial<Durations>;
   // The Bash control's shield bash and kick (impact.ts defaultBash).
   bash?: Partial<Record<BashKind, BashMove>>;
+  // Coming down hard (impact.ts Fall), for every character alike. Landing on the
+  // ground or a floor costs health by how fast the feet were going down, so
+  // whatever slows a fall makes it hurt less. Landing on somebody's head always
+  // knocks them down, and it is they who take what the fall would have cost.
+  // Without it neither does anything.
+  fall?: Fall;
   // The front-arc melee sweep (sweep.ts): reach, baseline arc, degrees per
   // point of Cleave, widest arc and recovery (defaultSweep).
   sweep?: Partial<SweepRules>;
@@ -139,6 +145,7 @@ if (itemsOn) checkDefs(defs, armour, backpack);
 const durations = checkDurations(rules.reactionMicros);
 const bashMoves = checkBash(rules.bash);
 const sweepRules = checkSweep(rules.sweep);
+const fallRules = rules.fall && checkFall(rules.fall, -FALL_SPEED);
 const counterWindup = rules.counterWindupMicros ?? 0n;
 if (typeof counterWindup !== 'bigint' || counterWindup < 0n || counterWindup > 5_000_000n)
   throw Error('counterWindupMicros must be 0 to 5 s');
@@ -1490,8 +1497,9 @@ export const actionIntent = db.reducer({sequence:t.u32(), choice:t.u32()}, (ctx,
 type Creature = NonNullable<ReturnType<Context['db']['entity']['roomId']['find']>>;
 // How a hit landed, for its reaction roll (impact.ts): the attack's Impact,
 // who landed it (a character's key) and with what, where it came from and how
-// many cells it shoves the target back whatever it rolls (a kick).
-type HitBy = {who:string, impact:number, cause:Cause, weapon:string, from:{x:number, z:number}, shove?:number, steady?:boolean};
+// many cells it shoves the target back whatever it rolls (a kick). fells: it
+// knocks the target down whatever it takes (somebody landed on it).
+type HitBy = {who:string, impact:number, cause:Cause, weapon:string, from:{x:number, z:number}, shove?:number, steady?:boolean, fells?:boolean};
 
 // The state a hit target is in now (impact.ts active).
 function reactionOf(ctx:Context, key:string):State {
@@ -1529,7 +1537,7 @@ function react(ctx:Context, target:Actor, damage:number, before:number, by:HitBy
   const now = ctx.timestamp.microsSinceUnixEpoch;
   const odds = checkOdds(rules.reactionOdds?.({ratio:ratio(damage, before), impact:by.impact, damage, health:before,
     cause:by.cause, weapon:by.weapon}));
-  const rolled = odds ? roll(odds, ctx.random()) : 'none';
+  const rolled = by.fells ? 'knockdown' : odds ? roll(odds, ctx.random()) : 'none';
   const shove = by.shove ?? 0;
   const {key, roomId} = target;
   // Nothing rolled and nothing shoves: the target goes on as it was.
@@ -1961,16 +1969,23 @@ function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body, others:readon
   // Whoever a sprinting tick could meet, which goes further than a walk.
   const sprint = sprintOf(c.skills), far = 1 + Math.ceil(CLEAR + farthest(sprint) + 1 / 64);
   const wallrun:Wallrun | undefined = c.skills.wallrun > 0 ? {ticks:wallrunTicks(c.skills.wallrun), damper:wallrunDamper, wall, jump:walljump} : undefined;
-  let done = 0, ran = false;
-  for (; done < ticks; done++) {
+  let done = 0, ran = false, onto:Other | undefined, hard = 0;
+  for (; done < ticks && !onto && !hard; done++) {
     const from:Body = b, tick:Ahead = (mx, mz, bits) => {
+      onto = undefined;
       const near = far > 2 && (bits ?? 0) & SPRINT ? bodiesNear(ctx, crowd, columns, from, c.key, far) : others;
-      return run(from, mx, mz, bits ?? 0, sprint, (w, act, step) => among(w, mx, mz, act, (mx, mz, act) =>
-        move(w, mx, mz, act, solid, columns, free, step, slopes, wallrun), near, columns, step, c.tall));
+      return run(from, mx, mz, bits ?? 0, sprint, (w, act, step) => {
+        const n = among(w, mx, mz, act, (mx, mz, act) => move(w, mx, mz, act, solid, columns, free, step, slopes, wallrun), near, columns, step, c.tall);
+        if (fallRules) onto ??= landedOn(w, n, near, columns);
+        return n;
+      });
     };
     const i = input(from, others, tick);
+    // Only the tick it takes counts, not those it was asked about.
+    onto = undefined;
     if (!i) break;
     const {mx, mz, bits} = i, next = tick(mx, mz, bits);
+    if (fallRules) hard = fallDamage(fallRules, onto ? -from.vy : landing(from, next));
     if (rules.sprint && onTheRun(from, next, mx, mz, bits ?? 0)) ran = true;
     b = {x:next.x, z:next.z, y:next.y, vy:next.vy, crouch:next.crouch, grip:next.grip ?? 0, wallran:next.wallran, kick:next.kick, ride:next.ride, pace:next.pace, way:next.way};
   }
@@ -1979,6 +1994,18 @@ function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body, others:readon
     crowd.put({key:c.key, x:cellOf(b.x), z:cellOf(b.z)});
   }
   if (ran) winds(ctx, c);
+  if (onto || hard) land(ctx, c, b, onto, hard);
+}
+
+// It came down: on somebody, who goes down under it and takes what the fall
+// does, or on the ground, hard enough to be hurt. Where it stands is saved by
+// now, on top of them or on the floor, so it falls from there afresh and the
+// same landing is never told again. A landing on somebody is the lander's doing,
+// as any blow of theirs; a fall is nobody's.
+function land(ctx:Context, c:Actor, at:Body, onto:Other | undefined, damage:number) {
+  const hit = characterOf(ctx, onto ? onto.key : c.key);
+  if (hit?.health) hitCharacter(ctx, hit, damage, ground(ctx, c.roomId),
+    {who:onto ? c.key : '', impact:0, cause:onto ? 'landing' : 'fall', weapon:'', from:{x:at.x, z:at.z}, fells:!!onto});
 }
 
 // For an AI on one spot with somebody else, as saved rooms may have them, or
@@ -2158,12 +2185,13 @@ function strikeCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy
 // react. At zero it goes down: a player until they recover, an NPC until its
 // chunk unloads (a camp's until the camp's next turn), the creature until
 // someone asks for the next one. This is the one place a character falls.
-// One that a ward by it takes the whole of is blocked, and does nothing to it.
+// One that a ward by it takes the whole of is blocked, and does nothing to it,
+// but that whoever is landed on goes down all the same.
 function hitCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy):'hit' | 'kill' | 'blocked' {
   if (by.cause !== 'shot') unveil(ctx, by.who);
   if (c.health) wronged(ctx, c.roomId, c.faction, by.who);
   const past = damage && c.health ? damage - warded(ctx, c, damage) : damage;
-  if (damage && !past) return 'blocked';
+  if (damage && !past && !by.fells) return 'blocked';
   const health = Math.max(0, c.health - past);
   if (health !== c.health) saveHealth(ctx, c, health);
   if (health) {
@@ -3461,6 +3489,7 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
 // The towns' people, and all a town does (townsfolk.ts): on the camps' clock.
 const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, part, delay, attackOn, targetOf, feudIn, sightIn, chunkAt, issue, dropNpc,
   idle:(ctx, key) => reactionOf(ctx, key) === 'normal' && !pendingAttack(ctx, key),
+  harm:speed => fallRules ? fallDamage(fallRules, speed) : 0,
   prizes:(ctx, c, round, scene, theirs) => prizesFor(ctx, c, round, scene, theirs, 0n, true),
   clear:(ctx, roomId, scene) => { const free = roomFor(ctx, roomId, '', scene.crowd); return at => free(at, at.y); },
   wants:(ctx, c, item) => !!betterWith(ctx, c)(item),

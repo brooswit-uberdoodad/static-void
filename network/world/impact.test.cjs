@@ -11,7 +11,7 @@ const lib={}
 new Function('require','exports',ts.transpileModule(fs.readFileSync(path.join(__dirname,'impact.ts'),'utf8'),
   {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText)(id=>{throw Error('imports '+id)},lib)
 const {transition,transitions,ratio,checkOdds,roll,checkDurations,defaultDurations,active,apply,stateOf,
-  knocksBack,putsDown,checkBash,defaultBash,bashKind,inFront,awayStep}=lib
+  knocksBack,putsDown,checkFall,fallDamage,checkBash,defaultBash,bashKind,inFront,awayStep}=lib
 
 // The table, every cell, as John set it out.
 const want={
@@ -69,6 +69,23 @@ assert.deepEqual(apply(s,140n,'knockdown',d),{state:'knockdown',until:150n,chang
 assert.deepEqual(apply(s,150n,'flinch',d),{state:'flinch',until:160n,changed:true},'after the window: the normal row')
 assert.deepEqual(apply(s,150n,'none',d),{state:'normal',until:0n,changed:false})
 
+// What a fall takes: nothing up to safe, the most from full on, never less for
+// falling faster; bad numbers throw.
+const fall=checkFall({},20)
+assert.deepEqual(fall,{safe:10,full:20,damage:3,curve:1})
+assert.deepEqual([0,-7.5,5.5,10,11.5,12,14.5,15.5,18.5,20,30].map(v=>fallDamage(fall,v)),[0,0,0,0,0,1,1,2,3,3,3])
+for (const f of [{},{safe:0,damage:100},{safe:5,full:12,damage:40,curve:2},{curve:0.5,damage:9},{damage:0}]) {
+  const rule=checkFall(f,20)
+  let last=0
+  for (let v=0;v<=20;v+=0.125) {
+    const d=fallDamage(rule,v)
+    assert.ok(Number.isInteger(d)&&d>=last&&d<=rule.damage&&(v>rule.safe||d===0)&&(v<rule.full||d===rule.damage),JSON.stringify([f,v,d])); last=d
+  }
+}
+assert.ok(fallDamage(checkFall({damage:100,curve:2},20),15)<fallDamage(checkFall({damage:100},20),15),'a curve over 1 is gentle at first')
+for (const bad of [{safe:-1},{safe:20},{safe:NaN},{full:10},{full:21},{full:NaN},{damage:-1},{damage:1.5},{damage:70000},{curve:0},{curve:5},{curve:NaN}])
+  assert.throws(()=>checkFall(bad,20),/fall\./,JSON.stringify(bad))
+
 // Bash numbers: defaults, a game's changes, bad ones throw.
 assert.deepEqual(checkBash(undefined),defaultBash)
 assert.equal(defaultBash.shield.impact,1); assert.equal(defaultBash.kick.impact,2); assert.equal(defaultBash.kick.shove,1)
@@ -93,4 +110,4 @@ assert.deepEqual(awayStep(0,0,2,0),{x:3,z:0})
 assert.deepEqual(awayStep(5,5,5,3),{x:5,z:2})
 assert.deepEqual(awayStep(0,0,1,1),{x:2,z:1},'x on a tie')
 
-console.log('PASS impact.ts: transition table (16 cells, never down), health share, odds, rolls, windows (no refresh on repeat), bash numbers and kinds, reach, knockback step')
+console.log('PASS impact.ts: transition table (16 cells, never down), health share, odds, rolls, windows (no refresh on repeat), fall numbers, bash numbers and kinds, reach, knockback step')

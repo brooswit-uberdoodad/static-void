@@ -194,8 +194,8 @@ namespace StaticVoid
     /// One target's latest hit reaction, as the server rolled it. target is
     /// "creature" (who is its room id) or "player" (who is its identity); by
     /// is the identity that landed it, if a player did. state is normal,
-    /// flinch, stagger or knockdown; cause is swing, shot, bash, kick or
-    /// counter. seq goes up with each new reaction or shove, so play one
+    /// flinch, stagger or knockdown; cause is swing, shot, bash, kick,
+    /// counter, landing (somebody came down on it) or fall. seq goes up with each new reaction or shove, so play one
     /// when it changes, not when a row first shows up (it may be over).
     /// duration is how long it lasts in microseconds; fromX, fromZ is where
     /// the hit came from, in world cells. A lethal hit is a death, not a row.

@@ -30,6 +30,10 @@ const GAP = 1 / 512;
 // Heights that only touch don't overlap: feet on a head, or on a floor.
 const TOUCH = 1 / 1024;
 const FALLING = -1 / 4096;
+/** How fast somebody must come down on a head to land on it, in cells per
+ * second: after falling a seventh of a cube or so. Slower than that they rest
+ * on it, slip off it or go down with it, and that is no landing. */
+export const LANDS = 1.5;
 /** Cells around a walker's own in which somebody can be in the way of a tick. */
 export const NEAR = 1;
 
@@ -135,8 +139,9 @@ export function among(w:Walker, mx:number, mz:number, act:number, step:(mx:numbe
     return held.y > n.y && meets(held) < 0 ? held : undefined;
   };
   const ended = settled(first);
-  // On a head with nowhere asked for: slip off it, away from its middle.
-  if (ended && (flung || ended.y === first.y || mx !== 0 || mz !== 0)) return ended;
+  // On a head with nowhere asked for: slip off it, away from its middle. Not on
+  // the tick it comes down there: that one ends on the head (landedOn).
+  if (ended && (flung || ended.y === first.y || mx !== 0 || mz !== 0 || w.vy <= -LANDS)) return ended;
   let dx = 0, dz = 0;
   if (ended) {
     for (const {o} of near) if (!beside(o, here, w.y, high(w))) { dx += w.x - o.x; dz += w.z - o.z; }
@@ -175,6 +180,25 @@ export function among(w:Walker, mx:number, mz:number, act:number, step:(mx:numbe
   // Jumping up into somebody: fall from here.
   if (!clinging(grip) && still.y > was(still) && w.vy !== 0) return {...kept, vy:FALLING};
   return kept;
+}
+
+/** Whose head a tick of among() came down on, from w to n, if it did: feet that
+ * were falling, and are now held up on top of somebody. Nobody met from the side
+ * or from below, stood on already or slipped off counts, nor somebody let down
+ * from a ledge, so each landing is told once. Of several heads as high as each
+ * other the nearest, then by place. */
+export function landedOn(w:Walker, n:Walker, others:readonly Other[], columns:Columns):Other | undefined {
+  if (w.vy > -LANDS || n.vy !== FALLING || clinging(w.grip ?? 0) || clinging(n.grip ?? 0)) return undefined;
+  const base = baseAt(columns, n.x, n.z), off = (o:Other) => (n.x - o.x) * (n.x - o.x) + (n.z - o.z) * (n.z - o.z);
+  return others.filter(o => off(o) < CLEAR * CLEAR && Math.abs(n.y - feetIn(o, base) - o.height) <= TOUCH)
+    .sort((a, b) => off(a) - off(b) || a.x - b.x || a.z - b.z || (a.key < b.key ? -1 : 1))[0];
+}
+
+/** How fast a tick brought feet down onto the ground or a floor, from w to n, in
+ * cells per second: 0 when it didn't. What slowed the fall counts, as it is the
+ * speed it had by then. Onto a ledge or a ladder is no landing. */
+export function landing(w:Walker, n:Walker):number {
+  return w.vy < 0 && n.vy === 0 && !clinging(w.grip ?? 0) && !clinging(n.grip ?? 0) ? -w.vy : 0;
 }
 
 /** The inputs that take a body out of those it overlaps, the likeliest first,
