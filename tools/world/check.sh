@@ -57,6 +57,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/character.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/creature.test.cjs
 # Rival camps: the two fight each other, a killing blow turns one on the killer, waves stop at the cap.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/camps.test.cjs
+# NPC gear: real items, dropped once at death, one winner, a scavenger's real upgrade and none for equal gear.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/gear.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/WalkParity.exe" \
   tools/world/WalkParity.cs "$rt/StaticVoidWalk.cs"
 "$data/MonoBleedingEdge/bin/mono" "$out/WalkParity.exe" "$out/walk-cases.txt" "$out/tower-cases.txt" "$out/jump-cases.txt" "$out/climb-cases.txt" "$out/ledge-cases.txt"
