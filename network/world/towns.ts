@@ -72,6 +72,7 @@ export interface TownsDef {
   hall: string;          // the building everything starts from; gold and wood are brought here
   buildings: Record<string, TownBuilding>;
   order: string[];       // buildings in the order they go up; 'ring' is the next piece of the wall
+  former?: string[][];   // orders the game had before, oldest first; add the last one here when it changes, and never take one out
   ring?: {gate: string, corner: string, runs: string[]}; // structures that make up the wall
   start: Price & {built: number, workers: number}; // works standing on the first day, and who is there
   wood: {trees: number[], stump: number, each: number, radius: number}; // trees are flat objects, the stump a cube
@@ -101,7 +102,10 @@ export interface TownPlan {
   works: Work[];
   gates: {out: Cell, in: Cell, side: number}[]; // cells just past each gate, the front one first
   muster: Cell;          // inside the front gate
+  late: string[];        // buildings that were no part of the order it was begun by
 }
+/** One order a town was laid out by, and how many works it had when the next took over. */
+export interface Stage {order: number; until: number}
 
 export const maxTowns = 4;
 /** Level ground kept round a town's walls, and the cells it eases out over. */
@@ -153,11 +157,16 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
     for (const need of buildings[n]?.needs ?? []) if (!before.has(need)) fail('order puts ' + n + ' before ' + need);
     before.add(n);
   }
+  if (def.former !== undefined && (!Array.isArray(def.former) || def.former.length > 64)) fail('former must list up to 64 orders');
+  for (const old of def.former ?? []) {
+    if (!Array.isArray(old) || old[0] !== def.hall) fail('a former order must begin with the hall');
+    for (const n of old) if (n !== 'ring' && !buildings[n]) fail('a former order names a missing building ' + n);
+  }
   if (def.ring) {
     for (const s of [def.ring.gate, def.ring.corner, ...def.ring.runs]) if (!def.structures[s]) fail('ring names a missing structure ' + s);
     const corner = def.structures[def.ring.corner];
     if (corner.width !== 1 || corner.depth !== 1) fail('the ring\'s corner must be one tile');
-  } else if (def.order.includes('ring')) fail('order has a ring but no ring is described');
+  } else if ([def.order, ...def.former ?? []].some(o => o.includes('ring'))) fail('order has a ring but no ring is described');
   if (!whole(def.distance?.min, 16, 100000) || !whole(def.distance?.max, def.distance.min, 100000)) fail('distance needs min..max cells');
   // Clear of where players start, whichever way the town lies.
   const room = def.size * def.tilesets[Object.values(def.structures)[0].tileset].tileSize / 2 + apron + ease + 24;
@@ -291,16 +300,21 @@ export function turned(x: number, z: number, w: number, d: number, turns: number
   }
 }
 
-/** by: where its wood and gold come from, in the town's own cells. */
-export function planTown(def: TownsDef, seed: number, front: number, by: Partial<Record<'gold' | 'wood', Cell>> = {}): TownPlan {
+/** by: where its wood and gold come from, in the town's own cells. past: the
+ * former orders a town was laid out by before the game had this one. What it
+ * had by then lies where it did, and what the order has that the town lacks
+ * comes next, on ground that is still free. */
+export function planTown(def: TownsDef, seed: number, front: number, by: Partial<Record<'gold' | 'wood', Cell>> = {}, past: Stage[] = []): TownPlan {
+  const stages = [...past.map(p => ({order: def.former![p.order], until: p.until})), {order: def.order, until: Infinity}];
   for (let roll = 0; roll < 64; roll++) {
-    const p = draw(def, mix(seed, roll, front, 0x7436), front, roll > 48, by);
-    if (p) return p;
+    const on = mix(seed, roll, front, 0x7436), first = draw(def, on, front, roll > 48, by, [{order: stages[0].order, until: Infinity}]);
+    if (first) return past.length ? draw(def, on, front, roll > 48, by, stages)! : first;
   }
   throw new RangeError('World pack towns: no room for every building in ' + def.size + ' by ' + def.size + ' tiles');
 }
 
-function draw(def: TownsDef, seed: number, front: number, anyFit: boolean, by: Partial<Record<'gold' | 'wood', Cell>>): TownPlan | undefined {
+function draw(def: TownsDef, seed: number, front: number, anyFit: boolean, by: Partial<Record<'gold' | 'wood', Cell>>,
+    stages: {order: string[], until: number}[]): TownPlan | undefined {
   const n = def.size, tile = Object.values(def.tilesets)[0].tileSize, r = dice(seed, 3);
   const at = (x: number, z: number) => z * n + x;
   const inside = (x: number, z: number) => x >= 0 && z >= 0 && x < n && z < n;
@@ -504,17 +518,26 @@ function draw(def: TownsDef, seed: number, front: number, anyFit: boolean, by: P
     }
     works.push(w);
   };
-  for (const name of def.order) {
-    if (name === 'ring') wall();
-    else if (!settle(name) && !anyFit) return undefined;
+  const done: string[] = [];
+  for (const [k, {order, until}] of stages.entries()) {
+    const had = [...done], todo = order.filter(name => { const i = had.indexOf(name); if (i >= 0) had.splice(i, 1); return i < 0; });
+    for (const name of todo) {
+      if (works.length >= until) break;
+      if (name === 'ring') wall();
+      // A town that stands goes without what there is no room left for, and without what that would be needed for.
+      else if (k && def.buildings[name].needs?.some(n => !done.includes(n))) continue;
+      else if (!settle(name)) { if (k || anyFit) continue; return undefined; }
+      done.push(name);
+    }
+    while (ring.length && works.length < until) { wall(); done.push('ring'); }
   }
-  while (ring.length) wall();
   // The hall's own piece of road comes after it: nothing stands before the hall.
   const hall = works.findIndex(w => w.name === def.hall);
   if (hall > 0) works.unshift(...works.splice(hall, 1));
   const [fx, fz] = step[front], mid = n * tile / 2;
   return {size: n * tile, works, gates: gates.map(({out, in: i, side}) => ({out, in: i, side})),
-    muster: gates[0]?.in ?? {x: mid + fx * mid * 0.6, z: mid + fz * mid * 0.6}};
+    muster: gates[0]?.in ?? {x: mid + fx * mid * 0.6, z: mid + fz * mid * 0.6},
+    late: Object.keys(def.buildings).filter(name => !stages[0].order.includes(name))};
 }
 
 // ---- The blocks of one work ----
