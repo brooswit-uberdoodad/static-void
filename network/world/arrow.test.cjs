@@ -204,9 +204,14 @@ assert.deepEqual(warding({wards:light}).wards,light); assert.equal(warding({}).w
 for(const bad of [{radius:0},{radius:7},{takes:0},{takes:.5},{takes:undefined},{seconds:31},{seconds:.1},{seconds:NaN},{kind:''},{kind:undefined},{kind:'crescent'},{kind:'mend'}])
   assert.equal(warding({wards:{...light,...bad}}),undefined,JSON.stringify(bad));
 assert.equal(warding({mends:0,wards:light}),undefined,'one that mends nobody lays none'); assert.equal(warding({kind:'light',wards:light}),undefined);
+// Going unseen, only by one that mends; and what shows who is about, only by one that doesn't.
+const mist={kind:'mist',seconds:6}, eye={kind:'eye',radius:9,seconds:4};
+assert.deepEqual(warding({veils:mist}).veils,mist); assert.equal(leaving({veils:mist}),undefined); assert.deepEqual(leaving({reveals:eye}).reveals,eye); assert.equal(warding({reveals:eye}),undefined);
+for(const bad of [{seconds:31},{seconds:.1},{seconds:undefined},{kind:''},{kind:'crescent'},{kind:'mend'}]) assert.equal(warding({veils:{...mist,...bad}}),undefined,JSON.stringify(bad));
+for(const bad of [{radius:0},{radius:17},{radius:NaN},{seconds:31},{kind:'arrow'},{kind:undefined}]) assert.equal(leaving({reveals:{...eye,...bad}}),undefined,JSON.stringify(bad));
 const rests=(y,solid)=>settle({x:0,y,z:0},solid).y, onGround=(_x,y)=>y<0;
 for(const y of [.01,.3,1.4,9]) assert.ok(Math.abs(rests(y,onGround)-.5)<=.11,'half a cell up from '+y+': '+rests(y,onGround));
 assert.ok(rests(5,(x,y)=>y<0||(y>=3&&y<4))>4.3,'on the floor below it and not the ground'); assert.ok(rests(.1,(x,y)=>y<0||y>=.3)<.3,'under a low roof');
 assert.equal(rests(-1,onGround),-1,'and nowhere from inside a wall');
 
-console.log('PASS arrows: travel order, Pierce N hits N+1, walls and ground stop them, towers, gravity, flight in pieces, checked numbers, eye height (open ground, jump, crouch, under a beam, mid-mantle), bursts beside what they hit whatever their speed, what one leaves, the ward one lays')
+console.log('PASS arrows: travel order, Pierce N hits N+1, walls and ground stop them, towers, gravity, flight in pieces, checked numbers, eye height (open ground, jump, crouch, under a beam, mid-mantle), bursts beside what they hit whatever their speed, what one leaves, the ward one lays, going unseen and seeing')
