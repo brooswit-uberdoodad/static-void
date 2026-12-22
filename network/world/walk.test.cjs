@@ -119,6 +119,9 @@ api.joinRoom(at(b, clock), {roomId:'alpha', intent:'join'})
 assert.deepEqual(mine(a), {identity:'A', roomId:'alpha', x:0, z:0, sequence:0, jump:0, y:0, vy:0, crouch:false, grip:0})
 assert.equal(motion(b).length, 2, 'both players see both rows')
 
+// B stands well out of A's way.
+for (const t of [db.explorer, db.player, db.motion]) t.identity.update({...t.identity.find('B'), x:3, z:6})
+
 // Inputs must come from the bound connection, be whole numbers, within scale.
 assert.throws(() => api.walkIntent(client('A'), {sequence:1, mx:1000, mz:0}))
 assert.throws(() => tick(a, 1, 1001, 0))
@@ -159,6 +162,7 @@ for (let s = 0; s < burst; s++) tick(a, ++sequence, 0, -1000)
 assert(near(mine(a).z, start, 1e-2))
 
 // A wall: put B beside a solid cell from the start window and walk into it.
+for (const t of [db.explorer, db.player, db.motion]) t.identity.update({...t.identity.find('B'), x:0, z:0})
 const tiles = api.myChunks(b).flatMap(row => JSON.parse(row.payload).tiles)
 const solidCell = (x, z) => api.myChunks(b).some(row => survey.solidCells(row.payload).has(x + ',' + z))
 let target
@@ -223,9 +227,10 @@ assert.equal(api.myPosition(a)[0].x, cellOf(mine(a).x), 'the window position is 
 const jumped = mine(a).jump
 api.actionIntent(a, {sequence:1, choice:100})
 assert.deepEqual([mine(a).x, mine(a).z, mine(a).jump], [0, 0, jumped + 1])
-assert.deepEqual([mine(b).x, mine(b).z], [0, 0])
+assert.equal(Math.abs(mine(b).x) + Math.abs(mine(b).z), 1, 'and B beside A')
 
-// The old cardinal step still works and keeps the motion row on its cell.
+// The old cardinal step still works, with nobody there, and keeps the motion row on its cell.
+for (const t of [db.explorer, db.player, db.motion]) t.identity.update({...t.identity.find('B'), x:3, z:6})
 clock += 1_000_000n
 api.moveIntent(at(a, clock), {dx:1, dy:0})
 assert.deepEqual([mine(a).x, mine(a).z], [1, 0])

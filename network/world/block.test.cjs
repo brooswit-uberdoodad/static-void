@@ -42,14 +42,8 @@ const slime=()=>db.entity.roomId.find('alpha')
 const stance=p=>db.stance.identity.find(p.sender)
 const blockOf=p=>db.block.identity.find(p.sender)
 const hitOf=p=>db.hitState.key.find('player:'+p.sender.toHexString())
-function goTo(p,x,z) {
-  for (let i=0; i<200 && (me(p).x!==x||me(p).z!==z); i++) {
-    later(100_000n)
-    const dx=Math.sign(x-me(p).x)
-    api.moveIntent(p,dx?{dx,dy:0}:{dx:0,dy:Math.sign(z-me(p).z)})
-  }
-  assert.deepEqual([me(p).x,me(p).z],[x,z],'reached '+x+','+z)
-}
+const go=require('./fixtures/go.cjs')
+const goTo=(p,x,z)=>go({api,me,tick:()=>later(100_000n)},p,x,z)
 const itemAt=(def,x,z)=>[...db.item.iter()].find(i=>i.def===def&&i.x===x&&i.z===z&&!i.owner)
 function wield(p,def,x,z,slot='kit0.mainHand') {
   const it=itemAt(def,x,z); assert.ok(it,def+' at '+x+','+z)
@@ -79,6 +73,7 @@ api.joinRoom(a,{roomId:'alpha',intent:'host'})
 api.joinRoom(b,{roomId:'alpha',intent:'join'})
 api.joinRoom(c,{roomId:'alpha',intent:'join'})
 assert.deepEqual([slime().x,slime().z],[2,0],'the slime starts east of the start')
+goTo(a,-2,0)
 
 // Arrows are never blocked, and never hit players: C shoots the slime from the
 // start while B stands guarding beside the line, facing C.

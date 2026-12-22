@@ -123,6 +123,11 @@ const bodyOf=c=>{ const {x,z,y,vy,crouch,grip}=c.body(); return {x,z,y,vy,crouch
 let state=1234567
 const rand=()=>{ state=(state*1103515245+12345)&0x7fffffff; return state/0x7fffffff }
 const seen={blocked:0,up:0,air:0,grip:0,crouch:0,ticks:0}
+// Both walk the same way from the same spot: each as if the other weren't there.
+const without=(other,act)=>{
+  const table=other===E?db.npc.key:db.player.identity, there=other.cell()
+  table.update({...there,x:there.x+900}); act(); table.update(there)
+}
 function wander(start,ticks,towards) {
   A.set(start); E.set(start)
   let mx=1000, mz=0, bits=0
@@ -135,7 +140,7 @@ function wander(start,ticks,towards) {
       bits=rand()<0.25 ? undefined : (rand()<0.3?1:0)|(rand()<0.2?2:0)|(rand()<0.5?4:0)
     }
     const was=bodyOf(A)
-    tick(); A.walk(mx,mz,bits); E.walk(mx,mz,bits)
+    tick(); without(E,()=>A.walk(mx,mz,bits)); without(A,()=>E.walk(mx,mz,bits))
     const now=bodyOf(A)
     assert.deepEqual(bodyOf(E),now,'tick '+i+' from '+JSON.stringify(start))
     assert.deepEqual([E.cell().x,E.cell().z],[A.cell().x,A.cell().z],'the same cell')

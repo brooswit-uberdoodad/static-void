@@ -127,14 +127,8 @@ let clock=0n
 const later=(micros=1_000_000n)=>{clock+=micros; for (const p of [a,c,d]) p.timestamp.microsSinceUnixEpoch=clock}
 const me=p=>db.player.identity.find(p.sender)
 const slime=()=>db.entity.roomId.find('alpha')
-function goTo(p,x,z) {
-  for (let i=0; i<200 && (me(p).x!==x||me(p).z!==z); i++) {
-    later(100_000n)
-    const dx=Math.sign(x-me(p).x)
-    api.moveIntent(p,dx?{dx,dy:0}:{dx:0,dy:Math.sign(z-me(p).z)})
-  }
-  assert.deepEqual([me(p).x,me(p).z],[x,z],'reached '+x+','+z)
-}
+const go=require('./fixtures/go.cjs')
+const goTo=(p,x,z)=>go({api,me,tick:()=>later(100_000n)},p,x,z)
 const itemAt=(def,x,z)=>[...db.item.iter()].find(i=>i.def===def&&i.x===x&&i.z===z&&!i.owner)
 function wield(p,def,x,z) {
   const it=itemAt(def,x,z); assert.ok(it,def+' at '+x+','+z)
@@ -164,6 +158,7 @@ const swing=()=>api.swingIntent(a,{sequence:me(a).actionSeq+1,ax:0,az:1_000_000,
 api.joinRoom(a,{roomId:'alpha',intent:'host'})
 api.joinRoom(c,{roomId:'alpha',intent:'join'})
 assert.deepEqual([slime().x,slime().z,slime().health],[2,0,7],'the slime starts east of the start')
+goTo(a,-2,0)
 wield(c,'bow',1,3); api.setDrawn(c,{drawn:true}); goTo(c,0,0)
 wield(a,'sword',0,2); api.setDrawn(a,{drawn:true}); place(a,2,-1)
 

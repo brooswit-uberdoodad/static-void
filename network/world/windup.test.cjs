@@ -66,14 +66,8 @@ const me=p=>db.player.identity.find(p.sender)
 const slime=()=>db.entity.roomId.find('alpha')
 const health=p=>me(p).health
 const hex=p=>p.sender.toHexString()
-function goTo(p,x,z) {
-  for (let i=0; i<200 && (me(p).x!==x||me(p).z!==z); i++) {
-    later(100_000n)
-    const dx=Math.sign(x-me(p).x)
-    api.moveIntent(p,dx?{dx,dy:0}:{dx:0,dy:Math.sign(z-me(p).z)})
-  }
-  assert.deepEqual([me(p).x,me(p).z],[x,z],'reached '+x+','+z)
-}
+const go=require('./fixtures/go.cjs')
+const goTo=(p,x,z)=>go({api,me,tick:()=>later(100_000n)},p,x,z)
 const itemAt=(def,x,z)=>[...db.item.iter()].find(i=>i.def===def&&i.x===x&&i.z===z&&!i.owner)
 function wield(p,def,x,z,slot='kit0.mainHand') {
   const it=itemAt(def,x,z); assert.ok(it,def+' at '+x+','+z)

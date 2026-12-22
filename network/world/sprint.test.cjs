@@ -258,12 +258,18 @@ const start={x:-4,z:2}
 const RUN=[1000,0,SPRINT]
 assert.deepEqual(game.api.sprintRulesView(on.tabs.B),[{speed:SPEED,recovery:RECOVERY}],'every client gets the numbers')
 
+// Both walk the same way from the same spot: each as if the other weren't there.
+const without=(other,act)=>{
+  const table=other===E?on.db.npc.key:on.db.player.identity, there=other===E?table.find(E.body().key):other.me()
+  table.update({...there,x:there.x+900}); act(); table.update(there)
+}
+
 // 1. Speed, the same for both, and back to walking.
 A.set(start); E.set(start)
 const path1=[RUN,RUN,RUN,[1000,0,0],[1000,0],[0,0,SPRINT],[0,1000,SPRINT|JUMP],...repeat(16,[0,1000,SPRINT]),[1000,0,SPRINT|DUCK],[0,0,0]]
 let before=at(A)
 path1.forEach((input,i)=>{
-  on.tick(); A.walk(...input); E.walk(...input)
+  on.tick(); without(E,()=>A.walk(...input)); without(A,()=>E.walk(...input))
   const p=at(A)
   assert.deepEqual(at(E),p,'tick '+i)
   if (i<3) assert.equal(p.x,quantize(before.x+SPEED*TICK_SECONDS))
@@ -390,6 +396,7 @@ assert.deepEqual(plain.api.sprintRulesView(plain.tabs.A),[])
 {
   const {A,E}=plain
   for (const c of [A,E]) {
+    plain[c===A?'E':'A'].set({x:-4,z:8})
     c.hold('sword'); c.set(start); plain.tick(); c.press(); c.walk(...RUN)
     assert.equal(c.body().x,quantize(start.x+STEP),'it walks'); assert.ok(plain.armed(c),'and may swing')
   }

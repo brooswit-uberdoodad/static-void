@@ -199,13 +199,13 @@ const WAYS = [[1, 0], [0.7, 0.7], [0.7, -0.7], [0, 1], [0, -1], [-0.7, 0.7], [-0
 const ROOM = 2 * CLEAR;
 
 /** Everybody's bodies by cell, so a walker looks only at those beside it. */
-export class Crowd {
-  private readonly cells = new Map<string, Other[]>();
-  private readonly all = new Map<string, Other>();
+export class Crowd<T extends {key:string, x:number, z:number} = Other> {
+  private readonly cells = new Map<string, T[]>();
+  private readonly all = new Map<string, T>();
   get size() { return this.all.size; }
   get(key:string) { return this.all.get(key); }
   /** Stand somebody here, or move them here. */
-  put(o:Other) {
+  put(o:T) {
     this.drop(o.key);
     this.all.set(o.key, o);
     const cell = cellOf(o.x) + ',' + cellOf(o.z), there = this.cells.get(cell);
@@ -219,8 +219,8 @@ export class Crowd {
     if (left.length) this.cells.set(cell, left); else this.cells.delete(cell);
   }
   /** Those within some cells of a place, but for one. */
-  near(x:number, z:number, but = '', cells = NEAR):Other[] {
-    const out:Other[] = [], cx = cellOf(x), cz = cellOf(z);
+  near(x:number, z:number, but = '', cells = NEAR):T[] {
+    const out:T[] = [], cx = cellOf(x), cz = cellOf(z);
     for (let i = cx - cells; i <= cx + cells; i++) for (let j = cz - cells; j <= cz + cells; j++)
       for (const o of this.cells.get(i + ',' + j) ?? []) if (o.key !== but) out.push(o);
     return out;

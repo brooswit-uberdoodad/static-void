@@ -39,11 +39,18 @@ function move(p,dx) {
   api.moveIntentV1(p,{joinId,sequence:processed+1,dx,dy:0})
   active.set(p,active.get(p)+dx)
   const [pos] = api.myPositionV1(p)
-  assert.deepEqual([pos.processed,pos.x,pos.z],[processed+1,active.get(p),0])
+  assert.deepEqual([pos.processed,pos.x,pos.z],[processed+1,active.get(p),p===a?0:1])
   return check(3)
 }
 for (const p of [a,b]) {
   api.joinRoomV1(p,{roomId:'alpha',intent:p===a?'host':'join'})
+  // Each in a row of their own, so they pass each other.
+  const [{x}] = api.myPositionV1(p)
+  for (let i=0;p===b&&i<2;i++) {
+    const [{joinId,processed}] = api.myPositionV1(p)
+    p.timestamp.microsSinceUnixEpoch += 100000n
+    api.moveIntentV1(p,{joinId,sequence:processed+1,...[{dx:0,dy:1},{dx:-x,dy:0}][i]})
+  }
   active.set(p,0)
   check(p===a ? 9 : 0)
 }

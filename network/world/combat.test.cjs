@@ -56,6 +56,7 @@ assert.equal(api.playersInMyRoom(a).some(p=>'connection' in p || 'joinId' in p |
 act(a,1)
 assert.equal(me(a).loadout,1); assert.equal(me(a).equipment,'sword')
 let clock=0n
+for (const [dx,dy] of [[0,1],[0,1],[0,1]]) { at(b,clock+=100000n); api.moveIntent(b,{dx,dy}) } // out of A's way
 for (let x=1; x<spawned.x; x++) { at(a,clock+=100000n); api.moveIntent(a,{dx:1,dy:0}) }
 assert.equal(me(a).x,spawned.x-1)
 assert.equal(db.explorer.identity.find(a.sender).x,me(a).x,'explorer and player rows agree')
@@ -125,19 +126,20 @@ assert.throws(()=>api.joinRoom(again('A',clock+2n),{roomId:'alpha',intent:'resum
 
 // Someone now stands on the saved cell: take the nearest free one.
 const savedB=db.lastTile.identity.find(ids.B)
-db.player.identity.update({...me(a2),x:savedB.x,z:savedB.z})
+const put=(p,at)=>{ for (const t of [db.player,db.motion]) t.identity.update({...t.identity.find(p.sender),x:at.x,z:at.z}) }
+put(a2,savedB)
 const b2=again('B',2n)
 api.joinRoom(b2,{roomId:'alpha',intent:'resume'})
 assert.equal(Math.abs(me(b2).x-savedB.x)+Math.abs(me(b2).z-savedB.z),1)
 assert.deepEqual([db.explorer.identity.find(b2.sender).x,db.explorer.identity.find(b2.sender).z],[me(b2).x,me(b2).z])
-db.player.identity.update({...me(a2),x:leftA.x,z:leftA.z})
+put(a2,leftA)
 
 // Joining again keeps state too, but starts at the origin.
 act(b2,1); assert.equal(me(b2).loadout,1)
 at(b2,3n); api.leave(b2)
 const b3=again('B',4n)
 api.joinRoom(b3,{roomId:'alpha',intent:'join'})
-assert.deepEqual([me(b3).x,me(b3).z,me(b3).loadout,me(b3).equipment],[0,0,1,'sword'])
+assert.deepEqual([Math.abs(me(b3).x)+Math.abs(me(b3).z),me(b3).loadout,me(b3).equipment],[1,1,'sword'],'beside A, who stands there')
 
 // Automatic gear is worked out again on resume, for where everyone stands now.
 // Stand in for gear that B's rules picked while the creature was beside them.
