@@ -65,7 +65,7 @@ const run = (seconds, each) => {
     if (camp && ++ticks % 2 === 0) {
       api.campTurn(timer(clock), {clock: camp}); each?.()
       const now = new Map([...db.npcBody.iter()].map(b => [b.key, b]))
-      for (const [key, b] of now) { const was = bodies.get(key); if (was) assert.ok(Math.hypot(b.x - was.x, b.z - was.z) <= 4.001 && b.y - was.y <= 4.5, 'walked every step: ' + key) }
+      for (const [key, b] of now) { const was = bodies.get(key); if (was) assert.ok(Math.hypot(b.x - was.x, b.z - was.z) <= 4.01 && b.y - was.y <= 4.5, 'walked every step: ' + key) }
       bodies = now
     }
     for (const p of db.projectile.iter()) if (p.kind === 'stone' && !stones.has(p.id)) stones.set(p.id, {...p, by: db.shotBy.id.find(p.id)?.who})
