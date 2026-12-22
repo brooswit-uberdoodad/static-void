@@ -45,6 +45,7 @@ const shapeOf = id => { const o = objects.get(id); return o?.shape && {shape: o.
 const check = def => checkTowns(def, id => objects.has(id), shapeOf, id => !!objects.get(id) && !shapeOf(id) && objects.get(id).solidHeight > 0)
 check(towns)
 const bad = (change, why) => assert.throws(() => check({...towns, ...change}), why)
+bad({land: {road: {gold: 1}, plot: {gold: 2}}}, /land takes folk/) // a pack without townsfolk stands on free ground
 bad({road: 700}, /road must be a floor/); bad({hall: 'keep'}, /hall must be a building/); bad({order: ['farm']}, /begin with the hall/)
 bad({order: ['hall', 'barracks', 'farm']}, /barracks before farm/); bad({size: 40}, /size must be/)
 bad({blocks: {...towns.blocks, 700: {gold: 1, hits: 99}}}, /hits must be/); bad({blocks: {20: {gold: 1}}}, /no cube/)

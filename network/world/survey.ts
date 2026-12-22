@@ -16,7 +16,7 @@ import { towerLayout, type Tower, type Shape } from './tower';
 import { type Span, SLAB, floors, climbFaces } from './walk';
 import { spawnsOf, type Spawn } from './spawns';
 import { type CampDef } from './camps';
-import { apron, ease, planTown, raise, townSites, treeAt, type Lay, type Raised, type Stage, type TownPlan, type TownSite, type TownsDef } from './towns';
+import { apron, depositsAt, ease, planTown, raise, townSites, treeAt, type Lay, type Raised, type Stage, type TownPlan, type TownSite, type TownsDef } from './towns';
 
 export const size = 32;
 export const maxPlayers = 4;
@@ -51,6 +51,9 @@ export const shapeOf = (id:number) => {
 const world = compile(data as unknown as WorldPack, id => definitions.has(id), shapeOf, id => {
   const d = definitions.get(id);
   return !!d && !d.shape && d.solidHeight > 0;
+}, id => {
+  const d = definitions.get(id);
+  return !!d && !d.shape && d.solidHeight > 0 && !d.halfX && !d.halfZ;
 });
 // A footprint and its levelling must stay inside the neighbouring chunk, so the
 // 3x3 plans a chunk reads always hold every owner of its cells and vertices.
@@ -202,7 +205,8 @@ export type TownHere = {
   past:readonly Stage[],                                 // the former orders it was laid out by, none for one begun by today's
   keeps:(x:number, z:number, radius:number) => boolean,  // ground kept clear of the seed's structures
   worksAt:(x:number, z:number) => readonly number[],     // the works whose tiles hold a world cell
-  trees:{x:number, z:number}[]};                         // its forest, nearest first
+  trees:{x:number, z:number}[],                          // its forest, nearest first
+  deposits:{x:number, z:number, kind:number}[]};         // and what else there is to gather, nearest first (towns.ts deposits)
 const laid = new Map<number, TownHere[]>();
 function layOut(seed:number, site:TownSite, past:readonly Stage[]):Pick<TownHere, 'plan' | 'past' | 'worksAt'> {
   const def = towns!, plan = planTown(def, mix(seed, site.def, 0, 0x7438)>>>0, site.front,
@@ -248,7 +252,15 @@ export function townsOf(seed:number):TownHere[] {
       if (treeAt(def, site, seed, x, z) !== undefined) trees.push({x, z});
     const far = (t:{x:number, z:number}) => (t.x-cx)**2 + (t.z-cz)**2;
     trees.sort((a, b) => far(a)-far(b) || a.x-b.x || a.z-b.z);
-    return {index:site.def, name:def.towns[site.def].name, site, trees, ...layOut(seed, site, []),
+    // On ground as it will be, levelled for the town: dry, and no steeper anywhere round it than a step.
+    const ground = levelled(terrain(seed), [{x:cx, z:cz, radius:half+apron, height:site.base, ease}]);
+    const good = (x:number, z:number) => {
+      if (!buildable(seed, x, z, 1)) return false;
+      const all = [-1, 0, 1, 2].flatMap(i => [-1, 0, 1, 2].map(j => ground.sample(x+i, z+j)));
+      return Math.max(...all) - Math.min(...all) <= 2;
+    };
+    const deposits = depositsAt(def, site, seed, good).sort((a, b) => far(a)-far(b) || a.x-b.x || a.z-b.z);
+    return {index:site.def, name:def.towns[site.def].name, site, trees, deposits, ...layOut(seed, site, []),
       keeps:(x:number, z:number, radius:number) => box(x, z, half+apron+ease+radius, {x:cx, z:cz}) ||
         box(x, z, r+radius+1, site.forest) || box(x, z, MINE+blend+radius+1, site.mine)};
   });
@@ -448,6 +460,7 @@ export function materialize(roomId:string, seed:number, cx:number, cz:number) {
       regions.push({name,kind:'tower',minX,minZ,maxX,maxZ,base:site.base,storeys:TOWN_STOREYS,storeyHeight:TOWN_STOREY});
     const {mine} = site;
     emit(towns!.gold.mine, mine.x, mine.z, 0);
+    for (const {x, z, kind} of t.deposits) emit(towns!.deposits![kind].object, x, z, mix(seed, x, z, 0x743c)&3);
     const r = towns!.wood.radius, {forest} = site;
     for (let z=Math.max(z0, forest.z-r); z<=Math.min(z1, forest.z+r); z++)
       for (let x=Math.max(x0, forest.x-r); x<=Math.min(x1, forest.x+r); x++) {
