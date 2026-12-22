@@ -6,10 +6,10 @@
 // characters (character.ts): one way to walk, swing, shoot and be hit, whether
 // a person or an AI says what to do. Landed hits may flinch, stagger or knock
 // down their target (impact.ts).
-import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx} from 'spacetimedb/server';
+import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx, type ViewCtx} from 'spacetimedb/server';
 import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, waterOf, towersOf, surfaceOf, heightAt, reach, rooms, seeds, seedFor, formerSeedFor, spawnsIn, camps, campSites, viewFor, farTile, towns, landChunk} from './survey';
 import {farTiles, farKey, farReach, centreOf, viewCells, takeTurns} from './horizon';
-import {townsfolk, overlayOf} from './townsfolk';
+import {townsfolk, overlayOf, strokes} from './townsfolk';
 import {atWar} from './towns';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, canWalk, spot} from './character';
@@ -121,8 +121,6 @@ const timingOf = (own:SwingTiming | undefined):SwingTiming => own ??
   {windupMicros:sweepRules.windupMicros, activeMicros:sweepRules.activeMicros, recoveryMicros:sweepRules.cooldownMicros};
 // A swing's blade crosses at chest height: this share of the body over the feet.
 const CHEST = 0.55;
-// How high over the swinger's feet it cuts into what stands lower than that.
-const KNEE = 0.4;
 
 const explorer = table({name:'explorer', public:false}, {
   identity:t.identity().primaryKey(), connection:t.connectionId(), roomId:t.string(),
@@ -453,9 +451,17 @@ const townWork = table({name:'town_work', public:false}, {
   missing:t.u32(), hurt:t.u32(), stamp:t.u64(), finished:t.bool()
 });
 // A work's blueprint, written once: its blocks in building order (masonry.ts
-// packBlocks) and the places in it people go to.
+// packBlocks), the blows each takes, a digit a block as town_blocks has them,
+// and the places in it people go to.
 const townPlan = table({name:'town_plan', public:false}, {
-  key:t.string().primaryKey(), roomId:t.string(), blocks:t.string(), spots:t.string()
+  key:t.string().primaryKey(), roomId:t.string(), blocks:t.string(), full:t.string(), spots:t.string()
+});
+// Where a work is, written once with its blueprint: the cells it covers, for
+// the views that show a player what is near. Apart from town_work, which
+// changes with every block, so those views don't read whole blueprints again.
+const townSite = table({name:'town_site', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), town:t.string(), name:t.string(), index:t.u32(),
+  minX:t.i32().name('min_x'), minZ:t.i32().name('min_z'), maxX:t.i32().name('max_x'), maxZ:t.i32().name('max_z'), sections:t.u32()
 });
 // What of it stands: a digit for each block, a section to a row (masonry.ts).
 const townBlocks = table({name:'town_blocks', public:false}, {
@@ -483,7 +489,7 @@ const folk = table({name:'folk', public:false}, {
 const route = table({name:'route', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), legs:t.string()
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,town,townWork,townPlan,townBlocks,felling,training,folk,route});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 type Equipped = {loadout:number, equipment:string, manualEquipment:boolean};
@@ -885,7 +891,10 @@ function join(ctx:Context, roomId:string, intent:string, sequenced:boolean, repl
   } else if (intent === 'resume') {
     // Someone may stand there now, or the creature, or new ground. Take the nearest free cell.
     const occupied = [...inRoom(ctx,roomId), ...(live ? [live] : [])];
-    const free = freeCell(start, occupied, ground(ctx,roomId));
+    // A town may have built over it meanwhile: then the nearest open ground.
+    const open = ground(ctx,roomId);
+    const free = freeCell(start, occupied, open) ??
+      (towns && openNear(start, (x, z)=>!occupied.some(o=>o.x===x && o.z===z) && open.walkable(x, z), 16));
     if (!free) throw new SenderError('Unavailable');
     if (!same(free,start)) moveExplorer(ctx, ctx.sender, free);
     at = free;
@@ -2303,7 +2312,7 @@ const crescentKind:ShotKind = {
       const row = ctx.db.swing.identity.find(shot.owner);
       if (row && row.seq === c.seq && row.roomId === roomId) ctx.db.swing.identity.update({...row, reason:stop.reason, hits});
       // What it cut into, if it met nobody: a town's wall, or a tree.
-      if (towns && actor && !hits) people.struck(ctx, roomId, side, at, facing, [c.chest, c.feet + KNEE], sweepRules.reach, sceneOf(ctx, roomId, true));
+      if (towns && actor && !hits) people.struck(ctx, roomId, side, at, facing, strokes(c.feet, (c.chest - c.feet) / CHEST), sweepRules.reach, sceneOf(ctx, roomId, true));
     };
     return {shape, resolve, stopped};
   },
@@ -2973,4 +2982,64 @@ export const viewDistance = db.view({name:'view_distance', public:true},
   t.array(t.row('PlayerView', {seed:t.i64(), cells:t.i32(), most:t.i32(), tiles:t.i32()})), ctx => {
     const v = ctx.db.vista.identity.find(ctx.sender);
     return v ? [{seed:v.seed, cells:v.cells, most:viewFor(Number(v.seed)).max, tiles:shownTiles(v).length}] : [];
+  });
+
+// ---- What a player sees of the towns (townsfolk.ts) ----
+//
+// Four views, for a client that knows them; one that doesn't still walks where
+// the server says. Blueprints and what stands of them come apart: a blueprint
+// is sent once, and a block placed or knocked out changes one short row.
+
+type Seeing = ViewCtx<typeof db.schemaType>;
+type Near = {roomId:string, minX:number, minZ:number, maxX:number, maxZ:number};
+function nearOf(ctx:Seeing):Near|undefined {
+  const p = towns && ctx.db.explorer.identity.find(ctx.sender);
+  if (!p) return undefined;
+  const cx = Math.floor(p.x/size), cz = Math.floor(p.z/size);
+  return {roomId:p.roomId, minX:(cx-1)*size, minZ:(cz-1)*size, maxX:(cx+2)*size-1, maxZ:(cz+2)*size-1};
+}
+const worksNear = (ctx:Seeing) => {
+  const n = nearOf(ctx);
+  return n ? [...ctx.db.townSite.iter()].filter(s => s.roomId===n.roomId &&
+    s.minX<=n.maxX && s.maxX>=n.minX && s.minZ<=n.maxZ && s.maxZ>=n.minZ) : [];
+};
+
+/** The blueprints of every work over a player's chunks. */
+export const worksInMyWindow = db.view({name:'works_in_my_window', public:true},
+  t.array(t.row('VisibleWork', {key:t.string(), town:t.string(), name:t.string(), index:t.u32(), blocks:t.string(), full:t.string()})), ctx =>
+    worksNear(ctx).flatMap(({key, town, name, index}) => {
+      const plan = ctx.db.townPlan.key.find(key);
+      return plan ? [{key, town:town.slice(town.lastIndexOf('/')+1), name, index, blocks:plan.blocks, full:plan.full}] : [];
+    }));
+
+/** What stands of them, a section of blocks to a row; none for a section with nothing yet. */
+export const masonryInMyWindow = db.view({name:'masonry_in_my_window', public:true},
+  t.array(t.row('VisibleMasonry', {key:t.string(), work:t.string(), section:t.u32(), state:t.string()})), ctx =>
+    worksNear(ctx).flatMap(s => {
+      const out:{key:string, work:string, section:number, state:string}[] = [];
+      for (let i = 0; i < s.sections; i++) {
+        const b = ctx.db.townBlocks.key.find(s.key+'/'+i);
+        if (b) out.push({key:b.key, work:b.work, section:b.section, state:b.state});
+      }
+      return out;
+    }));
+
+/** Stumps of felled trees over a player's chunks: a block (object) on ground at a height. */
+export const stumpsInMyWindow = db.view({name:'stumps_in_my_window', public:true},
+  t.array(t.row('VisibleStump', {key:t.string(), object:t.i32(), x:t.i32(), z:t.i32(), base:t.f64()})), ctx => {
+    const n = nearOf(ctx);
+    return n ? [...ctx.db.felling.iter()].filter(f => f.roomId===n.roomId && !f.left &&
+      f.x>=n.minX && f.x<=n.maxX && f.z>=n.minZ && f.z<=n.maxZ)
+      .map(({key, x, z, base}) => ({key, object:towns!.wood.stump, x, z, base})) : [];
+  });
+
+/** How each town of a player's room is doing, wherever they are: what it has,
+ * who lives there, what it is building and what of it is missing or damaged. */
+export const townsInMyRoom = db.view({name:'towns_in_my_room', public:true},
+  t.array(t.row('VisibleTown', {key:t.string(), name:t.string(), label:t.string(), x:t.i32(), z:t.i32(),
+    gold:t.u32(), wood:t.u32(), warGold:t.u32().name('war_gold'), warWood:t.u32().name('war_wood'),
+    workers:t.u32(), soldiers:t.u32(), away:t.u32(), raids:t.u32(), built:t.u32(), works:t.u32(),
+    building:t.string(), missing:t.u32(), hurt:t.u32()})), ctx => {
+    const n = nearOf(ctx);
+    return n ? people.standings(ctx, n.roomId) : [];
   });

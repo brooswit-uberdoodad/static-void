@@ -63,6 +63,10 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/gear.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/upgrade.test.cjs
 # Coast to summit: one sea, seams, the distant land's budget, an ocean-to-snow walk through real chunk loading.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/coast.test.cjs --cases "$out/far-cases.txt"
+# Town structures: seeded buildings and walls round locked routes, walked upstairs and up ladders by real people.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/mason.test.cjs
+# Autonomous towns: 17 minutes unattended with exact books, one paid block a stroke, a breach and its mending, trees and stumps.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns.test.cjs --cases "$out/town-cases.txt"
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/WalkParity.exe" \
   tools/world/WalkParity.cs "$rt/StaticVoidWalk.cs"
 "$data/MonoBleedingEdge/bin/mono" "$out/WalkParity.exe" "$out/walk-cases.txt" "$out/tower-cases.txt" "$out/jump-cases.txt" "$out/climb-cases.txt" "$out/ledge-cases.txt"
@@ -82,6 +86,10 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/coast.test.cjs --cases "$ou
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/FarMeshCheck.exe" \
   tools/world/FarMeshCheck.cs "$rt/FarMesh.cs"
 "$data/MonoBleedingEdge/bin/mono" "$out/FarMeshCheck.exe" "$out/far-cases.txt"
+# Towns as the client builds them: every cell's blocks as the server has them, a breach included.
+"$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/TownBlocksCheck.exe" \
+  tools/world/TownBlocksCheck.cs "$rt/TownBlocks.cs" "$rt/StaticVoidWalk.cs" "$rt/StaticVoidSessionContracts.cs"
+"$data/MonoBleedingEdge/bin/mono" "$out/TownBlocksCheck.exe" "$out/town-cases.txt"
 bash tools/world/prepare-demo.sh "$out/Survey" "$out/module/Frame.json"
 refs=("-r:$data/NetStandard/ref/2.1.0/netstandard.dll")
 for reference in "$data"/PlaybackEngines/WebGLSupport/Managed/UnityEngine.{CoreModule,PhysicsModule,JSONSerializeModule,InputLegacyModule,IMGUIModule}.dll; do

@@ -1,0 +1,158 @@
+// NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/test-towns-bridge.mjs ABS_OVERLAY
+// (the overlay from tools/build-network-overlay.mjs.)
+//
+// Towns through the emitted Unity adapter, over the world module's real
+// reducers, clocks and views (in-memory tables, no server). A blueprint reaches
+// the page once while its work is near, a changed block as its section only; a
+// page that keeps what it hears, as StreamedTowns does, has what the server has.
+import assert from 'node:assert/strict'
+import {createRequire} from 'node:module'
+import {pathToFileURL, fileURLToPath} from 'node:url'
+import {join, dirname} from 'node:path'
+import {mkdtempSync, rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+const [overlay] = process.argv.slice(2)
+assert(overlay, 'usage: node network/test-towns-bridge.mjs OVERLAY')
+const require = createRequire(import.meta.url)
+const ts = require('typescript')
+
+const out = mkdtempSync(join(tmpdir(), 'towns-bridge-'))
+require('./world/fixtures/towns.cjs')(out)
+const program = ts.createProgram(['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'masonry', 'towns'].map(f => out + '/src/' + f + '.ts'),
+  {strict: true, skipLibCheck: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, outDir: out + '/check'})
+const errors = ts.getPreEmitDiagnostics(program)
+assert.equal(errors.length, 0, ts.formatDiagnostics(errors, {getCanonicalFileName: f => f, getCurrentDirectory: () => out, getNewLine: () => '\n'}))
+program.emit()
+const {api, client, timer, db, survey} = require('./world/test-module.cjs')(out)
+const {unpackBlocks} = require(join(out, 'check/masonry.js'))
+const {createStaticVoidSpacetimeBridge: make} =
+  await import(pathToFileURL(join(overlay, 'network/client/unity-bridge-adapter.js')))
+
+globalThis.location = {protocol: 'https:', host: 'fixture.invalid', pathname: '/fixture'}
+const listeners = new Set(), subscriptions = []
+const changed = () => { for (const f of [...listeners]) f() }
+const ids = {}
+const identity = name => ids[name] ??= {name, isEqual(o) { return o === this }, toHexString() { return name }}
+let clock = 1_000_000n
+
+function connection(name) {
+  const ctx = client(identity(name))
+  let connected = true, closed
+  const table = view => ({
+    iter: () => (connected && view ? view(ctx) : [])[Symbol.iterator](),
+    onInsert: f => listeners.add(f), onDelete: f => listeners.add(f), onUpdate: f => listeners.add(f),
+    removeOnInsert: f => listeners.delete(f), removeOnDelete: f => listeners.delete(f), removeOnUpdate: f => listeners.delete(f),
+  })
+  const reducers = {joinRoom(args) {
+    ctx.timestamp.microsSinceUnixEpoch = clock
+    try { api.joinRoom(ctx, args) } catch (e) { return Promise.reject(Object.assign(new Error(e.message), {name: 'SenderError'})) }
+    changed()
+    return Promise.resolve()
+  }}
+  const conn = {
+    ctx, reducers,
+    db: Object.fromEntries(Object.keys(api).filter(v => /InMyRoom$|InMyWindow$|^my[A-Z]/.test(v)).map(v => [v, table(api[v])])),
+    subscriptionBuilder() {
+      let applied, ended = false
+      const b = {onApplied(f) { applied = f; return b }, onError() { return b },
+        subscribe(sql) {
+          subscriptions.push({name, sql: [sql].flat()})
+          queueMicrotask(() => { if (connected) applied?.() })
+          return {unsubscribe() { ended = true }, isEnded: () => ended}
+        }}
+      return b
+    },
+    disconnect() { if (!connected) return; connected = false; api.leave(ctx); closed?.() },
+  }
+  const builder = {withUri() { return builder }, withDatabaseName() { return builder },
+    withToken() { return builder }, onConnectError() { return builder },
+    onConnect(f) { builder.connected = f; return builder }, onDisconnect(f) { closed = f; return builder },
+    build() { queueMicrotask(() => builder.connected(conn, identity(name), 'fixture-only')); return conn }}
+  return {conn, builder}
+}
+const settle = () => new Promise(r => setTimeout(r, 250))
+function run(seconds) {
+  for (let i = 0; i < seconds * 10; i++) {
+    clock += 100_000n
+    const row = db.campClock.roomId.find('alpha')
+    if (row) api.campTurn(timer(clock), {clock: row})
+  }
+}
+
+async function player(name, onlineAction, towns = true) {
+  const {conn, builder} = connection(name)
+  const bridge = make({builder: () => builder})
+  const page = {conn, bridge, errors: [], frames: 0, blueprints: 0, sections: 0, most: 0, works: new Map(), stumps: [], towns: []}
+  const options = {gameObject: name, database: 'fixture', uri: 'wss://other.invalid', onlineAction,
+    onConnected() { bridge.joinRoom(name, 'alpha') }, onSnapshot() {}, onMotion() {}, onWindow() {},
+    onError(e) { page.errors.push(e) }}
+  // As StreamedTowns keeps them.
+  if (towns) options.onTowns = json => {
+    const frame = JSON.parse(json)
+    page.frames++; page.blueprints += frame.add.length; page.sections += frame.masonry.length; page.most = Math.max(page.most, json.length)
+    for (const key of [...page.works.keys()]) if (!frame.keys.includes(key)) page.works.delete(key)
+    for (const w of frame.add) page.works.set(w.key, {blocks: JSON.stringify(w.blocks), full: w.full, sections: new Map()})
+    for (const m of frame.masonry) {
+      const work = page.works.get(m.work)
+      assert(work, 'a section never comes before its blueprint')
+      if (m.state) work.sections.set(m.section, m.state); else work.sections.delete(m.section)
+    }
+    page.stumps = frame.stumps; page.towns = frame.towns
+  }
+  bridge.connect(options)
+  await settle()
+  return page
+}
+function same(page, why) {
+  const {ctx} = page.conn, works = api.worksInMyWindow(ctx), masonry = api.masonryInMyWindow(ctx)
+  assert.deepEqual([...page.works.keys()].sort(), works.map(w => w.key).sort(), why)
+  for (const w of works) assert.deepEqual([JSON.parse(page.works.get(w.key).blocks), page.works.get(w.key).full], [JSON.parse(w.blocks), w.full], why)
+  assert.deepEqual([...page.works].flatMap(([key, w]) => [...w.sections].map(([n, s]) => key + '/' + n + '=' + s)).sort(),
+    masonry.map(m => m.key + '=' + m.state).sort(), why)
+  assert.deepEqual(page.stumps, api.stumpsInMyWindow(ctx).map(({object, x, z, base}) => ({object, x, z, base})), why)
+  assert.deepEqual(page.towns.map(t => [t.name, t.gold, t.wood, t.missing]), api.townsInMyRoom(ctx).map(t => [t.name, t.gold, t.wood, t.missing]), why)
+}
+
+const ann = await player('A', 'host')
+assert.deepEqual(ann.errors, [])
+run(150); changed(); await settle()
+same(ann, 'far from both towns')
+assert.equal(ann.works.size, 0, 'no blueprint for a town out of sight')
+assert.equal(ann.towns.length, 2, 'but both ledgers')
+
+// To the first town, beside what it is building: every work near, each blueprint once.
+const place = p => {
+  const {site} = survey.townsOf(survey.seedFor('alpha', 0))[0], me = p.conn.ctx.sender
+  const work = [...db.townWork.iter()].filter(w => w.town === 'alpha/ember').sort((a, b) => b.index - a.index)[0]
+  const [{x, z}] = unpackBlocks(db.townPlan.key.find(work.key).blocks)
+  api.leave(p.conn.ctx)
+  db.lastTile.identity.update({...db.lastTile.identity.find(me), x, z, feet: site.base, feetSeed: BigInt(survey.seedFor('alpha', 0))})
+  p.conn.ctx.timestamp.microsSinceUnixEpoch = clock
+  api.joinRoom(p.conn.ctx, {roomId: 'alpha', intent: 'resume'})
+}
+place(ann); changed(); await settle()
+assert(ann.works.size > 1, 'the town is sent: ' + ann.works.size)
+same(ann, 'in the town')
+const sent = ann.blueprints, heard = ann.sections
+assert.equal(sent, ann.works.size, 'each blueprint once')
+
+for (let i = 0; i < 30 && (i < 6 || ann.sections - heard < 20); i++) { run(10); changed(); await settle(); same(ann, 'while they build') }
+assert(ann.sections > heard, 'new blocks were seen')
+assert(ann.blueprints - sent <= ann.works.size, 'a blueprint is not sent again for its blocks')
+const bob = await player('B', 'join')
+place(bob); changed(); await settle()
+assert.equal(db.explorer.count(), 2, 'let in though a wall went up where they left')
+same(bob, 'somebody who comes later')
+assert.deepEqual([...bob.works].sort(), [...ann.works].sort(), 'two pages, one town')
+
+const plain = await player('P', 'join', false)
+assert(!subscriptions.some(s => s.name === 'P' && s.sql.some(q => q.includes('works_in_my_window'))), 'no town subscription without onTowns')
+assert.deepEqual([ann.errors, bob.errors, plain.errors], [[], [], []])
+
+const last = ann.frames
+ann.bridge.disconnect('A'); run(5); changed(); await settle()
+assert.equal(ann.frames, last, 'silent after leaving')
+rmSync(out, {recursive: true, force: true})
+console.log('towns bridge: ' + ann.blueprints + ' blueprints once each and ' + ann.sections + ' sections in ' + ann.frames + ' frames, the largest ' +
+  Math.round(ann.most / 1000) + ' KB; two pages agree with the server')
+process.exit(0)

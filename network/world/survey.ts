@@ -204,9 +204,6 @@ export function raisedAt(seed:number, town:number, work:number):Raised | undefin
   const put = <T extends {x:number, y:number, z:number}>(c:T):T => ({...c, x:c.x+t.site.x, y:c.y+t.site.base, z:c.z+t.site.z});
   return {cubes:r.cubes.map(put), spots:r.spots.map(put)};
 }
-/** Whether a tree of a town's forest is planted on a cell (it may be felled). */
-export const planted = (seed:number, x:number, z:number) =>
-  !!towns && townsOf(seed).some(t => treeAt(towns, t.site, seed, x, z) !== undefined);
 
 // kind 'wfc' is a building; kind 'tower' also gives the height of its ground
 // (base) and its storeys, so a cube at height y is on storey

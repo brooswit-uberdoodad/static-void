@@ -32,7 +32,7 @@ module.exports = function testModule(out, tables) {
     npcBody:rows('key'),allegiance:rows('key'),grudge:rows('key'),shotBy:rows('id'),
     camp:rows('key'),campUnit:rows('key'),campClock:rows('roomId'),
     vista:rows('identity'),farLand:rows('key'),farClock:rows('roomId'),farNext:rows('roomId'),
-    town:rows('key'),townWork:rows('key'),townPlan:rows('key'),townBlocks:rows('key'),felling:rows('key'),
+    town:rows('key'),townWork:rows('key'),townPlan:rows('key'),townSite:rows('key'),townBlocks:rows('key'),felling:rows('key'),
     training:rows('key'),folk:rows('key'),route:rows('key'),...tables}
   const last = (...args)=>args.at(-1)
   const column = new Proxy({}, {get:()=>()=>column})

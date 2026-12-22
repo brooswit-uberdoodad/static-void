@@ -727,7 +727,8 @@ up, here the ways through come first:
    on `walk.ts`'s own collision. A layout that fails is never returned.
 
 The result is a `Blueprint`: a list of blocks and where everything is. Nothing
-in the module places it, and nothing in the module uses it yet.
+in `mason.ts` places it: a town's workers do, block by block (Autonomous towns,
+below).
 
 * A `MasonSet` has tiles as towers do, plus `group` (what a level names to use
   a tile), `room` (the destination a tile furnishes) and sockets that may list
@@ -856,6 +857,83 @@ default arc.
 the pack rules, waves and pathing, then two regressions on the real reducers:
 the two camps fighting while a player stands by, and a player's killing blow by
 sword and by arrow with the wave cap.
+
+### Autonomous towns
+
+`towns` in the world pack founds up to a handful of towns that run themselves.
+Nobody gives orders and there is no view of them but the world. All of it is
+data, checked as the module loads (`towns.ts`, `TownsDef`):
+
+* **Where.** `distance` from the origin to a town's middle, in cells. Each town
+  takes a seeded spot on ground the terrain calls buildable, levelled for it,
+  with its own forest and gold mine in walking distance.
+* **What it builds.** `tilesets` and `structures` (above), `buildings`, each
+  with the `needs` that must stand first and the people it feeds, and the
+  `order` they go up in. `ring` names the structures of the town's wall: gates
+  over its two roads, corners, and runs between them.
+* **What it costs.** `blocks` gives every object a price in gold or wood and
+  the blows it takes; `units` have a cost, a time, a building they are trained
+  in, a role, and what they hold (`equipment`, or `gear` as a camp's units
+  have it).
+
+The plan is made whole before the first block (`planTown`): every plot has its
+front door on a road tile joined to the hall, and the piece of road it lacks
+comes before it in the list of works. A town opens one work after another.
+
+**One stroke, one block, one price.** A blueprint is not a building. Workers
+walk to within reach of the open work and act (`{act: 'work', task}` through
+`perform`, like any character's action). Each stroke places one missing block
+or makes one damaged block whole, and takes that block's price out of the
+town's stock in the same reducer call. It does nothing, and takes nothing, when
+the block is whole, the stock is short, the block is out of reach, a character
+stands in it, or the worker is not of that town. An empty stock stops the work
+until somebody brings more.
+
+**Blocks break.** A melee blow that reaches a block of a town takes one from
+its hits, whoever swings; at none it is gone, from collision, from everybody's
+paths and from the next view, so a hole two blocks high is a way in. Workers
+mend finished works before they go on with the open one.
+
+**People** are Characters: a town is their faction, and `townsfolk.ts` only
+decides what they intend. They walk paths `nav.ts` finds with the input a player
+would send, stairs and ladders included, look for another way when a block
+closes theirs, and give a place up for a while when there is none; a worker
+walled in takes out a block of the town's own to get free. Soldiers
+keep inside the gate, go after foes they see and march on a rival in raids that
+are paid for one by one: there are no free waves.
+
+**Trees.** `wood.trees` are the flat objects anybody may fell with a weapon.
+What is left is `wood.stump`, a cube: it stops a walk and is jumped onto. It
+stays in the room as the town's blocks do.
+
+Everything runs on the room's camp clock while somebody is in the room, near or
+not. People within 72 cells of a player are looked after ten times a second; the
+rest take a second's walking at once. Hosting a room founds its towns anew;
+joining and resuming find them as they are. A pack published with other town
+data founds them anew too, in the rooms that were running.
+
+Four sender-scoped views serve the client: `works_in_my_window` (blueprints of
+what is near), `masonry_in_my_window` (a digit a block for what stands, 128 to a
+row, so a placed block sends one short row), `stumps_in_my_window`, and
+`towns_in_my_room` (each town's stock, people and open work). The bridge passes
+them on with `onTowns`, a blueprint once and then only the sections that change.
+In Unity, `TownBlocks` keeps the blocks and gives the walking code the same
+columns the server has, `StreamedTowns` draws them, and
+`StaticVoidRoomSession.Towns` and `TownsChanged` give a game the numbers. A game
+that never sets `StreamedWorld.masonry` gets a plain vertex-coloured material.
+
+`NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns.test.cjs [--cases
+OUT]` runs two towns for 17 minutes with their only player far away and checks
+both stocks to the coin on every turn, then the rules of a stroke, a breach
+opened by hand, walked through and mended for its price, two players' views, and
+a felled tree. `--cases` writes the blocks for `tools/world/TownBlocksCheck.cs`,
+which holds the client's columns against the server's. `node
+network/test-towns-bridge.mjs OVERLAY` runs the same towns through the browser
+adapter.
+
+A town with no worker left gets one for nothing, so it is never quite gone. Not
+here yet: arrows and thrown crescents stop at a town's blocks without damaging
+them, and nobody wins the war for good.
 
 ### Coast to summit: sea, mountains and distant land
 

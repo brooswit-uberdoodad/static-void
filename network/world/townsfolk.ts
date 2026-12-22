@@ -29,6 +29,8 @@ import {atWar, blockOf, type TownUnit} from './towns';
 import {BODY, INPUT_SCALE, RADIUS, TICK_MICROS, cellOf, type Span} from './walk';
 import type {Context, Actor, Scene} from './index';
 
+/** What a view may ask of the town tables. */
+type Reading = {[T in 'town' | 'townWork' | 'folk']: Pick<Context['db'][T], 'iter'>};
 type Row<T extends 'town' | 'townWork' | 'folk'> = NonNullable<ReturnType<Context['db'][T]['key']['find']>>;
 type Town = Row<'town'>;
 type Work = Row<'townWork'>;
@@ -61,6 +63,9 @@ const SIGHT = 14;                // cells a soldier notices a foe at
 const EYE = BODY * 0.9;
 const STALL = 3_000_000n;       // without getting anywhere, before looking for another way
 const AHEAD = 48;                // blocks of a work that may be placed now
+/** Where a swing meets a wall, from the top of it down: a hole two blocks high
+ * opens to somebody who only strikes straight ahead, and so do low things. */
+export const strokes = (feet: number, height = BODY) => [feet + height * 0.85, feet + height * 0.5, feet + 0.4];
 const LOOKS = 9000;              // places looked at for ways in one turn, all towns together, before the rest wait
 const npcKey = (key: string) => 'npc:' + key;
 const workKey = (town: string, index: number) => town + '/' + index;
@@ -167,8 +172,8 @@ export function townsfolk(h: Hooks) {
     return cut;
   }
   /** Where a swing that met nobody ends: the block or tree it meets first, at
-   * the chest and, over anything lower, at the knee. An AI's goes only for its
-   * enemies' walls. */
+   * the highest of its heights (strokes) that meets one. An AI's goes only for
+   * its enemies' walls. */
   function struck(ctx: Context, roomId: string, by: Side, at: {x: number, z: number}, facing: {x: number, z: number},
       heights: number[], reach: number, scene: Scene) {
     const over = scene.over;
@@ -291,10 +296,28 @@ export function townsfolk(h: Hooks) {
 
   // ---- Founding, and an end ----
 
+  /** Each town of a room as anybody may know it (index.ts townsInMyRoom). */
+  function standings(ctx: {db: Reading}, roomId: string) {
+    if (!towns) return [];
+    const works = [...ctx.db.townWork.iter()].filter(w => w.roomId === roomId), folk = [...ctx.db.folk.iter()].filter(f => f.roomId === roomId);
+    return [...ctx.db.town.iter()].filter(t => t.roomId === roomId).sort((a, b) => a.index - b.index).map(town => {
+      const def = towns!.towns[town.index], own = works.filter(w => w.town === town.key), mine = folk.filter(f => f.town === town.key);
+      const soldiers = mine.filter(f => def?.units[f.unit]?.role === 'soldier'), here = townsOf(Number(town.plan.slice(town.plan.lastIndexOf(':') + 1))).find(t => t.index === town.index);
+      const todo = own.filter(w => !w.finished).sort((a, b) => a.index - b.index)[0];
+      return {key: town.key, name: town.name, label: def?.label ?? town.name,
+        x: here ? here.site.x + (here.site.size >> 1) : 0, z: here ? here.site.z + (here.site.size >> 1) : 0,
+        gold: town.gold, wood: town.wood, warGold: town.warGold, warWood: town.warWood,
+        workers: mine.length - soldiers.length, soldiers: soldiers.length, away: soldiers.filter(f => f.raid).length, raids: town.raids,
+        built: own.filter(w => w.finished).length, works: here?.plan.works.length ?? 0,
+        building: todo ? towns!.buildings[todo.name]?.label ?? todo.name : '',
+        missing: own.reduce((n, w) => n + w.missing, 0), hurt: own.reduce((n, w) => n + w.hurt, 0)};
+    });
+  }
+
   function clear(ctx: Context, roomId: string) {
     if (!towns) return;
     for (const f of [...ctx.db.folk.iter()]) if (f.roomId === roomId) h.dropNpc(ctx, f.key);
-    for (const table of ['town', 'townWork', 'townPlan', 'townBlocks', 'felling', 'training'] as const) {
+    for (const table of ['town', 'townWork', 'townPlan', 'townSite', 'townBlocks', 'felling', 'training'] as const) {
       const rows = ctx.db[table] as unknown as {iter(): Iterable<{key: string, roomId: string}>, key: {delete(key: string): boolean}};
       for (const row of [...rows.iter()]) if (row.roomId === roomId) rows.key.delete(row.key);
     }
@@ -303,12 +326,15 @@ export function townsfolk(h: Hooks) {
   function open(ctx: Context, town: Town, seed: number, index: number, standing: boolean): Town {
     const raised = raisedAt(seed, town.index, index), here = townsOf(seed).find(t => t.index === town.index)!;
     const {roomId} = town, key = workKey(town.key, index), total = raised?.cubes.length ?? 0;
-    ctx.db.townPlan.insert({key, roomId, blocks: packBlocks(raised?.cubes ?? []),
+    const cubes = raised?.cubes ?? [], full = cubes.map(c => blockOf(towns!, town.index, c.id).hits.toString(36)).join('');
+    const span = (of: 'x' | 'z') => cubes.reduce(([a, b], c) => [Math.min(a, c[of]), Math.max(b, c[of])], [Infinity, -Infinity]);
+    const [minX, maxX] = span('x'), [minZ, maxZ] = span('z');
+    if (total) ctx.db.townSite.insert({key, roomId, town: town.key, name: here.plan.works[index].name, index, minX, minZ, maxX, maxZ, sections: Math.ceil(total / SECTION)});
+    ctx.db.townPlan.insert({key, roomId, blocks: packBlocks(cubes), full,
       spots: JSON.stringify((raised?.spots ?? []).map(({name, x, z, y}) => ({name, x, z, y})))});
     ctx.db.townWork.insert({key, roomId, town: town.key, index, name: here.plan.works[index].name, total,
       missing: standing ? 0 : total, hurt: 0, stamp: later(ctx, 0n), finished: standing || !total});
-    if (standing && raised) {
-      const full = raised.cubes.map(c => blockOf(towns!, town.index, c.id).hits.toString(36)).join('');
+    if (standing) {
       for (let s = 0; s * SECTION < total; s++)
         ctx.db.townBlocks.insert({key: key + '/' + s, roomId, work: key, section: s, state: full.slice(s * SECTION, (s + 1) * SECTION)});
     }
@@ -794,7 +820,7 @@ export function townsfolk(h: Hooks) {
     // At a wall of theirs: knock it about.
     const b = h.characterOf(ctx, c.key)!.body!, x = cellOf(b.x), z = cellOf(b.z);
     const wall = (n: Node) => {
-      for (const y of [n.y + BODY * 0.6, n.y + 0.4]) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      for (const y of strokes(n.y)) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         const hit = scene.over!.blockAt(n.x + dx, y, n.z + dz);
         if (hit?.work.startsWith(theirs.key + '/')) return {dx, dz};
       }
@@ -816,5 +842,5 @@ export function townsfolk(h: Hooks) {
     if (r === 'none') giveUp(m); else if (r === 'later') m.save();
   }
 
-  return {turn, clear, work, struck};
+  return {turn, clear, work, struck, standings};
 }

@@ -1,0 +1,154 @@
+using System;
+using System.Collections.Generic;
+
+namespace StaticVoid
+{
+    /// The blocks of a world's towns near this player, as the server says they
+    /// stand (network/world/masonry.ts Fabric): each work's blueprint, and for
+    /// every block of it the blows it can still take, 0 when it isn't there.
+    /// Only blocks that are there hold anybody up or stand in anybody's way.
+    /// Plain data, without Unity; StreamedWorld draws it and walks on it.
+    public sealed class TownBlocks
+    {
+        /// Blocks in one section of the server's rows (masonry.ts SECTION).
+        public const int Section = 128;
+
+        public struct Block
+        {
+            public int Id, X, Y, Z, Turns;
+            /// Blows it can still take, and when whole.
+            public int Hits, Full;
+            public WalkSpan Span;
+        }
+
+        public sealed class Work
+        {
+            public string Key, Town, Name;
+            public int Index;
+            public Block[] Blocks;
+            public int MinX, MinZ, MaxX, MaxZ;
+            internal readonly Dictionary<long, List<int>> Cells = new Dictionary<long, List<int>>();
+            /// The blocks over a cell, in building order.
+            public IReadOnlyList<int> At(int x, int z) => Cells.TryGetValue(Cell(x, z), out var list) ? list : None;
+        }
+
+        /// One block that was placed, mended, damaged or knocked out.
+        public struct Change
+        {
+            public Work Work;
+            public int Block, Was, Now;
+        }
+
+        static readonly List<int> None = new List<int>();
+        static readonly WalkSpan[] NoSpans = Array.Empty<WalkSpan>();
+        readonly Dictionary<string, Work> works = new Dictionary<string, Work>();
+        readonly List<Work> order = new List<Work>();
+        readonly Dictionary<long, IList<WalkSpan>> spans = new Dictionary<long, IList<WalkSpan>>();
+        readonly Func<int, int, int, int, int, WalkSpan?> spanOf;
+
+        /// spanOf: what an object (id, x, y, z, turns) fills, or null for one
+        /// this client's catalog has no cube for.
+        public TownBlocks(Func<int, int, int, int, int, WalkSpan?> spanOf) { this.spanOf = spanOf; }
+
+        static long Cell(int x, int z) => ((long)x << 32) | (uint)z;
+        static int Digit(char c) => c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'z' ? c - 'a' + 10 : 0;
+
+        /// Every work here, in the order the server stacks them.
+        public IReadOnlyList<Work> Works => order;
+        public Work Find(string key) => key != null && works.TryGetValue(key, out var w) ? w : null;
+
+        /// Take in one frame: the works no longer near, the new ones, and what
+        /// changed in the rest. changes lists the blocks that changed in works
+        /// already known; a new work's blocks stood before anybody saw them.
+        public void Apply(StaticVoidTownsFrame frame, List<Work> added, List<Work> removed, List<Change> changes)
+        {
+            var keep = new HashSet<string>(frame.keys ?? Array.Empty<string>());
+            foreach (var w in new List<Work>(order)) if (!keep.Contains(w.Key)) Remove(w, removed);
+            foreach (var row in frame.add ?? Array.Empty<StaticVoidWork>())
+            {
+                if (row == null || string.IsNullOrEmpty(row.key)) continue;
+                if (works.TryGetValue(row.key, out var old)) Remove(old, removed);
+                var made = Read(row);
+                if (made == null) continue;
+                works.Add(made.Key, made);
+                order.Add(made);
+                added.Add(made);
+            }
+            if (added.Count > 0)
+            {
+                order.Sort((a, b) => a.Index != b.Index ? a.Index.CompareTo(b.Index) : string.CompareOrdinal(a.Key, b.Key));
+                spans.Clear();
+            }
+            foreach (var m in frame.masonry ?? Array.Empty<StaticVoidMasonry>())
+            {
+                var w = m == null ? null : Find(m.work);
+                if (w == null || m.section < 0 || m.section > w.Blocks.Length / Section) continue;
+                int from = m.section * Section, to = Math.Min(w.Blocks.Length, from + Section);
+                var state = m.state ?? "";
+                bool fresh = added.Contains(w);
+                for (int i = from; i < to; i++)
+                {
+                    int now = i - from < state.Length ? Digit(state[i - from]) : 0, was = w.Blocks[i].Hits;
+                    if (now == was) continue;
+                    w.Blocks[i].Hits = now;
+                    if ((now == 0) != (was == 0)) spans.Remove(Cell(w.Blocks[i].X, w.Blocks[i].Z));
+                    if (!fresh) changes.Add(new Change { Work = w, Block = i, Was = was, Now = now });
+                }
+            }
+        }
+
+        void Remove(Work w, List<Work> removed)
+        {
+            works.Remove(w.Key);
+            order.Remove(w);
+            removed.Add(w);
+            spans.Clear();
+        }
+
+        Work Read(StaticVoidWork row)
+        {
+            var n = row.blocks;
+            if (n == null || n.Length == 0 || n.Length % 5 != 0) return null;
+            var w = new Work { Key = row.key, Town = row.town, Name = row.name, Index = row.index, Blocks = new Block[n.Length / 5],
+                MinX = int.MaxValue, MinZ = int.MaxValue, MaxX = int.MinValue, MaxZ = int.MinValue };
+            for (int i = 0; i < w.Blocks.Length; i++)
+            {
+                int id = n[5 * i], x = n[5 * i + 1], y = n[5 * i + 2], z = n[5 * i + 3], turns = n[5 * i + 4];
+                var span = spanOf(id, x, y, z, turns);
+                if (span == null) return null;
+                w.Blocks[i] = new Block { Id = id, X = x, Y = y, Z = z, Turns = turns, Span = span.Value,
+                    Full = Math.Max(1, row.full != null && i < row.full.Length ? Digit(row.full[i]) : 1) };
+                w.MinX = Math.Min(w.MinX, x); w.MaxX = Math.Max(w.MaxX, x);
+                w.MinZ = Math.Min(w.MinZ, z); w.MaxZ = Math.Max(w.MaxZ, z);
+                long cell = Cell(x, z);
+                if (!w.Cells.TryGetValue(cell, out var list)) w.Cells.Add(cell, list = new List<int>());
+                list.Add(i);
+            }
+            return w;
+        }
+
+        /// What stands over a cell, in the server's order (townsfolk.ts overlayOf).
+        public IList<WalkSpan> Spans(int x, int z)
+        {
+            long cell = Cell(x, z);
+            if (spans.TryGetValue(cell, out var known)) return known;
+            List<WalkSpan> all = null;
+            foreach (var w in order)
+            {
+                if (x < w.MinX || x > w.MaxX || z < w.MinZ || z > w.MaxZ) continue;
+                foreach (int i in w.At(x, z)) if (w.Blocks[i].Hits > 0) (all ?? (all = new List<WalkSpan>())).Add(w.Blocks[i].Span);
+            }
+            IList<WalkSpan> now = all == null ? (IList<WalkSpan>)NoSpans : all;
+            if (spans.Count > 20_000) spans.Clear();
+            spans.Add(cell, now);
+            return now;
+        }
+
+        public void Clear()
+        {
+            works.Clear();
+            order.Clear();
+            spans.Clear();
+        }
+    }
+}
