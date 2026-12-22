@@ -675,8 +675,12 @@ where you arrive. That guarantees a walking route from the entrance to the top.
 * Catalog objects for towers carry `shape`: `block` (fills `height` cubes),
   `floor` (a slab just under its cube) or `ramp` (rises one cube over its own
   cell toward the side its turns face), with `halfX`/`halfZ` 0 and `rgb` for
-  their colour. A shaped object is only for towers, and a tower uses only
-  shaped objects. A `block` may tag sides climbable with `climb`: some of
+  their colour. A `block` with `boxes` is drawn as those instead of a whole
+  cube, each `width`, `depth` and `height` big, from `base` up, its middle at
+  `x`, `z` from the cube's, turned with the block: a table, a rack, a barrel.
+  It stops people and shots as the whole cube all the same, so its boxes should
+  come near the cube's sides and top. A shaped object is only for towers, and a
+  tower uses only shaped objects. A `block` may tag sides climbable with `climb`: some of
   `"n"`, `"e"`, `"s"` and `"w"` in its own frame (north is +z), each once,
   turned with the block (a quarter turn takes north to west, as ramps turn).
   `climbRgb` colours those faces (0: a darker `rgb`). A ladder, vines or a
