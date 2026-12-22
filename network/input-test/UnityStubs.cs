@@ -66,9 +66,10 @@ namespace UnityEngine
         public static float GetAxisRaw(string s) => s=="Vertical" ? vertical : s=="Horizontal" ? horizontal : 0;
         public static float GetAxis(string s) => s == "Mouse Y" ? mouseY : 0;
         public static bool GetKeyDown(KeyCode k) => false;
-        public static bool GetKey(KeyCode k) => false;
+        public static readonly System.Collections.Generic.HashSet<KeyCode> held = new System.Collections.Generic.HashSet<KeyCode>();
+        public static bool GetKey(KeyCode k) => held.Contains(k);
     }
-    public enum KeyCode { Space, LeftControl, C }
+    public enum KeyCode { Space, LeftControl, C, LeftShift, RightShift }
     public static class Mathf {
         public static int Abs(int n) => System.Math.Abs(n);
         public static float Abs(float n) => System.Math.Abs(n);

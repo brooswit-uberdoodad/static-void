@@ -284,7 +284,19 @@ namespace StaticVoid
             return mask;
         }
 
-        public static bool ValidAct(int act) { return act >= 0 && act <= (Jump | Duck | Hold); }
+        /// Set on every tick sprint is held while moving (walk.ts SPRINT): the
+        /// tick goes the game's sprint step instead of Step, on the ground and
+        /// in the air. A crouched walker never sprints, and one with its hands
+        /// on a wall or a ledge climbs at its usual speed.
+        public const int Sprint = 8;
+        /// Whether a tick of Move was a sprint (walk.ts sprinted): the grip
+        /// either side of it and the crouch after it.
+        public static bool Sprinted(int gripBefore, int gripAfter, bool crouchAfter, int mx, int mz, int act)
+        {
+            return (act & Sprint) != 0 && (mx != 0 || mz != 0) && !crouchAfter && !Clinging(gripBefore) && !Clinging(gripAfter);
+        }
+
+        public static bool ValidAct(int act) { return act >= 0 && act <= (Jump | Duck | Hold | Sprint); }
 
         // walk.ts around: floor, ceiling and hit over a footprint, in the
         // frame of the centre's column.
@@ -548,9 +560,10 @@ namespace StaticVoid
         }
 
         /// Move with mantling: grip as the server's motion row has it, and
-        /// whether the walker's hands are free (no drawn weapon).
+        /// whether the walker's hands are free (no drawn weapon). sprint: how far
+        /// a Sprint tick goes, in cells; 0 for a game without one.
         public static void Move(ref double x, ref double z, ref double y, ref double vy, ref bool crouch, ref int grip,
-            int mx, int mz, int act, Func<int, int, bool> solid, Func<int, int, WalkColumn> columns, bool hands)
+            int mx, int mz, int act, Func<int, int, bool> solid, Func<int, int, WalkColumn> columns, bool hands, double sprint = 0)
         {
             double floor, ceiling;
             bool hit;
@@ -603,7 +616,7 @@ namespace StaticVoid
                 if (!hit) crouch = false;
             }
             var h = crouch ? Crouch : Body;
-            var step = crouch ? CrouchStep : Step;
+            var step = crouch ? CrouchStep : (act & Sprint) != 0 && sprint > 0 ? sprint : Step;
             var air = vy != 0;
             if (!air)
             {

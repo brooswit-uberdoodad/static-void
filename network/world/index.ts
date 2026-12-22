@@ -14,7 +14,7 @@ import {atWar} from './towns';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, mayMend, canWalk, spot} from './character';
 import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, reachOf, wayTo, openNear, type Reach} from './camps';
-import {climb, move, cellOf, validInput, validAct, refill, held, reseat, floors, clinging, heightOf, BODY, INPUT_SCALE, STEP, TICK_MICROS, BUDGET_MICROS, type Columns} from './walk';
+import {climb, move, sprinted, cellOf, validInput, validAct, refill, held, reseat, floors, clinging, heightOf, BODY, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, type Columns} from './walk';
 import {type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade} from './items';
 import {type Breaks, type Shot, type Target, type Vec, at as shotAt, checkBreaks, checkShot, aimOf, fly, flightTime, burstPoint, inBurst, settle, lob, space, terrain, eyeOf, MUZZLE} from './arrow';
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type State,
@@ -91,6 +91,14 @@ type OptionalHooks = {
   // them (or 0) the rig's clip plays as authored.
   counterActiveMicros?: bigint;
   counterRecoveryMicros?: bigint;
+  // Sprinting (walk.ts SPRINT): how fast, in cells per second (over the
+  // walking 4, at most SPRINT_MAX), and how long a character recovers for
+  // after its last sprinting tick, in microseconds. While it sprints or
+  // recovers it can't swing, shoot, bash, kick, work or raise a shield: what is
+  // asked for then is refused, not kept for later. Starting to sprint drops an
+  // attack still winding up and lowers a raised shield. Without it nobody
+  // sprints: a sprint input walks.
+  sprint?: {speed:number, recoveryMicros:bigint};
 };
 // Who a swing meets: the room's creature, an NPC, or another player. foe: the
 // two are at odds by faction or grudge, so a game without PvP can still let
@@ -118,6 +126,12 @@ if (typeof counterActive !== 'bigint' || counterActive < 0n || counterActive > 1
   throw Error('counterActiveMicros must be 0 to 1 s');
 if (typeof counterRecovery !== 'bigint' || counterRecovery < 0n || counterRecovery > 10_000_000n)
   throw Error('counterRecoveryMicros must be 0 to 10 s');
+const {speed: sprintSpeed, recoveryMicros: sprintRecovery} = rules.sprint ?? {speed:0, recoveryMicros:0n};
+if (rules.sprint && !(typeof sprintSpeed === 'number' && sprintSpeed > SPEED && sprintSpeed <= SPRINT_MAX))
+  throw Error('sprint.speed must be over '+SPEED+' and at most '+SPRINT_MAX+' cells per second');
+if (typeof sprintRecovery !== 'bigint' || sprintRecovery < 0n || sprintRecovery > 5_000_000n)
+  throw Error('sprint.recoveryMicros must be 0 to 5 s');
+const sprintStep = sprintSpeed * TICK_SECONDS;
 // Telegraphed melee: a press winds up and the strike follows by itself, when
 // the game's sweep or any of its weapons has a wind-up timing.
 const telegraphed = sweepRules.windupMicros > 0n || Object.values(defs).some(d => !!d.swing);
@@ -524,12 +538,18 @@ const folk = table({name:'folk', public:false}, {
 const route = table({name:'route', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), legs:t.string()
 });
+// Who sprinted lately, by character key, and until when they can't act for it
+// (rules.ts sprint). Each sprinting tick moves the time on, so it runs out by
+// itself however the sprint ends: let go, stopped, crouched, climbing, or a
+// connection that went quiet. A row outlives its player leaving, so coming
+// straight back is no way out of it; one whose time is up means nothing.
+const sprint = table({name:'sprint', public:false}, {key:t.string().primaryKey(), roomId:t.string(), until:t.u64()});
 // The playtest room's clock (playtestTurn), from its first player until it is
 // cleared away.
 const playtestClock = table({name:'playtest_clock', public:false}, {
   scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.
@@ -1015,7 +1035,7 @@ function clearPlaytest(ctx:Context) {
   for (const i of [...ctx.db.item.iter()]) if (i.roomId===PLAYTEST) unmake(ctx, i.id);
   for (const name of ['chunk', 'lastTile', 'entity', 'entityClock', 'reaction', 'room', 'roomSeed', 'issued', 'stance',
     'npcBody', 'allegiance', 'campUnit', 'strike', 'attack', 'attackClock', 'hitState', 'vista', 'farLand', 'farClock',
-    'farNext', 'folk', 'route', 'playtestClock'] as const) {
+    'farNext', 'folk', 'route', 'playtestClock', 'sprint'] as const) {
     const rows = ctx.db[name] as unknown as {iter():Iterable<{roomId:string}>, delete(row:{roomId:string}):boolean};
     for (const row of [...rows.iter()]) if (ofPlaytest(row.roomId)) rows.delete(row);
   }
@@ -1134,8 +1154,9 @@ export const moveIntentV1 = db.reducer({joinId:t.string(),sequence:t.u32(),dx:t.
 export const walkIntent = db.reducer({sequence:t.u32(),mx:t.i32(),mz:t.i32()},
   (ctx,{sequence,mx,mz})=>walk(ctx,sequence,mx,mz));
 // One tick that may also jump (act 1, the tick it is pressed), crouch
-// (act 2, while held) and mantle (act 4, every tick jump is held); mx and mz
-// may both be 0, for a tick in the air or crouching in place.
+// (act 2, while held), mantle (act 4, every tick jump is held) and sprint
+// (act 8, every tick sprint is held while moving); mx and mz may both be 0,
+// for a tick in the air or crouching in place.
 export const stepIntent = db.reducer({sequence:t.u32(),mx:t.i32(),mz:t.i32(),act:t.u8()},
   (ctx,{sequence,mx,mz,act})=>walk(ctx,sequence,mx,mz,act));
 
@@ -1338,7 +1359,7 @@ export const actionIntent = db.reducer({sequence:t.u32(), choice:t.u32()}, (ctx,
   if (!weapon && (rules.kitsOnly || !actor.loadout)) return;
   ctx.db.player.identity.update({...actor,actionSeq:sequence});
   const now = ctx.timestamp.microsSinceUnixEpoch;
-  if (now < lease.readyAt) return;
+  if (now < lease.readyAt || winded(ctx, playerKey(actor.identity))) return;
   const hit = rules.primaryAction(weapon ? {...actor, equipment:weapon} : actor, current, g);
   const {health, cooldownMicros} = typeof hit === 'number' ? {health:hit, cooldownMicros:0n} : hit;
   if (health === current.health) return;
@@ -1696,7 +1717,9 @@ function sceneOf(ctx:Context, roomId:string, everywhere = false) {
 // swings, shoots, takes, drops or works, whoever decided it. A refused intent
 // changes nothing. Who may ask, how often and in what order is the asker's business: the reducers'
 // for a person, the camps' clock or the creature's for an AI.
+// Sprinting, or just after it, nobody swings, shoots or works (winded).
 function perform(ctx:Context, c:Actor, intent:Intent, scene:Scene = sceneOf(ctx, c.roomId, !c.identity)) {
+  if ((intent.act === 'swing' || intent.act === 'shoot' || intent.act === 'work') && winded(ctx, c.key)) return;
   if (intent.act === 'walk') walkTick(ctx, c, intent.mx, intent.mz, intent.bits, scene);
   else if (intent.act === 'shoot') shoot(ctx, c, intent.ax, intent.ay, intent.az, scene.world);
   else if (intent.act === 'take') take(ctx, c, intent.item, intent.to, scene);
@@ -1716,17 +1739,44 @@ function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body) => {mx:number
   let b:Body | undefined = c.body;
   if (!b || !canWalk(c, ctx.timestamp.microsSinceUnixEpoch)) return;
   const free = handsFreeOf(ctx, c);
-  let done = 0;
+  let done = 0, ran = false;
   for (; done < ticks; done++) {
     const i = input(b);
     if (!i) break;
     const {mx, mz, bits} = i;
     const next:Omit<Body, 'grip'> & {grip?:number} = bits === undefined && b.vy === 0 && !b.crouch && !b.grip
       ? {...climb(b.x, b.z, reseat(columns, b.x, b.z, b.y), mx, mz, solid, columns), vy:0, crouch:false, grip:0}
-      : move(b, mx, mz, bits ?? 0, solid, columns, free);
+      : move(b, mx, mz, bits ?? 0, solid, columns, free, sprintStep);
+    if (sprintStep && sprinted(b, next, mx, mz, bits ?? 0)) ran = true;
     b = {x:next.x, z:next.z, y:next.y, vy:next.vy, crouch:next.crouch, grip:next.grip ?? 0};
   }
   if (done) saveBody(ctx, c, b);
+  if (ran) winds(ctx, c);
+}
+
+// Whether a character is sprinting or still recovering from it: it can't act.
+function winded(ctx:Context, key:string):boolean {
+  if (!Number(ctx.db.sprint.count())) return false;
+  return (ctx.db.sprint.key.find(key)?.until ?? 0n) > ctx.timestamp.microsSinceUnixEpoch;
+}
+// It sprinted this tick: it can't act for the recovery from now, or until the
+// next tick is due when the game has none. What it had readied is dropped, a
+// buffered press with it, and its shield comes down. Shots already loosed and
+// blows already struck go on.
+function winds(ctx:Context, c:Actor) {
+  const now = ctx.timestamp.microsSinceUnixEpoch;
+  const until = now + (sprintRecovery > TICK_MICROS ? sprintRecovery : TICK_MICROS);
+  const value = {key:c.key, roomId:c.roomId, until}, old = ctx.db.sprint.key.find(c.key);
+  if (old) ctx.db.sprint.key.update(value);
+  else {
+    for (const row of [...ctx.db.sprint.iter()]) if (row.until <= now) ctx.db.sprint.key.delete(row.key);
+    ctx.db.sprint.insert(value);
+  }
+  if (old && old.until > now) return;
+  dropAttack(ctx, c.key);
+  if (!c.identity || !ctx.db.stance.identity.find(c.identity)?.blocking) return;
+  refreshStance(ctx, c.identity, c.roomId, {blocking:false});
+  ctx.db.guard.identity.delete(c.identity);
 }
 
 // Whose items a character's are, in item rows.
@@ -2149,6 +2199,8 @@ function raiseGuard(ctx:Context, blocking:boolean, ax:number, az:number) {
   // With melee blocking on, no guard while flinching, staggered or knocked
   // down: the reaction broke it.
   if (blockArc && blocking && reactionOf(ctx, playerKey(actor.identity)) !== 'normal') return;
+  // Nor while sprinting or recovering from it.
+  if (blocking && winded(ctx, playerKey(actor.identity))) return;
   refreshStance(ctx, actor.identity, actor.roomId, {blocking});
   const len = Number.isInteger(ax) && Number.isInteger(az) && Math.abs(ax) <= 1_000_000 && Math.abs(az) <= 1_000_000
     ? Math.hypot(ax, az) : 0;
@@ -2201,7 +2253,7 @@ export const bashIntent = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32()},
   if (sequence !== actor.actionSeq + 1) return;
   ctx.db.player.identity.update({...actor,actionSeq:sequence});
   const now = ctx.timestamp.microsSinceUnixEpoch;
-  if (!actor.health || now < lease.readyAt || !Number.isInteger(ax) || !Number.isInteger(az) ||
+  if (!actor.health || now < lease.readyAt || winded(ctx, playerKey(actor.identity)) || !Number.isInteger(ax) || !Number.isInteger(az) ||
       Math.abs(ax) > 1_000_000 || Math.abs(az) > 1_000_000) return;
   const m = ctx.db.motion.identity.find(actor.identity);
   // In the air (a jump) there is no kick, nor with hands on a wall or ledge
@@ -2383,7 +2435,7 @@ function strikeDue(ctx:Context, row:Attack) {
   // The strike lands with the weapon and arc the wind-up showed, or not at all.
   if (!c || !hand || !swings(hand) || !c.health || c.roomId !== row.roomId || now < c.readyAt ||
       hand.weapon !== row.weapon || cutOf(ctx, c, hand).arc !== row.arc ||
-      reactionOf(ctx, row.key) !== 'normal') { dropAttack(ctx, row.key); return; }
+      reactionOf(ctx, row.key) !== 'normal' || winded(ctx, row.key)) { dropAttack(ctx, row.key); return; }
   writeAttack(ctx, {...row, phase:'strike', strikeAt:0n, queued:0});
   swingNow(ctx, c, hand, hand.weapon, row.ax, row.az, row);
   // The buffered press winds up as the recovery ends.
@@ -2604,6 +2656,13 @@ const meleeTimings = (() => {
 })();
 export const meleeTimingsView = db.view({name:'melee_timings', public:true},
   t.array(t.row('MeleeTiming', meleeTimingRow())), _ctx => meleeTimings);
+
+// How sprinting works in this game (rules.ts sprint), so each client predicts
+// its own as the server runs it: the speed in cells per second and the
+// recovery in microseconds. No row: nobody sprints here. The same for everyone.
+const sprintRules = rules.sprint ? [{speed:sprintSpeed, recovery:sprintRecovery}] : [];
+export const sprintRulesView = db.view({name:'sprint_rules', public:true},
+  t.array(t.row('SprintRule', {speed:t.f64(), recovery:t.u64()})), _ctx => sprintRules);
 
 export const stanceInMyRoom = db.view({name:'stance_in_my_room', public:true},
   t.array(t.row('VisibleStance', stanceRow())), ctx => {

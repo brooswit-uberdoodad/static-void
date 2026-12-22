@@ -34,6 +34,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/jump.test.cjs "$out/module"
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/climb.test.cjs "$out/climb-cases.txt"
 # Ledge catch and hang: the held pull, the peek, duck drops, ladder tops.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/ledge.test.cjs "$out/ledge-cases.txt"
+# Sprinting: its speed, no attacks in it or in the recovery after it, for players and NPCs alike.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/sprint.test.cjs "$out/sprint-cases.txt"
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/arrow.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/shooting.test.cjs
 # Weapons only from kits: a legacy loadout resume fights with nothing.
@@ -76,7 +78,7 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-upgrade.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/WalkParity.exe" \
   tools/world/WalkParity.cs "$rt/StaticVoidWalk.cs"
-"$data/MonoBleedingEdge/bin/mono" "$out/WalkParity.exe" "$out/walk-cases.txt" "$out/tower-cases.txt" "$out/jump-cases.txt" "$out/climb-cases.txt" "$out/ledge-cases.txt"
+"$data/MonoBleedingEdge/bin/mono" "$out/WalkParity.exe" "$out/walk-cases.txt" "$out/tower-cases.txt" "$out/jump-cases.txt" "$out/climb-cases.txt" "$out/ledge-cases.txt" "$out/sprint-cases.txt"
 # Rigged characters: what each body part and hand socket shows for what is worn and held.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/CharacterLookCheck.exe" \
   tools/world/CharacterLookCheck.cs "$rt/CharacterLook.cs"

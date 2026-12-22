@@ -26,6 +26,8 @@ namespace StaticVoid
         private StaticVoidStrike[] strikes = Array.Empty<StaticVoidStrike>();
         private StaticVoidAttack[] attacks = Array.Empty<StaticVoidAttack>();
         private StaticVoidMeleeTiming[] meleeTimings = Array.Empty<StaticVoidMeleeTiming>();
+        private StaticVoidSprintRule sprint;
+        private float windedUntil = float.NegativeInfinity;
         // HoldGuard: what was last sent and when.
         private bool guardSent;
         private Vector3 guardFacingSent;
@@ -106,6 +108,24 @@ namespace StaticVoid
                 if (t.weapon == "*" && weapon != "") { timing = t; fallback = true; }
             }
             return fallback;
+        }
+        /// Whether characters sprint in this world: the server has sent its
+        /// sprint rule (speed over 0).
+        public bool CanSprint => sprint.speed > 0;
+        public StaticVoidSprintRule SprintRule => sprint;
+        internal double SprintStep => sprint.speed * StaticVoidWalk.TickSeconds;
+        /// Whether this player is sprinting or still recovering from it. The
+        /// server refuses their attacks, bashes and guard until it is over and
+        /// keeps none of them for later, so meanwhile SendSwing, SendWindUp,
+        /// SendShoot, SendBash and the primary action send nothing and HoldGuard
+        /// waits. A game checks this before it takes the next action number.
+        public bool Winded => Time.time < windedUntil;
+        // This client just sent a sprinting tick (StaticVoidFirstPerson). One
+        // tick longer than the server's own time, so that an action sent as it
+        // ends doesn't arrive a moment early.
+        internal void Sprinted()
+        {
+            windedUntil = Time.time + Mathf.Max(sprint.RecoverySeconds, (float)StaticVoidWalk.TickSeconds) + (float)StaticVoidWalk.TickSeconds;
         }
         /// A wind-up this client just asked for (SendWindUp), with its
         /// sequence, before the server confirms it: for the view model.
@@ -234,7 +254,7 @@ namespace StaticVoid
         /// time. It shares the action sequence with SendActionIntent.
         public void SendShoot(uint sequence, Vector3 direction)
         {
-            if (!bridgeConnected || sequence == 0) return;
+            if (!bridgeConnected || sequence == 0 || Winded) return;
             if (world != null) direction = world.transform.InverseTransformDirection(direction);
             if (!(direction.sqrMagnitude > 1e-12f)) return;
             direction /= Mathf.Max(Mathf.Abs(direction.x), Mathf.Abs(direction.y), Mathf.Abs(direction.z));
@@ -246,8 +266,9 @@ namespace StaticVoid
 
         /// One tick that may also jump, crouch and mantle (StaticVoidWalk.Move):
         /// act is StaticVoidWalk.Jump on the tick the jump is pressed,
-        /// StaticVoidWalk.Duck while crouch is held and StaticVoidWalk.Hold
-        /// while jump is held; the input may be still.
+        /// StaticVoidWalk.Duck while crouch is held, StaticVoidWalk.Hold
+        /// while jump is held and StaticVoidWalk.Sprint while sprinting (only
+        /// where CanSprint); the input may be still.
         public void SendStep(uint sequence, int mx, int mz, int act)
         {
             if (!bridgeConnected || sequence == 0 || !StaticVoidWalk.ValidAct(act) ||
@@ -264,7 +285,7 @@ namespace StaticVoid
         /// which bash it is and whether it lands.
         public void SendBash(uint sequence, Vector3 direction)
         {
-            if (!bridgeConnected || sequence == 0) return;
+            if (!bridgeConnected || sequence == 0 || Winded) return;
             if (world != null) direction = world.transform.InverseTransformDirection(direction);
             direction.y = 0f;
             int ax = 0, az = 0;
@@ -288,7 +309,7 @@ namespace StaticVoid
         /// sequence with SendActionIntent.
         public void SendSwing(uint sequence, Vector3 direction, int strafe)
         {
-            if (!bridgeConnected || sequence == 0) return;
+            if (!bridgeConnected || sequence == 0 || Winded) return;
             if (world != null) direction = world.transform.InverseTransformDirection(direction);
             direction.y = 0f;
             int ax = 0, az = 0;
@@ -317,7 +338,7 @@ namespace StaticVoid
         /// SendReleaseAttack.
         public void SendWindUp(uint sequence, Vector3 direction, int strafe)
         {
-            if (!bridgeConnected || sequence == 0) return;
+            if (!bridgeConnected || sequence == 0 || Winded) return;
             Flat(direction, out var ax, out var az);
             strafe = Math.Sign(strafe);
 #if UNITY_WEBGL && !UNITY_EDITOR
@@ -360,7 +381,7 @@ namespace StaticVoid
         /// strikes the shield takes from this facing (zero: none).
         public void SetBlocking(bool blocking, Vector3 facing)
         {
-            if (!bridgeConnected) return;
+            if (!bridgeConnected || (blocking && Winded)) return;
             Flat(facing, out var ax, out var az);
 #if UNITY_WEBGL && !UNITY_EDITOR
             StaticVoidSessionBridge.SetBlocking(name, blocking ? 1 : 0, ax, az);
@@ -387,6 +408,8 @@ namespace StaticVoid
                 if (guardSent) { SetBlocking(false, Vector3.zero); guardSent = false; guardSentAt = now; }
                 return;
             }
+            // Sprinting lowered it; it goes up again after the recovery.
+            if (Winded) { guardSent = false; return; }
             var turned = Vector3.Angle(facing, guardFacingSent) > GuardTurnDegrees && now - guardSentAt >= GuardTurnSeconds;
             var refused = !Blocking && now - guardSentAt >= GuardRetrySeconds;
             if (guardSent && !turned && !refused) return;
@@ -411,7 +434,7 @@ namespace StaticVoid
         public void SendActionIntent(uint sequence, uint choice = 0)
         {
 #if UNITY_WEBGL && !UNITY_EDITOR
-            if (bridgeConnected && sequence != 0) StaticVoidSessionBridge.ActionIntent(name, sequence, choice);
+            if (bridgeConnected && sequence != 0 && (choice != 0 || !Winded)) StaticVoidSessionBridge.ActionIntent(name, sequence, choice);
 #endif
         }
 
@@ -502,6 +525,7 @@ namespace StaticVoid
             ClearStrikes();
             ClearAttacks();
             guardSent = false;
+            sprint = default(StaticVoidSprintRule);
             if (world != null) world.ClearWorld(string.Empty);
             StateChanged?.Invoke(new StaticVoidRoomSnapshot { players = state.Players });
         }
@@ -673,6 +697,17 @@ namespace StaticVoid
             if (!bridgeConnected || frame == null) return;
             meleeTimings = frame.rows ?? Array.Empty<StaticVoidMeleeTiming>();
             MeleeTimingsChanged?.Invoke(frame);
+        }
+
+        public void StaticVoidSession_OnSprint(string payload)
+        {
+            ApplySprint(JsonUtility.FromJson<StaticVoidSprintFrame>(payload));
+        }
+
+        internal void ApplySprint(StaticVoidSprintFrame frame)
+        {
+            if (!bridgeConnected || frame == null) return;
+            sprint = frame.rows != null && frame.rows.Length > 0 ? frame.rows[0] : default(StaticVoidSprintRule);
         }
 
         /// This player's distant land, whenever it changes (DistantLand draws

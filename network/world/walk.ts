@@ -285,8 +285,25 @@ export function climbFaces(sides:readonly string[], turns:number):number {
   return mask;
 }
 
+// Sprinting. SPRINT is set on every tick sprint is held while moving. The
+// game's sprint speed (rules.ts sprint) then takes the place of the walking
+// one for that tick, on the ground and in the air, in any direction. A crouched
+// walker never sprints, and one with its hands on a wall or a ledge climbs at
+// its usual speed. A game without a sprint speed walks on as if the bit
+// weren't there.
+export const SPRINT = 8;
+// The fastest sprint, in cells per second: a tick of it up a ramp (a cell up
+// over a cell) stays inside STEP_UP, with room for the rounding.
+export const SPRINT_MAX = 6.5;
+/** Whether a tick of move() was a sprint: `before` and `after` are the walker
+ * either side of it. */
+export function sprinted(before:Walker, after:Walker, mx:number, mz:number, act:number) {
+  return (act & SPRINT) !== 0 && (mx !== 0 || mz !== 0) && !after.crouch &&
+    !clinging(before.grip ?? 0) && !clinging(after.grip ?? 0);
+}
+
 /** Valid act bits. */
-export function validAct(act:number) { return Number.isInteger(act) && act >= 0 && act <= (JUMP | DUCK | HOLD); }
+export function validAct(act:number) { return Number.isInteger(act) && act >= 0 && act <= (JUMP | DUCK | HOLD | SPRINT); }
 
 // The cells a footprint at (x, z) covers, as axis() counts them.
 function under(x:number, z:number, visit:(k:number, j:number) => void) {
@@ -501,8 +518,9 @@ function clamber(columns:Columns, x:number, z:number, y:number, d:number, solid:
 
 /** One tick of walking, jumping and crouching (stepIntent). On a surface it
  * walks as climb() does, with the body's height and speed. A jump, or a
- * walker left with nothing under it, moves under gravity until it lands. */
-export function move(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:Columns, hands = true):Walker {
+ * walker left with nothing under it, moves under gravity until it lands.
+ * sprint: how far a SPRINT tick goes, in cells; 0 for a game without one. */
+export function move(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:Columns, hands = true, sprint = 0):Walker {
   let {x, z, y, vy, crouch} = w;
   let grip = w.grip ?? 0;
   if (hanging(grip)) return hang(columns, x, z, y, grip - HANG, act, solid, crouch, hands);
@@ -535,7 +553,7 @@ export function move(w:Walker, mx:number, mz:number, act:number, solid:Solid, co
   if (act & DUCK) crouch = true;
   else if (crouch && !around(columns, x, z, y, BODY).hit) crouch = false;
   const h = heightOf({crouch});
-  const step = crouch ? CROUCH_STEP : STEP;
+  const step = crouch ? CROUCH_STEP : (act & SPRINT) && sprint > 0 ? sprint : STEP;
   // vy is 0 only on a surface. Standing where nothing holds the body (a
   // join or resume left a stale height): reseat as walkIntent does.
   let air = vy !== 0;

@@ -6,12 +6,13 @@
 // server). A player who joins, or comes back, gets the room's standing swings,
 // strikes and attacks in frames marked initial, so nothing already over plays
 // again; a room nobody has fought in says so too, so its first swing is new.
-// What happens after that arrives in frames that aren't.
+// What happens after that arrives in frames that aren't. The game's sprint comes
+// with them, unless the server is from before sprinting.
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {pathToFileURL} from 'node:url'
 import {join, dirname} from 'node:path'
-import {mkdtempSync} from 'node:fs'
+import {mkdtempSync, readFileSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {fileURLToPath} from 'node:url'
 const [overlay] = process.argv.slice(2)
@@ -20,9 +21,11 @@ const require = createRequire(import.meta.url)
 const ts = require('typescript')
 const here = dirname(fileURLToPath(import.meta.url))
 
-// The module with the sweep fixture as its rules.
+// The module with the sweep fixture as its rules, and a sprint.
 const out = mkdtempSync(join(tmpdir(), 'combat-bridge-'))
-require('./world/stage.cjs').stage(out, {rules: join(here, 'world/fixtures/sweep-rules.ts')})
+writeFileSync(join(out, 'rules.ts'), readFileSync(join(here, 'world/fixtures/sweep-rules.ts'), 'utf8') +
+  '\nexport const sprint = {speed: 6, recoveryMicros: 350_000n};\n')
+require('./world/stage.cjs').stage(out, {rules: join(out, 'rules.ts')})
 const program = ts.createProgram(['survey', 'walk', 'items', 'impact', 'sweep', 'rules'].map(f => out + '/src/' + f + '.ts'),
   {strict: true, skipLibCheck: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, outDir: out + '/check'})
 const errors = ts.getPreEmitDiagnostics(program)
@@ -40,7 +43,7 @@ const listeners = new Set()
 const ids = {}
 const identity = name => ids[name] ??= {name, isEqual(o) { return o === this }, toHexString() { return name }}
 
-function connection(name) {
+function connection(name, older) {
   const ctx = client(identity(name))
   Object.defineProperty(ctx, 'timestamp', {get: () => ({microsSinceUnixEpoch: micros})})
   const changed = () => { for (const f of [...listeners]) f() }
@@ -66,7 +69,7 @@ function connection(name) {
     db: {playersInMyRoom: table(api.playersInMyRoom), entityInMyRoom: table(api.entityInMyRoom),
          motionInMyRoom: table(api.motionInMyRoom), myChunks: table(api.myChunks), myPosition: table(api.myPosition),
          projectilesInMyRoom: table(api.projectilesInMyRoom), swingsInMyRoom: table(api.swingsInMyRoom), strikesInMyRoom: table(api.strikesInMyRoom),
-         attacksInMyRoom: table(api.attacksInMyRoom)},
+         attacksInMyRoom: table(api.attacksInMyRoom), ...(older ? {} : {sprintRules: table(api.sprintRulesView)})},
     subscriptionBuilder() {
       let applied, ended = false
       const b = {onApplied(f) { applied = f; return b }, onError() { return b },
@@ -93,14 +96,15 @@ function connection(name) {
 const settle = async () => { for (let i = 0; i < 6; i++) await new Promise(r => setTimeout(r, 0)) }
 
 const streams = ['Swings', 'Strikes', 'Attacks']
-async function player(name, onlineAction) {
-  const {conn, builder} = connection(name)
+async function player(name, onlineAction, older) {
+  const {conn, builder} = connection(name, older)
   const bridge = make({builder: () => builder})
-  const out = {conn, errors: [], frames: []}
+  const out = {conn, errors: [], frames: [], sprint: undefined}
   const options = {gameObject: name, database: 'fixture', uri: 'wss://other.invalid', onlineAction,
     onConnected() { bridge.joinRoom(name, 'alpha') }, onSnapshot() {}, onMotion() {}, onWindow() {},
     onError(e) { out.errors.push(e); bridge.disconnect(name) }}
   for (const s of streams) options['on' + s] = ({roomId, rows, initial}) => out.frames.push({s, roomId, rows, initial})
+  options.onSprint = frame => { out.sprint = frame }
   bridge.connect(options)
   await settle()
   assert.deepEqual(out.errors, [])
@@ -126,6 +130,7 @@ const swung = (who, seq) => {
 const host = await player('H', 'host')
 for (const s of streams) assert(host.frames.some(f => f.s === s && f.initial && !f.rows.length), 'a quiet room says there is nothing standing: ' + s)
 assert(!host.frames.some(f => !f.initial), 'and nothing new')
+assert.deepEqual(host.sprint, {rows: [{speed: 6, recovery: 350_000}]}, 'the page hears how sprinting works here')
 since(host); swung(host, 1); await settle()
 for (const s of streams) {
   assert.deepEqual([seqs(host, s, false), seqs(host, s, true)], [[1], []], 'the first swing is new: ' + s)
@@ -148,4 +153,7 @@ const back = await player('L', 'join')
 for (const s of streams) assert.deepEqual(seqs(back, s, false), [], 'nothing old is new after a reconnect: ' + s)
 since(back); swung(host, 3); await settle()
 for (const s of streams) assert.deepEqual(seqs(back, s, false), [3], 'and the next one is: ' + s)
-console.log('combat bridge: a room\'s standing swings, strikes and attacks are initial to whoever joins or comes back, and each later one is new once')
+assert.deepEqual(back.sprint, host.sprint)
+// A server from before sprinting has no such view.
+assert.equal((await player('O', 'join', true)).sprint, undefined)
+console.log('combat bridge: a room\'s standing swings, strikes and attacks are initial to whoever joins or comes back, each later one is new once, and the sprint is known where there is one')

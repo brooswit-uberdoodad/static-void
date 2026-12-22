@@ -235,6 +235,22 @@ chunks loaded around the room's players.
   item data, so clients draw each cut over its weapon's short active time
   and time effects with it. `windup.test.cjs` runs it with
   `fixtures/block-rules.ts` plus per-weapon timings.
+* Sprinting is the game's optional `sprint` hook, `{speed, recoveryMicros}`:
+  cells per second (over the walking 4, at most 6.5) and how long a character
+  recovers after its last sprinting tick. A character sprints on every
+  `stepIntent` tick that has act 8 and an input, on the ground or in the air
+  and in any direction; crouched it crawls and on a wall or ledge it climbs as
+  usual. While it sprints and until it has recovered, the server refuses its
+  swings, shots, bashes, kicks, work, primary action and raised shield. A
+  refused one is never kept for later. Starting to sprint drops an attack that is
+  winding up or buffered and lowers a raised shield; a shot already loosed
+  flies on. It ends with the last tick however that came about (key up,
+  standing still, a lost connection), and leaving and coming back doesn't
+  shorten it. Players and NPCs are the same here: an NPC sprints when its AI
+  asks for a walk with that bit, and none does yet. Who sprinted is in the private
+  `sprint` table; view `sprint_rules` gives every client the two numbers, or no
+  row in a game without the hook, where act 8 walks. `sprint.test.cjs`
+  covers it.
 * View `hit_states_in_my_room`: each target's latest reaction in the room
   (`target` creature or player, `who`, `by`, `state`, `cause`, a `seq` that
   goes up with each new reaction or shove, its `duration` and where the hit
@@ -512,8 +528,8 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   (`StaticVoidWalk.Held`, from `StreamedWorld.IsSolid`). Other players are
   drawn 100 ms behind their motion rows.
 * Jump and crouch: `stepIntent({sequence,mx,mz,act})` is the same tick with
-  an action byte (1 = jump, 2 = crouch, 4 = jump held; anything else is
-  refused). A grounded,
+  an action byte (1 = jump, 2 = crouch, 4 = jump held, 8 = sprint;
+  anything else is refused). A grounded,
   standing walker that sends jump leaves the floor at 7.5 cells/s under 20
   cells/s² gravity (falls capped at 20 cells/s), so the feet top out about
   1.22 cells up: a one-cube step can be jumped, a two-cube wall can't.
@@ -528,7 +544,7 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   unchanged and still moves a standing walker; sent while crouched or in the
   air it is a tick with no action (stand up when there's room, keep falling).
   The Unity client predicts this with `StaticVoidWalk.Move` (Space jumps,
-  Left Ctrl or C crouches) and `WalkParity` checks it against `walk.ts move`
+  Left Ctrl or C crouches, either Shift sprints) and `WalkParity` checks it against `walk.ts move`
   over the cases in `jump.test.cjs` and wandering ticks in the real tower.
 * Mantle: in the air, holding jump (act 4, sent every tick it is held) while
   pushing into a tower wall pulls the walker up onto the ledge, if the top is

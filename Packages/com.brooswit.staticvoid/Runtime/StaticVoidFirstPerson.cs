@@ -22,6 +22,10 @@ namespace StaticVoid
         public KeyCode jumpKey = KeyCode.Space;
         public KeyCode crouchKey = KeyCode.LeftControl;
         public KeyCode crouchKeyAlt = KeyCode.C;
+        /// Sprint while held and moving, where the server has a sprint
+        /// (StaticVoidRoomSession.CanSprint). Crouching wins over it.
+        public KeyCode sprintKey = KeyCode.LeftShift;
+        public KeyCode sprintKeyAlt = KeyCode.RightShift;
         // A server without continuous walking accepts one step per 100 ms.
         private const float MinStepInterval = .12f;
         private const float Tick = (float)StaticVoidWalk.TickSeconds;
@@ -196,6 +200,9 @@ namespace StaticVoid
                 var act = (jumpPressed ? StaticVoidWalk.Jump : 0) | (duck ? StaticVoidWalk.Duck : 0)
                     | (Input.GetKey(jumpKey) ? StaticVoidWalk.Hold : 0);
                 jumpPressed = false;
+                // Sprint on every tick it is held while moving on foot.
+                if (moving && !duck && session.CanSprint && !StaticVoidWalk.Clinging(grip) &&
+                    (Input.GetKey(sprintKey) || Input.GetKey(sprintKeyAlt))) act |= StaticVoidWalk.Sprint;
                 // A tick is sent to move, to jump, to crouch or stand, and
                 // for every tick in the air, mantling, climbing or hanging.
                 var clinging = StaticVoidWalk.Clinging(grip);
@@ -203,7 +210,9 @@ namespace StaticVoid
                 if (!session.IsConnected || pending.Count >= MaxPending || Downed() || !needed) continue;
                 var sent = new Sent { sequence = nextSequence++, mx = mx, mz = mz, act = act,
                     walked = act == 0 && !crouch && vy == 0 && !clinging && moving };
+                var held = grip;
                 Step(ref x, ref z, ref y, ref vy, ref crouch, ref grip, sent);
+                if (StaticVoidWalk.Sprinted(held, grip, crouch, mx, mz, act)) session.Sprinted();
                 pending.Add(sent);
                 if (sent.walked) session.SendWalk(sent.sequence, mx, mz);
                 else session.SendStep(sent.sequence, mx, mz, act);
@@ -223,7 +232,7 @@ namespace StaticVoid
 
         // One tick, as the server runs it. walkIntent: reseat a stale height,
         // then walk on the cubes of any tower (StaticVoidWalk.Climb).
-        // stepIntent: walk, jump, crouch and mantle (StaticVoidWalk.Move), with the hands free unless a weapon is drawn.
+        // stepIntent: walk, sprint, jump, crouch and mantle (StaticVoidWalk.Move), with the hands free unless a weapon is drawn.
         private void Step(ref double px, ref double pz, ref double py, ref double pvy, ref bool pc, ref int pg, Sent sent)
         {
             var world = session.world;
@@ -235,7 +244,7 @@ namespace StaticVoid
                 StaticVoidWalk.Climb(ref px, ref pz, ref py, sent.mx, sent.mz, Solid, world.Column);
                 return;
             }
-            StaticVoidWalk.Move(ref px, ref pz, ref py, ref pvy, ref pc, ref pg, sent.mx, sent.mz, sent.act, Solid, columns, session.HandsFree);
+            StaticVoidWalk.Move(ref px, ref pz, ref py, ref pvy, ref pc, ref pg, sent.mx, sent.mz, sent.act, Solid, columns, session.HandsFree, session.SprintStep);
         }
 
         // Where the server's row would stand after a reseat.

@@ -42,6 +42,11 @@ class Dispatch
     [DllImport("libbridge.so")] static extern int release_z();
     [DllImport("libbridge.so")] static extern int release_strafe();
     [DllImport("libbridge.so")] static extern int cancel_count();
+    [DllImport("libbridge.so")] static extern int step_count();
+    [DllImport("libbridge.so")] static extern uint step_sequence();
+    [DllImport("libbridge.so")] static extern int step_x();
+    [DllImport("libbridge.so")] static extern int step_z();
+    [DllImport("libbridge.so")] static extern int step_act();
     static readonly StaticVoidFirstPerson player = new StaticVoidFirstPerson();
     static int failures;
 
@@ -87,6 +92,19 @@ class Dispatch
         Check(label, walk_count()-before == (send ? 1 : 0) && moves() == steps && CharacterController.moves == prior &&
             (!send || (walk_sequence()==sequence && walk_x()==mx && walk_z()==mz)),
             "walks="+(walk_count()-before)+" seq="+walk_sequence()+" m="+walk_x()+","+walk_z());
+    }
+
+    // One 50 ms frame that must send one stepIntent tick with these act bits.
+    static void Step(string label,int yaw,uint sequence,int mx,int mz,int act)
+    {
+        int before = step_count(), walks = walk_count();
+        Time.time += .05f;
+        Time.deltaTime = .05f;
+        player.transform.localEulerAngles = new Vector3(0,yaw,0);
+        Call("Update");
+        Check(label, step_count()-before == 1 && walk_count() == walks && step_sequence() == sequence &&
+            step_x() == mx && step_z() == mz && step_act() == act,
+            "steps="+(step_count()-before)+" seq="+step_sequence()+" m="+step_x()+","+step_z()+" act="+step_act());
     }
 
     static StaticVoidMotionFrame Row(StaticVoidRoomSession session,double x,double z,uint sequence,uint jump=0) =>
@@ -281,7 +299,9 @@ class Dispatch
             Walk(uri+" held keys walk on after a knockdown",yaw:0,sequence:31,mx:0,mz:1000);
             session.ApplyMotion(Row(session,0,0,0));
             Walk(uri+" a new join numbers from one",yaw:0,sequence:1,mx:0,mz:1000);
+            Sprint(uri, session);
             session.Disconnect();
+            Check(uri+" disconnect forgets the sprint", !session.CanSprint);
             Frame(uri+" disconnected");
             Walk(uri+" no walking after disconnect",yaw:0);
             Check(uri+" disconnect clears shots", session.Shots.Length == 0);
@@ -293,6 +313,69 @@ class Dispatch
         }
         Addresses();
         Environment.ExitCode = failures == 0 ? 0 : 1;
+    }
+
+    // Holding Shift, facing north, with one walked tick (sequence 1) sent so far.
+    static void Sprint(string uri,StaticVoidRoomSession session)
+    {
+        double speed = 6;
+        Input.held.Add(KeyCode.LeftShift);
+        Walk(uri+" an older server is never sent a sprint",yaw:0,sequence:2,mx:0,mz:1000);
+        session.ApplySprint(new StaticVoidSprintFrame { rows = new StaticVoidSprintRule[0] });
+        Check(uri+" no row, no sprint", !session.CanSprint);
+        session.ApplySprint(new StaticVoidSprintFrame { rows = new[] { new StaticVoidSprintRule { speed = speed, recovery = 350000 } } });
+        Check(uri+" the server's sprint", session.CanSprint && !session.Winded && Math.Abs(session.SprintRule.RecoverySeconds - .35f) < 1e-6);
+        Time.unscaledTime = 200f;
+        session.HoldGuard(true, Vector3.forward);
+        // Each tick says so and is predicted at the server's speed.
+        double z = Field("z");
+        Step(uri+" sprints",yaw:0,sequence:3,mx:0,mz:1000,act:StaticVoidWalk.Sprint);
+        Check(uri+" at the sprint's speed", Math.Abs(Field("z") - z - speed * StaticVoidWalk.TickSeconds) < 1e-3, "z="+(Field("z")-z));
+        Input.held.Remove(KeyCode.LeftShift); Input.held.Add(KeyCode.RightShift);
+        Step(uri+" either Shift",yaw:0,sequence:4,mx:0,mz:1000,act:StaticVoidWalk.Sprint);
+        // The server has applied the first of the two: the second is replayed alike.
+        z = Field("z");
+        session.ApplyMotion(Row(session,Field("x"),StaticVoidWalk.Quantize(z - speed * StaticVoidWalk.TickSeconds),3));
+        Call("Follow");
+        Check(uri+" replays a sprinting tick", Math.Abs(Field("z") - z) < 1e-3, "z="+Field("z"));
+        // No attack leaves while it lasts, nor anything that plays one.
+        int sent = windup_count()+swing_count()+shot_count()+bash_count(), blocks = block_count(), told = 0;
+        Action<uint> onWindUp = _ => told++;
+        session.WindUpSent += onWindUp;
+        Action attack = () => {
+            session.SendWindUp(20, Vector3.forward, 0); session.SendSwing(20, Vector3.forward, 0);
+            session.SendShoot(20, Vector3.forward); session.SendBash(20, Vector3.forward);
+        };
+        Func<int> attacks = () => windup_count()+swing_count()+shot_count()+bash_count()-sent;
+        attack(); session.SendActionIntent(20, 0);
+        session.HoldGuard(true, Vector3.forward); session.SetBlocking(true, Vector3.forward);
+        Check(uri+" no attack or guard while sprinting", session.Winded && attacks() == 0 && told == 0 && block_count() == blocks);
+        // Let go: walking on at once, still recovering, and then not.
+        Input.held.Clear();
+        for (uint s = 5; s < 11; s++) {
+            Walk(uri+" walks on after a sprint "+s,yaw:0,sequence:s,mx:0,mz:1000);
+            attack(); session.HoldGuard(true, Vector3.forward);
+        }
+        Check(uri+" recovering for the server's time", session.Winded && attacks() == 0 && told == 0 && block_count() == blocks);
+        Time.time += .15f;
+        Check(uri+" recovered", !session.Winded);
+        attack();
+        Check(uri+" attacks again", attacks() == 4 && told == 1, "sent="+attacks()+" told="+told);
+        session.HoldGuard(true, Vector3.forward);
+        Check(uri+" a guard still held goes up again", block_count()-blocks == 1 && block_last() == 1);
+        session.HoldGuard(false, Vector3.forward);
+        session.WindUpSent -= onWindUp;
+        // Standing still, or crouching, the key does nothing.
+        Input.held.Add(KeyCode.LeftShift);
+        Input.vertical = 0;
+        Walk(uri+" standing with Shift held sends nothing",yaw:0);
+        Input.vertical = 1;
+        Input.held.Add(KeyCode.C);
+        player.ResetNetworkInput();
+        session.ApplyMotion(Row(session,0,0,0));
+        Step(uri+" crouching wins over it",yaw:0,sequence:1,mx:0,mz:1000,act:StaticVoidWalk.Duck);
+        Check(uri+" and is no sprint", !session.Winded);
+        Input.held.Clear();
     }
 
     // Which room a page opens, and that only a route that allows it opens the playtest room.
