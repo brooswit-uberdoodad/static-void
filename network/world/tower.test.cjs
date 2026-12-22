@@ -61,6 +61,25 @@ notes.push('layout (deterministic, ' + plans.size + ' of 12 seeds distinct)')
 assert.throws(() => checkTower('bad', set, width, depth, 1, shapeOf), /storeys/)
 assert.throws(() => checkTower('bad', {...set, floor: set.legend['#'].id}, width, depth, storeys, shapeOf), /floor/)
 
+// With a ground object: the same tower, and a slab of it on every cell of the
+// ground storey that nothing stands on.
+{
+  const {ground, ...bare} = set, laid = {...bare, ground: set.floor}
+  checkTower('fixture', laid, width, depth, storeys, shapeOf)
+  assert.throws(() => checkTower('bad', {...set, ground: set.legend['#'].id}, width, depth, storeys, shapeOf), /ground object must have shape floor/)
+  for (let seed = 1; seed <= 12; seed++) {
+    const was = towerLayout(bare, width, depth, storeys, seed, shapeOf), now = towerLayout(laid, width, depth, storeys, seed, shapeOf)
+    const slab = c => c.y === 0 && c.id === set.floor
+    assert(!was.cubes.some(slab))
+    assert.deepEqual(now.cubes.filter(c => !slab(c)), was.cubes, 'the same tower stands on it')
+    assert.deepEqual(now.stairs, was.stairs)
+    const cells = new Set(now.cubes.filter(c => c.y === 0).map(c => c.x + ',' + c.z))
+    assert.equal(cells.size, now.width * now.depth, 'seed ' + seed + ': no cell of the ground storey is bare')
+    assert.equal(now.cubes.filter(c => c.y === 0).length, cells.size, 'and none has two objects at its foot')
+  }
+  notes.push('laid ground')
+}
+
 // --- walking spans on their own ---------------------------------------------
 // One cell with a ramp rising north from 0 to 1, and a ceiling.
 const ramp = {lo: 0, hi: 1, ramp: {x: 0, z: 0, dx: 0, dz: 1}}
@@ -196,7 +215,11 @@ function record(w, found, seed) {
 
 const seen = new Set()
 let alphaTop
-for (const [roomId, seed] of [['alpha', world.seeds[0]], ['alpha', world.seeds[1]], ['beta', 7]]) {
+for (const [roomId, seed, laid] of [['alpha', world.seeds[0]], ['alpha', world.seeds[1]], ['beta', 7], ['beta', 8, true]]) {
+  // The last one lays its ground. Nobody has asked for that seed before, so
+  // nothing of it was kept.
+  const kept = set.ground
+  if (laid) set.ground ??= set.floor
   const w = streamed(roomId, seed)
   const r = w.region
   assert.equal(r.storeys, storeys); assert.equal(r.storeyHeight, set.storeyHeight)
@@ -204,6 +227,21 @@ for (const [roomId, seed] of [['alpha', world.seeds[0]], ['alpha', world.seeds[1
   const again = streamed(roomId, seed)
   for (const [k, v] of w.chunks) assert.equal(again.chunks.get(k), v, 'chunk ' + k + ' is the same for a second reader')
   const cubes = [...w.chunks.values()].flatMap(c => JSON.parse(c).cubes ?? [])
+  if (laid) {
+    for (let z = r.minZ; z <= r.maxZ; z++) for (let x = r.minX; x <= r.maxX; x++) {
+      const foot = cubes.filter(c => c.x === x && c.z === z && c.y === r.base)
+      assert.equal(foot.length, 1, 'something lies on ' + x + ',' + z)
+      if (foot[0].id !== set.ground) continue
+      // Whoever stands there stands where they did on the bare ground.
+      const {base, spans} = w.columns(x, z)
+      const bare = {base, spans: spans.filter(s => s.hi > base)}
+      assert.equal(bare.spans.length, spans.length - 1)
+      assert.deepEqual(walk.floors({base, spans}, x, z), walk.floors(bare, x, z), 'the same floors at ' + x + ',' + z)
+      assert.equal(settle(w.columns, x, z, base, x, z), settle(() => bare, x, z, base, x, z))
+      assert(!w.solid(x, z), 'and it is no wall')
+    }
+    if (kept === undefined) delete set.ground
+  }
   const keys = new Set(cubes.map(c => c.x + ',' + c.y + ',' + c.z))
   assert.equal(keys.size, cubes.length, 'one cube per cell')
   seen.add(JSON.stringify(cubes))
@@ -226,7 +264,7 @@ for (const [roomId, seed] of [['alpha', world.seeds[0]], ['alpha', world.seeds[1
   const ticks = casesOut ? record(w, found, seed) : 0
   notes.push(roomId + ' ' + seed + ' (' + cubes.length + ' cubes, top at ' + found.top + (ticks ? ', ' + ticks + ' parity ticks' : '') + ')')
 }
-assert.equal(seen.size, 3, 'a new seed changes the tower')
+assert.equal(seen.size, 4, 'a new seed changes the tower')
 
 // --- the world server: leaving upstairs and coming back -------------------
 // The module's own reducers over in-memory tables (test-module.cjs). A player
