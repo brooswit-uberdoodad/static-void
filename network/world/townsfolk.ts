@@ -37,7 +37,7 @@
 // Someone near a player is looked after ten times a second. The rest take a
 // second's worth of walking at once, so a town far from everybody goes on at
 // the same pace for a tenth of the work.
-import {type Body, type Character, type Feud, type Intent, type Side, type Task, relation} from './character';
+import {type Body, type Character, type Feud, type Intent, type Side, type Task, relation, spot} from './character';
 import {EYE as AIMS, type Target, type Vec} from './arrow';
 import {reachCells} from './items';
 import {outlooks, packBlocks, unpackBlocks, workReach, Fabric, SECTION} from './masonry';
@@ -45,7 +45,7 @@ import {findPath, standAt, steer, type Ground, type Leg, type Node, type Search}
 import {landChunk, raisedAt, shapeOf, size, spanOf, towns, townSince, townsOf, type TownHere} from './survey';
 import {atWar, blockOf, studied, type CalledUnit, type Price, type Study, type TownUnit} from './towns';
 import {BODY, INPUT_SCALE, RADIUS, TICK_MICROS, cellOf, topOf, type Span} from './walk';
-import type {Context, Actor, Scene} from './index';
+import type {Context, Actor, Scene, Sight} from './index';
 
 /** What a view may ask of the town tables. */
 type Reading = {[T in 'town' | 'townWork' | 'folk']: Pick<Context['db'][T], 'iter'>};
@@ -68,6 +68,7 @@ export interface Hooks {
   attackOn(ctx: Context, c: Actor, foe: Target, facing: {x: number, z: number}, world: Scene['world']): Intent | undefined;
   targetOf(world: Scene['world'], c: Actor): Target;
   feudIn(ctx: Context, roomId: string): Feud;
+  sightIn(ctx: Context, roomId: string, feud: Feud): Sight;
   chunkAt(roomId: string, at: {x: number, z: number}): string;
   issue(ctx: Context, key: string, roomId: string, gear: Record<string, string>): void;
   dropNpc(ctx: Context, key: string): void;
@@ -97,6 +98,7 @@ const TURN = 100_000n;           // between looks at someone near a player
 const WORKING = 800_000n;       // between two strokes of work
 const NEAR = 72;                 // cells from a player that count as near
 const SIGHT = 14;                // cells a soldier notices a foe at
+const FARSEES = 28;              // and one that a spell of their side shows them
 const HEARS = 24;                // and one waiting upstairs, until they are seen to
 const TENDS = 28;                // and a healer on the march somebody hurt
 const RAISES = 8;                // and who fell, for one who raises them
@@ -557,12 +559,14 @@ export function townsfolk(h: Hooks) {
   // ---- One turn ----
 
   /** What one turn knows of the room, read once. */
+  /** shown: by a spell of their side (index.ts sightIn). */
+  type Foe = Target & {shown: boolean};
   interface Turn {
     ctx: Context; roomId: string; now: bigint; seed: number; scene: Scene; ground: Ground;
     here: TownHere[]; people: Actor[]; watchers: Actor[]; folk: Folk[];
     spent: {looked: number};
     opened: boolean;     // a work was laid out: one a turn, it takes a while
-    foes: Map<string, Target[]>;
+    foes: Map<string, Foe[]>;
     hurt: Map<string, Actor[]>; // of each faction, who is
     works: Map<string, Work[]>;
     watch: Map<string, Map<string, Watch>>;
@@ -880,7 +884,8 @@ export function townsfolk(h: Hooks) {
     // Feet by the heights of the world, as targets have them: a body's own y counts from the ground where the land has no blocks.
     const feet = (p: Node) => h.targetOf(scene.world, {...c, ...p, body: {...b, ...p}}).y, me = h.targetOf(scene.world, c);
     const alive = h.charactersIn(ctx, c.roomId).filter(o => o.health), taken = alive.map(o => h.targetOf(scene.world, o));
-    if (!alive.some((o, i) => relation(c as Character, o, feud) === 'foe' && against(taken[i], me))) return undefined;
+    const sight = h.sightIn(ctx, c.roomId, feud);
+    if (!alive.some((o, i) => relation(c as Character, o, feud) === 'foe' && against(taken[i], me) && !sight.hidden(c, {...o, ...spot(o)}))) return undefined;
     /** Standing room for one more within `cells` of there, with nothing between it and who calls. */
     const room = (by: Node, cells: number, fits: (y: number, low: number) => boolean) => {
       const spots: Node[] = [];
@@ -988,7 +993,8 @@ export function townsfolk(h: Hooks) {
     // Whoever is in the way comes first. Up on watch it is whoever they can hit, and they
     // stay where they are; from the ground they shoot back at somebody that high.
     const soldier = unit.role === 'soldier', up = soldier && c.body.y > here.site.base + 1.5 && watchOf(t, town, here).has(f.key);
-    const foe = unit.role === 'healer' ? undefined : (up ? undefined : unit.waits && (f.job === 'foe' || c.body.y > here.site.base + 1.5) ? nearestFoe(t, c, f, HEARS, SIGHT) : nearestFoe(t, c, f, soldier ? SIGHT : 3)) ?? (soldier && !c.body.vy && !c.body.grip ? inShot(t, c, f, up ? WATCH : SIGHT) : undefined);
+    const foe = unit.role === 'healer' ? undefined : (up ? undefined : unit.waits && (f.job === 'foe' || c.body.y > here.site.base + 1.5) ? nearestFoe(t, c, f, HEARS, SIGHT) : nearestFoe(t, c, f, soldier ? SIGHT : 3)) ?? (soldier && !c.body.vy && !c.body.grip ? inShot(t, c, f, up ? WATCH : SIGHT) : undefined)
+      ?? (soldier && !up && !unit.waits && !h.breaks(ctx, c) ? nearestFoe(t, c, f, FARSEES, FARSEES, true) : undefined);
     if (foe) {
       const d = Math.hypot(foe.x - c.body.x, foe.z - c.body.z) || 1, facing = {x: (foe.x - c.body.x) / d, z: (foe.z - c.body.z) / d};
       if (summon(foe)) return;
@@ -1027,23 +1033,26 @@ export function townsfolk(h: Hooks) {
   }
   const going = (m: Me) => m.f.leg < pathOf(m.t.ctx, m.f).length;
 
-  function foesOf(t: Turn, c: Actor): Target[] {
+  /** Those of the other side they can see (index.ts sightIn). */
+  function foesOf(t: Turn, c: Actor): Foe[] {
     let list = t.foes.get(c.faction);
     if (!list) {
-      const feud = h.feudIn(t.ctx, t.roomId);
-      t.foes.set(c.faction, list = t.people.filter(o => relation(c as Character, o, feud) === 'foe').map(o => h.targetOf(t.scene.world, o)));
+      const feud = h.feudIn(t.ctx, t.roomId), sight = h.sightIn(t.ctx, t.roomId, feud);
+      t.foes.set(c.faction, list = t.people.filter(o => relation(c as Character, o, feud) === 'foe')
+        .flatMap(o => { const at = {...o, ...spot(o)}; return sight.hidden(c, at) ? [] : [{...h.targetOf(t.scene.world, o), shown: sight.shown(c, at)}]; }));
     }
     return list;
   }
-  /** Within sight, and no more than high above or below them. Those who wait upstairs mind who is at the door. */
-  function nearestFoe(t: Turn, c: Actor, f: Folk, sight: number, high = 7): Target | undefined {
+  /** Within sight, and no more than high above or below them. Those who wait upstairs mind who is at the door.
+   * shown: only of those a spell shows them. */
+  function nearestFoe(t: Turn, c: Actor, f: Folk, sight: number, high = 7, shown = false): Target | undefined {
     const list = foesOf(t, c);
     if (!list.length) return undefined;
     let best: Target | undefined, at = sight;
     const y = h.targetOf(t.scene.world, c).y;
     for (const o of list) {
       const d = Math.hypot(o.x - c.body!.x, o.z - c.body!.z);
-      if (d <= at && Math.abs(o.y - y) < high && o.key !== f.shun) { at = d; best = o; }
+      if (d <= at && Math.abs(o.y - y) < high && o.key !== f.shun && (!shown || o.shown)) { at = d; best = o; }
     }
     return best;
   }

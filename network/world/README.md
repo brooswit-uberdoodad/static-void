@@ -48,7 +48,7 @@ chunks loaded around the room's players.
   integer aim from the shooter's eye (1.5 cells over their feet, half that
   crouched, and up with them in a jump), when the game's optional
   `projectile(player)` hook returns `{speed, range, pierce?, gravity?, damage?,
-  cooldownMicros?, impact?, kind?, mends?, burst?, leaves?, wards?}` for what they hold. It shares the action
+  cooldownMicros?, impact?, kind?, mends?, burst?, leaves?, wards?, veils?, reveals?}` for what they hold. It shares the action
   sequence with `actionIntent`. The server flies the shot on a room clock
   (`arrow.ts`): it hits targets in travel order, up to `pierce + 1` different
   ones (0 by default), and stops at the first solid ground, wall or tower
@@ -84,8 +84,8 @@ chunks loaded around the room's players.
   `crescentLeg`, ending at its reach or a wall); its contact handling, which
   applies the game's damage, reactions, blocking and attribution and says
   whether the contact counts; and any row of its own (the crescent row, and
-  what a shot that mends gives back and the ward it lays, or what one that
-  bursts or leaves something does where it stops),
+  what a shot that mends gives back, the ward it lays and whom it veils, or
+  what one that bursts, leaves something or reveals does where it stops),
   cleared with the shot. To add a kind: call `launchShot` with its
   descriptor (and insert its own row with the id it returns), then add a
   `ShotKind` whose `turn` claims its shots and returns `shape`, `resolve`
@@ -1091,6 +1091,25 @@ blocks of a building. In every other way it is like what a shot leaves: one row 
 its own `kind` with no velocity, and a new one from the same hands in the same room
 ends the last. A town's healer needs nothing but the equipment, and players and NPCs
 have it by the same rules. `towns-ward.test.cjs` checks it for both.
+
+**Going unseen.** A shot that mends may have `veils: {kind, seconds}`. The first friend it
+mends is then not seen by their foes for `seconds` (0.25 to 30), or until they swing,
+shoot at somebody or go down; mending and work don't end it. No camp or town goes after
+somebody it can't see, and in a game with towns a player who is a foe is not sent an NPC
+that is veiled: its rows leave `npcs_in_my_room` and `npc_motion_in_my_room` and come back
+with the veil's end. Friends and everybody neutral see them as ever. They can still be hit
+by whatever comes their way. Players are never left out of what a client is sent, and the
+room's creature takes no notice of a veil. One row of its own `kind` lies where it began for
+a second, for a game to draw, with no velocity. It needs a game with camps or towns.
+
+**Seeing.** A shot that doesn't mend may have `reveals: {kind, radius, seconds}`: where it
+stops it leaves something of its own `kind` on the floor for `seconds`, drawn like any
+other that one leaves. While it lies there its sender's side sees everybody within `radius`
+cells (up to 16), however high and whatever is between, veiled or not; and a town's
+soldiers go after a foe it shows them from 28 cells off where they notice one by themselves
+from 14, but for those who wait inside, keep watch or break walls. A new one from the same hands in
+the same room ends the last. Both are the equipment's, for a player and for a town's people
+by the same rules. `towns-veil.test.cjs` checks them.
 
 **Those who are called.** A soldier with `calls: {creature, most}` calls up a fighter
 beside them when a foe is near: one of its town's `called`, a list of `{creature, label?,

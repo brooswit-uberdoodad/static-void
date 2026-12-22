@@ -30,11 +30,20 @@ export type Vec = {x:number, y:number, z:number};
 // `kind` left on the floor by them for `seconds`. Until it has taken `takes`
 // damage in all, it takes what would hurt its sender or a friend of theirs
 // within `radius` cells of it, unless a wall is between.
+// veils: for one that mends. The first friend it mends goes unseen by foes for
+// `seconds`, or until they strike or shoot; something of its own `kind` lies a
+// moment on the floor where that began.
+// reveals: for one that doesn't mend. Where it stops it leaves something of its
+// own `kind` on the floor for `seconds`: the shooter's side sees everybody within
+// `radius` cells of it, veiled or not, whatever is between.
 export type Shot = {speed:number, range:number, pierce?:number, gravity?:number, damage?:number,
-  cooldownMicros?:bigint, kind?:string, impact?:number, mends?:number, burst?:Burst, leaves?:Leaves, wards?:Wards};
+  cooldownMicros?:bigint, kind?:string, impact?:number, mends?:number, burst?:Burst, leaves?:Leaves, wards?:Wards,
+  veils?:Veils, reveals?:Reveals};
 export type Burst = {radius:number, damage:number};
 export type Leaves = Burst & {kind:string, seconds:number, every:number};
 export type Wards = {kind:string, radius:number, seconds:number, takes:number};
+export type Veils = {kind:string, seconds:number};
+export type Reveals = {kind:string, radius:number, seconds:number};
 
 // Something an arrow can hit: an upright cylinder standing on y.
 export type Target = {key:string, x:number, z:number, y:number, radius:number, height:number};
@@ -48,7 +57,7 @@ const SAMPLE = 0.1;
 // How finely to find where a sampled step went into geometry.
 const REFINE = 12;
 // Limits a game's shot can't exceed, so one row can't run the tick for long.
-export const MAX_SPEED = 120, MAX_RANGE = 64, MAX_PIERCE = 15, MAX_GRAVITY = 100, MAX_BURST = 6, MAX_LEFT = 30, MIN_EVERY = 0.25;
+export const MAX_SPEED = 120, MAX_RANGE = 64, MAX_PIERCE = 15, MAX_GRAVITY = 100, MAX_BURST = 6, MAX_REVEAL = 16, MAX_LEFT = 30, MIN_EVERY = 0.25;
 
 /** A game's shot with its numbers checked and its defaults filled in, or
  * undefined if it can't be flown. */
@@ -57,7 +66,7 @@ export function checkShot(s:Shot|undefined) {
   const ok = (v:number, max:number, min = 0) => Number.isFinite(v) && v >= min && v <= max;
   const pierce = s.pierce ?? 0, gravity = s.gravity ?? 0, mends = s.mends ?? 0;
   const damage = s.damage ?? (mends ? 0 : 1), impact = s.impact ?? 0;
-  const cooldownMicros = s.cooldownMicros ?? 0n, {burst, leaves, wards} = s;
+  const cooldownMicros = s.cooldownMicros ?? 0n, {burst, leaves, wards, veils, reveals} = s;
   const round = (radius:number, n:number) => ok(radius, MAX_BURST) && radius > 0 && Number.isInteger(n) && ok(n, 0xffffffff, 1);
   const kind = s.kind ?? (mends ? 'mend' : 'arrow');
   const stays = (l:{kind:string, seconds:number}) => typeof l.kind === 'string' && !!l.kind && l.kind !== 'crescent' && l.kind !== kind && ok(l.seconds, MAX_LEFT, MIN_EVERY);
@@ -68,9 +77,12 @@ export function checkShot(s:Shot|undefined) {
       (burst && !round(burst.radius, burst.damage)) ||
       (leaves && (!round(leaves.radius, leaves.damage) || !stays(leaves) || !ok(leaves.every, leaves.seconds, MIN_EVERY))) ||
       (wards && (!mends || !round(wards.radius, wards.takes) || !stays(wards))) ||
+      (veils && (!mends || !stays(veils))) ||
+      (reveals && (mends || !ok(reveals.radius, MAX_REVEAL) || reveals.radius <= 0 || !stays(reveals))) ||
       typeof cooldownMicros !== 'bigint' ||
       cooldownMicros < 0n) return;
-  return {speed:s.speed, range:s.range, pierce, gravity, damage, cooldownMicros, kind, impact, mends, ...burst && {burst}, ...leaves && {leaves}, ...wards && {wards}};
+  return {speed:s.speed, range:s.range, pierce, gravity, damage, cooldownMicros, kind, impact, mends, ...burst && {burst}, ...leaves && {leaves}, ...wards && {wards},
+    ...veils && {veils}, ...reveals && {reveals}};
 }
 
 /** What a kind of shot does to the blocks of a town it lands in (rules.ts

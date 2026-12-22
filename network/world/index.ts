@@ -342,6 +342,14 @@ const left = table({name:'left', public:false}, {
 const ward = table({name:'ward', public:false}, {
   id:t.u64().primaryKey(), kind:t.string(), radius:t.f64(), takes:t.u32(), lasts:t.u64(), up:t.bool()
 });
+// Who goes unseen by their foes (sightIn), and until when: a character by its
+// key. The row goes when that is over, or once they strike or shoot.
+const veil = table({name:'veil', public:false}, {key:t.string().primaryKey(), roomId:t.string(), until:t.u64()});
+// What a shot does to who is seen (arrow.ts veils, reveals), by its projectile
+// row: first the shot's own, then, up, that of what lies on the floor for it, a
+// shot of its kind that goes nowhere. By one with a radius its side sees
+// everybody; one of a veil has none, and only shows where that began.
+const omen = table({name:'omen', public:false}, {id:t.u64().primaryKey(), kind:t.string(), radius:t.f64(), lasts:t.u64(), up:t.bool()});
 // Whom each shot is from, by its projectile row, so it lands as theirs even
 // once they have gone (character.ts Side): their key, faction and whether it
 // spares neutrals. An NPC's shot has the database itself as its projectile
@@ -521,14 +529,17 @@ const route = table({name:'route', public:false}, {
 const playtestClock = table({name:'playtest_clock', public:false}, {
   scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
+// What only reads: a view's context, or a reducer's.
+type Reading = {readonly db:ViewCtx<typeof db.schemaType>['db']};
 type Equipped = {loadout:number, equipment:string, manualEquipment:boolean};
 type Player = NonNullable<ReturnType<Context['db']['player']['identity']['find']>>;
 type Explorer = NonNullable<ReturnType<Context['db']['explorer']['identity']['find']>>;
 type Projectile = NonNullable<ReturnType<Context['db']['projectile']['id']['find']>>;
 type Flight = NonNullable<ReturnType<Context['db']['flight']['id']['find']>>;
+type Omen = NonNullable<ReturnType<Context['db']['omen']['id']['find']>>;
 type Left = NonNullable<ReturnType<Context['db']['left']['id']['find']>>;
 type Npc = NonNullable<ReturnType<Context['db']['npc']['key']['find']>>;
 
@@ -812,6 +823,7 @@ function dropNpc(ctx:Context, key:string) {
   const body = ctx.db.npcBody.key.find(key);
   if (!body) return;
   // It goes with what it was sent out with; what it took off a player stays.
+  unveil(ctx, npcKey(key));
   if (itemsOn) for (const it of carried(ctx, npcKey(key))) {
     if (ctx.db.issued.id.find(it.id)) unmake(ctx, it.id); else lay(ctx, it.id, body.roomId, body);
   }
@@ -1446,7 +1458,7 @@ const playerRowOf = (ctx:Context, c:Actor) => c.identity && ctx.db.player.identi
 const playerOf = (ctx:Context, key:string):Player | undefined =>
   key.startsWith('player:') ? [...ctx.db.player.iter()].find(p=>playerKey(p.identity) === key) : undefined;
 
-function factionOf(ctx:Context, key:string, roomId:string):string {
+function factionOf(ctx:Reading, key:string, roomId:string):string {
   const row = Number(ctx.db.allegiance.count()) ? ctx.db.allegiance.key.find(key) : undefined;
   return row?.roomId === roomId ? row.faction : '';
 }
@@ -1647,7 +1659,7 @@ function showAttack(ctx:Context, c:Actor, weapon:string, side:string, arc:number
 // The quarrels in a room: the world pack's camps and towns at war, and the grudges
 // factions hold against a character.
 const grudgeKey = (roomId:string, faction:string, who:string) => roomId + '/' + faction + '/' + who;
-const feudIn = (ctx:Context, roomId:string):Feud => ({
+const feudIn = (ctx:Reading, roomId:string):Feud => ({
   enemies:(a, b) => rivals(camps, a, b) || atWar(towns, a, b),
   grudge:(faction, who) => Number(ctx.db.grudge.count()) > 0 && !!ctx.db.grudge.key.find(grudgeKey(roomId, faction, who))});
 
@@ -1808,7 +1820,9 @@ function shoot(ctx:Context, c:Actor, ax:number, ay:number, az:number, world:Retu
   const id = launchShot(ctx, {roomId:c.roomId, owner:ownerOf(ctx, c), kind:shot.kind, origin:muzzle(c.body, aim, world),
     velocity:{x:aim.x*shot.speed, y:aim.y*shot.speed, z:aim.z*shot.speed}, gravity:shot.gravity,
     end:micros(flightTime(shot)), until:0n, pierce:shot.pierce, damage:shot.damage, impact:shot.impact}, c);
-  if (shot.mends) ctx.db.balm.insert({id, mends:shot.mends});
+  if (shot.mends) ctx.db.balm.insert({id, mends:shot.mends}); else unveil(ctx, c.key);
+  const omens = shot.veils ?? shot.reveals;
+  if (omens) ctx.db.omen.insert({id, kind:omens.kind, radius:shot.reveals?.radius ?? 0, lasts:micros(omens.seconds), up:false});
   if (shot.wards) {
     const {kind, radius, takes, seconds} = shot.wards;
     ctx.db.ward.insert({id, kind, radius, takes, lasts:micros(seconds), up:false});
@@ -1840,6 +1854,7 @@ function strikeCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy
 // someone asks for the next one. This is the one place a character falls.
 // One that a ward by it takes the whole of is blocked, and does nothing to it.
 function hitCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy):'hit' | 'kill' | 'blocked' {
+  if (by.cause !== 'shot') unveil(ctx, by.who);
   const past = damage && c.health ? damage - warded(ctx, c, damage) : damage;
   if (damage && !past) return 'blocked';
   const health = Math.max(0, c.health - past);
@@ -1852,6 +1867,7 @@ function hitCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy):'
   }
   if (Number(ctx.db.hitState.count()) > 0) ctx.db.hitState.key.delete(c.key);
   dropAttack(ctx, c.key);
+  unveil(ctx, c.key);
   if (c.kind === 'creature') ctx.db.reaction.roomId.delete(c.roomId);
   if (c.kind !== 'npc') syncClock(ctx, c.roomId);
   if (!c.health) return 'kill';   // it was down already
@@ -1880,6 +1896,23 @@ function warded(ctx:Context, c:Actor, damage:number):number {
   }
   return damage - left;
 }
+
+// Who sees whom, when somebody goes unseen (veil) or a shot shows who is about
+// (omen): hidden, whether a foe of theirs doesn't see them; shown, whether
+// that side sees them by what one of it left. For what an AI goes after and
+// what a client is sent; whatever is on its way at them still lands.
+type Seen = Side & {x:number, z:number};
+function sightIn(ctx:Reading, roomId:string, feud:Feud) {
+  const veiled = new Set([...ctx.db.veil.iter()].filter(v=>v.roomId===roomId).map(v=>v.key));
+  const omens = [...ctx.db.omen.iter()].flatMap(o=>{
+    const shot = o.up && o.radius ? ctx.db.projectile.id.find(o.id) : undefined;
+    return shot?.roomId === roomId && !shot.stopped ? [{x:shot.x, z:shot.z, radius:o.radius, by:sideOf(ctx, shot)}] : [];
+  });
+  const shown = (by:Side, c:Seen) => omens.some(o=>Math.hypot(c.x-o.x, c.z-o.z) <= o.radius && relation(o.by, by, feud) === 'ally');
+  return {shown, hidden:(by:Side, c:Seen) => veiled.has(c.key) && relation(by, c, feud) === 'foe' && !shown(by, c)};
+}
+export type Sight = ReturnType<typeof sightIn>;
+function unveil(ctx:Context, key:string) { if (Number(ctx.db.veil.count())) ctx.db.veil.key.delete(key); }
 
 // What a character has when nothing ails it: a player as they join, one of a
 // camp or a town as they came. Undefined for one nobody could say it of: the
@@ -1975,10 +2008,17 @@ export const motionInMyRoom = db.view({name:'motion_in_my_room', public:true},
 const FOLK_SEEN = 48;
 const shows = (self:Player, n:{key:string, x:number, z:number}) => !n.key.startsWith(self.roomId + '/town:') ||
   Math.max(Math.abs(n.x-self.x), Math.abs(n.z-self.z)) <= FOLK_SEEN;
+// And nobody who goes unseen by them (sightIn).
+function sees(ctx:Reading, self:Player):(n:{key:string, x:number, z:number}) => boolean {
+  if (!towns || ![...ctx.db.veil.iter()].length) return n => shows(self, n);
+  const {roomId} = self, key = playerKey(self.identity), sight = sightIn(ctx, roomId, feudIn(ctx, roomId));
+  const me:Side = {key, faction:factionOf(ctx, key, roomId), sparing:false};
+  return n => shows(self, n) && !sight.hidden(me, {key:npcKey(n.key), x:n.x, z:n.z, faction:factionOf(ctx, npcKey(n.key), roomId), sparing:true});
+}
 export const npcsInMyRoom = db.view({name:'npcs_in_my_room', public:true},
   t.array(t.row('VisibleNpc', npcRow())), towns ? ctx => {
     const self = ctx.db.player.identity.find(ctx.sender);
-    return self ? [...ctx.db.npc.iter()].filter(n=>n.roomId===self.roomId && shows(self, n)) : [];
+    return self ? [...ctx.db.npc.iter()].filter(n=>n.roomId===self.roomId).filter(sees(ctx, self)) : [];
   } : ctx => {
     const self = ctx.db.player.identity.find(ctx.sender);
     return ctx.from.npc.where(row=>row.roomId.eq(self?.roomId ?? '')).build();
@@ -2281,6 +2321,7 @@ function press(ctx:Context, c:Actor, ax:number, az:number, strafe:number) {
 // hand's wind-up has run. The creature's reads windup, as clients know its tell.
 function begin(ctx:Context, c:Actor, hand:Hand, weapon:string, lastSeq:number, startsAt:bigint, ax:number, az:number, strafe:number) {
   const {windupMicros} = timingOf(hand.swing);
+  unveil(ctx, c.key);
   const strikeAt = startsAt + windupMicros;
   writeAttack(ctx, {key:c.key, roomId:c.roomId, target:c.kind, who:whoOf(c.key),
     seq:(lastSeq + 1)>>>0, phase:c.kind === 'creature' ? 'windup' : 'release', delay:0n, windup:windupMicros, weapon,
@@ -2354,6 +2395,7 @@ function strikeDue(ctx:Context, row:Attack) {
 // (the creature's counter) goes straight to them instead: no crescent.
 function swingNow(ctx:Context, c:Actor, hand:Hand, weapon:string, ax:number, az:number, landed?:Attack) {
   const {activeMicros, recoveryMicros} = timingOf(hand.swing);
+  unveil(ctx, c.key);
   if (activeMicros + recoveryMicros > 0n) delay(ctx, c, ctx.timestamp.microsSinceUnixEpoch+activeMicros+recoveryMicros);
   const cut = cutOf(ctx, c, hand), {arc} = cut;
   const len = Math.hypot(ax, az);
@@ -2404,7 +2446,7 @@ const clearFrom = (world:ReturnType<typeof arrowWorld>, at:{x:number, z:number},
   };
 
 // Whose a shot is (shot_by). One without a row is its owner's.
-function sideOf(ctx:Context, shot:Projectile):Side {
+function sideOf(ctx:Reading, shot:Projectile):Side {
   const row = ctx.db.shotBy.id.find(shot.id);
   return row ? {key:row.who, faction:row.faction, sparing:row.sparing} : {key:playerKey(shot.owner), faction:'', sparing:false};
 }
@@ -2716,12 +2758,13 @@ const arrowKind:ShotKind = {
       return 'counted';
     };
     const row = ctx.db.blast.id.find(shot.id), heavy = towns && breaking.get(shot.kind);
-    const leaves = ctx.db.left.id.find(shot.id);
-    const stopped = row || heavy || leaves ? (({at, stuck}:Stop) => {
+    const leaves = ctx.db.left.id.find(shot.id), reveals = ctx.db.omen.id.find(shot.id);
+    const stopped = row || heavy || leaves || reveals ? (({at, stuck}:Stop) => {
       const v = {x:shot.vx, y:shot.vy, z:shot.vz}, s = seconds(at);
       // Off the face it went into, not inside it.
       const p = stuck ? burstPoint(shot, v, shot.gravity, s, world.solid) : shotAt(shot, v, shot.gravity, s);
       if (leaves) leaveBehind(ctx, shot, side, leaves, settle(p, world.solid));
+      if (reveals) omenAt(ctx, shot, side, reveals, settle(p, world.solid));
       if (row) {
         for (const target of shotTargets(ctx, roomId, side, world)) {
           const c = !met.has(target.key) && inBurst(p, row.radius, target, world.solid) ? targetNamed(ctx, roomId, target.key) : undefined;
@@ -2738,6 +2781,11 @@ const arrowKind:ShotKind = {
 function leaveBehind(ctx:Context, shot:Projectile, side:Side, {id:_, ...row}:Left, origin:Vec) {
   const id = layDown(ctx, shot, side, row, origin);
   ctx.db.left.insert({...row, id, nextAt:ctx.timestamp.microsSinceUnixEpoch + row.every});
+}
+// The omen a shot brought, up where it lies from now on.
+function omenAt(ctx:Context, shot:Projectile, side:Side, omen:Omen, origin:Vec) {
+  ctx.db.omen.id.delete(omen.id);
+  ctx.db.omen.insert({...omen, id:layDown(ctx, shot, side, omen, origin), up:true});
 }
 // What a shot leaves is a shot too, one that stays where it is until it is
 // spent, so the room draws it and clears it away like any other. The one of its
@@ -2772,11 +2820,19 @@ const mendKind:ShotKind = {
       const c = targetNamed(ctx, roomId, key), whole = c && ails(ctx, c) ? wholeOf(ctx, c)! : 0;
       if (!c || !whole) return 'passed';
       saveHealth(ctx, c, Math.min(whole, c.health + row.mends));
-      const wards = ctx.db.ward.id.find(shot.id);
-      if (wards) {
-        const {id:_, ...kept} = wards, {x, y, z} = targetOf(world, c);
-        ctx.db.ward.id.delete(shot.id);
-        ctx.db.ward.insert({...kept, id:layDown(ctx, shot, side, kept, settle({x, y:y + 0.5, z}, world.solid)), up:true});
+      const wards = ctx.db.ward.id.find(shot.id), veils = ctx.db.omen.id.find(shot.id);
+      if (wards || veils) {
+        const {x, y, z} = targetOf(world, c), floor = settle({x, y:y + 0.5, z}, world.solid);
+        if (wards) {
+          const {id:_, ...kept} = wards;
+          ctx.db.ward.id.delete(shot.id);
+          ctx.db.ward.insert({...kept, id:layDown(ctx, shot, side, kept, floor), up:true});
+        }
+        if (veils && (camps.length || towns)) { // whose clock ends it
+          unveil(ctx, c.key);
+          ctx.db.veil.insert({key:c.key, roomId, until:ctx.timestamp.microsSinceUnixEpoch + veils.lasts});
+          omenAt(ctx, shot, side, {...veils, lasts:veils.lasts < VEIL_SIGN ? veils.lasts : VEIL_SIGN}, floor);
+        }
       }
       return 'counted';
     };
@@ -2790,6 +2846,14 @@ const mendKind:ShotKind = {
 const wardKind:ShotKind = {
   turn:(ctx, shot) => ctx.db.ward.id.find(shot.id)?.up ? {shape:() => ({contacts:[]}), resolve:() => 'passed'} : undefined,
   forget:(ctx, id) => { ctx.db.ward.id.delete(id); }
+};
+
+// An omen on the floor (projectile.ts kind), by its omen row, meets nobody
+// either: it is asked who is seen by it (sightIn). How long that of a veil lies.
+const VEIL_SIGN = 1_000_000n;
+const omenKind:ShotKind = {
+  turn:(ctx, shot) => ctx.db.omen.id.find(shot.id)?.up ? {shape:() => ({contacts:[]}), resolve:() => 'passed'} : undefined,
+  forget:(ctx, id) => { ctx.db.omen.id.delete(id); }
 };
 
 // What a shot left where it stopped (projectile.ts kind), by its left row. It
@@ -2813,7 +2877,7 @@ const leftKind:ShotKind = {
 };
 
 // The first that claims a shot flies it.
-const shotKinds:ShotKind[] = [crescentKind, mendKind, wardKind, leftKind, arrowKind];
+const shotKinds:ShotKind[] = [crescentKind, mendKind, wardKind, omenKind, leftKind, arrowKind];
 
 // Fly every shot in a room up to now, and clear away the ones that stopped a
 // while ago. The clock stops when the room has none left.
@@ -2924,6 +2988,7 @@ function clearCamps(ctx:Context, roomId:string) {
   for (const u of [...ctx.db.campUnit.iter()]) if (u.roomId===roomId) dropNpc(ctx, u.key);
   for (const c of [...ctx.db.camp.iter()]) if (c.roomId===roomId) ctx.db.camp.key.delete(c.key);
   for (const g of [...ctx.db.grudge.iter()]) if (g.roomId===roomId) ctx.db.grudge.key.delete(g.key);
+  for (const v of [...ctx.db.veil.iter()]) if (v.roomId===roomId) ctx.db.veil.key.delete(v.key);
   people.clear(ctx, roomId);
   ctx.db.campClock.roomId.delete(roomId);
 }
@@ -2955,6 +3020,7 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
   for (const u of units()) if (!unitOf(u) || (!ctx.db.npc.key.find(u.key)?.health && !flying.has(npcKey(u.key)))) dropNpc(ctx, u.key);
   if (towns) for (const f of [...ctx.db.folk.iter()])
     if (f.roomId===roomId && !ctx.db.npc.key.find(f.key)?.health && !flying.has(npcKey(f.key))) dropNpc(ctx, f.key);
+  for (const v of [...ctx.db.veil.iter()]) if (v.roomId===roomId && v.until <= ctx.timestamp.microsSinceUnixEpoch) ctx.db.veil.key.delete(v.key);
   const scene = sceneOf(ctx, roomId);
   sendWaves(ctx, roomId, scene);
   for (const u of units()) {
@@ -2966,7 +3032,7 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
 });
 
 // The towns' people, and all a town does (townsfolk.ts): on the camps' clock.
-const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, delay, attackOn, targetOf, feudIn, chunkAt, issue, dropNpc,
+const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, delay, attackOn, targetOf, feudIn, sightIn, chunkAt, issue, dropNpc,
   idle:(ctx, key) => reactionOf(ctx, key) === 'normal' && !pendingAttack(ctx, key),
   prizes:(ctx, c, round, scene, theirs) => prizesFor(ctx, c, round, scene, theirs, 0n, true),
   wants:(ctx, c, item) => !!betterWith(ctx, c)(item),
@@ -3048,8 +3114,8 @@ function think(ctx:Context, c:Actor, u:Mind, scene:Scene):Intent[] {
     const next = {...u, ...change};
     if ((Object.keys(next) as (keyof Mind)[]).some(k=>next[k] !== u[k])) ctx.db.campUnit.key.update(next);
   };
-  const feud = feudIn(ctx, c.roomId);
-  const foe = nearest(here, charactersIn(ctx, c.roomId).filter(o=>o.health && relation(c, o, feud) === 'foe')
+  const feud = feudIn(ctx, c.roomId), sight = sightIn(ctx, c.roomId, feud);
+  const foe = nearest(here, charactersIn(ctx, c.roomId).filter(o=>o.health && relation(c, o, feud) === 'foe' && !sight.hidden(c, {...o, ...spot(o)}))
     .map(o=>targetOf(world, o)));
   const facing = (foe && toward(here, foe)) ?? {x:u.fx, z:u.fz};
   const attack = foe && attackOn(ctx, c, foe, facing, world);
@@ -3203,7 +3269,7 @@ export const npcMotionInMyRoom = db.view({name:'npc_motion_in_my_room', public:t
   t.array(t.row('NpcMotion', npcMotionRow())), ctx => {
     const self = ctx.db.player.identity.find(ctx.sender);
     if (!self) return [];
-    return [...ctx.db.npcBody.iter()].filter(b=>b.roomId===self.roomId && shows(self, b)).map(({key, roomId, x, z, y})=>{
+    return [...ctx.db.npcBody.iter()].filter(b=>b.roomId===self.roomId).filter(sees(ctx, self)).map(({key, roomId, x, z, y})=>{
       const u = ctx.db.campUnit.key.find(key) ?? (towns && ctx.db.folk.key.find(key));
       return {key, roomId, x, z, y, faction:ctx.db.allegiance.key.find('npc:'+key)?.faction ?? '',
         foe:u?.foe ?? '', fx:u?.fx ?? 0, fz:u?.fz ?? 1};
