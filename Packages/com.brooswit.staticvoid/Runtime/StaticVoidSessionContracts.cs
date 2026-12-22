@@ -56,6 +56,9 @@ namespace StaticVoid
         /// ground (walk.ts wallran). Only this player's own row tells; 0 in
         /// the others' and from an older server.
         public int wallran;
+        /// Where this walker is with leaping off a wall (walk.ts kick), told
+        /// the same way.
+        public int kick;
     }
 
     [Serializable]
@@ -298,11 +301,15 @@ namespace StaticVoid
     /// How a player wallruns in this world: for how many seconds in the air,
     /// and the part of its falling speed a tick beside a wall takes off (0 to
     /// 1). One row, or none where players don't; a server from before
-    /// wallrunning sends none.
+    /// wallrunning sends none. leapUp and leapOut: the speeds, in cells per
+    /// second, of a leap off a wall; leapPush and leapGrace the ticks it is
+    /// carried out, and those after the wall in which letting go of jump still
+    /// leaps. A leapPush of 0: nobody leaps, as on a server from before that.
     [Serializable]
     public struct StaticVoidWallrunRule
     {
-        public double seconds, damper;
+        public double seconds, damper, leapUp, leapOut;
+        public int leapPush, leapGrace;
     }
 
     [Serializable]

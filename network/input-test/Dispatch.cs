@@ -426,15 +426,16 @@ class Dispatch
         // The server's own body, and what it does with a tick.
         var body = new StaticVoidBodies.Walker();
         WalkWallrun has = null;
-        Action tick = () => StaticVoidWalk.Move(ref body.x, ref body.z, ref body.y, ref body.vy, ref body.crouch, ref body.grip, ref body.wallran,
-            0, 0, StaticVoidWalk.Hold, (x, z) => x == -3, (x, z) => null, true, 0, null, has);
+        Action<int,int,int> does = (mx, mz, act) => StaticVoidWalk.Move(ref body.x, ref body.z, ref body.y, ref body.vy, ref body.crouch, ref body.grip, ref body.wallran, ref body.kick,
+            mx, mz, act, (x, z) => x == -3, (x, z) => null, true, 0, null, has);
+        Action tick = () => does(0, 0, StaticVoidWalk.Hold);
         Func<uint,uint,StaticVoidMotionFrame> row = (sequence, jump) => {
             var frame = Row(session,body.x,body.z,sequence,jump);
-            frame.rows[1].y = body.y; frame.rows[1].vy = body.vy; frame.rows[1].wallran = body.wallran;
+            frame.rows[1].y = body.y; frame.rows[1].vy = body.vy; frame.rows[1].wallran = body.wallran; frame.rows[1].kick = body.kick;
             return frame;
         };
-        Func<bool> same = () => Field("y") == body.y && Field("vy") == body.vy && Used() == body.wallran;
-        Func<string> both = () => "y="+Field("y")+" vy="+Field("vy")+" used="+Used()+" server y="+body.y+" vy="+body.vy+" used="+body.wallran;
+        Func<bool> same = () => Field("y") == body.y && Field("vy") == body.vy && Used() == body.wallran && Kick() == body.kick && Field("x") == body.x && Field("z") == body.z;
+        Func<string> both = () => "y="+Field("y")+" vy="+Field("vy")+" used="+Used()+" kick="+Kick()+" x="+Field("x")+" server y="+body.y+" vy="+body.vy+" used="+body.wallran+" kick="+body.kick+" x="+body.x;
         Action<double,double,int,uint> put = (y, vy, used, jump) => {
             body = new StaticVoidBodies.Walker { x = beside, y = y, vy = vy, wallran = used };
             player.ResetNetworkInput();
@@ -484,6 +485,41 @@ class Dispatch
         s = 0; put(1,-4,5,14);
         for (int i = 0; i < 40 && body.vy != 0; i++) run(" down to the ground "+i,1);
         Check(uri+" which gives it back", body.vy == 0 && body.wallran == 0, both());
+        // Letting go on the way out only drops it, until the server says how it leaps.
+        Action<string> away = label => {
+            Input.held.Remove(KeyCode.Space); Input.vertical = 1;
+            Step(uri+label,yaw:90,sequence:++s,mx:1000,mz:0,act:0); does(1000, 0, 0);
+            Check(uri+label+" as the server", same(), both());
+        };
+        Action<string> hold = label => { Input.held.Add(KeyCode.Space); Input.vertical = 0; run(label,3); };
+        rule.seconds = 3; has.Ticks = 60;
+        session.ApplyWallrun(new StaticVoidWallrunFrame { rows = new[] { rule } });
+        s = 0; put(6,-1,0,15);
+        hold(" before leaps"); away(" lets go where nobody leaps");
+        Check(uri+" which costs nothing", body.wallran == 3 && body.vy < 0);
+        rule = new StaticVoidWallrunRule { seconds = 3, damper = .5, leapUp = 7.5, leapOut = 6, leapPush = 6, leapGrace = 3 };
+        has = new WalkWallrun { Ticks = 60, Damper = .5, Wall = has.Wall, LeapUp = 7.5, LeapOut = 6, LeapPush = 6, LeapGrace = 3 };
+        session.ApplyWallrun(new StaticVoidWallrunFrame { rows = new[] { rule } });
+        s = 0; put(6,-1,0,16);
+        hold(" with leaps"); away(" leaps off the wall");
+        Check(uri+" for a second, up and out", body.wallran == 23 && body.vy > 6 && body.x > beside + .29);
+        away(" is carried on");
+        // Replayed from the server's rows: from on the leap, and from before it.
+        applied = row(s,16);
+        for (int i = 0; i < 3; i++) away(" ahead on a leap "+i);
+        session.ApplyMotion(applied); Call("Follow");
+        Check(uri+" replays the rest of a leap from the server's row", same(), both());
+        s = 0; put(6,-1,0,17);
+        hold(" once more"); applied = row(s,17);
+        away(" ahead into a leap"); away(" and on it");
+        session.ApplyMotion(applied); Call("Follow");
+        Check(uri+" replays a leap once", same() && body.wallran == 23, both());
+        for (int i = 0; i < 6; i++) away(" to the end of it "+i);
+        // A row that leaves a second and no more: it lets go and nothing else.
+        body = new StaticVoidBodies.Walker { x = beside, y = 6, vy = -1, wallran = 40, kick = StaticVoidWalk.Kick * 4 };
+        s = 0; player.ResetNetworkInput(); session.ApplyMotion(row(0,18)); Call("Follow");
+        away(" with a second left it only lets go");
+        Check(uri+" and keeps that second", body.wallran == 40 && body.vy < 0);
         Input.held.Clear();
         Input.vertical = 1;
         session.world = world;
@@ -492,6 +528,7 @@ class Dispatch
         Walk(uri+" walks on after a wallrun",yaw:0,sequence:1,mx:0,mz:1000);
     }
 
+    static int Kick() => (int)typeof(StaticVoidFirstPerson).GetField("kick",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(player);
     static int Used() => (int)typeof(StaticVoidFirstPerson).GetField("wallran",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(player);
 
     // Which room a page opens, and that only a route that allows it opens the playtest room.

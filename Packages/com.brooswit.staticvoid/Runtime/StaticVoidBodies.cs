@@ -24,6 +24,8 @@ namespace StaticVoid
             public int grip;
             /// Ticks of wallrunning used (walk.ts wallran).
             public int wallran;
+            /// Where it is with leaping off a wall (walk.ts kick).
+            public int kick;
         }
 
         /// Somebody else's body (bodies.ts Other): y is its feet, in the
@@ -167,7 +169,9 @@ namespace StaticVoid
             var speed = w.crouch || (act & StaticVoidWalk.Duck) != 0 ? StaticVoidWalk.CrouchStep
                 : (act & StaticVoidWalk.Sprint) != 0 && sprint > 0 ? sprint : StaticVoidWalk.Step;
             var first = step(mx, mz, act);
-            var reach = Clear + Math.Max(speed, StaticVoidWalk.Step) + 4 * Gap;
+            // On a leap off a wall (StaticVoidWalk.Leaps), which goes its own way.
+            var flung = first.kick % StaticVoidWalk.Kick > 0 || w.kick % StaticVoidWalk.Kick > 0;
+            var reach = Clear + Math.Max(speed, flung ? StaticVoidWalk.SprintMax * StaticVoidWalk.TickSeconds : StaticVoidWalk.Step) + 4 * Gap;
             List<Near> near = null;
             for (int i = 0; i < others.Count; i++)
             {
@@ -188,7 +192,7 @@ namespace StaticVoid
             }
             Walker ended, other;
             var ends = asked.Settled(first, out ended);
-            if (ends && (ended.y == first.y || mx != 0 || mz != 0)) return ended;
+            if (ends && (flung || ended.y == first.y || mx != 0 || mz != 0)) return ended;
             double dx = 0, dz = 0;
             if (ends)
             {
@@ -202,17 +206,19 @@ namespace StaticVoid
             dx = mx * scale;
             dz = mz * scale;
             var hit = near[asked.Meets(first)].o;
-            for (int turn = 0; turn < 2; turn++)
+            for (int turn = flung ? 2 : 0; turn < 2; turn++)
             {
                 Round(hit, w, ref dx, ref dz);
                 var next = Take(step, dx, dz, speed, act);
                 if (asked.Settled(next, out other)) return other;
                 hit = near[asked.Meets(next)].o;
             }
-            var still = step(0, 0, act);
+            Func<int, Walker> stay = bits => flung ? step(mx, mz, bits | StaticVoidWalk.Stay) : step(0, 0, bits);
+            var still = stay(act);
             if (asked.Settled(still, out other)) return other;
-            if (!still.crouch && w.crouch && asked.Settled(step(0, 0, act | StaticVoidWalk.Duck), out other)) return other;
+            if (!still.crouch && w.crouch && asked.Settled(stay(act | StaticVoidWalk.Duck), out other)) return other;
             var held = w;
+            held.kick = 0;
             if (StaticVoidWalk.Clinging(w.grip))
             {
                 if ((act & StaticVoidWalk.Hold) == 0) { held.vy = Falling; held.grip = StaticVoidWalk.Spent; }
