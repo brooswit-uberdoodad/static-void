@@ -304,6 +304,19 @@ for (let i=0;i<18;i++) {
   assert.ok([...db.issued.iter()].filter(m=>m.at>0n).length<=40,'only so many spoils')
 }
 assert.equal([...db.issued.iter()].length,40); assert.equal(ground().length,41); assert.ok(item(kept),'what no NPC brought stays')
+// With the ground that full, whoever takes the oldest thing on it gets it: what
+// they held is laid down after, and clears away another.
+const oldest=()=>{
+  const {id}=[...db.issued.iter()].filter(m=>m.at>0n).sort((p,q)=>Number(p.at-q.at)||Number(p.id-q.id))[0]
+  db.item.id.update({...item(id),def:'handaxe',x:3,z:3}); return id
+}
+due('tide',clock); run(0.1); due('tide',never())
+const swapper=living().find(n=>held(n)==='mace'||held(n)==='sword'), top=oldest()
+place(swapper,3,4); npcTakes(swapper,top,'kit0.mainHand')
+assert.equal(item(top)?.owner,'npc:'+swapper.key); assert.equal(held(swapper),'handaxe')
+assert.equal([...db.issued.iter()].filter(m=>m.at>0n).length,40,'one up, one down')
+const next=oldest(); peace(); put(a,3,2); api.pickUp(a,{itemId:next}); assert.equal(item(next)?.owner,hex(a),'a player too')
+assert.ok(item(kept))
 for (const p of [a,b]) api.leave(p)
 const c=client(id('C')); c.timestamp.microsSinceUnixEpoch=clock
 api.joinRoom(c,{roomId:'alpha',intent:'host'})

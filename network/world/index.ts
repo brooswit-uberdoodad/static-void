@@ -1666,11 +1666,13 @@ function take(ctx:Context, c:Actor, id:bigint, to:string|undefined, scene:Scene)
   const after = [...now.filter(i=>!out.includes(i)), {id, def:it.def, slot}];
   if (to !== undefined && c.identity && takesHands(ctx, c.identity, after)) return;
   const was = readied(ctx, c);
-  for (const o of out) lay(ctx, o.id, c.roomId, spot(c));
+  // Theirs before what it replaces is laid down: laying makes room on a full
+  // ground by taking the oldest thing off it, and that could be this one.
   ctx.db.item.id.update({...it, owner, slot, scope:scopeFor(owner, slot, c.roomId)});
   const mark = ctx.db.issued.id.find(id);
   if (mark && c.kind === 'player') ctx.db.issued.id.delete(id);
   else if (mark) ctx.db.issued.id.update({...mark, at:0n});
+  for (const o of out) lay(ctx, o.id, c.roomId, spot(c));
   rearmed(ctx, c, was);
 }
 
