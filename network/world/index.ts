@@ -2702,11 +2702,12 @@ const arrowKind:ShotKind = {
 };
 // What it leaves is a shot too, one that stays where it is until it is spent, so
 // the room draws it and clears it away like any other. The one before it from
-// the same hands ends, so nobody stacks them.
+// the same hands in the same room ends, so nobody stacks them.
 function leaveBehind(ctx:Context, shot:Projectile, side:Side, {id:_, ...row}:Left, origin:Vec) {
   const {roomId, owner} = shot, now = ctx.timestamp.microsSinceUnixEpoch;
   for (const o of [...ctx.db.left.iter()]) {
-    const f = o.nextAt && o.kind === row.kind && ctx.db.shotBy.id.find(o.id)?.who === side.key && ctx.db.flight.id.find(o.id);
+    const f = o.nextAt && o.kind === row.kind && ctx.db.shotBy.id.find(o.id)?.who === side.key &&
+      ctx.db.projectile.id.find(o.id)?.roomId === roomId && ctx.db.flight.id.find(o.id);
     if (f && f.launchedAt + f.end > now) ctx.db.flight.id.update({...f, end:now > f.launchedAt ? now - f.launchedAt : 1n});
   }
   const id = launchShot(ctx, {roomId, owner, kind:row.kind, origin, velocity:{x:0, y:0, z:0}, gravity:0,

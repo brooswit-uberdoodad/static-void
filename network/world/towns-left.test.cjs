@@ -1,7 +1,7 @@
 // What a shot leaves where it stops (arrow.ts leaves): it lies on the floor for
 // a while and hurts, time after time, whoever the shot could have hit and is
 // near it with no wall between. The same by a player's shot or a town caster's;
-// a new one from the same hands ends the last; and nothing is left of any.
+// a new one from the same hands in the same room ends the last; and nothing is left of any.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-left.test.cjs
 'use strict'
 const assert = require('node:assert/strict')
@@ -95,5 +95,16 @@ for (const [name, shoot, by] of [['player', byPlayer, player], ['npc', byCaster,
   db.npcBody.key.update({...body(caster), readyAt: 0n}); api.inside.perform(a, characterOf(a, 'npc:' + caster.key), {act: 'shoot', ...level}, sceneOf(a, 'alpha', true)); put(second, o.x + 1, o.z - 1, y)
   run(5); assert.deepEqual(health(foe, second), [20, 16], 'only this side of the wall')
 }
-clear()
+{ // One in each room: cast in alpha, leave, host beta and cast there, and alpha's lies its whole time; a second in beta ends only beta's.
+  side(player, ''); clear(); byPlayer(); run(1); const [m] = lying(), ends = p => db.flight.id.find(p.id).end; assert.equal(ends(m), 4_000_000n)
+  const was = db.item.id.find(wand); api.leave(a); api.joinRoom(a, {roomId: 'beta', intent: 'host'})
+  const other = was && db.item.insert({...was, id: 0n, roomId: 'beta', owner: '', slot: '', scope: 'beta', x: db.motion.identity.find(a.sender).x, z: db.motion.identity.find(a.sender).z}).id
+  api.pickUp(a, {itemId: other}); api.moveItem(a, {itemId: other, to: 'kit0.mainHand'}); api.setDrawn(a, {drawn: true})
+  const beta = seconds => { for (let i = 0; i < seconds * 20; i++) { clock += 50_000n; a.timestamp.microsSinceUnixEpoch = clock; const c = db.shotClock.roomId.find('beta'); if (c) api.shotTurn(timer(clock), {clock: c}) } }
+  const there = () => lying().filter(p => p.roomId === 'beta')
+  byPlayer(); beta(1); const [first] = there(); assert.ok(first, 'one in beta too'); assert.equal(ends(m), 4_000_000n, "alpha's is left alone")
+  beta(0.5); byPlayer(); beta(1); assert.equal(there().filter(p => !p.stopped).length, 1, 'still one at a time in beta'); assert.ok(!there().some(p => p.id === first.id && !p.stopped))
+  assert.equal(ends(m), 4_000_000n); beta(6); assert.equal(there().length, 0); run(1); assert.equal(lying().length, 0)
+}
+assert.deepEqual([db.projectile.count(), db.left.count(), db.flight.count(), db.shotBy.count()], [0, 0, 0, 0])
 console.log('PASS left')

@@ -1060,7 +1060,7 @@ everybody the shot itself could have hit who is then within `radius` cells (up t
 with no wall between, by a burst's own rules: so one of the shooter's own may stand in
 it, and whoever steps out in time is not hurt. It is the shooter's doing even after
 they have gone, but rolls no reaction, so nobody is held in it by flinching. A new one of the
-same kind from the same hands ends the last, so they don't add up. To a client it is
+same kind from the same hands in the same room ends the last, so they don't add up. To a client it is
 one more row of `projectiles_in_my_room`, of its own `kind`, half a cell over the
 floor, with no velocity and `until` the time it stays; so a game draws it with
 `StaticVoidShots.CreateShot` as it does its shots. A town's caster needs nothing but the
