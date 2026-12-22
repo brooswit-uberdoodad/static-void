@@ -65,6 +65,21 @@ export interface TownUnit {
 export interface CalledUnit extends Pick<TownUnit, 'creature' | 'label' | 'equipment' | 'health' | 'pace' | 'rest'> {
   stays: number;         // seconds
 }
+/** What a town learns for good, once and paid for, at a building of its own:
+ * everybody it is for is better for it from then on, those there already too. */
+export interface Study {
+  name: string;
+  label?: string;
+  at: string;            // the building it is learnt at, one at a time
+  needs?: string[];      // other buildings it takes
+  after?: string;        // a study before it on the list that comes first
+  cost: Price;
+  seconds: number;
+  units: string[];       // who it is for: units of the town's, or ones they call
+  health?: number;       // so much more of it
+  pace?: number;         // added to theirs, which stays 1 at most
+  rest?: number;         // seconds less between attacks
+}
 export interface TownDef {
   name: string;          // its faction
   label?: string;
@@ -72,6 +87,7 @@ export interface TownDef {
   paint?: Record<string, number>; // object id to the object it uses instead: its own look
   units: TownUnit[];
   called?: CalledUnit[];
+  studies?: Study[];     // in the order it goes about them
 }
 export interface TownsDef {
   tilesets: Record<string, MasonSet>;
@@ -127,6 +143,16 @@ const side = (s: number, turns: number) => (s + 3 * turns) & 3;
 const whole = (n: unknown, min: number, max: number): n is number =>
   Number.isInteger(n) && (n as number) >= min && (n as number) <= max;
 const named = (n: unknown) => typeof n === 'string' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(n);
+
+/** One of a town's people with what these studies give them. */
+export function studied<U extends Pick<TownUnit, 'creature' | 'health' | 'pace' | 'rest'>>(u: U, studies: readonly Study[]): U {
+  const mine = studies.filter(s => s.units.includes(u.creature));
+  if (!mine.length) return u;
+  const sum = (of: 'health' | 'pace' | 'rest') => mine.reduce((n, s) => n + (s[of] ?? 0), 0);
+  // To the thousandth, so that tenths add up to what they look like.
+  const exact = (n: number) => Math.round(n * 1000) / 1000;
+  return {...u, health: (u.health ?? 1) + sum('health'), pace: exact((u.pace ?? 1) + sum('pace')), rest: exact((u.rest ?? 0) - sum('rest'))};
+}
 
 /** Check the world pack's towns once, as the module loads. flat: a flat catalog object that blocks the way. */
 export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeOf: ShapeOf, flat: (id: number) => boolean): void {
@@ -236,6 +262,25 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
         fail(u.creature + ' rides needs pace 1..2 in quarters and tall ' + BODY + '..2.9 cells, or it would not fit a door');
       if (u.rides && u.role === 'worker') fail(u.creature + ' rides, and a worker needs both hands and every ladder');
       if (!((u.scavenge ?? 0) >= 0 && (u.scavenge ?? 0) <= maxScavenge)) fail(u.creature + ' scavenge must be 0..' + maxScavenge + ' cells');
+    }
+    if (t.studies !== undefined && (!Array.isArray(t.studies) || t.studies.length > 32)) fail(t.name + ' studies must list up to 32');
+    const learnt = new Set<string>(), all: Pick<TownUnit, 'creature' | 'health' | 'pace' | 'rest'>[] = [...t.units, ...called];
+    for (const s of t.studies ?? []) {
+      const what = t.name + ' study ' + s?.name;
+      if (!named(s?.name) || learnt.has(s.name)) fail(what + ' needs a name of its own');
+      if (s.after !== undefined && !learnt.has(s.after)) fail(what + ' comes after ' + s.after + ', which is not on the list before it');
+      learnt.add(s.name);
+      for (const n of [s.at, ...s.needs ?? []]) if (!buildings[n]) fail(what + ' needs a missing building ' + n);
+      if (!(s.seconds >= 0 && s.seconds <= 3600)) fail(what + ' seconds must be 0..3600');
+      price(s.cost, what);
+      if (!Array.isArray(s.units) || !s.units.length || new Set(s.units).size !== s.units.length || !s.units.every(n => all.some(u => u.creature === n)))
+        fail(what + ' must be for units of the town');
+      if (!whole(s.health ?? 0, 0, 1000) || !((s.pace ?? 0) >= 0 && (s.pace ?? 0) <= 1) || !((s.rest ?? 0) >= 0 && (s.rest ?? 0) <= 60)) fail(what + ' health, pace or rest');
+      if (!s.health && !s.pace && !s.rest) fail(what + ' changes nothing');
+    }
+    for (const u of all) {
+      const best = studied(u, t.studies ?? []);
+      if (best.pace! > 1 || best.rest! < 0) fail(u.creature + ' would walk faster than 1 or rest less than 0 with all its studies');
     }
   }
 }

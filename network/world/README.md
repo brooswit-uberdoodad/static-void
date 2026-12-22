@@ -1065,6 +1065,17 @@ nothing is made. Both trades stop while the building is mostly knocked down, as
 does the training of units that need it. One already paid for waits, and comes
 once the building they learn in and all they need stand again, for nothing more.
 
+**Studies.** A town's `studies` list what it learns for good: each `at` a building
+of its own, with a `cost`, `seconds`, the `units` it is for (called ones too), and
+what it gives them: more `health`, a quicker `pace`, less `rest` between attacks.
+`needs` names other buildings and `after` a study that comes first. The town goes
+down the list by itself, one at a time at each building, paid from what is put by
+for soldiers and, while there is room for more of those, only if the next can still
+be paid. It waits while the building is mostly knocked down. Everybody it is for is
+better for it at once, whoever comes later too, and it stays when the building
+falls. What a town knows is kept in `training`, so there is no new table; studies
+added to a pack later are taken up by the towns a room has.
+
 Gear in a town lies on the ground floor, where it is drawn. A player or a
 townsperson takes it from beside it, not through a wall or a floor: the line from
 their chest to it must be clear of blocks, bar those of its own cell.
@@ -1144,7 +1155,9 @@ ground and at a wall.
 buildings from a distance and never touch their own, the rival's workers put every
 block back, and a player's stone breaks a wall where an arrow does nothing.
 `towns-called.test.cjs` sends callers out with a raid: what they call stands beside them,
-fights, is never more than it may be, and goes when its time is up. Not here yet:
+fights, is never more than it may be, and goes when its time is up.
+`towns-studies.test.cjs` follows every coin while both towns learn all there is, knocks
+a smith down in between, and times the same fighters before and after. Not here yet:
 nobody wins the war for good.
 
 ### Coast to summit: sea, mountains and distant land
