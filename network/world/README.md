@@ -744,6 +744,8 @@ build. The pack never carries code; the generators stay in the engine.
 * `terrain`: amplitude and scale of the seeded gradient field. With a
   `profile` some or all seeds get a landscape instead
   ([Coast to summit](#coast-to-summit-sea-mountains-and-distant-land)).
+  `steep` makes ground too steep to stand on
+  ([Steep ground](#steep-ground)); without it people walk up anything.
 * `spawn.clear`: no root structure comes within this many cells of the
   origin, so players always start on open ground.
 * `structures`: placement rules (`root`, `radius`, `oneIn`, height and slope
@@ -1566,6 +1568,43 @@ deposit appears walks out of it. What is left in a deposit is kept in `growth`, 
 `towns-gather.test.cjs` starts both towns on both coast worlds with one resident and none of any of it, and
 sees them dig, smelt, and only then train guards and soldiers and learn what takes gems, with
 every tick accounting for all seven resources. `towns-gather-upgrade.test.cjs` turns it on in saved towns.
+
+### Steep ground
+
+`"terrain": {…, "steep": 1.2}` says how much the ground may rise over one cell
+before nobody can stand on it: 1 is 45 degrees, 1.2 about 50 (0.5 to 8). It is
+one rule for players and NPCs, in the same ticks they already walk by
+(`walk.ts` `Slopes`, `downhill`, `bars`):
+
+* **Nobody goes up it.** Where either of two cells is too steep, a walker's
+  middle only crosses to lower ground, or off a slope's foot onto level ground.
+  That holds walking, sprinting, jumping, for a push from a hit and for the
+  cardinal step, so there is no hopping up a cliff.
+* **Whoever is on it slides down**, at walking speed and with no key held. Keys
+  steer at half strength; there is no jumping or climbing until they are off. An
+  NPC slides before it does anything else on its turn. A cell with no way down
+  (a wall across the slope, the bottom of a hollow) holds them, and lets them
+  leave by any side.
+* **No route goes over it** (`nav.ts` `Ground.slopes`), but for the way down
+  from it, and nobody is placed on it: joins, waves and what a town sends out
+  take the nearest ground that is level enough.
+* **What was levelled is level**: ground under a `flatten`, a tower, a town's
+  blocks or a stump is never steep.
+
+The steepness of a cell is its own corner's height against those one cell east
+and north, from the chunk's `heights`. Payloads carry the number as `steep`
+right after `seed`, and the client works out the same cells from it
+(`StreamedWorld.Slope`) and predicts the slide with the same arithmetic
+(`StaticVoidWalk`, checked tick for tick by `tools/world/WalkParity.cs`).
+Without `steep` the payloads and the walking are what they were. Publishing it over
+rooms in use makes their chunks again on the same ground; whoever stands on a slope
+then slides off it, and whoever comes back to one is put beside it.
+
+Choose the number on the game's own worlds: a low one can cut a valley off, or
+leave a hollow that everything slides back into. Measure that every place
+people must get to is reached, and left again.
+
+`NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/slope.test.cjs [CASES_OUT]`
 
 ### Coast to summit: sea, mountains and distant land
 

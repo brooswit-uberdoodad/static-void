@@ -11,8 +11,8 @@
 // steer() turns the path back into that input one tick at a time. Nothing here
 // moves anybody: a path is only ever walked by walk.ts, so a wrong path gets a
 // character stuck and replanned, never through a wall. Pure and deterministic.
-import {BODY, DUCK, HOLD, INPUT_SCALE, JUMP, STEP, STEP_DOWN, STEP_UP, clinging, footing, topOf,
-  type Columns, type Solid, type Span, type Walker} from './walk';
+import {BODY, DUCK, HOLD, INPUT_SCALE, JUMP, STEP, STEP_DOWN, STEP_UP, bars, clinging, footing, sheer, topOf,
+  type Columns, type Slopes, type Solid, type Span, type Walker} from './walk';
 
 export type Node = {x: number, z: number, y: number};
 export type Move = 'walk' | 'jump' | 'climb' | 'drop';
@@ -21,6 +21,7 @@ export type Leg = Node & {move: Move};
 export interface Ground {
   columns: Columns;
   solid: Solid;
+  slopes?: Slopes;   // where the ground can be too steep: no way goes over it, but for one off it
 }
 export interface Search {
   inside?: (x: number, z: number) => boolean; // cells the search may use
@@ -58,10 +59,13 @@ function visitFrom(g: Ground, n: Node, hands: boolean, visit: (x: number, z: num
   const here = g.columns(n.x, n.z);
   const on = here && footing(here, n.y, n.x, n.z);
   if (on && on.at === -2) return;
-  const flat = [false, false, false, false];
+  const flat = [false, false, false, false], {slopes} = g;
+  // Nobody sets foot on a slope. One who is on it already may go down it.
+  const slid = !!slopes && sheer(slopes, g.columns, n.x, n.z);
   way.forEach(([dx, dz], s) => {
     const x = n.x + dx, z = n.z + dz;
     if (g.solid(x, z)) return;
+    if (slopes && ((!slid && sheer(slopes, g.columns, x, z)) || bars(slopes, g.columns, g.solid, n.y, n.x, n.z, x, z))) return;
     const there = g.columns(x, z);
     // Walking: this surface at the shared edge, onto theirs, then to their middle.
     if (!there) {
@@ -106,6 +110,7 @@ function visitFrom(g: Ground, n: Node, hands: boolean, visit: (x: number, z: num
   for (const a of [0, 1]) for (const b of [2, 3]) if (flat[a] && flat[b]) {
     const x = n.x + way[a][0], z = n.z + way[b][1], y = standAt(g, x, z, n.y);
     const there = g.columns(x, z);
+    if (slopes && (slid || sheer(slopes, g.columns, x, z))) continue;
     if (y !== undefined && !!there === !!here && (!here || Math.abs(y - n.y) < 0.01)) visit(x, z, y, 'walk');
   }
 }

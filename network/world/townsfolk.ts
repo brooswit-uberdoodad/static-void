@@ -775,7 +775,7 @@ export function townsfolk(h: Hooks) {
     const due = alive.filter(f => now >= f.nextAt), ready = rows.filter(t => now >= t.nextAt);
     if (!due.length && !ready.length) return;
     const people = h.charactersIn(ctx, roomId).filter(c => c.health);
-    const t: Turn = {ctx, roomId, now, seed, scene, ground: {columns: scene.columns, solid: scene.solid}, here: townsIn(ctx, roomId, seed), people,
+    const t: Turn = {ctx, roomId, now, seed, scene, ground: {columns: scene.columns, solid: scene.solid, slopes: scene.slopes}, here: townsIn(ctx, roomId, seed), people,
       watchers: people.filter(c => c.kind === 'player'), folk: alive, spent: {looked: 0}, opened: false, foes: new Map(), hurt: new Map(), works: new Map(), watch: new Map(), calls: new Map()};
     for (const town of ready) manage(t, town);
     // The town may just have called them out or home: go by what stands now.
@@ -1217,7 +1217,7 @@ export function townsfolk(h: Hooks) {
     if (!def || b.vy || b.grip || calledBy(ctx, f) >= calls!.most) return undefined;
     const graves = calls!.fallen ? fallenBy(ctx, c.roomId, b, calls!.fallen) : undefined;
     if (graves && !graves.length) return undefined;
-    const ground: Ground = {columns: scene.columns, solid: scene.solid}, feud = h.feudIn(ctx, c.roomId);
+    const ground: Ground = {columns: scene.columns, solid: scene.solid, slopes: scene.slopes}, feud = h.feudIn(ctx, c.roomId);
     // Feet by the heights of the world, as targets have them: a body's own y counts from the ground where the land has no blocks.
     const feet = (p: Node) => h.targetOf(scene.world, {...c, ...p, body: {...b, ...p}}).y, me = h.targetOf(scene.world, c);
     const alive = h.charactersIn(ctx, c.roomId).filter(o => o.health), taken = alive.map(o => h.targetOf(scene.world, o));
@@ -1674,7 +1674,7 @@ export function townsfolk(h: Hooks) {
       const hit = over.blockAt(x, y, z);
       return hit?.work.startsWith(town.key + '/') ? hit : undefined;
     };
-    const ghost: Ground = {solid: t.ground.solid, columns: (x, z) => {
+    const ghost: Ground = {...t.ground, columns: (x, z) => {
       const col = t.ground.columns(x, z);
       return col && {...col, spans: col.spans.filter(s => s.lo < from.y - 0.01 || s.lo >= from.y + BODY || !mine(x, (s.lo + s.hi) / 2, z))};
     }};

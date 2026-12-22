@@ -209,9 +209,10 @@ namespace StaticVoid
                 if (moving && !duck && session.CanSprint && !StaticVoidWalk.Clinging(grip) &&
                     (Input.GetKey(sprintKey) || Input.GetKey(sprintKeyAlt))) act |= StaticVoidWalk.Sprint;
                 // A tick is sent to move, to jump, to crouch or stand, and
-                // for every tick in the air, mantling, climbing or hanging.
+                // for every tick in the air, mantling, climbing or hanging, or
+                // sliding down ground too steep to stand on.
                 var clinging = StaticVoidWalk.Clinging(grip);
-                var needed = moving || vy != 0 || clinging || (act & StaticVoidWalk.Jump) != 0 || duck != crouch;
+                var needed = moving || vy != 0 || clinging || (act & StaticVoidWalk.Jump) != 0 || duck != crouch || Slipping();
                 if (!session.IsConnected || pending.Count >= MaxPending || Downed() || !needed) continue;
                 var sent = new Sent { sequence = nextSequence++, mx = mx, mz = mz, act = act,
                     walked = act == 0 && !crouch && vy == 0 && !clinging && moving };
@@ -243,6 +244,7 @@ namespace StaticVoid
         {
             var world = session.world;
             Func<int, int, WalkColumn> columns = world != null ? (Func<int, int, WalkColumn>)world.Column : NoColumn;
+            var slopes = world != null && world.HasSlopes ? (Func<int, int, WalkGrade>)world.Slope : null;
             var from = new StaticVoidBodies.Walker { x = px, z = pz, y = py, vy = pvy, crouch = pc, grip = pg };
             var next = StaticVoidBodies.Among(from, sent.mx, sent.mz, sent.act, (mx, mz, act) =>
             {
@@ -251,13 +253,23 @@ namespace StaticVoid
                 {
                     if (world == null) { StaticVoidWalk.Slide(ref w.x, ref w.z, mx, mz, Solid); w.y = 0; return w; }
                     w.y = StaticVoidWalk.Reseat(columns, w.x, w.z, w.y);
-                    StaticVoidWalk.Climb(ref w.x, ref w.z, ref w.y, mx, mz, Solid, columns);
+                    StaticVoidWalk.Climb(ref w.x, ref w.z, ref w.y, mx, mz, Solid, columns, slopes: slopes);
                     return w;
                 }
-                StaticVoidWalk.Move(ref w.x, ref w.z, ref w.y, ref w.vy, ref w.crouch, ref w.grip, mx, mz, act, Solid, columns, session.HandsFree, session.SprintStep);
+                StaticVoidWalk.Move(ref w.x, ref w.z, ref w.y, ref w.vy, ref w.crouch, ref w.grip, mx, mz, act, Solid, columns, session.HandsFree, session.SprintStep, slopes);
                 return w;
             }, others, columns, session.SprintStep);
             px = next.x; pz = next.z; py = next.y; pvy = next.vy; pc = next.crouch; pg = next.grip;
+        }
+
+        // Whether the ground under the player gives way: standing on a slope that
+        // slides them even with no key held.
+        private bool Slipping()
+        {
+            var world = session.world;
+            double dx, dz;
+            return world != null && world.HasSlopes && vy == 0 && !StaticVoidWalk.Clinging(grip) &&
+                StaticVoidWalk.Downhill(world.Slope, world.Column, Solid, StaticVoidWalk.CellOf(x), StaticVoidWalk.CellOf(z), out dx, out dz);
         }
 
         private static WalkColumn NoColumn(int cellX, int cellZ) { return null; }

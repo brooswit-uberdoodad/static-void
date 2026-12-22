@@ -142,6 +142,67 @@ export function settle(columns:Columns, fromX:number, fromZ:number, f:number, x:
 /** The cell a position stands in: cells are centred on whole numbers. */
 export function cellOf(v:number) { return Math.floor(v + 0.5); }
 
+// Steep ground. A game may set how steep its ground can be before nobody can
+// stand on it (pack.ts terrain.steep, a rise over a run); without one there are
+// no Slopes and everything here walks as before. A walker is always in the cell
+// under its centre, so that is what the rule goes by: its footprint may lean
+// over a slope as it leans over nothing else, and never wedges on one.
+// Between two cells where either is steep, a walker only goes down, or off a
+// slope's foot onto level ground no higher: walking or in the air, so a jump
+// gains nothing on a slope either. Standing on a steep
+// cell it slides down it, whatever it is doing: input only steers, half as
+// strongly, and it can't jump until it is off. The ground of a tower or a
+// town, and a stump, is level and has its own surfaces, so it is never steep.
+/** The ground at a cell: its height, and whether it is too steep to stand on.
+ * undefined: not known (its chunk isn't loaded, which holds a walker anyway). */
+export type Grade = {y:number, steep:boolean} | undefined;
+export type Slopes = (x:number, z:number) => Grade;
+const FLAT:Columns = () => undefined;
+
+/** Whether a cell is open ground too steep to stand on. */
+export function sheer(slopes:Slopes, columns:Columns, k:number, j:number) {
+  return !!slopes(k, j)?.steep && !columns(k, j);
+}
+
+/** The way a steep cell slides, as a unit direction: toward the lower
+ * neighbours it could go to, the further down the more, and toward level
+ * ground as high as it is. undefined: this cell
+ * holds a walker, being level enough or the bottom of a pit. */
+export function downhill(slopes:Slopes, columns:Columns, solid:Solid, k:number, j:number):{x:number, z:number} | undefined {
+  if (!sheer(slopes, columns, k, j)) return undefined;
+  const y = slopes(k, j)!.y;
+  const drop = (a:number, b:number) => {
+    const g = slopes(a, b);
+    if (!g || g.y > y || (g.y === y && sheer(slopes, columns, a, b)) || solid(a, b) || !fits(columns, k, j, 0, a, b)) return 0;
+    return Math.max(y - g.y, EDGE);
+  };
+  const e = drop(k + 1, j), w = drop(k - 1, j), n = drop(k, j + 1), s = drop(k, j - 1);
+  const dx = e >= w ? e : -w, dz = n >= s ? n : -s;
+  const length = Math.sqrt(dx * dx + dz * dz);
+  return length === 0 ? undefined : {x:dx / length, z:dz / length};
+}
+
+/** Whether a slope keeps a walker in one cell, feet at f, out of the next. */
+export function bars(slopes:Slopes, columns:Columns, solid:Solid, f:number, k:number, j:number, k2:number, j2:number) {
+  if (k === k2 && j === j2) return false;
+  const a = slopes(k, j), b = slopes(k2, j2);
+  if (!a || !b || (!a.steep && !b.steep)) return false;
+  const on = columns(k, j), from = !!a.steep && !on;
+  if (!from && !(b.steep && !columns(k2, j2))) return false;
+  if (b.y < (on ? Math.max(a.y, f) : a.y) || (from && b.y === a.y && !sheer(slopes, columns, k2, j2))) return false;
+  // Out of a pit it may climb any way it can.
+  return !from || !!downhill(slopes, columns, solid, k, j);
+}
+
+// How far a walker gets along one axis before a slope bars its centre. x and z
+// are the ends of that move; along says which of them it is on.
+function reach(slopes:Slopes, columns:Columns, solid:Solid, f:number, x:number, z:number, nx:number, nz:number, along:'x' | 'z') {
+  const k = cellOf(nx), j = cellOf(nz), to = along === 'x' ? nx : nz;
+  if (!bars(slopes, columns, solid, f, cellOf(x), cellOf(z), k, j)) return to;
+  const from = along === 'x' ? x : z, c = along === 'x' ? k : j;
+  return to > from ? Math.max(from, c - 0.5 - EDGE) : Math.min(from, c + 0.5);
+}
+
 export function quantize(v:number) { return Math.floor(v * GRID + 0.5) / GRID; }
 
 /** Valid input: whole numbers, not both zero, each within the scale. */
@@ -177,15 +238,26 @@ export function slide(x:number, z:number, mx:number, mz:number, solid:Solid):Poi
 
 /** One tick of walking that also stands on cubes: y is the walker's feet (0
  * on open terrain), and a cell it can't step onto counts as solid. On open
- * terrain alone it moves exactly as slide(). */
-export function climb(x:number, z:number, y:number, mx:number, mz:number, solid:Solid, columns?:Columns, h = BODY, step = STEP):Point3 {
+ * terrain alone it moves exactly as slide(). With slopes, ground too steep to
+ * stand on is only gone down, and slides whoever is on it. */
+export function climb(x:number, z:number, y:number, mx:number, mz:number, solid:Solid, columns?:Columns, h = BODY, step = STEP, slopes?:Slopes):Point3 {
   const length = Math.sqrt(mx * mx + mz * mz);
-  if (length === 0) return {x, z, y};
-  const scale = step / Math.max(length, INPUT_SCALE);
+  const down = slopes && downhill(slopes, columns ?? FLAT, solid, cellOf(x), cellOf(z));
+  if (length === 0 && !down) return {x, z, y};
+  let scale = step / Math.max(length, INPUT_SCALE), dx = mx * scale, dz = mz * scale;
+  if (down) {
+    // Always a whole step, so it is never further than a walk.
+    scale = STEP / 2 / Math.max(length, INPUT_SCALE);
+    dx = down.x * STEP + mx * scale; dz = down.z * STEP + mz * scale;
+    const slid = STEP / Math.sqrt(dx * dx + dz * dz);
+    dx *= slid; dz *= slid;
+  }
   const xs:Solid = columns ? (k, j) => solid(k, j) || !fits(columns, x, z, y, k, j, h) : solid;
-  const nx = axis(x, z, mx * scale, xs);
+  let nx = axis(x, z, dx, xs);
+  if (slopes) nx = reach(slopes, columns ?? FLAT, solid, y, x, z, nx, z, 'x');
   const zs:Solid = columns ? (a, c) => solid(c, a) || !fits(columns, nx, z, y, c, a, h) : (a, c) => solid(c, a);
-  const nz = axis(z, nx, mz * scale, zs);
+  let nz = axis(z, nx, dz, zs);
+  if (slopes) nz = reach(slopes, columns ?? FLAT, solid, y, nx, z, nx, nz, 'z');
   const qx = quantize(nx), qz = quantize(nz);
   return {x:qx, z:qz, y:columns ? settle(columns, x, z, y, qx, qz, h) : y};
 }
@@ -340,7 +412,7 @@ function around(columns:Columns, x:number, z:number, f:number, h:number) {
 
 // Across while airborne: a cell blocks if it is solid or the body at f
 // would overlap it.
-function airAxis(columns:Columns, x:number, z:number, f:number, h:number, dx:number, dz:number, solid:Solid):Point {
+function airAxis(columns:Columns, x:number, z:number, f:number, h:number, dx:number, dz:number, solid:Solid, slopes?:Slopes):Point {
   const blocks = (k:number, j:number, px:number, pz:number) => {
     if (solid(k, j)) return true;
     const centre = columns(cellOf(px), cellOf(pz)), col = columns(k, j);
@@ -350,8 +422,10 @@ function airAxis(columns:Columns, x:number, z:number, f:number, h:number, dx:num
     if (col) for (const s of col.spans) if (s.lo + shift < f + h && topOf(s, tx, tz) + shift > f) return true;
     return false;
   };
-  const nx = axis(x, z, dx, (k, j) => blocks(k, j, x, z));
-  const nz = axis(z, nx, dz, (a, c) => blocks(c, a, nx, z));
+  let nx = axis(x, z, dx, (k, j) => blocks(k, j, x, z));
+  if (slopes) nx = reach(slopes, columns, solid, f, x, z, nx, z, 'x');
+  let nz = axis(z, nx, dz, (a, c) => blocks(c, a, nx, z));
+  if (slopes) nz = reach(slopes, columns, solid, f, nx, z, nx, nz, 'z');
   return {x:quantize(nx), z:quantize(nz)};
 }
 
@@ -519,8 +593,9 @@ function clamber(columns:Columns, x:number, z:number, y:number, d:number, solid:
 /** One tick of walking, jumping and crouching (stepIntent). On a surface it
  * walks as climb() does, with the body's height and speed. A jump, or a
  * walker left with nothing under it, moves under gravity until it lands.
- * sprint: how far a SPRINT tick goes, in cells; 0 for a game without one. */
-export function move(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:Columns, hands = true, sprint = 0):Walker {
+ * sprint: how far a SPRINT tick goes, in cells; 0 for a game without one.
+ * slopes: the ground's, in a game with ground too steep to stand on. */
+export function move(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:Columns, hands = true, sprint = 0, slopes?:Slopes):Walker {
   let {x, z, y, vy, crouch} = w;
   let grip = w.grip ?? 0;
   if (hanging(grip)) return hang(columns, x, z, y, grip - HANG, act, solid, crouch, hands);
@@ -561,25 +636,27 @@ export function move(w:Walker, mx:number, mz:number, act:number, solid:Solid, co
     const near = around(columns, x, z, y, h);
     if (near.hit || near.floor < y - STEP_DOWN) y = reseat(columns, x, z, y, h);
   }
+  // Sliding down a slope, the feet have nothing to push off from.
+  const slips = !air && !!slopes && !!downhill(slopes, columns, solid, cellOf(x), cellOf(z));
   // Pushing into a tagged face with jump held: climb it.
-  if (!air && grip === 0 && (act & HOLD) && !crouch && hands) {
+  if (!air && !slips && grip === 0 && (act & HOLD) && !crouch && hands) {
     const d = toward(columns, x, z, y, mx, mz);
     if (d) return clamber(columns, x, z, y, d, solid, crouch);
   }
-  if (!air && (act & JUMP) && !crouch) { air = true; vy = JUMP_SPEED; }
+  if (!air && !slips && (act & JUMP) && !crouch) { air = true; vy = JUMP_SPEED; }
   if (!air) {
-    const next = climb(x, z, y, mx, mz, solid, columns, h, step);
+    const next = climb(x, z, y, mx, mz, solid, columns, h, step, slopes);
     return {x:next.x, z:next.z, y:next.y, vy:0, crouch, grip:0};
   }
   // In the air: across at the height it was at, then up or down.
   const length = Math.sqrt(mx * mx + mz * mz);
   if (length > 0) {
     const scale = step / Math.max(length, INPUT_SCALE);
-    const next = airAxis(columns, x, z, y, h, mx * scale, mz * scale, solid);
+    const next = airAxis(columns, x, z, y, h, mx * scale, mz * scale, solid, slopes);
     // Pushing into a wall with jump held: mantle, once per time in the air.
-    const short = (v:number, to:number) => Math.abs(v - to) > 2 * EDGE;
-    const d = mx !== 0 && short(next.x, x + mx * scale) ? (mx > 0 ? 1 : 2)
-      : mz !== 0 && short(next.z, z + mz * scale) ? (mz > 0 ? 3 : 4) : 0;
+    const stopped = (v:number, to:number) => Math.abs(v - to) > 2 * EDGE;
+    const d = mx !== 0 && stopped(next.x, x + mx * scale) ? (mx > 0 ? 1 : 2)
+      : mz !== 0 && stopped(next.z, z + mz * scale) ? (mz > 0 ? 3 : 4) : 0;
     if (d && grip === 0 && (act & HOLD) && !crouch && hands) {
       const from = reframe(columns, x, z, next.x, next.z, y);
       if (surface(columns, next.x, next.z, from, BODY, d) !== undefined) return clamber(columns, next.x, next.z, from, d, solid, crouch);
