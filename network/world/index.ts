@@ -12,7 +12,7 @@ import {farTiles, farKey, farReach, centreOf, viewCells, takeTurns} from './hori
 import {townsfolk, overlayOf, strokes} from './townsfolk';
 import {atWar} from './towns';
 import {resident, type SpawnRow, type Stance} from './spawns';
-import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, canWalk, spot} from './character';
+import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, mayMend, canWalk, spot} from './character';
 import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, reachOf, wayTo, openNear, type Reach} from './camps';
 import {climb, move, cellOf, validInput, validAct, refill, held, reseat, floors, clinging, heightOf, BODY, INPUT_SCALE, STEP, TICK_MICROS, BUDGET_MICROS, type Columns} from './walk';
 import {type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade} from './items';
@@ -319,6 +319,8 @@ const camp = table({name:'camp', public:false}, {
 const campClock = table({name:'camp_clock', public:false}, {
   scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
 });
+// What a shot that mends gives back (arrow.ts mends), by its projectile row.
+const balm = table({name:'balm', public:false}, {id:t.u64().primaryKey(), mends:t.u32()});
 // Whom each shot is from, by its projectile row, so it lands as theirs even
 // once they have gone (character.ts Side): their key, faction and whether it
 // spares neutrals. An NPC's shot has the database itself as its projectile
@@ -489,7 +491,7 @@ const folk = table({name:'folk', public:false}, {
 const route = table({name:'route', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), legs:t.string()
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 type Equipped = {loadout:number, equipment:string, manualEquipment:boolean};
@@ -1696,9 +1698,10 @@ function shoot(ctx:Context, c:Actor, ax:number, ay:number, az:number, world:Retu
   const shot = shotFrom(c, hand), aim = aimOf(ax, ay, az);
   if (!c.health || !shot || !aim || now < c.readyAt || !c.body) return;
   if (shot.cooldownMicros > 0n) delay(ctx, c, now + shot.cooldownMicros);
-  launchShot(ctx, {roomId:c.roomId, owner:ownerOf(ctx, c), kind:shot.kind, origin:muzzle(c.body, aim, world),
+  const id = launchShot(ctx, {roomId:c.roomId, owner:ownerOf(ctx, c), kind:shot.kind, origin:muzzle(c.body, aim, world),
     velocity:{x:aim.x*shot.speed, y:aim.y*shot.speed, z:aim.z*shot.speed}, gravity:shot.gravity,
     end:micros(flightTime(shot)), until:0n, pierce:shot.pierce, damage:shot.damage, impact:shot.impact}, c);
+  if (shot.mends) ctx.db.balm.insert({id, mends:shot.mends});
   if (!c.identity) showAttack(ctx, c, hand.shoots!, 'shot', 0);
 }
 const muzzle = (b:Body, aim:Vec, world:ReturnType<typeof arrowWorld>):Vec =>
@@ -1736,6 +1739,18 @@ function hitCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy) {
   fallen(ctx, c, by.who);
   if (c.kind === 'npc') spill(ctx, c);
 }
+
+// What a character has when nothing ails it: a player as they join, one of a
+// camp or a town as they came. Undefined for one nobody could say it of: the
+// creature, and an NPC that only stands at a post.
+function wholeOf(ctx:Context, c:Actor):number | undefined {
+  if (c.kind === 'player') return rules.initialPlayerHealth;
+  if (c.kind === 'creature') return;
+  const key = whoOf(c.key), camp = ctx.db.campUnit.key.find(key);
+  return camp ? unitOf(camp)?.health ?? 1 : people.wholeOf(ctx, key);
+}
+// Whether there is anything to mend: alive, and short of its health.
+const ails = (ctx:Context, c:Actor) => c.health > 0 && c.health < (wholeOf(ctx, c) ?? 0);
 
 // Move the whole room to the pack's next seed: new terrain and structures for
 // everyone in it, all back at the origin, and a fresh creature on the new ground.
@@ -2515,22 +2530,25 @@ function shotTargets(ctx:Context, roomId:string, by:Side, world:ReturnType<typeo
   return out;
 }
 
-// A bow's shot (projectile.ts kind): its shape is a point on a straight or
-// falling path (arrow.ts fly), meeting its targets (shotTargets) and stopping
-// in geometry (stuck) or when spent. A shooter who left while it flew still
+// A point on a straight or falling path (arrow.ts fly), meeting targets and
+// stopping in geometry (stuck) or when spent: how a bow's shot goes, and one
+// that mends.
+const pointShape = (shot:Projectile, world:ReturnType<typeof arrowWorld>, targets:Target[]) => (w:Window):Leg => {
+  // Pierce is counted by the shared lifecycle, so fly reports every target.
+  const leg = fly({x:shot.x, y:shot.y, z:shot.z}, {x:shot.vx, y:shot.vy, z:shot.vz}, shot.gravity,
+    seconds(w.from), seconds(w.to), seconds(w.end), world.solid, targets, w.skip, Infinity);
+  return {contacts:leg.hits,
+    stop:leg.stop === undefined ? undefined : {at:micros(leg.stop), reason:leg.reason!, stuck:leg.reason === 'wall'}};
+};
+
+// A bow's shot (projectile.ts kind), at whom its shooter may hurt
+// (shotTargets). A shooter who left while it flew still
 // has it land, with no counterattack against a missing player.
 const arrowKind:ShotKind = {
   turn(ctx, shot, f, world, g) {
     const {roomId} = shot;
     const side = sideOf(ctx, shot);
-    const targets = shotTargets(ctx, roomId, side, world);
-    const shape = (w:Window):Leg => {
-      // Pierce is counted by the shared lifecycle, so fly reports every target.
-      const leg = fly({x:shot.x, y:shot.y, z:shot.z}, {x:shot.vx, y:shot.vy, z:shot.vz}, shot.gravity,
-        seconds(w.from), seconds(w.to), seconds(w.end), world.solid, targets, w.skip, Infinity);
-      return {contacts:leg.hits,
-        stop:leg.stop === undefined ? undefined : {at:micros(leg.stop), reason:leg.reason!, stuck:leg.reason === 'wall'}};
-    };
+    const shape = pointShape(shot, world, shotTargets(ctx, roomId, side, world));
     const resolve = ({key}:Contact):Resolution => {
       const c = targetNamed(ctx, roomId, key);
       if (c?.health) hitCharacter(ctx, c, f.damage, g,
@@ -2541,8 +2559,29 @@ const arrowKind:ShotKind = {
   }
 };
 
+// A shot that mends (projectile.ts kind), by its balm row. It meets only those
+// its sender's side may mend (character.ts mayMend) who need it as it comes by,
+// and goes past everyone else, a foe as much as a friend with nothing wrong.
+const mendKind:ShotKind = {
+  turn(ctx, shot, _f, world) {
+    const row = ctx.db.balm.id.find(shot.id);
+    if (!row) return undefined;
+    const {roomId} = shot, side = sideOf(ctx, shot), feud = feudIn(ctx, roomId);
+    const targets = charactersIn(ctx, roomId).filter(c=>mayMend(side, c, feud) && ails(ctx, c))
+      .map(c=>({...targetOf(world, c), key:targetName(c.key)}));
+    const resolve = ({key}:Contact):Resolution => {
+      const c = targetNamed(ctx, roomId, key), whole = c && ails(ctx, c) ? wholeOf(ctx, c)! : 0;
+      if (!c || !whole) return 'passed';
+      saveHealth(ctx, c, Math.min(whole, c.health + row.mends));
+      return 'counted';
+    };
+    return {shape:pointShape(shot, world, targets), resolve};
+  },
+  forget:(ctx, id) => { ctx.db.balm.id.delete(id); }
+};
+
 // The first that claims a shot flies it.
-const shotKinds:ShotKind[] = [crescentKind, arrowKind];
+const shotKinds:ShotKind[] = [crescentKind, mendKind, arrowKind];
 
 // Fly every shot in a room up to now, and clear away the ones that stopped a
 // while ago. The clock stops when the room has none left.
@@ -2602,17 +2641,26 @@ const WALK_TICKS = Number(CAMP_TICK / TICK_MICROS);
 type Mind = NonNullable<ReturnType<Context['db']['campUnit']['key']['find']>>;
 const unitOf = (u:Mind) => camps.find(d=>d.name===u.camp)?.wave[u.kind];
 
-const releases = (equipment:string) => !!checkShot(rules.projectile?.({...origin, equipment}));
+// How whoever holds it fights, if at all. An AI keeps to its own way.
+const wayOf = (equipment:string):'shoots' | 'mends' | 'swings' | undefined => {
+  const shot = checkShot(rules.projectile?.({...origin, equipment}));
+  return shot ? shot.mends ? 'mends' : 'shoots' : !rules.sweepHit ? undefined : 'swings';
+};
+const inKit = (set:Record<string, string>) => hands(defs, Object.entries(set).map(([slot, def], i)=>({id:BigInt(i), def, slot})), npcStance).equipment;
 for (const c of camps) for (const u of c.wave) {
   const fail = (why:string):never => { throw Error('Camp ' + c.name + ': ' + u.creature + ' ' + why); };
-  if (!rules.sweepHit && !releases(u.equipment)) fail('needs the game\'s sweepHit, or equipment that shoots');
+  if (!wayOf(u.equipment) || wayOf(u.equipment) === 'mends') fail('needs the game\'s sweepHit, or equipment that shoots');
   for (const set of u.gear ?? []) {
     const worn = Object.entries(set).map(([slot, def], i)=>({id:BigInt(i), def, slot}));
     if (!itemsOn || !validLayout(defs, worn, armour, backpack)) fail('has gear that doesn\'t fit: ' + JSON.stringify(set));
     const {equipment} = hands(defs, worn, npcStance);
-    if (!equipment || (!rules.sweepHit && !releases(equipment))) fail('has gear with nothing to fight with in kit0.mainHand');
+    if (!equipment || !wayOf(equipment) || wayOf(equipment) === 'mends') fail('has gear with nothing to fight with in kit0.mainHand');
   }
 }
+
+for (const u of (towns?.towns ?? []).flatMap(t=>t.units)) for (const held of [u.equipment, ...(itemsOn ? u.gear ?? [] : []).map(inKit)])
+  if ((u.role === 'healer') !== (held !== undefined && wayOf(held) === 'mends'))
+    throw Error('Town unit ' + u.creature + (u.role === 'healer' ? ' is a healer and needs equipment whose shot mends' : ' is no healer, and its equipment mends'));
 
 for (const [name, b] of Object.entries(towns?.buildings ?? {})) for (const {item} of b.forges ?? [])
   if (!itemsOn || !defs[item]?.worth) throw Error('Town building ' + name + ' forges ' + item + ', which is no item anybody would trade up to');
@@ -2689,7 +2737,9 @@ const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, de
   idle:(ctx, key) => reactionOf(ctx, key) === 'normal' && !pendingAttack(ctx, key),
   prizes:(ctx, c, round, scene, theirs) => prizesFor(ctx, c, round, scene, theirs, 0n, true),
   wants:(ctx, c, item) => !!betterWith(ctx, c)(item),
-  shoots:(ctx, c) => shotFrom(c, handOf(ctx, c))?.range ?? 0,
+  shoots(ctx, c) { const shot = shotFrom(c, handOf(ctx, c)); return shot && !shot.mends ? shot.range : 0; },
+  mends(ctx, c) { const shot = shotFrom(c, handOf(ctx, c)); return shot?.mends ? shot.range : 0; },
+  ails,
   lying:(ctx, roomId, at) => [...ctx.db.item.iter()].filter(i=>i.owner==='' && i.roomId===roomId && Math.hypot(i.x-at.x, i.z-at.z) < 1).map(i=>i.def),
   make(ctx, roomId, item, at) {
     const {id} = ctx.db.item.insert({id:0n, roomId, def:item, owner:'', slot:'', scope:roomId, x:at.x, z:at.z});
@@ -2828,7 +2878,8 @@ function betterWith(ctx:Context, c:Actor) {
     const better = upgrade(defs, held, def, npcStance.activeKit, armour, backpack);
     if (better?.to === kitSlot(npcStance.activeKit, 'mainHand')) {
       const {equipment} = wielding(def);
-      if (!equipment || (shoots && releases(shoots) !== releases(equipment)) || (!rules.sweepHit && !releases(equipment))) return;
+      const way = equipment && wayOf(equipment);
+      if (!way || (shoots ? wayOf(shoots) !== way : way === 'mends')) return;
     }
     return better;
   };

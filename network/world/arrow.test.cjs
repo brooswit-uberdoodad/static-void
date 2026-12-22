@@ -115,12 +115,15 @@ assert.deepEqual(pieces.map(h=>h.key),whole.hits.map(h=>h.key))
 near(stop,whole.stop,'stops at the same time')
 
 // A game's numbers are checked; defaults fill the rest.
-assert.deepEqual(checkShot({speed:30,range:20}),{speed:30,range:20,pierce:0,gravity:0,damage:1,cooldownMicros:0n,kind:'arrow',impact:0})
+assert.deepEqual(checkShot({speed:30,range:20}),{speed:30,range:20,pierce:0,gravity:0,damage:1,cooldownMicros:0n,kind:'arrow',impact:0,mends:0})
 assert.equal(checkShot({speed:30,range:20,impact:3}).impact,3,'a bow may add Impact')
+assert.deepEqual(checkShot({speed:16,range:8,mends:2}),{speed:16,range:8,pierce:0,gravity:0,damage:0,cooldownMicros:0n,kind:'mend',impact:0,mends:2},'one that mends hurts nobody')
+assert.equal(checkShot({speed:16,range:8,mends:2,kind:'glow'}).kind,'glow')
 for(const bad of [{speed:0,range:5},{speed:30,range:0},{speed:30,range:5,pierce:1.5},{speed:30,range:5,pierce:-1},
   {speed:1e9,range:5},{speed:30,range:1e9},{speed:NaN,range:5},{speed:30,range:5,cooldownMicros:-1n},
   {speed:30,range:5,damage:.5},{speed:30,range:5,gravity:-1},
-  {speed:30,range:5,impact:1.5},{speed:30,range:5,impact:-1},{speed:30,range:5,impact:17}])
+  {speed:30,range:5,impact:1.5},{speed:30,range:5,impact:-1},{speed:30,range:5,impact:17},
+  {speed:16,range:8,mends:.5},{speed:16,range:8,mends:-1},{speed:16,range:8,mends:1,damage:1},{speed:16,range:8,mends:1,impact:1}])
   assert.equal(checkShot(bad),undefined,JSON.stringify(bad,(k,v)=>typeof v==='bigint'?String(v):v))
 assert.equal(checkShot(undefined),undefined)
 near(flightTime({speed:30,range:15}),.5,'flight time')
