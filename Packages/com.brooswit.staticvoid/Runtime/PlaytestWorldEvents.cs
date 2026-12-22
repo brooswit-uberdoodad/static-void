@@ -16,6 +16,12 @@ namespace StaticVoid
     // world.seedChanged   fromSeed, toSeed, layoutChanged, terrainChanged, seed, room
     // room.shared         players, seed, room
     // world.storeyReached region, storey, storeys, top, layout, seed, room
+    // world.biomeReached  biome, height, seed, room   (worlds with a sea)
+    // world.viewDrawn     cells, tiles, seed   (distant land, all on screen)
+    //
+    // biomeReached is raised the first time this player stands on a kind of
+    // ground in a world (StreamedWorld.Biomes); height is whole cells above
+    // the sea, below zero when wading.
     //
     // layoutChanged compares the WFC buildings and towers the server sent
     // around the start of each seed (each one's tiles or cubes, ids and turns
@@ -54,6 +60,8 @@ namespace StaticVoid
             var watcher = new Watcher();
             current = watcher;
             if (world != null) world.WindowApplied += watcher.Window;
+            var land = world != null ? world.GetComponentInChildren<DistantLand>(true) : null;
+            if (land != null) land.Shown += (cells, seed) => watcher.View(cells, land.Tiles, seed);
             if (session != null)
             {
                 session.StateChanged += snapshot => watcher.Players(snapshot);
@@ -77,6 +85,9 @@ namespace StaticVoid
             WorldWindow last;
             readonly Dictionary<long, string> layouts = new Dictionary<long, string>();
             readonly Dictionary<long, uint> terrains = new Dictionary<long, uint>();
+            readonly HashSet<int> biomes = new HashSet<int>();
+            int viewCells, viewTiles;
+            long viewSeed = -1;
             readonly HashSet<string> near = new HashSet<string>(), inside = new HashSet<string>();
 
             public void Window(WorldWindow w)
@@ -96,6 +107,7 @@ namespace StaticVoid
                     near.Clear();
                     inside.Clear();
                     storeys.Clear();
+                    biomes.Clear();
                     hasFeet = false;
                     sharedRaised = false;
                 }
@@ -114,6 +126,7 @@ namespace StaticVoid
                 last = w;
                 Regions();
                 Storey();
+                Biome();
                 SharedCheck();
             }
 
@@ -141,10 +154,13 @@ namespace StaticVoid
                 near.Clear();
                 inside.Clear();
                 storeys.Clear();
+                biomes.Clear();
                 sharedRaised = false;
                 if (last == null) return;
                 Regions();
                 Storey();
+                Biome();
+                if (viewSeed == seed) View(viewCells, viewTiles, viewSeed);
                 SharedCheck();
             }
 
@@ -183,6 +199,31 @@ namespace StaticVoid
                             ("storeys", r.storeys), ("top", s == r.storeys ? "true" : "false"),
                             ("layout", Tower(r, last.Chunks).ToString("x8")), ("seed", seed), ("room", room));
                     }
+            }
+
+            /// The kind of ground at the player's own cell: raise each once.
+            void Biome()
+            {
+                const int stride = StreamedWorld.Size + 1;
+                int cx = Chunk(x), cz = Chunk(z);
+                foreach (var c in last.Chunks)
+                {
+                    if (c.cx != cx || c.cz != cz || !c.HasLand) continue;
+                    int at = (z - cz * StreamedWorld.Size) * stride + x - cx * StreamedWorld.Size, biome = c.land[at] - '0';
+                    if (biome < 0 || biome >= StreamedWorld.Biomes.Length || !biomes.Add(biome)) return;
+                    PlaytestEvents.Raise("world.biomeReached", ("biome", StreamedWorld.Biomes[biome]),
+                        ("height", Mathf.FloorToInt(c.heights[at] - c.sea)), ("seed", seed), ("room", room));
+                    return;
+                }
+            }
+
+            /// Every tile of a view is on screen.
+            public void View(int cells, int tiles, long of)
+            {
+                viewCells = cells;
+                viewTiles = tiles;
+                viewSeed = of;
+                if (cells > 0) PlaytestEvents.Raise("world.viewDrawn", ("cells", cells), ("tiles", tiles), ("seed", of));
             }
 
             /// The storey (1 = ground floor) whose floor these feet stand on, or 0

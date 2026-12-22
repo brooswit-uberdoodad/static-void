@@ -28,7 +28,7 @@ namespace StaticVoid
         public static event Action<StaticVoidRoomSession, StreamedWorld> SessionStarted;
 
         static TextAsset catalog;
-        static Material ground;
+        static Material ground, distantLand, sea;
 
         /// surface colours the terrain; without one the package's flat floor material is used.
         public static void Install(TextAsset tiles, Vector3 facing,
@@ -48,6 +48,15 @@ namespace StaticVoid
 #endif
         }
 
+        /// How distant land and the sea are drawn, in worlds that have them. A
+        /// land material's shader must bend its tiles (StaticVoidLand.cginc);
+        /// without one the engine's own look is used. The sea's too.
+        public static void Distant(Material land, Material water = null)
+        {
+            distantLand = land;
+            sea = water;
+        }
+
         /// The receiver for one session: the menus call this once per session.
         internal static StreamedWorld CreateWorld(StaticVoidRoomSession session, StaticVoidReplicatedMovement view)
         {
@@ -59,6 +68,11 @@ namespace StaticVoid
             var shots = session.gameObject.AddComponent<StaticVoidShots>();
             shots.session = session;
             shots.world = world;
+            var far = new GameObject("Distant Land").AddComponent<DistantLand>();
+            far.transform.SetParent(world.transform, false);
+            far.Bind(session, world,
+                distantLand != null ? distantLand : Resources.Load<Material>("StaticVoidDistantLand"),
+                sea != null ? sea : Resources.Load<Material>("StaticVoidSea"));
             SessionStarted?.Invoke(session, world);
             return world;
         }

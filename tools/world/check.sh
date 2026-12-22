@@ -57,6 +57,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/character.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/creature.test.cjs
 # Rival camps: the two fight each other, a killing blow turns one on the killer, waves stop at the cap.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/camps.test.cjs
+# Coast to summit: one sea, seams, the distant land's budget, an ocean-to-snow walk through real chunk loading.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/coast.test.cjs --cases "$out/far-cases.txt"
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/WalkParity.exe" \
   tools/world/WalkParity.cs "$rt/StaticVoidWalk.cs"
 "$data/MonoBleedingEdge/bin/mono" "$out/WalkParity.exe" "$out/walk-cases.txt" "$out/tower-cases.txt" "$out/jump-cases.txt" "$out/climb-cases.txt" "$out/ledge-cases.txt"
@@ -72,6 +74,10 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/camps.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/ShotFlightCheck.exe" \
   tools/world/ShotFlightCheck.cs "$rt/ShotFlight.cs"
 "$data/MonoBleedingEdge/bin/mono" "$out/ShotFlightCheck.exe"
+# Distant land as drawn: no cracks between tiles, no jumps when the view moves, the chunks' hole and riser.
+"$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/FarMeshCheck.exe" \
+  tools/world/FarMeshCheck.cs "$rt/FarMesh.cs"
+"$data/MonoBleedingEdge/bin/mono" "$out/FarMeshCheck.exe" "$out/far-cases.txt"
 bash tools/world/prepare-demo.sh "$out/Survey" "$out/module/Frame.json"
 refs=("-r:$data/NetStandard/ref/2.1.0/netstandard.dll")
 for reference in "$data"/PlaybackEngines/WebGLSupport/Managed/UnityEngine.{CoreModule,PhysicsModule,JSONSerializeModule,InputLegacyModule,IMGUIModule}.dll; do

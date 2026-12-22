@@ -593,7 +593,9 @@ build. The pack never carries code; the generators stay in the engine.
   `encounterRequest` maps to `'world'` (choice 100 in the default rules) moves
   the whole room to the next seed: chunks regenerate, everyone returns to the
   start and the creature is placed again. A new host starts on the first seed.
-* `terrain`: amplitude and scale of the seeded gradient field.
+* `terrain`: amplitude and scale of the seeded gradient field. With a
+  `profile` some or all seeds get a landscape instead
+  ([Coast to summit](#coast-to-summit-sea-mountains-and-distant-land)).
 * `spawn.clear`: no root structure comes within this many cells of the
   origin, so players always start on open ground.
 * `structures`: placement rules (`root`, `radius`, `oneIn`, height and slope
@@ -755,6 +757,96 @@ default arc.
 the pack rules, waves and pathing, then two regressions on the real reducers:
 the two camps fighting while a player stands by, and a player's killing blow by
 sword and by arrow with the wave cap.
+
+### Coast to summit: sea, mountains and distant land
+
+A pack can give its seeds a landscape: open sea, beaches, plains with woods,
+foothills with valleys, rock and snowy peaks, and a view that reaches far past
+the detailed chunks.
+
+```json
+"terrain": {"amplitude": 6, "scale": 24, "profile": {
+  "name": "coast-to-summit", "version": 1,
+  "seeds": [11, 12], "view": {"default": 512, "max": 768}}}
+```
+
+* **Old worlds stay as they are.** Without `profile`, or on a seed that its
+  `seeds` leaves out (no `seeds` means every seed), the world and its chunk
+  payloads are byte for byte what they were. `version` names the landscape's
+  rules: a change that would move the ground of a published world gets a new
+  number, and the old one keeps working.
+* **The land** (`land.ts`) is a function of the seed alone. Islands stand on a
+  loose lattice with open water between every two, so there is one sea and no
+  water is ever cut off inland. Players start on a coastal plain 105 cells from
+  the shore; over 520 seeds the sea was within 170 cells of the start and snow
+  within 340. Peaks top out around 100 to 140.
+* **Biomes** come with the height: deep, shallows, beach, grass, forest, hills,
+  rock, snow. Chunk payloads of these worlds add `sea` (its height) and `land`
+  (a biome digit per corner). A walker can wade to 0.9 below the sea; deeper
+  cells are solid like any other, on the server and in the client's copy.
+* **Structures** stand on dry ground only. A rule's `biomes` says where
+  (`"biomes": ["grass", "forest"]`), and a landmark on its ring moves on to
+  buildable ground. `flatten` works as before.
+
+**For code that puts things on the ground** (towns, resources, NPCs):
+`survey.ts` exports `landAt(seed, x, z)` for the height, biome and sea at a
+cell before any structure levels it, and `buildable(seed, x, z, radius)` for
+dry ground level enough for a footprint. On an old world every place is
+`grass`, the sea is minus infinity and `buildable` is always true, so callers need no
+second path. Don't read `world.pack.terrain`; it says nothing about these.
+
+**Distant land** (`horizon.ts`) is the same ground sampled coarsely: squares of
+32×32 quads with corners 4, 8 or 16 cells apart, finest near the player. Every
+corner is a chunk vertex at the chunk's height. It is only drawn. It has no
+collision, nothing lives on it and it loads no chunk: a player still
+has 3×3 chunks.
+
+* `setViewDistance({cells})` sets this player's distance: 0 is off, else whole
+  steps of 128 from 256 up to the pack's `view.max` (768 at most). The view
+  `view_distance` tells them `{seed, cells, most, tiles}` and `distant_land`
+  holds their squares, `{key, payload}`. The server makes two squares a tick on
+  one clock per room, only while someone lacks one, shares them between
+  players, and shows a new view when all of it is there.
+* The view's middle follows a player loosely, 32 cells at a time, and squares
+  reach 48 past the distance, so the whole of it is always there.
+* In Unity, `StaticVoidSessionMenu.Distant(land, sea)` sets the materials
+  (the package has plain ones, used without a call) and
+  `StreamedWorld.BiomeColors` the palette. `FarMesh.cs` says how squares of
+  different detail meet: each bends into the next coarser shape with distance,
+  in the shader (`StaticVoidLand.cginc`), before the server swaps it. Include
+  that file in your own ground shader for the bend and the haze.
+* Playtest events: `world.biomeReached {biome, height, seed, room}` and
+  `world.viewDrawn {cells, tiles, seed}`.
+
+**Budget**, for one player at the largest distance. The first four are held by
+`coast.test.cjs`; the last two need a build.
+
+| | Allowed | Seen |
+| --- | --- | --- |
+| Squares (a draw call each) | 60 | 56 at most |
+| Vertices | 66,000 | 60,984 |
+| Triangles | 123,000 | 114,688 |
+| Chunks per player | 9 | 9 |
+| Frame time, 95% under | 17.2 ms (60 Hz) | measure on the build |
+| Added by distance, at 95% | 2 ms | measure on the build |
+
+A whole view is about 340 to 380 kB of JSON once, then only new squares as the
+player moves.
+
+**To measure a build**: open the world, stand still where the far land fills
+the view, press O for the readout, then P. It turns distant land off, times 300
+frames, turns it on, times 300 more, and says whether both frame budgets hold.
+The same result goes to the browser's log as `[view distance]` with the build,
+the page's path, seed, place, size of the page and graphics device. `-` and `=`
+change the distance. Close other tabs first, and keep the tab in front.
+
+`node network/world/coast.test.cjs` checks old worlds, seeds, the single sea,
+seams, structures, squares against chunks, the budget, and a walk from the
+water to the snow on the real reducers with a second player joining.
+`tools/world/FarMeshCheck.cs` draws its squares as the client does and checks
+that no edge cracks, that nothing jumps when the view moves, and that the hole
+under the chunks fits. `node network/test-land-bridge.mjs OVERLAY` runs the
+emitted browser adapter. `check.sh` runs the first two.
 
 ## Build and inspect
 

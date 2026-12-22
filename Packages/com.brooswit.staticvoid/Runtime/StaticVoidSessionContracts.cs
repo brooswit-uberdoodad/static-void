@@ -270,6 +270,38 @@ namespace StaticVoid
         public StaticVoidMeleeTiming[] rows;
     }
 
+    /// One coarse square of distant land (network/world/horizon.ts farPayload;
+    /// FarMesh.cs draws it).
+    [Serializable]
+    public sealed class StaticVoidLandTile
+    {
+        public string key;
+        public StaticVoidLandShape tile;
+    }
+
+    [Serializable]
+    public sealed class StaticVoidLandShape
+    {
+        public int format, level, x, z, step;
+        public long seed;
+        public float sea;
+        public int[] heights;
+        public string land;
+    }
+
+    /// This player's view past the chunks: cells is how far (0 none), most how
+    /// far this world lets it go, tiles how many squares that takes. keys names
+    /// every square now in view; add holds the ones not sent before, over
+    /// several frames when there are many.
+    [Serializable]
+    public sealed class StaticVoidLandFrame
+    {
+        public long seed;
+        public int cells, most, tiles;
+        public string[] keys;
+        public StaticVoidLandTile[] add;
+    }
+
     [Serializable]
     public sealed class StaticVoidAttackFrame
     {

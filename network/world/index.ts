@@ -7,7 +7,7 @@
 // down their target (impact.ts).
 import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx} from 'spacetimedb/server';
 import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, waterOf, towersOf, surfaceOf, heightAt, reach, rooms, seedFor, spawnsIn, camps, campSites, viewFor, farTile} from './survey';
-import {farTiles, farKey, centreOf, viewCells} from './horizon';
+import {farTiles, farKey, farReach, centreOf, viewCells} from './horizon';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, canWalk, spot} from './character';
 import {type WaveUnit, rivals, nextWave, nearest, stepToward, openNear} from './camps';
@@ -803,6 +803,7 @@ function step(ctx:Context, dx:number, dy:number, input?:{joinId:string,sequence:
   place(ctx, ctx.sender, p.roomId, {x,z}, false);
   if (Math.floor(x/size)!==Math.floor(p.x/size) || Math.floor(z/size)!==Math.floor(p.z/size))
     update(ctx,p.roomId,crossingBudget);
+  else followView(ctx, p.roomId, ctx.sender, {x,z});
 }
 
 // A person's walk input: one tick of continuous walking (walk.ts), done as any
@@ -1251,6 +1252,7 @@ function saveBody(ctx:Context, c:Actor, b:Body) {
   ctx.db.explorer.identity.update({...lease, ...at});
   ctx.db.player.identity.update({...p, ...at, equipment:equip(p, at, creature?.health ? creature : undefined)});
   if (chunkAt(p.roomId, at) !== chunkAt(p.roomId, lease)) update(ctx, p.roomId, crossingBudget);
+  else followView(ctx, p.roomId, p.identity, at);
 }
 
 // Stand it on a cell centre at ground level, however it got there but by
@@ -2529,8 +2531,8 @@ export const npcMotionInMyRoom = db.view({name:'npc_motion_in_my_room', public:t
 // are samples of the room's terrain, made a couple per tick, nearest first, and
 // shared by everyone in the room whose view holds them.
 const FAR_TICK = 50_000n, FAR_PER_TICK = 2;
-const shownTiles = (v:{x:number, z:number, cells:number}) => farTiles(v.x, v.z, v.cells);
-const nextTiles = (v:{nextX:number, nextZ:number, nextCells:number}) => farTiles(v.nextX, v.nextZ, v.nextCells);
+const shownTiles = (v:{x:number, z:number, cells:number}) => farTiles(v.x, v.z, v.cells && v.cells + farReach);
+const nextTiles = (v:{nextX:number, nextZ:number, nextCells:number}) => farTiles(v.nextX, v.nextZ, v.nextCells && v.nextCells + farReach);
 
 function syncVistas(ctx:Context, roomId:string, seed:number) {
   const view = viewFor(seed);
@@ -2551,6 +2553,12 @@ function syncVistas(ctx:Context, roomId:string, seed:number) {
     if (old) ctx.db.vista.identity.update(row); else ctx.db.vista.insert(row);
   }
   settleVistas(ctx, roomId, seed);
+}
+
+// Between chunk crossings: a player who has walked off the middle of their view.
+function followView(ctx:Context, roomId:string, identity:Player['identity'], at:Cell) {
+  const v = Number(ctx.db.vista.count()) ? ctx.db.vista.identity.find(identity) : undefined;
+  if (v && (centreOf(at.x, v.nextX)!==v.nextX || centreOf(at.z, v.nextZ)!==v.nextZ)) syncVistas(ctx, roomId, Number(v.seed));
 }
 
 // Turn each player to their next view once all of it is there, drop the tiles

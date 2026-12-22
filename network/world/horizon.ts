@@ -12,7 +12,7 @@ export const farLevels = 3;
 // Tiles are whole squares of this many cells, and a view is rounded to it.
 export const farGrid = 128;
 /** Budget for one player's view at the largest radius; coast.test.cjs holds it. */
-export const farBudget = {tiles: 48, vertices: 55_000, triangles: 105_000};
+export const farBudget = {tiles: 60, vertices: 66_000, triangles: 123_000};
 export const maxView = 768;
 
 export type FarTile = {level: number, x: number, z: number};
@@ -25,15 +25,22 @@ export function viewCells(asked: number, max: number): number {
   return Math.max(2, Math.min(Math.floor(max / farGrid), Math.round(asked / farGrid))) * farGrid;
 }
 
-/** The middle of a player's view: a grid corner that follows them loosely, so
- * walking to and fro over an edge changes nothing. They stay within 96 cells of
- * it. A chunk is a whole number of squares on every level, so a client can cut
- * the detailed ground out of whichever tiles it falls on. */
+/** The middle of a player's view: a chunk corner that follows them loosely, so
+ * walking to and fro over an edge changes nothing. They stay within farSlack
+ * cells of it each way, and tiles reach farReach past the view, so all of the
+ * view is there wherever they stand. A chunk is a whole number of squares on
+ * every level, so a client can cut the detailed ground out of whichever tiles
+ * it falls on. */
+export const farSlack = 32;
+export const farReach = 48;
 export function centreOf(at: number, before?: number): number {
-  return before !== undefined && Math.abs(at - before) <= farGrid * 0.75 ? before : Math.round(at / farGrid) * farGrid;
+  return before !== undefined && Math.abs(at - before) <= farSlack ? before : Math.round(at / farSlack) * farSlack;
 }
 
 // A tile splits into four finer ones when the middle is this close to its box.
+// So a player is never nearer than 96 cells to a level 1 tile, or 352 to a
+// level 2 one, and the client bends each level into the next before then
+// (Runtime/FarMesh.cs): nothing jumps when tiles change.
 const split = [0, 128, 384];
 
 /** The tiles that cover a view: no two overlap, neighbours differ by at most
@@ -59,15 +66,17 @@ export function farTiles(cx: number, cz: number, radius: number): FarTile[] {
   return out.sort((a, b) => a.d - b.d || a.t.level - b.t.level || a.t.z - b.t.z || a.t.x - b.t.x).map(o => o.t);
 }
 
-/** One tile as sent: whole millimetres of height, row by row, with one extra
- * corner on every side so its light matches its neighbours', and a biome digit
- * for each corner of its own. Every corner is a chunk vertex, at its height. */
+export const farBorder = 2;
+
+/** One tile as sent: whole millimetres of height, row by row, with farBorder
+ * extra corners on every side so its light matches its neighbours', on its own
+ * level and the next, and a biome digit for each corner of its own. Every corner is a chunk vertex, at its height. */
 export function farPayload(field: HeightField, seed: number, t: FarTile): string {
   if (field.sea === undefined || !field.land) throw Error('No distant land here');
   const step = farStep(t.level), s = farSize(t.level);
   const heights: number[] = [];
   let land = '';
-  for (let j = -1; j <= farQuads + 1; j++) for (let i = -1; i <= farQuads + 1; i++) {
+  for (let j = -farBorder; j <= farQuads + farBorder; j++) for (let i = -farBorder; i <= farQuads + farBorder; i++) {
     const x = t.x * s + i * step, z = t.z * s + j * step;
     if (i < 0 || j < 0 || i > farQuads || j > farQuads) { heights.push(Math.round(field.sample(x, z) * 1000)); continue; }
     const at = field.land(x, z);

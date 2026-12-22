@@ -34,7 +34,7 @@ program.emit()
 const survey = require(out + '/check/survey.js')
 const {CoastTerrain, WADE, biomes, buildable} = require(out + '/check/land.js')
 const {PerlinTerrain} = require(out + '/check/terrain.js')
-const {farTiles, farQuads, farSize, farStep, farBudget, maxView, centreOf, viewCells} = require(out + '/check/horizon.js')
+const {farTiles, farQuads, farSize, farStep, farBudget, farReach, farBorder, maxView, centreOf, viewCells} = require(out + '/check/horizon.js')
 const {compile} = require(out + '/check/pack.js')
 const {size} = survey
 const digest = write => { const h = createHash('sha256'); write(s => h.update(s)); return h.digest('hex').slice(0, 16) }
@@ -119,7 +119,7 @@ for (const [cx, cz] of [[0, 0], [-4, 3], [6, 6], [9, -8]]) {
 // Every corner of a distant tile is a vertex of the chunks, at its height,
 // away from ground a structure has levelled; and levels agree with each other.
 const far = (seed, t) => JSON.parse(survey.farTile(seed, t))
-const row = farQuads + 3, corner = (tile, i, j) => tile.heights[(j + 1) * row + i + 1]
+const row = farQuads + 1 + 2 * farBorder, corner = (tile, i, j) => tile.heights[(j + farBorder) * row + i + farBorder]
 let matched = 0, levelled = 0
 for (const t of farTiles(0, 0, 512).filter(t => t.level < 2).slice(0, 18)) {
   const tile = far(11, t), s = farSize(t.level), d = farStep(t.level)
@@ -131,9 +131,8 @@ for (const t of farTiles(0, 0, 512).filter(t => t.level < 2).slice(0, 18)) {
     assert.equal(tile.land[j * (farQuads + 1) + i], near.land[at])
   }
   const east = far(11, {...t, x: t.x + 1})
-  for (let j = -1; j <= farQuads + 1; j++) {
-    assert.equal(corner(tile, farQuads, j), corner(east, 0, j)); assert.equal(corner(tile, farQuads + 1, j), corner(east, 1, j))
-  }
+  for (let j = -farBorder; j <= farQuads + farBorder; j++) for (let i = -farBorder; i <= farBorder; i++)
+    assert.equal(corner(tile, farQuads + i, j), corner(east, i, j))
   if (t.x % 2 === 0 && t.z % 2 === 0) {
     const coarse = far(11, {level: t.level + 1, x: t.x / 2, z: t.z / 2})
     for (let j = 0; j <= farQuads; j += 2) for (let i = 0; i <= farQuads; i += 2) assert.equal(corner(tile, i, j), corner(coarse, i / 2, j / 2))
@@ -143,7 +142,7 @@ assert.ok(matched > 500 && levelled < matched / 10, 'tiles match chunks: ' + mat
 
 // --- Which tiles, and what they cost -----------------------------------------
 let most = 0
-for (let cz = 0; cz < 512; cz += 128) for (let cx = 0; cx < 512; cx += 128) for (const cellsOut of [256, 512, 640, maxView]) {
+for (let cz = 0; cz < 512; cz += 64) for (let cx = 32; cx < 512; cx += 64) for (const cellsOut of [256 + farReach, 512 + farReach, maxView + farReach]) {
   const tiles = farTiles(cx - 1024, cz + 512, cellsOut), px = cx - 1024, pz = cz + 512
   most = Math.max(most, tiles.length)
   const boxes = tiles.map(t => ({...t, s: farSize(t.level), x0: t.x * farSize(t.level), z0: t.z * farSize(t.level)}))
@@ -157,13 +156,38 @@ for (let cz = 0; cz < 512; cz += 128) for (let cx = 0; cx < 512; cx += 128) for 
     assert.ok(boxes.some(b => x >= b.x0 && x <= b.x0 + b.s && z >= b.z0 && z <= b.z0 + b.s), 'no gap inside the view')
   }
   // The finest tiles lie round the middle, and any chunk is whole squares of any tile.
-  for (const b of boxes) if (Math.max(b.x0 - px, px - b.x0 - b.s, b.z0 - pz, pz - b.z0 - b.s) < 128) assert.equal(b.level, 0)
+  // (Runtime/FarMesh.cs bends each level into the next before these distances.)
+  for (const b of boxes) {
+    const away = Math.max(b.x0 - px, px - b.x0 - b.s, b.z0 - pz, pz - b.z0 - b.s)
+    assert.ok(away >= [-Infinity, 128, 384][b.level])
+  }
   for (const b of boxes) assert.equal(size % farStep(b.level), 0)
 }
 assert.ok(most <= farBudget.tiles && most * (farQuads + 1) ** 2 <= farBudget.vertices && most * farQuads ** 2 * 2 <= farBudget.triangles,
   'the largest view is ' + most + ' tiles')
 assert.deepEqual([viewCells(0, 768), viewCells(1, 768), viewCells(500, 768), viewCells(9999, 768), viewCells(512, 0)], [0, 256, 512, 768, 0])
-assert.deepEqual([centreOf(90, 0), centreOf(97, 0), centreOf(40, 128), centreOf(31, 128), centreOf(-300)], [0, 128, 128, 0, -256])
+assert.deepEqual([centreOf(32, 0), centreOf(33, 0), centreOf(100, 128), centreOf(90, 128), centreOf(-300)], [0, 32, 128, 96, -288])
+
+// The same land for the client's own geometry (tools/world/FarMeshCheck.cs):
+// a player walking a straight line and a corner, one view after the next.
+const casesAt = process.argv.indexOf('--cases')
+if (casesAt > 0) {
+  const lines = []
+  for (const [seed, path] of [[11, [[0, 0], [32, 0], [64, 0], [96, 0], [128, 0], [128, 32], [128, 64]]], [12, [[-320, 288], [-288, 288], [-256, 288]]]]) {
+    const near = new Set()
+    for (const [x, z] of path) {
+      lines.push(['view', seed, x, z].join(' '))
+      for (const t of farTiles(x, z, 512 + farReach)) { const f = far(seed, t); lines.push(['tile', t.level, t.x, t.z, f.heights, f.land].join(' ')) }
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) near.add((x / size + i) + ' ' + (z / size + j))
+    }
+    for (const at of near) {
+      const [cx, cz] = at.split(' ').map(Number), c = chunk(seed, cx, cz), wet = survey.waterOf(JSON.stringify(c))
+      const deep = c.heights.map((h, k) => k).filter(k => k % n1 < size && k < n1 * size && wet.has((cx * size + k % n1) + ',' + (cz * size + Math.floor(k / n1))))
+      lines.push(['chunk', seed, cx, cz, c.sea, c.heights, c.land, deep].join(' '))
+    }
+  }
+  fs.writeFileSync(process.argv[casesAt + 1], lines.join('\n') + '\n')
+}
 
 // --- Players on the real reducers and views -----------------------------------
 const {api, client, timer, db} = require('./test-module.cjs')(out)
@@ -178,7 +202,7 @@ const settle = () => { let ticks = 0; while (tick('alpha')) assert.ok(++ticks < 
 const ann = player('a1'), bob = player('b2')
 call(ann, 'joinRoom', {roomId: 'alpha', intent: 'host'})
 assert.equal(db.chunk.count(), 9, 'a view brings no chunks')
-assert.deepEqual(viewOf(ann), {seed: 11n, cells: 512, most: 768, tiles: farTiles(0, 0, 512).length})
+assert.deepEqual(viewOf(ann), {seed: 11n, cells: 512, most: 768, tiles: farTiles(0, 0, 512 + farReach).length})
 assert.equal(landOf(ann).length, 0)
 tick('alpha')
 assert.equal(landOf(ann).length, 2, 'tiles come a few at a time')
@@ -230,7 +254,7 @@ const way = goal => {
   for (let c = best; c; c = from.get(key(c))) steps.push(c)
   return steps.reverse().slice(1, 40)
 }
-let sequence = 0, peakChunks = 0, peakTiles = 0, inputs = 0, crossings = 0, blinks = 0, lastWindow = ''
+let sequence = 0, peakChunks = 0, peakTiles = 0, inputs = 0, crossings = 0, blinks = 0, late = 0, lastWindow = ''
 const biomesMet = new Set()
 const walkTo = c => {
   for (let i = 0; i < 20; i++) {
@@ -240,7 +264,10 @@ const walkTo = c => {
     wait(50_000); inputs++
     call(ann, 'walkIntent', {sequence: ++sequence, mx: Math.round(dx / d * 1000 * f), mz: Math.round(dz / d * 1000 * f)})
     tick('alpha')
-    if (!landOf(ann).some(row => JSON.parse(row.payload).level === 0)) blinks++
+    // All of the view is there, and the middle keeps up, at every step.
+    const v = viewOf(ann), shown = db.vista.identity.find(ann.sender)
+    if (landOf(ann).length !== v.tiles) blinks++
+    late = Math.max(late, Math.abs(at().x - shown.x), Math.abs(at().z - shown.z))
   }
   return false
 }
@@ -278,7 +305,8 @@ assert.ok(survey.landAt(11, Math.round(at().x), Math.round(at().z)).height >= -W
 const top = journey(toward(snow), l => l.biome === 'snow')
 assert.ok(top.height > 70)
 for (const b of ['shallows', 'beach', 'grass', 'hills', 'rock', 'snow']) assert.ok(biomesMet.has(b), 'the way crosses ' + b)
-assert.equal(blinks, 0, 'near distant land never blinks out')
+assert.equal(blinks, 0, 'distant land never blinks out')
+assert.ok(late < 40, 'the view keeps up with a walker, never more than 40 cells behind: ' + late)
 assert.ok(peakChunks <= 18, 'two players hold at most two windows of chunks: ' + peakChunks)
 settle()
 const here = {x: at().x, z: at().z}, view = viewOf(ann)
