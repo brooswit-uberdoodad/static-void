@@ -149,8 +149,12 @@ for (const seed of seeds) {
   for (let cz = -2; cz <= 2; cz++) for (let cx = -2; cx <= 2; cx++) window.set(cx + ':' + cz, chunk('alpha', seed, cx, cz))
   let wfc = 0, towers = 0
   for (const [key, c] of window) {
-    // cubes only where a tower stands, so other worlds keep their payloads.
-    assert.deepEqual(Object.keys(c), ['format', 'catalog', 'roomId', 'seed', 'cx', 'cz', 'heights', 'tiles', 'regions', ...(c.cubes ? ['cubes'] : [])])
+    // cubes only where a tower stands, and a sea and biomes only on a coast
+    // seed (land.ts), so other worlds keep their payloads.
+    const coast = Number.isFinite(survey.landAt(seed, 0, 0).sea)
+    assert.deepEqual(Object.keys(c), ['format', 'catalog', 'roomId', 'seed', 'cx', 'cz', 'heights', 'tiles', 'regions',
+      ...(c.cubes ? ['cubes'] : []), ...(coast ? ['sea', 'land'] : [])])
+    if (coast) assert.ok(c.land.length === c.heights.length && /^[0-7]+$/.test(c.land), 'a biome for every corner of ' + key)
     if (c.cubes) assert.ok(c.cubes.length > 0 && c.cubes.every(q => Math.floor(q.x / size) === c.cx && Math.floor(q.z / size) === c.cz &&
       !c.tiles.some(t => t.x === q.x && t.z === q.z)), 'cubes inside their chunk and off flat tiles ' + key)
     assert.equal(c.seed, seed)
