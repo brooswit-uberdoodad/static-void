@@ -1026,7 +1026,10 @@ old and holds each to the paragraph above. `schema.test.cjs` fails when a
 table that published databases already have changes: such a publish would want
 their data deleted or everybody disconnected.
 
-A town with fewer than half its first hands takes the next worker for whatever gold it has, and one with none left gets one for nothing, so it is never quite gone. Not
+The hands a town started with (`start.workers`, or `workers` where that is fewer) come before its
+soldiers. What they eat is kept for them while any is missing, and they are trained even where
+there is no food left over, as when a farm is broken or soldiers were there first; so a town is
+over what it can feed by the hands it was missing at most. It pays for them as ever. A town with fewer than half its first hands takes the next worker for whatever gold it has, and one with none left gets one for nothing, so it is never quite gone. `towns-hands.test.cjs` takes workers from a full town. Not
 here yet: arrows and thrown crescents stop at a town's blocks without damaging
 them, and nobody wins the war for good.
 

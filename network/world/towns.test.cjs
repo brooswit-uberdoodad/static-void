@@ -188,17 +188,8 @@ notes.push('17 minutes with nobody near: ' + paid.blocks + ' blocks and ' + paid
   for (const {name} of sites) db.town.key.update({...townRow(name), raidUntil: townRow(name).raidUntil && clock})
   run(2, books) // called home, if they were out
   for (const {name} of sites) db.town.key.update({...townRow(name), raidAt: clock + 100_000_000_000n})
-  // With nobody marching off, soldiers come to fill every place there is food for: one of them makes room for each missing hand.
-  const crowded = () => {
-    const people = folkOf('ember'), food = worksOf('ember').reduce((n, w) => n + (w.finished ? towns.buildings[w.name]?.food ?? 0 : 0), 0)
-    const training = [...db.training.iter()].filter(t => t.town === 'alpha/ember')
-    return people.length + training.length >= food && people.filter(f => roleOf(f) === 'worker').length + training.filter(t => t.unit === 'ember-worker').length < towns.start.workers
-  }
   let s = 0
-  while (s < 600 && !mended()) {
-    if (crowded()) db.npc.key.update({...db.npc.key.find(folkOf('ember').find(f => roleOf(f) === 'soldier').key), health: 0})
-    run(1, books); s++
-  }
+  while (s < 600 && !mended()) { run(1, books); s++ }
   assert.ok(mended(), 'a town left alone recovers')
   notes.push('ember recovered from the war in ' + s + ' s')
 }
