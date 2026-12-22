@@ -436,28 +436,71 @@ const dice = (seed: number, salt: number) => {
   let n = 0;
   return (max: number) => (mix(seed, ++n, salt, 0x546f) >>> 0) % max;
 };
-/** Which town a seed puts where: the same for everyone who asks. */
+/** Ground a town has to itself, as squares: its own with the slope down from it, its forest, its mine. */
+const groundsOf = (def: TownsDef, x: number, z: number, half: number, forest: Cell, mine: Cell) =>
+  [{x, z, r: half + apron + ease}, {...forest, r: def.wood.radius + 1}, {...mine, r: mineLand}];
+const mineLand = 8;
+/** Which town a seed puts where: the same for everyone who asks.
+ *
+ * The first two stand across the origin from each other, exactly where they
+ * would with no others in the world, so a game that adds a town never moves one
+ * that a saved world has begun. Each later one goes into the widest gap left
+ * round the origin, on ground that is nobody else's (not another town's, nor
+ * its forest's or mine's), dry, no summit, and that can be walked to from the
+ * first town. Where there is none it looks all the way round and farther out,
+ * and in the end settles for less. */
 export function townSites(def: TownsDef, seed: number, land: Lay): TownSite[] {
   const tile = Object.values(def.tilesets)[0].tileSize, size = def.size * tile, half = size / 2;
-  const count = def.towns.length, out: TownSite[] = [];
-  const turn = (mix(seed, 0, 0, 0x7431) >>> 0) / 2 ** 32 * 2 * Math.PI;
+  const full = 2 * Math.PI, first = Math.min(def.towns.length, 2), out: TownSite[] = [];
+  const turn = (mix(seed, 0, 0, 0x7431) >>> 0) / 2 ** 32 * full;
   const middle = (s: {x: number, z: number}) => ({x: s.x + half, z: s.z + half});
-  for (let i = 0; i < count; i++) {
-    let best: TownSite | undefined, score = -Infinity;
-    for (let roll = 0; roll < 48; roll++) {
+  let walk: ReturnType<typeof ways> | undefined, way: ReturnType<ReturnType<typeof ways>> | undefined;
+  for (let i = 0; i < def.towns.length; i++) {
+    const later = i >= first;
+    // The gap a later town goes into: from one town round to the next.
+    let from = 0, gap = 0;
+    if (later) {
+      const round = out.map(s => { const m = middle(s); return (Math.atan2(m.z, m.x) + full) % full; }).sort((a, b) => a - b);
+      round.forEach((a, n) => {
+        const wide = (n + 1 < round.length ? round[n + 1] : round[0] + full) - a;
+        if (wide > gap) [from, gap] = [a, wide];
+      });
+      way = (walk ??= ways(land, 2 * def.distance.max))(out);
+    }
+    const taken = later ? out.flatMap(s => { const m = middle(s); return groundsOf(def, m.x, m.z, half, s.forest, s.mine); }) : [];
+    const free = (at: Cell, r: number) => !taken.some(t => Math.max(Math.abs(t.x - at.x), Math.abs(t.z - at.z)) < t.r + r);
+    let best: TownSite | undefined, score = -Infinity, looked = 0, high = true;
+    // Only ground worth looking at closely counts towards a later town's looks, and
+    // while all it has found lies high up, it looks on.
+    for (let roll = 0; roll < (later ? 4096 : 48) && looked < (high ? Infinity : 48); roll++) {
       const r = dice(mix(seed, i, roll, 0x7432), 1);
-      const angle = turn + (i + (r(1000) / 1000 - 0.5) * (roll < 24 ? 0.3 : 0.8)) / count * 2 * Math.PI;
-      const far = def.distance.min + r(def.distance.max - def.distance.min + 1);
+      const loose = (r(1000) / 1000 - 0.5) * (roll < 24 ? 0.3 : 0.8);
+      const angle = !later ? turn + (i + loose) / first * full : roll < 96 ? from + gap * (0.5 + loose) : r(1000) / 1000 * full;
+      const far = def.distance.min + r(def.distance.max - def.distance.min + 1) + (later ? Math.floor(roll / 64) * tile : 0);
       const cx = Math.round(Math.cos(angle) * far), cz = Math.round(Math.sin(angle) * far);
-      if (out.some(o => { const m = middle(o); return Math.max(Math.abs(m.x - cx), Math.abs(m.z - cz)) < size + 2 * (apron + ease); })) continue;
-      const heights: number[] = [];
-      for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) heights.push(land.height(cx + a * half / 2, cz + b * half / 2));
-      const base = Math.round(heights.reduce((a, b) => a + b, 0) / heights.length);
-      const rough = Math.max(...heights) - Math.min(...heights);
-      const ok = land.buildable(cx, cz, half + apron);
+      if (later ? !free({x: cx, z: cz}, half + apron + ease)
+        : out.some(o => { const m = middle(o); return Math.max(Math.abs(m.x - cx), Math.abs(m.z - cz)) < size + 2 * (apron + ease); })) continue;
+      if (later && !land.buildable(cx, cz, 0)) continue;
       // The main gate looks to the origin, where the way to the others leads.
       const front = Math.abs(cx) > Math.abs(cz) ? (cx > 0 ? 3 : 1) : (cz > 0 ? 2 : 0);
-      const near = (salt: number, radius: number, not?: Cell): {at: Cell, ok: boolean} => {
+      const heights: number[] = [], dry: number[] = [];
+      for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) {
+        const x = cx + a * half / 2, z = cz + b * half / 2, h = land.height(x, z);
+        heights.push(h);
+        if (later && land.buildable(x, z, 0)) dry.push(h);
+      }
+      const base = Math.round(heights.reduce((a, b) => a + b, 0) / heights.length);
+      const site: TownSite = {def: i, x: cx - half, z: cz - half, size, base, front, forest: {x: cx, z: cz}, mine: {x: cx, z: cz}};
+      const any = !later || roll >= 3072; // past that, better there than nowhere
+      // On dry land, not on what is levelled out into the sea.
+      if (later && (dry.length < heights.length * (any ? 0.5 : 0.8) || base < Math.min(...dry))) continue;
+      if (!any && !way!(site)) continue;
+      looked++;
+      const rough = Math.max(...heights) - Math.min(...heights);
+      const ok = land.buildable(cx, cz, half + apron);
+      // Not on a summit when there is ground about as high as the first town's.
+      const climb = later ? Math.max(0, Math.abs(base - out[0].base) - 12) : 0;
+      const near = (salt: number, radius: number, room: number, not?: Cell): {at: Cell, ok: boolean} | undefined => {
         const q = dice(mix(seed, i, roll, salt), 2);
         let first: Cell | undefined;
         for (let t = 0; t < 24; t++) {
@@ -466,22 +509,76 @@ export function townSites(def: TownsDef, seed: number, land: Lay): TownSite[] {
           const out = half + apron + ease + radius + q(6), along = q(size + 1) - half;
           const at = {x: cx + dx * out + (dx ? 0 : along), z: cz + dz * out + (dz ? 0 : along)};
           if (not && Math.max(Math.abs(at.x - not.x), Math.abs(at.z - not.z)) < def.wood.radius + radius + 4) continue;
+          if (!free(at, room) || later && !land.buildable(at.x, at.z, 0)) continue;
           first ??= at;
           if (land.buildable(at.x, at.z, Math.min(radius, 13))) return {at, ok: true};
         }
+        if (later && !first) return undefined;
         return {at: first ?? {x: cx + half + apron + ease + radius, z: cz}, ok: false};
       };
-      const forest = near(0x7433, def.wood.radius), mine = near(0x7434, 6, forest.at);
-      const value = (ok ? 100 : 0) + (forest.ok ? 20 : 0) + (mine.ok ? 20 : 0) - rough;
+      const forest = near(0x7433, def.wood.radius, def.wood.radius + 1);
+      const mine = forest && near(0x7434, 6, mineLand, forest.at);
+      if (!forest || !mine) continue;
+      const value = (ok ? 100 : 0) + (forest.ok ? 20 : 0) + (mine.ok ? 20 : 0) - rough - climb;
       if (value > score) {
+        // Its own ground may cut another off that could be walked to without it.
+        if (!any) {
+          // And its people have to get to their forest and their mine.
+          const then = walk!([...out, site]), all = {...site, forest: forest.at, mine: mine.at};
+          if (!then(all, true) || out.some(s => way!(s) && !then(s))) continue;
+        }
         score = value;
-        best = {def: i, x: cx - half, z: cz - half, size, base, front, forest: forest.at, mine: mine.at};
+        best = {...site, forest: forest.at, mine: mine.at};
+        high = climb > 0;
       }
-      if (ok && forest.ok && mine.ok) break;
+      if (ok && forest.ok && mine.ok && !climb) break;
     }
     if (best) out.push(best);
   }
   return out;
+}
+/** Which of some towns can be walked to from the first of them, looked at in
+ * steps of a few cells: over dry ground that rises no more than a cell for a
+ * cell, within `reach` of the origin, with the towns' own ground levelled. A
+ * town is there when the ground outside its main gate is, and lies no farther
+ * above or below it than the slope between them takes; with `works`, its forest
+ * and its mine too. */
+function ways(land: Lay, reach: number) {
+  const pace = 4, n = Math.ceil(reach / pace), wide = 2 * n + 1;
+  const raw = new Float64Array(wide * wide).fill(NaN);
+  const of = (x: number, z: number) => (Math.round(x / pace) + n) * wide + Math.round(z / pace) + n;
+  return (towns: TownSite[]) => {
+    const flats = towns.map(s => ({x: s.x + s.size / 2, z: s.z + s.size / 2, r: s.size / 2 + apron, base: s.base}));
+    const tall = new Float64Array(wide * wide).fill(NaN), seen = new Uint8Array(wide * wide);
+    const height = (k: number) => {
+      if (!Number.isNaN(tall[k])) return tall[k];
+      const x = (Math.floor(k / wide) - n) * pace, z = (k % wide - n) * pace;
+      if (Number.isNaN(raw[k])) raw[k] = land.buildable(x, z, 0) ? land.height(x, z) : Infinity;
+      let h = raw[k];
+      for (const t of flats) {
+        const past = Math.max(Math.abs(x - t.x), Math.abs(z - t.z)) - t.r;
+        if (past < ease) h = past <= 0 ? t.base : t.base + (land.height(x, z) - t.base) * past / ease;
+      }
+      return tall[k] = h;
+    };
+    const todo = [of(flats[0].x, flats[0].z)];
+    seen[todo[0]] = 1;
+    while (todo.length) {
+      const k = todo.pop()!, i = Math.floor(k / wide), j = k % wide;
+      for (const [a, b] of step) {
+        if (i + a < 0 || j + b < 0 || i + a >= wide || j + b >= wide) continue;
+        const to = (i + a) * wide + j + b;
+        if (seen[to] || !(Math.abs(height(to) - height(k)) <= pace)) continue;
+        seen[to] = 1;
+        todo.push(to);
+      }
+    }
+    const there = (x: number, z: number) => Math.max(Math.abs(x), Math.abs(z)) < reach && !!seen[of(x, z)];
+    return (s: TownSite, works = false) => {
+      const out = s.size / 2 + apron + ease, x = s.x + s.size / 2 + step[s.front][0] * out, z = s.z + s.size / 2 + step[s.front][1] * out;
+      return there(x, z) && Math.abs(land.height(x, z) - s.base) <= ease && (!works || there(s.forest.x, s.forest.z) && there(s.mine.x, s.mine.z));
+    };
+  };
 }
 /** Trees of a town's forest: one or none in every three by three cells of it,
  * with a cell free all round, so there is always a way through. */

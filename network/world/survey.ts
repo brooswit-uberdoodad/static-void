@@ -478,7 +478,7 @@ export function materialize(roomId:string, seed:number, cx:number, cz:number) {
   const shaped = levelled(raw, flatsOf(seed, found));
   // Old worlds keep their exact payload: cubes appear only when there are some,
   // and the sea's level with a biome digit for every vertex only with a sea.
-  return JSON.stringify({format:catalog.format,catalog:hash,roomId,seed,...steepness,cx,cz,
+  return JSON.stringify({format:catalog.format,catalog:hash,roomId,seed,...steepness,...settled,cx,cz,
     heights:heights(shaped,cx,cz,size),tiles,regions,...(cubes.length ? {cubes} : {}),
     ...(raw.sea !== undefined && raw.land ? {sea:raw.sea, land:digits(raw,x0,z0)} : {})});
 }
@@ -512,6 +512,21 @@ export function campSites(seed:number):CampSite[] {
 // start of a payload says all it was made by but its place (reconcile). A world
 // that sets none has the payload it always had.
 const steepness:{steep?:number} = world.pack.terrain.steep === undefined ? {} : {steep:world.pack.terrain.steep};
+// How many towns lie on it, said the same way once there are more than the two
+// that a chunk without it was made with: another one levels ground and plants a forest.
+const settled:{towns?:number} = (towns?.towns.length ?? 0) > 2 ? {towns:towns!.towns.length} : {};
+// What the payload of every chunk of a room starts with: all it was made by but its place.
+const stamps = new Map<string, string>();
+function stampOf(roomId:string, seed:number):string {
+  const key = seed+'/'+roomId;
+  let s = stamps.get(key);
+  if (!s) {
+    s = JSON.stringify({format:catalog.format,catalog:hash,roomId,seed,...steepness,...settled}).slice(0,-1) + ',"cx":';
+    if (stamps.size >= 16) stamps.clear();
+    stamps.set(key, s);
+  }
+  return s;
+}
 /** Whether this world has ground nobody can stand on for its slope. */
 export const hasSlopes = steepness.steep !== undefined;
 
@@ -533,11 +548,11 @@ function parse(payload:string):Payload {
 }
 
 /** A chunk row's payload, to be read by this build. One kept from before a
- * publish that changed the catalog can't be: a room keeps those until somebody
+ * publish that changed what it is made by can't be: a room keeps those until somebody
  * joins it or crosses a chunk edge (reconcile), and until then its ground is
  * read as this build makes it from the same seed. */
 export function currentPayload(row:Chunk, seed:number):string {
-  if (row.payload.startsWith(contract)) return row.payload;
+  if (row.payload.startsWith(stampOf(row.roomId, seed))) return row.payload;
   const key = seed+'/'+row.key;
   let made = remade.get(key);
   if (!made) {
@@ -548,7 +563,7 @@ export function currentPayload(row:Chunk, seed:number):string {
   }
   return made;
 }
-const contract = JSON.stringify({format:catalog.format, catalog:hash}).slice(0,-1) + ',', remade = new Map<string, string>();
+const remade = new Map<string, string>();
 
 // The cell grid's view of a chunk, for everything that moves a cell at a
 // time (creatures, rules, cardinal steps): flat tiles, and a tower's blocks
@@ -709,10 +724,10 @@ export function reconcile(roomId:string, seed:number, players:Iterable<Position>
   for (const player of players) if (player.roomId===roomId)
     for (const c of windowFor(player)) wanted.set(c.key,c);
   const remove:string[] = [];
-  // A chunk kept from before a publish that changed the room's seed, the catalog
-  // or how steep its ground may be is made again; that doesn't count against the caller's budget.
+  // A chunk kept from before a publish that changed the room's seed, the catalog,
+  // how steep its ground may be or how many towns stand on it is made again; that doesn't count against the caller's budget.
   let stale = 0;
-  const stamp = JSON.stringify({format:catalog.format,catalog:hash,roomId,seed,...steepness}).slice(0,-1) + ',"cx":';
+  const stamp = stampOf(roomId, seed);
   for (const c of current) {
     if (c.roomId!==roomId) continue;
     const old = !c.payload.startsWith(stamp);
