@@ -303,6 +303,58 @@ namespace StaticVoid
         public StaticVoidLandTile[] add;
     }
 
+    /// One thing a town builds, as planned: blocks holds five numbers a block
+    /// (object, x, y, z, quarter turns) in building order, full a base 36 digit
+    /// each for the blows it takes (network/world/masonry.ts).
+    [Serializable]
+    public sealed class StaticVoidWork
+    {
+        public string key, town, name, full;
+        public int index;
+        public int[] blocks;
+    }
+
+    /// What stands of 128 blocks of a work: a digit each, 0 for not there. A
+    /// text shorter than its section has nothing there past its end.
+    [Serializable]
+    public sealed class StaticVoidMasonry
+    {
+        public string work, state;
+        public int section;
+    }
+
+    /// The stump of a felled tree: a block (object) on ground at a height.
+    [Serializable]
+    public sealed class StaticVoidStump
+    {
+        public int @object, x, z;
+        public double @base;
+    }
+
+    /// How one town of the room is doing (index.ts townsInMyRoom): what it has
+    /// in stock and put by for soldiers, its people, those out on a raid, how
+    /// many of its works have been finished, the one going up now, and the
+    /// blocks it has missing or damaged. x, z is its middle.
+    [Serializable]
+    public sealed class StaticVoidTown
+    {
+        public string key, name, label, building;
+        public int x, z, gold, wood, warGold, warWood, workers, soldiers, away, raids, built, works, missing, hurt;
+    }
+
+    /// The towns of this room, and their blocks near this player: keys names
+    /// every work near, add holds the blueprints not sent before, over several
+    /// frames when there are many, masonry the sections that changed.
+    [Serializable]
+    public sealed class StaticVoidTownsFrame
+    {
+        public string[] keys;
+        public StaticVoidWork[] add;
+        public StaticVoidMasonry[] masonry;
+        public StaticVoidStump[] stumps;
+        public StaticVoidTown[] towns;
+    }
+
     [Serializable]
     public sealed class StaticVoidAttackFrame
     {

@@ -199,6 +199,7 @@ namespace StaticVoid
             ClearHits();
             ClearSwings();
             ClearBlocks();
+            ClearTowns();
             ClearStrikes();
             ClearAttacks();
             ClearNpcs();
@@ -497,6 +498,7 @@ namespace StaticVoid
             ClearHits();
             ClearSwings();
             ClearBlocks();
+            ClearTowns();
             ClearStrikes();
             ClearAttacks();
             guardSent = false;
@@ -690,6 +692,25 @@ namespace StaticVoid
             LandChanged?.Invoke(frame);
         }
 
+        /// The towns of this room as they are doing, whenever that changes. None
+        /// in a world without them or from a server from before them.
+        public event Action<IReadOnlyList<StaticVoidTown>> TownsChanged;
+        public IReadOnlyList<StaticVoidTown> Towns => towns;
+        private StaticVoidTown[] towns = Array.Empty<StaticVoidTown>();
+
+        public void StaticVoidSession_OnTowns(string payload)
+        {
+            ApplyTowns(JsonUtility.FromJson<StaticVoidTownsFrame>(payload));
+        }
+
+        internal void ApplyTowns(StaticVoidTownsFrame frame)
+        {
+            if (!bridgeConnected || frame == null) return;
+            if (world != null) world.ApplyTowns(frame);
+            towns = frame.towns ?? Array.Empty<StaticVoidTown>();
+            TownsChanged?.Invoke(towns);
+        }
+
         /// How far to draw distant land, in cells; 0 is off. The server rounds
         /// it to what the world has and answers with a LandChanged.
         public void SetViewDistance(int cells)
@@ -727,6 +748,13 @@ namespace StaticVoid
             if (strikes.Length == 0) return;
             strikes = Array.Empty<StaticVoidStrike>();
             StrikesChanged?.Invoke(new StaticVoidStrikeFrame { roomId = roomId, rows = strikes, initial = true });
+        }
+
+        private void ClearTowns()
+        {
+            if (towns.Length == 0) return;
+            towns = Array.Empty<StaticVoidTown>();
+            TownsChanged?.Invoke(towns);
         }
 
         private void ClearBlocks()

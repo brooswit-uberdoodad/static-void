@@ -1,13 +1,16 @@
 // The world server: streamed terrain and structures, the players exploring it,
 // an optional creature per room driven by the game's rules.ts, the NPCs the
 // world pack's spawn lists place in structures (spawns.ts), and its rival
-// camps, which send out waves of them (camps.ts). Players and NPCs are both
+// camps, which send out waves of them (camps.ts), and its towns, which live by
+// themselves (townsfolk.ts). Players and NPCs are both
 // characters (character.ts): one way to walk, swing, shoot and be hit, whether
 // a person or an AI says what to do. Landed hits may flinch, stagger or knock
 // down their target (impact.ts).
-import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx} from 'spacetimedb/server';
-import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, waterOf, towersOf, surfaceOf, heightAt, reach, rooms, seeds, seedFor, formerSeedFor, spawnsIn, camps, campSites, viewFor, farTile} from './survey';
+import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx, type ViewCtx} from 'spacetimedb/server';
+import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, waterOf, towersOf, surfaceOf, heightAt, reach, rooms, seeds, seedFor, formerSeedFor, spawnsIn, camps, campSites, viewFor, farTile, towns, landChunk} from './survey';
 import {farTiles, farKey, farReach, centreOf, viewCells, takeTurns} from './horizon';
+import {townsfolk, overlayOf, strokes} from './townsfolk';
+import {atWar} from './towns';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, canWalk, spot} from './character';
 import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, reachOf, wayTo, openNear, type Reach} from './camps';
@@ -428,9 +431,67 @@ const farClock = table({name:'far_clock', public:false}, {
 });
 // Who had the last tile made in each room, so the next tick starts after them.
 const farNext = table({name:'far_next', public:false}, {roomId:t.string().primaryKey(), after:t.string()});
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext});
+// Towns (townsfolk.ts). A town: what it has in stock, and put by for soldiers
+// (war_), what its mine still holds, how much of its plan has been opened
+// (next), how many people it has had, its raids, when it is looked at next, and
+// the data and seed it was founded on (plan). None of these tables is ever
+// subscribed; the views below show what is near.
+const town = table({name:'town', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), index:t.u32(), name:t.string(), gold:t.u32(), wood:t.u32(),
+  warGold:t.u32().name('war_gold'), warWood:t.u32().name('war_wood'), ore:t.u32(), next:t.u32(), born:t.u32(), raids:t.u32(),
+  raidAt:t.u64().name('raid_at'), raidUntil:t.u64().name('raid_until'), nextAt:t.u64().name('next_at'), plan:t.string()
+});
+// One thing a town builds: a road, a building or a piece of its ring. missing
+// and hurt count its blocks that aren't there and that are damaged; stamp
+// changes with every block; finished once all of it has stood.
+const townWork = table({name:'town_work', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), town:t.string(), index:t.u32(), name:t.string(), total:t.u32(),
+  missing:t.u32(), hurt:t.u32(), stamp:t.u64(), finished:t.bool()
+});
+// A work's blueprint, written once: its blocks in building order (masonry.ts
+// packBlocks), the blows each takes, a digit a block as town_blocks has them,
+// and the places in it people go to.
+const townPlan = table({name:'town_plan', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), blocks:t.string(), full:t.string(), spots:t.string()
+});
+// Where a work is, written once with its blueprint: the cells it covers, for
+// the views that show a player what is near. Apart from town_work, which
+// changes with every block, so those views don't read whole blueprints again.
+const townSite = table({name:'town_site', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), town:t.string(), name:t.string(), index:t.u32(),
+  minX:t.i32().name('min_x'), minZ:t.i32().name('min_z'), maxX:t.i32().name('max_x'), maxZ:t.i32().name('max_z'), sections:t.u32()
+});
+// What of it stands: a digit for each block, a section to a row (masonry.ts).
+const townBlocks = table({name:'town_blocks', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), work:t.string(), section:t.u32(), state:t.string()
+});
+// Trees somebody has cut into: the wood left, and once there is none the
+// height of the ground its stump stands on.
+const felling = table({name:'felling', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), x:t.i32(), z:t.i32(), left:t.u32(), base:t.f64()
+});
+// Who is being trained, by the building it happens in: the unit's creature,
+// which stays theirs when the game's list of units changes.
+const training = table({name:'training', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), town:t.string(), unit:t.string(), until:t.u64()
+});
+// The mind of one of a town's people: what they are doing (job) and to what
+// (at), the load they carry, whom they are after and the way they face, how
+// far along their way they are and since when, when they are looked at next,
+// what they have tried in vain, whether they are out on a raid, and whether
+// what they hold is put away to climb.
+const folk = table({name:'folk', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), town:t.string(), unit:t.string(), job:t.string(), at:t.string(),
+  gold:t.u32(), wood:t.u32(), foe:t.string(), fx:t.f64(), fz:t.f64(), leg:t.u32(), legAt:t.u64().name('leg_at'),
+  nextAt:t.u64().name('next_at'), tries:t.u32(), shun:t.string(), raid:t.bool(), climbing:t.bool()
+});
+// The way they are on (nav.ts legs).
+const route = table({name:'route', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), legs:t.string()
+});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route});
 export default db;
-type Context = ReducerCtx<typeof db.schemaType>;
+export type Context = ReducerCtx<typeof db.schemaType>;
 type Equipped = {loadout:number, equipment:string, manualEquipment:boolean};
 type Player = NonNullable<ReturnType<Context['db']['player']['identity']['find']>>;
 type Explorer = NonNullable<ReturnType<Context['db']['explorer']['identity']['find']>>;
@@ -536,7 +597,7 @@ function arm(ctx:Context, key:string) {
 function spill(ctx:Context, c:Actor) {
   const mine = carried(ctx, carrierOf(c));
   if (!mine.length) return;
-  const at = spot(c), {solid, columns} = sceneOf(ctx, c.roomId);
+  const at = spot(c), {solid, columns} = sceneOf(ctx, c.roomId, true);
   for (const [i, it] of mine.entries()) {
     // Side by side, so each can be seen and reached for; never into a wall.
     const turn = 2*Math.PI*i/mine.length, r = mine.length > 1 ? 0.4 : 0;
@@ -569,17 +630,37 @@ function bringItems(ctx:Context, identity:Player['identity'], roomId:string) {
   refreshStance(ctx, identity, roomId);
 }
 
-// Standing on cubes: the towers over each loaded chunk of a room (walk.ts Columns).
-function columnsFor(ctx:Context, roomId:string):Columns {
+const landOverlay = (ctx:Context, roomId:string) => towns ? overlayOf(ctx, roomId, seedOf(ctx, roomId)) : undefined;
+
+// Standing on cubes: the towers over each loaded chunk of a room (walk.ts
+// Columns), with what its towns have built and the stumps of felled trees.
+// everywhere: also over chunks no player has loaded, straight from the seed,
+// for the AI that lives there. A person's ground ends where their client's does.
+function columnsFor(ctx:Context, roomId:string, everywhere = false, over = landOverlay(ctx, roomId)):Columns {
   const towerRows = new Map<string, ReturnType<typeof towersOf> | undefined>();
+  const far = everywhere && over ? seedOf(ctx, roomId) : undefined;
   return (x, z) => {
     const cx = Math.floor(x/size), cz = Math.floor(z/size), key = roomId+':'+cx+':'+cz;
-    if (!towerRows.has(key)) { const row = ctx.db.chunk.key.find(key); towerRows.set(key, row ? towersOf(row.payload) : undefined); }
+    if (!towerRows.has(key)) {
+      const row = far === undefined ? ctx.db.chunk.key.find(key) : undefined;
+      towerRows.set(key, row ? towersOf(row.payload) : far === undefined ? undefined : landChunk(roomId, far, cx, cz).towers);
+    }
     const t = towerRows.get(key);
-    const r = t?.regions.find(r => x>=r.minX && x<=r.maxX && z>=r.minZ && z<=r.maxZ);
-    return r ? {base:r.base!, spans:t!.spans.get(x+','+z) ?? []} : undefined;
+    if (!t) return undefined;
+    const r = t.regions.find(r => x>=r.minX && x<=r.maxX && z>=r.minZ && z<=r.maxZ);
+    if (!r) {
+      const stump = over && t.trees.size && t.trees.has(x+','+z) ? over.felled(x, z) : undefined;
+      return stump && {base:stump.base, spans:[{lo:stump.base, hi:stump.base + 1}]};
+    }
+    const spans = t.spans.size ? t.spans.get(x+','+z) ?? [] : [], built = over?.spans(x, z);
+    return {base:r.base!, spans:built?.length ? spans.concat(built) : spans};
   };
 }
+// Whether what a town built stands in the way of somebody on the ground there.
+const builtOver = (columns:Columns) => (x:number, z:number) => {
+  const c = columns(x, z);
+  return !!c && c.spans.some(s => s.lo < c.base + BODY && s.hi > c.base + 0.35);
+};
 
 // A same-world resume inside a tower: back on the floor the player left. The
 // floor at the saved cell's centre nearest the saved feet, or if someone
@@ -637,6 +718,7 @@ function ground(ctx:Context, roomId:string):Ground {
     }
     return cache.get(key);
   };
+  const over = landOverlay(ctx, roomId), built = over && builtOver(columnsFor(ctx, roomId, false, over));
   return {walkable(x, z) {
     if (!Number.isInteger(x) || !Number.isInteger(z)) return false;
     const cx = Math.floor(x/size), cz = Math.floor(z/size);
@@ -644,7 +726,7 @@ function ground(ctx:Context, roomId:string):Ground {
       const c = loaded(i,j);
       if (!c || solid(c.tiles,x,z) || c.water.has(x+','+z)) return false;
     }
-    return true;
+    return !built?.(x, z);
   }};
 }
 
@@ -696,6 +778,7 @@ function dropNpc(ctx:Context, key:string) {
   }
   ctx.db.npcBody.key.delete(key);
   ctx.db.campUnit.key.delete(key);
+  if (towns) { ctx.db.folk.key.delete(key); ctx.db.route.key.delete(key); }
   ctx.db.allegiance.key.delete(npcKey(key));
   ctx.db.attack.key.delete(npcKey(key));
   if (Number(ctx.db.strike.count()) > 0) clearStrikes(ctx, npcKey(key));
@@ -728,8 +811,9 @@ function update(ctx:Context, roomId:string, budget:number) {
   const delta = reconcile(roomId,seed,ctx.db.explorer.iter(),ctx.db.chunk.iter(),budget);
   for (const key of delta.remove) ctx.db.chunk.key.delete(key);
   for (const row of delta.add) ctx.db.chunk.insert(row);
-  // NPCs follow their chunks: the ones arriving bring theirs, the ones leaving take theirs.
-  const current:SpawnRow[] = [...ctx.db.npc.iter()].filter(n=>n.roomId===roomId).map(n=>({key:n.spawn,
+  // NPCs follow their chunks: the ones arriving bring theirs, the ones leaving
+  // take theirs. A town's people live on wherever the players are.
+  const current:SpawnRow[] = [...ctx.db.npc.iter()].filter(n=>n.roomId===roomId && !n.spawn.startsWith('town:')).map(n=>({key:n.spawn,
     chunk:n.chunk,structure:n.structure,point:0,creature:n.creature,stance:n.stance as Stance,health:n.health,x:n.x,z:n.z}));
   const npcs = resident(current, delta.remove, delta.add.map(c=>{
     const [, cx, cz] = c.key.split(':');
@@ -807,7 +891,10 @@ function join(ctx:Context, roomId:string, intent:string, sequenced:boolean, repl
   } else if (intent === 'resume') {
     // Someone may stand there now, or the creature, or new ground. Take the nearest free cell.
     const occupied = [...inRoom(ctx,roomId), ...(live ? [live] : [])];
-    const free = freeCell(start, occupied, ground(ctx,roomId));
+    // A town may have built over it meanwhile: then the nearest open ground.
+    const open = ground(ctx,roomId);
+    const free = freeCell(start, occupied, open) ??
+      (towns && openNear(start, (x, z)=>!occupied.some(o=>o.x===x && o.z===z) && open.walkable(x, z), 16));
     if (!free) throw new SenderError('Unavailable');
     if (!same(free,start)) moveExplorer(ctx, ctx.sender, free);
     at = free;
@@ -881,6 +968,7 @@ function step(ctx:Context, dx:number, dy:number, input?:{joinId:string,sequence:
   // at the next cardinal step, including children over a chunk boundary.
   for (const c of windowFor(p))
     if (blocked(ctx.db.chunk.key.find(c.key)!.payload,x,z)) return refuse('Blocked cell');
+  if (towns && builtOver(columnsFor(ctx, p.roomId))(x, z)) return refuse('Blocked cell');
   const self = ctx.db.player.identity.find(ctx.sender)!;
   if (!self.health || knockedDown(p, now)) return refuse('Downed');
   const creature = ctx.db.entity.roomId.find(p.roomId);
@@ -1246,7 +1334,7 @@ function knock(ctx:Context, target:Actor, from:{x:number, z:number}, g:Ground):b
 // goes through perform() below them, but for the creature's step (entityTurn).
 
 // A character with, for a player, the identity their rows are kept under.
-type Actor = Character & {identity?:Player['identity']};
+export type Actor = Character & {identity?:Player['identity']};
 const playerRowOf = (ctx:Context, c:Actor) => c.identity && ctx.db.player.identity.find(c.identity) || undefined;
 const playerOf = (ctx:Context, key:string):Player | undefined =>
   key.startsWith('player:') ? [...ctx.db.player.iter()].find(p=>playerKey(p.identity) === key) : undefined;
@@ -1380,7 +1468,8 @@ function handOf(ctx:Context, c:Actor):Hand {
   if (c.kind === 'creature')
     return ctx.db.reaction.roomId.find(c.roomId) ? counterHand : {pierce:0, cleave:0, impact:0};
   if (c.kind === 'npc') {
-    const name = ctx.db.npcBody.key.find(whoOf(c.key))?.equipment || undefined;
+    // Somebody of a town on a ladder has both hands to it (townsfolk.ts).
+    const key = whoOf(c.key), name = !(towns && ctx.db.folk.key.find(key)?.climbing) && ctx.db.npcBody.key.find(key)?.equipment || undefined;
     if (name?.startsWith(inHand)) {
       const held = wielding(name.slice(inHand.length));
       return {weapon:held.equipment, shoots:held.equipment, pierce:held.pierce, cleave:held.cleave, impact:held.impact, swing:held.swing};
@@ -1446,54 +1535,77 @@ function showAttack(ctx:Context, c:Actor, weapon:string, side:string, arc:number
   return seq;
 }
 
-// The quarrels in a room: the world pack's camps at war, and the grudges
+// The quarrels in a room: the world pack's camps and towns at war, and the grudges
 // factions hold against a character.
 const grudgeKey = (roomId:string, faction:string, who:string) => roomId + '/' + faction + '/' + who;
 const feudIn = (ctx:Context, roomId:string):Feud => ({
-  enemies:(a, b) => rivals(camps, a, b),
+  enemies:(a, b) => rivals(camps, a, b) || atWar(towns, a, b),
   grudge:(faction, who) => Number(ctx.db.grudge.count()) > 0 && !!ctx.db.grudge.key.find(grudgeKey(roomId, faction, who))});
 
 // The room as a body moves through it, read once for all who move in one call.
 // Hold until loaded (walk.ts held): a cell whose chunk, or a chunk that
 // could hold a footprint over it, has no row yet is solid for now. The
 // Unity predictor applies the same rule to the chunks its window holds.
-type Scene = ReturnType<typeof sceneOf>;
-function sceneOf(ctx:Context, roomId:string) {
+// everywhere: chunks nobody has loaded are read from the seed instead (columnsFor).
+export type Scene = ReturnType<typeof sceneOf>;
+function sceneOf(ctx:Context, roomId:string, everywhere = false) {
   const creature = ctx.db.entity.roomId.find(roomId);
   const live = creature?.health ? creature : undefined;
   const chunks = new Map<string, ReturnType<typeof solidCells> | undefined>();
   const chunk = (cx:number, cz:number) => {
     const key = roomId+':'+cx+':'+cz;
-    if (!chunks.has(key)) { const row = ctx.db.chunk.key.find(key); chunks.set(key, row ? solidCells(row.payload) : undefined); }
+    if (!chunks.has(key)) {
+      const row = far === undefined ? ctx.db.chunk.key.find(key) : undefined;
+      chunks.set(key, row ? solidCells(row.payload) : far === undefined ? undefined : landChunk(roomId, far, cx, cz).solid);
+    }
     return chunks.get(key);
   };
+  const over = landOverlay(ctx, roomId), far = everywhere && over ? seedOf(ctx, roomId) : undefined;
   let world:ReturnType<typeof arrowWorld> | undefined;
-  return {columns:columnsFor(ctx, roomId), get world() { return world ??= arrowWorld(ctx, roomId); },
+  return {columns:columnsFor(ctx, roomId, everywhere, over), over, get world() { return world ??= arrowWorld(ctx, roomId, over); },
+    // A felled tree leaves a stump to stand on (columnsFor) in place of its cell.
     solid:(x:number, z:number) => Math.max(Math.abs(x),Math.abs(z)) > 9_999_800 ||
-      (!!live && live.x===x && live.z===z) || held(x, z, reach, size, chunk)};
+      (!!live && live.x===x && live.z===z) || (held(x, z, reach, size, chunk) && !over?.felled(x, z)),
+    /** A tree a town could fell, still standing. */
+    tree:(x:number, z:number) => !!over && !over.felled(x, z) &&
+      landChunk(roomId, far ?? seedOf(ctx, roomId), Math.floor(x/size), Math.floor(z/size)).towers.trees.has(x+','+z)};
 }
 
 // Do what a character wants to do, if it can: the one place anyone walks,
-// swings, shoots, takes or drops, whoever decided it. A refused intent
+// swings, shoots, takes, drops or works, whoever decided it. A refused intent
 // changes nothing. Who may ask, how often and in what order is the asker's business: the reducers'
 // for a person, the camps' clock or the creature's for an AI.
-function perform(ctx:Context, c:Actor, intent:Intent, scene:Scene = sceneOf(ctx, c.roomId)) {
+function perform(ctx:Context, c:Actor, intent:Intent, scene:Scene = sceneOf(ctx, c.roomId, !c.identity)) {
   if (intent.act === 'walk') walkTick(ctx, c, intent.mx, intent.mz, intent.bits, scene);
   else if (intent.act === 'shoot') shoot(ctx, c, intent.ax, intent.ay, intent.az, scene.world);
   else if (intent.act === 'take') take(ctx, c, intent.item, intent.to, scene);
   else if (intent.act === 'drop') drop(ctx, c, intent.item);
+  else if (intent.act === 'work') people.work(ctx, c, intent.task, scene);
   else swingAt(ctx, c, intent.ax, intent.az, intent.strafe ?? 0, telegraphed || !!intent.press);
 }
 
 // One tick of walking (walk.ts): past the room's solid cells and up its
 // towers. Characters walk past each other.
-function walkTick(ctx:Context, c:Actor, mx:number, mz:number, bits:number | undefined, {solid, columns}:Scene) {
-  const b = c.body;
+function walkTick(ctx:Context, c:Actor, mx:number, mz:number, bits:number | undefined, scene:Scene) {
+  stride(ctx, c, 1, () => ({mx, mz, bits}), scene);
+}
+// Several ticks of it in one call, for an AI looked at less often than that:
+// each tick's input from where the last one left the body, until there is none.
+function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body) => {mx:number, mz:number, bits?:number} | undefined, {solid, columns}:Scene) {
+  let b:Body | undefined = c.body;
   if (!b || !canWalk(c, ctx.timestamp.microsSinceUnixEpoch)) return;
-  const next = bits === undefined && b.vy === 0 && !b.crouch && !b.grip
-    ? {...climb(b.x, b.z, reseat(columns, b.x, b.z, b.y), mx, mz, solid, columns), vy:0, crouch:false, grip:0}
-    : move(b, mx, mz, bits ?? 0, solid, columns, handsFreeOf(ctx, c));
-  saveBody(ctx, c, {x:next.x, z:next.z, y:next.y, vy:next.vy, crouch:next.crouch, grip:next.grip ?? 0});
+  const free = handsFreeOf(ctx, c);
+  let done = 0;
+  for (; done < ticks; done++) {
+    const i = input(b);
+    if (!i) break;
+    const {mx, mz, bits} = i;
+    const next:Omit<Body, 'grip'> & {grip?:number} = bits === undefined && b.vy === 0 && !b.crouch && !b.grip
+      ? {...climb(b.x, b.z, reseat(columns, b.x, b.z, b.y), mx, mz, solid, columns), vy:0, crouch:false, grip:0}
+      : move(b, mx, mz, bits ?? 0, solid, columns, free);
+    b = {x:next.x, z:next.z, y:next.y, vy:next.vy, crouch:next.crouch, grip:next.grip ?? 0};
+  }
+  if (done) saveBody(ctx, c, b);
 }
 
 // Whose items a character's are, in item rows.
@@ -1693,9 +1805,16 @@ export const motionInMyRoom = db.view({name:'motion_in_my_room', public:true},
                 : ctx.from.motion.where(row=>row.identity.eq(ctx.sender)).build();
   });
 
-// Sender-scoped: the NPCs resident in my room.
+// Sender-scoped: the NPCs resident in my room. A town's people are everywhere at
+// once, so only the near ones; the cells are a little past a player's window.
+const FOLK_SEEN = 48;
+const shows = (self:Player, n:{key:string, x:number, z:number}) => !n.key.startsWith(self.roomId + '/town:') ||
+  Math.max(Math.abs(n.x-self.x), Math.abs(n.z-self.z)) <= FOLK_SEEN;
 export const npcsInMyRoom = db.view({name:'npcs_in_my_room', public:true},
-  t.array(t.row('VisibleNpc', npcRow())), ctx => {
+  t.array(t.row('VisibleNpc', npcRow())), towns ? ctx => {
+    const self = ctx.db.player.identity.find(ctx.sender);
+    return self ? [...ctx.db.npc.iter()].filter(n=>n.roomId===self.roomId && shows(self, n)) : [];
+  } : ctx => {
     const self = ctx.db.player.identity.find(ctx.sender);
     return ctx.from.npc.where(row=>row.roomId.eq(self?.roomId ?? '')).build();
   });
@@ -2193,6 +2312,8 @@ const crescentKind:ShotKind = {
     const stopped = (stop:Stop, hits:number) => {
       const row = ctx.db.swing.identity.find(shot.owner);
       if (row && row.seq === c.seq && row.roomId === roomId) ctx.db.swing.identity.update({...row, reason:stop.reason, hits});
+      // What it cut into, if it met nobody: a town's wall, or a tree.
+      if (towns && actor && !hits) people.struck(ctx, roomId, side, at, facing, strokes(c.feet, (c.chest - c.feet) / CHEST), sweepRules.reach, sceneOf(ctx, roomId, true));
     };
     return {shape, resolve, stopped};
   },
@@ -2276,12 +2397,15 @@ export const stanceInMyRoom = db.view({name:'stance_in_my_room', public:true},
 
 // What arrows meet in a room: its loaded terrain, towers and solid tiles
 // (arrow.ts space), and where something standing on a cell has its feet.
-function arrowWorld(ctx:Context, roomId:string) {
-  const columns = columnsFor(ctx, roomId);
+function arrowWorld(ctx:Context, roomId:string, over = landOverlay(ctx, roomId)) {
+  const columns = columnsFor(ctx, roomId, true, over), far = over && seedOf(ctx, roomId);
   const surfaces = new Map<string, ReturnType<typeof surfaceOf> | undefined>();
   const surface = (cx:number, cz:number) => {
     const key = roomId+':'+cx+':'+cz;
-    if (!surfaces.has(key)) { const row = ctx.db.chunk.key.find(key); surfaces.set(key, row ? surfaceOf(row.payload) : undefined); }
+    if (!surfaces.has(key)) {
+      const row = far === undefined ? ctx.db.chunk.key.find(key) : undefined;
+      surfaces.set(key, row ? surfaceOf(row.payload) : far === undefined ? undefined : landChunk(roomId, far, cx, cz).surface);
+    }
     return surfaces.get(key);
   };
   const corner = (x:number, z:number) => {
@@ -2295,7 +2419,7 @@ function arrowWorld(ctx:Context, roomId:string) {
     for (let cx = Math.floor((k-reach)/size); cx <= Math.floor((k+reach)/size); cx++)
       for (let cz = Math.floor((j-reach)/size); cz <= Math.floor((j+reach)/size); cz++)
         h = Math.max(h, surface(cx, cz)?.walls.get(k+','+j) ?? 0);
-    return h;
+    return h && over?.felled(k, j) ? 0 : h;
   };
   const eye = (m:{x:number, z:number, y:number, vy:number, crouch:boolean, grip?:number}) => eyeOf(columns, ground, m);
   // Where a walker's feet are, as eyeOf has them.
@@ -2507,13 +2631,14 @@ function clearCamps(ctx:Context, roomId:string) {
   for (const u of [...ctx.db.campUnit.iter()]) if (u.roomId===roomId) dropNpc(ctx, u.key);
   for (const c of [...ctx.db.camp.iter()]) if (c.roomId===roomId) ctx.db.camp.key.delete(c.key);
   for (const g of [...ctx.db.grudge.iter()]) if (g.roomId===roomId) ctx.db.grudge.key.delete(g.key);
+  people.clear(ctx, roomId);
   ctx.db.campClock.roomId.delete(roomId);
 }
 
 // The camps' clock runs only while a live player is in the room, so an empty
 // room, or one whose players are all down, sends nobody out.
 function syncCamps(ctx:Context, roomId:string) {
-  if (!camps.length) return;
+  if (!camps.length && !towns) return;
   const running = ctx.db.campClock.roomId.find(roomId);
   const needed = inRoom(ctx, roomId).some(p=>p.health>0);
   if (running && !needed) ctx.db.campClock.roomId.delete(roomId);
@@ -2534,6 +2659,8 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
   const flying = new Set([...ctx.db.crescent.iter()].filter(c=>!ctx.db.projectile.id.find(c.id)?.stopped)
     .map(c=>ctx.db.shotBy.id.find(c.id)?.who));
   for (const u of units()) if (!ctx.db.npc.key.find(u.key)?.health && !flying.has(npcKey(u.key))) dropNpc(ctx, u.key);
+  if (towns) for (const f of [...ctx.db.folk.iter()])
+    if (f.roomId===roomId && !ctx.db.npc.key.find(f.key)?.health && !flying.has(npcKey(f.key))) dropNpc(ctx, f.key);
   const scene = sceneOf(ctx, roomId);
   sendWaves(ctx, roomId, scene);
   for (const u of units()) {
@@ -2541,7 +2668,13 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
     if (!c?.health) continue;
     for (const intent of think(ctx, c, u, scene)) perform(ctx, characterOf(ctx, c.key)!, intent, scene);
   }
+  if (towns) people.turn(ctx, roomId, sceneOf(ctx, roomId, true));
 });
+
+// The towns' people, and all a town does (townsfolk.ts): on the camps' clock.
+const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, delay, attackOn, targetOf, feudIn, chunkAt, issue, dropNpc,
+  idle:(ctx, key) => reactionOf(ctx, key) === 'normal' && !pendingAttack(ctx, key),
+  show(ctx, c, facing) { const hand = handOf(ctx, c); showSwing(ctx, c, {weapon:hand.weapon ?? '', ...cutOf(ctx, c, hand), facing}); }});
 
 // Where a camp's NPC may head: open ground outside towers that nobody stands
 // on or is walking to. A choice of theirs, not a rule: characters can walk
@@ -2740,8 +2873,8 @@ export const npcMotionInMyRoom = db.view({name:'npc_motion_in_my_room', public:t
   t.array(t.row('NpcMotion', npcMotionRow())), ctx => {
     const self = ctx.db.player.identity.find(ctx.sender);
     if (!self) return [];
-    return [...ctx.db.npcBody.iter()].filter(b=>b.roomId===self.roomId).map(({key, roomId, x, z, y})=>{
-      const u = ctx.db.campUnit.key.find(key);
+    return [...ctx.db.npcBody.iter()].filter(b=>b.roomId===self.roomId && shows(self, b)).map(({key, roomId, x, z, y})=>{
+      const u = ctx.db.campUnit.key.find(key) ?? (towns && ctx.db.folk.key.find(key));
       return {key, roomId, x, z, y, faction:ctx.db.allegiance.key.find('npc:'+key)?.faction ?? '',
         foe:u?.foe ?? '', fx:u?.fx ?? 0, fz:u?.fz ?? 1};
     });
@@ -2850,4 +2983,64 @@ export const viewDistance = db.view({name:'view_distance', public:true},
   t.array(t.row('PlayerView', {seed:t.i64(), cells:t.i32(), most:t.i32(), tiles:t.i32()})), ctx => {
     const v = ctx.db.vista.identity.find(ctx.sender);
     return v ? [{seed:v.seed, cells:v.cells, most:viewFor(Number(v.seed)).max, tiles:shownTiles(v).length}] : [];
+  });
+
+// ---- What a player sees of the towns (townsfolk.ts) ----
+//
+// Four views, for a client that knows them; one that doesn't still walks where
+// the server says. Blueprints and what stands of them come apart: a blueprint
+// is sent once, and a block placed or knocked out changes one short row.
+
+type Seeing = ViewCtx<typeof db.schemaType>;
+type Near = {roomId:string, minX:number, minZ:number, maxX:number, maxZ:number};
+function nearOf(ctx:Seeing):Near|undefined {
+  const p = towns && ctx.db.explorer.identity.find(ctx.sender);
+  if (!p) return undefined;
+  const cx = Math.floor(p.x/size), cz = Math.floor(p.z/size);
+  return {roomId:p.roomId, minX:(cx-1)*size, minZ:(cz-1)*size, maxX:(cx+2)*size-1, maxZ:(cz+2)*size-1};
+}
+const worksNear = (ctx:Seeing) => {
+  const n = nearOf(ctx);
+  return n ? [...ctx.db.townSite.iter()].filter(s => s.roomId===n.roomId &&
+    s.minX<=n.maxX && s.maxX>=n.minX && s.minZ<=n.maxZ && s.maxZ>=n.minZ) : [];
+};
+
+/** The blueprints of every work over a player's chunks. */
+export const worksInMyWindow = db.view({name:'works_in_my_window', public:true},
+  t.array(t.row('VisibleWork', {key:t.string(), town:t.string(), name:t.string(), index:t.u32(), blocks:t.string(), full:t.string()})), ctx =>
+    worksNear(ctx).flatMap(({key, town, name, index}) => {
+      const plan = ctx.db.townPlan.key.find(key);
+      return plan ? [{key, town:town.slice(town.lastIndexOf('/')+1), name, index, blocks:plan.blocks, full:plan.full}] : [];
+    }));
+
+/** What stands of them, a section of blocks to a row; none for a section with nothing yet. */
+export const masonryInMyWindow = db.view({name:'masonry_in_my_window', public:true},
+  t.array(t.row('VisibleMasonry', {key:t.string(), work:t.string(), section:t.u32(), state:t.string()})), ctx =>
+    worksNear(ctx).flatMap(s => {
+      const out:{key:string, work:string, section:number, state:string}[] = [];
+      for (let i = 0; i < s.sections; i++) {
+        const b = ctx.db.townBlocks.key.find(s.key+'/'+i);
+        if (b) out.push({key:b.key, work:b.work, section:b.section, state:b.state});
+      }
+      return out;
+    }));
+
+/** Stumps of felled trees over a player's chunks: a block (object) on ground at a height. */
+export const stumpsInMyWindow = db.view({name:'stumps_in_my_window', public:true},
+  t.array(t.row('VisibleStump', {key:t.string(), object:t.i32(), x:t.i32(), z:t.i32(), base:t.f64()})), ctx => {
+    const n = nearOf(ctx);
+    return n ? [...ctx.db.felling.iter()].filter(f => f.roomId===n.roomId && !f.left &&
+      f.x>=n.minX && f.x<=n.maxX && f.z>=n.minZ && f.z<=n.maxZ)
+      .map(({key, x, z, base}) => ({key, object:towns!.wood.stump, x, z, base})) : [];
+  });
+
+/** How each town of a player's room is doing, wherever they are: what it has,
+ * who lives there, what it is building and what of it is missing or damaged. */
+export const townsInMyRoom = db.view({name:'towns_in_my_room', public:true},
+  t.array(t.row('VisibleTown', {key:t.string(), name:t.string(), label:t.string(), x:t.i32(), z:t.i32(),
+    gold:t.u32(), wood:t.u32(), warGold:t.u32().name('war_gold'), warWood:t.u32().name('war_wood'),
+    workers:t.u32(), soldiers:t.u32(), away:t.u32(), raids:t.u32(), built:t.u32(), works:t.u32(),
+    building:t.string(), missing:t.u32(), hurt:t.u32()})), ctx => {
+    const n = nearOf(ctx);
+    return n ? people.standings(ctx, n.roomId) : [];
   });

@@ -1,0 +1,450 @@
+{
+ "explorer": {
+  "options": "{name:\"explorer\",public:false}",
+  "columns": [
+   "identity identity().primaryKey()",
+   "connection connectionId()",
+   "roomId string()",
+   "x i32()",
+   "z i32()",
+   "nextStep u64()",
+   "joinId string()",
+   "processed u32()",
+   "readyAt u64()",
+   "downUntil u64().name(\"down_until\").default(0n)"
+  ]
+ },
+ "chunk": {
+  "options": "{name:\"chunk\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "payload string()"
+  ]
+ },
+ "player": {
+  "options": "{name:\"player\",public:false}",
+  "columns": [
+   "identity identity().primaryKey()",
+   "roomId string()",
+   "x i32()",
+   "z i32()",
+   "health u32()",
+   "loadout u32()",
+   "equipment string()",
+   "actionSeq u32().name(\"action_seq\")",
+   "manualEquipment bool().name(\"manual_equipment\")"
+  ]
+ },
+ "last_tile": {
+  "options": "{name:\"last_tile\",public:false}",
+  "columns": [
+   "identity identity().primaryKey()",
+   "roomId string()",
+   "x i32()",
+   "z i32()",
+   "health u32()",
+   "loadout u32()",
+   "equipment string()",
+   "actionSeq u32().name(\"action_seq\")",
+   "manualEquipment bool().name(\"manual_equipment\")",
+   "until u64()",
+   "readyAt u64()",
+   "feet f64().default(0)",
+   "feetSeed i64().name(\"feet_seed\").default(-1n)"
+  ]
+ },
+ "entity": {
+  "options": "{name:\"entity\",public:false}",
+  "columns": [
+   "roomId string().primaryKey()",
+   "x i32()",
+   "z i32()",
+   "health u32()",
+   "revision u32()"
+  ]
+ },
+ "entity_clock": {
+  "options": "{name:\"entity_clock\",public:false}",
+  "columns": [
+   "scheduledId u64().primaryKey().autoInc()",
+   "scheduledAt scheduleAt()",
+   "roomId string().unique()"
+  ]
+ },
+ "reaction": {
+  "options": "{name:\"reaction\",public:false}",
+  "columns": [
+   "roomId string().primaryKey()",
+   "target identity()",
+   "armedAt u64()"
+  ]
+ },
+ "room": {
+  "options": "{name:\"room\",public:false}",
+  "columns": [
+   "roomId string().primaryKey()",
+   "seedIndex u32().name(\"seed_index\")"
+  ]
+ },
+ "room_seed": {
+  "options": "{name:\"room_seed\",public:false}",
+  "columns": [
+   "roomId string().primaryKey()",
+   "seed u32()"
+  ]
+ },
+ "motion": {
+  "options": "{name:\"motion\",public:false}",
+  "columns": [
+   "identity identity().primaryKey()",
+   "roomId string()",
+   "x f64()",
+   "z f64()",
+   "sequence u32()",
+   "jump u32()",
+   "y f64().default(0)",
+   "vy f64().default(0)",
+   "crouch bool().default(false)",
+   "grip u8().default(0)"
+  ]
+ },
+ "pace": {
+  "options": "{name:\"pace\",public:false}",
+  "columns": [
+   "identity identity().primaryKey()",
+   "allowance u64()",
+   "at u64()"
+  ]
+ },
+ "item": {
+  "options": "{name:\"item\",public:false}",
+  "columns": [
+   "id u64().primaryKey().autoInc()",
+   "roomId string()",
+   "def string()",
+   "owner string()",
+   "slot string()",
+   "scope string()",
+   "x f64()",
+   "z f64()"
+  ]
+ },
+ "issued": {
+  "options": "{name:\"issued\",public:false}",
+  "columns": [
+   "id u64().primaryKey()",
+   "roomId string()",
+   "at u64()"
+  ]
+ },
+ "stance": {
+  "options": "{name:\"stance\",public:false}",
+  "columns": [
+   "identity identity().primaryKey()",
+   "roomId string()",
+   "activeKit u8().name(\"active_kit\")",
+   "drawn bool()",
+   "gripMask u8().name(\"grip_mask\")",
+   "twoHanded bool().name(\"two_handed\")",
+   "handsFree bool().name(\"hands_free\")",
+   "blocking bool().default(false)"
+  ]
+ },
+ "guard": {
+  "options": "{name:\"guard\",public:false}",
+  "columns": [
+   "identity identity().primaryKey()",
+   "x f64()",
+   "z f64()"
+  ]
+ },
+ "projectile": {
+  "options": "{name:\"projectile\",public:false}",
+  "columns": [
+   "id u64().primaryKey().autoInc()",
+   "roomId string()",
+   "owner identity()",
+   "kind string()",
+   "x f64()",
+   "y f64()",
+   "z f64()",
+   "vx f64()",
+   "vy f64()",
+   "vz f64()",
+   "gravity f64()",
+   "stopped u64()",
+   "stuck bool()",
+   "hits u32()",
+   "until u64().default(0n)"
+  ]
+ },
+ "flight": {
+  "options": "{name:\"flight\",public:false}",
+  "columns": [
+   "id u64().primaryKey()",
+   "launchedAt u64()",
+   "flown u64()",
+   "end u64()",
+   "pierce u32()",
+   "damage u32()",
+   "struck string()",
+   "impact u32().default(0)"
+  ]
+ },
+ "crescent": {
+  "options": "{name:\"crescent\",public:false}",
+  "columns": [
+   "id u64().primaryKey()",
+   "seq u32()",
+   "weapon string()",
+   "arc f64()",
+   "feet f64()",
+   "chest f64()",
+   "range f64()",
+   "walled bool()"
+  ]
+ },
+ "shot_clock": {
+  "options": "{name:\"shot_clock\",public:false}",
+  "columns": [
+   "scheduledId u64().primaryKey().autoInc()",
+   "scheduledAt scheduleAt()",
+   "roomId string().unique()"
+  ]
+ },
+ "npc": {
+  "options": "{name:\"npc\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "spawn string()",
+   "chunk string()",
+   "creature string()",
+   "stance string()",
+   "structure i32()",
+   "x i32()",
+   "z i32()",
+   "health u32()",
+   "revision u32()"
+  ]
+ },
+ "npc_body": {
+  "options": "{name:\"npc_body\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "x f64()",
+   "z f64()",
+   "y f64()",
+   "vy f64()",
+   "crouch bool()",
+   "grip u8()",
+   "readyAt u64()",
+   "downUntil u64()",
+   "equipment string()",
+   "side string()"
+  ]
+ },
+ "allegiance": {
+  "options": "{name:\"allegiance\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "faction string()"
+  ]
+ },
+ "grudge": {
+  "options": "{name:\"grudge\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "faction string()",
+   "who string()"
+  ]
+ },
+ "camp_unit": {
+  "options": "{name:\"camp_unit\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "camp string()",
+   "kind u32()",
+   "foe string()",
+   "fx f64()",
+   "fz f64()",
+   "wx i32()",
+   "wz i32()",
+   "thinkAt u64()",
+   "loot u64().default(0n)",
+   "lootAt u64().default(0n)"
+  ]
+ },
+ "camp": {
+  "options": "{name:\"camp\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "name string()",
+   "nextAt u64()",
+   "sent u32()"
+  ]
+ },
+ "camp_clock": {
+  "options": "{name:\"camp_clock\",public:false}",
+  "columns": [
+   "scheduledId u64().primaryKey().autoInc()",
+   "scheduledAt scheduleAt()",
+   "roomId string().unique()"
+  ]
+ },
+ "shot_by": {
+  "options": "{name:\"shot_by\",public:false}",
+  "columns": [
+   "id u64().primaryKey()",
+   "who string()",
+   "faction string()",
+   "sparing bool()"
+  ]
+ },
+ "swing": {
+  "options": "{name:\"swing\",public:false}",
+  "columns": [
+   "identity identity().primaryKey()",
+   "roomId string()",
+   "seq u32()",
+   "side string()",
+   "arc f64()",
+   "stop f64()",
+   "reason string()",
+   "fx f64()",
+   "fz f64()",
+   "hits u32()",
+   "weapon string()"
+  ]
+ },
+ "block": {
+  "options": "{name:\"block\",public:false}",
+  "columns": [
+   "identity identity().primaryKey()",
+   "roomId string()",
+   "seq u32()",
+   "by string()",
+   "cause string()",
+   "swing u32()",
+   "fromX f64()",
+   "fromZ f64()"
+  ]
+ },
+ "strike": {
+  "options": "{name:\"strike\",public:false}",
+  "columns": [
+   "id string().primaryKey()",
+   "roomId string()",
+   "by string()",
+   "swing u32()",
+   "place u32()",
+   "target string()",
+   "outcome string()",
+   "x f64()",
+   "z f64()",
+   "y f64()"
+  ]
+ },
+ "attack": {
+  "options": "{name:\"attack\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "target string()",
+   "who string()",
+   "seq u32()",
+   "phase string()",
+   "delay u64()",
+   "windup u64()",
+   "weapon string()",
+   "side string()",
+   "arc f64()",
+   "startsAt u64()",
+   "strikeAt u64()",
+   "ax i32()",
+   "az i32()",
+   "strafe i32()",
+   "queued u8()",
+   "qax i32()",
+   "qaz i32()",
+   "qstrafe i32()"
+  ]
+ },
+ "attack_clock": {
+  "options": "{name:\"attack_clock\",public:false}",
+  "columns": [
+   "scheduledId u64().primaryKey().autoInc()",
+   "scheduledAt scheduleAt()",
+   "roomId string().unique()"
+  ]
+ },
+ "hit_state": {
+  "options": "{name:\"hit_state\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "target string()",
+   "who string()",
+   "by string()",
+   "state string()",
+   "cause string()",
+   "seq u32()",
+   "duration u64()",
+   "fromX f64()",
+   "fromZ f64()",
+   "until u64()"
+  ]
+ },
+ "presence": {
+  "options": "{name:\"presence\",public:false}",
+  "columns": [
+   "identity identity().primaryKey()",
+   "connection connectionId()",
+   "seenAt u64().name(\"seen_at\")"
+  ]
+ },
+ "vista": {
+  "options": "{name:\"vista\",public:false}",
+  "columns": [
+   "identity identity().primaryKey()",
+   "roomId string()",
+   "seed i64()",
+   "asked i32()",
+   "x i32()",
+   "z i32()",
+   "cells i32()",
+   "nextX i32().name(\"next_x\")",
+   "nextZ i32().name(\"next_z\")",
+   "nextCells i32().name(\"next_cells\")"
+  ]
+ },
+ "far_land": {
+  "options": "{name:\"far_land\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "payload string()"
+  ]
+ },
+ "far_clock": {
+  "options": "{name:\"far_clock\",public:false}",
+  "columns": [
+   "scheduledId u64().primaryKey().autoInc()",
+   "scheduledAt scheduleAt()",
+   "roomId string().unique()"
+  ]
+ },
+ "far_next": {
+  "options": "{name:\"far_next\",public:false}",
+  "columns": [
+   "roomId string().primaryKey()",
+   "after string()"
+  ]
+ }
+}

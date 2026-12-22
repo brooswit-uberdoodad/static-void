@@ -55,6 +55,11 @@ type UnityCallbacks = {
   // every coarse square now in it and the squares not sent before, as JSON:
   // StaticVoidRoomSession.ApplyLand. A few squares a frame when there are many.
   onLand?: (frame: string) => void;
+  // Towns: how each town of the room is doing, the keys of every work (a road,
+  // a building, a piece of a wall) near this player, the blueprints not sent
+  // before, each section of one whose blocks changed, and every stump near, as
+  // JSON: StaticVoidRoomSession.ApplyTowns. A few works a frame when there are many.
+  onTowns?: (frame: string) => void;
   onError: (error: unknown) => void;
 };
 
@@ -89,6 +94,11 @@ type Session = {
   landSent?: Set<string>;
   landTimer?: ReturnType<typeof setTimeout>;
   stopLand?: () => void;
+  // Optional too: a world server from before towns has no such views.
+  towns?: SubscriptionHandle;
+  worksSent?: Map<string, { blueprint: string; sections: Map<number, string> }>;
+  townsTimer?: ReturnType<typeof setTimeout>;
+  stopTowns?: () => void;
   stopWindow?: () => void;
   callbacks: UnityCallbacks;
   watched?: boolean;
@@ -588,6 +598,92 @@ function subscribeLand(session: Session, current: () => boolean) {
   } catch { session.land = undefined; }
 }
 
+// Towns (network/world/townsfolk.ts): four sender-scoped views. A blueprint goes
+// to the page once while its work is near; after that only the sections in which
+// a block was placed, damaged or knocked out.
+type WorkRow = { key: string; town: string; name: string; index: number; blocks: string; full: string };
+type SectionRow = { key: string; work: string; section: number; state: string };
+type StumpRow = { key: string; object: number; x: number; z: number; base: number };
+type TownRow = { key: string; name: string };
+const townTables = (session: Session) => {
+  const db = session.connection.db as unknown as { worksInMyWindow?: LandTable<WorkRow>; masonryInMyWindow?: LandTable<SectionRow>;
+    stumpsInMyWindow?: LandTable<StumpRow>; townsInMyRoom?: LandTable<TownRow> };
+  return db.worksInMyWindow && db.masonryInMyWindow && db.stumpsInMyWindow && db.townsInMyRoom
+    ? { works: db.worksInMyWindow, masonry: db.masonryInMyWindow, stumps: db.stumpsInMyWindow, towns: db.townsInMyRoom } : undefined;
+};
+const WORK_TEXT_PER_FRAME = 60_000;
+function emitTowns(session: Session) {
+  const tables = townTables(session);
+  if (!session.live() || !session.towns || !tables) return;
+  const works = [...tables.works.iter()], sent = session.worksSent ??= new Map(), keys = new Set(works.map(w => w.key));
+  for (const key of sent.keys()) if (!keys.has(key)) sent.delete(key);
+  const add: string[] = [], masonry: { work: string; section: number; state: string }[] = [];
+  let room = WORK_TEXT_PER_FRAME, waiting = false;
+  for (const w of works) {
+    // The same place on another day, or in another world, is another work.
+    if (sent.get(w.key)?.blueprint === w.blocks) continue;
+    if (room <= 0) { waiting = true; continue; }
+    room -= w.blocks.length;
+    sent.set(w.key, { blueprint: w.blocks, sections: new Map() });
+    add.push(JSON.stringify({ key: w.key, town: w.town, name: w.name, index: w.index, full: w.full }).slice(0, -1) + ',"blocks":' + w.blocks + '}');
+  }
+  const standing = new Set<string>();
+  for (const m of tables.masonry.iter()) {
+    const work = sent.get(m.work);
+    if (!work) continue;
+    standing.add(m.key);
+    if (work.sections.get(m.section) === m.state) continue;
+    work.sections.set(m.section, m.state);
+    masonry.push({ work: m.work, section: m.section, state: m.state });
+  }
+  for (const [key, { sections }] of sent) for (const section of [...sections.keys()]) if (!standing.has(key + '/' + section)) {
+    sections.delete(section);
+    masonry.push({ work: key, section, state: '' });
+  }
+  const rest = { masonry, stumps: [...tables.stumps.iter()].map(({ object, x, z, base }) => ({ object, x, z, base })), towns: [...tables.towns.iter()] };
+  session.callbacks.onTowns?.('{"keys":' + JSON.stringify([...keys]) + ',"add":[' + add.join(',') + '],' + JSON.stringify(rest).slice(1));
+  if (waiting && session.townsTimer === undefined)
+    session.townsTimer = setTimeout(() => { session.townsTimer = undefined; emitTowns(session); }, 16);
+}
+
+function unsubscribeTowns(session?: Session) {
+  if (!session) return;
+  session.stopTowns?.();
+  session.stopTowns = undefined;
+  if (session.townsTimer !== undefined) clearTimeout(session.townsTimer);
+  session.townsTimer = undefined;
+  session.worksSent = undefined;
+  const handle = session.towns;
+  session.towns = undefined;
+  try { if (handle && !handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
+}
+
+// Only for a game that shows towns (onTowns), on its own subscription.
+function subscribeTowns(session: Session, current: () => boolean) {
+  unsubscribeTowns(session);
+  const tables = townTables(session);
+  if (!session.callbacks.onTowns || !tables) return;
+  let queued = false;
+  const changed = () => {
+    if (queued) return;
+    queued = true;
+    queueMicrotask(() => { queued = false; if (current()) emitTowns(session); });
+  };
+  const all = [tables.works, tables.masonry, tables.stumps, tables.towns];
+  try {
+    session.towns = session.connection.subscriptionBuilder()
+      .onApplied(() => {
+        if (!current() || session.stopTowns) return;
+        for (const table of all) { table.onInsert(changed); table.onDelete(changed); }
+        session.stopTowns = () => { for (const table of all) { table.removeOnInsert(changed); table.removeOnDelete(changed); } };
+        changed();
+      })
+      .onError(() => { /* older world server: no towns */ })
+      .subscribe(['SELECT * FROM works_in_my_window', 'SELECT * FROM masonry_in_my_window',
+        'SELECT * FROM stumps_in_my_window', 'SELECT * FROM towns_in_my_room']);
+  } catch { session.towns = undefined; }
+}
+
 // Only for a game that shows blocks (onBlocks), on its own subscription.
 function subscribeBlocks(session: Session, current: () => boolean) {
   unsubscribeBlocks(session);
@@ -911,7 +1007,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       active.delete(key);
       const session = sessions.get(key);
       sessions.delete(key);
-      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); unsubscribeAttacks(session); unsubscribeTimings(session); unsubscribeLand(session); session?.subscription?.unsubscribe(); }
+      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); unsubscribeAttacks(session); unsubscribeTimings(session); unsubscribeLand(session); unsubscribeTowns(session); session?.subscription?.unsubscribe(); }
       finally { socket?.disconnect(); }
     }
     active.set(key, stop);
@@ -925,7 +1021,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
         clearInterval(pulse);
         pulse = undefined;
         departed();
-        try { unstream(sessions.get(key)); unsubscribeLand(sessions.get(key)); } catch { /* the socket is already gone */ }
+        try { unstream(sessions.get(key)); unsubscribeLand(sessions.get(key)); unsubscribeTowns(sessions.get(key)); } catch { /* the socket is already gone */ }
         sessions.delete(key);
         socket = undefined;
         options.onDisconnected?.();
@@ -1037,6 +1133,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       unsubscribeAttacks(session);
       unsubscribeTimings(session);
       unsubscribeLand(session);
+      unsubscribeTowns(session);
       session.subscription?.unsubscribe();
       session.subscription = session.connection.subscriptionBuilder().onApplied(() => {
         if (!current()) return;
@@ -1057,6 +1154,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       subscribeAttacks(session, current);
       subscribeTimings(session, current);
       subscribeLand(session, current);
+      subscribeTowns(session, current);
       const intent = session.resumed ? 'resume' : session.callbacks.onlineAction ?? 'join';
       const reducers = session.connection.reducers as typeof session.connection.reducers & {
         playHere?: (args: { roomId: string }) => Promise<void> };

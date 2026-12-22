@@ -1,0 +1,529 @@
+// Autonomous towns: factions that found a town, gather gold and wood, lay
+// roads, raise generated buildings block by block, train people and march on
+// their rivals, with nobody giving orders. This file holds what needs no
+// tables: the data a game's world pack describes its towns with, where a
+// seed puts them, and the town plan, which decides every plot, road and wall
+// before the first block is placed.
+//
+//   sites   Each town stands at a seeded distance from the origin, the towns
+//           well apart round it, on ground levelled for it, with its own
+//           forest and gold mine in walking distance.
+//   plan    A grid of tiles, the structures' own (mason.ts). The ring of
+//           walls and gates goes round the edge. The hall stands near the
+//           middle; each building after it takes a plot whose front door opens
+//           on a road tile that a road can reach from the hall, and the piece
+//           of road it still lacks comes before it in the list of works.
+//   works   That list, in order: roads, buildings, walls. A town opens one
+//           after another. Every block of each is known, and none is there
+//           until somebody has placed it (index.ts).
+//
+// Pure and deterministic: same data and seed, same towns.
+import {blueprint, checkMason, checkStructure, type MasonSet, type Spot, type StructurePlan} from './mason';
+import {maxHits} from './masonry';
+import {mix} from './terrain';
+import {type Cube, type ShapeOf} from './tower';
+
+export type Cell = {x: number, z: number};
+export interface Price {gold?: number; wood?: number}
+/** What one block of an object costs to place, and to mend, and how many
+ * blows it takes. */
+export interface BlockDef extends Price {hits?: number}
+export interface TownBuilding {
+  structure: string;     // the generated structure it is
+  label?: string;        // what players read
+  food?: number;         // how many people it feeds
+  needs?: string[];      // buildings that must stand before it is begun
+}
+export interface TownUnit {
+  creature: string;      // the game's name for it; clients draw npc:CREATURE
+  label?: string;
+  role: 'worker' | 'soldier';
+  at: string;            // the building it is trained in
+  needs?: string[];      // other buildings it takes
+  cost: Price;
+  seconds: number;       // to train one
+  equipment: string;     // what it holds, as the game's rules name it
+  gear?: Record<string, string>[]; // or real items by slot, one of these sets (camps.ts WaveUnit)
+  health?: number;
+  pace?: number;         // share of a player's walking speed
+  rest?: number;         // seconds between attacks, past the weapon's own
+  share?: number;        // how many of these for each of the others in its role (default 1)
+}
+export interface TownDef {
+  name: string;          // its faction
+  label?: string;
+  enemies?: string[];    // default: every other town
+  paint?: Record<string, number>; // object id to the object it uses instead: its own look
+  units: TownUnit[];
+}
+export interface TownsDef {
+  tilesets: Record<string, MasonSet>;
+  structures: Record<string, StructurePlan>;
+  blocks: Record<string, BlockDef>;    // by object id
+  size: number;          // tiles along each side of a town
+  distance: {min: number, max: number}; // from the origin to a town's middle, in cells
+  road: number;          // the floor object roads are laid with
+  hall: string;          // the building everything starts from; gold and wood are brought here
+  buildings: Record<string, TownBuilding>;
+  order: string[];       // buildings in the order they go up; 'ring' is the next piece of the wall
+  ring?: {gate: string, corner: string, runs: string[]}; // structures that make up the wall
+  start: Price & {built: number, workers: number}; // works standing on the first day, and who is there
+  wood: {trees: number[], stump: number, each: number, radius: number}; // trees are flat objects, the stump a cube
+  gold: {mine: number, each: number}; // a flat solid object; what it holds
+  load: number;          // what a worker carries
+  bite: number;          // what one stroke brings
+  workers: number;       // how many workers a town keeps
+  raid: {size: number, first: number, for: number}; // soldiers in a raid; seconds until the first may leave, and before it turns back
+  towns: TownDef[];
+}
+
+/** One thing to build, in the town's own cells: x east and z north from its
+ * south-west corner. */
+export interface Work {
+  kind: 'road' | 'building';
+  name: string;          // the building, or 'road'
+  structure: string;
+  seed: number;
+  tx: number; tz: number; turns: number; // the plot's south-west tile, and its quarter turns
+  door?: number;         // the front door's column, before turning
+  front?: Cell;          // the road cell its door opens on
+  cells?: Cell[];        // a road's
+  ring?: boolean;
+}
+export interface TownPlan {
+  size: number;          // cells along each side
+  works: Work[];
+  gates: {out: Cell, in: Cell, side: number}[]; // cells just past each gate, the front one first
+  muster: Cell;          // inside the front gate
+}
+
+export const maxTowns = 4;
+/** Level ground kept round a town's walls, and the cells it eases out over. */
+export const apron = 4, ease = 12;
+const step = [[0, 1], [1, 0], [0, -1], [-1, 0]];
+const side = (s: number, turns: number) => (s + 3 * turns) & 3;
+
+const whole = (n: unknown, min: number, max: number): n is number =>
+  Number.isInteger(n) && (n as number) >= min && (n as number) <= max;
+const named = (n: unknown) => typeof n === 'string' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(n);
+
+/** Check the world pack's towns once, as the module loads. flat: a flat catalog object that blocks the way. */
+export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeOf: ShapeOf, flat: (id: number) => boolean): void {
+  const fail = (why: string): never => { throw new RangeError('World pack towns: ' + why); };
+  for (const [name, set] of Object.entries(def.tilesets ?? {})) checkMason(name, set, known, shapeOf);
+  for (const [name, plan] of Object.entries(def.structures ?? {})) checkStructure(name, plan, def.tilesets);
+  const sizes = new Set(Object.values(def.structures ?? {}).map(p => def.tilesets[p.tileset].tileSize));
+  if (sizes.size !== 1) fail('every structure must use one tile size');
+  if (!whole(def.size, 8, 24)) fail('size must be 8..24 tiles');
+  const price = (p: Price | undefined, of: string) => {
+    if (!p || !whole(p.gold ?? 0, 0, 100000) || !whole(p.wood ?? 0, 0, 100000)) fail(of + ' needs gold and wood of 0..100000');
+  };
+  for (const [id, b] of Object.entries(def.blocks ?? {})) {
+    if (!shapeOf(Number(id))) fail('blocks names ' + id + ', which is no cube');
+    price(b, 'block ' + id);
+    if (!whole(b.hits ?? 1, 1, maxHits)) fail('block ' + id + ' hits must be 1..' + maxHits);
+  }
+  if (shapeOf(def.road)?.shape !== 'floor') fail('road must be a floor object');
+  const buildings = def.buildings ?? {};
+  for (const [name, b] of Object.entries(buildings)) {
+    if (!named(name) || name === 'road' || name === 'ring') fail('building name ' + name);
+    if (!def.structures[b.structure]) fail(name + ' names a missing structure ' + b.structure);
+    if (!whole(b.food ?? 0, 0, 100)) fail(name + ' food must be 0..100');
+    for (const n of b.needs ?? []) if (!buildings[n]) fail(name + ' needs a missing building ' + n);
+  }
+  if (!buildings[def.hall]) fail('hall must be a building');
+  if (def.order?.[0] !== def.hall) fail('order must begin with the hall');
+  const before = new Set<string>();
+  for (const n of def.order) {
+    if (n !== 'ring' && !buildings[n]) fail('order names a missing building ' + n);
+    for (const need of buildings[n]?.needs ?? []) if (!before.has(need)) fail('order puts ' + n + ' before ' + need);
+    before.add(n);
+  }
+  if (def.ring) {
+    for (const s of [def.ring.gate, def.ring.corner, ...def.ring.runs]) if (!def.structures[s]) fail('ring names a missing structure ' + s);
+    const corner = def.structures[def.ring.corner];
+    if (corner.width !== 1 || corner.depth !== 1) fail('the ring\'s corner must be one tile');
+  } else if (def.order.includes('ring')) fail('order has a ring but no ring is described');
+  if (!whole(def.distance?.min, 16, 100000) || !whole(def.distance?.max, def.distance.min, 100000)) fail('distance needs min..max cells');
+  // Clear of where players start, whichever way the town lies.
+  const room = def.size * def.tilesets[Object.values(def.structures)[0].tileset].tileSize / 2 + apron + ease + 24;
+  if (def.distance.min < Math.ceil(room * Math.SQRT2)) fail('distance.min must be at least ' + Math.ceil(room * Math.SQRT2));
+  price(def.start, 'start');
+  if (!whole(def.start.built, 1, 1000) || !whole(def.start.workers, 1, 30)) fail('start needs built and workers');
+  if (!def.wood?.trees?.length || !def.wood.trees.every(flat)) fail('wood.trees must be flat solid objects');
+  if (shapeOf(def.wood.stump)?.shape !== 'block' || shapeOf(def.wood.stump)!.height !== 1) fail('wood.stump must be a block one cube high');
+  if (!whole(def.wood.each, 1, 100000) || !whole(def.wood.radius, 6, 40)) fail('wood needs each and a radius of 6..40');
+  if (!flat(def.gold?.mine) || !whole(def.gold.each, 1, 1_000_000_000)) fail('gold.mine must be a flat solid object, and each what it holds');
+  if (!whole(def.load, 1, 10000) || !whole(def.bite, 1, def.load) || !whole(def.workers, 1, 30)) fail('load, bite and workers');
+  if (!whole(def.raid?.size, 1, 30) || !(def.raid.first >= 0) || !(def.raid.for >= 1)) fail('raid needs size, first and for');
+  if (!Array.isArray(def.towns) || def.towns.length < 1 || def.towns.length > maxTowns) fail('there must be 1..' + maxTowns + ' towns');
+  const names = new Set(def.towns.map(t => t.name));
+  if (names.size !== def.towns.length) fail('names must be unique');
+  for (const t of def.towns) {
+    if (!named(t.name)) fail('town name ' + t.name);
+    for (const e of t.enemies ?? []) if (e === t.name || !names.has(e)) fail(t.name + ' has an unknown enemy ' + e);
+    for (const [from, to] of Object.entries(t.paint ?? {})) {
+      const a = shapeOf(Number(from)), b = shapeOf(to);
+      if (!a || !b || a.shape !== b.shape || a.height !== b.height) fail(t.name + ' paints ' + from + ' as ' + to + ', which is not the same shape');
+    }
+    if (!t.units?.some(u => u.role === 'worker' && u.at === def.hall && !u.needs?.length)) fail(t.name + ' needs a worker trained at the hall');
+    if (new Set(t.units.map(u => u.creature)).size !== t.units.length) fail(t.name + ' units must be unique');
+    for (const u of t.units) {
+      if (!named(u.creature) || !['worker', 'soldier'].includes(u.role)) fail(t.name + ' unit ' + u.creature);
+      for (const n of [u.at, ...u.needs ?? []]) if (!buildings[n]) fail(u.creature + ' needs a missing building ' + n);
+      price(u.cost, u.creature);
+      if (typeof u.equipment !== 'string' || !u.equipment) fail(u.creature + ' needs equipment');
+      if (!(u.seconds >= 0 && u.seconds <= 3600) || !whole(u.health ?? 1, 1, 1_000_000) ||
+          !((u.pace ?? 1) >= 0.1 && (u.pace ?? 1) <= 1) || !((u.rest ?? 0) >= 0 && (u.rest ?? 0) <= 60) || !whole(u.share ?? 1, 1, 20))
+        fail(u.creature + ' seconds, health, pace, rest or share');
+    }
+  }
+}
+
+/** Whether two towns fight on sight. */
+export function atWar(def: TownsDef | undefined, a: string, b: string): boolean {
+  const of = (n: string) => def?.towns.find(t => t.name === n);
+  const x = of(a), y = of(b);
+  if (!x || !y || a === b) return false;
+  return !!(x.enemies ?? [b]).includes(b) || !!(y.enemies ?? [a]).includes(a);
+}
+
+// ---- Where they stand ----
+
+export interface TownSite {
+  def: number;           // which town
+  x: number; z: number;  // its south-west corner
+  size: number;          // cells along each side
+  base: number;          // the height it is levelled to, a whole number
+  front: number;         // the side its main gate is on
+  forest: Cell;          // the middle of its forest
+  mine: Cell;            // its gold mine
+}
+export interface Lay {
+  height(x: number, z: number): number;
+  buildable(x: number, z: number, radius: number): boolean;
+}
+const dice = (seed: number, salt: number) => {
+  let n = 0;
+  return (max: number) => (mix(seed, ++n, salt, 0x546f) >>> 0) % max;
+};
+/** Which town a seed puts where: the same for everyone who asks. */
+export function townSites(def: TownsDef, seed: number, land: Lay): TownSite[] {
+  const tile = Object.values(def.tilesets)[0].tileSize, size = def.size * tile, half = size / 2;
+  const count = def.towns.length, out: TownSite[] = [];
+  const turn = (mix(seed, 0, 0, 0x7431) >>> 0) / 2 ** 32 * 2 * Math.PI;
+  const middle = (s: {x: number, z: number}) => ({x: s.x + half, z: s.z + half});
+  for (let i = 0; i < count; i++) {
+    let best: TownSite | undefined, score = -Infinity;
+    for (let roll = 0; roll < 48; roll++) {
+      const r = dice(mix(seed, i, roll, 0x7432), 1);
+      const angle = turn + (i + (r(1000) / 1000 - 0.5) * (roll < 24 ? 0.3 : 0.8)) / count * 2 * Math.PI;
+      const far = def.distance.min + r(def.distance.max - def.distance.min + 1);
+      const cx = Math.round(Math.cos(angle) * far), cz = Math.round(Math.sin(angle) * far);
+      if (out.some(o => { const m = middle(o); return Math.max(Math.abs(m.x - cx), Math.abs(m.z - cz)) < size + 2 * (apron + ease); })) continue;
+      const heights: number[] = [];
+      for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) heights.push(land.height(cx + a * half / 2, cz + b * half / 2));
+      const base = Math.round(heights.reduce((a, b) => a + b, 0) / heights.length);
+      const rough = Math.max(...heights) - Math.min(...heights);
+      const ok = land.buildable(cx, cz, half + apron);
+      // The main gate looks to the origin, where the way to the others leads.
+      const front = Math.abs(cx) > Math.abs(cz) ? (cx > 0 ? 3 : 1) : (cz > 0 ? 2 : 0);
+      const near = (salt: number, radius: number, not?: Cell): {at: Cell, ok: boolean} => {
+        const q = dice(mix(seed, i, roll, salt), 2);
+        let first: Cell | undefined;
+        for (let t = 0; t < 24; t++) {
+          // Never in front of the main gate, and clear of the levelled ground.
+          const s = [1, 3, 2][(t + q(3)) % 3], [dx, dz] = step[(front + s) & 3];
+          const out = half + apron + ease + radius + q(6), along = q(size + 1) - half;
+          const at = {x: cx + dx * out + (dx ? 0 : along), z: cz + dz * out + (dz ? 0 : along)};
+          if (not && Math.max(Math.abs(at.x - not.x), Math.abs(at.z - not.z)) < def.wood.radius + radius + 4) continue;
+          first ??= at;
+          if (land.buildable(at.x, at.z, Math.min(radius, 13))) return {at, ok: true};
+        }
+        return {at: first ?? {x: cx + half + apron + ease + radius, z: cz}, ok: false};
+      };
+      const forest = near(0x7433, def.wood.radius), mine = near(0x7434, 6, forest.at);
+      const value = (ok ? 100 : 0) + (forest.ok ? 20 : 0) + (mine.ok ? 20 : 0) - rough;
+      if (value > score) {
+        score = value;
+        best = {def: i, x: cx - half, z: cz - half, size, base, front, forest: forest.at, mine: mine.at};
+      }
+      if (ok && forest.ok && mine.ok) break;
+    }
+    if (best) out.push(best);
+  }
+  return out;
+}
+/** Trees of a town's forest: one or none in every three by three cells of it,
+ * with a cell free all round, so there is always a way through. */
+export function treeAt(def: TownsDef, site: TownSite, seed: number, x: number, z: number): number | undefined {
+  const r = def.wood.radius, dx = x - site.forest.x, dz = z - site.forest.z;
+  if (dx * dx + dz * dz > r * r) return undefined;
+  const gx = Math.floor(x / 3), gz = Math.floor(z / 3), roll = mix(seed, gx, gz, 0x7435) >>> 0;
+  if (roll % 10 === 0 || x - gx * 3 !== (roll >>> 4) % 2 || z - gz * 3 !== (roll >>> 5) % 2) return undefined;
+  return def.wood.trees[(roll >>> 8) % def.wood.trees.length];
+}
+
+// ---- The plan ----
+
+/** Where a cell of an unturned plot, w by d, lands once the plot is turned. */
+export function turned(x: number, z: number, w: number, d: number, turns: number): Cell {
+  switch (turns & 3) {
+    case 0: return {x, z};
+    case 1: return {x: d - 1 - z, z: x};
+    case 2: return {x: w - 1 - x, z: d - 1 - z};
+    default: return {x: z, z: w - 1 - x};
+  }
+}
+
+export function planTown(def: TownsDef, seed: number, front: number): TownPlan {
+  for (let roll = 0; roll < 64; roll++) {
+    const p = draw(def, mix(seed, roll, front, 0x7436), front, roll > 48);
+    if (p) return p;
+  }
+  throw new RangeError('World pack towns: no room for every building in ' + def.size + ' by ' + def.size + ' tiles');
+}
+
+function draw(def: TownsDef, seed: number, front: number, anyFit: boolean): TownPlan | undefined {
+  const n = def.size, tile = Object.values(def.tilesets)[0].tileSize, r = dice(seed, 3);
+  const at = (x: number, z: number) => z * n + x;
+  const inside = (x: number, z: number) => x >= 0 && z >= 0 && x < n && z < n;
+  const FREE = 0, SHUT = 1, YARD = 2; // YARD: next to a building: a road may cross it, a building may not
+  const grid = new Uint8Array(n * n);
+  const works: Work[] = [], ring: Work[] = [];
+  const gates: {out: Cell, in: Cell, side: number, tx: number, tz: number}[] = [];
+  let salt = 0;
+  const seedOf = () => mix(seed, ++salt, works.length, 0x7437);
+  const plot = (structure: string, turns: number) => {
+    const p = def.structures[structure], odd = turns & 1;
+    return {w: odd ? p.depth : p.width, d: odd ? p.width : p.depth};
+  };
+
+  // The wall: a gate in the front and one in the back, the other sides whole,
+  // each side filled with runs in a seeded order.
+  if (def.ring) {
+    const width = (s: string) => def.structures[s].width;
+    const fill = (left: number, gate: boolean): string[] | undefined => {
+      if (left === 0) return gate ? undefined : [];
+      if (left < 0) return undefined;
+      const options = [...new Set([...def.ring!.runs, ...(gate ? [def.ring!.gate] : [])])];
+      for (let i = options.length - 1; i > 0; i--) { const j = r(i + 1); [options[i], options[j]] = [options[j], options[i]]; }
+      for (const o of options) {
+        const rest = fill(left - width(o), gate && o !== def.ring!.gate);
+        if (rest) return [o, ...rest];
+      }
+      return undefined;
+    };
+    const pieces: Work[][] = [];
+    for (let k = 0; k < 4; k++) {
+      const s = (front + k) & 3, gated = k === 0 || k === 2, list = fill(n - 2, gated);
+      if (!list) return undefined;
+      // Outside is side 2 of a structure; this many turns bring it round to s.
+      const turns = [0, 1, 2, 3].find(t => side(2, t) === s)!;
+      let along = 1;
+      const run: Work[] = [];
+      for (const name of list) {
+        const {w, d} = plot(name, turns), long = def.structures[name].width;
+        const tx = s === 2 || s === 0 ? along : s === 1 ? n - w : 0, tz = s === 1 || s === 3 ? along : s === 0 ? n - d : 0;
+        run.push({kind: 'building', name: 'ring', structure: name, seed: seedOf(), tx, tz, turns, ring: true});
+        for (let x = tx - 1; x <= tx + w; x++) for (let z = tz - 1; z <= tz + d; z++) if (inside(x, z)) {
+          const own = x >= tx && z >= tz && x < tx + w && z < tz + d;
+          grid[at(x, z)] = own ? SHUT : grid[at(x, z)] || YARD;
+        }
+        if (name === def.ring!.gate) {
+          const p = def.structures[name], column = p.openings[0].at ?? 0;
+          const cell = (cx: number, cz: number) => { const c = turned(cx, cz, p.width * tile, p.depth * tile, turns); return {x: tx * tile + c.x, z: tz * tile + c.z}; };
+          const mid = column * tile + tile / 2;
+          const inner = cell(mid, p.depth * tile - 1), [dx, dz] = step[(s + 2) & 3];
+          gates.push({side: s, out: cell(mid, 0), in: {x: inner.x + dx * (tile / 2), z: inner.z + dz * (tile / 2)},
+            tx: Math.floor((inner.x + dx) / tile), tz: Math.floor((inner.z + dz) / tile)});
+          const last = gates[gates.length - 1];
+          last.out = {x: last.out.x - dx * 3, z: last.out.z - dz * 3};
+        }
+        along += long;
+      }
+      pieces.push(run);
+      const [cx, cz] = [[0, 0], [n - 1, 0], [n - 1, n - 1], [0, n - 1]][[2, 1, 0, 3].indexOf(s)];
+      // The corner after side s going round: its open ends face the two runs.
+      const turnsOf = cx === 0 ? (cz === 0 ? 0 : 3) : cz === 0 ? 1 : 2;
+      pieces.push([{kind: 'building', name: 'ring', structure: def.ring.corner, seed: seedOf(), tx: cx, tz: cz, turns: turnsOf, ring: true}]);
+      grid[at(cx, cz)] = SHUT;
+    }
+    // Outward from the front gate, a piece to the left, a piece to the right.
+    const middle = (w: Work) => {
+      const {w: a, d: b} = plot(w.structure, w.turns);
+      return {x: w.tx + a / 2, z: w.tz + b / 2};
+    };
+    const all = pieces.flat(), home = middle(all.find(w => w.structure === def.ring!.gate && w.turns === [0, 1, 2, 3].find(t => side(2, t) === front))!);
+    // Distance along the ring: over the front side, then up the others.
+    const away = (w: Work) => {
+      const m = middle(w), [fx, fz] = step[front], c = n / 2;
+      const depth = c - ((m.x - c) * fx + (m.z - c) * fz), cross = fx ? m.z - home.z : m.x - home.x;
+      const edge = c - (fx ? home.z - c : home.x - c) * Math.sign(cross || 1);
+      return depth < 1.6 ? Math.abs(cross) : depth < n - 1.6 ? edge + depth : edge + n + Math.abs(c - Math.abs((fx ? m.z : m.x) - c));
+    };
+    ring.push(...all.sort((a, b) => away(a) - away(b)));
+  }
+  gates.sort((a, b) => (a.side === front ? 0 : 1) - (b.side === front ? 0 : 1));
+
+  // Roads. A tile is road from the middle out: four cells square, with an arm
+  // four wide to every road or door beside it.
+  const road = new Map<number, Set<number>>(); // tile to the sides its arms go to
+  const layRoad = (tiles: number[], door?: {tile: number, side: number}) => {
+    const cells: Cell[] = [];
+    const wide = tile - 2, arm = (x: number, z: number, s: number) => {
+      const has = road.get(at(x, z))!;
+      if (has.has(s)) return;
+      has.add(s);
+      for (let i = 1; i <= wide; i++) {
+        const [cx, cz] = s === 0 ? [i, tile - 1] : s === 2 ? [i, 0] : s === 1 ? [tile - 1, i] : [0, i];
+        cells.push({x: x * tile + cx, z: z * tile + cz});
+      }
+    };
+    tiles.forEach((t, i) => {
+      const x = t % n, z = Math.floor(t / n);
+      if (!road.has(t)) {
+        road.set(t, new Set());
+        for (let a = 1; a <= wide; a++) for (let b = 1; b <= wide; b++) cells.push({x: x * tile + a, z: z * tile + b});
+      }
+      if (i) {
+        const p = tiles[i - 1], s = step.findIndex(([dx, dz]) => at(p % n + dx, Math.floor(p / n) + dz) === t && inside(p % n + dx, Math.floor(p / n) + dz));
+        arm(p % n, Math.floor(p / n), s);
+        arm(x, z, (s + 2) & 3);
+      }
+    });
+    if (door) arm(door.tile % n, Math.floor(door.tile / n), door.side);
+    if (cells.length) works.push({kind: 'road', name: 'road', structure: '', seed: 0, tx: 0, tz: 0, turns: 0, cells});
+  };
+  /** The way from a tile to the nearest road over free ground, the road end first. */
+  const wayFrom = (tx: number, tz: number, shut: (x: number, z: number) => boolean): number[] | undefined => {
+    if (road.has(at(tx, tz))) return [at(tx, tz)];
+    const back = new Map<number, number>([[at(tx, tz), -1]]);
+    const queue = [at(tx, tz)];
+    for (let i = 0; i < queue.length; i++) {
+      const t = queue[i], x = t % n, z = Math.floor(t / n);
+      if (road.has(t)) {
+        const path = [t];
+        for (let b = back.get(t)!; b >= 0; b = back.get(b)!) path.push(b);
+        return path;
+      }
+      const first = mix(seed, x, z, 9) & 3;
+      for (let k = 0; k < 4; k++) {
+        const [dx, dz] = step[(first + k) & 3], u = at(x + dx, z + dz);
+        if (!inside(x + dx, z + dz) || back.has(u) || grid[u] === SHUT || shut(x + dx, z + dz)) continue;
+        back.set(u, t);
+        queue.push(u);
+      }
+    }
+    return undefined;
+  };
+
+  const c = (n - 1) / 2;
+  const settle = (name: string): boolean => {
+    const b = def.buildings[name], p = def.structures[b.structure], first = !road.size;
+    type Lot = {tx: number, tz: number, turns: number, door: number, score: number};
+    const lots: Lot[] = [];
+    for (let turns = 0; turns < 4; turns++) {
+      const {w, d} = plot(b.structure, turns);
+      // The hall looks to the main gate.
+      if (first && side(2, turns) !== front) continue;
+      const door = p.openings[0].at ?? r(p.width);
+      for (let tz = 0; tz + d <= n; tz++) for (let tx = 0; tx + w <= n; tx++) {
+        let clear = true;
+        for (let x = tx; x < tx + w && clear; x++) for (let z = tz; z < tz + d; z++) if (grid[at(x, z)] !== FREE || road.has(at(x, z))) { clear = false; break; }
+        if (!clear) continue;
+        const off = Math.hypot(tx + (w - 1) / 2 - c, tz + (d - 1) / 2 - c);
+        lots.push({tx, tz, turns, door, score: off + r(first ? 2 : 5)});
+      }
+    }
+    lots.sort((a, b) => a.score - b.score);
+    for (const lot of lots.slice(0, 200)) {
+      const {w, d} = plot(b.structure, lot.turns), s = side(2, lot.turns), [dx, dz] = step[s];
+      const t = turned(lot.door, 0, p.width, p.depth, lot.turns), ex = lot.tx + t.x + dx, ez = lot.tz + t.z + dz;
+      if (!inside(ex, ez) || grid[at(ex, ez)] === SHUT) continue;
+      const shut = (x: number, z: number) => x >= lot.tx && z >= lot.tz && x < lot.tx + w && z < lot.tz + d;
+      const path = first ? [at(ex, ez)] : wayFrom(ex, ez, shut);
+      if (!path) continue;
+      // Both gates must still have their way to the road.
+      const kept = new Set(path);
+      if (gates.some(g => !kept.has(at(g.tx, g.tz)) && !open(g.tx, g.tz, at(ex, ez), shut))) continue;
+      layRoad(path, {tile: at(ex, ez), side: (s + 2) & 3});
+      for (let x = lot.tx - 1; x <= lot.tx + w; x++) for (let z = lot.tz - 1; z <= lot.tz + d; z++) if (inside(x, z))
+        grid[at(x, z)] = shut(x, z) ? SHUT : grid[at(x, z)] || YARD;
+      works.push({kind: 'building', name, structure: b.structure, seed: seedOf(), tx: lot.tx, tz: lot.tz, turns: lot.turns,
+        door: lot.door, front: {x: ex * tile + tile / 2, z: ez * tile + tile / 2}});
+      return true;
+    }
+    return false;
+  };
+  /** Whether one tile can reach another over ground nothing is planned on. */
+  const open = (x: number, z: number, to: number, shut: (x: number, z: number) => boolean) => {
+    const seen = new Set([at(x, z)]), queue = [at(x, z)];
+    for (let i = 0; i < queue.length; i++) {
+      if (queue[i] === to) return true;
+      const a = queue[i] % n, b = Math.floor(queue[i] / n);
+      for (const [dx, dz] of step) {
+        const u = at(a + dx, b + dz);
+        if (inside(a + dx, b + dz) && !seen.has(u) && grid[u] !== SHUT && !shut(a + dx, b + dz)) { seen.add(u); queue.push(u); }
+      }
+    }
+    return false;
+  };
+  const wall = () => {
+    const w = ring.shift();
+    if (!w) return;
+    if (w.structure === def.ring!.gate) {
+      const g = gates.find(g => side(2, w.turns) === g.side)!;
+      const path = wayFrom(g.tx, g.tz, () => false);
+      if (path) layRoad(path, {tile: at(g.tx, g.tz), side: g.side});
+      w.front = {x: g.tx * tile + tile / 2, z: g.tz * tile + tile / 2};
+    }
+    works.push(w);
+  };
+  for (const name of def.order) {
+    if (name === 'ring') wall();
+    else if (!settle(name) && !anyFit) return undefined;
+  }
+  while (ring.length) wall();
+  // The hall's own piece of road comes after it: nothing stands before the hall.
+  const hall = works.findIndex(w => w.name === def.hall);
+  if (hall > 0) works.unshift(...works.splice(hall, 1));
+  const [fx, fz] = step[front], mid = n * tile / 2;
+  return {size: n * tile, works, gates: gates.map(({out, in: i, side}) => ({out, in: i, side})),
+    muster: gates[0]?.in ?? {x: mid + fx * mid * 0.6, z: mid + fz * mid * 0.6}};
+}
+
+// ---- The blocks of one work ----
+
+export interface Raised {
+  cubes: Cube[];         // in the town's cells, y up from its ground, in the order they are placed
+  spots: Spot[];         // its destinations (mason.ts), in the town's cells
+}
+/** What a block of a town costs and how many blows it takes: its own numbers,
+ * or those of the object it is painted over. */
+export function blockOf(def: TownsDef, town: number, id: number): Required<BlockDef> {
+  const from = Object.entries(def.towns[town].paint ?? {}).find(([, to]) => to === id)?.[0];
+  const b = def.blocks[id] ?? (from === undefined ? undefined : def.blocks[from]) ?? {};
+  return {gold: b.gold ?? 0, wood: b.wood ?? 0, hits: b.hits ?? 1};
+}
+/** Every block of a work, from the ground up: a course at a time, the floors
+ * before what stands on them, and along each course tile by tile. */
+export function raise(def: TownsDef, town: number, work: Work, shapeOf: ShapeOf): Raised | undefined {
+  const paint = def.towns[town].paint ?? {}, tile = Object.values(def.tilesets)[0].tileSize;
+  if (work.kind === 'road')
+    return {cubes: work.cells!.map(c => ({id: paint[def.road] ?? def.road, x: c.x, y: 0, z: c.z, turns: 0})), spots: []};
+  const plan = def.structures[work.structure];
+  const openings = work.door === undefined ? plan.openings : plan.openings.map((o, i) => i ? o : {...o, at: work.door});
+  const b = blueprint(def.tilesets[plan.tileset], {...plan, openings}, work.seed, shapeOf);
+  if (!b) return undefined;
+  const put = <T extends Cell>(c: T): T => {
+    const t = turned(c.x, c.z, b.width, b.depth, work.turns);
+    return {...c, x: work.tx * tile + t.x, z: work.tz * tile + t.z};
+  };
+  const cubes = b.cubes.map(c => ({...put(c), id: paint[c.id] ?? c.id, turns: (c.turns + work.turns) & 3}));
+  const floor = (c: Cube) => shapeOf(c.id)!.shape === 'floor' ? 0 : 1;
+  const strip = (c: Cube) => Math.floor(c.z / tile);
+  const column = (c: Cube) => { const x = Math.floor(c.x / tile); return strip(c) & 1 ? -x : x; };
+  cubes.sort((a, b) => a.y - b.y || floor(a) - floor(b) || strip(a) - strip(b) || column(a) - column(b) || a.z - b.z || a.x - b.x);
+  return {cubes, spots: b.spots.map(put)};
+}

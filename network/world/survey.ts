@@ -3,7 +3,7 @@
 // seed; structures are placed by structures.ts plan(); a structure that builds
 // is laid out by building.ts from its tileset. No settings, positions or
 // recipes come from clients.
-import { PerlinTerrain, heights, type HeightField } from './terrain';
+import { PerlinTerrain, heights, mix, type HeightField } from './terrain';
 import { CoastTerrain, WADE, biomes, buildable as sound, type Biome } from './land';
 import { farPayload, type FarTile } from './horizon';
 import { catalog, hash } from './catalog';
@@ -15,6 +15,7 @@ import { towerLayout, type Tower, type Shape } from './tower';
 import { type Span, SLAB, floors, climbFaces } from './walk';
 import { spawnsOf, type Spawn } from './spawns';
 import { type CampDef } from './camps';
+import { apron, ease, planTown, raise, townSites, treeAt, type Lay, type Raised, type TownPlan, type TownSite, type TownsDef } from './towns';
 
 export const size = 32;
 export const maxPlayers = 4;
@@ -22,6 +23,7 @@ export const radius = 1;
 export const joinBudget = 9;
 export const crossingBudget = 3;
 export const rooms = ['alpha', 'beta'];
+const TOWN_STOREY = 4, TOWN_STOREYS = 4; // how a town's cubes count storeys
 const blend = 3; // cells over which levelled ground eases back into the terrain
 
 type Tile = {id:number,x:number,z:number,turns:number};
@@ -41,11 +43,14 @@ for (const d of definitions.values()) if (d.climb !== undefined &&
     (d.shape !== 'block' || !Array.isArray(d.climb) || d.climb.length < 1 || d.climb.length > 4 ||
      new Set(d.climb).size !== d.climb.length || !d.climb.every(side => ['n','e','s','w'].includes(side))))
   throw Error('Invalid catalog climb ' + d.id);
-const shapeOf = (id:number) => {
+export const shapeOf = (id:number) => {
   const d = definitions.get(id);
   return d?.shape ? {shape:d.shape, height:d.shape==='block' ? d.height! : 1} : undefined;
 };
-const world = compile(data as unknown as WorldPack, id => definitions.has(id), shapeOf);
+const world = compile(data as unknown as WorldPack, id => definitions.has(id), shapeOf, id => {
+  const d = definitions.get(id);
+  return !!d && !d.shape && d.solidHeight > 0;
+});
 // A footprint and its levelling must stay inside the neighbouring chunk, so the
 // 3x3 plans a chunk reads always hold every owner of its cells and vertices.
 if (2 * world.largest + blend + 1 >= size) throw Error('World pack: structure radius too large for 32-cell chunks');
@@ -137,7 +142,67 @@ function placements(seed:number, cx:number, cz:number) {
   const out:Placement[] = [];
   for (let i=cx-1; i<=cx+1; i++) for (let j=cz-1; j<=cz+1; j++)
     out.push(...plan(seed,field,i,j,size,world.roots,{maxDepth:4,maxPlacements:48,keepOut:world.keepOut}));
-  return out;
+  const kept = townsOf(seed);
+  return kept.length ? out.filter(p => !kept.some(t => t.keeps(p.x, p.z, p.radius))) : out;
+}
+
+// The world pack's towns (towns.ts) as a seed lays them out: where each stands
+// and its plan. Known before any of its chunks are loaded.
+export const towns:TownsDef | undefined = world.pack.towns;
+const tileSize = towns ? Object.values(towns.tilesets)[0].tileSize : 1;
+export type TownHere = {
+  index:number, name:string, site:TownSite, plan:TownPlan,
+  keeps:(x:number, z:number, radius:number) => boolean,  // ground kept clear of the seed's structures
+  worksAt:(x:number, z:number) => readonly number[],     // the works whose tiles hold a world cell
+  trees:{x:number, z:number}[]};                         // its forest, nearest first
+const laid = new Map<number, TownHere[]>();
+const MINE = 3; // level ground round a mine's middle
+export function townsOf(seed:number):TownHere[] {
+  if (!towns) return [];
+  let list = laid.get(seed);
+  if (list) return list;
+  const def = towns, land:Lay = {height:(x,z) => landAt(seed,x,z).height, buildable:(x,z,r) => buildable(seed,x,z,r)};
+  list = townSites(def, seed, land).map(site => {
+    const plan = planTown(def, mix(seed, site.def, 0, 0x7438)>>>0, site.front), n = def.size;
+    const tiles:number[][] = Array.from({length:n*n}, () => []);
+    const mark = (tx:number, tz:number, i:number) => { const t = tiles[tz*n+tx]; if (!t.includes(i)) t.push(i); };
+    plan.works.forEach((w, i) => {
+      if (w.cells) for (const c of w.cells) mark(Math.floor(c.x/tileSize), Math.floor(c.z/tileSize), i);
+      else {
+        const s = def.structures[w.structure], odd = w.turns&1;
+        for (let x=0; x<(odd ? s.depth : s.width); x++) for (let z=0; z<(odd ? s.width : s.depth); z++) mark(w.tx+x, w.tz+z, i);
+      }
+    });
+    const half = site.size/2, cx = site.x+half-0.5, cz = site.z+half-0.5, r = def.wood.radius;
+    const box = (x:number, z:number, reach:number, at:{x:number, z:number}) => Math.max(Math.abs(x-at.x), Math.abs(z-at.z)) <= reach;
+    const trees:{x:number, z:number}[] = [];
+    for (let x=site.forest.x-r; x<=site.forest.x+r; x++) for (let z=site.forest.z-r; z<=site.forest.z+r; z++)
+      if (treeAt(def, site, seed, x, z) !== undefined) trees.push({x, z});
+    const far = (t:{x:number, z:number}) => (t.x-cx)**2 + (t.z-cz)**2;
+    trees.sort((a, b) => far(a)-far(b) || a.x-b.x || a.z-b.z);
+    return {index:site.def, name:def.towns[site.def].name, site, plan, trees,
+      keeps:(x:number, z:number, radius:number) => box(x, z, half+apron+ease+radius, {x:cx, z:cz}) ||
+        box(x, z, r+radius+1, site.forest) || box(x, z, MINE+blend+radius+1, site.mine),
+      worksAt:(x:number, z:number) => {
+        const tx = Math.floor((x-site.x)/tileSize), tz = Math.floor((z-site.z)/tileSize);
+        return tx>=0 && tz>=0 && tx<n && tz<n ? tiles[tz*n+tx] : [];
+      }};
+  });
+  if (laid.size >= 8) laid.delete(laid.keys().next().value!);
+  laid.set(seed, list);
+  return list;
+}
+/** The town whose ground a cell is on. */
+export function townAt(seed:number, x:number, z:number):TownHere | undefined {
+  return towns && townsOf(seed).find(t => x>=t.site.x && z>=t.site.z && x<t.site.x+t.site.size && z<t.site.z+t.site.size);
+}
+/** Every block of one work of a town, in the world, in the order they go up. */
+export function raisedAt(seed:number, town:number, work:number):Raised | undefined {
+  const t = townsOf(seed).find(t => t.index===town), w = t?.plan.works[work];
+  const r = w && raise(towns!, town, w, shapeOf);
+  if (!t || !r) return undefined;
+  const put = <T extends {x:number, y:number, z:number}>(c:T):T => ({...c, x:c.x+t.site.x, y:c.y+t.site.base, z:c.z+t.site.z});
+  return {cubes:r.cubes.map(put), spots:r.spots.map(put)};
 }
 
 // kind 'wfc' is a building; kind 'tower' also gives the height of its ground
@@ -154,7 +219,7 @@ export function materialize(roomId:string, seed:number, cx:number, cz:number) {
   const tiles:Tile[] = [];
   const cubes:Cube[] = [];
   const regions:Region[] = [];
-  const flats:{x:number,z:number,radius:number,height:number}[] = [];
+  const flats:{x:number,z:number,radius:number,height:number,ease:number}[] = [];
   const taken = new Set<string>();
   // A column holds flat tiles or cubes, never both: the first owner keeps it.
   const stacked = new Map<string,string>();
@@ -178,7 +243,7 @@ export function materialize(roomId:string, seed:number, cx:number, cz:number) {
   }
   for (const p of placements(seed,cx,cz)) {
     const def = world.byId.get(p.id)!;
-    if (def.flatten) flats.push({x:p.x,z:p.z,radius:p.radius,height:def.tower ? groundOf(p) : p.height});
+    if (def.flatten) flats.push({x:p.x,z:p.z,radius:p.radius,height:def.tower ? groundOf(p) : p.height,ease:blend});
     if (def.tower) {
       const t = tower(seed,p);
       if (!t) continue;
@@ -216,13 +281,31 @@ export function materialize(roomId:string, seed:number, cx:number, cz:number) {
       emit(def.objects[(p.seed>>>0)%def.objects.length], p.x, p.z, p.turns);
     }
   }
+  // Towns: level ground to build on, where their blocks may stand (what of them
+  // does is not the seed's business, index.ts), and their forest and mine.
+  for (const t of townsOf(seed)) {
+    const {site, name} = t, half = site.size/2;
+    flats.push({x:site.x+half-0.5,z:site.z+half-0.5,radius:half+apron,height:site.base,ease});
+    const minX=site.x, minZ=site.z, maxX=site.x+site.size-1, maxZ=site.z+site.size-1;
+    if (maxX>=x0 && minX<=x1 && maxZ>=z0 && minZ<=z1)
+      regions.push({name,kind:'tower',minX,minZ,maxX,maxZ,base:site.base,storeys:TOWN_STOREYS,storeyHeight:TOWN_STOREY});
+    const {mine} = site;
+    flats.push({x:mine.x,z:mine.z,radius:MINE,height:raw.sample(mine.x, mine.z),ease:blend});
+    emit(towns!.gold.mine, mine.x, mine.z, 0);
+    const r = towns!.wood.radius, {forest} = site;
+    for (let z=Math.max(z0, forest.z-r); z<=Math.min(z1, forest.z+r); z++)
+      for (let x=Math.max(x0, forest.x-r); x<=Math.min(x1, forest.x+r); x++) {
+        const id = treeAt(towns!, site, seed, x, z);
+        if (id !== undefined) emit(id, x, z, mix(seed, x, z, 0x7439)&3);
+      }
+  }
   // Level the ground under footprints that ask for it, easing out over a few cells.
   const shaped:HeightField = {sample(x,z) {
     const h = raw.sample(x,z);
     let weight = 0, target = h;
     for (const f of flats) {
       const d = Math.max(Math.abs(x-f.x), Math.abs(z-f.z));
-      const w = d<=f.radius ? 1 : d<=f.radius+blend ? 1-(d-f.radius)/(blend+1) : 0;
+      const w = d<=f.radius ? 1 : d<=f.radius+f.ease ? 1-(d-f.radius)/(f.ease+1) : 0;
       if (w>weight) { weight = w; target = f.height; }
     }
     return h + (target-h)*weight;
@@ -367,13 +450,15 @@ export function solid(tiles:Tile[],x:number,z:number) {
 // What standing on cubes needs from a chunk payload (walk.ts Columns): the
 // towers over it and, for each cell holding cubes, their spans from the
 // bottom up. Read once per payload, like solidCells.
-export type Towers = {regions:Region[], spans:Map<string,Span[]>};
+// trees: its cells with a tree a town could fell (towns.ts), as "x,z".
+export type Towers = {regions:Region[], spans:Map<string,Span[]>, trees:Set<string>};
 const columns = new Map<string, Towers>();
 export function towersOf(payload:string):Towers {
   let t = columns.get(payload);
   if (t) return t;
   const chunk = parse(payload);
-  t = {regions:(chunk.regions ?? []).filter(r=>r.kind==='tower'), spans:new Map()};
+  t = {regions:(chunk.regions ?? []).filter(r=>r.kind==='tower'), spans:new Map(),
+    trees:new Set(chunk.tiles.filter(p=>towns?.wood.trees.includes(p.id)).map(p=>p.x+','+p.z))};
   for (const c of chunk.cubes ?? []) {
     const key = c.x+','+c.z;
     let list = t.spans.get(key);
@@ -478,4 +563,21 @@ export function spawnsIn(roomId:string, seed:number, cx:number, cz:number, paylo
     taken.add(key);
     return true;
   });
+}
+
+// The land an AI walks where nobody has a chunk loaded: the same payload a
+// player there would be sent, read once and kept, for as many chunks as two
+// towns and the way between them take.
+export type Land = {solid:Set<string>, towers:Towers, surface:Surface};
+const lands = new Map<string, Land>();
+export function landChunk(roomId:string, seed:number, cx:number, cz:number):Land {
+  const key = seed+':'+cx+':'+cz;
+  let l = lands.get(key);
+  if (!l) {
+    const payload = materialize(roomId, seed, cx, cz);
+    l = {solid:solidCells(payload), towers:towersOf(payload), surface:surfaceOf(payload)};
+    if (lands.size >= 512) lands.delete(lands.keys().next().value!);
+    lands.set(key, l);
+  }
+  return l;
 }

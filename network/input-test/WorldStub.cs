@@ -5,6 +5,7 @@ namespace StaticVoid
     public class StreamedWorld : UnityEngine.MonoBehaviour
     {
         public void ApplyWindow(string frame) {}
+        public void ApplyTowns(StaticVoidTownsFrame frame) {}
         public void ClearWorld(string reason) {}
         public bool TryHeight(int x, int z, out float height) { height = 0; return false; }
         public bool TryGround(double x, double z, out float height) { height = 0; return false; }

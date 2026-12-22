@@ -28,6 +28,9 @@ export interface Search {
   hands?: boolean;   // free to climb; true by default
   budget?: number;   // nodes looked at before giving up
   close?: number;    // stop this near the goal (cells across, a body up or down); 0: on it
+  done?: (n: Node) => boolean; // whether a place will do; the goals then only say which way to look
+  spent?: {looked: number};    // has the nodes looked at added to it, found or not
+  greed?: number;    // over 1: look further toward the goal first, for a way that may be that much longer
 }
 
 const way = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -161,19 +164,19 @@ class Heap {
  * itself; [] when already there. undefined: none within the budget. goals:
  * any one of them will do. */
 export function findPath(g: Ground, from: Node, goals: Node[], search: Search = {}): Leg[] | undefined {
-  const {inside, extra, hands = true, budget = 20000, close = 0} = search;
+  const {inside, extra, hands = true, budget = 20000, close = 0, greed = 1} = search;
   const y = standAt(g, from.x, from.z, from.y);
   if (y === undefined || !goals.length) return undefined;
-  const done = (n: Node) => goals.some(t => close
+  const done = search.done ?? ((n: Node) => goals.some(t => close
     ? Math.max(Math.abs(t.x - n.x), Math.abs(t.z - n.z)) <= close && Math.abs(t.y - n.y) <= 2.2
-    : t.x === n.x && t.z === n.z && Math.abs(t.y - n.y) <= STEP_UP);
+    : t.x === n.x && t.z === n.z && Math.abs(t.y - n.y) <= STEP_UP));
   const left = (x: number, z: number) => {
     let best = Infinity;
     for (const t of goals) {
       const dx = Math.abs(t.x - x), dz = Math.abs(t.z - z);
       best = Math.min(best, Math.max(dx, dz) + Math.min(dx, dz) * 0.4);
     }
-    return Math.max(0, best - close * 1.4);
+    return Math.max(0, best - close * 1.4) * greed;
   };
   type Seen = Leg & {cost: number, back: number, shut: boolean};
   const seen: Seen[] = [{x: from.x, z: from.z, y, move: 'walk', cost: 0, back: -1, shut: false}];
@@ -186,6 +189,7 @@ export function findPath(g: Ground, from: Node, goals: Node[], search: Search = 
     if (n.shut) continue;
     n.shut = true;
     looked++;
+    if (search.spent) search.spent.looked++;
     if (done(n)) {
       const path: Leg[] = [];
       for (let i = at; i > 0; i = seen[i].back) path.push({x: seen[i].x, z: seen[i].z, y: seen[i].y, move: seen[i].move});

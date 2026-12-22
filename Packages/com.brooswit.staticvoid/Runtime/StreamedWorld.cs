@@ -79,7 +79,7 @@ namespace StaticVoid
     // Receive only complete SDK frames; the server chooses all vertices,
     // placements, rotations and building tiles. The seed only names the world:
     // this client never generates anything from it.
-    public sealed class StreamedWorld : MonoBehaviour
+    public sealed partial class StreamedWorld : MonoBehaviour
     {
         [Serializable] sealed class Frame
         {
@@ -141,6 +141,9 @@ namespace StaticVoid
         readonly Dictionary<Vector2Int,(WorldRegion[] regions, Dictionary<Vector2Int,WalkColumn> columns)> towers =
             new Dictionary<Vector2Int,(WorldRegion[], Dictionary<Vector2Int,WalkColumn>)>();
         readonly Dictionary<int,WalkColumn> empty = new Dictionary<int,WalkColumn>();
+        // What each resident chunk was sent as, to place it again when one of its
+        // trees is felled.
+        readonly Dictionary<Vector2Int,ChunkData> sent = new Dictionary<Vector2Int,ChunkData>();
         string room;
 
         // Match the module's half-open cells, including negative coordinates.
@@ -233,55 +236,65 @@ namespace StaticVoid
                 if (!window.ContainsKey(key)) Retire(key);
             foreach (var chunk in frame.chunks)
             {
-                var key = new Vector2Int(chunk.cx,chunk.cz);
-                if (cache.ContainsKey(key)) continue;
-                var tile = new GameObject("World " + key);
-                tile.transform.SetParent(transform,false);
-                tile.transform.localPosition = new Vector3(chunk.cx*Size,0,chunk.cz*Size);
-                var mesh = Surface(chunk);
-                tile.AddComponent<MeshFilter>().sharedMesh = mesh;
-                tile.AddComponent<MeshCollider>().sharedMesh = mesh;
-                tile.AddComponent<MeshRenderer>().sharedMaterial = surface;
-                var solid = new HashSet<Vector2Int>();
-                foreach (var p in chunk.tiles)
-                {
-                    var d = definitions[p.id];
-                    if (d.solidHeight <= 0) continue;
-                    int x = p.x - chunk.cx*Size, z = p.z - chunk.cz*Size;
-                    var y = chunk.heights[z*(Size+1)+x];
-                    var box = tile.AddComponent<BoxCollider>();
-                    box.center = new Vector3(x, y+(d.solidHeight-1)*.5f, z);
-                    bool turn = (p.turns & 1) != 0;
-                    int hx = turn?d.halfZ:d.halfX, hz = turn?d.halfX:d.halfZ;
-                    box.size = new Vector3(2*hx+1, d.solidHeight+1, 2*hz+1);
-                    for (int sx = p.x-hx; sx <= p.x+hx; sx++)
-                        for (int sz = p.z-hz; sz <= p.z+hz; sz++) solid.Add(new Vector2Int(sx,sz));
-                }
-                // Deep water holds a walker back like a solid tile (survey.ts waterOf).
-                if (chunk.HasLand)
-                    for (int z = 0; z < Size; z++)
-                        for (int x = 0; x < Size; x++)
-                            if (FarMesh.TooDeep(chunk.heights[z*(Size+1)+x], chunk.sea))
-                                solid.Add(new Vector2Int(chunk.cx*Size+x, chunk.cz*Size+z));
-                Mesh cubeMesh = null;
-                if (chunk.cubes != null && chunk.cubes.Length > 0)
-                {
-                    cubeMesh = Cubes(chunk);
-                    var built = new GameObject("Cubes");
-                    built.transform.SetParent(tile.transform,false);
-                    built.transform.localPosition = new Vector3(-chunk.cx*Size,0,-chunk.cz*Size);
-                    built.AddComponent<MeshFilter>().sharedMesh = cubeMesh;
-                    built.AddComponent<MeshCollider>().sharedMesh = cubeMesh;
-                    built.AddComponent<MeshRenderer>().sharedMaterial = surface;
-                }
-                cache.Add(key,(tile,mesh,cubeMesh));
-                heights.Add(key,chunk.heights);
-                solids.Add(key,solid);
-                towers.Add(key,Columns(chunk));
-                Placed?.Invoke(chunk,tile.transform,definitions);
+                if (!cache.ContainsKey(new Vector2Int(chunk.cx,chunk.cz))) Place(chunk);
             }
+            ShowTowns();
             Positioned?.Invoke(frame.x,frame.z);
             WindowApplied?.Invoke(new WorldWindow { RoomId = frame.roomId, X = frame.x, Z = frame.z, Seed = seed, Chunks = frame.chunks });
+        }
+
+        // Everything one chunk shows and stops: its ground, tiles and cubes, less
+        // the trees that have been felled (StreamedTowns.cs).
+        void Place(ChunkData chunk)
+        {
+            var key = new Vector2Int(chunk.cx,chunk.cz);
+            sent.Add(key,chunk);
+            chunk = Cleared(chunk);
+            var tile = new GameObject("World " + key);
+            tile.transform.SetParent(transform,false);
+            tile.transform.localPosition = new Vector3(chunk.cx*Size,0,chunk.cz*Size);
+            var mesh = Surface(chunk);
+            tile.AddComponent<MeshFilter>().sharedMesh = mesh;
+            tile.AddComponent<MeshCollider>().sharedMesh = mesh;
+            tile.AddComponent<MeshRenderer>().sharedMaterial = surface;
+            var solid = new HashSet<Vector2Int>();
+            foreach (var p in chunk.tiles)
+            {
+                var d = definitions[p.id];
+                if (d.solidHeight <= 0) continue;
+                int x = p.x - chunk.cx*Size, z = p.z - chunk.cz*Size;
+                var y = chunk.heights[z*(Size+1)+x];
+                var box = tile.AddComponent<BoxCollider>();
+                box.center = new Vector3(x, y+(d.solidHeight-1)*.5f, z);
+                bool turn = (p.turns & 1) != 0;
+                int hx = turn?d.halfZ:d.halfX, hz = turn?d.halfX:d.halfZ;
+                box.size = new Vector3(2*hx+1, d.solidHeight+1, 2*hz+1);
+                for (int sx = p.x-hx; sx <= p.x+hx; sx++)
+                    for (int sz = p.z-hz; sz <= p.z+hz; sz++) solid.Add(new Vector2Int(sx,sz));
+            }
+            // Deep water holds a walker back like a solid tile (survey.ts waterOf).
+            if (chunk.HasLand)
+                for (int z = 0; z < Size; z++)
+                    for (int x = 0; x < Size; x++)
+                        if (FarMesh.TooDeep(chunk.heights[z*(Size+1)+x], chunk.sea))
+                            solid.Add(new Vector2Int(chunk.cx*Size+x, chunk.cz*Size+z));
+            Mesh cubeMesh = null;
+            if (chunk.cubes != null && chunk.cubes.Length > 0)
+            {
+                cubeMesh = Cubes(Array.ConvertAll(chunk.cubes, Shown), Filled(chunk));
+                var built = new GameObject("Cubes");
+                built.transform.SetParent(tile.transform,false);
+                built.transform.localPosition = new Vector3(-chunk.cx*Size,0,-chunk.cz*Size);
+                built.AddComponent<MeshFilter>().sharedMesh = cubeMesh;
+                built.AddComponent<MeshCollider>().sharedMesh = cubeMesh;
+                built.AddComponent<MeshRenderer>().sharedMaterial = surface;
+            }
+            cache.Add(key,(tile,mesh,cubeMesh));
+            heights.Add(key,chunk.heights);
+            solids.Add(key,solid);
+            towers.Add(key,Columns(chunk));
+            Stumps(chunk,tile.transform);
+            Placed?.Invoke(chunk,tile.transform,definitions);
         }
 
         /// Ground height at a world cell, in this component's local space, if its chunk is loaded.
@@ -328,7 +341,7 @@ namespace StaticVoid
             return true;
         }
 
-        /// The column of a world cell inside a tower, for floor-aware walking
+        /// The column of a world cell inside a tower or a town, or of a stump, for floor-aware walking
         /// (StaticVoidWalk.Climb), or null on open terrain or in a chunk that
         /// is not loaded. Same as the server's (network/world/index.ts walk).
         public WalkColumn Column(int x, int z)
@@ -337,12 +350,12 @@ namespace StaticVoid
             foreach (var r in t.regions)
             {
                 if (!r.Contains(x, z)) continue;
-                if (t.columns.TryGetValue(new Vector2Int(x, z), out var column)) return column;
-                if (!empty.TryGetValue(r.@base, out column))
+                t.columns.TryGetValue(new Vector2Int(x, z), out var column);
+                if (column == null && !empty.TryGetValue(r.@base, out column))
                     empty.Add(r.@base, column = new WalkColumn { Base = r.@base, Spans = Array.Empty<WalkSpan>() });
-                return column;
+                return WithTown(column, x, z);
             }
-            return null;
+            return StumpColumn(x, z);
         }
 
         /// Where to draw a walker's feet, in this component's local space: its
@@ -391,10 +404,19 @@ namespace StaticVoid
                 Dx = Rise[c.turns & 3, 0], Dz = Rise[c.turns & 3, 1] };
         }
 
-        // One mesh for a chunk's cubes, in world cells: blocks and slabs as
-        // boxes, ramps as wedges, each face in its definition's colour. A
-        // face against a block that covers it is left out.
-        Mesh Cubes(ChunkData chunk)
+        // One cube to draw: where it is, how high its bottom, how much higher to
+        // draw a slab's top (a road over the ground it lies in), and how much of
+        // its colour is left (a damaged block's is darker).
+        struct Cube
+        {
+            public TileDefinition d;
+            public int x, z, turns;
+            public float y, raise, tone;
+        }
+        Cube Shown(WorldCube c) => new Cube { d = definitions[c.id], x = c.x, y = c.y, z = c.z, turns = c.turns, tone = 1 };
+
+        // Whether a chunk's own blocks cover a face at a cell, from lo to hi.
+        Func<int,int,float,float,bool> Filled(ChunkData chunk)
         {
             var filled = new Dictionary<Vector2Int,List<(float lo, float hi)>>();
             foreach (var c in chunk.cubes)
@@ -405,12 +427,19 @@ namespace StaticVoid
                 if (!filled.TryGetValue(cell, out var list)) filled.Add(cell, list = new List<(float, float)>());
                 list.Add((c.y, c.y + d.height));
             }
-            bool Covered(int x, int z, float lo, float hi)
+            return (x, z, lo, hi) =>
             {
                 if (!filled.TryGetValue(new Vector2Int(x, z), out var list)) return false;
                 foreach (var b in list) if (b.lo <= lo && b.hi >= hi) return true;
                 return false;
-            }
+            };
+        }
+
+        // One mesh for some cubes, in world cells: blocks and slabs as boxes,
+        // ramps as wedges, each face in its definition's colour. A face against
+        // a block that covers it is left out.
+        static Mesh Cubes(IReadOnlyList<Cube> cubes, Func<int,int,float,float,bool> Covered)
+        {
             var points = new List<Vector3>();
             var normals = new List<Vector3>();
             var colors = new List<Color>();
@@ -435,10 +464,10 @@ namespace StaticVoid
                 triangles.Add(i); triangles.Add(flip ? i+2 : i+1); triangles.Add(flip ? i+1 : i+2);
             }
             Color Shade(Color tone, float k) => new Color(tone.r * k, tone.g * k, tone.b * k, 1);
-            foreach (var c in chunk.cubes)
+            foreach (var c in cubes)
             {
-                var d = definitions[c.id];
-                var color = new Color(((d.rgb >> 16) & 255) / 255f, ((d.rgb >> 8) & 255) / 255f, (d.rgb & 255) / 255f);
+                var d = c.d;
+                var color = Shade(new Color(((d.rgb >> 16) & 255) / 255f, ((d.rgb >> 8) & 255) / 255f, (d.rgb & 255) / 255f), c.tone);
                 float x0 = c.x - .5f, x1 = c.x + .5f, z0 = c.z - .5f, z1 = c.z + .5f;
                 if (d.shape == "ramp")
                 {
@@ -470,7 +499,7 @@ namespace StaticVoid
                     continue;
                 }
                 float lo = d.shape == "block" ? c.y : c.y - (float)StaticVoidWalk.Slab;
-                float hi = d.shape == "block" ? c.y + d.height : c.y;
+                float hi = d.shape == "block" ? c.y + d.height : c.y + c.raise;
                 // Climbable faces stand out: their own colour, or a darker one.
                 var climb = d.shape == "block" ? StaticVoidWalk.ClimbFaces(d.climb, c.turns) : 0;
                 var climbColor = d.climbRgb != 0
@@ -528,6 +557,7 @@ namespace StaticVoid
             heights.Remove(key);
             solids.Remove(key);
             towers.Remove(key);
+            sent.Remove(key);
             if (owned.tile) owned.tile.SetActive(false);
             if (!Application.isPlaying)
             {
@@ -546,8 +576,9 @@ namespace StaticVoid
             foreach (var key in new List<Vector2Int>(cache.Keys)) Retire(key);
             room = null;
             Seed = -1;
+            ShowTowns();
         }
 
-        void OnDisable() { ClearWorld(""); }
+        void OnDisable() { ClearWorld(""); ClearTowns(); }
     }
 }
