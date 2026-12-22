@@ -50,8 +50,8 @@ namespace StaticVoid
 
         // Continuous walking: the server's motion row for this player is the
         // truth; between rows the client predicts with the same steps.
-        // walked: sent as walkIntent (upright, on a surface, no act), which
-        // the server runs as Climb; otherwise stepIntent, run as Move.
+        // walked: sent as walkIntent (upright, on a surface, no act), else as
+        // stepIntent. The server runs the same tick for both.
         private struct Sent { public uint sequence; public int mx, mz, act; public bool walked; }
         private readonly List<Sent> pending = new List<Sent>();
         // Everybody else near enough to be in the way, where the server last
@@ -276,9 +276,10 @@ namespace StaticVoid
             lean.Aim(WallLean());
         }
 
-        // One tick, as the server runs it. walkIntent: reseat a stale height,
-        // then walk on the cubes of any tower (StaticVoidWalk.Climb).
-        // stepIntent: walk, sprint, jump, wallrun, leap off a wall, crouch and mantle (StaticVoidWalk.Move), with the hands free unless a weapon is drawn.
+        // One tick, as the server runs it, walkIntent (nothing held) and
+        // stepIntent alike: walk, off an edge, sprint, jump, wallrun, leap off a
+        // wall, crouch and mantle (StaticVoidWalk.Move), with the hands free unless
+        // a weapon is drawn.
         // Either way round everybody else (StaticVoidBodies.Among), in several
         // steps when it is a fast sprint (StaticVoidBodies.Run).
         private void Step(ref double px, ref double pz, ref double py, ref double pvy, ref bool pc, ref int pg, ref int pw, ref int pk, ref int pp, ref int pa, Sent sent)
@@ -294,13 +295,6 @@ namespace StaticVoid
             var next = StaticVoidBodies.Run(from, sent.mx, sent.mz, sent.act, session.SprintStep, session.Skills, (at, bits, step) => StaticVoidBodies.Among(at, sent.mx, sent.mz, bits, (mx, mz, act) =>
             {
                 var w = at;
-                if (sent.walked && w.vy == 0 && !w.crouch && w.grip == 0)
-                {
-                    if (world == null) { StaticVoidWalk.Slide(ref w.x, ref w.z, mx, mz, Solid); w.y = 0; return w; }
-                    w.y = StaticVoidWalk.Reseat(columns, w.x, w.z, w.y);
-                    StaticVoidWalk.Climb(ref w.x, ref w.z, ref w.y, mx, mz, Solid, columns, slopes: slopes);
-                    return w;
-                }
                 StaticVoidWalk.Move(ref w.x, ref w.z, ref w.y, ref w.vy, ref w.crouch, ref w.grip, ref w.wallran, ref w.kick, mx, mz, act, Solid, columns, session.HandsFree, step, slopes, wallrun);
                 return w;
             }, others, columns, step));

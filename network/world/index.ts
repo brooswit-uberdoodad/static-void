@@ -15,7 +15,7 @@ import {angerFor, atWar} from './towns';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, mayMend, canWalk, spot} from './character';
 import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, reachOf, wayTo, openNear, type Reach} from './camps';
-import {climb, move, run, farthest, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, validInput, validAct, SPRINT, refill, held, reseat, floors, clinging, heightOf, BODY, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun} from './walk';
+import {move, run, farthest, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, validInput, validAct, SPRINT, refill, held, reseat, floors, clinging, heightOf, BODY, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun} from './walk';
 import {skillsOf, UNSKILLED, type Skills} from './skills';
 import {CLEAR, type Other, Crowd, among, apart, open, other} from './bodies';
 import {type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade} from './items';
@@ -1242,7 +1242,7 @@ function step(ctx:Context, dx:number, dy:number, input?:{joinId:string,sequence:
 // over the time budget) is still consumed, so the client's replay stays in
 // order.
 // stepIntent (act set) also jumps and crouches (walk.ts move); its input may
-// be still. walkIntent keeps its own path for a walker standing upright.
+// be still. walkIntent is the same tick with nothing held.
 function walk(ctx:Context, sequence:number, mx:number, mz:number, act?:number) {
   const p = ctx.db.explorer.identity.find(ctx.sender);
   const input = act === undefined ? validInput(mx, mz) :
@@ -1954,9 +1954,7 @@ function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body, others:readon
     const from:Body = b, tick:Ahead = (mx, mz, bits) => {
       const near = far > 2 && (bits ?? 0) & SPRINT ? bodiesNear(ctx, crowd, columns, from, c.key, far) : others;
       return run(from, mx, mz, bits ?? 0, sprint, (w, act, step) => among(w, mx, mz, act, (mx, mz, act) =>
-        bits === undefined && w.vy === 0 && !w.crouch && !w.grip
-          ? {...climb(w.x, w.z, reseat(columns, w.x, w.z, w.y), mx, mz, solid, columns, BODY, STEP, slopes), vy:0, crouch:false, grip:0, wallran:w.wallran}
-          : move(w, mx, mz, act, solid, columns, free, step, slopes, wallrun), near, columns, step, c.tall));
+        move(w, mx, mz, act, solid, columns, free, step, slopes, wallrun), near, columns, step, c.tall));
     };
     const i = input(from, others, tick);
     if (!i) break;

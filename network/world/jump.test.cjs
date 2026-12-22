@@ -81,13 +81,18 @@ const near = (a, b) => Math.abs(a - b) <= 1 / 512
   const wall = tower(0, x => x >= 2 ? [{lo:0, hi:2}] : [])
   const no = run('wall-jump', wall, blocked.at(-1), [[1000, 0, JUMP], ...repeat(20, [1000, 0, 0]), [1000, 0, JUMP], ...repeat(20, [1000, 0, 0])])
   assert(no.every(w => w.x <= 1.5 - RADIUS + 1 / 1024) && no.at(-1).y === 0, 'two cubes stay a wall')
-  // Off the cube's far side: walking won't step down a cube, a jump does.
-  const ledge = tower(0, x => x <= 2 ? [{lo:0, hi:1}] : [])
-  const edge = run('ledge-walk', ledge, {x:1, z:0, y:1, vy:0, crouch:false}, repeat(20, [1000, 0, 0]))
-  assert(edge.at(-1).x < 2.5 && edge.at(-1).y === 1, 'walking stops at a ledge')
+  // Off the cube's far side: walking steps down one cube, falling all the way,
+  // and stops over anything deeper; a jump goes down either.
+  const low = tower(0, x => x <= 2 ? [{lo:0, hi:1}] : [])
+  const off = run('ledge-walk', low, {x:1, z:0, y:1, vy:0, crouch:false}, repeat(20, [1000, 0, 0]))
+  assert(off.at(-1).x > 3 && off.at(-1).y === 0 && off.at(-1).vy === 0, 'walks down one cube')
+  assert(off.some(w => w.y > 0 && w.y < 1 && w.vy < 0), 'by falling')
+  const ledge = tower(0, x => x <= 2 ? [{lo:0, hi:1.5}] : [])
+  const edge = run('ledge-stop', ledge, {x:1, z:0, y:1.5, vy:0, crouch:false}, repeat(20, [1000, 0, 0]))
+  assert(edge.at(-1).x < 2.5 + RADIUS && edge.at(-1).y === 1.5, 'walking stops at a deeper ledge')
   const down = run('ledge-jump', ledge, edge.at(-1), [[1000, 0, JUMP], ...repeat(30, [1000, 0, 0])])
   assert(down.at(-1).x > 3 && down.at(-1).y === 0 && down.at(-1).vy === 0, 'jumps down: ' + JSON.stringify(down.at(-1)))
-  notes.push('one cube yes, two no, down a ledge')
+  notes.push('one cube up and down, two no, down a ledge')
 }
 // A ceiling 2.4 over the floor: the head stops the rise and the walker falls.
 {

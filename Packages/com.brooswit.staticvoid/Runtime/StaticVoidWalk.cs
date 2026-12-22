@@ -273,9 +273,10 @@ namespace StaticVoid
             var target = columns(k, j);
             int ck = CellOf(px), cj = CellOf(pz);
             var here = columns(ck, cj);
-            if (target == null) return here == null || (f <= here.Base + StepUp && f >= here.Base - StepDown);
+            var ground = here != null ? here.Base : 0;
+            if (target == null) return f <= ground + StepUp && f >= ground - StepDown;
             double tx = Clamp(px, k - .5, k + .5), tz = Clamp(pz, j - .5, j + .5);
-            var reference = target.Base;
+            var reference = target.Base + f;
             if (here != null)
             {
                 reference = f;
@@ -289,12 +290,13 @@ namespace StaticVoid
         }
 
         /// The height a walker stands at after moving from (fromX, fromZ)
-        /// with feet at f to (x, z): 0 on open terrain (walk.ts settle).
+        /// with feet at f to (x, z): 0 on open terrain, where f counts from the
+        /// ground (walk.ts settle).
         public static double Settle(Func<int, int, WalkColumn> columns, double fromX, double fromZ, double f, double x, double z, double h = Body)
         {
             var col = columns(CellOf(x), CellOf(z));
             if (col == null) return 0;
-            var reference = columns(CellOf(fromX), CellOf(fromZ)) != null ? f : col.Base;
+            var reference = columns(CellOf(fromX), CellOf(fromZ)) != null ? f : col.Base + f;
             double top;
             var on = Footing(col, reference, x, z, out top, h);
             return Quantize(on == -2 ? reference : top);
@@ -326,10 +328,11 @@ namespace StaticVoid
         /// is the walker's feet, 0 on open terrain, and a cell it can't step
         /// onto counts as solid. With no columns it is exactly Slide. With
         /// slopes, ground too steep to stand on is only gone down, and slides
-        /// whoever is on it, input or none.
+        /// whoever is on it, input or none. act: given by Move alone, for a
+        /// walker that may go off an edge (StepOff).
         public static void Climb(ref double x, ref double z, ref double y, int mx, int mz,
             Func<int, int, bool> solid, Func<int, int, WalkColumn> columns, double h = Body, double step = Step,
-            Func<int, int, WalkGrade> slopes = null)
+            Func<int, int, WalkGrade> slopes = null, int? act = null)
         {
             var length = Math.Sqrt((double)mx * mx + (double)mz * mz);
             double downX, downZ;
@@ -348,19 +351,40 @@ namespace StaticVoid
                 dz *= slid;
             }
             double x0 = x, z0 = z, y0 = y;
-            Func<int, int, bool> xs = columns == null ? solid : (k, j) => solid(k, j) || !Fits(columns, x0, z0, y0, k, j, h);
+            Func<int, int, bool> xs = columns == null ? solid : (k, j) => Shut(columns, solid, x0, z0, y0, k, j, h, act);
             var nx = Axis(x0, z0, dx, xs);
             if (slopes != null) nx = Reach(slopes, columns, solid, y0, x0, z0, nx, z0, true);
+            // Its feet as the column it is in by now counts them.
+            var f = columns != null ? Reframe(columns, x0, z0, nx, z0, y0) : y0;
             Func<int, int, bool> zs = columns == null ? (Func<int, int, bool>)((a, c) => solid(c, a))
-                : (a, c) => solid(c, a) || !Fits(columns, nx, z0, y0, c, a, h);
+                : (a, c) => Shut(columns, solid, nx, z0, f, c, a, h, act);
             var nz = Axis(z0, nx, dz, zs);
-            if (slopes != null) nz = Reach(slopes, columns, solid, y0, nx, z0, nx, nz, false);
+            if (slopes != null) nz = Reach(slopes, columns, solid, f, nx, z0, nx, nz, false);
             x = Quantize(nx);
             z = Quantize(nz);
             // Sliding, but caught on the corner of something beside the way down.
             if (down && x == x0 && z == z0) { x = Quantize(Inward(x0)); z = Quantize(Inward(z0)); }
-            if (columns != null) y = Settle(columns, x0, z0, y0, x, z, h);
+            if (columns == null) return;
+            if (act != null && columns(CellOf(x), CellOf(z)) == null)
+            {
+                y = Reframe(columns, x0, z0, x, z, y0);
+                if (y <= StepUp && y >= -StepDown) y = 0;
+                return;
+            }
+            y = Settle(columns, x0, z0, y0, x, z, h);
         }
+
+        static bool Shut(Func<int, int, WalkColumn> columns, Func<int, int, bool> solid, double px, double pz, double f, int k, int j, double h, int? act)
+        {
+            return solid(k, j) || !(Fits(columns, px, pz, f, k, j, h) || (act != null && Leaves(columns, px, pz, f, k, j, h, act.Value)));
+        }
+
+        /// Going off an edge (walk.ts): a walker goes off one with a surface at
+        /// most StepOff, a cube, under its feet, and off any with Duck held.
+        /// Stepped is the grip it has from there, until it lands, after a drop
+        /// no deeper than that. Ducking off a deeper one lowers it into a hang.
+        public const double StepOff = 1;
+        public const int Stepped = HangGrip + 5;
 
         /// Jumping and crouching (walk.ts move). Act bits: Jump on the tick
         /// the jump is pressed, Duck while crouch is held.
@@ -540,11 +564,10 @@ namespace StaticVoid
             return false;
         }
 
-        // walk.ts airAxis.
-        static bool AirBlocks(Func<int, int, WalkColumn> columns, Func<int, int, bool> solid,
-            int k, int j, double px, double pz, double f, double h)
+        // walk.ts obstructs: whether anything in cell (k, j) reaches into a body
+        // at (px, pz) with feet at f.
+        static bool Obstructs(Func<int, int, WalkColumn> columns, double px, double pz, double f, double h, int k, int j)
         {
-            if (solid(k, j)) return true;
             WalkColumn centre = columns(CellOf(px), CellOf(pz)), col = columns(k, j);
             double tx = Clamp(px, k - .5, k + .5), tz = Clamp(pz, j - .5, j + .5);
             var shift = centre != null ? 0 : col != null ? -col.Base : 0;
@@ -553,6 +576,60 @@ namespace StaticVoid
                 foreach (var s in col.Spans)
                     if (s.Lo + shift < f + h && TopOf(s, tx, tz) + shift > f) return true;
             return false;
+        }
+
+        // walk.ts below: what feet at f would come down on in cell (k, j).
+        static double Below(Func<int, int, WalkColumn> columns, double px, double pz, double f, int k, int j)
+        {
+            WalkColumn centre = columns(CellOf(px), CellOf(pz)), col = columns(k, j);
+            double tx = Clamp(px, k - .5, k + .5), tz = Clamp(pz, j - .5, j + .5);
+            var shift = centre != null ? 0 : col != null ? -col.Base : 0;
+            var top = Quantize(col != null ? col.Base + shift : centre != null ? centre.Base : 0);
+            if (col != null)
+                foreach (var s in col.Spans)
+                {
+                    var t = Quantize(TopOf(s, tx, tz) + shift);
+                    if (t <= f && t > top) top = t;
+                }
+            return top;
+        }
+
+        // walk.ts bearing: the same for a whole footprint.
+        static double Bearing(Func<int, int, WalkColumn> columns, double x, double z, double f)
+        {
+            var top = double.NegativeInfinity;
+            for (int k = CellOf(x - Radius + Edge); k <= CellOf(x + Radius - Edge); k++)
+                for (int j = CellOf(z - Radius + Edge); j <= CellOf(z + Radius - Edge); j++)
+                    top = Math.Max(top, Below(columns, x, z, f, k, j));
+            return top;
+        }
+
+        // walk.ts leans: the highest surface a body with feet at f is half over,
+        // a step above them at most; f itself for none.
+        static double Leans(Func<int, int, WalkColumn> columns, double x, double z, double f)
+        {
+            var top = f;
+            for (int k = CellOf(x - Radius + Edge); k <= CellOf(x + Radius - Edge); k++)
+                for (int j = CellOf(z - Radius + Edge); j <= CellOf(z + Radius - Edge); j++)
+                    top = Math.Max(top, Below(columns, x, z, f + StepUp, k, j));
+            return top;
+        }
+
+        // walk.ts leaves: whether a walker at (px, pz) standing at f goes off
+        // its edge into cell (k, j).
+        static bool Leaves(Func<int, int, WalkColumn> columns, double px, double pz, double f, int k, int j, double h, int act)
+        {
+            return !Obstructs(columns, px, pz, f, h, k, j) &&
+                ((act & Duck) != 0 || f - Below(columns, px, pz, f, k, j) <= StepOff);
+        }
+
+        // walk.ts airAxis: on is what a walker that stepped off an edge is
+        // coming down on.
+        static bool AirBlocks(Func<int, int, WalkColumn> columns, Func<int, int, bool> solid,
+            int k, int j, double px, double pz, double f, double h, bool stepped, double on)
+        {
+            return solid(k, j) || Obstructs(columns, px, pz, f, h, k, j) ||
+                (stepped && on - Below(columns, px, pz, f, k, j) > StepOff);
         }
 
         // walk.ts reframe: a height in the frame of the column at (fromX,
@@ -678,7 +755,7 @@ namespace StaticVoid
             bool hit;
             var f = Quantize(t - HangReach);
             Around(columns, x, z, f, HangReach, out floor, out ceiling, out hit);
-            return !hit && ceiling >= t && floor < f - StepUp;
+            return !Overlaps(columns, x, z, f, HangReach) && ceiling >= t && floor < f - StepUp;
         }
 
         // walk.ts holding: the hold a walker hanging toward d with feet at y has.
@@ -710,12 +787,69 @@ namespace StaticVoid
             return false;
         }
 
+        // walk.ts lower: a walker that ducked off an edge, back against it and
+        // down into a hang from it; false if it falls.
+        static bool Lower(Func<int, int, WalkColumn> columns, double fromX, double fromZ, ref double x, ref double z, ref double y,
+            ref double vy, ref bool crouch, ref int grip, int mx, int mz)
+        {
+            int dx = mx > 0 ? 2 : mx < 0 ? 1 : 0, dz = mz > 0 ? 4 : mz < 0 ? 3 : 0;
+            var first = Math.Abs(mx) >= Math.Abs(mz);
+            for (var i = 0; i < 2; i++)
+            {
+                var d = (i == 0) == first ? dx : dz;
+                if (d == 0) continue;
+                int ax = DirX[d], az = DirZ[d];
+                var hx = ax != 0 ? Quantize(CellOf(fromX + ax * (Radius - Edge)) - ax * (.5 + Radius)) : x;
+                var hz = az != 0 ? Quantize(CellOf(fromZ + az * (Radius - Edge)) - az * (.5 + Radius)) : z;
+                if ((hx - x) * ax + (hz - z) * az < -2 * Edge) continue;
+                var at = Reframe(columns, x, z, hx, hz, y);
+                foreach (var t in Holds(columns, hx, hz, d))
+                {
+                    if (!(Math.Abs(t - at) <= StepDown && Hangs(columns, hx, hz, t))) continue;
+                    var f = Quantize(Math.Min(at, t) - MantleSpeed * TickSeconds);
+                    if (Overlaps(columns, hx, hz, f, Crouch)) break;
+                    x = hx; z = hz; y = f; vy = -MantleSpeed; crouch = true; grip = HangGrip + d;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // walk.ts tread: one step on the ground, and off an edge.
+        static void Tread(ref double x, ref double z, ref double y, ref double vy, ref bool crouch, ref int grip, int mx, int mz, int act,
+            Func<int, int, bool> solid, Func<int, int, WalkColumn> columns, bool hands, double h, double step, Func<int, int, WalkGrade> slopes)
+        {
+            double x0 = x, z0 = z, y0 = y;
+            Climb(ref x, ref z, ref y, mx, mz, solid, columns, h, step, slopes, act);
+            var on = Bearing(columns, x, z, y);
+            if ((x == x0 && z == z0) || on >= y - StepDown) { vy = 0; grip = 0; return; }
+            // Something beside it still holds it, a little higher.
+            var up = Leans(columns, x, z, y);
+            if (up > y)
+            {
+                if (Overlaps(columns, x, z, up, h)) { x = x0; z = z0; y = y0; } else y = up;
+                vy = 0; grip = 0;
+                return;
+            }
+            if ((act & Duck) != 0 && hands && Lower(columns, x0, z0, ref x, ref z, ref y, ref vy, ref crouch, ref grip, mx, mz)) return;
+            vy = -1 / Grid;
+            grip = y - on <= StepOff ? Stepped : 0;
+        }
+
         // walk.ts hang: one tick hanging toward d.
-        static void Hang(Func<int, int, WalkColumn> columns, ref double y, ref double vy, ref int grip,
+        static void Hang(Func<int, int, WalkColumn> columns, ref double y, ref double vy, ref bool crouch, ref int grip,
             double x, double z, int d, int act, Func<int, int, bool> solid, bool hands)
         {
             double t;
-            if (!hands || (act & Duck) != 0 || !Holding(columns, x, z, y, d, out t)) { vy = -1 / Grid; grip = Spent; return; }
+            // Crouched, it ducked off the edge and that duck is still held.
+            if (crouch && (act & Duck) == 0)
+            {
+                double low, high;
+                bool over;
+                Around(columns, x, z, y, Body, out low, out high, out over);
+                if (!over) crouch = false;
+            }
+            if (!hands || (!crouch && (act & Duck) != 0) || !Holding(columns, x, z, y, d, out t)) { vy = -1 / Grid; grip = Spent; return; }
             if ((act & Hold) != 0)
             {
                 double lt, floor, ceiling;
@@ -739,13 +873,13 @@ namespace StaticVoid
         }
 
         // walk.ts clamber: one tick on a tagged face toward d.
-        static void Clamber(Func<int, int, WalkColumn> columns, ref double y, ref double vy, ref int grip,
+        static void Clamber(Func<int, int, WalkColumn> columns, ref double y, ref double vy, ref bool crouch, ref int grip,
             double x, double z, int d, Func<int, int, bool> solid)
         {
             double top, t, floor, ceiling;
             bool hit;
             if (!Surface(columns, x, z, y, Body, d, out top)) { vy = -1 / Grid; grip = Spent; return; }
-            if (Holding(columns, x, z, y, d, out t)) { Hang(columns, ref y, ref vy, ref grip, x, z, d, Hold, solid, true); return; }
+            if (Holding(columns, x, z, y, d, out t)) { Hang(columns, ref y, ref vy, ref crouch, ref grip, x, z, d, Hold, solid, true); return; }
             if (Ledge(columns, x, z, y, d, y, solid, out t))
             {
                 var rise = Math.Min(t, Quantize(y + MantleSpeed * TickSeconds));
@@ -783,34 +917,51 @@ namespace StaticVoid
         public const int Glide = 32;
 
         // walk.ts glide: one more step across within a tick.
-        static void Onward(ref double x, ref double z, ref double y, double vy, bool crouch, int mx, int mz,
-            Func<int, int, bool> solid, Func<int, int, WalkColumn> columns, double step, Func<int, int, WalkGrade> slopes)
+        static void Onward(ref double x, ref double z, ref double y, ref double vy, ref bool crouch, ref int grip, int mx, int mz, int act,
+            Func<int, int, bool> solid, Func<int, int, WalkColumn> columns, bool hands, double step, Func<int, int, WalkGrade> slopes)
         {
             var h = crouch ? Crouch : Body;
             if (vy == 0)
             {
                 double downX, downZ;
                 if (!Downhill(slopes, columns, solid, CellOf(x), CellOf(z), out downX, out downZ))
-                    Climb(ref x, ref z, ref y, mx, mz, solid, columns, h, step, slopes);
+                    Tread(ref x, ref z, ref y, ref vy, ref crouch, ref grip, mx, mz, act, solid, columns, hands, h, step, slopes);
                 return;
             }
             double nx = x, nz = z;
-            Across(ref nx, ref nz, y, h, mx, mz, step, solid, columns, slopes);
+            Across(ref nx, ref nz, y, h, mx, mz, step, solid, columns, slopes, grip == Stepped && (act & Duck) == 0);
             var f = Reframe(columns, x, z, nx, nz, y);
             if (Overlaps(columns, nx, nz, f, h)) return;
             x = nx; z = nz; y = f;
         }
 
+        // The highest top a footprint reaches in the row of cells it is about to
+        // enter: at column k along X, at row k along Z.
+        static double Row(Func<int, int, WalkColumn> columns, double x, double z, double f, int k, bool alongX)
+        {
+            var top = double.NegativeInfinity;
+            var across = alongX ? z : x;
+            for (int c = CellOf(across - Radius + Edge); c <= CellOf(across + Radius - Edge); c++)
+                top = Math.Max(top, alongX ? Below(columns, x, z, f, k, c) : Below(columns, x, z, f, c, k));
+            return top;
+        }
+
         // walk.ts airAxis: X first, then Z, at the height a body in the air is at.
         static void Across(ref double x, ref double z, double y, double h, int mx, int mz, double step,
-            Func<int, int, bool> solid, Func<int, int, WalkColumn> columns, Func<int, int, WalkGrade> slopes)
+            Func<int, int, bool> solid, Func<int, int, WalkColumn> columns, Func<int, int, WalkGrade> slopes, bool stepped)
         {
             var scale = step / Math.Max(Math.Sqrt((double)mx * mx + (double)mz * mz), InputScale);
             double x0 = x, z0 = z;
-            var ax = Axis(x0, z0, mx * scale, (k, j) => AirBlocks(columns, solid, k, j, x0, z0, y, h));
+            var on = stepped ? Bearing(columns, x0, z0, y) : 0;
+            var ax = Axis(x0, z0, mx * scale, (k, j) =>
+                AirBlocks(columns, solid, k, j, x0, z0, y, h, stepped, stepped ? Math.Max(on, Row(columns, x0, z0, y, k, true)) : 0));
             if (slopes != null) ax = Reach(slopes, columns, solid, y, x0, z0, ax, z0, true);
-            var az = Axis(z0, ax, mz * scale, (a, c) => AirBlocks(columns, solid, c, a, ax, z0, y, h));
-            if (slopes != null) az = Reach(slopes, columns, solid, y, ax, z0, ax, az, false);
+            // Its feet as the column it is in by now counts them.
+            var f = Reframe(columns, x0, z0, ax, z0, y);
+            var next = stepped ? Bearing(columns, ax, z0, f) : 0;
+            var az = Axis(z0, ax, mz * scale, (a, c) =>
+                AirBlocks(columns, solid, c, a, ax, z0, f, h, stepped, stepped ? Math.Max(next, Row(columns, ax, z0, f, a, false)) : 0));
+            if (slopes != null) az = Reach(slopes, columns, solid, f, ax, z0, ax, az, false);
             z = Quantize(az);
             x = Quantize(ax);
         }
@@ -853,14 +1004,14 @@ namespace StaticVoid
 
         /// For the view alone, which leans away from it (StaticVoidWallLean): the
         /// wall a walker with the run key held runs on, as Move goes by it. False
-        /// for none: standing, climbing, mantling, hanging, out of ticks, or
+        /// for none: standing, stepping down, climbing, mantling, hanging, out of ticks, or
         /// beside no wall. wallX and wallZ add up the ways to all it touches, so 0
         /// both between two walls.
         public static bool Ridden(Func<int, int, WalkColumn> columns, double x, double z, double y, double vy, bool crouch, int grip,
             int wallran, int ticks, Func<int, int, double> wall, out int wallX, out int wallZ)
         {
             wallX = wallZ = 0;
-            if (vy == 0 || Clinging(grip) || wallran >= ticks) return false;
+            if (vy == 0 || Clinging(grip) || grip == Stepped || wallran >= ticks) return false;
             var found = false;
             for (int d = 1; d <= 4; d++)
             {
@@ -914,7 +1065,7 @@ namespace StaticVoid
             int mx, int mz, int act, Func<int, int, bool> solid, Func<int, int, WalkColumn> columns, bool hands, double sprint,
             Func<int, int, WalkGrade> slopes, WalkWallrun wallrun)
         {
-            if ((act & Glide) != 0) { Onward(ref x, ref z, ref y, vy, crouch, mx, mz, solid, columns, sprint, slopes); return; }
+            if ((act & Glide) != 0) { Onward(ref x, ref z, ref y, ref vy, ref crouch, ref grip, mx, mz, act, solid, columns, hands, sprint, slopes); return; }
             double floor, ceiling;
             bool hit;
             double t;
@@ -925,7 +1076,7 @@ namespace StaticVoid
             if (Hanging(grip))
             {
                 var hd = grip - HangGrip;
-                Hang(columns, ref y, ref vy, ref grip, x, z, hd, act, solid, hands);
+                Hang(columns, ref y, ref vy, ref crouch, ref grip, x, z, hd, act, solid, hands);
                 return;
             }
             if (Climbing(grip))
@@ -934,7 +1085,7 @@ namespace StaticVoid
                 var cd = grip - ClimbGrip;
                 if (!hands || (act & Hold) == 0 || (act & Duck) != 0 || (double)mx * DirX[cd] + (double)mz * DirZ[cd] <= 0)
                 { vy = -1 / Grid; grip = Spent; return; }
-                Clamber(columns, ref y, ref vy, ref grip, x, z, cd, solid);
+                Clamber(columns, ref y, ref vy, ref crouch, ref grip, x, z, cd, solid);
                 return;
             }
             if (grip >= 1 && grip <= 4)
@@ -981,16 +1132,15 @@ namespace StaticVoid
             if (!air && !slips && grip == 0 && (act & Hold) != 0 && !crouch && hands)
             {
                 var td = Toward(columns, x, z, y, mx, mz);
-                if (td != 0) { Clamber(columns, ref y, ref vy, ref grip, x, z, td, solid); return; }
+                if (td != 0) { Clamber(columns, ref y, ref vy, ref crouch, ref grip, x, z, td, solid); return; }
             }
             if (!air && !slips && (act & Jump) != 0 && !crouch) { air = true; vy = JumpSpeed; }
             if (!air)
             {
-                Climb(ref x, ref z, ref y, mx, mz, solid, columns, h, step, slopes);
-                vy = 0;
-                grip = 0;
+                Tread(ref x, ref z, ref y, ref vy, ref crouch, ref grip, mx, mz, act, solid, columns, hands, h, step, slopes);
                 return;
             }
+            var stepped = grip == Stepped;
             // The run key let go after a wallrun: a leap off the wall, or one that goes on.
             var way = kicked % Kick;
             if (!hands && way == 0) kicked = 0;
@@ -1009,18 +1159,18 @@ namespace StaticVoid
             {
                 var scale = step / Math.Max(length, InputScale);
                 double x0 = x, z0 = z, nx = x, nz = z;
-                Across(ref nx, ref nz, y, h, mx, mz, step, solid, columns, slopes);
+                Across(ref nx, ref nz, y, h, mx, mz, step, solid, columns, slopes, stepped && (act & Duck) == 0);
                 // Pushing into a wall with jump held: mantle, once per time in the air.
                 var d = mx != 0 && Math.Abs(nx - (x0 + mx * scale)) > 2 * Edge ? (mx > 0 ? 1 : 2)
                     : mz != 0 && Math.Abs(nz - (z0 + mz * scale)) > 2 * Edge ? (mz > 0 ? 3 : 4) : 0;
-                if (d != 0 && grip == 0 && (act & Hold) != 0 && !crouch && hands)
+                if (d != 0 && (grip == 0 || stepped) && (act & Hold) != 0 && !crouch && hands)
                 {
                     var from = Reframe(columns, x0, z0, nx, nz, y);
                     double top;
                     if (Surface(columns, nx, nz, from, Body, d, out top))
                     {
                         x = nx; z = nz; y = from;
-                        Clamber(columns, ref y, ref vy, ref grip, x, z, d, solid);
+                        Clamber(columns, ref y, ref vy, ref crouch, ref grip, x, z, d, solid);
                         return;
                     }
                     if (Ledge(columns, nx, nz, from, d, from + StepUp, solid, out t))
@@ -1041,7 +1191,7 @@ namespace StaticVoid
             // What is left of the leap, or of the time to let go in.
             kicked = way != 0 || ((act & Sprint) != 0 && kicked % Kick == 0) ? Math.Max(0, kicked - Kick) : 0;
             if (kicked < Kick) kicked = 0;
-            if (wallrun != null && hands && falling && (act & Sprint) != 0 && wallran < wallrun.Ticks && Flanked(columns, x, z, y, h, wallrun.Wall))
+            if (wallrun != null && hands && !stepped && falling && (act & Sprint) != 0 && wallran < wallrun.Ticks && Flanked(columns, x, z, y, h, wallrun.Wall))
             {
                 wallran++;
                 if (wallrun.LeapPush > 0) kicked = Kick * (1 + wallrun.LeapGrace);
