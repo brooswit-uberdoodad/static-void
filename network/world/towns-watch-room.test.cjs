@@ -107,11 +107,11 @@ while (clock < row('tide').raidAt - 2_000_000n) run(1)
 }
 const marched = {}
 for (; s < 400 && !names.every(n => marched[n]); s += 0.05) {
-  const were = new Map(names.flatMap(n => archers(n).map(f => [f.key, f])))
+  const were = new Set(names.flatMap(n => archers(n).map(f => f.key)))
   run(0.05)
   for (const n of names) if (!marched[n] && row(n).raids) {
-    // Whoever had their own turn in the same look, or only just came, may miss the call. Nobody else does without a place.
-    const all = archers(n), home = all.filter(f => !f.raid), idle = home.filter(f => f.job !== 'watch' && were.get(f.key)?.nextAt > clock)
+    // Whoever has their own turn in the same look hears the call too. Only who comes in that very look may miss it.
+    const all = archers(n), home = all.filter(f => !f.raid), idle = home.filter(f => f.job !== 'watch' && were.has(f.key))
     marched[n] = {all: all.length, out: all.length - home.length, watch: home.filter(f => f.job === 'watch').length, idle: idle.length}
   }
 }
