@@ -1295,7 +1295,7 @@ export function townsfolk(h: Hooks) {
     const to = typeof at === 'string' ? at : at(path[path.length - 1] ?? from);
     // Already there, and it came to nothing: no use standing about.
     if (!path.length && f.job === job && f.at === to && !f.leg) return 'none';
-    setOut(ctx, f, from.aside && path.length ? [{x, z, y: from.y, move: 'walk'}, ...path] : path);
+    setOut(ctx, f, from.aside ? [{x, z, y: from.y, move: 'walk'}, ...path] : path);
     m.save({job, at: to, leg: 0, legAt: t.now, tries: 0, shun: f.shun.startsWith(WALL) ? f.shun : ''});
     return 'found';
   }
@@ -1584,7 +1584,16 @@ export function townsfolk(h: Hooks) {
   function rest(m: Me) {
     const {t, here, c, town} = m, {x, z} = here.plan.muster, at = {x: here.site.x + x, z: here.site.z + z, y: here.site.base};
     const open = new Set(worksIn(t, town).filter(w => w.missing).map(w => w.index)), plot = (n: {x: number, z: number}) => here.worksAt(n.x, n.z).some(i => open.has(i));
-    if (far(c, at) <= 6 && !plot(c)) { m.save({job: 'rest', at: '', nextAt: t.now + SECOND}); return; }
+    // Not even partly: whoever was edged aside may lean over the plot from beside it, and is in the way of its wall as much.
+    const b = h.characterOf(t.ctx, c.key)!.body!, lean = RADIUS + 1 / 64, own = {x: cellOf(b.x), z: cellOf(b.z), y: standAt(t.ground, cellOf(b.x), cellOf(b.z), b.y)};
+    if (far(c, at) <= 6 && !plot(own)) {
+      if (![[lean, lean], [lean, -lean], [-lean, lean], [-lean, -lean]].some(([dx, dz]) => plot({x: cellOf(b.x + dx), z: cellOf(b.z + dz)}))) { m.save({job: 'rest', at: '', nextAt: t.now + SECOND}); return; }
+      if (own.y !== undefined && !b.vy && !stoodOn(t, own.x, own.z, own.y, c.key)) {
+        setOut(t.ctx, m.f, [{x: own.x, z: own.z, y: own.y, move: 'walk'}]);
+        m.save({job: 'rest', at: '', leg: 0, legAt: t.now});
+        return;
+      }
+    }
     const taken = new Set(t.people.map(o => o.x + ',' + o.z)), places = new Set(m.unit.role === 'worker' ? claimsOf(m).map(o => o.place) : []);
     const r = route(m, [at], {done: n => far(n, at) <= 5 && !taken.has(n.x + ',' + n.z) && !places.has(placeOf(n)) && !plot(n)}, 'rest',
       m.unit.role === 'worker' ? end => claim('', placeOf(end)) : '', m.unit.role === 'worker' ? '' : undefined);

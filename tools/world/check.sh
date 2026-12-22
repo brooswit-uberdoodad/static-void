@@ -39,6 +39,7 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/ledge.test.cjs "$out/ledge-
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/bodies.test.cjs "$out/body-cases.txt"
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/solid.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-doorway.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-rest.test.cjs
 # Sprinting: its speed, no attacks in it or in the recovery after it, for players and NPCs alike.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/sprint.test.cjs "$out/sprint-cases.txt"
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/arrow.test.cjs
