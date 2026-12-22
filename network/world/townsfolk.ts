@@ -138,13 +138,21 @@ function setBlock(ctx: Context, work: Work, f: Fabric, i: number, hits: number) 
 export interface Overlay {
   spans(x: number, z: number): readonly Span[];
   felled(x: number, z: number): {base: number} | undefined;
+  /** Ground a town or a stump stands on, as against a generated tower's. */
+  open(x: number, z: number): boolean;
   blockAt(x: number, y: number, z: number): {work: string, block: number} | undefined;
 }
 export function overlayOf(ctx: Context, roomId: string, seed: number): Overlay | undefined {
   if (!towns) return undefined;
   const sites = townsOf(seed), known = new Map<string, Fabric | undefined>();
+  const townAt = (x: number, z: number) =>
+    sites.find(t => x >= t.site.x && z >= t.site.z && x < t.site.x + t.site.size && z < t.site.z + t.site.size);
+  const felled = (x: number, z: number) => {
+    const row = ctx.db.felling.key.find(treeKey(roomId, x, z));
+    return row && !row.left ? row : undefined;
+  };
   const over = (x: number, z: number): [string, Fabric][] => {
-    const t = sites.find(t => x >= t.site.x && z >= t.site.z && x < t.site.x + t.site.size && z < t.site.z + t.site.size);
+    const t = townAt(x, z);
     const out: [string, Fabric][] = [];
     if (t) for (const i of t.worksAt(x, z)) {
       const key = workKey(roomId + '/' + t.name, i);
@@ -161,10 +169,8 @@ export function overlayOf(ctx: Context, roomId: string, seed: number): Overlay |
       for (const [, f] of over(x, z)) { const s = f.spansAt(x, z); if (s.length) all = all.length ? all.concat(s) : s; }
       return all;
     },
-    felled(x, z) {
-      const row = ctx.db.felling.key.find(treeKey(roomId, x, z));
-      return row && !row.left ? row : undefined;
-    },
+    felled,
+    open: (x, z) => !!townAt(x, z) || !!felled(x, z),
     blockAt(x, y, z) {
       for (const [work, f] of over(cellOf(x), cellOf(z))) { const block = f.blockAt(x, y, z); if (block !== undefined) return {work, block}; }
       return undefined;

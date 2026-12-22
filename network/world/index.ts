@@ -1612,19 +1612,24 @@ function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body) => {mx:number
 const carrierOf = (c:Actor) => c.identity ? hexOf(c.identity) : c.key;
 
 // Whether it can reach an item on the ground from where it stands: near, on
-// its floor and with nothing solid between. Items keep no height, so of one
-// inside a tower only the distance is known.
+// its floor and with nothing solid between. Items keep no height: they lie on
+// the ground, where clients draw them, in a town's buildings too. What stands
+// on an item's own cell hides it from nobody beside it, or gear dropped over a
+// table would be out of everybody's reach. Of one inside a generated tower
+// only the distance is known.
 type OnGround = {x:number, z:number};
-function reaches({columns, world}:Scene, c:Actor, it:OnGround):boolean {
+function reaches({columns, world, over}:Scene, c:Actor, it:OnGround):boolean {
   const at = spot(c), dx = it.x-at.x, dz = it.z-at.z, distance = Math.hypot(dx, dz);
   if (distance > reachCells) return false;
-  if (columns(cellOf(it.x), cellOf(it.z))) return true;
-  const feet = feetOf(world, c), low = world.feet({x:it.x, z:it.z, y:0, vy:0, crouch:false});
+  const x = cellOf(it.x), z = cellOf(it.z), col = columns(x, z);
+  if (col && !over?.open(x, z)) return true;
+  const feet = feetOf(world, c), low = col ? col.base : world.feet({x:it.x, z:it.z, y:0, vy:0, crouch:false});
   if (Math.abs(low-feet) >= BODY) return false;
   const from = feet + (c.body ? heightOf(c.body) : BODY)*CHEST, to = low + BODY/4;
   for (let d = 0.1; d < distance; d += 0.1) {
-    const share = d/distance;
-    if (world.solid(at.x + dx*share, from + (to-from)*share, at.z + dz*share)) return false;
+    const share = d/distance, px = at.x + dx*share, pz = at.z + dz*share;
+    if (col && cellOf(px) === x && cellOf(pz) === z) break;
+    if (world.solid(px, from + (to-from)*share, pz)) return false;
   }
   return true;
 }
@@ -2801,7 +2806,8 @@ function think(ctx:Context, c:Actor, u:Mind, scene:Scene):Intent[] {
 const ARRIVE = 3_000_000n, LOOK = 500_000n, WARY = 8;
 
 // Gear on the ground that would leave it better off, the best first: within
-// what it notices, on open ground (it never walks into a tower), worth more
+// what it notices, on open ground (it never walks into a tower; indoors: a
+// town's people know their way about towns), worth more
 // than all it pushes out (items.ts upgrade), and a weapon only if it fights
 // the way it does now: an archer keeps to bows, a fighter to blades. Not what
 // others of its side are already going for (theirs); what it is going for
@@ -2816,7 +2822,8 @@ function prizesFor(ctx:Context, c:Actor, within:number, scene:Scene, theirs:Set<
   if (!near.length) return out;
   const held = carried(ctx, carrierOf(c)), shoots = handOf(ctx, c).shoots;
   for (const it of near) {
-    if (theirs.has(it.id) || (!indoors && scene.columns(cellOf(it.x), cellOf(it.z)))) continue;
+    const x = cellOf(it.x), z = cellOf(it.z);
+    if (theirs.has(it.id) || (scene.columns(x, z) && !(indoors && scene.over?.open(x, z)))) continue;
     const better = upgrade(defs, held, it.def, npcStance.activeKit, armour, backpack);
     if (!better) continue;
     if (better.to === kitSlot(npcStance.activeKit, 'mainHand')) {
