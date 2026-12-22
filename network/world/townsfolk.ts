@@ -604,22 +604,28 @@ export function townsfolk(h: Hooks) {
     const places = works.filter(w => towns!.buildings[w.name]?.watch && inUse(w)).map(w => place(w, towns!.buildings[w.name].watch!)).filter(p => p.left);
     // One on each piece of the wall, and round again while there are more of them than pieces.
     const up = new Map(works.map(w => [w.index, w])), shut = new Set(t.folk.filter(f => f.town === town.key).map(f => ctx.db.folk.key.find(f.key)?.shun));
-    const walls = wallWatch(towns!, here.plan, i => up.has(i) && inUse(up.get(i)!)).filter(p => !shut.has(wallShun(up.get(p.work)!))).slice(0, towns!.ring?.watch)
-      .map(({work, out}) => place(up.get(work)!, 0, out));
+    // Those with nowhere left to stand don't count, however little of them is gone.
+    const walls = wallWatch(towns!, here.plan, i => up.has(i) && inUse(up.get(i)!)).filter(p => !shut.has(wallShun(up.get(p.work)!)))
+      .map(({work, out}) => place(up.get(work)!, 0, out)).filter(p => p.open.length);
     for (let left = towns!.ring?.watch ?? 0, on = true; on && left;) {
       on = false;
       for (const p of walls) if (left && p.left < p.open.length) { p.left++; left--; on = true; }
     }
-    places.push(...walls.filter(p => p.left));
-    if (!places.length) return out;
+    const lists = [places, walls.filter(p => p.left)];
+    if (!lists.some(p => p.length)) return out;
     const able = t.folk.filter(f => f.town === town.key).flatMap(o => {
       const f = ctx.db.folk.key.find(o.key), unit = f && unitOf(town, f.unit), c = f && h.characterOf(ctx, npcKey(f.key));
       if (!c?.health || unit!.role !== 'soldier' || guestOf(town, f!.unit) || unit!.rides || f!.raid || f!.shun === 'watch' || h.breaks(ctx, c)) return [];
       const reach = h.shoots(ctx, c), at = f!.job === 'watch' ? f!.at.split('#')[0] : '';
-      return reach ? [{key: f!.key, reach, at}] : [];
-    }).sort((a, b) => b.reach - a.reach || +!!b.at - +!!a.at || (a.key < b.key ? -1 : 1)).slice(0, places.reduce((n, p) => n + p.left, 0));
-    for (const same of [true, false]) for (const p of places) for (const a of able)
-      if (p.left > 0 && !out.has(a.key) && (!same || a.at === p.work)) { out.set(a.key, p); p.left--; }
+      return reach ? [{key: f!.key, reach, at, waits: !!unit!.waits}] : [];
+    });
+    // The lookouts first; whoever has a room to wait in goes on doing that while there is only the wall to stand on.
+    for (const [i, list] of lists.entries()) {
+      const there = (a: {at: string}) => +list.some(p => p.work === a.at);
+      const best = able.filter(a => !out!.has(a.key) && !(i && a.waits)).sort((a, b) => b.reach - a.reach || there(b) - there(a) || (a.key < b.key ? -1 : 1)).slice(0, list.reduce((n, p) => n + p.left, 0));
+      for (const same of [true, false]) for (const p of list) for (const a of best)
+        if (p.left > 0 && !out.has(a.key) && (!same || a.at === p.work)) { out.set(a.key, p); p.left--; }
+    }
     return out;
   }
 

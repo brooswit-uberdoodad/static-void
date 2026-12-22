@@ -2,7 +2,8 @@
 // to do climb it by its own stairs, spirals and ladders, a step at a time, one
 // over each gate first; shoot at foes outside, come down to one inside, march
 // with the rest, find another place when a block of theirs is lost and another
-// piece when theirs is in ruins. In four towns from two seeds.
+// piece when theirs is in ruins. And with every place
+// over the only gate they mind gone, but nearly all of it standing, the other gate has them.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-wall-watch.test.cjs
 'use strict'
 const assert = require('node:assert/strict')
@@ -11,8 +12,8 @@ const os = require('node:os')
 const path = require('node:path')
 const ts = require('typescript')
 
-const WATCH = 5, names = ['ember', 'tide'], climbed = {}
-for (const seeds of [[7, 11, 13], [29, 31, 37]]) {
+const names = ['ember', 'tide'], climbed = {}
+for (const [WATCH, seeds] of [[5, [7, 11, 13]], [5, [29, 31, 37]], [1, [7, 11, 13]]]) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'towns-wall-watch-'))
   const {towns: def} = require('./fixtures/towns.cjs')(out, pack => {
     const t = pack.towns
@@ -106,6 +107,26 @@ for (const seeds of [[7, 11, 13], [29, 31, 37]]) {
     }
   }
   console.log('seeds', seeds.join(), '- on the wall after', s, 's; so far up by', JSON.stringify(climbed))
+  if (WATCH === 1) { // ---- Every place over the only gate they mind is gone, and little else: the next piece has them ----
+    const {Fabric, outlooks, unpackBlocks, SECTION} = require(out + '/check/masonry.js'), {spanOf} = require(out + '/check/survey.js')
+    const [first, second] = wallWatch(def, here.ember.plan, () => true), w = works('ember').find(w => w.index === first.work), base = here.ember.site.base
+    const plan = db.townPlan.key.find(w.key), blocks = unpackBlocks(plan.blocks), f = new Fabric(blocks, Uint8Array.from(blocks, () => 1), spanOf), had = [...db.townBlocks.iter()].filter(r => r.work === w.key)
+    const places = outlooks(f, spanOf, JSON.parse(plan.spots).find(s => s.y > base), base, require(out + '/check/arrow.js').EYE, 8, first.out)
+    const gone = new Set(places.map(p => blocks.findIndex(c => c.x === p.x && c.z === p.z && Math.abs(c.y + (shapeOf(c.id).shape === 'floor' ? 0 : shapeOf(c.id).height) - p.y) < 0.1)))
+    assert.ok(places.length > 2 && !gone.has(-1) && gone.size * 10 < blocks.length, 'a few blocks: ' + gone.size + ' of ' + blocks.length)
+    const at = () => posted('ember').map(f => over('ember', f).work)
+    assert.deepEqual(at(), [first.work])
+    for (const r of had) db.townBlocks.key.update({...r, state: [...r.state].map((c, i) => gone.has(r.section * SECTION + i) ? '0' : c).join('')})
+    db.townWork.key.update({...db.townWork.key.find(w.key), missing: gone.size, stamp: clock + 1n})
+    const idle = () => { for (const f of folk('ember')) if (f.unit === 'ember-worker') db.npc.key.update({...db.npc.key.find(f.key), health: 0}) } // nobody mends it
+    s = until(() => at()[0] === second.work, 180, 'over the other gate', idle)
+    run(30, idle); assert.deepEqual(at(), [second.work], 'and stays there')
+    for (const r of had) db.townBlocks.key.update(r)
+    db.townWork.key.update({...db.townWork.key.find(w.key), missing: 0, stamp: clock + 2n})
+    const back = until(() => at()[0] === first.work, 180, 'back over the first once it is mended')
+    console.log(gone.size, 'of', blocks.length, 'blocks gone, every place over the first gate with them: over the other one after', s, 's, back', back, 's after the repair')
+    continue
+  }
   if (seeds[0] !== 7) continue
 
   // ---- One outside is shot at; one inside brings them down ----

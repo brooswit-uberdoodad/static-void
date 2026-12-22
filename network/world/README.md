@@ -1040,11 +1040,12 @@ each other piece with stairs, a spiral or a ladder of its own, in the order they
 built, then a second on each (`wallWatch`, `towns.ts`). Each has a place at the
 outer edge that nobody else has, and walks and climbs there. They shoot at what they
 reach outside; at a foe inside the town they can't hit from there they come down.
-They are no garrison: they march with the rest when a raid goes, so a raid's size
-and its hour are the same with them as without. When the floor of a place goes, its
-archer takes another; when a piece is mostly knocked down, or there is no way up to
-it any more, they turn to another piece, and nobody tries that one again until
-something on the wall has been knocked down, mended or built.
+Whoever has a room to wait in (`waits`) stays there instead. They are no garrison:
+they march with the rest when a raid goes, so a raid's size and its hour are the
+same with them as without. When the floor of a place goes, its archer takes another;
+when a piece has no place left, is mostly knocked down, or can't be got up to any
+more, they turn to the next one, and nobody tries one there is no way up to again
+until something on the wall has been knocked down, mended or built.
 
 **Healers.** A unit with the role `healer` holds equipment whose shot `mends` (a
 whole number of health, for the game's `projectile` hook). That is a shot like any
