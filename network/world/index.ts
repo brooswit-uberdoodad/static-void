@@ -11,6 +11,7 @@ import {type Shot, type Target, type Vec, checkShot, aimOf, fly, flightTime, spa
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type State,
   checkOdds, checkDurations, checkBash, ratio, roll, apply, active, knocksBack, putsDown, bashKind, inFront, awayStep} from './impact';
 import {type SweepRules, type SweepTarget, checkSweep, swingSide, arcOf, crescentRange, crescentSpeed, crescentLeg, CRESCENT} from './sweep';
+import {type Launch, type Leg, type Window, type Contact, type Resolution, type Stop, advance, expired, seconds, micros} from './projectile';
 import * as gameRules from './rules';
 import type {Cell, Ground} from './rules';
 
@@ -201,7 +202,8 @@ const stance = table({name:'stance', public:false}, stanceRow());
 // leaves none, so their shield blocks nothing. Read only by the server, and
 // kept out of the stance row so no client's rows change shape.
 const guard = table({name:'guard', public:false}, {identity:t.identity().primaryKey(), x:t.f64(), z:t.f64()});
-// Shots in flight (arrow.ts). The row is what clients draw: where the shot
+// Shots in flight: arrows (arrow.ts) and melee crescents (sweep.ts), all on
+// one lifecycle (projectile.ts, shotKinds below). The row is what clients draw: where the shot
 // left, its velocity and gravity, and once it stops, how long it flew
 // (stopped, in microseconds; 0 while it flies) and whether it stuck in
 // geometry. It doesn't change while it flies, so the room sees an insert when
@@ -344,7 +346,6 @@ type Player = NonNullable<ReturnType<Context['db']['player']['identity']['find']
 type Explorer = NonNullable<ReturnType<Context['db']['explorer']['identity']['find']>>;
 type Projectile = NonNullable<ReturnType<Context['db']['projectile']['id']['find']>>;
 type Flight = NonNullable<ReturnType<Context['db']['flight']['id']['find']>>;
-type Crescent = NonNullable<ReturnType<Context['db']['crescent']['id']['find']>>;
 
 // Every room starts its players at the world origin.
 const origin:Cell = {x:0, z:0};
@@ -1656,12 +1657,9 @@ function swingNow(ctx:Context, actor:Player, lease:Explorer, weapon:string, ax:n
   const speed = crescentSpeed(sweepRules.reach, activeMicros);
   let end = micros(range / speed);
   if (end < 1n) end = 1n;
-  const row = ctx.db.projectile.insert({id:0n, roomId, owner:actor.identity, kind:CRESCENT, x:at.x, y:chest, z:at.z,
-    vx:facing.x*speed, vy:0, vz:facing.z*speed, gravity:0, stopped:0n, stuck:false, hits:0, until:end});
-  ctx.db.flight.insert({id:row.id, launchedAt:now, flown:0n, end, pierce, damage:0, struck:'', impact:hand?.impact ?? 0});
-  ctx.db.crescent.insert({id:row.id, seq, weapon, arc, feet, chest, range, walled});
-  if (!ctx.db.shotClock.roomId.find(roomId))
-    ctx.db.shotClock.insert({scheduledId:0n, scheduledAt:ScheduleAt.interval(TICK_MICROS), roomId});
+  const id = launchShot(ctx, {roomId, owner:actor.identity, kind:CRESCENT, origin:{x:at.x, y:chest, z:at.z},
+    velocity:{x:facing.x*speed, y:0, z:facing.z*speed}, gravity:0, end, until:end, pierce, damage:0, impact:hand?.impact ?? 0});
+  ctx.db.crescent.insert({id, seq, weapon, arc, feet, chest, range, walled});
 }
 
 // How far from `at` a crescent travels along unit direction (dx, dz) at
@@ -1705,81 +1703,75 @@ function meleeTargets(ctx:Context, actor:Player, at:{x:number, z:number}, feet:n
   return {targets, victims, heights};
 }
 
-// One shot tick of a crescent: it flies up to now, lands on what it meets
-// (each target once, Pierce + 1 at most) and stops on its last target, on a
-// wall or at its reach. The game's sweepHit is asked once for each target
-// the crescent meets: one it doesn't count (a friendly NPC) is passed through
-// and kept in struck with a leading '~', so it is never asked again and
-// takes none of the Pierce. A swinger who left the room takes their crescent
-// with them; one who went down still has theirs land.
-function crescentTurn(ctx:Context, shot:Projectile, f:Flight, c:Crescent, now:bigint,
-    world:ReturnType<typeof arrowWorld>, g:Ground) {
-  const elapsed = now > f.launchedAt ? now - f.launchedAt : 0n;
-  const to = elapsed < f.end ? elapsed : f.end;
-  if (to <= f.flown && to < f.end) return;
-  const speed = Math.hypot(shot.vx, shot.vz) || 1;
-  const facing = {x:shot.vx/speed, z:shot.vz/speed}, at = {x:shot.x, z:shot.z};
-  const {roomId} = shot;
-  const owner = ctx.db.player.identity.find(shot.owner);
-  const actor = owner && owner.roomId === roomId ? owner : undefined;
-  const seen:string[] = f.struck ? f.struck.split(' ') : [];
-  const done = seen.filter(key => !key.startsWith('~'));
-  const limit = f.pierce + 1;
-  const from = f.flown ? seconds(f.flown) * speed : -1;
-  const front = to >= f.end ? c.range : seconds(to) * speed;
-  let stopAt:number | undefined;
-  if (actor) {
-    const {targets, victims, heights} = meleeTargets(ctx, actor, at, c.feet, world);
-    const met = crescentLeg(at, facing, c.arc, c.range, from, front, targets, clearFrom(world, at, c.chest),
-      new Set(seen.map(key => key.replace(/^~/, ''))), targets.length);
-    const attacker = {x:actor.x, z:actor.z, equipment:c.weapon};
-    const swinger = hexOf(actor.identity);
-    const playerOf = (key:string) => inRoom(ctx, roomId).find(o => 'player:'+hexOf(o.identity) === key);
-    const struck = (place:number, key:string, outcome:'hit' | 'kill' | 'blocked') => {
-      const where = targets.find(target => target.key === key);
-      ctx.db.strike.insert({id:swinger+':'+place, roomId, by:swinger, swing:c.seq, place, target:key, outcome,
-        x:where?.x ?? 0, z:where?.z ?? 0, y:heights.get(key) ?? c.feet});
+// A melee crescent (projectile.ts kind): its shape is the arc front
+// expanding from where it was released (sweep.ts crescentLeg), meeting
+// targets where they stand as it reaches them, nearest first; it stops by
+// itself on a wall or at its reach (reason 'wall' or 'end', never stuck), or
+// at once when its swinger has left the room. The game's sweepHit is asked
+// once for each target it meets: one it doesn't count (a friendly NPC)
+// passes through and takes none of the Pierce. A raised shield facing where
+// the crescent came from takes it. A swinger who went down still has theirs
+// land. When it stops, the swing row says why and how many it met.
+const crescentKind:ShotKind = {
+  turn(ctx, shot, f, world, g) {
+    const c = ctx.db.crescent.id.find(shot.id);
+    if (!c) return undefined;
+    const speed = Math.hypot(shot.vx, shot.vz) || 1;
+    const facing = {x:shot.vx/speed, z:shot.vz/speed}, at = {x:shot.x, z:shot.z};
+    const {roomId} = shot;
+    const owner = ctx.db.player.identity.find(shot.owner);
+    const actor = owner && owner.roomId === roomId ? owner : undefined;
+    const scene = actor && meleeTargets(ctx, actor, at, c.feet, world);
+    const shape = (w:Window):Leg => {
+      const from = w.from ? seconds(w.from) * speed : -1;
+      const front = w.to >= w.end ? c.range : seconds(w.to) * speed;
+      const contacts = scene ? crescentLeg(at, facing, c.arc, c.range, from, front, scene.targets,
+        clearFrom(world, at, c.chest), w.skip, scene.targets.length)
+        .map(m => ({key:m.key, t:Math.max(m.at, from, 0) / speed})) : [];
+      const stop:Stop | undefined = w.to >= w.end ? {at:w.end, reason:c.walled ? 'wall' : 'end', stuck:false}
+        : !actor ? {at:w.to, reason:'end', stuck:false} : undefined;
+      return {contacts, stop};
     };
-    for (const {key, at:distance} of met) {
-      if (done.length >= limit) break;
+    const resolve = ({key}:Contact, place:number):Resolution => {
+      const {targets, victims, heights} = scene!;
+      const attacker = {x:actor!.x, z:actor!.z, equipment:c.weapon};
       const d = rules.sweepHit!(attacker, victims.get(key)!, g);
-      if (d === undefined || !Number.isFinite(d) || d < 0) { seen.push('~'+key); continue; }
+      if (d === undefined || !Number.isFinite(d) || d < 0) return 'passed';
       const dealt = Math.floor(d);
-      const place = done.length;
-      done.push(key); seen.push(key);
-      if (done.length >= limit) stopAt = Math.max(distance, from, 0);
+      const swinger = hexOf(actor!.identity);
+      const struck = (outcome:'hit' | 'kill' | 'blocked') => {
+        const where = targets.find(target => target.key === key);
+        ctx.db.strike.insert({id:swinger+':'+place, roomId, by:swinger, swing:c.seq, place, target:key, outcome,
+          x:where?.x ?? 0, z:where?.z ?? 0, y:heights.get(key) ?? c.feet});
+      };
       const by:HitBy = {impact:f.impact, cause:'swing', weapon:c.weapon, from:at};
-      const p = key.startsWith('player:') ? playerOf(key) : undefined;
-      // A raised shield facing where the crescent came from takes it.
-      if (p && shieldTakes(ctx, p, at)) { recordBlock(ctx, p, swinger, 'swing', c.seq, at); struck(place, key, 'blocked'); continue; }
+      const p = key.startsWith('player:') ? inRoom(ctx, roomId).find(o => 'player:'+hexOf(o.identity) === key) : undefined;
+      if (p && shieldTakes(ctx, p, at)) { recordBlock(ctx, p, swinger, 'swing', c.seq, at); struck('blocked'); return 'counted'; }
       if (key === 'creature') {
         const current = ctx.db.entity.roomId.find(roomId);
-        if (!current?.health) continue;
+        if (!current?.health) return 'counted';
         const left = Math.max(0, current.health - dealt);
-        hurt(ctx, current, left, actor, g, by);
-        struck(place, key, left ? 'hit' : 'kill');
+        hurt(ctx, current, left, actor!, g, by);
+        struck(left ? 'hit' : 'kill');
       } else if (key.startsWith('npc:')) {
         const n = ctx.db.npc.key.find(key.slice(4));
-        if (!n?.health) continue;
-        hurtNpc(ctx, n, dealt, actor, g, by);
-        struck(place, key, n.health > dealt ? 'hit' : 'kill');
+        if (!n?.health) return 'counted';
+        hurtNpc(ctx, n, dealt, actor!, g, by);
+        struck(n.health > dealt ? 'hit' : 'kill');
       } else if (p?.health) {
-        hurtPlayer(ctx, p, dealt, actor, g, by);
-        struck(place, key, p.health > dealt ? 'hit' : 'kill');
+        hurtPlayer(ctx, p, dealt, actor!, g, by);
+        struck(p.health > dealt ? 'hit' : 'kill');
       }
-    }
-  }
-  let stopped = 0n, reason = '';
-  if (stopAt !== undefined) { stopped = micros(stopAt / speed); reason = 'pierce'; }
-  else if (to >= f.end) { stopped = f.end; reason = c.walled ? 'wall' : 'end'; }
-  else if (!actor) { stopped = to; reason = 'end'; }
-  if (reason && stopped < 1n) stopped = 1n;
-  ctx.db.flight.id.update({...f, flown:stopped || to, struck:seen.join(' ')});
-  if (stopped || done.length !== shot.hits) ctx.db.projectile.id.update({...shot, stopped, hits:done.length});
-  if (!reason) return;
-  const row = ctx.db.swing.identity.find(shot.owner);
-  if (row && row.seq === c.seq && row.roomId === roomId) ctx.db.swing.identity.update({...row, reason, hits:done.length});
-}
+      return 'counted';
+    };
+    const stopped = (stop:Stop, hits:number) => {
+      const row = ctx.db.swing.identity.find(shot.owner);
+      if (row && row.seq === c.seq && row.roomId === roomId) ctx.db.swing.identity.update({...row, reason:stop.reason, hits});
+    };
+    return {shape, resolve, stopped};
+  },
+  forget(ctx, id) { ctx.db.crescent.id.delete(id); }
+};
 
 // Forget who a player's last swing met (a new swing, or they left).
 function clearStrikes(ctx:Context, by:string) {
@@ -1871,9 +1863,7 @@ export const stanceInMyRoom = db.view({name:'stance_in_my_room', public:true},
 // where the shooter really is: up in a jump, lower crouched (arrow.ts eyeOf).
 // How long a stopped shot stays: stuck in a wall for a while, else just long
 // enough for clients to see where it stopped.
-const STUCK_MICROS = 3_000_000n, SPENT_MICROS = 300_000n;
-const seconds = (micros:bigint) => Number(micros) / 1e6;
-const micros = (s:number) => BigInt(Math.round(s * 1e6));
+// (projectile.ts expired).
 
 // What arrows meet in a room: its loaded terrain, towers and solid tiles
 // (arrow.ts space), and where something standing on a cell has its feet.
@@ -1908,12 +1898,43 @@ function arrowWorld(ctx:Context, roomId:string) {
     floor:(x:number, z:number) => { const col = columns(x, z); return col ? reseat(columns, x, z, col.base) : corner(x, z) ?? 0; }};
 }
 
+// Server projectiles (projectile.ts): every kind shares the projectile row
+// clients draw, the server's flight row and the room's shot clock; a kind
+// adds only how one tick flies it (its shape strategy), what the game does
+// with each target it meets, and any row of its own. The first kind whose
+// turn claims a shot flies it; the ballistic arrow claims the rest.
+type ShotTurn = {
+  shape:(w:Window) => Leg,
+  resolve:(contact:Contact, place:number) => Resolution,
+  stopped?:(stop:Stop, hits:number) => void
+};
+type ShotKind = {
+  turn(ctx:Context, shot:Projectile, f:Flight, world:ReturnType<typeof arrowWorld>, g:Ground):ShotTurn | undefined,
+  forget?(ctx:Context, id:bigint):void
+};
+
+// Launch a shot: its projectile and flight rows, and its room's clock if the
+// room had no shots. Returns its id, for a kind's own row.
+function launchShot(ctx:Context, d:Launch<Player['identity']>) {
+  const {roomId} = d;
+  const row = ctx.db.projectile.insert({id:0n, roomId, owner:d.owner, kind:d.kind, x:d.origin.x, y:d.origin.y, z:d.origin.z,
+    vx:d.velocity.x, vy:d.velocity.y, vz:d.velocity.z, gravity:d.gravity, stopped:0n, stuck:false, hits:0, until:d.until});
+  ctx.db.flight.insert({id:row.id, launchedAt:ctx.timestamp.microsSinceUnixEpoch, flown:0n, end:d.end,
+    pierce:d.pierce, damage:d.damage, struck:'', impact:d.impact});
+  if (!ctx.db.shotClock.roomId.find(roomId))
+    ctx.db.shotClock.insert({scheduledId:0n, scheduledAt:ScheduleAt.interval(TICK_MICROS), roomId});
+  return row.id;
+}
+
+// Clear a shot away: its rows, and every kind's own row for it.
+function forgetShot(ctx:Context, id:bigint) {
+  ctx.db.projectile.id.delete(id);
+  ctx.db.flight.id.delete(id);
+  for (const kind of shotKinds) kind.forget?.(ctx, id);
+}
+
 function clearShots(ctx:Context, roomId:string) {
-  for (const p of [...ctx.db.projectile.iter()]) if (p.roomId===roomId) {
-    ctx.db.projectile.id.delete(p.id);
-    ctx.db.flight.id.delete(p.id);
-    ctx.db.crescent.id.delete(p.id);
-  }
+  for (const p of [...ctx.db.projectile.iter()]) if (p.roomId===roomId) forgetShot(ctx, p.id);
   ctx.db.shotClock.roomId.delete(roomId);
 }
 
@@ -1940,15 +1961,46 @@ export const shootIntent = db.reducer({sequence:t.u32(), ax:t.i32(), ay:t.i32(),
   const {roomId} = actor;
   const world = arrowWorld(ctx, roomId);
   const eye = world.eye(m);
-  const launch:Vec = {x:m.x + aim.x*MUZZLE, y:eye + aim.y*MUZZLE, z:m.z + aim.z*MUZZLE};
+  const origin:Vec = {x:m.x + aim.x*MUZZLE, y:eye + aim.y*MUZZLE, z:m.z + aim.z*MUZZLE};
   if (shot.cooldownMicros > 0n) ctx.db.explorer.identity.update({...lease,readyAt:now+shot.cooldownMicros});
-  const row = ctx.db.projectile.insert({id:0n, roomId, owner:actor.identity, kind:shot.kind, ...launch,
-    vx:aim.x*shot.speed, vy:aim.y*shot.speed, vz:aim.z*shot.speed, gravity:shot.gravity, stopped:0n, stuck:false, hits:0, until:0n});
-  ctx.db.flight.insert({id:row.id, launchedAt:now, flown:0n, end:micros(flightTime(shot)),
-    pierce:shot.pierce, damage:shot.damage, struck:'', impact:shot.impact});
-  if (!ctx.db.shotClock.roomId.find(roomId))
-    ctx.db.shotClock.insert({scheduledId:0n, scheduledAt:ScheduleAt.interval(TICK_MICROS), roomId});
+  launchShot(ctx, {roomId, owner:actor.identity, kind:shot.kind, origin,
+    velocity:{x:aim.x*shot.speed, y:aim.y*shot.speed, z:aim.z*shot.speed}, gravity:shot.gravity,
+    end:micros(flightTime(shot)), until:0n, pierce:shot.pierce, damage:shot.damage, impact:shot.impact});
 });
+
+// A bow's shot (projectile.ts kind): its shape is a point on a straight or
+// falling path (arrow.ts fly), meeting the room's creature (the only target
+// for now) and stopping in geometry (stuck) or when spent. Each hit takes
+// the shot's damage through the same path as a swing (hurt). A shooter who
+// left while it flew still has it land, with no counterattack against a
+// missing player.
+const arrowKind:ShotKind = {
+  turn(ctx, shot, f, world, g) {
+    const {roomId} = shot;
+    const creature = ctx.db.entity.roomId.find(roomId);
+    const targets:Target[] = creature?.health
+      ? [{key:'creature', x:creature.x, z:creature.z, y:world.floor(creature.x, creature.z), radius:0.4, height:BODY}] : [];
+    const shape = (w:Window):Leg => {
+      // Pierce is counted by the shared lifecycle, so fly reports every target.
+      const leg = fly({x:shot.x, y:shot.y, z:shot.z}, {x:shot.vx, y:shot.vy, z:shot.vz}, shot.gravity,
+        seconds(w.from), seconds(w.to), seconds(w.end), world.solid, targets, w.skip, Infinity);
+      return {contacts:leg.hits,
+        stop:leg.stop === undefined ? undefined : {at:micros(leg.stop), reason:leg.reason!, stuck:leg.reason === 'wall'}};
+    };
+    const shooter = ctx.db.player.identity.find(shot.owner) ?? undefined;
+    const resolve = ({key}:Contact):Resolution => {
+      const current = ctx.db.entity.roomId.find(roomId);
+      if (key==='creature' && current?.health)
+        hurt(ctx, current, Math.max(0, current.health - f.damage), shooter, g,
+          {impact:f.impact, cause:'shot', weapon:shot.kind, from:{x:current.x - shot.vx, z:current.z - shot.vz}});
+      return 'counted';
+    };
+    return {shape, resolve};
+  }
+};
+
+// The first that claims a shot flies it.
+const shotKinds:ShotKind[] = [crescentKind, arrowKind];
 
 // Fly every shot in a room up to now, and clear away the ones that stopped a
 // while ago. The clock stops when the room has none left.
@@ -1963,43 +2015,19 @@ export const shotTurn = db.reducer({onSchedule:shotClock}, {clock:shotClock.rowT
   const g = ground(ctx, roomId);
   for (const shot of shots) {
     const f = ctx.db.flight.id.find(shot.id);
-    if (!f) { ctx.db.projectile.id.delete(shot.id); ctx.db.crescent.id.delete(shot.id); continue; }
+    if (!f) { forgetShot(ctx, shot.id); continue; }
     if (shot.stopped) {
-      if (now >= f.launchedAt + shot.stopped + (shot.stuck ? STUCK_MICROS : SPENT_MICROS)) {
-        ctx.db.projectile.id.delete(shot.id);
-        ctx.db.flight.id.delete(shot.id);
-        ctx.db.crescent.id.delete(shot.id);
-      }
+      if (expired(f.launchedAt, shot.stopped, shot.stuck, now)) forgetShot(ctx, shot.id);
       continue;
     }
-    // A melee crescent flies by its own rules.
-    const c = ctx.db.crescent.id.find(shot.id);
-    if (c) { crescentTurn(ctx, shot, f, c, now, world, g); continue; }
-    const elapsed = now > f.launchedAt ? now - f.launchedAt : 0n;
-    const to = elapsed < f.end ? elapsed : f.end;
-    if (to <= f.flown && to < f.end) continue;
-    // The room's creature is the only target for now.
-    const creature = ctx.db.entity.roomId.find(roomId);
-    const targets:Target[] = creature?.health
-      ? [{key:'creature', x:creature.x, z:creature.z, y:world.floor(creature.x, creature.z), radius:0.4, height:BODY}] : [];
-    const done = new Set<string>(f.struck ? f.struck.split(' ') : []);
-    const leg = fly({x:shot.x, y:shot.y, z:shot.z}, {x:shot.vx, y:shot.vy, z:shot.vz}, shot.gravity,
-      seconds(f.flown), seconds(to), seconds(f.end), world.solid, targets, done, f.pierce + 1 - done.size);
-    // The shooter may have left while the arrow flew: it still lands, with no
-    // counterattack against a missing player.
-    const shooter = ctx.db.player.identity.find(shot.owner) ?? undefined;
-    for (const h of leg.hits) {
-      done.add(h.key);
-      const current = ctx.db.entity.roomId.find(roomId);
-      if (h.key==='creature' && current?.health)
-        hurt(ctx, current, Math.max(0, current.health - f.damage), shooter, g, {impact:f.impact, cause:'shot', weapon:shot.kind,
-          from:{x:current.x - shot.vx, z:current.z - shot.vz}});
-    }
-    let stopped = leg.stop === undefined ? 0n : micros(leg.stop);
-    if (leg.stop !== undefined && stopped < 1n) stopped = 1n;
-    ctx.db.flight.id.update({...f, flown:stopped || to, struck:[...done].join(' ')});
-    if (stopped || leg.hits.length)
-      ctx.db.projectile.id.update({...shot, stopped, stuck:leg.reason==='wall', hits:done.size});
+    let turn:ShotTurn | undefined;
+    for (const kind of shotKinds) if ((turn = kind.turn(ctx, shot, f, world, g))) break;
+    const out = turn && advance(f, now, turn.shape, turn.resolve);
+    if (!turn || !out) continue;
+    ctx.db.flight.id.update({...f, flown:out.flown, struck:out.struck});
+    if (out.stopped || out.hits !== shot.hits)
+      ctx.db.projectile.id.update({...shot, stopped:out.stopped, stuck:out.stop?.stuck ?? shot.stuck, hits:out.hits});
+    if (out.stop) turn.stopped?.(out.stop, out.hits);
   }
   if (![...ctx.db.projectile.iter()].some(p=>p.roomId===roomId)) ctx.db.shotClock.roomId.delete(roomId);
 });
