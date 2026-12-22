@@ -10,6 +10,7 @@ if (!String.prototype.toHexString)
   Object.defineProperty(String.prototype,'toHexString',{value(){return String(this)}})
 
 // tables: another build's, to go on with what it saved, as a publish does.
+// The database it runs in is its own, until a test puts it in another: runIn(hex).
 module.exports = function testModule(out, tables) {
   // autoInc: an inserted key of 0n takes the next number, as SpacetimeDB does.
   const rows = (name, autoInc) => {
@@ -145,7 +146,8 @@ module.exports = function testModule(out, tables) {
     assert.equal(id,'./survey')
     return survey
   },api)
-  let connections=0, joins=0
+  let connections=0, joins=0, database='c200'+'0'.repeat(60)
+  const databaseIdentity={isEqual:id=>id===databaseIdentity,toHexString:()=>database}
   function newUuidV4(){
     const id='00000000-0000-4000-8000-'+(++joins).toString(16).padStart(12,'0')
     return {toString:()=>id}
@@ -153,11 +155,10 @@ module.exports = function testModule(out, tables) {
   function client(sender){
     const hex=(++connections).toString(16).padStart(32,'0')
     const connectionId=Object.freeze({isEqual:id=>id===connectionId,toHexString:()=>hex})
-    return {db,from,sender,connectionId,newUuidV4,random,timestamp:{microsSinceUnixEpoch:1n}}
+    return {db,from,sender,databaseIdentity,connectionId,newUuidV4,random,timestamp:{microsSinceUnixEpoch:1n}}
   }
   // The module's own scheduled calls: no connection, sent by the database.
-  const databaseIdentity={isEqual:id=>id===databaseIdentity}
   const timer=micros=>({db,from,random,sender:databaseIdentity,databaseIdentity,connectionId:null,
     timestamp:{microsSinceUnixEpoch:micros}})
-  return {api, client, timer, db, survey, rules, walk, items, arrow, impact, sweep, projectile, rolls}
+  return {api, client, timer, runIn:hex=>{database=hex}, db, survey, rules, walk, items, arrow, impact, sweep, projectile, rolls}
 }

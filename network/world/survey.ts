@@ -54,10 +54,12 @@ const world = compile(data as unknown as WorldPack, id => definitions.has(id), s
 // 3x3 plans a chunk reads always hold every owner of its cells and vertices.
 if (2 * world.largest + blend + 1 >= size) throw Error('World pack: structure radius too large for 32-cell chunks');
 export const seeds = world.pack.seeds;
-// The room for tests, in packs that ask for one (index.ts keeps it apart from
-// the others). It starts where alpha does, so a test sees the same ground.
+// The room for tests, in packs that name databases for one (index.ts keeps it
+// apart from the others, and shut in any other database). It starts where
+// alpha does, so a test sees the same ground.
 export const PLAYTEST = 'playtest';
-export const rooms = ['alpha', 'beta', ...(world.pack.playtest ? [PLAYTEST] : [])];
+export const playtestDatabases = world.pack.playtest ?? [];
+export const rooms = ['alpha', 'beta', ...(playtestDatabases.length ? [PLAYTEST] : [])];
 const placeOf = (roomId:string) => roomId === PLAYTEST && rooms.includes(roomId) ? 0 : rooms.indexOf(roomId);
 // How far a solid tile's footprint reaches from its own cell, over the whole
 // catalog: the client computes the same from the catalog it loads.
