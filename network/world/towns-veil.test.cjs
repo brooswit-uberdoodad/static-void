@@ -107,7 +107,22 @@ side(player)
   assert.equal(after(foe), is(near)); run(5); assert.equal(after(foe), '')
   side(is(hex), 'ember'); bolt(); run(0.5); assert.equal(laid('eye').length, 1); assert.equal(after(foe), '', 'the other side has nothing of it'); side(is(hex), 'tide')
 }
+{ // At an edge their row and their motion come and go together (sent), by where they really stand.
+  const EYE = 5, FOLK_SEEN = 48; let shown = 0, not = 0
+  side(player, 'tide'); clear(); place(near, 0, 0, 10); byHealer(); run(0.3); bolt(); const [eye] = laid('eye'); assert.ok(eye); assert.deepEqual(veiled(), [is(near)])
+  for (let i = 0; i < 96; i++) for (const r of [4.75, 4.9, 4.999, 5.001, 5.1, 5.25]) {
+    put(near, eye.x + r * Math.cos(i * Math.PI / 48), eye.z + r * Math.sin(i * Math.PI / 48)); const s = sent(near)
+    assert.equal(s, r < EYE, `${r} from the eye, ${i}`); s ? shown++ : not++
+  }
+  assert.deepEqual([shown, not], [288, 288])
+  // The same where nobody is sent any more, veiled or not.
+  const {x, z} = me(), far = why => { for (const d of [47.6, 48, 48.2, 48.4, 48.6]) for (const [sx, sz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    put(foe, x + sx * d, z + sz * d); assert.equal(sent(foe), d <= FOLK_SEEN, `${d} off, ${why}`) } }
+  far('with a veil about'); for (const v of [...db.veil.iter()]) db.veil.key.delete(v.key); far('without')
+  const had = body(foe); db.npcBody.key.delete(foe.key); db.npc.key.update({...npc(foe), x: x + 3, z})
+  assert.ok(api.npcsInMyRoom(a).some(n => n.key === foe.key), 'by their row while they have no body'); db.npcBody.insert(had); side(player)
+}
 { // Everything goes with the room's old world.
   clear(); place(near, 0, 0, 10); byHealer(); run(0.5); assert.equal(veiled().length, 1); api.leave(a); api.joinRoom(a, {roomId: 'alpha', intent: 'host'}); assert.deepEqual(veiled(), [])
 }
-console.log('PASS veils and eyes')
+console.log('PASS veils and eyes, and their edges the same in both views')

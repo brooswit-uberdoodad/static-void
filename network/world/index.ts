@@ -2008,12 +2008,19 @@ export const motionInMyRoom = db.view({name:'motion_in_my_room', public:true},
 const FOLK_SEEN = 48;
 const shows = (self:Player, n:{key:string, x:number, z:number}) => !n.key.startsWith(self.roomId + '/town:') ||
   Math.max(Math.abs(n.x-self.x), Math.abs(n.z-self.z)) <= FOLK_SEEN;
-// And nobody who goes unseen by them (sightIn).
+// And nobody who goes unseen by them (sightIn). Their row and their motion are
+// sent or left out together: both are asked of where the body stands, not of the
+// row's whole cell, which is off by up to half a cell and across an edge.
 function sees(ctx:Reading, self:Player):(n:{key:string, x:number, z:number}) => boolean {
-  if (!towns || ![...ctx.db.veil.iter()].length) return n => shows(self, n);
+  if (!towns) return n => shows(self, n);
+  const stands = (n:{key:string, x:number, z:number}) => ctx.db.npcBody.key.find(n.key) ?? n;
+  if (![...ctx.db.veil.iter()].length) return n => shows(self, stands(n));
   const {roomId} = self, key = playerKey(self.identity), sight = sightIn(ctx, roomId, feudIn(ctx, roomId));
   const me:Side = {key, faction:factionOf(ctx, key, roomId), sparing:false};
-  return n => shows(self, n) && !sight.hidden(me, {key:npcKey(n.key), x:n.x, z:n.z, faction:factionOf(ctx, npcKey(n.key), roomId), sparing:true});
+  return n => {
+    const {x, z} = stands(n);
+    return shows(self, {key:n.key, x, z}) && !sight.hidden(me, {key:npcKey(n.key), x, z, faction:factionOf(ctx, npcKey(n.key), roomId), sparing:true});
+  };
 }
 export const npcsInMyRoom = db.view({name:'npcs_in_my_room', public:true},
   t.array(t.row('VisibleNpc', npcRow())), towns ? ctx => {
