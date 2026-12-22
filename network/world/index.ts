@@ -160,13 +160,15 @@ const entityClock = table({name:'entity_clock', public:false}, {
 const reaction = table({name:'reaction', public:false}, {
   roomId:t.string().primaryKey(), target:t.identity(), armedAt:t.u64()
 });
-// Which seed a room is on, and how many switches past the pack's first for it.
-// The seed itself is kept, so a new list in the pack changes no room in use:
-// only a new host or a switch reads the list. seed -1 (a row from before this
-// was kept) or no row: the place seedIndex, or the first, in the former list.
+// How many switches past the pack's first seed a room is. No row means none.
 const room = table({name:'room', public:false}, {
-  roomId:t.string().primaryKey(), seedIndex:t.u32().name('seed_index'), seed:t.i64().default(-1n)
+  roomId:t.string().primaryKey(), seedIndex:t.u32().name('seed_index')
 });
+// The seed itself, so a new list in the pack changes no room in use: only a new
+// host or a switch reads the list. A room from before this table gets its row,
+// from the former list, the first time anything asks (seedOf). A table of its
+// own because a new column on room would be a breaking publish.
+const roomSeed = table({name:'room_seed', public:false}, {roomId:t.string().primaryKey(), seed:t.u32()});
 // Where each player really stands, between cell centres (walk.ts). explorer
 // and player keep the cell this position is in, so everything that works in
 // cells (chunks, rules, resume, goals) is unchanged. sequence is the last walk
@@ -426,7 +428,7 @@ const farClock = table({name:'far_clock', public:false}, {
 });
 // Who had the last tile made in each room, so the next tick starts after them.
 const farNext = table({name:'far_next', public:false}, {roomId:t.string().primaryKey(), after:t.string()});
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,motion,pace,item,issued,stance,npc,projectile,flight,crescent,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext});
 export default db;
 type Context = ReducerCtx<typeof db.schemaType>;
 type Equipped = {loadout:number, equipment:string, manualEquipment:boolean};
@@ -701,17 +703,20 @@ function dropNpc(ctx:Context, key:string) {
 
 // The seed a room is on now. Everything asks here, never the pack's list.
 function seedOf(ctx:Context, roomId:string):number {
-  const row = ctx.db.room.roomId.find(roomId);
-  return row && row.seed >= 0n ? Number(row.seed) : formerSeedFor(roomId, row?.seedIndex ?? 0);
+  const kept = ctx.db.roomSeed.roomId.find(roomId);
+  if (kept) return kept.seed;
+  const seed = formerSeedFor(roomId, ctx.db.room.roomId.find(roomId)?.seedIndex ?? 0);
+  ctx.db.roomSeed.insert({roomId, seed});
+  return seed;
 }
 
 // Put a room on one of the pack's seeds. Its chunks belong to the old seed.
 function setSeed(ctx:Context, roomId:string, seedIndex:number) {
-  const row = ctx.db.room.roomId.find(roomId);
+  const row = ctx.db.room.roomId.find(roomId), index = row?.seedIndex ?? 0;
   const before = seedOf(ctx, roomId), seed = seedFor(roomId, seedIndex);
-  const next = {roomId, seedIndex, seed:BigInt(seed)};
-  if (row) ctx.db.room.roomId.update(next); else ctx.db.room.insert(next);
-  if ((row?.seedIndex ?? 0) === seedIndex && before === seed) return;
+  if (index === seedIndex && before === seed) return;
+  if (row) ctx.db.room.roomId.update({roomId,seedIndex}); else ctx.db.room.insert({roomId,seedIndex});
+  ctx.db.roomSeed.roomId.update({roomId, seed});
   for (const c of [...ctx.db.chunk.iter()]) if (c.roomId===roomId) ctx.db.chunk.key.delete(c.key);
   for (const n of [...ctx.db.npc.iter()]) if (n.roomId===roomId) dropNpc(ctx, n.key);
 }

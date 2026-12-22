@@ -42,8 +42,9 @@ export interface TerrainProfile {
 export interface WorldPack {
   format: 1;
   seeds: number[];       // a room starts on the first; switching moves to the next
-  // The list as it was when rooms kept only a place in it (index.ts room.seed).
-  // Give it when the list changes on a server that has such rooms.
+  // The list as it was when rooms kept only a place in it (index.ts roomSeed).
+  // Give it when the list changes on a server that has such rooms, and never
+  // change it after: it is that old list, not the last one.
   formerSeeds?: number[];
   // Rolling ground of one kind; a profile puts a landscape on some or all seeds.
   terrain: {amplitude: number, scale: number, profile?: TerrainProfile};

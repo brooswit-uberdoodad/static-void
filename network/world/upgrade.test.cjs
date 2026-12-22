@@ -1,5 +1,5 @@
 // Rooms saved before the pack's seed list changed (pack.ts formerSeeds,
-// index.ts room.seed): a server with people in it is published again with new
+// index.ts roomSeed): a server with people in it is published again with new
 // seeds at the front of the list. In-memory tables (test-module.cjs) go from
 // the first build to the second, as a publish keeps them:
 //   - everyone resumes on the ground they left, with their items, and what lay
@@ -80,9 +80,8 @@ function saved(roomId, index, stays) {
   const chunks = new Map([...db.chunk.iter()].map(c => [c.key, c.payload])), seeds = [...seedsIn(db, roomId)]
   api.leave(at(a))
   if (!stays) api.leave(at(host))
-  // As such rows really were: no seed of their own, and none for the first.
-  for (const r of [...db.room.iter()])
-    if (r.seedIndex) db.room.roomId.update({roomId: r.roomId, seedIndex: r.seedIndex, seed: -1n}); else db.room.roomId.delete(r.roomId)
+  // As a build before room_seed left it.
+  if (db.roomSeed) db.roomSeed.roomId.delete(roomId)
   assert.equal([...db.room.iter()].length, index ? 1 : 0)
   const seed = former[(old.survey.rooms.indexOf(roomId) + index) % former.length]
   assert.deepEqual(seeds, [seed])
@@ -105,6 +104,7 @@ for (const [roomId, index] of uses) {
     const now = publish(second, old.db), {api, db, client} = now
 
     let h
+    assert.equal(db.roomSeed.roomId.find(roomId), undefined)
     if (stays) {
       // The same connection goes on: its next steps are on the ground it stands on.
       h = {...client('H'), connectionId: host.connectionId}
@@ -120,6 +120,7 @@ for (const [roomId, index] of uses) {
     assert.deepEqual([back.x, back.z, back.health, back.actionSeq], [place.x, place.z, place.health, place.actionSeq], why + ': resumes in place')
     assert.equal(db.motion.identity.find('A').y, place.feet ?? 0, why + ': on the same ground')
     assert.deepEqual([...seedsIn(db, roomId)], [seed], why + ': on the same seed')
+    assert.equal(db.roomSeed.roomId.find(roomId)?.seed, seed, why + ': which the room now keeps itself')
     let same = 0
     for (const c of db.chunk.iter()) if (chunks.has(c.key)) { assert.equal(c.payload, chunks.get(c.key), why + ': chunk for chunk'); same++ }
     assert.ok(same >= 6, why + ': ' + same + ' chunks to compare')
@@ -135,7 +136,7 @@ for (const [roomId, index] of uses) {
     api.actionIntent(at(a), {sequence: db.player.identity.find('A').actionSeq + 1, choice: switching(now)})
     const [next, ...more] = seedsIn(db, roomId)
     assert.ok(!more.length && next !== seed && pack.seeds.includes(next), why + ': switches to ' + next)
-    assert.equal(Number(db.room.roomId.find(roomId).seed), next)
+    assert.equal(db.roomSeed.roomId.find(roomId).seed, next)
     assert.deepEqual([db.player.identity.find('A').x, db.player.identity.find('A').z], [0, 0])
     assert.ok(![...db.item.iter()].some(i => i.roomId === roomId && i.x === 2 && i.z === -1), why + ': the old ground is cleared')
 

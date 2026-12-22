@@ -606,14 +606,19 @@ build. The pack never carries code; the generators stay in the engine.
   `encounterRequest` maps to `'world'` (choice 100 in the default rules) moves
   the whole room to the next seed: chunks regenerate, everyone returns to the
   start and the creature is placed again. A new host starts on the first seed.
-  A room keeps the seed it is on (`room.seed`), so changing the list moves
+  A room keeps the seed it is on (`room_seed`), so changing the list moves
   nobody: only a new host or a switch reads the new one, and both clear the
   room's saved places, items and creature with its ground.
-* `formerSeeds`: optional. Rooms saved before `room.seed` existed kept only
-  their place in the list. When the list changes on a server that has such
-  rooms, give the list as it was; every one of them must still be in `seeds`,
-  and no landscape profile may cover them. `upgrade.test.cjs` publishes a new
-  list over rooms in use.
+* `formerSeeds`: optional. Servers from before `room_seed` kept only a room's
+  place in the list. When the list changes on such a server, give that old
+  list; every one of them must still be in `seeds`, and no landscape profile
+  may cover them. A room gets its own seed row from it the first time anyone
+  joins, resumes or walks into a new chunk there after the publish. A room
+  nobody touches has no row, but its saved places last ten minutes, so after
+  that only a new host can open it. Leave `formerSeeds` as the original list
+  through later list changes, for as long as a server may be upgraded from
+  before `room_seed`: another list there would put its rooms on other ground.
+  `upgrade.test.cjs` publishes a new list over rooms in use.
 * `terrain`: amplitude and scale of the seeded gradient field. With a
   `profile` some or all seeds get a landscape instead
   ([Coast to summit](#coast-to-summit-sea-mountains-and-distant-land)).
