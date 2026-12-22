@@ -17,6 +17,11 @@ namespace StaticVoid
         public float networkIntentInterval = .1f;
         /// Camera height over the ground while walking online.
         public float eyeHeight = 1.6f;
+        /// How far the view leans away from the wall of a wallrun, in degrees (0
+        /// for not at all), and about how many seconds it takes to lean or come back.
+        public float wallLean = 11f;
+        public float wallLeanSeconds = .3f;
+        private readonly StaticVoidWallLean lean = new StaticVoidWallLean();
         /// Jump on the press, crouch while held (StaticVoidWalk.Move). Holding
         /// jump in the air while pushing into a wall mantles up to two cubes.
         public KeyCode jumpKey = KeyCode.Space;
@@ -65,6 +70,7 @@ namespace StaticVoid
         {
             nextNetworkIntent = 0f;
             pitch = 0f;
+            lean.Reset(transform);
             walking = false;
             seenMotion = -1;
             acked = 0;
@@ -83,7 +89,15 @@ namespace StaticVoid
             controller.stepOffset = .24f;
         }
 
+        // Everything but the picture works from the view without its lean.
         private void Update()
+        {
+            lean.Level(transform);
+            Frame();
+            lean.Tilt(transform, wallLeanSeconds, Time.deltaTime);
+        }
+
+        private void Frame()
         {
             var input = new Vector2(Input.GetAxisRaw("Horizontal"), Input.GetAxisRaw("Vertical"));
             // A press waits for the next tick, so a short tap still jumps.
@@ -121,6 +135,20 @@ namespace StaticVoid
             var angles = transform.localEulerAngles;
             transform.localEulerAngles = new Vector3(pitch, angles.y, 0);
         }
+
+        // Degrees to lean: away from the wall as long as the wallrun goes on.
+        private float WallLean()
+        {
+            var world = session.world;
+            int wallX, wallZ;
+            if (world == null || !session.CanWallrun || !session.IsConnected || !Input.GetKey(jumpKey) || Downed() ||
+                !StaticVoidWalk.Ridden(world.Column, x, z, y, vy, crouch, grip, wallran, StaticVoidWalk.WallrunTicks(session.WallrunRule.seconds),
+                    world.WallHeight, out wallX, out wallZ)) return 0;
+            return wallLean * StaticVoidWallLean.Away(transform.localEulerAngles.y, wallX, wallZ);
+        }
+
+        private void OnApplicationFocus(bool focused) { if (!focused) lean.Reset(transform); }
+        private void OnDisable() { lean.Reset(transform); }
 
         // Take the server's newest row for this player: drop the inputs it has
         // applied and replay the rest from where it put us.
@@ -235,6 +263,7 @@ namespace StaticVoid
             if (world == null || !world.TryFeet(px, pz, py, out ground)) ground = 0;
             var local = new Vector3((float)px, ground + eyeHeight * eyeScale, (float)pz);
             transform.position = world != null ? world.transform.TransformPoint(local) : local;
+            lean.Aim(WallLean());
         }
 
         // One tick, as the server runs it. walkIntent: reseat a stale height,

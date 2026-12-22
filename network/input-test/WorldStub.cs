@@ -15,9 +15,10 @@ namespace StaticVoid
         public bool HasSlopes => false;
         public WalkGrade Slope(int x, int z) => default(WalkGrade);
         public bool TryFeet(double x, double z, double y, out float height) => TryGround(x, z, out height);
-        // One wall: the column of cells at x = -3.
-        public bool IsSolid(int x, int z) => x == -3;
-        // Eight cells high.
-        public double WallHeight(int x, int z) => IsSolid(x, z) ? 8 : 0;
+        // One wall, the column of cells at x = -3, unless a test puts up others.
+        public System.Func<int, int, bool> walls;
+        public bool IsSolid(int x, int z) => walls == null ? x == -3 : walls(x, z);
+        public double high = 8;
+        public double WallHeight(int x, int z) => IsSolid(x, z) ? high : 0;
     }
 }

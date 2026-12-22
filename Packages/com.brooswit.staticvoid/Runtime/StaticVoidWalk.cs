@@ -741,6 +741,26 @@ namespace StaticVoid
             return false;
         }
 
+        /// For the view alone, which leans away from it (StaticVoidWallLean): the
+        /// wall a walker with jump held runs on, as Move goes by it. False
+        /// for none: standing, climbing, mantling, hanging, out of ticks, or
+        /// beside no wall. wallX and wallZ add up the ways to all it touches, so 0
+        /// both between two walls.
+        public static bool Ridden(Func<int, int, WalkColumn> columns, double x, double z, double y, double vy, bool crouch, int grip,
+            int wallran, int ticks, Func<int, int, double> wall, out int wallX, out int wallZ)
+        {
+            wallX = wallZ = 0;
+            if (vy == 0 || Clinging(grip) || wallran >= ticks) return false;
+            var found = false;
+            for (int d = 1; d <= 4; d++)
+            {
+                if (!Flank(columns, x, z, y, crouch ? Crouch : Body, wall, d, CellOf((DirX[d] != 0 ? x : z) + (DirX[d] + DirZ[d]) * (Radius + WallrunReach)))) continue;
+                wallX += DirX[d]; wallZ += DirZ[d];
+                found = true;
+            }
+            return found;
+        }
+
         static bool Stands(Func<int, int, WalkColumn> columns, double x, double z, double f, double h, Func<int, int, double> wall, int k, int j)
         {
             WalkColumn centre = columns(CellOf(x), CellOf(z)), col = columns(k, j);
