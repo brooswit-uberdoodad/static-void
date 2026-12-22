@@ -52,7 +52,9 @@ chunks loaded around the room's players.
   with `actionIntent`. The server flies the shot on a room clock
   (`arrow.ts`): it hits targets in travel order, up to `pierce + 1` different
   ones (0 by default), and stops at the first solid ground, wall or tower
-  cube, or at its range. A hit wounds the creature exactly as a primary
+  cube, or at its range. A player or NPC is as tall a target as its pose
+  (1.8 cells, 0.9 crouched), so a crouch lets a high shot pass over; the
+  creature is always 1.8. A hit wounds the creature exactly as a primary
   action does. A shot in a wall or the ground stays visible for 3 s; others
   go after 0.3 s. View `projectiles_in_my_room` sends launch point, velocity,
   gravity, the flight time at which it stopped (0 while flying) and `until`,

@@ -10,7 +10,7 @@ import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, bloc
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, canWalk, spot} from './character';
 import {type WaveUnit, rivals, nextWave, nearest, stepToward, openNear} from './camps';
-import {climb, move, cellOf, validInput, validAct, refill, held, reseat, floors, clinging, BODY, CROUCH, INPUT_SCALE, STEP, TICK_MICROS, BUDGET_MICROS, type Columns} from './walk';
+import {climb, move, cellOf, validInput, validAct, refill, held, reseat, floors, clinging, heightOf, BODY, INPUT_SCALE, STEP, TICK_MICROS, BUDGET_MICROS, type Columns} from './walk';
 import {type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells} from './items';
 import {type Shot, type Target, type Vec, checkShot, aimOf, fly, flightTime, space, terrain, eyeOf, MUZZLE} from './arrow';
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type State,
@@ -1917,7 +1917,7 @@ function swingNow(ctx:Context, c:Actor, hand:Hand, weapon:string, ax:number, az:
 function releaseCrescent(ctx:Context, world:ReturnType<typeof arrowWorld>, c:Actor, s:{feet:number,
     facing:{x:number, z:number}, arc:number, pierce:number, impact:number, weapon:string, seq:number, activeMicros:bigint}) {
   const {facing, arc, feet, seq, weapon} = s, at = spot(c);
-  const chest = feet + (c.body?.crouch ? CROUCH : BODY) * CHEST;
+  const chest = feet + (c.body ? heightOf(c.body) : BODY) * CHEST;
   const {range, walled} = crescentRange(facing, arc, sweepRules.reach, clearFrom(world, at, chest), sweepRules.step);
   const speed = crescentSpeed(sweepRules.reach, s.activeMicros);
   let end = micros(range / speed);
@@ -2141,7 +2141,7 @@ function arrowWorld(ctx:Context, roomId:string) {
   // Where a walker's feet are, as eyeOf has them.
   const feet = (m:{x:number, z:number, y:number, vy:number, crouch:boolean, grip?:number}) => {
     const col = columns(cellOf(m.x), cellOf(m.z));
-    return !col ? (ground(m.x, m.z) ?? 0) + m.y : m.vy !== 0 || m.grip ? m.y : reseat(columns, m.x, m.z, m.y, m.crouch ? CROUCH : BODY);
+    return !col ? (ground(m.x, m.z) ?? 0) + m.y : m.vy !== 0 || m.grip ? m.y : reseat(columns, m.x, m.z, m.y, heightOf(m));
   };
   return {solid:space(columns, ground, wall), eye, feet,
     floor:(x:number, z:number) => { const col = columns(x, z); return col ? reseat(columns, x, z, col.base) : corner(x, z) ?? 0; }};
@@ -2203,6 +2203,13 @@ export const shootIntent = db.reducer({sequence:t.u32(), ax:t.i32(), ay:t.i32(),
   perform(ctx, playerCharacter(ctx, actor), {act:'shoot', ax, ay, az});
 });
 
+// What of a character a shot can hit: a cylinder on its feet, as tall as its
+// pose makes it (walk.ts heightOf), so a crouch lets one pass overhead. An AI
+// aims at the same one.
+function targetOf(world:ReturnType<typeof arrowWorld>, c:Actor):Target {
+  return {key:c.key, ...spot(c), y:feetOf(world, c), radius:0.4, height:c.body ? heightOf(c.body) : BODY};
+}
+
 // What a shot with these numbers does to one target it reaches is the shot's
 // own damage, through the same path as a swing (hurt, hitCharacter). It meets
 // whom its shooter's side may shoot (character.ts mayShoot) and passes through
@@ -2210,14 +2217,11 @@ export const shootIntent = db.reducer({sequence:t.u32(), ax:t.i32(), ay:t.i32(),
 // Shields never take one.
 function shotTargets(ctx:Context, roomId:string, by:Side, world:ReturnType<typeof arrowWorld>):Target[] {
   const out:Target[] = [];
-  const add = (key:string, x:number, z:number, y:number) => { out.push({key, x, z, y, radius:0.4, height:BODY}); };
   const creature = ctx.db.entity.roomId.find(roomId);
-  if (!by.sparing && creature?.health) add('creature', creature.x, creature.z, world.floor(creature.x, creature.z));
+  if (!by.sparing && creature?.health)
+    out.push({key:'creature', x:creature.x, z:creature.z, y:world.floor(creature.x, creature.z), radius:0.4, height:BODY});
   const feud = feudIn(ctx, roomId);
-  for (const c of charactersIn(ctx, roomId)) if (c.health && mayShoot(by, c, feud)) {
-    const {x, z} = spot(c);
-    add(c.key, x, z, feetOf(world, c));
-  }
+  for (const c of charactersIn(ctx, roomId)) if (c.health && mayShoot(by, c, feud)) out.push(targetOf(world, c));
   return out;
 }
 
@@ -2434,7 +2438,7 @@ function think(ctx:Context, c:Actor, u:Mind, scene:Scene):Intent[] {
   };
   const feud = feudIn(ctx, c.roomId);
   const foe = nearest(here, charactersIn(ctx, c.roomId).filter(o=>o.health && relation(c, o, feud) === 'foe')
-    .map(o=>({key:o.key, ...spot(o), feet:feetOf(world, o)})));
+    .map(o=>targetOf(world, o)));
   if (!foe) { mind({foe:''}); return []; }
   const facing = toward(here, foe) ?? {x:u.fx, z:u.fz};
   const attack = attackOn(ctx, c, foe, facing, world);
@@ -2477,21 +2481,21 @@ const AIM = 1_000_000;
 // ahead of time as the shot itself will be (arrow.ts fly), reaches them. A
 // swing needs them within its reach, on its floor and with nothing solid
 // between.
-function attackOn(ctx:Context, c:Actor, foe:{key:string, x:number, z:number, feet:number}, facing:{x:number, z:number},
+function attackOn(ctx:Context, c:Actor, foe:Target, facing:{x:number, z:number},
     world:ReturnType<typeof arrowWorld>):Intent | undefined {
   const here = spot(c), dx = foe.x-here.x, dz = foe.z-here.z, hand = handOf(ctx, c), shot = shotFrom(c, hand);
   if (shot && c.body) {
-    const dy = foe.feet + BODY*CHEST - world.eye(c.body), t = Math.hypot(dx, dy, dz) / shot.speed;
+    const dy = foe.y + foe.height*CHEST - world.eye(c.body), t = Math.hypot(dx, dy, dz) / shot.speed;
     const up = dy + shot.gravity*t*t/2, len = Math.hypot(dx, up, dz);
     if (len < 1e-6) return;
     const [ax, ay, az] = [dx, up, dz].map(v=>Math.round(v/len*AIM)), aim = aimOf(ax, ay, az)!, end = flightTime(shot);
     const leg = fly(muzzle(c.body, aim, world), {x:aim.x*shot.speed, y:aim.y*shot.speed, z:aim.z*shot.speed}, shot.gravity,
-      0, end, end, world.solid, [{key:foe.key, x:foe.x, z:foe.z, y:foe.feet, radius:0.4, height:BODY}], new Set(), 1);
+      0, end, end, world.solid, [foe], new Set(), 1);
     return leg.hits.length ? {act:'shoot', ax, ay, az} : undefined;
   }
   const distance = Math.hypot(dx, dz), feet = feetOf(world, c), way = toward(here, foe);
-  if (!hand.weapon || distance > sweepRules.reach || Math.abs(foe.feet-feet) >= BODY) return;
-  if (way && clearFrom(world, here, feet + BODY*CHEST)(way.x, way.z, distance) < distance) return;
+  if (!hand.weapon || distance > sweepRules.reach || Math.abs(foe.y-feet) >= BODY) return;
+  if (way && clearFrom(world, here, feet + (c.body ? heightOf(c.body) : BODY)*CHEST)(way.x, way.z, distance) < distance) return;
   return {act:'swing', ax:Math.round(facing.x*AIM), az:Math.round(facing.z*AIM), press:true};
 }
 

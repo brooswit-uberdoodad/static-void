@@ -207,6 +207,9 @@ export const FALL_SPEED = -20;
 // Crouched, a walker is one cube tall (with room) and walks at half speed.
 export const CROUCH = 0.9;
 export const CROUCH_STEP = STEP / 2;
+/** How tall a walker is now: BODY standing, CROUCH crouched. Its collider, its
+ * eye and what an arrow can hit of it all go by this. */
+export const heightOf = (m:{crouch:boolean}) => m.crouch ? CROUCH : BODY;
 export type Walker = {x:number, z:number, y:number, vy:number, crouch:boolean, grip?:number};
 
 // Mantling. HOLD is set on every tick jump is held. In the air, holding jump
@@ -531,7 +534,7 @@ export function move(w:Walker, mx:number, mz:number, act:number, solid:Solid, co
   // Crouch while DUCK is held; stand up again where there is room.
   if (act & DUCK) crouch = true;
   else if (crouch && !around(columns, x, z, y, BODY).hit) crouch = false;
-  const h = crouch ? CROUCH : BODY;
+  const h = heightOf({crouch});
   const step = crouch ? CROUCH_STEP : STEP;
   // vy is 0 only on a surface. Standing where nothing holds the body (a
   // join or resume left a stale height): reseat as walkIntent does.

@@ -8,6 +8,7 @@
 //   2. swings and shots, tick by tick: every pairing of player and NPC, as
 //      attacker and as target, has the same wind-up, strike, crescent or arrow,
 //      damage, reaction, knockback and recovery;
+//      A crouched one is a lower target, for both and to an AI's aim;
 //   3. allegiance: a faction works the same on either, a player's included.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/character.test.cjs
 'use strict'
@@ -179,9 +180,9 @@ function rest() {
 }
 const plain=(row,...drop)=>row&&Object.fromEntries(Object.entries(row).filter(([k])=>!drop.includes(k)))
 // Everything a trial shows, tick by tick, with who it is about left out.
-function trial(by,target,weapon,{gap,act,reaction}) {
+function trial(by,target,weapon,{gap,act,reaction,pose={}}) {
   rest()
-  by.hold(weapon); by.set({x:0,z:0}); target.set({x:0,z:gap})
+  by.hold(weapon); by.set({x:0,z:0}); target.set({x:0,z:gap,...pose})
   rolls.push(reaction)
   const start=clock, since=t=>t>start ? Number(t-start) : 0, seen=[]
   act(by)
@@ -228,6 +229,14 @@ for (const [weapon,how] of [['sword',swing],['bow',shoot]])
 const twice=c=>{ c.shoot(...aim); c.shoot(...aim); assert.equal([...db.projectile.iter()].length,1,'one arrow at a time') }
 same('two shots at once',[['a player',trial(A,B,'bow',{...shoot,act:twice,reaction:0.99})],['an NPC',trial(E,T,'bow',{...shoot,act:twice,reaction:0.99})]])
 
+// The same shot, level at a standing head: a crouch lets it pass over, whoever
+// shoots and whoever crouches. One at the chest of someone crouched still lands.
+const aimAt=up=>{ const t=Math.atan2(floor(4)+up-(floor(0)+1.5),4); return c=>c.shoot(0,Math.round(Math.sin(t)*1e6),Math.round(Math.cos(t)*1e6)) }
+for (const [by,target] of [[A,B],[A,T],[E,B],[E,T]]) {
+  const shot=(up,crouch)=>landed(trial(by,target,'bow',{gap:4,act:aimAt(up),reaction:0.99,pose:{crouch}}))
+  assert.deepEqual([shot(1.4,false),shot(1.4,true),shot(0.5,true)],[true,false,true],by.key+' at '+target.key+': standing, crouched, crouched and aimed low')
+}
+
 // ---- 3. Allegiance ----
 const hits=(by,target)=>[['sword',swing],['bow',shoot]].map(([weapon,how])=>landed(trial(by,target,weapon,{...how,reaction:0.99})))
 join(B,'ember')
@@ -255,4 +264,17 @@ const hunted=()=>[ember,tide].map(key=>db.campUnit.key.find(key).foe)
 tick(true); assert.deepEqual(hunted(),[A.key,B.key])
 for (let i=0; i<100; i++) tick(true)
 assert.ok(A.health()<20&&B.health()<20,'and each reaches theirs and hurts them')
+
+// An AI archer lowers its aim to a foe who crouches, and hits them.
+rest(); join(B); join(A,'ember'); T.hold('bow'); E.set({x:-6,z:6}); db.npc.key.update({...db.npc.key.find(ember),health:0})
+const slope=[false,true].map(crouch=>{
+  A.set({x:0,z:4,health:20,crouch}); T.set({x:0,z:0})
+  let aimed
+  for (let i=0; i<30 && A.health()===20; i++) { tick(true); for (const s of db.projectile.iter()) aimed??=s.vy/Math.hypot(s.vx,s.vz) }
+  assert.ok(A.health()<20,'its arrow lands on a '+(crouch?'crouched':'standing')+' player')
+  for (let i=0; i<200; i++) tick()
+  return aimed
+})
+// Half of 1.8 cells lower at the same share of the body, four cells away.
+assert.ok(Math.abs(slope[0]-slope[1]-0.9*0.55/4)<1e-3,'aimed at where the chest is: '+slope)
 console.log('PASS characters: a player and a camp NPC walk '+seen.ticks+' ticks to the same place through a tower, and swing, shoot, are hit, react, are knocked back and recover alike; a faction works the same on either')
