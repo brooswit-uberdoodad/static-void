@@ -727,6 +727,23 @@ namespace StaticVoid
             LandChanged?.Invoke(frame);
         }
 
+        /// What stands of the towns in this player's distant view, whenever that
+        /// changes (DistantWorks draws it).
+        public event Action<StaticVoidFarWorksFrame> DistantWorksChanged;
+
+        public void StaticVoidSession_OnDistantWorks(string payload)
+        {
+            ApplyDistantWorks(JsonUtility.FromJson<StaticVoidFarWorksFrame>(payload));
+        }
+
+        internal void ApplyDistantWorks(StaticVoidFarWorksFrame frame)
+        {
+            if (!bridgeConnected || frame == null) return;
+            if (frame.keys == null) frame.keys = Array.Empty<string>();
+            if (frame.add == null) frame.add = Array.Empty<StaticVoidFarWorkRow>();
+            DistantWorksChanged?.Invoke(frame);
+        }
+
         /// The towns of this room as they are doing, whenever that changes. None
         /// in a world without them or from a server from before them.
         public event Action<IReadOnlyList<StaticVoidTown>> TownsChanged;

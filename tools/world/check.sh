@@ -67,6 +67,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/playtest.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/upgrade.test.cjs
 # Coast to summit: one sea, seams, the distant land's budget, an ocean-to-snow walk through real chunk loading.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/coast.test.cjs --cases "$out/far-cases.txt"
+# Buildings from far away: towers and towns as boxes, on their chunks' ground, as they stand and no more often than they should.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/silhouette.test.cjs --cases "$out/built-cases.txt"
 # Town structures: seeded buildings and walls round locked routes, walked upstairs and up ladders by real people.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/mason.test.cjs
 # Autonomous towns: 17 minutes unattended with exact books, one paid block a stroke, a breach and its mending, trees and stumps.
@@ -99,6 +101,10 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/FarMeshCheck.exe" \
   tools/world/FarMeshCheck.cs "$rt/FarMesh.cs"
 "$data/MonoBleedingEdge/bin/mono" "$out/FarMeshCheck.exe" "$out/far-cases.txt"
+# Distant buildings as drawn: every face of the server's boxes outward, and those over loaded chunks left out.
+"$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/FarBuiltCheck.exe" \
+  tools/world/FarBuiltCheck.cs "$rt/FarBuilt.cs" "$rt/FarMesh.cs"
+"$data/MonoBleedingEdge/bin/mono" "$out/FarBuiltCheck.exe" "$out/built-cases.txt"
 # Towns as the client builds them: every cell's blocks as the server has them, a breach included.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/TownBlocksCheck.exe" \
   tools/world/TownBlocksCheck.cs "$rt/TownBlocks.cs" "$rt/StaticVoidWalk.cs" "$rt/StaticVoidSessionContracts.cs"

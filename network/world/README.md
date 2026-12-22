@@ -1431,8 +1431,21 @@ has 3×3 chunks.
   view shows when all of it is there.
 * The view's middle follows a player loosely, 32 cells at a time, and squares
   reach 48 past the distance, so the whole of it is always there.
-* In Unity, `StaticVoidSessionMenu.Distant(land, sea)` sets the materials
-  (the package has plain ones, used without a call) and
+* **Buildings** come with the square they stand on (`silhouette.ts`, `built` in
+  its payload): towers, houses, ruins and camps that level their ground, as
+  plain boxes in the catalog's colours, up to 800 a square, coarser in the
+  farthest ones. They are made from the seed on the server, from the same plan
+  as the chunks, without loading or simulating one. Loose scenery (trees,
+  shrubs) isn't among them. The client leaves out those over a loaded chunk.
+* **Towns** are drawn as they stand now, half built or breached: the view
+  `distant_works` holds a row a work, `{key, payload}`, boxes again, in more
+  detail within 192 cells. `drawWorks` keeps them on the camps' clock, two works
+  a tick, a work that keeps changing every 5 s, only while somebody has a
+  distant view. It reads the towns' tables and writes only its own (`far_work`).
+  `DistantWorks.cs` hides a work while the player has it block by block.
+* In Unity, `StaticVoidSessionMenu.Distant(land, sea, built)` sets the materials
+  (the package has plain ones, used without a call; the one for buildings
+  fades into the land material's `_Fog`) and
   `StreamedWorld.BiomeColors` the palette. `FarMesh.cs` says how squares of
   different detail meet: each bends into the next coarser shape with distance,
   in the shader (`StaticVoidLand.cginc`), before the server swaps it. Include
@@ -1441,7 +1454,9 @@ has 3×3 chunks.
   `world.viewDrawn {cells, tiles, seed}`.
 
 **Budget**, for one player at the largest distance. The first four are held by
-`coast.test.cjs`; the last two need a build.
+`coast.test.cjs`; the last two need a build. Buildings come on top: one more
+draw call for a square that has any and for each work of a town, and 20 vertices
+and 10 triangles a box.
 
 | | Allowed | Seen |
 | --- | --- | --- |
@@ -1453,7 +1468,7 @@ has 3×3 chunks.
 | Added by distance, at 95% | 2 ms | measure on the build |
 
 A whole view is about 340 to 380 kB of JSON once, then only new squares as the
-player moves.
+player moves. Buildings add about 20 bytes a box.
 
 **To measure a build**: open the world, stand still where the far land fills
 the view, press O for the readout, then P. It turns distant land off, times 300
@@ -1468,8 +1483,11 @@ water to the snow on the real reducers with a second player joining, and that
 four players far apart share the making of squares evenly.
 `tools/world/FarMeshCheck.cs` draws its squares as the client does and checks
 that no edge cracks, that nothing jumps when the view moves, and that the hole
-under the chunks fits. `node network/test-land-bridge.mjs OVERLAY` runs the
-emitted browser adapter. `check.sh` runs the first two.
+under the chunks fits. `node network/world/silhouette.test.cjs` holds distant
+towers and towns against the chunks and blocks they show, and
+`tools/world/FarBuiltCheck.cs` draws them. `node network/test-land-bridge.mjs
+OVERLAY` and `test-towns-bridge.mjs` run the emitted browser adapter. `check.sh`
+runs all but those two.
 
 ## Build and inspect
 

@@ -16,8 +16,9 @@ export const farBudget = {tiles: 60, vertices: 66_000, triangles: 123_000};
 export const maxView = 768;
 
 export type FarTile = {level: number, x: number, z: number};
-export const farKey = (roomId: string, seed: number, t: FarTile) =>
-  [roomId, seed, t.level, t.x, t.z].join(':');
+/** look tells tiles made by another version of the game apart, so none is kept. */
+export const farKey = (roomId: string, seed: number, t: FarTile, look: string) =>
+  [roomId, seed, t.level, t.x, t.z, look].join(':');
 
 /** A view distance a player may ask for: 0 is off, else whole grid steps. */
 export function viewCells(asked: number, max: number): number {
@@ -87,8 +88,9 @@ export const farBorder = 2;
 
 /** One tile as sent: whole millimetres of height, row by row, with farBorder
  * extra corners on every side so its light matches its neighbours', on its own
- * level and the next, and a biome digit for each corner of its own. Every corner is a chunk vertex, at its height. */
-export function farPayload(field: HeightField, seed: number, t: FarTile): string {
+ * level and the next, and a biome digit for each corner of its own. Every corner
+ * is a chunk vertex, at its height. built is what stands on it (silhouette.ts). */
+export function farPayload(field: HeightField, seed: number, t: FarTile, built?: {colors: number[], boxes: number[]}): string {
   if (field.sea === undefined || !field.land) throw Error('No distant land here');
   const step = farStep(t.level), s = farSize(t.level);
   const heights: number[] = [];
@@ -100,5 +102,6 @@ export function farPayload(field: HeightField, seed: number, t: FarTile): string
     heights.push(Math.round(at.height * 1000));
     land += at.biome;
   }
-  return JSON.stringify({format: 1, seed, level: t.level, x: t.x, z: t.z, step, sea: field.sea, heights, land});
+  return JSON.stringify({format: 1, seed, level: t.level, x: t.x, z: t.z, step, sea: field.sea, heights, land,
+    ...(built?.boxes.length ? {built} : {})});
 }

@@ -37,6 +37,7 @@ mergeInto(LibraryManager.library, {
           onMeleeTimings: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnMeleeTimings', JSON.stringify(frame || {})); },
           onSprint: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnSprint', JSON.stringify(frame || {})); },
           onLand: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnLand', String(frame)); },
+          onDistantWorks: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnDistantWorks', String(frame)); },
           onTowns: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnTowns', String(frame)); },
           onError: function (error) { SendMessage(gameObject, 'StaticVoidSession_OnError', String(error || 'session error')); }
         });

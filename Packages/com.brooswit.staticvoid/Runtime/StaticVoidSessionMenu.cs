@@ -32,7 +32,7 @@ namespace StaticVoid
         public static event Action<StaticVoidRoomSession, StreamedWorld> SessionStarted;
 
         static TextAsset catalog;
-        static Material ground, distantLand, sea;
+        static Material ground, distantLand, sea, distantBuilt;
 
         /// surface colours the terrain; without one the package's flat floor material is used.
         public static void Install(TextAsset tiles, Vector3 facing,
@@ -54,11 +54,25 @@ namespace StaticVoid
 
         /// How distant land and the sea are drawn, in worlds that have them. A
         /// land material's shader must bend its tiles (StaticVoidLand.cginc);
-        /// without one the engine's own look is used. The sea's too.
-        public static void Distant(Material land, Material water = null)
+        /// without one the engine's own look is used. The sea's too. Buildings
+        /// far away have the colours of their blocks in the mesh; without a
+        /// material for them the engine's plain one fades into the land's _Fog.
+        public static void Distant(Material land, Material water = null, Material built = null)
         {
             distantLand = land;
             sea = water;
+            distantBuilt = built;
+        }
+
+        // The engine's look for distant buildings, in the land's own distance colour.
+        static Material plainBuilt;
+        static Material Built(Material land)
+        {
+            var plain = Resources.Load<Material>("StaticVoidDistantBuilt");
+            if (plain == null || land == null || !land.HasProperty("_Fog")) return plain;
+            if (plainBuilt == null) plainBuilt = new Material(plain) { hideFlags = HideFlags.DontSave };
+            plainBuilt.SetColor("_Fog", land.GetColor("_Fog"));
+            return plainBuilt;
         }
 
         /// The receiver for one session: the menus call this once per session.
@@ -74,9 +88,10 @@ namespace StaticVoid
             shots.world = world;
             var far = new GameObject("Distant Land").AddComponent<DistantLand>();
             far.transform.SetParent(world.transform, false);
-            far.Bind(session, world,
-                distantLand != null ? distantLand : Resources.Load<Material>("StaticVoidDistantLand"),
-                sea != null ? sea : Resources.Load<Material>("StaticVoidSea"));
+            var land = distantLand != null ? distantLand : Resources.Load<Material>("StaticVoidDistantLand");
+            var built = distantBuilt != null ? distantBuilt : Built(land);
+            far.Bind(session, world, land, sea != null ? sea : Resources.Load<Material>("StaticVoidSea"), built);
+            far.gameObject.AddComponent<DistantWorks>().Bind(session, world, built);
             SessionStarted?.Invoke(session, world);
             return world;
         }

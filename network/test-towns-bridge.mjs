@@ -5,6 +5,8 @@
 // reducers, clocks and views (in-memory tables, no server). A blueprint reaches
 // the page once while its work is near, a changed block as its section only; a
 // page that keeps what it hears, as StreamedTowns does, has what the server has.
+// So has one that draws the towns from afar (DistantWorks): each picture comes
+// once, and again when it is another.
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {pathToFileURL, fileURLToPath} from 'node:url'
@@ -17,8 +19,10 @@ const require = createRequire(import.meta.url)
 const ts = require('typescript')
 
 const out = mkdtempSync(join(tmpdir(), 'towns-bridge-'))
-require('./world/fixtures/towns.cjs')(out)
-const program = ts.createProgram(['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'masonry', 'towns'].map(f => out + '/src/' + f + '.ts'),
+require('./world/fixtures/towns.cjs')(out, pack => { // the first room's world has distant land
+  pack.terrain.profile = {name: 'coast-to-summit', version: 1, seeds: [pack.seeds[0]], view: {default: 512, max: 768}}
+})
+const program = ts.createProgram(['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'masonry', 'towns', 'horizon'].map(f => out + '/src/' + f + '.ts'),
   {strict: true, skipLibCheck: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, outDir: out + '/check'})
 const errors = ts.getPreEmitDiagnostics(program)
 assert.equal(errors.length, 0, ts.formatDiagnostics(errors, {getCanonicalFileName: f => f, getCurrentDirectory: () => out, getNewLine: () => '\n'}))
@@ -51,7 +55,7 @@ function connection(name) {
   }}
   const conn = {
     ctx, reducers,
-    db: Object.fromEntries(Object.keys(api).filter(v => /InMyRoom$|InMyWindow$|^my[A-Z]/.test(v)).map(v => [v, table(api[v])])),
+    db: Object.fromEntries(Object.keys(api).filter(v => /InMyRoom$|InMyWindow$|^my[A-Z]|^distantWorks$/.test(v)).map(v => [v, table(api[v])])),
     subscriptionBuilder() {
       let applied, ended = false
       const b = {onApplied(f) { applied = f; return b }, onError() { return b },
@@ -76,13 +80,15 @@ function run(seconds) {
     clock += 100_000n
     const row = db.campClock.roomId.find('alpha')
     if (row) api.campTurn(timer(clock), {clock: row})
+    const far = db.farClock.roomId.find('alpha')
+    if (far) api.farTurn(timer(clock), {clock: far})
   }
 }
 
 async function player(name, onlineAction, towns = true) {
   const {conn, builder} = connection(name)
   const bridge = make({builder: () => builder})
-  const page = {conn, bridge, errors: [], frames: 0, blueprints: 0, sections: 0, most: 0, works: new Map(), stumps: [], towns: []}
+  const page = {conn, bridge, errors: [], frames: 0, blueprints: 0, sections: 0, most: 0, works: new Map(), stumps: [], towns: [], far: new Map(), pictures: 0, widest: 0}
   const options = {gameObject: name, database: 'fixture', uri: 'wss://other.invalid', onlineAction,
     onConnected() { bridge.joinRoom(name, 'alpha') }, onSnapshot() {}, onMotion() {}, onWindow() {},
     onError(e) { page.errors.push(e) }}
@@ -99,6 +105,16 @@ async function player(name, onlineAction, towns = true) {
     }
     page.stumps = frame.stumps; page.towns = frame.towns
   }
+  // As DistantWorks keeps them.
+  if (towns) options.onDistantWorks = json => {
+    const frame = JSON.parse(json)
+    page.pictures += frame.add.length; page.widest = Math.max(page.widest, frame.add.reduce((n, w) => n + JSON.stringify(w.work).length, 0))
+    for (const key of [...page.far.keys()]) if (!frame.keys.includes(key)) page.far.delete(key)
+    for (const {key, work} of frame.add) {
+      assert(frame.keys.includes(key) && page.far.get(key) !== JSON.stringify(work), 'the same picture is never sent twice')
+      page.far.set(key, JSON.stringify(work))
+    }
+  }
   bridge.connect(options)
   await settle()
   return page
@@ -111,6 +127,7 @@ function same(page, why) {
     masonry.map(m => m.key + '=' + m.state).sort(), why)
   assert.deepEqual(page.stumps, api.stumpsInMyWindow(ctx).map(({object, x, z, base}) => ({object, x, z, base})), why)
   assert.deepEqual(page.towns.map(t => [t.name, t.gold, t.wood, t.missing]), api.townsInMyRoom(ctx).map(t => [t.name, t.gold, t.wood, t.missing]), why)
+  assert.deepEqual([...page.far].sort(), api.distantWorks(ctx).map(w => [w.key, JSON.stringify(JSON.parse(w.payload))]).sort(), why + ', from afar')
 }
 
 const ann = await player('A', 'host')
@@ -119,6 +136,7 @@ run(150); changed(); await settle()
 same(ann, 'far from both towns')
 assert.equal(ann.works.size, 0, 'no blueprint for a town out of sight')
 assert.equal(ann.towns.length, 2, 'but both ledgers')
+assert(ann.far.size >= 4 && ann.pictures >= ann.far.size, 'and what stands of both, from afar: ' + ann.far.size)
 
 // To the first town, beside what it is building: every work near, each blueprint once.
 const place = p => {
@@ -146,13 +164,13 @@ same(bob, 'somebody who comes later')
 assert.deepEqual([...bob.works].sort(), [...ann.works].sort(), 'two pages, one town')
 
 const plain = await player('P', 'join', false)
-assert(!subscriptions.some(s => s.name === 'P' && s.sql.some(q => q.includes('works_in_my_window'))), 'no town subscription without onTowns')
+assert(!subscriptions.some(s => s.name === 'P' && s.sql.some(q => q.includes('works'))), 'no town subscription without onTowns or onDistantWorks')
 assert.deepEqual([ann.errors, bob.errors, plain.errors], [[], [], []])
 
-const last = ann.frames
+const last = ann.frames, lastPictures = ann.pictures
 ann.bridge.disconnect('A'); run(5); changed(); await settle()
-assert.equal(ann.frames, last, 'silent after leaving')
+assert.deepEqual([ann.frames, ann.pictures], [last, lastPictures], 'silent after leaving')
 rmSync(out, {recursive: true, force: true})
 console.log('towns bridge: ' + ann.blueprints + ' blueprints once each and ' + ann.sections + ' sections in ' + ann.frames + ' frames, the largest ' +
-  Math.round(ann.most / 1000) + ' KB; two pages agree with the server')
+  Math.round(ann.most / 1000) + ' KB; ' + ann.pictures + ' pictures of ' + ann.far.size + ' works from afar, ' + ann.widest + ' bytes at most in a frame; two pages agree with the server')
 process.exit(0)
