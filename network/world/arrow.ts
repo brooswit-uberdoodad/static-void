@@ -153,6 +153,27 @@ function enters(p:Vec, q:Vec, c:Target):number|undefined {
   return lo <= hi ? lo : undefined;
 }
 
+/** Where a shot that went into something t seconds after launch bursts: back
+ * along the way it came, in the open, never more than SAMPLE cells from where
+ * it went in. Measured in cells and not in time, since gravity can leave it
+ * next to no speed there: at the top of its flight a moment is no distance at
+ * all, and a set distance may be seconds ago. */
+export function burstPoint(launch:Vec, velocity:Vec, gravity:number, t:number, solid:Space):Vec {
+  const met = at(launch, velocity, gravity, t), step = SAMPLE / 10;
+  let clear:Vec|undefined;
+  // It may rise and fall again within SAMPLE cells, so the way back can be longer than that.
+  for (let i = 0, back = t; i < 200 && back > 0; i++) {
+    const speed = Math.hypot(velocity.x, velocity.y - gravity * back, velocity.z);
+    // No further than a step or so, however much faster it was before.
+    back = Math.max(0, back - step / (speed + Math.sqrt(2 * gravity * step)));
+    const p = at(launch, velocity, gravity, back);
+    if (Math.hypot(p.x - met.x, p.y - met.y, p.z - met.z) > SAMPLE + 1e-6) break;
+    if (!solid(p.x, p.y, p.z)) clear = p;
+    else if (clear) break;
+  }
+  return clear ?? met;
+}
+
 /** Whether a burst at p reaches a target: some of it is within radius, and
  * nothing solid is between p and its head, its middle or its feet. A burst
  * comes off what stopped it, so p is a point in the open. */

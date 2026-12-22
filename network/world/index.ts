@@ -16,7 +16,7 @@ import {type Character, type Body, type Intent, type Side, type Feud, relation, 
 import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, reachOf, wayTo, openNear, type Reach} from './camps';
 import {climb, move, cellOf, validInput, validAct, refill, held, reseat, floors, clinging, heightOf, BODY, INPUT_SCALE, STEP, TICK_MICROS, BUDGET_MICROS, type Columns} from './walk';
 import {type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade} from './items';
-import {type Shot, type Target, type Vec, at as shotAt, checkShot, aimOf, fly, flightTime, inBurst, space, terrain, eyeOf, MUZZLE} from './arrow';
+import {type Shot, type Target, type Vec, at as shotAt, checkShot, aimOf, fly, flightTime, burstPoint, inBurst, space, terrain, eyeOf, MUZZLE} from './arrow';
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type State,
   checkOdds, checkDurations, checkBash, ratio, roll, apply, active, knocksBack, putsDown, bashKind, inFront, awayStep} from './impact';
 import {type SweepRules, type SweepTarget, checkSweep, swingSide, arcOf, crescentRange, crescentSpeed, crescentLeg, CRESCENT} from './sweep';
@@ -2564,9 +2564,9 @@ const arrowKind:ShotKind = {
     };
     const row = ctx.db.blast.id.find(shot.id);
     const stopped = row ? (({at, stuck}:Stop) => {
-      const v = {x:shot.vx, y:shot.vy, z:shot.vz}, speed = Math.hypot(v.x, v.y - shot.gravity*seconds(at), v.z);
+      const v = {x:shot.vx, y:shot.vy, z:shot.vz};
       // Off the face it went into, not inside it.
-      const p = shotAt(shot, v, shot.gravity, Math.max(0, seconds(at) - (stuck ? 0.1/speed : 0)));
+      const p = stuck ? burstPoint(shot, v, shot.gravity, seconds(at), world.solid) : shotAt(shot, v, shot.gravity, seconds(at));
       for (const target of shotTargets(ctx, roomId, side, world)) {
         const c = !met.has(target.key) && inBurst(p, row.radius, target, world.solid) ? targetNamed(ctx, roomId, target.key) : undefined;
         if (c?.health) hitCharacter(ctx, c, row.damage, g, {who:side.key, impact:f.impact, cause:'shot', weapon:shot.kind, from:{x:p.x, z:p.z}});

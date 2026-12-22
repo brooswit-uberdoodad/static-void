@@ -957,7 +957,9 @@ refused.
 **Casters.** A shot with `burst: {radius, damage}` (up to 6 cells, whole damage) also
 hurts whoever is near where it stops, be that in somebody, in a wall, on the ground or
 at the end of its range: everybody else the shot itself could have hit who is within
-`radius` of there with no wall between. Nobody takes both. It is a shot like any
+`radius` of there with no wall between. Against something solid that is a point in the
+open, back along its way and at most 0.1 cells from where it went in, however slow it
+was there. Nobody takes both. It is a shot like any
 other but for that, released with the same `shoot` intent by a player or an NPC, by the
 same rules on whom it may hurt: never the shooter's own faction, and for an NPC nobody
 neutral either. It does not break blocks. A caster is a unit with the role `soldier`
