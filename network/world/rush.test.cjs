@@ -54,7 +54,7 @@ const PLAYERS={sprint:1,acceleration:0,juke:0}, ZERO={sprint:0,acceleration:0,ju
 const game=build('on',BUILDS+' export const skills = {sprint:1, wallrun:3};',{ember:{skills:{sprint:1,wallrun:3}}})
 const {walk,bodies}=game
 const {move,quantize,heading,turn,rampSeconds,turnLoss,sprintTop,farthest,sprinted,ran,cellOf,topOf,heightOf,
-  SPRINT,JUMP,DUCK,HOLD,STEP,SPEED,RADIUS,PACE,STEP_UP,TICK_MICROS,TICK_SECONDS}=walk
+  rideOf,RUN,SLIDE,SPRINT,JUMP,DUCK,HOLD,STEP,SPEED,RADIUS,PACE,STEP_UP,TICK_MICROS,TICK_SECONDS}=walk
 const {CLEAR,other}=bodies
 const notes=[]
 const near=(a,b,by=1/1024)=>Math.abs(a-b)<by
@@ -95,7 +95,7 @@ function run(columns,start,inputs,{skills=PLAYERS,turnRate,step=0,solid=none,oth
   }
   for (const o of others??[]) lines.push(['o',o.x,o.z,o.y,o.height,o.base??'open'].join(' '))
   let w={x:0,z:0,y:0,vy:0,crouch:false,grip:0,...start}
-  const say=w=>[w.x,w.z,w.y,w.vy,w.crouch?1:0,w.grip??0,w.wallran??0,w.kick??0,w.pace??0,w.way??0].join(' ')
+  const say=w=>[w.x,w.z,w.y,w.vy,w.crouch?1:0,w.grip??0,w.wallran??0,w.kick??0,w.ride??0,w.pace??0,w.way??0].join(' ')
   lines.push('w '+say(w))
   const path=[]
   for (const [mx,mz,bits] of inputs) {
@@ -191,7 +191,7 @@ const EAST=[1000,0,SPRINT], times=w=>(w.pace??0)/PACE
   // The same key wallruns (wallrun.test.cjs), at any speed and without one: a
   // tick of several steps is one of falling and uses one tick of the time.
   const wall=x=>({base:0,spans:x===1?[{lo:0,hi:60}]:[]}), beside={x:.5-RADIUS,z:-9,y:40,vy:-1}
-  const wallrun={ticks:60,damper:.2,wall:()=>0,jump:{up:7.5,out:6,push:6,grace:3}}, less=({wallran,used,kick,busy,...w})=>w
+  const wallrun={ticks:60,damper:.2,wall:()=>0,jump:{up:7.5,out:6,push:6,grace:3}}, less=({wallran,used,kick,ride,busy,...w})=>w
   const NORTH=[0,1000,SPRINT], OUT=[-1000,0,0], fast={...beside,pace:3*PACE,way:0}
   const slow=run(wall,beside,repeat(20,[0,0,SPRINT]),{wallrun}), quick=run(wall,fast,repeat(20,NORTH),{wallrun})
   assert.ok(slow.every(w=>w.used===1&&w.x===beside.x&&w.z===beside.z&&!w.pace&&!w.ran&&w.busy),'by itself it is no sprint, though it leaves no hand free')
@@ -203,19 +203,24 @@ const EAST=[1000,0,SPRINT], times=w=>(w.pace??0)/PACE
   // Away from any wall it does nothing in the air by itself, nor does Space beside one.
   assert.ok(run(open,beside,repeat(5,[0,0,SPRINT]),{wallrun}).every(w=>!w.used&&!w.busy))
   assert.ok(run(wall,beside,repeat(5,[0,0,JUMP|HOLD]),{wallrun}).every(w=>!w.used&&!w.busy))
-  // Let go on the way out it leaps at its own speed, straight out, whatever the sprint's was; Space let go doesn't.
-  for (const from of [beside,fast]) {
-    const p=run(wall,from,[...repeat(5,[0,1000,SPRINT|HOLD]),OUT,...repeat(9,NORTH)],{wallrun})
-    assert.deepEqual(p.map(w=>w.used).slice(0,7),[1,1,1,1,1,20,0]); assert.equal(times(p[5]),0,'and the sprint is over')
-    p.slice(5,11).forEach((w,i)=>assert.ok(near(w.x,beside.x-.3*(i+1),1/512)&&w.z===p[4].z&&w.legs===1,'carried out '+i))
-    assert.ok(p[11].z>p[10].z&&p[11].x===p[10].x,'then it goes where it is asked to')
+  // Let go after running along the wall it leaps up and goes on as it is asked
+  // to, at a walk, whichever way that is; Space let go doesn't.
+  assert.deepEqual([slow,quick].map(p=>[...new Set(p.map(w=>rideOf(w).state))]),[[SLIDE],[RUN]])
+  for (const from of [beside,fast]) for (const [mx,mz] of [[-1000,0],[0,1000],[0,-1000],[1000,0],[700,700],[0,0]]) {
+    const p=run(wall,from,[...repeat(5,[0,1000,SPRINT|HOLD]),[mx,mz,0],...repeat(9,[mx,mz,0])],{wallrun})
+    const free=run(open,act(p[4]),repeat(10,[mx,mz,0]),{keep:false})
+    assert.deepEqual(p.map(w=>w.used),[1,1,1,1,1,20,0,0,0,0,0,0,0,0,0],mx+' '+mz); assert.equal(times(p[5]),0,'and the sprint is over')
+    assert.equal(p[5].vy,wallrun.jump.up-1); assert.ok(Math.max(...p.slice(5).map(w=>w.y))>p[4].y+1.1,'up')
+    p.slice(5).forEach((w,i)=>assert.ok(near(w.z,free[i].z)&&near(w.x,Math.min(free[i].x,beside.x))&&w.legs===1,'across as without a wall '+[mx,mz,i]))
     const spaced=[...repeat(5,[0,1000,SPRINT|HOLD]),...repeat(5,NORTH)]
     assert.deepEqual(run(wall,from,spaced,{wallrun}),run(wall,from,spaced.map(([x,z])=>[x,z,SPRINT]),{wallrun}),'Space has no part in it')
   }
-  // Along the wall, into it or nowhere it leaps off nothing, then or once it turns away.
-  for (const [mx,mz] of [[0,1000],[0,-1000],[1000,0],[700,700],[0,0]]) {
-    const p=run(wall,fast,[...repeat(5,NORTH),[mx,mz,0],OUT,OUT],{wallrun})
-    assert.deepEqual(p.map(w=>w.used),[1,1,1,1,1,0,0,0],mx+' '+mz); assert.ok(p[5].vy<p[4].vy)
+  // Let go after a slide it is carried straight out, whatever it is asked, and falls on.
+  for (const [mx,mz] of [[-1000,0],[0,1000],[1000,0],[0,0]]) {
+    const p=run(wall,beside,[...repeat(5,[0,0,SPRINT]),...repeat(6,[mx,mz,0]),...repeat(3,NORTH)],{wallrun})
+    assert.deepEqual(p.map(w=>w.used).slice(0,7),[1,1,1,1,1,20,0])
+    p.slice(5,11).forEach((w,i)=>assert.ok(near(w.x,beside.x-.3*(i+1),1/512)&&w.z===p[4].z&&w.vy<p[4+i].vy&&w.legs===1,'carried out '+i))
+    assert.ok(p[11].z>p[10].z&&p[11].x===p[10].x,'then it goes where it is asked to')
   }
   // Turning to face away costs the speed, so it is still in reach of the wall as it lets go; the most agile are gone sooner.
   for (const [skills,least] of [[PLAYERS,2],[ZERO,2],[{...ZERO,juke:10},1]]) {

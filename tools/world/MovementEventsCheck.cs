@@ -66,15 +66,29 @@ static class MovementEventsCheck
         foreach (var k in keys.SelectMany(k => k)) path.Add(Walked(path[path.Count - 1], k.mx, k.mz, k.act));
         return path;
     }
+    // The same beside a wall at z = -2 with wallrunning and leaps off it.
+    static List<Move> Beside(double vy, params IEnumerable<Keys>[] keys)
+    {
+        var skill = new WalkWallrun { Ticks = 200, Damper = .2, Wall = (x, z) => z == -2 ? 80 : 0, LeapUp = 7.5, LeapOut = 6, LeapPush = 6, LeapGrace = 3 };
+        var w = new StaticVoidBodies.Walker { z = -1.2, y = 40, vy = vy };
+        Func<Move> told = () => new Move { x = w.x, z = w.z, y = w.y, vy = w.vy, crouch = w.crouch, grip = w.grip, ride = W.RideState(w.ride), leaps = W.RideLeaps(w.ride) };
+        var path = new List<Move> { told() };
+        foreach (var k in keys.SelectMany(k => k))
+        {
+            W.Move(ref w.x, ref w.z, ref w.y, ref w.vy, ref w.crouch, ref w.grip, ref w.wallran, ref w.kick, ref w.ride, k.mx, k.mz, k.act, (x, z) => z == -2, columns, true, Sprint, null, skill);
+            path.Add(told());
+        }
+        return path;
+    }
     static double Between(Move a, Move b) { return Math.Sqrt((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z)); }
 
     static StaticVoidMotionState Row(string who, Move m, uint jump = 0)
     {
-        return new StaticVoidMotionState { identity = who, roomId = "a", x = m.x, z = m.z, y = m.y, vy = m.vy, crouch = m.crouch, grip = m.grip, jump = jump };
+        return new StaticVoidMotionState { identity = who, roomId = "a", x = m.x, z = m.z, y = m.y, vy = m.vy, crouch = m.crouch, grip = m.grip, ride = m.ride, leaps = m.leaps, jump = jump };
     }
     static StaticVoidNpcState Npc(string key, Move m, uint health = 5)
     {
-        return new StaticVoidNpcState { key = key, roomId = "a", walks = true, health = health, px = m.x, pz = m.z, y = m.y, vy = m.vy, crouch = m.crouch, grip = m.grip };
+        return new StaticVoidNpcState { key = key, roomId = "a", walks = true, health = health, px = m.x, pz = m.z, y = m.y, vy = m.vy, crouch = m.crouch, grip = m.grip, ride = m.ride, leaps = m.leaps };
     }
     static void Players(params StaticVoidMotionState[] rows) { events.Players(new StaticVoidMotionFrame { roomId = "a", rows = rows }, "me", now); }
     static void Npcs(params StaticVoidNpcState[] rows) { events.Npcs(new StaticVoidNpcFrame { roomId = "a", rows = rows }, now); }
@@ -298,6 +312,11 @@ static class MovementEventsCheck
         events.Clear();
         Expect(!events.Sliding("player:me", out at) && cleared == 1 && events.Remembered == 0, "or the room");
 
+        // The same from real ticks: a slide and the leap out from it, which gains
+        // no height, and a run and the leap up from it, heard alike by everybody.
+        Everybody("slide jump", "a slide and the leap out from it", Beside(-1, Hold(1, 0, 0, W.Sprint), Hold(.4, 0, 0, 0)));
+        Everybody("wallstep wallstep wallstep wallstep jump", "a run and the leap up from it", Beside(5, Hold(1.6, Forward, 0, W.Sprint), Hold(.4, Forward, 0, 0)));
+
         // This player's own ticks, corrected by the server.
         var jump = Path(new Move(), Hold(Tick, 0, 0, W.Jump), Hold(.9, 0, 0, 0));
         int down = jump.FindIndex(2, m => m.vy == 0);
@@ -318,7 +337,7 @@ static class MovementEventsCheck
         // Joining, coming back, and being put somewhere.
         Start();
         Players(Row("o", jump[5]), Row("p", side)); Npcs(Npc("n", up[3]), Npc("m", climb[9]));
-        Hears("", "whoever is there already, in the air or on a wall, says nothing");
+        Hears("slide", "whoever is there already, in the air or climbing, says nothing; a scrape that was going on is heard from here");
         Start();
         Players(Row("o", new Move()));
         Players(Row("o", new Move { x = 1, y = 5, vy = 3 }, 1));

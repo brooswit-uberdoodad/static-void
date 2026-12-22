@@ -105,7 +105,7 @@ static class HandPoseCheck
     {
         public double x, z, y, vy, px, pz, py;
         public bool crouch, free = true, alive = true;
-        public int grip, wallran, kick, walls;
+        public int grip, wallran, kick, ride, walls;
         public float yaw, time;
         public readonly Hands hands = new Hands();
         public readonly Rig rig;
@@ -118,8 +118,8 @@ static class HandPoseCheck
         {
             px = x; pz = z; py = y;
             skill.Wall = (a, b) => tiles(a, b);
-            W.Move(ref x, ref z, ref y, ref vy, ref crouch, ref grip, ref wallran, ref kick, mx, mz, act, (a, b) => tiles(a, b) > 0, (a, b) => columns(a, b), free, sprint, null, skill);
-            walls = free && (act & W.Sprint) != 0 ? W.Walls((a, b) => columns(a, b), x, z, y, vy, crouch, grip, wallran, skill.Ticks, skill.Wall) : 0;
+            W.Move(ref x, ref z, ref y, ref vy, ref crouch, ref grip, ref wallran, ref kick, ref ride, mx, mz, act, (a, b) => tiles(a, b) > 0, (a, b) => columns(a, b), free, sprint, null, skill);
+            walls = free && W.RideWall(ride) != 0 ? 1 << W.RideWall(ride) : 0;
         }
         public Vector3 Forward { get { return new Vector3(Mathf.Sin(yaw * Mathf.PI / 180), 0, Mathf.Cos(yaw * Mathf.PI / 180)); } }
         // t: how far from the last tick to this one it is drawn.
@@ -356,30 +356,6 @@ static class HandPoseCheck
         for (int i = 0; i < 12; i++) { busy.Tick(1000, 0, (i == 0 ? W.Jump : 0) | W.Sprint); busy.Draw(1); Expect(busy.hands.Idle, "a weapon drawn: the hands keep to it at a wall"); }
     }
 
-    // Others' rows say no more than how fast they fall: told from real ticks.
-    static void Rows()
-    {
-        int right = 0, wrong = 0;
-        foreach (var act in new[] { W.Sprint, 0 })
-            foreach (var step in new[] { 1, 2, 3 })
-            {
-                tiles = (x, z) => z == -2 ? 40 : 0; columns = (x, z) => null;
-                var man = new Man();
-                man.Put(0, -1.2 + 1 / 4096.0, 20, 6);
-                double before = man.vy;
-                for (int i = 1; i <= 36; i++)
-                {
-                    man.Tick(1000, 0, act);
-                    if (i % step != 0) continue;
-                    if (W.Riding(before, man.vy, (uint)step) == (act != 0)) right++; else wrong++;
-                    before = man.vy;
-                }
-            }
-        Expect(wrong == 0, "others' wallruns told from their falls: " + wrong + " wrong, " + right + " right");
-        Expect(!W.Riding(0, 7, 1) && !W.Riding(-3, 7, 1) && !W.Riding(-19, -20, 1) && !W.Riding(-20, -20, 1) && !W.Riding(-5, 0, 1) && !W.Riding(-3, -3, 0),
-            "a jump, a leap, a full fall, a landing or the same row is no wallrun");
-    }
-
     // Somebody else, from their rows, hit while their hands are on something.
     // The server holds a knocked down character still but leaves its row, so
     // the grip and the last row stay as they were, and health above 0.
@@ -395,12 +371,13 @@ static class HandPoseCheck
         public void Row(int mx, int act)
         {
             man.Tick(mx, 0, act);
-            row = new StaticVoidMotionState { identity = "b", x = man.x, z = man.z, y = man.y, vy = man.vy, crouch = man.crouch, grip = man.grip, sequence = row.sequence + 1 };
+            row = new StaticVoidMotionState { identity = "b", x = man.x, z = man.z, y = man.y, vy = man.vy, crouch = man.crouch, grip = man.grip,
+                ride = W.RideState(man.ride), rideWall = W.RideWall(man.ride), leaps = W.RideLeaps(man.ride), sequence = row.sequence + 1 };
         }
         public void Draw()
         {
             now += Frame;
-            grasp.Follow(Ground(), row, StaticVoidGrasp.Able(player.health, man.free, knockdowns.Down("player", "b", now)), true,
+            grasp.Follow(Ground(), row, StaticVoidGrasp.Able(player.health, man.free, knockdowns.Down("player", "b", now)),
                 new Vector3((float)row.x, (float)row.y, (float)row.z), man.Forward, Frame);
         }
         public void Hit(string state, double seconds = 1, bool initial = false, string target = "player", string who = "b")
@@ -554,7 +531,6 @@ static class HandPoseCheck
         Hang(1, elsewhere, false, "a ledge in a turned world");
         Hang(3, null, true, "lowered onto a ledge from a crouch");
         Edges();
-        Rows();
         Others();
         Own();
         if (failures > 0) { Console.Error.WriteLine(failures + " failures"); return 1; }

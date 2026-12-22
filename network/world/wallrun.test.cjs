@@ -2,8 +2,9 @@
 // hand-built walls: how long 0, 1 and 3 seconds of it last, half gravity on the
 // way up and the damper on the way down, the run key let go and held again, a wall
 // lost and found, what is a wall at the body's own height, and what gives the
-// time back; that Space has no part in it; then letting go of the run key to leap off a wall (Walljump): which way,
-// off which wall, for how much and how often; and that all of it takes both
+// time back; that Space has no part in it; when it runs and when it slides; then
+// letting go of the run key to leap off a wall (Walljump): up from a run and out
+// from a slide, off which wall, for how much and how often, and by leapOff alone; and that all of it takes both
 // hands free. Then the module's real reducers on in-memory tables:
 //   1. a player with the game's seconds and an NPC whose pack gives it the same
 //      are the same tick for tick; an NPC of a pack that says nothing never
@@ -49,11 +50,11 @@ function build(name,hook,{ember,tide}={}) {
 }
 const game=build('on','{playerSeconds:3}',{ember:3})
 const {walk,bodies}=game
-const {move,quantize,wallrunTicks,WALLRUN_DAMPER,WALLRUN_REACH,WALLJUMP,WALLJUMP_TICKS,KICK,SPRINT,JUMP,DUCK,HOLD,GRAVITY,JUMP_SPEED,FALL_SPEED,RADIUS,BODY,CROUCH,SPENT,TICK_MICROS,TICK_SECONDS}=walk
+const {move,quantize,wallrunTicks,WALLRUN_DAMPER,WALLRUN_REACH,WALLJUMP,WALLJUMP_TICKS,KICK,RUN,SLIDE,RUN_START,RUN_KEEP,rideOf,SPRINT,JUMP,DUCK,HOLD,GRAVITY,JUMP_SPEED,FALL_SPEED,RADIUS,BODY,CROUCH,SPENT,TICK_MICROS,TICK_SECONDS}=walk
 const notes=[]
 
 // ---- walk.ts on its own ----
-const cases=[], seen={up:0,down:0,crouched:0,spent:0,tiles:0,crowded:0,leaps:0,flung:0,blocked:0}
+const cases=[], seen={rose:0,up:0,down:0,crouched:0,spent:0,tiles:0,crowded:0,out:0,flung:0,ran:0,slid:0}
 const none=()=>false, open=()=>undefined, nothing=()=>0
 const boxed=(x,z)=>x>=-8&&x<=20&&z>=-8&&z<=8
 // Ticks of [mx, mz, act] with so many seconds, recorded for the C# copy; a
@@ -79,7 +80,7 @@ function run(columns,start,inputs,{seconds=3,damper=WALLRUN_DAMPER,tiles=nothing
   }
   for (const o of others??[]) lines.push(['o',o.x,o.z,o.y,o.height,'open'].join(' '))
   let w={vy:0,crouch:false,grip:0,z:0,...start}
-  const say=w=>[w.x,w.z,w.y,w.vy,w.crouch?1:0,w.grip,w.wallran??0,w.kick??0].join(' ')
+  const say=w=>[w.x,w.z,w.y,w.vy,w.crouch?1:0,w.grip,w.wallran??0,w.kick??0,w.ride??0].join(' ')
   lines.push('w '+say(w))
   const wallrun=seconds>0?{ticks,damper,wall:tiles,jump}:undefined
   const path=[]
@@ -92,10 +93,11 @@ function run(columns,start,inputs,{seconds=3,damper=WALLRUN_DAMPER,tiles=nothing
     else lines.push('mv '+[mx,mz,act].join(' ')+' '+say(w))
     const used=(w.wallran??0)-(was.wallran??0)
     path.push({...w,wallran:w.wallran??0,used})
-    if (used>1) { seen.leaps++; if (others&&w.x===was.x&&w.z===was.z) seen.blocked++ }
-    else if ((w.kick??0)%KICK) seen.flung++
+    if (used>1) { if (walk.leaping(w.kick)) seen.out++; else seen.up++ }
+    else if (walk.leaping(w.kick)) seen.flung++
     if (used===1) {
-      if (was.vy>0) seen.up++; else seen.down++
+      if (was.vy>0) seen.rose++; else seen.down++
+      if (walk.rideOf(w).state===walk.RUN) seen.ran++; else if (walk.rideOf(w).state===walk.SLIDE) seen.slid++; else assert.ok(!w.vy||w.grip>=1&&w.grip<=13&&w.grip!==SPENT||others,'one or the other on a wall '+say(was)+' > '+say(w))
       if (w.crouch) seen.crouched++
       if (w.grip===SPENT) seen.spent++
       if (Array.from({length:3},(_,i)=>i-1).some(d=>tiles(walk.cellOf(w.x)+d,walk.cellOf(w.z)))) seen.tiles++
@@ -254,36 +256,88 @@ const used=p=>p.reduce((n,w)=>n+Math.max(0,w.used),0)
 {
   // Leaping off a wall. Beside the one at x 1, out is toward -x.
   const jump={up:WALLJUMP.up,out:WALLJUMP.out,push:wallrunTicks(WALLJUMP.push),grace:wallrunTicks(WALLJUMP.grace)}
-  assert.deepEqual([WALLJUMP_TICKS,wallrunTicks(1),jump],[20,20,{up:7.5,out:6,push:6,grace:3}])
-  const high={x:EAST,y:30,vy:-1}, OUT=[-1000,0,0], along=out=>out*TICK_SECONDS
-  const leaps=p=>p.flatMap((w,i)=>w.used>1?[i]:[])
-  // What it does: up at its speed, and straight out from the wall for its ticks.
-  const p=run(sheer,high,[...repeat(4,STILL),OUT,...repeat(12,LET)],{jump}), last=p[3]
+  assert.deepEqual([WALLJUMP_TICKS,wallrunTicks(1),jump],[20,20,{up:7.5,out:6,push:6,grace:3}]); assert.deepEqual(walk.LEAP,jump)
+  const high={x:EAST,y:30,vy:-1}, OUT=[-1000,0,0], ALONG=[0,1000,SPRINT], along=out=>out*TICK_SECONDS
+  const leaps=p=>p.flatMap((w,i)=>w.used>1?[i]:[]), does=p=>p.map(w=>rideOf(w).state), apart=({kick,ride,...w})=>w
+  const line=x=>({base:0,spans:x===1?[{lo:0,hi:60}]:[]})
+  const round=f=>{ for (let a=0; a<360; a+=5) f(Math.round(Math.cos(a*Math.PI/180)*1000),Math.round(Math.sin(a*Math.PI/180)*1000),a+' degrees') }
+
+  // Which of the two it does: by how it moves, whatever it is asked for.
+  {
+    const ride=(from,keys,columns=line)=>run(columns,{...from,z:from.z??-6},keys)
+    assert.deepEqual(does(ride(high,repeat(5,STILL))),repeat(5,SLIDE),'falling with no way along it')
+    assert.deepEqual(does(ride(high,repeat(5,ALONG))),repeat(5,RUN),'going along it')
+    assert.deepEqual(does(ride(high,repeat(5,[1000,0,SPRINT]))),repeat(5,SLIDE),'into it is not along it')
+    const up=ride({...high,vy:3},repeat(12,STILL)); up.forEach(w=>assert.equal(rideOf(w).state,w.vy>0?RUN:SLIDE))
+    assert.ok(up.some(w=>w.vy>0)&&up.at(-1).vy<0,'up is a run, and a slide from the top of it')
+    // Slower and faster: 4 cells a second make a run of it, 2.8 neither make nor end one, 2 end it.
+    const paced=[1000,700,700,500,700,700,1000,700].map(n=>[0,n,SPRINT])
+    assert.deepEqual(does(ride(high,paced)),[RUN,RUN,RUN,SLIDE,SLIDE,SLIDE,RUN,RUN])
+    assert.ok(RUN_KEEP<2.8&&2.8<RUN_START&&RUN_START<4)
+    // Asked to go along it, and stopped by something: it goes nowhere, so it slides.
+    const nook=(x,z)=>({base:0,spans:x===1||z===1?[{lo:0,hi:60}]:[]})
+    assert.deepEqual(does(ride({...high,z:EAST,x:EAST},[[1,0,SPRINT],...repeat(4,[100,1000,SPRINT])],nook)),repeat(5,SLIDE))
+    // The wall it is on goes with it, and off it there is none.
+    for (const [x,z,d] of [[1,0,1],[-1,0,2],[0,1,3],[0,-1,4]]) {
+      const p=run((k,j)=>({base:0,spans:k===x&&j===z?[{lo:0,hi:60}]:[]}),{x:x*EAST,z:z*EAST,y:30,vy:-1},[STILL,...repeat(4,[-x*1000,-z*1000,SPRINT])])
+      assert.deepEqual(rideOf(p[0]),{state:SLIDE,wall:d,leaps:0}); assert.deepEqual(rideOf(p.at(-1)),{state:0,wall:0,leaps:0}); assert.equal(p.at(-1).ride,undefined)
+    }
+    assert.ok(ride({...high,y:2},repeat(40,STILL)).at(-1).ride===undefined&&run(line,{x:EAST,y:0},repeat(5,ALONG)).every(w=>!w.ride),'on the ground neither')
+    notes.push('up or fast along a wall is a run, down it a slide')
+  }
+
+  // The same leaps by themselves, for whoever looks for a way: just what letting
+  // go does from there, each of the four ways and either kind.
+  for (const [x,z,d] of [[1,0,1],[-1,0,2],[0,1,3],[0,-1,4]]) for (const state of [RUN,SLIDE]) {
+    const face=(k,j)=>({base:0,spans:(x?k===x:j===z)?[{lo:0,hi:60}]:[]}), from={x:x*EAST,z:z*EAST,y:30,vy:state===RUN?2:-1}
+    const rule={ticks:60,damper:WALLRUN_DAMPER,wall:nothing,jump}, on=run(face,from,[STILL],{jump})[0]
+    assert.deepEqual(rideOf(on),{state,wall:d,leaps:0})
+    const alone=had=>walk.leapOff(face,on.x,on.z,on.y,BODY,on.vy,d,state,had,rule,none), went=alone({used:on.wallran,leaps:0})
+    assert.deepEqual(went,{vy:state===RUN?jump.up:on.vy,kick:state===RUN?0:KICK*jump.push+(d%2?d+1:d-1),used:on.wallran+20,leaps:1})
+    const done=run(face,from,[STILL,LET],{jump})[1], [ax,az]=state===RUN?[0,0]:[-x,-z]
+    assert.equal(done.wallran,went.used); assert.equal(rideOf(done).leaps,went.leaps); assert.equal(done.vy,went.vy-drop)
+    assert.ok(Math.abs(done.x-on.x-ax*along(jump.out))<.002&&Math.abs(done.z-on.z-az*along(jump.out))<.002)
+    assert.ok(alone({used:39,leaps:2}).leaps===3&&!alone({used:40,leaps:2}),'more than a second left, or none')
+    assert.equal(walk.leapOff(open,on.x,on.z,on.y,BODY,on.vy,d,state,{used:0,leaps:0},rule,none),undefined,'no wall, no leap')
+    assert.equal(!walk.leapOff(face,on.x,on.z,on.y,BODY,on.vy,d,state,{used:0,leaps:0},rule,none,undefined,true),state===SLIDE,'somebody in the way of one out')
+  }
+
+  // Off a slide: straight out from the wall for its ticks, and down as it fell.
+  const p=run(sheer,high,[...repeat(4,STILL),LET,...repeat(12,LET)],{jump}), fell=p[3]
   assert.deepEqual(leaps(p),[4]); assert.equal(p[4].wallran,4+20,'a second of it, no more and no less')
-  assert.equal(p[4].vy,jump.up-drop,'up as a jump goes'); assert.ok(p[4].y>last.y)
   p.slice(4).forEach((w,i)=>{
     assert.ok(Math.abs(w.x-(EAST-along(jump.out)*Math.min(i+1,jump.push)))<.002,'out for '+jump.push+' ticks: '+i+' '+w.x)
-    assert.equal(w.z,0); assert.equal(w.vy,Math.max(FALL_SPEED,jump.up-drop*(i+1))); assert.equal(w.wallran,24,'none of it comes back')
+    assert.equal(w.z,0); assert.equal(w.vy,Math.max(FALL_SPEED,fell.vy-drop*(i+1)),'nothing lifts it'); assert.equal(w.wallran,24,'none of it comes back')
+    assert.deepEqual(rideOf(w),{state:0,wall:0,leaps:1})
   })
-  // Out from the face, not the way it was going; then it steers itself again.
-  for (const [mx,mz] of [[-600,800],[-600,-800],[-300,953]]) for (const act of [0,HOLD]) {
-    const q=run(sheer,high,[...repeat(4,STILL),...repeat(9,[mx,mz,act])],{jump})
-    q.slice(4,10).forEach((w,i)=>assert.deepEqual([w.x,w.z],[p[4+i].x,0]))
-    assert.ok(Math.sign(q[10].z)===Math.sign(mz)&&q[10].x<q[9].x)
-  }
-  // Out from each of the four sides alike.
+  // Whatever it is asked for, into the wall as well; then it steers itself again.
+  round((mx,mz,what)=>{
+    for (const act of [0,HOLD]) {
+      const q=run(sheer,high,[...repeat(4,STILL),...repeat(9,[mx,mz,act])],{jump})
+      assert.deepEqual(q.slice(4,10).map(w=>[w.x,w.z,w.wallran]),p.slice(4,10).map(w=>[w.x,w.z,24]),what)
+      assert.ok(Math.abs(q[10].x-q[9].x-mx/1000*walk.STEP)<.002&&Math.abs(q[10].z-mz/1000*walk.STEP)<.002,what)
+    }
+  })
+  // Off a run: up, and across as it goes anyway. Nothing shoves it.
+  const onto=[...repeat(4,ALONG),[0,1000,0],...repeat(12,[0,1000,0])], r=run(line,{...high,z:-6},onto,{jump})
+  assert.deepEqual(leaps(r),[4]); assert.equal(r[4].wallran,24); assert.equal(r[4].vy,jump.up-drop,'up as a jump goes'); assert.ok(r[4].y>r[3].y)
+  r.slice(4).forEach((w,i)=>{
+    assert.ok(w.x===r[3].x&&Math.abs(w.z-r[3].z-walk.STEP*(i+1))<.002,'on along the wall '+i); assert.equal(w.vy,Math.max(FALL_SPEED,jump.up-drop*(i+1)))
+    assert.deepEqual(rideOf(w),{state:0,wall:0,leaps:1}); assert.equal(w.kick,undefined)
+  })
+  round((mx,mz,what)=>{
+    const keys=[...repeat(4,ALONG),...repeat(6,[mx,mz,0])], from={...high,z:-6}, q=run(line,from,keys,{jump}), plain=run(line,from,keys)
+    assert.deepEqual(q.map(w=>[w.x,w.z]),plain.map(w=>[w.x,w.z]),what+': across it is what it was'); assert.deepEqual(leaps(q),[4]); assert.equal(q[4].vy,jump.up-drop)
+  })
+  // On its way up beside a wall it runs, and never leaves slower than it went.
+  assert.equal(run(sheer,{...high,vy:3},[STILL,LET],{jump})[1].vy,jump.up-drop)
+  { const q=run(sheer,{...high,vy:9},[STILL,LET],{jump}); assert.deepEqual([leaps(q),q[1].vy,q[1].wallran],[[],8.5-drop,1],'faster than a leap already: none, for nothing') }
+  // Out from each of the four sides alike, and up each.
   for (const [x,z] of [[1,0],[-1,0],[0,1],[0,-1]]) {
-    const side=(k,j)=>({base:0,spans:k===x&&j===z?[{lo:0,hi:40}]:[]})
-    const q=run(side,{x:x*EAST,z:z*EAST,y:30,vy:-1},[STILL,[-x*700-z*700,-z*700+x*700,0]],{jump})
+    const side=(k,j)=>({base:0,spans:k===x&&(x||j===z)||j===z&&z?[{lo:0,hi:60}]:[]}), from={x:x*EAST,z:z*EAST,y:30,vy:-1}
+    const q=run(side,from,[STILL,[x*700,z*700,0]],{jump}), s=run(side,from,[[z*1000,x*1000,SPRINT],LET],{jump})
     assert.equal(leaps(q).length,1); assert.ok(Math.abs(q[1].x-x*(EAST-.3))<.001&&Math.abs(q[1].z-z*(EAST-.3))<.001,JSON.stringify(q[1]))
-  }
-  // Away is away: not along the wall, nor toward it, nor nowhere. And all it
-  // does then is what letting go did before.
-  for (let a=0; a<360; a+=5) {
-    const input=[Math.round(Math.cos(a*Math.PI/180)*1000),Math.round(Math.sin(a*Math.PI/180)*1000),0], off=Math.cos(a*Math.PI/180)<-.25
-    const keys=[...repeat(4,STILL),input,...repeat(3,STILL)], q=run(sheer,high,keys,{jump}), plain=run(sheer,high,keys)
-    assert.equal(leaps(q).length,off?1:0,a+' degrees')
-    if (!off) assert.deepEqual(q.map(({kick,...w})=>w),plain,a+' degrees: feathering as before')
+    assert.equal(leaps(s).length,1); assert.ok(s[1].x===s[0].x&&s[1].z===s[0].z&&s[1].vy===jump.up-drop)
   }
   // Space has no say in it: let go with the run key held it leaps off nothing,
   // whichever way it goes, and held on as the run key is let go it holds nothing back.
@@ -292,85 +346,100 @@ const used=p=>p.reduce((n,w)=>n+Math.max(0,w.used),0)
     assert.deepEqual(leaps(run(sheer,high,keys,{jump})),[],'Space let go '+mx+' '+mz)
     assert.deepEqual(run(sheer,high,keys,{jump}),run(sheer,high,keys.map(([x,z])=>[x,z,SPRINT]),{jump}))
   }
-  assert.deepEqual(run(sheer,high,[...repeat(4,[0,0,BOTH]),[-1000,0,HOLD],...repeat(12,[0,0,HOLD])],{jump}),p)
-  const feather=Array.from({length:60},(_,i)=>i%4<2?[0,1000,SPRINT]:[0,1000,0]), line=(x)=>({base:0,spans:x===1?[{lo:0,hi:40}]:[]})
-  assert.deepEqual(run(line,{...high,z:-6},feather,{jump}).map(({kick,...w})=>w),run(line,{...high,z:-6},feather),'let go and held again along it')
-  notes.push('a leap off a wall goes '+(jump.out*WALLJUMP.push).toFixed(1)+' cells straight out')
+  assert.deepEqual(run(sheer,high,[...repeat(4,[0,0,BOTH]),...repeat(13,[0,0,HOLD])],{jump}),p)
+  notes.push('a leap off a slide goes '+(jump.out*WALLJUMP.push).toFixed(1)+' cells straight out, one off a run up alone')
 
-  // How much is left: more than a second, by a tick at least.
-  for (const [seconds,ran,is] of [[3,39,1],[3,40,0],[3,41,0],[3,60,0],[1,1,0],[1,20,0],[1.05,1,0],[1.1,1,1],[1.1,2,0]]) {
-    const q=run(sheer,{...high,y:36},[...repeat(ran,STILL),OUT,...repeat(3,LET)],{jump,seconds})
+  // How much is left: more than a second, by a tick at least. A slide and a run cost the same.
+  for (const key of [STILL,ALONG]) for (const [seconds,ran,is] of [[3,39,1],[3,40,0],[3,41,0],[3,60,0],[1,1,0],[1,20,0],[1.05,1,0],[1.1,1,1],[1.1,2,0]]) {
+    const q=run(line,{...high,y:36,z:-7.4},[...repeat(ran,key),LET,...repeat(3,LET)],{jump,seconds})
     assert.equal(leaps(q).length,is,seconds+' s, '+ran+' ticks used'); assert.equal(q.at(-1).wallran,ran+20*is)
+    if (!is) assert.deepEqual(q.map(apart),run(line,{...high,y:36,z:-7.4},[...repeat(ran,key),LET,...repeat(3,LET)],{seconds}).map(apart),'letting go as before')
   }
-  assert.equal(leaps(run(sheer,high,[STILL,OUT],{jump,seconds:0})).length,0)
+  assert.equal(leaps(run(sheer,high,[STILL,LET],{jump,seconds:0})).length,0)
   // Only after a wallrun: not from holding the key in the open, a tap, a jump
   // beside the wall with the key let go before it ran, or a jump off the ground.
   for (const [from,keys] of [[{...high,x:-3},[...repeat(4,STILL),OUT]],[high,[[0,0,JUMP],OUT]],[high,[LET,OUT,OUT]],
     [{x:EAST,y:0},[LEAP,OUT,OUT]],[{x:EAST,y:0},[OUT]]]) assert.deepEqual(leaps(run(sheer,from,keys,{jump})),[],JSON.stringify(keys))
   // Off the ground with one tick of it, it does.
-  assert.deepEqual(leaps(run(sheer,{x:EAST,y:0},[LEAP,STILL,OUT],{jump})),[2])
-  // Once for each: let go the wrong way first and it is gone, and keys held or
-  // let go after a leap do nothing until it has run a wall again.
-  assert.deepEqual(leaps(run(sheer,high,[...repeat(4,STILL),LET,OUT,OUT],{jump})),[])
+  assert.deepEqual(leaps(run(sheer,{x:EAST,y:0},[LEAP,STILL,LET],{jump})),[2])
+  // Once for each: keys held or let go after a leap do nothing until it has run a wall again.
+  assert.deepEqual(leaps(run(sheer,high,[...repeat(4,STILL),LET,OUT,OUT],{jump})),[4])
   assert.deepEqual(leaps(run(sheer,high,[...repeat(4,STILL),OUT,...Array.from({length:20},(_,i)=>i%2?OUT:[-1000,0,SPRINT])],{jump})),[4])
-  const twice=run(sheer,{...high,y:20},[...repeat(4,STILL),OUT,...repeat(5,LET),...repeat(12,[1000,0,SPRINT]),OUT,...repeat(4,OUT)],{jump})
-  assert.deepEqual(leaps(twice),[4,22]); assert.equal(twice.at(-1).wallran,twice.filter(w=>w.used===1).length+40)
-  // Heading out it leaves the wall in a tick, so letting go counts a little later too.
-  assert.deepEqual([1,2,3,4,5].map(n=>leaps(run(sheer,high,[...repeat(4,STILL),...repeat(n,[-1000,0,SPRINT]),OUT],{jump})).length),[1,1,1,0,0])
-  assert.deepEqual([0,1].map(n=>leaps(run(sheer,high,[...repeat(4,STILL),...repeat(n,[-1000,0,SPRINT]),OUT],{jump:{...jump,grace:0}})).length),[1,0])
+  const twice=run(sheer,{...high,y:26},[...repeat(4,STILL),LET,...repeat(5,LET),...repeat(12,[1000,0,SPRINT]),LET,...repeat(4,LET)],{jump})
+  assert.deepEqual(leaps(twice),[4,22]); assert.equal(twice.at(-1).wallran,twice.filter(w=>w.used===1).length+40); assert.equal(rideOf(twice.at(-1)).leaps,2)
+  // A slide it is on its way off already counts a little later too, and so does a run.
+  for (const [key,out] of [[STILL,1],[ALONG,0]]) {
+    const late=(n,jump)=>run(line,{...high,z:-6},[...repeat(4,key),...repeat(n,[-1000,0,SPRINT]),LET],{jump})
+    assert.deepEqual([1,2,3,4,5].map(n=>leaps(late(n,jump)).length),[1,1,1,0,0])
+    assert.deepEqual([0,1].map(n=>leaps(late(n,{...jump,grace:0})).length),[1,0])
+    const q=late(2,jump); assert.equal(Math.abs(q[6].x-q[5].x)>.2,!!out); assert.equal(q[6].vy>0,!out,'by what it did on the wall')
+  }
   // Unless the wall isn't there to leap off any more: past its end, or over its top.
   const post=(x,z)=>({base:0,spans:x===1&&z===0?[{lo:0,hi:40}]:[]})
-  const past=[[-100,1000,SPRINT],[-100,1000,SPRINT],[-100,1000,SPRINT],OUT]
+  const past=[[-100,1000,SPRINT],[-100,1000,SPRINT],[-100,1000,SPRINT],LET]
   assert.equal(leaps(run(post,{...high,z:.7},[STILL,...past],{jump})).length,0); assert.equal(leaps(run(post,{...high,z:0},[STILL,...past],{jump})).length,1)
-  assert.equal(leaps(run(bluff(0,20.1),{x:EAST,y:20,vy:4},[STILL,OUT],{jump})).length,0)
+  assert.equal(leaps(run(bluff(0,20.1),{x:EAST,y:20,vy:4},[STILL,LET],{jump})).length,0)
+  // Or there is no room for it: a ceiling at its head. It only lets go then, for nothing.
+  const roof=x=>({base:0,spans:x===1?[{lo:0,hi:40}]:x===0?[{lo:32,hi:33}]:[]})
+  {
+    const from={x:EAST,z:0,y:quantize(32-BODY-.2),vy:-.5}, keys=[ALONG,LET,LET], q=run(roof,from,keys,{jump})
+    assert.deepEqual(leaps(q),[]); assert.deepEqual(q.map(apart),run(roof,from,keys).map(apart)); assert.equal(rideOf(q.at(-1)).leaps,0)
+    assert.deepEqual(leaps(run(roof,{...from,y:quantize(from.y-1)},keys,{jump})),[1])
+  }
   notes.push('off it once a run, for a second of more than one')
 
-  // Two walls. In a corner: along one of them is away from the other alone.
+  // Two walls. In a corner it goes off the one it is on: the one it pushed
+  // toward, and the same one still when it then pushes toward the other.
   const corner=(x,z)=>({base:0,spans:x===1||z===1?[{lo:0,hi:40}]:[]}), nook={...high,z:EAST}
-  const went=(columns,from,mx,mz,more)=>{ const q=run(columns,from,[STILL,[mx,mz,0]],{jump,...more}); return leaps(q).length?[Math.sign(quantize(q[1].x-q[0].x)),Math.sign(quantize(q[1].z-q[0].z))]:undefined }
-  for (const [mx,mz,to] of [[-1000,0,[-1,0]],[0,-1000,[0,-1]],[-1000,-100,[-1,0]],[-1000,100,undefined],[100,-1000,undefined],
-    [-1000,1,undefined],[1,-1000,undefined],[-1000,400,undefined],[400,-1000,undefined],
-    [-800,-600,[-1,0]],[-600,-800,[0,-1]],[-707,-707,[-1,0]],[707,707,undefined]]) assert.deepEqual(went(corner,nook,mx,mz),to,mx+' '+mz)
-  // Every way out of it, a degree at a time: never with any of it toward either
-  // wall, and then letting go only drops it, for nothing.
-  for (let a=0; a<360; a++) {
-    const [mx,mz]=[Math.round(Math.cos(a*Math.PI/180)*1000),Math.round(Math.sin(a*Math.PI/180)*1000)], keys=[STILL,[mx,mz,0],...repeat(3,LET)]
-    const q=run(corner,nook,keys,{jump}), away=mx<=0&&mz<=0
-    assert.equal(leaps(q).length,away?1:0,'corner '+a)
-    if (!away) assert.deepEqual(q.map(({kick,...w})=>w),run(corner,nook,keys),'corner '+a+': feathering as before')
-  }
-  // Facing each other a cell apart: away from one is toward the other. Two apart it isn't.
+  const went=(columns,from,keys,off=LET)=>{ const n=keys.length, q=run(columns,from,[...keys,off],{jump}); assert.deepEqual(leaps(q),[n]); return [Math.sign(quantize(q[n].x-q[n-1].x)),Math.sign(quantize(q[n].z-q[n-1].z))] }
+  const INTO=[1000,0,SPRINT], ASIDE=[0,1000,SPRINT]
+  round((mx,mz)=>{
+    for (const [keys,to] of [[[STILL],[-1,0]],[[INTO],[-1,0]],[[ASIDE],[0,-1]],[[INTO,ASIDE],[-1,0]],[[ASIDE,INTO,INTO],[0,-1]]])
+      assert.deepEqual(went(corner,nook,keys,[mx,mz,0]),to,JSON.stringify([keys,mx,mz]))
+  })
+  // Facing each other a cell apart: across, off either, as far as there is room.
   const shaft=wide=>x=>({base:0,spans:x===1||x===-wide?[{lo:0,hi:40}]:[]})
-  for (const [x,mx] of [[EAST,-1000],[-EAST,1000],[EAST,1000],[EAST,-300]]) assert.equal(went(shaft(1),{...high,x},mx,mx===-300?954:0),undefined)
-  assert.deepEqual(went(shaft(2),high,-1000,0),[-1,0])
-  // Across and back: it stops at the far wall, runs it and leaps off that.
-  const back=run(shaft(3),high,[...repeat(3,STILL),OUT,...repeat(9,[-1000,0,SPRINT]),...repeat(2,STILL),[1000,0,0],...repeat(4,LET)],{jump})
+  for (const x of [EAST,-EAST]) {
+    assert.deepEqual(went(shaft(1),{...high,x},[STILL]),[-Math.sign(x),0])
+    const q=run(shaft(1),{...high,x},[STILL,...repeat(8,LET)],{jump}); assert.ok(Math.abs(q.at(-1).x+x)<.002&&!q[3].kick,'against the other it ends')
+  }
+  // Across and back: it stops at the far wall, slides down it and leaps off that.
+  const back=run(shaft(3),high,[...repeat(3,STILL),LET,...repeat(9,[-1000,0,SPRINT]),...repeat(2,STILL),LET,...repeat(4,LET)],{jump})
   assert.equal(leaps(back).length,2); assert.ok(back[leaps(back)[1]].x>back[leaps(back)[1]-1].x)
   assert.ok(back.every(w=>w.x>=-2.5+RADIUS-.001)); assert.equal(back.at(-1).wallran,back.filter(w=>w.used===1).length+40)
-  // A wall ahead ends it, and so does the ground, which gives the time back.
-  const stub=run((x)=>({base:0,spans:x===1?[{lo:0,hi:40}]:x===-1?[{lo:32,hi:40}]:x===-2?[{lo:0,hi:40}]:[]}),{...high,y:29},[STILL,...repeat(12,OUT)],{jump})
-  assert.equal(leaps(stub).length,1); assert.ok(stub.findIndex(w=>!w.kick&&w.wallran>1)<8)
-  const down=run(sheer,{x:EAST,y:.2,vy:-1},[STILL,OUT,...repeat(30,LET)],{jump}), ground=down.findIndex(w=>w.vy===0)
-  assert.ok(ground>1&&down.slice(ground).every(w=>w.wallran===0&&!w.kick))
-  const low=run(x=>({base:0,spans:x===1?[{lo:0,hi:40}]:x===0?[]:[{lo:0,hi:1}]}),{x:EAST,y:1.2,vy:-1},[STILL,OUT,...repeat(30,LET)],{jump:{...jump,up:0,push:20}})
-  assert.ok(low.findIndex(w=>w.vy===0)<20&&!low.at(-1).kick&&low.at(-1).x===low.find(w=>w.vy===0).x,'landing ends it')
-  // Somebody in the way: up, not out, for the same price. Somebody clear of it changes nothing.
-  const blocked=run(sheer,{...high,z:.1},[STILL,OUT,...repeat(3,OUT)],{jump,others:[{x:EAST-.7,z:.1,y:28.5,height:8}]})
-  assert.deepEqual(leaps(blocked),[1]); assert.ok(blocked[1].x===EAST&&blocked[1].vy===jump.up-drop&&!blocked[1].kick&&blocked[1].wallran===21,JSON.stringify(blocked[1]))
+  // The ground ends it, and gives the time and the count back.
+  const down=run(sheer,{x:EAST,y:.6,vy:-1},[STILL,...repeat(30,LET)],{jump}), ground=down.findIndex(w=>w.vy===0)
+  assert.ok(ground>1&&rideOf(down[1]).leaps===1&&down.slice(ground).every(w=>w.wallran===0&&!w.kick&&!w.ride))
+  // Somebody in the way of a leap out: none, for nothing. Somebody clear of it changes nothing.
+  const blocked=run(sheer,{...high,z:.1},[STILL,...repeat(4,LET)],{jump,others:[{x:EAST-.7,z:.1,y:28.5,height:8}]})
+  assert.deepEqual(leaps(blocked),[]); assert.ok(blocked.every(w=>w.x===EAST&&w.wallran===1&&w.vy<0)&&!blocked[1].kick,JSON.stringify(blocked[1]))
   assert.deepEqual(run(sheer,high,[STILL,...repeat(8,OUT)],{jump,others:[{x:EAST-1.2,z:2,y:29,height:8}]}),run(sheer,high,[STILL,...repeat(8,OUT)],{jump}))
-  // Wherever they stand it pays once, goes no other way, and never into them.
-  for (const dx of [-.6,-.8,-1,-1.4,-1.9]) for (const dz of [-.7,-.3,0,.2,.65]) for (const y of [27.9,29.5,31.2]) {
-    const at={x:EAST+dx,z:dz,y,height:BODY}, q=run(sheer,high,[STILL,...repeat(9,OUT)],{jump,others:[at]})
-    assert.deepEqual(leaps(q),[1]); assert.ok(q.every(w=>w.z===0||!w.kick),'straight out')
+  // Wherever they stand it pays once or not at all, goes no other way, and never into them.
+  let gone=0
+  for (const key of [STILL,ALONG]) for (const dx of [-.6,-.8,-1,-1.4,-1.9]) for (const dz of [-.7,-.3,0,.2,.65]) for (const y of [26.9,28.5,30.2,32.2]) {
+    const at={x:EAST+dx,z:dz,y,height:BODY}, q=run(line,high,[key,...repeat(9,key===STILL?OUT:LET)],{jump,others:[at]})
+    assert.ok(leaps(q).length<2&&leaps(q).every(i=>i===1)); gone+=leaps(q).length
+    if (key===STILL) assert.ok(q.every(w=>w.z===0||!w.kick),'straight out'); assert.equal(rideOf(q[1]).leaps,leaps(q).length)
     for (const w of q) assert.ok(Math.hypot(w.x-at.x,w.z-at.z)>=2*RADIUS-.001||w.y>=at.y+BODY-.001||w.y+BODY<=at.y+.001,[dx,dz,y,w.x,w.y].join(' '))
   }
+  assert.ok(gone>150&&gone<200,'most of them: '+gone)
   // Crouched too; a game that says nothing has none.
-  assert.equal(leaps(run(sheer,{...high,crouch:true},[[0,0,SPRINT|DUCK],[-1000,0,DUCK]],{jump})).length,1)
+  assert.equal(leaps(run(sheer,{...high,crouch:true},[[0,0,SPRINT|DUCK],[0,0,DUCK]],{jump})).length,1)
   assert.ok(run(sheer,high,[...repeat(4,STILL),...repeat(4,OUT)]).every(w=>w.used<2&&!w.kick))
-  notes.push('off a corner by the wall it leaves the faster, never into one facing it')
+  // The leap out by itself, for whoever lets go of a ladder or a ledge: by the
+  // face's own side, with or without a wallrun of its own, and none without room.
+  {
+    const solid=none, off=d=>walk.pushOff(sheer,EAST,0,20,BODY,d,solid)
+    assert.deepEqual([1,2,3,4].map(off),[KICK*6+2,0,KICK*6+4,KICK*6+3],'into the wall there is no room')
+    for (const seconds of [0,3]) {
+      const q=run(sheer,{...high,kick:off(1)},repeat(9,[1000,0,0]),{seconds})
+      q.slice(0,6).forEach((w,i)=>assert.ok(Math.abs(w.x-(EAST-.3*(i+1)))<.002&&w.vy===-1-drop*(i+1)&&w.wallran===0)); assert.ok(q[7].x>q[5].x)
+    }
+  }
+  notes.push('off the wall it is on in a corner, and only where there is room')
 
   // Both hands free, or none of it: with something drawn the wall is nothing to it.
-  const own=p=>p.map(({used,kick,wallran,...w})=>w), busy=keys=>keys.map(([mx,mz,act])=>[mx,mz,act,false]), free=keys=>keys.map(([mx,mz,act])=>[mx,mz,act,true])
+  const own=p=>p.map(({used,kick,wallran,ride,...w})=>w), busy=keys=>keys.map(([mx,mz,act])=>[mx,mz,act,false]), free=keys=>keys.map(([mx,mz,act])=>[mx,mz,act,true])
   for (const side of [1,-1]) {
     const wall=x=>sheer(x*side), from={...high,x:side*EAST}, out=[-1000*side,0,0], toward=[1000*side,0,SPRINT]
     for (const keys of [[...repeat(12,STILL),out,...repeat(5,LET)],[...repeat(12,toward),out,...repeat(5,LET)]])
@@ -467,7 +536,7 @@ function room({api,client,timer,db,survey}) {
       arm(equipment) { db.npcBody.key.update({...db.npcBody.key.find(row),equipment}) }}
   }
   return {api,db,tabs,tick,now,A:player('A'),B:player('B'),E:npc('ember'),T:npc('tide'),
-    scene:()=>sceneOf(now(),'alpha'),character:c=>characterOf(now(),c.key),used:c=>db.wallrun.key.find(c.key)?.used??0,kick:c=>db.walljump.key.find(c.key)?.kick??0}
+    scene:()=>sceneOf(now(),'alpha'),character:c=>characterOf(now(),c.key),used:c=>db.wallrun.key.find(c.key)?.used??0,kick:c=>db.walljump.key.find(c.key)?.kick??0,ride:c=>db.wallride.key.find(c.key)?.ride??0}
 }
 const on=room(game), {A,B,E,T}=on
 const body=c=>{ const {x,z,y,vy,crouch,grip}=c.body(); return {x,z,y,vy,crouch,grip} }
@@ -569,24 +638,28 @@ notes.push('drawing a weapon or a shield ends a run on the server, for a player 
   assert.deepEqual(r.api.walljumpRulesView(r.tabs.B),[{up:7.5,out:5,push:6,grace:3}])
   assert.deepEqual(r.api.wallrunRulesView(r.tabs.B),[{seconds:3,damper:WALLRUN_DAMPER}])
   tile(r,3,3)
-  const WEST=[-1000,0,0]
-  const off=[LEAP,...repeat(4,STILL),WEST,...repeat(3,WEST),...repeat(4,[-1000,0,SPRINT]),...repeat(30,LET)]
+  // Up beside the wall and let go: a run, so up. Then falling along it and let go: a slide, so out.
+  const off=[LEAP,...repeat(4,STILL),...repeat(9,LET),...repeat(3,STILL),...repeat(30,LET)]
   for (const c of [A,E,T]) c.set(beside)
-  let costs=0, farthest=0
+  const leapt=[], rides=[], told=(c,to)=>r.api.wallrideInMyRoom(r.tabs[to]).filter(o=>o.key===c.key)
   off.forEach((input,i)=>{
-    r.tick(); const was=r.used(A), {x}=A.body()
+    r.tick(); const was=r.used(A), {x,vy}=A.body()
     for (const c of [A,E,T]) alone(r,c,()=>c.walk(...input))
-    assert.deepEqual(body(E),body(A),'tick '+i); assert.deepEqual([r.used(E),r.kick(E)],[r.used(A),r.kick(A)]); assert.deepEqual([r.used(T),r.kick(T)],[0,0])
-    if (r.used(A)>was+1) { costs++; assert.equal(r.used(A),was+20); assert.equal(i,5); assert.ok(Math.abs(x-A.body().x-.25)<.001) }
-    assert.deepEqual(A.kicks(),r.kick(A)?[{kick:r.kick(A)}]:[]); assert.deepEqual(B.kicks(),[],'nobody else is told')
-    farthest=Math.max(farthest,A.body().y)
+    assert.deepEqual(body(E),body(A),'tick '+i); assert.deepEqual([r.used(E),r.kick(E),r.ride(E)],[r.used(A),r.kick(A),r.ride(A)]); assert.deepEqual([r.used(T),r.kick(T),r.ride(T)],[0,0,0])
+    if (r.used(A)>was+1) { assert.equal(r.used(A),was+20); leapt.push([i,Math.round((x-A.body().x)*100)/100,A.body().vy>vy]) }
+    assert.deepEqual(A.kicks(),r.kick(A)?[{kick:r.kick(A)}]:[]); assert.deepEqual(B.kicks(),[],'nobody else is told of its kick')
+    // Everybody in the room sees what each does on a wall, players and NPCs alike.
+    const {state,wall,leaps}=rideOf({ride:r.ride(A)}); rides.push(state)
+    for (const c of [A,E]) for (const to of ['A','B']) assert.deepEqual(told(c,to),r.ride(A)?[{key:c.key,ride:state,wall,leaps}]:[])
   })
-  assert.equal(costs,1); assert.ok(farthest>2.2); assert.deepEqual([r.used(A),r.kick(A),A.body().vy],[0,0,0],'all of it back on the ground')
-  assert.deepEqual([...r.db.walljump.iter()],[])
+  assert.deepEqual(leapt,[[5,0,true],[17,.25,false]]); assert.deepEqual([RUN,SLIDE].map(n=>rides.filter(s=>s===n).length),[4,3])
+  assert.deepEqual([r.used(A),r.kick(A),r.ride(A),A.body().vy],[0,0,0,0],'all of it back on the ground')
+  assert.deepEqual([[...r.db.walljump.iter()],[...r.db.wallride.iter()]],[[],[]])
+  const WEST=[-1000,0,0]
   // Mid-leap: gone when it leaves, or is put somewhere.
-  const leap=c=>{ c.set(beside); for (const input of off.slice(0,7)) { r.tick(); alone(r,c,()=>c.walk(...input)) } }
-  leap(A); assert.ok(r.kick(A)%KICK); r.tick(); r.api.playHere(A.open(),{roomId:'alpha'}); assert.deepEqual([r.kick(A),r.used(A)],[0,0])
-  leap(A); A.leave(); assert.deepEqual([r.kick(A),r.used(A)],[0,0]); r.tick(); r.api.joinRoom(A.open(),{roomId:'alpha',intent:'resume'}); assert.deepEqual(A.kicks(),[])
+  const leap=c=>{ c.set(beside); for (const input of off.slice(0,19)) { r.tick(); alone(r,c,()=>c.walk(...input)) } }
+  leap(A); assert.ok(r.kick(A)%KICK&&r.ride(A)); r.tick(); r.api.playHere(A.open(),{roomId:'alpha'}); assert.deepEqual([r.kick(A),r.used(A),r.ride(A)],[0,0,0])
+  leap(A); A.leave(); assert.deepEqual([r.kick(A),r.used(A),r.ride(A)],[0,0,0]); r.tick(); r.api.joinRoom(A.open(),{roomId:'alpha',intent:'resume'}); assert.deepEqual(A.kicks(),[])
   // With a weapon drawn on the way there is no leap, for either.
   for (const c of [A,E]) {
     c.set(beside); for (const input of off.slice(0,5)) { r.tick(); alone(r,c,()=>c.walk(...input)) }

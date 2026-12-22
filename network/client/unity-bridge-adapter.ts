@@ -106,6 +106,7 @@ type Session = {
   sprintSkills?: SubscriptionHandle;
   wallrun?: SubscriptionHandle;
   walljump?: SubscriptionHandle;
+  wallride?: SubscriptionHandle;
   // Optional too: a world server from before distant land has no such views.
   land?: SubscriptionHandle;
   landSent?: Set<string>;
@@ -151,6 +152,7 @@ type Session = {
   sprintSkillsWatched?: boolean;
   wallrunWatched?: boolean;
   walljumpWatched?: boolean;
+  wallrideWatched?: boolean;
   live: () => boolean;
   identity: string;
   ready?: (kind: 'movement' | 'action') => boolean;
@@ -201,12 +203,14 @@ function emitMotion(session: Session) {
   queueMicrotask(() => {
     session.motionQueued = false;
     if (!session.live()) return;
+    const rides = ridesIn(session);
     const rows = [...session.connection.db.motionInMyRoom.iter()].map(row => ({
       identity: identityText(row.identity), roomId: row.roomId, x: row.x, z: row.z,
       y: row.y ?? 0, sequence: row.sequence, jump: row.jump,
       vy: row.vy ?? 0, crouch: row.crouch ?? false, grip: row.grip ?? 0,
       wallran: identityText(row.identity) === session.identity ? wallran(session) : 0,
       kick: identityText(row.identity) === session.identity ? kicked(session) : 0,
+      ...rides('player:' + identityText(row.identity)),
       ...identityText(row.identity) === session.identity ? rushed(session) : { pace: 0, way: 0 },
     }));
     session.callbacks.onMotion?.({ roomId: session.roomId, rows });
@@ -737,6 +741,45 @@ function subscribeWalljump(session: Session, current: () => boolean) {
   } catch { session.walljump = undefined; }
 }
 
+// What each character in the room does on a wall (wallride_in_my_room), by its
+// key, which goes into its motion row: ride 0 none, 1 running or 2 sliding,
+// rideWall the way to the wall, 1 to 4 for +x, -x, +z and -z, and leaps, which
+// goes up with every leap off one until it stands on the ground again. All 0 from
+// an older server.
+type WallrideTable = WallrunTable<{ key: string; ride: number; wall: number; leaps: number }> & { onUpdate?(f: () => void): void };
+const wallrideTable = (session: Session) => (session.connection.db as unknown as { wallrideInMyRoom?: WallrideTable }).wallrideInMyRoom;
+function ridesIn(session: Session) {
+  const rows = new Map([...(session.wallride && wallrideTable(session)?.iter() || [])].map(r => [r.key, r]));
+  return (key: string) => { const r = rows.get(key); return { ride: r?.ride ?? 0, rideWall: r?.wall ?? 0, leaps: r?.leaps ?? 0 }; };
+}
+
+function unsubscribeWallride(session?: Session) {
+  const handle = session?.wallride;
+  if (!session || !handle) return;
+  session.wallride = undefined;
+  try { if (!handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
+}
+
+function subscribeWallride(session: Session, current: () => boolean) {
+  unsubscribeWallride(session);
+  const table = wallrideTable(session);
+  if (!table) return;
+  const moved = () => { emitMotion(session); emitNpcs(session); };
+  try {
+    session.wallride = session.connection.subscriptionBuilder()
+      .onApplied(() => {
+        if (!current()) return;
+        if (!session.wallrideWatched) {
+          session.wallrideWatched = true;
+          table.onInsert(moved); table.onDelete(moved); table.onUpdate?.(moved);
+        }
+        moved();
+      })
+      .onError(() => { /* older world server: nobody says what they do on a wall */ })
+      .subscribe(['SELECT * FROM wallride_in_my_room']);
+  } catch { session.wallride = undefined; }
+}
+
 // Distant land (network/world/horizon.ts): two sender-scoped views that change
 // together. A square never changes, so each is sent to the page once while it
 // stays in view, and a whole new view goes over a few animation frames.
@@ -1035,6 +1078,7 @@ function emitNpcs(session: Session) {
     session.npcsQueued = false;
     const table = session.connection.db.npcsInMyRoom;
     if (!session.live() || !table) return;
+    const rides = ridesIn(session);
     const motion = new Map([...(session.npcMotion && npcMotionTable(session)?.iter() || [])].map(m => [m.key, m]));
     const moves = new Map([...(session.npcMoves && npcMovesTable(session)?.iter() || [])].map(m => [m.key, m]));
     const rows = [...table.iter()].map(row => {
@@ -1045,6 +1089,7 @@ function emitNpcs(session: Session) {
         walks: !!m, px: m?.x ?? 0, pz: m?.z ?? 0, y: m?.y ?? 0, fx: m?.fx ?? 0, fz: m?.fz ?? 0,
         faction: m?.faction ?? '', foe: m?.foe ?? '',
         vy: how?.vy ?? 0, crouch: how?.crouch ?? false, grip: how?.grip ?? 0,
+        ...rides('npc:' + row.key),
       };
     });
     session.callbacks.onNpcs?.({ roomId: session.roomId, rows });
@@ -1295,7 +1340,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       active.delete(key);
       const session = sessions.get(key);
       sessions.delete(key);
-      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); unsubscribeAttacks(session); unsubscribeTimings(session); unsubscribeSprint(session); unsubscribeSprintSkills(session); unsubscribeWallrun(session); unsubscribeWalljump(session); unsubscribeLand(session); unsubscribeDistantWorks(session); unsubscribeTowns(session); session?.subscription?.unsubscribe(); }
+      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); unsubscribeAttacks(session); unsubscribeTimings(session); unsubscribeSprint(session); unsubscribeSprintSkills(session); unsubscribeWallrun(session); unsubscribeWalljump(session); unsubscribeWallride(session); unsubscribeLand(session); unsubscribeDistantWorks(session); unsubscribeTowns(session); session?.subscription?.unsubscribe(); }
       finally { socket?.disconnect(); }
     }
     active.set(key, stop);
@@ -1426,6 +1471,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       unsubscribeSprintSkills(session);
       unsubscribeWallrun(session);
       unsubscribeWalljump(session);
+      unsubscribeWallride(session);
       unsubscribeLand(session); unsubscribeDistantWorks(session);
       unsubscribeTowns(session);
       session.subscription?.unsubscribe();
@@ -1451,6 +1497,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       subscribeSprintSkills(session, current);
       subscribeWallrun(session, current);
       subscribeWalljump(session, current);
+      subscribeWallride(session, current);
       subscribeLand(session, current);
       subscribeDistantWorks(session, current);
       subscribeTowns(session, current);

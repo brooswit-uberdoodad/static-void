@@ -26,7 +26,7 @@ namespace StaticVoid
         }
 
         /// A character now. x to grip are its row's, or the prediction's; walls
-        /// those it wallruns on (StaticVoidWalk.Walls), 0 for none. feet and
+        /// those it wallruns on, the bit 1 << d for each way d, 0 for none. feet and
         /// forward are where it is drawn and faces, in the world's own space.
         /// able: alive and on its feet, with nothing in its hands.
         public struct Body

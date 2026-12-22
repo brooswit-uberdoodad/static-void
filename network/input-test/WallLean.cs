@@ -52,14 +52,15 @@ partial class Dispatch
         Lean(uri, " a weapon drawn, a wall on the left", west, -side, 0, 0, 0, drawn: true);
 
         // Held, let go, held again, and used up: it follows, with no jump on screen.
-        LeanStart(east, side, 0, 0, 20, 4, 25, 0, 3);
+        // It is let go in the last second, which has no leap in it, to stay near the wall.
+        LeanStart(east, side, 0, 0, 20, 4, 41, 0, 3);
         Input.held.Add(KeyCode.LeftShift);
         float worst = 0, before = 0;
         Action<int> frames = n => { for (int i = 0; i < n; i++) { LeanFrame(); worst = Math.Max(worst, Math.Abs(lean.Roll - before)); before = lean.Roll; } };
         frames(30); float on = lean.Roll;
         Input.held.Remove(KeyCode.LeftShift); frames(30); float off = lean.Roll;
         Input.held.Add(KeyCode.LeftShift); frames(18); float again = lean.Roll;
-        frames(120);
+        frames(75);
         Check(uri + " comes and goes with the held Shift", on > most * .9f && off < most * .1f && again > most * .6f, on + " " + off + " " + again);
         Check(uri + " goes when the time is used up", Used() == 60 && lean.Roll == 0, "used=" + Used() + " roll=" + lean.Roll);
         Check(uri + " never more than a degree and a half in a frame", worst < 1.5f, "most=" + worst);
@@ -144,6 +145,7 @@ partial class Dispatch
         if (!player.session.IsConnected) return;
         var frame = Row(player.session, Field("x"), Field("z"), (uint)typeof(StaticVoidFirstPerson).GetField("nextSequence", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(player) - 1, 1);
         frame.rows[1].y = Field("y"); frame.rows[1].vy = Field("vy"); frame.rows[1].wallran = Used(); frame.rows[1].kick = Kick();
+        frame.rows[1].ride = StaticVoidWalk.RideState(Whole("ride")); frame.rows[1].rideWall = StaticVoidWalk.RideWall(Whole("ride")); frame.rows[1].leaps = StaticVoidWalk.RideLeaps(Whole("ride"));
         frame.rows[1].grip = Whole("grip"); frame.rows[1].crouch = Whole("crouch") != 0;
         player.session.ApplyMotion(frame);
     }

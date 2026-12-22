@@ -20,7 +20,7 @@
 // are given in doesn't matter.
 //
 // Pure: no tables. The dead are nobody's obstacle, so callers leave them out.
-import {BODY, DUCK, HOLD, INPUT_SCALE, KICK, RADIUS, SPENT, SPRINT, SPRINT_MAX, STAY, STEP, TICK_SECONDS, CROUCH_STEP, cellOf, clinging, heightOf, quantize, reseat, stand,
+import {BODY, DUCK, HOLD, INPUT_SCALE, RADIUS, SPENT, SPRINT, SPRINT_MAX, STAY, STEP, TICK_SECONDS, CROUCH_STEP, cellOf, clinging, heightOf, leaping, quantize, reseat, stand, unridden,
   type Columns, type Walker} from './walk';
 
 /** How near two bodies may stand, centre to centre. */
@@ -96,7 +96,7 @@ export function among(w:Walker, mx:number, mz:number, act:number, step:(mx:numbe
   const speed = w.crouch || (act & DUCK) ? CROUCH_STEP : (act & SPRINT) && sprint > 0 ? sprint : STEP;
   const first = step(mx, mz, act);
   // On a leap off a wall (walk.ts Walljump), which goes its own way.
-  const flung = ((first.kick ?? 0) % KICK || (w.kick ?? 0) % KICK) > 0;
+  const flung = (leaping(first.kick) || leaping(w.kick)) > 0;
   // Nobody within a tick of here: most ticks end so.
   const reach = CLEAR + Math.max(speed, flung ? SPRINT_MAX * TICK_SECONDS : STEP) + 4 * GAP;
   const near = others.map(o => ({o, d:(w.x - o.x) * (w.x - o.x) + (w.z - o.z) * (w.z - o.z)})).filter(n => n.d < reach * reach)
@@ -131,6 +131,7 @@ export function among(w:Walker, mx:number, mz:number, act:number, step:(mx:numbe
     // It never got to the ground under them, so it has no wallrun time back.
     const ran = Math.max(n.wallran ?? 0, w.wallran ?? 0);
     if (ran > 0) held.wallran = ran;
+    if ((n.ride ?? 0) < unridden(w.ride)) held.ride = unridden(w.ride);
     return held.y > n.y && meets(held) < 0 ? held : undefined;
   };
   const ended = settled(first);
@@ -148,7 +149,7 @@ export function among(w:Walker, mx:number, mz:number, act:number, step:(mx:numbe
   const take = () => step(Math.floor(dx / speed * INPUT_SCALE + 0.5), Math.floor(dz / speed * INPUT_SCALE + 0.5), act);
   if (ended) return settled(take()) ?? ended;
   // Up to whoever is first in the way and round them; then round a second one.
-  // A leap isn't turned: it goes up from where it is.
+  // A leap isn't turned: it hangs in the air where it is.
   let hit = near[meets(first)].o;
   for (let turn = flung ? 2 : 0; turn < 2; turn++) {
     [dx, dz] = round(hit, w, dx, dz);
@@ -165,7 +166,9 @@ export function among(w:Walker, mx:number, mz:number, act:number, step:(mx:numbe
     const low = settled(stay(act | DUCK));
     if (low) return low;
   }
-  const grip = w.grip ?? 0, {kick:_, ...kept} = w;
+  // It is on no wall while it is.
+  const grip = w.grip ?? 0, {kick:_, ride, ...kept} = w as Walker;
+  if (unridden(ride) > 0) (kept as Walker).ride = unridden(ride);
   // A ledge or a ladder with somebody on it: wait for them with the hands
   // kept, for as long as they are asked to hold.
   if (clinging(grip) && !(act & HOLD)) return {...kept, vy:FALLING, grip:SPENT};
