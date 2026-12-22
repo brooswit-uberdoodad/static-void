@@ -65,6 +65,10 @@ namespace StaticVoid
         void OnEnable()
         {
             if (session == null) return;
+            // Loaded now: a browser decodes a clip only once it is asked for,
+            // too late for the first swing.
+            foreach (var sound in table.sounds ?? System.Array.Empty<CombatSoundTable.Sound>())
+                foreach (var path in sound?.clips ?? System.Array.Empty<string>()) Clip(path);
             events = new CombatEvents();
             events.Happened += Happened;
             // What already stands in the room is over.
