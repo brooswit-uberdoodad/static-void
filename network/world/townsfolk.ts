@@ -536,7 +536,8 @@ export function townsfolk(h: Hooks) {
     const t: Turn = {ctx, roomId, now, seed, scene, ground: {columns: scene.columns, solid: scene.solid}, here: townsIn(ctx, roomId, seed), people,
       watchers: people.filter(c => c.kind === 'player'), folk: alive, spent: {looked: 0}, opened: false, foes: new Map(), works: new Map(), watch: new Map()};
     for (const town of ready) manage(t, town);
-    for (const f of due) act(t, f);
+    // The town may just have called them out or home: go by what stands now.
+    for (const {key} of due) { const f = ctx.db.folk.key.find(key); if (f) act(t, f); }
   }
 
   /** Once a second: what the town as a whole does next. */
