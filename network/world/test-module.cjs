@@ -75,6 +75,16 @@ module.exports = function testModule(out) {
       {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText)(id=>{
       throw Error('sweep.ts imports '+id)},sweep)
   }
+  // projectile.ts imports nothing either. A build from before the shared
+  // projectile lifecycle has none.
+  const projectileTs=path.join(out,'src/projectile.ts')
+  let projectile
+  if(fs.existsSync(projectileTs)){
+    projectile={}
+    new Function('require','exports',ts.transpileModule(fs.readFileSync(projectileTs,'utf8'),
+      {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText)(id=>{
+      throw Error('projectile.ts imports '+id)},projectile)
+  }
   // ctx.random: the next queued number, or 0.99 (no reaction under any odds
   // that leave room for none) once the queue is empty. Tests push their rolls.
   const rolls=[]
@@ -92,6 +102,7 @@ module.exports = function testModule(out) {
     if(id==='./arrow'&&arrow)return arrow
     if(id==='./impact'&&impact)return impact
     if(id==='./sweep'&&sweep)return sweep
+    if(id==='./projectile'&&projectile)return projectile
     assert.equal(id,'./survey')
     return survey
   },api)
@@ -109,5 +120,5 @@ module.exports = function testModule(out) {
   const databaseIdentity={isEqual:id=>id===databaseIdentity}
   const timer=micros=>({db,from,random,sender:databaseIdentity,databaseIdentity,connectionId:null,
     timestamp:{microsSinceUnixEpoch:micros}})
-  return {api, client, timer, db, survey, rules, walk, items, arrow, impact, sweep, rolls}
+  return {api, client, timer, db, survey, rules, walk, items, arrow, impact, sweep, projectile, rolls}
 }

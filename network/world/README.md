@@ -61,6 +61,35 @@ chunks loaded around the room's players.
   past its stop. `NODE_PATH="$STATIC_VOID_SDK_ROOT" node
   network/world/arrow.test.cjs` tests the flight, and `shooting.test.cjs` runs
   the reducers with `fixtures/archery-rules.ts`.
+* Every server projectile, an arrow or a melee crescent, runs one lifecycle
+  (`projectile.ts`): a launch descriptor, then each tick of the room's shot
+  clock advances it, takes what it meets in order, and stops it or lets it
+  expire, while its rows replicate and are cleared away. What is shared
+  lives in one place: `launchShot` writes the projectile row clients draw and
+  the server's flight row and starts the room's clock; `advance` meets each
+  target at most once per shot, asks the game about each contact in order,
+  stops the shot on its `pierce + 1`th counted contact at that moment
+  (a contact the game passes through, such as a friendly NPC for a
+  crescent, counts for nothing and is never asked about again), and
+  otherwise takes the kind's own stop; `expired` says when a stopped shot
+  goes (3 s stuck, 0.3 s otherwise), and `forgetShot` clears every row of
+  it. A kind is an entry in `shotKinds` (`index.ts`) with three parts:
+  its shape strategy, which says what the shot meets between where the last
+  tick left it and now, in the order it meets them, and where it stops by
+  itself (the arrow's straight or falling path through `arrow.ts` `fly`,
+  stuck in geometry; the crescent's expanding arc front through `sweep.ts`
+  `crescentLeg`, ending at its reach or a wall); its contact handling, which
+  applies the game's damage, reactions, blocking and attribution and says
+  whether the contact counts; and any row of its own (the crescent row),
+  cleared with the shot. To add a kind: call `launchShot` with its
+  descriptor (and insert its own row with the id it returns), then add a
+  `ShotKind` whose `turn` claims its shots and returns `shape`, `resolve`
+  and, if it reports anything when it stops, `stopped`, plus `forget` for
+  its own row. The first kind whose `turn` claims a shot flies it, and the
+  arrow claims the rest, so put a new kind before it. It needs no new table
+  for flight, Pierce or cleanup, and no change to what clients receive.
+  `projectile.test.cjs` checks the lifecycle on its own, then an arrow and
+  a crescent flying side by side in one room.
 * While a live creature has a live player, a scheduled turn runs every
   `turnMicros`: one counter against the last player who hit it, or one
   cardinal step from `entityStep`. A creature in a hit reaction skips its turns.

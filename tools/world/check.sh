@@ -45,6 +45,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/reactions.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/sweep.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/swings.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/crescent.test.cjs
+# The shared projectile lifecycle on its own, then arrows and crescents in one room.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/projectile.test.cjs
 # Melee blocking: front strikes into a raised shield, guard breaks on a reaction.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/block.test.cjs
 # Telegraphed melee: one press, per-weapon timing, buffering, held repeats, cancels, sides, the creature's tell.

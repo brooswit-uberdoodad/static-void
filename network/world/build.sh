@@ -35,7 +35,7 @@ timeout -k 2 60 bwrap --unshare-net --unshare-pid --die-with-parent --clearenv \
  SPACETIMEDB_SCHEMA_EXTRACTOR=/extractor /cli --root-dir /tmp/cli generate --lang typescript --js-path /work/dist/bundle.js --out-dir /work/client
  cp observe.txt client/observe.ts
  cp observeV1.txt client/observeV1.ts
- node node_modules/typescript/bin/tsc --skipLibCheck --strict --target es2020 --module commonjs --outDir /work/check src/survey.ts src/walk.ts src/items.ts src/arrow.ts src/impact.ts src/sweep.ts
+ node node_modules/typescript/bin/tsc --skipLibCheck --strict --target es2020 --module commonjs --outDir /work/check src/survey.ts src/walk.ts src/items.ts src/arrow.ts src/impact.ts src/sweep.ts src/projectile.ts
  node -e "require(\"/work/check/survey.js\")"
  node node_modules/typescript/bin/tsc --skipLibCheck --strict --target es2020 --module es2020 --moduleResolution bundler --outDir /work/js client/observe.ts client/observeV1.ts'
 sha256sum "$out/dist/bundle.js"
