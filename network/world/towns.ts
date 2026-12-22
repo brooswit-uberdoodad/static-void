@@ -236,6 +236,9 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
     fail('folk needs a start of 0..30, hands of 1 to all its workers, near of 1..400 cells and idle of 1..30');
   if (folk?.relief !== undefined && typeof folk.relief !== 'boolean') fail('folk relief must be true or false');
   if (folk?.meals !== undefined && !whole(folk.meals, 3, 100)) fail('folk meals must be 3 to 100');
+  if (folk?.wages !== undefined && !whole(folk.wages, 1, 30)) fail('folk wages must be 1 to 30');
+  if (folk?.digs !== undefined && typeof folk.digs !== 'boolean') fail('folk digs must be true or false');
+  if (folk?.quiet !== undefined && !whole(folk.quiet, 1, 100)) fail('folk quiet must be 1 to 100 cells');
   // They wait in the middle of the town: a job out of hearing from there would never be anybody's.
   if (folk && folk.near < def.size * [...sizes][0]) fail('folk near must be at least ' + def.size * [...sizes][0] + ' cells, to hear across the town');
   if (def.deposits !== undefined) {

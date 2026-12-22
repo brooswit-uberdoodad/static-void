@@ -81,9 +81,20 @@ export interface FolkDef {
   hands: number;         // while there are fewer workers than this, nobody takes any other job
   near: number;          // how far off a building's jobs are heard of, in cells, straight over
   idle: number;          // no more are raised while so many are without a job
-  /** How many people's food a town lays by while its fields bear, 3 or more. Without it a town keeps enough for the next
-   * two or three, and one whose workers are killed soon has nobody to raise. */
+  /** How many people's food a town lays by while its fields bear, 3 or more, and half that while fewer than
+   * `hands` of them work. Without it a town keeps enough for the next two or three, and one whose workers are killed soon
+   * has nobody to raise. */
   meals?: number;
+  /** How many workers' pay a town keeps by, 1 if not said: nothing is built with it, no ground bought, and none of it goes
+   * to war, so that it can take on others for those who fall together. A town that says it raises no more than one beyond
+   * those it can pay, and earns the pay of the next worker it can't do without before it repairs. */
+  wages?: number;
+  /** Nobody is raised, comes out or is taken on to work while a foe is this near the building's door, in cells. Who was on
+   * the way has eaten, and waits. Without it a home goes on sending them out, and the food goes with them. */
+  quiet?: number;
+  /** With nobody at work and too little gold in all the town to pay the first who would be, those without a job dig for it
+   * themselves and bring it home. Without it such a town has people and nothing for them to do, for good. */
+  digs?: boolean;
   /** An emergency: a town with nobody left raises one more even with nothing to feed them, and one with fewer than half its
    * hands takes a worker on for less than their price. Off unless a pack says so: then nobody ever comes without the food for them,
    * and a town that has lost everybody and what it kept by is gone. */

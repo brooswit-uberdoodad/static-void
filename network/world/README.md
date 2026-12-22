@@ -1527,9 +1527,19 @@ A pack turns this on with `folk`. Without it towns feed and train their people a
 - `folk.start` is how many are there on the first day, `hands` how many workers come before
   any other job, `idle` how many may be without a job before no more are raised. `near` is
   how far a job is heard of, and must reach across the town.
-- `folk.meals` is how many people's food a town lays by while its fields bear, 3 to 100.
+- `folk.meals` is how many people's food a town lays by while its fields bear, 3 to 100, and
+  half that while fewer than `hands` of them work.
   Without it a town stops at what the next two or three eat, and one whose workers are killed
   soon has nobody to pick and nothing to raise anybody with. Give a pack with raids more.
+- `folk.quiet` keeps people in while a foe is that near the door, 1 to 100 cells: nobody is
+  raised there, comes out, or is taken on to work. Who was on the way has eaten and waits.
+  Without it homes go on sending people out to raiders at the door, and all the food with them.
+- `folk.wages` is how many workers' pay building, ground and war leave alone, 1 to 30, and 1
+  if not said. It is there for whoever comes after a raid. A town that says it also raises no
+  more than one beyond those it can pay, and digs for its next worker's pay before it repairs.
+- `folk.digs`: with nobody at work and too little gold in the town to pay the first who would
+  be, those without a job dig for that pay and carry it home. Nobody works for nothing. Without
+  it a town that has people and no gold stays like that for good.
 - `start` may name any resource, and a price may name any that a town can come by: gold,
   wood, food where some grows, and what it starts with. `food` caps are for packs without `folk`.
 - `places` on a unit says how many may hold that job for each such building.
@@ -1558,7 +1568,9 @@ wooden-clubbed militia. Then each loses a worker, its farms with all its food, a
 its own way back. Last, everybody goes and all it had: it stays gone, and with `relief` it comes back. `towns-homes.test.cjs` holds a job to one
 payment and a field to what has grown, and sees that only soldiers raid.
 `towns-meals.test.cjs` empties a town with bare fields: it raises as many as it had laid by food for.
-In all three, every tick accounts for all seven resources. `towns-upgrade.test.cjs` turns
+`towns-beset.test.cjs` puts raiders at the doors of an empty one: it spends nothing and nobody comes
+out until they are gone, and then it is worked again, also with not a coin left.
+In all four, every tick accounts for all seven resources. `towns-upgrade.test.cjs` turns
 homes and jobs on in saved towns.
 
 #### Stone, ore, gems and metal
