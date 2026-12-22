@@ -32,6 +32,7 @@ interface Role {
   fights: boolean;       // goes after foes, and is one of those who hold the town
   raids: boolean;        // goes out to a rival; who fights as well counts towards the size of a raid
   mends: boolean;        // sees to the hurt
+  rounds?: boolean;      // goes round the town while there is nothing else (guards.ts)
   purse: 'town' | 'war'; // whose stock pays for them: what is put by for soldiers, or the rest
   takes?: readonly Resource[]; // what learning it always costs some of (noJob)
   spares?: readonly Resource[]; // and what it never does
@@ -39,7 +40,7 @@ interface Role {
 export const ROLES = {
   folk: {works: false, fights: false, raids: false, mends: false, purse: 'town'},
   worker: {works: true, fights: false, raids: false, mends: false, purse: 'town'},
-  guard: {works: false, fights: true, raids: false, mends: false, purse: 'war', takes: ['gold', 'metal']},
+  guard: {works: false, fights: true, raids: false, mends: false, rounds: true, purse: 'war', takes: ['gold', 'metal']},
   militia: {works: false, fights: true, raids: false, mends: false, purse: 'war', takes: ['gold', 'wood'], spares: ['metal']},
   soldier: {works: false, fights: true, raids: true, mends: false, purse: 'war', takes: ['gold', 'metal']},
   healer: {works: false, fights: false, raids: true, mends: true, purse: 'war'}
@@ -48,6 +49,15 @@ export type JobRole = keyof typeof ROLES;
 export const isRole = (r: unknown): r is JobRole => typeof r === 'string' && Object.prototype.hasOwnProperty.call(ROLES, r);
 /** Neither a worker nor without a job: whoever is paid from what was put by for soldiers. */
 export const inArms = (r: JobRole): boolean => ROLES[r].purse === 'war';
+
+/** Goes after foes. */
+export const fights = (r: JobRole): boolean => ROLES[r].fights;
+/** Fights, and stays at home to do it: what guards.ts is about. */
+export const holds = (r: JobRole): boolean => fights(r) && !ROLES[r].raids;
+/** Goes the rounds of the town. */
+export const patrols = (r: JobRole): boolean => !!(ROLES[r] as Role).rounds;
+/** Has a use for what a smith makes: not those who never cost any metal. */
+export const smithed = (r: JobRole): boolean => !ROLES[r].works && !(ROLES[r] as Role).spares?.includes('metal');
 
 /** What a unit says of its job. */
 export interface Job {
