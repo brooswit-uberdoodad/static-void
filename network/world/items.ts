@@ -177,7 +177,7 @@ export function hands(defs: Defs, carried: readonly Held[], stance: Stance) {
   return {
     main, off, twoHanded,
     // Holstered weapons stay equipped but leave both hands free for ledges,
-    // mantling and climbing. An empty kit leaves them free too.
+    // mantling, climbing and wallrunning. An empty kit leaves them free too.
     handsFree: !stance.drawn || empty,
     // The name primaryAction sees: only a drawn main-hand weapon counts.
     equipment: stance.drawn && mainDef

@@ -159,8 +159,8 @@ namespace StaticVoid
             return false;
         }
 
-        /// Whether this player's hands are free for ledges, mantling and
-        /// climbing: true with nothing drawn, or with no item stance at all.
+        /// Whether this player's hands are free for ledges, mantling,
+        /// climbing and wallrunning: true with nothing drawn, or with no item stance at all.
         public bool HandsFree => !TryStance(state.Identity, out var mine) || mine.handsFree;
 
         /// Whether this player has a blocking item raised.

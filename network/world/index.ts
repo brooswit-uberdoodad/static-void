@@ -665,8 +665,8 @@ function refreshStance(ctx:Context, identity:Player['identity'], roomId:string, 
   if (old) ctx.db.stance.identity.update(value); else ctx.db.stance.insert(value);
 }
 
-// Whether a player's hands are free for ledges, mantling and climbing: true
-// unless a weapon kit with something in it is drawn. A player without a
+// Whether a player's hands are free for ledges, mantling, climbing and
+// wallrunning: true unless a weapon kit with something in it is drawn. A player without a
 // stance row (no items in this game) always has free hands.
 function handsFree(ctx:Context, identity:Player['identity']):boolean {
   return ctx.db.stance.identity.find(identity)?.handsFree ?? true;

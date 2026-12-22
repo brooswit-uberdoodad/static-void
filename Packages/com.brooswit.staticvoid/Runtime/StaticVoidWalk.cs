@@ -692,8 +692,8 @@ namespace StaticVoid
         }
 
         /// Wallrunning (walk.ts): in the air with jump held beside a wall, a
-        /// character with time left rises under half gravity and falls with the
-        /// damper on. Each such tick uses one of its ticks; standing on ground
+        /// character with free hands and time left rises under half gravity and
+        /// falls with the damper on. Busy hands end it, and the chance to leap. Each such tick uses one of its ticks; standing on ground
         /// that holds it gives them all back.
         public const double WallrunReach = 1.0 / 16;
         public static int WallrunTicks(double seconds) { return (int)Math.Floor(seconds / TickSeconds + .5); }
@@ -882,6 +882,7 @@ namespace StaticVoid
             }
             // Jump let go after a wallrun: a leap off the wall, or one that goes on.
             var way = kicked % Kick;
+            if (!hands && way == 0) kicked = 0;
             if (kicked != 0 && way == 0 && (act & Hold) == 0 && wallrun.Ticks - wallran > WalljumpTicks)
             {
                 way = Leaps(columns, x, z, y, h, mx, mz, wallrun.Wall);
@@ -934,7 +935,7 @@ namespace StaticVoid
             // What is left of the leap, or of the time to let go in.
             kicked = way != 0 || ((act & Hold) != 0 && kicked % Kick == 0) ? Math.Max(0, kicked - Kick) : 0;
             if (kicked < Kick) kicked = 0;
-            if (wallrun != null && falling && (act & Hold) != 0 && wallran < wallrun.Ticks && Flanked(columns, x, z, y, h, wallrun.Wall))
+            if (wallrun != null && hands && falling && (act & Hold) != 0 && wallran < wallrun.Ticks && Flanked(columns, x, z, y, h, wallrun.Wall))
             {
                 wallran++;
                 if (wallrun.LeapPush > 0) kicked = Kick * (1 + wallrun.LeapGrace);

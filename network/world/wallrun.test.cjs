@@ -3,10 +3,12 @@
 // way up and the damper on the way down, jump let go and held again, a wall
 // lost and found, what is a wall at the body's own height, and what gives the
 // time back; then letting go of jump to leap off a wall (Walljump): which way,
-// off which wall, for how much and how often. Then the module's real reducers on in-memory tables:
+// off which wall, for how much and how often; and that all of it takes both
+// hands free. Then the module's real reducers on in-memory tables:
 //   1. a player with the game's seconds and an NPC whose pack gives it the same
 //      are the same tick for tick; an NPC of a pack that says nothing never
-//      wallruns, nor does anybody in a game without the hook;
+//      wallruns, nor does anybody in a game without the hook, nor with a weapon
+//      or a shield drawn;
 //   2. the ticks used are in the player's own view and in no one else's, go when
 //      they land, are put somewhere or leave, and survive another tab;
 //   3. so are their leaps off a wall, which a game without its hook has none of;
@@ -54,8 +56,9 @@ const notes=[]
 const cases=[], seen={up:0,down:0,crouched:0,spent:0,tiles:0,crowded:0,leaps:0,flung:0,blocked:0}
 const none=()=>false, open=()=>undefined, nothing=()=>0
 const boxed=(x,z)=>x>=-8&&x<=20&&z>=-8&&z<=8
-// Ticks of [mx, mz, act] with so many seconds, recorded for the C# copy. tiles:
-// how high the solid tile over a cell is.
+// Ticks of [mx, mz, act] with so many seconds, recorded for the C# copy; a
+// fourth says whether the hands are free from there on. tiles: how high the
+// solid tile over a cell is.
 function run(columns,start,inputs,{seconds=3,damper=WALLRUN_DAMPER,tiles=nothing,hands=true,slopes,others,jump}={}) {
   const lines=['case','hands '+(hands?1:0)]
   // What the cases can say: one box of cells, open ground past it.
@@ -80,7 +83,8 @@ function run(columns,start,inputs,{seconds=3,damper=WALLRUN_DAMPER,tiles=nothing
   lines.push('w '+say(w))
   const wallrun=seconds>0?{ticks,damper,wall:tiles,jump}:undefined
   const path=[]
-  for (const [mx,mz,act] of inputs) {
+  for (const [mx,mz,act,free=hands] of inputs) {
+    if (free!==hands) lines.push('hands '+((hands=free)?1:0))
     const was=w, step=(mx,mz,act)=>move(was,mx,mz,act,solid,columns,hands,0,slopes?.at,wallrun)
     w=others?bodies.among(was,mx,mz,act,step,others,columns,0,0):step(mx,mz,act)
     w={...w,grip:w.grip??0}
@@ -96,6 +100,7 @@ function run(columns,start,inputs,{seconds=3,damper=WALLRUN_DAMPER,tiles=nothing
       if (w.grip===SPENT) seen.spent++
       if (Array.from({length:3},(_,i)=>i-1).some(d=>tiles(walk.cellOf(w.x)+d,walk.cellOf(w.z)))) seen.tiles++
       if (others) seen.crowded++
+      assert.ok(hands,'never with something in hand')
     }
   }
   cases.push(lines.join('\n'))
@@ -341,11 +346,37 @@ const used=p=>p.reduce((n,w)=>n+Math.max(0,w.used),0)
     assert.deepEqual(leaps(q),[1]); assert.ok(q.every(w=>w.z===0||!w.kick),'straight out')
     for (const w of q) assert.ok(Math.hypot(w.x-at.x,w.z-at.z)>=2*RADIUS-.001||w.y>=at.y+BODY-.001||w.y+BODY<=at.y+.001,[dx,dz,y,w.x,w.y].join(' '))
   }
-  // Crouched and with a weapon out too; a game that says nothing has none.
+  // Crouched too; a game that says nothing has none.
   assert.equal(leaps(run(sheer,{...high,crouch:true},[[0,0,HOLD|DUCK],[-1000,0,DUCK]],{jump})).length,1)
-  assert.equal(leaps(run(sheer,high,[STILL,OUT],{jump,hands:false})).length,1)
   assert.ok(run(sheer,high,[...repeat(4,STILL),...repeat(4,OUT)]).every(w=>w.used<2&&!w.kick))
   notes.push('off a corner by the wall it leaves the faster, never into one facing it')
+
+  // Both hands free, or none of it: with something drawn the wall is nothing to it.
+  const own=p=>p.map(({used,kick,wallran,...w})=>w), busy=keys=>keys.map(([mx,mz,act])=>[mx,mz,act,false]), free=keys=>keys.map(([mx,mz,act])=>[mx,mz,act,true])
+  for (const side of [1,-1]) {
+    const wall=x=>sheer(x*side), from={...high,x:side*EAST}, out=[-1000*side,0,0], toward=[1000*side,0,HOLD]
+    for (const keys of [[...repeat(12,STILL),out,...repeat(5,LET)],[...repeat(12,toward),out,...repeat(5,LET)]])
+      assert.deepEqual(run(wall,from,keys,{jump,hands:false}),run(wall,from,keys,{seconds:0,hands:false}),'drawn all along')
+    // Drawn on the way: the tick it is, gravity is whole and nothing more is used.
+    const cut=run(wall,from,[...repeat(5,STILL),...busy(repeat(6,STILL))],{jump})
+    assert.deepEqual(cut.map(w=>w.used),[1,1,1,1,1,0,0,0,0,0,0]); assert.ok(cut.slice(5).every(w=>w.wallran===5&&!w.kick),'the time it has left stays')
+    assert.deepEqual(own(cut.slice(5)),own(run(wall,cut[4],repeat(6,STILL),{seconds:0})),'a fall like any other')
+    // On the way up as well.
+    const rise=run(wall,{...from,vy:6},[...repeat(3,STILL),...busy(repeat(3,STILL))],{jump})
+    rise.forEach((w,i)=>assert.equal(w.vy,(i?rise[i-1].vy:6)-(i<3?drop/2:drop)))
+    // Let go with it drawn, on that tick or later, is no leap; nor is it once
+    // holstered again, until it has run a wall anew. Holding on is a wallrun again.
+    for (const keys of [[...busy([out])],[...busy([STILL,out])],[...busy([STILL]),...free([out])],[...busy([[-100*side,0,HOLD]]),...free([[-100*side,0,0],out])]]) {
+      const p=run(wall,from,[...repeat(5,STILL),...keys,...repeat(4,LET)],{jump})
+      assert.deepEqual(leaps(p),[],JSON.stringify(keys)); assert.equal(p.at(-1).wallran,5,'and costs nothing')
+    }
+    const anew=run(wall,from,[...repeat(5,STILL),...busy(repeat(2,STILL)),...free(repeat(2,STILL)),out,...repeat(8,LET)],{jump})
+    assert.deepEqual(leaps(anew),[9]); assert.equal(anew.at(-1).wallran,7+20)
+    // Drawn on a leap already made, it goes as far and as high as it would have.
+    const flying=[...repeat(5,STILL),out,LET], flown=run(wall,from,[...flying,...repeat(10,LET)],{jump})
+    assert.deepEqual(run(wall,from,[...flying,...busy(repeat(10,LET))],{jump}),flown); assert.deepEqual(leaps(flown),[5])
+  }
+  notes.push('both hands free or neither, drawing ends it and the chance to leap')
 }
 {
   // Seeded wandering over walls, stairs, shafts, tiles and a ladder, keys at random.
@@ -363,10 +394,12 @@ const used=p=>p.reduce((n,w)=>n+Math.max(0,w.used),0)
       for (let j=0; j<10; j++) inputs.push([Math.round(Math.cos(a)*full),Math.round(Math.sin(a)*full),act|(j?0:jump)])
     }
     const start={...from,y:quantize(from.y),vy:from.y?-1:0}
+    // Something drawn and put away again on the way in some.
+    if (n%4===1) inputs.forEach((input,i)=>input.push(i%70<50))
     const others=n%3===0?[{x:from.x+.9,z:from.z+.4,y:0,height:BODY}]:undefined
     run(columns,start,inputs,{tiles,seconds:[1,3,.4][n%3],damper:[.2,.5,0,1][n%4],hands:n%5!==0,others})
     // The same again, letting go of jump oftener, with leaps in it.
-    run(columns,start,inputs.map(([mx,mz,act],i)=>i%7===6?[-mx,-mz,act&~HOLD]:[mx,mz,act|HOLD]),
+    run(columns,start,inputs.map(([mx,mz,act,...free],i)=>i%7===6?[-mx,-mz,act&~HOLD,...free]:[mx,mz,act|HOLD,...free]),
       {tiles,seconds:[3,6,1.5][n%3],damper:[.2,.5,0,1][n%4],hands:n%5!==0,others,jump:{up:[7.5,4,9.3][n%3],out:[6,6.5,3][n%3],push:[6,12,3][n%3],grace:n%4}})
   }
   for (const [what,n] of Object.entries(seen)) assert.ok(n>9,'the runs covered '+what+': '+n)
@@ -404,14 +437,16 @@ function room({api,client,timer,db,survey}) {
       mine:()=>api.myWallrun(tabs[name]), kicks:()=>api.myWalljump(tabs[name]), leave:()=>api.leave(tabs[name]),
       open:()=>{ tabs[name]=client(who); stamp(); return tabs[name] }}
   }
+  // set() leaves it with nothing in hand, as a fighter that lost its sword.
   const npc=camp=>{
     const row=[...db.campUnit.iter()].find(u=>u.camp===camp)?.key; assert.ok(row,camp+' sent its fighter')
     const key='npc:'+row
     return {key,row,body:()=>db.npcBody.key.find(row),walk:(mx,mz,bits)=>perform(now(),characterOf(now(),key),{act:'walk',mx,mz,bits}),
       set(at) {
         db.npc.key.update({...db.npc.key.find(row),x:walk.cellOf(at.x),z:walk.cellOf(at.z),health:20})
-        db.npcBody.key.update({...db.npcBody.key.find(row),y:0,vy:0,crouch:false,grip:0,readyAt:0n,downUntil:0n,...at})
-      }}
+        db.npcBody.key.update({...db.npcBody.key.find(row),y:0,vy:0,crouch:false,grip:0,readyAt:0n,downUntil:0n,equipment:'',...at})
+      },
+      arm(equipment) { db.npcBody.key.update({...db.npcBody.key.find(row),equipment}) }}
   }
   return {api,db,tabs,tick,now,A:player('A'),B:player('B'),E:npc('ember'),T:npc('tide'),
     scene:()=>sceneOf(now(),'alpha'),character:c=>characterOf(now(),c.key),used:c=>db.wallrun.key.find(c.key)?.used??0,kick:c=>db.walljump.key.find(c.key)?.kick??0}
@@ -481,6 +516,34 @@ airborne(); assert.equal(on.used(A),8)
 }
 notes.push('used ticks kept for its own client, gone on landing, leaving and coming back')
 
+// The hands, by the stance row a ledge goes by: anything holstered is free to
+// run, a weapon or a shield drawn is not, and drawing it ends the run there. An
+// NPC's are full with its weapon in hand.
+{
+  const {api,db,tabs}=on, who=tabs.A.sender, ground=[...db.item.iter()].filter(i=>i.owner==='')
+  const give=(def,slot)=>{ const it=ground.find(i=>i.def===def); assert.ok(it,def); db.item.id.update({...it,owner:who.toHexString(),slot,scope:it.roomId}); return it }
+  const step=(c,input)=>{ on.tick(); alone(on,c,()=>c.walk(...input)) }
+  const sword=give('sword','kit0.mainHand'), shield=give('shield','kit1.offHand')
+  const start=c=>{ c.set(beside); step(c,LEAP); for (let i=0;i<3;i++) step(c,STILL) }
+  for (const [kit,what] of [[0,'a sword'],[1,'only a shield']]) {
+    api.setKit(tabs.A,{kit}); api.setDrawn(tabs.A,{drawn:false})
+    start(A); assert.equal(on.used(A),3,what+' put away')
+    const {vy}=A.body(); api.setDrawn(tabs.A,{drawn:true})
+    assert.equal(db.stance.identity.find(who).handsFree,false,'nothing refuses drawing '+what+' on a wall')
+    step(A,STILL); assert.deepEqual([on.used(A),A.body().vy],[3,vy-drop],what+' drawn ends it')
+    for (let i=0;i<3;i++) step(A,STILL); assert.equal(on.used(A),3)
+    api.setDrawn(tabs.A,{drawn:false}); step(A,STILL); assert.equal(on.used(A),4,'put away it goes on')
+    // Changing to a kit with nothing in it frees them, taking the thing off as well.
+    api.setDrawn(tabs.A,{drawn:true}); start(A); assert.equal(on.used(A),0,what+' drawn from the ground on')
+    api.moveItem(tabs.A,{itemId:(kit?shield:sword).id,to:'pack:'+kit}); step(A,STILL); assert.equal(on.used(A),1,'an empty kit drawn is free hands')
+    api.moveItem(tabs.A,{itemId:(kit?shield:sword).id,to:kit?'kit1.offHand':'kit0.mainHand'}); step(A,STILL); assert.equal(on.used(A),1,'and filled again is not')
+  }
+  api.setDrawn(tabs.A,{drawn:false})
+  start(E); assert.equal(on.used(E),3); const {vy}=E.body(); E.arm('sword'); step(E,STILL)
+  assert.deepEqual([on.used(E),E.body().vy],[3,vy-drop],'an NPC with its sword in hand'); E.arm(''); step(E,STILL); assert.equal(on.used(E),4)
+}
+notes.push('drawing a weapon or a shield ends a run on the server, for a player and an NPC')
+
 // 3. Leaping off a wall: a player and an NPC the same, a new one too.
 {
   assert.deepEqual([on.api.walljumpRulesView(on.tabs.A),[...on.db.walljump.iter()]],[[],[]],'none in this game')
@@ -506,6 +569,14 @@ notes.push('used ticks kept for its own client, gone on landing, leaving and com
   const leap=c=>{ c.set(beside); for (const input of off.slice(0,7)) { r.tick(); alone(r,c,()=>c.walk(...input)) } }
   leap(A); assert.ok(r.kick(A)%KICK); r.tick(); r.api.playHere(A.open(),{roomId:'alpha'}); assert.deepEqual([r.kick(A),r.used(A)],[0,0])
   leap(A); A.leave(); assert.deepEqual([r.kick(A),r.used(A)],[0,0]); r.tick(); r.api.joinRoom(A.open(),{roomId:'alpha',intent:'resume'}); assert.deepEqual(A.kicks(),[])
+  // With a weapon drawn on the way there is no leap, for either.
+  for (const c of [A,E]) {
+    c.set(beside); for (const input of off.slice(0,5)) { r.tick(); alone(r,c,()=>c.walk(...input)) }
+    assert.ok(r.kick(c)&&r.used(c)===4)
+    if (c===E) E.arm('sword'); else { const it=[...r.db.item.iter()].find(i=>i.def==='sword'&&i.owner===''); r.db.item.id.update({...it,owner:r.tabs.A.sender.toHexString(),slot:'kit0.mainHand',scope:it.roomId}); r.api.setDrawn(r.tabs.A,{drawn:true}) }
+    r.tick(); alone(r,c,()=>c.walk(...WEST)); assert.deepEqual([r.kick(c),r.used(c)],[0,4]); assert.ok(c.body().vy<4)
+  }
+  r.api.setDrawn(r.tabs.A,{drawn:false})
   // The bit bodies.ts gives a leap is no client's to send.
   assert.throws(()=>A.walk(0,0,16))
   // In a pack's own NPCs where the players have no time.

@@ -141,7 +141,7 @@ namespace StaticVoid
         {
             var world = session.world;
             int wallX, wallZ;
-            if (world == null || !session.CanWallrun || !session.IsConnected || !Input.GetKey(jumpKey) || Downed() ||
+            if (world == null || !session.CanWallrun || !session.HandsFree || !session.IsConnected || !Input.GetKey(jumpKey) || Downed() ||
                 !StaticVoidWalk.Ridden(world.Column, x, z, y, vy, crouch, grip, wallran, StaticVoidWalk.WallrunTicks(session.WallrunRule.seconds),
                     world.WallHeight, out wallX, out wallZ)) return 0;
             return wallLean * StaticVoidWallLean.Away(transform.localEulerAngles.y, wallX, wallZ);
