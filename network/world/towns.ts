@@ -58,6 +58,12 @@ export interface TownUnit {
   scavenge?: number;     // how far off, in cells, it notices better gear on the ground (default 0: never)
   waits?: string;        // while at home with nothing to do: in the room of the building it was trained in with this in its name, on any floor (healers: 'ward', on the ground)
   share?: number;        // how many of these for each of the others in its role, wherever they are trained (default 1)
+  calls?: {creature: string, most: number}; // soldiers: which of the town's called ones they call up when a foe is near, and how many of theirs there may be at once, the fallen counted until their time is up
+}
+/** What nobody trains: it comes when somebody calls it, fights like a soldier,
+ * eats nothing, never leaves anything behind and is gone when its time is up. */
+export interface CalledUnit extends Pick<TownUnit, 'creature' | 'label' | 'equipment' | 'health' | 'pace' | 'rest'> {
+  stays: number;         // seconds
 }
 export interface TownDef {
   name: string;          // its faction
@@ -65,6 +71,7 @@ export interface TownDef {
   enemies?: string[];    // default: every other town
   paint?: Record<string, number>; // object id to the object it uses instead: its own look
   units: TownUnit[];
+  called?: CalledUnit[];
 }
 export interface TownsDef {
   tilesets: Record<string, MasonSet>;
@@ -187,8 +194,13 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
   if (!whole(def.raid?.size, 1, 30) || !(def.raid.first >= 0) || !(def.raid.for >= 1)) fail('raid needs size, first and for');
   if (!Array.isArray(def.towns) || def.towns.length < 1 || def.towns.length > maxTowns) fail('there must be 1..' + maxTowns + ' towns');
   const names = new Set(def.towns.map(t => t.name));
+  const body = (u: Pick<TownUnit, 'creature' | 'equipment' | 'health' | 'pace' | 'rest'>) => {
+    if (typeof u.equipment !== 'string' || !u.equipment) fail(u.creature + ' needs equipment');
+    if (!whole(u.health ?? 1, 1, 1_000_000) || !((u.pace ?? 1) >= 0.1 && (u.pace ?? 1) <= 1) || !((u.rest ?? 0) >= 0 && (u.rest ?? 0) <= 60))
+      fail(u.creature + ' health, pace or rest');
+  };
   const seat = new Map<string, number | undefined>(); // one name, one look
-  for (const u of def.towns.flatMap(t => t.units ?? [])) {
+  for (const u of def.towns.flatMap((t): Pick<TownUnit, 'creature' | 'rides'>[] => [...t.units ?? [], ...t.called ?? []])) {
     if (seat.has(u.creature) && seat.get(u.creature) !== u.rides?.tall) fail(u.creature + ' must ride the same in every town that has it');
     seat.set(u.creature, u.rides?.tall);
   }
@@ -201,7 +213,14 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
       if (!a || !b || a.shape !== b.shape || a.height !== b.height) fail(t.name + ' paints ' + from + ' as ' + to + ', which is not the same shape');
     }
     if (!t.units?.some(u => u.role === 'worker' && u.at === def.hall && !u.needs?.length)) fail(t.name + ' needs a worker trained at the hall');
-    if (new Set(t.units.map(u => u.creature)).size !== t.units.length) fail(t.name + ' units must be unique');
+    const called = t.called ?? [];
+    if (new Set([...t.units, ...called].map(u => u.creature)).size !== t.units.length + called.length) fail(t.name + ' units must be unique');
+    for (const u of called) {
+      if (!named(u.creature) || !(u.stays >= 1 && u.stays <= 600)) fail(u.creature + ' stays must be 1..600 seconds');
+      for (const k of Object.keys(u)) if (!['creature', 'label', 'equipment', 'health', 'pace', 'rest', 'stays'].includes(k)) fail(u.creature + ' is called, and has no ' + k);
+      if (!t.units.some(o => o.calls?.creature === u.creature)) fail(u.creature + ' is called by nobody');
+      body(u);
+    }
     for (const u of t.units) {
       if (!named(u.creature) || !['worker', 'soldier', 'healer'].includes(u.role)) fail(t.name + ' unit ' + u.creature);
       for (const n of [u.at, ...u.needs ?? []]) if (!buildings[n]) fail(u.creature + ' needs a missing building ' + n);
@@ -209,10 +228,10 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
           !def.structures[buildings[u.at].structure].levels.some(l => l.rooms?.some(r => r.includes(u.waits!)))))
         fail(u.creature + ' waits must name a room of the ' + u.at + ', and workers never wait');
       price(u.cost, u.creature);
-      if (typeof u.equipment !== 'string' || !u.equipment) fail(u.creature + ' needs equipment');
-      if (!(u.seconds >= 0 && u.seconds <= 3600) || !whole(u.health ?? 1, 1, 1_000_000) ||
-          !((u.pace ?? 1) >= 0.1 && (u.pace ?? 1) <= 1) || !((u.rest ?? 0) >= 0 && (u.rest ?? 0) <= 60) || !whole(u.share ?? 1, 1, 20))
-        fail(u.creature + ' seconds, health, pace, rest or share');
+      body(u);
+      if (!(u.seconds >= 0 && u.seconds <= 3600) || !whole(u.share ?? 1, 1, 20)) fail(u.creature + ' seconds or share');
+      if (u.calls && (u.role !== 'soldier' || !called.some(o => o.creature === u.calls!.creature) || !whole(u.calls.most, 1, 4)))
+        fail(u.creature + ' calls must name one of the called ones of ' + t.name + ', 1..4 at once, and only soldiers call');
       if (u.rides && (!whole(u.rides.pace * 4, 4, 8) || !(u.rides.tall >= BODY && u.rides.tall <= 2.9)))
         fail(u.creature + ' rides needs pace 1..2 in quarters and tall ' + BODY + '..2.9 cells, or it would not fit a door');
       if (u.rides && u.role === 'worker') fail(u.creature + ' rides, and a worker needs both hands and every ladder');
