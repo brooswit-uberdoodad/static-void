@@ -10,7 +10,10 @@
 //   5. a soldier with a foe right in the door, as near as two bodies come: they
 //      hit them, and their next foe behind the wall beside it as well;
 //   6. two who meet over one step of a stair with room for one: one goes back off
-//      it, the other gets by, and both go on.
+//      it, the other gets by, and both go on;
+//   7. three at the head of a stair with room for one, the lowest over its top
+//      step: whatever way each is bound and whoever came to town first, they are
+//      off it within half a minute, on their own feet.
 // Every tick nobody is nearer to anybody on their floor than two bodies are.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-doorway.test.cjs
 'use strict'
@@ -204,6 +207,36 @@ function town(name, change) {
     assert.equal(stayed, 0, 'never both out of the way at once')
     said.push(which + ' of two on one step went back ' + off.toFixed(1) + ', and the other was by and both at something in ' + time + ' s')
   }
+
+  // ---- 7. Three at the head of the stair ----
+  // One on the step, one behind them and one before them over its lower edge, as near as bodies come.
+  // Whoever has their feet over that edge is still on the step and finds a way from it.
+  const on = (k, side) => ({x: step.x + k * dx + side * dz, z: step.z + k * dz + side * dx, y: step.y + Math.max(-0.5, Math.min(0.5, k))})
+  const turns = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]
+  let slowest = 0, tried = 0
+  for (const [i, goals] of [[start, null, top], [start, start, top], [start, top, start], [top, null, start]].entries()) for (const [j, order] of turns.entries()) {
+    const trio = order.map(k => workers[k]), off = (i + j) % 2 ? 0.955 : 0.9
+    // With a player in sight they take ten looks a second and otherwise one, each worth as long a walk.
+    const near = i % 2 === 0, most = near ? 0.6 : 4.2; stand(0, near ? {x: step.x + 60, z: step.z} : {x: 300, z: 300})
+    workers.forEach((f, k) => put(f, {x: 200 + 2 * k, z: 200, y: 0}))
+    trio.forEach((f, k) => {
+      const along = off + [0.514, 0, -0.514][k], goal = goals[k]
+      put(f, on(along, k === 1 ? -0.17 : 0.17), goal ? {job: 'gate'} : {}); if (!goal) return
+      const c = {x: Math.round(on(along, 0).x), z: Math.round(on(along, 0).z)}; c.y = standAt(ground, c.x, c.z, on(along, 0).y) ?? step.y
+      T.db.route.insert({key: f.key, roomId: 'alpha', legs: JSON.stringify(findPath(ground, c, [goal]).flatMap(l => [l.x, l.z, l.y, l.move]))})
+    })
+    let was = trio.map(f => ({...body(f)}))
+    const clear = () => trio.every(f => Math.hypot(body(f).x - step.x, body(f).z - step.z) > 2.5)
+    const time = run(30, () => {
+      const is = trio.map(f => ({...body(f)}))
+      is.forEach((b, k) => assert.ok(Math.hypot(b.x - was[k].x, b.z - was[k].z) < most && Math.abs(b.y - was[k].y) < (near ? 1.1 : 4.1), 'on their own feet: ' + [was[k].x, was[k].z, was[k].y, 'to', b.x, b.z, b.y]))
+      was = is; return clear()
+    })
+    assert.ok(clear(), 'three at the head of a stair are stuck: ' + JSON.stringify([i, order, trio.map(f => [folkOf(f).job, body(f).x, body(f).z, body(f).y])]))
+    slowest = Math.max(slowest, time); tried++
+  }
+  stand(0, {x: 300, z: 300})
+  said.push('three at the head of a stair, ' + tried + ' ways, all off it within ' + slowest + ' s')
 }
 {
   const T = town('two', pack => {

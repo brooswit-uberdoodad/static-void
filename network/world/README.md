@@ -375,15 +375,25 @@ stair or ladder, one of them goes back to the nearest place off the other's way 
 lets them by (`townsfolk.ts heldUp`, `letsBy`), never to a place behind the other; and
 if going there gets them nowhere for two seconds, the other makes way. One held up for longer looks for another way,
 through another door too, or leaves that work for some other for a while: a worker who
-can't get to the stores with a full load builds meanwhile. Job reservations are kept
-and let go as before.
+can't get to the stores with a full load builds meanwhile.
+
+The same goes for every goal one of a town's people picks for themselves: a job, the
+stores, a post, a stop on the round, a foe, somebody to heal, a wall to knock down. Once
+a whole search finds no way there, or they get no further for a while, they let go of it, so that
+somebody else may have it, and take the next one there is a way to, of another kind if need be: with
+nothing to build that anybody can get at, a builder fetches wood or gold. They keep
+what they carry and what was paid. They think of it again after 30 seconds (10 where it was
+only somebody in the way), or as soon as a block of the town's has changed since, never for
+good. A search put off because the turn's share was used up says nothing about a way and leaves
+nothing alone (`townsfolk.ts avoid`, `blocked`).
 
 `bodies.test.cjs` checks the rule by itself. `solid.test.cjs` has players and NPCs
 meet on the server in every pairing, walking and sprinting, and then blows, joins,
 the dead and old overlaps. `towns-doorway.test.cjs` is the crowded doorway: loads in and
 people out past somebody standing in half the door, the whole door stood in, a second
-door, a soldier whose foe stands in it, and two who meet over one step of a narrow
-stair. `towns-rest.test.cjs` is a gate whose last
+door, a soldier whose foe stands in it, two who meet over one step of a narrow
+stair, and three at the head of it. `towns-blocked.test.cjs` is what nobody can get to: works, a foe, a stop
+on the round. `towns-rest.test.cjs` is a gate whose last
 blocks wait for two at rest who lean over their place: they step back
 (`townsfolk.ts rest`), and it is finished.
 

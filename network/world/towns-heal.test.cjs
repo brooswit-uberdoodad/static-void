@@ -131,7 +131,7 @@ run(5); { const was = mends; run(10); assert.equal(mends, was, 'and then they le
   held.add(far.key)
   const pin = () => { db.folk.key.update({...db.folk.key.find(far.key), nextAt: clock + 10_000_000n}); db.npcBody.key.update({...body(far), x: up.x, z: up.z, y: up.y, vy: -0.01}); db.npc.key.update({...npc(far), health: 1}) }
   let gone = 0, off = 0, looks = 0, was = new Map()
-  pin(); run(60, () => { pin(); for (const f of folk('ember', 'healer')) { looks++; off += +(f.shun === 'npc:' + far.key && f.job !== 'mend'); gone += +(!f.job && was.get(f.key) !== ''); was.set(f.key, f.job) } })
+  pin(); run(60, () => { pin(); for (const f of folk('ember', 'healer')) { looks++; off += +(f.shun.includes('npc:' + far.key) && f.job !== 'mend'); gone += +(!f.job && was.get(f.key) !== ''); was.set(f.key, f.job) } })
   assert.ok(gone && gone <= 8 * was.size && off > looks / 2 && npc(far).health === 1, 'they tried now and then: ' + [gone, off, looks])
   console.log('tried', gone, 'times in a minute for one out of reach, and were elsewhere', off, 'of', looks, 'looks')
   db.npc.key.update({...npc(next), health: 1})
