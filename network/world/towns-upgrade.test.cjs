@@ -4,6 +4,9 @@
 //   - an edit to the catalog, to prices, people, looks or what a building is
 //     made of changes nothing that was laid out, paid for, damaged or stocked,
 //     and the towns go on from there with the new data;
+//   - buildings put into the order before others are built next, in towns that
+//     were begun without them too, on ground still free, and nothing they have
+//     moves, whatever they had by then;
 //   - a town that no longer lies where it was, or whose blocks the game no
 //     longer has, is founded again, and only that one.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-upgrade.test.cjs
@@ -63,10 +66,10 @@ const saved = Object.fromEntries(Object.entries(old.db).map(([name, table]) => [
 const rows = (db, table, town) => text([...db[table].iter()].filter(r => !town || r.key === town || r.town === town || r.key.startsWith(town + '/')).sort((a, b) => a.key < b.key ? -1 : 1))
 
 /** The room as saved, under another build. */
-function publish(change) {
+function publish(change, from = saved) {
   const next = build(change), module = load(next.out)
-  for (const [name, all] of Object.entries(saved)) for (const row of all) module.db[name].insert(copy(row))
-  return {...module, towns: next.towns}
+  for (const [name, all] of Object.entries(from)) for (const row of all) module.db[name].insert(copy(row))
+  return {...module, towns: next.towns, out: next.out}
 }
 const worth = db => Object.fromEntries([...db.town.iter()].map(t => {
   const mine = [...db.folk.iter()].filter(f => f.town === t.key)
@@ -79,9 +82,10 @@ function keeps(why, change, look) {
   // Who is there is looked at, but nobody acts or pays yet: what one look by itself does to what was saved.
   for (const f of [...db.folk.iter()]) db.folk.key.update({...f, nextAt: clock + 60_000_000n})
   for (const t of [...db.town.iter()]) db.town.key.update({...t, nextAt: clock + 60_000_000n})
-  const was = tables.map(t => rows(db, t))
+  // How a town lies is the same; by which orders is written down.
+  const read = t => rows(db, t).replace(/(:\d+):[\d@,]+"/g, '$1"'), was = tables.map(read)
   run(now, 0.5)
-  tables.forEach((t, i) => assert.ok(rows(db, t) === was[i], why + ': ' + t + ' is as it was saved'))
+  tables.forEach((t, i) => assert.ok(read(t) === was[i], why + ': ' + t + ' is as it was saved'))
   // And they go on: the damage is mended, and more goes up.
   for (const row of saved.folk) db.folk.key.update({...db.folk.key.find(row.key), nextAt: clock})
   for (const row of saved.town) db.town.key.update({...db.town.key.find(row.key), nextAt: clock})
@@ -114,6 +118,88 @@ keeps('other prices, people and looks', ({towns}, catalog) => {
   for (const f of saved.folk) { const now = db.folk.key.find(f.key); if (now) assert.equal(db.npc.key.find(f.key).creature, now.unit, 'everyone keeps their trade') }
 })
 keeps('more to build after the rest', ({towns}) => { towns.order.push('farm') })
+
+// New buildings that come before others, and that archers need from now on.
+const trades = towns => {
+  towns.former = [towns.order]
+  Object.assign(towns.buildings, {mill: {structure: 'farm', needs: ['farm'], takes: ['wood']}, smith: {structure: 'barracks', needs: ['mill']}})
+  towns.order = ['hall', 'farm', 'mill', 'smith', 'barracks', 'farm', 'ring']
+  for (const t of towns.towns) for (const u of t.units) if (u.creature.endsWith('-archer')) u.needs = ['mill']
+}
+keeps('new buildings before the rest', ({towns}) => trades(towns), now => {
+  const {db} = now, town = name => db.town.key.find('alpha/' + name), work = (name, what) => [...db.townWork.iter()].find(w => w.town === 'alpha/' + name && w.name === what)
+  const archers = name => [...db.folk.iter()].filter(f => f.town === 'alpha/' + name && f.unit === name + '-archer')
+  const names = Object.keys(before), had = saved.townWork.length
+  for (const n of names) assert.match(town(n).plan, new RegExp(`:0@${before[n].works}$`), 'it is written down what it was begun by')
+  // Until its own mill has stood a town trains archers as it did; they are told apart by who is new.
+  const known = new Set(saved.folk.map(f => f.key)), trained = new Set()
+  for (let m = 0; m < 60 && !names.every(n => work(n, 'smith')?.finished); m++) {
+    for (const n of names) {
+      if (!work(n, 'mill')?.finished) for (const f of archers(n)) { if (!known.has(f.key)) trained.add(n); db.npc.key.update({...db.npc.key.find(f.key), health: 0}) }
+      db.town.key.update({...town(n), gold: 5000, wood: 5000, warGold: 500, warWood: 500, raidAt: clock + 3_600_000_000n, raidUntil: 0n})
+    }
+    run(now, 20)
+  }
+  assert.deepEqual([...trained].sort(), [...names].sort(), 'archers go on without the mill until it stands')
+  const {unpackBlocks} = require(now.out + '/check/masonry.js')
+  for (const n of names) {
+    const all = [...db.townWork.iter()].filter(w => w.town === 'alpha/' + n).sort((a, b) => a.index - b.index), fresh = all.slice(before[n].works).map(w => w.name)
+    assert.deepEqual(fresh.filter(w => w !== 'road' && w !== 'ring').slice(0, 2), ['mill', 'smith'], n + ' builds what is new next: ' + fresh)
+    const at = new Map()
+    for (const w of all) for (const q of unpackBlocks(db.townPlan.key.find(w.key).blocks)) {
+      const k = q.x + ',' + q.y + ',' + q.z, there = at.get(k)
+      assert.ok(!there || there === w.key, `no block of ${w.name} is where ${there} has one`); at.set(k, w.key)
+    }
+  }
+  assert.equal([...db.townPlan.iter()].filter(p => saved.townPlan.some(o => o.key === p.key && o.blocks === p.blocks)).length, had, 'all it had is as it was')
+  // Then its archers need it like anybody's.
+  const mill = work('ember', 'mill')
+  for (const s of [...db.townBlocks.iter()]) if (s.work === mill.key) db.townBlocks.key.update({...s, state: s.state.replace(/./g, '0')})
+  db.townWork.key.update({...mill, missing: mill.total, hurt: 0, stamp: clock + 1n})
+  for (const f of archers('ember')) db.npc.key.update({...db.npc.key.find(f.key), health: 0})
+  for (const r of [...db.training.iter()]) db.training.key.delete(r.key)
+  db.town.key.update({...town('ember'), gold: 0, wood: 0, warGold: 500, warWood: 500}); run(now, 20)
+  assert.equal(archers('ember').length, 0, 'without its mill none comes')
+  // And the next version with another order still: that is written down after the first.
+  const again = publish(({towns}) => { trades(towns); towns.former.push(towns.order); towns.order = ['hall', 'farm', 'store', 'mill', 'smith', 'barracks', 'farm', 'ring']; towns.buildings.store = {structure: 'farm'} },
+    Object.fromEntries(Object.entries(db).map(([name, table]) => [name, [...table.iter()].map(copy)])))
+  const laid = rows(db, 'townPlan'), next = Object.fromEntries(names.map(n => [n, town(n).next]))
+  run(again, 0.5)
+  assert.ok(rows(again.db, 'townPlan') === laid, 'nothing it had moves this time either')
+  for (const n of names) assert.match(again.db.town.key.find('alpha/' + n).plan, new RegExp(`:0@${before[n].works},1@${next[n]}$`))
+})
+
+// Whatever a town had by the time an order changed: on many seeds, the rest of
+// it is laid by today's round that, clear of it, and every door is on a road
+// that reaches the hall by then.
+{
+  const {out, towns} = build(({towns}) => trades(towns)), {planTown} = require(out + '/check/towns.js'), tile = Object.values(towns.tilesets)[0].tileSize
+  let cuts = 0, both = 0
+  for (let seed = 1; seed <= 12; seed++) {
+    const by = {wood: {x: -40, z: 30 * seed % 120}, gold: {x: 160, z: 40}}, front = seed & 3
+    const first = planTown({...towns, order: towns.former[0], former: undefined}, seed, front, by).works
+    for (let until = 1; until <= first.length; until++) {
+      const plan = planTown(towns, seed, front, by, [{order: 0, until}]), taken = new Map(), road = new Set()
+      assert.deepEqual(plan.works.slice(0, until), first.slice(0, until), 'what it had lies where it did'); cuts++
+      if (['mill', 'smith'].every(n => plan.works.some(w => w.name === n))) both++
+      assert.deepEqual(plan.late, ['mill', 'smith'])
+      for (const [i, w] of plan.works.entries()) {
+        const s = towns.structures[w.structure], odd = w.turns & 1, cells = w.cells ?? []
+        if (s) for (let x = 0; x < (odd ? s.depth : s.width) * tile; x++) for (let z = 0; z < (odd ? s.width : s.depth) * tile; z++) cells.push({x: w.tx * tile + x, z: w.tz * tile + z})
+        for (const c of cells) { const k = c.x + ',' + c.z, was = taken.get(k); assert.ok(!was || was === 'ring' && w.name === 'ring', `seed ${seed} after ${until}: ${w.name} over ${was}`); taken.set(k, w.name) }
+        if (w.cells) for (const c of w.cells) road.add(c.x + ',' + c.z)
+        if (!w.front || w.name === 'hall') continue
+        const goal = plan.works.find(w => w.name === 'hall').front, seen = new Set([w.front.x + ',' + w.front.z]), queue = [w.front]
+        for (const c of queue) for (const [dx, dz] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) {
+          const k = (c.x + dx) + ',' + (c.z + dz); if (road.has(k) && !seen.has(k)) { seen.add(k); queue.push({x: c.x + dx, z: c.z + dz}) }
+        }
+        assert.ok(seen.has(goal.x + ',' + goal.z), `seed ${seed} after ${until}: work ${i}, ${w.name}, is on the road`)
+      }
+    }
+  }
+  assert.ok(both > cuts * .9, `there is nearly always room: ${both} of ${cuts}`)
+  done.push(`both new buildings fit in ${both} of ${cuts} towns stopped anywhere`)
+}
 
 // A kind of people the game no longer has goes; the rest stay.
 {

@@ -874,7 +874,8 @@ data, checked as the module loads (`towns.ts`, `TownsDef`):
 * **What it builds.** `tilesets` and `structures` (above), `buildings`, each
   with the `needs` that must stand first and the people it feeds, and the
   `order` they go up in. `ring` names the structures of the town's wall: gates
-  over its two roads, corners, and runs between them.
+  over its two roads, corners, and runs between them. `former` lists the orders
+  the game had before (below).
 * **What it costs.** `blocks` gives every object a price in gold or wood and
   the blows it takes; `units` have a cost, a time, a building they are trained
   in, a role, and what they hold (`equipment`, or `gear` as a camp's units
@@ -903,10 +904,11 @@ decides what they intend. They walk paths `nav.ts` finds with the input a player
 would send, stairs and ladders included, look for another way when a block
 closes theirs, and give a place up for a while when there is none; a worker
 walled in takes out a block of the town's own to get free. Soldiers
-keep inside the gate, go after foes they see and march on a rival in raids that
-are paid for one by one: there are no free waves. Half of every load is put by
-for them, and so is whatever the next stretch of building and one more worker
-will not need, up to the price of a raid.
+keep inside the gate, off any plot that is being built on or mended, go after
+foes they see and march on a rival in raids that are paid for one by one: there
+are no free waves. Half of every load is put by for them, and so is whatever the
+next stretch of building and one more worker will not need, up to the price of a
+raid.
 
 **Trees.** `wood.trees` are the flat objects anybody may fell with a weapon.
 What is left is `wood.stump`, a cube: it stops a walk and is jumped onto. It
@@ -945,7 +947,19 @@ joining and resuming find them as they are.
 A server published again with other data goes on with the towns its rooms have.
 What was laid out keeps its saved blueprint, its damage, and the stock and people
 that built it; new prices, people, looks, structures and later works count from
-then on. Only a town that no longer lies where it was, or whose first works lie
+then on.
+
+To put a building into `order` before others, add the order as it was to the end
+of `former` and leave it there for good. A town that was begun by it keeps all it
+has where it has it, and goes on with what today's order has that it lacks, in
+that order, on ground that is still free and by a road to its door. What there is
+no room for any more it does without. How many works it had when the order changed
+is kept at the end of its row's `plan` (`SEED:HASH:0@9`, the first former order
+until nine works). A building its order never had is not asked for by units that
+now need it until its own has once stood. An order changed without that founds
+grown towns anew.
+
+Only a town that no longer lies where it was, or whose first works lie
 otherwise, or with blocks of an object the catalog no longer has, is founded anew,
 and only that one. Members of a camp the pack no longer has are cleared away.
 

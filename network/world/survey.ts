@@ -15,7 +15,7 @@ import { towerLayout, type Tower, type Shape } from './tower';
 import { type Span, SLAB, floors, climbFaces } from './walk';
 import { spawnsOf, type Spawn } from './spawns';
 import { type CampDef } from './camps';
-import { apron, ease, planTown, raise, townSites, treeAt, type Lay, type Raised, type TownPlan, type TownSite, type TownsDef } from './towns';
+import { apron, ease, planTown, raise, townSites, treeAt, type Lay, type Raised, type Stage, type TownPlan, type TownSite, type TownsDef } from './towns';
 
 export const size = 32;
 export const maxPlayers = 4;
@@ -152,10 +152,41 @@ export const towns:TownsDef | undefined = world.pack.towns;
 const tileSize = towns ? Object.values(towns.tilesets)[0].tileSize : 1;
 export type TownHere = {
   index:number, name:string, site:TownSite, plan:TownPlan,
+  past:readonly Stage[],                                 // the former orders it was laid out by, none for one begun by today's
   keeps:(x:number, z:number, radius:number) => boolean,  // ground kept clear of the seed's structures
   worksAt:(x:number, z:number) => readonly number[],     // the works whose tiles hold a world cell
   trees:{x:number, z:number}[]};                         // its forest, nearest first
 const laid = new Map<number, TownHere[]>();
+function layOut(seed:number, site:TownSite, past:readonly Stage[]):Pick<TownHere, 'plan' | 'past' | 'worksAt'> {
+  const def = towns!, plan = planTown(def, mix(seed, site.def, 0, 0x7438)>>>0, site.front,
+    {wood:{x:site.forest.x-site.x, z:site.forest.z-site.z}, gold:{x:site.mine.x-site.x, z:site.mine.z-site.z}}, [...past]), n = def.size;
+  const tiles:number[][] = Array.from({length:n*n}, () => []);
+  const mark = (tx:number, tz:number, i:number) => { const t = tiles[tz*n+tx]; if (!t.includes(i)) t.push(i); };
+  plan.works.forEach((w, i) => {
+    if (w.cells) for (const c of w.cells) mark(Math.floor(c.x/tileSize), Math.floor(c.z/tileSize), i);
+    else {
+      const s = def.structures[w.structure], odd = w.turns&1;
+      for (let x=0; x<(odd ? s.depth : s.width); x++) for (let z=0; z<(odd ? s.width : s.depth); z++) mark(w.tx+x, w.tz+z, i);
+    }
+  });
+  return {plan, past, worksAt:(x:number, z:number) => {
+    const tx = Math.floor((x-site.x)/tileSize), tz = Math.floor((z-site.z)/tileSize);
+    return tx>=0 && tz>=0 && tx<n && tz<n ? tiles[tz*n+tx] : [];
+  }};
+}
+const older = new Map<string, TownHere>();
+/** The same town as one that was begun by former orders lies (towns.ts Stage). */
+export function townSince(seed:number, here:TownHere, past:readonly Stage[]):TownHere {
+  if (!past.length) return here;
+  const key = seed+'/'+here.index+'/'+past.map(p => p.order+'@'+p.until).join();
+  let t = older.get(key);
+  if (!t) {
+    t = {...here, ...layOut(seed, here.site, past)};
+    if (older.size >= 64) older.delete(older.keys().next().value!);
+    older.set(key, t);
+  }
+  return t;
+}
 const MINE = 3; // level ground round a mine's middle
 export function townsOf(seed:number):TownHere[] {
   if (!towns) return [];
@@ -163,17 +194,6 @@ export function townsOf(seed:number):TownHere[] {
   if (list) return list;
   const def = towns, land:Lay = {height:(x,z) => landAt(seed,x,z).height, buildable:(x,z,r) => buildable(seed,x,z,r)};
   list = townSites(def, seed, land).map(site => {
-    const plan = planTown(def, mix(seed, site.def, 0, 0x7438)>>>0, site.front,
-      {wood:{x:site.forest.x-site.x, z:site.forest.z-site.z}, gold:{x:site.mine.x-site.x, z:site.mine.z-site.z}}), n = def.size;
-    const tiles:number[][] = Array.from({length:n*n}, () => []);
-    const mark = (tx:number, tz:number, i:number) => { const t = tiles[tz*n+tx]; if (!t.includes(i)) t.push(i); };
-    plan.works.forEach((w, i) => {
-      if (w.cells) for (const c of w.cells) mark(Math.floor(c.x/tileSize), Math.floor(c.z/tileSize), i);
-      else {
-        const s = def.structures[w.structure], odd = w.turns&1;
-        for (let x=0; x<(odd ? s.depth : s.width); x++) for (let z=0; z<(odd ? s.width : s.depth); z++) mark(w.tx+x, w.tz+z, i);
-      }
-    });
     const half = site.size/2, cx = site.x+half-0.5, cz = site.z+half-0.5, r = def.wood.radius;
     const box = (x:number, z:number, reach:number, at:{x:number, z:number}) => Math.max(Math.abs(x-at.x), Math.abs(z-at.z)) <= reach;
     const trees:{x:number, z:number}[] = [];
@@ -181,13 +201,9 @@ export function townsOf(seed:number):TownHere[] {
       if (treeAt(def, site, seed, x, z) !== undefined) trees.push({x, z});
     const far = (t:{x:number, z:number}) => (t.x-cx)**2 + (t.z-cz)**2;
     trees.sort((a, b) => far(a)-far(b) || a.x-b.x || a.z-b.z);
-    return {index:site.def, name:def.towns[site.def].name, site, plan, trees,
+    return {index:site.def, name:def.towns[site.def].name, site, trees, ...layOut(seed, site, []),
       keeps:(x:number, z:number, radius:number) => box(x, z, half+apron+ease+radius, {x:cx, z:cz}) ||
-        box(x, z, r+radius+1, site.forest) || box(x, z, MINE+blend+radius+1, site.mine),
-      worksAt:(x:number, z:number) => {
-        const tx = Math.floor((x-site.x)/tileSize), tz = Math.floor((z-site.z)/tileSize);
-        return tx>=0 && tz>=0 && tx<n && tz<n ? tiles[tz*n+tx] : [];
-      }};
+        box(x, z, r+radius+1, site.forest) || box(x, z, MINE+blend+radius+1, site.mine)};
   });
   if (laid.size >= 8) laid.delete(laid.keys().next().value!);
   laid.set(seed, list);
@@ -198,10 +214,9 @@ export function townAt(seed:number, x:number, z:number):TownHere | undefined {
   return towns && townsOf(seed).find(t => x>=t.site.x && z>=t.site.z && x<t.site.x+t.site.size && z<t.site.z+t.site.size);
 }
 /** Every block of one work of a town, in the world, in the order they go up. */
-export function raisedAt(seed:number, town:number, work:number):Raised | undefined {
-  const t = townsOf(seed).find(t => t.index===town), w = t?.plan.works[work];
-  const r = w && raise(towns!, town, w, shapeOf);
-  if (!t || !r) return undefined;
+export function raisedAt(t:TownHere, work:number):Raised | undefined {
+  const w = t.plan.works[work], r = w && raise(towns!, t.index, w, shapeOf);
+  if (!r) return undefined;
   const put = <T extends {x:number, y:number, z:number}>(c:T):T => ({...c, x:c.x+t.site.x, y:c.y+t.site.base, z:c.z+t.site.z});
   return {cubes:r.cubes.map(put), spots:r.spots.map(put)};
 }

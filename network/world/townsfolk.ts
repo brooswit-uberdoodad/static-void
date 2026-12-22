@@ -26,7 +26,7 @@ import {type Target} from './arrow';
 import {reachCells} from './items';
 import {packBlocks, unpackBlocks, workReach, Fabric, SECTION} from './masonry';
 import {findPath, standAt, steer, type Ground, type Leg, type Node, type Search} from './nav';
-import {landChunk, raisedAt, shapeOf, size, spanOf, towns, townsOf, type TownHere} from './survey';
+import {landChunk, raisedAt, shapeOf, size, spanOf, towns, townSince, townsOf, type TownHere} from './survey';
 import {atWar, blockOf, type TownUnit} from './towns';
 import {BODY, INPUT_SCALE, RADIUS, TICK_MICROS, cellOf, type Span} from './walk';
 import type {Context, Actor, Scene} from './index';
@@ -90,7 +90,8 @@ const share = (key: string) => { let h = 7; for (let i = 0; i < key.length; i++)
  * has laid out so far lie. A server published with other data goes on with the
  * same town as long as that is the same: what has been laid out keeps its saved
  * blueprint, and other prices, people, looks, blocks or later works count from
- * then on. */
+ * then on. A town begun by a former order says so at the end: 0@9 is the first
+ * of them, until it had nine works. */
 const footings = new WeakMap<TownHere, string[]>();
 function footing(seed: number, here: TownHere, laid: number): string | undefined {
   let all = footings.get(here);
@@ -103,8 +104,29 @@ function footing(seed: number, here: TownHere, laid: number): string | undefined
     }
     footings.set(here, all);
   }
-  return laid < all.length ? seed + ':' + all[laid] : undefined;
+  return laid < all.length ? seed + ':' + all[laid] + (here.past.length ? ':' + here.past.map(p => p.order + '@' + p.until).join() : '') : undefined;
 }
+/** The town of a row as it lies and will go on: by today's order, or by the
+ * former ones it says, or by one more that it lies by and so was begun by, up to
+ * now. Nothing if the data no longer has any such town. */
+function laidAs(seed: number, today: TownHere, row: {plan: string, next: number}): TownHere | undefined {
+  const past = (row.plan.split(':')[2] ?? '').split(',').filter(Boolean).map(p => { const [order, until] = p.split('@').map(Number); return {order, until}; });
+  const orders = towns!.former?.length ?? 0, last = past[past.length - 1]?.order ?? -1, mark = row.plan.split(':').slice(0, 2).join(':');
+  if (past.some(p => p.order >= orders)) return undefined;
+  const same = (here: TownHere) => footing(seed, here, row.next)?.split(':').slice(0, 2).join(':') === mark;
+  const said = townSince(seed, today, past);
+  if (same(said)) return said;
+  for (let order = orders - 1; order > last; order--) {
+    const here = townSince(seed, today, [...past, {order, until: row.next}]);
+    if (same(here)) return here;
+  }
+  return undefined;
+}
+/** A seed's towns as a room has them. */
+const townsIn = (ctx: Context, roomId: string, seed: number): TownHere[] => townsOf(seed).map(today => {
+  const row = ctx.db.town.key.find(roomId + '/' + today.name);
+  return row && laidAs(seed, today, row) || today;
+});
 
 // What stands of each work, kept between calls and never trusted without its
 // row's stamp: a call that failed leaves another here than the row has.
@@ -153,7 +175,7 @@ export interface Overlay {
 }
 export function overlayOf(ctx: Context, roomId: string, seed: number): Overlay | undefined {
   if (!towns) return undefined;
-  const sites = townsOf(seed), known = new Map<string, Fabric | undefined>();
+  const sites = townsIn(ctx, roomId, seed), known = new Map<string, Fabric | undefined>();
   const townAt = (x: number, z: number) =>
     sites.find(t => x >= t.site.x && z >= t.site.z && x < t.site.x + t.site.size && z < t.site.z + t.site.size);
   const felled = (x: number, z: number) => {
@@ -359,7 +381,7 @@ export function townsfolk(h: Hooks) {
     return [...ctx.db.town.iter()].filter(t => t.roomId === roomId).sort((a, b) => a.index - b.index).map(town => {
       const def = towns!.towns[town.index], own = works.filter(w => w.town === town.key), mine = folk.filter(f => f.town === town.key);
       const soldiers = mine.filter(f => def?.units.find(u => u.creature === f.unit)?.role === 'soldier');
-      const here = townsOf(parseInt(town.plan)).find(t => t.index === town.index);
+      const seed = parseInt(town.plan), today = townsOf(seed).find(t => t.index === town.index), here = today && laidAs(seed, today, town);
       const todo = own.filter(w => !w.finished).sort((a, b) => a.index - b.index)[0];
       return {key: town.key, name: town.name, label: def?.label ?? town.name,
         x: here ? here.site.x + (here.site.size >> 1) : 0, z: here ? here.site.z + (here.site.size >> 1) : 0,
@@ -383,8 +405,8 @@ export function townsfolk(h: Hooks) {
     }
   }
   /** Lay out one work: its blocks are known from now on, and none of them stands yet. */
-  function open(ctx: Context, town: Town, seed: number, index: number, standing: boolean): Town {
-    const raised = raisedAt(seed, town.index, index), here = townsOf(seed).find(t => t.index === town.index)!;
+  function open(ctx: Context, town: Town, here: TownHere, seed: number, index: number, standing: boolean): Town {
+    const raised = raisedAt(here, index);
     const {roomId} = town, key = workKey(town.key, index), total = raised?.cubes.length ?? 0;
     const cubes = raised?.cubes ?? [], full = cubes.map(c => blockOf(towns!, town.index, c.id).hits.toString(36)).join('');
     const span = (of: 'x' | 'z') => cubes.reduce(([a, b], c) => [Math.min(a, c[of]), Math.max(b, c[of])], [Infinity, -Infinity]);
@@ -412,16 +434,20 @@ export function townsfolk(h: Hooks) {
     sound.add(key);
     return true;
   };
-  /** The town rows a room should have. One that is missing is founded; one that
+  /** The town rows a room should have. One that is missing is founded. One begun
+   * by an order the game had before goes on by today's, with all it has. One that
    * no longer lies as the data has it (footing) is founded again, on its own. */
   function found(ctx: Context, roomId: string, seed: number): Town[] {
     const rows = [...ctx.db.town.iter()].filter(t => t.roomId === roomId), sites = townsOf(seed);
-    const kept = rows.filter(row => {
-      const here = sites.find(t => t.name === row.name && t.index === row.index);
-      return here && row.plan === footing(seed, here, row.next) && stands(ctx, row);
+    const kept = rows.flatMap(row => {
+      const today = sites.find(t => t.name === row.name && t.index === row.index), here = today && laidAs(seed, today, row);
+      if (!here || !stands(ctx, row)) return [];
+      const town = {...row, plan: footing(seed, here, row.next)!};
+      if (town.plan !== row.plan) ctx.db.town.key.update(town);
+      return [town];
     });
     if (kept.length < rows.length || kept.length < sites.length) {
-      for (const row of rows) if (!kept.includes(row)) clear(ctx, roomId, row.key);
+      for (const row of rows) if (!kept.some(k => k.key === row.key)) clear(ctx, roomId, row.key);
       const now = ctx.timestamp.microsSinceUnixEpoch;
       for (const here of sites) if (!kept.some(t => t.index === here.index)) {
         // Its ground and forest start whole, whatever stood there before.
@@ -464,7 +490,7 @@ export function townsfolk(h: Hooks) {
     const due = alive.filter(f => now >= f.nextAt), ready = rows.filter(t => now >= t.nextAt);
     if (!due.length && !ready.length) return;
     const people = h.charactersIn(ctx, roomId).filter(c => c.health);
-    const t: Turn = {ctx, roomId, now, seed, scene, ground: {columns: scene.columns, solid: scene.solid}, here: townsOf(seed), people,
+    const t: Turn = {ctx, roomId, now, seed, scene, ground: {columns: scene.columns, solid: scene.solid}, here: townsIn(ctx, roomId, seed), people,
       watchers: people.filter(c => c.kind === 'player'), folk: alive, spent: {looked: 0}, opened: false, foes: new Map(), works: new Map()};
     for (const town of ready) manage(t, town);
     for (const f of due) act(t, f);
@@ -479,7 +505,7 @@ export function townsfolk(h: Hooks) {
     if (town.next < Math.min(towns.start.built, here.plan.works.length)) { // the first day
       if (t.opened) return;
       t.opened = true;
-      open(ctx, town, t.seed, town.next, true);
+      open(ctx, town, here, t.seed, town.next, true);
       return;
     }
     const units = defOf(town).units, worker = units.find(u => u.role === 'worker')!;
@@ -492,7 +518,9 @@ export function townsfolk(h: Hooks) {
     const works = worksIn(t, town), mine = t.folk.filter(f => f.town === town.key);
     // Those whose training is over. With the place they learn at or a building
     // they need in ruins, they wait for it, paid for already.
-    const canLearn = (u: TownUnit, w: Work) => inUse(w) && (u.needs ?? []).every(n => has(works, n));
+    // A town begun before the game had such a building does without until its own has once stood.
+    const met = (n: string) => has(works, n) || here.plan.late.includes(n) && !works.some(w => w.name === n && w.finished);
+    const canLearn = (u: TownUnit, w: Work) => inUse(w) && (u.needs ?? []).every(met);
     const rows = [...ctx.db.training.iter()].filter(r => r.town === town.key), learning = rows.filter(r => !r.unit.startsWith(FORGE));
     const inTraining: typeof rows = [], held = new Set<string>();
     for (const r of learning) {
@@ -505,7 +533,7 @@ export function townsfolk(h: Hooks) {
     // The next thing to build, once the last one stands.
     if (!t.opened && works.every(w => w.finished) && town.next < here.plan.works.length) {
       t.opened = true;
-      town = open(ctx, town, t.seed, town.next, false);
+      town = open(ctx, town, here, t.seed, town.next, false);
       t.works.delete(town.key);
     }
     // What the next stretch of building and one more worker will not need goes to the soldiers too.
@@ -944,12 +972,14 @@ export function townsfolk(h: Hooks) {
     const {x, z, size: n} = here.site;
     return (a: number, b: number) => a >= x - 40 && b >= z - 40 && a < x + n + 40 && b < z + n + 40;
   };
-  /** Nothing to do: off everybody's building plot, to the gate. */
+  /** Nothing to do: off everybody's building plot, to the gate. Nobody can lay
+   * a block where somebody stands, and those at rest would never leave. */
   function rest(m: Me) {
-    const {t, here, c} = m, {x, z} = here.plan.muster, at = {x: here.site.x + x, z: here.site.z + z, y: here.site.base};
-    if (far(c, at) <= 6) { m.save({job: 'rest', at: '', nextAt: t.now + SECOND}); return; }
+    const {t, here, c, town} = m, {x, z} = here.plan.muster, at = {x: here.site.x + x, z: here.site.z + z, y: here.site.base};
+    const open = new Set(worksIn(t, town).filter(w => w.missing).map(w => w.index)), plot = (n: {x: number, z: number}) => here.worksAt(n.x, n.z).some(i => open.has(i));
+    if (far(c, at) <= 6 && !plot(c)) { m.save({job: 'rest', at: '', nextAt: t.now + SECOND}); return; }
     const taken = new Set(t.people.map(o => o.x + ',' + o.z));
-    const r = route(m, [at], {done: n => far(n, at) <= 5 && !taken.has(n.x + ',' + n.z)}, 'rest', '');
+    const r = route(m, [at], {done: n => far(n, at) <= 5 && !taken.has(n.x + ',' + n.z) && !plot(n)}, 'rest', '');
     if (r === 'none') giveUp(m); else if (r === 'later') m.save();
   }
 

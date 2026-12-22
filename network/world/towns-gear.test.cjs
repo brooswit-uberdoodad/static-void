@@ -153,7 +153,19 @@ function visit(x, z, feet) {
 }
 
 // All of it falls with them, where they fell, once.
-const dead = soldiers('fighter').find(f => held(f).def === 'handaxe'), had = gearOf(dead).map(i => i.id).sort(), body = db.npcBody.key.find(dead.key)
+const dead = soldiers('fighter').find(f => held(f).def === 'handaxe'), had = gearOf(dead).map(i => i.id).sort()
+// A little way off from the rest, so that the swing meets nobody else first.
+{
+  const at = db.npcBody.key.find(dead.key), alone = (x, z) => [...db.npcBody.iter()].every(o => o.key === dead.key || Math.hypot(o.x - x, o.z - z) > 4)
+  const scene = api.inside.sceneOf(a, 'alpha', true), open = (x, z) => [-1, 0, 1].every(d => scene.columns(x + d, z) && !scene.columns(x + d, z).spans.length)
+  let spot
+  for (let r = 0; r < 30 && !spot; r++) for (let dx = -r; dx <= r && !spot; dx++) for (const dz of [-r, r]) {
+    const x = Math.round(at.x) + dx, z = Math.round(at.z) + dz; if (alone(x, z) && open(x, z)) { spot = {x, z}; break }
+  }
+  assert.ok(spot, 'somewhere to be alone')
+  db.npcBody.key.update({...at, ...spot}); db.npc.key.update({...db.npc.key.find(dead.key), ...spot})
+}
+const body = db.npcBody.key.find(dead.key)
 db.npc.key.update({...db.npc.key.find(dead.key), health: 1})
 const px = Math.round(body.x) - 1, pz = Math.round(body.z)
 visit(px, pz, body.y)
