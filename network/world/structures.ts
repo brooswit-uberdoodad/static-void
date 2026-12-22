@@ -1,4 +1,5 @@
 import {mix, type HeightField} from './terrain';
+import {buildable} from './land';
 
 export interface Rule {
   id: number;
@@ -7,6 +8,11 @@ export interface Rule {
   minHeight?: number;
   maxHeight?: number;
   maxSlope?: number; // maximum absolute rise to a cardinal neighbour
+  // On land with a sea (land.ts) only; other worlds never ask. Everything stands
+  // on dry ground, in one of these biomes if given, and a level footprint asks
+  // for ground it can be built on.
+  biomes?: number[];
+  level?: boolean;
   children?: {rule: Rule, x: number, z: number, turns?: number}[];
   // A root placed once per world, at a seeded spot on the square ring this many
   // cells from the origin. It skips rarity and terrain tests and wins overlaps.
@@ -88,8 +94,14 @@ function place(field: HeightField, rule: Rule, seed: number, x: number, z: numbe
     const flat = (a: number, b: number) => Math.abs(field.sample(a, b) - height) <= maxSlope;
     if (!(flat(x - 1, z) && flat(x + 1, z) && flat(x, z - 1) && flat(x, z + 1))) return;
   }
+  if (field.sea !== undefined) {
+    if (height < field.sea + DRY) return;
+    if (rule.biomes && !rule.biomes.includes(field.land!(x, z).biome)) return;
+    if (rule.level && !buildable(field, x, z, radius)) return;
+  }
   return {id, x, z, height, turns, depth, seed, radius};
 }
+const DRY = 0.5; // above the sea: nothing grows or stands in the surf
 
 function overlaps(a: Placement, b: Placement): boolean {
   return Math.max(Math.abs(a.x - b.x), Math.abs(a.z - b.z)) <= a.radius + b.radius;
@@ -126,9 +138,13 @@ export function landmarks(seed: number, field: HeightField, rules: Rule[]): Plac
   const out: Placement[] = [];
   for (const rule of rules.filter(r => r.landmark).sort((a, b) => a.id - b.id)) {
     const first = landmark(seed, field, rule, 0);
+    // With a sea it also looks for ground it can be built on.
+    const free = (p: Placement) => !out.some(o => overlaps(o, p));
+    const sound = (p: Placement) => free(p) && buildable(field, p.x, p.z, p.radius);
     let p = first;
-    for (let i = 1; i < landmarkTries && out.some(o => overlaps(o, p)); i++) p = landmark(seed, field, rule, i);
-    out.push(out.some(o => overlaps(o, p)) ? first : p);
+    for (let i = 1; i < landmarkTries && !sound(p); i++) p = landmark(seed, field, rule, i);
+    if (!sound(p)) for (let i = 0; i < landmarkTries && !free(p); i++) p = landmark(seed, field, rule, i);
+    out.push(free(p) ? p : first);
   }
   return out;
 }

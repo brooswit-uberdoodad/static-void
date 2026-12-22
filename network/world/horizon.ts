@@ -1,0 +1,78 @@
+// Distant land: which coarse squares of ground a player sees past the detailed
+// chunks, and what each holds. They are samples of the same terrain the chunks
+// are made of (survey.ts), for drawing only: nothing collides with them, no
+// NPC lives on them, and they start no chunk. Pure, so it can be tested alone.
+import { type HeightField } from './terrain';
+
+/** Squares along a tile's side. Level l has 4 << l cells between its corners. */
+export const farQuads = 32;
+export const farStep = (level: number) => 4 << level;
+export const farSize = (level: number) => farQuads * farStep(level);
+export const farLevels = 3;
+// Tiles are whole squares of this many cells, and a view is rounded to it.
+export const farGrid = 128;
+/** Budget for one player's view at the largest radius; coast.test.cjs holds it. */
+export const farBudget = {tiles: 48, vertices: 55_000, triangles: 105_000};
+export const maxView = 768;
+
+export type FarTile = {level: number, x: number, z: number};
+export const farKey = (roomId: string, seed: number, t: FarTile) =>
+  [roomId, seed, t.level, t.x, t.z].join(':');
+
+/** A view distance a player may ask for: 0 is off, else whole grid steps. */
+export function viewCells(asked: number, max: number): number {
+  if (!(asked > 0) || max < 2 * farGrid) return 0;
+  return Math.max(2, Math.min(Math.floor(max / farGrid), Math.round(asked / farGrid))) * farGrid;
+}
+
+/** The middle of a player's view: a grid corner that follows them loosely, so
+ * walking to and fro over an edge changes nothing. They stay within 96 cells of
+ * it. A chunk is a whole number of squares on every level, so a client can cut
+ * the detailed ground out of whichever tiles it falls on. */
+export function centreOf(at: number, before?: number): number {
+  return before !== undefined && Math.abs(at - before) <= farGrid * 0.75 ? before : Math.round(at / farGrid) * farGrid;
+}
+
+// A tile splits into four finer ones when the middle is this close to its box.
+const split = [0, 128, 384];
+
+/** The tiles that cover a view: no two overlap, neighbours differ by at most
+ * one level, nearest first. */
+export function farTiles(cx: number, cz: number, radius: number): FarTile[] {
+  const out: {t: FarTile, d: number}[] = [];
+  const visit = (level: number, x: number, z: number) => {
+    const s = farSize(level);
+    const dx = Math.max(x * s - cx, 0, cx - x * s - s), dz = Math.max(z * s - cz, 0, cz - z * s - s);
+    const d = Math.sqrt(dx * dx + dz * dz);
+    if (d >= radius) return;
+    if (level > 0 && Math.max(dx, dz) < split[level]) {
+      for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) visit(level - 1, 2 * x + i, 2 * z + j);
+      return;
+    }
+    out.push({t: {level, x, z}, d});
+  };
+  if (radius > 0) {
+    const s = farSize(farLevels - 1), at = (n: number) => Math.floor(n / s);
+    for (let z = at(cz - radius); z <= at(cz + radius); z++)
+      for (let x = at(cx - radius); x <= at(cx + radius); x++) visit(farLevels - 1, x, z);
+  }
+  return out.sort((a, b) => a.d - b.d || a.t.level - b.t.level || a.t.z - b.t.z || a.t.x - b.t.x).map(o => o.t);
+}
+
+/** One tile as sent: whole millimetres of height, row by row, with one extra
+ * corner on every side so its light matches its neighbours', and a biome digit
+ * for each corner of its own. Every corner is a chunk vertex, at its height. */
+export function farPayload(field: HeightField, seed: number, t: FarTile): string {
+  if (field.sea === undefined || !field.land) throw Error('No distant land here');
+  const step = farStep(t.level), s = farSize(t.level);
+  const heights: number[] = [];
+  let land = '';
+  for (let j = -1; j <= farQuads + 1; j++) for (let i = -1; i <= farQuads + 1; i++) {
+    const x = t.x * s + i * step, z = t.z * s + j * step;
+    if (i < 0 || j < 0 || i > farQuads || j > farQuads) { heights.push(Math.round(field.sample(x, z) * 1000)); continue; }
+    const at = field.land(x, z);
+    heights.push(Math.round(at.height * 1000));
+    land += at.biome;
+  }
+  return JSON.stringify({format: 1, seed, level: t.level, x: t.x, z: t.z, step, sea: field.sea, heights, land});
+}

@@ -6,7 +6,8 @@
 // a person or an AI says what to do. Landed hits may flinch, stagger or knock
 // down their target (impact.ts).
 import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx} from 'spacetimedb/server';
-import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, towersOf, surfaceOf, heightAt, reach, rooms, seedFor, spawnsIn, camps, campSites} from './survey';
+import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, waterOf, towersOf, surfaceOf, heightAt, reach, rooms, seedFor, spawnsIn, camps, campSites, viewFor, farTile} from './survey';
+import {farTiles, farKey, centreOf, viewCells} from './horizon';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, canWalk, spot} from './character';
 import {type WaveUnit, rivals, nextWave, nearest, stepToward, openNear} from './camps';
@@ -396,7 +397,21 @@ const hitState = table({name:'hit_state', public:false}, {...hitFields(), until:
 const presence = table({name:'presence', public:false}, {
   identity:t.identity().primaryKey(), connection:t.connectionId(), seenAt:t.u64().name('seen_at')
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,motion,pace,item,stance,npc,projectile,flight,crescent,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy});
+// Distant land (horizon.ts): how far each player sees past their chunks, and the
+// coarse tiles that show it. Drawn only: nothing here is walked on. A player
+// keeps the view they have (cells around x, z) until every tile of the next one
+// is made, so land never blinks out; asked is their own setting, -1 the pack's.
+const vista = table({name:'vista', public:false}, {
+  identity:t.identity().primaryKey(), roomId:t.string(), seed:t.i64(), asked:t.i32(),
+  x:t.i32(), z:t.i32(), cells:t.i32(), nextX:t.i32().name('next_x'), nextZ:t.i32().name('next_z'),
+  nextCells:t.i32().name('next_cells')
+});
+const farLand = table({name:'far_land', public:false}, {key:t.string().primaryKey(), roomId:t.string(), payload:t.string()});
+// One clock per room while tiles are missing.
+const farClock = table({name:'far_clock', public:false}, {
+  scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
+});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,motion,pace,item,stance,npc,projectile,flight,crescent,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock});
 export default db;
 type Context = ReducerCtx<typeof db.schemaType>;
 type Equipped = {loadout:number, equipment:string, manualEquipment:boolean};
@@ -540,12 +555,12 @@ function place(ctx:Context, identity:Player['identity'], roomId:string, at:Cell,
 // Collision over the chunks loaded for this room. A footprint can reach across
 // a chunk edge, so a cell needs its chunk and all eight neighbours loaded.
 function ground(ctx:Context, roomId:string):Ground {
-  const cache = new Map<string, ReturnType<typeof tilesOf> | undefined>();
-  const tiles = (cx:number, cz:number) => {
+  const cache = new Map<string, {tiles:ReturnType<typeof tilesOf>, water:Set<string>} | undefined>();
+  const loaded = (cx:number, cz:number) => {
     const key = roomId+':'+cx+':'+cz;
     if (!cache.has(key)) {
       const row = ctx.db.chunk.key.find(key);
-      cache.set(key, row ? tilesOf(row.payload) : undefined);
+      cache.set(key, row ? {tiles:tilesOf(row.payload), water:waterOf(row.payload)} : undefined);
     }
     return cache.get(key);
   };
@@ -553,8 +568,8 @@ function ground(ctx:Context, roomId:string):Ground {
     if (!Number.isInteger(x) || !Number.isInteger(z)) return false;
     const cx = Math.floor(x/size), cz = Math.floor(z/size);
     for (let i=cx-1; i<=cx+1; i++) for (let j=cz-1; j<=cz+1; j++) {
-      const list = tiles(i,j);
-      if (!list || solid(list,x,z)) return false;
+      const c = loaded(i,j);
+      if (!c || solid(c.tiles,x,z) || c.water.has(x+','+z)) return false;
     }
     return true;
   }};
@@ -636,6 +651,7 @@ function update(ctx:Context, roomId:string, budget:number) {
   for (const n of npcs.add)
     ctx.db.npc.insert({key:roomId+'/'+n.key,roomId,spawn:n.key,chunk:n.chunk,creature:n.creature,stance:n.stance,
       structure:n.structure,x:n.x,z:n.z,health:n.health,revision:1});
+  syncVistas(ctx, roomId, seed);
 }
 
 function join(ctx:Context, roomId:string, intent:string, sequenced:boolean, replace = false) {
@@ -2507,4 +2523,103 @@ export const npcMotionInMyRoom = db.view({name:'npc_motion_in_my_room', public:t
       return {key, roomId, x, z, y, faction:ctx.db.allegiance.key.find('npc:'+key)?.faction ?? '',
         foe:u?.foe ?? '', fx:u?.fx ?? 0, fz:u?.fz ?? 1};
     });
+  });
+
+// Distant land (horizon.ts). Each player's view follows them loosely; its tiles
+// are samples of the room's terrain, made a couple per tick, nearest first, and
+// shared by everyone in the room whose view holds them.
+const FAR_TICK = 50_000n, FAR_PER_TICK = 2;
+const shownTiles = (v:{x:number, z:number, cells:number}) => farTiles(v.x, v.z, v.cells);
+const nextTiles = (v:{nextX:number, nextZ:number, nextCells:number}) => farTiles(v.nextX, v.nextZ, v.nextCells);
+
+function syncVistas(ctx:Context, roomId:string, seed:number) {
+  const view = viewFor(seed);
+  if (!view.max && !Number(ctx.db.vista.count())) return;
+  const here = [...ctx.db.explorer.iter()].filter(e=>e.roomId===roomId);
+  for (const v of [...ctx.db.vista.iter()])
+    if (v.roomId===roomId && !here.some(e=>e.identity.isEqual(v.identity))) ctx.db.vista.identity.delete(v.identity);
+  for (const e of here) {
+    const old = ctx.db.vista.identity.find(e.identity);
+    const same = old && old.roomId===roomId && old.seed===BigInt(seed) ? old : undefined;
+    const asked = old?.asked ?? -1;
+    const nextCells = viewCells(asked < 0 ? view.default : asked, view.max);
+    const nextX = centreOf(e.x, same?.nextX), nextZ = centreOf(e.z, same?.nextZ);
+    if (same && same.nextX===nextX && same.nextZ===nextZ && same.nextCells===nextCells) continue;
+    // Nothing on screen yet, or another world: show the new view as it is made.
+    const shown = same?.cells ? {x:same.x, z:same.z, cells:same.cells} : {x:nextX, z:nextZ, cells:nextCells};
+    const row = {identity:e.identity, roomId, seed:BigInt(seed), asked, ...shown, nextX, nextZ, nextCells};
+    if (old) ctx.db.vista.identity.update(row); else ctx.db.vista.insert(row);
+  }
+  settleVistas(ctx, roomId, seed);
+}
+
+// Turn each player to their next view once all of it is there, drop the tiles
+// nobody sees any more, and run the clock only while some are missing.
+function settleVistas(ctx:Context, roomId:string, seed:number) {
+  const keep = new Set<string>();
+  let missing = false;
+  for (const v of [...ctx.db.vista.iter()]) {
+    if (v.roomId!==roomId) continue;
+    const next = nextTiles(v).map(tile=>farKey(roomId, seed, tile));
+    const ready = next.every(key=>ctx.db.farLand.key.find(key));
+    if (!ready) missing = true;
+    else if (v.x!==v.nextX || v.z!==v.nextZ || v.cells!==v.nextCells)
+      ctx.db.vista.identity.update({...v, x:v.nextX, z:v.nextZ, cells:v.nextCells});
+    for (const key of next) keep.add(key);
+    if (!ready) for (const tile of shownTiles(v)) keep.add(farKey(roomId, seed, tile));
+  }
+  for (const row of [...ctx.db.farLand.iter()]) if (row.roomId===roomId && !keep.has(row.key)) ctx.db.farLand.key.delete(row.key);
+  const running = ctx.db.farClock.roomId.find(roomId);
+  if (running && !missing) ctx.db.farClock.roomId.delete(roomId);
+  if (!running && missing) ctx.db.farClock.insert({roomId, scheduledId:0n, scheduledAt:ScheduleAt.interval(FAR_TICK)});
+}
+
+export const farTurn = db.reducer({onSchedule:farClock}, {clock:farClock.rowType}, (ctx,{clock}) => {
+  if (ctx.connectionId !== null || !ctx.sender.isEqual(ctx.databaseIdentity))
+    throw new SenderError('server timer only');
+  const {roomId} = clock;
+  if (ctx.db.farClock.roomId.find(roomId)?.scheduledId !== clock.scheduledId) return;
+  const seed = seedFor(roomId, ctx.db.room.roomId.find(roomId)?.seedIndex ?? 0);
+  // Take turns between players, so one far away doesn't wait for another's whole view.
+  const lists = [...ctx.db.vista.iter()].filter(v=>v.roomId===roomId)
+    .map(v=>nextTiles(v).filter(tile=>!ctx.db.farLand.key.find(farKey(roomId, seed, tile))));
+  let made = 0;
+  for (let i=0; made < FAR_PER_TICK && lists.some(list=>i < list.length); i++)
+    for (const list of lists) {
+      const key = i < list.length ? farKey(roomId, seed, list[i]) : '';
+      if (made >= FAR_PER_TICK || !key || ctx.db.farLand.key.find(key)) continue;
+      ctx.db.farLand.insert({key, roomId, payload:farTile(seed, list[i])});
+      made++;
+    }
+  settleVistas(ctx, roomId, seed);
+});
+
+/** How far to draw distant land, in cells: 0 off, else rounded to whole tiles
+ * and held to the pack's most. It changes nothing but this player's drawing. */
+export const setViewDistance = db.reducer({cells:t.i32()}, (ctx,{cells}) => {
+  const p = ctx.db.explorer.identity.find(ctx.sender);
+  if (!p || !ctx.connectionId || !p.connection.isEqual(ctx.connectionId) || !Number.isInteger(cells) || cells < 0)
+    throw new SenderError('Invalid view distance');
+  const v = ctx.db.vista.identity.find(ctx.sender);
+  if (!v || v.asked === cells) return;
+  ctx.db.vista.identity.update({...v, asked:cells});
+  syncVistas(ctx, p.roomId, Number(v.seed));
+});
+
+export const distantLand = db.view({name:'distant_land', public:true},
+  t.array(t.row('DistantTile', {key:t.string(), payload:t.string()})), ctx => {
+    const v = ctx.db.vista.identity.find(ctx.sender);
+    if (!v) return [];
+    return shownTiles(v).flatMap(tile=>{
+      const row = ctx.db.farLand.key.find(farKey(v.roomId, Number(v.seed), tile));
+      return row ? [{key:row.key, payload:row.payload}] : [];
+    });
+  });
+
+/** The view on screen (cells, 0 for none), the most this world allows, and how
+ * many tiles it takes, so a client knows when all of it has arrived. */
+export const viewDistance = db.view({name:'view_distance', public:true},
+  t.array(t.row('PlayerView', {seed:t.i64(), cells:t.i32(), most:t.i32(), tiles:t.i32()})), ctx => {
+    const v = ctx.db.vista.identity.find(ctx.sender);
+    return v ? [{seed:v.seed, cells:v.cells, most:viewFor(Number(v.seed)).max, tiles:shownTiles(v).length}] : [];
   });

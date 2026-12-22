@@ -1,6 +1,9 @@
 // Authoritative world cells in, metres out. No mutable RNG or chunk-local seed.
 export interface HeightField {
   sample(x: number, z: number): number;
+  /** A terrain with a sea (land.ts): its level, and what grows where. */
+  sea?: number;
+  land?(x: number, z: number): {height: number, biome: number};
 }
 
 /** Ordered 32-bit words, with a signed int32 result usable as another seed. */
@@ -14,12 +17,12 @@ export function mix(seed: number, x: number, z: number, salt: number): number {
   return h ^ (h >>> 16);
 }
 
-function checkCell(value: number): void {
+export function checkCell(value: number): void {
   if (!Number.isInteger(value) || Math.abs(value) > 10_000_000)
     throw new RangeError('World cell outside integer bounds');
 }
 
-function metres(value: number): number {
+export function metres(value: number): number {
   const mm = Math.round(value * 1000);
   if (!Number.isSafeInteger(mm)) throw new RangeError('Invalid height');
   return mm === 0 ? 0 : mm / 1000;
@@ -46,6 +49,15 @@ function dot(seed: number, i: number, j: number, x: number, z: number): number {
   }
 }
 
+/** Gradient noise at (u, v), one lattice unit per whole step; about -1 to 1. */
+export function perlin(seed: number, u: number, v: number): number {
+  const i = Math.floor(u), j = Math.floor(v);
+  const dx = u - i, dz = v - j, t = fade(dx);
+  const near = lerp(dot(seed, i, j, dx, dz), dot(seed, i + 1, j, dx - 1, dz), t);
+  const far = lerp(dot(seed, i, j + 1, dx, dz - 1), dot(seed, i + 1, j + 1, dx - 1, dz - 1), t);
+  return lerp(near, far, fade(dz));
+}
+
 /** Scale is cells per lattice unit; use > 1 to avoid sampling only lattice vertices. */
 export class PerlinTerrain implements HeightField {
   constructor(private readonly seed: number, private readonly amplitude: number,
@@ -58,12 +70,7 @@ export class PerlinTerrain implements HeightField {
   sample(x: number, z: number): number {
     checkCell(x);
     checkCell(z);
-    const u = x / this.scale, v = z / this.scale;
-    const i = Math.floor(u), j = Math.floor(v);
-    const dx = u - i, dz = v - j, t = fade(dx);
-    const near = lerp(dot(this.seed, i, j, dx, dz), dot(this.seed, i + 1, j, dx - 1, dz), t);
-    const far = lerp(dot(this.seed, i, j + 1, dx, dz - 1), dot(this.seed, i + 1, j + 1, dx - 1, dz - 1), t);
-    return metres(this.amplitude * lerp(near, far, fade(dz)));
+    return metres(this.amplitude * perlin(this.seed, x / this.scale, z / this.scale));
   }
 }
 
