@@ -1448,6 +1448,28 @@ three are paid from what is put by for soldiers, and all three cost gold. Guards
 soldiers cost metal as well. Militia have wooden clubs: they cost wood, and never metal.
 How much is the pack's to say, and `noJob` says what is wrong with a price that breaks this.
 
+**Who holds the town.** A town can have units of the roles `guard` and `militia` now, at
+the price of any other unit. They fight as soldiers do, but only in and round the town
+(40 cells past its edge): whoever gets away further is let go, and nobody shoots past it.
+They hit whoever is in reach of what they hold, but go after nobody except the one they
+are called to. They stay when a raid sets out and don't stand on lookouts. `guards.ts`
+says who goes where, worked out afresh every turn, so there is nothing saved and nothing to call off:
+
+- A **foe** that anybody of the town has in sight calls three of them, guards or militia,
+  the nearest first; every foe has one before any has two.
+- One of the town who doesn't fight and is **hurt** has a guard walk with them until they are
+  well. Healers do the mending, in a town that has some.
+- What was **struck** or broken in the last minute has a guard stand by it, off its plot. The
+  workers mend it, for its price, as ever.
+- With none of that, **militia** wait where their unit `waits`, or on the green, and
+  **guards** go the rounds: the door of every building in use, the gates and the green, a
+  few seconds at each, no two bound for the same one. At most half of them are away from it
+  for the hurt and what was struck.
+
+`guards.test.cjs` checks who is sent, and `towns-guards.test.cjs` lives through all of it in
+a town. In a pack with `folk` they are hired and paid for like any other job, and `noJob`
+checks their prices.
+
 `raises` tells a home when to raise one more: a bed free, nobody much without a job, and
 food for it, with the next one's food kept by once there are two workers, so that a town
 that loses everybody can start again. `jobs.test.cjs` checks all of it.
@@ -1496,8 +1518,6 @@ keeps its key and changes its `creature`; the Unity adapter draws it again.
 
 A pack in use can turn this on. Everybody keeps their trade, homes go up as later works
 do (`former`), and who is missing from then on is raised and takes a job.
-
-Not here yet: guards and militia only stay near and fight, as soldiers at home do.
 
 `towns-start.test.cjs` starts both towns on both coast worlds with one resident each and no
 metal. The resident takes a job, a harvest raises the next, and they fill up to all their workers and

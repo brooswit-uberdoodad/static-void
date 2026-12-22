@@ -21,6 +21,11 @@
 //             Some call up a fighter of another kind when a foe is near
 //             (towns.ts calls): it fights beside them until its time is up.
 //             Some, and healers too, raise one where somebody fell
+//   guards    and militia stay and hold the town (guards.ts): they fight like
+//             soldiers but only in and near it, never go on a raid or a lookout,
+//             and go where somebody of theirs sees a foe. Guards go the rounds
+//             meanwhile, walk with the hurt who can't fight, and stand by what
+//             has just been struck while the workers mend it
 //   healers   go to whoever of their town is hurt and mend them with what they
 //             hold, a shot like any other but for what it does. They fight
 //             nobody. One stays at home for the workers, by the place they
@@ -42,12 +47,13 @@
 import {type Body, type Character, type Feud, type Intent, type Side, type Task, relation, spot} from './character';
 import {EYE as AIMS, type Target, type Vec} from './arrow';
 import {reachCells} from './items';
-import {ROLES, inArms, nearest as closest, openings, raises, type Job} from './jobs';
+import {answer, circuit, onward, type Call, type Holder} from './guards';
+import {ROLES, fights, holds, inArms, patrols, smithed, nearest as closest, openings, raises, type Job} from './jobs';
 import {RESOURCES, covers, least, less, most as greatest, parts, plus, stock, total, type Price, type Resource, type Stock} from './ledger';
 import {outlooks, packBlocks, unpackBlocks, workReach, Fabric, SECTION} from './masonry';
 import {CLEAR, type Other} from './bodies';
 import {clearOf, nearest, onLadder, skirt, through} from './manners';
-import {findPath, standAt, steer, type Ground, type Leg, type Node, type Search} from './nav';
+import {findPath, flood, standAt, steer, type Ground, type Leg, type Node, type Search} from './nav';
 import {landChunk, raisedAt, shapeOf, size, spanOf, towns, townSince, townsOf, type TownHere} from './survey';
 import {atWar, blockOf, landOf, studied, wallWatch, type CalledUnit, type Study, type TownUnit} from './towns';
 import {BODY, INPUT_SCALE, RADIUS, TICK_MICROS, cellOf, clinging, topOf, type Span, type Walker} from './walk';
@@ -119,7 +125,9 @@ const TURN = 100_000n;           // between looks at someone near a player
 const WORKING = 800_000n;       // between two strokes of work
 const NEAR = 72;                 // cells from a player that count as near
 const SIGHT = 14;                // cells a soldier notices a foe at
+const FRESH = 60n;               // seconds a block's last blow or mending keeps a guard by it
 const FARSEES = 28;              // and one that a spell of their side shows them
+const ARM = 3;                   // and anybody at all, or one of those who hold a town wherever they are
 const HEARS = 24;                // and one waiting upstairs or on the wall, until they are seen to
 const TENDS = 28;                // and a healer on the march somebody hurt
 const RAISES = 8;                // and who fell, for one who raises them
@@ -694,6 +702,7 @@ export function townsfolk(h: Hooks) {
     hurt: Map<string, Actor[]>; // of each faction, who is
     works: Map<string, Work[]>;
     watch: Map<string, Map<string, Watch>>;
+    calls: Map<string, Map<string, Call>>; // of each town, who of those who hold it is wanted where
     still?: Map<number, Stander[]>; // who stands where (standersIn)
   }
   /** Somebody on a cell, and their town if they have one (standersIn). */
@@ -767,7 +776,7 @@ export function townsfolk(h: Hooks) {
     if (!due.length && !ready.length) return;
     const people = h.charactersIn(ctx, roomId).filter(c => c.health);
     const t: Turn = {ctx, roomId, now, seed, scene, ground: {columns: scene.columns, solid: scene.solid}, here: townsIn(ctx, roomId, seed), people,
-      watchers: people.filter(c => c.kind === 'player'), folk: alive, spent: {looked: 0}, opened: false, foes: new Map(), hurt: new Map(), works: new Map(), watch: new Map()};
+      watchers: people.filter(c => c.kind === 'player'), folk: alive, spent: {looked: 0}, opened: false, foes: new Map(), hurt: new Map(), works: new Map(), watch: new Map(), calls: new Map()};
     for (const town of ready) manage(t, town);
     // The town may just have called them out or home: go by what stands now.
     for (const {key} of due) { const f = ctx.db.folk.key.find(key); if (f) act(t, f); }
@@ -1041,7 +1050,7 @@ export function townsfolk(h: Hooks) {
         if (forges.some(p => p.item === item)) h.make(ctx, roomId, item, at);
         continue;
       }
-      home ??= mine.filter(f => !f.raid && inArms(unitOf(town, f.unit)!.role)).flatMap(f => h.characterOf(ctx, npcKey(f.key)) ?? []);
+      home ??= mine.filter(f => !f.raid && inArms(unitOf(town, f.unit)!.role) && smithed(unitOf(town, f.unit)!.role)).flatMap(f => h.characterOf(ctx, npcKey(f.key)) ?? []);
       const asked = forges.map(p => home!.filter(c => h.wants(ctx, c, p.item)).length), most = Math.max(...asked);
       const next = most ? forges[asked.indexOf(most)] : undefined;
       if (!next || h.lying(ctx, roomId, at).some(item => forges.some(p => p.item === item) && home!.some(c => h.wants(ctx, c, item)))) continue;
@@ -1323,8 +1332,8 @@ export function townsfolk(h: Hooks) {
     // Whoever is in the way comes first. Up on watch it is whoever they can hit, and they
     // stay where they are, but come down off the wall to one inside it whom they can't;
     // from the ground they shoot back at somebody that high.
-    const soldier = ROLES[unit.role].fights, post = soldier && c.body.y > here.site.base + 1.5 ? watchOf(t, town, here).get(f.key) : undefined, up = !!post;
-    const foe = unit.role === 'healer' || unit.role === 'folk' ? undefined : (up ? undefined : unit.waits && (f.job === 'foe' || c.body.y > here.site.base + 1.5) ? nearestFoe(t, c, f, HEARS, SIGHT) : nearestFoe(t, c, f, soldier ? SIGHT : 3)) ?? (soldier && !c.body.vy && !c.body.grip ? inShot(t, c, f, up ? WATCH : SIGHT) : undefined)
+    const soldier = fights(unit.role), home = holds(unit.role), post = soldier && c.body.y > here.site.base + 1.5 ? watchOf(t, town, here).get(f.key) : undefined, up = !!post;
+    const foe = unit.role === 'healer' || unit.role === 'folk' ? undefined : home ? theirFoe(me) : (up ? undefined : unit.waits && (f.job === 'foe' || c.body.y > here.site.base + 1.5) ? nearestFoe(t, c, f, HEARS, SIGHT) : nearestFoe(t, c, f, soldier ? SIGHT : ARM)) ?? (soldier && !c.body.vy && !c.body.grip ? inShot(t, c, f, up ? WATCH : SIGHT) : undefined)
       ?? (soldier && !up && !unit.waits && !h.breaks(ctx, c) ? nearestFoe(t, c, f, FARSEES, FARSEES, true) : undefined)
       ?? (post && !post.stays ? nearestFoe(t, c, f, HEARS, 7, false, o => within(here, o)) : undefined);
     if (foe) {
@@ -1354,6 +1363,11 @@ export function townsfolk(h: Hooks) {
     }
     if (f.foe) save({foe: ''});
     if (f.job === 'foe') f = {...release(ctx, f), nextAt: f.nextAt};
+    // Called somewhere else than where they are off to, or no longer called there.
+    if (home && going(me) && !c.body.vy && !c.body.grip) {
+      const call = callsOf(t, town, here).get(f.key), {job, target} = claimOf(f), [to, x, z] = job === 'call' ? target.split('|') : [''];
+      if (to !== (call?.key ?? '') || (call && far(call, {x: +x, z: +z}) > Math.max(3, far(call, {x: c.body.x, z: c.body.z}) / 4))) f = {...release(ctx, f), nextAt: f.nextAt};
+    }
     if (going(me)) { walkOn(me); if (going(me)) return; }
     if (f.job === ASIDE) {
       if (now - f.legAt < LETS && letsBy(me)) { save(); return; }
@@ -1515,7 +1529,7 @@ export function townsfolk(h: Hooks) {
   }
   /** Within sight, and no more than high above or below them. Those who wait upstairs mind who is at the door.
    * shown: only of those a spell shows them. */
-  function nearestFoe(t: Turn, c: Actor, f: Folk, sight: number, high = 7, shown = false, where = (_: Target) => true): Target | undefined {
+  function nearestFoe(t: Turn, c: Actor, f: Folk, sight: number, high = 7, shown = false, where: (o: Target) => boolean = () => true): Target | undefined {
     const list = foesOf(t, c);
     if (!list.length) return undefined;
     let best: Target | undefined, at = sight;
@@ -1526,11 +1540,12 @@ export function townsfolk(h: Hooks) {
     }
     return best;
   }
-  /** The nearest foe that what they hold would hit from where they stand, however far up or down. */
-  function inShot(t: Turn, c: Actor, f: Folk, sight: number): Target | undefined {
+  /** The nearest foe that what they hold would hit from where they stand, however far up or down.
+   * where: only of those there. hands: also with what doesn't shoot. */
+  function inShot(t: Turn, c: Actor, f: Folk, sight: number, where: (o: Target) => boolean = () => true, hands = false): Target | undefined {
     const at = c.body!, off = (o: Target) => Math.hypot(o.x - at.x, o.z - at.z);
-    const near = foesOf(t, c).filter(o => off(o) <= sight && o.key !== f.shun).sort((a, b) => off(a) - off(b)).slice(0, 6);
-    if (!near.length || !h.shoots(t.ctx, c)) return undefined;
+    const near = foesOf(t, c).filter(o => off(o) <= sight && o.key !== f.shun && where(o)).sort((a, b) => off(a) - off(b)).slice(0, 6);
+    if (!near.length || !hands && !h.shoots(t.ctx, c)) return undefined;
     return near.find(o => { const d = off(o) || 1; return h.attackOn(t.ctx, c, o, {x: (o.x - at.x) / d, z: (o.z - at.z) / d}, t.scene.world); });
   }
 
@@ -2121,7 +2136,80 @@ export function townsfolk(h: Hooks) {
     if (r === 'none') giveUp(m); else if (r === 'later') m.save();
   }
 
+  // ---- Those who hold the town ----
+
+  /** What there is to see to in a town, and who of those who hold it goes. */
+  function callsOf(t: Turn, town: Town, here: TownHere): Map<string, Call> {
+    const known = t.calls.get(town.key);
+    if (known) return known;
+    const {ctx, now, scene} = t, near = insideTown(here), holders: Holder[] = [], hurt: Call[] = [], foes = new Map<string, Call>();
+    const own = t.folk.filter(o => o.town === town.key).flatMap(o => {
+      const f = ctx.db.folk.key.find(o.key), unit = f && unitOf(town, f.unit), c = f && !f.raid && h.characterOf(ctx, npcKey(f.key));
+      return unit && c && c.health && c.body ? [{f: f!, unit, c: c as Actor & {body: Body}}] : [];
+    });
+    for (const {f, unit, c} of own) {
+      const {x, z, y} = c.body;
+      if (holds(unit.role)) { const {job, target} = claimOf(f); holders.push({key: f.key, x, z, rounds: patrols(unit.role), on: job === 'call' ? target.split('|')[0] : job === 'foe' ? f.foe : '', shun: f.shun}); }
+      const foe = nearestFoe(t, c, {...f, shun: ''}, SIGHT, 7, false, o => near(o.x, o.z));
+      if (foe) foes.set(foe.key, {key: foe.key, foe: true, x: cellOf(foe.x), z: cellOf(foe.z), y: scene.columns(cellOf(foe.x), cellOf(foe.z)) ? foe.y : 0});
+      else if (!fights(unit.role) && near(x, z) && h.ails(ctx, c)) hurt.push({key: c.key, foe: false, x: cellOf(x), z: cellOf(z), y});
+    }
+    const struck = worksIn(t, town).filter(w => w.finished && (w.missing || w.hurt) && now - w.stamp < FRESH * SECOND).flatMap((w): Call[] => {
+      const fabric = fabricOf(ctx, w.key), i = fabric?.todo(1)[0];
+      return i === undefined ? [] : [{key: w.key, foe: false, x: fabric!.blocks[i].x, z: fabric!.blocks[i].z, y: here.site.base}];
+    });
+    const out = answer(holders, [...foes.values(), ...hurt, ...struck]);
+    t.calls.set(town.key, out);
+    return out;
+  }
+  /** Whom one of those who hold the town fights. Whoever they can hit from where they stand, at arm's length
+   * wherever that is and otherwise in or near the town; and they go after nobody but the one they are called to. */
+  function theirFoe(m: Me): Target | undefined {
+    const {t, c, f, town, here} = m, b = c.body!, home = insideTown(here), call = callsOf(t, town, here).get(f.key);
+    return inShot(t, c, f, b.vy || b.grip ? ARM : SIGHT, o => Math.hypot(o.x - b.x, o.z - b.z) <= ARM || home(o.x, o.z), true)
+      ?? (call?.foe ? nearestFoe(t, c, f, SIGHT, 7, false, o => o.key === call.key && home(o.x, o.z)) : undefined);
+  }
+  /** Nobody to fight in sight: where they are called, or round the town, or ready at home. */
+  function defend(m: Me) {
+    const {t, c, town, here, unit} = m, {ctx, now} = t;
+    // Whom or what they found no way to, they try again after a while.
+    if (m.f.shun && m.f.shun !== 'room' && now - m.f.legAt > SECOND * 10n) m.save({shun: ''});
+    const {f} = m, call = callsOf(t, town, here).get(f.key);
+    if (smithed(unit.role) && !call && gather(m)) return;
+    const b = h.characterOf(ctx, c.key)!.body!, inside = insideTown(here);
+    const open = new Set(worksIn(t, town).filter(w => w.missing).map(w => w.index)), plot = (n: {x: number, z: number}) => here.worksAt(n.x, n.z).some(i => open.has(i));
+    const others = t.folk.filter(o => o.town === f.town && o.key !== f.key).flatMap(o => ctx.db.folk.key.find(o.key) ?? []).map(claimOf).filter(o => ['call', 'round', 'look'].includes(o.job));
+    const taken = new Set([...t.people.filter(o => o.key !== c.key).map(o => cellOf(o.x) + ',' + cellOf(o.z)), ...others.map(o => o.place)]);
+    const clear = (n: Node) => !taken.has(n.x + ',' + n.z) && !plot(n), spotAt = (n: {x: number, z: number}) => n.x + ',' + n.z;
+    if (call) {
+      // Beside them, in reach of them, or off the plot of what is to be mended.
+      const within = call.foe ? 1 : ctx.db.townWork.key.find(call.key) ? 9 : 3, at = [call.key, call.x, call.z].join('|');
+      const person = !call.foe && within === 3, to = {x: call.x, z: call.z, y: call.y};
+      // With somebody, and not on the other side of a wall from them.
+      const beside = person ? flood(t.ground, to, {inside: (x, z) => far({x, z}, call) <= within}) : [], sides = new Set(beside.map(spotAt));
+      const there = (n: Node) => far(n, call) <= within && Math.abs(n.y - call.y) < 2 && clear(n) && (!beside.length || sides.has(spotAt(n)));
+      const d = Math.hypot(call.x - b.x, call.z - b.z) || 1;
+      if (there({x: cellOf(b.x), z: cellOf(b.z), y: b.y})) {
+        m.save({job: 'call', at: claim(at, spotAt({x: cellOf(b.x), z: cellOf(b.z)})), tries: 0, fx: (call.x - b.x) / d, fz: (call.z - b.z) / d, legAt: now, nextAt: now + TURN * 5n});
+        return;
+      }
+      const r = route(m, [to], {done: there, budget: 12000, greed: 2, inside}, 'call', end => claim(at, spotAt(end)), at);
+      if (r === 'none') m.save({job: '', at: '', shun: call.key, legAt: now, nextAt: now + SECOND}); else if (r === 'later') m.save(); else walkOn(m);
+      return;
+    }
+    if (!patrols(unit.role)) { if (!wait(m)) rest(m); return; }
+    // Round by the doors of what stands and the gates, a moment at each. No two set out for the same one.
+    if (f.job === 'round') { m.save({job: 'look', tries: 0, nextAt: now + SECOND * 3n}); return; }
+    const {x, z, size: n, base} = here.site, works = worksIn(t, town), walled = works.some(w => w.name === 'ring' && inUse(w));
+    const stops = circuit([...works.filter(w => w.name !== 'road' && w.name !== 'ring' && inUse(w)).map(w => doorOf(here, w.index)),
+      ...walled ? here.plan.gates.map(g => ({x: x + g.in.x, z: z + g.in.z, y: base})) : [], {x: x + here.plan.muster.x, z: z + here.plan.muster.z, y: base}], {x: x + n / 2, z: z + n / 2});
+    const off = new Set(others.map(o => o.target)), to = onward(stops, b, f.tries, p => off.has(spotAt(p)))!;
+    const r = route(m, [to], {done: n => far(n, to) <= 2 && Math.abs(n.y - to.y) < 1 && clear(n), budget: 12000, greed: 2, inside}, 'round', end => claim(spotAt(to), spotAt(end)), spotAt(to));
+    if (r === 'none') giveUp(m, f.shun); else if (r === 'found') m.save({shun: f.shun}); else if (r === 'later') m.save();
+  }
+
   function patrol(m: Me) {
+    if (holds(m.unit.role)) { defend(m); return; }
     const watch = watchOf(m.t, m.town, m.here).get(m.f.key);
     if (watch) { keepWatch(m, watch); return; }
     if (!h.breaks(m.t.ctx, m.c) && !guestOf(m.town, m.f.unit) && gather(m)) return;

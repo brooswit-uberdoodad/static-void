@@ -64,7 +64,7 @@ export interface TownBuilding {
 export interface TownUnit {
   creature: string;      // the game's name for it; clients draw npc:CREATURE
   label?: string;
-  role: JobRole;         // what it does (jobs.ts): 'worker', 'soldier' or 'healer', who holds what mends (arrow.ts) and does nothing else with it; with folk also 'guard', 'militia' and 'folk'
+  role: JobRole;         // what it does (jobs.ts): 'worker', 'soldier' or 'healer', who holds what mends (arrow.ts) and does nothing else with it; 'guard' or 'militia', who stay and hold the town (guards.ts); with folk also 'folk'
   at: string;            // the building it is trained in; with folk, the one that offers the job
   needs?: string[];      // other buildings it takes
   cost: Price;
@@ -247,6 +247,7 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
         fail('deposits of ' + d.resource + ' need a count of 1..' + patchMost + ', each, and again of 1..86400 seconds if they grow back');
     }
   }
+  if (def.land !== undefined && !folk) fail('land takes folk');
   if (def.land !== undefined) for (const [what, p] of Object.entries(def.land)) {
     if (what !== 'road' && what !== 'plot') fail('land has no ' + what + ', only road and plot');
     price(p, 'land ' + what);
@@ -354,7 +355,7 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
       body(u);
     }
     for (const u of t.units) {
-      if (!named(u.creature) || !(folk ? isRole(u.role) : ['worker', 'soldier', 'healer'].includes(u.role))) fail(t.name + ' unit ' + u.creature);
+      if (!named(u.creature) || !(isRole(u.role) && (folk || u.role !== 'folk'))) fail(t.name + ' unit ' + u.creature);
       if (u.places !== undefined && (!folk || u.role === 'folk' || !whole(u.places, 1, 30))) fail(u.creature + ' places must be 1..30, of a job in a town with folk');
       if (folk && noJob(u)) fail(u.creature + ' ' + noJob(u));
       if (u.role === 'folk' && (!buildings[u.at]?.homes || u.needs?.length || !u.cost?.food || u.gear || u.scavenge))
