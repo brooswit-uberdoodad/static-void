@@ -137,6 +137,12 @@ namespace StaticVoid
         // Keep ownership of the generated mesh, not a potentially reassigned sharedMesh.
         readonly Dictionary<Vector2Int,(GameObject tile, Mesh mesh, Mesh cubes)> cache =
             new Dictionary<Vector2Int,(GameObject, Mesh, Mesh)>();
+        // A chunk's ground as drawn, where floors lie in it (GroundCut).
+        readonly Dictionary<Vector2Int,Mesh> cuts = new Dictionary<Vector2Int,Mesh>();
+        // Every floor on screen, by the height of its top: a tower's, a building's, a town's.
+        readonly HashSet<(int x, int y, int z)> floors = new HashSet<(int, int, int)>();
+        // Chunks whose ground is to be drawn again.
+        readonly HashSet<Vector2Int> recut = new HashSet<Vector2Int>();
         // Heights of the resident chunks, so players and creatures stand on the ground.
         readonly Dictionary<Vector2Int,float[]> heights = new Dictionary<Vector2Int,float[]>();
         // Cells under each resident chunk's solid tiles, as the world server
@@ -204,7 +210,8 @@ namespace StaticVoid
                         if (r == null || r.minX > r.maxX || r.minZ > r.maxZ ||
                             (r.IsTower && (Math.Abs(r.@base) > CubeLimit || r.storeys < 1 || r.storeyHeight < 1))) return false;
                 }
-                // A column holds flat tiles or cubes, never both, and one cube per cell.
+                // A column holds flat tiles or cubes, never both but for a floor
+                // in the ground under a flat tile, and one cube per cell.
                 if (chunk.cubes != null && chunk.cubes.Length > 0)
                 {
                     if (chunk.cubes.Length > Size*Size*64) return false;
@@ -213,7 +220,8 @@ namespace StaticVoid
                         if (c == null || !definitions.TryGetValue(c.id, out var d) || !IsCube(d) ||
                             c.turns < 0 || c.turns > 3 || Math.Abs(c.y) > CubeLimit ||
                             ChunkAt(c.x) != chunk.cx || ChunkAt(c.z) != chunk.cz ||
-                            occupied.Contains(new Vector2Int(c.x,c.z)) || !cells.Add((c.x,c.y,c.z))) return false;
+                            (occupied.Contains(new Vector2Int(c.x,c.z)) && !(d.shape == "floor" && LiesAt(chunk, c.x, c.z, c.y))) ||
+                            !cells.Add((c.x,c.y,c.z))) return false;
                 }
             }
 
@@ -251,6 +259,7 @@ namespace StaticVoid
                 if (!cache.ContainsKey(new Vector2Int(chunk.cx,chunk.cz))) Place(chunk);
             }
             ShowTowns();
+            while (recut.Count > 0) CutNext();
             Positioned?.Invoke(frame.x,frame.z);
             WindowApplied?.Invoke(new WorldWindow { RoomId = frame.roomId, X = frame.x, Z = frame.z, Seed = seed, Chunks = frame.chunks });
         }
@@ -300,7 +309,8 @@ namespace StaticVoid
             Mesh cubeMesh = null;
             if (chunk.cubes != null && chunk.cubes.Length > 0)
             {
-                cubeMesh = Cubes(Array.ConvertAll(chunk.cubes, c => Shown(c, chunk)), Filled(chunk));
+                cubeMesh = Cubes(Array.ConvertAll(chunk.cubes, c => new Cube { d = definitions[c.id], x = c.x, y = c.y, z = c.z, turns = c.turns, tone = 1 }), Filled(chunk));
+                foreach (var c in chunk.cubes) if (definitions[c.id].shape == "floor") Floor(c.x, c.y, c.z, true);
                 var built = new GameObject("Cubes");
                 built.transform.SetParent(tile.transform,false);
                 built.transform.localPosition = new Vector3(-chunk.cx*Size,0,-chunk.cz*Size);
@@ -309,6 +319,7 @@ namespace StaticVoid
                 built.AddComponent<MeshRenderer>().sharedMaterial = surface;
             }
             cache.Add(key,(tile,mesh,cubeMesh));
+            recut.Add(key);
             heights.Add(key,chunk.heights);
             solids.Add(key,solid);
             walls.Add(key,wall);
@@ -459,20 +470,64 @@ namespace StaticVoid
                 Dx = Rise[c.turns & 3, 0], Dz = Rise[c.turns & 3, 1] };
         }
 
-        // One cube to draw: where it is, how high its bottom, how much higher to
-        // draw a slab's top (a road or a floor over the ground it lies in), and how much of
+        static bool LiesAt(ChunkData chunk, int x, int z, int y) =>
+            Mathf.Abs(chunk.heights[(z - chunk.cz*Size)*(Size+1) + x - chunk.cx*Size] - y) < .01f;
+
+        // A floor came on screen or went. If it lies in the ground, the ground
+        // isn't drawn there; a cell on a chunk's edge is half its neighbour's.
+        void Floor(int x, int y, int z, bool there)
+        {
+            if (!(there ? floors.Add((x, y, z)) : floors.Remove((x, y, z)))) return;
+            for (int dx = -1; dx <= 0; dx++) for (int dz = -1; dz <= 0; dz++)
+                recut.Add(new Vector2Int(ChunkAt(x + dx), ChunkAt(z + dz)));
+        }
+
+        // Draw one chunk's ground again, without what floors lie in.
+        void CutNext()
+        {
+            Vector2Int key = default;
+            foreach (var k in recut) { key = k; break; }
+            recut.Remove(key);
+            if (!cache.TryGetValue(key, out var owned) || !owned.tile) return;
+            var ground = heights[key];
+            var cut = GroundCut.Of(Size, (x, z) =>
+            {
+                float h = ground[z*(Size+1)+x];
+                int y = Mathf.RoundToInt(h);
+                return Mathf.Abs(h - y) < .01f && floors.Contains((key.x*Size + x, y, key.y*Size + z));
+            });
+            Mesh drawn = null;
+            if (cut != null)
+            {
+                var (points, triangles) = cut.Value;
+                Vector3[] at = owned.mesh.vertices, normals = owned.mesh.normals;
+                var colors = owned.mesh.colors;
+                drawn = new Mesh { indexFormat = points.Count > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16,
+                    vertices = points.ConvertAll(p => (at[p.a] + at[p.b]) * .5f).ToArray(),
+                    normals = points.ConvertAll(p => (normals[p.a] + normals[p.b]).normalized).ToArray(),
+                    colors = points.ConvertAll(p => Color.Lerp(colors[p.a], colors[p.b], .5f)).ToArray(),
+                    triangles = triangles.ToArray() };
+                drawn.RecalculateBounds();
+            }
+            owned.tile.GetComponent<MeshFilter>().sharedMesh = drawn ? drawn : owned.mesh;
+            Uncut(key);
+            if (drawn) cuts.Add(key, drawn);
+        }
+
+        void Uncut(Vector2Int key)
+        {
+            if (!cuts.TryGetValue(key, out var old)) return;
+            cuts.Remove(key);
+            if (Application.isPlaying) Destroy(old); else DestroyImmediate(old);
+        }
+
+        // One cube to draw: where it is, how high its bottom, and how much of
         // its colour is left (a damaged block's is darker).
         struct Cube
         {
             public TileDefinition d;
             public int x, z, turns;
-            public float y, raise, tone;
-        }
-        Cube Shown(WorldCube c, ChunkData chunk)
-        {
-            var d = definitions[c.id];
-            bool laid = d.shape == "floor" && chunk.regions != null && Array.Exists(chunk.regions, r => r.IsTower && r.@base == c.y && r.Contains(c.x, c.z));
-            return new Cube { d = d, x = c.x, y = c.y, z = c.z, turns = c.turns, tone = 1, raise = laid ? Road : 0 };
+            public float y, tone;
         }
 
         // Whether it fills its cube to look at, so what touches it can't be seen.
@@ -528,9 +583,6 @@ namespace StaticVoid
             }
             Color Shade(Color tone, float k) => new Color(tone.r * k, tone.g * k, tone.b * k, 1);
             Color Paint(int rgb) => new Color(((rgb >> 16) & 255) / 255f, ((rgb >> 8) & 255) / 255f, (rgb & 255) / 255f);
-            // Slabs laid in the ground, side by side: only what is over it shows.
-            var laid = new HashSet<(int, float, int)>();
-            foreach (var c in cubes) if (c.raise > 0) laid.Add((c.x, c.y, c.z));
             foreach (var c in cubes)
             {
                 var d = c.d;
@@ -585,7 +637,7 @@ namespace StaticVoid
                     continue;
                 }
                 float lo = d.shape == "block" ? c.y : c.y - (float)StaticVoidWalk.Slab;
-                float hi = d.shape == "block" ? c.y + d.height : c.y + c.raise;
+                float hi = d.shape == "block" ? c.y + d.height : c.y;
                 // Climbable faces stand out: their own colour, or a darker one.
                 var climb = d.shape == "block" ? StaticVoidWalk.ClimbFaces(d.climb, c.turns) : 0;
                 var climbColor = d.climbRgb != 0
@@ -594,16 +646,14 @@ namespace StaticVoid
                 Color Side(int bit, float k) => (climb & bit) != 0 ? Shade(climbColor, k) : Shade(color, k);
                 if (!Covered(c.x, c.z, hi, hi + .001f) || d.shape != "block")
                     Face(new Vector3(x0, hi, z0), new Vector3(x0, hi, z1), new Vector3(x1, hi, z1), new Vector3(x1, hi, z0), Vector3.up, color);
-                bool Joined(int x, int z) => c.raise > 0 && laid.Contains((x, c.y, z));
-                if (c.raise <= 0)
-                    Face(new Vector3(x0, lo, z0), new Vector3(x1, lo, z0), new Vector3(x1, lo, z1), new Vector3(x0, lo, z1), Vector3.down, Shade(color, .6f));
-                if (!Joined(c.x + 1, c.z) && !Covered(c.x + 1, c.z, lo, hi))
+                Face(new Vector3(x0, lo, z0), new Vector3(x1, lo, z0), new Vector3(x1, lo, z1), new Vector3(x0, lo, z1), Vector3.down, Shade(color, .6f));
+                if (!Covered(c.x + 1, c.z, lo, hi))
                     Face(new Vector3(x1, lo, z0), new Vector3(x1, lo, z1), new Vector3(x1, hi, z1), new Vector3(x1, hi, z0), Vector3.right, Side(1, .85f));
-                if (!Joined(c.x - 1, c.z) && !Covered(c.x - 1, c.z, lo, hi))
+                if (!Covered(c.x - 1, c.z, lo, hi))
                     Face(new Vector3(x0, lo, z0), new Vector3(x0, hi, z0), new Vector3(x0, hi, z1), new Vector3(x0, lo, z1), Vector3.left, Side(2, .85f));
-                if (!Joined(c.x, c.z + 1) && !Covered(c.x, c.z + 1, lo, hi))
+                if (!Covered(c.x, c.z + 1, lo, hi))
                     Face(new Vector3(x0, lo, z1), new Vector3(x1, lo, z1), new Vector3(x1, hi, z1), new Vector3(x0, hi, z1), Vector3.forward, Side(4, .75f));
-                if (!Joined(c.x, c.z - 1) && !Covered(c.x, c.z - 1, lo, hi))
+                if (!Covered(c.x, c.z - 1, lo, hi))
                     Face(new Vector3(x0, lo, z0), new Vector3(x0, hi, z0), new Vector3(x1, hi, z0), new Vector3(x1, lo, z0), Vector3.back, Side(8, .75f));
             }
             var mesh = new Mesh { indexFormat = points.Count > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
@@ -642,6 +692,9 @@ namespace StaticVoid
         {
             var owned = cache[key];
             cache.Remove(key);
+            if (sent[key].cubes != null)
+                foreach (var c in sent[key].cubes) if (definitions[c.id].shape == "floor") Floor(c.x, c.y, c.z, false);
+            Uncut(key);
             heights.Remove(key);
             solids.Remove(key);
             walls.Remove(key);

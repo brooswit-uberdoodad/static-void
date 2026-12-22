@@ -119,6 +119,10 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/TownBlocksCheck.exe" \
   tools/world/TownBlocksCheck.cs "$rt/TownBlocks.cs" "$rt/StaticVoidWalk.cs" "$rt/StaticVoidSessionContracts.cs"
 "$data/MonoBleedingEdge/bin/mono" "$out/TownBlocksCheck.exe" "$out/town-cases.txt"
+# The ground under floors as drawn: left out there, and nowhere else.
+"$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/GroundCutCheck.exe" \
+  tools/world/GroundCutCheck.cs "$rt/GroundCut.cs"
+"$data/MonoBleedingEdge/bin/mono" "$out/GroundCutCheck.exe"
 bash tools/world/prepare-demo.sh "$out/Survey" "$out/module/Frame.json"
 refs=("-r:$data/NetStandard/ref/2.1.0/netstandard.dll")
 for reference in "$data"/PlaybackEngines/WebGLSupport/Managed/UnityEngine.{CoreModule,PhysicsModule,AudioModule,JSONSerializeModule,InputLegacyModule,IMGUIModule}.dll; do

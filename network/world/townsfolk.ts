@@ -55,7 +55,7 @@ import {CLEAR, type Other} from './bodies';
 import {clearOf, nearest, onLadder, skirt, through} from './manners';
 import {findPath, flood, standAt, steer, type Ground, type Leg, type Node, type Search} from './nav';
 import {landChunk, raisedAt, shapeOf, size, spanOf, towns, townSince, townsOf, type TownHere} from './survey';
-import {atWar, blockOf, landOf, studied, wallWatch, type CalledUnit, type Study, type TownUnit} from './towns';
+import {along, atWar, blockOf, landOf, studied, wallWatch, type CalledUnit, type Study, type TownUnit} from './towns';
 import {BODY, INPUT_SCALE, RADIUS, TICK_MICROS, cellOf, clinging, topOf, type Span, type Walker} from './walk';
 import type {Context, Actor, Scene, Sight} from './index';
 
@@ -652,12 +652,46 @@ export function townsfolk(h: Hooks) {
     ctx.db.town.key.update(next);
     return next;
   }
+  /** A building saved before a ground storey had floor blocks of its own gets
+   * them, as raise() lays them: before all its others, its town's paint over
+   * them. Every block it had keeps what it was, missing, damaged or whole. The
+   * floor was drawn then without being built: all of it in a finished building,
+   * else as much more of it as of the blocks that stood, until a quarter of
+   * them did. What was drawn is there now, whole, and nobody pays for it. The
+   * rest is still to be laid, like any block. */
+  function floored(ctx: Context, town: Town, here: TownHere, work: Work) {
+    const old = fabricOf(ctx, work.key), site = ctx.db.townSite.key.find(work.key), plan = ctx.db.townPlan.key.find(work.key);
+    const laid = here.plan.works[work.index], set = towns!.tilesets[towns!.structures[laid?.structure]?.tileset];
+    if (!old || !site || !plan || !set) return; // a road is all floor
+    const {minX, maxX, minZ, maxZ} = site, y = old.blocks.reduce((low, b) => Math.min(low, b.y), Infinity);
+    if (old.blocks.some(b => b.y === y && shapeOf(b.id)!.shape === 'floor')) return;
+    const id = towns!.towns[town.index].paint?.[set.floor] ?? set.floor, {hits} = blockOf(towns!, town.index, id);
+    const wide = maxX - minX + 1, cells = wide * (maxZ - minZ + 1);
+    const drawn = work.finished ? cells : Math.min(cells, Math.floor(4 * cells * (work.total - work.missing) / work.total));
+    const own = (c: {x: number, z: number}) => ({x: c.x - here.site.x, z: c.z - here.site.z});
+    const all = Array.from({length: cells}, (_, i) => ({block: {id, x: minX + i % wide, y, z: minZ + Math.floor(i / wide), turns: laid.turns}, full: hits, now: i < drawn ? hits : 0}))
+      .sort((a, b) => along(set.tileSize, own(a.block), own(b.block)))
+      .concat(old.blocks.map((block, i) => ({block, full: old.full[i], now: old.state[i]})));
+    const next = new Fabric(all.map(a => a.block), Uint8Array.from(all, a => a.full), spanOf);
+    all.forEach((a, i) => next.set(i, a.now));
+    ctx.db.townPlan.key.update({...plan, blocks: packBlocks(next.blocks), full: all.map(a => a.full.toString(36)).join('')});
+    ctx.db.townSite.key.update({...site, sections: next.sections});
+    for (let section = 0; section < next.sections; section++) {
+      const key = work.key + '/' + section, value = {key, roomId: work.roomId, work: work.key, section, state: next.text(section)};
+      if (ctx.db.townBlocks.key.find(key)) ctx.db.townBlocks.key.update(value); else ctx.db.townBlocks.insert(value);
+    }
+    next.stamp = later(ctx, work.stamp);
+    fabrics.set(work.key, next);
+    ctx.db.townWork.key.update({...work, ...next.tally(), total: all.length, stamp: next.stamp});
+  }
   // Towns whose saved blocks this server has seen to be objects it still has.
   const sound = new Set<string>();
-  const stands = (ctx: Context, town: Town) => {
+  const stands = (ctx: Context, town: Town, here: TownHere) => {
     const key = town.key + ' ' + town.plan;
     if (sound.has(key)) return true;
-    if ([...ctx.db.townWork.iter()].some(w => w.town === town.key && w.total && !fabricOf(ctx, w.key))) return false;
+    const works = [...ctx.db.townWork.iter()].filter(w => w.town === town.key && w.total);
+    if (works.some(w => !fabricOf(ctx, w.key))) return false;
+    for (const w of works) floored(ctx, town, here, w);
     if (sound.size >= 1024) sound.clear();
     sound.add(key);
     return true;
@@ -669,7 +703,7 @@ export function townsfolk(h: Hooks) {
     const rows = [...ctx.db.town.iter()].filter(t => t.roomId === roomId), sites = townsOf(seed);
     const kept = rows.flatMap(row => {
       const today = sites.find(t => t.name === row.name && t.index === row.index), here = today && laidAs(seed, today, row);
-      if (!here || !stands(ctx, row)) return [];
+      if (!here || !stands(ctx, row, here)) return [];
       const town = {...row, plan: footing(seed, here, row.next)!};
       if (town.plan !== row.plan) ctx.db.town.key.update(town);
       return [town];
@@ -1850,7 +1884,10 @@ export function townsfolk(h: Hooks) {
       if (!blocks.length) continue;
       const first = fabric.blocks[blocks[0]];
       const from = (n: Node) => blocks.find(i => fabric.within(i, n.x, n.z, n.y + EYE, workReach - 0.5) && !fabric.meets(i, n.x, n.z, n.y, RADIUS + 0.2, BODY));
-      const r = route(m, [{x: first.x, z: first.z, y: first.y}], {inside: insideTown(here), done: n => !places.has(placeOf(n)) && from(n) !== undefined &&
+      // Upstairs is a long way round from outside: look as far at once as on a second try, or a town that
+      // once ran out of wood with only an upper wall to go never goes back up to it.
+      const budget = 6000 << Math.min(f.tries + (first.y > here.site.base ? 1 : 0), 2);
+      const r = route(m, [{x: first.x, z: first.z, y: first.y}], {budget, inside: insideTown(here), done: n => !places.has(placeOf(n)) && from(n) !== undefined &&
         !mates.some(o => fabric.blocks[o.i] && fabric.meets(o.i, n.x, n.z, n.y, RADIUS, BODY))}, 'block', end => claim(blockKey(w.key, from(end) ?? ''), placeOf(end)), blockKey(w.key, blocks[0]));
       if (r === 'later') { later(); return; }
       if (r === 'found') return;

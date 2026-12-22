@@ -218,7 +218,7 @@ const setHits = (work, i, hits) => { // as a blow would leave it
     const c = scene.columns(x, z)
     return c && c.spans.every(s => s.hi <= ember.site.base + 0.01 || s.lo >= ember.site.base + 2) && !scene.solid(x, z) }
   let spot, i = -1
-  for (let j = 0; j < blocks.length && i < 0; j++) if (blocks[j].y === ember.site.base && towns.blocks[blocks[j].id].wood && stateOf(farm, j) === 3)
+  for (let j = 0; j < blocks.length && i < 0; j++) if (blocks[j].y === ember.site.base && towns.blocks[blocks[j].id].wood && blocks[j].id !== towns.tilesets.town.floor && stateOf(farm, j) === 3)
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (open(blocks[j].x + dx * 2, blocks[j].z + dz * 2)) {
       i = j; spot = {x: blocks[j].x + dx * 2, z: blocks[j].z + dz * 2, y: ember.site.base}; break }
   assert.ok(i >= 0)
@@ -300,7 +300,7 @@ const views = p => ({works: api.worksInMyWindow(p), masonry: api.masonryInMyWind
     return !!c && c.base === base && !scene.solid(x, z) && c.spans.every(s => s.hi <= base + 0.01 || s.lo >= base + wide) }
   let hole
   for (const w of worksOf('ember').filter(w => w.finished && ['barracks', 'farm'].includes(w.name))) {
-    const all = blocksOf(w.key), at = (x, y, z) => all.findIndex((q, j) => q.x === x && q.y === y && q.z === z && stateOf(w.key, j))
+    const all = blocksOf(w.key), at = (x, y, z) => all.findIndex((q, j) => q.x === x && q.y === y && q.z === z && q.id !== towns.tilesets.town.floor && stateOf(w.key, j))
     for (let i = 0; i < all.length && !hole; i++) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const {x, y, z} = all[i], up = at(x, y + 1, z)
       if (y !== base || up < 0 || at(x, y, z) !== i || !towns.blocks[all[i].id].wood || !towns.blocks[all[up].id].wood) continue

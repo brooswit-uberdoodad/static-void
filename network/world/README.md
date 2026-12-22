@@ -785,14 +785,11 @@ build. The pack never carries code; the generators stay in the engine.
   label. `rotate` adds the quarter turns. `border` is the label every outer
   side must show, `entrance` the label of one doorway on the south side, and
   `connected` rejects layouts where an open cell can't be reached from it.
-  `ground` names a catalog object to lay as the floor on every cell no other
-  object takes, the doorway's too: a flat tile people walk on (`solidHeight` 0,
-  no `shape`), its top a few hundredths of a cell over 0 so the terrain never
-  shows through. It changes nobody's height and no way through, and the
-  structure must `flatten` with a `radius` a cell wider than the building, so
-  the ground is level to its edge. One object is all a cell holds, so an object that
-  leaves ground showing around it brings the floor there in its own `boxes`.
-  Without `ground` the terrain is the floor, and payloads stay as they were.
+  `floor` names a catalog object of shape `floor`, laid as a slab in the ground
+  under every cell of the building, the doorway's too: its top is level with the
+  ground, so it changes nobody's height and no way through, and the structure
+  must `flatten` with a `radius` a cell wider than the building, so the ground
+  is level to its edge. Without `floor` the terrain is the floor.
 
 * `spawnLists`: named weighted lists of NPCs. Each entry names the game's
   `creature`, a whole-number `weight`, a `stance` (`friendly`, `neutral` or
@@ -821,9 +818,8 @@ seed, and a storey is kept only when every open cell on it is reachable from
 where you arrive. That guarantees a walking route from the entrance to the top.
 
 * The tower's tileset adds `storeyHeight` (cubes per storey), `floor` (the
-  catalog object laid as a slab under each upper storey's open cells), `ground`
-  (optional: a `floor` object laid the same way on the ground storey, its top
-  level with the ground; the client draws it a hair higher, over the terrain),
+  catalog object laid as a slab under every storey's open cells, the ground
+  storey's too, where its top is level with the ground),
   `stairs: {foot, head}` and a `legend`. A tile may be drawn as `rows`
   (north row first), one character per cell: a legend entry names an object
   and its height `y` in the storey (`{"id":603,"y":1}`), `{"void":true}` leaves
@@ -1073,15 +1069,11 @@ data, checked as the module loads (`towns.ts`, `TownsDef`):
   `order` they go up in. `ring` names the structures of the town's wall: gates
   over its two roads, corners, and runs between them. `former` lists the orders
   the game had before (below).
-* **What it stands on.** `road`, the `floor` object roads are laid with, and
-  `ground` (optional), the one every building's ground storey is laid with, in
-  the town's `paint`: a slab level with the ground on every cell the building
-  covers. It is no block of the blueprint. It costs nothing, nobody places or
-  breaks it, and it changes no height: `floorLaid` puts it down with the
-  building's first quarter of blocks and leaves it there once the building was
-  finished. Only the views send it, after the building's own blocks (a `full` of
-  0 marks it), so towns saved without it have it too
-  (`towns-floor.test.cjs`). Without `ground` the terrain is the floor.
+* **What it stands on.** `road`, the `floor` object roads are laid with. A
+  building's own floor is its tileset's `floor`, on the ground storey as on
+  those above: blocks of its blueprint like any other, in the town's `paint`,
+  laid first, paid for, broken and mended. On the ground their tops are level
+  with it, so they change no height and no way through (`towns-floor.test.cjs`).
 * **What it costs.** `blocks` gives every object a price in gold or wood and
   the blows it takes; `units` have a cost, a time, a building they are trained
   in, a role, and what they hold (`equipment`, or `gear` as a camp's units
@@ -1356,6 +1348,11 @@ A server published again with other data goes on with the towns its rooms have.
 What was laid out keeps its saved blueprint, its damage, and the stock and people
 that built it; new prices, people, looks, structures and later works count from
 then on.
+
+A building saved when its ground storey had no floor of blocks gets one before
+the town's next turn (`townsfolk.ts` `floored`), once: laid whole where the
+building was finished, and as much of it as the old server drew where it was going
+up. Every block it had keeps its hits by what and where it is, and nobody pays.
 
 To put a building into `order` before others, add the order as it was to the end
 of `former` and leave it there for good. A town that was begun by it keeps all it

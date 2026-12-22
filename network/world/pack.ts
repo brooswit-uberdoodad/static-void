@@ -130,9 +130,9 @@ export function compile(pack: WorldPack, known: (id: number) => boolean, shapeOf
       if (s.radius < reach) fail(s.name + ' radius ' + s.radius + ' is smaller than its building (' + reach + ')');
       for (const t of set!.tiles) for (const o of expandTile(set!, t).objects)
         if (shapeOf(o.id)) fail(s.name + ' builds with cube object ' + o.id + '; cube objects are for towers');
-      const {ground} = set!;
-      if (ground !== undefined) {
-        if (shapeOf(ground) || solid(ground)) fail(s.name + ' lays its ground with ' + ground + ', which is no flat tile to walk on');
+      const {floor} = set!;
+      if (floor !== undefined && set!.storeyHeight === undefined) {
+        if (shapeOf(floor)?.shape !== 'floor') fail(s.name + ' lays its floor with ' + floor + ', which is no floor object');
         if (!s.flatten) fail(s.name + ' must flatten: a laid floor needs level ground');
         // The ground starts to ease back at the radius, so level under the whole
         // of the outermost cells takes one more.

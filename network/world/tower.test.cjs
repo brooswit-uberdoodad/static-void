@@ -61,24 +61,15 @@ notes.push('layout (deterministic, ' + plans.size + ' of 12 seeds distinct)')
 assert.throws(() => checkTower('bad', set, width, depth, 1, shapeOf), /storeys/)
 assert.throws(() => checkTower('bad', {...set, floor: set.legend['#'].id}, width, depth, storeys, shapeOf), /floor/)
 
-// With a ground object: the same tower, and a slab of it on every cell of the
-// ground storey that nothing stands on.
-{
-  const {ground, ...bare} = set, laid = {...bare, ground: set.floor}
-  checkTower('fixture', laid, width, depth, storeys, shapeOf)
-  assert.throws(() => checkTower('bad', {...set, ground: set.legend['#'].id}, width, depth, storeys, shapeOf), /ground object must have shape floor/)
-  for (let seed = 1; seed <= 12; seed++) {
-    const was = towerLayout(bare, width, depth, storeys, seed, shapeOf), now = towerLayout(laid, width, depth, storeys, seed, shapeOf)
-    const slab = c => c.y === 0 && c.id === set.floor
-    assert(!was.cubes.some(slab))
-    assert.deepEqual(now.cubes.filter(c => !slab(c)), was.cubes, 'the same tower stands on it')
-    assert.deepEqual(now.stairs, was.stairs)
-    const cells = new Set(now.cubes.filter(c => c.y === 0).map(c => c.x + ',' + c.z))
-    assert.equal(cells.size, now.width * now.depth, 'seed ' + seed + ': no cell of the ground storey is bare')
-    assert.equal(now.cubes.filter(c => c.y === 0).length, cells.size, 'and none has two objects at its foot')
-  }
-  notes.push('laid ground')
+// Every storey has the same floor, the ground storey too: a slab on every cell
+// that nothing stands on, and never two things at the foot of one cell.
+for (let seed = 1; seed <= 12; seed++) {
+  const t = towerLayout(set, width, depth, storeys, seed, shapeOf), foot = t.cubes.filter(c => c.y === 0)
+  assert.equal(new Set(foot.map(c => c.x + ',' + c.z)).size, t.width * t.depth, 'seed ' + seed + ': no cell of the ground storey is bare')
+  assert.equal(foot.length, t.width * t.depth, 'and none has two objects at its foot')
+  assert(foot.some(c => c.id === set.floor) && foot.every(c => c.id === set.floor || shapeOf(c.id).shape !== 'floor'))
 }
+notes.push('ground floors')
 
 // --- walking spans on their own ---------------------------------------------
 // One cell with a ramp rising north from 0 to 1, and a ceiling.

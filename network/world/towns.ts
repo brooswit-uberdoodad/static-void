@@ -120,12 +120,6 @@ export interface TownsDef {
   size: number;          // tiles along each side of a town
   distance: {min: number, max: number}; // from the origin to a town's middle, in cells
   road: number;          // the floor object roads are laid with
-  /** The floor object every building's ground storey is laid with, its towns'
-   * paint over it: a slab level with the ground on each cell the building
-   * covers. It goes down with the first of the building's blocks (floorLaid), costs
-   * nothing, and is no block of the blueprint: nobody places it, breaks it or
-   * stands any higher for it. Without it the ground is the floor. */
-  ground?: number;
   hall: string;          // the building everything starts from; gold and wood are brought here
   buildings: Record<string, TownBuilding>;
   order: string[];       // buildings in the order they go up; 'ring' is the next piece of the wall
@@ -258,7 +252,6 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
     price(b, 'block ' + id);
     if (!whole(b.hits ?? 1, 1, maxHits)) fail('block ' + id + ' hits must be 1..' + maxHits);
   }
-  if (def.ground !== undefined && shapeOf(def.ground)?.shape !== 'floor') fail('ground must be a floor object');
   if (shapeOf(def.road)?.shape !== 'floor') fail('road must be a floor object');
   for (const [name, b] of Object.entries(buildings)) {
     if (!named(name) || name === 'road' || name === 'ring') fail('building name ' + name);
@@ -809,12 +802,12 @@ export function blockOf(def: TownsDef, town: number, id: number): Stock & {hits:
   const b = def.blocks[id] ?? (from === undefined ? undefined : def.blocks[from]) ?? {};
   return {...stock(b), hits: b.hits ?? 1};
 }
-/** How much of a building's ground floor lies: as much more of it as of the
- * building stands, so it is all there once a quarter of the blocks are, and
- * for good once the building was finished. */
-export const floorLaid = (cells: number, w: {total: number, missing: number, finished: boolean}): number =>
-  w.finished ? cells : Math.min(cells, Math.floor(4 * cells * (w.total - w.missing) / Math.max(1, w.total)));
-
+/** Along one course of a work, tile by tile, there and back (cells of the town). */
+export function along(tile: number, a: {x: number, z: number}, b: {x: number, z: number}): number {
+  const strip = (c: {z: number}) => Math.floor(c.z / tile);
+  const column = (c: {x: number, z: number}) => { const x = Math.floor(c.x / tile); return strip(c) & 1 ? -x : x; };
+  return strip(a) - strip(b) || column(a) - column(b) || a.z - b.z || a.x - b.x;
+}
 /** Every block of a work, from the ground up: a course at a time, the floors
  * before what stands on them, and along each course tile by tile. */
 export function raise(def: TownsDef, town: number, work: Work, shapeOf: ShapeOf): Raised | undefined {
@@ -831,8 +824,6 @@ export function raise(def: TownsDef, town: number, work: Work, shapeOf: ShapeOf)
   };
   const cubes = b.cubes.map(c => ({...put(c), id: paint[c.id] ?? c.id, turns: (c.turns + work.turns) & 3}));
   const floor = (c: Cube) => shapeOf(c.id)!.shape === 'floor' ? 0 : 1;
-  const strip = (c: Cube) => Math.floor(c.z / tile);
-  const column = (c: Cube) => { const x = Math.floor(c.x / tile); return strip(c) & 1 ? -x : x; };
-  cubes.sort((a, b) => a.y - b.y || floor(a) - floor(b) || strip(a) - strip(b) || column(a) - column(b) || a.z - b.z || a.x - b.x);
+  cubes.sort((a, b) => a.y - b.y || floor(a) - floor(b) || along(tile, a, b));
   return {cubes, spots: b.spots.map(put)};
 }
