@@ -81,6 +81,9 @@ export interface FolkDef {
   hands: number;         // while there are fewer workers than this, nobody takes any other job
   near: number;          // how far off a building's jobs are heard of, in cells, straight over
   idle: number;          // no more are raised while so many are without a job
+  /** How many people's food a town lays by while its fields bear, 3 or more. Without it a town keeps enough for the next
+   * two or three, and one whose workers are killed soon has nobody to raise. */
+  meals?: number;
   /** An emergency: a town with nobody left raises one more even with nothing to feed them, and one with fewer than half its
    * hands takes a worker on for less than their price. Off unless a pack says so: then nobody ever comes without the food for them,
    * and a town that has lost everybody and what it kept by is gone. */

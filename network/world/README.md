@@ -1527,6 +1527,9 @@ A pack turns this on with `folk`. Without it towns feed and train their people a
 - `folk.start` is how many are there on the first day, `hands` how many workers come before
   any other job, `idle` how many may be without a job before no more are raised. `near` is
   how far a job is heard of, and must reach across the town.
+- `folk.meals` is how many people's food a town lays by while its fields bear, 3 to 100.
+  Without it a town stops at what the next two or three eat, and one whose workers are killed
+  soon has nobody to pick and nothing to raise anybody with. Give a pack with raids more.
 - `start` may name any resource, and a price may name any that a town can come by: gold,
   wood, food where some grows, and what it starts with. `food` caps are for packs without `folk`.
 - `places` on a unit says how many may hold that job for each such building.
@@ -1554,7 +1557,8 @@ metal. The resident takes a job, a harvest raises the next, and they fill up to 
 wooden-clubbed militia. Then each loses a worker, its farms with all its food, and everybody, and pays
 its own way back. Last, everybody goes and all it had: it stays gone, and with `relief` it comes back. `towns-homes.test.cjs` holds a job to one
 payment and a field to what has grown, and sees that only soldiers raid.
-In both, every tick accounts for all seven resources. `towns-upgrade.test.cjs` turns
+`towns-meals.test.cjs` empties a town with bare fields: it raises as many as it had laid by food for.
+In all three, every tick accounts for all seven resources. `towns-upgrade.test.cjs` turns
 homes and jobs on in saved towns.
 
 #### Stone, ore, gems and metal

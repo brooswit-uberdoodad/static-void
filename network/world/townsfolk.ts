@@ -1918,14 +1918,15 @@ export function townsfolk(h: Hooks) {
     rest(m);
   }
   /** Whether the town wants more to eat than it has or is being brought: what the next one raised
-   * takes and the one after, and another besides while there are more beds than people. */
+   * takes and the one after, and another besides while there are more beds than people. A pack may have it
+   * lay by more (`meals`), for the day its fields can't be worked. */
   function hungry(m: Me, food: number, claims: Claim[]): boolean {
     const {ctx} = m.t, each = defOf(m.town).units.find(u => u.role === 'folk')!.cost.food!, works = worksOf(ctx, m.town);
     const beds = works.reduce((n, w) => n + (inUse(w) || !w.index ? towns!.buildings[w.name]?.homes ?? 0 : 0), 0), living = m.t.folk.filter(f => f.town === m.town.key && !guestOf(m.town, f.unit)).length;
     const coming = claims.reduce((n, o) => { const w = o.job === 'crop' ? ctx.db.townWork.key.find(o.target) : undefined; const d = o.job === 'deposit' ? m.here.deposits.find(d => d.x + ',' + d.z === o.target) : undefined;
       return n + Math.min(towns!.load, w ? towns!.buildings[w.name].grows?.each ?? 0 : d && towns!.deposits![d.kind].resource === 'food' ? leftAt(ctx, m.town, d) : 0); }, 0)
       + m.t.folk.reduce((n, f) => { const b = f.town === m.town.key && f.key !== m.f.key ? ctx.db.burden.key.find(f.key) : undefined; return n + (b?.resource === 'food' ? b.amount : 0); }, 0);
-    return food + coming < each * (living < beds ? 3 : 2);
+    return food + coming < each * Math.max(living < beds ? 3 : 2, towns!.folk!.meals ?? 0);
   }
   /** Home with a load, each to a place of their own by the stores. Putting it down takes a moment, so
    * whoever has twice found no place left there, or no way to it, shares one the next time. */
