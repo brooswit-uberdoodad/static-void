@@ -20,7 +20,7 @@ const errors = ts.getPreEmitDiagnostics(program)
 assert.equal(errors.length, 0, ts.formatDiagnostics(errors, {getCanonicalFileName: f => f, getCurrentDirectory: () => out, getNewLine: () => '\n'}))
 program.emit()
 const {blueprint, checkMason, checkStructure, columnsOf} = require(out + '/check/mason.js')
-const {findPath, steer} = require(out + '/check/nav.js')
+const {findPath, flood, reachable, steer} = require(out + '/check/nav.js')
 const {move, BODY, STEP} = require(out + '/check/walk.js')
 
 const data = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/town-structures.json'), 'utf8'))
@@ -141,7 +141,43 @@ assert.equal(go(rungs, ladder.spots[0], ladder.ways[0].to, false), undefined, 'f
   const round = go(breached, outside, room)
   assert(round && round.path.some(p => p.x === b.width - 1 && p.z === 3), 'they come in by the breach')
 }
-notes.push('ladders need hands; a bricked door and a breach are replanned')
+// Anywhere in the world, at any height: the same building far out and high up
+// is searched exactly as at the origin, and one search tells apart two floors
+// and two columns that a packed key would have taken for one.
+{
+  const b = made.hall[0], door = b.spots[0]
+  const near = columnsOf(b.cubes, b.width, b.depth, shapeOf), goals = [...b.spots, ...b.ways.map(w => w.to)]
+  const box = (x, z) => x >= -3 && z >= -3 && x <= 30 && z <= 30
+  const home = flood({columns: near, solid: open}, door, {inside: box})
+  for (const [ox, oz, oy] of [[0, 0, 256], [32760, -32780, 40], [-32780, 32760, 500], [9999000, -9999000, 1200]]) {
+    const far = (x, z) => {
+      const c = near(x - ox, z - oz)
+      return c && {base: c.base + oy, spans: c.spans.map(p => ({...p, lo: p.lo + oy, hi: p.hi + oy,
+        ...(p.ramp ? {ramp: {...p.ramp, x: p.ramp.x + ox, z: p.ramp.z + oz}} : {})}))}
+    }
+    const at = n => ({...n, x: n.x + ox, z: n.z + oz, y: n.y + oy}), inside = (x, z) => box(x - ox, z - oz)
+    const there = flood({columns: far, solid: open}, at(door), {inside})
+    assert.deepEqual(there.map(n => [n.x - ox, n.z - oz, Math.round((n.y - oy) * 100)]),
+      home.map(n => [n.x, n.z, Math.round(n.y * 100)]), 'the same places at ' + [ox, oz, oy])
+    assert(reachable(far, open, at(door), goals.map(at), {inside}))
+    assert(!reachable(far, open, at(door), [{...at(door), y: at(door).y + 256}], {inside}), 'a floor 256 up is not this one')
+  }
+  // Two decks 256 apart, joined by a tall ladder: (0, 1) on the low one once
+  // shared a key with (0, 0) on the high one.
+  const deck = (x, z) => x === 1 && z === 0 ? {base: 0, spans: [{lo: 0, hi: 256, climb: 15}]}
+    : z >= 0 && z <= 1 && x >= 0 && x <= 3 ? {base: 0, spans: x === 0 ? [] : [{lo: 255, hi: 256}]} : {base: 0, spans: [{lo: 0, hi: 300}]}
+  const all = flood({columns: deck, solid: open}, {x: 0, z: 0, y: 0})
+  assert(all.some(n => n.x === 0 && n.z === 1 && n.y === 0) && all.some(n => n.x === 2 && n.z === 1 && n.y === 256), 'both decks in one search')
+  assert.equal(new Set(all.map(n => [n.x, n.z, n.y].join())).size, all.length)
+  const up = findPath({columns: deck, solid: open}, {x: 0, z: 1, y: 0}, [{x: 2, z: 1, y: 256}])
+  assert(up && up.some(l => l.move === 'climb'), 'a path from one to the other')
+  // And a lane 65536 cells long, whose two ends once did.
+  const lane = (x, z) => (x === 0 && Math.abs(z) <= 32768) || (x === 1 && Math.abs(z) === 32768)
+  const long = flood({columns: () => undefined, solid: open}, {x: 1, z: 32768, y: 0}, {inside: lane, budget: 70000})
+  assert.equal(long.length, 65537 + 2, 'every cell of a long lane once')
+  assert(long.some(n => n.x === 1 && n.z === -32768))
+}
+notes.push('ladders need hands; a bricked door and a breach are replanned; far out and high up searches the same')
 
 fs.rmSync(out, {recursive: true, force: true})
 console.log('Structures: PASS\n  ' + notes.join('\n  '))

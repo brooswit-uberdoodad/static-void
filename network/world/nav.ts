@@ -106,8 +106,24 @@ function visitFrom(g: Ground, n: Node, hands: boolean, visit: (x: number, z: num
   }
 }
 
-// A node's key: cells within ±32768, heights to an eighth of a cube.
-const keyOf = (x: number, z: number, y: number) => ((x + 32768) * 65536 + (z + 32768)) * 2048 + Math.round(y * 8) + 512;
+// Places by cell, then by height. A cell's number is exact for any cell within
+// EDGE of the origin (three times as far as structures.ts lets the world go;
+// the searches never leave it), and heights are told apart to a LEVEL of a
+// cube, whatever they are: walk.ts gives one surface one height, and two a
+// body can stand on are at least a body apart, so rounding never joins two.
+const EDGE = 2 ** 25, LEVEL = 1 / 8;
+const within = (x: number, z: number) => Math.abs(x) < EDGE && Math.abs(z) < EDGE;
+class Places<T> {
+  private cells = new Map<number, Map<number, T>>();
+  /** What was kept for one cell, by height in LEVELs. */
+  at(x: number, z: number) { return this.cells.get(x * 2 * EDGE + z); }
+  get(x: number, z: number, y: number) { return this.at(x, z)?.get(Math.round(y / LEVEL)); }
+  set(x: number, z: number, y: number, value: T) {
+    let cell = this.at(x, z);
+    if (!cell) this.cells.set(x * 2 * EDGE + z, cell = new Map());
+    cell.set(Math.round(y / LEVEL), value);
+  }
+}
 
 class Heap {
   private f: number[] = [];
@@ -161,7 +177,8 @@ export function findPath(g: Ground, from: Node, goals: Node[], search: Search = 
   };
   type Seen = Leg & {cost: number, back: number, shut: boolean};
   const seen: Seen[] = [{x: from.x, z: from.z, y, move: 'walk', cost: 0, back: -1, shut: false}];
-  const index = new Map<number, number>([[keyOf(from.x, from.z, y), 0]]);
+  const index = new Places<number>();
+  index.set(from.x, from.z, y, 0);
   const open = new Heap();
   open.push(left(from.x, from.z), 0);
   for (let looked = 0; open.size && looked < budget;) {
@@ -175,16 +192,16 @@ export function findPath(g: Ground, from: Node, goals: Node[], search: Search = 
       return path.reverse();
     }
     visitFrom(g, n, hands, (x, z, y, move) => {
-      if (inside && !inside(x, z)) return;
+      if (!within(x, z) || (inside && !inside(x, z))) return;
       const cost = n.cost + (x !== n.x && z !== n.z ? 1.4 : COST[move]) + (extra ? extra(x, z, y) : 0);
-      const key = keyOf(x, z, y), i = index.get(key);
+      const i = index.get(x, z, y);
       if (i !== undefined) {
         const s = seen[i];
         if (s.shut || s.cost <= cost) return;
         s.cost = cost; s.back = at; s.move = move; s.y = y;
         open.push(cost + left(x, z), i);
       } else {
-        index.set(key, seen.length);
+        index.set(x, z, y, seen.length);
         open.push(cost + left(x, z), seen.length);
         seen.push({x, z, y, move, cost, back: at, shut: false});
       }
@@ -197,23 +214,21 @@ export function findPath(g: Ground, from: Node, goals: Node[], search: Search = 
 export function flood(g: Ground, from: Node, search: Search = {}): Node[] {
   const y = standAt(g, from.x, from.z, from.y);
   if (y === undefined) return [];
-  const out: Node[] = [{x: from.x, z: from.z, y}], seen = new Set([keyOf(from.x, from.z, y)]);
+  const out: Node[] = [{x: from.x, z: from.z, y}], seen = new Places<true>();
+  seen.set(from.x, from.z, y, true);
   for (let head = 0; head < out.length && head < (search.budget ?? 50000); head++)
     visitFrom(g, out[head], search.hands ?? true, (x, z, y) => {
-      if (search.inside && !search.inside(x, z)) return;
-      const key = keyOf(x, z, y);
-      if (!seen.has(key)) { seen.add(key); out.push({x, z, y}); }
+      if (!within(x, z) || (search.inside && !search.inside(x, z)) || seen.get(x, z, y)) return;
+      seen.set(x, z, y, true);
+      out.push({x, z, y});
     });
   return out;
 }
 /** Whether every goal can be walked to from one place. */
 export function reachable(columns: Columns, solid: Solid, from: Node, goals: Node[], search: Search = {}): boolean {
-  const got = new Map<number, number[]>();
-  for (const n of flood({columns, solid}, from, search)) {
-    const k = keyOf(n.x, n.z, 0), had = got.get(k);
-    if (had) had.push(n.y); else got.set(k, [n.y]);
-  }
-  return goals.every(t => got.get(keyOf(t.x, t.z, 0))?.some(y => Math.abs(y - t.y) <= STEP_UP));
+  const got = new Places<number>();
+  for (const n of flood({columns, solid}, from, search)) got.set(n.x, n.z, n.y, n.y);
+  return goals.every(t => [...got.at(t.x, t.z)?.values() ?? []].some(y => Math.abs(y - t.y) <= STEP_UP));
 }
 
 export type Steer = {mx: number, mz: number, act: number, at: number};
