@@ -118,7 +118,8 @@ module.exports = function stageHomes({coast, metal, change} = {}) {
     // What the test takes away itself is on nobody's books.
     w.lose = change => { change(); was = undefined }
     w.kill = f => w.lose(() => db.npc.key.update({...db.npc.key.find(f.key), health: 0}))
-    w.raze = work => w.lose(() => { for (const s of [...db.townBlocks.iter()]) if (s.work === work.key) db.townBlocks.key.update({...s, state: s.state.replace(/./g, '0')}) })
+    w.raze = work => w.lose(() => { for (const s of [...db.townBlocks.iter()]) if (s.work === work.key) db.townBlocks.key.update({...s, state: s.state.replace(/./g, '0')})
+      const now = db.townWork.key.find(work.key); db.townWork.key.update({...now, missing: now.total, hurt: 0, stamp: now.stamp + 1n}) })
     w.books = () => {
       const now = read(), L = w.ledger
       if (was && Object.keys(was.towns).length === 2) {
