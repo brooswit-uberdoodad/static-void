@@ -2092,7 +2092,7 @@ every tick accounting for all seven resources. `towns-gather-upgrade.test.cjs` t
 #### Outposts: choosing a place
 
 `outposts.ts` says where a town would put an outpost: a small hall of its own, out where the walks are
-long. It only picks the place, and nothing uses it yet: no town builds one, and no pack can turn it on.
+long. It only picks the place; what a town does with it is the next section.
 
 ```ts
 nextOutpost({plot: 12, margin: 4, far: 130, apart: 80, walk: 260, most: 3, saves: 60, gains: 40},
@@ -2113,6 +2113,40 @@ nextOutpost({plot: 12, margin: 4, far: 130, apart: 80, walk: 260, most: 3, saves
 All are cells, and these numbers are a first guess. `land` must count everything that stands as not
 free and not open, towers and other landmarks too. The same seed, map and needs always give the same
 site, in whatever order they come. `outposts.test.cjs` also tries it on real coasts, against `nav.ts`.
+
+#### Outposts: building and holding one
+
+A pack turns them on with `towns.outposts`, which takes `folk`, and names a building that is in no
+`order` and `takes` loads. Without it nothing of a town changes.
+
+```ts
+buildings: {outpost: {structure: 'outpost', takes: ['gold', 'wood', 'ore']}},
+outposts: {plot: 12, margin: 2, far: 110, apart: 70, walk: 200, most: 2, saves: 40, gains: 40,
+  building: 'outpost', footing: 700, deep: 2, after: 2, again: 60, jobs: {'ember-worker': 1, 'ember-militia': 1}}
+```
+
+- **When.** One at a time, after each `after` works of its plan that are done, with nothing of its own
+  half built, and when it can pay for the ground (`land.plot`) and still have what its people live on.
+  A town looks for a place once for the same reasons, and no sooner than `again` seconds after the last
+  time. The land is read a few chunks a turn, and one town begins something in a turn.
+- **How.** `country.ts` fits the building to the ground: its door to the way in, level inside and out, on
+  `footing` blocks where the ground falls away, at most `deep` of them. It needs no road. Workers walk there
+  and lay it a block at a time at the usual price, footing first, so every block has what holds it up
+  (`support.ts`). Once it stands, a road goes out from its door towards the town, at `land.road` a cell.
+- **What it is for.** Loads go to the nearest of the town's stores that takes them, hall or outpost, into the one
+  ledger. Only from inside: with its door built shut or the building in ruins, on to the next.
+- **Who.** `jobs` are filled from the townsfolk like any other, at the usual fee, once it stands and the town has the
+  `hands` it cannot do without. They come before the next job in the town. With `homes` of its own the building has
+  beds for them, so the town keeps as many people at home as before. Workers there gather what is near it and mend
+  it. Militia and guards stand by its door and see off whoever comes at it. A raid may go for an outpost in place of the town, turn about.
+- **Where it is kept.** In the tables `outpost` and `posted`, both new and private; its blocks are works of the
+  town like the others, numbered from 1000. A saved town keeps its plan and all it has, and begins them when due.
+- **Its ground.** A cell with a block of an outpost or its road is a column from its lowest planned block up, standing
+  or not. Client and server find that the same way (`TownBlocks.Raised`, `TownHere.raised`).
+
+`country.test.cjs` puts 89 of them on 16 worlds and walks in through each door. `towns-outposts.test.cjs`
+plays two rooms: the same load from the same spot with and without the outpost, a door built shut, ruins, a raid, a
+saved room, and every tick's books. All the numbers above are a first guess.
 
 ### Steep ground
 

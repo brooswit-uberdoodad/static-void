@@ -9,6 +9,7 @@
 import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx, type ViewCtx} from 'spacetimedb/server';
 import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, waterOf, towersOf, surfaceOf, heightAt, gradeAt, hasSlopes, reach, rooms, PLAYTEST, playtestDatabases, seeds, seedFor, formerSeedFor, spawnsIn, camps, campSites, viewFor, farTile, farLook, workBoxes, towns, townsOf, landChunk, currentPayload} from './survey';
 import {farTiles, farKey, farReach, centreOf, viewCells, takeTurns} from './horizon';
+import {OUT} from './country';
 import {townsfolk, overlayOf, strokes, type Lost} from './townsfolk';
 import {SECTION, unpackBlocks} from './masonry';
 import {angerFor, atWar} from './towns';
@@ -645,6 +646,19 @@ const burden = table({name:'burden', public:false}, {
 const hiring = table({name:'hiring', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), town:t.string(), work:t.string(), unit:t.string(), until:t.u64()
 });
+// What a town has outside its walls (country.ts): the middle of each, its plot,
+// how high its floor is, the open cell in front of its door, and the way there
+// from the town, where its road is laid. n: which it is, and so the numbers of its works. A row is
+// there from when it is laid out, and stays with the town, in ruins too.
+const outpost = table({name:'outpost', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), town:t.string(), n:t.u32(), x:t.i32(), z:t.i32(), base:t.i32(),
+  minX:t.i32().name('min_x'), minZ:t.i32().name('min_z'), maxX:t.i32().name('max_x'), maxZ:t.i32().name('max_z'),
+  doorX:t.i32().name('door_x'), doorZ:t.i32().name('door_z'), way:t.string()
+});
+// Who has their job at one of those, by its hall (work). Everybody else has theirs in the town.
+const posted = table({name:'posted', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), town:t.string(), work:t.string()
+});
 // The way they are on (nav.ts legs).
 const route = table({name:'route', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), legs:t.string()
@@ -678,7 +692,7 @@ const rush = table({name:'rush', public:false}, {key:t.string().primaryKey(), ro
 const playtestClock = table({name:'playtest_clock', public:false}, {
   scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,hiring,townFall,reputation,townDent,toppled});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,hiring,townFall,reputation,townDent,toppled,outpost,posted});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.
@@ -849,7 +863,10 @@ function columnsFor(ctx:Context, roomId:string, everywhere = false, over = landO
     const r = t.regions.find(r => x>=r.minX && x<=r.maxX && z>=r.minZ && z<=r.maxZ);
     if (!r) {
       const stump = over && t.trees.size && t.trees.has(x+','+z) ? over.felled(x, z) : undefined;
-      return stump && {base:stump.base, spans:[{lo:stump.base, hi:stump.base + 1}]};
+      if (stump) return {base:stump.base, spans:[{lo:stump.base, hi:stump.base + 1}]};
+      // The town keeps its own list of what it has built there, and a column is its caller's: a copy, as concat makes one below.
+      const raised = over?.raised?.(x, z);
+      return raised && {base:raised.base, spans:[...raised.spans]};
     }
     const spans = t.spans.size ? t.spans.get(x+','+z) ?? [] : [], built = over?.spans(x, z);
     return {base:r.base!, spans:built?.length ? spans.concat(built) : spans};
@@ -1001,7 +1018,7 @@ function dropNpc(ctx:Context, key:string) {
   ctx.db.npcBody.key.delete(key);
   if (toppling(ctx)) ctx.db.toppled.key.delete(npcKey(key));
   ctx.db.campUnit.key.delete(key);
-  if (towns) for (const name of ['folk', 'route', ...towns.folk ? ['burden', 'hiring'] as const : []] as const) ctx.db[name].key.delete(key);
+  if (towns) for (const name of ['folk', 'route', ...towns.folk ? ['burden', 'hiring'] as const : [], ...towns.outposts ? ['posted'] as const : []] as const) ctx.db[name].key.delete(key);
   ctx.db.allegiance.key.delete(npcKey(key));
   saveMoves(ctx, npcKey(key), body.roomId, {});
   ctx.db.attack.key.delete(npcKey(key));
@@ -1189,7 +1206,7 @@ function clearPlaytest(ctx:Context) {
   for (const i of [...ctx.db.item.iter()]) if (i.roomId===PLAYTEST) unmake(ctx, i.id);
   for (const name of ['chunk', 'lastTile', 'entity', 'entityClock', 'reaction', 'room', 'roomSeed', 'issued', 'stance',
     'npcBody', 'allegiance', 'campUnit', 'strike', 'attack', 'attackClock', 'hitState', 'vista', 'farLand', 'farClock',
-    'farNext', 'folk', 'route', 'burden', 'hiring', 'playtestClock', 'sprint', 'wallrun', 'walljump', 'wallride', 'feather', 'rush', 'toppled'] as const) {
+    'farNext', 'folk', 'route', 'burden', 'hiring', 'posted', 'playtestClock', 'sprint', 'wallrun', 'walljump', 'wallride', 'feather', 'rush', 'toppled'] as const) {
     const rows = ctx.db[name] as unknown as {iter():Iterable<{roomId:string}>, delete(row:{roomId:string}):boolean};
     for (const row of [...rows.iter()]) if (ofPlaytest(row.roomId)) rows.delete(row);
   }
@@ -4036,10 +4053,11 @@ function drawWorks(ctx:Context, roomId:string) {
     .sort((a, b)=>{ const d = (a.row?.at ?? 0n)-(b.row?.at ?? 0n); return d<0n ? -1 : d>0n ? 1 : a.work.key<b.work.key ? -1 : 1; });
   for (const {work, row} of stale.slice(0, WORKS_PER_TICK)) {
     const plan = ctx.db.townPlan.key.find(work.key), site = ctx.db.townSite.key.find(work.key);
-    const base = townsOf(seed).find(here=>roomId+'/'+here.name === work.town)?.site.base;
-    if (!plan || !site || base === undefined) continue;
+    const home = townsOf(seed).find(here=>roomId+'/'+here.name === work.town);
+    if (!plan || !site || !home) continue;
     const state = new Map<number, string>();
-    const stands = unpackBlocks(plan.blocks).filter((_, i)=>{
+    const all = unpackBlocks(plan.blocks), base = work.index < OUT ? home.site.base : all.reduce((low, b)=>Math.min(low, b.y), Infinity);
+    const stands = all.filter((_, i)=>{
       const section = Math.floor(i/SECTION);
       if (!state.has(section)) state.set(section, ctx.db.townBlocks.key.find(work.key+'/'+section)?.state ?? '');
       return (state.get(section)![i%SECTION] ?? '0') !== '0';

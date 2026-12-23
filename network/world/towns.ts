@@ -26,6 +26,7 @@ import {RESOURCES, isResource, noPrice, parts, plus, stock, total, type Price, t
 import {maxHits} from './masonry';
 import {badReputation, type ReputationDef} from './repute';
 import {maxStrength} from './support';
+import {noOutposts, type OutpostRules} from './outposts';
 import {mix} from './terrain';
 import {WADE} from './land';
 import {type Cube, type ShapeOf} from './tower';
@@ -161,6 +162,16 @@ export interface TownsDef {
    * its blocks lowers it, and raises that with each town at war with it. A town is after them only while it is below 0,
    * and they come into the world in the town they have the highest with. */
   reputation?: ReputationDef;
+  /** Small halls of its own that a town sets out in the country, nearer to what it gathers or to a rival, one at a time, where outposts.ts
+   * says. Takes folk. The building is one of `buildings` with a load it `takes`, and isn't in `order`. */
+  outposts?: OutpostRules & {
+    building: string;
+    footing: number;     // the block its feet stand on where the ground is lower than its floor
+    deep: number;        // how many of those there may be under one cell, 1..4
+    after: number;       // how many works of its plan a town has done before each one it begins, 1..200
+    jobs: Record<string, number>; // which of a town's units find a job at one that stands, by creature, and how many of each
+    again: number;       // seconds before a town that found no place looks for one again
+  };
   load: number;          // what a worker carries
   bite: number;          // what one stroke brings
   workers: number;       // how many workers a town keeps
@@ -170,6 +181,8 @@ export interface TownsDef {
   towns: TownDef[];
 }
 
+/** The front door's column of a structure that says none is the middle one (Work door). */
+export const doorway = (s: StructurePlan) => s.openings[0].at ?? s.width >> 1;
 /** Whether a structure has a way up of its own to its upper floors. */
 export const climbs = (s: StructurePlan) => s.climb !== false && s.levels.length > 1;
 
@@ -184,6 +197,7 @@ export interface Work {
   door?: number;         // the front door's column, before turning
   front?: Cell;          // the road cell its door opens on
   cells?: Cell[];        // a road's
+  ys?: number[];         // and how high each of them lies, for one that isn't in the town
   ring?: boolean;
 }
 export interface TownPlan {
@@ -308,6 +322,25 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
       fail(name + ' watch must be 1..8, and its structure have a lookout on an upper level');
   }
   if (!buildings[def.hall]) fail('hall must be a building');
+  const out = def.outposts;
+  if (out !== undefined) {
+    const why = noOutposts(out), b = buildings[out.building], s = def.structures[b?.structure];
+    if (why) fail(why);
+    if (!folk) fail('outposts take folk');
+    if (!b || !b.takes || [def.hall, ...def.order ?? [], ...(def.former ?? []).flat()].includes(out.building))
+      fail('outposts need a building that takes loads and is in no order');
+    if (b.watch || b.grows || b.makes || b.forges || b.needs) fail(out.building + ' is an outpost: it has no watch, field, smelter, forge or needs');
+    if (Math.max(s.width, s.depth) * [...sizes][0] > out.plot) fail('outposts plot must hold the ' + out.building);
+    if (shapeOf(out.footing)?.shape !== 'block') fail('outposts footing must be a block');
+    if (!whole(out.deep, 1, 4)) fail('outposts deep must be 1..4');
+    if (!whole(out.after, 1, 200)) fail('outposts after must be 1..200');
+    if (!(out.again >= 10 && out.again <= 86400)) fail('outposts again must be 10..86400 seconds');
+    for (const [creature, n] of Object.entries(out.jobs ?? {})) {
+      if (!whole(n, 1, 8)) fail('outposts jobs of ' + creature + ' must be 1..8');
+      if (!def.towns.some(t => t.units.some(u => u.creature === creature && ['worker', 'guard', 'militia'].includes(u.role))))
+        fail('outposts jobs name ' + creature + ', who is no worker, guard or militia of any town');
+    }
+  }
   if (def.order?.[0] !== def.hall) fail('order must begin with the hall');
   if (folk && !buildings[def.hall].homes) fail('the hall must have homes, for somebody to begin again from');
   const before = new Set<string>();
@@ -967,7 +1000,7 @@ export function along(tile: number, a: {x: number, z: number}, b: {x: number, z:
 export function raise(def: TownsDef, town: number, work: Work, shapeOf: ShapeOf): Raised | undefined {
   const paint = def.towns[town].paint ?? {}, tile = Object.values(def.tilesets)[0].tileSize;
   if (work.kind === 'road')
-    return {cubes: work.cells!.map(c => ({id: paint[def.road] ?? def.road, x: c.x, y: 0, z: c.z, turns: 0})), spots: []};
+    return {cubes: work.cells!.map((c, i) => ({id: paint[def.road] ?? def.road, x: c.x, y: work.ys?.[i] ?? 0, z: c.z, turns: 0})), spots: []};
   const plan = def.structures[work.structure];
   const openings = work.door === undefined ? plan.openings : plan.openings.map((o, i) => i ? o : {...o, at: work.door});
   const b = blueprint(def.tilesets[plan.tileset], {...plan, openings}, work.seed, shapeOf);

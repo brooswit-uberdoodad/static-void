@@ -2,6 +2,8 @@
 // rows the world server's views gave a player before and after a breach was
 // opened (towns.test.cjs --cases): the spans over every cell must be the
 // server's own, in its order, and only the blocks knocked out may be reported.
+// Then outposts and their roads (country.test.cjs --cases): the height their
+// ground is laid out over is the server's, before a block of them stands.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -67,7 +69,33 @@ static class TownBlocksCheck
         var gone = new List<TownBlocks.Work>();
         towns.Apply(new StaticVoidTownsFrame { keys = new string[0] }, new List<TownBlocks.Work>(), gone, new List<TownBlocks.Change>());
         Need(gone.Count == sent.Count && towns.Works.Count == 0, "all of it goes when it is far");
-        Console.WriteLine("PASS town blocks: " + spans + " spans over " + cells + " cells as the server has them, a two-block breach included");
+        int lands = 0, laid = 0, bare = 0;
+        var works = new List<string[]>();
+        var ground = new List<string[]>();
+        foreach (var l in File.ReadLines(args[1]).Select(text => text.Split(' ')))
+        {
+            if (l[0] == "land") { works.Clear(); ground.Clear(); continue; }
+            if (l[0] == "work") { works.Add(l); continue; }
+            if (l[0] == "ground") { ground.Add(l); continue; }
+            if (l[0] != "done") continue;
+            var add = works.Select(w =>
+            {
+                var blocks = Parts(w[5]).SelectMany(b => b.Split(',').Select(int.Parse)).ToArray();
+                return new StaticVoidWork { key = w[1], town = w[2], name = w[3], index = int.Parse(w[4]), full = new string('3', blocks.Length / 5), blocks = blocks };
+            }).ToArray();
+            var land = new TownBlocks((id, x, y, z, turns) => new WalkSpan { Lo = y, Hi = y + 1 });
+            land.Apply(new StaticVoidTownsFrame { keys = add.Select(w => w.key).ToArray(), add = add },
+                new List<TownBlocks.Work>(), new List<TownBlocks.Work>(), new List<TownBlocks.Change>());
+            foreach (var g in ground)
+            {
+                int? expected = g[3] == "none" ? (int?)null : int.Parse(g[3]);
+                Need(land.Raised(int.Parse(g[1]), int.Parse(g[2])) == expected, "ground of " + g[1] + "," + g[2] + " in land " + lands);
+                if (expected == null) bare++; else laid++;
+            }
+            lands++;
+        }
+        Need(lands == 3 && laid > 300 && bare > 20, lands + " lands, " + laid + " cells laid, " + bare + " bare");
+        Console.WriteLine("PASS town blocks: " + spans + " spans over " + cells + " cells as the server has them, a two-block breach included; ground under " + laid + " cells of outposts and their roads");
         return 0;
     }
 }

@@ -166,6 +166,14 @@ namespace StaticVoid
         WalkColumn StumpColumn(int x, int z) =>
             stumpColumns.Count > 0 && stumpColumns.TryGetValue(new Vector2Int(x, z), out var column) ? column : null;
 
+        // Where an outpost or its road is laid out, over open ground (index.ts columnsFor).
+        WalkColumn RaisedColumn(int x, int z)
+        {
+            var low = town?.Raised(x, z);
+            if (low == null) return null;
+            return WithTown(Bare(low.Value), x, z);
+        }
+
         void Remake(TownBlocks.Work work, int lot)
         {
             if (waiting.Add((work, lot))) remake.Enqueue((work, lot));
