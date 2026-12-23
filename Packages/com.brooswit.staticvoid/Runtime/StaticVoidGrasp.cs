@@ -44,9 +44,9 @@ namespace StaticVoid
         static string Key(string target, string who) { return target + ":" + who; }
     }
 
-    /// The hands of somebody else's character on walls and ledges
-    /// (StaticVoidHands), frame by frame from their motion rows: on the wall a
-    /// row says they are on (rideWall), for as long as rows keep coming.
+    /// The hands and feet of somebody else's character on walls, ledges and
+    /// climbs (StaticVoidHands), frame by frame from their motion rows: on the
+    /// wall a row says they are on (rideWall), for as long as rows keep coming.
     public sealed class StaticVoidGrasp
     {
         public readonly StaticVoidHands Hands = new StaticVoidHands();
@@ -67,7 +67,20 @@ namespace StaticVoid
             seen = true; jump = row.jump; sequence = row.sequence;
             var walls = able && row.rideWall != 0 && since < RideTimeout ? 1 << row.rideWall : 0;
             Hands.Follow(ground, new StaticVoidHands.Body { x = row.x, z = row.z, y = row.y, vy = row.vy, crouch = row.crouch, grip = row.grip,
-                able = able, walls = walls, feet = feet, forward = forward }, delta);
+                able = able, walls = walls, slides = row.ride == StaticVoidWalk.Slides, feet = feet, forward = forward }, delta);
+        }
+
+        StaticVoidNpcState npc;
+
+        /// The same for an NPC that walks, from its row. Its rows have no
+        /// sequence: a new one is one that has it elsewhere.
+        public void Follow(StaticVoidHands.Ground ground, StaticVoidNpcState row, bool able, Vector3 feet, Vector3 forward, float delta)
+        {
+            var next = sequence;
+            if (!seen || row.px != npc.px || row.pz != npc.pz || row.y != npc.y) next++;
+            npc = row;
+            Follow(ground, new StaticVoidMotionState { x = row.px, z = row.pz, y = row.y, vy = row.vy, crouch = row.crouch, grip = row.grip,
+                ride = row.ride, rideWall = row.rideWall, leaps = row.leaps, sequence = next }, able, feet, forward, delta);
         }
 
         /// Whether somebody's hands may be on anything: health as their player

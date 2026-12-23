@@ -171,6 +171,9 @@ namespace StaticVoid
             return walking;
         }
 
+        /// Whether it slides down that wall rather than running on it.
+        internal bool Slides => StaticVoidWalk.RideState(ride) == StaticVoidWalk.Slides;
+
         private void OnApplicationFocus(bool focused) { if (!focused) lean.Reset(transform); }
         private void OnDisable() { lean.Reset(transform); }
 
