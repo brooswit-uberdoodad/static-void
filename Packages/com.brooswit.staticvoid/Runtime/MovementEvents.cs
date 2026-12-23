@@ -250,8 +250,9 @@ namespace StaticVoid
             Scrape(t);
             var run = StaticVoidMovementState.WallRun;
             var gait = stood && stands ? Gait.Ground : was.ride == run && at.ride == run ? Gait.Wall
-                : StaticVoidWalk.Climbing(was.grip) && StaticVoidWalk.Climbing(at.grip) ? Gait.Climb : Gait.None;
-            if (gait == Gait.Climb) moved = Math.Abs(at.y - was.y);
+                // Hand over hand: up a face, or along a ledge.
+                : StaticVoidWalk.Climbing(was.grip) && StaticVoidWalk.Climbing(at.grip) || Hangs(was, at) ? Gait.Climb : Gait.None;
+            if (gait == Gait.Climb && !StaticVoidWalk.Hanging(at.grip)) moved = Math.Abs(at.y - was.y);
             if (gait == Gait.None) t.gait = gait;
             else if (moved > 1e-6) Stride(t, was, gait, moved, now);
         }
@@ -291,6 +292,8 @@ namespace StaticVoid
             if (t.at.ride != StaticVoidMovementState.WallSlide) slides.Remove(t.who);
             else if (!slides.ContainsKey(t.who)) { slides.Add(t.who, t); Say(t, MovementEvent.Slide, 0); }
         }
+
+        static bool Hangs(StaticVoidMovementState was, StaticVoidMovementState at) => StaticVoidWalk.Hanging(was.grip) && StaticVoidWalk.Hanging(at.grip);
 
         static bool Mantling(int grip) => grip >= 1 && grip <= 4;
 

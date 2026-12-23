@@ -95,7 +95,7 @@ function run(columns,start,inputs,{feather=3,wallrun:runs=0,damper=WALLRUN_DAMPE
     if (leapt&&used===1) walk.leaping(w.kick)?seen.out++:seen.over++
     if (used===1) {
       // Only ever in the air, with jump held and nothing in its grip as it began.
-      assert.ok(was.vy!==0&&act&HOLD&&[0,SPENT,STEPPED].includes(was.grip),JSON.stringify([was,act]))
+      assert.ok(was.vy!==0&&act&HOLD&&([0,SPENT,STEPPED].includes(was.grip)||walk.dropping(was.grip)),JSON.stringify([was,act]))
       if (was.vy>0) seen.up++; else seen.down++
       if (act&DUCK) seen.ducking++
       if (w.grip===SPENT) seen.spent++

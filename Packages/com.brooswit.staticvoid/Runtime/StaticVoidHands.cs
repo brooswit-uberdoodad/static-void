@@ -46,6 +46,9 @@ namespace StaticVoid
         // How far apart the hands are on a ledge, from the middle, and how close
         // to the end of a ledge one may lie.
         const float Apart = .32f, Margin = .1f;
+        // Along a ledge: how far from where it is due a hand gets before it goes on, how
+        // far once the body is still, the seconds it takes, and how close one may be to the other.
+        const float Shift = .2f, Rested = .06f, Hop = .1f, Between = .22f;
         // The hand on a wall: put down this far ahead at this height, and
         // again once it is this far behind or has got this far too high or low.
         const float Ahead = .4f, Behind = .15f, Shoulder = 1.45f, Low = .7f, Drift = .35f, Beyond = .6f;
@@ -83,6 +86,9 @@ namespace StaticVoid
         int ledge, cellX, cellZ;
         float top, waited, pull;
         Vector3 toLedge;
+        // Each hand's way along it to its next place, 0 to 1.
+        readonly float[] hop = { 1, 1 };
+        readonly Vector3[] hopFrom = new Vector3[2], hopTo = new Vector3[2];
         // The wall and the hand on it, if any, and the hand's way to its next place, off the body.
         int wall, near;
         Vector3 from, to, tilt, tiltTo;
@@ -121,6 +127,8 @@ namespace StaticVoid
         public Vector3 Wrist(int hand) { return wrist[hand]; }
         /// Whether the hand on a wall is on its way to the next place.
         public bool Striding { get { return wall != 0 && stride < 1; } }
+        /// Whether the hands are done going from one thing held to another.
+        public bool Settled { get { return glide >= 1; } }
         /// Whether a foot is on something now, how far it has gone there from
         /// where the animation has it, and where its ankle is, as for a hand.
         public bool Stands(int foot) { return stands[foot]; }
@@ -137,7 +145,7 @@ namespace StaticVoid
         {
             ledge = wall = face = 0;
             pull = climbs = slide = still = weight[0] = weight[1] = footing[0] = footing[1] = 0;
-            glide = 1;
+            glide = hop[0] = hop[1] = 1;
             stands[0] = stands[1] = false;
             tilt = tiltTo = pace = Vector3.zero;
             down[0] = down[1] = known = false;
@@ -146,7 +154,7 @@ namespace StaticVoid
         /// Once a frame, after the character has been moved to where it is drawn.
         public void Follow(Ground ground, Body body, float delta)
         {
-            int d;
+            int d, over;
             double at;
             if (known && delta > 0)
             {
@@ -159,8 +167,8 @@ namespace StaticVoid
             // Counted ticks of holding on without a key are over the grip itself (walk.ts).
             var grip = body.grip % 16;
             int wasLedge = ledge, wasFace = face;
-            if (body.able && StaticVoidWalk.Edged(ground.Columns, ground.Solid, body.x, body.z, body.y, body.vy, grip, out d, out at))
-                Grab(ground, body, d, at);
+            if (body.able && StaticVoidWalk.Edged(ground.Columns, ground.Solid, body.x, body.z, body.y, body.vy, grip, out d, out at, out over))
+                Grab(ground, body, d, at, over, delta);
             else if (ledge != 0)
             {
                 // Pulled up and on its feet: the hands stay until it is drawn
@@ -326,7 +334,8 @@ namespace StaticVoid
 
         Vector3 Face() { return new Vector3(cellX - .5f * toLedge.x, top, cellZ - .5f * toLedge.z); }
 
-        void Grab(Ground ground, Body body, int d, double at)
+        // Takes hold of the ledge toward d, or goes on along the one it holds, a hand at a time.
+        void Grab(Ground ground, Body body, int d, double at, int over, float delta)
         {
             waited = 0;
             int dx = StaticVoidWalk.WayX(d), dz = StaticVoidWalk.WayZ(d);
@@ -336,27 +345,66 @@ namespace StaticVoid
             float feet;
             if (!ground.Feet(body.x, body.z, body.y, out feet)) return;
             var high = feet + (float)(at - body.y);
-            var same = ledge == d && k == cellX && j == cellZ;
-            if (same && (body.vy <= 0 || Mathf.Abs(high - top) < .05f)) return;
-            moved = true;
+            var same = ledge == d && (dx != 0 ? k == cellX : j == cellZ);
+            if (same && body.vy > 0) return;
+            same &= Mathf.Abs(high - top) < .05f;
+            if (!same) { moved = true; hop[0] = hop[1] = 1; }
             ledge = d; cellX = k; cellZ = j; top = high;
             toLedge = new Vector3(dx, 0, dz);
+            var face = Face();
             // Facing it, the right hand is on its right.
-            double middle = dx != 0 ? body.z : body.x, right = dx != 0 ? -dx : dz;
-            int cell = StaticVoidWalk.CellOf(middle);
+            float right = dx != 0 ? -dx : dz;
+            double middle = same ? (dx != 0 ? body.feet.z : body.feet.x) : dx != 0 ? body.z : body.x;
+            int cell = StaticVoidWalk.CellOf(dx != 0 ? body.z : body.x) + over;
+            if (same && hop[0] >= 1 && hop[1] >= 1)
+            {
+                // The hand furthest from where it is due goes there, ahead of a body on its way, over the top of the ledge.
+                float going = dx != 0 ? pace.z : pace.x, far = 0;
+                var still = Mathf.Abs(going) < .3f;
+                int next = -1;
+                double to = 0;
+                for (int i = 0; i < 2; i++)
+                {
+                    var due = Due(ground, body, d, at, cell, middle + (still ? 0 : going * Hop), i, right);
+                    var gone = Mathf.Abs((float)due - (dx != 0 ? held[i].z : held[i].x));
+                    if (gone > (still ? Rested : Shift) && gone > far) { far = gone; next = i; to = due; }
+                }
+                if (next >= 0) { hop[next] = 0; hopFrom[next] = held[next]; hopTo[next] = On(face, dx != 0, to); }
+            }
             for (int i = 0; i < 2; i++)
             {
-                var across = middle + right * (i == Right ? Apart : -Apart);
-                // Never past the end of a ledge.
-                if (StaticVoidWalk.CellOf(across) != cell && !StaticVoidWalk.EdgeAt(ground.Columns, body.x, body.z, d, across, at))
-                    across = Math.Max(cell - .5 + Margin, Math.Min(cell + .5 - Margin, across));
-                var face = Face();
-                // The hand lies on top with its wrist just outside the edge.
-                held[i] = (dx != 0 ? new Vector3(face.x, 0, (float)across) : new Vector3((float)across, 0, face.z))
-                    - toLedge * Off + new Vector3(0, top + Off, 0);
+                if (!same) held[i] = On(face, dx != 0, Due(ground, body, d, at, cell, middle, i, right));
+                else if (hop[i] < 1)
+                {
+                    hop[i] = Mathf.Min(1, hop[i] + delta / Hop);
+                    held[i] = hop[i] < 1 ? Vector3.Lerp(hopFrom[i], hopTo[i], hop[i]) + Vector3.up * (Lift * Mathf.Sin(hop[i] * Mathf.PI)) : hopTo[i];
+                }
                 fingersTo[i] = toLedge;
                 normalTo[i] = Vector3.up;
             }
+        }
+
+        // The hand lies on top with its wrist just outside the edge.
+        Vector3 On(Vector3 face, bool wide, double across)
+        {
+            return (wide ? new Vector3(face.x, 0, (float)across) : new Vector3((float)across, 0, face.z)) - toLedge * Off + new Vector3(0, top + Off, 0);
+        }
+
+        // Where along the ledge a hand is due, for a body with its middle there: never
+        // past the end of it or in a wall, nor on the other hand.
+        static double Due(Ground ground, Body body, int d, double at, int cell, double middle, int hand, float right)
+        {
+            double side = hand == Right ? right : -right;
+            var across = Reach(ground, body, d, at, cell, middle + side * Apart);
+            var other = Reach(ground, body, d, at, cell, middle - side * Apart);
+            // The one with less way to go to that end is the one that is in it.
+            return (across - other) * side < Between && Math.Abs(across - middle - side * Apart) < Math.Abs(other - middle + side * Apart) ? other + side * Between : across;
+        }
+
+        static double Reach(Ground ground, Body body, int d, double at, int cell, double across)
+        {
+            return StaticVoidWalk.CellOf(across) != cell && !StaticVoidWalk.EdgeAt(ground.Columns, ground.Solid, body.x, body.z, d, across, at)
+                ? Math.Max(cell - .5 + Margin, Math.Min(cell + .5 - Margin, across)) : across;
         }
 
         // The hand on the wall of a wallrun. False with no wall a hand gets to.
@@ -553,7 +601,7 @@ namespace StaticVoid
             if (head != null) head.rotation = Quaternion.AngleAxis(-bend * Nod, across) * head.rotation;
             // How far to shift for each arm to get there: sideways no more than it must, then up or down.
             var shift = Vector3.zero;
-            float rise = 0;
+            float rise = 0, least = -9, most = 9;
             for (int i = 0; i < 2; i++)
             {
                 Transform forearm = bone("forearm" + Side[i]), hand = bone("hand" + Side[i]);
@@ -563,12 +611,18 @@ namespace StaticVoid
                 var high = Vector3.Dot(gap, up);
                 var flat = gap - up * high;
                 var over = Mathf.Max(0, flat.magnitude - .8f * reach);
-                if (over > 0) shift += flat.normalized * (over * .5f);
+                if (over > 0) shift += forward * (Vector3.Dot(flat.normalized, forward) * over * .5f);
+                // Where the body can be along the ledge for this arm: between the least and the most of both.
+                float along = Vector3.Dot(flat, across), deep = Vector3.Dot(flat, forward);
+                var give = Mathf.Sqrt(Mathf.Max(0, .64f * reach * reach - deep * deep));
+                least = Mathf.Max(least, along - give);
+                most = Mathf.Min(most, along + give);
                 var level = flat.magnitude - over;
                 var room = Mathf.Sqrt(Mathf.Max(0, reach * reach - level * level));
                 var need = high > room ? high - room : high < -room ? high + room : 0;
                 if (Mathf.Abs(need) > Mathf.Abs(rise)) rise = need;
             }
+            shift += across * (least > most ? (least + most) * .5f : Mathf.Clamp(0, least, most));
             shift = (shift + up * rise) * p;
             Transform[] leg = { bone("leg.l"), bone("leg.r") }, shin = { bone("shin.l"), bone("shin.r") }, foot = { bone("foot.l"), bone("foot.r") };
             var ankle = new Vector3[2];

@@ -301,6 +301,15 @@ static class MovementEventsCheck
         // A peek: up a little and back to the hang.
         Everybody("", "nor is a look over it and back", Path(hang[hang.Count - 1], Hold(.2, 0, 0, W.Hold), Hold(1.3, 0, 0, 0)));
 
+        // Along the ledge: hand over hand, and a chained catch is a catch.
+        var along = Path(hang[hang.Count - 1], Hold(1.5, 0, Forward, 0));
+        Expect(W.Hanging(along[along.Count - 1].grip) && Between(along[0], along[along.Count - 1]) > 2.5, "it gets along the ledge");
+        foreach (var way in new Action<List<Move>>[] { AsMe, AsPlayer, AsNpc })
+        {
+            way(along);
+            Expect(heard.Count == Count("climb") && heard.Count >= 4 && heard.Count <= 6, "3 cells along a ledge, .6 a hold: " + Kinds());
+        }
+
         // A mantle in one go, two cells up.
         columns = (x, z) => x >= 1 ? Column(new WalkSpan { Lo = 0, Hi = 2 }) : Column();
         AsPlayer(Path(foot, Hold(Tick, Forward, 0, W.Jump | W.Hold), Hold(.6, Forward, 0, W.Hold)));

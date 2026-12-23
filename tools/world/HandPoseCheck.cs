@@ -322,6 +322,107 @@ static class HandPoseCheck
     }
     static bool Verbose;
 
+    // Along a ledge, one way (side 1 to the right) and round its corners: hand over
+    // hand, one always on it, neither ever in a block. there: the blocks, 5 high.
+    static void Along(Func<int, int, bool> there, double x, double z, int d, int side, int ticks, int corners, Transform space, string what, bool inside = false)
+    {
+        const double Top = 5;
+        Cliff(Top, there);
+        var man = new Man(space) { yaw = d == 1 ? 90 : d == 2 ? 270 : d == 3 ? 0 : 180 };
+        man.Put(x, z, Top - 1.7, -1);
+        for (int i = 0; i < 8; i++) { man.Tick(0, 0, 0); for (int f = 1; f <= 3; f++) man.Draw(f / 3f); }
+        Expect(man.grip == W.HangGrip + d, what + ": it hangs there");
+        // How far inside a block somewhere is: under the top, and from every side of it that is open.
+        Func<Vector3, float> deep = p =>
+        {
+            int k = W.CellOf(p.x), j = W.CellOf(p.z);
+            if (!there(k, j)) return -1;
+            var by = (float)Top - p.y;
+            if (!there(k - 1, j)) by = Mathf.Min(by, p.x - k + .5f);
+            if (!there(k + 1, j)) by = Mathf.Min(by, k + .5f - p.x);
+            if (!there(k, j - 1)) by = Mathf.Min(by, p.z - j + .5f);
+            if (!there(k, j + 1)) by = Mathf.Min(by, j + .5f - p.z);
+            return by;
+        };
+        Vector3 l = man.hands.Wrist(L), r = man.hands.Wrist(R), from = man.feet;
+        float late = 0, worst = 0, both = 0, gone = 0, turn = 0;
+        string part = "";
+        int turned = 0, places = 0, frames = 0;
+        bool wasLeft = false, wasRight = false;
+        for (int i = 0; i < ticks + 12; i++)
+        {
+            var way = Quaternion.AngleAxis(man.yaw + turn, Vector3.up) * new Vector3(i < ticks ? side : 0, 0, 0);
+            int held = man.grip;
+            man.Tick((int)Math.Round(way.x * 1000), (int)Math.Round(way.z * 1000), 0);
+            Expect(W.Hanging(man.grip), what + ": it hangs on all the way, at " + S(man.feet));
+            int corner = W.Corner(held, man.grip);
+            if (corner != 0) { turned++; turn += 90 * corner; }
+            for (int f = 1; f <= 3; f++)
+            {
+                var step = Mathf.MoveTowards(0, turn, 450 * Frame);
+                turn -= step; man.yaw += step;
+                var was = man.feet;
+                var settled = man.hands.Settled;
+                man.Draw(f / 3f);
+                gone += (man.feet - was).magnitude;
+                Expect(man.hands.Down(L) && man.hands.Down(R), what + ": the hands are on it all the way");
+                Vector3 a = man.hands.Wrist(L), b = man.hands.Wrist(R);
+                bool left = a != l, right = b != r;
+                if (left && !wasLeft) places++;
+                if (right && !wasRight) places++;
+                wasLeft = left; wasRight = right;
+                l = a; r = b; frames++;
+                // Round a corner both come along with the body, else one at a time.
+                if (settled && left && right && man.hands.Settled) Expect(false, what + ": one hand stays on it, at " + S(man.feet));
+                foreach (var w in new[] { a, b }) both = Mathf.Max(both, deep(w));
+                var miss = Mathf.Max((man.Hand(L) - a).magnitude, (man.Hand(R) - b).magnitude);
+                // While the body turns round a corner under them, the arms may be a little short.
+                late = Mathf.Max(late, turn != 0 || !man.hands.Settled ? miss - .15f : miss);
+                string which;
+                var into = man.rig.Into(space, deep, out which);
+                if (into > worst) { worst = into; part = which + " at feet " + S(man.feet) + " yaw " + man.yaw; }
+                if (Verbose) Console.WriteLine("    feet " + S(man.feet) + " yaw " + man.yaw.ToString("F0") + " grip " + man.grip + " left " + S(a - man.feet) + " right " + S(b - man.feet) + " short " + miss.ToString("F3") + " " + which + " in " + into.ToString("F3"));
+            }
+        }
+        Expect(turned == corners, what + ": round " + corners + " corners, not " + turned);
+        Expect(gone > ticks * .08f, what + ": it gets along, " + gone + " cells");
+        Expect(places >= (int)(gone / .7f), what + ": hand over hand, " + places + " places in " + gone + " cells");
+        Expect(both <= 0, what + ": no wrist in a block, by " + both);
+        Expect(late < .06f, what + ": the arms get the hands there, short by " + late);
+        // Shoulders are wider than a walker is: beside a wall one is a little in it, as of anybody who stands there.
+        Expect(worst < (inside ? .18f : corners > 0 ? .1f : .05f), what + ": the body stays out of the ledge: " + part + " by " + worst);
+        // Still again, both hands are where they belong and stay there.
+        Expect((l - r).magnitude > .2f && !wasLeft && !wasRight, what + ": at rest with both hands on it");
+        Console.WriteLine("  {0}: {1:F1} cells in {2} frames, {3} corners, {4} places, arms short by {5:F3}, {6} into the ledge by {7:F3}", what, gone, frames, turned, places, late, part, worst);
+    }
+
+    static void Shimmies(Transform elsewhere)
+    {
+        const double Near = 1.5 - W.Radius - 1 / 4096.0;
+        foreach (var side in new[] { 1, -1 })
+        {
+            var to = side == 1 ? " to the right" : " to the left";
+            for (int d = 1; d <= 4; d++)
+            {
+                int dx = W.WayX(d), dz = W.WayZ(d);
+                Along((x, z) => x * dx + z * dz >= 2, dx * Near, dz * Near, d, side, 40, 0, null, "along a ledge toward " + dx + "," + dz + to);
+            }
+            Along((x, z) => x >= 2, Near, 0, 1, side, 40, 0, elsewhere, "along a ledge in a turned world" + to);
+            Along((x, z) => x == 2 && z == 0, Near, 0, 1, side, 60, 4, null, "round a pillar" + to);
+            Along((x, z) => x >= 2 && x <= 4 && Math.Abs(z) <= 1, Near, 0, 1, side, 130, 4, null, "round a block of nine" + to);
+            Along((x, z) => x >= 2 || z == 3 || z == -3, Near, 0, 1, side, 50, 1, null, "into a corner" + to, true);
+        }
+        // To the end of one, where a taller wall is: no hand in it.
+        Cliff(5, (x, z) => x >= 2);
+        var ledge = columns;
+        var wall = new WalkColumn { Base = 0, Spans = new[] { new WalkSpan { Lo = 0, Hi = 9 } } };
+        columns = (x, z) => z == 2 ? wall : ledge(x, z);
+        var man = new Man { yaw = 90 };
+        man.Put(Near, 0, 3.3, -1);
+        for (int i = 0; i < 40; i++) { man.Tick(0, i > 6 ? 1000 : 0, 0); man.Draw(1); for (int h = 0; h < 2; h++) Expect(man.hands.Wrist(h).z <= 1.5f - .09f, "up to a wall along a ledge: no hand in it, at " + S(man.hands.Wrist(h))); }
+        Expect(W.Hanging(man.grip) && man.z > 1.1, "up to a wall along a ledge: it gets there and hangs on, at " + S(man.feet));
+    }
+
     static void Edges()
     {
         // The last block of a ledge: no hand past its end.
@@ -804,6 +905,7 @@ static class HandPoseCheck
         Hang(1, elsewhere, false, "a ledge in a turned world");
         Hang(3, null, true, "lowered onto a ledge from a crouch");
         Edges();
+        Shimmies(elsewhere);
         var one = Scale(1, null, "up a face toward 1,0");
         for (int d = 2; d <= 4; d++)
         {
@@ -820,7 +922,7 @@ static class HandPoseCheck
         Others();
         Own();
         if (failures > 0) { Console.Error.WriteLine(failures + " failures"); return 1; }
-        Console.WriteLine("PASS hands on walls and ledges: planted places never move, the near hand on either side, gone with free hands, both on a ledge until the body is up, hands and feet in turn up a climb and still when it is, braced on a slide");
+        Console.WriteLine("PASS hands on walls and ledges: planted places never move, the near hand on either side, gone with free hands, both on a ledge until the body is up, hand over hand along it and round its corners, hands and feet in turn up a climb and still when it is, braced on a slide");
         return 0;
     }
 }

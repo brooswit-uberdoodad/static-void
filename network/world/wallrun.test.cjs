@@ -669,7 +669,7 @@ notes.push('drawing a weapon or a shield ends a run on the server, for a player 
   }
   r.api.setDrawn(r.tabs.A,{drawn:false})
   // The bit bodies.ts gives a leap is no client's to send.
-  assert.throws(()=>A.walk(0,0,16))
+  assert.throws(()=>A.walk(0,0,128))
   // In a pack's own NPCs where the players have no time.
   const npcs=room(build('pack-leaps','{playerSeconds:0, walljump:{}}',{ember:3})); assert.deepEqual(npcs.api.walljumpRulesView(npcs.tabs.A),[])
   npcs.E.set(beside); for (const input of off.slice(0,6)) { npcs.tick(); alone(npcs,npcs.E,()=>npcs.E.walk(...input)) }

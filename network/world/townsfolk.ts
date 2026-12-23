@@ -61,7 +61,7 @@ import {OUT, baseOf, besideOf, chooseOutpost, groundAt, hallAt, landFor, outpost
 import {ranged, type Post, type Want} from './outposts';
 import {ranked} from './repute';
 import {along, atWar, blockOf, landOf, studied, wallWatch, weighty, type CalledUnit, type Raised, type Study, type TownUnit} from './towns';
-import {BODY, DUCK, INPUT_SCALE, RADIUS, STEP, TICK_MICROS, cellOf, clinging, footing as surface, hanging, reseat, topOf, type Span, type Walker} from './walk';
+import {BODY, INPUT_SCALE, RADIUS, STEP, TICK_MICROS, cellOf, clinging, footing as surface, hanging, letGo, reseat, topOf, type Span, type Walker} from './walk';
 import type {Context, Actor, Gone, Scene, Sight} from './index';
 
 /** What a view may ask of the town tables. */
@@ -1834,7 +1834,7 @@ export function townsfolk(h: Hooks) {
     const {x, z, y, vy, grip} = c.body, idle = f.leg >= pathOf(ctx, f).length, hung = hanging(grip) && idle, loose = !vy && !grip && (standAt(t.ground, cellOf(x), cellOf(z), y) ?? -Infinity) < y - 0.05;
     if (loose || hung || (vy && idle)) {
       let first = loose;
-      h.stride(ctx, c, ticks, b => b.vy || b.grip || first ? (first = false, {mx: 0, mz: 0, bits: hung ? DUCK : 0}) : undefined, scene);
+      h.stride(ctx, c, ticks, b => b.vy || b.grip || first ? (first = false, {mx: 0, mz: 0, bits: letGo(b)}) : undefined, scene);
       c = h.characterOf(ctx, c.key) as typeof c;
       if (c.body.vy || !fit()) { save({legAt: now}); return; }
     }

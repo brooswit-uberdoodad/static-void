@@ -42,7 +42,7 @@ const out = fs.mkdtempSync(path.join(os.tmpdir(), 'crouch-'))
   program.emit()
 }
 const game = require('./test-module.cjs')(out), {walk} = game, bodies = require(out + '/check/bodies.js'), nav = require(out + '/check/nav.js')
-const {move, run: legs, cellOf, hanging, climbing, clinging, leaping, JUMP, DUCK, HOLD, SPRINT, SPENT, LOW: HELD, BODY, CROUCH, RADIUS, STEP, CROUCH_STEP, STEP_UP,
+const {move, run: legs, cellOf, hanging, climbing, clinging, dropping, leaping, JUMP, DUCK, HOLD, SPRINT, SPENT, LOW: HELD, BODY, CROUCH, RADIUS, STEP, CROUCH_STEP, STEP_UP,
   TICK_SECONDS, TICK_MICROS, WALLRUN_DAMPER} = walk
 const EDGE = 1 / 1024, FALLING = -1 / 4096, EAST = 0.5 - RADIUS
 
@@ -189,7 +189,7 @@ assert.deepEqual([walk.validAct(DUCK), walk.validAct(HELD), walk.validAct(DUCK |
   assert.ok(hanging(end(over).grip) && over.every(w => w.crouch || w === over[0]), 'crouched over it into the hang: ' + says(end(over)))
   const held = run(three, end(over), repeat(20, [0, 0, DUCK])); assert.ok(held.every(w => hanging(w.grip)), 'which that press holds')
   const drop = sound(three, run(three, end(over), [...repeat(3, [0, 0]), ...repeat(25, [0, 0, DUCK])]), 'let go'), lets = drop.findIndex(w => !hanging(w.grip))
-  assert.equal(lets, 4, 'and the next lets go'); assert.ok(drop[lets].grip === SPENT && !drop[lets].crouch && drop[lets].vy < 0, says(drop[lets]))
+  assert.equal(lets, 4, 'and the next lets go'); assert.ok(dropping(drop[lets].grip) && !drop[lets].crouch && drop[lets].vy < 0, says(drop[lets]))
   assert.ok(end(drop).y === 0 && end(drop).crouch, 'down, and crouched there')
   // Past a ledge: caught without the key, passed with it, whichever way it goes; at any speed of a sprint too.
   for (const [mx, act, speed] of [[-1000, 0, 6], [-1000, SPRINT, 6], [-1000, SPRINT, 15], [0, 0, 6]]) {
@@ -218,7 +218,7 @@ assert.deepEqual([walk.validAct(DUCK), walk.validAct(HELD), walk.validAct(DUCK |
   for (let i = first; i < first + low + 2; i++) for (const loose of [1, 2, 3, low + 3]) for (const key of [0, HOLD]) {
     const what = `let go of at ${i} for ${loose}`, back = sound(eave, run(eave, under[i], [...repeat(loose, [0, 0, key]), ...repeat(30, [0, 0, DUCK])]), what)
     assert.ok(back.slice(0, loose + 1).every(w => hanging(w.grip)), what + ': hangs on')
-    assert.ok(back[loose + 1].grip === SPENT && back[loose + 1].vy < 0 && back.slice(loose + 1).every(w => !clinging(w.grip)) && end(back).y === 0, what + ': the next press drops it, ' + says(back[loose + 1]))
+    assert.ok(dropping(back[loose + 1].grip) && back[loose + 1].vy < 0 && back.slice(loose + 1).every(w => !clinging(w.grip)) && end(back).y === 0, what + ': the next press drops it, ' + says(back[loose + 1]))
   }
   notes.push('the hang, its drop, under a low roof too, a ladder and a mantle as before, and nothing caught in the air with crouch held')
 }
@@ -349,7 +349,7 @@ if (casesOut) fs.writeFileSync(casesOut, cases.join('\n') + '\n')
     const track = go({x: e.x, z: e.z, y: e.y}, [...repeat(22, [e.dx * 1000, e.dz * 1000, DUCK]), ...repeat(3, [0, 0, 0]), ...repeat(40, [0, 0, DUCK])])
     assert.ok(hanging(track[21].grip) && hanging(track[24].grip) && !hanging(track[25].grip) && track.at(-1).y < e.y - 1, says(e))
     // Let go of under something low, the row says so, and the next press drops both.
-    const loose = go({...track[21], grip: track[21].grip + walk.LEFT}, [[0, 0, DUCK]]); assert.ok(loose[0].grip === SPENT, says(loose[0]))
+    const loose = go({...track[21], grip: track[21].grip + walk.LEFT}, [[0, 0, DUCK]]); assert.ok(dropping(loose[0].grip), says(loose[0]))
     const fell = track.slice(25).filter(w => w.vy); assert.ok(fell.length && fell.every(w => !w.crouch && !clinging(w.grip)))
   }
   notes.push(`a player and an NPC the same through the real reducers, ${deep.length} edges included`)

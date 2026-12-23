@@ -15,7 +15,7 @@
 // moves anybody: a path is only ever walked by walk.ts, so a wrong path gets a
 // character stuck and replanned, never through a wall. Pure and deterministic.
 import {BODY, DUCK, FALL_SPEED, GRAVITY, HOLD, INPUT_SCALE, JUMP, JUMP_SPEED, STEP, STEP_DOWN, STEP_OFF, STEPPED, STEP_UP, TICK_SECONDS, bars, clinging, downhill,
-  footing, sheer, topOf,
+  footing, hanging, letGo, sheer, topOf,
   type Columns, type Slopes, type Solid, type Span, type Walker} from './walk';
 import {SPOT, keysOf, leap, spares, type Hope, type LeapMove, type Leaper, type Trials} from './leaps';
 
@@ -331,6 +331,8 @@ export function steer(w: Walker, path: Leg[], at: number, taken?: (at: Leg) => b
   const length = Math.sqrt(dx * dx + dz * dz), scale = length > STEP ? INPUT_SCALE / length : INPUT_SCALE / STEP;
   const mx = Math.round(dx * scale), mz = Math.round(dz * scale);
   let act = 0;
+  // On a ledge they came to by a slip or a shove: up it, or on down.
+  if (hanging(grip) && t.move !== 'climb') return {mx: 0, mz: 0, act: t.y > w.y ? HOLD : letGo(w), at};
   if (t.move === 'climb') act = HOLD;
   else if (t.move === 'jump') act = standing && far < 1.05 ? JUMP : 0;
   else if (t.move === 'drop') act = grip === STEPPED ? 0 : standing ? (far < 1.05 && w.y > t.y + STEP_OFF ? JUMP : 0) : DUCK;

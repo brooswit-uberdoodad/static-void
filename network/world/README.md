@@ -401,7 +401,8 @@ chunks loaded around the room's players.
   that wall, and both on the edge of a ledge while a character hangs from it and
   until it is drawn standing on top. A hand that is down stays on that spot of
   the world. On a wall it is lifted, carried over and put down again further on
-  about every half cell; on a ledge it never moves. The arms, the lean and the
+  about every half cell; on a ledge it moves only as the body goes along it, hand over
+  hand, one always down, or round a corner. The arms, the lean and the
   bend over the ledge are worked out on the rig after its clips, for other
   players' characters (`StaticVoidCharacterDriver`) and a player's own arms
   (`StaticVoidViewModel`), and ease away within an eighth of a second when the
@@ -830,7 +831,7 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   player mantles, the server refuses `setDrawn`, `setKit` and `moveItem`
   changes that would fill their hands (holstering still works). The motion row adds `grip` (0 nothing, 1 to 4
   mantling toward +x, -x, +z, -z, 5 spent, 6 to 9 climbing, 10 to 13 hanging,
-  14 falling off a small edge; a climber who has let go of jump has 16 more for
+  14 falling off a small edge, 15 and up letting go of a ledge; a climber who has let go of jump has 16 more for
   each tick it still holds on), and the shot eye follows it.
   `StaticVoidWalk.Move` predicts it with the same hands (`HandsFree`), and
   `WalkParity` checks the mantle cases and wandering among one- to four-cube
@@ -864,15 +865,17 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   lowers the walker back to the hang (a peek), and reaching the ledge with
   room to stand commits to the mantle's step across. With no room on top the
   pull only peeks a cube under the ledge, and a ceiling over the walker caps
-  it. Ducking lets go (as busy hands do): the walker falls, spent, and
-  catches nothing until it lands. A walker that crouched off an edge is lowered
+  it. Ducking lets go, and the hands are free for the next ledge on the way
+  down (below); busy hands let go too, and leave the walker spent until it
+  lands. Hanging gives back all that standing on the ground does: wallrunning and
+  feathering time, the count of leaps, and what a fall has come to. A walker that crouched off an edge is lowered
   at the same 5 cells/s into the hang it would have caught there, crouched until
   crouch is released: that press doesn't let go, the next one does. That goes by
   the key alone. Released under something too low to stand up beneath, on the way
   down, the walker stays crouched until it is clear of that (its grip has 16 more
-  meanwhile), and a new press lets go all the same. A jump
-  pressed with the back to the ledge, and a solid cube right under the one held,
-  leaps off (below); facing it, or with nothing solid there, it pulls up as ever.
+  meanwhile), and a new press lets go all the same. A fresh press of jump with
+  something to push off from leaps off (below); held on from before the catch, or
+  with nothing there, it pulls up as ever.
   Climbing a
   tagged face to a ledge with room to hang enters the same hang, so a
   ladder's top needs the held pull; a short climb with no room under the hang
@@ -881,11 +884,35 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   catching off a jump and off an edge, three-, four- and two-cube walls,
   pulls, peeks, capped tops, roofs, ducking, drawn weapons, ladder tops, the
   tower's storeys and seeded wandering, and `WalkParity` checks its cases.
-* Leaping off what is held: a climber's fresh jump, or one in a hang as above, goes
-  straight out from the wall, whichever way the walker looks or pushes. It is the
+* From ledge to ledge: a walker that ducks out of a hang catches the next ledge
+  it falls, slides or wallruns past, whether or not that duck is still held
+  (held, it goes on holding the new one, and the next press lets go of that). It
+  never goes back on the ledge it let go before that is behind it: until its
+  hands are under it or it is out of reach, only a lower one will do (its grip is
+  15 and 16 for each way to that ledge meanwhile, 80 more while that duck is
+  held). A duck begun in the air passes them all, as ever.
+* Along a ledge: hanging still, pushing along it goes that way at 2 cells/s,
+  hands a quarter of a cell either side, as far as the ledge goes on at that
+  height with room over it and for the body under it. At the end of the block it goes round
+  an outside corner where the next side can be held, and in an inside corner
+  over to the ledge of the wall it comes up to. The view comes round with it, so the same
+  key goes on. It isn't grounded there: it can't crouch, and draws nothing.
+* Jumping out of a hang: only with something to push off from, a solid block or
+  the ground right under the cube of the one held. Where the walker looks picks
+  it, and comes with the press (act 16, 32, 64: `facing` in `walk.ts`): at the
+  ledge, or steeply up, an ordinary jump straight up; away from it, straight out
+  and down like off a wallslide; along it, up and that way along the wall. At
+  the edge of a thin floor with nothing over or under its cube there is nothing
+  to push off from but also nothing ahead: looking at it swings forward under the
+  floor. After any of them the hands are free, so jump held on mantles as
+  out of any jump. `chain.test.cjs` checks these three, with seeded wandering
+  over blocks, floors and corners that never puts a walker in anything solid or back
+  on the ledge it let go, and `WalkParity` checks its cases.
+* Leaping off what is held: a climber's fresh jump, or one in a hang looking away, goes
+  straight out from the wall, whichever way a climber looks or pushes. It is the
   wallslide's leap (`pushOff`), with a game's own `walljump` numbers if it has
   them and otherwise the usual 6 cells/s out for 6 ticks, falling from rest, and
-  collision stops it like any other move. The hands are spent until it lands, so
+  collision stops it like any other move. After a climb the hands are spent until it lands, so
   it can't grab the wall again, and it uses no wallrun time. The press that starts
   a climb never leaps. With no room for its first tick, or somebody there, it isn't
   made and the walker climbs on or pulls up. The leap counts in the same `leaps`
@@ -1391,7 +1418,7 @@ its own prediction (`OwnMoved`). It makes one `MovementEvent` for each:
   wall. Coming down softer than 2 cells per second, or down a small step (grip
   14), is a step too.
 * `wallstep`: the same along the wall of a wallrun. `climb`: a hold taken, each
-  `rung` cells climbed.
+  `rung` cells climbed, or gone along a ledge.
 * `jump`: a takeoff, from the ground, a wall, a climb or a hang.
 * `land`: down after a fall, with how fast, in cells per second (5.5 for a jump on
   level ground, 20 at most; `MovementEvents.Landing`). On somebody's head counts,

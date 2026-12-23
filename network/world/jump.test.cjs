@@ -273,7 +273,7 @@ const near = (a, b) => Math.abs(a - b) <= 1 / 512
   const mine = ctx => api.motionInMyRoom(ctx).find(r => r.identity === ctx.sender)
   let sequence = 0
   const step = (ctx, mx, mz, act) => { clock += TICK_MICROS; return api.stepIntent(at(ctx, clock), {sequence:++sequence, mx, mz, act}) }
-  assert.throws(() => api.stepIntent(at(a, clock), {sequence:1, mx:0, mz:0, act:16}), /Invalid walk/)
+  assert.throws(() => api.stepIntent(at(a, clock), {sequence:1, mx:0, mz:0, act:128}), /Invalid walk/)
   assert.throws(() => api.stepIntent(at(a, clock), {sequence:1, mx:1001, mz:0, act:0}), /Invalid walk/)
   step(a, 0, 0, JUMP)
   assert.deepEqual([mine(a).y, mine(a).vy, mine(a).sequence], [walk.quantize(0.325), 6.5, 1])
