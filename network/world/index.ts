@@ -1988,7 +1988,8 @@ const PARKED = 1.5;
 // The nearest cell centre next to a rider that they could stand on: open, on a
 // floor within a step of theirs, with nobody there.
 function besideOf(ctx:Context, c:Actor):{x:number, z:number, y:number} | undefined {
-  const b = c.body!, g = ground(ctx, c.roomId), columns = columnsFor(ctx, c.roomId), free = roomFor(ctx, c.roomId, c.key);
+  // One of the room's own may be far from every player, where nothing of the land is in the tables.
+  const b = c.body!, g = ground(ctx, c.roomId, !c.identity), columns = columnsFor(ctx, c.roomId, !c.identity), free = roomFor(ctx, c.roomId, c.key);
   const here = {x:cellOf(b.x), z:cellOf(b.z)}, cells:{x:number, z:number, y:number, far:number}[] = [];
   for (let dx=-1; dx<=1; dx++) for (let dz=-1; dz<=1; dz++) {
     const x = here.x + dx, z = here.z + dz, far = Math.hypot(x - b.x, z - b.z);
