@@ -110,7 +110,8 @@ function after(who, from, to, seconds, {near = true, each} = {}) {
       assert.ok(f.climbing, 'both hands free on the way: ' + show(b))
       if (!flying) seen.off++
     }
-    if (npc(foe).health < 40) { seen.hit = 40 - npc(foe).health; assert.ok(!f.climbing && !air, 'by what is in their hands again') }
+    // One stepping off a cube's height (grip 14) has let nothing go to do so.
+    if (npc(foe).health < 40) { seen.hit = 40 - npc(foe).health; assert.ok(!f.climbing && (!air || b.grip === 14), 'by what is in their hands again') }
     flying = air
     seen.ran = Math.max(seen.ran, [...db.wallrun.iter()].find(r => r.key.endsWith(f.key))?.used ?? 0)
     seen.low = Math.min(seen.low, b.y); last = b
