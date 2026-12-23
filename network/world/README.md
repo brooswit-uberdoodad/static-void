@@ -1609,7 +1609,8 @@ slower or faster than it was.
 sprints, jumps, falls, climbs, hangs and mantles with the real
 `StaticVoidWalk`, each told as this player, another and an NPC. `camps.test.cjs`
 checks the view, `test-combat-bridge.mjs` the NPC rows through the adapter, and
-`network/input-test` what this player's prediction tells.
+`network/input-test` what this player's prediction tells. `Corners.cs` there
+  hangs this player from a ledge and has the view go round its corners.
 
 ### Autonomous towns
 

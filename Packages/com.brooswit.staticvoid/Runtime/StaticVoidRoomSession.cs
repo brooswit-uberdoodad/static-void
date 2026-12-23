@@ -1172,13 +1172,35 @@ namespace StaticVoid
                 if (at >= a.time || i == 1)
                 {
                     var t = Mathf.Clamp01((at - a.time) / Mathf.Max(b.time - a.time, 1e-4f));
-                    b.x = a.x + (b.x - a.x) * t;
-                    b.z = a.z + (b.z - a.z) * t;
-                    b.y = a.y + (b.y - a.y) * t;
+                    double x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t;
+                    b.y = Between(world, a.x, a.z, a.y, b.x, b.z, b.y, t, x, z);
+                    b.x = x;
+                    b.z = z;
                     break;
                 }
             }
             return b;
+        }
+
+        /// The height of feet drawn at (x, z), t of the way from a to b, in the frame
+        /// of the column there. A height is over the ground in the open and the
+        /// world's own on a column of a tower, a town or an outpost, so from one to
+        /// the other it goes by how high the feet are in the scene, not by the numbers.
+        internal static double Between(StreamedWorld world, double ax, double az, double ay, double bx, double bz, double by, double t, double x, double z)
+        {
+            var even = ay + (by - ay) * t;
+            if (world == null) return even;
+            bool from = Open(world, ax, az), to = Open(world, bx, bz), here = Open(world, x, z);
+            if (from == to && to == here) return even;
+            float low, high, ground;
+            if (!world.TryFeet(ax, az, ay, out low) || !world.TryFeet(bx, bz, by, out high) || !world.TryFeet(x, z, 0, out ground))
+                return StaticVoidWalk.Reframe(world.Column, bx, bz, x, z, by);
+            return low + ((double)high - low) * t - ground;
+        }
+
+        private static bool Open(StreamedWorld world, double x, double z)
+        {
+            return world.Column(StaticVoidWalk.CellOf(x), StaticVoidWalk.CellOf(z)) == null;
         }
 
         // NPCs stand on their cells, or walk between them as players do
