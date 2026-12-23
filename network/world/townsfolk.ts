@@ -56,8 +56,9 @@ import {CLEAR, type Other} from './bodies';
 import {clearOf, nearest, onLadder, skirt, through} from './manners';
 import {dropSpeed, findPath, flood, standAt, steer, type Ground, type Leg, type Node, type Search} from './nav';
 import {landChunk, raisedAt, shapeOf, size, spanOf, towns, townSince, townsOf, type TownHere} from './survey';
+import {ranked} from './repute';
 import {along, atWar, blockOf, landOf, studied, wallWatch, weighty, type CalledUnit, type Study, type TownUnit} from './towns';
-import {BODY, INPUT_SCALE, RADIUS, TICK_MICROS, cellOf, clinging, footing as surface, topOf, type Span, type Walker} from './walk';
+import {BODY, INPUT_SCALE, RADIUS, TICK_MICROS, cellOf, clinging, footing as surface, reseat, topOf, type Span, type Walker} from './walk';
 import type {Context, Actor, Scene, Sight} from './index';
 
 /** What a view may ask of the town tables. */
@@ -111,7 +112,12 @@ export interface Hooks {
   /** A new item, on the ground. */
   make(ctx: Context, roomId: string, item: string, at: {x: number, z: number}): void;
   reaches(scene: Scene, c: Actor, at: {x: number, z: number, y: number}, it: {x: number, z: number}): boolean;
+  /** Blocks of a town lost health for good, and who is to answer for it: a character's key, or '' for nobody.
+   * Whatever takes health off a block says so here, once for each loss. */
+  harmed(ctx: Context, town: Town, who: string, lost: Lost[]): void;
 }
+/** Health a block really lost: a work, a block of it, and its health before and after. */
+export interface Lost {work: string; block: number; was: number; now: number}
 
 /** What the towns deal in but for gold and wood, which are on their own row. A
  * game without townsfolk has none, and never reads any of it. */
@@ -136,6 +142,8 @@ const HEARS = 24;                // and one waiting upstairs or on the wall, unt
 const TENDS = 28;                // and a healer on the march somebody hurt
 const RAISES = 8;                // and who fell, for one who raises them
 const WATCH = 32;                // and one on watch, from up there, if what it holds carries that far
+const UNSEEN = WATCH + 4;        // out of sight of all of those
+const ARRIVING = 60_000;         // places looked at for a way when somebody comes in (arrival)
 const WALL = 'wall@';            // before a piece of the wall, as a goal (goalOf)
 const RETRY = 30_000_000n;       // what they got nowhere with is left alone for that long,
 const SOON = 10_000_000n;        // or that, if it was only others in the way, or once something was built or knocked down since
@@ -332,9 +340,10 @@ function frameOf(ctx: Context, key: string): Frame | undefined {
  * blueprint keeps them, to be placed and paid for again. What is more than one
  * call may take away is written down (town_fall) and goes on with the next turn.
  * who: the key of who broke these, a player or an NPC, and it stays with
- * everything that comes down for it, in later turns too; none is ''. */
-function collapse(ctx: Context, key: string, broken: {work: string, block: number}[], who = '') {
-  const down = new Map<string, Map<number, string>>(), frame = frameOf(ctx, key);
+ * everything that comes down for it, in later turns too; none is ''. Gives back
+ * what came down now, by that key: each block once, whatever it had left. */
+function collapse(ctx: Context, key: string, broken: {work: string, block: number}[], who = ''): Map<string, Lost[]> {
+  const down = new Map<string, Map<number, string>>(), lost = new Map<string, Lost[]>(), frame = frameOf(ctx, key);
   const take = (work: string, block: number, who: string) => { const all = down.get(work); if (all) all.set(block, who); else down.set(work, new Map([[block, who]])); };
   for (const {work, block} of broken) take(work, block, who);
   if (frame) {
@@ -362,8 +371,14 @@ function collapse(ctx: Context, key: string, broken: {work: string, block: numbe
   }
   for (const [work, blocks] of down) {
     const row = ctx.db.townWork.key.find(work), f = row && fabricOf(ctx, work);
-    if (f) setBlocks(ctx, row!, f, blocks.keys(), 0);
+    if (!f) continue;
+    for (const [block, who] of blocks) if (f.state[block]) {
+      const one = {work, block, was: f.state[block], now: 0}, all = lost.get(who);
+      if (all) all.push(one); else lost.set(who, [one]);
+    }
+    setBlocks(ctx, row!, f, blocks.keys(), 0);
   }
+  return lost;
 }
 /** What has come loose, by who it is for. */
 function grouped(all: Iterable<[Loose, string]>): Map<string, Loose[]> {
@@ -487,14 +502,25 @@ export function townsfolk(h: Hooks) {
   /** Somebody's blows land on some blocks, all at once. Those that take their last of it are
    * gone, and with them, only then, what they held up. */
   function hurt(ctx: Context, by: Side, hit: Iterable<[string, Iterable<number>]>, blows = 1) {
-    const broken = new Map<string, {work: string, block: number}[]>();
+    const broken = new Map<string, {work: string, block: number}[]>(), lost = new Map<string, Lost[]>();
     for (const [key, blocks] of hit) for (const i of blocks) {
-      const work = ctx.db.townWork.key.find(key), f = work && fabricOf(ctx, key);
-      if (!work || !f?.state[i]) continue;
-      if (f.state[i] > blows) setBlock(ctx, work, f, i, f.state[i] - blows);
-      else broken.set(work.town, [...broken.get(work.town) ?? [], {work: key, block: i}]);
+      const work = ctx.db.townWork.key.find(key), f = work && fabricOf(ctx, key), was = f?.state[i];
+      if (!work || !f || !was) continue;
+      if (was > blows) {
+        setBlock(ctx, work, f, i, was - blows);
+        lost.set(work.town, [...lost.get(work.town) ?? [], {work: key, block: i, was, now: was - blows}]);
+      } else broken.set(work.town, [...broken.get(work.town) ?? [], {work: key, block: i}]);
     }
-    for (const [town, blocks] of broken) collapse(ctx, town, blocks, by.key);
+    for (const [town, all] of lost) harmed(ctx, town, by.key, all);
+    for (const [town, blocks] of broken) fall(ctx, town, blocks, by.key);
+  }
+  /** collapse, and whoever it is for answers for it: this and hurt are where a town's blocks are harmed. */
+  function fall(ctx: Context, key: string, broken: {work: string, block: number}[], who = '') {
+    for (const [by, all] of collapse(ctx, key, broken, who)) harmed(ctx, key, by, all);
+  }
+  function harmed(ctx: Context, key: string, who: string, lost: Lost[]) {
+    const town = ctx.db.town.key.find(key);
+    if (town) h.harmed(ctx, town, who, lost);
   }
   /** Cut wood from a standing tree; how much came off. The last of it leaves a stump. */
   function chop(ctx: Context, roomId: string, x: number, z: number, most: number): number {
@@ -573,7 +599,7 @@ export function townsfolk(h: Hooks) {
       const block = fabric.blocks[i];
       if (task.clear) {   // shut in: out through its own wall
         if (!fabric.state[i]) return false;
-        collapse(ctx, town.key, [{work: row.key, block: i}], c.key);
+        fall(ctx, town.key, [{work: row.key, block: i}], c.key);
       } else {
         const price = blockOf(towns, town.index, block.id);
         if (fabric.state[i] >= fabric.full[i] || !covers(ownedBy(ctx, town).town, price)) return false;
@@ -768,11 +794,59 @@ export function townsfolk(h: Hooks) {
     });
   }
 
+  /** Where somebody from outside comes in: at the town they have the highest score with that has anybody left
+   * or is still to be founded, by lot among equals. Inside its front gate if they can be there, else by another
+   * gate or out in the open round it: on the ground, clear of everybody, out of sight of all who are after
+   * them, and with a way to its gates. If there is no such place, by the next town; undefined if by none.
+   * scene: with the ground nobody has loaded too. free: whether they would have room there. */
+  function arrival(ctx: Context, roomId: string, who: {key: string, faction: string}, scene: Scene, score: (town: string) => number,
+      free: (at: Node) => boolean): Node | undefined {
+    if (!towns) return undefined;
+    const {columns, solid, slopes} = scene, ground: Ground = {columns, solid, slopes}, feud = h.feudIn(ctx, roomId);
+    const folk = [...ctx.db.folk.iter()].filter(f => f.roomId === roomId && ctx.db.npc.key.find(f.key)?.health);
+    const able = townsIn(ctx, roomId, h.seedOf(ctx, roomId)).filter(({name}) => {
+      const row = ctx.db.town.key.find(roomId + '/' + name);
+      return !row?.born || folk.some(f => f.town === row.key);
+    });
+    const foes = h.charactersIn(ctx, roomId).filter(c => c.health && relation(c, who, feud) === 'foe');
+    const footed = (x: number, z: number): Node | undefined => {
+      if (solid(x, z) || (!columns(x, z) && slopes?.(x, z)?.steep)) return undefined;
+      const y = reseat(columns, x, z, 0), on = standAt(ground, x, z, y);
+      return on !== undefined && Math.abs(on - y) < 0.1 ? {x, z, y} : undefined;
+    };
+    const spent = {looked: 0};
+    for (const {site, plan} of ranked(able, t => score(t.name), () => ctx.random())) {
+      const at = (c: {x: number, z: number}) => ({x: site.x + c.x, z: site.z + c.z}), gates = plan.gates.length ? plan.gates.map(g => at(g.out)) : [at(plan.muster)];
+      const goals = gates.flatMap(g => footed(g.x, g.z) ?? []), mid = {x: site.x + site.size / 2, z: site.z + site.size / 2};
+      if (!goals.length) continue;
+      const front = Math.atan2(gates[0].z - mid.z, gates[0].x - mid.x), off = site.size / 2 + UNSEEN + 4;
+      const round = Array.from({length: 16}, (_, i) => front + (i % 2 ? -1 : 1) * Math.ceil(i / 2) * Math.PI / 8)
+        .map(a => ({x: Math.round(mid.x + Math.cos(a) * off), z: Math.round(mid.z + Math.sin(a) * off)}));
+      for (const spot of [at(plan.muster), ...plan.gates.flatMap(g => [at(g.in), at(g.out)]), ...round]) {
+        const place = around(spot, 6, (x, z) => {
+          if (foes.some(c => Math.hypot(c.x - x, c.z - z) <= UNSEEN)) return undefined;
+          const n = footed(x, z);
+          return n && free(n) ? n : undefined;
+        });
+        if (place && spent.looked < ARRIVING && findPath(ground, place, goals, {budget: ARRIVING / 4, spent})) return place;
+      }
+    }
+    return undefined;
+  }
+  /** The first cell round a place that will do, the nearest rings first. */
+  function around(at: {x: number, z: number}, most: number, will: (x: number, z: number) => Node | undefined): Node | undefined {
+    for (let r = 0; r <= most; r++) for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) {
+      const n = Math.max(Math.abs(dx), Math.abs(dz)) === r ? will(at.x + dx, at.z + dz) : undefined;
+      if (n) return n;
+    }
+    return undefined;
+  }
+
   /** Everything of a room's towns, or of one of them. */
   function clear(ctx: Context, roomId: string, town?: string) {
     if (!towns) return;
     for (const f of [...ctx.db.folk.iter()]) if (f.roomId === roomId && (!town || f.town === town)) h.dropNpc(ctx, f.key);
-    for (const table of ['town', 'townWork', 'townPlan', 'townSite', 'townBlocks', 'training', 'felling', 'townStock', 'growth', 'townFall'] as const) {
+    for (const table of ['town', 'townWork', 'townPlan', 'townSite', 'townBlocks', 'training', 'felling', 'townStock', 'growth', 'townFall', 'townDent'] as const) {
       if (town && table === 'felling') continue; // no town's own
       const rows = ctx.db[table] as unknown as {iter(): Iterable<{key: string, roomId: string}>, key: {delete(key: string): boolean}};
       for (const row of [...rows.iter()])
@@ -951,7 +1025,7 @@ export function townsfolk(h: Hooks) {
     const seed = h.seedOf(ctx, roomId), now = ctx.timestamp.microsSinceUnixEpoch;
     const rows = found(ctx, roomId, seed);
     dismiss(ctx, roomId, now);
-    if (heavy) for (const {key} of rows) if (ctx.db.townFall.key.find(key)) collapse(ctx, key, []);
+    if (heavy) for (const {key} of rows) if (ctx.db.townFall.key.find(key)) fall(ctx, key, []);
     const alive = [...ctx.db.folk.iter()].filter(f => f.roomId === roomId && ctx.db.npc.key.find(f.key)?.health)
       .sort((a, b) => a.key < b.key ? -1 : 1).filter(f => {
         const known = rows.some(r => r.key === f.town && unitOf(r, f.unit));
@@ -2624,5 +2698,5 @@ export function townsfolk(h: Hooks) {
     if (r === 'none') giveUp(m, w.key); else if (r === 'later') m.save();
   }
 
-  return {turn, clear, work, fell, struck, breach, standings, wholeOf};
+  return {turn, clear, work, fell, struck, breach, standings, wholeOf, arrival};
 }

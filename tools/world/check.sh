@@ -92,6 +92,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns.test.cjs --cases "$ou
 # What holds a town's blocks up: the rule on its own, then blocks that come down with what they leant on, what workers put back, saved towns.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/support.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-collapse.test.cjs
+# What towns make of a player: who a deed is put down to, once, scores that fade, where they come in, saved grudges.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-reputation.test.cjs
 # A town's soldiers: real gear, a better weapon taken and the old one left, all of it dropped once.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-gear.test.cjs
 # Publishing over a running room: its towns go on, and no table it already has changes.

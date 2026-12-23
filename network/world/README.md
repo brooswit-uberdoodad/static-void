@@ -24,8 +24,9 @@ chunks loaded around the room's players.
   action sequence and recovery time. Equipment picked by choice comes back as
   it was; automatic equipment is worked out again from `equipmentFor` for where
   everyone stands now, since the creature may have moved. A plain `join` to the
-  same room keeps that state but starts at the origin. A new host clears the
-  room's saved places.
+  same room keeps that state but starts at the origin, unless towns keep
+  scores (Reputation, below), where it goes back to that cell too. A new host
+  clears the room's saved places.
 * One connection plays a player at a time. A second connection of the same
   player (another tab, or a reopened one) joining while the first is bound
   is refused with `Already active` only while the first still looks live: a
@@ -438,8 +439,8 @@ things stay apart:
   Neither moves or hurts anyone by itself.
 * **Policy.** Who spawns, whom an AI goes after, and factions. A faction is a
   name on any character, a player too (the private `allegiance` table). The
-  same faction are allies, factions at war and grudges make foes, anyone else is
-  neutral. No attack lands on an ally. An AI's lands only on foes; a player's
+  same faction are allies, factions at war, grudges and a score below 0 with a
+  town make foes, anyone else is neutral. No attack lands on an ally. An AI's lands only on foes; a player's
   swing may also hit a neutral, and their arrows a neutral NPC, as before. The
   creature is hostile, but only goes after a player who wounded it.
 
@@ -1437,6 +1438,37 @@ game had `forgive` gets its time at the first look after the publish. Towns at w
 each other stay so: that is the game's data, not a grudge. Without `forgive` a town holds
 it against them until the room is hosted afresh, as a camp does.
 
+**Reputation.** `reputation: {kill: {loss, gain}, block: {loss, gain}, fade, least, most}`
+takes the place of `forgive` (a game has one or the other): each town keeps a score for
+each player, 0 to begin with. A town is after whoever is below 0 with it and nobody else,
+so one it is at war with may be a friend of theirs and another not. `repute.ts` has the
+arithmetic, `reputation` (private) the scores.
+
+* **Deeds.** Killing one of its people takes `kill.loss` off the score with their town, and
+  each point of health its blocks really lose takes `block.loss` off. Each town at war with
+  it, however many, adds `gain` for the same deed. A score stays within `least` and `most`.
+  Everything goes through one function, `credit` in `index.ts`, once: `fallen` calls it with
+  whoever a death is put down to, by hand, by arrow or by any other cause that names them,
+  and `harmed` with the health blocks lost, those that only came down with what held them
+  up included. What towns do to each other, what a worker clears away or a block falling
+  by itself is nobody's deed. A block a player damaged, that was mended and that they damage
+  again costs them again with its town, and pleases nobody a second time (`town_dent`, private).
+* **Fading.** A score below 0 climbs back a point every `fade` seconds, on the server's
+  clock, with the player gone or the room empty too. One above 0 stays.
+* **Arriving.** Somebody new to the room, or getting up again after a death, comes in at the
+  town that thinks best of them, by lot when several think the same, and even if all are
+  against them. They stand outside its gate on free ground from which they can walk to it,
+  apart from everybody else. A town with no such place is passed over for the next best, and
+  with none at all they start at the origin as in a game without scores. Coming back to a
+  saved place, by `join` too, is no arrival. The starting `roomItems` lie by whoever hosted.
+* **Saved rooms.** A grudge kept from before becomes the score that is back at 0 when the
+  grudge would have ended, or one killing's worth if it had no end. Scores go when the
+  room's towns do: with a fresh host or a new world. Camps keep their grudges as above.
+
+`my_reputation` gives each player their own scores and how far one goes: `{town, score,
+least, most}`, empty in a game without them. The bridge puts them on each town's row
+(`StaticVoidTown.score`, `least`, `most`).
+
 Soldiers are trained by `share`, whichever buildings they come from: none is
 begun while the town has a whole share more of that kind than of the one it is
 shortest of, so what is put by adds up for the dear ones too.
@@ -1694,6 +1726,11 @@ the mill down, and has a player take a piece from the anvil.
 their speed, and shoots over a soldier's head into a rider at the same height.
 `towns-forgive.test.cjs` has a player kill, wound and strike at walls, wait, leave and come
 back, and publishes `forgive` over a grudge that had none.
+`towns-reputation.test.cjs` has four towns, all at war, and a player who kills, strikes at
+walls, shoots at them and brings a pole down: who thinks what of them after each, what the
+towns' own war and a worker's clearing leave alone, scores fading back to 0, where they
+come in and get up, by lot among equals, a crowd at one gate, no town to go to, and saved
+grudges published over.
 `towns-spares.test.cjs` holds a raid back from a town with too few soldiers and sends it
 when there are enough.
 `towns-paces.test.cjs` times riders at one and a quarter and one and three
