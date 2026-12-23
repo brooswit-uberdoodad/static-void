@@ -2158,7 +2158,8 @@ grudges published over.
 `towns-spares.test.cjs` holds a raid back from a town with too few soldiers and sends it
 when there are enough.
 `towns-paces.test.cjs` times riders at one and a quarter and one and three
-quarters, near a player and far from one, and has two barracks choose in one look.
+quarters, near a player, far from one and as one leaves them, and has two barracks
+choose in one look.
 `towns-corner.test.cjs` puts two foes round a corner from each other, near enough to
 hit but for it: a soldier steps up and hits with the first swing, and a worker, who
 can't, goes on with their work.

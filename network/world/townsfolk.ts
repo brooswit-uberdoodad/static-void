@@ -508,6 +508,9 @@ export function townsfolk(h: Hooks) {
   /** Who has yet to look for a way that may take a skill, in each room: first come, first. */
   const queues = new Map<string, Set<string>>();
   const queueIn = (roomId: string) => { if (!queues.has(roomId)) queues.set(roomId, new Set()); return queues.get(roomId)!; };
+  /** Whom a player was near when they were last looked at, in each room: they have come as far as that look, not a second behind. */
+  const minded = new Map<string, Set<string>>();
+  const closeIn = (roomId: string) => { if (!minded.has(roomId)) minded.set(roomId, new Set()); return minded.get(roomId)!; };
 
   // ---- What anybody can do to a town's things ----
 
@@ -1106,6 +1109,7 @@ export function townsfolk(h: Hooks) {
     here: TownHere[]; people: Actor[]; watchers: Actor[]; folk: Folk[];
     spent: {looked: number, cut?: boolean};
     trials: Trials;
+    close: Set<string>;  // whom a player was near when they were last looked at
     queue: Set<string>;  // who has yet to look for a way that may take a skill
     course: Course;      // what those are flown over: as the ground was when the turn began
     opened: boolean;     // a work was laid out: one a turn, it takes a while
@@ -1198,12 +1202,12 @@ export function townsfolk(h: Hooks) {
     if (!due.length && !ready.length) return;
     const people = h.charactersIn(ctx, roomId).filter(c => c.health);
     const t: Turn = {ctx, roomId, now, seed, scene, ground: {columns: scene.columns, solid: scene.solid, slopes: scene.slopes}, here: townsIn(ctx, roomId, seed), people,
-      watchers: people.filter(c => c.kind === 'player'), folk: alive, spent: {looked: 0}, trials: trialsIn(roomId, now), queue: queueIn(roomId), course: settled(scene), opened: false, foes: new Map(), overrun: new Map(), hurt: new Map(), works: new Map(), watch: new Map(), calls: new Map()};
+      watchers: people.filter(c => c.kind === 'player'), folk: alive, spent: {looked: 0}, trials: trialsIn(roomId, now), queue: queueIn(roomId), close: closeIn(roomId), course: settled(scene), opened: false, foes: new Map(), overrun: new Map(), hurt: new Map(), works: new Map(), watch: new Map(), calls: new Map()};
     for (const town of ready) manage(t, town);
     // The town may just have called them out or home: go by what stands now.
     // Who has waited to look for a way that may take a skill goes first, so nobody waits for good.
     const {queue} = t;
-    for (const key of queue) if (!alive.some(f => f.key === key)) queue.delete(key);
+    for (const keys of [queue, t.close]) for (const key of keys) if (!alive.some(f => f.key === key)) keys.delete(key);
     if (queue.size) { const place = new Map([...queue].map((key, i) => [key, i])), at = (f: Folk) => place.get(f.key) ?? place.size; due.sort((a, b) => at(a) - at(b)); }
     for (const {key} of due) { const f = ctx.db.folk.key.find(key); if (f) act(t, f); }
   }
@@ -2160,6 +2164,9 @@ export function townsfolk(h: Hooks) {
     if (!who?.body || !who.health || !town || !here || !unit) return;
     let c = who as Actor & {body: Body};
     const near = t.watchers.some(w => far(w, c) <= NEAR), wait = near ? TURN : SECOND;
+    // Whoever a player has just left was looked at a moment ago: that much further now, and a second's worth in a second.
+    const since = t.close.has(was.key) ? TURN : wait;
+    if (near) t.close.add(was.key); else t.close.delete(was.key);
     // Their own second, whatever turn it falls in.
     let f: Folk = {...was, nextAt: near ? now + TURN : was.nextAt + SECOND > now ? was.nextAt + SECOND : now + SECOND};
     const save = (change: Partial<Folk> = {}) => { f = {...f, ...change}; ctx.db.folk.key.update(f); };
@@ -2169,7 +2176,7 @@ export function townsfolk(h: Hooks) {
     // on the clock, so the parts of a step this look leaves over are in the next one's,
     // however long either is: as many in a second near a player as far from everybody.
     const quarters = BigInt((saddled(unit)?.pace ?? 1) * 4), stepsBy = (at: bigint) => at / TICK_MICROS * quarters / 4n;
-    const ticks = Number(stepsBy(now) - stepsBy(now - wait));
+    const ticks = Number(stepsBy(now) - stepsBy(now - since));
     // Whether they are still on their feet: whoever comes down hard may not be (index.ts land).
     const fit = () => !!h.characterOf(ctx, c.key)?.health && h.idle(ctx, c.key);
     // Nobody hangs in the air, in a fight or not: down with whoever the floor has gone from
@@ -2183,7 +2190,7 @@ export function townsfolk(h: Hooks) {
     }
     // Two on one spot, as saved rooms may have them, get clear of each other first.
     if (h.part(ctx, c, ticks, scene)) { save({legAt: now}); return; }
-    const me: Me = {t, c, town, here, unit, ticks, every: wait, get f() { return f; }, save, again() { f = ctx.db.folk.key.find(f.key)!; }};
+    const me: Me = {t, c, town, here, unit, ticks, every: since, get f() { return f; }, save, again() { f = ctx.db.folk.key.find(f.key)!; }};
 
     /** Call somebody up against a foe near by, if they may. */
     const summon = (foe?: Target) => {

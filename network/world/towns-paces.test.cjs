@@ -1,6 +1,6 @@
 // Two rules a town's soldiers keep whoever looks (towns.ts pace, share): any
-// pace, in quarters, is as fast with a player beside them as with nobody near;
-// and two barracks that choose in one look know of each other's choice, and of
+// pace, in quarters, is as fast with a player beside them as with nobody near,
+// and no faster in the second a player leaves them, nor behind after it; and two barracks that choose in one look know of each other's choice, and of
 // those who came in it.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-paces.test.cjs
 'use strict'
@@ -82,5 +82,24 @@ for (const where of ['far', 'near']) for (const name of names) for (let s = 0; s
 console.log('fastest second', JSON.stringify(top))
 for (const where of ['far', 'near']) for (const name of names)
   assert.ok(Math.abs(top[where][name] - 4 * PACE[name]) < 0.02, `${PACE[name]} times as fast, ${where}: ${top[where][name]} cells in a second`)
+
+// A player beside one leaves them: no second of theirs has more in it than any other, whichever tenth it is
+// counted from, and what comes after is no less. By turns, while both towns are on their way to each other.
+const most = {ember: 0, tide: 0}, after = {ember: 0, tide: 0}
+for (let s = 0; s < 14; s++) {
+  const name = names[s % 2], some = riding(name).at(-1), body = () => some && db.npcBody.key.find(some.key), track = []
+  if (!body()) { for (let i = 0; i < 10; i++) turn(); continue }
+  const go = n => { for (let i = 0; i < n && body(); i++) { turn(); if (body()) track.push({x: body().x, z: body().z}) } }
+  hold({x: body().x + 20, z: body().z, y: body().y}); go(12 + s % 5) // they notice at their next look
+  const at = track.length - 1; hold({x: body().x + 300, z: body().z, y: body().y}); go(21)
+  const gone = (i, j) => Math.hypot(track[j].x - track[i].x, track[j].z - track[i].z)
+  for (let i = 0; i + 10 < track.length; i++) {
+    assert.ok(gone(i, i + 10) <= 4 * PACE[name] + 0.02, `${name}: ${gone(i, i + 10)} cells in a second, from ${i - at} tenths after a player left`)
+    if (i < at && i + 10 > at) most[name] = Math.max(most[name], gone(i, i + 10))
+  }
+  if (track.length > at + 21) after[name] = Math.max(after[name], gone(at, at + 21))
+}
+console.log('as a player leaves', JSON.stringify(most), 'two seconds after', JSON.stringify(after))
+for (const name of names) assert.ok(after[name] > 8 * PACE[name] - 0.02, `${name}: as fast after a player left: ${after[name]} cells in two seconds`)
 fs.rmSync(out, {recursive: true, force: true})
 console.log('PASS a rider at one and a quarter or one and three quarters is as fast near a player as far from one, and two barracks in one look keep the shares')
