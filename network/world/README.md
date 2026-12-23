@@ -380,7 +380,17 @@ chunks loaded around the room's players.
   hands are no longer free, a knockdown comes (`StaticVoidKnockdowns`: the last
   row still says they grip), or whatever held them ends. Where the hands go is
   read off the same rows and rules as the walking: the wall the row says is
-  ridden, `StaticVoidWalk.Edged` and the grip. NPCs' hands aren't posed yet.
+  ridden, `StaticVoidWalk.Edged` and the grip. NPCs that walk are posed the
+  same way, from the same fields of `npc_moves_in_my_room`.
+* A climb is posed by how high it has got and by nothing else: every .6 cells
+  (`StaticVoidHands.Rung`, as often as the `climb` cue) a hand and the other
+  side's foot reach their next hold, then the other two. The two that hold stay
+  on that spot of the face. Nobody who stopped goes on moving: a hand on its way
+  goes to the wall where it is. Holds keep to the sides and the top of the face,
+  and at the top the hands go over to the ledge. Someone sliding down a wall
+  (`ride` 2) isn't running on it: the near hand and the near foot scrape down
+  along it with the body, which leans further off, and the other leg is held
+  still under it.
   `tools/world/HandPoseCheck.cs` runs real ticks of
   the walk with a rig of a player's measures.
 * View `hit_states_in_my_room`: each target's latest reaction in the room

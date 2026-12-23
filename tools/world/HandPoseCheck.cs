@@ -1,5 +1,5 @@
-// The hands of a character on the wall it runs on and on the ledge it hangs
-// from (Runtime/StaticVoidHands.cs), checked without Unity: real ticks of
+// The hands and feet of a character on the wall it runs on or slides down, on
+// the ledge it hangs from and on a face it climbs (Runtime/StaticVoidHands.cs), checked without Unity: real ticks of
 // StaticVoidWalk.Move drawn at 60 frames a second, a rig with a player's
 // measures bent to them, and where every box of it ends up. The stand-ins for
 // Unity's own math are at the end. Somebody else's hands go by their rows and
@@ -132,9 +132,14 @@ static class HandPoseCheck
             feet = new Vector3((float)dx, height, (float)dz);
             rig.root.localPosition = feet;
             rig.root.localRotation = Quaternion.AngleAxis(yaw, Vector3.up);
-            hands.Follow(Ground(), new Hands.Body { x = x, z = z, y = y, vy = vy, crouch = crouch, grip = grip, able = alive && free, walls = walls, feet = feet, forward = Forward }, Frame);
+            hands.Follow(Ground(), new Hands.Body { x = x, z = z, y = y, vy = vy, crouch = crouch, grip = grip, able = alive && free, walls = walls, slides = W.RideState(ride) == W.Slides, feet = feet, forward = Forward }, Frame);
             rig.Clip(time, swing);
             hands.Pose(rig.Bone, space);
+        }
+        public Vector3 Foot(int i)
+        {
+            var at = rig.Bone(i == L ? "foot.l" : "foot.r").position;
+            return space != null ? space.InverseTransformPoint(at) : at;
         }
         public Vector3 Hand(int i)
         {
@@ -356,6 +361,264 @@ static class HandPoseCheck
         for (int i = 0; i < 12; i++) { busy.Tick(1000, 0, (i == 0 ? W.Jump : 0) | W.Sprint); busy.Draw(1); Expect(busy.hands.Idle, "a weapon drawn: the hands keep to it at a wall"); }
     }
 
+    // ---- A climb ----
+    // The same blocks with sides to climb, like a ladder or vines.
+    static void Ladder(double high, Func<int, int, bool> there)
+    {
+        land = 0;
+        tiles = (x, z) => 0;
+        var low = new WalkColumn { Base = 0, Spans = new WalkSpan[0] };
+        var tall = new WalkColumn { Base = 0, Spans = new[] { new WalkSpan { Lo = 0, Hi = high, Climb = W.ClimbFaces(new[] { "n", "e", "s", "w" }, 0) } } };
+        columns = (x, z) => there(x, z) ? tall : low;
+    }
+    static float Yaw(int d) { return d == 1 ? 90 : d == 2 ? 270 : d == 3 ? 0 : 180; }
+
+    // Up a face toward d and over its top, all of it: every place by frame, as
+    // seen facing it, for one way to be held against another.
+    static List<Vector3> Scale(int d, Transform space, string what)
+    {
+        const double Top = 9;
+        int dx = W.WayX(d), dz = W.WayZ(d);
+        Ladder(Top, (x, z) => x * dx + z * dz >= 2);
+        var man = new Man(space) { yaw = Yaw(d) };
+        man.Put(dx * (1.5 - W.Radius - 1 / 4096.0), dz * (1.5 - W.Radius - 1 / 4096.0), 0, 0);
+        Vector3 way = new Vector3(dx, 0, dz), right = new Vector3(dz, 0, -dx);
+        var path = new List<Vector3>();
+        var last = new Vector3[4];
+        var lands = new List<KeyValuePair<int, float>>();
+        var going = new bool[4];
+        float worst = 0, late = 0, short_ = 0, jump = 0, near = 9;
+        string part = "";
+        int frames = 0, both = 0;
+        bool twice = false;
+        bool climbed = false, hung = false, any = false;
+        for (int i = 0; i < 110; i++)
+        {
+            man.Tick(man.grip == 0 && climbed ? 0 : dx * 1000, man.grip == 0 && climbed ? 0 : dz * 1000, W.Hold);
+            climbed |= W.Climbing(man.grip); hung |= climbed && !W.Climbing(man.grip) && man.grip != 0;
+            for (int f = 1; f <= 3; f++)
+            {
+                man.Draw(f / 3f, 35);
+                var at = new[] { man.hands.Wrist(L), man.hands.Wrist(R), man.hands.Ankle(L), man.hands.Ankle(R) };
+                var on = man.hands.Down(L) && man.hands.Down(R);
+                // Nothing leaps from one place to another, on the way over the top either.
+                if (any && on) for (int k = 0; k < 2; k++) jump = Mathf.Max(jump, (at[k] - last[k]).magnitude);
+                if (W.Climbing(man.grip) && on && man.hands.Weight(L) >= 1)
+                {
+                    frames++;
+                    Expect(man.hands.Stands(L) && man.hands.Stands(R), what + ": both feet are on it too");
+                    var moves = new bool[4];
+                    for (int k = 0; k < 4; k++)
+                    {
+                        var off = 1.5f - Vector3.Dot(at[k], way);
+                        near = Mathf.Min(near, off - (k < 2 ? Off : .255f));
+                        moves[k] = any && (at[k] - last[k]).magnitude > 1e-6f;
+                        if (going[k] && !moves[k]) lands.Add(new KeyValuePair<int, float>(k, at[k].y));
+                        // What is still lies on the wall.
+                        if (!moves[k] && any) Expect(Mathf.Abs(off - (k < 2 ? Off : .255f)) < .001f, what + ": a planted one lies on the face, off by " + off);
+                        path.Add(new Vector3(Vector3.Dot(at[k], right), at[k].y, off));
+                    }
+                    if (going.Any(g => g) || moves.Any(m => m)) going = moves;
+                    // Within a frame one may land and the other set off, never longer.
+                    var two = moves[0] && moves[1] || moves[2] && moves[3];
+                    if (two) { both++; Expect(!twice, what + ": never both hands or both feet at once"); }
+                    twice = two;
+                    Expect(moves[0] == moves[3] && moves[1] == moves[2], what + ": a hand and the other side's foot go together");
+                    late = Mathf.Max(late, Mathf.Max((man.Hand(L) - at[0]).magnitude, (man.Hand(R) - at[1]).magnitude));
+                    short_ = Mathf.Max(short_, Mathf.Max((man.Foot(L) - at[2]).magnitude, (man.Foot(R) - at[3]).magnitude));
+                    string which;
+                    var into = man.rig.Into(space, p => Vector3.Dot(p, way) - 1.5f, out which);
+                    if (into > worst) { worst = into; part = which; }
+                    if (Verbose) Console.WriteLine("    feet " + S(man.feet) + " l " + S(at[0] - man.feet) + " r " + S(at[1] - man.feet) + " fl " + S(at[2] - man.feet) + " fr " + S(at[3] - man.feet) + " " + which + " in " + into.ToString("F3"));
+                }
+                any = on; last = at;
+            }
+        }
+        var hands = lands.Where(l => l.Key < 2).ToList();
+        Expect(climbed && hung && frames > 80, what + ": up it and over the top, " + frames + " frames");
+        Expect(man.hands.Idle, what + ": nothing left of it on top, feet " + S(man.feet) + " grip " + man.grip);
+        Expect(both <= hands.Count, what + ": one hand and one foot hold at any time, not in " + both + " frames");
+        Expect(hands.Count >= 9, what + ": as many holds as it takes, " + hands.Count);
+        for (int i = 1; i < hands.Count; i++)
+        {
+            Expect(hands[i].Key != hands[i - 1].Key, what + ": the hands take turns");
+            Expect(Mathf.Abs(hands[i].Value - hands[i - 1].Value - Hands.Rung) < .07f || i == hands.Count - 1, what + ": a rung from one hold to the next, " + (hands[i].Value - hands[i - 1].Value));
+        }
+        Expect(near > -.001f, what + ": hands and feet stay out of the face, by " + near);
+        Expect(late < .03f && short_ < .03f, what + ": arms and legs get there, short by " + late + " and " + short_);
+        Expect(worst < .05f, what + ": nothing goes into the face: " + part + " by " + worst);
+        Expect(jump < .3f, what + ": no hand leaps from place to place, by " + jump);
+        Console.WriteLine("  {0}: {1} frames, {2} hand holds, arms short by {3:F3}, legs by {4:F3}, {5} into it by {6:F3}, most in a frame {7:F2}", what, frames, hands.Count, late, short_, part == "" ? "nothing" : part, worst, jump);
+        return path;
+    }
+
+    // Stopped on the way, and going back down, by nothing but the height it is drawn at.
+    static Man Climber(double high = 9, double z = 0, int ticks = 14)
+    {
+        Ladder(high, (x, w) => x >= 2);
+        var man = new Man { yaw = 90 };
+        man.Put(1.2 - 1 / 4096.0, z, 0, 0);
+        for (int i = 0; i < ticks; i++) { man.Tick(1000, 0, W.Hold); for (int f = 1; f <= 3; f++) man.Draw(f / 3f, 35); }
+        return man;
+    }
+    static Vector3[] Places(Hands h) { return new[] { h.Wrist(L), h.Wrist(R), h.Ankle(L), h.Ankle(R) }; }
+    static void Climbs()
+    {
+        for (int ticks = 8; ticks < 24; ticks++)
+        {
+            var what = "stopped after " + ticks + " ticks of a climb";
+            var man = Climber(9, 0, ticks);
+            Expect(W.Climbing(man.grip) && man.hands.Down(L) && man.hands.Down(R), what + ": climbing");
+            man.px = man.x; man.pz = man.z; man.py = man.y;
+            for (int f = 0; f < 20; f++) man.Draw(1, 0);
+            var at = Places(man.hands);
+            for (int k = 0; k < 4; k++) Expect(Mathf.Abs(1.5f - at[k].x - (k < 2 ? Off : .255f)) < .001f, what + ": all four on the face, " + k + " at " + S(at[k]));
+            var pose = man.rig.Pose();
+            for (int f = 0; f < 90; f++)
+            {
+                man.Draw(1, 0);
+                var now = Places(man.hands);
+                for (int k = 0; k < 4; k++) if (!(now[k] == at[k])) { Expect(false, what + ": nothing moves while it is still, " + k); f = 90; break; }
+            }
+            foreach (var p in man.rig.Pose()) Expect(Same(p.Value * Vector3.up, pose[p.Key] * Vector3.up, .001f), what + ": no part of the body either, " + p.Key);
+        }
+        // Down the same way it came up.
+        {
+            var man = Climber(9, 0, 8);
+            var up = new Dictionary<int, Vector3[]>();
+            var y0 = man.y;
+            for (int i = 0; i <= 60; i++) { man.y = man.py = y0 + i * .05; man.vy = 3; man.Draw(1); if (i % 3 == 0) up[i] = Places(man.hands); }
+            for (int i = 60; i >= 0; i--)
+            {
+                man.y = man.py = y0 + i * .05; man.vy = -3; man.Draw(1);
+                if (i % 3 != 0 || i > 50 || i < 9) continue;
+                var now = Places(man.hands);
+                for (int k = 0; k < 4; k++) Expect(Same(now[k], up[i][k], .01f), "climbing down: the same holds as up, " + k + " at " + S(now[k]) + " and " + S(up[i][k]));
+            }
+        }
+        // As it leaves: off the very next frame, and back to its clips.
+        foreach (var how in new[] { "ducks", "draws a weapon", "falls dead", "lets go" })
+        {
+            var man = Climber();
+            Expect(man.hands.Weight(L) == 1 && man.hands.Footing(R) == 1, "leaving a climb: on it before");
+            if (how == "draws a weapon") man.free = false;
+            if (how == "falls dead") man.alive = false;
+            man.Tick(1000, 0, how == "lets go" ? 0 : how == "ducks" ? W.Hold | W.Duck : W.Hold);
+            man.Draw(1 / 3f);
+            Expect(!man.hands.Down(L) && !man.hands.Down(R) && !man.hands.Stands(L) && !man.hands.Stands(R), "leaving a climb: whoever " + how + " has nothing on it the next frame");
+            for (int i = 0; i < 12; i++) man.Draw(1);
+            Expect(man.hands.Idle, "leaving a climb: whoever " + how + " is back to their clips");
+        }
+        // A ladder one block wide, climbed at its side.
+        foreach (var z in new[] { .19, -.19, .45, -.45, .55, -.7 })
+        {
+            Ladder(9, (x, w) => x >= 2 && w == 0);
+            var man = new Man { yaw = 90 };
+            man.Put(1.2 - 1 / 4096.0, z, 0, 0);
+            for (int i = 0; i < 20; i++) { man.Tick(1000, 0, W.Hold); man.Draw(1); }
+            Expect(W.Climbing(man.grip), "a narrow ladder: climbing at " + z);
+            Expect(man.hands.Down(L) && man.hands.Down(R) && man.hands.Stands(L) && man.hands.Stands(R), "a narrow ladder: hands and feet on it, climbing at " + z);
+            foreach (var at in Places(man.hands)) Expect(Mathf.Abs(at.z) <= .41f, "a narrow ladder: nothing beside it, at " + S(at) + " climbing at " + z);
+        }
+    }
+
+    // NPCs go by the same rows, whatever they are called.
+    static void Npcs()
+    {
+        Ladder(9, (x, z) => x >= 2);
+        var man = new Man { yaw = 90 };
+        man.Put(1.2 - 1 / 4096.0, 0, 0, 0);
+        StaticVoidGrasp player = new StaticVoidGrasp(), npc = new StaticVoidGrasp();
+        int same = 0;
+        for (int i = 0; i < 90; i++)
+        {
+            var climbing = man.grip != 0 || i < 9;
+            man.Tick(climbing ? 1000 : 0, 0, W.Hold);
+            var row = new StaticVoidMotionState { identity = "a", x = man.x, z = man.z, y = man.y, vy = man.vy, crouch = man.crouch, grip = man.grip, sequence = (uint)i };
+            var its = new StaticVoidNpcState { key = "k", walks = true, health = 9, px = man.x, pz = man.z, y = man.y, vy = man.vy, crouch = man.crouch, grip = man.grip };
+            for (int f = 1; f <= 3; f++)
+            {
+                man.Draw(f / 3f);
+                player.Follow(Ground(), row, true, man.feet, man.Forward, Frame);
+                npc.Follow(Ground(), its, StaticVoidGrasp.Able(its.health, true, false), man.feet, man.Forward, Frame);
+                Vector3[] a = Places(player.Hands), b = Places(npc.Hands), c = Places(man.hands);
+                for (int k = 0; k < 4; k++) if (man.hands.Down(k % 2)) { same++; Expect(Same(a[k], b[k], 1e-5f) && Same(a[k], c[k], 1e-5f), "an NPC climbs as a player does, " + S(b[k]) + " and " + S(a[k])); }
+            }
+        }
+        Expect(same > 300, "an NPC climbs: seen, " + same);
+        // On a wall, for as long as it gets anywhere there; and off it, knocked down.
+        tiles = (x, z) => z == -2 ? 9 : 0; columns = (x, z) => null; land = 0;
+        npc = new StaticVoidGrasp();
+        man = new Man { yaw = 90 };
+        man.Put(0, -1.2 + 1 / 4096.0, 0, 0);
+        Func<bool, StaticVoidNpcState> now = able => new StaticVoidNpcState { key = "k", walks = true, health = 9, px = man.x, pz = man.z, y = man.y, vy = man.vy, grip = man.grip, ride = W.RideState(man.ride), rideWall = W.RideWall(man.ride) };
+        for (int i = 0; i < 10; i++)
+        {
+            man.Tick(1000, 0, (i == 0 ? W.Jump : 0) | W.Sprint);
+            for (int f = 1; f <= 3; f++) { man.Draw(f / 3f); npc.Follow(Ground(), now(true), true, man.feet, man.Forward, Frame); }
+        }
+        Expect(npc.Hands.Down(R) && !npc.Hands.Down(L), "an NPC wallruns with the near hand on the wall");
+        npc.Follow(Ground(), now(true), false, man.feet, man.Forward, Frame);
+        Expect(!npc.Hands.Down(R), "an NPC knocked down on a wall: the hand is off it the next frame");
+        for (int f = 0; f < 20; f++) npc.Follow(Ground(), now(true), true, man.feet, man.Forward, Frame);
+        Expect(!npc.Hands.Down(R) && npc.Hands.Idle, "an NPC whose rows stop coming: the hand comes off too");
+    }
+
+    // ---- A slide ----
+    // Down the wall beside (turned 0 along it, else that many degrees to it),
+    // on the right or the left: every place by frame, mirrored.
+    static List<Vector3> Slide(int side, float turned, string what)
+    {
+        land = 0;
+        tiles = (x, z) => z == -2 * side ? 20 : 0;
+        columns = (x, z) => null;
+        // Turned right to it, either hand would do: the right.
+        int near = side == 1 || turned == 90 ? R : L, far = 1 - near;
+        var man = new Man { yaw = 90 + side * turned };
+        man.Put(0, -side * (1.2 - 1 / 4096.0), 12, -2);
+        man.grip = 0;
+        var path = new List<Vector3>();
+        float plane = -side * 1.5f, worst = 0, late = 0, off = 0, scrape = 0;
+        string part = "";
+        int frames = 0, slides = 0;
+        var before = Vector3.zero;
+        for (int i = 0; i < 40; i++)
+        {
+            man.Tick(0, -side * 1000, W.Sprint);
+            if (W.RideState(man.ride) == W.Slides) slides++;
+            for (int f = 1; f <= 3; f++)
+            {
+                man.Draw(f / 3f, 0);
+                if (W.RideState(man.ride) != W.Slides || man.hands.Weight(near) < 1) continue;
+                frames++;
+                Vector3 wrist = man.hands.Wrist(near), foot = man.hands.Ankle(near);
+                Expect(!man.hands.Striding && man.hands.Down(near) && !man.hands.Down(far), what + ": the near hand lies on it, and goes nowhere else");
+                Expect(man.hands.Stands(L) && man.hands.Stands(R), what + ": the legs are braced, not running");
+                off = Mathf.Max(off, Mathf.Abs(Mathf.Abs(wrist.z - plane) - Off));
+                if (frames > 30) scrape = Mathf.Max(scrape, (wrist - man.feet - before).magnitude);
+                before = wrist - man.feet;
+                late = Mathf.Max(late, Mathf.Max((man.Hand(near) - wrist).magnitude, Mathf.Max((man.Foot(L) - man.hands.Ankle(L)).magnitude, (man.Foot(R) - man.hands.Ankle(R)).magnitude)));
+                foreach (var at in new[] { wrist, man.hands.Ankle(near), man.hands.Ankle(far) }) path.Add(new Vector3(at.x, at.y, at.z * side));
+                string which;
+                var into = man.rig.Into(null, at => (plane - at.z) * side, out which);
+                if (into > worst) { worst = into; part = which; }
+                if (Verbose) Console.WriteLine("    feet " + S(man.feet) + " wrist " + S(wrist - man.feet) + " near foot " + S(foot - man.feet) + " far " + S(man.hands.Ankle(far) - man.feet) + " " + which + " in " + into.ToString("F3"));
+            }
+        }
+        Expect(frames > 60, what + ": seen, " + frames + " frames of " + slides + " ticks");
+        Expect(off < .001f, what + ": the hand scrapes along the wall itself, off by " + off);
+        Expect(scrape < .001f, what + ": it comes down with the body, " + scrape);
+        Expect(late < .03f, what + ": arm and legs get there, short by " + late);
+        Expect(worst < .05f, what + ": nothing goes into the wall: " + part + " by " + worst);
+        // The moment it is over, so is the pose.
+        man.ride = 0; man.walls = 0; man.Draw(1);
+        Expect(!man.hands.Down(near) && !man.hands.Stands(near), what + ": over, the hand and feet are off it the next frame");
+        for (int f = 0; f < 14; f++) man.Draw(1);
+        Expect(man.hands.Idle, what + ": and the clips have the body again");
+        Console.WriteLine("  {0}: {1} frames, limbs short by {2:F3}, {3} into the wall by {4:F3}", what, frames, late, part == "" ? "nothing" : part, worst);
+        return path;
+    }
+
     // Somebody else, from their rows, hit while their hands are on something.
     // The server holds a knocked down character still but leaves its row, so
     // the grip and the last row stay as they were, and health above 0.
@@ -531,10 +794,23 @@ static class HandPoseCheck
         Hang(1, elsewhere, false, "a ledge in a turned world");
         Hang(3, null, true, "lowered onto a ledge from a crouch");
         Edges();
+        var one = Scale(1, null, "up a face toward 1,0");
+        for (int d = 2; d <= 4; d++)
+        {
+            var other = Scale(d, null, "up a face toward " + W.WayX(d) + "," + W.WayZ(d));
+            Expect(other.Count == one.Count && other.Zip(one, (a, b) => Same(a, b, .002f)).All(s => s), "climbing: the same whichever way it faces");
+        }
+        Scale(1, elsewhere, "up a face in a turned world");
+        Climbs();
+        Npcs();
+        Slide(1, 90, "sliding, facing the wall");
+        Slide(-1, 90, "sliding, facing the other wall");
+        foreach (var turned in new[] { 0f, 45 })
+            Mirror(Slide(1, turned, "sliding, the wall on the right, turned " + turned), Slide(-1, turned, "sliding, the wall on the left, turned " + turned), "sliding, turned " + turned);
         Others();
         Own();
         if (failures > 0) { Console.Error.WriteLine(failures + " failures"); return 1; }
-        Console.WriteLine("PASS hands on walls and ledges: planted places never move, the near hand on either side, gone with free hands, both on a ledge until the body is up");
+        Console.WriteLine("PASS hands on walls and ledges: planted places never move, the near hand on either side, gone with free hands, both on a ledge until the body is up, hands and feet in turn up a climb and still when it is, braced on a slide");
         return 0;
     }
 }
