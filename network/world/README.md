@@ -1788,8 +1788,46 @@ many of them in the same time (1 to 2, in quarters, on top of the unit's own
 and keeps off ladders. `tall` is how high the two reach together, in
 cells: that is what an arrow may hit, and how high they are in others' way. What they pass under is still a body's
 height, so keep it below the doorways (2.9 at most). It is one character with one
-health; the client draws `npc:CREATURE`, whatever that sits on. Players have no
-mount yet: theirs would have to be predicted by the client as well.
+health; the client draws `npc:CREATURE`, whatever that sits on.
+
+**What a stable or a siege works makes.** A soldier's `rides` may name a ridable
+(Ridables, above) instead, which its building then makes, apart from the people:
+
+```json
+{"creature": "ember-pilot", "role": "soldier", "at": "siege", "cost": {"gold": 60}, "seconds": 24, "equipment": "sword", "places": 1,
+ "rides": {"ridable": "engine", "cost": {"gold": 140, "wood": 80, "metal": 20}, "seconds": 30, "room": "bay"}}
+```
+
+* `places` (1 to 8) is both: how many may have the job, and how many stalls there
+  are, for each such building in use. One place, one ridable. Its price is paid
+  once, as work on it begins, and it stands parked in its stall, on the ground
+  floor of the room with `room` in its name, with nobody up.
+* People are taken on only for one that stands there free. It is theirs from then
+  on. They fetch it for a march, or when foes are about, get on by the same intent
+  as a player, and bring it back to its stall. Thrown, they get on again once no
+  foe is near, and until then fight on foot. With no way to it for now they go on
+  on foot too, and look again as things change: it stays theirs as long as they live.
+* Lost, it is made and paid for again, for whoever has none, with nobody new taken
+  on. When its rider dies it is lost to the town, parked at home or not: a beast
+  wanders off, and a machine stands there for anybody, for good.
+* Nothing that has health is ever taken away to make room. The next one gets a clear
+  place beside whatever stands in the building, or in front of its door, and waits
+  if there is none. What is nobody's and stands on a block people are to place, or
+  in a passage with no way round, they push aside on its own feet, a bit at a time.
+* A parked one is locked, except to a player whose standing with the town is the
+  kind's `regard` or more. The town makes another in its stead.
+* **Saved towns.** Change a unit's `rides` (or give a unit one) and keep its name:
+  everybody who has the job, or has paid for it, is handed one, once and for
+  nothing, and those who held what they no longer fight with keep it in the
+  backpack. A row in `training` says it is done. What the town has learnt counts on.
+
+`towns-ridables.test.cjs` follows one town from the first beast made to a raid and
+back; `towns-upgrade-ridables.test.cjs` publishes a saved one, twice more over.
+
+**Stalls need room.** Each stands on a free cell's middle, 1.5 cells or more from
+the next and over 2 from the door, by a wall if there is one, never on the middle
+of a room tile, with somewhere beside it to get down and its whole `tall` free above it. The ways out
+need that height too: a rider doesn't fit where the two together don't.
 
 **Watch.** A building with `watch: 2` is a lookout for two of the town's archers:
 its structure has a room with `lookout` in the name on a level above the ground,

@@ -12,7 +12,7 @@ import {farTiles, farKey, farReach, centreOf, viewCells, takeTurns} from './hori
 import {OUT} from './country';
 import {townsfolk, overlayOf, strokes, type Lost} from './townsfolk';
 import {SECTION, unpackBlocks} from './masonry';
-import {angerFor, atWar} from './towns';
+import {angerFor, atWar, saddled} from './towns';
 import {type RidableKind, FIRST_OWED, MOUNT_REACH, exposed, refusal, roam, shared, SHY} from './ridables';
 import {faded, owed, shifted, type Weight} from './repute';
 import {resident, type SpawnRow, type Stance} from './spawns';
@@ -1749,7 +1749,7 @@ function playerCharacter(ctx:Context, p:Player):Actor {
 }
 
 // How tall those who ride are, by the name clients draw them under.
-const mounted = new Map((towns?.towns ?? []).flatMap(t => t.units.flatMap(u => u.rides ? [[u.creature, u.rides.tall] as [string, number]] : [])));
+const mounted = new Map((towns?.towns ?? []).flatMap(t => t.units.flatMap(u => { const up = saddled(u); return up ? [[u.creature, up.tall] as [string, number]] : []; })));
 function npcCharacter(ctx:Context, n:Npc):Actor {
   const key = npcKey(n.key), {roomId} = n;
   const b = Number(ctx.db.npcBody.count()) ? ctx.db.npcBody.key.find(n.key) : undefined, up = mountOf(ctx, key);
@@ -2036,6 +2036,33 @@ function broken(ctx:Context, key:string) {
 const freshRidable = (key:string, roomId:string, kind:string, at:Cell & {y?:number}):Ridable => ({key, roomId, kind, faction:'', home:'', parked:false,
   keeper:'', rider:'', x:at.x, z:at.z, y:at.y ?? 0, vy:0, crouch:false, grip:0, fx:0, fz:1, spotX:at.x, spotZ:at.z,
   health:ridables!.kinds[kind].health, owed:FIRST_OWED, readyAt:0n, downUntil:0n, fears:'', placed:-1, until:0n, revision:0});
+
+// One that is nobody's is in the way of somebody at work or with no way round it:
+// pushed off that place, on the feet everybody walks on, so never into a wall or a
+// body or over an edge. An artifact doesn't get out of the way by itself.
+const SHOVE = 12;
+function shove(ctx:Context, key:string, from:{x:number, z:number}, scene:Scene):boolean {
+  const c = characterOf(ctx, key), was = c?.body;
+  if (c?.kind !== 'ridable' || !was) return false;
+  stride(ctx, c, SHOVE, (b, _, tick) => {
+    if (b.vy || Math.max(Math.abs(b.x-from.x), Math.abs(b.z-from.z)) > 1) return;
+    const away = Math.atan2(b.z-from.z, b.x-from.x);
+    for (const turn of [0, 1, -1, 2, -2, 3, -3]) {
+      const at = away + turn*Math.PI/6, mx = Math.round(Math.cos(at)*INPUT_SCALE), mz = Math.round(Math.sin(at)*INPUT_SCALE), n = tick(mx, mz, 0);
+      if (!n.vy && Math.abs(n.y-b.y) <= 0.6 && Math.hypot(n.x-b.x, n.z-b.z) >= 0.05) return {mx, mz, bits:0};
+    }
+  }, scene);
+  const now = characterOf(ctx, key)!.body!;
+  return Math.hypot(now.x-was.x, now.z-was.z) >= 0.05;
+}
+
+// One that a town has made, in its place there. keeper: for one of the town's who is to have it already,
+// and up: who sits on it, where they are (a saved town from before there were such: townsfolk.ts converted).
+function putUp(ctx:Context, key:string, roomId:string, kind:string, at:Cell & {y:number}, own:{faction:string, home:string, keeper:string}, up = false) {
+  const fresh = freshRidable(key, roomId, kind, at), b = up ? characterOf(ctx, own.keeper)?.body : undefined;
+  ctx.db.ridable.insert({...fresh, ...own, parked:!b, ...b && {x:b.x, z:b.z, y:b.y, vy:b.vy, rider:own.keeper}});
+  if (b) ctx.db.riding.insert({key:own.keeper, roomId, on:key});
+}
 
 // Whether the one it is assigned to still is: alive and here, or a player whose
 // place is kept for them while they are away.
@@ -4053,6 +4080,17 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
 const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, leaper:leaperOf, part, delay, topple, falling, attackOn, targetOf, feudIn, sightIn, chunkAt, issue, dropNpc, harmed,
   idle:(ctx, key) => reactionOf(ctx, key) === 'normal' && !pendingAttack(ctx, key),
   harm:speed => fallRules ? fallDamage(fallRules, speed) : 0,
+  gait:(ctx, c) => mountOf(ctx, c.key)?.kind.pace ?? 1,
+  tall:kind => kindOf(kind)!.tall,
+  putUp, shove,
+  rearm(ctx, key, roomId, item) {
+    // What they had in hand goes with them, on their back, or at their feet with no room there.
+    const slot = kitSlot(npcStance.activeKit, 'mainHand'), mine = carried(ctx, npcKey(key)), was = mine.find(i => i.slot === slot), to = freePack(mine, backpack);
+    if (was?.def === item) return;
+    if (was && to) ctx.db.item.id.update({...ctx.db.item.id.find(was.id)!, slot:to, scope:scopeFor(npcKey(key), to, roomId)});
+    else if (was) lay(ctx, was.id, roomId, spot(characterOf(ctx, npcKey(key))!));
+    issue(ctx, key, roomId, {[slot]:item});
+  },
   prizes:(ctx, c, round, scene, theirs) => prizesFor(ctx, c, round, scene, theirs, 0n, true),
   clear:(ctx, roomId, scene) => { const free = roomFor(ctx, roomId, '', scene.crowd); return at => free(at, at.y); },
   wants:(ctx, c, item) => !!betterWith(ctx, c)(item),

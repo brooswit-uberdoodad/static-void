@@ -162,7 +162,7 @@ export function compile(pack: WorldPack, known: (id: number) => boolean, shapeOf
   if (pack.camps !== undefined) checkCamps(pack.camps, byName);
   if (pack.ridables !== undefined) checkRidables(pack.ridables);
   if (pack.towns !== undefined) {
-    checkTowns(pack.towns, known, shapeOf, solid, narrow);
+    checkTowns(pack.towns, known, shapeOf, solid, narrow, pack.ridables?.kinds);
     for (const t of pack.towns.towns) if (pack.camps?.some(c => c.name === t.name)) fail('a town and a camp are both named ' + t.name);
   }
   // Rules share objects for shared children, as structures.ts expects.

@@ -110,6 +110,7 @@ export interface Hiring {
   stands(building: string): number;        // how many of them are in use
   met(building: string): boolean;          // whether one of the `needs` is
   count(creature: string): number;         // who has the job, is learning it or on their way to it
+  lacks?(creature: string): Price | undefined; // nothing stands ready for one more to ride: what one costs (default: they ride nothing that is made)
   workers: number;                         // the most workers a town keeps
   hands: number;
   purse: Record<'town' | 'war', Price>;    // what may be spent, those on their way counted as spent
@@ -120,15 +121,17 @@ export interface Hiring {
 export function openings(h: Hiring, building: string): Job[] {
   const open = (j: Job) => j.role !== 'folk' && h.stands(j.at) > 0 && (j.needs ?? []).every(h.met) &&
     h.count(j.creature) < (j.places ?? Infinity) * h.stands(j.at);
+  const lacks = (j: Job) => h.lacks?.(j.creature);
   const part = (j: Job) => h.count(j.creature) / (j.share ?? 1);
   const works = (j: Job) => ROLES[j.role].works, workers = h.jobs.filter(works).reduce((n, j) => n + h.count(j.creature), 0);
   const armed = h.jobs.filter(j => inArms(j.role)).reduce((n, j) => n + h.count(j.creature), 0);
-  const purse = (j: Job) => h.purse[ROLES[j.role].purse], pays = (j: Job) => covers(purse(j), j.cost);
+  // One whose mount is still to be made is not taken on yet, but is saved up for like any other.
+  const purse = (j: Job) => h.purse[ROLES[j.role].purse], pays = (j: Job) => !lacks(j) && covers(purse(j), j.cost);
   // Nobody gets a whole share ahead of those the town has fewest of, so what is put by adds up for the dearer ones.
   // But only where it does: whoever wants something this one doesn't cost, metal say, is no nearer to it for their
   // waiting. Then they may go on past their share, up to the places there are; a job that says none keeps to it.
   const arms = h.jobs.filter(j => !works(j) && open(j)), fewest = (of: Job[]) => Math.min(Infinity, ...of.map(part));
-  const saving = (o: Job, j: Job) => parts(o.cost).every(([r, n]) => (purse(o)[r] ?? 0) >= n || !!j.cost[r]);
+  const saving = (o: Job, j: Job) => parts(lacks(o) ?? o.cost).every(([r, n]) => (purse(o)[r] ?? 0) >= n || !!j.cost[r]);
   const due = (j: Job) => part(j) < fewest(j.places === undefined ? arms : arms.filter(o => saving(o, j))) + 1;
   const wanted = (j: Job) => {
     if (!works(j)) return workers >= h.hands && due(j);

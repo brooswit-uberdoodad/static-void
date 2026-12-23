@@ -21,6 +21,8 @@ module.exports = function testModule(out, tables) {
       update:r=>{assert(data.has(r[name])); data.set(r[name],r)}
     }, insert:r=>{
       if (autoInc && r[name]===0n) r={...r,[name]:++next}
+      // Rows a test puts back from what was saved: the count goes on after them, as a published module's does.
+      else if (autoInc && r[name]>next) next=r[name]
       assert(!data.has(r[name])); data.set(r[name],r); return r},
       delete:r=>data.delete(r[name]), count:()=>data.size}
   }

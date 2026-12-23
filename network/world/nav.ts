@@ -30,6 +30,7 @@ export interface Ground {
   solid: Solid;
   slopes?: Slopes;   // where the ground can be too steep: no way goes over it, but for one off it
   drops?: (cubes: number) => number; // added cost of dropping that far (0 or more); Infinity: never
+  level?: boolean;   // for whoever only walks, as what is ridden does: no jump, ladder or drop
 }
 export interface Search {
   inside?: (x: number, z: number) => boolean; // cells the search may use
@@ -101,7 +102,7 @@ function visitFrom(g: Ground, n: Node, hands: boolean, visit: (x: number, z: num
       visit(x, z, step.top, 'walk');
       return;
     }
-    if (!here) return;
+    if (!here || g.level) return;
     const tops = [there.base, ...there.spans.filter(t => t.beam === undefined).map(t => topOf(t, x, z))]; // on a beam nobody walks
     // One cube up: over the edge from a flat stand, with room to rise.
     for (const t of tops) if (t > n.y + STEP_UP && t <= n.y + LEAP && clear(there.spans, t, BODY, x, z) &&
@@ -318,12 +319,12 @@ export type Steer = {mx: number, mz: number, act: number, at: number, lost?: tru
 /** This tick's input toward leg `at` of a path, and the leg it is on now
  * (path.length once the path is walked). taken: whether somebody stands on a
  * leg's middle, so beside them is as near as it gets. */
-export function steer(w: Walker, path: Leg[], at: number, taken?: (at: Leg) => boolean): Steer {
+export function steer(w: Walker, path: Leg[], at: number, taken?: (at: Leg) => boolean, step = STEP): Steer {
   const grip = w.grip ?? 0, held = clinging(grip), standing = w.vy === 0 && !held;
   // On to the next leg: near this one's middle, on its surface.
   while (at < path.length) {
     const t = path[at], next = path[at + 1];
-    const walks = t.move === 'walk' && (!next || next.move === 'walk'), slack = next && keysOf(next.move) ? SPOT : next && walks ? STEP : STEP / 2;
+    const walks = t.move === 'walk' && (!next || next.move === 'walk'), slack = next && keysOf(next.move) ? SPOT : next && walks ? step : step / 2;
     if (t.hold) { if (!there(w, t)) break; at++; continue; }
     if (!standing || Math.abs(t.y - w.y) > 0.6) break;
     const off = Math.max(Math.abs(t.x - w.x), Math.abs(t.z - w.z));
@@ -338,7 +339,7 @@ export function steer(w: Walker, path: Leg[], at: number, taken?: (at: Leg) => b
   }
   const dx = t.x - w.x, dz = t.z - w.z, far = Math.max(Math.abs(dx), Math.abs(dz));
   // Whole steps until the last one, which is only as long as it needs to be.
-  const length = Math.sqrt(dx * dx + dz * dz), scale = length > STEP ? INPUT_SCALE / length : INPUT_SCALE / STEP;
+  const length = Math.sqrt(dx * dx + dz * dz), scale = length > step ? INPUT_SCALE / length : INPUT_SCALE / step;
   const mx = Math.round(dx * scale), mz = Math.round(dz * scale);
   let act = 0;
   // On a ledge they came to by a slip or a shove: up it, or on down.

@@ -70,6 +70,14 @@ export interface TownBuilding {
   forges?: Forging[];    // gear made here for soldiers who have worse, whichever most of them would take, the first of those that tie
   watch?: number;        // how many of the town's archers look out from its room with 'lookout' in the name, upstairs; it stands by the front gate
 }
+/** One that a building makes for those trained in it to ride or drive: a creature or an artifact of its own (ridables.ts), with its own
+ * price, health and place there. Nobody comes with one: they are taken on for those that stand ready. */
+export interface BuiltRide {
+  ridable: string;       // its kind, in the world pack's ridables
+  cost: Price;           // paid once, from what is put by for war, as work on it begins
+  seconds: number;       // to make one
+  room?: string;         // it stands in the ground-floor room with this in its name (default: any)
+}
 export interface TownUnit {
   creature: string;      // the game's name for it; clients draw npc:CREATURE
   label?: string;
@@ -82,7 +90,10 @@ export interface TownUnit {
   gear?: Record<string, string>[]; // or real items by slot, one of these sets (camps.ts WaveUnit)
   health?: number;
   pace?: number;         // share of a player's walking speed
-  rides?: {pace: number, tall: number}; // what it sits on: how many times as fast that goes (1..2, in quarters), and how tall the two are together, in cells
+  /** What it sits on. One its building makes, which has `places` for as many as may have this job: one stall each.
+   * Or, as packs had it before there were such, part of the unit itself: how many times as fast that goes (1..2, in
+   * quarters), and how tall the two are together, in cells. */
+  rides?: BuiltRide | {pace: number, tall: number};
   rest?: number;         // seconds between attacks, past the weapon's own
   scavenge?: number;     // how far off, in cells, it notices better gear on the ground (default 0: never)
   skills?: Partial<Skills>; // how well it sprints, wallruns and feathers (skills.ts, default 0 each)
@@ -90,7 +101,7 @@ export interface TownUnit {
   hands?: boolean;       // whether it finds ways along ledges and under beams too, by its hands (handholds.ts). Default: whoever wallruns or feathers does; nobody who rides
   waits?: string;        // while at home with nothing to do: in the room of the building it was trained in with this in its name, on any floor (healers: 'ward', on the ground)
   share?: number;        // how many of these for each of the others in its role, wherever they are trained (default 1)
-  places?: number;       // with folk: how many may have this job for each such building in use (default: as many as its share comes to)
+  places?: number;       // with folk, or a ride its building makes: how many may have this job for each such building in use (default: as many as its share comes to)
   /** Which of the town's called ones they call up when a foe is near, and how many of theirs there may be at once, the fallen counted until their time is up.
    * With `fallen` one comes only where somebody fell near them, within so many seconds, and each who fell is good for one. Healers need that; soldiers may have it. */
   calls?: {creature: string, most: number, fallen?: number};
@@ -234,7 +245,7 @@ export function studied<U extends Pick<TownUnit, 'creature' | 'health' | 'pace' 
 
 /** Check the world pack's towns once, as the module loads. flat: a flat catalog object that blocks the way; narrow: one of a single cell. */
 export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeOf: ShapeOf, flat: (id: number) => boolean,
-    narrow: (id: number) => boolean = flat): void {
+    narrow: (id: number) => boolean = flat, kinds: Record<string, unknown> = {}): void {
   const fail = (why: string): never => { throw new RangeError('World pack towns: ' + why); };
   for (const [name, set] of Object.entries(def.tilesets ?? {})) checkMason(name, set, known, shapeOf);
   for (const [name, plan] of Object.entries(def.structures ?? {})) checkStructure(name, plan, def.tilesets);
@@ -402,8 +413,9 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
   };
   const seat = new Map<string, number | undefined>(); // one name, one look
   for (const u of def.towns.flatMap((t): Pick<TownUnit, 'creature' | 'rides'>[] => [...t.units ?? [], ...t.called ?? []])) {
-    if (seat.has(u.creature) && seat.get(u.creature) !== u.rides?.tall) fail(u.creature + ' must ride the same in every town that has it');
-    seat.set(u.creature, u.rides?.tall);
+    const tall = saddled(u)?.tall;
+    if (seat.has(u.creature) && seat.get(u.creature) !== tall) fail(u.creature + ' must ride the same in every town that has it');
+    seat.set(u.creature, tall);
   }
   if (names.size !== def.towns.length) fail('names must be unique');
   for (const t of def.towns) {
@@ -425,7 +437,19 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
     }
     for (const u of t.units) {
       if (!named(u.creature) || !(isRole(u.role) && (folk || u.role !== 'folk'))) fail(t.name + ' unit ' + u.creature);
-      if (u.places !== undefined && (!folk || u.role === 'folk' || !whole(u.places, 1, 30))) fail(u.creature + ' places must be 1..30, of a job in a town with folk');
+      const ride = built(u), rides = saddled(u);
+      if (u.places !== undefined && (!folk && !ride || u.role === 'folk' || !whole(u.places, 1, 30))) fail(u.creature + ' places must be 1..30, of a job in a town with folk');
+      if (ride) {
+        if (u.role !== 'soldier') fail(u.creature + ' rides what is made for it, and only soldiers do');
+        if (!Object.prototype.hasOwnProperty.call(kinds, ride.ridable)) fail(u.creature + ' rides a missing ridable ' + ride.ridable);
+        if (!u.places || u.places > 8) fail(u.creature + ' needs places of 1..8: its building has room for one ' + ride.ridable + ' each');
+        if (t.units.some(o => o !== u && o.at === u.at && built(o))) fail(u.at + ' makes something to ride for more than one unit');
+        price(ride.cost, u.creature + ' ' + ride.ridable);
+        if (!(ride.seconds >= 0 && ride.seconds <= 3600)) fail(u.creature + ' ' + ride.ridable + ' seconds must be 0..3600');
+        if (ride.room !== undefined && (!ride.room || typeof ride.room !== 'string' ||
+            !def.structures[buildings[u.at]?.structure]?.levels[0].rooms?.some(r => r.includes(ride.room!))))
+          fail(u.creature + ' ' + ride.ridable + ' room must name one on the ground floor of the ' + u.at);
+      }
       if (folk && noJob(u)) fail(u.creature + ' ' + noJob(u));
       if (u.role === 'folk' && (!buildings[u.at]?.homes || u.needs?.length || !u.cost?.food || u.gear || u.scavenge))
         fail(u.creature + ' is raised in a home for some food, needs nothing else and has nothing of its own');
@@ -440,7 +464,7 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
         fail(u.creature + ' calls must name one of the called ones of ' + t.name + ', 1..4 at once, and no worker calls');
       if (u.calls && (u.calls.fallen === undefined ? u.role === 'healer' : !(u.calls.fallen >= 1 && u.calls.fallen <= 120)))
         fail(u.creature + ' calls fallen must be 1..120 seconds, and a healer calls nobody without');
-      if (u.rides && (!whole(u.rides.pace * 4, 4, 8) || !(u.rides.tall >= BODY && u.rides.tall <= 2.9)))
+      if (rides && (!whole(rides.pace * 4, 4, 8) || !(rides.tall >= BODY && rides.tall <= 2.9)))
         fail(u.creature + ' rides needs pace 1..2 in quarters and tall ' + BODY + '..2.9 cells, or it would not fit a door');
       if (u.rides && !inArms(u.role)) fail(u.creature + ' rides, and a worker needs both hands and every ladder');
       if (!((u.scavenge ?? 0) >= 0 && (u.scavenge ?? 0) <= maxScavenge)) fail(u.creature + ' scavenge must be 0..' + maxScavenge + ' cells');
@@ -466,6 +490,11 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
     }
   }
 }
+
+/** What a unit's building makes for it to ride, or undefined. */
+export const built = (u: Pick<TownUnit, 'rides'>): BuiltRide | undefined => u.rides && 'ridable' in u.rides ? u.rides : undefined;
+/** What a unit rides that is part of itself, or undefined. */
+export const saddled = (u: Pick<TownUnit, 'rides'>): {pace: number, tall: number} | undefined => u.rides && !('ridable' in u.rides) ? u.rides : undefined;
 
 /** Whether two towns fight on sight. */
 export function atWar(def: TownsDef | undefined, a: string, b: string): boolean {

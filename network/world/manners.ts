@@ -19,8 +19,8 @@ const TURNS = [[0.82, 0.57], [0.34, 0.94]]; // how far to a side: a little, or n
 
 /** This tick's input, turned to go round whoever is right ahead, and who it is
  * if neither side has room. tick: where an input would take them. */
-export function skirt(b: Walker, mx: number, mz: number, act: number, others: readonly Other[], tick: Tick): {mx: number, mz: number, met?: Other} {
-  const size = Math.sqrt(mx * mx + mz * mz), want = Math.min(1, size / INPUT_SCALE) * STEP;
+export function skirt(b: Walker, mx: number, mz: number, act: number, others: readonly Other[], tick: Tick, step = STEP): {mx: number, mz: number, met?: Other} {
+  const size = Math.sqrt(mx * mx + mz * mz), want = Math.min(1, size / INPUT_SCALE) * step;
   if (want < 1 / 64) return {mx, mz};
   const ux = mx / size, uz = mz / size, ahead = (o: Other) => (o.x - b.x) * ux + (o.z - b.z) * uz;
   const off = (o: Other) => Math.hypot(o.x - b.x, o.z - b.z);
