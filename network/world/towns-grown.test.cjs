@@ -68,8 +68,10 @@ function play(room) {
 function saved(room) {
   const old = homes(given).open(room); old.until('outposts', 2600, () => old.sites.every(s => workOf(old, room + '/' + s.name, roadAt(0))?.finished), old.books)
   const w = open(room, {from: old}), keep = db => ({blocks: [...db.townBlocks.iter()].map(s => [s.key, s.state]), folk: [...db.folk.iter()].map(f => [f.key, f.unit, f.town]), outposts: [...db.outpost.iter()].map(o => ({...o})), posted: [...db.posted.iter()].map(p => ({...p})),
-    works: [...db.townWork.iter()].map(k => [k.key, k.finished]), stumps: [...db.felling.iter()].map(f => [f.key, f.left])}), was = keep(w.db), had = w.sites.map(s => w.stores(s.name)), plans = [...w.db.townPlan.iter()].map(p => [p.key, p.blocks, p.full])
-  assert.equal(lotsOf(w).length, 0); w.run(0.1)
+    works: [...db.townWork.iter()].map(k => [k.key, k.finished]), stumps: [...db.felling.iter()].map(f => [f.key, f.left])}), plans = [...w.db.townPlan.iter()].map(p => [p.key, p.blocks, p.full])
+  assert.equal(lotsOf(w).length, 0)
+  // Its people work on meanwhile: all it has after a moment is what it would have had without the change.
+  old.run(0.1); const was = keep(old.db), had = old.sites.map(s => old.stores(s.name)); w.run(0.1)
   assert.deepEqual(keep(w.db), was, 'all of it is kept'); assert.deepEqual(w.sites.map(s => w.stores(s.name)), had)
   grows(w, 1, 2600)
   for (const [key, blocks, full] of plans) { const p = w.db.townPlan.key.find(key); assert.ok(p.blocks === blocks && p.full === full, 'laid as it was: ' + key) }
