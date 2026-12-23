@@ -118,7 +118,9 @@ chunks loaded around the room's players.
   and 1.5 s); a roll that leaves the state as it is keeps the window it had
   (how long repeated knockdowns last is not decided yet). A lethal hit is a
   death, never a reaction. Impact comes from item data (`impact`, a mace's
-  +1), a shot's `impact`, or the Bash control.
+  +1), a shot's `impact`, or the Bash control. A fall rolls with cause `fall`
+  and nobody behind it; coming down on somebody (cause `landing`) puts them
+  down without a roll (Landing, below).
 * The Bash control, `bashIntent(sequence, ax, az)`: one button. While a
   blocking item (a shield) is raised it is a shield bash (Impact 1, plus the
   shield's own `impact`); otherwise, with both feet on the ground, a forward
@@ -458,7 +460,8 @@ crouched, a rider's own `tall`. `among` (`bodies.ts`) takes one tick of `climb` 
 `move` and never lets it end with two centres nearer than 0.6 cells where their
 heights overlap too. A walker stops at contact or slides round. People on two
 floors aren't in each other's way, one can jump over somebody who crouches, and
-one who comes down on a head slips off it. Nobody is ever pushed by another's step.
+one who comes down on a head slips off it (what that does to the two: Landing,
+below). Nobody is ever pushed by another's step.
 The dead are in nobody's way. The creature's whole cell is solid, as before.
 
 * Everybody's ticks go through it: a player's `walkIntent` and `stepIntent` at any
@@ -1166,6 +1169,52 @@ and `grip`, by the same key, with a row only for an NPC off the ground, crouched
 or holding on. The browser adapter puts them in its NPC rows, 0 where there is no
 row or the server is older.
 
+### Landing: falls, and coming down on somebody
+
+A game that exports `fall` has falls hurt, and makes landing on somebody a blow.
+Without it neither does anything. It is the same for a player and an NPC: `stride`,
+which takes every tick of either, judges the landing on the server from the speed
+the body really had, so no client says how far it fell.
+
+`export const fall = {safe: 10, full: 20, damage: 3, curve: 1}` (the defaults):
+
+* `safe`: cells per second down that do nothing. A jump on the level lands at 5.5,
+  a step down a cube at 5, jumping off one, two, three or four cubes at 8.5, 10.5,
+  11.5 and 13.5, off six at 15.5, off eight at 18.5, and nobody falls faster than 20.
+* `full`: from here on it takes the most, `damage`, in health.
+* `curve`: how it grows between the two, 1 evenly, over 1 gently at first.
+
+`fallDamage(rule, speed)` (`impact.ts`) is that sum and nothing else, to price a
+landing with; a bad number stops the module at its start.
+
+* **On the ground** the one who fell takes it, by the shared `hitCharacter`: with
+  the game's reaction odds, and if it kills them the ordinary death, with nobody to
+  blame. What slows a fall counts, as the speed is what is left of it: a slower
+  gravity, a slide down a wall, a catch at a ledge.
+* **On somebody living** the one landed on takes all of it, in place of the lander,
+  and is knocked down, whatever it took: an ordinary jump that comes down on a head
+  is enough. It is a blow by the lander in all else: it interrupts, lowers a shield
+  (none keeps it off), and a kill, its loot and its grudges are theirs. Whose side the
+  two are on doesn't matter. One who is down already stays down no longer for it.
+* **Once a landing.** It is told on the tick the feet come down on the head
+  (`landedOn` in `bodies.ts`), and only by a body that was falling onto it: meeting
+  somebody from the side, from below, or in passing is none, nor is standing there,
+  slipping off or the step down after it. The fall starts again on the head, so the
+  ground right after takes nothing. Nothing is kept in a table for this.
+* **No fall:** a floor that goes from under somebody (they are put on the ground
+  below), a step down, being let down to hang from an edge.
+* **Ways** (`nav.ts` `Ground.drops`, `dropSpeed`): a town's people count each health
+  a drop would take as forty steps, and never take one that would kill them, so they
+  go by the stair where there is one near enough.
+
+Known limits: a standing person's head is over a level jump's reach (1.8 cells to
+1.2), so it takes a height, or somebody who crouches; the creature is a solid cell
+and can't be landed on; somebody who leaves the room in the air doesn't land.
+
+`landing.test.cjs` checks all this through the reducers, players and NPCs landing on
+each other every way round; `impact.test.cjs` the numbers, `bodies.test.cjs` the
+one landing at every speed.
+
 ### Combat sounds
 
 Every character's melee is heard through one path. `CombatEvents` (Unity
@@ -1341,7 +1390,8 @@ blocks; the rest is kept in `town_fall` and comes down over the next turns, afte
 a restart too, but for what somebody props up in the meantime.
 Each block goes with the key of who broke what held it up, a player or an NPC, in
 `town_fall` too (`collapse` in `townsfolk.ts`). Whoever stood on it is put on the
-ground at their next step, as over any block that is broken under somebody.
+ground at their next step, as over any block that is broken under somebody, and
+that is no fall (Landing, above).
 
 Nothing looks for what doesn't stand when a pack turns this on. A town saved
 before keeps every block it has, hanging ones too, until something that touches or

@@ -12,7 +12,8 @@
 // steer() turns the path back into that input one tick at a time. Nothing here
 // moves anybody: a path is only ever walked by walk.ts, so a wrong path gets a
 // character stuck and replanned, never through a wall. Pure and deterministic.
-import {BODY, DUCK, HOLD, INPUT_SCALE, JUMP, STEP, STEP_DOWN, STEP_OFF, STEPPED, STEP_UP, bars, clinging, downhill, footing, sheer, topOf,
+import {BODY, DUCK, FALL_SPEED, GRAVITY, HOLD, INPUT_SCALE, JUMP, JUMP_SPEED, STEP, STEP_DOWN, STEP_OFF, STEPPED, STEP_UP, TICK_SECONDS, bars, clinging, downhill,
+  footing, sheer, topOf,
   type Columns, type Slopes, type Solid, type Span, type Walker} from './walk';
 
 export type Node = {x: number, z: number, y: number};
@@ -23,6 +24,7 @@ export interface Ground {
   columns: Columns;
   solid: Solid;
   slopes?: Slopes;   // where the ground can be too steep: no way goes over it, but for one off it
+  drops?: (cubes: number) => number; // added cost of dropping that far (0 or more); Infinity: never
 }
 export interface Search {
   inside?: (x: number, z: number) => boolean; // cells the search may use
@@ -212,7 +214,7 @@ export function findPath(g: Ground, from: Node, goals: Node[], search: Search = 
     visitFrom(g, n, hands, (x, z, y, move) => {
       if (!within(x, z) || (inside && !inside(x, z))) return;
       const across = x !== n.x && z !== n.z;
-      const cost = n.cost + (across ? 1.4 : COST[move]) + (extra ? extra(x, z, y) + (across ? Math.min(extra(x, n.z, y), extra(n.x, z, y)) : 0) : 0);
+      const cost = n.cost + (across ? 1.4 : COST[move]) + (move === 'drop' && g.drops ? g.drops(n.y - y) : 0) + (extra ? extra(x, z, y) + (across ? Math.min(extra(x, n.z, y), extra(n.x, z, y)) : 0) : 0);
       if (cost === Infinity) return;
       const i = index.get(x, z, y);
       if (i !== undefined) {
@@ -249,6 +251,18 @@ export function reachable(columns: Columns, solid: Solid, from: Node, goals: Nod
   const got = new Places<number>();
   for (const n of flood({columns, solid}, from, search)) got.set(n.x, n.z, n.y, n.y);
   return goals.every(t => [...got.at(t.x, t.z)?.values() ?? []].some(y => Math.abs(y - t.y) <= STEP_UP));
+}
+
+/** How fast somebody who takes a drop of so many cubes comes down on what is
+ * under it: they walk off a small one and jump off the rest, as steer() has them. The speed of the tick before
+ * they land, as bodies.ts landing() has it and impact.ts fallDamage wants it. */
+export function dropSpeed(cubes: number): number {
+  for (let vy = cubes <= STEP_OFF ? 0 : JUMP_SPEED, y = 0; ;) {
+    const next = Math.max(vy - GRAVITY * TICK_SECONDS, FALL_SPEED);
+    y += next * TICK_SECONDS;
+    if (next < 0 && y <= -cubes) return -vy;
+    vy = next;
+  }
 }
 
 export type Steer = {mx: number, mz: number, act: number, at: number};

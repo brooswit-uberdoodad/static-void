@@ -12,7 +12,7 @@ const FURNITURE = [710, 719], strong = p => { for (const [id, b] of Object.entri
   Object.assign(b, {strength: 6}, +id >= FURNITURE[0] && +id <= FURNITURE[1] ? {bears: false} : {}) }
 const ruled = source => source.replace("  bow: {hand:'two', equipment:'bow'},", "  bow: {hand:'two', equipment:'bow'},\n  sling: {hand:'two', equipment:'sling'},")
   .replace("  if (player.equipment === 'bow')", "  if (player.equipment === 'sling') return {speed:14, range:18, gravity:10, damage:2, kind:'stone', cooldownMicros:2_000_000n};\n  if (player.equipment === 'bow')")
-  + '\nexport const breaks = {stone:{blows:5, burst:1.2}};'
+  + '\nexport const breaks = {stone:{blows:5, burst:1.2}};\nexport const fall = {safe:1, damage:1};'
 const homes = require('./fixtures/homes.cjs'), on = homes({change: strong, ruled}), off = homes({ruled})
 const {SECTION, packBlocks, unpackBlocks} = require(on.out + '/check/masonry.js'), {stepCost, NONE} = require(on.out + '/check/support.js'), {lob} = require(on.out + '/check/arrow.js')
 const [STONE, WOOD, FLOOR, CRATE] = [700, 701, on.towns.tilesets.town.floor, 711]
@@ -175,11 +175,13 @@ const TOWER = [TILE, ...box(STONE, [0], to(0, 2), [0]), ...box(WOOD, to(-5, 5), 
   const deck = b.base + 4, on_ = w.people('ember')[0], body = () => db.npcBody.key.find(on_.key), theirs = () => db.motion.identity.find(other.sender)
   db.npcBody.key.update({...body(), x: b.x0 + 2, z: b.z0, y: deck, vy: 0, grip: 0}); db.npc.key.update({...db.npc.key.find(on_.key), x: b.x0 + 2, z: b.z0}); db.folk.key.update({...db.folk.key.find(on_.key), nextAt: 0n})
   db.player.identity.update({...db.player.identity.find(other.sender), x: b.x0 + 3, z: b.z0}); db.motion.identity.update({...theirs(), x: b.x0 + 3, z: b.z0, y: deck, vy: 0})
+  const {health} = db.player.identity.find(other.sender)
   const d = lob(0, 0, 4.5, 14, 10)
   w.api.shootIntent(a, {sequence: seq(), ax: Math.round(d.x * 1000), ay: Math.round(d.y * 1000), az: Math.round(d.z * 1000)})
   // Whoever stood on it is on the ground, and not left in the air.
   w.run(3, () => { other.timestamp.microsSinceUnixEpoch = w.clock; w.api.stepIntent(other, {sequence: theirs().sequence + 1, mx: 0, mz: 0, act: 0}) })
   for (const of of [body, theirs]) assert.ok(of().y === b.base, 'down with it: ' + of().y)
+  assert.equal(db.player.identity.find(other.sender).health, health, 'which is no fall, though the game has falls hurt')
   assert.equal(states(w, farm.key).filter(Boolean).length <= 3, true, 'a stone through the other brings down the rest: ' + states(w, farm.key)); agree()
   notes.push('a sword and a stone bring down a bridge, for two who look on alike, and whoever stands on it is on the ground')
   // Who broke it is kept with what of it is still to come down, each with their own.

@@ -40,6 +40,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/stepdown.test.cjs "$out/ste
 # on one spot, and a town's people at a crowded doorway: past each other, round by another door, or on to other work.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/bodies.test.cjs "$out/body-cases.txt"
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/solid.test.cjs
+# Falls that hurt and coming down on somebody: players and NPCs, once a landing, and no more than that.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/landing.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-doorway.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-rest.test.cjs
 # Ground too steep to stand on: nobody gets up it, whoever is on it slides down, routes and joins keep off it.
