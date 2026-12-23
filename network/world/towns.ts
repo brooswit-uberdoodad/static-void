@@ -68,6 +68,9 @@ export interface TownBuilding {
   takes?: Resource[];    // loads that may be brought here as well as to the hall; it stands by the gate they come in at
   makes?: Making;        // in a town with them: what is smelted here, a batch at a time while the town wants for it
   forges?: Forging[];    // gear made here for soldiers who have worse, whichever most of them would take, the first of those that tie
+  /** In a town with townsfolk: units trained at some other building whose job is to be had here as well, and how many may
+   * hold it from each such building. They cost and learn the same. */
+  jobs?: Record<string, number>;
   watch?: number;        // how many of the town's archers look out from its room with 'lookout' in the name, upstairs; it stands by the front gate
 }
 /** One that a building makes for those trained in it to ride or drive: a creature or an artifact of its own (ridables.ts), with its own
@@ -100,6 +103,9 @@ export interface TownUnit {
   wallrun?: number;      // skills.wallrun, as packs had it before there were others
   hands?: boolean;       // whether it finds ways along ledges and under beams too, by its hands (handholds.ts). Default: whoever wallruns or feathers does; nobody who rides
   waits?: string;        // while at home with nothing to do: in the room of the building it was trained in with this in its name, on any floor (healers: 'ward', on the ground)
+  /** With folk: the kinds of place they learn the job at, and work or wait at if they keep one, first choice first (mason.ts
+   * Anchor). Each has one to themselves. Where a building has none left of any, they learn it by its door. */
+  station?: string[];
   share?: number;        // how many of these for each of the others in its role, wherever they are trained (default 1)
   places?: number;       // with folk, or a ride its building makes: how many may have this job for each such building in use (default: as many as its share comes to)
   /** Which of the town's called ones they call up when a foe is near, and how many of theirs there may be at once, the fallen counted until their time is up.
@@ -337,6 +343,13 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
       fail(name + ' watch must be 1..8, and its structure have a lookout on an upper level');
   }
   if (!buildings[def.hall]) fail('hall must be a building');
+  for (const [name, b] of Object.entries(buildings)) for (const [creature, n] of Object.entries(b.jobs ?? {})) {
+    if (!folk) fail(name + ' offers jobs, which takes folk');
+    if (!whole(n, 1, 8)) fail(name + ' jobs of ' + creature + ' must be 1..8');
+    const u = def.towns.flatMap(t => t.units).find(u => u.creature === creature);
+    if (!u || u.role === 'folk' || u.at === name) fail(name + ' jobs name ' + creature + ', who has no job trained at some other building');
+    if (built(u!)) fail(name + ' jobs name ' + creature + ', who rides what the ' + u!.at + ' makes, and is taken on there');
+  }
   const out = def.outposts;
   if (out !== undefined) {
     const why = noOutposts(out), b = buildings[out.building], s = def.structures[b?.structure];
@@ -457,6 +470,15 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
       if (u.waits !== undefined && (!inArms(u.role) || !u.waits || typeof u.waits !== 'string' ||
           !def.structures[buildings[u.at].structure].levels.some(l => l.rooms?.some(r => r.includes(u.waits!)))))
         fail(u.creature + ' waits must name a room of the ' + u.at + ', and workers never wait');
+      if (u.station !== undefined) {
+        if (!folk || u.role === 'folk' || !Array.isArray(u.station) || !u.station.length || u.station.length > 8 || new Set(u.station).size !== u.station.length)
+          fail(u.creature + ' station must list 1..8 kinds of place, of a job in a town with folk');
+        // Only what is in a room that every such building has can be counted on.
+        const kinds = (name: string) => { const {levels, tileset} = def.structures[buildings[name].structure]; return levels.flatMap(l => def.tilesets[tileset].tiles
+          .filter(o => o.room && l.groups.includes(o.group) && l.rooms?.includes(o.room)).flatMap(o => o.stations ?? []).map(a => a.kind)); };
+        for (const name of [u.at, ...Object.keys(buildings).filter(b => buildings[b].jobs?.[u.creature])])
+          if (!buildings[name] || !kinds(name).some(k => u.station!.includes(k))) fail(u.creature + ' has no station of its kinds in a room of the ' + name);
+      }
       price(u.cost, u.creature);
       body(u);
       if (!(u.seconds >= 0 && u.seconds <= 3600) || !whole(u.share ?? 1, 1, 20)) fail(u.creature + ' seconds or share');
@@ -1018,6 +1040,7 @@ function draw(def: TownsDef, seed: number, front: number, anyFit: boolean, by: P
 export interface Raised {
   cubes: Cube[];         // in the town's cells, y up from its ground, in the order they are placed
   spots: Spot[];         // its destinations (mason.ts), in the town's cells
+  stations: Spot[];      // and its places to work at, by kind
 }
 /** Whether the blocks of a game's towns need holding up (BlockDef strength). */
 export const weighty = (def: TownsDef) => Object.values(def.blocks ?? {}).some(b => b.strength !== undefined);
@@ -1039,7 +1062,7 @@ export function along(tile: number, a: {x: number, z: number}, b: {x: number, z:
 export function raise(def: TownsDef, town: number, work: Work, shapeOf: ShapeOf): Raised | undefined {
   const paint = def.towns[town].paint ?? {}, tile = Object.values(def.tilesets)[0].tileSize;
   if (work.kind === 'road')
-    return {cubes: work.cells!.map((c, i) => ({id: paint[def.road] ?? def.road, x: c.x, y: work.ys?.[i] ?? 0, z: c.z, turns: 0})), spots: []};
+    return {cubes: work.cells!.map((c, i) => ({id: paint[def.road] ?? def.road, x: c.x, y: work.ys?.[i] ?? 0, z: c.z, turns: 0})), spots: [], stations: []};
   const plan = def.structures[work.structure];
   const openings = work.door === undefined ? plan.openings : plan.openings.map((o, i) => i ? o : {...o, at: work.door});
   const b = blueprint(def.tilesets[plan.tileset], {...plan, openings}, work.seed, shapeOf);
@@ -1051,5 +1074,5 @@ export function raise(def: TownsDef, town: number, work: Work, shapeOf: ShapeOf)
   const cubes = b.cubes.map(c => ({...put(c), id: paint[c.id] ?? c.id, turns: (c.turns + work.turns) & 3}));
   const floor = (c: Cube) => shapeOf(c.id)!.shape === 'floor' ? 0 : 1;
   cubes.sort((a, b) => a.y - b.y || floor(a) - floor(b) || along(tile, a, b));
-  return {cubes, spots: b.spots.map(put)};
+  return {cubes, spots: b.spots.map(put), stations: b.stations.map(put)};
 }

@@ -14,7 +14,7 @@ const program = ts.createProgram(['ledger', 'jobs'].map(f => path.join(__dirname
 assert.deepEqual(ts.getPreEmitDiagnostics(program).map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n')), [])
 program.emit()
 const {RESOURCES, stock, plus, less, covers, pay, most, least, parts, total, noPrice} = require(out + '/ledger.js')
-const {ROLES, inArms, isRole, noJob, openings, posting, nearest, raises} = require(out + '/jobs.js')
+const {ROLES, inArms, isRole, noJob, offeredAt, openings, placesAt, posting, nearest, raises} = require(out + '/jobs.js')
 
 // ---- What it owns ----
 assert.deepEqual(RESOURCES, ['gold', 'wood', 'stone', 'ore', 'metal', 'gems', 'food'])
@@ -96,6 +96,19 @@ assert.deepEqual(names({has: all, count: {worker: 6}}, 'hall'), [], 'as many as 
   assert.equal(go({}, {hands: 1}), undefined, 'not before the town has its hands')
   assert.equal(go({}, {town: {}}), 'club', 'who can be paid'); assert.equal(go({worker: 2}, {war: {}}), undefined)
   assert.equal(go({worker: 2}, {met: () => false}), undefined, 'nor without what the job needs')
+}
+
+// Another building that offers some of a job as well, as many from each of those; and nobody while what they would ride is still to be made.
+{
+  const guard = {creature: 'guard', role: 'guard', at: 'watch', cost: {gold: 5, metal: 2}, seconds: 4, places: 2, also: {hall: 1}}
+  const go = (at, {has = {watch: 1, hall: 1}, total = 0, here = 0, lacks} = {}) => openings({jobs: [jobs[1], guard], stands: b => has[b] ?? 0, met: () => true, hands: 2, workers: 2,
+    count: c => c === 'worker' ? 2 : total, here: () => here, ...lacks && {lacks}, purse: {town: rich, war: rich}}, at).map(j => j.creature)
+  assert.deepEqual([placesAt(guard, 'watch'), placesAt(guard, 'hall'), placesAt(guard, 'barracks'), offeredAt(guard)], [2, 1, 0, ['watch', 'hall']])
+  assert.deepEqual([go('watch'), go('hall'), go('barracks')], [['guard'], ['guard'], []])
+  assert.deepEqual(go('hall', {has: {hall: 1}}), ['guard'], 'without the building it is trained at')
+  assert.deepEqual([go('hall', {total: 1, here: 1}), go('watch', {total: 1, here: 0})], [[], ['guard']], 'one at the hall, and the others elsewhere')
+  assert.deepEqual([go('watch', {total: 3, here: 1}), go('watch', {has: {watch: 2, hall: 1}, total: 3, here: 1})], [[], ['guard']])
+  assert.deepEqual([go('hall', {lacks: () => ({gold: 30})}), go('hall', {lacks: () => undefined})], [[], ['guard']], 'nor before what it takes stands ready')
 }
 
 // Whoever lacks something a club doesn't cost holds nobody with a club back: they come up to their places, no further.

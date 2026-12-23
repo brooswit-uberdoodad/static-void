@@ -2273,6 +2273,53 @@ raid, has them leave again, and one who only stands there on the way home doesn'
 In all five, every tick accounts for all seven resources. `towns-upgrade.test.cjs` turns
 homes and jobs on in saved towns.
 
+#### Places to work at, and one job at several buildings
+
+A room's tile can say where in it people work, one cell for one person:
+
+```json
+{"name": "armory", "room": "armory", "rows": ["......", ".R..R.", ".R..R.", ".B..C.", ".RRRR.", "......"],
+ "stations": [{"kind": "drill", "x": 2, "z": 4}, {"kind": "drill", "x": 2, "z": 3}, {"kind": "post", "x": 3, "z": 2}]}
+```
+
+`kind` is any name of the pack's; `x` and `z` count from the tile's low corner, so `x` is
+the letter in a row and `z` 0 its last row. They turn with the tile. They can be moved, or
+added to a new room, without touching a rule. `checkMason` refuses one on a side cell, on
+an object, on another, or in the middle, and a tile where somebody at every place would
+leave no way in to each of them. They change nothing about what is laid out for a seed.
+
+A unit says which kinds its job is done at, first choice first: `"station": ["drill",
+"post"]`. Each building that offers the job needs one of them in a room it always has. A
+kind nobody names is just there, for something else to use.
+
+- Whoever sets out for a job gets a place there of their own, walks to that cell, and pays
+  for the job and learns it there. The private table `station` says who has which. Two
+  never have the same one.
+- Those who keep a place (`places` or `waits` on the unit, and healers) go back to it whenever
+  they have nothing else to do. It stays theirs, and counts, while they are on their rounds,
+  called to a foe or at a meal. Workers and soldiers give theirs up once they know the job.
+- A place with no way to it, or with somebody on it, is left alone for a while, and they
+  take another. With none left they have the job all the same, by the door, and take
+  the next one that is free. While the building is being mended they keep off it.
+- **Saved towns** get the places in buildings that stand already, one building a turn:
+  as laid out today where that is the same building, and otherwise beside the middle of
+  its rooms, wherever there is a way past. No block changes and nobody loses a job. A
+  pack that moves its places later has them moved the same way.
+
+A building can offer a job that is trained at another, so many from each:
+`"hall": {"structure": "hall", "homes": 4, "jobs": {"ember-guard": 1, "ember-militia": 2}}`.
+Its price, needs and seconds are the unit's own. `places` still counts for the building
+in the unit's `at`, and the town may have as many as all of them offer together.
+
+A job that takes something to ride (`rides`, below) has both: a place to work at in the
+building, and a mount or an engine with a stall of its own there, never on one of those
+places. Nobody sets out for it before one stands ready (`readyFor`, townsfolk.ts), and it is
+looked for again on arrival, before they pay. Such a job is offered only by the building that makes
+what is ridden. Off duty its people stand at their places, and theirs in its stall.
+
+`towns-stations.test.cjs` lives through it, and `mason.test.cjs` walks to every place past
+somebody at each of the others.
+
 #### Stone, ore, gems and metal
 
 With `folk`, a pack can also say what else lies round every town, what is made of it, and what

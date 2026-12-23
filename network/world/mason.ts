@@ -24,7 +24,7 @@ import {collapse, type WfcTile} from './wfc';
 import {expandTile, variants, type ObjectCell, type Tileset, type TileDef, type Variant} from './building';
 import {mix} from './terrain';
 import {climbFaces, SLAB, type Columns, type Span} from './walk';
-import {reachable, type Node} from './nav';
+import {flood, reachable, type Ground, type Node} from './nav';
 import {clash, overhead, type Cube, type ShapeInfo, type ShapeOf} from './tower';
 
 /** A tile of a structure. Its rows draw only what stands inside it: the walls
@@ -33,6 +33,7 @@ import {clash, overhead, type Cube, type ShapeInfo, type ShapeOf} from './tower'
 export interface MasonTile extends TileDef {
   group: string;         // what levels name to use it (Level.groups)
   room?: string;         // the destination it furnishes; used only there
+  stations?: Anchor[];   // where people work in it, each on a free cell of its floor
 }
 /** What a socket label puts along a side: columns of blocks from the floor up,
  * one per cell, west to east seen from outside the south side; 0 is a gap. A
@@ -79,6 +80,9 @@ export interface StructurePlan {
   roof?: boolean;        // a slab over the top level
 }
 export interface Spot { name: string; x: number; z: number; y: number }
+/** A place to work at, on the floor of a tile and turned with it: one cell for one person. The game's data says what
+ * kinds there are; whoever goes to one looks it up by that (towns.ts TownUnit station), and a kind nobody names is just there. */
+export interface Anchor { kind: string; x: number; z: number }
 export interface Way { kind: string; from: Spot; to: Spot }
 /** One storey's fixed decisions, for tests and tools: what was locked before the collapse. */
 export interface Lock { level: number; tx: number; tz: number; key: string; route: number[] }
@@ -86,6 +90,7 @@ export interface Blueprint {
   cubes: Cube[];         // structure space: x in [0,width), z in [0,depth), y up from the ground
   width: number; depth: number; height: number; // in cells
   spots: Spot[];         // every destination; the first is the front door
+  stations: Spot[];      // the places to work at, by kind: those that can be walked to
   ways: Way[];
   locks: Lock[];
   attempt: number;       // collapses it took over all levels
@@ -135,7 +140,41 @@ export function checkMason(name: string, set: MasonSet, known: (id: number) => b
         if (taken.has(x + ',' + z)) fail(t.name + ' stands something in the way to side ' + s);
       }
   }
+  for (const t of set.tiles) checkAnchors(set, t, fail);
   for (const l of set.links) for (const t of [l.foot, l.head]) if (!names.has(t)) fail('link ' + l.kind + ' names a missing tile ' + t);
+}
+/** With somebody at every one of a tile's places to work, there is still a way in from each side it may be entered by, to
+ * the middle of a room, to right beside every one of them, and from each of those sides to the next. */
+function checkAnchors(set: MasonSet, t: MasonTile, fail: (why: string) => never): void {
+  if (t.stations === undefined) return;
+  const n = set.tileSize, m = n / 2, at = (c: {x: number, z: number}) => c.x + ',' + c.z;
+  if (!Array.isArray(t.stations) || t.stations.length > n * n) fail(t.name + ' stations must be a list');
+  if (set.links.some(l => l.foot === t.name || l.head === t.name)) fail(t.name + ' is a connector, and nobody works on it');
+  const {objects, void: open} = expandTile(tileset(set), t);
+  const full = new Set([...objects, ...open].map(at)), taken = new Set<string>();
+  for (const a of t.stations) {
+    if (!a || typeof a.kind !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/.test(a.kind)) fail(t.name + ' stations need a kind of small letters');
+    // The cells along a side may have its wall on them.
+    if (![a.x, a.z].every(c => Number.isInteger(c) && c >= 1 && c < n - 1)) fail(t.name + ' ' + a.kind + ' station must be on a cell off its sides');
+    if (full.has(at(a))) fail(t.name + ' ' + a.kind + ' station has something on it, or no floor');
+    if (a.x === m && a.z === m) fail(t.name + ' ' + a.kind + ' station is in the middle, where whoever has none there goes');
+    if (taken.has(at(a))) fail(t.name + ' has two stations on one cell');
+    taken.add(at(a));
+  }
+  const doors: string[][] = [];
+  for (let s = 0; s < 4; s++) if (t.sockets[s].split('|').some(l => set.passable.includes(l)))
+    doors.push([m - 1, m].map(i => at(s === 0 ? {x: i, z: n - 1} : s === 1 ? {x: n - 1, z: i} : s === 2 ? {x: i, z: 0} : {x: 0, z: i})));
+  const lanes = new Set(doors.flat()), free = (x: number, z: number) => {
+    const c = at({x, z});
+    return x >= 0 && z >= 0 && x < n && z < n && (lanes.has(c) || (x > 0 && z > 0 && x < n - 1 && z < n - 1)) && !full.has(c) && !taken.has(c);
+  };
+  const seen = new Set<string>(), queue: number[][] = [];
+  const go = (x: number, z: number) => { if (free(x, z) && !seen.has(at({x, z}))) { seen.add(at({x, z})); queue.push([x, z]); } };
+  const [x, z] = (doors[0]?.find(c => { const [x, z] = c.split(',').map(Number); return free(x, z); }) ?? '-1,-1').split(',').map(Number);
+  go(x, z);
+  for (const [x, z] of queue) for (const [dx, dz] of step) go(x + dx, z + dz);
+  if (doors.some(d => !d.some(c => seen.has(c))) || t.room && !seen.has(at({x: m, z: m}))) fail(t.name + ' stations leave no way through');
+  for (const a of t.stations) if (!step.some(([dx, dz]) => seen.has(at({x: a.x + dx, z: a.z + dz})))) fail(t.name + ' ' + a.kind + ' station at ' + at(a) + ' cannot be reached past the others');
 }
 export function checkStructure(name: string, plan: StructurePlan, sets: Record<string, MasonSet>): void {
   const fail = (why: string): never => { throw new RangeError('Structure ' + name + ': ' + why); };
@@ -413,7 +452,7 @@ function draft(set: MasonSet, plan: StructurePlan, seed: number, shapeOf: ShapeO
   // Where everyone is going, in cells.
   const m = size / 2;
   const spot = (name: string, tx: number, tz: number, level: number): Spot => ({name, x: tx * size + m, z: tz * size + m, y: bases[level]});
-  const turned = (l: Rolled, c: {x: number, z: number}) => {
+  const turned = (l: Pick<Rolled, 'tx' | 'tz' | 'turns'>, c: {x: number, z: number}) => {
     let {x, z} = c;
     for (let i = 0; i < l.turns; i++) [x, z] = [size - 1 - z, x];
     return {x: l.tx * size + x, z: l.tz * size + z};
@@ -438,9 +477,31 @@ function draft(set: MasonSet, plan: StructurePlan, seed: number, shapeOf: ShapeO
     if (!reachable(columns, () => false, from, goals, {inside})) return undefined;
     if (climbs && !goals.every(g => reachable(columns, () => false, g, [from], {inside}))) return undefined;
   }
-  return {cubes, width: w, depth: d, height: base, spots, ways, locks, attempt: attempts};
+  return {cubes, width: w, depth: d, height: base, spots: settled(), stations: anchored(), ways, locks, attempt: attempts};
+  /** The rooms' own spots, turned with their tile where people work there, so that they are never on a place of theirs. */
+  function settled(): Spot[] {
+    return spots.map((s, i) => {
+      const r = rooms[i - openings.length], t = r && grids[r.level][r.tz * width + r.tx].payload;
+      return r && set.tiles.find(o => o.name === t!.name)!.stations?.length ? {...s, ...turned({tx: r.tx, tz: r.tz, turns: t!.turns}, {x: m, z: m})} : s;
+    });
+  }
+  // What a layout has of them is no reason to take another: a seed lays out as it did before a game's tiles had any.
+  function anchored(): Spot[] {
+    const all = grids.flatMap((grid, k) => grid.flatMap((t, i) => (set.tiles.find(o => o.name === t.payload.name)!.stations ?? []).map(a => {
+      let {x, z} = a;
+      for (let n = 0; n < t.payload.turns; n++) [x, z] = [size - 1 - z, x];
+      return {name: a.kind, x: i % width * size + x, z: Math.floor(i / width) * size + z, y: bases[k]};
+    })));
+    return all.length ? walkable({columns, solid: () => false}, spots[0], all, inside) : [];
+  }
 }
 
+/** Those of these places that somebody who comes in there can walk to. */
+export function walkable(g: Ground, from: Node, places: Spot[], inside: (x: number, z: number) => boolean): Spot[] {
+  const got = new Map<string, number[]>();
+  for (const n of flood(g, from, {inside})) { const c = n.x + ',' + n.z, list = got.get(c); if (list) list.push(n.y); else got.set(c, [n.y]); }
+  return places.filter(p => got.get(p.x + ',' + p.z)?.some(y => Math.abs(y - p.y) < 0.1));
+}
 const same = (a: {tx: number, tz: number}, s: number, tx: number, tz: number) => a.tx + step[s][0] === tx && a.tz + step[s][1] === tz;
 function shuffled(list: Tile[], seed: number): Tile[] {
   // Heavier tiles tend to come first; ties by key keep it stable.

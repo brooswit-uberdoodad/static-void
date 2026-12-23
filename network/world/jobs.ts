@@ -4,7 +4,8 @@
 // (towns.ts TownUnit): `at` is the building, `role` what the job is, `cost` and
 // `seconds` what learning it takes, `needs` the other buildings it takes,
 // `places` how many may hold it for each such building, and `share` how many of
-// them for each of the others.
+// them for each of the others. Another building may offer some of the same job
+// (towns.ts TownBuilding `jobs`), as a hall does guards.
 //
 // Where a town has a unit of the role 'folk', that is the only way in:
 //
@@ -69,6 +70,7 @@ export interface Job {
   seconds: number;       // to learn it, once there and paid for
   places?: number;       // how many may hold it for each such building in use; as many as its share allows if not said
   share?: number;        // how many of these for each of the others in arms (default 1)
+  also?: Readonly<Record<string, number>>; // the other buildings that offer it, and how many may hold it from each such building
 }
 /** Why a town with townsfolk can't offer this job at its price, if it can't. */
 export function noJob({role, cost}: Pick<Job, 'role' | 'cost'>): string | undefined {
@@ -114,13 +116,19 @@ export interface Hiring {
   workers: number;                         // the most workers a town keeps
   hands: number;
   purse: Record<'town' | 'war', Price>;    // what may be spent, those on their way counted as spent
+  /** Who has the job from the one building that is asked, is learning it there or on the way. Without it only the town's number counts. */
+  here?(creature: string): number;
 }
+/** How many may hold a job from one building of this name: none where it isn't offered. */
+export const placesAt = (j: Job, building: string): number => building === j.at ? j.places ?? Infinity : j.also?.[building] ?? 0;
+/** The buildings that offer it, its own first. */
+export const offeredAt = (j: Pick<Job, 'at' | 'also'>): string[] => [j.at, ...Object.keys(j.also ?? {})];
 /** The jobs there are to have at one building of this name, the first to fill
  * first: workers while the town is short of them, and then whichever of the
  * rest is furthest behind its share. Only what can be paid for now. */
 export function openings(h: Hiring, building: string): Job[] {
-  const open = (j: Job) => j.role !== 'folk' && h.stands(j.at) > 0 && (j.needs ?? []).every(h.met) &&
-    h.count(j.creature) < (j.places ?? Infinity) * h.stands(j.at);
+  const room = (j: Job) => offeredAt(j).reduce((n, b) => n + (h.stands(b) && placesAt(j, b) * h.stands(b)), 0);
+  const open = (j: Job) => j.role !== 'folk' && (j.needs ?? []).every(h.met) && h.count(j.creature) < room(j);
   const lacks = (j: Job) => h.lacks?.(j.creature);
   const part = (j: Job) => h.count(j.creature) / (j.share ?? 1);
   const works = (j: Job) => ROLES[j.role].works, workers = h.jobs.filter(works).reduce((n, j) => n + h.count(j.creature), 0);
@@ -139,7 +147,7 @@ export function openings(h: Hiring, building: string): Job[] {
     // Past the hands it cannot do without, turn and turn about with those in arms, where any of them can be had.
     return workers < h.workers && (workers <= armed || !arms.some(j => due(j) && pays(j)));
   };
-  return h.jobs.filter(j => j.at === building && open(j) && wanted(j) && pays(j))
+  return h.jobs.filter(j => (h.here?.(j.creature) ?? 0) < placesAt(j, building) && open(j) && wanted(j) && pays(j))
     .sort((a, b) => Number(works(b)) - Number(works(a)) || part(a) - part(b) || h.jobs.indexOf(a) - h.jobs.indexOf(b));
 }
 /** The first job there is to have at an outpost that has so many places of each kind, in the order it lists them:
@@ -147,7 +155,7 @@ export function openings(h: Hiring, building: string): Job[] {
 export function posting(h: Hiring, places: Readonly<Record<string, number>>, there: (creature: string) => number): Job | undefined {
   const hands = h.jobs.filter(j => ROLES[j.role].works).reduce((n, j) => n + h.count(j.creature), 0);
   return hands < h.hands ? undefined : Object.keys(places).flatMap(c => h.jobs.filter(j => j.creature === c))
-    .find(j => (j.needs ?? []).every(h.met) && there(j.creature) < places[j.creature] && covers(h.purse[ROLES[j.role].purse], j.cost));
+    .find(j => (j.needs ?? []).every(h.met) && there(j.creature) < places[j.creature] && !h.lacks?.(j.creature) && covers(h.purse[ROLES[j.role].purse], j.cost));
 }
 /** Who hears of a job first: the nearest of these to the building's door, no
  * further than `near`. Of two as near, the first by key. */
