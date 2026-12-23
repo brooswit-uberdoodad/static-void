@@ -469,6 +469,18 @@ partial class Dispatch
         session.ApplyMotion(Row(session,0,0,0));
         Step(uri+" crouching wins over it",yaw:0,sequence:1,mx:0,mz:1000,act:StaticVoidWalk.Duck);
         Check(uri+" and is no sprint", !session.Winded);
+        // Crouching is for the ground: in the air both keys go out, and it sprints on standing up, as the server has it.
+        var falls = Row(session,0,0,1,1); falls.rows[1].y = .5; falls.rows[1].vy = -1;
+        player.ResetNetworkInput();
+        session.ApplyMotion(falls);
+        uint next = 1;
+        do {
+            Step(uri+" but not in the air",yaw:0,sequence:++next,mx:0,mz:1000,act:StaticVoidWalk.Sprint | StaticVoidWalk.Duck);
+            Check(uri+" where nobody crouches", !Low() && session.Winded, "y="+Field("y")+" vy="+Field("vy"));
+        } while (Field("vy") != 0 && next < 20);
+        Check(uri+" it came down", next > 3 && next < 20, "ticks="+next);
+        Step(uri+" down again it wins",yaw:0,sequence:++next,mx:0,mz:1000,act:StaticVoidWalk.Duck);
+        Check(uri+" and is crouched", Low());
         Input.held.Clear();
     }
 
@@ -637,7 +649,7 @@ partial class Dispatch
         Call("Follow");
         Check(uri+" takes the server's word for the time used", same() && body.wallran == 20, both());
         run(" falls as ever once it is used up",3);
-        // Either Shift does it, crouched or going somewhere too, and Space alone
+        // Either Shift does it, with the crouch key held or going somewhere too, and Space alone
         // does nothing there; nor is a leap lost or made by letting go of Space.
         Action<string,KeyCode[],float,int> keyed = (label, keys, forward, act) => {
             Input.held.Clear(); foreach (var key in keys) Input.held.Add(key); Input.vertical = forward;
@@ -652,7 +664,8 @@ partial class Dispatch
         Check(uri+" which is no wallrun", body.wallran == 0);
         keyed(" the right Shift",new[] { KeyCode.RightShift },0,StaticVoidWalk.Sprint);
         keyed(" Shift with Space held too",new[] { KeyCode.LeftShift, KeyCode.Space },0,StaticVoidWalk.Sprint | StaticVoidWalk.Hold);
-        keyed(" Shift crouched",new[] { KeyCode.LeftShift, KeyCode.C },0,StaticVoidWalk.Sprint | StaticVoidWalk.Duck);
+        keyed(" Shift with crouch held",new[] { KeyCode.LeftShift, KeyCode.C },0,StaticVoidWalk.Sprint | StaticVoidWalk.Duck);
+        Check(uri+" standing up", !Low() && !body.crouch);
         Check(uri+" which are", body.wallran == 9);
         s = 0; put(6,-1,0,41);
         keyed(" Shift along it",new[] { KeyCode.LeftShift },1,StaticVoidWalk.Sprint);
@@ -868,6 +881,7 @@ partial class Dispatch
     static void Stance(StaticVoidRoomSession session, bool drawn) => session.ApplyItems(new StaticVoidItemsFrame { roomId = session.roomId,
         stances = new[] { new StaticVoidStanceState { identity = session.Identity, roomId = session.roomId, drawn = drawn, handsFree = !drawn } } });
     static int Int(string name) => (int)typeof(StaticVoidFirstPerson).GetField(name,BindingFlags.NonPublic|BindingFlags.Instance).GetValue(player);
+    static bool Low() => (bool)typeof(StaticVoidFirstPerson).GetField("crouch",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(player);
     static int Kick() => (int)typeof(StaticVoidFirstPerson).GetField("kick",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(player);
     static int Used() => (int)typeof(StaticVoidFirstPerson).GetField("wallran",BindingFlags.NonPublic|BindingFlags.Instance).GetValue(player);
 

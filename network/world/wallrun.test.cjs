@@ -54,7 +54,7 @@ const {move,quantize,wallrunTicks,WALLRUN_DAMPER,WALLRUN_REACH,WALLJUMP,WALLJUMP
 const notes=[]
 
 // ---- walk.ts on its own ----
-const cases=[], seen={rose:0,up:0,down:0,crouched:0,spent:0,tiles:0,crowded:0,out:0,flung:0,ran:0,slid:0}
+const cases=[], seen={rose:0,up:0,down:0,ducking:0,spent:0,tiles:0,crowded:0,out:0,flung:0,ran:0,slid:0}
 const none=()=>false, open=()=>undefined, nothing=()=>0
 const boxed=(x,z)=>x>=-8&&x<=20&&z>=-8&&z<=8
 // Ticks of [mx, mz, act] with so many seconds, recorded for the C# copy; a
@@ -98,7 +98,8 @@ function run(columns,start,inputs,{seconds=3,damper=WALLRUN_DAMPER,tiles=nothing
     if (used===1) {
       if (was.vy>0) seen.rose++; else seen.down++
       if (walk.rideOf(w).state===walk.RUN) seen.ran++; else if (walk.rideOf(w).state===walk.SLIDE) seen.slid++; else assert.ok(!w.vy||w.grip>=1&&w.grip<=13&&w.grip!==SPENT||others,'one or the other on a wall '+say(was)+' > '+say(w))
-      if (w.crouch) seen.crouched++
+      if (act&DUCK) seen.ducking++
+      assert.ok(!w.crouch||others||!w.vy,'nobody runs on a wall crouched')
       if (w.grip===SPENT) seen.spent++
       if (Array.from({length:3},(_,i)=>i-1).some(d=>tiles(walk.cellOf(w.x)+d,walk.cellOf(w.z)))) seen.tiles++
       if (others) seen.crowded++
@@ -158,7 +159,7 @@ const used=p=>p.reduce((n,w)=>n+Math.max(0,w.used),0)
   assert.equal(used(feather),20); assert.ok(feather.every((w,i)=>w.used===(i%4<2&&i<40?1:0)))
   assert.ok(feather.slice(1,40).every((w,i)=>(i+1)%4<2||w.vy===Math.max(FALL_SPEED,feather[i].vy-drop)))
   // The run key does it by itself: with no way asked for, along the wall, into
-  // it, crouched or with Space held as well, and with no sprint before it.
+  // it, with the crouch key or Space held as well, and with no sprint before it.
   for (const input of [STILL,[0,1000,SPRINT],[1000,0,SPRINT],[0,0,SPRINT|DUCK],[0,0,BOTH],[0,-700,BOTH|DUCK]])
     assert.equal(used(run((x,z)=>sheer(x),{...at,y:36},repeat(5,input))),5,JSON.stringify(input))
   // Space by itself, pressed or held, is no wallrun: the fall it was.
@@ -188,8 +189,7 @@ const used=p=>p.reduce((n,w)=>n+Math.max(0,w.used),0)
     [20+BODY,25,0,'its underside level with the head'],[20+BODY-1/4,25,1,'down to the head'],[22.5,30,0,'overhead'],[0,10,0,'far below']])
     assert.equal(one(bluff(lo,hi)),is,what)
   const low=bluff(20+CROUCH,25)
-  assert.equal(one(low),1); assert.equal(run(low,{...at,crouch:true},[[0,0,SPRINT|DUCK]])[0].used,0,'a crouched body is shorter')
-  assert.equal(run(sheer,{...at,crouch:true},[[0,0,SPRINT|DUCK]])[0].used,1,'but may wallrun')
+  assert.equal(one(low),1); assert.deepEqual(run(low,at,[[0,0,SPRINT|DUCK]]),run(low,at,[STILL]),'the crouch key makes a body no shorter in the air')
   // Solid tiles on open ground, as high as they are drawn; the ground under them is none.
   const tile=h=>({tiles:x=>x===1?h:0})
   for (const [h,y,is] of [[3,2.5,1],[3,3,0],[3,8,0],[1.5,1,1],[0,1,0]]) assert.equal(one(open,{...tile(h),start:{y}}),is,h+' high, feet at '+y)
@@ -423,8 +423,8 @@ const used=p=>p.reduce((n,w)=>n+Math.max(0,w.used),0)
     for (const w of q) assert.ok(Math.hypot(w.x-at.x,w.z-at.z)>=2*RADIUS-.001||w.y>=at.y+BODY-.001||w.y+BODY<=at.y+.001,[dx,dz,y,w.x,w.y].join(' '))
   }
   assert.ok(gone>150&&gone<200,'most of them: '+gone)
-  // Crouched too; a game that says nothing has none.
-  assert.equal(leaps(run(sheer,{...high,crouch:true},[[0,0,SPRINT|DUCK],[0,0,DUCK]],{jump})).length,1)
+  // With the crouch key held too; a game that says nothing has none.
+  assert.equal(leaps(run(sheer,high,[[0,0,SPRINT|DUCK],[0,0,DUCK]],{jump})).length,1)
   assert.ok(run(sheer,high,[...repeat(4,STILL),...repeat(4,OUT)]).every(w=>w.used<2&&!w.kick))
   // The leap out by itself, for whoever lets go of a ladder or a ledge: by the
   // face's own side, with or without a wallrun of its own, and none without room.

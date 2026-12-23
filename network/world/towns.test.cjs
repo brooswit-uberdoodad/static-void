@@ -169,7 +169,11 @@ const nobodyStuck = () => {
     else still = Math.max(still, Number(clock - s.at) / 1e6)
   }
 }
-run(17 * 60, () => { watch(); if (ticks % 20 === 0) nobodyStuck() })
+const minute = 60, each = () => { watch(); if (ticks % 20 === 0) nobodyStuck() }
+run(17 * minute, each)
+// Whoever was raided first may still have its second farm to finish: a minute more, at most.
+const farms = name => worksOf(name).filter(w => w.finished && w.name === 'farm').length
+for (let i = 0; i < 6 && sites.some(s => farms(s.name) < 2); i++) run(minute / 6, each)
 assert.ok(quietTicks > 10_000 && paid.blocks > 3000 && paid.people > 8, JSON.stringify(paid))
 for (const {name, plan} of sites) {
   const works = worksOf(name), done = works.filter(w => w.finished)
