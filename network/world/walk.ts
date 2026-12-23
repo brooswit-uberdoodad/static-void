@@ -439,13 +439,12 @@ export function ran(before:Walker, after:Walker, mx:number, mz:number, act:numbe
 // Building up speed. In a game that names no sprint speed a sprint starts at
 // SPRINT_START times the walking speed and builds up to SPRINT_TOP plus the
 // character's sprint skill, as its acceleration skill has it, in rampSeconds.
-// A turn takes speed off (turnLoss) down to SPRINT_LEAST. Under SPRINT_START it
-// is back there soon, SPRINT_RECOVER times the walking speed a second and in no
-// tick past it; from there on it builds up as before. What counts as a turn is
-// the way the walker is asked to go, not the way it looks or the way it gets past
-// a wall or somebody. Any tick that is no sprint ends it: the next one starts over.
+// A turn takes speed off (turnLoss), but no sprint is ever slower than the
+// SPRINT_START it began at. What counts as a turn is the way the walker is asked
+// to go, not the way it looks or the way it gets past a wall or somebody. Any
+// tick that is no sprint ends it: the next one starts over.
 export type SprintSkills = {sprint:number, acceleration:number, juke:number};
-export const SPRINT_START = 1.5, SPRINT_TOP = 2, SPRINT_LEAST = 0.5, SPRINT_RECOVER = 2.5, TURN_RATE = 15;
+export const SPRINT_START = 1.5, SPRINT_TOP = 2, TURN_RATE = 15;
 const skill = (n:number) => Number.isFinite(n) && n > 0 ? n : 0;
 /** How many seconds a sprint takes from its start to its top speed. */
 export const rampSeconds = (acceleration:number) => 4 * ((4 / (1 + skill(acceleration))) / 4);
@@ -453,9 +452,9 @@ export const rampSeconds = (acceleration:number) => 4 * ((4 / (1 + skill(acceler
  * walking speed: degrees / (rate * (1 + juke skill) * the tick in seconds). A
  * tick is only a twentieth of a second, so this is a strong brake: at the
  * rate of TURN_RATE and no juke, 0.75 of a degree in one tick costs a whole
- * walking speed, and 1.9 of them take a sprint at three times down to the
- * least there is. A game sets the rate (rules.ts sprint.turnRate): twice the
- * rate, half the cost. */
+ * walking speed, and 1.2 of them take a sprint at three times down to where it
+ * started, the least there is. A game sets the rate (rules.ts sprint.turnRate):
+ * twice the rate, half the cost. */
 export const turnLoss = (degrees:number, juke:number, rate = TURN_RATE) => degrees / (rate * (1 + skill(juke)) * TICK_SECONDS);
 /** The most times the walking speed a sprint gets to. */
 export const sprintTop = (sprint:number) => SPRINT_TOP + skill(sprint);
@@ -476,10 +475,8 @@ export function paced(w:Walker, mx:number, mz:number, skills:SprintSkills, turnR
   const way = heading(mx, mz), top = sprintTop(skills.sprint);
   if (!w.pace) return {pace:SPRINT_START * PACE, way};
   const gain = whole((top - SPRINT_START) * TICK_SECONDS / rampSeconds(skills.acceleration) * PACE);
-  const loss = whole(turnLoss(turn(w.way ?? 0, way), skills.juke, turnRate) * PACE), start = SPRINT_START * PACE;
-  // What it builds up comes first, up to the start at most from under it; then this tick's turn comes off.
-  const built = w.pace < start ? Math.min(start, w.pace + Math.max(gain, whole(SPRINT_RECOVER * TICK_SECONDS * PACE))) : w.pace + gain;
-  return {pace:Math.max(SPRINT_LEAST * PACE, Math.min(whole(top * PACE), built - loss)), way};
+  const loss = whole(turnLoss(turn(w.way ?? 0, way), skills.juke, turnRate) * PACE);
+  return {pace:Math.max(SPRINT_START * PACE, Math.min(whole(top * PACE), w.pace + gain - loss)), way};
 }
 
 /** How a character sprints: step cells every tick, or, with skills, building up
