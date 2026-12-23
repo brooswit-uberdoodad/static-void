@@ -19,7 +19,9 @@
 // They keep their job until they die. A place somebody leaves is open again.
 //
 // Who holds the town, and what with: guards and militia stay and defend it, and
-// soldiers are the ones who raid. Training any of the three takes gold. Guards
+// soldiers are the ones who raid. So are riders and pilots, who are taken on for a
+// mount or a machine that stands ready for them. An escort goes with one of those
+// who have a job at the same building. Training any of them takes gold. Guards
 // and soldiers take metal as well; militia have wooden clubs, and never do. So a
 // town has somebody to defend it before it has smelted anything.
 //
@@ -31,8 +33,10 @@ import {covers, parts, plus, type Price, type Resource} from './ledger';
 interface Role {
   works: boolean;        // gathers, carries, builds and mends
   fights: boolean;       // goes after foes, and is one of those who hold the town
-  raids: boolean;        // goes out to a rival; who fights as well counts towards the size of a raid
+  raids: boolean;        // goes out to a rival; who fights as well counts towards the size of a raid, escorts aside
   mends: boolean;        // sees to the hurt
+  rides?: 'mount' | 'machine'; // on one of those, made for the job (towns.ts BuiltRide): a machine is what holds a weapon of its own
+  wards?: boolean;       // goes with somebody else of its building, wherever they go, and fights whoever comes near them (escorts.ts)
   rounds?: boolean;      // goes round the town while there is nothing else (guards.ts)
   purse: 'town' | 'war'; // whose stock pays for them: what is put by for soldiers, or the rest
   takes?: readonly Resource[]; // what learning it always costs some of (noJob)
@@ -44,6 +48,9 @@ export const ROLES = {
   guard: {works: false, fights: true, raids: false, mends: false, rounds: true, purse: 'war', takes: ['gold', 'metal']},
   militia: {works: false, fights: true, raids: false, mends: false, purse: 'war', takes: ['gold', 'wood'], spares: ['metal']},
   soldier: {works: false, fights: true, raids: true, mends: false, purse: 'war', takes: ['gold', 'metal']},
+  rider: {works: false, fights: true, raids: true, mends: false, rides: 'mount', purse: 'war', takes: ['gold', 'metal']},
+  pilot: {works: false, fights: true, raids: true, mends: false, rides: 'machine', purse: 'war', takes: ['gold', 'metal']},
+  escort: {works: false, fights: true, raids: true, mends: false, wards: true, purse: 'war', takes: ['gold', 'metal']},
   healer: {works: false, fights: false, raids: true, mends: true, purse: 'war'}
 } as const satisfies Record<string, Role>;
 export type JobRole = keyof typeof ROLES;
@@ -55,6 +62,12 @@ export const inArms = (r: JobRole): boolean => ROLES[r].purse === 'war';
 export const fights = (r: JobRole): boolean => ROLES[r].fights;
 /** Fights, and stays at home to do it: what guards.ts is about. */
 export const holds = (r: JobRole): boolean => fights(r) && !ROLES[r].raids;
+/** Sees somebody else of their building safe (escorts.ts). */
+export const escorts = (r: JobRole): boolean => !!(ROLES[r] as Role).wards;
+/** One of those a raid is made of: with too few of them there is none, and with all of them gone it is over. */
+export const marches = (r: JobRole): boolean => fights(r) && ROLES[r].raids && !escorts(r);
+/** What has to be made for them before they are taken on, if anything. */
+export const mounted = (r: JobRole): 'mount' | 'machine' | undefined => (ROLES[r] as Role).rides;
 /** Goes the rounds of the town. */
 export const patrols = (r: JobRole): boolean => !!(ROLES[r] as Role).rounds;
 /** Has a use for what a smith makes: not those who never cost any metal. */

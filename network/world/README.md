@@ -1944,6 +1944,23 @@ floor, with no velocity and `until` the time it stays; so a game draws it with
 equipment. Nobody's AI walks round one yet. `towns-left.test.cjs` checks it, the same
 for a player and a town's caster.
 
+**Riders, pilots and escorts.** Three jobs like the others: hired from among the townfolk,
+one place each, paid for and learnt where the unit says.
+
+* `rider` needs `rides` with a ridable that has no weapon, `pilot` one with a weapon. Nobody
+  is hired before one stands ready, and each has one of their own. They raid and fight as a
+  soldier with `rides` does, which still works and is the same thing.
+* `escort` needs `places` at a building where somebody else has a job, and rides nothing. It
+  goes with one of those, whoever is out on a raid first, and no two go with the same one
+  while another is without. It keeps `CLOSE` (2) cells off, on foot, by ways everybody
+  walks, and goes along on a raid when they go. A foe within `THREAT` (7) of them or of
+  itself is its foe, under the same rule of who is one as for everybody. It goes back when
+  it has seen them off, and never after anybody else.
+* When whoever it goes with dies, or there is no way to them, it takes another of the same
+  building. With none it goes home, and is there for the next.
+* Escorts are not counted when a raid's size is made up, and a raid is over when all but they
+  have fallen: a town sends the same raid as before, with company.
+
 **Wards.** A shot that mends may have `wards: {kind, radius, seconds, takes}`. The first
 friend it mends then has a ward left on the floor by them for `seconds` (0.25 to 30);
 one that finds nobody hurt leaves none. The ward takes what would hurt its sender or a
