@@ -1999,6 +1999,7 @@ A pack turns this on with `folk`. Without it towns feed and train their people a
   soon has nobody to pick and nothing to raise anybody with. Give a pack with raids more.
 - `folk.quiet` keeps people in while a foe is that near the door, 1 to 100 cells: nobody is
   raised there, comes out, or is taken on to work. Who was on the way has eaten and waits.
+  Whoever has no job is still called to arms there, once the town has the hands it needs.
   Without it homes go on sending people out to raiders at the door, and all the food with them.
 - `folk.wages` is how many workers' pay building, ground and war leave alone, 1 to 30, and 1
   if not said. It is there for whoever comes after a raid. A town that says it also raises no

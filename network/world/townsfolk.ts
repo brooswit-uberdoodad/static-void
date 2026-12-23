@@ -1285,9 +1285,11 @@ export function townsfolk(h: Hooks) {
     for (const w of works) {
       if (!idle.length || spoken.some(r => r.work === w.key)) continue;
       const shut = beset(t, town, here, w);
-      const jobs: Job[] = units.filter(u => !shut || u.role !== 'worker').map(u => cheap && u.role === 'worker' ? {...u, cost: least(u.cost, purse.town)} : u);
+      const jobs: Job[] = units.map(u => cheap && u.role === 'worker' ? {...u, cost: least(u.cost, purse.town)} : u);
+      // With a foe at the door nobody is taken on to work there, but the town still counts the workers it has: enough of
+      // them, and it calls to arms.
       const job = openings({jobs, stands: name => works.filter(o => o.name === name && offers(o, folk)).length, met, count,
-        workers: towns!.workers, hands: def.hands, purse}, w.name).find(j => offers(w, units.find(u => u.creature === j.creature)!));
+        workers: towns!.workers, hands: def.hands, purse}, w.name).find(j => !(shut && j.role === 'worker') && offers(w, units.find(u => u.creature === j.creature)!));
       const near = job && closest(idle.filter(f => !blocked(t, f, w.key)).map(f => ({key: f.key, ...spot(t.people.find(c => c.key === npcKey(f.key))!)})), doorOf(here, w.index), def.near);
       if (!job || !near) continue;
       const row = {key: near.key, roomId, town: town.key, work: w.key, unit: job.creature, until: 0n};
