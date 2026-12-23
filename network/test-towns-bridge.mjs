@@ -19,7 +19,8 @@ const require = createRequire(import.meta.url)
 const ts = require('typescript')
 
 const out = mkdtempSync(join(tmpdir(), 'towns-bridge-'))
-require('./world/fixtures/towns.cjs')(out, pack => { // the first room's world has distant land
+require('./world/fixtures/towns.cjs')(out, (pack, tiles) => { // the first room's world has distant land, and townsfolk with a use for all there is
+  require('./world/fixtures/homes.cjs').homely(pack, 100, true, tiles)
   pack.terrain.profile = {name: 'coast-to-summit', version: 1, seeds: [pack.seeds[0]], view: {default: 512, max: 768}}
   pack.towns.reputation = {kill: {loss: 40, gain: 20}, block: {loss: 2, gain: 1}, fade: 3, least: -320, most: 200}
 })
@@ -29,7 +30,7 @@ const errors = ts.getPreEmitDiagnostics(program)
 assert.equal(errors.length, 0, ts.formatDiagnostics(errors, {getCanonicalFileName: f => f, getCurrentDirectory: () => out, getNewLine: () => '\n'}))
 program.emit()
 const {api, client, timer, db, survey} = require('./world/test-module.cjs')(out)
-const {unpackBlocks} = require(join(out, 'check/masonry.js'))
+const {unpackBlocks} = require(join(out, 'check/masonry.js')), OTHERS = ['stone', 'ore', 'metal', 'gems', 'food']
 const {createStaticVoidSpacetimeBridge: make} =
   await import(pathToFileURL(join(overlay, 'network/client/unity-bridge-adapter.js')))
 
@@ -136,6 +137,7 @@ function same(page, why) {
     masonry.map(m => m.key + '=' + m.state).sort(), why)
   assert.deepEqual(page.stumps, api.stumpsInMyWindow(ctx).map(({object, x, z, base}) => ({object, x, z, base})), why)
   assert.deepEqual(page.towns.map(t => [t.name, t.gold, t.wood, t.missing]), api.townsInMyRoom(ctx).map(t => [t.name, t.gold, t.wood, t.missing]), why)
+  assert.deepEqual(page.towns.flatMap(t => OTHERS.map(r => [t.key, r, t[r], t['war' + r[0].toUpperCase() + r.slice(1)]])), api.storesInMyRoom(ctx).map(s => [s.town, s.resource, s.amount, s.war]), why)
   assert.deepEqual(page.towns.map(t => ({town: t.name, score: t.score, least: t.least, most: t.most})), api.myReputation(ctx), why)
   assert.deepEqual([...page.far].sort(), api.distantWorks(ctx).map(w => [w.key, JSON.stringify(JSON.parse(w.payload))]).sort(), why + ', from afar')
 }
@@ -158,6 +160,7 @@ place(ann, {x: 0, z: 0}); run(150); changed(); await settle()
 same(ann, 'far from both towns')
 assert.equal(ann.works.size, 0, 'no blueprint for a town out of sight')
 assert.equal(ann.towns.length, 2, 'but both ledgers')
+assert(ann.towns.every(t => t.metal + t.warMetal > 0) && ann.towns.some(t => t.stone || t.ore || t.gems || t.food), 'with all they have in stock: ' + JSON.stringify(ann.towns))
 assert(ann.far.size >= 3 && ann.pictures >= ann.far.size, 'and what stands of both, from afar: ' + ann.far.size)
 
 // To the first town: every work near, each blueprint once.

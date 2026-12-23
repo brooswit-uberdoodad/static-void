@@ -953,8 +953,8 @@ function subscribeDistantWorks(session: Session, current: () => boolean) {
   } catch { session.distantWorks = undefined; }
 }
 
-// Towns (network/world/townsfolk.ts): four sender-scoped views, and a fifth with
-// what the towns make of this player. A blueprint goes
+// Towns (network/world/townsfolk.ts): four sender-scoped views, a fifth with
+// what the towns make of this player, and a sixth with what they have besides gold and wood. A blueprint goes
 // to the page once while its work is near; after that only the sections in which
 // a block was placed, damaged or knocked out.
 type WorkRow = { key: string; town: string; name: string; index: number; blocks: string; full: string };
@@ -962,11 +962,13 @@ type SectionRow = { key: string; work: string; section: number; state: string };
 type StumpRow = { key: string; object: number; x: number; z: number; base: number };
 type TownRow = { key: string; name: string };
 type ReputationRow = { town: string; score: number; least: number; most: number };
+type StoreRow = { key: string; town: string; resource: string; amount: number; war: number };
 const townTables = (session: Session) => {
   const db = session.connection.db as unknown as { worksInMyWindow?: LandTable<WorkRow>; masonryInMyWindow?: LandTable<SectionRow>;
-    stumpsInMyWindow?: LandTable<StumpRow>; townsInMyRoom?: LandTable<TownRow>; myReputation?: LandTable<ReputationRow> };
+    stumpsInMyWindow?: LandTable<StumpRow>; townsInMyRoom?: LandTable<TownRow>; myReputation?: LandTable<ReputationRow>;
+    storesInMyRoom?: LandTable<StoreRow> };
   return db.worksInMyWindow && db.masonryInMyWindow && db.stumpsInMyWindow && db.townsInMyRoom
-    ? { works: db.worksInMyWindow, masonry: db.masonryInMyWindow, stumps: db.stumpsInMyWindow, towns: db.townsInMyRoom, scores: db.myReputation } : undefined;
+    ? { works: db.worksInMyWindow, masonry: db.masonryInMyWindow, stumps: db.stumpsInMyWindow, towns: db.townsInMyRoom, scores: db.myReputation, stores: db.storesInMyRoom } : undefined;
 };
 const WORK_TEXT_PER_FRAME = 60_000;
 function emitTowns(session: Session) {
@@ -999,7 +1001,11 @@ function emitTowns(session: Session) {
   }
   // What each town makes of this player, beside how it is doing.
   const scores = new Map([...tables.scores?.iter() ?? []].map(({ town, score, least, most }) => [town, { score, least, most }]));
-  const rest = { masonry, stumps: [...tables.stumps.iter()].map(({ object, x, z, base }) => ({ object, x, z, base })), towns: [...tables.towns.iter()].map(t => ({ ...t, ...scores.get(t.name) })) };
+  // And its stock, under the names StaticVoidTown gives it: metal, and warMetal for what is put by.
+  const stores = new Map<string, Record<string, number>>();
+  for (const { town, resource, amount, war } of tables.stores?.iter() ?? [])
+    stores.set(town, { ...stores.get(town), [resource]: amount, ['war' + resource[0]!.toUpperCase() + resource.slice(1)]: war });
+  const rest = { masonry, stumps: [...tables.stumps.iter()].map(({ object, x, z, base }) => ({ object, x, z, base })), towns: [...tables.towns.iter()].map(t => ({ ...t, ...stores.get(t.key), ...scores.get(t.name) })) };
   session.callbacks.onTowns?.('{"keys":' + JSON.stringify([...keys]) + ',"add":[' + add.join(',') + '],' + JSON.stringify(rest).slice(1));
   if (waiting && session.townsTimer === undefined)
     session.townsTimer = setTimeout(() => { session.townsTimer = undefined; emitTowns(session); }, 16);
@@ -1028,7 +1034,7 @@ function subscribeTowns(session: Session, current: () => boolean) {
     queued = true;
     queueMicrotask(() => { queued = false; if (current()) emitTowns(session); });
   };
-  const all = [tables.works, tables.masonry, tables.stumps, tables.towns, ...tables.scores ? [tables.scores] : []];
+  const all = [tables.works, tables.masonry, tables.stumps, tables.towns, ...tables.scores ? [tables.scores] : [], ...tables.stores ? [tables.stores] : []];
   try {
     session.towns = session.connection.subscriptionBuilder()
       .onApplied(() => {
@@ -1039,7 +1045,8 @@ function subscribeTowns(session: Session, current: () => boolean) {
       })
       .onError(() => { /* older world server: no towns */ })
       .subscribe(['SELECT * FROM works_in_my_window', 'SELECT * FROM masonry_in_my_window',
-        'SELECT * FROM stumps_in_my_window', 'SELECT * FROM towns_in_my_room', ...tables.scores ? ['SELECT * FROM my_reputation'] : []]);
+        'SELECT * FROM stumps_in_my_window', 'SELECT * FROM towns_in_my_room', ...tables.scores ? ['SELECT * FROM my_reputation'] : [],
+        ...tables.stores ? ['SELECT * FROM stores_in_my_room'] : []]);
   } catch { session.towns = undefined; }
 }
 
