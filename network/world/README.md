@@ -1803,10 +1803,15 @@ Only a town that no longer lies where it was, or whose first works lie
 otherwise, or with blocks of an object the catalog no longer has, is founded anew,
 and only that one. Members of a camp the pack no longer has are cleared away.
 
-Four sender-scoped views serve the client: `works_in_my_window` (blueprints of
+Five sender-scoped views serve the client: `works_in_my_window` (blueprints of
 what is near), `masonry_in_my_window` (a digit a block for what stands, 128 to a
-row, so a placed block sends one short row), `stumps_in_my_window`, and
-`towns_in_my_room` (each town's stock, people and open work). The bridge passes
+row, so a placed block sends one short row), `stumps_in_my_window`,
+`towns_in_my_room` (each town's gold and wood, people and open work) and
+`stores_in_my_room` (the rest of its stock, a row a resource, where towns have
+townsfolk: `StaticVoidTown.stone`, `ore`, `metal`, `gems` and `food`, and
+`warMetal` and so on for what is put by for those in arms). That last one is
+subscribed on its own: a server without it still sends the rest, and the towns
+are not `stocked`. The bridge passes
 them on with `onTowns`, a blueprint once and then only the sections that change.
 In Unity, `TownBlocks` keeps the blocks and gives the walking code the same
 columns the server has, `StreamedTowns` draws them, and
