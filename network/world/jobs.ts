@@ -100,6 +100,12 @@ export interface FolkDef {
   /** With more foes in the town or near it than its own fighters there can hold off, whoever can't fight leaves for its mine
    * or its forest, and comes back when it is clear. Without it they stay at their work and fall with it. */
   flees?: boolean;
+  /** Those without a job walk about, from one corner of a building that stands to one of another, their town's outposts and what
+   * stands round those too, until there is a job for them: they hear of it wherever they are. Without it they wait inside the gate. */
+  wanders?: boolean;
+  /** Those without a job run from a foe who comes near, before they go for a job or anywhere: to somebody of their town in arms
+   * whom they can get to, or, with nobody, wherever is farthest from it. Without it they take no notice. */
+  shelters?: boolean;
   /** An emergency: a town with nobody left raises one more even with nothing to feed them, and one with fewer than half its
    * hands takes a worker on for less than their price. Off unless a pack says so: then nobody ever comes without the food for them,
    * and a town that has lost everybody and what it kept by is gone. */

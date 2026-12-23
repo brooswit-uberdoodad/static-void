@@ -11,7 +11,7 @@
 //
 // Pure: no tables.
 import {CLEAR, open, type Other} from './bodies';
-import {findPath, type Ground, type Leg, type Node} from './nav';
+import {findPath, type Ground, type Leg, type Node, type Search} from './nav';
 import {BODY, INPUT_SCALE, STEP, cellOf, clinging, type Columns, type Walker} from './walk';
 
 type Tick = (mx: number, mz: number, act: number) => Walker;
@@ -83,4 +83,32 @@ export function clearOf(from: {x: number, z: number}, to: {x: number, z: number}
 /** The way to the nearest place that will do, wherever that is; [] for right here. cost: of a cell beyond the walk itself, Infinity for no way through. */
 export function nearest(ground: Ground, from: Node, will: (n: Node) => boolean, cost: (x: number, z: number, y: number) => number, spent?: {looked: number}): Leg[] | undefined {
   return findPath(ground, from, [from], {done: will, greed: 0, budget: 700, hands: false, extra: cost, spent});
+}
+
+/** How near somebody goes to a threat on their way from it or round it, in cells, while they have the choice. */
+export const WARY = 4;
+type Spot = {x: number, z: number};
+/** How far the nearest of them is: Infinity for none. */
+export const offFrom = (threats: readonly Spot[], p: Spot): number => threats.reduce((d, o) => Math.min(d, Math.hypot(o.x - p.x, o.z - p.z)), Infinity);
+/** What a cell costs whoever would keep off those threats, for findPath's `extra`: no way at all right by one, unless
+ * they are that near already, and the dearer the nearer up to twice as far. */
+export function dread(threats: readonly Spot[], from: Spot): (x: number, z: number) => number {
+  const near = Math.min(WARY, offFrom(threats, from) - 0.5);
+  return (x, z) => { const d = offFrom(threats, {x, z}); return d < near ? Infinity : d < WARY * 2 ? (WARY * 2 - d) * 2 : 0; };
+}
+/** The way out of danger for whoever can't face it, a person or an animal: to the nearest place `clear` cells off
+ * every threat, by a way past none of them; or, where there is no such place in reach, to the one there is that is
+ * farthest from them. [] for right here, undefined only for somebody who can't take a step. will: what else a place has to be. */
+export function refuge(ground: Ground, from: Node, threats: readonly Spot[], clear: number,
+    {will = () => true, extra, budget = 1600, ...rest}: Omit<Search, 'done'> & {will?: (n: Node) => boolean} = {}): Leg[] | undefined {
+  const fear = dread(threats, from), cost = (x: number, z: number, y: number) => fear(x, z) + (extra?.(x, z, y) ?? 0);
+  let best: Node | undefined, most = -1;
+  const look: Search = {greed: 0, ...rest, budget, extra: cost};
+  const way = findPath(ground, from, [from], {...look, done: n => {
+    const off = offFrom(threats, n);
+    if (off <= most || !will(n) || rest.taken?.(n)) return false;
+    best = n; most = off;
+    return off >= clear;
+  }});
+  return way ?? (best && findPath(ground, from, [best], look));
 }
