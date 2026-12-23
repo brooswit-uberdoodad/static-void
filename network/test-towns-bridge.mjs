@@ -131,7 +131,7 @@ async function player(name, onlineAction, {towns = true, lacks = []} = {}) {
   await settle()
   return page
 }
-function same(page, why, stocked = true) {
+function same(page, why, {stocked = true, scored = true} = {}) {
   const {ctx} = page.conn, works = api.worksInMyWindow(ctx), masonry = api.masonryInMyWindow(ctx)
   assert.deepEqual([...page.works.keys()].sort(), works.map(w => w.key).sort(), why)
   for (const w of works) assert.deepEqual([JSON.parse(page.works.get(w.key).blocks), page.works.get(w.key).full], [JSON.parse(w.blocks), w.full], why)
@@ -141,7 +141,8 @@ function same(page, why, stocked = true) {
   assert.deepEqual(page.towns.map(t => [t.name, t.gold, t.wood, t.missing]), api.townsInMyRoom(ctx).map(t => [t.name, t.gold, t.wood, t.missing]), why)
   assert(page.towns.every(t => !!t.stocked === stocked), why)
   assert.deepEqual(page.towns.filter(t => t.stocked).flatMap(t => OTHERS.map(r => [t.key, r, t[r], t['war' + r[0].toUpperCase() + r.slice(1)]])), (stocked ? api.storesInMyRoom(ctx) : []).map(s => [s.town, s.resource, s.amount, s.war]), why)
-  assert.deepEqual(page.towns.map(t => ({town: t.name, score: t.score, least: t.least, most: t.most})), api.myReputation(ctx), why)
+  assert(page.towns.every(t => 'score' in t === scored && 'least' in t === scored && 'most' in t === scored), why)
+  assert.deepEqual(page.towns.filter(t => 'score' in t).map(t => ({town: t.name, score: t.score, least: t.least, most: t.most})), scored ? api.myReputation(ctx) : [], why)
   assert.deepEqual([...page.far].sort(), api.distantWorks(ctx).map(w => [w.key, JSON.stringify(JSON.parse(w.payload))]).sort(), why + ', from afar')
 }
 
@@ -193,21 +194,26 @@ const plain = await player('P', 'join', {towns: false})
 assert(!subscriptions.some(s => s.name === 'P' && s.sql.some(q => q.includes('works'))), 'no town subscription without onTowns or onDistantWorks')
 assert.deepEqual([ann.errors, bob.errors, plain.errors], [[], [], []])
 
-// A page built with the view of their stock, on a server that hasn't got it: the towns, their blocks and the
-// scores come as ever, and of their stock it is told nothing, not that there is none.
-const old = await player('O', 'join', {lacks: ['stores_in_my_room']})
-assert.equal(typeof old.conn.db.storesInMyRoom?.iter, 'function', 'it has a table for it all the same')
-assert.deepEqual(subscriptions.filter(s => s.name === 'O' && s.refused).map(s => s.sql), [['SELECT * FROM stores_in_my_room']], 'only that is refused')
-place(old); changed(); await settle(); same(old, 'on an older server', false)
-assert(old.works.size > 1 && old.sections > 0 && old.towns.length === 2, 'the towns and their blocks are there')
-assert(old.towns.every(t => OTHERS.every(r => !(r in t))), 'nothing said of their stock')
-const seen = old.sections
-for (let i = 0; i < 30 && old.sections === seen; i++) { run(10); changed(); await settle(); same(old, 'while they build, on an older server', false); same(bob, 'and on this one') }
-assert(old.sections > seen, 'and go on being built')
-assert.deepEqual(old.errors, [], 'no error, and still there')
-old.bridge.disconnect('O'); changed(); await settle()
+// A page built with the views of their stock and of the scores, on a server that hasn't got one of them, or either:
+// the towns, their blocks and the other come as ever, and of what is missing it is told nothing, not that there is none.
 const ears = p => ['worksInMyWindow', 'masonryInMyWindow', 'stumpsInMyWindow', 'townsInMyRoom', 'myReputation', 'storesInMyRoom'].map(t => p.conn.db[t].ears.size)
-assert.deepEqual(ears(old), [0, 0, 0, 0, 0, 0], 'nobody is left listening')
+for (const [name, lacks] of [['O', ['stores_in_my_room']], ['Q', ['my_reputation']], ['R', ['my_reputation', 'stores_in_my_room']]]) {
+  const old = await player(name, 'join', {lacks}), has = {stocked: !lacks.includes('stores_in_my_room'), scored: !lacks.includes('my_reputation')}
+  const why = ', on a server without ' + lacks.join(' and ')
+  for (const table of ['myReputation', 'storesInMyRoom']) assert.equal(typeof old.conn.db[table]?.iter, 'function', 'it has a table for each all the same')
+  assert.deepEqual(subscriptions.filter(s => s.name === name && s.refused).map(s => s.sql), lacks.map(view => ['SELECT * FROM ' + view]), 'only that is refused' + why)
+  db.reputation.insert({key: 'alpha/ember/player:' + name, roomId: 'alpha', faction: 'ember', who: 'player:' + name, score: -40, at: clock})
+  place(old); changed(); await settle(); same(old, 'there' + why, has)
+  assert(old.works.size > 1 && old.sections > 0 && old.towns.length === 2, 'the towns and their blocks are there' + why)
+  if (!has.stocked) assert(old.towns.every(t => OTHERS.every(r => !(r in t))), 'nothing said of their stock' + why)
+  if (has.scored) assert(old.towns.some(t => t.score < 0), 'and who is angry' + why)
+  const seen = old.sections
+  for (let i = 0; i < 30 && old.sections === seen; i++) { run(10); changed(); await settle(); same(old, 'while they build' + why, has); same(bob, 'and on this one') }
+  assert(old.sections > seen, 'and go on being built' + why)
+  assert.deepEqual(old.errors, [], 'no error, and still there' + why)
+  old.bridge.disconnect(name); changed(); await settle()
+  assert.deepEqual(ears(old), [0, 0, 0, 0, 0, 0], 'nobody is left listening' + why)
+}
 assert(ears(ann).every(n => n === 1), 'one ear for each')
 
 const last = ann.frames, lastPictures = ann.pictures
@@ -216,5 +222,5 @@ assert.deepEqual([ann.frames, ann.pictures], [last, lastPictures], 'silent after
 assert.deepEqual(ears(ann), [0, 0, 0, 0, 0, 0], 'and nobody listening, to their stock either')
 rmSync(out, {recursive: true, force: true})
 console.log('towns bridge: ' + ann.blueprints + ' blueprints once each and ' + ann.sections + ' sections in ' + ann.frames + ' frames, the largest ' +
-  Math.round(ann.most / 1000) + ' KB; ' + ann.pictures + ' pictures of ' + ann.far.size + ' works from afar, ' + ann.widest + ' bytes at most in a frame; two pages agree with the server, and one on a server without their stock')
+  Math.round(ann.most / 1000) + ' KB; ' + ann.pictures + ' pictures of ' + ann.far.size + ' works from afar, ' + ann.widest + ' bytes at most in a frame; two pages agree with the server, and so do those on servers without their stock, the scores or both')
 process.exit(0)

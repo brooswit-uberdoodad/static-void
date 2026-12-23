@@ -1570,7 +1570,8 @@ arithmetic, `reputation` (private) the scores.
 
 `my_reputation` gives each player their own scores and how far one goes: `{town, score,
 least, most}`, empty in a game without them. The bridge puts them on each town's row
-(`StaticVoidTown.score`, `least`, `most`).
+(`StaticVoidTown.score`, `least`, `most`), and subscribes to them on their own: a server
+without them still sends the towns, which are not `Scored`.
 
 Soldiers are trained by `share`, whichever buildings they come from: none is
 begun while the town has a whole share more of that kind than of the one it is

@@ -127,8 +127,7 @@ type Session = {
   townsTimer?: ReturnType<typeof setTimeout>;
   townsQueued?: boolean;
   stopTowns?: () => void;
-  stores?: SubscriptionHandle;
-  stopStores?: () => void;
+  townsLater?: { handle?: SubscriptionHandle; stop?: () => void }[];
   stopWindow?: () => void;
   callbacks: UnityCallbacks;
   watched?: boolean;
@@ -1017,15 +1016,14 @@ function emitTowns(session: Session) {
 
 function unsubscribeTowns(session?: Session) {
   if (!session) return;
-  session.stopStores?.();
-  session.stopStores = undefined;
   session.stopTowns?.();
   session.stopTowns = undefined;
   if (session.townsTimer !== undefined) clearTimeout(session.townsTimer);
   session.townsTimer = undefined;
   session.worksSent = undefined;
-  const handles = [session.stores, session.towns];
-  session.stores = session.towns = undefined;
+  for (const { stop } of session.townsLater ?? []) stop?.();
+  const handles = [...(session.townsLater ?? []).map(l => l.handle), session.towns];
+  session.townsLater = session.towns = undefined;
   for (const handle of handles) try { if (handle && !handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
 }
 
@@ -1036,24 +1034,24 @@ const townsChanged = (session: Session, current: () => boolean) => () => {
   queueMicrotask(() => { session.townsQueued = false; if (current() && session.stopTowns) emitTowns(session); });
 };
 
-// What towns have besides gold and wood came later. The generated client has a table for every view it was built
-// with, whatever the server has, so this is on its own: a world server without it fails only this query set, and
-// the towns and their blocks still come.
-function subscribeStores(session: Session, current: () => boolean) {
-  const table = townTables(session)?.stores;
+// What a town makes of this player, and what it has besides gold and wood, came later. The generated client has a
+// table for every view it was built with, whatever the server has, so each of these is on its own: a world server
+// without it fails only that query set, and the towns, their blocks and the other still come.
+function subscribeLater(session: Session, current: () => boolean, table: LandTable<unknown> | undefined, view: string) {
   if (!session.towns || !table) return;
-  const changed = townsChanged(session, current);
+  const changed = townsChanged(session, current), later: { handle?: SubscriptionHandle; stop?: () => void } = {};
+  (session.townsLater ??= []).push(later);
   try {
-    session.stores = session.connection.subscriptionBuilder()
+    later.handle = session.connection.subscriptionBuilder()
       .onApplied(() => {
-        if (!current() || session.stopStores) return;
+        if (!current() || later.stop || !session.townsLater?.includes(later)) return;
         table.onInsert(changed); table.onDelete(changed);
-        session.stopStores = () => { table.removeOnInsert(changed); table.removeOnDelete(changed); };
+        later.stop = () => { table.removeOnInsert(changed); table.removeOnDelete(changed); };
         changed();
       })
       .onError(() => { /* older world server: nothing said of it */ })
-      .subscribe(['SELECT * FROM stores_in_my_room']);
-  } catch { session.stores = undefined; }
+      .subscribe(['SELECT * FROM ' + view]);
+  } catch { later.handle = undefined; }
 }
 
 // Only for a game that shows towns (onTowns), on its own subscription.
@@ -1062,7 +1060,7 @@ function subscribeTowns(session: Session, current: () => boolean) {
   const tables = townTables(session);
   if (!session.callbacks.onTowns || !tables) return;
   const changed = townsChanged(session, current);
-  const all = [tables.works, tables.masonry, tables.stumps, tables.towns, ...tables.scores ? [tables.scores] : []];
+  const all = [tables.works, tables.masonry, tables.stumps, tables.towns];
   try {
     session.towns = session.connection.subscriptionBuilder()
       .onApplied(() => {
@@ -1073,9 +1071,10 @@ function subscribeTowns(session: Session, current: () => boolean) {
       })
       .onError(() => { /* older world server: no towns */ })
       .subscribe(['SELECT * FROM works_in_my_window', 'SELECT * FROM masonry_in_my_window',
-        'SELECT * FROM stumps_in_my_window', 'SELECT * FROM towns_in_my_room', ...tables.scores ? ['SELECT * FROM my_reputation'] : []]);
+        'SELECT * FROM stumps_in_my_window', 'SELECT * FROM towns_in_my_room']);
   } catch { session.towns = undefined; }
-  subscribeStores(session, current);
+  subscribeLater(session, current, tables.scores, 'my_reputation');
+  subscribeLater(session, current, tables.stores, 'stores_in_my_room');
 }
 
 // Only for a game that shows blocks (onBlocks), on its own subscription.
