@@ -13,7 +13,7 @@
 // floor object on each cell that no object or void fills. The first storey's
 // slabs lie in the levelled ground, their tops level with it.
 import {collapse, type WfcTile} from './wfc';
-import {expandTile, variants, type TileDef, type Tileset, type Variant} from './building';
+import {expandTile, variants, type ObjectCell, type TileDef, type Tileset, type Variant} from './building';
 import {mix} from './terrain';
 import {BODY, climbFaces} from './walk';
 
@@ -123,7 +123,9 @@ export function checkTower(name: string, set: Tileset, width: number, depth: num
   for (const v of variants(set)) for (const o of v.payload.objects) {
     const s = shapeOf(o.id);
     if (!s) fail('tile ' + v.payload.name + ' uses object ' + o.id + ', which has no shape');
-    if (s!.shape === 'block' && (o.y ?? 0) + s!.height > set.storeyHeight!) fail('tile ' + v.payload.name + ' has a block taller than its storey');
+    if (o.under && (shapeOf(o.under)?.shape !== 'block' || shapeOf(o.under)!.height !== 1)) fail('tile ' + v.payload.name + ' needs a block one cube tall under ' + o.id);
+    if (!Number.isInteger(o.tall ?? 1) || (o.tall ?? 1) < 1) fail('tile ' + v.payload.name + ' has a stack of no height');
+    if (s!.shape === 'block' && (o.y ?? 0) + (o.tall ?? 1) * s!.height > set.storeyHeight!) fail('tile ' + v.payload.name + ' has a block taller than its storey');
   }
   for (const t of set.tiles) { const why = clash(set, t, shapeOf); if (why) fail(why); }
 }
@@ -144,6 +146,15 @@ export function clash(set: Tileset, t: TileDef, shapeOf: ShapeOf): string | unde
   return undefined;
 }
 
+/** What a drawn object stands for, cube by cube: a stack `tall` high with the block `under` filling
+ * whatever is below it (building.ts LegendEntry). */
+export function stacked(o: ObjectCell, height: number): (ObjectCell & {y: number})[] {
+  const {tall = 1, under, ...one} = o, y = o.y ?? 0, out: (ObjectCell & {y: number})[] = [];
+  if (under) for (let h = 0; h < y; h++) out.push({id: under, x: o.x, z: o.z, turns: 0, y: h});
+  for (let h = 0; h < tall; h++) out.push({...one, y: y + h * height});
+  return out;
+}
+
 // Open cells on one storey, in building space: no block standing in the
 // walker's way (from the floor to two cubes up), no beam too low to walk under
 // and not a void.
@@ -153,8 +164,8 @@ function openCells(grid: WfcTile<Variant>[], width: number, depth: number, size:
   const open = new Uint8Array(w * d).fill(1);
   grid.forEach((tile, i) => {
     const tx = i % width, tz = (i - tx) / width;
-    for (const o of tile.payload.objects)
-      if (shuts(shapeOf(o.id)!, o.y ?? 0)) open[(tz * size + o.z) * w + tx * size + o.x] = 0;
+    for (const p of tile.payload.objects) for (const o of stacked(p, shapeOf(p.id)!.height))
+      if (shuts(shapeOf(o.id)!, o.y)) open[(tz * size + o.z) * w + tx * size + o.x] = 0;
     for (const v of tile.payload.void) open[(tz * size + v.z) * w + tx * size + v.x] = 0;
   });
   return open;
@@ -242,8 +253,8 @@ export function towerLayout(set: Tileset, width: number, depth: number, storeys:
       const filled = new Uint8Array(w * d);
       grid.forEach((tile, i) => {
         const tx = i % width, tz = (i - tx) / width;
-        for (const o of tile.payload.objects) {
-          const x = tx * size + o.x, z = tz * size + o.z, y = o.y ?? 0;
+        for (const p of tile.payload.objects) for (const o of stacked(p, shapeOf(p.id)!.height)) {
+          const x = tx * size + o.x, z = tz * size + o.z, y = o.y;
           cubes.push({id: o.id, x, y: base + y, z, turns: o.turns & 3});
           if (y === 0) filled[z * w + x] = 1;
         }

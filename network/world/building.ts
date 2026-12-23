@@ -24,7 +24,7 @@ export interface TileDef {
 // What a legend character puts on its cell: an object, a void (no floor), or
 // nothing (absent from the legend, or null).
 // tall (a stack of that many, one on the other) and under (the block filling
-// the cubes below its y) are for mason.ts only.
+// the cubes below its y) are for towers and mason.ts only.
 export type LegendEntry = {id: number, y?: number, turns?: number, tall?: number, under?: number} | {void: true} | null;
 export interface Tileset {
   tileSize: number;

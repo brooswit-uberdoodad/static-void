@@ -1062,7 +1062,10 @@ where you arrive. That guarantees a walking route from the entrance to the top.
   `stairs: {foot, head}` and a `legend`. A tile may be drawn as `rows`
   (north row first), one character per cell: a legend entry names an object
   and its height `y` in the storey (`{"id":603,"y":1}`), `{"void":true}` leaves
-  the cell open with no floor (a stairwell), and `.` is open floor. The stair
+  the cell open with no floor (a stairwell), and `.` is open floor. `"tall":4`
+  makes a stack of four, and `"under":700` fills the cubes below its `y` with that
+  block, as in the towns' rooms, so a wall of single blocks can have its ledge
+  halfway up. The stair
   foot is entered from its south side and climbs north; the stair head sits
   on the same tile one storey up and leads out north.
 * Catalog objects for towers carry `shape`: `block` (fills `height` cubes),
