@@ -50,6 +50,16 @@ void StaticVoidSession_Swing(const char *name, unsigned int seq, int ax, int az,
 }
 int swing_count(void) { return swings; }
 unsigned int swing_sequence(void) { return swing_seq; }
+static int mounts, dismounts, mounted_s1;
+static unsigned int mount_seq, dismount_seq;
+void StaticVoidSession_Mount(const char *name, unsigned int seq, const char *ridable) {
+    mounts++; mount_seq = seq; mounted_s1 = ridable[0] == 's' && ridable[1] == '1' && !ridable[2];
+}
+void StaticVoidSession_Dismount(const char *name, unsigned int seq) { dismounts++; dismount_seq = seq; }
+int mount_count(void) { return mounted_s1 ? mounts : -1; }
+unsigned int mount_sequence(void) { return mount_seq; }
+int dismount_count(void) { return dismounts; }
+unsigned int dismount_sequence(void) { return dismount_seq; }
 int swing_x(void) { return sx; }
 int swing_z(void) { return sz; }
 int swing_strafe(void) { return sstrafe; }

@@ -38,6 +38,7 @@ mergeInto(LibraryManager.library, {
           onSprint: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnSprint', JSON.stringify(frame || {})); },
           onWallrun: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnWallrun', JSON.stringify(frame || {})); },
           onFeather: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnFeather', JSON.stringify(frame || {})); },
+          onRidables: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnRidables', JSON.stringify(frame || {})); },
           onLand: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnLand', String(frame)); },
           onDistantWorks: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnDistantWorks', String(frame)); },
           onTowns: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnTowns', String(frame)); },
@@ -134,6 +135,14 @@ mergeInto(LibraryManager.library, {
   StaticVoidSession_Shoot: function (gameObjectPtr, sequence, ax, ay, az) {
     var adapter = globalThis.StaticVoidSpacetimeBridge;
     if (adapter && typeof adapter.shootIntent === 'function') adapter.shootIntent(UTF8ToString(gameObjectPtr), sequence >>> 0, ax | 0, ay | 0, az | 0);
+  },
+  StaticVoidSession_Mount: function (gameObjectPtr, sequence, ridablePtr) {
+    var adapter = globalThis.StaticVoidSpacetimeBridge;
+    if (adapter && typeof adapter.mountIntent === 'function') adapter.mountIntent(UTF8ToString(gameObjectPtr), sequence >>> 0, UTF8ToString(ridablePtr));
+  },
+  StaticVoidSession_Dismount: function (gameObjectPtr, sequence) {
+    var adapter = globalThis.StaticVoidSpacetimeBridge;
+    if (adapter && typeof adapter.dismountIntent === 'function') adapter.dismountIntent(UTF8ToString(gameObjectPtr), sequence >>> 0);
   },
   StaticVoidSession_Bash: function (gameObjectPtr, sequence, ax, az) {
     var adapter = globalThis.StaticVoidSpacetimeBridge;
