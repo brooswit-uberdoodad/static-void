@@ -1,0 +1,184 @@
+// Somebody of a town's with a skill, on ways that take it (leaps.ts), through the
+// module's own turns: what they plan is what they then do, tick by tick, by walk.ts.
+// On a course of stone blocks in place of a town's hall, with a foe at the far end:
+//   1. every kind of leap, by whoever has the skill; whoever has none never sets out;
+//   2. their weapon away while they are on it, and in hand and used after;
+//   3. somebody in the way, or no place left to land: they stay up and go on to something else,
+//      looking no more than they may, and go as soon as they can.
+//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-leaps.test.cjs
+'use strict'
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const ts = require('typescript')
+const said = [], SECONDS = 4
+
+const out = fs.mkdtempSync(path.join(os.tmpdir(), 'towns-leaps-'))
+require('./fixtures/towns.cjs')(out, pack => {
+  const t = pack.towns
+  t.order = ['hall', 'farm', 'barracks']
+  t.start = {gold: 9000, wood: 9000, built: 9, workers: 2}; t.workers = 2; t.raid = {size: 20, first: 3600, for: 60}
+  for (const town of t.towns) for (const u of town.units) { u.health = 40; if (u.role === 'soldier') { u.cost = {gold: 1}; u.seconds = 1 } }
+  // The one with the skill, and otherwise the same as the one without.
+  for (const town of t.towns) { const [, plain] = town.units; town.units[2] = {...plain, creature: town.name + '-archer', share: 1, skills: {wallrun: SECONDS}} }
+}, rules => rules + '\nexport const wallrun = {walljump: {}};\n')
+ts.createProgram(['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'leaps', 'masonry', 'towns', 'bodies'].map(f => out + '/src/' + f + '.ts'),
+  {strict: true, skipLibCheck: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, outDir: out + '/check'}).emit()
+const {api, client, timer, db} = require('./test-module.cjs')(out), {packBlocks, unpackBlocks, SECTION} = require(out + '/check/masonry.js')
+const a = client({name: 'A', isEqual(o) { return o === this }, toHexString() { return 'c0ffeeA' }})
+let clock = 1_000_000n, ticks = 0
+const stamp = () => { a.timestamp.microsSinceUnixEpoch = clock }
+stamp(); api.joinRoom(a, {roomId: 'alpha', intent: 'host'})
+const npc = f => db.npc.key.find(f.key), body = f => db.npcBody.key.find(f.key), folkOf = f => db.folk.key.find(f.key)
+const folk = (n, kind) => [...db.folk.iter()].filter(f => f.unit === n + '-' + kind && npc(f)?.health)
+const run = (seconds, done = () => false) => {
+  let i = 0
+  for (; i < seconds * 20 && !done(); i++) {
+    clock += 50_000n; stamp()
+    if (++ticks % 2 === 0) api.campTurn(timer(clock), {clock: db.campClock.roomId.find('alpha')})
+    const attack = db.attackClock.roomId.find('alpha'); if (attack) api.attackTurn(timer(clock), {clock: attack})
+    const shot = db.shotClock.roomId.find('alpha'); if (shot) api.shotTurn(timer(clock), {clock: shot})
+  }
+  return i / 20
+}
+const stand = at => {
+  const x = Math.round(at.x), z = Math.round(at.z)
+  db.player.identity.update({...db.player.identity.find(a.sender), x, z}); db.explorer.identity.update({...db.explorer.identity.find(a.sender), x, z})
+  db.motion.identity.update({...db.motion.identity.find(a.sender), y: 0, vy: 0, crouch: false, grip: 0, ...at})
+}
+run(1)
+db.town.key.update({...db.town.key.find('alpha/ember'), warGold: 9000, warWood: 9000})
+for (let i = 0; i < 90 && !(folk('ember', 'fighter').length && folk('ember', 'archer').length && folk('tide', 'worker').length); i++) run(1)
+const [plain] = folk('ember', 'fighter'), [skilled] = folk('ember', 'archer'), [foe] = folk('tide', 'worker')
+assert.ok(plain && skilled && foe, 'one of each: ' + [...db.folk.iter()].map(f => f.unit))
+const hall = [...db.townWork.iter()].find(w => w.town === 'alpha/ember' && w.name === 'hall'), plan = db.townPlan.key.find(hall.key)
+const was = unpackBlocks(plan.blocks), base = Math.min(...was.map(b => b.y)), X = Math.min(...was.map(b => b.x)), Z = Math.min(...was.map(b => b.z))
+
+const NEVER = 9_000_000_000_000n, at = (i, j, y) => ({x: X + i, z: Z + j, y: base + y})
+for (const t of [...db.town.iter()]) db.town.key.update({...t, nextAt: NEVER, raidAt: NEVER})
+const freeze = () => { for (const f of [...db.folk.iter()]) { if (db.route.key.find(f.key)) db.route.key.delete(f.key); db.folk.key.update({...f, nextAt: NEVER, job: '', at: '', foe: '', shun: '', leg: 0, climbing: false}) } }
+const put = (f, p, change = {}) => {
+  db.npcBody.key.update({...body(f), ...p, vy: 0, crouch: false, grip: 0, downUntil: 0n, readyAt: 0n, wallran: 0, pace: 0, way: 0})
+  db.npc.key.update({...npc(f), x: Math.round(p.x), z: Math.round(p.z), health: 40})
+  db.folk.key.update({...folkOf(f), tries: 0, legAt: clock, ...change})
+}
+// The hall's ground, laid out anew: rows from the far side (+z) to the near one, a digit how many
+// blocks stand in that cell, L one with rungs up its near side, and nothing else about.
+let laid = 0
+function course(text) {
+  const rows = text.trim().split('\n').map(r => r.trim()).reverse(), blocks = []
+  rows.forEach((r, j) => [...r].forEach((c, i) => {
+    const high = c === 'L' ? 9 : parseInt(c, 36)
+    for (let y = 0; y < high; y++) blocks.push({id: c === 'L' ? 704 : 700, ...at(i, j, y), turns: 0})
+  }))
+  const row = db.townWork.key.find(hall.key), full = blocks.map(() => '3').join('')
+  for (const b of [...db.townBlocks.iter()]) if (b.work === hall.key) db.townBlocks.key.delete(b.key)
+  for (let s = 0; s * SECTION < blocks.length; s++) db.townBlocks.insert({key: hall.key + '/' + s, roomId: 'alpha', work: hall.key, section: s, state: full.slice(s * SECTION, (s + 1) * SECTION)})
+  db.townPlan.key.update({...db.townPlan.key.find(hall.key), blocks: packBlocks(blocks), full})
+  db.townWork.key.update({...row, total: blocks.length, missing: 0, hurt: 0, stamp: row.stamp + 1_000_000_000n + BigInt(++laid)})
+  freeze()
+}
+const show = o => JSON.stringify(o, (_, v) => typeof v === 'bigint' ? '' + v : v)
+/** From one place at a foe on another, until they have hit them: what they did on the way.
+ * near: with a player in sight they take ten looks a second and otherwise one, each worth as long a walk. */
+function after(who, from, to, seconds, {near = true, each} = {}) {
+  put(foe, to); put(who, from, {nextAt: clock}); stand(near ? {x: X + 40, z: Z + 40} : {x: 900, z: 900})
+  for (const t of ['wallrun', 'walljump', 'rush']) if (db[t].key.find(npc(who).key)) db[t].key.delete(npc(who).key)
+  const seen = {hit: 0, leaps: [], ran: 0, low: from.y, routes: 0, off: 0}
+  let last = {...body(who)}, way = '', flying = false
+  seen.time = run(seconds, () => {
+    const b = {...body(who)}, f = folkOf(who), legs = JSON.parse(db.route.key.find(f.key)?.legs ?? '[]')
+    assert.ok(Math.hypot(b.x - last.x, b.z - last.z) < 7 && Math.abs(b.y - last.y) < 9, 'on their own feet: ' + show([last, b]))
+    if (legs.length && '' + legs !== way) { way = '' + legs; seen.routes++; for (const m of legs) if (/^leap/.test(m)) seen.leaps.push(m) }
+    const air = !!(b.vy || b.grip), leaping = /^leap/.test(legs[4 * f.leg + 3])
+    if (air && leaping) {
+      assert.ok(f.climbing, 'both hands free on the way: ' + show(b))
+      if (!flying) seen.off++
+    }
+    if (npc(foe).health < 40) { seen.hit = 40 - npc(foe).health; assert.ok(!f.climbing && !air, 'by what is in their hands again') }
+    flying = air
+    seen.ran = Math.max(seen.ran, [...db.wallrun.iter()].find(r => r.key.endsWith(f.key))?.used ?? 0)
+    seen.low = Math.min(seen.low, b.y); last = b
+    each?.(b, f, seen)
+    return seen.hit
+  })
+  return {...seen, end: {x: last.x - X, z: last.z - Z, y: last.y - base}}
+}
+const pad = rows => rows.map(r => r.padEnd(24, '0')).join('\n')
+
+// ---- 1 and 2. Every kind ----
+const ways = [
+  ['over a gap', ['555000555', '555000555', '555000555'], at(0, 1, 5), at(8, 1, 5), /^leap 0 0$/, 0],
+  ['along a wall', ['aaaaaaaaaaaa', '555000000555', '555000000555'], at(0, 1, 5), at(11, 1, 5), /^leap \d+ -1$/, 1],
+  ['up by the hands', ['000333', '000333', '000333'], at(0, 1, 0), at(5, 1, 3), /^leap 4 0$/, 0],
+  ['up a wall', ['000444', '000444', '000444'], at(0, 1, 0), at(5, 1, 4), /^leap 12 0$/, 1],
+  ['up a wall and up off it', ['000666', '000666', '000666'], at(0, 1, 0), at(5, 1, 6), /^leap 12 0 up$/, 1],
+  ['down a wall and out off it', ['fffffff', '8880000', '0000000', '0000000', '0000000', '0003330'], at(0, 4, 8), at(5, 0, 3), /^leap 8 0 (soon|low) 2$/, 1],
+  ['off a ladder', ['999000999', '999000999', '999000999', '4L4000000', '444000000', '444000000'], at(1, 0, 4), at(8, 4, 9), /^leap 0 0$/, 0]]
+for (const [what, rows, from, to, leap, runs] of ways) {
+  for (const near of [true, false]) {
+    course(pad(rows))
+    const did = after(skilled, from, to, 25, {near})
+    assert.ok(did.hit, what + ', and at them: ' + show(did))
+    assert.ok(did.leaps.length === 1 && leap.test(did.leaps[0]) && did.routes === 1 && did.low > Math.min(from.y, to.y) - 2.5, what + ': ' + show(did))
+    assert.equal(did.ran > 0, !!runs, what + (runs ? ' takes' : ' takes none') + ' of their wallrun: ' + did.ran)
+    if (near) said.push(what + ' and at a foe in ' + did.time + ' s')
+  }
+  course(pad(rows))
+  const not = after(plain, from, to, 25)
+  assert.ok(!not.hit && !not.leaps.length && !not.ran && !not.off, what + ' without the skill: ' + show(not))
+}
+// With a way on foot that is no longer worth it they take that.
+course(pad(['555555555', '555000555', '555000555', '000000000']))
+const foot = after(skilled, at(2, 2, 5), at(6, 2, 5), 25)
+assert.ok(foot.hit && !foot.leaps.length, 'on foot where that is as good: ' + show(foot))
+
+// ---- 3. In the way, and no place to land ----
+// One lane, so that there is no other place to come down on beside it, too high to run up to from below.
+const gap = pad(['000000000', '999000999', '000000000'])
+{
+  // A player where they come down, for a while.
+  course(gap)
+  let since = 0
+  const did = after(skilled, at(0, 1, 9), at(8, 1, 9), 25, {each: (b, f, seen) => {
+    if (!since) { since = clock; stand(at(6, 1, 9)) }
+    if (clock - since > 2_500_000n) stand({x: X + 40, z: Z + 40}); else assert.ok(!seen.off && b.y === base + 9, 'they wait for room: ' + show(b))
+  }})
+  assert.ok(did.hit && did.off === 1, 'and go once there is some: ' + show(did))
+  said.push('waits for somebody where they land')
+}
+{
+  // Somebody on the way of it, though not where it starts or ends: under a wallrun up over them.
+  course(pad(['000000666', '000000666', '000000666']))
+  let since = 0
+  const did = after(skilled, at(0, 1, 0), at(8, 1, 6), 25, {each: (b, f, seen) => {
+    if (!since) { since = clock; stand(at(5, 1, 1.4)) }
+    if (clock - since > 4_000_000n) stand({x: X + 40, z: Z + 40}); else { const o = at(5, 1, 1.4); stand(o); assert.ok(Math.hypot(b.x - o.x, b.z - o.z) >= 0.59 || b.y >= base + 3.1, 'not through them: ' + show(b)) }
+  }})
+  assert.ok(did.hit, 'and up once there is room, or beside them: ' + show(did))
+  said.push('nobody runs up through somebody')
+}
+for (const near of [true, false]) {
+  // For good: they give it up, and it is no loop.
+  course(gap); let tries = 0
+  const did = after(skilled, at(0, 1, 9), at(8, 1, 9), 40, {near, each: (b, f, seen) => { stand(at(6, 1, 9)); tries = f.tries }})
+  assert.ok(!did.off && did.leaps.length <= 4, 'nobody jumps into somebody, and they give it up: ' + show(did))
+  said.push('given up after ' + did.leaps.length + ' looks in 40 s'); if (!near) break
+}
+{
+  // The far side goes while they are on their way to the edge.
+  course(gap); let gone = false
+  const did = after(skilled, at(0, 1, 9), at(8, 1, 9), 25, {each: (b, f) => {
+    if (gone || f.leg < 1) return
+    gone = true; const row = db.townWork.key.find(hall.key), blocks = unpackBlocks(db.townPlan.key.find(hall.key).blocks)
+    for (let s = 0; s * SECTION < blocks.length; s++) {
+      const old = db.townBlocks.key.find(hall.key + '/' + s)
+      db.townBlocks.key.update({...old, state: [...old.state].map((c, k) => { const b = blocks[s * SECTION + k]; return b.x === X + 6 && b.y >= base + 1 ? '0' : c }).join('')})
+    }
+    db.townWork.key.update({...row, stamp: row.stamp + 1n})
+  }})
+  assert.ok(gone && did.off <= 1, 'nobody goes on by a way that is gone: ' + show(did))
+  said.push('with the far edge gone: ' + show({leaps: did.leaps, off: did.off, hit: did.hit}))
+}
+console.log('PASS ' + said.join('; '))

@@ -1103,6 +1103,52 @@ path into one tick's input for `walk.ts`, the same a player sends. It never
 moves anybody, so a path that no longer holds leaves a walker short of its next
 step, not inside a wall.
 
+**Ways that take a skill** (`leaps.ts`). Where a way on foot ends, `findPath` can also ask for
+*leaps*: a jump toward another cell with some keys held, which is how a body hangs, pulls itself up,
+runs along or up a wall and leaps off one. A leap is only a way if it was tried out: the walker is
+taken through it tick by tick with `walk.ts` `move`, its own skills, the ground as it stands and its
+hands empty, and has to end standing on the cell it was for. So nothing in it states how far or how high
+anybody gets; what is plainly out of reach is told by the same ticks taken once over open air (`gauge`).
+
+| Leap | What the walker does |
+| --- | --- |
+| over, or up onto a ledge | jumps, or runs and jumps; catches the edge and pulls up where it must (`hang`) |
+| along a wall | keeps to it on the left or right with the run key held (`wallrun`) |
+| up off a wall | lets go of the run key at the top of a *run* on it, as often as the time lasts |
+| out from a wall | slides down it, then lets go and is thrown straight out to a ledge across |
+
+* **Who.** `Leaper` is made of a character's own skills. Whoever has no `wallrun` gets none, and their
+  ways, and what it takes to find them, are what they were. The two leaps off a wall are also there only
+  in a world whose rules have `wallrun.walljump`.
+* **What is left.** A place come to with less of the time in the air left is another arrival than the
+  same place with all of it (`used`), and is kept if it was cheaper; one that is worse in both is
+  dropped, and there are never over 8 to a place. By `walk.ts` whoever stands on firm ground has all of
+  it back, so today the two nearly always come to the same.
+* **What it costs**, in cells walked: the time it takes, 4 more for the hands and the stop, 1 for each
+  second of the skill, half for each cube over 3 there is to fall, and what the landing would do by the
+  world's own `fall` (forty for each health, and never one that kills). So a way on foot stays the way
+  where it is no longer than that.
+* **What it takes to find.** At most 30 are tried in one turn of a room's towns, everybody together, each
+  counted as 40 places looked at; what came of one is remembered for half a minute.
+* **Several at once.** Somebody with the skill begins to look only in a turn where fewer than 1500 places
+  have been looked at, and goes first in the next one otherwise, in the order they came. Weighing a gate
+  against a wall looks at 6000 at most. Without a way by then they go on foot for the next half minute.
+* **From where.** Every one starts and ends standing: up a ladder first and then off the top of it, never
+  straight off a rung or a held edge.
+* **Walking it.** `steer` gives the same keys the trial had, one tick at a time, by where the walker is.
+  Somebody in the way of it, or of where it lands, is waited for at the start. A walker who isn't where
+  the leap has them any more is `lost`, and looks for a way from there, on foot for a while.
+
+A town's people have their hands free before a leap, and what they carried in them again after it.
+Going into a walled town or out of one, whoever has the skill weighs the way through the gate against the
+one over the wall, and goes over where that is well shorter. Everybody else goes through the gate.
+
+`leaps.test.cjs` checks each kind on small maps and walks every way it finds over odd ones;
+`towns-leaps.test.cjs` has soldiers of a town walk each of them in a room;
+`towns-raid-ways.test.cjs` is a raid on a walled town with a long way round to its gate, where one
+goes over the wall and the other through the gate; `towns-raid-many.test.cjs` sets off four with the
+skill in the same turn.
+
 `NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/mason.test.cjs` generates
 seven structures over eight seeds from `fixtures/town-structures.json`, then
 walks a body to every destination and back, tick by tick, up each kind of

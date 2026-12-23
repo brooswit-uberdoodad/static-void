@@ -19,6 +19,8 @@ import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, reachOf
 import {move, run, farthest, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, validInput, validAct, SPRINT, refill, held, reseat, unheld, rideOf, floors, clinging, heightOf, BODY, RADIUS, STEP_DOWN, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, FALL_SPEED, featherTicks, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun} from './walk';
 import {skillsOf, UNSKILLED, type Skills} from './skills';
 import {CLEAR, type Other, Crowd, among, apart, landedOn, landing, open, other} from './bodies';
+import {gauge, type Course, type Leaper, type Reach as Leaps} from './leaps';
+import type {Ground as Footing} from './nav';
 import {type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade} from './items';
 import {type Breaks, type Shot, type Target, type Vec, at as shotAt, checkBreaks, checkShot, aimOf, fly, flightTime, burstPoint, inBurst, settle, lob, space, terrain, eyeOf, feetOf as rowFeet, MUZZLE} from './arrow';
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type Fall, type State,
@@ -1995,6 +1997,20 @@ function perform(ctx:Context, c:Actor, intent:Intent, scene:Scene = sceneOf(ctx,
 function walkTick(ctx:Context, c:Actor, mx:number, mz:number, bits:number | undefined, scene:Scene) {
   stride(ctx, c, 1, () => ({mx, mz, bits}), scene);
 }
+const wallrunOf = (skills:Skills, wall:Scene['wall']):Wallrun | undefined => skills.wallrun > 0 ? {ticks:wallrunTicks(skills.wallrun), damper:wallrunDamper, wall, jump:walljump} : undefined;
+// How a character with a skill for it would do on a leap (leaps.ts): the same
+// ticks as stride's, with free hands and nobody about. undefined: no such skill.
+const reachesBy = new Map<string, Leaps>();
+function leaperOf(c:Actor, on:Course):Leaper | undefined {
+  if (!(c.skills.wallrun > 0)) return undefined;
+  const sprint = sprintOf(c.skills), who = JSON.stringify(c.skills);
+  const tickIn = ({solid, columns, slopes, wall = () => 0}:Course):Leaper['tick'] => {
+    const wallrun = wallrunOf(c.skills, wall), feather = featherTicks(c.skills.feather);
+    return (w, mx, mz, act) => run(w, mx, mz, act, sprint, (w, act, step) => move(w, mx, mz, act, solid, columns, true, step, slopes, wallrun, feather));
+  };
+  if (!reachesBy.has(who)) reachesBy.set(who, gauge(tickIn));
+  return {who, tick:tickIn(on), reach:reachesBy.get(who)!};
+}
 // Several ticks of it in one call, for an AI looked at less often than that:
 // each tick's input from where the last one left the body, until there is none.
 // It is told who is near and where an input would take it (Ahead).
@@ -2006,7 +2022,7 @@ function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body, others:readon
   const free = !limp && handsFreeOf(ctx, c), others = bodiesNear(ctx, crowd, columns, b, c.key, 2 + Math.floor(ticks*STEP));
   // Whoever a sprinting tick could meet, which goes further than a walk.
   const sprint = sprintOf(c.skills), far = 1 + Math.ceil(CLEAR + farthest(sprint) + 1 / 64);
-  const wallrun:Wallrun | undefined = c.skills.wallrun > 0 ? {ticks:wallrunTicks(c.skills.wallrun), damper:wallrunDamper, wall, jump:walljump} : undefined, feather = featherTicks(c.skills.feather);
+  const wallrun = wallrunOf(c.skills, wall), feather = featherTicks(c.skills.feather);
   let done = 0, ran = false, onto:Other | undefined, hard = 0;
   for (; done < ticks && !onto && !hard; done++) {
     const from:Body = b, tick:Ahead = (mx, mz, bits) => {
@@ -3665,7 +3681,7 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
 });
 
 // The towns' people, and all a town does (townsfolk.ts): on the camps' clock.
-const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, part, delay, topple, falling, attackOn, targetOf, feudIn, sightIn, chunkAt, issue, dropNpc, harmed,
+const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, leaper:leaperOf, part, delay, topple, falling, attackOn, targetOf, feudIn, sightIn, chunkAt, issue, dropNpc, harmed,
   idle:(ctx, key) => reactionOf(ctx, key) === 'normal' && !pendingAttack(ctx, key),
   harm:speed => fallRules ? fallDamage(fallRules, speed) : 0,
   prizes:(ctx, c, round, scene, theirs) => prizesFor(ctx, c, round, scene, theirs, 0n, true),
