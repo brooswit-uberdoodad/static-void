@@ -387,7 +387,8 @@ namespace StaticVoid
         public const int Stepped = HangGrip + 5;
 
         /// Jumping and crouching (walk.ts move). Act bits: Jump on the tick
-        /// the jump is pressed, Duck while crouch is held.
+        /// the jump is pressed, Duck while crouch is held. Crouching is for the
+        /// ground: in the air Duck only keeps the hands off ledges and walls.
         public const int Jump = 1;
         public const int Duck = 2;
         /// vy is 0 exactly while standing on a surface; a tick in the air
@@ -435,11 +436,13 @@ namespace StaticVoid
         /// at MantleSpeed, onto the ledge once the feet reach it if there is
         /// room to stand there (else a cube under it, a peek); releasing
         /// lowers back to the hang. Ducking or busy hands let go (Spent until
-        /// it lands). A climb reaching a ledge with room to hang hangs from it.
+        /// it lands), but for the duck it was lowered over the edge with, while
+        /// that is held; grip has Left on top once it isn't and there is no room
+        /// yet to stand up. A climb reaching a ledge with room to hang hangs from it.
         public const int HangGrip = ClimbGrip + 4;
         public const double HangReach = 2;
         public const double HandRoom = .5;
-        public static bool Hanging(int grip) { return grip > HangGrip && grip <= HangGrip + 4; }
+        public static bool Hanging(int grip) { return HandsOn(grip) > HangGrip && HandsOn(grip) <= HangGrip + 4; }
         /// Leaping off what the hands are on (walk.ts AWAY): Jump pressed while
         /// climbing, or while hanging with Away, set by a walker that looks away
         /// from the ledge, over a solid block right under the one it holds,
@@ -451,7 +454,7 @@ namespace StaticVoid
         {
             if (!Hanging(grip)) return false;
             var yaw = yawDegrees * Math.PI / 180;
-            var d = grip - HangGrip;
+            var d = HandsOn(grip) - HangGrip;
             var into = Math.Sin(yaw) * DirX[d] + Math.Cos(yaw) * DirZ[d];
             return into < -.25;
         }
@@ -480,7 +483,7 @@ namespace StaticVoid
         /// Set on every tick the run key is held while moving, and in the air
         /// also when it isn't, for wallrunning (walk.ts SPRINT): the
         /// tick goes the game's sprint step instead of Step, on the ground and
-        /// in the air. A crouched walker never sprints, and one with its hands
+        /// in the air. A crouched walker never sprints (none is in the air), and one with its hands
         /// on a wall or a ledge climbs at its usual speed.
         public const int Sprint = 8;
         /// Whether a tick of Move was a sprint (walk.ts sprinted): the grip
@@ -855,12 +858,12 @@ namespace StaticVoid
             grip = y - on <= StepOff ? Stepped : 0;
         }
 
-        // walk.ts hang: one tick hanging toward d.
+        // walk.ts hang: one tick hanging toward d. began: the duck it went off the
+        // edge with has been held since, and doesn't let go.
         static void Hang(Func<int, int, WalkColumn> columns, ref double y, ref double vy, ref bool crouch, ref int grip,
-            double x, double z, int d, int act, Func<int, int, bool> solid, bool hands)
+            double x, double z, int d, int act, Func<int, int, bool> solid, bool hands, bool began)
         {
             double t;
-            // Crouched, it ducked off the edge and that duck is still held.
             if (crouch && (act & Duck) == 0)
             {
                 double low, high;
@@ -868,7 +871,9 @@ namespace StaticVoid
                 Around(columns, x, z, y, Body, out low, out high, out over);
                 if (!over) crouch = false;
             }
-            if (!hands || (!crouch && (act & Duck) != 0) || !Holding(columns, x, z, y, d, out t)) { vy = -1 / Grid; grip = Spent; return; }
+            if (!hands || (!began && (act & Duck) != 0) || !Holding(columns, x, z, y, d, out t)) { vy = -1 / Grid; grip = Spent; return; }
+            // Let go of where it can't stand up yet, it stays crouched, and says so.
+            var held = HangGrip + d + (crouch && !(began && (act & Duck) != 0) ? Left : 0);
             if ((act & Hold) != 0)
             {
                 double lt, floor, ceiling;
@@ -881,21 +886,24 @@ namespace StaticVoid
                 if (clear && f == t) { y = f; vy = 0; grip = d; return; }
                 vy = f > y ? MantleSpeed : 0;
                 y = f;
-                grip = HangGrip + d;
+                grip = held;
                 return;
             }
             var rest = Quantize(t - HangReach);
             var g = y <= rest ? y : Math.Max(rest, Quantize(y - MantleSpeed * TickSeconds));
             vy = g < y ? -MantleSpeed : 0;
             y = g;
-            grip = HangGrip + d;
+            grip = held;
         }
 
         // walk.ts springs: the kick of a leap out from the face toward d, or 0.
         static int Springs(Func<int, int, WalkColumn> columns, double x, double z, double y, bool crouch, int d, int act,
             Func<int, int, bool> solid, Func<int, int, WalkGrade> slopes, WalkWallrun wallrun)
         {
-            return (act & Stay) != 0 ? 0 : PushOff(columns, x, z, y, crouch && (act & Duck) != 0 ? Crouch : Body, d, solid, slopes,
+            double floor, ceiling;
+            var hit = false;
+            if (crouch) Around(columns, x, z, y, Body, out floor, out ceiling, out hit);
+            return (act & Stay) != 0 ? 0 : PushOff(columns, x, z, y, hit ? Crouch : Body, d, solid, slopes,
                 wallrun != null && wallrun.LeapPush > 0 ? wallrun : null);
         }
 
@@ -924,7 +932,7 @@ namespace StaticVoid
             double top, t, floor, ceiling;
             bool hit;
             if (!Surface(columns, x, z, y, Body, d, out top)) { vy = -1 / Grid; grip = Spent; return; }
-            if (Holding(columns, x, z, y, d, out t)) { Hang(columns, ref y, ref vy, ref crouch, ref grip, x, z, d, Hold, solid, true); return; }
+            if (Holding(columns, x, z, y, d, out t)) { Hang(columns, ref y, ref vy, ref crouch, ref grip, x, z, d, Hold, solid, true, false); return; }
             if (Ledge(columns, x, z, y, d, y, solid, out t))
             {
                 var rise = Math.Min(t, Quantize(y + MantleSpeed * TickSeconds));
@@ -1054,6 +1062,10 @@ namespace StaticVoid
         /// GLIDE).
         public const double SprintMax = 6.5;
         public const int Glide = 32;
+        /// The one of StaticVoidBodies.Among (walk.ts LOW): somebody else's
+        /// body holds this one up or down, so it isn't free in the air, and may
+        /// be crouched there as on the ground.
+        public const int Low = 128;
 
         // walk.ts glide: one more step across within a tick.
         static void Onward(ref double x, ref double z, ref double y, ref double vy, ref bool crouch, ref int grip, int mx, int mz, int act,
@@ -1068,7 +1080,7 @@ namespace StaticVoid
                 return;
             }
             double nx = x, nz = z;
-            Across(ref nx, ref nz, y, h, mx, mz, step, solid, columns, slopes, grip == Stepped && (act & Duck) == 0);
+            Across(ref nx, ref nz, y, h, mx, mz, step, solid, columns, slopes, grip == Stepped);
             var f = Reframe(columns, x, z, nx, nz, y);
             if (Overlaps(columns, nx, nz, f, h)) return;
             x = nx; z = nz; y = f;
@@ -1175,7 +1187,7 @@ namespace StaticVoid
             out int d, out double top)
         {
             top = y;
-            d = Hanging(grip) ? grip - HangGrip : grip >= 1 && grip <= 4 ? grip : 0;
+            d = Hanging(grip) ? HandsOn(grip) - HangGrip : grip >= 1 && grip <= 4 ? grip : 0;
             if (d == 0) return false;
             if (Hanging(grip)) return Holding(columns, x, z, y, d, out top);
             // Once up, it goes onto the ledge level with it.
@@ -1261,8 +1273,21 @@ namespace StaticVoid
             double x0 = x, z0 = z;
             int ride0 = ride, kick0 = kick, leaps = RideLeaps(ride), wall = 0;
             Ticked(ref x, ref z, ref y, ref vy, ref crouch, ref grip, ref wallran, ref kick, ref leaps, ref feathered, ref wall, RideWall(ride), mx, mz, act, solid, columns, hands, sprint, slopes, wallrun, feather);
+            crouch = StaysLow(x, z, y, vy, crouch, grip, act, columns);
             ride = Ride(0, wall, leaps);
             Rate(x0, z0, ride0, kick0, x, z, vy, ref kick, ref ride);
+        }
+
+        /// Whether a walker is still crouched at the end of a tick (walk.ts
+        /// upright): nobody is in the open air, with room to stand up where it
+        /// is. Hands on a ledge or a face hold it as they did.
+        public static bool StaysLow(double x, double z, double y, double vy, bool crouch, int grip, int act, Func<int, int, WalkColumn> columns)
+        {
+            if (!crouch || vy == 0 || (act & Low) != 0 || Clinging(grip)) return crouch;
+            double floor, ceiling;
+            bool hit;
+            Around(columns, x, z, y, Body, out floor, out ceiling, out hit);
+            return hit;
         }
 
         // Move itself. leaps: made since stable ground, which this may add to or
@@ -1286,12 +1311,13 @@ namespace StaticVoid
                 var d = HandsOn(grip) - (hung ? HangGrip : ClimbGrip);
                 double face;
                 // Ducking lets go, but for the duck a hang began with; so does a face that is gone.
-                var holds = hands && ((act & Duck) == 0 || hung && crouch) && (hung || Surface(columns, x, z, y, Body, d, out face));
+                var began = hung && crouch && grip < Left;
+                var holds = hands && ((act & Duck) == 0 || began) && (hung || Surface(columns, x, z, y, Body, d, out face));
                 kicked = holds && (act & Jump) != 0 && (!hung || (act & Away) != 0 && Footed(columns, x, z, y, d))
                     ? Springs(columns, x, z, y, crouch, d, act, solid, slopes, wallrun) : 0;
                 if (kicked == 0)
                 {
-                    if (hung) { Hang(columns, ref y, ref vy, ref crouch, ref grip, x, z, d, act, solid, hands); return; }
+                    if (hung) { Hang(columns, ref y, ref vy, ref crouch, ref grip, x, z, d, act, solid, hands, began); return; }
                     // Still climbing: jump held, pushing toward the face.
                     if (holds && (act & Hold) != 0 && (double)mx * DirX[d] + (double)mz * DirZ[d] > 0)
                     {
@@ -1331,7 +1357,9 @@ namespace StaticVoid
                 if (nx == lx && nz == lz) { grip = 0; wallran = 0; leaps = 0; feathered = 0; }
                 return;
             }
-            if ((act & Duck) != 0) crouch = true;
+            // On the ground, crouch while Duck is held. Stand up again where there
+            // is room, and in the air whether it is held or not.
+            if ((act & Duck) != 0 && (vy == 0 || (act & Low) != 0)) crouch = true;
             else if (crouch)
             {
                 Around(columns, x, z, y, Body, out floor, out ceiling, out hit);
@@ -1375,11 +1403,12 @@ namespace StaticVoid
             {
                 var scale = step / Math.Max(length, InputScale);
                 double x0 = x, z0 = z, nx = x, nz = z;
-                Across(ref nx, ref nz, y, h, mx, mz, step, solid, columns, slopes, stepped && (act & Duck) == 0);
-                // Pushing into a wall with jump held: mantle, once per time in the air.
+                Across(ref nx, ref nz, y, h, mx, mz, step, solid, columns, slopes, stepped);
+                // Pushing into a wall with jump held: mantle, once per time in the
+                // air, and not while ducking.
                 var d = mx != 0 && Math.Abs(nx - (x0 + mx * scale)) > 2 * Edge ? (mx > 0 ? 1 : 2)
                     : mz != 0 && Math.Abs(nz - (z0 + mz * scale)) > 2 * Edge ? (mz > 0 ? 3 : 4) : 0;
-                if (d != 0 && (grip == 0 || stepped) && (act & Hold) != 0 && !crouch && hands)
+                if (d != 0 && (grip == 0 || stepped) && (act & Hold) != 0 && (act & Duck) == 0 && !crouch && hands)
                 {
                     var from = Reframe(columns, x0, z0, nx, nz, y);
                     double top;
@@ -1423,13 +1452,13 @@ namespace StaticVoid
             if (vy == 0) vy = -1.0 / 4096;
             Around(columns, x, z, y, h, out floor, out ceiling, out hit);
             var next = Quantize(y + vy * TickSeconds);
-            if (vy > 0 && next + h > ceiling) { next = Math.Floor((ceiling - h) * Grid) / Grid; vy = -1.0 / 4096; }
+            if (vy > 0 && next + h > ceiling) { next = Math.Max(y, Math.Floor((ceiling - h) * Grid) / Grid); vy = -1.0 / 4096; }
             else if (vy <= 0)
             {
                 // Falling past a ledge in reach: catch it and hang.
                 int cd;
                 double ct;
-                if (grip == 0 && hands && !crouch && Caught(columns, x, z, y, next, mx, mz, out cd, out ct))
+                if (grip == 0 && hands && !crouch && (act & Duck) == 0 && Caught(columns, x, z, y, next, mx, mz, out cd, out ct))
                 { y = Quantize(ct - HangReach); vy = 0; grip = HangGrip + cd; return; }
                 if (next <= floor)
                 {

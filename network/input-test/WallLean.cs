@@ -47,7 +47,7 @@ partial class Dispatch
         Lean(uri, " hanging", east, side, 0, 0, 0, vy: 0, grip: StaticVoidWalk.HangGrip + 1, ticks: 1, predict: false);
         Lean(uri, " climbing", east, side, 0, 0, 0, vy: 1, grip: StaticVoidWalk.ClimbGrip + 1, ticks: 1, predict: false);
         Lean(uri, " mantling", east, side, 0, 0, 0, vy: 1, grip: 1, ticks: 1, predict: false);
-        Lean(uri, " crouched in the air", east, side, 0, 0, most, duck: true);
+        Lean(uri, " the crouch key held", east, side, 0, 0, most, duck: true);
         Lean(uri, " a weapon drawn, a wall on the right", east, side, 0, 0, 0, drawn: true);
         Lean(uri, " a weapon drawn, a wall on the left", west, -side, 0, 0, 0, drawn: true);
 

@@ -221,10 +221,10 @@ const wayTo=(dx,dz)=>{ const n=Math.hypot(dx,dz); return [Math.round(dx/n*1000),
   const slow=run(wall,beside,repeat(20,[0,0,SPRINT]),{wallrun}), quick=run(wall,fast,repeat(20,NORTH),{wallrun})
   assert.ok(slow.every(w=>w.used===1&&w.x===beside.x&&w.z===beside.z&&!w.pace&&!w.ran&&w.busy),'by itself it is no sprint, though it leaves no hand free')
   assert.ok(quick.every((w,i)=>w.used===1&&w.legs===2&&w.ran&&w.busy&&times(w)===3&&near(w.far,3*STEP)&&w.vy===slow[i].vy&&w.y===slow[i].y))
-  // It builds up there as on the ground, from the start if there was none before, and doesn't without a way or crouched.
-  const start=run(wall,beside,[[0,0,SPRINT],NORTH,NORTH,[0,0,SPRINT],NORTH,[0,1000,SPRINT|DUCK],NORTH],{wallrun})
-  assert.deepEqual(start.map(w=>[times(w)>=1.5,w.used,w.busy]),[0,1,1,0,1,0,1].map(n=>[n===1,1,true])); assert.ok(start[2].pace>start[1].pace)
-  assert.deepEqual([start[4],start[6]].map(times),[1.5,1.5])
+  // It builds up there as on the ground, from the start if there was none before, and doesn't without a way. The crouch key is nothing to it there.
+  const start=run(wall,beside,[[0,0,SPRINT],NORTH,NORTH,[0,0,SPRINT],NORTH,[0,1000,SPRINT|DUCK],[0,0,SPRINT|DUCK],NORTH],{wallrun})
+  assert.deepEqual(start.map(w=>[times(w)>=1.5,w.used,w.busy]),[0,1,1,0,1,1,0,1].map(n=>[n===1,1,true])); assert.ok(start[2].pace>start[1].pace&&start[5].pace>start[4].pace)
+  assert.deepEqual([start[4],start[7]].map(times),[1.5,1.5])
   // Away from any wall it does nothing in the air by itself, nor does Space beside one.
   assert.ok(run(open,beside,repeat(5,[0,0,SPRINT]),{wallrun}).every(w=>!w.used&&!w.busy))
   assert.ok(run(wall,beside,repeat(5,[0,0,JUMP|HOLD]),{wallrun}).every(w=>!w.used&&!w.busy))

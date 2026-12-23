@@ -1310,7 +1310,7 @@ export const moveIntentV1 = db.reducer({joinId:t.string(),sequence:t.u32(),dx:t.
 export const walkIntent = db.reducer({sequence:t.u32(),mx:t.i32(),mz:t.i32()},
   (ctx,{sequence,mx,mz})=>walk(ctx,sequence,mx,mz));
 // One tick that may also jump (act 1, the tick it is pressed), crouch
-// (act 2, while held), mantle (act 4, every tick jump is held) and sprint
+// (act 2, while held, on the ground), mantle (act 4, every tick jump is held) and sprint
 // (act 8, every tick sprint is held while moving); mx and mz may both be 0,
 // for a tick in the air or crouching in place.
 export const stepIntent = db.reducer({sequence:t.u32(),mx:t.i32(),mz:t.i32(),act:t.u8()},

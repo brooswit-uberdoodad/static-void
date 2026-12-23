@@ -332,7 +332,7 @@ const TOWER = [TILE, ...box(STONE, [0], to(0, 2), [0]), ...box(WOOD, to(-5, 5), 
       const seen = cs.map(() => [])
       for (let i = 0; i < 80; i++) {
         r.run(0.05, () => {}); each(i)
-        cs.forEach((c, k) => { if (!c.body()) return; if (c.walk && c.body().vy) c.walk(keys); const {y, vy, grip} = c.body(); seen[k].push({y, vy, grip}) })
+        cs.forEach((c, k) => { if (!c.body()) return; if (c.walk && c.body().vy) c.walk(keys); const {y, vy, crouch, grip} = c.body(); seen[k].push({y, vy, crouch, grip}) })
         if (cs.every(c => !c.body()?.vy)) return seen
       }
       assert.fail('somebody never comes down: ' + text(cs.map(c => c.body())))
@@ -360,6 +360,9 @@ const TOWER = [TILE, ...box(STONE, [0], to(0, 2), [0]), ...box(WOOD, to(-5, 5), 
     assert.deepEqual([20 - c.health(), hit(c)?.cause, s.db.toppled.count()], [hurt, 'fall', 0])
     if (c === N) assert.equal(hit(c).by, 'c0ffeeA', 'by whoever broke it')
     s.r.run(2); assert.equal(20 - c.health(), hurt, 'once')
+    // Crouched on it, with the key held all the way: upright from the first tick down, and as fast.
+    set([[c, {...on_(4), crouch: true}]]); fell(A.key)
+    const [low] = fall([c], () => {}, 2); assert.ok(low.length > 5 && low.every(d => !d.crouch || d.y === y), 'nobody falls crouched'); assert.deepEqual([steps(low), 20 - c.health()], [steps(free), hurt])
   }
   notes.push(`whoever stood on it falls ${HIGH} cubes for real and lands at ${speed.toFixed(1)}`)
   // It kills, and the one to blame is who broke it: a player to the town, and nobody when it was one of its own, or themselves.
