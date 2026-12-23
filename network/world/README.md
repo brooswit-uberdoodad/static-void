@@ -1374,6 +1374,17 @@ data, checked as the module loads (`towns.ts`, `TownsDef`):
   the list, never between or before others, and a saved world keeps those it
   has, where they are and with all they have; the new one is founded beside
   them (`towns-upgrade.test.cjs`). Ruins that stood on its ground are gone.
+  On a coast the least rough ground for one of the first two can be the sea
+  floor, and a town down there never has a soul in it (seed 221732). `ashore`
+  puts it on dry land instead, by the rules the further ones go by. It is how
+  many towns the game has the day it first says so, and stays that number when
+  more are added: `2` for a game of two, `4` for one of four. Without it nothing
+  changes, and such a world stays as it is. A game that turns it on changes
+  saved worlds with such a town, and no others: that town is founded again on
+  land, with the stores a new one has, and its ground, its forest and its mine
+  with it. Every other town stays, with all it has. Say a number lower than the
+  towns that saved worlds have, or change it later, and towns move and lose what
+  they had (`towns-ashore.test.cjs`).
   Every two of them are at war, each has its own stores, and a player's
   quarrel is with one town only (`towns-four.test.cjs`).
 * **What it builds.** `tilesets` and `structures` (above), `buildings`, each

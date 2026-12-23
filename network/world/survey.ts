@@ -240,13 +240,14 @@ export function townSince(seed:number, here:TownHere, past:readonly Stage[]):Tow
   }
   return t;
 }
+const layOf = (seed:number):Lay => ({height:(x,z) => landAt(seed,x,z).height, buildable:(x,z,r) => buildable(seed,x,z,r), sea:terrain(seed).sea});
 const MINE = 3; // level ground round a mine's middle
 export function townsOf(seed:number):TownHere[] {
   if (!towns) return [];
   let list = laid.get(seed);
   if (list) return list;
-  const def = towns, land:Lay = {height:(x,z) => landAt(seed,x,z).height, buildable:(x,z,r) => buildable(seed,x,z,r)};
-  list = townSites(def, seed, land).map(site => {
+  const def = towns;
+  list = townSites(def, seed, layOf(seed)).map(site => {
     const half = site.size/2, cx = site.x+half-0.5, cz = site.z+half-0.5, r = def.wood.radius;
     const box = (x:number, z:number, reach:number, at:{x:number, z:number}) => Math.max(Math.abs(x-at.x), Math.abs(z-at.z)) <= reach;
     const trees:{x:number, z:number}[] = [];
@@ -478,7 +479,7 @@ export function materialize(roomId:string, seed:number, cx:number, cz:number) {
   const shaped = levelled(raw, flatsOf(seed, found));
   // Old worlds keep their exact payload: cubes appear only when there are some,
   // and the sea's level with a biome digit for every vertex only with a sea.
-  return JSON.stringify({format:catalog.format,catalog:hash,roomId,seed,...steepness,...settled,cx,cz,
+  return JSON.stringify({format:catalog.format,catalog:hash,roomId,seed,...steepness,...settled,...landed(seed),cx,cz,
     heights:heights(shaped,cx,cz,size),tiles,regions,...(cubes.length ? {cubes} : {}),
     ...(raw.sea !== undefined && raw.land ? {sea:raw.sea, land:digits(raw,x0,z0)} : {})});
 }
@@ -515,13 +516,27 @@ const steepness:{steep?:number} = world.pack.terrain.steep === undefined ? {} : 
 // How many towns lie on it, said the same way once there are more than the two
 // that a chunk without it was made with: another one levels ground and plants a forest.
 const settled:{towns?:number} = (towns?.towns.length ?? 0) > 2 ? {towns:towns!.towns.length} : {};
+// And whether the pack's `ashore` (towns.ts) took one of them out of the sea on
+// this seed: a chunk made before it did levels the sea floor for it.
+const moved = new Map<number, {ashore?:number}>();
+function landed(seed:number):{ashore?:number} {
+  if (!towns?.ashore || terrain(seed).sea === undefined) return {};
+  let m = moved.get(seed);
+  if (!m) {
+    const before = townSites({...towns, towns:towns.towns.slice(0,2), ashore:undefined}, seed, layOf(seed)), now = townsOf(seed);
+    m = before.some((s, i) => s.x !== now[i].site.x || s.z !== now[i].site.z) ? {ashore:towns.ashore} : {};
+    if (moved.size >= 16) moved.clear();
+    moved.set(seed, m);
+  }
+  return m;
+}
 // What the payload of every chunk of a room starts with: all it was made by but its place.
 const stamps = new Map<string, string>();
 function stampOf(roomId:string, seed:number):string {
   const key = seed+'/'+roomId;
   let s = stamps.get(key);
   if (!s) {
-    s = JSON.stringify({format:catalog.format,catalog:hash,roomId,seed,...steepness,...settled}).slice(0,-1) + ',"cx":';
+    s = JSON.stringify({format:catalog.format,catalog:hash,roomId,seed,...steepness,...settled,...landed(seed)}).slice(0,-1) + ',"cx":';
     if (stamps.size >= 16) stamps.clear();
     stamps.set(key, s);
   }
@@ -725,7 +740,7 @@ export function reconcile(roomId:string, seed:number, players:Iterable<Position>
     for (const c of windowFor(player)) wanted.set(c.key,c);
   const remove:string[] = [];
   // A chunk kept from before a publish that changed the room's seed, the catalog,
-  // how steep its ground may be or how many towns stand on it is made again; that doesn't count against the caller's budget.
+  // how steep its ground may be or which towns stand where on it is made again; that doesn't count against the caller's budget.
   let stale = 0;
   const stamp = stampOf(roomId, seed);
   for (const c of current) {
