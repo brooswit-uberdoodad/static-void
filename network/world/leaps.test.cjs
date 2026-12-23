@@ -99,6 +99,21 @@ const none = (g, p, from, to, what) => { const {way, trials} = find(g, p, from, 
   assert.equal(most, 5)
   notes.push('a jump over 3, a running one over 5')
 
+  // Up onto a block from floors of every height, by the same keys either way: one the hands find no hold on is gone up at
+  // once, one they do is hung from first and climbed by a press of its own (walk.ts mantle).
+  let up = 0, hung = 0
+  for (const floor of [0, 0.25, 0.5, 0.75, 1]) for (const high of [2, 2.5, 3, 3.5]) for (const x of [2, 3]) {
+    const over = {}
+    for (let z = 0; z < 5; z++) for (let x = 0; x < 8; x++) if (x < 4 ? floor : high % 1) over[x + ',' + z] = [x < 4 ? {lo: 0, hi: floor} : {lo: high - 0.5, hi: high}]
+    const g = place(('0000' + String(Math.floor(high)).repeat(4) + '\n').repeat(5), over), from = {x, z: 2, y: floor}, to = {x: 6, z: 2, y: high}, {way} = find(g, one, from, to)
+    assert.ok(way, `from ${floor} up to ${high}`)
+    const caught = arrives(g, one, from, to, way, `from ${floor} up to ${high}`).track.some(w => hanging(w.grip))
+    if (high - floor <= 2) assert.ok(!caught, `${high} from ${floor} is no more than two cubes: up at once`)
+    if (high - floor === 3) assert.ok(caught, `${high} from ${floor} is hung from`)
+    caught ? hung++ : up++
+  }
+  notes.push(up + ' blocks gone up at once, ' + hung + ' by a hang first')
+
   // Along a wall as far as the seconds they have take them, and no further.
   const far = [zero, one, two, four].map(p => {
     let most = 0

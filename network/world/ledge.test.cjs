@@ -41,7 +41,8 @@ function run(columns, start, inputs, solid = none, hands = true) {
     const c = columns(x, z)
     if (!c) continue
     lines.push('col ' + x + ' ' + z + ' ' + c.base)
-    for (const s of c.spans) lines.push('sp ' + x + ' ' + z + ' ' + s.lo + ' ' + s.hi + (s.climb ? ' ' + s.climb : ''))
+    for (const s of c.spans) lines.push(s.ramp ? ['rp', x, z, s.lo, s.hi, s.ramp.x, s.ramp.z, s.ramp.dx, s.ramp.dz].join(' ')
+      : 'sp ' + x + ' ' + z + ' ' + s.lo + ' ' + s.hi + (s.climb ? ' ' + s.climb : '')), s.lip && lines.push(['lip', x, z, s.lip.faces, s.lip.lo, s.lip.hi].join(' '))
   }
   let w = {...start}
   lines.push('w ' + w.x + ' ' + w.z + ' ' + w.y + ' ' + w.vy + ' ' + (w.crouch ? 1 : 0) + ' ' + (w.grip ?? 0))
@@ -62,7 +63,7 @@ const inside = (columns, w) => {
   const h = w.crouch ? walk.CROUCH : BODY
   for (let k = cellOf(w.x - RADIUS + 1 / 1024); k <= cellOf(w.x + RADIUS - 1 / 1024); k++)
     for (let j = cellOf(w.z - RADIUS + 1 / 1024); j <= cellOf(w.z + RADIUS - 1 / 1024); j++)
-      for (const s of columns(k, j)?.spans ?? []) if (s.lo < w.y + h - 1e-9 && s.hi > w.y + STEP_UP + 1e-9) return true
+      for (const s of columns(k, j)?.spans ?? []) if (!s.ramp && s.lo < w.y + h - 1e-9 && s.hi > w.y + STEP_UP + 1e-9) return true
   return false
 }
 const neverInside = (columns, path, what) => path.forEach((w, i) => assert(!inside(columns, w), what + ': inside at tick ' + i + ' ' + JSON.stringify(w)))
@@ -146,6 +147,77 @@ for (const [what, columns] of [['over a wall', three], ['a shelf', shelf]]) for 
   assert(hanging(again[0].grip) && again.at(-1).y === 3 && again.at(-1).grip === 0, 'a new press: ' + JSON.stringify(again.at(-1)))
 }
 notes.push('jump held on from before the catch settles into the hang')
+// One press, held, with every way to come to it: a ledge the hands can hold, with room to hang from it, is
+// caught, and takes a new press; the same thing with no hold on it, or no room to hang, is gone up at once,
+// with jump neither let go nor pressed again. In pairs that differ in only that, from each side.
+{
+  const DIRS = [, [1, 0], [-1, 0], [0, 1], [0, -1]]
+  // What stands from two cells ahead on, by how far to the side; the top cell of the wall is a slope or carries a ledge.
+  const slope = (lo, up) => (x, z, [dx, dz]) => ({lo, hi:lo + 1, ramp:{x, z, dx:dx * up, dz:dz * up}})
+  const over = (h, more) => () => (x, z, d) => [{lo:0, hi:h}, ...more ? [more(x, z, d)] : []]
+  const lip = (lo, hi) => ({lip:{lo:hi - 0.2, hi, faces:15}, lo, hi})
+  const pairs = [
+    ['a three-cube block', {spans:over(3)}, 1, 3, 'a two-cube one', {spans:over(2)}, 2],
+    ['two cubes and a half', {spans:over(2.5)}, 0.5, 2.5, 'with a slope on it, its high side near', {spans:over(2.5, slope(2.5, -1))}, 3.199],
+    ['a slope whose high side is in reach', {spans:over(2, slope(2, -1))}, 1, 2.699, 'the same half a cube higher', {spans:over(2.5, slope(2.5, -1))}, 3.199],
+    ['a ledge out of a wall', {spans:() => () => [lip(0, 2.5)]}, 0.5, 2.5, 'between ones half a cube higher that are in the way of the hands',
+      {spans:side => () => [lip(0, side ? 2.5 : 2)]}, 2.5, 0.2],
+    ['a shelf over a pit', {spans:over(3), floor:0.4}, 1, 3, 'over a step', {spans:over(3), floor:1}, 3],
+  ]
+  const build = ({spans, floor = 0}, d, base) => {
+    const [dx, dz] = DIRS[d]
+    const at = (x, z) => ({ahead:x * dx + z * dz, side:dx ? z : x})
+    const shape = (x, z) => { const {ahead, side} = at(x, z); return ahead >= 2 ? spans(side)(x, z, DIRS[d]) : ahead > -6 && floor ? [{lo:0, hi:floor}] : [] }
+    return (x, z) => Math.abs(x) <= 6 && Math.abs(z) <= 6 ? {base, spans:shape(x, z).map(s => ({...s, lo:s.lo + base, hi:s.hi + base, ...s.lip && {lip:{...s.lip, lo:s.lip.lo + base, hi:s.lip.hi + base}}}))} : undefined
+  }
+  let vaults = 0, caught = 0
+  for (const [name, can, rest, top, other, cannot, onto, shy = 0] of pairs) for (const d of [1, 2, 3, 4]) for (const base of [0, 3]) for (const near of [1.5 - RADIUS, 1, 0.6]) for (const side of shy ? [-shy, shy] : [0, 0.3, -0.5]) {
+    const [dx, dz] = DIRS[d], start = floor => ({x:quantize(dx * near + (dx ? 0 : side)), z:quantize(dz * near + (dz ? 0 : side)), y:base + floor, vy:0, crouch:false, grip:0})
+    const push = act => [dx * 1000, dz * 1000, act], held = [push(JUMP | HOLD), ...repeat(50, push(HOLD))], where = ` toward ${d} at ${base} from ${near}, ${side} to the side`
+    // Can be hung from: hands on it, and there it stays, until let go and pressed anew.
+    {
+      const columns = build(can, d, base), path = run(columns, start(can.floor ?? 0), held), at = path.findIndex(w => hanging(w.grip))
+      assert(at > 0 && path.slice(at).every(w => w.y === base + rest && w.vy === 0 && w.grip === HANG + d), name + where + ' is caught: ' + JSON.stringify(path.at(-1)))
+      const press = run(columns, path.at(-1), [push(0), push(JUMP | HOLD), ...repeat(40, push(HOLD))])
+      const again = press.slice(press.findIndex(w => w.grip === d)).find(w => !w.grip) ?? press.at(-1)
+      assert(Math.abs(again.y - base - top) < 1 / 512 && again.vy === 0 && !again.grip, name + where + ' takes a new press: ' + JSON.stringify(again))
+      neverInside(columns, path, name + where); caught++
+    }
+    // Can't: up at once, by the press it jumped with, or by one from before that.
+    {
+      const columns = build(cannot, d, base), from = start(cannot.floor ?? 0)
+      for (const [how, w, inputs] of [['jumping', from, held], ['in the air already', {...start((cannot.floor ?? 0) + 1), ...near > 1 && {x:from.x - 0.2 * dx, z:from.z - 0.2 * dz}, vy:4}, held.map(() => push(HOLD))]]) {
+        const path = run(columns, w, inputs), up = path.findIndex(w => w.grip === d), end = path.at(-1), what = other + where + ' ' + how
+        assert(hangs(path) === 0 && up >= 0, what + ' is gone up: ' + JSON.stringify(end))
+        const stood = path.slice(up).find(w => !w.grip)
+        assert(Math.abs(stood.y - base - onto) < 1 / 256 && stood.vy === 0 && (stood.x * dx + stood.z * dz) > 1.5, what + ' stands on it: ' + JSON.stringify(stood))
+        smooth([w, ...path], what); neverInside(columns, path, what); vaults++
+      }
+      // Let go on the way it goes up nothing.
+      const tap = run(columns, from, [push(JUMP), ...repeat(30, push(0))])
+      assert(tap.every(w => w.y < base + (cannot.floor ?? 0) + 1.3), other + where + ' takes jump held')
+    }
+  }
+  notes.push(caught + ' ledges to hang from caught and held, ' + vaults + ' others gone up by one press')
+}
+// Walls of every height with something on top, one press held: in reach with room to stand on, it ends up on it or hanging
+// from it, never back on the floor, and from there a new press gets it up.
+{
+  let on = 0, hung = 0
+  for (let h = 0.5; h <= 3; h += 0.25) for (const what of ['flat', 'to', 'fro', 'along', 'back', 'roof']) for (const x0 of [1.5 - RADIUS, 0.9]) for (const z0 of [0, 0.2, ...what === 'along' || what === 'back' ? [] : [-0.45]]) {
+    const ramp = (x, z) => ({to:[-1, 0], fro:[1, 0], along:[0, 1], back:[0, -1]})[what] && {lo:h, hi:h + 1, ramp:{x, z, dx:({to:-1, fro:1})[what] ?? 0, dz:({along:1, back:-1})[what] ?? 0}}
+    const columns = tower(0, (x, z) => x >= 2 ? [{lo:0, hi:h}, ...ramp(x, z) ? [ramp(x, z)] : [], ...what === 'roof' ? [{lo:h + 2, hi:h + 3}] : []] : [])
+    // How high it would stand there, just past the edge.
+    const high = Math.max(...[-RADIUS, 0, RADIUS].map(s => { const c = columns(2, cellOf(z0 + s)); return Math.max(...c.spans.filter(s => s.lo <= h).map(s2 => walk.topOf(s2, 1.8, z0 + s))) }))
+    if (high > 3.1) continue
+    const path = run(columns, {x:x0, z:quantize(z0), y:0, vy:0, crouch:false}, [[1000, 0, JUMP | HOLD], ...repeat(50, [1000, 0, HOLD])]), end = path.at(-1)
+    const stands = w => w.vy === 0 && !w.grip && w.y >= h - 1 / 512 && w.x > 1.5, up = path.some(stands)
+    assert(up || hanging(end.grip), `${h} ${what} from ${x0},${z0}: ` + JSON.stringify(end))
+    if (!up) { const last = run(columns, end, [[1000, 0, 0], [1000, 0, JUMP | HOLD], ...repeat(40, [1000, 0, HOLD])]); assert(last.some(stands), `${h} ${what} from ${x0},${z0} takes a new press: ` + JSON.stringify(last.at(-1))) }
+    up ? on++ : hung++
+  }
+  notes.push(on + ' tops stood on and ' + hung + ' hung from, none missed')
+}
 // Releasing jump before the feet reach the ledge lowers back to the hang: a
 // peek. Holding on again goes on only by a new press.
 {

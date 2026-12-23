@@ -309,6 +309,7 @@ partial class Dispatch
             Rush(uri, session);
             Wallrun(uri, session);
             Feather(uri, session);
+            Vault(uri, session);
             WallLean(uri);
             player.session = session;
             Ride(uri, session);
@@ -908,6 +909,72 @@ partial class Dispatch
         player.ResetNetworkInput();
         session.ApplyMotion(Row(session,0,0,0));
         Walk(uri+" walks on after a ride",yaw:0,sequence:1,mx:0,mz:1000);
+    }
+
+    // Up against a block with one press of Space, held on: one the hands find
+    // no hold on is gone up at once, one they do is caught and hung from until
+    // Space is pressed again. Every tick is predicted as the server runs it.
+    static void Vault(string uri,StaticVoidRoomSession session)
+    {
+        var world = session.world;
+        var open = new WalkColumn { Base = 0, Spans = new WalkSpan[0] };
+        Func<double,bool,WalkColumn> block = (hi, ramp) => new WalkColumn { Base = 0, Spans = ramp
+            ? new[] { new WalkSpan { Lo = 0, Hi = hi }, new WalkSpan { Lo = hi, Hi = hi + 1, Ramp = true, X = 2, Z = 0, Dx = -1 } }
+            : new[] { new WalkSpan { Lo = 0, Hi = hi } } };
+        foreach (var kind in new[] { "two high", "two and a half with a slope on it", "three high",
+            "two high, feathering", "two and a half with a slope on it, feathering", "three high, feathering" }) {
+            // Feathering, the jump goes high enough for the hands to find the edge of the slope.
+            bool hangs = kind.StartsWith("three") || kind.EndsWith("on it, feathering");
+            int feathers = kind.EndsWith("feathering") ? 20 : 0;
+            session.ApplyFeather(new StaticVoidFeatherFrame { rows = feathers > 0 ? new[] { new StaticVoidFeatherRule { seconds = 1 } } : new StaticVoidFeatherRule[0] });
+            var there = block(kind.StartsWith("three") ? 3 : kind.Contains("half") ? 2.5 : 2, kind.Contains("slope"));
+            Func<int,int,WalkColumn> tower = (x, z) => x >= 2 ? there : open;
+            session.world = new StreamedWorld { tower = tower };
+            var body = new StaticVoidBodies.Walker { x = 1.2 };
+            uint s = 0;
+            player.ResetNetworkInput();
+            session.ApplyMotion(Row(session,body.x,body.z,0));
+            Call("Follow");
+            Action<string,bool> tick = (label, space) => {
+                bool press = space && !Input.held.Contains(KeyCode.Space);
+                Input.held.Clear();
+                if (space) Input.held.Add(KeyCode.Space);
+                if (press) typeof(StaticVoidFirstPerson).GetField("jumpPressed",BindingFlags.NonPublic|BindingFlags.Instance).SetValue(player,true);
+                int act = (space ? StaticVoidWalk.Hold : 0) | (press ? StaticVoidWalk.Jump : 0);
+                Step(uri+" "+kind+label,yaw:90,sequence:++s,mx:1000,mz:0,act:act);
+                StaticVoidWalk.Move(ref body.x, ref body.z, ref body.y, ref body.vy, ref body.crouch, ref body.grip, ref body.wallran, ref body.kick, ref body.ride, ref body.feathered,
+                    1000, 0, act, (x, z) => false, tower, true, 0, null, null, feathers);
+                Check(uri+" "+kind+label+" as the server", Field("x") == body.x && Field("y") == body.y && Field("vy") == body.vy && Int("grip") == body.grip,
+                    "x="+Field("x")+" y="+Field("y")+" grip="+Int("grip")+" server x="+body.x+" y="+body.y+" grip="+body.grip);
+            };
+            bool caught = false, stood = false;
+            Action<string,int> held = (label, n) => { for (int i = 0; i < n; i++) { tick(label+" "+i,true); caught |= body.grip >= 9; stood |= body.x > 1.6 && body.vy == 0 && body.grip == 0 && body.y >= 2; } };
+            // The server's row comes behind: what it hasn't had yet is replayed on it.
+            Action<string> late = label => {
+                var frame = Row(session,body.x,body.z,s,0); var at = frame.rows[1];
+                at.y = body.y; at.vy = body.vy; at.grip = body.grip; at.kick = body.kick; at.feathered = body.feathered;
+                frame.rows[1] = at;
+                for (int i = 0; i < 3; i++) tick(label+" ahead "+i,true);
+                session.ApplyMotion(frame); Call("Follow");
+                Check(uri+" "+kind+label+" replays as the server", Field("x") == body.x && Field("y") == body.y && Int("grip") == body.grip,
+                    "x="+Field("x")+" y="+Field("y")+" grip="+Int("grip")+" server x="+body.x+" y="+body.y+" grip="+body.grip);
+            };
+            held(" one press held",4); late(" going up");
+            held(" held on",5); late(" at the edge");
+            held(" held longer",16); late(" after it");
+            Check(uri+" "+kind+(hangs ? " is hung from" : " is gone up, never hung from"), hangs ? caught && !stood && body.grip >= 9 : stood && !caught, "y="+body.y+" grip="+body.grip);
+            if (hangs) {
+                tick(" let go",false);
+                held(" a new press",4); late(" up from it"); held(" held up",14);
+                Check(uri+" "+kind+" is gone up by a new press", stood && body.y >= 2.5, "y="+body.y+" grip="+body.grip);
+            }
+            Input.held.Clear();
+        }
+        session.world = world;
+        player.ResetNetworkInput();
+        session.ApplyMotion(Row(session,0,0,0));
+        session.ApplyFeather(new StaticVoidFeatherFrame { rows = new[] { new StaticVoidFeatherRule { seconds = 1 } } });
+        Walk(uri+" walks on after the blocks",yaw:0,sequence:1,mx:0,mz:1000);
     }
 
     // In the air with Space held, beside the wall at x = -3 or away from it:

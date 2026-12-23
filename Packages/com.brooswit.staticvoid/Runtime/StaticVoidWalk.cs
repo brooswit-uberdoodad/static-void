@@ -981,12 +981,13 @@ namespace StaticVoid
             return 0;
         }
 
-        // walk.ts Hold: something the hands can hold. T its top, the block it is of in
+        // walk.ts Hold: something the hands can hold. T its top, On how high one stands on
+        // it just past its edge (a slope goes on up or down), the block it is of in
         // cell (K, J) from Lo up to Hi, From and To where it goes along. Lip: whether it
         // is a ledge out of that block, as low as LipLo.
         struct Grasp
         {
-            public double T, Lo, Hi, From, To, LipLo;
+            public double T, On, Lo, Hi, From, To, LipLo;
             public int K, J;
             public bool Lip;
         }
@@ -1005,19 +1006,21 @@ namespace StaticVoid
             if (next)
             {
                 double lx = dx != 0 ? k - dx * .5 : x, lz = dz != 0 ? j - dz * .5 : z;
+                double px = dx != 0 ? Quantize(k - dx * (.5 - Radius - Edge)) : x, pz = dz != 0 ? Quantize(j - dz * (.5 - Radius - Edge)) : z;
                 var col = columns(k, j);
                 var shift = centre != null ? 0 : col != null ? -col.Base : 0;
                 double along = dx != 0 ? j : k, ground = col != null ? col.Base + shift : centre != null ? centre.Base : 0;
                 var los = new List<double>();
                 var tops = new List<double>();
+                var ons = new List<double>();
                 if (col != null)
-                    foreach (var s in col.Spans) if (!s.Beam) { los.Add(s.Lo + shift); tops.Add(Quantize(TopOf(s, lx, lz) + shift)); }
+                    foreach (var s in col.Spans) if (!s.Beam) { los.Add(s.Lo + shift); tops.Add(Quantize(TopOf(s, lx, lz) + shift)); ons.Add(Quantize(TopOf(s, px, pz) + shift)); }
                 for (var n = -1; n < tops.Count; n++)
                 {
                     var t = n < 0 ? ground : tops[n];
                     var room = true;
                     for (var i = 0; i < tops.Count; i++) if (!(tops[i] <= t || los[i] >= t + HandRoom)) room = false;
-                    if (room) found.Add(new Grasp { T = t, K = k, J = j, Lo = n < 0 ? double.NegativeInfinity : los[n], Hi = t, From = along - .5, To = along + .5 });
+                    if (room) found.Add(new Grasp { T = t, On = n < 0 ? ground : ons[n], K = k, J = j, Lo = n < 0 ? double.NegativeInfinity : los[n], Hi = t, From = along - .5, To = along + .5 });
                 }
             }
             foreach (var b in Ahead(columns, x, z, d, over != 0 ? 1 : 0))
@@ -1035,7 +1038,7 @@ namespace StaticVoid
                 foreach (var s in wall.Spans)
                 {
                     if ((s.Lip & 1 << b.Lip - 1) == 0 || s.LipLo + up != b.Lo || Quantize(s.LipHi + up) != b.Hi) continue;
-                    found.Add(new Grasp { T = b.Hi, K = b.K, J = b.J, Lo = s.Lo + up, Hi = Quantize(s.Hi + up), From = dx != 0 ? b.Z0 : b.X0, To = dx != 0 ? b.Z1 : b.X1, Lip = true, LipLo = b.Lo });
+                    found.Add(new Grasp { T = b.Hi, On = b.Hi, K = b.K, J = b.J, Lo = s.Lo + up, Hi = Quantize(s.Hi + up), From = dx != 0 ? b.Z0 : b.X0, To = dx != 0 ? b.Z1 : b.X1, Lip = true, LipLo = b.Lo });
                     break;
                 }
             }
@@ -1053,6 +1056,14 @@ namespace StaticVoid
             return found;
         }
 
+        // walk.ts atop: whether one with that in its hands has room to stand on it, once
+        // its feet are high enough.
+        static bool Atop(Func<int, int, WalkColumn> columns, double x, double z, double y, int d, Grasp held, Func<int, int, bool> solid)
+        {
+            double t;
+            return Ledge(columns, x, z, Math.Max(y, Quantize(held.On - MantleReach)), d, held.On - 1 / Grid, solid, out t) && t == held.On;
+        }
+
         // walk.ts hangs: the body, HangReach tall under a hold at t, overlaps
         // nothing, has no ceiling under t, and no floor holds it up.
         static bool Hangs(Func<int, int, WalkColumn> columns, double x, double z, double t)
@@ -1064,11 +1075,12 @@ namespace StaticVoid
             return !Overlaps(columns, x, z, f, HangReach) && ceiling >= t && floor < f - StepUp;
         }
 
-        // walk.ts holding: the hold a walker hanging toward d with feet at y has.
-        static bool Holding(Func<int, int, WalkColumn> columns, double x, double z, double y, int d, out double t)
+        // walk.ts holding: the hold a walker hanging toward d with feet at y has;
+        // rise: as much higher as it still gets first.
+        static bool Holding(Func<int, int, WalkColumn> columns, double x, double z, double y, int d, out double t, double rise = 0)
         {
             foreach (var hold in Holds(columns, x, z, d))
-                if (hold > y && hold <= y + HangReach && Hangs(columns, x, z, hold)) { t = hold; return true; }
+                if (hold > y && hold <= y + rise + HangReach && Hangs(columns, x, z, hold)) { t = hold; return true; }
             t = 0;
             return false;
         }
@@ -1088,7 +1100,7 @@ namespace StaticVoid
                 held = near[near.Count - 1];
                 double stand;
                 if (near.Count > 1 && held.T - HangReach - y < -Edge && Ledge(columns, x, z, y, d, y, solid, out stand))
-                    foreach (var g in near) if (g.T == stand) { held = g; break; }
+                    foreach (var g in near) if (g.On == stand) { held = g; break; }
                 return true;
             }
             held = new Grasp(); over = 0;
@@ -1274,7 +1286,7 @@ namespace StaticVoid
         static void Hang(Func<int, int, WalkColumn> columns, ref double x, ref double z, ref double y, ref double vy, ref bool crouch, ref int grip,
             int d, int mx, int mz, int act, Func<int, int, bool> solid, bool hands, bool began)
         {
-            double t;
+            Grasp on;
             int along;
             if (crouch && (act & Duck) == 0)
             {
@@ -1283,19 +1295,22 @@ namespace StaticVoid
                 Around(columns, x, z, y, Body, out low, out high, out over);
                 if (!over) crouch = false;
             }
-            if (!hands || !Gripped(columns, x, z, y, d, solid, out t, out along)) { vy = -1 / Grid; grip = Spent; return; }
+            if (!hands || !Gripped(columns, x, z, y, d, solid, out on, out along)) { vy = -1 / Grid; grip = Spent; return; }
             if ((act & Duck) != 0 && !began) { vy = -1 / Grid; grip = Dropped + Left * (5 + d); return; }
             // Let go of where it can't stand up yet, it stays crouched, and says so.
             var extra = began && (act & Duck) != 0 ? crouch ? 0 : Kept : crouch ? Left : 0;
             var held = HangGrip + d + extra;
+            var t = on.T;
             var rest = Quantize(t - HangReach);
             // Jump held pulls up only since a press while the hands were on this ledge: it goes on, or is as far up as it gets.
             if ((act & Hold) != 0 && ((act & Jump) != 0 || vy > 0 || (vy == 0 && y > rest + Edge)))
             {
-                double lt, floor, ceiling, stop = double.NaN;
+                double floor, ceiling, stop = double.NaN;
                 bool hit;
-                var clear = Ledge(columns, x, z, y, d, t - 1 / Grid, solid, out lt) && lt == t;
-                var cap = clear ? t : Quantize(t - 1);
+                // As high as its edge, the feet go on up a slope as a mantle does.
+                var clear = Atop(columns, x, z, y, d, on, solid);
+                var top = Math.Min(t, on.On);
+                var cap = clear ? top : Quantize(t - 1);
                 // Up to where the next one over it can be held: that takes a press of its own.
                 if (!clear) foreach (var above in Holds(columns, x, z, d))
                 {
@@ -1305,7 +1320,7 @@ namespace StaticVoid
                 Around(columns, x, z, y, Body, out floor, out ceiling, out hit);
                 if (cap + Body > ceiling) cap = Math.Floor((ceiling - Body) * Grid) / Grid;
                 var f = Math.Max(y, Math.Min(cap, Quantize(y + MantleSpeed * TickSeconds)));
-                if (clear && f == t) { y = f; vy = 0; grip = d; return; }
+                if (clear && f == top) { y = f; vy = f < on.On ? MantleSpeed : 0; grip = d; return; }
                 vy = f > y && f != stop ? MantleSpeed : 0;
                 y = f;
                 grip = held;
@@ -1560,9 +1575,9 @@ namespace StaticVoid
             // Jump held on goes on up onto the ledge it left, if there is room on it.
             else if ((act & Hold) != 0)
             {
-                double t, above;
+                Grasp held;
                 int over;
-                if (Gripped(columns, x, z, y, d, solid, out t, out over) && Ledge(columns, x, z, y, d, t - 1 / Grid, solid, out above) && above == t)
+                if (Gripped(columns, x, z, y, d, solid, out held, out over) && Atop(columns, x, z, y, d, held, solid))
                     kick = Kick * UponTicks + 4 * UponLedge + d;
             }
             vy = up;
@@ -2187,15 +2202,16 @@ namespace StaticVoid
                     Across(ref nx, ref nz, y, h, mx, mz, step, solid, columns, slopes, stepped);
                     // Pushing into a wall with jump held: mantle, once per time in the
                     // air, and not while ducking. A ledge there is room to hang from is
-                    // caught instead, on the way down past it (below), but for the one
-                    // the same press left upward.
+                    // caught instead, on the way down past it (below), but for one the
+                    // hands find no hold on, at most as high as the jump goes at half
+                    // gravity, or the one the same press left upward.
                     d = mx != 0 && Math.Abs(nx - (x + mx * scale)) > 2 * Edge ? (mx > 0 ? 1 : 2)
                         : mz != 0 && Math.Abs(nz - (z + mz * scale)) > 2 * Edge ? (mz > 0 ? 3 : 4) : 0;
                     from = Reframe(columns, x, z, nx, nz, y);
                 }
                 if (d != 0 && !held && (grip == 0 || stepped || (dropped && below == 0)) && (act & Hold) != 0 && ((act & Duck) == 0 || d == lift) && !crouch && hands)
                 {
-                    double top;
+                    double top, hold;
                     nears = Ledge(columns, nx, nz, from, d, from + StepUp, solid, out t);
                     if (!(nears && d == lift) && Surface(columns, nx, nz, from, Body, d, out top))
                     {
@@ -2203,7 +2219,7 @@ namespace StaticVoid
                         Clamber(columns, ref x, ref z, ref y, ref vy, ref crouch, ref grip, d, solid);
                         return;
                     }
-                    if (nears && (d == lift || !Hangs(columns, nx, nz, t)))
+                    if (nears && (d == lift || !Hangs(columns, nx, nz, t) || !Holding(columns, nx, nz, from, d, out hold, vy > 0 ? vy * vy / Gravity : 0)))
                     {
                         var rise = Math.Min(t, Quantize(from + MantleSpeed * TickSeconds));
                         x = nx; z = nz; y = rise;
