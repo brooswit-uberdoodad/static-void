@@ -112,8 +112,8 @@ export interface Hooks {
   tall(kind: string): number;
   /** A ridable of a town's, new, in its place at the building it is from. up: with its keeper on it, where they are. */
   putUp(ctx: Context, key: string, roomId: string, kind: string, at: Node, own: {faction: string, home: string, keeper: string}, up?: boolean): void;
-  /** Its keeper is not to have it any more: whoever is next may, if it stands in its place, and otherwise it is nobody's. */
-  giveBack(ctx: Context, key: string): void;
+  /** A ridable that is nobody's, pushed off a place it is in the way on, as far as there is room for it to go. Whether it moved. */
+  shove(ctx: Context, key: string, from: {x: number, z: number}, scene: Scene): boolean;
   /** Another item in hand than they were sent out with, which they keep. */
   rearm(ctx: Context, key: string, roomId: string, item: string): void;
   prizes(ctx: Context, c: Actor, round: {x: number, z: number, within: number}[], scene: Scene, theirs: Set<bigint>): {it: {id: bigint, x: number, z: number}, to: string}[];
@@ -652,6 +652,11 @@ export function townsfolk(h: Hooks) {
     return harmed;
   }
 
+  /** A ridable that is nobody's, with nobody up: it stays where it was left, for whoever wants it. */
+  const stray = (ctx: Context, key: string) => {
+    const r = key.startsWith('ridable:') ? ctx.db.ridable.key.find(key.slice('ridable:'.length)) : undefined;
+    return !!r?.health && !r.rider && !r.keeper && !r.home;
+  };
   /** A stroke of work (character.ts Task) by one of a town's people, if they
    * can: in reach, rested, and, for a block, with its price in stock. */
   function work(ctx: Context, c: Actor, task: Task, scene: Scene): boolean {
@@ -677,10 +682,16 @@ export function townsfolk(h: Hooks) {
       } else {
         const price = blockOf(towns, town.index, block.id);
         if (fabric.state[i] >= fabric.full[i] || !covers(ownedBy(ctx, town).town, price)) return false;
-        if (!fabric.state[i] && h.charactersIn(ctx, c.roomId).some(o => {
+        const there = fabric.state[i] ? [] : h.charactersIn(ctx, c.roomId).filter(o => {
           const at = o.body ?? {x: o.x, z: o.z, y: scene.world.floor(o.x, o.z)};
           return o.health && fabric.meets(i, at.x, at.z, high(at), RADIUS, BODY);
-        })) return false;
+        });
+        if (there.length) {
+          // What nobody has any more and doesn't move of itself is pushed off it first: that is this stroke.
+          if (!there.every(o => stray(ctx, o.key)) || !there.map(o => h.shove(ctx, o.key, block, scene)).some(moved => moved)) return false;
+          ctx.db.folk.key.update({...f, ...face(block.x, block.z)});
+          return true;
+        }
         // Nothing goes up that would only come down again.
         const frame = fabric.state[i] ? undefined : frameOf(ctx, town.key), piece = frame?.piece(row.index, i);
         if (piece && !frame!.support.stands(piece)) return false;
@@ -2104,8 +2115,9 @@ export function townsfolk(h: Hooks) {
     const me = h.characterOf(ctx, c.key)!, touched = h.characterOf(ctx, met.key);
     if (!me.body || !touched?.body) return;
     let them = touched, body = touched.body;
-    // Whoever stands there is walked round, by another way if it takes one.
+    // Whoever stands there is walked round, by another way if it takes one, and what is nobody's pushed aside if there is none.
     if (!goes && roundThem(m, me.body, met)) return;
+    if (stray(ctx, met.key)) { h.shove(ctx, met.key, me.body, scene); return; }
     // Up against two of them, the one they touched may well be clear of their way, and the other in it.
     const path = pathOf(ctx, f), inWay = (b: Body) => through(scene.columns, me.body!, path, f.leg, b);
     if (!goes && !inWay(body)) {
@@ -2509,7 +2521,7 @@ export function townsfolk(h: Hooks) {
       .map(o => m.t.ctx.db.npcBody.key.find(o!.key)!);
     const {x, z, size: n} = m.here.site, post = outpostOf(m.here, w.index), on = post && w.index === hallAt(post.n) ? roundOut(post, 1) : post ? () => true :
       (a: number, b: number) => a >= x && b >= z && a < x + n && b < z + n;
-    const bodies = m.t.people.filter(o => o.key !== m.c.key && on(o.x, o.z))
+    const bodies = m.t.people.filter(o => o.key !== m.c.key && on(o.x, o.z) && !stray(m.t.ctx, o.key))
       .map(o => h.characterOf(m.t.ctx, o.key)).flatMap(o => o?.health && o.body ? [post ? {...o.body, y: high(m, w, o.body)} : o.body] : []);
     // A town that keeps by pay (`wages`) and has too little for the next of those hands earns that first.
     const poor = few && towns!.folk?.wages !== undefined && !covers(has, hand);
@@ -2552,7 +2564,8 @@ export function townsfolk(h: Hooks) {
         for (const i of reach) if (stroke({on: 'block', work: w.key, block: i})) {
           m.save({at: claim(blockKey(w.key, reach.find(j => j !== i) ?? ''), own.place)});
           return;
-        }
+        } else if (!want.fabric.state[i] && t.people.some(o => stray(ctx, o.key) && o.body && want.fabric.meets(i, o.body.x, o.body.z, high(m, w, o.body), RADIUS, BODY)))
+          avoid(m, blockKey(w.key, i)); // what stands there can't be pushed off for now
       }
     } else if (f.job === 'tree' && carrying < def.load && own.target) {
       const [x, z] = own.target.split(',').map(Number);
@@ -2810,12 +2823,12 @@ export function townsfolk(h: Hooks) {
     return Math.min(free.length - coming.length - without, ...work ? [free.filter(r => r.home === work).length - coming.filter(w => w === work).length] : []);
   }
   /** Where one more stands at a building: in the room for them, on its ground floor, out of the middle of it and off
-   * the others, against a wall sooner than not, and high enough for it with somebody up. With no such place, in front
-   * of its door. */
+   * the others, also those left there that are nobody's now, against a wall sooner than not, and high enough for it
+   * with somebody up. With no such place, in front of its door; with none there either it waits. */
   function stallAt(t: Turn, town: Town, here: TownHere, w: Work, {ridable, room = ''}: BuiltRide): Node | undefined {
     const {ctx, roomId} = t, tall = h.tall(ridable), base = baseOf(here, w.index), all = spotsOf(ctx, w.key).filter(s => Math.abs(s.y - base) < 0.1), named = all.filter(s => s.name.includes(room));
-    const others = herd(ctx, town).filter(r => r.home === w.key), clear = h.clear(ctx, roomId, t.scene), ground = {...t.ground, level: true}, door = doorOf(here, w.index);
-    const free = (n: Node) => others.every(o => Math.hypot(o.spotX - n.x, o.spotZ - n.z) >= 1.5) && clear(n) && fitsAt(t.scene.columns, n.x, n.z, n.y, tall);
+    const others = [...ctx.db.ridable.iter()].flatMap(r => r.roomId !== roomId || !r.health ? [] : r.home === w.key ? [{x: r.spotX, z: r.spotZ}] : !r.rider && Math.abs(r.y - base) < 1 ? [r] : []), clear = h.clear(ctx, roomId, t.scene), ground = {...t.ground, level: true}, door = doorOf(here, w.index);
+    const free = (n: Node) => others.every(o => Math.hypot(o.x - n.x, o.z - n.z) >= 1.5) && clear(n) && fitsAt(t.scene.columns, n.x, n.z, n.y, tall);
     const walls = (n: Node) => [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([x, z]) => standAt(ground, n.x + x, n.z + z, n.y) === undefined).length;
     for (const from of named.length ? [named, all] : [all]) {
       const cells = from.flatMap(s => flood(ground, s, {budget: 200, inside: (x, z) => far({x, z}, s) <= 3 && here.worksAt(x, z).includes(w.index)}))
@@ -2824,15 +2837,6 @@ export function townsfolk(h: Hooks) {
       if (best) return best;
     }
     return flood(ground, door, {budget: 400, inside: (x, z) => far({x, z}, door) <= 8}).filter(n => far(n, door) > 1 && !here.worksAt(n.x, n.z).length && free(n)).sort((a, b) => far(a, door) - far(b, door))[0];
-  }
-  /** What is nobody's any more and was left in a building whose next one is ready goes to make room for it. */
-  function cleared(t: Turn, here: TownHere, w: Work) {
-    const base = baseOf(here, w.index);
-    for (const r of [...t.ctx.db.ridable.iter()]) if (r.roomId === t.roomId && r.health && r.placed < 0 && !r.faction && !r.home && !r.keeper && !r.rider &&
-        Math.abs(r.y - base) < 1 && here.worksAt(cellOf(r.x), cellOf(r.z)).includes(w.index)) {
-      t.ctx.db.ridable.key.delete(r.key);
-      t.scene.crowd.drop('ridable:' + r.key);
-    }
   }
   const ridden = (town: Town, u: TownUnit) => town.key + '/ridden/' + u.creature;
   /** A town saved when these were part of whoever rode them, or before there were any: once for each unit, everybody
@@ -2875,7 +2879,6 @@ export function townsfolk(h: Hooks) {
         // Paid for already: in ruins, or with nowhere to stand yet, it waits.
         if (!canLearn(u, w)) { if (now < row.until) ctx.db.training.key.update({...row, until: row.until + SECOND}); continue; }
         if (now < row.until) continue;
-        cleared(t, here, w);
         const at = stallAt(t, town, here, w, ride);
         if (!at) continue;
         h.putUp(ctx, w.key + '/ride/' + now, roomId, ride.ridable, at, {faction: town.name, home: w.key, keeper: ''});
@@ -2903,7 +2906,7 @@ export function townsfolk(h: Hooks) {
       if (free) ctx.db.ridable.key.update(own = {...free, keeper: c.key, revision: free.revision + 1});
     }
     const off = own ? Math.hypot(own.x - b.x, own.z - b.z) : Infinity;
-    if (!own || blocked(t, f, own.key) || !(f.raid || !own.parked || foe) || foe && Math.hypot(foe.x - b.x, foe.z - b.z) <= off + 2) {
+    if (!own || blocked(t, f, own.key, own) || !(f.raid || !own.parked || foe) || foe && Math.hypot(foe.x - b.x, foe.z - b.z) <= off + 2) {
       if (f.job === 'mount') { release(ctx, f); m.again(); }
       return false;
     }
@@ -2918,9 +2921,9 @@ export function townsfolk(h: Hooks) {
     const at = {x: cellOf(own.x), z: cellOf(own.z), y: own.y}, taken = new Set(t.people.filter(o => o.key !== c.key).map(o => cellOf(o.x) + ',' + cellOf(o.z)));
     const r = route(m, [at], {close: 1, budget: 12000, greed: 2, done: n => near(n) && !taken.has(n.x + ',' + n.z)}, 'mount', [own.key, at.x, at.z].join(' '));
     if (r === 'none') {
-      // Twice no way to it: it is not theirs to wait for any longer.
-      if (blocked(t, f, TWICE + own.key)) h.giveBack(ctx, own.key);
-      avoid(m, [own.key, TWICE + own.key], {job: '', at: ''}, undefined, RETRY);
+      // It stays theirs for as long as they live: on foot meanwhile, and another look for a way
+      // once it is somewhere else, something was built or knocked down, or a while is over.
+      avoid(m, own.key, {job: '', at: ''}, own);
       return false;
     }
     if (r === 'later') m.save();

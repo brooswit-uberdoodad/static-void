@@ -2037,11 +2037,23 @@ const freshRidable = (key:string, roomId:string, kind:string, at:Cell & {y?:numb
   keeper:'', rider:'', x:at.x, z:at.z, y:at.y ?? 0, vy:0, crouch:false, grip:0, fx:0, fz:1, spotX:at.x, spotZ:at.z,
   health:ridables!.kinds[kind].health, owed:FIRST_OWED, readyAt:0n, downUntil:0n, fears:'', placed:-1, until:0n, revision:0});
 
-// Its keeper can't get to it. One that stands in its place is still its town's, for
-// whoever is next.
-function giveBack(ctx:Context, key:string) {
-  const r = ctx.db.ridable.key.find(key)!;
-  if (r.parked) ctx.db.ridable.key.update({...r, keeper:'', revision:r.revision+1}); else release(ctx, r);
+// One that is nobody's is in the way of somebody at work or with no way round it:
+// pushed off that place, on the feet everybody walks on, so never into a wall or a
+// body or over an edge. An artifact doesn't get out of the way by itself.
+const SHOVE = 12;
+function shove(ctx:Context, key:string, from:{x:number, z:number}, scene:Scene):boolean {
+  const c = characterOf(ctx, key), was = c?.body;
+  if (c?.kind !== 'ridable' || !was) return false;
+  stride(ctx, c, SHOVE, (b, _, tick) => {
+    if (b.vy || Math.max(Math.abs(b.x-from.x), Math.abs(b.z-from.z)) > 1) return;
+    const away = Math.atan2(b.z-from.z, b.x-from.x);
+    for (const turn of [0, 1, -1, 2, -2, 3, -3]) {
+      const at = away + turn*Math.PI/6, mx = Math.round(Math.cos(at)*INPUT_SCALE), mz = Math.round(Math.sin(at)*INPUT_SCALE), n = tick(mx, mz, 0);
+      if (!n.vy && Math.abs(n.y-b.y) <= 0.6 && Math.hypot(n.x-b.x, n.z-b.z) >= 0.05) return {mx, mz, bits:0};
+    }
+  }, scene);
+  const now = characterOf(ctx, key)!.body!;
+  return Math.hypot(now.x-was.x, now.z-was.z) >= 0.05;
 }
 
 // One that a town has made, in its place there. keeper: for one of the town's who is to have it already,
@@ -4070,7 +4082,7 @@ const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, le
   harm:speed => fallRules ? fallDamage(fallRules, speed) : 0,
   gait:(ctx, c) => mountOf(ctx, c.key)?.kind.pace ?? 1,
   tall:kind => kindOf(kind)!.tall,
-  putUp, giveBack,
+  putUp, shove,
   rearm(ctx, key, roomId, item) {
     // What they had in hand goes with them, on their back, or at their feet with no room there.
     const slot = kitSlot(npcStance.activeKit, 'mainHand'), mine = carried(ctx, npcKey(key)), was = mine.find(i => i.slot === slot), to = freePack(mine, backpack);

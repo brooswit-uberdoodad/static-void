@@ -2,8 +2,9 @@
 // makes beasts and a works makes engines, each paid for once and standing in
 // its place with nobody up before anybody is taken on for it; one job for each
 // that stands there; their keepers fetch them for a raid, bring them back, and
-// fetch them again when thrown; one that is lost is paid for again; and one a
-// player rides off is not anybody's to be taken on for.
+// fetch them again when thrown; one that is lost is paid for again; one a player
+// rides off is not anybody's to be taken on for; what is nobody's stays, whatever
+// is built or made there; and one out of reach stays its living rider's.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-ridables.test.cjs
 'use strict'
 const assert = require('node:assert/strict')
@@ -93,6 +94,26 @@ const run = (seconds, each) => {
 }
 const until = (done, seconds, what, each) => { let s = 0; for (; s < seconds && !done(); s++) run(1, each); assert.ok(done(), what + ' within ' + seconds + ' s'); return s }
 
+// The top of a building, where nobody gets on foot, and a block out of a wall of one that somebody can stand in.
+const survey = require(out + '/check/survey.js'), {unpackBlocks} = require(out + '/check/masonry.js')
+const cubes = key => unpackBlocks(db.townPlan.key.find(key).blocks)
+const roof = (minX, maxX, minZ, maxZ) => {
+  const key = works('ember', 'hall')[0].key, all = cubes(key), high = Math.max(...all.map(b => b.y)), b = all.find(b => b.y === high)
+  return {x: b.x, z: b.z, y: high + 1}
+}
+function breach() {
+  const {inside} = api, ctx = {...timer(clock), timestamp: {microsSinceUnixEpoch: clock}}, {key: work} = works('ember', 'stable')[0], all_ = cubes(work)
+  const y = all('steed')[0].y, f = folk('worker')[0], low = all_.map((b, i) => ({...b, i})).filter(b => b.y > y - 0.5 && b.y < y + 1.5 && all_.some(o => o.x === b.x && o.z === b.z && o.y === b.y + 1))
+  const b = low.find(b => low.filter(o => o.x === b.x && o.z === b.z).length)
+  for (const o of low.filter(o => o.x === b.x && o.z === b.z)) {
+    db.npcBody.key.update({...body(f), x: b.x + 1.5, z: b.z, y, vy: 0, grip: 0, readyAt: 0n, downUntil: 0n})
+    inside.perform(ctx, inside.characterOf(ctx, 'npc:' + f.key), {act: 'work', task: {on: 'block', work, block: o.i, clear: true}}, inside.sceneOf(ctx, 'alpha', true))
+  }
+  assert.ok(db.townWork.key.find(work).missing, 'there is a hole')
+  bodies.delete(f.key) // put there by the test, not walked
+  return {work, x: b.x, z: b.z, y}
+}
+
 // ---- Made first, then people for them ----
 const first = {}
 until(() => first['ember-rider'] && first['ember-pilot'], 900, 'both are begun', () => {
@@ -168,17 +189,73 @@ const gold = () => ({...row()}), had = made.length, took = hired.length
   assert.ok(db.ridable.key.find(next.key), 'the player still has theirs')
   assert.equal(made.length, count + 2, 'and no more than one was made for each')
 }
+const free = r => assert.deepEqual([r?.health > 0, r?.rider, r?.keeper, r?.faction, r?.home, r?.parked], [true, '', '', '', '', false], 'nobody\'s, and there for anybody')
 {
-  // The pilot falls: their engine stays where it stood, anybody's, till the next one, paid for, needs the bay.
+  // The pilot falls: their engine stays where it stood, for anybody, also once the next one, paid for, is ready. That
+  // one has a place of its own beside it, and the town counts one.
   const f = folk('pilot')[0], own = keeps(f)[0], count = made.length
   assert.ok(own.parked)
   db.npc.key.update({...npc(f), health: 0})
   until(() => made.length === count + 1, 200, 'another is begun'); assert.equal(made.at(-1), 'engine')
-  const left = db.ridable.key.find(own.key)
-  assert.deepEqual([left.keeper, left.faction, left.home, left.parked, left.x, left.z], ['', '', '', false, own.x, own.z], 'the old one stands there for anybody')
   until(() => all('engine').length === 1, 200, 'the new one is ready')
-  assert.ok(!db.ridable.key.find(own.key), 'and stands there instead of the old one')
+  const next = all('engine')[0], left = db.ridable.key.find(own.key)
+  assert.notEqual(next.key, own.key); free(left); assert.deepEqual([left.x, left.z], [own.x, own.z], 'an engine goes nowhere by itself')
+  assert.ok(Math.hypot(next.x - left.x, next.z - left.z) >= 1.5, 'each with room of its own')
   until(() => folk('pilot').length === 1 && keeps(folk('pilot')[0]).length === 1, 600, 'and somebody is taken on for it')
-  assert.equal(made.length, count + 1, 'paid for once')
+  assert.equal(keeps(folk('pilot')[0])[0].key, next.key, 'for the town\'s, not for the one nobody has')
+  run(120); assert.equal(made.length, count + 1, 'paid for once'); free(db.ridable.key.find(own.key))
+  // Anybody may get up on the old one, whatever the town thinks of them, and only its pilot on the new one (ridables.test.cjs gets on them).
+  const {refusal} = require(out + '/check/ridables.js'), stranger = {key: 'player:c0ffeeA', player: true, faction: '', regard: 0}
+  assert.deepEqual([own.key, next.key].map(key => refusal(kinds.engine, db.ridable.key.find(key), stranger)), [undefined, 'locked'])
+  console.log('the lost engine at', left.x + ',' + left.z, 'stays, the next at', next.x + ',' + next.z)
+}
+{
+  // An engine nobody has stands in the stable, right where the town's own steed did, and a loose steed beside it: neither goes for the town's next one.
+  const f = folk('rider')[0], own = keeps(f)[0], spot = {x: own.spotX, z: own.spotZ, y: own.y}, home = own.home, count = made.length
+  const stray = {...own, key: 'alpha/stray', home: '', faction: '', keeper: '', parked: false, health: 5, kind: 'engine', ...spot, spotX: spot.x, spotZ: spot.z}
+  db.ridable.key.update({...own, health: 0, keeper: '', parked: false})
+  db.ridable.insert(stray); db.ridable.insert({...stray, key: 'alpha/loose', kind: 'steed', health: 6, z: spot.z + 1, spotZ: spot.z + 1})
+  until(() => made.length === count + 1, 200, 'the lost one is made again')
+  until(() => keeps(f).length === 1, 300, 'and theirs')
+  const next = keeps(f)[0]
+  assert.equal(next.home, home); assert.ok(Math.hypot(next.spotX - spot.x, next.spotZ - spot.z) >= 1.5, 'off the one that strayed in')
+  free(db.ridable.key.find('alpha/stray')); free(db.ridable.key.find('alpha/loose')); assert.deepEqual(['stray', 'loose'].map(k => db.ridable.key.find('alpha/' + k).health), [5, 6], 'both as they were'); assert.equal(made.length, count + 1)
+}
+{
+  // Out of reach is not lost. Away from home, thrown, and it is up on a roof: nobody else may have it, the town makes no
+  // other, and its rider goes on on foot; once there is a way, they are up again.
+  const {minX, maxX, minZ, maxZ} = db.townSite.key.find(works('ember', 'hall')[0].key)
+  db.town.key.update({...row(), raidAt: clock, raidUntil: 0n})
+  until(() => [...folk('rider'), ...folk('pilot')].every(f => f.raid && on(f)), 200, 'all up once more')
+  run(20)
+  const f = folk('rider').find(f => on(f)), own = keeps(f)[0], count = made.length, others = all('steed').filter(r => r.key !== own.key), was = body(f), top = roof(minX, maxX, minZ, maxZ)
+  db.riding.key.delete('npc:' + f.key)
+  const put = at => db.ridable.key.update({...db.ridable.key.find(own.key), rider: '', parked: false, vy: 0, ...at})
+  put(top)
+  let walked = 0, last = {...was}
+  for (let i = 0; i < 150; i++) {
+    run(1); const r = db.ridable.key.find(own.key), b = body(f)
+    assert.ok(npc(f)?.health, 'still with us')
+    assert.deepEqual([r.keeper, r.faction, r.rider, r.health], ['npc:' + f.key, 'ember', '', own.health], 'theirs after ' + i + ' s, though there is no way to it')
+    walked += Math.hypot(b.x - last.x, b.z - last.z); last = b
+    db.ridable.key.update({...r, ...top, vy: 0})
+  }
+  assert.ok(all('steed').some(r => r.key === own.key), 'the town still counts it')
+  assert.ok(made.slice(count).filter(k => k === 'steed').length <= others.filter(o => !all('steed').some(r => r.key === o.key)).length, 'and makes no other for it')
+  assert.ok(walked > 5, 'they went on on foot: ' + walked)
+  const b = body(f); put({x: b.x, z: b.z, y: b.y})
+  until(() => on(f) === own.key, 60, 'up again once there is a way')
+  db.town.key.update({...row(), raidUntil: clock, raidAt: clock + 9_000_000_000_000n})
+  until(() => all('steed').every(r => r.parked) && all('engine').every(r => r.parked), 600, 'and all of them home')
+  console.log('out of reach for 150 s and still theirs; went', walked.toFixed(0), 'on foot')
+}
+{
+  // An engine that nobody has stands in a breach of one of the town's own walls: it is pushed off, and the wall mended.
+  const wall = breach(), old = {...all('engine')[0], key: 'alpha/old', home: '', faction: '', keeper: '', parked: false, x: wall.x, z: wall.z, y: wall.y, spotX: wall.x, spotZ: wall.z}
+  db.ridable.insert(old)
+  s = until(() => !db.townWork.key.find(wall.work).missing, 240, 'the wall whole again')
+  const now = db.ridable.key.find('alpha/old')
+  free(now); assert.equal(now.health, old.health); assert.ok(Math.hypot(now.x - wall.x, now.z - wall.z) > 0.7, 'pushed aside, and still there')
+  console.log('pushed', Math.hypot(now.x - wall.x, now.z - wall.z).toFixed(2), 'off the breach, mended after', s, 's')
 }
 console.log('PASS towns make what they ride')

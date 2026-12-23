@@ -1805,11 +1805,15 @@ health; the client draws `npc:CREATURE`, whatever that sits on.
 * People are taken on only for one that stands there free. It is theirs from then
   on. They fetch it for a march, or when foes are about, get on by the same intent
   as a player, and bring it back to its stall. Thrown, they get on again once no
-  foe is near, and until then fight on foot.
+  foe is near, and until then fight on foot. With no way to it for now they go on
+  on foot too, and look again as things change: it stays theirs as long as they live.
 * Lost, it is made and paid for again, for whoever has none, with nobody new taken
   on. When its rider dies it is lost to the town, parked at home or not: a beast
-  wanders off, and a machine stands there for anybody, till the next one is ready
-  and needs its place.
+  wanders off, and a machine stands there for anybody, for good.
+* Nothing that has health is ever taken away to make room. The next one gets a clear
+  place beside whatever stands in the building, or in front of its door, and waits
+  if there is none. What is nobody's and stands on a block people are to place, or
+  in a passage with no way round, they push aside on its own feet, a bit at a time.
 * A parked one is locked, except to a player whose standing with the town is the
   kind's `regard` or more. The town makes another in its stead.
 * **Saved towns.** Change a unit's `rides` (or give a unit one) and keep its name:
