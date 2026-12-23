@@ -310,6 +310,20 @@ static class MovementEventsCheck
             Expect(heard.Count == Count("climb") && heard.Count >= 4 && heard.Count <= 6, "3 cells along a ledge, .6 a hold: " + Kinds());
         }
 
+        // Up at a beam three cells over the ground: caught once, the same along it, and off it a landing.
+        columns = (x, z) => new WalkColumn { Base = 0, Spans = z == 0 ? new[] { new WalkSpan { Lo = 2.8, Hi = 3.1, Beam = true, Ways = 3 } } : new WalkSpan[0] };
+        var slung = Path(new Move(), Hold(Tick, 0, 0, W.Jump), Hold(.5, 0, 0, 0));
+        Expect(W.Slung(slung[slung.Count - 1].grip), "it hangs under the beam: " + slung[slung.Count - 1].grip);
+        Everybody("jump catch", "jumping at a beam and catching it", slung);
+        var under = Path(slung[slung.Count - 1], Hold(1.5, Forward, 0, 0));
+        Expect(W.Slung(under[under.Count - 1].grip) && Between(under[0], under[under.Count - 1]) > 2.5, "it gets along the beam");
+        foreach (var way in new Action<List<Move>>[] { AsMe, AsPlayer, AsNpc })
+        {
+            way(under);
+            Expect(heard.Count == Count("climb") && heard.Count >= 4 && heard.Count <= 6, "3 cells along a beam, .6 a hold: " + Kinds());
+        }
+        Everybody("land", "letting go of a beam", Path(slung[slung.Count - 1], Hold(Tick, 0, 0, W.Duck), Hold(1, 0, 0, 0)));
+
         // A mantle in one go, two cells up.
         columns = (x, z) => x >= 1 ? Column(new WalkSpan { Lo = 0, Hi = 2 }) : Column();
         AsPlayer(Path(foot, Hold(Tick, Forward, 0, W.Jump | W.Hold), Hold(.6, Forward, 0, W.Hold)));

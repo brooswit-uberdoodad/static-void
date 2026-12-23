@@ -42,6 +42,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/holdleap.test.cjs "$out/hol
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/crouch.test.cjs "$out/crouch-cases.txt"
 # Hanging as a way to get about: from ledge to ledge down a wall, along one and round its corners, the four jumps off it, and never back on the one let go.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/chain.test.cjs "$out/chain-cases.txt"
+# Ledges that stick out of a wall, and beams overhead: caught, gone along, round corners and over crossings, and nothing through either.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/overhead.test.cjs "$out/overhead-cases.txt"
 # Characters are solid to each other: the rule on its own, then players and NPCs meeting, joining, being thrown and saved
 # on one spot, and a town's people at a crowded doorway: past each other, round by another door, or on to other work.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/bodies.test.cjs "$out/body-cases.txt"
@@ -100,6 +102,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/coast.test.cjs --cases "$ou
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/silhouette.test.cjs --cases "$out/built-cases.txt"
 # Town structures: seeded buildings and walls round locked routes, walked upstairs and up ladders by real people.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/mason.test.cjs
+# Ledges and beams as data: what a catalog may say of one, what each fills turned any way, and buildings with both, gone round and through in the hands.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/shapes.test.cjs "$out/shape-cases.txt"
 # Autonomous towns: 17 minutes unattended with exact books, one paid block a stroke, a breach and its mending, trees and stumps.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns.test.cjs --cases "$out/town-cases.txt"
 # What holds a town's blocks up: the rule on its own, then blocks that come down with what they leant on, what workers put back, saved towns.
@@ -119,7 +123,7 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-ashore.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/WalkParity.exe" \
   tools/world/WalkParity.cs "$rt/StaticVoidWalk.cs" "$rt/StaticVoidBodies.cs"
-"$data/MonoBleedingEdge/bin/mono" "$out/WalkParity.exe" "$out/walk-cases.txt" "$out/tower-cases.txt" "$out/jump-cases.txt" "$out/climb-cases.txt" "$out/ledge-cases.txt" "$out/sprint-cases.txt" "$out/body-cases.txt" "$out/slope-cases.txt" "$out/wallrun-cases.txt" "$out/rush-cases.txt" "$out/feather-cases.txt" "$out/stepdown-cases.txt" "$out/holdleap-cases.txt" "$out/crouch-cases.txt" "$out/chain-cases.txt"
+"$data/MonoBleedingEdge/bin/mono" "$out/WalkParity.exe" "$out/walk-cases.txt" "$out/tower-cases.txt" "$out/jump-cases.txt" "$out/climb-cases.txt" "$out/ledge-cases.txt" "$out/sprint-cases.txt" "$out/body-cases.txt" "$out/slope-cases.txt" "$out/wallrun-cases.txt" "$out/rush-cases.txt" "$out/feather-cases.txt" "$out/stepdown-cases.txt" "$out/holdleap-cases.txt" "$out/crouch-cases.txt" "$out/chain-cases.txt" "$out/overhead-cases.txt"
 # Rigged characters: what each body part and hand socket shows for what is worn and held.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/CharacterLookCheck.exe" \
   tools/world/CharacterLookCheck.cs "$rt/CharacterLook.cs"
@@ -132,6 +136,10 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/HandPoseCheck.exe" \
   tools/world/HandPoseCheck.cs "$rt/StaticVoidHands.cs" "$rt/StaticVoidGrasp.cs" "$rt/StaticVoidWalk.cs" "$rt/StaticVoidSessionContracts.cs"
 "$data/MonoBleedingEdge/bin/mono" "$out/HandPoseCheck.exe"
+# Ledges and beams of the catalog: the client fills what the server does, and draws just that.
+"$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/TileShapesCheck.exe" \
+  tools/world/TileShapesCheck.cs "$rt/TileShapes.cs" "$rt/StaticVoidWalk.cs"
+"$data/MonoBleedingEdge/bin/mono" "$out/TileShapesCheck.exe" "$out/shape-cases.txt"
 # Shots: where an arrow from the server is drawn, and when it counts as a release.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/ShotFlightCheck.exe" \
   tools/world/ShotFlightCheck.cs "$rt/ShotFlight.cs"

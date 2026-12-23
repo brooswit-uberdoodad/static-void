@@ -30,18 +30,27 @@ export interface Piece {
   /** Whether it is part of the building. What isn't, like furniture, needs
    * holding up too, but holds up only more of its kind: a shelf on a chest. */
   readonly bears: boolean;
+  /** A beam's arms (walk.ts Span.beam). It touches what is beside it only at
+   * the end of one, and another beam only where that has an arm to meet it;
+   * nothing touches it from corner to corner. Over and under it, it is as any
+   * block. What else there is has none, and touches all round. */
+  readonly ways?: number;
   there: boolean;
   cost?: number;                         // while it is there: what its cheapest way costs, once worked out
   would?: {cost: number, at: number};    // while it isn't: what it would, as of so many changes
 }
 
+// Whether a piece reaches the cell so far from its own.
+const arm = ({ways}: Piece, dx: number, dz: number) => ways === undefined || (!dx && !dz) ||
+  !(dx && dz) && !!(ways & (dx > 0 ? 1 : dx < 0 ? 2 : dz > 0 ? 4 : 8));
+const meet = (a: Piece, b: Piece) => arm(a, b.x - a.x, b.z - a.z) && arm(b, a.x - b.x, a.z - b.z);
 /** What a step from one piece to another costs, or undefined if they don't
  * touch. Sharing a side, an edge or a corner is touching. A floor lies between
  * the blocks under it and those on it, level with the tops of the first. */
 export function stepCost(from: Piece, to: Piece): number | undefined {
   if (Math.abs(from.x - to.x) > 1 || Math.abs(from.z - to.z) > 1 || from === to) return undefined;
   const shared = Math.min(from.hi, to.hi) - Math.max(from.lo, to.lo);
-  if (shared < -EPS) return undefined;
+  if (shared < -EPS || !meet(from, to)) return undefined;
   if (shared > EPS && (from.x !== to.x || from.z !== to.z)) return ACROSS;
   return to.lo < from.lo - EPS ? DOWN : to.lo > from.lo + EPS ? UP : ACROSS;
 }
@@ -72,7 +81,7 @@ export class Support {
     const out: Piece[] = [];
     for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) for (const q of this.column(p.x + dx, p.z + dz)) {
       this.looked++;
-      if (q.there && q !== p && q.lo <= p.hi + EPS && q.hi >= p.lo - EPS) out.push(q);
+      if (q.there && q !== p && q.lo <= p.hi + EPS && q.hi >= p.lo - EPS && meet(p, q)) out.push(q);
     }
     return out;
   }

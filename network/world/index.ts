@@ -17,7 +17,7 @@ import {faded, owed, shifted, type Weight} from './repute';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, mayMend, canWalk, spot} from './character';
 import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, reachOf, wayTo, openNear, type Reach} from './camps';
-import {move, run, farthest, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, validInput, validAct, SPRINT, refill, held, reseat, unheld, rideOf, floors, clinging, heightOf, BODY, RADIUS, STEP_DOWN, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, FALL_SPEED, featherTicks, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun} from './walk';
+import {move, run, farthest, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, validInput, validAct, SPRINT, refill, held, reseat, unheld, rideOf, floors, clinging, heightOf, BODY, LIP, RADIUS, STEP_DOWN, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, FALL_SPEED, featherTicks, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun} from './walk';
 import {skillsOf, UNSKILLED, type Skills} from './skills';
 import {CLEAR, type Other, Crowd, among, apart, landedOn, landing, open, other} from './bodies';
 import {gauge, type Course, type Leaper, type Reach as Leaps} from './leaps';
@@ -2096,14 +2096,14 @@ function land(ctx:Context, c:Actor, at:Body, onto:Other | undefined, damage:numb
 // player's own ticks take them down, as after a jump, and comeDown everybody else.
 // Only what has just gone does this: whoever stands at a height that is out of date
 // for another reason is put on the floor (walk.ts stand).
-export type Gone = {x:number, z:number, lo:number, hi:number, who:string};
+export type Gone = {x:number, z:number, lo:number, hi:number, lip?:object, who:string};
 function topple(ctx:Context, roomId:string, gone:readonly Gone[]) {
   let columns:Columns | undefined;
   for (const c of charactersIn(ctx, roomId)) {
     const b = c.body;
     if (!c.health || !b || b.vy || clinging(b.grip)) continue;
     let under:Gone | undefined;
-    for (const g of gone) if (Math.abs(g.x-b.x) < 0.5 + RADIUS && Math.abs(g.z-b.z) < 0.5 + RADIUS && g.lo < b.y && g.hi > b.y - STEP_DOWN
+    for (const g of gone) if (Math.max(Math.abs(g.x-b.x), Math.abs(g.z-b.z)) < 0.5 + RADIUS + (g.lip ? LIP : 0) && g.lo < b.y && g.hi > b.y - STEP_DOWN
       && (!under || Math.hypot(g.x-b.x, g.z-b.z) < Math.hypot(under.x-b.x, under.z-b.z))) under = g;
     if (!under || !unheld(columns ??= columnsFor(ctx, roomId, true, landOverlay(ctx, roomId)), b.x, b.z, b.y, heightOf(b))) continue;
     saveBody(ctx, c, {...b, vy:-1 / 4096, pace:0, way:0});

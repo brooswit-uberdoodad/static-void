@@ -323,8 +323,8 @@ class Frame {
       this.columns.set(k, all = (ours ? this.here.worksAt(x, z) : []).flatMap(index => {
         const w = this.workOf(index);
         return (w?.fabric.over(x, z) ?? []).map(block => {
-          const cube = w!.fabric.blocks[block], {lo, hi} = spanOf(cube), {strength, bears} = blockOf(towns!, this.here.index, cube.id);
-          return w!.pieces[block] = {x, z, lo, hi, strength, bears, there: !!w!.fabric.state[block], work: index, block};
+          const cube = w!.fabric.blocks[block], {lo, hi, beam} = spanOf(cube), {strength, bears} = blockOf(towns!, this.here.index, cube.id);
+          return w!.pieces[block] = {x, z, lo, hi, strength, bears, ...(beam === undefined ? {} : {ways: beam}), there: !!w!.fabric.state[block], work: index, block};
         });
       }));
     }

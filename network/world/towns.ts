@@ -29,7 +29,7 @@ import {maxStrength} from './support';
 import {noGrowth, noOutposts, type GrowthRules, type OutpostRules} from './outposts';
 import {mix} from './terrain';
 import {WADE} from './land';
-import {type Cube, type ShapeOf} from './tower';
+import {alike, type Cube, type ShapeOf} from './tower';
 import {BODY} from './walk';
 
 export type Cell = {x: number, z: number};
@@ -289,6 +289,8 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
   for (const [id, b] of Object.entries(def.blocks ?? {})) {
     if (!shapeOf(Number(id))) fail('blocks names ' + id + ', which is no cube');
     price(b, 'block ' + id);
+    const corner = shapeOf(Number(id))!.ledge?.corner; // it goes up wherever two sides of the other meet (mason.ts)
+    if (corner !== undefined && !def.blocks![corner]) fail('blocks has ' + id + ' but not ' + corner + ', the corner of its ledge');
     if (!whole(b.hits ?? 1, 1, maxHits)) fail('block ' + id + ' hits must be 1..' + maxHits);
     if (b.strength !== undefined ? !whole(b.strength, 0, maxStrength) : weighty(def)) fail('block ' + id + ' strength must be 0..' + maxStrength + ', for all blocks or none');
     if (b.bears !== undefined && (typeof b.bears !== 'boolean' || b.strength === undefined)) fail('block ' + id + ' bears must be true or false, beside a strength');
@@ -407,7 +409,7 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
     for (const e of t.enemies ?? []) if (e === t.name || !names.has(e)) fail(t.name + ' has an unknown enemy ' + e);
     for (const [from, to] of Object.entries(t.paint ?? {})) {
       const a = shapeOf(Number(from)), b = shapeOf(to);
-      if (!a || !b || a.shape !== b.shape || a.height !== b.height) fail(t.name + ' paints ' + from + ' as ' + to + ', which is not the same shape');
+      if (!a || !b || !alike(a, b)) fail(t.name + ' paints ' + from + ' as ' + to + ', which is not the same shape');
     }
     if (!t.units?.some(u => u.role === 'worker' && u.at === def.hall && !u.needs?.length)) fail(t.name + ' needs a worker trained at the hall');
     if (folk && t.units.filter(u => u.role === 'folk').length !== 1) fail(t.name + ' needs one unit of the role folk, and no more');

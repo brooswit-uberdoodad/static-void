@@ -16,12 +16,15 @@ export interface TileDef {
   // Or draw the tile: one string per row, north row first, one character per
   // cell, west to east, each looked up in the tileset's legend.
   rows?: string[];
+  // Towers and mason.ts only: a second drawing over the first, looked up in the
+  // same legend, for what hangs over what stands there (a beam over a table).
+  over?: string[];
   void?: Cell2[];        // tower tiles: cells with no floor (a stairwell)
 }
 // What a legend character puts on its cell: an object, a void (no floor), or
 // nothing (absent from the legend, or null).
 // tall (a stack of that many, one on the other) and under (the block filling
-// the cubes below its y) are for mason.ts only.
+// the cubes below its y) are for towers and mason.ts only.
 export type LegendEntry = {id: number, y?: number, turns?: number, tall?: number, under?: number} | {void: true} | null;
 export interface Tileset {
   tileSize: number;
@@ -48,7 +51,7 @@ export interface Layout { cells: ObjectCell[], width: number, depth: number, att
 // so row 0 is the cells with z = tileSize - 1.
 export function expandTile(set: Tileset, t: TileDef): {objects: ObjectCell[], void: Cell2[]} {
   const objects = (t.objects ?? []).slice(), voids = (t.void ?? []).slice();
-  if (t.rows) t.rows.forEach((row, r) => [...row].forEach((ch, x) => {
+  for (const rows of [t.rows, t.over]) rows?.forEach((row, r) => [...row].forEach((ch, x) => {
     const entry = set.legend?.[ch];
     if (!entry) return;
     const z = set.tileSize - 1 - r;
@@ -92,6 +95,10 @@ export function checkTileset(name: string, set: Tileset, known: (id: number) => 
         t.rows.some(r => typeof r !== 'string' || [...r].length !== set.tileSize)))
       fail(t.name + ' rows must be ' + set.tileSize + ' strings of ' + set.tileSize + ' characters');
     if (t.void && !tower) fail(t.name + ': only towers have voids');
+    if (t.over && !tower) fail(t.name + ': only towers have anything over');
+    if (t.over && (!Array.isArray(t.over) || t.over.length !== set.tileSize ||
+        t.over.some(r => typeof r !== 'string' || [...r].length !== set.tileSize)))
+      fail(t.name + ' over must be ' + set.tileSize + ' strings of ' + set.tileSize + ' characters');
     const {objects, void: voids} = expandTile(set, t);
     const taken = new Set<string>();
     const inside = (v: number) => Number.isInteger(v) && v >= 0 && v < set.tileSize;
@@ -100,12 +107,12 @@ export function checkTileset(name: string, set: Tileset, known: (id: number) => 
       if (![o.x, o.z].every(inside) || !Number.isInteger(o.turns ?? 0)) fail(t.name + ' has an object outside the tile');
       if (o.y !== undefined && (!tower || !Number.isInteger(o.y) || o.y < 0 || o.y >= set.storeyHeight!))
         fail(t.name + ' has an object outside its storey');
-      if (taken.has(o.x + ',' + o.z)) fail(t.name + ' has two objects on one cell');
+      if (taken.has(o.x + ',' + o.z) && !t.over) fail(t.name + ' has two objects on one cell'); // tower.ts clash
       taken.add(o.x + ',' + o.z);
     }
     for (const v of voids) {
       if (![v.x, v.z].every(inside)) fail(t.name + ' has a void outside the tile');
-      if (taken.has(v.x + ',' + v.z)) fail(t.name + ' has an object on a void cell');
+      if (taken.has(v.x + ',' + v.z) && !t.over) fail(t.name + ' has an object on a void cell');
       taken.add(v.x + ',' + v.z);
     }
   }
