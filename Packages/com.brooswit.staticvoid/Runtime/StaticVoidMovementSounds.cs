@@ -6,7 +6,7 @@ namespace StaticVoid
 {
     /// Plays how everybody in the room moves: feet by the distance they cover,
     /// takeoffs, landings by how hard, hands on a ledge, a mantle done, and the
-    /// scrape of sliding down a wall. Players, NPCs, the room's creature and this
+    /// scrape of sliding down a wall or along the ground. Players, NPCs, the room's creature and this
     /// player all come through MovementEvents, so nobody has a sound path of
     /// their own and nothing plays twice. What to play is the game's
     /// MovementSoundTable; this only decides when, where and how loud.
@@ -119,7 +119,7 @@ namespace StaticVoid
 
         void Happened(MovementEvent e)
         {
-            if (e.kind == MovementEvent.Slide) { if (slides.Count < Slides && !slides.Contains(e.who)) slides.Add(e.who); return; }
+            if (e.kind == MovementEvent.Slide || e.kind == MovementEvent.Skid) { if (slides.Count < Slides && !slides.Contains(e.who)) slides.Add(e.who); return; }
             if (own) { Play(e); return; }
             if (due.Count == MostDue) due.Dequeue();
             due.Enqueue(new Due { what = e, when = Time.time + delay });
@@ -129,13 +129,14 @@ namespace StaticVoid
         {
             while (due.Count > 0 && due.Peek().when <= Time.time) Play(due.Dequeue().what);
             if (events == null) return;
-            var sound = slides.Count > 0 ? table.For(MovementEvent.Slide, 0) : null;
+            var wall = slides.Count > 0 ? table.For(MovementEvent.Slide, 0) : null;
+            var floor = slides.Count > 0 ? table.For(MovementEvent.Skid, 0) ?? wall : null;
             for (int i = slides.Count - 1; i >= 0; i--)
             {
                 StaticVoidMovementState at;
                 Vector3 feet;
                 if (!events.Sliding(slides[i], out at)) slides.RemoveAt(i);
-                else if (sound != null && Feet(slides[i], at.x, at.z, at.y, out feet))
+                else if ((at.ride == StaticVoidMovementState.GroundSlide ? floor : wall) is MovementSoundTable.Sound sound && Feet(slides[i], at.x, at.z, at.y, out feet))
                     voices.Loop(slides[i], sound.clips[0], feet, sound.volume, sound.near, sound.far);
             }
             voices.Loops(slides);

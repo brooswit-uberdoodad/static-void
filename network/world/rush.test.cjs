@@ -110,7 +110,7 @@ function run(columns,start,inputs,{skills=PLAYERS,turnRate,step=0,solid=none,oth
     const sprint=sprinted(was,w,mx,mz,bits), used=(w.wallran??0)-(was.wallran??0)
     path.push({...w,ran:sprint,busy:ran(was,w,mx,mz,bits),used,legs,far:Math.hypot(w.x-was.x,w.z-was.z)})
     if (sprint) { seen.ran++; if (legs>1) seen.legs++; if (w.vy) seen.air++; if (w.y>was.y&&!w.vy) seen.up++
-      assert.ok(!skills||w.pace>=1.5*PACE,'slower than a sprint starts: '+w.pace); if (was.pace>w.pace&&w.pace===1.5*PACE) seen.floor++; if (skills&&w.pace===sprintTop(skills.sprint)*PACE) seen.top++ }
+      assert.ok(!skills||w.pace>=1.5*PACE||bits&DUCK&&was.vy===0,'slower than a sprint starts: '+w.pace); if (was.pace>w.pace&&w.pace===1.5*PACE) seen.floor++; if (skills&&w.pace===sprintTop(skills.sprint)*PACE) seen.top++ }
     if (others&&others.some(o=>Math.hypot(o.x-w.x,o.z-w.z)<CLEAR+.05)) seen.met++
   }
   if (keep) cases.push(lines.join('\n'))
@@ -190,12 +190,14 @@ const wayTo=(dx,dz)=>{ const n=Math.hypot(dx,dz); return [Math.round(dx/n*1000),
   notes.push('never under 1.5, however hard and long it turns')
 }
 {
-  // Any tick that is none ends it: let go, standing, crouched, on a wall. The next starts over.
+  // Any tick that is none ends it: let go, standing, on a wall. The next starts over.
   const top={pace:3*PACE,way:90000}
-  for (const stop of [[1000,0,0],[0,0,SPRINT],[0,0,0],[1000,0,SPRINT|DUCK]]) {
+  for (const stop of [[1000,0,0],[0,0,SPRINT],[0,0,0]]) {
     const p=run(open,top,[EAST,stop,[1000,0,0],EAST])
     assert.deepEqual(p.map(times),[3,0,0,1.5],'ended by '+stop); assert.equal(p[1].way??0,0)
   }
+  // Ducked, it goes on as a slide (skid.test.cjs) that slows by itself, and is over with that.
+  { const p=run(open,top,[EAST,[1000,0,SPRINT|DUCK],[1000,0,0],EAST]); assert.deepEqual(p.map(times),[3,2.925,0,1.5]); assert.ok(p[1].crouch&&!p[1].ran&&!p[2].crouch) }
   const ledge=x=>({base:0,spans:x>=2?[{lo:0,hi:3}]:[]}), ladder=x=>({base:0,spans:x===2?[{lo:0,hi:5,climb:15}]:[]})
   for (const columns of [ledge,ladder]) {
     const inputs=held=>[[1000,0,JUMP|HOLD|held],...repeat(60,[1000,0,HOLD|held])], from={x:1.5-RADIUS,...top}
@@ -439,9 +441,12 @@ const paceOf=c=>(r.rush(c)?.pace??0)/PACE
   // 3. What ends it.
   const off=()=>{ E.set({x:-9,z:-9}); T.set({x:-6,z:6}); A.set(start); for (let i=0; i<4; i++) { r.tick(); A.walk(...EAST) } assert.ok(paceOf(A)>1.5) }
   const starts=why=>{ r.tick(); A.walk(...EAST); assert.equal(paceOf(A),1.5,'starts over '+why) }
-  for (const [stop,why] of [[[1000,0,0],'let go'],[[0,0,SPRINT],'standing'],[[1000,0,SPRINT|DUCK],'crouched']]) {
+  for (const [stop,why] of [[[1000,0,0],'let go'],[[0,0,SPRINT],'standing']]) {
     off(); r.tick(); A.walk(...stop); assert.equal(r.rush(A),undefined,why); assert.deepEqual(A.sees(),[]); starts(why)
   }
+  // Crouched it slides on, slower by the tick, and is told so too (skid.test.cjs); letting go of both ends it.
+  off(); const was=paceOf(A); r.tick(); A.walk(1000,0,SPRINT|DUCK); assert.ok(paceOf(A)>1&&paceOf(A)<was&&A.body().crouch,'sliding'); assert.equal(A.sees()[0].pace,r.rush(A).pace)
+  r.tick(); A.walk(1000,0,0); assert.equal(r.rush(A),undefined,'stood up'); starts('after a slide')
   off(); r.down(A); assert.equal(r.rush(A),undefined,'a knockdown'); A.set(start); starts('after a knockdown')
   // Input that comes late goes on; none for half a second is a stop.
   off(); const before=paceOf(A); for (let i=0; i<9; i++) r.tick(); A.walk(...EAST); assert.ok(paceOf(A)>before,'a late tick goes on')

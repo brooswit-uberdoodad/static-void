@@ -416,9 +416,10 @@ export const CROUCH_STEP = STEP / 2;
 export const heightOf = (m:{crouch:boolean}) => m.crouch ? CROUCH : BODY;
 // wallran: the ticks of wallrunning used since this walker last stood on
 // stable ground (below); none is 0. kick: what a walljump goes by (below).
-// ride: whether it runs or slides on a wall, which, and its leaps (rideOf below).
+// ride: whether it runs or slides on a wall, which, and its leaps, or slides on
+// the ground (rideOf below).
 // feathered: the ticks of feathering used, as wallran (below).
-// pace and way: how fast it sprints and where to (below).
+// pace and way: how fast it sprints, or crouched slides, and where to (below).
 export type Walker = {x:number, z:number, y:number, vy:number, crouch:boolean, grip?:number, wallran?:number, kick?:number, ride?:number, feathered?:number, pace?:number, way?:number};
 
 // Mantling. HOLD is set on every tick jump is held. In the air, holding jump
@@ -681,18 +682,66 @@ export const farthest = (s:Sprint) => Math.max(STEP, s.skills ? STEP * sprintTop
 // passes through at speed what stops a walk.
 const LEG = SPRINT_MAX * TICK_SECONDS;
 export const GLIDE = 512;
-/** One tick for a character that may sprint. leg is one step of it: move(),
- * on its own or among others, from w with these act bits, step cells far. */
-export function run(w:Walker, mx:number, mz:number, act:number, sprint:Sprint, leg:(w:Walker, act:number, step:number) => Walker):Walker {
+/** One step of a tick: move(), on its own or among others, from w with these act
+ * bits and this input, step cells far. */
+export type Leg = (w:Walker, act:number, step:number, mx:number, mz:number) => Walker;
+
+// Sliding along the ground. DUCK pressed by somebody who stands and is on the move
+// doesn't stop them: crouched, they slide on the way they were going, as fast as
+// they were, walking or sprinting, and lose SLIDE_BRAKE cells a second of it every
+// second. Nothing they press or look at turns, speeds up or holds them up. It is
+// over when DUCK is let go (they stand up, where there is room), when they have
+// come to rest (still held, they are crouched like anybody else), or once the
+// ground is: at an edge they let themselves down as whoever is crouched does
+// (lower), and off it they fall, a sprinter who asks for it as fast as they
+// slid. What is in the way takes the speed that is lost on
+// it, so a wall ahead ends it at once and one along the way soon. Whoever lands with
+// DUCK held already just crouches, as does whoever stands still.
+// It is kept in pace and way, as a sprint is: a crouched walker has them only
+// while it slides. ride says so too, for everybody who sees it (SKIDS).
+export const SLIDE_BRAKE = 6;
+const SLIDE_LOSS = whole(SLIDE_BRAKE * TICK_SECONDS / SPEED * PACE);
+// An act bit of its steps alone, never a client's: crouched, as far as it is told.
+export const SKID = 2048;
+/** The way of a slide as an input (mx, mz) of its own. */
+export const headed = (way:number):[number, number] =>
+  [whole(Math.sin(way * Math.PI / 180_000) * INPUT_SCALE), whole(Math.cos(way * Math.PI / 180_000) * INPUT_SCALE)];
+/** How fast and where to a walker slides along the ground in its next tick, if it does. */
+export function skids(w:Walker, mx:number, mz:number, act:number, sprint:Sprint):{pace:number, way:number} | undefined {
+  if (!(act & DUCK) || w.vy !== 0 || w.grip) return undefined;
+  const {pace = 0, way = 0} = w, asked = mx !== 0 || mz !== 0;
+  if (w.crouch || !asked) return pace > 0 ? {pace, way} : undefined;
+  if (act & SPRINT && sprint.skills) return paced(w, mx, mz, sprint.skills, sprint.turnRate);
+  const walk = Math.min(1, Math.sqrt(mx * mx + mz * mz) / INPUT_SCALE);
+  return {pace:pace || whole((act & SPRINT && sprint.step > 0 ? sprint.step / STEP : walk) * PACE), way:heading(mx, mz)};
+}
+function skid(w:Walker, act:number, {pace, way}:{pace:number, way:number}, runs:boolean, leg:Leg):Walker {
+  const {pace:_, way:__, ...from} = w, [mx, mz] = headed(way), far = STEP * pace / PACE, legs = Math.max(1, Math.ceil(far / LEG));
+  const bits = act & ~SPRINT | SKID, on = (n:Walker) => n.crouch && n.vy === 0 && !n.grip;
+  let next = leg(from, bits, far / legs, mx, mz);
+  for (let i = 1; i < legs && on(next); i++) next = leg(next, bits & ~JUMP | GLIDE, far / legs, mx, mz);
+  if (!on(next)) return runs && !next.grip ? {...next, pace, way} : next;
+  const went = ((next.x - w.x) * mx + (next.z - w.z) * mz) / INPUT_SCALE;
+  const left = Math.min(pace - SLIDE_LOSS, went < far - 1 / 64 ? whole(went / STEP * PACE) : pace);
+  return left > 0 ? {...next, pace:left, way, ride:riding(SKIDS, 0, rideOf(next).leaps)} : next;
+}
+
+/** One tick for a character that may sprint, or slide along the ground: one or
+ * more legs of it. */
+export function run(w:Walker, mx:number, mz:number, act:number, sprint:Sprint, leg:Leg):Walker {
+  const slide = skids(w, mx, mz, act, sprint);
+  if (slide) return skid(w, act, slide, (act & SPRINT) !== 0 && !!sprint.skills && (mx !== 0 || mz !== 0), leg);
   const {pace, way, ...from} = w, asked = (act & SPRINT) !== 0 && (mx !== 0 || mz !== 0);
   const going = asked && sprint.skills ? paced(w, mx, mz, sprint.skills, sprint.turnRate) : undefined;
   const far = going ? STEP * going.pace / PACE : sprint.step;
   const legs = asked && far > LEG ? Math.ceil(far / LEG) : 1;
-  let next = leg(from, act, far / legs);
+  let next = leg(from, act, far / legs, mx, mz);
+  // Down with DUCK held: crouched at once, so that it doesn't count as pressed there.
+  if (act & DUCK && w.vy !== 0 && next.vy === 0 && !next.grip) next = {...next, crouch:true};
   if (!sprinted(w, next, mx, mz, act)) return next;
   // A leap off a wall goes at its own speed. A sprint never ducks: with DUCK held it
   // began in the air, and what it lands on within the tick it doesn't duck off.
-  for (let i = 1; i < legs && !leaping(next.kick); i++) next = leg(next, act & ~DUCK | GLIDE, far / legs);
+  for (let i = 1; i < legs && !leaping(next.kick); i++) next = leg(next, act & ~DUCK | GLIDE, far / legs, mx, mz);
   // How fast it went along a wall is the whole tick's.
   if (legs > 1) next = rated(w, next);
   return going ? {...next, ...going} : next;
@@ -1309,11 +1358,14 @@ export const featherTicks = wallrunTicks;
 // with the wall it was on while that is in reach; else, of several, it takes the
 // one it pushes toward most.
 export const RUN = 1, SLIDE = 2;
+/** And what somebody sliding along the ground does (run above), on no wall. */
+export const SKIDS = 3;
 export const RUN_START = 3.5, RUN_KEEP = 2.5;
 const LEAPS = 32;
-const riding = (state:number, wall:number, leaps:number) => state + 4 * wall + LEAPS * leaps;
+export const riding = (state:number, wall:number, leaps:number) => state + 4 * wall + LEAPS * leaps;
 /** What a walker's ride says: state is 0 for neither, RUN or SLIDE; wall the
- * way to the wall, 1 to 4 for +x, -x, +z and -z, or 0; leaps the count. */
+ * way to the wall, 1 to 4 for +x, -x, +z and -z, or 0; leaps the count. On the
+ * ground state is SKIDS for whoever slides along it. */
 export function rideOf(w:{ride?:number}) {
   const ride = w.ride ?? 0;
   return {state:ride % 4, wall:Math.floor(ride % LEAPS / 4), leaps:Math.floor(ride / LEAPS)};
@@ -1493,7 +1545,7 @@ function glide(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:
   const {x, z, y} = w, h = heightOf(w);
   if (w.vy === 0) {
     if (slopes && downhill(slopes, columns, solid, cellOf(x), cellOf(z))) return w;
-    return {...w, ...tread(columns, x, z, y, mx, mz, act, solid, h, step, slopes, w.crouch, hands)};
+    return upright({...w, ...tread(columns, x, z, y, mx, mz, act, solid, h, step, slopes, w.crouch, hands)}, act, columns);
   }
   const scale = step / Math.max(Math.sqrt(mx * mx + mz * mz), INPUT_SCALE);
   const to = airAxis(columns, x, z, y, h, mx * scale, mz * scale, solid, slopes, w.grip === STEPPED);
@@ -1688,7 +1740,7 @@ function tick(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:C
   if (act & DUCK && (vy === 0 || act & LOW)) crouch = true;
   else if (crouch && !around(columns, x, z, y, BODY).hit) crouch = false;
   const h = heightOf({crouch});
-  let step = crouch ? CROUCH_STEP : (act & SPRINT) && sprint > 0 ? sprint : STEP;
+  let step = crouch ? act & SKID ? sprint : CROUCH_STEP : (act & SPRINT) && sprint > 0 ? sprint : STEP;
   // vy is 0 only on a surface. Standing where nothing holds the body (a
   // join or resume left a stale height): reseat.
   let air = vy !== 0;

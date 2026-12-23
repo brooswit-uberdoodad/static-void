@@ -13,9 +13,9 @@ namespace StaticVoid
         /// land: the ground, or somebody's head, after a fall; slipping off that
         /// head to the ground is the same landing. catch: the hands take hold of a ledge.
         /// mantle: up on top of it. slide: starts scraping down a wall, until
-        /// MovementEvents.Sliding says no more.
+        /// MovementEvents.Sliding says no more. skid: the same along the ground.
         public const string Step = "step", WallStep = "wallstep", Climb = "climb", Jump = "jump",
-            Land = "land", Catch = "catch", Mantle = "mantle", Slide = "slide";
+            Land = "land", Catch = "catch", Mantle = "mantle", Slide = "slide", Skid = "skid";
         public string kind;
         /// "player:IDENTITY" (lowercase hex, no 0x), "npc:KEY" or "creature", as
         /// in CombatEvent.
@@ -108,8 +108,8 @@ namespace StaticVoid
             vyBefore < 0 && !StaticVoidWalk.Clinging(gripBefore) && !StaticVoidWalk.Clinging(gripAfter) &&
                 (vyAfter == 0 || vyAfter == Held && vyBefore < Held) ? -vyBefore : 0;
 
-        /// Whether that character ("player:IDENTITY", "npc:KEY") is sliding down a
-        /// wall now, and where.
+        /// Whether that character ("player:IDENTITY", "npc:KEY") is sliding now,
+        /// down a wall or along the ground (at.ride), and where.
         public bool Sliding(string who, out StaticVoidMovementState at)
         {
             Track t;
@@ -249,7 +249,8 @@ namespace StaticVoid
             else if (fell > 0) Once(t, MovementEvent.Land, ref t.landed, fell);
             Scrape(t);
             var run = StaticVoidMovementState.WallRun;
-            var gait = stood && stands ? Gait.Ground : was.ride == run && at.ride == run ? Gait.Wall
+            // Whoever slides along the ground takes no steps.
+            var gait = at.ride == StaticVoidMovementState.GroundSlide ? Gait.None : stood && stands ? Gait.Ground : was.ride == run && at.ride == run ? Gait.Wall
                 // Hand over hand: up a face, or along a ledge.
                 : StaticVoidWalk.Climbing(was.grip) && StaticVoidWalk.Climbing(at.grip) || Hangs(was, at) ? Gait.Climb : Gait.None;
             if (gait == Gait.Climb && !StaticVoidWalk.Hanging(at.grip)) moved = Math.Abs(at.y - was.y);
@@ -289,8 +290,9 @@ namespace StaticVoid
 
         void Scrape(Track t)
         {
-            if (t.at.ride != StaticVoidMovementState.WallSlide) slides.Remove(t.who);
-            else if (!slides.ContainsKey(t.who)) { slides.Add(t.who, t); Say(t, MovementEvent.Slide, 0); }
+            var skids = t.at.ride == StaticVoidMovementState.GroundSlide;
+            if (!skids && t.at.ride != StaticVoidMovementState.WallSlide) slides.Remove(t.who);
+            else if (!slides.ContainsKey(t.who)) { slides.Add(t.who, t); Say(t, skids ? MovementEvent.Skid : MovementEvent.Slide, 0); }
         }
 
         static bool Hangs(StaticVoidMovementState was, StaticVoidMovementState at) => StaticVoidWalk.Hanging(was.grip) && StaticVoidWalk.Hanging(at.grip);
@@ -313,7 +315,7 @@ namespace StaticVoid
     ///   {"format":1,"stride":0.8,"lengthen":0.25,"rung":0.6,"sounds":[
     ///     {"event":"land","from":0,"full":16,"soft":0.3,"clips":["MovementSounds/land"],"volume":0.8,"near":2,"far":24}]}
     /// event: a MovementEvent's kind; clips: Resources paths, taken in turn
-    /// (slide: the first, looped); from: only at this speed or faster, the
+    /// (slide and skid: the first, looped; without a skid, slide is heard for both); from: only at this speed or faster, the
     /// fastest that fits is taken; soft: the part of volume left at speed 0,
     /// rising to all of it at full. stride, lengthen and rung are
     /// MovementEvents'. An event without a sound is silent.

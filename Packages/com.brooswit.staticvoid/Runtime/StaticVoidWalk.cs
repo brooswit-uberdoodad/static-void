@@ -667,6 +667,35 @@ namespace StaticVoid
             }
             way = next;
         }
+        // Sliding along the ground (walk.ts SLIDE_BRAKE to skids): Duck pressed on
+        // the move goes on that way crouched, as fast as it went, and loses
+        // SlideBrake cells a second of it every second, whatever is asked for or
+        // looked at, until Duck is let go, it is at rest or the ground ends.
+        public const double SlideBrake = 6;
+        public static readonly int SlideLoss = (int)Math.Floor(SlideBrake * TickSeconds / Speed * Pace + .5);
+        /// The act bit StaticVoidBodies.Run gives its steps (walk.ts SKID):
+        /// crouched, as far as it is told.
+        public const int Skid = 2048;
+        /// The way of a slide as an input of its own.
+        public static void Headed(int way, out int mx, out int mz)
+        {
+            mx = (int)Math.Floor(Math.Sin(way * Math.PI / 180000) * InputScale + .5);
+            mz = (int)Math.Floor(Math.Cos(way * Math.PI / 180000) * InputScale + .5);
+        }
+        /// Whether a walker slides along the ground in its next tick, how fast
+        /// (as a pace) and where to: pace and way as it has them, and as they are
+        /// for that tick. step and skills as StaticVoidBodies.Run takes them.
+        public static bool Skids(double vy, bool crouch, int grip, ref int pace, ref int way, int mx, int mz, int act, double step, SprintSkills skills)
+        {
+            if ((act & Duck) == 0 || vy != 0 || grip != 0) return false;
+            if (crouch || (mx == 0 && mz == 0)) return pace > 0;
+            if ((act & Sprint) != 0 && skills != null) { Paced(ref pace, ref way, mx, mz, skills); return true; }
+            var walk = Math.Min(1, Math.Sqrt((double)mx * mx + (double)mz * mz) / InputScale);
+            if (pace == 0) pace = (int)Math.Floor(((act & Sprint) != 0 && step > 0 ? step / Step : walk) * Pace + .5);
+            way = Heading(mx, mz);
+            return true;
+        }
+
         /// The most cells a tick may go, walking included: step is the game's
         /// own sprint step, skills what the walker builds up by instead, or null.
         public static double Farthest(double step, SprintSkills skills)
@@ -1628,10 +1657,12 @@ namespace StaticVoid
         /// with little or no way along it. RunStart cells a second make a run of
         /// a slide, which stays one down to RunKeep.
         public const int Run = 1, Slides = 2;
+        /// What somebody sliding along the ground does (Skids), on no wall.
+        public const int Slid = 3;
         public const double RunStart = 3.5, RunKeep = 2.5;
         const int Leaps = 32;
 
-        /// A walker's ride as one number: Run, Slides or 0, the way to the wall,
+        /// A walker's ride as one number: Run, Slides, Slid or 0, the way to the wall,
         /// 1 to 4 as WayX and WayZ have them or 0, and the leaps off walls since
         /// it last stood on stable ground.
         public static int Ride(int state, int wall, int leaps) { return state + 4 * wall + Leaps * leaps; }
@@ -1744,7 +1775,10 @@ namespace StaticVoid
             {
                 double downX, downZ;
                 if (!Downhill(slopes, columns, solid, CellOf(x), CellOf(z), out downX, out downZ))
+                {
                     Tread(ref x, ref z, ref y, ref vy, ref crouch, ref grip, mx, mz, act, solid, columns, hands, h, step, slopes);
+                    crouch = StaysLow(x, z, y, vy, crouch, grip, act, columns);
+                }
                 return;
             }
             double nx = x, nz = z;
@@ -2156,7 +2190,7 @@ namespace StaticVoid
                 if (!hit) crouch = false;
             }
             var h = crouch ? Crouch : Body;
-            var step = crouch ? CrouchStep : (act & Sprint) != 0 && sprint > 0 ? sprint : Step;
+            var step = crouch ? (act & Skid) != 0 ? sprint : CrouchStep : (act & Sprint) != 0 && sprint > 0 ? sprint : Step;
             var air = vy != 0;
             if (!air) y = Stand(columns, x, z, y, h);
             // Sliding down a slope, the feet have nothing to push off from.
