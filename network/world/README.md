@@ -629,7 +629,9 @@ An AI on its way goes round whoever is there, to the right when either side woul
 (`manners.ts skirt`). Where two of a town's people can't pass, in a doorway or on a
 stair or ladder, one of them goes back to the nearest place off the other's way and
 lets them by (`townsfolk.ts heldUp`, `letsBy`), never to a place behind the other; and
-if going there gets them nowhere for two seconds, the other makes way. A row of people has a way round each of them by the next one's place:
+if going there gets them nowhere for two seconds, the other makes way. Who stands on the
+way out of a doorway is asked by the step they block, even once the one inside is due to
+leave it (`manners.ts legLeft`), so they don't step aside onto that same spot. A row of people has a way round each of them by the next one's place:
 after four such on one way (`ROUNDS`), whoever of it stands on their way is asked to make way too, and that
 they set out once more counts for nothing. One held up for longer looks for another way,
 through another door too, or leaves that work for some other for a while: a worker who

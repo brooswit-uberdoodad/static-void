@@ -54,7 +54,7 @@ import {RESOURCES, covers, least, less, most as greatest, parts, plus, stock, to
 import {outlooks, packBlocks, refit, unpackBlocks, workReach, Fabric, SECTION} from './masonry';
 import {Support, type Piece} from './support';
 import {CLEAR, type Other} from './bodies';
-import {WARY, clearOf, dread, heeds, nearest, offFrom, onLadder, refuge, skirt, through} from './manners';
+import {WARY, clearOf, dread, heeds, legLeft, nearest, offFrom, onLadder, refuge, skirt, through} from './manners';
 import {hung, there as holdAt} from './handholds';
 import {FAR, fly, keysOf, settled, Trials, type Course, type Keys, type Leaper} from './leaps';
 import {mix} from './terrain';
@@ -2395,7 +2395,7 @@ export function townsfolk(h: Hooks) {
     if (!goes && roundThem(m, me.body, met)) return;
     if (stray(ctx, met.key)) { h.shove(ctx, met.key, me.body, scene); return; }
     // Up against two of them, the one they touched may well be clear of their way, and the other in it.
-    const path = pathOf(ctx, f), inWay = (b: Body) => through(scene.columns, me.body!, path, f.leg, b);
+    const path = pathOf(ctx, f), inWay = (b: Body) => through(scene.columns, me.body!, path, legLeft(path, f.leg, me.body!), b);
     if (!goes && !inWay(body)) {
       const other = t.folk.map(({key}) => ctx.db.folk.key.find(key)).find(p => {
         const b = p && p.key !== f.key && p.town === f.town && p.leg >= pathOf(ctx, p).length && h.characterOf(ctx, npcKey(p.key))?.body;
@@ -2404,7 +2404,7 @@ export function townsfolk(h: Hooks) {
       if (other) { o = other; them = h.characterOf(ctx, npcKey(other.key))!; body = them.body!; }
     }
     // One of their own: whoever comes second makes way, or if they can't, the other does.
-    if (o && o.town === f.town && !o.foe && (!goes || through(scene.columns, body, way, o.leg, me.body))) {
+    if (o && o.town === f.town && !o.foe && (!goes || through(scene.columns, body, way, legLeft(way, o.leg, body), me.body))) {
       const mine = {f, c: me, b: me.body}, theirs = {f: o, c: them, b: body};
       const second = !goes || rankOf(f, me.body) < rankOf(o, body) ? theirs : mine;
       if (!makeWay(t, second, second === mine ? theirs : mine) && goes) makeWay(t, second === mine ? theirs : mine, second);
@@ -2437,7 +2437,7 @@ export function townsfolk(h: Hooks) {
   }
   /** Off to the nearest place out of the way another is going, to wait there until they are by. */
   function makeWay(t: Turn, who: {f: Folk, c: Actor, b: Body}, whom: {f: Folk, c: Actor, b: Body}): boolean {
-    const {ctx, now, scene} = t, {b} = who, path = pathOf(ctx, whom.f), f = ctx.db.folk.key.find(who.f.key)!;
+    const {ctx, now, scene} = t, {b} = who, path = pathOf(ctx, whom.f), f = ctx.db.folk.key.find(who.f.key)!, leg = legLeft(path, whom.f.leg, whom.b);
     if (!h.idle(ctx, who.c.key) || now < who.c.readyAt) return false;
     // Two on one ladder: the lower lets go of it.
     if (b.grip && whom.b.grip && b.y < whom.b.y) { release(ctx, f, asWas(f)); return true; }
@@ -2447,7 +2447,7 @@ export function townsfolk(h: Hooks) {
     // of a stair, say: then what is beside it but behind the other is no way out either.
     const taken = (i: number, j: number) => Math.hypot(i - by.x, j - by.z) < CLEAR - 1 / 64, close = taken(x, z);
     const behind = (i: number, j: number) => close && Math.abs(i - x) <= 1 && Math.abs(j - z) <= 1 && !clearOf(b, {x: i, z: j}, by);
-    const way = nearest(groundFor(t, who.c), from, n => !stoodOn(t, n.x, n.z, n.y, who.c.key) && !through(scene.columns, by, path, whom.f.leg, n, PAST),
+    const way = nearest(groundFor(t, who.c), from, n => !stoodOn(t, n.x, n.z, n.y, who.c.key) && !through(scene.columns, by, path, leg, n, PAST),
       (i, j, y) => Math.abs(y - by.y) < BODY && (taken(i, j) || behind(i, j)) ? Infinity : stoodOn(t, i, j, y, who.c.key) ? CROWDED : 0, t.spent);
     if (!way) return false;
     const {job, at} = asWas(f), first = rankOf(whom.f, by).split('\n')[1], old = pathOf(ctx, f), to = way[way.length - 1] ?? from, end = old[old.length - 1];
@@ -2465,7 +2465,7 @@ export function townsfolk(h: Hooks) {
       const o = key !== m.f.key && ctx.db.folk.key.find(key), way = o && o.town === m.f.town && o.job !== ASIDE ? pathOf(ctx, o) : [];
       if (!o || o.leg >= way.length) return false;
       const b = h.characterOf(ctx, npcKey(key))?.body;
-      return !!b && far(b, c.body!) <= AWAY && path.some(p => through(t.scene.columns, b, way, o.leg, p, PAST));
+      return !!b && far(b, c.body!) <= AWAY && path.some(p => through(t.scene.columns, b, way, legLeft(way, o.leg, b), p, PAST));
     });
   }
   /** The way they are on from now. */

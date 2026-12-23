@@ -73,6 +73,15 @@ export function through(columns: Columns, from: Node, path: readonly Leg[], at: 
   return false;
 }
 
+/** The leg that what is left of a way begins with, for whoever may be in it. A middle they only came beside, since
+ * somebody stands on it (steer's taken), is not behind them yet: past the corner of a doorway, say, it is the one way on. */
+export function legLeft(path: readonly Leg[], at: number, b: {x: number, z: number}): number {
+  const last = path[at - 1], next = path[at];
+  if (last?.move !== 'walk' || next?.move !== 'walk') return at;
+  const dx = next.x - last.x, dz = next.z - last.z, long = Math.hypot(dx, dz), x = b.x - last.x, z = b.z - last.z;
+  return long && (x * dx + z * dz) / long < 0.5 && Math.abs(x * dz - z * dx) / long > 0.3 ? at - 1 : at;
+}
+
 /** Whether somebody can go straight from here to there without coming any nearer to another than two bodies do. */
 export function clearOf(from: {x: number, z: number}, to: {x: number, z: number}, o: {x: number, z: number}): boolean {
   const dx = to.x - from.x, dz = to.z - from.z, long = dx * dx + dz * dz;

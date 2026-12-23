@@ -14,6 +14,9 @@
 //   7. three at the head of a stair with room for one, the lowest over its top
 //      step: whatever way each is bound and whoever came to town first, they are
 //      off it within half a minute, on their own feet.
+//   8. somebody at rest on the one step out of a door, with others beside them, and
+//      one inside bound past the jamb: the one at rest leaves that step, and the
+//      other is out within seconds.
 // Every tick nobody is nearer to anybody on their floor than two bodies are.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-doorway.test.cjs
 'use strict'
@@ -285,5 +288,32 @@ function town(name, change) {
     assert.equal(swings, 1, what + ': by the first swing')
     said.push('a foe ' + what + ' hit from ' + d.toFixed(2) + ' off after ' + time + ' s')
   }
+
+  // ---- 8. On the doorstep ----
+  // Whoever comes out goes past the jamb by that step: beside it is as near as they get to it while somebody
+  // is on it, and the jamb is between there and the rest of their way. A soldier at rest there makes way, off that
+  // step, and does not just wander off it some time.
+  const broke = () => T.db.town.key.update({...T.db.town.key.find('alpha/ember'), gold: 0, wood: 0}) // or whoever comes out finds work inside
+  let longest = 0
+  for (const [cell, mate] of [doors[0], [...doors[0]].reverse()]) for (const near of [true, false]) {
+    const side = {x: cell.x - mate.x, z: cell.z - mate.z}
+    const spot = (k, s) => { const x = cell.x - k * cell.dx + s * side.x, z = cell.z - k * cell.dz + s * side.z; return {x, z, y: floor(Math.round(x), Math.round(z))} }
+    aside(); put(foe, {x: 400, z: 400, y: 0}, never); stand(0, near ? {x: cell.x + 60, z: cell.z} : {x: 300, z: 300})
+    const [who, ...rest] = workers, idle = {job: 'rest', nextAt: T.now() + 9_000_000_000n}
+    for (const f of workers) T.db.folk.key.update({...folkOf(f), nextAt: idle.nextAt})
+    put(fighter, spot(0.94, -0.05), idle); [[1, -1], [2, -1]].forEach(([k, s], n) => put(rest[n], spot(k, s), idle))
+    broke(); put(who, spot(0.38, 0.17), {job: 'gate', tries: 4, legAt: T.now()})
+    const path = [[0, 0], [1, 0], [1, 1], [1, 2], [1, 3], [1, 4]].map(([k, s]) => spot(k, s))
+    assert.ok(path.every(p => !solid(Math.round(p.x), p.y + 0.5, Math.round(p.z)) && Math.abs(p.y - path[0].y) < 0.6), 'a way past the jamb')
+    T.db.route.insert({key: who.key, roomId: 'alpha', legs: JSON.stringify(path.flatMap(l => [l.x, l.z, l.y, 'walk']))})
+    const past = () => (body(who).x - cell.x) * side.x + (body(who).z - cell.z) * side.z > 1.5
+    const step = {...body(fighter)}
+    let made = false
+    const time = run(20, () => { broke(); made ||= folkOf(fighter).job === 'aside' && Math.hypot(body(fighter).x - step.x, body(fighter).z - step.z) > 0.7; return past() })
+    assert.ok(made, 'whoever rests on the doorstep makes way')
+    assert.ok(past(), 'out by the doorstep that somebody rests on: ' + JSON.stringify([who, fighter].map(f => [folkOf(f).job, body(f).x, body(f).z])))
+    longest = Math.max(longest, time)
+  }
+  said.push('out past a soldier at rest on the doorstep within ' + longest + ' s')
 }
 console.log('PASS ' + said.join('; '))
