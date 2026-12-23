@@ -2037,8 +2037,8 @@ const freshRidable = (key:string, roomId:string, kind:string, at:Cell & {y?:numb
   keeper:'', rider:'', x:at.x, z:at.z, y:at.y ?? 0, vy:0, crouch:false, grip:0, fx:0, fz:1, spotX:at.x, spotZ:at.z,
   health:ridables!.kinds[kind].health, owed:FIRST_OWED, readyAt:0n, downUntil:0n, fears:'', placed:-1, until:0n, revision:0});
 
-// Its keeper is gone, or can't get to it. One that stands in its place is still its
-// town's, for whoever is next.
+// Its keeper can't get to it. One that stands in its place is still its town's, for
+// whoever is next.
 function giveBack(ctx:Context, key:string) {
   const r = ctx.db.ridable.key.find(key)!;
   if (r.parked) ctx.db.ridable.key.update({...r, keeper:'', revision:r.revision+1}); else release(ctx, r);
@@ -4069,6 +4069,7 @@ const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, le
   idle:(ctx, key) => reactionOf(ctx, key) === 'normal' && !pendingAttack(ctx, key),
   harm:speed => fallRules ? fallDamage(fallRules, speed) : 0,
   gait:(ctx, c) => mountOf(ctx, c.key)?.kind.pace ?? 1,
+  tall:kind => kindOf(kind)!.tall,
   putUp, giveBack,
   rearm(ctx, key, roomId, item) {
     // What they had in hand goes with them, on their back, or at their feet with no room there.

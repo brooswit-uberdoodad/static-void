@@ -1807,8 +1807,9 @@ health; the client draws `npc:CREATURE`, whatever that sits on.
   as a player, and bring it back to its stall. Thrown, they get on again once no
   foe is near, and until then fight on foot.
 * Lost, it is made and paid for again, for whoever has none, with nobody new taken
-  on. When its rider dies away from home it is lost to the town; parked at home it
-  waits for the next one.
+  on. When its rider dies it is lost to the town, parked at home or not: a beast
+  wanders off, and a machine stands there for anybody, till the next one is ready
+  and needs its place.
 * A parked one is locked, except to a player whose standing with the town is the
   kind's `regard` or more. The town makes another in its stead.
 * **Saved towns.** Change a unit's `rides` (or give a unit one) and keep its name:
@@ -1821,7 +1822,8 @@ back; `towns-upgrade-ridables.test.cjs` publishes a saved one, twice more over.
 
 **Stalls need room.** Each stands on a free cell's middle, 1.5 cells or more from
 the next and over 2 from the door, by a wall if there is one, never on the middle
-of a room tile, with somewhere beside it to get down.
+of a room tile, with somewhere beside it to get down and its whole `tall` free above it. The ways out
+need that height too: a rider doesn't fit where the two together don't.
 
 **Watch.** A building with `watch: 2` is a lookout for two of the town's archers:
 its structure has a room with `lookout` in the name on a level above the ground,

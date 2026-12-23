@@ -61,8 +61,8 @@ import {landChunk, raisedAt, shapeOf, size, spanOf, towns, townSince, townsOf, t
 import {LOT, OUT, baseOf, besideOf, centreOf, chooseLot, chooseOutpost, groundAt, hallAt, landFor, lotsBox, outpostAt, outpostOf, outpostsOf, plotsOf, raiseLot, roadAt, roadOn, roundAll, roundOut, surveyed, withOutposts, type Chosen, type LotRow, type Outpost, type Under} from './country';
 import {ranged, type Post, type Want} from './outposts';
 import {ranked} from './repute';
-import {along, atWar, blockOf, built, landOf, saddled, studied, wallWatch, weighty, type CalledUnit, type Raised, type Study, type TownUnit} from './towns';
-import {BODY, INPUT_SCALE, RADIUS, STEP, TICK_MICROS, cellOf, clinging, footing as surface, hanging, headroom, letGo, reseat, topOf, type Span, type Walker} from './walk';
+import {along, atWar, blockOf, built, landOf, saddled, studied, wallWatch, weighty, type BuiltRide, type CalledUnit, type Raised, type Study, type TownUnit} from './towns';
+import {BODY, INPUT_SCALE, RADIUS, STEP, TICK_MICROS, cellOf, clinging, footing as surface, hanging, headroom, letGo, fitsAt, reseat, straight, topOf, type Span, type Walker} from './walk';
 import {MOUNT_REACH} from './ridables';
 import type {Context, Actor, Gone, Scene, Sight} from './index';
 
@@ -108,6 +108,8 @@ export interface Hooks {
   /** Gear on the ground round any of these places that would leave them better off, the best first, but for what others are after. */
   /** How many times as fast as on foot what they are up on goes; 1 on foot. */
   gait(ctx: Context, c: Actor): number;
+  /** How much room a kind of ridable takes with somebody up on it. */
+  tall(kind: string): number;
   /** A ridable of a town's, new, in its place at the building it is from. up: with its keeper on it, where they are. */
   putUp(ctx: Context, key: string, roomId: string, kind: string, at: Node, own: {faction: string, home: string, keeper: string}, up?: boolean): void;
   /** Its keeper is not to have it any more: whoever is next may, if it stands in its place, and otherwise it is nobody's. */
@@ -2808,11 +2810,12 @@ export function townsfolk(h: Hooks) {
     return Math.min(free.length - coming.length - without, ...work ? [free.filter(r => r.home === work).length - coming.filter(w => w === work).length] : []);
   }
   /** Where one more stands at a building: in the room for them, on its ground floor, out of the middle of it and off
-   * the others, against a wall sooner than not. With no such place, in front of its door. */
-  function stallAt(t: Turn, town: Town, here: TownHere, w: Work, room = ''): Node | undefined {
-    const {ctx, roomId} = t, base = baseOf(here, w.index), all = spotsOf(ctx, w.key).filter(s => Math.abs(s.y - base) < 0.1), named = all.filter(s => s.name.includes(room));
+   * the others, against a wall sooner than not, and high enough for it with somebody up. With no such place, in front
+   * of its door. */
+  function stallAt(t: Turn, town: Town, here: TownHere, w: Work, {ridable, room = ''}: BuiltRide): Node | undefined {
+    const {ctx, roomId} = t, tall = h.tall(ridable), base = baseOf(here, w.index), all = spotsOf(ctx, w.key).filter(s => Math.abs(s.y - base) < 0.1), named = all.filter(s => s.name.includes(room));
     const others = herd(ctx, town).filter(r => r.home === w.key), clear = h.clear(ctx, roomId, t.scene), ground = {...t.ground, level: true}, door = doorOf(here, w.index);
-    const free = (n: Node) => others.every(o => Math.hypot(o.spotX - n.x, o.spotZ - n.z) >= 1.5) && clear(n);
+    const free = (n: Node) => others.every(o => Math.hypot(o.spotX - n.x, o.spotZ - n.z) >= 1.5) && clear(n) && fitsAt(t.scene.columns, n.x, n.z, n.y, tall);
     const walls = (n: Node) => [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([x, z]) => standAt(ground, n.x + x, n.z + z, n.y) === undefined).length;
     for (const from of named.length ? [named, all] : [all]) {
       const cells = from.flatMap(s => flood(ground, s, {budget: 200, inside: (x, z) => far({x, z}, s) <= 3 && here.worksAt(x, z).includes(w.index)}))
@@ -2821,6 +2824,15 @@ export function townsfolk(h: Hooks) {
       if (best) return best;
     }
     return flood(ground, door, {budget: 400, inside: (x, z) => far({x, z}, door) <= 8}).filter(n => far(n, door) > 1 && !here.worksAt(n.x, n.z).length && free(n)).sort((a, b) => far(a, door) - far(b, door))[0];
+  }
+  /** What is nobody's any more and was left in a building whose next one is ready goes to make room for it. */
+  function cleared(t: Turn, here: TownHere, w: Work) {
+    const base = baseOf(here, w.index);
+    for (const r of [...t.ctx.db.ridable.iter()]) if (r.roomId === t.roomId && r.health && r.placed < 0 && !r.faction && !r.home && !r.keeper && !r.rider &&
+        Math.abs(r.y - base) < 1 && here.worksAt(cellOf(r.x), cellOf(r.z)).includes(w.index)) {
+      t.ctx.db.ridable.key.delete(r.key);
+      t.scene.crowd.drop('ridable:' + r.key);
+    }
   }
   const ridden = (town: Town, u: TownUnit) => town.key + '/ridden/' + u.creature;
   /** A town saved when these were part of whoever rode them, or before there were any: once for each unit, everybody
@@ -2834,7 +2846,7 @@ export function townsfolk(h: Hooks) {
       const homes = works.filter(w => w.name === u.at && w.finished), at = new Map(homes.map(w => [w.key, 0]));
       const give = (who: string, up: boolean, own?: string) => {
         const home = homes.find(w => w.key === own) ?? homes.sort((a, b) => at.get(a.key)! - at.get(b.key)! || a.index - b.index)[0];
-        const b = up ? h.characterOf(ctx, npcKey(who))?.body : undefined, stall = home && (stallAt(t, town, here, home, ride.room) ?? doorOf(here, home.index)) || b;
+        const b = up ? h.characterOf(ctx, npcKey(who))?.body : undefined, stall = home && (stallAt(t, town, here, home, ride) ?? doorOf(here, home.index)) || b;
         if (!stall) return;
         if (home) at.set(home.key, at.get(home.key)! + 1);
         h.putUp(ctx, key + '/' + (who || own), roomId, ride.ridable, {x: stall.x, z: stall.z, y: stall.y}, {faction: town.name, home: home?.key ?? '', keeper: who && npcKey(who)}, up);
@@ -2862,7 +2874,9 @@ export function townsfolk(h: Hooks) {
       if (row) {
         // Paid for already: in ruins, or with nowhere to stand yet, it waits.
         if (!canLearn(u, w)) { if (now < row.until) ctx.db.training.key.update({...row, until: row.until + SECOND}); continue; }
-        const at = now >= row.until ? stallAt(t, town, here, w, ride.room) : undefined;
+        if (now < row.until) continue;
+        cleared(t, here, w);
+        const at = stallAt(t, town, here, w, ride);
         if (!at) continue;
         h.putUp(ctx, w.key + '/ride/' + now, roomId, ride.ridable, at, {faction: town.name, home: w.key, keeper: ''});
         t.scene.crowd.put({key: 'ridable:' + w.key + '/ride/' + now, x: at.x, z: at.z});
@@ -2893,8 +2907,9 @@ export function townsfolk(h: Hooks) {
       if (f.job === 'mount') { release(ctx, f); m.again(); }
       return false;
     }
-    const near = (n: Node) => Math.hypot(n.x - own!.x, n.z - own!.z) <= MOUNT_REACH - 0.3 && Math.abs(n.y - own!.y) <= 0.9;
-    if (Math.hypot(b.x - own.x, b.z - own.z) <= MOUNT_REACH && Math.abs(b.y - own.y) <= 0.9 && !b.vy && !b.grip) {
+    const {solid, columns, slopes} = t.scene, over = (w: Walker) => straight(w, own!, solid, columns, slopes);
+    const near = (n: Node) => Math.hypot(n.x - own!.x, n.z - own!.z) <= MOUNT_REACH - 0.3 && Math.abs(n.y - own!.y) <= 0.9 && over({...n, vy: 0, crouch: false, grip: 0});
+    if (Math.hypot(b.x - own.x, b.z - own.z) <= MOUNT_REACH && Math.abs(b.y - own.y) <= 0.9 && !b.vy && !b.grip && over(b)) {
       if (now < c.readyAt) { m.save({legAt: now}); return true; }
       h.perform(ctx, c, {act: 'mount', ridable: own.key}, t.scene);
       if (h.characterOf(ctx, c.key)!.mount) { release(ctx, f); m.again(); m.save({legAt: now, foe: ''}); return true; }

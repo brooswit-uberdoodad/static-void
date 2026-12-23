@@ -149,19 +149,36 @@ const gold = () => ({...row()}), had = made.length, took = hired.length
   assert.equal(hired.length, took, 'nobody else was taken on for it')
 }
 {
-  // One rider falls: their beast in its place is free, and one is taken on for it, with nothing made.
+  // One rider falls at home: their beast is lost with them, though it stands in its place, and wanders off.
+  // Another is paid for, and one is taken on for that.
   const f = folk('rider')[0], own = keeps(f)[0], count = made.length
+  assert.ok(own.parked)
   db.npc.key.update({...npc(f), health: 0})
-  until(() => !db.ridable.key.find(own.key).keeper, 30, 'nobody keeps it any more'); assert.ok(db.ridable.key.find(own.key).parked, 'it stands where it stood')
-  until(() => hired.length === took + 1, 300, 'one is on the way to the job')
-  // A player the town thinks well of takes it first.
-  const r = db.ridable.key.find(own.key)
-  if (r.parked && !r.keeper && !r.rider) {
-    db.ridable.key.update({...r, parked: false, home: ''}) // as when they get up on it (ridables.test.cjs)
-    until(() => made.length === count + 1, 200, 'then another is made in its stead')
-    assert.ok(![...db.hiring.iter()].some(h => h.unit === 'ember-rider') || idle('steed').some(q => !q.keeper), 'nobody is taken on for one that is gone')
-  }
+  until(() => !db.ridable.key.find(own.key)?.keeper, 30, 'nobody keeps it any more')
+  const lost = db.ridable.key.find(own.key)
+  assert.deepEqual([lost.faction, lost.home, lost.parked], ['', '', false], 'and it is no longer the town\'s')
+  assert.equal(hired.length, took, 'nobody is taken on for it')
+  until(() => made.length === count + 1, 200, 'another is begun'); assert.equal(made.at(-1), 'steed')
+  until(() => idle('steed').some(r => !r.keeper), 200, 'it stands there')
+  // A player the town thinks well of takes it, as when they get up on it (ridables.test.cjs): one more is made.
+  const next = idle('steed').find(r => !r.keeper)
+  db.ridable.key.update({...next, parked: false, home: '', faction: '', keeper: 'player:c0ffeeA'})
+  until(() => made.length === count + 2, 200, 'then another is made in its stead')
   until(() => folk('rider').length === 2 && folk('rider').every(f => keeps(f).length === 1), 600, 'and in the end each has one again')
-  assert.ok(made.length <= count + 1, 'and no more than one was made for it')
+  assert.ok(db.ridable.key.find(next.key), 'the player still has theirs')
+  assert.equal(made.length, count + 2, 'and no more than one was made for each')
+}
+{
+  // The pilot falls: their engine stays where it stood, anybody's, till the next one, paid for, needs the bay.
+  const f = folk('pilot')[0], own = keeps(f)[0], count = made.length
+  assert.ok(own.parked)
+  db.npc.key.update({...npc(f), health: 0})
+  until(() => made.length === count + 1, 200, 'another is begun'); assert.equal(made.at(-1), 'engine')
+  const left = db.ridable.key.find(own.key)
+  assert.deepEqual([left.keeper, left.faction, left.home, left.parked, left.x, left.z], ['', '', '', false, own.x, own.z], 'the old one stands there for anybody')
+  until(() => all('engine').length === 1, 200, 'the new one is ready')
+  assert.ok(!db.ridable.key.find(own.key), 'and stands there instead of the old one')
+  until(() => folk('pilot').length === 1 && keeps(folk('pilot')[0]).length === 1, 600, 'and somebody is taken on for it')
+  assert.equal(made.length, count + 1, 'paid for once')
 }
 console.log('PASS towns make what they ride')
