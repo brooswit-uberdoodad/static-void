@@ -110,12 +110,16 @@ const neverInside = (columns, path, what) => path.forEach((w, i) => assert(!insi
 const climbs = path => path.filter(w => climbing(w.grip)).length
 const face = {x:1.5 - RADIUS, z:0.5, y:0, vy:0, crouch:false}
 const up = [[1000, 0, JUMP | HOLD], ...repeat(80, [1000, 0, HOLD])]
+// The climb ends with the hands on the top (hanging), however long jump was held: a new press goes over it.
+const over = [...up.slice(0, 41), [1000, 0, JUMP | HOLD], ...repeat(39, [1000, 0, HOLD])]
 
 // The acceptance pair: a climbable wall five cubes tall (its west face,
 // toward the walker, tagged) beside a plain wall just as tall.
 const pair = tower(0, (x, z) => x >= 2 ? [z >= 0 ? {lo:0, hi:5, climb:2} : {lo:0, hi:5}] : [])
 {
-  const path = run(pair, face, up)
+  const kept = run(pair, face, up).at(-1)
+  assert(kept.y === 3 && kept.vy === 0 && walk.hanging(kept.grip), 'held on, it hangs from the top: ' + JSON.stringify(kept))
+  const path = run(pair, face, over)
   const end = path.at(-1)
   assert(end.y === 5 && end.vy === 0 && end.grip === 0 && end.x > 1.5, 'climbs five cubes and stands on top: ' + JSON.stringify(end))
   assert.equal(path[0].grip, CLIMB + 1, 'climbing toward +x from the first tick, no jump')
@@ -124,7 +128,7 @@ const pair = tower(0, (x, z) => x >= 2 ? [z >= 0 ? {lo:0, hi:5, climb:2} : {lo:0
   assert(rise.length >= 15 && rise.every(w => w.x === face.x), 'climbs in place against the face: ' + rise.length)
   assert(path.some(w => w.grip === 1), 'and tops out as a mantle')
   for (let i = 1; i < path.length; i++)
-    assert(Math.abs(path[i].y - path[i - 1].y) <= MANTLE_SPEED * 0.05 + 1 / 4096 && Math.abs(path[i].x - path[i - 1].x) <= walk.STEP + 1 / 4096, 'smooth at tick ' + i)
+    assert(Math.abs(path[i].y - path[i - 1].y) <= (walk.upon(path[i].kick ?? 0) ? walk.JUMP_SPEED : MANTLE_SPEED) * 0.05 + 1 / 4096 && Math.abs(path[i].x - path[i - 1].x) <= walk.STEP + 1 / 4096, 'smooth at tick ' + i)
   neverInside(pair, path, 'tagged climb')
   // The plain wall beside it: the same input jumps and falls back.
   const plain = run(pair, {...face, z:-1.5}, up)
@@ -135,7 +139,7 @@ const pair = tower(0, (x, z) => x >= 2 ? [z >= 0 ? {lo:0, hi:5, climb:2} : {lo:0
 }
 // A jump into the tagged face catches it in the air and climbs on.
 {
-  const path = run(pair, {...face, x:1}, up)
+  const path = run(pair, {...face, x:1}, over)
   const caught = path.findIndex(w => climbing(w.grip))
   assert(caught > 0 && path[caught - 1].vy > 0, 'caught in the air: ' + caught)
   assert.equal(path.at(-1).y, 5)
@@ -177,17 +181,17 @@ const pair = tower(0, (x, z) => x >= 2 ? [z >= 0 ? {lo:0, hi:5, climb:2} : {lo:0
   const east = tower(0, x => x === 2 ? [{lo:0, hi:5, climb:2}] : [])
   const back = run(east, {x:2.5 + RADIUS, z:0, y:0, vy:0, crouch:false}, repeat(40, [-1000, 0, HOLD]))
   assert(climbs(back) === 0 && top(back) === 0, 'the untagged east face does not climb')
-  const front = run(east, {x:1.5 - RADIUS, z:0, y:0, vy:0, crouch:false}, repeat(80, [1000, 0, HOLD]))
+  const front = run(east, {x:1.5 - RADIUS, z:0, y:0, vy:0, crouch:false}, over)
   assert.equal(front.at(-1).y, 5, 'its tagged west face does')
 }
-// A blocked top: no room on the ledge, so the climb hangs from it and the
-// held pull peeks a cube under it (ledge.test.cjs), never through the slab over it.
+// A blocked top: no room on the ledge, so the climb hangs from it. A press
+// is no way past it either: off the wall under it, and onto it again, never through the slab over it.
 {
   const capped = tower(0, x => x >= 2 ? [{lo:0, hi:5, climb:2}, {lo:5.5, hi:7}] : [])
-  const path = run(capped, face, up)
+  const path = run(capped, face, over)
   const end = path.at(-1)
-  assert(end.y === 4 && walk.hanging(end.grip) && end.vy === 0, 'hangs a cube under a blocked top: ' + JSON.stringify(end))
-  assert(path.every(w => w.x === face.x), 'never onto it')
+  assert(end.y === 3 && walk.hanging(end.grip) && end.vy === 0 && top(path) > 3 && top(path) < 5, 'hangs from a blocked top: ' + JSON.stringify(end))
+  assert(path.every(w => Math.abs(w.x - face.x) <= 1 / 4096), 'never onto it')
   neverInside(capped, path, 'blocked top')
 }
 // A ceiling over the walker's own cells stops the climb under it.
@@ -202,7 +206,7 @@ const pair = tower(0, (x, z) => x >= 2 ? [z >= 0 ? {lo:0, hi:5, climb:2} : {lo:0
 // Stacked tagged blocks climb as one surface; an untagged block on top ends it.
 {
   const stack = tower(0, x => x >= 2 ? [{lo:0, hi:3, climb:2}, {lo:3, hi:6, climb:2}] : [])
-  assert.equal(run(stack, face, up).at(-1).y, 6, 'six cubes of tagged blocks')
+  assert.equal(run(stack, face, over).at(-1).y, 6, 'six cubes of tagged blocks')
   const ends = tower(0, x => x >= 2 ? [{lo:0, hi:3, climb:2}, {lo:3, hi:6}] : [])
   const path = run(ends, face, up)
   assert(path.at(-1).y === 2 && climbing(path.at(-1).grip), 'stops where the tagged surface ends: ' + JSON.stringify(path.at(-1)))
@@ -211,7 +215,7 @@ const pair = tower(0, (x, z) => x >= 2 ? [z >= 0 ? {lo:0, hi:5, climb:2} : {lo:0
 // From the open terrain onto a tower's outer wall (base 1), tagged on its east face.
 {
   const edge = tower(1, x => x === 12 ? [{lo:1, hi:6, climb:1}] : [])
-  const path = run(edge, {x:12.5 + RADIUS + 1 / 4096, z:0, y:0, vy:0, crouch:false}, repeat(80, [-1000, 0, HOLD]))
+  const path = run(edge, {x:12.5 + RADIUS + 1 / 4096, z:0, y:0, vy:0, crouch:false}, over.map(([mx, mz, act]) => [-mx, mz, act]))
   const end = path.at(-1)
   assert(end.y === 6 && cellOf(end.x) === 12 && end.vy === 0 && end.grip === 0, 'onto the tower: ' + JSON.stringify(end))
   assert(climbs(path) > 10)

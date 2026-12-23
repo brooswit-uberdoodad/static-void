@@ -217,7 +217,7 @@ const wayTo=(dx,dz)=>{ const n=Math.hypot(dx,dz); return [Math.round(dx/n*1000),
   // tick of several steps is one of falling and uses one tick of the time.
   const wall=x=>({base:0,spans:x===1?[{lo:0,hi:60}]:[]}), beside={x:.5-RADIUS,z:-9,y:40,vy:-1}
   const wallrun={ticks:60,damper:.2,wall:()=>0,jump:{up:7.5,out:6,push:6,grace:3}}, less=({wallran,used,kick,ride,busy,...w})=>w
-  const NORTH=[0,1000,SPRINT], OUT=[-1000,0,0], fast={...beside,pace:3*PACE,way:0}
+  const NORTH=[0,1000,SPRINT], OUT=[-1000,0,JUMP], fast={...beside,pace:3*PACE,way:0}
   const slow=run(wall,beside,repeat(20,[0,0,SPRINT]),{wallrun}), quick=run(wall,fast,repeat(20,NORTH),{wallrun})
   assert.ok(slow.every(w=>w.used===1&&w.x===beside.x&&w.z===beside.z&&!w.pace&&!w.ran&&w.busy),'by itself it is no sprint, though it leaves no hand free')
   assert.ok(quick.every((w,i)=>w.used===1&&w.legs===2&&w.ran&&w.busy&&times(w)===3&&near(w.far,3*STEP)&&w.vy===slow[i].vy&&w.y===slow[i].y))
@@ -228,26 +228,28 @@ const wayTo=(dx,dz)=>{ const n=Math.hypot(dx,dz); return [Math.round(dx/n*1000),
   // Away from any wall it does nothing in the air by itself, nor does Space beside one.
   assert.ok(run(open,beside,repeat(5,[0,0,SPRINT]),{wallrun}).every(w=>!w.used&&!w.busy))
   assert.ok(run(wall,beside,repeat(5,[0,0,JUMP|HOLD]),{wallrun}).every(w=>!w.used&&!w.busy))
-  // Let go after running along the wall it leaps up and goes on as it is asked
-  // to, at a walk, whichever way that is; Space let go doesn't.
+  // Space pressed after running along the wall it leaps up and goes on as it is
+  // asked to, at a walk, whichever way that is; the run key let go doesn't, nor Space held.
   assert.deepEqual([slow,quick].map(p=>[...new Set(p.map(w=>rideOf(w).state))]),[[SLIDE],[RUN]])
   for (const from of [beside,fast]) for (const [mx,mz] of [[-1000,0],[0,1000],[0,-1000],[1000,0],[700,700],[0,0]]) {
-    const p=run(wall,from,[...repeat(5,[0,1000,SPRINT|HOLD]),[mx,mz,0],...repeat(9,[mx,mz,0])],{wallrun})
+    const p=run(wall,from,[...repeat(5,[0,1000,SPRINT|HOLD]),[mx,mz,JUMP],...repeat(9,[mx,mz,0])],{wallrun})
     const free=run(open,act(p[4]),repeat(10,[mx,mz,0]),{keep:false})
     assert.deepEqual(p.map(w=>w.used),[1,1,1,1,1,20,0,0,0,0,0,0,0,0,0],mx+' '+mz); assert.equal(times(p[5]),0,'and the sprint is over')
     assert.equal(p[5].vy,wallrun.jump.up-1); assert.ok(Math.max(...p.slice(5).map(w=>w.y))>p[4].y+1.1,'up')
     p.slice(5).forEach((w,i)=>assert.ok(near(w.z,free[i].z)&&near(w.x,Math.min(free[i].x,beside.x))&&w.legs===1,'across as without a wall '+[mx,mz,i]))
     const spaced=[...repeat(5,[0,1000,SPRINT|HOLD]),...repeat(5,NORTH)]
-    assert.deepEqual(run(wall,from,spaced,{wallrun}),run(wall,from,spaced.map(([x,z])=>[x,z,SPRINT]),{wallrun}),'Space has no part in it')
+    assert.deepEqual(run(wall,from,spaced,{wallrun}),run(wall,from,spaced.map(([x,z])=>[x,z,SPRINT]),{wallrun}),'held, Space has no part in it')
+    const let_=run(wall,from,[...repeat(5,NORTH),...repeat(10,[mx,mz,0])],{wallrun}), fell=run(open,act(let_[4]),repeat(10,[mx,mz,0]),{keep:false})
+    assert.ok(let_.slice(5).every((w,i)=>!w.used&&w.vy===fell[i].vy&&w.y===fell[i].y&&near(w.z,fell[i].z)),'let go of the run key it only falls on')
   }
-  // Let go after a slide it is carried straight out, whatever it is asked, and falls on.
+  // Pressed after a slide it is carried straight out, whatever it is asked, and falls on.
   for (const [mx,mz] of [[-1000,0],[0,1000],[1000,0],[0,0]]) {
-    const p=run(wall,beside,[...repeat(5,[0,0,SPRINT]),...repeat(6,[mx,mz,0]),...repeat(3,NORTH)],{wallrun})
+    const p=run(wall,beside,[...repeat(5,[0,0,SPRINT]),[mx,mz,JUMP],...repeat(5,[mx,mz,0]),...repeat(3,NORTH)],{wallrun})
     assert.deepEqual(p.map(w=>w.used).slice(0,7),[1,1,1,1,1,20,0])
     p.slice(5,11).forEach((w,i)=>assert.ok(near(w.x,beside.x-.3*(i+1),1/512)&&w.z===p[4].z&&w.vy<p[4+i].vy&&w.legs===1,'carried out '+i))
     assert.ok(p[11].z>p[10].z&&p[11].x===p[10].x,'then it goes where it is asked to')
   }
-  // Turning to face away costs the speed, so it is still in reach of the wall as it lets go; the most agile are gone sooner.
+  // Turning to face away costs the speed, so it is still in reach of the wall as it leaps; the most agile are gone sooner.
   for (const [skills,least] of [[PLAYERS,2],[ZERO,2],[{...ZERO,juke:10},1]]) {
     const leapt=n=>run(wall,{...beside,pace:2*PACE,way:0},[...repeat(5,NORTH),...repeat(n,[-1000,0,SPRINT]),OUT],{wallrun,skills}).at(-1).used===20
     for (let n=0; n<=least; n++) assert.ok(leapt(n),JSON.stringify(skills)+' '+n+' ticks after it turned')

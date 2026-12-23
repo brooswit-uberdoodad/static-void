@@ -285,6 +285,8 @@ namespace StaticVoid
             if (StaticVoidWalk.Clinging(w.grip))
             {
                 if ((act & StaticVoidWalk.Hold) == 0) { held.vy = Falling; held.grip = StaticVoidWalk.Spent; }
+                // The press that pulls up counts from here on: jump held goes on with it once they are gone.
+                else if (StaticVoidWalk.Hanging(w.grip) && StaticVoidWalk.Hanging(still.grip) && w.vy == 0 && still.vy > 0) held.vy = still.vy;
             }
             else if (still.y > asked.Was(still) && w.vy != 0) held.vy = Falling;
             return held;

@@ -14,6 +14,7 @@ const program = ts.createProgram(['nav', 'leaps', 'walk'].map(f => path.join(wor
 const errors = ts.getPreEmitDiagnostics(program)
 assert.equal(errors.length, 0, ts.formatDiagnostics(errors, {getCanonicalFileName: f => f, getCurrentDirectory: () => out, getNewLine: () => '\n'}))
 program.emit()
+const DIRS = [[0,0],[1,0],[-1,0],[0,1],[0,-1]] // walk.ts's own
 const {findPath, steer} = require(out + '/nav.js'), leaps = require(out + '/leaps.js')
 const {move, run, wallrunTicks, featherTicks, clinging, climbing, hanging, rideOf, WALLRUN_DAMPER, WALLJUMP, INPUT_SCALE} = require(out + '/walk.js')
 
@@ -226,9 +227,9 @@ const none = (g, p, from, to, what) => { const {way, trials} = find(g, p, from, 
         const n = on(g, x, z), a = every(few, g, by, n), b = every(all, g, any(by), n)
         for (const l of b) {
           if (a.some(o => o.x === l.x && o.y === l.y && o.z === l.z && o.move === l.move && o.cost === l.cost)) continue
-          // But for one that comes down on something on the way and goes on from there: that is two. Or that slips round it by the row beside: luck.
-          let had = 0, down = false, aside = false
-          leaps.fly(g, {...by, tick: (...input) => { const w = by.tick(...input), used = w.wallran ?? 0; down ||= used < had && Math.abs(w.x - l.x) + Math.abs(w.z - l.z) > 1; aside ||= Math.min(Math.abs(w.x - l.x), Math.abs(w.z - l.z)) > 0.5; had = used; return w }}, n, l, leaps.keysOf(l.move))
+          // But for one that comes down on something on the way, hangs from it or leaps up it, and goes on from there: that is two. Or that slips round it by the row beside: luck.
+          let had = 0, ahead = false, down = false, aside = false
+          leaps.fly(g, {...by, tick: (...input) => { const w = by.tick(...input), used = w.wallran ?? 0; down ||= (used < had || hanging(w.grip) || ahead && !!rideOf(w).leaps) && Math.abs(w.x - l.x) + Math.abs(w.z - l.z) > 1; aside ||= Math.min(Math.abs(w.x - l.x), Math.abs(w.z - l.z)) > 0.5; had = used; ahead = !!rideOf(w).state && Math.abs(DIRS[((w.kick ?? 0) - 1) % 4 + 1]?.[0] ?? 0) === Math.sign(Math.abs(l.x - n.x)); return w }}, n, l, leaps.keysOf(l.move))
           assert.ok(down || aside, i + ' ' + JSON.stringify([n, l]) + ' left out')
         }
       }

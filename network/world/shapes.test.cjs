@@ -24,7 +24,7 @@ assert.equal(errors.length, 0, ts.formatDiagnostics(errors, {getCanonicalFileNam
 program.emit()
 const lib = name => require(out + '/check/' + name + '.js')
 const {blueprint, checkMason, checkStructure, columnsOf, spanAt} = lib('mason'), {alike, badShape, looseEnds} = lib('tower')
-const {move, fills, hanging, slung, handsOn, quantize, climbFaces, HANG, HANG_REACH, BEAM_HANG, SLUNG, RADIUS, LIP, BEAM, BODY, HOLD, SHIMMY_SPEED, TICK_SECONDS} = lib('walk')
+const {move, fills, hanging, slung, handsOn, quantize, climbFaces, HANG, HANG_REACH, BEAM_HANG, SLUNG, RADIUS, LIP, BEAM, BODY, HOLD, JUMP, SHIMMY_SPEED, TICK_SECONDS} = lib('walk')
 const {Fabric} = lib('masonry'), {Support} = lib('support'), {space} = lib('arrow'), {findPath, steer} = lib('nav')
 
 const data = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/ledges-and-beams.json'), 'utf8'))
@@ -153,8 +153,8 @@ const seeds = [1, 2, 3, 4, 5, 6], none = () => false, made = {}
       assert.ok(hanging(w.grip) && w.y === start.y, `${name} round at ${i} ${says(w)}`)
     }
     assert.ok(faces.length >= 5 && new Set(faces).size === 4 && faces[4] === faces[0] && Math.abs(w.x - start.x) < 3, says([faces, w]))
-    // Held jump gets it up onto the ledge, back to the wall.
-    for (let i = 0; i < 20; i++) w = move(w, 0, 0, HOLD, none, columns, true)
+    // A press of jump, held, gets it up onto the ledge, back to the wall.
+    for (let i = 0; i < 25; i++) w = move(w, 0, 0, i ? HOLD : JUMP | HOLD, none, columns, true)
     assert.ok(w.grip === 0 && w.vy === 0 && Math.abs(w.y - top) < 0.001, 'up onto it ' + says(w))
   }
   notes.push(`right round the walls in the hands (${ticks} ticks)`)

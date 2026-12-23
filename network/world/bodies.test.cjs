@@ -207,7 +207,7 @@ const tower = spansAt => (x, z) => x >= -6 && x <= 12 && z >= -6 && z <= 6 ? {ba
 // ---- Ladders and ledges ----
 {
   const ladder = tower((x, z) => x >= 1 ? [{lo: 2, hi: 3, climb: 2}, {lo: 3, hi: 4, climb: 2}, {lo: 4, hi: 5, climb: 2}, {lo: 5, hi: 6, climb: 2}] : [])
-  const up = (people, ticks = 120, act = HOLD) => { let w = at(0.19, 0, 2); const seen = []; for (let i = 0; i < ticks; i++) { w = tick(w, [1000, 0, act], people(i), {columns: ladder}); seen.push(w) } return {w, seen} }
+  const up = (people, ticks = 120) => { let w = at(0.19, 0, 2); const seen = []; for (let i = 0; i < ticks; i++) { w = tick(w, [1000, 0, walk.hanging(w.grip) ? JUMP | HOLD : HOLD], people(i), {columns: ladder}); seen.push(w) } return {w, seen} }
   assert(up(() => []).w.x > 1 && up(() => []).w.y === 6, 'a ladder alone')
   // Somebody higher on it: below their feet until they are off it.
   const {w, seen} = up(i => i < 80 ? [at(0.19, 0, 4.6, {grip: 6, vy: 3})] : [])
@@ -363,7 +363,7 @@ for (let i = 0; i < 200; i++) { const w = at(quantize(random()), quantize(random
 
 if (casesOut) fs.writeFileSync(casesOut, stands.map(s => ['case stands', ...s.ground, 'at ' + [s.w.x, s.w.z, s.w.y, s.y, s.w.crouch ? 1 : 0].join(' ')].join('\n')).join('\n') + '\n' + cases.map(c => ['case bodies', ...c.ground, 'hands ' + (c.hands ? 1 : 0), 'sprint ' + c.sprint, 'tall ' + c.tall,
   ...c.others.map(o => 'o ' + [o.x, o.z, o.y, o.height, o.base ?? 'open'].join(' ')),
-  'w ' + [c.w.x, c.w.z, c.w.y, c.w.vy, c.w.crouch ? 1 : 0, c.w.grip ?? 0].join(' '),
-  'am ' + [...c.input, c.next.x, c.next.z, c.next.y, c.next.vy, c.next.crouch ? 1 : 0, c.next.grip ?? 0].join(' ')].join('\n')).join('\n') + '\n')
+  'w ' + [c.w.x, c.w.z, c.w.y, c.w.vy, c.w.crouch ? 1 : 0, c.w.grip ?? 0, c.w.wallran ?? 0, c.w.kick ?? 0, c.w.ride ?? 0].join(' '),
+  'am ' + [...c.input, c.next.x, c.next.z, c.next.y, c.next.vy, c.next.crouch ? 1 : 0, c.next.grip ?? 0, c.next.wallran ?? 0, c.next.kick ?? 0, c.next.ride ?? 0].join(' ')].join('\n')).join('\n') + '\n')
 fs.rmSync(out, {recursive: true, force: true})
 console.log('PASS bodies: contact from every side, round one off-centre, between two, along a wall, a sprint; two floors, a tower\'s edge, half over a floor\'s, over a crouched one, riders; onto a head, once at any speed, and off it, under one, ladders; a cube down on foot and a hang from an edge are no landing; ' + notes.join('; '))

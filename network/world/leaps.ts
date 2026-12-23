@@ -14,7 +14,7 @@
 //
 // Pure: no tables. nav.ts asks for leaps where a way on foot ends, and takes one
 // only where it is cheaper than going round.
-import {AWAY, BODY, CLIMB_SPEED, GRAVITY, HAND_ROOM, HANG_REACH, HOLD, INPUT_SCALE, JUMP, JUMP_SPEED, MANTLE_REACH, RADIUS, RUN, SLIDE, SPRINT, SPRINT_START, STEP, STEP_DOWN, STEP_UP, TICK_SECONDS, cellOf, climbing, clinging, hanging, rideOf, sheer, topOf, type Span, type Walker} from './walk';
+import {AWAY, BODY, CLIMB_SPEED, GRAVITY, HAND_ROOM, HANG_REACH, HOLD, INPUT_SCALE, JUMP, JUMP_SPEED, MANTLE_REACH, RADIUS, RUN, SLIDE, SPRINT, SPRINT_START, STEP, STEP_DOWN, STEP_UP, TICK_SECONDS, cellOf, climbing, clinging, hanging, pullUp, rideOf, sheer, topOf, upon, type Span, type Walker} from './walk';
 import {landing} from './bodies';
 import {byHand, effortOf, explore, falls, handsFrom, hung, isHand, there, type Hand} from './handholds';
 import type {Ground, Leg, Node, Steer} from './nav';
@@ -36,7 +36,7 @@ export interface Leaper {
 }
 /** How a leap is taken: the keys held in the air, and the wall it keeps to: on
  * the right of the way it goes (1), on the left (-1), or none (0). off: how it leaps off a
- * wall on the way (walk.ts Walljump), by letting go of the run key: 'up', wherever a run up or along
+ * wall on the way (walk.ts Walljump), by a press of jump: 'up', wherever a run up or along
  * one is at its highest; 'soon' and 'low', out from a slide down the wall toward WAYS[wall], as
  * soon as it slides or once it has come down far enough for where it is going; 'hands', out from what
  * its hands hold on the wall toward WAYS[wall]: an edge, as soon as they have it, or rungs, once they are
@@ -101,11 +101,11 @@ export function leap(w: Walker, from: Node, to: Node, keys: Keys): Omit<Steer, '
   // Along a wall it goes the same way from the first step on: a turn would take its speed (walk.ts turnLoss).
   const ahead = keys.side ? {mx: dx * INPUT_SCALE + dz * keys.side * LEAN, mz: dz * INPUT_SCALE - dx * keys.side * LEAN} : {mx: dx * INPUT_SCALE, mz: dz * INPUT_SCALE};
   if (w.vy !== 0 || clinging(w.grip ?? 0)) {
-    // Hands on something: pull up.
-    if (clinging(w.grip ?? 0)) return {mx: dx * INPUT_SCALE, mz: dz * INPUT_SCALE, act: HOLD};
-    if (keys.off && tops(w, to)) return {...straight(STEP), act: keys.held & ~SPRINT};
+    // Hands on something: pull up, by a press of jump.
+    if (clinging(w.grip ?? 0) || upon(w.kick)) return pullUp(w) ?? {mx: dx * INPUT_SCALE, mz: dz * INPUT_SCALE, act: HOLD};
+    const off = keys.off && tops(w, to) ? JUMP : 0;
     const run = keys.held & SPRINT ? STEP * Math.max(SPRINT_START, (w.pace ?? 0) / 1_000_000) : STEP;
-    return {...keys.side && left > 0.5 ? ahead : straight(run), act: keys.held};
+    return {...keys.side && left > 0.5 ? ahead : straight(run), act: keys.held | off};
   }
   if (Math.abs(w.y - to.y) <= 0.6 && Math.abs(left) < 0.9) return straight(STEP);
   if (Math.abs(w.y - from.y) > 0.6 || gone < -0.1 || gone > 0.5) return undefined;
@@ -124,12 +124,15 @@ function leapOut(w: Walker, from: Node, to: Node, keys: Keys, [dx, dz]: number[]
   // Across the wall's own way: what is left to the cells it is to come down in.
   const cross = dx ? z : x, along = dx ? [0, Math.sign(to.z - from.z)] : [Math.sign(to.x - from.x), 0], [ax, az] = along[0] || along[1] ? along : [dx, dz];
   const grip = w.grip ?? 0;
-  if (clinging(grip)) return leaps ? toward(-dx, -dz, HOLD) : keys.off === 'hands' && hanging(grip) ? toward(x, z, JUMP | AWAY) : undefined;
+  // Its hands on the wall it is to leap out from, or on whatever it came to after that: up onto that.
+  const up = pullUp(w);
+  if (up && up.mx * dx + up.mz * dz <= 0) return up;
+  if (clinging(grip) || up) return leaps ? toward(-dx, -dz, HOLD) : keys.off === 'hands' && hanging(grip) ? toward(x, z, JUMP | AWAY) : undefined;
   if (w.vy !== 0) {
     if (leaps) return toward(x, z, HOLD);
     // How far down it comes on the way there from the wall.
     const far = Math.max(0, Math.abs(dx ? x : z) - RADIUS - 0.5), time = far / 6, down = 4 * time + GRAVITY / 2 * time * time;
-    if (state === SLIDE && keys.off !== 'hands' && (keys.off === 'soon' || w.y - to.y <= down + 0.5)) return {...toward(dx, dz, 0)};
+    if (state === SLIDE && keys.off !== 'hands' && (keys.off === 'soon' || w.y - to.y <= down + 0.5)) return toward(dx, dz, JUMP);
     return Math.abs(cross) > 0.5 ? toward(dx ? dx / 8 : x, dz ? dz / 8 : z, keys.held) : toward(dx || x, dz || z, keys.held);
   }
   if (Math.abs(w.y - to.y) <= 0.6 && near < 0.9) return toward(x, z, 0);
@@ -257,7 +260,7 @@ export function gauge(ticksOn: (g: Ground) => Tick): Reach {
   // And with a leap up off it wherever it tops out.
   for (let i = 0, w: Walker = {...start, y: 0, vy: 0, crouch: false}; i < LONGEST; i++) {
     const off = tops(w, {...start, y: LONGEST});
-    w = climb(w, INPUT_SCALE, 0, i ? HOLD | (off ? 0 : SPRINT) : JUMP | HOLD | SPRINT);
+    w = climb(w, INPUT_SCALE, 0, HOLD | SPRINT | (off || !i ? JUMP : 0));
     if (rideOf(w).leaps) tall = Math.max(tall, w.y);
   }
   // Off an edge, with nothing beyond it, or nothing but a wall on the side it keeps to: from the

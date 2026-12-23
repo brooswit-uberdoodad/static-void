@@ -148,12 +148,12 @@ for (const base of [0, 3]) for (let d = 1; d <= 4; d++) {
   // A jump up catches a ledge three cubes up in the middle of a wall; held jump stands on it, back to the wall.
   const mid = wall(ledged(0, 6, F, 2.8, 3)), jump = [key(JUMP | HOLD), ...repeat(9, key(HOLD))]
   const caught = run(mid, {...at(d, OUT), y: base}, [key(JUMP), ...repeat(12, key(0))]); assert.deepEqual(catches(caught), [[d, base + 1]])
-  const stood = run(mid, end(caught), repeat(18, key(HOLD))); assert.ok(end(stood).y === base + 3 && !end(stood).vy && end(stood).grip === 0 && near(far(d, end(stood)), WALL), 'up onto it ' + says(end(stood)))
+  const stood = run(mid, end(caught), [key(JUMP | HOLD), ...repeat(20, key(HOLD))]); assert.ok(end(stood).y === base + 3 && !end(stood).vy && end(stood).grip === 0 && near(far(d, end(stood)), WALL), 'up onto it ' + says(end(stood)))
   // In one go too, and at the top of the wall onto the wall.
-  const over = run(wall(ledged(0, 3, F)), {...at(d, OUT), y: base}, [...repeat(1, into(d, JUMP | HOLD)), ...repeat(30, into(d, HOLD))]); assert.ok(end(over).y === base + 3 && far(d, end(over)) > 0.7, 'over the top ' + says(end(over)))
+  const over = run(wall(ledged(0, 3, F)), {...at(d, OUT), y: base}, [into(d, JUMP | HOLD), ...repeat(20, into(d, HOLD)), into(d, 0), into(d, JUMP | HOLD), ...repeat(20, into(d, HOLD))]); assert.ok(end(over).y === base + 3 && far(d, end(over)) > 0.7, 'over the top ' + says(end(over)))
   // No room on it: it only peeks; no room for a hand over it: not held.
-  const shutIn = wall(ledged(0, 6, F, 2.8, 3), ...[]), lid = (x, z) => { const c = shutIn(x, z); return c && x * DIRS[d][0] + z * DIRS[d][1] === 0 ? {...c, spans: [block(base + 3.8, base + 4)]} : c }
-  const peek = run(lid, from(3), repeat(20, key(HOLD))); assert.ok(hanging(end(peek).grip) && near(end(peek).y, base + 2, 0.01), 'it peeks ' + says(end(peek)))
+  const shutIn = wall(ledged(2.2, 3, F, 2.8, 3), block(3.9, 6)), lid = (x, z) => { const c = shutIn(x, z); return c && x * DIRS[d][0] + z * DIRS[d][1] === 0 ? {...c, spans: [block(base + 3.8, base + 4)]} : c }
+  const peek = run(lid, from(3), [key(JUMP | HOLD), ...repeat(20, key(HOLD))]); assert.ok(hanging(end(peek).grip) && near(end(peek).y, base + 2, 0.01), 'it peeks ' + says(end(peek)))
   const tight = (x, z) => { const c = shutIn(x, z); return c && x * DIRS[d][0] + z * DIRS[d][1] === 0 ? {...c, spans: [block(base + 3.4, base + 4)]} : c }
   assert.equal(end(run(tight, from(3), [key(0)])).grip, SPENT)
   // One after the other down a wall of them, by a tap each, whatever is pushed; then the ground.

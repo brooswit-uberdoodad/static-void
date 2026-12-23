@@ -355,7 +355,8 @@ chunks loaded around the room's players.
   height of the body, or a solid tile whose top is over the feet: not the
   world's edge, deep water, an unloaded chunk or another character. Nothing
   pushes the walker up or toward the wall, and mantling, climbing and hanging go
-  first: those are jump's (act 4), which has no part in this. A jump of 1.22
+  first: those are jump's (act 4), which has no part in this, though a press of it
+  leaps off the wall (below). A jump of 1.22
   cells comes to 2.27 beside a wall with the key held, so with jump held as well
   it reaches a ledge one cube higher than the mantle does below. A sprint goes
   on along the wall as on the ground; one of several steps a tick uses one tick
@@ -379,9 +380,9 @@ chunks loaded around the room's players.
   frame of the tick. The client has it on its motion and NPC rows, all 0 from a
   server without the view.
 * `walljump` in that hook, `{up, out, push, grace}`, adds a leap off the wall;
-  without it there is none. A character in the air that lets go of the run key
-  during a wallrun, or up to `grace` seconds after its last tick of one (default
-  .15), with more than a second of wallrun left, uses exactly one second and
+  without it there is none. A character in the air that presses jump (act 1, as on
+  the ground) during a wallrun, or up to `grace` seconds after its last tick of one
+  with the run key still held (default .15), with more than a second of wallrun left, uses exactly one second and
   leaps, whichever way it is asked to go. Off a run it leaves at `up` cells/s
   (default 7.5, a jump's) and goes on across as its keys say, not pushed off the
   wall. Off a slide it leaves at `out` cells/s (6) straight out from the wall, for
@@ -389,9 +390,12 @@ chunks loaded around the room's players.
   keys steer it again. The wall must still stand in the next cell, by the same
   walls as wallrunning, and the leap needs room for its first tick: overhead for
   a run, which also may not rise faster already, outward for a slide. When any of
-  this fails, letting go only stops the count and uses nothing more. Letting go of
-  jump with the run key held is nothing. One wallrun gives one chance, taken or
-  not, and only the ground gives time back. Drawing a weapon or shield loses the
+  this fails, the press does nothing and uses nothing. Where the same press pulls
+  the character up, pushing into a ledge or rungs in reach, it does that instead.
+  Holding jump on leaps no second time: every leap takes a press of its own and a
+  wallrun since the last one, which a leap up goes straight on with while the run
+  key is held. Letting go of the run key only ends the wallrun: no leap, no push,
+  nothing used, and no chance left. Only the ground gives time back. Drawing a weapon or shield loses the
   chance, and holstering it again doesn't bring it back; a leap already made
   goes on. A leap turns round nobody: one out with somebody in its way isn't
   made. Players and NPCs have the same numbers, though no NPC's AI holds the run
@@ -924,8 +928,8 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   on the ledge and on the way up. With the jump's 1.22 that reaches a
   three-cube wall and never a four-cube one (a wallrun, above, with jump held too,
   reaches that, and so does feathering, above). It never happens without holding
-  jump while rising, and never from the ground (falling past a ledge catches
-  it and hangs instead, below). The walker rises at 5 cells/s to the top,
+  jump while rising, and never from the ground (falling past a ledge, or rising past one with room to
+  hang from it, catches it and hangs instead, below). The walker rises at 5 cells/s to the top,
   then steps across at walking speed to stand just past the edge, ignoring
   input until it stands; one that loses its ledge, or whose hands become
   busy on the way, falls and can't mantle again until it lands. While a
@@ -961,8 +965,11 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   direction the walker touches a wall, catches it and hangs (grip 10 to 13,
   toward +x, -x, +z, -z) if the hands are free, the walker isn't ducking, the
   ledge has half a cube of room over it and the hanging body fits under it,
-  clear of the floor. Catching needs no held jump; climbing out does: holding
-  jump pulls up at 5 cells/s, releasing it before the feet reach the ledge
+  clear of the floor. Catching needs no held jump, and one held through the
+  catch does nothing: the walker settles into the hang, whether it jumped,
+  feathered, wallran or climbed there, until jump is let go and pressed again.
+  That press, with nothing to push off from (below), pulls up at 5 cells/s for as
+  long as it is held; releasing it before the feet reach the ledge
   lowers the walker back to the hang (a peek), and reaching the ledge with
   room to stand commits to the mantle's step across. With no room on top the
   pull only peeks a cube under the ledge, and a ceiling over the walker caps
@@ -975,11 +982,10 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   the key alone. Released under something too low to stand up beneath, on the way
   down, the walker stays crouched until it is clear of that (its grip has 16 more
   meanwhile), and a new press lets go all the same. A fresh press of jump with
-  something to push off from leaps off (below); held on from before the catch, or
-  with nothing there, it pulls up as ever.
+  something to push off from leaps off (below).
   Climbing a
-  tagged face to a ledge with room to hang enters the same hang, so a
-  ladder's top needs the held pull; a short climb with no room under the hang
+  tagged face to a ledge with room to hang enters the same hang, so at
+  a ladder's top jump has to be pressed again; a short climb with no room under the hang
   still tops out as a mantle. The hands rule is the mantle's (no drawing
   while hanging). `StaticVoidWalk.Move` predicts it, `ledge.test.cjs` checks
   catching off a jump and off an edge, three-, four- and two-cube walls,
@@ -999,14 +1005,14 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   over to the ledge of the wall it comes up to. The view comes round with it, so the same
   key goes on. It isn't grounded there: it can't crouch, and draws nothing.
 * Jumping out of a hang: only with something to push off from, a solid block or
-  the ground right under the cube of the one held. Where the walker looks picks
-  it, and comes with the press (act 16, 32, 64: `facing` in `walk.ts`): at the
+  the ground right under the cube of the one held. Where the walker is going picks
+  it, or with no way pressed where it looks, and it comes with the press (act 16, 32, 64: `facing` in `walk.ts`): at the
   ledge, or steeply up, an ordinary jump straight up; away from it, straight out
   and down like off a wallslide; along it, up and that way along the wall. At
   the edge of a thin floor with nothing over or under its cube there is nothing
   to push off from but also nothing ahead: looking at it swings forward under the
-  floor. After any of them the hands are free, so jump held on mantles as
-  out of any jump. `chain.test.cjs` checks these three, with seeded wandering
+  floor. After any of them the hands are free, and jump held on after the one
+  straight up goes on up onto the ledge it left, where there is room to stand. `chain.test.cjs` checks these three, with seeded wandering
   over blocks, floors and corners that never puts a walker in anything solid or back
   on the ledge it let go, and `WalkParity` checks its cases.
 * Leaping off what is held: a climber's fresh jump, or one in a hang looking away, goes
@@ -1264,8 +1270,8 @@ anybody gets; what is plainly out of reach is told by the same ticks taken once 
 | --- | --- |
 | over, or up onto a ledge | jumps, or runs and jumps; catches the edge and pulls up where it must (`hang`) |
 | along a wall | keeps to it on the left or right with the run key held (`wallrun`) |
-| up off a wall | lets go of the run key at the top of a *run* on it, as often as the time lasts |
-| out from a wall | slides down it, then lets go and is thrown straight out to a ledge across |
+| up off a wall | presses jump at the top of a *run* on it, as often as the time lasts |
+| out from a wall | slides down it, then presses jump and is thrown straight out to a ledge across |
 | out from an edge | catches one on the wall beside or across from them, and leaps straight out from it by its hands |
 | out from rungs | climbs until high enough, then leaps straight out from them by its hands |
 | any of them with jump held | falls slower (`feather`): further over, higher up, and down from twice as high |

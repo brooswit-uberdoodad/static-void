@@ -252,7 +252,10 @@ static class HandPoseCheck
             var span = new WalkSpan { Lo = 0, Hi = high };
             for (int d = 1; d <= 4 && out_ > 0; d++) if (!there(x + W.WayX(d), z + W.WayZ(d))) span.Lip |= 1 << d - 1;
             if (span.Lip != 0) { span.LipLo = high - out_; span.LipHi = high; }
-            return new WalkColumn { Base = 0, Spans = new[] { span } };
+            // A gap under the block that is held, so that nothing there gives a press of jump a push off: it pulls up.
+            var under = new WalkSpan { Lo = 0, Hi = high - 1.5 };
+            span.Lo = high - 1;
+            return new WalkColumn { Base = 0, Spans = new[] { under, span } };
         };
     }
 
@@ -301,7 +304,7 @@ static class HandPoseCheck
         int frames = 0, after = 0;
         for (int i = 0; i < 90; i++)
         {
-            int act = i > 30 ? W.Hold : 0;
+            int act = i > 30 ? W.Hold | (i == 31 ? W.Jump : 0) : 0;
             if (man.crouch && man.grip != 0) { man.px = man.x; man.pz = man.z; man.py = man.y; man.y = Math.Max(Top - 2, man.y - .25); if (man.y == Top - 2) { man.crouch = false; man.vy = 0; } }
             else man.Tick(up ? 0 : dx * 10, up ? 0 : dz * 10, act);
             if (i > 31 && man.grip == 0 && man.vy == 0) up = true;
@@ -605,7 +608,7 @@ static class HandPoseCheck
         bool climbed = false, hung = false, any = false;
         for (int i = 0; i < 110; i++)
         {
-            man.Tick(man.grip == 0 && climbed ? 0 : dx * 1000, man.grip == 0 && climbed ? 0 : dz * 1000, W.Hold);
+            man.Tick(man.grip == 0 && climbed ? 0 : dx * 1000, man.grip == 0 && climbed ? 0 : dz * 1000, W.Hold | (W.Hanging(man.grip) && man.vy == 0 ? W.Jump : 0));
             climbed |= W.Climbing(man.grip); hung |= climbed && !W.Climbing(man.grip) && man.grip != 0;
             for (int f = 1; f <= 3; f++)
             {
@@ -954,7 +957,7 @@ static class HandPoseCheck
             });
         }
         Cliff(5, (x, z) => x >= 2);
-        Ownarms(-1, "own arms, a ledge", man => { man.Put(1.2 - 1 / 4096.0, 0, 3.3, -1); return i => man.Tick(0, 0, i > 14 ? W.Hold : 0); });
+        Ownarms(-1, "own arms, a ledge", man => { man.Put(1.2 - 1 / 4096.0, 0, 3.3, -1); return i => man.Tick(0, 0, i > 14 ? W.Hold | (i == 15 ? W.Jump : 0) : 0); });
     }
     static void Ownarms(int only, string what, Func<Man, Action<int>> start)
     {
