@@ -827,13 +827,27 @@ partial class Dispatch
         }
         var eyes = typeof(StaticVoidFirstPerson).GetField("eyeScale", BindingFlags.NonPublic | BindingFlags.Instance);
         Check(uri+" looks from as high as the two reach", Math.Abs((float)eyes.GetValue(player) - 2.4 / 1.8) < .001, "at "+eyes.GetValue(player));
+        // Under what a person walks beneath the two of them don't fit; a cube higher they do.
+        foreach (var roof in new[] { 2, 3 }) {
+            player.ResetNetworkInput();
+            session.ApplyMotion(Row(session,5,5,0,60));
+            near(steed("player:"+session.Identity, "", 5));
+            session.world.tower = (x, tz) => new WalkColumn { Base = 0, Spans = tz >= 7 ? new[] { new WalkSpan { Lo = roof, Hi = roof + 1 } } : new WalkSpan[0] };
+            for (int i = 1; i <= 8; i++) Walk(uri+" rides at a roof "+roof+" up "+i,yaw:0,sequence:(uint)i,mx:0,mz:1000);
+            z = Field("z");
+            Check(uri+" stops only at a roof too low for both, "+roof+" up", roof == 2 ? z > 6 && z < 6.21 : z > 7.3, "z="+z);
+        }
+        session.world.tower = null;
+        player.ResetNetworkInput();
+        session.ApplyMotion(Row(session,5,5,0,60));
+        near(steed("player:"+session.Identity, "", 5));
         Input.held.Clear();
         int asks = dismount_count();
         session.SendDismount(9);
         Check(uri+" asks to get off", dismount_count() == asks + 1 && dismount_sequence() == 9);
         near(steed("", "", 5));
         z = Field("z");
-        Walk(uri+" walks away",yaw:0,sequence:5,mx:0,mz:1000);
+        Walk(uri+" walks away",yaw:0,sequence:1,mx:0,mz:1000);
         Check(uri+" at a walk", Field("z") - z <= StaticVoidWalk.Step + .002, "went "+(Field("z") - z));
         session.world = world;
         player.ResetNetworkInput();

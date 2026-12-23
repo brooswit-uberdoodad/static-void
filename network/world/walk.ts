@@ -631,6 +631,45 @@ function around(columns:Columns, x:number, z:number, f:number, h:number) {
   return {floor, ceiling, hit};
 }
 
+/** Whether a body h tall has room at a place with its feet at y: nothing more than
+ * a step above its feet reaches into it. */
+export const roomy = (columns:Columns, x:number, z:number, y:number, h = BODY) => !around(columns, x, z, y, h).hit;
+
+/** The same columns for somebody taller than BODY, as a rider is with what they
+ * are up on: what hangs over a floor reaches down by as much as they are taller,
+ * so a tick of move() passes only where all of them fits. Where they are too tall
+ * already, as when something was built over them, it is no hindrance on the way out. */
+export function headroom(columns:Columns, x:number, z:number, y:number, tall:number):Columns {
+  const more = tall - BODY;
+  if (!(more > 0)) return columns;
+  const seen = new Map<number, Column>();
+  const lowered:Columns = (k, j) => {
+    const key = k * 2 ** 26 + j, col = seen.get(key) ?? columns(k, j);
+    if (!col?.spans.length || seen.has(key)) return col;
+    const spans:Span[] = col.spans.map(s => s.ramp ? s : {...s, lo:s.lo - more});
+    // A ramp's top goes by its lo, so its underside is a span of its own.
+    for (const s of col.spans) if (s.ramp) spans.push({lo:s.lo - more, hi:s.lo});
+    const low = {base:col.base, spans};
+    seen.set(key, low);
+    return low;
+  };
+  return roomy(lowered, x, z, y) ? lowered : columns;
+}
+
+/** Whether a body on foot gets straight from one place to another by walking as
+ * everybody does (move): always right at it, so it slides past a corner that is
+ * in its way by a shoulder, but never goes round a wall. */
+export function straight(from:Walker, to:{x:number, z:number}, solid:Solid, columns:Columns, slopes?:Slopes):boolean {
+  if (!roomy(columns, from.x, from.z, from.y)) return false;
+  let w:Walker = {x:from.x, z:from.z, y:from.y, vy:from.vy, crouch:false, grip:0};
+  const left = () => Math.hypot(to.x - w.x, to.z - w.z);
+  for (let ticks = 2 * Math.ceil(left() / STEP) + 1; ticks > 0 && left() > 2 / GRID; ticks--) {
+    const pace = Math.min(1, left() / STEP) / left() * INPUT_SCALE;
+    w = move(w, Math.round((to.x - w.x) * pace), Math.round((to.z - w.z) * pace), 0, solid, columns, false, 0, slopes);
+  }
+  return left() <= 2 / INPUT_SCALE;
+}
+
 // Whether anything reaches into the body there at all, in the same frame.
 function overlaps(columns:Columns, x:number, z:number, f:number, h:number) {
   const centre = columns(cellOf(x), cellOf(z));

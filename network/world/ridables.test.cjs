@@ -217,6 +217,80 @@ hit('npc:' + n.key, 20); assert.equal(it().health, 3); assert.equal(ridable(0).h
 does({act: 'dismount'}); assert.equal(ridable(0).rider, ''); does({act: 'mount', ridable: ENGINE}); assert.equal(ridable(0).rider, 'npc:' + n.key)
 api.inside.dropNpc(a, n.key); sound(); assert.equal(ridable(0).rider, '', 'gone, it leaves it behind'); run(0.2); assert.equal(ridable(0).keeper, '')
 
+// ---- Room to get on: a straight way there, headroom for the two, and nobody in it ----
+// A died above, so here B is the one who asks.
+;((A, B, a, b) => {
+  // On ground with nothing on it, but for what is laid there: solid tiles, and
+  // cubes of a tower whose floor is that ground.
+  const STONE = 20, BLOCK = 700, chunkAt = 'alpha:0:0'
+  const lay = ({tiles = [], cubes = []}) => {
+    for (const c of [...db.chunk.iter()]) if (c.roomId === 'alpha') db.chunk.key.update({...c, payload: JSON.stringify({...JSON.parse(c.payload), tiles: [], cubes: [], regions: []})})
+    const c = db.chunk.key.find(chunkAt), region = {name: 'hall', kind: 'tower', minX: 0, minZ: 0, maxX: 20, maxZ: 20, base: 0, storeys: 1, storeyHeight: 4}
+    db.chunk.key.update({...c, payload: JSON.stringify({...JSON.parse(c.payload), tiles: tiles.map(([x, z]) => ({id: STONE, x, z, turns: 0})), cubes: cubes.map(([x, y, z]) => ({id: BLOCK, x, y, z, turns: 0})), regions: cubes.length ? [region] : []})})
+  }
+  const roof = y => { const all = []; for (let x = 4; x <= 14; x++) for (let z = 4; z <= 8; z++) all.push([x, y, z]); return all }
+  for (const who of [A, B]) if (seat(who)) act(who === A ? a : b, 'dismountIntent')
+  const fresh = (x, z, y = 0) => { db.ridable.key.update({...ridable(0), x, z, y, vy: 0, spotX: x, spotZ: z, health: engine.health, rider: '', keeper: '', faction: '', home: '', parked: false}) }
+  const rows = () => JSON.stringify([ridable(0), body(A), [...db.riding.iter()]], (_, v) => typeof v === 'bigint' ? v + '' : v)
+  const tries = (says, why) => { const was = rows(); act(a, 'mountIntent', {ridable: ENGINE}); assert.equal(seat(A), says ? ENGINE : undefined, why); if (!says) assert.equal(rows(), was, why + ': nothing changes'); else act(a, 'dismountIntent') }
+  vets(A); vets(B); put(B, -20, -20)
+  const solid = (x, z) => sceneOf(a, 'alpha').solid(x, z)
+
+  // A machine at (6,0), somebody two cells away at (4,0), and a wall between.
+  lay({}); fresh(6, 0); put(A, 4, 0); assert(!solid(5, 0)); tries(true, 'two cells away with nothing between')
+  lay({tiles: [[5, 0]]}); fresh(6, 0); put(A, 4, 0); assert(solid(5, 0)); tries(false, 'through a wall')
+  for (const [x, z] of [[5, 1], [7, 0], [6, 1], [7, 1]]) { fresh(6, 0); put(A, x, z); tries(true, 'next to it, from ' + [x, z]) }
+  // Round the wall's end is a walk, not a reach; past its corner is neither.
+  lay({tiles: [[5, 6], [5, 7]]}); fresh(6, 6); put(A, 4.15, 7); tries(false, 'round a corner')
+  // A gap one cell wide will do.
+  lay({tiles: [[5, 7], [5, 5]]}); fresh(6, 6); put(A, 4, 6); tries(true, 'through a gap')
+
+  // Under a roof: two cubes up has room for a person, not for the two together.
+  for (const [y, says] of [[2, false], [3, true]]) {
+    lay({cubes: roof(y)}); fresh(8, 6); put(A, 7, 6); assert(engine.tall > 2 && engine.tall <= 3)
+    tries(says, 'under a roof ' + y + ' up')
+    fresh(8, 6); put(A, 8, 7); tries(says, 'and from beside it')
+  }
+  // Low only at one edge of where they would be.
+  lay({cubes: [[9, 2, 6], [20, 0, 20]]}); fresh(8, 6); put(A, 7, 6); tries(true); fresh(8.3, 6); put(A, 7.3, 6); tries(false, 'a beam over its side')
+  // Up on it they stop at what a person walks under, and go where there is room.
+  for (const [y, far] of [[2, 1], [3, 3]]) {
+    lay({cubes: roof(y).filter(([x]) => x >= 10)}); fresh(8, 6); put(A, 7, 6); act(a, 'mountIntent', {ridable: ENGINE}); assert.equal(seat(A), ENGINE)
+    for (let i = 0; i < 60; i++) { tick(); step(a, 1000, 0) }
+    assert(y === 2 ? body(A).x > 9 && body(A).x < 9.3 : body(A).x > 11.5, 'ridden toward a roof ' + y + ' up: ' + body(A).x)
+    act(a, 'dismountIntent'); assert.equal(seat(A), undefined)
+    if (y === 2) { const x = body(A).x; for (let i = 0; i < 20; i++) { tick(); step(a, 1000, 0) } assert(body(A).x > Math.max(x, 9) + 0.5 || body(A).x > 10, 'on foot they go on: ' + body(A).x) }
+  }
+
+  // Somebody else stands where they would be.
+  lay({}); fresh(6, 0); put(A, 5, 0); put(B, 6.3, 0.3); tries(false, 'somebody is in the way'); put(B, 7, 0); tries(true, 'or beside it')
+
+  // Getting off goes to no place beyond a wall either: here only back out is left.
+  lay({tiles: [[5, 6], [7, 6], [6, 7], [5, 7], [7, 7]]}); fresh(6, 6); put(B, -20, -20); put(A, 6, 5); act(a, 'mountIntent', {ridable: ENGINE}); assert.equal(seat(A), ENGINE)
+  act(a, 'dismountIntent'); assert.equal(seat(A), undefined); assert(body(A).z <= 5.4, 'out the open side: ' + JSON.stringify([body(A).x, body(A).z]))
+
+  // An NPC is refused and let on by the same rule.
+  db.npc.insert({...like, ...n, health: 4}); const npcAt = (x, z) => { db.npcBody.key.update({...db.npcBody.key.find(n.key), x, z, y: 0, vy: 0}); db.npc.key.update({...db.npc.key.find(n.key), x: Math.round(x), z: Math.round(z)}) }
+  if (!db.npcBody.key.find(n.key)) db.npcBody.insert({...sample, key: n.key, x: 4, z: 0, y: 0, vy: 0, crouch: false, grip: 0, readyAt: 0n, downUntil: 0n, equipment: 'sword', side: ''})
+  put(A, -20, -18)
+  const asks = says => { fresh(6, 0); npcAt(4, 0); perform(a, it(), {act: 'mount', ridable: ENGINE}, sceneOf(a, 'alpha')); assert.equal(ridable(0).rider, says ? 'npc:' + n.key : ''); if (says) perform(a, it(), {act: 'dismount'}, sceneOf(a, 'alpha')) }
+  lay({tiles: [[5, 0]]}); asks(false); lay({}); asks(true); sound()
+
+  // ---- Its rider dies on foot, with it parked at home: its town has lost it all the same ----
+  for (const parked of [true, false]) {
+    fresh(6, 0); const mine = {keeper: 'npc:' + n.key, faction: 'ember', home: 'alpha/ember/0', parked}
+    if (!db.npc.key.find(n.key)) { db.npc.insert({...like, ...n, health: 4}); db.npcBody.insert({...sample, key: n.key, x: -10, z: -10, y: 0, vy: 0, crouch: false, grip: 0, readyAt: 0n, downUntil: 0n, equipment: 'sword', side: ''}) }
+    npcAt(-10, -10)
+    db.ridable.key.update({...ridable(0), ...mine}); run(0.2)
+    assert.deepEqual([ridable(0).keeper, ridable(0).faction, ridable(0).home, ridable(0).parked], [mine.keeper, mine.faction, mine.home, parked], 'while they live, on foot, it is locked')
+    put(A, 5, 0); tries(false, 'and nobody else\'s'); put(A, -20, -18)
+    db.npc.key.update({...db.npc.key.find(n.key), health: 0}); run(0.2)
+    assert.deepEqual([ridable(0).keeper, ridable(0).faction, ridable(0).home, ridable(0).parked], ['', '', '', false], 'dead, it is nobody\'s, parked or not')
+    put(A, 5, 0); tries(true, 'anybody may take it'); put(A, -20, -18); api.inside.dropNpc(a, n.key)
+  }
+  fresh(6, 6); put(A, 5, 6); put(B, 12, 6)
+})(B, A, b, a)
+
 // ---- Leaving takes nobody's ridable along ----
 put(B, ridable(0).x + 1, ridable(0).z); act(b, 'mountIntent', {ridable: ENGINE}); assert.equal(seat(B), ENGINE)
 api.leave(b); sound(); assert.equal([...db.riding.iter()].length, 0); assert.equal(ridable(0).rider, '')

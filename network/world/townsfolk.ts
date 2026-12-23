@@ -61,7 +61,7 @@ import {LOT, OUT, baseOf, besideOf, centreOf, chooseLot, chooseOutpost, groundAt
 import {ranged, type Post, type Want} from './outposts';
 import {ranked} from './repute';
 import {along, atWar, blockOf, landOf, studied, wallWatch, weighty, type CalledUnit, type Raised, type Study, type TownUnit} from './towns';
-import {BODY, INPUT_SCALE, RADIUS, STEP, TICK_MICROS, cellOf, clinging, footing as surface, hanging, letGo, reseat, topOf, type Span, type Walker} from './walk';
+import {BODY, INPUT_SCALE, RADIUS, STEP, TICK_MICROS, cellOf, clinging, footing as surface, hanging, headroom, letGo, reseat, topOf, type Span, type Walker} from './walk';
 import type {Context, Actor, Gone, Scene, Sight} from './index';
 
 /** What a view may ask of the town tables. */
@@ -2168,8 +2168,8 @@ export function townsfolk(h: Hooks) {
   // many, who stands there is asked to make way, and if nobody does, the goal is left alone like any other.
   const ROUNDS = 4;
 
-  /** The ground as somebody finds their way over it: no drop that would be the end of them. */
-  const groundFor = (t: Turn, c: Actor): Ground => ({...t.ground, drops: cubes => hurts(c)(dropSpeed(cubes))});
+  /** The ground as somebody finds their way over it: no drop that would be the end of them, and nothing too low for a rider. */
+  const groundFor = (t: Turn, c: Actor): Ground => ({...t.ground, columns: c.mount && c.tall && c.body ? headroom(t.ground.columns, c.body.x, c.body.z, c.body.y, c.tall) : t.ground.columns, drops: cubes => hurts(c)(dropSpeed(cubes))});
   /** What coming down so fast is worth to them. */
   const hurts = (c: Actor) => (speed: number) => { const harm = h.harm(speed); return harm >= c.health ? Infinity : harm * HURTS; };
 

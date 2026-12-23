@@ -510,8 +510,13 @@ and one seat. What tells them apart is their kind, data in the world pack:
 * **Either may fall.** The other is left where it stood, on its own feet.
 * **Whose it is.** Whoever gets on keeps it (`keeper`) while they live: thrown or
   on foot, nobody else can take it, and taking another one lets it go. When they
-  die it is anybody's. `refusal` is the one rule on who may get on: `dead`,
+  die it is anybody's, also one parked in its place: its town has lost it. `refusal` is the one rule on who may get on: `dead`,
   `taken`, `kept` or `locked`. Getting on changes seat and keeper in one step.
+* **Room.** It takes a straight way there on foot (`straight` in `walk.ts`) with
+  nothing solid in between, `tall` cells of headroom where it stands, and nobody
+  else in that space; getting off, the same way to clear ground beside it. Up on it
+  the two pass only where `tall` cells are free (`headroom`, on the server, in the
+  Unity client's prediction and where townsfolk look for a way).
 * **With nobody up** a `skittish` one waits for its living keeper and runs from
   anybody else who comes near; once nobody's, it wanders, and runs from foes only.
   Any other stands where it was left.

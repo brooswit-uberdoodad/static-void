@@ -18,7 +18,7 @@ import {faded, owed, shifted, type Weight} from './repute';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, mayMend, canWalk, spot} from './character';
 import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, reachOf, wayTo, openNear, type Reach} from './camps';
-import {move, run, farthest, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, validInput, validAct, SPRINT, refill, held, reseat, unheld, rideOf, floors, clinging, heightOf, BODY, RADIUS, STEP_DOWN, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, FALL_SPEED, featherTicks, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun} from './walk';
+import {move, run, farthest, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, validInput, validAct, SPRINT, refill, held, reseat, unheld, rideOf, floors, roomy, headroom, straight, clinging, heightOf, BODY, RADIUS, STEP_DOWN, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, FALL_SPEED, featherTicks, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun} from './walk';
 import {skillsOf, UNSKILLED, type Skills} from './skills';
 import {CLEAR, type Other, Crowd, among, apart, landedOn, landing, open, other} from './bodies';
 import {gauge, type Course, type Leaper, type Reach as Leaps} from './leaps';
@@ -1956,11 +1956,15 @@ function release(ctx:Context, r:Ridable, at:{x:number, z:number} = r) {
 // all anybody keeps: the one they had before is let go. All of it in this one
 // call, so two who ask at once can't both have it, nor a town still count one
 // that a player rode off on. Refused, nothing changes: ridables.ts says who may.
-function getOn(ctx:Context, c:Actor, key:string) {
+function getOn(ctx:Context, c:Actor, key:string, {solid, columns, slopes, crowd}:Scene) {
   const r = ridables ? ctx.db.ridable.key.find(key) : undefined, kind = r && kindOf(r.kind), b = c.body;
   if (!r || !kind || !b || !c.health || c.mount || c.kind === 'ridable' || r.roomId !== c.roomId) return;
   if (!canWalk(c, ctx.timestamp.microsSinceUnixEpoch) || reactionOf(ctx, c.key) !== 'normal' || clinging(b.grip)) return;
   if (Math.hypot(r.x - b.x, r.z - b.z) > MOUNT_REACH || Math.abs(r.y - b.y) > 1 || refusal(kind, r, askerOf(ctx, c, r))) return;
+  // Within reach on foot, with nothing solid between them, and room there for the
+  // two of them together: nothing hanging in it, and nobody in the way.
+  if (!roomy(columns, r.x, r.z, r.y, kind.tall) || !straight(b, r, solid, columns, slopes)) return;
+  if (!open(columns, r, bodiesNear(ctx, crowd, columns, r, c.key, 2).filter(o => o.key !== ridableKey(key)), kind.tall)) return;
   dropAttack(ctx, c.key);
   for (const other of [...ctx.db.ridable.iter()]) if (other.keeper === c.key && other.key !== key) release(ctx, other);
   const own = r.faction === c.faction && !!r.home;
@@ -1972,11 +1976,11 @@ function getOn(ctx:Context, c:Actor, key:string) {
 
 // Get off, onto clear ground beside it: with none, they stay up. thrown: they come
 // off whatever is there, as when they are knocked down or either of the two dies.
-function getOff(ctx:Context, c:Actor, thrown = false) {
+function getOff(ctx:Context, c:Actor, thrown = false, scene?:Scene) {
   const up = mountOf(ctx, c.key);
   if (!up) return;
   const now = characterOf(ctx, c.key) ?? c, b = now.body ?? up.row, at = {x:b.x, z:b.z, y:b.y, vy:b.vy};
-  const beside = now.health && now.body && up.row.health ? besideOf(ctx, now) : undefined;
+  const beside = now.health && now.body && up.row.health ? besideOf(ctx, now, scene ?? sceneOf(ctx, c.roomId, !c.identity)) : undefined;
   if (!beside && !thrown) return;
   dropAttack(ctx, c.key);
   ctx.db.riding.key.delete(c.key);
@@ -1988,10 +1992,10 @@ function getOff(ctx:Context, c:Actor, thrown = false) {
 }
 const PARKED = 1.5;
 // The nearest cell centre next to a rider that they could stand on: open, on a
-// floor within a step of theirs, with nobody there.
-function besideOf(ctx:Context, c:Actor):{x:number, z:number, y:number} | undefined {
+// floor within a step of theirs, with nobody there, and nothing solid on the way.
+function besideOf(ctx:Context, c:Actor, {solid, columns, slopes}:Scene):{x:number, z:number, y:number} | undefined {
   // One of the room's own may be far from every player, where nothing of the land is in the tables.
-  const b = c.body!, g = ground(ctx, c.roomId, !c.identity), columns = columnsFor(ctx, c.roomId, !c.identity), free = roomFor(ctx, c.roomId, c.key);
+  const b = c.body!, g = ground(ctx, c.roomId, !c.identity), free = roomFor(ctx, c.roomId, c.key);
   const here = {x:cellOf(b.x), z:cellOf(b.z)}, cells:{x:number, z:number, y:number, far:number}[] = [];
   for (let dx=-1; dx<=1; dx++) for (let dz=-1; dz<=1; dz++) {
     const x = here.x + dx, z = here.z + dz, far = Math.hypot(x - b.x, z - b.z);
@@ -2000,7 +2004,8 @@ function besideOf(ctx:Context, c:Actor):{x:number, z:number, y:number} | undefin
     const floor = columns(x, z) ? nearFloor(floors(columns(x, z)!, x, z), b.y) : 0;
     if (floor !== undefined && Math.abs(floor - b.y) <= 1 && free({x, z}, floor)) cells.push({x, z, y:floor, far});
   }
-  return cells.sort((p, q) => p.far - q.far || p.x - q.x || p.z - q.z).map(({x, z, y}) => ({x, z, y}))[0];
+  const at = cells.sort((p, q) => p.far - q.far || p.x - q.x || p.z - q.z).find(p => straight(b, p, solid, columns, slopes));
+  return at && {x:at.x, z:at.z, y:at.y};
 }
 const nearFloor = (at:readonly number[], y:number) => at.length ? at.reduce((p, q) => Math.abs(q-y) < Math.abs(p-y) ? q : p) : undefined;
 
@@ -2070,9 +2075,8 @@ function tendRidables(ctx:Context, roomId:string, scene:Scene) {
     if (!r.health) continue;
     if (r.keeper && !keeps(ctx, roomId, r.keeper)) {
       if (r.rider) letGo(ctx, r.rider);
-      // One that stands in its place is still its town's, for whoever is next.
-      r = ctx.db.ridable.key.find(key)!;
-      if (r.parked) ctx.db.ridable.key.update({...r, keeper:'', revision:r.revision+1}); else release(ctx, r);
+      // Wherever it stands, in its own place too: its town has lost it.
+      release(ctx, ctx.db.ridable.key.find(key)!);
       r = ctx.db.ridable.key.find(key)!;
     }
     if (r.rider) continue;
@@ -2251,8 +2255,8 @@ function perform(ctx:Context, c:Actor, intent:Intent, scene:Scene = sceneOf(ctx,
   else if (intent.act === 'shoot') shoot(ctx, c, intent.ax, intent.ay, intent.az, scene.world);
   else if (intent.act === 'take') take(ctx, c, intent.item, intent.to, scene);
   else if (intent.act === 'drop') drop(ctx, c, intent.item);
-  else if (intent.act === 'mount') getOn(ctx, c, intent.ridable);
-  else if (intent.act === 'dismount') getOff(ctx, c);
+  else if (intent.act === 'mount') getOn(ctx, c, intent.ridable, scene);
+  else if (intent.act === 'dismount') getOff(ctx, c, false, scene);
   else if (intent.act === 'work') people.work(ctx, c, intent.task, scene);
   else swingAt(ctx, c, intent.ax, intent.az, intent.strafe ?? 0, telegraphed || !!intent.press);
 }
@@ -2299,7 +2303,9 @@ function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body, others:readon
       onto = undefined;
       const act = gait(mx, mz, bits), near = far > 2 && act & SPRINT ? bodiesNear(ctx, crowd, columns, from, c.key, far) : others;
       return run(from, mx, mz, act, sprint, (w, act, step) => {
-        const n = among(w, mx, mz, act, (mx, mz, act) => move(w, mx, mz, act, solid, columns, free, step, slopes, wallrun, feather), near, columns, step, c.tall);
+        // Up on something, all of the two has to pass under what hangs there.
+        const over = c.mount && c.tall ? headroom(columns, w.x, w.z, w.y, c.tall) : columns;
+        const n = among(w, mx, mz, act, (mx, mz, act) => move(w, mx, mz, act, solid, over, free, step, slopes, wallrun, feather), near, columns, step, c.tall);
         if (fallRules) onto ??= landedOn(w, n, near, columns);
         return n;
       });

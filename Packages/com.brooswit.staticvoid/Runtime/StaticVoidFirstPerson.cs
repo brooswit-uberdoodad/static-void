@@ -370,12 +370,17 @@ namespace StaticVoid
             var slopes = world != null && world.HasSlopes ? (Func<int, int, WalkGrade>)world.Slope : null;
             var from = new StaticVoidBodies.Walker { x = px, z = pz, y = py, vy = pvy, crouch = pc, grip = pg, wallran = pw, kick = pk, ride = pr, feathered = pf, pace = pp, way = pa };
             var gait = sent.mx != 0 || sent.mz != 0 ? StaticVoidWalk.Sprint : 0;
-            var next = StaticVoidBodies.Run(from, sent.mx, sent.mz, gait, StaticVoidWalk.Step * on.pace, null, (at, bits, step) => StaticVoidBodies.Among(at, sent.mx, sent.mz, bits, (mx, mz, act) =>
+            var next = StaticVoidBodies.Run(from, sent.mx, sent.mz, gait, StaticVoidWalk.Step * on.pace, null, (at, bits, step) =>
             {
-                var w = at;
-                StaticVoidWalk.Move(ref w.x, ref w.z, ref w.y, ref w.vy, ref w.crouch, ref w.grip, ref w.wallran, ref w.kick, ref w.ride, ref w.feathered, mx, mz, act, Solid, columns, false, step, slopes, null, 0);
-                return w;
-            }, others, columns, step, on.tall));
+                // All of the two has to pass under what hangs there.
+                var over = StaticVoidWalk.Headroom(columns, at.x, at.z, at.y, on.tall);
+                return StaticVoidBodies.Among(at, sent.mx, sent.mz, bits, (mx, mz, act) =>
+                {
+                    var w = at;
+                    StaticVoidWalk.Move(ref w.x, ref w.z, ref w.y, ref w.vy, ref w.crouch, ref w.grip, ref w.wallran, ref w.kick, ref w.ride, ref w.feathered, mx, mz, act, Solid, over, false, step, slopes, null, 0);
+                    return w;
+                }, others, columns, step, on.tall);
+            });
             px = next.x; pz = next.z; py = next.y; pvy = next.vy; pc = next.crouch; pg = next.grip; pw = next.wallran; pk = next.kick; pr = next.ride; pf = next.feathered; pp = next.pace; pa = next.way;
         }
 
