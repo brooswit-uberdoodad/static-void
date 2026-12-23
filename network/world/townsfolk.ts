@@ -1732,12 +1732,16 @@ export function townsfolk(h: Hooks) {
         // After them, looking again for the way when they have moved off it.
         const goal = {x: cellOf(foe.x), z: cellOf(foe.z), y: foe.y}, [ax, az] = f.job === 'foe' ? f.at.split(',').map(Number) : [Infinity, 0];
         if (f.job !== 'foe' || far(goal, {x: ax, z: az}) > 2 || !going(me)) {
+          // In the middle of a jump or a leap there is no other way to be had: that one first.
+          const off = !!(c.body.vy || c.body.grip) && going(me);
+          if (off && (c.body.vy || keysOf(pathOf(ctx, f)[f.leg].move))) { walkOn(me); return; }
           const y = scene.columns(goal.x, goal.z) ? foe.y : 0;
           // Beside them already, and what they hold doesn't get there past a corner: right up to them.
           const beside = far(goal, {x: cellOf(c.body.x), z: cellOf(c.body.z)}) <= 1;
           const r = route(me, [{...goal, y}], {close: beside ? 0 : 1, budget: unit.waits || up ? 12000 : 2500}, 'foe', goal.x + ',' + goal.z);
-          if (r === 'none') avoid(me, foe.key, {job: '', at: '', foe: ''}, foe);
-          if (r !== 'found') { if (r === 'later') save(); return; }
+          if (r === 'none') avoid(me, foe.key, off ? {foe: ''} : {job: '', at: '', foe: ''}, foe);
+          // None from up a ladder: on up or down it, as they were.
+          if (r !== 'found') { if (off) walkOn(me); else if (r === 'later') save(); return; }
         }
         save({foe: foe.key});
         walkOn(me);
