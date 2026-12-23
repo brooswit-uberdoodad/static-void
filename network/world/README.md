@@ -2092,7 +2092,9 @@ their chest to it must be clear of blocks, bar those of its own cell.
 
 Everything runs on the room's camp clock while somebody is in the room, near or
 not. People within 72 cells of a player are looked after ten times a second; the
-rest take a second's walking at once. Hosting a room founds its towns anew;
+rest take a second's walking at once. Who was near one at their last look is on record
+(private table `watched`), so the next one after a player leaves is worth the tenth it is,
+also when the server has started again in between. Hosting a room founds its towns anew;
 joining and resuming find them as they are.
 
 A server published again with other data goes on with the towns its rooms have.
