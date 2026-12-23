@@ -512,11 +512,11 @@ partial class Dispatch
         Check(uri+" and loses nothing by it", body.pace == 3000000, "pace="+body.pace);
         Input.vertical = 1; Input.horizontal = 0;
         run(" turns a little",1,1,17,1000);
-        Check(uri+" which costs speed", body.pace < 2000000 && body.pace > 500000, "pace="+body.pace);
+        Check(uri+" which costs speed", body.pace < 2000000 && body.pace > 1500000, "pace="+body.pace);
         run(" turns",1,90,1000,0);
-        Check(uri+" down to half a walk", body.pace == 500000, "pace="+body.pace);
+        Check(uri+" down to where it started and no lower", body.pace == 1500000, "pace="+body.pace);
         run(" builds it up again",20,90,1000,0);
-        Check(uri+" from there", body.pace > 500000 && body.pace < 1000000, "pace="+body.pace);
+        Check(uri+" from there", body.pace == 1875000, "pace="+body.pace);
         // The server has applied some ticks of the next: the rest, a turn among them, are replayed from its row.
         run(" ahead",2,90,1000,0);
         var applied = row(s);
