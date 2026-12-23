@@ -326,6 +326,7 @@ partial class Dispatch
             Check(uri+" disconnect clears attacks", session.Attacks.Length == 0 && !session.AttacksSeen);
             Time.deltaTime = .016f;
         }
+        Corners();
         Addresses();
         Environment.ExitCode = failures == 0 ? 0 : 1;
     }

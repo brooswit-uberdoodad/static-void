@@ -826,7 +826,7 @@ namespace StaticVoid
 
         // walk.ts reframe: a height in the frame of the column at (fromX,
         // fromZ), seen from the column at (x, z).
-        static double Reframe(Func<int, int, WalkColumn> columns, double fromX, double fromZ, double x, double z, double y)
+        internal static double Reframe(Func<int, int, WalkColumn> columns, double fromX, double fromZ, double x, double z, double y)
         {
             WalkColumn a = columns(CellOf(fromX), CellOf(fromZ)), b = columns(CellOf(x), CellOf(z));
             if (a != null && b == null) return Quantize(y - a.Base);

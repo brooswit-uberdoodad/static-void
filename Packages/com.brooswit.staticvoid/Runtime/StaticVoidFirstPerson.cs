@@ -202,13 +202,32 @@ namespace StaticVoid
             int rg = row.grip, rw = row.wallran, rk = row.kick, rr = Ride(row), rf = row.feathered, rp = row.pace, ra = row.way;
             if (pending.Count > 0) Gather(rx, rz);
             foreach (var sent in pending) Step(ref rx, ref rz, ref ry, ref rvy, ref rc, ref rg, ref rw, ref rk, ref rr, ref rf, ref rp, ref ra, sent);
-            double dx = rx - x, dz = rz - z, dy = ry - y;
+            double dx = rx - x, dz = rz - z, dy = ry - Reframe(x, z, rx, rz, y);
             if (dx * dx + dz * dz + dy * dy > SnapDistance * SnapDistance) { Snap(row); return; }
-            // Keep the view where it is and let the difference fade out.
-            x = rx; z = rz; y = ry; vy = rvy; crouch = rc; grip = rg; wallran = rw; kick = rk; ride = rr; feathered = rf; pace = rp; way = ra;
-            previousX += dx; previousZ += dz; previousY += dy;
-            offsetX -= dx; offsetZ -= dz; offsetY -= dy;
+            Correct(rx, rz, ry, rg);
+            vy = rvy; crouch = rc; wallran = rw; kick = rk; ride = rr; feathered = rf; pace = rp; way = ra;
             Moved(0);
+        }
+
+        // Stand somewhere else after all: keep the view where it is and let the
+        // difference fade out. Round a corner of the ledge it hangs from, or not
+        // round it after all, the view turns with the hands as it does for a step.
+        private void Correct(double tx, double tz, double ty, int holds)
+        {
+            double dx = tx - x, dz = tz - z, dy = ty - Reframe(x, z, tx, tz, y);
+            previousY = Reframe(previousX, previousZ, previousX + dx, previousZ + dz, previousY) + dy;
+            previousX += dx; previousZ += dz;
+            offsetX -= dx; offsetZ -= dz; offsetY -= dy;
+            cornering += 90 * StaticVoidWalk.Corner(grip, holds);
+            x = tx; z = tz; y = ty; grip = holds;
+        }
+
+        // A height at one place as it counts at another (StaticVoidWalk.Reframe):
+        // over the ground in the open, the world's own on a tower's or a town's columns.
+        private double Reframe(double fromX, double fromZ, double toX, double toZ, double height)
+        {
+            var world = session.world;
+            return world == null ? height : StaticVoidWalk.Reframe(world.Column, fromX, fromZ, toX, toZ, height);
         }
 
         // For whoever hears or draws how this player moves.
@@ -232,12 +251,9 @@ namespace StaticVoid
             StaticVoidMotionState row;
             if (!walking || !session.TryLocalMotion(out row) || row.jump != jump) return;
             acked = Math.Max(acked, row.sequence);
-            double rx = row.x, rz = row.z, ry = Feet(row);
-            double dx = rx - x, dz = rz - z, dy = ry - y;
-            x = rx; z = rz; y = ry; vy = row.vy; crouch = row.crouch; grip = row.grip; wallran = row.wallran; kick = row.kick; ride = Ride(row); feathered = row.feathered;
+            Correct(row.x, row.z, Feet(row), row.grip);
+            vy = row.vy; crouch = row.crouch; wallran = row.wallran; kick = row.kick; ride = Ride(row); feathered = row.feathered;
             pace = way = 0;
-            previousX += dx; previousZ += dz; previousY += dy;
-            offsetX -= dx; offsetZ -= dz; offsetY -= dy;
         }
 
         // What a row says of a wall, as the walking keeps it.
@@ -248,6 +264,8 @@ namespace StaticVoid
             // A server that started over (a new join) numbers from its row;
             // otherwise never reuse a number already sent.
             nextSequence = !walking || row.sequence < acked ? row.sequence + 1 : Math.Max(nextSequence, row.sequence + 1);
+            // Put somewhere else it has no corner left to turn.
+            cornering = walking && row.jump == jump ? cornering + 90 * StaticVoidWalk.Corner(grip, row.grip) : 0;
             walking = true;
             jump = row.jump;
             acked = row.sequence;
@@ -286,12 +304,15 @@ namespace StaticVoid
                 var up = session.TryRiding(out _, out on);
                 var duck = !up && (Input.GetKey(crouchKey) || Input.GetKey(crouchKeyAlt));
                 if (up) jumpPressed = false;
-                var moving = StaticVoidWalk.Input(transform.localEulerAngles.y, keys.x, keys.y, out mx, out mz);
+                // The keys go by where the view comes to rest: still on its way round the
+                // corner of a ledge, it would send them back round it.
+                var facing = transform.localEulerAngles.y + cornering;
+                var moving = StaticVoidWalk.Input(facing, keys.x, keys.y, out mx, out mz);
                 // Hold on every tick jump is held: in the air, into a wall, it mantles.
                 var act = (jumpPressed ? StaticVoidWalk.Jump : 0) | (duck ? StaticVoidWalk.Duck : 0)
                     | (!up && Input.GetKey(jumpKey) ? StaticVoidWalk.Hold : 0);
                 // Off a ledge the way they look: out, along the wall, or up at it. Up too for whoever looks up.
-                if (jumpPressed && pitch > -LookUp) act |= StaticVoidWalk.Looks(grip, transform.localEulerAngles.y);
+                if (jumpPressed && pitch > -LookUp) act |= StaticVoidWalk.Looks(grip, facing);
                 jumpPressed = false;
                 // Sprint on every tick it is held while moving on foot, and in
                 // the air whatever the other keys ask for: a wallrun goes by it.
@@ -323,8 +344,8 @@ namespace StaticVoid
             offsetX *= fade; offsetZ *= fade; offsetY *= fade;
             var t = clock / Tick;
             double px = previousX + (x - previousX) * t + offsetX, pz = previousZ + (z - previousZ) * t + offsetZ;
-            double py = previousY + (y - previousY) * t + offsetY;
             var world = session.world;
+            var py = StaticVoidReplicatedMovement.Between(world, previousX, previousZ, previousY, x, z, y, t, px, pz) + offsetY;
             float ground;
             if (world == null || !world.TryFeet(px, pz, py, out ground)) ground = 0;
             drawn = new Vector3((float)px, ground, (float)pz);
