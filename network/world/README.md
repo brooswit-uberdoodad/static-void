@@ -249,13 +249,18 @@ chunks loaded around the room's players.
   the walking speed of 4 cells/s and gains evenly up to (2 + `sprint` skill)
   times, in 4 / (1 + `acceleration` skill) seconds: 8 cells/s in 4 seconds
   without skills, 12 with a sprint skill of 1. Turning takes speed off, down to
-  half a walk at the least, and it builds up again from there. A turn is the
-  shortest angle between the ways it is asked to go on one tick and on the next:
-  looking elsewhere while the keys keep the way, or sliding along a wall, is
-  none. Any tick that is no sprint, and being knocked down, ends it, and the next
-  starts at 1.5 again. It builds up in the air and against a wall too. With
-  `speed`, cells per second over the walking 4 and at most 6.5, everyone sprints
-  at just that instead, whatever their skills, and turns for free.
+  half a walk at the least. Under 1.5 it recovers quickly, 2.5 times the walking
+  speed a second whatever the skills (0.5 to 1.5 in 0.4 seconds; an acceleration
+  skill that is faster still counts), and the tick that reaches 1.5 stops there;
+  from 1.5 on it builds up as above. A tick that turns and recovers does both:
+  first what it gets back, no further than 1.5, then all that the turn costs, no
+  lower than 0.5. A turn is the shortest angle between the ways it is asked to
+  go on one tick and on the next: looking elsewhere while the keys keep the way,
+  or sliding along a wall, is none. Any tick that is no sprint, and being
+  knocked down, ends it, and the next starts at 1.5 again. It builds up in the
+  air and against a wall too. With `speed`, cells per second over the walking 4
+  and at most 6.5, everyone sprints at just that instead, whatever their skills,
+  and turns for free.
 * What a turn costs is `turnLoss` in `walk.ts` and `TurnLoss` in
   `StaticVoidWalk.cs`, in times the walking speed:
   `degrees / (turnRate * (1 + juke skill) * tick seconds)`. **At the default
@@ -263,11 +268,12 @@ chunks loaded around the room's players.
   1 degree in one tick costs 1.33 of a walking speed, and 1.9 degrees take a
   player at 3 times straight to the least, 0.5, which is slower than walking.
   They get back 0.019 a tick, so any steady turn of more than about 0.3 of a
-  degree a second loses speed all the while, and from 0.5 to 3 again takes 6.7
-  seconds. `turnRate` (1 to 100000) is the game's to
-  tune, with no change to the engine: twice the rate is half the cost, and it is
-  about the degrees a second one may turn for one walking speed a tick. A `juke`
-  skill of 1 halves the cost as well.
+  degree a second loses speed all the while. Under 1.5 they get back 0.125 a
+  tick, so 1.9 degrees a second is what holds them under it, and from 0.5 to 3
+  again takes 4.4 seconds. `turnRate` (1 to 100000) is the game's to tune, with
+  no change to the engine: twice the rate is half the cost, and it is about the
+  degrees a second one may turn for one walking speed a tick. A `juke` skill of
+  1 halves the cost as well.
 * A sprinting tick that goes further than 0.325 of a cell, a tick at 6.5 cells/s,
   is made in as many equal steps as it takes (`walk.ts` `run`), each checked like
   a walker's own. That is what 6.5 is the most for: one step up a ramp stays
