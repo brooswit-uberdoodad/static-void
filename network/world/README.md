@@ -1248,8 +1248,14 @@ landing with; a bad number stops the module at its start.
   somebody from the side, from below, or in passing is none, nor is standing there,
   slipping off or the step down after it. The fall starts again on the head, so the
   ground right after takes nothing. Nothing is kept in a table for this.
-* **No fall:** a floor that goes from under somebody (they are put on the ground
-  below), a step down, being let down to hang from an edge.
+* **A floor that breaks** under somebody lets them fall from where they are, like
+  any other fall: over as many ticks, at the speed they reach, hurt or landing on
+  somebody by the same rule. Either is then the doing of whoever broke it, once, and
+  not of the one who fell; what that does to whoever broke it is nobody's (`topple` in
+  `index.ts`; Autonomous towns, below). Whoever is knocked down falls all the same, and
+  an NPC does nothing else until it is down.
+* **No fall:** a step down, being let down to hang from an edge, and a height that is
+  out of date, as in a saved room whose land has changed: they are put on the ground.
 * **Ways** (`nav.ts` `Ground.drops`, `dropSpeed`): a town's people count each health
   a drop would take as forty steps, and never take one that would kill them, so they
   go by the stair where there is one near enough.
@@ -1436,9 +1442,13 @@ what is round the broken block is looked at. One call takes down no more than 16
 blocks; the rest is kept in `town_fall` and comes down over the next turns, after
 a restart too, but for what somebody props up in the meantime.
 Each block goes with the key of who broke what held it up, a player or an NPC, in
-`town_fall` too (`collapse` in `townsfolk.ts`). Whoever stood on it is put on the
-ground at their next step, as over any block that is broken under somebody, and
-that is no fall (Landing, above).
+`town_fall` too (`collapse` in `townsfolk.ts`). Whoever stood on it, or on any block
+that is broken under them, and on nothing else that is left, falls with it for real
+(Landing, above). Until they are down they have a row in `toppled`, a private table: their
+key, and who broke it, which is who is to blame for what the fall does. A player's own
+ticks take them down, as after a jump; NPCs, and players who are knocked down, come down
+on the room's clock. Whoever hung from an edge that goes lets go of it, and that is
+an ordinary fall, nobody's doing.
 
 Nothing looks for what doesn't stand when a pack turns this on. A town saved
 before keeps every block it has, hanging ones too, until something that touches or
@@ -1484,8 +1494,8 @@ arithmetic, `reputation` (private) the scores.
   each point of health its blocks really lose takes `block.loss` off. Each town at war with
   it, however many, adds `gain` for the same deed. A score stays within `least` and `most`.
   Everything goes through one function, `credit` in `index.ts`, once: `fallen` calls it with
-  whoever a death is put down to, by hand, by arrow or by any other cause that names them,
-  and `harmed` with the health blocks lost, those that only came down with what held them
+  whoever a death is put down to, by hand, by arrow, by breaking the floor under them (or
+  under whoever then lands on them) or by any other cause that names them, and `harmed` with the health blocks lost, those that only came down with what held them
   up included. What towns do to each other, what a worker clears away or a block falling
   by itself is nobody's deed. A block a player damaged, that was mended and that they damage
   again costs them again with its town, and pleases nobody a second time (`town_dent`, private).

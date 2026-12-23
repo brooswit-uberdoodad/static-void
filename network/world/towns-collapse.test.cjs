@@ -4,6 +4,7 @@
 // before something would hold it. A great deal comes down over a few turns, the
 // same after a restart. A town saved with blocks in the air keeps them until
 // something near them goes, and a game that says nothing of strength goes on as ever.
+// Whoever stood on what goes falls from there for real, and lands as from any other fall.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-collapse.test.cjs
 'use strict'
 const assert = require('node:assert/strict')
@@ -12,7 +13,7 @@ const FURNITURE = [710, 719], strong = p => { for (const [id, b] of Object.entri
   Object.assign(b, {strength: 6}, +id >= FURNITURE[0] && +id <= FURNITURE[1] ? {bears: false} : {}) }
 const ruled = source => source.replace("  bow: {hand:'two', equipment:'bow'},", "  bow: {hand:'two', equipment:'bow'},\n  sling: {hand:'two', equipment:'sling'},")
   .replace("  if (player.equipment === 'bow')", "  if (player.equipment === 'sling') return {speed:14, range:18, gravity:10, damage:2, kind:'stone', cooldownMicros:2_000_000n};\n  if (player.equipment === 'bow')")
-  + '\nexport const breaks = {stone:{blows:5, burst:1.2}};\nexport const fall = {safe:1, damage:1};'
+  + '\nexport const breaks = {stone:{blows:5, burst:1.2}};\nexport const fall = {safe:10, damage:8};'
 const homes = require('./fixtures/homes.cjs'), on = homes({change: strong, ruled}), off = homes({ruled})
 const {SECTION, packBlocks, unpackBlocks} = require(on.out + '/check/masonry.js'), {stepCost, NONE} = require(on.out + '/check/support.js'), {lob} = require(on.out + '/check/arrow.js')
 const [STONE, WOOD, FLOOR, CRATE] = [700, 701, on.towns.tilesets.town.floor, 711]
@@ -173,17 +174,17 @@ const TOWER = [TILE, ...box(STONE, [0], to(0, 2), [0]), ...box(WOOD, to(-5, 5), 
   be(b.x0 + 4, b.z0 - 5); arm('sling')
   // Somebody of the town's and a player stand on it by then.
   const deck = b.base + 4, on_ = w.people('ember')[0], body = () => db.npcBody.key.find(on_.key), theirs = () => db.motion.identity.find(other.sender)
-  db.npcBody.key.update({...body(), x: b.x0 + 2, z: b.z0, y: deck, vy: 0, grip: 0}); db.npc.key.update({...db.npc.key.find(on_.key), x: b.x0 + 2, z: b.z0}); db.folk.key.update({...db.folk.key.find(on_.key), nextAt: 0n})
+  db.npcBody.key.update({...body(), x: b.x0 + 2, z: b.z0, y: deck, vy: 0, grip: 0}); db.npc.key.update({...db.npc.key.find(on_.key), x: b.x0 + 2, z: b.z0, health: 20});
   db.player.identity.update({...db.player.identity.find(other.sender), x: b.x0 + 3, z: b.z0}); db.motion.identity.update({...theirs(), x: b.x0 + 3, z: b.z0, y: deck, vy: 0})
   const {health} = db.player.identity.find(other.sender)
   const d = lob(0, 0, 4.5, 14, 10)
   w.api.shootIntent(a, {sequence: seq(), ax: Math.round(d.x * 1000), ay: Math.round(d.y * 1000), az: Math.round(d.z * 1000)})
-  // Whoever stood on it is on the ground, and not left in the air.
+  // Whoever stood on it falls with it, and is hurt as by any fall from there (6, below).
   w.run(3, () => { other.timestamp.microsSinceUnixEpoch = w.clock; w.api.stepIntent(other, {sequence: theirs().sequence + 1, mx: 0, mz: 0, act: 0}) })
   for (const of of [body, theirs]) assert.ok(of().y === b.base, 'down with it: ' + of().y)
-  assert.equal(db.player.identity.find(other.sender).health, health, 'which is no fall, though the game has falls hurt')
+  assert.deepEqual([health - db.player.identity.find(other.sender).health, 20 - db.npc.key.find(on_.key).health, db.toppled.count()], [2, 2, 0], 'four cubes, the same for both')
   assert.equal(states(w, farm.key).filter(Boolean).length <= 3, true, 'a stone through the other brings down the rest: ' + states(w, farm.key)); agree()
-  notes.push('a sword and a stone bring down a bridge, for two who look on alike, and whoever stands on it is on the ground')
+  notes.push('a sword and a stone bring down a bridge, for two who look on alike, and whoever stands on it comes down with it')
   // Who broke it is kept with what of it is still to come down, each with their own.
   still(w)
   const t = replan(w, farm.key, [...TOWER.map(c => c[0] === STONE && c[2] === 1 ? [...c, 1] : c), [STONE, 4, 0, 4], ...box(WOOD, to(2, 4), [1], [4])]), whose = () => {
@@ -298,5 +299,151 @@ const TOWER = [TILE, ...box(STONE, [0], to(0, 2), [0]), ...box(WOOD, to(-5, 5), 
   stroke(now, b.at(-4, 2, 0), true)
   assert.deepEqual(states(now, home.key).filter(Boolean).length, 1, 'all but the tile')
   notes.push(`a saved town keeps its ${bridge.length - 3} hanging blocks through the update, until one of them is broken or somebody props them up`)
+}
+
+// ---- 6. Whoever stood on it ----
+// They fall as from any other height, land as fast, and are hurt or land on somebody by the
+// same rule (landing.test.cjs); and it is the doing of whoever broke what held them up.
+{
+  const HIGH = 8, deck = [TILE, ...box(STONE, [0], to(0, HIGH - 1), [0]), ...box(WOOD, to(1, 5), [HIGH - 1], [0]), ...box(WOOD, [1, 2], [HIGH - 1], [1, 2])]
+  function stage(game) {
+    const r = game.open('alpha'), {db, api, inside = api.inside} = r
+    r.run(3); still(r)
+    const work = r.works('ember', 'farm').find(k => k.finished), b = replan(r, work.key, deck), y = b.base + HIGH
+    // Everybody else out of the way, and the two of a town's we need.
+    const [N, M] = [...db.folk.iter()].filter(f => db.npc.key.find(f.key)?.health).slice(0, 2)
+    for (const f of [...db.folk.iter()]) if (f !== N && f !== M) r.lose(() => db.npc.key.update({...db.npc.key.find(f.key), health: 0}))
+    const B = r.client({name: 'B', isEqual(o) { return o === this }, toHexString() { return 'c0ffeeB' }}); B.timestamp.microsSinceUnixEpoch = r.clock
+    api.joinRoom(B, {roomId: 'alpha', intent: 'join'})
+    const npc = f => ({key: 'npc:' + f.key, body: () => db.npcBody.key.find(f.key), health: () => db.npc.key.find(f.key)?.health ?? 0,
+      set(at, health = 20) { db.npc.key.update({...db.npc.key.find(f.key), x: Math.round(at.x), z: Math.round(at.z), health}); db.npcBody.key.update({...db.npcBody.key.find(f.key), vy: 0, crouch: false, grip: 0, readyAt: 0n, downUntil: 0n, ...at}) }})
+    const player = c => ({key: 'player:' + c.sender.toHexString(), body: () => db.motion.identity.find(c.sender), health: () => db.player.identity.find(c.sender).health,
+      walk: (act = 0) => { c.timestamp.microsSinceUnixEpoch = r.clock; api.stepIntent(c, {sequence: db.motion.identity.find(c.sender).sequence + 1, mx: 0, mz: 0, act}) },
+      set(at, health = 20) { const cell = {x: Math.round(at.x), z: Math.round(at.z)}; db.player.identity.update({...db.player.identity.find(c.sender), ...cell, health}); db.explorer.identity.update({...db.explorer.identity.find(c.sender), ...cell, downUntil: 0n})
+        db.motion.identity.update({...db.motion.identity.find(c.sender), vy: 0, crouch: false, grip: 0, ...at})
+        const seed = r.seed; for (const k of r.survey.windowFor(db.explorer.identity.find(c.sender))) if (!db.chunk.key.find(k.key)) db.chunk.insert({key: k.key, roomId: 'alpha', payload: JSON.stringify(r.survey.materialize('alpha', seed, k.cx, k.cz))}) }})
+    const A = player(r.host), P = player(B), hit = c => db.hitState.key.find(c.key), away = {x: b.x0 - 12, z: b.z0 - 12, y: b.base}
+    const set = spots => {
+      replan(r, work.key, deck)
+      for (const t of ['hitState', 'grudge', 'toppled']) for (const row of [...db[t].iter()]) db[t].key.delete(row.key)
+      ;[A, P, npc(N), npc(M)].forEach((c, i) => c.set({...away, x: away.x + 2 * i})); for (const [c, at, health] of spots) c.set(at, health) }
+    /** On until all of them are at rest, a player's client sending its ticks as the game's does; where each was, and how fast, tick by tick. */
+    const fall = (cs, each = () => {}, keys = 0) => {
+      const seen = cs.map(() => [])
+      for (let i = 0; i < 80; i++) {
+        r.run(0.05, () => {}); each(i)
+        cs.forEach((c, k) => { if (!c.body()) return; if (c.walk && c.body().vy) c.walk(keys); const {y, vy, grip} = c.body(); seen[k].push({y, vy, grip}) })
+        if (cs.every(c => !c.body()?.vy)) return seen
+      }
+      assert.fail('somebody never comes down: ' + text(cs.map(c => c.body())))
+    }
+    /** The post goes, at the hand of somebody. */
+    const smash = (who, x, y, z) => { const c = ctx(r); inside.people.breach(c, {key: who, faction: '', sparing: false}, {x: b.x0 + x, y: b.base + y + 0.5, z: b.z0 + z}, {blows: 35, burst: 0.4}, inside.sceneOf(c, 'alpha', true)) }
+    const fell = who => smash(who, 0, 1, 0)
+    return {r, db, b, y, work: work.key, A, P, N: npc(N), M: npc(M), hit, set, fall, fell, smash, drop: c => inside.dropNpc(ctx(r), c.key.slice(4))}
+  }
+  const s = stage(on), {b, y, A, P, N, M, hit, set, fall, fell, smash} = s, {impact} = s.r
+  const rule = impact.checkFall({safe: 10, damage: 8}, 20), on_ = (x, z = 0) => ({x: b.x0 + x, z: b.z0 + z, y})
+  // The same height, let go in the ordinary way with no floor: what it has to look like.
+  let speed
+  const steps = seen => [...new Set(seen.map(d => d.y))]
+  for (const c of [P, N]) {
+    set([[c, {...on_(4), z: b.z0 - 3, vy: -1 / 4096}]]); if (c === N) s.db.toppled.insert({key: c.key, roomId: 'alpha', who: ''})
+    const [free] = fall([c]), hurt = 20 - c.health()
+    // Its last tick falls faster still than the one before it.
+    if (c === P) speed = 1 - free.at(-2).vy
+    assert.ok(speed > 15 && hurt === impact.fallDamage(rule, speed) && hurt > 0, [speed, hurt].join())
+    // And with the floor gone from under them.
+    set([[c, on_(4)]]); fell(A.key); assert.equal(c.body().y, y, 'still where the floor was'); assert.ok(c.body().vy < 0); assert.equal(c.health(), 20)
+    const [down] = fall([c])
+    assert.deepEqual(steps(down), steps(free), 'down as from any other height, tick by tick'); assert.ok(steps(down).length > 5, 'and not at once')
+    assert.deepEqual([20 - c.health(), hit(c)?.cause, s.db.toppled.count()], [hurt, 'fall', 0])
+    if (c === N) assert.equal(hit(c).by, 'c0ffeeA', 'by whoever broke it')
+    s.r.run(2); assert.equal(20 - c.health(), hurt, 'once')
+  }
+  notes.push(`whoever stood on it falls ${HIGH} cubes for real and lands at ${speed.toFixed(1)}`)
+  // It kills, and the one to blame is who broke it: a player to the town, and nobody when it was one of its own, or themselves.
+  for (const [who, blamed] of [[A.key, ['ember>' + A.key]], [M.key, []], [N.key, []]]) {
+    set([[N, on_(3), 1]]); const side = s.db.allegiance.key.find(N.key)?.faction ?? 'ember'
+    fell(who); fall([N].filter(n => n.health())); assert.equal(N.health(), 0)
+    assert.deepEqual([...s.db.grudge.iter()].map(g => g.faction + '>' + g.who), blamed.map(t => t.replace('ember', side)))
+    s.db.npc.key.update({...s.db.npc.key.find(N.key.slice(4)), health: 20})
+  }
+  // Onto somebody below: they go down and take it, and the one who fell nothing.
+  for (const [p, q] of [[P, N], [N, P], [N, M]]) {
+    set([[p, on_(4)], [q, {...on_(4), y: b.base}]]); fell(A.key)
+    fall([p], () => {}); assert.deepEqual([hit(q)?.state, hit(q)?.cause, hit(q)?.by], ['knockdown', 'landing', 'c0ffeeA'])
+    assert.ok(q.health() < 20); assert.equal(p.health(), 20); const {seq} = hit(q), left = q.health()
+    fall([p, q]); s.r.run(1); assert.deepEqual([hit(q).seq, q.health(), p.health()], [seq, left, 20], 'once, and the ground after it takes nothing')
+  }
+  // On whoever broke it: that is nobody's doing but their own.
+  set([[P, on_(4)], [A, {...on_(4), y: b.base}]]); fell(A.key); fall([P]); assert.deepEqual([hit(A).state, hit(A).by, P.health()], ['knockdown', '', 20])
+  // Two on it at once, a player and one of the town's.
+  set([[P, on_(2)], [N, on_(4)]]); fell(A.key); { const [p, n] = fall([P, N]); assert.deepEqual([P.health(), N.health()], [N.health(), P.health()]); assert.ok(P.health() < 20 && p.length > 8 && n.length > 8) }
+  // Knocked down as it goes: they fall all the same, and aren't left in the air until they are up.
+  for (const c of [P, N]) {
+    set([[c, on_(4)]]); const until = s.r.clock + 9_000_000n
+    s.db.hitState.insert({key: c.key, roomId: 'alpha', target: 'x', who: '', by: '', state: 'knockdown', cause: 'swing', seq: 1, until, startsAt: 0n})
+    if (c === P) s.db.explorer.identity.update({...s.db.explorer.identity.find(P.body().identity), downUntil: until}); else s.db.npcBody.key.update({...c.body(), downUntil: until})
+    fell(A.key); const walk = c.walk; c.walk = undefined; const [down] = fall([c]); c.walk = walk
+    assert.ok(down.length > 8 && c.body().y === b.base && s.r.clock < until, 'down before they are up'); assert.ok(c.health() < 20)
+  }
+  // Half over what is left of a floor they stay there; beside it an NPC doesn't catch hold of its edge.
+  {
+    set([[N, on_(1.45, 1)], [P, on_(4)]])
+    smash(A.key, 2, HIGH - 1, 1); assert.ok(N.body().y === y && ![N, P].some(c => c.body().vy) && !s.db.toppled.count(), 'held by the rest of it')
+    set([[N, on_(2, 2)]]); smash(A.key, 2, HIGH - 1, 2)
+    const [down] = fall([N]); assert.ok(down.every(d => !d.grip)); assert.ok(N.body().y === b.base)
+  }
+  // On top of more than comes down in one turn: down, by one floor or by many, the last of it as well as the first
+  // the doing of who broke the post. Then the town's go on with their work.
+  set([]); const t4 = replan(s.r, s.work, TOWER), top = b.base + 7
+  P.set({x: t4.x0 + 4, z: t4.z0 + 4, y: top}); N.set({x: t4.x0 - 4, z: t4.z0 - 4, y: top}); s.fell(A.key); assert.equal(s.db.townFall.count(), 1)
+  { const seen = [P, N].map(() => []); s.r.run(4, () => { P.walk(); P.walk(); [P, N].forEach((c, i) => seen[i].push({...c.body()})) }); for (const of of seen) assert.ok(steps(of).length > 5, text(steps(of))) }
+  for (const c of [P, N]) assert.ok(c.body().y === b.base && c.health() < 20, text(c.body())); assert.deepEqual([hit(N).by, s.db.townFall.count(), s.db.toppled.count()], ['c0ffeeA', 0, 0])
+  { const f = N.key.slice(4), from = N.body(); s.r.run(5); awake(s.r); s.r.run(20); assert.ok(Math.hypot(N.body().x - from.x, N.body().z - from.z) > 1, f + ' goes on'); still(s.r); s.r.run(2) }
+  // Somebody only at a height that is out of date is put on the ground, whatever falls about them.
+  set([[P, {...on_(4), z: b.z0 - 3}]]); fell(A.key); assert.ok(!P.body().vy); P.walk(); assert.ok(P.body().y === b.base); assert.equal(P.health(), 20)
+  // Whoever goes away or is taken away in the air leaves nothing behind.
+  set([[N, on_(4)]]); fell(A.key); assert.equal(s.db.toppled.count(), 1); s.drop(N); assert.equal(s.db.toppled.count(), 0)
+  notes.push('player and NPC alike, onto somebody too, knocked down or not, and it is the doing of who broke it')
+
+  // In a game where falls hurt nobody, and blocks hold themselves up, they fall through what is broken under them as well.
+  const t = stage(homes({ruled: source => ruled(source).replace(/\nexport const fall = .*/, '')})); t.set([[t.N, on_(4)], [t.P, on_(2)]]); for (const x of [2, 4]) t.smash(t.A.key, x, HIGH - 1, 0)
+  const calm = t.fall([t.N, t.P]); assert.ok(calm.every(d => d.length > 8)); assert.deepEqual([t.N.health(), t.P.health()], [20, 20])
+  notes.push('without the rule they fall and are unhurt')
+  // Who can feather, and holds jump as the floor goes, comes down slower and is hurt by the speed that is left.
+  {
+    const k = stage(homes({change: strong, ruled: source => ruled(source) + '\nexport const skills = {feather:3};\n'})), falls = {}
+    for (const [name, keys] of [['plain', 0], ['feathered', 4]]) {
+      k.set([[k.P, on_(4)]]); k.fell(k.A.key); const [down] = k.fall([k.P], undefined, keys)
+      assert.ok(down.length > 8 && k.P.body().y === b.base); const at = -down.at(-2).vy; falls[name] = [at, 20 - k.P.health()]
+      assert.equal(k.db.feather.count(), 0, 'and has all of its time again')
+    }
+    assert.equal(falls.plain[1], impact.fallDamage(rule, speed)); assert.ok(falls.feathered[0] < falls.plain[0] - 3 && falls.feathered[1] < falls.plain[1], text(falls))
+    assert.equal(falls.feathered[1], impact.fallDamage(rule, falls.feathered[0] + 0.5))
+    notes.push(`feathering down they land at ${(falls.feathered[0] + 0.5).toFixed(1)} and lose ${falls.feathered[1]}, not ${falls.plain[1]}`)
+  }
+  // Where towns keep scores: whoever broke the floor answers for the blocks, and for a death by the fall, once each:
+  // that of whoever fell, or of whoever they came down on, which is no deed of the one who fell. Being hurt and no
+  // more is no deed, and neither is what happens to a player, or what an NPC broke.
+  {
+    const scores = {kill: {loss: 40, gain: 20}, block: {loss: 2, gain: 1}, fade: 86400, least: -9000, most: 9000}
+    const game = homes({change: (pack, ...rest) => { strong(pack, ...rest); delete pack.towns.forgive; pack.towns.reputation = scores }, ruled})
+    // Who breaks it; who stands on it and, after |, below, a small letter with 1 health; who dies of it; who is hurt and no more.
+    // A and P are players, A the one whose score it is; N and M are townsfolk.
+    for (const [who, there, dead, hurt] of [
+      'A N - N', 'A n N -', 'A N|M - M', 'A N|m M -', 'A P|m M -', 'A N|p P -', 'A p P -', 'A A|m M -', 'A a A -', 'A N|a A -', 'M n N -', 'M P|n N -'].map(c => c.split(' '))) {
+      const k = stage(game), sides = {N: k.db.allegiance.key.find(k.N.key).faction, M: k.db.allegiance.key.find(k.M.key).faction}, [up, below = ''] = there.split('|'), made = c => ['ember', 'tide'].map(t => k.db.reputation.key.find('alpha/' + t + '/' + c.key)?.score ?? 0)
+      const left = () => states(k.r, k.work).reduce((a, h) => a + h, 0), had = k.set([]) ?? left(), all = [...up + below]
+      k.set(all.map(l => [k[l.toUpperCase()], up.includes(l) ? on_(l === 'n' ? 3 : 4) : {...on_(4), y: b.base}, l < 'a' ? 20 : 1]))
+      let hit; k.fell(k[who].key); k.fall(all.map(l => k[l.toUpperCase()]), () => { hit ??= k.hit(k[(dead + hurt).replace('-', '')]) }); k.r.run(1)
+      const what = text([who, there, made(k.A), hit]), blocks = had - left(), of = 'NM'.includes(dead) && sides[dead]
+      for (const l of all) { const c = k[l.toUpperCase()], health = c.health(); assert.deepEqual([health === 0, health < (l < 'a' ? 20 : 1)], [dead === l.toUpperCase(), (dead + hurt).includes(l.toUpperCase())], what) }
+      if (hit || hurt !== '-') assert.deepEqual([hit.cause, hit.by], [below ? 'landing' : 'fall', who === 'A' && dead !== 'A' ? 'c0ffeeA' : ''], what)
+      assert.ok(blocks > 0); assert.deepEqual(made(k.A), who === 'A' ? [-2 * blocks, blocks].map((n, i) => n + (of ? of === ['ember', 'tide'][i] ? -40 : 20 : 0)) : [0, 0], what); assert.deepEqual(made(k.P), [0, 0], what)
+    }
+  }
+  notes.push('where towns keep scores what goes and who dies of it counts once, for who broke it and nobody else')
 }
 console.log('PASS collapse: ' + notes.join('; '))
