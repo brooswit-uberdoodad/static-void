@@ -14,7 +14,7 @@ const program = ts.createProgram(['ledger', 'jobs'].map(f => path.join(__dirname
 assert.deepEqual(ts.getPreEmitDiagnostics(program).map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n')), [])
 program.emit()
 const {RESOURCES, stock, plus, less, covers, pay, most, least, parts, total, noPrice} = require(out + '/ledger.js')
-const {ROLES, inArms, isRole, noJob, openings, nearest, raises} = require(out + '/jobs.js')
+const {ROLES, inArms, isRole, noJob, openings, posting, nearest, raises} = require(out + '/jobs.js')
 
 // ---- What it owns ----
 assert.deepEqual(RESOURCES, ['gold', 'wood', 'stone', 'ore', 'metal', 'gems', 'food'])
@@ -86,6 +86,17 @@ assert.deepEqual(names({has: all, war: rich, count: {worker: 3}}, 'hall'), [])
 assert.deepEqual(names({has: all, war: rich, count: {worker: 3, bow: 3}}, 'hall'), ['worker'])
 assert.deepEqual(names({has: all, count: {worker: 3}}, 'hall'), ['worker'])
 assert.deepEqual(names({has: all, count: {worker: 6}}, 'hall'), [], 'as many as a town keeps')
+
+// At an outpost: in the order its places are listed, each up to its number, once the town has its hands, and paid for.
+{
+  const out = {hired: {creature: 'worker', role: 'worker', at: 'hall', cost: {gold: 5}, seconds: 4}, club: {creature: 'club', role: 'militia', at: 'muster', cost: {wood: 10}, seconds: 4, needs: ['muster']}}
+  const go = (there, {hands = 2, town = {gold: 5}, war = {wood: 10}, met = () => true} = {}) => posting({jobs: Object.values(out), stands: () => 1, met, workers: 6, hands: 2,
+    count: c => c === 'worker' ? hands : 0, purse: {town, war}}, {worker: 2, club: 1}, c => there[c] ?? 0)?.creature
+  assert.deepEqual([go({}), go({worker: 1}), go({worker: 2}), go({worker: 2, club: 1})], ['worker', 'worker', 'club', undefined])
+  assert.equal(go({}, {hands: 1}), undefined, 'not before the town has its hands')
+  assert.equal(go({}, {town: {}}), 'club', 'who can be paid'); assert.equal(go({worker: 2}, {war: {}}), undefined)
+  assert.equal(go({worker: 2}, {met: () => false}), undefined, 'nor without what the job needs')
+}
 
 // Whoever lacks something a club doesn't cost holds nobody with a club back: they come up to their places, no further.
 {

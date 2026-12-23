@@ -407,7 +407,7 @@ namespace StaticVoid
             return true;
         }
 
-        /// The column of a world cell inside a tower or a town, or of a stump, for floor-aware walking
+        /// The column of a world cell inside a tower or a town, of a stump, or of a town's outpost, for floor-aware walking
         /// (StaticVoidWalk.Climb), or null on open terrain or in a chunk that
         /// is not loaded. Same as the server's (network/world/index.ts walk).
         public WalkColumn Column(int x, int z)
@@ -417,11 +417,17 @@ namespace StaticVoid
             {
                 if (!r.Contains(x, z)) continue;
                 t.columns.TryGetValue(new Vector2Int(x, z), out var column);
-                if (column == null && !empty.TryGetValue(r.@base, out column))
-                    empty.Add(r.@base, column = new WalkColumn { Base = r.@base, Spans = Array.Empty<WalkSpan>() });
-                return WithTown(column, x, z);
+                return WithTown(column ?? Bare(r.@base), x, z);
             }
-            return StumpColumn(x, z);
+            return StumpColumn(x, z) ?? RaisedColumn(x, z);
+        }
+
+        // A column with nothing in it, ground so high.
+        WalkColumn Bare(int ground)
+        {
+            if (!empty.TryGetValue(ground, out var column))
+                empty.Add(ground, column = new WalkColumn { Base = ground, Spans = Array.Empty<WalkSpan>() });
+            return column;
         }
 
         /// Where to draw a walker's feet, in this component's local space: its

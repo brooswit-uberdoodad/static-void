@@ -12,6 +12,9 @@ namespace StaticVoid
     {
         /// Blocks in one section of the server's rows (masonry.ts SECTION).
         public const int Section = 128;
+        /// Works from this number on stand outside their town: its outposts and
+        /// the roads to them (country.ts OUT).
+        public const int Outside = 1000;
 
         public struct Block
         {
@@ -142,6 +145,20 @@ namespace StaticVoid
             if (spans.Count > 20_000) spans.Clear();
             spans.Add(cell, now);
             return now;
+        }
+
+        /// How high the ground of a cell is that an outpost or its road is laid
+        /// out over: its lowest block there, standing or not. Null for a cell
+        /// with none (survey.ts raised).
+        public int? Raised(int x, int z)
+        {
+            int? low = null;
+            foreach (var w in order)
+            {
+                if (w.Index < Outside || x < w.MinX || x > w.MaxX || z < w.MinZ || z > w.MaxZ) continue;
+                foreach (int i in w.At(x, z)) if (low == null || w.Blocks[i].Y < low) low = w.Blocks[i].Y;
+            }
+            return low;
         }
 
         public void Clear()

@@ -105,6 +105,9 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/support.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-collapse.test.cjs
 # What towns make of a player: who a deed is put down to, once, scores that fade, where they come in, saved grudges.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-reputation.test.cjs
+# Outposts: the land, blocks, doors and roads of many, then a room whose towns build, staff and mend them, and what they save on the way.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/country.test.cjs --cases "$out/outpost-cases.txt"
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-outposts.test.cjs
 # A town's soldiers: real gear, a better weapon taken and the old one left, all of it dropped once.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-gear.test.cjs
 # Publishing over a running room: its towns go on, and no table it already has changes.
@@ -151,7 +154,7 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
 # Towns as the client builds them: every cell's blocks as the server has them, a breach included.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/TownBlocksCheck.exe" \
   tools/world/TownBlocksCheck.cs "$rt/TownBlocks.cs" "$rt/StaticVoidWalk.cs" "$rt/StaticVoidSessionContracts.cs"
-"$data/MonoBleedingEdge/bin/mono" "$out/TownBlocksCheck.exe" "$out/town-cases.txt"
+"$data/MonoBleedingEdge/bin/mono" "$out/TownBlocksCheck.exe" "$out/town-cases.txt" "$out/outpost-cases.txt"
 # The ground under floors as drawn: left out there, and nowhere else.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/GroundCutCheck.exe" \
   tools/world/GroundCutCheck.cs "$rt/GroundCut.cs"
