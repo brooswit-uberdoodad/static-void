@@ -2918,7 +2918,8 @@ export function townsfolk(h: Hooks) {
     if (!own || !home) return false;
     const b = h.characterOf(ctx, c.key)!.body!;
     if (!c.mount) { rest(m, home); return true; }
-    if (Math.hypot(b.x - own.spotX, b.z - own.spotZ) <= 1) {
+    // A walk may end a hair short of the middle of its last cell; getting off this near puts it back (index.ts PARKED).
+    if (Math.hypot(b.x - own.spotX, b.z - own.spotZ) <= 1.3) {
       if (now >= c.readyAt) h.perform(ctx, h.characterOf(ctx, c.key)!, {act: 'dismount'}, t.scene);
       m.save({job: '', at: '', tries: 0, legAt: now, nextAt: now + SECOND});
       return true;
