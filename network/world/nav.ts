@@ -57,6 +57,9 @@ function clear(spans: Span[], top: number, room: number, x: number, z: number): 
   for (const s of spans) if (s.lo < top + room && topOf(s, x, z) > top) return false;
   return true;
 }
+/** Whether a beam in a cell bars the middle of it to somebody whose feet are at
+ * top: too low to walk under. footing knows none, so nothing else here would. */
+const barred = (spans: Span[], top: number) => spans.some(s => s.beam !== undefined && s.lo < top + BODY && s.hi > top);
 /** The surface under feet at y in a cell, or undefined where nobody can stand. */
 export function standAt(g: Ground, x: number, z: number, y: number): number | undefined {
   if (g.solid(x, z)) return undefined;
@@ -91,12 +94,13 @@ function visitFrom(g: Ground, n: Node, hands: boolean, visit: (x: number, z: num
     let step = footing(there, from, ex, ez);
     for (let i = 1; i <= 4 && step.at !== -2; i++) step = footing(there, step.top, ex + dx * i / 8, ez + dz * i / 8);
     if (step.at !== -2) {
+      if (barred(there.spans, step.top)) return;
       flat[s] = Math.abs(step.top - n.y) < 0.01 || !here;
       visit(x, z, step.top, 'walk');
       return;
     }
     if (!here) return;
-    const tops = [there.base, ...there.spans.map(t => topOf(t, x, z))];
+    const tops = [there.base, ...there.spans.filter(t => t.beam === undefined).map(t => topOf(t, x, z))]; // on a beam nobody walks
     // One cube up: over the edge from a flat stand, with room to rise.
     for (const t of tops) if (t > n.y + STEP_UP && t <= n.y + LEAP && clear(there.spans, t, BODY, x, z) &&
         clear(here.spans, n.y, t - n.y + BODY, n.x, n.z) && !here.spans.some(p => p.ramp && p.lo <= n.y && p.hi >= n.y)) {
@@ -112,12 +116,14 @@ function visitFrom(g: Ground, n: Node, hands: boolean, visit: (x: number, z: num
         for (const t of there.spans) if (t.climb && (t.climb & face) && t.lo <= top + 0.01 && t.hi > top) { top = t.hi; more = true; }
       }
       const ledge = tops.filter(t => t > n.y + STEP_UP && t <= top + 0.01 && clear(there.spans, t, BODY, x, z)).sort((a, b) => b - a)[0];
-      if (ledge !== undefined && clear(here.spans, n.y, ledge - n.y + BODY, n.x, n.z)) { visit(x, z, ledge, 'climb'); return; }
+      // Flat against it there is no way up past a ledge that sticks out.
+      const past = ledge !== undefined && !there.spans.some(t => t.lip && (t.lip.faces & face) && t.lip.hi > n.y && t.lip.lo < ledge + BODY);
+      if (past && clear(here.spans, n.y, ledge - n.y + BODY, n.x, n.z)) { visit(x, z, ledge, 'climb'); return; }
     }
     // Off the edge: open air from here down to the first surface.
     if (there.spans.some(t => t.hi > n.y + 0.01 && t.lo < n.y + BODY)) return;
     const under = tops.filter(t => t < n.y - STEP_DOWN).sort((a, b) => b - a)[0];
-    if (under !== undefined && under >= n.y - DROP && !there.spans.some(t => t.ramp && t.hi >= under && t.lo <= under))
+    if (under !== undefined && under >= n.y - DROP && !there.spans.some(t => t.ramp ? t.hi >= under && t.lo <= under : t.beam !== undefined && t.hi > under && t.lo < n.y))
       visit(x, z, under, 'drop');
   });
   // Corners, where both ways round are level too.
@@ -125,7 +131,7 @@ function visitFrom(g: Ground, n: Node, hands: boolean, visit: (x: number, z: num
     const x = n.x + way[a][0], z = n.z + way[b][1], y = standAt(g, x, z, n.y);
     const there = g.columns(x, z);
     if (slopes && (slid || sheer(slopes, g.columns, x, z))) continue;
-    if (y !== undefined && !!there === !!here && (!here || Math.abs(y - n.y) < 0.01)) visit(x, z, y, 'walk');
+    if (y !== undefined && !(there && barred(there.spans, y)) && !!there === !!here && (!here || Math.abs(y - n.y) < 0.01)) visit(x, z, y, 'walk');
   }
 }
 

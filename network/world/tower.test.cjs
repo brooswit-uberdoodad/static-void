@@ -61,6 +61,21 @@ notes.push('layout (deterministic, ' + plans.size + ' of 12 seeds distinct)')
 assert.throws(() => checkTower('bad', set, width, depth, 1, shapeOf), /storeys/)
 assert.throws(() => checkTower('bad', {...set, floor: set.legend['#'].id}, width, depth, storeys, shapeOf), /floor/)
 
+// Drawn as a stack of single blocks (tall), or as a last one with more of it below (under), a wall is the same wall.
+{
+  const wall = set.legend['#'].id, high = shapeOf(wall).height, one = 9001, of = id => id === one ? {shape: 'block', height: 1} : shapeOf(id)
+  const cut = list => list.flatMap(c => c.id === wall ? Array.from({length: high}, (_, h) => ({...c, id: one, y: c.y + h, turns: 0})) : [c])
+  const drawn = entry => ({...set, legend: {...set.legend, '#': entry}})
+  for (const entry of [{id: one, tall: high}, {id: one, y: high - 1, under: one}]) {
+    checkTower('stacked', drawn(entry), width, depth, storeys, of)
+    for (const seed of [1, 2, 3]) assert.deepEqual(towerLayout(drawn(entry), width, depth, storeys, seed, of).cubes.map(c => c.id === one ? {...c, turns: 0} : c),
+      cut(towerLayout(set, width, depth, storeys, seed, shapeOf).cubes), 'seed ' + seed + ' ' + JSON.stringify(entry))
+  }
+  assert.throws(() => checkTower('bad', drawn({id: one, tall: set.storeyHeight + 1}), width, depth, storeys, of), /taller than its storey/)
+  assert.throws(() => checkTower('bad', drawn({id: one, y: 1, under: set.floor}), width, depth, storeys, of), /one cube tall under/)
+}
+notes.push('walls stacked of single blocks')
+
 // Every storey has the same floor, the ground storey too: a slab on every cell
 // that nothing stands on, and never two things at the foot of one cell.
 for (let seed = 1; seed <= 12; seed++) {

@@ -1122,12 +1122,16 @@ where you arrive. That guarantees a walking route from the entrance to the top.
   `stairs: {foot, head}` and a `legend`. A tile may be drawn as `rows`
   (north row first), one character per cell: a legend entry names an object
   and its height `y` in the storey (`{"id":603,"y":1}`), `{"void":true}` leaves
-  the cell open with no floor (a stairwell), and `.` is open floor. The stair
+  the cell open with no floor (a stairwell), and `.` is open floor. `"tall":4`
+  makes a stack of four, and `"under":700` fills the cubes below its `y` with that
+  block, as in the towns' rooms, so a wall of single blocks can have its ledge
+  halfway up. The stair
   foot is entered from its south side and climbs north; the stair head sits
   on the same tile one storey up and leads out north.
 * Catalog objects for towers carry `shape`: `block` (fills `height` cubes),
-  `floor` (a slab just under its cube) or `ramp` (rises one cube over its own
-  cell toward the side its turns face), with `halfX`/`halfZ` 0 and `rgb` for
+  `floor` (a slab just under its cube), `ramp` (rises one cube over its own
+  cell toward the side its turns face) or `beam` (a bar overhead: Ledges and
+  beams, below), with `halfX`/`halfZ` 0 and `rgb` for
   their colour. A `block` with `boxes` is drawn as those instead of a whole
   cube, each `width`, `depth` and `height` big, from `base` up, its middle at
   `x`, `z` from the cube's, turned with the block: a table, a rack, a barrel.
@@ -1263,6 +1267,77 @@ skill in the same turn.
 seven structures over eight seeds from `fixtures/town-structures.json`, then
 walks a body to every destination and back, tick by tick, up each kind of
 connector.
+
+### Ledges and beams
+
+Two shapes are there to be hung from. Both are ordinary objects of the catalog,
+in any tower, town building, wall, gate or outpost: they are laid by the same
+tiles and frames, paid for, damaged, held up and mended as any block, and stop
+bodies and shots by what they really fill, no more.
+
+**A ledge** sticks out of a `block`:
+`"ledge": {"sides": ["n"], "base": 0.4, "height": 0.2, "corner": 722}`.
+`sides` are those of the block's own frame, as in `climb`, and turn with it. It
+goes from `base` over the block's bottom up through `height`, and sticks out 0.2
+(`walk.ts LIP`). Hands take it as they do the top of a wall, in the middle of a
+wall too; feet can stand on it. Where one block has it on two sides that meet, it
+goes round the corner between them, and hands go round with it.
+
+* In a `frame` the block is turned for you: its own north is the side it stands
+  on, so one block does for all four walls. Where two sides meet, the cell is
+  `corner` instead: the same block with the same ledge out of two sides that meet.
+  Without a `corner` the ledge ends there, and so does the way along it.
+* Next to each other they go on as one if their tops are level. A step up or
+  down, a gap, or a cell with nothing under the hands ends it.
+* `climb` on the same side works as before, but a ledge above bars the way up it: a
+  climber goes as far as the ledge and has to take hold of that.
+
+**A beam** is a shape of its own:
+`"shape": "beam", "beam": {"ways": ["n", "s"], "base": 0.7, "height": 0.3}`.
+It is 0.3 wide (`walk.ts BEAM` to each side), from the middle of its cube out to
+each side in `ways`: one for an end, two for a straight one or an elbow, three for a
+T, four for a crossing. Its underside is `base` over the cube's bottom, and a body
+hangs 1.9 under that, so one three cubes over the floor is in reach of a jump.
+
+* Two beams meet only where both have an arm to that side and they overlap in
+  height; hands go on only where the undersides are level. An arm may also end
+  at a block. `tower.ts looseEnds(cubes, shapeOf)` lists the arms that end in the
+  air, for tests and tools.
+* Draw them over what stands on the floor with a tile's `over`: a second set of
+  `rows`, with the same `legend`. Both turn with the tile. No two things may take
+  one cube, and a beam may not lie in the cube of the floor (`y` 0).
+* Beams meet across tiles only if the sockets see to it: give a side they cross
+  a label of its own (`beam` in the example) and draw them at the same cells there.
+* One with 1.8 or more under it is overhead: routes go under it, and it may cross an
+  open side. A lower one shuts its cell. People walk under, not along on top.
+* For `strength` a beam touches what is beside it only at the end of an arm, and
+  another beam only where that has one to meet it. So a beam of four cells
+  between two walls needs 2, and one across a room of six needs 3. A block set over or
+  under it leans on it as on any block.
+
+**Leave room.** The hands need half a cube free over a ledge. From one hang to
+another straight up, down or on, the body needs its own 1.8 clear of tables and
+walls. Between the top of a ledge and the underside of a beam leave half a cube or more
+to swing from one to the other. In the top cube of a storey the slab above
+begins at 0.75, so a beam there should end by then.
+
+**Looks.** Without `boxes` both are drawn plain, exactly as big as they are, in
+the object's `rgb`. With `boxes` those are drawn instead, turned with it. Make them reach as
+far as the ledge or beam does, or hands will hold on to air.
+
+**Existing worlds.** Nothing is read differently in a pack that has neither. A
+building of a town keeps the blueprint it was laid out by, so a frame that gets
+ledges, or a new structure, shows in those begun after that; world towers are
+laid out from the seed and change with their tiles. Don't add a ledge or a beam to an
+object that saved buildings are already made of: give it a number of its own, and
+a price in `blocks`, for its `corner` too. A `paint` may only swap objects with the
+same ledge and beam.
+
+`fixtures/ledges-and-beams.json` is a whole example: a two-storey lodge and a hut, with
+a course round the outside, sills, and beams that go on from tile to tile, over a
+workshop's benches too. `shapes.test.cjs` lays them out on several seeds, goes round the walls and
+along every beam in the hands, and checks the client's shapes (`TileShapes.cs`) against
+the server's; `towns-upgrade.test.cjs` brings them to a saved town.
 
 ### Spawned NPCs on the server
 
@@ -1595,7 +1670,8 @@ under it, straight or cornerwise, costs 0, one to a block level with it 1, one t
 a block over it 2 (`support.ts`). So a pillar stands however tall, the first cell
 beside its top lies on its corner for nothing, and from there a beam reaches as
 many cells as it is strong. A ring or an island with no way down falls whatever
-it is made of. Blocks touch at faces, edges and corners. Everything of a town
+it is made of. Blocks touch at faces, edges and corners, beams
+only at the ends of their arms (Ledges and beams, above). Everything of a town
 counts, across its works and across chunks, from the saved rows and never from
 what somebody has loaded. `bears: false`, for furniture, is a block that has to be
 held up but holds up nothing but more of its kind. The ground itself never gives.

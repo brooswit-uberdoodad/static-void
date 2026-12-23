@@ -119,6 +119,37 @@ keeps('other prices, people and looks', ({towns}, catalog) => {
 }, ({db}) => {
   for (const f of saved.folk) { const now = db.folk.key.find(f.key); if (now) assert.equal(db.npc.key.find(f.key).creature, now.unit, 'everyone keeps their trade') }
 })
+// Walls of houses with a ledge from now on, and a new building with beams too: what stands stays as it was built, what is begun next has them.
+keeps('ledges on the walls and beams in the rooms', ({towns}, catalog) => {
+  const fresh = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/ledges-and-beams.json'), 'utf8'))
+  for (const o of fresh.objects) if (!catalog.definitions.some(d => d.id === o.id)) { catalog.definitions.push(o); towns.blocks[o.id] = {wood: 1, hits: 3} }
+  Object.assign(towns.tilesets, fresh.tilesets); Object.assign(towns.structures, fresh.structures)
+  const {solid} = towns.tilesets.town.frames.house
+  towns.tilesets.town.frames.house.solid = solid.map(column => [...column.slice(0, 3), 720])
+  towns.buildings.hut = {structure: 'hut'}; towns.order.push('hut', 'farm')
+}, now => {
+  const {db, out} = now, {unpackBlocks} = require(out + '/check/masonry.js'), {shapeOf} = require(out + '/check/survey.js')
+  const works = name => [...db.townWork.iter()].filter(w => w.town === 'alpha/ember' && w.name === name), plan = w => unpackBlocks(db.townPlan.key.find(w.key).blocks)
+  const rich = () => db.town.key.update({...db.town.key.find('alpha/ember'), gold: 5000, wood: 5000, raidAt: clock + 3_600_000_000n, raidUntil: 0n})
+  const until = (what, when) => { for (let m = 0; !when(); m++) { assert.ok(m < 60, what); rich(); run(now, 20) } }
+  until('the hut goes up', () => works('hut')[0]?.finished)
+  until('and a farm after it', () => works('farm').some(w => w.finished && w.index > works('hut')[0].index))
+  for (const w of [...works('hut'), ...works('farm')]) {
+    const old = saved.townPlan.find(p => p.key === w.key), ledged = plan(w).filter(c => shapeOf(c.id).ledge)
+    if (old) assert.ok(!ledged.length && old.blocks === db.townPlan.key.find(w.key).blocks, 'the old ones have none'); else assert.ok(ledged.length > 20, w.name + ' has them')
+  }
+  // One of each knocked out is put back, as any block.
+  const hut = works('hut')[0], blocks = plan(hut), {SECTION} = require(out + '/check/masonry.js'), hits = i => db.townBlocks.key.find(hut.key + '/' + Math.floor(i / SECTION)).state[i % SECTION]
+  const lost = [blocks.findIndex(c => shapeOf(c.id).ledge), blocks.findIndex(c => shapeOf(c.id).beam)]
+  for (const i of lost) {
+    assert.ok(i >= 0 && hits(i) !== '0')
+    const row = db.townBlocks.key.find(hut.key + '/' + Math.floor(i / SECTION)), state = [...row.state]; state[i % SECTION] = '0'
+    db.townBlocks.key.update({...row, state: state.join('')})
+  }
+  db.townWork.key.update({...hut, missing: 2, stamp: hut.stamp + 1n})
+  until('both are mended', () => !works('hut')[0].missing)
+  for (const i of lost) assert.notEqual(hits(i), '0')
+})
 keeps('more to build after the rest', ({towns}) => { towns.order.push('farm') })
 
 // New buildings that come before others, and that archers need from now on.

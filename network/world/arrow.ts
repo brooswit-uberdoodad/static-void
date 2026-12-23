@@ -6,7 +6,7 @@
 // Heights here are world heights, as the client draws them: the terrain's own
 // height on open ground, a tower's cube heights inside a tower. x east, z
 // north, y up, one cell per unit, times in seconds since launch.
-import {topOf, cellOf, stand, BODY, heightOf, type Columns} from './walk';
+import {LIP, fills, cellOf, stand, BODY, heightOf, type Columns} from './walk';
 
 export type Vec = {x:number, y:number, z:number};
 
@@ -168,18 +168,26 @@ export function terrain(corner:(x:number, z:number) => number|undefined, x:numbe
 
 /** Solid geometry for arrows, from what walking already knows. columns: the
  * cells inside towers (walk.ts), whose ground is base and whose cubes fill
- * their spans. ground: the terrain's height anywhere else, undefined where it
+ * their spans, a beam only what its wood does and a ledge what it sticks out. ground: the terrain's height anywhere else, undefined where it
  * isn't loaded. wall: how tall a solid tile stands over a cell's ground, 0
  * where there is none. */
 export function space(columns:Columns, ground:(x:number, z:number) => number|undefined,
     wall:(x:number, z:number) => number):Space {
+  // A ledge that sticks out of a block next to this one, over it.
+  const ledge = (k:number, j:number, x:number, y:number, z:number) => {
+    const i = cellOf(x - LIP) < k ? -1 : cellOf(x + LIP) > k ? 1 : 0, l = cellOf(z - LIP) < j ? -1 : cellOf(z + LIP) > j ? 1 : 0;
+    for (const [dx, dz] of i && l ? [[i, 0], [0, l], [i, l]] : i || l ? [[i, l]] : [])
+      if (columns(k + dx, j + dz)?.spans.some(s => s.lip && fills(s, k + dx, j + dz, x, y, z))) return true;
+    return false;
+  };
   return (x, y, z) => {
     const k = cellOf(x), j = cellOf(z);
     const col = columns(k, j);
+    if (ledge(k, j, x, y, z)) return true;
     let floor:number;
     if (col) {
       if (y < col.base) return true;
-      for (const s of col.spans) if (y >= s.lo && y < topOf(s, x, z)) return true;
+      for (const s of col.spans) if (fills(s, k, j, x, y, z)) return true;
       floor = col.base;
     } else {
       const g = ground(x, z);
