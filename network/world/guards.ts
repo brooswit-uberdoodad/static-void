@@ -43,10 +43,13 @@ export function answer(holders: readonly Holder[], calls: readonly Call[]): Map<
 }
 
 /** The places of a round in the order they are gone by: round the middle, and
- * those in the same direction from the outside in. */
+ * those in the same direction from the outside in. Each once, however many share
+ * it (a gate and the muster, two doors on one piece of road): the next after a
+ * place is never that place again. */
 export function circuit<T extends {x: number, z: number}>(places: readonly T[], middle: {x: number, z: number}): T[] {
   const turn = (p: T) => Math.atan2(p.z - middle.z, p.x - middle.x), off = (p: T) => Math.hypot(p.x - middle.x, p.z - middle.z);
-  return [...places].sort((a, b) => turn(a) - turn(b) || off(b) - off(a) || a.x - b.x || a.z - b.z);
+  return [...places].sort((a, b) => turn(a) - turn(b) || off(b) - off(a) || a.x - b.x || a.z - b.z)
+    .filter((p, i, all) => !i || p.x !== all[i - 1].x || p.z !== all[i - 1].z);
 }
 /** The next of them for somebody who stands here: the one after the nearest that
  * nobody else is off to, or that at least, and `skip` further. */
