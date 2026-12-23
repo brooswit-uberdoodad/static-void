@@ -64,6 +64,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/wallrun.test.cjs "$out/wall
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/feather.test.cjs "$out/feather-cases.txt"
 # Ways that take a skill: each found by walk.ts itself, walked by a town's people, and weighed against the gate in a raid.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/leaps.test.cjs
+# And by the hands: along ledges, round corners, under beams, down from one to the next, and every jump off them.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/handholds.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-leaps.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-raid-ways.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-raid-many.test.cjs

@@ -54,7 +54,8 @@ import {outlooks, packBlocks, unpackBlocks, workReach, Fabric, SECTION} from './
 import {Support, type Piece} from './support';
 import {CLEAR, type Other} from './bodies';
 import {clearOf, nearest, onLadder, skirt, through} from './manners';
-import {FAR, fly, keysOf, settled, Trials, type Course, type Keys, type Leaper} from './leaps';
+import {hung, there as holdAt} from './handholds';
+import {FAR, fly, keysOf, settled, Trials, type Course, type Leaper} from './leaps';
 import {dropSpeed, findPath, flood, standAt, steer, type Ground, type Leg, type Node, type Search} from './nav';
 import {landChunk, raisedAt, shapeOf, size, spanOf, towns, townSince, townsOf, type TownHere} from './survey';
 import {LOT, OUT, baseOf, besideOf, centreOf, chooseLot, chooseOutpost, groundAt, hallAt, landFor, lotsBox, outpostAt, outpostOf, outpostsOf, plotsOf, raiseLot, roadAt, roadOn, roundAll, roundOut, surveyed, withOutposts, type Chosen, type LotRow, type Outpost, type Under} from './country';
@@ -83,7 +84,7 @@ export interface Hooks {
   stride(ctx: Context, c: Actor, ticks: number, input: (b: Body, others: readonly Other[], tick: (mx: number, mz: number, bits?: number) => Walker) =>
     {mx: number, mz: number, bits: number} | undefined, scene: Scene): void;
   /** What somebody with a skill for it can do beyond going on foot (leaps.ts); undefined for everybody else. */
-  leaper(c: Actor, on: Course): Leaper | undefined;
+  leaper(c: Actor, on: Course, hands?: boolean): Leaper | undefined;
   /** These blocks of a town are gone: whoever stood on them falls. */
   topple(ctx: Context, roomId: string, gone: readonly Gone[]): void;
   /** Whether somebody is coming down with a floor. Till they land nothing else moves them. */
@@ -1835,7 +1836,7 @@ export function townsfolk(h: Hooks) {
 
   // ---- One of them ----
 
-  const paths = new Map<string, Leg[]>();
+  const paths = new Map<string, Leg[]>(), HELD = ' @';
   function pathOf(ctx: Context, f: Folk): Leg[] {
     const row = ctx.db.route.key.find(f.key);
     if (!row) return [];
@@ -1844,7 +1845,11 @@ export function townsfolk(h: Hooks) {
       if (paths.size >= 256) paths.delete(paths.keys().next().value!);
       const n = JSON.parse(row.legs) as (number | string)[];
       p = [];
-      for (let i = 0; i + 3 < n.length; i += 4) p.push({x: n[i] as number, z: n[i + 1] as number, y: n[i + 2] as number, move: n[i + 3] as Leg['move']});
+      for (let i = 0; i + 3 < n.length; i += 4) {
+        // By the hands there: what they hold goes behind the move (setOut).
+        const [move, hold] = (n[i + 3] as string).split(HELD);
+        p.push({x: n[i] as number, z: n[i + 1] as number, y: n[i + 2] as number, move: move as Leg['move'], ...hold && {hold: +hold}});
+      }
       paths.set(row.legs, p);
     }
     return p;
@@ -2157,7 +2162,7 @@ export function townsfolk(h: Hooks) {
   }
   /** The way they are on from now. */
   function setOut(ctx: Context, f: Folk, path: Leg[]) {
-    const legs = JSON.stringify(path.flatMap(l => [l.x, l.z, l.y, l.move])), row = ctx.db.route.key.find(f.key);
+    const legs = JSON.stringify(path.flatMap(l => [l.x, l.z, l.y, l.hold ? l.move + HELD + l.hold : l.move])), row = ctx.db.route.key.find(f.key);
     if (row) ctx.db.route.key.update({...row, legs}); else ctx.db.route.insert({key: f.key, roomId: f.roomId, legs});
   }
   const CROWDED = 8;   // steps out of the way that somebody standing there is worth
@@ -2225,7 +2230,7 @@ export function townsfolk(h: Hooks) {
   }
   /** What somebody can do that takes a skill. undefined: nothing, or it came to nothing just now. */
   const leaperFor = ({t, c, f, unit}: Me): Leaper | undefined => {
-    const by = unit.rides || blocked(t, f, LEAPS) ? undefined : h.leaper(c, t.course);
+    const by = unit.rides || blocked(t, f, LEAPS) ? undefined : h.leaper(c, t.course, unit.hands);
     return by && {...by, lands: hurts(c)};
   };
   /** findPath, with the leaps of whoever has a skill for them. Trying those out counts as looking. */
@@ -2236,14 +2241,23 @@ export function townsfolk(h: Hooks) {
     t.spent.looked += (t.trials.flown - flown) * TRIED;
     return way;
   }
-  /** Whether a leap still ends where it did when it was found, from where they stand now, and who is in the way of it. */
-  function clears(t: Turn, c: Actor, by: Leaper, from: Leg, to: Leg, keys: Keys): {lands: boolean, met?: Other} {
+  /** Whether a leap still ends where it did when it was found, from where they are now, and who is in the way of it. From their
+   * feet onto their hands that goes for all of the way until they stand again: nobody hangs about for room to get up. */
+  function clears(t: Turn, c: Actor, by: Leaper, path: Leg[], at: number): {lands: boolean, met?: Other} {
+    let go = lands(t, c, by, path[at - 1], path[at], {...c.body!});
+    for (let i = at + 1; go.lands && !go.met && !path[at - 1].hold && path[i - 1].hold && i < path.length; i++) {
+      const start = hung(t.ground, path[i - 1]);
+      go = start ? lands(t, c, by, path[i - 1], path[i], start) : {lands: false};
+    }
+    return go;
+  }
+  function lands(t: Turn, c: Actor, by: Leaper, from: Leg, to: Leg, start: Walker): {lands: boolean, met?: Other} {
     const near = t.people.flatMap(({key, x, z}) => {
       const b = key !== c.key && far({x, z}, from) <= FAR + 2 && h.characterOf(t.ctx, key)?.body;
       return b ? [{key, x: b.x, z: b.z, y: b.y, height: BODY}] : [];
     });
     let met: Other | undefined;
-    const lands = !!fly(t.ground, by, from, to, keys, {...c.body!}, w => { met ??= near.find(o => Math.hypot(o.x - w.x, o.z - w.z) < CLEAR && Math.abs(o.y - w.y) < BODY); });
+    const lands = !!fly(t.ground, by, from, to, keysOf(to.move)!, start, w => { met ??= near.find(o => Math.hypot(o.x - w.x, o.z - w.z) < CLEAR && Math.abs(o.y - w.y) < BODY); });
     return {lands, met};
   }
   /** Look for a way and set out on it. 'later': too many looked this turn, or it takes a longer
@@ -2298,6 +2312,7 @@ export function townsfolk(h: Hooks) {
   function walkOn(m: Me) {
     const {t, c, unit} = m, {ctx, now} = t, path = pathOf(ctx, m.f), pace = unit.pace ?? 1;
     const there = (at: Leg | undefined) => { // whether that surface is still where the path has it
+      if (at?.hold) return !!hung(t.ground, at);
       const y = at && standAt(t.ground, at.x, at.z, at.y);
       return !at || (y !== undefined && Math.abs(y - at.y) <= 0.6);
     };
@@ -2307,7 +2322,7 @@ export function townsfolk(h: Hooks) {
     // time they set off on a leap, however far they walk before the next look.
     const climbing = path.slice(leg, leg + 3).some(l => l.move === 'climb') || path.slice(leg, leg + 3 + Math.ceil(m.ticks * STEP)).some(l => keysOf(l.move)) || c.body!.grip > 0;
     if (m.f.climbing !== climbing) m.save({climbing});
-    let met: Other | undefined, missed = false, tried = false;
+    let met: Other | undefined, missed = false, tried = -1;
     // Somebody stays on a place of theirs: beside them is as near to it as it gets. But up to a foe
     // they go as far as the two bodies let them, for a clear swing.
     const last = m.f.job === 'foe' ? path[path.length - 1] : undefined;
@@ -2322,13 +2337,13 @@ export function townsfolk(h: Hooks) {
       if (s.lost) { lost = missed = true; return undefined; }
       if (leg >= path.length) return undefined;
       const d = Math.hypot(s.mx, s.mz), {move} = path[leg], keys = keysOf(move), off = keys && path[leg - 1];
-      if (keys && off && !tried && !b.vy && !clinging(b.grip) && Math.abs(b.y - off.y) <= 0.6 && far(b, off) < 0.3) {
+      if (keys && off && tried !== leg && (off.hold ? holdAt(b, off) : !b.vy && !clinging(b.grip) && Math.abs(b.y - off.y) <= 0.6 && far(b, off) < 0.3)) {
         // Off only if it still ends where it did when it was found, and with nobody in the way.
-        const by = h.leaper(c, t.scene), go = by && clears(t, {...c, body: b}, by, off, path[leg], keys);
+        const by = h.leaper(c, t.scene, unit.hands), go = by && clears(t, {...c, body: b}, by, path, leg);
         if (!go?.lands) { lost = missed = true; return undefined; }
         met = go.met;
         if (met) return undefined;
-        tried = true;
+        tried = leg;
       }
       if (d) { fx = s.mx / d; fz = s.mz / d; }
       const slow = move === 'walk' && !s.act ? pace : 1, input = {mx: Math.round(s.mx * slow), mz: Math.round(s.mz * slow), bits: s.act};

@@ -2027,15 +2027,16 @@ const wallrunOf = (skills:Skills, wall:Scene['wall']):Wallrun | undefined => ski
 // How a character with a skill for it would do on a leap (leaps.ts): the same
 // ticks as stride's, with free hands and nobody about. undefined: no such skill.
 const reachesBy = new Map<string, Leaps>();
-function leaperOf(c:Actor, on:Course):Leaper | undefined {
-  if (!(c.skills.wallrun > 0 || c.skills.feather > 0)) return undefined;
-  const sprint = sprintOf(c.skills), who = JSON.stringify(c.skills);
+// hands: whether it goes by its hands too (handholds.ts). Whoever has such a skill does unless told not to, anybody else only if told to.
+function leaperOf(c:Actor, on:Course, hands = c.skills.wallrun > 0 || c.skills.feather > 0):Leaper | undefined {
+  if (!hands && !(c.skills.wallrun > 0 || c.skills.feather > 0)) return undefined;
+  const sprint = sprintOf(c.skills), who = JSON.stringify(c.skills) + (hands ? ' hands' : '');
   const tickIn = ({solid, columns, slopes, wall = () => 0}:Course):Leaper['tick'] => {
     const wallrun = wallrunOf(c.skills, wall), feather = featherTicks(c.skills.feather);
     return (w, mx, mz, act) => run(w, mx, mz, act, sprint, (w, act, step) => move(w, mx, mz, act, solid, columns, true, step, slopes, wallrun, feather));
   };
   if (!reachesBy.has(who)) reachesBy.set(who, gauge(tickIn));
-  return {who, tick:tickIn(on), reach:reachesBy.get(who)!, feathers:c.skills.feather > 0};
+  return {who, tick:tickIn(on), reach:reachesBy.get(who)!, feathers:c.skills.feather > 0, hands};
 }
 // Several ticks of it in one call, for an AI looked at less often than that:
 // each tick's input from where the last one left the body, until there is none.
