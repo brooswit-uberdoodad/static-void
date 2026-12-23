@@ -155,9 +155,10 @@ const notes = []
   const e = {x: X, z: Z}, t = {x: X + 1, z: Z}
   assert.equal(hit(undefined, undefined, e, t), X + 2, 'a stagger pushes them back')
   for (let i = 0; i < 80; i++) tick()
-  assert.equal(hit(undefined, {x: X + 2, z: Z + 0.4}, e, t), X + 1, 'but not into whoever is behind them')
+  const back = hit(undefined, {x: X + 2, z: Z + 0.4}, e, t)
+  assert.ok(back > X + 1.55 && apart(T, B) >= CLEAR && apart(T, B) < CLEAR + 1 / 1024, 'but no further than whoever is behind them')
   for (let i = 0; i < 80; i++) tick()
-  notes.push('a blow pushes nobody into anybody')
+  notes.push('a blow throws nobody into anybody')
 }
 
 // ---- 4. Put somewhere ----

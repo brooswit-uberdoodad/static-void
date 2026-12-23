@@ -57,13 +57,12 @@ export function roomItems(_origin:Cell, _ground:Ground) {
 
 // Long windows, so a test can land several hits inside one reaction.
 export const reactionMicros = {flinch:2_000_000n, stagger:3_000_000n, knockdown:4_000_000n};
-// The odds grow with the share of current health the hit took and with
-// Impact: half of them a flinch, three tenths a stagger, a fifth a knockdown.
+// The odds grow with the share of current health the hit took: half of them a flinch, three tenths a stagger, a fifth a knockdown.
 export type Hit = {ratio:number, impact:number, damage:number, health:number, cause:string, weapon:string};
 export const seen: Hit[] = [];
 export function reactionOdds(hit:Hit) {
   seen.push(hit);
-  const p = Math.min(1, hit.ratio + 0.1 * hit.impact);
+  const p = Math.min(1, hit.ratio);
   return {flinch:p * 0.5, stagger:p * 0.3, knockdown:p * 0.2};
 }
 

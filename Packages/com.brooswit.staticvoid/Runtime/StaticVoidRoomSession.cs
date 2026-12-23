@@ -62,8 +62,8 @@ namespace StaticVoid
         /// never sends any; on leaving or disconnecting the list empties.
         public StaticVoidShotState[] Shots => shots;
         public event Action<StaticVoidShotFrame> ShotsChanged;
-        /// Each target's latest hit reaction in the room (flinch, stagger,
-        /// knockdown, or a bash or kick shove). A server without hit
+        /// Each target's latest hit reaction in the room (flinch, stagger or
+        /// knockdown). A server without hit
         /// reactions never sends any; on leaving or disconnecting it empties.
         public StaticVoidHitState[] Hits => hits;
         public event Action<StaticVoidHitFrame> HitsChanged;

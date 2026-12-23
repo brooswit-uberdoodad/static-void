@@ -99,35 +99,72 @@ chunks loaded around the room's players.
 * While a live creature has a live player, a scheduled turn runs every
   `turnMicros`: one counter against the last player who hit it, or one
   cardinal step from `entityStep`. A creature in a hit reaction skips its turns.
-* Hit reactions (`impact.ts`). Every damaging hit that leaves its target alive
-  (a swing, a shot, a bash or kick, the creature's counter) may roll one
-  reaction on the server: a flinch (interrupts), a stagger (interrupts and
-  knocks the target a cell straight back from where the hit came) or a
-  knockdown (puts it down: a player can't walk, step or act, a creature skips
-  its turns). The game's optional `reactionOdds(hit)` turns
-  `{ratio, impact, damage, health, cause, weapon}` into
-  `{flinch?, stagger?, knockdown?}` chances (each 0 to 1, together at most 1);
-  `ratio` is the damage dealt divided by the target's health just before the
-  hit, not its maximum, and `impact` is the attack's Impact, which raises the
-  odds without dealing more damage. Without the hook there are no reactions.
-  A roll goes through one explicit table, never an additive rule: from
-  normal the rolled reaction applies; while flinching a flinch escalates to a
-  stagger and a stagger or knockdown is a knockdown; while staggered a flinch
-  is ignored and a stagger or knockdown is a knockdown; knockdown is the cap.
-  No reaction changes nothing, and once a reaction's window ends the normal
-  row applies again. `reactionMicros` sets each window (defaults 0.3 s, 0.6 s
-  and 1.5 s); a roll that leaves the state as it is keeps the window it had
-  (how long repeated knockdowns last is not decided yet). A lethal hit is a
-  death, never a reaction. Impact comes from item data (`impact`, a mace's
-  +1), a shot's `impact`, or the Bash control. A fall rolls with cause `fall`
-  and nobody behind it; coming down on somebody (cause `landing`) puts them
-  down without a roll (Landing, below).
+* Hit reactions (`impact.ts`). Every hit that leaves its target alive (a swing,
+  a shot, a bash or kick, the creature's counter) comes to a force on the server,
+  a whole number with no upper end: 0 nothing; 1 a flinch, which interrupts and
+  moves nobody; 2 a stagger, which interrupts and throws the target 1 cell straight
+  back from where the hit came; 3 a knockdown, which puts it down (a player can't
+  walk, step or act, a creature skips its turns) and throws it 2 cells; 4 the same
+  and 3 cells, 5 and 4, and so on. It is made up of three things, in this order:
+  1. A roll of 0 to 3. The game's optional `reactionOdds(hit)` turns
+     `{ratio, impact, damage, health, cause, weapon}` into
+     `{flinch?, stagger?, knockdown?}` chances (each 0 to 1, together at most 1);
+     `ratio` is the damage dealt divided by the target's health just before the
+     hit, not its maximum. Without the hook it is 0.
+  2. The attack's Impact, added whole: a tier for each point, never more damage.
+     It comes from item data (`impact`, a mace's +1), a shot's `impact`, or the
+     Bash control. Odds that grow with `hit.impact` as well count it twice.
+  3. What the target still reels from (`escalate`, a table with tests): a hit less
+     hard than that changes nothing and moves nobody, one at least as hard goes a
+     tier over it. So a flinch on a flinch is a stagger, a stagger on a stagger a
+     knockdown, and a knockdown on a knockdown a harder one.
+  `reactionMicros` sets how long each lasts (defaults 0.3 s, 0.6 s and 1.5 s; every
+  force from 3 up lasts as a knockdown). A harder one starts it over, any other hit
+  keeps the window it had, and once it ends the target is as new. A lethal hit is a
+  death, never a reaction. A fall rolls with cause `fall` and nobody behind it, and
+  coming down on somebody (cause `landing`) puts them down without a roll (Landing,
+  below); neither has a direction, so neither throws anybody.
+* Being thrown (`knockback.ts`), the same for a player, an NPC, the creature and a
+  ridable. A throw is a number of cells, used up by the ground really covered, and
+  the body is swept over it with the steps everybody walks with: it is never put in
+  or past a wall or somebody, goes up and down stairs, and over an edge flies on at
+  its height and falls from where the throw ends (Landing, below). It meets only who
+  and what is on its own floor, the creature too. When something is in the way, what is
+  left does harm, a point of health or a blow to a block for each cell, halves up
+  (`harmOf`), once to each of the two:
+  * a town's block takes it as blows, under the rules for the attacker's own (an
+    NPC's do nothing to its own side's), and all that follows from those: what leant
+    on it falls, the town minds, workers mend it. If it breaks, the blows it withstood
+    come off the throw, which goes on with the rest and meets whatever is next. If it
+    holds, the throw is over;
+  * somebody takes the damage, and the rest of the throw as their own: they stagger
+    or go down by it (cause `collision`, nothing rolled) and are thrown on, into
+    whoever or whatever is behind them. The first one stops where they met. Nobody is
+    met twice in one throw, and it ends after 32 bodies at the latest;
+  * anything else (a tower's wall, a tree, water's edge, a braced ridable) ends it.
+
+  Five cells of throw (force 6), say, with everybody 1.5 cells apart, so that two
+  of them meet after 0.9:
+
+  | in the way | travelled | harm |
+  | --- | --- | --- |
+  | nothing | 5 | none |
+  | a hard wall, its near face 1.5 off | 1.2 | 4 to who was thrown |
+  | a block with 1 blow left there, then nothing | 1.2, then 2.8 more | 4 to who was thrown, the block gone |
+  | a new stone block there (5 blows) | 1.2 | 4 to who was thrown, 4 blows to the block |
+  | two people in a row | 0.9, then 0.9, then 3.2 | 4, 4 + 3 and 3 |
+  | the same with a wall 0.2 behind the last | 0.9, 0.9 and 0.2 | 4, 7 and 3 + 3 |
+
+  All of it is put down to whoever landed the first hit: a kill, a grudge, a block.
+  The creature keeps to cells, so it goes by whole ones, and less than one left
+  doesn't move it. `knockback.test.cjs` checks this over open ground, against walls
+  and through people, `towns-knockback.test.cjs` through what a town built.
 * The Bash control, `bashIntent(sequence, ax, az)`: one button. While a
   blocking item (a shield) is raised it is a shield bash (Impact 1, plus the
   shield's own `impact`); otherwise, with both feet on the ground, a forward
-  kick (Impact 2) that shoves the target a cell back. Neither deals damage by
-  default; the game's optional `bash` export changes `{impact, damage, shove,
-  reach, arc, cooldownMicros}` for `shield` and `kick`. It reaches the room's
+  kick (Impact 2). Neither deals damage by default: their Impact alone makes a
+  bash at least a flinch and a kick at least a stagger, so a cell back. The game's
+  optional `bash` export changes `{impact, damage, reach, arc, cooldownMicros}` for `shield` and `kick`. It reaches the room's
   creature within `reach` cells in front of the facing `ax, az` and on the
   same floor (feet less than `BODY` apart, so not a storey up), shares the
   action sequence and recovery with `actionIntent`, and a bash that meets
@@ -424,7 +461,7 @@ chunks loaded around the room's players.
   the walk with a rig of a player's measures.
 * View `hit_states_in_my_room`: each target's latest reaction in the room
   (`target` creature or player, `who`, `by`, `state`, `cause`, a `seq` that
-  goes up with each new reaction or shove, its `duration` and where the hit
+  goes up with each new or harder reaction, its `duration` and where the hit
   came from), never the recovery clock. `impact.test.cjs` checks the table and
   the numbers; `reactions.test.cjs` runs the reducers with
   `fixtures/impact-rules.ts`.

@@ -75,7 +75,7 @@ for (let s = 0; s < 6000; s += 6) { const w = roam(steed, alone, [], s); if (w) 
 assert(strolls > 300 && strolls < 500); for (let s = 0; s < 600; s += 6) { const w = roam(steed, {...alone, x: 20}, [], s); assert(!w || w.mx === -1, 'and not far') }
 
 // ---- A room ----
-const {api, client, timer, db} = require('./test-module.cjs')(out)
+const {api, client, timer, db, rolls} = require('./test-module.cjs')(out)
 const {perform, characterOf, sceneOf} = api.inside
 const user = name => ({name, isEqual(o) { return o === this }, toHexString() { return 'c0ffee' + name }})
 const A = user('A'), B = user('B'), a = client(A), b = client(B)
@@ -91,7 +91,7 @@ const tick = () => {
 }
 const run = seconds => { for (let i = 0; i < seconds * 20; i++) tick() }
 const me = who => db.player.identity.find(who), body = who => db.motion.identity.find(who), key = who => 'player:' + who.toHexString()
-const ridable = k => db.ridable.key.find('alpha/placed/' + k), ENGINE = 'alpha/placed/0', STEED = 'alpha/placed/1'
+const ridable = k => db.ridable.key.find('alpha/placed/' + k), ENGINE = 'alpha/placed/0', STEED = 'alpha/placed/1', ridableKey = k => characterOf(a, 'ridable:alpha/placed/' + k).key
 const act = (c, name, args = {}) => api[name](c, {sequence: me(c.sender).actionSeq + 1, ...args})
 const step = (c, mx, mz, bits = 0) => api.stepIntent(c, {sequence: body(c.sender).sequence + 1, mx, mz, act: bits})
 const put = (who, x, z) => { db.motion.identity.update({...body(who), x, z, y: 0, vy: 0}); db.explorer.identity.update({...db.explorer.identity.find(who), x: Math.round(x), z: Math.round(z)}); db.player.identity.update({...me(who), x: Math.round(x), z: Math.round(z)}) }
@@ -290,6 +290,29 @@ api.inside.dropNpc(a, n.key); sound(); assert.equal(ridable(0).rider, '', 'gone,
   }
   fresh(6, 6); put(A, 5, 6); put(B, 12, 6)
 })(B, A, b, a)
+
+// ---- In the way of somebody thrown (knockback.ts), and thrown ----
+{
+  const Zed = 40, spot = (k, x) => db.ridable.key.update({...ridable(k), x, z: Zed, y: 0, vy: 0, health: k ? steed.health : engine.health, rider: '', parked: false})
+  const throwIt = (k, cells) => { rolls.length = 0; const c = characterOf(a, k); return api.inside.hitCharacter(a, c, 0, {walkable: () => true}, {who: key(B), impact: cells + 1, cause: 'swing', weapon: 'sword', from: {x: c.body.x - 1, z: c.body.z}}) }
+  const stage = (engineAt, steedAt) => { clock += 60_000_000n; now(); act(a, 'dismountIntent'); act(b, 'dismountIntent'); put(B, -30, Zed); put(A, -20, Zed); vets(A); vets(B); spot(0, engineAt); spot(1, steedAt) }
+  const hurt = () => [40 - me(A).health, engine.health - ridable(0).health, steed.health - ridable(1).health]
+  // Onto a braced engine: both hurt, and it goes nowhere.
+  stage(-18, 0); throwIt(key(A), 4)
+  const met = body(A).x + 20, left = Math.floor(4 - met + 0.5)
+  assert(met > 1 && met < 1.7, 'up to it: ' + met); assert.deepEqual(hurt(), [left, left, 0]); assert.equal(ridable(0).x, -18)
+  // Onto a steed: it has the rest of the way.
+  stage(10, -18); throwIt(key(A), 4)
+  assert.deepEqual(hurt(), [left, 0, left]); assert(Math.abs(body(A).x + 20 - met) < 0.01 && Math.abs(ridable(1).x + 18 - (4 - met)) < 0.01, 'on by ' + (ridable(1).x + 18))
+  // A steed itself, and one onto the engine.
+  stage(10, -18); throwIt(ridableKey(1), 4); assert.equal(ridable(1).x, -14); assert.deepEqual(hurt(), [0, 0, 0])
+  stage(-16, -18); throwIt(ridableKey(1), 4); assert(ridable(1).x > -18 && ridable(1).x < -16); assert.deepEqual(hurt(), [0, left, left]); throwIt(ridableKey(0), 4); assert.equal(ridable(0).x, -16, 'braced')
+  // With somebody up: they are put down off it, where the two were thrown to; and nobody is in two places.
+  stage(10, -18); put(A, -17, Zed); db.player.identity.update({...me(A), action: '', actionUntil: 0n}); act(a, 'mountIntent', {ridable: STEED})
+  if (seat(A)) { throwIt(key(A), 4); assert.equal(seat(A), undefined); assert(ridable(1).x > -17, 'both were'); sound() }
+  else assert.fail('up on it')
+  stage(6, 6); spot(1, 9); put(A, 5, 0); put(B, 12, 0)
+}
 
 // ---- Leaving takes nobody's ridable along ----
 put(B, ridable(0).x + 1, ridable(0).z); act(b, 'mountIntent', {ridable: ENGINE}); assert.equal(seat(B), ENGINE)

@@ -29,7 +29,7 @@ module.exports = function testModule(out, tables) {
   const db = {explorer:rows('identity'),chunk:rows('key'),player:rows('identity'),lastTile:rows('identity'),
     entity:rows('roomId'),entityClock:rows('roomId'),reaction:rows('roomId'),room:rows('roomId'),roomSeed:rows('roomId'),
     motion:rows('identity'),pace:rows('identity'),item:rows('id',true),issued:rows('id'),stance:rows('identity'),npc:rows('key'),
-    projectile:rows('id',true),flight:rows('id'),shotClock:rows('roomId'),hitState:rows('key'),swing:rows('identity'),
+    projectile:rows('id',true),flight:rows('id'),shotClock:rows('roomId'),hitState:rows('key'),hitForce:rows('key'),swing:rows('identity'),
     presence:rows('identity'),block:rows('identity'),guard:rows('identity'),strike:rows('id'),
     attack:rows('key'),attackClock:rows('roomId'),crescent:rows('id'),
     npcBody:rows('key'),allegiance:rows('key'),grudge:rows('key'),shotBy:rows('id'),balm:rows('id'),blast:rows('id'),left:rows('id'),ward:rows('id'),veil:rows('key'),omen:rows('id'),
@@ -146,7 +146,7 @@ module.exports = function testModule(out, tables) {
     if(id==='./impact'&&impact)return impact
     if(id==='./sweep'&&sweep)return sweep
     if(id==='./projectile'&&projectile)return projectile
-    if(id==='./skills'||id==='./townsfolk'||id==='./towns'||id==='./repute'||id==='./masonry'||id==='./bodies'||id==='./manners'||id==='./leaps'||id==='./country'||id==='./ridables')return load(id)
+    if(id==='./skills'||id==='./townsfolk'||id==='./towns'||id==='./repute'||id==='./masonry'||id==='./bodies'||id==='./manners'||id==='./leaps'||id==='./country'||id==='./ridables'||id==='./knockback')return load(id)
     assert.equal(id,'./survey')
     return survey
   },api)

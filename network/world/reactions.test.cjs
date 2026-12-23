@@ -61,12 +61,11 @@ assert.equal(db.stance.identity.find(a.sender).drawn,true)
 const start=slime()
 goTo(a,start.x-1,0)
 
-// A hit rolls from the damage over the health just before it, plus Impact:
-// a mace swing for 1 of 7 with Impact 1. Every reaction interrupts: the
-// creature arms no counter and skips its turn.
+// A hit rolls from the damage over the health just before it, and its Impact
+// comes on top: a mace swing for 1 of 7 that rolls nothing is still a flinch.
+// Every reaction interrupts: the creature arms no counter and skips its turn.
 at(a,clock+=1_000_000n)
 let t0=clock
-rolls.push(0.2)
 act(a,0)
 assert.equal(slime().health,6)
 assert.deepEqual({...lastSeen()},{ratio:1/7,impact:1,damage:1,health:7,cause:'swing',weapon:'sword'})
@@ -78,10 +77,9 @@ turn(clock+1n)
 assert.equal(me(a).health,4,'a reacting creature skips its turn')
 assert.deepEqual([slime().x,slime().z],[start.x,0],'a flinch knocks nothing back')
 
-// While flinching, a fresh flinch escalates to a stagger, which knocks the
+// While flinching, a fresh flinch escalates to a stagger, which throws the
 // creature a cell straight back from the attacker and starts a new window.
 at(a,clock+=500_000n)
-rolls.push(0.2)
 act(a,0)
 assert.equal(creatureHit().state,'stagger')
 assert.equal(creatureHit().until,clock+3_000_000n)
@@ -93,25 +91,27 @@ assert.deepEqual([creatureHit().fromX,creatureHit().fromZ],[start.x-1,0],'where 
 goTo(a,start.x,0)
 at(a,clock+=500_000n)
 const staggered=creatureHit()
-rolls.push(0.25)
 act(a,0)
 assert.equal(slime().health,4)
 assert.deepEqual(creatureHit(),staggered,'a flinch while staggered changes nothing')
 
-// A same-tier stagger escalates to a knockdown, which knocks nothing back.
+// A stagger on it (a flinch rolled, and the mace's Impact) escalates to a
+// knockdown, two cells back.
 at(a,clock+=500_000n)
-rolls.push(0.1)
+rolls.push(0.2)
 act(a,0)
 assert.equal(creatureHit().state,'knockdown')
 const downUntil=creatureHit().until
 assert.equal(downUntil,clock+4_000_000n)
-assert.deepEqual([slime().x,slime().z],[start.x+1,0])
+assert.deepEqual([slime().x,slime().z],[start.x+3,0],'a knockdown throws it back two cells')
 
-// Knockdown is the cap: another stagger leaves it, and its window, as they are.
+// Another stagger leaves it, and its window, as they are, and moves nothing.
+goTo(a,start.x+2,0)
 at(a,clock+=500_000n)
-rolls.push(0.1)
+rolls.push(0.2)
 act(a,0)
 assert.equal(slime().health,2)
+assert.equal(slime().x,start.x+3)
 assert.equal(creatureHit().state,'knockdown'); assert.equal(creatureHit().until,downUntil)
 
 // The view shows the room's reactions without the recovery clock.
@@ -121,22 +121,27 @@ assert.equal('until' in view[0],false)
 assert.deepEqual({...view[0]},{key:'creature:alpha',roomId:'alpha',target:'creature',who:'alpha',by:'c0ffeeA',
   state:'knockdown',cause:'swing',seq:3,duration:4_000_000n,fromX:start.x,fromZ:0})
 
-// Once the window ends the normal rules apply again: a no-reaction roll
-// leaves the creature normal, so it arms its counter as before.
-at(a,clock=downUntil+1n)
+// Once the window ends the normal rules apply again: a no-reaction roll with a
+// sword, which has no Impact, leaves the creature normal, so it arms its counter.
+const sword=item('sword'), mace=item('mace')
+goTo(a,sword.x,sword.z); api.pickUp(a,{itemId:sword.id}); api.moveItem(a,{itemId:sword.id,to:'kit0.mainHand'})
+goTo(a,start.x+2,0)
+if (clock<=downUntil) clock=downUntil+1n
+at(a,clock+=1_000_000n)
 act(a,0)
 assert.equal(slime().health,1)
 assert.equal(creatureHit().state,'knockdown','a no-reaction roll writes nothing')
 assert.ok(db.reaction.roomId.find('alpha'),'a creature that is not reacting arms its counter')
 
 // A player hit by the counter rolls too: a knockdown stops their walking and
-// their actions until it ends, and knocks them nowhere.
+// their actions until it ends, two cells from where they stood.
 rolls.push(0)
 turn(clock+1n)
 assert.equal(me(a).health,3)
 const mine=hitOf('player:c0ffeeA')
 assert.equal(mine.state,'knockdown'); assert.equal(mine.cause,'counter'); assert.equal(mine.target,'player')
 assert.equal(lastSeen().cause,'counter'); assert.equal(lastSeen().ratio,1/4)
+assert.deepEqual([me(a).x,me(a).z],[start.x,0])
 assert.equal(lease(a).downUntil,clock+1n+4_000_000n)
 assert.ok(lease(a).readyAt>=lease(a).downUntil,'no actions while down')
 at(a,clock+=100_000n)
@@ -151,22 +156,23 @@ goTo(a,slime().x-1,0)
 
 // A lethal hit is a death, never a reaction: the creature's reaction goes.
 at(a,clock+=1_000_000n)
+api.moveItem(a,{itemId:mace.id,to:'kit0.mainHand'})
 act(a,0)
 assert.equal(slime().health,0)
 assert.equal(creatureHit(),undefined)
 
 // The Bash control. Not blocking, on the ground: a forward kick, Impact 2,
-// no damage, shoving the target a cell back whatever it rolled.
+// no damage, so a stagger, which throws the target a cell back.
 act(a,11)
 assert.equal(slime().health,7)
-goTo(a,slime().x-1,slime().z)
+goTo(a,me(a).x,2); goTo(a,slime().x-1,2); goTo(a,slime().x-1,slime().z)
 const kickFrom=slime()
 at(a,clock+=1_000_000n)
 bash(a,1,0)
 assert.deepEqual({...lastSeen()},{ratio:0,impact:2,damage:0,health:7,cause:'kick',weapon:'kick'})
 assert.equal(slime().health,7)
 assert.deepEqual([slime().x,slime().z],[kickFrom.x+1,kickFrom.z],'a kick shoves the target back')
-assert.equal(creatureHit().state,'normal'); assert.equal(creatureHit().cause,'kick')
+assert.equal(creatureHit().state,'stagger'); assert.equal(creatureHit().cause,'kick')
 // It shares the action recovery: a second bash at once does nothing.
 const kicked=rules.seen.length
 bash(a,1,0)
@@ -207,14 +213,13 @@ api.setDrawn(a,{drawn:true}); api.setBlocking(a,{blocking:true})
 assert.equal(db.stance.identity.find(a.sender).blocking,true)
 
 // Blocking, the same button is a shield bash, in the air too: Impact 1 plus
-// the shield's own 1, no shove. Here it rolls a knockdown.
+// the shield's own 1, a stagger too.
 const bashFrom=slime()
 at(a,clock+=1_000_000n)
-rolls.push(0)
 bash(a,1,0)
 assert.deepEqual({...lastSeen()},{ratio:0,impact:2,damage:0,health:7,cause:'bash',weapon:'shield'})
-assert.equal(creatureHit().state,'knockdown'); assert.equal(creatureHit().cause,'bash')
-assert.deepEqual([slime().x,slime().z],[bashFrom.x,bashFrom.z],'a shield bash shoves nothing')
+assert.equal(creatureHit().state,'stagger'); assert.equal(creatureHit().cause,'bash')
+assert.deepEqual([slime().x,slime().z],[bashFrom.x+1,bashFrom.z],'a cell back')
 db.motion.identity.update({...db.motion.identity.find(a.sender),vy:0})
 // Reach is on the same floor: the same x, z a storey up meets nobody.
 at(a,clock+=1_000_000n)
@@ -227,11 +232,10 @@ db.motion.identity.update({...db.motion.identity.find(a.sender),y:0})
 // A mace hit carries the mace's Impact; a sword's carries none.
 at(a,clock=creatureHit().until+1n)
 api.setBlocking(a,{blocking:false})
+goTo(a,slime().x-1,slime().z)
 act(a,0)
 assert.equal(lastSeen().impact,1)
-const sword=item('sword'); const back={x:me(a).x,z:me(a).z}
-goTo(a,sword.x,sword.z); api.pickUp(a,{itemId:sword.id}); api.moveItem(a,{itemId:sword.id,to:'kit0.mainHand'})
-goTo(a,back.x,back.z)
+api.moveItem(a,{itemId:sword.id,to:'kit0.mainHand'})
 at(a,clock+=1_000_000n)
 act(a,0)
 assert.equal(lastSeen().impact,0)
@@ -241,4 +245,4 @@ assert.ok(hitOf('player:c0ffeeA'),'a finished reaction stays until replaced')
 api.leave(a)
 assert.equal(hitOf('player:c0ffeeA'),undefined)
 
-console.log('PASS reactions: Impact and health-share odds, flinch→stagger→knockdown table, no downgrade, cap, window reset, knockback, view, player knockdown stops walking and actions, lethal hit is death, kick shoves, shield bash while blocking, bash recovery and miss, no bash across floors, no kick in the air or while clinging, mace Impact')
+console.log('PASS reactions: Impact and health-share odds, flinch, stagger, knockdown and how far each throws, no downgrade, window reset, view, player knockdown stops walking and actions, lethal hit is death, kick staggers, shield bash while blocking, bash recovery and miss, no bash across floors, no kick in the air or while clinging, mace Impact')

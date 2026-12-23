@@ -19,12 +19,12 @@ const ts=require('typescript')
 
 const world=__dirname
 const out=fs.mkdtempSync(path.join(os.tmpdir(),'creature-'))
-// block-rules.ts with a timed sword that has Impact and a 600 ms creature tell.
+// block-rules.ts with a timed sword and a 600 ms creature tell.
 let fixture=fs.readFileSync(path.join(world,'fixtures/block-rules.ts'),'utf8')
 const edit=(from,to)=>{ assert.ok(fixture.includes(from),from); fixture=fixture.replace(from,to) }
 edit("cleave?:number}>","cleave?:number, swing?:{windupMicros:bigint, activeMicros:bigint, recoveryMicros:bigint}}>")
 edit("  mace: {hand:'one', equipment:'sword', impact:1},\n","")
-edit("sword: {hand:'one', equipment:'sword'}","sword: {hand:'one', equipment:'sword', impact:2, swing:{windupMicros:200_000n, activeMicros:150_000n, recoveryMicros:350_000n}}")
+edit("sword: {hand:'one', equipment:'sword'}","sword: {hand:'one', equipment:'sword', swing:{windupMicros:200_000n, activeMicros:150_000n, recoveryMicros:350_000n}}")
 fs.writeFileSync(path.join(out,'rules.ts'),fixture+'\nexport const counterWindupMicros = 600_000n;\nexport const counterActiveMicros = 120_000n;\n')
 // The tower fixture's world with one camp, for an NPC with a body.
 const pack=JSON.parse(fs.readFileSync(path.join(world,'fixtures/tower-world.json'),'utf8'))
@@ -121,19 +121,20 @@ for (const [what,act,gap,kit] of [['swing',swing,1,0],['shot',shoot,3,1]]) {
     const end=onCreature.at(-1)
     assert.ok(end.health<20,what+' wounds the creature')
     assert.equal(onCreature.find(t=>t.hit)?.hit.state,state,what+' causes '+state)
-    assert.equal(end.z,gap+(state==='stagger'?1:0),'a stagger knocks it back a cell')
+    assert.equal(end.z,gap+({stagger:1,knockdown:2}[state]??0),state+' throws it back')
     assert.deepEqual(onNpc,onPlayer,what+' '+state+': an NPC as a player')
     assert.deepEqual(onCreature,onPlayer,what+' '+state+': the creature as a player')
   }
 }
 
-// ---- 2. Knocked back only onto a free cell ----
+// ---- 2. Knocked back only as far as there is room ----
 api.setKit(a,{kit:0})
 for (const [target,other] of [[C,N],[C,B],[N,C],[B,C],[B,N]]) {
   rest(); target.set({x:0,z:1,health:20}); other.set({x:0,z:2,health:20}); rolls.push(0.4,0.99)
   swing(); for (let i=0; i<10; i++) tick()
   assert.equal(hitOf(target.key)?.state,'stagger')
-  assert.deepEqual([target.row().x,target.row().z],[0,1],target.key+' stays: '+other.key+' stands behind it')
+  assert.ok(target.row().z>=1&&target.row().z+0.6<=2,target.key+' stops at '+other.key+' behind it: '+target.row().z)
+  assert.deepEqual([target.row().health,other.row().health],[18,19],'which hurts both')
 }
 
 // ---- 3. The counter ----

@@ -631,6 +631,15 @@ export function townsfolk(h: Hooks) {
     }
   }
 
+  /** Blows to one block, by whoever they are put down to: an AI's do nothing but to its
+   * enemies'. What it withstood of them, whether that was the last of it, and whose it was. */
+  function smash(ctx: Context, by: Side, {work, block}: {work: string, block: number}, blows: number): {took: number, broke: boolean, town?: string} | undefined {
+    const row = ctx.db.townWork.key.find(work), town = row && ctx.db.town.key.find(row.town), was = fabricOf(ctx, work)?.state[block];
+    if (!was || (by.sparing && !(town && atWar(towns, by.faction, town.name)))) return undefined;
+    hurt(ctx, by, [[work, [block]]], blows);
+    return {took: Math.min(was, blows), broke: was <= blows, town: town?.name};
+  }
+
   /** Where a shot that breaks walls came down: every block that near takes its
    * blows, behind another or not. An AI's counts only against its enemies'. The towns it did anything to. */
   function breach(ctx: Context, by: Side, at: Vec, {blows, burst: r}: {blows: number, burst: number}, scene: Scene): Set<string> {
@@ -3379,5 +3388,5 @@ export function townsfolk(h: Hooks) {
     if (r === 'none') giveUp(m, w.key); else if (r === 'later') m.save();
   }
 
-  return {turn, clear, work, fell, struck, breach, standings, stores, wholeOf, arrival, byGates};
+  return {turn, clear, work, fell, struck, smash, breach, standings, stores, wholeOf, arrival, byGates};
 }

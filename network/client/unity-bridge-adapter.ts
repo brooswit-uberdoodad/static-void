@@ -25,8 +25,8 @@ type UnityCallbacks = {
   // Items lying in the room or worn by anyone in it, my own backpack, and
   // every player's weapon stance (active kit, drawn, grip, hands free).
   onItems?: (frame: { roomId: string; items: unknown[]; stances: unknown[] }) => void;
-  // Hit reactions in the room (flinch, stagger, knockdown, and bash or kick
-  // shoves): StaticVoidRoomSession.ApplyHits. seq goes up with each new one.
+  // Hit reactions in the room (flinch, stagger, knockdown):
+  // StaticVoidRoomSession.ApplyHits. seq goes up with each new or harder one.
   // initial: the subscription's first frame, where things stand (not new).
   onHits?: (frame: { roomId: string; rows: unknown[]; initial: boolean }) => void;
   // Each player's latest confirmed melee swing (side, arc, where it stopped):
