@@ -52,13 +52,13 @@ function raid(staged, {held, near} = {}) {
     db.town.key.update({...w.town(tide), raidUntil: w.clock + 36_000_000_000n}) })
   const notes = {before: workers().length, born: w.town(ember).born, out: 0, dug: w.town(ember).ore}
   if (near) {
-    // Outside, and there to stay.
+    // Outside, there to stay, and after nobody.
     const spots = [40, 41, 42].flatMap(d => [0, 1].map(i => ({x: site.x - d, z: site.z + (n >> 1) + i})))
     const wait = (but = []) => raiders.forEach((f, i) => {
       if (but.includes(f)) return
       const {x, z} = spots[i], b = db.npcBody.key.find(f.key)
       db.npc.key.update({...db.npc.key.find(f.key), health: 500, x, z}); db.npcBody.key.update({...b, x, z, y: site.base, vy: 0, grip: 0})
-      db.folk.key.update({...db.folk.key.find(f.key), nextAt: w.clock + 900_000_000n}) })
+      db.folk.key.update({...db.folk.key.find(f.key), foe: '', nextAt: w.clock + 900_000_000n}) })
     let out = 0
     w.until('somebody is in arms again', 10 * 60, () => { wait(); out = Math.max(out, workers().filter(f => !inside(f)).length); return armed(ember).length >= 2 }, w.books)
     const trained = armed(ember).length
