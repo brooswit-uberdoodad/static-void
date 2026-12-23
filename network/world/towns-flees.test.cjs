@@ -9,6 +9,9 @@
 //      in the town, and fall.
 //   4. The same raiders with two of its own there to fight, three to one: nobody
 //      leaves work.
+//   5. The raiders stand by near the town, in nobody's way: whoever is called to
+//      arms stays and is trained, while the workers are out. Then their raid is
+//      over, and with them there still the workers come home.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-flees.test.cjs
 'use strict'
 const assert = require('node:assert/strict')
@@ -19,7 +22,7 @@ const stage = flees => require('./fixtures/homes.cjs')({metal: 400, change: p =>
   Object.assign(p.towns.folk, {meals: 8, quiet: 20, wages: 4, digs: true, ...flees && {flees: true}})
 }})
 
-function raid(staged, {held} = {}) {
+function raid(staged, {held, near} = {}) {
   const w = staged.open('alpha'), {db} = w, [ember, tide] = w.sites.map(s => s.name), {site} = w.sites[0], n = site.size
   const role = (name, f) => w.unit(name, f.unit).role, armed = name => w.people(name).filter(f => !['folk', 'worker'].includes(role(name, f)))
   const workers = () => w.people(ember, 'worker')
@@ -45,6 +48,22 @@ function raid(staged, {held} = {}) {
     for (const f of raiders) db.folk.key.update({...db.folk.key.find(f.key), unit: tide + '-fighter', raid: true})
     db.town.key.update({...w.town(tide), raidUntil: w.clock + 36_000_000_000n}) })
   const notes = {before: workers().length, born: w.town(ember).born, out: 0, dug: w.town(ember).ore}
+  if (near) {
+    // Outside, and there to stay.
+    const spots = [40, 41, 42].flatMap(d => [0, 1].map(i => ({x: site.x - d, z: site.z + (n >> 1) + i})))
+    const wait = () => raiders.forEach((f, i) => {
+      const {x, z} = spots[i], b = db.npcBody.key.find(f.key)
+      db.npc.key.update({...db.npc.key.find(f.key), health: 500, x, z}); db.npcBody.key.update({...b, x, z, y: site.base, vy: 0, grip: 0})
+      db.folk.key.update({...db.folk.key.find(f.key), nextAt: w.clock + 900_000_000n}) })
+    let out = 0
+    w.until('somebody is in arms again', 10 * 60, () => { wait(); out = Math.max(out, workers().filter(f => !inside(f)).length); return armed(ember).length >= 2 }, w.books)
+    const trained = armed(ember).length
+    w.run(30, () => { wait(); fall(armed(ember)); w.books() })
+    const away = workers().filter(f => !inside(f)).length
+    w.lose(() => { for (const f of raiders) db.folk.key.update({...db.folk.key.find(f.key), raid: false}) })
+    w.until('the workers are home', 3 * 60, () => { wait(); fall(armed(ember)); return workers().every(inside) }, w.books)
+    return {before: notes.before, out, armed: trained, away}
+  }
   if (held) {
     let left = 0
     w.run(60, () => { stay(); w.books(); left = Math.max(left, workers().filter(f => /\bflee\b/.test(f.job + ' ' + f.at)).length) })
@@ -63,8 +82,11 @@ function raid(staged, {held} = {}) {
 const flees = stage(true), {towns, check} = flees
 check(towns)
 for (const no of [1, 'yes', null]) assert.throws(() => check({...towns, folk: {...towns.folk, flees: no}}), /folk flees must be/)
-const out = raid(flees), stood = raid(stage()), held = raid(flees, {held: true})
+const out = raid(flees), stood = raid(stage()), held = raid(flees, {held: true}), called = raid(flees, {near: true})
 assert.ok(out.alive >= out.before - 1 && out.alive >= stood.alive + 2, `they live, who would have fallen: ${out.alive}, ${stood.alive}`)
 assert.ok(out.dug > 0, 'and they dig meanwhile')
 assert.equal(held.left, 0, 'nobody leaves a town that is held')
-console.log(`PASS towns-flees: ${JSON.stringify(out)}, without a word ${JSON.stringify(stood)}`)
+assert.ok(called.out >= LIVE - 1, 'the workers are out, with raiders near')
+assert.ok(called.away >= 1, 'who stay out while it lasts')
+assert.ok(called.armed >= 2, 'and whoever is called to arms is trained')
+console.log(`PASS towns-flees: ${JSON.stringify(out)}, without a word ${JSON.stringify(stood)}, with raiders near ${JSON.stringify(called)}`)
