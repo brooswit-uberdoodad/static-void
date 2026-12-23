@@ -137,18 +137,20 @@ assert.deepEqual(north, direct, 'route north then east')
 
 // --- The server's npc rows and view ----------------------------------------
 const {api, client, db} = require('./test-module.cjs')(out)
-const expected = (roomId, seed, x, z) => survey.windowFor({roomId, x, z}).flatMap(({key, cx, cz}) =>
-  survey.spawnsIn(roomId, seed, cx, cz).map(s => roomId + '/' + s.key + '@' + key)).sort()
+// Those of every chunk round anybody there: all at the origin, or at a town where the pack's towns keep scores.
+const around = p => survey.windowFor({roomId: p.roomId, x: p.x, z: p.z})
+const expected = (roomId, seed) => [...new Map([...db.player.iter()].filter(p => p.roomId === roomId).flatMap(around).map(c => [c.key, c])).values()]
+  .flatMap(({key, cx, cz}) => survey.spawnsIn(roomId, seed, cx, cz).map(s => roomId + '/' + s.key + '@' + key)).sort()
 const rowsOf = roomId => [...db.npc.iter()].filter(n => n.roomId === roomId).map(n => n.key + '@' + n.chunk).sort()
 // Identities compare with isEqual and print as hex, as SpacetimeDB's do (a pack
 // with roomItems hands out ground items, which are owned by identity hex).
 const ids = {}, id = name => ids[name] ??= {name, isEqual(o) { return o === this }, toHexString() { return 'c0ffee' + name }}
 const host = client(id('H')), guest = client(id('G')), other = client(id('O'))
 api.joinRoom(host, {roomId: 'alpha', intent: 'host'})
-assert.deepEqual(rowsOf('alpha'), expected('alpha', survey.seedFor('alpha', 0), 0, 0))
+assert.deepEqual(rowsOf('alpha'), expected('alpha', survey.seedFor('alpha', 0)))
 api.joinRoom(guest, {roomId: 'alpha', intent: 'join'})
 api.joinRoom(other, {roomId: 'beta', intent: 'host'})
-assert.deepEqual(rowsOf('beta'), expected('beta', survey.seedFor('beta', 0), 0, 0))
+assert.deepEqual(rowsOf('beta'), expected('beta', survey.seedFor('beta', 0)))
 const view = p => api.npcsInMyRoom(p).map(n => n.key).sort()
 assert.deepEqual(view(host), view(guest), 'everyone in a room sees the same NPCs')
 assert.ok(view(host).every(k => k.startsWith('alpha/')) && view(other).every(k => k.startsWith('beta/')), 'rooms see only their own')
@@ -160,12 +162,12 @@ for (const n of api.npcsInMyRoom(host)) {
 const before = rowsOf('alpha')
 api.actionIntent(host, {sequence: 1, choice: 100})
 const after = rowsOf('alpha')
-assert.deepEqual(after, expected('alpha', survey.seedFor('alpha', 1), 0, 0))
+assert.deepEqual(after, expected('alpha', survey.seedFor('alpha', 1)))
 if (before.length || after.length) assert.notDeepEqual(after, before)
 // Everyone leaves: chunks and NPCs go with them.
 for (const p of [host, guest]) api.leave(p)
 assert.deepEqual(rowsOf('alpha'), [])
-assert.ok(rowsOf('beta').length === expected('beta', survey.seedFor('beta', 0), 0, 0).length)
+assert.ok(rowsOf('beta').length === expected('beta', survey.seedFor('beta', 0)).length)
 
 console.log('PASS spawn list checks, weighted rolls, ' + found + ' spawns over ' + bySeed.size +
   ' seeds with one owner each and the same in any load order, two routes agree, npc rows and view per room, world switch, leave (' +

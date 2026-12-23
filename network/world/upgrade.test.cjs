@@ -91,7 +91,11 @@ function saved(roomId, index, stays) {
   return {old, host, seed, chunks}
 }
 
-const rooms = require(second.out + '/check/survey.js').rooms
+const {rooms, townsOf} = require(second.out + '/check/survey.js')
+/** Where players begin: at the origin, or at a town where the pack's towns keep scores. */
+const begins = ({x, z}, seed) => pack.towns?.reputation
+  ? townsOf(seed).some(({site: s}) => Math.hypot(s.x + s.size / 2 - x, s.z + s.size / 2 - z) < s.size / 2 + 45)
+  : Math.abs(x) <= 1 && Math.abs(z) <= 1
 let walked = 0
 const uses = [[rooms[0], 0], [rooms[1], 0], [rooms[1], Math.min(3, former.length - 1)], [rooms[0], former.length]]
 // And a place in the old list whose next in the new one is the same seed, if there is any.
@@ -141,7 +145,7 @@ for (const [roomId, index] of uses) {
     assert.ok(!more.length && next !== seed && pack.seeds.includes(next), why + ': switches to ' + next)
     assert.equal(db.roomSeed.roomId.find(roomId).seed, next)
     const together = [...db.player.iter()].filter(p => p.roomId === roomId)
-    assert.ok(together.every(p => Math.abs(p.x) <= 1 && Math.abs(p.z) <= 1), why + ': back at the start')
+    assert.ok(together.every(p => begins(p, next)), why + ': back at the start')
     assert.equal(new Set(together.map(p => p.x + ',' + p.z)).size, together.length, why + ': side by side')
     assert.ok(![...db.item.iter()].some(i => i.roomId === roomId && i.x === 2 && i.z === -1), why + ': the old ground is cleared')
 
