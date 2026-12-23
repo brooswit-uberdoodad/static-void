@@ -1767,6 +1767,10 @@ A pack turns this on with `folk`. Without it towns feed and train their people a
 - `folk.digs`: with nobody at work and too little gold in the town to pay the first who would
   be, those without a job dig for that pay and carry it home. Nobody works for nothing. Without
   it a town that has people and no gold stays like that for good.
+- `folk.flees`: with more than three foes in the town, or within 80 cells of it, to each fighter it
+  has left there, workers and those without a job leave by a gate no foe is near, for the mine or the
+  forest. A worker digs meanwhile, and brings it home once they are gone. Without it they stay at their
+  work and fall, and a town that is raided often may never have more than one or two of them.
 - `start` may name any resource, and a price may name any that a town can come by: gold,
   wood, food where some grows, and what it starts with. `food` caps are for packs without `folk`.
 - `places` on a unit says how many may hold that job for each such building.
@@ -1797,7 +1801,8 @@ payment and a field to what has grown, and sees that only soldiers raid.
 `towns-meals.test.cjs` empties a town with bare fields: it raises as many as it had laid by food for.
 `towns-beset.test.cjs` puts raiders at the doors of an empty one: it spends nothing and nobody comes
 out until they are gone, and then it is worked again, also with not a coin left.
-In all four, every tick accounts for all seven resources. `towns-upgrade.test.cjs` turns
+`towns-flees.test.cjs` lets raiders into one with nobody to hold it: its workers live, dig, and mend it after.
+In all five, every tick accounts for all seven resources. `towns-upgrade.test.cjs` turns
 homes and jobs on in saved towns.
 
 #### Stone, ore, gems and metal

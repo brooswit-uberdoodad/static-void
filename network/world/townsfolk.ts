@@ -129,6 +129,8 @@ const SIGHT = 14;                // cells a soldier notices a foe at
 const FRESH = 60n;               // seconds a block's last blow or mending keeps a guard by it
 const FARSEES = 28;              // and one that a spell of their side shows them
 const ARM = 3;                   // and anybody at all, or one of those who hold a town wherever they are
+const NEARS = 80;                // round a town, where foes are as good as in it to those who can't fight
+const HOLDS = 3;                 // foes to each of its own fighters there that a town still holds against
 const HEARS = 24;                // and one waiting upstairs or on the wall, until they are seen to
 const TENDS = 28;                // and a healer on the march somebody hurt
 const RAISES = 8;                // and who fell, for one who raises them
@@ -877,6 +879,7 @@ export function townsfolk(h: Hooks) {
     spent: {looked: number, cut?: boolean};
     opened: boolean;     // a work was laid out: one a turn, it takes a while
     foes: Map<string, Foe[]>;
+    overrun: Map<string, boolean>; // of each town, whether it is (overrun)
     hurt: Map<string, Actor[]>; // of each faction, who is
     works: Map<string, Work[]>;
     watch: Map<string, Map<string, Watch>>;
@@ -958,7 +961,7 @@ export function townsfolk(h: Hooks) {
     if (!due.length && !ready.length) return;
     const people = h.charactersIn(ctx, roomId).filter(c => c.health);
     const t: Turn = {ctx, roomId, now, seed, scene, ground: {columns: scene.columns, solid: scene.solid, slopes: scene.slopes}, here: townsIn(ctx, roomId, seed), people,
-      watchers: people.filter(c => c.kind === 'player'), folk: alive, spent: {looked: 0}, opened: false, foes: new Map(), hurt: new Map(), works: new Map(), watch: new Map(), calls: new Map()};
+      watchers: people.filter(c => c.kind === 'player'), folk: alive, spent: {looked: 0}, opened: false, foes: new Map(), overrun: new Map(), hurt: new Map(), works: new Map(), watch: new Map(), calls: new Map()};
     for (const town of ready) manage(t, town);
     // The town may just have called them out or home: go by what stands now.
     for (const {key} of due) { const f = ctx.db.folk.key.find(key); if (f) act(t, f); }
@@ -1216,6 +1219,55 @@ export function townsfolk(h: Hooks) {
     const r = route(m, [{x, z, y: 0}], {done: n => far(n, {x, z}) <= 2 && Math.abs(n.y) < 1 && !taken.has(n.x + ',' + n.z)}, 'mine', '', '');
     if (r === 'none') giveUp(m, 'mine'); else if (r === 'later') m.save();
     return true;
+  }
+  /** Whether more foes are in this town, or near it, than those of its own who are there to fight can hold off. */
+  function overrun(t: Turn, town: Town, here: TownHere): boolean {
+    const {x, z, size: n} = here.site, edge = NEARS, about = (o: {x: number, z: number}) => o.x >= x - edge && o.z >= z - edge && o.x < x + n + edge && o.z < z + n + edge;
+    let is = t.overrun.get(town.key);
+    if (is === undefined) {
+      const foes = foesOf(t, {key: '', faction: town.name} as Actor).filter(about).length;
+      const own = foes ? t.folk.filter(f => f.town === town.key && ROLES[unitOf(town, f.unit)?.role ?? 'folk'].fights).map(f => t.people.find(c => c.key === npcKey(f.key))).filter(c => c && about(spot(c))).length : 0;
+      t.overrun.set(town.key, is = foes > HOLDS * own);
+    }
+    return is;
+  }
+  /** With the town overrun nobody who can't fight stays in it (`folk.flees`): out to its mine or its forest, by a gate
+   * no foe is near, and a worker digs meanwhile. True while there is nothing else for them to do. */
+  function flee(m: Me): boolean {
+    const {t, c, f, here, town, unit} = m, {ctx, now} = t, at = spot(c);
+    if (!overrun(t, town, here)) return false;
+    if (now < c.readyAt) { m.save(); return true; }
+    type Spot = {x: number, z: number};
+    const foes = foesOf(t, c), off = (p: Spot) => foes.reduce((d, o) => Math.min(d, Math.hypot(o.x - p.x, o.z - p.z)), Infinity);
+    const stop = () => { release(ctx, m.f); m.again(); m.save({job: 'flee', nextAt: now + SECOND}); return true; };
+    // On the way out already, unless a foe has got there first.
+    const own = claimOf(f), job = f.job === 'gate' ? own.job : f.job, path = pathOf(ctx, f), end = path[path.length - 1];
+    if (going(m) && end && ['mine', 'tree', 'deposit', 'flee'].includes(job) && off(end) > SIGHT) { walkOn(m); return true; }
+    const {mine, forest, x, z} = here.site, row = ctx.db.town.key.find(town.key)!, taken = new Set(t.people.filter(o => o.key !== c.key).map(o => cellOf(o.x) + ',' + cellOf(o.z)));
+    const go = (to: Spot & {y?: number}, near: number, job: string, where = (_: Node) => true) => {
+      const r = route(m, [{x: to.x, z: to.z, y: to.y ?? 0}], {done: n => far(n, to) <= near && where(n) && !taken.has(n.x + ',' + n.z)}, job, '', '');
+      if (r === 'later') m.save();
+      return r !== 'none' || stop();
+    };
+    if (within(here, at)) {
+      // Out by the nearest gate they are at well before any foe is; with none, as far from them as the town goes.
+      const gate = here.plan.gates.map(g => ({x: x + g.out.x, z: z + g.out.z})).filter(g => off(g) > far(g, at) + 2 * SIGHT).sort((p, q) => far(p, at) - far(q, at))[0];
+      if (gate) return go(gate, 4, 'flee', n => !within(here, n));
+      const doors = worksIn(t, town).filter(w => w.name !== 'ring').map(w => doorOf(here, w.index)), last = doors.sort((p, q) => off(q) - off(p))[0];
+      return !last || far(last, at) <= 4 ? stop() : go(last, 3, 'flee');
+    }
+    // Whoever can still dig goes to the mine for it, if no foe is about there.
+    const can = unit.role === 'worker' && !!row.ore && total(loadOf(ctx, f)) < towns!.load;
+    const safe = [mine, forest].filter(p => off(p) > 2 * SIGHT).sort((p, q) => can ? (p === mine ? -1 : 1) : far(p, at) - far(q, at))[0], digs = can && safe === mine;
+    if (!safe) return stop();
+    if (!digs) return far(at, safe) <= 6 ? stop() : go(safe, 5, 'flee');
+    if (f.job === 'mine' && t.scene) {
+      h.perform(ctx, h.characterOf(ctx, c.key)!, {act: 'work', task: {on: 'mine'}}, t.scene);
+      const {gold, wood, fx, fz} = ctx.db.folk.key.find(f.key)!;
+      m.save({gold, wood, fx, fz, tries: 0, legAt: now});
+      if (ctx.db.npcBody.key.find(f.key)!.readyAt > now) return true;
+    }
+    return go(safe, 2, 'mine', n => Math.abs(n.y) < 1);
   }
   /** Somebody without a job: over to the building that has one for them, to learn it inside, or out of everybody's way. */
   function seek(m: Me) {
@@ -1582,6 +1634,7 @@ export function townsfolk(h: Hooks) {
       const call = callsOf(t, town, here).get(f.key), {job, target} = claimOf(f), [to, x, z] = job === 'call' ? target.split('|') : [''];
       if (to !== (call?.key ?? '') || (call && far(call, {x: +x, z: +z}) > Math.max(3, far(call, {x: c.body.x, z: c.body.z}) / 4))) f = {...release(ctx, f), nextAt: f.nextAt};
     }
+    if (towns!.folk?.flees && (unit.role === 'worker' || unit.role === 'folk') && !c.body.vy && !c.body.grip && flee(me)) return;
     if (going(me)) { walkOn(me); if (going(me)) return; }
     if (f.job === ASIDE) {
       if (now - f.legAt < LETS && letsBy(me)) { save(); return; }
