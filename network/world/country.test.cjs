@@ -5,9 +5,9 @@
 'use strict'
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
-const {towns, check, out, COAST} = require('./fixtures/homes.cjs')({gather: true, outposts: true, coast: true})
+const {towns, check, out, COAST} = require('./fixtures/homes.cjs')({gather: true, outposts: true, grows: true, coast: true})
 const load = name => require(out + '/check/' + name + '.js')
-const {bedAt, besideOf, chooseOutpost, groundAt, hallAt, landFor, outpostAt, outpostOf, packWay, roadAt, roadOn, surveyed, unpackWay, withOutposts} = load('country')
+const {bedAt, besideOf, centreOf, chooseLot, chooseOutpost, groundAt, hallAt, landFor, lotsBox, outpostAt, outpostOf, outpostsOf, packWay, plotsOf, raiseLot, roadAt, roadOn, surveyed, unpackWay, withOutposts} = load('country')
 const {gradeAt, landChunk, size, spanOf, townsOf} = load('survey'), {findPath} = load('nav'), {NONE, Support} = load('support'), {ranged} = load('outposts')
 const {INPUT_SCALE, STEP, cellOf, climb} = load('walk')
 
@@ -28,6 +28,16 @@ bad(t => { delete t.outposts.after }, /after must be 1..200/)
 bad(t => { t.outposts.again = 1 }, /again must be 10/)
 bad(t => { t.outposts.apart = 10 }, /apart by at least/)
 bad(t => { t.outposts.far = 60 }, /reach as far as they are apart/)
+const grows = change => t => { t.outposts.grows = {order: ['farm', 'house'], most: 4, near: 30, gap: 2, after: 4, each: 1, ...change} }
+{ const t = JSON.parse(JSON.stringify(towns)); grows({})(t); check(t) }
+bad(grows({order: []}), /an order of buildings/)
+bad(grows({order: ['farm', 'outpost']}), /not outpost/)
+bad(grows({order: ['hall']}), /not hall/)
+bad(grows({order: ['nowhere']}), /not nowhere/)
+bad(grows({most: 0}), /most of 1..16/)
+bad(grows({near: 60}), /half of what they are apart/)
+bad(grows({gap: 0}), /gap of 1..8/)
+bad(grows({each: undefined}), /each 0..50/)
 bad(t => { t.outposts.jobs['ember-worker'] = 0 }, /jobs of ember-worker must be 1..8/)
 bad(t => { t.outposts.jobs['ember-fighter'] = 1 }, /who is no worker, guard or militia/)
 bad(t => { t.outposts.jobs['ember-folk'] = 1 }, /who is no worker, guard or militia/)
@@ -57,7 +67,7 @@ function put(seed, here, all, wants) {
   const {row, raised, site} = found, height = (x, z) => groundAt(room, seed, x, z)
   assert.deepEqual(chooseOutpost(room, seed, here, posts, wants, landFor(room, seed, here, all), []), found, 'the same again')
   fronts[site.front]++
-  assert.equal(row.base, bedAt(height, row.x, row.z, half, site.front, towns.outposts.deep))
+  assert.equal(row.base, bedAt(height, row.x, row.z, {x: half, z: half}, site.front, towns.outposts.deep))
   assert.deepEqual([row.doorX, row.doorZ], [unpackWay(row.way).at(-1).x, unpackWay(row.way).at(-1).z], 'the way there ends at the cell its door opens on')
   // Its blocks: on its own plot, none in another, none buried and none in the air.
   const columns = new Map(), low = new Map()
@@ -119,6 +129,7 @@ function put(seed, here, all, wants) {
       if (both.raised(x, z) !== undefined || (x + z) % 7 === 0) cases.push(['ground', x, z, both.raised(x, z) ?? 'none'].join(' '))
     cases.push('done')
   }
+  grown(seed, here, all, [{row, raised, road}])
   const {site: s} = here
   for (const [i, c] of road.cubes.entries()) {
     assert.ok(Math.abs(height(c.x, c.z) - c.y) < 0.35 && !(c.x >= s.x && c.z >= s.z && c.x < s.x + s.size && c.z < s.z + s.size))
@@ -128,7 +139,39 @@ function put(seed, here, all, wants) {
   }
   assert.ok(Math.hypot(road.cubes[0].x - row.doorX, road.cubes[0].z - row.doorZ) < 12, 'and starts there')
 }
-for (const seed of [...COAST, ...Array.from({length: 14}, (_, i) => i + 1)]) {
+/** What goes up round it, one after another, each as its town has it with all that went before. */
+let lots = 0, streets = 0, alone = 0, far = 0
+const order = ['house', 'farm', 'barracks', 'smelter']
+function grown(seed, here, all, had) {
+  if (had.length > 5) return
+  const {near, gap} = towns.outposts.grows, height = (x, z) => groundAt(room, seed, x, z), blocks = new Map(had.flatMap(({row, raised, road}) => [[hallAt(row.n), raised.cubes], [roadAt(row.n), road?.cubes ?? []]]))
+  const lows = cubes => { const low = new Map(); for (const c of cubes) { const k = c.x + ',' + c.z; low.set(k, Math.min(low.get(k) ?? c.y, c.y)) } return [...low].map(([k, y]) => ({x: +k.split(',')[0], z: +k.split(',')[1], y})) }
+  const wide = withOutposts(here, had.map(h => h.row), work => blocks.has(work) ? lows(blocks.get(work)) : undefined), [post] = outpostsOf(wide), others = all.map(t => t === here ? wide : t)
+  assert.equal(outpostsOf(wide).length, 1); assert.equal(plotsOf(wide, post).length, had.length)
+  if (had.length === 1) for (let from = 0; from >= 0;) from = surveyed(room, seed, lotsBox(post), from, 24)
+  const name = order[(had.length - 1) % order.length], row = chooseLot(room, seed, wide, others, post, name)
+  if (!row) { alone += had.length === 1; return }
+  lots++; streets += unpackWay(row.way).length > 8; far = Math.max(far, off(row, post))
+  assert.deepEqual(chooseLot(room, seed, wide, others, post, name), row, 'the same again')
+  assert.ok(off(row, post) <= near, 'round its own'); assert.equal(row.post, post.n)
+  const roads = new Set([post.doorX + ',' + post.doorZ, ...had.flatMap(h => [...h.row === had[0].row ? h.road.cubes : unpackWay(h.row.way)]).map(c => c.x + ',' + c.z)]), way = unpackWay(row.way)
+  assert.ok(roads.has(way[0].x + ',' + way[0].z), 'its road leads on from one of the outpost\'s'); assert.deepEqual([way.at(-1).x, way.at(-1).z], [row.doorX, row.doorZ])
+  const plain = (r, by = 0) => (x, z) => x >= r.minX - by && x <= r.maxX + by && z >= r.minZ - by && z <= r.maxZ + by
+  for (const {row: r} of had) for (let x = row.minX; x <= row.maxX; x++) for (let z = row.minZ; z <= row.maxZ; z++) assert.ok(!plain(r, gap)(x, z), 'clear of all the others')
+  assert.ok(![...roads].some(k => plain(row)(...k.split(',').map(Number))), 'and of their roads'); assert.ok(!way.some(c => plain(row)(c.x, c.z)))
+  for (const {row: r} of had) assert.ok(!way.some(c => plain(r)(c.x, c.z)))
+  const planned = withOutposts(here, [...had.map(h => h.row), row], work => blocks.has(work) ? lows(blocks.get(work)) : undefined)
+  const road = roadOn(room, seed, planned, row), raised = raiseLot(room, seed, planned, row)
+  assert.ok(raised, name); assert.ok(raised.spots.length)
+  for (const c of raised.cubes) assert.ok(plain(row)(c.x, c.z), 'on its own plot')
+  for (const [i, c] of (road?.cubes ?? []).entries()) { assert.ok(Math.abs(height(c.x, c.z) - c.y) < 0.35); assert.ok(!blocks.get(roadAt(0)).some(b => b.x === c.x && b.z === c.z), 'nothing laid twice ' + i) }
+  assert.equal(centreOf(planned, hallAt(row.n)).n, post.n); assert.equal(centreOf(planned, roadAt(row.n)).n, post.n); assert.equal(centreOf(planned, 0), undefined)
+  assert.equal(hallAt(row.n) >= hallAt(64), true)
+  grown(seed, here, all, [...had, {row, raised, road}])
+}
+const off = (a, b) => Math.hypot(a.x - b.x, a.z - b.z)
+const worlds = [...COAST, ...Array.from({length: 14}, (_, i) => i + 1)]
+for (const seed of process.env.QUICK ? worlds.slice(0, 3) : worlds) {
   const all = townsOf(seed)
   for (const here of all) for (const [dx, dz] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
     const {x, z, size: n} = here.site, wants = [{what: 'stone', need: 1, spots: [{x: x + n / 2 + dx * 170, z: z + n / 2 + dz * 170}]}]
@@ -138,6 +181,7 @@ for (const seed of [...COAST, ...Array.from({length: 14}, (_, i) => i + 1)]) {
 assert.ok(fronts.every(n => n > 2), 'with doors on every side: ' + fronts)
 assert.ok(uneven > 5 && feet > 0, 'on uneven ground too')
 assert.ok(laid > places / 2)
+assert.ok(lots > laid && streets > laid / 2 && far > 15, 'and room round them for more: ' + [lots, laid, streets, far, alone])
 if (casesOut) fs.writeFileSync(casesOut, cases.join('\n') + '\n')
 console.log('PASS country: ' + places + ' outposts on 16 worlds, doors north, east, south and west ' + fronts.join(', ') + ', ' + uneven + ' on feet over uneven ground, ' +
-  laid + ' with ground for a road, their land read in up to ' + most + ' turns')
+  laid + ' with ground for a road, their land read in up to ' + most + ' turns; ' + lots + ' buildings round them, ' + streets + ' on streets of their own')

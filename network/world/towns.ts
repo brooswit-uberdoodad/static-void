@@ -26,7 +26,7 @@ import {RESOURCES, isResource, noPrice, parts, plus, stock, total, type Price, t
 import {maxHits} from './masonry';
 import {badReputation, type ReputationDef} from './repute';
 import {maxStrength} from './support';
-import {noOutposts, type OutpostRules} from './outposts';
+import {noGrowth, noOutposts, type GrowthRules, type OutpostRules} from './outposts';
 import {mix} from './terrain';
 import {WADE} from './land';
 import {type Cube, type ShapeOf} from './tower';
@@ -171,6 +171,7 @@ export interface TownsDef {
     after: number;       // how many works of its plan a town has done before each one it begins, 1..200
     jobs: Record<string, number>; // which of a town's units find a job at one that stands, by creature, and how many of each
     again: number;       // seconds before a town that found no place looks for one again
+    grows?: GrowthRules; // the town goes on building round one that stands, along its roads, as it does round its hall. Without it an outpost stays alone
   };
   load: number;          // what a worker carries
   bite: number;          // what one stroke brings
@@ -339,6 +340,11 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
       if (!whole(n, 1, 8)) fail('outposts jobs of ' + creature + ' must be 1..8');
       if (!def.towns.some(t => t.units.some(u => u.creature === creature && ['worker', 'guard', 'militia'].includes(u.role))))
         fail('outposts jobs name ' + creature + ', who is no worker, guard or militia of any town');
+    }
+    if (out.grows !== undefined) {
+      const why = noGrowth(out, out.grows);
+      if (why) fail(why);
+      for (const name of out.grows.order) if (!buildings[name] || [def.hall, out.building].includes(name)) fail('outposts grow by buildings other than halls and outposts, not ' + name);
     }
   }
   if (def.order?.[0] !== def.hall) fail('order must begin with the hall');

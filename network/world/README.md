@@ -2172,7 +2172,27 @@ outposts: {plot: 12, margin: 2, far: 110, apart: 70, walk: 200, most: 2, saves: 
 - **Its ground.** A cell with a block of an outpost or its road is a column from its lowest planned block up, standing
   or not. Client and server find that the same way (`TownBlocks.Raised`, `TownHere.raised`).
 
-`country.test.cjs` puts 89 of them on 16 worlds and walks in through each door. `towns-outposts.test.cjs`
+##### Growing round one
+
+With `outposts.grows` an outpost that stands is one more middle of the same town, and not only a place to put things down:
+
+```js
+grows: {order: ['farm', 'house', 'barracks'], most: 4, near: 40, gap: 2, after: 12, each: 2}
+```
+
+- **What goes up.** The next of `order` whose `needs` stand and that there is room for, at the outpost with fewest round it, `most`
+  to each. The first once the town has done `after` works of its plan, and one for every `each` more until that is done.
+- **Where.** `nextLot` picks among places whose door is on a road that leads to that outpost, or at the end of a new one that goes on from
+  those; every third building opens a street of its own where it can. Its middle is within `near` of the outpost's, which is never more
+  than half of `apart`, so two outposts' buildings are never mixed. `gap` cells round it stay clear of whatever else was built.
+- **In what order.** Its road is begun and finished first, then the building. As with all a town builds out there, one work at a time.
+- **Whose it is.** The town's: the same stock pays for the ground, the road and every block; `homes`, `needs`, jobs, fields and smelters count as they do at
+  home, and its people repair and defend it as part of that outpost.
+- **Where it is kept.** In the table `lot`, new and private, shaped as `outpost` is; its works are numbered from `hallAt(64)` on. A room
+  saved before a pack said `grows` keeps all it has and goes on from its outposts as they stand.
+
+`country.test.cjs` puts 89 of them on 16 worlds and walks in through each door. `towns-grown.test.cjs` plays two
+rooms in which they grow, knocks a building down and goes on from a saved one. `towns-outposts.test.cjs`
 plays two rooms: the same load from the same spot with and without the outpost, a door built shut, ruins, a raid, a
 saved room, and every tick's books. All the numbers above are a first guess.
 

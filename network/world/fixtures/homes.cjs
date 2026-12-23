@@ -50,7 +50,7 @@ function homely(pack, metal, gather, catalog) {
   // Its walls are of stone, and so is the hall's repair.
   for (const b of Object.values(t.blocks)) if (b.gold) { delete b.gold; b.stone = 1 }
 }
-/** Outposts: a farm's walls round a place to put things down, with a job for a worker and one to hold it. */
+/** Outposts (with grows: and what goes up round them): a farm's walls round a place to put things down, with a job for a worker and one to hold it. */
 function further(t) {
   t.buildings.outpost = {structure: 'farm', takes: ['gold', 'wood', ...t.deposits ? ['ore', 'food', 'stone', 'gems'] : []]}
   t.outposts = {plot: 12, margin: 2, far: 110, apart: 70, walk: 200, most: 2, saves: 40, gains: 40, building: 'outpost', footing: 700, deep: 2, after: 2,
@@ -61,7 +61,7 @@ const [STONE, ORE, GEMS, BUSH] = [730, 731, 732, 733]
 
 module.exports = stageHomes
 module.exports.homely = homely
-function stageHomes({coast, metal, gather, outposts, change, ruled} = {}) {
+function stageHomes({coast, metal, gather, outposts, grows, change, ruled} = {}) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'homes-'))
   process.on('exit', () => fs.rmSync(out, {recursive: true, force: true}))
   const {towns, catalog} = require('./towns.cjs')(out, (pack, tiles) => {
@@ -69,7 +69,7 @@ function stageHomes({coast, metal, gather, outposts, change, ruled} = {}) {
       pack.seeds = [...COAST, ...pack.seeds]
       pack.terrain.profile = {name: 'coast-to-summit', version: 1, seeds: COAST, view: {default: 512, max: 768}}
     }
-    homely(pack, metal, gather, tiles); if (outposts) further(pack.towns); change?.(pack, tiles)
+    homely(pack, metal, gather, tiles); if (outposts) further(pack.towns); if (grows) pack.towns.outposts.grows = {order: ['house', 'farm', 'barracks', 'smelter'], most: 4, near: 34, gap: 2, after: 4, each: 0}; change?.(pack, tiles)
   }, ruled)
   const names = ['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'masonry', 'towns', 'ledger', 'jobs', 'outposts', 'country']
   const program = ts.createProgram(names.map(f => out + '/src/' + f + '.ts'),
