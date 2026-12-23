@@ -29,7 +29,7 @@ function compile(options) {
 const built = compile(fixture)
 const walk = require(built + 'walk.js')
 const survey = require(built + 'survey.js')
-const {move, JUMP, DUCK, HOLD, SPENT, CLIMB, BODY, RADIUS, STEP_UP, MANTLE_SPEED, CLIMB_SPEED, climbFaces, climbing, clinging, quantize, cellOf} = walk
+const {move, JUMP, DUCK, HOLD, SPENT, CLIMB, BODY, RADIUS, STEP_UP, MANTLE_SPEED, CLIMB_SPEED, climbFaces, climbing, clinging, handsOn, LOOSE, LEFT, quantize, cellOf} = walk
 const notes = []
 
 // --- climbable sides in the catalog ------------------------------------------
@@ -90,7 +90,7 @@ function run(columns, start, inputs, solid = none, hands = true) {
     const now = free(i)
     if (now !== was) { lines.push('hands ' + (now ? 1 : 0)); was = now }
     w = move(w, mx, mz, act, solid, columns, now)
-    lines.push('mv ' + mx + ' ' + mz + ' ' + act + ' ' + w.x + ' ' + w.z + ' ' + w.y + ' ' + w.vy + ' ' + (w.crouch ? 1 : 0) + ' ' + (w.grip ?? 0))
+    lines.push('mv ' + mx + ' ' + mz + ' ' + act + ' ' + w.x + ' ' + w.z + ' ' + w.y + ' ' + w.vy + ' ' + (w.crouch ? 1 : 0) + ' ' + (w.grip ?? 0) + ' ' + (w.wallran ?? 0) + ' ' + (w.kick ?? 0) + ' ' + (w.ride ?? 0))
     path.push(w)
   }
   cases.push(lines.join('\n'))
@@ -140,14 +140,17 @@ const pair = tower(0, (x, z) => x >= 2 ? [z >= 0 ? {lo:0, hi:5, climb:2} : {lo:0
   assert(caught > 0 && path[caught - 1].vy > 0, 'caught in the air: ' + caught)
   assert.equal(path.at(-1).y, 5)
 }
-// Releasing jump lets go: down to the floor, spent, no grabbing on the way.
+// Releasing jump lets go after LOOSE ticks, still on the face until then: down
+// to the floor, spent, no grabbing on the way.
 {
-  const path = run(pair, face, [...up.slice(0, 12), ...repeat(4, [1000, 0, 0]), ...repeat(30, [1000, 0, HOLD])])
+  const off = 12 + LOOSE
+  const path = run(pair, face, [...up.slice(0, 12), ...repeat(LOOSE + 1, [1000, 0, 0]), ...repeat(30, [1000, 0, HOLD])])
   assert(climbing(path[11].grip) && path[11].y > 1)
-  assert.equal(path[12].grip, SPENT, 'let go')
-  const landed = path.findIndex((w, i) => i > 12 && w.vy === 0)
-  assert(landed > 12 && path[landed].y === 0 && path[landed].grip === 0, 'falls to the floor: ' + JSON.stringify(path[landed]))
-  assert(path.slice(12, landed).every(w => w.grip === SPENT), 'no regrab while falling, though jump is held again')
+  assert(path.slice(12, off).every((w, i) => handsOn(w.grip) === CLIMB + 1 && w.grip === CLIMB + 1 + LEFT * (LOOSE - i) && w.y === path[11].y && w.x === face.x && w.vy === 0), 'still for a moment')
+  assert.equal(path[off].grip, SPENT, 'then let go')
+  const landed = path.findIndex((w, i) => i > off && w.vy === 0)
+  assert(landed > off && path[landed].y === 0 && path[landed].grip === 0, 'falls to the floor: ' + JSON.stringify(path[landed]))
+  assert(path.slice(off, landed).every(w => w.grip === SPENT), 'no regrab while falling, though jump is held again')
   assert(climbing(path[landed + 1].grip), 'on the floor, holding on again climbs again')
   neverInside(pair, path, 'release')
 }
@@ -167,7 +170,7 @@ const pair = tower(0, (x, z) => x >= 2 ? [z >= 0 ? {lo:0, hi:5, climb:2} : {lo:0
   assert.equal(climbs(along), 0, 'walking past a tagged face with jump held does not climb it')
   const away = run(pair, face, repeat(10, [-1000, 0, HOLD]))
   assert.equal(climbs(away), 0, 'nor walking away from it')
-  notes.push('let go on release, sideways, duck or a drawn weapon, spent until landing')
+  notes.push('let go a moment after release, at once sideways, duck or a drawn weapon, spent until landing')
 }
 // Only the tagged face: the east face of the same blocks is plain.
 {

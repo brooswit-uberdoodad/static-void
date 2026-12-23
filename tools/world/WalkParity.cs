@@ -1,8 +1,8 @@
 // The client's StaticVoidWalk must land exactly where the server's walk.ts
 // does. Usage: WalkParity.exe CASES [TOWER_CASES [JUMP_CASES [CLIMB_CASES [LEDGE_CASES
-// [SPRINT_CASES [BODY_CASES [SLOPE_CASES [WALLRUN_CASES [RUSH_CASES [STEPDOWN_CASES]]]]]]]]]] (written by network/world/walk.test.cjs,
+// [SPRINT_CASES [BODY_CASES [SLOPE_CASES [WALLRUN_CASES [RUSH_CASES [STEPDOWN_CASES [HOLDLEAP_CASES]]]]]]]]]]] (written by network/world/walk.test.cjs,
 // tower.test.cjs, jump.test.cjs, climb.test.cjs, ledge.test.cjs, sprint.test.cjs,
-// bodies.test.cjs, slope.test.cjs, wallrun.test.cjs, rush.test.cjs and stepdown.test.cjs). BODY_CASES hold
+// bodies.test.cjs, slope.test.cjs, wallrun.test.cjs, rush.test.cjs, stepdown.test.cjs and holdleap.test.cjs). BODY_CASES hold
 // StaticVoidBodies to bodies.ts. SLOPE_CASES give cells of ground, some too steep
 // to stand on. WALLRUN_CASES give a walker wallrun time and solid tiles their height.
 // RUSH_CASES give a walker the skills its sprint builds up speed by.
@@ -37,7 +37,7 @@ static class WalkParity
         int slid = 0;
         // The walker's wallrun, null for none, and how high the solid tiles are.
         WalkWallrun wallrun = null;
-        int wallran0 = 0, wallran = 0, kick0 = 0, ride0 = 0, leaps = 0, slides = 0;
+        int wallran0 = 0, wallran = 0, kick0 = 0, ride0 = 0, leaps = 0, slides = 0, letgo = 0, looks = 0;
         // Its ticks of feathering in all, and those used.
         int feather = 0, feathered0 = 0, feathers = 0, both = 0;
         // What the walker's sprint builds up by, null for one speed.
@@ -145,6 +145,7 @@ static class WalkParity
                     StaticVoidWalk.Move(ref x0, ref z0, ref y0, ref vy0, ref crouch0, ref grip0, ref wallran0, ref kick0, ref ride0, ref feathered0, int.Parse(part[1]), int.Parse(part[2]), act, blocked, column, hands, sprint, slopes(), wallrun, feather);
                     if (wallran0 > used) wallran++;
                     if (wallran0 > used + 1) leaps++;
+                    if (StaticVoidWalk.Clinging(held) && StaticVoidWalk.Leaping(kick0) != 0) letgo++;
                     if (StaticVoidWalk.RideState(ride0) == StaticVoidWalk.Slides) slides++;
                     if (feathered0 > floated) { feathers++; if (wallran0 == used + 1) both++; }
                     if (sprint > 0 && StaticVoidWalk.Sprinted(held, grip0, crouch0, int.Parse(part[1]), int.Parse(part[2]), act)) sprints++;
@@ -166,6 +167,10 @@ static class WalkParity
                     }
                     break;
                 }
+                case "turned":
+                    looks++;
+                    if (StaticVoidWalk.Turned(int.Parse(part[1]), Number(part[2])) != (part[3] == "1") && failures++ < 5) Console.WriteLine("FAIL turned " + line);
+                    break;
                 case "tall": tall = Number(part[1]); break;
                 case "o":
                     others.Add(new StaticVoidBodies.Other { x = Number(part[1]), z = Number(part[2]), y = Number(part[3]), height = Number(part[4]),
@@ -242,7 +247,8 @@ static class WalkParity
         if (args.Length > 8 && slides == 0) { Console.WriteLine("FAIL walk parity: nobody slides on a wall"); return 1; }
         if (args.Length > 9 && rushed == 0) { Console.WriteLine("FAIL walk parity: no sprinting ticks of several steps"); return 1; }
         if (args.Length > 10 && (feathers == 0 || both == 0)) { Console.WriteLine("FAIL walk parity: no feathering ticks, or none in a wallrun"); return 1; }
-        Console.WriteLine("PASS walk parity: " + ticks + " ticks, " + climbs + " climb ticks, " + moves + " jump/crouch ticks (" + mantles + " mantling, " + climbing + " on tagged faces, " + hanging + " hanging, " + sprints + " sprinting, " + rushed + " sprinting in several steps, " + slid + " sliding, " + wallran + " wallrunning (" + slides + " sliding down one), " + leaps + " leaping off a wall, " + feathers + " feathering, " + both + " of them in a wallrun), " + crowded + " ticks among others (" + turned + " stopped or turned) in " + cases + " cases and " + questions + " held questions match walk.ts exactly");
+        if (args.Length > 12 && (letgo == 0 || looks == 0)) { Console.WriteLine("FAIL walk parity: no leaps off a face or a ledge"); return 1; }
+        Console.WriteLine("PASS walk parity: " + ticks + " ticks, " + climbs + " climb ticks, " + moves + " jump/crouch ticks (" + mantles + " mantling, " + climbing + " on tagged faces, " + hanging + " hanging, " + sprints + " sprinting, " + rushed + " sprinting in several steps, " + slid + " sliding, " + wallran + " wallrunning (" + slides + " sliding down one), " + leaps + " leaping off a wall, " + letgo + " off what was held, " + feathers + " feathering, " + both + " of them in a wallrun), " + crowded + " ticks among others (" + turned + " stopped or turned) in " + cases + " cases and " + questions + " held questions match walk.ts exactly");
         return 0;
     }
 }

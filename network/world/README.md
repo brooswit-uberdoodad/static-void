@@ -769,8 +769,8 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   living players and NPCs, where the server last had them. Other players are
   drawn 100 ms behind their motion rows.
 * Jump and crouch: `stepIntent({sequence,mx,mz,act})` is the same tick with
-  an action byte (1 = jump, 2 = crouch, 4 = jump held, 8 = sprint and wallrun;
-  anything else is refused). A grounded,
+  an action byte (1 = jump, 2 = crouch, 4 = jump held, 8 = sprint and wallrun,
+  64 = looking away from the ledge held, sent with a jump; anything else is refused). A grounded,
   standing walker that sends jump leaves the floor at 7.5 cells/s under 20
   cells/s² gravity (falls capped at 20 cells/s), so the feet top out about
   1.22 cells up: a one-cube step can be jumped, a two-cube wall can't.
@@ -817,7 +817,8 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   player mantles, the server refuses `setDrawn`, `setKit` and `moveItem`
   changes that would fill their hands (holstering still works). The motion row adds `grip` (0 nothing, 1 to 4
   mantling toward +x, -x, +z, -z, 5 spent, 6 to 9 climbing, 10 to 13 hanging,
-  14 falling off a small edge), and the shot eye follows it.
+  14 falling off a small edge; a climber who has let go of jump has 16 more for
+  each tick it still holds on), and the shot eye follows it.
   `StaticVoidWalk.Move` predicts it with the same hands (`HandsFree`), and
   `WalkParity` checks the mantle cases and wandering among one- to four-cube
   walls in `jump.test.cjs`.
@@ -830,14 +831,16 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   own cells. Once a ledge is in mantle reach with room for the standing body,
   the climb tops out as a mantle, with the mantle's headroom checks, so a
   tagged wall of any height can be climbed and a blocked top never can.
-  Releasing jump, pushing any other way, crouching or busy hands let go: the
-  walker falls, spent, and can't grab again until it lands. Untagged walls
+  Pushing any other way, crouching or busy hands let go: the walker falls, spent,
+  and can't grab again until it lands. Releasing jump does too, but `LOOSE` ticks later (4, a fifth of
+  a second), still on the face till then. A fresh press of jump, in that time or
+  any other while climbing, leaps off (below). Untagged walls
   keep the jump-plus-mantle limit of three cubes (without a wallrun or
   feathering). The same hands rule holds as for a mantle (no drawing while
-  climbing), and `StaticVoidWalk.Move` predicts it. `climb.test.cjs` checks a
-  five-cube tagged wall beside a plain one, letting go, blocked tops, ceilings,
-  stacked and ending surfaces, the tower's outer wall and wandering among tagged
-  and plain walls, and `WalkParity` checks its cases.
+  climbing), and `StaticVoidWalk.Move` predicts it. `climb.test.cjs` checks a five-cube tagged wall beside a plain
+  one, letting go, blocked tops, ceilings, stacked and ending surfaces, the
+  tower's outer wall and wandering among tagged and plain walls, and
+  `WalkParity` checks its cases.
 * Ledge hang: falling past a ledge in reach of the hands (2 cells over the
   feet, so a jump catches a three-cube ledge and never a four), in any
   direction the walker touches a wall, catches it and hangs (grip 10 to 13,
@@ -851,8 +854,10 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   it. Ducking lets go (as busy hands do): the walker falls, spent, and
   catches nothing until it lands. A walker that crouched off an edge is lowered
   at the same 5 cells/s into the hang it would have caught there, crouched until
-  crouch is released: that press doesn't let go, the next one does. There is no
-  jump from a hang. Climbing a
+  crouch is released: that press doesn't let go, the next one does. A jump
+  pressed with the back to the ledge, and a solid cube right under the one held,
+  leaps off (below); facing it, or with nothing solid there, it pulls up as ever.
+  Climbing a
   tagged face to a ledge with room to hang enters the same hang, so a
   ladder's top needs the held pull; a short climb with no room under the hang
   still tops out as a mantle. The hands rule is the mantle's (no drawing
@@ -860,6 +865,17 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   catching off a jump and off an edge, three-, four- and two-cube walls,
   pulls, peeks, capped tops, roofs, ducking, drawn weapons, ladder tops, the
   tower's storeys and seeded wandering, and `WalkParity` checks its cases.
+* Leaping off what is held: a climber's fresh jump, or one in a hang as above, goes
+  straight out from the wall, whichever way the walker looks or pushes. It is the
+  wallslide's leap (`pushOff`), with a game's own `walljump` numbers if it has
+  them and otherwise the usual 6 cells/s out for 6 ticks, falling from rest, and
+  collision stops it like any other move. The hands are spent until it lands, so
+  it can't grab the wall again, and it uses no wallrun time. The press that starts
+  a climb never leaps. With no room for its first tick, or somebody there, it isn't
+  made and the walker climbs on or pulls up. The leap counts in the same `leaps`
+  as one off a wall, so everybody hears and sees it alike. NPCs go by the same
+  rule from the same act byte. `holdleap.test.cjs` checks it, for a player and an
+  NPC through the reducers too, and `WalkParity` checks its cases.
 * The original cardinal step, `moveIntent({dx,dy})`, still works, one cell per
   100 ms, and puts the player at the cell centre. The client uses it only
   against a server that sends no motion rows. The browser adapter subscribes

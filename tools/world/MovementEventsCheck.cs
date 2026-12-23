@@ -80,6 +80,18 @@ static class MovementEventsCheck
         }
         return path;
     }
+    // The same with the leaps it makes, in a game with no wallrunning.
+    static List<Move> Climbed(Move from, params IEnumerable<Keys>[] keys)
+    {
+        var w = new StaticVoidBodies.Walker { x = from.x, z = from.z, y = from.y };
+        var path = new List<Move> { from };
+        foreach (var k in keys.SelectMany(k => k))
+        {
+            W.Move(ref w.x, ref w.z, ref w.y, ref w.vy, ref w.crouch, ref w.grip, ref w.wallran, ref w.kick, ref w.ride, ref w.feathered, k.mx, k.mz, k.act, solid, columns, true, Sprint, null, null, 0);
+            path.Add(new Move { x = w.x, z = w.z, y = w.y, vy = w.vy, crouch = w.crouch, grip = w.grip, ride = W.RideState(w.ride), leaps = W.RideLeaps(w.ride) });
+        }
+        return path;
+    }
     static double Between(Move a, Move b) { return Math.Sqrt((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z)); }
 
     static StaticVoidMotionState Row(string who, Move m, uint jump = 0)
@@ -310,6 +322,15 @@ static class MovementEventsCheck
         AsNpc(climb); heard.Clear();
         off.grip = W.Spent; off.vy = 6.5; now += Tick; Npcs(Npc("n", off));
         Hears("jump", "a leap off a climb is a takeoff");
+        // One really made: jump let go, pressed again within the moment, and out, whoever it is.
+        var leapt = Climbed(foot, Hold(.5, Forward, 0, W.Hold), Hold(.1, 0, 0, 0), Hold(Tick, 0, 0, W.Jump | W.Hold), Hold(.25, 0, 0, W.Hold));
+        Expect(leapt[leapt.Count - 1].leaps == 1 && leapt[leapt.Count - 1].x < foot.x - 1, "it leaps out");
+        foreach (var way in new Action<List<Move>>[] { AsMe, AsPlayer, AsNpc })
+        {
+            way(leapt);
+            Expect(Count("jump") == 1 && heard.Count == 1 + Count("climb"), "and is heard to, once: " + Kinds());
+        }
+        heard.Clear();
         columns = (x, z) => null;
 
         // A leap off a wall, still in the air.

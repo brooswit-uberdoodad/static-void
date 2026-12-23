@@ -386,6 +386,24 @@ partial class Dispatch
         Call("Follow");
         Check(uri+" tells being put elsewhere", all() == "put" && last.x == 0 && last.vy == 0);
         session.OwnMoved -= onMoved;
+        // Jump pressed in a hang toward +x: only a press with the back to the ledge says so.
+        Action<string,int,int,bool> hangs = (label, yaw, act, press) => {
+            var hang = Row(session,5,5,0,62);
+            hang.rows[1].y = 1.2; hang.rows[1].grip = 10;
+            player.ResetNetworkInput();
+            session.ApplyMotion(hang);
+            Input.held.Add(KeyCode.Space);
+            typeof(StaticVoidFirstPerson).GetField("jumpPressed",BindingFlags.NonPublic|BindingFlags.Instance).SetValue(player,press);
+            Step(uri+" hanging, "+label,yaw:yaw,sequence:1,mx:0,mz:0,act:act);
+            Input.held.Clear();
+        };
+        float forward = Input.vertical; Input.vertical = 0;
+        hangs("jump facing the ledge",90,StaticVoidWalk.Jump | StaticVoidWalk.Hold,true);
+        hangs("jump looking along it",0,StaticVoidWalk.Jump | StaticVoidWalk.Hold,true);
+        hangs("jump facing away",270,StaticVoidWalk.Jump | StaticVoidWalk.Hold | StaticVoidWalk.Away,true);
+        hangs("jump half away",200,StaticVoidWalk.Jump | StaticVoidWalk.Hold | StaticVoidWalk.Away,true);
+        hangs("jump only held facing away",270,StaticVoidWalk.Hold,false);
+        Input.vertical = forward;
         player.ResetNetworkInput();
         session.ApplyMotion(Row(session,0,0,0));
         Walk(uri+" walks on after it",yaw:0,sequence:1,mx:0,mz:1000);

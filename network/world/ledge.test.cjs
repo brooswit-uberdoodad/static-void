@@ -50,7 +50,7 @@ function run(columns, start, inputs, solid = none, hands = true) {
     const now = free(i)
     if (now !== was) { lines.push('hands ' + (now ? 1 : 0)); was = now }
     w = move(w, mx, mz, act, solid, columns, now)
-    lines.push('mv ' + mx + ' ' + mz + ' ' + act + ' ' + w.x + ' ' + w.z + ' ' + w.y + ' ' + w.vy + ' ' + (w.crouch ? 1 : 0) + ' ' + (w.grip ?? 0))
+    lines.push('mv ' + mx + ' ' + mz + ' ' + act + ' ' + w.x + ' ' + w.z + ' ' + w.y + ' ' + w.vy + ' ' + (w.crouch ? 1 : 0) + ' ' + (w.grip ?? 0) + ' ' + (w.wallran ?? 0) + ' ' + (w.kick ?? 0) + ' ' + (w.ride ?? 0))
     path.push(w)
   }
   cases.push(lines.join('\n'))
