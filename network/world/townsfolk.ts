@@ -2718,9 +2718,10 @@ export function townsfolk(h: Hooks) {
       const hit = over.blockAt(x, y, z);
       return hit?.work.startsWith(town.key + '/') ? hit : undefined;
     };
+    const shuts = (x: number, z: number, s: {lo: number, hi: number}) => s.lo >= from.y - 0.01 && s.lo < from.y + BODY && !!mine(x, (s.lo + s.hi) / 2, z);
     const ghost: Ground = {...ground, columns: (x, z) => {
       const col = ground.columns(x, z);
-      return col && {...col, spans: col.spans.filter(s => s.lo < from.y - 0.01 || s.lo >= from.y + BODY || !mine(x, (s.lo + s.hi) / 2, z))};
+      return col && {...col, spans: col.spans.filter(s => !shuts(x, z, s))};
     }};
     // By as few of them as can be: they only reach the first two, and what is a step away over a rack may be a whole wall ahead.
     const kept = (x: number, z: number) => (ghost.columns(x, z)?.spans.length ?? 0) < (t.ground.columns(x, z)?.spans.length ?? 0);
@@ -2730,17 +2731,17 @@ export function townsfolk(h: Hooks) {
       const at = past[i - 1] ?? from;
       return leg.x === at.x || leg.z === at.z ? [leg] : [{x: leg.x, z: at.z}, {x: at.x, z: leg.z}, leg];
     });
-    // Over an outpost's footings lies a floor, thin as it is.
-    for (const cell of cells) for (const up of post ? [BODY * 0.7, 0.87, 0.4, BODY - 0.01] : [BODY * 0.7, 0.4, BODY - 0.01]) {
-      const hit = far(cell, from) <= 2 && mine(cell.x, from.y + up, cell.z);
-      if (!hit) continue;
+    // Whatever of theirs is there, low or thin as it is, what is before their chest first.
+    const chest = from.y + BODY * 0.7, off = (s: {lo: number, hi: number}) => Math.abs((s.lo + s.hi) / 2 - chest);
+    for (const cell of cells) for (const s of far(cell, from) > 2 ? [] : (ground.columns(cell.x, cell.z)?.spans ?? []).filter(s => shuts(cell.x, cell.z, s)).sort((p, q) => off(p) - off(q))) {
+      const hit = mine(cell.x, (s.lo + s.hi) / 2, cell.z)!;
       m.save({job: 'out', at: '', tries: m.f.tries});
       h.perform(t.ctx, h.characterOf(t.ctx, m.c.key)!, {act: 'work', task: {on: 'block', ...hit, clear: true}}, t.scene);
       m.save({job: 'out', nextAt: t.now + WORKING});
       return true;
     }
-    // Down among an outpost's footings it is more than a wall: on through what is out by now, to the next of it.
-    const shut = post ? past.findIndex(at => kept(at.x, at.z)) : 0;
+    // It may be more than they reach from here, footings or the wall behind a rack: on through what is out by now, to the next of it.
+    const shut = past.findIndex(at => kept(at.x, at.z));
     return shut > 0 && route(m, [past[shut - 1]], {...look, close: 0}, 'out', '') === 'found';
   }
 
