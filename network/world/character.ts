@@ -29,9 +29,10 @@ import {type Skills} from './skills';
 export type Body = {x:number, z:number, y:number, vy:number, crouch:boolean, grip:number, wallran?:number, kick?:number, ride?:number, feathered?:number, pace?:number, way?:number};
 
 export type Character = {
-  /** 'player:HEX', 'npc:KEY' or 'creature:ROOM': the name attack and hit rows call it by. */
+  /** 'player:HEX', 'npc:KEY', 'ridable:KEY' or 'creature:ROOM': the name attack and hit rows call it by. */
   key:string;
-  kind:'player' | 'npc' | 'creature';
+  /** ridable: a mount or an artifact with nobody up (ridables.ts). */
+  kind:'player' | 'npc' | 'creature' | 'ridable';
   roomId:string;
   /** What the game calls it: an NPC's creature, a player's equipment. */
   name:string;
@@ -43,6 +44,9 @@ export type Character = {
   /** How tall it is on its feet, for what may hit it, when that is not walk.ts
    * BODY: someone riding. What it can pass under is a body's, for everyone. */
   tall?:number;
+  /** The ridable it is up on, by its row's key: it goes at that one's pace, fights
+   * with the weapon that brings, and shares its hits with it (ridables.ts). */
+  mount?:string;
   /** How well it sprints, wallruns and feathers (skills.ts). A player's come from the
    * game's rules, an NPC's from the world pack, which leaves most at 0. */
   skills:Skills;
@@ -72,6 +76,10 @@ export type Intent =
   /** Take an item off the ground within reach: into the backpack, or with `to`
    * straight into that slot, laying what it displaces at its own feet. */
   | {act:'take', item:bigint, to?:string}
+  /** Get on a ridable within reach, if it may (ridables.ts refusal), and off the
+   * one it is on, to beside it. */
+  | {act:'mount', ridable:string}
+  | {act:'dismount'}
   /** Put one of its items on the ground where it stands. */
   | {act:'drop', item:bigint}
   /** One stroke of work for its town. */

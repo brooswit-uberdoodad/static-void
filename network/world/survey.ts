@@ -212,6 +212,7 @@ function levelled(raw:HeightField, flats:readonly Flat[]):HeightField {
 
 // The world pack's towns (towns.ts) as a seed lays them out: where each stands
 // and its plan. Known before any of its chunks are loaded.
+export const ridables = world.pack.ridables;
 export const towns:TownsDef | undefined = world.pack.towns;
 const tileSize = towns ? Object.values(towns.tilesets)[0].tileSize : 1;
 export type TownHere = {
