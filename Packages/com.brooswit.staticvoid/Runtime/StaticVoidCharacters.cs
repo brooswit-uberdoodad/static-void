@@ -518,7 +518,7 @@ namespace StaticVoid
         internal static bool IsReaction(string state) => state == "flinch" || state == "stagger" || state == "knockdown";
 
         // flinch, stagger or knockdown (held down for its duration), or hurt on
-        // a rig without that clip. A shove with no reaction (a kick) is a hurt.
+        // a rig without that clip. An older server's shove with no reaction is a hurt.
         static void PlayReaction(VoxelCharacter c, string state, float seconds)
         {
             if (IsReaction(state) && c.Has(state)) c.Play(state, state == "knockdown" ? seconds : 0);

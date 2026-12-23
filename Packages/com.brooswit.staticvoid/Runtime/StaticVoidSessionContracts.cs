@@ -197,7 +197,8 @@ namespace StaticVoid
     /// "creature" (who is its room id) or "player" (who is its identity); by
     /// is the identity that landed it, if a player did. state is normal,
     /// flinch, stagger or knockdown; cause is swing, shot, bash, kick,
-    /// counter, landing (somebody came down on it) or fall. seq goes up with each new reaction or shove, so play one
+    /// counter, landing (somebody came down on it), collision (somebody was
+    /// thrown against it) or fall. seq goes up with each new or harder one, so play it
     /// when it changes, not when a row first shows up (it may be over).
     /// duration is how long it lasts in microseconds; fromX, fromZ is where
     /// the hit came from, in world cells. A lethal hit is a death, not a row.

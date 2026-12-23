@@ -20,14 +20,14 @@ const ts=require('typescript')
 
 const world=__dirname
 const out=fs.mkdtempSync(path.join(os.tmpdir(),'character-'))
-// block-rules.ts without the slime, a sword with its own timing and Impact,
+// block-rules.ts without the slime, a sword with its own timing,
 // and nothing on the ground but two of each weapon.
 let fixture=fs.readFileSync(path.join(world,'fixtures/block-rules.ts'),'utf8')
 const edit=(from,to)=>{ assert.ok(fixture.includes(from),from); fixture=fixture.replace(from,to) }
 edit("    if (ground.walkable(x, origin.z)) return {x, z:origin.z, health:7};","    if (!ground) return {x, z:origin.z, health:7};")
 edit("cleave?:number}>","cleave?:number, swing?:{windupMicros:bigint, activeMicros:bigint, recoveryMicros:bigint}}>")
 edit("  mace: {hand:'one', equipment:'sword', impact:1},\n","")
-edit("sword: {hand:'one', equipment:'sword'}","sword: {hand:'one', equipment:'sword', impact:2, swing:{windupMicros:200_000n, activeMicros:150_000n, recoveryMicros:350_000n}}")
+edit("sword: {hand:'one', equipment:'sword'}","sword: {hand:'one', equipment:'sword', swing:{windupMicros:200_000n, activeMicros:150_000n, recoveryMicros:350_000n}}")
 edit("{item:'shield', x:0, z:3}","{item:'bow', x:0, z:3}")
 fs.writeFileSync(path.join(out,'rules.ts'),fixture)
 // The tower fixture's world with two camps in it, too far off to matter here.
@@ -228,7 +228,7 @@ for (const [weapon,how] of [['sword',swing],['bow',shoot]])
     if (weapon==='sword') assert.ok(first.some(t=>t.attack?.phase==='release')&&first.some(t=>t.attack?.phase==='strike')&&first.some(t=>t.crescent),'it winds up, strikes and lets its crescent go')
     else assert.ok(first.some(t=>t.shot?.vz>0),'an arrow flies')
     assert.equal(first.some(t=>t.down>0),state==='knockdown')
-    assert.equal(first[10].at.z-how.gap,state==='stagger'?1:0,'a stagger knocks it back a cell')
+    assert.equal(first[10].at.z-how.gap,{stagger:1,knockdown:2}[state]??0,state+' throws it back')
     same(weapon+' '+state,runs)
   }
 

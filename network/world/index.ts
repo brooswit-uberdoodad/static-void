@@ -26,7 +26,8 @@ import type {Ground as Footing} from './nav';
 import {type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade} from './items';
 import {type Breaks, type Shot, type Target, type Vec, at as shotAt, checkBreaks, checkShot, aimOf, fly, flightTime, burstPoint, inBurst, settle, lob, space, terrain, eyeOf, feetOf as rowFeet, MUZZLE} from './arrow';
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type Fall, type State,
-  checkOdds, checkDurations, checkBash, checkFall, fallDamage, ratio, roll, apply, active, knocksBack, putsDown, bashKind, inFront, awayStep} from './impact';
+  checkOdds, checkDurations, checkBash, checkFall, fallDamage, ratio, roll, forceOf, cellsOf, harmOf, apply, atLeast, active, DOWN, putsDown, bashKind, inFront, wayOff} from './impact';
+import {knockback, type Push} from './knockback';
 import {type SweepRules, type SweepTarget, checkSweep, swingSide, arcOf, crescentRange, crescentWall, crescentSpeed, crescentLeg, CRESCENT} from './sweep';
 import {type Launch, type Leg, type Window, type Contact, type Resolution, type Stop, advance, expired, seconds, micros} from './projectile';
 import * as gameRules from './rules';
@@ -58,8 +59,9 @@ type OptionalHooks = {
   // keeps the hands busy for mantling. Leave it out to keep loadouts.
   kitsOnly?: boolean;
   // Hit reactions (impact.ts): the chance a landed hit flinches, staggers or
-  // knocks down its target, from how much of its current health the hit took
-  // and the attack's Impact. Without it no hit causes a reaction.
+  // knocks down its target, from how much of its current health the hit took.
+  // The attack's Impact is added to what they come to, a tier a point, so odds
+  // that go by it too count it twice. Without this only Impact does anything.
   reactionOdds?: (hit:HitFacts) => Odds | undefined;
   // How long each reaction lasts, in microseconds.
   reactionMicros?: Partial<Durations>;
@@ -531,6 +533,10 @@ const hitFields = () => ({
   state:t.string(), cause:t.string(), seq:t.u32(), duration:t.u64(), fromX:t.f64(), fromZ:t.f64()
 });
 const hitState = table({name:'hit_state', public:false}, {...hitFields(), until:t.u64()});
+// How hard it was, where the state alone doesn't say: a knockdown harder than the
+// first tier (impact.ts). until is the reaction's own, so one left from an earlier
+// reaction counts for nothing.
+const hitForce = table({name:'hit_force', public:false}, {key:t.string().primaryKey(), roomId:t.string(), until:t.u64(), force:t.u32()});
 // When each player's bound connection last showed it was alive (join or
 // heartbeat). Never subscribed. Tells a closed tab whose disconnect never
 // arrived from a live one. No row reads as not alive.
@@ -730,7 +736,7 @@ const aiming = table({name:'aiming', public:false}, {key:t.string().primaryKey()
 const playtestClock = table({name:'playtest_clock', public:false}, {
   scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,ridable,riding,aiming});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,ridable,riding,aiming});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.
@@ -1046,7 +1052,7 @@ function equip(p:Equipped, at:Cell, creature?:Cell):string {
 function dropNpc(ctx:Context, key:string) {
   letGo(ctx, npcKey(key));
   ctx.db.npc.key.delete(key);
-  if (Number(ctx.db.hitState.count()) > 0) ctx.db.hitState.key.delete(npcKey(key));
+  calm(ctx, npcKey(key));
   const body = ctx.db.npcBody.key.find(key);
   if (!body) return;
   // It goes with what it was sent out with; what it took off a player stays.
@@ -1245,7 +1251,7 @@ function clearPlaytest(ctx:Context) {
   clearCamps(ctx, PLAYTEST);
   for (const i of [...ctx.db.item.iter()]) if (i.roomId===PLAYTEST) unmake(ctx, i.id);
   for (const name of ['riding', 'aiming', 'ridable', 'chunk', 'lastTile', 'entity', 'entityClock', 'reaction', 'room', 'roomSeed', 'issued', 'stance',
-    'npcBody', 'allegiance', 'campUnit', 'strike', 'attack', 'attackClock', 'hitState', 'vista', 'farLand', 'farClock',
+    'npcBody', 'allegiance', 'campUnit', 'strike', 'attack', 'attackClock', 'hitState', 'hitForce', 'vista', 'farLand', 'farClock',
     'farNext', 'folk', 'route', 'burden', 'hiring', 'station', 'posted', 'playtestClock', 'sprint', 'wallrun', 'walljump', 'wallride', 'feather', 'rush', 'toppled'] as const) {
     const rows = ctx.db[name] as unknown as {iter():Iterable<{roomId:string}>, delete(row:{roomId:string}):boolean};
     for (const row of [...rows.iter()]) if (ofPlaytest(row.roomId)) rows.delete(row);
@@ -1547,7 +1553,7 @@ export const actionIntent = db.reducer({sequence:t.u32(), choice:t.u32()}, (ctx,
     // Replace only the defeated creature. Never heal the room or reset anyone's recovery.
     ctx.db.reaction.roomId.delete(roomId);
     dropAttack(ctx, creatureKey(roomId));
-    ctx.db.hitState.key.delete(creatureKey(roomId));
+    calm(ctx, creatureKey(roomId));
     ctx.db.entity.roomId.update({...current,...point,health:next.health,revision:current.revision+1});
     for (const p of players) {
       const actionSeq = p.identity.isEqual(actor.identity) ? sequence : p.actionSeq;
@@ -1589,10 +1595,10 @@ export const actionIntent = db.reducer({sequence:t.u32(), choice:t.u32()}, (ctx,
 
 type Creature = NonNullable<ReturnType<Context['db']['entity']['roomId']['find']>>;
 // How a hit landed, for its reaction roll (impact.ts): the attack's Impact,
-// who landed it (a character's key) and with what, where it came from and how
-// many cells it shoves the target back whatever it rolls (a kick). fells: it
-// knocks the target down whatever it takes (somebody landed on it).
-type HitBy = {who:string, impact:number, cause:Cause, weapon:string, from:{x:number, z:number}, shove?:number, steady?:boolean, fells?:boolean,
+// who landed it (a character's key) and with what, and where it came from. fells:
+// it knocks the target down whatever it takes, straight down (somebody landed on
+// it). push: somebody was thrown against it, and this is what is left of that.
+export type HitBy = {who:string, impact:number, cause:Cause, weapon:string, from:{x:number, z:number}, steady?:boolean, fells?:boolean, push?:Push,
   /** Cells above the target's feet that it landed at, when that is known: whether it is the rider's alone (ridables.ts exposed). */ over?:number};
 
 // The state a hit target is in now (impact.ts active).
@@ -1617,43 +1623,43 @@ const targetNamed = (ctx:Context, roomId:string, name:string) => characterOf(ctx
 // Clear a player's reaction (left, downed or recovered). Most of the time
 // nobody is reacting, so an empty table needs no lookup.
 function forgetHit(ctx:Context, identity:Player['identity']) {
-  if (Number(ctx.db.hitState.count()) > 0) ctx.db.hitState.key.delete(playerKey(identity));
+  calm(ctx, playerKey(identity));
 }
 // Knocked down: no walking or steps until it ends (actions wait on readyAt).
 const knockedDown = (lease:{downUntil?:bigint}, now:bigint) => (lease.downUntil ?? 0n) > now;
 
+// It is out of whatever it was reeling from: dead, or gone.
+function calm(ctx:Context, key:string) {
+  if (!Number(ctx.db.hitState.count())) return;
+  ctx.db.hitState.key.delete(key);
+  ctx.db.hitForce.key.delete(key);
+}
+
 // Roll a surviving character's reaction to a hit it just took (damage off health
 // it had before), and apply what it does: every reaction interrupts (its attack
-// is dropped and it can't start another), a stagger knocks it back a cell, a
-// knockdown puts it down (no walking, no turns). A kick shoves it back anyway.
+// is dropped and it can't start another), a stagger throws it back a cell, a
+// knockdown further, and puts it down (no walking, no turns). Whoever is thrown
+// against it hits as hard as they still were going, and nothing is rolled.
 // Returns whether it is reacting now. The roll is the server's (ctx.random).
 function react(ctx:Context, target:Actor, damage:number, before:number, by:HitBy, g:Ground):boolean {
-  const now = ctx.timestamp.microsSinceUnixEpoch;
-  const odds = checkOdds(rules.reactionOdds?.({ratio:ratio(damage, before), impact:by.impact, damage, health:before,
+  const now = ctx.timestamp.microsSinceUnixEpoch, {key, roomId} = target, {push} = by;
+  const odds = push ? undefined : checkOdds(rules.reactionOdds?.({ratio:ratio(damage, before), impact:by.impact, damage, health:before,
     cause:by.cause, weapon:by.weapon}));
-  const rolled = by.fells ? 'knockdown' : odds ? roll(odds, ctx.random()) : 'none';
-  const shove = by.shove ?? 0;
-  const {key, roomId} = target;
-  // Nothing rolled and nothing shoves: the target goes on as it was.
-  if (rolled === 'none' && shove <= 0) return reactionOf(ctx, key) !== 'normal';
-  const row = ctx.db.hitState.key.find(key);
-  const next = apply(row, now, rolled, durations);
-  const push = Math.max(shove, next.changed && knocksBack(next.state) ? 1 : 0);
-  let moved = false;
-  for (let i=0; i<push; i++) if (knock(ctx, target, by.from, g)) moved = true; else break;
-  if (next.changed || moved) {
+  const row = ctx.db.hitState.key.find(key), hard = ctx.db.hitForce.key.find(key);
+  const was = row && {...row, force:hard?.until === row.until ? hard.force : undefined};
+  const next = push ? atLeast(was, now, harmOf(push.cells) + 1, durations) : by.fells ? atLeast(was, now, DOWN, durations)
+    : apply(was, now, forceOf(odds ? roll(odds, ctx.random()) : 'none', by.impact), durations);
+  if (next.changed) {
     const value = {key, roomId, target:target.kind, who:whoOf(key),
       by:byOf(by.who), state:next.state, cause:by.cause, seq:((row?.seq ?? 0) + 1)>>>0,
-      duration:next.changed ? next.until - now : (row && next.state !== 'normal' ? row.duration : 0n),
-      fromX:by.from.x, fromZ:by.from.z, until:next.until};
+      duration:next.until - now, fromX:by.from.x, fromZ:by.from.z, until:next.until};
     if (row) ctx.db.hitState.key.update(value); else ctx.db.hitState.insert(value);
-  }
-  if (next.state === 'normal') return false;
-  // It can't act until the reaction ends, nor walk while knocked down. With
-  // melee blocking on (meleeBlockArc), any reaction also breaks a raised guard:
-  // the shield drops, and setBlocking and setGuard refuse to raise it again
-  // until the reaction is over. (A strike the shield took rolls no reaction.)
-  if (next.changed) {
+    const kept = {key, roomId, until:next.until, force:next.force};
+    if (hard) ctx.db.hitForce.key.update(kept); else if (next.force > DOWN) ctx.db.hitForce.insert(kept);
+    // It can't act until the reaction ends, nor walk while knocked down. With
+    // melee blocking on (meleeBlockArc), any reaction also breaks a raised guard:
+    // the shield drops, and setBlocking and setGuard refuse to raise it again
+    // until the reaction is over. (A strike the shield took rolls no reaction.)
     // It interrupts a readied or released attack too: nothing stale lands.
     dropAttack(ctx, key);
     const p = target.kind === 'player' && blockArc ? playerOf(ctx, key) : undefined;
@@ -1661,30 +1667,43 @@ function react(ctx:Context, target:Actor, damage:number, before:number, by:HitBy
     const c = characterOf(ctx, key);
     if (c) delay(ctx, c, c.readyAt < next.until ? next.until : c.readyAt, putsDown(next.state) ? next.until : c.downUntil);
   }
-  return true;
+  // Last, as it may hurt it again, and others.
+  if (push) fling(ctx, key, push, by);
+  else if (next.changed && !by.fells && cellsOf(next.force)) {
+    const c = characterOf(ctx, key), at = c && spot(c);
+    if (at) fling(ctx, key, {cells:cellsOf(next.force), way:wayOff(by.from.x, by.from.z, at.x, at.z), met:new Set()}, by);
+  }
+  return next.state !== 'normal';
 }
 
-// Push a character one cell straight away from where a hit came from, if that
-// cell is open ground and nobody is in the way. Returns whether it moved. An NPC that
-// keeps to its post (no body) is never knocked off it.
-function knock(ctx:Context, target:Actor, from:{x:number, z:number}, g:Ground):boolean {
-  const {roomId} = target;
-  const c = characterOf(ctx, target.key);
-  if (!c?.health || (!c.body && c.kind !== 'creature') || bracedUnder(ctx, c)) return false;
-  const here = spot(c);
-  const step = awayStep(from.x, from.z, here.x, here.z);
-  const to = {x:Math.round(step.x), z:Math.round(step.z)};
-  // A body only on open ground and with the feet down: a tower floor or a jump
-  // has a height that a one-cell shove here would lose (stand() is at ground
-  // level). The creature has none to lose: it is kept by its cell.
-  if (c.body) {
-    const columns = columnsFor(ctx, roomId);
-    if (c.body.vy !== 0 || columns(here.x, here.z) || columns(to.x, to.z)) return false;
-  }
-  if (same(to, c) || !g.walkable(to.x, to.z) || !passes(ctx, c, to)) return false;
-  stand(ctx, c, to);
-  return true;
-}
+// Whoever was thrown in this call, for a crowd counted before it (bodiesNear).
+const thrown = new WeakMap<Context, Set<string>>();
+// Throw a character back (knockback.ts).
+const fling = knockback({characterOf, sceneOf, bodiesNear,
+  hit:(ctx, c, damage, by) => { hitCharacter(ctx, c, damage, ground(ctx, c.roomId), by); },
+  creatureAt(ctx, roomId) { const e = ctx.db.entity.roomId.find(roomId); return e?.health ? {key:creatureKey(roomId), x:e.x, z:e.z} : undefined; },
+  walkable:(ctx, roomId) => ground(ctx, roomId, !!towns).walkable,
+  fixed:(ctx, c) => (!c.body && c.kind !== 'creature') || bracedUnder(ctx, c),
+  put(ctx, c, at) {
+    if (c.kind === 'creature') { stand(ctx, c, at); return; }
+    saveBody(ctx, c, {...at, grip:at.grip ?? 0});
+    if (!thrown.has(ctx)) thrown.set(ctx, new Set());
+    thrown.get(ctx)!.add(c.key);
+    // To the player's client, somewhere it didn't walk to.
+    const m = c.identity && ctx.db.motion.identity.find(c.identity);
+    if (m) ctx.db.motion.identity.update({...m, jump:(m.jump+1)>>>0});
+  },
+  drop(ctx, key, who) {
+    const c = characterOf(ctx, key)!, row = {key, roomId:c.roomId, who};
+    if (ctx.db.toppled.key.find(key)) ctx.db.toppled.key.update(row); else ctx.db.toppled.insert(row);
+    // From here the camps' clock has them (comeDown). In a room without one they are down at once.
+    if (!ctx.db.campClock.roomId.find(c.roomId)) stride(ctx, c, 600, b => b.vy ? {mx:0, mz:0, bits:0} : undefined, sceneOf(ctx, c.roomId, true), true);
+  },
+  smash(ctx, by, at, blows) {
+    const done = people.smash(ctx, by, at, blows), town = done && ctx.db.townWork.key.find(at.work);
+    if (done && town) wronged(ctx, town.roomId, done.town, by.key);
+    return done;
+  }});
 
 // ---- Characters (character.ts) ----
 // Players, NPCs and the room's creature behind one model. These adapters are
@@ -1817,6 +1836,11 @@ function crowdOf(ctx:Context, roomId:string):Whereabouts {
 // for one. The creature is not among them. Its whole cell is solid (sceneOf).
 // cells: one more than is asked about, for who was knocked aside meanwhile.
 function bodiesNear(ctx:Context, crowd:Whereabouts, columns:Columns, at:{x:number, z:number}, but:string, cells = 2):Other[] {
+  // A throw goes further than that.
+  for (const key of thrown.get(ctx) ?? []) {
+    const was = crowd.get(key), c = was && characterOf(ctx, key);
+    if (c && !same(c, was)) crowd.put({key, x:c.x, z:c.z});
+  }
   return crowd.near(at.x, at.z, but, cells).flatMap(({key}) => {
     if (key.startsWith('npc:')) {
       const n = ctx.db.npc.key.find(whoOf(key)), b = n?.health ? ctx.db.npcBody.key.find(n.key) ?? undefined : undefined;
@@ -1976,7 +2000,7 @@ function getOn(ctx:Context, c:Actor, key:string, {solid, columns, slopes, crowd}
   const own = r.faction === c.faction && !!r.home;
   ctx.db.ridable.key.update({...r, rider:c.key, keeper:c.key, faction:c.faction, home:own ? r.home : '', parked:false, fears:'', revision:r.revision+1});
   ctx.db.riding.insert({key:c.key, roomId:c.roomId, on:key});
-  if (Number(ctx.db.hitState.count())) ctx.db.hitState.key.delete(ridableKey(key));
+  calm(ctx, ridableKey(key));
   saveBody(ctx, characterOf(ctx, c.key)!, {x:r.x, z:r.z, y:r.y, vy:r.vy, crouch:false, grip:0});
 }
 
@@ -2274,11 +2298,12 @@ function sceneOf(ctx:Context, roomId:string, everywhere = false) {
       }
     return high && over?.felled(x, z) ? 0 : high;
   };
+  const land = (x:number, z:number) => Math.max(Math.abs(x),Math.abs(z)) > 9_999_800 || (held(x, z, reach, size, chunk) && !over?.felled(x, z));
   return {wall, /** Who is about (bodiesNear), kept up as they walk. */ get crowd() { return crowd ??= crowdOf(ctx, roomId); },
     columns:columnsFor(ctx, roomId, everywhere, over), slopes:slopesFor(ctx, roomId, everywhere), over, get world() { return world ??= arrowWorld(ctx, roomId, over); },
     // A felled tree leaves a stump to stand on (columnsFor) in place of its cell.
-    solid:(x:number, z:number) => Math.max(Math.abs(x),Math.abs(z)) > 9_999_800 ||
-      (!!live && live.x===x && live.z===z) || (held(x, z, reach, size, chunk) && !over?.felled(x, z)),
+    solid:(x:number, z:number) => (!!live && live.x===x && live.z===z) || land(x, z),
+    /** The same but for the creature, whose cell is solid on every floor. */ land,
     /** A tree a town could fell, still standing. */
     tree:(x:number, z:number) => !!over && !over.felled(x, z) &&
       landChunk(roomId, far ?? seedOf(ctx, roomId), Math.floor(x/size), Math.floor(z/size)).towers.trees.has(x+','+z)};
@@ -2613,10 +2638,10 @@ function strikeCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy
 // One that a ward by it takes the whole of is blocked, and does nothing to it,
 // but that whoever is landed on goes down all the same.
 function hitCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy):'hit' | 'kill' | 'blocked' {
-  if (by.cause !== 'shot') unveil(ctx, by.who);
+  if (by.cause !== 'shot' && by.cause !== 'collision') unveil(ctx, by.who);
   if (c.health) wronged(ctx, c.roomId, c.faction, by.who);
   const past = damage && c.health ? damage - warded(ctx, c, damage) : damage;
-  if (damage && !past && !by.fells) return 'blocked';
+  if (damage && !past && !by.fells && !by.push) return 'blocked';
   // Up on something: what isn't meant for them alone is shared with it, the one
   // hit in two parts (ridables.ts). It may break or drop under them, and they
   // may go down off it; whoever is left stays as they are.
@@ -2625,7 +2650,7 @@ function hitCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy):'
   if (part) harmRidable(ctx, up!.row, part.ride, part.owed, by.who);
   const health = Math.max(0, c.health - (part?.rider ?? past));
   if (health !== c.health) saveHealth(ctx, c, health);
-  if (health && part && (up!.kind.braced || !part.rider && !by.fells)) return 'hit';
+  if (health && part && (up!.kind.braced || !part.rider && !by.fells && !by.push)) return 'hit';
   if (health && c.kind === 'ridable') {
     const r = ctx.db.ridable.key.find(whoOf(c.key))!;
     ctx.db.ridable.key.update({...r, fears:by.who === c.key ? '' : by.who, revision:r.revision+1});
@@ -2634,12 +2659,14 @@ function hitCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy):'
   if (health) {
     // Steady harm, a little at a time, throws nobody off what they are doing.
     const reacting = by.steady ? reactionOf(ctx, c.key) !== 'normal' : react(ctx, c, c.health - health, c.health, by, g);
+    // What it was thrown against may have been the end of it.
+    if (!characterOf(ctx, c.key)?.health) return 'kill';
     if (c.kind === 'creature') provoked(ctx, c, health < c.health, reacting, by, g);
     // Put down, they come off what they were on.
     if (up && putsDown(reactionOf(ctx, c.key))) getOff(ctx, characterOf(ctx, c.key)!, true);
     return 'hit';
   }
-  if (Number(ctx.db.hitState.count()) > 0) ctx.db.hitState.key.delete(c.key);
+  calm(ctx, c.key);
   dropAttack(ctx, c.key);
   unveil(ctx, c.key);
   if (c.kind === 'ridable') { if (c.health) broken(ctx, whoOf(c.key)); return 'kill'; }
@@ -2718,7 +2745,7 @@ function nextWorld(ctx:Context, roomId:string, actor:Player, sequence:number) {
   for (const a of [...ctx.db.attack.iter()]) if (a.roomId===roomId) ctx.db.attack.key.delete(a.key);
   ctx.db.strike.id.delete(creatureKey(roomId)+':0');
   ctx.db.attackClock.roomId.delete(roomId);
-  for (const h of [...ctx.db.hitState.iter()]) if (h.roomId===roomId) ctx.db.hitState.key.delete(h.key);
+  for (const h of [...ctx.db.hitState.iter()]) if (h.roomId===roomId) calm(ctx, h.key);
   for (const e of [...ctx.db.explorer.iter()])
     if (e.roomId===roomId) {
       ctx.db.explorer.identity.update({...e,...origin});
@@ -3000,7 +3027,7 @@ function recordBlock(ctx:Context, target:Player, by:string, cause:'swing' | 'cou
 // sequence and recovery time with actionIntent and shootIntent; a bash that
 // meets nobody still uses them. A landed bash takes its damage (none by
 // default) and rolls a reaction with its Impact (a shield's own Impact adds
-// to a shield bash; a kick also shoves the target back).
+// to a shield bash).
 export const bashIntent = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32()}, (ctx,{sequence,ax,az}) => {
   const actor = ctx.db.player.identity.find(ctx.sender);
   const lease = ctx.db.explorer.identity.find(ctx.sender);
@@ -3032,7 +3059,7 @@ export const bashIntent = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32()},
   if (Math.abs(mine - world.floor(current.x, current.z)) >= BODY) return;
   const impact = move.impact + (kind === 'shield' ? holding(ctx, actor.identity)?.shieldImpact ?? 0 : 0);
   hitCharacter(ctx, creatureCharacter(ctx, current), move.damage, ground(ctx, actor.roomId),
-    {who:playerKey(actor.identity), impact, cause:kind === 'shield' ? 'bash' : 'kick', weapon:kind, from:at, shove:move.shove});
+    {who:playerKey(actor.identity), impact, cause:kind === 'shield' ? 'bash' : 'kick', weapon:kind, from:at});
 });
 
 // The melee swing (sweep.ts): the server picks the strike's side, the other

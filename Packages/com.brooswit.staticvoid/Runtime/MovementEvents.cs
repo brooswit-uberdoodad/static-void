@@ -58,7 +58,7 @@ namespace StaticVoid
         // Standing still this long, a character has both feet down again.
         const double Rest = .25;
         // More than this at once is being put somewhere, not moving there. An
-        // NPC is shoved a whole cell in one row (index.ts knock), and walks less.
+        // NPC is thrown a cell or more in one row (knockback.ts), and walks less.
         const double MostMoved = 1.5, MostNpcMoved = .9;
         // A corrected prediction may lose the ground, or a ledge, for a few
         // ticks and find it again: only one of each kind in this many.

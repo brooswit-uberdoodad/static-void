@@ -10,25 +10,34 @@ const ts=require('typescript')
 const lib={}
 new Function('require','exports',ts.transpileModule(fs.readFileSync(path.join(__dirname,'impact.ts'),'utf8'),
   {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText)(id=>{throw Error('imports '+id)},lib)
-const {transition,transitions,ratio,checkOdds,roll,checkDurations,defaultDurations,active,apply,stateOf,
-  knocksBack,putsDown,checkFall,fallDamage,checkBash,defaultBash,bashKind,inFront,awayStep}=lib
+const {forceOf,shows,cellsOf,harmOf,escalate,ratio,checkOdds,roll,checkDurations,defaultDurations,active,apply,atLeast,stateOf,
+  putsDown,checkFall,fallDamage,checkBash,defaultBash,bashKind,inFront,wayOff}=lib
 
-// The table, every cell, as John set it out.
-const want={
-  normal:   {none:'normal',    flinch:'flinch',    stagger:'stagger',   knockdown:'knockdown'},
-  flinch:   {none:'flinch',    flinch:'stagger',   stagger:'knockdown', knockdown:'knockdown'},
-  stagger:  {none:'stagger',   flinch:'stagger',   stagger:'knockdown', knockdown:'knockdown'},
-  knockdown:{none:'knockdown', flinch:'knockdown', stagger:'knockdown', knockdown:'knockdown'},
-}
-assert.deepEqual(transitions,want)
-const order={normal:0,flinch:1,stagger:2,knockdown:3}
-for (const from of Object.keys(want)) for (const r of Object.keys(want.normal)) {
-  const to=transition(from,r)
-  assert.ok(order[to]>=order[from],from+' + '+r+' never downgrades')
-  if (r==='none') assert.equal(to,from,'no reaction changes nothing')
+// A force's own numbers: how it shows and how far it throws, with no end to it.
+assert.deepEqual([0,1,2,3,4,5,6].map(f=>[shows(f),cellsOf(f)]),
+  [['normal',0],['flinch',0],['stagger',1],['knockdown',2],['knockdown',3],['knockdown',4],['knockdown',5]])
+assert.deepEqual([shows(40),cellsOf(40)],['knockdown',39])
+// What it rolled, and a tier for each point of Impact.
+assert.deepEqual(['none','flinch','stagger','knockdown'].map(r=>[0,1,2,3].map(i=>forceOf(r,i))),
+  [[0,1,2,3],[1,2,3,4],[2,3,4,5],[3,4,5,6]])
+assert.deepEqual([forceOf('flinch',-2),forceOf('flinch',NaN)],[1,1])
+// What is left of a throw as harm, halves up.
+assert.deepEqual([0,.25,.49,.5,1,1.4,1.5,3,-1].map(harmOf),[0,0,0,1,1,1,2,3,0])
+
+// A running reaction against a fresh hit, every cell. Up to a knockdown it is the
+// table John set out: a flinch on a flinch staggers, a stagger or a knockdown on it
+// downs, a flinch on a stagger does nothing.
+assert.deepEqual([0,1,2,3,4].map(was=>[0,1,2,3,4,5].map(fresh=>escalate(was,fresh))),[
+  [0,1,2,3,4,5],
+  [1,2,3,4,5,6],
+  [2,2,3,4,5,6],
+  [3,3,3,4,5,6],
+  [4,4,4,4,5,6]])
+for (let was=0;was<9;was++) for (let fresh=0;fresh<9;fresh++) {
+  assert.ok(escalate(was,fresh)>=Math.max(was,fresh),was+' + '+fresh+' never less than either')
+  assert.ok(fresh===0||escalate(was,fresh)>=escalate(was,fresh-1),'nor for a harder hit')
 }
 assert.equal(stateOf('stagger'),'stagger'); assert.equal(stateOf('toString'),'normal'); assert.equal(stateOf(''),'normal')
-assert.ok(knocksBack('stagger')&&!knocksBack('flinch')&&!knocksBack('knockdown'))
 assert.ok(putsDown('knockdown')&&!putsDown('stagger'))
 
 // Damage over current health, not maximum.
@@ -48,6 +57,7 @@ assert.equal(roll(undefined,0),'none'); assert.equal(roll(odds,1),'none'); asser
 // Raising a chance never makes a given number roll something weaker.
 const more=checkOdds({flinch:.3,stagger:.2,knockdown:.2})
 for (let i=0; i<100; i++) { const r=i/100+.005
+  const order={flinch:1,stagger:2,knockdown:3}
   assert.ok(roll(odds,r)==='none'||order[roll(more,r)]>=order[roll(odds,r)],String(r)) }
 
 // Durations: defaults, overrides, bad ones throw.
@@ -55,19 +65,25 @@ assert.deepEqual(checkDurations(undefined),defaultDurations)
 assert.equal(checkDurations({flinch:1n}).flinch,1n)
 for (const bad of [{flinch:0n},{stagger:-1n},{knockdown:20_000_000n},{flinch:5}]) assert.throws(()=>checkDurations(bad))
 
-// Windows: a change starts a new one; an unchanged state keeps its own (what
-// a repeated knockdown does is not decided, so it doesn't refresh); after the
-// window the normal row applies.
+// Windows: a harder reaction starts a new one, one that isn't keeps its own;
+// after the window the normal row applies.
 const d={flinch:10n,stagger:20n,knockdown:40n}
-let s=apply(undefined,100n,'flinch',d)
-assert.deepEqual(s,{state:'flinch',until:110n,changed:true})
+let s=apply(undefined,100n,1,d)
+assert.deepEqual(s,{force:1,state:'flinch',until:110n,changed:true})
 assert.equal(active(s,109n),'flinch'); assert.equal(active(s,110n),'normal')
-s=apply(s,105n,'flinch',d); assert.deepEqual(s,{state:'stagger',until:125n,changed:true})
-assert.deepEqual(apply(s,110n,'flinch',d),{state:'stagger',until:125n,changed:false})
-s=apply(s,110n,'knockdown',d); assert.deepEqual(s,{state:'knockdown',until:150n,changed:true})
-assert.deepEqual(apply(s,140n,'knockdown',d),{state:'knockdown',until:150n,changed:false})
-assert.deepEqual(apply(s,150n,'flinch',d),{state:'flinch',until:160n,changed:true},'after the window: the normal row')
-assert.deepEqual(apply(s,150n,'none',d),{state:'normal',until:0n,changed:false})
+s=apply(s,105n,1,d); assert.deepEqual(s,{force:2,state:'stagger',until:125n,changed:true})
+assert.deepEqual(apply(s,110n,1,d),{force:2,state:'stagger',until:125n,changed:false})
+s=apply(s,110n,3,d); assert.deepEqual(s,{force:4,state:'knockdown',until:150n,changed:true})
+assert.deepEqual(apply(s,140n,3,d),{force:4,state:'knockdown',until:150n,changed:false},'less than what put it down')
+assert.deepEqual(apply(s,140n,4,d),{force:5,state:'knockdown',until:180n,changed:true},'as hard again, and down for longer')
+assert.deepEqual(apply(s,150n,1,d),{force:1,state:'flinch',until:160n,changed:true},'after the window: the normal row')
+assert.deepEqual(apply(s,150n,0,d),{force:0,state:'normal',until:0n,changed:false})
+// A row with no force of its own has what its state says.
+assert.deepEqual(apply({state:'stagger',until:200n},150n,2,d),{force:3,state:'knockdown',until:190n,changed:true})
+// What comes at a force of its own adds nothing to what already ran.
+assert.deepEqual(atLeast(undefined,100n,3,d),{force:3,state:'knockdown',until:140n,changed:true})
+assert.deepEqual(atLeast({state:'flinch',until:200n},100n,2,d),{force:2,state:'stagger',until:120n,changed:true})
+assert.deepEqual(atLeast({state:'knockdown',until:200n},100n,3,d),{force:3,state:'knockdown',until:200n,changed:false})
 
 // What a fall takes: nothing up to safe, the most from full on, never less for
 // falling faster; bad numbers throw.
@@ -88,10 +104,10 @@ for (const bad of [{safe:-1},{safe:20},{safe:NaN},{full:10},{full:21},{full:NaN}
 
 // Bash numbers: defaults, a game's changes, bad ones throw.
 assert.deepEqual(checkBash(undefined),defaultBash)
-assert.equal(defaultBash.shield.impact,1); assert.equal(defaultBash.kick.impact,2); assert.equal(defaultBash.kick.shove,1)
+assert.equal(defaultBash.shield.impact,1); assert.equal(defaultBash.kick.impact,2)
 assert.equal(checkBash({kick:{damage:1}}).kick.damage,1)
 assert.equal(checkBash({kick:{damage:1}}).kick.impact,2)
-for (const bad of [{kick:{impact:1.5}},{shield:{impact:17}},{kick:{shove:4}},{kick:{reach:0}},{shield:{arc:181}},{kick:{cooldownMicros:-1n}},{kick:{cooldownMicros:5}}])
+for (const bad of [{kick:{impact:1.5}},{shield:{impact:17}},{kick:{reach:0}},{shield:{arc:181}},{kick:{cooldownMicros:-1n}},{kick:{cooldownMicros:5}}])
   assert.throws(()=>checkBash(bad),JSON.stringify(bad,(k,v)=>typeof v==='bigint'?String(v):v))
 assert.equal(bashKind(true,true),'shield'); assert.equal(bashKind(true,false),'shield')
 assert.equal(bashKind(false,true),'kick'); assert.equal(bashKind(false,false),undefined)
@@ -105,9 +121,10 @@ assert.ok(!inFront(0,0,1,0,1,1,1.5,40))
 assert.ok(inFront(0,0,0,0,0,-1,1.5,10),'no aim: anything in reach')
 assert.ok(inFront(0,0,1,0,0,0,1.5,45),'right on top counts')
 
-// Knockback: one cell along the larger axis, away from the hit.
-assert.deepEqual(awayStep(0,0,2,0),{x:3,z:0})
-assert.deepEqual(awayStep(5,5,5,3),{x:5,z:2})
-assert.deepEqual(awayStep(0,0,1,1),{x:2,z:1},'x on a tie')
+// The way it throws: along the larger axis, away from the hit.
+assert.deepEqual(wayOff(0,0,2,0),{x:1,z:0})
+assert.deepEqual(wayOff(5,5,5,3),{x:0,z:-1})
+assert.deepEqual(wayOff(0,0,1,1),{x:1,z:0},'x on a tie')
+assert.deepEqual(wayOff(2,2,2,2),{x:0,z:0},'nowhere from its own spot')
 
-console.log('PASS impact.ts: transition table (16 cells, never down), health share, odds, rolls, windows (no refresh on repeat), fall numbers, bash numbers and kinds, reach, knockback step')
+console.log('PASS impact.ts: forces and how far they throw, what is left as harm, the escalation table (30 cells, never down), health share, odds, rolls, windows, fall numbers, bash numbers and kinds, reach, the way it throws')

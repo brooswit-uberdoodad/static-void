@@ -76,6 +76,9 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/kits.test.cjs
 # Hit reactions, Impact and the Bash control: the table on its own, then the server.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/impact.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/reactions.test.cjs
+# Being thrown, and what is in the way: walls, people, crowds, then what a town built.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/knockback.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-knockback.test.cjs
 # Front-arc melee: its geometry on its own, then swings and their crescents on the server.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/sweep.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/swings.test.cjs
