@@ -35,6 +35,9 @@ namespace StaticVoid
             /// How fast it sprints and where to, while it builds up speed, or
             /// slides along the ground crouched (walk.ts pace and way).
             public int pace, way;
+            /// How fast and where to its last tick took it on its feet (walk.ts
+            /// speed and course).
+            public int speed, course;
         }
 
         /// Somebody else's body (bodies.ts Other): y is its feet, in the
@@ -60,8 +63,8 @@ namespace StaticVoid
         public static Walker Run(Walker w, int mx, int mz, int act, double step, SprintSkills skills, Leg leg)
         {
             const double Most = StaticVoidWalk.SprintMax * StaticVoidWalk.TickSeconds;
-            int pace = w.pace, way = w.way;
-            if (StaticVoidWalk.Skids(w.vy, w.crouch, w.grip, ref pace, ref way, mx, mz, act, step, skills)) return Skid(w, act, pace, way, (act & StaticVoidWalk.Sprint) != 0 && skills != null && (mx != 0 || mz != 0), leg);
+            int pace = w.crouch ? w.pace : w.speed, way = w.crouch ? w.way : w.course;
+            if (StaticVoidWalk.Skids(w.vy, w.grip, pace, act)) return Skid(w, act, pace, way, (act & StaticVoidWalk.Sprint) != 0 && skills != null && (mx != 0 || mz != 0), leg);
             pace = w.pace; way = w.way;
             var asked = (act & StaticVoidWalk.Sprint) != 0 && (mx != 0 || mz != 0);
             var going = asked && skills != null;
@@ -70,18 +73,30 @@ namespace StaticVoid
             var legs = asked && far > Most ? (int)Math.Ceiling(far / Most) : 1;
             var held = w.grip;
             var fell = w.vy != 0;
-            w.pace = w.way = 0;
+            w.pace = w.way = w.speed = w.course = 0;
             var next = leg(w, act, far / legs, mx, mz);
             // Down with Duck held: crouched at once, so that it doesn't count as pressed there.
             if ((act & StaticVoidWalk.Duck) != 0 && fell && next.vy == 0 && next.grip == 0) next.crouch = true;
-            if (!StaticVoidWalk.Sprinted(held, next.grip, next.crouch, mx, mz, act)) return next;
+            if (!StaticVoidWalk.Sprinted(held, next.grip, next.crouch, mx, mz, act)) return Moved(w, next);
             // A sprint never ducks: with Duck held it began in the air, and what it
             // lands on within the tick it doesn't duck off.
             for (int i = 1; i < legs && StaticVoidWalk.Leaping(next.kick) == 0; i++) next = leg(next, (act & ~StaticVoidWalk.Duck) | StaticVoidWalk.Glide, far / legs, mx, mz);
             // How fast it went along a wall is the whole tick's.
             if (legs > 1) StaticVoidWalk.Rate(w.x, w.z, w.ride, w.kick, next.x, next.z, next.vy, ref next.kick, ref next.ride);
+            next = Moved(w, next);
             if (going) { next.pace = pace; next.way = way; }
             return next;
+        }
+
+        // walk.ts moved: how fast and where to a tick really took a walker who is on
+        // their feet on the ground now.
+        static Walker Moved(Walker from, Walker to)
+        {
+            double dx = to.x - from.x, dz = to.z - from.z;
+            if (to.vy != 0 || to.crouch || to.grip != 0 || from.grip != 0 || dx == 0 && dz == 0) return to;
+            to.speed = (int)Math.Floor(Math.Sqrt(dx * dx + dz * dz) / StaticVoidWalk.Step * StaticVoidWalk.Pace + .5);
+            to.course = StaticVoidWalk.Heading(dx, dz);
+            return to;
         }
 
         // walk.ts skid: one tick of sliding along the ground, as fast as pace says.
@@ -94,7 +109,7 @@ namespace StaticVoid
             var legs = Math.Max(1, (int)Math.Ceiling(far / Most));
             var bits = (act & ~StaticVoidWalk.Sprint) | StaticVoidWalk.Skid;
             var from = w;
-            from.pace = from.way = 0;
+            from.pace = from.way = from.speed = from.course = 0;
             var next = leg(from, bits, far / legs, mx, mz);
             for (int i = 1; i < legs && Grounded(next); i++) next = leg(next, (bits & ~StaticVoidWalk.Jump) | StaticVoidWalk.Glide, far / legs, mx, mz);
             if (!Grounded(next))

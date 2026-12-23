@@ -232,18 +232,19 @@ for (const used of [1, 2, 0]) {
   assert.equal(host.motion.length, 1, 'one frame for one transaction')
   assert.deepEqual(floated(host), [['H', used], ['L', 0]]); assert.deepEqual(floated(back), [['H', 0], ['L', 0]], 'nobody else is told')
 }
-// So does how fast it sprints and where to, until it stops.
-const runs = p => p.motion.at(-1).map(r => [r.identity, r.pace, r.way]).sort()
-for (const [pace, way] of [[1_500_000, -90_000], [1_518_750, -90_000], [0, 0]]) {
+// So does how fast it sprints and where to, until it stops, and how fast and where
+// to it really went on its feet, which it does walking too.
+const runs = p => p.motion.at(-1).map(r => [r.identity, r.pace, r.way, r.speed, r.course]).sort()
+for (const [pace, way, speed, course] of [[1_500_000, -90_000, 1_500_244, -90_000], [1_518_750, -90_000, 911_000, 180_000], [0, 0, 1_000_000, 45_000], [500_000, 45_000, 0, 0], [0, 0, 0, 0]]) {
   host.motion.length = back.motion.length = 0
   const key = 'player:' + host.conn.ctx.sender.toHexString(), row = db.motion.identity.find(host.conn.ctx.sender)
   db.rush.key.delete(key)
-  if (pace) db.rush.insert({key, roomId: 'alpha', pace, way, at: micros})
+  if (pace || speed) db.rush.insert({key, roomId: 'alpha', pace, way, at: micros, speed, course})
   db.motion.identity.update({...row, sequence: row.sequence + 1})
   for (const f of [...listeners]) f()
   await settle()
   assert.equal(host.motion.length, 1, 'one frame for one transaction')
-  assert.deepEqual(runs(host), [['H', pace, way], ['L', 0, 0]]); assert.deepEqual(runs(back), [['H', 0, 0], ['L', 0, 0]], 'nobody else is told')
+  assert.deepEqual(runs(host), [['H', pace, way, speed, course], ['L', 0, 0, 0, 0]]); assert.deepEqual(runs(back), [['H', 0, 0, 0, 0], ['L', 0, 0, 0, 0]], 'nobody else is told')
 }
 // An NPC's row says how it moves, in the one frame of the tick, and that it
 // only stands or walks once it does.
@@ -276,7 +277,7 @@ still.conn.disconnect(); await settle()
 // A server from before sprints built up gives one speed.
 const flat = await player('F', 'join', rushes)
 assert.deepEqual(flat.sprint, {rows: [{speed: 6, recovery: 350_000, builds: false, sprint: 0, acceleration: 0, juke: 0, turnRate: 0}]})
-assert(flat.motion.at(-1).every(r => r.pace === 0 && r.way === 0))
+assert(flat.motion.at(-1).every(r => r.pace === 0 && r.way === 0 && r.speed === 0 && r.course === 0))
 flat.conn.disconnect(); await settle()
 // A server from before leaps off a wall still says how to wallrun, and one from
 // before all of these has no such views.
@@ -291,6 +292,6 @@ assert(heavy.motion.at(-1).every(r => r.feathered === 0))
 heavy.conn.disconnect(); await settle()
 const old = await player('O', 'join', newer)
 assert.deepEqual([old.sprint, old.wallrun, old.feather], [undefined, undefined, undefined])
-assert(old.motion.at(-1).every(r => r.wallran === 0 && r.kick === 0 && r.feathered === 0 && r.pace === 0))
+assert(old.motion.at(-1).every(r => r.wallran === 0 && r.kick === 0 && r.feathered === 0 && r.pace === 0 && r.speed === 0))
 assert.deepEqual([...unknown], [], 'every table the adapter reads is in the generated client')
 console.log('combat bridge: a room\'s standing swings, strikes and attacks are initial to whoever joins or comes back, each later one is new once, the sprint, the wallrun, the leap off a wall and feathering are known where there are any, and so is each weapon\'s swing; every table it reads is a generated one')

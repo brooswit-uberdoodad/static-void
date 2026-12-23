@@ -87,13 +87,13 @@ partial class Dispatch
     // cardinal step or a local controller move.
     static void Walk(string label,int yaw,uint sequence=0,int mx=0,int mz=0)
     {
-        int before = walk_count(), steps = moves(), prior = CharacterController.moves;
+        int before = walk_count(), steps = moves(), ticks = step_count(), prior = CharacterController.moves;
         Time.time += .05f;
         Time.deltaTime = .05f;
         player.transform.localEulerAngles = new Vector3(0,yaw,0);
         Call("Update");
         bool send = sequence != 0;
-        Check(label, walk_count()-before == (send ? 1 : 0) && moves() == steps && CharacterController.moves == prior &&
+        Check(label, walk_count()-before == (send ? 1 : 0) && moves() == steps && step_count() == ticks && CharacterController.moves == prior &&
             (!send || (walk_sequence()==sequence && walk_x()==mx && walk_z()==mz)),
             "walks="+(walk_count()-before)+" seq="+walk_sequence()+" m="+walk_x()+","+walk_z());
     }
@@ -271,15 +271,17 @@ partial class Dispatch
             Walk(uri+" diagonal is normalized",yaw:0,sequence:3,mx:707,mz:707);
             Input.horizontal = 0;
             Input.vertical = 0;
-            Walk(uri+" stops mid-cell",yaw:0);
+            // One more tick tells the server that it stands, so that crouch pressed later slides nowhere; then nothing.
+            Step(uri+" stops mid-cell",yaw:0,sequence:4,mx:0,mz:0,act:0);
+            Walk(uri+" and stands without a word",yaw:0);
             Input.vertical = 1;
-            for (uint s = 4; s < 30; s++) Walk(uri+" toward the wall "+s,yaw:270,sequence:s,mx:-1000,mz:0);
+            for (uint s = 5; s < 31; s++) Walk(uri+" toward the wall "+s,yaw:270,sequence:s,mx:-1000,mz:0);
             Check(uri+" stops at the wall face", Math.Abs(Field("x") - (-2.5 + StaticVoidWalk.Radius)) < 1e-3, "x="+Field("x"));
             // A jump (new world, recovery) snaps; a new join renumbers.
-            session.ApplyMotion(Row(session,20,20,29,1));
+            session.ApplyMotion(Row(session,20,20,30,1));
             Call("Follow");
             Check(uri+" jump snaps", Field("x") == 20 && Field("offsetX") == 0, "x="+Field("x"));
-            Walk(uri+" numbering continues after a jump",yaw:0,sequence:30,mx:0,mz:1000);
+            Walk(uri+" numbering continues after a jump",yaw:0,sequence:31,mx:0,mz:1000);
             // A knockdown on this player: the server takes inputs without
             // moving them, so the client drops what it predicted, sends
             // nothing while the key is held, and walks on once it ends. A
@@ -294,13 +296,13 @@ partial class Dispatch
             Check(uri+" knocked down", session.KnockedDown);
             Walk(uri+" knocked down: held keys send nothing",yaw:0);
             Check(uri+" knockdown drops predicted steps", Field("z") == 20 && Field("x") == 20, "z="+Field("z"));
-            session.ApplyMotion(Row(session,20,20,30,1));
+            session.ApplyMotion(Row(session,20,20,31,1));
             Call("Follow");
             Walk(uri+" still knocked down",yaw:0);
             Check(uri+" no pull back during a knockdown", Field("z") == 20, "z="+Field("z"));
             Time.time += .3f;
             Check(uri+" knockdown ends", !session.KnockedDown);
-            Walk(uri+" held keys walk on after a knockdown",yaw:0,sequence:31,mx:0,mz:1000);
+            Walk(uri+" held keys walk on after a knockdown",yaw:0,sequence:32,mx:0,mz:1000);
             session.ApplyMotion(Row(session,0,0,0));
             Walk(uri+" a new join numbers from one",yaw:0,sequence:1,mx:0,mz:1000);
             Edge(uri, session);
@@ -499,13 +501,14 @@ partial class Dispatch
         // Standing still, or crouching, the key does nothing.
         Input.held.Add(KeyCode.LeftShift);
         Input.vertical = 0;
+        // One tick says that the walk is over.
+        Step(uri+" stands with Shift held",yaw:0,sequence:11,mx:0,mz:0,act:0);
         Walk(uri+" standing with Shift held sends nothing",yaw:0);
         Input.vertical = 1;
         Input.held.Add(KeyCode.C);
         player.ResetNetworkInput();
         session.ApplyMotion(Row(session,0,0,0));
-        // The tick it is pressed says how fast the slide begins (StaticVoidWalk.Skids).
-        Step(uri+" crouching wins over it",yaw:0,sequence:1,mx:0,mz:1000,act:StaticVoidWalk.Sprint | StaticVoidWalk.Duck);
+        Step(uri+" crouching wins over it",yaw:0,sequence:1,mx:0,mz:1000,act:StaticVoidWalk.Duck);
         Check(uri+" and is no sprint", !session.Winded && Low());
         Step(uri+" nor asked for from then on",yaw:0,sequence:2,mx:0,mz:1000,act:StaticVoidWalk.Duck);
         Check(uri+" while it is crouched", !session.Winded && Low());
@@ -541,11 +544,11 @@ partial class Dispatch
         });
         Func<uint,StaticVoidMotionFrame> row = sequence => {
             var frame = Row(session,body.x,body.z,sequence,40);
-            frame.rows[1].y = body.y; frame.rows[1].vy = body.vy; frame.rows[1].pace = body.pace; frame.rows[1].way = body.way;
+            frame.rows[1].y = body.y; frame.rows[1].vy = body.vy; frame.rows[1].pace = body.pace; frame.rows[1].way = body.way; frame.rows[1].speed = body.speed; frame.rows[1].course = body.course;
             return frame;
         };
-        Func<bool> same = () => Field("x") == body.x && Field("z") == body.z && Int("pace") == body.pace && Int("way") == body.way;
-        Func<string> both = () => "x="+Field("x")+" z="+Field("z")+" pace="+Int("pace")+" way="+Int("way")+" server x="+body.x+" z="+body.z+" pace="+body.pace+" way="+body.way;
+        Func<bool> same = () => Field("x") == body.x && Field("z") == body.z && Int("pace") == body.pace && Int("way") == body.way && Int("speed") == body.speed && Int("course") == body.course;
+        Func<string> both = () => "x="+Field("x")+" z="+Field("z")+" pace="+Int("pace")+" way="+Int("way")+" speed="+Int("speed")+" course="+Int("course")+" server x="+body.x+" z="+body.z+" pace="+body.pace+" way="+body.way+" speed="+body.speed+" course="+body.course;
         uint s = 0;
         Action begin = () => { body = new StaticVoidBodies.Walker { x = 20 }; s = 0; player.ResetNetworkInput(); session.ApplyMotion(row(0)); Call("Follow"); };
         Action<string,int,int,int,int> run = (label, ticks, yaw, mx, mz) => {
@@ -995,13 +998,13 @@ partial class Dispatch
         uint s = 0;
         Func<StaticVoidMotionFrame> row = () => {
             var frame = Row(session,body.x,body.z,s,60); var at = frame.rows[1];
-            at.y = body.y; at.vy = body.vy; at.crouch = body.crouch; at.grip = body.grip; at.pace = body.pace; at.way = body.way;
+            at.y = body.y; at.vy = body.vy; at.crouch = body.crouch; at.grip = body.grip; at.pace = body.pace; at.way = body.way; at.speed = body.speed; at.course = body.course;
             at.ride = StaticVoidWalk.RideState(body.ride); at.rideWall = StaticVoidWalk.RideWall(body.ride); at.leaps = StaticVoidWalk.RideLeaps(body.ride);
             frame.rows[1] = at;
             return frame;
         };
-        Func<bool> same = () => Field("x") == body.x && Field("z") == body.z && Low() == body.crouch && Int("pace") == body.pace && Int("way") == body.way && Int("ride") == body.ride;
-        Func<string> both = () => "x="+Field("x")+" z="+Field("z")+" low="+Low()+" pace="+Int("pace")+" way="+Int("way")+" ride="+Int("ride")+" server x="+body.x+" z="+body.z+" low="+body.crouch+" pace="+body.pace+" way="+body.way+" ride="+body.ride;
+        Func<bool> same = () => Field("x") == body.x && Field("z") == body.z && Low() == body.crouch && Int("pace") == body.pace && Int("way") == body.way && Int("speed") == body.speed && Int("course") == body.course && Int("ride") == body.ride;
+        Func<string> both = () => "x="+Field("x")+" z="+Field("z")+" low="+Low()+" pace="+Int("pace")+" way="+Int("way")+" speed="+Int("speed")+" course="+Int("course")+" ride="+Int("ride")+" server x="+body.x+" z="+body.z+" low="+body.crouch+" pace="+body.pace+" way="+body.way+" speed="+body.speed+" course="+body.course+" ride="+body.ride;
         Action begin = () => { body = new StaticVoidBodies.Walker { x = 20 }; s = 0; player.ResetNetworkInput(); session.ApplyMotion(row()); Call("Follow"); };
         // Keys: w forward, d right, S Shift, C crouch, J Space held from this tick on.
         Action<string,string,int,int> run = (label, keys, yaw, ticks) => {
@@ -1015,8 +1018,8 @@ partial class Dispatch
             bool sent = true, alike = true; string wrong = "";
             for (int i = 0; i < ticks; i++) {
                 int before = step_count(), walks = walk_count();
-                // At rest with crouch held and no way pressed there is nothing to tell.
-                bool rests = keys == "C" && body.crouch && body.pace == 0;
+                // At rest, crouched or not, with no way pressed there is nothing to tell. One tick more after a walk says that it is over.
+                bool rests = keys == "C" ? body.crouch && body.pace == 0 : keys == "" && !body.crouch && body.pace == 0 && body.speed == 0;
                 Time.time += .05f; Time.deltaTime = .05f;
                 player.transform.localEulerAngles = new Vector3(0,yaw,0);
                 Call("Update");
@@ -1061,8 +1064,35 @@ partial class Dispatch
             run(gait+", on",go,0,3); session.ApplyMotion(late); Call("Follow");
             Check(uri+gait+" its end replays alike", same(), both());
         }
+        // What the last tick did is what goes on, whatever the keys say by the one crouch goes down on: let go, another way, a sprint only now.
+        foreach (string go in new[] { "w", "wS" }) foreach (string now in new[] { "C", "dC", "dSC", "wSC" }) {
+            string what = " "+go+" then "+now;
+            begin(); run(what+", moving",go,0,30);
+            double z = body.z; int speed = body.speed; var late = row();
+            run(what,now,now == "wSC" ? 135 : 0,1);
+            Check(uri+what+" slides on as it went", slides() && body.way == 0 && body.x == 20 && Math.Abs((body.z - z) / StaticVoidWalk.Step * StaticVoidWalk.Pace - speed) < 5000, "from "+z+" at "+speed+" "+both());
+            session.ApplyMotion(late); Call("Follow");
+            Check(uri+what+" replays alike", same(), both());
+            run(what+", on",now,0,3);
+            Check(uri+what+" and on", slides() && body.way == 0 && body.x == 20, both());
+        }
         begin(); run(" standing","C",0,3);
         Check(uri+" crouch standing still slides nowhere", body.crouch && body.pace == 0 && body.z == 0 && body.x == 20, both());
+        foreach (string now in new[] { "wC", "wSC" }) {
+            begin(); run(" setting off "+now,now,0,3);
+            Check(uri+" "+now+" from standing is a crouch", body.crouch && body.pace == 0 && StaticVoidWalk.RideState(body.ride) == 0, both());
+            // Stopped the tick before, it stands: one tick says so, and then nothing.
+            begin(); run(" walks "+now,"w",0,6); run(" stops "+now,"",0,4); run(" then "+now,now,0,3);
+            Check(uri+" "+now+" after a stop is a crouch", body.crouch && body.pace == 0, both());
+        }
+        // Up against the wall at x = -3 it isn't moving, however hard it pushes.
+        foreach (string go in new[] { "w", "wS" }) foreach (string now in new[] { "C", go+"C", "dC" }) {
+            begin(); body = new StaticVoidBodies.Walker { x = 0 }; session.ApplyMotion(row()); Call("Follow");
+            run(" to the wall "+go+now,go,270,30); double x = body.x;
+            Check(uri+" "+go+" is up against it", x < -2 && x > -2.5 && body.speed == 0, both());
+            run(" at the wall "+go+now,now,270,3);
+            Check(uri+" "+go+" then "+now+" at a wall is a crouch", body.crouch && body.pace == 0 && StaticVoidWalk.RideState(body.ride) == 0 && body.x == x, both());
+        }
         Input.held.Clear(); Input.vertical = 1; Input.horizontal = 0;
         session.ApplySprint(new StaticVoidSprintFrame { rows = new[] { new StaticVoidSprintRule { speed = 6, recovery = 350000 } } });
         session.world = world;

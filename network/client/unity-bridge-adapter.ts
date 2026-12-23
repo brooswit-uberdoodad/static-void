@@ -225,7 +225,7 @@ function emitMotion(session: Session) {
       kick: identityText(row.identity) === session.identity ? kicked(session) : 0,
       ...rides('player:' + identityText(row.identity)),
       feathered: identityText(row.identity) === session.identity ? feathered(session) : 0,
-      ...identityText(row.identity) === session.identity ? rushed(session) : { pace: 0, way: 0 },
+      ...identityText(row.identity) === session.identity ? rushed(session) : { pace: 0, way: 0, speed: 0, course: 0 },
     }));
     session.callbacks.onMotion?.({ roomId: session.roomId, rows });
   });
@@ -605,15 +605,15 @@ type SprintRow = { speed: number; recovery: bigint | number };
 type SprintTable = { iter(): Iterable<SprintRow>; onInsert(f: () => void): void; onDelete(f: () => void): void };
 const sprintTable = (session: Session) => (session.connection.db as unknown as { sprintRulesView?: SprintTable }).sprintRulesView;
 // Sprints that build up speed: the player's skills for it, one row or none,
-// and their own pace and way (walk.ts), which go into their motion row
+// and their own pace, way, speed and course (walk.ts), which go into their motion row
 // (emitMotion). A subscription of their own: a server from before them sprints
 // at one speed.
 type RushTable<Row> = { iter(): Iterable<Row>; onInsert(f: () => void): void; onDelete(f: () => void): void };
 const rushTables = (session: Session) => session.connection.db as unknown as {
-  sprintSkillsView?: RushTable<{ sprint: number; acceleration: number; juke: number; turnRate: number }>; mySprint?: RushTable<{ pace: number; way: number }> };
+  sprintSkillsView?: RushTable<{ sprint: number; acceleration: number; juke: number; turnRate: number }>; mySprint?: RushTable<{ pace: number; way: number; speed?: number; course?: number }> };
 function rushed(session: Session) {
   const row = [...rushTables(session).mySprint?.iter() ?? []][0];
-  return { pace: row?.pace ?? 0, way: row?.way ?? 0 };
+  return { pace: row?.pace ?? 0, way: row?.way ?? 0, speed: row?.speed ?? 0, course: row?.course ?? 0 };
 }
 function emitSprint(session: Session) {
   const table = sprintTable(session), skills = [...rushTables(session).sprintSkillsView?.iter() ?? []][0];

@@ -25,8 +25,9 @@ import {type Skills} from './skills';
  * how it stands with a leap off a wall (walk.ts Walljump). ride: whether it runs
  * or slides on a wall, which, and its leaps (walk.ts rideOf). feathered: the
  * ticks it has feathered for, as wallran. pace and way: how fast it sprints, and
- * where to (walk.ts paced). */
-export type Body = {x:number, z:number, y:number, vy:number, crouch:boolean, grip:number, wallran?:number, kick?:number, ride?:number, feathered?:number, pace?:number, way?:number};
+ * where to (walk.ts paced). speed and course: how fast and where to its last
+ * tick took it on its feet (walk.ts moved). */
+export type Body = {x:number, z:number, y:number, vy:number, crouch:boolean, grip:number, wallran?:number, kick?:number, ride?:number, feathered?:number, pace?:number, way?:number, speed?:number, course?:number};
 
 export type Character = {
   /** 'player:HEX', 'npc:KEY', 'ridable:KEY' or 'creature:ROOM': the name attack and hit rows call it by. */

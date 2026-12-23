@@ -646,7 +646,7 @@ namespace StaticVoid
         public static double TurnLoss(double degrees, double juke, double rate) { return degrees / (rate * (1 + Skill(juke)) * TickSeconds); }
         public static double SprintTop(double sprint) { return 2 + Skill(sprint); }
         /// Which way input goes, in thousandths of a degree from +z toward +x.
-        public static int Heading(int mx, int mz) { return (int)Math.Floor(Math.Atan2(mx, mz) * 180000 / Math.PI + .5); }
+        public static int Heading(double mx, double mz) { return (int)Math.Floor(Math.Atan2(mx, mz) * 180000 / Math.PI + .5); }
         /// The shortest way round between two headings, in degrees.
         public static double Turn(int a, int b)
         {
@@ -667,8 +667,8 @@ namespace StaticVoid
             }
             way = next;
         }
-        // Sliding along the ground (walk.ts SLIDE_BRAKE to skids): Duck pressed on
-        // the move goes on that way crouched, as fast as it went, and loses
+        // Sliding along the ground (walk.ts SLIDE_BRAKE to moved): Duck pressed on
+        // the move goes on crouched the way the last tick went, as fast, and loses
         // SlideBrake cells a second of it every second, whatever is asked for or
         // looked at, until Duck is let go, it is at rest or the ground ends.
         public const double SlideBrake = 6;
@@ -682,19 +682,10 @@ namespace StaticVoid
             mx = (int)Math.Floor(Math.Sin(way * Math.PI / 180000) * InputScale + .5);
             mz = (int)Math.Floor(Math.Cos(way * Math.PI / 180000) * InputScale + .5);
         }
-        /// Whether a walker slides along the ground in its next tick, how fast
-        /// (as a pace) and where to: pace and way as it has them, and as they are
-        /// for that tick. step and skills as StaticVoidBodies.Run takes them.
-        public static bool Skids(double vy, bool crouch, int grip, ref int pace, ref int way, int mx, int mz, int act, double step, SprintSkills skills)
-        {
-            if ((act & Duck) == 0 || vy != 0 || grip != 0) return false;
-            if (crouch || (mx == 0 && mz == 0)) return pace > 0;
-            if ((act & Sprint) != 0 && skills != null) { Paced(ref pace, ref way, mx, mz, skills); return true; }
-            var walk = Math.Min(1, Math.Sqrt((double)mx * mx + (double)mz * mz) / InputScale);
-            if (pace == 0) pace = (int)Math.Floor(((act & Sprint) != 0 && step > 0 ? step / Step : walk) * Pace + .5);
-            way = Heading(mx, mz);
-            return true;
-        }
+        /// Whether a walker slides along the ground in its next tick: pace is what
+        /// it slides at already when it is crouched, else how fast its last tick
+        /// really took it on its feet, whatever is asked for in this one.
+        public static bool Skids(double vy, int grip, int pace, int act) { return (act & Duck) != 0 && vy == 0 && grip == 0 && pace > 0; }
 
         /// The most cells a tick may go, walking included: step is the game's
         /// own sprint step, skills what the walker builds up by instead, or null.

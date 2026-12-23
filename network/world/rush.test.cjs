@@ -95,12 +95,12 @@ function run(columns,start,inputs,{skills=PLAYERS,turnRate,step=0,solid=none,oth
   }
   for (const o of others??[]) lines.push(['o',o.x,o.z,o.y,o.height,o.base??'open'].join(' '))
   let w={x:0,z:0,y:0,vy:0,crouch:false,grip:0,...start}
-  const say=w=>[w.x,w.z,w.y,w.vy,w.crouch?1:0,w.grip??0,w.wallran??0,w.kick??0,w.ride??0,w.pace??0,w.way??0].join(' ')
+  const say=w=>[w.x,w.z,w.y,w.vy,w.crouch?1:0,w.grip??0,w.wallran??0,w.kick??0,w.ride??0,w.pace??0,w.way??0,w.feathered??0,w.speed??0,w.course??0].join(' ')
   lines.push('w '+say(w))
   const path=[]
   for (const [mx,mz,bits] of inputs) {
     const was=w; let legs=0
-    w=walk.run(was,mx,mz,bits,{step,skills,turnRate},(from,act,far)=>{
+    w=walk.run(was,mx,mz,bits,{step,skills,turnRate},(from,act,far,mx,mz)=>{
       legs++
       const one=(mx,mz,act)=>move(from,mx,mz,act,solid,columns,hands,far,slopes?.at,wallrun)
       return others?bodies.among(from,mx,mz,act,one,others,columns,far,0):one(mx,mz,act)
@@ -197,7 +197,7 @@ const wayTo=(dx,dz)=>{ const n=Math.hypot(dx,dz); return [Math.round(dx/n*1000),
     assert.deepEqual(p.map(times),[3,0,0,1.5],'ended by '+stop); assert.equal(p[1].way??0,0)
   }
   // Ducked, it goes on as a slide (skid.test.cjs) that slows by itself, and is over with that.
-  { const p=run(open,top,[EAST,[1000,0,SPRINT|DUCK],[1000,0,0],EAST]); assert.deepEqual(p.map(times),[3,2.925,0,1.5]); assert.ok(p[1].crouch&&!p[1].ran&&!p[2].crouch) }
+  { const p=run(open,top,[EAST,[1000,0,SPRINT|DUCK],[1000,0,0],EAST]); assert.equal(p[1].pace,p[0].speed-.075*PACE); assert.ok(near(times(p[1]),2.925,1e-3)); assert.deepEqual([0,2,3].map(i=>times(p[i])),[3,0,1.5]); assert.ok(p[1].crouch&&!p[1].ran&&!p[2].crouch) }
   const ledge=x=>({base:0,spans:x>=2?[{lo:0,hi:3}]:[]}), ladder=x=>({base:0,spans:x===2?[{lo:0,hi:5,climb:15}]:[]})
   for (const columns of [ledge,ladder]) {
     const inputs=held=>[[1000,0,JUMP|HOLD|held],...repeat(60,[1000,0,HOLD|held])], from={x:1.5-RADIUS,...top}
@@ -441,12 +441,13 @@ const paceOf=c=>(r.rush(c)?.pace??0)/PACE
   // 3. What ends it.
   const off=()=>{ E.set({x:-9,z:-9}); T.set({x:-6,z:6}); A.set(start); for (let i=0; i<4; i++) { r.tick(); A.walk(...EAST) } assert.ok(paceOf(A)>1.5) }
   const starts=why=>{ r.tick(); A.walk(...EAST); assert.equal(paceOf(A),1.5,'starts over '+why) }
-  for (const [stop,why] of [[[1000,0,0],'let go'],[[0,0,SPRINT],'standing']]) {
-    off(); r.tick(); A.walk(...stop); assert.equal(r.rush(A),undefined,why); assert.deepEqual(A.sees(),[]); starts(why)
-  }
+  // Walking on, what is kept is how fast and where to its feet took it, for a slide to go on with; standing, nothing.
+  const walks=why=>{ const row=r.rush(A); assert.ok(row.pace===0&&row.way===0&&near(row.speed/PACE,1,.01)&&row.course===90000,why); assert.deepEqual(A.sees().map(({pace,way,speed,course})=>[pace,way,speed,course]),[[0,0,row.speed,row.course]],why) }
+  off(); r.tick(); A.walk(1000,0,0); walks('let go'); starts('let go')
+  off(); r.tick(); A.walk(0,0,SPRINT); assert.equal(r.rush(A),undefined,'standing'); assert.deepEqual(A.sees(),[]); starts('standing')
   // Crouched it slides on, slower by the tick, and is told so too (skid.test.cjs); letting go of both ends it.
   off(); const was=paceOf(A); r.tick(); A.walk(1000,0,SPRINT|DUCK); assert.ok(paceOf(A)>1&&paceOf(A)<was&&A.body().crouch,'sliding'); assert.equal(A.sees()[0].pace,r.rush(A).pace)
-  r.tick(); A.walk(1000,0,0); assert.equal(r.rush(A),undefined,'stood up'); starts('after a slide')
+  r.tick(); A.walk(1000,0,0); walks('stood up'); starts('after a slide')
   off(); r.down(A); assert.equal(r.rush(A),undefined,'a knockdown'); A.set(start); starts('after a knockdown')
   // Input that comes late goes on; none for half a second is a stop.
   off(); const before=paceOf(A); for (let i=0; i<9; i++) r.tick(); A.walk(...EAST); assert.ok(paceOf(A)>before,'a late tick goes on')
@@ -500,7 +501,7 @@ const paceOf=c=>(r.rush(c)?.pace??0)/PACE
   const flat=room(build('flat',`export const sprint = {speed:6, recoveryMicros:${RECOVERY}n}; export const skills = {sprint:5};`))
   assert.deepEqual(flat.api.sprintSkillsView(flat.tabs.A),[])
   flat.A.set(start); for (let i=0; i<10; i++) { const x=flat.A.body().x; flat.tick(); flat.A.walk(...EAST); assert.ok(near(flat.A.body().x-x,.3)) }
-  assert.equal([...flat.db.rush.iter()].length,0)
+  assert.ok([...flat.db.rush.iter()].every(r=>r.pace===0&&r.way===0))
   // 5. What may not be.
   for (const [rules,camps,why] of [['export const skills = {sprint:-1};',{},/a player skills\.sprint/],['export const skills = {juke:NaN};',{},/a player skills\.juke/],
     ['export const skills = {acceleration:11};',{},/a player skills\.acceleration/],['export const skills = {spint:1} as {};',{},/no skill spint/],

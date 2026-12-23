@@ -70,7 +70,7 @@ function run(columns, start, inputs, {solid = none, hands = true, speed = 6, wal
       : 'sp ' + [x, z, s.lo, s.hi].join(' ') + (s.climb ? ' ' + s.climb : ''))
   }
   let w = {y: 0, vy: 0, crouch: false, grip: 0, ...start}
-  const row = w => [w.x, w.z, w.y, w.vy, w.crouch ? 1 : 0, w.grip ?? 0, w.wallran ?? 0, w.kick ?? 0, w.ride ?? 0, w.pace ?? 0, w.way ?? 0].join(' ')
+  const row = w => [w.x, w.z, w.y, w.vy, w.crouch ? 1 : 0, w.grip ?? 0, w.wallran ?? 0, w.kick ?? 0, w.ride ?? 0, w.pace ?? 0, w.way ?? 0, w.feathered ?? 0, w.speed ?? 0, w.course ?? 0].join(' ')
   lines.push('w ' + row(w))
   const track = [w]
   inputs.forEach(([mx, mz, act = 0], i) => {

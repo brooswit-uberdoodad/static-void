@@ -331,7 +331,8 @@ chunks loaded around the room's players.
   `rush`; view `sprint_rules` gives every client the speed (the one it starts
   at, where it builds up) and the recovery, or no row in a game without the
   hook, where act 8 walks. `sprint_skills` adds the player's three skills and
-  `turnRate` where it builds up, and `my_sprint` a player's own speed and way. A
+  `turnRate` where it builds up, and `my_sprint` a player's own speed and way,
+  and those of their last tick on their feet (the ground slide below). A
   client from before those two predicts one speed and is corrected; a server
   from before them gives one speed. `sprint.test.cjs` and `rush.test.cjs` cover
   it, and `WalkParity` runs their cases through `StaticVoidWalk` and
@@ -914,17 +915,23 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   on the move doesn't stop them. Crouched, they slide on the way they were going,
   as fast as they were, walking or sprinting, and lose 6 cells/s of it every
   second (`SLIDE_BRAKE`): 1.4 cells off a walk, 12 off a player's fastest sprint
-  of 12 cells/s. Nothing they press or look at turns it, speeds it up or holds it
-  up. Letting go of crouch ends it, on their feet where there is room, and so
-  does coming to rest: with the key still held they are crouched like anybody
-  else. A wall ahead ends it at once, one along the way takes the speed that is
-  lost on it, and at an edge they let themselves down into the hang with free
-  hands, or go off it. Pressed standing still, or still held from the air, crouch
-  only crouches. It is the same tick for players, NPCs and the client's
-  prediction (`run`), needs no new row (its speed and way are kept as a sprint's
-  are, in `rush` and `my_sprint`), and everybody sees and hears it by `ride` 3. It is no
-  sprint: attacks wait for the recovery of the sprint before it and no longer. A
-  knockdown ends it. `skid.test.cjs` checks it.
+  of 12 cells/s. How they were going is what their last tick really did
+  (`moved`), not what is asked for as crouch is pressed. With the other keys let
+  go of or changed on that very tick they slide on all the same; along a wall
+  they go on along it; and whoever got nowhere against one, stands, or sets off
+  only on that tick just crouches. Nothing they press or look at turns it, speeds
+  it up or holds it up. Letting go of crouch ends it, on their feet where there is
+  room, and so does coming to rest: with the key still held they are crouched like
+  anybody else. A wall ahead ends it at once, one along the way takes the speed
+  that is lost on it, and at an edge they let themselves down into the hang with
+  free hands, or go off it. Still held from the air, crouch only crouches. It is
+  the same tick for players, NPCs and the client's prediction (`run`). Its speed
+  and way are kept as a sprint's are, in `rush` and `my_sprint`, and so are those
+  of the last tick on their feet, as `speed` and `course` there: whoever walks or
+  sprints has a row, and a client that stops sends one tick more to say so.
+  Everybody sees and hears a slide by `ride` 3. It is no sprint: attacks wait for
+  the recovery of the sprint before it and no longer. A knockdown ends it.
+  `skid.test.cjs` checks it.
 * Edges (`walk.ts` `STEP_OFF`): walking or sprinting goes over an edge when the
   next surface is one cube below the feet or less, exactly one included, and
   stops at the edge for anything deeper. It is the real height between the two

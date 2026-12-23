@@ -65,7 +65,7 @@ function run(columns, start, inputs, {hands = true, speed = 6, others} = {}) {
   }
   for (const o of others ?? []) lines.push(['o', o.x, o.z, o.y, o.height, 'open'].join(' '))
   let w = {z: 0, y: 0, vy: 0, crouch: false, grip: 0, ...start}
-  const row = w => [w.x, w.z, w.y, w.vy, w.crouch ? 1 : 0, w.grip ?? 0, w.wallran ?? 0, w.kick ?? 0, w.ride ?? 0, w.pace ?? 0, w.way ?? 0, w.feathered ?? 0].join(' ')
+  const row = w => [w.x, w.z, w.y, w.vy, w.crouch ? 1 : 0, w.grip ?? 0, w.wallran ?? 0, w.kick ?? 0, w.ride ?? 0, w.pace ?? 0, w.way ?? 0, w.feathered ?? 0, w.speed ?? 0, w.course ?? 0].join(' ')
   lines.push('w ' + row(w))
   const track = [w]
   for (const [mx, mz, act = 0] of inputs) {
@@ -121,6 +121,8 @@ assert.deepEqual([walk.validAct(DUCK), walk.validAct(HELD), walk.validAct(DUCK |
     ['both up a wall', wall, {x: EAST}, [[0, 0, JUMP | HOLD | SPRINT], ...repeat(60, [0, 0, HOLD | SPRINT])]],
     ['leaps off a wall', wide, {x: 6 - .5 - RADIUS, y: 12, vy: -1}, [...repeat(5, [0, 0, SPRINT]), [-1000, 0, SPRINT | JUMP], ...repeat(39, [-1000, 0]), ...repeat(20, [-1000, 0, SPRINT])]],
     ['leaps up between two', shaft, {x: EAST, y: 5, vy: -1}, Array.from({length: 40}, (_, i) => i % 8 < 5 ? [0, 0, SPRINT] : [0, 300, i % 8 > 5 ? 0 : SPRINT | JUMP])]]
+  // How fast it went on its feet is what a slide would go on with: crouched it has none.
+  const onFeet = ({speed, course, ...w}) => w
   let ticks = 0
   const did = {feathered: 0, wallran: 0, kick: 0}
   for (const [what, columns, start, inputs] of ways) {
@@ -129,7 +131,7 @@ assert.deepEqual([walk.validAct(DUCK), walk.validAct(HELD), walk.validAct(DUCK |
     const held = sound(columns, run(columns, start, low), what + ' with crouch held')
     const lands = plain.findIndex((w, i) => i > from && w.vy === 0), last = lands < 0 ? plain.length - 1 : lands
     assert.ok(last - from > 4, what + ' lasts')
-    for (let i = 0; i <= last; i++) { assert.deepEqual(held[i], i === lands ? {...plain[i], crouch: true} : plain[i], `${what} at tick ${i}`) }
+    for (let i = 0; i <= last; i++) { assert.deepEqual(held[i], i === lands ? {...onFeet(plain[i]), crouch: true} : plain[i], `${what} at tick ${i}`) }
     // Down, it stays crouched: held since the air the key is no press on the ground, so it doesn't slide.
     if (lands >= 0 && lands < inputs.length) assert.ok(held[lands + 1].crouch && held[lands + 1].vy === 0 && !held[lands + 1].pace, what + ' lands crouched')
     ticks += last - from

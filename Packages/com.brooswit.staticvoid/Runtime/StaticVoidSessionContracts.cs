@@ -72,6 +72,10 @@ namespace StaticVoid
         /// and where to, in thousandths of a degree, while it builds up speed
         /// (walk.ts pace and way), told the same way. 0 when it isn't.
         public int pace, way;
+        /// How fast and where to its last tick took it on its feet, in the same
+        /// units (walk.ts speed and course), told the same way: what a slide
+        /// along the ground goes on with. 0 when it stood.
+        public int speed, course;
     }
 
     [Serializable]
