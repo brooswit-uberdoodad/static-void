@@ -116,9 +116,11 @@ const side = (s: number, turns: number) => (s + 3 * turns) & 3;
 export function checkTower(name: string, set: Tileset, width: number, depth: number, storeys: number,
                            shapeOf: ShapeOf): void {
   const fail = (why: string) => { throw new RangeError('Tower ' + name + ': ' + why); };
-  if (![width, depth].every(n => Number.isInteger(n) && n >= 2 && n <= 8)) fail('size must be 2..8 tiles');
-  if (!Number.isInteger(storeys) || storeys < 2 || storeys > 8) fail('storeys must be 2..8');
-  if (set.storeyHeight === undefined || !set.stairs || set.floor === undefined) fail('needs a tower tileset');
+  if (![width, depth].every(n => Number.isInteger(n) && n >= 1 && n <= 8)) fail('size must be 1..8 tiles');
+  if (!Number.isInteger(storeys) || storeys < 1 || storeys > 8) fail('storeys must be 1..8');
+  if (set.storeyHeight === undefined || set.floor === undefined) fail('needs a tower tileset');
+  if (storeys > 1 && !set.stairs) fail('needs stairs in its tileset to have more than one storey');
+  if (storeys > 1 && Math.min(width, depth) < 2) fail('size must be 2..8 tiles for more than one storey');
   if (shapeOf(set.floor!)?.shape !== 'floor') fail('the floor object must have shape floor');
   for (const v of variants(set)) for (const o of v.payload.objects) {
     const s = shapeOf(o.id);
@@ -196,7 +198,8 @@ export function towerLayout(set: Tileset, width: number, depth: number, storeys:
                             shapeOf: ShapeOf, attempts = 24): Tower | undefined {
   const size = set.tileSize, height = set.storeyHeight!;
   const all = variants(set);
-  const {foot, head} = set.stairs!;
+  // Without stairs there is one storey, and neither is asked for.
+  const {foot, head} = set.stairs ?? {foot: '', head: ''};
   const key = (name: string, turns: number) => all.find(t => t.payload.name === name && t.payload.turns === turns)!.key;
   const door = (mix(seed, width, depth, 0x44) >>> 0) % width;
   const w = width * size, d = depth * size;

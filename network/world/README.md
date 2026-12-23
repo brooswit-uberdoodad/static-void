@@ -1119,7 +1119,9 @@ where you arrive. That guarantees a walking route from the entrance to the top.
 * The tower's tileset adds `storeyHeight` (cubes per storey), `floor` (the
   catalog object laid as a slab under every storey's open cells, the ground
   storey's too, where its top is level with the ground),
-  `stairs: {foot, head}` and a `legend`. A tile may be drawn as `rows`
+  `stairs: {foot, head}` (a tileset without them is for towers of one storey:
+  a tent, a hut, a low ruin) and a `legend`. A tower is 1 to 8 tiles a side, and at
+  least 2 with a second storey. A tile may be drawn as `rows`
   (north row first), one character per cell: a legend entry names an object
   and its height `y` in the storey (`{"id":603,"y":1}`), `{"void":true}` leaves
   the cell open with no floor (a stairwell), and `.` is open floor. `"tall":4`

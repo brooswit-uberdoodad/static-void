@@ -215,7 +215,7 @@ for (const [roomId, index] of uses) {
   const {compile} = require(second.out + '/check/pack.js'), {catalog} = require(second.out + '/check/catalog.js')
   const defs = new Map(catalog.definitions.map(d => [d.id, d]))
   const solid = id => { const d = defs.get(id); return !!d && !d.shape && d.solidHeight > 0 } // as survey.ts tells it
-  const shapeOf = id => { const d = defs.get(id); return d?.shape ? {shape: d.shape, height: d.shape === 'block' ? d.height : 1} : undefined }
+  const shapeOf = id => { const d = defs.get(id); return d?.shape ? {shape: d.shape, height: d.shape === 'block' ? d.height : 1, climb: d.climb, ledge: d.ledge, beam: d.beam} : undefined }
   const check = edit => { const p = clone(pack); edit(p); return compile(p, id => defs.has(id), shapeOf, solid) }
   check(() => {})
   assert.throws(() => check(p => { p.formerSeeds = [] }), RangeError)

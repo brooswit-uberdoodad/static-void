@@ -664,7 +664,12 @@ namespace StaticVoid
             return Math.Max(Step, skills != null ? Step * SprintTop(skills.Sprint) : step);
         }
 
-        public static bool ValidAct(int act) { return act >= 0 && (act & ~(Jump | Duck | Hold | Sprint | Away)) == 0; }
+        /// Valid act bits: it looks one way at most (walk.ts validAct).
+        public static bool ValidAct(int act)
+        {
+            var looks = act & (Away | Plus | Minus);
+            return act >= 0 && (act & ~(Jump | Duck | Hold | Sprint | Away | Plus | Minus)) == 0 && (looks & (looks - 1)) == 0;
+        }
 
         // walk.ts around: floor, ceiling and hit over a footprint, in the
         // frame of the centre's column.
