@@ -1809,7 +1809,9 @@ row, so a placed block sends one short row), `stumps_in_my_window`,
 `towns_in_my_room` (each town's gold and wood, people and open work) and
 `stores_in_my_room` (the rest of its stock, a row a resource, where towns have
 townsfolk: `StaticVoidTown.stone`, `ore`, `metal`, `gems` and `food`, and
-`warMetal` and so on for what is put by for those in arms). The bridge passes
+`warMetal` and so on for what is put by for those in arms). That last one is
+subscribed on its own: a server without it still sends the rest, and the towns
+are not `stocked`. The bridge passes
 them on with `onTowns`, a blueprint once and then only the sections that change.
 In Unity, `TownBlocks` keeps the blocks and gives the walking code the same
 columns the server has, `StreamedTowns` draws them, and

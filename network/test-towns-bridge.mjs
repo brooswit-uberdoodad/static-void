@@ -44,18 +44,19 @@ for (const t of generated) assert.equal(typeof api[t.property], 'function', 'the
 
 globalThis.location = {protocol: 'https:', host: 'fixture.invalid', pathname: '/fixture'}
 const listeners = new Set(), subscriptions = []
-const changed = () => { for (const f of [...listeners]) f() }
+const changed = () => { for (const f of new Set([...listeners].flatMap(ears => [...ears]))) f() }
 const ids = {}
 const identity = name => ids[name] ??= {name, isEqual(o) { return o === this }, toHexString() { return name }}
 let clock = 1_000_000n
 
-function connection(name) {
+// lacks: views the server hasn't got, though the page was built with them: one that asks for any gets nothing of what it asks for with it.
+function connection(name, lacks) {
   const ctx = client(identity(name))
   let connected = true, closed
-  const table = view => ({
-    iter: () => (connected && view ? view(ctx) : [])[Symbol.iterator](),
-    onInsert: f => listeners.add(f), onDelete: f => listeners.add(f), onUpdate: f => listeners.add(f),
-    removeOnInsert: f => listeners.delete(f), removeOnDelete: f => listeners.delete(f), removeOnUpdate: f => listeners.delete(f),
+  const table = (view, ears = new Set()) => ({
+    ears, iter: () => (connected && view ? view(ctx) : [])[Symbol.iterator](),
+    ...Object.fromEntries(['Insert', 'Delete', 'Update'].flatMap(on => [
+      ['on' + on, f => { ears.add(f); listeners.add(ears) }], ['removeOn' + on, f => { ears.delete(f) }]])),
   })
   const reducers = {joinRoom(args) {
     ctx.timestamp.microsSinceUnixEpoch = clock
@@ -65,13 +66,14 @@ function connection(name) {
   }}
   const conn = {
     ctx, reducers,
-    db: Object.fromEntries(generated.filter(t => /_in_my_room$|_in_my_window$|^my_|^distant_works$/.test(t.name)).map(t => [t.property, table(api[t.property])])),
+    db: Object.fromEntries(generated.filter(t => /_in_my_room$|_in_my_window$|^my_|^distant_works$/.test(t.name)).map(t => [t.property, table(lacks.includes(t.name) ? undefined : api[t.property])])),
     subscriptionBuilder() {
-      let applied, ended = false
-      const b = {onApplied(f) { applied = f; return b }, onError() { return b },
+      let applied, failed, ended = false
+      const b = {onApplied(f) { applied = f; return b }, onError(f) { failed = f; return b },
         subscribe(sql) {
-          subscriptions.push({name, sql: [sql].flat()})
-          queueMicrotask(() => { if (connected) applied?.() })
+          const no = lacks.find(view => [sql].flat().some(q => q.endsWith(' ' + view)))
+          subscriptions.push({name, sql: [sql].flat(), refused: !!no})
+          queueMicrotask(() => { if (!connected) return; if (no) { ended = true; failed?.({event: new Error('no such table: ' + no)}) } else applied?.() })
           return {unsubscribe() { ended = true }, isEnded: () => ended}
         }}
       return b
@@ -95,8 +97,8 @@ function run(seconds) {
   }
 }
 
-async function player(name, onlineAction, towns = true) {
-  const {conn, builder} = connection(name)
+async function player(name, onlineAction, {towns = true, lacks = []} = {}) {
+  const {conn, builder} = connection(name, lacks)
   const bridge = make({builder: () => builder})
   const page = {conn, bridge, errors: [], frames: 0, blueprints: 0, sections: 0, most: 0, works: new Map(), stumps: [], towns: [], far: new Map(), pictures: 0, widest: 0}
   const options = {gameObject: name, database: 'fixture', uri: 'wss://other.invalid', onlineAction,
@@ -129,7 +131,7 @@ async function player(name, onlineAction, towns = true) {
   await settle()
   return page
 }
-function same(page, why) {
+function same(page, why, stocked = true) {
   const {ctx} = page.conn, works = api.worksInMyWindow(ctx), masonry = api.masonryInMyWindow(ctx)
   assert.deepEqual([...page.works.keys()].sort(), works.map(w => w.key).sort(), why)
   for (const w of works) assert.deepEqual([JSON.parse(page.works.get(w.key).blocks), page.works.get(w.key).full], [JSON.parse(w.blocks), w.full], why)
@@ -137,7 +139,8 @@ function same(page, why) {
     masonry.map(m => m.key + '=' + m.state).sort(), why)
   assert.deepEqual(page.stumps, api.stumpsInMyWindow(ctx).map(({object, x, z, base}) => ({object, x, z, base})), why)
   assert.deepEqual(page.towns.map(t => [t.name, t.gold, t.wood, t.missing]), api.townsInMyRoom(ctx).map(t => [t.name, t.gold, t.wood, t.missing]), why)
-  assert.deepEqual(page.towns.flatMap(t => OTHERS.map(r => [t.key, r, t[r], t['war' + r[0].toUpperCase() + r.slice(1)]])), api.storesInMyRoom(ctx).map(s => [s.town, s.resource, s.amount, s.war]), why)
+  assert(page.towns.every(t => !!t.stocked === stocked), why)
+  assert.deepEqual(page.towns.filter(t => t.stocked).flatMap(t => OTHERS.map(r => [t.key, r, t[r], t['war' + r[0].toUpperCase() + r.slice(1)]])), (stocked ? api.storesInMyRoom(ctx) : []).map(s => [s.town, s.resource, s.amount, s.war]), why)
   assert.deepEqual(page.towns.map(t => ({town: t.name, score: t.score, least: t.least, most: t.most})), api.myReputation(ctx), why)
   assert.deepEqual([...page.far].sort(), api.distantWorks(ctx).map(w => [w.key, JSON.stringify(JSON.parse(w.payload))]).sort(), why + ', from afar')
 }
@@ -186,14 +189,32 @@ db.reputation.insert({key: 'alpha/tide/player:A', roomId: 'alpha', faction: 'tid
 changed(); await settle(); same(ann, 'after a killing'); same(bob, 'seen by another')
 assert.deepEqual([ann, bob].map(p => p.towns.map(t => t.score)), [[-40, 20], [0, 0]], 'the killer\'s scores, not the other\'s')
 
-const plain = await player('P', 'join', false)
+const plain = await player('P', 'join', {towns: false})
 assert(!subscriptions.some(s => s.name === 'P' && s.sql.some(q => q.includes('works'))), 'no town subscription without onTowns or onDistantWorks')
 assert.deepEqual([ann.errors, bob.errors, plain.errors], [[], [], []])
+
+// A page built with the view of their stock, on a server that hasn't got it: the towns, their blocks and the
+// scores come as ever, and of their stock it is told nothing, not that there is none.
+const old = await player('O', 'join', {lacks: ['stores_in_my_room']})
+assert.equal(typeof old.conn.db.storesInMyRoom?.iter, 'function', 'it has a table for it all the same')
+assert.deepEqual(subscriptions.filter(s => s.name === 'O' && s.refused).map(s => s.sql), [['SELECT * FROM stores_in_my_room']], 'only that is refused')
+place(old); changed(); await settle(); same(old, 'on an older server', false)
+assert(old.works.size > 1 && old.sections > 0 && old.towns.length === 2, 'the towns and their blocks are there')
+assert(old.towns.every(t => OTHERS.every(r => !(r in t))), 'nothing said of their stock')
+const seen = old.sections
+for (let i = 0; i < 30 && old.sections === seen; i++) { run(10); changed(); await settle(); same(old, 'while they build, on an older server', false); same(bob, 'and on this one') }
+assert(old.sections > seen, 'and go on being built')
+assert.deepEqual(old.errors, [], 'no error, and still there')
+old.bridge.disconnect('O'); changed(); await settle()
+const ears = p => ['worksInMyWindow', 'masonryInMyWindow', 'stumpsInMyWindow', 'townsInMyRoom', 'myReputation', 'storesInMyRoom'].map(t => p.conn.db[t].ears.size)
+assert.deepEqual(ears(old), [0, 0, 0, 0, 0, 0], 'nobody is left listening')
+assert(ears(ann).every(n => n === 1), 'one ear for each')
 
 const last = ann.frames, lastPictures = ann.pictures
 ann.bridge.disconnect('A'); run(5); changed(); await settle()
 assert.deepEqual([ann.frames, ann.pictures], [last, lastPictures], 'silent after leaving')
+assert.deepEqual(ears(ann), [0, 0, 0, 0, 0, 0], 'and nobody listening, to their stock either')
 rmSync(out, {recursive: true, force: true})
 console.log('towns bridge: ' + ann.blueprints + ' blueprints once each and ' + ann.sections + ' sections in ' + ann.frames + ' frames, the largest ' +
-  Math.round(ann.most / 1000) + ' KB; ' + ann.pictures + ' pictures of ' + ann.far.size + ' works from afar, ' + ann.widest + ' bytes at most in a frame; two pages agree with the server')
+  Math.round(ann.most / 1000) + ' KB; ' + ann.pictures + ' pictures of ' + ann.far.size + ' works from afar, ' + ann.widest + ' bytes at most in a frame; two pages agree with the server, and one on a server without their stock')
 process.exit(0)
