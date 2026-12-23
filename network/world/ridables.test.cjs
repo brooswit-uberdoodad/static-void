@@ -168,6 +168,28 @@ for (const [id, kind, rider] of [[1, steed, 3], [0, engine, 0]]) {
   const [stood, bare] = [ridable(id).health, me(A).health]; hit('ridable:alpha/placed/' + id, 3); assert.deepEqual([ridable(id).health, me(A).health], [stood - 3, bare])
 }
 
+// ---- Twenty hits of 1 lose 20 between the two, each its share, however small ----
+// Health is whole, so what a hit owes the rider carries over to the next one: 5%
+// of 1 is not rounded away. Each is one reaction at most, and never the ridable's own.
+for (const [id, rider, its] of [[1, 15, 5], [0, 1, 19]]) {
+  vets(A); db.ridable.key.update({...ridable(id), health: 40, owed: FIRST_OWED}); board(a, id)
+  const seq = () => [db.hitState.key.find(key(A))?.seq ?? 0, db.hitState.key.find('ridable:alpha/placed/' + id)?.seq ?? 0]
+  const [felt, start] = [seq(), clock]; let reactions = 0
+  for (let i = 0; i < 20; i++) {
+    const [was, both] = [seq()[0], me(A).health + ridable(id).health]
+    hit(key(A), 1); assert.equal(both - me(A).health - ridable(id).health, 1, 'one hit, one point')
+    assert(seq()[0] - was <= 1, 'and one reaction at most'); reactions += seq()[0] - was
+    if (seat(A) !== 'alpha/placed/' + id) assert.fail('light hits throw nobody')
+  }
+  assert.deepEqual([40 - me(A).health, 40 - ridable(id).health], [rider, its], 'twenty 1-point hits')
+  assert.equal(seq()[1], felt[1], 'the ridable has no second reaction'); assert(reactions <= rider, 'and a hit it all took is not felt by the rider'); assert.equal(clock, start)
+  // Off it or thrown from it, it stays theirs; only their death lets it go.
+  api.inside.getOff ? api.inside.getOff(a, characterOf(a, key(A)), true) : act(a, 'dismountIntent')
+  assert.equal(seat(A), undefined); assert.equal(ridable(id).keeper, key(A), 'thrown, it is still theirs'); run(0.2); assert.equal(ridable(id).keeper, key(A))
+  put(B, ridable(id).x + 1, ridable(id).z); act(b, 'mountIntent', {ridable: 'alpha/placed/' + id}); assert.equal(seat(B), undefined, 'and nobody else\'s')
+  put(B, ridable(0).x + 9, ridable(0).z)
+}
+
 // ---- Either may fall, and the other stays ----
 vets(A); board(a, 1); db.ridable.key.update({...ridable(1), health: 1, owed: FIRST_OWED})
 assert.equal(hit(key(A), 8), 'hit'); assert.equal(ridable(1).health, 0); assert.equal(seat(A), undefined); assert.equal(me(A).health, 34); sound()

@@ -116,7 +116,7 @@ module.exports = function testModule(out, tables) {
   new Function('require','exports',rulesJs)(id=>{throw Error('rules.ts imports '+id)},rules)
   // What the module doesn't export, because only reducers and views may be:
   // the character path itself, for the tests that give an NPC an intent.
-  const inside=/\bfunction perform\(/.test(js)?'\nexports.inside={perform,characterOf,sceneOf,...typeof hitCharacter==="function"?{hitCharacter}:{},...typeof delay==="function"?{delay}:{},...typeof people==="object"?{people,dropNpc}:{}}':''
+  const inside=/\bfunction perform\(/.test(js)?'\nexports.inside={perform,characterOf,sceneOf,...typeof hitCharacter==="function"?{hitCharacter}:{},...typeof getOff==="function"?{getOff}:{},...typeof delay==="function"?{delay}:{},...typeof people==="object"?{people,dropNpc}:{}}':''
   // The rest as the test compiled them, or, those it didn't, transpiled here.
   const loaded=new Map()
   const load=id=>{
