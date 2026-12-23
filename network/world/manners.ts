@@ -96,6 +96,8 @@ export function dread(threats: readonly Spot[], from: Spot): (x: number, z: numb
   const near = Math.min(WARY, offFrom(threats, from) - 0.5);
   return (x, z) => { const d = offFrom(threats, {x, z}); return d < near ? Infinity : d < WARY * 2 ? (WARY * 2 - d) * 2 : 0; };
 }
+/** Whether what is left of a way from here takes nobody nearer to them than they are. */
+export const heeds = (path: readonly Spot[], leg: number, threats: readonly Spot[], from: Spot): boolean => path.slice(leg).every(l => offFrom(threats, l) >= offFrom(threats, from) - 0.75);
 /** The way out of danger for whoever can't face it, a person or an animal: to the nearest place `clear` cells off
  * every threat, by a way past none of them; or, where there is no such place in reach, to the one there is that is
  * farthest from them. [] for right here, undefined only for somebody who can't take a step. will: what else a place has to be. */

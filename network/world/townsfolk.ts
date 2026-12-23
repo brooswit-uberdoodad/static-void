@@ -53,7 +53,7 @@ import {RESOURCES, covers, least, less, most as greatest, parts, plus, stock, to
 import {outlooks, packBlocks, refit, unpackBlocks, workReach, Fabric, SECTION} from './masonry';
 import {Support, type Piece} from './support';
 import {CLEAR, type Other} from './bodies';
-import {WARY, clearOf, dread, nearest, offFrom, onLadder, refuge, skirt, through} from './manners';
+import {WARY, clearOf, dread, heeds, nearest, offFrom, onLadder, refuge, skirt, through} from './manners';
 import {hung, there as holdAt} from './handholds';
 import {FAR, fly, keysOf, settled, Trials, type Course, type Keys, type Leaper} from './leaps';
 import {mix} from './terrain';
@@ -63,7 +63,7 @@ import {LOT, OUT, baseOf, besideOf, centreOf, chooseLot, chooseOutpost, groundAt
 import {ranged, type Post, type Want} from './outposts';
 import {ranked} from './repute';
 import {along, atWar, blockOf, built, landOf, saddled, studied, wallWatch, weighty, type BuiltRide, type CalledUnit, type Raised, type Study, type TownUnit} from './towns';
-import {BODY, INPUT_SCALE, RADIUS, STEP, TICK_MICROS, cellOf, clinging, footing as surface, hanging, headroom, letGo, fitsAt, reseat, straight, topOf, type Span, type Walker} from './walk';
+import {BODY, INPUT_SCALE, RADIUS, SPRINT, STEP, TICK_MICROS, cellOf, clinging, footing as surface, hanging, headroom, letGo, fitsAt, reseat, straight, topOf, type Span, type Walker} from './walk';
 import {MOUNT_REACH} from './ridables';
 import type {Context, Actor, Gone, Scene, Sight} from './index';
 
@@ -110,6 +110,8 @@ export interface Hooks {
   /** Gear on the ground round any of these places that would leave them better off, the best first, but for what others are after. */
   /** How many times as fast as on foot what they are up on goes; 1 on foot. */
   gait(ctx: Context, c: Actor): number;
+  /** How far its next tick on the run takes it that way, in cells: 0 in a game where nobody runs, or for whoever is on something. */
+  sprint(ctx: Context, c: Actor, b: Body, mx: number, mz: number): number;
   /** How much room a kind of ridable takes with somebody up on it. */
   tall(kind: string): number;
   /** A ridable of a town's, new, in its place at the building it is from. up: with its keeper on it, where they are. */
@@ -1762,7 +1764,18 @@ export function townsfolk(h: Hooks) {
       return o && Math.abs(o.y - b.y) < 3 && far(o, b) <= GUARDED ? [o] : [];
     });
     const {taken, clear} = standing(m), by = (n: Node, g: Node, room: number) => far(n, g) <= room && Math.abs(n.y - g.y) < 1;
-    const stay = (target: string) => { m.save({job: SHELTER, at: claim(target), tries: 0, legAt: now, nextAt: now + TURN * 5n}); return true; };
+    const stay = (target: string) => { ctx.db.route.key.delete(m.f.key); m.save({job: SHELTER, at: claim(target), leg: 0, tries: 0, legAt: now, nextAt: now + TURN * 5n}); return true; };
+    const crowd = (x: number, z: number, y: number) => stoodOn(t, x, z, y, c.key) ? CROWDED : 0;
+    /** Off from them by themselves, with so much of a look for where to. */
+    const away = (target: string, budget?: number) => {
+      const from = startOf(t, b, c.key), inside = atHome(here);
+      const way = refuge(groundFor(t, c), from, threats, CALM, {will: n => !taken.has(n.x + ',' + n.z) && clear(n), extra: crowd, spent: t.spent, budget, ...inside(at.x, at.z) && {inside}});
+      if (!way?.length) return stay(target);
+      setOut(ctx, m.f, from.aside ? [{x: from.x, z: from.z, y: from.y, move: 'walk'}, ...way] : way);
+      m.save({job: SHELTER, at: claim(target), leg: 0, legAt: now, tries: 0});
+      walkOn(m);
+      return true;
+    };
     // On the way there already, while it is still a good place to go and no foe has got in between.
     const path = pathOf(ctx, m.f), end = path[path.length - 1], to = armed.find(o => o.key === own.target);
     if (hid && going(m)) {
@@ -1776,22 +1789,17 @@ export function townsfolk(h: Hooks) {
     const guards = armed.filter(o => !blocked(t, m.f, o.key, o)).sort((p, q) => far(p, b) - far(q, b)).slice(0, 6), fear = dread(threats, at);
     if (guards.length) {
       const safe = (n: Node) => off(n) >= KEEPS && guards.some(g => by(n, g, BESIDE) && Math.hypot(n.x - g.x, n.z - g.z) >= 1.5 && off(n) >= off(g)) && !taken.has(n.x + ',' + n.z) && clear(n);
-      const r = route(m, guards.map(g => ({x: cellOf(g.x), z: cellOf(g.z), y: g.y})), {done: safe, budget: 5000, extra: (x, z, y) => fear(x, z) + (stoodOn(t, x, z, y, c.key) ? CROWDED : 0)},
+      const r = route(m, guards.map(g => ({x: cellOf(g.x), z: cellOf(g.z), y: g.y})), {done: safe, budget: 5000, extra: (x, z, y) => fear(x, z) + crowd(x, z, y)},
         SHELTER, last => claim(guards.filter(g => by(last, g, BESIDE)).sort((p, q) => far(p, last) - far(q, last))[0]?.key ?? ''));
       if (r === 'found') { walkOn(m); return true; }
-      if (r === 'later') { if (going(m)) walkOn(m); else m.save(); return true; }
+      // Others had all the looking there is this turn. Wherever they were bound for may be right by the foe: they keep only to a way
+      // they ran by already, while it takes them no nearer. Otherwise a few steps off, which is little to look for, and again next time.
+      if (r === 'later') { if (hid && going(m) && heeds(path, m.f.leg, threats, at)) { walkOn(m); return true; } return away(LATER, 150); }
       avoid(m, guards.map(g => g.key), {}, undefined, SECOND * 5n);
     }
     // Nobody: away from them. Where they are will do once it is as far as this.
     if (off(at) >= SIGHT && clear(at)) return stay('');
-    const from = startOf(t, b, c.key), inside = atHome(here);
-    const way = refuge(groundFor(t, c), from, threats, CALM, {will: n => !taken.has(n.x + ',' + n.z) && clear(n), extra: (x, z, y) => stoodOn(t, x, z, y, c.key) ? CROWDED : 0, spent: t.spent,
-      ...inside(at.x, at.z) && {inside}});
-    if (!way?.length) return stay('');
-    setOut(ctx, m.f, from.aside ? [{x: from.x, z: from.z, y: from.y, move: 'walk'}, ...way] : way);
-    m.save({job: SHELTER, at: claim(''), leg: 0, legAt: now, tries: 0});
-    walkOn(m);
-    return true;
+    return away('');
   }
   /** Where others are, and where somebody with nothing to do may stand: off what is still to be built or mended, and off
    * the ground before a door. */
@@ -1802,7 +1810,7 @@ export function townsfolk(h: Hooks) {
       clear: n => !doors.some(d => far(d, n) <= 2) && !here.worksAt(n.x, n.z).some(i => open.has(i))};
   }
 
-  const SHELTER = 'shelter', STROLL = 'stroll', LINGER = 'linger';
+  const SHELTER = 'shelter', LATER = 'later', STROLL = 'stroll', LINGER = 'linger';
   /** The ground a building stands on, both ends in it. */
   function groundsOf(here: TownHere, work: number): {minX: number, minZ: number, maxX: number, maxZ: number} | undefined {
     const out = outpostOf(here, work);
@@ -2490,7 +2498,7 @@ export function townsfolk(h: Hooks) {
 
   /** The near side of the gate to take for a place on the other side of a town's
    * wall, once one is being built: any town's, or only this one's. beyond: what is on that other side. off: how far outside that town somewhere is. */
-  function gateTo(t: Turn, from: Node, to: Node, only?: string): Node & {beyond(n: Node): boolean, off(n: Node): number} | undefined {
+  function gateTo(t: Turn, from: Node, to: Node, only?: string, cost?: Search['extra']): Node & {beyond(n: Node): boolean, off(n: Node): number} | undefined {
     for (const o of t.here) {
       if (only && o.name !== only) continue;
       const {x, z, size: n, base} = o.site, within = (p: Node) => p.x >= x && p.z >= z && p.x < x + n && p.z < z + n;
@@ -2498,8 +2506,9 @@ export function townsfolk(h: Hooks) {
       if (going === within(to)) continue;
       const town = t.ctx.db.town.key.find(t.roomId + '/' + o.name);
       if (!town || !o.plan.works.slice(0, town.next).some(w => w.name === 'ring')) continue;
-      const at = o.plan.gates.map(g => ({in: {x: x + g.in.x, z: z + g.in.z}, out: {x: x + g.out.x, z: z + g.out.z}}))
-        .sort((a, b) => far(a.in, going ? from : to) + far(a.out, going ? to : from) - far(b.in, going ? from : to) - far(b.out, going ? to : from))[0];
+      // One they would rather not go by (a foe is there) only if it is the only one: none at all to be had is up to the look for a way.
+      const off = (a: {x: number, z: number}, b: {x: number, z: number}) => { const n = far(a, going ? from : to) + far(b, going ? to : from) + (cost ? cost(a.x, a.z, base) + cost(b.x, b.z, 0) : 0); return n < Infinity ? n : 1e9; };
+      const at = o.plan.gates.map(g => ({in: {x: x + g.in.x, z: z + g.in.z}, out: {x: x + g.out.x, z: z + g.out.z}})).sort((a, b) => off(a.in, a.out) - off(b.in, b.out))[0];
       if (at) return {...(going ? at.out : at.in), y: going ? 0 : base, beyond: p => within(p) !== going, off: p => Math.max(0, x - p.x, z - p.z, p.x - x - n + 1, p.z - z - n + 1)};
     }
     return undefined;
@@ -2556,7 +2565,7 @@ export function townsfolk(h: Hooks) {
       taken: crowded && !search.close && job !== 'foe' ? (n: Node) => (n.x !== x || n.z !== z) && stoodOn(t, n.x, n.z, n.y, c.key) : undefined,
       inside: inside?.(x, z) ? inside : undefined};
     // In or out of a town with a wall: to its gate first. To shoot into one, only out of their own.
-    const gate = job === 'foe' ? undefined : gateTo(t, from, goals[0], job === 'siege' ? m.town.name : undefined);
+    const gate = job === 'foe' ? undefined : gateTo(t, from, goals[0], job === 'siege' ? m.town.name : undefined, search.extra);
     const toGate = () => { at = job + ' ' + claim(hold ?? (typeof at === 'string' ? at : '')); job = 'gate'; };
     // Whoever may get over that anywhere has it by the gate or over the wall, told apart by what each takes them
     // to where they are going, with no longer one taken for being nearer to begin with. From within they look as
@@ -2569,7 +2578,7 @@ export function townsfolk(h: Hooks) {
     // Too far to compare in one look: on foot then, from the next on.
     if (near !== undefined && !either && t.spent.cut) { avoid(m, LEAPS); return 'later'; }
     if (either && !(near && !leaving)) toGate();
-    const pass = gate && !either && wayFor(m, from, [gate], {greed: 1.4, budget: how.budget, close: 1, hands, extra, spent: t.spent});
+    const pass = gate && !either && wayFor(m, from, [gate], {greed: 1.4, budget: how.budget, close: 1, hands, extra: how.extra, spent: t.spent});
     if (pass && pass.length) toGate();
     const path = pass && pass.length ? pass : either || wayFor(m, from, goals, how);
     // The same for whoever has a skill, whatever the look was worth, while there are leaps left to try out: no more
@@ -2586,7 +2595,7 @@ export function townsfolk(h: Hooks) {
   }
   /** Follow the way they are on, for as many ticks as this look is worth. */
   function walkOn(m: Me) {
-    const {t, c, unit} = m, {ctx, now} = t, path = pathOf(ctx, m.f), pace = unit.pace ?? 1, step = STEP * h.gait(ctx, c);
+    const {t, c, unit} = m, {ctx, now} = t, path = pathOf(ctx, m.f), pace = unit.pace ?? 1, usual = STEP * h.gait(ctx, c);
     const there = (at: Leg | undefined) => { // whether that surface is still where the path has it
       if (at?.hold) return !!hung(t.ground, at);
       const y = at && standAt(t.ground, at.x, at.z, at.y);
@@ -2603,8 +2612,15 @@ export function townsfolk(h: Hooks) {
     // they go as far as the two bodies let them, for a clear swing.
     const last = m.f.job === 'foe' ? path[path.length - 1] : undefined;
     const on = (at: Leg, others: readonly Other[]) => others.find(o => Math.hypot(o.x - at.x, o.z - at.z) < CLEAR && Math.abs(o.y - at.y) < BODY);
+    // For their life they run where it is flat, and don't dawdle in a game that has no running.
+    const flees = claimOf(m.f).job === SHELTER;
     if (!lost) h.stride(ctx, c, m.ticks, (b, others, tick) => {
-      const s = steer({...b}, path, leg, others.length ? at => at !== last && !!on(at, others) && stoodOn(t, at.x, at.z, at.y, c.key) : undefined, step);
+      const held = others.length ? (at: Leg) => at !== last && !!on(at, others) && stoodOn(t, at.x, at.z, at.y, c.key) : undefined;
+      let s = steer({...b}, path, leg, held, usual), step = usual, run = 0;
+      if (flees && !s.act && !s.lost && path[s.at]?.move === 'walk' && (path[s.at + 1]?.move ?? 'walk') === 'walk') {
+        const most = h.sprint(ctx, c, b, s.mx, s.mz);
+        if (most > usual) { step = most; run = SPRINT; s = steer({...b}, path, leg, held, step); }
+      }
       if (s.at !== leg) {
         leg = s.at;
         // Something may have been built or knocked down there since.
@@ -2622,7 +2638,7 @@ export function townsfolk(h: Hooks) {
         tried = leg;
       }
       if (d) { fx = s.mx / d; fz = s.mz / d; }
-      const slow = move === 'walk' && !s.act ? pace : 1, input = {mx: Math.round(s.mx * slow), mz: Math.round(s.mz * slow), bits: s.act};
+      const slow = move === 'walk' && !s.act && !flees ? pace : 1, input = {mx: Math.round(s.mx * slow), mz: Math.round(s.mz * slow), bits: s.act | run};
       met = undefined;
       if (!others.length) return input;
       if (b.vy || clinging(b.grip)) {
@@ -2635,9 +2651,9 @@ export function townsfolk(h: Hooks) {
       met = move === 'climb' ? onLadder(b, path, leg, others) : move === 'walk' ? undefined : on(path[leg], others);
       if (met) return undefined;
       if (move === 'jump' || move === 'drop' || keys) return input;
-      const go = skirt(b, input.mx, input.mz, s.act, others, tick, step);
+      const go = skirt(b, input.mx, input.mz, input.bits, others, tick, step);
       met = go.met;
-      return met ? undefined : {mx: go.mx, mz: go.mz, bits: s.act};
+      return met ? undefined : {mx: go.mx, mz: go.mz, bits: input.bits};
     }, t.scene);
     // Somebody has the place they were bound for: they see from here what there is to do.
     const end = path[path.length - 1], at = leg >= path.length && end && h.characterOf(ctx, c.key)!.body!;

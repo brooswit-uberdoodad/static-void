@@ -2245,8 +2245,10 @@ A pack turns this on with `folk`. Without it towns feed and train their people a
 - `folk.shelters`: those without a job run from a foe within sight before they go for a job or anywhere. They go
   to somebody of their own town in arms within 60 cells whom they can get to, stand beside them and not where they
   are, and never by a way that is past the foe. They go after them if they move, to somebody else if they fall,
-  and where there is nobody, to wherever is farthest from the foe. A job they were called to stays
-  theirs. Somebody of another town who never goes after anybody, a worker out for wood, scares nobody.
+  and where there is nobody, to wherever is farthest from the foe. A gate with a foe by it is no way in: they
+  take another, or keep off. When the turn has no looking left for a way they go a few steps off the foe, not on
+  along the way they were on. They run (`sprint` in rules.ts), or walk at their fastest in a game without
+  running; every other walk is at their usual `pace`. A job they were called to stays theirs. Somebody of another town who never goes after anybody, a worker out for wood, scares nobody.
 - `start` may name any resource, and a price may name any that a town can come by: gold,
   wood, food where some grows, and what it starts with. `food` caps are for packs without `folk`.
 - `places` on a unit says how many may hold that job for each such building.
