@@ -370,6 +370,41 @@ namespace StaticVoid
         public StaticVoidFeatherRule[] rows;
     }
 
+    /// A kind of ridable of this world (ridables.ts): how fast it goes against
+    /// walking, how high its rider sits and how tall the two are together, its
+    /// health, and the weapon it fights with instead of its rider's hands
+    /// (empty: they keep their own).
+    [Serializable]
+    public struct StaticVoidRidableKind
+    {
+        public string kind, weapon;
+        public double pace, seat, tall;
+        public int health;
+    }
+
+    /// One ridable near this player. rider is who is up ("player:IDENTITY" or
+    /// "npc:KEY", empty for nobody), and then x, z and y are theirs. mine: it is
+    /// kept for this player. refuses is why this player couldn't get on now
+    /// (dead, taken, kept or locked), empty when they could.
+    [Serializable]
+    public struct StaticVoidRidable
+    {
+        public string key, kind, rider, faction, refuses;
+        public double x, z, y, fx, fz;
+        public int health;
+        public bool mine;
+        public uint revision;
+    }
+
+    /// The kinds and everything near, whole each time.
+    [Serializable]
+    public sealed class StaticVoidRidableFrame
+    {
+        public string roomId;
+        public StaticVoidRidableKind[] kinds;
+        public StaticVoidRidable[] rows;
+    }
+
     /// One coarse square of distant land (network/world/horizon.ts farPayload;
     /// FarMesh.cs draws it).
     [Serializable]

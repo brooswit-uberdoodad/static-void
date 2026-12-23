@@ -16,6 +16,8 @@ export type Vec = {x:number, y:number, z:number};
 // hits up to pierce + 1 different targets, nearest along its path first.
 // gravity pulls it down in cells per second squared. damage comes off each
 // target's health. cooldownMicros: recovery after releasing a shot, hit or not.
+// windupMicros: how long it is readied, for everybody to see, before it leaves
+// where it was aimed; left out, it leaves at once.
 // impact (impact.ts) raises each hit's chance to flinch, stagger or knock down.
 // mends: it hurts nobody. It gives this much health back to a hurt friend it
 // reaches, up to what they began with, and passes everybody else by.
@@ -37,7 +39,7 @@ export type Vec = {x:number, y:number, z:number};
 // own `kind` on the floor for `seconds`: the shooter's side sees everybody within
 // `radius` cells of it, veiled or not, whatever is between.
 export type Shot = {speed:number, range:number, pierce?:number, gravity?:number, damage?:number,
-  cooldownMicros?:bigint, kind?:string, impact?:number, mends?:number, burst?:Burst, leaves?:Leaves, wards?:Wards,
+  cooldownMicros?:bigint, windupMicros?:bigint, kind?:string, impact?:number, mends?:number, burst?:Burst, leaves?:Leaves, wards?:Wards,
   veils?:Veils, reveals?:Reveals};
 export type Burst = {radius:number, damage:number};
 export type Leaves = Burst & {kind:string, seconds:number, every:number};
@@ -66,7 +68,7 @@ export function checkShot(s:Shot|undefined) {
   const ok = (v:number, max:number, min = 0) => Number.isFinite(v) && v >= min && v <= max;
   const pierce = s.pierce ?? 0, gravity = s.gravity ?? 0, mends = s.mends ?? 0;
   const damage = s.damage ?? (mends ? 0 : 1), impact = s.impact ?? 0;
-  const cooldownMicros = s.cooldownMicros ?? 0n, {burst, leaves, wards, veils, reveals} = s;
+  const cooldownMicros = s.cooldownMicros ?? 0n, windupMicros = s.windupMicros ?? 0n, {burst, leaves, wards, veils, reveals} = s;
   const round = (radius:number, n:number) => ok(radius, MAX_BURST) && radius > 0 && Number.isInteger(n) && ok(n, 0xffffffff, 1);
   const kind = s.kind ?? (mends ? 'mend' : 'arrow');
   const stays = (l:{kind:string, seconds:number}) => typeof l.kind === 'string' && !!l.kind && l.kind !== 'crescent' && l.kind !== kind && ok(l.seconds, MAX_LEFT, MIN_EVERY);
@@ -80,8 +82,8 @@ export function checkShot(s:Shot|undefined) {
       (veils && (!mends || !stays(veils))) ||
       (reveals && (mends || !ok(reveals.radius, MAX_REVEAL) || reveals.radius <= 0 || !stays(reveals))) ||
       typeof cooldownMicros !== 'bigint' ||
-      cooldownMicros < 0n) return;
-  return {speed:s.speed, range:s.range, pierce, gravity, damage, cooldownMicros, kind, impact, mends, ...burst && {burst}, ...leaves && {leaves}, ...wards && {wards},
+      cooldownMicros < 0n || typeof windupMicros !== 'bigint' || windupMicros < 0n || windupMicros > 10_000_000n) return;
+  return {speed:s.speed, range:s.range, pierce, gravity, damage, cooldownMicros, ...windupMicros && {windupMicros}, kind, impact, mends, ...burst && {burst}, ...leaves && {leaves}, ...wards && {wards},
     ...veils && {veils}, ...reveals && {reveals}};
 }
 
@@ -134,10 +136,11 @@ export function feetOf(columns:Columns, ground:(x:number, z:number) => number|un
   return !columns(cellOf(m.x), cellOf(m.z)) ? (ground(m.x, m.z) ?? 0) + m.y : m.vy !== 0 || m.grip ? m.y : stand(columns, m.x, m.z, m.y, heightOf(m));
 }
 
-/** A walker's eye in world height: over its feet, lower crouched. */
+/** A walker's eye in world height: over its feet, lower crouched, and higher on
+ * something it rides: tall is how high the two reach. */
 export function eyeOf(columns:Columns, ground:(x:number, z:number) => number|undefined,
-    m:{x:number, z:number, y:number, vy:number, crouch:boolean, grip?:number}) {
-  return feetOf(columns, ground, m) + EYE * heightOf(m) / BODY;
+    m:{x:number, z:number, y:number, vy:number, crouch:boolean, grip?:number}, tall = heightOf(m)) {
+  return feetOf(columns, ground, m) + EYE * tall / BODY;
 }
 
 /** Where a shot is t seconds after launch. */

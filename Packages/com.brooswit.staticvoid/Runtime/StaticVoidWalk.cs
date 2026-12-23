@@ -700,6 +700,34 @@ namespace StaticVoid
             }
         }
 
+        /// walk.ts headroom: the same columns for somebody taller than Body, as a rider
+        /// is with what they are up on, so Move passes only where all of them fits.
+        public static Func<int, int, WalkColumn> Headroom(Func<int, int, WalkColumn> columns, double x, double z, double y, double tall)
+        {
+            var more = tall - Body;
+            if (columns == null || !(more > 0)) return columns;
+            var seen = new Dictionary<long, WalkColumn>();
+            Func<int, int, WalkColumn> lowered = (k, j) =>
+            {
+                var key = ((long)k << 32) ^ (uint)j;
+                if (seen.TryGetValue(key, out var low)) return low;
+                var col = columns(k, j);
+                if (col == null || col.Spans == null || col.Spans.Count == 0) return col;
+                var spans = new List<WalkSpan>(col.Spans.Count);
+                foreach (var s in col.Spans)
+                {
+                    var t = s;
+                    if (!t.Ramp) { t.Lo -= more; t.LipLo -= more; }
+                    spans.Add(t);
+                }
+                // A ramp's top goes by its Lo, so its underside is a span of its own.
+                foreach (var s in col.Spans) if (s.Ramp) spans.Add(new WalkSpan { Lo = s.Lo - more, Hi = s.Lo });
+                return seen[key] = new WalkColumn { Base = col.Base, Spans = spans };
+            };
+            Around(lowered, x, z, y, Body, out _, out _, out var hit);
+            return hit ? columns : lowered;
+        }
+
         // walk.ts overlaps: whether anything reaches into the body there at all.
         static bool Overlaps(Func<int, int, WalkColumn> columns, double x, double z, double f, double h)
         {

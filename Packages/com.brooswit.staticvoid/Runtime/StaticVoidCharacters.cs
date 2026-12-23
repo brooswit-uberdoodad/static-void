@@ -18,6 +18,9 @@ namespace StaticVoid
         /// The kind Find takes for a spawned NPC, keyed by its spawn key,
         /// whichever set kind draws it.
         public const string Npc = NpcKinds.Default;
+        /// The kind Find takes for a ridable, keyed by its row's key. The set
+        /// draws it with kind "ridable:" and its kind's name.
+        public const string Ridable = "ridable";
         /// The viewmodel draws on its own layer with its own camera so it never
         /// sinks into walls. The world camera stops drawing this layer.
         public const int ViewModelLayer = 31;
@@ -32,6 +35,7 @@ namespace StaticVoid
             if (material == null) material = Resources.Load<Material>("StaticVoidVoxel");
             Library = CharacterLibrary.Load(set, material);
             StaticVoidReplicatedMovement.CreateAvatar = CreateAvatar;
+            StaticVoidReplicatedMovement.DrawsTogether = DrawsTogether;
             if (hooked) return;
             hooked = true;
             StaticVoidSessionMenu.SessionStarted += (session, world) =>
@@ -56,6 +60,11 @@ namespace StaticVoid
             return c;
         }
 
+        /// Whether the set draws this creature and the ridable under it as one
+        /// rig (NpcKinds.Together); without it each keeps its own.
+        internal static bool DrawsTogether(string creature, string ridable) =>
+            Library != null && Library.Kind(NpcKinds.Prefix + NpcKinds.Together(creature, ridable)) != null;
+
         // StaticVoidReplicatedMovement places the returned object lift units
         // above the ground, so the character's feet go lift below it.
         static GameObject CreateAvatar(string kind, string key, float lift)
@@ -71,6 +80,7 @@ namespace StaticVoid
                 kind = NpcKinds.For(creature, name => library.Kind(name) != null);
                 shownAs = Npc;
             }
+            else if (kind.StartsWith(NpcKinds.RidablePrefix, StringComparison.Ordinal)) shownAs = Ridable;
             var k = library.Kind(kind);
             if (k == null) return null;
             var root = new GameObject();
@@ -175,6 +185,7 @@ namespace StaticVoid
             bound.SwingsChanged += SwingsChanged;
             bound.BlocksChanged += BlocksChanged;
             bound.AttacksChanged += AttacksChanged;
+            bound.RidablesChanged += RidablesChanged;
             attackSeen.Clear();
             AttacksChanged(new StaticVoidAttackFrame { roomId = session.RoomId, rows = bound.Attacks, initial = true });
             blockSeq.Clear();
@@ -188,6 +199,8 @@ namespace StaticVoid
             carriers.Clear();
             Carried(bound.Items);
             NpcsChanged(new StaticVoidNpcFrame { roomId = session.RoomId, rows = session.Npcs });
+            ridden.Clear();
+            RidablesChanged(new StaticVoidRidableFrame { roomId = session.RoomId, rows = session.Ridables });
             Apply(new StaticVoidRoomSnapshot { roomId = session.RoomId, players = session.Players, entities = session.Entities });
         }
 
@@ -195,7 +208,30 @@ namespace StaticVoid
         {
             s.StateChanged -= Apply; s.ItemsChanged -= ItemsChanged; s.HitsChanged -= HitsChanged;
             s.SwingsChanged -= SwingsChanged; s.BlocksChanged -= BlocksChanged; s.NpcsChanged -= NpcsChanged;
-            s.AttacksChanged -= AttacksChanged;
+            s.AttacksChanged -= AttacksChanged; s.RidablesChanged -= RidablesChanged;
+        }
+
+        // A ridable's own hurt, like an NPC's, and the way it faces standing.
+        readonly Dictionary<string, (int health, Vector3 face)> ridden = new Dictionary<string, (int, Vector3)>();
+        void RidablesChanged(StaticVoidRidableFrame frame)
+        {
+            var before = new Dictionary<string, (int health, Vector3 face)>(ridden);
+            ridden.Clear();
+            foreach (var row in frame?.rows ?? Array.Empty<StaticVoidRidable>())
+            {
+                if (string.IsNullOrEmpty(row.key)) continue;
+                ridden[row.key] = (row.health, new Vector3((float)row.fx, 0, (float)row.fz));
+                if (!before.TryGetValue(row.key, out var was) || row.health >= was.health || row.health <= 0) continue;
+                var c = StaticVoidCharacters.Find(StaticVoidCharacters.Ridable, row.key);
+                if (c != null && !IsReaction(c.State)) c.Play("hurt");
+            }
+        }
+
+        // The rig of what somebody rides, when it is drawn apart from them.
+        VoxelCharacter Mount(string rider, out StaticVoidRidableKind kind)
+        {
+            kind = default(StaticVoidRidableKind);
+            return bound != null && bound.TryRidden(rider, out var row, out kind) ? StaticVoidCharacters.Find(StaticVoidCharacters.Ridable, row.key) : null;
         }
 
         // An NPC whose health dropped (and is still standing) plays hurt,
@@ -382,6 +418,17 @@ namespace StaticVoid
                 bool known = attackSeen.TryGetValue(a.key, out var before);
                 attackSeen[a.key] = (a.seq, a.phase);
                 if (known && before.seq == a.seq && before.phase == a.phase) continue;
+                // Up on one that fights with its own weapon, that is what draws
+                // back and looses, for the player it carries here too.
+                var riding = default(StaticVoidRidableKind);
+                var mount = a.target == "creature" ? null : Mount((a.target == "npc" ? "npc:" : "player:") + a.who, out riding);
+                if (mount != null && !string.IsNullOrEmpty(riding.weapon))
+                {
+                    var its = a;
+                    its.target = StaticVoidCharacters.Ridable;
+                    PlayAttack(mount, its, known && before.seq == a.seq, frame.initial, bound);
+                    continue;
+                }
                 var c = StaticVoidCharacters.Find(AttackKind(a), a.who);
                 if (c != null) PlayAttack(c, a, known && before.seq == a.seq, frame.initial, bound);
             }
@@ -645,9 +692,15 @@ namespace StaticVoid
                 speed.TryGetValue(c, out var s);
                 s = Mathf.Lerp(s, v, 1 - Mathf.Exp(-dt * 10));
                 speed[c] = s;
-                c.Speed = s;
+                // In a saddle of its own it is the one below that walks.
+                var colon = pair.Key.IndexOf('\n');
+                var type = pair.Key.Substring(0, colon);
+                var id = pair.Key.Substring(colon + 1);
+                c.Speed = (type == StaticVoidCharacters.Player || type == StaticVoidCharacters.Npc) && Mount(type + ":" + id, out _) != null ? 0 : s;
                 Vector3 face = moved;
-                if (moved.sqrMagnitude < 1e-6f && facing.TryGetValue(pair.Key, out var way))
+                if (moved.sqrMagnitude < 1e-6f && type == StaticVoidCharacters.Ridable && ridden.TryGetValue(id, out var beast))
+                    face = root.parent != null ? root.parent.TransformDirection(beast.face) : beast.face;
+                else if (moved.sqrMagnitude < 1e-6f && facing.TryGetValue(pair.Key, out var way))
                     face = root.parent != null ? root.parent.TransformDirection(way) : way;
                 else if (moved.sqrMagnitude < 1e-6f && viewer.HasValue && (pair.Key.StartsWith(StaticVoidCharacters.Creature + "\n")
                                                                        || pair.Key.StartsWith(StaticVoidCharacters.Npc + "\n")))

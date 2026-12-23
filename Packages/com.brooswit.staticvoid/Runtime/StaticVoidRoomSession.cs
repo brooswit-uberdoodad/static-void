@@ -30,6 +30,10 @@ namespace StaticVoid
         private SprintSkills skills;
         private StaticVoidWallrunRule wallrun;
         private StaticVoidFeatherRule feather;
+        private StaticVoidRidable[] ridables = Array.Empty<StaticVoidRidable>();
+        private readonly Dictionary<string, StaticVoidRidableKind> ridableKinds = new Dictionary<string, StaticVoidRidableKind>();
+        // Who is up on what: the rider, as rows name them, to its place in ridables.
+        private readonly Dictionary<string, int> riders = new Dictionary<string, int>();
         private float windedUntil = float.NegativeInfinity;
         // HoldGuard: what was last sent and when.
         private bool guardSent;
@@ -130,6 +134,45 @@ namespace StaticVoid
         public StaticVoidWallrunRule WallrunRule => wallrun;
         /// How long players feather for in this world: 0 seconds where they don't.
         public StaticVoidFeatherRule FeatherRule => feather;
+
+        /// The ridables near this player, ridden or not (ridables.ts); none on a
+        /// server from before them.
+        public StaticVoidRidable[] Ridables => ridables;
+        public event Action<StaticVoidRidableFrame> RidablesChanged;
+        public bool TryRidableKind(string kind, out StaticVoidRidableKind found) => ridableKinds.TryGetValue(kind ?? string.Empty, out found);
+
+        /// What somebody is up on: rider is "player:IDENTITY" or "npc:KEY".
+        public bool TryRidden(string rider, out StaticVoidRidable ridden, out StaticVoidRidableKind kind)
+        {
+            ridden = default(StaticVoidRidable);
+            kind = default(StaticVoidRidableKind);
+            if (string.IsNullOrEmpty(rider) || !riders.TryGetValue(rider, out var at)) return false;
+            ridden = ridables[at];
+            return TryRidableKind(ridden.kind, out kind);
+        }
+
+        /// What this player is up on, if anything.
+        public bool TryRiding(out StaticVoidRidable ridden, out StaticVoidRidableKind kind) => TryRidden("player:" + Identity, out ridden, out kind);
+
+        /// The nearest ridable within reach of where this player stands (world
+        /// cells) that they could get on, for a prompt. The server decides.
+        public bool TryMountable(double x, double z, double y, out StaticVoidRidable found)
+        {
+            found = default(StaticVoidRidable);
+            var best = MountReach * MountReach;
+            foreach (var r in ridables)
+            {
+                if (r.health <= 0 || !string.IsNullOrEmpty(r.rider) || !string.IsNullOrEmpty(r.refuses) || Math.Abs(r.y - y) > 1) continue;
+                var d = (r.x - x) * (r.x - x) + (r.z - z) * (r.z - z);
+                if (d > best) continue;
+                best = d;
+                found = r;
+            }
+            return !string.IsNullOrEmpty(found.key);
+        }
+
+        /// How near one has to be to get on (ridables.ts MOUNT_REACH).
+        public const double MountReach = 2.2;
         /// Whether this player is sprinting or wallrunning, or still recovering
         /// from it, where characters sprint. The
         /// server refuses their attacks, bashes and guard until it is over and
@@ -293,6 +336,26 @@ namespace StaticVoid
                 Math.Abs(mx) > StaticVoidWalk.InputScale || Math.Abs(mz) > StaticVoidWalk.InputScale) return;
 #if UNITY_WEBGL && !UNITY_EDITOR
             StaticVoidSessionBridge.Step(name, sequence, mx, mz, act);
+#endif
+        }
+
+        /// Get on the ridable with this key (Ridables, TryMountable). The server
+        /// checks reach, whose it is and that the seat is free; the next frame
+        /// shows the result. Shares the action sequence with SendActionIntent.
+        public void SendMount(uint sequence, string ridable)
+        {
+            if (!bridgeConnected || sequence == 0 || string.IsNullOrEmpty(ridable) || ridable.Length > 128) return;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            StaticVoidSessionBridge.Mount(name, sequence, ridable);
+#endif
+        }
+
+        /// Get off whatever this player is on. Shares the action sequence too.
+        public void SendDismount(uint sequence)
+        {
+            if (!bridgeConnected || sequence == 0) return;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            StaticVoidSessionBridge.Dismount(name, sequence);
 #endif
         }
 
@@ -547,6 +610,7 @@ namespace StaticVoid
             skills = null;
             wallrun = default(StaticVoidWallrunRule);
             feather = default(StaticVoidFeatherRule);
+            ClearRidables();
             if (world != null) world.ClearWorld(string.Empty);
             StateChanged?.Invoke(new StaticVoidRoomSnapshot { players = state.Players });
         }
@@ -749,6 +813,33 @@ namespace StaticVoid
             ApplyFeather(JsonUtility.FromJson<StaticVoidFeatherFrame>(payload));
         }
 
+        public void StaticVoidSession_OnRidables(string payload)
+        {
+            ApplyRidables(JsonUtility.FromJson<StaticVoidRidableFrame>(payload));
+        }
+
+        internal void ApplyRidables(StaticVoidRidableFrame frame)
+        {
+            if (!bridgeConnected || frame == null) return;
+            ridables = frame.rows ?? Array.Empty<StaticVoidRidable>();
+            ridableKinds.Clear();
+            riders.Clear();
+            foreach (var kind in frame.kinds ?? Array.Empty<StaticVoidRidableKind>())
+                if (!string.IsNullOrEmpty(kind.kind)) ridableKinds[kind.kind] = kind;
+            for (int i = 0; i < ridables.Length; i++)
+                if (!string.IsNullOrEmpty(ridables[i].rider)) riders[ridables[i].rider] = i;
+            RidablesChanged?.Invoke(frame);
+        }
+
+        private void ClearRidables()
+        {
+            if (ridables.Length == 0 && ridableKinds.Count == 0) return;
+            ridables = Array.Empty<StaticVoidRidable>();
+            ridableKinds.Clear();
+            riders.Clear();
+            RidablesChanged?.Invoke(new StaticVoidRidableFrame { roomId = RoomId, kinds = Array.Empty<StaticVoidRidableKind>(), rows = ridables });
+        }
+
         internal void ApplyFeather(StaticVoidFeatherFrame frame)
         {
             if (!bridgeConnected || frame == null) return;
@@ -909,6 +1000,8 @@ namespace StaticVoid
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_SetDrawn")] internal static extern void SetDrawn(string gameObject, int drawn);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_SetGrip")] internal static extern void SetGrip(string gameObject, int twoHanded);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Shoot")] internal static extern void Shoot(string gameObject, uint sequence, int ax, int ay, int az);
+            [DllImport("__Internal", EntryPoint = "StaticVoidSession_Mount")] internal static extern void Mount(string gameObject, uint sequence, string ridable);
+            [DllImport("__Internal", EntryPoint = "StaticVoidSession_Dismount")] internal static extern void Dismount(string gameObject, uint sequence);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Bash")] internal static extern void Bash(string gameObject, uint sequence, int ax, int az);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_SetBlocking")] internal static extern void SetBlocking(string gameObject, int blocking, int ax, int az);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Swing")] internal static extern void Swing(string gameObject, uint sequence, int ax, int az, int strafe);
@@ -931,6 +1024,8 @@ namespace StaticVoid
             internal static void SetDrawn(string gameObject, int drawn) { }
             internal static void SetGrip(string gameObject, int twoHanded) { }
             internal static void Shoot(string gameObject, uint sequence, int ax, int ay, int az) { }
+            internal static void Mount(string gameObject, uint sequence, string ridable) { }
+            internal static void Dismount(string gameObject, uint sequence) { }
             internal static void Bash(string gameObject, uint sequence, int ax, int az) { }
             internal static void SetBlocking(string gameObject, int blocking, int ax, int az) { }
             internal static void Swing(string gameObject, uint sequence, int ax, int az, int strafe) { }
@@ -977,6 +1072,17 @@ namespace StaticVoid
         public Color neutralColor = new Color(.93f, .78f, .25f, 1f);
         public Color hostileColor = new Color(.86f, .27f, .22f, 1f);
         public float npcHeight = .8f;
+        /// Optional: whether one rig draws an NPC of this creature name and a
+        /// ridable of this kind together (CreateAvatar gets NpcKinds.Together).
+        /// Otherwise each is drawn, the rider's head at the kind's tall.
+        public static Func<string, string, bool> DrawsTogether;
+        // Ridables by key (CreateAvatar's kind "ridable:" and its name), and the
+        // NPCs drawn as one with theirs, by what each is drawn as.
+        private readonly Dictionary<string, GameObject> ridables = new Dictionary<string, GameObject>();
+        private readonly Dictionary<string, List<Sample>> ridableSamples = new Dictionary<string, List<Sample>>();
+        private readonly HashSet<string> ridableRigs = new HashSet<string>();
+        private readonly Dictionary<string, string> npcShapes = new Dictionary<string, string>();
+        public Color ridableColor = new Color(.55f, .42f, .3f, 1f);
         private struct Sample { public float time; public double x, z, y; public uint jump; }
         private readonly Dictionary<string, List<Sample>> samples = new Dictionary<string, List<Sample>>();
         // The same for the NPCs that walk (StaticVoidNpcState.walks).
@@ -989,6 +1095,7 @@ namespace StaticVoid
             session.StateChanged += ApplySnapshot;
             session.MotionChanged += ApplyMotion;
             session.NpcsChanged += ApplyNpcs;
+            session.RidablesChanged += ApplyRidables;
         }
 
         private void OnDisable()
@@ -997,6 +1104,8 @@ namespace StaticVoid
             session.StateChanged -= ApplySnapshot;
             session.MotionChanged -= ApplyMotion;
             session.NpcsChanged -= ApplyNpcs;
+            session.RidablesChanged -= ApplyRidables;
+            ridableSamples.Clear();
             samples.Clear();
             npcSamples.Clear();
         }
@@ -1085,18 +1194,20 @@ namespace StaticVoid
             // now, is drawn again as that, in the same place.
             foreach (var row in frame.rows ?? Array.Empty<StaticVoidNpcState>())
             {
-                if (string.IsNullOrEmpty(row.key) || !npcCells.TryGetValue(row.key, out var was) || was.creature == row.creature) continue;
+                if (string.IsNullOrEmpty(row.key) || !npcShapes.TryGetValue(row.key, out var was) || was == Shape(row)) continue;
                 if (npcs.TryGetValue(row.key, out var old)) { Destroy(old); npcs.Remove(row.key); npcRigs.Remove(row.key); }
             }
             npcCells.Clear();
+            npcShapes.Clear();
             foreach (var row in frame.rows ?? Array.Empty<StaticVoidNpcState>())
             {
                 if (string.IsNullOrEmpty(row.key) || row.health == 0) continue;
                 present.Add(row.key);
                 npcCells[row.key] = row;
+                var shape = npcShapes[row.key] = Shape(row);
                 if (row.walks) Keep(npcSamples, row.key, now, row.px, row.pz, row.y, 0);
                 var shown = npcs.ContainsKey(row.key);
-                var avatar = Avatar(npcs, "npc:" + row.creature, row.key, "Static Void NPC " + row.creature + " ", StanceColor(row.stance));
+                var avatar = Avatar(npcs, "npc:" + shape, row.key, "Static Void NPC " + row.creature + " ", StanceColor(row.stance));
                 if (!shown)
                 {
                     if (avatar.transform.childCount > 0) npcRigs.Add(row.key);
@@ -1107,6 +1218,79 @@ namespace StaticVoid
             Sweep(npcs, present);
             npcRigs.IntersectWith(present);
             Forget(npcSamples, present);
+        }
+
+        // What an NPC is drawn as: its creature, with what it rides when one rig
+        // draws both.
+        private string Shape(StaticVoidNpcState row) =>
+            session.TryRidden("npc:" + row.key, out var ridden, out _) && DrawsTogether != null && DrawsTogether(row.creature, ridden.kind)
+                ? NpcKinds.Together(row.creature, ridden.kind) : row.creature;
+
+        // How far up somebody is, unless they are drawn with what they ride: their
+        // head where the two reach together, their feet on it or in its flanks.
+        private float Seat(string rider) =>
+            session.TryRidden(rider, out _, out var kind) && !(rider.StartsWith("npc:", StringComparison.Ordinal) && npcShapes.TryGetValue(rider.Substring(4), out var shape)
+                && shape.EndsWith("+" + kind.kind, StringComparison.Ordinal)) ? Mathf.Max(0, (float)(kind.tall - StaticVoidWalk.Body)) : 0;
+
+        // Ridables stand and walk as NPCs do. One with somebody up goes with
+        // them (PlaceRidables), and isn't drawn when their rig shows it.
+        private void ApplyRidables(StaticVoidRidableFrame frame)
+        {
+            // Somebody got on or off: drawn again as that.
+            ApplyNpcs(new StaticVoidNpcFrame { roomId = frame.roomId, rows = session.Npcs });
+            var now = Time.time;
+            var present = new HashSet<string>();
+            var together = new HashSet<string>();
+            foreach (var pair in npcCells)
+                if (npcShapes[pair.Key] != pair.Value.creature && session.TryRidden("npc:" + pair.Key, out var under, out _)) together.Add(under.key);
+            foreach (var row in frame.rows ?? Array.Empty<StaticVoidRidable>())
+            {
+                if (string.IsNullOrEmpty(row.key) || row.health <= 0 || together.Contains(row.key)) continue;
+                present.Add(row.key);
+                Keep(ridableSamples, row.key, now, row.x, row.z, row.y, 0);
+                if (ridables.ContainsKey(row.key)) continue;
+                var avatar = Avatar(ridables, NpcKinds.RidablePrefix + row.kind, row.key, "Static Void Ridable " + row.kind + " ", ridableColor);
+                if (avatar.transform.childCount > 0) ridableRigs.Add(row.key);
+                else avatar.transform.localScale = new Vector3(1, SeatOf(row.kind) / 2, 1);
+            }
+            Sweep(ridables, present);
+            ridableRigs.IntersectWith(present);
+            Forget(ridableSamples, present);
+            PlaceRidables();
+        }
+
+        private float SeatOf(string kind) => session.TryRidableKind(kind, out var k) && k.seat > 0 ? (float)k.seat : 1;
+
+        private void PlaceRidables()
+        {
+            foreach (var row in session.Ridables)
+            {
+                if (string.IsNullOrEmpty(row.key) || !ridables.TryGetValue(row.key, out var avatar)) continue;
+                if (world == null || !world.TryHeight((int)Math.Round(row.x), (int)Math.Round(row.z), out _))
+                {
+                    if (avatar.activeSelf) avatar.SetActive(false);
+                    continue;
+                }
+                var at = new Sample { x = row.x, z = row.z, y = row.y };
+                var rider = row.rider ?? string.Empty;
+                List<Sample> way = null;
+                if (rider == "player:" + session.Identity)
+                {
+                    // Under this player's own view, which is ahead of the server.
+                    if (localPlayer != null && session.TryLocalMotion(out _))
+                    {
+                        var here = world.transform.InverseTransformPoint(localPlayer.position);
+                        at.x = here.x;
+                        at.z = here.z;
+                    }
+                }
+                else if (rider.StartsWith("player:", StringComparison.Ordinal)) samples.TryGetValue(rider.Substring(7), out way);
+                else if (rider.StartsWith("npc:", StringComparison.Ordinal)) npcSamples.TryGetValue(rider.Substring(4), out way);
+                if (way == null && rider.Length == 0) ridableSamples.TryGetValue(row.key, out way);
+                if (way != null && way.Count > 0) at = Between(way);
+                avatar.transform.position = Ground(at.x, at.z, at.y, ridableRigs.Contains(row.key) ? avatarHeight : SeatOf(row.kind) / 2);
+                if (!avatar.activeSelf) avatar.SetActive(true);
+            }
         }
 
         private Color StanceColor(string stance)
@@ -1130,7 +1314,7 @@ namespace StaticVoid
                 if (avatar.activeSelf) avatar.SetActive(false);
                 return;
             }
-            var lift = npcRigs.Contains(row.key) ? avatarHeight : npcHeight;
+            var lift = (npcRigs.Contains(row.key) ? avatarHeight : npcHeight) + Seat("npc:" + row.key);
             if (row.walks && npcSamples.TryGetValue(row.key, out var walked) && walked.Count > 0)
             {
                 var at = Between(walked);
@@ -1143,12 +1327,13 @@ namespace StaticVoid
         private void Update()
         {
             if (npcCells.Count > 0) PlaceNpcs();
+            if (ridables.Count > 0) PlaceRidables();
             if (samples.Count == 0) return;
             foreach (var pair in samples)
             {
                 if (!avatars.TryGetValue(pair.Key, out var avatar) || pair.Value.Count == 0) continue;
                 var at = Between(pair.Value);
-                avatar.transform.position = Ground(at.x, at.z, at.y, avatarHeight);
+                avatar.transform.position = Ground(at.x, at.z, at.y, avatarHeight + Seat("player:" + pair.Key));
             }
         }
 

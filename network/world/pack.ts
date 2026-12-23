@@ -7,6 +7,7 @@ import {type Rule} from './structures';
 import {checkTileset, expandTile, type Tileset} from './building';
 import {checkTower, type ShapeOf} from './tower';
 import {checkCamps, type CampDef} from './camps';
+import {checkRidables, type RidablesDef} from './ridables';
 import {checkTowns, type TownsDef} from './towns';
 import {biomes, landVersion, type Biome} from './land';
 import {farGrid, maxView} from './horizon';
@@ -62,6 +63,7 @@ export interface WorldPack {
   structures: StructureDef[];
   spawnLists?: Record<string, SpawnList>;  // named weighted lists that spawn points roll from
   camps?: CampDef[];     // groups of NPCs that send out waves and fight each other (camps.ts)
+  ridables?: RidablesDef;  // mounts and artifacts anybody may ride (ridables.ts)
   towns?: TownsDef;      // factions that found, build and fight for a town each (towns.ts)
 }
 export interface Compiled {
@@ -158,6 +160,7 @@ export function compile(pack: WorldPack, known: (id: number) => boolean, shapeOf
     if (s.landmark && s.landmark.min - s.radius <= keepOut) fail(s.name + ' landmark sits inside the spawn clearing');
   }
   if (pack.camps !== undefined) checkCamps(pack.camps, byName);
+  if (pack.ridables !== undefined) checkRidables(pack.ridables);
   if (pack.towns !== undefined) {
     checkTowns(pack.towns, known, shapeOf, solid, narrow);
     for (const t of pack.towns.towns) if (pack.camps?.some(c => c.name === t.name)) fail('a town and a camp are both named ' + t.name);

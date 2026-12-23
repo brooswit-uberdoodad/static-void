@@ -61,6 +61,9 @@ type UnityCallbacks = {
   // How long players feather for in this world (the game's skills): seconds,
   // one row or none: StaticVoidRoomSession.ApplyFeather.
   onFeather?: (frame: { rows: unknown[] }) => void;
+  // The kinds of ridable in this world and the ones near this player
+  // (ridables.ts): StaticVoidRoomSession.ApplyRidables. Whole each time.
+  onRidables?: (frame: { roomId: string; kinds: unknown[]; rows: unknown[] }) => void;
   // Distant land: this player's view (seed, cells, most, tiles), the keys of
   // every coarse square now in it and the squares not sent before, as JSON:
   // StaticVoidRoomSession.ApplyLand. A few squares a frame when there are many.
@@ -111,6 +114,7 @@ type Session = {
   walljump?: SubscriptionHandle;
   wallride?: SubscriptionHandle;
   feather?: SubscriptionHandle;
+  ridables?: SubscriptionHandle;
   // Optional too: a world server from before distant land has no such views.
   land?: SubscriptionHandle;
   landSent?: Set<string>;
@@ -160,6 +164,8 @@ type Session = {
   walljumpWatched?: boolean;
   wallrideWatched?: boolean;
   featherWatched?: boolean;
+  ridablesWatched?: boolean;
+  ridablesQueued?: boolean;
   live: () => boolean;
   identity: string;
   ready?: (kind: 'movement' | 'action') => boolean;
@@ -786,6 +792,61 @@ function subscribeWallride(session: Session, current: () => boolean) {
       .onError(() => { /* older world server: nobody says what they do on a wall */ })
       .subscribe(['SELECT * FROM wallride_in_my_room']);
   } catch { session.wallride = undefined; }
+}
+
+// Ridables: the kinds, fixed by the world's data, and the ones near this
+// player, one frame per committed transaction. rider is who is up, named as
+// attack rows name them ('npc:KEY', 'player:HEX').
+type RidableKindRow = { kind: string; pace: number; seat: number; tall: number; health: number; weapon: string };
+type RidableRow = { key: string; kind: string; x: number; z: number; y: number; fx: number; fz: number; health: number; rider: string; faction: string; mine: boolean; refuses: string; revision: number };
+type RidableTable<T> = { iter(): Iterable<T>; onInsert(f: () => void): void; onDelete(f: () => void): void; onUpdate?(f: () => void): void };
+const ridableTables = (session: Session) => session.connection.db as unknown as {
+  ridableRulesView?: RidableTable<RidableKindRow>; ridablesInMyRoom?: RidableTable<RidableRow> };
+function emitRidables(session: Session) {
+  if (!session.live() || session.ridablesQueued || !session.callbacks.onRidables) return;
+  session.ridablesQueued = true;
+  queueMicrotask(() => {
+    session.ridablesQueued = false;
+    const { ridableRulesView, ridablesInMyRoom } = ridableTables(session);
+    if (!session.live() || !ridableRulesView || !ridablesInMyRoom) return;
+    session.callbacks.onRidables?.({
+      roomId: session.roomId,
+      kinds: [...ridableRulesView.iter()].map(({ kind, pace, seat, tall, health, weapon }) => ({ kind, pace, seat, tall, health, weapon })),
+      rows: [...ridablesInMyRoom.iter()].map(({ key, kind, x, z, y, fx, fz, health, rider, faction, mine, refuses, revision }) =>
+        ({ key, kind, x, z, y, fx, fz, health, rider, faction, mine, refuses, revision })),
+    });
+  });
+}
+
+function unsubscribeRidables(session?: Session) {
+  const handle = session?.ridables;
+  if (!session || !handle) return;
+  session.ridables = undefined;
+  try { if (!handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
+}
+
+function subscribeRidables(session: Session, current: () => boolean) {
+  unsubscribeRidables(session);
+  const { ridableRulesView, ridablesInMyRoom } = ridableTables(session);
+  if (!session.callbacks.onRidables || !ridableRulesView || !ridablesInMyRoom) return;
+  try {
+    session.ridables = session.connection.subscriptionBuilder()
+      .onApplied(() => {
+        if (!current()) return;
+        if (!session.ridablesWatched) {
+          session.ridablesWatched = true;
+          const changed = () => emitRidables(session);
+          for (const table of [ridableRulesView, ridablesInMyRoom]) {
+            table.onInsert(changed);
+            table.onDelete(changed);
+            table.onUpdate?.(changed);
+          }
+        }
+        emitRidables(session);
+      })
+      .onError(() => { /* older world server: nothing to ride */ })
+      .subscribe(['SELECT * FROM ridable_rules', 'SELECT * FROM ridables_in_my_room']);
+  } catch { session.ridables = undefined; }
 }
 
 // Feathering, the same way again: the players' seconds and this player's own
@@ -1424,7 +1485,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       active.delete(key);
       const session = sessions.get(key);
       sessions.delete(key);
-      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); unsubscribeAttacks(session); unsubscribeTimings(session); unsubscribeSprint(session); unsubscribeSprintSkills(session); unsubscribeWallrun(session); unsubscribeWalljump(session); unsubscribeWallride(session); unsubscribeFeather(session); unsubscribeLand(session); unsubscribeDistantWorks(session); unsubscribeTowns(session); session?.subscription?.unsubscribe(); }
+      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); unsubscribeAttacks(session); unsubscribeTimings(session); unsubscribeSprint(session); unsubscribeSprintSkills(session); unsubscribeWallrun(session); unsubscribeWalljump(session); unsubscribeWallride(session); unsubscribeFeather(session); unsubscribeRidables(session); unsubscribeLand(session); unsubscribeDistantWorks(session); unsubscribeTowns(session); session?.subscription?.unsubscribe(); }
       finally { socket?.disconnect(); }
     }
     active.set(key, stop);
@@ -1557,6 +1618,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       unsubscribeWalljump(session);
       unsubscribeWallride(session);
       unsubscribeFeather(session);
+      unsubscribeRidables(session);
       unsubscribeLand(session); unsubscribeDistantWorks(session);
       unsubscribeTowns(session);
       session.subscription?.unsubscribe();
@@ -1584,6 +1646,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       subscribeWalljump(session, current);
       subscribeWallride(session, current);
       subscribeFeather(session, current);
+      subscribeRidables(session, current);
       subscribeLand(session, current);
       subscribeDistantWorks(session, current);
       subscribeTowns(session, current);
@@ -1681,6 +1744,25 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       const session = sessions.get(gameObject);
       if (!session?.ready?.('action')) return;
       session.connection.reducers.shootIntent({ sequence, ax, ay, az }).catch(() => {
+        if (session.live()) session.callbacks.onError('Action unavailable');
+      });
+    },
+    // Get on the ridable with this key, and off whatever this player is on. Both
+    // share the action sequence with actionIntent. A server from before
+    // ridables has neither.
+    mountIntent(gameObject: string, sequence: number, ridable: string) {
+      const session = sessions.get(gameObject);
+      if (!session?.ready?.('action')) return;
+      const { mountIntent } = session.connection.reducers as unknown as { mountIntent?(p: { sequence: number; ridable: string }): Promise<void> };
+      mountIntent?.call(session.connection.reducers, { sequence, ridable }).catch(() => {
+        if (session.live()) session.callbacks.onError('Action unavailable');
+      });
+    },
+    dismountIntent(gameObject: string, sequence: number) {
+      const session = sessions.get(gameObject);
+      if (!session?.ready?.('action')) return;
+      const { dismountIntent } = session.connection.reducers as unknown as { dismountIntent?(p: { sequence: number }): Promise<void> };
+      dismountIntent?.call(session.connection.reducers, { sequence }).catch(() => {
         if (session.live()) session.callbacks.onError('Action unavailable');
       });
     },

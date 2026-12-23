@@ -281,17 +281,21 @@ namespace StaticVoid
                 clock -= Tick;
                 previousX = x; previousZ = z; previousY = y;
                 int mx, mz;
-                var duck = Input.GetKey(crouchKey) || Input.GetKey(crouchKeyAlt);
+                // Up on a ridable the keys only steer it.
+                StaticVoidRidableKind on;
+                var up = session.TryRiding(out _, out on);
+                var duck = !up && (Input.GetKey(crouchKey) || Input.GetKey(crouchKeyAlt));
+                if (up) jumpPressed = false;
                 var moving = StaticVoidWalk.Input(transform.localEulerAngles.y, keys.x, keys.y, out mx, out mz);
                 // Hold on every tick jump is held: in the air, into a wall, it mantles.
                 var act = (jumpPressed ? StaticVoidWalk.Jump : 0) | (duck ? StaticVoidWalk.Duck : 0)
-                    | (Input.GetKey(jumpKey) ? StaticVoidWalk.Hold : 0);
+                    | (!up && Input.GetKey(jumpKey) ? StaticVoidWalk.Hold : 0);
                 // Off a ledge the way they look: out, along the wall, or up at it. Up too for whoever looks up.
                 if (jumpPressed && pitch > -LookUp) act |= StaticVoidWalk.Looks(grip, transform.localEulerAngles.y);
                 jumpPressed = false;
                 // Sprint on every tick it is held while moving on foot, and in
                 // the air whatever the other keys ask for: a wallrun goes by it.
-                if (Running() && !StaticVoidWalk.Clinging(grip) &&
+                if (!up && Running() && !StaticVoidWalk.Clinging(grip) &&
                     (moving && (!duck || vy != 0) && session.CanSprint || vy != 0 && session.CanWallrun)) act |= StaticVoidWalk.Sprint;
                 // A tick is sent to move, to jump, to crouch or stand, and
                 // for every tick in the air, mantling, climbing or hanging, or
@@ -311,7 +315,10 @@ namespace StaticVoid
                 if (sent.walked) session.SendWalk(sent.sequence, mx, mz);
                 else session.SendStep(sent.sequence, mx, mz, act);
             }
-            eyeScale = Mathf.MoveTowards(eyeScale, crouch ? (float)(StaticVoidWalk.Crouch / StaticVoidWalk.Body) : 1, Time.deltaTime * 4);
+            // As the server aims (arrow.ts eyeOf): by how tall it stands, or it and
+            // what it rides together.
+            StaticVoidRidableKind mount;
+            eyeScale = Mathf.MoveTowards(eyeScale, (float)((session.TryRiding(out _, out mount) ? mount.tall : crouch ? StaticVoidWalk.Crouch : StaticVoidWalk.Body) / StaticVoidWalk.Body), Time.deltaTime * 4);
             var fade = Mathf.Exp(-Settle * Time.deltaTime);
             offsetX *= fade; offsetZ *= fade; offsetY *= fade;
             var t = clock / Tick;
@@ -336,6 +343,8 @@ namespace StaticVoid
         {
             var world = session.world;
             Func<int, int, WalkColumn> columns = world != null ? (Func<int, int, WalkColumn>)world.Column : NoColumn;
+            StaticVoidRidableKind on;
+            if (session.TryRiding(out _, out on)) { Ridden(ref px, ref pz, ref py, ref pvy, ref pc, ref pg, ref pw, ref pk, ref pr, ref pf, ref pp, ref pa, sent, on, columns); return; }
             var slopes = world != null && world.HasSlopes ? (Func<int, int, WalkGrade>)world.Slope : null;
             var rule = session.WallrunRule;
             var wallrun = session.CanWallrun && world != null
@@ -349,6 +358,29 @@ namespace StaticVoid
                 StaticVoidWalk.Move(ref w.x, ref w.z, ref w.y, ref w.vy, ref w.crouch, ref w.grip, ref w.wallran, ref w.kick, ref w.ride, ref w.feathered, mx, mz, act, Solid, columns, session.HandsFree, step, slopes, wallrun, feather);
                 return w;
             }, others, columns, step));
+            px = next.x; pz = next.z; py = next.y; pvy = next.vy; pc = next.crouch; pg = next.grip; pw = next.wallran; pk = next.kick; pr = next.ride; pf = next.feathered; pp = next.pace; pa = next.way;
+        }
+
+        // One tick up on a ridable (index.ts stride): at its pace, on the feet it
+        // stands on, as tall as the two are, whatever keys are held.
+        private void Ridden(ref double px, ref double pz, ref double py, ref double pvy, ref bool pc, ref int pg, ref int pw, ref int pk, ref int pr, ref int pf, ref int pp, ref int pa, Sent sent,
+            StaticVoidRidableKind on, Func<int, int, WalkColumn> columns)
+        {
+            var world = session.world;
+            var slopes = world != null && world.HasSlopes ? (Func<int, int, WalkGrade>)world.Slope : null;
+            var from = new StaticVoidBodies.Walker { x = px, z = pz, y = py, vy = pvy, crouch = pc, grip = pg, wallran = pw, kick = pk, ride = pr, feathered = pf, pace = pp, way = pa };
+            var gait = sent.mx != 0 || sent.mz != 0 ? StaticVoidWalk.Sprint : 0;
+            var next = StaticVoidBodies.Run(from, sent.mx, sent.mz, gait, StaticVoidWalk.Step * on.pace, null, (at, bits, step) =>
+            {
+                // All of the two has to pass under what hangs there.
+                var over = StaticVoidWalk.Headroom(columns, at.x, at.z, at.y, on.tall);
+                return StaticVoidBodies.Among(at, sent.mx, sent.mz, bits, (mx, mz, act) =>
+                {
+                    var w = at;
+                    StaticVoidWalk.Move(ref w.x, ref w.z, ref w.y, ref w.vy, ref w.crouch, ref w.grip, ref w.wallran, ref w.kick, ref w.ride, ref w.feathered, mx, mz, act, Solid, over, false, step, slopes, null, 0);
+                    return w;
+                }, others, columns, step, on.tall);
+            });
             px = next.x; pz = next.z; py = next.y; pvy = next.vy; pc = next.crouch; pg = next.grip; pw = next.wallran; pk = next.kick; pr = next.ride; pf = next.feathered; pp = next.pace; pa = next.way;
         }
 
@@ -368,7 +400,7 @@ namespace StaticVoid
         // within what a full queue of inputs covers. The creature's whole cell
         // is a wall instead (Solid). A server that lets characters through
         // each other says otherwise in its next row, and Follow goes by that.
-        // No row tells how tall somebody rides, or that an NPC crouches, so all
+        // No row tells how tall somebody on a mount of their own kind rides, or that an NPC crouches, so all
         // count as standing here. That is right for whoever meets them on the
         // level. Who comes down on a rider from above is held up by the server a
         // little higher, and Follow puts it right (bodies.test.cjs).
@@ -377,28 +409,34 @@ namespace StaticVoid
             others.Clear();
             var world = session.world;
             Func<int, int, WalkColumn> columns = world != null ? (Func<int, int, WalkColumn>)world.Column : NoColumn;
-            var reach = MaxPending * StaticVoidWalk.Farthest(session.SprintStep, session.Skills) + 2;
+            StaticVoidRidable ridden;
+            StaticVoidRidableKind on;
+            var reach = MaxPending * Math.Max(StaticVoidWalk.Farthest(session.SprintStep, session.Skills), session.TryRiding(out ridden, out on) ? StaticVoidWalk.Step * on.pace : 0) + 2;
             foreach (var player in session.Players)
             {
                 if (player.health == 0 || player.identity == session.Identity || Far(player.x - px, player.z - pz, reach)) continue;
                 StaticVoidMotionState row;
                 if (session.TryMotion(player.identity, out row))
-                    Meet(columns, new StaticVoidBodies.Walker { x = row.x, z = row.z, y = row.y, vy = row.vy, crouch = row.crouch, grip = row.grip });
+                    Meet(columns, new StaticVoidBodies.Walker { x = row.x, z = row.z, y = row.y, vy = row.vy, crouch = row.crouch, grip = row.grip }, session.TryRidden("player:" + player.identity, out ridden, out on) ? on.tall : 0);
                 else Post(columns, player.x, player.z);
             }
             foreach (var npc in session.Npcs)
             {
                 if (npc.health == 0 || Far(npc.x - px, npc.z - pz, reach)) continue;
-                if (npc.walks) Meet(columns, new StaticVoidBodies.Walker { x = npc.px, z = npc.pz, y = npc.y });
+                if (npc.walks) Meet(columns, new StaticVoidBodies.Walker { x = npc.px, z = npc.pz, y = npc.y }, session.TryRidden("npc:" + npc.key, out ridden, out on) ? on.tall : 0);
                 else Post(columns, npc.x, npc.z);
             }
+            // One with somebody up is where they are, and met as them.
+            foreach (var ridable in session.Ridables)
+                if (ridable.health > 0 && string.IsNullOrEmpty(ridable.rider) && !Far(ridable.x - px, ridable.z - pz, reach) && session.TryRidableKind(ridable.kind, out on))
+                    Meet(columns, new StaticVoidBodies.Walker { x = ridable.x, z = ridable.z, y = ridable.y }, on.seat);
         }
 
         private static bool Far(double dx, double dz, double reach) { return dx * dx + dz * dz > reach * reach; }
 
-        private void Meet(Func<int, int, WalkColumn> columns, StaticVoidBodies.Walker body)
+        private void Meet(Func<int, int, WalkColumn> columns, StaticVoidBodies.Walker body, double tall = 0)
         {
-            others.Add(StaticVoidBodies.At(columns, body));
+            others.Add(StaticVoidBodies.At(columns, body, tall));
         }
 
         // Somebody who stands on their cell: on the lowest floor there.

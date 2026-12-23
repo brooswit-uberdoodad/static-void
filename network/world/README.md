@@ -479,6 +479,66 @@ for each pairing of player and NPC with every reaction, then factions.
 creature, then runs its counter from the wound to the hit, block, miss,
 interruption or death that ends it.
 
+### Ridables: mounts and artifacts
+
+A mount from a stable and a catapult from a siege works are one thing to the
+server: a *ridable* (`ridables.ts`), a row of its own with its own health, place
+and one seat. What tells them apart is their kind, data in the world pack:
+
+```json
+"ridables": {
+  "kinds": {
+    "steed": {"pace": 1.5, "seat": 1.4, "tall": 2.4, "health": 8, "rider": 75, "skittish": true, "regard": 40},
+    "engine": {"pace": 0.75, "seat": 1.2, "tall": 2.8, "health": 20, "rider": 5, "weapon": "lobber", "braced": true}
+  },
+  "placed": [{"kind": "engine", "x": 6, "z": 0, "returns": 60}]
+}
+```
+
+* **Whoever is up stays an ordinary Character**, a person or an NPC. `mount` and
+  `dismount` are two more intents; walking, attacks and hits go through the same
+  `perform` and `hitCharacter`. They go at the kind's `pace`, without jumping,
+  crouching, climbing or bashing, and with a `weapon` they make its attack in
+  place of their own. Nothing changes hands: it is in nobody's kit.
+* **A hit** on the two is resolved once, as on anybody, and then shared: `rider`
+  percent for the rider, the rest for the ridable. Health is whole, so what a hit
+  owes the rider is carried in the row (`owed`, hundredths of a point): twenty
+  hits of 1 come to 15 and 5 at 75%, to 1 and 19 at 5%. Only a rider who loses
+  something reacts. A hit above `seat` lands on the rider alone, one on a ridable
+  with nobody up on it alone. `braced`: no hit throws it back or breaks off what
+  its rider is doing.
+* **Either may fall.** The other is left where it stood, on its own feet.
+* **Whose it is.** Whoever gets on keeps it (`keeper`) while they live: thrown or
+  on foot, nobody else can take it, and taking another one lets it go. When they
+  die it is anybody's, also one parked in its place: its town has lost it. `refusal` is the one rule on who may get on: `dead`,
+  `taken`, `kept` or `locked`. Getting on changes seat and keeper in one step.
+* **Room.** It takes a straight way there on foot (`straight` in `walk.ts`) with
+  nothing solid in between, `tall` cells of headroom where it stands, and nobody
+  else in that space; getting off, the same way to clear ground beside it. Up on it
+  the two pass only where `tall` cells are free (`headroom`, on the server, in the
+  Unity client's prediction and where townsfolk look for a way).
+* **With nobody up** a `skittish` one waits for its living keeper and runs from
+  anybody else who comes near; once nobody's, it wanders, and runs from foes only.
+  Any other stands where it was left.
+* `placed` ones belong to no town. `returns`: seconds until another stands there.
+
+Any shot rule may have `windupMicros`: the attack is shown in `attacks` as
+`release` with side `shot` for that long, for every client to draw, and then one
+projectile leaves along the aim it began with. Getting off, or a hit that would
+break off a swing, cancels it.
+
+Clients read `ridables_in_my_room`, whose `refuses` says for each viewer whether
+they may get on, and call `mount_intent` and `dismount_intent`. The Unity client
+predicts the walk at the ridable's pace. It draws `ridable:KIND` for one with
+nobody up. A creature on one is `npc:CREATURE+KIND` where the character set has
+that rig, for the two together; else each keeps its own, the rider's head at `tall`:
+a `tall` of 1.8 and the height of a deck stands them on it, a lower one in a saddle. The
+tables `ridable`, `riding` and `aiming` are new; no table or view that saves and
+clients know changed.
+
+`NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/ridables.test.cjs` gives a
+player and an NPC the same intents on both kinds.
+
 ### Bodies: characters are solid
 
 No two living characters stand in the same place, whoever they are. A body is an

@@ -42,6 +42,10 @@ partial class Dispatch
     [DllImport("libbridge.so")] static extern int release_z();
     [DllImport("libbridge.so")] static extern int release_strafe();
     [DllImport("libbridge.so")] static extern int cancel_count();
+    [DllImport("libbridge.so")] static extern int mount_count();
+    [DllImport("libbridge.so")] static extern uint mount_sequence();
+    [DllImport("libbridge.so")] static extern int dismount_count();
+    [DllImport("libbridge.so")] static extern uint dismount_sequence();
     [DllImport("libbridge.so")] static extern int step_count();
     [DllImport("libbridge.so")] static extern uint step_sequence();
     [DllImport("libbridge.so")] static extern int step_x();
@@ -307,10 +311,12 @@ partial class Dispatch
             Feather(uri, session);
             WallLean(uri);
             player.session = session;
+            Ride(uri, session);
             session.Disconnect();
             Check(uri+" disconnect forgets the sprint", !session.CanSprint);
             Check(uri+" disconnect forgets the wallrun", !session.CanWallrun);
             Check(uri+" disconnect forgets feathering", session.FeatherRule.seconds == 0);
+            Check(uri+" disconnect forgets the ridables", session.Ridables.Length == 0 && !session.TryRidableKind("steed", out _));
             Frame(uri+" disconnected");
             Walk(uri+" no walking after disconnect",yaw:0);
             Check(uri+" disconnect clears shots", session.Shots.Length == 0);
@@ -776,6 +782,77 @@ partial class Dispatch
         player.ResetNetworkInput();
         session.ApplyMotion(Row(session,0,0,0));
         Walk(uri+" walks on after a wallrun",yaw:0,sequence:1,mx:0,mz:1000);
+    }
+
+    // Up on a steed (ridables.ts): the keys only steer it, at its own pace, and
+    // the view is up in its seat. Getting on and off is asked for by key.
+    static void Ride(string uri,StaticVoidRoomSession session)
+    {
+        var world = session.world;
+        session.world = new StreamedWorld();
+        var kinds = new[] { new StaticVoidRidableKind { kind = "steed", pace = 1.5, seat = 1.4, tall = 2.4, health = 8, weapon = "" } };
+        Func<string,string,double,StaticVoidRidable> steed = (rider, refuses, x) => new StaticVoidRidable {
+            key = "s1", kind = "steed", rider = rider, refuses = refuses, faction = "", x = x, z = 5, y = 0, fz = 1, health = 8 };
+        Action<StaticVoidRidable> near = row => session.ApplyRidables(new StaticVoidRidableFrame { roomId = session.roomId, kinds = kinds, rows = new[] { row } });
+        StaticVoidRidable found;
+        Input.held.Clear();
+        Input.vertical = 0;
+        player.ResetNetworkInput();
+        session.ApplyMotion(Row(session,5,5,0,60));
+        Call("Follow");
+        near(steed("", "", 6.5));
+        Check(uri+" finds the steed beside", session.TryMountable(5, 5, 0, out found) && found.key == "s1" && !session.TryRiding(out _, out _));
+        near(steed("", "locked", 6.5));
+        Check(uri+" offers no locked one", !session.TryMountable(5, 5, 0, out found));
+        near(steed("npc:n1", "", 6.5));
+        Check(uri+" offers no taken one", !session.TryMountable(5, 5, 0, out found) && session.TryRidden("npc:n1", out found, out _) && found.key == "s1");
+        near(steed("", "", 9));
+        Check(uri+" offers none out of reach", !session.TryMountable(5, 5, 0, out found));
+        int asked = Math.Max(0, mount_count());
+        session.SendMount(7, "s1");
+        session.SendMount(0, "s1");
+        session.SendMount(8, "");
+        Check(uri+" asks to get on once", mount_count() == asked + 1 && mount_sequence() == 7);
+        near(steed("player:"+session.Identity, "", 5));
+        Check(uri+" is up", session.TryRiding(out found, out var on) && found.key == "s1" && on.pace == 1.5);
+        Input.vertical = 1;
+        double z = Field("z");
+        Input.held.Add(KeyCode.LeftShift);
+        Input.held.Add(KeyCode.Space);
+        Input.held.Add(KeyCode.LeftControl);
+        for (int i = 1; i <= 4; i++) {
+            Walk(uri+" rides on, whatever else is held "+i,yaw:0,sequence:(uint)i,mx:0,mz:1000);
+            z += StaticVoidWalk.Step * 1.5;
+            Check(uri+" at the steed's pace "+i, Math.Abs(Field("z") - z) < .002 && Field("y") == 0, "z="+Field("z")+" not "+z);
+        }
+        var eyes = typeof(StaticVoidFirstPerson).GetField("eyeScale", BindingFlags.NonPublic | BindingFlags.Instance);
+        Check(uri+" looks from as high as the two reach", Math.Abs((float)eyes.GetValue(player) - 2.4 / 1.8) < .001, "at "+eyes.GetValue(player));
+        // Under what a person walks beneath the two of them don't fit; a cube higher they do.
+        foreach (var roof in new[] { 2, 3 }) {
+            player.ResetNetworkInput();
+            session.ApplyMotion(Row(session,5,5,0,60));
+            near(steed("player:"+session.Identity, "", 5));
+            session.world.tower = (x, tz) => new WalkColumn { Base = 0, Spans = tz >= 7 ? new[] { new WalkSpan { Lo = roof, Hi = roof + 1 } } : new WalkSpan[0] };
+            for (int i = 1; i <= 8; i++) Walk(uri+" rides at a roof "+roof+" up "+i,yaw:0,sequence:(uint)i,mx:0,mz:1000);
+            z = Field("z");
+            Check(uri+" stops only at a roof too low for both, "+roof+" up", roof == 2 ? z > 6 && z < 6.21 : z > 7.3, "z="+z);
+        }
+        session.world.tower = null;
+        player.ResetNetworkInput();
+        session.ApplyMotion(Row(session,5,5,0,60));
+        near(steed("player:"+session.Identity, "", 5));
+        Input.held.Clear();
+        int asks = dismount_count();
+        session.SendDismount(9);
+        Check(uri+" asks to get off", dismount_count() == asks + 1 && dismount_sequence() == 9);
+        near(steed("", "", 5));
+        z = Field("z");
+        Walk(uri+" walks away",yaw:0,sequence:1,mx:0,mz:1000);
+        Check(uri+" at a walk", Field("z") - z <= StaticVoidWalk.Step + .002, "went "+(Field("z") - z));
+        session.world = world;
+        player.ResetNetworkInput();
+        session.ApplyMotion(Row(session,0,0,0));
+        Walk(uri+" walks on after a ride",yaw:0,sequence:1,mx:0,mz:1000);
     }
 
     // In the air with Space held, beside the wall at x = -3 or away from it:

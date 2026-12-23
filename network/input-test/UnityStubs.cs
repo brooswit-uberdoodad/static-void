@@ -27,6 +27,7 @@ namespace UnityEngine
         public void SetParent(Transform t,bool b) {}
         public Vector3 TransformPoint(Vector3 v) => v;
         public Vector3 InverseTransformDirection(Vector3 v) => v;
+        public Vector3 InverseTransformPoint(Vector3 v) => v;
     }
     // Rolls about z first, then pitches about x, then turns about y, as Unity does.
     public struct Quaternion {

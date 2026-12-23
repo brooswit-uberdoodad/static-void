@@ -149,6 +149,13 @@ namespace StaticVoid
             return has(Default) ? Default : null;
         }
 
+        /// Put before a ridable's kind for that ridable's own ("ridable:steed").
+        public const string RidablePrefix = "ridable:";
+
+        /// The creature name one rig draws somebody and what they ride under
+        /// ("raider+steed", so kind "npc:raider+steed").
+        public static string Together(string creature, string ridable) => creature + "+" + ridable;
+
         /// The creature name in a kind the session asks to draw ("npc:trader"
         /// gives "trader"), or null for any other kind.
         public static string Creature(string kind) =>
