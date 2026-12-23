@@ -21,7 +21,7 @@
 import {blueprint, checkMason, checkStructure, type MasonSet, type Spot, type StructurePlan} from './mason';
 import {maxScavenge} from './camps';
 import {skillsOf, type Skills} from './skills';
-import {inArms, isRole, noJob, type FolkDef, type JobRole} from './jobs';
+import {escorts, inArms, isRole, mounted, noJob, offeredAt, type FolkDef, type JobRole} from './jobs';
 import {RESOURCES, isResource, noPrice, parts, plus, stock, total, type Price, type Resource, type Stock} from './ledger';
 import {maxHits} from './masonry';
 import {badReputation, type ReputationDef} from './repute';
@@ -84,7 +84,7 @@ export interface BuiltRide {
 export interface TownUnit {
   creature: string;      // the game's name for it; clients draw npc:CREATURE
   label?: string;
-  role: JobRole;         // what it does (jobs.ts): 'worker', 'soldier' or 'healer', who holds what mends (arrow.ts) and does nothing else with it; 'guard' or 'militia', who stay and hold the town (guards.ts); with folk also 'folk'
+  role: JobRole;         // what it does (jobs.ts): 'worker', 'soldier' or 'healer', who holds what mends (arrow.ts) and does nothing else with it; 'guard' or 'militia', who stay and hold the town (guards.ts); 'rider' or 'pilot', a soldier on a mount or a machine that is made for them (`rides`); with folk also 'folk', and 'escort', who goes with somebody else of the same building (escorts.ts)
   at: string;            // the building it is trained in; with folk, the one that offers the job
   needs?: string[];      // other buildings it takes
   cost: Price;
@@ -251,7 +251,7 @@ export function studied<U extends Pick<TownUnit, 'creature' | 'health' | 'pace' 
 
 /** Check the world pack's towns once, as the module loads. flat: a flat catalog object that blocks the way; narrow: one of a single cell. */
 export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeOf: ShapeOf, flat: (id: number) => boolean,
-    narrow: (id: number) => boolean = flat, kinds: Record<string, unknown> = {}): void {
+    narrow: (id: number) => boolean = flat, kinds: Record<string, {weapon?: string}> = {}): void {
   const fail = (why: string): never => { throw new RangeError('World pack towns: ' + why); };
   for (const [name, set] of Object.entries(def.tilesets ?? {})) checkMason(name, set, known, shapeOf);
   for (const [name, plan] of Object.entries(def.structures ?? {})) checkStructure(name, plan, def.tilesets);
@@ -450,13 +450,16 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
       if (!t.units.some(o => o.calls?.creature === u.creature)) fail(u.creature + ' is called by nobody');
       body(u);
     }
+    const at = (u: TownUnit) => offeredAt({at: u.at, also: Object.fromEntries(Object.entries(buildings).flatMap(([n, b]) => b.jobs?.[u.creature] ? [[n, b.jobs[u.creature]]] : []))});
     for (const u of t.units) {
       if (!named(u.creature) || !(isRole(u.role) && (folk || u.role !== 'folk'))) fail(t.name + ' unit ' + u.creature);
       const ride = built(u), rides = saddled(u);
       if (u.places !== undefined && (!folk && !ride || u.role === 'folk' || !whole(u.places, 1, 30))) fail(u.creature + ' places must be 1..30, of a job in a town with folk');
       if (ride) {
-        if (u.role !== 'soldier') fail(u.creature + ' rides what is made for it, and only soldiers do');
+        if (u.role !== 'soldier' && !mounted(u.role)) fail(u.creature + ' rides what is made for it, and only soldiers, riders and pilots do');
         if (!Object.prototype.hasOwnProperty.call(kinds, ride.ridable)) fail(u.creature + ' rides a missing ridable ' + ride.ridable);
+        if (mounted(u.role) && (mounted(u.role) === 'machine') !== !!kinds[ride.ridable].weapon)
+          fail(u.creature + ' is a ' + u.role + ', and rides ' + (u.role === 'pilot' ? 'a machine: a ridable with a weapon' : 'a mount: a ridable without a weapon'));
         if (!u.places || u.places > 8) fail(u.creature + ' needs places of 1..8: its building has room for one ' + ride.ridable + ' each');
         if (t.units.some(o => o !== u && o.at === u.at && built(o))) fail(u.at + ' makes something to ride for more than one unit');
         price(ride.cost, u.creature + ' ' + ride.ridable);
@@ -465,6 +468,9 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
             !def.structures[buildings[u.at]?.structure]?.levels[0].rooms?.some(r => r.includes(ride.room!))))
           fail(u.creature + ' ' + ride.ridable + ' room must name one on the ground floor of the ' + u.at);
       }
+      if (mounted(u.role) && !ride) fail(u.creature + ' is a ' + u.role + ', and rides must name the ridable its building makes');
+      if (escorts(u.role) && (!folk || !u.places || u.rides || !t.units.some(o => o.role !== 'folk' && !escorts(o.role) && at(o).some(b => at(u).includes(b)))))
+        fail(u.creature + ' is an escort: it needs places at a building where somebody else has a job, in a town with folk, and rides nothing');
       if (folk && noJob(u)) fail(u.creature + ' ' + noJob(u));
       if (u.role === 'folk' && (!buildings[u.at]?.homes || u.needs?.length || !u.cost?.food || u.gear || u.scavenge))
         fail(u.creature + ' is raised in a home for some food, needs nothing else and has nothing of its own');

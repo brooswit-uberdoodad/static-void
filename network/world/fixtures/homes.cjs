@@ -74,12 +74,13 @@ module.exports.homely = homely
 function stageHomes({coast, metal, gather, outposts, grows, stations, change, ruled} = {}) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'homes-'))
   process.on('exit', () => fs.rmSync(out, {recursive: true, force: true}))
+  let kinds
   const {towns, catalog} = require('./towns.cjs')(out, (pack, tiles) => {
     if (coast) {
       pack.seeds = [...COAST, ...pack.seeds]
       pack.terrain.profile = {name: 'coast-to-summit', version: 1, seeds: COAST, view: {default: 512, max: 768}}
     }
-    homely(pack, metal, gather, tiles); if (outposts) further(pack.towns); if (grows) pack.towns.outposts.grows = {order: ['house', 'farm', 'barracks', 'smelter'], most: 4, near: 34, gap: 2, after: 4, each: 0}; if (stations) furnished(pack.towns, metal || gather); change?.(pack, tiles)
+    homely(pack, metal, gather, tiles); if (outposts) further(pack.towns); if (grows) pack.towns.outposts.grows = {order: ['house', 'farm', 'barracks', 'smelter'], most: 4, near: 34, gap: 2, after: 4, each: 0}; if (stations) furnished(pack.towns, metal || gather); change?.(pack, tiles); kinds = pack.ridables?.kinds
   }, ruled)
   const names = ['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'manners', 'masonry', 'towns', 'ledger', 'jobs', 'outposts', 'country']
   const program = ts.createProgram(names.map(f => out + '/src/' + f + '.ts'),
@@ -92,7 +93,7 @@ function stageHomes({coast, metal, gather, outposts, grows, stations, change, ru
   const objects = new Map(catalog.definitions.map(o => [o.id, o]))
   const shapeOf = id => { const o = objects.get(id); return o?.shape && {shape: o.shape, height: o.height ?? 1, climb: o.climb} }
   const flat = id => !!objects.get(id) && !shapeOf(id) && objects.get(id).solidHeight > 0
-  const check = (def, kinds) => checkTowns(def, id => objects.has(id), shapeOf, flat, id => flat(id) && !objects.get(id).halfX && !objects.get(id).halfZ, kinds)
+  const check = (def, ridden = kinds) => checkTowns(def, id => objects.has(id), shapeOf, flat, id => flat(id) && !objects.get(id).halfX && !objects.get(id).halfZ, ridden)
 
   /** One room, by itself: its own tables, its own clock and its own dice. from: another
    * build's room, whose rows it goes on with, as a publish keeps them. */
@@ -153,7 +154,7 @@ function stageHomes({coast, metal, gather, outposts, grows, stations, change, ru
       for (const f of db.felling.iter()) r.felled += towns.wood.each - f.left
       return r
     }
-    w.ledger = {blocks: 0, raised: 0, learnt: 0, picked: 0, ticks: 0, got: {}, batches: 0, land: 0, studied: 0, fees: new Map()}
+    w.ledger = {blocks: 0, raised: 0, learnt: 0, picked: 0, ticks: 0, got: {}, batches: 0, land: 0, studied: 0, made: {}, fees: new Map()}
     let was
     // What the test takes away itself is on nobody's books.
     w.lose = change => { change(); was = undefined }
@@ -191,6 +192,7 @@ function stageHomes({coast, metal, gather, outposts, grows, stations, change, ru
         // What a building makes to ride is paid for once, as it is begun.
         for (const t of now.training.values()) if (t.unit.startsWith('ride:') && ![...was.training.values()].some(o => o.key === t.key)) {
           const name = t.town.split('/')[1]; pay(name, w.defOf(name).units.find(u => 'ride:' + u.rides?.ridable === t.unit).rides.cost); L.rides = (L.rides ?? 0) + 1
+          const kind = t.unit.slice(5); L.made[kind] = (L.made[kind] ?? 0) + 1
         }
         for (const [key, t] of now.training) if (!was.training.has(key) && !/^(make|study|known|scout|ride|ridden):/.test(t.unit)) {
           const name = t.town.split('/')[1], {cost, role} = w.unit(name, t.unit)

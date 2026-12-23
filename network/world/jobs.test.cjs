@@ -43,8 +43,8 @@ for (const bad of [undefined, 3, [], {silver: 1}, {gold: 1.5}, {wood: -1}, {ore:
 
 // ---- Who does what ----
 assert.ok(isRole('guard') && !isRole('toString') && !isRole('king'))
-assert.deepEqual(Object.keys(ROLES).filter(inArms), ['guard', 'militia', 'soldier', 'healer'])
-assert.deepEqual(Object.keys(ROLES).filter(r => ROLES[r].fights && ROLES[r].raids), ['soldier'], 'guards and militia stay at home')
+assert.deepEqual(Object.keys(ROLES).filter(inArms), ['guard', 'militia', 'soldier', 'rider', 'pilot', 'escort', 'healer'])
+assert.deepEqual(Object.keys(ROLES).filter(r => ROLES[r].fights && ROLES[r].raids), ['soldier', 'rider', 'pilot', 'escort'], 'guards and militia stay at home')
 assert.deepEqual(Object.keys(ROLES).filter(r => ROLES[r].fights && !ROLES[r].raids), ['guard', 'militia'], 'and hold it')
 // Gold for all three; metal for guards and soldiers, whichever they are; clubs for militia, and never metal.
 for (const role of ['guard', 'soldier']) {
