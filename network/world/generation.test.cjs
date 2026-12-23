@@ -165,16 +165,19 @@ for (const seed of seeds) {
   let wfc = 0, towers = 0
   for (const [key, c] of window) {
     // cubes only where a tower stands, a sea and biomes only on a coast seed
-    // (land.ts), and how steep ground may be only where the pack says so, so
-    // other worlds keep their payloads.
+    // (land.ts), and how steep ground may be or how many towns stand on it only
+    // where the pack says so, the towns from the third on, so other worlds keep
+    // their payloads.
     const coast = Number.isFinite(survey.landAt(seed, 0, 0).sea)
     assert.deepEqual(Object.keys(c), ['format', 'catalog', 'roomId', 'seed',
-      ...(world.terrain.steep === undefined ? [] : ['steep']), 'cx', 'cz', 'heights', 'tiles', 'regions',
+      ...(world.terrain.steep === undefined ? [] : ['steep']),
+      ...((world.towns?.towns.length ?? 0) > 2 ? ['towns'] : []), 'cx', 'cz', 'heights', 'tiles', 'regions',
       ...(c.cubes ? ['cubes'] : []), ...(coast ? ['sea', 'land'] : [])])
     if (coast) assert.ok(c.land.length === c.heights.length && /^[0-7]+$/.test(c.land), 'a biome for every corner of ' + key)
     if (c.cubes) assert.ok(c.cubes.length > 0 && c.cubes.every(q => Math.floor(q.x / size) === c.cx && Math.floor(q.z / size) === c.cz &&
       (defs.get(q.id).shape === 'floor' || !c.tiles.some(t => t.x === q.x && t.z === q.z))), 'cubes inside their chunk and off flat tiles ' + key)
     assert.equal(c.seed, seed)
+    if ('towns' in c) assert.equal(c.towns, world.towns.towns.length)
     assert.equal(c.heights.length, (size + 1) * (size + 1))
     const cells = new Set()
     for (const t of c.tiles) {
