@@ -34,7 +34,7 @@ const {towerLayout, checkTower} = require(out + '/check/tower.js')
 const {catalog} = require(out + '/check/catalog.js')
 const {world} = require(out + '/check/worlddata.js')
 const defs = new Map(catalog.definitions.map(d => [d.id, d]))
-const shapeOf = id => { const d = defs.get(id); return d?.shape ? {shape: d.shape, height: d.shape === 'block' ? d.height : 1} : undefined }
+const shapeOf = id => { const d = defs.get(id); return d?.shape ? {shape: d.shape, height: d.shape === 'block' ? d.height : 1, climb: d.climb, ledge: d.ledge, beam: d.beam} : undefined }
 const {climb, settle, reseat, cellOf, BODY} = walk
 const size = survey.size
 const def = world.structures.find(s => s.tower)
@@ -58,7 +58,27 @@ for (let seed = 1; seed <= 12; seed++) {
 }
 assert(plans.size >= 11, 'different seeds give different mazes: ' + plans.size + ' of 12')
 notes.push('layout (deterministic, ' + plans.size + ' of 12 seeds distinct)')
-assert.throws(() => checkTower('bad', set, width, depth, 1, shapeOf), /storeys/)
+for (const n of [0, 9, 1.5]) assert.throws(() => checkTower('bad', set, width, depth, n, shapeOf), /storeys/)
+
+// A small one: one storey, down to a single tile, from a tileset that needs no stairs.
+const {stairs, ...low} = set
+low.tiles = set.tiles.filter(t => t.name !== stairs.foot && t.name !== stairs.head).concat(
+  {name: 'cell', sockets: [set.border, set.border, set.entrance, set.border], rows: ['######', '#....#', '#....#', '#....#', '#....#', '##..##']})
+for (const [w, d] of [[1, 1], [1, 3], [3, 3]]) {
+  checkTower('low', low, w, d, 1, shapeOf)
+  const looks = new Set()
+  for (let seed = 1; seed <= 12; seed++) {
+    const t = towerLayout(low, w, d, 1, seed, shapeOf)
+    assert(t && !t.stairs.length && t.storeys === 1, w + ' by ' + d + ' tiles, seed ' + seed)
+    assert(t.cubes.every(c => c.y < set.storeyHeight), 'has one storey')
+    looks.add(JSON.stringify(t.cubes))
+  }
+  if (w === 3) assert(looks.size >= 8, 'and not always the same: ' + looks.size + ' of 12')
+}
+checkTower('low', set, 1, 1, 1, shapeOf)
+assert.throws(() => checkTower('bad', low, 3, 3, 2, shapeOf), /needs stairs/)
+assert.throws(() => checkTower('bad', set, 1, 3, 2, shapeOf), /2\.\.8 tiles for more/)
+notes.push('one storey, one tile')
 assert.throws(() => checkTower('bad', {...set, floor: set.legend['#'].id}, width, depth, storeys, shapeOf), /floor/)
 
 // Drawn as a stack of single blocks (tall), or as a last one with more of it below (under), a wall is the same wall.
@@ -113,21 +133,21 @@ assert.equal(settle(() => undefined, 0, 0, 3, 1, 0), 0, 'open terrain stands at 
 notes.push('spans (ramp, wall, beam, lintel, ledge, reseat)')
 
 // --- the streamed tower -----------------------------------------------------
-function streamed(roomId, seed) {
+function streamed(roomId, seed, from = survey) {
   const chunks = new Map()
   for (let cz = -2; cz <= 1; cz++) for (let cx = -2; cx <= 1; cx++)
-    chunks.set(cx + ':' + cz, survey.materialize(roomId, seed, cx, cz))
+    chunks.set(cx + ':' + cz, from.materialize(roomId, seed, cx, cz))
   const of = (x, z) => chunks.get(Math.floor(x / size) + ':' + Math.floor(z / size))
-  const region = [...chunks.values()].flatMap(c => survey.towersOf(c).regions)[0]
+  const region = [...chunks.values()].flatMap(c => from.towersOf(c).regions)[0]
   assert(region, 'seed ' + seed + ' streams a tower')
   const columns = (x, z) => {
     const payload = of(x, z)
     if (!payload) return undefined
-    const t = survey.towersOf(payload)
+    const t = from.towersOf(payload)
     const r = t.regions.find(r => x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ)
     return r ? {base: r.base, spans: t.spans.get(x + ',' + z) ?? []} : undefined
   }
-  const solid = (x, z) => { const payload = of(x, z); return !payload || survey.solidCells(payload).has(x + ',' + z) }
+  const solid = (x, z) => { const payload = of(x, z); return !payload || from.solidCells(payload).has(x + ',' + z) }
   return {chunks, region, columns, solid}
 }
 
@@ -271,6 +291,29 @@ for (const [roomId, seed, laid] of [['alpha', world.seeds[0]], ['alpha', world.s
   notes.push(roomId + ' ' + seed + ' (' + cubes.length + ' cubes, top at ' + found.top + (ticks ? ', ' + ticks + ' parity ticks' : '') + ')')
 }
 assert.equal(seen.size, 4, 'a new seed changes the tower')
+
+// --- small ones, many to a world -------------------------------------------
+// Tents of one tile round a camp, streamed and walked into like the tower.
+{
+  const pack = {...world, tilesets: {low}, structures: [
+    {id: 1, name: 'camp', root: true, radius: 10, landmark: {min: 20, max: 24}, flatten: true,
+      children: [{structure: 'tent', x: -5, z: 0}, {structure: 'tent', x: 5, z: 0, turns: 1}]},
+    {id: 2, name: 'tent', radius: 4, flatten: true, tower: {tileset: 'low', width: 1, depth: 1, storeys: 1}}]}
+  const small = fs.mkdtempSync(path.join(os.tmpdir(), 'tower-low-')), file = path.join(small, 'world.json')
+  fs.writeFileSync(file, JSON.stringify(pack))
+  stage(small, {...options, world: file})
+  ts.createProgram([small + '/src/survey.ts'], {skipLibCheck: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, outDir: small + '/check'}).emit()
+  const from = require(small + '/check/survey.js')
+  for (const seed of world.seeds) {
+    const w = streamed('alpha', seed, from), tents = new Map([...w.chunks.values()].flatMap(c => from.towersOf(c).regions).map(r => [r.minX + ',' + r.minZ, r]))
+    assert.equal(tents.size, 2, 'seed ' + seed + ' has both tents')
+    for (const region of tents.values()) {
+      assert.equal(region.name, 'tent'); assert.equal(region.storeys, 1)
+      assert(search({...w, region}).reached, 'seed ' + seed + ': walks into the tent')
+    }
+  }
+  notes.push('tents of one tile round a camp')
+}
 
 // --- the world server: leaving upstairs and coming back -------------------
 // The module's own reducers over in-memory tables (test-module.cjs). A player

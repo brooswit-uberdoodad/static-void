@@ -31,7 +31,7 @@ const slab = catalog.definitions.find(d => d.shape === 'floor')?.id ?? 987653 //
 const defs = new Map(catalog.definitions.map(d => [d.id, d]))
 const known = id => defs.has(id) || id === slab
 const solid = id => { const d = defs.get(id); return !!d && !d.shape && d.solidHeight > 0 } // as survey.ts tells it
-const shapeOf = id => { const d = defs.get(id) ?? (id === slab ? {shape: 'floor'} : undefined); return d?.shape ? {shape: d.shape, height: d.shape === 'block' ? d.height : 1} : undefined }
+const shapeOf = id => { const d = defs.get(id) ?? (id === slab ? {shape: 'floor'} : undefined); return d?.shape ? {shape: d.shape, height: d.shape === 'block' ? d.height : 1, climb: d.climb, ledge: d.ledge, beam: d.beam} : undefined }
 const size = survey.size
 
 // --- WFC solver ------------------------------------------------------------

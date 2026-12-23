@@ -72,13 +72,16 @@ export function checkTileset(name: string, set: Tileset, known: (id: number) => 
     if (!Number.isInteger(set.storeyHeight) || set.storeyHeight! < 2 || set.storeyHeight! > 8) fail('storeyHeight must be 2..8');
     if (set.floor === undefined) fail('a tower tileset needs a known floor object');
     if (!set.entrance) fail('a tower tileset needs an entrance');
-    const {foot, head} = set.stairs ?? ({} as {foot: string, head: string});
-    for (const stair of [foot, head]) {
-      const t = set.tiles.find(t => t.name === stair);
-      if (!t) fail('stairs must name two of its tiles');
-      if (!t!.rotate) fail('stair tile ' + stair + ' must rotate');
+    // Without stairs it is for towers of one storey (tower.ts checkTower).
+    if (set.stairs) {
+      const {foot, head} = set.stairs;
+      for (const stair of [foot, head]) {
+        const t = set.tiles.find(t => t.name === stair);
+        if (!t) fail('stairs must name two of its tiles');
+        if (!t!.rotate) fail('stair tile ' + stair + ' must rotate');
+      }
+      if (foot === head) fail('stair foot and head must differ');
     }
-    if (foot === head) fail('stair foot and head must differ');
   } else if (set.stairs) fail('stairs need storeyHeight');
   for (const [ch, entry] of Object.entries(set.legend ?? {})) {
     if ([...ch].length !== 1) fail('legend keys must be single characters');

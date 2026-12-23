@@ -392,7 +392,7 @@ partial class Dispatch
         Call("Follow");
         Check(uri+" tells being put elsewhere", all() == "put" && last.x == 0 && last.vy == 0);
         session.OwnMoved -= onMoved;
-        // Jump pressed in a hang toward +x: only a press with the back to the ledge says so.
+        // Jump pressed in a hang toward +x says which way they look: out, along it either way, or at it with nothing more.
         Action<string,int,int,bool> hangs = (label, yaw, act, press) => {
             var hang = Row(session,5,5,0,62);
             hang.rows[1].y = 1.2; hang.rows[1].grip = 10;
@@ -405,9 +405,12 @@ partial class Dispatch
         };
         float forward = Input.vertical; Input.vertical = 0;
         hangs("jump facing the ledge",90,StaticVoidWalk.Jump | StaticVoidWalk.Hold,true);
-        hangs("jump looking along it",0,StaticVoidWalk.Jump | StaticVoidWalk.Hold,true);
+        hangs("jump looking along it",0,StaticVoidWalk.Jump | StaticVoidWalk.Hold | StaticVoidWalk.Plus,true);
+        hangs("jump looking along it the other way",180,StaticVoidWalk.Jump | StaticVoidWalk.Hold | StaticVoidWalk.Minus,true);
+        hangs("jump half toward it",50,StaticVoidWalk.Jump | StaticVoidWalk.Hold,true);
         hangs("jump facing away",270,StaticVoidWalk.Jump | StaticVoidWalk.Hold | StaticVoidWalk.Away,true);
-        hangs("jump half away",200,StaticVoidWalk.Jump | StaticVoidWalk.Hold | StaticVoidWalk.Away,true);
+        hangs("jump half away",230,StaticVoidWalk.Jump | StaticVoidWalk.Hold | StaticVoidWalk.Away,true);
+        hangs("jump more along it than away",200,StaticVoidWalk.Jump | StaticVoidWalk.Hold | StaticVoidWalk.Minus,true);
         hangs("jump only held facing away",270,StaticVoidWalk.Hold,false);
         Input.vertical = forward;
         player.ResetNetworkInput();
