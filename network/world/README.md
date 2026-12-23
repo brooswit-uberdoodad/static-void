@@ -521,6 +521,10 @@ and one seat. What tells them apart is their kind, data in the world pack:
   anybody else who comes near; once nobody's, it wanders, and runs from foes only.
   Any other stands where it was left.
 * `placed` ones belong to no town. `returns`: seconds until another stands there.
+  With `"playtest": true` they stand in the disposable playtest room alone. Only
+  there may one have `"by": "gates"` in place of `x` and `z`, for one outside each
+  town's front gate, where players arrive: anywhere else a town's mounts and
+  machines are those it has paid for.
 
 Any shot rule may have `windupMicros`: the attack is shown in `attacks` as
 `release` with side `shot` for that long, for every client to draw, and then one

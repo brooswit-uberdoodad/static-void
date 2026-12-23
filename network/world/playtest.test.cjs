@@ -19,11 +19,12 @@ const path = require('node:path')
 const ts = require('typescript')
 
 const made = []
-function build(playtest) {
+function build(playtest, placed = {}) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'playtest-'))
   made.push(out)
   require('./fixtures/towns.cjs')(out, pack => {
     if (playtest !== undefined) pack.playtest = playtest
+    pack.ridables = {kinds: {cart: {pace: 0.75, seat: 1.2, tall: 2.4, health: 5, rider: 5}}, placed: [{kind: 'cart', by: 'gates', playtest: true, returns: 60, ...placed}]}
     for (const town of pack.towns.towns) for (const u of town.units) if (u.role === 'soldier') {
       u.gear = [{'kit0.mainHand': u.equipment}]; u.scavenge = 12
     }
@@ -49,6 +50,9 @@ for (const off of [build(), build([])]) {
 }
 for (const bad of [true, false, null, 'yes', STAGING, [''], [true], [STAGING.toUpperCase()], [STAGING.slice(1)], [STAGING + '0'], ['0x' + STAGING], ['prototype'], [STAGING, STAGING],
   Array.from({length: 17}, (_, i) => database(i))]) assert.throws(() => build(bad), /playtest must be at most 16 different database identities/)
+
+for (const [bad, why] of [[{playtest: undefined}, /stands by gates in the playtest room only/], [{x: 1, z: 1}, /stands at x and z or by/], [{by: 'halls'}, /stands at x and z or by/], [{by: undefined, x: 1, z: 1, playtest: 'yes'}, /playtest is true or left out/]])
+  assert.throws(() => build([STAGING], bad), why)
 
 const {api, client, db, timer, runIn, survey} = build([STAGING, OTHER])
 assert.deepEqual(survey.rooms, ['alpha', 'beta', 'playtest'])
@@ -174,6 +178,12 @@ delete start.presence
 arm(P, 'battleaxe'); arm(Q, 'handaxe')
 walk(P, 5); run(150, 'playtest')
 assert.ok([...db.folk.iter()].some(f => f.roomId === 'playtest'), 'its own towns are at work')
+{
+  // Something to ride that no town has paid for: here, by each front gate, and nowhere else.
+  const free = [...db.ridable.iter()]
+  assert.deepEqual(free.map(r => r.key).sort(), [...db.town.iter()].filter(t => t.roomId === 'playtest').map(t => 'playtest/placed/0/' + t.key.split('/')[1]).sort())
+  for (const r of free) assert.ok(r.roomId === 'playtest' && r.health === 5 && !r.keeper && !r.home, 'whole, and nobody\'s')
+}
 kept(start, 'a town grows there')
 const gearP = gear(P), gearQ = gear(Q)
 assert.ok(gearP.length === 1 && gearQ.length === 1 && gearP[0] !== gearQ[0])

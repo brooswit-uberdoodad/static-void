@@ -947,6 +947,15 @@ export function townsfolk(h: Hooks) {
     }
     return undefined;
   }
+  /** A place outside each town's front gate, off the road and out of the way of who goes through it. */
+  function byGates(ctx: Context, roomId: string): {town: string, x: number, z: number}[] {
+    return !towns ? [] : townsIn(ctx, roomId, h.seedOf(ctx, roomId)).flatMap(({name, site, plan}) => {
+      const gate = plan.gates[0];
+      if (!gate) return [];
+      const dx = Math.sign(Math.round(gate.out.x - gate.in.x)), dz = Math.sign(Math.round(gate.out.z - gate.in.z));
+      return [{town: name, x: Math.round(site.x + gate.out.x) + dx * 5 - dz * 5, z: Math.round(site.z + gate.out.z) + dz * 5 + dx * 5}];
+    });
+  }
   /** The first cell round a place that will do, the nearest rings first. */
   function around(at: {x: number, z: number}, most: number, will: (x: number, z: number) => Node | undefined): Node | undefined {
     for (let r = 0; r <= most; r++) for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) {
@@ -3246,5 +3255,5 @@ export function townsfolk(h: Hooks) {
     if (r === 'none') giveUp(m, w.key); else if (r === 'later') m.save();
   }
 
-  return {turn, clear, work, fell, struck, breach, standings, stores, wholeOf, arrival};
+  return {turn, clear, work, fell, struck, breach, standings, stores, wholeOf, arrival, byGates};
 }
