@@ -27,13 +27,18 @@ namespace StaticVoid
         /// face. Empty for a flat tile. rgb colours the cube's faces. A block
         /// with boxes is drawn as those instead, from the bottom of its cube
         /// (a table, a rack). It still stops people as the whole cube, so the
-        /// boxes should reach its sides and its top.
+        /// boxes should reach its sides and its top. "beam" is a bar through
+        /// the middle of its cube.
         public string shape;
         public int height, rgb;
         /// A block's climbable sides, "n", "e", "s" and "w" in its own frame
         /// (walk.ts climbFaces), drawn in climbRgb (0: a darker rgb).
         public string[] climb;
         public int climbRgb;
+        /// A block's ledge, and what a beam is. Drawn plain in rgb, unless it
+        /// has boxes: those are then all of it, and reach as far as it does.
+        public TileLedge ledge;
+        public TileBeam beam;
     }
     [Serializable] public sealed class WorldCatalog
     {
@@ -444,8 +449,7 @@ namespace StaticVoid
 
         // Cube heights in cells stay well inside float precision.
         const int CubeLimit = 4096;
-        static bool IsCube(TileDefinition d) =>
-            d.shape == "floor" || d.shape == "ramp" || (d.shape == "block" && d.height >= 1 && d.height <= 8);
+        static bool IsCube(TileDefinition d) => TileShapes.IsCube(d.shape, d.height, d.beam);
 
         // survey.ts towersOf / spanOf: the tower regions over a chunk and the
         // spans each cell's cubes fill, in payload order.
@@ -468,13 +472,8 @@ namespace StaticVoid
             return (regions, columns);
         }
 
-        static WalkSpan SpanOf(TileDefinition d, WorldCube c)
-        {
-            if (d.shape == "block") return new WalkSpan { Lo = c.y, Hi = c.y + d.height, Climb = StaticVoidWalk.ClimbFaces(d.climb, c.turns) };
-            if (d.shape == "floor") return new WalkSpan { Lo = c.y - StaticVoidWalk.Slab, Hi = c.y };
-            return new WalkSpan { Lo = c.y, Hi = c.y + 1, Ramp = true, X = c.x, Z = c.z,
-                Dx = Rise[c.turns & 3, 0], Dz = Rise[c.turns & 3, 1] };
-        }
+        static WalkSpan SpanOf(TileDefinition d, WorldCube c) =>
+            TileShapes.Span(d.shape, d.height, d.climb, d.ledge, d.beam, c.x, c.y, c.z, c.turns);
 
         static bool LiesAt(ChunkData chunk, int x, int z, int y) =>
             Mathf.Abs(chunk.heights[(z - chunk.cz*Size)*(Size+1) + x - chunk.cx*Size] - y) < .01f;
@@ -589,11 +588,23 @@ namespace StaticVoid
             }
             Color Shade(Color tone, float k) => new Color(tone.r * k, tone.g * k, tone.b * k, 1);
             Color Paint(int rgb) => new Color(((rgb >> 16) & 255) / 255f, ((rgb >> 8) & 255) / 255f, (rgb & 255) / 255f);
+            // hidden: sides to leave out, as bits like Climb's.
+            void Solid(Vector3 low, Vector3 high, Color tint, bool bottom, int hidden)
+            {
+                Vector3 At(int px, int py, int pz) => new Vector3(px == 0 ? low.x : high.x, py == 0 ? low.y : high.y, pz == 0 ? low.z : high.z);
+                Face(At(0, 1, 0), At(0, 1, 1), At(1, 1, 1), At(1, 1, 0), Vector3.up, tint);
+                if (bottom) Face(At(0, 0, 0), At(1, 0, 0), At(1, 0, 1), At(0, 0, 1), Vector3.down, Shade(tint, .6f));
+                if ((hidden & 1) == 0) Face(At(1, 0, 0), At(1, 0, 1), At(1, 1, 1), At(1, 1, 0), Vector3.right, Shade(tint, .85f));
+                if ((hidden & 2) == 0) Face(At(0, 0, 0), At(0, 1, 0), At(0, 1, 1), At(0, 0, 1), Vector3.left, Shade(tint, .85f));
+                if ((hidden & 4) == 0) Face(At(0, 0, 1), At(1, 0, 1), At(1, 1, 1), At(0, 1, 1), Vector3.forward, Shade(tint, .75f));
+                if ((hidden & 8) == 0) Face(At(0, 0, 0), At(0, 1, 0), At(1, 1, 0), At(1, 0, 0), Vector3.back, Shade(tint, .75f));
+            }
+            var parts = new List<TileShapes.Part>();
             foreach (var c in cubes)
             {
                 var d = c.d;
                 var color = Shade(Paint(d.rgb), c.tone);
-                if (d.shape == "block" && !Hides(d))
+                if ((d.shape == "block" || d.shape == "beam") && d.boxes != null && d.boxes.Length > 0)
                 {
                     foreach (var b in d.boxes)
                     {
@@ -601,16 +612,17 @@ namespace StaticVoid
                         float bx = b.x, bz = b.z, hx = b.width / 2, hz = b.depth / 2;
                         for (int k = c.turns & 3; k > 0; k--) { (bx, bz) = (-bz, bx); (hx, hz) = (hz, hx); }
                         Vector3 low = new Vector3(c.x + bx - hx, c.y + b.@base, c.z + bz - hz), high = low + new Vector3(2 * hx, b.height, 2 * hz);
-                        var tint = Shade(Paint(b.rgb), c.tone);
-                        Vector3 At(int px, int py, int pz) => new Vector3(px == 0 ? low.x : high.x, py == 0 ? low.y : high.y, pz == 0 ? low.z : high.z);
-                        Face(At(0, 1, 0), At(0, 1, 1), At(1, 1, 1), At(1, 1, 0), Vector3.up, tint);
-                        if (b.@base > 0) Face(At(0, 0, 0), At(1, 0, 0), At(1, 0, 1), At(0, 0, 1), Vector3.down, Shade(tint, .6f));
-                        Face(At(1, 0, 0), At(1, 0, 1), At(1, 1, 1), At(1, 1, 0), Vector3.right, Shade(tint, .85f));
-                        Face(At(0, 0, 0), At(0, 1, 0), At(0, 1, 1), At(0, 0, 1), Vector3.left, Shade(tint, .85f));
-                        Face(At(0, 0, 1), At(1, 0, 1), At(1, 1, 1), At(0, 1, 1), Vector3.forward, Shade(tint, .75f));
-                        Face(At(0, 0, 0), At(0, 1, 0), At(1, 1, 0), At(1, 0, 0), Vector3.back, Shade(tint, .75f));
+                        Solid(low, high, Shade(Paint(b.rgb), c.tone), b.@base > 0, 0);
                     }
                     continue;
+                }
+                if (d.shape == "beam" || TileShapes.Has(d.ledge))
+                {
+                    parts.Clear();
+                    TileShapes.Parts(TileShapes.Span(d.shape, d.height, null, d.ledge, d.beam, c.x, 0, c.z, c.turns), parts);
+                    foreach (var p in parts)
+                        Solid(new Vector3(c.x + (float)p.X0, c.y + (float)p.Lo, c.z + (float)p.Z0), new Vector3(c.x + (float)p.X1, c.y + (float)p.Hi, c.z + (float)p.Z1), color, true, p.Hidden);
+                    if (d.shape == "beam") continue;
                 }
                 float x0 = c.x - .5f, x1 = c.x + .5f, z0 = c.z - .5f, z1 = c.z + .5f;
                 if (d.shape == "ramp")

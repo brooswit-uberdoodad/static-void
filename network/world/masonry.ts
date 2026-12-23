@@ -4,7 +4,7 @@
 // in anybody's way. index.ts keeps that as text, a character per block, so a
 // placed block changes one short row; this file reads and writes that text,
 // and turns it into what walking, shooting and pathfinding ask about a cell.
-import {BODY, topOf, type Span} from './walk';
+import {BODY, LIP, cellOf, fills, type Span} from './walk';
 import {flood, type Node} from './nav';
 import {type Cube} from './tower';
 
@@ -33,9 +33,11 @@ export class Fabric {
   private readonly spans: Span[];
   private readonly columns = new Map<number, number[]>();
   private readonly standing = new Map<number, Span[]>();
+  private readonly ledges: boolean; // whether any block of it has something that sticks out
   constructor(readonly blocks: Cube[], readonly full: Uint8Array, spanOf: (c: Cube) => Span) {
     this.state = new Uint8Array(blocks.length);
     this.spans = blocks.map(spanOf);
+    this.ledges = this.spans.some(s => s.lip);
     blocks.forEach((b, i) => {
       const k = cell(b.x, b.z), list = this.columns.get(k);
       if (list) list.push(i); else this.columns.set(k, [i]);
@@ -65,15 +67,26 @@ export class Fabric {
   }
   /** The blocks of its blueprint over a cell, there or not. */
   over(x: number, z: number): readonly number[] { return this.columns.get(cell(x, z)) ?? []; }
-  /** The block that fills a point, if one is there. */
+  /** The block that fills a point, if one is there: with a ledge out of it, a cell off too. */
   blockAt(x: number, y: number, z: number): number | undefined {
-    const k = Math.floor(x + 0.5), j = Math.floor(z + 0.5);
-    return this.columns.get(cell(k, j))?.find(i => this.state[i] && this.spans[i].lo <= y && y < topOf(this.spans[i], x, z));
+    const k = cellOf(x), j = cellOf(z);
+    const at = (k: number, j: number) => this.columns.get(cell(k, j))?.find(i => this.state[i] && fills(this.spans[i], k, j, x, y, z));
+    const here = at(k, j);
+    if (here !== undefined || !this.ledges) return here;
+    for (let i = cellOf(x - LIP); i <= cellOf(x + LIP); i++) for (let l = cellOf(z - LIP); l <= cellOf(z + LIP); l++) {
+      const there = i === k && l === j ? undefined : at(i, l);
+      if (there !== undefined) return there;
+    }
+    return undefined;
   }
-  /** Whether a body standing with its feet at y would be inside block i. */
+  /** Whether a body standing with its feet at y would be inside block i, or in what sticks out of it. */
   meets(i: number, x: number, z: number, y: number, radius: number, height: number): boolean {
-    const s = this.spans[i], b = this.blocks[i];
-    return Math.abs(x - b.x) < 0.5 + radius && Math.abs(z - b.z) < 0.5 + radius && s.lo < y + height && s.hi > y + 1e-6;
+    const s = this.spans[i], b = this.blocks[i], out = s.lip;
+    if (Math.abs(x - b.x) < 0.5 + radius && Math.abs(z - b.z) < 0.5 + radius && s.lo < y + height && s.hi > y + 1e-6) return true;
+    if (!out || out.lo >= y + height || out.hi <= y + 1e-6) return false;
+    const {faces} = out;
+    return x - b.x < 0.5 + radius + (faces & 1 ? LIP : 0) - 1e-6 && b.x - x < 0.5 + radius + (faces & 2 ? LIP : 0) - 1e-6 &&
+      z - b.z < 0.5 + radius + (faces & 4 ? LIP : 0) - 1e-6 && b.z - z < 0.5 + radius + (faces & 8 ? LIP : 0) - 1e-6;
   }
   /** Whether hands at an eye height over (x, z) reach block i. */
   within(i: number, x: number, z: number, eye: number, reach = workReach): boolean {

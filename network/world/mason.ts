@@ -25,7 +25,7 @@ import {expandTile, variants, type ObjectCell, type Tileset, type TileDef, type 
 import {mix} from './terrain';
 import {climbFaces, SLAB, type Columns, type Span} from './walk';
 import {reachable, type Node} from './nav';
-import {type Cube, type ShapeOf} from './tower';
+import {clash, overhead, type Cube, type ShapeInfo, type ShapeOf} from './tower';
 
 /** A tile of a structure. Its rows draw only what stands inside it: the walls
  * along its sides come from its sockets and the level's frame. A socket may
@@ -35,7 +35,9 @@ export interface MasonTile extends TileDef {
   room?: string;         // the destination it furnishes; used only there
 }
 /** What a socket label puts along a side: columns of blocks from the floor up,
- * one per cell, west to east seen from outside the south side; 0 is a gap. */
+ * one per cell, west to east seen from outside the south side; 0 is a gap. A
+ * block with a ledge is turned so that its own north is the side it stands on,
+ * and in the corner of two sides its ledge goes round (tower.ts LedgeDef.corner). */
 export interface Frame { [socket: string]: number[][] }
 /** A way between two levels, drawn as two tiles on the same spot: foot on the
  * lower level and head on the one above. enter and leave are the sides (0
@@ -105,21 +107,25 @@ export function checkMason(name: string, set: MasonSet, known: (id: number) => b
     if (!Array.isArray(columns) || columns.length !== n) fail('frame ' + frame + '.' + socket + ' needs ' + n + ' columns');
     for (const id of columns.flat()) if (id && shapeOf(id)?.shape !== 'block') fail('frame ' + frame + '.' + socket + ' uses ' + id + ', not a block');
   }
-  const names = new Set<string>();
+  const names = new Set<string>(), flat = tileset(set);
   for (const t of set.tiles) {
     if (names.has(t.name)) fail('tile names must be unique');
     names.add(t.name);
     if (!t.group) fail(t.name + ' needs a group');
     if (!t.rows || t.rows.length !== n || t.rows.some(r => [...r].length !== n)) fail(t.name + ' rows must be ' + n + ' by ' + n);
-    for (const o of expandTile(tileset(set), t).objects) {
+    if (t.over && (t.over.length !== n || t.over.some(r => [...r].length !== n))) fail(t.name + ' over must be ' + n + ' by ' + n);
+    const objects = expandTile(flat, t).objects;
+    for (const o of objects) {
       if (!known(o.id) || !shapeOf(o.id)) fail(t.name + ' uses object ' + o.id + ', which is no cube');
       if (shapeOf(o.id)!.height !== 1) fail(t.name + ' uses object ' + o.id + ', which is taller than one cube; stack it with tall');
     }
+    const why = clash(flat, t, shapeOf);
+    if (why) fail(why);
     // The lanes a route takes: from the middle to every side it may cross.
     const link = set.links.some(l => l.foot === t.name || l.head === t.name);
     if (link && !t.rotate) fail(t.name + ' is a connector and must rotate');
     if (link) continue;
-    const taken = new Set(expandTile(tileset(set), t).objects.map(o => o.x + ',' + o.z));
+    const taken = new Set(objects.filter(o => o.under || !overhead(shapeOf(o.id)!, o.y ?? 0)).map(o => o.x + ',' + o.z));
     const m = n / 2;
     for (let s = 0; s < 4; s++) if (shows(t, s, set.wide)) for (let i = 0; i < n; i++)
       if (taken.has(s === 0 ? i + ',' + (n - 1) : s === 2 ? i + ',0' : s === 1 ? (n - 1) + ',' + i : '0,' + i)) fail(t.name + ' stands something along its open side ' + s);
@@ -397,7 +403,7 @@ function draft(set: MasonSet, plan: StructurePlan, seed: number, shapeOf: ShapeO
     if (roof) break;
     filledUnder.clear();
     const height = plan.levels[k].height ?? set.storeyHeight;
-    for (const c of standing(set, plan.levels[k], grids[k], width)) {
+    for (const c of standing(set, plan.levels[k], grids[k], width, shapeOf)) {
       put(c.id, c.x, base + c.y, c.z, c.turns);
       if (shapeOf(c.id)!.shape === 'block' && c.y + 1 === height) filledUnder.add(c.x + ',' + c.z);
     }
@@ -444,13 +450,13 @@ function shuffled(list: Tile[], seed: number): Tile[] {
 
 /** The blocks standing on a level: what its tiles draw, and the frame along
  * their sides, a wall winning over furniture. */
-function standing(set: MasonSet, level: Level, grid: Tile[], width: number): (ObjectCell & {y: number})[] {
+function standing(set: MasonSet, level: Level, grid: Tile[], width: number, shapeOf: ShapeOf): (ObjectCell & {y: number})[] {
   const size = set.tileSize, out: (ObjectCell & {y: number})[] = [], frame = set.frames[level.frame];
   grid.forEach((t, i) => {
     const tx = i % width, tz = Math.floor(i / width), ox = tx * size, oz = tz * size;
     const cells = new Map<string, ObjectCell[]>();
     for (const o of t.payload.objects) {
-      const list: ObjectCell[] = [], y = o.y ?? 0;
+      const list: ObjectCell[] = cells.get(o.x + ',' + o.z) ?? [], y = o.y ?? 0;
       if (o.under) for (let h = 0; h < y; h++) list.push({id: o.under, x: ox + o.x, z: oz + o.z, turns: 0, y: h});
       for (let h = 0; h < (o.tall ?? 1); h++) list.push({id: o.id, x: ox + o.x, z: oz + o.z, turns: o.turns, y: y + h});
       cells.set(o.x + ',' + o.z, list);
@@ -462,23 +468,38 @@ function standing(set: MasonSet, level: Level, grid: Tile[], width: number): (Ob
       if (!columns || (s === 2 && tz > 0) || (s === 3 && tx > 0)) continue;
       columns.forEach((column, c) => {
         const x = s === 0 ? last - c : s === 2 ? c : s === 1 ? last : 0, z = s === 1 ? c : s === 3 ? last - c : s === 0 ? last : 0;
-        const list = column.map((id, y) => ({id, x: ox + x, z: oz + z, turns: 0, y})).filter(o => o.id);
+        const list = column.map((id, y) => ({id, x: ox + x, z: oz + z, turns: id && shapeOf(id)!.ledge ? -s & 3 : 0, y})).filter(o => o.id);
         // Where two sides meet, the corner takes the taller of the two.
         const key = x + ',' + z, had = cells.get(key);
-        if (list.length && !(had && had.length >= list.length && frameOwned.has(had))) { cells.set(key, list); frameOwned.add(list); }
+        if (!list.length) return;
+        if (!had || !frameOwned.has(had)) { cells.set(key, list); frameOwned.add(list); return; }
+        const [over, less] = had.length >= list.length ? [had, list] : [list, had], both = over.map(o => rounded(o, less.find(l => l.y === o.y), shapeOf));
+        cells.set(key, both); frameOwned.add(both);
       });
     }
     for (const list of cells.values()) out.push(...list as (ObjectCell & {y: number})[]);
   });
   return out;
 }
+/** What stands in the corner of two walls: a ledge out of either goes on to the
+ * end of its wall, and where both have one of a kind it goes round. */
+function rounded(a: ObjectCell, b: ObjectCell | undefined, shapeOf: ShapeOf): ObjectCell {
+  const p = shapeOf(a.id)!.ledge, q = b && shapeOf(b.id)!.ledge;
+  if (!q) return a;
+  if (!p) return b!;
+  const id = p.corner ?? q.corner, c = id !== undefined && shapeOf(id)?.ledge;
+  if (!c || c.base !== p.base || c.base !== q.base || c.height !== p.height || c.height !== q.height) return a;
+  const want = climbFaces(p.sides, a.turns) | climbFaces(q.sides, b!.turns);
+  for (let turns = 0; turns < 4; turns++) if (climbFaces(c.sides, turns) === want) return {...a, id: id as number, turns};
+  return a;
+}
 const frameOwned = new WeakSet<ObjectCell[]>();
 
 // Every cell of a level a body can stand on joins the routes: no block in the
-// way from the floor to two cubes up, and no void.
+// way from the floor to two cubes up, no beam too low to walk under, and no void.
 function joinedUp(set: MasonSet, level: Level, grid: Tile[], width: number, depth: number, shapeOf: ShapeOf, origin: number): boolean {
   const size = set.tileSize, w = width * size, d = depth * size, open = new Uint8Array(w * d).fill(1);
-  for (const c of standing(set, level, grid, width)) if (c.y < 2 && shapeOf(c.id)!.shape !== 'floor') open[c.z * w + c.x] = 0;
+  for (const c of standing(set, level, grid, width, shapeOf)) if (c.y < 2 && shapeOf(c.id)!.shape !== 'floor' && !overhead(shapeOf(c.id)!, c.y)) open[c.z * w + c.x] = 0;
   grid.forEach((t, i) => { for (const v of t.payload.void) { open[(Math.floor(i / width) * size + v.z) * w + i % width * size + v.x] = 0; } });
   const linkCells = new Set<number>(); // a connector's own nooks are its tile's business
   grid.forEach((t, i) => { if (t.payload.link)
@@ -504,11 +525,16 @@ function joinedUp(set: MasonSet, level: Level, grid: Tile[], width: number, dept
 }
 
 const rise = [[0, 1], [-1, 0], [0, -1], [1, 0]];
-/** The part of a column one block fills (survey.ts spanOf). climb: the sides
- * of it that can be climbed, in its own frame. */
-export function spanAt(c: Cube, shape: {shape: string, height: number, climb?: string[]}): Span {
-  if (shape.shape === 'block') return shape.climb ? {lo: c.y, hi: c.y + shape.height, climb: climbFaces(shape.climb, c.turns)} : {lo: c.y, hi: c.y + shape.height};
-  if (shape.shape === 'floor') return {lo: c.y - SLAB, hi: c.y};
+/** The part of a column one block fills (walk.ts Span), its sides turned with it. */
+export function spanAt(c: Cube, {shape, height, climb, ledge, beam}: ShapeInfo): Span {
+  if (shape === 'block') {
+    const s: Span = {lo: c.y, hi: c.y + height};
+    if (climb) s.climb = climbFaces(climb, c.turns);
+    if (ledge) s.lip = {faces: climbFaces(ledge.sides, c.turns), lo: c.y + ledge.base, hi: c.y + (ledge.base + ledge.height)};
+    return s;
+  }
+  if (shape === 'beam') return {lo: c.y + beam!.base, hi: c.y + (beam!.base + beam!.height), beam: climbFaces(beam!.ways, c.turns)};
+  if (shape === 'floor') return {lo: c.y - SLAB, hi: c.y};
   const [dx, dz] = rise[c.turns & 3];
   return {lo: c.y, hi: c.y + 1, ramp: {x: c.x, z: c.z, dx, dz}};
 }

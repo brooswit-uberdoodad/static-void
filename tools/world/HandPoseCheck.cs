@@ -1,5 +1,5 @@
 // The hands and feet of a character on the wall it runs on or slides down, on
-// the ledge it hangs from and on a face it climbs (Runtime/StaticVoidHands.cs), checked without Unity: real ticks of
+// the ledge or beam it hangs from and on a face it climbs (Runtime/StaticVoidHands.cs), checked without Unity: real ticks of
 // StaticVoidWalk.Move drawn at 60 frames a second, a rig with a player's
 // measures bent to them, and where every box of it ends up. The stand-ins for
 // Unity's own math are at the end. Somebody else's hands go by their rows and
@@ -240,22 +240,52 @@ static class HandPoseCheck
 
     // ---- A ledge ----
     // Blocks high tall from x = 2 on, everything a tower's column.
-    static void Cliff(double high, Func<int, int, bool> there)
+    // out_: a ledge sticks out of every open side of them, from so far under their top.
+    static void Cliff(double high, Func<int, int, bool> there, double out_ = 0)
     {
         land = 0;
         tiles = (x, z) => 0;
         var low = new WalkColumn { Base = 0, Spans = new WalkSpan[0] };
-        var tall = new WalkColumn { Base = 0, Spans = new[] { new WalkSpan { Lo = 0, Hi = high } } };
-        columns = (x, z) => there(x, z) ? tall : low;
+        columns = (x, z) =>
+        {
+            if (!there(x, z)) return low;
+            var span = new WalkSpan { Lo = 0, Hi = high };
+            for (int d = 1; d <= 4 && out_ > 0; d++) if (!there(x + W.WayX(d), z + W.WayZ(d))) span.Lip |= 1 << d - 1;
+            if (span.Lip != 0) { span.LipLo = high - out_; span.LipHi = high; }
+            return new WalkColumn { Base = 0, Spans = new[] { span } };
+        };
     }
 
-    static float[] Hang(int d, Transform space, bool crouched, string what)
+    // How far inside those somewhere is: under their top, and from every side of one that is open.
+    static float Deep(Func<int, int, bool> there, float high, float out_, Vector3 p)
+    {
+        var most = -1f;
+        for (int k = W.CellOf(p.x) - 1; k <= W.CellOf(p.x) + 1; k++)
+            for (int j = W.CellOf(p.z) - 1; j <= W.CellOf(p.z) + 1; j++)
+                for (int ledge = 0; ledge < (out_ > 0 ? 2 : 1); ledge++)
+                {
+                    if (!there(k, j)) continue;
+                    var by = high - p.y;
+                    if (ledge == 1) by = Mathf.Min(by, p.y - high + out_);
+                    for (int d = 1; d <= 4; d++)
+                    {
+                        float side = (W.WayX(d) != 0 ? (p.x - k) * W.WayX(d) : (p.z - j) * W.WayZ(d)), open = there(k + W.WayX(d), j + W.WayZ(d)) ? 0 : ledge * (float)W.Lip;
+                        if (there(k + W.WayX(d), j + W.WayZ(d))) { if (side > .5f) by = -1; }
+                        else by = Mathf.Min(by, .5f + open - side);
+                    }
+                    most = Mathf.Max(most, by);
+                }
+        return most;
+    }
+
+    static float[] Hang(int d, Transform space, bool crouched, string what, double out_ = 0)
     {
         const double Top = 5;
         int dx = W.WayX(d), dz = W.WayZ(d);
-        Cliff(Top, (x, z) => x * dx + z * dz >= 2);
+        Cliff(Top, (x, z) => x * dx + z * dz >= 2, out_);
         var man = new Man(space) { yaw = d == 1 ? 90 : d == 2 ? 270 : d == 3 ? 0 : 180 };
-        double near = 1.5 - W.Radius - 1 / 4096.0;
+        var begins = 1.5f - (out_ > 0 ? (float)W.Lip : 0);
+        double near = begins - W.Radius - 1 / 4096.0;
         man.Put(dx * near, dz * near, Top - 1.7, -1);
         if (crouched)
         {
@@ -284,7 +314,7 @@ static class HandPoseCheck
                 {
                     if (held && !up) Expect(false, what + ": hands stay down until it is up, let go at feet " + S(man.feet) + " grip " + man.grip);
                     if (held && after++ == 0)
-                        Expect(man.feet.y > Top - .03 && Vector3.Dot(man.feet, way) >= 1.5f - .001f, what + ": hands leave only once the body is drawn up there, at " + S(man.feet));
+                        Expect(man.feet.y > Top - .03 && Vector3.Dot(man.feet, way) >= begins - .001f, what + ": hands leave only once the body is drawn up there, at " + S(man.feet));
                     continue;
                 }
                 Vector3 l = man.hands.Wrist(L), r = man.hands.Wrist(R), facing;
@@ -293,7 +323,7 @@ static class HandPoseCheck
                     held = true; at[0] = l; at[1] = r;
                     foreach (var w in at)
                     {
-                        Expect(Mathf.Abs(Vector3.Dot(w, way) - (1.5f - Off)) < .001f, what + ": a wrist just off the ledge's edge, at " + S(w));
+                        Expect(Mathf.Abs(Vector3.Dot(w, way) - (begins - Off)) < .001f, what + ": a wrist just off the ledge's edge, at " + S(w));
                         Expect(Mathf.Abs(w.y - ((float)Top + Off)) < .001f, what + ": a hand lies on the ledge's top, at " + S(w));
                     }
                     Expect(Vector3.Dot(r - l, right) > .5f, what + ": the right hand to the right of the left");
@@ -306,7 +336,8 @@ static class HandPoseCheck
                 if (miss > late) late = miss;
                 string which;
                 // Into the block: past its face and under its top, whichever is nearer.
-                var into = man.rig.Into(space, p => Mathf.Min(Vector3.Dot(p, way) - 1.5f, (float)Top - p.y), out which);
+                var into = man.rig.Into(space, p => Mathf.Max(Mathf.Min(Vector3.Dot(p, way) - 1.5f, (float)Top - p.y),
+                    out_ > 0 ? Mathf.Min(Vector3.Dot(p, way) - begins, Mathf.Min((float)Top - p.y, p.y - (float)(Top - out_))) : -1), out which);
                 if (into > worst) { worst = into; part = which + " at feet " + S(man.feet); }
                 if (Verbose) Console.WriteLine("    feet " + S(man.feet) + " grip " + man.grip + " short " + miss.ToString("F3") + " " + which + " in " + into.ToString("F3"));
             }
@@ -324,26 +355,15 @@ static class HandPoseCheck
 
     // Along a ledge, one way (side 1 to the right) and round its corners: hand over
     // hand, one always on it, neither ever in a block. there: the blocks, 5 high.
-    static void Along(Func<int, int, bool> there, double x, double z, int d, int side, int ticks, int corners, Transform space, string what, bool inside = false)
+    static void Along(Func<int, int, bool> there, double x, double z, int d, int side, int ticks, int corners, Transform space, string what, bool inside = false, double out_ = 0)
     {
         const double Top = 5;
-        Cliff(Top, there);
+        Cliff(Top, there, out_);
         var man = new Man(space) { yaw = d == 1 ? 90 : d == 2 ? 270 : d == 3 ? 0 : 180 };
         man.Put(x, z, Top - 1.7, -1);
         for (int i = 0; i < 8; i++) { man.Tick(0, 0, 0); for (int f = 1; f <= 3; f++) man.Draw(f / 3f); }
         Expect(man.grip == W.HangGrip + d, what + ": it hangs there");
-        // How far inside a block somewhere is: under the top, and from every side of it that is open.
-        Func<Vector3, float> deep = p =>
-        {
-            int k = W.CellOf(p.x), j = W.CellOf(p.z);
-            if (!there(k, j)) return -1;
-            var by = (float)Top - p.y;
-            if (!there(k - 1, j)) by = Mathf.Min(by, p.x - k + .5f);
-            if (!there(k + 1, j)) by = Mathf.Min(by, k + .5f - p.x);
-            if (!there(k, j - 1)) by = Mathf.Min(by, p.z - j + .5f);
-            if (!there(k, j + 1)) by = Mathf.Min(by, j + .5f - p.z);
-            return by;
-        };
+        Func<Vector3, float> deep = p => Deep(there, (float)Top, (float)out_, p);
         Vector3 l = man.hands.Wrist(L), r = man.hands.Wrist(R), from = man.feet;
         float late = 0, worst = 0, both = 0, gone = 0, turn = 0;
         string part = "";
@@ -412,6 +432,19 @@ static class HandPoseCheck
             Along((x, z) => x >= 2 && x <= 4 && Math.Abs(z) <= 1, Near, 0, 1, side, 130, 4, null, "round a block of nine" + to);
             Along((x, z) => x >= 2 || z == 3 || z == -3, Near, 0, 1, side, 50, 1, null, "into a corner" + to, true);
         }
+        // The same along ledges that stick out of a wall.
+        const double Out = Near - W.Lip, Thick = .375;
+        foreach (var side in new[] { 1, -1 })
+        {
+            var to = side == 1 ? " to the right" : " to the left";
+            for (int d = 1; d <= 4; d++)
+            {
+                int dx = W.WayX(d), dz = W.WayZ(d);
+                Along((x, z) => x * dx + z * dz >= 2, dx * Out, dz * Out, d, side, 40, 0, null, "along a projecting ledge toward " + dx + "," + dz + to, false, Thick);
+            }
+            Along((x, z) => x == 2 && z == 0, Out, 0, 1, side, 70, 4, null, "round a pillar's projecting ledge" + to, false, Thick);
+            Along((x, z) => x >= 2 || z == 3 || z == -3, Out, 0, 1, side, 50, 1, elsewhere, "into a corner of projecting ledges" + to, true, Thick);
+        }
         // To the end of one, where a taller wall is: no hand in it.
         Cliff(5, (x, z) => x >= 2);
         var ledge = columns;
@@ -421,6 +454,83 @@ static class HandPoseCheck
         man.Put(Near, 0, 3.3, -1);
         for (int i = 0; i < 40; i++) { man.Tick(0, i > 6 ? 1000 : 0, 0); man.Draw(1); for (int h = 0; h < 2; h++) Expect(man.hands.Wrist(h).z <= 1.5f - .09f, "up to a wall along a ledge: no hand in it, at " + S(man.hands.Wrist(h))); }
         Expect(W.Hanging(man.grip) && man.z > 1.1, "up to a wall along a ledge: it gets there and hangs on, at " + S(man.feet));
+    }
+
+    // ---- A beam ----
+    // Beams 3 up and .3 thick, one along each way of the map through (0, 0), their
+    // ends 6 cells out: hanging under one, along it hand over hand, past the other and
+    // back, turned that many degrees from the way it goes.
+    static void Beam(int d, float turned, Transform space, string what)
+    {
+        const double Lo = 3, Hi = 3.3;
+        const float Half = (float)W.Beam;
+        land = 0;
+        tiles = (x, z) => 0;
+        var low = new WalkColumn { Base = 0, Spans = new WalkSpan[0] };
+        columns = (x, z) =>
+        {
+            if (x != 0 && z != 0 || Math.Abs(x) > 6 || Math.Abs(z) > 6) return low;
+            int ways = 0;
+            for (int w = 1; w <= 4; w++) if ((x + W.WayX(w) == 0 || z + W.WayZ(w) == 0) && Math.Abs(x + W.WayX(w)) <= 6 && Math.Abs(z + W.WayZ(w)) <= 6) ways |= 1 << w - 1;
+            return new WalkColumn { Base = 0, Spans = new[] { new WalkSpan { Lo = Lo, Hi = Hi, Beam = true, Ways = ways } } };
+        };
+        Func<Vector3, float> deep = p =>
+        {
+            float up = Mathf.Min(p.y - (float)Lo, (float)Hi - p.y), one = Mathf.Min(Half - Mathf.Abs(p.z), 6.5f - Mathf.Abs(p.x)), two = Mathf.Min(Half - Mathf.Abs(p.x), 6.5f - Mathf.Abs(p.z));
+            return Mathf.Min(up, Mathf.Max(one, two));
+        };
+        int dx = W.WayX(d), dz = W.WayZ(d);
+        var man = new Man(space) { yaw = (d == 1 ? 90 : d == 2 ? 270 : d == 3 ? 0 : 180) + turned };
+        man.Put(-3 * dx, -3 * dz, 1.15, -1);
+        for (int i = 0; i < 12; i++) { man.Tick(0, 0, 0); for (int f = 1; f <= 3; f++) man.Draw(f / 3f); }
+        Expect(W.Slung(man.grip) && man.vy == 0, what + ": it hangs there, grip " + man.grip + " at " + S(man.feet));
+        Vector3 l = man.hands.Wrist(L), r = man.hands.Wrist(R), facing;
+        Expect(!man.hands.Holding(out facing), what + ": it may face any way");
+        float late = 0, worst = -1, both = 0, gone = 0;
+        string part = "";
+        int places = 0, frames = 0, ticks = 0;
+        bool wasLeft = false, wasRight = false;
+        for (int i = 0; i < 132; i++)
+        {
+            // Six cells there, a rest, and back.
+            int go = i < 60 ? 1000 : i < 72 ? 0 : i < 120 ? -1000 : 0;
+            man.Tick(dx * go, dz * go, 0);
+            if (go != 0) ticks++;
+            Expect(W.Slung(man.grip), what + ": it hangs on all the way, at " + S(man.feet));
+            if (i == 71 || i == 131) Expect(!wasLeft && !wasRight && (l - r).magnitude > .3f, what + ": at rest with both hands on it, " + S(l - man.feet) + " and " + S(r - man.feet));
+            for (int f = 1; f <= 3; f++)
+            {
+                var was = man.feet;
+                man.Draw(f / 3f);
+                gone += (man.feet - was).magnitude;
+                Expect(man.hands.Down(L) && man.hands.Down(R), what + ": the hands are on it all the way");
+                Vector3 a = man.hands.Wrist(L), b = man.hands.Wrist(R);
+                bool left = a != l, right = b != r;
+                if (left && right) Expect(false, what + ": one hand stays on it, at " + S(man.feet));
+                foreach (var w in new[] { left ? r : a, right ? l : b })
+                    Expect(Mathf.Abs(Mathf.Abs(dx != 0 ? w.z : w.x) - Half - Off) < .001f && Mathf.Abs(w.y - (float)Lo + .04f) < .002f, what + ": a hand lies on the beam's side, at " + S(w));
+                if (left && !wasLeft) places++;
+                if (right && !wasRight) places++;
+                wasLeft = left; wasRight = right;
+                l = a; r = b; frames++;
+                foreach (var w in new[] { a, b }) both = Mathf.Max(both, deep(w));
+                late = Mathf.Max(late, Mathf.Max((man.Hand(L) - a).magnitude, (man.Hand(R) - b).magnitude));
+                string which;
+                var into = man.rig.Into(space, deep, out which);
+                if (into > worst) { worst = into; part = which + " at feet " + S(man.feet); }
+                if (Verbose) Console.WriteLine("    feet " + S(man.feet) + " left " + S(a - man.feet) + " right " + S(b - man.feet) + " " + which + " in " + into.ToString("F3") + " short " + (man.Hand(L) - a).magnitude.ToString("F3") + " " + (man.Hand(R) - b).magnitude.ToString("F3"));
+            }
+        }
+        Expect(gone > ticks * .08f, what + ": it gets along, " + gone + " cells");
+        Expect(places >= (int)(gone / .7f), what + ": hand over hand, " + places + " places in " + gone + " cells");
+        Expect(both <= 0 && worst < .03f, what + ": nothing of it in a beam: " + part + " by " + worst);
+        Expect(late < .02f, what + ": the arms get the hands there, short by " + late);
+        man.Tick(0, 0, W.Duck);
+        man.Draw(1 / 3f);
+        Expect(!man.hands.Down(L) && !man.hands.Down(R), what + ": whoever lets go has no hand on it the next frame");
+        for (int i = 0; i < 12; i++) man.Draw(1);
+        Expect(man.hands.Idle, what + ": and is back to their clips");
+        Console.WriteLine("  {0}: {1:F1} cells in {2} frames, {3} places, arms short by {4:F3}, {5} into the beam by {6:F3}", what, gone, frames, places, late, part, Mathf.Max(0, worst));
     }
 
     static void Edges()
@@ -904,6 +1014,10 @@ static class HandPoseCheck
         for (int d = 1; d <= 4; d++) Hang(d, null, false, "a ledge toward " + W.WayX(d) + "," + W.WayZ(d));
         Hang(1, elsewhere, false, "a ledge in a turned world");
         Hang(3, null, true, "lowered onto a ledge from a crouch");
+        for (int d = 1; d <= 4; d++) Hang(d, null, false, "a projecting ledge toward " + W.WayX(d) + "," + W.WayZ(d), .375);
+        Hang(1, elsewhere, false, "a projecting ledge in a turned world", .375);
+        for (int d = 1; d <= 4; d++)
+            foreach (var turned in new[] { 0f, 40, 90, -90, 180 }) Beam(d, turned, d == 4 ? elsewhere : null, "under a beam toward " + W.WayX(d) + "," + W.WayZ(d) + ", turned " + turned);
         Edges();
         Shimmies(elsewhere);
         var one = Scale(1, null, "up a face toward 1,0");
@@ -922,7 +1036,7 @@ static class HandPoseCheck
         Others();
         Own();
         if (failures > 0) { Console.Error.WriteLine(failures + " failures"); return 1; }
-        Console.WriteLine("PASS hands on walls and ledges: planted places never move, the near hand on either side, gone with free hands, both on a ledge until the body is up, hand over hand along it and round its corners, hands and feet in turn up a climb and still when it is, braced on a slide");
+        Console.WriteLine("PASS hands on walls, ledges and beams: planted places never move, the near hand on either side, gone with free hands, both on a ledge until the body is up, hand over hand along it and round its corners, also on one that sticks out, and along a beam and under those that cross it, hands and feet in turn up a climb and still when it is, braced on a slide");
         return 0;
     }
 }

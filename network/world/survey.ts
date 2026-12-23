@@ -12,8 +12,9 @@ import { world as data } from './worlddata';
 import { type Placement, plan, transform, landmarks, stands } from './structures';
 import { compile, type StructureDef, type WorldPack } from './pack';
 import { layout, type Layout } from './building';
-import { towerLayout, type Tower, type Shape } from './tower';
-import { type Span, SLAB, floors, climbFaces } from './walk';
+import { badShape, towerLayout, type BeamDef, type LedgeDef, type ShapeInfo, type Tower, type Shape } from './tower';
+import { spanAt } from './mason';
+import { type Span, floors } from './walk';
 import { spawnsOf, type Spawn } from './spawns';
 import type { Outpost } from './country';
 import { type CampDef } from './camps';
@@ -32,23 +33,20 @@ type Cube = {id:number,x:number,y:number,z:number,turns:number};
 // A catalog object with a shape stands on whole cubes (towers); one without is
 // a flat tile on the terrain. Their shape and height are the walking contract.
 // A block may tag sides climbable (walk.ts climbFaces): "n", "e", "s" and "w"
-// in its own frame, turned with it.
+// in its own frame, turned with it. So go the sides a ledge sticks out of a block
+// and those a beam reaches (tower.ts LedgeDef, BeamDef).
 type Definition = {id:number,halfX:number,halfZ:number,solidHeight:number,shape?:Shape,height?:number,climb?:string[],
-  rgb?:number,boxes?:{width:number,depth:number,height:number,base:number,rgb:number}[]};
+  ledge?:LedgeDef,beam?:BeamDef,rgb?:number,boxes?:{width:number,depth:number,height:number,base:number,rgb:number}[]};
 const definitions = new Map<number,Definition>((catalog.definitions as Definition[]).map(d=>[d.id,d]));
 if (catalog.format!==2 || definitions.size!==catalog.definitions.length) throw Error('Invalid catalog');
-for (const d of definitions.values()) if (d.shape !== undefined &&
-    (!['block','floor','ramp'].includes(d.shape) || d.halfX !== 0 || d.halfZ !== 0 ||
-     (d.shape === 'block' && !(Number.isInteger(d.height) && d.height! >= 1 && d.height! <= 8))))
-  throw Error('Invalid catalog shape ' + d.id);
-for (const d of definitions.values()) if (d.climb !== undefined &&
-    (d.shape !== 'block' || !Array.isArray(d.climb) || d.climb.length < 1 || d.climb.length > 4 ||
-     new Set(d.climb).size !== d.climb.length || !d.climb.every(side => ['n','e','s','w'].includes(side))))
-  throw Error('Invalid catalog climb ' + d.id);
-export const shapeOf = (id:number) => {
-  const d = definitions.get(id);
-  return d?.shape ? {shape:d.shape, height:d.shape==='block' ? d.height! : 1, climb:d.climb} : undefined;
-};
+for (const d of definitions.values()) {
+  const why = badShape(d, id => definitions.get(id)) ?? (d.shape !== undefined && (d.halfX !== 0 || d.halfZ !== 0) ? 'shape' : undefined);
+  if (why) throw Error('Invalid catalog ' + why + ' ' + d.id);
+}
+const infos = new Map<number,ShapeInfo>();
+for (const {id, shape, height, climb, ledge, beam} of definitions.values()) if (shape)
+  infos.set(id, {shape, height:shape==='block' ? height! : 1, climb, ...(ledge ? {ledge} : {}), ...(beam ? {beam} : {})});
+export const shapeOf = (id:number) => infos.get(id);
 const world = compile(data as unknown as WorldPack, id => definitions.has(id), shapeOf, id => {
   const d = definitions.get(id);
   return !!d && !d.shape && d.solidHeight > 0;
@@ -739,14 +737,7 @@ export function floorsAt(payload:string, x:number, z:number):number[] | undefine
 }
 
 // The part of a cube column one placed object fills.
-const ramps = [[0,1],[-1,0],[0,-1],[1,0]];
-export function spanOf(c:Cube):Span {
-  const d = definitions.get(c.id)!;
-  if (d.shape==='block') return d.climb ? {lo:c.y, hi:c.y+d.height!, climb:climbFaces(d.climb, c.turns)} : {lo:c.y, hi:c.y+d.height!};
-  if (d.shape==='floor') return {lo:c.y-SLAB, hi:c.y};
-  const [dx,dz] = ramps[c.turns&3];
-  return {lo:c.y, hi:c.y+1, ramp:{x:c.x, z:c.z, dx, dz}};
-}
+export const spanOf = (c:Cube):Span => spanAt(c, infos.get(c.id)!);
 
 export type Chunk = {key:string,roomId:string,payload:string};
 export function reconcile(roomId:string, seed:number, players:Iterable<Position>, current:Iterable<Chunk>, budget:number) {
