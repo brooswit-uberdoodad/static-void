@@ -38,7 +38,7 @@ function run(name, columns, start, inputs, solid = none, hands = true) {
     const now = free(i)
     if (now !== was) { lines.push('hands ' + (now ? 1 : 0)); was = now }
     w = move(w, mx, mz, act, solid, columns, now)
-    lines.push('mv ' + mx + ' ' + mz + ' ' + act + ' ' + w.x + ' ' + w.z + ' ' + w.y + ' ' + w.vy + ' ' + (w.crouch ? 1 : 0) + ' ' + (w.grip ?? 0))
+    lines.push('mv ' + mx + ' ' + mz + ' ' + act + ' ' + w.x + ' ' + w.z + ' ' + w.y + ' ' + w.vy + ' ' + (w.crouch ? 1 : 0) + ' ' + (w.grip ?? 0) + ' ' + (w.wallran ?? 0) + ' ' + (w.kick ?? 0) + ' ' + (w.ride ?? 0))
     path.push(w)
   }
   cases.push(lines.join('\n'))
@@ -179,10 +179,14 @@ const near = (a, b) => Math.abs(a - b) <= 1 / 512
   }
   const face = {x:1.5 - RADIUS, z:0, y:0, vy:0, crouch:false}
   const climbUp = [[1000, 0, JUMP | HOLD], ...repeat(40, [1000, 0, HOLD])]
+  // A ledge with room to hang from it is caught on the way there, and takes a second press.
+  const twice = [...climbUp, ...climbUp]
   const stays = (path, why) => assert(path.every(w => w.x <= 1.5 - RADIUS + 1 / 1024) && path.at(-1).y === 0 && path.at(-1).vy === 0, why + ': ' + JSON.stringify(path.at(-1)))
   // Three cubes: up and onto the top, standing, a smooth rise of whole ticks.
   const three = tower(0, x => x >= 2 ? [{lo:0, hi:3}] : [])
-  const up = run('mantle-3', three, face, climbUp)
+  const caught = run('mantle-3-held', three, face, climbUp).at(-1)
+  assert(walk.hanging(caught.grip) && caught.y === 1 && caught.vy === 0, 'jump held through the catch only hangs: ' + JSON.stringify(caught))
+  const up = run('mantle-3', three, face, twice)
   const on = up.at(-1)
   assert(on.y === 3 && on.vy === 0 && on.grip === 0 && on.x > 1.5, 'mantles three cubes: ' + JSON.stringify(on))
   assert(up.every(w => !inside(three, w)), 'never inside the wall')
@@ -201,11 +205,11 @@ const near = (a, b) => Math.abs(a - b) <= 1 / 512
   offTop(noHold, 'no mantle without holding jump')
   assert(walk.hanging(noHold.at(-1).grip) && noHold.at(-1).y === 1, 'it hangs instead: ' + JSON.stringify(noHold.at(-1)))
   // A drawn weapon keeps the hands busy.
-  stays(run('mantle-hands', three, face, climbUp, none, false), 'no mantle with a weapon drawn')
+  stays(run('mantle-hands', three, face, twice, none, false), 'no mantle with a weapon drawn')
   // The hands stay required the whole way: busy hands just after the mantle
   // starts let go, and the walker falls back down, spent until it lands.
   const starts = up.findIndex(w => w.grip === 1)
-  const letGo = run('mantle-let-go', three, face, climbUp, none, i => i <= starts)
+  const letGo = run('mantle-let-go', three, face, twice, none, i => i <= starts)
   assert.equal(letGo[starts + 1].grip, SPENT, 'busy hands let go of the ledge')
   stays(letGo, 'drawing mid-mantle drops the walker')
   assert(top(letGo) < 2, 'never on top: ' + top(letGo))
@@ -215,13 +219,13 @@ const near = (a, b) => Math.abs(a - b) <= 1 / 512
   const capped = tower(0, x => x >= 2 ? [{lo:0, hi:3}, {lo:4, hi:5}] : [])
   const roof = tower(0, x => x >= 2 ? [{lo:0, hi:3}] : x === 1 ? [{lo:4.2, hi:5}] : [])
   for (const [name, columns, why] of [['mantle-capped', capped, 'no mantle into a blocked top'], ['mantle-roof', roof, 'no mantle under a low roof']]) {
-    const path = run(name, columns, face, climbUp)
+    const path = run(name, columns, face, twice)
     assert(path.every(w => w.x <= 1.5 - RADIUS + 1 / 1024 && !inside(columns, w) && w.grip === 0 || walk.hanging(w.grip)) && top(path) < 3, why + ': ' + JSON.stringify(path.at(-1)))
   }
   // Once on top, standing: holding jump toward the next wall does nothing
   // until a new jump.
   const terrace = tower(0, x => x >= 4 ? [{lo:0, hi:5}] : x >= 2 ? [{lo:0, hi:3}] : [])
-  const first = run('mantle-terrace', terrace, face, [...climbUp, ...repeat(20, [1000, 0, HOLD])])
+  const first = run('mantle-terrace', terrace, face, [...twice, ...repeat(20, [1000, 0, HOLD])])
   assert(first.at(-1).y === 3 && first.at(-1).x <= 3.5 - RADIUS + 1 / 1024, 'stands at the next wall: ' + JSON.stringify(first.at(-1)))
   const second = run('mantle-again', terrace, first.at(-1), climbUp)
   assert.equal(second.at(-1).y, 5, 'a new jump mantles the next wall')
@@ -231,7 +235,7 @@ const near = (a, b) => Math.abs(a - b) <= 1 / 512
   assert.equal(spent.at(-1).grip, 0)
   // From the terrain outside onto a tower's three-cube wall (its own base 1).
   const edge = tower(1, x => x === 12 ? [{lo:1, hi:4}] : [])
-  const outside = run('mantle-in', edge, {x:12.5 + RADIUS + 1 / 4096, z:0, y:0, vy:0, crouch:false}, [[-1000, 0, JUMP | HOLD], ...repeat(40, [-1000, 0, HOLD])])
+  const outside = run('mantle-in', edge, {x:12.5 + RADIUS + 1 / 4096, z:0, y:0, vy:0, crouch:false}, twice.map(([x, z, act]) => [-x, z, act]))
   assert(outside.at(-1).y === 4 && walk.cellOf(outside.at(-1).x) === 12 && outside.at(-1).vy === 0, 'onto the tower: ' + JSON.stringify(outside.at(-1)))
   notes.push('mantle three cubes yes, four no, only held, hands free the whole way, room on top and on the way, once per jump')
 }

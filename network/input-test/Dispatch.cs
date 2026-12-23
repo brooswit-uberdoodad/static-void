@@ -394,6 +394,8 @@ partial class Dispatch
         Check(uri+" tells being put elsewhere", all() == "put" && last.x == 0 && last.vy == 0);
         session.OwnMoved -= onMoved;
         // Jump pressed in a hang toward +x says which way they look: out, along it either way, or at it with nothing more.
+        var asked = new[] { 0, 0 };
+        var above = false;
         Action<string,int,int,bool> hangs = (label, yaw, act, press) => {
             var hang = Row(session,5,5,0,62);
             hang.rows[1].y = 1.2; hang.rows[1].grip = 10;
@@ -401,10 +403,17 @@ partial class Dispatch
             session.ApplyMotion(hang);
             Input.held.Add(KeyCode.Space);
             typeof(StaticVoidFirstPerson).GetField("jumpPressed",BindingFlags.NonPublic|BindingFlags.Instance).SetValue(player,press);
-            Step(uri+" hanging, "+label,yaw:yaw,sequence:1,mx:0,mz:0,act:act);
+            typeof(StaticVoidFirstPerson).GetField("pitch",BindingFlags.NonPublic|BindingFlags.Instance).SetValue(player,above ? -60f : 0f);
+            Step(uri+" hanging, "+label,yaw:yaw,sequence:1,mx:asked[0],mz:asked[1],act:act);
             Input.held.Clear();
         };
         float forward = Input.vertical; Input.vertical = 0;
+        // The same with keys held to go some way: it goes by that, by whichever keys.
+        Action<string,int,float,float,int,int,int> goes = (label, yaw, keyX, keyZ, mx, mz, looks) => {
+            asked = new[] { mx, mz }; Input.horizontal = keyX; Input.vertical = keyZ;
+            hangs(label,yaw,StaticVoidWalk.Jump | StaticVoidWalk.Hold | looks,true);
+            asked = new[] { 0, 0 }; Input.horizontal = Input.vertical = 0;
+        };
         hangs("jump facing the ledge",90,StaticVoidWalk.Jump | StaticVoidWalk.Hold,true);
         hangs("jump looking along it",0,StaticVoidWalk.Jump | StaticVoidWalk.Hold | StaticVoidWalk.Plus,true);
         hangs("jump looking along it the other way",180,StaticVoidWalk.Jump | StaticVoidWalk.Hold | StaticVoidWalk.Minus,true);
@@ -413,6 +422,22 @@ partial class Dispatch
         hangs("jump half away",230,StaticVoidWalk.Jump | StaticVoidWalk.Hold | StaticVoidWalk.Away,true);
         hangs("jump more along it than away",200,StaticVoidWalk.Jump | StaticVoidWalk.Hold | StaticVoidWalk.Minus,true);
         hangs("jump only held facing away",270,StaticVoidWalk.Hold,false);
+        goes("jump strafing left, facing the ledge",90,-1,0,0,1000,StaticVoidWalk.Plus);
+        goes("jump strafing right, facing the ledge",90,1,0,0,-1000,StaticVoidWalk.Minus);
+        goes("jump strafing left, facing away",270,-1,0,0,-1000,StaticVoidWalk.Minus);
+        goes("jump strafing right, facing away",270,1,0,0,1000,StaticVoidWalk.Plus);
+        goes("jump going forward, looking along it",0,0,1,0,1000,StaticVoidWalk.Plus);
+        goes("jump going forward, looking along it the other way",180,0,1,0,-1000,StaticVoidWalk.Minus);
+        goes("jump going forward, facing the ledge",90,0,1,1000,0,0);
+        goes("jump going forward, facing away",270,0,1,-1000,0,StaticVoidWalk.Away);
+        goes("jump going back, facing the ledge",90,0,-1,-1000,0,StaticVoidWalk.Away);
+        goes("jump strafing into the ledge, looking along it",0,1,0,1000,0,0);
+        // Looking up is up, forward too, but for whoever strafes.
+        above = true;
+        hangs("jump looking up, turned along it",0,StaticVoidWalk.Jump | StaticVoidWalk.Hold,true);
+        goes("jump going forward, looking up along it",0,0,1,0,1000,0);
+        goes("jump strafing left, looking up at the ledge",90,-1,0,0,1000,StaticVoidWalk.Plus);
+        above = false;
         Input.vertical = forward;
         player.ResetNetworkInput();
         session.ApplyMotion(Row(session,0,0,0));
@@ -660,7 +685,7 @@ partial class Dispatch
         Check(uri+" takes the server's word for the time used", same() && body.wallran == 20, both());
         run(" falls as ever once it is used up",3);
         // Either Shift does it, with the crouch key held or going somewhere too, and Space alone
-        // does nothing there; nor is a leap lost or made by letting go of Space.
+        // held does nothing there; nor is a leap lost or made by letting go of Space.
         Action<string,KeyCode[],float,int> keyed = (label, keys, forward, act) => {
             Input.held.Clear(); foreach (var key in keys) Input.held.Add(key); Input.vertical = forward;
             int mz = forward > 0 ? 1000 : 0;
@@ -688,7 +713,16 @@ partial class Dispatch
         s = 0; put(1,-4,5,14);
         for (int i = 0; i < 40 && body.vy != 0; i++) run(" down to the ground "+i,1);
         Check(uri+" which gives it back", body.vy == 0 && body.wallran == 0, both());
-        // Letting go only drops it, until the server says how it leaps.
+        // Letting go of Shift only drops it. Space pressed, with Shift held still, leaps, once
+        // the server says how.
+        Action<string,int> springs = (label, mx) => {
+            Input.held.Add(KeyCode.LeftShift); Input.held.Add(KeyCode.Space); Input.vertical = mx > 0 ? 1 : 0;
+            typeof(StaticVoidFirstPerson).GetField("jumpPressed",BindingFlags.NonPublic|BindingFlags.Instance).SetValue(player,true);
+            var act = StaticVoidWalk.Sprint | StaticVoidWalk.Jump | StaticVoidWalk.Hold;
+            Step(uri+label,yaw:90,sequence:++s,mx:mx,mz:0,act:act); does(mx, 0, act);
+            Check(uri+label+" as the server", same(), both());
+            Input.held.Remove(KeyCode.Space);
+        };
         Action<string> away = label => {
             Input.held.Remove(KeyCode.LeftShift); Input.vertical = 1;
             Step(uri+label,yaw:90,sequence:++s,mx:1000,mz:0,act:0); does(1000, 0, 0);
@@ -698,45 +732,62 @@ partial class Dispatch
         rule.seconds = 3; has.Ticks = 60;
         session.ApplyWallrun(new StaticVoidWallrunFrame { rows = new[] { rule } });
         s = 0; put(6,-1,0,15);
-        hold(" before leaps"); away(" lets go where nobody leaps");
+        hold(" before leaps"); springs(" Space where nobody leaps",1000);
         Check(uri+" which costs nothing", body.wallran == 3 && body.vy < 0);
         rule = new StaticVoidWallrunRule { seconds = 3, damper = .5, leapUp = 7.5, leapOut = 6, leapPush = 6, leapGrace = 3 };
         has = new WalkWallrun { Ticks = 60, Damper = .5, Wall = has.Wall, LeapUp = 7.5, LeapOut = 6, LeapPush = 6, LeapGrace = 3 };
         session.ApplyWallrun(new StaticVoidWallrunFrame { rows = new[] { rule } });
         s = 0; put(6,-1,0,16);
-        hold(" with leaps"); away(" leaps off the wall");
+        hold(" to let go of"); away(" lets go of Shift"); away(" and falls");
+        Check(uri+" which leaps off nothing and costs nothing", body.wallran == 3 && body.vy < 0 && StaticVoidWalk.Leaping(body.kick) == 0 && StaticVoidWalk.RideLeaps(body.ride) == 0);
+        s = 0; put(6,-1,0,46);
+        hold(" with leaps"); springs(" leaps off the wall",1000);
         Check(uri+" for a second, out from a slide and no higher", body.wallran == 23 && body.vy < 0 && body.x > beside + .29);
         away(" is carried on");
         // Replayed from the server's rows: from on the leap, and from before it.
-        applied = row(s,16);
+        applied = row(s,46);
         for (int i = 0; i < 3; i++) away(" ahead on a leap "+i);
         session.ApplyMotion(applied); Call("Follow");
         Check(uri+" replays the rest of a leap from the server's row", same(), both());
         s = 0; put(6,-1,0,17);
         hold(" once more"); applied = row(s,17);
-        away(" ahead into a leap"); away(" and on it");
+        springs(" ahead into a leap",1000); away(" and on it");
         session.ApplyMotion(applied); Call("Follow");
         Check(uri+" replays a leap once", same() && body.wallran == 23, both());
         for (int i = 0; i < 6; i++) away(" to the end of it "+i);
         // From a run it goes up, and out no further than it is asked to.
         s = 0; put(1,4,0,45);
         hold(" on the way up"); told = null; session.OwnMoved += onMoved;
-        Input.held.Remove(KeyCode.LeftShift);
-        Step(uri+" leaps up from a run",yaw:0,sequence:++s,mx:0,mz:0,act:0); does(0, 0, 0);
+        springs(" leaps up from a run",0);
         Check(uri+" for a second, up alone", same() && body.wallran == 23 && body.vy > 6 && body.x == beside, both());
         Check(uri+" and says so", told != null && told.Value.leaps == 1 && told.Value.ride == 0);
         hold(" back on the wall"); Check(uri+" which it runs on", told.Value.ride == StaticVoidMovementState.WallRun);
         for (int i = 0; i < 40 && told.Value.ride == StaticVoidMovementState.WallRun; i++) hold(" till it falls "+i);
         Check(uri+" and then slides down", told.Value.ride == StaticVoidMovementState.WallSlide && body.vy < 0, both());
         session.OwnMoved -= onMoved;
-        // Space let go on the way out, with Shift still held, leaps off nothing.
+        // Shift let go on the way up leaps no higher.
+        s = 0; put(1,4,0,47);
+        hold(" on the way up again"); told = null; session.OwnMoved += onMoved;
+        Input.held.Remove(KeyCode.LeftShift);
+        Step(uri+" lets go on the way up",yaw:0,sequence:++s,mx:0,mz:0,act:0); does(0, 0, 0);
+        Check(uri+" and goes no higher for it", same() && body.wallran == 3 && body.vy < 4 && told != null && told.Value.leaps == 0, both());
+        session.OwnMoved -= onMoved;
+        // Space held on after a leap makes no second one, back on the wall or not.
+        s = 0; put(1,4,0,48);
+        hold(" up to a leap"); springs(" with one press",0);
+        keyed(" Space held on after it",new[] { KeyCode.LeftShift, KeyCode.Space },0,StaticVoidWalk.Sprint | StaticVoidWalk.Hold);
+        keyed(" and on",new[] { KeyCode.LeftShift, KeyCode.Space },0,StaticVoidWalk.Sprint | StaticVoidWalk.Hold);
+        Check(uri+" is one leap", StaticVoidWalk.RideLeaps(body.ride) == 1 && body.wallran == 29, both());
+        springs(" pressed anew",0);
+        Check(uri+" is two", StaticVoidWalk.RideLeaps(body.ride) == 2 && body.wallran == 49, both());
+        // Space held and let go on the way out, with Shift still held, leaps off nothing.
         s = 0; put(6,-1,0,42);
         Input.held.Add(KeyCode.LeftShift); Input.vertical = 0;
         keyed(" with Space held as well",new[] { KeyCode.LeftShift, KeyCode.Space },0,StaticVoidWalk.Sprint | StaticVoidWalk.Hold);
         Input.held.Remove(KeyCode.Space); Input.vertical = 1;
         Step(uri+" Space let go on the way out",yaw:90,sequence:++s,mx:1000,mz:0,act:StaticVoidWalk.Sprint); does(1000, 0, StaticVoidWalk.Sprint);
         Check(uri+" which is no leap", same() && body.wallran == 3 && body.vy < 0, both());
-        away(" and then Shift"); Check(uri+" which is one", body.wallran == 23 && body.x > beside + .29, both());
+        springs(" and then pressed",1000); Check(uri+" which is one", body.wallran == 23 && body.x > beside + .29, both());
         // Where characters sprint, neither the run nor the time after it leaves a hand free to attack.
         session.ApplySprint(new StaticVoidSprintFrame { rows = new[] { new StaticVoidSprintRule { speed = 6, recovery = 350000 } } });
         s = 0; Time.time += 5; put(6,-1,0,43);
@@ -750,10 +801,10 @@ partial class Dispatch
         Check(uri+" takes nothing", !session.Winded && body.wallran == 60);
         session.ApplySprint(new StaticVoidSprintFrame { rows = new StaticVoidSprintRule[0] });
         Input.held.Clear();
-        // A row that leaves a second and no more: it lets go and nothing else.
+        // A row that leaves a second and no more: Space does nothing.
         body = new StaticVoidBodies.Walker { x = beside, y = 6, vy = -1, wallran = 40, kick = StaticVoidWalk.Kick * 4 + 4 * StaticVoidWalk.Slides + 2, ride = StaticVoidWalk.Ride(StaticVoidWalk.Slides, 2, 0) };
         s = 0; player.ResetNetworkInput(); session.ApplyMotion(row(0,18)); Call("Follow");
-        away(" with a second left it only lets go");
+        springs(" with a second left it leaps off nothing",1000);
         Check(uri+" and keeps that second", body.wallran == 40 && body.vy < 0);
         // Something drawn on the way, once the server's stance row says so: the
         // run ends there as on the server, and the chance to leap with it.
@@ -761,13 +812,13 @@ partial class Dispatch
         s = 0; put(6,-1,0,19);
         hold(" with free hands"); drawn(true); hold(" with a weapon drawn");
         Check(uri+" which uses nothing", body.wallran == 3 && body.kick == 0);
-        away(" is no leap with it drawn");
+        springs(" is no leap with it drawn",1000);
         Check(uri+" and costs nothing", body.wallran == 3 && body.vy < 0);
         s = 0; put(6,-1,0,20); drawn(false);
-        hold(" before drawing"); drawn(true); hold(" drawn a while"); drawn(false); away(" is no leap once it is put away");
+        hold(" before drawing"); drawn(true); hold(" drawn a while"); drawn(false); springs(" is no leap once it is put away",1000);
         Check(uri+" until it runs again", body.wallran == 3 && body.vy < 0);
         s = 0; put(6,-1,0,21);
-        hold(" once more before drawing"); drawn(true); hold(" drawn once more"); drawn(false); hold(" put away"); away(" leaps again");
+        hold(" once more before drawing"); drawn(true); hold(" drawn once more"); drawn(false); hold(" put away"); springs(" leaps again",1000);
         Check(uri+" after another wallrun", body.wallran == 26 && StaticVoidWalk.RideLeaps(body.ride) == 1);
         drawn(true); away(" goes on with that leap when it is drawn"); drawn(false);
         // Ticks sent before this client heard of it: the server's row has them

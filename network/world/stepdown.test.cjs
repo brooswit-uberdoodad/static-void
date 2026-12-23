@@ -262,7 +262,7 @@ const hung = {x: quantize(1.5 + RADIUS), z: 0, y: 1, vy: 0, crouch: true, grip: 
   assert.ok(dropping(dropped[1].grip), 'the second duck drops')
   assert.ok(end(dropped).y === 0 && end(dropped).vy === 0 && dropped.every(w => !hanging(w.grip) || w === dropped[0]), 'to the floor')
   for (const [from, act] of [[end(loose), HOLD], [hung, HOLD], [hung, HOLD | DUCK]]) {
-    const up = run(three, from, [...repeat(20, [0, 0, act]), [0, 0], [0, 0]])
+    const up = run(three, from, [[0, 0, act | JUMP], ...repeat(20, [0, 0, act]), [0, 0], [0, 0]])
     sound(three, up, 'pulling up')
     assert.ok(down(end(up), 3) && end(up).x < 1.5, 'jump pulls up: ' + says(end(up)))
   }

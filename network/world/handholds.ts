@@ -15,7 +15,7 @@
 // ticks the character would walk. Where one ends isn't worked out here but seen, so it is the
 // next ledge whenever walk.ts has the hands on that. Hanging gives a character all of its time in
 // the air back, so one hang after another costs it none.
-import {AWAY, BODY, DUCK, HANG, HANG_REACH, INPUT_SCALE, JUMP, HOLD, MINUS, PLUS, SHIMMY_SPEED, SPRINT, STEP, STEP_UP, TICK_SECONDS, cellOf, clinging, handholds, hanging, handsOn, letGo, slung, type Walker} from './walk';
+import {AWAY, BODY, DUCK, HANG, HANG_REACH, INPUT_SCALE, JUMP, MINUS, PLUS, SHIMMY_SPEED, SPRINT, STEP, STEP_UP, TICK_SECONDS, cellOf, clinging, handholds, hanging, handsOn, letGo, pullUp, slung, type Walker} from './walk';
 import type {Ground, Node, Steer} from './nav';
 import type {Hope, Keys, Leaper} from './leaps';
 
@@ -63,9 +63,9 @@ export function byHand(w: Walker, from: Node, to: Node | undefined, {hand, way =
     const [ix, iz] = DIRS[wayOf(at.hold!)], x = ix || at.x - w.x, z = iz || at.z - w.z, scale = INPUT_SCALE / Math.max(Math.sqrt(x * x + z * z), 1);
     return {mx: Math.round(x * scale), mz: Math.round(z * scale), act};
   };
+  if (hand === 'pull') { const up = pullUp(w); if (up) return up; }
   if (hanging(grip)) {
     const hold = holdOf(grip), level = (at: Node) => at.hold === hold && Math.abs(w.y - at.y) <= LEVEL;
-    if (hand === 'pull') return still(HOLD);
     // Let down as far as it goes first.
     if (w.vy !== 0 || w.crouch || grip !== hold) return still();
     // There: to the middle of it.
@@ -84,7 +84,7 @@ export function byHand(w: Walker, from: Node, to: Node | undefined, {hand, way =
       return hand === 'drop' ? still(letGo(w)) : hand === 'up' ? still(JUMP) : hand === 'out' ? still(JUMP | AWAY) : hand === 'side' ? still(JUMP | (way % 2 ? PLUS : MINUS)) : undefined;
     return to && level(to) ? settle(to) : undefined;
   }
-  if (clinging(grip)) return hand === 'pull' ? still(HOLD) : undefined;
+  if (clinging(grip)) return undefined;
   if (w.vy !== 0) {
     if (hand === 'catch') return !to?.hold ? push(held) : ledge(to.hold) ? against(to, held) : middle(to, held);
     return hand === 'side' || hand === 'out' || hand === 'up' ? held ? push(0) : still() : hand === 'drop' ? still() : undefined;

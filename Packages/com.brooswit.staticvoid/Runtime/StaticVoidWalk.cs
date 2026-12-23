@@ -536,8 +536,9 @@ namespace StaticVoid
         /// reach, toward any wall the walker touches, catches it if the hands
         /// are free, the walker isn't ducking, the ledge has HandRoom over it
         /// and the body hangs clear of the floor, feet HangReach under it:
-        /// grip HangGrip + 1 to 4 (toward +x, -x, +z, -z). Holding jump pulls up
-        /// at MantleSpeed, onto the ledge once the feet reach it if there is
+        /// grip HangGrip + 1 to 4 (toward +x, -x, +z, -z). Jump held through the
+        /// catch does nothing; pressed there it leaps (Away) or else pulls up
+        /// at MantleSpeed while held, onto the ledge once the feet reach it if there is
         /// room to stand there (else a cube under it, a peek); releasing
         /// lowers back to the hang. Ducking or busy hands let go (Spent until
         /// it lands), but for the duck it was lowered over the edge with, while
@@ -568,7 +569,7 @@ namespace StaticVoid
         /// Leaping off what the hands are on (walk.ts AWAY): Jump pressed while
         /// climbing, or while hanging from a ledge over a solid block right under
         /// the one it holds. Climbing it leaps straight out from the face, Spent
-        /// until it lands; hanging it goes by where the walker looks, which one of
+        /// until it lands; hanging it goes by where the walker goes or looks, which one of
         /// these says: away from the ledge straight out, toward +x or +z along it
         /// (Plus) or -x or -z (Minus) that way, and none of them, at the ledge, up.
         public const int Away = 64, Plus = 16, Minus = 32;
@@ -576,10 +577,19 @@ namespace StaticVoid
         /// +z) who hangs as grip says (walk.ts facing).
         public static int Looks(int grip, double yawDegrees)
         {
-            if (!Hanging(grip) || Slung(grip)) return 0;
             var yaw = yawDegrees * Math.PI / 180;
+            return Looks(grip, Math.Sin(yaw), Math.Cos(yaw));
+        }
+        /// The same for somebody who asks to go (mx, mz) while they press it: that says
+        /// it, by whichever keys, and the look only where they ask for no way.
+        public static int Looks(int grip, double yawDegrees, int mx, int mz)
+        {
+            return mx == 0 && mz == 0 ? Looks(grip, yawDegrees) : Looks(grip, (double)mx, (double)mz);
+        }
+        static int Looks(int grip, double lx, double lz)
+        {
+            if (!Hanging(grip) || Slung(grip)) return 0;
             var d = HandsOn(grip) - HangGrip;
-            double lx = Math.Sin(yaw), lz = Math.Cos(yaw);
             double into = lx * DirX[d] + lz * DirZ[d], side = DirX[d] != 0 ? lz : lx;
             return Math.Abs(side) > Math.Abs(into) ? side > 0 ? Plus : Minus : into < 0 ? Away : 0;
         }
@@ -1259,7 +1269,8 @@ namespace StaticVoid
         }
 
         // walk.ts hang: one tick hanging toward d. began: the duck it began with has
-        // been held since, and doesn't let go.
+        // been held since, and doesn't let go. vy: how it came to be there. Jump held
+        // since before the catch doesn't pull up; a press does, held.
         static void Hang(Func<int, int, WalkColumn> columns, ref double x, ref double z, ref double y, ref double vy, ref bool crouch, ref int grip,
             int d, int mx, int mz, int act, Func<int, int, bool> solid, bool hands, bool began)
         {
@@ -1277,22 +1288,29 @@ namespace StaticVoid
             // Let go of where it can't stand up yet, it stays crouched, and says so.
             var extra = began && (act & Duck) != 0 ? crouch ? 0 : Kept : crouch ? Left : 0;
             var held = HangGrip + d + extra;
-            if ((act & Hold) != 0)
+            var rest = Quantize(t - HangReach);
+            // Jump held pulls up only since a press while the hands were on this ledge: it goes on, or is as far up as it gets.
+            if ((act & Hold) != 0 && ((act & Jump) != 0 || vy > 0 || (vy == 0 && y > rest + Edge)))
             {
-                double lt, floor, ceiling;
+                double lt, floor, ceiling, stop = double.NaN;
                 bool hit;
                 var clear = Ledge(columns, x, z, y, d, t - 1 / Grid, solid, out lt) && lt == t;
                 var cap = clear ? t : Quantize(t - 1);
+                // Up to where the next one over it can be held: that takes a press of its own.
+                if (!clear) foreach (var above in Holds(columns, x, z, d))
+                {
+                    var next = Quantize(above - HangReach);
+                    if (above > t && next > y && next < cap && Hangs(columns, x, z, above)) { cap = stop = next; break; }
+                }
                 Around(columns, x, z, y, Body, out floor, out ceiling, out hit);
                 if (cap + Body > ceiling) cap = Math.Floor((ceiling - Body) * Grid) / Grid;
                 var f = Math.Max(y, Math.Min(cap, Quantize(y + MantleSpeed * TickSeconds)));
                 if (clear && f == t) { y = f; vy = 0; grip = d; return; }
-                vy = f > y ? MantleSpeed : 0;
+                vy = f > y && f != stop ? MantleSpeed : 0;
                 y = f;
                 grip = held;
                 return;
             }
-            var rest = Quantize(t - HangReach);
             var g = y <= rest ? y : Math.Max(rest, Quantize(y - MantleSpeed * TickSeconds));
             if (g == y && Shimmy(columns, ref x, ref z, ref y, ref d, mx, mz, solid)) { vy = 0; grip = HangGrip + d + extra; return; }
             vy = g < y ? -MantleSpeed : 0;
@@ -1490,7 +1508,8 @@ namespace StaticVoid
                     }
             }
             // As far as it goes: onto a ledge there.
-            grip = go != 0 && Holding(columns, x, z, y, go, out ignored) ? HangGrip + go + extra - BeamSlung : HangGrip + d + extra;
+            if (go != 0 && Holding(columns, x, z, y, go, out ignored)) { vy = -MantleSpeed; grip = HangGrip + go + extra - BeamSlung; }
+            else grip = HangGrip + d + extra;
         }
 
         // From v toward 0, by at most so much.
@@ -1538,6 +1557,14 @@ namespace StaticVoid
                 kick = Springs(columns, x, z, y, crouch, (DirX[d] != 0 ? 3 : 1) + ((act & Plus) != 0 ? 1 : 0), act, solid, slopes, wallrun);
                 if (kick == 0) return false;
             }
+            // Jump held on goes on up onto the ledge it left, if there is room on it.
+            else if ((act & Hold) != 0)
+            {
+                double t, above;
+                int over;
+                if (Gripped(columns, x, z, y, d, solid, out t, out over) && Ledge(columns, x, z, y, d, t - 1 / Grid, solid, out above) && above == t)
+                    kick = Kick * UponTicks + 4 * UponLedge + d;
+            }
             vy = up;
             return true;
         }
@@ -1549,7 +1576,12 @@ namespace StaticVoid
             double top, t, floor, ceiling;
             bool hit;
             if (!Surface(columns, x, z, y, Body, d, out top)) { vy = -1 / Grid; grip = Spent; return; }
-            if (Holding(columns, x, z, y, d, out t)) { Hang(columns, ref x, ref z, ref y, ref vy, ref crouch, ref grip, d, 0, 0, Hold, solid, true, false); return; }
+            var f = Math.Min(Quantize(y + ClimbSpeed * TickSeconds), Quantize(top - 1));
+            Around(columns, x, z, y, Body, out floor, out ceiling, out hit);
+            if (f + Body > ceiling) f = Math.Floor((ceiling - Body) * Grid) / Grid;
+            if (f < y) f = y;
+            // A ledge to hang from ends the climb there, with the hands on it.
+            if (Holding(columns, x, z, f, d, out t)) { y = f; vy = -1 / Grid; Hang(columns, ref x, ref z, ref y, ref vy, ref crouch, ref grip, d, 0, 0, 0, solid, true, false); return; }
             if (Ledge(columns, x, z, y, d, y, solid, out t))
             {
                 var rise = Math.Min(t, Quantize(y + MantleSpeed * TickSeconds));
@@ -1558,10 +1590,6 @@ namespace StaticVoid
                 grip = d;
                 return;
             }
-            var f = Math.Min(Quantize(y + ClimbSpeed * TickSeconds), Quantize(top - 1));
-            Around(columns, x, z, y, Body, out floor, out ceiling, out hit);
-            if (f + Body > ceiling) f = Math.Floor((ceiling - Body) * Grid) / Grid;
-            if (f < y) f = y;
             vy = f > y ? ClimbSpeed : 0;
             y = f;
             grip = ClimbGrip + d;
@@ -1570,8 +1598,9 @@ namespace StaticVoid
         /// Wallrunning (walk.ts): in the air with the run key held (Sprint)
         /// beside a wall, whichever way it is asked to go or none, a
         /// character with free hands and time left rises under half gravity and
-        /// falls with the damper on. Busy hands end it, and the chance to leap. Each such tick uses one of its ticks; standing on ground
-        /// that holds it gives them all back.
+        /// falls with the damper on. Busy hands end it, and the chance to leap, and so
+        /// does letting go of the key. Each such tick uses one of its ticks; standing
+        /// on ground that holds it gives them all back.
         public const double WallrunReach = 1.0 / 16;
         public static int WallrunTicks(double seconds) { return (int)Math.Floor(seconds / TickSeconds + .5); }
         /// Feathering (walk.ts): in the air with jump held (Hold), half the
@@ -1613,7 +1642,9 @@ namespace StaticVoid
             if (kick != 0) kick = kick - kick % Kick + 4 * state + wall;
         }
 
-        /// Walljumping (walk.ts): what a leap off a wall costs in wallrun
+        /// Walljumping (walk.ts): Jump pressed on a wallrun, or just after it with
+        /// the run key still held, leaps off the wall; Hold alone and letting go
+        /// never do. What a leap costs in wallrun
         /// ticks, how kick is made up, and the act bit StaticVoidBodies gives a
         /// leap with somebody in its way.
         public const int WalljumpTicks = 20, Kick = 16, Stay = 256;
@@ -1621,6 +1652,11 @@ namespace StaticVoid
         static readonly WalkWallrun Bare = new WalkWallrun { LeapUp = JumpSpeed, LeapOut = 6, LeapPush = WallrunTicks(.3), LeapGrace = WallrunTicks(.15) };
         /// The way a kick carries its walker out from a wall, 1 to 4; 0 for none.
         public static int Leaping(int kick) { return kick % Kick <= 4 ? kick % Kick : 0; }
+        // walk.ts UPON: a kick after a jump straight up from a ledge with room on it.
+        const int UponLedge = 3, UponTicks = 8, UponLeft = 5;
+        /// The way to the ledge somebody in the air has just jumped up from to
+        /// get onto, with jump held since, or 0.
+        public static int Upon(int kick) { return kick >= Kick && (kick - 1) % Kick >= 4 * UponLedge ? (kick - 1) % 4 + 1 : 0; }
         // The wall a kick may still leap off, and what was done on it.
         static void GraceOf(int kick, out int state, out int wall)
         {
@@ -2066,7 +2102,7 @@ namespace StaticVoid
                     return;
                 }
                 if (gone) grip = 0; else { vy = -1 / Grid; grip = Spent; }
-                if (kicked != 0) leaps++;
+                if (Leaping(kicked) != 0) leaps++;
             }
             // Letting go of the duck it dropped from a ledge with, or landed since.
             var dropped = Dropping(grip);
@@ -2125,39 +2161,49 @@ namespace StaticVoid
                 return;
             }
             var stepped = grip == Stepped;
-            // The run key let go after a wallrun: a leap off the wall, or one that goes on.
             var leap = wallrun != null && wallrun.LeapPush > 0 ? wallrun : null;
             int way = Leaping(kicked), graceState, graceWall;
             GraceOf(kicked, out graceState, out graceWall);
-            if (way == 0 && (leap == null || !hands)) kicked = 0;
-            if (kicked != 0 && way == 0 && (act & Sprint) == 0 && graceWall != 0 &&
-                LeapOff(columns, x, z, y, h, graceWall, graceState, leap, solid, slopes, (act & Stay) != 0, ref vy, ref kicked, ref wallran, ref leaps)) way = Leaping(kicked);
-            if (way != 0)
+            // Up off a ledge with jump held since: on up onto it.
+            var lift = hands && (act & Hold) != 0 ? Upon(kicked) : 0;
+            if (way == 0 && lift == 0 && (leap == null || !hands)) kicked = 0;
+            if (lift != 0 && mx == 0 && mz == 0 && (kicked - 1) / Kick < UponLeft) { mx = DirX[lift] * InputScale; mz = DirZ[lift] * InputScale; }
+            // Jump pressed on a wallrun, or just after it: a leap off the wall.
+            bool may = kicked != 0 && leap != null && graceWall != 0 && (act & Jump) != 0, leapt = false, nears = false;
+            while (true)
             {
-                var full = (act & Stay) != 0 ? 0 : InputScale;
-                mx = DirX[way] * full; mz = DirZ[way] * full; step = (leap ?? Bare).LeapOut * TickSeconds;
-            }
-            var length = Math.Sqrt((double)mx * mx + (double)mz * mz);
-            if (length > 0)
-            {
-                var scale = step / Math.Max(length, InputScale);
-                double x0 = x, z0 = z, nx = x, nz = z;
-                Across(ref nx, ref nz, y, h, mx, mz, step, solid, columns, slopes, stepped);
-                // Pushing into a wall with jump held: mantle, once per time in the
-                // air, and not while ducking.
-                var d = mx != 0 && Math.Abs(nx - (x0 + mx * scale)) > 2 * Edge ? (mx > 0 ? 1 : 2)
-                    : mz != 0 && Math.Abs(nz - (z0 + mz * scale)) > 2 * Edge ? (mz > 0 ? 3 : 4) : 0;
-                if (d != 0 && !held && (grip == 0 || stepped || (dropped && below == 0)) && (act & Hold) != 0 && (act & Duck) == 0 && !crouch && hands)
+                // One that goes on, or has just begun, goes its own way.
+                if (way != 0)
                 {
-                    var from = Reframe(columns, x0, z0, nx, nz, y);
+                    var full = (act & Stay) != 0 ? 0 : InputScale;
+                    mx = DirX[way] * full; mz = DirZ[way] * full; step = (leap ?? Bare).LeapOut * TickSeconds;
+                }
+                var length = Math.Sqrt((double)mx * mx + (double)mz * mz);
+                double nx = x, nz = z, from = y;
+                var d = 0;
+                if (length > 0)
+                {
+                    var scale = step / Math.Max(length, InputScale);
+                    Across(ref nx, ref nz, y, h, mx, mz, step, solid, columns, slopes, stepped);
+                    // Pushing into a wall with jump held: mantle, once per time in the
+                    // air, and not while ducking. A ledge there is room to hang from is
+                    // caught instead, on the way down past it (below), but for the one
+                    // the same press left upward.
+                    d = mx != 0 && Math.Abs(nx - (x + mx * scale)) > 2 * Edge ? (mx > 0 ? 1 : 2)
+                        : mz != 0 && Math.Abs(nz - (z + mz * scale)) > 2 * Edge ? (mz > 0 ? 3 : 4) : 0;
+                    from = Reframe(columns, x, z, nx, nz, y);
+                }
+                if (d != 0 && !held && (grip == 0 || stepped || (dropped && below == 0)) && (act & Hold) != 0 && ((act & Duck) == 0 || d == lift) && !crouch && hands)
+                {
                     double top;
-                    if (Surface(columns, nx, nz, from, Body, d, out top))
+                    nears = Ledge(columns, nx, nz, from, d, from + StepUp, solid, out t);
+                    if (!(nears && d == lift) && Surface(columns, nx, nz, from, Body, d, out top))
                     {
                         x = nx; z = nz; y = from;
                         Clamber(columns, ref x, ref z, ref y, ref vy, ref crouch, ref grip, d, solid);
                         return;
                     }
-                    if (Ledge(columns, nx, nz, from, d, from + StepUp, solid, out t))
+                    if (nears && (d == lift || !Hangs(columns, nx, nz, t)))
                     {
                         var rise = Math.Min(t, Quantize(from + MantleSpeed * TickSeconds));
                         x = nx; z = nz; y = rise;
@@ -2166,19 +2212,25 @@ namespace StaticVoid
                         return;
                     }
                 }
-                y = Reframe(columns, x0, z0, nx, nz, y);
-                x = nx;
-                z = nz;
-                if (d != 0) way = 0;
+                // With nothing there to pull up on, the press is a leap.
+                if (may)
+                {
+                    may = false;
+                    leapt = LeapOff(columns, x, z, y, h, graceWall, graceState, leap, solid, slopes, (act & Stay) != 0, ref vy, ref kicked, ref wallran, ref leaps);
+                    if (leapt) way = Leaping(kicked);
+                    if (leapt && way != 0) continue;
+                }
+                x = nx; z = nz; y = from;
+                if (d != 0 || !(length > 0)) way = 0;
+                break;
             }
-            else way = 0;
-            // What is left of the leap, or of the time to let go in.
-            kicked = way != 0 || ((act & Sprint) != 0 && Leaping(kicked) == 0) ? Math.Max(0, kicked - Kick) : 0;
-            if (kicked < Kick) kicked = 0;
+            // What is left of the leap, or of the time to leap in.
+            kicked = way != 0 || lift != 0 || ((act & Sprint) != 0 && Leaping(kicked) == 0) ? Math.Max(0, kicked - Kick) : 0;
+            if (kicked <= Kick) kicked = 0;
             // What gravity takes off this tick: half while it feathers, on a wall or not.
             var pull = Gravity * TickSeconds;
             if (falling && !held && (act & Hold) != 0 && feathered < feather) { feathered++; pull /= 2; }
-            var beside = wallrun != null && hands && !stepped && falling && (act & Sprint) != 0 && wallran < wallrun.Ticks
+            var beside = wallrun != null && !leapt && hands && !stepped && falling && (act & Sprint) != 0 && wallran < wallrun.Ticks
                 ? Flanked(columns, x, z, y, h, mx, mz, wallrun.Wall, was != 0 ? was : graceWall) : 0;
             if (beside != 0)
             {
@@ -2199,7 +2251,7 @@ namespace StaticVoid
                 // Falling past a ledge in reach: catch it and hang.
                 int cd;
                 double ct;
-                var free = (dropped ? (act & Duck) == 0 || grip >= Dropped + 5 * Left : grip == 0 && (act & Duck) == 0) && hands && !crouch;
+                var free = (dropped ? (act & Duck) == 0 || grip >= Dropped + 5 * Left : (grip == 0 || (stepped && nears)) && (act & Duck) == 0) && hands && !crouch;
                 var kept = (act & Duck) != 0 ? Kept : 0;
                 if (free && Caught(columns, ref x, ref z, y, next, mx, mz, below, solid, dropped ? Lip : 0, out cd, out ct))
                 { y = Quantize(ct - HangReach); vy = 0; grip = HangGrip + cd + kept; return; }

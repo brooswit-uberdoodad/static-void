@@ -286,12 +286,13 @@ static class MovementEventsCheck
         }
 
         // A ledge three cells up: jump at it, catch it, pull up, stand on it.
-        columns = (x, z) => x >= 1 ? Column(new WalkSpan { Lo = 0, Hi = 3 }) : Column();
+        // A gap under the block that is held, so that a press there pulls up instead of pushing off.
+        columns = (x, z) => x >= 1 ? Column(new WalkSpan { Lo = 0, Hi = 1.5 }, new WalkSpan { Lo = 2, Hi = 3 }) : Column();
         var foot = new Move { x = .1 };
         var hang = Path(foot, Hold(Tick, Forward, 0, W.Jump), Hold(1.5, Forward, 0, 0));
         Expect(W.Hanging(hang[hang.Count - 1].grip), "it hangs there");
         Everybody("jump catch", "jumping at a ledge and catching it", hang);
-        var up = Path(hang[hang.Count - 1], Hold(1.55, Forward, 0, W.Hold));
+        var up = Path(hang[hang.Count - 1], Hold(Tick, Forward, 0, W.Jump | W.Hold), Hold(1.5, Forward, 0, W.Hold));
         var top = up.FindIndex(m => m.y == 3 && m.grip == 0);
         Expect(top > 0, "and pulls up");
         AsMe(up.Take(top).ToList()); Hears("", "nothing while still pulling up");
@@ -299,7 +300,7 @@ static class MovementEventsCheck
         AsNpc(up); Expect(Kinds().StartsWith("mantle") && Count("mantle") == 1 && Count("land") == 0, "an NPC too: " + Kinds());
         Everybody("land", "letting go is no mantle", Path(hang[hang.Count - 1], Hold(Tick, 0, 0, W.Duck), Hold(1.45, 0, 0, 0)));
         // A peek: up a little and back to the hang.
-        Everybody("", "nor is a look over it and back", Path(hang[hang.Count - 1], Hold(.2, 0, 0, W.Hold), Hold(1.3, 0, 0, 0)));
+        Everybody("", "nor is a look over it and back", Path(hang[hang.Count - 1], Hold(Tick, 0, 0, W.Jump | W.Hold), Hold(.15, 0, 0, W.Hold), Hold(1.3, 0, 0, 0)));
 
         // Along the ledge: hand over hand, and a chained catch is a catch.
         var along = Path(hang[hang.Count - 1], Hold(1.5, 0, Forward, 0));
@@ -380,8 +381,8 @@ static class MovementEventsCheck
 
         // The same from real ticks: a slide and the leap out from it, which gains
         // no height, and a run and the leap up from it, heard alike by everybody.
-        Everybody("slide jump", "a slide and the leap out from it", Beside(-1, Hold(1, 0, 0, W.Sprint), Hold(.4, 0, 0, 0)));
-        Everybody("wallstep wallstep wallstep wallstep jump", "a run and the leap up from it", Beside(5, Hold(1.6, Forward, 0, W.Sprint), Hold(.4, Forward, 0, 0)));
+        Everybody("slide jump", "a slide and the leap out from it", Beside(-1, Hold(1, 0, 0, W.Sprint), Hold(Tick, 0, 0, W.Sprint | W.Jump), Hold(.35, 0, 0, 0)));
+        Everybody("wallstep wallstep wallstep wallstep jump", "a run and the leap up from it", Beside(5, Hold(1.6, Forward, 0, W.Sprint), Hold(Tick, Forward, 0, W.Sprint | W.Jump), Hold(.35, Forward, 0, 0)));
 
         // This player's own ticks, corrected by the server.
         var jump = Path(new Move(), Hold(Tick, 0, 0, W.Jump), Hold(.9, 0, 0, 0));

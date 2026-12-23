@@ -311,8 +311,9 @@ namespace StaticVoid
                 // Hold on every tick jump is held: in the air, into a wall, it mantles.
                 var act = (jumpPressed ? StaticVoidWalk.Jump : 0) | (duck ? StaticVoidWalk.Duck : 0)
                     | (!up && Input.GetKey(jumpKey) ? StaticVoidWalk.Hold : 0);
-                // Off a ledge the way they look: out, along the wall, or up at it. Up too for whoever looks up.
-                if (jumpPressed && pitch > -LookUp) act |= StaticVoidWalk.Looks(grip, facing);
+                // Off a ledge the way they go, or with no key held the way they look: out, along the
+                // wall, or up at it. Up too for whoever looks up and doesn't go sideways.
+                if (jumpPressed && (pitch > -LookUp || Mathf.Abs(keys.x) > Mathf.Abs(keys.y))) act |= StaticVoidWalk.Looks(grip, facing, mx, mz);
                 jumpPressed = false;
                 // Sprint on every tick it is held while moving on foot, and in
                 // the air whatever the other keys ask for: a wallrun goes by it.

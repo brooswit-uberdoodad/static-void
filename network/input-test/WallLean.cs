@@ -52,7 +52,6 @@ partial class Dispatch
         Lean(uri, " a weapon drawn, a wall on the left", west, -side, 0, 0, 0, drawn: true);
 
         // Held, let go, held again, and used up: it follows, with no jump on screen.
-        // It is let go in the last second, which has no leap in it, to stay near the wall.
         LeanStart(east, side, 0, 0, 20, 4, 41, 0, 3);
         Input.held.Add(KeyCode.LeftShift);
         float worst = 0, before = 0;

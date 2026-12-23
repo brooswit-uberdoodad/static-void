@@ -195,10 +195,14 @@ const fall={x:0,y:50,vy:-1}
   const loose=hung.findIndex((w,i)=>i>12&&!hanging(w.grip)); assert.ok(loose>12); assert.deepEqual(hung.slice(loose).map(w=>w.used),[0,...repeat(hung.length-loose-1,1)],'off it, from the next tick')
   // Pulled up onto a ledge: none on the way, all of it back on the top.
   const step=x=>({base:0,spans:x>=1?[{lo:0,hi:3}]:[]})
-  const onto=run(step,{x:EAST,y:0},[LEAP,...repeat(60,INTO)]), first=onto.findIndex(w=>w.grip>=1&&w.grip<=4)
+  const onto=run(step,{x:EAST,y:0},[LEAP,...repeat(30,INTO),[1000,0,JUMP|HOLD],...repeat(30,INTO)]), first=onto.findIndex(w=>hanging(w.grip))
   assert.ok(first>0&&onto.slice(first).every(w=>w.used<=0)&&onto.at(-1).y===3&&onto.at(-1).feathered===0)
-  // What it changes for the hands: a jump held into a wall now reaches higher.
-  const reached=(hi,more)=>run(x=>({base:0,spans:x>=1?[{lo:0,hi}]:[]}),{x:EAST,y:0},[LEAP,...repeat(20,[0,0,more.act??HOLD]),...repeat(50,[1000,0,more.act??HOLD])],{feather:3,...more}).some(w=>w.y===hi&&w.vy===0)
+  // What it changes for the hands: a jump held into a wall now reaches higher. It hangs there, and the next press goes up.
+  const reached=(hi,more)=>{
+    const into=[1000,0,more.act??HOLD], wall=x=>({base:0,spans:x>=1?[{lo:0,hi}]:[]}), first=run(wall,{x:EAST,y:0},[LEAP,...repeat(20,[0,0,into[2]]),...repeat(50,into)],{feather:3,...more})
+    const on=hanging(first.at(-1).grip)?run(wall,first.at(-1),[[1000,0,JUMP|into[2]],...repeat(30,into)],{feather:3,...more}):[]
+    return [...first,...on].some(w=>w.y===hi&&w.vy===0)
+  }
   const reach=more=>[2,3,4,5,6,7,8].filter(hi=>reached(hi,more)).at(-1)
   const reaches=[reach({feather:0}),reach({}),reach({feather:0,wallrun:3,act:HOLD|SPRINT}),reach({wallrun:3,act:HOLD|SPRINT})]
   notes.push('ledges a standing jump reaches: '+reaches[0]+' up, '+reaches[1]+' feathered, '+reaches[2]+' up a wall, '+reaches[3]+' with both')
@@ -256,18 +260,18 @@ const fall={x:0,y:50,vy:-1}
   notes.push('its own time and the wall\'s run out apart')
 }
 {
-  // Letting go of the run key leaps off the wall as it does without this, up
+  // Space pressed leaps off the wall as it does without this, up
   // from a run and out from a slide, for wallrun time alone; jump held on
   // through it feathers, a tick of its own time each, the leap's first too.
   const more={wallrun:3,jump:JUMPS}, from={x:EAST,y:40,vy:-1}
   for (const [start,state] of [[{...from,vy:6},RUN],[from,SLIDE]]) {
-    const on=repeat(6,BOTH), off=repeat(12,SPACE), p=run(sheer,start,[...on,...off],more), was=p[5], leap=p[6]
+    const on=repeat(6,BOTH), off=[[SPACE[0],SPACE[1],SPACE[2]|JUMP],...repeat(11,SPACE)], p=run(sheer,start,[...on,...off],more), was=p[5], leap=p[6]
     assert.equal(rideOf(was).state,state); assert.equal(ran(p),6+WALLJUMP_TICKS); assert.deepEqual(p.map(w=>w.used),repeat(18,1))
     assert.equal(rideOf(leap).leaps,1); assert.ok(p.slice(7).every(w=>rideOf(w).leaps===1&&w.ran===0),'one leap')
     assert.equal(leap.vy,(state===RUN?JUMPS.up:was.vy)-drop/2)
     p.slice(7).forEach((w,i)=>assert.equal(w.vy,p[6+i].vy-drop/2)); assert.equal(p.at(-1).x<EAST-1,state===SLIDE)
     // Across it goes as it does without, and up as one with jump let go, slower.
-    const let_=run(sheer,start,[...on,...repeat(12,LET)],more), none=run(sheer,start,[...repeat(6,SHIFT),...off],{...more,feather:0})
+    const let_=run(sheer,start,[...on,[LET[0],LET[1],LET[2]|JUMP],...repeat(11,LET)],more), none=run(sheer,start,[...repeat(6,SHIFT),...off],{...more,feather:0})
     assert.deepEqual(let_.map(w=>w.x),p.map(w=>w.x)); assert.equal(let_[6].vy,leap.vy-drop/2); assert.equal(used(let_),6)
     assert.deepEqual([ran(none),ran(let_)],[ran(p),ran(p)]); assert.ok(p.at(-1).y>let_.at(-1).y)
     // With its own time gone the wall's still leaps; with the wall's gone there is no leap and it feathers on.
@@ -276,7 +280,7 @@ const fall={x:0,y:50,vy:-1}
   }
   // At any speed, asked any way, after a wallrun of any length.
   for (const vy of [-9,-4,-1,2,5,7]) for (const n of [1,3,8]) for (const [mx,mz] of [[1000,0],[-600,500]])
-    run(sheer,{...from,vy},[...repeat(n,BOTH),...repeat(8,[mx,mz,HOLD]),...repeat(4,[mx,mz,HOLD|SPRINT])],more)
+    run(sheer,{...from,vy},[...repeat(n,BOTH),[mx,mz,JUMP|HOLD],...repeat(7,[mx,mz,HOLD]),...repeat(4,[mx,mz,HOLD|SPRINT])],more)
   // Jump held beside a wall without the run key is on no wall: no ride, no leap.
   const beside=run(sheer,{...from,vy:6},[...repeat(20,SPACE),...repeat(5,LET)],more)
   assert.ok(beside.every(w=>!w.ride&&!w.kick)); assert.equal(ran(beside),0)

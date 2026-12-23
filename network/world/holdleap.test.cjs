@@ -197,12 +197,14 @@ const tall = d => toward(d, [{lo: 0, hi: 7, climb: FACES}])
       leapt(track, 1, d)
       assert.ok(track.slice(2).every(w => !hanging(w.grip)), 'and is out of its reach')
     }
-    // Looking at it: an ordinary jump straight up, which lands on it with jump held as any does.
+    // Looking at it: an ordinary jump straight up, which with jump held goes on up onto it.
     for (const wall of [whole, stacked, deep]) {
-      const track = run(wall(d), hung(d), [[0, 0, 0], [0, 0, JUMP | HOLD], ...repeat(7, [0, 0, HOLD])]), jump = run(cubes(() => []), {x: 0, z: 0}, [[0, 0, JUMP], ...repeat(7, [0, 0, 0])])
+      const track = run(wall(d), hung(d), [[0, 0, 0], [0, 0, JUMP], ...repeat(7, [0, 0, 0])]), jump = run(cubes(() => []), {x: 0, z: 0}, [[0, 0, JUMP], ...repeat(7, [0, 0, 0])])
       jump.slice(1).forEach((w, i) => assert.ok(Math.abs(track[i + 2].y - 2 - w.y) < 1 / 1024 && track[i + 2].vy === w.vy && !track[i + 2].grip, 'as from the ground ' + says(track[i + 2])))
       assert.ok(track.every(w => !leapsOf(w) && w.x === track[0].x && w.z === track[0].z))
-      const on = run(wall(d), end(track), repeat(30, into(d, HOLD))); assert.ok(end(on).y === high && !end(on).grip, 'and up onto it ' + says(end(on)))
+      for (const way of [[0, 0], into(d)]) {
+        const on = run(wall(d), hung(d), [[way[0], way[1], JUMP | HOLD], ...repeat(30, [way[0], way[1], HOLD])]); assert.ok(on.every(w => !leapsOf(w)) && end(on).y === high && !end(on).grip, 'and up onto it ' + says(end(on)))
+      }
       // With nothing asked for it comes down on the same ledge, no higher and no lower.
       const back = run(wall(d), hung(d), [[0, 0, JUMP], ...repeat(20, [0, 0, 0])]); assert.deepEqual([end(back).grip, end(back).y], [HANG + d, high - HANG_REACH])
     }
@@ -219,11 +221,11 @@ const tall = d => toward(d, [{lo: 0, hi: 7, climb: FACES}])
     assert.ok(!leapsOf(run(whole(d), hung(d), [[0, 0, JUMP | HOLD | AWAY]], {hands: false})[1]))
   }
   // Jump held on from the catch is no press.
-  assert.ok(run(whole(1), hung(1), repeat(12, [0, 0, HOLD | AWAY])).every(w => !leapsOf(w)))
+  for (const bits of [0, AWAY, PLUS, MINUS]) assert.ok(run(whole(1), hung(1), repeat(12, [0, 0, HOLD | bits])).every(w => !leapsOf(w) && w.y === high - HANG_REACH && w.grip === HANG + 1))
   // The duck it went over the edge with, still down: out, as low as it is.
   leapt(run(whole(1), hung(1, undefined, true), [[0, 0, DUCK], [0, 0, DUCK | JUMP | HOLD | AWAY], ...repeat(6, [0, 0, DUCK])]), 1, 1)
-  // Halfway up a pull it still holds the ledge.
-  leapt(run(whole(1), hung(1), [...repeat(3, [0, 0, HOLD]), [0, 0, JUMP | HOLD | AWAY], ...repeat(6, [0, 0, 0])]), 3, 1)
+  // Halfway up a pull a press for another way is none: it goes on up.
+  const half = run(shelf(1), hung(1), [[0, 0, JUMP | HOLD], ...repeat(2, [0, 0, HOLD]), [0, 0, JUMP | HOLD | AWAY], ...repeat(20, [0, 0, HOLD])]); assert.ok(half.every(w => !leapsOf(w)) && end(half).y === high)
   // No room out there, or somebody: up.
   const shaft = cubes(x => x >= 1 ? [block(0, 4)] : x <= -1 ? [block(0, 6)] : [])
   const near = run(shaft, hung(1), [[0, 0, JUMP | HOLD | AWAY], ...repeat(20, [0, 0, HOLD])], {wallrun: 60, jump: {up: 7.5, out: 9, push: 6, grace: 3}})

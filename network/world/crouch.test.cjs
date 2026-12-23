@@ -118,8 +118,8 @@ assert.deepEqual([walk.validAct(DUCK), walk.validAct(HELD), walk.validAct(DUCK |
     ['a wallrun', wall, {x: EAST}, [[0, 0, JUMP | SPRINT], ...repeat(60, [0, 1000, SPRINT])]],
     ['a slide down a wall', wall, {x: EAST, y: 20, vy: -6}, repeat(80, [0, 0, SPRINT])],
     ['both up a wall', wall, {x: EAST}, [[0, 0, JUMP | HOLD | SPRINT], ...repeat(60, [0, 0, HOLD | SPRINT])]],
-    ['leaps off a wall', wide, {x: 6 - .5 - RADIUS, y: 12, vy: -1}, [...repeat(5, [0, 0, SPRINT]), ...repeat(40, [-1000, 0]), ...repeat(20, [-1000, 0, SPRINT])]],
-    ['leaps up between two', shaft, {x: EAST, y: 5, vy: -1}, Array.from({length: 40}, (_, i) => i % 8 < 5 ? [0, 0, SPRINT] : [0, 300])]]
+    ['leaps off a wall', wide, {x: 6 - .5 - RADIUS, y: 12, vy: -1}, [...repeat(5, [0, 0, SPRINT]), [-1000, 0, SPRINT | JUMP], ...repeat(39, [-1000, 0]), ...repeat(20, [-1000, 0, SPRINT])]],
+    ['leaps up between two', shaft, {x: EAST, y: 5, vy: -1}, Array.from({length: 40}, (_, i) => i % 8 < 5 ? [0, 0, SPRINT] : [0, 300, i % 8 > 5 ? 0 : SPRINT | JUMP])]]
   let ticks = 0
   const did = {feathered: 0, wallran: 0, kick: 0}
   for (const [what, columns, start, inputs] of ways) {
@@ -198,8 +198,11 @@ assert.deepEqual([walk.validAct(DUCK), walk.validAct(HELD), walk.validAct(DUCK |
     if (mx && !act) assert.ok(plain.some(w => hanging(w.grip)), 'caught'); assert.ok(with_.every(w => !w.grip), 'not with crouch held: ' + says(with_.find(w => w.grip)))
   }
   // Nor up over one with jump held.
-  const wall = cubes(x => x >= 1 ? [block(0, 3)] : []), climbs = [[1000, 0, JUMP | HOLD], ...repeat(40, [1000, 0, HOLD])]
-  assert.ok(run(wall, {x: EAST - .1}, climbs).some(w => w.y === 3 && w.vy === 0), 'up over it'); assert.ok(run(wall, {x: EAST - .1}, [climbs[0], ...ducked(climbs.slice(1))]).every(w => w.y < 3 && !clinging(w.grip)))
+  const wall = cubes(x => x >= 1 ? [block(0, 2)] : []), climbs = [[1000, 0, JUMP | HOLD], ...repeat(40, [1000, 0, HOLD])]
+  assert.ok(run(wall, {x: EAST - .5}, climbs).some(w => w.y === 2 && w.vy === 0), 'up over it'); assert.ok(run(wall, {x: EAST - .5}, [climbs[0], ...ducked(climbs.slice(1))]).every(w => !clinging(w.grip)))
+  // One too high for that is hung from, and passed with crouch held as well.
+  const high = cubes(x => x >= 1 ? [block(0, 3)] : [])
+  assert.ok(hanging(end(run(high, {x: EAST - .1}, climbs)).grip), 'hangs'); assert.ok(run(high, {x: EAST - .1}, [climbs[0], ...ducked(climbs.slice(1))]).every(w => w.y < 3 && !clinging(w.grip)))
   // A sprint that comes down within a tick on the brink doesn't duck off it.
   for (let d = 0; d < 12; d++) {
     const track = run(three, {x: -.6 + d / 16, y: 3.3, vy: -4}, repeat(3, [1000, 0, SPRINT | DUCK]), {speed: 15})

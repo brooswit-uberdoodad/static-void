@@ -126,12 +126,12 @@ type OptionalHooks = {
   // part of its falling speed a tick beside a wall takes off (0 to 1: 0 leaves
   // the fall alone, 1 stops it; default WALLRUN_DAMPER). playerSeconds is every
   // player's skills.wallrun, as games had it before there were other skills.
-  // walljump: letting go of the run key leaps off the wall, for a second of that
+  // walljump: jump pressed on a wallrun leaps off the wall, for a second of that
   // time: up from a run, straight out from a slide (walk.ts Walljump), players
   // and NPCs alike. Its numbers: those two speeds in cells per second (up 0 to
   // 20, out over 0 to SPRINT_MAX), how many seconds a leap out goes on (.1 to 1),
-  // and for how many after its last touch of the wall letting go still counts (0 to .5). Those
-  // left out are WALLJUMP's. Without it letting go only drops them.
+  // and for how many after its last touch of the wall a press still counts (0 to .5). Those
+  // left out are WALLJUMP's. Without it a press does nothing there.
   wallrun?: {playerSeconds?:number, damper?:number, walljump?:Partial<Walljump>};
 };
 // Who a swing meets: the room's creature, an NPC, or another player. foe: the

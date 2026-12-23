@@ -20,7 +20,7 @@
 // are given in doesn't matter.
 //
 // Pure: no tables. The dead are nobody's obstacle, so callers leave them out.
-import {BODY, DUCK, HOLD, INPUT_SCALE, LOW, RADIUS, SPENT, SPRINT, SPRINT_MAX, STAY, STEP, TICK_SECONDS, CROUCH_STEP, cellOf, clinging, heightOf, leaping, quantize, reseat, stand, unridden, upright,
+import {BODY, DUCK, HOLD, INPUT_SCALE, LOW, RADIUS, SPENT, SPRINT, SPRINT_MAX, STAY, STEP, TICK_SECONDS, CROUCH_STEP, cellOf, clinging, hanging, heightOf, leaping, quantize, reseat, stand, unridden, upright,
   type Columns, type Walker} from './walk';
 
 /** How near two bodies may stand, centre to centre. */
@@ -186,6 +186,8 @@ export function among(w:Walker, mx:number, mz:number, act:number, step:(mx:numbe
   // A ledge or a ladder with somebody on it: wait for them with the hands
   // kept, for as long as they are asked to hold.
   if (clinging(grip) && !(act & HOLD)) return {...kept, vy:FALLING, grip:SPENT};
+  // The press that pulls up counts from here on: jump held goes on with it once they are gone.
+  if (hanging(grip) && hanging(still.grip ?? 0) && w.vy === 0 && still.vy > 0) return {...kept, vy:still.vy};
   // Jumping up into somebody: fall from here.
   if (!clinging(grip) && still.y > was(still) && w.vy !== 0) return {...kept, vy:FALLING};
   return kept;

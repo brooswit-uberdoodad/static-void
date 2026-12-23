@@ -109,7 +109,7 @@ const tap = [[0, 0, DUCK], [0, 0, 0]], key = act => [0, 0, act]
     assert.deepEqual(catches(held), [[d, 6]], 'the next and no more ' + says(catches(held))); assert.ok(end(held).grip === HANG + d + KEPT && !end(held).crouch, says(end(held)))
     const again = run(wall, end(held), [key(0), ...repeat(20, key(DUCK))]); assert.equal(again[1].grip, HANG + d); assert.deepEqual(catches(again), [[d, 4]])
     // Out of a pull too, and with the ledge above the one in the hands.
-    const pulled = run(wall, hung(d, 8), [...repeat(4, key(HOLD)), ...repeat(1, key(DUCK)), ...repeat(20, key(0))]); assert.deepEqual(catches(pulled), [[d, 4]], says(catches(pulled)))
+    const pulled = run(wall, hung(d, 8), [key(JUMP | HOLD), ...repeat(3, key(HOLD)), key(DUCK), ...repeat(20, key(0))]); assert.deepEqual(catches(pulled), [[d, 4]], says(catches(pulled)))
     // Begun in the air, a duck passes whatever comes.
     const past = run(wall, hung(d, 10), [key(DUCK), key(0), ...repeat(40, key(DUCK))]); assert.deepEqual(catches(past), []); assert.ok(end(past).y === 0)
     // So do full hands, and those are spent till it lands.
@@ -118,15 +118,15 @@ const tap = [[0, 0, DUCK], [0, 0, 0]], key = act => [0, 0, act]
     const slid = run(wall, hung(d, 10), [[...into(d).slice(0, 2), SPRINT | DUCK], ...repeat(30, into(d, SPRINT))], {wallrun: 60}); assert.deepEqual(catches(slid), [[d, 6]])
   }
   // One ledge only: whatever it does, not that one again, until it has been under it and comes back over it.
-  const lone = d => toward(d, [block(0, 9), block(9, 10)])
+  const lone = (d, under) => toward(d, under ? [block(0, 9), block(9, 10)] : [block(9, 10)])
   for (let d = 1; d <= 4; d++) for (const push of [[0, 0], into(d), into(other(d))]) for (const act of [0, HOLD, SPRINT, SPRINT | HOLD, DUCK]) for (const pull of [0, 3, 6]) {
-    const track = run(lone(d), hung(d, 10), [...repeat(pull, key(HOLD)), key(DUCK), ...repeat(60, [push[0], push[1], act])], {wallrun: 60, feather: 60})
+    const track = run(lone(d, !pull), hung(d, 10), [...repeat(pull, key(HOLD)).map((k, i) => i ? k : key(JUMP | HOLD)), key(DUCK), ...repeat(60, [push[0], push[1], act])], {wallrun: 60, feather: 60})
     assert.ok(track.slice(pull + 1).every(w => !clinging(w.grip)), `that ledge again ${says([d, push, act, pull])}`); assert.equal(end(track).y < 10 - HANG_REACH, true)
   }
   // As high beside it, in a corner: not that one either, only a lower one.
-  const corner = low => cubes((x, z) => x >= 1 ? [block(0, 10)] : z >= 1 ? [block(0, low)] : []), at = {...hung(1, 10), z: 0.5 - RADIUS}
+  const corner = (low, lo = 0) => cubes((x, z) => x >= 1 ? [block(lo, 10)] : z >= 1 ? [block(lo, low)] : []), at = {...hung(1, 10), z: 0.5 - RADIUS}
   assert.deepEqual(catches(run(corner(10), at, [key(DUCK), ...repeat(40, key(0))])), [])
-  assert.deepEqual(catches(run(corner(10), at, [...repeat(3, key(HOLD)), key(DUCK), ...repeat(40, key(0))])), [])
+  assert.deepEqual(catches(run(corner(10, 9), at, [key(JUMP | HOLD), ...repeat(2, key(HOLD)), key(DUCK), ...repeat(40, key(0))])), [])
   assert.deepEqual(catches(run(corner(7), at, [key(DUCK), ...repeat(40, key(0))])), [[3, 5]])
   // Solid blocks on each other are one wall, with no ledges on its face.
   const stacked = toward(1, [block(0, 1), block(1, 2), block(2, 3), block(3, 4), block(4, 5)]); assert.deepEqual(catches(run(stacked, hung(1, 5), [key(DUCK), ...repeat(30, key(0))])), [])
@@ -169,7 +169,9 @@ const tap = [[0, 0, DUCK], [0, 0, 0]], key = act => [0, 0, act]
     is(end(run(wall, from([E, 0], 1), repeat(20, go([0, 0.5])))), [E, 10 * speed], 1, 'half as fast for half the push')
     is(end(run(wall, from([E, 0], 1), repeat(20, go([1, 0])))), [E, 0], 1, 'into it: nowhere'); is(end(run(wall, from([E, 0], 1), repeat(20, go([-1, 0.2])))), [E, 0], 1, 'away from it: nowhere')
     // Not while it pulls up, nor on the way up or down.
-    const up = run(wall, from([E, 0], 1), [...repeat(3, go([0, 1], HOLD)), go([0, 1])]); assert.ok(up.every(w => w.z === up[0].z && w.x === up[0].x))
+    const up = run(W(cubes(x => x >= 1 ? [block(high - 1, high)] : [])), from([E, 0], 1), [go([0, 1], JUMP | HOLD), ...repeat(2, go([0, 1], HOLD)), go([0, 1])]); assert.ok(up[3].y > up[0].y && up.every(w => w.z === up[0].z && w.x === up[0].x))
+    // Jump held on from the catch is no pull: along it goes.
+    is(end(run(wall, from([E, 0], 1), [...repeat(20, go([0, 1], HOLD)), ...still])), [E, 20 * speed], 1, 'along with jump held')
     // Where the ledge ends for good, with nothing to go round to: both hands on it.
     const stub = W(cubes((x, z) => x >= 1 && z <= 1 ? [block(0, high)] : x >= 1 ? [block(0, 9)] : []))
     is(end(run(stub, from([E, 0], 1), repeat(40, go([0, 1])))), [E, 1.5 - HAND], 1, 'stops at the end')
@@ -252,7 +254,7 @@ const tap = [[0, 0, DUCK], [0, 0, 0]], key = act => [0, 0, act]
     assert.deepEqual([first.grip, leaping(first.kick), rideOf(first).leaps], [0, d, 1], 'forward ' + says(first)); assert.ok(first.vy < 0 && first.y <= start.y && start.y - first.y <= STEP_UP + 0.06, says(first))
     assert.ok((end(track).x - start.x) * q[0] + (end(track).z - start.z) * q[1] > 1.2 && end(track).y === 0 && !catches(track).length, 'in under it ' + says(end(track)))
     for (const bit of [AWAY, PLUS, MINUS]) { const up = run(floor, start, [key(JUMP | HOLD | bit), ...repeat(20, key(HOLD))]); assert.ok(up.every(w => !rideOf(w).leaps) && end(up).y === high) }
-    const held = run(floor, start, repeat(20, key(HOLD))); assert.ok(held.every(w => !rideOf(w).leaps) && end(held).y === high, 'held on from before, it pulls up')
+    const held = run(floor, start, repeat(20, key(HOLD))); assert.ok(held.every(w => !rideOf(w).leaps && w.y === start.y && w.grip === start.grip), 'held on from before, it hangs')
     // Anything ahead under it or right over it, and it isn't open.
     for (const more of [block(high - 2, high - 1), block(high + 0.9, high + 2)]) { const w = run(toward(d, [block(high - thick, high), more].sort((a, b) => a.lo - b.lo)), start, [key(JUMP)])[1]; assert.ok(!leaping(w.kick), says([more, w])) }
   }

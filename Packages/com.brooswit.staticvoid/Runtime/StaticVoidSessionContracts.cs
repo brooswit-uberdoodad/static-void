@@ -341,7 +341,7 @@ namespace StaticVoid
     /// 1). One row, or none where players don't; a server from before
     /// wallrunning sends none. leapUp and leapOut: the speeds, in cells per
     /// second, of a leap up from a run and out from a slide; leapPush and
-    /// leapGrace the ticks the one out goes on, and those after the wall in which letting go of the run key still
+    /// leapGrace the ticks the one out goes on, and those after the wall in which a press of jump still
     /// leaps. A leapPush of 0: nobody leaps, as on a server from before that.
     [Serializable]
     public struct StaticVoidWallrunRule

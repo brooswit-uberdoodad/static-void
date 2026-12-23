@@ -103,22 +103,55 @@ const hung = caught.at(-1)
   assert.equal(hangs(run(two, face, jump)), 0, 'no hang with the feet on the floor')
   notes.push('four cubes and two are not caught')
 }
-// Holding jump pulls up, smoothly, and onto the ledge.
+// A press of jump, held, pulls up, smoothly, and onto the ledge.
+const shelf = tower(0, x => x >= 2 ? [{lo:2, hi:3}] : [])
+const pull = n => [[0, 0, JUMP | HOLD], ...repeat(n - 1, [0, 0, HOLD])]
 {
-  const path = run(three, hung, repeat(30, [0, 0, HOLD]))
+  const path = run(shelf, hung, pull(30))
   assert.equal(path[0].y, quantize(1 + MANTLE_SPEED * 0.05), 'rising at the mantle speed')
   assert(hanging(path[0].grip) && path[0].vy === MANTLE_SPEED)
   const end = path.at(-1)
   assert(end.y === 3 && end.vy === 0 && end.grip === 0 && end.x > 1.5, 'stands on the ledge: ' + JSON.stringify(end))
   assert(path.some(w => w.grip === 1), 'committed as a mantle toward +x')
   smooth([hung, ...path], 'pull up')
-  neverInside(three, path, 'pull up')
+  neverInside(shelf, path, 'pull up')
   notes.push('the held pull stands on the ledge')
 }
-// Releasing jump before the feet reach the ledge lowers back to the hang: a
-// peek. Holding again finishes.
+// The same over a block to push off: up off it, and onto the ledge while jump stays held,
+// at once pushing toward it and a moment later with no push. A tap only jumps, and is caught again.
 {
-  const path = run(three, hung, [...repeat(5, [0, 0, HOLD]), ...repeat(10, [0, 0, 0]), ...repeat(20, [0, 0, HOLD])])
+  const still = run(three, hung, pull(30)), pushing = run(three, hung, pull(30).map(([, , act]) => [1000, 0, act]))
+  for (const path of [still, pushing]) {
+    assert(path[0].vy > MANTLE_SPEED && !path[0].grip, 'a jump: ' + JSON.stringify(path[0]))
+    assert(path.at(-1).y === 3 && path.at(-1).vy === 0 && path.at(-1).x > 1.5 - RADIUS && !hangs(path), 'and onto it: ' + JSON.stringify(path.at(-1)))
+    smooth([hung, ...path], 'up off a block'); neverInside(three, path, 'up off a block')
+  }
+  assert.equal(pushing.findIndex(w => w.grip === 1), 1); assert.equal(still.findIndex(w => w.grip === 1), 4)
+  for (const n of [1, 2, 3, 4]) {
+    const tap = run(three, hung, [...pull(n), ...repeat(30, [0, 0, 0])])
+    assert(tap.every(w => !(w.grip >= 1 && w.grip <= 4)), 'a tap pulls up nowhere')
+    assert.deepEqual(tap.at(-1), hung, 'caught again: ' + JSON.stringify(tap.at(-1)))
+  }
+  notes.push('over a block a press jumps, held it goes on onto the ledge')
+}
+// Jump held on from before the catch does nothing: neither pulls up nor jumps, whether it was a
+// jump, a feathered fall or a slide that came to the ledge, and however long it stays held.
+// Let go and pressed again it pulls up.
+for (const [what, columns] of [['over a wall', three], ['a shelf', shelf]]) for (const push of [0, 1000]) for (const start of [face, {...face, y:2.4, vy:-1}, {...face, y:2.9, vy:-9}]) {
+  if (push && columns === shelf && start === face) continue // It walks under that one.
+  const path = run(columns, start, [[push, 0, start.vy ? HOLD : JUMP | HOLD], ...repeat(60, [push, 0, HOLD])])
+  const at = path.findIndex(w => hanging(w.grip))
+  assert(at >= 0 && path.slice(at).every(w => w.y === 1 && w.vy === 0 && w.grip === HANG + 1 && Math.abs(w.x - hung.x) < 1 / 1024), `held into ${what} ${push}: ` + JSON.stringify(path.at(-1)))
+  const again = run(columns, path.at(-1), [[push, 0, 0], ...pull(30).map(([, , act]) => [push, 0, act])])
+  assert(hanging(again[0].grip) && again.at(-1).y === 3 && again.at(-1).grip === 0, 'a new press: ' + JSON.stringify(again.at(-1)))
+}
+notes.push('jump held on from before the catch settles into the hang')
+// Releasing jump before the feet reach the ledge lowers back to the hang: a
+// peek. Holding on again goes on only by a new press.
+{
+  const path = run(shelf, hung, [...pull(5), ...repeat(10, [0, 0, 0]), ...pull(20)])
+  const late = run(shelf, hung, [...pull(5), ...repeat(2, [0, 0, 0]), ...repeat(20, [0, 0, HOLD])])
+  assert.deepEqual(late.at(-1), hung, 'lowered all the way with it held again')
   assert(path[4].y > 2 && hanging(path[4].grip), 'peeking: ' + JSON.stringify(path[4]))
   assert(path[5].vy < 0 && hanging(path[5].grip), 'lowering')
   assert.deepEqual(path[14], hung, 'back to the hang')
@@ -129,8 +162,8 @@ const hung = caught.at(-1)
 }
 // No room on top: the pull peeks a cube under the ledge and goes no higher.
 {
-  const capped = tower(0, x => x >= 2 ? [{lo:0, hi:3}, {lo:4, hi:5}] : [])
-  const path = run(capped, hung, repeat(30, [0, 0, HOLD]))
+  const capped = tower(0, x => x >= 2 ? [{lo:2, hi:3}, {lo:4, hi:5}] : [])
+  const path = run(capped, hung, pull(30))
   assert(path.every(w => hanging(w.grip) && w.x === hung.x) && top(path) === 2, 'peeks only: ' + top(path))
   const back = run(capped, path.at(-1), repeat(10, [0, 0, 0]))
   assert.deepEqual(back.at(-1), hung)
@@ -141,8 +174,8 @@ const hung = caught.at(-1)
 }
 // A low roof over the walker stops the pull with the head under it.
 {
-  const roof = tower(0, x => x >= 2 ? [{lo:0, hi:3}] : x === 1 ? [{lo:4.2, hi:5}] : [])
-  const path = run(roof, hung, repeat(20, [0, 0, HOLD]))
+  const roof = tower(0, x => x >= 2 ? [{lo:2, hi:3}] : x === 1 ? [{lo:4.2, hi:5}] : [])
+  const path = run(roof, hung, pull(20))
   assert(path.every(w => hanging(w.grip) && w.y + BODY <= 4.2), 'under the roof')
   neverInside(roof, path, 'roof')
 }
@@ -180,7 +213,7 @@ const hung = caught.at(-1)
   assert(end.grip === HANG + 2 && end.y === 1 && cellOf(end.x) === 2, 'jumped off and caught the edge: ' + JSON.stringify(end))
   neverInside(platform, off, 'jump off')
   // And back up onto it.
-  assert.equal(run(platform, end, repeat(30, [0, 0, HOLD])).at(-1).y, 3)
+  assert.equal(run(platform, end, pull(30)).at(-1).y, 3)
   notes.push('caught in any direction, jumping off an edge too')
 }
 // Hanging from a ledge with nothing under it, a jump press is no new jump (over a
@@ -192,19 +225,20 @@ const hung = caught.at(-1)
   assert(top(run(terrace, face, [[1000, 0, JUMP | HOLD], ...repeat(40, [1000, 0, HOLD])])) < 2)
 }
 // A ladder's top hangs: climbing a tagged five-cube face, the climb turns into
-// the hang as the hands reach the top. Holding on pulls up; letting go there
-// leaves the walker hanging, not falling; holding again stands on top.
+// the hang as the hands reach the top, and there it stays, jump held on or let
+// go; a new press stands on top.
 {
   const ladder = tower(0, x => x >= 2 ? [{lo:0, hi:5, climb:2}] : [])
   const up = [[1000, 0, JUMP | HOLD], ...repeat(80, [1000, 0, HOLD])]
   const path = run(ladder, face, up)
   const first = path.findIndex(w => hanging(w.grip))
-  assert(first > 0 && climbing(path[first - 1].grip) && path[first - 1].y >= 3 && path[first - 1].y < 3 + walk.CLIMB_SPEED * 0.05, 'climb into the hang: ' + JSON.stringify(path[first - 1]))
-  assert.equal(path.at(-1).y, 5)
+  assert(first > 0 && climbing(path[first - 1].grip) && path[first - 1].y < 3 && path[first].y >= 3 && path[first].y < 3 + walk.CLIMB_SPEED * 0.05, 'climb into the hang: ' + JSON.stringify(path.slice(first - 1, first + 1)))
+  assert.deepEqual(path.at(-1), {...face, y:3, vy:0, grip:HANG + 1}, 'held on: it hangs')
   smooth(path, 'ladder')
+  assert.equal(run(ladder, path.at(-1), up.slice(0, 30)).at(-1).y, 5, 'a new press right away')
   const stop = run(ladder, face, [...up.slice(0, first + 2), ...repeat(20, [0, 0, 0])])
   assert.deepEqual(stop.at(-1), {...face, y:3, vy:0, grip:HANG + 1}, 'released at the top, hanging')
-  assert.equal(run(ladder, stop.at(-1), repeat(30, [0, 0, HOLD])).at(-1).y, 5, 'the held pull tops out')
+  assert.equal(run(ladder, stop.at(-1), pull(30)).at(-1).y, 5, 'the held pull tops out')
   // A short ladder (two cubes) has no room to hang under its top: it tops
   // out as a mantle, as before.
   const short = tower(0, x => x >= 2 ? [{lo:0, hi:2, climb:2}] : [])
@@ -217,7 +251,7 @@ const hung = caught.at(-1)
   const edge = tower(1, x => x === 12 ? [{lo:1, hi:4}] : [])
   const path = run(edge, {x:12.5 + RADIUS + 1 / 4096, z:0, y:0, vy:0, crouch:false}, jump)
   assert.equal(path.at(-1).grip, HANG + 2, 'caught the tower edge: ' + JSON.stringify(path.at(-1)))
-  const on = run(edge, path.at(-1), repeat(30, [0, 0, HOLD])).at(-1)
+  const on = run(edge, path.at(-1), pull(30)).at(-1)
   assert(on.y === 4 && cellOf(on.x) === 12 && on.vy === 0, 'onto the tower: ' + JSON.stringify(on))
 }
 // Seeded wandering among walls one to five cubes high, jumping, holding and
@@ -241,7 +275,7 @@ const hung = caught.at(-1)
   smooth(path, 'wandering')
   path.forEach((w, i) => { if (i && hanging(w.grip) && !hanging(path[i - 1].grip)) assert(w.y <= path[i - 1].y, 'a catch never lifts the feet: ' + i) })
   const catches = path.filter((w, i) => hanging(w.grip) && !hanging(path[i - 1]?.grip ?? 0)).length
-  const pulled = path.filter((w, i) => w.grip >= 1 && w.grip <= 4 && hanging(path[i - 1]?.grip ?? 0)).length
+  const pulled = path.filter((w, i) => w.grip >= 1 && w.grip <= 4 && (hanging(path[i - 1]?.grip ?? 0) || walk.upon(path[i - 1]?.kick ?? 0))).length
   assert(catches >= 3 && pulled >= 1, 'caught ' + catches + ', pulled up ' + pulled)
   notes.push(catches + ' catches and ' + pulled + ' pull-ups in ' + path.length + ' wandering ticks')
 }
