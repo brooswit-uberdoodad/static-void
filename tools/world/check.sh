@@ -102,6 +102,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-reputation.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-gear.test.cjs
 # Publishing over a running room: its towns go on, and no table it already has changes.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-upgrade.test.cjs
+# A town that would lie in the sea goes to dry land where a pack says so, and nothing else moves.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-ashore.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/WalkParity.exe" \
   tools/world/WalkParity.cs "$rt/StaticVoidWalk.cs" "$rt/StaticVoidBodies.cs"

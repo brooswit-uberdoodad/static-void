@@ -155,6 +155,26 @@ const fingerprint = seed => {
   return JSON.stringify(rows)
 }
 const prints = new Set(seeds.map(fingerprint))
+// Where the pack's towns.ashore takes a town out of the sea, told by the same
+// pack without it: every chunk of such a seed says so, and on any other seed
+// each is to the letter what it is without.
+const relocated = new Set()
+if (world.towns?.ashore) {
+  const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'generation-bare-')), {ashore, ...towns} = world.towns
+  fs.writeFileSync(bare + '/World.json', JSON.stringify({...world, towns}))
+  stage(bare, {...options, world: bare + '/World.json'})
+  ts.createProgram([bare + '/src/survey.ts'],
+    {strict: true, skipLibCheck: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, outDir: bare + '/check'}).emit()
+  const without = require(bare + '/check/survey.js'), sites = s => JSON.stringify(s.slice(0, 2).map(t => [t.site.x, t.site.z]))
+  for (const seed of seeds) {
+    if (sites(survey.townsOf(seed)) !== sites(without.townsOf(seed))) { relocated.add(seed); continue }
+    for (const at of [{x: 0, z: 0}, ...survey.townsOf(seed).map(t => t.site)]) {
+      const cx = Math.floor(at.x / size), cz = Math.floor(at.z / size)
+      assert.equal(survey.materialize('alpha', seed, cx, cz), without.materialize('alpha', seed, cx, cz), 'towns.ashore changes nothing on seed ' + seed)
+    }
+  }
+  fs.rmSync(bare, {recursive: true, force: true})
+}
 assert.equal(prints.size, seeds.length, 'every seed gives a different spawn area')
 
 const regionsSeen = new Map()
@@ -166,18 +186,19 @@ for (const seed of seeds) {
   for (const [key, c] of window) {
     // cubes only where a tower stands, a sea and biomes only on a coast seed
     // (land.ts), and how steep ground may be or how many towns stand on it only
-    // where the pack says so, the towns from the third on, so other worlds keep
-    // their payloads.
+    // where the pack says so, the towns from the third on, and that one was taken
+    // out of the sea only where it was, so other worlds keep their payloads.
     const coast = Number.isFinite(survey.landAt(seed, 0, 0).sea)
     assert.deepEqual(Object.keys(c), ['format', 'catalog', 'roomId', 'seed',
       ...(world.terrain.steep === undefined ? [] : ['steep']),
-      ...((world.towns?.towns.length ?? 0) > 2 ? ['towns'] : []), 'cx', 'cz', 'heights', 'tiles', 'regions',
+      ...((world.towns?.towns.length ?? 0) > 2 ? ['towns'] : []), ...(relocated.has(seed) ? ['ashore'] : []), 'cx', 'cz', 'heights', 'tiles', 'regions',
       ...(c.cubes ? ['cubes'] : []), ...(coast ? ['sea', 'land'] : [])])
     if (coast) assert.ok(c.land.length === c.heights.length && /^[0-7]+$/.test(c.land), 'a biome for every corner of ' + key)
     if (c.cubes) assert.ok(c.cubes.length > 0 && c.cubes.every(q => Math.floor(q.x / size) === c.cx && Math.floor(q.z / size) === c.cz &&
       (defs.get(q.id).shape === 'floor' || !c.tiles.some(t => t.x === q.x && t.z === q.z))), 'cubes inside their chunk and off flat tiles ' + key)
     assert.equal(c.seed, seed)
     if ('towns' in c) assert.equal(c.towns, world.towns.towns.length)
+    if ('ashore' in c) assert.equal(c.ashore, world.towns.ashore)
     assert.equal(c.heights.length, (size + 1) * (size + 1))
     const cells = new Set()
     for (const t of c.tiles) {
@@ -242,4 +263,5 @@ assert.equal(remove.length, 0)
 assert.equal(add.length, 9)
 assert.ok(add.every(c => JSON.parse(c.payload).seed === seeds[0]))
 console.log('PASS WFC solver, ' + Object.keys(world.tilesets).length + ' tileset(s) connected, pack checks, ' +
-  seeds.length + ' seeds distinct, seams, spawn clear, landmark near spawn (' + ms.toFixed(0) + ' ms for 9 chunks)')
+  seeds.length + ' seeds distinct, seams, spawn clear, landmark near spawn (' + ms.toFixed(0) + ' ms for 9 chunks)' +
+  (world.towns?.ashore ? `, a town taken out of the sea on ${relocated.size}` : ''))
