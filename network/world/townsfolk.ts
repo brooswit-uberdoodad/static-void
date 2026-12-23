@@ -1350,17 +1350,22 @@ export function townsfolk(h: Hooks) {
     const {x, z, size: n} = here.site, edge = NEARS, about = (o: {x: number, z: number}) => o.x >= x - edge && o.z >= z - edge && o.x < x + n + edge && o.z < z + n + edge;
     let is = t.overrun.get(town.key);
     if (is === undefined) {
-      const foes = foesOf(t, {key: '', faction: town.name} as Actor).filter(about).length;
+      // Another town's who are neither on a raid nor after anybody are on their way home: nobody waits outside for them.
+      const home = new Set(t.folk.filter(f => !f.raid && !f.foe).map(f => npcKey(f.key)));
+      const foes = foesOf(t, {key: '', faction: town.name} as Actor).filter(o => !home.has(o.key) && about(o)).length;
       const own = foes ? t.folk.filter(f => f.town === town.key && ROLES[unitOf(town, f.unit)?.role ?? 'folk'].fights).map(f => t.people.find(c => c.key === npcKey(f.key))).filter(c => c && about(spot(c))).length : 0;
       t.overrun.set(town.key, is = foes > HOLDS * own);
     }
     return is;
   }
-  /** With the town overrun nobody who can't fight stays in it (`folk.flees`): out to its mine or its forest, by a gate
-   * no foe is near, and a worker digs meanwhile. True while there is nothing else for them to do. */
+  /** With the town overrun nobody stays in it who can't fight and isn't called to learn it (`folk.flees`): out to its mine
+   * or its forest, by a gate no foe is near, and a worker digs meanwhile. True while there is nothing else for them to do. */
   function flee(m: Me): boolean {
     const {t, c, f, here, town, unit} = m, {ctx, now} = t, at = spot(c);
     if (!overrun(t, town, here)) return false;
+    // Whoever is called to arms goes and learns it: with them gone too, the next raid would find nobody to hold the town.
+    const call = ctx.db.hiring.key.find(f.key);
+    if (call && ROLES[unitOf(town, call.unit)?.role ?? 'folk'].fights) return false;
     if (now < c.readyAt) { m.save(); return true; }
     type Spot = {x: number, z: number};
     const foes = foesOf(t, c), off = (p: Spot) => foes.reduce((d, o) => Math.min(d, Math.hypot(o.x - p.x, o.z - p.z)), Infinity);
