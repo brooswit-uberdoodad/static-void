@@ -18,7 +18,7 @@ import {faded, owed, shifted, type Weight} from './repute';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, mayMend, canWalk, spot} from './character';
 import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, reachOf, wayTo, openNear, type Reach} from './camps';
-import {move, run, farthest, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, validInput, validAct, SPRINT, refill, held, reseat, unheld, rideOf, floors, fitsAt, headroom, straight, clinging, heightOf, BODY, LIP, RADIUS, STEP_DOWN, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, FALL_SPEED, featherTicks, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun} from './walk';
+import {move, run, farthest, paced, PACE, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, validInput, validAct, SPRINT, refill, held, reseat, unheld, rideOf, floors, fitsAt, headroom, straight, clinging, heightOf, BODY, LIP, RADIUS, STEP_DOWN, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, FALL_SPEED, featherTicks, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun} from './walk';
 import {skillsOf, UNSKILLED, type Skills} from './skills';
 import {CLEAR, type Other, Crowd, among, apart, landedOn, landing, open, other} from './bodies';
 import {gauge, type Course, type Leaper, type Reach as Leaps} from './leaps';
@@ -4123,6 +4123,7 @@ const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, le
   idle:(ctx, key) => reactionOf(ctx, key) === 'normal' && !pendingAttack(ctx, key),
   harm:speed => fallRules ? fallDamage(fallRules, speed) : 0,
   gait:(ctx, c) => mountOf(ctx, c.key)?.kind.pace ?? 1,
+  sprint:(ctx, c, b, mx, mz) => { const s = sprintOf(c.skills); return !rules.sprint || c.mount || !(mx || mz) ? 0 : s.skills ? STEP * paced(b, mx, mz, s.skills, s.turnRate).pace / PACE : s.step; },
   tall:kind => kindOf(kind)!.tall,
   putUp, shove,
   rearm(ctx, key, roomId, item) {

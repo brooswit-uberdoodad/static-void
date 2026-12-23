@@ -119,6 +119,9 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-reputation.test.cjs
 # Outposts: the land, blocks, doors and roads of many, then a room whose towns build, staff and mend them, and what they save on the way.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/country.test.cjs --cases "$out/outpost-cases.txt"
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-outposts.test.cjs
+# Places to work at inside, one each, and what people do who have no job: about the town, and to a guard from a foe.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-stations.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-idle.test.cjs
 # A town's soldiers: real gear, a better weapon taken and the old one left, all of it dropped once.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-gear.test.cjs
 # Publishing over a running room: its towns go on, and no table it already has changes.

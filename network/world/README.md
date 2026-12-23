@@ -2274,6 +2274,18 @@ A pack turns this on with `folk`. Without it towns feed and train their people a
   a militia or a soldier stays and learns it, so that somebody holds the town again. Raiders whose raid is
   over and who are on their way home don't count, unless they are after somebody there. Without it workers stay at their work and fall, and a
   town that is raided often may never have more than one or two of them.
+- `folk.wanders`: those without a job walk about instead of waiting inside the gate. Each picks a building of
+  the town that stands and one of its four corners outside, by the room's seed, goes there, stays a moment
+  and picks another; what stands at the town's outposts counts. They keep off doors, off what is still to be
+  built or mended, and off a corner somebody else is on the way to. One they can't get to they leave alone for a while. They
+  hear of a job wherever they are, and are off to it at once.
+- `folk.shelters`: those without a job run from a foe within sight before they go for a job or anywhere. They go
+  to somebody of their own town in arms within 60 cells whom they can get to, stand beside them and not where they
+  are, and never by a way that is past the foe. They go after them if they move, to somebody else if they fall,
+  and where there is nobody, to wherever is farthest from the foe. A gate with a foe by it is no way in: they
+  take another, or keep off. When the turn has no looking left for a way they go a few steps off the foe, not on
+  along the way they were on. They run (`sprint` in rules.ts), or walk at their fastest in a game without
+  running; every other walk is at their usual `pace`. A job they were called to stays theirs. Somebody of another town who never goes after anybody, a worker out for wood, scares nobody.
 - `start` may name any resource, and a price may name any that a town can come by: gold,
   wood, food where some grows, and what it starts with. `food` caps are for packs without `folk`.
 - `places` on a unit says how many may hold that job for each such building.
@@ -2308,8 +2320,12 @@ out until they are gone, and then it is worked again, also with not a coin left.
 With raiders standing by, those called to arms are trained all the same, and once the raid is
 over the workers come back though the raiders stand there still. One who fights in the town, on no
 raid, has them leave again, and one who only stands there on the way home doesn't.
-In all five, every tick accounts for all seven resources. `towns-upgrade.test.cjs` turns
+In all five of these, every tick accounts for all seven resources. `towns-upgrade.test.cjs` turns
 homes and jobs on in saved towns.
+`towns-idle.test.cjs` watches those without a job: each goes round several buildings, an outpost's too, and is
+off to a real job within seconds of it coming free. With a foe near they run to a guard, after him when he moves, to
+another when he falls, and away from it when there is nobody. `manners.ts` has that way out by itself, `refuge`,
+for anybody else who can't face a foe.
 
 #### Places to work at, and one job at several buildings
 
