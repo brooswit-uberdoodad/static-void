@@ -73,6 +73,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-raid-ways.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-raid-many.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/arrow.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/shooting.test.cjs
+# Loading: a press loads, it stays loaded, the next one shoots; slower and no sprint meanwhile, what stops it, bows as they were.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/loading.test.cjs "$out/loading-cases.txt"
 # Weapons only from kits: a legacy loadout resume fights with nothing.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/kits.test.cjs
 # Hit reactions, Impact and the Bash control: the table on its own, then the server.
@@ -135,7 +137,7 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-ashore.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/WalkParity.exe" \
   tools/world/WalkParity.cs "$rt/StaticVoidWalk.cs" "$rt/StaticVoidBodies.cs"
-"$data/MonoBleedingEdge/bin/mono" "$out/WalkParity.exe" "$out/walk-cases.txt" "$out/tower-cases.txt" "$out/jump-cases.txt" "$out/climb-cases.txt" "$out/ledge-cases.txt" "$out/sprint-cases.txt" "$out/body-cases.txt" "$out/slope-cases.txt" "$out/wallrun-cases.txt" "$out/rush-cases.txt" "$out/feather-cases.txt" "$out/stepdown-cases.txt" "$out/holdleap-cases.txt" "$out/crouch-cases.txt" "$out/chain-cases.txt" "$out/overhead-cases.txt" "$out/skid-cases.txt"
+"$data/MonoBleedingEdge/bin/mono" "$out/WalkParity.exe" "$out/walk-cases.txt" "$out/tower-cases.txt" "$out/jump-cases.txt" "$out/climb-cases.txt" "$out/ledge-cases.txt" "$out/sprint-cases.txt" "$out/body-cases.txt" "$out/slope-cases.txt" "$out/wallrun-cases.txt" "$out/rush-cases.txt" "$out/feather-cases.txt" "$out/stepdown-cases.txt" "$out/holdleap-cases.txt" "$out/crouch-cases.txt" "$out/chain-cases.txt" "$out/overhead-cases.txt" "$out/skid-cases.txt" "$out/loading-cases.txt"
 # Rigged characters: what each body part and hand socket shows for what is worn and held.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/CharacterLookCheck.exe" \
   tools/world/CharacterLookCheck.cs "$rt/CharacterLook.cs"

@@ -621,6 +621,15 @@ namespace StaticVoid
         /// in the air. A crouched walker never sprints (none is in the air), and one with its hands
         /// on a wall or a ledge climbs at its usual speed.
         public const int Sprint = 8;
+        /// What a walker is asked to do in a tick while its hands are busy loading
+        /// what it shoots with (walk.ts laden): the same way, at this part of the
+        /// walking speed, and never a sprint.
+        public static void Laden(ref int mx, ref int mz, ref int act, double part)
+        {
+            var k = part * InputScale / Math.Max(Math.Sqrt((double)mx * mx + (double)mz * mz), InputScale);
+            mx = (int)(mx * k); mz = (int)(mz * k);
+            act &= ~Sprint;
+        }
         /// Whether a tick of Move was a sprint (walk.ts sprinted): the grip
         /// either side of it and the crouch after it.
         public static bool Sprinted(int gripBefore, int gripAfter, bool crouchAfter, int mx, int mz, int act)

@@ -475,6 +475,7 @@ namespace StaticVoid
                     else c.WindUp((float)a.arc, rightToLeft, (float)(a.windup / 1e6), (float)(a.delay / 1e6));
                     break;
                 case "cancel":
+                case "loaded":
                     c.EndWindUp();
                     break;
                 case "strike":
@@ -870,7 +871,7 @@ namespace StaticVoid
                     else arms.WindUp((float)a.arc, rightToLeft, (float)(a.windup / 1e6), (float)(a.delay / 1e6));
                     predicted = false;
                 }
-                else if (a.phase == "cancel") { predicted = false; arms.EndWindUp(); }
+                else if (a.phase == "cancel" || a.phase == "loaded") { predicted = false; arms.EndWindUp(); }
             }
         }
 

@@ -72,5 +72,6 @@
  "townsInMyRoom": "view {name:\"towns_in_my_room\",public:true} t.array(t.row(\"VisibleTown\",{key:t.string(),name:t.string(),label:t.string(),x:t.i32(),z:t.i32(),gold:t.u32(),wood:t.u32(),warGold:t.u32().name(\"war_gold\"),warWood:t.u32().name(\"war_wood\"),workers:t.u32(),soldiers:t.u32(),away:t.u32(),raids:t.u32(),built:t.u32(),works:t.u32(),building:t.string(),missing:t.u32(),hurt:t.u32()}))",
  "storesInMyRoom": "view {name:\"stores_in_my_room\",public:true} t.array(t.row(\"VisibleStore\",{key:t.string(),town:t.string(),resource:t.string(),amount:t.u32(),war:t.u32()}))",
  "myReputation": "view {name:\"my_reputation\",public:true} t.array(t.row(\"TownReputation\",{town:t.string(),score:t.i32(),least:t.i32(),most:t.i32()}))",
- "myMomentum": "view {name:\"my_momentum\",public:true} t.array(t.row(\"GroundMomentum\",{speed:t.u32(),course:t.i32()}))"
+ "myMomentum": "view {name:\"my_momentum\",public:true} t.array(t.row(\"GroundMomentum\",{speed:t.u32(),course:t.i32()}))",
+ "myLoading": "view {name:\"my_loading\",public:true} t.array(t.row(\"OwnLoading\",{weapon:t.string(),part:t.f64(),takes:t.u64(),cools:t.u64(),loading:t.bool(),loaded:t.bool()}))"
 }

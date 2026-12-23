@@ -311,6 +311,7 @@ partial class Dispatch
             Rush(uri, session);
             Wallrun(uri, session);
             Feather(uri, session);
+            Loading(uri, session);
             Vault(uri, session);
             Skid(uri, session);
             WallLean(uri);
@@ -320,6 +321,7 @@ partial class Dispatch
             Check(uri+" disconnect forgets the sprint", !session.CanSprint);
             Check(uri+" disconnect forgets the wallrun", !session.CanWallrun);
             Check(uri+" disconnect forgets feathering", session.FeatherRule.seconds == 0);
+            Check(uri+" disconnect forgets what is loaded", !session.TryLoading(out _) && session.LadenPart(true) == 0);
             Check(uri+" disconnect forgets the ridables", session.Ridables.Length == 0 && !session.TryRidableKind("steed", out _));
             Frame(uri+" disconnected");
             Walk(uri+" no walking after disconnect",yaw:0);
@@ -1201,6 +1203,106 @@ partial class Dispatch
     }
 
     // The server's stance row for this player: something drawn, or nothing.
+    // What has to be loaded: from the press each tick is predicted at the part of
+    // the speed the server walks them at (walk.ts laden, loading.test.cjs), with
+    // no sprint, until its row says that it is over; the keys go out as they are.
+    static void Loading(string uri,StaticVoidRoomSession session)
+    {
+        var world = session.world;
+        session.world = new StreamedWorld();
+        session.ApplySprint(new StaticVoidSprintFrame { rows = new[] { new StaticVoidSprintRule { speed = 6, recovery = 350000 } } });
+        var body = new StaticVoidBodies.Walker();
+        // The server's side: whether it is loading as the tick arrives.
+        bool busy = false;
+        const double part = .4;
+        Action<int,int,int> does = (mx, mz, act) => {
+            if (busy) StaticVoidWalk.Laden(ref mx, ref mz, ref act, part);
+            body = StaticVoidBodies.Run(body, mx, mz, act, 6 * StaticVoidWalk.TickSeconds, null, (at, bits, step, gx, gz) => {
+                StaticVoidWalk.Move(ref at.x, ref at.z, ref at.y, ref at.vy, ref at.crouch, ref at.grip, ref at.wallran, ref at.kick, ref at.ride, ref at.feathered, mx, mz, bits, (x, z) => x == -3, (x, z) => null, true, step, null, null, 0);
+                return at;
+            });
+        };
+        Func<uint,StaticVoidMotionFrame> row = sequence => {
+            var frame = Row(session,body.x,body.z,sequence,70);
+            frame.rows[1].y = body.y; frame.rows[1].vy = body.vy;
+            return frame;
+        };
+        Func<bool> same = () => Field("x") == body.x && Field("z") == body.z;
+        Func<string> both = () => "x="+Field("x")+" z="+Field("z")+" server x="+body.x+" z="+body.z;
+        uint s = 0;
+        Action<string,int,bool> run = (label, ticks, shift) => {
+            bool sent = true, alike = true;
+            string wrong = "";
+            for (int i = 0; i < ticks; i++) {
+                int before = step_count(), walks = walk_count();
+                Time.time += .05f; Time.deltaTime = .05f;
+                player.transform.localEulerAngles = new Vector3(0,0,0);
+                Call("Update");
+                s++;
+                sent &= shift ? step_count()-before == 1 && step_sequence() == s && step_z() == 1000 && step_act() == StaticVoidWalk.Sprint
+                    : walk_count()-walks == 1 && walk_sequence() == s && walk_z() == 1000;
+                does(0, 1000, shift ? StaticVoidWalk.Sprint : 0);
+                if (alike && !same()) { alike = false; wrong = "tick "+i+" "+both(); }
+            }
+            Check(uri+label+" is sent as the keys have it", sent);
+            Check(uri+label+" as the server", alike, wrong);
+        };
+        Action<bool,bool> tell = (loading, loaded) => session.ApplyLoading(new StaticVoidLoadingFrame { rows = new[] {
+            new StaticVoidLoading { weapon = "crossbow", part = part, takes = 1500000, cools = 300000, loading = loading, loaded = loaded } } });
+        Action press = () => session.SendShoot(30, Vector3.forward);
+        Action begin = () => { body = new StaticVoidBodies.Walker { x = 20 }; s = 0; player.ResetNetworkInput(); session.ApplyMotion(row(0)); Call("Follow"); };
+        begin();
+        Time.time += 2;
+        press(); run(" with a bow a press slows nobody",3,false);
+        Check(uri+" an older server says nothing of loading", !session.TryLoading(out _));
+        tell(false, false);
+        Check(uri+" what is in hand", session.TryLoading(out var hand) && hand.weapon == "crossbow" && !hand.loaded && !hand.loading);
+        run(" unloaded it walks as ever",3,false);
+        // From the press on, before a word from the server.
+        double from = Field("z");
+        press(); busy = true; run(" loading it walks slower at once",4,false);
+        Check(uri+" at that part of its speed", Math.Abs(Field("z") - from - 4 * part * StaticVoidWalk.Step) < 4 / 4096.0 * 2, "z="+(Field("z")-from));
+        tell(true, false); run(" and once the server says so",3,false);
+        Input.held.Add(KeyCode.LeftShift);
+        run(" and never sprints",3,true);
+        Check(uri+" which leaves nobody winded", !session.Winded);
+        // The server has applied some of them: the rest are replayed from its row alike.
+        var applied = row(s);
+        run(" ahead",3,true);
+        session.ApplyMotion(applied); Call("Follow");
+        Check(uri+" replays them alike", same(), both());
+        // Loaded: what was sent since, the server ran at full speed.
+        applied = row(s); busy = false;
+        for (int i = 0; i < 2; i++) { Time.time += .05f; Call("Update"); s++; does(0, 1000, StaticVoidWalk.Sprint); }
+        Check(uri+" until it hears otherwise", !same());
+        tell(false, true); session.ApplyMotion(applied); Call("Follow");
+        Check(uri+" goes at full speed from when it was loaded", same(), both());
+        run(" and sprints, still loaded",4,true);
+        Input.held.Clear();
+        Time.time += 1;
+        // A press lets it go; one in its recovery is no loading, one after it is.
+        press(); tell(false, false); press();
+        run(" shooting slows nobody, nor a press in the recovery",3,false);
+        Time.time += .3f;
+        press(); busy = true; run(" but one after it does",2,false);
+        // One the server refused is over as soon as its row for a tick after it comes, or in a moment.
+        busy = false; begin(); Time.time += 1;
+        press();
+        Time.time += .05f; Call("Update"); s++; does(0, 1000, 0);
+        Check(uri+" a press it refused was taken for one", !same());
+        Time.time += .7f; Time.deltaTime = 0;
+        session.ApplyMotion(row(s)); Call("Follow"); Time.deltaTime = .05f;
+        run(" and is put right",3,false);
+        // Another weapon in hand is not being loaded.
+        press();
+        session.ApplyLoading(new StaticVoidLoadingFrame { rows = new StaticVoidLoading[0] });
+        run(" nor is what is put away",3,false);
+        tell(false, false);
+        session.world = world;
+        session.ApplyMotion(Row(session,0,0,0));
+        Call("Follow");
+    }
+
     static void Stance(StaticVoidRoomSession session, bool drawn) => session.ApplyItems(new StaticVoidItemsFrame { roomId = session.roomId,
         stances = new[] { new StaticVoidStanceState { identity = session.Identity, roomId = session.roomId, drawn = drawn, handsFree = !drawn } } });
     static int Int(string name) => (int)typeof(StaticVoidFirstPerson).GetField(name,BindingFlags.NonPublic|BindingFlags.Instance).GetValue(player);

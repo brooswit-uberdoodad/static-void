@@ -30,6 +30,9 @@ namespace StaticVoid
         private SprintSkills skills;
         private StaticVoidWallrunRule wallrun;
         private StaticVoidFeatherRule feather;
+        private StaticVoidLoading loading;
+        private bool loads;
+        private float loadAskedUntil, loadCoolsUntil;
         private StaticVoidRidable[] ridables = Array.Empty<StaticVoidRidable>();
         private readonly Dictionary<string, StaticVoidRidableKind> ridableKinds = new Dictionary<string, StaticVoidRidableKind>();
         // Who is up on what: the rider, as rows name them, to its place in ridables.
@@ -134,6 +137,22 @@ namespace StaticVoid
         public StaticVoidWallrunRule WallrunRule => wallrun;
         /// How long players feather for in this world: 0 seconds where they don't.
         public StaticVoidFeatherRule FeatherRule => feather;
+        /// What this player has in hand that has to be loaded before it shoots
+        /// (StaticVoidLoading), for a game to show. False with nothing of the kind,
+        /// and on a server from before it. SendShoot loads it, and lets it go once
+        /// it is loaded.
+        public bool TryLoading(out StaticVoidLoading found)
+        {
+            found = loading;
+            return loads;
+        }
+        // Whether a press just sent is taken to have begun loading it, until the
+        // server says so or has had the time to.
+        internal bool AsksToLoad => loads && Time.time < loadAskedUntil;
+        // The part of their speed this player walks at, as far as this client
+        // knows, or 0 when they aren't loading anything. asked: for a tick sent after such a press.
+        internal double LadenPart(bool asked) => loads && (loading.loading || asked && AsksToLoad) ? loading.part : 0;
+        const float LoadAnswer = .6f;
 
         /// The ridables near this player, ridden or not (ridables.ts); none on a
         /// server from before them.
@@ -326,13 +345,19 @@ namespace StaticVoid
         public const int AimScale = 1000000;
 
         /// Releases a shot (an arrow) toward a direction in this scene's
-        /// space; the server checks what the player holds and the recovery
+        /// space, or begins to load what has to be (TryLoading); the server checks what the player holds and the recovery
         /// time. It shares the action sequence with SendActionIntent.
         public void SendShoot(uint sequence, Vector3 direction)
         {
             if (!bridgeConnected || sequence == 0 || Winded) return;
             if (world != null) direction = world.transform.InverseTransformDirection(direction);
             if (!(direction.sqrMagnitude > 1e-12f)) return;
+            if (loads && loading.loaded)
+            {
+                loadAskedUntil = 0;
+                loadCoolsUntil = Time.time + (float)(loading.cools / 1e6);
+            }
+            else if (loads && !loading.loading && !AsksToLoad && Time.time >= loadCoolsUntil) loadAskedUntil = Time.time + LoadAnswer;
             direction /= Mathf.Max(Mathf.Abs(direction.x), Mathf.Abs(direction.y), Mathf.Abs(direction.z));
             int ax = Mathf.RoundToInt(direction.x * AimScale), ay = Mathf.RoundToInt(direction.y * AimScale), az = Mathf.RoundToInt(direction.z * AimScale);
 #if UNITY_WEBGL && !UNITY_EDITOR
@@ -626,6 +651,9 @@ namespace StaticVoid
             skills = null;
             wallrun = default(StaticVoidWallrunRule);
             feather = default(StaticVoidFeatherRule);
+            loads = false;
+            loading = default(StaticVoidLoading);
+            loadAskedUntil = loadCoolsUntil = 0;
             ClearRidables();
             if (world != null) world.ClearWorld(string.Empty);
             StateChanged?.Invoke(new StaticVoidRoomSnapshot { players = state.Players });
@@ -860,6 +888,21 @@ namespace StaticVoid
         {
             if (!bridgeConnected || frame == null) return;
             feather = frame.rows != null && frame.rows.Length > 0 ? frame.rows[0] : default(StaticVoidFeatherRule);
+        }
+
+        public void StaticVoidSession_OnLoading(string payload)
+        {
+            ApplyLoading(JsonUtility.FromJson<StaticVoidLoadingFrame>(payload));
+        }
+
+        internal void ApplyLoading(StaticVoidLoadingFrame frame)
+        {
+            if (!bridgeConnected || frame == null) return;
+            var had = loads ? loading.weapon : null;
+            loads = frame.rows != null && frame.rows.Length > 0;
+            loading = loads ? frame.rows[0] : default(StaticVoidLoading);
+            // The server's answer to the press, or another weapon altogether.
+            if (loading.loading || loading.loaded || loading.weapon != had) loadAskedUntil = 0;
         }
 
         /// This player's distant land, whenever it changes (DistantLand draws

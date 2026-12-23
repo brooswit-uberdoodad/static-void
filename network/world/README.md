@@ -577,6 +577,25 @@ Any shot rule may have `windupMicros`: the attack is shown in `attacks` as
 projectile leaves along the aim it began with. Getting off, or a hit that would
 break off a swing, cancels it.
 
+**Loading** (a crossbow, say). A shot rule with both `windupMicros` and `loads`
+has to be loaded first: one press loads it for `windupMicros`, and nothing
+leaves; it then stays loaded, and the next press shoots at once, where the
+shooter aims at that moment. `cooldownMicros` follows each shot. `loads` is the
+part of its speed the shooter walks at meanwhile, above 0 and at most 1; it
+can't sprint or attack then either. A hit that hurts, or a stagger, breaks the
+loading off, and the next press begins it anew. What is loaded stays so through
+hits, jumps and sprints, until it leaves the hand (another kit or weapon,
+holstering, dropping it) or its holder goes down. Riding, nobody is slowed. A
+player and an NPC follow the same rule. Without `loads` a shot is as it was.
+
+`my_loading` tells a player about the weapon in their own hand alone:
+`{weapon, part, takes, cools, loading, loaded}`, with no row while nothing there
+needs loading. Unity's `StaticVoidRoomSession` has it as `TryLoading`, and walks
+its own view slower from the press on, by the rule the server uses
+(`laden` in `walk.ts`, `StaticVoidWalk.Laden`). The table `loading` and the view
+are new; no table or view that saves and clients know changed. `NODE_PATH="$STATIC_VOID_SDK_ROOT"
+node network/world/loading.test.cjs` tests it.
+
 Clients read `ridables_in_my_room`, whose `refuses` says for each viewer whether
 they may get on, and call `mount_intent` and `dismount_intent`. The Unity client
 predicts the walk at the ridable's pace. It draws `ridable:KIND` for one with
