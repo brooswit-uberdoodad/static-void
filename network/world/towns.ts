@@ -83,7 +83,7 @@ export interface TownUnit {
   rides?: {pace: number, tall: number}; // what it sits on: how many times as fast that goes (1..2, in quarters), and how tall the two are together, in cells
   rest?: number;         // seconds between attacks, past the weapon's own
   scavenge?: number;     // how far off, in cells, it notices better gear on the ground (default 0: never)
-  skills?: Partial<Skills>; // how well it sprints and wallruns (skills.ts, default 0 each)
+  skills?: Partial<Skills>; // how well it sprints, wallruns and feathers (skills.ts, default 0 each)
   wallrun?: number;      // skills.wallrun, as packs had it before there were others
   waits?: string;        // while at home with nothing to do: in the room of the building it was trained in with this in its name, on any floor (healers: 'ward', on the ground)
   share?: number;        // how many of these for each of the others in its role, wherever they are trained (default 1)

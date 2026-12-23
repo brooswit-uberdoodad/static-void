@@ -29,6 +29,7 @@ namespace StaticVoid
         private StaticVoidSprintRule sprint;
         private SprintSkills skills;
         private StaticVoidWallrunRule wallrun;
+        private StaticVoidFeatherRule feather;
         private float windedUntil = float.NegativeInfinity;
         // HoldGuard: what was last sent and when.
         private bool guardSent;
@@ -127,6 +128,8 @@ namespace StaticVoid
         /// (over 0 seconds).
         public bool CanWallrun => wallrun.seconds > 0;
         public StaticVoidWallrunRule WallrunRule => wallrun;
+        /// How long players feather for in this world: 0 seconds where they don't.
+        public StaticVoidFeatherRule FeatherRule => feather;
         /// Whether this player is sprinting or wallrunning, or still recovering
         /// from it, where characters sprint. The
         /// server refuses their attacks, bashes and guard until it is over and
@@ -543,6 +546,7 @@ namespace StaticVoid
             sprint = default(StaticVoidSprintRule);
             skills = null;
             wallrun = default(StaticVoidWallrunRule);
+            feather = default(StaticVoidFeatherRule);
             if (world != null) world.ClearWorld(string.Empty);
             StateChanged?.Invoke(new StaticVoidRoomSnapshot { players = state.Players });
         }
@@ -738,6 +742,17 @@ namespace StaticVoid
         {
             if (!bridgeConnected || frame == null) return;
             wallrun = frame.rows != null && frame.rows.Length > 0 ? frame.rows[0] : default(StaticVoidWallrunRule);
+        }
+
+        public void StaticVoidSession_OnFeather(string payload)
+        {
+            ApplyFeather(JsonUtility.FromJson<StaticVoidFeatherFrame>(payload));
+        }
+
+        internal void ApplyFeather(StaticVoidFeatherFrame frame)
+        {
+            if (!bridgeConnected || frame == null) return;
+            feather = frame.rows != null && frame.rows.Length > 0 ? frame.rows[0] : default(StaticVoidFeatherRule);
         }
 
         /// This player's distant land, whenever it changes (DistantLand draws

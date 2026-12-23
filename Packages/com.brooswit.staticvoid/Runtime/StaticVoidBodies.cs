@@ -30,6 +30,8 @@ namespace StaticVoid
             public int kick;
             /// What it does on a wall, which, and its leaps (StaticVoidWalk.Ride).
             public int ride;
+            /// Ticks of feathering used (walk.ts feathered).
+            public int feathered;
             /// How fast it sprints and where to, while it builds up speed
             /// (walk.ts pace and way).
             public int pace, way;
@@ -191,6 +193,7 @@ namespace StaticVoid
                 // It never got to the ground under them.
                 ended.wallran = Math.Max(n.wallran, w.wallran);
                 ended.ride = Math.Max(n.ride, StaticVoidWalk.Unridden(w.ride));
+                ended.feathered = Math.Max(n.feathered, w.feathered);
                 return ended.y > n.y && Meets(ended) < 0;
             }
         }

@@ -904,6 +904,10 @@ namespace StaticVoid
         /// that holds it gives them all back.
         public const double WallrunReach = 1.0 / 16;
         public static int WallrunTicks(double seconds) { return (int)Math.Floor(seconds / TickSeconds + .5); }
+        /// Feathering (walk.ts): in the air with jump held (Hold), half the
+        /// gravity for as many ticks as a character has, on a wall or off it,
+        /// given back as those are.
+        public static int FeatherTicks(double seconds) { return WallrunTicks(seconds); }
 
         /// What a wallrunning character does (walk.ts RUN and SLIDE): it runs
         /// while it rises or goes along the wall fast, and slides while it falls
@@ -1195,31 +1199,32 @@ namespace StaticVoid
             int mx, int mz, int act, Func<int, int, bool> solid, Func<int, int, WalkColumn> columns, bool hands, double sprint = 0,
             Func<int, int, WalkGrade> slopes = null)
         {
-            int wallran = 0, kick = 0, ride = 0;
-            Move(ref x, ref z, ref y, ref vy, ref crouch, ref grip, ref wallran, ref kick, ref ride, mx, mz, act, solid, columns, hands, sprint, slopes, null);
+            int wallran = 0, kick = 0, ride = 0, feathered = 0;
+            Move(ref x, ref z, ref y, ref vy, ref crouch, ref grip, ref wallran, ref kick, ref ride, ref feathered, mx, mz, act, solid, columns, hands, sprint, slopes, null, 0);
         }
 
         /// Move with wallrunning: wallran is the ticks of it used since the
         /// walker last stood on stable ground, kick where it is with leaping
         /// off a wall, ride what it does on one (Ride), wallrun what it has, or
-        /// null.
-        public static void Move(ref double x, ref double z, ref double y, ref double vy, ref bool crouch, ref int grip, ref int wallran, ref int kick, ref int ride,
+        /// null. feathered is the ticks of feathering used as wallran is,
+        /// feather the ones it has.
+        public static void Move(ref double x, ref double z, ref double y, ref double vy, ref bool crouch, ref int grip, ref int wallran, ref int kick, ref int ride, ref int feathered,
             int mx, int mz, int act, Func<int, int, bool> solid, Func<int, int, WalkColumn> columns, bool hands, double sprint,
-            Func<int, int, WalkGrade> slopes, WalkWallrun wallrun)
+            Func<int, int, WalkGrade> slopes, WalkWallrun wallrun, int feather)
         {
             if ((act & Glide) != 0) { Onward(ref x, ref z, ref y, ref vy, ref crouch, ref grip, mx, mz, act, solid, columns, hands, sprint, slopes); return; }
             double x0 = x, z0 = z;
             int ride0 = ride, kick0 = kick, leaps = RideLeaps(ride), wall = 0;
-            Ticked(ref x, ref z, ref y, ref vy, ref crouch, ref grip, ref wallran, ref kick, ref leaps, ref wall, RideWall(ride), mx, mz, act, solid, columns, hands, sprint, slopes, wallrun);
+            Ticked(ref x, ref z, ref y, ref vy, ref crouch, ref grip, ref wallran, ref kick, ref leaps, ref feathered, ref wall, RideWall(ride), mx, mz, act, solid, columns, hands, sprint, slopes, wallrun, feather);
             ride = Ride(0, wall, leaps);
             Rate(x0, z0, ride0, kick0, x, z, vy, ref kick, ref ride);
         }
 
         // Move itself. leaps: made since stable ground, which this may add to or
         // clear; wall: the one it runs on now; was: the one it was on.
-        static void Ticked(ref double x, ref double z, ref double y, ref double vy, ref bool crouch, ref int grip, ref int wallran, ref int kick, ref int leaps, ref int wall, int was,
+        static void Ticked(ref double x, ref double z, ref double y, ref double vy, ref bool crouch, ref int grip, ref int wallran, ref int kick, ref int leaps, ref int feathered, ref int wall, int was,
             int mx, int mz, int act, Func<int, int, bool> solid, Func<int, int, WalkColumn> columns, bool hands, double sprint,
-            Func<int, int, WalkGrade> slopes, WalkWallrun wallrun)
+            Func<int, int, WalkGrade> slopes, WalkWallrun wallrun, int feather)
         {
             double floor, ceiling;
             bool hit;
@@ -1266,7 +1271,7 @@ namespace StaticVoid
                 var nz = gz > 0 ? Math.Min(lz, Quantize(z + Step)) : gz < 0 ? Math.Max(lz, Quantize(z - Step)) : z;
                 y = Reframe(columns, x, z, nx, nz, y);
                 x = nx; z = nz; vy = 0;
-                if (nx == lx && nz == lz) { grip = 0; wallran = 0; leaps = 0; }
+                if (nx == lx && nz == lz) { grip = 0; wallran = 0; leaps = 0; feathered = 0; }
                 return;
             }
             if ((act & Duck) != 0) crouch = true;
@@ -1282,7 +1287,7 @@ namespace StaticVoid
             // Sliding down a slope, the feet have nothing to push off from.
             double downX, downZ;
             var slips = !air && Downhill(slopes, columns, solid, CellOf(x), CellOf(z), out downX, out downZ);
-            if (!air && !slips) { wallran = 0; leaps = 0; }
+            if (!air && !slips) { wallran = 0; leaps = 0; feathered = 0; }
             // Pushing into a tagged face with jump held: climb it.
             if (!air && !slips && grip == 0 && (act & Hold) != 0 && !crouch && hands)
             {
@@ -1345,15 +1350,18 @@ namespace StaticVoid
             // What is left of the leap, or of the time to let go in.
             kicked = way != 0 || ((act & Sprint) != 0 && Leaping(kicked) == 0) ? Math.Max(0, kicked - Kick) : 0;
             if (kicked < Kick) kicked = 0;
+            // What gravity takes off this tick: half while it feathers, on a wall or not.
+            var pull = Gravity * TickSeconds;
+            if (falling && (act & Hold) != 0 && feathered < feather) { feathered++; pull /= 2; }
             var beside = wallrun != null && hands && !stepped && falling && (act & Sprint) != 0 && wallran < wallrun.Ticks
                 ? Flanked(columns, x, z, y, h, mx, mz, wallrun.Wall, was != 0 ? was : graceWall) : 0;
             if (beside != 0)
             {
                 wallran++;
                 if (leap != null) kicked = Kick * (1 + wallrun.LeapGrace);
-                vy = vy > 0 ? vy - Gravity / 2 * TickSeconds : Math.Max(FallSpeed, Quantize((vy - Gravity * TickSeconds) * (1 - wallrun.Damper)));
+                vy = vy > 0 ? vy - pull / 2 : Math.Max(FallSpeed, Quantize((vy - pull) * (1 - wallrun.Damper)));
             }
-            else vy = Math.Max(FallSpeed, vy - Gravity * TickSeconds);
+            else vy = Math.Max(FallSpeed, vy - pull);
             // In the air: 0 would say it stands.
             if (vy == 0) vy = -1.0 / 4096;
             Around(columns, x, z, y, h, out floor, out ceiling, out hit);
@@ -1369,7 +1377,7 @@ namespace StaticVoid
                 if (next <= floor)
                 {
                     next = floor; vy = 0; grip = 0;
-                    if (!Downhill(slopes, columns, solid, CellOf(x), CellOf(z), out downX, out downZ)) { wallran = 0; leaps = 0; }
+                    if (!Downhill(slopes, columns, solid, CellOf(x), CellOf(z), out downX, out downZ)) { wallran = 0; leaps = 0; feathered = 0; }
                 }
             }
             if (vy != 0) { kick = kicked; wall = beside; }

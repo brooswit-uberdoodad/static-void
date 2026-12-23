@@ -9,11 +9,12 @@ import {type SprintSkills} from './walk';
 /** sprint: added to the most times its walking speed it sprints at.
  * acceleration: gets it there sooner. juke: turning costs it less (all three
  * walk.ts paced). wallrun: how many seconds it can wallrun for before it has
- * to stand on the ground again (walk.ts Wallrun). */
-export type Skills = SprintSkills & {wallrun:number};
-export const UNSKILLED:Skills = {sprint:0, acceleration:0, juke:0, wallrun:0};
+ * to stand on the ground again (walk.ts Wallrun). feather: for how many it can
+ * feather, just so and apart from those (walk.ts featherTicks). */
+export type Skills = SprintSkills & {wallrun:number, feather:number};
+export const UNSKILLED:Skills = {sprint:0, acceleration:0, juke:0, wallrun:0, feather:0};
 /** The most there may be of each. */
-export const mostSkills:Skills = {sprint:10, acceleration:10, juke:10, wallrun:60};
+export const mostSkills:Skills = {sprint:10, acceleration:10, juke:10, wallrun:60, feather:60};
 
 /** Somebody's skills as the game's data gives them, checked. wallrun: what the
  * data says apart from them, as it did before there were skills. */

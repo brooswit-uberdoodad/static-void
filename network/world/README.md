@@ -238,13 +238,13 @@ chunks loaded around the room's players.
   item data, so clients draw each cut over its weapon's short active time
   and time effects with it. `windup.test.cjs` runs it with
   `fixtures/block-rules.ts` plus per-weapon timings.
-* A character has skills (`skills.ts`): `sprint`, `acceleration` and `juke` (0 to
-  10 each) and `wallrun` (seconds, 0 to 60), numbers in the game's data and 0
-  wherever it gives none. The `skills` hook has the players', and `skills` of a
-  camp's or town's unit in the world pack has an NPC's, one set for a creature
-  name wherever it is. The two mean the same and neither is given the other's.
-  `wallrun.playerSeconds` and a unit's `wallrun`, from before the others, still
-  set that one skill; giving it both ways is refused.
+* A character has skills (`skills.ts`): `sprint`, `acceleration` and `juke` (0
+  to 10 each), `wallrun` and `feather` (seconds, 0 to 60 each), numbers in the
+  game's data and 0 wherever it gives none. The `skills` hook has the players',
+  and `skills` of a camp's or town's unit in the world pack has an NPC's, one
+  set for a creature name wherever it is. The two mean the same and neither is
+  given the other's. `wallrun.playerSeconds` and a unit's `wallrun`, from before
+  the others, still set that one skill; giving it both ways is refused.
 * Sprinting is the game's optional `sprint` hook, `{recoveryMicros, turnRate, speed}`.
   Without `speed` a sprint builds up (`walk.ts` `paced`): it starts at 1.5 times
   the walking speed of 4 cells/s and gains evenly up to (2 + `sprint` skill)
@@ -365,6 +365,29 @@ chunks loaded around the room's players.
   or that there is none, so a search for a way can ask it too. `pushOff` is the
   outward half, for a leap off anything else a character holds. The same test and
   parity cases cover it.
+* Feathering: with a `feather` skill, a character in the air with jump held (act
+  4) falls under half of gravity, on the way up as on the way down, for up to
+  that many seconds; without the skill nothing changes. It takes no wall, no
+  free hands and no way pressed, and works crouched. The tick that leaves the
+  ground is an ordinary jump's, or a walk's off an edge, a small step down
+  included; from there, holding jump all the way makes a jump of 1.22 cells one
+  of 2.27. It adds no speed and is no second jump. Letting go stops the count
+  and holding again goes on from there. Standing on ground that holds it gives
+  all the time back; a wall, a slope it slides down and somebody's head don't.
+  It does nothing on the ground or while the hands hold on (mantling, climbing,
+  hanging), and uses none there: a character whose climb or hang ends in the air
+  with jump still held feathers from the next tick, with the time it had left
+  and without pressing again. Beside a wall with the run key held too it goes
+  with a wallrun: a quarter of gravity on the way up, and on the way down the
+  wallrun's damper on a fall under half of it. Each uses its own time, a tick a
+  tick, and when one runs out the other goes on alone; a leap off the wall costs
+  wallrun time only. It is no sprint, so attacks go on as ever. Players and NPCs
+  have the same rule, and as with wallrunning no NPC's AI holds jump in the air
+  for it yet. The private table `feather` has the ticks used while there are
+  any, `my_feather` a player's own and `feather_rules` the players' seconds, or
+  no row in a game without it; clients from before it don't ask for them.
+  `feather.test.cjs` covers it, and `WalkParity` runs its cases through
+  `StaticVoidWalk.Move`.
 * The first-person view leans away from the wall of a wallrun while it goes on:
   `wallLean` degrees (11, 0 for none) with the wall square beside, less the more
   it is ahead or behind, eased over about `wallLeanSeconds` (.3), both on
@@ -751,7 +774,8 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   standing walker that sends jump leaves the floor at 7.5 cells/s under 20
   cells/s² gravity (falls capped at 20 cells/s), so the feet top out about
   1.22 cells up: a one-cube step can be jumped, a two-cube wall can't.
-  Holding jump in the air doesn't jump again. In the air the walker keeps
+  Holding jump in the air doesn't jump again; a character with the `feather`
+  skill falls slower while it does (above). In the air the walker keeps
   its horizontal input, solid cells and tower walls still block, a ceiling
   stops the head and starts the fall, and it lands on the first floor under
   its feet; from a floor it falls by a jump or over an edge (Edges, below).
@@ -784,7 +808,7 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   stance row's `hands_free`), it isn't crouched, and the standing body fits
   on the ledge and on the way up. With the jump's 1.22 that reaches a
   three-cube wall and never a four-cube one (a wallrun, above, with jump held too,
-  reaches that). It never happens without holding
+  reaches that, and so does feathering, above). It never happens without holding
   jump while rising, and never from the ground (falling past a ledge catches
   it and hangs instead, below). The walker rises at 5 cells/s to the top,
   then steps across at walking speed to stand just past the edge, ignoring
@@ -808,12 +832,12 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   tagged wall of any height can be climbed and a blocked top never can.
   Releasing jump, pushing any other way, crouching or busy hands let go: the
   walker falls, spent, and can't grab again until it lands. Untagged walls
-  keep the jump-plus-mantle limit of three cubes. The same hands rule holds
-  as for a mantle (no drawing while climbing), and `StaticVoidWalk.Move`
-  predicts it. `climb.test.cjs` checks a five-cube tagged wall beside a plain
-  one, letting go, blocked tops, ceilings, stacked and ending surfaces, the
-  tower's outer wall and wandering among tagged and plain walls, and
-  `WalkParity` checks its cases.
+  keep the jump-plus-mantle limit of three cubes (without a wallrun or
+  feathering). The same hands rule holds as for a mantle (no drawing while
+  climbing), and `StaticVoidWalk.Move` predicts it. `climb.test.cjs` checks a
+  five-cube tagged wall beside a plain one, letting go, blocked tops, ceilings,
+  stacked and ending surfaces, the tower's outer wall and wandering among tagged
+  and plain walls, and `WalkParity` checks its cases.
 * Ledge hang: falling past a ledge in reach of the hands (2 cells over the
   feet, so a jump catches a three-cube ledge and never a four), in any
   direction the walker touches a wall, catches it and hangs (grip 10 to 13,
@@ -1195,8 +1219,9 @@ landing with; a bad number stops the module at its start.
 
 * **On the ground** the one who fell takes it, by the shared `hitCharacter`: with
   the game's reaction odds, and if it kills them the ordinary death, with nobody to
-  blame. What slows a fall counts, as the speed is what is left of it: a slower
-  gravity, a slide down a wall, a catch at a ledge.
+  blame. What slows a fall counts, as the speed is what is left of it: feathering
+  (from 4 cubes 8.5 and not 12, from 8 cubes 12 and not 17), a slide down a wall, a
+  catch at a ledge.
 * **On somebody living** the one landed on takes all of it, in place of the lander,
   and is knocked down, whatever it took: an ordinary jump that comes down on a head
   is enough. It is a blow by the lander in all else: it interrupts, lowers a shield
@@ -1214,8 +1239,8 @@ landing with; a bad number stops the module at its start.
   go by the stair where there is one near enough.
 
 Known limits: a standing person's head is over a level jump's reach (1.8 cells to
-1.2), so it takes a height, or somebody who crouches; the creature is a solid cell
-and can't be landed on; somebody who leaves the room in the air doesn't land.
+1.2), so it takes a height, somebody who crouches, or feathering (2.27); the creature
+is a solid cell and can't be landed on; somebody who leaves the room in the air doesn't land.
 
 `landing.test.cjs` checks all this through the reducers, players and NPCs landing on
 each other every way round; `impact.test.cjs` the numbers, `bodies.test.cjs` the

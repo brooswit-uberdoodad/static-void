@@ -16,7 +16,7 @@ import {faded, owed, shifted, type Weight} from './repute';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, mayMend, canWalk, spot} from './character';
 import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, reachOf, wayTo, openNear, type Reach} from './camps';
-import {move, run, farthest, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, validInput, validAct, SPRINT, refill, held, reseat, rideOf, floors, clinging, heightOf, BODY, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, FALL_SPEED, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun} from './walk';
+import {move, run, farthest, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, validInput, validAct, SPRINT, refill, held, reseat, rideOf, floors, clinging, heightOf, BODY, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, FALL_SPEED, featherTicks, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun} from './walk';
 import {skillsOf, UNSKILLED, type Skills} from './skills';
 import {CLEAR, type Other, Crowd, among, apart, landedOn, landing, open, other} from './bodies';
 import {type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade} from './items';
@@ -652,6 +652,8 @@ const sprint = table({name:'sprint', public:false}, {key:t.string().primaryKey()
 // somewhere or leaving the room. The seconds it may have are not kept: they are
 // the game's and the pack's to say (Character.skills).
 const wallrun = table({name:'wallrun', public:false}, {key:t.string().primaryKey(), roomId:t.string(), used:t.u32()});
+// The ticks it has feathered for (walk.ts featherTicks), kept the same way.
+const feather = table({name:'feather', public:false}, {key:t.string().primaryKey(), roomId:t.string(), used:t.u32()});
 // Where a character is with leaping off a wall (walk.ts Walker.kick), kept the
 // same way: while it is just off a wallrun, or in the air on such a leap.
 const walljumps = table({name:'walljump', public:false}, {key:t.string().primaryKey(), roomId:t.string(), kick:t.u32()});
@@ -668,7 +670,7 @@ const rush = table({name:'rush', public:false}, {key:t.string().primaryKey(), ro
 const playtestClock = table({name:'playtest_clock', public:false}, {
   scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,rush,anger,townStock,growth,burden,hiring,townFall,reputation,townDent});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,hiring,townFall,reputation,townDent});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.
@@ -1178,7 +1180,7 @@ function clearPlaytest(ctx:Context) {
   for (const i of [...ctx.db.item.iter()]) if (i.roomId===PLAYTEST) unmake(ctx, i.id);
   for (const name of ['chunk', 'lastTile', 'entity', 'entityClock', 'reaction', 'room', 'roomSeed', 'issued', 'stance',
     'npcBody', 'allegiance', 'campUnit', 'strike', 'attack', 'attackClock', 'hitState', 'vista', 'farLand', 'farClock',
-    'farNext', 'folk', 'route', 'burden', 'hiring', 'playtestClock', 'sprint', 'wallrun', 'walljump', 'wallride', 'rush'] as const) {
+    'farNext', 'folk', 'route', 'burden', 'hiring', 'playtestClock', 'sprint', 'wallrun', 'walljump', 'wallride', 'feather', 'rush'] as const) {
     const rows = ctx.db[name] as unknown as {iter():Iterable<{roomId:string}>, delete(row:{roomId:string}):boolean};
     for (const row of [...rows.iter()]) if (ofPlaytest(row.roomId)) rows.delete(row);
   }
@@ -1641,6 +1643,7 @@ function saveRide(ctx:Context, key:string, roomId:string, ride:number) {
   else if (ctx.db.wallride.key.find(key)) ctx.db.wallride.key.update({key, roomId, ride});
   else ctx.db.wallride.insert({key, roomId, ride});
 }
+const featheredOf = (ctx:Reading, key:string) => Number(ctx.db.feather.count()) ? ctx.db.feather.key.find(key)?.used ?? 0 : 0;
 // A sprint the server has heard nothing of for as long as a client may be
 // behind (BUDGET_MICROS) is over: standing still doesn't keep its speed.
 function rushOf(ctx:Reading & {timestamp?:Context['timestamp']}, key:string):{pace?:number, way?:number} {
@@ -1648,9 +1651,9 @@ function rushOf(ctx:Reading & {timestamp?:Context['timestamp']}, key:string):{pa
   return row && !(ctx.timestamp && ctx.timestamp.microsSinceUnixEpoch - row.at > BUDGET_MICROS) ? {pace:row.pace, way:row.way} : {};
 }
 // What a character's last tick leaves for its next, apart from where it is.
-type Moves = Pick<Body, 'wallran' | 'kick' | 'ride' | 'pace' | 'way'>;
-const movesOf = (ctx:Context, key:string):Moves => ({wallran:wallranOf(ctx, key), kick:kickOf(ctx, key), ride:ridesOf(ctx, key), ...rushOf(ctx, key)});
-function saveMoves(ctx:Context, key:string, roomId:string, {wallran: used = 0, kick = 0, ride = 0, pace = 0, way = 0}:Moves) {
+type Moves = Pick<Body, 'wallran' | 'kick' | 'ride' | 'feathered' | 'pace' | 'way'>;
+const movesOf = (ctx:Context, key:string):Moves => ({wallran:wallranOf(ctx, key), kick:kickOf(ctx, key), ride:ridesOf(ctx, key), feathered:featheredOf(ctx, key), ...rushOf(ctx, key)});
+function saveMoves(ctx:Context, key:string, roomId:string, {wallran: used = 0, kick = 0, ride = 0, feathered = 0, pace = 0, way = 0}:Moves) {
   saveRide(ctx, key, roomId, ride);
   const running = Number(ctx.db.rush.count()) ? ctx.db.rush.key.find(key) : undefined, at = ctx.timestamp.microsSinceUnixEpoch;
   if (!pace) { if (running) ctx.db.rush.key.delete(key); }
@@ -1660,6 +1663,11 @@ function saveMoves(ctx:Context, key:string, roomId:string, {wallran: used = 0, k
     if (!kick) ctx.db.walljump.key.delete(key);
     else if (ctx.db.walljump.key.find(key)) ctx.db.walljump.key.update({key, roomId, kick});
     else ctx.db.walljump.insert({key, roomId, kick});
+  }
+  if (feathered !== featheredOf(ctx, key)) {
+    if (!feathered) ctx.db.feather.key.delete(key);
+    else if (ctx.db.feather.key.find(key)) ctx.db.feather.key.update({key, roomId, used:feathered});
+    else ctx.db.feather.insert({key, roomId, used:feathered});
   }
   if (used === wallranOf(ctx, key)) return;
   if (!used) ctx.db.wallrun.key.delete(key);
@@ -1782,8 +1790,8 @@ function delay(ctx:Context, c:Actor, readyAt:bigint, downUntil = c.downUntil) {
 // Its body after a tick of walking. When that is another cell, whatever is
 // kept by cell follows: a player's chunks and automatic equipment, an NPC's
 // row and the chunk it belongs to.
-function saveBody(ctx:Context, c:Actor, {wallran, kick, ride, pace, way, ...b}:Body) {
-  saveMoves(ctx, c.key, c.roomId, {wallran, kick, ride, pace, way});
+function saveBody(ctx:Context, c:Actor, {wallran, kick, ride, feathered, pace, way, ...b}:Body) {
+  saveMoves(ctx, c.key, c.roomId, {wallran, kick, ride, feathered, pace, way});
   const at = {x:cellOf(b.x), z:cellOf(b.z)};
   if (c.kind === 'npc') {
     const key = whoOf(c.key), n = ctx.db.npc.key.find(key)!;
@@ -1990,14 +1998,14 @@ function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body, others:readon
   const free = handsFreeOf(ctx, c), others = bodiesNear(ctx, crowd, columns, b, c.key, 2 + Math.floor(ticks*STEP));
   // Whoever a sprinting tick could meet, which goes further than a walk.
   const sprint = sprintOf(c.skills), far = 1 + Math.ceil(CLEAR + farthest(sprint) + 1 / 64);
-  const wallrun:Wallrun | undefined = c.skills.wallrun > 0 ? {ticks:wallrunTicks(c.skills.wallrun), damper:wallrunDamper, wall, jump:walljump} : undefined;
+  const wallrun:Wallrun | undefined = c.skills.wallrun > 0 ? {ticks:wallrunTicks(c.skills.wallrun), damper:wallrunDamper, wall, jump:walljump} : undefined, feather = featherTicks(c.skills.feather);
   let done = 0, ran = false, onto:Other | undefined, hard = 0;
   for (; done < ticks && !onto && !hard; done++) {
     const from:Body = b, tick:Ahead = (mx, mz, bits) => {
       onto = undefined;
       const near = far > 2 && (bits ?? 0) & SPRINT ? bodiesNear(ctx, crowd, columns, from, c.key, far) : others;
       return run(from, mx, mz, bits ?? 0, sprint, (w, act, step) => {
-        const n = among(w, mx, mz, act, (mx, mz, act) => move(w, mx, mz, act, solid, columns, free, step, slopes, wallrun), near, columns, step, c.tall);
+        const n = among(w, mx, mz, act, (mx, mz, act) => move(w, mx, mz, act, solid, columns, free, step, slopes, wallrun, feather), near, columns, step, c.tall);
         if (fallRules) onto ??= landedOn(w, n, near, columns);
         return n;
       });
@@ -2009,7 +2017,7 @@ function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body, others:readon
     const {mx, mz, bits} = i, next = tick(mx, mz, bits);
     if (fallRules) hard = fallDamage(fallRules, onto ? -from.vy : landing(from, next));
     if (rules.sprint && onTheRun(from, next, mx, mz, bits ?? 0)) ran = true;
-    b = {x:next.x, z:next.z, y:next.y, vy:next.vy, crouch:next.crouch, grip:next.grip ?? 0, wallran:next.wallran, kick:next.kick, ride:next.ride, pace:next.pace, way:next.way};
+    b = {x:next.x, z:next.z, y:next.y, vy:next.vy, crouch:next.crouch, grip:next.grip ?? 0, wallran:next.wallran, kick:next.kick, ride:next.ride, feathered:next.feathered, pace:next.pace, way:next.way};
   }
   if (done) {
     saveBody(ctx, c, b);
@@ -3062,6 +3070,19 @@ export const wallrideInMyRoom = db.view({name:'wallride_in_my_room', public:true
       const {state, wall, leaps} = rideOf(r);
       return {key:r.key, ride:state, wall, leaps};
     });
+  });
+
+// How long a player can feather for in this game (rules.ts skills.feather), for
+// each client to predict its own with. No row: no player does. The same for
+// everyone.
+const featherRules = playerSkills.feather > 0 ? [{seconds:playerSkills.feather}] : [];
+export const featherRulesView = db.view({name:'feather_rules', public:true},
+  t.array(t.row('FeatherRule', {seconds:t.f64()})), _ctx => featherRules);
+// The ticks of it the asking player has used, while that is any. Theirs alone.
+export const myFeather = db.view({name:'my_feather', public:true},
+  t.array(t.row('FeatherUsed', {used:t.u32()})), ctx => {
+    const used = featheredOf(ctx, playerKey(ctx.sender));
+    return used ? [{used}] : [];
   });
 
 export const stanceInMyRoom = db.view({name:'stance_in_my_room', public:true},

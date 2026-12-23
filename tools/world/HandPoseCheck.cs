@@ -105,7 +105,7 @@ static class HandPoseCheck
     {
         public double x, z, y, vy, px, pz, py;
         public bool crouch, free = true, alive = true;
-        public int grip, wallran, kick, ride, walls;
+        public int grip, wallran, kick, ride, feathered, walls;
         public float yaw, time;
         public readonly Hands hands = new Hands();
         public readonly Rig rig;
@@ -118,7 +118,7 @@ static class HandPoseCheck
         {
             px = x; pz = z; py = y;
             skill.Wall = (a, b) => tiles(a, b);
-            W.Move(ref x, ref z, ref y, ref vy, ref crouch, ref grip, ref wallran, ref kick, ref ride, mx, mz, act, (a, b) => tiles(a, b) > 0, (a, b) => columns(a, b), free, sprint, null, skill);
+            W.Move(ref x, ref z, ref y, ref vy, ref crouch, ref grip, ref wallran, ref kick, ref ride, ref feathered, mx, mz, act, (a, b) => tiles(a, b) > 0, (a, b) => columns(a, b), free, sprint, null, skill, 0);
             walls = free && W.RideWall(ride) != 0 ? 1 << W.RideWall(ride) : 0;
         }
         public Vector3 Forward { get { return new Vector3(Mathf.Sin(yaw * Mathf.PI / 180), 0, Mathf.Cos(yaw * Mathf.PI / 180)); } }
