@@ -1951,13 +1951,16 @@ one place each, paid for and learnt where the unit says.
   is hired before one stands ready, and each has one of their own. They raid and fight as a
   soldier with `rides` does, which still works and is the same thing.
 * `escort` needs `places` at a building where somebody else has a job, and rides nothing. It
-  goes with one of those, whoever is out on a raid first, and no two go with the same one
-  while another is without. It keeps `CLOSE` (2) cells off, on foot, by ways everybody
-  walks, and goes along on a raid when they go. A foe within `THREAT` (7) of them or of
-  itself is its foe, under the same rule of who is one as for everybody. It goes back when
-  it has seen them off, and never after anybody else.
-* When whoever it goes with dies, or there is no way to them, it takes another of the same
-  building. With none it goes home, and is there for the next.
+  goes with one of those: whoever is out on a raid first, then whoever has a job that goes
+  on them, and no two go with the same one while another is without. It keeps `CLOSE` (2)
+  cells off, on foot, by ways everybody walks, and goes along on a raid when they go. A foe
+  within `THREAT` (7) of them or `BY` (4) of itself is its foe, under the same rule of who is
+  one as for everybody. It goes back when it has seen them off, and never after anybody else.
+* It is given somebody in its own town, and keeps to them while it is out (private table
+  `minding`). When they die, or have another job, it is off the raid at once and goes back to
+  its town, past whoever is in sight, whatever others of its building are doing. It fights only
+  who comes within `BY` of it, and then goes on home. There it is given somebody as ever. Without
+  a way to them it goes home too, and back to them if one turns up before it is there.
 * Escorts are not counted when a raid's size is made up, and a raid is over when all but they
   have fallen: a town sends the same raid as before, with company.
 

@@ -6,7 +6,9 @@
 //   raid     It is made of those who march, no sooner or later for the escorts, who go when theirs goes,
 //            keep near and out from under the feet of the one from their own building, and go
 //            for whoever comes near that one, not for others farther off.
-//   lost     Theirs falls, or there is no way to them: another at the same building. Nobody left: home.
+//   lost     Theirs dies while they are out: off the raid and back to town, before they go with anybody else, also
+//            another of the same building who is out and near; whoever is in sight is left alone, who is at them is
+//            not, and then it is on home. There they are given somebody as ever. No way to theirs: another.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-escorts.test.cjs
 'use strict'
 const assert = require('node:assert/strict')
@@ -90,17 +92,30 @@ assert.ok(now(pilot).raid && up(pilot.key) && mine.some(up), 'there, though some
 }
 
 // ---- Theirs falls ----
+// Somebody of the other town, kept alive and at that place from somebody, on every tick.
+const rival = () => [...db.folk.iter()].find(f => f.town.endsWith('/tide') && armed(f.unit) && db.npc.key.find(f.key)?.health > 0)
+const keep = (one, f, dx, dz) => { if (!body(f)) return; const n = db.npc.key.find(one.key), b = body(f)
+  db.npc.key.update({...n, health: 60}); db.npcBody.key.update({...body(one), x: b.x + dx, z: b.z + dz, y: b.y, vy: 0, grip: 0, readyAt: w.clock + 9_000_000n}); if (db.route.key.find(one.key)) db.route.key.delete(one.key) }
+// Whatever else is about, this is not how it ends for them.
+const hale = (...them) => { for (const f of them) { const n = db.npc.key.find(f.key); if (n) db.npc.key.update({...n, health: 60}) } }
+const after = (k, one) => !!db.folk.key.find(k)?.foe.includes(one.key)
 {
-  const guard = at('stable')[0], [a, b] = folk('rider')
-  if (guard && a && b) {
-    w.until('the stable\'s escort is with a rider', 200, () => [a.key, b.key].includes(wardOf(guard)), look)
-    const first = wardOf(guard) === a.key ? a : b, second = first === a ? b : a
-    w.kill(first)
-    w.until('another at the same building', 60, () => wardOf(guard) === second.key, look)
-    console.log('their rider fell: with the other one now')
-  }
+  const left = mine.filter(up), k = left[0], one = rival(), way = [10, 0]
+  assert.ok(k && one && now({key: k}).raid, 'out with the pilot still')
+  for (const f of [...db.folk.iter()]) if (f.town.endsWith('/tide') && f.key !== one.key && armed(f.unit)) w.kill(f) // nobody else to be about
   w.kill(pilot)
-  w.until('nobody left at the works to go with: home', 30, () => mine.every(k => !db.folk.key.find(k)?.raid || !(db.npc.key.find(k)?.health > 0)), look)
+  // Nobody left at the works to go with: off the raid in the next look, whoever is in sight.
+  const lives = () => hale({key: k})
+  const apart = () => { lives(); keep(one, {key: k}, ...way); look(); assert.ok(!after(k, one), 'nobody ten cells off is a foe of theirs') }
+  w.until('nobody left at the works to go with: off the raid', 3, () => left.every(k => !db.folk.key.find(k)?.raid || !up(k)), apart)
+  const hall = body(folk('worker')[0] ?? w.people('ember', 'worker')[0]), far = () => Math.hypot(body({key: k}).x - hall.x, body({key: k}).z - hall.z), from = far()
+  w.run(20, apart)
+  assert.ok(up(k) && !now({key: k}).raid); assert.ok(from < 40 || far() < from - 10, 'on the way home: ' + from + ' to ' + far())
+  // But one who gets at them has a fight, and then it is on home.
+  w.until('who is at them is their foe', 10, () => after(k, one), () => { lives(); keep(one, {key: k}, 2, 0); look() })
+  w.until('and no longer once farther off', 5, () => !after(k, one), () => { lives(); keep(one, {key: k}, ...way); look() })
+  { const was = far(); w.run(20, apart); assert.ok(up(k) && !now({key: k}).raid && (was < 40 || far() < was - 10), 'and on home: ' + was + ' to ' + far()) }
+  console.log('their pilot fell: off the raid,', from.toFixed(0), 'cells from home and', far().toFixed(0), 'after a while, with a foe in sight')
   db.town.key.update({...w.town('ember'), raidUntil: w.clock})
   w.until('a new pilot, for a new engine', 900, () => folk('pilot').length === 1 && folk('escort').length === 3, look)
   assert.ok(w.ledger.made.engine >= 2 && learnt.has(folk('pilot')[0].key))
@@ -125,5 +140,43 @@ assert.ok(now(pilot).raid && up(pilot.key) && mine.some(up), 'there, though some
   console.log('no way to one rider: with the other')
   db.town.key.update({...w.town('ember'), raidUntil: w.clock})
   w.until('home, all of them, each by theirs', 500, () => folk('escort').every(f => !now(f).raid && (!wardOf(f) || off(f, folk('pilot').concat(folk('rider')).find(r => r.key === wardOf(f))) < 8)), look)
+}
+
+// ---- Theirs falls, and there is another ----
+{
+  w.until('two riders and theirs, all well', 900, () => folk('rider').length === 2 && at('stable').length === 1, look)
+  const guard = at('stable')[0], riders = folk('rider'), hall = body(w.people('ember', 'worker')[0]), raid = (f, is) => db.folk.key.update({...now(f), raid: is})
+  w.until('home', 200, () => !now(guard).raid && riders.every(f => !now(f).raid), look)
+  call()
+  w.until('out, all three', 60, () => [guard, ...riders].every(f => now(f)?.raid), look)
+  // Who is out comes before who only could be, whichever of the two that is.
+  for (const [out, stays] of [riders, [...riders].reverse()]) {
+    raid(stays, false); raid(out, true)
+    w.until('with the one who is out', 30, () => wardOf(guard) === out.key && now(guard).raid, look)
+  }
+  for (const f of riders) raid(f, true)
+  w.until('well on the way', 300, () => Math.hypot(body(guard).x - hall.x, body(guard).z - hall.z) > 110 && riders.some(f => f.key === wardOf(guard)), () => { hale(guard, ...riders); look() })
+  const first = riders.find(f => f.key === wardOf(guard)), second = riders.find(f => f !== first), one = rival()
+  assert.ok(one, 'one of theirs')
+  // The other rider is right there, out and well, and one of the other town's in plain sight, ten cells off.
+  const well = () => hale(guard, second)
+  const home = () => { const s = w.sites.find(s => s.name === 'ember').site, b = body(guard); return b.x >= s.x && b.z >= s.z && b.x < s.x + s.size && b.z < s.z + s.size }
+  const apart = dist => () => { well(); keep(one, guard, dist, 0); look() }
+  const alone = () => { if (!home()) assert.ok(!now(guard).raid && !wardOf(guard) && !db.minding.key.find(guard.key), 'with nobody else before they are home') }
+  { const b = body(guard); w.lose(() => { db.npcBody.key.update({...body(second), x: b.x + 3, z: b.z, y: b.y, vy: 0, grip: 0}); if (db.route.key.find(second.key)) db.route.key.delete(second.key) }) }
+  assert.ok(!home() && db.minding.key.find(guard.key).who === 'npc:' + first.key)
+  w.kill(first)
+  w.until('off the raid', 3, () => !now(guard).raid, apart(10))
+  assert.ok(now(second).raid && off(guard, second) < 14, 'though the other one is there, and out: ' + off(guard, second))
+  const back = () => Math.hypot(body(guard).x - hall.x, body(guard).z - hall.z), from = back(), quiet = () => { apart(10)(); alone(); assert.ok(!after(guard.key, one), 'not after somebody ten cells off') }
+  w.run(5, quiet); assert.ok(back() < from - 3, 'on the way back: ' + from + ' to ' + back())
+  // At once with one who is at them, and on home when they are off.
+  w.until('who is at them is their foe', 10, () => after(guard.key, one), () => { apart(2)(); alone() })
+  w.until('and no longer once farther off', 5, () => !after(guard.key, one), () => { apart(10)(); alone() })
+  w.until('back in town', 300, () => home(), quiet)
+  w.kill(one)
+  w.until('and given somebody there, as ever', 60, () => !!db.minding.key.find(guard.key), () => { well(); look() })
+  assert.equal(db.minding.key.find(guard.key).who, 'npc:' + second.key)
+  console.log('their rider fell', from.toFixed(0), 'cells from home, the other one by them: home first, and with that one from there')
 }
 console.log('books kept on', w.ledger.ticks, 'ticks; made', JSON.stringify(w.ledger.made), 'learnt', w.ledger.learnt)
