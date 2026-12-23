@@ -141,9 +141,10 @@ until(() => health(hurt) === 7, 120, 'as many as they came with, and mended all 
 // The fighters of one town marching out, the drill still to learn and then learnt.
 const speed = (n, drilled) => {
   const k = key(n) + '/study/drill', r = db.training.key.find(k); if (!drilled) db.training.key.update({...r, unit: 'study:drill', until: clock + 36_000_000_000n})
-  const start = new Map(folk(n, 'fighter').map(o => [o.key, {...db.npcBody.key.find(o.key)}])); let best = 0
+  const at = o => ({...db.npcBody.key.find(o.key), aside: db.folk.key.find(o.key).job === 'aside'}) // who made way goes on before their second is over
+  const start = new Map(folk(n, 'fighter').map(o => [o.key, at(o)])); let best = 0
   db.town.key.update({...row(n), raidAt: clock}); was = undefined
-  for (let s = 0; s < 40; s++) { run(1); for (const o of folk(n, 'fighter')) { const b = db.npcBody.key.find(o.key), p = start.get(o.key); if (p) best = Math.max(best, Math.hypot(b.x - p.x, b.z - p.z)); start.set(o.key, {...b}) } }
+  for (let s = 0; s < 40; s++) { run(1); for (const o of folk(n, 'fighter')) { const b = at(o), p = start.get(o.key); if (p && !p.aside) best = Math.max(best, Math.hypot(b.x - p.x, b.z - p.z)); start.set(o.key, b) } }
   db.training.key.update(r)
   db.town.key.update({...row(n), raidUntil: clock, raidAt: clock + 36_000_000_000n});
   return best

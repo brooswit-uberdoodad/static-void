@@ -1761,15 +1761,26 @@ export function townsfolk(h: Hooks) {
   function heldUp(m: Me, met: Other) {
     const {t, c, f} = m, {ctx, now, scene} = t, waited = now - f.legAt, turn = waited / SECOND !== (waited - m.every) / SECOND;
     if (t.spent.looked >= LOOKS || !(turn || waited <= m.every)) return; // looked just now
-    const o = ctx.db.folk.key.find(met.key.slice(npcKey('').length)), way = o ? pathOf(ctx, o) : [], goes = !!o && o.leg < way.length;
-    const me = h.characterOf(ctx, c.key)!, them = h.characterOf(ctx, met.key);
-    if (!me.body || !them?.body) return;
+    let o = ctx.db.folk.key.find(met.key.slice(npcKey('').length));
+    const way = o ? pathOf(ctx, o) : [], goes = !!o && o.leg < way.length;
+    const me = h.characterOf(ctx, c.key)!, touched = h.characterOf(ctx, met.key);
+    if (!me.body || !touched?.body) return;
+    let them = touched, body = touched.body;
     // Whoever stands there is walked round, by another way if it takes one.
     if (!goes && roundThem(m, me.body, met)) return;
+    // Up against two of them, the one they touched may well be clear of their way, and the other in it.
+    const path = pathOf(ctx, f), inWay = (b: Body) => through(scene.columns, me.body!, path, f.leg, b);
+    if (!goes && !inWay(body)) {
+      const other = t.folk.map(({key}) => ctx.db.folk.key.find(key)).find(p => {
+        const b = p && p.key !== f.key && p.town === f.town && p.leg >= pathOf(ctx, p).length && h.characterOf(ctx, npcKey(p.key))?.body;
+        return !!b && far(b, me.body!) <= 2 && Math.abs(b.y - me.body!.y) < BODY && inWay(b);
+      });
+      if (other) { o = other; them = h.characterOf(ctx, npcKey(other.key))!; body = them.body!; }
+    }
     // One of their own: whoever comes second makes way, or if they can't, the other does.
-    if (o && o.town === f.town && !o.foe && (!goes || through(scene.columns, them.body, way, o.leg, me.body))) {
-      const mine = {f, c: me, b: me.body}, theirs = {f: o, c: them, b: them.body};
-      const second = !goes || rankOf(f, me.body) < rankOf(o, them.body) ? theirs : mine;
+    if (o && o.town === f.town && !o.foe && (!goes || through(scene.columns, body, way, o.leg, me.body))) {
+      const mine = {f, c: me, b: me.body}, theirs = {f: o, c: them, b: body};
+      const second = !goes || rankOf(f, me.body) < rankOf(o, body) ? theirs : mine;
       if (!makeWay(t, second, second === mine ? theirs : mine) && goes) makeWay(t, second === mine ? theirs : mine, second);
       return;
     }
@@ -1778,7 +1789,7 @@ export function townsfolk(h: Hooks) {
   /** Another way to where they are going, past somebody, if it isn't much longer. */
   function roundThem(m: Me, b: Body, met: Other): boolean {
     const {t, c, f} = m, {ctx} = t, path = pathOf(ctx, f), end = path[path.length - 1];
-    if (!end || b.vy || b.grip) return false;
+    if (!end || b.vy || b.grip || f.tries >= ROUNDS) return false;
     const from = startOf(t, b, c.key), left = path.length - f.leg;
     const inWay = (x: number, z: number, y: number) => Math.hypot(x - met.x, z - met.z) < CLEAR - 1 / 64 && Math.abs(y - met.y) < BODY;
     if (inWay(end.x, end.z, end.y)) return false;
@@ -1790,7 +1801,7 @@ export function townsfolk(h: Hooks) {
     const wide = past(true), way = wide ?? past(false);
     if (!way?.length || way.length > left + (wide && strange(cellOf(met.x), cellOf(met.z), met.y) ? 80 : 40)) return false;
     setOut(ctx, f, from.aside ? [{x: from.x, z: from.z, y: from.y, move: 'walk'}, ...way] : way);
-    m.save({leg: 0});
+    m.save({leg: 0, tries: f.tries + 1});
     return true;
   }
   /** Off to the nearest place out of the way another is going, to wait there until they are by. */
@@ -1833,6 +1844,10 @@ export function townsfolk(h: Hooks) {
   }
   const CROWDED = 8;   // steps out of the way that somebody standing there is worth
   const PAST = 16;     // steps of somebody's way that others keep off
+  // Ways round somebody on one way to a goal (Folk tries, while they walk). A row of people has each of them send
+  // whoever comes round by the next, and every such way begins with a step or two. That is no getting on: after so
+  // many, who stands there is asked to make way, and if nobody does, the goal is left alone like any other.
+  const ROUNDS = 4;
 
   const going = (m: Me) => m.f.leg < pathOf(m.t.ctx, m.f).length;
 
@@ -1920,6 +1935,7 @@ export function townsfolk(h: Hooks) {
       return !at || (y !== undefined && Math.abs(y - at.y) <= 0.6);
     };
     let {leg} = m.f, lost = !there(path[leg]), {fx, fz} = m.f;
+    const tries = m.f.job === ASIDE ? m.f.tries : 0; // once they are off this way: how often they went round was only for it
     // Both hands for a ladder: what they hold is put away while they are on it.
     const climbing = path.slice(leg, leg + 3).some(l => l.move === 'climb') || c.body!.grip > 0;
     if (m.f.climbing !== climbing) m.save({climbing});
@@ -1957,12 +1973,12 @@ export function townsfolk(h: Hooks) {
     }, t.scene);
     // Somebody has the place they were bound for: they see from here what there is to do.
     const end = path[path.length - 1], at = leg >= path.length && end && h.characterOf(ctx, c.key)!.body!;
-    if (at && m.f.job !== ASIDE && far(at, end) > 0.3) { ctx.db.route.key.delete(m.f.key); m.save({leg: 0, legAt: now, fx, fz}); return; }
+    if (at && m.f.job !== ASIDE && far(at, end) > 0.3) { ctx.db.route.key.delete(m.f.key); m.save({leg: 0, legAt: now, fx, fz, tries}); return; }
     // Another way that starts right where they stand gets them no further by itself: only a step does.
     const to = h.characterOf(ctx, c.key)!.body!, further = leg !== m.f.leg && (to.x !== c.body!.x || to.z !== c.body!.z || to.y !== c.body!.y);
     if (lost || (!further && now - m.f.legAt > (met ? PATIENCE * STALL : STALL))) {
       ctx.db.route.key.delete(m.f.key);
-      m.save({leg: 0, legAt: now, fx, fz, tries: m.f.tries + (lost ? 0 : 1)});
+      m.save({leg: 0, legAt: now, fx, fz, tries: tries + (lost ? 0 : 1)});
       if (m.f.job === ASIDE) m.save(asWas(m.f));
       if (!lost) {
         // Whoever gets nowhere leaves it to the others, and looks at something else first. They were round whoever
@@ -1973,7 +1989,7 @@ export function townsfolk(h: Hooks) {
           met || t.people.some(o => o.key !== c.key && o.body && far(o.body, to) <= 2 && Math.abs(o.body.y - to.y) < BODY) ? SOON : RETRY);
       }
     } else {
-      m.save({leg, legAt: further ? now : m.f.legAt, fx, fz});
+      m.save({leg, legAt: further ? now : m.f.legAt, fx, fz, tries: leg < path.length ? m.f.tries : tries});
       if (met) { heldUp(m, met); m.again(); }
     }
   }
@@ -1984,6 +2000,7 @@ export function townsfolk(h: Hooks) {
     avoid(m, goal, {job: '', at: '', leg: 0, tries, nextAt: m.t.now + wait}, at);
     if (tries >= 3) breakOut(m);
   }
+  const HOLE = 30; // steps that a cell with their town's blocks to take out of it is worth
   /** Shut in, with no way to the hall: a worker takes out what is in front of
    * them on the way their town's own blocks keep them from, and goes out by it.
    * That may be a floor laid at their head while they stood on a rack below it.
@@ -2005,8 +2022,10 @@ export function townsfolk(h: Hooks) {
       const col = t.ground.columns(x, z);
       return col && {...col, spans: col.spans.filter(s => s.lo < from.y - 0.01 || s.lo >= from.y + BODY || !mine(x, (s.lo + s.hi) / 2, z))};
     }};
+    // By as few of them as can be: they only reach the first two, and what is a step away over a rack may be a whole wall ahead.
+    const kept = (x: number, z: number) => (ghost.columns(x, z)?.spans.length ?? 0) < (t.ground.columns(x, z)?.spans.length ?? 0);
     // Going corner to corner takes both cells beside it as well.
-    const past = findPath(ghost, from, out, look) ?? [];
+    const past = findPath(ghost, from, out, {...look, extra: (x, z) => kept(x, z) ? HOLE : 0}) ?? [];
     const cells = past.flatMap((leg, i) => {
       const at = past[i - 1] ?? from;
       return leg.x === at.x || leg.z === at.z ? [leg] : [{x: leg.x, z: at.z}, {x: at.x, z: leg.z}, leg];
