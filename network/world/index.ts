@@ -1936,6 +1936,8 @@ function mountOf(ctx:Reading, who:string):{row:Ridable, kind:RidableKind} | unde
   const row = seat && ctx.db.ridable.key.find(seat.on), kind = row && kindOf(row.kind);
   return row && kind ? {row, kind} : undefined;
 }
+// How high somebody up on one reaches, for where they look and shoot from.
+const upTo = (c:Actor) => c.mount ? c.tall : undefined;
 const tallest = (ctx:Reading, who:string) => mountOf(ctx, who)?.kind.tall;
 const bracedUnder = (ctx:Context, c:Actor) => !!(c.kind === 'ridable' ? kindOf(c.name) : c.mount ? mountOf(ctx, c.key)?.kind : undefined)?.braced;
 // A room's with nobody up, the broken aside.
@@ -2524,7 +2526,7 @@ function shoot(ctx:Context, c:Actor, ax:number, ay:number, az:number, world:Retu
     return;
   }
   if (shot.cooldownMicros > 0n) delay(ctx, c, now + shot.cooldownMicros);
-  const id = launchShot(ctx, {roomId:c.roomId, owner:ownerOf(ctx, c), kind:shot.kind, origin:muzzle(c.body, aim, world),
+  const id = launchShot(ctx, {roomId:c.roomId, owner:ownerOf(ctx, c), kind:shot.kind, origin:muzzle(c.body, aim, world, upTo(c)),
     velocity:{x:aim.x*shot.speed, y:aim.y*shot.speed, z:aim.z*shot.speed}, gravity:shot.gravity,
     end:micros(flightTime(shot)), until:0n, pierce:shot.pierce, damage:shot.damage, impact:shot.impact}, c);
   if (shot.mends) ctx.db.balm.insert({id, mends:shot.mends}); else unveil(ctx, c.key);
@@ -2541,8 +2543,8 @@ function shoot(ctx:Context, c:Actor, ax:number, ay:number, az:number, world:Retu
   }
   if (!c.identity && !loosed) showAttack(ctx, c, hand.shoots!, 'shot', 0);
 }
-const muzzle = (b:Body, aim:Vec, world:ReturnType<typeof arrowWorld>):Vec =>
-  ({x:b.x + aim.x*MUZZLE, y:world.eye(b) + aim.y*MUZZLE, z:b.z + aim.z*MUZZLE});
+const muzzle = (b:Body, aim:Vec, world:ReturnType<typeof arrowWorld>, tall?:number):Vec =>
+  ({x:b.x + aim.x*MUZZLE, y:world.eye(b, tall) + aim.y*MUZZLE, z:b.z + aim.z*MUZZLE});
 
 // A melee blow reaches a character: a raised shield facing where it came from
 // takes it, else it does its damage. swing is the swinger's swing number.
@@ -3498,7 +3500,7 @@ function arrowWorld(ctx:Context, roomId:string, over = landOverlay(ctx, roomId))
         h = Math.max(h, surface(cx, cz)?.walls.get(k+','+j) ?? 0);
     return h && over?.felled(k, j) ? 0 : h;
   };
-  const eye = (m:{x:number, z:number, y:number, vy:number, crouch:boolean, grip?:number}) => eyeOf(columns, ground, m);
+  const eye = (m:{x:number, z:number, y:number, vy:number, crouch:boolean, grip?:number}, tall?:number) => eyeOf(columns, ground, m, tall);
   const feet = (m:{x:number, z:number, y:number, vy:number, crouch:boolean, grip?:number}) => rowFeet(columns, ground, m);
   return {solid:space(columns, ground, wall), eye, feet,
     floor:(x:number, z:number) => { const col = columns(x, z); return col ? reseat(columns, x, z, col.base) : corner(x, z) ?? 0; }};
@@ -4053,10 +4055,10 @@ const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, le
   breaks(ctx, c) { const shot = shotFrom(c, handOf(ctx, c)); return shot && breaking.has(shot.kind) ? shot.range : 0; },
   lobAt(ctx, c, to, world) {
     const shot = shotFrom(c, handOf(ctx, c)), b = c.body;
-    const way = shot && b && lob(to.x-b.x, to.y-world.eye(b), to.z-b.z, shot.speed, shot.gravity);
+    const way = shot && b && lob(to.x-b.x, to.y-world.eye(b, upTo(c)), to.z-b.z, shot.speed, shot.gravity);
     if (!way) return;
     const [ax, ay, az] = [way.x, way.y, way.z].map(v=>Math.round(v*AIM)), aim = aimOf(ax, ay, az)!, end = flightTime(shot);
-    const from = muzzle(b, aim, world), v = {x:aim.x*shot.speed, y:aim.y*shot.speed, z:aim.z*shot.speed};
+    const from = muzzle(b, aim, world, upTo(c)), v = {x:aim.x*shot.speed, y:aim.y*shot.speed, z:aim.z*shot.speed};
     const {stop, reason} = fly(from, v, shot.gravity, 0, end, end, world.solid, [], new Set(), 1);
     return reason === 'wall' ? {intent:{act:'shoot', ax, ay, az}, lands:inward(shotAt(from, v, shot.gravity, stop!), {...v, y:v.y - shot.gravity*stop!})} : undefined;
   },
@@ -4261,11 +4263,11 @@ function attackOn(ctx:Context, c:Actor, foe:Target, facing:{x:number, z:number},
     world:ReturnType<typeof arrowWorld>):Intent | undefined {
   const here = spot(c), dx = foe.x-here.x, dz = foe.z-here.z, hand = handOf(ctx, c), shot = shotFrom(c, hand);
   if (shot && c.body) {
-    const dy = foe.y + foe.height*CHEST - world.eye(c.body), t = Math.hypot(dx, dy, dz) / shot.speed;
+    const dy = foe.y + foe.height*CHEST - world.eye(c.body, upTo(c)), t = Math.hypot(dx, dy, dz) / shot.speed;
     const up = dy + shot.gravity*t*t/2, len = Math.hypot(dx, up, dz);
     if (len < 1e-6) return;
     const [ax, ay, az] = [dx, up, dz].map(v=>Math.round(v/len*AIM)), aim = aimOf(ax, ay, az)!, end = flightTime(shot);
-    const leg = fly(muzzle(c.body, aim, world), {x:aim.x*shot.speed, y:aim.y*shot.speed, z:aim.z*shot.speed}, shot.gravity,
+    const leg = fly(muzzle(c.body, aim, world, upTo(c)), {x:aim.x*shot.speed, y:aim.y*shot.speed, z:aim.z*shot.speed}, shot.gravity,
       0, end, end, world.solid, [foe], new Set(), 1);
     return leg.hits.length ? {act:'shoot', ax, ay, az} : undefined;
   }

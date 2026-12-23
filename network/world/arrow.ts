@@ -136,10 +136,11 @@ export function feetOf(columns:Columns, ground:(x:number, z:number) => number|un
   return !columns(cellOf(m.x), cellOf(m.z)) ? (ground(m.x, m.z) ?? 0) + m.y : m.vy !== 0 || m.grip ? m.y : stand(columns, m.x, m.z, m.y, heightOf(m));
 }
 
-/** A walker's eye in world height: over its feet, lower crouched. */
+/** A walker's eye in world height: over its feet, lower crouched, and higher on
+ * something it rides: tall is how high the two reach. */
 export function eyeOf(columns:Columns, ground:(x:number, z:number) => number|undefined,
-    m:{x:number, z:number, y:number, vy:number, crouch:boolean, grip?:number}) {
-  return feetOf(columns, ground, m) + EYE * heightOf(m) / BODY;
+    m:{x:number, z:number, y:number, vy:number, crouch:boolean, grip?:number}, tall = heightOf(m)) {
+  return feetOf(columns, ground, m) + EYE * tall / BODY;
 }
 
 /** Where a shot is t seconds after launch. */

@@ -128,6 +128,7 @@ const row = () => db.attack.key.find(key(A))
 assert.deepEqual([row().side, row().phase, row().weapon, row().windup], ['shot', 'release', 'lobber', WINDUP]); assert.equal([...db.projectile.iter()].length, 0)
 act(a, 'shootIntent', {ax: -700, ay: 700, az: 0}); run(0.8); assert.equal([...db.projectile.iter()].length, 0)
 run(0.2); assert.equal([...db.projectile.iter()].length, 1, 'one'); assert.equal(row().phase, 'strike'); assert.equal([...db.projectile.iter()][0].kind, 'stone')
+{ const p = [...db.projectile.iter()][0], up = p.y - api.inside.arrowWorld(a, body(A).roomId).feet(body(A)); assert(Math.abs(up - (1.5 * engine.tall / 1.8 + Math.SQRT1_2 * 0.35)) < 0.01, 'from where its rider looks: ' + up) }
 act(a, 'shootIntent', {ax: -700, ay: 700, az: 0}); run(1); assert.equal([...db.projectile.iter()].filter(p => !p.stopped).length, 1, 'and it is loading')
 run(3)
 // Getting off drops one that is being readied.

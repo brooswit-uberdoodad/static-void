@@ -825,6 +825,8 @@ partial class Dispatch
             z += StaticVoidWalk.Step * 1.5;
             Check(uri+" at the steed's pace "+i, Math.Abs(Field("z") - z) < .002 && Field("y") == 0, "z="+Field("z")+" not "+z);
         }
+        var eyes = typeof(StaticVoidFirstPerson).GetField("eyeScale", BindingFlags.NonPublic | BindingFlags.Instance);
+        Check(uri+" looks from as high as the two reach", Math.Abs((float)eyes.GetValue(player) - 2.4 / 1.8) < .001, "at "+eyes.GetValue(player));
         Input.held.Clear();
         int asks = dismount_count();
         session.SendDismount(9);

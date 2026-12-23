@@ -526,7 +526,8 @@ Clients read `ridables_in_my_room`, whose `refuses` says for each viewer whether
 they may get on, and call `mount_intent` and `dismount_intent`. The Unity client
 predicts the walk at the ridable's pace. It draws `ridable:KIND` for one with
 nobody up. A creature on one is `npc:CREATURE+KIND` where the character set has
-that rig, for the two together; else each keeps its own, the rider at `seat`. The
+that rig, for the two together; else each keeps its own, the rider's head at `tall`:
+a `tall` of 1.8 and the height of a deck stands them on it, a lower one in a saddle. The
 tables `ridable`, `riding` and `aiming` are new; no table or view that saves and
 clients know changed.
 

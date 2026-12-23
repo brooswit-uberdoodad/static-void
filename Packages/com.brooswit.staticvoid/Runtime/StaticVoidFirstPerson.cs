@@ -69,7 +69,7 @@ namespace StaticVoid
         private double vy;
         private int grip, wallran, kick, ride, feathered, pace, way;
         private bool crouch, jumpPressed;
-        private float clock, eyeScale = 1, seat;
+        private float clock, eyeScale = 1;
         private int seenKnockdown;
         private Vector3 drawn;
 
@@ -315,10 +315,10 @@ namespace StaticVoid
                 if (sent.walked) session.SendWalk(sent.sequence, mx, mz);
                 else session.SendStep(sent.sequence, mx, mz, act);
             }
-            eyeScale = Mathf.MoveTowards(eyeScale, crouch ? (float)(StaticVoidWalk.Crouch / StaticVoidWalk.Body) : 1, Time.deltaTime * 4);
-            // Up in the seat of what it rides.
+            // As the server aims (arrow.ts eyeOf): by how tall it stands, or it and
+            // what it rides together.
             StaticVoidRidableKind mount;
-            seat = Mathf.MoveTowards(seat, session.TryRiding(out _, out mount) ? (float)mount.seat : 0, Time.deltaTime * 6);
+            eyeScale = Mathf.MoveTowards(eyeScale, (float)((session.TryRiding(out _, out mount) ? mount.tall : crouch ? StaticVoidWalk.Crouch : StaticVoidWalk.Body) / StaticVoidWalk.Body), Time.deltaTime * 4);
             var fade = Mathf.Exp(-Settle * Time.deltaTime);
             offsetX *= fade; offsetZ *= fade; offsetY *= fade;
             var t = clock / Tick;
@@ -328,7 +328,7 @@ namespace StaticVoid
             float ground;
             if (world == null || !world.TryFeet(px, pz, py, out ground)) ground = 0;
             drawn = new Vector3((float)px, ground, (float)pz);
-            var local = new Vector3((float)px, ground + eyeHeight * eyeScale + seat, (float)pz);
+            var local = new Vector3((float)px, ground + eyeHeight * eyeScale, (float)pz);
             transform.position = world != null ? world.transform.TransformPoint(local) : local;
             lean.Aim(WallLean());
         }

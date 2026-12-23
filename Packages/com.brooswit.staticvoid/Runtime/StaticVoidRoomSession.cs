@@ -1074,7 +1074,7 @@ namespace StaticVoid
         public float npcHeight = .8f;
         /// Optional: whether one rig draws an NPC of this creature name and a
         /// ridable of this kind together (CreateAvatar gets NpcKinds.Together).
-        /// Otherwise each is drawn, the rider raised by the kind's seat.
+        /// Otherwise each is drawn, the rider's head at the kind's tall.
         public static Func<string, string, bool> DrawsTogether;
         // Ridables by key (CreateAvatar's kind "ridable:" and its name), and the
         // NPCs drawn as one with theirs, by what each is drawn as.
@@ -1226,10 +1226,11 @@ namespace StaticVoid
             session.TryRidden("npc:" + row.key, out var ridden, out _) && DrawsTogether != null && DrawsTogether(row.creature, ridden.kind)
                 ? NpcKinds.Together(row.creature, ridden.kind) : row.creature;
 
-        // How far up somebody sits, unless they are drawn with what they ride.
+        // How far up somebody is, unless they are drawn with what they ride: their
+        // head where the two reach together, their feet on it or in its flanks.
         private float Seat(string rider) =>
             session.TryRidden(rider, out _, out var kind) && !(rider.StartsWith("npc:", StringComparison.Ordinal) && npcShapes.TryGetValue(rider.Substring(4), out var shape)
-                && shape.EndsWith("+" + kind.kind, StringComparison.Ordinal)) ? (float)kind.seat : 0;
+                && shape.EndsWith("+" + kind.kind, StringComparison.Ordinal)) ? Mathf.Max(0, (float)(kind.tall - StaticVoidWalk.Body)) : 0;
 
         // Ridables stand and walk as NPCs do. One with somebody up goes with
         // them (PlaceRidables), and isn't drawn when their rig shows it.
