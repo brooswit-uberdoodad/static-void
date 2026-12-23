@@ -389,16 +389,17 @@ const views = p => ({works: api.worksInMyWindow(p), masonry: api.masonryInMyWind
 // ---- 5. Shut in ----
 // Four posts round a worker, the corners between them open: nothing stands on
 // the way out itself, only beside it. The worker takes some down and leaves by
-// it, and only then is it made good, for its price.
-{
+// it, and only then is it made good, for its price. The same with a wall all
+// round them three thick, of which they reach no more than two from where they stand.
+for (const thick of [1, 3]) {
   const farm = worksOf('ember').find(w => w.name === 'farm' && w.finished).key, {base} = ember.site
   const plan = db.townPlan.key.find(farm), rows = [...db.townBlocks.iter()].filter(s => s.work === farm), blocks = blocksOf(farm)
-  const scene = inside.sceneOf(ctx(), 'alpha', true), ring = [-2, -1, 0, 1, 2].flatMap(dx => [-2, -1, 0, 1, 2].map(dz => [dx, dz]))
+  const scene = inside.sceneOf(ctx(), 'alpha', true), about = r => Array.from({length: 2 * r + 1}, (_, i) => i - r), square = r => about(r).flatMap(dx => about(r).map(dz => [dx, dz]))
   const open = (x, z) => { const c = scene.columns(x, z); return c && c.spans.every(s => s.hi <= base + 0.01 || s.lo >= base + 3) && !scene.solid(x, z) }
-  const at = blocks.find(({x, z}) => ring.every(([dx, dz]) => open(x + dx, z + dz)))
+  const at = blocks.find(({x, z}) => square(2).every(([dx, dz]) => open(x + dx, z + dz)))
   assert.ok(at, 'floor enough in a farm')
   const wood = blocks.find(q => towns.blocks[q.id].wood).id
-  const all = [...blocks, ...[[1, 0], [-1, 0], [0, 1], [0, -1]].flatMap(([dx, dz]) => [0, 1, 2].map(k => ({id: wood, x: at.x + dx, y: base + k, z: at.z + dz, turns: 0})))]
+  const all = [...blocks, ...(thick > 1 ? square(thick).filter(([dx, dz]) => (dx || dz) && open(at.x + dx, at.z + dz)) : [[1, 0], [-1, 0], [0, 1], [0, -1]]).flatMap(([dx, dz]) => [0, 1, 2].map(k => ({id: wood, x: at.x + dx, y: base + k, z: at.z + dz, turns: 0})))]
   const set = blocks => {
     plans.delete(farm)
     db.townPlan.key.update({...plan, blocks: packBlocks(blocks), full: blocks.map(q => blockOf(towns, 0, q.id).hits.toString(36)).join('')})
@@ -426,7 +427,7 @@ const views = p => ({works: api.worksInMyWindow(p), masonry: api.masonryInMyWind
   let whole = 0
   for (let s = 1; s <= 120 && !whole; s++) { run(1, books); if (!posts()) whole = s }
   assert.ok(whole && Math.hypot(where().x - at.x, where().z - at.z) > 1.5, 'and it is made good behind them')
-  notes.push('a worker shut in took ' + most + ' blocks down, was out in ' + left + ' s, and all of it stood again ' + whole + ' s later')
+  notes.push('a worker shut in by a wall ' + thick + ' thick took ' + most + ' blocks down, was out in ' + left + ' s, and all of it stood again ' + whole + ' s later')
   set(blocks)
   was = undefined
 }
