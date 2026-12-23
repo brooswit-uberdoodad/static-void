@@ -55,7 +55,7 @@ export function checkRidables(def: RidablesDef): void {
     if (!(k.seat >= 0.4 && k.seat < k.tall)) fail(name + ' seat must be 0.4 up to under its tall');
     if (!whole(k.health, 1, 100)) fail(name + ' health must be 1..100');
     if (!whole(k.rider, 0, 100)) fail(name + ' rider must be a percentage, 0..100');
-    if (k.regard !== undefined && !whole(k.regard, -100, 100)) fail(name + ' regard must be -100..100');
+    if (k.regard !== undefined && !whole(k.regard, -1000, 1000)) fail(name + ' regard must be -1000..1000');
     if (k.weapon !== undefined && (typeof k.weapon !== 'string' || !k.weapon)) fail(name + ' weapon must name an item');
     for (const flag of ['braced', 'skittish'] as const)
       if (k[flag] !== undefined && typeof k[flag] !== 'boolean') fail(name + ' ' + flag + ' must be true or false');

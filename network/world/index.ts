@@ -1928,6 +1928,8 @@ function stand(ctx:Context, c:Actor, at:Cell) {
 type Ridable = NonNullable<ReturnType<Context['db']['ridable']['key']['find']>>;
 const ridableKey = (key:string) => 'ridable:'+key;
 const kindOf = (name:string):RidableKind | undefined => ridables?.kinds[name];
+for (const [name, {weapon}] of Object.entries(ridables?.kinds ?? {}))
+  if (weapon && !defs[weapon]) throw new RangeError('World pack: ridables '+name+' has a weapon that is no item: '+weapon);
 // What somebody is up on. None of a kind that the world no longer has.
 function mountOf(ctx:Reading, who:string):{row:Ridable, kind:RidableKind} | undefined {
   const seat = ridables && Number(ctx.db.riding.count()) ? ctx.db.riding.key.find(who) : undefined;
@@ -2065,7 +2067,9 @@ function tendRidables(ctx:Context, roomId:string, scene:Scene) {
     if (!r.health) continue;
     if (r.keeper && !keeps(ctx, roomId, r.keeper)) {
       if (r.rider) letGo(ctx, r.rider);
-      release(ctx, ctx.db.ridable.key.find(key)!);
+      // One that stands in its place is still its town's, for whoever is next.
+      r = ctx.db.ridable.key.find(key)!;
+      if (r.parked) ctx.db.ridable.key.update({...r, keeper:'', revision:r.revision+1}); else release(ctx, r);
       r = ctx.db.ridable.key.find(key)!;
     }
     if (r.rider) continue;
@@ -2954,7 +2958,7 @@ export const bashIntent = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32()},
   ctx.db.player.identity.update({...actor,actionSeq:sequence});
   const now = ctx.timestamp.microsSinceUnixEpoch;
   if (!actor.health || now < lease.readyAt || winded(ctx, playerKey(actor.identity)) || !Number.isInteger(ax) || !Number.isInteger(az) ||
-      Math.abs(ax) > 1_000_000 || Math.abs(az) > 1_000_000) return;
+      Math.abs(ax) > 1_000_000 || Math.abs(az) > 1_000_000 || mountOf(ctx, playerKey(actor.identity))) return; // no kick from a seat
   const m = ctx.db.motion.identity.find(actor.identity);
   // In the air (a jump) there is no kick, nor with hands on a wall or ledge
   // (walk.ts clinging: a mantle, a hang from a ledge, or a climb stopped at a
