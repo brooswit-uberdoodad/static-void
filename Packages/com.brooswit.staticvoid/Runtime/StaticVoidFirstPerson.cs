@@ -419,8 +419,8 @@ namespace StaticVoid
         private static WalkColumn NoColumn(int cellX, int cellZ) { return null; }
 
         // Who the next ticks could run into: the living players and NPCs
-        // within what a full queue of inputs covers. The creature's whole cell
-        // is a wall instead (Solid). A server that lets characters through
+        // within what a full queue of inputs covers, and the room's creature,
+        // unless an older server makes its whole cell a wall (Solid). A server that lets characters through
         // each other says otherwise in its next row, and Follow goes by that.
         // No row tells how tall somebody on a mount of their own kind rides, or that an NPC crouches, so all
         // count as standing here. That is right for whoever meets them on the
@@ -448,6 +448,9 @@ namespace StaticVoid
                 if (npc.walks) Meet(columns, new StaticVoidBodies.Walker { x = npc.px, z = npc.pz, y = npc.y }, session.TryRidden("npc:" + npc.key, out ridden, out on) ? on.tall : 0);
                 else Post(columns, npc.x, npc.z);
             }
+            StaticVoidNpcState creature;
+            if (session.TryCreature(out creature) && session.CreatureLives && !Far(creature.px - px, creature.pz - pz, reach))
+                Meet(columns, new StaticVoidBodies.Walker { x = creature.px, z = creature.pz, y = creature.y });
             // One with somebody up is where they are, and met as them.
             foreach (var ridable in session.Ridables)
                 if (ridable.health > 0 && string.IsNullOrEmpty(ridable.rider) && !Far(ridable.x - px, ridable.z - pz, reach) && session.TryRidableKind(ridable.kind, out on))
@@ -489,11 +492,13 @@ namespace StaticVoid
         }
 
         // What this client knows of the server's walls: solid tiles, unloaded
-        // chunks and the live creature's cell.
+        // chunks and, from a server that says no more of it, the live creature's cell.
         private bool Solid(int cellX, int cellZ)
         {
             var world = session.world;
             if (world != null && world.IsSolid(cellX, cellZ)) return true;
+            StaticVoidNpcState creature;
+            if (session.TryCreature(out creature)) return false;
             foreach (var entity in session.Entities)
                 if (entity != null && entity.health != 0 && entity.x == cellX && entity.z == cellZ) return true;
             return false;

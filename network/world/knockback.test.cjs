@@ -7,7 +7,7 @@
 //   3. a hard wall: as far as it goes, and the rest is harm;
 //   4. onto somebody, through a crowd, and a crowd with a wall behind it;
 //   5. off an edge, against a step up, up stairs' worth of ground, on a wall's face;
-//   6. the creature, thrown and in the way;
+//   6. the creature, thrown, in the way and over an edge, as anybody;
 //   7. the dead, those on their own spot, and a game without odds;
 //   8. anybody anywhere, among walls: nobody in anything, nothing gained.
 // Through a town's walls: towns-knockback.test.cjs.
@@ -78,8 +78,13 @@ const npc = camp => {
     }}
 }
 const slime = () => db.entity.roomId.find('alpha')
-const C = {name: 'creature', key: 'creature:alpha', body: () => ({y: 0, vy: 0, x: slime().x, z: slime().z}), health: () => slime().health, set: (at, health = 20) => db.entity.roomId.update({...slime(), ...at, health})}
-const A = player('A'), B = player('B'), E = npc('ember'), T = npc('tide'), feet = [A, B, E, T], all = [...feet, C]
+const creatureBody = () => { const b = db.entityBody.roomId.find('alpha'), {x, z} = slime(); return b && cellOf(b.x) === x && cellOf(b.z) === z ? b : {roomId: 'alpha', x, z, y: 0, vy: 0, crouch: false, grip: 0} }
+const C = {name: 'creature', key: 'creature:alpha', body: creatureBody, health: () => slime().health,
+  set(at, health = 20) {
+    db.entity.roomId.update({...slime(), x: cellOf(at.x), z: cellOf(at.z), health})
+    db.entityBody.roomId.delete('alpha'); db.entityBody.insert({roomId: 'alpha', y: 0, vy: 0, crouch: false, grip: 0, ...at})
+  }}
+const A = player('A'), B = player('B'), E = npc('ember'), T = npc('tide'), all = [A, B, E, T, C]
 const stateOf = c => { const s = db.hitState.key.find(c.key); return s && s.until > clock ? s.state : 'normal' }, at = c => ({x: c.body().x, z: c.body().z})
 
 // Tiles of our own on the open ground west of the start.
@@ -161,7 +166,7 @@ for (const c of all) {
   const free = 1.5 - RADIUS
   for (const [tile, name] of [[WALL, 'a high wall'], [CUBE, 'one a cube high']]) {
     build([[tile, X + 2, Z]])
-    for (const c of feet) for (let force = 0; force <= 6; force++) {
+    for (const c of all) for (let force = 0; force <= 6; force++) {
       const cells = Math.max(0, force - 1), went = Math.min(cells, free)
       place([c, {}]); hit(c, force, {who: A.key === c.key ? B.key : A.key})
       near(at(c).x, X + went, c.name + ', force ' + force + ', at ' + name); assert.equal(at(c).z, Z); assert.equal(c.body().y, 0)
@@ -237,7 +242,7 @@ for (const c of all) {
   const top = [[WALL, X, Z], [WALL, X + 1, Z]]
   build(top)
   const y = 3
-  for (const c of feet) {
+  for (const c of all) {
     place([c, {y}]); hit(c, 2); assert.deepEqual([at(c).x, c.body().y, c.body().vy], [X + 1, y, 0], 'still on it'); assert.equal(db.toppled.count(), 0)
     place([c, {y}]); hit(c, 5, {who: A.key === c.key ? B.key : A.key})
     assert.equal(at(c).x, X + 4); assert.equal(c.body().y, y, 'out over the edge at its height'); assert.ok(c.body().vy < 0); assert.equal(lost(c), 0)
@@ -256,21 +261,26 @@ for (const c of all) {
   build([]); place([B, {}], [E, {x: X + 2, y: 2.5, vy: -1}]); hit(B, 4); assert.deepEqual([at(B).x, lost(E)], [X + 3, 0])
 }
 
-// ---- 6. The creature ----
+// ---- 6. The creature, as anybody ----
 {
-  build([[WALL, X + 3, Z]])
-  // It keeps to whole cells: two of four, and the wall has the others.
-  place([C, {}]); hit(C, 5); assert.deepEqual([at(C), lost(C)], [{x: X + 2, z: Z}, 2])
   build([])
-  for (const c of [B, E]) {
-    // Its whole cell is in the way: 2 cells off, that is 1.2 along.
-    place([c, {}], [C, {x: X + 2}]); hit(c, 5); near(at(c).x, X + 1.2, 'up to it'); assert.deepEqual([lost(c), lost(C), at(C).x], [3, 3, X + 4], 'on by the two whole ones of 2.8')
-    assert.equal(stateOf(C), 'knockdown')
-    // And into somebody, who has the rest.
-    place([C, {}], [c, {x: X + 2}]); hit(C, 5); assert.equal(at(C).x, X + 1); assert.deepEqual([lost(C), lost(c)], [3, 3]); near(at(c).x, X + 5, 'thrown on')
-    place([C, {}], [c, {x: X + 1}]); hit(C, 2); assert.deepEqual([at(C).x, lost(C), lost(c)], [X, 1, 1])
+  // Thrown onto somebody, and somebody onto it: to the letter what two fighters get.
+  const story = (c, o, cells, force) => {
+    place([c, {}], [o, {x: X + cells}]); hit(c, force)
+    return [c, o].map(who => [at(who), who.body().y, lost(who), stateOf(who)])
   }
-  notes.push('the creature goes by whole cells, and is as much in the way')
+  for (const cells of [1, 1.3, 2, 2.75]) for (const force of [2, 3, 5]) {
+    const two = story(E, T, cells, force)
+    for (const c of [B, E]) {
+      assert.deepEqual(story(C, c, cells, force), two, 'the creature onto ' + c.name)
+      assert.deepEqual(story(c, C, cells, force), two, c.name + ' onto the creature')
+    }
+  }
+  // Over an edge it falls, and is hurt by that as they are.
+  const over = c => { build([0, 3, 6].flatMap(y => [[WALL, X, Z, y], [WALL, X + 1, Z, y]])); place([c, {y: 9}]); hit(c, 4); for (let i = 0; i < 40; i++) tick(); return [at(c), c.body().y, c.body().vy, lost(c)] }
+  const fell = over(E); assert.equal(fell[1], 0); assert.ok(fell[3] > 0)
+  assert.deepEqual(over(C), fell)
+  notes.push('the creature is thrown, is in the way and falls as everybody else')
 }
 
 // ---- 7. Nobody, nowhere ----
@@ -291,9 +301,9 @@ for (const c of all) {
     for (let n = 0; n < 6; n++) {
       const spots = []
       for (const c of all) for (let i = 0; i < 20; i++) {
-        const p = c === C ? {x: dice(9), z: dice(9)} : {x: dice(2048) / 256, z: dice(2048) / 256}
+        const p = {x: dice(2048) / 256, z: dice(2048) / 256}
         const free = (x, z) => ![-0.4, 0, 0.4].some(a => [-0.4, 0, 0.4].some(b => used.has(Math.round(x + a) + ',' + Math.round(z + b))))
-        if (free(p.x, p.z) && spots.every(([o, q]) => Math.max(Math.abs(q.x - X + 4 - p.x), Math.abs(q.z - Z + 4 - p.z)) > (c === C || o === C ? 0.9 : CLEAR))) { spots.push([c, {x: X - 4 + p.x, z: Z - 4 + p.z}]); break }
+        if (free(p.x, p.z) && spots.every(([o, q]) => Math.max(Math.abs(q.x - X + 4 - p.x), Math.abs(q.z - Z + 4 - p.z)) > CLEAR)) { spots.push([c, {x: X - 4 + p.x, z: Z - 4 + p.z}]); break }
       }
       const c = spots[dice(spots.length)][0], force = dice(9), [dx, dz] = [[1, 0], [-1, 0], [0, 1], [0, -1]][dice(4)]
       const go = () => { place(...spots); const p = at(c); hit(c, force, {from: {x: p.x - dx, z: p.z - dz}}); return JSON.stringify(all.map(o => [at(o), o.body().y, lost(o), stateOf(o)])) }
@@ -302,10 +312,10 @@ for (const c of all) {
       for (const [o, from] of spots) {
         const p = at(o), along = (p.x - from.x) * dx + (p.z - from.z) * dz
         assert.ok(along >= 0 && Math.abs((p.x - from.x) * dz) + Math.abs((p.z - from.z) * dx) < 1e-9, 'only the way it was hit'); went += along
-        if (o !== C) assert.deepEqual([o.body().y, o.body().vy], [0, 0])
-        const wide = o === C ? 0.5 : 0.5 + RADIUS
-        for (const [tile, x, z] of tiles) if (tile !== POST || o === C) assert.ok(Math.max(Math.abs(p.x - x), Math.abs(p.z - z)) >= wide - 1 / 1024, o.name + ' in a wall')
-        for (const [q] of spots) if (q !== o && o !== C && q !== C) assert.ok(Math.hypot(at(q).x - p.x, at(q).z - p.z) >= CLEAR - 1e-9, 'in somebody')
+        assert.deepEqual([o.body().y, o.body().vy], [0, 0])
+        const wide = 0.5 + RADIUS
+        for (const [tile, x, z] of tiles) if (tile !== POST) assert.ok(Math.max(Math.abs(p.x - x), Math.abs(p.z - z)) >= wide - 1 / 1024, o.name + ' in a wall')
+        for (const [q] of spots) if (q !== o) assert.ok(Math.hypot(at(q).x - p.x, at(q).z - p.z) >= CLEAR - 1e-9, 'in somebody')
         if (lost(o)) met++
       }
       assert.ok(went <= Math.max(0, force - 1) + 1e-9, 'further than it was thrown: ' + went); assert.ok(scene)
