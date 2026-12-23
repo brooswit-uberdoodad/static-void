@@ -3202,6 +3202,8 @@ export function townsfolk(h: Hooks) {
   function mountUp(m: Me, foe?: Target): boolean {
     const {t, f, town, here} = m, {ctx, now} = t, ride = built(m.unit), c = h.characterOf(ctx, m.c.key)!, b = c.body!;
     if (!ride || c.mount) return false;
+    // On the way to it already, or to the gate it is beyond.
+    const way = claimOf(f);
     let own = keptBy(ctx, f.key);
     if (!own && within(here, b)) {
       const free = herd(ctx, town).filter(r => r.kind === ride.ridable && r.parked && !r.keeper && !r.rider && !blocked(t, f, r.key)).sort((p, q) => Math.hypot(p.x - b.x, p.z - b.z) - Math.hypot(q.x - b.x, q.z - b.z) || (p.key < q.key ? -1 : 1))[0];
@@ -3209,7 +3211,7 @@ export function townsfolk(h: Hooks) {
     }
     const off = own ? Math.hypot(own.x - b.x, own.z - b.z) : Infinity;
     if (!own || blocked(t, f, own.key, own) || !(f.raid || !own.parked || foe) || foe && Math.hypot(foe.x - b.x, foe.z - b.z) <= off + 2) {
-      if (f.job === 'mount') { release(ctx, f); m.again(); }
+      if (way.job === 'mount') { release(ctx, f); m.again(); }
       return false;
     }
     const {solid, columns, slopes} = t.scene, over = (w: Walker) => straight(w, own!, solid, columns, slopes);
@@ -3219,7 +3221,7 @@ export function townsfolk(h: Hooks) {
       h.perform(ctx, c, {act: 'mount', ridable: own.key}, t.scene);
       if (h.characterOf(ctx, c.key)!.mount) { release(ctx, f); m.again(); m.save({legAt: now, foe: ''}); return true; }
     }
-    if (f.job === 'mount' && f.at.startsWith(own.key + ' ') && going(m) && far(own, {x: +f.at.split(' ')[1], z: +f.at.split(' ')[2]}) <= 1) { walkOn(m); return true; }
+    if (way.job === 'mount' && way.target.startsWith(own.key + ' ') && going(m) && far(own, {x: +way.target.split(' ')[1], z: +way.target.split(' ')[2]}) <= 1) { walkOn(m); return true; }
     const at = {x: cellOf(own.x), z: cellOf(own.z), y: own.y}, taken = new Set(t.people.filter(o => o.key !== c.key).map(o => cellOf(o.x) + ',' + cellOf(o.z)));
     const r = route(m, [at], {close: 1, budget: 12000, greed: 2, done: n => near(n) && !taken.has(n.x + ',' + n.z)}, 'mount', [own.key, at.x, at.z].join(' '));
     if (r === 'none') {
