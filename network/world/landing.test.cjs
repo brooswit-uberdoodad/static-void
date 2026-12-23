@@ -326,7 +326,7 @@ const over = (y, x = X, z = Z) => ({x, z, y, vy: -1 / 4096})
 // ---- 9. Drops on the way ----
 {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'landing-nav-'))
-  for (const f of ['walk', 'bodies', 'leaps', 'nav']) fs.writeFileSync(path.join(out, f + '.js'), ts.transpileModule(fs.readFileSync(path.join(world, f + '.ts'), 'utf8'),
+  for (const f of ['walk', 'bodies', 'handholds', 'leaps', 'nav']) fs.writeFileSync(path.join(out, f + '.js'), ts.transpileModule(fs.readFileSync(path.join(world, f + '.ts'), 'utf8'),
     {compilerOptions: {target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS}}).outputText)
   const {move} = require(out + '/walk.js'), {landing} = require(out + '/bodies.js'), {findPath, steer, dropSpeed} = require(out + '/nav.js'), solid = () => false
   for (let high = 1; high <= 8; high++) {

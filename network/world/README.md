@@ -1227,8 +1227,20 @@ anybody gets; what is plainly out of reach is told by the same ticks taken once 
 | out from rungs | climbs until high enough, then leaps straight out from them by its hands |
 | any of them with jump held | falls slower (`feather`): further over, higher up, and down from twice as high |
 
+By the hands (`handholds.ts`) there are more, to a ledge or a beam or from one, and there a way may stop
+and go on: a place on it with `hold` is one they hang in, in the middle of its cell.
+
+| Leap | What the walker does |
+| --- | --- |
+| `catch`, `lower` | jumps at a ledge or a beam, over a gap of up to four cells too; ducks off an edge onto it |
+| `along` | goes on along it by a cell, round a corner inside or out, and from beam to beam or ledge |
+| `pull`, `drop` | gets up onto it, or in under an open floor; lets go, for whatever the hands take next on the way down |
+| `up`, `side`, `out` | the jumps off a ledge: to a higher one or forward under an open edge, along the wall, away from it |
+
 * **Who.** `Leaper` is made of a character's own skills. Whoever has neither `wallrun` nor `feather` gets
-  none, and their ways, and what it takes to find them, are what they were. The two leaps off a wall are
+  none, and their ways, and what it takes to find them, are what they were. The ways by the hands are for
+  whoever has either of those, and otherwise for a town's unit that says `hands: true`; `hands: false` is
+  without them. Nobody who rides has any. The two leaps off a wall are
   also there only in a world whose rules have `wallrun.walljump`, and jump is only held by whoever has
   `feather`: on the way down from high up to land softer, and otherwise where it gets them there at all.
   Nobody crouches on a leap.
@@ -1247,17 +1259,21 @@ anybody gets; what is plainly out of reach is told by the same ticks taken once 
 * **Several at once.** Somebody with the skill begins to look only in a turn where fewer than 1500 places
   have been looked at, and goes first in the next one otherwise, in the order they came. Weighing a gate
   against a wall looks at 6000 at most. Without a way by then they go on foot for the next half minute.
-* **From where.** Every one starts and ends standing. The climb up the rungs, or the jump to catch the edge,
+* **From where.** Every one starts and ends standing, but for those by the hands, which also start and end
+  hanging. The climb up the rungs, or the jump to catch the edge,
   is part of the leap that goes out from them, and is tried out with it.
 * **Walking it.** `steer` gives the same keys the trial had, one tick at a time, by where the walker is.
   Somebody in the way of it, or of where it lands, is waited for at the start. A walker who isn't where
-  the leap has them any more is `lost`, and looks for a way from there, on foot for a while.
+  the leap has them any more is `lost`, and looks for a way from there, on foot for a while. Before anybody
+  takes hold of anything, all of the way until they stand again is gone through once more, as things and
+  people are by then: nobody hangs about for room to get up, and where that has gone they let go.
 
 A town's people have their hands free before a leap, and what they carried in them again after it.
 Going into a walled town or out of one, whoever has the skill weighs the way through the gate against the
 one over the wall, and goes over where that is well shorter. Everybody else goes through the gate.
 
-`leaps.test.cjs` checks each kind on small maps and walks every way it finds over odd ones;
+`leaps.test.cjs` checks each kind on small maps and walks every way it finds over odd ones, and
+`handholds.test.cjs` does so for the hands, and along a generated building's own ledges and rafters;
 `towns-leaps.test.cjs` has soldiers of a town walk each of them in a room;
 `towns-raid-ways.test.cjs` is a raid on a walled town with a long way round to its gate, where one
 goes over the wall and the other through the gate; `towns-raid-many.test.cjs` sets off four with the

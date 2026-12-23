@@ -16,6 +16,7 @@
 // only where it is cheaper than going round.
 import {AWAY, BODY, CLIMB_SPEED, GRAVITY, HAND_ROOM, HANG_REACH, HOLD, INPUT_SCALE, JUMP, JUMP_SPEED, MANTLE_REACH, RADIUS, RUN, SLIDE, SPRINT, SPRINT_START, STEP, STEP_DOWN, STEP_UP, TICK_SECONDS, cellOf, climbing, clinging, hanging, rideOf, sheer, topOf, type Span, type Walker} from './walk';
 import {landing} from './bodies';
+import {byHand, effortOf, explore, falls, handsFrom, hung, isHand, there, type Hand} from './handholds';
 import type {Ground, Leg, Node, Steer} from './nav';
 
 /** One tick of a character's own walking, with its own skills and free hands. */
@@ -30,6 +31,8 @@ export interface Leaper {
   lands?: (speed: number) => number;
   /** Jump held brings them down slower (walk.ts Feathering): worth trying where they would land hard. */
   feathers?: boolean;
+  /** Whether it goes by its hands too: along ledges and under beams, and from one to the next (handholds.ts). */
+  hands?: boolean;
 }
 /** How a leap is taken: the keys held in the air, and the wall it keeps to: on
  * the right of the way it goes (1), on the left (-1), or none (0). off: how it leaps off a
@@ -37,8 +40,9 @@ export interface Leaper {
  * one is at its highest; 'soon' and 'low', out from a slide down the wall toward WAYS[wall], as
  * soon as it slides or once it has come down far enough for where it is going; 'hands', out from what
  * its hands hold on the wall toward WAYS[wall]: an edge, as soon as they have it, or rungs, once they are
- * `rise` cubes up them. */
-export type Keys = {held: number, side: number, off?: 'up' | 'soon' | 'low' | 'hands', wall?: number, rise?: number};
+ * `rise` cubes up them.
+ * hand: a move by the hands (handholds.ts), toward `way`, as walk.ts numbers those. */
+export type Keys = {held: number, side: number, hand?: Hand, way?: number, off?: 'up' | 'soon' | 'low' | 'hands', wall?: number, rise?: number};
 export type LeapMove = `leap ${string}`;
 /** high: how high its feet get by themselves, at a wall. tall: and leaping up off it, if that is higher.
  * ways: where they are from the middle of the cell a leap starts from, tick by tick over open air, by
@@ -61,6 +65,7 @@ const RUN_UP = 0.5 - RADIUS - 1 / 128; // how far past the middle of a cell it j
 const LEAN = 400;                // how hard it keeps to a wall, for INPUT_SCALE along it
 export const SPOT = 1 / 256;     // how near the middle of its cell a leap starts from
 const TOP = 1;                   // cells a second up that a run on a wall is about over at
+const UNDER = JUMP_SPEED * JUMP_SPEED / 2 / GRAVITY; // how high a jump alone takes them
 const MISS = 2.5;                // cells under both ends that a leap is given up as missed
 // What a leap costs, in cells walked (a quarter of a second each):
 const EFFORT = 4;                // hands empty, stopping for it and getting up again
@@ -69,18 +74,21 @@ const SAFE = 3, FALL = 0.5;      // a cube there is to fall, over the first few
 const ACROSS = 5;                // cells to a wall that one slides down
 const DEEP = 8;                  // cubes down that one may go, and twice that for whoever comes down at half the weight
 const KEPT = 20000;              // leaps remembered at once
+const WHOLE = 80, LEAST = 0.05;  // ticks of a move by the hands that count as one try, and the least of one that any does
 
-export const leapMove = (k: Keys): LeapMove => `leap ${k.held} ${k.side}${k.off ? ' ' + k.off : ''}${k.wall === undefined ? '' : ' ' + k.wall}${k.rise === undefined ? '' : ' ' + k.rise}`;
+export const leapMove = (k: Keys): LeapMove => k.hand ? `leap ${k.hand} ${k.way} ${k.held}` : `leap ${k.held} ${k.side}${k.off ? ' ' + k.off : ''}${k.wall === undefined ? '' : ' ' + k.wall}${k.rise === undefined ? '' : ' ' + k.rise}`;
 /** The keys of a leap; undefined for any other move. */
 export function keysOf(move: string): Keys | undefined {
   if (!move.startsWith('leap ')) return undefined;
   const [, held, side, off, wall, rise] = move.split(' ');
+  if (isHand(held)) return {held: +off, side: 0, hand: held, way: +side};
   return {held: +held, side: +side, ...off && {off: off as Keys['off']}, ...wall && {wall: +wall}, ...rise && {rise: +rise}};
 }
 
 /** This tick's input for a leap from one place to another, going by nothing but where
  * the walker is now. undefined: it is neither at the start, in the air nor at the end. */
 export function leap(w: Walker, from: Node, to: Node, keys: Keys): Omit<Steer, 'at'> | undefined {
+  if (keys.hand) return byHand(w, from, to, keys);
   if (keys.rise !== undefined) return letGo(w, from, to, keys, WAYS[keys.wall!]);
   if (keys.wall !== undefined) return leapOut(w, from, to, keys, WAYS[keys.wall]);
   const dx = Math.sign(to.x - from.x), dz = Math.sign(to.z - from.z), far = Math.abs(to.x - from.x) + Math.abs(to.z - from.z);
@@ -156,19 +164,18 @@ export function fly(g: Ground, by: Leaper, from: Node, to: Node, keys: Keys, sta
     const base = g.columns(cellOf(x), cellOf(z))?.base;
     return home !== undefined && base === undefined ? home : home === undefined && base !== undefined ? -base : 0;
   };
-  const there = frame(to.x, to.z), under = Math.min(from.y, to.y + there) - MISS;
+  const shift = frame(to.x, to.z), under = Math.min(from.y, to.y + shift) - MISS;
   for (let ticks = 0; ticks < LONGEST; ticks++) {
-    const still = w.vy === 0 && !clinging(w.grip ?? 0);
-    if (still && Math.abs(w.y - to.y) <= STEP_UP && Math.max(Math.abs(w.x - to.x), Math.abs(w.z - to.z)) <= STEP / 2)
+    if (there(w, to))
       return {ticks, skill: skill - (start.wallran ?? 0) - (start.feathered ?? 0), speed, deep, used: spent(by.tick(w, 0, 0, 0))};
     const go = leap(w, from, to, keys);
     if (!go) return undefined;
     const next = by.tick(w, go.mx, go.mz, go.act);
-    if (next.x === w.x && next.z === w.z && next.y === w.y && next.vy === w.vy && (next.grip ?? 0) === (w.grip ?? 0) && next.pace === w.pace) return undefined;
+    if (next.x === w.x && next.z === w.z && next.y === w.y && next.vy === w.vy && (next.grip ?? 0) === (w.grip ?? 0) && next.pace === w.pace && next.crouch === w.crouch) return undefined;
     const off = frame(next.x, next.z), at = next.y + off;
     if (at < under) return undefined;
     // Too low for the hands already, and nothing takes them up again.
-    if (next.vy < 0 && next.y < w.y && at < to.y + there - MANTLE_REACH - STEP_UP && !clinging(next.grip ?? 0) && !(keys.off === 'up' && keys.side) && keys.off !== 'hands') return undefined;
+    if (next.vy < 0 && next.y < w.y && !keys.hand && at < to.y + shift - MANTLE_REACH - STEP_UP && !clinging(next.grip ?? 0) && !(keys.off === 'up' && keys.side) && keys.off !== 'hands') return undefined;
     speed = Math.max(speed, landing(w, next));
     skill = Math.max(skill, (next.wallran ?? 0) + (next.feathered ?? 0));
     // What there is under it, were it to miss.
@@ -183,9 +190,10 @@ export function fly(g: Ground, by: Leaper, from: Node, to: Node, keys: Keys, sta
 }
 
 /** What a leap is worth going round for, in cells walked: never less than the way itself. undefined: not at any price. */
-export function costOf(f: Flight, far: number, by: Leaper): number | undefined {
+export function costOf(f: Flight, far: number, by: Leaper, hand?: Hand): number | undefined {
   const lands = by.lands?.(f.speed) ?? 0;
   if (lands === Infinity) return undefined;
+  if (hand) return Math.max(far, effortOf(hand, f.ticks)) + f.skill * TICK_SECONDS * SKILL + (falls(hand) ? Math.max(0, f.deep - SAFE) * FALL : 0) + lands;
   return Math.max(far, f.ticks * STEP) + EFFORT + f.skill * TICK_SECONDS * SKILL + Math.max(0, f.deep - SAFE) * FALL + lands;
 }
 
@@ -333,27 +341,30 @@ export class Trials {
   private since = 0;
   private places = new Map<string, Hope[]>();
   private flights = new Map<string, Flight | undefined>();
+  private ends = new Map<string, Found | undefined>();
   constructor(readonly most: number) {}
   /** As many tries again, at this time in seconds. What came of the last ones holds for `keep` seconds: whoever
    * takes a leap makes sure of it first anyhow, and one that has become possible since is found that much later. */
   renew(now: number, keep: number) {
     this.flown = 0;
-    if (now - this.since < keep && now >= this.since && this.flights.size < KEPT) return this;
-    this.since = now; this.places.clear(); this.flights.clear();
+    if (now - this.since < keep && now >= this.since && this.flights.size + this.ends.size < KEPT) return this;
+    this.since = now; this.places.clear(); this.flights.clear(); this.ends.clear();
     return this;
   }
   /** Whether there are none left to try. */
   get out() { return this.flown >= this.most; }
   /** The leaps there might be from a place, none of them tried. */
   hopes(g: Ground, by: Leaper, n: Node): readonly Hope[] {
-    const key = by.who + ' ' + n.x + ' ' + n.z + ' ' + n.y;
+    const key = by.who + ' ' + n.x + ' ' + n.z + ' ' + n.y + ' ' + (n.hold ?? '');
     let had = this.places.get(key);
     if (!had) this.places.set(key, had = candidates(g, by, n));
     return had;
   }
   /** Try one out, by somebody with so much of their skills' time used already (spent). undefined: it comes to
    * nothing, or there are no tries left (out). */
-  take(g: Ground, by: Leaper, n: Node, {to, keys}: Hope, used = 0): Found | undefined {
+  take(g: Ground, by: Leaper, n: Node, hope: Hope, used = 0): Found | undefined {
+    const {to, keys} = hope;
+    if (keys[0].hand) return this.byHand(g, by, n, hope, used);
     let best: Found | undefined;
     for (const k of keys) {
       // It would do, but for how hard it comes down: only what is slower may be better.
@@ -372,15 +383,33 @@ export class Trials {
     }
     return best;
   }
+  /** The same for a move by the hands: wherever it ends, by the keys that get them furthest for what they cost. */
+  private byHand(g: Ground, by: Leaper, n: Node, {to, keys, guess}: Hope, used: number): Found | undefined {
+    for (const k of keys) {
+      const move = leapMove(k), key = [by.who, n.x, n.z, n.y, n.hold, to.x, to.z, to.y, move, used].join(' ');
+      if (!this.ends.has(key)) {
+        if (this.out) return undefined;
+        const start = n.hold ? hung(g, n) : standing(n, used), seen = start && explore(g, by, n, start, k, guess ? undefined : to, LONGEST);
+        // Once more from the start, as whoever takes it goes.
+        const f = seen?.to && fly(g, by, n, seen.to, k, start), cost = f && costOf(f, 0, by, k.hand);
+        this.flown += Math.max(LEAST, ((seen?.ticks ?? 0) + (f?.ticks ?? 0)) / WHOLE);
+        this.ends.set(key, cost === undefined ? undefined : {...seen!.to!, move, cost, used: f!.used});
+      }
+      const end = this.ends.get(key);
+      if (end) return end;
+    }
+    return undefined;
+  }
 }
-/** A leap there might be. least: no less than this is what it costs. */
-export type Hope = {to: Node, keys: Keys[], least: number};
+/** A leap there might be. least: no less than this is what it costs. guess: it may end somewhere else than at `to`. */
+export type Hope = {to: Node, keys: Keys[], least: number, guess?: boolean};
 export type Found = Leg & {cost: number, used: number};
 const hope = (n: Node, to: Node, up: number, keys: Keys[]): Hope =>
   ({to, keys, least: Math.max(Math.abs(to.x - n.x) + Math.abs(to.z - n.z), up / JUMP_SPEED / TICK_SECONDS * STEP) + EFFORT + Math.max(0, -up - SAFE) * FALL});
 
 /** The places a leap from here might be for, nearest first: past where a way on foot ends, straight on. */
 export function candidates(g: Ground, by: Leaper, n: Node): Hope[] {
+  if (n.hold) return handsFrom(g, by, n, () => [], () => true);
   const out: Hope[] = [], here = g.columns(n.x, n.z), base = here?.base ?? 0, deep = by.feathers ? 2 * DEEP : DEEP;
   if (g.slopes && sheer(g.slopes, g.columns, n.x, n.z)) return out;
   // Heights as they are where this cell is: open ground is 0 in its own.
@@ -388,7 +417,7 @@ export function candidates(g: Ground, by: Leaper, n: Node): Hope[] {
     const col = g.columns(x, z);
     if (!col) return [{y: 0, at: here ? base : 0}];
     const up = here ? 0 : -col.base;
-    return [col.base, ...col.spans.filter(s => !s.ramp).map(s => s.hi)].filter((t, i, all) => all.indexOf(t) === i && clear(col.spans, t, x, z)).map(t => ({y: t, at: t + up}));
+    return [col.base, ...col.spans.filter(s => !s.ramp && s.beam === undefined).map(s => s.hi)].filter((t, i, all) => all.indexOf(t) === i && clear(col.spans, t, x, z)).map(t => ({y: t, at: t + up}));
   };
   // Where there is room for somebody's feet there, from the bottom up.
   const rooms = (x: number, z: number): Room[] => {
@@ -433,6 +462,7 @@ export function candidates(g: Ground, by: Leaper, n: Node): Hope[] {
   }
   if (by.reach.out.length || by.reach.hands.length) out.push(...outward(g, by, n, tops, wall));
   if (by.reach.hands.length) out.push(...offRungs(g, by, n, tops));
+  if (by.hands) out.push(...handsFrom(g, by, n, tops, (keys, far, up) => far ? mayReach(by.reach, keys, far, up, STEP_UP) : up <= (keys.held ? by.reach.high : UNDER) + STEP_UP));
   return out;
 }
 

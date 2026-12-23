@@ -17,9 +17,11 @@
 import {BODY, DUCK, FALL_SPEED, GRAVITY, HOLD, INPUT_SCALE, JUMP, JUMP_SPEED, STEP, STEP_DOWN, STEP_OFF, STEPPED, STEP_UP, TICK_SECONDS, bars, clinging, downhill,
   footing, hanging, letGo, sheer, topOf,
   type Columns, type Slopes, type Solid, type Span, type Walker} from './walk';
+import {there} from './handholds';
 import {SPOT, keysOf, leap, spares, type Hope, type LeapMove, type Leaper, type Trials} from './leaps';
 
-export type Node = {x: number, z: number, y: number};
+/** hold: they hang there, by this grip (walk.ts), and don't stand: only on a way for who goes by the hands (handholds.ts). */
+export type Node = {x: number, z: number, y: number, hold?: number};
 export type Move = 'walk' | 'jump' | 'climb' | 'drop' | LeapMove;
 /** One step of a path: where it leads and how it is taken. */
 export type Leg = Node & {move: Move};
@@ -140,17 +142,18 @@ function visitFrom(g: Ground, n: Node, hands: boolean, visit: (x: number, z: num
 // the searches never leave it), and heights are told apart to a LEVEL of a
 // cube, whatever they are: walk.ts gives one surface one height, and two a
 // body can stand on are at least a body apart, so rounding never joins two.
-const EDGE = 2 ** 25, LEVEL = 1 / 8;
+const EDGE = 2 ** 25, LEVEL = 1 / 8, HELD = 2 ** 24;
 const within = (x: number, z: number) => Math.abs(x) < EDGE && Math.abs(z) < EDGE;
 class Places<T> {
   private cells = new Map<number, Map<number, T>>();
   /** What was kept for one cell, by height in LEVELs. */
   at(x: number, z: number) { return this.cells.get(x * 2 * EDGE + z); }
-  get(x: number, z: number, y: number) { return this.at(x, z)?.get(Math.round(y / LEVEL)); }
-  set(x: number, z: number, y: number, value: T) {
+  /** hold: by the hands there, which is another place than standing as high. */
+  get(x: number, z: number, y: number, hold = 0) { return this.at(x, z)?.get(Math.round(y / LEVEL) + hold * HELD); }
+  set(x: number, z: number, y: number, value: T, hold = 0) {
     let cell = this.at(x, z);
     if (!cell) this.cells.set(x * 2 * EDGE + z, cell = new Map());
-    cell.set(Math.round(y / LEVEL), value);
+    cell.set(Math.round(y / LEVEL) + hold * HELD, value);
   }
 }
 
@@ -220,12 +223,12 @@ export function findPath(g: Ground, from: Node, goals: Node[], search: Search = 
   search: for (let looked = 0; open.size;) {
     const top = open.pop(), at = top < 0 ? hopes[-1 - top].at : top, n = seen[at];
     if (top >= 0 && n.shut) continue;
-    const visit = (x: number, z: number, y: number, move: Move, own: number, used: number) => {
+    const visit = (x: number, z: number, y: number, move: Move, own: number, used: number, hold?: number) => {
       if (!within(x, z) || (inside && !inside(x, z))) return;
       const across = x !== n.x && z !== n.z;
       const cost = n.cost + own + (extra ? extra(x, z, y) + (across ? Math.min(extra(x, n.z, y), extra(n.x, z, y)) : 0) : 0);
       if (cost === Infinity) return;
-      const first = index.get(x, z, y);
+      const first = index.get(x, z, y, hold);
       let last = -1, same = -1, kept = 0;
       for (let i = first ?? -1; i >= 0; i = seen[i].next) {
         const s = seen[i];
@@ -243,30 +246,30 @@ export function findPath(g: Ground, from: Node, goals: Node[], search: Search = 
         return;
       }
       if (kept >= ARRIVALS) return;
-      if (last >= 0) seen[last].next = seen.length; else index.set(x, z, y, seen.length);
+      if (last >= 0) seen[last].next = seen.length; else index.set(x, z, y, seen.length, hold);
       open.push(cost + left(x, z), seen.length);
-      seen.push({x, z, y, move, cost, back: at, shut: false, used, next: -1});
+      seen.push({x, z, y, move, cost, back: at, shut: false, used, next: -1, ...hold && {hold}});
     };
     if (top < 0) {
-      const {to, least} = hopes[-1 - top].hope;
+      const {to, least, guess} = hopes[-1 - top].hope;
       // Somebody gets there for less already.
-      for (let i = index.get(to.x, to.z, to.y) ?? -1; i >= 0; i = seen[i].next) if (!seen[i].used && seen[i].cost <= n.cost + least) continue search;
+      for (let i = guess ? -1 : index.get(to.x, to.z, to.y, to.hold) ?? -1; i >= 0; i = seen[i].next) if (!seen[i].used && seen[i].cost <= n.cost + least) continue search;
       const l = leaps!.trials.take(leaps!.over ?? g, leaps!.by, n, hopes[-1 - top].hope, n.used);
-      if (l) visit(l.x, l.z, l.y, l.move, l.cost, l.used);
+      if (l) visit(l.x, l.z, l.y, l.move, l.cost, l.used, l.hold);
       continue;
     }
     if (looked >= budget) { if (search.spent) search.spent.cut = true; break; }
     n.shut = true;
     looked++;
     if (search.spent) search.spent.looked++;
-    if (done(n) && !search.taken?.(n)) {
+    if (!n.hold && done(n) && !search.taken?.(n)) {
       const path: Leg[] = [];
-      for (let i = at; i > 0; i = seen[i].back) path.push({x: seen[i].x, z: seen[i].z, y: seen[i].y, move: seen[i].move});
+      for (let i = at; i > 0; i = seen[i].back) path.push({x: seen[i].x, z: seen[i].z, y: seen[i].y, move: seen[i].move, ...seen[i].hold && {hold: seen[i].hold}});
       // A leap starts from the very middle of its cell: there first.
       if (path.length && keysOf(path[path.length - 1].move)) path.push({x: from.x, z: from.z, y, move: 'walk'});
       return path.reverse();
     }
-    visitFrom(g, n, hands, (x, z, y, move) => visit(x, z, y, move, (x !== n.x && z !== n.z ? 1.4 : COST[move]) + (move === 'drop' && g.drops ? g.drops(n.y - y) : 0), n.used));
+    if (!n.hold) visitFrom(g, n, hands, (x, z, y, move) => visit(x, z, y, move, (x !== n.x && z !== n.z ? 1.4 : COST[move]) + (move === 'drop' && g.drops ? g.drops(n.y - y) : 0), n.used));
     if (leaps && !leaps.trials.out) for (const hope of leaps.trials.hopes(leaps.over ?? g, leaps.by, n)) {
       open.push(n.cost + hope.least + left(hope.to.x, hope.to.z), -1 - hopes.length);
       hopes.push({at, hope});
@@ -321,6 +324,7 @@ export function steer(w: Walker, path: Leg[], at: number, taken?: (at: Leg) => b
   while (at < path.length) {
     const t = path[at], next = path[at + 1];
     const walks = t.move === 'walk' && (!next || next.move === 'walk'), slack = next && keysOf(next.move) ? SPOT : next && walks ? STEP : STEP / 2;
+    if (t.hold) { if (!there(w, t)) break; at++; continue; }
     if (!standing || Math.abs(t.y - w.y) > 0.6) break;
     const off = Math.max(Math.abs(t.x - w.x), Math.abs(t.z - w.z));
     if (off > slack && !(walks && off < 0.85 && taken?.(t))) break;

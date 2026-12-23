@@ -1530,6 +1530,22 @@ function slings(columns:Columns, x:number, z:number, lo:number) {
   const f = Math.floor((lo - BEAM_HANG) * GRID) / GRID, at = around(columns, x, z, f, BEAM_HANG);
   return !overlaps(columns, x, z, f, BODY) && at.ceiling >= lo && at.floor < f - STEP_UP ? f : undefined;
 }
+/** Everything somebody could hang from with its middle over cell (k, j)'s, whatever brings it there: the place, feet and grip
+ * it hangs there with, still. For whoever looks for a way by the hands (handholds.ts). */
+export function handholds(columns:Columns, k:number, j:number):(Point3 & {grip:number})[] {
+  const out:(Point3 & {grip:number})[] = [];
+  // Up against the next cell, or outside a ledge out of its wall.
+  for (let d = 1; d <= 4; d++) for (const off of [0.5 - RADIUS, 0.5 - RADIUS - LIP]) {
+    const x = quantize(k + DIRS[d][0] * off), z = quantize(j + DIRS[d][1] * off);
+    for (const h of holdings(columns, x, z, d)) if ((h.lip === undefined) === off > EDGE && h.lo > -Infinity && hangs(columns, x, z, h.t))
+      out.push({x, z, y:quantize(h.t - HANG_REACH), grip:HANG + d});
+  }
+  for (const {lo, ways} of rails(columns, k, j)) {
+    const y = slings(columns, k, j, lo);
+    if (y !== undefined) for (const d of [1, 3]) if (ways & (d === 1 ? 3 : 12)) out.push({x:k, z:j, y, grip:SLUNG + HANG + d});
+  }
+  return out;
+}
 // The beam a walker falling from feet at from to feet at to has its hands pass,
 // within BEAM_REACH: where its feet hang, and the way it runs there, as DIRS 1 or 3.
 function strung(columns:Columns, x:number, z:number, from:number, to:number, mx:number, mz:number) {
