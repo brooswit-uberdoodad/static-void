@@ -118,6 +118,7 @@ const pilot = folk('pilot')[0]
 assert.equal(stones[0].by, 'npc:' + pilot.key, 'the pilot let it go'); assert.equal(on(pilot), keeps(pilot)[0].key)
 until(() => works('tide').some(w => w.name !== 'road' && w.finished && w.missing), 300, 'a building of theirs has a hole in it')
 assert.ok(fastest > 4.5 && fastest <= 7.21, 'as fast as what they are on: ' + fastest)
+assert.ok(works('ember').every(w => !w.finished || !w.missing), 'and none of their own')
 console.log('first stone', s, 's later,', stones.length, 'before a hole; fastest second', fastest.toFixed(2))
 
 // ---- Thrown: it stays theirs, and they are up again ----
@@ -131,6 +132,10 @@ db.town.key.update({...row(), raidUntil: clock, raidAt: clock + 9_000_000_000_00
 s = until(() => all('steed').every(r => r.parked) && all('engine').every(r => r.parked) && [...folk('rider'), ...folk('pilot')].every(f => !on(f)), 400, 'home, and each back in its place')
 assert.ok(all('steed').concat(all('engine')).every(r => Math.hypot(r.x - r.spotX, r.z - r.spotZ) <= 1.5 && works('ember').find(w => w.key === r.home)))
 console.log('back in their places after', s, 's; left:', folk('rider').length, 'riders', folk('pilot').length, 'pilots', all('steed').length, 'steeds', all('engine').length, 'engines')
+
+// What was breached is built up again by the rival's own people, and paid for.
+s = until(() => works('tide').every(w => !w.finished || !w.missing), 600, 'their walls whole again')
+console.log('mended after', s, 's more')
 
 // ---- Lost: paid for again; ridden off by a player: nobody is taken on for it ----
 until(() => folk('rider').length === 2 && folk('pilot').length === 1 && all('steed').length === 2 && all('engine').length === 1, 900, 'whole again')
