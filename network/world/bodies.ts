@@ -20,7 +20,7 @@
 // are given in doesn't matter.
 //
 // Pure: no tables. The dead are nobody's obstacle, so callers leave them out.
-import {BODY, DUCK, HOLD, INPUT_SCALE, RADIUS, SPENT, SPRINT, SPRINT_MAX, STAY, STEP, TICK_SECONDS, CROUCH_STEP, cellOf, clinging, heightOf, leaping, quantize, reseat, stand, unridden,
+import {BODY, DUCK, HOLD, INPUT_SCALE, LOW, RADIUS, SPENT, SPRINT, SPRINT_MAX, STAY, STEP, TICK_SECONDS, CROUCH_STEP, cellOf, clinging, heightOf, leaping, quantize, reseat, stand, unridden, upright,
   type Columns, type Walker} from './walk';
 
 /** How near two bodies may stand, centre to centre. */
@@ -62,6 +62,10 @@ function beside(o:Other, base:number | undefined, y:number, h:number) {
   return f < y + h - TOUCH && y < f + o.height - TOUCH;
 }
 
+// Whether feet at w, in heights whose column's ground is base, are on o's head.
+const on = (o:Other, w:{x:number, z:number, y:number}, base:number | undefined) =>
+  (w.x - o.x) * (w.x - o.x) + (w.z - o.z) * (w.z - o.z) < CLEAR * CLEAR && Math.abs(w.y - feetIn(o, base) - o.height) <= TOUCH;
+
 /** Whether a body could stand at a place: clear of everyone given. */
 export function open(columns:Columns, at:{x:number, z:number, y:number}, others:readonly Other[], height = BODY):boolean {
   const base = baseAt(columns, at.x, at.z);
@@ -97,7 +101,10 @@ function round(o:Other, w:Walker, dx:number, dz:number):[number, number] {
  * (move()'s own), and tall the walker's height when it is a rider's. */
 export function among(w:Walker, mx:number, mz:number, act:number, step:(mx:number, mz:number, act:number) => Walker,
     others:readonly Other[], columns:Columns, sprint = 0, tall = 0):Walker {
-  const speed = w.crouch || (act & DUCK) ? CROUCH_STEP : (act & SPRINT) && sprint > 0 ? sprint : STEP;
+  // Held up by a head it isn't free in the air (walk.ts LOW): it may crouch there.
+  const base = baseAt(columns, w.x, w.z), low = w.vy === FALLING && !clinging(w.grip ?? 0) && others.some(o => on(o, w, base));
+  if (low) act |= LOW;
+  const speed = w.crouch || (act & DUCK) && (w.vy === 0 || low) ? CROUCH_STEP : (act & SPRINT) && sprint > 0 ? sprint : STEP;
   const first = step(mx, mz, act);
   // On a leap off a wall (walk.ts Walljump), which goes its own way.
   const flung = (leaping(first.kick) || leaping(w.kick)) > 0;
@@ -106,7 +113,7 @@ export function among(w:Walker, mx:number, mz:number, act:number, step:(mx:numbe
   const near = others.map(o => ({o, d:(w.x - o.x) * (w.x - o.x) + (w.z - o.z) * (w.z - o.z)})).filter(n => n.d < reach * reach)
     .sort((a, b) => a.d - b.d || a.o.x - b.o.x || a.o.z - b.o.z || a.o.y - b.o.y || a.o.height - b.o.height);
   if (!near.length) return first;
-  const high = (n:Walker) => Math.max(tall, heightOf(n)), here = baseAt(columns, w.x, w.z);
+  const high = (n:Walker) => Math.max(tall, heightOf(n)), here = base;
   // How near each may come now: no nearer than it is, if it is too near already.
   const limit = near.map(n => n.d < CLEAR * CLEAR && beside(n.o, here, w.y, high(w)) ? n.d : CLEAR * CLEAR);
   const meets = (n:Walker) => {
@@ -123,7 +130,8 @@ export function among(w:Walker, mx:number, mz:number, act:number, step:(mx:numbe
   };
   // The tick as it may end: as it is, or held up by the heads it came down on.
   const settled = (n:Walker):Walker | undefined => {
-    if (meets(n) < 0) return n;
+    // Off the head it was on, it is.
+    if (meets(n) < 0) { const up = low ? upright(n, 0, columns) : n; return meets(up) < 0 ? up : n; }
     const from = was(n), base = baseAt(columns, n.x, n.z);
     if (w.vy >= 0 && n.vy >= 0 || n.y >= from || clinging(n.grip ?? 0)) return undefined;
     let top = n.y;
@@ -169,8 +177,8 @@ export function among(w:Walker, mx:number, mz:number, act:number, step:(mx:numbe
   if (ends) return ends;
   if (!still.crouch && w.crouch) {
     // Somebody overhead: stay down.
-    const low = settled(stay(act | DUCK));
-    if (low) return low;
+    const down = settled(stay(act | DUCK | LOW));
+    if (down) return down;
   }
   // It is on no wall while it is.
   const grip = w.grip ?? 0, {kick:_, ride, ...kept} = w as Walker;
@@ -191,7 +199,7 @@ export function among(w:Walker, mx:number, mz:number, act:number, step:(mx:numbe
 export function landedOn(w:Walker, n:Walker, others:readonly Other[], columns:Columns):Other | undefined {
   if (w.vy > -LANDS || n.vy !== FALLING || clinging(w.grip ?? 0) || clinging(n.grip ?? 0)) return undefined;
   const base = baseAt(columns, n.x, n.z), off = (o:Other) => (n.x - o.x) * (n.x - o.x) + (n.z - o.z) * (n.z - o.z);
-  return others.filter(o => off(o) < CLEAR * CLEAR && Math.abs(n.y - feetIn(o, base) - o.height) <= TOUCH)
+  return others.filter(o => on(o, n, base))
     .sort((a, b) => off(a) - off(b) || a.x - b.x || a.z - b.z || (a.key < b.key ? -1 : 1))[0];
 }
 

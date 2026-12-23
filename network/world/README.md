@@ -279,14 +279,15 @@ chunks loaded around the room's players.
 * `recoveryMicros` is how long a character recovers after its last sprinting
   tick, however fast it was. A character sprints on every `stepIntent` tick that
   has act 8 and an input, on the ground or in the air and in any direction;
-  crouched it crawls and on a wall or ledge it climbs as usual. While it sprints
+  crouched (on the ground: nobody is in the air) it crawls, and on a wall or
+  ledge it climbs as usual. While it sprints
   and until it has recovered, the server refuses its swings, shots, bashes,
   kicks, work, primary action and raised shield. A refused one is never kept for
   later. Starting to sprint drops an attack that is winding up or buffered and
   lowers a raised shield; a shot already loosed flies on. It ends with the last
   tick however that came about (key up, standing still, a lost connection), and
   leaving and coming back doesn't shorten it. A tick that wallruns (below)
-  counts as one for all of this, also with no input or crouched, though it
+  counts as one for all of this, also with no input, though it
   builds up no speed then. Players and NPCs are the same here: an NPC sprints
   when its AI asks for a walk with that bit, and none does yet. Who sprinted is
   in the private `sprint` table, and how fast and which way in the private table
@@ -305,7 +306,7 @@ chunks loaded around the room's players.
   `wallrun` skill (above), a player's or an NPC's, and one rule in `walk.ts`
   (`move`) reads it. In the air, on a `stepIntent` tick with the run key held
   (act 8, the bit a sprint goes by) and a wall within 1/16 of a cell of its
-  side, whichever way it is asked to go or none, crouched or not, sprinting
+  side, whichever way it is asked to go or none, crouch held or not, sprinting
   before or not, a character with both hands free and time left rises under half
   the gravity, or falls with the damper on, and has used one tick of its time.
   Letting go of the key, or leaving the wall, stops the count and never gives
@@ -368,7 +369,7 @@ chunks loaded around the room's players.
 * Feathering: with a `feather` skill, a character in the air with jump held (act
   4) falls under half of gravity, on the way up as on the way down, for up to
   that many seconds; without the skill nothing changes. It takes no wall, no
-  free hands and no way pressed, and works crouched. The tick that leaves the
+  free hands and no way pressed, and holding crouch changes nothing. The tick that leaves the
   ground is an ordinary jump's, or a walk's off an edge, a small step down
   included; from there, holding jump all the way makes a jump of 1.22 cells one
   of 2.27. It adds no speed and is no second jump. Letting go stops the count
@@ -487,6 +488,9 @@ heights overlap too. A walker stops at contact or slides round. People on two
 floors aren't in each other's way, one can jump over somebody who crouches, and
 one who comes down on a head slips off it (what that does to the two: Landing,
 below). Nobody is ever pushed by another's step.
+Somebody held up by a head, before slipping off it, isn't free in the air
+(`walk.ts` `LOW`): crouch works there as on the ground, and off the head the body
+stands up again.
 The dead are in nobody's way. The creature's whole cell is solid, as before.
 
 * Everybody's ticks go through it: a player's `walkIntent` and `stepIntent` at any
@@ -779,9 +783,18 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   its horizontal input, solid cells and tower walls still block, a ceiling
   stops the head and starts the fall, and it lands on the first floor under
   its feet; from a floor it falls by a jump or over an edge (Edges, below).
-  Crouch lowers the body from 1.8 to 0.9 cells and halves the
-  step, can't jump, and stays crouched under anything lower than a standing
-  body; releasing it stands up once there is room. The motion row adds `vy`
+  Crouch is for the ground: it lowers the body from 1.8 to 0.9 cells and halves
+  the step, can't jump, and stays crouched under anything lower than a standing
+  body; releasing it stands up once there is room. In the air (a jump, a fall, a
+  wallrun, feathering) nobody crouches, player or NPC: the key doesn't change the
+  body, its height or its speed, only that the hands take hold of nothing while
+  it is held, and it crouches on the first tick after the landing. Whoever goes
+  over an edge crouched stands up in that same tick, or, under something lower
+  than a standing body, as soon as there is room; it is never put inside
+  anything. Hanging from an edge gone over that way is the exception (Ledge hang,
+  below). `crouch.test.cjs` checks it: every kind of flight with the key and
+  without, low ceilings and slots, hangs, ladders, somebody else's head, random
+  walls, and a player and an NPC through the reducers. The motion row adds `vy`
   (vertical speed) and `crouch`, so other players see both. `walkIntent` is
   the same tick with no action (stand up when there's room, keep falling).
   The Unity client predicts this with `StaticVoidWalk.Move` (Space jumps,
@@ -854,7 +867,10 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   it. Ducking lets go (as busy hands do): the walker falls, spent, and
   catches nothing until it lands. A walker that crouched off an edge is lowered
   at the same 5 cells/s into the hang it would have caught there, crouched until
-  crouch is released: that press doesn't let go, the next one does. A jump
+  crouch is released: that press doesn't let go, the next one does. That goes by
+  the key alone. Released under something too low to stand up beneath, on the way
+  down, the walker stays crouched until it is clear of that (its grip has 16 more
+  meanwhile), and a new press lets go all the same. A jump
   pressed with the back to the ledge, and a solid cube right under the one held,
   leaps off (below); facing it, or with nothing solid there, it pulls up as ever.
   Climbing a

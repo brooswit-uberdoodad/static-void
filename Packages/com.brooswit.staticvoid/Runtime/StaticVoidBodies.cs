@@ -69,7 +69,9 @@ namespace StaticVoid
             w.pace = w.way = 0;
             var next = leg(w, act, far / legs);
             if (!StaticVoidWalk.Sprinted(held, next.grip, next.crouch, mx, mz, act)) return next;
-            for (int i = 1; i < legs && StaticVoidWalk.Leaping(next.kick) == 0; i++) next = leg(next, act | StaticVoidWalk.Glide, far / legs);
+            // A sprint never ducks: with Duck held it began in the air, and what it
+            // lands on within the tick it doesn't duck off.
+            for (int i = 1; i < legs && StaticVoidWalk.Leaping(next.kick) == 0; i++) next = leg(next, (act & ~StaticVoidWalk.Duck) | StaticVoidWalk.Glide, far / legs);
             // How fast it went along a wall is the whole tick's.
             if (legs > 1) StaticVoidWalk.Rate(w.x, w.z, w.ride, w.kick, next.x, next.z, next.vy, ref next.kick, ref next.ride);
             if (going) { next.pace = pace; next.way = way; }
@@ -106,6 +108,12 @@ namespace StaticVoid
         {
             var f = FeetIn(o, at);
             return f < y + h - Touch && y < f + o.height - Touch;
+        }
+
+        // Whether w's feet, in heights whose column's floor is at, are on o's head.
+        static bool On(Other o, Walker w, Floor at)
+        {
+            return (w.x - o.x) * (w.x - o.x) + (w.z - o.z) * (w.z - o.z) < Clear * Clear && Math.Abs(w.y - FeetIn(o, at) - o.height) <= Touch;
         }
 
         // Input that would run into o, turned to what goes up to it and then round it.
@@ -154,6 +162,7 @@ namespace StaticVoid
             public Func<int, int, WalkColumn> columns;
             public Floor here;
             public double tall;
+            public bool low;
 
             public double High(Walker n) { return Math.Max(tall, Tall(n.crouch)); }
 
@@ -178,7 +187,14 @@ namespace StaticVoid
             public bool Settled(Walker n, out Walker ended)
             {
                 ended = n;
-                if (Meets(n) < 0) return true;
+                if (Meets(n) < 0)
+                {
+                    // Off the head it was on, it is free in the air.
+                    if (!low) return true;
+                    n.crouch = StaticVoidWalk.StaysLow(n.x, n.z, n.y, n.vy, n.crouch, n.grip, 0, columns);
+                    if (Meets(n) < 0) ended = n;
+                    return true;
+                }
                 var from = Was(n);
                 var at = FloorAt(columns, n.x, n.z);
                 if ((w.vy >= 0 && n.vy >= 0) || n.y >= from || StaticVoidWalk.Clinging(n.grip)) return false;
@@ -205,7 +221,14 @@ namespace StaticVoid
         public static Walker Among(Walker w, int mx, int mz, int act, Tick step, IList<Other> others,
             Func<int, int, WalkColumn> columns, double sprint = 0, double tall = 0)
         {
-            var speed = w.crouch || (act & StaticVoidWalk.Duck) != 0 ? StaticVoidWalk.CrouchStep
+            // Held up by a head it isn't free in the air (StaticVoidWalk.Low): it
+            // may crouch there.
+            var here = FloorAt(columns, w.x, w.z);
+            var low = false;
+            if (w.vy == Falling && !StaticVoidWalk.Clinging(w.grip))
+                for (int i = 0; i < others.Count && !low; i++) low = On(others[i], w, here);
+            if (low) act |= StaticVoidWalk.Low;
+            var speed = w.crouch || ((act & StaticVoidWalk.Duck) != 0 && (w.vy == 0 || low)) ? StaticVoidWalk.CrouchStep
                 : (act & StaticVoidWalk.Sprint) != 0 && sprint > 0 ? sprint : StaticVoidWalk.Step;
             var first = step(mx, mz, act);
             // On a leap off a wall (StaticVoidWalk.LeapOff), which goes its own way.
@@ -222,7 +245,7 @@ namespace StaticVoid
             }
             if (near == null) return first;
             near.Sort(Compare);
-            var asked = new Asked { w = w, near = near, columns = columns, here = FloorAt(columns, w.x, w.z), tall = tall };
+            var asked = new Asked { w = w, near = near, columns = columns, here = here, tall = tall, low = low };
             for (int i = 0; i < near.Count; i++)
             {
                 var n = near[i];
@@ -255,7 +278,7 @@ namespace StaticVoid
             Func<int, Walker> stay = bits => flung ? step(mx, mz, bits | StaticVoidWalk.Stay) : step(0, 0, bits);
             var still = stay(act);
             if (asked.Settled(still, out other)) return other;
-            if (!still.crouch && w.crouch && asked.Settled(stay(act | StaticVoidWalk.Duck), out other)) return other;
+            if (!still.crouch && w.crouch && asked.Settled(stay(act | StaticVoidWalk.Duck | StaticVoidWalk.Low), out other)) return other;
             var held = w;
             held.kick = 0;
             held.ride = StaticVoidWalk.Unridden(w.ride);

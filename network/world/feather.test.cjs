@@ -52,7 +52,7 @@ const {move,quantize,wallrunTicks,featherTicks,rideOf,RUN,SLIDE,WALLJUMP_TICKS,L
 const notes=[]
 
 // ---- walk.ts on its own ----
-const cases=[], seen={up:0,down:0,crouched:0,spent:0,busy:0,both:0,crowded:0,over:0,out:0}
+const cases=[], seen={up:0,down:0,ducking:0,spent:0,busy:0,both:0,crowded:0,over:0,out:0}
 const open=()=>undefined, nothing=()=>0
 const boxed=(x,z)=>x>=-8&&x<=20&&z>=-8&&z<=8
 // Ticks of [mx, mz, act] with so many seconds of feather and of wallrun,
@@ -91,13 +91,13 @@ function run(columns,start,inputs,{feather=3,wallrun:runs=0,damper=WALLRUN_DAMPE
     const used=(w.feathered??0)-(was.feathered??0), ran=(w.wallran??0)-(was.wallran??0)
     path.push({...w,feathered:w.feathered??0,wallran:w.wallran??0,used,ran})
     const leapt=rideOf(w).leaps>rideOf(was).leaps
-    assert.ok(used<=1&&(ran<=1||leapt)); if (leapt) assert.ok(jump&&ran===WALLJUMP_TICKS)
+    assert.ok(used<=1&&(ran<=1||leapt)); if (leapt&&!climbing(was.grip)) assert.ok(jump&&ran===WALLJUMP_TICKS)
     if (leapt&&used===1) walk.leaping(w.kick)?seen.out++:seen.over++
     if (used===1) {
       // Only ever in the air, with jump held and nothing in its grip as it began.
       assert.ok(was.vy!==0&&act&HOLD&&[0,SPENT,STEPPED].includes(was.grip),JSON.stringify([was,act]))
       if (was.vy>0) seen.up++; else seen.down++
-      if (w.crouch) seen.crouched++
+      if (act&DUCK) seen.ducking++
       if (w.grip===SPENT) seen.spent++
       if (!hands) seen.busy++
       if (ran===1) seen.both++
@@ -149,7 +149,7 @@ const fall={x:0,y:50,vy:-1}
   const p=run(floor,fall,Array.from({length:52},(_,i)=>i%4<2?SPACE:LET),{feather:1})
   assert.equal(used(p),20)
   p.forEach((w,i)=>{ if (w.vy) { assert.equal(w.used,i%4<2&&i<40?1:0); assert.equal(w.vy,Math.max(FALL_SPEED,(i?p[i-1].vy:-1)-(w.used?drop/2:drop))) } })
-  // Whatever it is asked besides, whatever is in its hands, crouched or not.
+  // Whatever it is asked besides, whatever is in its hands, the crouch key held or not.
   for (const input of [[1000,0,HOLD],[0,-700,HOLD|DUCK],[0,0,HOLD|DUCK],[600,600,HOLD|SPRINT],[0,0,HOLD,false]])
     assert.equal(used(run(floor,fall,repeat(5,input))),5,JSON.stringify(input))
   for (const act of [0,JUMP,DUCK,SPRINT]) assert.equal(used(run(floor,fall,repeat(5,[0,0,act]))),0,'only jump held does it')

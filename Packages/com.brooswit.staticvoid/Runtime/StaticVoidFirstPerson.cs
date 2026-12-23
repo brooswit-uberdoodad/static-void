@@ -22,13 +22,13 @@ namespace StaticVoid
         public float wallLean = 11f;
         public float wallLeanSeconds = .3f;
         private readonly StaticVoidWallLean lean = new StaticVoidWallLean();
-        /// Jump on the press, crouch while held (StaticVoidWalk.Move). Holding
+        /// Jump on the press, crouch while held, on the ground (StaticVoidWalk.Move). Holding
         /// jump in the air while pushing into a wall mantles up to two cubes.
         public KeyCode jumpKey = KeyCode.Space;
         public KeyCode crouchKey = KeyCode.LeftControl;
         public KeyCode crouchKeyAlt = KeyCode.C;
         /// Sprint while held and moving, where the server has a sprint
-        /// (StaticVoidRoomSession.CanSprint). Crouching wins over it. In the air
+        /// (StaticVoidRoomSession.CanSprint). Crouching wins over it, on the ground. In the air
         /// beside a wall, holding it wallruns, moving or not, and letting
         /// go leaps off, up from a run and out from a slide (StaticVoidWalk.Move).
         public KeyCode sprintKey = KeyCode.LeftShift;
@@ -283,7 +283,7 @@ namespace StaticVoid
                 // Sprint on every tick it is held while moving on foot, and in
                 // the air whatever the other keys ask for: a wallrun goes by it.
                 if (Running() && !StaticVoidWalk.Clinging(grip) &&
-                    (moving && !duck && session.CanSprint || vy != 0 && session.CanWallrun)) act |= StaticVoidWalk.Sprint;
+                    (moving && (!duck || vy != 0) && session.CanSprint || vy != 0 && session.CanWallrun)) act |= StaticVoidWalk.Sprint;
                 // A tick is sent to move, to jump, to crouch or stand, and
                 // for every tick in the air, mantling, climbing or hanging, or
                 // sliding down ground too steep to stand on. One more after a
