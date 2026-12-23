@@ -480,8 +480,9 @@ namespace StaticVoid
 
         // Building up speed (walk.ts SPRINT_START to paced): from SprintStart
         // times the walking speed to SprintTop and the sprint skill on top of
-        // it, less what turning takes off, never under SprintLeast.
-        public const double SprintStart = 1.5, SprintLeast = .5;
+        // it, less what turning takes off, never under SprintLeast. Under
+        // SprintStart it gets back there by SprintRecover a second.
+        public const double SprintStart = 1.5, SprintLeast = .5, SprintRecover = 2.5;
         /// One times the walking speed, as a pace has it.
         public const int Pace = 1000000;
         static double Skill(double n) { return !double.IsNaN(n) && !double.IsInfinity(n) && n > 0 ? n : 0; }
@@ -501,12 +502,14 @@ namespace StaticVoid
         {
             int next = Heading(mx, mz);
             var top = SprintTop(skills.Sprint);
-            if (pace == 0) pace = (int)(SprintStart * Pace);
+            const double start = SprintStart * Pace;
+            if (pace == 0) pace = (int)start;
             else
             {
                 var gain = Math.Floor((top - SprintStart) * TickSeconds / RampSeconds(skills.Acceleration) * Pace + .5);
                 var loss = Math.Floor(TurnLoss(Turn(way, next), skills.Juke, skills.TurnRate) * Pace + .5);
-                pace = (int)Math.Max(SprintLeast * Pace, Math.Min(Math.Floor(top * Pace + .5), pace + gain - loss));
+                var built = pace < start ? Math.Min(start, pace + Math.Max(gain, Math.Floor(SprintRecover * TickSeconds * Pace + .5))) : pace + gain;
+                pace = (int)Math.Max(SprintLeast * Pace, Math.Min(Math.Floor(top * Pace + .5), built - loss));
             }
             way = next;
         }

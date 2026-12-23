@@ -152,8 +152,7 @@ const EAST=[1000,0,SPRINT], times=w=>(w.pace??0)/PACE
   // Never under half, however far; straight on again it builds up from there.
   for (const d of [80,45,0,-90,-179]) assert.equal(times(run(open,fast,[way(d)])[0]),.5)
   const back=run(open,{...fast,x:9},[[-1000,0,SPRINT],...repeat(6,[-1000,0,SPRINT])])
-  assert.ok(near(back[0].far,.5*STEP),'half as fast as it walks'); back.slice(1).forEach((w,i)=>assert.ok(near(times(w),.5+gain*(i+1),1e-5)))
-  assert.equal(times(run(open,{...fast,pace:PACE/2},repeat(200,EAST),{keep:false}).at(-1)),3,'all the way up again')
+  assert.ok(near(back[0].far,.5*STEP),'half as fast as it walks'); back.slice(1).forEach((w,i)=>assert.equal(times(w),.5+.125*(i+1)))
   // Across the seam at due south the short way is what counts.
   const seam=run(open,{pace:3*PACE,way:heading(10,-1000)},[[-10,-1000,SPRINT]],{skills:{...PLAYERS,juke:3}})[0]
   assert.ok(near(times(seam),3+gain-turn(heading(10,-1000),heading(-10,-1000))/3,1e-5)&&times(seam)>2.5)
@@ -163,6 +162,41 @@ const EAST=[1000,0,SPRINT], times=w=>(w.pace??0)/PACE
   const along=run(wall,{x:3,pace:3*PACE,way:heading(900,435)},repeat(12,[900,435,SPRINT]))
   assert.ok(along.at(-1).z>1.5&&along.every(w=>times(w)===3),'slid along a wall at full speed')
   notes.push('turning at each juke, no lower than half, the short way round')
+}
+{
+  // Under 1.5 it is back there at 2.5 times walking a second, whatever the skills: 0.4 s from the least.
+  const {SPRINT_RECOVER}=walk, from=(pace,to=EAST)=>({x:-9,pace,way:heading(to[0],to[1])}), quick=SPRINT_RECOVER*TICK_SECONDS*PACE
+  assert.deepEqual([SPRINT_RECOVER,quick],[2.5,125_000])
+  for (const skills of [ZERO,PLAYERS,{...PLAYERS,juke:3},{...ZERO,acceleration:3}]) {
+    const gain=Math.floor((sprintTop(skills.sprint)-1.5)*TICK_SECONDS/rampSeconds(skills.acceleration)*PACE+.5), p=run(open,from(PACE/2),repeat(10,EAST),{skills}).map(w=>w.pace)
+    assert.deepEqual(p.slice(0,8),[1,2,3,4,5,6,7,8].map(i=>PACE/2+quick*i),'an eighth of a walk a tick'); assert.equal(p[7],1.5*PACE,'0.4 s')
+    // From there on it is the ramp of its skills again, to the same top in the same time.
+    assert.deepEqual(p.slice(8),[1.5*PACE+gain,1.5*PACE+2*gain])
+    const fresh=run(open,{x:-9},repeat(100,EAST),{skills,keep:false}).map(w=>w.pace), again=run(open,from(PACE/2),repeat(107,EAST),{skills,keep:false}).map(w=>w.pace)
+    assert.deepEqual(again.slice(7),fresh,'as a sprint that starts there'); assert.equal(again.at(-1),sprintTop(skills.sprint)*PACE)
+    // The tick that would go past 1.5 stops at just that; at it and over it there is only the ramp.
+    for (const [pace,next] of [[1_375_000,1_500_000],[1_375_001,1_500_000],[1_499_999,1_500_000],[1_374_999,1_499_999],[1_500_000,1_500_000+gain],[1_500_001,1_500_001+gain],[1_600_000,1_600_000+gain]])
+      assert.equal(run(open,from(pace),[EAST],{skills})[0].pace,next,'from '+pace)
+  }
+  // Skills whose own ramp is faster than that go by it, and stop at 1.5 as well.
+  const keen={...PLAYERS,acceleration:10}, own=206_250
+  assert.deepEqual(run(open,from(PACE/2),repeat(6,EAST),{skills:keen}).map(w=>w.pace),[1,2,3,4].map(i=>PACE/2+own*i).concat(1.5*PACE,1.5*PACE+own))
+  // A tick that turns as well does both: what it gets back first, no further than 1.5, then all the turn costs, no lower than half.
+  const by=(d,pace,juke=0,turnRate=1800)=>{
+    const to=[Math.round(Math.sin((90-d)*Math.PI/180)*1000),Math.round(Math.cos((90-d)*Math.PI/180)*1000),SPRINT], loss=Math.floor(turn(90000,heading(to[0],to[1]))/(turnRate*(1+juke)*TICK_SECONDS)*PACE+.5)
+    return {pace:run(open,from(pace),[to],{skills:{...PLAYERS,juke},turnRate})[0].pace,loss}
+  }
+  for (const juke of [0,1,3]) for (const d of [1,5,-10,45,90,-179]) for (const pace of [.5,.6,1,1.37,1.4,1.499,1.5,1.52].map(n=>Math.round(n*PACE))) {
+    const {pace:got,loss}=by(d,pace,juke), built=pace<1.5*PACE?Math.min(1.5*PACE,pace+quick):pace+18_750
+    assert.ok(loss>0); assert.equal(got,Math.max(PACE/2,built-loss),[d,pace,juke].join(' '))
+  }
+  // By hand, at 1800, where 9 degrees in a tick cost a tenth: under 1.5, just short of it, and at it.
+  for (const [pace,next] of [[1,1.025],[1.45,1.4],[1.5,1.41875]]) assert.ok(near(by(9,pace*PACE).pace/PACE,next,1e-3))
+  assert.ok(near(by(9,PACE,1).pace/PACE,1.075,1e-3),'half the cost with a juke skill of 1')
+  // The least is exact, for a turn in every tick too, and it goes up the tick the turning ends.
+  const spin=[...Array.from({length:9},(_,i)=>i%2?EAST:[-1000,0,SPRINT]),EAST]
+  for (const turnRate of [15,1800]) assert.deepEqual(run(open,from(3*PACE),[...spin,EAST],{turnRate}).map(times).slice(-5),[.5,.5,.5,.5,.625],'round and round at '+turnRate)
+  notes.push('back to 1.5 in 0.4 s and no further, less what that tick turns')
 }
 {
   // Any tick that is none ends it: let go, standing, crouched, on a wall. The next starts over.
@@ -384,6 +418,7 @@ const paceOf=c=>(r.rush(c)?.pace??0)/PACE
   const player=trail(A)
   assert.deepEqual(trail(E),player,'a player and an NPC alike')
   assert.ok(near(player[23].pace,1.5+23*.01875,1e-5)&&player[25].pace===.5&&player[23].x-player[22].x>6*TICK_SECONDS)
+  assert.deepEqual(player.slice(26,37).map(w=>w.pace),[.5,.625,.75,.875,1,1.125,1.25,1.375,1.5,1.51875,1.5375],'and quickly back to where a sprint starts')
   // The other camp's says nothing: none, whatever players have.
   E.set({x:-9,z:-9}); A.set({x:-9,z:-6}); T.set({...start,x:-7})
   const first=T.body().x; r.tick(); T.walk(...EAST)
@@ -398,7 +433,7 @@ const paceOf=c=>(r.rush(c)?.pace??0)/PACE
   const told=()=>{ const [own]=A.sees(); return {...at(A),...own??{}} }
   const clean=w=>({...act(w),pace:w.pace??0,way:w.way??0})
   // On the open ground east of the start, clear of the fixture's cubes.
-  A.set(start); const turns=[...repeat(12,EAST),[998,60,SPRINT],...repeat(6,[998,60,SPRINT]),[0,1000,SPRINT],...repeat(5,[0,1000,SPRINT]),[0,0,0],EAST,EAST]
+  A.set(start); const turns=[...repeat(12,EAST),[998,60,SPRINT],...repeat(6,[998,60,SPRINT]),[0,1000,SPRINT],...repeat(10,[0,1000,SPRINT]),[0,0,0],EAST,EAST]
   const server=[told()], shown=[clean(told())]
   for (const input of turns) { r.tick(); A.walk(...input); server.push(told()); shown.push(clean(told())) }
   for (let from=0; from<turns.length; from++) {
