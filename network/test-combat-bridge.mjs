@@ -116,7 +116,7 @@ const streams = ['Swings', 'Strikes', 'Attacks']
 async function player(name, onlineAction, older) {
   const {conn, builder} = connection(name, older)
   const bridge = make({builder: () => builder})
-  const out = {conn, errors: [], frames: [], sprint: undefined, wallrun: undefined, feather: undefined, motion: [], npcs: []}
+  const out = {conn, errors: [], frames: [], sprint: undefined, wallrun: undefined, feather: undefined, motion: [], npcs: [], creatures: []}
   const options = {gameObject: name, database: 'fixture', uri: 'wss://other.invalid', onlineAction,
     onConnected() { bridge.joinRoom(name, 'alpha') }, onSnapshot() {}, onMotion(frame) { out.motion.push(frame.rows) }, onWindow() {},
     onError(e) { out.errors.push(e); bridge.disconnect(name) }}
@@ -126,7 +126,7 @@ async function player(name, onlineAction, older) {
   options.onFeather = frame => { out.feather = frame }
   options.onMeleeTimings = frame => { out.timings = frame }
   // The rest of what a page may ask for, so that every table is looked for.
-  options.onNpcs = frame => { out.npcs.push(frame.rows) }
+  options.onNpcs = frame => { out.npcs.push(frame.rows); out.creatures.push(frame.creature) }
   for (const on of ['Shots', 'Items', 'Hits', 'Blocks', 'Land', 'Towns']) options['on' + on] = () => {}
   bridge.connect(options)
   await settle()
@@ -262,6 +262,20 @@ for (const [vy, crouch, grip] of [[0, false, 0], [6.5, false, 0], [-3, true, 0],
     assert.deepEqual(doing(p), [true, 1.25, vy ? 1.5 : 0, vy, crouch, grip], 'an NPC moves as it does')
   }
 }
+// The room's creature comes beside them in the same frame once it has a body, and is none of them.
+for (const p of [host, back]) assert.equal(p.creatures.at(-1), undefined)
+const kept = db.entity.roomId.find('alpha'), slime = {roomId: 'alpha', x: 4, z: 2, health: 3, revision: 7}
+if (kept) db.entity.roomId.update(slime); else db.entity.insert(slime)
+for (const [vy, crouch] of [[0, false], [-3, false]]) {
+  db.entityBody.roomId.delete('alpha'); db.entityBody.insert({roomId: 'alpha', x: 4.25, z: 2, y: 1.5, vy, crouch, grip: 0})
+  host.npcs.length = back.npcs.length = 0; for (const f of [...listeners]) f()
+  await settle()
+  for (const p of [host, back]) {
+    assert.equal(p.npcs.length, 1); assert(!p.npcs.at(-1).some(r => r.key === 'creature:alpha'))
+    assert.deepEqual(p.creatures.at(-1), {key: 'creature:alpha', roomId: 'alpha', walks: true, px: 4.25, pz: 2, y: 1.5, vy, crouch, grip: 0}, 'the creature where it stands')
+  }
+}
+db.entityBody.roomId.delete('alpha'); if (kept) db.entity.roomId.update(kept); else db.entity.roomId.delete('alpha')
 // And what it does on a wall, by the same view.
 db.wallride.insert({key: 'npc:n', roomId: 'alpha', ride: 38}); spot(-1, false, 0); await settle()
 for (const p of [host, back]) assert.deepEqual(onWall(p.npcs.at(-1).find(r => r.key === 'n')), [2, 1, 1])
