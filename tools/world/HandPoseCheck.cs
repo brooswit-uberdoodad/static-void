@@ -496,13 +496,23 @@ static class HandPoseCheck
                 for (int k = 0; k < 4; k++) Expect(Same(now[k], up[i][k], .01f), "climbing down: the same holds as up, " + k + " at " + S(now[k]) + " and " + S(up[i][k]));
             }
         }
-        // As it leaves: off the very next frame, and back to its clips.
+        // As it leaves: off the very next frame, and back to its clips. Whoever
+        // lets go is still on it for a moment first, in the same holds.
         foreach (var how in new[] { "ducks", "draws a weapon", "falls dead", "lets go" })
         {
             var man = Climber();
             Expect(man.hands.Weight(L) == 1 && man.hands.Footing(R) == 1, "leaving a climb: on it before");
             if (how == "draws a weapon") man.free = false;
             if (how == "falls dead") man.alive = false;
+            if (how == "lets go")
+            {
+                man.Draw(1);
+                var holds = Places(man.hands);
+                for (int i = 0; i < W.Loose; i++) { man.Tick(1000, 0, 0); man.Draw(1); }
+                var now = Places(man.hands);
+                for (int k = 0; k < 4; k++) Expect(now[k] == holds[k], "about to leave a climb: still on it, " + k);
+                Expect(man.hands.Down(L) && man.hands.Down(R), "about to leave a climb: both hands on it");
+            }
             man.Tick(1000, 0, how == "lets go" ? 0 : how == "ducks" ? W.Hold | W.Duck : W.Hold);
             man.Draw(1 / 3f);
             Expect(!man.hands.Down(L) && !man.hands.Down(R) && !man.hands.Stands(L) && !man.hands.Stands(R), "leaving a climb: whoever " + how + " has nothing on it the next frame");
