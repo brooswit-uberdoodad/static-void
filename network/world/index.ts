@@ -655,7 +655,14 @@ const outpost = table({name:'outpost', public:false}, {
   minX:t.i32().name('min_x'), minZ:t.i32().name('min_z'), maxX:t.i32().name('max_x'), maxZ:t.i32().name('max_z'),
   doorX:t.i32().name('door_x'), doorZ:t.i32().name('door_z'), way:t.string()
 });
-// Who has their job at one of those, by its hall (work). Everybody else has theirs in the town.
+// A building of the town's round one of those (country.ts), kept the same way.
+// post: the n of the outpost it is at; name: which building.
+const lot = table({name:'lot', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), town:t.string(), n:t.u32(), x:t.i32(), z:t.i32(), base:t.i32(),
+  minX:t.i32().name('min_x'), minZ:t.i32().name('min_z'), maxX:t.i32().name('max_x'), maxZ:t.i32().name('max_z'),
+  doorX:t.i32().name('door_x'), doorZ:t.i32().name('door_z'), way:t.string(), post:t.u32(), name:t.string()
+});
+// Who has their job at an outpost, by its hall, or holds it from a building round it, by that (work). Everybody else has theirs in the town.
 const posted = table({name:'posted', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), town:t.string(), work:t.string()
 });
@@ -692,7 +699,7 @@ const rush = table({name:'rush', public:false}, {key:t.string().primaryKey(), ro
 const playtestClock = table({name:'playtest_clock', public:false}, {
   scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,hiring,townFall,reputation,townDent,toppled,outpost,posted});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.
