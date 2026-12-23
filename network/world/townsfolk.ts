@@ -1350,8 +1350,8 @@ export function townsfolk(h: Hooks) {
     const {x, z, size: n} = here.site, edge = NEARS, about = (o: {x: number, z: number}) => o.x >= x - edge && o.z >= z - edge && o.x < x + n + edge && o.z < z + n + edge;
     let is = t.overrun.get(town.key);
     if (is === undefined) {
-      // Another town's who aren't on a raid are on their way home: nobody waits outside for them.
-      const home = new Set(t.folk.filter(f => !f.raid).map(f => npcKey(f.key)));
+      // Another town's who are neither on a raid nor after anybody are on their way home: nobody waits outside for them.
+      const home = new Set(t.folk.filter(f => !f.raid && !f.foe).map(f => npcKey(f.key)));
       const foes = foesOf(t, {key: '', faction: town.name} as Actor).filter(o => !home.has(o.key) && about(o)).length;
       const own = foes ? t.folk.filter(f => f.town === town.key && ROLES[unitOf(town, f.unit)?.role ?? 'folk'].fights).map(f => t.people.find(c => c.key === npcKey(f.key))).filter(c => c && about(spot(c))).length : 0;
       t.overrun.set(town.key, is = foes > HOLDS * own);

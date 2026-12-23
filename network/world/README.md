@@ -1994,7 +1994,7 @@ A pack turns this on with `folk`. Without it towns feed and train their people a
   has left there, workers and those without a job leave by a gate no foe is near, for the mine or the
   forest. A worker digs meanwhile, and brings it home once they are gone. Whoever is called to be a guard,
   a militia or a soldier stays and learns it, so that somebody holds the town again. Raiders whose raid is
-  over and who are on their way home don't count. Without it workers stay at their work and fall, and a
+  over and who are on their way home don't count, unless they are after somebody there. Without it workers stay at their work and fall, and a
   town that is raided often may never have more than one or two of them.
 - `start` may name any resource, and a price may name any that a town can come by: gold,
   wood, food where some grows, and what it starts with. `food` caps are for packs without `folk`.
@@ -2028,7 +2028,8 @@ payment and a field to what has grown, and sees that only soldiers raid.
 out until they are gone, and then it is worked again, also with not a coin left.
 `towns-flees.test.cjs` lets raiders into one with nobody to hold it: its workers live, dig, and mend it after.
 With raiders standing by, those called to arms are trained all the same, and once the raid is
-over the workers come back though the raiders stand there still.
+over the workers come back though the raiders stand there still. One who fights in the town, on no
+raid, has them leave again, and one who only stands there on the way home doesn't.
 In all five, every tick accounts for all seven resources. `towns-upgrade.test.cjs` turns
 homes and jobs on in saved towns.
 
