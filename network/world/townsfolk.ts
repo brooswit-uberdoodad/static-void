@@ -59,7 +59,7 @@ import {landChunk, raisedAt, shapeOf, size, spanOf, towns, townSince, townsOf, t
 import {ranked} from './repute';
 import {along, atWar, blockOf, landOf, studied, wallWatch, weighty, type CalledUnit, type Study, type TownUnit} from './towns';
 import {BODY, INPUT_SCALE, RADIUS, TICK_MICROS, cellOf, clinging, footing as surface, reseat, topOf, type Span, type Walker} from './walk';
-import type {Context, Actor, Scene, Sight} from './index';
+import type {Context, Actor, Gone, Scene, Sight} from './index';
 
 /** What a view may ask of the town tables. */
 type Reading = {[T in 'town' | 'townWork' | 'folk']: Pick<Context['db'][T], 'iter'>};
@@ -78,6 +78,10 @@ export interface Hooks {
    * others: who is near; tick: where an input would take them. */
   stride(ctx: Context, c: Actor, ticks: number, input: (b: Body, others: readonly Other[], tick: (mx: number, mz: number, bits?: number) => Walker) =>
     {mx: number, mz: number, bits: number} | undefined, scene: Scene): void;
+  /** These blocks of a town are gone: whoever stood on them falls. */
+  topple(ctx: Context, roomId: string, gone: readonly Gone[]): void;
+  /** Whether somebody is coming down with a floor. Till they land nothing else moves them. */
+  falling(ctx: Context, key: string): boolean;
   /** On one spot with somebody else: a few ticks of getting clear. Whether they had to and could. */
   part(ctx: Context, c: Actor, ticks: number, scene: Scene): boolean;
   /** Whether somebody new would have room for their body on a cell, their feet there. */
@@ -514,9 +518,15 @@ export function townsfolk(h: Hooks) {
     for (const [town, all] of lost) harmed(ctx, town, by.key, all);
     for (const [town, blocks] of broken) fall(ctx, town, blocks, by.key);
   }
-  /** collapse, and whoever it is for answers for it: this and hurt are where a town's blocks are harmed. */
+  /** collapse, and whoever it is for answers for it: this and hurt are where a town's blocks are harmed.
+   * Down with it goes whoever stood on any of it. */
   function fall(ctx: Context, key: string, broken: {work: string, block: number}[], who = '') {
-    for (const [by, all] of collapse(ctx, key, broken, who)) harmed(ctx, key, by, all);
+    const gone: Gone[] = [];
+    for (const [by, all] of collapse(ctx, key, broken, who)) {
+      harmed(ctx, key, by, all);
+      for (const {work, block} of all) { const b = fabricOf(ctx, work)!.blocks[block]; gone.push({x: b.x, z: b.z, ...spanOf(b), who: by}); }
+    }
+    if (gone.length) h.topple(ctx, ctx.db.town.key.find(key)!.roomId, gone);
   }
   function harmed(ctx: Context, key: string, who: string, lost: Lost[]) {
     const town = ctx.db.town.key.find(key);
@@ -1634,7 +1644,8 @@ export function townsfolk(h: Hooks) {
     // Their own second, whatever turn it falls in.
     let f: Folk = {...was, nextAt: near ? now + TURN : was.nextAt + SECOND > now ? was.nextAt + SECOND : now + SECOND};
     const save = (change: Partial<Folk> = {}) => { f = {...f, ...change}; ctx.db.folk.key.update(f); };
-    if (!h.idle(ctx, c.key)) { save({legAt: now}); return; }
+    // Coming down with a floor (index.ts comeDown), or thrown off what they were at.
+    if (h.falling(ctx, c.key) || !h.idle(ctx, c.key)) { save({legAt: now}); return; }
     // What they ride goes the same steps, more of them in the same time. They are counted
     // on the clock, so the parts of a step this look leaves over are in the next one's,
     // however long either is: as many in a second near a player as far from everybody.

@@ -16,7 +16,7 @@ import {faded, owed, shifted, type Weight} from './repute';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, mayMend, canWalk, spot} from './character';
 import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, reachOf, wayTo, openNear, type Reach} from './camps';
-import {move, run, farthest, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, validInput, validAct, SPRINT, refill, held, reseat, rideOf, floors, clinging, heightOf, BODY, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, FALL_SPEED, featherTicks, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun} from './walk';
+import {move, run, farthest, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, validInput, validAct, SPRINT, refill, held, reseat, unheld, rideOf, floors, clinging, heightOf, BODY, RADIUS, STEP_DOWN, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, FALL_SPEED, featherTicks, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun} from './walk';
 import {skillsOf, UNSKILLED, type Skills} from './skills';
 import {CLEAR, type Other, Crowd, among, apart, landedOn, landing, open, other} from './bodies';
 import {type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade} from './items';
@@ -595,6 +595,12 @@ const townBlocks = table({name:'town_blocks', public:false}, {
 const townFall = table({name:'town_fall', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), blocks:t.string()
 });
+// Who is coming down with a floor that went from under them, and the key of who
+// broke it, '' for nobody: what the fall does is that one's doing. The row goes when
+// they are on their feet again (topple, comeDown).
+const toppled = table({name:'toppled', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), who:t.string()
+});
 // Trees somebody has cut into: the wood left, and once there is none the
 // height of the ground its stump stands on.
 const felling = table({name:'felling', public:false}, {
@@ -670,7 +676,7 @@ const rush = table({name:'rush', public:false}, {key:t.string().primaryKey(), ro
 const playtestClock = table({name:'playtest_clock', public:false}, {
   scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,hiring,townFall,reputation,townDent});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,hiring,townFall,reputation,townDent,toppled});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.
@@ -991,6 +997,7 @@ function dropNpc(ctx:Context, key:string) {
     if (ctx.db.issued.id.find(it.id)) unmake(ctx, it.id); else lay(ctx, it.id, body.roomId, body);
   }
   ctx.db.npcBody.key.delete(key);
+  if (toppling(ctx)) ctx.db.toppled.key.delete(npcKey(key));
   ctx.db.campUnit.key.delete(key);
   if (towns) for (const name of ['folk', 'route', ...towns.folk ? ['burden', 'hiring'] as const : []] as const) ctx.db[name].key.delete(key);
   ctx.db.allegiance.key.delete(npcKey(key));
@@ -1180,7 +1187,7 @@ function clearPlaytest(ctx:Context) {
   for (const i of [...ctx.db.item.iter()]) if (i.roomId===PLAYTEST) unmake(ctx, i.id);
   for (const name of ['chunk', 'lastTile', 'entity', 'entityClock', 'reaction', 'room', 'roomSeed', 'issued', 'stance',
     'npcBody', 'allegiance', 'campUnit', 'strike', 'attack', 'attackClock', 'hitState', 'vista', 'farLand', 'farClock',
-    'farNext', 'folk', 'route', 'burden', 'hiring', 'playtestClock', 'sprint', 'wallrun', 'walljump', 'wallride', 'feather', 'rush'] as const) {
+    'farNext', 'folk', 'route', 'burden', 'hiring', 'playtestClock', 'sprint', 'wallrun', 'walljump', 'wallride', 'feather', 'rush', 'toppled'] as const) {
     const rows = ctx.db[name] as unknown as {iter():Iterable<{roomId:string}>, delete(row:{roomId:string}):boolean};
     for (const row of [...rows.iter()]) if (ofPlaytest(row.roomId)) rows.delete(row);
   }
@@ -1991,11 +1998,12 @@ function walkTick(ctx:Context, c:Actor, mx:number, mz:number, bits:number | unde
 // Several ticks of it in one call, for an AI looked at less often than that:
 // each tick's input from where the last one left the body, until there is none.
 // It is told who is near and where an input would take it (Ahead).
+// limp: it goes where it falls, whatever state it is in, and catches at nothing.
 type Ahead = (mx:number, mz:number, bits?:number) => Walker;
-function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body, others:readonly Other[], tick:Ahead) => {mx:number, mz:number, bits?:number} | undefined, {solid, columns, slopes, crowd, wall}:Scene) {
+function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body, others:readonly Other[], tick:Ahead) => {mx:number, mz:number, bits?:number} | undefined, {solid, columns, slopes, crowd, wall}:Scene, limp = false) {
   let b:Body | undefined = c.body;
-  if (!b || !canWalk(c, ctx.timestamp.microsSinceUnixEpoch)) return;
-  const free = handsFreeOf(ctx, c), others = bodiesNear(ctx, crowd, columns, b, c.key, 2 + Math.floor(ticks*STEP));
+  if (!b || !(limp || canWalk(c, ctx.timestamp.microsSinceUnixEpoch))) return;
+  const free = !limp && handsFreeOf(ctx, c), others = bodiesNear(ctx, crowd, columns, b, c.key, 2 + Math.floor(ticks*STEP));
   // Whoever a sprinting tick could meet, which goes further than a walk.
   const sprint = sprintOf(c.skills), far = 1 + Math.ceil(CLEAR + farthest(sprint) + 1 / 64);
   const wallrun:Wallrun | undefined = c.skills.wallrun > 0 ? {ticks:wallrunTicks(c.skills.wallrun), damper:wallrunDamper, wall, jump:walljump} : undefined, feather = featherTicks(c.skills.feather);
@@ -2024,18 +2032,57 @@ function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body, others:readon
     crowd.put({key:c.key, x:cellOf(b.x), z:cellOf(b.z)});
   }
   if (ran) winds(ctx, c);
-  if (onto || hard) land(ctx, c, b, onto, hard);
+  const from = toppling(ctx) ? ctx.db.toppled.key.find(c.key) : undefined;
+  if (from && !b.vy) ctx.db.toppled.key.delete(c.key);
+  if ((onto || hard) && c.health) land(ctx, c, b, onto, hard, from?.who);
 }
 
 // It came down: on somebody, who goes down under it and takes what the fall
 // does, or on the ground, hard enough to be hurt. Where it stands is saved by
 // now, on top of them or on the floor, so it falls from there afresh and the
 // same landing is never told again. A landing on somebody is the lander's doing,
-// as any blow of theirs; a fall is nobody's.
-function land(ctx:Context, c:Actor, at:Body, onto:Other | undefined, damage:number) {
+// as any blow of theirs; a fall is nobody's. Either is the doing of whoever broke
+// the floor it came down with (by), but what somebody brings on themselves is nobody's.
+function land(ctx:Context, c:Actor, at:Body, onto:Other | undefined, damage:number, by = onto ? c.key : '') {
   const hit = characterOf(ctx, onto ? onto.key : c.key);
   if (hit?.health) hitCharacter(ctx, hit, damage, ground(ctx, c.roomId),
-    {who:onto ? c.key : '', impact:0, cause:onto ? 'landing' : 'fall', weapon:'', from:{x:at.x, z:at.z}, fells:!!onto});
+    {who:by === hit.key ? '' : by, impact:0, cause:onto ? 'landing' : 'fall', weapon:'', from:{x:at.x, z:at.z}, fells:!!onto});
+}
+
+// Blocks of a town are gone: whoever stood on one, and on nothing else that is left,
+// falls from where they are, like anybody in the air (move in walk.ts). From here a
+// player's own ticks take them down, as after a jump, and comeDown everybody else.
+// Only what has just gone does this: whoever stands at a height that is out of date
+// for another reason is put on the floor (walk.ts stand).
+export type Gone = {x:number, z:number, lo:number, hi:number, who:string};
+function topple(ctx:Context, roomId:string, gone:readonly Gone[]) {
+  let columns:Columns | undefined;
+  for (const c of charactersIn(ctx, roomId)) {
+    const b = c.body;
+    if (!c.health || !b || b.vy || clinging(b.grip)) continue;
+    let under:Gone | undefined;
+    for (const g of gone) if (Math.abs(g.x-b.x) < 0.5 + RADIUS && Math.abs(g.z-b.z) < 0.5 + RADIUS && g.lo < b.y && g.hi > b.y - STEP_DOWN
+      && (!under || Math.hypot(g.x-b.x, g.z-b.z) < Math.hypot(under.x-b.x, under.z-b.z))) under = g;
+    if (!under || !unheld(columns ??= columnsFor(ctx, roomId, true, landOverlay(ctx, roomId)), b.x, b.z, b.y, heightOf(b))) continue;
+    saveBody(ctx, c, {...b, vy:-1 / 4096, pace:0, way:0});
+    const row = {key:c.key, roomId, who:under.who};
+    if (ctx.db.toppled.key.find(c.key)) ctx.db.toppled.key.update(row); else ctx.db.toppled.insert(row);
+  }
+}
+const falling = (ctx:Reading, key:string) => toppling(ctx) && !!ctx.db.toppled.key.find(key);
+const toppling = (ctx:Reading) => Number(ctx.db.toppled.count()) > 0;
+// On the camps' clock: down with whoever came loose and doesn't take ticks of their
+// own, NPCs whatever they were at and players who are knocked down. Nobody hangs in
+// the air until they are up. Nothing else moves them meanwhile (campTurn, townsfolk.ts act).
+function comeDown(ctx:Context, roomId:string, scene:Scene) {
+  if (!toppling(ctx)) return;
+  for (const row of [...ctx.db.toppled.iter()].sort((a, b) => a.key < b.key ? -1 : 1)) {
+    if (row.roomId !== roomId) continue;
+    const c = characterOf(ctx, row.key);
+    if (!c?.body?.vy) ctx.db.toppled.key.delete(row.key);
+    else if (c.kind === 'npc' || !canWalk(c, ctx.timestamp.microsSinceUnixEpoch))
+      stride(ctx, c, WALK_TICKS, b => b.vy ? {mx:0, mz:0, bits:0} : undefined, scene, true);
+  }
 }
 
 // For an AI on one spot with somebody else, as saved rooms may have them, or
@@ -3605,9 +3652,10 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
   forgive(ctx, roomId);
   const scene = sceneOf(ctx, roomId);
   sendWaves(ctx, roomId, scene);
+  comeDown(ctx, roomId, scene);
   for (const u of units()) {
     const c = characterOf(ctx, npcKey(u.key));
-    if (!c?.health) continue;
+    if (!c?.health || falling(ctx, c.key)) continue;
     // In somebody, as in a room saved before bodies were solid: out of them first.
     if (c.body && reactionOf(ctx, c.key) === 'normal' && !pendingAttack(ctx, c.key) && part(ctx, c, WALK_TICKS, scene)) continue;
     for (const intent of think(ctx, c, u, scene)) perform(ctx, characterOf(ctx, c.key)!, intent, scene);
@@ -3617,7 +3665,7 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
 });
 
 // The towns' people, and all a town does (townsfolk.ts): on the camps' clock.
-const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, part, delay, attackOn, targetOf, feudIn, sightIn, chunkAt, issue, dropNpc, harmed,
+const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, part, delay, topple, falling, attackOn, targetOf, feudIn, sightIn, chunkAt, issue, dropNpc, harmed,
   idle:(ctx, key) => reactionOf(ctx, key) === 'normal' && !pendingAttack(ctx, key),
   harm:speed => fallRules ? fallDamage(fallRules, speed) : 0,
   prizes:(ctx, c, round, scene, theirs) => prizesFor(ctx, c, round, scene, theirs, 0n, true),

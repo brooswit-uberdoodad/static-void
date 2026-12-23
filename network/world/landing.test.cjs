@@ -10,7 +10,8 @@
 //   5. several at once, the same way every time;
 //   6. what a blow does: attacks and shields drop, the dead leave what they
 //      had, and it is the lander's doing. A fall is nobody's;
-//   7. somebody whose floor goes is put on the ground, and that is no fall;
+//   7. somebody at a height that is out of date is put on the ground, and that is no
+//      fall (a floor that breaks under somebody is one: towns-collapse.test.cjs);
 //   8. a game without the rule is as it was;
 //   9. how fast a drop on somebody's way brings them down (nav.ts dropSpeed),
 //      and how a way is found that is worth it.
@@ -27,7 +28,7 @@ function build(name, hooks) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'landing-' + name + '-'))
   fs.writeFileSync(path.join(out, 'rules.ts'), fs.readFileSync(path.join(world, 'fixtures/block-rules.ts'), 'utf8') + '\n' + hooks + '\n')
   const pack = JSON.parse(fs.readFileSync(path.join(world, 'fixtures/tower-world.json'), 'utf8'))
-  const wave = wallrun => [{creature: wallrun ? 'runner' : 'fighter', equipment: 'sword', count: 1, health: 20, ...wallrun ? {wallrun} : {}}], far = {landmark: {min: 9, max: 14}, root: true, radius: 2, flatten: true}
+  const wave = wallrun => [{creature: wallrun ? 'runner' : 'fighter', equipment: 'sword', count: 1, health: 20, ...hooks.includes('feather') ? {skills: {feather: 3}} : {}, ...wallrun ? {wallrun} : {}}], far = {landmark: {min: 9, max: 14}, root: true, radius: 2, flatten: true}
   pack.structures.push({id: 10, name: 'ember-camp', ...far}, {id: 11, name: 'tide-camp', ...far})
   pack.camps = [{name: 'ember', structure: 'ember-camp', enemies: ['tide'], muster: [{x: 0, z: 0}], wave: wave(hooks.includes('wallrun') && 3), first: 1, every: 3600, cap: 1},
     {name: 'tide', structure: 'tide-camp', muster: [{x: 0, z: 0}], wave: wave(), first: 1, every: 3600, cap: 1}]
@@ -96,7 +97,7 @@ function room({api, client, timer, db, survey, walk, rolls, rules, impact}) {
   const place = spots => {
     for (const s of [...db.hitState.iter()]) db.hitState.key.delete(s.key)
     for (const g of [...db.grudge.iter()]) db.grudge.key.delete(g.key)
-    for (const t of ['wallrun', 'walljump', 'sprint', 'rush']) for (const r of [...db[t].iter()]) db[t].key.delete(r.key)
+    for (const t of ['wallrun', 'walljump', 'feather', 'sprint', 'rush']) for (const r of [...db[t].iter()]) db[t].key.delete(r.key)
     all.forEach((c, i) => c.set({x: 40 + 3 * i, z: 40}))
     for (const [c, at] of spots) c.set(at)
   }
@@ -116,7 +117,7 @@ function room({api, client, timer, db, survey, walk, rolls, rules, impact}) {
 }
 
 const fallHook = `export const fall = {safe:${SAFE}, damage:${MOST}};`
-const r = room(build('on', fallHook + '\nexport const wallrun = {playerSeconds:3};\nexport const sweep = {windupMicros:600_000n};'))
+const r = room(build('on', fallHook + '\nexport const wallrun = {playerSeconds:3};\nexport const skills = {feather:3};\nexport const sweep = {windupMicros:600_000n};'))
 const {A, B, E, T, all, place, drop, tick, db, walk, rolls, impact} = r
 const {JUMP, DUCK, SPRINT, HOLD, GRAVITY, TICK_SECONDS, JUMP_SPEED, FALL_SPEED} = walk
 const rule = impact.checkFall({safe: SAFE, damage: MOST}, -FALL_SPEED), takes = speed => impact.fallDamage(rule, speed)
@@ -145,12 +146,13 @@ const X = -6, Z = 3, notes = []
   }
   for (const row of table) assert.deepEqual(row, table[0], 'players and NPCs alike')
   notes.push('a fall takes ' + table[0].join(' ') + ' from 1 to 16 cubes up')
-  // What slows the fall makes it hurt less, whatever it is: here half the pull, as a feather's.
+  // What slows the fall makes it hurt less, whatever it is: feathering all the way down, or only for the first of it.
   for (const c of all) {
-    const slowed = () => { const b = c.body(); if (b.vy < -1) (c.row ? db.npcBody.key : db.motion.identity).update({...b, vy: b.vy + GRAVITY * TICK_SECONDS / 2}) }
-    place([[c, {x: X, z: Z, y: 8, vy: -1 / 4096}]]); const {fast} = drop(c), full = 20 - c.health()
-    place([[c, {x: X, z: Z, y: 8, vy: -1 / 4096}]]); const soft = drop(c, () => { slowed(); return [] }); const less = 20 - c.health()
-    assert.ok(soft.fast < fast && less < full, JSON.stringify([soft.fast, fast, less, full]))
+    const [free, some, held] = [0, 12, 99].map(ticks => { place([[c, {x: X, z: Z, y: 8, vy: -1 / 4096}]]); return [drop(c, i => [0, 0, i < ticks ? HOLD : 0]).fast, 20 - c.health()] })
+    for (const [fast, lost] of [free, some, held]) assert.equal(lost, takes(fast), c.name)
+    assert.ok(held[0] < some[0] && some[0] < free[0] && held[1] < some[1] && some[1] < free[1], JSON.stringify([held, some, free]))
+    // A jump feathered all the way, higher and longer than another, is as safe.
+    place([[c, {x: X, z: Z}]]); c.go(0, 0, JUMP | HOLD); assert.ok(drop(c, () => [0, 0, HOLD]).fast <= JUMP_SPEED); assert.equal(c.health(), 20)
   }
   // Sliding down a wall, the tower's west side, against falling past it. Only
   // who has the time for it can: tide's fighter hasn't.
@@ -298,10 +300,10 @@ const over = (y, x = X, z = Z) => ({x, z, y, vy: -1 / 4096})
   notes.push('attacks and shields drop; deaths, loot and quarrels are the lander\'s, a fall is nobody\'s')
 }
 
-// ---- 7. A floor that goes ----
+// ---- 7. A height that is out of date ----
 {
   for (const c of [A, T]) {
-    // As somebody is whose floor nine up has just gone: standing, with nothing under them.
+    // As a saved room may have them, or one whose land has changed: standing nine up on nothing, and nothing broken.
     place([[c, {x: 3, z: 3, y: 9}]]); tick(); c.walk()
     assert.deepEqual([c.body().y, c.body().vy, c.health(), c.hit()], [0, 0, 20, undefined], 'put on the ground, unhurt')
     // And onto somebody there, who isn't landed on.
@@ -309,7 +311,7 @@ const over = (y, x = X, z = Z) => ({x, z, y, vy: -1 / 4096})
     for (let i = 0; i < 60; i++) { tick(); c.walk() }
     assert.deepEqual([c.health(), E.health(), E.hit()], [20, 20, undefined])
   }
-  notes.push('a floor that goes hurts nobody')
+  notes.push('a height that is out of date hurts nobody')
 }
 
 // ---- 8. Without the rule ----

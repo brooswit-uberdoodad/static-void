@@ -129,6 +129,15 @@ export function stand(columns:Columns, x:number, z:number, y:number, h = BODY) {
   return near.hit || near.floor < y - STEP_DOWN ? reseat(columns, x, z, y, h) : y;
 }
 
+/** Whether nothing under its footprint holds a body at rest at height y any more:
+ * it falls from there. Not one that something is in the way of, nor one that only
+ * has a small step down under it. For the moment a floor goes: a height that is out
+ * of date for any other reason is stand's. */
+export function unheld(columns:Columns, x:number, z:number, y:number, h = BODY) {
+  const near = around(columns, x, z, y, h);
+  return !near.hit && near.floor < y - STEP_DOWN;
+}
+
 /** Every height a body can stand at in a tower column, at a point of it,
  * lowest first: the ground or a span's top with headroom over it. For
  * placing things on tower floors (an NPC spawn) the way walkers stand. */
