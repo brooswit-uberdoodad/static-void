@@ -47,10 +47,10 @@ function play(room) {
       const roads = [...db.townPlan.iter()].filter(p => p.key.startsWith(o.town + '/') && db.townWork.key.find(p.key).name === 'road').flatMap(p => unpackBlocks(p.blocks))
       assert.ok(roads.every(c => Math.hypot(c.x - o.doorX, c.z - o.doorZ) > 25), 'no road leads there')
     }
-    // Its road is begun soon after it stands, whoever is about.
+    // Its road is begun soon after it stands and the town can pay for it, whoever is about.
     for (const o of rows) {
       const name = o.town.split('/')[1], hall = workOf(w, name, hallAt(o.n))
-      if (hall?.finished && !stood.has(o.key)) stood.set(o.key, seconds(w))
+      if (hall?.finished && !stood.has(o.key) && (w.town(name).gold >= unpackWay(o.way).length + 150 || workOf(w, name, roadAt(o.n)))) stood.set(o.key, seconds(w))
       if (stood.has(o.key) && !waited.has(o.key) && workOf(w, name, roadAt(o.n))) waited.set(o.key, seconds(w) - stood.get(o.key))
     }
     // Land is searched for no sooner again than the game says, and never by two towns in one turn.

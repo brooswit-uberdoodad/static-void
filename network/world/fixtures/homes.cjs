@@ -6,6 +6,7 @@
 // ruled(source) returns the rules to use for these.
 // gather: a town that begins with none and comes by it: stone, ore, gems and
 // berries lie round it, a smelter makes ore into metal, and it pays for its ground.
+// grades: what goes up out there meets uneven ground, with stairs and footing.
 // stations: places to work at in the rooms, and jobs for militia and a guard at the hall.
 //
 // Returns the room to play in, and books(): called on every tick, it accounts
@@ -71,7 +72,7 @@ const [STONE, ORE, GEMS, BUSH] = [730, 731, 732, 733]
 
 module.exports = stageHomes
 module.exports.homely = homely
-function stageHomes({coast, metal, gather, outposts, grows, stations, change, ruled} = {}) {
+function stageHomes({coast, metal, gather, outposts, grows, grades, stations, change, ruled} = {}) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'homes-'))
   process.on('exit', () => fs.rmSync(out, {recursive: true, force: true}))
   let kinds
@@ -80,9 +81,9 @@ function stageHomes({coast, metal, gather, outposts, grows, stations, change, ru
       pack.seeds = [...COAST, ...pack.seeds]
       pack.terrain.profile = {name: 'coast-to-summit', version: 1, seeds: COAST, view: {default: 512, max: 768}}
     }
-    homely(pack, metal, gather, tiles); if (outposts) further(pack.towns); if (grows) pack.towns.outposts.grows = {order: ['house', 'farm', 'barracks', 'smelter'], most: 4, near: 34, gap: 2, after: 4, each: 0}; if (stations) furnished(pack.towns, metal || gather); change?.(pack, tiles); kinds = pack.ridables?.kinds
+    homely(pack, metal, gather, tiles); if (outposts) further(pack.towns); if (grows) pack.towns.outposts.grows = {order: ['house', 'farm', 'barracks', 'smelter'], most: 4, near: 34, gap: 2, after: 4, each: 0}; if (grades) pack.towns.grades = {footing: 700, stair: 703, deep: 3, steps: 4}; if (stations) furnished(pack.towns, metal || gather); change?.(pack, tiles); kinds = pack.ridables?.kinds
   }, ruled)
-  const names = ['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'manners', 'masonry', 'towns', 'ledger', 'jobs', 'outposts', 'country']
+  const names = ['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'manners', 'masonry', 'towns', 'ledger', 'jobs', 'outposts', 'seeking', 'grades', 'country']
   const program = ts.createProgram(names.map(f => out + '/src/' + f + '.ts'),
     {strict: true, skipLibCheck: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, outDir: out + '/check'})
   const errors = ts.getPreEmitDiagnostics(program)
@@ -177,8 +178,8 @@ function stageHomes({coast, metal, gather, outposts, grows, stations, change, ru
         }
         // The ground of whatever was begun, once.
         for (const key of now.works) if (!was.works.has(key) && +key.split('/')[2] >= towns.start.built) {
-          const [, name, index] = key.split('/'), {name: what, total} = db.townWork.key.find(key), {width, depth} = towns.structures[towns.buildings[what]?.structure] ?? {}
-          const price = +index < 1000 ? landOf(towns, laid(name).plan.works[index]) : plus({}, (width ? towns.land?.plot : towns.land?.road) ?? {}, width ? width * depth : total)
+          const [, name, index] = key.split('/'), {name: what} = db.townWork.key.find(key), {width, depth} = towns.structures[towns.buildings[what]?.structure] ?? {}
+          const price = +index < 1000 ? landOf(towns, laid(name).plan.works[index]) : plus({}, (width ? towns.land?.plot : towns.land?.road) ?? {}, width ? width * depth : new Set(blocksOf(key).map(c => c.x + ',' + c.z)).size)
           pay(name, price); L.land += price.gold
         }
         // A batch goes in at its price, and comes out once, when its time is up.

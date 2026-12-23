@@ -109,6 +109,8 @@ export function landAt(seed:number, x:number, z:number):{height:number, sea:numb
 /** Whether a square of ground (radius cells each way) is dry and level enough
  * to build on. Always true on a seed without a sea. */
 export const buildable = (seed:number, x:number, z:number, radius:number):boolean => sound(terrain(seed), x, z, radius);
+/** How high the sea is in a seed's world, or undefined where it has none. */
+export const seaOf = (seed:number):number | undefined => terrain(seed).sea;
 
 /** How far a player on this seed sees distant land, in cells: the pack's
  * default and most. Zero where there is none to draw. */
@@ -222,6 +224,8 @@ export type TownHere = {
   outposts?:readonly Outpost[],                          // what it has outside it, where it has any (country.ts)
   /** How high the lowest block is that these have over a cell, there or still to come. */
   raised?(x:number, z:number):number | undefined;
+  /** How high a road of theirs lies over a cell, or Infinity for its stairs. */
+  paved?(x:number, z:number):number | undefined;
   deposits:{x:number, z:number, kind:number}[]};         // and what else there is to gather, nearest first (towns.ts deposits)
 const laid = new Map<number, TownHere[]>();
 function layOut(seed:number, site:TownSite, past:readonly Stage[]):Pick<TownHere, 'plan' | 'past' | 'worksAt'> {

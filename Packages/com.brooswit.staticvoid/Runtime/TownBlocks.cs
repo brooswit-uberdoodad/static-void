@@ -161,6 +161,41 @@ namespace StaticVoid
             return low;
         }
 
+        // How far over the ground what lies in it may begin, under what it must reach, and how much of a cell's pile counts.
+        const double Over = .5, Buried = 1, Level = .01;
+        internal const int Pile = 8;
+
+        /// What stands in the ground of a cell that is this high there, from the
+        /// lowest up as far as nothing is open between: a floor or stairs, on
+        /// their footing or without, or the footing alone. shut: whether a block is
+        /// one that nobody sees the ground through. Null where the ground stays whole: under
+        /// nothing, under a storey, and under blocks that stand on it as it is.
+        public GroundCut.Bed? Bed(int x, int z, double ground, Func<Block, bool> shut)
+        {
+            List<Block> here = null;
+            foreach (var w in order)
+            {
+                if (x < w.MinX || x > w.MaxX || z < w.MinZ || z > w.MaxZ) continue;
+                foreach (int i in w.At(x, z))
+                    if (w.Blocks[i].Hits > 0 && shut(w.Blocks[i])) (here ?? (here = new List<Block>())).Add(w.Blocks[i]);
+            }
+            if (here == null) return null;
+            here.Sort((a, b) => a.Span.Lo.CompareTo(b.Span.Lo));
+            double lo = here[0].Span.Lo, hi = here[0].Span.Hi;
+            if (lo > ground + Over || !Flat(here[0]) && !here[0].Span.Ramp && Math.Abs(lo - ground) < Level) return null;
+            var top = here[0];
+            for (int i = 1; i < here.Count && !top.Span.Ramp && here[i].Span.Lo <= hi + Level; i++)
+                if (here[i].Span.Hi >= hi) { top = here[i]; hi = top.Span.Hi; }
+            if (hi < ground - Buried) return null;
+            var bed = new GroundCut.Bed(lo, hi);
+            if (!top.Span.Ramp) return bed;
+            double middle = hi - .5, east = top.Span.Dx * .5, north = top.Span.Dz * .5;
+            bed.WS = middle - east - north; bed.ES = middle + east - north;
+            bed.WN = middle - east + north; bed.EN = middle + east + north;
+            return bed;
+        }
+        static bool Flat(Block b) => b.Span.Hi == b.Y;
+
         public void Clear()
         {
             works.Clear();

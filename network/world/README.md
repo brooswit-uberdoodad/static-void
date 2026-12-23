@@ -2519,6 +2519,33 @@ grows: {order: ['farm', 'house', 'barracks'], most: 4, near: 40, gap: 2, after: 
 - **Where it is kept.** In the table `lot`, new and private, shaped as `outpost` is; its works are numbered from `hallAt(64)` on. A room
   saved before a pack said `grows` keeps all it has and goes on from its outposts as they stand.
 
+##### On ground that isn't level
+
+Without more, an outpost stands only where the ground is level at its door, and its road has a gap wherever the land is too steep.
+`towns.grades` has all that a town builds out there fit the land instead, which is never changed:
+
+```js
+grades: {footing: 700, stair: 703, deep: 3, steps: 4}
+```
+
+- **A floor** lies at the lowest whole height that no ground under its plot reaches over, edges and corners included. What is open
+  beneath it is filled with `footing`, from the ground up, and a place that would need more than `deep` under any cell is no place for it.
+- **Its way in** goes down from the whole width of the door by `stair` ramps, at most `steps` cells of them, to its road.
+- **A road** is at a whole height in each cell, or goes up or down one across it by a `stair`, and joins others at their height.
+  It bends round what is too steep for that. A place no such road leads to is not taken.
+- **All of it** is blocks like any other: in the plan of the building or road, laid from the ground up, paid for, knocked down and
+  mended. The ground for a road is paid by the cell, however much is under it. `paint` gives each town its own footing and stairs.
+- **Where stairs or a road start from open ground** there is no footing under that cell, as somebody steps from the
+  ground onto the lowest block of a cell (`walk.ts`).
+- **As wide as the streets**: a road out there has the width and the surface of the town's own, and comes in over all of a gate's width.
+- **In a saved room** whatever was begun stays where it was laid, and what is begun from then on is built this way. A road from before,
+  one cell wide, gets a work of its own that lays the rest of its width beside or over it, paid for like any other, between two
+  works of the town. Where there is no room for that within 16 cells of it, it stays narrow.
+
+The town within its walls is still on ground levelled for it. `grades.ts` has the rules, pure. `grades.test.cjs` tries them on made-up land,
+`uneven.test.cjs` puts 202 buildings on 12 hilly worlds, checks what is under every floor and walks in and out by road and
+stairs, and `towns-uneven.test.cjs` plays rooms in which towns pay for them, use them and mend them, and a saved one.
+
 `country.test.cjs` puts 89 of them on 16 worlds and walks in through each door. `towns-grown.test.cjs` plays two
 rooms in which they grow, knocks a building down and goes on from a saved one. `towns-outposts.test.cjs`
 plays two rooms: the same load from the same spot with and without the outpost, a door built shut, ruins, a raid, a
