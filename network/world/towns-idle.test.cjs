@@ -4,6 +4,7 @@
 //            the door or where somebody else is. With no word of it in the pack they wait where they always did.
 //   job      A job comes free: one of them has it at once, is off at once, and learns it at a place of their own.
 //   outpost  They go round a building at an outpost, too, and a job at home still reaches whoever is out there.
+//   begun    A town begins an outpost in the very turn its people look for somewhere to go: they go about the town as ever.
 //   danger   A foe stands near: whoever sees it runs to the guard, by a way that is not past it, and stays by him. He is
 //            moved, and they go after him; he falls, and they go to somebody else in arms; with nobody left, away from
 //            it. It is gone, and they go about as before.
@@ -12,7 +13,7 @@
 //   deferred Others had all the looking there is that turn: nobody goes on toward the foe on the way they were on.
 //   gait     They run, or walk at their fastest in a game without running, and stroll as they always did.
 //   raid     The same with foes who come for them by themselves.
-//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-idle.test.cjs [rules|wander|job|outpost|danger|gate|deferred|gait|raid]
+//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-idle.test.cjs [rules|wander|job|outpost|begun|danger|gate|deferred|gait|raid]
 'use strict'
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -141,6 +142,18 @@ const parts = {
     w.lose(() => { for (const f of idle(w, n)) if (f.key !== who.key) db.npc.key.update({...db.npc.key.find(f.key), health: 0}); const [one] = w.people(n, 'worker'); db.npc.key.update({...db.npc.key.find(one.key), health: 0}) })
     w.until('and hears of a job from there', 120, () => !!called(w, who.key), w.books)
     return 'at an outpost ' + Math.round(off(o, w.sites.find(s => s.name === n).site)) + ' cells off, and back for a job'
+  },
+  begun() {
+    const {open} = homes({gather: true, coast: true, outposts: true, change: p => { p.towns.raid = {size: 2, first: 36000, for: 200}; p.towns.folk.wanders = true; p.towns.folk.hands = 2; p.towns.workers = 4; for (const t of p.towns.towns) for (const u of t.units) if (u.places) u.places = 1 }})
+    const w = open('beta'), {db} = w, begun = () => [...db.outpost.iter()].length > 0
+    let before = 0
+    // Everybody with nothing to do looks for somewhere to go every turn, so also in the one it is begun.
+    w.until('an outpost is begun', 2600, begun, () => { w.books(); if (begun()) return
+      before = 0; for (const s of w.sites) for (const f of idle(w, s.name)) { db.route.key.delete(f.key); db.folk.key.update({...rowOf(w, f.key), job: '', at: '', leg: 0, tries: 0, nextAt: w.clock}); before++ } })
+    const o = [...db.outpost.iter()][0], name = o.town.split('/')[1]
+    assert.ok(before && idle(w, name).length, 'with people about who have nothing to do')
+    w.until('and it is laid out, with them about', 60, () => db.townWork.key.find(o.town + '/' + 1000) && idle(w, name).some(f => ['stroll', 'linger'].includes(rowOf(w, f.key).job)), w.books)
+    return before + ' looked for somewhere to go in the turn ' + name + ' began its outpost'
   },
   danger() {
     const {towns, open} = staged({wanders: true, shelters: true}), w = open('alpha'), {db} = w, [n, other] = w.sites.map(s => s.name), {site} = w.sites[0]

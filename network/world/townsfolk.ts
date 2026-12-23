@@ -1126,9 +1126,14 @@ export function townsfolk(h: Hooks) {
    * whatever goes on below; on the wall nobody does. shun: what who finds no way up
    * there leaves alone for a while: any lookout, or this piece of the wall, and that for everybody. */
   interface Watch {work: string; posts: Node[]; open: number[]; stays: boolean; shun: string}
+  /** Its works, as this turn has them. An outpost begun in this very turn is not among them: where that lies is known
+   * from the next one on (here, townsIn). */
   const worksIn = (t: Turn, town: Town) => {
     let w = t.works.get(town.key);
-    if (!w) t.works.set(town.key, w = worksOf(t.ctx, town));
+    if (!w) {
+      const here = t.here.find(o => o.index === town.index);
+      t.works.set(town.key, w = worksOf(t.ctx, town).filter(w => w.index < OUT || !!here && !!outpostOf(here, w.index)));
+    }
     return w;
   };
   /** Who of a town keeps watch, by their key: of its archers who are at home
