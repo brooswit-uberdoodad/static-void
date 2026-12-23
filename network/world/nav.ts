@@ -17,7 +17,7 @@
 import {BODY, DUCK, FALL_SPEED, GRAVITY, HOLD, INPUT_SCALE, JUMP, JUMP_SPEED, STEP, STEP_DOWN, STEP_OFF, STEPPED, STEP_UP, TICK_SECONDS, bars, clinging, downhill,
   footing, sheer, topOf,
   type Columns, type Slopes, type Solid, type Span, type Walker} from './walk';
-import {SPOT, keysOf, leap, type Hope, type LeapMove, type Leaper, type Trials} from './leaps';
+import {SPOT, keysOf, leap, spares, type Hope, type LeapMove, type Leaper, type Trials} from './leaps';
 
 export type Node = {x: number, z: number, y: number};
 export type Move = 'walk' | 'jump' | 'climb' | 'drop' | LeapMove;
@@ -223,10 +223,10 @@ export function findPath(g: Ground, from: Node, goals: Node[], search: Search = 
       let last = -1, same = -1, kept = 0;
       for (let i = first ?? -1; i >= 0; i = seen[i].next) {
         const s = seen[i];
-        if (s.used <= used && s.cost <= cost || s.used === used && s.shut) return;
+        if (spares(s.used, used) && s.cost <= cost || s.used === used && s.shut) return;
         if (s.used === used) same = i;
         // Worse in both: nothing comes of it any more.
-        else if (s.used > used && s.cost >= cost) { s.shut = true; s.used = Infinity; }
+        else if (spares(used, s.used) && s.cost >= cost) { s.shut = true; s.used = Infinity; }
         if (!s.shut) kept++;
         last = i;
       }

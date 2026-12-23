@@ -1116,10 +1116,15 @@ anybody gets; what is plainly out of reach is told by the same ticks taken once 
 | along a wall | keeps to it on the left or right with the run key held (`wallrun`) |
 | up off a wall | lets go of the run key at the top of a *run* on it, as often as the time lasts |
 | out from a wall | slides down it, then lets go and is thrown straight out to a ledge across |
+| out from an edge | catches one on the wall beside or across from them, and leaps straight out from it by its hands |
+| out from rungs | climbs until high enough, then leaps straight out from them by its hands |
+| any of them with jump held | falls slower (`feather`): further over, higher up, and down from twice as high |
 
-* **Who.** `Leaper` is made of a character's own skills. Whoever has no `wallrun` gets none, and their
-  ways, and what it takes to find them, are what they were. The two leaps off a wall are also there only
-  in a world whose rules have `wallrun.walljump`.
+* **Who.** `Leaper` is made of a character's own skills. Whoever has neither `wallrun` nor `feather` gets
+  none, and their ways, and what it takes to find them, are what they were. The two leaps off a wall are
+  also there only in a world whose rules have `wallrun.walljump`, and jump is only held by whoever has
+  `feather`: on the way down from high up to land softer, and otherwise where it gets them there at all.
+  Nobody crouches on a leap.
 * **What is left.** A place come to with less of the time in the air left is another arrival than the
   same place with all of it (`used`), and is kept if it was cheaper; one that is worse in both is
   dropped, and there are never over 8 to a place. By `walk.ts` whoever stands on firm ground has all of
@@ -1129,12 +1134,14 @@ anybody gets; what is plainly out of reach is told by the same ticks taken once 
   world's own `fall` (forty for each health, and never one that kills). So a way on foot stays the way
   where it is no longer than that.
 * **What it takes to find.** At most 30 are tried in one turn of a room's towns, everybody together, each
-  counted as 40 places looked at; what came of one is remembered for half a minute.
+  counted as 40 places looked at; what came of one is remembered for half a minute. Whoever found no way
+  while there were some left to try looks again, up to four times in a row.
+* **Once off the ground** they finish it, also when they lose sight of the foe they were after.
 * **Several at once.** Somebody with the skill begins to look only in a turn where fewer than 1500 places
   have been looked at, and goes first in the next one otherwise, in the order they came. Weighing a gate
   against a wall looks at 6000 at most. Without a way by then they go on foot for the next half minute.
-* **From where.** Every one starts and ends standing: up a ladder first and then off the top of it, never
-  straight off a rung or a held edge.
+* **From where.** Every one starts and ends standing. The climb up the rungs, or the jump to catch the edge,
+  is part of the leap that goes out from them, and is tried out with it.
 * **Walking it.** `steer` gives the same keys the trial had, one tick at a time, by where the walker is.
   Somebody in the way of it, or of where it lands, is waited for at the start. A walker who isn't where
   the leap has them any more is `lost`, and looks for a way from there, on foot for a while.

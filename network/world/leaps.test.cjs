@@ -15,7 +15,7 @@ const errors = ts.getPreEmitDiagnostics(program)
 assert.equal(errors.length, 0, ts.formatDiagnostics(errors, {getCanonicalFileName: f => f, getCurrentDirectory: () => out, getNewLine: () => '\n'}))
 program.emit()
 const {findPath, steer} = require(out + '/nav.js'), leaps = require(out + '/leaps.js')
-const {move, run, wallrunTicks, clinging, cellOf, rideOf, WALLRUN_DAMPER, WALLJUMP, INPUT_SCALE} = require(out + '/walk.js')
+const {move, run, wallrunTicks, featherTicks, clinging, climbing, hanging, rideOf, WALLRUN_DAMPER, WALLJUMP, INPUT_SCALE} = require(out + '/walk.js')
 
 // A place by its rows, north (+z) up: a digit is how high the cubes stand in that
 // cell, a letter ten and more. Outside it is a wall nobody gets over.
@@ -29,13 +29,13 @@ function place(rows, over = {}) {
   return g
 }
 const on = (g, x, z) => ({x, z, y: tall(g.map[z][x])})
-// Somebody, by the seconds they can wallrun. Their run key goes 1.5 times a walk, building up.
-const who = seconds => {
+// Somebody, by the seconds they can wallrun and feather. Their run key goes 1.5 times a walk, building up.
+const who = (seconds, feather = 0) => {
   const sprint = {step: 0, skills: {sprint: 0, acceleration: 0, juke: 0}}
   const tickIn = (g, hands = true) => (w, mx, mz, act) => run(w, mx, mz, act, sprint, (w, act, step) => move(w, mx, mz, act, g.solid, g.columns, hands, step, undefined,
-    seconds ? {ticks: wallrunTicks(seconds), damper: WALLRUN_DAMPER, wall: () => 0, jump: {...WALLJUMP, push: wallrunTicks(WALLJUMP.push), grace: wallrunTicks(WALLJUMP.grace)}} : undefined))
+    seconds ? {ticks: wallrunTicks(seconds), damper: WALLRUN_DAMPER, wall: () => 0, jump: {...WALLJUMP, push: wallrunTicks(WALLJUMP.push), grace: wallrunTicks(WALLJUMP.grace)}} : undefined, featherTicks(feather)))
   const reach = leaps.gauge(g => tickIn(g))
-  return {seconds, reach, tickIn, in: g => ({who: 'wallrun ' + seconds, tick: tickIn(g), reach})}
+  return {seconds, reach, tickIn, in: g => ({who: 'wallrun ' + seconds + ' feather ' + feather, tick: tickIn(g), reach, feathers: feather > 0})}
 }
 const search = (g, one, more = {}) => one ? {leaps: {by: one.in(g), trials: new leaps.Trials(300)}, ...more} : more
 // Walk a route as an NPC does, tick by tick. each: may change the world as it goes.
@@ -214,13 +214,14 @@ const none = (g, p, from, to, what) => { const {way, trials} = find(g, p, from, 
 {
   let seed = 12345, found = 0, leapt = 0; const kinds = new Set(); let hopeful = 0, tried = 0
   // What is left out without a try (leaps.ts mayReach) is nothing they could do.
+  const people = [one, four, who(0, 3), who(4, 4)]
   const any = by => ({...by, reach: {...by.reach, ways: new Map([...by.reach.ways.keys()].map(m => [m, [{far: 99, up: 99}]])), out: by.reach.out.length ? [{far: 20, up: 99}] : []}})
   const random = n => (seed = (seed * 1103515245 + 12345) % 2147483648, Math.floor(seed / 65536) % n)
   for (let i = 0; i < 300; i++) {
     const g = place(Array.from({length: 9}, () => Array.from({length: 14}, () => '0000355567a'[random(11)]).join('')).join('\n'))
-    const from = on(g, random(14), random(9)), to = on(g, random(14), random(9)), {way} = find(g, i % 2 ? four : one, from, to)
+    const from = on(g, random(14), random(9)), to = on(g, random(14), random(9)), person = people[i % 4], {way} = find(g, person, from, to)
     if (i < 8) {
-      const by = (i % 2 ? four : one).in(g), few = new leaps.Trials(1e9), all = new leaps.Trials(1e9)
+      const by = person.in(g), few = new leaps.Trials(1e9), all = new leaps.Trials(1e9)
       for (let z = 0; z < 9; z++) for (let x = 0; x < 14; x++) {
         const n = on(g, x, z), a = every(few, g, by, n), b = every(all, g, any(by), n)
         for (const l of b) {
@@ -237,8 +238,8 @@ const none = (g, p, from, to, what) => { const {way, trials} = find(g, p, from, 
     found++; if (moves(way).some(m => m.startsWith('leap'))) leapt++
     for (const m of moves(way)) kinds.add(m)
     // By walk.ts all of it is back wherever they come to stand.
-    if (i < 60) for (const l of every(new leaps.Trials(40), g, (i % 2 ? four : one).in(g), from)) assert.equal(l.used, 0)
-    arrives(g, i % 2 ? four : one, from, to, way, 'odd place ' + i)
+    if (i < 60) for (const l of every(new leaps.Trials(40), g, person.in(g), from)) assert.equal(l.used, 0)
+    arrives(g, person, from, to, way, 'odd place ' + i)
   }
   assert.ok(leapt > 60, 'enough of them: ' + leapt)
   notes.push(found + ' ways over odd places, ' + leapt + ' with leaps, all walked (' + [...kinds].sort().join(', ') + ')')
@@ -334,6 +335,58 @@ const offs = track => track.flatMap((w, i) => i && rideOf(w).leaps > rideOf(trac
   assert.ok(Math.max(...fast) > 10 && Math.max(...fast) < 25, 'told how fast they come down: ' + Math.max(...fast))
   assert.equal(ask(v => v > 10 ? 40 : 0).length, 0, 'round it where it hurts'); assert.equal(ask(v => v > 10 ? Infinity : 0).length, 0, 'and where it would be the end of them')
   notes.push('a hard landing counts, at ' + Math.max(...fast).toFixed(1) + ' cells a second')
+}
+// ---- 10. With jump held to come down slower ----
+{
+  // Further, higher and deeper than whoever can't, by the ticks they have and no more.
+  const light = who(0, 3), brief = who(0, 1), both = who(4, 4)
+  const most = (p, tries, look) => tries.filter(n => { const {g, from, to} = look(n), {way} = find(g, p, from, to); if (way) { const r = arrives(g, p, from, to, way, 'light ' + n); assert.ok(r.track.every(w => (w.feathered ?? 0) <= 80)) } return way }).at(-1)
+  const gap = n => ({g: flat(n), from: {x: 0, z: 1, y: 20}, to: {x: n + 5, z: 1, y: 20}})
+  assert.deepEqual([zero, brief, light].map(p => most(p, [4, 5, 6, 7, 8, 9, 10], gap)), [5, 9, 10])
+  const up = n => ({g: place(rows(3, '000' + n.toString(36).repeat(3))), from: {x: 0, z: 1, y: 0}, to: {x: 5, z: 1, y: n}})
+  assert.deepEqual([zero, light, four, both].map(p => most(p, [3, 4, 5, 6, 7, 8, 9, 10, 11, 12], up)), [3, 4, 8, 11])
+  // Nobody else goes down that far; and somebody for whom landing hard counts goes slower, however short the way down.
+  const down = n => place(rows(3, 'kkk' + (20 - n).toString(36).repeat(4))), top = {x: 0, z: 1, y: 20}
+  none(down(12), four, top, {x: 5, z: 1, y: 8}, 'too deep')
+  walks(down(12), light, top, {x: 5, z: 1, y: 8}, ['leap 4 0'], 'down twice as far')
+  const g = down(8), speeds = [], lands = v => { speeds.push(v); return v > 16 ? 20 * (v - 16) : 0 }
+  const ask = p => findPath({...g, drops: () => 60}, top, [{x: 5, z: 1, y: 12}], {leaps: {by: {...p.in(g), lands}, trials: new leaps.Trials(300)}})
+  assert.deepEqual(moves(ask(light)), ['leap 4 0']); assert.ok(Math.min(...speeds) < 16, 'slower: ' + speeds)
+  // Somebody it didn't come back to on their feet: with the time for it gone there is no such leap.
+  const wide = flat(8), all = light.in(wide), hope = leaps.candidates(wide, all, {x: 2, z: 1, y: 20}).find(h => h.to.x === 11)
+  const by = {...all, who: 'keeps', tick: (w, ...input) => { const n = all.tick(w, ...input); return w.feathered && !n.feathered ? {...n, feathered: w.feathered} : n }}
+  assert.ok(hope && new leaps.Trials(9).take(wide, by, {x: 2, z: 1, y: 20}, hope))
+  assert.equal(new leaps.Trials(9).take(wide, by, {x: 2, z: 1, y: 20}, hope, 60 * 2 ** 16), undefined, 'none left')
+  // More of the one is no use to whoever has less of the other.
+  const used = (wallran, feathered) => leaps.spent({wallran, feathered})
+  assert.ok(leaps.spares(used(5, 5), used(5, 9)) && leaps.spares(used(0, 5), used(9, 5)) && !leaps.spares(used(0, 9), used(9, 0)) && !leaps.spares(used(9, 0), used(0, 9)))
+  notes.push('jump held gets them over 10, up 4 by itself and 11 with a wallrun, and down 16')
+}
+// ---- 11. Out off rungs, and off an edge ----
+{
+  const light = who(0, 3), lane = (from, high) => Array.from({length: 3}, () => Array.from({length: 12}, (_, x) => x >= from && x <= from + 1 ? high.toString(36) : '0').join('')).join('\n')
+  const sheer = [{lo: 0, hi: 40}], ladder = {'9,1': [{lo: 0, hi: 14, climb: 15}, {lo: 14, hi: 40}], '9,0': sheer, '9,2': sheer}, foot = {x: 8, z: 1, y: 0}
+  // Rungs on a wall with no top to it, and somewhere to stand behind their back: up as far as it takes and out.
+  for (const [p, gap, high] of [[zero, 1, 8], [zero, 2, 5], [light, 2, 10], [light, 4, 5]]) {
+    const g = place(lane(6 - gap, high), ladder), to = {x: 7 - gap, z: 1, y: high}, {way} = find(g, p, foot, to), what = 'off rungs to ' + high + ' up, ' + gap + ' off'
+    assert.match(moves(way)[0], /^leap 4 0 hands 0 [\d.]+$/, what)
+    const {track} = arrives(g, p, foot, to, way, what), all = offs(track)
+    assert.equal(all.length, 1, what); assert.ok(climbing(all[0][0].grip) && all[0][1].x < all[0][0].x, 'out from it')
+    const full = go(g, p, foot, way, {hands: false}); assert.ok((full.lost || full.stuck) && full.w.y < 2, 'hands full')
+  }
+  assert.equal(find(place(lane(5, 8), {'9,0': sheer, '9,1': sheer, '9,2': sheer}), light, foot, {x: 6, z: 1, y: 8}).way, undefined, 'without rungs')
+  // An edge with no room to stand on it, in a wall that goes on beside where they jump from, and a ledge across from it.
+  const niche = (edge, down) => { const h = (20 - down).toString(36); return place('0000000\nkkk0000\n0000000\n0000000\n0000000\n000' + h + h + h + '0', Object.fromEntries(Array.from({length: 7}, (_, x) => [x + ',5', edge ? [{lo: 0, hi: edge}, {lo: edge + 0.75, hi: 40}] : sheer]))) }
+  const from = {x: 2, z: 4, y: 20}
+  for (const [p, edge, down] of [[zero, 23, 5], [zero, 21, 7], [light, 23, 3], [light, 20, 5], [light, 18, 7]]) {
+    const g = niche(edge, down), to = {x: 4, z: 0, y: 20 - down}, {way} = find(g, p, from, to), what = 'off an edge at ' + edge + ' to ' + down + ' down'
+    assert.match('' + moves(way), /hands 2$/, what)
+    const {track} = arrives(g, p, from, to, way, what), all = offs(track)
+    assert.equal(all.length, 1, what); assert.ok(hanging(all[0][0].grip) && all[0][1].z < all[0][0].z, 'out from it')
+    assert.equal(find(niche(0, down), p, from, to).way, undefined, 'without an edge')
+    const full = go(g, p, from, way, {hands: false}); assert.ok(full.lost || full.stuck, 'hands full')
+  }
+  notes.push('out off rungs over 4 and off an edge to ledges 4 across')
 }
 console.log('PASS ' + notes.join('; '))
 }

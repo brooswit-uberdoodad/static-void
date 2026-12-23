@@ -170,6 +170,7 @@ const WEIGHED = 400_000;         // and pieces looked at for what holds them up 
  * opens to somebody who only strikes straight ahead, and so do low things. */
 export const strokes = (feet: number, height = BODY) => [feet + height * 0.85, feet + height * 0.5, feet + 0.4];
 const LOOKS = 9000;              // places looked at for ways in one turn, all towns together, before the rest wait
+const AGAIN = 4;                 // looks in a row somebody with a skill gives one way while there are leaps left to try for it
 const TRIES = 30;                // leaps tried out in one turn, all of them together
 const ROOM = 1500;               // places looked at in one turn before looking what a skill is good for waits for the next
 const COMPARED = 6000;           // and at most in such a look: without a way by then they go on foot
@@ -1759,7 +1760,11 @@ export function townsfolk(h: Hooks) {
       }
     }
     if (f.foe) save({foe: ''});
-    if (f.job === 'foe') f = {...release(ctx, f), nextAt: f.nextAt};
+    if (f.job === 'foe') {
+      // Lost sight of them in the middle of a leap: that is finished first, as nothing else gets them down as well.
+      if ((c.body.vy || c.body.grip) && going(me) && keysOf(pathOf(ctx, f)[f.leg].move)) { walkOn(me); return; }
+      f = {...release(ctx, f), nextAt: f.nextAt};
+    }
     // Called somewhere else than where they are off to, or no longer called there.
     if (home && going(me) && !c.body.vy && !c.body.grip) {
       const call = callsOf(t, town, here).get(f.key), {job, target} = claimOf(f), [to, x, z] = job === 'call' ? target.split('|') : [''];
@@ -2101,8 +2106,11 @@ export function townsfolk(h: Hooks) {
     const pass = gate && !either && wayFor(m, from, [gate], {greed: 1.4, budget: how.budget, close: 1, hands, extra, spent: t.spent});
     if (pass && pass.length) toGate();
     const path = pass && pass.length ? pass : either || wayFor(m, from, goals, how);
-    if (!path && t.spent.cut && !longest) { m.save({tries: f.tries + 1}); return 'later'; }
-    if (!path) return 'none';
+    // The same for whoever has a skill, whatever the look was worth, while there are leaps left to try out: no more
+    // of them than one turn may are, and what came of those is known the next time.
+    const more = !path && !!leaperFor(m) && t.trials.out;
+    if (!path && t.spent.cut && (!longest || more && f.tries < AGAIN)) { m.save({tries: f.tries + 1}); return 'later'; }
+    if (!path) { if (more) m.save({tries: 0}); return 'none'; }
     const to = typeof at === 'string' ? at : at(path[path.length - 1] ?? from);
     // Already there, and it came to nothing: no use standing about.
     if (!path.length && f.job === job && f.at === to && !f.leg) return 'none';
