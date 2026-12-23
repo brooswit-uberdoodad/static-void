@@ -1411,11 +1411,13 @@ export function townsfolk(h: Hooks) {
     for (const w of [...works].sort((a, b) => Number(posts(b)) - Number(posts(a)))) {
       if (!idle.length || (!posts(w) && spoken.some(r => r.work === w.key))) continue;
       const shut = beset(t, town, here, w);
-      const jobs: Job[] = units.filter(u => !shut || u.role !== 'worker').map(u => cheap && u.role === 'worker' ? {...u, cost: least(u.cost, purse.town)} : u);
+      const jobs: Job[] = units.map(u => cheap && u.role === 'worker' ? {...u, cost: least(u.cost, purse.town)} : u);
       const hiring = {jobs, stands: (name: string) => works.filter(o => o.name === name && offers(o, folk)).length, met, count, workers: towns!.workers, hands: def.hands, purse};
       const there = posts(w) ? mine.filter(f => out.get(f.key) === w.key).map(f => spoken.find(r => r.key === f.key)?.unit ?? f.unit) : [];
-      const job = posts(w) ? inUse(w) ? posting(hiring, towns!.outposts!.jobs, c => there.filter(o => o === c).length) : undefined
-        : openings(hiring, w.name).find(j => offers(w, units.find(u => u.creature === j.creature)!));
+      // With a foe at the door nobody is taken on to work there, but the town still counts the workers it has: enough of
+      // them, and it calls to arms. To an outpost, far off, nobody sets out before the foe is gone.
+      const job = posts(w) ? inUse(w) && !shut ? posting(hiring, towns!.outposts!.jobs, c => there.filter(o => o === c).length) : undefined
+        : openings(hiring, w.name).find(j => !(shut && j.role === 'worker') && offers(w, units.find(u => u.creature === j.creature)!));
       const near = job && closest(idle.filter(f => !blocked(t, f, w.key)).map(f => ({key: f.key, ...spot(t.people.find(c => c.key === npcKey(f.key))!)})), doorOf(here, w.index), posts(w) ? Infinity : def.near);
       if (!job || !near) continue;
       const row = {key: near.key, roomId, town: town.key, work: w.key, unit: job.creature, until: 0n};
