@@ -64,6 +64,7 @@ import type {Context, Actor, Gone, Scene, Sight} from './index';
 
 /** What a view may ask of the town tables. */
 type Reading = {[T in 'town' | 'townWork' | 'folk']: Pick<Context['db'][T], 'iter'>};
+type Stocked = {townStock: {key: Pick<Context['db']['townStock']['key'], 'find'>}};
 type Row<T extends 'town' | 'townWork' | 'folk'> = NonNullable<ReturnType<Context['db'][T]['key']['find']>>;
 type Town = Row<'town'>;
 type Work = Row<'townWork'>;
@@ -169,6 +170,7 @@ const WEIGHED = 400_000;         // and pieces looked at for what holds them up 
  * opens to somebody who only strikes straight ahead, and so do low things. */
 export const strokes = (feet: number, height = BODY) => [feet + height * 0.85, feet + height * 0.5, feet + 0.4];
 const LOOKS = 9000;              // places looked at for ways in one turn, all towns together, before the rest wait
+const AGAIN = 4;                 // looks in a row somebody with a skill gives one way while there are leaps left to try for it
 const TRIES = 30;                // leaps tried out in one turn, all of them together
 const ROOM = 1500;               // places looked at in one turn before looking what a skill is good for waits for the next
 const COMPARED = 6000;           // and at most in such a look: without a way by then they go on foot
@@ -463,7 +465,7 @@ export function townsfolk(h: Hooks) {
   // ---- What anybody can do to a town's things ----
 
   /** All a town has. Of what it has never had to do with it has what the game's towns start with. */
-  function ownedBy(ctx: Context, town: Town): Owned {
+  function ownedBy(ctx: {db: Stocked}, town: Town): Owned {
     const has = {town: stock({gold: town.gold, wood: town.wood}), war: stock({gold: town.warGold, wood: town.warWood})};
     for (const what of OTHERS) {
       const row = ctx.db.townStock.key.find(stockKey(town.key, what));
@@ -823,6 +825,15 @@ export function townsfolk(h: Hooks) {
         built: own.filter(w => w.finished).length, works: here?.plan.works.length ?? 0,
         building: todo ? towns!.buildings[todo.name]?.label ?? todo.name : '',
         missing: own.reduce((n, w) => n + w.missing, 0), hurt: own.reduce((n, w) => n + w.hurt, 0)};
+    });
+  }
+
+  /** What each has of everything but gold and wood, which are in `standings`; nothing in a game without `folk`. */
+  function stores(ctx: {db: Reading & Stocked}, roomId: string) {
+    if (!towns?.folk) return [];
+    return [...ctx.db.town.iter()].filter(t => t.roomId === roomId).sort((a, b) => a.index - b.index).flatMap(town => {
+      const has = ownedBy(ctx, town);
+      return OTHERS.map(resource => ({key: stockKey(town.key, resource), town: town.key, resource, amount: has.town[resource], war: has.war[resource]}));
     });
   }
 
@@ -1754,7 +1765,11 @@ export function townsfolk(h: Hooks) {
       }
     }
     if (f.foe) save({foe: ''});
-    if (f.job === 'foe') f = {...release(ctx, f), nextAt: f.nextAt};
+    if (f.job === 'foe') {
+      // Lost sight of them in the middle of a leap: that is finished first, as nothing else gets them down as well.
+      if ((c.body.vy || c.body.grip) && going(me) && keysOf(pathOf(ctx, f)[f.leg].move)) { walkOn(me); return; }
+      f = {...release(ctx, f), nextAt: f.nextAt};
+    }
     // Called somewhere else than where they are off to, or no longer called there.
     if (home && going(me) && !c.body.vy && !c.body.grip) {
       const call = callsOf(t, town, here).get(f.key), {job, target} = claimOf(f), [to, x, z] = job === 'call' ? target.split('|') : [''];
@@ -2096,8 +2111,11 @@ export function townsfolk(h: Hooks) {
     const pass = gate && !either && wayFor(m, from, [gate], {greed: 1.4, budget: how.budget, close: 1, hands, extra, spent: t.spent});
     if (pass && pass.length) toGate();
     const path = pass && pass.length ? pass : either || wayFor(m, from, goals, how);
-    if (!path && t.spent.cut && !longest) { m.save({tries: f.tries + 1}); return 'later'; }
-    if (!path) return 'none';
+    // The same for whoever has a skill, whatever the look was worth, while there are leaps left to try out: no more
+    // of them than one turn may are, and what came of those is known the next time.
+    const more = !path && !!leaperFor(m) && t.trials.out;
+    if (!path && t.spent.cut && (!longest || more && f.tries < AGAIN)) { m.save({tries: f.tries + 1}); return 'later'; }
+    if (!path) { if (more) m.save({tries: 0}); return 'none'; }
     const to = typeof at === 'string' ? at : at(path[path.length - 1] ?? from);
     // Already there, and it came to nothing: no use standing about.
     if (!path.length && f.job === job && f.at === to && !f.leg) return 'none';
@@ -2807,5 +2825,5 @@ export function townsfolk(h: Hooks) {
     if (r === 'none') giveUp(m, w.key); else if (r === 'later') m.save();
   }
 
-  return {turn, clear, work, fell, struck, breach, standings, wholeOf, arrival};
+  return {turn, clear, work, fell, struck, breach, standings, stores, wholeOf, arrival};
 }

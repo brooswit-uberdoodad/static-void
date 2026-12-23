@@ -467,16 +467,21 @@ namespace StaticVoid
     }
 
     /// How one town of the room is doing (index.ts townsInMyRoom): what it has
-    /// in stock and put by for soldiers, its people, those out on a raid, how
+    /// in stock and put by for soldiers (war), its people, those out on a raid, how
     /// many of its works have been finished, the one going up now, and the
     /// blocks it has missing or damaged. x, z is its middle. score is what it
     /// makes of this player (index.ts myReputation), hostile below 0, and goes
     /// from least to most; all three are 0 where towns keep no scores.
+    /// All stock but gold and wood (index.ts storesInMyRoom) is 0 and not
+    /// stocked while the server says nothing of it: an older one, or a game
+    /// whose towns have no townsfolk.
     [Serializable]
     public sealed class StaticVoidTown
     {
         public string key, name, label, building;
         public int x, z, gold, wood, warGold, warWood, workers, soldiers, away, raids, built, works, missing, hurt;
+        public int stone, ore, metal, gems, food, warStone, warOre, warMetal, warGems, warFood;
+        public bool stocked;
         public int score, least, most;
         public bool Scored => least < most;
         public bool Hostile => score < 0;

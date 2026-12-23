@@ -3,6 +3,7 @@
 // On a course of stone blocks in place of a town's hall, with a foe at the far end:
 //   1. every kind of leap, by whoever has the skill; whoever has none never sets out;
 //   2. their weapon away while they are on it, and in hand and used after;
+//      with more leaps about than one look may try, they look again;
 //   3. somebody in the way, or no place left to land: they stay up and go on to something else,
 //      looking no more than they may, and go as soon as they can.
 //   4. nobody stops in the middle of a jump, whatever comes up while they are in the air.
@@ -21,8 +22,9 @@ require('./fixtures/towns.cjs')(out, pack => {
   t.order = ['hall', 'farm', 'barracks']
   t.start = {gold: 9000, wood: 9000, built: 9, workers: 2}; t.workers = 2; t.raid = {size: 20, first: 3600, for: 60}
   for (const town of t.towns) for (const u of town.units) { u.health = 40; if (u.role === 'soldier') { u.cost = {gold: 1}; u.seconds = 1 } }
-  // The one with the skill, and otherwise the same as the one without.
-  for (const town of t.towns) { const [, plain] = town.units; town.units[2] = {...plain, creature: town.name + '-archer', share: 1, skills: {wallrun: SECONDS}} }
+  // One with a skill, one with another, and otherwise the same as the one without.
+  for (const town of t.towns) { const [, plain] = town.units; town.units[2] = {...plain, creature: town.name + '-archer', share: 1, skills: {wallrun: SECONDS}}
+    town.units.push({...plain, creature: town.name + '-light', share: 1, skills: {feather: SECONDS}}) }
 }, rules => rules + '\nexport const wallrun = {walljump: {}};\n')
 ts.createProgram(['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'leaps', 'masonry', 'towns', 'bodies'].map(f => out + '/src/' + f + '.ts'),
   {strict: true, skipLibCheck: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, outDir: out + '/check'}).emit()
@@ -50,9 +52,9 @@ const stand = at => {
 }
 run(1)
 db.town.key.update({...db.town.key.find('alpha/ember'), warGold: 9000, warWood: 9000})
-for (let i = 0; i < 90 && !(folk('ember', 'fighter').length && folk('ember', 'archer').length && folk('tide', 'worker').length); i++) run(1)
-const [plain] = folk('ember', 'fighter'), [skilled] = folk('ember', 'archer'), [foe] = folk('tide', 'worker')
-assert.ok(plain && skilled && foe, 'one of each: ' + [...db.folk.iter()].map(f => f.unit))
+for (let i = 0; i < 90 && !(folk('ember', 'fighter').length && folk('ember', 'archer').length && folk('ember', 'light').length && folk('tide', 'worker').length); i++) run(1)
+const [plain] = folk('ember', 'fighter'), [skilled] = folk('ember', 'archer'), [light] = folk('ember', 'light'), [foe] = folk('tide', 'worker')
+assert.ok(plain && skilled && light && foe, 'one of each: ' + [...db.folk.iter()].map(f => f.unit))
 const hall = [...db.townWork.iter()].find(w => w.town === 'alpha/ember' && w.name === 'hall'), plan = db.townPlan.key.find(hall.key)
 const was = unpackBlocks(plan.blocks), base = Math.min(...was.map(b => b.y)), X = Math.min(...was.map(b => b.x)), Z = Math.min(...was.map(b => b.z))
 
@@ -65,13 +67,14 @@ const put = (f, p, change = {}) => {
   db.folk.key.update({...folkOf(f), tries: 0, legAt: clock, ...change})
 }
 // The hall's ground, laid out anew: rows from the far side (+z) to the near one, a digit how many
-// blocks stand in that cell, L one with rungs up its near side, and nothing else about.
+// blocks stand in that cell, L one with rungs up its near side, T those with a wall on top of them that
+// nobody gets over, N such a wall with a gap in it too low to stand in, and nothing else about.
 let laid = 0
 function course(text) {
   const rows = text.trim().split('\n').map(r => r.trim()).reverse(), blocks = []
   rows.forEach((r, j) => [...r].forEach((c, i) => {
-    const high = c === 'L' ? 9 : parseInt(c, 36)
-    for (let y = 0; y < high; y++) blocks.push({id: c === 'L' ? 704 : 700, ...at(i, j, y), turns: 0})
+    const high = c === 'L' ? 9 : c === 'T' || c === 'N' ? 24 : parseInt(c, 36)
+    for (let y = 0; y < high; y++) if (c !== 'N' || y !== 10) blocks.push({id: c === 'L' || c === 'T' && y < 9 ? 704 : 700, ...at(i, j, y), turns: 0})
   }))
   const row = db.townWork.key.find(hall.key), full = blocks.map(() => '3').join('')
   for (const b of [...db.townBlocks.iter()]) if (b.work === hall.key) db.townBlocks.key.delete(b.key)
@@ -116,11 +119,16 @@ const ways = [
   ['up a wall', ['000444', '000444', '000444'], at(0, 1, 0), at(5, 1, 4), /^leap 12 0$/, 1],
   ['up a wall and up off it', ['000666', '000666', '000666'], at(0, 1, 0), at(5, 1, 6), /^leap 12 0 up$/, 1],
   ['down a wall and out off it', ['fffffff', '8880000', '0000000', '0000000', '0000000', '0003330'], at(0, 4, 8), at(5, 0, 3), /^leap 8 0 (soon|low) 2$/, 1],
-  ['off a ladder', ['999000999', '999000999', '999000999', '4L4000000', '444000000', '444000000'], at(1, 0, 4), at(8, 4, 9), /^leap 0 0$/, 0]]
-for (const [what, rows, from, to, leap, runs] of ways) {
+  ['off a ladder', ['999000999', '999000999', '999000999', '4L4000000', '444000000', '444000000'], at(1, 0, 4), at(8, 4, 9), /^leap 0 0$/, 0],
+  ['over a wide gap, jump held', ['5500000055', '5500000055', '5500000055'], at(0, 1, 5), at(9, 1, 5), /^leap 4 0$/, 0, light],
+  ['up higher, jump held', ['000444', '000444', '000444'], at(0, 1, 0), at(5, 1, 4), /^leap 4 0$/, 0, light],
+  ['far over and down, jump held', ['bb0000000555', 'bb0000000555', 'bb0000000555'], at(0, 1, 11), at(10, 1, 5), /^leap 4 0$/, 0, light],
+  ['out off rungs', ['oTo', '000', '000', '000', '555', '555'], at(1, 4, 0), at(1, 0, 5), /^leap 4 0 hands 2 /, 0, light],
+  ['out off an edge', ['NNNNNNN', '8880000', '0000000', '0000000', '0000000', '0003330'], at(0, 4, 8), at(5, 0, 3), /^leap 0 0 hands 2$/, 0, light]]
+for (const [what, rows, from, to, leap, runs, whose = skilled] of ways) {
   for (const near of [true, false]) {
     course(pad(rows))
-    const did = after(skilled, from, to, 25, {near})
+    const did = after(whose, from, to, 25, {near})
     assert.ok(did.hit, what + ', and at them: ' + show(did))
     assert.ok(did.leaps.length === 1 && leap.test(did.leaps[0]) && did.routes === 1 && did.low > Math.min(from.y, to.y) - 2.5, what + ': ' + show(did))
     assert.equal(did.ran > 0, !!runs, what + (runs ? ' takes' : ' takes none') + ' of their wallrun: ' + did.ran)
@@ -134,6 +142,12 @@ for (const [what, rows, from, to, leap, runs] of ways) {
 course(pad(['555555555', '555000555', '555000555', '000000000']))
 const foot = after(skilled, at(2, 2, 5), at(6, 2, 5), 25)
 assert.ok(foot.hit && !foot.leaps.length, 'on foot where that is as good: ' + show(foot))
+
+// Among so many places to leap to that one look may not try them all: they look again until they know.
+course(pad(['000000606060', '003930006060', '650000060606', '060606065593', '939398880306', '060606000000']))
+const many = after(skilled, at(2, 4, 3), at(9, 2, 5), 12)
+assert.ok(many.hit && many.leaps.length, 'with more to try than one look may: ' + show(many))
+said.push('and across many tops in ' + many.time + ' s')
 
 // ---- 3. In the way, and no place to land ----
 // One lane, so that there is no other place to come down on beside it, too high to run up to from below.

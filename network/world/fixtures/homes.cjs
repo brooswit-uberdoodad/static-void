@@ -53,7 +53,9 @@ function homely(pack, metal, gather, catalog) {
 const copied = v => v && Object.getPrototypeOf(v) === Object.prototype ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, copied(x)])) : v
 const [STONE, ORE, GEMS, BUSH] = [730, 731, 732, 733]
 
-module.exports = function stageHomes({coast, metal, gather, change, ruled} = {}) {
+module.exports = stageHomes
+module.exports.homely = homely
+function stageHomes({coast, metal, gather, change, ruled} = {}) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'homes-'))
   process.on('exit', () => fs.rmSync(out, {recursive: true, force: true}))
   const {towns, catalog} = require('./towns.cjs')(out, (pack, tiles) => {

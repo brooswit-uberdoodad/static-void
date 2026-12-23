@@ -2002,14 +2002,14 @@ const wallrunOf = (skills:Skills, wall:Scene['wall']):Wallrun | undefined => ski
 // ticks as stride's, with free hands and nobody about. undefined: no such skill.
 const reachesBy = new Map<string, Leaps>();
 function leaperOf(c:Actor, on:Course):Leaper | undefined {
-  if (!(c.skills.wallrun > 0)) return undefined;
+  if (!(c.skills.wallrun > 0 || c.skills.feather > 0)) return undefined;
   const sprint = sprintOf(c.skills), who = JSON.stringify(c.skills);
   const tickIn = ({solid, columns, slopes, wall = () => 0}:Course):Leaper['tick'] => {
     const wallrun = wallrunOf(c.skills, wall), feather = featherTicks(c.skills.feather);
     return (w, mx, mz, act) => run(w, mx, mz, act, sprint, (w, act, step) => move(w, mx, mz, act, solid, columns, true, step, slopes, wallrun, feather));
   };
   if (!reachesBy.has(who)) reachesBy.set(who, gauge(tickIn));
-  return {who, tick:tickIn(on), reach:reachesBy.get(who)!};
+  return {who, tick:tickIn(on), reach:reachesBy.get(who)!, feathers:c.skills.feather > 0};
 }
 // Several ticks of it in one call, for an AI looked at less often than that:
 // each tick's input from where the last one left the body, until there is none.
@@ -4152,6 +4152,14 @@ export const townsInMyRoom = db.view({name:'towns_in_my_room', public:true},
     building:t.string(), missing:t.u32(), hurt:t.u32()})), ctx => {
     const n = nearOf(ctx);
     return n ? people.standings(ctx, n.roomId) : [];
+  });
+
+/** What each town of a player's room has in stock besides gold and wood: a row for
+ * each resource, amount to build and trade with and war put by for those in arms. */
+export const storesInMyRoom = db.view({name:'stores_in_my_room', public:true},
+  t.array(t.row('VisibleStore', {key:t.string(), town:t.string(), resource:t.string(), amount:t.u32(), war:t.u32()})), ctx => {
+    const n = nearOf(ctx);
+    return n ? people.stores(ctx, n.roomId) : [];
   });
 
 /** What each town of a player's room makes of them, where towns keep scores: 0
