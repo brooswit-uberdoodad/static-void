@@ -863,7 +863,10 @@ function columnsFor(ctx:Context, roomId:string, everywhere = false, over = landO
     const r = t.regions.find(r => x>=r.minX && x<=r.maxX && z>=r.minZ && z<=r.maxZ);
     if (!r) {
       const stump = over && t.trees.size && t.trees.has(x+','+z) ? over.felled(x, z) : undefined;
-      return stump ? {base:stump.base, spans:[{lo:stump.base, hi:stump.base + 1}]} : over?.raised?.(x, z);
+      if (stump) return {base:stump.base, spans:[{lo:stump.base, hi:stump.base + 1}]};
+      // The town keeps its own list of what it has built there, and a column is its caller's: a copy, as concat makes one below.
+      const raised = over?.raised?.(x, z);
+      return raised && {base:raised.base, spans:[...raised.spans]};
     }
     const spans = t.spans.size ? t.spans.get(x+','+z) ?? [] : [], built = over?.spans(x, z);
     return {base:r.base!, spans:built?.length ? spans.concat(built) : spans};
