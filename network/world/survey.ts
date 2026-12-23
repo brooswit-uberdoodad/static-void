@@ -15,6 +15,7 @@ import { layout, type Layout } from './building';
 import { towerLayout, type Tower, type Shape } from './tower';
 import { type Span, SLAB, floors, climbFaces } from './walk';
 import { spawnsOf, type Spawn } from './spawns';
+import type { Outpost } from './country';
 import { type CampDef } from './camps';
 import { apron, depositsAt, ease, planTown, raise, townSites, treeAt, type Lay, type Raised, type Stage, type TownPlan, type TownSite, type TownsDef } from './towns';
 
@@ -169,6 +170,17 @@ function standing(seed:number, minX:number, minZ:number, maxX:number, maxZ:numbe
 // Every placement whose cells or levelling can reach chunk (cx,cz).
 const placements = (seed:number, cx:number, cz:number) => standing(seed, cx-1, cz-1, cx+1, cz+1);
 
+/** Whether a square of ground (radius cells each way) is somebody's already: a town's with all it keeps clear, that round
+ * the origin where people start, or a structure's: a tower, a building, whatever levels its ground or has anybody living at it. */
+export function keptClear(seed:number, x:number, z:number, radius:number):boolean {
+  if (Math.max(Math.abs(x), Math.abs(z)) <= world.keepOut+radius || townsOf(seed).some(t => t.keeps(x, z, radius))) return true;
+  const chunk = (n:number) => Math.floor(n/size), more = radius+size;
+  return standing(seed, chunk(x-more), chunk(z-more), chunk(x+more), chunk(z+more)).some(p => {
+    const def = world.byId.get(p.id)!;
+    return !!(def.build || def.tower || def.flatten || p.depth || def.spawns?.length) && Math.max(Math.abs(p.x-x), Math.abs(p.z-z)) <= p.radius+blend+radius;
+  });
+}
+
 // Ground levelled under what asks for it, easing out over a few cells. Where two
 // meet the first listed wins a tie, so the order is part of the world.
 type Flat = {x:number,z:number,radius:number,height:number,ease:number};
@@ -208,6 +220,9 @@ export type TownHere = {
   keeps:(x:number, z:number, radius:number) => boolean,  // ground kept clear of the seed's structures
   worksAt:(x:number, z:number) => readonly number[],     // the works whose tiles hold a world cell
   trees:{x:number, z:number}[],                          // its forest, nearest first
+  outposts?:readonly Outpost[],                          // what it has outside it, where it has any (country.ts)
+  /** How high the lowest block is that these have over a cell, there or still to come. */
+  raised?(x:number, z:number):number | undefined;
   deposits:{x:number, z:number, kind:number}[]};         // and what else there is to gather, nearest first (towns.ts deposits)
 const laid = new Map<number, TownHere[]>();
 function layOut(seed:number, site:TownSite, past:readonly Stage[]):Pick<TownHere, 'plan' | 'past' | 'worksAt'> {
@@ -827,3 +842,5 @@ export function landChunk(roomId:string, seed:number, cx:number, cz:number):Land
   }
   return l;
 }
+/** Whether that is ready to be read. */
+export const landKnown = (seed:number, cx:number, cz:number) => lands.has(seed+':'+cx+':'+cz);

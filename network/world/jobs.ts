@@ -139,6 +139,13 @@ export function openings(h: Hiring, building: string): Job[] {
   return h.jobs.filter(j => j.at === building && open(j) && wanted(j) && pays(j))
     .sort((a, b) => Number(works(b)) - Number(works(a)) || part(a) - part(b) || h.jobs.indexOf(a) - h.jobs.indexOf(b));
 }
+/** The first job there is to have at an outpost that has so many places of each kind, in the order it lists them:
+ * nobody goes out there before the town has the hands it cannot do without. there: who has a place at it, or is on the way. */
+export function posting(h: Hiring, places: Readonly<Record<string, number>>, there: (creature: string) => number): Job | undefined {
+  const hands = h.jobs.filter(j => ROLES[j.role].works).reduce((n, j) => n + h.count(j.creature), 0);
+  return hands < h.hands ? undefined : Object.keys(places).flatMap(c => h.jobs.filter(j => j.creature === c))
+    .find(j => (j.needs ?? []).every(h.met) && there(j.creature) < places[j.creature] && covers(h.purse[ROLES[j.role].purse], j.cost));
+}
 /** Who hears of a job first: the nearest of these to the building's door, no
  * further than `near`. Of two as near, the first by key. */
 export function nearest<T extends {key: string, x: number, z: number}>(folk: readonly T[], door: {x: number, z: number}, near: number): T | undefined {

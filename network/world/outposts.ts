@@ -16,7 +16,7 @@
 // Whether the town can pay is the town's business, as for anything it builds.
 // The places it looks at go by the seed and the map alone, and what it is told may
 // come in any order: the same town in the same straits always picks the same one.
-// Pure: no tables. Nothing uses it yet.
+// Pure: no tables. The towns' own rules (townsfolk.ts) ask it, when they are rich enough for one.
 import {RESOURCES, type Resource} from './ledger';
 import {mix} from './terrain';
 
@@ -29,7 +29,8 @@ export interface Post extends Cell {
   stands: boolean;       // built and in use: not planned, half built or in ruins
 }
 export interface Land {
-  buildable(x: number, z: number, radius: number): boolean; // dry and level, so many cells each way
+  buildable(x: number, z: number, radius: number, side: number): boolean; // dry and level, so many cells each way, with its door on
+                                                            // that side (Site front)
   free(x: number, z: number, radius: number): boolean;      // nothing there: no town, forest, mine, camp, or structure
                                                             // of any kind, a landmark's tower among them
   open(x: number, z: number): boolean;                      // somebody can walk there, on the ground: not inside a tower
@@ -96,7 +97,7 @@ const doorOf = (r: OutpostRules, at: Cell, side: number): Cell => {
 const STRAIGHT = 5, ACROSS = 7, FAR = 0x7fffffff;
 // How far round a spot that nobody can stand on to look for ground beside it.
 const BESIDE = 4;
-interface Box {x: number; z: number; wide: number; deep: number}
+export interface Box {x: number; z: number; wide: number; deep: number}
 type Open = (x: number, z: number) => boolean;
 /** How far every cell of a box is on foot from the nearest of some others, up to `most`. Nothing is open outside the box. */
 class Walks {
@@ -170,6 +171,19 @@ const place = (seed: number, gx: number, gz: number): Cell => {
   return {x: gx * GRID + roll % GRID, z: gz * GRID + (roll >>> 8) % GRID};
 };
 
+/** All the land a search reads: the ground within reach of what stands of theirs, what they go
+ * for as far as anybody walks, and some more for ways round. */
+export function ranged(r: OutpostRules, from: readonly Post[], wants: readonly Want[]): Box {
+  const room = r.far + r.plot + 32;
+  const goals = wants.flatMap(w => w.spots).filter(s => from.some(p => Math.max(Math.abs(p.x - s.x), Math.abs(p.z - s.z)) <= r.walk));
+  const span = (of: 'x' | 'z') => {
+    const low = Math.min(...from.map(p => p[of] - room)), high = Math.max(...from.map(p => p[of] + room));
+    return goals.reduce(([a, b], s) => [Math.min(a, s[of] - 32), Math.max(b, s[of] + 32)], [low, high]);
+  };
+  const [x0, x1] = span('x'), [z0, z1] = span('z');
+  return {x: x0, z: z0, wide: x1 - x0 + 1, deep: z1 - z0 + 1};
+}
+
 /** Where a faction's next outpost goes, or undefined where there is no good place
  * or it should have no more. press: the rivals' halls it would do well to be nearer
  * to, for as long as it would; none: it only looks after its walks. */
@@ -178,14 +192,7 @@ export function nextOutpost(r: OutpostRules, seed: number, faction: string, post
   const own = posts.filter(p => p.faction === faction), from = own.filter(p => p.stands), mine = own.filter(p => !p.hall);
   if (!from.length || mine.length >= r.most || mine.some(p => !p.stands)) return undefined;
 
-  // The ground within reach, what they go for as far as anybody walks, and some more for ways round.
-  const half = r.plot / 2, room = r.far + r.plot + 32;
-  const goals = wants.flatMap(w => w.spots).filter(s => from.some(p => Math.max(Math.abs(p.x - s.x), Math.abs(p.z - s.z)) <= r.walk));
-  const span = (of: 'x' | 'z') => {
-    const low = Math.min(...from.map(p => p[of] - room)), high = Math.max(...from.map(p => p[of] + room));
-    return goals.reduce(([a, b], s) => [Math.min(a, s[of] - 32), Math.max(b, s[of] + 32)], [low, high]);
-  };
-  const [x0, x1] = span('x'), [z0, z1] = span('z'), box: Box = {x: x0, z: z0, wide: x1 - x0 + 1, deep: z1 - z0 + 1};
+  const half = r.plot / 2, box = ranged(r, from, wants);
   const known = new Uint8Array(box.wide * box.deep);
   const open: Open = (x, z) => {
     const dx = x - box.x, dz = z - box.z;
@@ -225,7 +232,7 @@ export function nextOutpost(r: OutpostRules, seed: number, faction: string, post
   }
   const order = (a: Option, b: Option) => b.score - a.score || a.walk - b.walk || a.at.x - b.at.x || a.at.z - b.at.z || a.side - b.side;
   for (const why of ['trips', 'foothold'] as const) for (const {at, side, door, score} of (why === 'trips' ? forTrips : footholds).sort(order)) {
-    if (!land.buildable(at.x, at.z, half + r.margin) || !land.free(at.x, at.z, half + r.margin)) continue;
+    if (!land.buildable(at.x, at.z, half + r.margin, side) || !land.free(at.x, at.z, half + r.margin)) continue;
     // As it will be with the outpost there: nobody walks through that.
     const past: Open = (x, z) => (x < at.x - half || z < at.z - half || x >= at.x + half || z >= at.z + half) && open(x, z);
     const out = new Walks(box, past, [door], most), end = out.nearest(doors);
