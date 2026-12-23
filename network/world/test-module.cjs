@@ -144,7 +144,7 @@ module.exports = function testModule(out, tables) {
     if(id==='./impact'&&impact)return impact
     if(id==='./sweep'&&sweep)return sweep
     if(id==='./projectile'&&projectile)return projectile
-    if(id==='./skills'||id==='./townsfolk'||id==='./towns'||id==='./repute'||id==='./masonry'||id==='./bodies'||id==='./manners')return load(id)
+    if(id==='./skills'||id==='./townsfolk'||id==='./towns'||id==='./repute'||id==='./masonry'||id==='./bodies'||id==='./manners'||id==='./leaps')return load(id)
     assert.equal(id,'./survey')
     return survey
   },api)

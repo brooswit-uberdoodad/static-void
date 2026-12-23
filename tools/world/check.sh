@@ -56,6 +56,11 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/rush.test.cjs "$out/rush-ca
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/wallrun.test.cjs "$out/wallrun-cases.txt"
 # Feathering: half gravity in the air with jump held, a quarter up a wall with both, two budgets, for players and NPCs alike.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/feather.test.cjs "$out/feather-cases.txt"
+# Ways that take a skill: each found by walk.ts itself, walked by a town's people, and weighed against the gate in a raid.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/leaps.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-leaps.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-raid-ways.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-raid-many.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/arrow.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/shooting.test.cjs
 # Weapons only from kits: a legacy loadout resume fights with nothing.
