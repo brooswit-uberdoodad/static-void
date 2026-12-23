@@ -160,7 +160,7 @@ export function compile(pack: WorldPack, known: (id: number) => boolean, shapeOf
     if (s.landmark && s.landmark.min - s.radius <= keepOut) fail(s.name + ' landmark sits inside the spawn clearing');
   }
   if (pack.camps !== undefined) checkCamps(pack.camps, byName);
-  if (pack.ridables !== undefined) checkRidables(pack.ridables);
+  if (pack.ridables !== undefined) checkRidables(pack.ridables, !!pack.towns);
   if (pack.towns !== undefined) {
     checkTowns(pack.towns, known, shapeOf, solid, narrow, pack.ridables?.kinds);
     for (const t of pack.towns.towns) if (pack.camps?.some(c => c.name === t.name)) fail('a town and a camp are both named ' + t.name);

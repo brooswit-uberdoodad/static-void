@@ -30,12 +30,14 @@ export interface RidableKind {
 }
 export interface PlacedRidable {
   kind: string;
-  x: number; z: number;  // it stands at the nearest clear cell to here
+  x?: number; z?: number;  // it stands at the nearest clear cell to here
+  by?: 'gates';          // or, in place of x and z, one outside each town's front gate: the playtest room only
+  playtest?: true;       // only in the disposable playtest room (index.ts PLAYTEST), never where a town is kept
   returns?: number;      // seconds after it is lost that another stands there; left out, never
 }
 export interface RidablesDef {
   kinds: Record<string, RidableKind>;
-  placed?: PlacedRidable[];  // ones that belong to no town, once in each room
+  placed?: PlacedRidable[];  // ones that belong to no town, once in each room 
 }
 
 /** The highest anybody's head may be on something: a tower storey has to clear it. */
@@ -43,7 +45,7 @@ export const TALLEST = 2.9;
 /** How close, in cells between middles, somebody must be to get on. */
 export const MOUNT_REACH = 2.2;
 
-export function checkRidables(def: RidablesDef): void {
+export function checkRidables(def: RidablesDef, towns = false): void {
   const fail = (why: string): never => { throw new RangeError('World pack: ridables ' + why); };
   if (!def || typeof def !== 'object' || typeof def.kinds !== 'object' || !def.kinds || Array.isArray(def.kinds) ||
       !Object.keys(def.kinds).length || Object.keys(def.kinds).length > 32) fail('need 1..32 kinds');
@@ -65,7 +67,12 @@ export function checkRidables(def: RidablesDef): void {
   if (!Array.isArray(placed) || placed.length > 32) fail('placed must be at most 32');
   for (const p of placed) {
     if (!def.kinds[p?.kind]) fail('placed names a missing kind: ' + p?.kind);
-    if (!whole(p.x, -4096, 4096) || !whole(p.z, -4096, 4096)) fail('placed ' + p.kind + ' needs whole x and z');
+    if (p.by !== undefined) {
+      if (p.by !== 'gates' || p.x !== undefined || p.z !== undefined) fail('placed ' + p.kind + ' stands at x and z or by: "gates"');
+      if (p.playtest !== true) fail('placed ' + p.kind + ' stands by gates in the playtest room only: towns make their own');
+      if (!towns) fail('placed ' + p.kind + ' stands by gates, and there are no towns');
+    } else if (!whole(p.x, -4096, 4096) || !whole(p.z, -4096, 4096)) fail('placed ' + p.kind + ' needs whole x and z');
+    if (p.playtest !== undefined && p.playtest !== true) fail('placed ' + p.kind + ' playtest is true or left out');
     if (p.returns !== undefined && !whole(p.returns, 5, 86_400)) fail('placed ' + p.kind + ' returns must be 5..86400 seconds');
   }
 }
