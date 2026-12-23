@@ -930,8 +930,10 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   on the ledge and on the way up. With the jump's 1.22 that reaches a
   three-cube wall and never a four-cube one (a wallrun, above, with jump held too,
   reaches that, and so does feathering, above). It never happens without holding
-  jump while rising, and never from the ground (falling past a ledge, or rising past one with room to
-  hang from it, catches it and hangs instead, below). The walker rises at 5 cells/s to the top,
+  jump while rising, and never from the ground (falling past a ledge, or rising past one the hands can hold
+  with room to hang from it, catches it and hangs instead, below: that takes a new press to climb). One with
+  room on top but no hold in the hands' way, such as a block two cubes high or a slope they can't reach the
+  edge of, is gone up by the same press of jump, held. The walker rises at 5 cells/s to the top,
   then steps across at walking speed to stand just past the edge, ignoring
   input until it stands; one that loses its ledge, or whose hands become
   busy on the way, falls and can't mantle again until it lands. While a
@@ -973,7 +975,8 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   That press, with nothing to push off from (below), pulls up at 5 cells/s for as
   long as it is held; releasing it before the feet reach the ledge
   lowers the walker back to the hang (a peek), and reaching the ledge with
-  room to stand commits to the mantle's step across. With no room on top the
+  room to stand commits to the mantle's step across (on a top that slopes, held by
+  its edge, up or down the slope to where it stands). With no room on top the
   pull only peeks a cube under the ledge, and a ceiling over the walker caps
   it. Ducking lets go, and the hands are free for the next ledge on the way
   down (below); busy hands let go too, and leave the walker spent until it
