@@ -2080,11 +2080,12 @@ function keeps(ctx:Context, roomId:string, who:string):boolean {
 function tendRidables(ctx:Context, roomId:string, scene:Scene) {
   const now = ctx.timestamp.microsSinceUnixEpoch;
   const kept = new Map([...ctx.db.ridable.iter()].filter(r => r.roomId===roomId).map(r => [r.key, r]));
-  const put = (p:{kind:string}, placed:number, key:string, near:() => Cell|undefined) => {
+  // everywhere: also where no chunk of the ground is sent, as by a town with nobody near. One with a spot of its own
+  // is there from when its ground is.
+  const put = (p:{kind:string}, placed:number, key:string, near:() => Cell|undefined, everywhere = false) => {
     const was = kept.get(key);
     if (was && (was.health || !was.until || was.until > now)) return;
-    // By a town there may be nobody near, and no chunk of the ground sent.
-    const by = near(), g = ground(ctx, roomId, true), free = roomFor(ctx, roomId, '', scene.crowd);
+    const by = near(), g = ground(ctx, roomId, everywhere), free = roomFor(ctx, roomId, '', scene.crowd);
     const at = by && placeNear(by, c => !scene.solid(c.x, c.z) && !scene.columns(c.x, c.z) && free(c), g);
     if (!at) return;
     const row = {...freshRidable(key, roomId, p.kind, at), placed, revision:(was?.revision ?? 0) + 1};
@@ -2096,7 +2097,7 @@ function tendRidables(ctx:Context, roomId:string, scene:Scene) {
     if (p.playtest && roomId !== PLAYTEST) return;
     if (!p.by) return put(p, placed, roomId+'/placed/'+placed, () => ({x:p.x!, z:p.z!}));
     for (const {name} of towns!.towns)
-      put(p, placed, roomId+'/placed/'+placed+'/'+name, () => (gates ??= people.byGates(ctx, roomId)).find(g => g.town === name));
+      put(p, placed, roomId+'/placed/'+placed+'/'+name, () => (gates ??= people.byGates(ctx, roomId)).find(g => g.town === name), true);
   });
   let feud:Feud | undefined;
   for (const {key} of [...kept.values()].sort((a, b) => a.key < b.key ? -1 : 1)) {

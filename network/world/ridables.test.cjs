@@ -16,7 +16,7 @@ const steed = {pace: 1.5, seat: 1.4, tall: 2.4, health: 8, rider: 75, skittish: 
 const engine = {pace: 0.5, seat: 1.2, tall: 2.8, health: 40, rider: 5, weapon: 'lobber', braced: true}
 const WINDUP = 900_000n
 require('./fixtures/towns.cjs')(out, pack => {
-  pack.ridables = {kinds: {steed, engine}, placed: [{kind: 'engine', x: 6, z: 0, returns: 20}, {kind: 'steed', x: 0, z: 9}]}
+  pack.ridables = {kinds: {steed, engine}, placed: [{kind: 'engine', x: 6, z: 0, returns: 20}, {kind: 'steed', x: 0, z: 9}, {kind: 'steed', x: 300, z: 0}]}
 }, source => source.replace("  bow: {hand:'two', equipment:'bow'},", "  bow: {hand:'two', equipment:'bow'},\n  lobber: {hand:'two', equipment:'lobber'},")
   .replace("  if (player.equipment === 'bow')", `  if (player.equipment === 'lobber') return {speed:14, range:18, gravity:10, damage:2, kind:'stone', cooldownMicros:2_000_000n, windupMicros:${WINDUP}n, burst:{radius:1.8, damage:1}};\n  if (player.equipment === 'bow')`))
 ts.createProgram(['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'masonry', 'towns', 'ridables'].map(f => out + '/src/' + f + '.ts'),
@@ -100,7 +100,7 @@ const seat = who => db.riding.key.find(key(who))?.on
 const sound = () => { for (const r of db.ridable.iter()) if (r.rider) assert.equal(db.riding.key.find(r.rider)?.on, r.key); for (const s of db.riding.iter()) assert.equal(db.ridable.key.find(s.on)?.rider, s.key) }
 run(0.2)
 assert.equal(ridable(0).kind, 'engine'); assert.equal(ridable(1).kind, 'steed'); assert(Math.hypot(ridable(0).x - 6, ridable(0).z) < 3)
-assert.equal([...db.ridable.iter()].length, 2); run(1); assert.equal([...db.ridable.iter()].length, 2, 'once each')
+assert.equal([...db.ridable.iter()].length, 2); run(1); assert.equal([...db.ridable.iter()].length, 2, 'once each, and none where no ground has been sent yet')
 const seen = c => new Map(api.ridablesInMyRoom(c).map(r => [r.key, r]))
 assert.deepEqual([seen(a).get(ENGINE).refuses, seen(a).get(ENGINE).mine], ['', false])
 
@@ -294,4 +294,12 @@ api.inside.dropNpc(a, n.key); sound(); assert.equal(ridable(0).rider, '', 'gone,
 // ---- Leaving takes nobody's ridable along ----
 put(B, ridable(0).x + 1, ridable(0).z); act(b, 'mountIntent', {ridable: ENGINE}); assert.equal(seat(B), ENGINE)
 api.leave(b); sound(); assert.equal([...db.riding.iter()].length, 0); assert.equal(ridable(0).rider, '')
+
+// ---- One with a spot of its own is there once its ground is: before that, however long, it isn't put anywhere ----
+const FAR = 'alpha/placed/2', {windowFor} = require(out + '/check/survey.js'), under = windowFor({roomId: 'alpha', x: 300, z: 0}).find((_, i, all) => i === (all.length - 1) / 2).key
+const sent = () => !!db.chunk.key.find(under)
+run(2); assert(!sent()); assert.equal(db.ridable.key.find(FAR), undefined, 'no ground, none')
+for (let edge = 32; edge < 300 && !sent(); edge += 32) { put(A, edge - 0.6, 0); for (let i = 0; i < 12; i++) { tick(); step(a, 1000, 0) } }
+assert(sent(), 'somebody comes by'); run(0.5)
+{ const r = db.ridable.key.find(FAR); assert(r && Math.hypot(r.x - 300, r.z) < 16, 'and there it is, by its spot') }
 console.log('ok ridables')
