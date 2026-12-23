@@ -70,10 +70,12 @@ call()
 w.until('the raid is on', 5, () => w.town('ember').raidUntil > 0n, look)
 w.until('the pilot is up and both of the works go along', 120, () => on(pilot) && mine.every(k => db.folk.key.find(k).raid && wardOf({key: k}) === pilot.key), look)
 assert.ok(folk('rider').some(f => f.key === wardOf(at('stable')[0])) || now(at('stable')[0]).raid, 'the one at the stable with a rider')
+// While the party still gathers at the gate they come from wherever in town they were; from there on they keep by.
 const gaps = []; let foe
 w.until('the first stone', 500, () => [...db.projectile.iter()].some(p => db.shotBy.id.find(p.id)?.who === 'npc:' + pilot.key), () => {
-  look(); for (const k of mine) if (body({key: k})) gaps.push(off({key: k}, pilot))
+  look(); if (now(pilot).job !== 'gate') for (const k of mine) if (body({key: k})) gaps.push(off({key: k}, pilot))
 })
+assert.ok(gaps.length > 1000, 'a way of some length: ' + gaps.length)
 gaps.sort((a, b) => a - b)
 const share = d => gaps.filter(g => g <= d).length / gaps.length
 console.log('on the way: nearest', gaps[0].toFixed(1), 'half within', gaps[gaps.length >> 1].toFixed(1), 'farthest', gaps[gaps.length - 1].toFixed(1), 'cells')
