@@ -42,7 +42,7 @@ const out = fs.mkdtempSync(path.join(os.tmpdir(), 'stepdown-'))
   program.emit()
 }
 const game = require('./test-module.cjs')(out), {walk} = game, nav = require(out + '/check/nav.js')
-const {move, held, run: legs, reseat, cellOf, quantize, hanging, clinging, floors, JUMP, DUCK, HOLD, SPRINT, SPENT, HANG, STEPPED, STEP_OFF, HANG_REACH,
+const {move, held, run: legs, reseat, cellOf, quantize, hanging, clinging, dropping, floors, JUMP, DUCK, HOLD, SPRINT, SPENT, HANG, STEPPED, STEP_OFF, HANG_REACH,
   BODY, CROUCH, RADIUS, STEP, STEP_UP, CROUCH_STEP, MANTLE_SPEED, TICK_SECONDS, TICK_MICROS} = walk
 const EDGE = 1 / 1024, BIT = 1 / 64
 
@@ -259,7 +259,7 @@ const hung = {x: quantize(1.5 + RADIUS), z: 0, y: 1, vy: 0, crouch: true, grip: 
   const loose = run(three, hung, repeat(5, [0, 0]))
   assert.deepEqual(end(loose), {...hung, crouch: false}, 'upright')
   const dropped = run(three, end(loose), repeat(20, [0, 0, DUCK]))
-  assert.equal(dropped[1].grip, SPENT, 'the second duck drops')
+  assert.ok(dropping(dropped[1].grip), 'the second duck drops')
   assert.ok(end(dropped).y === 0 && end(dropped).vy === 0 && dropped.every(w => !hanging(w.grip) || w === dropped[0]), 'to the floor')
   for (const [from, act] of [[end(loose), HOLD], [hung, HOLD], [hung, HOLD | DUCK]]) {
     const up = run(three, from, [...repeat(20, [0, 0, act]), [0, 0], [0, 0]])
@@ -268,7 +268,7 @@ const hung = {x: quantize(1.5 + RADIUS), z: 0, y: 1, vy: 0, crouch: true, grip: 
   }
   // Letting go on the way down is fine too, and a quick second duck drops there.
   const quick = run(three, brink, [...off.slice(0, first + 1), [0, 0], ...repeat(20, [0, 0, DUCK])])
-  assert.ok(quick.some(w => w.grip === SPENT) && end(quick).y === 0, 'a second duck, half way down')
+  assert.ok(quick.some(w => dropping(w.grip)) && end(quick).y === 0, 'a second duck, half way down')
   notes.push('ducks into a hang, held by the same duck, jump up, second duck down')
 }
 // Every side, from cubes to open ground too, whichever speed it asks for.

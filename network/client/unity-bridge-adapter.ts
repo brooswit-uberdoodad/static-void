@@ -1624,7 +1624,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       });
     },
     // A tick that may also jump (act 1), crouch (act 2) and hold jump to
-    // mantle (act 4); the input may be still. A server from before jumping
+    // mantle (act 4), and more (stepIntent in index.ts); the input may be still. A server from before jumping
     // has no stepIntent: a moving tick walks instead, and a still one is dropped.
     stepIntent(gameObject: string, sequence: number, mx: number, mz: number, act: number) {
       const session = sessions.get(gameObject); if (!session?.ready?.('movement')) return;

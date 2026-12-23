@@ -22,7 +22,7 @@ const errors = ts.getPreEmitDiagnostics(program)
 assert.equal(errors.length, 0, ts.formatDiagnostics(errors, {getCanonicalFileName: f => f, getCurrentDirectory: () => out, getNewLine: () => '\n'}))
 program.emit()
 const walk = require(out + '/check/walk.js')
-const {move, JUMP, DUCK, HOLD, SPENT, HANG, HANG_REACH, BODY, RADIUS, STEP, STEP_UP, MANTLE_SPEED, hanging, climbing, clinging, quantize, cellOf} = walk
+const {move, JUMP, DUCK, HOLD, SPENT, HANG, HANG_REACH, BODY, RADIUS, STEP, STEP_UP, MANTLE_SPEED, hanging, climbing, clinging, dropping, quantize, cellOf} = walk
 const notes = []
 
 const none = () => false
@@ -146,14 +146,14 @@ const hung = caught.at(-1)
   assert(path.every(w => hanging(w.grip) && w.y + BODY <= 4.2), 'under the roof')
   neverInside(roof, path, 'roof')
 }
-// Ducking drops: down to the floor, spent, no regrab on the way, though jump
-// is held; on the floor it can jump and catch again.
+// Ducking drops: down to the floor, never back on that ledge on the way, though
+// jump is held (the next one down is chain.test.cjs's); on the floor it can jump and catch again.
 {
   const path = run(three, hung, [[0, 0, DUCK], ...repeat(20, [0, 0, HOLD])])
-  assert.equal(path[0].grip, SPENT, 'let go')
+  assert(dropping(path[0].grip), 'let go')
   const landed = path.findIndex(w => w.vy === 0)
   assert(landed > 0 && path[landed].y === 0 && path[landed].grip === 0, 'on the floor: ' + JSON.stringify(path[landed]))
-  assert(path.slice(0, landed).every(w => w.grip === SPENT), 'no regrab while falling')
+  assert(path.slice(0, landed).every(w => dropping(w.grip) || w.grip === 0), 'no regrab while falling')
   // Falling with duck held catches nothing either.
   const ducked = run(three, face, [[0, 0, JUMP], ...repeat(30, [0, 0, DUCK])])
   assert.equal(hangs(ducked), 0, 'falling while ducking catches nothing')
@@ -183,10 +183,10 @@ const hung = caught.at(-1)
   assert.equal(run(platform, end, repeat(30, [0, 0, HOLD])).at(-1).y, 3)
   notes.push('caught in any direction, jumping off an edge too')
 }
-// The three-cube limit holds: hanging from the ledge, a jump press is no new
-// jump, and a four-cube wall from the same floor stays out of reach.
+// Hanging from a ledge with nothing under it, a jump press is no new jump (over a
+// block it is: holdleap.test.cjs), and a four-cube wall stays out of reach.
 {
-  const path = run(three, hung, repeat(10, [0, 0, JUMP]))
+  const path = run(tower(0, x => x >= 2 ? [{lo:2, hi:3}] : []), hung, repeat(10, [0, 0, JUMP]))
   assert(path.every(w => hanging(w.grip) && w.y === 1), 'no jump from a hang')
   const terrace = tower(0, x => x >= 2 ? [{lo:0, hi:4}] : [])
   assert(top(run(terrace, face, [[1000, 0, JUMP | HOLD], ...repeat(40, [1000, 0, HOLD])])) < 2)

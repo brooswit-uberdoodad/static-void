@@ -44,6 +44,11 @@ namespace StaticVoid
         // How fast a small correction fades out on screen, per second.
         private const float Settle = 12f;
         private float pitch;
+        // Degrees the view still has to come round a ledge's corner, and how fast it does.
+        private float cornering;
+        private const float CornerTurn = 450;
+        // Degrees up from level from where a jump off a ledge goes up, whichever way they look.
+        private const float LookUp = 55;
         private float verticalSpeed;
         private float nextNetworkIntent;
         private CharacterController controller;
@@ -72,7 +77,7 @@ namespace StaticVoid
         internal void ResetNetworkInput()
         {
             nextNetworkIntent = 0f;
-            pitch = 0f;
+            pitch = cornering = 0f;
             lean.Reset(transform);
             walking = false;
             seenMotion = -1;
@@ -131,6 +136,10 @@ namespace StaticVoid
             {
                 MoveLocally((transform.forward * input.y + transform.right * input.x).normalized);
             }
+            // The view comes round the corner of a ledge with them, so the same key goes on along it.
+            var round = Mathf.MoveTowards(0, cornering, CornerTurn * Time.deltaTime);
+            cornering -= round;
+            if (round != 0) transform.Rotate(0, round, 0, Space.World);
             // Off while a screen such as the equipment screen uses the mouse.
             if (!look) return;
             transform.Rotate(0, Input.GetAxis("Mouse X") * lookSpeed, 0, Space.World);
@@ -277,8 +286,8 @@ namespace StaticVoid
                 // Hold on every tick jump is held: in the air, into a wall, it mantles.
                 var act = (jumpPressed ? StaticVoidWalk.Jump : 0) | (duck ? StaticVoidWalk.Duck : 0)
                     | (Input.GetKey(jumpKey) ? StaticVoidWalk.Hold : 0);
-                // Off a ledge with the back to it: straight out, not up.
-                if (jumpPressed && StaticVoidWalk.Turned(grip, transform.localEulerAngles.y)) act |= StaticVoidWalk.Away;
+                // Off a ledge the way they look: out, along the wall, or up at it. Up too for whoever looks up.
+                if (jumpPressed && pitch > -LookUp) act |= StaticVoidWalk.Looks(grip, transform.localEulerAngles.y);
                 jumpPressed = false;
                 // Sprint on every tick it is held while moving on foot, and in
                 // the air whatever the other keys ask for: a wallrun goes by it.
@@ -295,6 +304,7 @@ namespace StaticVoid
                     walked = act == 0 && !crouch && vy == 0 && !clinging && moving };
                 int held = grip, ran = wallran;
                 Step(ref x, ref z, ref y, ref vy, ref crouch, ref grip, ref wallran, ref kick, ref ride, ref feathered, ref pace, ref way, sent);
+                cornering += 90 * StaticVoidWalk.Corner(held, grip);
                 Moved(Math.Sqrt((x - previousX) * (x - previousX) + (z - previousZ) * (z - previousZ)));
                 if (session.CanSprint && StaticVoidWalk.Ran(held, grip, crouch, ran, wallran, mx, mz, act)) session.Sprinted();
                 pending.Add(sent);

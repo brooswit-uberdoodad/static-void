@@ -417,24 +417,61 @@ export function hanging(grip:number) { return handsOn(grip) > HANG && handsOn(gr
 // more than STEP_OFF from there, DUCK held or not. Jumping is no part of this.
 export const STEP_OFF = 1;
 export const STEPPED = HANG + 5;
+// Letting go of a ledge. Ducking drops from a hang, and the hands are free to
+// catch the next ledge the walker falls, slides or wallruns past, whether or not
+// that duck is still held; a duck begun in the air passes them all, as ever. They
+// never go back on the ledge just let go: not before they are under it, or it is
+// out of reach. grip is DROPPED + LEFT * n until then: n % 5 is the way to that
+// ledge (as DIRS, 0 once cleared), and n is 5 more while the duck it dropped
+// with is held. A ledge caught with that duck is held on to until a new one:
+// grip has KEPT on top. Busy hands and a ledge that is gone still leave them
+// spent until it lands.
+// A hang gives back all that standing on stable ground does: wallrun and feather
+// time, and the count of leaps.
+export const DROPPED = STEPPED + 1;
+export const KEPT = 2 * LEFT;
+/** Whether one that hangs with this grip holds on whatever duck it has down: the
+ * one it came to the ledge with. */
+export function keeping(grip:number, crouch?:boolean) { return hanging(grip) && (grip >= KEPT || !!crouch && grip < LEFT); }
+/** The act bits that let go of a hang, tick by tick, by a new duck each time. */
+export function letGo(w:{grip?:number, crouch?:boolean}) { const grip = w.grip ?? 0; return hanging(grip) && !keeping(grip, w.crouch) ? DUCK : 0; }
+/** Off a ledge it let go by ducking, which it hasn't cleared or not with that duck still held. */
+export function dropping(grip:number) { return handsOn(grip) === DROPPED; }
+// Going along a ledge (shimmy() below). Hanging still, input along the ledge
+// takes the walker that way at SHIMMY_SPEED, hands HAND either side of its
+// middle, as far as the ledge goes on at that height with room for the body
+// under it: round an outside corner where the same block can be held from its
+// next side, and at an inside one onto the ledge of the wall it comes up to.
+export const SHIMMY_SPEED = 2;
+export const HAND = 0.25;
 // Leaping off what the hands are on. A press of jump (JUMP) while climbing, but
-// for the one the climb began with, or while hanging with the back to the ledge
-// (AWAY) over a solid block right under the one held, lets go and leaps
-// straight out from the face as a walljump does, never along the way the walker
-// was going. It takes no wallrunning, costs none, and the hands are spent until
-// it lands, so they are back on nothing. With no room out there the press is
-// what it was: it climbs on, or pulls up. The same with somebody in the way
-// (STAY). The leap counts among those off walls (Walker.ride), so whoever sees
-// or hears those has it too, NPCs' as well as players'.
+// for the one the climb began with, lets go and leaps straight out from the face
+// as a walljump does, never along the way the walker was going, and the hands are
+// spent until it lands, so they are back on nothing.
+// While hanging, a press is a jump only with something to push off from: a solid
+// block right under the one held (footed() below). Which one goes by where the
+// walker looks, which comes with the press: at the ledge, an ordinary jump
+// straight up; away from it (AWAY), the same leap straight out; along it (PLUS,
+// MINUS), up and along the wall as a leap goes. Hanging from the edge of a thin
+// floor with nothing over or under it there is nothing to push off from, but
+// also nothing ahead: looking at it, the press swings forward under it. After
+// any of these the hands may catch and pull up as in any other jump.
+// None takes or costs wallrun time. With no such block, no room that way or
+// somebody in it (STAY) the press is what it was: it climbs on, or pulls up.
+// So does jump held on from before the catch. The leaps count among those off
+// walls (Walker.ride), so whoever sees or hears those has them too, NPCs' as
+// well as players'.
 /** Set with JUMP by a walker that looks away from the ledge it hangs from. */
 export const AWAY = 64;
-// The sine of how far past looking along a ledge that is: about 14 degrees.
-export const TURNED = 0.25;
-/** Whether somebody looking toward (lx, lz) has the back to DIRS[d], what it
- * hangs from. */
-export function turned(d:number, lx:number, lz:number) {
-  const [dx, dz] = DIRS[d], into = lx * dx + lz * dz;
-  return into < 0 && into * into > TURNED * TURNED * (lx * lx + lz * lz);
+/** Set with JUMP by one that looks along it, toward +x or +z. */
+export const PLUS = 16;
+/** Set with JUMP by one that looks along it, toward -x or -z. */
+export const MINUS = 32;
+/** The act bit for somebody that hangs from a ledge toward DIRS[d] and looks
+ * toward (lx, lz), each of the four a quarter turn wide: 0 at the ledge. */
+export function facing(d:number, lx:number, lz:number) {
+  const [dx, dz] = DIRS[d], into = lx * dx + lz * dz, side = dx ? lz : lx;
+  return Math.abs(side) > Math.abs(into) ? side > 0 ? PLUS : MINUS : into < 0 ? AWAY : 0;
 }
 /** Hands on a wall or a ledge: mantling, climbing or hanging. Feet are where
  * the row says, not reseated on a floor. */
@@ -537,7 +574,7 @@ export const farthest = (s:Sprint) => Math.max(STEP, s.skills ? STEP * sprintTop
 // alone, never a client's). Each is checked like any other step, so nobody
 // passes through at speed what stops a walk.
 const LEG = SPRINT_MAX * TICK_SECONDS;
-export const GLIDE = 32;
+export const GLIDE = 512;
 /** One tick for a character that may sprint. leg is one step of it: move(),
  * on its own or among others, from w with these act bits, step cells far. */
 export function run(w:Walker, mx:number, mz:number, act:number, sprint:Sprint, leg:(w:Walker, act:number, step:number) => Walker):Walker {
@@ -555,8 +592,11 @@ export function run(w:Walker, mx:number, mz:number, act:number, sprint:Sprint, l
   return going ? {...next, ...going} : next;
 }
 
-/** Valid act bits. */
-export function validAct(act:number) { return Number.isInteger(act) && act >= 0 && (act & ~(JUMP | DUCK | HOLD | SPRINT | AWAY)) === 0; }
+/** Valid act bits: it looks one way at most. */
+export function validAct(act:number) {
+  const looks = act & (AWAY | PLUS | MINUS);
+  return Number.isInteger(act) && act >= 0 && (act & ~(JUMP | DUCK | HOLD | SPRINT | AWAY | PLUS | MINUS)) === 0 && (looks & looks - 1) === 0;
+}
 
 // The cells a footprint at (x, z) covers, as axis() counts them.
 function under(x:number, z:number, visit:(k:number, j:number) => void) {
@@ -762,12 +802,13 @@ function toward(columns:Columns, x:number, z:number, f:number, mx:number, mz:num
 
 // The tops a hand can hold in the cell just past the walker's edge toward d,
 // lowest first: the ground or a span's top with HAND_ROOM clear over it in
-// that cell. Heights in the walker's frame.
-function holds(columns:Columns, x:number, z:number, d:number):number[] {
+// that cell. over: so many cells along from there. Heights in the walker's frame.
+function holds(columns:Columns, x:number, z:number, d:number, over = 0):number[] {
   const [dx, dz] = DIRS[d];
-  const k = dx ? cellOf(x + dx * (RADIUS + 2 * EDGE)) : cellOf(x);
-  const j = dz ? cellOf(z + dz * (RADIUS + 2 * EDGE)) : cellOf(z);
+  let k = dx ? cellOf(x + dx * (RADIUS + 2 * EDGE)) : cellOf(x);
+  let j = dz ? cellOf(z + dz * (RADIUS + 2 * EDGE)) : cellOf(z);
   if (k === cellOf(x) && j === cellOf(z)) return [];
+  if (dx) j += over; else k += over;
   const lx = dx ? k - dx * 0.5 : x, lz = dz ? j - dz * 0.5 : z;
   const centre = columns(cellOf(x), cellOf(z)), col = columns(k, j);
   const shift = centre ? 0 : col ? -col.base : 0;
@@ -790,17 +831,43 @@ function holding(columns:Columns, x:number, z:number, y:number, d:number) {
   return holds(columns, x, z, d).find(t => t > y && t <= y + HANG_REACH && hangs(columns, x, z, t));
 }
 
+// The same for one that already hangs, and may be on its way round the end of
+// the ledge: also in a cell its side is still beside. over: how many along. Of
+// several over each other: the one its hands are on, on the way up the first with
+// room to stand on, or without any the highest in reach, hand over hand.
+function gripped(columns:Columns, x:number, z:number, y:number, d:number, solid:Solid):{t:number, over:number} | undefined {
+  const at = DIRS[d][0] ? z : x, here = cellOf(at);
+  for (const over of [0, cellOf(at - RADIUS - 2 * EDGE) - here, cellOf(at + RADIUS + 2 * EDGE) - here]) {
+    const near = holds(columns, x, z, d, over).filter(t => t > y && t <= y + HANG_REACH && hangs(columns, x, z, t));
+    if (!near.length) continue;
+    const top = near[near.length - 1];
+    if (near.length === 1 || top - HANG_REACH - y >= -EDGE) return {t:top, over};
+    const stand = ledge(columns, x, z, y, d, y, solid)?.t;
+    return {t:stand !== undefined && near.includes(stand) ? stand : top, over};
+  }
+  return undefined;
+}
+
 // A ledge caught falling from feet at `from` to `to`: a hold the hands pass,
-// toward the way the walker pushes first, then any way it touches.
-function caught(columns:Columns, x:number, z:number, from:number, to:number, mx:number, mz:number) {
+// toward the way the walker pushes first, then any way it touches. left: the way
+// to the ledge it let go, which it hasn't cleared: only one lower than that then.
+function caught(columns:Columns, x:number, z:number, from:number, to:number, mx:number, mz:number, left = 0) {
   const order = [mx > 0 ? 1 : mx < 0 ? 2 : 0, mz > 0 ? 3 : mz < 0 ? 4 : 0, 1, 2, 3, 4];
+  const under = left ? Math.max(...holds(columns, x, z, left).filter(t => t <= from + HANG_REACH)) : Infinity;
   for (const d of order) {
     if (!d) continue;
-    const t = holds(columns, x, z, d).reverse().find(t => t <= from + HANG_REACH && t >= to + HANG_REACH && hangs(columns, x, z, t));
+    const t = holds(columns, x, z, d).reverse().find(t => t <= from + HANG_REACH && t >= to + HANG_REACH && t < under && hangs(columns, x, z, t));
     if (t !== undefined) return {d, t};
   }
   return undefined;
 }
+
+// Whether the ledge toward d that the hands let go is behind a walker that fell
+// from feet at from to feet at to: they went past one, or none is under them in reach.
+const cleared = (columns:Columns, x:number, z:number, from:number, to:number, d:number) => {
+  const all = holds(columns, x, z, d);
+  return all.some(t => t <= from + HANG_REACH && t > to + HANG_REACH) || !all.some(t => t > to && t <= to + HANG_REACH);
+};
 
 // A walker that ducked off an edge, no longer held at (x, z) with feet at y:
 // back against that edge and down into a hang from it, at the speed a pull is
@@ -840,12 +907,14 @@ function tread(columns:Columns, x:number, z:number, y:number, mx:number, mz:numb
 
 // One tick hanging toward d: ducking (but for the duck it began with, held
 // since: began) or busy hands let go; holding jump pulls up, onto the ledge once the feet
-// reach it if there is room to stand there; otherwise down to the hang.
-function hang(columns:Columns, x:number, z:number, y:number, d:number, act:number, solid:Solid, crouch:boolean, hands:boolean, began:boolean):Walker {
+// reach it if there is room to stand there; otherwise down to the hang, and
+// along it as (mx, mz) asks.
+function hang(columns:Columns, x:number, z:number, y:number, d:number, mx:number, mz:number, act:number, solid:Solid, crouch:boolean, hands:boolean, began:boolean):Walker {
   if (crouch && !(act & DUCK) && !around(columns, x, z, y, BODY).hit) crouch = false;
-  const t = hands && (began || !(act & DUCK)) ? holding(columns, x, z, y, d) : undefined;
+  const t = hands ? gripped(columns, x, z, y, d, solid)?.t : undefined;
   if (t === undefined) return {x, z, y, vy:-1 / GRID, crouch, grip:SPENT};
-  const grip = HANG + d + (crouch && !(began && act & DUCK) ? LEFT : 0);
+  if (act & DUCK && !began) return {x, z, y, vy:-1 / GRID, crouch, grip:DROPPED + LEFT * (5 + d)};
+  const extra = began && act & DUCK ? crouch ? 0 : KEPT : crouch ? LEFT : 0, grip = HANG + d + extra;
   if (act & HOLD) {
     const clear = ledge(columns, x, z, y, d, t - 1 / GRID, solid)?.t === t;
     let cap = clear ? t : quantize(t - 1);
@@ -857,7 +926,52 @@ function hang(columns:Columns, x:number, z:number, y:number, d:number, act:numbe
   }
   const rest = quantize(t - HANG_REACH);
   const f = y <= rest ? y : Math.max(rest, quantize(y - MANTLE_SPEED * TICK_SECONDS));
+  if (f === y) {
+    const next = shimmy(columns, x, z, y, d, mx, mz, solid);
+    if (next) return {x:next.x, z:next.z, y:next.y, vy:0, crouch, grip:HANG + next.d + extra};
+  }
   return {x, z, y:f, vy:f < y ? -MANTLE_SPEED : 0, crouch, grip};
+}
+
+// Whether a walker could hang at (x, z), feet at y, by the ledge toward d, so
+// many cells along, that is as high as its hands.
+function hangable(columns:Columns, x:number, z:number, y:number, d:number, over:number, solid:Solid) {
+  let blocked = false;
+  under(x, z, (k, j) => { if (solid(k, j)) blocked = true; });
+  const t = holds(columns, x, z, d, over).find(t => Math.abs(t - HANG_REACH - y) <= EDGE);
+  return !blocked && t !== undefined && hangs(columns, x, z, t);
+}
+
+// One tick along the ledge toward d that a walker at (x, z) hangs from, feet at
+// y, and round its corners: where it is then, and the way to the ledge it holds
+// there. undefined: it stays.
+function shimmy(columns:Columns, x:number, z:number, y:number, d:number, mx:number, mz:number, solid:Solid):{x:number, z:number, y:number, d:number} | undefined {
+  const [dx, dz] = DIRS[d], into = Math.abs(mx * dx + mz * dz), side = dx ? mz : mx;
+  // Looking a little askew at the wall it pushes into, it stays.
+  if (Math.abs(side) * 2 <= into) return undefined;
+  const held = gripped(columns, x, z, y, d, solid);
+  if (!held) return undefined;
+  const s = side > 0 ? 1 : -1, at = dx ? z : x, here = cellOf(at);
+  const far = Math.abs(side) * SHIMMY_SPEED * TICK_SECONDS / Math.max(Math.sqrt(mx * mx + mz * mz), INPUT_SCALE);
+  const shut = (k:number, j:number) => solid(k, j) || obstructs(columns, x, z, y, HANG_REACH, k, j);
+  let to = axis(at, dx ? x : z, s * far, dx ? (a, c) => shut(c, a) : shut);
+  // The ways along: ahead and back, as DIRS.
+  const ahead = dx ? s > 0 ? 3 : 4 : s > 0 ? 1 : 2, back = ahead % 2 ? ahead + 1 : ahead - 1;
+  const place = (v:number, out = 0) => ({x:dx ? quantize(x + dx * out) : quantize(v), z:dz ? quantize(z + dz * out) : quantize(v)});
+  const feet = (p:Point) => reframe(columns, x, z, p.x, p.z, y);
+  const could = (p:Point, d:number, over:number) => hangable(columns, p.x, p.z, feet(p), d, over, solid);
+  let next = d;
+  const lead = cellOf(to + s * HAND);
+  if (s * (here + held.over - lead) <= 0 && !could({x, z}, d, lead - here)) {
+    // The ledge ends here. Round its corner, if the hands can go on along the next side of what they hold.
+    const end = here + held.over + s * 0.5, corner = end + s * RADIUS;
+    if (could(place(corner), back, dx || dz) && could(place(corner, RADIUS + HAND), back, 0)) {
+      if (s * (to - corner) >= -EDGE) { to = corner; next = back; }
+    } else to = s > 0 ? Math.max(at, Math.min(to, end - HAND)) : Math.min(at, Math.max(to, end + HAND));
+  } else if (Math.abs(side) > into && s * (to - at) < far - 2 * EDGE && could(place(to), ahead, 0)) next = ahead;
+  const p = place(to), f = feet(p);
+  if (next === d && p.x === x && p.z === z || !gripped(columns, p.x, p.z, f, next, solid)) return undefined;
+  return {x:p.x, z:p.z, y:f, d:next};
 }
 
 // One tick on a tagged face toward d: hang from a ledge in reach of the
@@ -867,7 +981,7 @@ function hang(columns:Columns, x:number, z:number, y:number, d:number, act:numbe
 function clamber(columns:Columns, x:number, z:number, y:number, d:number, solid:Solid, crouch:boolean):Walker {
   const top = surface(columns, x, z, y, BODY, d);
   if (top === undefined) return {x, z, y, vy:-1 / GRID, crouch, grip:SPENT};
-  if (holding(columns, x, z, y, d) !== undefined) return hang(columns, x, z, y, d, HOLD, solid, crouch, true, false);
+  if (holding(columns, x, z, y, d) !== undefined) return hang(columns, x, z, y, d, 0, 0, HOLD, solid, crouch, true, false);
   const up = ledge(columns, x, z, y, d, y, solid);
   if (up) {
     const f = Math.min(up.t, quantize(y + MANTLE_SPEED * TICK_SECONDS));
@@ -990,10 +1104,10 @@ function graceOf(kick = 0) {
 }
 /** An act bit of bodies.ts alone, never a client's: somebody is in the way of
  * a leap out, so there is none, or it hangs in the air. */
-export const STAY = 16;
+export const STAY = 256;
 /** The other one: somebody else's body holds this one up or down, so it isn't
  * free in the air, and may be crouched there as on the ground. */
-export const LOW = 128;
+export const LOW = 1024;
 
 /** The kick that sends a body at (x, z), feet at y and h tall, straight out
  * from the wall or face toward DIRS[d] beside it, or 0 with no room for a tick
@@ -1072,6 +1186,8 @@ export function move(w:Walker, mx:number, mz:number, act:number, solid:Solid, co
   if (act & GLIDE) return glide(w, mx, mz, act, solid, columns, hands, sprint, slopes);
   const ran = {used:w.wallran ?? 0, kick:0, wall:0, leaps:rideOf(w).leaps, feathered:w.feathered ?? 0};
   const {wallran:_, ...next} = upright(tick(w, mx, mz, act, solid, columns, hands, sprint, slopes, wallrun, feather, ran), act, columns);
+  // Hanging gives back what the ground does.
+  if (hanging(next.grip ?? 0)) ran.used = ran.leaps = ran.feathered = 0;
   if (ran.used > 0) (next as Walker).wallran = ran.used;
   if (ran.feathered > 0) next.feathered = ran.feathered;
   if (ran.kick > 0) next.kick = ran.kick;
@@ -1107,20 +1223,52 @@ function springs(columns:Columns, x:number, z:number, y:number, crouch:boolean, 
   return act & STAY ? 0 : pushOff(columns, x, z, y, heightOf({crouch:crouch && around(columns, x, z, y, BODY).hit}), d, solid, slopes, leap);
 }
 
-// Whether what a walker hanging toward d holds stands on something: a block, or
-// the ground, right under the cube of it that its hands are on.
-function footed(columns:Columns, x:number, z:number, y:number, d:number) {
-  const t = holding(columns, x, z, y, d);
-  if (t === undefined) return false;
-  const [dx, dz] = DIRS[d];
-  const k = dx ? cellOf(x + dx * (RADIUS + 2 * EDGE)) : cellOf(x), j = dz ? cellOf(z + dz * (RADIUS + 2 * EDGE)) : cellOf(z);
-  const lx = dx ? k - dx * 0.5 : x, lz = dz ? j - dz * 0.5 : z;
+// What a walker hanging toward d, feet at y, has its hands on: how high it is
+// (t), whether it stands on something, a block or the ground right under the cube
+// of it that they hold (footed), and how high its underside is where there is
+// nothing for a cube over or under it either (open), as at the edge of a floor.
+function handhold(columns:Columns, x:number, z:number, y:number, d:number, solid:Solid):{t:number, footed:boolean, open?:number} | undefined {
+  const held = gripped(columns, x, z, y, d, solid);
+  if (!held) return undefined;
+  const {t, over} = held, [dx, dz] = DIRS[d];
+  const k = dx ? cellOf(x + dx * (RADIUS + 2 * EDGE)) : cellOf(x) + over, j = dz ? cellOf(z + dz * (RADIUS + 2 * EDGE)) : cellOf(z) + over;
+  const lx = dx ? k - dx * 0.5 : clamp(x, k - 0.5, k + 0.5), lz = dz ? j - dz * 0.5 : clamp(z, j - 0.5, j + 0.5);
   const centre = columns(cellOf(x), cellOf(z)), col = columns(k, j);
-  if (!col) return false;
+  if (!col) return {t, footed:false};
   const shift = centre ? 0 : -col.base;
-  let under = t - 1;
-  for (const s of col.spans) if (quantize(topOf(s, lx, lz) + shift) === t) under = Math.max(under, s.lo + shift);
-  return col.base + shift >= under || col.spans.some(s => s.lo + shift < under && topOf(s, lx, lz) + shift >= under);
+  let under = t - 1, lo = -Infinity;
+  for (const s of col.spans) if (quantize(topOf(s, lx, lz) + shift) === t) { under = Math.max(under, s.lo + shift); lo = Math.max(lo, s.lo + shift); }
+  if (col.base + shift >= under || col.spans.some(s => s.lo + shift < under && topOf(s, lx, lz) + shift >= under)) return {t, footed:true};
+  const clear = col.base + shift < lo - 1 && !col.spans.some(s => s.lo + shift < t + 1 && topOf(s, lx, lz) + shift > lo - 1 && quantize(topOf(s, lx, lz) + shift) !== t);
+  return {t, footed:false, open:clear ? lo : undefined};
+}
+
+// What a press of jump does for a walker hanging toward d, looking as act says:
+// the speed up and the kick it leaves with, and the feet it leaves from.
+// undefined: no jump from there.
+function hangLeap(columns:Columns, x:number, z:number, y:number, crouch:boolean, d:number, act:number, solid:Solid, slopes:Slopes | undefined,
+    leap:Walljump = LEAP):{y:number, vy:number, kick:number} | undefined {
+  const on = handhold(columns, x, z, y, d, solid), away = d % 2 ? d + 1 : d - 1;
+  if (!on) return undefined;
+  // Under the ledge at once, so that it isn't what the hands catch first.
+  const low = y - 1 / GRID;
+  if (!on.footed) {
+    if (act & (AWAY | PLUS | MINUS | STAY) || on.open === undefined) return undefined;
+    // Forward under a thin floor: down as far as that takes, at most a step.
+    const f = Math.min(low, Math.floor((on.open - BODY) * GRID) / GRID);
+    const kick = y - f <= STEP_UP && !overlaps(columns, x, z, f, BODY) ? pushOff(columns, x, z, f, BODY, away, solid, slopes, leap) : 0;
+    return kick ? {y:f, vy:-1 / GRID, kick} : undefined;
+  }
+  if (act & AWAY) {
+    const kick = springs(columns, x, z, y, crouch, d, act, solid, slopes, leap);
+    return kick ? {y:low, vy:-1 / GRID, kick} : undefined;
+  }
+  // Up, or up and along: only with room over the head to start with.
+  const h = heightOf({crouch:crouch && around(columns, x, z, y, BODY).hit}), up = act & (PLUS | MINUS) ? leap.up : JUMP_SPEED;
+  if (quantize(y + (up - GRAVITY * TICK_SECONDS) * TICK_SECONDS) + h > around(columns, x, z, y, h).ceiling) return undefined;
+  if (!(act & (PLUS | MINUS))) return {y, vy:up, kick:0};
+  const kick = springs(columns, x, z, y, crouch, (DIRS[d][0] ? 3 : 1) + (act & PLUS ? 1 : 0), act, solid, slopes, leap);
+  return kick ? {y, vy:up, kick} : undefined;
 }
 
 // move() itself. ran: the wallrun and feather ticks used and the leaps made,
@@ -1136,18 +1284,25 @@ function tick(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:C
   if (held) {
     const hung = hanging(grip), d = handsOn(grip) - (hung ? HANG : CLIMB);
     // Ducking lets go, but for the duck a hang began with; so does a face that is gone.
-    const began = hung && crouch && grip < LEFT;
+    const began = keeping(grip, crouch);
     const holds = hands && (!(act & DUCK) || began) && (hung || surface(columns, x, z, y, BODY, d) !== undefined);
-    kick = holds && act & JUMP && (!hung || act & AWAY && footed(columns, x, z, y, d)) ? springs(columns, x, z, y, crouch, d, act, solid, slopes, wallrun?.jump) : 0;
-    if (!kick) {
-      if (hung) return hang(columns, x, z, y, d, act, solid, crouch, hands, began);
+    const gone = holds && act & JUMP && hung ? hangLeap(columns, x, z, y, crouch, d, act, solid, slopes, wallrun?.jump) : undefined;
+    kick = gone ? gone.kick : holds && act & JUMP && !hung ? springs(columns, x, z, y, crouch, d, act, solid, slopes, wallrun?.jump) : 0;
+    if (!gone && !kick) {
+      if (hung) return hang(columns, x, z, y, d, mx, mz, act, solid, crouch, hands, began);
       // Still climbing: jump held, pushing toward the face.
       if (holds && act & HOLD && mx * DIRS[d][0] + mz * DIRS[d][1] > 0) return clamber(columns, x, z, y, d, solid, crouch);
       const left = !holds || act & HOLD ? 0 : grip < LEFT ? LOOSE : Math.floor(grip / LEFT) - 1;
       return left > 0 ? {x, z, y, vy:0, crouch, grip:CLIMB + d + LEFT * left} : {x, z, y, vy:-1 / GRID, crouch, grip:SPENT};
     }
-    vy = -1 / GRID; grip = SPENT; ran.leaps++;
+    vy = gone ? gone.vy : -1 / GRID; grip = gone ? 0 : SPENT;
+    if (gone) y = gone.y;
+    if (kick) ran.leaps++;
   }
+  // Letting go of the duck it dropped from a ledge with, or landed since.
+  const dropped = dropping(grip);
+  if (dropped && !(act & DUCK) && grip >= DROPPED + 5 * LEFT) grip -= 5 * LEFT;
+  const left = dropped ? Math.floor(grip / LEFT) % 5 : 0;
   if (grip >= 1 && grip <= 4) {
     const [dx, dz] = DIRS[grip];
     if (!hands) return {x, z, y, vy:-1 / GRID, crouch, grip:SPENT};
@@ -1210,7 +1365,7 @@ function tick(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:C
     const stopped = (v:number, to:number) => Math.abs(v - to) > 2 * EDGE;
     const d = mx !== 0 && stopped(next.x, x + mx * scale) ? (mx > 0 ? 1 : 2)
       : mz !== 0 && stopped(next.z, z + mz * scale) ? (mz > 0 ? 3 : 4) : 0;
-    if (d && (grip === 0 || stepped) && (act & HOLD) && !(act & DUCK) && !crouch && hands) {
+    if (d && !held && (grip === 0 || stepped || dropped && !left) && (act & HOLD) && !(act & DUCK) && !crouch && hands) {
       const from = reframe(columns, x, z, next.x, next.z, y);
       if (surface(columns, next.x, next.z, from, BODY, d) !== undefined) return clamber(columns, next.x, next.z, from, d, solid, crouch);
       const up = ledge(columns, next.x, next.z, reframe(columns, x, z, next.x, next.z, y), d, reframe(columns, x, z, next.x, next.z, y) + STEP_UP, solid);
@@ -1248,14 +1403,19 @@ function tick(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:C
   if (vy > 0 && f + h > near.ceiling) { f = Math.max(y, Math.floor((near.ceiling - h) * GRID) / GRID); vy = -1 / 4096; }
   else if (vy <= 0) {
     // Falling past a ledge in reach: catch it and hang.
-    const c = grip === 0 && hands && !crouch && !(act & DUCK) ? caught(columns, x, z, y, f, mx, mz) : undefined;
-    if (c) return {x, z, y:quantize(c.t - HANG_REACH), vy:0, crouch, grip:HANG + c.d};
+    const c = (dropped || grip === 0 && !(act & DUCK)) && hands && !crouch ? caught(columns, x, z, y, f, mx, mz, left) : undefined;
+    if (c) return {x, z, y:quantize(c.t - HANG_REACH), vy:0, crouch, grip:HANG + c.d + (act & DUCK ? KEPT : 0)};
     if (f <= near.floor) {
       f = near.floor; vy = 0; grip = 0;
       if (!slopes || !downhill(slopes, columns, solid, cellOf(x), cellOf(z))) { ran.used = 0; ran.leaps = 0; ran.feathered = 0; }
     }
   }
   if (vy !== 0) { ran.kick = kick; ran.wall = wall; }
+  if (dropped && vy !== 0) {
+    // The ledge it let go is behind it once its hands are under it, or it is out of reach.
+    if (left && cleared(columns, x, z, y, f, left)) grip -= left * LEFT;
+    if (grip === DROPPED) grip = 0;
+  }
   return {x, z, y:f, vy, crouch, grip};
 }
 // Hold until loaded. A solid footprint reaches at most `reach` cells from its

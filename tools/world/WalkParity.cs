@@ -167,9 +167,9 @@ static class WalkParity
                     }
                     break;
                 }
-                case "turned":
+                case "looks":
                     looks++;
-                    if (StaticVoidWalk.Turned(int.Parse(part[1]), Number(part[2])) != (part[3] == "1") && failures++ < 5) Console.WriteLine("FAIL turned " + line);
+                    if (StaticVoidWalk.Looks(int.Parse(part[1]), Number(part[2])) != int.Parse(part[3]) && failures++ < 5) Console.WriteLine("FAIL looks " + line);
                     break;
                 case "tall": tall = Number(part[1]); break;
                 case "o":

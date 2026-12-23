@@ -45,7 +45,7 @@ const out = fs.mkdtempSync(path.join(os.tmpdir(), 'holdleap-'))
   program.emit()
 }
 const game = require('./test-module.cjs')(out), {walk} = game, bodies = require(out + '/check/bodies.js')
-const {move, quantize, cellOf, climbing, hanging, clinging, leaping, turned, validAct, JUMP, DUCK, HOLD, SPRINT, STAY, AWAY, SPENT, CLIMB, HANG, HANG_REACH, LOOSE, LEAP,
+const {move, quantize, cellOf, climbing, hanging, clinging, dropping, leaping, facing, validAct, JUMP, DUCK, HOLD, SPRINT, STAY, AWAY, PLUS, MINUS, SPENT, CLIMB, HANG, HANG_REACH, LOOSE, LEAP,
   LEFT, BODY, CROUCH, RADIUS, STEP, STEP_UP, GRAVITY, TICK_SECONDS, TICK_MICROS} = walk
 const EDGE = 1 / 1024, FULL = 1000, DIRS = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]], says = w => JSON.stringify(w)
 
@@ -111,7 +111,7 @@ const along = (d, a, b) => Math.abs(DIRS[d][0] ? b.z - a.z : b.x - a.x)
 function leapt(track, i, d, {out = LEAP.out, push = LEAP.push, before = 0} = {}) {
   const was = track[i], first = track[i + 1], step = quantize(out * TICK_SECONDS)
   assert.ok(clinging(was.grip), 'held on until then ' + says(was))
-  assert.deepEqual([first.grip, leaping(first.kick ?? 0), leapsOf(first)], [SPENT, other(d), before + 1], 'lets go in a leap ' + says(first))
+  assert.deepEqual([first.grip, leaping(first.kick ?? 0), leapsOf(first)], [climbing(was.grip) ? SPENT : 0, other(d), before + 1], 'lets go in a leap ' + says(first))
   assert.ok(first.vy < 0 && first.y <= was.y, 'no higher for it')
   for (let n = 1; n <= push; n++) {
     const a = track[i + n - 1], b = track[i + n]
@@ -195,17 +195,26 @@ const tall = d => toward(d, [{lo: 0, hi: 7, climb: FACES}])
     for (const wall of [whole, stacked, deep]) for (const way of [[0, 0], into(other(d)), into(d)]) {
       const track = run(wall(d), hung(d), [[0, 0, 0], [way[0], way[1], JUMP | HOLD | AWAY], ...repeat(20, [0, 0, HOLD])])
       leapt(track, 1, d)
-      assert.ok(track.slice(2).every(w => !clinging(w.grip)), 'and holds on to nothing again')
+      assert.ok(track.slice(2).every(w => !hanging(w.grip)), 'and is out of its reach')
     }
-    // Looking at the ledge, or with nothing under what it holds: up, as ever.
-    for (const [wall, bits] of [[whole, 0], [stacked, 0], [shelf, AWAY], [gap, AWAY]]) {
+    // Looking at it: an ordinary jump straight up, which lands on it with jump held as any does.
+    for (const wall of [whole, stacked, deep]) {
+      const track = run(wall(d), hung(d), [[0, 0, 0], [0, 0, JUMP | HOLD], ...repeat(7, [0, 0, HOLD])]), jump = run(cubes(() => []), {x: 0, z: 0}, [[0, 0, JUMP], ...repeat(7, [0, 0, 0])])
+      jump.slice(1).forEach((w, i) => assert.ok(Math.abs(track[i + 2].y - 2 - w.y) < 1 / 1024 && track[i + 2].vy === w.vy && !track[i + 2].grip, 'as from the ground ' + says(track[i + 2])))
+      assert.ok(track.every(w => !leapsOf(w) && w.x === track[0].x && w.z === track[0].z))
+      const on = run(wall(d), end(track), repeat(30, into(d, HOLD))); assert.ok(end(on).y === high && !end(on).grip, 'and up onto it ' + says(end(on)))
+      // With nothing asked for it comes down on the same ledge, no higher and no lower.
+      const back = run(wall(d), hung(d), [[0, 0, JUMP], ...repeat(20, [0, 0, 0])]); assert.deepEqual([end(back).grip, end(back).y], [HANG + d, high - HANG_REACH])
+    }
+    // With nothing under what it holds: a pull up, as ever.
+    for (const [wall, bits] of [[shelf, AWAY], [gap, AWAY], [gap, 0], [shelf, PLUS], [gap, MINUS]]) {
       const track = run(wall(d), hung(d), [[0, 0, 0], [0, 0, JUMP | HOLD | bits], ...repeat(20, [0, 0, HOLD])])
       assert.ok(track.every(w => !leapsOf(w)) && end(track).y === high && end(track).grip === 0, 'pulls up ' + says(end(track)))
     }
     // Ducking drops, looking away or not, and so does something in hand.
     for (const bits of [DUCK, DUCK | JUMP | HOLD | AWAY]) {
       const track = run(whole(d), hung(d), [[0, 0, bits], ...repeat(3, [0, 0, 0])])
-      assert.ok(track[1].grip === SPENT && track.every(w => !leapsOf(w)), 'drops')
+      assert.ok(dropping(track[1].grip) && track.every(w => !leapsOf(w)), 'drops')
     }
     assert.ok(!leapsOf(run(whole(d), hung(d), [[0, 0, JUMP | HOLD | AWAY]], {hands: false})[1]))
   }
@@ -221,15 +230,17 @@ const tall = d => toward(d, [{lo: 0, hi: 7, climb: FACES}])
   assert.ok(near.every(w => !leapsOf(w)) && end(near).y === high, 'no room: up ' + says(end(near)))
   const held = run(whole(1), hung(1), [[0, 0, JUMP | HOLD | AWAY], ...repeat(20, [0, 0, HOLD])], {others: [{key: 'b', x: 0.5 - RADIUS - 0.75, z: 0, y: 2, height: BODY}]})
   assert.ok(held.every(w => !leapsOf(w)) && end(held).y === high, 'somebody in the way: up ' + says(end(held)))
-  // Which way it looks: past looking along the ledge.
+  // Which way it looks: a quarter of the way round each.
   for (let d = 1; d <= 4; d++) for (let deg = 0; deg < 360; deg += 5) {
-    const a = deg * Math.PI / 180, x = Math.sin(a), z = Math.cos(a), at = x * DIRS[d][0] + z * DIRS[d][1]
-    assert.equal(turned(d, x * 3, z * 3), at < -0.25, d + ' at ' + deg)
-    cases.push(['turned', HANG + d, deg, at < -0.25 ? 1 : 0].join(' '))
+    if (deg % 90 === 45) continue
+    const a = deg * Math.PI / 180, x = Math.sin(a), z = Math.cos(a), at = x * DIRS[d][0] + z * DIRS[d][1], side = DIRS[d][0] ? z : x
+    const bits = at > Math.SQRT1_2 ? 0 : at < -Math.SQRT1_2 ? AWAY : side > 0 ? PLUS : MINUS
+    assert.equal(facing(d, x * 3, z * 3), bits, d + ' at ' + deg)
+    cases.push(['looks', HANG + d, deg, bits].join(' '))
   }
-  cases.push('turned ' + (CLIMB + 1) + ' 270 0')
-  assert.ok(!turned(1, 0, 0) && validAct(AWAY | JUMP | HOLD) && !validAct(STAY) && !validAct(128) && !validAct(32))
-  notes.push('hanging: out with the back turned over a block, else up')
+  cases.push('looks ' + (CLIMB + 1) + ' 270 0')
+  assert.ok(!facing(1, 0, 0) && [AWAY, PLUS, MINUS].every(b => validAct(b | JUMP | HOLD)) && !validAct(STAY) && !validAct(128) && !validAct(PLUS | MINUS) && !validAct(AWAY | PLUS))
+  notes.push('hanging: over a block out with the back turned and up looking at it, else a pull')
 }
 // 5. Wallrunning's: none used, and a game's own leap.
 {

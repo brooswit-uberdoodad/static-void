@@ -333,7 +333,13 @@ const offs = track => track.flatMap((w, i) => i && rideOf(w).leaps > rideOf(trac
   const fast = [], by = one.in(g), ask = lands => (findPath(g, from, [to], {leaps: {by: {...by, lands: v => { fast.push(v); return lands(v) }}, trials: new leaps.Trials(300)}, greed: 1}) ?? []).filter(l => /^leap/.test(l.move))
   assert.equal(ask(() => 0).length, 1, 'over it where that is nothing to them')
   assert.ok(Math.max(...fast) > 10 && Math.max(...fast) < 25, 'told how fast they come down: ' + Math.max(...fast))
-  assert.equal(ask(v => v > 10 ? 40 : 0).length, 0, 'round it where it hurts'); assert.equal(ask(v => v > 10 ? Infinity : 0).length, 0, 'and where it would be the end of them')
+  // Round it where it hurts, and where it would be the end of them; or by their hands, out from the edge and up over the other.
+  for (const much of [40, Infinity]) {
+    const lands = v => v > 10 ? much : 0, way = findPath(g, from, [to], {leaps: {by: {...by, lands}, trials: new leaps.Trials(300)}, greed: 1})
+    assert.ok(way.filter(l => /^leap/.test(l.move)).every(l => /hands/.test(l.move)), 'not straight over it: ' + JSON.stringify(way))
+    const {track} = arrives(g, one, from, to, way, 'softly')
+    assert.ok(track.every((w, i) => !i || w.vy < 0 || w.grip || track[i - 1].vy >= -10), 'nobody comes down hard')
+  }
   notes.push('a hard landing counts, at ' + Math.max(...fast).toFixed(1) + ' cells a second')
 }
 // ---- 10. With jump held to come down slower ----
