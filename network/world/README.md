@@ -494,7 +494,9 @@ An AI on its way goes round whoever is there, to the right when either side woul
 (`manners.ts skirt`). Where two of a town's people can't pass, in a doorway or on a
 stair or ladder, one of them goes back to the nearest place off the other's way and
 lets them by (`townsfolk.ts heldUp`, `letsBy`), never to a place behind the other; and
-if going there gets them nowhere for two seconds, the other makes way. One held up for longer looks for another way,
+if going there gets them nowhere for two seconds, the other makes way. A row of people has a way round each of them by the next one's place:
+after four such on one way (`ROUNDS`), whoever of it stands on their way is asked to make way too, and that
+they set out once more counts for nothing. One held up for longer looks for another way,
 through another door too, or leaves that work for some other for a while: a worker who
 can't get to the stores with a full load builds meanwhile.
 
@@ -514,7 +516,9 @@ the dead and old overlaps. `towns-doorway.test.cjs` is the crowded doorway: load
 people out past somebody standing in half the door, the whole door stood in, a second
 door, a soldier whose foe stands in it, two who meet over one step of a narrow
 stair, and three at the head of it. `towns-blocked.test.cjs` is what nobody can get to: works, a foe, a stop
-on the round. `towns-rest.test.cjs` is a gate whose last
+on the round. `towns-row.test.cjs`
+is people shoulder to shoulder across a gate and a door: their own let a worker by, strangers have
+them go round or leave that work. `towns-rest.test.cjs` is a gate whose last
 blocks wait for two at rest who lean over their place: they step back
 (`townsfolk.ts rest`), and it is finished.
 
