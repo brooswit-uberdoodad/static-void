@@ -331,8 +331,7 @@ chunks loaded around the room's players.
   `rush`; view `sprint_rules` gives every client the speed (the one it starts
   at, where it builds up) and the recovery, or no row in a game without the
   hook, where act 8 walks. `sprint_skills` adds the player's three skills and
-  `turnRate` where it builds up, and `my_sprint` a player's own speed and way,
-  and those of their last tick on their feet (the ground slide below). A
+  `turnRate` where it builds up, and `my_sprint` a player's own speed and way. A
   client from before those two predicts one speed and is corrected; a server
   from before them gives one speed. `sprint.test.cjs` and `rush.test.cjs` cover
   it, and `WalkParity` runs their cases through `StaticVoidWalk` and
@@ -926,9 +925,11 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   that is lost on it, and at an edge they let themselves down into the hang with
   free hands, or go off it. Still held from the air, crouch only crouches. It is
   the same tick for players, NPCs and the client's prediction (`run`). Its speed
-  and way are kept as a sprint's are, in `rush` and `my_sprint`, and so are those
-  of the last tick on their feet, as `speed` and `course` there: whoever walks or
-  sprints has a row, and a client that stops sends one tick more to say so.
+  and way are kept as a sprint's are, in `rush` and `my_sprint`. Those of the last
+  tick on their feet have a private table and a view of their own, `momentum` and
+  `my_momentum`: whoever walks or sprints has a row there, and a client that stops
+  sends one tick more to say so. A client from before that view is corrected while it
+  slides, and a server from before it has nobody slide.
   Everybody sees and hears a slide by `ride` 3. It is no sprint: attacks wait for
   the recovery of the sprint before it and no longer. A knockdown ends it.
   `skid.test.cjs` checks it.
@@ -2197,8 +2198,9 @@ way up and the whole piece; and calls the march.
 not, breaks the floor under three, and counts who marches and who stays.
 `towns-upgrade.test.cjs` publishes seven other builds over a room eight minutes
 old and holds each to the paragraph above. `schema.test.cjs` fails when a
-table that published databases already have changes: such a publish would want
-their data deleted or everybody disconnected.
+table, view or reducer that published databases already have changes: such a
+publish would want their data deleted or everybody disconnected. New ones go into
+its fixtures with `--write`, in the same change.
 
 The hands a town started with (`start.workers`, or `workers` where that is fewer) come before its
 soldiers. What they eat is kept for them while any is missing, and they are trained even where

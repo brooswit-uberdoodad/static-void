@@ -711,8 +711,11 @@ const walljumps = table({name:'walljump', public:false}, {key:t.string().primary
 const wallride = table({name:'wallride', public:false}, {key:t.string().primaryKey(), roomId:t.string(), ride:t.u32()});
 // How fast a character sprints and where to (walk.ts paced), from its last
 // sprinting tick, at, until one that is none. Kept the same way too.
-const rush = table({name:'rush', public:false}, {key:t.string().primaryKey(), roomId:t.string(), pace:t.u32(), way:t.i32(), at:t.u64(),
-  speed:t.u32().default(0), course:t.i32().default(0)});
+const rush = table({name:'rush', public:false}, {key:t.string().primaryKey(), roomId:t.string(), pace:t.u32(), way:t.i32(), at:t.u64()});
+// How fast a character's last tick took it and where to (walk.ts moved), while
+// it is on the move on its feet: what a slide along the ground sets off with.
+// Kept the same way, and apart from rush, which older worlds have as it is.
+const momentum = table({name:'momentum', public:false}, {key:t.string().primaryKey(), roomId:t.string(), speed:t.u32(), course:t.i32(), at:t.u64()});
 // A mount or an artifact somebody can ride (ridables.ts), with its own health and
 // a body on the ground like a walker's. rider: who is up, by their key, or ''.
 // While somebody is, theirs is the body that counts, and this one says where
@@ -740,7 +743,7 @@ const aiming = table({name:'aiming', public:false}, {key:t.string().primaryKey()
 const playtestClock = table({name:'playtest_clock', public:false}, {
   scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,ridable,riding,aiming});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,ridable,riding,aiming,momentum});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.
@@ -1256,7 +1259,7 @@ function clearPlaytest(ctx:Context) {
   for (const i of [...ctx.db.item.iter()]) if (i.roomId===PLAYTEST) unmake(ctx, i.id);
   for (const name of ['riding', 'aiming', 'ridable', 'chunk', 'lastTile', 'entity', 'entityClock', 'reaction', 'room', 'roomSeed', 'issued', 'stance',
     'npcBody', 'allegiance', 'campUnit', 'strike', 'attack', 'attackClock', 'hitState', 'hitForce', 'vista', 'farLand', 'farClock',
-    'farNext', 'folk', 'route', 'burden', 'hiring', 'station', 'minding', 'posted', 'playtestClock', 'sprint', 'wallrun', 'walljump', 'wallride', 'feather', 'rush', 'toppled'] as const) {
+    'farNext', 'folk', 'route', 'burden', 'hiring', 'station', 'minding', 'posted', 'playtestClock', 'sprint', 'wallrun', 'walljump', 'wallride', 'feather', 'rush', 'momentum', 'toppled'] as const) {
     const rows = ctx.db[name] as unknown as {iter():Iterable<{roomId:string}>, delete(row:{roomId:string}):boolean};
     for (const row of [...rows.iter()]) if (ofPlaytest(row.roomId)) rows.delete(row);
   }
@@ -1740,19 +1743,28 @@ function saveRide(ctx:Context, key:string, roomId:string, ride:number) {
 const featheredOf = (ctx:Reading, key:string) => Number(ctx.db.feather.count()) ? ctx.db.feather.key.find(key)?.used ?? 0 : 0;
 // A sprint the server has heard nothing of for as long as a client may be
 // behind (BUDGET_MICROS) is over: standing still doesn't keep its speed.
-function rushOf(ctx:Reading & {timestamp?:Context['timestamp']}, key:string):Pick<Body, 'pace' | 'way' | 'speed' | 'course'> {
+function rushOf(ctx:Reading & {timestamp?:Context['timestamp']}, key:string):{pace?:number, way?:number} {
   const row = Number(ctx.db.rush.count()) ? ctx.db.rush.key.find(key) : undefined;
-  return row && !(ctx.timestamp && ctx.timestamp.microsSinceUnixEpoch - row.at > BUDGET_MICROS) ? {pace:row.pace, way:row.way, speed:row.speed, course:row.course} : {};
+  return row && !(ctx.timestamp && ctx.timestamp.microsSinceUnixEpoch - row.at > BUDGET_MICROS) ? {pace:row.pace, way:row.way} : {};
+}
+// And so is how fast it last went.
+function momentumOf(ctx:Reading & {timestamp?:Context['timestamp']}, key:string):{speed?:number, course?:number} {
+  const row = Number(ctx.db.momentum.count()) ? ctx.db.momentum.key.find(key) : undefined;
+  return row && !(ctx.timestamp && ctx.timestamp.microsSinceUnixEpoch - row.at > BUDGET_MICROS) ? {speed:row.speed, course:row.course} : {};
 }
 // What a character's last tick leaves for its next, apart from where it is.
 type Moves = Pick<Body, 'wallran' | 'kick' | 'ride' | 'feathered' | 'pace' | 'way' | 'speed' | 'course'>;
-const movesOf = (ctx:Context, key:string):Moves => ({wallran:wallranOf(ctx, key), kick:kickOf(ctx, key), ride:ridesOf(ctx, key), feathered:featheredOf(ctx, key), ...rushOf(ctx, key)});
+const movesOf = (ctx:Context, key:string):Moves => ({wallran:wallranOf(ctx, key), kick:kickOf(ctx, key), ride:ridesOf(ctx, key), feathered:featheredOf(ctx, key), ...rushOf(ctx, key), ...momentumOf(ctx, key)});
 function saveMoves(ctx:Context, key:string, roomId:string, {wallran: used = 0, kick = 0, ride = 0, feathered = 0, pace = 0, way = 0, speed = 0, course = 0}:Moves) {
   saveRide(ctx, key, roomId, ride);
   const running = Number(ctx.db.rush.count()) ? ctx.db.rush.key.find(key) : undefined, at = ctx.timestamp.microsSinceUnixEpoch;
-  if (!pace && !speed) { if (running) ctx.db.rush.key.delete(key); }
-  else if (running) ctx.db.rush.key.update({key, roomId, pace, way, at, speed, course});
-  else ctx.db.rush.insert({key, roomId, pace, way, at, speed, course});
+  if (!pace) { if (running) ctx.db.rush.key.delete(key); }
+  else if (running) ctx.db.rush.key.update({key, roomId, pace, way, at});
+  else ctx.db.rush.insert({key, roomId, pace, way, at});
+  const moving = Number(ctx.db.momentum.count()) ? ctx.db.momentum.key.find(key) : undefined;
+  if (!speed) { if (moving) ctx.db.momentum.key.delete(key); }
+  else if (moving) ctx.db.momentum.key.update({key, roomId, speed, course, at});
+  else ctx.db.momentum.insert({key, roomId, speed, course, at});
   if (kick !== kickOf(ctx, key)) {
     if (!kick) ctx.db.walljump.key.delete(key);
     else if (ctx.db.walljump.key.find(key)) ctx.db.walljump.key.update({key, roomId, kick});
@@ -1896,6 +1908,7 @@ function delay(ctx:Context, c:Actor, readyAt:bigint, downUntil = c.downUntil) {
   // Knocked down, a sprint is over, and so is a slide along the ground.
   if (downUntil > ctx.timestamp.microsSinceUnixEpoch) {
     if (Number(ctx.db.rush.count())) ctx.db.rush.key.delete(c.key);
+    if (Number(ctx.db.momentum.count())) ctx.db.momentum.key.delete(c.key);
     const {state, leaps} = rideOf({ride:ridesOf(ctx, c.key)});
     if (state === SKIDS) saveRide(ctx, c.key, c.roomId, rideAs(0, 0, leaps));
   }
@@ -3474,12 +3487,19 @@ export const sprintRulesView = db.view({name:'sprint_rules', public:true},
 const sprintSkills = builds ? [{sprint:playerSkills.sprint, acceleration:playerSkills.acceleration, juke:playerSkills.juke, turnRate}] : [];
 export const sprintSkillsView = db.view({name:'sprint_skills', public:true},
   t.array(t.row('SprintSkill', {sprint:t.f64(), acceleration:t.f64(), juke:t.f64(), turnRate:t.f64()})), _ctx => sprintSkills);
-// The asking player's own pace and way (walk.ts Walker), while they sprint so or
-// slide, and speed and course, while they are on the move on their feet. Theirs alone.
+// The asking player's own pace and way (walk.ts Walker), while they sprint so.
+// Theirs alone.
 export const mySprint = db.view({name:'my_sprint', public:true},
-  t.array(t.row('SprintPace', {pace:t.u32(), way:t.i32(), speed:t.u32(), course:t.i32()})), ctx => {
-    const {pace = 0, way = 0, speed = 0, course = 0} = rushOf(ctx, playerKey(ctx.sender));
-    return pace || speed ? [{pace, way, speed, course}] : [];
+  t.array(t.row('SprintPace', {pace:t.u32(), way:t.i32()})), ctx => {
+    const {pace, way} = rushOf(ctx, playerKey(ctx.sender));
+    return pace ? [{pace, way:way!}] : [];
+  });
+// Their own speed and course (walk.ts Walker), while they are on the move on their
+// feet. Theirs alone too, and a view of its own: my_sprint stays as clients know it.
+export const myMomentum = db.view({name:'my_momentum', public:true},
+  t.array(t.row('GroundMomentum', {speed:t.u32(), course:t.i32()})), ctx => {
+    const {speed, course} = momentumOf(ctx, playerKey(ctx.sender));
+    return speed ? [{speed, course:course!}] : [];
   });
 
 // How a player wallruns in this game (rules.ts wallrun), for each client to

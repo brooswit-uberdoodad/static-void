@@ -321,7 +321,7 @@ if (casesOut) fs.writeFileSync(casesOut, cases.join('\n') + '\n')
   stamp(); api.joinRoom(tabs.A, {roomId: 'alpha', intent: 'host'}); api.joinRoom(tabs.B, {roomId: 'alpha', intent: 'join'})
   for (let i = 0; i < 24; i++) tick(true)
   const unit = [...db.campUnit.iter()].find(u => u.camp === 'ember')?.key; assert.ok(unit, 'ember sent its fighter')
-  const clear = key => { for (const t of ['rush', 'sprint', 'wallrun', 'wallride', 'attack']) db[t].key.delete(key) }
+  const clear = key => { for (const t of ['rush', 'momentum', 'sprint', 'wallrun', 'wallride', 'attack']) db[t].key.delete(key) }
   const load = who => { const seed = survey.seedFor('alpha', 0); for (const c of survey.windowFor(db.explorer.identity.find(who))) if (!db.chunk.key.find(c.key)) db.chunk.insert({key: c.key, roomId: 'alpha', payload: JSON.stringify(survey.materialize('alpha', seed, c.cx, c.cz))}) }
   const player = name => {
     const who = id(name), key = 'player:' + who.toHexString()
@@ -342,10 +342,10 @@ if (casesOut) fs.writeFileSync(casesOut, cases.join('\n') + '\n')
       db.npcBody.key.update({...db.npcBody.key.find(unit), y: 0, vy: 0, crouch: false, grip: 0, readyAt: 0n, downUntil: 0n, ...at}); clear(npcKey)
     }}
   const A = player('A'), B = player('B'), start = {x: -4, z: 2}, away = {x: -9, z: -9}
-  const rush = c => db.rush.key.find(c.key), pace = c => rush(c)?.pace ? rush(c) : undefined, ride = (c, who = 'B') => api.wallrideInMyRoom(tabs[who]).find(r => r.key === c.key)
+  const pace = c => db.rush.key.find(c.key), last = c => db.momentum.key.find(c.key), ride = (c, who = 'B') => api.wallrideInMyRoom(tabs[who]).find(r => r.key === c.key)
   const at = c => { const {x, z, y, vy, crouch, grip} = c.body(); return {x, z, y, vy, crouch, grip} }
   B.set({x: -9, z: 5})
-  const trail = (c, keys, from = start) => { (c === A ? npc : A).set(away); c.set(from); return keys.map(([mx, mz, act]) => { tick(); c.walk(mx, mz, act); return {...at(c), pace: pace(c)?.pace ?? 0, way: pace(c)?.way ?? 0, speed: rush(c)?.speed ?? 0, course: rush(c)?.course ?? 0, ride: ride(c)?.ride ?? 0, wall: ride(c)?.wall ?? 0} }) }
+  const trail = (c, keys, from = start) => { (c === A ? npc : A).set(away); c.set(from); return keys.map(([mx, mz, act]) => { tick(); c.walk(mx, mz, act); return {...at(c), pace: pace(c)?.pace ?? 0, way: pace(c)?.way ?? 0, speed: last(c)?.speed ?? 0, course: last(c)?.course ?? 0, ride: ride(c)?.ride ?? 0, wall: ride(c)?.wall ?? 0} }) }
   const slide = [...repeat(12, [1000, 0, SPRINT]), [1000, 0, SPRINT | DUCK], ...repeat(6, [0, -1000, DUCK]), ...repeat(10, [-1000, 0, SPRINT | DUCK | JUMP]), ...repeat(3, [0, 0, 0]),
     ...repeat(3, [0, 1000, 0]), ...repeat(20, [0, 1000, DUCK]), ...repeat(2, [0, 0, 0]), ...repeat(3, [0, 0, DUCK]),
     // Crouch pressed as the keys are let go, or turned about: off a walk and off a sprint.
@@ -368,6 +368,7 @@ if (casesOut) fs.writeFileSync(casesOut, cases.join('\n') + '\n')
     }
   }
   trail(A, slide.slice(0, 16)); assert.equal(api.mySprint(tabs.A)[0].way, 90000); assert.deepEqual(api.mySprint(tabs.B), [], 'their own alone')
+  trail(A, slide.slice(0, 6)); { const {speed, course} = last(A); assert.deepEqual([api.myMomentum(tabs.A), api.myMomentum(tabs.B)], [[{speed, course}], []], 'their own alone') }
   // Attacks: none as it sprints or for as long after that as ever; the slide itself holds up none, and none ends it.
   {
     const it = [...db.item.iter()].find(i => i.def === 'sword' && !i.owner); assert.ok(it)

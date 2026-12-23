@@ -46,7 +46,7 @@ const {createStaticVoidSpacetimeBridge: make} =
 // made up here would hide it from this test.
 const generated = [...readFileSync(join(overlay, 'network/client/index.js'), 'utf8')
   .matchAll(/(\w+):\s*__table\(\{\s*name:\s*['"](\w+)['"]/g)].map(([, property, name]) => ({property, name}))
-const leaps = ['walljump_rules', 'my_walljump'], rushes = ['sprint_skills', 'my_sprint'], rides = ['wallride_in_my_room'], feathers = ['feather_rules', 'my_feather'],
+const leaps = ['walljump_rules', 'my_walljump'], rushes = ['sprint_skills', 'my_sprint', 'my_momentum'], slides = ['my_momentum'], rides = ['wallride_in_my_room'], feathers = ['feather_rules', 'my_feather'],
   moves = ['npc_moves_in_my_room'], newer = ['sprint_rules', 'wallrun_rules', 'my_wallrun', ...leaps, ...rushes, ...feathers, ...moves, ...rides]
 for (const name of newer) assert(generated.some(t => t.name === name), 'the generated client has the ' + name + ' view')
 for (const t of generated) assert.equal(typeof api[t.property], 'function', 'the module exports the view behind ' + t.property)
@@ -238,8 +238,9 @@ const runs = p => p.motion.at(-1).map(r => [r.identity, r.pace, r.way, r.speed, 
 for (const [pace, way, speed, course] of [[1_500_000, -90_000, 1_500_244, -90_000], [1_518_750, -90_000, 911_000, 180_000], [0, 0, 1_000_000, 45_000], [500_000, 45_000, 0, 0], [0, 0, 0, 0]]) {
   host.motion.length = back.motion.length = 0
   const key = 'player:' + host.conn.ctx.sender.toHexString(), row = db.motion.identity.find(host.conn.ctx.sender)
-  db.rush.key.delete(key)
-  if (pace || speed) db.rush.insert({key, roomId: 'alpha', pace, way, at: micros, speed, course})
+  db.rush.key.delete(key); db.momentum.key.delete(key)
+  if (pace) db.rush.insert({key, roomId: 'alpha', pace, way, at: micros})
+  if (speed) db.momentum.insert({key, roomId: 'alpha', speed, course, at: micros})
   db.motion.identity.update({...row, sequence: row.sequence + 1})
   for (const f of [...listeners]) f()
   await settle()
@@ -279,6 +280,15 @@ const flat = await player('F', 'join', rushes)
 assert.deepEqual(flat.sprint, {rows: [{speed: 6, recovery: 350_000, builds: false, sprint: 0, acceleration: 0, juke: 0, turnRate: 0}]})
 assert(flat.motion.at(-1).every(r => r.pace === 0 && r.way === 0 && r.speed === 0 && r.course === 0))
 flat.conn.disconnect(); await settle()
+// One from before slides along the ground says how a sprint builds up all the same.
+{
+  const firm = await player('G', 'join', slides), key = 'player:G'
+  db.rush.insert({key, roomId: 'alpha', pace: 1_500_000, way: 90_000, at: micros}); db.momentum.insert({key, roomId: 'alpha', speed: 1_500_000, course: 90_000, at: micros})
+  for (const f of [...listeners]) f()
+  await settle()
+  assert.deepEqual(firm.sprint, host.sprint); assert.deepEqual(runs(firm).find(r => r[0] === 'G'), ['G', 1_500_000, 90_000, 0, 0])
+  firm.conn.disconnect(); await settle()
+}
 // A server from before leaps off a wall still says how to wallrun, and one from
 // before all of these has no such views.
 const plain = await player('P', 'join', leaps)

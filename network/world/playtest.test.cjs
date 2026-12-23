@@ -292,7 +292,7 @@ refused(() => open('Z', 'alpha', 'host')); refused(() => open('Z', 'beta', 'join
   assert.ok(roomed.length > 25 && present.every(name => roomed.includes(name)))
   let n = 0n
   const rooms = ['alpha', 'beta', 'playtest', 'away:playtest', ''], put = (table, row) => { n++; db[table].insert({...row, key: row.roomId + '/' + n, id: n, identity: id('i' + n), scheduledId: n, owner: '', until: 0n}) }
-  for (const table of roomed) if (!present.includes(table)) for (const roomId of rooms) if (roomId !== 'away:playtest' && roomId || table === 'stance') put(table, {roomId})
+  for (const table of roomed) if (!present.includes(table) && table !== 'playtestClock') for (const roomId of rooms) if (roomId !== 'away:playtest' && roomId || table === 'stance') put(table, {roomId})
   const dump = () => Object.entries(db).flatMap(([name, t]) => [...t.iter()].map(r => name + ' ' + text(r)))
   const others = dump().filter(r => !r.includes('playtest'))
   api.playtestTurn(timer(1n), {clock: db.playtestClock.insert({scheduledId: 1n, roomId: 'playtest'})})

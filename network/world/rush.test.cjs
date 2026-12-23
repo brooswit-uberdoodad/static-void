@@ -375,14 +375,14 @@ function room({api,client,timer,db,survey}) {
         const cell={x:cellOf(at.x),z:cellOf(at.z)}
         db.player.identity.update({...me(),...cell,health:20})
         db.explorer.identity.update({...db.explorer.identity.find(who),...cell,readyAt:0n,downUntil:0n})
-        db.motion.identity.update({...c.body(),y:0,vy:0,crouch:false,grip:0,...at}); db.rush.key.delete(key); db.sprint.key.delete(key); db.wallrun.key.delete(key); load(who)
+        db.motion.identity.update({...c.body(),y:0,vy:0,crouch:false,grip:0,...at}); db.rush.key.delete(key); db.momentum.key.delete(key); db.sprint.key.delete(key); db.wallrun.key.delete(key); load(who)
       },
       hold(def) {
         const back={...c.body()}, it=[...db.item.iter()].find(i=>i.def===def&&!i.owner); assert.ok(it)
         c.set({x:it.x,z:it.z}); api.pickUp(tabs[name],{itemId:it.id}); api.moveItem(tabs[name],{itemId:it.id,to:'kit0.mainHand'}); api.setDrawn(tabs[name],{drawn:true})
         c.set({x:back.x,z:back.z})
       },
-      sees:()=>api.mySprint(tabs[name])}
+      sees:()=>api.mySprint(tabs[name]),feels:()=>api.myMomentum(tabs[name])}
     return c
   }
   const npc=camp=>{
@@ -390,11 +390,11 @@ function room({api,client,timer,db,survey}) {
     return {key,body:()=>db.npcBody.key.find(row),arm:equipment=>db.npcBody.key.update({...db.npcBody.key.find(row),equipment}),walk:(mx,mz,bits)=>act({act:'walk',mx,mz,bits}),press:()=>act({act:'swing',ax:1_000_000,az:0,press:true}),
       set(at) {
         db.npc.key.update({...db.npc.key.find(row),x:cellOf(at.x),z:cellOf(at.z),health:20})
-        db.npcBody.key.update({...db.npcBody.key.find(row),y:0,vy:0,crouch:false,grip:0,readyAt:0n,downUntil:0n,...at}); db.rush.key.delete(key); db.sprint.key.delete(key); db.wallrun.key.delete(key)
+        db.npcBody.key.update({...db.npcBody.key.find(row),y:0,vy:0,crouch:false,grip:0,readyAt:0n,downUntil:0n,...at}); db.rush.key.delete(key); db.momentum.key.delete(key); db.sprint.key.delete(key); db.wallrun.key.delete(key)
       }}
   }
   return {api,db,tabs,tick,id,A:player('A'),B:player('B'),E:npc('ember'),T:npc('tide'),clock:()=>clock,
-    armed:c=>db.attack.key.find(c.key)?.phase==='release',rush:c=>db.rush.key.find(c.key),
+    armed:c=>db.attack.key.find(c.key)?.phase==='release',rush:c=>db.rush.key.find(c.key),momentum:c=>db.momentum.key.find(c.key),
     down:c=>delay(timer(clock),characterOf(timer(clock),c.key),clock+1_000_000n,clock+1_000_000n)}
 }
 const r=room(game), {A,B,E,T}=r, start={x:-4,z:2}
@@ -442,19 +442,23 @@ const paceOf=c=>(r.rush(c)?.pace??0)/PACE
   const off=()=>{ E.set({x:-9,z:-9}); T.set({x:-6,z:6}); A.set(start); for (let i=0; i<4; i++) { r.tick(); A.walk(...EAST) } assert.ok(paceOf(A)>1.5) }
   const starts=why=>{ r.tick(); A.walk(...EAST); assert.equal(paceOf(A),1.5,'starts over '+why) }
   // Walking on, what is kept is how fast and where to its feet took it, for a slide to go on with; standing, nothing.
-  const walks=why=>{ const row=r.rush(A); assert.ok(row.pace===0&&row.way===0&&near(row.speed/PACE,1,.01)&&row.course===90000,why); assert.deepEqual(A.sees().map(({pace,way,speed,course})=>[pace,way,speed,course]),[[0,0,row.speed,row.course]],why) }
+  const walks=why=>{ const row=r.momentum(A); assert.equal(r.rush(A),undefined,why); assert.deepEqual(A.sees(),[],why); assert.ok(near(row.speed/PACE,1,.01)&&row.course===90000,why); assert.deepEqual(A.feels(),[{speed:row.speed,course:row.course}],why) }
+  const rests=why=>{ for (const kept of [r.rush(A),r.momentum(A)]) assert.equal(kept,undefined,why); assert.deepEqual([A.sees(),A.feels()],[[],[]],why) }
   off(); r.tick(); A.walk(1000,0,0); walks('let go'); starts('let go')
-  off(); r.tick(); A.walk(0,0,SPRINT); assert.equal(r.rush(A),undefined,'standing'); assert.deepEqual(A.sees(),[]); starts('standing')
+  off(); r.tick(); A.walk(0,0,SPRINT); rests('standing'); starts('standing')
   // Crouched it slides on, slower by the tick, and is told so too (skid.test.cjs); letting go of both ends it.
   off(); const was=paceOf(A); r.tick(); A.walk(1000,0,SPRINT|DUCK); assert.ok(paceOf(A)>1&&paceOf(A)<was&&A.body().crouch,'sliding'); assert.equal(A.sees()[0].pace,r.rush(A).pace)
   r.tick(); A.walk(1000,0,0); walks('stood up'); starts('after a slide')
-  off(); r.down(A); assert.equal(r.rush(A),undefined,'a knockdown'); A.set(start); starts('after a knockdown')
+  off(); assert.ok(r.momentum(A)); r.down(A); rests('a knockdown'); A.set(start); starts('after a knockdown')
   // Input that comes late goes on; none for half a second is a stop.
   off(); const before=paceOf(A); for (let i=0; i<9; i++) r.tick(); A.walk(...EAST); assert.ok(paceOf(A)>before,'a late tick goes on')
   off(); for (let i=0; i<11; i++) r.tick(); starts('after silence')
-  off(); r.api.leave(r.tabs.A); assert.equal(r.rush(A),undefined,'leaving')
+  // So is how fast they last went: crouched after it, they set off on no slide.
+  off(); for (let i=0; i<11; i++) r.tick(); { const {x}=A.body(); A.walk(0,0,DUCK); assert.ok(A.body().x===x&&A.body().crouch,'silence, then crouched') } rests('silence, then crouched')
+  off(); for (let i=0; i<9; i++) r.tick(); { const {x}=A.body(); A.walk(0,0,DUCK); assert.ok(A.body().x>x,'a late crouch slides') }
+  off(); r.api.leave(r.tabs.A); assert.deepEqual([r.rush(A),r.momentum(A)],[undefined,undefined],'leaving')
   r.api.joinRoom(r.tabs.A,{roomId:'alpha',intent:'resume'})
-  off(); off(); assert.equal([...r.db.rush.iter()].length,1)
+  off(); off(); assert.deepEqual([[...r.db.rush.iter()].length,[...r.db.momentum.iter()].length],[1,1])
   notes.push('letting go, standing, crouching, a knockdown, silence and leaving end it')
 }
 {
@@ -501,7 +505,7 @@ const paceOf=c=>(r.rush(c)?.pace??0)/PACE
   const flat=room(build('flat',`export const sprint = {speed:6, recoveryMicros:${RECOVERY}n}; export const skills = {sprint:5};`))
   assert.deepEqual(flat.api.sprintSkillsView(flat.tabs.A),[])
   flat.A.set(start); for (let i=0; i<10; i++) { const x=flat.A.body().x; flat.tick(); flat.A.walk(...EAST); assert.ok(near(flat.A.body().x-x,.3)) }
-  assert.ok([...flat.db.rush.iter()].every(r=>r.pace===0&&r.way===0))
+  assert.equal([...flat.db.rush.iter()].length,0)
   // 5. What may not be.
   for (const [rules,camps,why] of [['export const skills = {sprint:-1};',{},/a player skills\.sprint/],['export const skills = {juke:NaN};',{},/a player skills\.juke/],
     ['export const skills = {acceleration:11};',{},/a player skills\.acceleration/],['export const skills = {spint:1} as {};',{},/no skill spint/],

@@ -446,5 +446,480 @@
    "roomId string().primaryKey()",
    "after string()"
   ]
+ },
+ "anger": {
+  "options": "{name:\"anger\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "faction string()",
+   "who string()",
+   "times u32()",
+   "until u64()"
+  ]
+ },
+ "reputation": {
+  "options": "{name:\"reputation\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "faction string()",
+   "who string()",
+   "score i32()",
+   "at u64()"
+  ]
+ },
+ "town_dent": {
+  "options": "{name:\"town_dent\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "who string()",
+   "state string()"
+  ]
+ },
+ "balm": {
+  "options": "{name:\"balm\",public:false}",
+  "columns": [
+   "id u64().primaryKey()",
+   "mends u32()"
+  ]
+ },
+ "blast": {
+  "options": "{name:\"blast\",public:false}",
+  "columns": [
+   "id u64().primaryKey()",
+   "radius f64()",
+   "damage u32()"
+  ]
+ },
+ "left": {
+  "options": "{name:\"left\",public:false}",
+  "columns": [
+   "id u64().primaryKey()",
+   "kind string()",
+   "radius f64()",
+   "damage u32()",
+   "every u64()",
+   "lasts u64()",
+   "nextAt u64()"
+  ]
+ },
+ "ward": {
+  "options": "{name:\"ward\",public:false}",
+  "columns": [
+   "id u64().primaryKey()",
+   "kind string()",
+   "radius f64()",
+   "takes u32()",
+   "lasts u64()",
+   "up bool()"
+  ]
+ },
+ "veil": {
+  "options": "{name:\"veil\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "until u64()"
+  ]
+ },
+ "omen": {
+  "options": "{name:\"omen\",public:false}",
+  "columns": [
+   "id u64().primaryKey()",
+   "kind string()",
+   "radius f64()",
+   "lasts u64()",
+   "up bool()"
+  ]
+ },
+ "hit_force": {
+  "options": "{name:\"hit_force\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "until u64()",
+   "force u32()"
+  ]
+ },
+ "far_work": {
+  "options": "{name:\"far_work\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "x i32()",
+   "z i32()",
+   "near string()",
+   "far string()",
+   "stamp u64()",
+   "look string()",
+   "at u64()"
+  ]
+ },
+ "town": {
+  "options": "{name:\"town\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "index u32()",
+   "name string()",
+   "gold u32()",
+   "wood u32()",
+   "warGold u32().name(\"war_gold\")",
+   "warWood u32().name(\"war_wood\")",
+   "ore u32()",
+   "next u32()",
+   "born u32()",
+   "raids u32()",
+   "raidAt u64().name(\"raid_at\")",
+   "raidUntil u64().name(\"raid_until\")",
+   "nextAt u64().name(\"next_at\")",
+   "plan string()"
+  ]
+ },
+ "town_work": {
+  "options": "{name:\"town_work\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "town string()",
+   "index u32()",
+   "name string()",
+   "total u32()",
+   "missing u32()",
+   "hurt u32()",
+   "stamp u64()",
+   "finished bool()"
+  ]
+ },
+ "town_plan": {
+  "options": "{name:\"town_plan\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "blocks string()",
+   "full string()",
+   "spots string()"
+  ]
+ },
+ "town_site": {
+  "options": "{name:\"town_site\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "town string()",
+   "name string()",
+   "index u32()",
+   "minX i32().name(\"min_x\")",
+   "minZ i32().name(\"min_z\")",
+   "maxX i32().name(\"max_x\")",
+   "maxZ i32().name(\"max_z\")",
+   "sections u32()"
+  ]
+ },
+ "town_blocks": {
+  "options": "{name:\"town_blocks\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "work string()",
+   "section u32()",
+   "state string()"
+  ]
+ },
+ "town_fall": {
+  "options": "{name:\"town_fall\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "blocks string()"
+  ]
+ },
+ "toppled": {
+  "options": "{name:\"toppled\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "who string()"
+  ]
+ },
+ "felling": {
+  "options": "{name:\"felling\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "x i32()",
+   "z i32()",
+   "left u32()",
+   "base f64()"
+  ]
+ },
+ "training": {
+  "options": "{name:\"training\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "town string()",
+   "unit string()",
+   "until u64()"
+  ]
+ },
+ "folk": {
+  "options": "{name:\"folk\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "town string()",
+   "unit string()",
+   "job string()",
+   "at string()",
+   "gold u32()",
+   "wood u32()",
+   "foe string()",
+   "fx f64()",
+   "fz f64()",
+   "leg u32()",
+   "legAt u64().name(\"leg_at\")",
+   "nextAt u64().name(\"next_at\")",
+   "tries u32()",
+   "shun string()",
+   "raid bool()",
+   "climbing bool()"
+  ]
+ },
+ "town_stock": {
+  "options": "{name:\"town_stock\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "town string()",
+   "resource string()",
+   "amount u32()",
+   "war u32()"
+  ]
+ },
+ "growth": {
+  "options": "{name:\"growth\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "left u32()",
+   "at u64()"
+  ]
+ },
+ "burden": {
+  "options": "{name:\"burden\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "resource string()",
+   "amount u32()"
+  ]
+ },
+ "hiring": {
+  "options": "{name:\"hiring\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "town string()",
+   "work string()",
+   "unit string()",
+   "until u64()"
+  ]
+ },
+ "outpost": {
+  "options": "{name:\"outpost\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "town string()",
+   "n u32()",
+   "x i32()",
+   "z i32()",
+   "base i32()",
+   "minX i32().name(\"min_x\")",
+   "minZ i32().name(\"min_z\")",
+   "maxX i32().name(\"max_x\")",
+   "maxZ i32().name(\"max_z\")",
+   "doorX i32().name(\"door_x\")",
+   "doorZ i32().name(\"door_z\")",
+   "way string()"
+  ]
+ },
+ "lot": {
+  "options": "{name:\"lot\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "town string()",
+   "n u32()",
+   "x i32()",
+   "z i32()",
+   "base i32()",
+   "minX i32().name(\"min_x\")",
+   "minZ i32().name(\"min_z\")",
+   "maxX i32().name(\"max_x\")",
+   "maxZ i32().name(\"max_z\")",
+   "doorX i32().name(\"door_x\")",
+   "doorZ i32().name(\"door_z\")",
+   "way string()",
+   "post u32()",
+   "name string()"
+  ]
+ },
+ "posted": {
+  "options": "{name:\"posted\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "town string()",
+   "work string()"
+  ]
+ },
+ "station": {
+  "options": "{name:\"station\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "town string()",
+   "work string()",
+   "unit string()",
+   "kind string()",
+   "n u32()"
+  ]
+ },
+ "minding": {
+  "options": "{name:\"minding\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "who string()"
+  ]
+ },
+ "route": {
+  "options": "{name:\"route\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "legs string()"
+  ]
+ },
+ "sprint": {
+  "options": "{name:\"sprint\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "until u64()"
+  ]
+ },
+ "wallrun": {
+  "options": "{name:\"wallrun\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "used u32()"
+  ]
+ },
+ "feather": {
+  "options": "{name:\"feather\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "used u32()"
+  ]
+ },
+ "walljump": {
+  "options": "{name:\"walljump\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "kick u32()"
+  ]
+ },
+ "wallride": {
+  "options": "{name:\"wallride\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "ride u32()"
+  ]
+ },
+ "rush": {
+  "options": "{name:\"rush\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "pace u32()",
+   "way i32()",
+   "at u64()"
+  ]
+ },
+ "ridable": {
+  "options": "{name:\"ridable\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "kind string()",
+   "faction string()",
+   "home string()",
+   "parked bool()",
+   "keeper string()",
+   "rider string()",
+   "x f64()",
+   "z f64()",
+   "y f64()",
+   "vy f64()",
+   "crouch bool()",
+   "grip u8()",
+   "fx f64()",
+   "fz f64()",
+   "spotX f64().name(\"spot_x\")",
+   "spotZ f64().name(\"spot_z\")",
+   "health i32()",
+   "owed u32()",
+   "readyAt u64().name(\"ready_at\")",
+   "downUntil u64().name(\"down_until\")",
+   "fears string()",
+   "placed i32()",
+   "until u64()",
+   "revision u32()"
+  ]
+ },
+ "riding": {
+  "options": "{name:\"riding\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "on string()"
+  ]
+ },
+ "aiming": {
+  "options": "{name:\"aiming\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "ax i32()",
+   "ay i32()",
+   "az i32()"
+  ]
+ },
+ "playtest_clock": {
+  "options": "{name:\"playtest_clock\",public:false}",
+  "columns": [
+   "scheduledId u64().primaryKey().autoInc()",
+   "scheduledAt scheduleAt()",
+   "roomId string().unique()"
+  ]
+ },
+ "momentum": {
+  "options": "{name:\"momentum\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "speed u32()",
+   "course i32()",
+   "at u64()"
+  ]
  }
 }
