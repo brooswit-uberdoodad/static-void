@@ -37,7 +37,7 @@ module.exports = function testModule(out, tables) {
     vista:rows('identity'),farLand:rows('key'),farClock:rows('roomId'),farNext:rows('roomId'),farWork:rows('key'),
     town:rows('key'),townWork:rows('key'),townPlan:rows('key'),townSite:rows('key'),townBlocks:rows('key'),felling:rows('key'),
     training:rows('key'),folk:rows('key'),route:rows('key'),playtestClock:rows('roomId'),sprint:rows('key'),wallrun:rows('key'),walljump:rows('key'),wallride:rows('key'),feather:rows('key'),rush:rows('key'),anger:rows('key'),
-    townStock:rows('key'),growth:rows('key'),burden:rows('key'),hiring:rows('key'),townFall:rows('key'),reputation:rows('key'),townDent:rows('key'),toppled:rows('key'),outpost:rows('key'),lot:rows('key'),posted:rows('key'),ridable:rows('key'),riding:rows('key'),aiming:rows('key'),...tables}
+    townStock:rows('key'),growth:rows('key'),burden:rows('key'),hiring:rows('key'),station:rows('key'),townFall:rows('key'),reputation:rows('key'),townDent:rows('key'),toppled:rows('key'),outpost:rows('key'),lot:rows('key'),posted:rows('key'),ridable:rows('key'),riding:rows('key'),aiming:rows('key'),...tables}
   const last = (...args)=>args.at(-1)
   const column = new Proxy({}, {get:()=>()=>column})
   const server = {

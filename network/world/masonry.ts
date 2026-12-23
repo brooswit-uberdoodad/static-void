@@ -7,6 +7,7 @@
 import {BODY, LIP, cellOf, fills, type Span} from './walk';
 import {flood, type Node} from './nav';
 import {type Cube} from './tower';
+import {type Spot} from './mason';
 
 /** Blocks in one row of a work's state. */
 export const SECTION = 128;
@@ -104,6 +105,48 @@ export class Fabric {
     for (let i = 0; i < this.state.length; i++) if (!this.state[i]) missing++; else if (this.state[i] < this.full[i]) hurt++;
     return {missing, hurt};
   }
+}
+
+/** Places to work at (mason.ts Anchor) for a building that was laid out without any: by the middle of each of its rooms,
+ * where whoever comes in by `from` gets to with everybody else at theirs, and never in anybody's way through. kinds: what
+ * a room of that name has, in the order it has them. Where there is no room for one, there are fewer. */
+export function refit(work: Fabric, spanOf: (c: Cube) => Span, rooms: Spot[], kinds: (room: string) => string[]): Spot[] {
+  const f = new Fabric(work.blocks, work.full, spanOf), out: Spot[] = [];
+  f.state.set(work.full);
+  if (!rooms.length) return out;
+  const inside = (x: number, z: number) => work.over(x, z).length > 0;
+  const nodes = flood({solid: () => false, columns: (x, z) => ({base: -Infinity, spans: f.spansAt(x, z)})}, rooms[0], {inside});
+  const beside = [[1, 0], [-1, 0], [0, 1], [0, -1]], had = new Set<string>();
+  for (const {name, x, z, y} of rooms) {
+    const key = (a: number, b: number) => a + ',' + b, at = [x, z, y].join();
+    // As far as two cells off, so that whatever a place next to the middle could cut off is looked at too.
+    const free = new Set(nodes.filter(n => Math.abs(n.x - x) <= 2 && Math.abs(n.z - z) <= 2 && Math.abs(n.y - y) < 0.1).map(n => key(n.x, n.z)));
+    if (had.has(at) || !free.has(key(x, z))) continue;
+    had.add(at);
+    const round = (a: number, b: number) => beside.map(([i, j]) => key(a + i, b + j)).filter(k => free.has(k)), taken: string[] = [];
+    const reach = () => {
+      const seen = new Set([key(x, z)]);
+      for (const k of seen) { const [a, b] = k.split(',').map(Number); for (const o of round(a, b)) seen.add(o); }
+      return seen;
+    };
+    let could = reach().size;
+    for (const kind of kinds(name)) {
+      const cells = beside.concat([[1, 1], [1, -1], [-1, 1], [-1, -1]]).map(([i, j]) => ({x: x + i, z: z + j})).filter(c => free.has(key(c.x, c.z)))
+        .sort((a, b) => round(a.x, a.z).length - round(b.x, b.z).length || a.z - b.z || a.x - b.x);
+      const cell = cells.find(c => {
+        free.delete(key(c.x, c.z));
+        const seen = reach();
+        if (seen.size === could - 1 && [...taken, key(c.x, c.z)].every(k => { const [a, b] = k.split(',').map(Number); return round(a, b).some(o => seen.has(o)); })) return true;
+        free.add(key(c.x, c.z));
+        return false;
+      });
+      if (!cell) break;
+      could--;
+      taken.push(key(cell.x, cell.z));
+      out.push({name: kind, ...cell, y});
+    }
+  }
+  return out;
 }
 
 const RINGS = [3, 8, 14], AROUND = 16; // cells out from its walls that a lookout ought to see, and in how many directions

@@ -294,7 +294,7 @@ export function raisedAt(t:TownHere, work:number):Raised | undefined {
   const w = t.plan.works[work], r = w && raise(towns!, t.index, w, shapeOf);
   if (!r) return undefined;
   const put = <T extends {x:number, y:number, z:number}>(c:T):T => ({...c, x:c.x+t.site.x, y:c.y+t.site.base, z:c.z+t.site.z});
-  return {cubes:r.cubes.map(put), spots:r.spots.map(put)};
+  return {cubes:r.cubes.map(put), spots:r.spots.map(put), stations:r.stations.map(put)};
 }
 
 // ---- What stands far away ----

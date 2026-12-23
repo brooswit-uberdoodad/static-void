@@ -48,9 +48,9 @@ import {type Body, type Character, type Feud, type Intent, type Side, type Task,
 import {EYE as AIMS, type Target, type Vec} from './arrow';
 import {reachCells} from './items';
 import {answer, circuit, onward, type Call, type Holder} from './guards';
-import {ROLES, fights, holds, inArms, patrols, smithed, nearest as closest, openings, posting, raises, type Job} from './jobs';
+import {ROLES, fights, holds, inArms, offeredAt, patrols, placesAt, smithed, nearest as closest, openings, posting, raises, type Job} from './jobs';
 import {RESOURCES, covers, least, less, most as greatest, parts, plus, stock, total, type Price, type Resource, type Stock} from './ledger';
-import {outlooks, packBlocks, unpackBlocks, workReach, Fabric, SECTION} from './masonry';
+import {outlooks, packBlocks, refit, unpackBlocks, workReach, Fabric, SECTION} from './masonry';
 import {Support, type Piece} from './support';
 import {CLEAR, type Other} from './bodies';
 import {clearOf, nearest, onLadder, skirt, through} from './manners';
@@ -73,6 +73,7 @@ type Row<T extends 'town' | 'townWork' | 'folk'> = NonNullable<ReturnType<Contex
 type Town = Row<'town'>;
 type Work = Row<'townWork'>;
 type Folk = Row<'folk'>;
+type Station = NonNullable<ReturnType<Context['db']['station']['key']['find']>>;
 
 /** What index.ts lends: the shared character path and what it knows of a room. */
 export interface Hooks {
@@ -740,10 +741,10 @@ export function townsfolk(h: Hooks) {
       // Taken up where it is offered, and paid for then and there, once.
       const row = ctx.db.hiring.key.find(f.key), unit = row && unitOf(town, row.unit), w = row && ctx.db.townWork.key.find(row.work);
       if (!row || row.until || !unit || !w || !offers(w, unit)) return false;
-      const at = roomOf(ctx, town, here, w.index, '');
+      const own = placeAt(ctx, ctx.db.station.key.find(f.key)), at = own ?? roomOf(ctx, town, here, w.index, '');
       // What they were to ride went to somebody else meanwhile.
       if (readyFor(ctx, town, unit, w.key) < 0) return false;
-      if (!by(at, 3.5) || !spend(ctx, town, feeOf(ctx, town, unit), fundOf(ctx, town, unit))) return false;
+      if (!by(at, own ? 0.5 : 3.5) || !spend(ctx, town, feeOf(ctx, town, unit), fundOf(ctx, town, unit))) return false;
       ctx.db.hiring.key.update({...row, until: now + micros(unit.seconds)});
       ctx.db.folk.key.update({...f, ...face(at.x, at.z)});
       return true;
@@ -822,17 +823,25 @@ export function townsfolk(h: Hooks) {
     return most;
   };
   type Spot = Node & {name: string};
-  const spots = new Map<string, Spot[]>();
-  function spotsOf(ctx: Context, key: string): Spot[] {
+  const spots = new Map<string, Layout>();
+  const spotsOf = (ctx: Context, key: string): Spot[] => laidOut(ctx, key).rooms;
+  /** Its places to work at, by kind, and what of the game's data they were laid out by (fittings). */
+  function laidOut(ctx: Context, key: string): Layout {
     const row = ctx.db.townPlan.key.find(key);
-    if (!row) return [];
+    if (!row) return {rooms: [], stations: [], by: ''};
     let s = spots.get(row.spots);
     if (!s) {
       if (spots.size >= 256) spots.clear();
-      spots.set(row.spots, s = JSON.parse(row.spots) as Spot[]);
+      const all = JSON.parse(row.spots) as Spot[], those = (what: string) => all.filter(s => s.name.startsWith(what)).map(s => ({...s, name: s.name.slice(what.length)}));
+      spots.set(row.spots, s = {rooms: all.filter(s => !s.name.startsWith(STATION) && !s.name.startsWith(FITTED)), stations: those(STATION), by: those(FITTED)[0]?.name ?? ''});
     }
     return s;
   }
+  /** Rooms and stations as a plan's row has them: in one list, the rooms first. */
+  const spotsRow = (name: string, rooms: Spot[], stations: Spot[]) => {
+    const by = fittings(name);
+    return JSON.stringify([...rooms, ...by ? [...stations.map(s => ({...s, name: STATION + s.name})), {name: FITTED + by, x: 0, z: 0, y: 0}] : []].map(({name, x, z, y}) => ({name, x, z, y})));
+  };
   /** The room of a building with this in its name, on the ground floor; without
    * one just inside its door, or failing that outside it. */
   function roomOf(ctx: Context, town: Town, here: TownHere, work: number, name: string): Node {
@@ -960,7 +969,7 @@ export function townsfolk(h: Hooks) {
   function clear(ctx: Context, roomId: string, town?: string) {
     if (!towns) return;
     for (const f of [...ctx.db.folk.iter()]) if (f.roomId === roomId && (!town || f.town === town)) h.dropNpc(ctx, f.key);
-    for (const table of ['town', 'townWork', 'townPlan', 'townSite', 'townBlocks', 'training', 'felling', 'townStock', 'growth', 'townFall', 'townDent', 'outpost', 'lot', 'posted'] as const) {
+    for (const table of ['town', 'townWork', 'townPlan', 'townSite', 'townBlocks', 'training', 'felling', 'townStock', 'growth', 'townFall', 'townDent', 'outpost', 'lot', 'posted', 'station'] as const) {
       if (town && table === 'felling') continue; // no town's own
       const rows = ctx.db[table] as unknown as {iter(): Iterable<{key: string, roomId: string}>, key: {delete(key: string): boolean}};
       for (const row of [...rows.iter()])
@@ -981,7 +990,7 @@ export function townsfolk(h: Hooks) {
     const [minX, maxX] = span('x'), [minZ, maxZ] = span('z');
     if (total) ctx.db.townSite.insert({key, roomId, town: town.key, name, index, minX, minZ, maxX, maxZ, sections: Math.ceil(total / SECTION)});
     ctx.db.townPlan.insert({key, roomId, blocks: packBlocks(cubes), full,
-      spots: JSON.stringify((raised?.spots ?? []).map(({name, x, z, y}) => ({name, x, z, y})))});
+      spots: spotsRow(name, raised?.spots ?? [], raised?.stations ?? [])});
     ctx.db.townWork.insert({key, roomId, town: town.key, index, name, total,
       missing: standing ? 0 : total, hurt: 0, stamp: later(ctx, 0n), finished: standing || !total});
     if (standing) {
@@ -1264,6 +1273,7 @@ export function townsfolk(h: Hooks) {
     // With townsfolk nobody comes that way: homes raise them, and they take the jobs there are.
     let more = fed > missing();
     if (folk) ({town, more} = employ(t, town, here, works, [...mine, ...fresh], inTraining, met));
+    if (folk) refurnish(t, town, here, works);
     const pays = (cost: Price) => {
       if (!affords(town, ownedBy(ctx, town).war, cost, more)) return false;
       town = spend(ctx, town, cost, 'war')!;
@@ -1440,10 +1450,114 @@ export function townsfolk(h: Hooks) {
       ctx.db.npcBody.key.update({...b, equipment: unit.equipment});
       if (unit.gear) h.issue(ctx, r.key, t.roomId, unit.gear[Math.min(unit.gear.length - 1, Math.floor(ctx.random() * unit.gear.length))]);
       t.folk[i] = release(ctx, f, {unit: unit.creature, shun: ''});
+      if (!settles(unit)) reserve(t, town, r.key, unit, w.key, false); // whoever comes to learn it next needs the place
       if (outAt(w) || w.index >= OUT && holds(unit.role)) ctx.db.posted.insert({key: r.key, roomId: t.roomId, town: town.key, work: w.key});
       const p = t.people.findIndex(c => c.key === npcKey(r.key));
       if (p >= 0) t.people[p] = h.characterOf(ctx, npcKey(r.key))!;
     }
+  }
+  // ---- Places to work at (mason.ts Anchor) ----
+
+  // Whoever has a job, or is on the way to one, has a row that says at which of the town's buildings, and which place of
+  // theirs it is there: one of the kinds their unit names (towns.ts TownUnit station), nobody else's. They go there to
+  // learn it, and those who keep a place go back whenever they have nothing else to do. The job is theirs while they
+  // are out, whatever for. A place there is no way to, or that somebody is in, they leave alone for a while like any
+  // goal, and take another of those left; with none left they have the job all the same, by the door, until one is.
+
+  const STATION = 'station:', FITTED = 'fitted:', spotIn = (n: {x: number, z: number}) => n.x + ',' + n.z;
+  interface Layout {rooms: Spot[]; stations: Spot[]; by: string}
+  /** What a building's stations are laid out by: another word for it when the game's data has them elsewhere. None without any. */
+  const fitted = new Map<string, string>();
+  function fittings(name: string): string {
+    const s = towns!.structures[towns!.buildings[name]?.structure];
+    if (!s) return '';
+    let by = fitted.get(name);
+    if (by === undefined) {
+      const tiles = towns!.tilesets[s.tileset].tiles.filter(o => s.levels.some(l => l.groups.includes(o.group)));
+      fitted.set(name, by = tiles.some(o => o.stations?.length) ? share(JSON.stringify(tiles.map(o => [o.name, o.stations ?? []]))).toString(36) : '');
+    }
+    return by;
+  }
+  /** The other buildings that offer a job (towns.ts TownBuilding jobs), and how many. */
+  const alsoAt = (creature: string): Record<string, number> =>
+    Object.fromEntries(Object.entries(towns!.buildings).flatMap(([name, b]) => b.jobs?.[creature] ? [[name, b.jobs[creature]]] : []));
+  /** Whether they keep a place of their own once they know their job. A worker is out all day, and a soldier with the
+   * others: theirs is for the next who comes to learn it. */
+  const settles = (u: TownUnit) => u.places !== undefined || !!u.waits || ROLES[u.role].mends;
+  const placeAt = (ctx: Context, r: Station | null | undefined): Spot | undefined => r?.kind ? laidOut(ctx, r.work).stations.filter(s => s.name === r.kind)[r.n] : undefined;
+  const stationKey = (r: Pick<Station, 'work' | 'kind' | 'n'>) => STATION + r.work + '#' + r.kind + r.n;
+  /** Whether something to ride has its own place there: in a town saved before the rooms had any to work at. */
+  const stalled = (ctx: Context, work: string, at: Node) => Number(ctx.db.ridable.count()) > 0 && [...ctx.db.ridable.iter()].some(r => !!r.health && r.home === work && cellOf(r.spotX) === at.x && cellOf(r.spotZ) === at.z);
+  /** Whether they could be there now, for all they know: its floor stands, nothing is kept there, and they haven't found it out of reach. */
+  const usable = (t: Turn, f: Folk | null | undefined, r: Station) => {
+    const at = placeAt(t.ctx, r), y = at && standAt(t.ground, at.x, at.z, at.y);
+    return y !== undefined && Math.abs(y - at!.y) <= 0.6 && !stalled(t.ctx, r.work, at!) && !(f && blocked(t, f, stationKey(r)));
+  };
+  /** A place there for them, the first that is nobody's of the kinds their job names, and theirs from now on. Without
+   * one, or not `real`, they are only counted. */
+  function reserve(t: Turn, town: Town, key: string, unit: TownUnit, work: string, real = true): Station {
+    const {ctx} = t, f = ctx.db.folk.key.find(key), old = ctx.db.station.key.find(key), others = [...ctx.db.station.iter()].filter(r => r.work === work && r.key !== key);
+    const as = (kind: string, n: number): Station => ({key, roomId: t.roomId, town: town.key, work, unit: unit.creature, kind, n});
+    const all = laidOut(ctx, work).stations, taken = new Set(others.filter(r => r.kind).map(stationKey));
+    let own = !real ? undefined : (unit.station ?? []).flatMap(kind => all.filter(s => s.name === kind).map((_, n) => as(kind, n))).find(r => !taken.has(stationKey(r)) && usable(t, f, r));
+    if (!own) {
+      const counted = new Set(others.filter(r => !r.kind && r.unit === unit.creature).map(r => r.n));
+      let n = 0;
+      while (counted.has(n)) n++;
+      own = as('', n);
+    }
+    if (old) ctx.db.station.key.update(own); else ctx.db.station.insert(own);
+    return own;
+  }
+  /** The place they have at that building, or another if they can't be there. */
+  function theirPlace(m: Me, unit: TownUnit, work: string): Station {
+    const {t, f, town} = m, own = t.ctx.db.station.key.find(f.key);
+    return own && own.work === work && own.unit === unit.creature && usable(t, f, own) ? own : reserve(t, town, f.key, unit, work);
+  }
+  /** To their own place with nothing else to do, and there. False for who keeps none or has none they can get to, and while
+   * the building is in ruins or being mended: nobody can lay a block where somebody stands. */
+  function toStation(m: Me): boolean {
+    const {t, c, here, unit, f} = m, {ctx} = t, row = unit.station && settles(unit) ? ctx.db.station.key.find(f.key) : undefined, w = row && ctx.db.townWork.key.find(row.work);
+    if (!w || !inUse(w) || w.missing) return false;
+    const own = theirPlace(m, unit, w.key), at = placeAt(ctx, own), b = h.characterOf(ctx, c.key)!.body!;
+    if (!at) return false;
+    if (cellOf(b.x) === at.x && cellOf(b.z) === at.z && Math.abs(b.y - at.y) < 1) { m.save({job: 'wait', at: spotIn(at), tries: 0, nextAt: t.now + SECOND}); return true; }
+    const r = route(m, [at], {budget: 12000, greed: 2, ...wayTo(here, w.index)}, 'wait', spotIn(at));
+    if (r === 'none') avoid(m, stationKey(own), {job: '', at: ''}); else if (r === 'later') m.save();
+    return true;
+  }
+  /** Who has which job where, as it is now: nothing for who has none any more, and for those who had one before there
+   * were such rows, or whose building is gone for good, another building with room for one more. */
+  function keep(t: Turn, town: Town, works: Work[], mine: Folk[]): Station[] {
+    const {ctx} = t, all = [...ctx.db.station.iter()].filter(r => r.town === town.key), out: Station[] = [];
+    const at = new Map(works.map(w => [w.key, w])), without: {f: Folk, unit: TownUnit}[] = [];
+    for (const {key} of mine) {
+      const f = ctx.db.folk.key.find(key)!, going = ctx.db.hiring.key.find(key), unit = unitOf(town, going?.unit ?? f.unit), i = all.findIndex(r => r.key === key), row = i < 0 ? undefined : all.splice(i, 1)[0];
+      if (!unit || unit.role === 'folk') { if (row) ctx.db.station.key.delete(key); continue; }
+      if (row && at.has(row.work) && row.unit === unit.creature && (!going || going.work === row.work)) out.push(row); else without.push({f, unit});
+    }
+    for (const r of all) if (!ctx.db.folk.key.find(r.key)) ctx.db.station.key.delete(r.key);
+    for (const {f, unit} of without) {
+      const job = {...unit, also: alsoAt(unit.creature)}, has = (w: Work) => out.filter(r => r.work === w.key && r.unit === unit.creature).length;
+      const known = at.get(ctx.db.hiring.key.find(f.key)?.work ?? ctx.db.posted.key.find(f.key)?.work ?? '');
+      const w = known ?? works.filter(w => w.finished && offeredAt(job).includes(w.name)).sort((a, b) => Number(has(a) >= placesAt(job, a.name)) - Number(has(b) >= placesAt(job, b.name)) || has(a) - has(b) || a.index - b.index)[0];
+      if (w) out.push(reserve(t, town, f.key, unit, w.key, settles(unit) || !!ctx.db.hiring.key.find(f.key)));
+      else ctx.db.station.key.delete(f.key);
+    }
+    return out;
+  }
+  /** One building that was laid out before its rooms had any places to work at, or had them elsewhere, gets them as they are
+   * now: as it would be laid out today, where that is the same building, and otherwise wherever there is room. No block of
+   * it changes. */
+  function refurnish(t: Turn, town: Town, here: TownHere, works: Work[]) {
+    const {ctx} = t, w = works.find(w => w.total && fittings(w.name) && laidOut(ctx, w.key).by !== fittings(w.name)), f = w && fabricOf(ctx, w.key);
+    if (!w || !f || t.opened) return;
+    t.opened = true;
+    const {rooms} = laidOut(ctx, w.key), {levels, tileset} = towns!.structures[towns!.buildings[w.name].structure], raised = w.index < OUT ? raisedAt(here, w.index) : undefined;
+    const text = (cubes: Raised['cubes']) => cubes.map(c => [c.id, c.x, c.y, c.z, c.turns].join()).sort().join(';');
+    const kinds = (room: string) => towns!.tilesets[tileset].tiles.find(o => o.room === room && o.stations && levels.some(l => l.groups.includes(o.group)))?.stations?.map(a => a.kind) ?? [];
+    const now = raised && text(raised.cubes) === text(f.blocks) ? raised : {spots: rooms, stations: refit(f, spanOf, rooms, kinds)};
+    ctx.db.townPlan.key.update({...ctx.db.townPlan.key.find(w.key)!, spots: spotsRow(w.name, now.spots, now.stations)});
   }
   /** Whether a foe the town knows of is near this building's door (`folk.quiet`): nobody new comes out to meet them there,
    * and nobody is taken on to work. */
@@ -1462,7 +1576,7 @@ export function townsfolk(h: Hooks) {
     const out = new Map([...here.outposts ? ctx.db.posted.iter() : [], ...spoken].filter(r => r.town === town.key && works.some(w => w.key === r.work && outAt(w))).map(r => [r.key, r.work]));
     for (const f of mine) if (!out.has(f.key)) add(spoken.find(r => r.key === f.key)?.unit ?? f.unit);
     for (const r of coming) add(r.unit);
-    const workers = () => units.reduce((n, u) => n + (u.role === 'worker' ? count(u.creature) : 0), 0);
+    const held = keep(t, town, works, mine), workers = () => units.reduce((n, u) => n + (u.role === 'worker' ? count(u.creature) : 0), 0);
     let idle = mine.filter(f => f.unit === folk.creature && !spoken.some(r => r.key === f.key)).map(f => ctx.db.folk.key.find(f.key)!);
     const homes = works.filter(w => towns!.buildings[w.name]?.homes && offers(w, folk)), beds = homes.reduce((n, w) => n + towns!.buildings[w.name].homes!, 0);
 
@@ -1481,19 +1595,22 @@ export function townsfolk(h: Hooks) {
     for (const w of [...works].sort((a, b) => Number(outAt(b)) - Number(outAt(a)))) {
       if (!idle.length || (!outAt(w) && spoken.some(r => r.work === w.key))) continue;
       const shut = beset(t, town, here, w);
-      const jobs: Job[] = units.map(u => cheap && u.role === 'worker' ? {...u, cost: least(u.cost, purse.town)} : u);
+      const jobs: Job[] = units.map(u => ({...u, also: alsoAt(u.creature), ...cheap && u.role === 'worker' && {cost: least(u.cost, purse.town)}}));
+      const as = (creature: string) => units.find(u => u.creature === creature)!;
       const hiring = {jobs, stands: (name: string) => works.filter(o => o.name === name && offers(o, folk)).length, met, count, workers: towns!.workers, hands: def.hands, purse,
-        lacks: (creature: string) => { const u = units.find(o => o.creature === creature)!; return readyFor(ctx, town, u, u.at === w.name ? w.key : undefined) > 0 ? undefined : built(u)!.cost; }};
+        here: (creature: string) => held.filter(r => r.work === w.key && r.unit === creature).length,
+        lacks: (creature: string) => { const u = as(creature); return readyFor(ctx, town, u, u.at === w.name ? w.key : undefined) > 0 ? undefined : built(u)!.cost; }};
       const there = outAt(w) ? mine.filter(f => out.get(f.key) === w.key).map(f => spoken.find(r => r.key === f.key)?.unit ?? f.unit) : [];
       // With a foe at the door nobody is taken on to work there, but the town still counts the workers it has: enough of
       // them, and it calls to arms. To an outpost, far off, nobody sets out before the foe is gone.
       const job = outAt(w) ? inUse(w) && !shut ? posting(hiring, towns!.outposts!.jobs, c => there.filter(o => o === c).length) : undefined
-        : openings(hiring, w.name).find(j => !(shut && j.role === 'worker') && offers(w, units.find(u => u.creature === j.creature)!));
+        : openings(hiring, w.name).find(j => !(shut && j.role === 'worker') && offers(w, as(j.creature)));
       const near = job && closest(idle.filter(f => !blocked(t, f, w.key)).map(f => ({key: f.key, ...spot(t.people.find(c => c.key === npcKey(f.key))!)})), doorOf(here, w.index), outAt(w) ? Infinity : def.near);
       if (!job || !near) continue;
       const row = {key: near.key, roomId, town: town.key, work: w.key, unit: job.creature, until: 0n};
       ctx.db.hiring.insert(row);
       spoken.push(row);
+      held.push(reserve(t, town, near.key, as(job.creature), w.key));
       if (outAt(w)) out.set(near.key, w.key); else add(job.creature);
       numbers.set(folk.creature, count(folk.creature) - 1);
       release(ctx, idle.find(f => f.key === near.key)!);
@@ -1606,13 +1723,17 @@ export function townsfolk(h: Hooks) {
     const {t, c, f, here, town} = m, {ctx, now} = t, row = ctx.db.hiring.key.find(f.key), w = row && ctx.db.townWork.key.find(row.work);
     if (f.job === 'out' && breakOut(m)) return;
     if (!row || !w) { if (scrape(m)) return; rest(m); return; }
-    const at = roomOf(ctx, town, here, w.index, ''), there = (n: Node) => far(n, at) <= 2 && Math.abs(n.y - at.y) < 1;
+    // At the place they have there, if one can be had; else by the door, as near as there is room.
+    const work = asLearnt(ctx, town, row.unit)!, own = theirPlace(m, work, w.key), post = placeAt(ctx, own);
+    const at = post ?? roomOf(ctx, town, here, w.index, ''), there = (n: Node) => far(n, at) <= (post ? 0 : 2) && Math.abs(n.y - at.y) < 1;
     const stay = () => m.save({job: 'learn', at: '', tries: 0, legAt: now, nextAt: now + SECOND});
     // Not theirs after all: somebody else may have it, and they something else.
-    const leave = () => { if (!row.until) ctx.db.hiring.key.delete(row.key); giveUp(m, w.key); };
+    const leave = () => { if (!row.until) { ctx.db.hiring.key.delete(row.key); ctx.db.station.key.delete(row.key); } giveUp(m, w.key); };
     const b = h.characterOf(ctx, c.key)!.body!;
     if (there({x: cellOf(b.x), z: cellOf(b.z), y: b.y})) {
       if (row.until) { stay(); return; }
+      // What there was to do it with may be gone by now: then it costs them nothing to do something else.
+      if (readyFor(ctx, town, work, w.key) < 0) { leave(); return; }
       if (now < c.readyAt) { m.save(); return; }
       h.perform(ctx, h.characterOf(ctx, c.key)!, {act: 'work', task: {on: 'job'}}, t.scene);
       if (!ctx.db.hiring.key.find(f.key)!.until) { leave(); return; }
@@ -1624,7 +1745,7 @@ export function townsfolk(h: Hooks) {
     if (!row.until && blocked(t, f, w.key)) { leave(); return; }
     const taken = new Set(t.people.filter(o => o.key !== c.key).map(o => cellOf(o.x) + ',' + cellOf(o.z)));
     const r = route(m, [at], {...wayTo(here, w.index), done: n => there(n) && !taken.has(n.x + ',' + n.z)}, 'learn', w.key);
-    if (r === 'none') leave(); else if (r === 'later') m.save();
+    if (r === 'none') { if (post) avoid(m, stationKey(own), {job: '', at: ''}); else leave(); } else if (r === 'later') m.save();
   }
 
   /** What is on the anvils. A piece that is done lies by it until one of the
@@ -2034,6 +2155,7 @@ export function townsfolk(h: Hooks) {
     if (job === 'round') return {goal: STOP + target};
     if (job === 'loot') return {goal: LOOT + target};
     if (job === 'siege') return {goal: blockIn(target).work};
+    if (job === 'wait' || job === 'learn') { const own = t.ctx.db.station.key.find(f.key); if (placeAt(t.ctx, own) && (job === 'learn' || target === spotIn(placeAt(t.ctx, own)!))) return {goal: stationKey(own!)}; }
     if (job === 'wait') return {goal: 'room'};
     if (job === 'learn') return {goal: t.ctx.db.hiring.key.find(f.key)?.work ?? job};
     // One block after another of the same work: it is the work there is no getting to.
@@ -2822,17 +2944,17 @@ export function townsfolk(h: Hooks) {
     const without = [...ctx.db.folk.iter()].filter(f => f.town === town.key && f.unit === unit.creature && !keptBy(ctx, f.key)).length;
     return Math.min(free.length - coming.length - without, ...work ? [free.filter(r => r.home === work).length - coming.filter(w => w === work).length] : []);
   }
-  /** Where one more stands at a building: in the room for them, on its ground floor, out of the middle of it and off
-   * the others, also those left there that are nobody's now, against a wall sooner than not, and high enough for it
+  /** Where one more stands at a building: in the room for them, on its ground floor, out of the middle of it, off
+   * where people work and off the others, also those left there that are nobody's now, against a wall sooner than not, and high enough for it
    * with somebody up. With no such place, in front of its door; with none there either it waits. */
   function stallAt(t: Turn, town: Town, here: TownHere, w: Work, {ridable, room = ''}: BuiltRide): Node | undefined {
     const {ctx, roomId} = t, tall = h.tall(ridable), base = baseOf(here, w.index), all = spotsOf(ctx, w.key).filter(s => Math.abs(s.y - base) < 0.1), named = all.filter(s => s.name.includes(room));
-    const others = [...ctx.db.ridable.iter()].flatMap(r => r.roomId !== roomId || !r.health ? [] : r.home === w.key ? [{x: r.spotX, z: r.spotZ}] : !r.rider && Math.abs(r.y - base) < 1 ? [r] : []), clear = h.clear(ctx, roomId, t.scene), ground = {...t.ground, level: true}, door = doorOf(here, w.index);
+    const posts = laidOut(ctx, w.key).stations, others = [...ctx.db.ridable.iter()].flatMap(r => r.roomId !== roomId || !r.health ? [] : r.home === w.key ? [{x: r.spotX, z: r.spotZ}] : !r.rider && Math.abs(r.y - base) < 1 ? [r] : []), clear = h.clear(ctx, roomId, t.scene), ground = {...t.ground, level: true}, door = doorOf(here, w.index);
     const free = (n: Node) => others.every(o => Math.hypot(o.x - n.x, o.z - n.z) >= 1.5) && clear(n) && fitsAt(t.scene.columns, n.x, n.z, n.y, tall);
     const walls = (n: Node) => [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([x, z]) => standAt(ground, n.x + x, n.z + z, n.y) === undefined).length;
     for (const from of named.length ? [named, all] : [all]) {
       const cells = from.flatMap(s => flood(ground, s, {budget: 200, inside: (x, z) => far({x, z}, s) <= 3 && here.worksAt(x, z).includes(w.index)}))
-        .filter(n => Math.abs(n.y - base) < 0.1 && far(n, door) > 2 && !all.some(s => s.x === n.x && s.z === n.z) && free(n));
+        .filter(n => Math.abs(n.y - base) < 0.1 && far(n, door) > 2 && ![...all, ...posts].some(s => s.x === n.x && s.z === n.z) && free(n));
       const best = cells.sort((a, b) => walls(b) - walls(a) || a.x - b.x || a.z - b.z)[0];
       if (best) return best;
     }
@@ -2929,13 +3051,13 @@ export function townsfolk(h: Hooks) {
     if (r === 'later') m.save();
     return true;
   }
-  /** At home with nothing to do: what they ride goes back in its place, and they get off and stay by the door.
+  /** At home with nothing to do: what they ride goes back in its place, and they get off and go to their own place, or stay by the door.
    * False for whoever has none, and with no way in. */
   function park(m: Me): boolean {
     const {t, c, f, town} = m, {ctx, now} = t, own = built(m.unit) && keptBy(ctx, f.key), home = own && worksIn(t, town).find(w => w.key === own.home);
     if (!own || !home) return false;
     const b = h.characterOf(ctx, c.key)!.body!;
-    if (!c.mount) { rest(m, home); return true; }
+    if (!c.mount) { if (!toStation(m)) rest(m, home); return true; }
     // A walk may end a hair short of the middle of its last cell; getting off this near puts it back (index.ts PARKED).
     if (Math.hypot(b.x - own.spotX, b.z - own.spotZ) <= 1.3) {
       if (now >= c.readyAt) h.perform(ctx, h.characterOf(ctx, c.key)!, {act: 'dismount'}, t.scene);
@@ -3064,6 +3186,7 @@ export function townsfolk(h: Hooks) {
       go({x, z, y: t.scene.columns(x, z) ? with_.body!.y : 0}, 4, {budget: 24000, greed: 2}, 'follow', with_.key);
       return;
     }
+    if (toStation(m)) return;
     const w = worksIn(t, town).find(w => w.name === unit.at && inUse(w) && !w.missing);
     if (!w) { rest(m); return; }
     go(waitsIn(t, town, unit) ?? roomOf(ctx, town, here, w.index, 'ward'), 2, wayTo(here, w.index), 'ward');
@@ -3072,6 +3195,7 @@ export function townsfolk(h: Hooks) {
   /** Up or down to the room they wait in, by the building's own stairs, and there. False for
    * who has none, or while it is in ruins, being mended, or has no way in or no room left. */
   function wait(m: Me): boolean {
+    if (toStation(m)) return true;
     const {t, c, town, here, f} = m, at = blocked(t, f, 'room') || postOf(t.ctx, here, f.key) ? undefined : waitsIn(t, town, m.unit);
     if (!at) return false;
     const b = h.characterOf(t.ctx, c.key)!.body!, there = (n: {x: number, z: number, y: number}) => far(n, at) <= 2 && Math.abs(n.y - at.y) < 1;

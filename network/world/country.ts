@@ -114,7 +114,7 @@ function hallOn(height: (x: number, z: number) => number, town: number, at: Cell
     for (let y = Math.max(base - out.deep, Math.floor(height(c.x, c.z) + STEP)); y < c.y; y++) under.push({id: footing, x: c.x, y, z: c.z, turns: 0});
   }
   under.sort((a, b) => a.y - b.y);
-  return {cubes: [...under, ...cubes], spots: made.spots.map(put)};
+  return {cubes: [...under, ...cubes], spots: made.spots.map(put), stations: made.stations.map(put)};
 }
 const layoutOf = (seed: number, {x, z}: Cell) => mix(seed, x, z, 0x6f70) >>> 0;
 /** What is built on a lot, or undefined if the game's building isn't the size any more that the lot was laid out for. */
