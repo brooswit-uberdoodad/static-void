@@ -64,6 +64,7 @@ import type {Context, Actor, Gone, Scene, Sight} from './index';
 
 /** What a view may ask of the town tables. */
 type Reading = {[T in 'town' | 'townWork' | 'folk']: Pick<Context['db'][T], 'iter'>};
+type Stocked = {townStock: {key: Pick<Context['db']['townStock']['key'], 'find'>}};
 type Row<T extends 'town' | 'townWork' | 'folk'> = NonNullable<ReturnType<Context['db'][T]['key']['find']>>;
 type Town = Row<'town'>;
 type Work = Row<'townWork'>;
@@ -464,7 +465,7 @@ export function townsfolk(h: Hooks) {
   // ---- What anybody can do to a town's things ----
 
   /** All a town has. Of what it has never had to do with it has what the game's towns start with. */
-  function ownedBy(ctx: Context, town: Town): Owned {
+  function ownedBy(ctx: {db: Stocked}, town: Town): Owned {
     const has = {town: stock({gold: town.gold, wood: town.wood}), war: stock({gold: town.warGold, wood: town.warWood})};
     for (const what of OTHERS) {
       const row = ctx.db.townStock.key.find(stockKey(town.key, what));
@@ -824,6 +825,15 @@ export function townsfolk(h: Hooks) {
         built: own.filter(w => w.finished).length, works: here?.plan.works.length ?? 0,
         building: todo ? towns!.buildings[todo.name]?.label ?? todo.name : '',
         missing: own.reduce((n, w) => n + w.missing, 0), hurt: own.reduce((n, w) => n + w.hurt, 0)};
+    });
+  }
+
+  /** What each has of everything but gold and wood, which are in `standings`; nothing in a game without `folk`. */
+  function stores(ctx: {db: Reading & Stocked}, roomId: string) {
+    if (!towns?.folk) return [];
+    return [...ctx.db.town.iter()].filter(t => t.roomId === roomId).sort((a, b) => a.index - b.index).flatMap(town => {
+      const has = ownedBy(ctx, town);
+      return OTHERS.map(resource => ({key: stockKey(town.key, resource), town: town.key, resource, amount: has.town[resource], war: has.war[resource]}));
     });
   }
 
@@ -2810,5 +2820,5 @@ export function townsfolk(h: Hooks) {
     if (r === 'none') giveUp(m, w.key); else if (r === 'later') m.save();
   }
 
-  return {turn, clear, work, fell, struck, breach, standings, wholeOf, arrival};
+  return {turn, clear, work, fell, struck, breach, standings, stores, wholeOf, arrival};
 }

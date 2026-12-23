@@ -4154,6 +4154,14 @@ export const townsInMyRoom = db.view({name:'towns_in_my_room', public:true},
     return n ? people.standings(ctx, n.roomId) : [];
   });
 
+/** What each town of a player's room has in stock besides gold and wood: a row for
+ * each resource, amount to build and trade with and war put by for those in arms. */
+export const storesInMyRoom = db.view({name:'stores_in_my_room', public:true},
+  t.array(t.row('VisibleStore', {key:t.string(), town:t.string(), resource:t.string(), amount:t.u32(), war:t.u32()})), ctx => {
+    const n = nearOf(ctx);
+    return n ? people.stores(ctx, n.roomId) : [];
+  });
+
 /** What each town of a player's room makes of them, where towns keep scores: 0
  * to begin with, and the town is after them below it. least and most are as far as it goes. */
 export const myReputation = db.view({name:'my_reputation', public:true},
