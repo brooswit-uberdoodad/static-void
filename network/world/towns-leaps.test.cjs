@@ -5,6 +5,7 @@
 //   2. their weapon away while they are on it, and in hand and used after;
 //   3. somebody in the way, or no place left to land: they stay up and go on to something else,
 //      looking no more than they may, and go as soon as they can.
+//   4. nobody stops in the middle of a jump, whatever comes up while they are in the air.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-leaps.test.cjs
 'use strict'
 const assert = require('node:assert/strict')
@@ -181,4 +182,18 @@ for (const near of [true, false]) {
   assert.ok(gone && did.off <= 1, 'nobody goes on by a way that is gone: ' + show(did))
   said.push('with the far edge gone: ' + show({leaps: did.leaps, off: did.off, hit: did.hit}))
 }
+// ---- 4. Nobody hangs in the air ----
+// Off a platform with a foe on a block out of reach: a look for the way to them comes to nothing in the middle of
+// the jump, and they land all the same. With a skill or without.
+for (const [who, high] of [[plain, 4], [plain, 7], [skilled, 4]]) {
+  course(pad(['888880000', '8' + ('' + high).repeat(4) + '00' + high + '0', '888880000']))
+  let still = 0, most = 0, falls = 0, was
+  const did = after(who, at(1, 1, high), at(7, 1, high), 20, {each: b => {
+    const air = !!(b.vy || b.grip); if (air && b.vy < 0) falls++
+    still = air && was && was.x === b.x && was.y === b.y && was.z === b.z ? still + 1 : 0; most = Math.max(most, still); was = b
+  }})
+  assert.ok(most < 10, 'nobody stops in the air: for ' + most / 20 + ' s, ' + show(did))
+  assert.ok(falls, 'and they do come down it: ' + show(did))
+}
+said.push('nobody stops in the middle of a drop')
 console.log('PASS ' + said.join('; '))
