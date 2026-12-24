@@ -122,6 +122,9 @@ const FLOOR = 2;    // and how far over or under it: what lies on another floor 
 const READY_CELLS = 8, TRAP_CELLS = [2, 6], HEAD_CELLS = 4;
 // How far to either side of straight ahead a touch finds somebody, in degrees.
 const TOUCH_ARC = 45;
+// How far to either side of the aim a tie takes hold, how much further than its reach it holds, how often it does its part unless it says,
+// and how much longer than that whatever it puts on them lasts, so that it doesn't run out in between.
+const TIE_ARC = 30, TIE_SLACK = 4, TIE_EVERY = 1, TIE_KEPT = 0.3;
 // Who covers more than this between two looks didn't walk it: thrown, or put somewhere.
 const WALKED = 3;
 // What somebody away from the room had to go down of is let go after this long, as their place is.
@@ -321,9 +324,10 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
   const kept = (ctx:Context, what:Kept, of:bigint):Way | undefined => { const row = ctx.db.heading.id.find(what + of); return row ? {ax:row.ax, az:row.az} : undefined; };
   /** It is no more, nor the way it kept: that is given back. */
   function drops(ctx:Context, what:'waiting' | 'trap' | 'field', of:bigint) {
-    const way = kept(ctx, what, of);
+    const way = kept(ctx, what, of), tie = what === 'field' ? ctx.db.field.id.find(of) : undefined;
     ctx.db[what].id.delete(of);
     if (way) ctx.db.heading.id.delete(what + of);
+    if (tie?.kind === 'tether') looses(ctx, tie);
     return way;
   }
   const wipes = (ctx:Context, item:bigint) => { ctx.db.coat.item.delete(item); ctx.db.heading.id.delete('coat' + item); };
@@ -519,6 +523,7 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
       }
     } else if (at) lays(ctx, side, c.roomId, e, at);
     else if (aground(f) || f.kind === 'aura') opens(ctx, side, c, e, cast, world);
+    else if (f.kind === 'tether') ties(ctx, side, c, e, cast, world);
     else if (f.kind === 'coat') {
       const row = {item:h.weapon(ctx, c)!.id, key, def:e.id, left:f.hits!};
       if (ctx.db.coat.item.find(row.item)) ctx.db.coat.item.update(row); else ctx.db.coat.insert(row);
@@ -739,6 +744,15 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
   type Field = NonNullable<ReturnType<Context['db']['field']['id']['find']>>;
   const fieldsWhere = (ctx:Context, which:(r:Field)=>boolean):Field[] =>
     Number(ctx.db.field.count()) ? [...ctx.db.field.iter()].filter(which).sort((a, b) => a.id < b.id ? -1 : 1) : [];
+  // The ties that have them linked: only while one holds does its user take a part of what hits them.
+  const links = (ctx:Context, key:string) => fieldsWhere(ctx, r => r.kind === 'tether' && r.met === key && r.until > nowOf(ctx) &&
+    everyPart(usable(r.def)?.does ?? []).some(p => p.do === 'has' && p.is === 'linked'));
+  /** That tie is no more, and nor is being linked by it: at once, and not when the condition would have run out. Another's that still holds takes over. */
+  function looses(ctx:Context, tie:Field) {
+    const row = conditionOf(ctx, tie.met, 'linked'), left = row?.by === tie.key ? links(ctx, tie.met) : [];
+    if (row?.by !== tie.key || left.some(r => r.key === tie.key)) return;
+    if (left.length) ctx.db.condition.id.update({...row, by:left[0].key}); else over(ctx, row);
+  }
   // The floor where it looks: under the first one in the way that it is for, before a wall, or as far as it goes.
   function looked(ctx:Context, by:Side, c:Actor, {who, range}:Usable['form'], aim:Vec, world:World):Vec {
     const feud = h.feudIn(ctx, c.roomId), from = h.from(c, world, aim), v = {x:aim.x*range!, y:aim.y*range!, z:aim.z*range!};
@@ -769,13 +783,50 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     keeps(ctx, 'field', id, by.way);
     h.wake(ctx);
   }
+  /** Ties its user to whoever is nearest to their aim, and of friends only to one it would do something for. Meeting nobody, it is spent all the same. */
+  function ties(ctx:Context, by:Caster, c:Actor, e:Usable, {ax, ay, az}:Aim, world:World) {
+    const {form:f, does} = e, from = middle(world, c), aim = aimOf(ax, ay, az)!, now = nowOf(ctx);
+    for (const old of fieldsWhere(ctx, r => r.key === by.key && r.def === e.id)) drops(ctx, 'field', old.id);
+    const [to] = near(ctx, by, c.roomId, world, from, f.reach!, f.who!).flatMap(key => {
+      const o = key === by.key ? undefined : h.characterOf(ctx, key), t = o && h.targetOf(world, o);
+      if (!t || !inFront(from.x, from.z, ax, az, t.x, t.z, Infinity, TIE_ARC) || f.who === 'friends' && !able(ctx, by, world, does, o!, undefined, f.who)) return [];
+      const x = t.x - from.x, y = t.y + t.height/2 - from.y, z = t.z - from.z;
+      return [{key, off:-(x*aim.x + y*aim.y + z*aim.z) / (Math.hypot(x, y, z) || 1)}];
+    }).sort((a, b) => a.off - b.off || (a.key < b.key ? -1 : 1));
+    if (!to) return;
+    const {id} = ctx.db.field.insert({id:0n, roomId:c.roomId, kind:f.kind, def:e.id, key:by.key, faction:by.faction, sparing:by.sparing, ...spot(c), y:h.targetOf(world, c).y, dx:0, dz:0,
+      radius:f.reach!, length:0, nextAt:now, until:now + microsOf(f.seconds!), met:to.key});
+    keeps(ctx, 'field', id, by.way);
+    h.wake(ctx);
+    tugs(ctx, ctx.db.field.id.find(id)!, e, world, true);
+  }
+  /** A tie does its part, if it still holds. */
+  function tugs(ctx:Context, row:Field, e:Usable, world:World, first = false) {
+    const now = nowOf(ctx), {id, roomId, key, faction, sparing} = row, by:Caster = {key, faction, sparing, way:kept(ctx, 'field', id)}, who = e.form.who!;
+    const c = h.characterOf(ctx, key), o = h.characterOf(ctx, row.met), every = e.form.every ?? TIE_EVERY;
+    const at = c && middle(world, c), t = o && h.targetOf(world, o);
+    if (!at || !t || !c.health || c.roomId !== roomId || o.roomId !== roomId || row.until <= now ||
+      !(who === 'foes' && o.kind === 'ridable' ? o.health > 0 && mayShoot(by, o, h.feudIn(ctx, roomId)) : reached(by, o, who, h.feudIn(ctx, roomId))) || who === 'foes' && cowed(ctx, key, o.key) ||
+      !inBurst(at, Infinity, t, world.solid)) { drops(ctx, 'field', id); return; }
+    const base = handsFor(ctx, by, roomId, world, e.id, false, true), on = {...base, put:(b:string, is:string, seconds:number) => base.put(b, is, Math.max(seconds, every + TIE_KEPT))};
+    if (!inBurst(at, row.radius + TIE_SLACK, t, world.solid)) {
+      // As it breaks, what it does to one who is too far off has its last chance.
+      drops(ctx, 'field', id);
+      wholly(on, e.does.filter(p => p.do === 'when'), o.key, at, who);
+    } else if (row.nextAt <= now) {
+      let {nextAt} = row; while (nextAt <= now) nextAt += microsOf(every);
+      ctx.db.field.id.update({...row, nextAt});
+      wholly(on, first ? e.does : e.does.filter(p => p.do !== 'after' && p.do !== 'fell'), o.key, at, who);
+    }
+  }
   // The point of a strip that is nearest to there.
   const nearest = (r:Field, x:number, z:number):Vec => { const n = Math.max(-r.length/2, Math.min(r.length/2, (x - r.x)*r.dx + (z - r.z)*r.dz)); return {x:r.x + r.dx*n, y:r.y + 0.5, z:r.z + r.dz*n}; };
   function fieldTurn(ctx:Context, row:Field, world:World) {
     const e = usable(row.def), now = nowOf(ctx), {id, roomId, key, faction, sparing} = row, by:Caster = {key, faction, sparing, way:kept(ctx, 'field', id)};
     if (!e || e.form.kind !== row.kind) { drops(ctx, 'field', id); return; }
     const who = e.form.who ?? 'foes', {does} = e;
-    if (row.kind === 'spot') {
+    if (row.kind === 'tether') tugs(ctx, row, e, world);
+    else if (row.kind === 'spot') {
       if (row.nextAt > now) return;
       drops(ctx, 'field', id);
       const on = handsFor(ctx, by, roomId, world, e.id), at = {x:row.x, y:row.y + 0.5, z:row.z}, direct = onBodies(does), first = touches(does);
@@ -880,7 +931,7 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
       const f = r.roomId === c.roomId ? usable(r.def)?.form : undefined;
       if (f?.kind === 'trap') lies(r, f.who ?? 'foes', r, f.reach!, false);
     }
-    for (const r of fieldsWhere(ctx, r => r.roomId === c.roomId && r.kind !== 'aura')) {
+    for (const r of fieldsWhere(ctx, r => r.roomId === c.roomId && (r.kind === 'spot' || r.kind === 'line'))) {
       const who = usable(r.def)?.form.who ?? 'foes', parts = Math.ceil(r.length/0.75);
       for (let i = 0; i <= parts; i++) { const n = parts ? r.length*(i/parts - 0.5) : 0; lies(r, who, {x:r.x + r.dx*n, y:r.y, z:r.z + r.dz*n}, r.radius, true, r); }
     }
@@ -967,6 +1018,15 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     const taken = Math.min(row.left, damage);
     counts(ctx, row, taken);
     return taken;
+  }
+  /** The part of a hit on one who is linked that whoever linked them takes in their place, while the tie holds: half, and the odd one. It goes on to nobody else. */
+  function shares(ctx:Context, c:Actor, damage:number, by:HitBy):number {
+    const row = damage > 0 && !by.steady ? conditionOf(ctx, c.key, 'linked') : undefined, to = row && row.by !== c.key && row.by !== by.who && links(ctx, c.key).some(r => r.key === row.by) ? h.characterOf(ctx, row.by) : undefined;
+    const from = to && h.characterOf(ctx, by.who);
+    if (!to?.health || to.roomId !== c.roomId || from && from.key !== c.key && relation(from, to, h.feudIn(ctx, c.roomId)) === 'ally') return 0;
+    const part = Math.ceil(damage/2);
+    h.hit(ctx, to, part, {who:by.who, impact:0, cause:'shot', weapon:'linked', from:spot(c), steady:true, quiet:true});
+    return part;
   }
   /** It lost health to that: what ends with it. */
   function hurt(ctx:Context, key:string) { endAll(ctx, key, is => !!CONDITIONS[is]?.fragile); }
@@ -1116,7 +1176,7 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
   /** Somebody put it down. */
   function felled(ctx:Context, c:Actor, by:HitBy) {
     const now = nowOf(ctx), waited = waitingOn(ctx, c.key).map(row => ({row, way:drops(ctx, 'waiting', row.id)}));
-    for (const row of fieldsWhere(ctx, r => r.key === c.key && r.kind === 'aura')) drops(ctx, 'field', row.id);
+    for (const row of fieldsWhere(ctx, r => r.key === c.key && r.kind === 'aura' || r.kind === 'tether' && (r.key === c.key || r.met === c.key))) drops(ctx, 'field', row.id);
     // Of the end of a while longer, the blow was before that.
     if (!by.ends) { answers(ctx, c, by); passes(ctx, c, by); }
     endAll(ctx, c.key);
@@ -1163,7 +1223,7 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     ctx.db.used.id.delete(key); ctx.db.used.id.delete(key + '!');
     if (Number(ctx.db.trap.count())) for (const row of [...ctx.db.trap.iter()]) if (row.key === key) drops(ctx, 'trap', row.id);
     for (const row of waitingOn(ctx, key)) drops(ctx, 'waiting', row.id);
-    for (const row of fieldsWhere(ctx, r => r.key === key)) drops(ctx, 'field', row.id);
+    for (const row of fieldsWhere(ctx, r => r.key === key || r.kind === 'tether' && r.met === key)) drops(ctx, 'field', row.id);
     if (Number(ctx.db.barrage.count())) for (const row of [...ctx.db.barrage.iter()]) if (row.key === key) ctx.db.barrage.id.delete(row.id);
     ctx.db.trail.key.delete(key);
     ctx.db.wornWays.key.delete(key);
@@ -1197,7 +1257,7 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
         return at(d ? {ax:Math.round(dx/d*1_000_000), ay:0, az:Math.round(dz/d*1_000_000)} : undefined);
       };
       // Near enough for a hand or a cone.
-      const facing = (t:Target) => (f.kind === 'touch' || f.kind === 'cone') && inBurst(middle(world, c), f.reach!, t, world.solid) ? turnedTo(t) : undefined;
+      const facing = (t:Target) => (f.kind === 'touch' || f.kind === 'cone' || f.kind === 'tether' && !goingWith(ctx, c.key, e.id)) && inBurst(middle(world, c), f.reach!, t, world.solid) ? turnedTo(t) : undefined;
       if (e.ai === 'hurt') {
         // What takes it somewhere takes it away from its foe.
         if (c.health * 2 <= (h.wholeOf(ctx, c) ?? 0) && able(ctx, side, world, e.does, c)) return foe && heads(e) ? turnedTo(foe, everyPart(e.does).some(p => p.do === 'leap' && p.out! < 0) ? 1 : -1) : at();
@@ -1251,6 +1311,6 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
   }
   const asleep = (ctx:Context, key:string) => !!conditionOf(ctx, key, 'asleep');
 
-  return {use, ways, gives, asleep, goes, broke, oiled, cowed, misses, paced, deeper, wider, turns, disarmed, flying, turnsBack, forgets, pulse, slowed, tick, tempered, shelled, absorbs, lingers, unmendable, hits, event, gave, hurt, falls, struck, felled, made, moved, unmade, rearmed, left, cleared, wish, snares, offTrap,
+  return {use, ways, gives, asleep, goes, broke, oiled, cowed, misses, paced, deeper, wider, turns, disarmed, flying, turnsBack, forgets, pulse, slowed, tick, tempered, shelled, shares, absorbs, lingers, unmendable, hits, event, gave, hurt, falls, struck, felled, made, moved, unmade, rearmed, left, cleared, wish, snares, offTrap,
     has, fullOf, isUsable:(def:string) => entries.has(def)};
 }

@@ -32,6 +32,7 @@
 //      (8h) what puts somebody elsewhere at once, only where there is room and a floor and, on their
 //      own account, where they see it: steps, scatters, changed places, fetches and returns; and
 //      leaps, own and given; for both, and at no cost with no way to go;
+//      (8j) ties: what they do over and over to the one tied, how they break, and hits that a friend takes half of, for both;
 //   9. an NPC's AI uses what it was sent out with, and doesn't leave it behind; it walks
 //      round a foe's trap that it sees, and its rings, strips and zones, but not with a foe near;
 //  10. what a game may not have is refused, and a game without any is as before.
@@ -144,7 +145,12 @@ const flying=[{id:'chain_spark',...sends('chain','foes',{speed:24,range:14,jump:
   {id:'cling_pot',...sends('lob','foes',{speed:14,range:12,gravity:12,sticks:1.5},[{do:'burst',radius:1.5,then:[{do:'harm',n:2}]}],{kind:'throwable'})},{id:'cling_dart',...sends('lob','foes',{speed:14,range:12,gravity:12,sticks:1.5},[{do:'harm',n:2}],{kind:'throwable'})},{id:'cling_both',...sends('lob','foes',{speed:14,range:12,gravity:12,sticks:1.5},[{do:'harm',n:1},{do:'burst',radius:1.5,then:[{do:'harm',n:2}]}],{kind:'throwable'})},
   {id:'cling_balm',...sends('lob','friends',{speed:14,range:12,gravity:12,sticks:1.5},[mend(2)],{kind:'throwable'})},{id:'vine_dart',...sends('bolt','foes',{speed:20,range:14},[{do:'hook'}])}]
 list.push(...flying)
-const laterOn=[...flying.map(e=>e.id),...places.map(e=>e.id),'pitch_jar','hush_sigil','gloam_draught','far_eye','tangle_net','ash_end','root_band','cinder_ring',...nested.map(e=>e.id),...words.map(e=>e.id),...fields.map(e=>e.id),...answers.map(e=>e.id),...worn.map(e=>e.id)]
+// Ties (8j).
+const tie=(who,reach,seconds,does,more)=>({kind:'scroll',...helps,form:{kind:'tether',who,reach,seconds,...more},does}), gets=(is,seconds)=>({do:'has',is,seconds}), away=then=>({do:'when',if:'far',then:[then]})
+const tethers=[{id:'tie_grip',...tie('foes',9,6,[gets('rooted',1),harm],{every:2}),ai:'foe'},{id:'tie_awe',...tie('foes',9,6,[gets('cowed',.5)])},{id:'tie_breath',...tie('foes',6,20,[gets('silenced',1.5),away({do:'pull',n:3})])},{id:'tie_leash',...tie('foes',7,6,[away({do:'fetch'})])},
+  {id:'tie_spark',...tie('foes',9,6,[harm,{do:'user',then:[gets('quick',3)]}])},{id:'tie_late',...tie('foes',9,8,[gets('slowed',1.5),{do:'after',seconds:5,then:[{do:'pull',n:5}]}])},{id:'tie_share',...tie('friends',9,12,[gets('linked',1.5)]),ai:'friend'}]
+list.push(...tethers)
+const laterOn=[...tethers.map(e=>e.id),...flying.map(e=>e.id),...places.map(e=>e.id),'pitch_jar','hush_sigil','gloam_draught','far_eye','tangle_net','ash_end','root_band','cinder_ring',...nested.map(e=>e.id),...words.map(e=>e.id),...fields.map(e=>e.id),...answers.map(e=>e.id),...worn.map(e=>e.id)]
 const lying=[...list.filter(e=>!laterOn.includes(e.id)),{id:'pike'},{id:'staff'},{id:'glaive'}].flatMap((e,i)=>[0,1].map(n=>({item:e.id,x:1,z:5+n})))
 edit("{item:'bow', x:1, z:3}]","{item:'bow', x:1, z:3}, "+JSON.stringify(lying).slice(1))
 edit('export const kitsOnly = true;','export const kitsOnly = true;\nexport const sprint = {speed:6, recoveryMicros:350_000n};')
@@ -1234,6 +1240,82 @@ const near01=(a,b,by)=>Math.abs(a-b)<=by
   db.npcBody.key.update({...E.body(),equipment:held}); side(A,''); side(B,''); clear(); [A,B,E,T].forEach((o,i)=>o.set(far[i])); wait(S); notes.push('shots that turn, jump on, come back, bounce, stick and pull, and volleys')
 }
 
+// 8j. Ties: from its user to whoever they looked at, for as long as neither is out of reach or sight, and half of a friend's hits with one; a player and an NPC by the same path.
+{
+  later(100n*S); clear(); for (const i of [...db.item.iter()].filter(i=>i.owner===A.owner)) api.dropItem(tabs.A,{itemId:i.id})
+  api.setDrawn(tabs.A,{drawn:false}); wait(S)
+  const now=()=>timer(clock), actor=c=>api.inside.characterOf(now(),c.key), {equipment:held}=E.body(), land=()=>api.inside.sceneOf(now(),'alpha').land
+  const side=(c,faction)=>{ db.allegiance.key.delete(c.key); if (faction) db.allegiance.insert({key:c.key,roomId:'alpha',faction}) }
+  const at=(dx,dz=0)=>({x:start.x+dx,z:start.z+dz}), HERE=start, far=[{x:-9,z:9},{x:9,z:-9},{x:-9,z:-9},{x:9,z:9}], hp=(...all)=>all.map(c=>c.health())
+  const ties=()=>[...db.field.iter()].filter(r=>r.kind==='tether'), tied=()=>ties().map(r=>r.met)
+  const hits=(c,by,n,more={})=>api.inside.hitCharacter(now(),actor(c),n,land(),{who:by.key,impact:0,cause:'swing',weapon:'pike',from:HERE,...more})
+  side(A,'ember'); side(B,'tide'); db.npcBody.key.update({...E.body(),equipment:''})
+  for (const [name,c,friend] of [['a player',A,E],['an NPC',E,A]]) {
+    let item
+    const well=()=>{ for (const t of ['condition','waiting','veil','field']) for (const r of [...db[t].iter()]) db[t][t==='veil'?'key':'id'].delete(t==='veil'?r.key:r.id) }
+    const drop=()=>{ if (!item) return; if (c===A&&db.item.id.find(item)?.owner) api.dropItem(tabs.A,{itemId:item}); db.item.id.delete(item); item=undefined }
+    const settle=()=>{ later(100n*S); clear(); for (const r of [...db.heading.iter()]) db.heading.id.delete(r.id); well(); [A,B,E,T].forEach((o,i)=>{ if (o!==c) o.set(far[i]) }); c.set(HERE) }
+    const give=def=>{ drop(); settle(); item=spare(def); if (c===A) item=A.take(def,'quick:3'); else E.move(item,'quick:3'); c.set(HERE) }
+    // It takes hold 0.4 seconds after it was asked for.
+    const go=(aim=EAST)=>{ assert.equal(c.use(3,aim),'',name); wait(450_000n) }, is=(o,what)=>conditions(o).includes(what)
+    // Without a gap, for as long as it holds.
+    const all=(o,what,micros)=>{ for (let t=0n; t<micros; t+=TICK_MICROS) { tick(); if (!is(o,what)) return Number(t)/1e6 } return true }
+
+    // It does its part as it takes hold and again and again, for its time, and what it puts on them doesn't run out in between.
+    give('tie_grip'); T.set(at(4)); go(); assert.deepEqual([tied(),T.health(),is(T,'rooted'),c.charges(item)],[[T.key],19,true,3],name+' ties them')
+    assert.deepEqual(api.tiesInMyRoom(tabs.B).map(({who,other,def})=>[who,other,def]),[[c.key,T.key,'tie_grip']],'seen by all'); assert.equal(api.fieldsInMyRoom(tabs.B).length,0)
+    wait(1_800_000n); assert.equal(T.health(),19); wait(300_000n); assert.equal(T.health(),18,'every two seconds'); assert.equal(all(T,'rooted',3_300_000n),true); assert.equal(T.health(),17); wait(S); assert.deepEqual([tied(),T.health(),api.tiesInMyRoom(tabs.B)],[[],17,[]],'six seconds'); wait(2n*S); assert.ok(!is(T,'rooted'))
+    give('tie_awe'); T.set(at(4)); go(); assert.equal(all(T,'cowed',4_800_000n),true,name+': a short one too'); wait(1_600_000n); assert.ok(!is(T,'cowed'))
+
+    // Whoever is nearest to the aim, not nearest to them; nobody aside, behind, behind a wall, of their own side or nobody's foe: that charge is gone.
+    settle(); T.set(at(5)); B.set(at(3,1)); go(); assert.deepEqual(tied(),[T.key],name+' looks at that one'); settle(); T.set(at(5)); B.set(at(3,1)); go({ax:950,ay:0,az:320}); assert.deepEqual(tied(),[B.key])
+    for (const [why,set] of [['aside',()=>T.set(at(3,3))],['behind',()=>T.set(at(-3))],['too far',()=>T.set(at(11))],['a friend',()=>friend.set(at(3))],['nobody\'s foe',()=>{ side(B,''); B.set(at(3)) }]]) { settle(); set(); const had=c.charges(item); go(); assert.deepEqual([tied(),c.charges(item)],[[],had-1],name+' '+why); side(B,'tide') }
+    // Another use of it ends the first; two of different kinds hold two.
+    settle(); T.set(at(4)); B.set(at(3,2)); go(); assert.deepEqual(tied(),[T.key]); wait(400_000n); go({ax:830,ay:0,az:555}); assert.deepEqual(tied(),[B.key],'one at a time')
+
+    // It is over when either falls, leaves or turns friend, or when they lose sight of each other.
+    for (const [why,ends] of [['its user falls',()=>{ if (c===A) hits(c,T,99); else { c.set(HERE,0); wait(100_000n) } }],['the other falls',()=>hits(B,c,99)],['its user leaves',()=>api.inside.use.left(now(),c.key)],['the other leaves',()=>api.inside.use.left(now(),B.key)],['the room is made anew',()=>api.inside.use.cleared(now(),'alpha')]]) {
+      settle(); B.set(at(4)); go(); assert.equal(ties().length,1); ends(); assert.equal(ties().length,0,name+': '+why) }
+    settle(); B.set(at(4)); go(); side(B,'ember'); wait(200_000n); assert.deepEqual(tied(),[],'no foe any more'); side(B,'tide')
+    settle(); T.set(at(4)); go(); c.set({x:-20,z:-28}); T.set({x:-15,z:-28}); wait(200_000n); assert.deepEqual(tied(),[],'out of sight')
+
+    // It holds a few cells further than it reaches; one who goes that far off is dragged back or fetched, and has got away beyond that.
+    give('tie_breath'); T.set(at(5)); go(); assert.ok(is(T,'silenced')); const x=T.body().x; wait(1_100_000n); assert.ok(Math.abs(T.body().x-x)<.1,'near enough'); T.set(at(9)); let least=99; for (let i=0; i<30; i++) { tick(); least=Math.min(least,T.body().x-HERE.x) } assert.ok(least<7,name+' drags them back '+least); assert.equal(ties().length,1)
+    T.set(at(11.5)); wait(100_000n); assert.deepEqual(tied(),[],'and lets go'); least=99; for (let i=0; i<30; i++) { tick(); least=Math.min(least,T.body().x-HERE.x) } assert.ok(least<9.5,'with one last pull '+least)
+    give('tie_leash'); T.set(at(6)); go(); T.set(at(9)); wait(1_100_000n); assert.ok(Math.hypot(T.body().x-HERE.x,T.body().z-HERE.z)<3,name+' fetches them'); assert.equal(ties().length,1)
+    // Rooted neither is dragged: that is what it does to them, as anywhere.
+
+    // What is there for its user is theirs each time; what waits, waits once.
+    give('tie_spark'); T.set(at(4)); go(); assert.ok(is(c,'quick')); assert.equal(all(c,'quick',5n*S),true); assert.equal(T.health(),14,name+' once a second')
+    give('tie_late'); T.set(at(6)); go(); assert.equal([...db.waiting.iter()].length,1); wait(3n*S); assert.equal([...db.waiting.iter()].length,1,'once'); assert.ok(is(T,'slowed')); least=99; for (let i=0; i<70; i++) { tick(); least=Math.min(least,T.body().x-HERE.x) } assert.ok(least<4,'dragged after five seconds '+least)
+
+    // Half of each hit on a friend they are linked to, and the odd one; not what wears them down, and it goes on to nobody else.
+    give('tie_share'); friend.set(at(4)); T.set(at(5,1)); go(); assert.deepEqual([tied(),is(friend,'linked')],[[friend.key],true],name+' ties a friend, not a foe')
+    hits(friend,T,3); assert.deepEqual(hp(friend,c),[19,18],'half and the odd one'); hits(friend,T,1); assert.deepEqual(hp(friend,c),[19,17],'one'); hits(friend,T,2,{steady:true}); assert.deepEqual(hp(friend,c),[17,17],'nothing steady')
+    hits(c,T,2); assert.deepEqual(hp(friend,c),[17,15],'nor the other way'); assert.equal(hits(friend,T,1),'hit','it is a hit all the same'); assert.equal(c.health(),14)
+    db.condition.insert({id:c.key+' linked',key:c.key,is:'linked',by:friend.key,until:clock+9n*S,left:0,nextAt:0n,resting:false}); const back=db.field.insert({...ties()[0],id:0n,key:friend.key,met:c.key,nextAt:clock+9n*S}); hits(friend,T,4); assert.deepEqual(hp(friend,c),[15,12],'and no further'); assert.equal(api.inside.use.shares(now(),actor(friend),2,{who:c.key,cause:'swing'}),0,'none of their own')
+    assert.equal(api.inside.use.shares(now(),actor(c),2,{who:T.key,cause:'swing'}),1,'each has the other on a tie'); db.field.id.delete(back.id); assert.equal(api.inside.use.shares(now(),actor(c),2,{who:T.key,cause:'swing'}),0,'linked by nobody who holds on to them'); friend.set(at(4),15); c.set(HERE,12)
+    db.condition.id.delete(c.key+' linked'); assert.equal(all(friend,'linked',9n*S),true,'all along'); if (c===A) { c.set(HERE,1); hits(friend,T,2); assert.deepEqual([...hp(friend,c),ties().length],[14,0,0],'it can be the end of them, and of it'); hits(friend,T,2); assert.equal(friend.health(),12,'nobody to share with') }
+    // With the tie the sharing is over, at once: broken, run out, or on somebody else by now. Another's tie on them takes over.
+    const part=o=>api.inside.use.shares(now(),actor(o),2,{who:T.key,cause:'swing'}), afresh=()=>{ settle(); friend.set(at(4)); T.set(at(5,6)); go(); assert.deepEqual([tied(),is(friend,'linked')],[[friend.key],true]) }, alone=why=>{ assert.deepEqual([ties().filter(r=>r.met===friend.key).length,is(friend,'linked'),part(friend)],[0,false,0],name+': '+why); hits(friend,T,2); assert.deepEqual(hp(friend,c),[18,20],why) }
+    afresh(); c.set({x:-20,z:-28}); friend.set({x:-15,z:-28}); wait(200_000n); alone('broken'); afresh(); for (let i=0; i<140&&ties().length; i++) wait(100_000n); alone('run out')
+    side(B,'ember'); afresh(); B.set(at(3,2)); wait(400_000n); go({ax:830,ay:0,az:555}); assert.deepEqual(tied(),[B.key]); alone('on another'); assert.equal(part(B),1); side(B,'tide')
+    afresh(); const its=db.field.insert({...ties()[0],id:0n,key:B.key,nextAt:clock+9n*S}); side(B,'ember'); B.set(at(3,2)); c.set(at(0),0); wait(200_000n); assert.deepEqual([db.condition.id.find(friend.key+' linked')?.by,part(friend)],[B.key,1],name+': the other tie holds'); db.field.id.delete(its.id); side(B,'tide')
+    give('tie_share')
+    // An AI asks for it where it would take hold, and not while it holds.
+    if (c===E) {
+      const mine=[...db.item.iter()].filter(i=>i.owner===E.key&&/^quick:[01]$/.test(i.slot)).map(i=>({...i})); for (const i of mine) db.item.id.update({...i,slot:'pack:'+(7+i.slot.at(-1)/1)})
+      const wish=foe=>{ const {act,slot,ax}=api.inside.use.wish(now(),actor(E),foe&&{key:foe.key,...foe.body(),y:0,radius:.4,height:1.8},api.inside.sceneOf(now(),'alpha').world)??{}; return act&&[act,slot,ax>0] }
+      give('tie_grip'); wait(S); T.set(at(6)); assert.deepEqual(wish(T),['use',3,true]); T.set(at(11)); assert.equal(wish(T),undefined,'too far'); T.set(at(6)); go(); wait(S); assert.deepEqual(tied(),[T.key]); assert.equal(wish(T),undefined,'it holds')
+      give('tie_share'); wait(S); friend.set(at(5)); assert.equal(wish(),undefined,'no need'); friend.set(at(5),10); assert.deepEqual(wish(),['use',3,true]); go(); wait(S); assert.deepEqual(tied(),[friend.key]); assert.equal(wish(),undefined)
+      for (const i of mine) db.item.id.update(i)
+    }
+    drop(); settle()
+  }
+  assert.deepEqual([...db.heading.iter()].length,0)
+  db.npcBody.key.update({...E.body(),equipment:held}); side(A,''); side(B,''); clear(); [A,B,E,T].forEach((o,i)=>o.set(far[i])); wait(S); notes.push('ties, and hits shared by one')
+}
+
 // 9. An NPC's AI, and what it leaves.
 {
   // A trap of the other side right on its way.
@@ -1315,7 +1397,8 @@ const near01=(a,b,by)=>Math.abs(a-b)<=by
     ['fork_spray',e=>{e.form.count=1},/a fan needs/],['fork_spray',e=>{e.form.arc=200},/a fan needs/],['fork_spray',e=>{e.form.who='friends'},/a fan needs/],['slow_dart',e=>{e.form.once=true},/once is for a fan/],...['sink_ring','chalk_line','cold_aura'].map(id=>[id,e=>{e.form.once=true},/once is for a fan/]),
     ...['after','fell'].flatMap(d=>[boom([harm]),{do:'spread',radius:2},{...low,then:[boom([harm])]}].map(p=>['fork_spray',e=>{e.does.push({do:d,seconds:2,then:[p]})},/reaches nobody twice/])),['fork_spray',e=>{e.does.push({do:'user',then:[{do:'mend',n:1}]})},/nothing to its user/],
     ['sink_ring',e=>{e.form.radius=9},/a spot needs/],['sink_ring',e=>{e.form.delay=0},/a spot needs/],['sink_ring',e=>{e.form.who='all'},/a spot needs/],['chalk_line',e=>{e.form.length=30},/a line needs/],['chalk_line',e=>{delete e.form.seconds},/a line needs/],['warm_aura',e=>{e.form.every=0.1},/an aura needs/],
-    ...['fork_spray','chalk_line','cold_aura'].map(id=>[id,e=>{e.does=[{do:'zone',radius:2,seconds:3,every:1,then:[harm]}]},/zone can't be inside/])]) bad(id,change,why)
+    ...[e=>{e.form.reach=17},e=>{delete e.form.reach},e=>{e.form.seconds=.5},e=>{e.form.every=.1},e=>{e.form.who='all'},e=>{delete e.form.who}].map(f=>['tie_grip',f,/a tether needs/]),['tie_share',e=>{e.does.push(harm)},/not for friends/],['chain_balm',e=>{e.does=[gets('linked',2)]},/linked is for a tether/],['tie_grip',e=>{e.does.push({do:'hook'})},/hook/],
+    ...['fork_spray','chalk_line','cold_aura','tie_grip'].map(id=>[id,e=>{e.does=[{do:'zone',radius:2,seconds:3,every:1,then:[harm]}]},/zone can't be inside/])]) bad(id,change,why)
   // Shots that turn.
   for (const [id,change,why] of [['salvo_three',e=>{e.form.count=1},/a volley needs/],['salvo_three',e=>{e.form.count=10},/a volley needs/],['salvo_three',e=>{e.does.push({do:'user',then:[{do:'mend',n:1}]})},/nothing to its user/],['salvo_three',e=>{e.does=[{do:'zone',radius:2,seconds:3,every:1,then:[harm]}]},/zone can't be inside/],
     ['chain_spark',e=>{delete e.form.jump},/a chain needs/],['chain_spark',e=>{e.form.count=9},/a chain needs/],['chain_spark',e=>{e.form.jump=13},/a chain needs/],['chain_spark',e=>{e.does=[blast]},/chain/],['chain_spark',e=>{e.form.through=1},/through/],['chain_spark',e=>{e.form.gravity=9},/gravity/],
@@ -1323,7 +1406,7 @@ const near01=(a,b,by)=>Math.abs(a-b)<=by
     ['hop_twice',e=>{e.form.bounces=7},/bounces/],['hop_twice',e=>{e.form.bounces=1.5},/bounces/],['salvo_three',e=>{e.form.bounces=2},/bounces/],['cling_pot',e=>{e.form.sticks=9},/sticks/],['cling_pot',e=>{e.form.bounces=2},/sticks|bounces/],['seek_star',e=>{e.form.sticks=1},/sticks/],
     ['vine_dart',e=>{e.does.push({do:'hook'})},/hook/],['salvo_three',e=>{e.does=[{do:'hook'}]},/hook/],['vine_dart',e=>{e.does=[{do:'burst',radius:1,then:[{do:'hook'}]}]},/hook/],['hop_twice',e=>{e.does=[{do:'hook'}]},/hook/],['cling_pot',e=>{e.form.once=true},/once is for/],['hop_pot',e=>{e.does.push({do:'after',seconds:1,then:[blast]})},/reaches nobody twice/]]) bad(id,change,why)
   for (const e of flying) assert.deepEqual(missing(e),[],e.id)
-  for (const is of ['disarmed','unyielding','leeching','farsighted','arrowproof','mirrored','primed']) bad('root_band',e=>{e.while[0].is=is},/while must list/)
+  for (const is of ['linked','disarmed','unyielding','leeching','farsighted','arrowproof','mirrored','primed']) bad('root_band',e=>{e.while[0].is=is},/while must list/)
   for (const is of ['surefooted','clearheaded','piercing','sweeping','hasty','thorny']) { const e=one('root_band'); e.while[0].is=is; assert.equal(checkUsables([e],armour).size,1,is) }
   for (const p of [{do:'steal'},{do:'hand'},{do:'lift',n:4},{do:'spread',radius:3},{do:'pull',n:2},{do:'after',seconds:1,then:[harm]},{do:'fell',seconds:9,then:[harm]},...['slowed','bleeding','exposed','dulled','clumsy','dazed','cowed','charged'].map(is=>({do:'has',is,seconds:2}))]) bad('kind_dart',e=>{e.does.push(p)},/not for friends/)
   { const e=one('kind_dart'); e.does.push({do:'has',is:'hushed',seconds:2}); assert.equal(checkUsables([e],armour).size,1) }
