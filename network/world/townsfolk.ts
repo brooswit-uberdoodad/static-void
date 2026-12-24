@@ -1110,19 +1110,20 @@ export function townsfolk(h: Hooks) {
   /** Its places to work at, by kind, and what of the game's data they were laid out by (fittings). */
   function laidOut(ctx: Context, key: string): Layout {
     const row = ctx.db.townPlan.key.find(key);
-    if (!row) return {rooms: [], stations: [], by: ''};
+    if (!row) return {rooms: [], stations: [], by: '', history: []};
     let s = spots.get(row.spots);
     if (!s) {
       if (spots.size >= 256) spots.clear();
       const all = JSON.parse(row.spots) as Spot[], those = (what: string) => all.filter(s => s.name.startsWith(what)).map(s => ({...s, name: s.name.slice(what.length)}));
-      spots.set(row.spots, s = {rooms: all.filter(s => !s.name.startsWith(STATION) && !s.name.startsWith(FITTED)), stations: those(STATION), by: those(FITTED)[0]?.name ?? ''});
+      const history = those(FITTED).map(s => s.name);
+      spots.set(row.spots, s = {rooms: all.filter(s => !s.name.startsWith(STATION) && !s.name.startsWith(FITTED)), stations: those(STATION), by: history[history.length - 1] ?? '', history});
     }
     return s;
   }
   /** Rooms and stations as a plan's row has them: in one list, the rooms first. */
-  const spotsRow = (name: string, rooms: Spot[], stations: Spot[]) => {
+  const spotsRow = (name: string, rooms: Spot[], stations: Spot[], history: string[] = []) => {
     const by = fittings(name);
-    return JSON.stringify([...rooms, ...by ? [...stations.map(s => ({...s, name: STATION + s.name})), {name: FITTED + by, x: 0, z: 0, y: 0}] : []].map(({name, x, z, y}) => ({name, x, z, y})));
+    return JSON.stringify([...rooms, ...by ? [...stations.map(s => ({...s, name: STATION + s.name})), ...[...history.filter(o => o !== by), by].map(o => ({name: FITTED + o, x: 0, z: 0, y: 0}))] : []].map(({name, x, z, y}) => ({name, x, z, y})));
   };
   /** The room of a building with this in its name, on the ground floor; without
    * one just inside its door, or failing that outside it. */
@@ -1998,7 +1999,7 @@ export function townsfolk(h: Hooks) {
   // goal, and take another of those left; with none left they have the job all the same, by the door, until one is.
 
   const STATION = 'station:', FITTED = 'fitted:', spotIn = (n: {x: number, z: number}) => n.x + ',' + n.z;
-  interface Layout {rooms: Spot[]; stations: Spot[]; by: string}
+  interface Layout {rooms: Spot[]; stations: Spot[]; by: string; history: string[]}
   /** What a building's stations are laid out by: another word for it when the game's data has them elsewhere. None without any. */
   const fitted = new Map<string, string>();
   function fittings(name: string): string {
@@ -2102,11 +2103,43 @@ export function townsfolk(h: Hooks) {
     const {ctx} = t, w = works.find(w => w.total && fittings(w.name) && laidOut(ctx, w.key).by !== fittings(w.name)), f = w && fabricOf(ctx, w.key);
     if (!w || !f || t.opened) return;
     t.opened = true;
-    const {rooms} = laidOut(ctx, w.key), plan = towns!.structures[towns!.buildings[w.name].structure], has = furnished(towns!.tilesets[plan.tileset], plan), raised = w.index < OUT ? raisedAt(here, w.index) : undefined;
+    const {rooms, stations, history} = laidOut(ctx, w.key), plan = towns!.structures[towns!.buildings[w.name].structure], has = furnished(towns!.tilesets[plan.tileset], plan), raised = w.index < OUT ? raisedAt(here, w.index) : undefined;
     const text = (cubes: Raised['cubes']) => cubes.map(c => [c.id, c.x, c.y, c.z, c.turns].join()).sort().join(';');
     const kinds = (room: string) => has.find(r => r.name === room && r.kinds.length)?.kinds ?? [];
-    const now = raised && text(raised.cubes) === text(f.blocks) ? raised : {spots: rooms, stations: refit(f, spanOf, rooms, kinds)};
-    ctx.db.townPlan.key.update({...ctx.db.townPlan.key.find(w.key)!, spots: spotsRow(w.name, now.spots, now.stations)});
+    // Station reservations and craft state refer to a kind's ordinal in this saved list. A new
+    // WFC variant must never move or reorder those anchors, even if its fittings hash changed.
+    const same = raised && text(raised.cubes) === text(f.blocks) ? raised : undefined;
+    const choices = same ? same.stations : refit(f, spanOf, rooms, kinds);
+    // A truly unfurnished room can refine its center around its first stations, as before.
+    // A saved furnished room and its reserved anchors stay where they were.
+    if (!stations.length && !history.length) {
+      ctx.db.townPlan.key.update({...ctx.db.townPlan.key.find(w.key)!, spots: spotsRow(w.name, same?.spots ?? rooms, choices)});
+      return;
+    }
+    // Only an explicit loss of capacity in the room contract retires old slots. A refit
+    // can find fewer candidates on the old geometry; that does not make the old slots invalid.
+    const capacity = new Map<string, number>();
+    for (const room of rooms) {
+      const most = new Map<string, number>();
+      for (const option of has.filter(o => o.name === room.name)) {
+        const count = new Map<string, number>();
+        for (const kind of option.kinds) count.set(kind, (count.get(kind) ?? 0) + 1);
+        for (const [kind, n] of count) most.set(kind, Math.max(n, most.get(kind) ?? 0));
+      }
+      for (const [kind, n] of most) capacity.set(kind, n + (capacity.get(kind) ?? 0));
+    }
+    const used = new Map<string, number>();
+    const kept = stations.filter(s => {
+      const n = (used.get(s.name) ?? 0) + 1;
+      used.set(s.name, n);
+      return n <= (capacity.get(s.name) ?? 0);
+    }), needed = new Map<string, number>();
+    for (const s of choices) needed.set(s.name, (needed.get(s.name) ?? 0) + 1);
+    for (const s of kept) needed.set(s.name, (needed.get(s.name) ?? 0) - 1);
+    for (const s of choices) if ((needed.get(s.name) ?? 0) > 0 && ![...rooms, ...kept].some(o => o.x === s.x && o.y === s.y && o.z === s.z)) {
+      kept.push(s); needed.set(s.name, needed.get(s.name)! - 1);
+    }
+    ctx.db.townPlan.key.update({...ctx.db.townPlan.key.find(w.key)!, spots: spotsRow(w.name, rooms, kept, history)});
   }
   /** Whether a foe the town knows of is near this building's door (`folk.quiet`): nobody new comes out to meet them there,
    * and nobody is taken on to work. */

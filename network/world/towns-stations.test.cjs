@@ -127,8 +127,9 @@ if (!only || only === 'saved') {
   }
   v.until("the militia it had at places of their own", 300, () => v.people(n, 'militia').every(f => { const r = v.db.station.key.find(f.key); return r?.kind && isAt(v, r) }), look)
   // And its rooms are arranged anew.
-  const u = moved.open('alpha', {from: v}), hall = u.works(n, 'hall')[0].key, many = placesOf(u, hall).length, by = () => JSON.parse(u.db.townPlan.key.find(hall).spots).at(-1).name, first = by()
+  const u = moved.open('alpha', {from: v}), hall = u.works(n, 'hall')[0].key, prior = placesOf(u, hall), many = prior.length, by = () => JSON.parse(u.db.townPlan.key.find(hall).spots).at(-1).name, first = by()
   u.until('the hall as it is now', 60, () => by() !== first, watcher(u, moved.towns).look)
+  for (const o of placesOf(u, hall)) { const was = prior.find(p => p.kind === o.kind && p.n === o.n); if (was) assert.deepEqual(o, was, 'an existing station keeps its exact anchor and kind ordinal'); }
   assert.equal(placesOf(u, hall).filter(s => s.name.endsWith('counter')).length, 1, 'and somewhere to sell, by the door of a hall that has stood all along')
   assert.ok(placesOf(u, hall).length < many && u.db.townPlan.key.find(hall).blocks === w.db.townPlan.key.find(hall).blocks)
   notes.push('saved: ' + many + ' places in an old hall, ' + placesOf(u, hall).length + ' as arranged later')
