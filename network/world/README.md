@@ -162,13 +162,25 @@ chunks loaded around the room's players.
 * The Bash control, `bashIntent(sequence, ax, az)`: one button. While a
   blocking item (a shield) is raised it is a shield bash (Impact 1, plus the
   shield's own `impact`); otherwise, with both feet on the ground, a forward
-  kick (Impact 2). Neither deals damage by default: their Impact alone makes a
+  kick (Impact 2, and a point more for each of the kicker's `kick` skill). Neither deals damage by default: their Impact alone makes a
   bash at least a flinch and a kick at least a stagger, so a cell back. The game's
-  optional `bash` export changes `{impact, damage, reach, arc, cooldownMicros}` for `shield` and `kick`. It reaches the room's
-  creature within `reach` cells in front of the facing `ax, az` and on the
+  optional `bash` export changes `{impact, damage, reach, arc, cooldownMicros}` for `shield` and `kick`. It reaches
+  within `reach` cells in front of the facing `ax, az` and on the
   same floor (feet less than `BODY` apart, so not a storey up), shares the
-  action sequence and recovery with `actionIntent`, and a bash that meets
-  nobody still recovers. `setBlocking({blocking})` raises or lowers a drawn
+  action sequence and recovery with `actionIntent`, and one that meets
+  nobody still recovers. A shield bash is for the room's creature. A kick is for
+  the nearest character there with nothing solid between: the creature, or
+  anybody a swing would count (`sweepHit`, asked with the equipment `'kick'`),
+  never an ally, and a raised shield doesn't stop it. There is none from a
+  ridable or with hands on a wall, a ledge or a ladder. It is every character's action
+  (`{act:'bash', ax, az}`, character.ts): an NPC with a `kick` skill and its off
+  hand free kicks a foe in reach, then fights on for 3 seconds or more before
+  the next. `kick.test.cjs` runs it with players and NPCs.
+  The off hand is free (`hands(...).offhandFree` in items.ts, `offhandFreeOf`
+  for any character, `StaticVoidRoomSession.OffhandFree` in the client) with
+  the kit put away, or drawn with nothing in the off hand and its weapon not
+  held in both. The control kicks whatever the hands hold; a game that puts it
+  on the button that raises a shield asks this first. `setBlocking({blocking})` raises or lowers a drawn
   blocking item (refused with none; holstering lowers it), with no facing;
   `setGuard({blocking, ax, az})` does the same facing `ax, az` (send it again
   as the player turns). Without `meleeBlockArc` either changes the Bash
@@ -298,7 +310,7 @@ chunks loaded around the room's players.
   `folk.shelters`. `fists.test.cjs` runs both with players and NPCs.
 * A character has skills (`skills.ts`): `sprint`, `acceleration` and `juke` (0
   to 10 each), `wallrun` and `feather` (seconds, 0 to 60 each), numbers in the
-  game's data and 0 wherever it gives none. The `skills` hook has the players',
+  game's data and 0 wherever it gives none. `kick` (a whole number, 0 to 16) is a point of Impact each on a kick. The `skills` hook has the players',
   and `skills` of a camp's or town's unit in the world pack has an NPC's, one
   set for a creature name wherever it is. The two mean the same and neither is
   given the other's. `wallrun.playerSeconds` and a unit's `wallrun`, from before

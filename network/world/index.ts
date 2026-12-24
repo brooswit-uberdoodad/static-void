@@ -92,7 +92,8 @@ type OptionalHooks = {
   // damage. Without this hook swingIntent does nothing and primaryAction
   // (actionIntent) is the game's swing. Asked the same way whoever swings, a
   // player or an NPC, but only about targets their factions let them strike
-  // (character.ts mayStrike): never an ally, and for an NPC only a foe.
+  // (character.ts mayStrike): never an ally, and for an NPC only a foe. A kick
+  // (the Bash control) asks too, with the equipment 'kick'.
   sweepHit?: (attacker:Cell & {equipment:string}, target:SweepVictim, ground:Ground) => number | undefined;
   // Melee blocking: a player holding a blocking item raised (setBlocking)
   // takes a melee strike on it, with no damage and no reaction, when the
@@ -117,7 +118,7 @@ type OptionalHooks = {
   // them (or 0) the rig's clip plays as authored.
   counterActiveMicros?: bigint;
   counterRecoveryMicros?: bigint;
-  // How good every player is at moving (skills.ts), 0 each unless it says so.
+  // How good every player is at moving and kicking (skills.ts), 0 each unless it says so.
   // An NPC's are in the world pack (skills, camps.ts and towns.ts).
   skills?: Partial<Skills>;
   // Sprinting (walk.ts SPRINT): a sprint builds up speed and loses some in a
@@ -2399,7 +2400,7 @@ function strikesOf(ctx:Context, c:Actor):(Hand & {weapon:string})[] {
   if (c.kind === 'creature' || c.kind === 'ridable' || on?.kind.weapon) return weapon === undefined ? [] : [{...hand, weapon}];
   // Reading what an NPC carries is only for one whose off hand may have something to swing.
   const name = c.identity ? undefined : ctx.db.npcBody.key.find(whoOf(c.key))?.equipment, main = name?.startsWith(inHand) ? defs[name.slice(inHand.length)] : undefined;
-  const climbs = !c.identity && !!towns && !!ctx.db.folk.key.find(whoOf(c.key))?.climbing;
+  const climbs = upLadder(ctx, c);
   const held = !itemsOn || climbs ? undefined : c.identity ? holding(ctx, c.identity) : !name || main?.dual ? hands(defs, carried(ctx, c.key), npcStance) : undefined;
   if (held && held.strikes.some(s => s.off))
     return held.strikes.map(({off, equipment, pierce, cleave, impact, swing}) => ({weapon:equipment, pierce, cleave, impact, swing, side:PAIR[+off]}));
@@ -2423,6 +2424,21 @@ const shotFrom = (c:Actor, hand:Hand) => hand.shoots === undefined ? undefined
   : checkShot(rules.projectile?.({x:c.x, z:c.z, equipment:hand.shoots}));
 const handsFreeOf = (ctx:Context, c:Actor) =>
   c.identity ? handsFree(ctx, c.identity) : handOf(ctx, c).weapon === undefined;
+// Whether its off hand has nothing to do (items.ts offhandFree), player or NPC:
+// one that came with a weapon and no items has it free unless that takes both.
+const offhandFreeOf = (ctx:Context, c:Actor):boolean => {
+  if (c.identity) return holding(ctx, c.identity)?.offhandFree ?? true;
+  const name = ctx.db.npcBody.key.find(whoOf(c.key))?.equipment ?? '';
+  return !itemsOn || (name && !name.startsWith(inHand)) ? weaponOf.get(name)?.hand !== 'two' : hands(defs, carried(ctx, c.key), npcStance).offhandFree;
+};
+// Whether an NPC would rather kick that foe than swing: one with a skill for it
+// (skills.ts kick), its off hand free, and not when it has only just kicked it.
+const KICK_AGAIN = 3_000_000n;
+function kicks(ctx:Context, c:Actor, foe:string):boolean {
+  if (!c.skills.kick || c.mount || !offhandFreeOf(ctx, c)) return false;
+  const last = ctx.db.hitState.key.find(foe);
+  return !(last?.cause === 'kick' && last.by === byOf(c.key) && ctx.timestamp.microsSinceUnixEpoch < last.until + KICK_AGAIN);
+}
 // Whether it has something to swing: the game says what a weapon's swing does
 // (sweepHit), and what the counter does (counterDamage).
 const swings = (hand:Hand):hand is Hand & {weapon:string} => hand.weapon !== undefined && (!!hand.only || !!rules.sweepHit);
@@ -2531,11 +2547,12 @@ function sceneOf(ctx:Context, roomId:string, everywhere = false) {
 // for a person, the camps' clock or the creature's for an AI.
 // Sprinting, or just after it, nobody swings, shoots or works (winded).
 function perform(ctx:Context, c:Actor, intent:Intent, scene:Scene = sceneOf(ctx, c.roomId, !c.identity)) {
-  if ((intent.act === 'swing' || intent.act === 'shoot' || intent.act === 'work') && winded(ctx, c.key)) return;
+  if ((intent.act === 'swing' || intent.act === 'shoot' || intent.act === 'bash' || intent.act === 'work') && winded(ctx, c.key)) return;
   // Nobody works from a saddle.
   if (intent.act === 'work' && c.mount) return;
   if (intent.act === 'walk') walkTick(ctx, c, intent.mx, intent.mz, intent.bits, scene);
   else if (intent.act === 'shoot') shoot(ctx, c, intent.ax, intent.ay, intent.az, scene.world);
+  else if (intent.act === 'bash') bash(ctx, c, intent.ax, intent.az, scene.world);
   else if (intent.act === 'take') take(ctx, c, intent.item, intent.to, scene);
   else if (intent.act === 'drop') drop(ctx, c, intent.item);
   else if (intent.act === 'mount') getOn(ctx, c, intent.ridable, scene);
@@ -3307,32 +3324,50 @@ export const bashIntent = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32()},
     throw new SenderError('Not an active player');
   if (sequence !== actor.actionSeq + 1) return;
   ctx.db.player.identity.update({...actor,actionSeq:sequence});
-  const now = ctx.timestamp.microsSinceUnixEpoch;
-  if (!actor.health || now < lease.readyAt || winded(ctx, playerKey(actor.identity)) || !Number.isInteger(ax) || !Number.isInteger(az) ||
-      Math.abs(ax) > 1_000_000 || Math.abs(az) > 1_000_000 || mountOf(ctx, playerKey(actor.identity))) return; // no kick from a seat
-  const m = ctx.db.motion.identity.find(actor.identity);
-  // In the air (a jump) there is no kick, nor with hands on a wall or ledge
-  // (walk.ts clinging: a mantle, a hang from a ledge, or a climb stopped at a
-  // capped face, all with no vertical speed). Otherwise a walker without vertical speed is on the ground.
-  const grounded = !m || (m.vy === 0 && !clinging(m.grip));
-  const stance = ctx.db.stance.identity.find(actor.identity);
-  const kind = bashKind(!!stance?.blocking, grounded);
-  if (!kind) return;
-  // A bash takes the place of a readied melee attack.
-  dropAttack(ctx, playerKey(actor.identity));
-  const move = bashMoves[kind];
-  if (move.cooldownMicros > 0n) ctx.db.explorer.identity.update({...lease,readyAt:now+move.cooldownMicros});
-  const foe = characterOf(ctx, creatureKey(actor.roomId)), there = foe && spot(foe);
-  const at = standing(ctx, actor);
-  if (!foe?.health || !there || !inFront(at.x, at.z, ax, az, there.x, there.z, move.reach, move.arc)) return;
-  // Only on the same floor: the same x, z a storey up or down is out of reach.
-  const world = arrowWorld(ctx, actor.roomId);
-  const mine = m && m.roomId === actor.roomId ? world.feet(m) : world.floor(at.x, at.z);
-  if (Math.abs(mine - feetOf(world, foe)) >= BODY) return;
-  const impact = move.impact + (kind === 'shield' ? holding(ctx, actor.identity)?.shieldImpact ?? 0 : 0);
-  hitCharacter(ctx, foe, move.damage, ground(ctx, actor.roomId),
-    {who:playerKey(actor.identity), impact, cause:kind === 'shield' ? 'bash' : 'kick', weapon:kind, from:at});
+  if (Number.isInteger(ax) && Number.isInteger(az) && Math.abs(ax) <= 1_000_000 && Math.abs(az) <= 1_000_000)
+    perform(ctx, playerCharacter(ctx, actor), {act:'bash', ax, az});
 });
+
+// A character's shield bash or kick (Bash control, impact.ts), player or NPC.
+// Not from a seat, nor by what isn't on two feet of its own: the creature or a ridable. In
+// the air (a jump) there is no kick, nor with hands on a wall, a ladder or a
+// ledge (walk.ts clinging: a mantle, a hang from a ledge, or a climb stopped at a
+// capped face, all with no vertical speed). Otherwise a walker without vertical
+// speed is on the ground.
+function bash(ctx:Context, c:Actor, ax:number, az:number, world:ReturnType<typeof arrowWorld>) {
+  const now = ctx.timestamp.microsSinceUnixEpoch, {body, roomId} = c;
+  if (!c.health || now < c.readyAt || c.mount || c.kind === 'creature' || c.kind === 'ridable') return;
+  const grounded = !body || (body.vy === 0 && !clinging(body.grip));
+  const kind = bashKind(!!c.identity && !!ctx.db.stance.identity.find(c.identity)?.blocking, grounded && !upLadder(ctx, c));
+  if (!kind) return;
+  // It takes the place of a readied attack, and shows whoever went unseen when it lands.
+  dropAttack(ctx, c.key);
+  const move = bashMoves[kind];
+  if (move.cooldownMicros > 0n) delay(ctx, c, now + move.cooldownMicros);
+  const at = spot(c), feet = feetOf(world, c), feud = feudIn(ctx, roomId), g = ground(ctx, roomId);
+  const clear = clearFrom(world, at, feet + (body ? heightOf(body) : BODY)*CHEST);
+  // The nearest in front, on the same floor: the same x, z a storey up or down is
+  // out of reach. A shield bash is for the creature alone. A kick meets
+  // whom a swing would, asking the game's sweepHit whether they count (as
+  // 'kick'), with nothing solid between; the creature always does.
+  let foe:Actor | undefined, near = Infinity;
+  for (const o of charactersIn(ctx, roomId)) {
+    if (!o.health || o.key === c.key || (kind === 'shield' && o.kind !== 'creature')) continue;
+    const there = spot(o), away = Math.hypot(there.x - at.x, there.z - at.z);
+    if (away >= near || !inFront(at.x, at.z, ax, az, there.x, there.z, move.reach, move.arc) || Math.abs(feet - feetOf(world, o)) >= BODY) continue;
+    if (kind === 'kick') {
+      if (o.kind !== 'creature' && (!mayStrike(c, o, feud) || rules.sweepHit?.({x:c.x, z:c.z, equipment:kind}, victimOf(c, o, feud), g) === undefined)) continue;
+      const way = toward(at, there);
+      if (way && clear(way.x, way.z, away) < away) continue;
+    }
+    foe = o; near = away;
+  }
+  if (!foe) return;
+  const impact = move.impact + (kind === 'kick' ? c.skills.kick : c.identity ? holding(ctx, c.identity)?.shieldImpact ?? 0 : 0);
+  hitCharacter(ctx, foe, move.damage, g, {who:c.key, impact, cause:kind === 'shield' ? 'bash' : 'kick', weapon:kind, from:at});
+}
+// Somebody of a town on a ladder has both hands and feet to it (townsfolk.ts).
+const upLadder = (ctx:Context, c:Actor) => !c.identity && !!towns && !!ctx.db.folk.key.find(whoOf(c.key))?.climbing;
 
 // The melee swing (sweep.ts): the server picks the strike's side, the other
 // way from the last one whatever the movement, sweeps the drawn weapon's arc (wider with
@@ -3587,6 +3622,11 @@ function sideOf(ctx:Reading, shot:Projectile):Side {
   return row ? {key:row.who, faction:row.faction, sparing:row.sparing} : {key:playerKey(shot.owner), faction:'', sparing:false};
 }
 
+// What the game is told about somebody a swing or a kick could meet (sweepHit).
+// Its rules know a ridable as an NPC, by its kind's name.
+const victimOf = (by:Side, c:Actor, feud:Feud):SweepVictim => ({kind:c.kind === 'ridable' ? 'npc' : c.kind, name:c.name, stance:c.stance,
+  health:c.health, x:c.x, z:c.z, foe:relation(by, c, feud) === 'foe'});
+
 // What a crescent could meet: in reach of where it was released
 // (at) and on that floor (feet less than a body apart, so not a storey up or
 // down), with where each target's feet are and what the game is told about
@@ -3605,8 +3645,7 @@ function meleeTargets(ctx:Context, roomId:string, by:Side, at:{x:number, z:numbe
     const here = spot(c), y = feetOf(world, c);
     if (!inReach(here.x, here.z, y) || !mayStrike(by, c, feud)) continue;
     const key = targetName(c.key);
-    // A game's rules know a ridable as an NPC, by its kind's name.
-    victims.set(key, {kind:c.kind === 'ridable' ? 'npc' : c.kind, name:c.name, stance:c.stance, health:c.health, x:c.x, z:c.z, foe:relation(by, c, feud) === 'foe'});
+    victims.set(key, victimOf(by, c, feud));
     heights.set(key, y);
     targets.push({key, ...here, radius:0.4});
   }
@@ -4699,7 +4738,8 @@ function attackOn(ctx:Context, c:Actor, foe:Target, facing:{x:number, z:number},
   // Nor to either side: the first wall or post across its arc stops it (releaseCrescent).
   const {arc} = cutOf(ctx, c, next), {range} = crescentRange(facing, arc, reach, clear, sweepRules.step);
   if (range < reach && !crescentLeg(here, facing, arc, range, -1, range, [foe], clear, new Set(), 1).length) return;
-  return {act:'swing', ax:Math.round(facing.x*AIM), az:Math.round(facing.z*AIM), press:true};
+  const ax = Math.round(facing.x*AIM), az = Math.round(facing.z*AIM);
+  return distance <= bashMoves.kick.reach && kicks(ctx, c, foe.key) ? {act:'bash', ax, az} : {act:'swing', ax, az, press:true};
 }
 
 // Sender-scoped: where each NPC in my room that walks really stands, between

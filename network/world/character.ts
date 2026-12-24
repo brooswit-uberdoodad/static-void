@@ -73,6 +73,9 @@ export type Intent =
   | {act:'swing', ax:number, az:number, strafe?:number, press?:boolean}
   /** Shoot with what is in hand: at a foe, or at a friend with what mends. */
   | {act:'shoot', ax:number, ay:number, az:number}
+  /** The Bash control (impact.ts): a shield bash behind a raised shield, else
+   * a kick, the way it faces (0, 0 for whoever is nearest). */
+  | {act:'bash', ax:number, az:number}
   /** Take an item off the ground within reach: into the backpack, or with `to`
    * straight into that slot, laying what it displaces at its own feet. */
   | {act:'take', item:bigint, to?:string}

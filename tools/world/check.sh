@@ -104,6 +104,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/block.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/windup.test.cjs
 # Two weapons take turns, each by its own timing and reach; bare hands punch: players and NPCs alike, as both of two clients see it.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/fists.test.cjs
+# A kick is every character's: force before harm, further by the kick skill, whom it meets, a free off hand.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/kick.test.cjs
 # Players and NPCs as characters: the same intents walk, swing, shoot and hurt alike, a faction works on either.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/character.test.cjs
 # The room's creature as a character: hit, knocked back and countering through the same code.

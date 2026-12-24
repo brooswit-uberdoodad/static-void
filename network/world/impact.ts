@@ -163,9 +163,10 @@ export const putsDown = (s: State) => s === 'knockdown';
 // shield bash; otherwise, with both feet on the ground, a forward kick. Neither
 // deals damage by default: its Impact alone makes a shield bash at least a
 // flinch and a kick at least a stagger, which throws the target a cell back. A
+// character's kick skill (skills.ts) adds to its kick's. A
 // game may change the numbers (rules.ts bash).
 export type BashMove = {
-  // Impact added to the attack's own (a shield bash adds the shield's).
+  // Impact added to the attack's own (a shield bash adds the shield's, a kick the kicker's skill).
   impact?: number,
   // Health taken off the target.
   damage?: number,
