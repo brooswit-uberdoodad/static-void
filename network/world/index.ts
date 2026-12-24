@@ -1237,7 +1237,7 @@ function payloadAt(ctx:Context, key:string):string|undefined {
 function columnsFor(ctx:Context, roomId:string, everywhere = false, over = landOverlay(ctx, roomId)):Columns {
   const towerRows = new Map<string, ReturnType<typeof towersOf> | undefined>();
   const far = everywhere && over ? seedOf(ctx, roomId) : undefined;
-  return (x, z) => {
+  const columns:Columns = (x, z) => {
     const cx = Math.floor(x/size), cz = Math.floor(z/size), key = roomId+':'+cx+':'+cz;
     if (!towerRows.has(key)) {
       const row = far === undefined ? payloadAt(ctx, key) : undefined;
@@ -1256,6 +1256,24 @@ function columnsFor(ctx:Context, roomId:string, everywhere = false, over = landO
     const spans = t.spans.size ? t.spans.get(x+','+z) ?? [] : [], built = over?.spans(x, z);
     return {base:r.base!, spans:built?.length ? spans.concat(built) : spans};
   };
+  // Natural towns lack a flattened region around every building. An open cell
+  // beside their walls must use its own actual terrain, not the wall's base.
+  // Match the client's vertex floats and triangle interpolation, on loaded
+  // chunks for players and seeded chunks for NPCs beyond the window.
+  if (ctx.db.roomNatural.roomId.find(roomId)) {
+    const surfaces = new Map<string, ReturnType<typeof surfaceOf> | undefined>();
+    const corner = (x:number,z:number) => {
+      const cx=Math.floor(x/size), cz=Math.floor(z/size), key=roomId+':'+cx+':'+cz;
+      if (!surfaces.has(key)) {
+        const row=far===undefined ? payloadAt(ctx,key) : undefined;
+        surfaces.set(key,row ? surfaceOf(row) : far===undefined ? undefined : landChunk(roomId,far,cx,cz).surface);
+      }
+      const s=surfaces.get(key);
+      return s ? Math.fround(heightAt(s,x,z)) : undefined;
+    };
+    columns.ground = (x,z) => terrain(corner,x,z);
+  }
+  return columns;
 }
 // The slope of the ground at each cell (walk.ts Slopes), for a world with ground
 // too steep to stand on: over the same chunks as columnsFor.

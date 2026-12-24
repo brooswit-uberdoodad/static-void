@@ -207,6 +207,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/HandPoseCheck.exe" \
   tools/world/HandPoseCheck.cs "$rt/StaticVoidHands.cs" "$rt/StaticVoidGrasp.cs" "$rt/StaticVoidWalk.cs" "$rt/StaticVoidSessionContracts.cs"
 "$data/MonoBleedingEdge/bin/mono" "$out/HandPoseCheck.exe"
+"$data/MonoBleedingEdge/bin/mono" "$out/HandPoseCheck.exe" --contact-frame > "$out/natural-ledge.txt"
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/natural-ledge.test.cjs "$out/natural-ledge.txt"
 # Ledges and beams of the catalog: the client fills what the server does, and draws just that.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/TileShapesCheck.exe" \
   tools/world/TileShapesCheck.cs "$rt/TileShapes.cs" "$rt/StaticVoidWalk.cs"
