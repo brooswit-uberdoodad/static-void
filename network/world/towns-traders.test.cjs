@@ -19,7 +19,7 @@ const staged = () => homes({metal: 400, stations: true,
   ruled: s => { for (const [was, now] of [["impact?:number, block?:boolean", "impact?:number, price?:number, block?:boolean"], ["sword: {hand:'one',", "sword: {price:60, hand:'one',"], ["handaxe: {", "handaxe: {price:40, "]]) { assert.ok(s.includes(was), was); s = s.replace(was, now) } return s },
   change: p => {
     p.towns.raid = {size: 2, first: 36_000, for: 60}; p.towns.workers = 2
-    Object.assign(p.towns.folk, {start: 9, hands: 2, wanders: true, shelters: true}); Object.assign(p.towns.start, {gold: 3000, wood: 3000, food: 600, built: 14})
+    Object.assign(p.towns.folk, {start: 9, hands: 2, wanders: true}); Object.assign(p.towns.start, {gold: 3000, wood: 3000, food: 600, built: 14})
     p.towns.buildings.hall.jobs = {}
     p.towns.tilesets.town.tiles.find(o => o.room === 'stores').stations.push({kind: 'till', x: 3, z: 2})
     for (const t of p.towns.towns) {
@@ -43,11 +43,17 @@ function openCells(w, site) {
   const {plan} = w.sites[0], at = plan.works[0].front
   return plan.works.flatMap(k => k.cells ?? []).map(c => ({x: site.x + c.x, z: site.z + c.z})).sort((a, b) => off(a, {x: site.x + at.x, z: site.z + at.z}) - off(b, {x: site.x + at.x, z: site.z + at.z}))
 }
+/** Every cell of the first town with nothing built on it or by it. */
+function clear(w, site) {
+  const all = [...w.db.townSite.iter()].filter(s => s.roomId === w.room), out = []
+  for (let x = site.x + 14; x < site.x + site.size - 14; x++) for (let z = site.z + 14; z < site.z + site.size - 14; z++) if (all.every(o => !w.works(w.sites[0].name).find(k => k.key === o.key && k.name !== 'road' && k.name !== 'ring') || x < o.minX - 1 || x > o.maxX + 1 || z < o.minZ - 1 || z > o.maxZ + 1)) out.push({x, z})
+  return out
+}
 const lay = (w, def, at, issued) => { const {id} = w.db.item.insert({id: 0n, roomId: w.room, def, owner: '', slot: '', scope: w.room, x: at.x, z: at.z}); if (issued) w.db.issued.insert({id, roomId: w.room, at: w.clock}); return id }
 /** A house made one block of stone, and the middle of it. */
 function shutIn(w, n) {
-  const {db} = w, {packBlocks, unpackBlocks, SECTION} = stage.check('masonry'), work = w.works(n, 'house').find(k => k.finished), s = db.townSite.key.find(work.key), row = db.townPlan.key.find(work.key), base = w.sites[0].site.base
-  const ids = new Map(); for (const c of unpackBlocks(row.blocks)) if (stage.flat?.(c.id) ?? true) ids.set(c.id, (ids.get(c.id) ?? 0) + 1)
+  const {db} = w, {packBlocks, unpackBlocks, SECTION} = require(stage.out + '/check/masonry.js'), work = w.works(n, 'house').find(k => k.finished), s = db.townSite.key.find(work.key), row = db.townPlan.key.find(work.key), base = w.sites[0].site.base
+  const ids = new Map(); for (const c of unpackBlocks(row.blocks)) ids.set(c.id, (ids.get(c.id) ?? 0) + 1)
   const id = [...ids].sort((p, q) => q[1] - p[1])[0][0], cubes = []
   for (let x = s.minX; x <= s.maxX; x++) for (let z = s.minZ; z <= s.maxZ; z++) for (let y = 0; y < 3; y++) cubes.push({id, x, y: base + y, z, turns: 0})
   w.lose(() => { db.townPlan.key.update({...row, blocks: packBlocks(cubes), full: '3'.repeat(cubes.length)}); for (const r of [...db.townBlocks.iter()].filter(r => r.work === work.key)) db.townBlocks.key.delete(r.key)
@@ -71,7 +77,7 @@ const parts = {
     w.until('all of it is the fence\'s', 600, () => ids.every(id => stocked(w, n).includes(id)), () => { w.books(); const b = bodyOf(w, key); most = Math.max(most, packed(w, key).length)
       assert.equal(items(w).length, before, 'none lost, none made'); if (last) assert.ok(off(last, b) < 3.5, 'on foot, at most a second at a time'); last = {x: b.x, z: b.z} })
     assert.ok(most >= 2 && most <= 3, 'several at a time: ' + most); assert.equal(w.db.item.id.find(left).owner, '', 'nobody pays for that')
-    for (const id of ids) { const i = w.db.item.id.find(id); assert.equal(i.scope, stallOf(w, n)); assert.equal(i.slot, ''); assert.ok(!w.db.issued.id.find(id), 'and it stays') }
+    for (const id of ids) { const i = w.db.item.id.find(id); assert.equal(i.scope, 'away:' + stallOf(w, n)); assert.equal(i.slot, ''); assert.ok(!w.db.issued.id.find(id), 'and it stays') }
     return ids.length + ' in ' + Number(w.clock - from) / 1e6 + ' s, ' + most + ' at a time'
   },
   race() {
@@ -85,10 +91,10 @@ const parts = {
   shut() {
     // One in the middle of a block of stone as wide as a house, and one out on the street.
     const {w, n, site} = begun(), {db} = w, key = one(w, n, 'custodian').key, cells = openCells(w, site), at = shutIn(w, n), stuck = lay(w, 'sword', at), ok = lay(w, 'handaxe', cells[70])
-    let on = 0, spells = 0, was = false
-    const look = () => { w.books(); const now = rowOf(w, key)?.at.startsWith(stuck + '') && rowOf(w, key).job === 'loot'; on += now; spells += now && !was; was = now }
+    let on = 0, tried = false
+    const look = () => { w.books(); const now = rowOf(w, key).job === 'loot' && rowOf(w, key).at === String(stuck); on += now; tried ||= rowOf(w, key).shun.includes('loot ' + stuck) }
     w.until('they fetch what they can', 400, () => stocked(w, n).includes(ok), look); w.run(100, look)
-    assert.equal(db.item.id.find(stuck).owner, '', 'it is still there'); assert.ok(on < 100, 'and nobody stands about over it: ' + on / 10 + ' s'); assert.ok(db.folk.key.find(key))
+    assert.equal(db.item.id.find(stuck).owner, '', 'it is still there'); assert.ok(tried, 'though they looked for a way to it'); assert.ok(on < 100, 'and nobody stands about over it: ' + on / 10 + ' s')
     return 'the one after it; ' + on / 10 + ' s of 100 and more spent on what can\'t be had'
   },
   danger() {
@@ -100,11 +106,11 @@ const parts = {
       const key = one(w, n, role).key, id = lay(w, 'sword', openCells(w, site)[60]), me = () => bodyOf(w, key), near = () => off(me(), bodyOf(w, foe)); at.set(foe, farOff); at.set(guard, {...farOff, x: farOff.x + 30})
       const look = () => { w.lose(hold) }
       if (role === 'custodian') w.until('they have it', 300, () => packed(w, key).includes(id), look); else w.until('they are about', 300, () => rowOf(w, key).job === 'linger', look)
-      const open = openCells(w, site), beside = open.filter(c => off(c, me()) > 7 && off(c, me()) < 10), by = open.find(c => off(c, me()) > 18 && off(c, me()) < 30 && beside.some(q => off(c, q) > off(c, me()) + 5)), q = beside.find(q => off(by, q) > off(by, me()) + 5)
-      at.set(foe, q); at.set(guard, by); w.lose(hold); const had = near(); let hid = false
-      w.until(role + ' gets to the guard', 30, () => off(me(), by) <= 7 && near() > had, () => { look(); hid ||= rowOf(w, key).job === 'shelter' }); assert.ok(hid, role + ' ran for it')
+      const open = clear(w, site), beside = open.filter(c => off(c, me()) > 7 && off(c, me()) < 10), by = open.find(c => off(c, me()) > 18 && off(c, me()) < 30 && beside.some(q => off(c, q) > off(c, me()) + 5)), q = beside.find(q => off(by, q) > off(by, me()) + 5)
+      assert.ok(q && by, 'room for it'); at.set(foe, q); at.set(guard, by); w.lose(hold); const had = near(); let hid = false
+      w.until(role + ' gets to the guard', 30, () => off(me(), by) <= 7 && near() > had, () => { look(); hid ||= rowOf(w, key).job === 'shelter' }); assert.ok(hid, role + ' ran for it'); const now = near()
       if (role === 'custodian') { assert.deepEqual(packed(w, key), [id], 'with what they carry'); at.set(foe, farOff); w.until('and brings it in after', 300, () => stocked(w, n).includes(id), look) }
-      notes.push(role + ' from ' + had.toFixed(1) + ' off it to ' + near().toFixed(1))
+      notes.push(role + ' from ' + had.toFixed(1) + ' off it to ' + now.toFixed(1))
     }
     return notes.join(', ')
   },
@@ -119,7 +125,7 @@ const parts = {
     return 'both lay where they fell, and were brought in by the next'
   },
   full() {
-    const {w, n, site} = begun(), key = one(w, n, 'custodian').key, cells = openCells(w, site), stock = Array.from({length: 39}, () => w.db.item.insert({id: 0n, roomId: w.room, def: 'sword', owner: stallOf(w, n), slot: '', scope: stallOf(w, n), x: 0, z: 0}).id)
+    const {w, n, site} = begun(), key = one(w, n, 'custodian').key, cells = openCells(w, site), stock = Array.from({length: 39}, () => w.db.item.insert({id: 0n, roomId: w.room, def: 'sword', owner: stallOf(w, n), slot: '', scope: 'away:' + stallOf(w, n), x: 0, z: 0}).id)
     const ids = [20, 30].map(i => lay(w, 'sword', cells[i]))
     w.until('room for one', 300, () => stocked(w, n).length === 40, w.books); w.run(60, () => { w.books(); assert.ok(!packed(w, key).length && stocked(w, n).length === 40, 'and no more') })
     assert.equal(ids.filter(id => !w.db.item.id.find(id).owner).length, 1)
@@ -130,7 +136,7 @@ const parts = {
     const {w, n, other} = begun(), of = name => { const s = w.sites.find(s => s.name === name), at = s.plan.works[0].front; return {x: s.site.x + at.x, z: s.site.z + at.z} }, mine = lay(w, 'sword', of(n)), theirs = lay(w, 'sword', of(other))
     w.until('each has its own', 300, () => stocked(w, n).includes(mine) && stocked(w, other).includes(theirs), w.books); assert.ok(!stocked(w, n).includes(theirs) && !stocked(w, other).includes(mine))
     const again = stage.open('alpha', {from: w}); again.run(30, again.books); assert.ok(stocked(again, n).includes(mine) && stocked(again, other).includes(theirs), 'and after it is opened again')
-    again.api.leave?.(again.host); again.api.joinRoom(again.host, {roomId: 'alpha', intent: 'host'}); assert.ok(!stocked(again, n).length && !stocked(again, other).length, 'a new world has none of it')
+    w.api.leave(w.host); w.api.joinRoom(w.host, {roomId: 'alpha', intent: 'host'}); assert.ok(!stocked(w, n).length && !stocked(w, other).length, 'a new world has none of it')
     return 'each its own, kept over a restart, gone with the world'
   },
 }

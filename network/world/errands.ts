@@ -28,5 +28,3 @@ export function fetches(custodians: readonly Fetcher[], lying: readonly Lying[],
 
 /** Whether to take home what they have: with all they carry, or nothing more to fetch. */
 export const homeward = (load: number, target: Lying | undefined): boolean => load >= LOAD || load > 0 && !target;
-/** Who holds what a town's fences have to sell. No character's key looks like this, so nobody takes it, wears it or drops it. */
-export const stallOf = (town: string): string => 'fence:' + town;

@@ -96,22 +96,15 @@ const market = () => {
 }
 
 // Masters.
-const seats = [{job: 'fighter', plot: 'p1', becomes: 'fighter-master'}, {job: 'archer', plot: 'p1', becomes: 'archer-master'}, {job: 'fighter', plot: 'p2', becomes: 'fighter-master'}]
-const who = (key, unit, plot, since, more = {}) => ({key, unit, plot, since, free: true, ...more})
-const heirs = people => Object.fromEntries([...masters.heirs(seats, people)].map(([k, s]) => [k, masters.seatKey(s)]))
-const pair = [who('b', 'fighter', 'p1', 5), who('a', 'fighter', 'p1', 9)]
-assert.deepEqual(heirs(pair), {b: 'fighter-master@p1'}, 'one place, one of them, who has been there longest'); assert.deepEqual(heirs([...pair].reverse()), heirs(pair))
-assert.deepEqual(heirs([who('b', 'fighter', 'p1', 5, {going: 'fighter-master'}), pair[1]]), {}, 'somebody on the way has it')
-assert.deepEqual(heirs([who('m', 'fighter-master', 'p1', 1, {free: false}), pair[1]]), {}, 'a master who is out is still the master')
-assert.deepEqual(heirs([pair[1]]), {a: 'fighter-master@p1'}, 'and once they have fallen the next goes')
-assert.deepEqual(heirs([who('c', 'fighter', 'p3', 1), who('d', 'folk', 'p1', 1)]), {}, 'of that job, from that building')
-assert.deepEqual(heirs([who('b', 'fighter', 'p1', 5, {shun: ['fighter-master@p1']}), pair[1]]), {a: 'fighter-master@p1'}, 'who finds no way there leaves it to another')
-assert.deepEqual(heirs([who('b', 'fighter', 'p1', 5, {free: false})]), {})
-assert.deepEqual(heirs([...pair, who('x', 'archer', 'p1', 2), who('y', 'fighter', 'p2', 3)]), {b: 'fighter-master@p1', x: 'archer-master@p1', y: 'fighter-master@p2'}, 'one for each job of each building')
-const both = pair.map(p => ({...p, going: 'fighter-master'}))
-assert.deepEqual(both.map(p => masters.mayTake(seats[0], p.key, both)), [true, false], 'both got there: one of them')
-assert.equal(masters.mayTake(seats[0], 'b', [...both, who('m', 'fighter-master', 'p1', 1)]), false, 'taken since')
-assert.equal(masters.mayTake(seats[0], 'b', pair), false, 'nobody walks in')
+const seat = {from: 'fighter', becomes: 'fighter-master', work: 'p1'}, who = (n, unit = 'fighter', work = 'p1', more = {}) => ({key: 'a/ember#' + n, unit, work, free: true, ...more})
+const heir = people => masters.heir(seat, people)?.split('#')[1], pair = [who(10), who(9)]
+assert.equal(heir(pair), '9', 'one place, one of them, who has been there longest'); assert.equal(heir([...pair].reverse()), heir(pair))
+assert.equal(heir([who(10, 'fighter', 'p1', {going: 'fighter-master'}), who(9)]), undefined, 'somebody on the way has it')
+assert.equal(heir([who(3, 'fighter-master', 'p1', {free: false}), who(9)]), undefined, 'a master who is out is still the master')
+assert.equal(heir([who(3, 'fighter-master', 'p2'), who(9)]), '9', 'another building has its own')
+assert.equal(heir([who(1, 'fighter', 'p3'), who(2, 'folk'), who(4, 'archer')]), undefined, 'of that job, from that building')
+assert.equal(heir([who(9, 'fighter', 'p1', {free: false}), who(10)]), '10', 'who can\'t leaves it to another')
+assert.equal(heir([who(9, 'fighter', 'p1', {going: 'guard'}), who(10)]), '10'); assert.equal(heir([]), undefined)
 
 // Custodians.
 const lies = (id, x) => ({id: BigInt(id), x, z: 0}), one = (key, x, more = {}) => ({key, x, z: 0, shun: [], ...more})
@@ -124,6 +117,6 @@ assert.deepEqual(goes([one('a', 0, {on: 1n})], [lies(1, 20), lies(2, 11)]), {a: 
 assert.deepEqual(goes([one('a', 0, {on: 1n})], [lies(2, 30)]), {a: 2}, 'gone: another'); assert.deepEqual(goes([one('a', 0)], []), {})
 assert.deepEqual(goes([one('a', 0), one('b', 10)], [lies(1, 9), lies(2, 12)], 1), {b: 1}, 'room for one')
 assert.deepEqual(goes([one('a', 0)], [lies(1, 9)], 0), {})
-assert.deepEqual(errands.shunned([1n, 2n], 1n), [2n, 1n]); assert.equal(errands.shunned([1n, 2n, 3n], 4n, 3).join(), '2,3,4')
+assert.deepEqual([[0], [1], [2], [3], [3, {}], [1, {}], [0, {}]].map(a => errands.homeward(...a)), [false, true, true, true, true, false, false], 'home once full, or with nothing more to fetch')
 fs.rmSync(out, {recursive: true})
 console.log('PASS traders: a shop keeps what the jobs need, a fence hands back that very item, one master each, nobody fetches the same')

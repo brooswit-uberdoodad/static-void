@@ -25,8 +25,8 @@ const bad = (change, why) => { const t = JSON.parse(JSON.stringify(towns)); chan
 bad(t => { delete t.folk }, /takes folk/)
 bad(t => { t.deposits[0].object = 22 }, /flat solid object of one cell/) // the mine is three across
 bad(t => { t.deposits[0].object = 700 }, /flat solid object of one cell/)
-bad(t => { t.deposits[0].resource = 'gold' }, /hold stone, ore, gems or food/)
-bad(t => { t.deposits[0].resource = 'metal' }, /hold stone, ore, gems or food/)
+bad(t => { t.deposits[0].resource = 'gold' }, /hold stone, ore, gems, food or fiber/)
+bad(t => { t.deposits[0].resource = 'metal' }, /hold stone, ore, gems, food or fiber/)
 bad(t => { t.deposits[0].count = 16 }, /count of 1..15/)
 bad(t => { t.deposits[1].again = 0 }, /again of 1/)
 bad(t => { t.deposits = Array(17).fill(t.deposits[0]) }, /up to 16 kinds/)
