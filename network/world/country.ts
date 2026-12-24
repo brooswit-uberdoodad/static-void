@@ -50,11 +50,19 @@ export type Under = Cell & {y: number, top?: number, stair?: boolean, up?: numbe
 export function underPlan(cubes: ReadonlyArray<Raised['cubes'][number]>): Under[] {
   const low = new Map<string, Under>(), at = new Set<string>();
   for (const {id, x, y, z} of cubes) {
-    const k = x + ',' + z, was = low.get(k); at.add(k + ',' + y);
+    const k = x + ',' + z, was = low.get(k);
+    // Keep a paint-only cell in the plan for ownership and surface placement,
+    // but never count its coordinate as a physical floor or foundation.
+    if (terrainPaintOf(id)) {
+      if (!was) low.set(k,{x,z,y,top:y,paint:true});
+      continue;
+    }
+    const physical = was?.paint ? undefined : was;
+    at.add(k + ',' + y);
     const high = shapeOf(id)?.capRgb ? y + 1 : y;
     if (high !== y) at.add(k + ',' + high);
-    const top = was?.top ?? -Infinity;
-    low.set(k, {x, z, y: Math.min(y, was?.y ?? y), paint: !!terrainPaintOf(id) && (was?.paint ?? true), ...high >= top ? {top: high, stair: shapeOf(id)?.shape === 'ramp'} : {top, stair: was!.stair}});
+    const top = physical?.top ?? -Infinity;
+    low.set(k, {x, z, y: Math.min(y, physical?.y ?? y), paint: false, ...high >= top ? {top: high, stair: shapeOf(id)?.shape === 'ramp'} : {top, stair: physical!.stair}});
   }
   for (const [k, c] of low) { let up = c.y; while (at.has(k + ',' + (up + 1))) up++; c.up = up; }
   return [...low.values()];
@@ -160,7 +168,7 @@ function lanesOf(structure: string, front: number): number[] {
   if (!all) {
     const {turns, door, min, step: s, out: [dx, dz]} = lie({x: 0, z: 0}, front, structure), x = s.x - dx - min.x, z = s.z - dz - min.z;
     let made: Raised | undefined;
-    for (let seed = 1; !made && seed < 32; seed++) made = raise(towns!, 0, {kind: 'building', name: structure, structure, seed, tx: 0, tz: 0, turns, door}, shapeOf);
+    for (let seed = 1; !made && seed < 32; seed++) made = raise(towns!, 0, {kind: 'building', name: structure, structure, seed, tx: 0, tz: 0, turns, door}, shapeOf, true);
     const shut = new Set(made?.cubes.filter(c => c.y >= 0 && c.y < 2 && shapeOf(c.id)!.shape !== 'floor').map(c => c.x + ',' + c.z));
     all = [0];
     for (const way of [-1, 1]) for (let n = way; Math.abs(n) < tile && !shut.has(x + (dz && n) + ',' + (z + (dx && n))); n += way) all.push(n);
@@ -195,7 +203,7 @@ function pave(height: (x: number, z: number) => number, town: number, cells: rea
 function hallOn(height: (x: number, z: number) => number, town: number, at: Cell, half: Cell, front: number, base: number, seed: number, name: string,
     stairs: readonly Laid[] = [], structure = structureOf(name)): Raised {
   const def = towns!, out = def.outposts!, {turns, door, min} = lie(half, front, structure);
-  const made = raise(def, town, {kind: 'building', name, structure, seed, tx: 0, tz: 0, turns, door}, shapeOf);
+  const made = raise(def, town, {kind: 'building', name, structure, seed, tx: 0, tz: 0, turns, door}, shapeOf, true);
   if (!made) throw Error('No layout for the ' + name + ' of an outpost');
   const put = <T extends {x: number, y: number, z: number}>(c: T): T => ({...c, x: c.x + at.x + min.x, y: c.y + base, z: c.z + at.z + min.z});
   const cubes = made.cubes.map(put), under: typeof cubes = [], done = new Set<string>(), paint = def.towns[town].paint ?? {}, footing = paint[out.footing] ?? out.footing;

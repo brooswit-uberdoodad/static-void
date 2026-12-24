@@ -6,12 +6,23 @@
 'use strict'
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
-const homes = require('./fixtures/homes.cjs')({gather: true, outposts: true, grows: true, coast: true, hall: 8}), {towns, check, out, COAST} = homes
+const homes = require('./fixtures/homes.cjs')({gather: true, outposts: true, grows: true, coast: true, hall: 8, change:(p,tiles)=>tiles.definitions.push({id:890,halfX:0,halfZ:0,solidHeight:0,boxes:[],shape:"floor",rgb:1,terrainPaint:1})}), {towns, check, out, COAST} = homes
 const load = name => require(out + '/check/' + name + '.js')
 const {bedAt, besideOf, chooseOutpost, groundAt, hallAt, landFor, outpostAt, outpostOf, packWay, roadAt, roadOn, surveyed, unpackWay, withOutposts} = load('country')
 const {gradeAt, landChunk, size, spanOf, townsOf} = load('survey'), {findPath} = load('nav'), {NONE, Support} = load('support'), {ranged} = load('outposts')
 const {INPUT_SCALE, STEP, cellOf, climb} = load('walk'), {rooted} = require('./fixtures/roots.cjs')(homes)
 
+// A surface mark may be retained in the plan but cannot occupy a physical
+// coordinate in a mixed cellar/ramp column, including before walls are paid.
+{
+ const {underPlan}=load('country'), cube=(id,x,y)=>({id,x,y,z:0,turns:0});
+ const records=[cube(890,0,-3),cube(701,0,-4),cube(701,0,0),cube(890,1,5)];
+ for(const order of [records,[...records].reverse()]){
+   const cells=underPlan(order), mixed=cells.find(c=>c.x===0), mark=cells.find(c=>c.x===1);
+   assert.deepEqual([mixed.y,mixed.up,mixed.top,mixed.paint],[-4,-4,0,false]);
+   assert.deepEqual([mark.y,mark.up,mark.top,mark.paint],[5,5,5,true]);
+ }
+}
 // ---- The data ----
 check(towns)
 const bad = (change, why) => { const t = JSON.parse(JSON.stringify(towns)); change(t); assert.throws(() => check(t), why) }

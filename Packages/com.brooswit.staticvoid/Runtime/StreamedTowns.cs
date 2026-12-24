@@ -69,9 +69,15 @@ namespace StaticVoid
             var removed = new List<TownBlocks.Work>();
             var changes = new List<TownBlocks.Change>();
             town.Apply(frame, added, removed, changes);
-            foreach (var w in removed) { foreach (var b in w.Blocks) if (b.Paint > 0) PaintChanged(b); Drop(w); }
+            foreach (var w in removed)
+            {
+                RecutWork(w);
+                foreach (var b in w.Blocks) if (b.Paint > 0) PaintChanged(b);
+                Drop(w);
+            }
             foreach (var w in added)
             {
+                RecutWork(w);
                 foreach (var b in w.Blocks) if (b.Paint > 0 && b.Hits > 0) PaintChanged(b);
                 for (int lot = 0; lot * Lot < w.Blocks.Length; lot++) Remake(w, lot);
             }
@@ -96,6 +102,16 @@ namespace StaticVoid
                 while (recut.Count > 0) CutNext();
             }
             foreach (var c in changes) BlockChanged?.Invoke(c);
+        }
+
+        // Plans can excavate a cellar before there are any drawn blocks,
+        // so their arrival/removal must recut the terrain independently.
+        void RecutWork(TownBlocks.Work work)
+        {
+            if (work.Index < TownBlocks.Outside) return;
+            for (int cx = ChunkAt(work.MinX - 1); cx <= ChunkAt(work.MaxX); cx++)
+                for (int cz = ChunkAt(work.MinZ - 1); cz <= ChunkAt(work.MaxZ); cz++)
+                    recut.Add(new Vector2Int(cx, cz));
         }
 
         // A coloured cell straddles up to four chunks. Its appearance is

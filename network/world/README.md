@@ -1637,6 +1637,11 @@ below).
 * A `StructurePlan` is a size in tiles, its `levels` (tile groups, frame,
   rooms), its `openings` (the first is the front door) and the connector kinds
   it may use. `climb: false` is a wall run with no way up of its own.
+  An optional `basement` is a normal level, with optional connector kinds,
+  solved below level 0. Its walls and rooms retain locked routes from the
+  surface entrance in both directions. Country lots excavate the saved plan's
+  lowest columns; legacy levelled town works still use their original layout.
+  New and damaged cellars keep the excavated ground visible even without a floor.
 
 `nav.ts` finds the way: `findPath` searches the places a body can stand, over
 walks (stairs included), jumps, tagged faces and drops, and `steer` turns the
@@ -2262,6 +2267,29 @@ leans on one of them breaks. A pack that uses it should check that its own build
 stand (`raisedAt` and `Support`): the engine doesn't, for it would have to raise them all.
 `support.test.cjs` checks the rule, `towns-collapse.test.cjs` a room.
 
+**What is above a block.** A pack with structural strengths may set
+`towns.overburden` (a whole number from 1 to 64, omitted to keep every former
+hit unchanged). Its standing structural blocks take less damage as more is
+connected above them: steps straight up earn 2, up and across earn 1, alongside
+or down (including down and across) earn 0. A path only earns points when
+reaching a new high point, so it can go down and round to a higher part of the
+same structure but cannot get more points by going up and down in a loop.
+Unbuilt or unsupported blocks and furniture don't contribute. Like support,
+every connected work of that town counts, through chunks not loaded. The engine
+calculates all the scores of such a component in one height-ordered merge tree,
+kept until the structure changes.
+
+The tunable damage is `blows / (1 + score / overburden)`; for example a divisor
+of 8 and a score of 8 halve a strike. A fraction of a point is kept by the private
+`town_scuff` table, not rounded away on each swing: ordinary one-blow swings,
+player or NPC, siege bursts and collisions all wear it down. Repairs and gone
+blocks clear that fraction; old saves have none. A collision that breaks a
+block uses up the corresponding incoming force, not merely the integer HP lost,
+and the remainder carries on. The hit totals, existing town tables and their
+published views are unchanged. `overburden.test.cjs` checks scores and damage;
+`towns-overburden.test.cjs` tests actual town damage, persistence and repair.
+
+
 **People** are Characters: a town is their faction, and `townsfolk.ts` only
 decides what they intend. They walk paths `nav.ts` finds with the input a player
 would send, stairs and ladders included, look for another way when a block
@@ -2540,8 +2568,16 @@ while.
 trained in, on any floor. With nothing to do it goes there by the building's own
 stairs, spirals or ladders and takes a place of its own, instead of standing about at
 the muster. From upstairs it notices a foe within 24 cells, two floors down as well,
-and comes down and out to them. While the building is in ruins, or there is no way to
+if there is a clear line of sight, and comes down and out to them. While the building is in ruins, or there is no way to
 the room, it waits outside with the others.
+
+**Seeing a foe.** New personal aggro requires a clear geometric line from the
+observer's eye to an exposed part of the target, within that NPC's existing
+range. Walls, intact floors and terrain block it; a head above low cover can
+be seen. This uses the same solid world as arrows, in addition to veils and
+other awareness rules. Faction hatred, grudges and raid orders do not change.
+A guard may answer a witnessed ally's call; a pursuit already in progress can
+finish its known route, but never retargets the unseen foe's current position.
 
 **Trees.** `wood.trees` are the flat objects anybody may fell with a weapon.
 What is left is `wood.stump`, a cube: it stops a walk and is jumped onto. It
@@ -2772,6 +2808,9 @@ itself has no use for. They are no part of a kit, and of nobody's floor or targe
   staple among it, goes on just as it does without `folk.shops`, whatever waits. What is paid for is
   finished, by them or, if they are kept from it, by another later. Off unless the pack says so.
   `town_spare` says how much of `town_need` is only for gear nobody waits for.
+- What a town still has to make for gear nobody waits for doesn't keep it from putting by for war, up
+  to what it puts by at most. So a mount or a machine comes before the third sword on a shelf, also in
+  a town that has less metal than all its shelves would take. `towns-put-by.test.cjs` does that.
 - What the next one of a building takes and the town has none of to spare, workers go and
   get from the deposits, or make first (cloth), also last of all. While the town puts by for war,
   one worker at a time sees to all of this. One that takes something there is no

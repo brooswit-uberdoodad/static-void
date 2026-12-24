@@ -68,10 +68,102 @@ class Queue {
   }
 }
 
+/** An upward step earns a point diagonally or two straight up. Descents and
+ * steps alongside cost nothing, and do not remove a point already earned. */
+export function riseOf(from: Piece, to: Piece): number | undefined {
+  const step = stepCost(from, to);
+  return step === undefined ? undefined : step === UP ? from.x === to.x && from.z === to.z ? 2 : 1 : 0;
+}
+
+/** Fraction of one hit held on a block, in fixed point. Existing integer HP
+ * and all existing rows remain unchanged. The scale keeps one-blow attacks
+ * meaningful even against very tall structures. */
+export const WOUND_SCALE = 4096;
+export function resisted(blows: number, health: number, score: number, divisor: number, carry = 0) {
+  const rate = divisor > 0 ? divisor / (divisor + score) : 1;
+  const units = carry + (blows > 0 ? Math.max(1, Math.round(blows * WOUND_SCALE * rate)) : 0);
+  const harm = Math.min(health, Math.floor(units / WOUND_SCALE));
+  const broke = harm >= health;
+  // A body thrown through a wall spends the incoming force that actually
+  // broke it, not just its integer health loss. A surviving wall stops it.
+  const took = broke ? Math.min(blows, Math.ceil((health * WOUND_SCALE - carry - .5) / (WOUND_SCALE * rate))) : blows;
+  return {harm, took, broke, carry: broke ? 0 : units - harm * WOUND_SCALE};
+}
+
+/** Maximum rising score for every member of one touching component, once.
+ * Only a NEW high point of the path may earn a rising step. It may then go
+ * sideways or back down for free, but can't get points for going up to the
+ * height it already reached (or cycle up and down forever).
+ *
+ * Sweep bottom to top, connecting pieces at or below each height. An existing
+ * component can now reach every piece of its new component through that
+ * level. Its best ascent is whichever of its contacts to that level earns
+ * most. A component joins only once at a height, so the resulting merge
+ * tree has no loops. Read it backwards to give each piece its best score.
+ * One sort, one union per contact, then a linear reverse pass: no path
+ * enumeration, and no search-budget clamp on the score. */
+function rises(start: Piece, touches: (p: Piece) => Piece[], eligible: (p: Piece) => boolean,
+    scores: WeakMap<Piece, number>) {
+  const pieces = [start], index = new Map<Piece, number>([[start, 0]]), edges: number[][] = [];
+  for (let i = 0; i < pieces.length; i++) {
+    const beside: number[] = [];
+    for (const q of touches(pieces[i])) {
+      let j = index.get(q);
+      if (j === undefined && eligible(q)) { j = pieces.length; index.set(q, j); pieces.push(q); }
+      if (j !== undefined) beside.push(j);
+    }
+    edges.push(beside);
+  }
+  type Rise = {score: number, weight: number, parent?: Rise};
+  const order = pieces.map((_, i) => i).sort((a, b) => pieces[a].lo - pieces[b].lo || a - b);
+  const parent = new Int32Array(pieces.length).fill(-1), size = new Int32Array(pieces.length);
+  const root = (i: number): number => {
+    let r = i;
+    while (parent[r] !== r) r = parent[r];
+    while (parent[i] !== i) { const next = parent[i]; parent[i] = r; i = next; }
+    return r;
+  };
+  const join = (i: number, j: number) => {
+    i = root(i); j = root(j);
+    if (i === j) return;
+    if (size[i] < size[j]) [i, j] = [j, i];
+    parent[j] = i; size[i] += size[j];
+  };
+  const components: Rise[] = [], starts: Rise[] = [], tree: Rise[] = [];
+  for (let from = 0, to: number; from < order.length; from = to) {
+    const height = pieces[order[from]].lo;
+    for (to = from + 1; to < order.length && pieces[order[to]].lo <= height + EPS; to++) {}
+    const ascents = new Map<Rise, {at: number, weight: number}>();
+    // These are the components before this level is connected; save the best
+    // contact from each one before any union changes its identity.
+    for (let n = from; n < to; n++) {
+      const i = order[n];
+      for (const j of edges[i]) if (parent[j] >= 0) {
+        const old = components[root(j)], weight = riseOf(pieces[j], pieces[i])!;
+        if (!ascents.has(old) || ascents.get(old)!.weight < weight) ascents.set(old, {at: i, weight});
+      }
+    }
+    for (let n = from; n < to; n++) { const i = order[n]; parent[i] = i; size[i] = 1; }
+    for (let n = from; n < to; n++) { const i = order[n]; for (const j of edges[i]) if (parent[j] >= 0) join(i, j); }
+    const level = new Map<number, Rise>();
+    for (let n = from; n < to; n++) {
+      const i = order[n], r = root(i);
+      let now = level.get(r);
+      if (!now) { level.set(r, now = {score: 0, weight: 0}); tree.push(now); components[r] = now; }
+      starts[i] = now;
+    }
+    for (const [old, {at, weight}] of ascents) { old.parent = level.get(root(at))!; old.weight = weight; }
+  }
+  for (let n = tree.length - 1; n >= 0; n--) { const p = tree[n]; p.score = p.parent ? p.weight + p.parent.score : 0; }
+  for (let i = 0; i < pieces.length; i++) scores.set(pieces[i], starts[i].score);
+}
+
 export class Support {
   /** Pieces looked at so far, for whoever has only so much time. */
   looked = 0;
   private changes = 0;
+  private risingAt = -1;
+  private rising = new WeakMap<Piece, number>();
   /** column: every piece over a cell, there or not, always the same objects. ground: how high it is there. */
   constructor(private readonly column: (x: number, z: number) => readonly Piece[], private readonly ground: (x: number, z: number) => number) {}
 
@@ -84,6 +176,19 @@ export class Support {
       if (q.there && q !== p && q.lo <= p.hi + EPS && q.hi >= p.lo - EPS && meet(p, q)) out.push(q);
     }
     return out;
+  }
+
+  /** How much standing structure is connected above a block. Unbuilt, loose
+   * or non-structural pieces do not harden it. Cache the entire component
+   * until any piece goes in or comes out; mere damage does not change it. */
+  above(p: Piece): number {
+    if (this.risingAt !== this.changes) { this.rising = new WeakMap(); this.risingAt = this.changes; }
+    const had = this.rising.get(p);
+    if (had !== undefined) return had;
+    const eligible = (q: Piece) => q.there && q.bears && this.stands(q);
+    if (!eligible(p)) { this.rising.set(p, 0); return 0; }
+    rises(p, q => this.touching(q), eligible, this.rising);
+    return this.rising.get(p) ?? 0;
   }
 
   /** What a piece's cheapest way to the ground costs, or would if it were put

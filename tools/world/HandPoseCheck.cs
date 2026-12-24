@@ -96,8 +96,8 @@ static class HandPoseCheck
     static double land;
     static Hands.Ground Ground()
     {
-        return new Hands.Ground { Columns = (x, z) => columns(x, z), Solid = (x, z) => tiles(x, z) > 0, Wall = (x, z) => tiles(x, z),
-            Feet = (double x, double z, double y, out float height) => { height = (float)(y + (columns(W.CellOf(x), W.CellOf(z)) != null ? 0 : land)); return true; } };
+        return new Hands.Ground { Columns = columns, Solid = (x, z) => tiles(x, z) > 0, Wall = (x, z) => tiles(x, z),
+            Feet = (double x, double z, double y, out float height) => { height = (float)(y + (columns(W.CellOf(x), W.CellOf(z)) != null ? 0 : ((columns.Target as IWalkTerrain)?.GroundAt(x,z) ?? land))); return true; } };
     }
 
     // One walker: its state, and drawn between its last two ticks as every character is.
@@ -118,7 +118,7 @@ static class HandPoseCheck
         {
             px = x; pz = z; py = y;
             skill.Wall = (a, b) => tiles(a, b);
-            W.Move(ref x, ref z, ref y, ref vy, ref crouch, ref grip, ref wallran, ref kick, ref ride, ref feathered, mx, mz, act, (a, b) => tiles(a, b) > 0, (a, b) => columns(a, b), free, sprint, null, skill, 0);
+            W.Move(ref x, ref z, ref y, ref vy, ref crouch, ref grip, ref wallran, ref kick, ref ride, ref feathered, mx, mz, act, (a, b) => tiles(a, b) > 0, columns, free, sprint, null, skill, 0);
             walls = free && W.RideWall(ride) != 0 ? 1 << W.RideWall(ride) : 0;
         }
         public Vector3 Forward { get { return new Vector3(Mathf.Sin(yaw * Mathf.PI / 180), 0, Mathf.Cos(yaw * Mathf.PI / 180)); } }
@@ -999,8 +999,55 @@ static class HandPoseCheck
         man.hands.View(n => arms.Bone(n.Replace("forearm", "vfore").Replace("hand", "vhand")), null);
     }
 
+    sealed class TerrainColumns : IWalkTerrain
+    {
+        public Func<int,int,WalkColumn> Cells;
+        public double Slope;
+        public WalkColumn Column(int x,int z)=>Cells(x,z);
+        public double? GroundAt(double x,double z)=>land + z*Slope;
+    }
+    static void ContactFrame()
+    {
+        foreach (string type in new[] {"block","lip","slab"}) foreach (bool natural in new[] {false, true})
+        {
+            const float top = 15;
+            bool lip = type=="lip";
+            land = 11;
+            tiles = (x, z) => 0;
+            var low = new WalkColumn { Base = 10, Spans = new WalkSpan[0] };
+            var span = new WalkSpan { Lo = type=="slab"?14.75:10, Hi=top, Lip = lip ? 2 : 0, LipLo=14.8, LipHi=top };
+            var frame = new TerrainColumns { Slope=natural ? .25 : 0, Cells = (x,z) => x < 2 ? natural ? null : low : new WalkColumn { Base=10, Spans=new[]{span} } };
+            columns = natural ? (Func<int,int,WalkColumn>)frame.Column : frame.Cells;
+            var man = new Man { yaw=90 };
+            man.Put(1.5-W.Radius-(lip?W.Lip:0),0,natural?3.3:13.3,-1);
+            for(int i=0; i<20; i++) { man.Tick(0,0,0); man.Draw(1); }
+            var arms = new Rig(null);
+            View(arms,man);
+            float actual = man.hands.Wrist(L).y;
+            Console.WriteLine("{0} {1}: raw feet={2}, drawn feet={3}, grip={4}, wrist={5:F4}, target={6:F4}, error={7:F4}", type,natural?"natural":"region",man.y,man.feet.y,man.grip, actual,top+Off,actual-(top+Off));
+            Expect(W.Hanging(man.grip), "must hang");
+            Expect(Mathf.Abs(actual-top-Off)<.001f,"contact on physical top");
+            Expect(Same(arms.Bone("vhand.l").position,man.hands.Wrist(L),.002f),"own hands agree with world anchor");
+            for(int i=0; i<30; i++)
+            {
+                man.Tick(0,1000,0); man.Draw(1); View(arms,man);
+                Expect(W.Hanging(man.grip) && man.vy==0,"shimmy remains a stable hang");
+                Expect(Math.Abs(man.feet.y+2-top)<.001,"stable world body while terrain changes beneath");
+                Expect(Math.Abs(man.hands.Wrist(L).y-top-Off)<.001 || Math.Abs(man.hands.Wrist(R).y-top-Off)<.001,"one hand planted on real edge while shimmying");
+                Console.WriteLine("PARITY {0} {1} shimmy {2} {3:R} {4:R} {5:R} {6:R} {7}",type,natural,i,man.x,man.z,man.y,man.vy,man.grip);
+            }
+            for(int i=0; i<30; i++) {
+                man.Tick(1000,0,(i==0?W.Jump:0)|W.Hold); man.Draw(1);
+                Console.WriteLine("PARITY {0} {1} mantle {2} {3:R} {4:R} {5:R} {6:R} {7}",type,natural,i,man.x,man.z,man.y,man.vy,man.grip);
+            }
+            Expect(man.grip==0 && man.vy==0 && Math.Abs(man.feet.y-(type=="slab"?10:top))<.001,"solid wall mantle finishes on top; slab leap lands underneath");
+
+        }
+    }
+
     static int Main(string[] args)
     {
+        if (args.Contains("--contact-frame")) { ContactFrame(); return failures == 0 ? 0 : 1; }
         Verbose = args.Contains("-v");
         // The world may hang anywhere, turned any way.
         var elsewhere = new Transform { localPosition = new Vector3(7, -3, 12), localRotation = Quaternion.AngleAxis(37, Vector3.up) };

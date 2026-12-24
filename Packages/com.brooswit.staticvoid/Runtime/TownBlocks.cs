@@ -160,19 +160,16 @@ namespace StaticVoid
         public int? Raised(int x, int z, float ground)
         {
             int? low = null;
-            bool marked = false, solid = false;
             foreach (var w in order)
             {
                 if (w.Index < Outside || x < w.MinX || x > w.MaxX || z < w.MinZ || z > w.MaxZ) continue;
                 foreach (int i in w.At(x, z))
                 {
                     var b = w.Blocks[i];
+                    if (b.Paint > 0) continue;
                     if (low == null || b.Y < low) low = b.Y;
-                    marked |= b.Paint > 0;
-                    solid |= b.Paint == 0 && b.Hits > 0;
                 }
             }
-            if (marked && !solid) return null;
             while (low + 1 <= ground + Tread && Laid(x, z, low.Value + 1)) low++;
             return low;
         }
@@ -187,7 +184,7 @@ namespace StaticVoid
                 {
                     var b = w.Blocks[i];
                     // The top surface is a logical plan coordinate, not a second block.
-                    if (b.Y == y || b.Y + 1 == y && floorCap?.Invoke(b.Id) == true) return true;
+                    if (b.Paint == 0 && (b.Y == y || b.Y + 1 == y && floorCap?.Invoke(b.Id) == true)) return true;
                 }
             }
             return false;
@@ -211,20 +208,53 @@ namespace StaticVoid
                 foreach (int i in w.At(x, z))
                     if (w.Blocks[i].Hits > 0 && w.Blocks[i].Paint == 0 && shut(w.Blocks[i])) (here ?? (here = new List<Block>())).Add(w.Blocks[i]);
             }
-            if (here == null) return null;
+            var excavation = Excavated(x, z, ground);
+            // The plan is excavated before a worker lays its first block, and
+            // it stays that way after any floor is destroyed. Show bare earth
+            // at the same base the movement simulation uses.
+            GroundCut.Bed? earth = excavation.HasValue ? new GroundCut.Bed(excavation.Value, excavation.Value) { Earth = true } : (GroundCut.Bed?)null;
+            if (here == null) return earth;
             here.Sort((a, b) => a.Span.Lo.CompareTo(b.Span.Lo));
             double lo = here[0].Span.Lo, hi = here[0].Span.Hi;
+            if (excavation.HasValue && lo > excavation.Value + Level) return earth;
             if (lo > ground + Over || !Flat(here[0]) && !here[0].Span.Ramp && Math.Abs(lo - ground) < Level) return null;
             var top = here[0];
             for (int i = 1; i < here.Count && !top.Span.Ramp && here[i].Span.Lo <= hi + Level; i++)
                 if (here[i].Span.Hi >= hi) { top = here[i]; hi = top.Span.Hi; }
-            if (hi < ground - Buried) return null;
+            // A cellar's planned low floor is separated from the upper storey by
+            // usable air. Cut the ground there even if its lowest visible surface
+            // is far below the original terrain. Ordinary unfinished foundations
+            // remain covered until their continuous planned pile reaches ground.
+            if (hi < ground - Buried && !excavation.HasValue) return null;
             var bed = new GroundCut.Bed(lo, hi);
             if (!top.Span.Ramp) return bed;
             double middle = hi - .5, east = top.Span.Dx * .5, north = top.Span.Dz * .5;
             bed.WS = middle - east - north; bed.ES = middle + east - north;
             bed.WN = middle - east + north; bed.EN = middle + east + north;
             return bed;
+        }
+        int? Excavated(int x, int z, double ground)
+        {
+            foreach (var w in order)
+            {
+                if (w.Index < Outside || x < w.MinX || x > w.MaxX || z < w.MinZ || z > w.MaxZ) continue;
+                var ys = new HashSet<int>();
+                int lowest = int.MaxValue;
+                foreach (int i in w.At(x, z))
+                {
+                    var b = w.Blocks[i];
+                    if (b.Paint > 0) continue;
+                    int y = b.Y; ys.Add(y); lowest = Math.Min(lowest, y);
+                    // Match underPlan and Laid: a fused floor cap covers its
+                    // upper coordinate too; it isn't a hole in the cellar.
+                    if (floorCap?.Invoke(b.Id) == true) ys.Add(y + 1);
+                }
+                if (ys.Count < 2) continue;
+                int top = lowest;
+                while (ys.Contains(top + 1)) top++;
+                if (ys.Count > top - lowest + 1 && top < ground - Buried) return top;
+            }
+            return null;
         }
         static bool Flat(Block b) => b.Span.Hi == b.Y;
 
