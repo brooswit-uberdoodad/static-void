@@ -4,16 +4,20 @@
 //      Nobody's feet jump on the stairs or the road, and people go in and out by them. The same at an outpost by
 //      itself, with no road to its town, and at the gates of the hall.
 //   2. An outpost, and a piece of road with a fence, knocked away: put back at their price, down to the footing.
-//   3. A room saved by a game without this keeps all it has, as it was laid, and builds on uneven ground from then on.
+//   3. What nobody has any more and has no way out of a hole in the footing, a shallow one and the deepest: each block goes in
+//      under it, paid for as any other, and it comes up with them, alive, and is pushed off the floor in the end. What
+//      is somebody's isn't moved so: there it waits.
+//   4. A room saved by a game without this keeps all it has, as it was laid, and builds on uneven ground from then on.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-uneven.test.cjs [alpha|beta|saved]
 'use strict'
 const assert = require('node:assert/strict')
 const homes = require('./fixtures/homes.cjs')
 const given = {gather: true, coast: true, outposts: true, grows: true, change: p => {
+  p.ridables = {kinds: {steed: {pace: 1.5, seat: 1.4, tall: 2.4, health: 8, rider: 75, skittish: true, regard: 10}}}
   p.towns.raid = {size: 2, first: 36000, for: 200}; Object.assign(p.towns.start, {gold: 3000, wood: 1000, stone: 2000, built: 99}) // within its walls all of a town stands from the first
   p.towns.deposits.find(d => d.resource === 'stone').each = 3000 }} // footing is of stone too, and one of these goes up twice
 const {towns, check, open, out} = homes({...given, grades: true, fences: true, hall: 2})
-const {HALL, groundAt, hallAt, pieceOf} = require(out + '/check/country.js'), {unpackBlocks} = require(out + '/check/masonry.js'), {isStreet} = require(out + '/check/streets.js'), {lowest} = require(out + '/check/grades.js'), {spanOf} = require(out + '/check/survey.js')
+const {HALL, groundAt, hallAt, pieceOf} = require(out + '/check/country.js'), {unpackBlocks, SECTION} = require(out + '/check/masonry.js'), {isStreet} = require(out + '/check/streets.js'), {lowest} = require(out + '/check/grades.js'), {spanOf} = require(out + '/check/survey.js')
 const {footing, stair} = towns.grades, notes = [], seconds = w => Number(w.clock / 1_000_000n), cell = v => Math.floor(v + 0.5)
 check(towns)
 const workOf = (w, town, index) => w.db.townWork.key.find(town + '/' + index)
@@ -72,6 +76,35 @@ function play(room) {
   assert.equal(down().length, 2)
   v.until('they are put up again, stairs, fence and all', 1800, () => !down().length, v.books)
   for (const o of both) sound(v, o)
+  boxed(v, both)
+}
+/** A hole down to the ground, everywhere else as it was, with a steed at the bottom of it. */
+function boxed(w, some) {
+  const feet = r => w.api.inside.sceneOf(w.host, w.room, true).world.feet(r), at = (o, x, z) => blocksOf(w, o.town, hallAt(o.n)).map((c, i) => ({...c, i})).filter(c => c.x === x && c.z === z).sort((a, b) => a.y - b.y)
+  const holes = some.flatMap(o => { const deep = new Map(); for (const c of blocksOf(w, o.town, hallAt(o.n))) if (c.id === footing) { const k = c.x + ',' + c.z; deep.set(k, (deep.get(k) ?? 0) + 1) }
+    return [...deep].map(([k, n]) => ({o, n, x: +k.split(',')[0], z: +k.split(',')[1]})).filter(({n, x, z}) => spanOf(at(o, x, z)[0]).hi - groundAt(w.room, w.seed, x, z) > 0.7 && [[1, 0], [-1, 0], [0, 1], [0, -1]].every(([i, j]) => at(o, x + i, z + j).length >= 2 && at(o, x + i, z + j)[1].y >= at(o, x, z)[Math.min(n, 2) - 1].y)) })
+  const most = Math.max(...holes.map(h => h.n)), least = Math.min(...holes.map(h => h.n)), dig = (keeper, n) => {
+    const {o, x, z} = holes.find(h => h.n === n), work = workOf(w, o.town, hallAt(o.n)), out = at(o, x, z), key = w.room + '/lost'
+    w.lose(() => { for (const c of out) { const row = w.db.townBlocks.key.find(work.key + '/' + Math.floor(c.i / SECTION)), k = c.i % SECTION; w.db.townBlocks.key.update({...row, state: row.state.slice(0, k) + '0' + row.state.slice(k + 1)}) }
+      w.db.townWork.key.update({...work, missing: out.length, stamp: work.stamp + 1n}) })
+    w.db.ridable.key.delete(key)
+    // Its height is from before there was anything there, as of one that hasn't moved since.
+    w.db.ridable.insert({key, roomId: w.room, kind: 'steed', faction: '', home: '', parked: false, keeper, rider: '', x, z, y: 0, vy: 0, crouch: false, grip: 0, fx: 0, fz: 1, spotX: x, spotZ: z,
+      health: 8, owed: 0, readyAt: 0n, downUntil: 0n, fears: '', placed: -1, until: 0n, revision: 0})
+    const now = () => w.db.ridable.key.find(key), low = feet(now())
+    return {o, n, x, z, out, now, low, left: () => workOf(w, o.town, hallAt(o.n)).missing}
+  }
+  for (const n of new Set([least, most])) {
+    const h = dig('', n); let up = h.low, risen = 0
+    w.until('the hole of ' + n + ' filled under it', 900, () => !h.left(), () => { w.books(); const y = feet(h.now()); if (y > up + 0.3) { assert.ok(y - up <= 1.3, 'one block at a time: ' + (y - up)); risen++; up = y } })
+    const r = h.now(); sound(w, h.o)
+    assert.ok(r.health === 8 && !r.rider && risen >= 1 && up >= spanOf(h.out[n - 1]).hi - 0.05, 'alive, and it came up on what was laid: ' + risen)
+    assert.ok(!blocksOf(w, h.o.town, hallAt(h.o.n)).some(c => Math.abs(c.x - r.x) < 0.75 && Math.abs(c.z - r.z) < 0.75 && spanOf(c).lo < feet(r) + 1.4 && spanOf(c).hi > feet(r) + 0.6), 'in none of it')
+    notes.push('out of a hole of ' + n + ' in ' + risen)
+  }
+  // Somebody's own is no such thing: only what wouldn't go into it is laid.
+  const own = [...w.db.folk.iter()].find(f => w.db.npc.key.find(f.key)?.health), h = dig('npc:' + own.key, least)
+  w.run(60); assert.ok(h.left() && Math.abs(feet(h.now()) - h.low) < 0.05, 'somebody\'s own stays where it is')
 }
 function saved(room) {
   const old = homes(given).open(room); old.until('one built round an outpost', 5200, () => [...old.db.lot.iter()].some(l => workOf(old, l.town, hallAt(l.n))?.finished), old.books)

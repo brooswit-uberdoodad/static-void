@@ -20,7 +20,7 @@ import {faded, owed, shifted, type Weight} from './repute';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, mayMend, maySupport, canWalk, spot} from './character';
 import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, stepRound, reachOf, wayTo, openNear, type Reach} from './camps';
-import {move, run, farthest, paced, laden, underWays, sprintUnder, wallrunUnder, featherUnder, halted, handy, BRISK_PACE, DUCK, PACE, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, validInput, validAct, SPRINT, refill, held, reseat, unheld, rideOf, riding as rideAs, SKIDS, RUN, floors, fitsAt, headroom, straight, clinging, SPENT, heightOf, BODY, LIP, RADIUS, STEP_DOWN, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, FALL_SPEED, featherTicks, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun, type Ways} from './walk';
+import {move, run, farthest, paced, laden, underWays, sprintUnder, wallrunUnder, featherUnder, halted, handy, BRISK_PACE, DUCK, PACE, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, quantize, validInput, validAct, SPRINT, refill, held, reseat, unheld, rideOf, riding as rideAs, SKIDS, RUN, floors, fitsAt, headroom, straight, clinging, SPENT, heightOf, BODY, LIP, RADIUS, STEP_DOWN, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, FALL_SPEED, featherTicks, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun, type Ways} from './walk';
 import {skillsOf, UNSKILLED, type Skills} from './skills';
 import {CLEAR, type Other, Crowd, among, apart, landedOn, landing, open, other} from './bodies';
 import {gauge, type Course, type Leaper, type Reach as Leaps} from './leaps';
@@ -2501,7 +2501,7 @@ const freshRidable = (key:string, roomId:string, kind:string, at:Cell & {y?:numb
 // One that is nobody's is in the way of somebody at work or with no way round it:
 // pushed off that place, on the feet everybody walks on, so never into a wall or a
 // body or over an edge. An artifact doesn't get out of the way by itself.
-const SHOVE = 12;
+const SHOVE = 12, LAID = 0.05;
 function shove(ctx:Context, key:string, from:{x:number, z:number}, scene:Scene):boolean {
   const c = characterOf(ctx, key), was = c?.body;
   if (c?.kind !== 'ridable' || !was) return false;
@@ -2515,6 +2515,28 @@ function shove(ctx:Context, key:string, from:{x:number, z:number}, scene:Scene):
   }, scene);
   const now = characterOf(ctx, key)!.body!;
   return Math.hypot(now.x-was.x, now.z-was.z) >= 0.05;
+}
+// Those with no way off it, as at the bottom of a hole in a footing, come up with
+// what is laid under them: straight up onto its top, where each is or in the middle
+// of its cell, all of them or none. Not where one's feet aren't at what comes under
+// it. 'low': all that keeps them down is what is built over them.
+function lift(ctx:Context, keys:readonly string[], under:{x:number, z:number, lo:number, hi:number}, {columns, crowd, world}:Scene):'up'|'low'|undefined {
+  const y = quantize(under.hi), up = new Map<string, {x:number, z:number, y:number}>();
+  let low = false;
+  for (const key of keys) {
+    const c = characterOf(ctx, key), b = c?.body;
+    if (c?.kind !== 'ridable' || !b || b.vy) return;
+    const k = cellOf(b.x), j = cellOf(b.z), tall = kindOf(c.name)?.seat ?? BODY;
+    // Over open ground heights are from there, and that stays so.
+    if (under.lo > world.feet(b) + LAID || !columns(k, j) && (k !== under.x || j !== under.z)) return;
+    const clear = [{x:b.x, z:b.z, y}, {x:k, z:j, y}].filter(at => open(columns, at, bodiesNear(ctx, crowd, columns, at, key), tall));
+    const at = clear.find(at => fitsAt(columns, at.x, at.z, y, tall));
+    if (!clear.length) return;
+    if (at) up.set(key, at); else low = true;
+  }
+  if (low) return 'low';
+  for (const [key, at] of up) ctx.db.ridable.key.update({...ctx.db.ridable.key.find(whoOf(key))!, ...at});
+  return 'up';
 }
 
 // One that a town has made, in its place there. keeper: for one of the town's who is to have it already,
@@ -5302,7 +5324,7 @@ const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, le
     return ways.quick && far > 0 ? Math.max(far, STEP * BRISK_PACE) : far;
   },
   tall:kind => kindOf(kind)!.tall,
-  putUp, shove,
+  putUp, shove, lift,
   rearm(ctx, key, roomId, item) {
     // What they had in hand goes with them, on their back, or at their feet with no room there.
     const slot = kitSlot(npcStance.activeKit, 'mainHand'), mine = carried(ctx, npcKey(key)), was = mine.find(i => i.slot === slot), to = freePack(mine, backpack);
