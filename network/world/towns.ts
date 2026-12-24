@@ -185,6 +185,10 @@ export interface TownsDef {
    * Keys are current structure names, values are retained aliases in structures.
    * These are layouts only, not separate voxel model assets. Never repurpose them. */
   legacyStructures?: Record<string,string>;
+  /** Smaller modern alternatives for newly reserved natural lots, tried only
+   * after their full-sized structure has no bounded placement. Saved legacy
+   * aliases remain a distinct contract. Retain mappings once a lot is saved. */
+  compactStructures?: Record<string,string>;
   /** The structures that make up the wall, and how many archers look out from
    * the walk on top of it while they are at home: over each gate first, then on
    * the other pieces with a way up of their own. They go when a raid does. */
@@ -302,6 +306,16 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
   for (const [name, plan] of Object.entries(def.structures ?? {})) checkStructure(name, plan, def.tilesets);
   for (const [name, old] of Object.entries(def.legacyStructures ?? {}))
     if (name === old || !def.structures[name] || !def.structures[old] || def.legacyStructures?.[old]) fail('invalid legacy structure alias ' + name);
+  for (const [name, small] of Object.entries(def.compactStructures ?? {})) {
+    const primary=def.structures[name], compact=def.structures[small];
+    if (name===small || !primary || !compact || def.compactStructures?.[small] || Object.values(def.legacyStructures??{}).includes(small)
+        || compact.width>primary.width || compact.depth>primary.depth || compact.width*compact.depth>=primary.width*primary.depth)
+      fail('invalid compact structure '+name);
+    if (primary.levels.length!==compact.levels.length || primary.levels.some((l,i)=>(l.rooms??[]).some(room=>!compact.levels[i].rooms?.includes(room))))
+      fail('compact structure must retain required rooms and floors '+name);
+    const kinds=(plan:StructurePlan)=>new Set(furnished(def.tilesets[plan.tileset],plan).flatMap(room=>room.kinds));
+    const actual=kinds(compact);if([...kinds(primary)].some(k=>!actual.has(k)))fail('compact structure must retain station kinds '+name);
+  }
   const sizes = new Set(Object.values(def.structures ?? {}).map(p => def.tilesets[p.tileset].tileSize));
   if (sizes.size !== 1) fail('every structure must use one tile size');
   if (!whole(def.size, 8, 24)) fail('size must be 8..24 tiles');
@@ -1267,7 +1281,7 @@ export function* seekingRaise(def: TownsDef, town: number, work: Work, shapeOf: 
   const openings = work.door === undefined ? plan.openings : plan.openings.map((o, i) => i ? o : {...o, at: work.door});
   // Legacy levelled town plans keep their original ground-only layout. Country lots carry a saved foundation and may excavate.
   const terrace = plan.levels.some(l => l.footprints), authored = {...plan, basement: excavate ? plan.basement : undefined, openings};
-  const checked = terrace || !!authored.basement;
+  const checked = terrace || !!authored.basement || Object.values(def.compactStructures??{}).includes(work.structure);
   let raw: Blueprint | undefined;
   if (checked) {
     let shapes = checkedLayouts.get(def); if (!shapes) checkedLayouts.set(def, shapes = new WeakMap());

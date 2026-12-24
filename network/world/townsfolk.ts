@@ -1309,14 +1309,14 @@ export function townsfolk(h: Hooks) {
     ctx.db.town.key.update(next);
     return next;
   }
-  function layDown(ctx: Context, town: Town, index: number, name: string, raised: Raised | undefined, standing: boolean) {
+  function layDown(ctx: Context, town: Town, index: number, name: string, raised: Raised | undefined, standing: boolean, structure?:string) {
     const {roomId} = town, key = workKey(town.key, index), total = raised?.cubes.length ?? 0;
     const cubes = raised?.cubes ?? [], full = cubes.map(c => blockOf(towns!, town.index, c.id).hits.toString(36)).join('');
     const span = (of: 'x' | 'z') => cubes.reduce(([a, b], c) => [Math.min(a, c[of]), Math.max(b, c[of])], [Infinity, -Infinity]);
     const [minX, maxX] = span('x'), [minZ, maxZ] = span('z');
     if (total) ctx.db.townSite.insert({key, roomId, town: town.key, name, index, minX, minZ, maxX, maxZ, sections: Math.ceil(total / SECTION)});
     ctx.db.townPlan.insert({key, roomId, blocks: packBlocks(cubes), full,
-      spots: spotsRow(name, raised?.spots ?? [], raised?.stations ?? [])});
+      spots: spotsRow(name, raised?.spots ?? [], raised?.stations ?? [],[],structure)});
     ctx.db.townWork.insert({key, roomId, town: town.key, index, name, total,
       missing: standing ? 0 : total, hurt: 0, stamp: later(ctx, 0n), finished: standing || !total});
     if (standing) {
@@ -1748,10 +1748,10 @@ export function townsfolk(h: Hooks) {
       const on = new Set(cells.map(c => c.x + ',' + c.z));
       return !h.charactersIn(ctx, roomId).some(({x, z, body}) => (!road || body?.vy) && [-1, 0, 1].some(i => [-1, 0, 1].some(j => on.has(cellOf(x) + i + ',' + (cellOf(z) + j)))));
     };
-    const begin = (index: number, name: string, raised: Raised | undefined, price: Stock) => {
+    const begin = (index: number, name: string, raised: Raised | undefined, price: Stock, structure?:string) => {
       t.opened = true;
       if (total(price)) town = spend(ctx, town, price)!;
-      layDown(ctx, town, index, name, raised, false);
+      layDown(ctx, town, index, name, raised, false,structure);
       frames.delete(town.key);
       t.works.delete(town.key);
       return town;
@@ -1768,7 +1768,7 @@ export function townsfolk(h: Hooks) {
       if (!raised) continue;
       const road = new Set(piece && rowsOf(piece).flat().map(c => c.x + ',' + c.z)), physical = raised.cubes.filter(c=>!terrainPaintOf(c.id)), on = physical.filter(c => road.has(c.x + ',' + c.z)), off = physical.filter(c => !on.includes(c));
       const price = piece ? plus({}, towns!.land?.road ?? {}, new Set(raised.cubes.map(c => c.x + ',' + c.z)).size) : plot(o.name, structureAt(o));
-      return pays(price) && clear(on, true) && clear(off) ? begin(hallAt(o.n), o.name, raised, price) : town;
+      return pays(price) && clear(on, true) && clear(off) ? begin(hallAt(o.n), o.name, raised, price, !piece&&o.name!==RING?structureAt(o):undefined) : town;
     }
     // Between two works of its own. But a search that is under way goes on while they build.
     const between = works.every(w => w.finished), looking = scouts.has(town.key) || rootsOf(town, here).some(o => plots.has(plotKey(town, o)));
