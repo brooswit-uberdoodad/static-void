@@ -18,6 +18,9 @@ export type Form = {
   // nova: everybody within `radius` of the user, unless a wall is between.
   // trap: laid at the user's feet, live after `arm` seconds, until somebody comes
   // within `reach` cells of it or `seconds` are over.
+  // touch: the nearest one in front within `reach` cells. cone: everybody in front
+  // within `reach` cells and `arc` degrees, unless a wall is between. coat: on the
+  // weapon of the kit in use, drawn or put away: the next `hits` hits with it do this too.
   // who: foes, as a shot of theirs lands. friends, whoever may be helped: allies,
   // the user, and any player there is no quarrel with (character.ts maySupport).
   kind:string, who?:Who,
@@ -26,6 +29,7 @@ export type Form = {
   // keeps: it stays when somebody steps on it, for whoever comes next, and gives
   // each only conditions, anew once less than half of one is left.
   arm?:number, seconds?:number, reach?:number, keeps?:boolean,
+  arc?:number, hits?:number,
 };
 // What can be asked of somebody: down (knocked down), airborne, hurt (at half health
 // or less), whole, alone (no friend within 6 cells), aided or ailing (under any good or
@@ -45,6 +49,12 @@ export type Part = {
   // within `radius`, for `seconds`. breach: n blows to the blocks of a building
   // within `radius`. when: `then`, if that is so of them (Test); ends: that
   // condition is used up by it. look: what kind of shot is drawn for what lies there.
+  // user: `then` to the user, once a use, if it reached anybody. after: `then` to them
+  // once `seconds` are over, wherever they are by then. fell: `then` where they fall, if
+  // they go down within `seconds`. steal: one good condition of theirs is the user's.
+  // hand: the user's bad ones are theirs. spread: the bad ones on them, on every foe within
+  // `radius` too. pull: dragged n cells toward where it came from. lift: thrown straight up
+  // at n cells a second.
   // Whom a burst, a zone or a when doesn't name (who), it has from what it is inside of (effects.ts within).
   do:string, n?:number, radius?:number, who?:Who, is?:string, seconds?:number, down?:number, then?:Part[],
   every?:number, takes?:number, if?:Test, ends?:boolean, look?:string,
@@ -71,10 +81,13 @@ const wearing = ['amulet', 'ringLeft', 'ringRight', 'belt', 'hands'];
 export const wornOrder = (slot:string) => { const i = wearing.indexOf(slot); return i < 0 ? wearing.length : i; };
 
 // ---- What the engine can do ----
-const forms = new Set(['self', 'bolt', 'lob', 'lance', 'nova', 'trap']);
-const parts = new Set(['harm', 'mend', 'push', 'burst', 'has', 'cleanse', 'strip', 'revive', 'other', 'veil', 'zone', 'halo', 'reveal', 'breach', 'when']);
+const forms = new Set(['self', 'bolt', 'lob', 'lance', 'nova', 'trap', 'touch', 'cone', 'coat']);
+const parts = new Set(['harm', 'mend', 'push', 'burst', 'has', 'cleanse', 'strip', 'revive', 'other', 'veil', 'zone', 'halo', 'reveal', 'breach', 'when',
+  'user', 'after', 'fell', 'steal', 'hand', 'spread', 'pull', 'lift']);
 const lying = new Set(['zone', 'halo', 'reveal', 'breach']);
-const inner = new Set(['burst', 'other', 'zone', 'when']);
+const inner = new Set(['burst', 'other', 'zone', 'when', 'user', 'after', 'fell']);
+// What takes from somebody or moves them: never for friends.
+const rough = new Set(['harm', 'push', 'steal', 'hand', 'spread', 'pull', 'lift']);
 export const tests = new Set(['down', 'airborne', 'hurt', 'whole', 'alone', 'aided', 'ailing', 'winding', 'mounted', 'climbing']);
 // What is drawn for what lies on the floor, unless the part says (look).
 export const lyingLooks = {zone:'sigil', halo:'halo', reveal:'eye', veil:'veil'} as const;
@@ -82,7 +95,7 @@ const events = new Set(['falling', 'struck', 'felled']);
 const fields = {
   usable:['id', 'kind', 'charges', 'every', 'cast', 'recover', 'motion', 'form', 'does', 'look', 'ai', 'price'],
   artifact:['id', 'kind', 'slots', 'on', 'cooldown', 'shares', 'does', 'while', 'if', 'price'],
-  form:['kind', 'who', 'speed', 'range', 'gravity', 'through', 'radius', 'arm', 'seconds', 'reach', 'keeps'],
+  form:['kind', 'who', 'speed', 'range', 'gravity', 'through', 'radius', 'arm', 'seconds', 'reach', 'keeps', 'arc', 'hits'],
   part:['do', 'n', 'radius', 'who', 'is', 'seconds', 'down', 'then', 'every', 'takes', 'if', 'ends', 'look'],
 };
 
@@ -130,15 +143,18 @@ const naming = new Set(['burst', 'zone', 'when']);
 /** Whom what an entry does round a place is for, where nothing says. */
 export const roundOf = (e:Entry):Who => isArtifact(e) || (e.form.who ?? 'self') === 'self' ? 'foes' : e.form.who!;
 
-// round: inside a burst or a zone, where nothing more is laid down.
-function checkParts(fail:(why:string)=>never, list:unknown, artifact:boolean, falling:boolean, who:Who, depth = 1, round = false) {
+// artifact, falling: what kind of entry it is in. who: whom it is for (within). mine: on
+// the user themselves. round: inside a burst or a zone, where nothing more is laid down.
+type Place = {artifact:boolean, falling:boolean, who:Who, mine:boolean, depth:number, round:boolean};
+function checkParts(fail:(why:string)=>never, list:unknown, at:Place) {
+  const {artifact, falling, who, mine, depth, round} = at;
   if (!Array.isArray(list) || !list.length || list.length > 8) fail('does must list 1 to 8 parts');
   if (depth > 4) fail('parts inside parts go 4 deep at most');
   for (const p of list as Part[]) {
     if ((p.do === 'harm' || p.do === 'mend') && !whole(p.n, 1, 3)) fail(p.do + '.n must be a whole number 1 to 3');
     if (p.do === 'push' && !whole(p.n, 1, 8)) fail('push.n must be a whole number 1 to 8');
     // Friends may be any player there is no quarrel with, so nothing for them hurts.
-    if (who === 'friends' && (p.do === 'harm' || p.do === 'push' || p.do === 'has' && CONDITIONS[p.is!]?.steady?.harm)) fail((p.is ?? p.do) + ' is not for friends');
+    if (who === 'friends' && (rough.has(p.do) || p.do === 'has' && CONDITIONS[p.is!]?.bad)) fail((p.is ?? p.do) + ' is not for friends');
     if (p.do === 'has' && !least(p.seconds, 0.1, 3600)) fail('has.seconds must be 0.1 to 3600');
     if (p.do === 'burst' && !least(p.radius, 0.5, 6)) fail('burst.radius must be 0.5 to 6');
     if (p.do === 'veil' && !least(p.seconds, 0.5, 60)) fail('veil.seconds must be 0.5 to 60');
@@ -159,7 +175,15 @@ function checkParts(fail:(why:string)=>never, list:unknown, artifact:boolean, fa
     if (p.do === 'revive' && (!falling || depth > 1 || !whole(p.n, 1, 3) || !least(p.down, 0, 5)))
       fail('revive goes with on falling, n 1 to 3 and down 0 to 5');
     if (p.do === 'other' && !artifact) fail('other is for artifacts');
-    if (inner.has(p.do)) checkParts(fail, p.then, artifact, falling, within(p, who), depth + 1, round || p.do === 'burst' || p.do === 'zone');
+    if (p.do === 'after' && !least(p.seconds, 0.5, 30)) fail('after.seconds must be 0.5 to 30');
+    if (p.do === 'fell' && !least(p.seconds, 1, 60)) fail('fell.seconds must be 1 to 60');
+    if (p.do === 'spread' && !least(p.radius, 0.5, 6)) fail('spread.radius must be 0.5 to 6');
+    if (p.do === 'pull' && !whole(p.n, 1, 8)) fail('pull.n must be a whole number 1 to 8');
+    if (p.do === 'lift' && !least(p.n, 1, 12)) fail('lift.n must be 1 to 12');
+    if (p.do === 'user' && artifact) fail('an artifact\'s user is whom it is on, so user is not for one');
+    if (mine && ['user', 'steal', 'hand', 'pull'].includes(p.do)) fail(p.do + ' needs somebody other than the user');
+    if (inner.has(p.do)) checkParts(fail, p.then, {artifact, falling, who:within(p, who), depth:depth + 1, round:round || p.do === 'burst' || p.do === 'zone',
+      mine:p.do === 'user' || mine && !['other', 'burst', 'zone'].includes(p.do)});
     else if (p.then !== undefined) fail(p.do + ' has nothing inside it');
   }
 }
@@ -227,17 +251,25 @@ export function checkUsables(list:unknown, armour:readonly string[]):Map<string,
       if (f.kind === 'nova' && !least(f.radius, 0.5, 8)) fail('nova.radius must be 0.5 to 8');
       if (f.kind === 'trap' && (!least(f.arm, 0.5, 10) || !least(f.seconds, 1, 600) || !least(f.reach, 0.5, 3)))
         fail('a trap needs arm 0.5 to 10, seconds 1 to 600 and reach 0.5 to 3');
+      if ((f.kind === 'touch' || f.kind === 'cone') && f.who !== 'foes' && f.who !== 'friends') fail('a ' + f.kind + ' is for foes or for friends');
+      if (f.kind === 'touch' && !least(f.reach, 0.5, 3)) fail('touch.reach must be 0.5 to 3');
+      if (f.kind === 'cone' && !(least(f.reach, 1, 10) && least(f.arc, 10, 180))) fail('a cone needs reach 1 to 10 and arc 10 to 180');
+      if (f.kind === 'coat' && !(whole(f.hits, 1, 8) && f.who === 'foes')) fail('a coat needs hits 1 to 8 and is for foes');
       if (f.keeps !== undefined && (f.kind !== 'trap' || typeof f.keeps !== 'boolean')) fail('keeps is for a trap');
       if (f.keeps && !e.does.every(p => p.do === 'has')) fail('a trap that keeps gives conditions only');
       if (f.kind === 'trap' && Array.isArray(e.does) && everyPart(e.does).some(p => p.do === 'breach')) fail('a trap does nothing to a building');
     }
-    checkParts(fail, e.does, isArtifact(e), isArtifact(e) && e.on === 'falling', roundOf(e));
+    checkParts(fail, e.does, {artifact:isArtifact(e), falling:isArtifact(e) && e.on === 'falling', who:roundOf(e),
+      mine:isArtifact(e) || e.form.kind === 'self', depth:1, round:false});
     if (everyPart(e.does!).filter(p => p.do === 'zone').length > 1) fail('leaves one zone at most');
+    if (everyPart(e.does!).filter(p => p.do === 'user').length > 1) fail('names the user once at most');
     out.set(e.id, e);
   }
   return out;
 }
 export const flies = (f:Form) => f.kind === 'bolt' || f.kind === 'lob' || f.kind === 'lance';
+/** Whether it goes the way its user looks. */
+export const aims = (f:Form) => flies(f) || f.kind === 'touch' || f.kind === 'cone';
 
 /** The game's item definitions with its usable ones among them (items.ts): one for a quick
  * slot, or one that is worn. A game may give one of its own under the same id, for its worth. */

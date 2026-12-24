@@ -1009,10 +1009,10 @@ camp's NPC, two clients, a late joiner and a game without times.
 A potion, scroll, throwable or device goes in one of four quick slots and is used up a charge at a
 time; an artifact is worn and acts by itself on an event. Both are data: the game's world pack
 lists them in `usables` (`usables.ts` has the words and refuses one it can't do, `missing(entry)`
-says which those are). An entry is one form, how it reaches somebody (`self`, `bolt`, `lob`, `lance`,
-`nova`, `trap`), and a list of parts, what it then does (`harm`, `mend`, `push`, `burst`, `has`,
-`cleanse`, `strip`, `revive`, `other`, `veil`, `zone`, `halo`, `reveal`, `breach`, `when`), one interpreter
-for all of them (`effects.ts`):
+says which those are). An entry is one form, how it reaches somebody (`self`, `touch`, `cone`, `bolt`, `lob`,
+`lance`, `nova`, `trap`, `coat`), and a list of parts, what it then does (`harm`, `mend`, `push`, `pull`, `lift`,
+`burst`, `has`, `cleanse`, `strip`, `steal`, `hand`, `spread`, `revive`, `other`, `user`, `after`, `fell`, `veil`,
+`zone`, `halo`, `reveal`, `breach`, `when`), one interpreter for all of them (`effects.ts`):
 
 ```json
 {"id": "healing_draught", "kind": "potion", "charges": 4, "every": 10, "cast": 0.8, "recover": 0.3,
@@ -1027,7 +1027,8 @@ An empty or missing list changes nothing in a game: no slots, no rows.
 * **Whom it helps.** What is for `friends` reaches allies, the user where it is a burst or a nova,
   and any player in the room who isn't a foe of the user (`maySupport` in `character.ts`: a faction at
   war, a grudge or a town's anger makes one). A foe gets nothing of it, nor does an NPC that is no
-  ally. Nothing for `friends` may hurt (`harm`, `push`, `burning` and `poisoned` are refused there).
+  ally. Nothing for `friends` may hurt or hinder (`harm`, `push`, `pull`, `lift`, `steal`, `hand`, `spread` and every bad
+  condition are refused there).
   An NPC still picks only allies to help.
 * **Whom an inner part is for.** A `burst`, a `zone` or a `when` may name them (`who`). One that doesn't is for whom the
   part round it is for, all the way out to the form (`within` in `effects.ts`), and that is what the rule on friends
@@ -1063,6 +1064,20 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   shot does, by the same rules, and nothing else touches them.
 * **`slowed`** walks at half speed with no sprint, players and NPCs alike (`stride`, the least of that and
   loading), and a player's own client foresees it (`StaticVoidRoomSession.LadenPart`).
+* **What it leaves for later.** `after` does its `then` to them once `seconds` are over, wherever they are by then, and `fell`
+  where they fall, if that is within `seconds`. Both wait as rows of their own (`waiting`), so a republish loses nothing;
+  one who falls or leaves has no `after` left. `user` does its `then` to whoever used it, once a use, if it reached anybody at all.
+* **Conditions passed about.** `steal` takes a good one for the user, `hand` gives them the user's bad ones, `spread`
+  puts their bad ones on their side within `radius` too, each with the time it had left.
+* **`coat`** is an oil: on the weapon of the kit in use, drawn or put away, until its `hits` are used up (`coat`, by the weapon's own
+  id). Each hit of that weapon that lands does the oil's `does` as well, a swing's or a shot's. A miss or a hit on a raised shield uses none;
+  a scatter shot uses one for each pellet that lands. It is gone with the weapon when that is dropped or handed on, and refused
+  (`weapon`) with none there. Like everything else it asks for a free off hand, so a drawn bow is put away first.
+* **Conditions of a fight.** `bleeding` costs 1 for every 8 cells its bearer walks, never for being thrown; `exposed`: no ward or shell
+  takes anything for them; `dulled`: their next hit does no harm; `clumsy`: half as long again to wind up and recover, whatever they
+  do; `cowed`: they can't hurt whoever did it to them; `charged`: a hit on them does 1 to the nearest of their side within 3 cells;
+  `hushed`: nobody's AI notices them from beyond 7 cells. `dazed`: nobody further off than 4 is there for them, for an AI as
+  it looks for foes, for a player in what they are sent of a world with towns (`sees` in `index.ts`, as for a veil).
 * **`when` and `if`** ask something of somebody first: `hurt`, `airborne`, `alone`, a condition's name, `{"healthAtMost": 1}`
   and so on (`Test` in `usables.ts`). `ends` uses the condition up. An artifact whose `if` isn't so stays ready.
 * **`while`** in place of `on` gives an artifact's wearer good conditions for exactly as long as it is worn, with both

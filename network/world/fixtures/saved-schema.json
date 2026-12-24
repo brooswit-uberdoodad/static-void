@@ -1003,8 +1003,8 @@
    "resource string()",
    "need u32()",
    "keep u32()"
-   ]
-  },
+  ]
+ },
  "gear": {
   "options": "{name:\"gear\",public:false}",
   "columns": [
@@ -1134,6 +1134,49 @@
   "columns": [
    "scheduledId u64().primaryKey().autoInc()",
    "scheduledAt scheduleAt()"
+  ]
+ },
+ "waiting": {
+  "options": "{name:\"waiting\",public:false}",
+  "columns": [
+   "id u64().primaryKey().autoInc()",
+   "roomId string()",
+   "key string()",
+   "by string()",
+   "faction string()",
+   "sparing bool()",
+   "def string()",
+   "part u32()",
+   "who string()",
+   "fell bool()",
+   "at u64()",
+   "x f64()",
+   "y f64()",
+   "z f64()"
+  ]
+ },
+ "coat": {
+  "options": "{name:\"coat\",public:false}",
+  "columns": [
+   "item u64().primaryKey()",
+   "key string()",
+   "def string()",
+   "left u32()"
+  ]
+ },
+ "trail": {
+  "options": "{name:\"trail\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "x f64()",
+   "z f64()",
+   "cells f64()"
+  ]
+ },
+ "spark_user": {
+  "options": "{name:\"spark_user\",public:false}",
+  "columns": [
+   "id u64().primaryKey()"
   ]
  }
 }

@@ -20,7 +20,7 @@ import {faded, owed, shifted, type Weight} from './repute';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, mayMend, maySupport, canWalk, spot} from './character';
 import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, stepRound, reachOf, wayTo, openNear, type Reach} from './camps';
-import {move, run, farthest, paced, laden, DUCK, PACE, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, validInput, validAct, SPRINT, refill, held, reseat, unheld, rideOf, riding as rideAs, SKIDS, RUN, floors, fitsAt, headroom, straight, clinging, heightOf, BODY, LIP, RADIUS, STEP_DOWN, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, FALL_SPEED, featherTicks, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun} from './walk';
+import {move, run, farthest, paced, laden, DUCK, PACE, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, validInput, validAct, SPRINT, refill, held, reseat, unheld, rideOf, riding as rideAs, SKIDS, RUN, floors, fitsAt, headroom, straight, clinging, SPENT, heightOf, BODY, LIP, RADIUS, STEP_DOWN, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, FALL_SPEED, featherTicks, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun} from './walk';
 import {skillsOf, UNSKILLED, type Skills} from './skills';
 import {CLEAR, type Other, Crowd, among, apart, landedOn, landing, open, other} from './bodies';
 import {gauge, type Course, type Leaper, type Reach as Leaps} from './leaps';
@@ -31,6 +31,7 @@ import {type Price, type Resource} from './ledger';
 import {isPrivate} from './items';
 import {lyingLooks, microsOf, checkUsables, withUsables, chargingOf} from './usables';
 import {uses, type Answer, type Snare} from './uses';
+import {DAZED} from './effects';
 import {type Breaks, type Shot, type Target, type Vec, at as shotAt, checkBreaks, checkShot, aimOf, scattered, fly, flightTime, burstPoint, inBurst, settle, lob, space, terrain, eyeOf, feetOf as rowFeet, MUZZLE} from './arrow';
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type Fall, type State,
   checkOdds, checkDurations, checkBash, checkFall, fallDamage, ratio, roll, forceOf, cellsOf, harmOf, apply, atLeast, active, DOWN, putsDown, bashKind, inFront, wayOff} from './impact';
@@ -850,11 +851,21 @@ const condition = table({name:'condition', public:false}, {id:t.string().primary
 const usableCharge = table({name:'usable_charge', public:false}, {id:t.string().primaryKey(), full:t.u64(), owner:t.string()});
 // When an artifact was put on, until it is taken off. No row: long enough ago.
 const wornSince = table({name:'worn_since', public:false}, {item:t.u64().primaryKey(), at:t.u64()});
+// What waits on somebody (effects.ts after, fell): the part of that item, by its place
+// among all its parts, for when `at` comes, or for when they go down before that.
+const waiting = table({name:'waiting', public:false}, {id:t.u64().primaryKey().autoInc(), roomId:t.string(), key:t.string(), by:t.string(), faction:t.string(), sparing:t.bool(),
+  def:t.string(), part:t.u32(), who:t.string(), fell:t.bool(), at:t.u64(), x:t.f64(), y:t.f64(), z:t.f64()});
+// What is on a weapon, that very one, and for how many hits more.
+const coat = table({name:'coat', public:false}, {item:t.u64().primaryKey(), key:t.string(), def:t.string(), left:t.u32()});
+// Where one who bleeds was last looked for, and the cells they walked since it last hurt.
+const trail = table({name:'trail', public:false}, {key:t.string().primaryKey(), x:t.f64(), z:t.f64(), cells:t.f64()});
+// The shots of usable items that did what they do to their user, which is once each.
+const sparkUser = table({name:'spark_user', public:false}, {id:t.u64().primaryKey()});
 // What became of a player's latest request to use something (my_use).
 const lastUse = table({name:'last_use', public:false}, {identity:t.identity().primaryKey(), at:t.u64(), sequence:t.u32(), answer:t.string()});
 // One clock while there is any condition, veil or trap (effectTurn).
 const effectClock = table({name:'effect_clock', public:false}, {scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt()});
-const db = schema({stack,dealing,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum,gear,gearClock,casting,used,spark,trap,condition,usableCharge,wornSince,lastUse,effectClock});
+const db = schema({stack,dealing,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum,gear,gearClock,casting,used,spark,trap,condition,usableCharge,wornSince,lastUse,effectClock,waiting,coat,trail,sparkUser});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.
@@ -1528,7 +1539,7 @@ function clearPlaytest(ctx:Context) {
   clearShots(ctx, PLAYTEST);
   clearCamps(ctx, PLAYTEST);
   for (const i of [...ctx.db.item.iter()]) if (i.roomId===PLAYTEST) unmake(ctx, i.id);
-  for (const name of ['casting', 'used', 'trap', 'riding', 'aiming', 'loading', 'gear', 'gearClock', 'ridable', 'chunk', 'lastTile', 'entity', 'entityBody', 'entityClock', 'reaction', 'room', 'roomSeed', 'issued', 'stack', 'stance',
+  for (const name of ['casting', 'used', 'trap', 'waiting', 'riding', 'aiming', 'loading', 'gear', 'gearClock', 'ridable', 'chunk', 'lastTile', 'entity', 'entityBody', 'entityClock', 'reaction', 'room', 'roomSeed', 'issued', 'stack', 'stance',
     'npcBody', 'allegiance', 'campUnit', 'strike', 'attack', 'attackClock', 'hitState', 'hitForce', 'vista', 'farLand', 'farClock',
     'farNext', 'folk', 'route', 'watched', 'burden', 'hiring', 'station', 'minding', 'posted', 'playtestClock', 'sprint', 'wallrun', 'walljump', 'wallride', 'feather', 'rush', 'momentum', 'toppled',
     'dealing', 'craft', 'facility', 'career', 'townNeed'] as const) {
@@ -1993,7 +2004,7 @@ function react(ctx:Context, target:Actor, damage:number, before:number, by:HitBy
 // Whoever was thrown in this call, for a crowd counted before it (bodiesNear).
 const thrown = new WeakMap<Context, Set<string>>();
 // Throw a character back (knockback.ts).
-const fling = knockback({characterOf, sceneOf, bodiesNear,
+const flung:Parameters<typeof knockback>[0] = {characterOf, sceneOf, bodiesNear,
   hit:(ctx, c, damage, by) => { hitCharacter(ctx, c, damage, ground(ctx, c.roomId), by); },
   fixed:(ctx, c) => !c.body || bracedUnder(ctx, c),
   put(ctx, c, at) {
@@ -2014,7 +2025,10 @@ const fling = knockback({characterOf, sceneOf, bodiesNear,
     const done = people.smash(ctx, by, at, blows), town = done && ctx.db.townWork.key.find(at.work);
     if (done && town) wronged(ctx, town.roomId, done.town, by.key);
     return done;
-  }});
+  }};
+const fling = knockback(flung);
+// Whether nothing throws it: not whoever is steadfast, but by their own doing.
+const stays = (ctx:Context, key:string, by:string) => key !== by && catalog.size > 0 && use.has(ctx, key, 'steadfast');
 
 // ---- Characters (character.ts) ----
 // Players, NPCs and the room's creature behind one model. These adapters are
@@ -3045,18 +3059,19 @@ function shoot(ctx:Context, c:Actor, ax:number, ay:number, az:number, world:Retu
     const row = ctx.db.attack.key.find(c.key);
     if (c.identity && row?.phase === 'loaded') writeAttack(ctx, {...row, phase:'strike'});
   } else if (shot.windupMicros && !loosed) {
+    const windup = stretched(ctx, c.key, shot.windupMicros);
     if (pendingAttack(ctx, c.key) || reactionOf(ctx, c.key) !== 'normal') return;
     unveil(ctx, c.key);
     if (shot.loads) bears(ctx, c.key, false);
     const held = {key:c.key, roomId:c.roomId, ax, ay, az};
     if (ctx.db.aiming.key.find(c.key)) ctx.db.aiming.key.update(held); else ctx.db.aiming.insert(held);
     writeAttack(ctx, {key:c.key, roomId:c.roomId, target:c.kind, who:whoOf(c.key), seq:((ctx.db.attack.key.find(c.key)?.seq ?? 0) + 1)>>>0,
-      phase:'release', delay:0n, windup:shot.windupMicros, weapon:hand.shoots!, side:'shot', arc:0,
-      startsAt:now, strikeAt:now + shot.windupMicros, ax, az, strafe:0, queued:0, qax:0, qaz:0, qstrafe:0});
+      phase:'release', delay:0n, windup, weapon:hand.shoots!, side:'shot', arc:0,
+      startsAt:now, strikeAt:now + windup, ax, az, strafe:0, queued:0, qax:0, qaz:0, qstrafe:0});
     tickAttacks(ctx, c.roomId);
     return;
   }
-  if (shot.cooldownMicros > 0n) delay(ctx, c, now + shot.cooldownMicros);
+  if (shot.cooldownMicros > 0n) delay(ctx, c, now + stretched(ctx, c.key, shot.cooldownMicros));
   // One that scatters is several shots from one point, which do nothing but hit.
   const origin = muzzle(c.body, aim, world, upTo(c));
   const [id] = scattered(aim, shot.scatter).map(way => launchShot(ctx, {roomId:c.roomId, owner:ownerOf(ctx, c), kind:shot.kind, origin,
@@ -3158,7 +3173,7 @@ function hitCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy):'
 // maySupport), near enough with no wall between. Nobody's ward is in the way of
 // their own blow at one who is no ally. One with nothing more to take is over.
 function warded(ctx:Context, c:Actor, damage:number, who:string):number {
-  if (!Number(ctx.db.ward.count())) return 0;
+  if (!Number(ctx.db.ward.count()) || catalog.size && use.has(ctx, c.key, 'exposed')) return 0;
   const now = ctx.timestamp.microsSinceUnixEpoch, {roomId} = c;
   let left = damage, seen:{world:ReturnType<typeof arrowWorld>, feud:Feud} | undefined;
   for (const row of [...ctx.db.ward.iter()].sort((a,b)=>a.id<b.id ? -1 : 1)) {
@@ -3191,6 +3206,12 @@ function sightIn(ctx:Reading, roomId:string, feud:Feud) {
   return {shown, hidden:(by:Side, c:Seen) => veiled.has(c.key) && !marked.has(c.key) && relation(by, c, feud) === 'foe' && !shown(by, c)};
 }
 export type Sight = ReturnType<typeof sightIn>;
+// Whether somebody can do nothing to that one, cowed by them.
+const lets = (ctx:Context, key:string, of:string) => catalog.size > 0 && use.cowed(ctx, key, of);
+// How long it takes over that, with what is on it.
+const stretched = (ctx:Context, key:string, micros:bigint) => catalog.size ? use.paced(ctx, key, micros) : micros;
+// Whether an AI doesn't notice somebody who isn't hidden from it (sightIn), or lets them be.
+const misses = (ctx:Context, c:Actor, o:{key:string, x:number, z:number}) => catalog.size > 0 && use.misses(ctx, c, spot(c), o);
 function unveil(ctx:Context, key:string) { if (Number(ctx.db.veil.count())) ctx.db.veil.key.delete(key); }
 
 // What a character has when nothing ails it: a player as they join, one of a
@@ -3325,12 +3346,15 @@ const shows = (self:Player, n:{key:string, x:number, z:number}) => !n.key.starts
 function sees(ctx:Reading, self:Player):(n:{key:string, x:number, z:number}) => boolean {
   if (!towns) return n => shows(self, n);
   const stands = (n:{key:string, x:number, z:number}) => ctx.db.npcBody.key.find(n.key) ?? n;
-  if (![...ctx.db.veil.iter()].length) return n => shows(self, stands(n));
-  const {roomId} = self, key = playerKey(self.identity), sight = sightIn(ctx, roomId, feudIn(ctx, roomId));
+  // Dazed, they see nobody but those next to them (effects.ts DAZED).
+  const {roomId} = self, key = playerKey(self.identity), dazed = catalog.size && Number(ctx.db.condition.count()) ? ctx.db.condition.id.find(key + ' dazed') : undefined;
+  const near = (n:{x:number, z:number}) => !dazed || dazed.resting || Math.hypot(n.x - self.x, n.z - self.z) <= DAZED;
+  if (![...ctx.db.veil.iter()].length) return n => { const at = stands(n); return near(at) && shows(self, at); };
+  const sight = sightIn(ctx, roomId, feudIn(ctx, roomId));
   const me:Side = {key, faction:factionOf(ctx, key, roomId), sparing:false};
   return n => {
     const {x, z} = stands(n);
-    return shows(self, {key:n.key, x, z}) && !sight.hidden(me, {key:npcKey(n.key), x, z, faction:factionOf(ctx, npcKey(n.key), roomId), sparing:true});
+    return near({x, z}) && shows(self, {key:n.key, x, z}) && !sight.hidden(me, {key:npcKey(n.key), x, z, faction:factionOf(ctx, npcKey(n.key), roomId), sparing:true});
   };
 }
 export const npcsInMyRoom = db.view({name:'npcs_in_my_room', public:true},
@@ -3635,7 +3659,7 @@ function bash(ctx:Context, c:Actor, ax:number, az:number, world:ReturnType<typeo
     const there = spot(o), away = Math.hypot(there.x - at.x, there.z - at.z);
     if (away >= near || !inFront(at.x, at.z, ax, az, there.x, there.z, move.reach, move.arc) || Math.abs(feet - feetOf(world, o)) >= BODY) continue;
     if (move.foes) {
-      if (o.kind !== 'creature' && (!mayStrike(c, o, feud) || rules.sweepHit?.({x:c.x, z:c.z, equipment:kind}, victimOf(c, o, feud), g) === undefined)) continue;
+      if (o.kind !== 'creature' && (!mayStrike(c, o, feud) || lets(ctx, c.key, o.key) || rules.sweepHit?.({x:c.x, z:c.z, equipment:kind}, victimOf(c, o, feud), g) === undefined)) continue;
       const way = toward(at, there);
       if (way && clear(way.x, way.z, away) < away) continue;
     }
@@ -3752,7 +3776,7 @@ function press(ctx:Context, c:Actor, ax:number, az:number, strafe:number) {
 // A new attack's wind-up, from startsAt: the strike is due when the weapon in
 // hand's wind-up has run. The creature's reads windup, as clients know its tell.
 function begin(ctx:Context, c:Actor, hand:Hand, weapon:string, lastSeq:number, startsAt:bigint, ax:number, az:number, strafe:number) {
-  const {windupMicros} = timingOf(hand.swing);
+  const windupMicros = stretched(ctx, c.key, timingOf(hand.swing).windupMicros);
   unveil(ctx, c.key);
   const strikeAt = startsAt + windupMicros;
   writeAttack(ctx, {key:c.key, roomId:c.roomId, target:c.kind, who:whoOf(c.key),
@@ -3851,7 +3875,7 @@ function strikeDue(ctx:Context, row:Attack) {
 // attack row whose wind-up this ends, if it had one. A blow for one player
 // (the creature's counter) goes straight to them instead: no crescent.
 function swingNow(ctx:Context, c:Actor, hand:Hand, weapon:string, ax:number, az:number, landed?:Attack) {
-  const {activeMicros, recoveryMicros} = timingOf(hand.swing);
+  const {activeMicros} = timingOf(hand.swing), recoveryMicros = stretched(ctx, c.key, timingOf(hand.swing).recoveryMicros);
   unveil(ctx, c.key);
   if (activeMicros + recoveryMicros > 0n) delay(ctx, c, ctx.timestamp.microsSinceUnixEpoch+activeMicros+recoveryMicros);
   const cut = cutOf(ctx, c, hand), {arc} = cut;
@@ -3929,7 +3953,7 @@ function meleeTargets(ctx:Context, roomId:string, by:Side, at:{x:number, z:numbe
   for (const c of charactersIn(ctx, roomId)) {
     if (!c.health || c.key === by.key) continue;
     const here = spot(c), y = feetOf(world, c);
-    if (!inReach(here.x, here.z, y) || !mayStrike(by, c, feud)) continue;
+    if (!inReach(here.x, here.z, y) || !mayStrike(by, c, feud) || lets(ctx, by.key, c.key)) continue;
     const key = targetName(c.key);
     victims.set(key, victimOf(by, c, feud));
     heights.set(key, y);
@@ -3980,7 +4004,11 @@ const crescentKind:ShotKind = {
       };
       const by:HitBy = {who:side.key, impact:f.impact, cause:'swing', weapon:c.weapon, from:at, over:c.chest - (heights.get(key) ?? c.feet)};
       const target = targetNamed(ctx, roomId, key);
-      if (target?.health) struck(strikeCharacter(ctx, target, dealt, g, by, c.seq));
+      if (target?.health) {
+        const outcome = strikeCharacter(ctx, target, dealt, g, by, c.seq);
+        struck(outcome);
+        if (outcome !== 'blocked') oiled(ctx, actor, {swing:c.weapon}, target.key, {x:at.x, y:c.chest, z:at.z}, world);
+      }
       return 'counted';
     };
     const stopped = (stop:Stop, hits:number) => {
@@ -4350,6 +4378,15 @@ function told(ctx:Context, identity:Player['identity'], sequence:number, answer:
 // What is in its hands, a player's or an NPC's with items.
 const itemsInHand = (ctx:Context, c:Actor) => c.identity ? holding(ctx, c.identity)
   : itemsOn && c.kind === 'npc' ? hands(defs, carried(ctx, c.key), npcStance) : undefined;
+// The weapon in the main hand of its kit in use, drawn or put away.
+const weaponInHand = (ctx:Context, c:Actor):Held | undefined => { const main = itemsInHand(ctx, c)?.main; return main && defs[main.def].equipment ? main : undefined; };
+// A hit of somebody's landed on that one: what is on their weapon does its part, if it was that weapon's.
+function oiled(ctx:Context, by:Actor | undefined, name:{swing:string} | {shot:string}, key:string, from:Vec, world:ReturnType<typeof arrowWorld>) {
+  if (!catalog.size || !by || !Number(ctx.db.coat.count())) return;
+  const it = weaponInHand(ctx, by), {equipment, twoHandedEquipment} = it ? defs[it.def] : {};
+  if (it && [equipment, twoHandedEquipment].some(n => n !== undefined && ('swing' in name ? n === name.swing
+    : shotFrom(by, {pierce:0, cleave:0, impact:0, shoots:n})?.kind === name.shot))) use.oiled(ctx, by, it.id, key, from, world);
+}
 // Whether what is in its main hand works by magic, which one who is silenced can't use.
 const muted = (ctx:Context, c:Actor):boolean => {
   if (!catalog.size || !use.has(ctx, c.key, 'silenced')) return false;
@@ -4406,6 +4443,21 @@ const use = uses(catalog, armour, {characterOf, targetOf, saveHealth, wholeOf, d
   },
   downed:(ctx, key) => putsDown(reactionOf(ctx, key)),
   climbing:c => clinging(c.body?.grip ?? 0),
+  weapon:weaponInHand,
+  pull(ctx, key, to, cells, by) {
+    const c = characterOf(ctx, key);
+    if (!c || stays(ctx, key, by.who)) return;
+    // Along the axis a hit would throw them, but back: into whoever does it they don't run.
+    const at = spot(c), off = wayOff(to.x, to.z, at.x, at.z), n = Math.min(cells, Math.round(Math.abs(off.x ? at.x - to.x : at.z - to.z)));
+    if (n) fling(ctx, key, {cells:n, way:{x:0 - off.x, z:0 - off.z}, met:new Set([by.who])}, by);
+  },
+  lift(ctx, key, speed, who) {
+    const c = characterOf(ctx, key), b = c?.body;
+    if (!b || c.mount || c.kind === 'ridable' || stays(ctx, key, who) || flung.fixed(ctx, c)) return;
+    // A little over a whole number: exactly nothing left of it at the top would be standing (walk.ts).
+    flung.put(ctx, c, {...b, vy:speed + 1/4096, grip:clinging(b.grip ?? 0) ? SPENT : 0, kick:0, pace:0, way:0, speed:0, course:0});
+    flung.drop(ctx, key, who === key ? '' : who);
+  },
   wake(ctx) { if (!Number(ctx.db.effectClock.count())) ctx.db.effectClock.insert({scheduledId:0n, scheduledAt:ScheduleAt.interval(EFFECT_TICK)}); }});
 
 // Whose what a character leaves there is to a client: a player's own, or nobody's.
@@ -4498,7 +4550,7 @@ function targetOf(world:ReturnType<typeof arrowWorld>, c:Actor):Target {
 function shotTargets(ctx:Context, roomId:string, by:Side, world:ReturnType<typeof arrowWorld>):Target[] {
   const out:Target[] = [];
   const feud = feudIn(ctx, roomId);
-  for (const c of charactersIn(ctx, roomId)) if (c.health && mayShoot(by, c, feud))
+  for (const c of charactersIn(ctx, roomId)) if (c.health && mayShoot(by, c, feud) && !lets(ctx, by.key, c.key))
     out.push({...targetOf(world, c), key:targetName(c.key)});
   return out;
 }
@@ -4528,9 +4580,10 @@ const arrowKind:ShotKind = {
     const met = new Set(f.struck.split(' '));
     const resolve = ({key, t}:Contact):Resolution => {
       const c = targetNamed(ctx, roomId, key);
-      if (c?.health) hitCharacter(ctx, c, f.damage, g,
+      const landed = c?.health && hitCharacter(ctx, c, f.damage, g,
         {who:side.key, impact:f.impact, cause:'shot', weapon:shot.kind, from:{x:c.x - shot.vx, z:c.z - shot.vz},
           over:shotAt(shot, {x:shot.vx, y:shot.vy, z:shot.vz}, shot.gravity, t).y - feetOf(world, c)});
+      if (landed && landed !== 'blocked') oiled(ctx, characterOf(ctx, side.key), {shot:shot.kind}, c.key, {x:c.x - shot.vx, y:shot.y, z:c.z - shot.vz}, world);
       met.add(key);
       return 'counted';
     };
@@ -4655,7 +4708,7 @@ const sparkKind:ShotKind = {
     return {shape:pointShape(shot, world, spark.targets.map(target=>({...target, key:targetName(target.key)}))), resolve,
       stopped:({at, stuck}) => { const s = seconds(at); spark.ends(stuck ? burstPoint(shot, v, shot.gravity, s, world.solid) : shotAt(shot, v, shot.gravity, s)); }};
   },
-  forget:(ctx, id) => { ctx.db.spark.id.delete(id); }
+  forget:(ctx, id) => { ctx.db.spark.id.delete(id); ctx.db.sparkUser.id.delete(id); }
 };
 
 // What a shot left where it stopped (projectile.ts kind), by its left row. It
@@ -4945,7 +4998,7 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
 });
 
 // The towns' people, and all a town does (townsfolk.ts): on the camps' clock.
-const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, leaper:leaperOf, part, delay, topple, falling, attackOn, targetOf, feudIn, sightIn, chunkAt, issue, better:bettered, outfit, dropNpc, harmed,
+const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, leaper:leaperOf, part, delay, topple, falling, attackOn, targetOf, feudIn, sightIn, misses, chunkAt, issue, better:bettered, outfit, dropNpc, harmed,
   // Whoever has a backpack gathers into that. An NPC has none: what a town's people carry is on their own rows.
   // undefined where nothing of the kind can be carried, too.
   pocket:(ctx, c) => stacksOn && c.kind !== 'npc' ? {
@@ -5008,7 +5061,7 @@ function snaresFor(ctx:Context, c:Actor, on = 0):Snare[] {
   const here = spot(c), feud = feudIn(ctx, c.roomId), sight = sightIn(ctx, c.roomId, feud);
   return charactersIn(ctx, c.roomId).some(o=>{
     const at = spot(o);
-    return o.health && Math.hypot(at.x-here.x, at.z-here.z) <= EYES && relation(c, o, feud) === 'foe' && !sight.hidden(c, {...o, ...at});
+    return o.health && Math.hypot(at.x-here.x, at.z-here.z) <= EYES && relation(c, o, feud) === 'foe' && !sight.hidden(c, {...o, ...at}) && !misses(ctx, c, {...o, ...at});
   }) ? [] : near;
 }
 // The cells of those: a way from middle to middle, corners cut or not, stays clear of them.
@@ -5083,7 +5136,7 @@ function think(ctx:Context, c:Actor, u:Mind, scene:Scene):Intent[] {
     if ((Object.keys(next) as (keyof Mind)[]).some(k=>next[k] !== u[k])) ctx.db.campUnit.key.update(next);
   };
   const feud = feudIn(ctx, c.roomId), sight = sightIn(ctx, c.roomId, feud);
-  const foe = nearest(here, charactersIn(ctx, c.roomId).filter(o=>o.health && relation(c, o, feud) === 'foe' && !sight.hidden(c, {...o, ...spot(o)}))
+  const foe = nearest(here, charactersIn(ctx, c.roomId).filter(o=>o.health && relation(c, o, feud) === 'foe' && !sight.hidden(c, {...o, ...spot(o)}) && !misses(ctx, c, {...o, ...spot(o)}))
     .map(o=>targetOf(world, o)));
   const facing = (foe && toward(here, foe)) ?? {x:u.fx, z:u.fz};
   // What it was sent out with to use, before what it fights with.
