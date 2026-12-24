@@ -3085,8 +3085,9 @@ export function townsfolk(h: Hooks) {
   function under(t: Turn, b: Body): number | undefined {
     const x = cellOf(b.x), z = cellOf(b.z), col = t.ground.columns(x, z), y = standAt(t.ground, x, z, b.y);
     if (y !== undefined || !col || t.ground.solid(x, z)) return y;
-    const {at} = surface(col, b.y, b.x, b.z);
-    return at < 0 || !col.spans[at].ramp ? undefined : standAt(t.ground, x, z, topOf(col.spans[at], x, z));
+    // Right at the foot of one they are as high as the ground it is on: that counts as on it, or they had no way from there.
+    const {top} = surface(col, b.y, b.x, b.z), on = col.spans.find(s => s.ramp && Math.abs(topOf(s, b.x, b.z) - top) < 1 / 16);
+    return on && standAt(t.ground, x, z, topOf(on, x, z));
   }
 
   /** Where a way for somebody starts: their own cell, or the nearest free one beside it

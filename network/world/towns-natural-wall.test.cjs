@@ -82,11 +82,11 @@ function play(room) {
   // Up on it, over whatever ground there is, for as long as nobody is called out.
   const body = f => db.npcBody.key.find(f.key), aloft = f => body(f).y > c.groundAt(room, w.seed, Math.floor(body(f).x + 0.5), Math.floor(body(f).z + 0.5)) + 1.5
   const onWatch = f => f.job === 'watch' && isRing(db.townWork.key.find(f.at.split('#')[0])) && aloft(f)
-  w.until('an archer', 6000, () => w.people(town.name).some(f => f.unit.endsWith('-archer')), w.books); notes.push('an archer by ' + seconds() + ' s')
+  w.until('an archer', 6000, () => w.people(town.name).some(f => f.unit.endsWith('-archer')), by); notes.push('an archer by ' + seconds() + ' s')
   w.until('somebody on watch up on it', 1500, () => w.people(town.name).some(onWatch), w.books); notes.push('on watch by ' + seconds() + ' s')
   // The other town's come in, and home again.
   const other = w.sites.find(s => s !== town), row = name => w.town(name), raiders = () => w.people(other.name).filter(f => f.raid), had = new Set()
-  w.until('somebody to send', 9000, () => w.people(other.name).filter(f => /-(fighter|archer)$/.test(f.unit) && !db.hiring.key.find(f.key)).length > 2, w.books)
+  w.until('somebody to send', 9000, () => w.people(other.name).filter(f => /-(fighter|archer)$/.test(f.unit) && !db.hiring.key.find(f.key)).length > 2, by); notes.push('and to send by ' + seconds() + ' s')
   // Each raid goes for another part of a town, its outposts too: this one for what is inside the wall.
   const part = k => { const n = c.outpostAt(k.index), post = n >= c.LOT ? db.lot.key.find(k.key).post : n; return post === c.HALL ? undefined : post }
   const raids = [...new Set(w.works(town.name).filter(k => !['ring', 'road', 'path'].includes(k.name) && k.missing < k.total).map(part))].indexOf(undefined); assert.ok(raids >= 0)
