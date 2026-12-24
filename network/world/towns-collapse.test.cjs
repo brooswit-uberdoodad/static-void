@@ -360,9 +360,9 @@ const TOWER = [TILE, ...box(STONE, [0], to(0, 2), [0]), ...box(WOOD, to(-5, 5), 
     assert.deepEqual([20 - c.health(), hit(c)?.cause, s.db.toppled.count()], [hurt, 'fall', 0])
     if (c === N) assert.equal(hit(c).by, 'c0ffeeA', 'by whoever broke it')
     s.r.run(2); assert.equal(20 - c.health(), hurt, 'once')
-    // Crouched on it, with the key held all the way: upright from the first tick down, and as fast.
+    // Crouched on it, with the key held all the way: upright from the first tick down, and as fast. Down again they are crouched at once.
     set([[c, {...on_(4), crouch: true}]]); fell(A.key)
-    const [low] = fall([c], () => {}, 2); assert.ok(low.length > 5 && low.every(d => !d.crouch || d.y === y), 'nobody falls crouched'); assert.deepEqual([steps(low), 20 - c.health()], [steps(free), hurt])
+    const [low] = fall([c], () => {}, 2); assert.ok(low.length > 5 && low.every(d => !d.crouch || d.y === y || !d.vy), 'nobody falls crouched'); assert.deepEqual([steps(low), 20 - c.health()], [steps(free), hurt])
   }
   notes.push(`whoever stood on it falls ${HIGH} cubes for real and lands at ${speed.toFixed(1)}`)
   // It kills, and the one to blame is who broke it: a player to the town, and nobody when it was one of its own, or themselves.

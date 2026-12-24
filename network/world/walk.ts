@@ -397,7 +397,7 @@ export function climb(x:number, z:number, y:number, mx:number, mz:number, solid:
 // it changes neither its height nor its speed: all it says there is that the hands
 // take hold of nothing. Whoever leaves the ground crouched stands up at once, or
 // as soon as there is room: until then it stays low, so nobody ends up inside a
-// ceiling. Landing with DUCK held, it crouches on the tick after.
+// ceiling. Landing with DUCK held, it is crouched at once.
 export const JUMP = 1;
 export const DUCK = 2;
 // vy is 0 exactly while standing on a surface. A tick in the air takes
