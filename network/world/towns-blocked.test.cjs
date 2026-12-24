@@ -141,6 +141,7 @@ const still = f => db.folk.key.update({...now(f), nextAt: clock + 900_000_000n})
   db.npcBody.key.update({...body(fighter), ...near, vy: 0}); db.folk.key.update({...now(fighter), job: '', at: '', foe: '', shun: '', tries: 0, nextAt: clock})
   const hurt = f => npc(f).health < 500, places = [[high, up], [low, far]]; let looks = 0, last = ''
   const each = () => {
+    for (const f of folk('ember-guard')) still(f) // whoever has learnt it since too
     for (const [f, at] of places) db.npcBody.key.update({...body(f), ...at, vy: 0})
     const own = shunned(fighter).find(o => o.goal === 'npc:' + high.key); if (own && own.since !== last) { looks++; last = own.since }
   }
@@ -170,8 +171,9 @@ const still = f => db.folk.key.update({...now(f), nextAt: clock + 900_000_000n})
   db.town.key.update({...town(), gold: 0, wood: 0, warGold: 0, warWood: 0})
   lay(mend, {ladder: true, over: 0})
   const stops = [], shut = middles.get(build)
-  // The other keeps to the gate, so this one never stops there.
+  // The other stays where it is, or one of them could keep the other from the same stop on every round.
   for (const [f, at] of [[gate, muster], [guard, level(middles.get(mend), 12)]]) { db.npcBody.key.update({...body(f), ...at, vy: 0, grip: 0}); db.folk.key.update({...now(f), job: '', at: '', foe: '', shun: '', leg: 0, tries: 0, nextAt: clock}) }
+  still(gate)
   const each = () => { const {job, target} = claim(guard); if (job === 'round' && target !== stops[stops.length - 1]) stops.push(target) }
   const round = until(() => stops.length > 2 && stops.indexOf(stops[stops.length - 1]) < stops.length - 1, 400, 'once round', each), all = new Set(stops)
   const place = o => { const [x, z] = o.split(',').map(Number); return {x, z} }

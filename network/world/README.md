@@ -2431,6 +2431,9 @@ health; the client draws `npc:CREATURE`, whatever that sits on.
   place beside whatever stands in the building, or in front of its door, and waits
   if there is none. What is nobody's and stands on a block people are to place, or
   in a passage with no way round, they push aside on its own feet, a bit at a time.
+  With no way off, as at the bottom of a hole in a footing, it comes up with each
+  block laid under it, wherever it fits on top; what was built low over its head is
+  taken down first, and put back at its price.
 * A parked one is locked, except to a player whose standing with the town is the
   kind's `regard` or more. The town makes another in its stead.
 * **Saved towns.** Change a unit's `rides` (or give a unit one) and keep its name:

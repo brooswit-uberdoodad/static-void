@@ -155,6 +155,9 @@ export interface Hooks {
   putUp(ctx: Context, key: string, roomId: string, kind: string, at: Node, own: {faction: string, home: string, keeper: string}, up?: boolean): void;
   /** A ridable that is nobody's, pushed off a place it is in the way on, as far as there is room for it to go. Whether it moved. */
   shove(ctx: Context, key: string, from: {x: number, z: number}, scene: Scene): boolean;
+  /** Such ones that can't be pushed off a place, up onto the block about to be laid under them: 'up' if all of them are, and
+   * 'low' if there is only too little room for them on it, under what is built there. */
+  lift(ctx: Context, keys: readonly string[], under: {x: number, z: number, lo: number, hi: number}, scene: Scene): 'up' | 'low' | undefined;
   /** What somebody who is none of a town's people gathers into, if they have anything to: how much more of a thing
    * there is room for, and that much of it put in. */
   pocket(ctx: Context, c: Actor): Hands | undefined;
@@ -1009,20 +1012,29 @@ export function townsfolk(h: Hooks) {
         fall(ctx, town.key, [{work: row.key, block: i}], c.key);
       } else {
         const price = blockOf(towns, town.index, block.id);
-        if (fabric.state[i] >= fabric.full[i] || buildFirst(row, fabric)(i) || !covers(ownedBy(ctx, town).town, price)) return false;
-        const there = fabric.state[i] ? [] : h.charactersIn(ctx, c.roomId).filter(o => {
-          const at = o.body ?? {x: o.x, z: o.z, y: scene.world.floor(o.x, o.z)};
-          return o.health && fabric.meets(i, at.x, at.z, high(at), RADIUS, BODY);
-        });
-        if (there.length) {
-          // What nobody has any more and doesn't move of itself is pushed off it first: that is this stroke.
-          if (!there.every(o => stray(ctx, o.key)) || !there.map(o => h.shove(ctx, o.key, block, scene)).some(moved => moved)) return false;
+        if (fabric.state[i] >= fabric.full[i] || buildFirst(row, fabric)(i) || !fabric.state[i] && overPit(row, fabric, ctx, h.charactersIn(ctx, c.roomId), scene)(i) || !covers(ownedBy(ctx, town).town, price)) return false;
+        // Where each really stands: the height of one that hasn't moved since may be from before anything was planned there.
+        const there = fabric.state[i] ? [] : h.charactersIn(ctx, c.roomId).filter(o => o.health && Math.abs(o.x - block.x) < 3 && Math.abs(o.z - block.z) < 3 &&
+          fabric.meets(i, o.body?.x ?? o.x, o.body?.z ?? o.z, o.body ? scene.world.feet(o.body) : scene.world.floor(o.x, o.z), RADIUS, Math.max(BODY, o.tall ?? 0)));
+        // What nobody has any more and doesn't move of itself is pushed off it first: that is this stroke.
+        if (there.length && !there.every(o => stray(ctx, o.key))) return false;
+        if (there.map(o => h.shove(ctx, o.key, block, scene)).some(moved => moved)) {
           ctx.db.folk.key.update({...f, ...face(block.x, block.z)});
           return true;
         }
         // Nothing goes up that would only come down again.
         const frame = fabric.state[i] ? undefined : frameOf(ctx, town.key), piece = frame?.piece(row.index, i);
         if (piece && !frame!.support.stands(piece)) return false;
+        // With no way off it, as down a hole in a footing, it comes up with the block. What is over its head there comes down first.
+        const under = spanOf(block), lifted = there.length ? h.lift(ctx, there.map(o => o.key), {x: block.x, z: block.z, ...under}, scene) : 'up';
+        if (lifted !== 'up') {
+          const over = lifted && fabric.over(block.x, block.z).filter((j: number) => fabric.state[j] && spanOf(fabric.blocks[j]).hi > under.hi)
+            .sort((p: number, q: number) => spanOf(fabric.blocks[p]).lo - spanOf(fabric.blocks[q]).lo)[0];
+          if (over === undefined) return false;
+          fall(ctx, town.key, [{work: row.key, block: over}], c.key);
+          ctx.db.folk.key.update({...f, ...face(block.x, block.z)});
+          return true;
+        }
         spend(ctx, town, price);
         setBlock(ctx, row, fabric, i, fabric.full[i]);
       }
@@ -3835,6 +3847,19 @@ export function townsfolk(h: Hooks) {
   function buildFirst(w: Work, fabric: Fabric): (i:number)=>boolean {
     return w.finished ? () => false : fabric.needsLayer();
   }
+  /** A finished building is mended from the top down. Not over a hole with something in it that nobody has any more: that
+   * comes up only with what is laid under it, and what goes in over its head would have to come down again for that. */
+  function overPit(w: Work, fabric: Fabric, ctx: Context, people: Actor[], scene: Scene): (i: number) => boolean {
+    const pits = !w.finished || !w.missing ? [] : people.flatMap(o => {
+      if (!o.health || !stray(ctx, o.key)) return [];
+      const x = o.body?.x ?? o.x, z = o.body?.z ?? o.z, near = (i: number) => Math.abs(fabric.blocks[i].x - x) < 0.5 + RADIUS && Math.abs(fabric.blocks[i].z - z) < 0.5 + RADIUS;
+      const holes = [-1, 0, 1].flatMap(dx => [-1, 0, 1].flatMap(dz => fabric.over(cellOf(x) + dx, cellOf(z) + dz))).filter(i => !fabric.state[i] && near(i));
+      if (!holes.length) return [];
+      const y = o.body ? scene.world.feet(o.body) : scene.world.floor(o.x, o.z), low = Math.min(...holes.map(i => spanOf(fabric.blocks[i])).filter(b => b.hi > y).map(b => b.lo));
+      return low < Infinity ? [{near, low}] : [];
+    });
+    return pits.length ? i => !fabric.state[i] && pits.some(p => p.near(i) && spanOf(fabric.blocks[i]).lo > p.low) : () => false;
+  }
   const layerKey = (w: Work, y: number) => w.key + '@layer:' + y;
   /** The blocks of a work that could go up or be mended now, for what the town
    * has and with nobody else standing where they go. What nothing would hold up
@@ -3844,10 +3869,11 @@ export function townsfolk(h: Hooks) {
     if (!fabric) return undefined;
     const frame = w.missing ? frameOf(m.t.ctx, town.key) : undefined;
     const firstBlock = buildFirst(w, fabric);
+    const pit = overPit(w, fabric, m.t.ctx, m.t.people, m.t.scene);
     // Repair candidates must include lower layers too: the top forty-eight
     // can all be out of reach, spoken for, or unaffordable.
     const todo = fabric.todo(Infinity, i => {
-      if (firstBlock(i) || w.finished && blocked(m.t,m.f,layerKey(w,fabric.blocks[i].y))) return true;
+      if (firstBlock(i) || pit(i) || w.finished && blocked(m.t,m.f,layerKey(w,fabric.blocks[i].y))) return true;
       const p = fabric.state[i] ? undefined : frame?.piece(w.index, i);
       return !!p && !frame!.support.stands(p);
     }, w.finished ? 'repair' : 'build');
