@@ -161,6 +161,8 @@ export interface Hooks {
   /** What somebody who is none of a town's people gathers into, if they have anything to: how much more of a thing
    * there is room for, and that much of it put in. */
   pocket(ctx: Context, c: Actor): Hands | undefined;
+  /** So much gold is theirs from now on, to keep. What a town had of it is gone from there by then. */
+  earns(ctx: Context, c: Actor, gold: number): void;
   /** Another item in hand than they were sent out with, which they keep. */
   rearm(ctx: Context, key: string, roomId: string, item: string): void;
   /** What they hold is put away for a climb, or brought out after one: to() says so on their row. */
@@ -1065,7 +1067,10 @@ export function townsfolk(h: Hooks) {
       const own = placeAt(ctx, ctx.db.station.key.find(f.key)), at = own ?? roomOf(ctx, town, here, w.index, '');
       // What they were to ride went to somebody else meanwhile.
       if (readyFor(ctx, town, unit, w.key) < 0) return false;
-      if (!by(at, own ? 0.5 : 3.5) || !spend(ctx, town, feeOf(ctx, town, unit), fundOf(ctx, town, unit))) return false;
+      const fee = feeOf(ctx, town, unit);
+      if (!by(at, own ? 0.5 : 3.5) || !spend(ctx, town, fee, fundOf(ctx, town, unit))) return false;
+      // The gold of it is their pay. What else it takes is used up.
+      h.earns(ctx, c, fee.gold ?? 0);
       ctx.db.hiring.key.update({...row, until: now + micros(unit.seconds)});
       ctx.db.folk.key.update({...f, ...face(at.x, at.z)});
       return true;

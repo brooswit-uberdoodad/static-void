@@ -2888,8 +2888,7 @@ they are: same key, same work, same name.
   `keepPack`, `isKept`). With no place left it lies at their feet. The town gets none of it
   back, so the next one needs a new one. What they were only handed keeps its `issued` mark
   in there: no shelf, fence or shop takes it, and it is gone when they fall, or with no
-  place left. The rest they
-  leave where they fall, as all they have on. Better gear that comes later (`fitOut`) works
+  place left. The rest they leave where they fall, as all they have on. Better gear that comes later (`fitOut`) works
   the same way.
 - A piece of the set they have on already, one the town made, needs no second one: they keep
   it, and only what they lack is put by. The set is whole all the same, or they don't go:
@@ -2922,6 +2921,16 @@ A job goes to the nearest townsperson without one within hearing (`nearest`). Th
 speak for it, walk to the building, and only there is it paid for, once. They learn it
 inside and are then the same person with another unit: same key, same place. They keep
 it until they die, and then the place is open again.
+
+The gold of that price is their pay. As it leaves the town's stores it is a stack of gold in
+their own backpack (`earns`), to the coin and once for each job, a first one and the ones after
+it alike; the other resources a job costs are used up. It is an item like any other: it lies
+where they fall, for anybody to pick up, and with no place left in the backpack it lies at their
+feet. The first three places of a backpack are for what a custodian finds, and never had more in them,
+in a town saved before either; from the fourth on it is their own (`isKept`, items.ts), which no
+custodian brings to the town. Pay that was due before there was any isn't made up for. In a
+game whose items have no gold (`resource: 'gold'`) a job's gold is used up like the rest.
+`towns-pay.test.cjs` lives through all of it.
 
 `openings` gives a building's jobs in the order they are filled. Until a town has its
 first `hands` workers nobody takes another job; after that whoever is furthest behind

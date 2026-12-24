@@ -100,6 +100,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/market.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-steps.test.cjs
 # What they have on counts: only what they lack is put by, the set is whole or nobody goes, and no piece is lost or there twice.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-worn.test.cjs
+# What a job costs in gold is the pay of who takes it: from the stores to their own backpack to the coin, once, and theirs until they fall.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-pay.test.cjs
 # Masters: one of a trade in a building, chosen, walked to and replaced; and a worker who takes over a shop.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-masters.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-masters-turns.test.cjs

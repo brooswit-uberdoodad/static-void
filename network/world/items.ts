@@ -196,16 +196,17 @@ export function upgrade(defs: Defs, carried: readonly Held[], def: string, kit: 
   return best;
 }
 
+// A town's custodian carries home at most this many things they found (errands.ts LOAD), in the first places of their backpack. What any
+// of a town's people have in a place after those is their own, and no custodian brings it to a fence.
+export const FINDS = 3;
+export const isKept = (slot: string) => packIndex(slot) >= FINDS;
 // The first free backpack place, or undefined when the backpack is full.
 export function freePack(carried: readonly Held[], backpack: number): string | undefined {
   const used = new Set(carried.map(i => i.slot));
   for (let n = 0; n < backpack; n++) if (!used.has(packSlot(n))) return packSlot(n);
 }
 
-// Where an NPC keeps gear of its own that it has no use for now: the last free backpack place, but none of the first few. Those are for
-// what it finds and carries to its town (errands.ts). undefined when there is no such place left.
-export const FINDS = 3;
-export const isKept = (slot: string) => packIndex(slot) >= FINDS;
+// Where an NPC puts gear of its own that it has no use for now: the last free backpack place that is its own, or undefined with none left.
 export function keepPack(carried: readonly Held[], backpack: number): string | undefined {
   const used = new Set(carried.map(i => i.slot));
   for (let n = backpack - 1; n >= FINDS; n--) if (!used.has(packSlot(n))) return packSlot(n);
