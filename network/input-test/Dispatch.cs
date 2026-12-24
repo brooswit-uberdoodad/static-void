@@ -22,6 +22,13 @@ partial class Dispatch
     [DllImport("libbridge.so")] static extern uint bash_sequence();
     [DllImport("libbridge.so")] static extern int bash_x();
     [DllImport("libbridge.so")] static extern int bash_z();
+    [DllImport("libbridge.so")] static extern int turn_count();
+    [DllImport("libbridge.so")] static extern int trade_count();
+    [DllImport("libbridge.so")] static extern uint trade_sequence();
+    [DllImport("libbridge.so")] static extern uint trade_n();
+    [DllImport("libbridge.so")] static extern uint trade_gold();
+    [DllImport("libbridge.so")] static extern int trade_is(string text);
+    [DllImport("libbridge.so")] static extern int trader_is(string text);
     [DllImport("libbridge.so")] static extern int gather_count();
     [DllImport("libbridge.so")] static extern uint gather_sequence();
     [DllImport("libbridge.so")] static extern int gather_x();
@@ -172,6 +179,17 @@ partial class Dispatch
                 gather_x() == -250000 && gather_z() == 1000000, "gathers="+(gather_count()-gathersBefore)+" aim="+gather_x()+","+gather_z());
             session.SendGather(0, Vector3.forward);
             Check(uri+" gathers nothing without a number", gather_count()-gathersBefore == 1);
+            // Turning to somebody to deal with, a line taken up as it was shown, and turning away.
+            int turnsBefore = turn_count(), tradesBefore = trade_count();
+            session.SendTradeWith(13, "alpha/ember#7");
+            Check(uri+" turns to a trader", turn_count()-turnsBefore == 1 && trade_sequence() == 13 && trader_is("alpha/ember#7") == 1);
+            session.SendTrade(14, new StaticVoidTradeLine { side = "sell", what = "wood", n = 10, gold = 19 });
+            Check(uri+" sells", trade_count()-tradesBefore == 1 && trade_sequence() == 14 && trade_is("sell wood") == 1 && trade_n() == 10 && trade_gold() == 19);
+            session.SendTrade(15, new StaticVoidTradeLine { side = "sell", what = "wood" });
+            session.SendTrade(0, new StaticVoidTradeLine { side = "sell", what = "wood", n = 10 });
+            Check(uri+" deals in nothing without how many or a number", trade_count()-tradesBefore == 1);
+            session.SendTradeWith(16, "");
+            Check(uri+" turns away", turn_count()-turnsBefore == 2 && trader_is("") == 1);
             // A swing goes out like a bash, with the strafe as -1, 0 or 1.
             int swingsBefore = swing_count();
             session.SendSwing(11, new Vector3(-4, 3, 2), -7);
@@ -332,6 +350,7 @@ partial class Dispatch
             Check(uri+" disconnect forgets the sprint", !session.CanSprint);
             Check(uri+" disconnect forgets the wallrun", !session.CanWallrun);
             Check(uri+" disconnect forgets feathering", session.FeatherRule.seconds == 0);
+            Check(uri+" disconnect forgets what a fall takes", session.FallRule.damage == 0 && session.FallRule.Takes(20) == 0);
             Check(uri+" disconnect forgets what is loaded", !session.TryLoading(out _) && session.LadenPart(true) == 0);
             Check(uri+" disconnect forgets the ridables", session.Ridables.Length == 0 && !session.TryRidableKind("steed", out _));
             Frame(uri+" disconnected");
@@ -1163,6 +1182,10 @@ partial class Dispatch
         Check(uri+" is a fall", body.vy == -4 && body.feathered == 0, both());
         session.ApplyFeather(new StaticVoidFeatherFrame { rows = new StaticVoidFeatherRule[0] });
         Check(uri+" no row, no feathering", session.FeatherRule.seconds == 0);
+        session.ApplyFall(new StaticVoidFallFrame { rows = new StaticVoidFallRule[0] });
+        Check(uri+" nor any harm in a fall", session.FallRule.Takes(20) == 0);
+        session.ApplyFall(new StaticVoidFallFrame { rows = new[] { new StaticVoidFallRule { safe = 10, full = 20, damage = 3, curve = 1 } } });
+        Check(uri+" one says what it takes", session.FallRule.Takes(10) == 0 && session.FallRule.Takes(15.5) == 2 && session.FallRule.Takes(20) == 3);
         session.ApplyFeather(new StaticVoidFeatherFrame { rows = new[] { new StaticVoidFeatherRule { seconds = 1 } } });
         ticks = 20;
         put(5,6,2,0,51);
@@ -1186,11 +1209,13 @@ partial class Dispatch
         // Heard by whoever listens to it (StaticVoidMovementSounds): down once, at that speed.
         double told = -3, came = 0, landing = 0;
         int landings = 0;
-        Action<StaticVoidMovementState,double,bool> hears = (at, distance, fresh) => { if (told < 0 && at.vy == 0) { landings++; landing = told; } told = at.vy; };
+        int feathers = -1; var feathering = true;
+        Action<StaticVoidMovementState,double,bool> hears = (at, distance, fresh) => { if (told < 0 && at.vy == 0) { landings++; landing = told; } told = at.vy; feathers = at.feathered; };
         session.OwnMoved += hears;
-        for (int i = 0; i < 40 && body.vy != 0; i++) { came = body.vy; run(" down to the ground "+i,1,true,false); session.ApplyMotion(row(s,52)); Call("Follow"); }
+        for (int i = 0; i < 40 && body.vy != 0; i++) { came = body.vy; run(" down to the ground "+i,1,true,false); feathering &= feathers == body.feathered; session.ApplyMotion(row(s,52)); Call("Follow"); }
         session.OwnMoved -= hears;
         Check(uri+" gives it all back", body.y == 0 && body.vy == 0 && body.feathered == 0, both());
+        Check(uri+" tells how long it has feathered", feathering, both());
         Check(uri+" lands once, as fast as it came", landings == 1 && landing == came && came > -8, landings+" at "+landing+", not "+came);
         // With a wallrun: a quarter of it going up, and two times that run out apart.
         session.ApplyWallrun(new StaticVoidWallrunFrame { rows = new[] { new StaticVoidWallrunRule { seconds = .5f, damper = .5 } } });

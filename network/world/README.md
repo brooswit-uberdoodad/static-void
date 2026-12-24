@@ -427,8 +427,10 @@ chunks loaded around the room's players.
   wallrun time only. It is no sprint, so attacks go on as ever. Players and NPCs
   have the same rule, and as with wallrunning no NPC's AI holds jump in the air
   for it yet. The private table `feather` has the ticks used while there are
-  any, `my_feather` a player's own and `feather_rules` the players' seconds, or
-  no row in a game without it; clients from before it don't ask for them.
+  any, `my_feather` a player's own, `feathers_in_my_room` everybody's in the room
+  by the same keys as `wallride_in_my_room` (for how others sound) and
+  `feather_rules` the players' seconds, or no row in a game without it; clients
+  from before them don't ask, and with an older server others tell 0.
   `feather.test.cjs` covers it, and `WalkParity` runs its cases through
   `StaticVoidWalk.Move`.
 * The first-person view leans away from the wall of a wallrun while it goes on:
@@ -867,6 +869,13 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   gold mine), and the game sets `gather` to its key and calls `StaticVoidRoomSession.SendGather(sequence, facing)`.
   The hint names what that stroke is for by the server's own rule (Gathering by hand below). It can't tell that a
   deposit has nothing left just now.
+  Where the items JSON names `traders` (`[{"creatures": ["north-fence"], "label": "Fence"}]`), `Install` adds
+  `StaticVoidTrading` too: beside one of them a prompt, and on `key` (the game sets it, and `nextSequence` for the action
+  sequence) a list of what there is to buy or sell with them, each with its picture, how much there is, how badly
+  the town wants it and a button for every lot with its price. `money` names the item paid with (`gold`). It closes by itself
+  when either walks off, and shows only what `trade_lines` says, so a price it shows is the server's. `IsOpen` is for the game's
+  pointer lock. Its playtest events are `trade.opened`, `trade.bought` and `trade.sold`, the last two once the
+  server has moved the gold.
 
 ## Ownership and protocol
 
@@ -1604,7 +1613,9 @@ the body really had, so no client says how far it fell.
 * `curve`: how it grows between the two, 1 evenly, over 1 gently at first.
 
 `fallDamage(rule, speed)` (`impact.ts`) is that sum and nothing else, to price a
-landing with; a bad number stops the module at its start.
+landing with; a bad number stops the module at its start. `fall_rules` tells
+clients the numbers, one row or none, and `StaticVoidFallRule.Takes` is the same
+sum there (`StaticVoidRoomSession.FallRule`).
 
 * **On the ground** the one who fell takes it, by the shared `hitCharacter`: with
   the game's reaction odds, and if it kills them the ordinary death, with nobody to
@@ -1703,6 +1714,17 @@ its own prediction (`OwnMoved`). It makes one `MovementEvent` for each:
 * `catch`: hands take hold of a ledge. `mantle`: up on top of it.
 * `slide`: scraping down a wall starts, and lasts while `Sliding` says so. `skid`:
   the same along the ground, with no feet heard meanwhile.
+* `feather`: the held jump starts to slow the way up or down, and lasts while
+  `Feathering` says so: until the key is let go, its time is used up, or it
+  stands or takes hold of something. It goes by the count of ticks used
+  (`StaticVoidMovementState.feathered`), so not by any key.
+* `fall`: coming down so fast that landing now would take any health (the game's
+  `fall` rule, rounded as the server rounds it; none, no fast falls), with how
+  fast, and lasts while `Falling` says so: until it lands, on the ground or a head,
+  hangs, climbs, is slowed, put elsewhere or gone. Both may go on at once.
+
+Whoever hangs in the air without news for .3 s (a stalled connection) is heard
+in neither until it moves again.
 
 `wallstep` and `slide` go by what the rows, or this player's own ticks, say is
 done on a wall (`StaticVoidMovementState.ride`), and a leap out from one, which
@@ -1714,14 +1736,23 @@ knock over a cell) only says where they start from. Whoever is gone is forgotten
 
 `StaticVoidMovementSounds.Install(table)` plays them for every session, at the
 character's feet: this player's at once, everybody else's as late as they are
-drawn. It has voices of its own (24, and 8 slides), so a crowd's feet never cost a
+drawn. It has voices of its own (24, 8 slides, and the air past 8 who feather and 8 who fall, besides this player), so a crowd's feet never cost a
 blow its sound. Which clips, how loud and how far is the game's, as JSON:
 `{"format": 1, "stride": 0.8, "lengthen": 0.25, "rung": 0.6, "sounds":
 [{"event": "land", "from": 0, "full": 16, "soft": 0.3, "clips": ["Folder/name"],
 "volume": 0.8, "near": 1, "far": 24}]}`. `clips` are under Resources and taken in
-turn (`slide` and `skid` loop their first, and a table without a `skid` plays its
+turn (`slide`, `skid`, `feather` and `fall` loop their first, and a table without a `skid` plays its
 `slide` for it). `from` picks another sound at that speed and over,
 and `soft` is the part of `volume` left at speed 0, rising to all of it at `full`.
+A `fall` has no `full`: it is as loud as landing now would be deadly to that very
+character (`StaticVoidFallRule.Deadly`), a player or an NPC. It has `soft` of its
+`volume` where the first health would go and all of it from where the last they have
+left would. Between them it follows the damage before rounding, `curve` and all, so
+it rises tick by tick with no jump. With one health left it is all there at once; where even the
+worst fall leaves them alive, it never gets to all of it. Whoever's health isn't
+told yet counts as having the rule's `damage`. It prices the fall alone: not a ward
+that would take part of it, nor a landing on somebody, who would take it instead.
+A sound with no clips is as if it weren't there.
 An event without a sound is silent.
 
 Not covered yet: a rider sounds as if on foot, and an NPC's row comes every other tick, so its landing may be told up to 1 cell per second
@@ -2338,7 +2369,8 @@ the units of a town:
  "cost": {"gold": 20, "metal": 2}, "seconds": 10, "needs": ["barracks"], "share": 1}
 ```
 
-- `role` is one of `folk`, `worker`, `guard`, `militia`, `soldier` and `healer`.
+- `role` is one of `folk`, `worker`, `guard`, `militia`, `soldier`, `healer`, `shopkeeper`,
+  `fence` and `custodian`.
   `ROLES` says what each does: works, fights, goes on raids, mends, and whose stock pays
   for it. Code asks that table, never whether somebody "is no worker".
 - `at` is the building that offers it, `places` how many may hold it for each of
@@ -2385,6 +2417,27 @@ says who goes where, worked out afresh every turn, so there is nothing saved and
 `guards.test.cjs` checks who is sent, and `towns-guards.test.cjs` lives through all of it in
 a town. In a pack with `folk` they are hired and paid for like any other job, and `noJob`
 checks their prices.
+
+**Who minds its trade.** Three more roles keep a town's trade. They don't fight, and run from a
+foe near them to whoever does. Nobody takes one of these jobs before the town has its `hands`
+and somebody in arms.
+
+- A **`shopkeeper`** has a place of their own (`station`) in their building and stands at it.
+- A **`fence`** goes about the town. All the fences of a town have the same to sell.
+- A **`custodian`** picks up what lies in and round the town, carries up to three pieces home and
+  leaves them there: from then on they are the fences' to sell, the very same rows. No two go for
+  the same thing, and somebody else may be there first. What they find no way to they leave for a
+  while, and what lies by an anvil is left for whoever it was made for. They fetch nothing more
+  while the fences have forty. With nothing to fetch they go about.
+
+A fence and a custodian can have their job at an outpost too (`outposts.jobs`), and that
+custodian brings what lies out there in there. An item is worth something to any of them only
+with a `price` (`items.ts`), in whole gold from 4. `trade.ts` says what a shop and a fence
+do with it: a shop asks all of it and buys nothing, a fence pays a quarter and asks three quarters.
+`keepers.ts` is what they do all day, `errands.ts` who fetches what, and `masters.ts` who
+becomes the one master of a job in a building. `traders.test.cjs` checks the rules and
+`towns-traders.test.cjs` lives with them. Nobody can buy or sell yet, and nobody becomes a
+master: the first comes with the trade screen's side of it, the second with the scheduler.
 
 `raises` tells a home when to raise one more: a bed free, nobody much without a job, and
 food for it, with the next one's food kept by once there are two workers, so that a town
@@ -2599,11 +2652,28 @@ unit, a full backpack, a felled tree, growing back, a server that starts again h
 round, on the diagonal and between two trees, each worked out from the chunks the player was sent and then
 held against what really lost units. `tools/world/AimCheck.cs` runs the client's copy over both tests' cases.
 
-`market.ts` is the price rule for trade with a town, pure and not in use yet. An item's `hundred` says what a
+#### Trading with a town
+
+Beside one of a town's shopkeepers or fences a player turns to them with `tradeWith({sequence, trader})` (`''` turns
+away) and sees in `trade_lines` what there is to do: a row for each lot, with its price now, how many there are and `why` when
+it can't be done. `tradeIntent({sequence, what, side, n, gold})` takes one up: any whole number of units, for the gold they were
+shown. `stalls.ts` works it out again from the rows as they are; at a worse price nothing happens, at a better one they have
+that. Both sides then change in the same reducer or neither does (`townsfolk.ts` `deal`): should the second fail, it throws.
+
+- The shop in the hall sells the resources the town can spare, over what it keeps for itself, and buys nothing. Any shop
+  sells the gear on its own shelf over what its building keeps.
+- A fence buys resources, straight into the town's stores, so has none to sell. Gear they buy and sell again (`trade.ts`),
+  until a town's fences have 80 pieces: then they buy no more of it, and still sell.
+- What the town deals in and is out of has a row that says `none`. What the game's towns don't deal in has no row.
+- They stand still while somebody deals with them, unless they are in the way or have to run.
+
+`market.ts` is the price of resources. An item's `hundred` says what a
 hundred units are worth in gold to a town that has just what it needs; without it nobody trades in it. What a unit is worth goes from
 twice what it is worth when the town has none, through once at what it needs, to half from twice that on; the town pays
 three quarters and asks five, over the very units that change hands, so a sale comes to the same however it is
-split and buying back never pays.
+split and buying back never pays. `trading.test.cjs` has it in real towns: into the right town's stores and used there, round
+trips over what the town needs, everything that is refused, gear over the counter and from the fence at the hall to the one at an outpost, a deal that breaks
+halfway, and a server that starts again half way.
 
 `towns-gather.test.cjs` starts both towns on both coast worlds with one resident and none of any of it, and
 sees them dig, smelt, and only then train guards and soldiers and learn what takes gems, with

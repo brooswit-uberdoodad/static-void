@@ -76,6 +76,9 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-raid-many.test.cjs
 # What a town keeps by and may sell, building by building, deals with it, and an older world that gets fiber and cloth.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/goods.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-ledger.test.cjs
+# What gear costs, who sells it, who becomes master, and the people who mind a town's trade: about their rounds, in danger, and at an outpost.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/traders.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-traders.test.cjs
 # Gathering by hand: what a stroke is for, by the rule alone and in a room where what a client works out is what loses a unit; then trade prices.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/aim.test.cjs "$out/aim-cases.txt"
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/gather.test.cjs "$out/gather-cases.txt"
@@ -85,6 +88,9 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-steps.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-posts.test.cjs
 # What they find that is better than the town’s own set they keep, and the town keeps its set.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-better.test.cjs
+# Trading with a town: what is on offer and what comes of it, then in real towns, resources and gear, and nothing changed by what is refused.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/stalls.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/trading.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/arrow.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/shooting.test.cjs
 # Loading: a press loads, it stays loaded, the next one shoots; slower and no sprint meanwhile, what stops it, bows as they were.
@@ -92,7 +98,7 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/loading.test.cjs "$out/load
 # Weapons only from kits: a legacy loadout resume fights with nothing.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/kits.test.cjs
 # Hit reactions, Impact and the Bash control: the table on its own, then the server.
-NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/impact.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/impact.test.cjs "$out/fall-cases.txt"
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/reactions.test.cjs
 # Being thrown, and what is in the way: walls, people, crowds, then what a town built.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/knockback.test.cjs
@@ -189,7 +195,7 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/MovementEventsCheck.exe" \
   tools/world/MovementEventsCheck.cs "$rt/MovementEvents.cs" "$rt/CombatEvents.cs" "$rt/StaticVoidBodies.cs" "$rt/StaticVoidWalk.cs" \
   "$rt/StaticVoidSessionContracts.cs"
-"$data/MonoBleedingEdge/bin/mono" "$out/MovementEventsCheck.exe"
+"$data/MonoBleedingEdge/bin/mono" "$out/MovementEventsCheck.exe" "$out/fall-cases.txt"
 # Distant land as drawn: no cracks between tiles, no jumps when the view moves, the chunks' hole and riser.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/FarMeshCheck.exe" \
   tools/world/FarMeshCheck.cs "$rt/FarMesh.cs"

@@ -66,7 +66,8 @@ namespace StaticVoid
         /// each leap off one until it stands on stable ground. An older server
         /// sends none.
         public int ride, rideWall, leaps;
-        /// Ticks of feathering used (walk.ts feathered), told the same way.
+        /// Ticks of feathering used (walk.ts feathered), for everybody in the room
+        /// (feathers_in_my_room). An older server tells only this player's own.
         public int feathered;
         /// How fast this walker sprints, in millionths of its walking speed,
         /// and where to, in thousandths of a degree, while it builds up speed
@@ -97,6 +98,9 @@ namespace StaticVoid
         /// back to 0 on the ground.
         public int ride, leaps;
         public const int WallRun = 1, WallSlide = 2, GroundSlide = 3;
+        /// Ticks of feathering used since it last stood (walk.ts feathered): one
+        /// more for each tick of it, so it feathers while this goes up.
+        public int feathered;
     }
 
     /// One NPC in the room: placed in a structure by a world pack's spawn list,
@@ -125,7 +129,7 @@ namespace StaticVoid
         /// hold on to and what it does on a wall. An older server sends none.
         public double vy;
         public bool crouch;
-        public int grip, ride, rideWall, leaps;
+        public int grip, ride, rideWall, leaps, feathered;
     }
 
     [Serializable]
@@ -384,6 +388,38 @@ namespace StaticVoid
         public StaticVoidFeatherRule[] rows;
     }
 
+    /// What a landing takes in this world (impact.ts Fall): nothing up to safe
+    /// cells per second, all of damage from full on, and by curve between. One
+    /// row, or none where falls take nothing; a server from before it sends none.
+    [Serializable]
+    public struct StaticVoidFallRule
+    {
+        public double safe, full, damage, curve;
+
+        /// The health a landing at that speed takes, before it is rounded.
+        public double Hurts(double speed)
+        {
+            double part = Math.Min(1, (speed - safe) / (full - safe));
+            return damage > 0 && part > 0 ? damage * Math.Pow(part, curve) : 0;
+        }
+
+        /// The health it takes: impact.ts fallDamage, to the point.
+        public int Takes(double speed) => (int)Math.Floor(Hurts(speed) + .5);
+
+        /// How near it comes to killing somebody with that much health left: 0
+        /// where it first takes any, 1 where it takes all of it, and between them
+        /// with the damage before rounding, so it grows without a jump. A world
+        /// whose worst fall leaves them alive never gets to 1.
+        public double Deadly(double speed, uint health) =>
+            Takes(speed) == 0 ? 0 : health <= 1 ? 1 : Math.Min(1, (Hurts(speed) - .5) / (health - 1));
+    }
+
+    [Serializable]
+    public sealed class StaticVoidFallFrame
+    {
+        public StaticVoidFallRule[] rows;
+    }
+
     /// What this player has in hand that has to be loaded before it shoots
     /// (arrow.ts loads), if anything: its weapon, as an attack row names it; the
     /// part of their speed they walk at while they load it, without sprinting
@@ -569,6 +605,30 @@ namespace StaticVoid
         public StaticVoidMasonry[] masonry;
         public StaticVoidStump[] stumps;
         public StaticVoidTown[] towns;
+    }
+
+    /// One thing to be done with whoever this player is dealing with (network/world/stalls.ts):
+    /// side is "buy" or "sell", the player's; kind "resource" or "gear"; what
+    /// names it to the server and def is the item it is, to show it by. n of it go
+    /// for gold. have is how many are for sale, or how many the player has of
+    /// what they could sell. want is what the town makes of a unit now, in hundredths of what
+    /// one is worth: 200 when it has none, 50 when it has twice what it needs. why
+    /// is empty when it can be done, else why not: none, short of gold, no room,
+    /// town short of gold, fence full or too few.
+    [Serializable]
+    public struct StaticVoidTradeLine
+    {
+        public string key, trader, side, kind, what, def, why;
+        public uint n, gold, have, want;
+        public bool Buys => side == "buy";
+        public bool Can => string.IsNullOrEmpty(why);
+    }
+
+    /// All there is to deal in, whole each time; no lines: with nobody.
+    [Serializable]
+    public sealed class StaticVoidTradeFrame
+    {
+        public StaticVoidTradeLine[] lines;
     }
 
     [Serializable]

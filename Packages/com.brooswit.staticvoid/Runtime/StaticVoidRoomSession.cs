@@ -30,6 +30,7 @@ namespace StaticVoid
         private SprintSkills skills;
         private StaticVoidWallrunRule wallrun;
         private StaticVoidFeatherRule feather;
+        private StaticVoidFallRule fall;
         private StaticVoidLoading loading;
         private bool loads;
         private float loadAskedUntil, loadCoolsUntil;
@@ -137,6 +138,8 @@ namespace StaticVoid
         public StaticVoidWallrunRule WallrunRule => wallrun;
         /// How long players feather for in this world: 0 seconds where they don't.
         public StaticVoidFeatherRule FeatherRule => feather;
+        /// What a landing takes in this world: 0 damage where falls take nothing.
+        public StaticVoidFallRule FallRule => fall;
         /// What this player has in hand that has to be loaded before it shoots
         /// (StaticVoidLoading), for a game to show. False with nothing of the kind,
         /// and on a server from before it. SendShoot loads it, and lets it go once
@@ -315,6 +318,7 @@ namespace StaticVoid
             ClearSwings();
             ClearBlocks();
             ClearTowns();
+            ClearTrade();
             ClearStrikes();
             ClearAttacks();
             ClearNpcs();
@@ -423,6 +427,28 @@ namespace StaticVoid
             GatherAim(direction, out var ax, out var az);
 #if UNITY_WEBGL && !UNITY_EDITOR
             StaticVoidSessionBridge.Gather(name, sequence, ax, az);
+#endif
+        }
+
+        /// Turn to a shopkeeper or a fence by their npc key, or away from
+        /// whoever it was with an empty one. The server checks reach; what
+        /// there is to deal in then comes as Trade. Shares the action sequence.
+        public void SendTradeWith(uint sequence, string trader)
+        {
+            if (!bridgeConnected || sequence == 0 || trader == null || trader.Length > 128) return;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            StaticVoidSessionBridge.TradeWith(name, sequence, trader);
+#endif
+        }
+
+        /// Take up a line of Trade as it was shown. If it can't be had like
+        /// that any more nothing changes hands, and Trade says what can.
+        /// Shares the action sequence.
+        public void SendTrade(uint sequence, StaticVoidTradeLine line)
+        {
+            if (!bridgeConnected || sequence == 0 || line.n == 0 || string.IsNullOrEmpty(line.what)) return;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            StaticVoidSessionBridge.Trade(name, sequence, line.what, line.side, line.n, line.gold);
 #endif
         }
 
@@ -670,6 +696,7 @@ namespace StaticVoid
             ClearSwings();
             ClearBlocks();
             ClearTowns();
+            ClearTrade();
             ClearStrikes();
             ClearAttacks();
             guardSent = false;
@@ -677,6 +704,7 @@ namespace StaticVoid
             skills = null;
             wallrun = default(StaticVoidWallrunRule);
             feather = default(StaticVoidFeatherRule);
+            fall = default(StaticVoidFallRule);
             loads = false;
             loading = default(StaticVoidLoading);
             loadAskedUntil = loadCoolsUntil = 0;
@@ -916,6 +944,17 @@ namespace StaticVoid
             feather = frame.rows != null && frame.rows.Length > 0 ? frame.rows[0] : default(StaticVoidFeatherRule);
         }
 
+        public void StaticVoidSession_OnFall(string payload)
+        {
+            ApplyFall(JsonUtility.FromJson<StaticVoidFallFrame>(payload));
+        }
+
+        internal void ApplyFall(StaticVoidFallFrame frame)
+        {
+            if (!bridgeConnected || frame == null) return;
+            fall = frame.rows != null && frame.rows.Length > 0 ? frame.rows[0] : default(StaticVoidFallRule);
+        }
+
         public void StaticVoidSession_OnLoading(string payload)
         {
             ApplyLoading(JsonUtility.FromJson<StaticVoidLoadingFrame>(payload));
@@ -982,6 +1021,32 @@ namespace StaticVoid
             if (world != null) world.ApplyTowns(frame);
             towns = frame.towns ?? Array.Empty<StaticVoidTown>();
             TownsChanged?.Invoke(towns);
+        }
+
+        /// What this player could buy and sell with whoever they are dealing
+        /// with (SendTradeWith), whenever that changes: a deal, a price, what
+        /// they carry. Empty while they deal with nobody.
+        public event Action<IReadOnlyList<StaticVoidTradeLine>> TradeChanged;
+        public IReadOnlyList<StaticVoidTradeLine> Trade => trade;
+        private StaticVoidTradeLine[] trade = Array.Empty<StaticVoidTradeLine>();
+
+        public void StaticVoidSession_OnTrade(string payload)
+        {
+            ApplyTrade(JsonUtility.FromJson<StaticVoidTradeFrame>(payload));
+        }
+
+        internal void ApplyTrade(StaticVoidTradeFrame frame)
+        {
+            if (!bridgeConnected || frame == null) return;
+            trade = frame.lines ?? Array.Empty<StaticVoidTradeLine>();
+            TradeChanged?.Invoke(trade);
+        }
+
+        private void ClearTrade()
+        {
+            if (trade.Length == 0) return;
+            trade = Array.Empty<StaticVoidTradeLine>();
+            TradeChanged?.Invoke(trade);
         }
 
         /// How far to draw distant land, in cells; 0 is off. The server rounds
@@ -1089,6 +1154,8 @@ namespace StaticVoid
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Dismount")] internal static extern void Dismount(string gameObject, uint sequence);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Bash")] internal static extern void Bash(string gameObject, uint sequence, int ax, int az);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Gather")] internal static extern void Gather(string gameObject, uint sequence, int ax, int az);
+            [DllImport("__Internal", EntryPoint = "StaticVoidSession_TradeWith")] internal static extern void TradeWith(string gameObject, uint sequence, string trader);
+            [DllImport("__Internal", EntryPoint = "StaticVoidSession_Trade")] internal static extern void Trade(string gameObject, uint sequence, string what, string side, uint n, uint gold);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_SetBlocking")] internal static extern void SetBlocking(string gameObject, int blocking, int ax, int az);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Swing")] internal static extern void Swing(string gameObject, uint sequence, int ax, int az, int strafe);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_WindUp")] internal static extern void WindUp(string gameObject, uint sequence, int ax, int az, int strafe);
@@ -1114,6 +1181,8 @@ namespace StaticVoid
             internal static void Dismount(string gameObject, uint sequence) { }
             internal static void Bash(string gameObject, uint sequence, int ax, int az) { }
             internal static void Gather(string gameObject, uint sequence, int ax, int az) { }
+            internal static void TradeWith(string gameObject, uint sequence, string trader) { }
+            internal static void Trade(string gameObject, uint sequence, string what, string side, uint n, uint gold) { }
             internal static void SetBlocking(string gameObject, int blocking, int ax, int az) { }
             internal static void Swing(string gameObject, uint sequence, int ax, int az, int strafe) { }
             internal static void WindUp(string gameObject, uint sequence, int ax, int az, int strafe) { }

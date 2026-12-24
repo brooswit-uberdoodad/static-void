@@ -11,7 +11,8 @@ import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, bloc
 import {farTiles, farKey, farReach, centreOf, viewCells, takeTurns} from './horizon';
 import {OUT} from './country';
 import {townsfolk, overlayOf, strokes, type Lost} from './townsfolk';
-import {asideFor, giveBack, piecesOf, shelve, stockOf} from './holdings';
+import {asideFor, fenceOf, giveBack, piecesOf, shelve, stockOf} from './holdings';
+import {DEAL, offers, takeUp} from './stalls';
 import {SECTION, unpackBlocks} from './masonry';
 import {angerFor, atWar, saddled} from './towns';
 import {type RidableKind, FIRST_OWED, MOUNT_REACH, exposed, refusal, roam, shared, SHY} from './ridables';
@@ -25,7 +26,7 @@ import {CLEAR, type Other, Crowd, among, apart, landedOn, landing, open, other} 
 import {gauge, type Course, type Leaper, type Reach as Leaps} from './leaps';
 import {steer, type Ground as Footing} from './nav';
 import {type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade} from './items';
-import {checkStacks, exchange, merges, roomFor as roomInPack, stackDefs, type Carried} from './stacks';
+import {checkStacks, exchange, merges, roomFor as roomInPack, stackDefs, type Carried, type Change} from './stacks';
 import {type Price, type Resource} from './ledger';
 import {type Breaks, type Shot, type Target, type Vec, at as shotAt, checkBreaks, checkShot, aimOf, fly, flightTime, burstPoint, inBurst, settle, lob, space, terrain, eyeOf, feetOf as rowFeet, MUZZLE} from './arrow';
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type Fall, type State,
@@ -710,6 +711,9 @@ const career = table({name:'career', public:false}, {key:t.string().primaryKey()
 const townNeed = table({name:'town_need', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), town:t.string(), resource:t.string(), need:t.u32(), keep:t.u32()
 });
+// Whom a character is dealing with (stalls.ts), by its key: a shopkeeper or a fence by theirs, from when it turns to them until it
+// turns away. It is shown what there is to deal in meanwhile, and nothing is put by for it.
+const dealing = table({name:'dealing', public:false}, {key:t.string().primaryKey(), roomId:t.string(), trader:t.string()});
 const station = table({name:'station', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), town:t.string(), work:t.string(), unit:t.string(), kind:t.string(), n:t.u32()
 });
@@ -785,7 +789,7 @@ const loading = table({name:'loading', public:false}, {key:t.string().primaryKey
 const playtestClock = table({name:'playtest_clock', public:false}, {
   scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
 });
-const db = schema({stack,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum});
+const db = schema({stack,dealing,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.
@@ -826,15 +830,18 @@ function makeItem(ctx:Context, row:Item, amount = 1) {
 const packed = (ctx:Context, owner:string):Carried[] => carried(ctx, owner).map(i=>({...i, amount:ctx.db.stack.id.find(i.id)?.amount ?? 0}));
 // Units out of a character's backpack and into it, at once and whole, or not at all.
 function trades(ctx:Context, c:Actor, out:Price, into:Price = {}):boolean {
-  const owner = carrierOf(c), change = stacksOn ? exchange(defs, packed(ctx, owner), backpack, out, into) : undefined;
-  if (!change) return false;
+  const change = stacksOn ? exchange(defs, packed(ctx, carrierOf(c)), backpack, out, into) : undefined;
+  if (change) repack(ctx, c, change);
+  return !!change;
+}
+function repack(ctx:Context, c:Actor, change:Change) {
+  const owner = carrierOf(c);
   for (const {id, amount} of change.now) ctx.db.stack.id.update({...ctx.db.stack.id.find(id)!, amount});
   for (const id of change.gone) unmake(ctx, id);
   for (const {def, slot, amount} of change.more) {
     const scope = scopeFor(owner, slot, c.roomId);
     makeItem(ctx, {id:0n, roomId:c.roomId, def, owner, slot, scope, x:0, z:0}, amount);
   }
-  return true;
 }
 const scopeFor = (owner:string, slot:string, roomId:string) => slot.startsWith('pack:') ? 'pack:'+owner : roomId;
 const noStance = {activeKit:0, drawn:false, gripMask:0, blocking:false};
@@ -1401,7 +1408,7 @@ function clearPlaytest(ctx:Context) {
   for (const name of ['riding', 'aiming', 'loading', 'ridable', 'chunk', 'lastTile', 'entity', 'entityBody', 'entityClock', 'reaction', 'room', 'roomSeed', 'issued', 'stack', 'stance',
     'npcBody', 'allegiance', 'campUnit', 'strike', 'attack', 'attackClock', 'hitState', 'hitForce', 'vista', 'farLand', 'farClock',
     'farNext', 'folk', 'route', 'watched', 'burden', 'hiring', 'station', 'minding', 'posted', 'playtestClock', 'sprint', 'wallrun', 'walljump', 'wallride', 'feather', 'rush', 'momentum', 'toppled',
-    'craft', 'facility', 'career', 'townNeed'] as const) {
+    'dealing', 'craft', 'facility', 'career', 'townNeed'] as const) {
     const rows = ctx.db[name] as unknown as {iter():Iterable<{roomId:string}>, delete(row:{roomId:string}):boolean};
     for (const row of [...rows.iter()]) if (ofPlaytest(row.roomId)) rows.delete(row);
   }
@@ -1546,6 +1553,7 @@ function depart(ctx:Context, p:Explorer) {
   letGo(ctx, playerKey(who));
   ctx.db.aiming.key.delete(playerKey(who));
   ctx.db.loading.key.delete(playerKey(who));
+  ctx.db.dealing.key.delete(playerKey(who));
   ctx.db.explorer.identity.delete(who);
   ctx.db.player.identity.delete(who);
   ctx.db.motion.identity.delete(who);
@@ -2531,6 +2539,7 @@ function perform(ctx:Context, c:Actor, intent:Intent, scene:Scene = sceneOf(ctx,
   else if (intent.act === 'mount') getOn(ctx, c, intent.ridable, scene);
   else if (intent.act === 'dismount') getOff(ctx, c, false, scene);
   else if (intent.act === 'work') people.work(ctx, c, intent.task, scene);
+  else if (intent.act === 'trade') trade(ctx, c, intent, scene);
   else swingAt(ctx, c, intent.ax, intent.az, intent.strafe ?? 0, telegraphed || !!intent.press);
 }
 
@@ -2732,6 +2741,39 @@ function reaches({columns, world, over}:Scene, c:Actor, it:OnGround):boolean {
     if (world.solid(px, from + (to-from)*share, pz)) return false;
   }
   return true;
+}
+
+// Somebody of a town to deal with, and what about: a shopkeeper or a fence who is up and no foe, on the same floor, that near and
+// with nothing between the two at the height they look at each other. undefined: nobody of the kind.
+function across(ctx:Context, c:Actor, trader:string, {world}:Scene, far:number) {
+  const other = canWalk(c, ctx.timestamp.microsSinceUnixEpoch) ? characterOf(ctx, npcKey(trader)) : undefined;
+  if (!other?.health || other.roomId !== c.roomId) return undefined;
+  const a = spot(c), b = spot(other), from = feetOf(world, c), to = feetOf(world, other), distance = Math.hypot(b.x-a.x, b.z-a.z);
+  if (distance > far || Math.abs(to-from) >= BODY) return undefined;
+  for (let d = 0.1; d < distance; d += 0.1) {
+    const share = d/distance;
+    if (world.solid(a.x + (b.x-a.x)*share, from + (to-from)*share + BODY*0.9, a.z + (b.z-a.z)*share)) return undefined;
+  }
+  return relation(c, other, feudIn(ctx, c.roomId)) === 'foe' ? undefined : people.counter(ctx, trader);
+}
+// Buy from one or sell to them: worked out again from what there is now (stalls.ts), and then both sides at once or neither.
+function trade(ctx:Context, c:Actor, ask:Extract<Intent, {act:'trade'}>, scene:Scene) {
+  const at = stacksOn ? across(ctx, c, ask.trader, scene, DEAL.stay) : undefined, owner = carrierOf(c);
+  const done = at && takeUp(defs, at.stand, packed(ctx, owner), backpack, ask);
+  if (!at || !done || typeof done === 'string') return;
+  const buys = ask.side === 'buy', gold = {gold:done.gold}, goods = 'id' in done ? {} : {[done.resource]:done.n};
+  const it = 'id' in done ? ctx.db.item.id.find(done.id) : undefined;
+  // What came with somebody and was never made is nobody's to keep (holdings.ts shelve).
+  if (it && ctx.db.issued.id.find(it.id)) return;
+  if (!people.deal(ctx, at.town, buys ? {takes:gold, gives:goods} : {takes:goods, gives:gold})) return;
+  // The town has done its half by now. Whatever goes wrong with the other undoes both, by undoing all of this call.
+  if (it && !buys && !shelve(ctx, it.id, fenceOf(at.town))) throw new Error('Half a trade');
+  repack(ctx, c, done.change);
+  if (it && buys) {
+    const slot = freePack(carried(ctx, owner), backpack);
+    if (!slot) throw new Error('Half a trade');
+    putItem(ctx, {...it, roomId:c.roomId, owner, slot, scope:scopeFor(owner, slot, c.roomId), x:0, z:0});
+  }
 }
 
 // Take an item off the ground: into the backpack's first free place, or
@@ -3173,6 +3215,28 @@ export const gatherIntent = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32()
   if (!actor || !stacksOn || !aimed(ax, az, 0)) return;
   const c = playerCharacter(ctx, actor), scene = sceneOf(ctx, c.roomId), task = people.near(ctx, c, {x:ax, z:az}, scene);
   if (task) perform(ctx, c, {act:'work', task}, scene);
+});
+
+// Turn to a shopkeeper or a fence within reach, or away from whoever it was (''). What there is to deal in is in trade_lines from then on.
+export const tradeWith = db.reducer({sequence:t.u32(), trader:t.string()}, (ctx, {sequence, trader}) => {
+  const actor = acts(ctx, sequence);
+  if (!actor || !stacksOn) return;
+  const c = playerCharacter(ctx, actor);
+  ctx.db.dealing.key.delete(c.key);
+  if (trader && across(ctx, c, trader, sceneOf(ctx, c.roomId), DEAL.open)) ctx.db.dealing.insert({key:c.key, roomId:c.roomId, trader});
+});
+// Buy so many of something from them (side 'buy') or sell them so many ('sell'), for no more or no less gold than I was shown.
+// If it isn't to be had like that any more nothing happens, and trade_lines says what is.
+export const tradeIntent = db.reducer({sequence:t.u32(), what:t.string(), side:t.string(), n:t.u32(), gold:t.u32()}, (ctx, {sequence, what, side, n, gold}) => {
+  const actor = acts(ctx, sequence), open = actor && ctx.db.dealing.key.find(playerKey(actor.identity));
+  if (open && (side === 'buy' || side === 'sell')) perform(ctx, playerCharacter(ctx, actor), {act:'trade', trader:open.trader, what, side, n, gold});
+});
+// What I could buy and sell with whoever I am dealing with, each at its price now (stalls.ts Offer). No rows: nobody, or not any more.
+export const tradeLines = db.view({name:'trade_lines', public:true}, t.array(t.row('TradeLine', {key:t.string(), trader:t.string(), side:t.string(),
+  kind:t.string(), what:t.string(), def:t.string(), n:t.u32(), gold:t.u32(), have:t.u32(), want:t.u32(), why:t.string()})), view => {
+  const row = view.db.dealing.key.find(playerKey(view.sender)), ctx = view as unknown as Context; // only looks
+  const at = row && people.counter(ctx, row.trader);
+  return at ? offers(defs, at.stand, packed(ctx, hexOf(view.sender)), backpack).map(o=>({...o, trader:row.trader})) : [];
 });
 
 // Put one of my items on the ground where I stand.
@@ -3808,6 +3872,11 @@ export const wallrideInMyRoom = db.view({name:'wallride_in_my_room', public:true
     });
   });
 
+// What a landing takes in this game (rules.ts fall, its defaults filled in), for
+// each client to price the fall somebody is in as fallDamage does. No row: nothing.
+export const fallRulesView = db.view({name:'fall_rules', public:true},
+  t.array(t.row('FallRule', {safe:t.f64(), full:t.f64(), damage:t.u32(), curve:t.f64()})), _ctx => fallRules ? [fallRules] : []);
+
 // How long a player can feather for in this game (rules.ts skills.feather), for
 // each client to predict its own with. No row: no player does. The same for
 // everyone.
@@ -3819,6 +3888,22 @@ export const myFeather = db.view({name:'my_feather', public:true},
   t.array(t.row('FeatherUsed', {used:t.u32()})), ctx => {
     const used = featheredOf(ctx, playerKey(ctx.sender));
     return used ? [{used}] : [];
+  });
+// The same for everybody in the room, by the keys of wallride_in_my_room, and
+// with the NPCs left out that it leaves out: whoever's goes up is feathering
+// now, which others hear and see. A view of its own, because what a published
+// one gives can't change.
+export const feathersInMyRoom = db.view({name:'feathers_in_my_room', public:true},
+  t.array(t.row('FeatherInRoom', {key:t.string().primaryKey(), used:t.u32()})), ctx => {
+    const self = Number(ctx.db.feather.count()) ? ctx.db.player.identity.find(ctx.sender) : undefined;
+    const rows = self ? [...ctx.db.feather.iter()].filter(r => r.roomId === self.roomId) : [];
+    if (!self || !rows.length) return [];
+    const seen = sees(ctx, self);
+    return rows.filter(r => {
+      if (!r.key.startsWith('npc:')) return true;
+      const body = ctx.db.npcBody.key.find(whoOf(r.key));
+      return !!body && seen(body);
+    }).map(({key, used}) => ({key, used}));
   });
 
 export const stanceInMyRoom = db.view({name:'stance_in_my_room', public:true},
@@ -4430,6 +4515,7 @@ const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, le
   },
   prizes:(ctx, c, round, scene, theirs) => prizesFor(ctx, c, round, scene, theirs, 0n, true),
   clear:(ctx, roomId, scene) => { const free = roomFor(ctx, roomId, '', scene.crowd); return at => free(at, at.y); },
+  goods:(ctx, roomId) => [...ctx.db.item.iter()].filter(i=>i.owner==='' && i.roomId===roomId && defs[i.def]?.price).map(({id,x,z})=>({id,x,z})),
   wants:(ctx, c, item) => !!betterWith(ctx, c)(item),
   shoots(ctx, c) { const shot = shotFrom(c, handOf(ctx, c)); return shot && !shot.mends ? shot.range : 0; },
   mends(ctx, c) { const shot = shotFrom(c, handOf(ctx, c)); return shot?.mends ? shot.range : 0; },

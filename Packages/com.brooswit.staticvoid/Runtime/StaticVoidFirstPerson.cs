@@ -236,7 +236,7 @@ namespace StaticVoid
         private void Moved(double distance, bool fresh = false)
         {
             session.Moved(new StaticVoidMovementState { x = x, z = z, y = y, vy = vy, crouch = crouch, grip = grip,
-                ride = StaticVoidWalk.RideState(ride), leaps = StaticVoidWalk.RideLeaps(ride) }, distance, fresh);
+                ride = StaticVoidWalk.RideState(ride), leaps = StaticVoidWalk.RideLeaps(ride), feathered = feathered }, distance, fresh);
         }
 
         // A knockdown just landed on this player. The server has stopped

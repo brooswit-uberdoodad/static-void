@@ -179,12 +179,14 @@ function asked(h: Hiring) {
   // Nobody gets a whole share ahead of those the town has fewest of, so what is put by adds up for the dearer ones.
   // But only where it does: whoever wants something this one doesn't cost, metal say, is no nearer to it for their
   // waiting. Then they may go on past their share, up to the places there are; a job that says none keeps to it.
-  const arms = h.jobs.filter(j => !works(j) && open(j)), fewest = (of: Job[]) => Math.min(Infinity, ...of.map(part));
+  const arms = h.jobs.filter(j => !works(j) && !trades(j.role) && open(j)), fewest = (of: Job[]) => Math.min(Infinity, ...of.map(part));
   const saving = (o: Job, j: Job) => parts(lacks(o) ?? o.cost).every(([r, n]) => (purse(o)[r] ?? 0) >= n || !!j.cost[r]);
   // Nor do they wait for whoever only waits their own turn, behind somebody the town can't have yet: nothing is put by for those.
   const turn = (j: Job) => part(j) < fewest(arms) + 1;
   const due = (j: Job) => j.places === undefined ? turn(j) : part(j) < fewest(arms.filter(o => saving(o, j) && (o.places !== undefined || turn(o)))) + 1;
   const wanted = (j: Job) => {
+    // Nobody minds a town's trade before it has its hands, and somebody to run to.
+    if (trades(j.role)) return workers >= h.hands && armed > 0;
     if (!works(j)) return workers >= h.hands && due(j);
     if (workers < h.hands) return true;
     // Past the hands it cannot do without, turn and turn about with those in arms, where any of them can be had.
