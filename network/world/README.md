@@ -881,7 +881,7 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   While the off hand is taken (a drawn kit with something in it, or a main weapon
   held in both), usable items are dimmed and marked; a press is still sent, since
   the server has the last word, and its answer is said over the bar
-  (`Apply(StaticVoidUseAnswer)`, then the event `Refused`).
+  (`StaticVoidRoomSession.UseAnswered`, then the event `Refused`).
   While an item is used, the item itself is shown in the off hand, of the view
   model and of the character others see, moved by the rig's clip for its motion:
   the states `useDrink`, `useRead`, `useThrow` and `usePlace`, whose `active` is
@@ -991,10 +991,16 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   `conditions_in_my_room`, `traps_in_my_room`. Which very item it was and in which slot only its own player is told.
   The adapter subscribes to each by itself and only for a client that asks (`onCharges` and so on), so
   a server without them costs a client nothing.
+* **In Unity** `StaticVoidRoomSession.SendUse(sequence, slot, itemId, aim)` asks, with the slot and item of
+  `StaticVoidQuickBar.Pressed`, and `ChargesChanged`, `UseAnswered`, `UsesChanged`, `ConditionsChanged` and
+  `TrapsChanged` are those five views. The quick bar, `StaticVoidUseSounds` and the characters listen by themselves; a game only sends.
 
 `node usables.test.cjs` plays it with two players and an NPC: every refusal, the swap during a cast,
 leaving and coming back, dropping and picking up, a republish, traps, and getting up once.
 `NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/test-usables-bridge.mjs OVERLAY` drives the emitted adapter.
+`bash tools/world/session.sh` (Mono and a C compiler; `check.sh` runs it too) runs the real `StaticVoidRoomSession`
+as a WebGL build compiles it: the exact item, slot and number a use asks for, another room's frames left
+alone, and everything gone and told again over a room change or a lost connection.
 
 ## Ownership and protocol
 

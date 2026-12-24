@@ -1,0 +1,281 @@
+// The real StaticVoidRoomSession (Runtime/StaticVoidRoomSession.cs) and usable
+// items: what a use asks the page, and which frames are taken, by room and by
+// connection. Run by session.sh. Exit code 1 on failure.
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using StaticVoid;
+using UnityEngine;
+
+static class SessionCheck
+{
+    [DllImport("session")] static extern int sent_uses();
+    [DllImport("session")] static extern int sent_joins();
+    [DllImport("session")] static extern int sent_leaves();
+    [DllImport("session")] static extern int sent_slot();
+    [DllImport("session")] static extern int sent_aim(int axis);
+    [DllImport("session")] static extern uint sent_sequence();
+    [DllImport("session")] static extern IntPtr sent_object();
+    [DllImport("session")] static extern IntPtr sent_item();
+    [DllImport("session")] static extern IntPtr sent_room();
+
+    static int failures;
+    // Each event as it fires: what it is and whose room it names, "none" for null.
+    static readonly List<string> told = new List<string>();
+
+    static void Expect(bool ok, string what)
+    {
+        if (ok) return;
+        failures++;
+        Console.Error.WriteLine("FAIL " + what);
+    }
+
+    static void Told(string what, string said)
+    {
+        var heard = string.Join(" ", told.ToArray());
+        told.Clear();
+        Expect(heard == said, what + ": told \"" + heard + "\", not \"" + said + "\"");
+    }
+
+    static string Text(IntPtr p) => Marshal.PtrToStringAnsi(p);
+
+    static StaticVoidRoomSession Session()
+    {
+        var session = new StaticVoidRoomSession { name = "Session", roomId = "alpha", databaseUri = "wss://example.invalid" };
+        // In each event the property already says what the event does.
+        session.ChargesChanged += f =>
+        {
+            told.Add("charges:" + (f == null ? "none" : f.roomId));
+            Expect(f == null ? session.Charges.Length == 0 : session.Charges == f.rows, "charges are there as they are told");
+        };
+        session.UseAnswered += a =>
+        {
+            told.Add("answer:" + (a == null ? "none" : a.roomId));
+            Expect(session.UseAnswer == a, "the answer is there as it is told");
+            Expect(session.UseAnsweredAt == (a == null ? 0 : Time.realtimeSinceStartupAsDouble), "with its time");
+        };
+        session.UsesChanged += f =>
+        {
+            told.Add("uses:" + f.roomId + (f.initial ? "!" : ""));
+            Expect(session.Uses == f.rows, "uses are there as they are told");
+        };
+        session.ConditionsChanged += f =>
+        {
+            told.Add("conditions:" + f.roomId);
+            Expect(session.Conditions == f.rows, "conditions are there as they are told");
+        };
+        session.TrapsChanged += f =>
+        {
+            told.Add("traps:" + f.roomId);
+            Expect(session.Traps == f.rows, "traps are there as they are told");
+        };
+        return session;
+    }
+
+    static void Connect(StaticVoidRoomSession session)
+    {
+        JsonUtility.Next = new StaticVoidConnectionInfo { identity = "me" };
+        session.StaticVoidSession_OnConnected("");
+    }
+
+    // The five, through the methods the page calls by name.
+    static void Send(StaticVoidRoomSession session, string room, string mark)
+    {
+        JsonUtility.Next = new StaticVoidChargesFrame { roomId = room, rows = new[] { new StaticVoidItemCharge { id = mark, max = 3, every = 5, full = 9 } } };
+        session.StaticVoidSession_OnCharges("");
+        JsonUtility.Next = new StaticVoidUseAnswer { roomId = room, now = 7, sequence = 12, answer = mark };
+        session.StaticVoidSession_OnUseAnswer("");
+        JsonUtility.Next = new StaticVoidUseFrame { roomId = room, rows = new[] { new StaticVoidUse { who = "player:me", seq = 4, item = mark } } };
+        session.StaticVoidSession_OnUses("");
+        JsonUtility.Next = new StaticVoidConditionsFrame { roomId = room, rows = new[] { new StaticVoidCondition { who = "player:me", @is = mark } } };
+        session.StaticVoidSession_OnConditions("");
+        JsonUtility.Next = new StaticVoidTrapsFrame { roomId = room, rows = new[] { new StaticVoidTrap { id = mark, def = "snare" } } };
+        session.StaticVoidSession_OnTraps("");
+    }
+
+    static void Has(StaticVoidRoomSession s, string mark, string what)
+    {
+        Expect(s.Charges.Length == 1 && s.Charges[0].id == mark && s.Charges[0].max == 3, what + ": charges");
+        Expect(s.UseAnswer != null && s.UseAnswer.answer == mark && s.UseAnswer.sequence == 12 && s.UseAnswer.now == 7, what + ": answer");
+        Expect(s.Uses.Length == 1 && s.Uses[0].item == mark && s.Uses[0].seq == 4, what + ": uses");
+        Expect(s.Conditions.Length == 1 && s.Conditions[0].@is == mark, what + ": conditions");
+        Expect(s.Traps.Length == 1 && s.Traps[0].id == mark, what + ": traps");
+    }
+
+    static void HasNone(StaticVoidRoomSession s, string what)
+    {
+        Expect(s.Charges.Length == 0, what + ": no charges");
+        Expect(s.UseAnswer == null && s.UseAnsweredAt == 0, what + ": no answer");
+        Expect(s.Uses.Length == 0, what + ": no uses");
+        Expect(s.Conditions.Length == 0, what + ": no conditions");
+        Expect(s.Traps.Length == 0, what + ": no traps");
+    }
+
+    static string All(string room) => "charges:" + room + " answer:" + room + " uses:" + room + " conditions:" + room + " traps:" + room;
+    static string Gone(string room) => "charges:none answer:none uses:" + room + "! conditions:" + room + " traps:" + room;
+    const string Nothing = "charges:none answer:none";
+
+    static void Frames()
+    {
+        var s = Session();
+        Send(s, "alpha", "early");
+        Told("before there is a connection", "");
+        HasNone(s, "before there is a connection");
+
+        int joins = sent_joins();
+        Connect(s);
+        Expect(sent_joins() == joins + 1 && Text(sent_room()) == "alpha" && Text(sent_object()) == "Session", "connected, it asks for its room");
+        told.Clear();
+
+        Time.realtimeSinceStartupAsDouble = 100.5;
+        Send(s, "alpha", "41");
+        Told("this room's five", All("alpha"));
+        Has(s, "41", "this room's five");
+        Expect(s.UseAnsweredAt == 100.5, "the answer's time is when it came");
+
+        // Another room's, one that names none, and nothing at all.
+        Time.realtimeSinceStartupAsDouble = 101;
+        Send(s, "beta", "42");
+        Send(s, "", "42");
+        Send(s, null, "42");
+        JsonUtility.Next = null;
+        s.StaticVoidSession_OnCharges("");
+        s.StaticVoidSession_OnUseAnswer("");
+        s.StaticVoidSession_OnUses("");
+        s.StaticVoidSession_OnConditions("");
+        s.StaticVoidSession_OnTraps("");
+        Told("another room's", "");
+        Has(s, "41", "after another room's");
+        Expect(s.UseAnsweredAt == 100.5, "another room's answer moves no time");
+
+        // Whoever listens from now on finds the last answer and its time.
+        StaticVoidUseAnswer late = null;
+        s.UseAnswered += a => late = a;
+        Expect(late == null && s.UseAnswer.sequence == 12 && s.UseAnsweredAt == 100.5, "a late listener starts from what is there");
+
+        // A frame without rows is an empty one.
+        JsonUtility.Next = new StaticVoidChargesFrame { roomId = "alpha" };
+        s.StaticVoidSession_OnCharges("");
+        JsonUtility.Next = new StaticVoidUseFrame { roomId = "alpha", rows = null };
+        s.StaticVoidSession_OnUses("");
+        JsonUtility.Next = new StaticVoidConditionsFrame { roomId = "alpha" };
+        s.StaticVoidSession_OnConditions("");
+        JsonUtility.Next = new StaticVoidTrapsFrame { roomId = "alpha" };
+        s.StaticVoidSession_OnTraps("");
+        Told("frames without rows", "charges:alpha uses:alpha conditions:alpha traps:alpha");
+        Expect(s.Charges.Length == 0 && s.Uses.Length == 0 && s.Conditions.Length == 0 && s.Traps.Length == 0, "frames without rows are empty");
+    }
+
+    static void Rooms()
+    {
+        var s = Session();
+        Connect(s);
+        told.Clear();
+        Time.realtimeSinceStartupAsDouble = 200;
+        Send(s, "alpha", "41");
+        told.Clear();
+
+        s.JoinRoom("beta");
+        Told("into another room", Gone("beta"));
+        HasNone(s, "into another room");
+        Expect(Text(sent_room()) == "beta", "and the page is asked for it");
+        Send(s, "alpha", "41");
+        Told("the old room's, late", "");
+        HasNone(s, "the old room's, late");
+        Time.realtimeSinceStartupAsDouble = 201;
+        Send(s, "beta", "52");
+        Told("the new room's", All("beta"));
+        Has(s, "52", "the new room's");
+        Expect(s.UseAnsweredAt == 201, "with the new answer's time");
+    }
+
+    static void Connections()
+    {
+        var s = Session();
+        Connect(s);
+        told.Clear();
+        Time.realtimeSinceStartupAsDouble = 300;
+        Send(s, "alpha", "41");
+        told.Clear();
+
+        // The connection is lost, and what was still on its way comes.
+        s.StaticVoidSession_OnDisconnected("");
+        Told("the connection lost", Gone("alpha"));
+        HasNone(s, "the connection lost");
+        Send(s, "alpha", "41");
+        Told("frames after it", "");
+        HasNone(s, "frames after it");
+
+        // Back in the same room: it is asked for again and says its own.
+        int joins = sent_joins();
+        Connect(s);
+        Expect(sent_joins() == joins + 1 && Text(sent_room()) == "alpha", "back, it asks for its room again");
+        Told("back, before anything came", Nothing);
+        HasNone(s, "back, before anything came");
+        Time.realtimeSinceStartupAsDouble = 310;
+        Send(s, "alpha", "63");
+        Told("back in the room", All("alpha"));
+        Has(s, "63", "back in the room");
+        Expect(s.UseAnsweredAt == 310, "with the time it came again");
+
+        // Leaving by itself is the same, and tells the page.
+        int leaves = sent_leaves();
+        s.Disconnect();
+        Expect(sent_leaves() == leaves + 1, "leaving tells the page");
+        Told("leaving", Gone("alpha"));
+        HasNone(s, "leaving");
+    }
+
+    static void Uses()
+    {
+        var s = Session();
+        var ahead = new Vector3(0, 0, 2);
+        int uses = sent_uses();
+        s.SendUse(1, 0, "7", ahead);
+        Expect(sent_uses() == uses, "nothing is asked without a connection");
+
+        Connect(s);
+        // Numbers past what a double or an int holds: the very ones arrive.
+        s.SendUse(4000000001, 3, "18446744073709551615", ahead);
+        Expect(sent_uses() == uses + 1, "one press, one request");
+        Expect(Text(sent_object()) == "Session" && sent_sequence() == 4000000001 && sent_slot() == 3 && Text(sent_item()) == "18446744073709551615",
+            "the very item, slot and number: " + Text(sent_item()) + " " + sent_slot() + " " + sent_sequence());
+        Expect(sent_aim(0) == 0 && sent_aim(1) == 0 && sent_aim(2) == StaticVoidRoomSession.AimScale, "straight ahead");
+        s.SendUse(4000000002, 0, "8", new Vector3(-3, 1.5f, 0));
+        Expect(sent_uses() == uses + 2 && sent_sequence() == 4000000002 && sent_slot() == 0 && Text(sent_item()) == "8", "the next one is its own");
+        Expect(sent_aim(0) == -StaticVoidRoomSession.AimScale && sent_aim(1) == StaticVoidRoomSession.AimScale / 2 && sent_aim(2) == 0, "aimed by its longest axis");
+
+        // In a world that is turned, the way it is there.
+        s.world = new StreamedWorld();
+        s.world.transform.turned = true;
+        s.SendUse(4000000003, 1, "9", ahead);
+        Expect(sent_uses() == uses + 3 && sent_aim(0) == -StaticVoidRoomSession.AimScale && sent_aim(2) == 0, "aimed in the world's own space");
+        s.world = null;
+
+        s.SendUse(0, 1, "9", ahead);
+        s.SendUse(5, -1, "9", ahead);
+        s.SendUse(5, 1, null, ahead);
+        s.SendUse(5, 1, "", ahead);
+        s.SendUse(5, 1, "9", new Vector3(0, 0, 0));
+        s.SendUse(5, 1, "9", new Vector3(float.NaN, 0, 0));
+        Expect(sent_uses() == uses + 3, "no number, slot, item or direction asks nothing");
+
+        s.StaticVoidSession_OnDisconnected("");
+        s.SendUse(6, 1, "9", ahead);
+        Expect(sent_uses() == uses + 3, "nothing is asked once the connection is gone");
+        Connect(s);
+        s.SendUse(7, 1, "9", ahead);
+        Expect(sent_uses() == uses + 4 && sent_sequence() == 7, "and again once it is back");
+        told.Clear();
+    }
+
+    static int Main()
+    {
+        Frames();
+        Rooms();
+        Connections();
+        Uses();
+        if (failures == 0) Console.WriteLine("PASS the room session and usable items: requests, rooms, lost connections");
+        return failures == 0 ? 0 : 1;
+    }
+}

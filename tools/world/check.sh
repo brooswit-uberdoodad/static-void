@@ -210,6 +210,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/UseEventsCheck.exe" \
   tools/world/UseEventsCheck.cs "$rt/UseEvents.cs" "$rt/QuickSlots.cs" "$rt/CombatEvents.cs" "$rt/StaticVoidSessionContracts.cs"
 "$data/MonoBleedingEdge/bin/mono" "$out/UseEventsCheck.exe"
+# The room session itself: what a use asks the page, and which frames of usable items it takes, over room changes and lost connections.
+bash tools/world/session.sh
 # The off hand while an item is used: up, the moment of use, and back.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/UseMotionCheck.exe" \
   tools/world/UseMotionCheck.cs "$rt/UseMotion.cs"
