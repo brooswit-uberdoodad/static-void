@@ -1,5 +1,5 @@
 // Where a finished piece goes (townsfolk.ts shelfFor), in a town that makes less than its buildings wait for.
-//   shelf    It goes to a building with none of it before one that has some, outposts too.
+//   shelf    A new one goes to a building with none of it and a place free for somebody who takes one along, before any other, outposts too.
 //   people   So both an outpost's people come, in a whole set each, all of it made and paid for in that town.
 //   home     And meanwhile the town goes on taking up militia, a guard and fighters in what it makes.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-outposts-gear.test.cjs
@@ -11,7 +11,7 @@ const change = pack => {
   const t = pack.towns
   t.raid = {size: 3, first: 36_000, for: 500}; t.outposts.most = 1
   t.order = ['hall', 'farm', 'barracks', 'house', 'barracks', 'farm', 'house', 'barracks']
-  t.buildings.house.homes = 10
+  t.buildings.house.homes = 16
   Object.assign(t.start, {gold: 6000, wood: 4000, food: 3000, metal: 3000, cloth: 3000, built: 8}); t.folk.start = 14
   // One place for each kind of thing at the hall, and slow: there is less than everybody waits for.
   const piece = (name, item, from, station) => ({name, from, items: {[item]: 1}, seconds: 25, station: [station]})
@@ -30,8 +30,14 @@ const {towns: def, check, open} = homes({gather: true, coast: true, outposts: tr
 const w = open('alpha'), {db, host} = w, {people} = w.api.inside, unitOf = u => u.split('-').at(-1)
 const out = () => w.works(T, 'outpost').find(k => k.finished && !k.missing), now = () => Math.round(Number(w.clock) / 1e6)
 const have = (work, item) => w.holdings.onShelf(host, KEY, work, item).length + [...db.hiring.iter()].filter(r => r.work === work).flatMap(r => [...db.item.iter()].filter(i => i.owner === 'aside:' + r.key && i.def === item)).length
+/** Whether a building has a place free for somebody who takes one of these along. */
+const free = (k, item) => def.towns.find(t => t.name === T).units.some(u => {
+  if (!u.kit || !Object.values(u.kit[0]).includes(item)) return false
+  const places = k.name === 'outpost' ? def.outposts.jobs[u.creature] ?? 0 : k.name === u.at ? u.places ?? Infinity : def.buildings[k.name].jobs?.[u.creature] ?? 0
+  return [...db.station.iter()].filter(r => r.work === k.key && r.unit === u.creature && db.folk.key.find(r.key)).length < places
+})
 /** How many of each there are by every building that has to have some. */
-const shelves = () => w.works(T).filter(k => k.finished && !k.missing).flatMap(k => Object.entries(people.floors(host, KEY, k.key)).filter(([, floor]) => floor).map(([item]) => ({work: k.key, name: k.name, item, n: have(k.key, item)})))
+const shelves = () => w.works(T).filter(k => k.finished && !k.missing).flatMap(k => Object.entries(people.floors(host, KEY, k.key)).filter(([, floor]) => floor).map(([item]) => ({work: k.key, name: k.name, item, n: have(k.key, item), free: free(k, item)})))
 const posted = () => { const k = out(); return k ? w.people(T).filter(f => db.posted.key.find(f.key)?.work === k.key && !db.hiring.key.find(f.key)) : [] }
 const of = kind => w.people(T).filter(f => unitOf(f.unit) === kind && !db.hiring.key.find(f.key)).length
 const wears = f => new Set([...db.item.iter()].filter(i => i.owner === 'npc:' + f.key).map(i => i.def))
@@ -45,8 +51,8 @@ const look = () => {
     known.add(i.id)
     if (i.owner !== 'stock:' + KEY || !fresh.includes(i.def)) continue
     const here = had(i.slot, i.def); if (!here) continue
-    // Those with none before and still none now: it could have been sent to any of them.
-    const wait = is.filter(s => s.item === i.def && !s.n && had(s.work, i.def)?.n === 0)
+    // Those with none and a place free, before and still now: it could have been sent to any of them.
+    const wait = is.filter(s => s.item === i.def && !s.n && s.free && had(s.work, i.def)?.n === 0 && had(s.work, i.def).free)
     assert.ok(!here.n || !wait.length, `a ${i.def} for ${here.name}, which had ${here.n}, and ${wait.map(s => s.name)} waits`)
     at[here.n ? 'more' : here.name === 'outpost' ? 'out' : 'first']++
   }
