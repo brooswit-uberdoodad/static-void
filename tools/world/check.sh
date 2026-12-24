@@ -102,6 +102,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-steps.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-worn.test.cjs
 # What a job costs in gold is the pay of who takes it: from the stores to their own backpack to the coin, once, and theirs until they fall.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-pay.test.cjs
+# Gear of their own that they don't wear goes to the town's fence, for what anybody gets for it.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-sells.test.cjs
 # Masters: one of a trade in a building, chosen, walked to and replaced; and a worker who takes over a shop.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-masters.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-masters-turns.test.cjs

@@ -2932,6 +2932,13 @@ custodian brings to the town. Pay that was due before there was any isn't made u
 game whose items have no gold (`resource: 'gold'`) a job's gold is used up like the rest.
 `towns-pay.test.cjs` lives through all of it.
 
+What is their own and not worn they sell (`sell`). With nothing else to do, called nowhere and in
+no raid they walk to the nearest fence of their town and take up the offer anybody has there, by the
+same `trade`: the piece is the fence's then, and its price comes out of the town's stores into
+their backpack, one piece at a time. What has no price stays with them, and so does everything while the
+town is short of gold, the fence has all they can keep or there is no way to one. What they came with
+and what a custodian found is never sold. `towns-sells.test.cjs` lives through all of it.
+
 `openings` gives a building's jobs in the order they are filled. Until a town has its
 first `hands` workers nobody takes another job; after that whoever is furthest behind
 their share comes first, and more workers turn and turn about with those in arms.
