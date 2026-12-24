@@ -58,6 +58,8 @@ const world = compile(data as unknown as WorldPack, id => definitions.has(id), s
 // 3x3 plans a chunk reads always hold every owner of its cells and vertices.
 if (2 * world.largest + blend + 1 >= size) throw Error('World pack: structure radius too large for 32-cell chunks');
 export const seeds = world.pack.seeds;
+/** What a usable item raises (conjured.ts), in a game that has some. */
+export const conjured = world.pack.conjured;
 // The room for tests, in packs that name databases for one (index.ts keeps it
 // apart from the others, and shut in any other database). It starts where
 // alpha does, so a test sees the same ground.

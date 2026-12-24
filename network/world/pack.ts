@@ -68,6 +68,8 @@ export interface WorldPack {
   camps?: CampDef[];     // groups of NPCs that send out waves and fight each other (camps.ts)
   ridables?: RidablesDef;  // mounts and artifacts anybody may ride (ridables.ts)
   towns?: TownsDef;      // factions that found, build and fight for a town each (towns.ts)
+  // The blocks that a usable item raises (usables.ts raise): one a cell high, and a ramp. Only in a world with towns.
+  conjured?: {block: number, ramp: number};
   usables?: unknown[];   // what is used from a quick slot, and artifacts (usables.ts checkUsables)
 }
 export interface Compiled {
@@ -105,6 +107,12 @@ export function compile(pack: WorldPack, known: (id: number) => boolean, shapeOf
     if (view !== undefined && !(Number.isInteger(view.default) && Number.isInteger(view.max) && view.default >= 0 &&
         view.default <= view.max && view.max <= maxView && view.default % farGrid === 0 && view.max % farGrid === 0))
       fail('terrain.profile.view needs multiples of ' + farGrid + ', default up to max up to ' + maxView);
+  }
+  if (pack.conjured !== undefined) {
+    const {block, ramp} = pack.conjured ?? {}, whole = shapeOf(block);
+    if (!pack.towns) fail('conjured needs towns');
+    if (whole?.shape !== 'block' || whole.height !== 1 || whole.ledge || whole.beam || shapeOf(ramp)?.shape !== 'ramp')
+      fail('conjured needs a block that is 1 high and a ramp');
   }
   const keepOut = pack.spawn?.clear ?? 4;
   if (!Number.isInteger(keepOut) || keepOut < 0 || keepOut > 64) fail('spawn.clear must be 0..64');

@@ -90,10 +90,11 @@ export type Part = {
   // of its own hurt a foe before. refund: a wait shorter by `seconds` for what was thrown
   // (what: this), or `charges` back for all in its quick slots (what: quick). recharge, in
   // while: each charge of that kind of item (what) is back sooner by that part of its time (by).
+  // raise: blocks conjured up in that shape (shapes) for `seconds`, the way its user aims (conjured.ts).
   // Whom a burst, a zone or a when doesn't name (who), it has from what it is inside of (effects.ts within).
   do:string, n?:number, radius?:number, who?:Who, is?:string, seconds?:number, down?:number, then?:Part[],
   every?:number, takes?:number, if?:Test, ends?:boolean, look?:string,
-  most?:number, what?:string, charges?:number, by?:number, up?:number, out?:number,
+  most?:number, what?:string, charges?:number, by?:number, up?:number, out?:number, shape?:string,
 };
 export type Usable = {id:string, kind:'potion' | 'scroll' | 'throwable' | 'device',
   charges:number, every:number, cast:number, recover:number, motion?:string, form:Form, does:Part[], look?:string,
@@ -121,13 +122,16 @@ export const wornOrder = (slot:string) => { const i = wearing.indexOf(slot); ret
 // ---- What the engine can do ----
 const forms = new Set(['self', 'bolt', 'lob', 'lance', 'nova', 'trap', 'touch', 'cone', 'coat', 'fan', 'spot', 'line', 'aura', 'volley', 'chain', 'seeker', 'returning', 'tether']);
 const parts = new Set(['harm', 'mend', 'push', 'burst', 'has', 'cleanse', 'strip', 'revive', 'other', 'veil', 'zone', 'halo', 'reveal', 'breach', 'when',
-  'user', 'after', 'fell', 'steal', 'hand', 'spread', 'pull', 'lift', 'absorb', 'linger', 'refund', 'recharge', 'blink', 'scatter', 'swap', 'anchor', 'leap', 'fetch', 'hook']);
+  'user', 'after', 'fell', 'steal', 'hand', 'spread', 'pull', 'lift', 'absorb', 'linger', 'refund', 'recharge', 'blink', 'scatter', 'swap', 'anchor', 'leap', 'fetch', 'hook', 'raise']);
 // Those that do what they do over and over, or in many places at once: nothing of theirs lies down.
 const over = new Set(['fan', 'line', 'aura', 'volley', 'chain', 'tether']);
 const shots = new Set(['bolt', 'lob', 'lance', 'fan', 'volley', 'chain', 'seeker', 'returning']);
 // Those that stop somewhere, and only there.
 const hauls = new Set(['bolt', 'lob', 'lance', 'seeker', 'returning']);
 const lying = new Set(['zone', 'halo', 'reveal', 'breach']);
+// The shapes of blocks there are to raise (conjured.ts shapeOf).
+export const shapes = ['wall', 'ring', 'pillar', 'steps', 'bridge', 'dome'] as const;
+export type Shape = typeof shapes[number];
 const inner = new Set(['burst', 'other', 'zone', 'when', 'user', 'after', 'fell']);
 // What takes from somebody or moves them: never for friends.
 const rough = new Set(['harm', 'push', 'steal', 'hand', 'spread', 'pull', 'lift']);
@@ -147,7 +151,7 @@ const fields = {
   usable:['id', 'kind', 'charges', 'every', 'cast', 'recover', 'motion', 'form', 'does', 'look', 'ai', 'price'],
   artifact:['id', 'kind', 'slots', 'on', 'cause', 'cooldown', 'shares', 'does', 'while', 'if', 'price'],
   form:['kind', 'who', 'speed', 'range', 'gravity', 'through', 'radius', 'arm', 'seconds', 'reach', 'keeps', 'arc', 'hits', 'count', 'once', 'delay', 'length', 'every', 'jump', 'seeks', 'bounces', 'sticks', 'curve'],
-  part:['do', 'n', 'radius', 'who', 'is', 'seconds', 'down', 'then', 'every', 'takes', 'if', 'ends', 'look', 'most', 'what', 'charges', 'by', 'up', 'out'],
+  part:['do', 'n', 'radius', 'who', 'is', 'seconds', 'down', 'then', 'every', 'takes', 'if', 'ends', 'look', 'most', 'what', 'charges', 'by', 'up', 'out', 'shape'],
 };
 
 /** The words an entry uses that this engine can't do yet, each once: none when it
@@ -249,6 +253,8 @@ function checkParts(fail:(why:string)=>never, list:unknown, at:Place) {
     if (p.do === 'leap' ? !least(p.up, 1, 12) || !least(p.out, -13, 13) : p.up !== undefined || p.out !== undefined) fail('up 1 to 12 and out -13 to 13 go with leap, and both are needed');
     // An artifact goes off by itself, with nobody aiming.
     if (artifact && mine && (p.do === 'blink' || p.do === 'leap' && p.out)) fail(p.do + ' needs a way to go, which an artifact\'s wearer doesn\'t give');
+    if (p.do === 'raise' && !(shapes.includes(p.shape as Shape) && least(p.seconds, 1, 60))) fail('a raise needs seconds 1 to 60 and a shape, one of ' + shapes.join(', '));
+    if (p.shape !== undefined && p.do !== 'raise') fail('shape goes with raise');
     if (p.do === 'user' && artifact) fail('an artifact\'s user is whom it is on, so user is not for one');
     if (mine && ['user', 'steal', 'hand', 'pull', 'swap', 'fetch'].includes(p.do)) fail(p.do + ' needs somebody other than the user');
     if (inner.has(p.do)) checkParts(fail, p.then, {artifact, falling, on, who:within(p, who), depth:depth + 1, round:round || p.do === 'burst' || p.do === 'zone',
@@ -274,8 +280,9 @@ const lasting = (is:string) => { const c = CONDITIONS[is]; return !!c && !c.bad 
 const lasts = (p:Lasts) => p.do === 'has' ? Object.keys(p).length === 2 && lasting(p.is) : p.do === 'recharge' && Object.keys(p).length === 3 && p.what in motions && least(p.by, 0.05, 0.5);
 
 /** A game's usable items and artifacts, checked once when the module loads: by id.
- * An entry with a word the engine can't do is refused, never half done. */
-export function checkUsables(list:unknown, armour:readonly string[]):Map<string, Entry> {
+ * An entry with a word the engine can't do is refused, never half done.
+ * raises: whether the game has the blocks to conjure up (pack.ts conjured). */
+export function checkUsables(list:unknown, armour:readonly string[], raises = false):Map<string, Entry> {
   const out = new Map<string, Entry>();
   if (list === undefined) return out;
   if (!Array.isArray(list)) throw Error('usables must be a list');
@@ -358,6 +365,11 @@ export function checkUsables(list:unknown, armour:readonly string[]):Map<string,
     const hooks = everyPart(e.does!).filter(p => p.do === 'hook').length;
     if (hooks && (isArtifact(e) || !hauls.has(e.form.kind) || e.form.bounces || hooks > 1 || !e.does.some(p => p.do === 'hook')))
       fail('one hook goes with a shot that stops once: right inside does, of a ' + [...hauls].join(', ') + ', without bounces');
+    const raised = everyPart(e.does!).filter(p => p.do === 'raise').length;
+    if (raised && (isArtifact(e) || e.form.kind !== 'self' && e.form.kind !== 'spot' || raised > 1 || !e.does.some(p => p.do === 'raise')))
+      fail('one raise goes with a self or a spot, right inside does');
+    if (e.form.kind === 'self' && ['wall', 'bridge'].includes(raising(e)?.shape!)) fail('a wall and a bridge go up on a spot: their user stands where they would');
+    if (raised && !raises) fail('raise needs a game with towns, and the blocks to raise in its conjured');
     if (isArtifact(e) && e.on === 'falling' && e.does!.filter(p => p.do === 'revive' || p.do === 'linger').length !== 1) fail('on falling needs one revive or one linger');
     if (everyPart(e.does!).filter(p => p.do === 'zone').length > 1) fail('leaves one zone at most');
     if (everyPart(e.does!).filter(p => p.do === 'user').length > 1) fail('names the user once at most');
@@ -368,6 +380,10 @@ export function checkUsables(list:unknown, armour:readonly string[]):Map<string,
 /** Whether it takes its user the way they look. */
 export const heads = ({form, does}:Usable) => everyPart(form.kind === 'self' ? does : everyPart(does).flatMap(p => p.do === 'user' ? p.then! : []))
   .some(p => p.do === 'blink' || p.do === 'leap' && !!p.out);
+/** What it raises, if anything. */
+export const raising = ({does}:{does?:readonly Part[]}) => does?.find(p => p.do === 'raise');
+/** Whether it matters which way its user looks, though it isn't sent there. */
+export const faces = (e:Usable) => heads(e) || !!raising(e);
 export const flies = (f:Form) => shots.has(f.kind);
 /** Whether it is put on the floor where its user aims. */
 export const aground = (f:Form) => f.kind === 'spot' || f.kind === 'line';
