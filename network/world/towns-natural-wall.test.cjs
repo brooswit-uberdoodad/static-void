@@ -86,7 +86,11 @@ function play(room) {
   w.until('somebody on watch up on it', 1500, () => w.people(town.name).some(onWatch), w.books); notes.push('on watch by ' + seconds() + ' s')
   // The other town's come in, and home again.
   const other = w.sites.find(s => s !== town), row = name => w.town(name), raiders = () => w.people(other.name).filter(f => f.raid), had = new Set()
-  w.lose(() => db.town.key.update({...row(other.name), raidAt: w.clock}))
+  w.until('somebody to send', 9000, () => w.people(other.name).filter(f => /-(fighter|archer)$/.test(f.unit) && !db.hiring.key.find(f.key)).length > 2, w.books)
+  // Each raid goes for another part of a town, its outposts too: this one for what is inside the wall.
+  const part = k => { const n = c.outpostAt(k.index), post = n >= c.LOT ? db.lot.key.find(k.key).post : n; return post === c.HALL ? undefined : post }
+  const raids = [...new Set(w.works(town.name).filter(k => !['ring', 'road', 'path'].includes(k.name) && k.missing < k.total).map(part))].indexOf(undefined); assert.ok(raids >= 0)
+  w.lose(() => db.town.key.update({...row(other.name), raids, raidAt: w.clock}))
   w.until('in at them', 1500, () => raiders().some(f => inFrom(town.natural, body(f)) > 8), () => { w.books(); for (const f of raiders()) had.add(f.key) }); notes.push('raiders in by ' + seconds() + ' s')
   w.lose(() => db.town.key.update({...row(other.name), raidUntil: w.clock, raidAt: w.clock + 90_000_000_000n}))
   w.until('home again', 1500, () => w.people(other.name).filter(f => had.has(f.key)).every(f => !f.raid && inFrom(town.natural, body(f)) < -3), w.books); notes.push('and gone by ' + seconds() + ' s')
