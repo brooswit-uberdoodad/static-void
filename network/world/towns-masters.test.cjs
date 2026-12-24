@@ -23,8 +23,8 @@ const staged = masters => homes({coast: true, gather: true, metal: 400, stations
   t.raid = {size: 2, first: 72_000, for: 300}; Object.assign(t.folk, {flees: true})
   t.start = {...t.start, gold: 5000, wood: 3000, metal: 900, food: 3000, stone: 800}
   t.buildings.house.homes = 12
-  t.buildings.barracks.recipes = ['sword', 'battleaxe', 'pike'].map(name => ({name, from: {metal: 10}, items: {[name]: 1}, seconds: 10, station: ['drill']}))
-  t.buildings.hall.recipes = [{name: 'scythe', from: {metal: 10}, items: {scythe: 1}, seconds: 10, station: ['desk']}]
+  // All of it is forged where no town has a building: the only pieces there are come from this test.
+  t.buildings.forge = {structure: 'farm', recipes: ['sword', 'battleaxe', 'pike', 'scythe'].map(name => ({name, from: {metal: 10}, items: {[name]: 1}, seconds: 10, station: ['bench']}))}
   furnish('bunks', {kind: 'master', x: 2, z: 4}, {kind: 'counter', x: 2, z: 3}, {kind: 'master', x: 3, z: 2}); furnish('chamber', {kind: 'master', x: 2, z: 3})
   for (const {name: n, units} of t.towns) {
     delete t.buildings.hall.jobs[n + '-guard']
