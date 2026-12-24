@@ -10,7 +10,8 @@
 //      when its own is one of them. Any number a pack could list before is still good, and is only natural where the pack says so.
 //   6. The same for rooms on low and high numbers, with the seed saved or only its place in the list, natural ones put first, last
 //      or the very same: through another publish, a switch and a new host. A natural room is natural whatever the list says later.
-//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-natural.test.cjs [land|kept|saved|ruin|alpha|beta]
+//   7. Whoever stands right where a hall's steps begin on open ground goes on from there.
+//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-natural.test.cjs [land|kept|saved|ruin|steps|alpha|beta]
 'use strict'
 const assert = require('node:assert/strict')
 const homes = require('./fixtures/homes.cjs'), only = process.argv[2], notes = []
@@ -153,5 +154,25 @@ function saved() {
     next.api.leave(next.host); next.api.joinRoom(next.host, {roomId: room, intent: 'host'}); assert.ok(NUMBERS.includes(next.db.roomSeed.roomId.find(room).seed) && next.db.roomNatural.roomId.find(room)); afar(true)
   }
 }
-for (const [name, run] of [['land', land], ['kept', kept], ['saved', saved], ['ruin', ruin], ['alpha', () => play('alpha')], ['beta', () => play('beta')]]) if (!only || only === name) run()
+/** Where its slope begins a step is as high as the ground before it, and yet that spot is of the step's own cell. */
+function steps() {
+  const w = open('alpha'), {db} = w, {unpackBlocks} = load('masonry'); w.until('somebody', 60, () => w.sites.every(s => w.people(s.name).length > 1))
+  // The road before them would be a floor of its own: an outpost's steps are up before any road is laid out there.
+  w.lose(() => { for (const k of [...db.townWork.iter()]) if (isStreet(k.name)) { for (const t of [db.townWork, db.townPlan, db.townSite]) t.key.delete(k.key); for (const s of [...db.townBlocks.iter()]) if (s.work === k.key) db.townBlocks.key.delete(s.key) } })
+  const {columns} = w.api.inside.sceneOf(w.host, w.room, true), [who] = db.folk.iter()
+  const feet = [...db.townWork.iter()].filter(k => k.name === 'hall').flatMap(k => unpackBlocks(db.townPlan.key.find(k.key).blocks)).flatMap(({x, z}) => {
+    const col = columns(x, z), ramp = col?.spans.find(s => s.ramp && s.lo === col.base)?.ramp
+    return ramp && ramp.dx + ramp.dz > 0 && !columns(x - ramp.dx, z - ramp.dz) ? [{x: x - ramp.dx / 2, z: z - ramp.dz / 2, y: col.base}] : []
+  })
+  assert.ok(feet.length, 'steps up from open ground')
+  const at = () => db.npcBody.key.find(who.key)
+  for (const f of [...db.folk.iter()]) if (f.key !== who.key) w.kill(f) // nobody else in the way of it
+  for (const p of feet) {
+    db.npcBody.key.update({...at(), ...p, vy: 0, grip: 0}); db.npc.key.update({...db.npc.key.find(who.key), x: Math.round(p.x), z: Math.round(p.z)}); db.route.key.delete(who.key)
+    db.folk.key.update({...db.folk.key.find(who.key), job: '', at: '', leg: 0, tries: 0, nextAt: w.clock})
+    w.until('off the foot of the steps at ' + [p.x, p.z, p.y], 30, () => Math.hypot(at().x - p.x, at().z - p.z) > 2)
+  }
+  notes.push('off the foot of ' + feet.length + ' steps')
+}
+for (const [name, run] of [['land', land], ['kept', kept], ['saved', saved], ['ruin', ruin], ['steps', steps], ['alpha', () => play('alpha')], ['beta', () => play('beta')]]) if (!only || only === name) run()
 console.log('PASS towns natural: ' + notes.join('; '))

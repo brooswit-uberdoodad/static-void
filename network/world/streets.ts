@@ -162,12 +162,14 @@ export function laying(ground: GroundRules, land: Streetland, p: Pick<Piece, 'x'
  * over: whether the way there, or the way on from it, goes over a cell. top: how high the new part of it lies there. */
 export type Fits<T> = (at: Cell, d: number, y: number, over: (x: number, z: number) => boolean, top: (x: number, z: number) => number | undefined) => T | undefined;
 export interface Street<T> {pieces: Piece[]; end: T}
+type Place = Omit<Piece, 'edge'> & {end: number, cost: number, back: number, many: number, fresh: boolean, last?: boolean};
 /** The pieces it takes from the root to a door, and what is there: the cheapest there is, give or take what the seed says. laid: what the root
  * has. near: whether a road may go there. looks: how many places may be looked at. leaves: whether there is a way on for the roads with
- * that there; one without is taken only where a while longer finds none with. */
+ * that there; one without is taken only where a while longer finds none with. off: whether a path
+ * may go off a piece of road. */
 export function* seekStreet<T>(rules: StreetRules, ground: GroundRules, seed: number, starts: readonly Start[], laid: readonly Piece[], land: Streetland,
-    near: (x: number, z: number) => boolean, fits: Fits<T>, looks = 200000, leaves: (pieces: readonly Piece[], end: T) => boolean = () => true): Seeking<Street<T> | undefined> {
-  type Place = Omit<Piece, 'edge'> & {end: number, cost: number, back: number, many: number, fresh: boolean, last?: boolean};
+    near: (x: number, z: number) => boolean, fits: Fits<T>, looks = 200000, leaves: (pieces: readonly Piece[], end: T) => boolean = () => true,
+    off: (road: Omit<Piece, 'edge'>) => boolean = () => true): Seeking<Street<T> | undefined> {
   const seen: Place[] = [], best = new Map<string, number>(), queue: number[][] = [];
   const roll = (c: Cell, salt: number, of: number) => (mix(seed, c.x, c.z, salt) >>> 0) % of;
   let least = 0, second: Street<T> | undefined;
@@ -223,7 +225,7 @@ export function* seekStreet<T>(rules: StreetRules, ground: GroundRules, seed: nu
     }
     for (const d of even ? [p.d, left, right] : [p.d]) on('road', onFrom(p, size, d, size), d, p.end, i, p.cost + (d === p.d ? 0 : TURN), 0);
     const {size: by} = rules.path;
-    if (even) for (const d of [left, right]) for (let shift = 0; shift <= size - by; shift++)
+    if (even && off(p)) for (const d of [left, right]) for (let shift = 0; shift <= size - by; shift++)
       on('path', onFrom(p, size, d, by, shift), d, p.end, i, p.cost + Math.abs(2 * shift - size + by), 1);
   }
   return second;

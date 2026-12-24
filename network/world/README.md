@@ -3132,12 +3132,21 @@ A town within its walls is on ground levelled for it. `natural` names seeds on w
 natural: {seeds: [77]}
 ```
 
-- **No square, no walls, no plan.** The hall is a building out there like any other. It stands as near the middle of what would be the
+- **No square, no plan.** The hall is a building out there like any other. It stands as near the middle of what would be the
   town's square as it needs little footing and has room for a road before its door (`hallFor`, `country.ts`).
-- **All of `order`** but the ring comes along the roads from the hall's door, by the code that grows an outpost and in the same rows of `lot`.
+- **All of `order`** comes along the roads from the hall's door, by the code that grows an outpost and in the same rows of `lot`.
   Its `start` stands on the first day, roads too, and what doesn't fit anywhere is passed over.
 - **It leaves a way on.** Neither a building nor the way to it may shut the last road in, as long as there is anywhere for one to go (`leads`, `streets.ts`).
-- **Its wall** is still to come: such a town is open on all sides, so no game should list a seed yet.
+- **Its wall** follows the land, with `ring.land` (`wallFor`, `country.ts`): `{runs: ['rampart', 'stub'], gates: 3, deep: 8}`.
+  - `runs`: what it is made of there. Each is a building of its own, closed at both ends, with its door to the inside, all as deep and of one tileset.
+  - `gates`: how many roads go out through it from the hall, 1 to 4, each over another side. There are fewer only where the land has no way.
+  - `deep`: how much footing there may be under one cell of it. Every piece has its floor over the highest ground under it and is footed to the lowest.
+  - It goes round the edge of the square the hall was looked for in, laid out whole on the first day, and is kept in rows of `lot` like the rest. Nothing
+    else is ever planned on that line, and the pieces go up at each `ring` in `order`, those nearest to a gate first, every block paid for.
+  - Where no piece can stand (the sea, a cliff) there is a gap. Workers and soldiers go out by the roads. `ring.watch` stands on the pieces with a way up.
+  - Without `ring.land` such a town is open on all sides, and one saved without a wall never gets one. So a game gives it before it lists a seed.
+    One saved with a wall keeps it, whatever `ring.land` says later, or if it is gone: its gates, floors and doors come from the rows of `lot`, and what
+    isn't up yet still goes up. Only a piece whose own structure has another size by then, or is gone, isn't begun any more.
 - **Only new rooms, and only where the pack says so.** Any seed may be in `natural`, high or low, old or new, and no number means it by itself.
   What it says goes for a room when somebody hosts it anew or switches it to that seed. The room then has a row of its own (`room_natural`),
   written with its seed and never after. So a room in use has the ground it had whatever the list says later: levelled without that row, also
@@ -3148,7 +3157,8 @@ natural: {seeds: [77]}
 `grades.ts` has the rules, pure. `grades.test.cjs` tries them on made-up land,
 `streets.test.cjs` does so with roads, paths and fences. `uneven.test.cjs` grows outposts and halls on hilly worlds, held to one set of rules
 (`fixtures/roots.cjs`): what is under every cell, that every door is walked to and through, and that both are planned by the same code. `towns-uneven.test.cjs`
-plays rooms in which towns pay for it all, use it and mend it, and a saved one. `towns-natural.test.cjs` plays whole towns on land left as it is.
+plays rooms in which towns pay for it all, use it and mend it, and a saved one. `towns-natural.test.cjs` plays whole towns on land left as it is,
+and `towns-natural-wall.test.cjs` those with a wall.
 
 `country.test.cjs` does the same as `uneven.test.cjs` on worlds as they come. `towns-grown.test.cjs` plays two
 rooms in which they grow, knocks a building and its road down and goes on from a saved one. `towns-outposts.test.cjs`
