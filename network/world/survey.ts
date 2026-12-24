@@ -215,6 +215,7 @@ function levelled(raw:HeightField, flats:readonly Flat[]):HeightField {
 // and its plan. Known before any of its chunks are loaded.
 export const ridables = world.pack.ridables;
 export const towns:TownsDef | undefined = world.pack.towns;
+export const usables = world.pack.usables;
 const tileSize = towns ? Object.values(towns.tilesets)[0].tileSize : 1;
 export type TownHere = {
   index:number, name:string, site:TownSite, plan:TownPlan,

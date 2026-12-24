@@ -1036,5 +1036,104 @@
    "roomId string()",
    "trader string()"
   ]
+ },
+ "casting": {
+  "options": "{name:\"casting\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "item u64()",
+   "def string()",
+   "slot string()",
+   "ax i32()",
+   "ay i32()",
+   "az i32()"
+  ]
+ },
+ "used": {
+  "options": "{name:\"used\",public:false}",
+  "columns": [
+   "id string().primaryKey()",
+   "key string()",
+   "roomId string()",
+   "seq u32()",
+   "item u64()",
+   "slot string()",
+   "def string()",
+   "motion string()",
+   "phase string()",
+   "castMicros u64()",
+   "recoverMicros u64()",
+   "x f64()",
+   "y f64()",
+   "z f64()"
+  ]
+ },
+ "spark": {
+  "options": "{name:\"spark\",public:false}",
+  "columns": [
+   "id u64().primaryKey()",
+   "def string()"
+  ]
+ },
+ "trap": {
+  "options": "{name:\"trap\",public:false}",
+  "columns": [
+   "id u64().primaryKey().autoInc()",
+   "roomId string()",
+   "def string()",
+   "key string()",
+   "faction string()",
+   "sparing bool()",
+   "x f64()",
+   "y f64()",
+   "z f64()",
+   "armsAt u64()",
+   "until u64()"
+  ]
+ },
+ "condition": {
+  "options": "{name:\"condition\",public:false}",
+  "columns": [
+   "id string().primaryKey()",
+   "key string()",
+   "is string()",
+   "by string()",
+   "until u64()",
+   "left i32()",
+   "nextAt u64()",
+   "resting bool()"
+  ]
+ },
+ "usable_charge": {
+  "options": "{name:\"usable_charge\",public:false}",
+  "columns": [
+   "id string().primaryKey()",
+   "full u64()",
+   "owner string()"
+  ]
+ },
+ "worn_since": {
+  "options": "{name:\"worn_since\",public:false}",
+  "columns": [
+   "item u64().primaryKey()",
+   "at u64()"
+  ]
+ },
+ "last_use": {
+  "options": "{name:\"last_use\",public:false}",
+  "columns": [
+   "identity identity().primaryKey()",
+   "at u64()",
+   "sequence u32()",
+   "answer string()"
+  ]
+ },
+ "effect_clock": {
+  "options": "{name:\"effect_clock\",public:false}",
+  "columns": [
+   "scheduledId u64().primaryKey().autoInc()",
+   "scheduledAt scheduleAt()"
+  ]
  }
 }

@@ -20,6 +20,8 @@ const defaults = {
 sources.push('goods', 'steps', 'holdings', 'trade', 'masters', 'errands', 'keepers')
 // What a character carries of what towns are made of, what it fetches there, which tree or rock a stroke is for, and what it buys and sells.
 sources.push('market', 'stacks', 'aim', 'stalls')
+// Usable items: what is used from a quick slot, artifacts, and what either does.
+sources.push('usables', 'effects', 'uses')
 
 function input(file, name) {
   if (!path.isAbsolute(file)) throw Error(name + ' must be an absolute path')

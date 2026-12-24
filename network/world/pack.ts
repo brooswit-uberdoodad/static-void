@@ -65,6 +65,7 @@ export interface WorldPack {
   camps?: CampDef[];     // groups of NPCs that send out waves and fight each other (camps.ts)
   ridables?: RidablesDef;  // mounts and artifacts anybody may ride (ridables.ts)
   towns?: TownsDef;      // factions that found, build and fight for a town each (towns.ts)
+  usables?: unknown[];   // what is used from a quick slot, and artifacts (usables.ts checkUsables)
 }
 export interface Compiled {
   pack: WorldPack;

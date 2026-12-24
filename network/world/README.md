@@ -951,6 +951,51 @@ somebody drops as they die are not changes of gear.
 `gearchange.test.cjs` checks all this through the reducers, with players and a
 camp's NPC, two clients, a late joiner and a game without times.
 
+### Usable items and artifacts
+
+A potion, scroll, throwable or device goes in one of four quick slots and is used up a charge at a
+time; an artifact is worn and acts by itself on an event. Both are data: the game's world pack
+lists them in `usables` (`usables.ts` has the words and refuses one it can't do, `missing(entry)`
+says which those are). An entry is one form, how it reaches somebody (`self`, `bolt`, `lob`, `lance`,
+`nova`, `trap`), and a list of parts, what it then does (`harm`, `mend`, `push`, `burst`, `has`,
+`cleanse`, `strip`, `revive`, `other`), one interpreter for all of them (`effects.ts`):
+
+```json
+{"id": "healing_draught", "kind": "potion", "charges": 4, "every": 10, "cast": 0.8, "recover": 0.3,
+ "ai": "hurt", "form": {"kind": "self", "who": "self"}, "does": [{"do": "mend", "n": 2}]}
+```
+
+An empty or missing list changes nothing in a game: no slots, no rows.
+
+* **Who.** Any Character, through the one `perform` (`{act: 'use', ...}` in `character.ts`): a player's
+  client asks with `useIntent`, a camp's NPC with something in its quick slots by its own `ai` word.
+  The checks are the same (`uses.ts`). Townsfolk don't ask yet.
+* **A free off hand** (`hands` in `items.ts`, `offhandFree`), as the character stands: a two-handed
+  weapon that is put away leaves it free, the same one drawn doesn't, nor does anything in the off
+  hand of a drawn kit. Artifacts don't need one. A refusal costs nothing.
+* **One very item.** `useIntent` names the item (`item`) as well as the slot. Another one there,
+  of the same kind too, is answered `changed`. One that is moved, swapped or dropped before
+  the cast is over breaks the use: no charge of either is spent, and the other is neither used nor shown.
+* **Charges** are one saved time for each item, `usable_charge.full`, when all of them are back;
+  they come back one after another. It goes with the item wherever that goes, so leaving, coming back,
+  another slot, another owner and a republish change nothing. An item is never used up itself.
+  Artifacts that share (`shares`, all that act on `falling`) also keep a time for their wearer, so a
+  second one isn't a second life, and any artifact has to be worn 10 s (`worn_since`) first.
+* **What it does** goes through what is there already: shots are `projectile` rows, hits
+  `hitCharacter`, so guards, allegiance and deaths are those of any other hit. Conditions (`condition`,
+  the list in `effects.ts`) are one of a name on a body, the longest and strongest of two, saved.
+  Traps (`trap`) belong to who laid them, are set off by a foe, and are at most 6 of one layer and 48 in a room.
+* **To clients**: `my_charges` (max, seconds and the saved time), `my_use` (the answer to the last
+  request, "" when it was taken), `uses_in_my_room` (who uses which kind, with which motion, its cast and
+  recovery, `broken` when it was; an artifact that went off has a row of its own with the phase `trigger`),
+  `conditions_in_my_room`, `traps_in_my_room`. Which very item it was and in which slot only its own player is told.
+  The adapter subscribes to each by itself and only for a client that asks (`onCharges` and so on), so
+  a server without them costs a client nothing.
+
+`node usables.test.cjs` plays it with two players and an NPC: every refusal, the swap during a cast,
+leaving and coming back, dropping and picking up, a republish, traps, and getting up once.
+`NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/test-usables-bridge.mjs OVERLAY` drives the emitted adapter.
+
 ## Ownership and protocol
 
 * Server: `terrain.ts` samples a seeded gradient field in integer X/Z cells.
