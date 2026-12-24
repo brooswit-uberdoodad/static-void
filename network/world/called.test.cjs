@@ -13,11 +13,12 @@ const ts = require('typescript')
 const S = 1_000_000n
 const quick = {kind: 'scroll', charges: 4, every: 60, cast: 0.2, recover: 0.2}, self = {kind: 'self'}
 const spot = {kind: 'spot', who: 'friends', range: 14, radius: 1, delay: 0.2}, call = {do: 'call', kind: 'stone guard', seconds: 20}
-const callings = [{kind: 'stone guard', creature: 'guard', equipment: 'sword', health: 12, rest: 0.4}, {kind: 'shade', creature: 'shade', equipment: 'bow', health: 4}]
+const callings = [{kind: 'stone guard', creature: 'guard', equipment: 'sword', health: 12, rest: 0.4}, {kind: 'shade', creature: 'shade', equipment: 'bow', health: 4}, {kind: 'post', creature: 'post', equipment: 'bow', health: 1, rest: 3, stays: true}]
 const list = [
   {id: 'guard', ...quick, form: self, does: [call]},
   {id: 'there', ...quick, form: spot, does: [call]},
   {id: 'archer', ...quick, form: self, ai: 'foe', does: [{...call, kind: 'shade', seconds: 10}]},
+  {id: 'post', ...quick, motion: 'place', form: self, does: [{...call, kind: 'post', seconds: 17}]},
   {id: 'dart', ...quick, form: {kind: 'bolt', who: 'foes', speed: 20, range: 12}, does: [{do: 'harm', n: 3}]},
   {id: 'salve', ...quick, form: {kind: 'nova', who: 'friends', radius: 6}, does: [{do: 'mend', n: 2}]},
   {id: 'blast', ...quick, form: {kind: 'nova', who: 'foes', radius: 6}, does: [{do: 'harm', n: 3}]}]
@@ -47,7 +48,7 @@ const {cellOf} = walk, far = (p, q) => Math.hypot(p.x - q.x, p.z - q.z)
   no(item([{...call, kind: 'dragon'}]), /callings/); no(item([{do: 'call', seconds: 5}]), /kind/); no(item([{...call, seconds: 61}]), /seconds/); no(item([call, call]), /one call/)
   no(item([{do: 'burst', radius: 2, then: [call]}]), /call/); no(item([call], {form: {kind: 'bolt', who: 'foes', speed: 10, range: 10}}), /one call/); no(item([{do: 'mend', n: 1, kind: 'shade'}]), /kind/)
   const bad = (c, why) => assert.throws(() => checkCallings([c]), why), one = callings[0]
-  checkCallings(callings); bad({...one, kind: ''}, /kind/); bad({...one, creature: 'A B'}, /creature/); bad({...one, equipment: ''}, /equipment/); bad({...one, health: 0}, /health/); bad({...one, gear: []}, /gear/); assert.throws(() => checkCallings([one, one]), /kind of their own/)
+  checkCallings(callings); bad({...one, kind: ''}, /kind/); bad({...one, creature: 'A B'}, /creature/); bad({...one, equipment: ''}, /equipment/); bad({...one, health: 0}, /health/); bad({...one, gear: []}, /gear/); bad({...one, stays: 1}, /stays/); assert.throws(() => checkCallings([one, one]), /kind of their own/)
 }
 
 // ---- In a room ----
@@ -108,6 +109,11 @@ away(); side(A, 'wren'); side(B, 'rook'); none()
 
 for (const c of [A, N]) {
   const foe = c === A ? R : F
+  // One that stays shoots from where it was put, goes nowhere, and one hit is enough for it.
+  { away(); c.set(by(0)); const post = calls(c, 'post'), was = post.body(), at = {x: was.x, z: was.z}, place = () => { const b = post.body(); return {x: b.x, z: b.z} }
+    run(3, true, () => c.set(by(0, 8))); assert.deepEqual(place(), at, 'it goes after nobody it is with'); let low = 20, hurt = 0; const stand = by(8)
+    foe.set(stand, 20); run(8, true, () => { const h = foe.health(); if (h < low) { hurt++; low = h } foe.set(stand, h); c.set(by(0, 8)) }); assert.ok(hurt >= 2 && hurt <= 4, 'an arrow every few seconds: ' + hurt); assert.deepEqual(place(), at, 'nor after a foe')
+    api.inside.hitCharacter(timer(clock), actor(post.key), 1, scene().land, {who: foe.key, impact: 0, cause: 'swing', weapon: 'sword', from: stand}); run(0.3); assert.ok(!db.npc.key.find(post.row)?.health); away(); run(18); none() }
   // Beside its user, theirs and their side's, for its time.
   { away(); c.set(HERE); const was = count(), item = give(c, 'guard'); assert.equal(c.use(0, EAST) || '', ''); run(0.5); const g = it(c); assert.ok(spentOf(item)); assert.ok(far(g.body(), HERE) >= 0.6 && far(g.body(), HERE) <= 3, 'beside')
     const n = actor(g.key); assert.equal(n.name, 'guard'); assert.equal(g.health(), 12); assert.equal(n.as, c.key); assert.equal(n.faction, actor(c.key).faction); assert.ok(api.npcsInMyRoom(b).some(m => m.key === g.row))

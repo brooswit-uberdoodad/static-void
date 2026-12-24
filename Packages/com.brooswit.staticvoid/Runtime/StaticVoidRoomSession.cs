@@ -233,6 +233,16 @@ namespace StaticVoid
                 return ways;
             }
         }
+        /// How much further off this player can pick something up, as a part of how far
+        /// everybody can, for what they wear (index.ts take). 0: no further.
+        internal float Further
+        {
+            get
+            {
+                foreach (var c in conditions) if (c.@is == "reach" && c.who == "player:" + Identity) return c.left / 100f;
+                return 0;
+            }
+        }
         const float LoadAnswer = .6f;
 
         /// The ridables near this player, ridden or not (ridables.ts); none on a
