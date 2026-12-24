@@ -141,7 +141,8 @@ const flying=[{id:'chain_spark',...sends('chain','foes',{speed:24,range:14,jump:
   {id:'seek_star',...sends('seeker','foes',{speed:8,range:20},[harm])},{id:'seek_dart',...sends('seeker','foes',{speed:16,range:20,seeks:90},[harm],{kind:'throwable'})},{id:'seek_kind',...sends('seeker','friends',{speed:8,range:20},[mend(2)])},{id:'seek_ball',...sends('seeker','foes',{speed:5,range:20},[blast])},
   {id:'salvo_three',...sends('volley','foes',{speed:22,range:18,count:3},[harm])},{id:'home_blade',...sends('returning','foes',{speed:18,range:9},[harm],{kind:'throwable'})},{id:'moon_blade',...sends('returning','foes',{speed:14,range:10,through:7,curve:60},[harm],{kind:'throwable'})},{id:'ring_blade',...sends('returning','foes',{speed:18,range:9},[harm])},
   {id:'hop_pot',...sends('lob','foes',{speed:11,range:14,gravity:16,bounces:3,once:true},[blast],{kind:'device'})},{id:'hop_twice',...sends('lob','foes',{speed:11,range:14,gravity:16,bounces:2},[blast],{kind:'device'})},{id:'hop_knife',...sends('lob','foes',{speed:24,range:20,gravity:2,bounces:2},[harm],{kind:'throwable'})},
-  {id:'cling_pot',...sends('lob','foes',{speed:14,range:12,gravity:12,sticks:1.5},[{do:'burst',radius:1.5,then:[{do:'harm',n:2}]}],{kind:'throwable'})},{id:'vine_dart',...sends('bolt','foes',{speed:20,range:14},[{do:'hook'}])}]
+  {id:'cling_pot',...sends('lob','foes',{speed:14,range:12,gravity:12,sticks:1.5},[{do:'burst',radius:1.5,then:[{do:'harm',n:2}]}],{kind:'throwable'})},{id:'cling_dart',...sends('lob','foes',{speed:14,range:12,gravity:12,sticks:1.5},[{do:'harm',n:2}],{kind:'throwable'})},{id:'cling_both',...sends('lob','foes',{speed:14,range:12,gravity:12,sticks:1.5},[{do:'harm',n:1},{do:'burst',radius:1.5,then:[{do:'harm',n:2}]}],{kind:'throwable'})},
+  {id:'cling_balm',...sends('lob','friends',{speed:14,range:12,gravity:12,sticks:1.5},[mend(2)],{kind:'throwable'})},{id:'vine_dart',...sends('bolt','foes',{speed:20,range:14},[{do:'hook'}])}]
 list.push(...flying)
 const laterOn=[...flying.map(e=>e.id),...places.map(e=>e.id),'pitch_jar','hush_sigil','gloam_draught','far_eye','tangle_net','ash_end','root_band','cinder_ring',...nested.map(e=>e.id),...words.map(e=>e.id),...fields.map(e=>e.id),...answers.map(e=>e.id),...worn.map(e=>e.id)]
 const lying=[...list.filter(e=>!laterOn.includes(e.id)),{id:'pike'},{id:'staff'},{id:'glaive'}].flatMap((e,i)=>[0,1].map(n=>({item:e.id,x:1,z:5+n})))
@@ -1164,6 +1165,11 @@ const near01=(a,b,by)=>Math.abs(a-b)<=by
     settle(); go(0n); fly(); none('one that meets nobody')
     give('chain_two'); T.set(at(4)); B.set(at(5,3)); go(0n); fly(); assert.deepEqual(hp(T,B),[19,19]); none(); settle(); T.set(at(4)); ail(T,'mirrored',1); B.set(at(5,3)); go(0n); fly(); assert.deepEqual([...hp(T,B)],[20,20],'sent back it is a plain one'); assert.equal(c.health(),19); none()
     give('chain_balm'); friend.set(at(4),10); T.set(at(4,3),10); go(0n); fly(); assert.deepEqual(hp(friend,T),[11,10],'for friends'); none()
+    // On to an ally in sight, and to no neutral player, mount or hidden friend.
+    const hide=who=>db.veil.insert({key:who.key,roomId:'alpha',until:clock+60n*S,by:who.key}), mount=where=>db.ridable.insert({key:'alpha/calm',roomId:'alpha',kind:'steed',faction:'ember',home:'',parked:false,keeper:'',rider:'',...where,y:friend.body().y,vy:0,crouch:false,grip:0,fx:1,fz:0,spotX:where.x,spotZ:where.z,health:3,owed:0,readyAt:0n,downUntil:0n,fears:'',placed:-1,until:0n,revision:0})
+    const steed=()=>{ const {health}=db.ridable.key.find('alpha/calm'); db.ridable.key.delete('alpha/calm'); return health }
+    for (const [why,to,faction,left] of [['an ally',()=>{},'ember',11],['a neutral player',()=>{},'',10],['a hidden one',()=>hide(B),'ember',10]]) { settle(); side(B,faction); friend.set(at(4),10); B.set(at(4,3),10); to(); go(0n); fly(); assert.deepEqual(hp(friend,B),[11,left],name+' has it go on to '+why); none() } side(B,'tide')
+    settle(); friend.set(at(4),10); mount(at(4,3)); go(0n); fly(); assert.equal(friend.health(),11); assert.equal(steed(),3,'never to a mount'); none()
 
     // It turns after a foe that isn't where it was sent, and after one that walks off; not after a friend, one unseen, or one who is no foe.
     give('seek_star'); T.set(at(7,4)); legs.clear(); go(0n); fly(note); assert.deepEqual(hp(T,B,friend),[19,20,20],name+' has it find'); assert.ok(legs.size>1&&legs.size<12,'in few legs '+legs.size); none('a seeker')
@@ -1174,6 +1180,11 @@ const near01=(a,b,by)=>Math.abs(a-b)<=by
     // One that turns slowly gets round to somebody ahead of it, and to nobody close by to the side or behind.
     give('seek_dart'); T.set(at(9,3)); go(0n); fly(); assert.equal(T.health(),19,name+' so far ahead'); none(); settle(); T.set(at(1,4)); go(0n); fly(); assert.equal(T.health(),20,'not that sharply'); none(); settle(); T.set(at(-4)); go(0n); fly(); assert.equal(T.health(),20,'nor behind'); none()
     give('seek_kind'); friend.set(at(6,3),10); T.set(at(6,-1),10); go(0n); fly(); assert.deepEqual(hp(friend,T),[12,10],'a friend is found too'); none()
+    settle(); friend.set(at(6,3),10); hide(friend); go(0n); fly(); assert.equal(friend.health(),10,name+' finds no hidden friend'); none()
+    settle(); side(B,''); B.set(at(6,3),10); go(0n); fly(); assert.equal(B.health(),10,'nor a neutral player'); none(); settle(); B.set(at(6),10); go(0n); fly(); assert.equal(B.health(),12,'who is helped by a plain hit'); side(B,'tide'); none()
+    settle(); mount(at(6,3)); go(0n); fly(); assert.equal(steed(),3,'nor a mount'); none()
+    // One it is after that goes unseen on the way is left alone.
+    settle(); friend.set(at(7,4),10); go(0n); fly(t=>{ if (t===12) { hide(friend); friend.set(at(4,6),10) } }); assert.equal(friend.health(),10,'hidden on the way'); wait(12n*S); none()
     give('seek_ball'); T.set(at(6,3)); B.set(at(6,4)); go(0n); fly(); assert.deepEqual(hp(T,B),[19,19],'and it goes off there'); none()
 
     // One charge, one after another, from wherever they are by then, the way they looked.
@@ -1202,6 +1213,13 @@ const near01=(a,b,by)=>Math.abs(a-b)<=by
     // On whom it hits it goes where they go, and goes off there after a while; on a wall or a floor it stays.
     give('cling_pot'); T.set(at(4)); go(S); assert.equal(T.health(),20,'not yet'); assert.equal(shots().length,1); T.set(at(4,6)); B.set(at(4,5)); wait(200_000n); assert.ok(Math.abs(shots()[0].z-T.body().z)<.8,'goes with them'); fly(); assert.deepEqual(hp(T,B),[18,18],name+' there'); none('one that sticks')
     settle(); T.set(at(4)); go(S); T.set(far[3],0); fly(); none('on somebody who fell'); settle(); go(0n); let still=0; fly(()=>{ if (shots()[0]?.vx===0) still++ }); assert.ok(still>=28&&still<=32,'as long '+still); none()
+
+    // What is for whoever it is on comes then too, and once; not to one who fell meanwhile, back up or not. What goes off round it leaves them out.
+    give('cling_dart'); T.set(at(4)); B.set(at(4,1)); go(S); assert.deepEqual([T.health(),shots().length],[20,1],name+' has done nothing yet'); T.set(at(4,6)); fly(()=>assert.ok(T.health()===20||!shots().length,'not before it ends')); wait(2n*S); assert.deepEqual(hp(T,B),[18,20],'once, where they are by then'); none('one that sticks and is for them')
+    settle(); T.set(at(4)); go(S); T.set(at(4),0); tick(); tick(); tick(); T.set(at(4),9); fly(); assert.equal(T.health(),9,'back up, and rid of it'); none(); settle(); T.set(at(4)); go(S); T.set(at(4),0); fly(); assert.equal(T.health(),0); none()
+    settle(); go(0n); fly(); none('on the ground')
+    give('cling_both'); T.set(at(4)); B.set(at(4,1)); go(S); assert.deepEqual(hp(T,B),[20,20]); fly(); assert.deepEqual(hp(T,B),[19,18],name+' each their own part'); none(); settle(); T.set(at(4)); go(S); T.set(at(4),0); tick(); tick(); tick(); T.set(at(4),9); B.set(at(4,1)); fly(); assert.deepEqual(hp(T,B),[7,18],'and what goes off is for whoever is there'); none()
+    give('cling_balm'); friend.set(at(4),10); go(S); assert.equal(friend.health(),10); fly(); assert.equal(friend.health(),12,name+' for a friend'); none()
 
     // Taken along to where it holds: a wall or somebody, and nobody rooted.
     give('vine_dart'); T.set(at(9)); go(1_200_000n); assert.ok(c.body().vy!==0||c.body().x>HERE.x+1,name+' is pulled '+c.body().x); none('one that pulls')

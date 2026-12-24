@@ -1113,11 +1113,11 @@ An empty or missing list changes nothing in a game: no slots, no rows.
 * **Shots that turn.** Whoever draws a shot goes by its straight way, or its fall, so one that turns is a row of such shots, each a leg from where
   the last one left off (`course`, `flights.ts`; `leg` in `index.ts`): no client needs to know. A `chain` goes from the first it meets to the
   nearest other within `jump` that it can see, `count` of them in all and nobody twice. A `seeker` turns after the nearest it can see, or with
-  `seeks` that many degrees a second at most after the one nearest to its way. Both go only for a foe or somebody hostile, or for friends, never for whoever
-  else a shot may hit, a mount or somebody veiled. `returning` goes out to its `range` or a wall and home to wherever its user is by then: each way it does its part to
-  1 + `through` bodies and goes past the rest; with nobody to catch it, it is gone. A `lob` with `bounces` does its part where it lands and
-  goes on from there so many times, as long as its `range` lasts, unless it hit somebody; with `once` to nobody twice. One with `sticks` stays on what it hits, body or wall, and does its part
-  so many seconds later wherever that is. A `hook` pulls the user off their feet to where the shot stops, or turns, not while `rooted` or `grounded`.
+  `seeks` that many degrees a second at most after the one nearest to its way. Both go only for a foe or somebody hostile, or for friends only for an ally, never for a
+  mount or somebody veiled, one who goes unseen on the way included (`seeks` in `uses.ts`); whoever else a shot may hit, a neutral player for a friend's too, only gets it by standing in the way. `returning` goes out to its `range` or a wall and home to wherever its user is by then: each way it does its part to
+  1 + `through` bodies and goes past the rest; with nobody to catch it, it is gone. Its `curve` is kept for whoever will draw it: so far nothing sends or draws it, so it looks as straight as it flies. A `lob` with `bounces` does its part where it lands and
+  goes on from there so many times, as long as its `range` lasts, unless it hit somebody; with `once` to nobody twice. One with `sticks` stays on what it hits, body or wall, and does all of its part
+  so many seconds later wherever that is, once: what is for a body to the one it is on, unless they fell or left meanwhile, and then what goes off round it. A `hook` pulls the user off their feet to where the shot stops, or turns, not while `rooted` or `grounded`.
   Sent back (`mirrored`), any of them flies on straight, and a guard ends it.
 * **A `volley`** is `count` bolts 0.2 seconds apart for one charge, all the way its user looked, from wherever they are by then (`barrage`). Whoever is down, thrown, asleep or gone sends no more.
 * **Conditions of a fight.** `bleeding` costs 1 for every 8 cells its bearer walks, never for being thrown; `exposed`: no ward or shell

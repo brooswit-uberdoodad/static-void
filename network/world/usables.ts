@@ -34,10 +34,10 @@ export type Form = {
   // of them in all and nobody twice. seeker: goes after the nearest it can see, however that one runs; with
   // seeks, the one nearest to the way they aimed, turning that many degrees a second at most.
   // returning: out to its range or a wall, and back to the user. Each way it reaches 1 + `through` bodies and
-  // goes past the others. curve: how wide it swings out, for whoever draws it; it changes nothing it does.
+  // goes past the others. curve: how wide it is to look as it swings out. Checked and kept only: nothing sends or draws it yet.
   // A lob that bounces does so off walls and floors, so many times, and does what it does where it lands at
   // each of them (once: to nobody twice). One that sticks stays on what it hits, body or wall, for so many
-  // seconds, and then does what it does where it is.
+  // seconds, and only then does what it does: to the one it is on, if they are still up and there, and where it is.
   // who: foes, as a shot of theirs lands. friends, whoever may be helped: allies,
   // the user, and any player there is no quarrel with (character.ts maySupport).
   kind:string, who?:Who,
