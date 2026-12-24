@@ -36,17 +36,23 @@ type Cube = {id:number,x:number,y:number,z:number,turns:number};
 // in its own frame, turned with it. So go the sides a ledge sticks out of a block
 // and those a beam reaches (tower.ts LedgeDef, BeamDef).
 type Definition = {id:number,halfX:number,halfZ:number,solidHeight:number,shape?:Shape,height?:number,climb?:string[],
-  ledge?:LedgeDef,beam?:BeamDef,rgb?:number,capRgb?:number,boxes?:{width:number,depth:number,height:number,base:number,rgb:number}[]};
+  ledge?:LedgeDef,beam?:BeamDef,rgb?:number,capRgb?:number,terrainPaint?:number,boxes?:{width:number,depth:number,height:number,base:number,rgb:number}[]};
 const definitions = new Map<number,Definition>((catalog.definitions as Definition[]).map(d=>[d.id,d]));
 if (catalog.format!==2 || definitions.size!==catalog.definitions.length) throw Error('Invalid catalog');
 for (const d of definitions.values()) {
   const why = badShape(d, id => definitions.get(id)) ?? (d.shape !== undefined && (d.halfX !== 0 || d.halfZ !== 0) ? 'shape' : undefined) ?? (d.capRgb !== undefined && d.boxes?.length ? 'floor cap boxes' : undefined);
   if (why) throw Error('Invalid catalog ' + why + ' ' + d.id);
+  if (d.terrainPaint !== undefined && (d.shape !== 'floor' || !Number.isInteger(d.terrainPaint) || d.terrainPaint < 1)) throw Error('Terrain paint must be a logical floor: ' + d.id);
 }
 const infos = new Map<number,ShapeInfo>();
 for (const {id, shape, height, climb, ledge, beam, capRgb} of definitions.values()) if (shape)
   infos.set(id, {shape, height:shape==='block' ? height! : 1, climb, ...(ledge ? {ledge} : {}), ...(beam ? {beam} : {}), ...(capRgb ? {capRgb} : {})});
 export const shapeOf = (id:number) => infos.get(id);
+/** A priced, persistent town-plan record that paints, rather than fills, its cell. */
+export const terrainPaintOf = (id: number): number => definitions.get(id)?.terrainPaint ?? 0;
+const paintStreets = (data as unknown as WorldPack).towns?.streets;
+if (paintStreets?.paint) for (const kind of ['road','path'] as const)
+  if (!terrainPaintOf(paintStreets[kind].surface ?? -1)) throw Error('Painted '+kind+' requires a terrain paint surface');
 const world = compile(data as unknown as WorldPack, id => definitions.has(id), shapeOf, id => {
   const d = definitions.get(id);
   return !!d && !d.shape && d.solidHeight > 0;
@@ -340,7 +346,7 @@ function solidsOf(cubes:Iterable<{id:number,x:number,y:number,z:number}>, base:n
   const out:Solid[] = [];
   for (const {id, x, y, z} of cubes) {
     const d = definitions.get(id), rgb = d?.rgb ?? 0x808080;
-    if (!d) continue; // a saved block the game no longer has
+    if (!d || d.terrainPaint) continue; // a saved block the game no longer has, or only a terrain material
     if (d.shape==='block' && !d.boxes?.length) out.push({x, y, z, height:d.height!, rgb});
     else if (d.shape==='floor' && y>base) out.push({x, y:y-1, z, height:1, rgb, slab:true});
   }

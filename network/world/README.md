@@ -1146,7 +1146,7 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   no further than its post's, and a raid under way isn't turned. Once within 2 cells it has seen all there is. Nothing is heard by players: it has no sound of its own.
 * **`call`** has one of the pack's `callings` fight beside its user for `seconds` 1 to 60 (`called.ts`): `{kind, creature, equipment, health?, pace?, rest?, skills?, wallrun?, stays?}`, as in a camp's wave, up to 32, each `kind` its own; one that `stays` never leaves where it was put, such as a post that shoots.
   Once in an entry, right inside `does`, on a `self` or a `spot`; a kind the pack doesn't have is refused as the module loads. It has the row, body and mind of a camp's member, so it walks, swings, shoots, is hit and falls by the same rules.
-  It stands to everyone as its caller does, and what it does is its caller's doing: scores, grudges and quarrels are theirs. It goes for its caller's foes and whatever is hostile within 16 cells of either of them, and for whoever has come to blows
+  It stands to everyone as its caller does, and what it does is its caller's doing: scores, grudges and quarrels are theirs, also for a shot of its that lands once it is gone. It goes for its caller's foes and whatever is hostile within 16 cells of either of them, and for whoever has come to blows
   with one of the two in the last 8 seconds, though one that shoots leaves neutral players alone, as any shot does. With nobody to fight it keeps within 3 cells of its caller. Its side's help reaches it. Nobody has anything for felling it: no loot, score,
   grudge or artifact's turn. A town isn't called out by one. One for each user, a new one takes the old one's place, and it goes with its time, or as its caller falls or leaves. With no room for it a use is refused (`place`) and costs nothing; if the room goes
   during the delay of a spot, the charge is spent. An AI calls one with a foe there, and not while it has one. Clients get it as an NPC, by its `creature`. In a saved room that goes on in a game without its `kind`, it is gone at once.
@@ -1157,8 +1157,8 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   who is outside of that one: no AI goes for them, no `seeker` or `chain` turns after them, and a player isn't sent an NPC that is in it (`sightIn`), as with a `veil`; players are always sent. `marked`, a `reveal` and one who sees far undo it, and what is sent in there by hand lands.
   Within the fog, and out of it, everybody sees as ever. A `lamp`, and the condition `lit`, which is 6 cells round whoever has it, are light to look at and nothing else: they hide, show and draw nobody. Each bolt of a `volley` may leave a `lamp`.
   Whatever a game's items are by then, those a saved room has last out their time.
-* **`maddened`** turns its bearer on their own side too (`mayRave`): their blows, shots and what they use land on friends as on foes, and an AI goes for whoever is nearest, though not a ridable or whoever is friendly to all.
-  What only that let them hit is held against nobody: no grudge, score, anger or reputation, no artifact of a kill, and nobody calls for help over it. Their help still goes to their friends.
+* **`maddened`** turns its bearer on their own side too (`mayRave`): their blows, shots and what they use land on friends as on foes, and an AI goes for whoever is nearest, player or NPC, though not a ridable or whoever is friendly to all. The room's creature goes there too, though it still strikes only back at a player.
+  What only that let them hit, or threw somebody against another, is held against nobody: no grudge, score, anger or reputation, no artifact of a kill, and nobody calls for help over it. Their help still goes to their friends.
 * **Conditions of a fight.** `bleeding` costs 1 for every 8 cells its bearer walks, never for being thrown; `exposed`: no ward or shell
   takes anything for them; `dulled`: their next hit does no harm; `clumsy`: half as long again to wind up and recover, whatever they
   do; `cowed`: they can't hurt whoever did it to them; `charged`: a hit on them does 1 to the nearest of their side within 3 cells;
@@ -1680,6 +1680,11 @@ below).
 * A `StructurePlan` is a size in tiles, its `levels` (tile groups, frame,
   rooms), its `openings` (the first is the front door) and the connector kinds
   it may use. `climb: false` is a wall run with no way up of its own.
+  An optional `basement` is a normal level, with optional connector kinds,
+  solved below level 0. Its walls and rooms retain locked routes from the
+  surface entrance in both directions. Country lots excavate the saved plan's
+  lowest columns; legacy levelled town works still use their original layout.
+  New and damaged cellars keep the excavated ground visible even without a floor.
 
 `nav.ts` finds the way: `findPath` searches the places a body can stand, over
 walks (stairs included), jumps, tagged faces and drops, and `steer` turns the
@@ -2846,6 +2851,9 @@ itself has no use for. They are no part of a kit, and of nobody's floor or targe
   staple among it, goes on just as it does without `folk.shops`, whatever waits. What is paid for is
   finished, by them or, if they are kept from it, by another later. Off unless the pack says so.
   `town_spare` says how much of `town_need` is only for gear nobody waits for.
+- What a town still has to make for gear nobody waits for doesn't keep it from putting by for war, up
+  to what it puts by at most. So a mount or a machine comes before the third sword on a shelf, also in
+  a town that has less metal than all its shelves would take. `towns-put-by.test.cjs` does that.
 - What the next one of a building takes and the town has none of to spare, workers go and
   get from the deposits, or make first (cloth), also last of all. While the town puts by for war,
   one worker at a time sees to all of this. One that takes something there is no
@@ -3312,7 +3320,8 @@ streets: {road: {size: 4, rises: 2}, path: {size: 2, rises: 1, most: 4}, every: 
 ```
 
 - **A road** is made of squares as wide as the town's streets, `size` cells, one after another or out of the side of a level one.
-  **A path** is one or more narrower squares, at most `most`, from the side of a road to a door. `rises` is how many rows of stairs one may have.
+  **A path** is one or more narrower squares from the side of a road to a door, at most `most` if given; otherwise the search budget bounds its extent. A per-piece `cost` may prefer narrower access paths over new wide roads. `surface` and `ramp` optionally choose the flat and graded materials. `rises` is how many rows of stairs one may have. With `streets.paint: true`, both kinds need a catalog `shape: "floor"` surface marked `terrainPaint` (positive game-defined material style). Newly laid rows are stored as `p` and paint the walkable native terrain, after their ordinary construction cost; no collision slab or new street ramp is generated. Existing `=`, `+`, `-` plans and legacy physical tile IDs stay as they were. Entrances still build their real paid footing, landing and ramps down to a native threshold. Native marked cells never support structures or have a synthetic walking height. Near terrain meshes receive exact per-cell vertex colour and UV2.x style; distant boxes omit these flat records.
+- **Townwide plan fallback.** `outposts.grows.fillPlanAtOutposts` lets native towns meet their own mandatory multiset of buildings at independent outpost roots after hall search reports no room. Outpost distance and capacity still apply; the old ordinary growth order follows outstanding required buildings. The usual resource-saving and tactical site choices are preferred; when neither exists, an explicit room shortage can justify one reachable free outpost.
 - **Roots.** Roads start at a hall or an outpost. Each has its own, and they need not meet. Where a road comes to another one, of whichever
   root, at its height, it goes on over it, and from then on they are one.
 - **The way first.** `seekStreet` looks for the cheapest way from a root over pieces to where a building fits with its door at the last.
