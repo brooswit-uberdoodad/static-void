@@ -185,6 +185,10 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
   tools/world/MovementEventsCheck.cs "$rt/MovementEvents.cs" "$rt/CombatEvents.cs" "$rt/StaticVoidBodies.cs" "$rt/StaticVoidWalk.cs" \
   "$rt/StaticVoidSessionContracts.cs"
 "$data/MonoBleedingEdge/bin/mono" "$out/MovementEventsCheck.exe" "$out/fall-cases.txt"
+# Quick slots: charges and countdowns told from the server's own deadline, over reloads and wrong clocks, and the words shown.
+"$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/QuickSlotsCheck.exe" \
+  tools/world/QuickSlotsCheck.cs "$rt/QuickSlots.cs"
+"$data/MonoBleedingEdge/bin/mono" "$out/QuickSlotsCheck.exe"
 # Distant land as drawn: no cracks between tiles, no jumps when the view moves, the chunks' hole and riser.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/FarMeshCheck.exe" \
   tools/world/FarMeshCheck.cs "$rt/FarMesh.cs"
