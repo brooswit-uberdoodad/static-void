@@ -80,6 +80,7 @@ import {floorOf, pieces, setFrom, shortOf, spareOf, type Count, type Loadout, ty
 import {asideFor, countOf, fenceOf, giveBack, made, piecesOf, setAside, shelfOf, stockOf} from './holdings';
 import {advanced, may, spares} from './steps';
 import {brave, heir} from './masters';
+import type {Residence} from './residence';
 import {DEAL, type Stand} from './stalls';
 import {isLikeness} from './likeness';
 import {isCalled} from './called';
@@ -1395,7 +1396,7 @@ export function townsfolk(h: Hooks) {
   /** Everything of a room's towns, or of one of them. */
   function clear(ctx: Context, roomId: string, town?: string) {
     // By the town each row names, whatever its key does and whatever the pack has now: a bed goes also when whoever had it is long gone.
-    for (const table of ['home', 'workStock'] as const) for (const row of [...ctx.db[table].iter()])
+    for (const table of ['home', 'homeOwner', 'workStock'] as const) for (const row of [...ctx.db[table].iter()])
       if (row.roomId === roomId && (!town || row.town === town)) ctx.db[table].key.delete(row.key);
     if (!towns) return;
     for (const f of [...ctx.db.folk.iter()]) if (f.roomId === roomId && (!town || f.town === town)) h.dropNpc(ctx, f.key);
@@ -2353,11 +2354,14 @@ export function townsfolk(h: Hooks) {
     const structure = fittingStructure(ctx, here, w), old = towns!.legacyStructures?.[towns!.buildings[w.name].structure];
     return !!structure && (structure === old || withBeds.has(structure) && laidOut(ctx, w.key).by !== fittings(w.name, structure));
   }
-  /** The numbers of those somebody can sleep in now: the building is in use, or the hall, and where a bed has a place of its own,
-   * there is a floor there and, with any of the building gone, still a way to it from the door. */
+  /** Whose a building's beds and what is in it are, for residence.ts to say who may use it. */
+  const residence = (ctx: Context, work: string): Residence => ({owner: ctx.db.homeOwner.key.find(work)?.owner ?? '',
+    sleepers: [...ctx.db.home.iter()].filter(r => r.work === work).map(r => npcKey(r.key))});
+  /** The numbers of those somebody can sleep in now: nobody has bought the building (home_owner), it is in use, or the hall, and
+   * where a bed has a place of its own, there is a floor there and, with any of the building gone, still a way to it from the door. */
   function bedsIn(t: Turn, here: TownHere, w: Work): number[] {
     const {ctx} = t, made = bedsMade(ctx, here, w), placed = bedsides(ctx, w), all = Array.from({length: made}, (_, n) => n);
-    if (!made || !inUse(w) && !isHall(w)) return [];
+    if (!made || !inUse(w) && !isHall(w) || ctx.db.homeOwner.key.find(w.key)) return [];
     const stands = placed.length ? all.filter(n => usable(t, undefined, {work: w.key, kind: BED, n})) : all;
     if (!placed.length || !w.missing || !stands.length) return stands;
     const door = doorOf(here, w.index), got = flood(t.ground, door, {inside: (x, z) => far({x, z}, door) <= 3 || here.worksAt(x, z).includes(w.index)});
@@ -5163,5 +5167,5 @@ export function townsfolk(h: Hooks) {
     if (r === 'none') giveUp(m, w.key); else if (r === 'later') m.save();
   }
 
-  return {deal, counter, spare, surplus, floors, fitting, holders, turn, clear, work, near, fell, struck, smash, breach, standings, stores, wholeOf, minds, arrival, byGates};
+  return {deal, counter, spare, surplus, floors, fitting, holders, turn, clear, work, near, fell, struck, smash, breach, standings, stores, wholeOf, minds, arrival, byGates, residence};
 }

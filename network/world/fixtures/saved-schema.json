@@ -1417,5 +1417,14 @@
    "amount u32()",
    "war u32()"
   ]
+ },
+ "home_owner": {
+  "options": "{name:\"home_owner\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "town string()",
+   "owner string()"
+  ]
  }
 }
