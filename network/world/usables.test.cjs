@@ -988,9 +988,17 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
 
     // Slippery: a second to get going and one to stop, a player's by their own ticks and an NPC's by the camps' clock.
     { settle(); ail('slippery'); const off=go(20,0,1000,0); assert.ok(off>walk*.9&&off<walk*1.2,name+' sets off slowly: '+off); assert.ok(db.momentum.key.find(c.key)?.speed>.95*PACE)
-      const from={...c.body()}; if (c===A) go(30,0,0,0); else { assert.ok(db.campClock.roomId.find('alpha')); wait(S,true) }
+      const from={...c.body()}; if (c===A) go(30,0,0,0); else { assert.ok(db.campClock.roomId.find('alpha')); db.npcBody.key.update({...E.body(),readyAt:clock+2n*S}); wait(S,true); assert.equal(db.attack.key.find(c.key),undefined,'with nothing to strike yet') }
       const on=Math.hypot(c.body().x-from.x,c.body().z-from.z); assert.ok(on>1.7&&on<2.1,name+' slides on: '+on); assert.equal(db.momentum.key.find(c.key),undefined,'and is still')
-      settle(); go(20,0,1000,0); if (c===A) assert.equal(go(5,0,0,0),0,'nobody else does'); else { const at=c.body().z; wait(S/2n,true); assert.equal(c.body().z,at,'nobody else does') } }
+      settle(); go(20,0,1000,0); if (c===A) assert.equal(go(5,0,0,0),0,'nobody else does'); else { const at=c.body().z; wait(S/2n,true); assert.equal(c.body().z,at,'nobody else does') }
+      // An NPC that reels or strikes stays where it is, and has nothing of its slide left for afterwards.
+      if (c===E) { const slides=()=>{ settle(); rest(c); ail('slippery'); go(20,0,1000,0); assert.ok(db.momentum.key.find(c.key)?.speed>.95*PACE) }, stays=(why,busy)=>{ const {x,z}=c.body(); let n=0; while (busy()) { wait(TICK_MICROS,true); n++; assert.deepEqual([c.body().x,c.body().z],[x,z],why+' '+n) }
+          assert.ok(n>5,why+' for a while: '+n); assert.equal(db.momentum.key.find(c.key),undefined,why+': no speed is kept'); wait(S/2n,true); assert.deepEqual([c.body().x,c.body().z],[x,z],why+', and after it') }
+        const reels=()=>{ const r=db.hitState.key.find(c.key); return !!r&&r.until>clock }
+        slides(); db.hitState.insert({key:c.key,roomId:'alpha',target:'npc',who:c.row,by:T.key,state:'flinch',cause:'swing',seq:1,duration:S,fromX:open.x,fromZ:open.z+2,until:clock+S})
+        stays('flinching',reels)
+        // As its own mind has it throw something.
+        const strikes=()=>['windup','release'].includes(db.attack.key.find(c.key)?.phase); T.set({x:open.x+3,z:open.z}); slides(); { const {x,z}=c.body(); wait(TICK_MICROS,true); assert.ok(strikes(),'throws'); assert.deepEqual([c.body().x,c.body().z],[x,z]) } stays('striking',strikes); rest(c) } }
 
     // Slight: low at a walk's own speed, so what comes at a head goes over it; also on the spot, a player by their own ticks and an NPC by the camps' clock.
     { under('slight',()=>{ near(go(10,0,1000,0),walk,name+' as fast'); assert.equal(c.body().crouch,true); near(go(10,0,1000,SPRINT),fast,'sprints'); const [top,ticks]=jump(); assert.deepEqual([top,ticks],[height,air],'jumps') })

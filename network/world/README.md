@@ -1081,7 +1081,7 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   more in a game with one sprint speed; `nimble`: loses no speed in a turn; `springy`: jumps twice as high; `feathered`: feathers,
   and `wallborne` wallruns, for as long as it lasts, in a game that has neither too; `ghostly`: through people, never through walls;
   `slippery`: keeps the speed and the way it had, which what it asks for only draws round, by `SLICK_GRIP` (4) cells a second every second, so a walker sets off
-  slowly, goes wide in a turn and slides two cells on when it stops: only on its feet, not in the air or crouched, and an NPC that means to stand slides like anybody (`slideOn`);
+  slowly, goes wide in a turn and slides two cells on when it stops: only on its feet, not in the air or crouched, and an NPC that means to stand slides like anybody (`slideOn`), but not while it flinches or strikes, which also ends its slide (`checked`);
   `slight`: as low as when crouched for as long as it is on the ground, at whatever speed it would have standing up. It stands to jump and while jump is held, so it climbs,
   hangs and vaults like anybody, where there is room to stand; crouched on purpose it is as slow as anybody, and an NPC that stands still goes low and up again on the camps' clock (`stoop`).
   `rooted` and `asleep` can't come back until 6 s after they end. `grounded` goes before `feathered` and `wallborne`, and up on a ridable only
