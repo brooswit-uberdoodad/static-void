@@ -1126,6 +1126,12 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   until the next turn. A `when` with `far` in it sees to whoever is at the end of it. It breaks more than 4 cells past `reach`, out of sight, as either falls or leaves, or by another
   of the same item; walls, wards and the friends' rule are as for any other form. With nobody there the charge is spent all the same. It is a row of `field`, so a republish keeps it.
   Only a tie gives the condition `linked`, and it is over at once with that tie (`looses`): whoever ties them takes half of each hit on its bearer, and the odd one; never of steady harm, nor of a hit by a friend of theirs, and it goes no further than that one.
+* **`raise`** puts up blocks for `seconds` (`conjured.ts`), of the pack's `conjured: {block, ramp}`, in a game with towns: a `wall` five wide and four high across the aim, a `ring`
+  of eight posts, a `pillar` one or two cells ahead, a `dome` three high and open to the sky, `steps` up to a landing, or a `bridge` with a ramp at each end. Once in an entry, on a `self` or a `spot`; a wall and a bridge
+  only on a spot. They hold people up and stop shots by the rules a town's blocks go by, and clients get them in the same two views (the work `conjured`, of no town), so nothing new draws them. But no town owns, counts, repairs or pays for
+  them, breaking one earns nothing and angers nobody, and anybody at all breaks a block in three blows, with what stands on it. They stand on open ground only: never in or within two cells of a town, tower, outpost or stump, over deep water,
+  within four cells of where people arrive, on one another, or in a cell that any body is in or over. A cell that is taken is left out; steps and a bridge need their middle row whole. With no room at all the use is refused (`place`) and costs nothing; if the room goes during the
+  delay of a spot, the charge is spent. Three for each user and 24 in a room, the oldest go first. A town that comes to build there has the ground. When their time is up, all goes at once: whoever is on them falls from there, and traps and areas that lay on them lie on the ground. Those a saved room has standing when a game stops raising any last out their time, to touch and to see; if the pack no longer has their blocks, they are gone for both at once.
 * **Conditions of a fight.** `bleeding` costs 1 for every 8 cells its bearer walks, never for being thrown; `exposed`: no ward or shell
   takes anything for them; `dulled`: their next hit does no harm; `clumsy`: half as long again to wind up and recover, whatever they
   do; `cowed`: they can't hurt whoever did it to them; `charged`: a hit on them does 1 to the nearest of their side within 3 cells;
@@ -1175,6 +1181,7 @@ bought back by somebody else, over a republish, fallen with an NPC and fetched b
 `bash tools/world/session.sh` (Mono and a C compiler; `check.sh` runs it too) runs the real `StaticVoidRoomSession`
 as a WebGL build compiles it: the exact item, slot and number a use asks for, another room's frames left
 alone, and everything gone and told again over a room change or a lost connection.
+`node conjured.test.cjs` does so with raised blocks, for a player and a townsperson, in a saved room that goes on in a game without any, and with a town at work around them.
 
 ## Ownership and protocol
 

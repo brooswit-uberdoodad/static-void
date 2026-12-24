@@ -61,6 +61,7 @@ import {outlooks, packBlocks, refit, unpackBlocks, workReach, Fabric, SECTION, h
 import {Support, resisted, type Piece} from './support';
 import {CLEAR, type Other} from './bodies';
 import {WARY, clearOf, dread, heeds, legLeft, nearest, offFrom, onLadder, refuge, skirt, through} from './manners';
+import {conjuredIn, isConjured} from './conjured';
 import {hung, there as holdAt} from './handholds';
 import {FAR, fly, keysOf, settled, Trials, type Course, type Keys, type Leaper} from './leaps';
 import {mix} from './terrain';
@@ -102,6 +103,8 @@ export interface Hooks {
     {mx: number, mz: number, bits: number} | undefined, scene: Scene): void;
   /** What somebody with a skill for it can do beyond going on foot (leaps.ts); undefined for everybody else. */
   leaper(ctx: Context, c: Actor, on: Course, hands?: boolean): Leaper | undefined;
+  /** Blows to some conjured blocks (conjured.ts), which are nobody's: anybody's count. */
+  chip(ctx: Context, work: string, blocks: Iterable<number>, blows: number, who: string): {took: number, broke: boolean} | undefined;
   /** These blocks of a town are gone: whoever stood on them falls. */
   topple(ctx: Context, roomId: string, gone: readonly Gone[]): void;
   /** Whether somebody is coming down with a floor. Till they land nothing else moves them. */
@@ -509,9 +512,13 @@ export interface Overlay {
   felled(x: number, z: number): {base: number} | undefined;
   /** Ground a town or a stump stands on, as against a generated tower's. */
   open(x: number, z: number): boolean;
-  /** The column over a cell of what a town has outside its walls; not there where no town has any. */
-  raised?(x: number, z: number): {base: number, spans: readonly Span[]} | undefined;
+  /** The column over a cell of what a town has outside its walls, or of what is conjured up there. */
+  raised(x: number, z: number): {base: number, spans: readonly Span[]} | undefined;
   blockAt(x: number, y: number, z: number): {work: string, block: number} | undefined;
+  /** A town's ground, built on or not. */
+  town(x: number, z: number): boolean;
+  /** Whether something is conjured up there (conjured.ts). */
+  conjured(x: number, z: number): boolean;
 }
 export function overlayOf(ctx: Context, roomId: string, seed: number): Overlay | undefined {
   if (!towns) return undefined;
@@ -529,8 +536,9 @@ export function overlayOf(ctx: Context, roomId: string, seed: number): Overlay |
     const row = ctx.db.felling.key.find(treeKey(roomId, x, z));
     return row && !row.left ? row : undefined;
   };
+  const up = conjuredIn(ctx, roomId);
   const over = (x: number, z: number): [string, Fabric][] => {
-    const t = townAt(x, z);
+    const t = townAt(x, z), own = up(x, z);
     const out: [string, Fabric][] = [];
     if (t) for (const i of t.worksAt(x, z)) {
       const key = workKey(roomId + '/' + t.name, i);
@@ -538,6 +546,7 @@ export function overlayOf(ctx: Context, roomId: string, seed: number): Overlay |
       const f = known.get(key);
       if (f) out.push([key, f]);
     }
+    if (own) out.push([own.key, own.fabric]);
     return out;
   };
   const none: Span[] = [];
@@ -551,8 +560,10 @@ export function overlayOf(ctx: Context, roomId: string, seed: number): Overlay |
     felled,
     // underPlan excludes logical paint before it calculates a physical base.
     // A planned cellar remains excavated even if a mark or its floor is unbuilt.
-    raised: wide ? (x, z) => { const base = townAt(x, z)?.raised?.(x, z); return base === undefined ? undefined : {base, spans: spans(x, z)}; } : undefined,
-    open: (x, z) => !!townAt(x, z) || !!felled(x, z),
+    raised(x, z) { const base = (wide ? townAt(x, z)?.raised?.(x, z) : undefined) ?? up(x, z)?.bases.get(x + ',' + z); return base === undefined ? undefined : {base, spans: spans(x, z)}; },
+    open: (x, z) => !!townAt(x, z) || !!felled(x, z) || !!up(x, z),
+    town: (x, z) => !!townAt(x, z),
+    conjured: (x, z) => !!up(x, z),
     blockAt(x, y, z) {
       for (const [work, f] of over(cellOf(x), cellOf(z))) { const block = f.blockAt(x, y, z); if (block !== undefined) return {work, block}; }
       return undefined;
@@ -771,7 +782,8 @@ export function townsfolk(h: Hooks) {
   function hurt(ctx: Context, by: Side, hit: Iterable<[string, Iterable<number>]>, blows = 1) {
     const broken = new Map<string, {work: string, block: number}[]>(), lost = new Map<string, Lost[]>();
     const result = new Map<string, {took: number, broke: boolean}>();
-    for (const [key, blocks] of hit) for (const i of blocks) {
+    for (const [key, blocks] of hit) if (isConjured(key)) h.chip(ctx, key, blocks, blows, by.key); // nobody's
+    else for (const i of blocks) {
       const work = ctx.db.townWork.key.find(key), f = work && fabricOf(ctx, key), was = f?.state[i];
       if (!work || !f || !was || !blows) continue;
       const scuff = key + '/' + i, before = ctx.db.townScuff.key.find(scuff), divisor = towns?.overburden ?? 0;
@@ -830,15 +842,17 @@ export function townsfolk(h: Hooks) {
     const over = scene.over;
     if (!over) return;
     if (by.sparing) {
-      const townOf = (hit:{work:string}) => ctx.db.town.key.find(ctx.db.townWork.key.find(hit.work)!.town);
+      // A conjured block is nobody's: whoever finds one in their way breaks it, and answers to no town.
+      const townOf = (hit:{work:string}) => isConjured(hit.work) ? undefined : ctx.db.town.key.find(ctx.db.townWork.key.find(hit.work)!.town);
       const target = highestWall(at,facing,heights,reach,(x,y,z)=>over.blockAt(x,y,z),(x,y,z)=>scene.world.solid(x,y,z),
-        hit=>{const town=townOf(hit);return !!town && atWar(towns,by.faction,town.name)});
+        hit=>{const town=townOf(hit);return isConjured(hit.work) || !!town && atWar(towns,by.faction,town.name)});
       if(!target)return;
       hurt(ctx,by,[[target.hit.work,[target.hit.block]]]);
       return townOf(target.hit)?.name;
     }
     for (const y of heights) for (let d = 0.1; d <= reach; d += 0.1) {
       const x = at.x + facing.x * d, z = at.z + facing.z * d, hit = over.blockAt(x, y, z);
+      if (hit && isConjured(hit.work)) { hurt(ctx, by, [[hit.work, [hit.block]]]); return; }
       if (hit) {
         const town = ctx.db.town.key.find(ctx.db.townWork.key.find(hit.work)!.town);
         if (by.sparing && !(town && atWar(towns, by.faction, town.name))) return;
@@ -859,6 +873,7 @@ export function townsfolk(h: Hooks) {
   /** Blows to one block, by whoever they are put down to: an AI's do nothing but to its
    * enemies'. What it withstood of them, whether that was the last of it, and whose it was. */
   function smash(ctx: Context, by: Side, {work, block}: {work: string, block: number}, blows: number): {took: number, broke: boolean, town?: string} | undefined {
+    if (isConjured(work)) return h.chip(ctx, work, [block], blows, by.key);
     const row = ctx.db.townWork.key.find(work), town = row && ctx.db.town.key.find(row.town), was = fabricOf(ctx, work)?.state[block];
     if (!was || (by.sparing && !(town && atWar(towns, by.faction, town.name)))) return undefined;
     const done = hurt(ctx, by, [[work, [block]]], blows).get(work + '/' + block);
@@ -878,6 +893,7 @@ export function townsfolk(h: Hooks) {
       if (b) hit.set(b.work, (hit.get(b.work) ?? new Set()).add(b.block));
     }
     for (const [work, blocks] of hit) {
+      if (isConjured(work)) { dealt.push([work, blocks]); continue; }
       const town = ctx.db.town.key.find(ctx.db.townWork.key.find(work)!.town);
       if (by.sparing && !(town && atWar(towns, by.faction, town.name))) continue;
       dealt.push([work, blocks]);

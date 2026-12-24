@@ -130,6 +130,8 @@ export interface Hands<B> {
   back(b:B, part:Part):void;
   /** The user is hauled to there. */
   hook(at:Vec):void;
+  /** Blocks conjured up round there. */
+  raise(part:Part, at:Vec):void;
   /** Its items are back sooner (usables.ts refund). */
   refund(b:B, part:Part):void;
   /** Only for a throw that reaches nobody twice (usables.ts once): those of these that nothing
@@ -140,7 +142,7 @@ export interface Hands<B> {
 }
 /** The parts that happen at a place, not to a body. */
 const lies = (p:Part) => p.do === 'zone' || p.do === 'halo' || p.do === 'reveal';
-export const placed = (p:Part) => p.do === 'burst' || p.do === 'breach' || p.do === 'hook' || lies(p);
+export const placed = (p:Part) => p.do === 'burst' || p.do === 'breach' || p.do === 'hook' || p.do === 'raise' || lies(p);
 export const onBodies = (does:readonly Part[]) => does.some(p => !placed(p));
 /** Whether any of them does something to the body it is on, and not only to the user. */
 export const touches = (does:readonly Part[]) => does.some(p => !placed(p) && p.do !== 'user');
@@ -207,5 +209,6 @@ export function land<B>(hands:Hands<B>, does:readonly Part[], at:Vec, who:Who, m
   for (const p of does) if (p.do === 'burst') { for (const b of round(p)) if (!open || open.has(b)) wholly(hands, p.then!, b, at, within(p, who)); }
     else if (lies(p)) hands.lay(p, at);
     else if (p.do === 'hook') hands.hook(at);
+    else if (p.do === 'raise') hands.raise(p, at);
   for (const p of does) if (p.do === 'breach') hands.breach(at, p.n!, p.radius!);
 }

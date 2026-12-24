@@ -1299,6 +1299,24 @@
    "swing u32()"
   ]
  },
+ "conjured": {
+  "options": "{name:\"conjured\",public:false}",
+  "columns": [
+   "id u64().primaryKey().autoInc()",
+   "roomId string()",
+   "key string()",
+   "def string()",
+   "blocks string()",
+   "full string()",
+   "state string()",
+   "bases string()",
+   "until u64()",
+   "minX i32()",
+   "minZ i32()",
+   "maxX i32()",
+   "maxZ i32()"
+   ]
+  },
  "town_scuff": {
   "options": "{name:\"town_scuff\",public:false}",
   "columns": [
