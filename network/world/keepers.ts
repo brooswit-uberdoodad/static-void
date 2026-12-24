@@ -6,6 +6,7 @@
 // walk, reach and take things as any character does, by what townsfolk.ts lends.
 import type {Actor, Context, Scene} from './index';
 import {spot} from './character';
+import {isKept} from './items';
 import {FETCHED, fetches, homeward, type Lying} from './errands';
 import {fenceOf, piecesOf, shelve} from './holdings';
 import {trades, type JobRole} from './jobs';
@@ -49,8 +50,8 @@ const npc = (key: string) => 'npc:' + key;
 const off = (a: {x: number, z: number}, b: {x: number, z: number}) => Math.max(Math.abs(a.x - b.x), Math.abs(a.z - b.z));
 
 export function keepers<M extends Mind>(h: Lent<M>) {
-  /** What one of them has picked up and not brought home. */
-  const finds = (ctx: Context, key: string) => piecesOf(ctx, npc(key)).filter(i => i.slot.startsWith('pack:'));
+  /** What one of them has picked up and not brought home. What is their own is no find (items.ts isKept). */
+  const finds = (ctx: Context, key: string) => piecesOf(ctx, npc(key)).filter(i => i.slot.startsWith('pack:') && !isKept(i.slot));
 
   /** So many units of something into the stores, where any load goes. Every one of them is either there or still in their hands. */
   function store(ctx: Context, town: string, id: bigint, what: Resource) {
