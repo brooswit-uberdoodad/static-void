@@ -146,6 +146,9 @@ export interface Hiring {
   purse: Record<'town' | 'war', Price>;    // what may be spent, those on their way counted as spent
   /** Who has the job from the one building that is asked, is learning it there or on the way. Without it only the town's number counts. */
   here?(creature: string): number;
+  /** Whether there is somebody to take it here now, a place for them and a set of what it takes (steps.ts). Nobody else waits for
+   * one that can't be had. Without it anybody can take any. */
+  can?(creature: string): boolean;
 }
 /** How many may hold a job from one building of this name: none where it isn't offered. */
 export const placesAt = (j: Job, building: string): number => building === j.at ? j.places ?? Infinity : j.also?.[building] ?? 0;
@@ -155,8 +158,18 @@ export const offeredAt = (j: Pick<Job, 'at' | 'also'>): string[] => [j.at, ...Ob
  * first: workers while the town is short of them, and then whichever of the
  * rest is furthest behind its share. Only what can be paid for now. */
 export function openings(h: Hiring, building: string): Job[] {
+  const {open, wanted, pays, part, works} = asked(h);
+  return h.jobs.filter(j => (h.here?.(j.creature) ?? 0) < placesAt(j, building) && open(j) && wanted(j) && pays(j))
+    .sort((a, b) => Number(works(b)) - Number(works(a)) || part(a) - part(b) || h.jobs.indexOf(a) - h.jobs.indexOf(b));
+}
+/** What the town would take somebody on for now, whichever building of it, if it could pay: nobody goes further on what these cost. */
+export function unpaid(h: Hiring): Job[] {
+  const {open, wanted, pays} = asked(h);
+  return h.jobs.filter(j => open(j) && wanted(j) && !pays(j));
+}
+function asked(h: Hiring) {
   const room = (j: Job) => offeredAt(j).reduce((n, b) => n + (h.stands(b) && placesAt(j, b) * h.stands(b)), 0);
-  const open = (j: Job) => j.role !== 'folk' && (j.needs ?? []).every(h.met) && h.count(j.creature) < room(j);
+  const open = (j: Job) => j.role !== 'folk' && (j.needs ?? []).every(h.met) && h.count(j.creature) < room(j) && (h.can?.(j.creature) ?? true);
   const lacks = (j: Job) => h.lacks?.(j.creature);
   const part = (j: Job) => h.count(j.creature) / (j.share ?? 1);
   const works = (j: Job) => ROLES[j.role].works, workers = h.jobs.filter(works).reduce((n, j) => n + h.count(j.creature), 0);
@@ -177,15 +190,14 @@ export function openings(h: Hiring, building: string): Job[] {
     // Past the hands it cannot do without, turn and turn about with those in arms, where any of them can be had.
     return workers < h.workers && (workers <= armed || !arms.some(j => due(j) && pays(j)));
   };
-  return h.jobs.filter(j => (h.here?.(j.creature) ?? 0) < placesAt(j, building) && open(j) && wanted(j) && pays(j))
-    .sort((a, b) => Number(works(b)) - Number(works(a)) || part(a) - part(b) || h.jobs.indexOf(a) - h.jobs.indexOf(b));
+  return {open, wanted, pays, part, works};
 }
 /** The first job there is to have at an outpost that has so many places of each kind, in the order it lists them:
  * nobody goes out there before the town has the hands it cannot do without. there: who has a place at it, or is on the way. */
 export function posting(h: Hiring, places: Readonly<Record<string, number>>, there: (creature: string) => number): Job | undefined {
   const hands = h.jobs.filter(j => ROLES[j.role].works).reduce((n, j) => n + h.count(j.creature), 0);
   return hands < h.hands ? undefined : Object.keys(places).flatMap(c => h.jobs.filter(j => j.creature === c))
-    .find(j => (j.needs ?? []).every(h.met) && there(j.creature) < places[j.creature] && !h.lacks?.(j.creature) && covers(h.purse[ROLES[j.role].purse], j.cost));
+    .find(j => (j.needs ?? []).every(h.met) && there(j.creature) < places[j.creature] && (h.can?.(j.creature) ?? true) && !h.lacks?.(j.creature) && covers(h.purse[ROLES[j.role].purse], j.cost));
 }
 /** Who hears of a job first: the nearest of these to the building's door, no
  * further than `near`. Of two as near, the first by key. */

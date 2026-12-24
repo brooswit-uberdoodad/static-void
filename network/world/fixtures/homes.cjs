@@ -214,8 +214,8 @@ function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall
           pay(name, none ? {food: Math.min(cost.food, was.towns[name].has.food)} : cost); L.raised++
         }
         for (const [key, t] of now.hiring) if (t.until && !was.hiring.get(key)?.until) {
-          const name = t.town.split('/')[1], {cost, role} = w.unit(name, t.unit), n = L.fees.get(key) ?? 0
-          assert.ok(!n, 'paid for once: ' + key); L.fees.set(key, 1)
+          const name = t.town.split('/')[1], {cost, role} = w.unit(name, t.unit), job = key + ' ' + t.unit, n = L.fees.get(job) ?? 0
+          assert.ok(!n, 'paid for once: ' + job); L.fees.set(job, 1)
           const least = Object.fromEntries(Object.entries(cost).map(([r, v]) => [r, Math.min(v, was.towns[name].has[r])]))
           pay(name, role === 'worker' && towns.folk.relief ? least : cost); L.learnt++
         }

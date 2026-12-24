@@ -18,10 +18,10 @@
 //           until somebody has placed it (index.ts).
 //
 // Pure and deterministic: same data and seed, same towns.
-import {blueprint, checkMason, checkStructure, type MasonSet, type Spot, type StructurePlan} from './mason';
+import {blueprint, checkMason, checkStructure, furnished, type MasonSet, type Spot, type StructurePlan} from './mason';
 import {maxScavenge} from './camps';
 import {skillsOf, type Skills} from './skills';
-import {escorts, inArms, isRole, mounted, noJob, offeredAt, type FolkDef, type JobRole} from './jobs';
+import {escorts, inArms, isRole, mounted, noJob, offeredAt, trades, type FolkDef, type JobRole} from './jobs';
 import {noRecipe, type Recipe} from './goods';
 import {noSteps, type Step} from './steps';
 import {RESOURCES, isResource, noPrice, parts, plus, stock, total, type Price, type Resource, type Stock} from './ledger';
@@ -292,10 +292,10 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
     for (const m of makers) if (parts(m.from ?? {}).every(([what]) => come.has(what))) for (const [what] of parts(m.to ?? {})) come.add(what);
   }
   const had = (what: Resource) => come.has(what);
-  // The kinds of place in the rooms of a building, one for each place: only what is in a room that every such building has can be counted on.
+  // The kinds of place in a building, one for each place: only what is in a room that every such building has, or by a door of it, can be counted on.
   const placesIn = (name: string): string[] => {
-    const {levels, tileset} = def.structures[buildings[name].structure];
-    return levels.flatMap(l => def.tilesets[tileset].tiles.filter(o => o.room && l.groups.includes(o.group) && l.rooms?.includes(o.room)).flatMap(o => o.stations ?? []).map(a => a.kind));
+    const plan = def.structures[buildings[name].structure];
+    return furnished(def.tilesets[plan.tileset], plan).flatMap(r => r.kinds);
   };
   // What each piece of gear made somewhere is made of, the dearest way.
   const madeOf = (item: string) => Object.values(buildings).flatMap(b => b.recipes ?? []).filter(r => r.items?.[item]).map(r => r.from);
@@ -406,8 +406,8 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
     if (!(out.again >= 10 && out.again <= 86400)) fail('outposts again must be 10..86400 seconds');
     for (const [creature, n] of Object.entries(out.jobs ?? {})) {
       if (!whole(n, 1, 8)) fail('outposts jobs of ' + creature + ' must be 1..8');
-      if (!def.towns.some(t => t.units.some(u => u.creature === creature && ['worker', 'guard', 'militia'].includes(u.role))))
-        fail('outposts jobs name ' + creature + ', who is no worker, guard or militia of any town');
+      if (!def.towns.some(t => t.units.some(u => u.creature === creature && (['worker', 'guard', 'militia'].includes(u.role) || trades(u.role)))))
+        fail('outposts jobs name ' + creature + ', who is no worker, guard or militia of any town, and deals in nothing');
     }
     if (out.grows !== undefined) {
       const why = noGrowth(out, out.grows);
@@ -474,8 +474,9 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
   if (def.raid.spares !== undefined && !whole(def.raid.spares, 1, 30)) fail('raid.spares is 1 to 30 soldiers');
   if (!Array.isArray(def.towns) || def.towns.length < 1 || def.towns.length > maxTowns) fail('there must be 1..' + maxTowns + ' towns');
   const names = new Set(def.towns.map(t => t.name));
+  const unarmed = (r: unknown) => r === 'folk' || isRole(r) && !!trades(r); // nothing in hand to work or fight with
   const body = (u: Pick<TownUnit, 'creature' | 'equipment' | 'health' | 'pace' | 'rest' | 'skills' | 'wallrun' | 'hands'>) => {
-    if (typeof u.equipment !== 'string' || !u.equipment && (u as TownUnit).role !== 'folk') fail(u.creature + ' needs equipment');
+    if (typeof u.equipment !== 'string' || !u.equipment && !unarmed((u as TownUnit).role)) fail(u.creature + ' needs equipment');
     if (!whole(u.health ?? 1, 1, 1_000_000) || !((u.pace ?? 1) >= 0.1 && (u.pace ?? 1) <= 1) || !((u.rest ?? 0) >= 0 && (u.rest ?? 0) <= 60))
       fail(u.creature + ' health, pace or rest');
     if (u.hands !== undefined && typeof u.hands !== 'boolean') fail(u.creature + ' hands must be true or false');
@@ -530,6 +531,7 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
       // What it is fitted out with counts as what it costs.
       const worn = Object.values(u.kit?.[0] ?? {}).flatMap(item => madeOf(item).slice(0, 1)).reduce<Price>((all, p) => plus(all, p), {});
       if (folk && noJob({role: u.role, cost: u.kit ? plus(u.cost, worn) : u.cost})) fail(u.creature + ' ' + noJob({role: u.role, cost: u.kit ? plus(u.cost, worn) : u.cost}));
+      if (u.from && !u.station) fail(u.creature + ' is taken from those who have a job, and needs a station to learn it at');
       if (u.kit && !u.station) fail(u.creature + ' has a kit, and needs a station: one is made for each place it is learnt at');
       for (const item of (u.kit ?? []).flatMap(k => Object.values(k))) if (!madeOf(item).length) fail(u.creature + ' has ' + item + ' in its kit, which nobody makes');
       if (u.role === 'folk' && (!buildings[u.at]?.homes || u.needs?.length || !u.cost?.food || u.gear || u.scavenge))

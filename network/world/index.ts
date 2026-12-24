@@ -11,7 +11,7 @@ import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, bloc
 import {farTiles, farKey, farReach, centreOf, viewCells, takeTurns} from './horizon';
 import {OUT} from './country';
 import {townsfolk, overlayOf, strokes, type Lost} from './townsfolk';
-import {giveBack} from './holdings';
+import {asideFor, giveBack, piecesOf, shelve, stockOf} from './holdings';
 import {SECTION, unpackBlocks} from './masonry';
 import {angerFor, atWar, saddled} from './towns';
 import {type RidableKind, FIRST_OWED, MOUNT_REACH, exposed, refusal, roam, shared, SHY} from './ridables';
@@ -941,6 +941,22 @@ function issue(ctx:Context, key:string, roomId:string, gear:Gear) {
     const {id} = ctx.db.item.insert({id:0n, roomId, def, owner:npcKey(key), slot, scope:scopeFor(npcKey(key), slot, roomId), x:0, z:0});
     ctx.db.issued.insert({id, roomId, at:0n});
   }
+  arm(ctx, key);
+}
+
+// What a town put by for one of its people (holdings.ts) goes on them. What they wore goes back into its stores, or is gone if nobody
+// made it; stays: the slots they keep what they have in, unless something new goes there. What is in their pack is theirs.
+function outfit(ctx:Context, key:string, roomId:string, town:string, set:Gear, shelf:(item:string) => string, stays:(slot:string) => boolean = () => false) {
+  for (const it of carried(ctx, npcKey(key))) if (!it.slot.startsWith('pack:') && (set[it.slot] || !stays(it.slot))) {
+    if (ctx.db.issued.id.find(it.id)) unmake(ctx, it.id); else shelve(ctx, it.id, stockOf(town), shelf(it.def));
+  }
+  const by = piecesOf(ctx, asideFor(key));
+  for (const [slot, def] of Object.entries(set)) {
+    const i = by.findIndex(p => p.def === def);
+    if (i < 0) continue;
+    ctx.db.item.id.update({...by.splice(i, 1)[0], owner:npcKey(key), slot, scope:scopeFor(npcKey(key), slot, roomId)});
+  }
+  giveBack(ctx, town, key);
   arm(ctx, key);
 }
 
@@ -4379,7 +4395,7 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
 });
 
 // The towns' people, and all a town does (townsfolk.ts): on the camps' clock.
-const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, leaper:leaperOf, part, delay, topple, falling, attackOn, targetOf, feudIn, sightIn, chunkAt, issue, dropNpc, harmed,
+const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, leaper:leaperOf, part, delay, topple, falling, attackOn, targetOf, feudIn, sightIn, chunkAt, issue, outfit, dropNpc, harmed,
   // Whoever has a backpack gathers into that. An NPC has none: what a town's people carry is on their own rows.
   // undefined where nothing of the kind can be carried, too.
   pocket:(ctx, c) => stacksOn && c.kind !== 'npc' ? {
