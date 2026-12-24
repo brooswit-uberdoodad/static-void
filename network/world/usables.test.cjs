@@ -410,9 +410,12 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
   arm('pitch_jar','hush_sigil','gloam_draught','far_eye')
   T.set({x:start.x+4,z:start.z}); B.set({x:start.x+4,z:start.z+1}); assert.equal(A.use(0),''); wait(S)
   assert.deepEqual([lies('sigil').length,T.health(),conditions(T)],[1,20,[]],'it lies there, and has done nothing yet')
+  // Everybody in the room is told how far it reaches, by a number no ring has.
+  { const [shot]=lies('sigil'), seen=[tabs.A,tabs.B].map(tab=>api.fieldsInMyRoom(tab)); assert.deepEqual(seen.map(rows=>rows.length),[1,1])
+    for (const [z] of seen) assert.deepEqual([z.id,z.kind,z.def,z.who,z.x,z.z,z.radius,z.length,z.at,z.until-clock],[shot.id+(1n<<63n),'zone','pitch_jar',A.key,shot.x,shot.z,2,0,0n,4n*S-(clock-db.flight.id.find(shot.id).launchedAt)]) }
   wait(S); assert.deepEqual([T.health(),B.health(),conditions(T),conditions(B)],[19,20,['slowed'],[]],'a player there is no quarrel with has none of it')
   T.set({x:9,z:-9}); wait(S); E.set({x:start.x+4,z:start.z}); wait(S); assert.deepEqual([T.health(),E.health()],[20,19],'whoever comes meanwhile, and nobody who left')
-  assert.equal(A.use(0),''); wait(S); assert.equal(lies('sigil').length,1,'a second one ends the first'); E.set({x:-9,z:-9}); wait(5n*S); assert.deepEqual([lies('sigil').length,Number(db.left.count()),Number(db.spark.count())],[0,0,0],'and nothing is left of them')
+  assert.equal(A.use(0),''); wait(S); assert.deepEqual([lies('sigil').length,api.fieldsInMyRoom(tabs.B).length],[1,1],'a second one ends the first'); E.set({x:-9,z:-9}); wait(5n*S); assert.deepEqual([lies('sigil').length,Number(db.left.count()),Number(db.spark.count()),api.fieldsInMyRoom(tabs.B).length],[0,0,0,0],'and nothing is left of them')
   // Steady harm: nobody's use is broken by it.
   T.set({x:9,z:-9}); later(60n*S); E.set({x:start.x+4,z:start.z},10); A.set(start); assert.equal(A.use(0),''); wait(1_200_000n)
   { const mine=itemAt(E.key,'quick:0').id, had=E.charges(mine); assert.equal(E.use(0),''); wait(900_000n); assert.deepEqual([E.health(),E.charges(mine)],[11,had-1]) } wait(4n*S); clear()

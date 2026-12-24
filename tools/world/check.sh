@@ -224,6 +224,10 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/ConditionsCheck.exe" \
   tools/world/ConditionsCheck.cs "$rt/Conditions.cs" "$rt/QuickSlots.cs" "$rt/StaticVoidSessionContracts.cs"
 "$data/MonoBleedingEdge/bin/mono" "$out/ConditionsCheck.exe"
+# The areas items make as they are drawn: outlines where the server stops reaching, on whichever floor they are.
+"$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -langversion:7.2 -out:"$out/FieldShapeCheck.exe" \
+  tools/world/FieldShapeCheck.cs "$rt/FieldShape.cs" "$rt/StaticVoidSessionContracts.cs" "$rt/StaticVoidWalk.cs"
+"$data/MonoBleedingEdge/bin/mono" "$out/FieldShapeCheck.exe"
 # Items as heard: one sound per use begun, made, broken off or set off, whoever uses it, and nothing replayed.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/UseEventsCheck.exe" \
   tools/world/UseEventsCheck.cs "$rt/UseEvents.cs" "$rt/QuickSlots.cs" "$rt/CombatEvents.cs" "$rt/StaticVoidSessionContracts.cs"

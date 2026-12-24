@@ -33,6 +33,7 @@ namespace StaticVoid
         // When this player's 'slowed' ends, by the server's clock; 0 when nothing slows them.
         private double slowedUntil;
         private StaticVoidTrap[] traps = Array.Empty<StaticVoidTrap>();
+        private StaticVoidField[] fields = Array.Empty<StaticVoidField>();
         private StaticVoidMeleeTiming[] meleeTimings = Array.Empty<StaticVoidMeleeTiming>();
         private StaticVoidSprintRule sprint;
         private SprintSkills skills;
@@ -145,6 +146,9 @@ namespace StaticVoid
         /// The traps this player knows of.
         public StaticVoidTrap[] Traps => traps;
         public event Action<StaticVoidTrapsFrame> TrapsChanged;
+        /// The areas items made in this room (StaticVoidFields draws them).
+        public StaticVoidField[] Fields => fields;
+        public event Action<StaticVoidFieldsFrame> FieldsChanged;
         /// Every weapon's swing timing (wind-up, cut, recovery), from the
         /// world's item data; MeleeTimingsChanged fires when it arrives. Empty
         /// from a server from before swing timings.
@@ -1253,6 +1257,19 @@ namespace StaticVoid
             TrapsChanged?.Invoke(frame);
         }
 
+        public void StaticVoidSession_OnFields(string payload)
+        {
+            ApplyFields(JsonUtility.FromJson<StaticVoidFieldsFrame>(payload));
+        }
+
+        internal void ApplyFields(StaticVoidFieldsFrame frame)
+        {
+            if (!bridgeConnected || frame == null || string.IsNullOrEmpty(frame.roomId) || frame.roomId != roomId) return;
+            if (frame.rows == null) frame.rows = Array.Empty<StaticVoidField>();
+            fields = frame.rows;
+            FieldsChanged?.Invoke(frame);
+        }
+
         // Everything about usable items: the next room says its own again.
         private void ClearUses()
         {
@@ -1276,6 +1293,11 @@ namespace StaticVoid
             {
                 traps = Array.Empty<StaticVoidTrap>();
                 TrapsChanged?.Invoke(new StaticVoidTrapsFrame { roomId = roomId, rows = traps });
+            }
+            if (fields.Length > 0)
+            {
+                fields = Array.Empty<StaticVoidField>();
+                FieldsChanged?.Invoke(new StaticVoidFieldsFrame { roomId = roomId, rows = fields });
             }
         }
 
