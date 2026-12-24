@@ -113,6 +113,8 @@ export interface Hooks {
   delay(ctx: Context, c: Actor, readyAt: bigint): void;
   show(ctx: Context, c: Actor, facing: {x: number, z: number}): void; // the swing the room sees
   attackOn(ctx: Context, c: Actor, foe: Target, facing: {x: number, z: number}, world: Scene['world']): Intent | undefined;
+  /** Whether they have nothing to fight with but their fists. */
+  bare(ctx: Context, c: Actor): boolean;
   targetOf(world: Scene['world'], c: Actor): Target;
   feudIn(ctx: Context, roomId: string): Feud;
   sightIn(ctx: Context, roomId: string, feud: Feud): Sight;
@@ -145,8 +147,10 @@ export interface Hooks {
   /** Whether their hands are still busy with that, or with any other change of gear. */
   busy(ctx: Context, c: Actor): boolean;
   prizes(ctx: Context, c: Actor, round: {x: number, z: number, within: number}[], scene: Scene, theirs: Set<bigint>): {it: {id: bigint, x: number, z: number}, to: string}[];
-  /** What lies about in a room that somebody would pay for (items.ts price). */
+  /** What lies about in a room that somebody would pay for (items.ts price), or is so many units of a resource. */
   goods(ctx: Context, roomId: string): Lying[];
+  /** What an item is so many units of, if it is (items.ts resource). */
+  rawOf(def: string): Resource | undefined;
   /** Whether they would be better off with one of these. */
   wants(ctx: Context, c: Actor, item: string): boolean;
   /** How far what they hold shoots, in cells; 0 for what doesn't. */
@@ -2123,6 +2127,23 @@ export function townsfolk(h: Hooks) {
     const harmless = harmlessIn(t);
     return foesOf(t, c).filter(o => !harmless.has(o.key) && Math.abs(o.y - b.y) < 7 && Math.hypot(o.x - b.x, o.z - b.z) <= within);
   }
+  /** Somebody who is no fighter and has nothing in their hands puts up their fists, against whoever is any danger to
+   * them and near enough to hit: only with nowhere to run, or nothing that has them run. They go after nobody. */
+  function scrap(m: Me): boolean {
+    const {t, c: was, f, unit} = m, {ctx, now} = t;
+    if (ROLES[unit.role].fights || !foesOf(t, was).length) return false;
+    const c = h.characterOf(ctx, was.key), b = c?.body;
+    if (!c?.health || !b || b.vy || b.grip || now < c.readyAt + micros(unit.rest ?? 0) || !h.bare(ctx, c)) return false;
+    const off = (o: Target) => Math.hypot(o.x - b.x, o.z - b.z) || 1;
+    for (const foe of threatsTo({...m, c}, ARM).sort((p, q) => off(p) - off(q))) {
+      const facing = {x: (foe.x - b.x) / off(foe), z: (foe.z - b.z) / off(foe)}, punch = h.attackOn(ctx, c, foe, facing, t.scene.world);
+      if (!punch) continue;
+      m.save({foe: foe.key, fx: facing.x, fz: facing.z, legAt: now});
+      h.perform(ctx, c, punch, t.scene);
+      return true;
+    }
+    return false;
+  }
   /** With a foe near, whoever has no job and nothing to fight with (`folk.shelters`) runs to one of their own in arms: by them,
    * off the foe and with them in between if there is room, by a way that isn't past the foe. With nobody there to run to,
    * wherever is farthest from it. What they were called for stays theirs, and they go on with it once it is clear. True while it isn't. */
@@ -2591,7 +2612,8 @@ export function townsfolk(h: Hooks) {
       ?? (soldier && fights(unit.role) && !up && !unit.waits && !h.breaks(ctx, c) ? nearestFoe(t, c, f, FARSEES, FARSEES, true) : undefined)
       ?? (post && !post.stays ? nearestFoe(t, c, f, HEARS, 7, false, o => within(here, o)) : undefined);
     if (mountUp(me, foe)) return;
-    if (foe) {
+    // Whoever is no fighter and has only their fists looks to getting away first (scrap).
+    if (foe && (soldier || !h.bare(ctx, c))) {
       const d = Math.hypot(foe.x - c.body.x, foe.z - c.body.z) || 1, facing = {x: (foe.x - c.body.x) / d, z: (foe.z - c.body.z) / d};
       if (summon(foe)) return;
       const attack = h.attackOn(ctx, c, foe, facing, scene.world);
@@ -2636,8 +2658,9 @@ export function townsfolk(h: Hooks) {
       const [x, z, ...who] = f.at.split(',');
       if (!ward || who.join() !== ward.c.key || far(ward.c, {x: +x, z: +z}) > Math.max(CLOSE, far(ward.c, c) / 4)) f = {...release(ctx, f), nextAt: f.nextAt};
     }
-    if ((towns!.folk?.shelters && unit.role === 'folk' || shy(unit.role)) && !c.body.vy && !c.body.grip && shelter(me)) return;
-    if ((towns!.folk?.flees && (unit.role === 'worker' && !soldier || unit.role === 'folk') || shy(unit.role)) && !c.body.vy && !c.body.grip && flee(me)) return;
+    if ((towns!.folk?.shelters && unit.role === 'folk' || shy(unit.role)) && !c.body.vy && !c.body.grip && shelter(me)) { if (!going(me)) scrap(me); return; }
+    if ((towns!.folk?.flees && (unit.role === 'worker' && !soldier || unit.role === 'folk') || shy(unit.role)) && !c.body.vy && !c.body.grip && flee(me)) { if (!going(me)) scrap(me); return; }
+    if (scrap(me)) return;
     // With a customer: they stand and look at them, unless they are in somebody's way. Afterwards they go on where they were off to.
     if (trades(unit.role) && !c.body.vy && !c.body.grip && f.job !== ASIDE) {
       const to = customerOf(me);
@@ -3674,7 +3697,8 @@ export function townsfolk(h: Hooks) {
       // A little nearer than arm's length: they stop within a tenth of the middle of a cell.
       done: n => Math.hypot(n.x - to.x, n.z - to.z) <= reachCells - 0.15 && done(n)}, 'loot', String(to.id)),
     bring: (m, to) => route(m, [to], {close: 1, budget: 12000, greed: 2, ...wayTo(m.here, to.work)}, 'store', ''),
-    goods: h.goods, reaches: h.reaches, perform: h.perform, characterOf: h.characterOf,
+    goods: (ctx, roomId) => h.goods(ctx, roomId).filter(l => !l.raw || dealsIn(l.raw)), rawOf: h.rawOf,
+    store: (ctx, town, takes) => deal(ctx, town, {takes}), reaches: h.reaches, perform: h.perform, characterOf: h.characterOf,
   });
 
   // ---- Soldiers ----

@@ -18,6 +18,8 @@ export type Form = {
   // nova: everybody within `radius` of the user, unless a wall is between.
   // trap: laid at the user's feet, live after `arm` seconds, until somebody comes
   // within `reach` cells of it or `seconds` are over.
+  // who: foes, as a shot of theirs lands. friends, whoever may be helped: allies,
+  // the user, and any player there is no quarrel with (character.ts maySupport).
   kind:string, who?:Who,
   speed?:number, range?:number, gravity?:number, through?:number,
   radius?:number,
@@ -88,12 +90,14 @@ const least = (n:unknown, lo:number, hi:number):n is number => typeof n === 'num
 const whole = (n:unknown, lo:number, hi:number):n is number => least(n, lo, hi) && Number.isInteger(n);
 const whos = ['foes', 'friends', 'self', 'all'];
 
-function checkParts(fail:(why:string)=>never, list:unknown, artifact:boolean, falling:boolean, depth = 1) {
+function checkParts(fail:(why:string)=>never, list:unknown, artifact:boolean, falling:boolean, who:Who, depth = 1) {
   if (!Array.isArray(list) || !list.length || list.length > 8) fail('does must list 1 to 8 parts');
   if (depth > 4) fail('parts inside parts go 4 deep at most');
   for (const p of list as Part[]) {
     if ((p.do === 'harm' || p.do === 'mend') && !whole(p.n, 1, 3)) fail(p.do + '.n must be a whole number 1 to 3');
     if (p.do === 'push' && !whole(p.n, 1, 8)) fail('push.n must be a whole number 1 to 8');
+    // Friends may be any player there is no quarrel with, so nothing for them hurts.
+    if (who === 'friends' && (p.do === 'harm' || p.do === 'push' || p.do === 'has' && CONDITIONS[p.is!]?.steady?.harm)) fail((p.is ?? p.do) + ' is not for friends');
     if (p.do === 'has' && !least(p.seconds, 0.1, 3600)) fail('has.seconds must be 0.1 to 3600');
     if (p.do === 'burst') {
       if (!least(p.radius, 0.5, 6)) fail('burst.radius must be 0.5 to 6');
@@ -102,7 +106,7 @@ function checkParts(fail:(why:string)=>never, list:unknown, artifact:boolean, fa
     if (p.do === 'revive' && (!falling || depth > 1 || !whole(p.n, 1, 3) || !least(p.down, 0, 5)))
       fail('revive goes with on falling, n 1 to 3 and down 0 to 5');
     if (p.do === 'other' && !artifact) fail('other is for artifacts');
-    if (p.do === 'burst' || p.do === 'other') checkParts(fail, p.then, artifact, falling, depth + 1);
+    if (p.do === 'burst' || p.do === 'other') checkParts(fail, p.then, artifact, falling, p.do === 'other' ? 'foes' : p.who ?? who, depth + 1);
     else if (p.then !== undefined) fail(p.do + ' has nothing inside it');
   }
 }
@@ -145,7 +149,7 @@ export function checkUsables(list:unknown, armour:readonly string[]):Map<string,
       if (f.kind === 'trap' && (!least(f.arm, 0.5, 10) || !least(f.seconds, 1, 600) || !least(f.reach, 0.5, 3)))
         fail('a trap needs arm 0.5 to 10, seconds 1 to 600 and reach 0.5 to 3');
     }
-    checkParts(fail, e.does, isArtifact(e), isArtifact(e) && e.on === 'falling');
+    checkParts(fail, e.does, isArtifact(e), isArtifact(e) && e.on === 'falling', isArtifact(e) ? 'self' : e.form.who ?? 'foes');
     out.set(e.id, e);
   }
   return out;

@@ -73,6 +73,9 @@ export type Intent =
   | {act:'swing', ax:number, az:number, strafe?:number, press?:boolean}
   /** Shoot with what is in hand: at a foe, or at a friend with what mends. */
   | {act:'shoot', ax:number, ay:number, az:number}
+  /** The Bash control (impact.ts): a shield bash behind a raised shield, else
+   * a kick, the way it faces (0, 0 for whoever is nearest). */
+  | {act:'bash', ax:number, az:number}
   /** Take an item off the ground within reach: into the backpack, or with `to`
    * straight into that slot, laying what it displaces at its own feet. */
   | {act:'take', item:bigint, to?:string}
@@ -131,10 +134,18 @@ export function mayShoot(by:Side, target:Character, feud:Feud):boolean {
     (relation(by, target, feud) === 'foe' || (target.kind !== 'player' && target.stance !== 'friendly'));
 }
 
-/** Whether a shot that mends may take: on a hurt ally's body, never one's own,
- * and on nobody else, a neutral or a foe, whoever sent it. */
+/** Whether what helps may take: on an ally, oneself included, and on any player
+ * there is no quarrel with. Never on a foe, nor on an NPC that is nobody's
+ * friend. Whom an AI sets out to help is its own choice, its allies. */
+export function maySupport(by:Side, target:Character, feud:Feud):boolean {
+  const r = relation(by, target, feud);
+  return r === 'ally' || (r === 'neutral' && target.kind === 'player');
+}
+
+/** Whether a shot that helps may take: as above, but on a living body and never
+ * one's own. */
 export const mayMend = (by:Side, target:Character, feud:Feud):boolean =>
-  target.health > 0 && target.key !== by.key && relation(by, target, feud) === 'ally';
+  target.health > 0 && target.key !== by.key && maySupport(by, target, feud);
 
 /** Whether it can walk at all now. */
 export const canWalk = (c:Character, now:bigint) => c.health > 0 && c.downUntil <= now;

@@ -323,6 +323,46 @@ namespace StaticVoid
         public long takes;
     }
 
+    /// Something a usable item left on a character, a player or an NPC. who is as
+    /// a StaticVoidUse's ("player:IDENTITY", "npc:KEY"); is the condition's name
+    /// in the server's list; until the server's time, in microseconds, at which
+    /// it ends (the clock of StaticVoidUseAnswer.now, not this computer's); left
+    /// how many more times it acts, 0 for one that isn't counted.
+    [Serializable]
+    public struct StaticVoidCondition
+    {
+        public string who, @is;
+        public double until;
+        public int left;
+    }
+
+    [Serializable]
+    public sealed class StaticVoidConditionsFrame
+    {
+        public string roomId;
+        public StaticVoidCondition[] rows;
+    }
+
+    /// A trap lying in the room, as far as this player is told: their own and
+    /// their side's, a foe's only from close by. def is the item it came from,
+    /// who laid it (as in StaticVoidCondition); x, y and z are where its layer's
+    /// feet were, in world cells (y an absolute height, as a shot's); arms is the server's time, in microseconds, from
+    /// which it goes off.
+    [Serializable]
+    public struct StaticVoidTrap
+    {
+        public string id, def, who;
+        public double x, y, z;
+        public double arms;
+    }
+
+    [Serializable]
+    public sealed class StaticVoidTrapsFrame
+    {
+        public string roomId;
+        public StaticVoidTrap[] rows;
+    }
+
     /// How long a weapon's swing takes, in microseconds: its wind-up (the
     /// tell after the press), its active cut (the blade crossing the arc) and
     /// its recovery (until the next wind-up may begin). weapon: the name a

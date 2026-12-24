@@ -162,13 +162,28 @@ chunks loaded around the room's players.
 * The Bash control, `bashIntent(sequence, ax, az)`: one button. While a
   blocking item (a shield) is raised it is a shield bash (Impact 1, plus the
   shield's own `impact`); otherwise, with both feet on the ground, a forward
-  kick (Impact 2). Neither deals damage by default: their Impact alone makes a
+  kick (Impact 2, and a point more for each of the kicker's `kick` skill). Neither deals damage by default: their Impact alone makes a
   bash at least a flinch and a kick at least a stagger, so a cell back. The game's
-  optional `bash` export changes `{impact, damage, reach, arc, cooldownMicros}` for `shield` and `kick`. It reaches the room's
-  creature within `reach` cells in front of the facing `ax, az` and on the
+  optional `bash` export changes `{impact, damage, reach, arc, cooldownMicros, foes}` for `shield` and `kick`. It reaches
+  within `reach` cells in front of the facing `ax, az` and on the
   same floor (feet less than `BODY` apart, so not a storey up), shares the
-  action sequence and recovery with `actionIntent`, and a bash that meets
-  nobody still recovers. `setBlocking({blocking})` raises or lowers a drawn
+  action sequence and recovery with `actionIntent`, and one that meets
+  nobody still recovers. With `foes` true it is for
+  the nearest character there with nothing solid between: the creature, or
+  anybody a swing would count (`sweepHit`, asked with the equipment `'shield'`
+  or `'kick'`), never an ally. With it false it is for the room's creature alone,
+  whatever stands between. A kick has it true unless the game says otherwise, a
+  shield bash only if the game says so (`bash = {shield:{foes:true}}`). A raised
+  shield stops neither. There is no kick from a
+  ridable or with hands on a wall, a ledge or a ladder. Either is every character's action
+  (`{act:'bash', ax, az}`, character.ts): an NPC with a `kick` skill and its off
+  hand free kicks a foe in reach, then fights on for 3 seconds or more before
+  the next. No NPC raises a shield yet, so none bashes with one. `kick.test.cjs` runs both at players and NPCs.
+  The off hand is free (`hands(...).offhandFree` in items.ts, `offhandFreeOf`
+  for any character, `StaticVoidRoomSession.OffhandFree` in the client) with
+  the kit put away, or drawn with nothing in the off hand and its weapon not
+  held in both. The control kicks whatever the hands hold; a game that puts it
+  on the button that raises a shield asks this first. `setBlocking({blocking})` raises or lowers a drawn
   blocking item (refused with none; holstering lowers it), with no facing;
   `setGuard({blocking, ax, az})` does the same facing `ax, az` (send it again
   as the player turns). Without `meleeBlockArc` either changes the Bash
@@ -191,7 +206,8 @@ chunks loaded around the room's players.
 * The front-arc melee sweep, `swingIntent(sequence, ax, az, strafe)` (only
   for a game that exports `sweepHit`; without it `actionIntent` stays the
   swing). A drawn kit's weapon swings, else the loadout's equipment; with
-  `kitsOnly` only a drawn kit does, so a holstered player swings nothing.
+  `kitsOnly` only a drawn kit does, so a holstered player swings nothing but
+  their fists (below).
   Each committed swing (the instant one, or the end of a wind-up) launches
   exactly one crescent: a projectile row in `projectiles_in_my_room` with
   kind `crescent`, released where the attacker stands at chest height
@@ -219,7 +235,8 @@ chunks loaded around the room's players.
   crescent's origin blocks it as it did the sweep. The game's optional
   `sweep` export sets `{reach, arc, perCleave, maxArc, step, cooldownMicros, windupMicros, activeMicros}`
   (defaults 1.5 cells, 60°, 20°, 240°, 5°, 0.6 s, 0 s, 0 s); a weapon's own
-  `swing` timing (below) replaces the last three for it; `sweep.ts` holds the
+  `swing` timing (below) replaces the last three for it and its `reach` (0.5
+  to 8 cells) the first; `sweep.ts` holds the
   geometry (`step` is how finely the crescent's width is checked for
   walls). View `swings_in_my_room`: each player's latest swing (`seq`,
   `side` rl or lr, `arc`, `stop` the arc, `reason` empty while its crescent
@@ -242,7 +259,7 @@ chunks loaded around the room's players.
   to 1 s), and the recovery after it before the next wind-up may begin (0 to
   10 s). Put a weapon's weight in its wind-up and recovery and keep its cut
   short. Weapons swinging under one name (`equipment` or
-  `twoHandedEquipment`) must share one timing. One press, `windUp(sequence,
+  `twoHandedEquipment`) must share one timing and reach. One press, `windUp(sequence,
   ax, az, strafe)`, commits an attack: its wind-up shows at once and the
   strike lands by itself once it has run, on the room's attack clock, with
   the same crescent as `swingIntent`. Letting go early neither cancels nor
@@ -275,9 +292,28 @@ chunks loaded around the room's players.
   item data, so clients draw each cut over its weapon's short active time
   and time effects with it. `windup.test.cjs` runs it with
   `fixtures/block-rules.ts` plus per-weapon timings.
+* Two hands, players and NPCs alike. With a weapon in each (`dual`), attacks
+  take turns: the main hand cuts right to left, the off hand left to right,
+  and each attack goes against the side of the one before it. Each winds up,
+  reaches, cuts and recovers by its own weapon's item def, with its Pierce,
+  Cleave and Impact and its name in the attack and swing rows; a buffered press
+  is the other hand's. An attack called off is still that hand's turn, and a
+  pair just drawn goes on from the last cut made, whatever made it. A `dual`
+  weapon in the off hand alone cuts left to right. A shield or anything else in
+  the off hand swings nothing. `fixedSide` is for a single weapon.
+* Bare hands. A game's `fists` export, `{equipment, swing, reach?, pierce?,
+  cleave?, impact?}`, is what a melee press swings with nothing in hand: the
+  two take turns as a pair does, under the one name (no item's), which `sweepHit` gets
+  as the attacker's equipment. Without it bare hands swing nothing, as before.
+  They are for free hands that hold on to nothing: not in a mantle, a hang, a climb, a
+  ladder or on a ridable, and taking hold of one, or drawing a weapon, drops a
+  punch winding up. Punching leaves `handsFree` as it is. Fists do nothing
+  to a town's blocks and trees. An NPC with no weapon has them too: a camp's
+  unit fights with them as with any weapon, and for townsfolk see
+  `folk.shelters`. `fists.test.cjs` runs both with players and NPCs.
 * A character has skills (`skills.ts`): `sprint`, `acceleration` and `juke` (0
   to 10 each), `wallrun` and `feather` (seconds, 0 to 60 each), numbers in the
-  game's data and 0 wherever it gives none. The `skills` hook has the players',
+  game's data and 0 wherever it gives none. `kick` (a whole number, 0 to 16) is a point of Impact each on a kick. The `skills` hook has the players',
   and `skills` of a camp's or town's unit in the world pack has an NPC's, one
   set for a creature name wherever it is. The two mean the same and neither is
   given the other's. `wallrun.playerSeconds` and a unit's `wallrun`, from before
@@ -726,7 +762,7 @@ A game opts in by exporting item data from its `rules.ts` (see
 `fixtures/item-rules.ts`); without an `items` export the module has no items
 and nothing below runs. `items.ts` holds the checks; it never copies an item.
 
-* `items`: item id → `{slots?, hand?, dual?, equipment?, twoHandedEquipment?, pierce?, cleave?, impact?, block?, worth?, drawMicros?, stowMicros?}`.
+* `items`: item id → `{slots?, hand?, dual?, equipment?, twoHandedEquipment?, swing?, reach?, pierce?, cleave?, impact?, block?, worth?, drawMicros?, stowMicros?}`.
   `slots` are armour and accessory slots from `equipmentSlots` (a quiver goes
   in an ammo slot and is never held). `hand` is how it is held in a weapon kit:
   `one`, `versatile` (one hand, or two while the off hand is empty), `two` (the
@@ -779,7 +815,7 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   (`shootIntent`), loadout and equipment choices do nothing, and every
   player's `equipment` is `''`, also a player who resumes with a choice made
   before the game turned it on. Whatever can fight is then a drawn kit, so it
-  keeps the hands busy for mantling. Leave it out and loadouts work as before.
+  keeps the hands busy for mantling, or bare hands (`fists`). Leave it out and loadouts work as before.
   `kits.test.cjs` resumes such a legacy player.
 * Carried items follow their owner into any room they join. Worn items of a
   player who disconnects leave the room view (`scope` `away:HEX`) and come back
@@ -881,7 +917,7 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   While the off hand is taken (a drawn kit with something in it, or a main weapon
   held in both), usable items are dimmed and marked; a press is still sent, since
   the server has the last word, and its answer is said over the bar
-  (`Apply(StaticVoidUseAnswer)`, then the event `Refused`).
+  (`StaticVoidRoomSession.UseAnswered`, then the event `Refused`).
   While an item is used, the item itself is shown in the off hand, of the view
   model and of the character others see, moved by the rig's clip for its motion:
   the states `useDrink`, `useRead`, `useThrow` and `usePlace`, whose `active` is
@@ -898,6 +934,10 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   `StaticVoidUseSounds.Install(clips)` plays a game's clips for them: an item's own
   (`potion_ember.use`), else its cue's (`throw.use`, the item's `cue`), else its
   kind's, else nothing, once for each step seen here.
+  `StaticVoidTraps` lays each trap this player may know of as its item's art, flat on the ground and
+  small until the server's time reaches its `arms`. The quick bar lists this player's own conditions
+  over itself, bad ones first, each with its time left; a game's items JSON names them
+  (`"conditions": [{"id": "slowed", "name": "Slowed", "text": "walks at half speed", "bad": true}]`, `Conditions.cs`).
   `NODE_PATH="$STATIC_VOID_SDK_ROOT"
   node network/test-items-bridge.mjs OVERLAY` drives the emitted adapter through
   pick up, wield, draw, swap, drop, the other player's pick up and units on the ground and carried.
@@ -970,12 +1010,19 @@ An empty or missing list changes nothing in a game: no slots, no rows.
 * **Who.** Any Character, through the one `perform` (`{act: 'use', ...}` in `character.ts`): a player's
   client asks with `useIntent`, a camp's NPC with something in its quick slots by its own `ai` word.
   The checks are the same (`uses.ts`). Townsfolk don't ask yet.
+* **Whom it helps.** What is for `friends` reaches allies, the user where it is a burst or a nova,
+  and any player in the room who isn't a foe of the user (`maySupport` in `character.ts`: a faction at
+  war, a grudge or a town's anger makes one). A foe gets nothing of it, nor does an NPC that is no
+  ally. Nothing for `friends` may hurt (`harm`, `push`, `burning` and `poisoned` are refused there).
+  An NPC still picks only allies to help.
 * **A free off hand** (`hands` in `items.ts`, `offhandFree`), as the character stands: a two-handed
   weapon that is put away leaves it free, the same one drawn doesn't, nor does anything in the off
   hand of a drawn kit. Artifacts don't need one. A refusal costs nothing.
 * **One very item.** `useIntent` names the item (`item`) as well as the slot. Another one there,
   of the same kind too, is answered `changed`. One that is moved, swapped or dropped before
   the cast is over breaks the use: no charge of either is spent, and the other is neither used nor shown.
+* **When a charge is spent.** As the cast ends and it goes off, whomever it then reaches: a bolt for
+  friends that finds nobody to help costs one like a knife that misses.
 * **Charges** are one saved time for each item, `usable_charge.full`, when all of them are back;
   they come back one after another. It goes with the item wherever that goes, so leaving, coming back,
   another slot, another owner and a republish change nothing. An item is never used up itself.
@@ -991,10 +1038,18 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   `conditions_in_my_room`, `traps_in_my_room`. Which very item it was and in which slot only its own player is told.
   The adapter subscribes to each by itself and only for a client that asks (`onCharges` and so on), so
   a server without them costs a client nothing.
+* **In Unity** `StaticVoidRoomSession.SendUse(sequence, slot, itemId, aim)` asks, with the slot and item of
+  `StaticVoidQuickBar.Pressed`, and `ChargesChanged`, `UseAnswered`, `UsesChanged`, `ConditionsChanged` and
+  `TrapsChanged` are those five views. The quick bar, `StaticVoidTraps`, `StaticVoidUseSounds` and the characters listen by themselves; a game only sends.
 
 `node usables.test.cjs` plays it with two players and an NPC: every refusal, the swap during a cast,
 leaving and coming back, dropping and picking up, a republish, traps, and getting up once.
+`node towns-cooldowns.test.cjs` takes a half used potion and an artifact at rest through a town: sold to the fence,
+bought back by somebody else, over a republish, fallen with an NPC and fetched by the custodian. Only time fills them.
 `NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/test-usables-bridge.mjs OVERLAY` drives the emitted adapter.
+`bash tools/world/session.sh` (Mono and a C compiler; `check.sh` runs it too) runs the real `StaticVoidRoomSession`
+as a WebGL build compiles it: the exact item, slot and number a use asks for, another room's frames left
+alone, and everything gone and told again over a room change or a lost connection.
 
 ## Ownership and protocol
 
@@ -1401,7 +1456,8 @@ where you arrive. That guarantees a walking route from the entrance to the top.
 * Walking is floor-aware (`walk.ts climb`): inside a tower region the motion
   row's `y` is the walker's feet. It steps up or down at most 0.35 cubes
   between cells, needs `BODY` headroom, goes over an edge only as Edges (above) has it, and walks up a
-  ramp. Open terrain is walked exactly as before with `y` 0.
+  ramp from its foot; its sides are walls where the slope is higher than a step (`flanks`), and somebody
+  who is inside one all the same comes out on its slope (`reseat`). Open terrain is walked exactly as before with `y` 0.
   Cardinal steps still use the cell grid, where a tower block on any storey
   is a solid cell. The client draws the cubes (`StreamedWorld`), predicts the
   same climb with `StaticVoidWalk.Climb` over `StreamedWorld.Column`, and
@@ -2164,8 +2220,9 @@ whole number of health, for the game's `projectile` hook). That is a shot like a
 other, released with the same `shoot` intent by any character who holds such a
 thing, a player too, but it hurts nobody: it gives that much health back to the
 first friend it reaches who is hurt, up to what they came with, and passes by
-everybody else. A friend is somebody of the shooter's own faction, so a player who
-has none mends nobody. Healers are trained and paid for like soldiers, with a
+everybody else. A friend is somebody of the shooter's own faction, or any player who
+isn't a foe of theirs (`maySupport` in `character.ts`); a player without a faction
+mends other players and no NPC. A town's healer goes to its own people only. Healers are trained and paid for like soldiers, with a
 `share` and a place in the raid's cost, from the building named in `at`, and fight
 nobody. Anywhere inside the town they walk to whoever is hurt, each to somebody else
 where there are several; with nobody hurt they wait in the ground-floor room of that
@@ -2229,7 +2286,7 @@ one place each, paid for and learnt where the unit says.
 friend it mends then has a ward left on the floor by them for `seconds` (0.25 to 30);
 one that finds nobody hurt leaves none. The ward takes what would hurt its sender or a
 friend of theirs within `radius` cells of it (up to 6) with no wall between, whoever or
-whatever it is from, until it has taken `takes` in all, and is over then. Where several
+whatever it is from (but the sender's own blow at a player who is no ally), until it has taken `takes` in all, and is over then. Where several
 reach somebody, the oldest is used first. A blow it takes the whole of is `blocked`,
 as by a raised shield: no harm and no reaction. Of a bigger one the rest goes
 through. It moves with nobody, shelters none of the other side and does not protect the
@@ -2572,10 +2629,13 @@ and somebody in arms.
   leaves them there: from then on they are the fences' to sell, the very same rows. No two go for
   the same thing, and somebody else may be there first. What they find no way to they leave for a
   while, and what lies by an anvil is left for whoever it was made for. They fetch nothing more
-  while the fences have forty. With nothing to fetch they go about.
+  while the fences have forty. With nothing to fetch they go about. A stack of wood, or of anything
+  else the town has a use for (`stacks.ts`), counts as one piece: it goes into the town's stores like any
+  load, every unit of it once, and never to the fences, however much those have. What no
+  town here has a use for is left where it is.
 
 A fence and a custodian can have their job at an outpost too (`outposts.jobs`), and that
-custodian brings what lies out there in there. An item is worth something to any of them only
+custodian brings what lies out there in there. An item that is no stack is worth something to any of them only
 with a `price` (`items.ts`), in whole gold from 4. `trade.ts` says what a shop and a fence
 do with it: a shop asks all of it and buys nothing, a fence pays a quarter and asks three quarters.
 `keepers.ts` is what they do all day, `errands.ts` who fetches what, and `masters.ts` who
@@ -2662,6 +2722,9 @@ A pack turns this on with `folk`. Without it towns feed and train their people a
   take another, or keep off. When the turn has no looking left for a way they go a few steps off the foe, not on
   along the way they were on. They run (`sprint` in rules.ts), or walk at their fastest in a game without
   running; every other walk is at their usual `pace`. A job they were called to stays theirs. Somebody of another town who never goes after anybody, a worker out for wood, scares nobody.
+  In a game with `fists`, whoever is no fighter and has nothing in their hands punches a foe who is
+  right at them, but only while they stand: shut in, or by the guard they ran to with the foe still on them. They
+  never stop running to do it, and go after nobody. Without `shelters` or `flees` they punch and go on with their day.
 - `start` may name any resource, and a price may name any that a town can come by: gold,
   wood, food where some grows, and what it starts with. `food` caps are for packs without `folk`.
 - `places` on a unit says how many may hold that job for each such building.

@@ -187,6 +187,7 @@ namespace StaticVoid
             bound.BlocksChanged += BlocksChanged;
             bound.AttacksChanged += AttacksChanged;
             bound.RidablesChanged += RidablesChanged;
+            bound.UsesChanged += Apply;
             attackSeen.Clear();
             AttacksChanged(new StaticVoidAttackFrame { roomId = session.RoomId, rows = bound.Attacks, initial = true });
             blockSeq.Clear();
@@ -203,13 +204,14 @@ namespace StaticVoid
             ridden.Clear();
             RidablesChanged(new StaticVoidRidableFrame { roomId = session.RoomId, rows = session.Ridables });
             Apply(new StaticVoidRoomSnapshot { roomId = session.RoomId, players = session.Players, entities = session.Entities });
+            Apply(new StaticVoidUseFrame { roomId = session.RoomId, rows = session.Uses, initial = true });
         }
 
         void Unbind(StaticVoidRoomSession s)
         {
             s.StateChanged -= Apply; s.ItemsChanged -= ItemsChanged; s.HitsChanged -= HitsChanged;
             s.SwingsChanged -= SwingsChanged; s.BlocksChanged -= BlocksChanged; s.NpcsChanged -= NpcsChanged;
-            s.AttacksChanged -= AttacksChanged; s.RidablesChanged -= RidablesChanged;
+            s.AttacksChanged -= AttacksChanged; s.RidablesChanged -= RidablesChanged; s.UsesChanged -= Apply;
         }
 
         // A ridable's own hurt, like an NPC's, and the way it faces standing.
@@ -370,7 +372,9 @@ namespace StaticVoid
                 if (c != null) PlayReaction(c, h.state, (float)(h.duration / 1e6));
                 if ((h.cause == "bash" || h.cause == "kick") && !string.IsNullOrEmpty(h.by))
                 {
-                    var attacker = StaticVoidCharacters.Find(StaticVoidCharacters.Player, h.by);
+                    // by: a player's identity, or "npc:" and an NPC's key.
+                    bool npc = h.by.StartsWith("npc:", StringComparison.Ordinal);
+                    var attacker = StaticVoidCharacters.Find(npc ? StaticVoidCharacters.Npc : StaticVoidCharacters.Player, npc ? h.by.Substring(4) : h.by);
                     if (attacker != null) attacker.Play(attacker.Has(h.cause) ? h.cause : "attack");
                 }
             }
@@ -849,23 +853,23 @@ namespace StaticVoid
         }
 
         // The press shows in view at once, before the server's row arrives:
-        // drawn back toward the side the last confirmed attack said, for as
-        // long as the drawn weapon's wind-up runs (its swing timing, else the
-        // last confirmed wind-up). During a wind-up or a swing the press is
+        // drawn back toward the side after the last confirmed attack's, for as
+        // long as the wind-up of the weapon that cuts from there runs (its swing
+        // timing, else its last confirmed wind-up). During a wind-up or a swing the press is
         // buffered, and the server's row says when its wind-up begins, so
         // nothing is predicted then. Only on a server that sends attack rows.
         bool predicted;
-        float predictedAt, lastWindup = .2f, lastArc = 90;
-        bool nextRightToLeft = true;
+        float predictedAt;
+        readonly StaticVoidNextCut next = new StaticVoidNextCut();
         uint ownSeq;
-        string ownPhase, ownWeapon;
+        string ownPhase;
         const float PredictionTimeout = .6f;
         void WindUpSent(uint sequence)
         {
             if (arms == null || session == null || !session.AttacksSeen || arms.Swinging || arms.WindingUp) return;
-            float windup = lastWindup;
-            if (!string.IsNullOrEmpty(ownWeapon) && session.TryMeleeTiming(ownWeapon, out var t)) windup = t.WindupSeconds;
-            arms.WindUp(lastArc, nextRightToLeft, windup);
+            float windup = next.WindupSeconds;
+            if (next.Weapon.Length > 0 && session.TryMeleeTiming(next.Weapon, out var t)) windup = t.WindupSeconds;
+            arms.WindUp(next.Arc, next.RightToLeft, windup);
             predicted = true;
             predictedAt = Time.unscaledTime;
         }
@@ -889,15 +893,12 @@ namespace StaticVoid
                 if (a.target != "player" || a.who != session.Identity) continue;
                 bool same = a.seq == ownSeq;
                 if (same && a.phase == ownPhase) continue;
+                if (same && a.phase == "cancel" && a.side != "shot" && (ownPhase == "windup" || ownPhase == "release")) next.Dropped();
                 ownSeq = a.seq; ownPhase = a.phase;
-                if (a.arc > 0) lastArc = (float)a.arc;
-                if (a.windup > 0) lastWindup = (float)(a.windup / 1e6);
-                if (!string.IsNullOrEmpty(a.weapon)) ownWeapon = a.weapon;
                 if (a.phase == "windup" || a.phase == "release")
                 {
                     bool rightToLeft = a.side != "lr";
-                    // The swing after this one goes the other way.
-                    nextRightToLeft = !rightToLeft;
+                    if (a.side != "shot") next.Saw(a.side, a.weapon, (float)a.arc, (float)(a.windup / 1e6));
                     if (same) arms.WindUpSide(rightToLeft);
                     else if (predicted && a.delay <= 0)
                     {

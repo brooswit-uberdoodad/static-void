@@ -12,8 +12,12 @@
 //      dropped, picked up, moved, another of its kind, leaving, coming back, and the
 //      module published anew over what it saved;
 //   5. artifacts act by themselves with both hands full, once, and not at once anew;
-//   6. an NPC's AI uses what it was sent out with, and doesn't leave it behind;
-//   7. what a game may not have is refused, and a game without any is as before.
+//   6. nobody punches or kicks in the middle of a use, or while putting something away
+//      or bringing it out: a player and an NPC alike, and either goes ahead after it;
+//   7. what helps reaches another player who isn't a foe, and an ally, but no foe and no
+//      NPC that is neither, whoever uses it; a charge is spent either way;
+//   8. an NPC's AI uses what it was sent out with, and doesn't leave it behind;
+//   9. what a game may not have is refused, and a game without any is as before.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/usables.test.cjs
 'use strict'
 const assert=require('node:assert/strict')
@@ -24,6 +28,11 @@ const ts=require('typescript')
 
 const world=__dirname, out=fs.mkdtempSync(path.join(os.tmpdir(),'usables-'))
 const list=JSON.parse(fs.readFileSync(path.join(world,'fixtures/usables.json'),'utf8')).items
+const helps={charges:4,every:10,cast:0.4,recover:0.3}
+list.push({id:'kind_dart',kind:'scroll',...helps,ai:'friend',form:{kind:'bolt',who:'friends',speed:20,range:12},does:[{do:'mend',n:2},{do:'has',is:'steadfast',seconds:4}]},
+  {id:'gathering',kind:'scroll',...helps,form:{kind:'nova',who:'friends',radius:3},does:[{do:'mend',n:1}]},
+  {id:'kind_flask',kind:'throwable',...helps,form:{kind:'lob',who:'friends',speed:12,range:12,gravity:12},does:[{do:'burst',radius:2,then:[{do:'mend',n:1}]}]},
+  {id:'kind_rune',kind:'device',...helps,form:{kind:'trap',who:'friends',arm:0.5,seconds:60,reach:1},does:[{do:'mend',n:1}]})
 let fixture=fs.readFileSync(path.join(world,'fixtures/block-rules.ts'),'utf8')
 const edit=(from,to)=>{ assert.ok(fixture.includes(from),from); fixture=fixture.replace(from,to) }
 edit("['head', 'chest', 'hands', 'feet', 'ammo']","['head', 'chest', 'hands', 'feet', 'amulet', 'ringLeft', 'ringRight', 'ammo']")
@@ -33,6 +42,7 @@ edit("pierce?:number, cleave?:number}>","pierce?:number, cleave?:number, magic?:
 const lying=[...list,{id:'pike'},{id:'staff'},{id:'glaive'}].flatMap((e,i)=>[0,1].map(n=>({item:e.id,x:1,z:5+n})))
 edit("{item:'bow', x:1, z:3}]","{item:'bow', x:1, z:3}, "+JSON.stringify(lying).slice(1))
 edit('export const kitsOnly = true;','export const kitsOnly = true;\nexport const sprint = {speed:6, recoveryMicros:350_000n};')
+fixture+=`\nexport const fists = {equipment:'fists', swing:{windupMicros:150_000n, activeMicros:100_000n, recoveryMicros:250_000n}};\nexport const bash = {kick:{reach:2.5}};\n`
 fs.writeFileSync(path.join(out,'rules.ts'),fixture)
 // Two camps far off, foes of each other, with a fighter each: one has a potion and a dart to use.
 const pack=JSON.parse(fs.readFileSync(path.join(world,'fixtures/tower-world.json'),'utf8'))
@@ -67,7 +77,7 @@ function tick(camps=false) {
   clock+=TICK_MICROS; stamp()
   const go=(name,reducer)=>{ const row=db[name].roomId.find('alpha'); if (row) reducer(timer(clock),{clock:row}) }
   if (camps) go('campClock',api.campTurn)
-  go('attackClock',api.attackTurn); go('shotClock',api.shotTurn)
+  go('attackClock',api.attackTurn); go('shotClock',api.shotTurn); go('gearClock',api.gearTurn)
   if (clock%100_000n<TICK_MICROS) for (const c of [...db.effectClock.iter()]) api.effectTurn(timer(clock),{clock:c})
 }
 const wait=(micros,camps)=>{ for (let t=0n; t<micros; t+=TICK_MICROS) tick(camps) }
@@ -262,7 +272,66 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
   notes.push('artifacts act with both hands full, once')
 }
 
-// 6. An NPC's AI, and what it leaves.
+// 6. Fists and feet wait for a use, and for hands that are busy with what they hold.
+{
+  later(100n*S); api.setDrawn(tabs.A,{drawn:false}); wait(S); B.set({x:-9,z:9}); E.set({x:-9,z:-9}); const at={x:start.x+1.5,z:start.z}, mid=()=>api.inside.sceneOf(timer(clock),'alpha')
+  const kicked=()=>db.hitState.key.find(T.key)?.cause==='kick', cuts=c=>db.attack.key.find(c.key)
+  const does={
+    A:{kick:()=>api.bashIntent(tabs.A,{sequence:A.me().actionSeq+1,ax:1000,az:0}),punch:()=>api.windUp(tabs.A,{sequence:A.me().actionSeq+1,ax:1000,az:0,strafe:0})},
+    E:Object.fromEntries([['kick',{act:'bash'}],['punch',{act:'swing',press:true}]].map(([k,i])=>[k,()=>api.inside.perform(timer(clock),api.inside.characterOf(timer(clock),E.key),{...i,ax:1000,az:0},mid())]))}
+  const sword=itemAt(E.key,'kit0.mainHand'), {equipment}=E.body(); db.item.id.delete(sword.id); db.npcBody.key.update({...E.body(),equipment:''}); wait(S)
+  if (itemAt(A.owner,'quick:0')?.def!=='healing_draught') A.move([...db.item.iter()].find(i=>i.owner===A.owner&&i.def==='healing_draught').id,'quick:0')
+  for (const [name,c] of [['A',A],['E',E]]) {
+    const idle=name==='A'?E:A, {kick,punch}=does[name]
+    const set=()=>{ later(60n*S); wait(S); idle.set({x:-9,z:-9}); T.set(at); c.set(start,10) }
+    set(); assert.equal(c.use(0),''); wait(200_000n); const row=JSON.stringify(cuts(c),(_,v)=>String(v))
+    kick(); punch(); assert.equal(kicked(),false,name+': no kick in the middle of it'); assert.equal(JSON.stringify(cuts(c),(_,v)=>String(v)),row,'nor a punch, now or put by for later')
+    wait(S); assert.deepEqual([seen(c).phase,c.health(),T.health()],['use',12,20],'and it is not broken by asking')
+    kick(); assert.equal(kicked(),true,name+': a kick after it'); set(); punch(); assert.deepEqual([cuts(c).weapon,cuts(c).side],['fists','rl']); wait(S); assert.equal(T.health(),19)
+    set(); punch(); assert.equal(cuts(c).side,'lr'); wait(600_000n); assert.equal(c.use(0),''); wait(1_200_000n); T.set(at); punch(); assert.equal(cuts(c).side,'rl','a use between two punches takes neither turn')
+  }
+  // What takes a while to put away: neither a hand nor a foot until it is.
+  later(60n*S); E.set({x:-9,z:-9}); const glaive=A.take('glaive','kit0.mainHand'); wait(S); api.setDrawn(tabs.A,{drawn:true}); wait(S); T.set(at); A.set(start)
+  api.setDrawn(tabs.A,{drawn:false}); wait(300_000n)
+  does.A.kick(); does.A.punch(); assert.equal(kicked(),false,'still putting it away'); assert.notEqual(cuts(A)?.phase,'release')
+  wait(400_000n); does.A.punch(); assert.equal(cuts(A).weapon,'fists'); T.set(at); A.set(start); does.A.kick(); assert.equal(kicked(),true,'away, it is no hindrance')
+  api.dropItem(tabs.A,{itemId:glaive}); db.item.insert(sword); db.npcBody.key.update({...E.body(),equipment}); notes.push('no punch or kick in the middle of a use or a change of gear')
+}
+
+// 7. Whom it helps. Two players without a faction are no foes of each other; one of the tide, at
+// war with the ember, is a foe of a player of the ember's.
+{
+  later(100n*S); clear(); for (const s of ['quick:0','quick:1','quick:2','quick:3']) { const it=itemAt(A.owner,s); if (it) api.dropItem(tabs.A,{itemId:it.id}) }
+  api.setDrawn(tabs.A,{drawn:false}); wait(S); T.set({x:9,z:-9}); E.set({x:-9,z:-9}); B.set({x:-9,z:9})
+  const has=['kind_dart','gathering','kind_flask','kind_rune'].map((def,i)=>A.take(def,'quick:'+i)), side=(c,faction)=>{ db.allegiance.key.delete(c.key); if (faction) db.allegiance.insert({key:c.key,roomId:'alpha',faction}) }
+  /** A uses each at somebody hurt four cells east, or two for the nova, and what health that leaves them with; every use costs a charge. */
+  const by=(c,...sides)=>{ side(A,sides[0]??''); if (c===B) side(B,sides[1]??''); return has.map((item,slot)=>{
+    later(60n*S); A.set(start,10); c.set({x:start.x+(slot===1?2:4),z:start.z},10); db.condition.id.delete(c.key+' steadfast'); wait(TICK_MICROS)
+    assert.equal(A.use(slot),''); wait(500_000n); assert.equal(A.charges(item),3,'spent as it goes off, whoever is there')
+    if (slot===3) { A.set({x:-8,z:8},20); wait(S); c.set(start,10) }
+    wait(1_500_000n); if (!slot) assert.deepEqual(conditions(c),c.health()>10?['steadfast']:[],'and the rest of it with it')
+    if (slot===1) assert.equal(A.health(),11,'the user of a nova too'); if (slot===3) for (const t of [...db.trap.iter()]) db.trap.id.delete(t.id)
+    clear(); return c.health() }) }
+  assert.deepEqual(by(B),[12,11,11,11],'another player, without a faction')
+  assert.deepEqual(by(B,'ember'),[12,11,11,11],'one of a faction helps one of none'); assert.deepEqual(by(B,'ember','ember'),[12,11,11,11],'an ally')
+  assert.deepEqual(by(B,'ember','tide'),[10,10,10,10],'a foe has nothing of it, player or not'); assert.deepEqual(by(T,'ember'),[10,10,10,10],'nor a fighter of theirs')
+  assert.deepEqual(by(T),[10,10,10,10],'nor an NPC that is nobody\'s friend'); assert.deepEqual(by(E,'ember'),[12,11,11,11],'but one of your own does')
+  T.set({x:9,z:-9}); E.set({x:-9,z:-9})
+  // Past a foe in the way, to the one behind them.
+  side(A,'ember'); later(60n*S); A.set(start); T.set({x:start.x+2,z:start.z},10); side(B,''); B.set({x:start.x+4,z:start.z},10); assert.equal(A.use(0),''); wait(2n*S); assert.deepEqual([T.health(),B.health()],[10,12]); T.set({x:9,z:-9})
+  // Nobody at all there: it costs a charge like a knife that misses.
+  later(60n*S); A.set(start); B.set({x:-9,z:9}); assert.equal(A.use(0),''); wait(2n*S); assert.deepEqual([A.charges(has[0]),shots().length],[3,0])
+  // An NPC's is no other: a player it has no quarrel with, and not one at war with it. Its AI goes to nobody but its own.
+  const its=spare('kind_dart'); E.move(its,'quick:2')
+  for (const [faction,health] of [['',12],['tide',10]]) { later(60n*S); A.set({x:-9,z:9}); side(B,faction); E.set(start); B.set({x:start.x+4,z:start.z},10); assert.equal(E.use(2),''); wait(2n*S); assert.deepEqual([B.health(),E.charges(its)],[health,3]) }
+  side(A,''); side(B,''); later(60n*S); E.set(start); B.set({x:start.x+4,z:start.z},10); const wish=()=>{ for (let i=0; i<40; i++) tick(true); return E.charges(its) }; assert.equal(wish(),4,'it sets out to help its own only')
+  side(B,'ember'); E.set(start); B.set({x:start.x+4,z:start.z},10); assert.equal(wish(),3)
+  // What hurts is as before: a bolt for foes goes past a player there is no quarrel with.
+  side(A,''); side(B,''); E.set({x:-9,z:-9}); api.dropItem(tabs.A,{itemId:has[0]}); wait(S); const dart=A.take('ember_dart','quick:0'); later(60n*S); A.set(start); B.set({x:start.x+4,z:start.z}); assert.equal(A.use(0),''); wait(2n*S); assert.deepEqual([B.health(),A.charges(dart),conditions(B)],[20,3,[]])
+  db.item.id.delete(its); clear(); notes.push('what helps reaches players who are no foes')
+}
+
+// 8. An NPC's AI, and what it leaves.
 {
   later(100n*S); B.set({x:-9,z:9}); T.set({x:9,z:-9}); E.set({x:-8,z:2},6); const mine=itemAt(E.key,'quick:0').id, had=E.charges(mine)
   for (let i=0; i<40&&E.health()<8; i++) tick(true)
@@ -273,12 +342,13 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
   notes.push('an NPC drinks when hurt, and leaves none of that')
 }
 
-// 7. What a game may not have.
+// 9. What a game may not have.
 {
   const armour=rules.equipmentSlots, one=id=>JSON.parse(JSON.stringify(list.find(e=>e.id===id))), bad=(id,change,why)=>{ const e=one(id); change(e); assert.throws(()=>checkUsables([e],armour),why) }
   assert.equal(checkUsables(list,armour).size,list.length); assert.equal(checkUsables([],armour).size,0)
   bad('healing_draught',e=>{e.charges=0},/charges/); bad('healing_draught',e=>{e.does[0].n=9},/mend\.n/); bad('ember_dart',e=>{delete e.form.speed},/./); bad('ember_dart',e=>{e.form.kind='blink'},/blink/)
   bad('phoenix_feather',e=>{e.slots=['nose']},/./); bad('ember_dart',e=>{e.does.push({do:'raise'})},/raise/); assert.deepEqual(missing(one('ember_dart')),[])
+  for (const p of [{do:'harm',n:1},{do:'push',n:1},{do:'has',is:'burning',seconds:2}]) { bad('kind_dart',e=>{e.does.push(p)},/not for friends/); bad('kind_flask',e=>{e.does[0].then.push(p)},/not for friends/) }
   assert.throws(()=>checkUsables([list[0],list[0]],armour),/twice/)
   // What it costs in a shop is the item's own price (trade.ts), as with any other.
   { const id='healing_draught', made=price=>withUsables({[id]:{worth:2}},checkUsables([{...one(id),...price}],armour))[id]

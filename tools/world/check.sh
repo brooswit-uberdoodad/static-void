@@ -115,6 +115,10 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/projectile.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/block.test.cjs
 # Telegraphed melee: one press, per-weapon timing, buffering, held repeats, cancels, sides, the creature's tell.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/windup.test.cjs
+# Two weapons take turns, each by its own timing and reach; bare hands punch: players and NPCs alike, as both of two clients see it.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/fists.test.cjs
+# A kick is every character's: force before harm, further by the kick skill, whom it meets, a free off hand.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/kick.test.cjs
 # Players and NPCs as characters: the same intents walk, swing, shoot and hurt alike, a faction works on either.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/character.test.cjs
 # The room's creature as a character: hit, knocked back and countering through the same code.
@@ -206,10 +210,16 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/QuickSlotsCheck.exe" \
   tools/world/QuickSlotsCheck.cs "$rt/QuickSlots.cs"
 "$data/MonoBleedingEdge/bin/mono" "$out/QuickSlotsCheck.exe"
+# What is on a player: bad first, over on time by the server's clock, and only their own.
+"$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/ConditionsCheck.exe" \
+  tools/world/ConditionsCheck.cs "$rt/Conditions.cs" "$rt/QuickSlots.cs" "$rt/StaticVoidSessionContracts.cs"
+"$data/MonoBleedingEdge/bin/mono" "$out/ConditionsCheck.exe"
 # Items as heard: one sound per use begun, made, broken off or set off, whoever uses it, and nothing replayed.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/UseEventsCheck.exe" \
   tools/world/UseEventsCheck.cs "$rt/UseEvents.cs" "$rt/QuickSlots.cs" "$rt/CombatEvents.cs" "$rt/StaticVoidSessionContracts.cs"
 "$data/MonoBleedingEdge/bin/mono" "$out/UseEventsCheck.exe"
+# The room session itself: what a use asks the page, and which frames of usable items it takes, over room changes and lost connections.
+bash tools/world/session.sh
 # The off hand while an item is used: up, the moment of use, and back.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/UseMotionCheck.exe" \
   tools/world/UseMotionCheck.cs "$rt/UseMotion.cs"

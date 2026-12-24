@@ -163,9 +163,10 @@ export const putsDown = (s: State) => s === 'knockdown';
 // shield bash; otherwise, with both feet on the ground, a forward kick. Neither
 // deals damage by default: its Impact alone makes a shield bash at least a
 // flinch and a kick at least a stagger, which throws the target a cell back. A
+// character's kick skill (skills.ts) adds to its kick's. A
 // game may change the numbers (rules.ts bash).
 export type BashMove = {
-  // Impact added to the attack's own (a shield bash adds the shield's).
+  // Impact added to the attack's own (a shield bash adds the shield's, a kick the kicker's skill).
   impact?: number,
   // Health taken off the target.
   damage?: number,
@@ -175,12 +176,16 @@ export type BashMove = {
   arc?: number,
   // Recovery after it, landed or not.
   cooldownMicros?: bigint,
+  // Whom it meets. true: the nearest character a swing would count (sweepHit,
+  // asked with 'shield' or 'kick'), never a friend, with nothing solid between.
+  // false: the room's creature alone, whatever stands between.
+  foes?: boolean,
 };
 export type BashKind = 'shield' | 'kick';
 export type Bash = Record<BashKind, Required<BashMove>>;
 export const defaultBash: Bash = {
-  shield: {impact: 1, damage: 0, reach: 1.5, arc: 60, cooldownMicros: 600_000n},
-  kick:   {impact: 2, damage: 0, reach: 1.5, arc: 45, cooldownMicros: 700_000n},
+  shield: {impact: 1, damage: 0, reach: 1.5, arc: 60, cooldownMicros: 600_000n, foes: false},
+  kick:   {impact: 2, damage: 0, reach: 1.5, arc: 45, cooldownMicros: 700_000n, foes: true},
 };
 export const maxImpact = 16;
 
@@ -222,6 +227,7 @@ export function checkBash(b: Partial<Record<BashKind, BashMove>> | undefined): B
     if (!Number.isFinite(m.reach) || m.reach <= 0 || m.reach > 4) throw bad('reach must be above 0 and at most 4 cells');
     if (!Number.isFinite(m.arc) || m.arc <= 0 || m.arc > 180) throw bad('arc must be above 0 and at most 180 degrees');
     if (typeof m.cooldownMicros !== 'bigint' || m.cooldownMicros < 0n) throw bad('cooldownMicros must be a bigint, 0 or more');
+    if (typeof m.foes !== 'boolean') throw bad('foes must be true or false');
   }
   return out;
 }

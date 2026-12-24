@@ -18,6 +18,13 @@ partial class Dispatch
     [DllImport("libbridge.so")] static extern int shot_x();
     [DllImport("libbridge.so")] static extern int shot_y();
     [DllImport("libbridge.so")] static extern int shot_z();
+    [DllImport("libbridge.so")] static extern int use_count();
+    [DllImport("libbridge.so")] static extern uint use_sequence();
+    [DllImport("libbridge.so")] static extern int use_slot();
+    [DllImport("libbridge.so")] static extern int use_is(string text);
+    [DllImport("libbridge.so")] static extern int use_x();
+    [DllImport("libbridge.so")] static extern int use_y();
+    [DllImport("libbridge.so")] static extern int use_z();
     [DllImport("libbridge.so")] static extern int bash_count();
     [DllImport("libbridge.so")] static extern uint bash_sequence();
     [DllImport("libbridge.so")] static extern int bash_x();
@@ -162,6 +169,13 @@ partial class Dispatch
             Check(uri+" ignores another room's shots", session.Shots.Length == 0);
             session.ApplyShots(new StaticVoidShotFrame { roomId = session.roomId, rows = new[] { new StaticVoidShotState { id = "1" } } });
             Check(uri+" keeps the room's shots", session.Shots.Length == 1);
+            // A quick slot's item goes out by its own id, with an aim like a shot's.
+            int usesBefore = use_count();
+            session.SendUse(17, 2, "i#5", new Vector3(0, .5f, -2));
+            Check(uri+" uses the item in a quick slot", use_count()-usesBefore == 1 && use_sequence() == 17 && use_slot() == 2 && use_is("i#5") == 1 &&
+                use_x() == 0 && use_y() == 250000 && use_z() == -1000000, "uses="+(use_count()-usesBefore)+" aim="+use_x()+","+use_y()+","+use_z());
+            session.SendUse(18, 2, "", Vector3.forward);
+            Check(uri+" uses nothing from an empty slot", use_count()-usesBefore == 1);
             // A bash goes out flat, its facing scaled so the longer axis is 1000000;
             // with no facing it still goes (anything in reach counts).
             int bashesBefore = bash_count();
