@@ -862,8 +862,9 @@ const usableCharge = table({name:'usable_charge', public:false}, {id:t.string().
 const wornSince = table({name:'worn_since', public:false}, {item:t.u64().primaryKey(), at:t.u64()});
 // What a player's artifacts change of how they move (walk.ts Ways), by name with a space between: for their own client.
 const wornWays = table({name:'worn_ways', public:false}, {key:t.string().primaryKey(), given:t.string()});
-// Which way somebody looked as they last used what takes its user that way (usables.ts heads).
-const looked = table({name:'looked', public:false}, {key:t.string().primaryKey(), roomId:t.string(), ax:t.i32(), az:t.i32()});
+// Which way somebody looked as they used what takes its user that way (usables.ts heads), for each thing that use left to be done later:
+// what waits, a shot or a zone, a trap, a field, an oil. By which of these it is and its id; it goes with it (uses.ts drops).
+const heading = table({name:'heading', public:false}, {id:t.string().primaryKey(), ax:t.i32(), az:t.i32()});
 // What waits on somebody (effects.ts after, fell, anchor): the part of that item, by its place
 // among all its parts, for when `at` comes, or for when they go down before that.
 const waiting = table({name:'waiting', public:false}, {id:t.u64().primaryKey().autoInc(), roomId:t.string(), key:t.string(), by:t.string(), faction:t.string(), sparing:t.bool(),
@@ -891,7 +892,7 @@ const thrownItem = table({name:'thrown_item', public:false}, {id:t.u64().primary
 const lastUse = table({name:'last_use', public:false}, {identity:t.identity().primaryKey(), at:t.u64(), sequence:t.u32(), answer:t.string()});
 // One clock while there is any condition, veil, trap or field (effectTurn).
 const effectClock = table({name:'effect_clock', public:false}, {scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt()});
-const db = schema({stack,dealing,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,roomNatural,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,townSpare,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum,gear,gearClock,casting,used,spark,trap,condition,usableCharge,wornSince,wornWays,looked,lastUse,effectClock,waiting,coat,coatedShot,trail,sparkUser,field,volley,thrownItem});
+const db = schema({stack,dealing,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,roomNatural,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,townSpare,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum,gear,gearClock,casting,used,spark,trap,condition,usableCharge,wornSince,wornWays,heading,lastUse,effectClock,waiting,coat,coatedShot,trail,sparkUser,field,volley,thrownItem});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.
@@ -1574,7 +1575,7 @@ function clearPlaytest(ctx:Context) {
   clearShots(ctx, PLAYTEST);
   clearCamps(ctx, PLAYTEST);
   for (const i of [...ctx.db.item.iter()]) if (i.roomId===PLAYTEST) unmake(ctx, i.id);
-  for (const name of ['casting', 'looked', 'used', 'trap', 'waiting', 'field', 'riding', 'aiming', 'loading', 'gear', 'gearClock', 'ridable', 'chunk', 'lastTile', 'entity', 'entityBody', 'entityClock', 'reaction', 'room', 'roomSeed', 'roomNatural', 'issued', 'stack', 'stance',
+  for (const name of ['casting', 'used', 'trap', 'waiting', 'field', 'riding', 'aiming', 'loading', 'gear', 'gearClock', 'ridable', 'chunk', 'lastTile', 'entity', 'entityBody', 'entityClock', 'reaction', 'room', 'roomSeed', 'roomNatural', 'issued', 'stack', 'stance',
     'npcBody', 'allegiance', 'campUnit', 'strike', 'attack', 'attackClock', 'hitState', 'hitForce', 'vista', 'farLand', 'farClock',
     'farNext', 'folk', 'route', 'watched', 'burden', 'hiring', 'station', 'minding', 'posted', 'playtestClock', 'sprint', 'wallrun', 'walljump', 'wallride', 'feather', 'rush', 'momentum', 'toppled',
     'dealing', 'craft', 'facility', 'career', 'townNeed', 'townSpare'] as const) {
@@ -4533,11 +4534,11 @@ const use = uses(catalog, armour, {characterOf, targetOf, saveHealth, wholeOf, d
   from:(c, world, aim) => muzzle(c.body!, aim, world, upTo(c)),
   aimAt,
   arrivals:(ctx, roomId) => [origin, ...repute ? inRoom(ctx, roomId).flatMap(p => arrival(ctx, roomId, p.identity) ?? []) : []],
-  lay(ctx, by, roomId, def, part, at) {
+  lay(ctx, by, roomId, part, at) {
     const from = {roomId, owner:ownerIn(ctx, by)}, floor = settle(at, arrowWorld(ctx, roomId).solid);
     const what = {id:0n, kind:part.look ?? lyingLooks[part.do as keyof typeof lyingLooks], radius:part.radius!, lasts:microsOf(part.seconds!)};
-    if (part.do === 'zone') ctx.db.spark.insert({id:leaveBehind(ctx, from, by, {...what, damage:0, every:microsOf(part.every!)}, floor), def});
-    else if (part.do === 'halo') ctx.db.ward.insert({...what, id:layDown(ctx, from, by, what, floor), takes:part.takes!, up:true});
+    if (part.do === 'zone') return leaveBehind(ctx, from, by, {...what, damage:0, every:microsOf(part.every!)}, floor);
+    if (part.do === 'halo') ctx.db.ward.insert({...what, id:layDown(ctx, from, by, what, floor), takes:part.takes!, up:true});
     else omenAt(ctx, from, by, {...what, up:true}, floor);
   },
   veil(ctx, by, c, part) {
@@ -4867,11 +4868,10 @@ const sparkKind:ShotKind = {
     const {roomId} = shot, v = {x:shot.vx, y:shot.vy, z:shot.vz};
     const spark = use.flying(ctx, shot.id, roomId, sideOf(ctx, shot), world, new Set(f.struck.split(' ')), targetName);
     if (!spark) return undefined;
-    const {def} = ctx.db.spark.id.find(shot.id)!;
     let gone = false;
     const resolve = ({key, t}:Contact):Resolution => {
       const c = targetNamed(ctx, roomId, key);
-      const how = c?.health && spark.foes ? turned(ctx, shot, f, c, t, id => { gone = true; ctx.db.spark.insert({id, def});
+      const how = c?.health && spark.foes ? turned(ctx, shot, f, c, t, id => { gone = true; use.turnsBack(ctx, shot.id, id);
         const thrown = ctx.db.volley.id.find(shot.id); if (thrown) ctx.db.volley.insert({...thrown, id}); }) : '';
       if (how) return 'stopped';
       if (c?.health) spark.meets(c.key, {x:c.x - v.x, y:shotAt(shot, v, shot.gravity, t).y, z:c.z - v.z});
@@ -4880,7 +4880,7 @@ const sparkKind:ShotKind = {
     return {shape:pointShape(shot, world, spark.targets.map(target=>({...target, key:targetName(target.key)}))), resolve,
       stopped:({at, stuck}) => { if (gone) return; const s = seconds(at); spark.ends(stuck ? burstPoint(shot, v, shot.gravity, s, world.solid) : shotAt(shot, v, shot.gravity, s)); }};
   },
-  forget:(ctx, id) => { ctx.db.spark.id.delete(id); ctx.db.sparkUser.id.delete(id); ctx.db.volley.id.delete(id); ctx.db.thrownItem.id.delete(id); }
+  forget:(ctx, id) => { use.forgets(ctx, id); ctx.db.sparkUser.id.delete(id); ctx.db.volley.id.delete(id); ctx.db.thrownItem.id.delete(id); }
 };
 
 // What a shot left where it stopped (projectile.ts kind), by its left row. It

@@ -1246,11 +1246,10 @@
    "given string()"
   ]
  },
- "looked": {
-  "options": "{name:\"looked\",public:false}",
+ "heading": {
+  "options": "{name:\"heading\",public:false}",
   "columns": [
-   "key string().primaryKey()",
-   "roomId string()",
+   "id string().primaryKey()",
    "ax i32()",
    "az i32()"
   ]

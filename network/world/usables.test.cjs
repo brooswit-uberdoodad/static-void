@@ -126,10 +126,14 @@ edit("pierce?:number, cleave?:number}>","pierce?:number, cleave?:number, magic?:
 // Two of each on the ground, for two players; what is only for one part of this is laid there then (spare).
 // Being somewhere else at once, and leaps.
 const onSelf=does=>({kind:'scroll',...helps,form:{kind:'self'},does}), boltTo=(who,does)=>({kind:'scroll',...helps,form:{kind:'bolt',who,speed:20,range:12},does})
+const ahead=n=>({do:'user',then:[{do:'blink',n}]})
 const places=[{id:'side_step',...onSelf([{do:'blink',n:6}])},{id:'long_step',...onSelf([{do:'blink',n:12}])},{id:'late_step',...onSelf([{do:'after',seconds:1,then:[{do:'blink',n:6}]}])},{id:'home_rum',...onSelf([{do:'anchor',seconds:4}])},{id:'bottled_door',...onSelf([{do:'blink',n:6},{do:'anchor',seconds:2}])},
   {id:'wild_goose',...onSelf([{do:'scatter',n:6}])},{id:'send_off',...boltTo('foes',[{do:'scatter',n:5}])},{id:'loop_dart',...boltTo('foes',[{do:'anchor',seconds:2}])},{id:'trade_dart',...boltTo('foes',[{do:'swap'}])},{id:'mirror_dart',...boltTo('friends',[{do:'swap'}])},
   {id:'summon_dart',...boltTo('foes',[{do:'fetch'}])},{id:'rescue_dart',...boltTo('friends',[{do:'fetch'}])},{id:'dash_scroll',...onSelf([{do:'leap',up:2,out:13}])},{id:'updraft',...onSelf([{do:'leap',up:8,out:0}])},{id:'toss_up',...boltTo('foes',[{do:'leap',up:6,out:5}])},
-  {id:'parting_gale',kind:'scroll',...helps,form:{kind:'nova',who:'foes',radius:3},does:[{do:'harm',n:1},{do:'user',then:[{do:'leap',up:4,out:-8}]}]},{id:'scatter_ring',...ring,on:'struck',cooldown:5,does:[{do:'scatter',n:6}]},{id:'flee_step',ai:'hurt',...onSelf([{do:'blink',n:6}])},{id:'close_step',ai:'foe',...onSelf([{do:'blink',n:3}])}]
+  {id:'parting_gale',kind:'scroll',...helps,form:{kind:'nova',who:'foes',radius:3},does:[{do:'harm',n:1},{do:'user',then:[{do:'leap',up:4,out:-8}]}]},{id:'scatter_ring',...ring,on:'struck',cooldown:5,does:[{do:'scatter',n:6}]},{id:'flee_step',ai:'hurt',...onSelf([{do:'blink',n:6}])},{id:'close_step',ai:'foe',...onSelf([{do:'blink',n:3}])},
+  {id:'swift_sip',...onSelf([{do:'has',is:'swift',seconds:1}])},{id:'slow_way',...boltTo('foes',[ahead(3)]),form:{kind:'bolt',who:'foes',speed:4,range:12}},{id:'late_way',...boltTo('foes',[{do:'user',then:[{do:'after',seconds:1.5,then:[{do:'blink',n:3}]}]}])},
+  {id:'last_way',...boltTo('foes',[{do:'fell',seconds:20,then:[ahead(3)]}])},{id:'trap_way',kind:'device',...helps,form:{kind:'trap',who:'foes',arm:0.5,seconds:60,reach:1},does:[ahead(3)]},{id:'spot_way',kind:'scroll',...helps,form:{kind:'spot',who:'foes',range:8,radius:2,delay:2},does:[ahead(3)]},
+  {id:'zone_way',...boltTo('foes',[{do:'zone',radius:2,seconds:2.5,every:2,then:[ahead(3)]}])},{id:'oil_way',kind:'potion',...helps,form:{kind:'coat',who:'foes',hits:2},does:[ahead(4)]}]
 list.push(...places)
 const laterOn=[...places.map(e=>e.id),'pitch_jar','hush_sigil','gloam_draught','far_eye','tangle_net','ash_end','root_band','cinder_ring',...nested.map(e=>e.id),...words.map(e=>e.id),...fields.map(e=>e.id),...answers.map(e=>e.id),...worn.map(e=>e.id)]
 const lying=[...list.filter(e=>!laterOn.includes(e.id)),{id:'pike'},{id:'staff'},{id:'glaive'}].flatMap((e,i)=>[0,1].map(n=>({item:e.id,x:1,z:5+n})))
@@ -591,6 +595,11 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
     well(); swing(); assert.deepEqual([conditions(T),coat()],[['slowed'],undefined],'the last of it'); well(); swing(); assert.deepEqual(conditions(T),[])
     // Again before it is gone: as new. And another's hands have no use of it.
     set(); assert.equal(c.use(3),''); wait(2n*S); swing(); assert.equal(coat(),1); c.set(start); assert.equal(c.use(3),''); wait(2n*S); assert.equal(coat(),2)
+    // One that takes its user somewhere: the way they looked as they put it on, wherever they have looked since.
+    { c.move(its,'pack:7'); const more=['oil_way','side_step'].map((def,i)=>{ const it=spare(def); if (c===A) return A.take(def,'quick:'+(i+2)); E.move(it,'quick:'+(i+2)); return it })
+      for (const last of [false,true]) { if (!last) { set(); assert.equal(c.use(2),''); wait(2n*S); assert.equal(coat(),2) } c.set(start); assert.equal(c.use(3,WEST),''); wait(2n*S); assert.ok(c.body().x<start.x-5); swing(); assert.ok(Math.abs(c.body().x-start.x-4)<.02,name+' goes on past them '+c.body().x); assert.equal(Number(db.heading.count()),last?0:1) }
+      for (const i of more) { if (c===A) api.dropItem(tabs.A,{itemId:i}); db.item.id.delete(i) } c.move(its,'quick:3') }
+    set(); assert.equal(c.use(3),''); wait(2n*S); assert.equal(coat(),2)
     if (c===A) { api.setDrawn(tabs.A,{drawn:false}); wait(S); assert.equal(coat(),2,'put away it stays'); api.dropItem(tabs.A,{itemId:held}); assert.equal(coat(),undefined,'dropped it is gone')
       later(9n*S); const before=A.charges(its); A.set(start); assert.equal(A.use(3),'weapon'); assert.equal(A.charges(its),before,'and with no weapon there is nothing to put it on') }
     else { db.item.id.delete(held); const row=db.coat.item.find(held); if (row) db.coat.item.delete(held); wait(TICK_MICROS); assert.equal(E.use(3),'weapon') }
@@ -1049,6 +1058,21 @@ const near01=(a,b,by)=>Math.abs(a-b)<=by
     give('long_step'); settle({x:-16,z:-30,y:2}); go(); is(c,{x:-9,z:-30},'as far as there is room')
     // Later on, the way it looked as it was used.
     give('late_step'); go(700_000n); is(c,HERE,'not yet'); wait(S); is(c,at(6),name+' later')
+    // That very use's way: whatever it left to be done keeps it, while they use something else that takes them another way, or none.
+    settle(); go(800_000n); is(c,HERE,'not yet'); go(700_000n,WEST); is(c,at(6),name+': the first one east'); wait(S); is(c,HERE,'and the second one back west'); assert.equal(Number(db.heading.count()),0,'no more of it')
+    const lies=()=>[...db.heading.iter()].map(r=>r.id.replace(/\d+$/,'')).join(), down=(who,by=c)=>api.inside.hitCharacter(now(),actor(who),99,scene().land,{who:by.key,impact:0,cause:'swing',weapon:'pike',from:HERE})
+    for (const [def,keeps,then] of [['slow_way','spark'],['late_way','waiting'],['last_way','waiting',()=>down(T)],['trap_way','trap',()=>T.set(at(2,3))],['spot_way','field'],['zone_way','spark']])
+      for (const [other,moved] of [['side_step',-6],['swift_sip',0]]) {
+        give(def); const second=spare(other); if (c===A) A.take(other,'quick:2'); else E.move(second,'quick:2'); c.set(def==='trap_way'?at(2,3):HERE); if (def!=='trap_way') T.set(at(6))
+        go(800_000n); c.set(HERE); assert.ok(lies().split(',').includes(keeps),name+' '+def+' '+lies()); assert.equal(c.use(2,WEST),''); wait(550_000n); is(c,at(moved),name+' '+def+' '+other); then?.(); wait(3n*S); is(c,at(moved+3),name+' '+def+' after '+other)
+        wait(4n*S); assert.equal(lies(),'',def+' is over'); if (c===A) api.dropItem(tabs.A,{itemId:second}); db.item.id.delete(second)
+      }
+    // Sent back it is the other one's, and takes them the way it flies now.
+    give('slow_way'); T.set(at(6)); ail(T,'mirrored'); db.condition.id.update({...[...db.condition.iter()].find(r=>r.is==='mirrored'),left:1}); go(4n*S); is(c,HERE,name+' stays'); is(T,at(3),'whoever sent it back goes'); wait(4n*S); assert.equal(lies(),'')
+    // Gone with whoever it waits on, with who laid it, and with the room.
+    if (c===A) { give('late_step'); go(800_000n); assert.equal(lies(),'waiting'); down(c,T); assert.equal(lies(),'','down') }
+    give('late_step'); go(800_000n); api.inside.use.left(now(),c.key); assert.equal(lies(),'','away')
+    give('trap_way'); go(800_000n); api.inside.use.left(now(),c.key); assert.equal(lies(),'','and its traps'); for (const def of ['trap_way','late_step']) { give(def); go(800_000n); api.inside.use.cleared(now(),'alpha'); assert.equal(lies(),'','another world') }
 
     // Back where it was, exactly, and from where it stood before a step.
     give('home_rum'); { const spot={x:HERE.x-.3,z:HERE.z+.2}; c.set(spot); go(); c.set(at(4)); wait(2n*S); is(c,at(4),'not yet'); wait(2n*S); is(c,spot,name+' is back'); stands(c) }
