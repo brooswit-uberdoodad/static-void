@@ -1028,5 +1028,13 @@
    "scheduledAt scheduleAt()",
    "roomId string().unique()"
   ]
+ },
+ "dealing": {
+  "options": "{name:\"dealing\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "trader string()"
+  ]
  }
 }

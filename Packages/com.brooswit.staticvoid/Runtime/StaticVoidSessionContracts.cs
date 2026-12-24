@@ -622,6 +622,30 @@ namespace StaticVoid
         public StaticVoidTown[] towns;
     }
 
+    /// One thing to be done with whoever this player is dealing with (network/world/stalls.ts):
+    /// side is "buy" or "sell", the player's; kind "resource" or "gear"; what
+    /// names it to the server and def is the item it is, to show it by. n of it go
+    /// for gold. have is how many are for sale, or how many the player has of
+    /// what they could sell. want is what the town makes of a unit now, in hundredths of what
+    /// one is worth: 200 when it has none, 50 when it has twice what it needs. why
+    /// is empty when it can be done, else why not: none, short of gold, no room,
+    /// town short of gold, fence full or too few.
+    [Serializable]
+    public struct StaticVoidTradeLine
+    {
+        public string key, trader, side, kind, what, def, why;
+        public uint n, gold, have, want;
+        public bool Buys => side == "buy";
+        public bool Can => string.IsNullOrEmpty(why);
+    }
+
+    /// All there is to deal in, whole each time; no lines: with nobody.
+    [Serializable]
+    public sealed class StaticVoidTradeFrame
+    {
+        public StaticVoidTradeLine[] lines;
+    }
+
     [Serializable]
     public sealed class StaticVoidAttackFrame
     {

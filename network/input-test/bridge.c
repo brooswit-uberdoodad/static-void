@@ -1,4 +1,6 @@
 // Mono maps only the test executable's __Internal calls here. No sockets.
+#include <string.h>
+#include <stdio.h>
 static int count, x, y, walks, wx, wz;
 static unsigned int sequence;
 void StaticVoidSession_JoinRoom(const char *name, const char *room) {}
@@ -38,6 +40,19 @@ void StaticVoidSession_SetBlocking(const char *name, int on, int ax, int az) { b
 static int gathers, hx, hz;
 static unsigned int gather_seq;
 void StaticVoidSession_Gather(const char *name, unsigned int seq, int ax, int az) { gathers++; gather_seq = seq; hx = ax; hz = az; }
+static int turns, trades;
+static unsigned int trade_seq, trade_units, trade_price;
+static char trader_name[160], trade_text[160];
+void StaticVoidSession_TradeWith(const char *name, unsigned int seq, const char *trader) { turns++; trade_seq = seq; snprintf(trader_name, sizeof trader_name, "%s", trader); }
+void StaticVoidSession_Trade(const char *name, unsigned int seq, const char *what, const char *side, unsigned int n, unsigned int gold)
+{ trades++; trade_seq = seq; trade_units = n; trade_price = gold; snprintf(trade_text, sizeof trade_text, "%s %s", side, what); }
+int turn_count(void) { return turns; }
+int trade_count(void) { return trades; }
+unsigned int trade_sequence(void) { return trade_seq; }
+unsigned int trade_n(void) { return trade_units; }
+unsigned int trade_gold(void) { return trade_price; }
+int trade_is(const char *text) { return !strcmp(text, trade_text); }
+int trader_is(const char *text) { return !strcmp(text, trader_name); }
 int gather_count(void) { return gathers; }
 unsigned int gather_sequence(void) { return gather_seq; }
 int gather_x(void) { return hx; }
