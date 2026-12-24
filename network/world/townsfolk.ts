@@ -54,7 +54,7 @@ import {keepers} from './keepers';
 import {BY, CLOSE, THREAT, beside, wardOf, type Ward} from './escorts';
 import {ROLES, escorts, fights, holds, inArms, marches, offeredAt, patrols, placesAt, smithed, nearest as closest, openings, posting, raises, shy, trades, unpaid, type Hiring, type Job} from './jobs';
 import {RESOURCES, covers, least, less, most as greatest, noPrice, parts, plus, stock, total, type Price, type Resource, type Stock} from './ledger';
-import {forItem, idle, lacksOf, SHELF as SHELVED, stuffShort, takes, todays, type Lack} from './making';
+import {forItem, idle, lacksOf, nextWare, stuffShort, takes, type Lack} from './making';
 import {furnished} from './mason';
 import {outlooks, packBlocks, refit, unpackBlocks, workReach, Fabric, SECTION} from './masonry';
 import {Support, type Piece} from './support';
@@ -73,7 +73,7 @@ import {ranked} from './repute';
 import {along, atWar, blockOf, built, landOf, saddled, studied, wallWatch, weighty, type BuiltRide, type CalledUnit, type Raised, type Study, type TownUnit} from './towns';
 import {BODY, INPUT_SCALE, RADIUS, SPRINT, STEP, TICK_MICROS, cellOf, clinging, footing as surface, hanging, headroom, heightOf, letGo, fitsAt, reseat, straight, topOf, type Span, type Walker} from './walk';
 import {MOUNT_REACH} from './ridables';
-import {floorOf, setFrom, shortOf, spareOf, type Count, type Loadout, type Offer, type Recipe, type Shelf} from './goods';
+import {floorOf, setFrom, shortOf, spareOf, type Count, type Loadout, type Offer, type Recipe, type Shelf, type Ware} from './goods';
 import {asideFor, countOf, fenceOf, giveBack, made, piecesOf, setAside, shelfOf, stockOf} from './holdings';
 import {advanced, may, spares} from './steps';
 import {heir} from './masters';
@@ -2376,11 +2376,12 @@ export function townsfolk(h: Hooks) {
   // reducer that puts what was made on a shelf, so there is one of it, whoever finishes it and however often the server starts again.
   type Craft = NonNullable<ReturnType<Context['db']['craft']['key']['find']>>;
   const CRAFT = 'craft', DAY = 86_400n * SECOND;
-  /** wants: what its workers fetch for that. next: what the first piece that somebody can't do without takes, if nobody is at it. */
-  interface Makes {lacks: Lack[]; wants: Stock; next?: Price}
+  /** wants: what its workers fetch for that. first: as much of it as somebody waits for. next: what the first piece that somebody can't do
+   * without takes, if nobody is at it. */
+  interface Makes {lacks: Lack[]; wants: Stock; first: Stock; next?: Price}
   const craftsOf = (ctx: Context, town: Town): Craft[] => Number(ctx.db.craft.count()) ? [...ctx.db.craft.iter()].filter(r => r.town === town.key) : [];
   const recipesAt = (w: Work): Recipe[] => inUse(w) && towns!.buildings[w.name]?.recipes || [];
-  const waresAt = (w: Work): Recipe[] => inUse(w) && towns!.buildings[w.name]?.wares || [];
+  const waresAt = (w: Work): Ware[] => inUse(w) && towns!.buildings[w.name]?.wares || [];
   const wareOf = (ctx: Context, r: Craft) => { const w = ctx.db.townWork.key.find(r.work); return w && towns!.buildings[w.name]?.wares?.find(o => o.name === r.recipe); };
   const recipeOf = (ctx: Context, r: Craft) => { const w = ctx.db.townWork.key.find(r.work); return w && towns!.buildings[w.name]?.recipes?.find(o => o.name === r.recipe) || wareOf(ctx, r); };
   /** Whether a town may make something nobody there needs out of that: none of it is what it said it has a use for. */
@@ -2397,7 +2398,7 @@ export function townsfolk(h: Hooks) {
     let made = t.makes.get(town.key);
     if (made) return made;
     const {ctx} = t, works = worksIn(t, town), recipes = works.flatMap(recipesAt);
-    if (!recipes.length) made = {lacks: [], wants: stock()};
+    if (!recipes.length) made = {lacks: [], wants: stock(), first: stock()};
     else {
       const crafts = craftsOf(ctx, town), making: Count = {}, has = ownedBy(ctx, town), units = defOf(town).units;
       let coming = plus(has.town, has.war), owes = stock();
@@ -2414,7 +2415,8 @@ export function townsfolk(h: Hooks) {
       const shelves = works.flatMap(w => Object.entries(floorIn(ctx, town, w)).map(([item, floor]) => ({item, floor, held: held.get(w.key + ' ' + item) ?? 0, aside: put.get(w.key + ' ' + item) ?? 0})));
       const first = (item: string) => { const n = units.findIndex(u => u.kit && Object.values(u.kit[0]).includes(item)); return n < 0 ? units.length : n; };
       const lacks = lacksOf(shelves, making, first), low = lacks.find(l => l.low && forItem(recipes, l.item));
-      made = {lacks, wants: plus(takes(lacks, recipes, coming, 2 * towns!.load), owes), next: low && forItem(recipes, low.item)!.from};
+      const ahead = 2 * towns!.load;
+      made = {lacks, wants: plus(takes(lacks, recipes, coming, ahead), owes), first: plus(takes(lacks.filter(l => l.low), recipes, coming, ahead), owes), next: low && forItem(recipes, low.item)!.from};
     }
     t.makes.set(town.key, made);
     return made;
@@ -2464,7 +2466,10 @@ export function townsfolk(h: Hooks) {
   function setTo(m: Me, what: 'needed' | 'wanting' | 'wares', claims: Claim[], places: Set<string>, home: () => boolean, miss: (goal: string) => void): boolean {
     const {t, town, here, f, c} = m, {ctx} = t, low = what === 'needed', works = worksIn(t, town).filter(w => recipesAt(w).length || waresAt(w).length);
     if (!works.length || claims.filter(o => o.job === CRAFT).length >= Math.max(1, claims.length >> 1)) return false;
-    const crafts = craftsOf(ctx, town), row = ctx.db.town.key.find(town.key)!, has = ownedBy(ctx, row), keep = keptBack(ctx, row), pays = (r: Recipe) => covers(has.town, r.from, only(keep, r.from));
+    const crafts = craftsOf(ctx, town), row = ctx.db.town.key.find(town.key)!, has = ownedBy(ctx, row);
+    // What those on their way to make something will pay there is as good as spent.
+    let keep = crafts.reduce((sum, r) => plus(sum, r.paid ? {} : recipeOf(ctx, r)?.from ?? {}), keptBack(ctx, row));
+    const pays = (r: Recipe) => covers(has.town, r.from, only(keep, r.from));
     const holds = new Map([...ctx.db.station.iter()].filter(r => r.town === town.key && r.kind).map(r => [stationKey(r), r])), stands = new Map(t.people.filter(o => o.key !== c.key).map(o => [cellOf(o.x) + ',' + cellOf(o.z), o.key]));
     /** A place to make something at that nobody is at, nor on the way to. */
     const free = (w: Work, b: Spot & {key: string}) => {
@@ -2493,8 +2498,7 @@ export function townsfolk(h: Hooks) {
         const wares = waresAt(w);
         if (!wares.length || crafts.some(r => r.work === w.key && wareOf(ctx, r))) continue;
         const known = new Set(wares.flatMap(r => Object.keys(r.items!))), there = store.filter(i => i.slot === w.key && known.has(i.def));
-        if (there.length >= SHELVED) continue;
-        const next = todays(wares, w.key, day).find(r => !there.some(i => r.items![i.def]) && pays(r) && canSpare(ctx, row, r.from));
+        const next = nextWare(wares, there.map(i => i.def), w.key, day, r => pays(r) && canSpare(ctx, row, r.from), towns!.buildings[w.name].shelf);
         if (!next) continue;
         for (const at of benchesOf(ctx, w.key)) if (next.station.includes(at.name) && !crafts.some(r => r.key === at.key) && free(w, at) && begin(w, at, next.name)) return true;
       }
@@ -2516,9 +2520,12 @@ export function townsfolk(h: Hooks) {
       if (low && !l.low) break;
       const those = all.filter(o => o.recipe.items?.[l.item]);
       if (!those.length) continue;
-      if (pays(those[0].recipe)) { if (one(those)) return true; }
-      // What it waits for may be made here too.
-      else if (one(stuff.filter(o => parts(those[0].recipe.from).some(([what, n]) => o.recipe.to![what] && has.town[what] < n)))) return true;
+      const {from} = those[0].recipe;
+      if (pays(those[0].recipe)) { if (one(those)) return true; continue; }
+      // What it waits for may be made here too. While it is, what there is of that is for this, or a cheaper piece would have it every time.
+      const waits = parts(from).filter(([what, n]) => has.town[what] - keep[what] < n), helps = (o: Recipe) => waits.some(([what]) => o.to?.[what]);
+      if (one(stuff.filter(o => helps(o.recipe)))) return true;
+      for (const [what, n] of waits) if (crafts.some(r => recipeOf(ctx, r)?.to?.[what])) keep = plus(keep, {[what]: n});
     }
     return !low && one(stuff);
   }
@@ -3541,6 +3548,22 @@ export function townsfolk(h: Hooks) {
     if (out && (own.job !== 'store' && go(deposits(out).slice(0, 6)) || home())) return;
     // What somebody waits for to take up a job is made before anything is built, by some of them.
     if (def.folk && !post && setTo(m, 'needed', claims, places, home, miss)) return;
+    /** How many are at a deposit of that, or on the way, and what the others who aren't have of it with them. */
+    const fetched = (what: Resource) => {
+      const kind = (o: Claim) => o.job === 'deposit' && here.deposits.some(d => d.x + ',' + d.z === o.target && def.deposits![d.kind].resource === what);
+      return {at: claims.filter(kind).length, carried: t.folk.reduce((n, o) => {
+        const held = o.town === town.key && o.key !== f.key ? ctx.db.burden.key.find(o.key) : undefined;
+        return n + (held?.resource === what && !kind(claimOf(ctx.db.folk.key.find(o.key)!)) ? held.amount : 0);
+      }, 0)};
+    };
+    // Nor is what that takes left lying until everything is built: a few of them fetch what there is too little of.
+    if (def.folk && !post && carrying < def.load && busy('deposit') < Math.max(1, crew >> 2)) {
+      const {first} = makesOf(t, town);
+      for (const what of OTHERS) if (first[what] && !(load[what] ? 0 : total(load))) {
+        const {at, carried} = fetched(what);
+        if (first[what] > has.town[what] + carried + at * def.load && go(deposits(what).slice(0, 6))) return;
+      }
+    }
     const unbuilt = works.filter(w => !w.finished && mine(w));
     const list = [...works.filter(w => w.finished && (w.missing || w.hurt) && mine(w)), ...unbuilt.filter(w => w.index >= OUT), ...unbuilt.filter(w => w.index < OUT)];
     for (const w of list) {
@@ -3595,11 +3618,7 @@ export function townsfolk(h: Hooks) {
     const digs = short('gold', 'mine'), cuts = short('wood', 'tree');
     // Whatever else is wanting, and shorter than either: all else it needs lies in deposits, or there is none to be had.
     const others = (def.deposits ?? []).map(d => d.resource).filter((what, i, all) => what !== 'food' && all.indexOf(what) === i).flatMap(what => {
-      const kind = (o: Claim) => o.job === 'deposit' && here.deposits.some(d => d.x + ',' + d.z === o.target && def.deposits![d.kind].resource === what);
-      const at = claims.filter(kind).length, carried = t.folk.reduce((n, o) => {
-        const held = o.town === town.key && o.key !== f.key ? ctx.db.burden.key.find(o.key) : undefined;
-        return n + (held?.resource === what && !kind(claimOf(ctx.db.folk.key.find(o.key)!)) ? held.amount : 0);
-      }, 0);
+      const {at, carried} = fetched(what);
       const need = needs[what] + war[what], have = has.town[what] + Math.min(war[what], has.war[what]) + carried;
       return need > have + at * def.load ? [{what, lack: lack(need, have, at)}] : [];
     }).sort((p, q) => p.lack - q.lack);
