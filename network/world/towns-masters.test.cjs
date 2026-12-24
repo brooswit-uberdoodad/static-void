@@ -97,7 +97,7 @@ const guard = rises('guard', 'battleaxe', barracks), fighter = rises('fighter', 
   const [cutter, ...foes] = [...unitIn(w, other, 'worker').slice(0, 1), ...w.people(other).filter(f => f.unit !== other + '-worker').slice(0, 5)], others = of('worker').filter(f => !db.hiring.key.find(f.key)); assert.equal(foes.length, 5)
   const put = (f, p) => { db.npcBody.key.update({...bodyOf(f), x: p.x, z: p.z, y: site.base, vy: 0, grip: 0}); db.npc.key.update({...db.npc.key.find(f.key), x: p.x, z: p.z, health: 500}) }, still = f => db.folk.key.update({...rowOf(f), nextAt: w.clock + 900_000_000n}), fled = f => rowOf(f).job === 'flee'
   const hold = [...w.people(N), ...w.people(other)].filter(f => ![worker, cutter, ...foes, ...others].some(o => o.key === f.key)), units = foes.map(f => rowOf(f).unit), was = [...hold, cutter, ...foes].map(f => [f, {...bodyOf(f)}])
-  const spot = cells.find(c => cells.filter(o => off(o, c) < 6).length > 14), by = cells.filter(c => off(c, spot) > 4 && off(c, spot) < 6), beside = cells.filter(c => off(c, by[0]) > 5 && off(c, by[0]) < 9)
+  const spot = cells.find(c => cells.filter(o => off(o, c) < 6).length > 14), by = cells.filter(c => off(c, spot) > 4 && off(c, spot) < 6), beside = cells.filter(c => off(c, by[0]) < 9 && by.slice(0, foes.length).every(p => off(c, p) > 5)) // out of anybody's reach, or whoever has an axe in hand hits back
   const aside = (f, i) => put(f, {x: away.x - 3 * i, z: away.z})
   for (const fight of [false, true]) {
     const here = fight ? foes : [cutter], theirs = () => here.forEach((f, i) => put(f, by[i % by.length])); let on = 0, ran = 0

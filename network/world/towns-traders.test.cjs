@@ -5,6 +5,7 @@
 //   race     Somebody else is there first: they go for another, and nobody has anything twice.
 //   shut     A thing nobody can get to is left alone, and the one after it fetched.
 //   danger   With a foe near a custodian runs to somebody in arms, with what they carry, and goes on once it is gone. The same for a fence.
+//   moved    Once a corner hides that foe they run on to whoever is in arms only while that one is there to run to: gone far off, they stop.
 //   killed   One who falls on the way home leaves what they had on the ground, and the next one brings it in.
 //   full     With all the fences have room for, nothing more is fetched.
 //   stores   Stacks of wood, metal and gold go into the town's stores, every unit once, by foot, with the fences full as well; what no
@@ -13,7 +14,7 @@
 //   posts    An outpost of a town has a fence and a custodian too, beside the hall's: that one fetches what lies out there, and
 //            brings it home to the outpost, and it is the same town's to sell.
 //   apart    What one town has is not the other's; a room saved and opened again has the same to sell; a new world has none of it.
-//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-traders.test.cjs [hired|fetch|race|shut|danger|killed|full|stores|keeper|posts|apart]
+//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-traders.test.cjs [hired|fetch|race|shut|danger|moved|killed|full|stores|keeper|posts|apart]
 'use strict'
 const assert = require('node:assert/strict')
 const homes = require('./fixtures/homes.cjs')
@@ -116,7 +117,7 @@ const parts = {
     assert.equal(db.item.id.find(stuck).owner, '', 'it is still there'); assert.ok(tried, 'though they looked for a way to it'); assert.ok(on < 100, 'and nobody stands about over it: ' + on / 10 + ' s')
     return 'the one after it; ' + on / 10 + ' s of 100 and more spent on what can\'t be had'
   },
-  danger() {
+  danger(moved = false) {
     const {w, n, other, site} = begun(), {db} = w, foe = w.people(other, 'militia')[0].key, guard = w.people(n, 'guard')[0].key, notes = []
     const at = new Map(), put = (key, p) => { db.npcBody.key.update({...bodyOf(w, key), x: p.x, z: p.z, y: site.base, vy: 0, grip: 0}); db.npc.key.update({...db.npc.key.find(key), x: p.x, z: p.z}) }
     const farOff = {x: site.x + site.size / 2, z: site.z - 90}, hold = () => { for (const [key, p] of at) { put(key, p); db.npc.key.update({...db.npc.key.find(key), health: 500}); db.folk.key.update({...rowOf(w, key), nextAt: w.clock + 900_000_000n}) } }
@@ -125,14 +126,30 @@ const parts = {
       const key = one(w, n, role).key, id = lay(w, 'sword', openCells(w, site)[60]), me = () => bodyOf(w, key), near = () => off(me(), bodyOf(w, foe)); at.set(foe, farOff); at.set(guard, {...farOff, x: farOff.x + 30})
       const look = () => { w.lose(hold) }
       if (role === 'custodian') w.until('they have it', 300, () => packed(w, key).includes(id), look); else w.until('they are about', 300, () => rowOf(w, key).job === 'linger', look)
-      const open = clear(w, site), beside = open.filter(c => off(c, me()) > 7 && off(c, me()) < 10), by = open.find(c => off(c, me()) > 18 && off(c, me()) < 30 && beside.some(q => off(c, q) > off(c, me()) + 5)), q = beside.find(q => off(by, q) > off(by, me()) + 5)
+      const open = clear(w, site), {canSee, characterOf, sceneOf, targetOf} = w.api.inside, ctx = w.host, {world} = sceneOf(ctx, w.room, true)
+      // Where they see it, with no wall in between.
+      const mine = characterOf(ctx, 'npc:' + key), its = characterOf(ctx, 'npc:' + foe), seen = c => canSee(world, mine, targetOf(world, {...its, x: c.x, z: c.z, body: {...its.body, x: c.x, z: c.z, y: site.base}}))
+      const beside = open.filter(c => off(c, me()) > 7 && off(c, me()) < 10).filter(seen), by = open.find(c => off(c, me()) > 18 && off(c, me()) < 30 && beside.some(q => off(c, q) > off(c, me()) + 5)), q = beside.find(q => off(by, q) > off(by, me()) + 5)
       assert.ok(q && by, 'room for it'); at.set(foe, q); at.set(guard, by); w.lose(hold); const had = near(); let hid = false
+      if (moved) {
+        const ran = () => { const f = rowOf(w, key); return f.job === 'shelter' && f.at.includes(guard) }, hidden = () => { const m = characterOf(ctx, 'npc:' + key), f = characterOf(ctx, 'npc:' + foe); return !canSee(world, m, targetOf(world, f)) }
+        w.until(role + ' runs to the guard', 5, ran, look)
+        // The foe behind a wall, still near: they run on.
+        const [behind] = open.filter(c => off(c, me()) > 10 && off(c, me()) < 24 && !seen(c)).sort((a, b) => off(b, by) - off(a, by)); assert.ok(behind, 'a corner to hide it'); at.set(foe, behind); w.lose(hold); assert.ok(hidden(), 'out of sight')
+        const was = off(me(), by), turn = () => { const {legAt} = rowOf(w, key); w.until('their next turn', 3, () => rowOf(w, key).legAt !== legAt, look) }
+        turn(); turn(); assert.ok(ran() && hidden() && off(me(), by) < was - 1, role + ' runs on')
+        // And whoever they run to far off, alive and well.
+        at.set(guard, {...farOff, x: farOff.x + 30}); w.lose(hold); const from = {x: me().x, z: me().z}, left = off(from, by); turn()
+        assert.ok(left > 8 && hidden(), 'with most of the way to go'); assert.ok(!ran(), role + ' lets go of it'); assert.ok(off(from, me()) < 0.5, 'and goes no further that way: ' + off(from, me())); assert.notEqual(rowOf(w, key).foe, 'npc:' + foe)
+        at.set(foe, farOff); notes.push(role + ' stops with ' + left.toFixed(1) + ' to go'); continue
+      }
       w.until(role + ' gets to the guard', 30, () => off(me(), by) <= 7 && near() > had, () => { look(); hid ||= rowOf(w, key).job === 'shelter' }); assert.ok(hid, role + ' ran for it'); const now = near()
       if (role === 'custodian') { assert.deepEqual(packed(w, key), [id], 'with what they carry'); at.set(foe, farOff); w.until('and brings it in after', 300, () => stocked(w, n).includes(id), look) }
       notes.push(role + ' from ' + had.toFixed(1) + ' off it to ' + now.toFixed(1))
     }
     return notes.join(', ')
   },
+  moved() { return parts.danger(true) },
   killed() {
     const {w, n, site} = begun(), {db} = w, {hitCharacter, characterOf} = w.api.inside, key = one(w, n, 'custodian').key, cells = openCells(w, site), ids = [lay(w, 'sword', cells[50], true), lay(w, 'handaxe', cells[56])], wood = pile(w, 'wood', 35, cells[53]), before = items(w).length
     w.until('they have all three', 300, () => [...ids, wood].every(id => packed(w, key).includes(id)), w.books)

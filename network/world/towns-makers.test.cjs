@@ -52,7 +52,7 @@ function watched(w, made = new Map()) {
     fresh = []; w.books()
     const has = i => i.owner.includes(':') && GEAR.includes(i.def) && !/^player:/.test(i.owner) && !db.issued.id.find(i.id)
     for (const i of db.item.iter()) if (has(i) && !made.has(i.id)) {
-      const at = fresh.findIndex(f => f.item === i.def)
+      const at = fresh.findIndex(f => f.item === i.def && i.owner.includes(f.town)) // two towns can finish the same thing at once
       assert.ok(at >= 0, i.def + ' that nobody made, with ' + i.owner)
       made.set(i.id, fresh.splice(at, 1)[0]); mark(i.def)
     }
