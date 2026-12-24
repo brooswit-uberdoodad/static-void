@@ -32,12 +32,16 @@ export interface PieceRules {
   size: number;          // cells along each side
   rises: number;         // rows of stairs in one, at most
   surface?: number;      // what it is laid with; the town's road by default
+  ramp?: number;         // graded rows use this surface, or the town's stair by default
+  cost?: number;         // route selection cost per fresh piece; defaults preserve older packs
 }
 /** What may stand along an edge. tall 0: nothing. */
 export interface Fence {name: string; tall: number; weight: number; block?: number}
 export interface StreetRules {
   road: PieceRules;
-  path: PieceRules & {most: number}; // most: pieces in one path
+  path: PieceRules & {most?: number}; // optional maximum pieces in one path; otherwise search-budget bounded
+  /** New roadway pieces are terrain paint, following the native walkable slopes. Older saved rows retain their geometry. */
+  paint?: boolean;
   fences?: Fence[];
   every?: number;        // how many pieces from one that keeps its sides open to the next, 3 by default
 }
@@ -51,7 +55,10 @@ export function noStreets(s: StreetRules, road: number): string | undefined {
   if (s?.road?.size !== road) return 'streets need a road of ' + road + ' cells, as wide as the town\'s';
   if (!whole(s.path?.size, 1, road)) return 'streets need a path no wider than their road';
   if (!whole(s.road.rises, 0, road - 1) || !whole(s.path.rises, 0, s.path.size - 1)) return 'streets have fewer rises in a piece than it has rows';
-  if (!whole(s.path.most, 1, 16)) return 'streets need a path of 1..16 pieces at most';
+  if (s.path.most !== undefined && !whole(s.path.most, 1, 16)) return 'streets need a path of 1..16 pieces at most, or no explicit maximum';
+  for (const kind of KINDS) if (s[kind].cost !== undefined && !whole(s[kind].cost, 1, 256)) return 'streets need a ' + kind + ' cost of 1..256';
+  if (s.paint && KINDS.some(k => s[k].surface === undefined)) return 'painted streets need a material for both kinds';
+  if (s.paint !== undefined && typeof s.paint !== 'boolean') return 'streets paint must be true or false';
   if (s.every !== undefined && !whole(s.every, 1, 16)) return 'streets keep every 1..16 pieces open';
   if (s.fences && (!Array.isArray(s.fences) || !s.fences.length || s.fences.length > 32)) return 'streets need 1..32 fences, or none said';
   for (const f of s.fences ?? []) {
@@ -63,7 +70,7 @@ export function noStreets(s: StreetRules, road: number): string | undefined {
 }
 
 /** One piece: its lowest corner, which way it leads (SIDES), and how high it starts. rows: one after another that
- * way, '=' level, '+' a stair up, '-' one down. edge: what is along its left and right (Fence), by its place in the game's list, -1 for nothing. */
+ * way, '=' level, '+' a stair up, '-' one down, 'p' native terrain paint. edge: what is along its left and right (Fence), by its place in the game's list, -1 for nothing. */
 export interface Piece extends Cell {kind: Kind; d: number; y: number; rows: string; edge: readonly [number, number]}
 export const packPiece = (p: Piece): string => [p.d, p.rows, ...p.edge].join();
 /** One from its text, and what its row says besides. */
@@ -82,7 +89,7 @@ export function rowsOf(p: Pick<Piece, 'x' | 'z' | 'y' | 'd' | 'rows'>): Laid[][]
   let y = p.y;
   return [...p.rows].map((row, n) => {
     if (row === '-') y--;
-    const cells = across(p, p.d, sizeOf(p), n).map(c => ({...c, y, ...row !== '=' && {up: row === '+' ? p.d : (p.d + 2) & 3}}));
+    const cells = across(p, p.d, sizeOf(p), n).map(c => ({...c, y, ...(row === '+' || row === '-') && {up: row === '+' ? p.d : (p.d + 2) & 3}}));
     if (row === '+') y++;
     return cells;
   });
@@ -90,6 +97,8 @@ export function rowsOf(p: Pick<Piece, 'x' | 'z' | 'y' | 'd' | 'rows'>): Laid[][]
 /** How high it ends. */
 export const endOf = (p: Pick<Piece, 'y' | 'rows'>): number => [...p.rows].reduce((y, r) => r === '+' ? y + 1 : r === '-' ? y - 1 : y, p.y);
 const level = (rows: string) => !/[+-]/.test(rows);
+export const painted = (p: Pick<Piece,'rows'>):boolean => p.rows.startsWith('p');
+const kindsOf = (rules: StreetRules, size: number, rises: number):string[] => rules.paint ? ['p'.repeat(size)] : rowsFor(size,rises);
 /** The cells beside it on the left (0) or the right (1), as somebody goes along it. */
 export function besides(p: Pick<Piece, 'x' | 'z' | 'd' | 'rows'>, side: number): Cell[] {
   const s = (p.d + (side ? 1 : 3)) & 3;
@@ -108,6 +117,8 @@ const onFrom = (p: Cell, size: number, d: number, next: number, shift = 0): Cell
 
 export interface Streetland {
   height: Height;
+  /** Whether native terrain can be walked at this cell (actual world slope rule). */
+  walkable?(x: number,z: number): boolean;
   /** Whether something may be laid there: nothing built or to be, nobody's door, and no road. */
   open(x: number, z: number): boolean;
   /** How high a road lies there already, or will, whoever's, or Infinity for its stairs. */
@@ -135,13 +146,26 @@ function rowsFor(size: number, rises: number): string[] {
 }
 /** Whether a road can start there at all. */
 export const starting = (rules: StreetRules, ground: GroundRules, land: Streetland, s: Start): boolean =>
-  rowsFor(rules.road.size, ground.steps ? rules.road.rises : 0).some(rows => laying(ground, land, {...s, rows}));
+  kindsOf(rules,rules.road.size, ground.steps ? rules.road.rises : 0).some(rows => laying(ground, land, {...s, rows}));
 /** The cell of a piece that stands for all of it: in the middle of its first row. */
 export const threshold = (p: Piece): Cell => across(p, p.d, sizeOf(p), 0)[sizeOf(p) >> 1];
 const FLAT = 10, STAIR = 8, TURN = 6, FOOT = 4, OFF = 3, PATH = 8;
 /** What it would cost to lay this one, and how many cells of it there are to lay yet; undefined where it can't lie. */
 export function laying(ground: GroundRules, land: Streetland, p: Pick<Piece, 'x' | 'z' | 'y' | 'd' | 'rows'>): {cost: number, fresh: number} | undefined {
   let cost = 0, fresh = 0;
+  if (painted(p)) {
+    for (const row of rowsOf(p)) for (const c of row) {
+      const h = land.height(c.x,c.z), there = land.road(c.x,c.z);
+      if (land.walkable && !land.walkable(c.x,c.z)) return undefined;
+      if (there !== undefined) { if (Math.abs(there-h)>LEVEL) return undefined; continue; }
+      if (!land.open(c.x,c.z)) return undefined;
+      fresh++;
+    }
+    // No painted road may join an old raised surface with an impassable step.
+    for (const row of rowsOf(p)) for (const c of row)
+      for (const [dx,dz] of SIDES) { const h = land.road(c.x+dx,c.z+dz); if (h !== undefined && Math.abs(h-land.height(c.x+dx,c.z+dz))>LEVEL && Math.abs(h-land.height(c.x,c.z))>LEVEL) return undefined; }
+    return {cost, fresh};
+  }
   for (const row of rowsOf(p)) {
     for (const c of row) {
       const there = land.road(c.x, c.z);
@@ -174,7 +198,7 @@ export function* seekStreet<T>(rules: StreetRules, ground: GroundRules, seed: nu
   const roll = (c: Cell, salt: number, of: number) => (mix(seed, c.x, c.z, salt) >>> 0) % of;
   let least = 0, second: Street<T> | undefined;
   const add = (p: Place) => {
-    const k = [p.kind, p.x, p.z, p.d, p.end, level(p.rows), p.last, p.kind === 'path' ? p.many : 0].join();
+    const k = [p.kind, p.x, p.z, p.d, p.end, level(p.rows), p.last, p.kind === 'path' && rules.path.most !== undefined ? p.many : 0].join();
     if ((best.get(k) ?? Infinity) <= p.cost) return;
     best.set(k, p.cost);
     (queue[Math.max(least, p.cost)] ??= []).push(seen.length);
@@ -184,14 +208,15 @@ export function* seekStreet<T>(rules: StreetRules, ground: GroundRules, seed: nu
   const on = (kind: Kind, square: Cell, d: number, y: number, back: number, cost: number, many: number) => {
     const {size, rises} = rules[kind], mid = size >> 1;
     if (kind === 'road' && !near(square.x + mid, square.z + mid)) return;
-    for (const rows of rowsFor(size, ground.steps ? rises : 0)) {
+    for (const rows of kindsOf(rules,size, ground.steps ? rises : 0)) {
+      if (rules.paint) { const at = threshold({kind,...square,d,rows,y,edge:[-1,-1]}); y = Math.round(land.height(at.x,at.z)); }
       const p = {kind, x: square.x, z: square.z, d, y, rows}, k = [kind, p.x, p.z, d, y, rows].join();
       if (!known.has(k)) known.set(k, laying(ground, land, p));
       const l = known.get(k);
       // One that lies there already takes no piece. A path never goes over a road.
       if (!l || kind === 'path' && l.fresh < size * size) continue;
-      const stairs = rows.replace(/=/g, '').length;
-      add({...p, end: endOf(p), back, many, fresh: l.fresh > 0, cost: cost + (l.fresh ? l.cost + (kind === 'road' ? FLAT + roll(p, 0x7374, FLAT) : PATH) + stairs * STAIR : 1)});
+      const stairs = rows.replace(/[=p]/g, '').length;
+      add({...p, end: endOf(p), back, many, fresh: l.fresh > 0, cost: cost + (l.fresh ? l.cost + (kind === 'road' ? (rules.road.cost ?? FLAT) + roll(p, 0x7374, FLAT) : rules.path.cost ?? PATH) + stairs * STAIR : 1)});
     }
   };
   for (const p of laid) if (p.kind === 'road') add({kind: p.kind, x: p.x, z: p.z, d: p.d, y: p.y, rows: p.rows, end: endOf(p), back: -1, many: 0, fresh: false, cost: 0});
@@ -210,8 +235,9 @@ export function* seekStreet<T>(rules: StreetRules, ground: GroundRules, seed: nu
       const pieces = way.filter(o => o.fresh).map((o): Piece => ({kind: o.kind, x: o.x, z: o.z, y: o.y, d: o.d, rows: o.rows, edge: [-1, -1]}));
       // Worked out no sooner than somebody asks: most doors are nowhere a building could be.
       let at: ReturnType<typeof sound> | null = null, over: ReturnType<typeof overOf> | undefined;
-      const tops = () => at === null ? at = sound(pieces) : at;
-      const end = fits(across(p, p.d, size, size - 1)[size >> 1], p.d, p.end, (x, z) => (over ??= overOf(rules, [...laid, ...pieces]))(x, z), (x, z) => tops()?.get(x + ',' + z)?.y);
+      const tops = () => at === null ? at = sound(pieces,land) : at;
+      const last = across(p, p.d, size, size - 1)[size >> 1];
+      const end = fits(last, p.d, painted(p) ? land.height(last.x,last.z) : p.end, (x, z) => (over ??= overOf(rules, [...laid, ...pieces]))(x, z), (x, z) => tops()?.get(x + ',' + z)?.y);
       if (end === undefined || !tops()) continue;
       if (leaves(pieces, end)) return {pieces, end};
       if (!second) { second = {pieces, end}; looks = Math.min(looks, LONGER); }
@@ -220,7 +246,7 @@ export function* seekStreet<T>(rules: StreetRules, ground: GroundRules, seed: nu
     const even = level(p.rows), left = (p.d + 3) & 3, right = (p.d + 1) & 3;
     if (p.kind === 'path') {
       add({...p, last: true, cost: p.cost + roll(p, 0x656e, FLAT)});
-      if (p.many < rules.path.most) for (const d of even ? [p.d, left, right] : [p.d]) on('path', onFrom(p, size, d, size), d, p.end, i, p.cost + (d === p.d ? 0 : TURN), p.many + 1);
+      if (rules.path.most === undefined || p.many < rules.path.most) for (const d of even ? [p.d, left, right] : [p.d]) on('path', onFrom(p, size, d, size), d, p.end, i, p.cost + (d === p.d ? 0 : TURN), p.many + 1);
       continue;
     }
     for (const d of even ? [p.d, left, right] : [p.d]) on('road', onFrom(p, size, d, size), d, p.end, i, p.cost + (d === p.d ? 0 : TURN), 0);
@@ -239,7 +265,7 @@ export function leads(rules: StreetRules, ground: GroundRules, starts: readonly 
     const key = [at.x, at.z, d, y].join();
     if (been.has(key) || !near(at.x + mid, at.z + mid)) return false;
     been.add(key);
-    return rowsFor(size, ground.steps ? rises : 0).some(rows => {
+    return kindsOf(rules,size, ground.steps ? rises : 0).some(rows => {
       const p = {kind: 'road' as const, ...at, d, y, rows};
       return laying(ground, open, p)?.fresh === size * size && (far <= size || on(p, far - size));
     });
@@ -249,16 +275,16 @@ export function leads(rules: StreetRules, ground: GroundRules, starts: readonly 
   return roads.some(p => on(p, ON)) || starts.some(s => !roads.some(p => p.x === s.x && p.z === s.z) && go(s, s.d, s.y, ON));
 }
 /** How high each cell of them lies, if no two lie over each other, nor side by side at other heights but where one leads on to the next. */
-function sound(pieces: readonly Piece[]): Map<string, {y: number, n: number}> | undefined {
-  const at = new Map<string, {y: number, n: number}>();
+function sound(pieces: readonly Piece[], land: Streetland): Map<string, {y: number, n: number, native?: boolean}> | undefined {
+  const at = new Map<string, {y: number, n: number, native?: boolean}>();
   for (const [n, p] of pieces.entries()) for (const c of rowsOf(p).flat()) {
     const k = c.x + ',' + c.z;
     if (at.has(k)) return undefined;
-    at.set(k, {y: c.up === undefined ? c.y : Infinity, n});
+    at.set(k, {y: painted(p) ? land.height(c.x,c.z) : c.up === undefined ? c.y : Infinity, n, native:painted(p)});
   }
   for (const [k, a] of at) {
     const [x, z] = k.split(',').map(Number);
-    for (const [dx, dz] of [SIDES[0], SIDES[1]]) { const b = at.get((x + dx) + ',' + (z + dz)); if (b && Math.abs(a.n - b.n) > 1 && (a.y !== b.y || a.y === Infinity)) return undefined; }
+    for (const [dx, dz] of [SIDES[0], SIDES[1]]) { const b = at.get((x + dx) + ',' + (z + dz)); if (b && Math.abs(a.n - b.n) > 1 && !(a.native && b.native) && (Math.abs(a.y-b.y) > LEVEL || !Number.isFinite(a.y))) return undefined; }
   }
   return at;
 }
@@ -287,7 +313,8 @@ export function edged(rules: StreetRules, ground: GroundRules, seed: number, sta
     }
     return besides(p, side).some(({x, z}) => {
       const h = land.height(x, z), low = lowest(land.height, x, z);
-      return over(x, z) || !free(x, z) || h - p.y > LEVEL || p.y - footUnder(low, {y: p.y, up: 0}) > ground.deep;
+      const y = painted(p) ? Math.ceil(h) : p.y;
+      return over(x, z) || !free(x, z) || h - y > LEVEL || y - footUnder(low, {y, up: 0}) > ground.deep;
     });
   };
   // A tile for each, for every way it can go on: a fence never changes into another but with a gap between them.
@@ -310,6 +337,17 @@ export function edged(rules: StreetRules, ground: GroundRules, seed: number, sta
       for (const [x, o] of line.entries()) if (fresh.includes(o)) out[fresh.indexOf(o)].edge[side] = made?.grid[x].payload ?? -1;
     }
     for (const o of line) done.add(o);
+  }
+  if (rules.paint) {
+    // Native streets can turn freely in uneven ground. Two otherwise independent
+    // WFC fence lines can want the same outside corner. First planned edge owns
+    // the whole cell; drop the conflicting edge rather than overlap foundations.
+    const used = new Set(laid.flatMap(p=>edgesOf(rules,p).map(c=>c.x+','+c.z)));
+    for (const p of out) for (const side of [0,1]) {
+      if (!fences[p.edge[side]]?.tall) continue;
+      const keys = besides(p,side).map(c=>c.x+','+c.z);
+      if (keys.some(k=>used.has(k))) p.edge[side]=-1; else for (const k of keys) used.add(k);
+    }
   }
   return out;
 }

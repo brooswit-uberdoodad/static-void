@@ -20,7 +20,8 @@ namespace StaticVoid
         public struct Bed
         {
             public double Lo, WS, ES, WN, EN;
-            public Bed(double lo, double hi) { Lo = lo; WS = ES = WN = EN = hi; }
+            public bool Earth; // excavated ground with no placed floor over it
+            public Bed(double lo, double hi) { Lo = lo; WS = ES = WN = EN = hi; Earth = false; }
         }
 
         /// A corner of a side of earth: where it is, in cells from the chunk's own
@@ -34,6 +35,8 @@ namespace StaticVoid
         {
             public readonly List<(int a, int b)> Points = new List<(int a, int b)>();
             public readonly List<int> Triangles = new List<int>();
+            // Original cell for each terrain triangle (negative if not painted).
+            public readonly List<int> PaintCorners = new List<int>();
             public readonly List<Edge> Sides = new List<Edge>();
         }
 
@@ -42,14 +45,16 @@ namespace StaticVoid
 
         /// For size squares a side, from what lies at each corner and how high the
         /// ground is there. Null if nothing lies in it, so the whole ground shows.
-        public static Cut Of(int size, Func<int, int, Bed?> lies, Func<int, int, double> ground)
+        public static Cut Of(int size, Func<int, int, Bed?> lies, Func<int, int, double> ground, Func<int,int,bool> painted = null)
         {
             int row = size + 1;
             var under = new bool[row * row];
             var beds = new Bed[row * row];
+            var paint = new bool[row * row];
             bool any = false;
             for (int z = 0; z <= size; z++) for (int x = 0; x <= size; x++)
             {
+                if (painted?.Invoke(x,z) == true) any = paint[z*row+x] = true;
                 var bed = lies(x, z);
                 if (bed == null) continue;
                 any = under[z * row + x] = true;
@@ -66,15 +71,25 @@ namespace StaticVoid
                 if (!known.TryGetValue((a, b), out i)) { known.Add((a, b), i = points.Count); points.Add((a, b)); }
                 return i;
             };
-            Action<int, int, int, int> Square = (a, b, c, d) => triangles.AddRange(new[] { a, b, c, a, c, d });
+            int paintedCorner = -1;
+            Action<int, int, int, int> Square = (a, b, c, d) =>
+            {
+                triangles.AddRange(new[] { a, b, c, a, c, d });
+                cut.PaintCorners.Add(paintedCorner); cut.PaintCorners.Add(paintedCorner);
+            };
             for (int z = 0; z < size; z++) for (int x = 0; x < size; x++)
             {
                 // Near, far, across and beside: the ground's fold runs from near to across.
                 int n = z * row + x, f = n + row, o = f + 1, e = n + 1;
-                if (!under[n] && !under[f] && !under[o] && !under[e]) { Square(Point(n, n), Point(f, f), Point(o, o), Point(e, e)); continue; }
+                paintedCorner = -1;
+                if (!under[n] && !under[f] && !under[o] && !under[e] && !paint[n] && !paint[f] && !paint[o] && !paint[e]) { Square(Point(n, n), Point(f, f), Point(o, o), Point(e, e)); continue; }
+                paintedCorner = paint[n] ? n : -1;
                 if (!under[n]) Square(Point(n, n), Point(n, f), Point(n, o), Point(n, e));
+                paintedCorner = paint[f] ? f : -1;
                 if (!under[f]) Square(Point(n, f), Point(f, f), Point(f, o), Point(n, o));
+                paintedCorner = paint[o] ? o : -1;
                 if (!under[o]) Square(Point(n, o), Point(f, o), Point(o, o), Point(e, o));
+                paintedCorner = paint[e] ? e : -1;
                 if (!under[e]) Square(Point(n, e), Point(n, o), Point(e, o), Point(e, e));
                 // Between each two of its cells: from halfway between their middles to the middle of the square.
                 double gn = ground(x, z), gf = ground(x, z + 1), go = ground(x + 1, z + 1), ge = ground(x + 1, z), mid = (gn + go) / 2;
@@ -88,6 +103,16 @@ namespace StaticVoid
                     Side(under[o], beds[o], (ge + go) / 2, mid, (beds[o].WS + beds[o].ES) / 2, beds[o].WS), x + 1, z + .5, x + .5, z + .5, e);
             }
             return cut;
+        }
+
+        static void Earth(List<Edge> faces, double x0, double z0, double x1, double z1, double y, int corner)
+        {
+            var a = new Edge { X = x0, Z = z0, Y = y, Corner = corner };
+            var b = new Edge { X = x0, Z = z1, Y = y, Corner = corner };
+            var c = new Edge { X = x1, Z = z1, Y = y, Corner = corner };
+            var d = new Edge { X = x1, Z = z0, Y = y, Corner = corner };
+            faces.Add(a); faces.Add(b); faces.Add(c);
+            faces.Add(a); faces.Add(c); faces.Add(d);
         }
 
         // How low and how high one cell reaches at both ends of an edge: what lies there, or the ground, which is thin.
