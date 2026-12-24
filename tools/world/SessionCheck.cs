@@ -201,6 +201,39 @@ static class SessionCheck
         Expect(s.UseAnsweredAt == 201, "with the new answer's time");
     }
 
+    // Whose likeness an NPC is: this room's, and gone with the room and the connection.
+    static void Likenesses()
+    {
+        var s = Session();
+        var heard = new List<string>();
+        s.LikenessesChanged += f =>
+        {
+            heard.Add(f.roomId + ":" + f.rows.Length);
+            Expect(s.Likenesses == f.rows, "likenesses are there as they are told");
+        };
+        void Tell(string room, StaticVoidLikeness[] rows)
+        {
+            JsonUtility.Next = new StaticVoidLikenessesFrame { roomId = room, rows = rows };
+            s.StaticVoidSession_OnLikenesses("");
+        }
+        var one = new[] { new StaticVoidLikeness { key = "alpha/likeness:7", of = "player:H" } };
+        Tell("alpha", one);
+        Expect(heard.Count == 0 && s.Likenesses.Length == 0, "no likeness before there is a connection");
+        Connect(s);
+        Tell("alpha", one);
+        Tell("beta", one);
+        JsonUtility.Next = null;
+        s.StaticVoidSession_OnLikenesses("");
+        Expect(string.Join(" ", heard) == "alpha:1" && s.Likenesses.Length == 1 && s.Likenesses[0].of == "player:H", "only this room's likenesses");
+        Tell("alpha", null);
+        Tell("alpha", one);
+        s.JoinRoom("beta");
+        Tell("alpha", one);
+        Tell("beta", one);
+        s.StaticVoidSession_OnDisconnected("");
+        Expect(string.Join(" ", heard) == "alpha:1 alpha:0 alpha:1 beta:0 beta:1 beta:0" && s.Likenesses.Length == 0, "gone with the room and the connection: " + string.Join(" ", heard));
+    }
+
     static void Connections()
     {
         var s = Session();
@@ -331,6 +364,7 @@ static class SessionCheck
         Frames();
         Rooms();
         Connections();
+        Likenesses();
         Uses();
         if (failures == 0) Console.WriteLine("PASS the room session and usable items: requests, rooms, lost connections; and one cue a blow");
         return failures == 0 ? 0 : 1;

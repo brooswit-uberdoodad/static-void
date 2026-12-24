@@ -196,6 +196,8 @@ static class CharacterLookCheck
         Expect(NpcKinds.For("", has) == "npc" && NpcKinds.For(null, has) == "npc", "an unnamed NPC uses the default NPC kind");
         Func<string, bool> playersOnly = new HashSet<string> { "player", "creature", "viewmodel" }.Contains;
         Expect(NpcKinds.For("trader", playersOnly) == null, "a set with no NPC kinds keeps the plain block");
+        Expect(NpcKinds.For("player", kind => kind == "npc" || kind == "player") == "player", "a person's likeness is drawn as a person");
+        Expect(NpcKinds.For("player", kind => kind == "npc") == "npc" && NpcKinds.For("bandit", kind => kind == "player") == null, "and nobody else is");
         Expect(NpcKinds.For("trader", null) == null, "no character set keeps the plain block");
         Func<string, bool> ownOnly = new HashSet<string> { "npc:trader" }.Contains;
         Expect(NpcKinds.For("trader", ownOnly) == "npc:trader" && NpcKinds.For("bandit", ownOnly) == null,

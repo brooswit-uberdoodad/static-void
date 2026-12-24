@@ -29,6 +29,7 @@ namespace StaticVoid
         private StaticVoidItemCharge[] charges = Array.Empty<StaticVoidItemCharge>();
         private StaticVoidUseAnswer useAnswer;
         private StaticVoidUse[] uses = Array.Empty<StaticVoidUse>();
+        private StaticVoidLikeness[] likenesses = Array.Empty<StaticVoidLikeness>();
         private StaticVoidCondition[] conditions = Array.Empty<StaticVoidCondition>();
         // When each condition of this player's ends, by the server's clock: 0 for one that lasts as long as they wear what gives it.
         private readonly Dictionary<string, double> mine = new Dictionary<string, double>();
@@ -148,6 +149,9 @@ namespace StaticVoid
         /// What usable items left on the characters in sight.
         public StaticVoidCondition[] Conditions => conditions;
         public event Action<StaticVoidConditionsFrame> ConditionsChanged;
+        /// Which NPCs in this room are somebody's likeness, and whose (the characters wear what those do).
+        public StaticVoidLikeness[] Likenesses => likenesses;
+        public event Action<StaticVoidLikenessesFrame> LikenessesChanged;
         /// The traps this player knows of.
         public StaticVoidTrap[] Traps => traps;
         public event Action<StaticVoidTrapsFrame> TrapsChanged;
@@ -1258,6 +1262,19 @@ namespace StaticVoid
             UsesChanged?.Invoke(frame);
         }
 
+        public void StaticVoidSession_OnLikenesses(string payload)
+        {
+            ApplyLikenesses(JsonUtility.FromJson<StaticVoidLikenessesFrame>(payload));
+        }
+
+        internal void ApplyLikenesses(StaticVoidLikenessesFrame frame)
+        {
+            if (!bridgeConnected || frame == null || string.IsNullOrEmpty(frame.roomId) || frame.roomId != roomId) return;
+            if (frame.rows == null) frame.rows = Array.Empty<StaticVoidLikeness>();
+            likenesses = frame.rows;
+            LikenessesChanged?.Invoke(frame);
+        }
+
         public void StaticVoidSession_OnConditions(string payload)
         {
             ApplyConditions(JsonUtility.FromJson<StaticVoidConditionsFrame>(payload));
@@ -1316,6 +1333,11 @@ namespace StaticVoid
             {
                 uses = Array.Empty<StaticVoidUse>();
                 UsesChanged?.Invoke(new StaticVoidUseFrame { roomId = roomId, rows = uses, initial = true });
+            }
+            if (likenesses.Length > 0)
+            {
+                likenesses = Array.Empty<StaticVoidLikeness>();
+                LikenessesChanged?.Invoke(new StaticVoidLikenessesFrame { roomId = roomId, rows = likenesses });
             }
             if (conditions.Length > 0)
             {
@@ -1650,10 +1672,12 @@ namespace StaticVoid
                 var shape = npcShapes[row.key] = Shape(row);
                 if (row.walks) Keep(npcSamples, row.key, now, row.px, row.pz, row.y, 0);
                 var shown = npcs.ContainsKey(row.key);
-                var avatar = Avatar(npcs, "npc:" + shape, row.key, "Static Void NPC " + row.creature + " ", StanceColor(row.stance));
+                // A person's likeness stands as tall as one, and in their colour.
+                var person = row.creature == NpcKinds.Person;
+                var avatar = Avatar(npcs, "npc:" + shape, row.key, "Static Void NPC " + row.creature + " ", person ? playerColor : StanceColor(row.stance));
                 if (!shown)
                 {
-                    if (avatar.transform.childCount > 0) npcRigs.Add(row.key);
+                    if (person || avatar.transform.childCount > 0) npcRigs.Add(row.key);
                     else avatar.transform.localScale = new Vector3(.8f, npcHeight, .8f);
                 }
                 PlaceNpc(avatar, row);
@@ -1738,6 +1762,7 @@ namespace StaticVoid
             }
         }
 
+        private static readonly Color playerColor = new Color(.16f, .84f, .74f, 1f);
         private Color StanceColor(string stance)
         {
             if (stance == "friendly") return friendlyColor;
@@ -1822,7 +1847,7 @@ namespace StaticVoid
                         localPlayer.position = Cell(player.x, player.z, eyeHeight);
                     continue;
                 }
-                var avatar = Avatar(avatars, "player", player.identity, "Static Void Player ", new Color(.16f, .84f, .74f, 1f));
+                var avatar = Avatar(avatars, "player", player.identity, "Static Void Player ", playerColor);
                 if (!samples.ContainsKey(player.identity))
                     avatar.transform.position = Cell(player.x, player.z, avatarHeight);
             }

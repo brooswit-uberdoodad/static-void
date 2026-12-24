@@ -45,6 +45,7 @@ mergeInto(LibraryManager.library, {
           onCharges: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnCharges', JSON.stringify(frame || {})); },
           onUseAnswer: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnUseAnswer', JSON.stringify(frame || {})); },
           onUses: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnUses', JSON.stringify(frame || {})); },
+          onLikenesses: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnLikenesses', JSON.stringify(frame || {})); },
           onConditions: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnConditions', JSON.stringify(frame || {})); },
           onTraps: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnTraps', JSON.stringify(frame || {})); },
           onFields: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnFields', JSON.stringify(frame || {})); },
