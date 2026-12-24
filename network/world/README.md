@@ -2797,8 +2797,9 @@ has none of what its game deals in from now on.
 
 For whoever deals with a town, in the same reducer as their own side of it:
 
-- `people.deal(ctx, town, {takes, gives})` (`townsfolk.ts`) gives the town what it takes
+- `people.deal(ctx, town, {takes, gives, at})` (`townsfolk.ts`) gives the town what it takes
   and hands over what it gives, both or neither, and never what the town keeps for itself.
+  `at` is the building it is done in (`counter` says which), the hall without one.
   It is `false`, with nothing changed, for a resource there isn't, for anything but whole
   numbers of 0 to 100000 a side, for the same one both ways, for more than a town's stores
   can count, and for nothing at all.
@@ -2912,6 +2913,16 @@ speak for it, walk to the building, and only there is it paid for, once. They le
 inside and are then the same person with another unit: same key, same place. They keep
 it until they die, and then the place is open again.
 
+The gold of that price is their pay. As it leaves the town's stores it is a stack of gold in
+their own backpack (`earns`), to the coin and once for each job, a first one and the ones after
+it alike; the other resources a job costs are used up. It is an item like any other: it lies
+where they fall, for anybody to pick up, and with no place left in the backpack it lies at their
+feet. The first three places of a backpack are for what a custodian finds, and never had more in them,
+in a town saved before either; from the fourth on it is their own (`isKept`, items.ts), which no
+custodian brings to the town. Pay that was due before there was any isn't made up for. In a
+game whose items have no gold (`resource: 'gold'`) a job's gold is used up like the rest.
+`towns-pay.test.cjs` lives through all of it.
+
 `openings` gives a building's jobs in the order they are filled. Until a town has its
 first `hands` workers nobody takes another job; after that whoever is furthest behind
 their share comes first, and more workers turn and turn about with those in arms.
@@ -2960,7 +2971,7 @@ and somebody in arms.
   while, and what lies by an anvil is left for whoever it was made for. They fetch nothing more
   while the fences have forty. With nothing to fetch they go about, and look round where they stop and
   before they go on. A stack of wood, or of anything
-  else the town has a use for (`stacks.ts`), counts as one piece: it goes into the town's stores like any
+  else the town has a use for (`stacks.ts`), counts as one piece: it goes into the stores of the building they are based in, like any
   load, every unit of it once, and never to the fences, however much those have. What no
   town here has a use for is left where it is.
 
@@ -3082,10 +3093,11 @@ What a town has lies in its buildings. What its hall holds is on the town's own 
 every other building, outposts too, has a row in `work_stock` for each thing there is any of. The town
 has all of these together: `stores.ts` counts it when somebody asks, and it is saved nowhere, so no
 second number can say something else. A load lies where it was brought, and what is smelted or made lies
-where that was done. What is spent comes out of the building it is spent in first (a fee where the job
-is learnt, a batch where it is smelted), then out of the others, and out of the hall last. Putting by
-for soldiers moves nothing. A building in ruins keeps what lay in it: the town still owns it, may
-spend it and brings nothing more there until it is mended. A world saved before has all it has in its
+where that was done. What a custodian fetches lies in the building they are based in, and what somebody
+buys or sells comes out of and into the one whoever they deal with is based in. What is spent comes out
+of the building it is spent in first (a fee where the job is learnt, a batch where it is smelted), then
+out of the others, and out of the hall last. Putting by for soldiers moves nothing. A building in ruins keeps what lay in it: the town still owns it, may
+spend it and brings no more loads there until it is mended. A world saved before has all it has in its
 hall, on the rows it always had: nothing is moved, so nothing can be moved twice.
 
 The tables are private: `town_stock` (what a town's hall holds besides gold and wood; no row yet means what
