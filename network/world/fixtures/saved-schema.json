@@ -1003,8 +1003,8 @@
    "resource string()",
    "need u32()",
    "keep u32()"
-   ]
-  },
+  ]
+ },
  "gear": {
   "options": "{name:\"gear\",public:false}",
   "columns": [
@@ -1134,6 +1134,12 @@
   "columns": [
    "scheduledId u64().primaryKey().autoInc()",
    "scheduledAt scheduleAt()"
+  ]
+ },
+ "room_natural": {
+  "options": "{name:\"room_natural\",public:false}",
+  "columns": [
+   "roomId string().primaryKey()"
   ]
  }
 }

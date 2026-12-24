@@ -205,7 +205,7 @@ export function ranged(r: OutpostRules, from: readonly Post[], wants: readonly W
   const room = r.far + r.plot + 32;
   const goals = wants.flatMap(w => w.spots).filter(s => from.some(p => Math.max(Math.abs(p.x - s.x), Math.abs(p.z - s.z)) <= r.walk));
   const span = (of: 'x' | 'z') => {
-    const low = Math.min(...from.map(p => p[of] - room)), high = Math.max(...from.map(p => p[of] + room));
+    const low = Math.floor(Math.min(...from.map(p => p[of] - room))), high = Math.ceil(Math.max(...from.map(p => p[of] + room))); // the middle of one may be between two cells
     return goals.reduce(([a, b], s) => [Math.min(a, s[of] - 32), Math.max(b, s[of] + 32)], [low, high]);
   };
   const [x0, x1] = span('x'), [z0, z1] = span('z');

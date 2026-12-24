@@ -219,6 +219,10 @@ export interface TownsDef {
   /** The pieces its roads and paths out there are made of, and what may stand along them (streets.ts): each a building like
    * any other, paid for by `land` road, laid block by block and mended. Plain ones as wide as its streets by default. */
   streets?: StreetRules;
+  /** The seeds whose land is left as it is, under the towns too. There a town is no square with a wall round it: its hall stands wherever
+   * it needs the least footing, and every building of `order` comes along the roads from its door, just as they do round an outpost.
+   * Only rooms begun on one of them have it: one in use keeps the ground it has, also on the same number. Takes grades and outposts that grow. */
+  natural?: {seeds: number[]};
   load: number;          // what a worker carries
   bite: number;          // what one stroke brings
   workers: number;       // how many workers a town keeps
