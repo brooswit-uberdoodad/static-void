@@ -1975,6 +1975,67 @@ the pack rules, waves and pathing, then two regressions on the real reducers:
 the two camps fighting while a player stands by, and a player's killing blow by
 sword and by arrow with the wave cap.
 
+### Posing blows
+
+`StaticVoidRoomSession.Blows` gives one cue for every melee attack the server
+lets go, struck or missed, with the hand it was made with. A game hangs its own
+poses on it; the engine has none, and no sounds:
+
+```csharp
+session.Blows.Mine += blow => {          // this player's own, for first person
+    if (blow.stage == BlowEvent.Begun) arms.Strike(blow.part, blow.weapon);
+    else arms.Settle(blow.part, blow.outcome);
+};
+session.Blows.Happened += Pose;          // everybody's: blow.by says whose
+session.Blows.Cleared += arms.Rest;      // joined, left, cut off, came back
+```
+
+* `part`: `main`, `off`, `kick`, `shield` (a bash) or `mount` (a ridable's own
+  weapon). With two weapons, or two fists, it is the hand that struck, from the
+  server, so nobody has to work it out from what is held or from whose turn it
+  is. One weapon alone is always `main`.
+* `weapon`: the name its swing row carries, the off hand's own for `off`;
+  `kick` and `shield` for those two.
+* `stage`: `begun` as it is let go (its wind-up is over) and `ended` once it is
+  known how it went. Every blow told begins once and ends once. A cut ends as
+  its crescent meets somebody or stops, up to its active time later; a kick and
+  a bash end at once, in the same frame.
+* `outcome` of an ended one: `hit`, `kill`, `blocked` (a guard took it), `wall`
+  (it was stopped before it met anybody) or `miss`. One that meets several
+  tells the first. "" for one whose end nobody told, because whoever struck
+  left as it flew: put the hand back all the same.
+* `seq` counts that attacker's blows. `swing` is the seq of its
+  `StaticVoidSwing` (an NPC's: of its `attack` row), 0 for a kick or a bash, for
+  what else hangs on the swing.
+
+Quick blows in turn can overlap: the off hand may begin before the main hand's
+has ended, so keep a pose for each part. Changing weapons after a blow is let go
+doesn't change it; changing while it winds up drops it, and nothing is told.
+
+Only what the server did is told. An attack it refused (stunned, hanging, in
+the air, recovering, a sequence it already had) gives no cue, and nothing here
+is predicted, so nothing comes twice or has to be taken back. The price is the
+trip to the server and back: a cue comes that much after it was let go. For the
+wind-up before it, use `AttacksChanged`: the row's `side` says the hand of a
+pair there too, `rl` the main one and `lr` the off one (a single weapon takes
+both sides in turn with the same hand). Shots, thrown items and usable items are not blows.
+Joining, coming back or another room replays nothing.
+
+The rows are `blows_in_my_room`: each attacker's latest two, so a blow still
+flying as the next begins keeps its place, for players, NPCs and the creature
+alike. That is a short history, not a log: a client whose updates stall while
+somebody strikes three times or more is told only the latest two, and one of
+those before it whose end it missed ends with "". Don't count blows with these
+cues or hang anything on them that has to happen; `seq` shows what was passed
+over. A client or a server without the rows just gives no cues.
+
+`blows.test.cjs` checks them on the real reducers, for a player and an NPC alike
+(one weapon, two, fists, a foot, a shield; hit, blocked, killed, walled, missed,
+refused, swapped, overlapping, gone), `ridables.test.cjs` a ridable's own weapon,
+`creature.test.cjs` the creature's counter, `test-combat-bridge.mjs` the rows
+through the adapter, `tools/world/BlowEventsCheck.cs` the cue itself and
+`tools/world/session.sh` the session over rooms and lost connections.
+
 ### Gear sounds
 
 `GearEvents` (Unity runtime) turns `gear_in_my_room` into one event for each

@@ -530,6 +530,23 @@ const strikeRow = () => ({
   target:t.string(), outcome:t.string(), x:t.f64(), z:t.f64(), y:t.f64()
 });
 const strike = table({name:'strike', public:false}, strikeRow());
+// Each character's latest two melee attacks as they are let go, hit or miss,
+// for whoever poses hands and feet: which part of it struck, and what came of
+// it. id is 'KEY/0' or 'KEY/1' in turn, so that one let go at once after
+// another never writes over how that one ended; key, target and who are as an
+// attack's; seq counts this character's blows. part: 'main' or 'off' (which
+// hand), 'kick', 'shield' (a bash) or 'mount' (its mount's own weapon, not the
+// rider's). weapon as in its swing row, or 'kick' or 'shield'. outcome is ''
+// while its crescent flies, then what it met first ('hit', 'kill' or 'blocked',
+// as in a strike row), else 'wall' or 'miss' when it stops; a kick, a bash and a
+// counter have theirs at once. swing is the seq of the swing row (a player's) or
+// attack row (anybody else's) it goes with, 0 for a kick or a bash. An attack
+// that is refused, or dropped before its strike, writes nothing.
+const blowRow = () => ({
+  id:t.string().primaryKey(), key:t.string(), roomId:t.string(), target:t.string(), who:t.string(), seq:t.u32(),
+  part:t.string(), weapon:t.string(), outcome:t.string(), swing:t.u32()
+});
+const blow = table({name:'blow', public:false}, blowRow());
 // Telegraphed melee: each attacker's latest attack, from its wind-up to its
 // strike, so every client shows the same tell before the blow. key is
 // 'player:HEX', 'creature:ROOM' or 'npc:KEY'; target 'player', 'creature' or
@@ -892,7 +909,7 @@ const thrownItem = table({name:'thrown_item', public:false}, {id:t.u64().primary
 const lastUse = table({name:'last_use', public:false}, {identity:t.identity().primaryKey(), at:t.u64(), sequence:t.u32(), answer:t.string()});
 // One clock while there is any condition, veil, trap or field (effectTurn).
 const effectClock = table({name:'effect_clock', public:false}, {scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt()});
-const db = schema({stack,dealing,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,roomNatural,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,townSpare,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum,gear,gearClock,casting,used,spark,trap,condition,usableCharge,wornSince,wornWays,heading,lastUse,effectClock,waiting,coat,coatedShot,trail,sparkUser,field,volley,thrownItem});
+const db = schema({stack,dealing,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,roomNatural,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,blow,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,townSpare,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum,gear,gearClock,casting,used,spark,trap,condition,usableCharge,wornSince,wornWays,heading,lastUse,effectClock,waiting,coat,coatedShot,trail,sparkUser,field,volley,thrownItem});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.
@@ -1390,6 +1407,7 @@ function dropNpc(ctx:Context, key:string) {
   saveMoves(ctx, npcKey(key), body.roomId, {});
   ctx.db.attack.key.delete(npcKey(key));
   ctx.db.gear.key.delete(npcKey(key));
+  forgetBlows(ctx, npcKey(key));
   if (Number(ctx.db.strike.count()) > 0) clearStrikes(ctx, npcKey(key));
 }
 
@@ -1576,7 +1594,7 @@ function clearPlaytest(ctx:Context) {
   clearCamps(ctx, PLAYTEST);
   for (const i of [...ctx.db.item.iter()]) if (i.roomId===PLAYTEST) unmake(ctx, i.id);
   for (const name of ['casting', 'used', 'trap', 'waiting', 'field', 'riding', 'aiming', 'loading', 'gear', 'gearClock', 'ridable', 'chunk', 'lastTile', 'entity', 'entityBody', 'entityClock', 'reaction', 'room', 'roomSeed', 'roomNatural', 'issued', 'stack', 'stance',
-    'npcBody', 'allegiance', 'campUnit', 'strike', 'attack', 'attackClock', 'hitState', 'hitForce', 'vista', 'farLand', 'farClock',
+    'npcBody', 'allegiance', 'campUnit', 'strike', 'blow', 'attack', 'attackClock', 'hitState', 'hitForce', 'vista', 'farLand', 'farClock',
     'farNext', 'folk', 'route', 'watched', 'burden', 'hiring', 'station', 'minding', 'posted', 'playtestClock', 'sprint', 'wallrun', 'walljump', 'wallride', 'feather', 'rush', 'momentum', 'toppled',
     'dealing', 'craft', 'facility', 'career', 'townNeed', 'townSpare'] as const) {
     const rows = ctx.db[name] as unknown as {iter():Iterable<{roomId:string}>, delete(row:{roomId:string}):boolean};
@@ -1734,6 +1752,7 @@ function depart(ctx:Context, p:Explorer) {
   ctx.db.block.identity.delete(who);
   ctx.db.guard.identity.delete(who);
   if (Number(ctx.db.strike.count()) > 0) clearStrikes(ctx, hexOf(who));
+  forgetBlows(ctx, playerKey(who));
   ctx.db.presence.identity.delete(who);
   if (Number(ctx.db.attack.count()) > 0) ctx.db.attack.key.delete(playerKey(who));
   // Hands that are busy stay so until they are done, here or back in a room.
@@ -3763,9 +3782,11 @@ function bash(ctx:Context, c:Actor, ax:number, az:number, world:ReturnType<typeo
     }
     foe = o; near = away;
   }
-  if (!foe) return;
+  showBlow(ctx, c, kind, kind, 0);
+  if (!foe) { endBlow(ctx, c.key, 0, 'miss'); return; }
   const impact = move.impact + (kind === 'kick' ? c.skills.kick : c.identity ? holding(ctx, c.identity)?.shieldImpact ?? 0 : 0);
   const how = hitCharacter(ctx, foe, move.damage, g, {who:c.key, impact, cause:kind === 'shield' ? 'bash' : 'kick', weapon:kind, from:at});
+  endBlow(ctx, c.key, 0, how);
   if (catalog.size && how !== 'blocked') use.event(ctx, c.key, 'bashed', foe);
 }
 // Somebody of a town on a ladder has both hands and feet to it (townsfolk.ts).
@@ -3982,25 +4003,48 @@ function swingNow(ctx:Context, c:Actor, hand:Hand, weapon:string, ax:number, az:
   const len = Math.hypot(ax, az);
   const facing = len ? {x:ax/len, z:az/len} : {x:0, z:1};
   const seq = showSwing(ctx, c, {weapon, ...cut, facing}, landed);
-  if (hand.only) { landCounter(ctx, c, seq); return; }
+  const part = c.mount && mountOf(ctx, c.key)?.kind.weapon ? 'mount' : hand.side === PAIR[1] ? 'off' : 'main';
+  showBlow(ctx, c, part, weapon, seq);
+  if (hand.only) { endBlow(ctx, c.key, seq, landCounter(ctx, c, seq)); return; }
   const world = arrowWorld(ctx, c.roomId);
   clearStrikes(ctx, byOf(c.key));
   coated(ctx, c, hand, [releaseCrescent(ctx, world, c, {feet:feetOf(world, c), facing, arc, pierce:hand.pierce + (catalog.size ? use.deeper(ctx, c.key) : 0), impact:hand.impact, weapon, seq, activeMicros})]);
 }
 
 // The counter reaches the one it was meant for, if they are still there and
-// within the game's counterDamage of its cell; hit or miss, it is spent.
-function landCounter(ctx:Context, c:Actor, seq:number) {
+// within the game's counterDamage of its cell; hit or miss, it is spent. Returns
+// what came of it.
+function landCounter(ctx:Context, c:Actor, seq:number):Outcome {
   const id = c.key+':0';
   ctx.db.strike.id.delete(id);
   const foe = setOn(ctx, c), g = ground(ctx, c.roomId);
   ctx.db.reaction.roomId.delete(c.roomId);
   const damage = foe ? rules.counterDamage(c, nextCell(c, foe), g) : 0;
-  if (!foe || damage <= 0) return;
+  if (!foe || damage <= 0) return 'miss';
   const at = spot(foe), y = feetOf(arrowWorld(ctx, c.roomId), foe);
   const outcome = strikeCharacter(ctx, foe, damage, g,
     {who:c.key, impact:0, cause:'counter', weapon:'', from:spot(c)}, 0);
   ctx.db.strike.insert({id, roomId:c.roomId, by:byOf(c.key), swing:seq, place:0, target:targetName(foe.key), outcome, ...at, y});
+  return outcome;
+}
+
+// Tell the room of a blow as it is let go (blow).
+type Outcome = 'hit' | 'kill' | 'blocked' | 'wall' | 'miss';
+const blowsOf = (key:string) => [key+'/0', key+'/1'];
+function showBlow(ctx:Context, c:Actor, part:string, weapon:string, swing:number) {
+  const seq = (Math.max(...blowsOf(c.key).map(id => ctx.db.blow.id.find(id)?.seq ?? 0)) + 1)>>>0, id = blowsOf(c.key)[seq % 2];
+  const row = {id, key:c.key, roomId:c.roomId, target:c.kind, who:whoOf(c.key), seq, part, weapon, outcome:'', swing};
+  if (ctx.db.blow.id.find(id)) ctx.db.blow.id.update(row); else ctx.db.blow.insert(row);
+}
+// What came of the one that went with this swing, the first time it is known.
+function endBlow(ctx:Context, key:string, swing:number, outcome:Outcome) {
+  for (const id of blowsOf(key)) {
+    const row = ctx.db.blow.id.find(id);
+    if (row && row.swing === swing && !row.outcome) ctx.db.blow.id.update({...row, outcome});
+  }
+}
+function forgetBlows(ctx:Context, key:string) {
+  for (const id of blowsOf(key)) ctx.db.blow.id.delete(id);
 }
 
 // Release a swing's crescent from where the swinger stands. It travels at
@@ -4108,11 +4152,13 @@ const crescentKind:ShotKind = {
       if (target?.health) {
         const outcome = strikeCharacter(ctx, target, dealt, g, by, c.seq);
         struck(outcome);
+        endBlow(ctx, side.key, c.seq, outcome);
         if (outcome !== 'blocked') oiled(ctx, actor, shot.id, target.key, {x:at.x, y:c.chest, z:at.z}, world);
       }
       return 'counted';
     };
     const stopped = (stop:Stop, hits:number) => {
+      endBlow(ctx, side.key, c.seq, actor && stop.reason === 'wall' ? 'wall' : 'miss');
       const row = ctx.db.swing.identity.find(shot.owner);
       if (row && row.seq === c.seq && row.roomId === roomId) ctx.db.swing.identity.update({...row, reason:stop.reason, hits});
       if (actor && stop.reason === 'wall') {
@@ -4141,6 +4187,13 @@ export const swingsInMyRoom = db.view({name:'swings_in_my_room', public:true},
   t.array(t.row('SwingInMyRoom', swingRow())), ctx => {
     const self = ctx.db.player.identity.find(ctx.sender);
     return ctx.from.swing.where(row=>row.roomId.eq(self?.roomId ?? '-')).build();
+  });
+
+// Sender-scoped: the latest two blows of everyone in my room.
+export const blowsInMyRoom = db.view({name:'blows_in_my_room', public:true},
+  t.array(t.row('BlowInMyRoom', blowRow())), ctx => {
+    const self = ctx.db.player.identity.find(ctx.sender);
+    return ctx.from.blow.where(row=>row.roomId.eq(self?.roomId ?? '-')).build();
   });
 
 // Sender-scoped: the latest blocked strike of everyone in my room.

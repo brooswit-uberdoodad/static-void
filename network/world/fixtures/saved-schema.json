@@ -1253,5 +1253,20 @@
    "ax i32()",
    "az i32()"
   ]
+ },
+ "blow": {
+  "options": "{name:\"blow\",public:false}",
+  "columns": [
+   "id string().primaryKey()",
+   "key string()",
+   "roomId string()",
+   "target string()",
+   "who string()",
+   "seq u32()",
+   "part string()",
+   "weapon string()",
+   "outcome string()",
+   "swing u32()"
+  ]
  }
 }
