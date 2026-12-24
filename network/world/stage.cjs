@@ -17,7 +17,7 @@ const defaults = {
   catalog: path.join(sample, 'Tiles.json')
 }
 // What a town makes and keeps by, and how its people go from one job to another.
-sources.push('goods', 'steps', 'holdings')
+sources.push('goods', 'steps', 'holdings', 'trade', 'masters', 'errands', 'keepers')
 // What a character carries of what towns are made of, what it fetches there, and which tree or rock a stroke is for.
 sources.push('market', 'stacks', 'aim')
 
