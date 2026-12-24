@@ -90,11 +90,20 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-steps.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-posts.test.cjs
 # What they find that is better than the town’s own set they keep, and the town keeps its set.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-better.test.cjs
+# What a town makes: from not one piece of gear, with no cloth and no gems, to guards, soldiers and an escort; and a few of its shops’ hundreds of wares.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-makers.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-wares.test.cjs
+# Two shops from nothing: what their wares take is fetched, made, bought and used, and one that was lost comes back from the fence.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-retail.test.cjs
+# What goes wrong while they make it: whoever is at it dies, a new version, a place taken, the building in ruins, and a town that can't pay.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-bench.test.cjs
 # Trading with a town: what is on offer and what comes of it, then in real towns, resources and gear, and nothing changed by what is refused.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/stalls.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/trading.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/arrow.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/shooting.test.cjs
+# Scattering: several from one press, in the same pattern every time, alike for players and NPCs; bows as they were.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/scatter.test.cjs
 # Loading: a press loads, it stays loaded, the next one shoots; slower and no sprint meanwhile, what stops it, bows as they were.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/loading.test.cjs "$out/loading-cases.txt"
 # Weapons only from kits: a legacy loadout resume fights with nothing.

@@ -27,7 +27,7 @@ const again = (pack, tiles) => {
   tiles.definitions.push({id: FLAX, halfX: 0, halfZ: 0, solidHeight: 0.7, boxes: [{width: 1, depth: 1, base: 0, height: 0.7, rgb: 5}]})
   t.deposits.push({object: FLAX, resource: 'fiber', count: 2, each: 40, again: 120}) // the last, so the others lie where they lay
   t.buildings.farm.recipes = [{name: 'cloth', from: {fiber: 10}, to: {cloth: 5}, seconds: 20, station: ['bench'], keep: 10}]
-  t.buildings.barracks.recipes = [{name: 'sword', from: {metal: 10}, items: {sword: 1}, seconds: 10, station: ['drill']}]
+  t.buildings.barracks.recipes = [{name: 'sword', from: {metal: 10}, items: {sword: 1}, seconds: 600, station: ['drill']}] // longer than this looks
   for (const town of t.towns) {
     town.units.find(u => u.role === 'soldier').kit = [{'kit0.mainHand': 'sword'}]
     town.units.find(u => u.role === 'militia').cost.fiber = 10 // so there is a use for it before anybody weaves
@@ -118,8 +118,9 @@ for (const n of names) for (const p of w.works(n).slice(0, 4)) assert.ok(saved.t
 // ---- Gear it has made: what is over the floor, and a set put aside comes back once ----
 {
   const {made, setAside, stockOf, asideFor, piecesOf, countOf, shelve} = w.holdings
-  const N = names.find(n => w.works(n, 'barracks')[0]?.finished), T = ROOM + '/' + N, rival = names.find(n => n !== N)
-  assert.ok(N, 'one of them has its barracks up')
+  const up = () => names.find(n => w.works(n, 'barracks')[0]?.finished)
+  w.until('one of them has its barracks up', 25 * 60, () => !!up(), w.books)
+  const N = up(), T = ROOM + '/' + N, rival = names.find(n => n !== N)
   const barracks = w.works(N, 'barracks')[0], spare = () => people.surplus(host, T, 'sword', barracks.key), ids = []
   const points = 3 // the places to drill in its armory
   for (let i = 0; i < points; i++) ids.push(made(host, ROOM, T, 'sword', barracks.key))

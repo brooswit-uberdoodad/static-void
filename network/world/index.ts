@@ -31,7 +31,7 @@ import {type Price, type Resource} from './ledger';
 import {isPrivate} from './items';
 import {lyingLooks, microsOf, checkUsables, withUsables, chargingOf} from './usables';
 import {uses, type Answer, type Snare} from './uses';
-import {type Breaks, type Shot, type Target, type Vec, at as shotAt, checkBreaks, checkShot, aimOf, fly, flightTime, burstPoint, inBurst, settle, lob, space, terrain, eyeOf, feetOf as rowFeet, MUZZLE} from './arrow';
+import {type Breaks, type Shot, type Target, type Vec, at as shotAt, checkBreaks, checkShot, aimOf, scattered, fly, flightTime, burstPoint, inBurst, settle, lob, space, terrain, eyeOf, feetOf as rowFeet, MUZZLE} from './arrow';
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type Fall, type State,
   checkOdds, checkDurations, checkBash, checkFall, fallDamage, ratio, roll, forceOf, cellsOf, harmOf, apply, atLeast, active, DOWN, putsDown, bashKind, inFront, wayOff} from './impact';
 import {knockback, type Push} from './knockback';
@@ -3057,9 +3057,11 @@ function shoot(ctx:Context, c:Actor, ax:number, ay:number, az:number, world:Retu
     return;
   }
   if (shot.cooldownMicros > 0n) delay(ctx, c, now + shot.cooldownMicros);
-  const id = launchShot(ctx, {roomId:c.roomId, owner:ownerOf(ctx, c), kind:shot.kind, origin:muzzle(c.body, aim, world, upTo(c)),
-    velocity:{x:aim.x*shot.speed, y:aim.y*shot.speed, z:aim.z*shot.speed}, gravity:shot.gravity,
-    end:micros(flightTime(shot)), until:0n, pierce:shot.pierce, damage:shot.damage, impact:shot.impact}, c);
+  // One that scatters is several shots from one point, which do nothing but hit.
+  const origin = muzzle(c.body, aim, world, upTo(c));
+  const [id] = scattered(aim, shot.scatter).map(way => launchShot(ctx, {roomId:c.roomId, owner:ownerOf(ctx, c), kind:shot.kind, origin,
+    velocity:{x:way.x*shot.speed, y:way.y*shot.speed, z:way.z*shot.speed}, gravity:shot.gravity,
+    end:micros(flightTime(shot)), until:0n, pierce:shot.pierce, damage:shot.damage, impact:shot.impact}, c));
   if (shot.mends) ctx.db.balm.insert({id, mends:shot.mends}); else unveil(ctx, c.key);
   const omens = shot.veils ?? shot.reveals;
   if (omens) ctx.db.omen.insert({id, kind:omens.kind, radius:shot.reveals?.radius ?? 0, lasts:micros(omens.seconds), up:false});
@@ -4762,6 +4764,8 @@ for (const u of (towns?.towns ?? []).flatMap(t=>t.units)) for (const held of [u.
   if ((u.role === 'healer') !== (held !== undefined && wayOf(held) === 'mends'))
     throw Error('Town unit ' + u.creature + (u.role === 'healer' ? ' is a healer and needs equipment whose shot mends' : ' is no healer, and its equipment mends'));
 
+for (const [name, b] of Object.entries(towns?.buildings ?? {})) for (const r of [...b.recipes ?? [], ...b.wares ?? []]) for (const item of Object.keys(r.items ?? {}))
+  if (!itemsOn || !defs[item]) throw Error('Town building ' + name + ' makes ' + item + ', which is no item');
 for (const [name, b] of Object.entries(towns?.buildings ?? {})) for (const {item} of b.forges ?? [])
   if (!itemsOn || !defs[item]?.worth) throw Error('Town building ' + name + ' forges ' + item + ', which is no item anybody would trade up to');
 
