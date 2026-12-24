@@ -2449,10 +2449,10 @@ export function townsfolk(h: Hooks) {
   /** Those of the towns who are out for wood, or for a walk, and never go after anybody first. */
   const harmlessIn = (t: Turn): Set<string> => t.harmless ??= new Set(t.folk.filter(f => { const town = t.ctx.db.town.key.find(f.town), u = town && unitOf(town, f.unit); return u && !fights(u.role); }).map(f => npcKey(f.key)));
   /** The foes near somebody that are any danger to them: not those of another town who are out for wood, or for a walk. */
-  function threatsTo(m: Me, within: number): Foe[] {
+  function threatsTo(m: Me, within: number, unseen = false): Foe[] {
     const {t, c} = m, b = c.body!;
     const harmless = harmlessIn(t);
-    return foesOf(t, c).filter(o => !harmless.has(o.key) && Math.abs(o.y - b.y) < 7 && Math.hypot(o.x - b.x, o.z - b.z) <= within && h.canSee(t.scene.world, c, o));
+    return foesOf(t, c).filter(o => !harmless.has(o.key) && Math.abs(o.y - b.y) < 7 && Math.hypot(o.x - b.x, o.z - b.z) <= within && (unseen || h.canSee(t.scene.world, c, o)));
   }
   /** Somebody who is no fighter and has nothing in their hands puts up their fists, against whoever is any danger to
    * them and near enough to hit: only with nowhere to run, or nothing that has them run. They go after nobody. */
@@ -2478,22 +2478,27 @@ export function townsfolk(h: Hooks) {
     const {t, c, here, town} = m, {ctx, now} = t, own = claimOf(m.f), hid = own.job === SHELTER, call = ctx.db.hiring.key.find(m.f.key);
     // Whoever is learning to fight has all but done it.
     if (call?.until && brave(unitOf(town, call.unit))) return false;
-    const threats = threatsTo(m, hid ? CALM : SIGHT);
-    if (!threats.length) {
-      // They don't turn back half way, to run again.
-      if (hid && own.target && going(m) && threatsTo(m, CALM * 2).length) { walkOn(m); return true; }
-      if (hid) { const {nextAt} = m.f; release(ctx, m.f); m.again(); m.save({nextAt, legAt: now}); }
-      return false;
-    }
-    if (now < c.readyAt) { m.save(); return true; }
-    const b = c.body!, off = (p: {x: number, z: number}) => offFrom(threats, p), at = {x: cellOf(b.x), z: cellOf(b.z), y: b.y};
+    const threats = threatsTo(m, hid ? CALM : SIGHT), b = c.body!, by = (n: Node, g: Node, room: number) => far(n, g) <= room && Math.abs(n.y - g.y) < 1;
     const bodyOf = (f: Folk) => { const o = h.characterOf(ctx, npcKey(f.key)); return o?.health && o.body && !o.body.grip ? {key: o.key, x: o.body.x, z: o.body.z, y: o.body.y} : undefined; };
-    const armed = overrun(t, town, here) ? [] : t.folk.flatMap(f => {
+    /** Their own in arms, near enough to run to. */
+    const inArms = () => overrun(t, town, here) ? [] : t.folk.flatMap(f => {
       if (f.town !== town.key || f.key === m.f.key || !brave(unitOf(town, f.unit)) || ctx.db.folk.key.find(f.key)?.raid) return [];
       const o = bodyOf(f);
       return o && Math.abs(o.y - b.y) < 3 && far(o, b) <= GUARDED ? [o] : [];
     });
-    const {taken, clear} = standing(m), by = (n: Node, g: Node, room: number) => far(n, g) <= room && Math.abs(n.y - g.y) < 1;
+    const path = pathOf(ctx, m.f), end = path[path.length - 1], gate = m.f.job === 'gate';
+    if (!threats.length) {
+      // They don't turn back half way, to run again: nor at the first corner that hides who they run from, who is still about,
+      // while whoever they run to is still there to run to, and by where they are bound for.
+      if (hid && own.target && going(m) && threatsTo(m, CALM * 2, true).length) {
+        const to = inArms().find(o => o.key === own.target);
+        if (to && (gate || by(end, to, BESIDE + 2))) { walkOn(m); return true; }
+      }
+      if (hid) { const {nextAt} = m.f; release(ctx, m.f); m.again(); m.save({nextAt, legAt: now}); }
+      return false;
+    }
+    if (now < c.readyAt) { m.save(); return true; }
+    const off = (p: {x: number, z: number}) => offFrom(threats, p), at = {x: cellOf(b.x), z: cellOf(b.z), y: b.y}, armed = inArms(), {taken, clear} = standing(m);
     const stay = (target: string) => { ctx.db.route.key.delete(m.f.key); m.save({job: SHELTER, at: claim(target), leg: 0, tries: 0, legAt: now, nextAt: now + TURN * 5n}); return true; };
     const crowd = (x: number, z: number, y: number) => stoodOn(t, x, z, y, c.key) ? CROWDED : 0;
     /** Off from them by themselves, with so much of a look for where to. */
@@ -2507,9 +2512,9 @@ export function townsfolk(h: Hooks) {
       return true;
     };
     // On the way there already, while it is still a good place to go and no foe has got in between.
-    const path = pathOf(ctx, m.f), end = path[path.length - 1], to = armed.find(o => o.key === own.target);
+    const to = armed.find(o => o.key === own.target);
     if (hid && going(m)) {
-      const gate = m.f.job === 'gate', keep = Math.min(WARY, off(at)) - 1;
+      const keep = Math.min(WARY, off(at)) - 1;
       const good = off(end) >= KEEPS && path.slice(m.f.leg, m.f.leg + 8).every(l => off(l) >= keep) && (gate || !own.target || !!to && by(end, to, BESIDE + 2));
       if (good) { walkOn(m); return true; }
     }
