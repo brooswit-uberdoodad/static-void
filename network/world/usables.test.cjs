@@ -12,8 +12,10 @@
 //      dropped, picked up, moved, another of its kind, leaving, coming back, and the
 //      module published anew over what it saved;
 //   5. artifacts act by themselves with both hands full, once, and not at once anew;
-//   6. an NPC's AI uses what it was sent out with, and doesn't leave it behind;
-//   7. what a game may not have is refused, and a game without any is as before.
+//   6. nobody punches or kicks in the middle of a use, or while putting something away
+//      or bringing it out: a player and an NPC alike, and either goes ahead after it;
+//   7. an NPC's AI uses what it was sent out with, and doesn't leave it behind;
+//   8. what a game may not have is refused, and a game without any is as before.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/usables.test.cjs
 'use strict'
 const assert=require('node:assert/strict')
@@ -33,6 +35,7 @@ edit("pierce?:number, cleave?:number}>","pierce?:number, cleave?:number, magic?:
 const lying=[...list,{id:'pike'},{id:'staff'},{id:'glaive'}].flatMap((e,i)=>[0,1].map(n=>({item:e.id,x:1,z:5+n})))
 edit("{item:'bow', x:1, z:3}]","{item:'bow', x:1, z:3}, "+JSON.stringify(lying).slice(1))
 edit('export const kitsOnly = true;','export const kitsOnly = true;\nexport const sprint = {speed:6, recoveryMicros:350_000n};')
+fixture+=`\nexport const fists = {equipment:'fists', swing:{windupMicros:150_000n, activeMicros:100_000n, recoveryMicros:250_000n}};\nexport const bash = {kick:{reach:2.5}};\n`
 fs.writeFileSync(path.join(out,'rules.ts'),fixture)
 // Two camps far off, foes of each other, with a fighter each: one has a potion and a dart to use.
 const pack=JSON.parse(fs.readFileSync(path.join(world,'fixtures/tower-world.json'),'utf8'))
@@ -67,7 +70,7 @@ function tick(camps=false) {
   clock+=TICK_MICROS; stamp()
   const go=(name,reducer)=>{ const row=db[name].roomId.find('alpha'); if (row) reducer(timer(clock),{clock:row}) }
   if (camps) go('campClock',api.campTurn)
-  go('attackClock',api.attackTurn); go('shotClock',api.shotTurn)
+  go('attackClock',api.attackTurn); go('shotClock',api.shotTurn); go('gearClock',api.gearTurn)
   if (clock%100_000n<TICK_MICROS) for (const c of [...db.effectClock.iter()]) api.effectTurn(timer(clock),{clock:c})
 }
 const wait=(micros,camps)=>{ for (let t=0n; t<micros; t+=TICK_MICROS) tick(camps) }
@@ -262,7 +265,33 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
   notes.push('artifacts act with both hands full, once')
 }
 
-// 6. An NPC's AI, and what it leaves.
+// 6. Fists and feet wait for a use, and for hands that are busy with what they hold.
+{
+  later(100n*S); api.setDrawn(tabs.A,{drawn:false}); wait(S); B.set({x:-9,z:9}); E.set({x:-9,z:-9}); const at={x:start.x+1.5,z:start.z}, mid=()=>api.inside.sceneOf(timer(clock),'alpha')
+  const kicked=()=>db.hitState.key.find(T.key)?.cause==='kick', cuts=c=>db.attack.key.find(c.key)
+  const does={
+    A:{kick:()=>api.bashIntent(tabs.A,{sequence:A.me().actionSeq+1,ax:1000,az:0}),punch:()=>api.windUp(tabs.A,{sequence:A.me().actionSeq+1,ax:1000,az:0,strafe:0})},
+    E:Object.fromEntries([['kick',{act:'bash'}],['punch',{act:'swing',press:true}]].map(([k,i])=>[k,()=>api.inside.perform(timer(clock),api.inside.characterOf(timer(clock),E.key),{...i,ax:1000,az:0},mid())]))}
+  const sword=itemAt(E.key,'kit0.mainHand'), {equipment}=E.body(); db.item.id.delete(sword.id); db.npcBody.key.update({...E.body(),equipment:''}); wait(S)
+  if (itemAt(A.owner,'quick:0')?.def!=='healing_draught') A.move([...db.item.iter()].find(i=>i.owner===A.owner&&i.def==='healing_draught').id,'quick:0')
+  for (const [name,c] of [['A',A],['E',E]]) {
+    const idle=name==='A'?E:A, {kick,punch}=does[name]
+    const set=()=>{ later(60n*S); wait(S); idle.set({x:-9,z:-9}); T.set(at); c.set(start,10) }
+    set(); assert.equal(c.use(0),''); wait(200_000n); const row=JSON.stringify(cuts(c),(_,v)=>String(v))
+    kick(); punch(); assert.equal(kicked(),false,name+': no kick in the middle of it'); assert.equal(JSON.stringify(cuts(c),(_,v)=>String(v)),row,'nor a punch, now or put by for later')
+    wait(S); assert.deepEqual([seen(c).phase,c.health(),T.health()],['use',12,20],'and it is not broken by asking')
+    kick(); assert.equal(kicked(),true,name+': a kick after it'); set(); punch(); assert.deepEqual([cuts(c).weapon,cuts(c).side],['fists','rl']); wait(S); assert.equal(T.health(),19)
+    set(); punch(); assert.equal(cuts(c).side,'lr'); wait(600_000n); assert.equal(c.use(0),''); wait(1_200_000n); T.set(at); punch(); assert.equal(cuts(c).side,'rl','a use between two punches takes neither turn')
+  }
+  // What takes a while to put away: neither a hand nor a foot until it is.
+  later(60n*S); E.set({x:-9,z:-9}); const glaive=A.take('glaive','kit0.mainHand'); wait(S); api.setDrawn(tabs.A,{drawn:true}); wait(S); T.set(at); A.set(start)
+  api.setDrawn(tabs.A,{drawn:false}); wait(300_000n)
+  does.A.kick(); does.A.punch(); assert.equal(kicked(),false,'still putting it away'); assert.notEqual(cuts(A)?.phase,'release')
+  wait(400_000n); does.A.punch(); assert.equal(cuts(A).weapon,'fists'); T.set(at); A.set(start); does.A.kick(); assert.equal(kicked(),true,'away, it is no hindrance')
+  api.dropItem(tabs.A,{itemId:glaive}); db.item.insert(sword); db.npcBody.key.update({...E.body(),equipment}); notes.push('no punch or kick in the middle of a use or a change of gear')
+}
+
+// 7. An NPC's AI, and what it leaves.
 {
   later(100n*S); B.set({x:-9,z:9}); T.set({x:9,z:-9}); E.set({x:-8,z:2},6); const mine=itemAt(E.key,'quick:0').id, had=E.charges(mine)
   for (let i=0; i<40&&E.health()<8; i++) tick(true)
@@ -273,7 +302,7 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
   notes.push('an NPC drinks when hurt, and leaves none of that')
 }
 
-// 7. What a game may not have.
+// 8. What a game may not have.
 {
   const armour=rules.equipmentSlots, one=id=>JSON.parse(JSON.stringify(list.find(e=>e.id===id))), bad=(id,change,why)=>{ const e=one(id); change(e); assert.throws(()=>checkUsables([e],armour),why) }
   assert.equal(checkUsables(list,armour).size,list.length); assert.equal(checkUsables([],armour).size,0)

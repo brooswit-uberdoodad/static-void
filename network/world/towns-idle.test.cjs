@@ -13,7 +13,10 @@
 //   deferred Others had all the looking there is that turn: nobody goes on toward the foe on the way they were on.
 //   gait     They run, or walk at their fastest in a game without running, and stroll as they always did.
 //   raid     The same with foes who come for them by themselves.
-//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-idle.test.cjs [rules|wander|job|outpost|begun|danger|gate|deferred|gait|raid]
+//   fists    With fists in the game (rules.ts fists): with a foe right at them and a guard to run to they run, and hit nobody;
+//            shut in with it, they hit it, left and right in turn; let out, they run again. Where the pack has nobody run
+//            they hit whoever is right at them, and follow nobody.
+//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-idle.test.cjs [rules|wander|job|outpost|begun|danger|gate|deferred|gait|raid|fists]
 'use strict'
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -273,6 +276,37 @@ const parts = {
     const with_ = run(true), without = run(false)
     assert.equal(without.ran, 0, 'only where the pack says so'); assert.ok(with_.ran >= 1 && with_.by >= 1, 'whoever sees them runs to somebody in arms: ' + JSON.stringify(with_)); assert.ok(with_.alive >= without.alive)
     return JSON.stringify(with_) + ', without a word ' + JSON.stringify(without)
+  },
+  fists() {
+    const FISTS = s => s + "\nexport const fists = {equipment: 'fists', swing: {windupMicros: 150_000n, activeMicros: 100_000n, recoveryMicros: 250_000n}};\n"
+    const met = (ruled, folk) => { const {towns, open} = staged({wanders: true, ...folk, ruled}), w = open('alpha'), a = alone(w, towns), {db} = w, sides = [], notes = {hits: 0, sides}
+      const attack = () => db.attack.key.find('npc:' + a.me)
+      /** What they do, looked at each tick, with everybody else held where they are. */
+      const look = () => { if (db.npc.key.find(a.foe).health < 500) notes.hits++; const at = attack(); if (at?.phase === 'strike' && at.seq !== notes.seq) { notes.seq = at.seq; assert.equal(at.weapon, 'fists'); sides.push(at.side) }
+        assert.notEqual(rowOf(w, a.me).job, 'foe', 'they go after nobody'); a.hold(); w.books() }
+      // On open ground, with more of it round them.
+      const mine = a.open.filter(c => [-2, 0, 2].every(x => [-2, 0, 2].every(z => a.open.some(o => o.x === c.x + x && o.z === c.z + z)))).sort((p, q) => off(p, a.here()) - off(q, a.here()))[0]
+      const stand = () => w.lose(() => { a.put(a.me, mine); db.attack.key.delete('npc:' + a.me); db.route.key.delete(a.me); db.folk.key.update({...rowOf(w, a.me), job: '', at: '', leg: 0, nextAt: w.clock}) })
+      /** Walls round the two of them, in the ground as the room's people know it; gone again by what it returns. */
+      const shutIn = () => { const pen = [], ground = p => w.survey.landChunk('alpha', w.seed, Math.floor(p.x / w.survey.size), Math.floor(p.z / w.survey.size)).solid
+        for (let x = -1; x <= 2; x++) for (let z = -1; z <= 1; z++) if (z || x < 0 || x > 1) pen.push({x: mine.x + x, z: mine.z + z})
+        for (const p of pen) ground(p).add(p.x + ',' + p.z)
+        return () => { for (const p of pen) ground(p).delete(p.x + ',' + p.z) } }
+      return {...a, w, mine, notes, look, stand, shutIn, attack} }
+    const one = met(FISTS, {shelters: true}), {w, notes, look, mine} = one
+    const guard = one.open.filter(c => off(c, mine) > 14 && off(c, mine) < 24).sort((p, q) => q.x - p.x)[0]
+    one.stand(); one.at.set(one.foe, {x: mine.x + 1, z: mine.z}); one.at.set(one.guard, guard)
+    w.until('they run to the guard', 40, () => off(one.here(), guard) <= 6, () => { look(); assert.equal(one.attack(), undefined, 'and hit nobody on the way') })
+    // Shut in with it, with the guard as far as ever.
+    one.stand(); const letOut = one.shutIn()
+    w.until('with no way out they hit it', 20, () => notes.hits >= 4, look)
+    assert.ok(notes.sides.length >= 3 && notes.sides.every((s, i) => s === ['rl', 'lr'][i % 2]), 'left and right in turn: ' + notes.sides)
+    letOut(); const had = notes.sides.length
+    w.until('let out, they run again', 40, () => off(one.here(), guard) <= 6, look); assert.ok(notes.sides.length <= had + 1, 'and leave it at that')
+    // Nobody runs in this pack.
+    const two = met(FISTS); two.stand(); two.at.set(two.foe, {x: two.mine.x + 1, z: two.mine.z})
+    two.w.until('they hit whoever is right at them', 20, () => two.notes.hits >= 2, two.look)
+    return 'to the guard first, ' + notes.sides.length + ' punches with no way out, none on the way'
   },
 }
 for (const [name, run] of Object.entries(parts)) if (!process.argv[2] || process.argv[2] === name) console.log('PASS towns-idle ' + name + ': ' + run())
