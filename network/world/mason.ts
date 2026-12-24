@@ -26,6 +26,7 @@ import {mix} from './terrain';
 import {climbFaces, SLAB, type Columns, type Span} from './walk';
 import {flood, reachable, type Ground, type Node} from './nav';
 import {clash, overhead, type Cube, type ShapeInfo, type ShapeOf} from './tower';
+import {finish, type Seeking} from './seeking';
 
 /** A tile of a structure. Its rows draw only what stands inside it: the walls
  * along its sides come from its sockets and the level's frame. A socket may
@@ -253,7 +254,9 @@ type Need = {sides: Set<number>, room?: string, link?: {name: string, turns: num
 
 /** The blueprint for a plan and a seed; undefined if no roll of the bounded
  * retries gives one whose every destination can be walked to. */
-export function blueprint(set: MasonSet, plan: StructurePlan, seed: number, shapeOf: ShapeOf, rolls = 64, accept?: (b: Blueprint) => boolean): Blueprint | undefined {
+export function blueprint(...args: Parameters<typeof seekingBlueprint>): Blueprint | undefined { return finish(seekingBlueprint(...args)); }
+/** Each WFC attempt can be paced by a caller doing world search. */
+export function* seekingBlueprint(set: MasonSet, plan: StructurePlan, seed: number, shapeOf: ShapeOf, rolls = 64, accept?: (b: Blueprint) => boolean): Seeking<Blueprint | undefined> {
   const basement = plan.basement, ground = basement ? 1 : 0;
   // Keep public openings/levels numbered from the entry level. Internally solve from
   // bottom to top with the same locked routes, then translate the coordinate origin.
@@ -263,6 +266,7 @@ export function blueprint(set: MasonSet, plan: StructurePlan, seed: number, shap
   const expanded = basement ? {...plan, levels: [add(basement, groups('foot')), add(plan.levels[0], groups('head')), ...plan.levels.slice(1)],
     openings: plan.openings.map(o => ({...o, level: o.level + ground}))} : plan;
   for (let roll = 0; roll < rolls; roll++) {
+    yield -3000; // One bounded WFC attempt per server slice, including founding.
     const b = draft(set, expanded, mix(seed, roll, plan.width * 64 + plan.depth, 0x4d53), shapeOf, ground, kinds);
     if (!b) continue;
     if (!basement) { if (!accept || accept(b)) return b; continue; }

@@ -85,6 +85,43 @@ w.until('reachable low fallback',5,()=>state(work)[1]===3)
 assert.deepEqual(state(work),[1,3,3],'unreachable upper repair is left while reachable low one is repaired')
 console.log('PASS unreachable-high repair falls back to reachable low block')
 
+// The first 48 same-layer blocks can all be outside a worker's reach; an
+// already claimed local block later in the list must still be selectable.
+// There is a higher layer nearby too: broad selection must not skip ahead.
+const distant=Array.from({length:48},(_,i)=>[-14+i%6,0,-4+Math.floor(i/6)]);
+at=replan(work,[...distant,[0,0,0],[0,1,0]],Array(50).fill(0),false);
+body(at);wake(48);
+w.until('reachable same layer after first 48 save indices',5,()=>state(work)[48]===3);
+assert.equal(state(work)[49],0,'broad job selection never skips the next layer');
+console.log('PASS worker uses reachable same-layer block beyond first 48; upper layer remains absent')
+
+// When the only currently eligible block is spoken for, another empty-handed
+// worker should wait off the active plot instead of walking away for surplus.
+// A genuine wood shortage must still send that worker for material.
+at=replan(work,[[0,0,0],[0,1,0]],[0,0],false);
+const mate=w.people('ember','worker').find(f=>f.key!==worker.key);assert(mate);
+const fmate=db.folk.key.find(mate.key);
+db.folk.key.update({...fmate,job:'block',at:work.key+'#0@'+(at.x-2)+','+at.z+','+at.base,nextAt:w.clock+9_000_000_000n});
+body(at);wake(1);
+const alternate=w.works('ember').find(o=>o.key!==work.key&&!o.finished);assert(alternate);
+w.until('reachable alternative work before standby',5,()=>db.folk.key.find(worker.key).at.startsWith(alternate.key+'#'));
+for(const other of w.works('ember').filter(o=>o.key!==work.key&&!o.finished))w.raise(other);
+body(at);wake(1);
+w.until('nearby standby for next construction cell',5,()=>db.folk.key.find(worker.key).job==='rest');
+assert.deepEqual(state(work),[0,0]);
+const stores=w.town('ember');db.town.key.update({...stores,wood:0});
+// Frozen fixture workers may retain old tree claims, which would mean the
+// shortage is already being fetched. Clear only their unrelated old claims.
+for(const f of w.people('ember','worker'))if(f.key!==worker.key&&f.key!==mate.key)db.folk.key.update({...f,job:'',at:'',wood:0});
+body(at);wake(1);
+w.until('real wood shortage still gathers',10,()=>db.folk.key.find(worker.key).job==='tree');
+assert.deepEqual(state(work),[0,0]);
+db.town.key.update({...w.town('ember'),wood:stores.wood});
+db.folk.key.update(fmate);
+console.log('PASS active-work standby stays nearby on covered demand; actual shortage still gathers');
+;
+
+
 // A real raider's resolved swing probes the highest reachable physical wall.
 const target=replan(enemy,[[0,0,0],[0,1,0]],[3,3],true), side={key:'npc:'+worker.key,faction:'ember',sparing:true}
 const doHit=heights=>{
