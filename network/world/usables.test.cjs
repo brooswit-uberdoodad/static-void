@@ -113,7 +113,7 @@ const ring={kind:'artifact',slots:['ringLeft','ringRight']}, glad=[{do:'has',is:
   {id:'ember_ring',...ring,on:'usedScroll',cooldown:5,does:[{do:'has',is:'primed',seconds:20}]}]
 list.push(...answers)
 // How somebody moves, from what they wear (8g).
-const worn=[{id:'drift_ring',...ring,while:[{do:'has',is:'feathered'}]},{id:'turn_ring',...ring,while:[{do:'has',is:'nimble'}]}]
+const worn=[{id:'drift_ring',...ring,while:[{do:'has',is:'feathered'}]},{id:'turn_ring',...ring,while:[{do:'has',is:'nimble'}]},{id:'sore_ring',...ring,if:'hurt',while:[{do:'has',is:'swift'}]}]
 list.push(...worn)
 let fixture=fs.readFileSync(path.join(world,'fixtures/block-rules.ts'),'utf8')
 const edit=(from,to)=>{ assert.ok(fixture.includes(from),from); fixture=fixture.replace(from,to) }
@@ -951,6 +951,26 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
     on=put('drift_ring'); later(10n*S); c.set(open); assert.ok(jump(HOLD)[1]>air*1.25,name+' drifts'); assert.deepEqual([told(tabs.A),told(tabs.B)],[c===A?[['feathered',0n,0]]:[],[]]); assert.equal(Number(db.wornWays.count()),c===A?1:0)
     off(); on=put('turn_ring'); later(10n*S); c.set(open); assert.equal(jump(HOLD)[1],air,'off it doesn\'t'); assert.deepEqual(told(tabs.A),c===A?[['nimble',0n,0]]:[])
     off(); step(0,0,0); assert.deepEqual([told(tabs.A),Number(db.wornWays.count())],[[],0]); settle()
+  }
+  // Told so before its wearer's first input, too: nobody moves in all of this, so only what they wear and the clock can say it.
+  {
+    wait(2n*S); assert.equal(Number(db.effectClock.count()),0,'nothing lasts'); A.set({x:0,z:0}); B.set({x:3,z:0}); const from=A.body().sequence
+    const is=(why,...want)=>{ assert.deepEqual(api.conditionsInMyRoom(tabs.A).map(r=>[r.who,r.is,r.until,r.left]),want.map(w=>[A.key,w,0n,0]),why); assert.deepEqual(api.conditionsInMyRoom(tabs.B),[],why+': nobody else is told'); assert.equal(A.body().sequence,from,why) }
+    const taken=(def,slot)=>{ spare(def); return A.take(def,slot) }
+    const drift=taken('drift_ring','ringLeft'); is('put on'); wait(9n*S); is('not for long enough yet'); wait(S+100_000n); is('worn long enough','feathered')
+    const turn=taken('turn_ring','ringRight'); wait(S); is('another beside it','feathered'); wait(9n*S+100_000n); is('both','nimble','feathered')
+    const pack=()=>[...Array(8).keys()].map(i=>'pack:'+i).find(s=>!itemAt(A.owner,s))
+    A.move(turn,pack()); is('one put away','feathered')
+    // Away and back, and a session that takes over from another.
+    api.leave(tabs.A); assert.equal(Number(db.wornWays.count()),0); wait(S); api.joinRoom(tabs.A,{roomId:'alpha',intent:'join'}); is('back','feathered')
+    api.joinRoom(tabs.A,{roomId:'alpha',intent:'resume'}); is('taken over','feathered')
+    // Another in its place is another's ten seconds; then dropped.
+    A.move(turn,'ringLeft'); is('swapped'); wait(10n*S+100_000n); is('and worn long enough','nimble'); api.dropItem(tabs.A,{itemId:turn}); is('dropped')
+    A.move(drift,'ringLeft'); wait(10n*S+100_000n); is('on again','feathered'); api.inside.unmake(timer(clock),drift); is('no more')
+    // One that works only for the hurt: by their health, whoever changes it; and for nobody who is down.
+    const sore=taken('sore_ring','ringLeft'), health=n=>{ db.player.identity.update({...A.me(),health:n}); wait(100_000n) }
+    wait(10n*S+100_000n); is('whole'); health(8); is('hurt','swift'); health(0); is('down'); health(8); is('up again','swift'); health(20); is('mended'); api.dropItem(tabs.A,{itemId:sore}); is('dropped')
+    wait(2n*S); assert.equal(Number(db.effectClock.count()),0,'and nothing keeps the clock going'); for (const i of [...db.item.iter()]) if (worn.some(e=>e.id===i.def)) db.item.id.delete(i.id)
   }
   // An NPC's own mind under them: it stays put rooted or asleep, comes on sooner quick, and no further than it meant to.
   {

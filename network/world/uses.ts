@@ -29,6 +29,8 @@ export type Snare = Vec & {reach:number};
 export interface Hooks {
   characterOf(ctx:Context, key:string):Actor | undefined;
   charactersIn(ctx:Context, roomId:string):Iterable<Actor>;
+  /** The key of the player who carries what is that owner's, if they are in a room. */
+  carrying(ctx:Context, owner:string):string | undefined;
   worldOf(ctx:Context, roomId:string):World;
   targetOf(world:World, c:Actor):Target;
   feudIn(ctx:Context, roomId:string):Feud;
@@ -117,6 +119,8 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
   const answering = new Set([...artifacts.values()].map(e => e.on)), recharging = [...artifacts.values()].some(e => e.while?.some(p => p.do === 'recharge'));
   // What an artifact gives for as long as it is worn.
   const always = new Set([...artifacts.values()].flatMap(e => (e.while ?? []).flatMap(p => p.do === 'has' ? [p.is] : [])));
+  // Those that change how their wearer moves, which a player's own client goes by.
+  const striders = new Set([...artifacts.values()].filter(e => e.while?.some(p => p.do === 'has' && (WAYS as readonly string[]).includes(p.is!))).map(e => e.id));
 
   // ---- Conditions ----
   const conditionsOf = (ctx:Context, key:string) =>
@@ -710,7 +714,10 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
       if (row.armsAt > now) continue;
       springs(ctx, row, worldOf(row.roomId));
     }
-    return Number(ctx.db.condition.count()) > 0 || Number(ctx.db.trap.count()) > 0 || Number(ctx.db.veil.count()) > 0 || Number(ctx.db.waiting.count()) > 0 || Number(ctx.db.field.count()) > 0;
+    // What somebody wears works after a while, or only for one who is hurt or alone, and they need not move for that.
+    let striding = false;
+    if (striders.size) for (const owner of new Set([...ctx.db.item.iter()].filter(i => striders.has(i.def) && armour.includes(i.slot)).map(i => i.owner))) striding = gives(ctx, h.carrying(ctx, owner)) || striding;
+    return Number(ctx.db.condition.count()) > 0 || Number(ctx.db.trap.count()) > 0 || Number(ctx.db.veil.count()) > 0 || Number(ctx.db.waiting.count()) > 0 || Number(ctx.db.field.count()) > 0 || striding;
   }
   function steadily(ctx:Context, c:Actor, is:string, by:string) {
     const {harm = 0, mend = 0, spares = false} = CONDITIONS[is].steady!;
@@ -896,17 +903,19 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     if (on(now) && was.owner === now.owner && on(was)) return;
     if (old) ctx.db.wornSince.item.delete(was.id);
     if (on(now)) ctx.db.wornSince.insert({item:was.id, at:nowOf(ctx)});
+    if (striders.has(was.def)) for (const owner of new Set([was.owner, now.owner])) gives(ctx, h.carrying(ctx, owner));
   }
   function breaks(ctx:Context, item:bigint) {
     if (!Number(ctx.db.casting.count())) return;
     for (const row of [...ctx.db.casting.iter()]) if (row.item === item) h.dropAttack(ctx, row.key);
   }
-  /** It is no more. */
-  function unmade(ctx:Context, item:bigint) {
+  /** It is no more, nor its owner's. */
+  function unmade(ctx:Context, item:bigint, was?:{owner:string, def:string}) {
     breaks(ctx, item);
     ctx.db.usableCharge.id.delete('item:' + item);
     ctx.db.wornSince.item.delete(item);
     ctx.db.coat.item.delete(item);
+    if (was && striders.has(was.def)) gives(ctx, h.carrying(ctx, was.owner));
   }
   /** What it has in hand changed: a use goes on only with a free off hand. */
   function rearmed(ctx:Context, key:string) {
@@ -983,17 +992,23 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
   const slowed = (ctx:Context, key:string):number | undefined => has(ctx, key, 'slowed') ? SLOWED : undefined;
 
   /** What is on it that changes how it moves (walk.ts Ways). */
-  const strides = WAYS.some(way => always.has(way)), still:Ways = {};
+  const still:Ways = {};
   function ways(ctx:Context, key:string):Ways {
-    if (!strides && !Number(ctx.db.condition.count())) return still;
+    if (!striders.size && !Number(ctx.db.condition.count())) return still;
     return Object.fromEntries(WAYS.filter(way => has(ctx, key, way)).map(way => [way, true]));
   }
-  /** Those of them a player has from what they wear, kept for their own client to go by (index.ts conditionsInMyRoom). */
-  function gives(ctx:Context, key:string) {
-    if (!strides) return;
-    const given = WAYS.filter(way => always.has(way) && wears(ctx, key, way)).join(' '), old = ctx.db.wornWays.key.find(key);
-    if ((old?.given ?? '') === given) return;
-    if (!given) ctx.db.wornWays.key.delete(key); else if (old) ctx.db.wornWays.key.update({key, given}); else ctx.db.wornWays.insert({key, given});
+  /** Those of them a player has from what they wear, kept for their own client to go by (index.ts conditionsInMyRoom): looked
+   * at when they come in, when what they wear changes, before each of their inputs and, while they wear any that may, by the clock (tick).
+   * True if they do. */
+  function gives(ctx:Context, key?:string):boolean {
+    const c = striders.size && key ? h.characterOf(ctx, key) : undefined;
+    if (!c?.identity) return false;
+    const on = h.carried(ctx, c).some(i => striders.has(i.def) && armour.includes(i.slot));
+    const given = on ? WAYS.filter(way => always.has(way) && wears(ctx, c.key, way)).join(' ') : '', old = ctx.db.wornWays.key.find(c.key);
+    if (on) h.wake(ctx);
+    if ((old?.given ?? '') === given) return on;
+    if (!given) ctx.db.wornWays.key.delete(c.key); else if (old) ctx.db.wornWays.key.update({key:c.key, given}); else ctx.db.wornWays.insert({key:c.key, given});
+    return on;
   }
   const asleep = (ctx:Context, key:string) => !!conditionOf(ctx, key, 'asleep');
 

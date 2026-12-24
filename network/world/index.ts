@@ -1073,8 +1073,9 @@ function holding(ctx:Context, identity:Player['identity']) {
 }
 
 function unmake(ctx:Context, id:bigint) {
+  const was = (catalog.size ? ctx.db.item.id.find(id) : undefined) ?? undefined;
   ctx.db.item.id.delete(id);
-  if (catalog.size) use.unmade(ctx, id);
+  if (catalog.size) use.unmade(ctx, id, was);
   ctx.db.issued.id.delete(id);
   ctx.db.stack.id.delete(id);
 }
@@ -1519,7 +1520,7 @@ function join(ctx:Context, roomId:string, asked:string, sequenced:boolean, repla
   ctx.db.player.insert({identity:ctx.sender, roomId, ...at, health:back?.health ?? rules.initialPlayerHealth,
     ...chosen, equipment:equip(chosen, at, live), actionSeq:back?.actionSeq ?? 0});
   bringItems(ctx, ctx.sender, roomId);
-  if (catalog.size) told(ctx, ctx.sender, back?.actionSeq ?? 0, '');
+  if (catalog.size) { told(ctx, ctx.sender, back?.actionSeq ?? 0, ''); use.gives(ctx, playerKey(ctx.sender)); }
   syncClock(ctx,roomId);
   if (playtest && !ctx.db.playtestClock.roomId.find(roomId))
     ctx.db.playtestClock.insert({scheduledId:0n, scheduledAt:ScheduleAt.interval(PLAYTEST_TICK), roomId});
@@ -4493,6 +4494,7 @@ const muted = (ctx:Context, c:Actor):boolean => {
 // Everything about using items is in uses.ts; what it needs of the engine is here.
 const use = uses(catalog, armour, {characterOf, targetOf, saveHealth, wholeOf, delay, winded, dropAttack, unveil, offhandFree:offhandFreeOf,
   charactersIn:(ctx, roomId) => charactersIn(ctx, roomId),
+  carrying(ctx, owner) { const p = owner && !owner.includes(':') ? [...ctx.db.player.iter()].find(p=>hexOf(p.identity)===owner) : undefined; return p && playerKey(p.identity); },
   carrierOf:c => carrierOf(c),
   feudIn:(ctx, roomId) => feudIn(ctx, roomId),
   worldOf:(ctx, roomId) => sceneOf(ctx, roomId, true).world,
