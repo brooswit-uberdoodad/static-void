@@ -43,6 +43,8 @@ static class ConditionsCheck
         Expect("one is over on time, whatever the server says next", say(14.2e6, true), "Shelled x2 6s, Quick 1:26");
         Expect("no countdown before the server's time is known", say(0, false), "Slowed, Odd, Quick, Shelled x2");
         Expect("nothing on somebody else", string.Join(",", Conditions.On(rows, "npc:1", looks, 0, true).Select(c => c.id).ToArray()), "");
+        var worn = new[] { new StaticVoidCondition { who = "player:a", @is = "quick", until = 0 }, new StaticVoidCondition { who = "player:a", @is = "slowed", until = 12e6 } };
+        Expect("what they wear gives them shows itself", string.Join(", ", Conditions.On(worn, "player:a", looks, 10e6, true).Concat(Conditions.On(worn, "player:a", looks, 0, false)).Select(c => c.line).ToArray()), "Slowed 2s, Slowed");
         Expect("no rows", Conditions.On(null, "player:a", null, 0, true).Count.ToString(), "0");
         Expect("what it does", Conditions.On(rows, "player:a", looks, 10e6, true)[0].text, "half speed");
         var hushed = new[] { new StaticVoidCondition { who = "npc:1", @is = "hushed", until = 5e6 }, new StaticVoidCondition { who = "player:a", @is = "slowed", until = 5e6 } };

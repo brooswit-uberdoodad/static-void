@@ -20,8 +20,8 @@
 // are given in doesn't matter.
 //
 // Pure: no tables. The dead are nobody's obstacle, so callers leave them out.
-import {BODY, DUCK, HOLD, INPUT_SCALE, LOW, RADIUS, SKID, SPENT, SPRINT, SPRINT_MAX, STAY, STEP, TICK_SECONDS, CROUCH_STEP, cellOf, clinging, hanging, heightOf, leaping, quantize, reseat, stand, unridden, upright,
-  type Columns, type Walker} from './walk';
+import {BODY, DUCK, HOLD, INPUT_SCALE, LOW, RADIUS, SKID, SPENT, SPRINT_MAX, STAY, STEP, TICK_SECONDS, cellOf, clinging, hanging, heightOf, leaping, quantize, reseat, stand, unridden, upright,
+  stepOf, type Columns, type Walker} from './walk';
 
 /** How near two bodies may stand, centre to centre. */
 export const CLEAR = 2 * RADIUS;
@@ -104,7 +104,7 @@ export function among(w:Walker, mx:number, mz:number, act:number, step:(mx:numbe
   // Held up by a head it isn't free in the air (walk.ts LOW): it may crouch there.
   const base = baseAt(columns, w.x, w.z), low = w.vy === FALLING && !clinging(w.grip ?? 0) && others.some(o => on(o, w, base));
   if (low) act |= LOW;
-  const speed = act & SKID ? sprint : w.crouch || (act & DUCK) && (w.vy === 0 || low) ? CROUCH_STEP : (act & SPRINT) && sprint > 0 ? sprint : STEP;
+  const speed = stepOf(act, !!w.crouch || !!(act & DUCK) && (w.vy === 0 || low) || !!(act & SKID), sprint);
   const first = step(mx, mz, act);
   // On a leap off a wall (walk.ts Walljump), which goes its own way.
   const flung = (leaping(first.kick) || leaping(w.kick)) > 0;

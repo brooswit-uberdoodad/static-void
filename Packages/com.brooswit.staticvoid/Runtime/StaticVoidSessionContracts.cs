@@ -326,7 +326,8 @@ namespace StaticVoid
     /// Something a usable item left on a character, a player or an NPC. who is as
     /// a StaticVoidUse's ("player:IDENTITY", "npc:KEY"); is the condition's name
     /// in the server's list; until the server's time, in microseconds, at which
-    /// it ends (the clock of StaticVoidUseAnswer.now, not this computer's); left
+    /// it ends (the clock of StaticVoidUseAnswer.now, not this computer's), 0 for
+    /// one of this player's own that lasts as long as they wear what gives it; left
     /// how many more times it acts, 0 for one that isn't counted.
     [Serializable]
     public struct StaticVoidCondition

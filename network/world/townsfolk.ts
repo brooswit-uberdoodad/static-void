@@ -101,7 +101,7 @@ export interface Hooks {
   stride(ctx: Context, c: Actor, ticks: number, input: (b: Body, others: readonly Other[], tick: (mx: number, mz: number, bits?: number) => Walker) =>
     {mx: number, mz: number, bits: number} | undefined, scene: Scene): void;
   /** What somebody with a skill for it can do beyond going on foot (leaps.ts); undefined for everybody else. */
-  leaper(c: Actor, on: Course, hands?: boolean): Leaper | undefined;
+  leaper(ctx: Context, c: Actor, on: Course, hands?: boolean): Leaper | undefined;
   /** These blocks of a town are gone: whoever stood on them falls. */
   topple(ctx: Context, roomId: string, gone: readonly Gone[]): void;
   /** Whether somebody is coming down with a floor. Till they land nothing else moves them. */
@@ -133,6 +133,8 @@ export interface Hooks {
   /** Gear on the ground round any of these places that would leave them better off, the best first, but for what others are after. */
   /** How many times as fast as on foot what they are up on goes; 1 on foot. */
   gait(ctx: Context, c: Actor): number;
+  /** Something holds it where it is: it doesn't walk, but does all else. */
+  rooted(ctx: Context, key: string): boolean;
   /** How far its next tick on the run takes it that way, in cells: 0 in a game where nobody runs, or for whoever is on something. */
   sprint(ctx: Context, c: Actor, b: Body, mx: number, mz: number): number;
   /** How much room a kind of ridable takes with somebody up on it. */
@@ -3346,7 +3348,7 @@ export function townsfolk(h: Hooks) {
   }
   /** What somebody can do that takes a skill. undefined: nothing, or it came to nothing just now. */
   const leaperFor = ({t, c, f, unit}: Me): Leaper | undefined => {
-    const by = saddled(unit) || c.mount || blocked(t, f, LEAPS) ? undefined : h.leaper(c, t.course, unit.hands);
+    const by = saddled(unit) || c.mount || blocked(t, f, LEAPS) ? undefined : h.leaper(t.ctx, c, t.course, unit.hands);
     return by && {...by, lands: hurts(c)};
   };
   /** findPath, with the leaps of whoever has a skill for them. Trying those out counts as looking. */
@@ -3440,8 +3442,15 @@ export function townsfolk(h: Hooks) {
     setOut(ctx, f, [...way, ...path.slice(past + 1)]);
     m.save({leg: 0});
   }
+  /** Something holds them where they are: they go on once it lets go, and only come down meanwhile if they are off the ground. */
+  function stuck(m: Me) {
+    const {ctx, scene, now} = m.t;
+    h.stride(ctx, m.c, m.ticks, b => b.vy || clinging(b.grip) ? {mx: 0, mz: 0, bits: 0} : undefined, scene);
+    m.save({legAt: now});
+  }
   /** Follow the way they are on, for as many ticks as this look is worth. */
   function walkOn(m: Me) {
+    if (h.rooted(m.t.ctx, m.c.key)) { stuck(m); return; }
     roundTraps(m);
     const {t, c, unit} = m, {ctx, now} = t, path = pathOf(ctx, m.f), pace = unit.pace ?? 1, usual = STEP * h.gait(ctx, c);
     const there = (at: Leg | undefined) => { // whether that surface is still where the path has it
@@ -3481,7 +3490,7 @@ export function townsfolk(h: Hooks) {
       if (busy && !b.vy && !b.grip && (move === 'climb' || keys)) return undefined;
       if (keys && off && tried !== leg && (off.hold ? holdAt(b, off) : !b.vy && !clinging(b.grip) && Math.abs(b.y - off.y) <= 0.6 && far(b, off) < 0.3)) {
         // Off only if it still ends where it did when it was found, and with nobody in the way.
-        const by = h.leaper(c, t.scene, unit.hands), go = by && clears(t, {...c, body: b}, by, path, leg);
+        const by = h.leaper(ctx, c, t.scene, unit.hands), go = by && clears(t, {...c, body: b}, by, path, leg);
         if (!go?.lands) { lost = missed = true; return undefined; }
         met = go.met;
         if (met) return undefined;

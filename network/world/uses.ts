@@ -13,6 +13,7 @@ import type {Context, Reading, Actor, HitBy, Scene} from './index';
 import {type Side, type Feud, relation, mayShoot, mayMend, maySupport, spot} from './character';
 import {type Vec, type Target, aimOf, at as shotAt, burstPoint, fly, inBurst, settle} from './arrow';
 import {inFront} from './impact';
+import {WAYS, type Ways} from './walk';
 import {type Held, quickSlot, quickCount} from './items';
 import {CONDITIONS, BRITTLE, MARKED, KEEN, FORCEFUL, SLOWED, BLEEDS, CLUMSY, DAZED, CHARGED, HUSHED, PIERCING, SWEEPING, HASTY, type Hands, reach, wholly, land, within, onBodies, touches} from './effects';
 import {type Entry, type Usable, type Artifact, type Part, type Test, type Who, WORN_MICROS, isArtifact, motionOf, lookOf, flies, aims, aground, everyPart, roundOf, zoneOf,
@@ -75,6 +76,8 @@ export interface Hooks {
   lift(ctx:Context, key:string, speed:number, who:string):void;
   /** What it holds is put away by that (to), or, not away, may be in its hands again after it. */
   stows(ctx:Context, c:Actor, away:boolean, to:()=>void):void;
+  /** It fell asleep: what it was about to do is dropped, its guard comes down, and an NPC that is in the air or hangs falls. */
+  dozes(ctx:Context, c:Actor, who:string):void;
   /** An NPC that is after nobody. */
   unaware(ctx:Context, c:Actor):boolean;
   downed(ctx:Context, key:string):boolean;
@@ -184,6 +187,7 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
       left, nextAt:on ? on.nextAt : every ? now + every : 0n, resting:false};
     const to = () => { if (old) ctx.db.condition.id.update(row); else ctx.db.condition.insert(row); };
     if (is === 'disarmed' && !on) h.stows(ctx, c, true, to); else to();
+    if (is === 'asleep' && !on) h.dozes(ctx, c, by === c.key ? '' : by);
     if (is === 'bleeding' && !on) trails(ctx, c, 0);
     if (is === 'silenced' && ctx.db.casting.key.find(c.key)) h.dropAttack(ctx, c.key);
     h.wake(ctx);
@@ -918,6 +922,7 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     for (const row of waitingOn(ctx, key)) ctx.db.waiting.id.delete(row.id);
     for (const row of fieldsWhere(ctx, r => r.key === key)) ctx.db.field.id.delete(row.id);
     ctx.db.trail.key.delete(key);
+    ctx.db.wornWays.key.delete(key);
     if (!gone) return;
     for (const row of conditionsOf(ctx, key)) ctx.db.condition.id.delete(row.id);
     if (Number(ctx.db.usableCharge.count())) for (const row of [...ctx.db.usableCharge.iter()]) if (row.owner === key) ctx.db.usableCharge.id.delete(row.id);
@@ -977,6 +982,21 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
   /** The part of its speed it walks at for what is on it, none when that is all of it. */
   const slowed = (ctx:Context, key:string):number | undefined => has(ctx, key, 'slowed') ? SLOWED : undefined;
 
-  return {use, goes, broke, oiled, cowed, misses, paced, deeper, wider, turns, disarmed, flying, pulse, slowed, tick, tempered, shelled, absorbs, lingers, unmendable, hits, event, gave, hurt, falls, struck, felled, moved, unmade, rearmed, left, cleared, wish, snares, offTrap,
+  /** What is on it that changes how it moves (walk.ts Ways). */
+  const strides = WAYS.some(way => always.has(way)), still:Ways = {};
+  function ways(ctx:Context, key:string):Ways {
+    if (!strides && !Number(ctx.db.condition.count())) return still;
+    return Object.fromEntries(WAYS.filter(way => has(ctx, key, way)).map(way => [way, true]));
+  }
+  /** Those of them a player has from what they wear, kept for their own client to go by (index.ts conditionsInMyRoom). */
+  function gives(ctx:Context, key:string) {
+    if (!strides) return;
+    const given = WAYS.filter(way => always.has(way) && wears(ctx, key, way)).join(' '), old = ctx.db.wornWays.key.find(key);
+    if ((old?.given ?? '') === given) return;
+    if (!given) ctx.db.wornWays.key.delete(key); else if (old) ctx.db.wornWays.key.update({key, given}); else ctx.db.wornWays.insert({key, given});
+  }
+  const asleep = (ctx:Context, key:string) => !!conditionOf(ctx, key, 'asleep');
+
+  return {use, ways, gives, asleep, goes, broke, oiled, cowed, misses, paced, deeper, wider, turns, disarmed, flying, pulse, slowed, tick, tempered, shelled, absorbs, lingers, unmendable, hits, event, gave, hurt, falls, struck, felled, moved, unmade, rearmed, left, cleared, wish, snares, offTrap,
     has, fullOf, isUsable:(def:string) => entries.has(def)};
 }

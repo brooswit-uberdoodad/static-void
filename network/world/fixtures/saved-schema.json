@@ -1238,5 +1238,12 @@
    "item u64()",
    "slot string()"
   ]
+ },
+ "worn_ways": {
+  "options": "{name:\"worn_ways\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "given string()"
+  ]
  }
 }

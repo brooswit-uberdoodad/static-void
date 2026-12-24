@@ -400,7 +400,8 @@ chunks loaded around the room's players.
   intent wallruns like a player. The ticks used are in the private table
   `wallrun` while there are any, and `my_wallrun` gives a player its own.
   `wallrun_rules` gives every client the players' two numbers, or no row in a
-  game without it. Coming into a room, also after a lost connection, puts a
+  game without it; with 0 seconds in a game that has quick items but no wallrun of its own,
+  for whoever something makes `wallborne`. Coming into a room, also after a lost connection, puts a
   player on the ground, with all its time. `wallrun.test.cjs` covers it, and
   `WalkParity` runs its cases through `StaticVoidWalk.Move`, by which the client
   predicts it.
@@ -438,7 +439,7 @@ chunks loaded around the room's players.
   made. Players and NPCs have the same numbers, though no NPC's AI holds the run
   key in the air yet. The private table `walljump` has a character's chance or
   leap while there is one, `my_walljump` a player's own and `walljump_rules` the
-  numbers, which clients from before it don't ask for. `walk.ts` `leapOff`
+  numbers (also in a game with quick items where only something `wallborne` runs on walls), which clients from before it don't ask for. `walk.ts` `leapOff`
   (`StaticVoidWalk.LeapOff`) is the one rule for both leaps: given a place, the
   way to the wall, run or slide, and what has been used, it says how the leap goes
   or that there is none, so a search for a way can ask it too. `pushOff` is the
@@ -1064,6 +1065,14 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   shot does, by the same rules, and nothing else touches them.
 * **`slowed`** walks at half speed with no sprint, players and NPCs alike (`stride`, the least of that and
   loading), and a player's own client foresees it (`StaticVoidRoomSession.LadenPart`).
+* **Conditions of moving** (`Ways` in `walk.ts`, `WalkWays` in Unity), for players and NPCs alike, in `stride`, and foreseen by a
+  player's own client. `rooted`: no walk or jump, but it may turn, duck, fight and use items; `grounded`: no jump, climb, ledge,
+  wallrun or feathering; `asleep`: nothing at all until it is hurt, let go of whatever it held on to; `quick`: walks and crouches
+  half as fast again, and no sprint is slower than that; `swift`: one more of the sprint and acceleration skills, or half a walking speed
+  more in a game with one sprint speed; `nimble`: loses no speed in a turn; `springy`: jumps twice as high; `feathered`: feathers,
+  and `wallborne` wallruns, for as long as it lasts, in a game that has neither too; `ghostly`: through people, never through walls.
+  `rooted` and `asleep` can't come back until 6 s after they end. `grounded` goes before `feathered` and `wallborne`, and up on a ridable only
+  being rooted or asleep counts: it stands. `node network/world/ways.test.cjs` tests how they move, `usables.test.cjs` them in a room.
 * **What it leaves for later.** `after` does its `then` to them once `seconds` are over, wherever they are by then, and `fell`
   where they fall, if that is within `seconds`. Both wait as rows of their own (`waiting`), so a republish loses nothing;
   one who falls or leaves has no `after` left. `user` does its `then` to whoever used it, once a use, if it reached anybody at all.
@@ -1099,7 +1108,8 @@ An empty or missing list changes nothing in a game: no slots, no rows.
 * **`when` and `if`** ask something of somebody first: `hurt`, `airborne`, `alone`, `unaware` (an NPC after nobody), `far` (over 8 cells off), a condition's name, `{"healthAtMost": 1}`
   and so on (`Test` in `usables.ts`). `ends` uses the condition up. An artifact whose `if` isn't so stays ready.
 * **`while`** in place of `on` gives an artifact's wearer good conditions for exactly as long as it is worn, with both
-  hands full too. They have no row and no end, so nothing strips them and no client is told of them.
+  hands full too. They have no row and no end, so nothing strips them, and no client is told of them but the wearer's own of those of moving,
+  with an `until` of 0 (`worn_ways`, `conditions_in_my_room`), which no list of conditions shows.
   `recharge` there has a charge of one kind of item (`what`) back sooner by a part of its time (`by`, at most half for all it wears).
 * **What an artifact answers** (`on`): `struck` by somebody (not a fall, a burn or itself) or having `blocked` a strike with a shield,
   either narrowed by `cause` to a `strike` or a `shot`; a `hit` of its weapon that got there, a `shotHit`, a `thrownHit`, a `bashed`
