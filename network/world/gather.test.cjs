@@ -34,6 +34,8 @@ const {RESOURCES} = require(on.out + '/check/ledger.js')
 /** A room, and one or more who play in it. */
 function play(stage, room, from) {
   const w = stage.open(room, from && {from}), {db, api} = w, {perform, characterOf, sceneOf} = api.inside
+  const other = name => { const c = w.client({name, isEqual(o) { return o === this }, toHexString() { return 'c0ffee' + name }}); c.timestamp.microsSinceUnixEpoch = w.clock; api.joinRoom(c, {roomId: room, intent: 'join'}); return c }
+  const me = from ? undefined : w.host
   if (!from) w.run(1)
   const names = w.sites.map(s => s.name), site = n => w.sites.find(s => s.name === n)
   const person = c => {
@@ -68,13 +70,18 @@ function play(stage, room, from) {
     assert.fail('no tree')
   }
   const wood = at => [...db.felling.iter()].find(t => t.x === at.x && t.z === at.z)?.left ?? towns.wood.each
+  /** What a swing does that meets nobody before a tree one cell that way. */
+  const swing = (key, t) => {
+    const scene = sceneOf(w.host, room, true)
+    api.inside.people.struck(w.host, room, {key, faction: 'player', sparing: false}, {x: t.x + 1, z: t.z}, {x: -1, z: 0}, [scene.world.floor(t.x + 1, t.z) + 1], 2, scene)
+  }
   /** Every stack is on an item that is of units, in the same place, and of no more than fit. */
   const intact = () => {
     const ids = new Set([...db.item.iter()].filter(i => KINDS.includes(i.def)).map(i => i.id))
     for (const s of db.stack.iter()) { const i = db.item.id.find(s.id); assert.ok(i && ids.delete(s.id), 'of an item'); assert.equal(s.roomId, i.roomId); assert.ok(s.amount > 0 && s.amount <= MOST, 'of ' + s.amount) }
     assert.equal(ids.size, 0, 'and every one has its row')
   }
-  return Object.assign(w, {a: person(w.host), person, act, put, lie, leftAt, load, tree, wood, intact, names, site})
+  return Object.assign(w, {a: me && person(me), other: name => person(other(name)), act, put, lie, leftAt, load, tree, wood, swing, intact, names, site})
 }
 
 const w = play(on, 'alpha'), {a, db, api} = w, [n, other] = w.names, [f] = w.people(n)
@@ -142,7 +149,7 @@ for (const first of [true, false]) {
 
 // ---- 5. Down to the stump, by swings; what grows again ----
 {
-  const t = w.tree(3), swing = who => api.inside.people.struck(a.c, 'alpha', {key: who, faction: 'player', sparing: false}, {x: t.x + 1, z: t.z}, {x: -1, z: 0}, [1], 2, api.inside.sceneOf(a.c, 'alpha', true))
+  const t = w.tree(3), swing = who => w.swing(who, t)
   a.stand(t.x + 1, t.z); swing(a.key)
   const cut = towns.wood.each - w.wood(t)
   assert.ok(cut > 0 && a.has('wood') === cut, 'whoever fells it has the wood')
@@ -159,8 +166,7 @@ for (const first of [true, false]) {
 
 // ---- 6. Stacks are items ----
 {
-  const b = w.person(w.client({name: 'B', isEqual(o) { return o === this }, toHexString() { return 'c0ffeeB' }}))
-  b.c.timestamp.microsSinceUnixEpoch = w.clock; api.joinRoom(b.c, {roomId: 'alpha', intent: 'join'})
+  const b = w.other('B')
   const d = w.lie(n, 'stone')[1], count = () => [...db.stack.iter()].reduce((s, r) => s + r.amount, 0)
   a.stand(d.x + 1, d.z); b.stand(d.x + 1, d.z)
   while (a.has('stone') < 70) a.stroke(-1, 0)
@@ -196,7 +202,7 @@ for (const first of [true, false]) {
   const now = play(on, 'beta', was)
   for (const k of names) assert.equal(rows(now.db[k]), saved[k], k + ' as it was')
   assert.equal(now.db.stack.count(), 0)
-  const [m] = now.names, p = now.a, d = now.lie(m, 'ore')[0]
+  const [m] = now.names, p = now.other('C'), d = now.lie(m, 'ore')[0]
   p.stand(d.x + 1, d.z); while (now.leftAt(m, d)) { p.empty(); p.stroke(-1, 0) }
   p.empty(); p.stand(d.x + 30, d.z)
   // From here on every unit in both towns is on the books again (fixtures/homes.cjs), with this one empty.
@@ -207,7 +213,7 @@ for (const first of [true, false]) {
 {
   const o = play(off, 'alpha'), t = o.tree(), p = o.a
   p.stand(t.x + 1, t.z); p.stroke(-1, 0); assert.equal(o.wood(t), towns.wood.each)
-  o.api.inside.people.struck(p.c, 'alpha', {key: p.key, faction: 'player', sparing: false}, {x: t.x + 1, z: t.z}, {x: -1, z: 0}, [1], 2, o.api.inside.sceneOf(p.c, 'alpha', true))
+  o.swing(p.key, t)
   assert.equal(o.wood(t), towns.wood.each - bite, 'felled as before'); assert.equal(o.db.item.count(), p.mine().length + [...o.db.item.iter()].filter(i => i.owner !== 'c0ffeeA').length)
 }
 console.log('PASS gather: six resources by the stroke a worker makes, the same one for both to the last unit; ' + RESOURCES.length + ' in the ledger, none of them touched')
