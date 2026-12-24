@@ -3786,7 +3786,7 @@ export function townsfolk(h: Hooks) {
     const firstBlock = buildFirst(w, fabric);
     // Repair candidates must include lower layers too: the top forty-eight
     // can all be out of reach, spoken for, or unaffordable.
-    const todo = fabric.todo(w.finished ? Infinity : AHEAD, i => {
+    const todo = fabric.todo(Infinity, i => {
       if (firstBlock(i) || w.finished && blocked(m.t,m.f,layerKey(w,fabric.blocks[i].y))) return true;
       const p = fabric.state[i] ? undefined : frame?.piece(w.index, i);
       return !!p && !frame!.support.stands(p);
@@ -3816,6 +3816,17 @@ export function townsfolk(h: Hooks) {
       return !poor && covers(has, p, towns!.folk ? Object.fromEntries(parts(p).map(([what]) => [what, kept[what]])) : kept) &&
         !leaving.some(b => far(b, fabric.blocks[i]) <= 2.5) && (!!fabric.state[i] || !bodies.some(b => fabric.meets(i, b.x, b.z, b.y, RADIUS, BODY)));
     });
+    // Construction order governs placement, not gathering. Keep at most one
+    // carry-load of each material still needed by this work on hand, including
+    // later layers, so the last stone is not spent before anybody fetches more.
+    if (!w.finished) {
+      const ahead = stock(), limit = towns!.load;
+      for (const i of fabric.todo(Infinity)) {
+        const p = blockOf(towns!, town.index, fabric.blocks[i].id);
+        for (const what of RESOURCES) ahead[what] = Math.min(limit, ahead[what] + p[what]);
+      }
+      for (const what of RESOURCES) cost[what] = Math.max(cost[what], ahead[what]);
+    }
     return {fabric, blocks, cost, todo: Math.min(AHEAD,todo.length)};
   }
 
@@ -3959,7 +3970,7 @@ export function townsfolk(h: Hooks) {
       for (const what of RESOURCES) needs[what] += want.cost[what];
       // Enough in stock to be worth the walk, or to finish it; and somebody
       // always fetches more.
-      const worth = w.finished ? want.blocks.length > 0 : want.blocks.length >= Math.min(12, want.todo);
+      const worth = want.blocks.length > 0;
       if (!worth || busy('block', w.key) >= (w.finished ? 2 : Math.max(1, crew - 1)) || shut(w.key)) continue;
       if (w.finished && nearestFoe(t, c, f, SIGHT)) continue;
       // Of the blocks nobody has spoken for, those farthest from where the others are at work, up to
@@ -3970,6 +3981,8 @@ export function townsfolk(h: Hooks) {
       });
       const apart = (i: number) => mates.reduce((d, o) => Math.min(d, Math.hypot(o.x - fabric.blocks[i].x, o.z - fabric.blocks[i].z)), workReach);
       const left = free(w, want.blocks).filter(i => !shut(blockKey(w.key, i)));
+      // Every eligible cell already claimed says nothing about reachability.
+      if (!left.length) continue;
       const levels = w.finished ? [...new Set(left.map(i=>fabric.blocks[i].y))].sort((a,b)=>b-a) : [undefined];
       for (const level of levels) {
       const layer = level === undefined ? left : left.filter(i=>fabric.blocks[i].y===level);
@@ -4035,6 +4048,12 @@ export function townsfolk(h: Hooks) {
       }
       if (OTHERS.some(what => shop[what] && load[what]) && home()) return;
     }
+    // If others are still laying an unfinished work and all actual material
+    // and equipment demands are covered, stay nearby for the next available
+    // cell rather than making a long trip for surplus. Do not wait when all
+    // builders found no route or a resource is genuinely short.
+    const working = unbuilt.find(w => busy('block', w.key) > 0);
+    if (working && !carrying && digs >= 1 && cuts >= 1 && !others.length) { rest(m, working); return; }
     // Through a gate on the way to one of them they go on with that.
     // Who works at an outpost digs only where that is the nearest place to bring it.
     const pit = here.site.mine, about = post && storesOf(ctx, town, here, {gold: 1}).sort((p, q) => Math.hypot(p.x - pit.x, p.z - pit.z) - Math.hypot(q.x - pit.x, q.z - pit.z))[0].work === hallAt(post.n);
