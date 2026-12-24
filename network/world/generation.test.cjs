@@ -31,7 +31,7 @@ const slab = catalog.definitions.find(d => d.shape === 'floor')?.id ?? 987653 //
 const defs = new Map(catalog.definitions.map(d => [d.id, d]))
 const known = id => defs.has(id) || id === slab
 const solid = id => { const d = defs.get(id); return !!d && !d.shape && d.solidHeight > 0 } // as survey.ts tells it
-const shapeOf = id => { const d = defs.get(id) ?? (id === slab ? {shape: 'floor'} : undefined); return d?.shape ? {shape: d.shape, height: d.shape === 'block' ? d.height : 1, climb: d.climb, ledge: d.ledge, beam: d.beam} : undefined }
+const shapeOf = id => { const d = defs.get(id) ?? (id === slab ? {shape: 'floor'} : undefined); return d?.shape ? {shape: d.shape, height: d.shape === 'block' ? d.height : 1, climb: d.climb, ledge: d.ledge, beam: d.beam, capRgb: d.capRgb} : undefined }
 const size = survey.size
 
 // --- WFC solver ------------------------------------------------------------
@@ -124,6 +124,8 @@ assert.throws(bad(p => { p.seeds = [] }), /seeds/)
 assert.throws(bad(p => { p.structures.push({...p.structures[0]}) }), /unique/)
 assert.throws(bad(p => { p.structures[0].children = [{structure: 'nowhere', x: 0, z: 0}] }), /missing child/)
 assert.throws(bad(p => { p.structures.find(s => s.object !== undefined).object = 987654 }), /unknown object/)
+assert.throws(bad(p => { p.structures.find(s => s.object !== undefined).groundOnly = 'reserve' }), /groundOnly cannot contain geometry/)
+assert.throws(bad(p => { p.structures.push({id:987654,name:'unlevelled-clearance',root:false,radius:1,groundOnly:'cell'}) }), /groundOnly raw\/cell must flatten/)
 const built = world.structures.find(s => s.build)
 if (built) {
   const lay = (floor, change = () => {}) => bad(p => { p.tilesets[built.build.tileset].floor = floor; change(p) })
@@ -136,7 +138,7 @@ if (built) {
   assert.throws(bad(p => { p.structures.find(s => s.name === built.name).radius = 1 }), /smaller than its building/)
   assert.throws(bad(p => { p.structures.find(s => s.name === built.name).build.tileset = 'nowhere' }), /missing tileset/)
 }
-const landmarkDef = world.structures.find(s => s.landmark)
+const landmarkDef = world.structures.find(s => s.landmark && !s.groundOnly)
 if (landmarkDef) assert.throws(bad(p => { p.structures.find(s => s.name === landmarkDef.name).landmark = {min: 1, max: 2} }), /spawn clearing/)
 
 // --- Streamed chunks -------------------------------------------------------
@@ -193,8 +195,9 @@ for (const seed of seeds) {
     const coast = Number.isFinite(survey.landAt(seed, 0, 0).sea)
     assert.deepEqual(Object.keys(c), ['format', 'catalog', 'roomId', 'seed',
       ...(world.terrain.steep === undefined ? [] : ['steep']),
-      ...((world.towns?.towns.length ?? 0) > 2 ? ['towns'] : []), ...(survey.isNatural(seed) ? ['natural'] : []), ...(relocated.has(seed) ? ['ashore'] : []), 'cx', 'cz', 'heights', 'tiles', 'regions',
+      ...((world.towns?.towns.length ?? 0) > 2 ? ['towns'] : []), ...(survey.isNatural(seed) ? ['natural'] : []), ...(relocated.has(seed) ? ['ashore'] : []), ...(world.structures.some(s => s.groundOnly) ? ['clearings'] : []), 'cx', 'cz', 'heights', 'tiles', 'regions',
       ...(c.cubes ? ['cubes'] : []), ...(coast ? ['sea', 'land'] : [])])
+    if (world.structures.some(s => s.groundOnly)) assert.match(c.clearings, /^[a-z0-9]+$/, 'retired placement stamp');
     if (coast) assert.ok(c.land.length === c.heights.length && /^[0-7]+$/.test(c.land), 'a biome for every corner of ' + key)
     if (c.cubes) assert.ok(c.cubes.length > 0 && c.cubes.every(q => Math.floor(q.x / size) === c.cx && Math.floor(q.z / size) === c.cz &&
       (defs.get(q.id).shape === 'floor' || !c.tiles.some(t => t.x === q.x && t.z === q.z))), 'cubes inside their chunk and off flat tiles ' + key)

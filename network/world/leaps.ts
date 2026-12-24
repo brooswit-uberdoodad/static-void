@@ -87,8 +87,8 @@ export function keysOf(move: string): Keys | undefined {
 
 /** This tick's input for a leap from one place to another, going by nothing but where
  * the walker is now. undefined: it is neither at the start, in the air nor at the end. */
-export function leap(w: Walker, from: Node, to: Node, keys: Keys): Omit<Steer, 'at'> | undefined {
-  if (keys.hand) return byHand(w, from, to, keys);
+export function leap(w: Walker, from: Node, to: Node, keys: Keys, columns?:Ground["columns"]): Omit<Steer, 'at'> | undefined {
+  if (keys.hand) return byHand(w, from, to, keys, columns);
   if (keys.rise !== undefined) return letGo(w, from, to, keys, WAYS[keys.wall!]);
   if (keys.wall !== undefined) return leapOut(w, from, to, keys, WAYS[keys.wall]);
   const dx = Math.sign(to.x - from.x), dz = Math.sign(to.z - from.z), far = Math.abs(to.x - from.x) + Math.abs(to.z - from.z);
@@ -165,13 +165,18 @@ export function fly(g: Ground, by: Leaper, from: Node, to: Node, keys: Keys, sta
   // Heights as the column it starts from counts them (walk.ts reframe).
   const home = g.columns(from.x, from.z)?.base, frame = (x: number, z: number) => {
     const base = g.columns(cellOf(x), cellOf(z))?.base;
+    if (g.columns.ground) {
+      const groundHere=home===undefined ? g.columns.ground(from.x,from.z) ?? 0 : 0;
+      const groundThere=base===undefined ? g.columns.ground(x,z) ?? 0 : 0;
+      return groundThere-groundHere;
+    }
     return home !== undefined && base === undefined ? home : home === undefined && base !== undefined ? -base : 0;
   };
   const shift = frame(to.x, to.z), under = Math.min(from.y, to.y + shift) - MISS;
   for (let ticks = 0; ticks < LONGEST; ticks++) {
-    if (there(w, to))
+    if (there(w, to, g.columns))
       return {ticks, skill: skill - (start.wallran ?? 0) - (start.feathered ?? 0), speed, deep, used: spent(by.tick(w, 0, 0, 0))};
-    const go = leap(w, from, to, keys);
+    const go = leap(w, from, to, keys, g.columns);
     if (!go) return undefined;
     const next = by.tick(w, go.mx, go.mz, go.act);
     if (next.x === w.x && next.z === w.z && next.y === w.y && next.vy === w.vy && (next.grip ?? 0) === (w.grip ?? 0) && next.pace === w.pace && next.speed === w.speed && next.crouch === w.crouch) return undefined;
@@ -335,7 +340,7 @@ const once = <T>(read: Cell<T>): Cell<T> => {
 export type Course = Ground & {wall?: Cell<number>};
 /** The same, each cell of it read only once however often a try comes by there. */
 export const settled = ({columns, solid, slopes, wall}: Course): Course =>
-  ({columns: once(columns), solid: once(solid), slopes: slopes && once(slopes), wall: wall && once(wall)});
+  ({columns: Object.assign(once(columns), {ground: columns.ground}), solid: once(solid), slopes: slopes && once(slopes), wall: wall && once(wall)});
 
 /** What a search may try, and what came of it: one for everybody who looks in one turn of the server's,
  * so that a leap is tried out once in it however many look, and for the turns after it for a while (renew). */
@@ -418,15 +423,15 @@ export function candidates(g: Ground, by: Leaper, n: Node): Hope[] {
   // Heights as they are where this cell is: open ground is 0 in its own.
   const tops = (x: number, z: number) => {
     const col = g.columns(x, z);
-    if (!col) return [{y: 0, at: here ? base : 0}];
-    const up = here ? 0 : -col.base;
+    if (!col) return [{y: 0, at: g.columns.ground ? (g.columns.ground(x,z) ?? 0) - (here ? 0 : g.columns.ground(n.x,n.z) ?? 0) : here ? base : 0}];
+    const up = here ? 0 : -(g.columns.ground?.(n.x,n.z) ?? col.base);
     return [col.base, ...col.spans.filter(s => !s.ramp && s.beam === undefined).map(s => s.hi)].filter((t, i, all) => all.indexOf(t) === i && clear(col.spans, t, x, z)).map(t => ({y: t, at: t + up}));
   };
   // Where there is room for somebody's feet there, from the bottom up.
   const rooms = (x: number, z: number): Room[] => {
     const col = g.columns(x, z);
-    if (!col) return [[here ? base : 0, Infinity]];
-    const up = here ? 0 : -col.base, out: Room[] = [];
+    if (!col) return [[g.columns.ground ? (g.columns.ground(x,z) ?? 0) - (here ? 0 : g.columns.ground(n.x,n.z) ?? 0) : here ? base : 0, Infinity]];
+    const up = here ? 0 : -(g.columns.ground?.(n.x,n.z) ?? col.base), out: Room[] = [];
     let floor = col.base;
     for (const s of col.spans.filter(s => !s.ramp).sort((a, b) => a.lo - b.lo)) { if (s.lo - BODY >= floor) out.push([floor + up, s.lo - BODY + up]); floor = Math.max(floor, s.hi); }
     return [...out, [floor + up, Infinity]];
