@@ -26,7 +26,7 @@ const list = [
   {id: 'salve', ...quick, form: {kind: 'nova', who: 'friends', radius: 6}, does: [{do: 'mend', n: 2}, {do: 'has', is: 'quick', seconds: 5}]},
   {id: 'blast', ...quick, form: {kind: 'nova', who: 'foes', radius: 6}, does: [{do: 'harm', n: 1}]}]
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'likeness-'))
-require('./fixtures/towns.cjs')(out, pack => {
+const edit = pack => {
   const t = pack.towns
   t.order = ['hall', 'farm', 'barracks', 'farm']; t.start = {gold: 3000, wood: 3000, built: 6, workers: 4}; t.workers = 4; t.raid = {size: 9, first: 36000, for: 400}
   for (const town of t.towns) town.units = town.units.slice(0, 2).map(u => ({...u, health: 20}))
@@ -35,9 +35,11 @@ require('./fixtures/towns.cjs')(out, pack => {
   pack.camps = [{name: 'rook', structure: 'rook-camp', enemies: ['wren'], muster: [{x: 0, z: 0}], wave: wave('rook'), first: 1, every: 3600, cap: 1},
     {name: 'wren', structure: 'wren-camp', muster: [{x: 0, z: 0}], wave: wave('wren'), first: 1, every: 3600, cap: 1}]
   pack.usables = list
-})
-ts.createProgram(['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'masonry', 'towns', 'usables', 'pack'].map(f => out + '/src/' + f + '.ts'),
+}
+require('./fixtures/towns.cjs')(out, edit)
+const compile = out => ts.createProgram(['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'masonry', 'towns', 'usables', 'pack'].map(f => out + '/src/' + f + '.ts'),
   {strict: true, skipLibCheck: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, outDir: out + '/check'}).emit()
+compile(out)
 const {api, client, timer, db, survey} = require('./test-module.cjs')(out), walk = require(out + '/check/walk.js'), {checkUsables} = require(out + '/check/usables.js')
 const {cellOf} = walk, far = (p, q) => Math.hypot(p.x - q.x, p.z - q.z)
 
@@ -182,6 +184,15 @@ const lured = c => db.lured.key.find(c.row)
   F.set({x: IN.x - IN.r, z: IN.z}); const outside = {x: home.x - 60, z: IN.z}; calls(F, outside); near = 99; run(3, true, () => { near = Math.min(near, far(F.body(), outside)) }); assert.ok(near > 6, 'stays ' + near); assert.ok(!lured(F))
   assert.equal(db.folk.key.find(F.row).raid, false)
 }
+// A saved room in a game that has no such items any more: it is still whose it was, for its time, and leaves nothing.
+{ const copy = v => typeof v === 'object' && v !== null && !v.isEqual && Object.getPrototypeOf(v) === Object.prototype ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, copy(x)])) : v
+  away(); A.set(HERE); const r = makes(A, 'stands'), plain = fs.mkdtempSync(path.join(os.tmpdir(), 'likeness-'))
+  require('./fixtures/towns.cjs')(plain, pack => { edit(pack); delete pack.usables }); compile(plain); const m = require('./test-module.cjs')(plain); assert.ok(!m.survey.usables?.length)
+  for (const [name, table] of Object.entries(db)) for (const row of table.iter()) m.db[name].insert(copy(row))
+  const p = {...a, db: m.db}, shown = q => JSON.stringify(q.api.likenessesInMyRoom(q === m ? p : a)), turn = micros => { for (const c of [...m.db.effectClock.iter()]) m.api.effectTurn(m.timer(micros), {clock: c}) }
+  assert.ok(shown(m).includes(A.key)); assert.equal(shown(m), shown({api})); assert.equal(m.api.inside.characterOf(m.timer(clock), 'npc:' + r.key).as, A.key)
+  turn(clock); assert.ok(m.db.npc.key.find(r.key), 'for its time'); turn(clock + 60n * S); assert.ok(!m.db.npc.key.find(r.key)); assert.equal(Number(m.db.likeness.count()), 0); assert.equal(shown(m), '[]')
+  run(12) }
 // Another world, or none: nothing is left.
 { away(); A.set(HERE); N.set(by(8)); makes(A, 'stands'); makes(N, 'stands'); assert.equal(rows().length, 2); api.leave(a); assert.equal(rows().filter(r => r.of === A.key).length, 0) }
 console.log('PASS')
