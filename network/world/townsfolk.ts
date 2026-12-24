@@ -982,7 +982,7 @@ export function townsfolk(h: Hooks) {
         fall(ctx, town.key, [{work: row.key, block: i}], c.key);
       } else {
         const price = blockOf(towns, town.index, block.id);
-        if (fabric.state[i] >= fabric.full[i] || buildFirst(row, fabric)(i) || !covers(ownedBy(ctx, town).town, price)) return false;
+        if (fabric.state[i] >= fabric.full[i] || buildFirst(row, fabric)(i) || !fabric.state[i] && overPit(row, fabric, ctx, h.charactersIn(ctx, c.roomId), scene)(i) || !covers(ownedBy(ctx, town).town, price)) return false;
         // Where each really stands: the height of one that hasn't moved since may be from before anything was planned there.
         const there = fabric.state[i] ? [] : h.charactersIn(ctx, c.roomId).filter(o => o.health && Math.abs(o.x - block.x) < 3 && Math.abs(o.z - block.z) < 3 &&
           fabric.meets(i, o.body?.x ?? o.x, o.body?.z ?? o.z, o.body ? scene.world.feet(o.body) : scene.world.floor(o.x, o.z), RADIUS, Math.max(BODY, o.tall ?? 0)));
@@ -3781,6 +3781,19 @@ export function townsfolk(h: Hooks) {
   function buildFirst(w: Work, fabric: Fabric): (i:number)=>boolean {
     return w.finished ? () => false : fabric.needsLayer();
   }
+  /** A finished building is mended from the top down. Not over a hole with something in it that nobody has any more: that
+   * comes up only with what is laid under it, and what goes in over its head would have to come down again for that. */
+  function overPit(w: Work, fabric: Fabric, ctx: Context, people: Actor[], scene: Scene): (i: number) => boolean {
+    const pits = !w.finished || !w.missing ? [] : people.flatMap(o => {
+      if (!o.health || !stray(ctx, o.key)) return [];
+      const x = o.body?.x ?? o.x, z = o.body?.z ?? o.z, near = (i: number) => Math.abs(fabric.blocks[i].x - x) < 0.5 + RADIUS && Math.abs(fabric.blocks[i].z - z) < 0.5 + RADIUS;
+      const holes = [-1, 0, 1].flatMap(dx => [-1, 0, 1].flatMap(dz => fabric.over(cellOf(x) + dx, cellOf(z) + dz))).filter(i => !fabric.state[i] && near(i));
+      if (!holes.length) return [];
+      const y = o.body ? scene.world.feet(o.body) : scene.world.floor(o.x, o.z), low = Math.min(...holes.map(i => spanOf(fabric.blocks[i])).filter(b => b.hi > y).map(b => b.lo));
+      return low < Infinity ? [{near, low}] : [];
+    });
+    return pits.length ? i => !fabric.state[i] && pits.some(p => p.near(i) && spanOf(fabric.blocks[i]).lo > p.low) : () => false;
+  }
   const layerKey = (w: Work, y: number) => w.key + '@layer:' + y;
   /** The blocks of a work that could go up or be mended now, for what the town
    * has and with nobody else standing where they go. What nothing would hold up
@@ -3790,10 +3803,11 @@ export function townsfolk(h: Hooks) {
     if (!fabric) return undefined;
     const frame = w.missing ? frameOf(m.t.ctx, town.key) : undefined;
     const firstBlock = buildFirst(w, fabric);
+    const pit = overPit(w, fabric, m.t.ctx, m.t.people, m.t.scene);
     // Repair candidates must include lower layers too: the top forty-eight
     // can all be out of reach, spoken for, or unaffordable.
     const todo = fabric.todo(Infinity, i => {
-      if (firstBlock(i) || w.finished && blocked(m.t,m.f,layerKey(w,fabric.blocks[i].y))) return true;
+      if (firstBlock(i) || pit(i) || w.finished && blocked(m.t,m.f,layerKey(w,fabric.blocks[i].y))) return true;
       const p = fabric.state[i] ? undefined : frame?.piece(w.index, i);
       return !!p && !frame!.support.stands(p);
     }, w.finished ? 'repair' : 'build');
@@ -3994,6 +4008,7 @@ export function townsfolk(h: Hooks) {
       const layer = level === undefined ? left : left.filter(i=>fabric.blocks[i].y===level);
       const most = layer.reduce((d, i) => Math.max(d, apart(i)), 0);
       const best = layer.filter(i => apart(i) >= most - 1);
+      if (!best.length) continue;
       // With no way to those, to any in this layer. Only after that layer
       // really has no route, consider the next; a deferred search isn't proof.
       for (const blocks of best.length < layer.length ? [best, layer] : [layer]) {
