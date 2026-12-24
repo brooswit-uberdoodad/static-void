@@ -71,6 +71,7 @@ export const CONDITIONS:Readonly<Record<string, Condition>> = {
   wallborne: {bad:false},                // wallruns for as long as this lasts
   ghostly:   {bad:false},                // walks through people, never through walls
   slippery:  {bad:true},                 // keeps sliding when it stops or turns
+  slight:    {bad:false},                // as low as when crouched, at full speed
   // What changes whom an AI goes for (uses.ts misses, first).
   maddened:  {bad:true},                 // its hits land on its own friends too (character.ts mayRave), and an AI goes for whoever is nearest
   taunted:   {bad:true, held:true},      // an AI goes for whoever did this to it before its other foes

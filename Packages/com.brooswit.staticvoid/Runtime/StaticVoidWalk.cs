@@ -64,7 +64,7 @@ namespace StaticVoid
     /// names the server's conditions have, and what comes of each.
     public struct WalkWays
     {
-        public bool Rooted, Grounded, Asleep, Quick, Swift, Nimble, Springy, Feathered, Wallborne, Ghostly, Slippery;
+        public bool Rooted, Grounded, Asleep, Quick, Swift, Nimble, Springy, Feathered, Wallborne, Ghostly, Slippery, Slight;
 
         /// One more of them; a condition that is none of them changes nothing.
         public void Add(string way)
@@ -82,11 +82,14 @@ namespace StaticVoid
                 case "wallborne": Wallborne = true; break;
                 case "ghostly": Ghostly = true; break;
                 case "slippery": Slippery = true; break;
+                case "slight": Slight = true; break;
             }
         }
 
         /// Whether it stays where it is, whatever is asked of it.
         public bool Still => Rooted || Asleep;
+        /// Whether it is low on the ground with nothing in the way, asked for these act bits.
+        public bool Low(int act) { return (act & StaticVoidWalk.Duck) != 0 || (Slight && !Asleep && (act & (StaticVoidWalk.Jump | StaticVoidWalk.Hold)) == 0); }
         /// Whether it has its hands for ledges, ladders and walls (walk.ts handy).
         public bool Handy => !Asleep && !Grounded;
 
@@ -99,6 +102,7 @@ namespace StaticVoid
             if (Quick) act |= StaticVoidWalk.Brisk;
             if (Springy) act |= StaticVoidWalk.Springy;
             if (Slippery) act |= StaticVoidWalk.Slick;
+            if (Slight && (act & StaticVoidWalk.Duck) == 0) act |= StaticVoidWalk.Lithe;
         }
 
         // What being swift adds: to both skills, or to a game's one sprint in walking speeds.
@@ -745,7 +749,7 @@ namespace StaticVoid
         /// either side of it and the crouch after it.
         public static bool Sprinted(int gripBefore, int gripAfter, bool crouchAfter, int mx, int mz, int act)
         {
-            return (act & Sprint) != 0 && (mx != 0 || mz != 0) && !crouchAfter && !Clinging(gripBefore) && !Clinging(gripAfter);
+            return (act & Sprint) != 0 && (mx != 0 || mz != 0) && (!crouchAfter || (act & Lithe) != 0) && !Clinging(gripBefore) && !Clinging(gripAfter);
         }
 
         /// Whether a tick was on the run (walk.ts ran): a sprint, or one that
@@ -806,9 +810,13 @@ namespace StaticVoid
         /// And one of somebody on their feet with nothing to grip (walk.ts SLICK), as
         /// far as it is told.
         public const int Slick = 32768;
+        /// And one of somebody slight, who doesn't hold Duck (walk.ts LITHE): crouched on
+        /// the ground at no cost in speed, and back up to jump or reach for something.
+        public const int Lithe = 65536;
         /// How far a step of Move goes across (walk.ts stepOf), sprint as Move is told it.
         public static double StepOf(int act, bool crouch, double sprint)
         {
+            crouch = crouch && (act & Lithe) == 0;
             if ((act & Soar) != 0 || ((act & Slick) != 0 && !crouch)) return sprint;
             if (crouch) return (act & Skid) != 0 ? sprint : (act & Brisk) != 0 ? CrouchStep * BriskPace : CrouchStep;
             return (act & Sprint) != 0 && sprint > 0 ? sprint : (act & Brisk) != 0 ? Step * BriskPace : Step;
@@ -827,7 +835,7 @@ namespace StaticVoid
         /// Whether a tick with these act bits is one on such ground: only on its feet.
         public static bool OnSlick(double vy, int grip, bool crouch, int act)
         {
-            return (act & Slick) != 0 && (act & Duck) == 0 && vy == 0 && grip == 0 && !crouch;
+            return (act & Slick) != 0 && (act & Duck) == 0 && vy == 0 && grip == 0 && (!crouch || (act & Lithe) != 0);
         }
         /// How fast and where to it goes, for a walker that went at speed on course and
         /// asks for (mx, mz) at so many cells a tick.
@@ -2338,7 +2346,7 @@ namespace StaticVoid
             }
             // On the ground, crouch while Duck is held. Stand up again where there
             // is room, and in the air whether it is held or not.
-            if ((act & Duck) != 0 && (vy == 0 || (act & Low) != 0)) crouch = true;
+            if (((act & Duck) != 0 || ((act & Lithe) != 0 && (act & (Jump | Hold)) == 0)) && (vy == 0 || (act & Low) != 0)) crouch = true;
             else if (crouch)
             {
                 Around(columns, x, z, y, Body, out floor, out ceiling, out hit);

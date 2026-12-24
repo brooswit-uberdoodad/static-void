@@ -651,7 +651,7 @@ export const SPRINT_MAX = 6.5;
 /** Whether a tick of move() was a sprint: `before` and `after` are the walker
  * either side of it. */
 export function sprinted(before:Walker, after:Walker, mx:number, mz:number, act:number) {
-  return (act & SPRINT) !== 0 && (mx !== 0 || mz !== 0) && !after.crouch &&
+  return (act & SPRINT) !== 0 && (mx !== 0 || mz !== 0) && (!after.crouch || (act & LITHE) !== 0) &&
     !clinging(before.grip ?? 0) && !clinging(after.grip ?? 0);
 }
 
@@ -726,9 +726,12 @@ export const BRISK = 4096, SPRINGY = 8192, BRISK_PACE = 1.5;
 export const SOAR = 16384;
 /** And one of somebody on their feet with nothing to grip (slippery): as far as it is told. */
 export const SLICK = 32768;
+/** And one of somebody slight, who doesn't hold DUCK: crouched on the ground of their own accord, which
+ * takes no speed from them, and back up to jump or to reach for something with their hands. */
+export const LITHE = 65536;
 /** How far a step of move() goes across, sprint as move() is told it. */
 export const stepOf = (act:number, crouch:boolean, sprint:number) =>
-  act & SOAR || act & SLICK && !crouch ? sprint : crouch ? act & SKID ? sprint : act & BRISK ? CROUCH_STEP * BRISK_PACE : CROUCH_STEP
+  act & SOAR || act & SLICK && !(crouch && !(act & LITHE)) ? sprint : crouch && !(act & LITHE) ? act & SKID ? sprint : act & BRISK ? CROUCH_STEP * BRISK_PACE : CROUCH_STEP
     : (act & SPRINT) && sprint > 0 ? sprint : act & BRISK ? STEP * BRISK_PACE : STEP;
 /** One step of a tick: move(), on its own or among others, from w with these act
  * bits and this input, step cells far. */
@@ -760,15 +763,15 @@ export const headed = (way:number):[number, number] =>
 /** How fast and where to a walker slides along the ground in its next tick, if it does. */
 export function skids(w:Walker, act:number):{pace:number, way:number} | undefined {
   if (!(act & DUCK) || w.vy !== 0 || w.grip) return undefined;
-  const {pace = 0, way = 0} = w.crouch ? w : {pace:w.speed, way:w.course};
+  const {pace = 0, way = 0} = w.crouch && !w.speed ? w : {pace:w.speed, way:w.course};
   return pace > 0 ? {pace, way} : undefined;
 }
 /** After a tick: how fast and where to it really took a walker who is on their feet
- * on the ground now, as a pace and a way. Neither in the air, crouched, with a hand
- * on something or where they were. */
-function moved(from:Walker, to:Walker):Walker {
+ * on the ground now, as a pace and a way. Neither in the air, crouched (but for
+ * whoever is slight), with a hand on something or where they were. */
+function moved(from:Walker, to:Walker, act:number):Walker {
   const dx = to.x - from.x, dz = to.z - from.z;
-  if (to.vy !== 0 || to.crouch || to.grip || from.grip || dx === 0 && dz === 0) return to;
+  if (to.vy !== 0 || to.crouch && !(act & LITHE) || to.grip || from.grip || dx === 0 && dz === 0) return to;
   return {...to, speed:whole(Math.sqrt(dx * dx + dz * dz) / STEP * PACE), course:heading(dx, dz)};
 }
 function skid(w:Walker, act:number, {pace, way}:{pace:number, way:number}, runs:boolean, leg:Leg):Walker {
@@ -814,7 +817,7 @@ function soar(w:Walker, act:number, {pace, way}:{pace:number, way:number}, leg:L
 export const SLICK_GRIP = 4;
 const SLICK_PULL = whole(SLICK_GRIP * TICK_SECONDS / SPEED * PACE);
 /** Whether a tick with these act bits is one on such ground. */
-const slick = (w:Walker, act:number) => (act & SLICK) !== 0 && !(act & DUCK) && w.vy === 0 && !w.grip && !w.crouch;
+const slick = (w:Walker, act:number) => (act & SLICK) !== 0 && !(act & DUCK) && w.vy === 0 && !w.grip && (!w.crouch || (act & LITHE) !== 0);
 /** How fast and where to it goes, for a walker who asks for (mx, mz) at so many cells a tick. */
 export function drift(w:Walker, mx:number, mz:number, far:number):{pace:number, way:number} {
   const [hx, hz] = headed(w.course ?? 0), had = (w.speed ?? 0) / INPUT_SCALE, k = far / STEP * PACE / Math.max(Math.sqrt(mx * mx + mz * mz), INPUT_SCALE);
@@ -849,13 +852,13 @@ export function run(w:Walker, mx:number, mz:number, act:number, sprint:Sprint, l
   // Down with DUCK held: crouched at once, so that it doesn't count as pressed there.
   if (act & DUCK && w.vy !== 0 && next.vy === 0 && !next.grip) next = {...next, crouch:true};
   const running = sprinted(w, next, mx, mz, act);
-  if (!running && !slides) return moved(w, next);
+  if (!running && !slides) return moved(w, next, act);
   // A leap off a wall goes at its own speed. A sprint never ducks: with DUCK held it
   // began in the air, and what it lands on within the tick it doesn't duck off.
   for (let i = 1; i < legs && !leaping(next.kick); i++) next = leg(next, bits & ~DUCK | GLIDE, far / legs, gx, gz);
   // How fast it went along a wall is the whole tick's.
   if (legs > 1) next = rated(w, next);
-  next = moved(w, next);
+  next = moved(w, next, act);
   return going && running ? {...next, ...going} : next;
 }
 
@@ -870,14 +873,14 @@ export function laden<Bits extends number | undefined>(mx:number, mz:number, act
 /** What lasts on somebody that changes how it moves (effects.ts CONDITIONS): the
  * same for players and NPCs, and what each client predicts its own by. */
 export type Ways = {readonly [way in typeof WAYS[number]]?:boolean};
-export const WAYS = ['rooted', 'grounded', 'asleep', 'quick', 'swift', 'nimble', 'springy', 'feathered', 'wallborne', 'ghostly', 'slippery'] as const;
+export const WAYS = ['rooted', 'grounded', 'asleep', 'quick', 'swift', 'nimble', 'springy', 'feathered', 'wallborne', 'ghostly', 'slippery', 'slight'] as const;
 /** What comes of what a walker is asked to do in a tick, under those. Rooted it
  * stays where it is, or falls where it is, and may duck; asleep it does nothing. */
 export function underWays(mx:number, mz:number, act:number, w:Ways):{mx:number, mz:number, act:number} {
   if (w.asleep) return {mx:0, mz:0, act:0};
   if (w.rooted) { mx = 0; mz = 0; act &= DUCK; }
   if (w.grounded) act &= ~(JUMP | HOLD);
-  return {mx, mz, act:act | (w.quick ? BRISK : 0) | (w.springy ? SPRINGY : 0) | (w.slippery ? SLICK : 0)};
+  return {mx, mz, act:act | (w.quick ? BRISK : 0) | (w.springy ? SPRINGY : 0) | (w.slippery ? SLICK : 0) | (w.slight && !(act & DUCK) ? LITHE : 0)};
 }
 /** The walker itself: one that can't go on doesn't slide on either. */
 export const halted = <W extends Walker>(b:W, w:Ways):W => (w.rooted || w.asleep) && (b.pace || b.speed) ? {...b, pace:0, way:0, speed:0, course:0} : b;
@@ -1890,7 +1893,7 @@ function tick(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:C
   }
   // On the ground, crouch while DUCK is held. Stand up again where there is
   // room, and in the air whether it is held or not.
-  if (act & DUCK && (vy === 0 || act & LOW)) crouch = true;
+  if ((act & DUCK || act & LITHE && !(act & (JUMP | HOLD))) && (vy === 0 || act & LOW)) crouch = true;
   else if (crouch && !around(columns, x, z, y, BODY).hit) crouch = false;
   const h = heightOf({crouch});
   let step = stepOf(act, crouch, sprint);

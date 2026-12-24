@@ -2981,6 +2981,19 @@ function slideOn(ctx:Context, roomId:string, scene:Scene) {
     if (c?.health) stride(ctx, c, WALK_TICKS, b => b.speed ? {mx:0, mz:0, bits:0} : undefined, scene);
   }
 }
+// And whoever turns slight on the spot goes low there, and up again once that is over.
+function stoop(ctx:Context, roomId:string, scene:Scene) {
+  if (!catalog.size) return;
+  const slight = new Set(Number(ctx.db.condition.count()) ? [...ctx.db.condition.iter()].filter(r=>r.is==='slight' && !r.resting).map(r=>r.key) : []);
+  const some = [...ctx.db.npcBody.iter()].filter(b=>(b.crouch || slight.size && slight.has(npcKey(b.key))) && b.roomId === roomId && !b.vy && !b.grip);
+  for (const b of some.sort((a, b) => a.key < b.key ? -1 : 1)) {
+    if (mountOf(ctx, npcKey(b.key))) continue;
+    const ways = waysOf(ctx, npcKey(b.key));
+    if (b.crouch === !!(ways.slight && !ways.asleep)) continue;
+    const c = characterOf(ctx, npcKey(b.key));
+    if (c?.health) stride(ctx, c, 1, () => ({mx:0, mz:0, bits:0}), scene);
+  }
+}
 
 // For an AI on one spot with somebody else, as saved rooms may have them, or
 // beside two who are: a few ticks of getting clear, by whichever way it can go
@@ -5383,6 +5396,7 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
   }
   if (towns) people.turn(ctx, roomId, sceneOf(ctx, roomId, true));
   slideOn(ctx, roomId, sceneOf(ctx, roomId, true));
+  stoop(ctx, roomId, sceneOf(ctx, roomId, true));
   if (towns) drawWorks(ctx, roomId);
 });
 
