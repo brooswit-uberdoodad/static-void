@@ -100,11 +100,12 @@ async function player(name, onlineAction, withItems = true, before = () => {}) {
   const {conn, builder} = connection(name)
   before(conn)
   const bridge = make({builder: () => builder})
-  const out = {conn, errors: [], bridge, frames: 0}
+  const out = {conn, errors: [], trade: [], bridge, frames: 0}
   const options = {gameObject: name, database: 'fixture', uri: 'wss://other.invalid', onlineAction,
     onConnected() { bridge.joinRoom(name, 'alpha') }, onSnapshot() {}, onMotion() {}, onWindow() {},
     onError(e) { out.errors.push(e); bridge.disconnect(name) }}
   if (withItems) options.onItems = frame => { out.items = frame; out.frames++ }
+  if (withItems) options.onTrade = frame => { out.trade.push(frame.lines) }
   bridge.connect(options)
   await settle()
   return out
@@ -185,6 +186,32 @@ assert.equal(guest.items.items.find(i => i.id === sword.id).amount, 7, 'seven in
 assert.deepEqual(guest.errors, [], 'a stroke at nothing is not a session error')
 assert(!host.items.items.some(i => i.amount === 7), 'and nobody else is told')
 
+// What there is to deal in goes to whoever is dealing, whole each time and once
+// for all that changes together; what they ask goes out as they were shown it.
+// The world's towns are not in this one, so what is on offer is made up here.
+let lines = []
+const line = {key: 'sell wood 10', trader: 'alpha/ember#7', side: 'sell', kind: 'resource', what: 'wood', def: 'logs', n: 10, gold: 19, have: 40, want: 140, why: ''}
+const asks = [], dealing = conn => {
+  conn.db.tradeLines.iter = () => lines[Symbol.iterator]()
+  for (const r of ['tradeWith', 'tradeIntent']) conn.reducers[r] = async p => { asks.push([r, p]); for (const f of [...listeners]) f() }
+}
+const dealer = await player('D', 'join', true, dealing)
+assert.deepEqual(dealer.trade, [[]], 'dealing with nobody')
+lines = [line, {...line, key: 'sell gems 10', what: 'gems', def: 'gems', gold: 0, have: 0, why: 'none'}]
+dealer.bridge.tradeWith('D', 1, 'alpha/ember#7'); await settle()
+assert.deepEqual(dealer.trade.slice(1), [lines], 'all of it, once')
+dealer.bridge.tradeIntent('D', 2, 'wood', 'sell', 10, 19)
+lines = []
+dealer.bridge.tradeWith('D', 3, ''); await settle()
+assert.deepEqual(asks, [['tradeWith', {sequence: 1, trader: 'alpha/ember#7'}], ['tradeIntent', {sequence: 2, what: 'wood', side: 'sell', n: 10, gold: 19}], ['tradeWith', {sequence: 3, trader: ''}]])
+assert.deepEqual(dealer.trade.at(-1), [], 'and nothing once they turned away')
+assert.deepEqual(dealer.errors, [])
+dealer.bridge.disconnect('D')
+const early = await player('E', 'join', true, conn => { conn.without = ['tradeLines']; delete conn.reducers.tradeWith; delete conn.reducers.tradeIntent })
+early.bridge.tradeWith('E', 1, 'alpha/ember#7'); early.bridge.tradeIntent('E', 2, 'wood', 'sell', 10, 19); await settle()
+assert.deepEqual([early.errors, early.trade], [[], []], 'a server from before trading is asked nothing and says nothing')
+early.bridge.disconnect('E')
+
 // A game without onItems never subscribes to the item views.
 const plain = await player('P', 'join', false)
 assert(!subscriptions.some(s => s.name === 'P' && s.sql.some(q => q.includes('items_in_my_room'))), 'no item subscription without onItems')
@@ -197,4 +224,4 @@ host.conn.reducers.setDrawn = () => Promise.reject(new Error('socket closed'))
 host.bridge.setDrawn('H', true); await settle()
 assert.deepEqual(host.errors, ['Room intent rejected'])
 assert.equal(db.player.identity.find(host.conn.ctx.sender), undefined, 'a failed call disconnects the host')
-console.log('items bridge: pick up, wield, draw, grip, swap without drawing, drop, the other player picks it up, one sword throughout; units on the ground and carried')
+console.log('items bridge: pick up, wield, draw, grip, swap without drawing, drop, the other player picks it up, one sword throughout; units on the ground and carried; what there is to deal in, and what is asked for')
