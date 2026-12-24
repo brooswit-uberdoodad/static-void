@@ -29,7 +29,7 @@ import {handling, moved, type Defs, type Held, type SwingTiming, type Fists, che
 import {checkStacks, exchange, merges, roomFor as roomInPack, stackDefs, type Carried, type Change} from './stacks';
 import {type Price, type Resource} from './ledger';
 import {isPrivate} from './items';
-import {checkUsables, withUsables, chargingOf} from './usables';
+import {lyingLooks, microsOf, checkUsables, withUsables, chargingOf} from './usables';
 import {uses, type Answer} from './uses';
 import {type Breaks, type Shot, type Target, type Vec, at as shotAt, checkBreaks, checkShot, aimOf, fly, flightTime, burstPoint, inBurst, settle, lob, space, terrain, eyeOf, feetOf as rowFeet, MUZZLE} from './arrow';
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type Fall, type State,
@@ -856,7 +856,7 @@ const usableCharge = table({name:'usable_charge', public:false}, {id:t.string().
 const wornSince = table({name:'worn_since', public:false}, {item:t.u64().primaryKey(), at:t.u64()});
 // What became of a player's latest request to use something (my_use).
 const lastUse = table({name:'last_use', public:false}, {identity:t.identity().primaryKey(), at:t.u64(), sequence:t.u32(), answer:t.string()});
-// One clock while there is any condition or trap (effectTurn).
+// One clock while there is any condition, veil or trap (effectTurn).
 const effectClock = table({name:'effect_clock', public:false}, {scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt()});
 const db = schema({stack,dealing,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,roomNatural,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum,gear,gearClock,casting,used,spark,trap,condition,usableCharge,wornSince,lastUse,effectClock});
 export default db;
@@ -964,6 +964,8 @@ function ladenBy(ctx:Context, key:string):number | undefined {
   const row = loadingOf(ctx, key);
   return row && isLoading(row, ctx.db.attack.key.find(key)) ? row.part : undefined;
 }
+
+const least = (a:number | undefined, b:number | undefined) => a === undefined || b === undefined ? a ?? b : Math.min(a, b);
 
 // Whether a character is still putting something away or bringing it to hand.
 function handsBusy(ctx:Context, key:string):boolean {
@@ -2762,7 +2764,8 @@ function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body, others:readon
   const wallrun = led ? undefined : wallrunOf(c.skills, wall), feather = led ? 0 : featherTicks(c.skills.feather);
   const gait = (mx:number, mz:number, bits = 0) => led ? (mx || mz ? SPRINT : 0) : bits;
   // Its hands busy loading what it shoots with, it only walks, and slower.
-  const part = led || limp ? undefined : ladenBy(ctx, c.key), slowed = (mx:number, mz:number, bits?:number) =>
+  // The same for whoever something slows (effects.ts).
+  const part = led || limp ? undefined : least(ladenBy(ctx, c.key), catalog.size ? use.slowed(ctx, c.key) : undefined), slowed = (mx:number, mz:number, bits?:number) =>
     part !== undefined ? laden(mx, mz, bits, part) : {mx, mz, act:bits};
   let done = 0, ran = false, onto:Other | undefined, hard = 0;
   for (; done < ticks && !onto && !hard; done++) {
@@ -4392,8 +4395,27 @@ const use = uses(catalog, armour, {characterOf, targetOf, saveHealth, wholeOf, d
     pierce:shot.pierce, damage:0, impact:0}, c),
   aimAt,
   arrivals:(ctx, roomId) => [origin, ...repute ? inRoom(ctx, roomId).flatMap(p => arrival(ctx, roomId, p.identity) ?? []) : []],
+  lay(ctx, by, roomId, def, part, at) {
+    const from = {roomId, owner:ownerIn(ctx, by)}, floor = settle(at, arrowWorld(ctx, roomId).solid);
+    const what = {id:0n, kind:part.look ?? lyingLooks[part.do as keyof typeof lyingLooks], radius:part.radius!, lasts:microsOf(part.seconds!)};
+    if (part.do === 'zone') ctx.db.spark.insert({id:leaveBehind(ctx, from, by, {...what, damage:0, every:microsOf(part.every!)}, floor), def});
+    else if (part.do === 'halo') ctx.db.ward.insert({...what, id:layDown(ctx, from, by, what, floor), takes:part.takes!, up:true});
+    else omenAt(ctx, from, by, {...what, up:true}, floor);
+  },
+  veil(ctx, by, c, part) {
+    const {solid} = arrowWorld(ctx, c.roomId), {x, y, z} = targetOf(arrowWorld(ctx, c.roomId), c);
+    veilOver(ctx, {roomId:c.roomId, owner:ownerIn(ctx, by)}, by, c,
+      {id:0n, kind:part.look ?? lyingLooks.veil, radius:0, lasts:microsOf(part.seconds!), up:true}, settle({x, y:y + 0.5, z}, solid));
+  },
+  breach(ctx, by, roomId, at, n, radius) {
+    if (towns) for (const town of people.breach(ctx, by, at, {blows:n, burst:radius}, sceneOf(ctx, roomId, true))) wronged(ctx, roomId, town, by.key);
+  },
+  downed:(ctx, key) => putsDown(reactionOf(ctx, key)),
+  climbing:c => clinging(c.body?.grip ?? 0),
   wake(ctx) { if (!Number(ctx.db.effectClock.count())) ctx.db.effectClock.insert({scheduledId:0n, scheduledAt:ScheduleAt.interval(EFFECT_TICK)}); }});
 
+// Whose what a character leaves there is to a client: a player's own, or nobody's.
+const ownerIn = (ctx:Context, by:Side) => characterOf(ctx, by.key)?.identity ?? ctx.databaseIdentity;
 const EFFECT_TICK = 100_000n;
 export const effectTurn = db.reducer({onSchedule:effectClock}, {clock:effectClock.rowType}, (ctx, {clock}) => {
   if (ctx.connectionId !== null || !ctx.sender.isEqual(ctx.databaseIdentity)) throw new SenderError('server timer only');
@@ -4539,19 +4561,21 @@ const arrowKind:ShotKind = {
   },
   forget:(ctx, id) => { ctx.db.blast.id.delete(id); }
 };
-function leaveBehind(ctx:Context, shot:Projectile, side:Side, {id:_, ...row}:Left, origin:Vec) {
+type Origin = Pick<Projectile, 'roomId' | 'owner'>;
+function leaveBehind(ctx:Context, shot:Origin, side:Side, {id:_, ...row}:Omit<Left, 'nextAt'>, origin:Vec) {
   const id = layDown(ctx, shot, side, row, origin);
   ctx.db.left.insert({...row, id, nextAt:ctx.timestamp.microsSinceUnixEpoch + row.every});
+  return id;
 }
 // The omen a shot brought, up where it lies from now on.
-function omenAt(ctx:Context, shot:Projectile, side:Side, omen:Omen, origin:Vec) {
+function omenAt(ctx:Context, shot:Origin, side:Side, omen:Omen, origin:Vec) {
   ctx.db.omen.id.delete(omen.id);
   ctx.db.omen.insert({...omen, id:layDown(ctx, shot, side, omen, origin), up:true});
 }
 // What a shot leaves is a shot too, one that stays where it is until it is
 // spent, so the room draws it and clears it away like any other. The one of its
 // kind before it from the same hands in the same room ends, so nobody stacks them.
-function layDown(ctx:Context, {roomId, owner}:Projectile, side:Side, {kind, lasts}:{kind:string, lasts:bigint}, origin:Vec) {
+function layDown(ctx:Context, {roomId, owner}:Origin, side:Side, {kind, lasts}:{kind:string, lasts:bigint}, origin:Vec) {
   const now = ctx.timestamp.microsSinceUnixEpoch;
   for (const p of [...ctx.db.projectile.iter()]) {
     const f = p.roomId === roomId && p.kind === kind && !p.vx && !p.vy && !p.vz && ctx.db.shotBy.id.find(p.id)?.who === side.key && ctx.db.flight.id.find(p.id);
@@ -4589,11 +4613,7 @@ const mendKind:ShotKind = {
           ctx.db.ward.id.delete(shot.id);
           ctx.db.ward.insert({...kept, id:layDown(ctx, shot, side, kept, floor), up:true});
         }
-        if (veils && (camps.length || towns)) { // whose clock ends it
-          unveil(ctx, c.key);
-          ctx.db.veil.insert({key:c.key, roomId, until:ctx.timestamp.microsSinceUnixEpoch + veils.lasts});
-          omenAt(ctx, shot, side, {...veils, lasts:veils.lasts < VEIL_SIGN ? veils.lasts : VEIL_SIGN}, floor);
-        }
+        if (veils && (camps.length || towns)) veilOver(ctx, shot, side, c, veils, floor); // whose clock ends it
       }
       return 'counted';
     };
@@ -4601,6 +4621,12 @@ const mendKind:ShotKind = {
   },
   forget:(ctx, id) => { ctx.db.balm.id.delete(id); }
 };
+
+function veilOver(ctx:Context, shot:Origin, side:Side, c:Actor, veils:Omen, floor:Vec) {
+  unveil(ctx, c.key);
+  ctx.db.veil.insert({key:c.key, roomId:c.roomId, until:ctx.timestamp.microsSinceUnixEpoch + veils.lasts});
+  omenAt(ctx, shot, side, {...veils, lasts:veils.lasts < VEIL_SIGN ? veils.lasts : VEIL_SIGN}, floor);
+}
 
 // A ward one of them left (projectile.ts kind), by its ward row. It goes
 // nowhere and meets nobody: what would hurt somebody by it asks it (warded).
@@ -4621,7 +4647,8 @@ const omenKind:ShotKind = {
 // meets, what it does to each and what where it stops is the item's (uses.ts).
 const sparkKind:ShotKind = {
   turn(ctx, shot, f, world) {
-    if (!catalog.size) return undefined;
+    // What it left where it stopped is that kind's to turn, as any other's is.
+    if (!catalog.size || !ctx.db.spark.id.find(shot.id) || ctx.db.left.id.find(shot.id)) return undefined;
     const {roomId} = shot, v = {x:shot.vx, y:shot.vy, z:shot.vz};
     const spark = use.flying(ctx, shot.id, roomId, sideOf(ctx, shot), world, new Set(f.struck.split(' ')), targetName);
     if (!spark) return undefined;
@@ -4638,15 +4665,18 @@ const sparkKind:ShotKind = {
 
 // What a shot left where it stopped (projectile.ts kind), by its left row. It
 // goes nowhere and meets nobody; each time it is due it hurts whoever its
-// shooter's side may shoot (shotTargets) near it with no wall between.
+// shooter's side may shoot (shotTargets) near it with no wall between, or does
+// what the item does that left it (its spark row; uses.ts pulse).
 const leftKind:ShotKind = {
   turn(ctx, shot, f, world, g) {
     const row = ctx.db.left.id.find(shot.id);
     if (!row?.nextAt) return undefined;
     const now = ctx.timestamp.microsSinceUnixEpoch, over = f.launchedAt + f.end, side = sideOf(ctx, shot);
     let {nextAt} = row;
+    const spark = catalog.size > 0 && !!ctx.db.spark.id.find(shot.id);
     for (; nextAt <= now && nextAt <= over; nextAt += row.every)
-      for (const target of shotTargets(ctx, shot.roomId, side, world)) {
+      if (spark) use.pulse(ctx, shot.id, shot.roomId, side, world, shot);
+      else for (const target of shotTargets(ctx, shot.roomId, side, world)) {
         const c = inBurst(shot, row.radius, target, world.solid) ? targetNamed(ctx, shot.roomId, target.key) : undefined;
         if (c?.health) hitCharacter(ctx, c, row.damage, g, {who:side.key, impact:0, cause:'shot', weapon:shot.kind, from:shot, steady:true});
       }

@@ -16,8 +16,11 @@
 //      or bringing it out: a player and an NPC alike, and either goes ahead after it;
 //   7. what helps reaches another player who isn't a foe, and an ally, but no foe and no
 //      NPC that is neither, whoever uses it; a charge is spent either way;
-//   8. an NPC's AI uses what it was sent out with, and doesn't leave it behind;
-//   9. what a game may not have is refused, and a game without any is as before.
+//   8. zones, halos, veils, far eyes and traps that stay do what they do for as long as
+//      they last, a slowed character walks at half speed, player and NPC alike, and what
+//      an artifact gives for as long as it is worn goes with it;
+//   9. an NPC's AI uses what it was sent out with, and doesn't leave it behind;
+//  10. what a game may not have is refused, and a game without any is as before.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/usables.test.cjs
 'use strict'
 const assert=require('node:assert/strict')
@@ -32,14 +35,37 @@ const helps={charges:4,every:10,cast:0.4,recover:0.3}
 list.push({id:'kind_dart',kind:'scroll',...helps,ai:'friend',form:{kind:'bolt',who:'friends',speed:20,range:12},does:[{do:'mend',n:2},{do:'has',is:'steadfast',seconds:4}]},
   {id:'gathering',kind:'scroll',...helps,form:{kind:'nova',who:'friends',radius:3},does:[{do:'mend',n:1}]},
   {id:'kind_flask',kind:'throwable',...helps,form:{kind:'lob',who:'friends',speed:12,range:12,gravity:12},does:[{do:'burst',radius:2,then:[{do:'mend',n:1}]}]},
-  {id:'kind_rune',kind:'device',...helps,form:{kind:'trap',who:'friends',arm:0.5,seconds:60,reach:1},does:[{do:'mend',n:1}]})
+  {id:'kind_rune',kind:'device',...helps,form:{kind:'trap',who:'friends',arm:0.5,seconds:60,reach:1},does:[{do:'mend',n:1}]},
+  // What lies there, hides, shows, or asks how somebody is.
+  {id:'pitch_jar',kind:'throwable',...helps,cast:0.2,form:{kind:'lob',who:'foes',speed:12,range:12,gravity:12},does:[{do:'zone',radius:2,seconds:4,every:1,then:[{do:'harm',n:1},{do:'has',is:'slowed',seconds:2}]}]},
+  {id:'hush_sigil',kind:'scroll',...helps,form:{kind:'self'},does:[{do:'halo',radius:2,seconds:10,takes:3}]},
+  {id:'gloam_draught',kind:'potion',...helps,form:{kind:'self'},does:[{do:'veil',seconds:5}]},
+  {id:'far_eye',kind:'scroll',...helps,form:{kind:'self'},does:[{do:'reveal',radius:6,seconds:8}]},
+  {id:'tangle_net',kind:'device',...helps,form:{kind:'trap',who:'foes',arm:0.5,seconds:30,reach:1,keeps:true},does:[{do:'has',is:'slowed',seconds:4}]},
+  {id:'ash_end',kind:'scroll',...helps,form:{kind:'bolt',who:'foes',speed:20,range:12},does:[{do:'harm',n:1},{do:'when',if:'burning',ends:true,then:[{do:'harm',n:2}]}]},
+  {id:'root_band',kind:'artifact',slots:['ringLeft','ringRight'],if:'hurt',while:[{do:'has',is:'steadfast'},{do:'has',is:'forceful'}]},
+  {id:'cinder_ring',kind:'artifact',slots:['ringLeft','ringRight'],on:'struck',cooldown:5,if:{other:'burning'},does:[{do:'other',then:[{do:'harm',n:1}]}]})
+// One part inside another: whom the inner one is for is what the outer one was, unless it says.
+const low={do:'when',if:{healthAtMost:10}}, round=(then,who)=>({do:'burst',radius:2,...who&&{who},then:[then]}), mend=n=>({do:'mend',n}), harm={do:'harm',n:1}
+const nested=[
+  {id:'in_dart',kind:'scroll',...helps,form:{kind:'bolt',who:'friends',speed:20,range:12},does:[{...low,then:[round(mend(2))]},{do:'has',is:'steadfast',seconds:4}]},
+  {id:'in_dew',kind:'scroll',...helps,form:{kind:'bolt',who:'friends',speed:20,range:12},does:[{...low,then:[{do:'zone',radius:2,seconds:3,every:1,then:[mend(1)]}]}]},
+  {id:'in_flask',kind:'throwable',...helps,form:{kind:'lob',who:'friends',speed:12,range:12,gravity:12},does:[round({...low,then:[round(mend(2))]})]},
+  {id:'in_call',kind:'scroll',...helps,form:{kind:'nova',who:'friends',radius:6},does:[{...low,then:[round(mend(2))]}]},
+  {id:'in_rune',kind:'device',...helps,form:{kind:'trap',who:'friends',arm:0.5,seconds:60,reach:1},does:[{...low,then:[round(mend(2))]}]},
+  {id:'turn_dart',kind:'scroll',...helps,form:{kind:'bolt',who:'friends',speed:20,range:12},does:[{...low,then:[round(harm,'foes'),round(mend(1))]}]},
+  {id:'spite_dart',kind:'scroll',...helps,form:{kind:'bolt',who:'foes',speed:20,range:12},does:[{...low,then:[round(harm),round(mend(1),'friends')]}]},
+  {id:'spite_dew',kind:'scroll',...helps,form:{kind:'bolt',who:'foes',speed:20,range:12},does:[{...low,then:[{do:'zone',radius:2,seconds:3,every:1,who:'friends',then:[mend(1)]}]}]},
+  {id:'spite_ring',kind:'artifact',slots:['ringLeft','ringRight'],on:'struck',cooldown:5,does:[{do:'other',then:[round(harm),round(mend(1),'friends')]}]}]
+list.push(...nested)
 let fixture=fs.readFileSync(path.join(world,'fixtures/block-rules.ts'),'utf8')
 const edit=(from,to)=>{ assert.ok(fixture.includes(from),from); fixture=fixture.replace(from,to) }
 edit("['head', 'chest', 'hands', 'feet', 'ammo']","['head', 'chest', 'hands', 'feet', 'amulet', 'ringLeft', 'ringRight', 'ammo']")
 edit("  bow: {hand:'two', equipment:'bow'},","  bow: {hand:'two', equipment:'bow'},\n  staff: {hand:'two', equipment:'bow', magic:true},\n  glaive: {hand:'two', equipment:'bow', drawMicros:200_000n, stowMicros:600_000n},")
 edit("pierce?:number, cleave?:number}>","pierce?:number, cleave?:number, magic?:boolean, drawMicros?:bigint, stowMicros?:bigint}>")
-// Two of each on the ground, for two players.
-const lying=[...list,{id:'pike'},{id:'staff'},{id:'glaive'}].flatMap((e,i)=>[0,1].map(n=>({item:e.id,x:1,z:5+n})))
+// Two of each on the ground, for two players; what is only for one part of this is laid there then (spare).
+const laterOn=['pitch_jar','hush_sigil','gloam_draught','far_eye','tangle_net','ash_end','root_band','cinder_ring',...nested.map(e=>e.id)]
+const lying=[...list.filter(e=>!laterOn.includes(e.id)),{id:'pike'},{id:'staff'},{id:'glaive'}].flatMap((e,i)=>[0,1].map(n=>({item:e.id,x:1,z:5+n})))
 edit("{item:'bow', x:1, z:3}]","{item:'bow', x:1, z:3}, "+JSON.stringify(lying).slice(1))
 edit('export const kitsOnly = true;','export const kitsOnly = true;\nexport const sprint = {speed:6, recoveryMicros:350_000n};')
 fixture+=`\nexport const fists = {equipment:'fists', swing:{windupMicros:150_000n, activeMicros:100_000n, recoveryMicros:250_000n}};\nexport const bash = {kick:{reach:2.5}};\n`
@@ -331,7 +357,95 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
   db.item.id.delete(its); clear(); notes.push('what helps reaches players who are no foes')
 }
 
-// 8. An NPC's AI, and what it leaves.
+// 8. What lies there for a while, who goes slowly, who isn't seen, what is only so of somebody
+// (when), and what an artifact gives for as long as it is worn.
+{
+  later(100n*S); clear(); for (const i of [...db.item.iter()].filter(i=>i.owner===A.owner)) api.dropItem(tabs.A,{itemId:i.id})
+  for (const def of laterOn) if (!nested.some(e=>e.id===def)) spare(def)
+  api.setDrawn(tabs.A,{drawn:false}); wait(S); E.set({x:-9,z:-9}); B.set({x:-9,z:9}); T.set({x:9,z:-9}); A.set(start)
+  const now=()=>timer(clock), actor=c=>api.inside.characterOf(now(),c.key), scene=()=>api.inside.sceneOf(now(),'alpha')
+  const steps=(c,n,mx,mz,bits)=>{ const from={...c.body()}; for (let i=0; i<n; i++) { tick(); api.inside.perform(now(),actor(c),{act:'walk',mx,mz,bits},scene()) } return Math.hypot(c.body().x-from.x,c.body().z-from.z) }
+  const lies=kind=>[...db.projectile.iter()].filter(s=>!s.stopped&&s.kind===kind), hands=[], arm=(...defs)=>{ for (const i of hands.splice(0)) api.dropItem(tabs.A,{itemId:i}); wait(TICK_MICROS); defs.forEach((d,i)=>hands.push(A.take(d,'quick:'+i))) }
+  const hurt=(c,n,by,cause='swing')=>api.inside.hitCharacter(now(),actor(c),n,scene().land,{who:by.key,impact:0,cause,weapon:'pike',from:{x:0,z:2}})
+  const ail=(c,is,seconds)=>db.condition.insert({id:c.key+' '+is,key:c.key,is,by:'',until:clock+BigInt(seconds)*S,left:0,nextAt:clock+99n*S,resting:false})
+
+  // A zone: every second for four, whoever is in it by then, foes only; one of a kind from the same hands.
+  arm('pitch_jar','hush_sigil','gloam_draught','far_eye')
+  T.set({x:start.x+4,z:start.z}); B.set({x:start.x+4,z:start.z+1}); assert.equal(A.use(0),''); wait(S)
+  assert.deepEqual([lies('sigil').length,T.health(),conditions(T)],[1,20,[]],'it lies there, and has done nothing yet')
+  wait(S); assert.deepEqual([T.health(),B.health(),conditions(T),conditions(B)],[19,20,['slowed'],[]],'a player there is no quarrel with has none of it')
+  T.set({x:9,z:-9}); wait(S); E.set({x:start.x+4,z:start.z}); wait(S); assert.deepEqual([T.health(),E.health()],[20,19],'whoever comes meanwhile, and nobody who left')
+  assert.equal(A.use(0),''); wait(S); assert.equal(lies('sigil').length,1,'a second one ends the first'); E.set({x:-9,z:-9}); wait(5n*S); assert.deepEqual([lies('sigil').length,Number(db.left.count()),Number(db.spark.count())],[0,0,0],'and nothing is left of them')
+  // Steady harm: nobody's use is broken by it.
+  T.set({x:9,z:-9}); later(60n*S); E.set({x:start.x+4,z:start.z},10); A.set(start); assert.equal(A.use(0),''); wait(1_200_000n)
+  { const mine=itemAt(E.key,'quick:0').id, had=E.charges(mine); assert.equal(E.use(0),''); wait(900_000n); assert.deepEqual([E.health(),E.charges(mine)],[11,had-1]) } wait(4n*S); clear()
+
+  // Slowed: half of a walk and no sprint, a player and an NPC by the same path; the one of another isn't.
+  E.set({x:-9,z:-9}); T.set({x:9,z:-9})
+  for (const c of [A,E]) { const go=bits=>{ c.set({x:-4,z:-4}); if (c===E) A.set({x:-9,z:9}); return steps(c,10,0,1000,bits) }
+    const full=go(0), fast=go(SPRINT); assert.ok(fast>full*1.2); ail(c,'slowed',60); const slow=go(0)
+    assert.ok(Math.abs(slow-full/2)<.01,'half: '+slow+' of '+full); assert.ok(Math.abs(go(SPRINT)-slow)<.01,'and no sprint'); db.condition.id.delete(c.key+' slowed'); assert.ok(Math.abs(go(0)-full)<.01) }
+
+  // A halo takes what is meant for its user and friends, till it has taken its fill.
+  later(60n*S); A.set(start); T.set({x:start.x+1,z:start.z}); E.set({x:-9,z:-9}); B.set({x:start.x,z:start.z+1}); assert.equal(A.use(1),''); wait(500_000n); assert.equal(lies('halo').length,1)
+  hurt(A,2,T); hurt(B,1,T); assert.deepEqual([A.health(),B.health()],[20,20],'three taken'); wait(TICK_MICROS); hurt(A,1,T); assert.equal(A.health(),19); wait(100_000n); assert.equal(lies('halo').length,0)
+
+  // Unseen by its foes until it strikes, or until the time is over. Others see it all the while.
+  const hidden=(by,c)=>api.inside.sightIn(now(),'alpha',api.inside.feudIn(now(),'alpha')).hidden(actor(by),actor(c)), side=(c,faction)=>{ db.allegiance.key.delete(c.key); if (faction) db.allegiance.insert({key:c.key,roomId:'alpha',faction}) }
+  side(A,'ember'); later(60n*S); A.set(start); assert.equal(hidden(T,A),false); assert.equal(A.use(2),''); wait(S); assert.deepEqual([hidden(T,A),hidden(E,A),hidden(B,A)],[true,false,false])
+  wait(4n*S+500_000n); assert.equal(hidden(T,A),false,'over'); assert.equal(Number(db.veil.count()),0)
+  later(60n*S); A.set(start); T.set({x:9,z:-9}); assert.equal(A.use(2),''); wait(S); assert.equal(A.use(1),''); wait(S); assert.equal(hidden(T,A),true,'what harms nobody gives nobody away'); assert.equal(A.use(0),''); assert.equal(hidden(T,A),false,'what harms does, as it begins')
+  wait(8n*S); clear()
+  // The far eye shows its side who is unseen, to the ones about it alone.
+  side(A,''); side(B,'tide'); side(A,'ember'); later(60n*S); A.set(start); B.set({x:start.x+3,z:start.z}); db.veil.insert({key:B.key,roomId:'alpha',until:clock+60n*S}); assert.equal(hidden(A,B),true)
+  assert.equal(A.use(3),''); wait(S); assert.deepEqual([hidden(A,B),hidden(E,B)],[false,false]); B.set({x:9,z:9}); assert.equal(hidden(A,B),true,'out of it again'); wait(9n*S); assert.equal(lies('eye').length,0); db.veil.key.delete(B.key); side(A,''); side(B,'')
+
+  // A trap that stays: for one after another, anew only once half of what it gives is over.
+  arm('tangle_net','ash_end'); later(60n*S); A.set(start); B.set({x:-9,z:9}); assert.equal(A.use(0),''); wait(S); A.set({x:-9,z:9}); T.set(start); wait(200_000n)
+  const until=c=>db.condition.id.find(c.key+' slowed')?.until, first=until(T); assert.ok(first); wait(S); assert.equal(until(T),first,'not every time it looks'); wait(S+200_000n); assert.ok(until(T)>first,'but before it is over')
+  T.set({x:9,z:-9}); E.set(start); wait(200_000n); assert.ok(until(E)); assert.equal(api.trapsInMyRoom(tabs.A).length,1); later(60n*S); wait(200_000n); assert.equal(api.trapsInMyRoom(tabs.A).length,0,'until its time is over'); E.set({x:-9,z:-9})
+
+  // Only when: more for one that burns, and that puts it out.
+  later(60n*S); for (const burning of [false,true]) { A.set(start); T.set({x:start.x+4,z:start.z}); if (burning) ail(T,'burning',60); assert.equal(A.use(1),''); wait(S); assert.deepEqual([T.health(),conditions(T)],[burning?17:19,[]]); wait(TICK_MICROS*8n) }
+
+  // Worn: for as long as it is, once it has been on for long enough, and as long as its test is met. It is no row that ends or can be stripped.
+  arm(); const band=A.take('root_band','ringLeft'), cinder=A.take('cinder_ring','ringRight'), has=is=>api.inside.use.has(now(),A.key,is)
+  A.set(start,8); assert.equal(has('steadfast'),false); later(11n*S); assert.deepEqual([has('steadfast'),has('forceful'),has('keen')],[true,true,false]); assert.equal(conditions(A).length,0)
+  A.set(start,20); assert.equal(has('steadfast'),false,'not while whole'); A.set(start,8); assert.equal(has('steadfast'),true); A.move(band,'pack:0'); assert.equal(has('steadfast'),false)
+  // What the other one in it has to be.
+  A.set(start); T.set({x:start.x+1,z:start.z}); hurt(A,1,T); assert.equal(T.health(),20,'it isn\'t burning'); assert.equal(A.charges(cinder),1); wait(TICK_MICROS); ail(T,'burning',60); hurt(A,1,T); assert.deepEqual([T.health(),A.charges(cinder)],[19,0])
+  db.condition.id.delete(T.key+' burning'); T.set({x:9,z:-9}); clear(); notes.push('zones, halos, veils, far eyes, traps that stay, tests and what is worn')
+}
+
+// 8b. Whom an inner part is for. A player of the ember has another player without a faction, one
+// of the tide and one of their own side by side: what is for friends stays for friends however deep it is.
+{
+  later(100n*S); clear(); for (const i of [...db.item.iter()].filter(i=>i.owner===A.owner)) api.dropItem(tabs.A,{itemId:i.id})
+  for (const e of nested) spare(e.id)
+  api.setDrawn(tabs.A,{drawn:false}); wait(S); const side=(c,faction)=>{ db.allegiance.key.delete(c.key); if (faction) db.allegiance.insert({key:c.key,roomId:'alpha',faction}) }
+  side(A,'ember'); side(B,''); const at={x:start.x+4,z:start.z}
+  /** The first of them where it goes, the other two beside, at 10 each; what health they have after it. */
+  const by=(def,first)=>{ const it=A.take(def,'quick:0'); later(60n*S); clear(); A.set(start)
+    const trap=def==='in_rune', there=trap?start:at, rest=[B,T,E].filter(c=>c!==first), stand=()=>{ first.set(there,10); rest.forEach((c,i)=>c.set({x:there.x,z:there.z+(i?-1.3:1.3)},10)) }
+    if (trap) [B,T,E].forEach((c,i)=>c.set({x:-9+3*i,z:-9})); else stand()
+    wait(TICK_MICROS); assert.equal(A.use(0),''); if (trap) { wait(600_000n); A.set({x:-9,z:9}); stand() }
+    wait(5n*S); assert.equal(A.charges(it),3); const is=[B,T,E].map(c=>c.health()); clear(); api.dropItem(tabs.A,{itemId:it}); return is }
+  assert.deepEqual(by('in_dart',B),[12,10,12],'a player there is no quarrel with and an ally, no foe'); assert.deepEqual(by('in_dart',E),[12,10,12])
+  assert.deepEqual(by('in_dew',B),[13,10,13],'and the same from a zone it leaves')
+  assert.deepEqual(by('in_flask',B),[12,10,12]); assert.deepEqual(by('in_call',B),[12,10,12]); assert.deepEqual(by('in_rune',B),[12,10,12])
+  // One of the tide's players is as much a foe as its fighter.
+  side(B,'tide'); assert.deepEqual(by('in_dart',E),[10,10,12]); assert.deepEqual(by('in_dew',E),[10,10,13]); side(B,'')
+  // For one without a faction: the other player, and no NPC.
+  side(A,''); for (const def of ['in_dart','in_dew']) assert.deepEqual(by(def,B),[def==='in_dart'?12:13,10,10]); side(A,'ember')
+  // Unless it says: foes round a friend, friends round a foe. What it says goes on inward, and no further than itself.
+  assert.deepEqual(by('turn_dart',B),[11,9,11]); assert.deepEqual(by('spite_dart',T),[11,9,11]); assert.deepEqual(by('spite_dew',T),[13,10,13])
+  // The other one in an artifact's event has foes round them, unless it says.
+  A.take('spite_ring','ringLeft'); later(11n*S); A.set({x:-9,z:9},20); T.set(at,10); B.set({x:at.x,z:at.z+1.3},10); E.set({x:at.x,z:at.z-1.3},10); wait(TICK_MICROS)
+  api.inside.hitCharacter(timer(clock),api.inside.characterOf(timer(clock),A.key),1,api.inside.sceneOf(timer(clock),'alpha').land,{who:T.key,impact:0,cause:'swing',weapon:'pike',from:{x:0,z:2}})
+  assert.deepEqual([B,T,E].map(c=>c.health()),[11,9,11]); side(A,''); clear(); notes.push('an inner part is for whom the outer one is')
+}
+
+// 9. An NPC's AI, and what it leaves.
 {
   later(100n*S); B.set({x:-9,z:9}); T.set({x:9,z:-9}); E.set({x:-8,z:2},6); const mine=itemAt(E.key,'quick:0').id, had=E.charges(mine)
   for (let i=0; i<40&&E.health()<8; i++) tick(true)
@@ -342,14 +456,26 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
   notes.push('an NPC drinks when hurt, and leaves none of that')
 }
 
-// 9. What a game may not have.
+// 10. What a game may not have.
 {
   const armour=rules.equipmentSlots, one=id=>JSON.parse(JSON.stringify(list.find(e=>e.id===id))), bad=(id,change,why)=>{ const e=one(id); change(e); assert.throws(()=>checkUsables([e],armour),why) }
   assert.equal(checkUsables(list,armour).size,list.length); assert.equal(checkUsables([],armour).size,0)
   bad('healing_draught',e=>{e.charges=0},/charges/); bad('healing_draught',e=>{e.does[0].n=9},/mend\.n/); bad('ember_dart',e=>{delete e.form.speed},/./); bad('ember_dart',e=>{e.form.kind='blink'},/blink/)
   bad('phoenix_feather',e=>{e.slots=['nose']},/./); bad('ember_dart',e=>{e.does.push({do:'raise'})},/raise/); assert.deepEqual(missing(one('ember_dart')),[])
   for (const p of [{do:'harm',n:1},{do:'push',n:1},{do:'has',is:'burning',seconds:2}]) { bad('kind_dart',e=>{e.does.push(p)},/not for friends/); bad('kind_flask',e=>{e.does[0].then.push(p)},/not for friends/) }
+  // Nor inside of something else that is for friends, whether it is there or further out that it says so.
+  for (const p of [harm,{do:'push',n:1},{do:'has',is:'burning',seconds:2}]) {
+    for (const id of ['in_dart','in_dew','in_flask','in_call','in_rune']) bad(id,e=>{ let l=e.does; while (l[0].then) l=l[0].then; l.push(p) },/not for friends/)
+    bad('spite_dart',e=>{e.does[0].then[1].then=[{...low,then:[p]}]},/not for friends/); bad('ember_dart',e=>{e.does=[{...low,who:'friends',then:[p]}]},/not for friends/)
+    { const e=one('in_dart'); e.does[0].then[0].who='foes'; e.does[0].then[0].then=[{...low,then:[p]}]; assert.equal(checkUsables([e],armour).size,1) }
+    { const e=one('spite_ring'); e.does[0].then[0].then=[{...low,then:[p]}]; assert.equal(checkUsables([e],armour).size,1) } }
+  bad('in_dart',e=>{e.does[0].then[0].then[0].who='foes'},/who goes with/); bad('hush_sigil',e=>{e.does[0].who='foes'},/who goes with/); bad('spite_ring',e=>{e.does[0].who='friends'},/who goes with/); bad('in_dart',e=>{e.does[0].who='rivals'},/when\.who/)
   assert.throws(()=>checkUsables([list[0],list[0]],armour),/twice/)
+  bad('pitch_jar',e=>{e.does[0].every=0.1},/a zone needs/); bad('pitch_jar',e=>{delete e.does[0].then},/does must list/); bad('pitch_jar',e=>{e.does.push(e.does[0])},/one zone/); bad('pitch_jar',e=>{e.does=[{do:'burst',radius:1,then:e.does}]},/inside a burst/)
+  bad('hush_sigil',e=>{e.does[0].takes=99},/a halo needs/); bad('gloam_draught',e=>{e.does[0].seconds=0},/veil/); bad('far_eye',e=>{e.does[0].radius=99},/a reveal needs/); bad('gloam_draught',e=>{e.does[0].if='hurt'},/go with when/)
+  bad('pitch_jar',e=>{e.does=[{do:'breach',n:1,radius:9}]},/a breach needs/); bad('tangle_net',e=>{e.does.push({do:'harm',n:1})},/conditions only/); bad('ember_dart',e=>{e.form.keeps=true},/keeps is for a trap/); bad('tangle_net',e=>{delete e.form.keeps; e.does=[{do:'breach',n:1,radius:1}]},/nothing to a building/)
+  bad('ash_end',e=>{e.does[1].if='sleepy'},/sleepy/); bad('ash_end',e=>{e.does[1].if='hurt'},/goes with a condition/); bad('ash_end',e=>{e.does[1].if={healthAtMost:0}},/healthAtMost/)
+  for (const is of ['burning','shelled','regrowing','silenced','slowed']) bad('root_band',e=>{e.while[0].is=is},/while must list/); bad('root_band',e=>{e.on='struck'},/while goes without/); bad('root_band',e=>{e.if={other:'hurt'}},/no other one/); bad('cinder_ring',e=>{delete e.cooldown},/cooldown/)
   // What it costs in a shop is the item's own price (trade.ts), as with any other.
   { const id='healing_draught', made=price=>withUsables({[id]:{worth:2}},checkUsables([{...one(id),...price}],armour))[id]
     assert.deepEqual(made({price:36}),{worth:2,price:36,quick:true}); assert.deepEqual(made({}),{worth:2,quick:true}) }
