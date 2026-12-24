@@ -887,7 +887,8 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   hand there, and a broken cast lets go at once. One use is of one very item: a player's own row names its id
   and slot (`item`, `slot`; both "" in other players' and NPCs' rows, since what others carry isn't told), and a row that names
   another, or that item leaving that slot before the moment of use, ends the motion as broken, so a replacement is never
-  shown, one of the same kind included (`UseEvents.cs`). Others see the server's own `broken`; only the bones the clip poses
+  shown, one of the same kind included (`UseEvents.cs`). Others see the server's own `broken`.
+  A character may have two rows, the latest use and the latest worn thing that went off (`trigger`), each with its own `seq`; only the bones the clip poses
   move, so the main hand keeps its weapon. A rig may give the item a socket of its own, `use.l`
   (else the off hand's), and a small item's model may be drawn finer with a `voxel` size of its own. `StaticVoidCharacterDriver.Apply(StaticVoidUseFrame)`
   and `StaticVoidUseSounds.Apply` take the server's rows for it, players and NPCs alike.

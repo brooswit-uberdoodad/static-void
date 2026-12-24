@@ -94,6 +94,13 @@ static class UseEventsCheck
         Hears("somebody else's names no item", "player:cd:salve#1=cast", Own(75, "use", "11"), Use("player:0xCD", 1, "cast", "salve"));
         Has("mine change", "", Item("12", "quick:0"));
         Hears("and only the server breaks it", "player:cd:salve#1=broken", Own(75, "use", "11"), Use("player:0xCD", 1, "broken", "salve"));
+        // The same character's use and worn thing, a row each with its own count.
+        Hears("a use with something worn long since gone off", "player:ab:salve#76=cast player:ab:feather#76=trigger", Own(76, "cast", "11"), Use("player:0xAB", 76, "trigger", "feather"));
+        Hears("another goes off during it", "player:ab:feather#77=trigger", Own(76, "cast", "11"), Use("player:0xAB", 77, "trigger", "feather"));
+        Hears("the use still goes through, once", "player:ab:salve#76=use", Use("player:0xAB", 77, "trigger", "feather"), Own(76, "use", "11"));
+        Hears("", "", Own(76, "use", "11"), Use("player:0xAB", 77, "trigger", "feather"));
+        Hears("a use beside it", "player:ab:salve#78=cast", Own(78, "cast", "11"), Use("player:0xAB", 77, "trigger", "feather"));
+        Has("its item is swapped", "player:ab:salve#78=broken", Item("12", "quick:0"));
         Hears("something worn goes off", "player:ab:feather#79=trigger", Use("player:0xAB", 79, "trigger", "feather"));
         Has("whatever the slots hold", "", Item("12", "quick:0"));
         Hears("something worn goes off", "player:ab:feather#80=trigger", Use("player:0xAB", 80, "trigger", "feather"));

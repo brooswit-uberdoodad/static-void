@@ -54,6 +54,8 @@ namespace StaticVoid
     /// Turns the rows into UseEvents, each exactly once, as CombatEvents does for
     /// a fight: a row sent again says nothing new, a room's first frame and any
     /// marked initial only says what is over, and a row that goes is forgotten.
+    /// One character can have two rows, the latest use and the latest worn thing
+    /// that went off, each counted by itself: neither says anything of the other.
     /// Free of UnityEngine, so it is checked without the editor
     /// (tools/world/UseEventsCheck.cs).
     public sealed class UseEvents
@@ -62,6 +64,7 @@ namespace StaticVoid
         /// Another room, or this one again after a gap.
         public event Action Cleared;
 
+        const string Worn = "|worn";
         struct Told { public uint seq; public string phase, def, item, slot; public UseEvent began; }
         readonly Dictionary<string, Told> told = new Dictionary<string, Told>();
         readonly HashSet<string> present = new HashSet<string>();
@@ -85,13 +88,14 @@ namespace StaticVoid
             {
                 if (string.IsNullOrEmpty(row.who)) continue;
                 var by = row.who.StartsWith("player:", StringComparison.Ordinal) ? CombatEvents.Player(row.who.Substring(7)) : row.who;
-                present.Add(by);
+                var key = row.phase == UseEvent.Trigger ? by + Worn : by;
+                present.Add(key);
                 Told before;
-                bool same = told.TryGetValue(by, out before) && before.seq == row.seq;
+                bool same = told.TryGetValue(key, out before) && before.seq == row.seq;
                 if (same && before.phase == row.phase) continue;
                 var now = new UseEvent { kind = row.phase, by = by, def = row.def ?? "", seq = row.seq,
                     motion = row.motion ?? "", cast = (float)(row.castMicros / 1e6), recover = (float)(row.recoverMicros / 1e6) };
-                told[by] = new Told { seq = row.seq, phase = row.phase, def = now.def, item = row.item ?? "", slot = row.slot ?? "", began = now };
+                told[key] = new Told { seq = row.seq, phase = row.phase, def = now.def, item = row.item ?? "", slot = row.slot ?? "", began = now };
                 // What is over (used or broken) can't begin again.
                 if (!live || !Said(row.phase) || same && before.phase != UseEvent.Cast) continue;
                 // One use is of one item: what was begun with is never shown turning
@@ -100,8 +104,8 @@ namespace StaticVoid
                 Happened?.Invoke(now);
             }
             gone.Clear();
-            foreach (var by in told.Keys) if (!present.Contains(by)) gone.Add(by);
-            foreach (var by in gone) told.Remove(by);
+            foreach (var key in told.Keys) if (!present.Contains(key)) gone.Add(key);
+            foreach (var key in gone) told.Remove(key);
         }
 
         /// What this player has now, each time the server says: a use under way of
