@@ -125,6 +125,11 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-reputation.test.cjs
 # Outposts: the land, blocks, doors and roads of many, then a room whose towns build, staff and mend them, and what they save on the way.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/country.test.cjs --cases "$out/outpost-cases.txt"
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-outposts.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/streets.test.cjs
+# The same on ground that isn't level: floors, footing, stairs and roads on made-up land, on hilly worlds, then in a room.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/grades.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/uneven.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-uneven.test.cjs
 # Places to work at inside, one each, and what people do who have no job: about the town, and to a guard from a foe.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-stations.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-idle.test.cjs
@@ -177,9 +182,9 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$out/FarBuiltCheck.exe" "$out/built-cases.txt"
 # Towns as the client builds them: every cell's blocks as the server has them, a breach included.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/TownBlocksCheck.exe" \
-  tools/world/TownBlocksCheck.cs "$rt/TownBlocks.cs" "$rt/StaticVoidWalk.cs" "$rt/StaticVoidSessionContracts.cs"
+  tools/world/TownBlocksCheck.cs "$rt/TownBlocks.cs" "$rt/GroundCut.cs" "$rt/StaticVoidWalk.cs" "$rt/StaticVoidSessionContracts.cs"
 "$data/MonoBleedingEdge/bin/mono" "$out/TownBlocksCheck.exe" "$out/town-cases.txt" "$out/outpost-cases.txt"
-# The ground under floors as drawn: left out there, and nowhere else.
+# The ground under floors as drawn: left out there and nowhere else, and closed beside them where it isn't level.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/GroundCutCheck.exe" \
   tools/world/GroundCutCheck.cs "$rt/GroundCut.cs"
 "$data/MonoBleedingEdge/bin/mono" "$out/GroundCutCheck.exe"

@@ -6,21 +6,22 @@
 //   how far   within `far` of a hall or outpost of the town's own that stands, so one
 //             may lead on to the next, and at least `apart` from everybody's, those
 //             in ruins or only planned among them
-//   ground    level, dry and free, with a way on foot from one of its own to the
-//             door. It needs no road: `way` is where one could be laid later
+//   ground    dry and free, with a way on foot from one of its own to the door.
+//             It needs no road to there: its roads are its own (streets.ts)
 //   what for  the walks to whatever it is short of, there and back, by how badly it
 //             is needed. Only where none of those gets much shorter, and there is a
 //             rival to press, a foothold nearer to them
 //   how many  up to `most`, and none while another is still to be built or mended
 //
-// An outpost that stands is a middle of its own for the same town: roads go on from it, and the town's
-// ordinary buildings go up along them (nextLot), as they do round its hall.
+// An outpost that stands is a middle of its own for the same town: roads start from it, and the town's
+// ordinary buildings go up along them, as they do from the hall's gates (country.ts seekingLot).
 //
 // Whether the town can pay is the town's business, as for anything it builds.
 // The places it looks at go by the seed and the map alone, and what it is told may
 // come in any order: the same town in the same straits always picks the same one.
 // Pure: no tables. The towns' own rules (townsfolk.ts) ask it, when they are rich enough for one.
 import {RESOURCES, type Resource} from './ledger';
+import {finish, type Seeking} from './seeking';
 import {mix} from './terrain';
 
 export interface Cell {x: number; z: number}
@@ -64,11 +65,12 @@ export interface Site extends Cell {
   gains: number;         // how much nearer a rival it is than any they have; 0 for one that is for trips
 }
 
-/** How a town grows round its outposts. */
+/** How a town grows outside its walls: by the same roads from every root, an outpost's door or the hall's gates. */
 export interface GrowthRules {
-  order: string[];       // the buildings it puts up round one, in turn; one that takes another the town hasn't yet waits its turn out
+  order: string[];       // the buildings it puts up at one, in turn; one that takes another the town hasn't yet waits its turn out
   most: number;          // to an outpost
-  near: number;          // from the outpost's middle to theirs, at most: never more than half of `apart`, so nobody else's is among them
+  hall?: number;         // and outside the hall's gates, once all of the town's own plan is done; none by default
+  near: number;          // from the outpost's middle to theirs, at most, or from the walls: never more than half of `apart`, so nobody else's is among them
   gap: number;           // free ground round each, but for the road
   after: number;         // how many works of its plan a town has done before the first
   each: number;          // and how many more before each one after that, until the plan is done
@@ -90,6 +92,7 @@ export function noOutposts(r: OutpostRules): string | undefined {
 /** The same for how it grows round them. */
 export function noGrowth(r: OutpostRules, g: GrowthRules): string | undefined {
   if (!Array.isArray(g?.order) || !g.order.length) return 'outposts grow by an order of buildings';
+  if (g.hall !== undefined && !whole(g.hall, 0, 16)) return 'outposts grow by a hall of 0..16';
   if (!whole(g.most, 1, 16)) return 'outposts grow by a most of 1..16';
   if (!whole(g.near, r.plot, r.apart >> 1)) return 'outposts grow near, from their plot to half of what they are apart';
   if (!whole(g.gap, 1, 8)) return 'outposts grow with a gap of 1..8 cells';
@@ -187,6 +190,8 @@ function around(open: Open, c: Cell): Cell[] {
 
 // ---- Choosing ----
 
+// About what one search on foot is worth (seeking.ts), in places a road looks at.
+const WALKS = 1500;
 // The places looked at: one in every square of the map this wide, wherever in it the seed says.
 const GRID = 6;
 const place = (seed: number, gx: number, gz: number): Cell => {
@@ -210,8 +215,10 @@ export function ranged(r: OutpostRules, from: readonly Post[], wants: readonly W
 /** Where a faction's next outpost goes, or undefined where there is no good place
  * or it should have no more. press: the rivals' halls it would do well to be nearer
  * to, for as long as it would; none: it only looks after its walks. */
-export function nextOutpost(r: OutpostRules, seed: number, faction: string, posts: readonly Post[], wants: readonly Want[], land: Land,
-    press: readonly Cell[] = []): Site | undefined {
+export const nextOutpost = (...of: Parameters<typeof seekOutpost>): Site | undefined => finish(seekOutpost(...of));
+/** The same a little at a time. */
+export function* seekOutpost(r: OutpostRules, seed: number, faction: string, posts: readonly Post[], wants: readonly Want[], land: Land,
+    press: readonly Cell[] = []): Seeking<Site | undefined> {
   const own = posts.filter(p => p.faction === faction), from = own.filter(p => p.stands), mine = own.filter(p => !p.hall);
   if (!from.length || mine.length >= r.most || mine.some(p => !p.stands)) return undefined;
 
@@ -257,67 +264,15 @@ export function nextOutpost(r: OutpostRules, seed: number, faction: string, post
   for (const why of ['trips', 'foothold'] as const) for (const {at, side, door, score} of (why === 'trips' ? forTrips : footholds).sort(order)) {
     if (!land.buildable(at.x, at.z, half + r.margin, side) || !land.free(at.x, at.z, half + r.margin)) continue;
     // As it will be with the outpost there: nobody walks through that.
+    yield WALKS;
     const past: Open = (x, z) => (x < at.x - half || z < at.z - half || x >= at.x + half || z >= at.z + half) && open(x, z);
     const out = new Walks(box, past, [door], most), end = out.nearest(doors);
     if (end > most) continue;
     const saves = saved(trips.map(t => out.nearest(t.spots)));
     if (why === 'trips' && !worth(saves)) continue;
-    return {...at, front: side, door, why, way: out.way(doors.find(c => out.to(c) === end)!).reverse(),
+    const way = out.way(doors.find(c => out.to(c) === end)!).reverse();
+    return {...at, front: side, door, why, way,
       saves: Object.fromEntries(trips.flatMap((t, i) => saves[i] ? [[t.what, saves[i]]] : [])), gains: why === 'foothold' ? score : 0};
-  }
-  return undefined;
-}
-
-// ---- Growing round one ----
-
-/** The land as nextLot asks about it. */
-export interface LotLand {
-  open(x: number, z: number): boolean;                 // as for an outpost
-  fits(at: Cell, side: number): boolean;               // dry, level and free, the building with its front to that side and the gap round it
-  /** How far the building goes from its middle each way with its front to that side, and where the cell in front of its door is from there. */
-  lies(side: number): {half: Cell, door: Cell};
-}
-export interface Lot extends Cell {
-  front: number;         // as for an outpost
-  door: Cell;            // the open cell in front of it
-  way: Cell[];           // from a cell of the outpost's roads to that one, both included: just that one where a road goes by already
-}
-// How long a new street is, at least.
-const STREET = 8;
-/** Where the next building round an outpost goes, or undefined where there is no room: with its door on one of the
- * roads that lead to that outpost, or at the end of one more that leads on from them. post: its middle.
- * roads: its door, and every cell of its roads. n: how many there are round it already: every third
- * one, the first among them, opens a street of its own where there is any room for that. */
-export function nextLot(g: GrowthRules, seed: number, post: Cell, roads: readonly Cell[], n: number, land: LotLand): Lot | undefined {
-  const reach = g.near + 24, box = {x: post.x - reach, z: post.z - reach, wide: 2 * reach + 1, deep: 2 * reach + 1};
-  const on = new Set(roads.map(c => c.x + ',' + c.z));
-  // Asked once of every cell: the land costs far more to ask than to look up.
-  const known = new Int8Array(box.wide * box.deep), open: Open = (x, z) => {
-    const i = (z - box.z) * box.wide + x - box.x;
-    if (x < box.x || z < box.z || x >= box.x + box.wide || z >= box.z + box.deep) return false;
-    return (known[i] ||= on.has(x + ',' + z) || land.open(x, z) ? 1 : -1) > 0;
-  };
-  const most = 2 * g.near * STRAIGHT, walks = new Walks(box, open, roads, most), first = new Walks(box, open, roads.slice(0, 1), 2 * most);
-  const near = (at: Cell) => square(at, post) <= g.near ** 2, sides = [0, 1, 2, 3].map(side => ({side, ...land.lies(side)}));
-  type Option = {at: Cell, side: number, door: Cell, score: number, street: boolean};
-  const options: Option[] = [], add = (at: Cell, side: number, door: Cell) => {
-    const walk = walks.to(door);
-    // The nearest first on foot, give or take what the seed says.
-    if (near(at) && walk <= most) options.push({at, side, door, street: walk >= STREET * STRAIGHT, score: first.to(door) + 3 * walk + (mix(seed, at.x, at.z, 0x6c74) >>> 0) % 40});
-  };
-  for (const {side, door} of sides) for (const c of roads) if (square(c, post) <= (2 * g.near) ** 2) add({x: c.x - door.x, z: c.z - door.z}, side, c);
-  const low = (at: number) => Math.floor((at - g.near) / GRID), high = (at: number) => Math.floor((at + g.near) / GRID);
-  for (let gz = low(post.z); gz <= high(post.z); gz++) for (let gx = low(post.x); gx <= high(post.x); gx++) {
-    const at = place(seed, gx, gz);
-    for (const {side, door} of sides) add(at, side, {x: at.x + door.x, z: at.z + door.z});
-  }
-  const wants = n % 3 === 0;
-  options.sort((a, b) => Number(b.street === wants) - Number(a.street === wants) || a.score - b.score || a.at.x - b.at.x || a.at.z - b.at.z || a.side - b.side);
-  for (const {at, side, door} of options) {
-    if (!land.fits(at, side)) continue;
-    const {half} = sides[side], past: Open = (x, z) => (x < at.x - half.x || z < at.z - half.z || x >= at.x + half.x || z >= at.z + half.z) && open(x, z);
-    const out = new Walks(box, past, [door], most), end = out.nearest(roads);
-    if (end <= most) return {...at, front: side, door, way: out.way(roads.find(c => out.to(c) === end)!).reverse()};
   }
   return undefined;
 }

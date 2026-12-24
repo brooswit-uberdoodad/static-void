@@ -480,9 +480,10 @@ namespace StaticVoid
 
         // A floor came on screen or went. If it lies in the ground, the ground
         // isn't drawn there; a cell on a chunk's edge is half its neighbour's.
-        void Floor(int x, int y, int z, bool there)
+        void Floor(int x, int y, int z, bool there) => Lies(floors, x, y, z, there);
+        void Lies(HashSet<(int x, int y, int z)> among, int x, int y, int z, bool there)
         {
-            if (!(there ? floors.Add((x, y, z)) : floors.Remove((x, y, z)))) return;
+            if (!(there ? among.Add((x, y, z)) : among.Remove((x, y, z)))) return;
             for (int dx = -1; dx <= 0; dx++) for (int dz = -1; dz <= 0; dz++)
                 recut.Add(new Vector2Int(ChunkAt(x + dx), ChunkAt(z + dz)));
         }
@@ -499,19 +500,34 @@ namespace StaticVoid
             {
                 float h = ground[z*(Size+1)+x];
                 int y = Mathf.RoundToInt(h);
-                return Mathf.Abs(h - y) < .01f && floors.Contains((key.x*Size + x, y, key.y*Size + z));
-            });
+                if (Mathf.Abs(h - y) < .01f && floors.Contains((key.x*Size + x, y, key.y*Size + z))) return new GroundCut.Bed(y - StaticVoidWalk.Slab, y);
+                return town?.Bed(key.x*Size + x, key.y*Size + z, h, Drawn);
+            }, (x, z) => ground[z*(Size+1)+x]);
             Mesh drawn = null;
             if (cut != null)
             {
-                var (points, triangles) = cut.Value;
-                Vector3[] at = owned.mesh.vertices, normals = owned.mesh.normals;
-                var colors = owned.mesh.colors;
-                drawn = new Mesh { indexFormat = points.Count > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16,
-                    vertices = points.ConvertAll(p => (at[p.a] + at[p.b]) * .5f).ToArray(),
-                    normals = points.ConvertAll(p => (normals[p.a] + normals[p.b]).normalized).ToArray(),
-                    colors = points.ConvertAll(p => Color.Lerp(colors[p.a], colors[p.b], .5f)).ToArray(),
-                    triangles = triangles.ToArray() };
+                Vector3[] corners = owned.mesh.vertices, facing = owned.mesh.normals;
+                var paint = owned.mesh.colors;
+                var at = cut.Points.ConvertAll(p => (corners[p.a] + corners[p.b]) * .5f);
+                var normals = cut.Points.ConvertAll(p => (facing[p.a] + facing[p.b]).normalized);
+                var colors = cut.Points.ConvertAll(p => Color.Lerp(paint[p.a], paint[p.b], .5f));
+                var triangles = cut.Triangles;
+                // Earth, a little darker than what grows on it.
+                for (int i = 0; i < cut.Sides.Count; i += 3)
+                {
+                    for (int k = 0; k < 3; k++)
+                    {
+                        var side = cut.Sides[i + k];
+                        triangles.Add(at.Count);
+                        at.Add(new Vector3((float)side.X, (float)side.Y, (float)side.Z));
+                        colors.Add(Color.Lerp(Color.black, paint[side.Corner], .7f));
+                    }
+                    int last = at.Count - 1;
+                    var normal = Vector3.Cross(at[last - 1] - at[last - 2], at[last] - at[last - 2]).normalized;
+                    for (int k = 0; k < 3; k++) normals.Add(normal);
+                }
+                drawn = new Mesh { indexFormat = at.Count > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16,
+                    vertices = at.ToArray(), normals = normals.ToArray(), colors = colors.ToArray(), triangles = triangles.ToArray() };
                 drawn.RecalculateBounds();
             }
             owned.tile.GetComponent<MeshFilter>().sharedMesh = drawn ? drawn : owned.mesh;
@@ -535,6 +551,9 @@ namespace StaticVoid
             public float y, tone;
         }
 
+        // A floor lies in the top of the block under it and is what is seen there: it covers that block's top, and so much over it.
+        const float Skin = .001f;
+
         // Whether it fills its cube to look at, so what touches it can't be seen.
         static bool Hides(TileDefinition d) => d.shape == "block" && (d.boxes == null || d.boxes.Length == 0);
 
@@ -545,10 +564,11 @@ namespace StaticVoid
             foreach (var c in chunk.cubes)
             {
                 var d = definitions[c.id];
-                if (!Hides(d)) continue;
+                bool lies = d.shape == "floor";
+                if (!lies && !Hides(d)) continue;
                 var cell = new Vector2Int(c.x, c.z);
                 if (!filled.TryGetValue(cell, out var list)) filled.Add(cell, list = new List<(float, float)>());
-                list.Add((c.y, c.y + d.height));
+                list.Add(lies ? (c.y, c.y + Skin) : (c.y, c.y + d.height));
             }
             return (x, z, lo, hi) =>
             {
@@ -662,7 +682,7 @@ namespace StaticVoid
                     ? Shade(Paint(d.climbRgb), c.tone)
                     : Shade(color, .5f);
                 Color Side(int bit, float k) => (climb & bit) != 0 ? Shade(climbColor, k) : Shade(color, k);
-                if (!Covered(c.x, c.z, hi, hi + .001f) || d.shape != "block")
+                if (!Covered(c.x, c.z, hi, hi + Skin) || d.shape != "block")
                     Face(new Vector3(x0, hi, z0), new Vector3(x0, hi, z1), new Vector3(x1, hi, z1), new Vector3(x1, hi, z0), Vector3.up, color);
                 Face(new Vector3(x0, lo, z0), new Vector3(x1, lo, z0), new Vector3(x1, lo, z1), new Vector3(x0, lo, z1), Vector3.down, Shade(color, .6f));
                 if (!Covered(c.x + 1, c.z, lo, hi))
