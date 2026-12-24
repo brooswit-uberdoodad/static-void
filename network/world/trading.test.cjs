@@ -31,7 +31,7 @@ const stage = homes({metal: 400, stations: true, ruled, change: p => {
     for (const u of t.units) if (u.role === 'soldier') u.cost = {gold: 10, metal: 9000}; else if (u.at === 'barracks') { u.at = 'hall'; u.places = u.role === 'guard' ? 1 : 2 }
     const more = {at: 'hall', seconds: 5, equipment: '', health: 3, places: 1, pace: 0.8}
     t.units.push({...more, creature: t.name + '-fence', role: 'fence', cost: {gold: 30}, station: ['desk', 'post']}, {...more, creature: t.name + '-keeper', role: 'shopkeeper', cost: {gold: 40}, station: ['counter']},
-      // Who learns to wear a sword made in the hall, at one place. Nobody does: it costs what no town has.
+      // Who learns to wear a sword made in the hall, where two at a time can. Nobody does: it costs what no town has.
       {...more, creature: t.name + '-blade', role: 'soldier', cost: {gold: 60, metal: 9000}, equipment: 'sword', station: ['counter'], kit: [{'kit0.mainHand': 'sword'}]})
   }
   p.towns.buildings.hall.recipes = [{name: 'sword', from: {metal: 10}, items: {sword: 1}, seconds: 10, station: ['desk']}]
@@ -198,7 +198,7 @@ let trips = 0
   a.given({gold: 1060}); b.given({gold: 60}); const k = upTo(a, n, 'shopkeeper'); b.stand(db.motion.identity.find(a.c.sender)); b.with(k.key)
   assert.deepEqual([sword(a).gold, sword(a).have, sword(a).why], [60, 0, 'none'], 'out of it'); same('none there', () => a.ask('buy', 'sword', 1, 60))
   let kept = 0; for (; !sword(a).have && kept < 5; kept++) { same('what its own places need stays', () => a.ask('buy', 'sword', 1, 60)); make() }
-  const {id} = shelf()[0]; assert.ok(kept > 1); assert.deepEqual([sword(a).have, sword(a).why], [1, '']); same('a price from before', () => a.ask('buy', 'sword', 1, 59)); same('they buy none', () => a.ask('sell', 'sword#' + id, 1, 0))
+  const {id} = shelf()[0]; assert.equal(kept, 3, 'one for each of the two places, and one over'); assert.deepEqual([sword(a).have, sword(a).why], [1, '']); same('a price from before', () => a.ask('buy', 'sword', 1, 59)); same('they buy none', () => a.ask('sell', 'sword#' + id, 1, 0))
   b.given({gold: 59}); same('a coin short', () => { assert.equal(sword(b).why, 'short of gold'); b.ask('buy', 'sword', 1, 60) })
   b.given({gold: 70, sword: 7}); same('a full backpack', () => { assert.equal(sword(b).why, 'no room'); b.ask('buy', 'sword', 1, 60) })
   // The last coin of a stack makes the room there is for it. Two want it, and one gets it.
@@ -206,6 +206,29 @@ let trips = 0
   w.lose(() => { b.ask('buy', 'sword', 1, 60); a.ask('buy', 'sword', 1, 60) })
   assert.deepEqual([b.has('gold'), b.has('sword'), a.has('gold'), a.has('sword'), has(n).gold - was, shelf().length], [0, 8, 1060, 0, 60, kept - 1], 'a coin at a time and a sword at a time')
   assert.equal(db.item.id.find(id).owner, b.c.sender.toHexString(), 'that very sword, the oldest'); assert.equal([...db.item.iter()].filter(i => i.def === 'sword').length, all)
+  // What another building made is not for sale here. What is put by for somebody is one of those that are kept, on the shelf or not.
+  const house = w.works(n, 'house').find(k => k.finished).key; for (let i = 0; i < 3; i++) w.holdings.made(w.host, 'alpha', T, 'sword', house)
+  assert.equal(sword(a).why, 'none', 'not from another shelf'); same('nor sold from it', () => a.ask('buy', 'sword', 1, 60))
+  const f = one(n, 'folk') ?? one(n, 'worker'); w.lose(() => assert.ok(w.holdings.setAside(w.host, f.key, {'kit0.mainHand': 'sword'}, hall, shelf()))); assert.equal(shelf().length, 1)
+  same('nor what is put by', () => a.ask('buy', 'sword', 1, 60)); make(); assert.deepEqual([sword(a).have, sword(a).why], [1, ''], 'one over what is put by')
+  // Should anything come between the town's half and the buyer's, the whole call fails, and with it all it wrote.
+  const {update} = db.town.key; db.town.key.update = row => { update.call(db.town.key, row); for (let i = 0; i < 8; i++) db.item.insert({id: 0n, roomId: 'alpha', def: 'bow', owner: a.c.sender.toHexString(), slot: 'pack:' + i, scope: '', x: 0, z: 0}) }
+  try { w.lose(() => assert.throws(() => a.ask('buy', 'sword', 1, 60), /Half a trade/)) } finally { db.town.key.update = update }
+}
+
+// ---- over to a fence, piece by piece ----
+{
+  put(n, 'gold', 3000); a.given({sword: 1, mace: 1}); b.given({gold: 44}); const f = upTo(a, n, 'fence'), it = a.mine().find(i => i.def === 'sword'), what = 'sword#' + it.id, mine = () => a.lines().filter(l => l.kind === 'gear' && l.side === 'sell')
+  const same = (why, go) => { const was = everything(); go(); assert.equal(everything(), was, why) }
+  assert.deepEqual(mine().map(l => [l.what, l.gold, l.why]), [[what, 15, '']], 'a quarter of its price, and nothing for what has none')
+  same('which sword?', () => a.ask('sell', 'sword', 1, 15)); same('more than it pays', () => a.ask('sell', what, 1, 16)); same('what has no price', () => a.ask('sell', 'mace#' + a.mine().find(i => i.def === 'mace').id, 1, 0))
+  b.stand(db.motion.identity.find(a.c.sender)); b.with(f.key); same('what is another\'s', () => b.ask('sell', what, 1, 0))
+  // A town pays out of what it doesn't keep: one coin short, and then just enough.
+  const {keep} = need(n, 'gold'); put(n, 'gold', keep + 14); same('one coin short', () => { assert.equal(mine()[0].why, 'town short of gold'); a.ask('sell', what, 1, 15) }); put(n, 'gold', keep + 15)
+  db.item.id.update({...it, slot: 'kit0.mainHand', scope: 'alpha'}); same('what is in hand', () => { assert.equal(mine().length, 0); a.ask('sell', what, 1, 15) }); db.item.id.update(it)
+  w.lose(() => a.ask('sell', what, 1, 15)); assert.deepEqual([a.has('gold'), has(n).gold, db.item.id.find(it.id).owner], [15, keep, 'fence:alpha/' + n])
+  put(n, 'gold', 3000); same('three quarters of it, and a coin short', () => { assert.deepEqual(b.lines().filter(l => l.what === what).map(l => [l.gold, l.why]), [[45, 'short of gold']]); b.ask('buy', what, 1, 45) })
+  b.given({gold: 45}); w.lose(() => b.ask('buy', what, 1, 45)); assert.deepEqual([b.has('gold'), b.has('sword'), has(n).gold], [0, 1, 3045])
 }
 
 // ---- a full fence ----
