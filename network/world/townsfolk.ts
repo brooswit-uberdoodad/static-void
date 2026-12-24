@@ -48,7 +48,8 @@ import {type Body, type Character, type Feud, type Intent, type Side, type Task,
 import {EYE as AIMS, type Target, type Vec} from './arrow';
 import {reachCells} from './items';
 import {answer, circuit, onward, type Call, type Holder} from './guards';
-import {FETCHED, fetches, homeward, type Lying} from './errands';
+import type {Lying} from './errands';
+import {keepers} from './keepers';
 import {BY, CLOSE, THREAT, beside, wardOf, type Ward} from './escorts';
 import {ROLES, escorts, fights, holds, inArms, marches, offeredAt, patrols, placesAt, smithed, nearest as closest, openings, posting, raises, shy, trades, type Job} from './jobs';
 import {RESOURCES, covers, least, less, most as greatest, parts, plus, stock, total, type Price, type Resource, type Stock} from './ledger';
@@ -68,7 +69,7 @@ import {along, atWar, blockOf, built, landOf, saddled, studied, wallWatch, weigh
 import {BODY, INPUT_SCALE, RADIUS, SPRINT, STEP, TICK_MICROS, cellOf, clinging, footing as surface, hanging, headroom, heightOf, letGo, fitsAt, reseat, straight, topOf, type Span, type Walker} from './walk';
 import {MOUNT_REACH} from './ridables';
 import {floorOf, spareOf, type Count, type Offer} from './goods';
-import {fenceOf, piecesOf, shelfOf, shelve, stockOf} from './holdings';
+import {fenceOf, shelfOf, stockOf} from './holdings';
 import type {Context, Actor, Gone, Scene, Sight} from './index';
 
 /** What a view may ask of the town tables. */
@@ -193,6 +194,8 @@ const PATIENCE = 4n;             // times as long, while it is somebody else who
 const QUEUES = 2_000_000n;       // behind somebody on their own way, before looking for one round them
 const LETS = 8_000_000n;         // out of somebody's way at the most, before going on with what they were at
 const AWAY = 8;                  // cells off that still count as on their way past
+/** What somebody leaves alone who found no way to a thing on the ground (Folk shun), before its id. */
+const LOOT = 'loot ';
 const LOOK = 8n;                 // seconds between looks for better gear
 const AHEAD = 48;                // blocks of a work that may be placed now
 const FALLS = 160;               // blocks that come down in one call, all that broke by itself apart, before the rest wait for the next turn
@@ -3312,60 +3315,31 @@ export function townsfolk(h: Hooks) {
     return true;
   }
 
-  // ---- The town's trade ----
+  // ---- The town's trade (keepers.ts) ----
 
-  /** A shopkeeper stands at their counter. A fence goes about the town, and so does a custodian with nothing to fetch. */
-  function mind(m: Me) {
-    const at = trades(m.unit.role);
-    if (at === 'finds' && errand(m) || at === 'shop' && toStation(m)) return;
-    if (at === 'shop' || !wander(m)) rest(m);
+  /** Where whoever has their job at one of its works is to be found: their own place in it, or its door; the hall's, without one. */
+  function deskOf(m: Me): Node & {work: number} {
+    const {ctx} = m.t, own = ctx.db.station.key.find(m.f.key), place = placeAt(ctx, own), w = own && ctx.db.townWork.key.find(own.work);
+    return {...place ?? doorOf(m.here, w?.index ?? 0), work: w?.index ?? 0};
   }
-  /** What one of them has picked up and not brought home. */
-  const finds = (ctx: Context, key: string) => piecesOf(ctx, npcKey(key)).filter(i => i.slot.startsWith('pack:'));
-  /** Whatever of any worth lies in the town or by one of its outposts: over to it, take it up, and home with it to
-   * where they have their job (errands.ts). False with nothing to fetch and nothing to bring. */
-  function errand(m: Me): boolean {
-    const {t, c, town, here} = m, {ctx, scene} = t, second = t.now / SECOND, mine = finds(ctx, m.f.key);
-    if (m.f.job !== 'loot' && !mine.length && (second + BigInt(share(m.f.key))) % LOOK) return false;
-    const me = h.characterOf(ctx, c.key)!, b = me.body!, at = {x: b.x, z: b.z, y: b.y}, stall = fenceOf(town.key);
-    // What waits by an anvil is for whoever it was made for.
-    const near = atHome(here), anvils = worksIn(t, town).filter(w => towns!.buildings[w.name]?.forges && inUse(w)).map(w => roomOf(ctx, town, here, w.index, 'forge'));
-    const about = h.goods(ctx, t.roomId).filter(l => near(l.x, l.z) && !anvils.some(a => far(l, a) <= 1.5));
-    const others = t.folk.filter(o => o.town === town.key).flatMap(o => ctx.db.folk.key.find(o.key) ?? []).filter(o => unitOf(town, o.unit)?.role === m.unit.role);
-    const after = others.flatMap(f => { const who = f.key === m.f.key ? me : t.people.find(p => p.key === npcKey(f.key)), {job, target} = claimOf(f);
-      return !who ? [] : {key: f.key, ...spot(who), ...job === 'loot' && target && {on: BigInt(target)}, shun: about.filter(l => blocked(t, f, LOOT + l.id)).map(l => l.id)}; });
-    const to = fetches(after, about, FETCHED - piecesOf(ctx, stall).length - others.reduce((n, o) => n + finds(ctx, o.key).length, 0)).get(m.f.key);
-    if (homeward(mine.length, to)) {
-      const own = ctx.db.station.key.find(m.f.key), place = own && placeAt(ctx, own), w = own && ctx.db.townWork.key.find(own.work);
-      const door = place ? {x: place.x, z: place.z, y: place.y} : w ? doorOf(here, w.index) : doorOf(here, 0);
-      if (far(at, door) <= 1 && Math.abs(at.y - door.y) < 1) {
-        // Found, and so nobody's any more who was sent out with it.
-        for (const i of mine) { ctx.db.issued.id.delete(i.id); shelve(ctx, i.id, stall); }
-        m.save({job: '', at: '', tries: 0, legAt: t.now});
-        return true;
-      }
-      if (toStation(m)) return true;
-      const r = route(m, [door], {close: 1, budget: 12000, greed: 2, ...wayTo(here, w?.index ?? 0)}, 'store', '');
-      if (r === 'later') m.save();
-      return r !== 'none';
-    }
-    if (!to) { if (m.f.job === 'loot') m.save({job: '', at: ''}); return false; }
-    if (h.reaches(scene, me, at, to)) {
-      h.perform(ctx, me, {act: 'take', item: to.id}, scene);
-      m.save({job: '', at: '', tries: 0, legAt: t.now});
-      return true;
-    }
-    const r = route(m, [{x: cellOf(to.x), z: cellOf(to.z), y: b.y}], {close: 1, budget: 8000, inside: insideTown(here),
-      done: n => Math.hypot(n.x - to.x, n.z - to.z) <= reachCells - 0.15 && h.reaches(scene, me, n, to)}, 'loot', String(to.id));
-    if (r === 'none') avoid(m, LOOT + to.id, {job: '', at: ''}); else if (r === 'later') m.save();
-    return true;
-  }
+  /** Where what the town's smiths make waits for whoever it was made for. */
+  const anvilsOf = (m: Me): Node[] => worksIn(m.t, m.town).filter(w => towns!.buildings[w.name]?.forges && inUse(w)).map(w => roomOf(m.t.ctx, m.town, m.here, w.index, 'forge'));
+  const {mind} = keepers<Me>({
+    roleOf: (m, f) => unitOf(m.town, f.unit)?.role, deskOf, anvilsOf, inside: m => atHome(m.here), toStation, wander, rest,
+    looks: m => !((m.t.now / SECOND + BigInt(share(m.f.key))) % LOOK),
+    shuns: (m, f, id) => blocked(m.t, f, LOOT + id), gaveUp: (m, id) => avoid(m, LOOT + id, {job: '', at: ''}),
+    after: f => { const {job, target} = claimOf(f); return job === 'loot' && target ? BigInt(target) : undefined; },
+    fetch: (m, to, done) => route(m, [{x: cellOf(to.x), z: cellOf(to.z), y: m.c.body!.y}], {close: 1, budget: 8000, inside: insideTown(m.here),
+      // A little nearer than arm's length: they stop within a tenth of the middle of a cell.
+      done: n => Math.hypot(n.x - to.x, n.z - to.z) <= reachCells - 0.15 && done(n)}, 'loot', String(to.id)),
+    bring: (m, to) => route(m, [to], {close: 1, budget: 12000, greed: 2, ...wayTo(m.here, to.work)}, 'store', ''),
+    goods: h.goods, reaches: h.reaches, perform: h.perform, characterOf: h.characterOf,
+  });
 
   // ---- Soldiers ----
 
   /** Better gear on the ground nearby, or by the town's own anvil while they are
    * at home: over to it, and take it, leaving what it takes the place of. Looked for now and then, each at their own second. */
-  const LOOT = 'loot ';
   function gather(m: Me): boolean {
     const {t, c, unit, town} = m, {ctx, scene} = t, second = t.now / SECOND;
     if ((m.f.job !== 'loot' && (second + BigInt(share(m.f.key))) % LOOK)) return false;

@@ -1,0 +1,95 @@
+// How those go about their day who mind a town's trade (jobs.ts `trades`): a
+// shopkeeper stands at their counter; a fence goes about the town; and a custodian
+// fetches what lies about in it (errands.ts), and goes about it with nothing to fetch.
+//
+// None of them fights: from a foe they run to who does (townsfolk.ts act). They
+// walk, reach and take things as any character does, by what townsfolk.ts lends.
+import type {Actor, Context, Scene} from './index';
+import {spot} from './character';
+import {FETCHED, fetches, homeward, type Lying} from './errands';
+import {fenceOf, piecesOf, shelve} from './holdings';
+import {trades, type JobRole} from './jobs';
+
+type Folk = NonNullable<ReturnType<Context['db']['folk']['key']['find']>>;
+interface Node {x: number; z: number; y: number}
+/** Whose turn it is (townsfolk.ts Me). */
+export interface Mind {
+  t: {ctx: Context; roomId: string; now: bigint; scene: Scene; people: Actor[]; folk: Folk[]};
+  c: Actor; town: {key: string}; unit: {role: JobRole}; readonly f: Folk;
+  save(change?: Partial<Folk>): void;
+}
+type Way = 'found' | 'none' | 'later';
+export interface Lent<M extends Mind> {
+  roleOf(m: M, f: Folk): JobRole | undefined;
+  deskOf(m: M): Node & {work: number};
+  anvilsOf(m: M): Node[];
+  /** Whether that is in their town, or by an outpost of it. */
+  inside(m: M): (x: number, z: number) => boolean;
+  toStation(m: M): boolean; wander(m: M): boolean; rest(m: M): void;
+  /** Whether it is the second in which they look round. */
+  looks(m: M): boolean;
+  shuns(m: M, f: Folk, id: bigint): boolean; gaveUp(m: M, id: bigint): void;
+  /** What that one is off to take up. */
+  after(f: Folk): bigint | undefined;
+  fetch(m: M, to: Lying, done: (n: Node) => boolean): Way;
+  bring(m: M, to: Node & {work: number}): Way;
+  goods(ctx: Context, roomId: string): Lying[];
+  reaches(scene: Scene, c: Actor, from: Node, item: Lying): boolean;
+  perform(ctx: Context, c: Actor, action: {act: 'take', item: bigint}, scene: Scene): unknown;
+  characterOf(ctx: Context, key: string): Actor | undefined;
+}
+const BESIDE = 1.5;            // cells round an anvil where what lies waits for whoever it was made for
+const npc = (key: string) => 'npc:' + key;
+const off = (a: {x: number, z: number}, b: {x: number, z: number}) => Math.max(Math.abs(a.x - b.x), Math.abs(a.z - b.z));
+
+export function keepers<M extends Mind>(h: Lent<M>) {
+  /** What one of them has picked up and not brought home. */
+  const finds = (ctx: Context, key: string) => piecesOf(ctx, npc(key)).filter(i => i.slot.startsWith('pack:'));
+
+  /** Home with what they have, to where the town's fences have it from then on. */
+  function bring(m: M, mine: ReturnType<typeof finds>, at: Node): boolean {
+    const {ctx, now} = m.t, desk = h.deskOf(m);
+    if (off(at, desk) <= 1 && Math.abs(at.y - desk.y) < 1) {
+      // Found, and so nobody's any more who was sent out with it.
+      for (const i of mine) { ctx.db.issued.id.delete(i.id); shelve(ctx, i.id, fenceOf(m.town.key)); }
+      m.save({job: '', at: '', tries: 0, legAt: now});
+      return true;
+    }
+    if (h.toStation(m)) return true;
+    const way = h.bring(m, desk);
+    if (way === 'later') m.save();
+    return way !== 'none';
+  }
+  /** Over to what lies in the town or by an outpost of it and somebody would pay for, take it up, and home
+   * with it to where they have their job. False with nothing to fetch and nothing to bring. */
+  function errand(m: M): boolean {
+    const {t, town} = m, {ctx, scene} = t, mine = finds(ctx, m.f.key);
+    if (m.f.job !== 'loot' && !mine.length && !h.looks(m)) return false;
+    const me = h.characterOf(ctx, m.c.key)!, b = me.body!, at = {x: b.x, z: b.z, y: b.y}, near = h.inside(m), anvils = h.anvilsOf(m);
+    const about = h.goods(ctx, t.roomId).filter(l => near(l.x, l.z) && !anvils.some(a => off(l, a) <= BESIDE));
+    const all = t.folk.filter(o => o.town === town.key).flatMap(o => ctx.db.folk.key.find(o.key) ?? []).filter(o => h.roleOf(m, o) === m.unit.role);
+    const seekers = all.flatMap(f => {
+      const p = f.key === m.f.key ? me : t.people.find(p => p.key === npc(f.key)), on = h.after(f);
+      return p ? [{key: f.key, ...spot(p), on, shun: about.filter(l => h.shuns(m, f, l.id)).map(l => l.id)}] : [];
+    });
+    const room = FETCHED - piecesOf(ctx, fenceOf(town.key)).length - all.reduce((n, o) => n + finds(ctx, o.key).length, 0);
+    const to = fetches(seekers, about, room).get(m.f.key);
+    if (homeward(mine.length, to)) return bring(m, mine, at);
+    if (!to) { if (m.f.job === 'loot') m.save({job: '', at: ''}); return false; }
+    if (h.reaches(scene, me, at, to)) {
+      h.perform(ctx, me, {act: 'take', item: to.id}, scene);
+      m.save({job: '', at: '', tries: 0, legAt: t.now});
+      return true;
+    }
+    const way = h.fetch(m, to, n => h.reaches(scene, me, n, to));
+    if (way === 'none') h.gaveUp(m, to.id); else if (way === 'later') m.save();
+    return true;
+  }
+  /** One turn of somebody who minds the town's trade. */
+  function mind(m: M): void {
+    const at = trades(m.unit.role);
+    if (at === 'finds' && errand(m) || at === 'shop' && h.toStation(m)) return;
+    if (at === 'shop' || !h.wander(m)) h.rest(m);
+  }
+  return {mind};
+}
