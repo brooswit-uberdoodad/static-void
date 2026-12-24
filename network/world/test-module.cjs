@@ -47,8 +47,13 @@ module.exports = function testModule(out, tables) {
   }
   // ctx.from.TABLE.where(row=>row.COLUMN.eq(value)).build() over the in-memory rows.
   const equal = (a,b)=>a===b || (a?.isEqual?.(b) ?? false)
-  const from = new Proxy({}, {get:(_,name)=>({where:pick=>({build:()=>[...db[name].iter()].filter(r=>
-    pick(new Proxy({}, {get:(_,column)=>({eq:value=>equal(r[column],value)})})))})})})
+  // .rightSemijoin(ctx.from.OTHER, (a, b)=>a.COLUMN.eq(b.COLUMN)) before build(): the other's rows that go with one of these.
+  const from = new Proxy({}, {get:(_,name)=>({of:name, where:pick=>{
+    const build=()=>[...db[name].iter()].filter(r=>pick(new Proxy({}, {get:(_,column)=>({eq:value=>equal(r[column],value)})})))
+    return {build, rightSemijoin:(other,on)=>({build:()=>{ const left=build()
+      const row=r=>new Proxy({}, {get:(_,column)=>({value:r[column], eq:o=>equal(r[column],o.value)})})
+      return [...db[other.of].iter()].filter(r=>left.some(l=>on(row(l),row(r)))) }})}
+  }})})
   const api = {}
   const source = fs.readFileSync(path.join(out,'src/index.ts'),'utf8')
   const js = ts.transpileModule(source, {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText
@@ -146,7 +151,7 @@ module.exports = function testModule(out, tables) {
     if(id==='./impact'&&impact)return impact
     if(id==='./sweep'&&sweep)return sweep
     if(id==='./projectile'&&projectile)return projectile
-    if(id==='./skills'||id==='./townsfolk'||id==='./towns'||id==='./repute'||id==='./masonry'||id==='./bodies'||id==='./manners'||id==='./leaps'||id==='./nav'||id==='./country'||id==='./ridables'||id==='./knockback'||id==='./holdings')return load(id)
+    if(id==='./skills'||id==='./stacks'||id==='./market'||id==='./ledger'||id==='./townsfolk'||id==='./towns'||id==='./repute'||id==='./masonry'||id==='./bodies'||id==='./manners'||id==='./leaps'||id==='./nav'||id==='./country'||id==='./ridables'||id==='./knockback'||id==='./holdings')return load(id)
     assert.equal(id,'./survey')
     return survey
   },api)

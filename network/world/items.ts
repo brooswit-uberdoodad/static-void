@@ -54,6 +54,13 @@ export type ItemDef = {
   // so equal gear is never swapped. Without it (or 0) no AI wants the item.
   // Nothing else reads it: a player decides for themselves.
   worth?: number;
+  // A resource towns are made of (ledger.ts), carried in units: how many may
+  // lie in one backpack place (stacks.ts). It goes in no hand and is worn nowhere.
+  resource?: string;
+  stack?: number;
+  // What a hundred units are worth, in whole gold, to a town that has just what
+  // it needs of it (market.ts). Without it no town deals in it with anybody.
+  hundred?: number;
   // What it costs in a shop, in whole gold (trade.ts). A fence gives a quarter
   // of it and asks three quarters. Without it nobody deals in the item. Never a
   // stat of it, and never read by whoever looks for better gear (worth).

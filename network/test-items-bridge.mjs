@@ -62,13 +62,13 @@ function connection(name) {
   }
   let connected = true, closed
   const reducers = {}
-  for (const r of ['joinRoom', 'moveIntent', 'walkIntent', 'actionIntent', 'pickUp', 'moveItem', 'dropItem', 'setKit', 'setDrawn', 'setGrip'])
+  for (const r of ['joinRoom', 'moveIntent', 'walkIntent', 'actionIntent', 'pickUp', 'moveItem', 'dropItem', 'setKit', 'setDrawn', 'setGrip', 'gatherIntent'])
     reducers[r] = call(api[r])
   const conn = {
     ctx, reducers,
-    db: {playersInMyRoom: table(api.playersInMyRoom), entityInMyRoom: table(api.entityInMyRoom),
-         motionInMyRoom: table(api.motionInMyRoom), myChunks: table(api.myChunks), myPosition: table(api.myPosition),
-         itemsInMyRoom: table(api.itemsInMyRoom), myBackpack: table(api.myBackpack), stanceInMyRoom: table(api.stanceInMyRoom)},
+    // Each view of the module that the adapter asks for, but those of `without`.
+    without: [],
+    db: new Proxy({}, {get: (made, view) => conn.without.includes(view) || typeof api[view] !== 'function' ? undefined : made[view] ??= table(api[view])}),
     subscriptionBuilder() {
       let applied, ended = false
       const b = {onApplied(f) { applied = f; return b }, onError() { return b },
@@ -96,8 +96,9 @@ function connection(name) {
 const settle = async () => { for (let i = 0; i < 6; i++) await new Promise(r => setTimeout(r, 0)) }
 
 // Unity's BrowserSessionMenu: any onError ends the session (Fail -> Disconnect).
-async function player(name, onlineAction, withItems = true) {
+async function player(name, onlineAction, withItems = true, before = () => {}) {
   const {conn, builder} = connection(name)
+  before(conn)
   const bridge = make({builder: () => builder})
   const out = {conn, errors: [], bridge, frames: 0}
   const options = {gameObject: name, database: 'fixture', uri: 'wss://other.invalid', onlineAction,
@@ -165,6 +166,25 @@ assert.equal([...db.item.iter()].filter(i => i.id === BigInt(sword.id)).length, 
 assert.deepEqual(host.errors, [])
 assert.deepEqual(guest.errors, [])
 
+// What is some of a resource comes with how many units it is, on the ground
+// and in a backpack; any other item is one piece. A server from before that
+// has every item as one piece, and nothing to gather with.
+const stacked = BigInt(far.id)
+db.stack.insert({id: stacked, roomId: 'alpha', amount: 40})
+const old = await player('O', 'join', true, conn => { conn.without = ['stacksInMyRoom', 'myStacks']; delete conn.reducers.gatherIntent })
+assert.equal(host.items.items.find(i => i.id === far.id).amount, 40, 'forty units on the ground')
+assert.equal(host.items.items.find(i => i.id !== far.id).amount, 0, 'one piece')
+assert.equal(old.items.items.find(i => i.id === far.id).amount, 0)
+old.bridge.gatherIntent('O', 1, 0, 1000000); await settle()
+assert.deepEqual(old.errors, [], 'an older server is asked nothing')
+old.bridge.disconnect('O')
+const carried = db.item.id.find(BigInt(sword.id)) // the guest's
+db.stack.insert({id: carried.id, roomId: '', amount: 7})
+guest.bridge.gatherIntent('G', 1000, 0, 1000000); await settle()
+assert.equal(guest.items.items.find(i => i.id === sword.id).amount, 7, 'seven in the backpack')
+assert.deepEqual(guest.errors, [], 'a stroke at nothing is not a session error')
+assert(!host.items.items.some(i => i.amount === 7), 'and nobody else is told')
+
 // A game without onItems never subscribes to the item views.
 const plain = await player('P', 'join', false)
 assert(!subscriptions.some(s => s.name === 'P' && s.sql.some(q => q.includes('items_in_my_room'))), 'no item subscription without onItems')
@@ -177,4 +197,4 @@ host.conn.reducers.setDrawn = () => Promise.reject(new Error('socket closed'))
 host.bridge.setDrawn('H', true); await settle()
 assert.deepEqual(host.errors, ['Room intent rejected'])
 assert.equal(db.player.identity.find(host.conn.ctx.sender), undefined, 'a failed call disconnects the host')
-console.log('items bridge: pick up, wield, draw, grip, swap without drawing, drop, the other player picks it up, one sword throughout')
+console.log('items bridge: pick up, wield, draw, grip, swap without drawing, drop, the other player picks it up, one sword throughout; units on the ground and carried')
