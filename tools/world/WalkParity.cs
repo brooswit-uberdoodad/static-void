@@ -1,12 +1,13 @@
 // The client's StaticVoidWalk must land exactly where the server's walk.ts
 // does. Usage: WalkParity.exe CASES [TOWER_CASES [JUMP_CASES [CLIMB_CASES [LEDGE_CASES
-// [SPRINT_CASES [BODY_CASES [SLOPE_CASES [WALLRUN_CASES [RUSH_CASES [STEPDOWN_CASES [HOLDLEAP_CASES [CROUCH_CASES [CHAIN_CASES [OVERHEAD_CASES [SKID_CASES [LOADING_CASES]]]]]]]]]]]]]]]] (written by network/world/walk.test.cjs,
+// [SPRINT_CASES [BODY_CASES [SLOPE_CASES [WALLRUN_CASES [RUSH_CASES [STEPDOWN_CASES [HOLDLEAP_CASES [CROUCH_CASES [CHAIN_CASES [OVERHEAD_CASES [SKID_CASES [LOADING_CASES [WAYS_CASES]]]]]]]]]]]]]]]]] (written by network/world/walk.test.cjs,
 // tower.test.cjs, jump.test.cjs, climb.test.cjs, ledge.test.cjs, sprint.test.cjs,
-// bodies.test.cjs, slope.test.cjs, wallrun.test.cjs, rush.test.cjs, stepdown.test.cjs, holdleap.test.cjs, crouch.test.cjs, chain.test.cjs, overhead.test.cjs, skid.test.cjs and loading.test.cjs). BODY_CASES hold
+// bodies.test.cjs, slope.test.cjs, wallrun.test.cjs, rush.test.cjs, stepdown.test.cjs, holdleap.test.cjs, crouch.test.cjs, chain.test.cjs, overhead.test.cjs, skid.test.cjs, loading.test.cjs and ways.test.cjs). BODY_CASES hold
 // StaticVoidBodies to bodies.ts. SLOPE_CASES give cells of ground, some too steep
 // to stand on. WALLRUN_CASES give a walker wallrun time and solid tiles their height.
 // RUSH_CASES give a walker the skills its sprint builds up speed by. LOADING_CASES
-// say what a tick comes to while something is being loaded.
+// say what a tick comes to while something is being loaded. WAYS_CASES put on a walker
+// what changes how it moves (WalkWays); their ticks are as they are asked of it.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -44,6 +45,9 @@ static class WalkParity
         // What the walker's sprint builds up by, null for one speed.
         SprintSkills skills = null;
         int pace0 = 0, way0 = 0, speed0 = 0, course0 = 0, rushed = 0;
+        // What is on it that changes how it moves.
+        var ways = new WalkWays();
+        int wayward = 0;
         var walls = new Dictionary<long, double>();
         Func<int, int, double> wall = (cx, cz) => { double h; return walls.TryGetValue(((long)cx << 32) ^ (uint)cz, out h) ? h : 0; };
         Func<int, int, WalkGrade> slope = (cx, cz) => { WalkGrade g; return grades.TryGetValue(((long)cx << 32) ^ (uint)cz, out g) ? g : default(WalkGrade); };
@@ -58,7 +62,8 @@ static class WalkParity
             var part = line.Split(' ');
             switch (part[0])
             {
-                case "case": solid.Clear(); columns.Clear(); cases++; hands = true; sprint = 0; tall = 0; others.Clear(); grades.Clear(); steep = 0; wallrun = null; walls.Clear(); skills = null; feather = 0; break;
+                case "case": solid.Clear(); columns.Clear(); cases++; hands = true; sprint = 0; tall = 0; others.Clear(); grades.Clear(); steep = 0; wallrun = null; walls.Clear(); skills = null; ways = new WalkWays(); feather = 0; break;
+                case "ways": ways = new WalkWays(); foreach (var way in part[1].Split(',')) ways.Add(way); break;
                 case "hands": hands = part[1] == "1"; break;
                 case "sprint": sprint = Number(part[1]); break;
                 case "skills": skills = new SprintSkills { Sprint = Number(part[1]), Acceleration = Number(part[2]), Juke = Number(part[3]), TurnRate = Number(part[4]) }; break;
@@ -127,15 +132,26 @@ static class WalkParity
                 case "ru":
                 {
                     // One tick of somebody who may sprint, among the others if there are any.
-                    int mx = int.Parse(part[1]), mz = int.Parse(part[2]), steps = 0;
+                    int mx = int.Parse(part[1]), mz = int.Parse(part[2]), asked = int.Parse(part[3]), steps = 0;
+                    // As StaticVoidFirstPerson predicts it.
+                    ways.Under(ref mx, ref mz, ref asked);
+                    var most = sprint;
+                    var by = skills;
+                    ways.Sprint(ref most, ref by);
+                    var free = hands && ways.Handy;
+                    var run = ways.Grounded ? null : ways.Wallborne ? new WalkWallrun { Ticks = WalkWays.Endless, Damper = wallrun.Damper, Wall = wallrun.Wall,
+                        LeapUp = wallrun.LeapUp, LeapOut = wallrun.LeapOut, LeapPush = wallrun.LeapPush, LeapGrace = wallrun.LeapGrace } : wallrun;
+                    var floats = ways.Feather(feather);
+                    if (ways.Still) pace0 = way0 = speed0 = course0 = 0;
+                    if (mx != int.Parse(part[1]) || mz != int.Parse(part[2]) || asked != int.Parse(part[3])) wayward++;
                     var from = new StaticVoidBodies.Walker { x = x0, z = z0, y = y0, vy = vy0, crouch = crouch0, grip = grip0, wallran = wallran0, kick = kick0, ride = ride0, feathered = feathered0, pace = pace0, way = way0, speed = speed0, course = course0 };
-                    var to = StaticVoidBodies.Run(from, mx, mz, int.Parse(part[3]), sprint, skills, (at, bits, step, gx, gz) =>
+                    var to = StaticVoidBodies.Run(from, mx, mz, asked, most, by, (at, bits, step, gx, gz) =>
                     {
                         steps++;
                         StaticVoidBodies.Tick tick = (ax, az, act) =>
                         {
                             var n = at;
-                            StaticVoidWalk.Move(ref n.x, ref n.z, ref n.y, ref n.vy, ref n.crouch, ref n.grip, ref n.wallran, ref n.kick, ref n.ride, ref n.feathered, ax, az, act, blocked, column, hands, step, slopes(), wallrun, feather);
+                            StaticVoidWalk.Move(ref n.x, ref n.z, ref n.y, ref n.vy, ref n.crouch, ref n.grip, ref n.wallran, ref n.kick, ref n.ride, ref n.feathered, ax, az, act, blocked, column, free, step, slopes(), run, floats);
                             return n;
                         };
                         return others.Count > 0 ? StaticVoidBodies.Among(at, gx, gz, bits, tick, others, column, step, tall) : tick(gx, gz, bits);
@@ -273,6 +289,7 @@ static class WalkParity
         if (args.Length > 10 && (feathers == 0 || both == 0)) { Console.WriteLine("FAIL walk parity: no feathering ticks, or none in a wallrun"); return 1; }
         if (args.Length > 12 && (letgo == 0 || looks == 0)) { Console.WriteLine("FAIL walk parity: no leaps off a face or a ledge"); return 1; }
         if (args.Length > 14 && slung == 0) { Console.WriteLine("FAIL walk parity: no ticks hanging under a beam"); return 1; }
+        if (args.Length > 17 && wayward == 0) { Console.WriteLine("FAIL walk parity: nothing changes how anybody moves"); return 1; }
         if (args.Length > 16 && laden == 0) { Console.WriteLine("FAIL walk parity: nobody loads anything"); return 1; }
         Console.WriteLine("PASS walk parity: " + ticks + " ticks, " + climbs + " climb ticks, " + moves + " jump/crouch ticks (" + mantles + " mantling, " + climbing + " on tagged faces, " + hanging + " hanging (" + slung + " under a beam), " + sprints + " sprinting, " + rushed + " sprinting in several steps, " + slid + " sliding, " + wallran + " wallrunning (" + slides + " sliding down one), " + leaps + " leaping off a wall, " + letgo + " off what was held, " + feathers + " feathering, " + both + " of them in a wallrun), " + crowded + " ticks among others (" + turned + " stopped or turned) in " + cases + " cases and " + questions + " held questions, and " + laden + " ticks while loading, match walk.ts exactly");
         return 0;
