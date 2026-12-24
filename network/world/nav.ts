@@ -323,13 +323,13 @@ export type Steer = {mx: number, mz: number, act: number, at: number, lost?: tru
 /** This tick's input toward leg `at` of a path, and the leg it is on now
  * (path.length once the path is walked). taken: whether somebody stands on a
  * leg's middle, so beside them is as near as it gets. */
-export function steer(w: Walker, path: Leg[], at: number, taken?: (at: Leg) => boolean, step = STEP): Steer {
+export function steer(w: Walker, path: Leg[], at: number, taken?: (at: Leg) => boolean, step = STEP, columns?:Columns): Steer {
   const grip = w.grip ?? 0, held = clinging(grip), standing = w.vy === 0 && !held;
   // On to the next leg: near this one's middle, on its surface.
   while (at < path.length) {
     const t = path[at], next = path[at + 1];
     const walks = t.move === 'walk' && (!next || next.move === 'walk'), slack = next && keysOf(next.move) ? SPOT : next && walks ? step : step / 2;
-    if (t.hold) { if (!there(w, t)) break; at++; continue; }
+    if (t.hold) { if (!there(w, t, columns)) break; at++; continue; }
     if (!standing || Math.abs(t.y - w.y) > 0.6) break;
     const off = Math.max(Math.abs(t.x - w.x), Math.abs(t.z - w.z));
     if (off > slack && !(walks && off < 0.85 && taken?.(t))) break;
@@ -338,7 +338,7 @@ export function steer(w: Walker, path: Leg[], at: number, taken?: (at: Leg) => b
   if (at >= path.length) return {mx: 0, mz: 0, act: 0, at};
   const t = path[at], keys = keysOf(t.move);
   if (keys) {
-    const go = at > 0 ? leap(w, path[at - 1], t, keys) : undefined;
+    const go = at > 0 ? leap(w, path[at - 1], t, keys, columns) : undefined;
     return go ? {...go, at} : {mx: 0, mz: 0, act: 0, at, lost: true};
   }
   const dx = t.x - w.x, dz = t.z - w.z, far = Math.max(Math.abs(dx), Math.abs(dz));

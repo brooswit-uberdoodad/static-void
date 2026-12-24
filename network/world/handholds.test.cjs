@@ -191,3 +191,30 @@ notes.push('none where there is nothing to hold or no room')
   fs.rmSync(out, {recursive: true, force: true})
 }
 console.log('PASS handholds: ' + notes.join('; ') + '; ' + ticks + ' ticks')
+
+// Natural town routes must use the physical world height of a hold. With
+// the terrain a cell above the wall foundation, a Rogue can catch a ledge
+// three cells above the ground, then pull itself onto the right floor.
+{
+  const {steer} = require('./leaps.test.cjs')
+  for (const lip of [false, true]) {
+    const columns=(x,z)=>x<2?undefined:{base:10,spans:[{lo:10,hi:14,...lip&&{lip:{faces:2,lo:13.8,hi:14}}}]}
+    columns.ground=(x,z)=>11+z*.25
+    const g={solid:(x,z)=>Math.abs(x)>10||Math.abs(z)>8,columns}
+    const rogue=who(4,4), by=byRogue(rogue,g)
+    const from={x:1,z:0,y:0}, to={x:3,z:0,y:14}
+    const route=findPath(g,from,[to],{leaps:{by,trials:new leaps.Trials(1000)},budget:4000})
+    assert.ok(route, 'natural ledge route exists')
+    assert.ok(route.some(n=>n.hold && n.y===12),'route uses the actual world hold height')
+    let w={...from,vy:0,crouch:false}, at=0
+    for(let i=0;i<1000&&at<route.length;i++){
+      const s=steer(w,route,at,undefined,0.2,columns)
+      at=s.at
+      assert.ok(!s.lost,'the same NPC can execute its route')
+      if(at<route.length)w=by.tick(w,s.mx,s.mz,s.act)
+    }
+    assert.ok(at===route.length&&!w.grip&&w.y===14&&w.vy===0,'NPC reaches natural structure top')
+  }
+  console.log('PASS natural-town NPC catch and pull routes on a full block and a projecting lip')
+}
+function byRogue(one,g){return {...one.in(g),hands:true}}

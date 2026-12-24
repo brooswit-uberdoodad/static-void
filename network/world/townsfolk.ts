@@ -3555,10 +3555,10 @@ export function townsfolk(h: Hooks) {
     const busy = h.busy(ctx, c); // no hands yet for a ladder or a leap: they wait at the foot of it
     if (!lost) h.stride(ctx, c, m.ticks, (b, others, tick) => {
       const held = others.length ? (at: Leg) => at !== last && !!on(at, others) && stoodOn(t, at.x, at.z, at.y, c.key) : undefined;
-      let s = steer({...b}, path, leg, held, usual), step = usual, run = 0;
+      let s = steer({...b}, path, leg, held, usual,t.ground.columns), step = usual, run = 0;
       if (flees && !s.act && !s.lost && path[s.at]?.move === 'walk' && (path[s.at + 1]?.move ?? 'walk') === 'walk') {
         const most = h.sprint(ctx, c, b, s.mx, s.mz);
-        if (most > usual) { step = most; run = SPRINT; s = steer({...b}, path, leg, held, step); }
+        if (most > usual) { step = most; run = SPRINT; s = steer({...b}, path, leg, held, step,t.ground.columns); }
       }
       if (s.at !== leg) {
         leg = s.at;
@@ -3569,7 +3569,7 @@ export function townsfolk(h: Hooks) {
       if (leg >= path.length) return undefined;
       const d = Math.hypot(s.mx, s.mz), {move} = path[leg], keys = keysOf(move), off = keys && path[leg - 1];
       if (busy && !b.vy && !b.grip && (move === 'climb' || keys)) return undefined;
-      if (keys && off && tried !== leg && (off.hold ? holdAt(b, off) : !b.vy && !clinging(b.grip) && Math.abs(b.y - off.y) <= 0.6 && far(b, off) < 0.3)) {
+      if (keys && off && tried !== leg && (off.hold ? holdAt(b, off,t.ground.columns) : !b.vy && !clinging(b.grip) && Math.abs(b.y - off.y) <= 0.6 && far(b, off) < 0.3)) {
         // Off only if it still ends where it did when it was found, and with nobody in the way.
         const by = h.leaper(ctx, c, t.scene, unit.hands), go = by && clears(t, {...c, body: b}, by, path, leg);
         if (!go?.lands) { lost = missed = true; return undefined; }
@@ -3654,6 +3654,7 @@ export function townsfolk(h: Hooks) {
       const col = ground.columns(x, z);
       return col && {...col, spans: col.spans.filter(s => !shuts(x, z, s))};
     }};
+    ghost.columns.ground = ground.columns.ground;
     // By as few of them as can be: they only reach the first two, and what is a step away over a rack may be a whole wall ahead.
     const kept = (x: number, z: number) => (ghost.columns(x, z)?.spans.length ?? 0) < (t.ground.columns(x, z)?.spans.length ?? 0);
     // Going corner to corner takes both cells beside it as well.
