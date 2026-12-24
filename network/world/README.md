@@ -948,7 +948,15 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   (`potion_ember.use`), else its cue's (`throw.use`, the item's `cue`), else its
   kind's, else nothing, once for each step seen here.
   `StaticVoidTraps` lays each trap this player may know of as its item's art, flat on the ground and
-  small until the server's time reaches its `arms`. The quick bar lists this player's own conditions
+  small until the server's time reaches its `arms`. `StaticVoidFields` draws each ring, line, aura and
+  thrown zone as a plain shape on the floor, its outline where the middle of somebody is just out of the
+  server's reach (its radius and half a body, `FieldShape.cs`). On a stair or a hillside only the floors
+  the server reaches from its height are marked: a strip those less than 1.2 over or under it, the others
+  as far as their radius goes up and down as well. The inside of a ring fills in until it goes off, once
+  an answer to a use of this player's has told the server's time. Both are there in any game that installs
+  its items, one without quick slots too, for what NPCs use. A game's items JSON may give each kind a look of its own, else it is in the item's `color`
+  (`"fields": [{"kind": "spot", "color": "#ff6a3c", "edge": 0.12, "line": 0.9, "fill": 0.12}]`; the kinds are
+  `spot`, `line`, `aura` and `zone`). It draws over whatever a game shows for a zone's own shot, and makes no sound. The quick bar lists this player's own conditions
   over itself, bad ones first, each with its time left; a game's items JSON names them
   (`"conditions": [{"id": "slowed", "name": "Slowed", "text": "walks at half speed", "bad": true}]`, `Conditions.cs`).
   `NODE_PATH="$STATIC_VOID_SDK_ROOT"
@@ -1115,12 +1123,13 @@ An empty or missing list changes nothing in a game: no slots, no rows.
 * **To clients**: `my_charges` (max, seconds and the saved time), `my_use` (the answer to the last
   request, "" when it was taken), `uses_in_my_room` (who uses which kind, with which motion, its cast and
   recovery, `broken` when it was; an artifact that went off has a row of its own with the phase `trigger`),
-  `conditions_in_my_room`, `traps_in_my_room`, `fields_in_my_room` (rings, lines and auras; an aura is wherever `who` is). Which very item it was and in which slot only its own player is told.
+  `conditions_in_my_room`, `traps_in_my_room`, `fields_in_my_room` (rings, lines and auras, and the zones that lie where something stopped, each with
+  how far it reaches; an aura is wherever `who` is). Which very item it was and in which slot only its own player is told.
   The adapter subscribes to each by itself and only for a client that asks (`onCharges` and so on), so
   a server without them costs a client nothing.
 * **In Unity** `StaticVoidRoomSession.SendUse(sequence, slot, itemId, aim)` asks, with the slot and item of
-  `StaticVoidQuickBar.Pressed`, and `ChargesChanged`, `UseAnswered`, `UsesChanged`, `ConditionsChanged` and
-  `TrapsChanged` are those views; the adapter doesn't subscribe to `fields_in_my_room` yet, so nothing draws a field so far. The quick bar, `StaticVoidTraps`, `StaticVoidUseSounds` and the characters listen by themselves; a game only sends.
+  `StaticVoidQuickBar.Pressed`, and `ChargesChanged`, `UseAnswered`, `UsesChanged`, `ConditionsChanged`,
+  `TrapsChanged` and `FieldsChanged` are those views. The quick bar, `StaticVoidTraps`, `StaticVoidFields`, `StaticVoidUseSounds` and the characters listen by themselves; a game only sends.
 
 `node usables.test.cjs` plays it with two players and an NPC: every refusal, the swap during a cast,
 leaving and coming back, dropping and picking up, a republish, traps, zones, halos, veils, what is worn, and getting up once.

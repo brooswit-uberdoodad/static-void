@@ -4617,16 +4617,23 @@ export const trapsInMyRoom = db.view({name:'traps_in_my_room', public:true},
       .map(({id, def, key:who, x, y, z, armsAt}) => ({id, def, who, x, y, z, arms:armsAt}));
   });
 
-// Sender-scoped: the spots, lines and auras in my room (field). An aura is wherever `who` is,
-// and only of somebody I see. at: when a spot goes off, by the server's clock.
+// Sender-scoped: the spots, lines and auras in my room (field), and the zones items left where
+// they stopped (left), which are shots as well. An aura is wherever `who` is, and only of
+// somebody I see. at: when a spot goes off, by the server's clock.
+const ZONES = 1n << 63n;
 export const fieldsInMyRoom = db.view({name:'fields_in_my_room', public:true},
   t.array(t.row('FieldInMyRoom', {id:t.u64().primaryKey(), kind:t.string(), def:t.string(), who:t.string(), x:t.f64(), y:t.f64(), z:t.f64(),
     dx:t.f64(), dz:t.f64(), radius:t.f64(), length:t.f64(), at:t.u64(), until:t.u64()})), ctx => {
-    const self = catalog.size && Number(ctx.db.field.count()) ? ctx.db.player.identity.find(ctx.sender) : undefined;
+    const self = catalog.size && (Number(ctx.db.field.count()) || Number(ctx.db.spark.count())) ? ctx.db.player.identity.find(ctx.sender) : undefined;
     if (!self) return [];
     const seen = seesWho(ctx, self);
-    return [...ctx.db.field.iter()].filter(r => r.roomId === self.roomId && (r.kind !== 'aura' || seen(r.key)))
-      .map(({id, kind, def, key:who, x, y, z, dx, dz, radius, length, nextAt, until}) => ({id, kind, def, who, x, y, z, dx, dz, radius, length, at:kind === 'spot' ? nextAt : 0n, until}));
+    // Each has the number of its shot, moved out of the way of the others'.
+    const zones = [...ctx.db.spark.iter()].flatMap(({id, def}) => {
+      const l = ctx.db.left.id.find(id), p = l?.nextAt ? ctx.db.projectile.id.find(id) : undefined, f = p?.roomId === self.roomId ? ctx.db.flight.id.find(id) : undefined;
+      return f ? [{id:ZONES + id, kind:'zone', def, who:ctx.db.shotBy.id.find(id)?.who ?? '', x:p!.x, y:p!.y, z:p!.z, dx:0, dz:0, radius:l!.radius, length:0, at:0n, until:f.launchedAt + f.end}] : [];
+    });
+    return zones.concat([...ctx.db.field.iter()].filter(r => r.roomId === self.roomId && (r.kind !== 'aura' || seen(r.key)))
+      .map(({id, kind, def, key:who, x, y, z, dx, dz, radius, length, nextAt, until}) => ({id, kind, def, who, x, y, z, dx, dz, radius, length, at:kind === 'spot' ? nextAt : 0n, until})));
   });
 
 // What of a character a shot can hit: a cylinder on its feet, as tall as its

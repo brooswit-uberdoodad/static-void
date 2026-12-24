@@ -363,6 +363,29 @@ namespace StaticVoid
         public StaticVoidTrap[] rows;
     }
 
+    /// An area an item made, as the server goes by it. kind: spot goes off once
+    /// where it is, at the server's time at, in microseconds (0 for any other
+    /// kind); line lies along dx, dz, half of length to either side; aura goes
+    /// where who goes; zone stays where it was thrown. radius is how far it
+    /// reaches from its middle, for a line from the strip's, to the nearest side
+    /// of a body; until is when it is over. def and who as in StaticVoidTrap; x,
+    /// y and z are its middle, on the floor (a zone's up to half a cell over it).
+    [Serializable]
+    public struct StaticVoidField
+    {
+        public string id, kind, def, who;
+        public double x, y, z, dx, dz;
+        public double radius, length;
+        public double at, until;
+    }
+
+    [Serializable]
+    public sealed class StaticVoidFieldsFrame
+    {
+        public string roomId;
+        public StaticVoidField[] rows;
+    }
+
     /// How long a weapon's swing takes, in microseconds: its wind-up (the
     /// tell after the press), its active cut (the blade crossing the arc) and
     /// its recovery (until the next wind-up may begin). weapon: the name a

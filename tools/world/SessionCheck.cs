@@ -69,6 +69,11 @@ static class SessionCheck
             told.Add("traps:" + f.roomId);
             Expect(session.Traps == f.rows, "traps are there as they are told");
         };
+        session.FieldsChanged += f =>
+        {
+            told.Add("fields:" + f.roomId);
+            Expect(session.Fields == f.rows, "areas are there as they are told");
+        };
         return session;
     }
 
@@ -78,7 +83,7 @@ static class SessionCheck
         session.StaticVoidSession_OnConnected("");
     }
 
-    // The five, through the methods the page calls by name.
+    // The six, through the methods the page calls by name.
     static void Send(StaticVoidRoomSession session, string room, string mark)
     {
         JsonUtility.Next = new StaticVoidChargesFrame { roomId = room, rows = new[] { new StaticVoidItemCharge { id = mark, max = 3, every = 5, full = 9 } } };
@@ -91,6 +96,8 @@ static class SessionCheck
         session.StaticVoidSession_OnConditions("");
         JsonUtility.Next = new StaticVoidTrapsFrame { roomId = room, rows = new[] { new StaticVoidTrap { id = mark, def = "snare" } } };
         session.StaticVoidSession_OnTraps("");
+        JsonUtility.Next = new StaticVoidFieldsFrame { roomId = room, rows = new[] { new StaticVoidField { id = mark, kind = "spot", radius = 3 } } };
+        session.StaticVoidSession_OnFields("");
     }
 
     static void Has(StaticVoidRoomSession s, string mark, string what)
@@ -100,6 +107,7 @@ static class SessionCheck
         Expect(s.Uses.Length == 1 && s.Uses[0].item == mark && s.Uses[0].seq == 4, what + ": uses");
         Expect(s.Conditions.Length == 1 && s.Conditions[0].@is == mark, what + ": conditions");
         Expect(s.Traps.Length == 1 && s.Traps[0].id == mark, what + ": traps");
+        Expect(s.Fields.Length == 1 && s.Fields[0].id == mark && s.Fields[0].radius == 3, what + ": areas");
     }
 
     static void HasNone(StaticVoidRoomSession s, string what)
@@ -109,10 +117,11 @@ static class SessionCheck
         Expect(s.Uses.Length == 0, what + ": no uses");
         Expect(s.Conditions.Length == 0, what + ": no conditions");
         Expect(s.Traps.Length == 0, what + ": no traps");
+        Expect(s.Fields.Length == 0, what + ": no areas");
     }
 
-    static string All(string room) => "charges:" + room + " answer:" + room + " uses:" + room + " conditions:" + room + " traps:" + room;
-    static string Gone(string room) => "charges:none answer:none uses:" + room + "! conditions:" + room + " traps:" + room;
+    static string All(string room) => "charges:" + room + " answer:" + room + " uses:" + room + " conditions:" + room + " traps:" + room + " fields:" + room;
+    static string Gone(string room) => "charges:none answer:none uses:" + room + "! conditions:" + room + " traps:" + room + " fields:" + room;
     const string Nothing = "charges:none answer:none";
 
     static void Frames()
@@ -129,8 +138,8 @@ static class SessionCheck
 
         Time.realtimeSinceStartupAsDouble = 100.5;
         Send(s, "alpha", "41");
-        Told("this room's five", All("alpha"));
-        Has(s, "41", "this room's five");
+        Told("this room's six", All("alpha"));
+        Has(s, "41", "this room's six");
         Expect(s.UseAnsweredAt == 100.5, "the answer's time is when it came");
 
         // Another room's, one that names none, and nothing at all.
@@ -144,6 +153,7 @@ static class SessionCheck
         s.StaticVoidSession_OnUses("");
         s.StaticVoidSession_OnConditions("");
         s.StaticVoidSession_OnTraps("");
+        s.StaticVoidSession_OnFields("");
         Told("another room's", "");
         Has(s, "41", "after another room's");
         Expect(s.UseAnsweredAt == 100.5, "another room's answer moves no time");
@@ -162,8 +172,10 @@ static class SessionCheck
         s.StaticVoidSession_OnConditions("");
         JsonUtility.Next = new StaticVoidTrapsFrame { roomId = "alpha" };
         s.StaticVoidSession_OnTraps("");
-        Told("frames without rows", "charges:alpha uses:alpha conditions:alpha traps:alpha");
-        Expect(s.Charges.Length == 0 && s.Uses.Length == 0 && s.Conditions.Length == 0 && s.Traps.Length == 0, "frames without rows are empty");
+        JsonUtility.Next = new StaticVoidFieldsFrame { roomId = "alpha" };
+        s.StaticVoidSession_OnFields("");
+        Told("frames without rows", "charges:alpha uses:alpha conditions:alpha traps:alpha fields:alpha");
+        Expect(s.Charges.Length == 0 && s.Uses.Length == 0 && s.Conditions.Length == 0 && s.Traps.Length == 0 && s.Fields.Length == 0, "frames without rows are empty");
     }
 
     static void Rooms()
