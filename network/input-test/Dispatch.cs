@@ -22,6 +22,10 @@ partial class Dispatch
     [DllImport("libbridge.so")] static extern uint bash_sequence();
     [DllImport("libbridge.so")] static extern int bash_x();
     [DllImport("libbridge.so")] static extern int bash_z();
+    [DllImport("libbridge.so")] static extern int gather_count();
+    [DllImport("libbridge.so")] static extern uint gather_sequence();
+    [DllImport("libbridge.so")] static extern int gather_x();
+    [DllImport("libbridge.so")] static extern int gather_z();
     [DllImport("libbridge.so")] static extern int block_count();
     [DllImport("libbridge.so")] static extern int block_last();
     [DllImport("libbridge.so")] static extern int block_x();
@@ -161,6 +165,13 @@ partial class Dispatch
             Check(uri+" bash without facing", bash_count()-bashesBefore == 2 && bash_x() == 0 && bash_z() == 0);
             session.SendBash(0, Vector3.forward);
             Check(uri+" no bash without a number", bash_count()-bashesBefore == 2);
+            // So does a stroke at a tree, a mine or a deposit.
+            int gathersBefore = gather_count();
+            session.SendGather(12, new Vector3(-1, -3, 4));
+            Check(uri+" gathers", gather_count()-gathersBefore == 1 && gather_sequence() == 12 &&
+                gather_x() == -250000 && gather_z() == 1000000, "gathers="+(gather_count()-gathersBefore)+" aim="+gather_x()+","+gather_z());
+            session.SendGather(0, Vector3.forward);
+            Check(uri+" gathers nothing without a number", gather_count()-gathersBefore == 1);
             // A swing goes out like a bash, with the strafe as -1, 0 or 1.
             int swingsBefore = swing_count();
             session.SendSwing(11, new Vector3(-4, 3, 2), -7);

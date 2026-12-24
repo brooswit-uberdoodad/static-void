@@ -11,6 +11,7 @@ import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, bloc
 import {farTiles, farKey, farReach, centreOf, viewCells, takeTurns} from './horizon';
 import {OUT} from './country';
 import {townsfolk, overlayOf, strokes, type Lost} from './townsfolk';
+import {giveBack} from './holdings';
 import {SECTION, unpackBlocks} from './masonry';
 import {angerFor, atWar, saddled} from './towns';
 import {type RidableKind, FIRST_OWED, MOUNT_REACH, exposed, refusal, roam, shared, SHY} from './ridables';
@@ -24,6 +25,8 @@ import {CLEAR, type Other, Crowd, among, apart, landedOn, landing, open, other} 
 import {gauge, type Course, type Leaper, type Reach as Leaps} from './leaps';
 import {steer, type Ground as Footing} from './nav';
 import {type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade} from './items';
+import {checkStacks, exchange, merges, roomFor as roomInPack, stackDefs, type Carried} from './stacks';
+import {type Price, type Resource} from './ledger';
 import {type Breaks, type Shot, type Target, type Vec, at as shotAt, checkBreaks, checkShot, aimOf, fly, flightTime, burstPoint, inBurst, settle, lob, space, terrain, eyeOf, feetOf as rowFeet, MUZZLE} from './arrow';
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type Fall, type State,
   checkOdds, checkDurations, checkBash, checkFall, fallDamage, ratio, roll, forceOf, cellsOf, harmOf, apply, atLeast, active, DOWN, putsDown, bashKind, inFront, wayOff} from './impact';
@@ -43,7 +46,7 @@ type OptionalHooks = {
   equipmentSlots?: readonly string[];
   backpackSize?: number;
   // Items lying on the ground when a room is hosted or moves to a new world.
-  roomItems?: (origin:Cell, ground:Ground) => {item:string, x:number, z:number}[];
+  roomItems?: (origin:Cell, ground:Ground) => {item:string, x:number, z:number, amount?:number}[];
   // Ranged weapons (arrow.ts): the shot this player's equipment releases, or
   // undefined if what they hold doesn't shoot. shootIntent flies it.
   projectile?: (player:Cell & {equipment:string}) => Shot | undefined;
@@ -149,6 +152,9 @@ const blockArc = typeof rules.meleeBlockArc === 'number' && Number.isFinite(rule
 const armour:readonly string[] = rules.equipmentSlots ?? [];
 const backpack = rules.backpackSize ?? 24;
 if (itemsOn) checkDefs(defs, armour, backpack);
+checkStacks(defs);
+// Whether anybody can carry off what towns are made of here (gather).
+const stacksOn = Object.keys(stackDefs(defs)).length > 0;
 const durations = checkDurations(rules.reactionMicros);
 const bashMoves = checkBash(rules.bash);
 const sweepRules = checkSweep(rules.sweep);
@@ -293,6 +299,9 @@ const item = table({name:'item', public:false}, {id:t.u64().primaryKey().autoInc
 // on the ground, the latest (maxSpoils). at is when it was last laid down, 0
 // while an NPC has it. Never subscribed.
 const issued = table({name:'issued', public:false}, {id:t.u64().primaryKey(), roomId:t.string(), at:t.u64()});
+// How many units of a resource an item is of, by its id: only for items that are some of a resource, and a
+// row goes with its item. Every other item is one piece of gear, and has none.
+const stack = table({name:'stack', public:false}, {id:t.u64().primaryKey(), roomId:t.string(), amount:t.u32()});
 // Which weapon kit a player has active, whether it is drawn, and each kit's
 // grip (bit K set: kit K's versatile weapon is held two-handed). twoHanded and
 // handsFree are worked out from these and the items, for the room to see.
@@ -685,6 +694,22 @@ const posted = table({name:'posted', public:false}, {
 // The place somebody has at the building their job is at (mason.ts Anchor), from when they set out to learn it: which of
 // those of its kind there. One without a kind is no place in particular, for whoever found none left. It says who has a
 // job there, wherever they are just now, and is there as long as they have it and the building is the town's.
+// What a town is making (goods.ts Recipe), a row for each place in a building where something is being made, by that place's key.
+// who: the one at it or on the way to it, '' for nobody. paid: whether what it takes has been taken. Until then it goes with whoever
+// was to do it; after that it stays, with the milliseconds still to do in `left`, for anybody. until: when it is done, 0 while nobody is at it.
+const craft = table({name:'craft', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), town:t.string(), work:t.string(), recipe:t.string(), who:t.string(),
+  paid:t.bool(), left:t.u32(), until:t.u64()
+});
+// A building that has just taken somebody further (steps.ts `cooldown`): when it takes the next, by the building's key.
+const facility = table({name:'facility', public:false}, {key:t.string().primaryKey(), roomId:t.string(), town:t.string(), ready:t.u64()});
+// The kinds of building somebody has gone further at, with commas between them, by character key. No row: none yet.
+const career = table({name:'career', public:false}, {key:t.string().primaryKey(), roomId:t.string(), town:t.string(), been:t.string()});
+// What a town needs of a resource for all it is about, whatever it has, and how much of its own purse is spoken for: a row for
+// each it deals in, brought up to date as the town takes its turn.
+const townNeed = table({name:'town_need', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), town:t.string(), resource:t.string(), need:t.u32(), keep:t.u32()
+});
 const station = table({name:'station', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), town:t.string(), work:t.string(), unit:t.string(), kind:t.string(), n:t.u32()
 });
@@ -760,7 +785,7 @@ const loading = table({name:'loading', public:false}, {key:t.string().primaryKey
 const playtestClock = table({name:'playtest_clock', public:false}, {
   scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum});
+const db = schema({stack,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.
@@ -784,6 +809,33 @@ const inRoom = (ctx:Context, roomId:string) => [...ctx.db.player.iter()].filter(
 const hexOf = (identity:Player['identity']) => identity.toHexString();
 const carried = (ctx:Context, owner:string):Held[] =>
   [...ctx.db.item.iter()].filter(i=>i.owner===owner).map(({id,def,slot})=>({id,def,slot}));
+// An item somewhere else from now on, or somebody else's: the one way a row of one changes.
+type Item = NonNullable<ReturnType<Context['db']['item']['id']['find']>>;
+function putItem(ctx:Context, row:Item) {
+  ctx.db.item.id.update(row);
+  const units = stacksOn ? ctx.db.stack.id.find(row.id) : undefined;
+  if (units && units.roomId !== row.roomId) ctx.db.stack.id.update({...units, roomId:row.roomId});
+}
+// An item there was not before. amount: of how many units, for what is carried by the unit.
+function makeItem(ctx:Context, row:Item, amount = 1) {
+  const {id} = ctx.db.item.insert(row), most = defs[row.def].stack;
+  if (most) ctx.db.stack.insert({id, roomId:row.roomId, amount:Math.max(1, Math.min(Math.trunc(amount) || 1, most))});
+  return id;
+}
+// What a character carries, by the unit too.
+const packed = (ctx:Context, owner:string):Carried[] => carried(ctx, owner).map(i=>({...i, amount:ctx.db.stack.id.find(i.id)?.amount ?? 0}));
+// Units out of a character's backpack and into it, at once and whole, or not at all.
+function trades(ctx:Context, c:Actor, out:Price, into:Price = {}):boolean {
+  const owner = carrierOf(c), change = stacksOn ? exchange(defs, packed(ctx, owner), backpack, out, into) : undefined;
+  if (!change) return false;
+  for (const {id, amount} of change.now) ctx.db.stack.id.update({...ctx.db.stack.id.find(id)!, amount});
+  for (const id of change.gone) unmake(ctx, id);
+  for (const {def, slot, amount} of change.more) {
+    const scope = scopeFor(owner, slot, c.roomId);
+    makeItem(ctx, {id:0n, roomId:c.roomId, def, owner, slot, scope, x:0, z:0}, amount);
+  }
+  return true;
+}
 const scopeFor = (owner:string, slot:string, roomId:string) => slot.startsWith('pack:') ? 'pack:'+owner : roomId;
 const noStance = {activeKit:0, drawn:false, gripMask:0, blocking:false};
 
@@ -865,13 +917,14 @@ function holding(ctx:Context, identity:Player['identity']) {
 function unmake(ctx:Context, id:bigint) {
   ctx.db.item.id.delete(id);
   ctx.db.issued.id.delete(id);
+  ctx.db.stack.id.delete(id);
 }
 
 // Lay an item on the ground: the one way anything gets there from someone's
 // hands. The row stays the same item; only where it is changes.
 const maxSpoils = 40;
 function lay(ctx:Context, id:bigint, roomId:string, at:{x:number, z:number}) {
-  ctx.db.item.id.update({...ctx.db.item.id.find(id)!, roomId, owner:'', slot:'', scope:roomId, x:at.x, z:at.z});
+  putItem(ctx, {...ctx.db.item.id.find(id)!, roomId, owner:'', slot:'', scope:roomId, x:at.x, z:at.z});
   const mark = ctx.db.issued.id.find(id);
   if (!mark) return;
   ctx.db.issued.id.update({...mark, roomId, at:ctx.timestamp.microsSinceUnixEpoch});
@@ -928,7 +981,7 @@ function resetGroundItems(ctx:Context, roomId:string, g:Ground, near:Cell = orig
     if (placed >= 32) break;
     if (!defs[p.item] || !Number.isFinite(p.x) || !Number.isFinite(p.z) ||
         !g.walkable(Math.round(p.x), Math.round(p.z))) continue;
-    ctx.db.item.insert({id:0n, roomId, def:p.item, owner:'', slot:'', scope:roomId, x:p.x, z:p.z});
+    makeItem(ctx, {id:0n, roomId, def:p.item, owner:'', slot:'', scope:roomId, x:p.x, z:p.z}, (p as {amount?:number}).amount);
     placed++;
   }
 }
@@ -938,7 +991,7 @@ function bringItems(ctx:Context, identity:Player['identity'], roomId:string) {
   if (!itemsOn) return;
   const owner = hexOf(identity);
   for (const i of [...ctx.db.item.iter()]) if (i.owner===owner)
-    ctx.db.item.id.update({...i, roomId, scope:scopeFor(owner, i.slot, roomId)});
+    putItem(ctx, {...i, roomId, scope:scopeFor(owner, i.slot, roomId)});
   refreshStance(ctx, identity, roomId);
 }
 
@@ -1121,10 +1174,13 @@ function dropNpc(ctx:Context, key:string) {
   if (itemsOn) for (const it of carried(ctx, npcKey(key))) {
     if (ctx.db.issued.id.find(it.id)) unmake(ctx, it.id); else lay(ctx, it.id, body.roomId, body);
   }
+  // What a town had put by for them on the way to a job is the town's again.
+  const folk = towns?.folk && ctx.db.folk.key.find(key);
+  if (folk) giveBack(ctx, folk.town, key);
   ctx.db.npcBody.key.delete(key);
   if (toppling(ctx)) ctx.db.toppled.key.delete(npcKey(key));
   ctx.db.campUnit.key.delete(key);
-  if (towns) for (const name of ['folk', 'route', 'watched', ...towns.folk ? ['burden', 'hiring', 'station', 'minding'] as const : [], ...towns.outposts ? ['posted'] as const : []] as const) ctx.db[name].key.delete(key);
+  if (towns) for (const name of ['folk', 'route', 'watched', ...towns.folk ? ['burden', 'hiring', 'station', 'minding', 'career'] as const : [], ...towns.outposts ? ['posted'] as const : []] as const) ctx.db[name].key.delete(key);
   ctx.db.allegiance.key.delete(npcKey(key));
   ctx.db.aiming.key.delete(npcKey(key));
   ctx.db.loading.key.delete(npcKey(key));
@@ -1313,9 +1369,10 @@ function clearPlaytest(ctx:Context) {
   clearShots(ctx, PLAYTEST);
   clearCamps(ctx, PLAYTEST);
   for (const i of [...ctx.db.item.iter()]) if (i.roomId===PLAYTEST) unmake(ctx, i.id);
-  for (const name of ['riding', 'aiming', 'loading', 'ridable', 'chunk', 'lastTile', 'entity', 'entityBody', 'entityClock', 'reaction', 'room', 'roomSeed', 'issued', 'stance',
+  for (const name of ['riding', 'aiming', 'loading', 'ridable', 'chunk', 'lastTile', 'entity', 'entityBody', 'entityClock', 'reaction', 'room', 'roomSeed', 'issued', 'stack', 'stance',
     'npcBody', 'allegiance', 'campUnit', 'strike', 'attack', 'attackClock', 'hitState', 'hitForce', 'vista', 'farLand', 'farClock',
-    'farNext', 'folk', 'route', 'watched', 'burden', 'hiring', 'station', 'minding', 'posted', 'playtestClock', 'sprint', 'wallrun', 'walljump', 'wallride', 'feather', 'rush', 'momentum', 'toppled'] as const) {
+    'farNext', 'folk', 'route', 'watched', 'burden', 'hiring', 'station', 'minding', 'posted', 'playtestClock', 'sprint', 'wallrun', 'walljump', 'wallride', 'feather', 'rush', 'momentum', 'toppled',
+    'craft', 'facility', 'career', 'townNeed'] as const) {
     const rows = ctx.db[name] as unknown as {iter():Iterable<{roomId:string}>, delete(row:{roomId:string}):boolean};
     for (const row of [...rows.iter()]) if (ofPlaytest(row.roomId)) rows.delete(row);
   }
@@ -1477,7 +1534,7 @@ function depart(ctx:Context, p:Explorer) {
     // Worn items leave with the player and come back when they return.
     const owner = hexOf(who);
     for (const i of [...ctx.db.item.iter()]) if (i.owner===owner && i.scope===i.roomId)
-      ctx.db.item.id.update({...i, scope:'away:'+owner});
+      putItem(ctx, {...i, scope:'away:'+owner});
     const s = ctx.db.stance.identity.find(who);
     if (s) ctx.db.stance.identity.update({...s, roomId:awayFrom(p.roomId)});
   }
@@ -2656,6 +2713,18 @@ function take(ctx:Context, c:Actor, id:bigint, to:string|undefined, scene:Scene)
   const it = itemsOn && c.health ? ctx.db.item.id.find(id) : undefined;
   if (!it || it.owner!=='' || it.roomId!==c.roomId || !reaches(scene, c, it)) return;
   const owner = carrierOf(c), now = carried(ctx, owner);
+  // Units go onto what there is of the same first. What is left of them is taken as anything else is, and stays where it lies if there is no place for it.
+  const units = to === undefined && stacksOn ? ctx.db.stack.id.find(id) : undefined;
+  if (units) {
+    let {amount} = units;
+    for (const onto of packed(ctx, owner)) {
+      const n = merges(defs, {...it, amount}, onto);
+      if (n) ctx.db.stack.id.update({...ctx.db.stack.id.find(onto.id)!, amount:onto.amount + n});
+      amount -= n;
+    }
+    if (!amount) return unmake(ctx, id);
+    if (amount < units.amount) ctx.db.stack.id.update({...units, amount});
+  }
   const slot = to ?? freePack(now, backpack);
   const out = to === undefined ? [] : makeRoom(defs, now, it.def, to, armour, backpack);
   if (!slot || !out) return;
@@ -2664,7 +2733,7 @@ function take(ctx:Context, c:Actor, id:bigint, to:string|undefined, scene:Scene)
   const was = readied(ctx, c);
   // Theirs before what it replaces is laid down: laying makes room on a full
   // ground by taking the oldest thing off it, and that could be this one.
-  ctx.db.item.id.update({...it, owner, slot, scope:scopeFor(owner, slot, c.roomId)});
+  putItem(ctx, {...it, owner, slot, scope:scopeFor(owner, slot, c.roomId)});
   const mark = ctx.db.issued.id.find(id);
   if (mark && c.kind === 'player') ctx.db.issued.id.delete(id);
   else if (mark) ctx.db.issued.id.update({...mark, at:0n});
@@ -3038,14 +3107,43 @@ export const moveItem = db.reducer({itemId:t.u64(), to:t.string()}, (ctx,{itemId
   const now = carried(ctx, owner);
   const plan = planMove(defs, now, itemId, to, armour, backpack);
   if (!plan) return;
+  // Units put on units of the same go onto them, as many as fit.
+  const [from, onto] = stacksOn && plan.length > 1 ? plan.map(({id}) => ctx.db.stack.id.find(id)) : [];
+  if (from && onto) {
+    const all = packed(ctx, owner), [mine, its] = [itemId, plan.find(c => c.id !== itemId)!.id].map(id => all.find(i => i.id === id)!), n = merges(defs, mine, its);
+    if (n) {
+      ctx.db.stack.id.update({...ctx.db.stack.id.find(its.id)!, amount:its.amount + n});
+      if (n === mine.amount) unmake(ctx, itemId); else ctx.db.stack.id.update({...ctx.db.stack.id.find(itemId)!, amount:mine.amount - n});
+      return;
+    }
+  }
   const after = now.map(i => ({...i, slot:plan.find(c => c.id===i.id)?.slot ?? i.slot}));
   if (takesHands(ctx, actor.identity, after)) return;
   const me = playerCharacter(ctx, actor), was = readied(ctx, me);
   for (const c of plan) {
     const it = ctx.db.item.id.find(c.id)!;
-    ctx.db.item.id.update({...it, slot:c.slot, scope:scopeFor(owner, c.slot, actor.roomId)});
+    putItem(ctx, {...it, slot:c.slot, scope:scopeFor(owner, c.slot, actor.roomId)});
   }
   rearmed(ctx, me, was);
+});
+
+// Sender-scoped: of how many units each item I am shown is, for those that are some of a resource: in my room, and in my backpack.
+const stackRow = () => ({id:t.u64().primaryKey(), roomId:t.string(), amount:t.u32()});
+export const stacksInMyRoom = db.view({name:'stacks_in_my_room', public:true}, t.array(t.row('StackInMyRoom', stackRow())), ctx => {
+  const self = ctx.db.player.identity.find(ctx.sender);
+  return ctx.from.item.where(row=>row.scope.eq(self?.roomId ?? '-')).rightSemijoin(ctx.from.stack, (i, s)=>i.id.eq(s.id)).build();
+});
+export const myStacks = db.view({name:'my_stacks', public:true}, t.array(t.row('MyStack', stackRow())), ctx =>
+  ctx.from.item.where(row=>row.scope.eq('pack:'+ctx.sender.toHexString())).rightSemijoin(ctx.from.stack, (i, s)=>i.id.eq(s.id)).build());
+
+// One stroke at a tree, a mine or a deposit within reach, whichever lies most that
+// way: the stroke a town's worker does there (townsfolk.ts work), out of the same
+// tree, mine or deposit, into my backpack. Without room there for it nothing comes off.
+export const gatherIntent = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32()}, (ctx, {sequence, ax, az}) => {
+  const actor = acts(ctx, sequence);
+  if (!actor || !stacksOn || !aimed(ax, az, 0)) return;
+  const c = playerCharacter(ctx, actor), scene = sceneOf(ctx, c.roomId), task = people.near(ctx, c, {x:ax, z:az}, scene);
+  if (task) perform(ctx, c, {act:'work', task}, scene);
 });
 
 // Put one of my items on the ground where I stand.
@@ -4303,6 +4401,11 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
 
 // The towns' people, and all a town does (townsfolk.ts): on the camps' clock.
 const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, leaper:leaperOf, part, delay, topple, falling, attackOn, targetOf, feudIn, sightIn, chunkAt, issue, dropNpc, harmed,
+  // Whoever has a backpack gathers into that. An NPC has none: what a town's people carry is on their own rows.
+  // undefined where nothing of the kind can be carried, too.
+  pocket:(ctx, c) => stacksOn && c.kind !== 'npc' ? {
+    room:what => roomInPack(defs, packed(ctx, carrierOf(c)), backpack, what),
+    gain:(what, n) => { trades(ctx, c, {}, {[what]:n}); }} : undefined,
   idle:(ctx, key) => reactionOf(ctx, key) === 'normal' && !pendingAttack(ctx, key),
   harm:speed => fallRules ? fallDamage(fallRules, speed) : 0,
   gait:(ctx, c) => mountOf(ctx, c.key)?.kind.pace ?? 1,
@@ -4313,7 +4416,7 @@ const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, le
     // What they had in hand goes with them, on their back, or at their feet with no room there.
     const slot = kitSlot(npcStance.activeKit, 'mainHand'), mine = carried(ctx, npcKey(key)), was = mine.find(i => i.slot === slot), to = freePack(mine, backpack);
     if (was?.def === item) return;
-    if (was && to) ctx.db.item.id.update({...ctx.db.item.id.find(was.id)!, slot:to, scope:scopeFor(npcKey(key), to, roomId)});
+    if (was && to) putItem(ctx, {...ctx.db.item.id.find(was.id)!, slot:to, scope:scopeFor(npcKey(key), to, roomId)});
     else if (was) lay(ctx, was.id, roomId, spot(characterOf(ctx, npcKey(key))!));
     issue(ctx, key, roomId, {[slot]:item});
   },
@@ -4335,7 +4438,7 @@ const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, le
   },
   lying:(ctx, roomId, at) => [...ctx.db.item.iter()].filter(i=>i.owner==='' && i.roomId===roomId && Math.hypot(i.x-at.x, i.z-at.z) < 1).map(i=>i.def),
   make(ctx, roomId, item, at) {
-    const {id} = ctx.db.item.insert({id:0n, roomId, def:item, owner:'', slot:'', scope:roomId, x:at.x, z:at.z});
+    const id = makeItem(ctx, {id:0n, roomId, def:item, owner:'', slot:'', scope:roomId, x:at.x, z:at.z});
     ctx.db.issued.insert({id, roomId, at:0n});
     lay(ctx, id, roomId, at);
   },

@@ -140,6 +140,7 @@ function same(page, why, {stocked = true, scored = true} = {}) {
   assert.deepEqual(page.stumps, api.stumpsInMyWindow(ctx).map(({object, x, z, base}) => ({object, x, z, base})), why)
   assert.deepEqual(page.towns.map(t => [t.name, t.gold, t.wood, t.missing]), api.townsInMyRoom(ctx).map(t => [t.name, t.gold, t.wood, t.missing]), why)
   assert(page.towns.every(t => !!t.stocked === stocked), why)
+  assert(page.towns.every(t => !t.stocked || t.deals.join() === OTHERS.join()), why)
   assert.deepEqual(page.towns.filter(t => t.stocked).flatMap(t => OTHERS.map(r => [t.key, r, t[r], t['war' + r[0].toUpperCase() + r.slice(1)]])), (stocked ? api.storesInMyRoom(ctx) : []).map(s => [s.town, s.resource, s.amount, s.war]), why)
   assert(page.towns.every(t => 'score' in t === scored && 'least' in t === scored && 'most' in t === scored), why)
   assert.deepEqual(page.towns.filter(t => 'score' in t).map(t => ({town: t.name, score: t.score, least: t.least, most: t.most})), scored ? api.myReputation(ctx) : [], why)

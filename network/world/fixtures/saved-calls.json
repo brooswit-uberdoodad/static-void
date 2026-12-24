@@ -75,5 +75,8 @@
  "myMomentum": "view {name:\"my_momentum\",public:true} t.array(t.row(\"GroundMomentum\",{speed:t.u32(),course:t.i32()}))",
  "myLoading": "view {name:\"my_loading\",public:true} t.array(t.row(\"OwnLoading\",{weapon:t.string(),part:t.f64(),takes:t.u64(),cools:t.u64(),loading:t.bool(),loaded:t.bool()}))",
  "feathersInMyRoom": "view {name:\"feathers_in_my_room\",public:true} t.array(t.row(\"FeatherInRoom\",{key:t.string().primaryKey(),used:t.u32()}))",
- "fallRulesView": "view {name:\"fall_rules\",public:true} t.array(t.row(\"FallRule\",{safe:t.f64(),full:t.f64(),damage:t.u32(),curve:t.f64()}))"
+ "fallRulesView": "view {name:\"fall_rules\",public:true} t.array(t.row(\"FallRule\",{safe:t.f64(),full:t.f64(),damage:t.u32(),curve:t.f64()}))",
+ "stacksInMyRoom": "view {name:\"stacks_in_my_room\",public:true} t.array(t.row(\"StackInMyRoom\",{id:t.u64().primaryKey(),roomId:t.string(),amount:t.u32()}))",
+ "myStacks": "view {name:\"my_stacks\",public:true} t.array(t.row(\"MyStack\",{id:t.u64().primaryKey(),roomId:t.string(),amount:t.u32()}))",
+ "gatherIntent": "reducer {sequence:t.u32(),ax:t.i32(),az:t.i32()}"
 }

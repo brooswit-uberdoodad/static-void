@@ -785,6 +785,12 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   `my_backpack` (only my backpack) and `stance_in_my_room` (each player's
   active kit, drawn state, grip, `twoHanded`, `handsFree` and `blocking`), so
   first- and third-person views agree.
+* An item with `resource` (one a town's ledger counts, see `ledger.ts`) and `stack` (how many units go in one
+  place, 1 to 1,000,000) is some of that resource; `hundred` is its worth in trade (`market.ts`). How many units each is of is its row in the `stack` table,
+  under the item's own id; an item without a row is one piece. A stack is held in no hand and worn nowhere.
+  Whoever picks one up fills the stacks they have first, and what there is no place for stays on the ground.
+  `stacks.ts` works each change out whole, so no units are made or lost; views `stacks_in_my_room` and
+  `my_stacks` show the numbers to whoever sees the item.
 * Unity: `StaticVoidCharacterDriver` draws an NPC that has items from those rows,
   as it does a player, and bare once it has dropped them; an NPC that never had
   any keeps the items its character kind names.
@@ -851,11 +857,18 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   ground floor inside a tower, hidden until its terrain is loaded) and as the
   picture in its equipment-screen slots; items without art keep the coloured
   block and swatch from the items JSON. It raises playtest events `items.pickedUp`,
-  `items.equipped`, `items.drawn`, `items.dropped` and
+  `items.equipped`, `items.drawn`, `items.dropped`, `items.gained` (more units of
+  a resource are carried than before) and
   `items.takenByOther` from server frames only, and no `items.used` until the
   server confirms a swing. `NODE_PATH="$STATIC_VOID_SDK_ROOT"
   node network/test-items-bridge.mjs OVERLAY` drives the emitted adapter through
-  pick up, wield, draw, swap, drop and the other player's pick up.
+  pick up, wield, draw, swap, drop, the other player's pick up and units on the ground and carried.
+  Stacks show how many units they are of, and what has just been gained shows for a moment. For the hint
+  to gather, a game's items JSON names `nodes` (`{"objects": [20, 21], "item": "wood", "reach": 1.6}`,
+  tile ids of the world's catalog; reach is along the sides and has to be what the server goes by: 1.6, and 2.6 for a
+  gold mine), and the game sets `gather` to its key and calls `StaticVoidRoomSession.SendGather(sequence, facing)`.
+  The hint names what that stroke is for by the server's own rule (Gathering by hand below). It can't tell that a
+  deposit has nothing left just now.
 
 ## Ownership and protocol
 
@@ -2287,12 +2300,39 @@ nobody wins the war for good.
 
 #### Jobs and what a town owns
 
-Two modules without tables hold the rules that a town with homes, jobs and seven
+Two modules without tables hold the rules that a town with homes, jobs and nine
 resources goes by, and are what a new kind of job is added to. "Homes, jobs and
 food" below is how a pack turns them on.
 
-`ledger.ts` counts **gold, wood, stone, ore, metal, gems and food** in whole units.
-A price is so many of any of them, and is paid whole or not at all.
+`ledger.ts` counts **gold, wood, stone, ore, metal, gems, food, fiber and cloth** in whole
+units. A price is so many of any of them, and is paid whole or not at all. A town deals
+in those its pack has a use or a source for, and says so with a row for each, 0 when it
+has run out. There is no row for the others: none is not the same as never. A saved town
+has none of what its game deals in from now on.
+
+For whoever deals with a town, in the same reducer as their own side of it:
+
+- `people.deal(ctx, town, {takes, gives})` (`townsfolk.ts`) gives the town what it takes
+  and hands over what it gives, both or neither, and never what the town keeps for itself.
+  It is `false`, with nothing changed, for a resource there isn't, for anything but whole
+  numbers of 0 to 100000 a side, for the same one both ways, for more than a town's stores
+  can count, and for nothing at all.
+- The table `town_need` says how much of each a town has a use for (`need`, whatever it
+  has of it already) and how much of that is not for sale (`keep`). It is written in the
+  town's own turn, when it changes.
+- `people.surplus(ctx, town, item, work)` is how many pieces of gear the shop in one of its
+  buildings may sell: what is on that building's own shelf, over what its own places need.
+  `onShelf` (`holdings.ts`) are those pieces.
+
+`goods.ts` and `holdings.ts` are for gear a town makes: `recipes` of a building, the `kit`
+a job takes, how many sets each building has to have by (one for each of its places a job
+is learnt at) and how many are made for it (half as many again, rounded up). Two buildings
+with a place each keep one set and make two each. Somebody is fitted out from the shelf of
+the building they learn at, and else with what no other building needs (`people.fitting`). A piece is one row of `item` from the
+day it is made, and only its owner changes: `stock:TOWN`, `aside:KEY` for whoever is on
+the way to a job, or `fence:TOWN`. `steps.ts` says who may go from one job to another
+(`from`, `least`, `cooldown`, `master`). Packs may have all of this and it is checked, but
+**nobody makes gear or is promoted yet**: that comes with the scheduler.
 
 `jobs.ts` says who does what. A building offers a job, and the world pack says so on
 the units of a town:
@@ -2535,6 +2575,39 @@ to build. New kinds
 of deposit go at the end of the list, so those before them stay where they are. A pack in use can turn any
 of this on: what a town has begun is never charged for ground, and somebody standing where a
 deposit appears walks out of it. What is left in a deposit is kept in `growth`, and a batch in `training`.
+
+#### Gathering by hand
+
+Whoever is nobody's worker, a player or an NPC, gathers from the same trees, mines and deposits by the same
+`work` as a town's workers (`townsfolk.ts`): the same time to a stroke, one `bite` at
+a time, a tree felled and kept as a stump, a deposit left empty or growing back. What is there is counted once,
+so two at one deposit, whoever they are, take no more than it had. What comes off goes into their backpack as
+stacks (Items above) and into no town's stores. Only what fits comes off: with no room, nothing does.
+A resource that no item stands for can't be gathered by hand.
+
+`gatherIntent({sequence, ax, az})` is one stroke the way they face, on the action sequence; it takes both feet
+on the ground, no steed and no reaction under way. What it is for is one rule, `aim.ts` on the server and
+`StaticVoidAim.cs` line by line for the client's hint. In turn:
+
+- **In reach:** 1.6 along each side from the middle of a tree or a deposit, 2.6 from a mine's, so 1.5 by 1.5 is
+  near enough. That is as near as a worker works from. (Workers get there by their own routes and are asked
+  no more than they were.)
+- **On their level:** the ground under it no more than a body's height above or below their feet.
+- **Nothing between:** no solid block, tile or ground in the way at an arm's height, 1.36 above the feet.
+- **In front:** within 60 degrees of the way they face, or right underfoot. Without a way they face, nothing.
+- **Which one:** the one most ahead, then the nearest, then the lower `x`, then the lower `z`.
+
+One that is picked but has nothing left isn't passed over for another; the stroke does nothing. `aim.test.cjs` has the
+rule's edges and 4000 made-up places. `gather.test.cjs` has a player and a worker at one deposit to its last
+unit, a full backpack, a felled tree, growing back, a server that starts again half way, and strokes from all
+round, on the diagonal and between two trees, each worked out from the chunks the player was sent and then
+held against what really lost units. `tools/world/AimCheck.cs` runs the client's copy over both tests' cases.
+
+`market.ts` is the price rule for trade with a town, pure and not in use yet. An item's `hundred` says what a
+hundred units are worth in gold to a town that has just what it needs; without it nobody trades in it. What a unit is worth goes from
+twice what it is worth when the town has none, through once at what it needs, to half from twice that on; the town pays
+three quarters and asks five, over the very units that change hands, so a sale comes to the same however it is
+split and buying back never pays.
 
 `towns-gather.test.cjs` starts both towns on both coast worlds with one resident and none of any of it, and
 sees them dig, smelt, and only then train guards and soldiers and learn what takes gems, with

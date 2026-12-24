@@ -38,9 +38,11 @@ interface Role {
   rides?: 'mount' | 'machine'; // on one of those, made for the job (towns.ts BuiltRide): a machine is what holds a weapon of its own
   wards?: boolean;       // goes with somebody else of its building, wherever they go, and fights whoever comes near them (escorts.ts)
   rounds?: boolean;      // goes round the town while there is nothing else (guards.ts)
+  shy?: boolean;         // no match for any foe: runs from one who comes near to whoever defends the town
   purse: 'town' | 'war'; // whose stock pays for them: what is put by for soldiers, or the rest
   takes?: readonly Resource[]; // what learning it always costs some of (noJob)
   spares?: readonly Resource[]; // and what it never does
+  trades?: 'shop' | 'fence' | 'finds'; // keeps a counter and sells what the town can spare; goes about buying and selling what is left over; or brings that in off the ground
 }
 export const ROLES = {
   folk: {works: false, fights: false, raids: false, mends: false, purse: 'town'},
@@ -51,7 +53,10 @@ export const ROLES = {
   rider: {works: false, fights: true, raids: true, mends: false, rides: 'mount', purse: 'war', takes: ['gold', 'metal']},
   pilot: {works: false, fights: true, raids: true, mends: false, rides: 'machine', purse: 'war', takes: ['gold', 'metal']},
   escort: {works: false, fights: true, raids: true, mends: false, wards: true, purse: 'war', takes: ['gold', 'metal']},
-  healer: {works: false, fights: false, raids: true, mends: true, purse: 'war'}
+  healer: {works: false, fights: false, raids: true, mends: true, purse: 'war'},
+  shopkeeper: {works: false, fights: false, raids: false, mends: false, trades: 'shop', shy: true, purse: 'town'},
+  fence: {works: false, fights: false, raids: false, mends: false, trades: 'fence', shy: true, purse: 'town'},
+  custodian: {works: false, fights: false, raids: false, mends: false, trades: 'finds', shy: true, purse: 'town'}
 } as const satisfies Record<string, Role>;
 export type JobRole = keyof typeof ROLES;
 export const isRole = (r: unknown): r is JobRole => typeof r === 'string' && Object.prototype.hasOwnProperty.call(ROLES, r);
@@ -70,8 +75,12 @@ export const marches = (r: JobRole): boolean => fights(r) && ROLES[r].raids && !
 export const mounted = (r: JobRole): 'mount' | 'machine' | undefined => (ROLES[r] as Role).rides;
 /** Goes the rounds of the town. */
 export const patrols = (r: JobRole): boolean => !!(ROLES[r] as Role).rounds;
+/** Neither works nor fights, but deals in what the town has. */
+export const trades = (r: JobRole): Role['trades'] => (ROLES[r] as Role).trades;
+/** Runs from a foe whatever a pack says of those without a job and of workers (FolkDef `shelters`, `flees`). */
+export const shy = (r: JobRole): boolean => !!(ROLES[r] as Role).shy;
 /** Has a use for what a smith makes: not those who never cost any metal. */
-export const smithed = (r: JobRole): boolean => !ROLES[r].works && !(ROLES[r] as Role).spares?.includes('metal');
+export const smithed = (r: JobRole): boolean => !ROLES[r].works && !trades(r) && !(ROLES[r] as Role).spares?.includes('metal');
 
 /** What a unit says of its job. */
 export interface Job {

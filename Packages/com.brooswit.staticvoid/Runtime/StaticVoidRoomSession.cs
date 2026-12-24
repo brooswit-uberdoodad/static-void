@@ -403,6 +403,32 @@ namespace StaticVoid
 #endif
         }
 
+        // A way in this scene's space as SendGather sends it, both 0 for none:
+        // what says what a stroke would be at (StaticVoidInventory.TryNode)
+        // asks with the same numbers.
+        internal void GatherAim(Vector3 direction, out int ax, out int az)
+        {
+            ax = az = 0;
+            if (world != null) direction = world.transform.InverseTransformDirection(direction);
+            direction.y = 0f;
+            if (direction.sqrMagnitude <= 1e-12f) return;
+            direction /= Mathf.Max(Mathf.Abs(direction.x), Mathf.Abs(direction.z));
+            ax = Mathf.RoundToInt(direction.x * AimScale); az = Mathf.RoundToInt(direction.z * AimScale);
+        }
+
+        /// One stroke at the tree, mine or deposit in reach that lies most the
+        /// way the player faces in this scene's space (only its flat part
+        /// counts), by the rules a town's workers gather by. What comes off
+        /// it shows up in Items. Shares the action sequence with SendActionIntent.
+        public void SendGather(uint sequence, Vector3 direction)
+        {
+            if (!bridgeConnected || sequence == 0 || Winded) return;
+            GatherAim(direction, out var ax, out var az);
+#if UNITY_WEBGL && !UNITY_EDITOR
+            StaticVoidSessionBridge.Gather(name, sequence, ax, az);
+#endif
+        }
+
         /// The Bash control: a shield bash while blocking with a shield, else a
         /// kick with both feet on the ground. direction: the way the player
         /// faces in this scene's space (only its flat part counts). It shares
@@ -1077,6 +1103,7 @@ namespace StaticVoid
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Mount")] internal static extern void Mount(string gameObject, uint sequence, string ridable);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Dismount")] internal static extern void Dismount(string gameObject, uint sequence);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Bash")] internal static extern void Bash(string gameObject, uint sequence, int ax, int az);
+            [DllImport("__Internal", EntryPoint = "StaticVoidSession_Gather")] internal static extern void Gather(string gameObject, uint sequence, int ax, int az);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_SetBlocking")] internal static extern void SetBlocking(string gameObject, int blocking, int ax, int az);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Swing")] internal static extern void Swing(string gameObject, uint sequence, int ax, int az, int strafe);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_WindUp")] internal static extern void WindUp(string gameObject, uint sequence, int ax, int az, int strafe);
@@ -1101,6 +1128,7 @@ namespace StaticVoid
             internal static void Mount(string gameObject, uint sequence, string ridable) { }
             internal static void Dismount(string gameObject, uint sequence) { }
             internal static void Bash(string gameObject, uint sequence, int ax, int az) { }
+            internal static void Gather(string gameObject, uint sequence, int ax, int az) { }
             internal static void SetBlocking(string gameObject, int blocking, int ax, int az) { }
             internal static void Swing(string gameObject, uint sequence, int ax, int az, int strafe) { }
             internal static void WindUp(string gameObject, uint sequence, int ax, int az, int strafe) { }

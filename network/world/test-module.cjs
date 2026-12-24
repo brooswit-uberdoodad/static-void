@@ -37,7 +37,7 @@ module.exports = function testModule(out, tables) {
     vista:rows('identity'),farLand:rows('key'),farClock:rows('roomId'),farNext:rows('roomId'),farWork:rows('key'),
     town:rows('key'),townWork:rows('key'),townPlan:rows('key'),townSite:rows('key'),townBlocks:rows('key'),felling:rows('key'),
     training:rows('key'),folk:rows('key'),route:rows('key'),playtestClock:rows('roomId'),sprint:rows('key'),wallrun:rows('key'),walljump:rows('key'),wallride:rows('key'),feather:rows('key'),rush:rows('key'),anger:rows('key'),
-    townStock:rows('key'),growth:rows('key'),burden:rows('key'),hiring:rows('key'),station:rows('key'),minding:rows('key'),watched:rows('key'),townFall:rows('key'),reputation:rows('key'),townDent:rows('key'),toppled:rows('key'),outpost:rows('key'),lot:rows('key'),posted:rows('key'),ridable:rows('key'),riding:rows('key'),aiming:rows('key'),loading:rows('key'),momentum:rows('key'),...tables}
+    townStock:rows('key'),growth:rows('key'),burden:rows('key'),stack:rows('id'),craft:rows('key'),facility:rows('key'),career:rows('key'),townNeed:rows('key'),hiring:rows('key'),station:rows('key'),minding:rows('key'),watched:rows('key'),townFall:rows('key'),reputation:rows('key'),townDent:rows('key'),toppled:rows('key'),outpost:rows('key'),lot:rows('key'),posted:rows('key'),ridable:rows('key'),riding:rows('key'),aiming:rows('key'),loading:rows('key'),momentum:rows('key'),...tables}
   const last = (...args)=>args.at(-1)
   const column = new Proxy({}, {get:()=>()=>column})
   const server = {
@@ -47,8 +47,13 @@ module.exports = function testModule(out, tables) {
   }
   // ctx.from.TABLE.where(row=>row.COLUMN.eq(value)).build() over the in-memory rows.
   const equal = (a,b)=>a===b || (a?.isEqual?.(b) ?? false)
-  const from = new Proxy({}, {get:(_,name)=>({where:pick=>({build:()=>[...db[name].iter()].filter(r=>
-    pick(new Proxy({}, {get:(_,column)=>({eq:value=>equal(r[column],value)})})))})})})
+  // .rightSemijoin(ctx.from.OTHER, (a, b)=>a.COLUMN.eq(b.COLUMN)) before build(): the other's rows that go with one of these.
+  const from = new Proxy({}, {get:(_,name)=>({of:name, where:pick=>{
+    const build=()=>[...db[name].iter()].filter(r=>pick(new Proxy({}, {get:(_,column)=>({eq:value=>equal(r[column],value)})})))
+    return {build, rightSemijoin:(other,on)=>({build:()=>{ const left=build()
+      const row=r=>new Proxy({}, {get:(_,column)=>({value:r[column], eq:o=>equal(r[column],o.value)})})
+      return [...db[other.of].iter()].filter(r=>left.some(l=>on(row(l),row(r)))) }})}
+  }})})
   const api = {}
   const source = fs.readFileSync(path.join(out,'src/index.ts'),'utf8')
   const js = ts.transpileModule(source, {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText
@@ -146,7 +151,7 @@ module.exports = function testModule(out, tables) {
     if(id==='./impact'&&impact)return impact
     if(id==='./sweep'&&sweep)return sweep
     if(id==='./projectile'&&projectile)return projectile
-    if(id==='./skills'||id==='./townsfolk'||id==='./towns'||id==='./repute'||id==='./masonry'||id==='./bodies'||id==='./manners'||id==='./leaps'||id==='./nav'||id==='./country'||id==='./ridables'||id==='./knockback')return load(id)
+    if(id==='./skills'||id==='./stacks'||id==='./market'||id==='./ledger'||id==='./townsfolk'||id==='./towns'||id==='./repute'||id==='./masonry'||id==='./bodies'||id==='./manners'||id==='./leaps'||id==='./nav'||id==='./country'||id==='./ridables'||id==='./knockback'||id==='./holdings')return load(id)
     assert.equal(id,'./survey')
     return survey
   },api)
@@ -164,5 +169,5 @@ module.exports = function testModule(out, tables) {
   // The module's own scheduled calls: no connection, sent by the database.
   const timer=micros=>({db,from,random,sender:databaseIdentity,databaseIdentity,connectionId:null,
     timestamp:{microsSinceUnixEpoch:micros}})
-  return {api, client, timer, runIn:hex=>{database=hex}, db, survey, rules, walk, items, arrow, impact, sweep, projectile, rolls}
+  return {api, holdings:fs.existsSync(path.join(out,'src/holdings.ts'))?load('./holdings'):undefined, client, timer, runIn:hex=>{database=hex}, db, survey, rules, walk, items, arrow, impact, sweep, projectile, rolls}
 }
