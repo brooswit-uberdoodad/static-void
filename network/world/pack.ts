@@ -6,7 +6,7 @@
 import {type Rule} from './structures';
 import {checkTileset, expandTile, type Tileset} from './building';
 import {checkTower, type ShapeOf} from './tower';
-import {checkCamps, type CampDef} from './camps';
+import {checkCallings, checkCamps, type Calling, type CampDef} from './camps';
 import {checkRidables, type RidablesDef} from './ridables';
 import {checkTowns, type TownsDef} from './towns';
 import {biomes, landVersion, type Biome} from './land';
@@ -70,6 +70,7 @@ export interface WorldPack {
   towns?: TownsDef;      // factions that found, build and fight for a town each (towns.ts)
   // The blocks that a usable item raises (usables.ts raise): one a cell high, and a ramp. Only in a world with towns.
   conjured?: {block: number, ramp: number};
+  callings?: Calling[];  // whom a usable item calls to fight beside its user (usables.ts call, called.ts)
   usables?: unknown[];   // what is used from a quick slot, and artifacts (usables.ts checkUsables)
 }
 export interface Compiled {
@@ -172,6 +173,7 @@ export function compile(pack: WorldPack, known: (id: number) => boolean, shapeOf
     if (s.landmark && s.landmark.min - s.radius <= keepOut) fail(s.name + ' landmark sits inside the spawn clearing');
   }
   if (pack.camps !== undefined) checkCamps(pack.camps, byName);
+  if (pack.callings !== undefined) checkCallings(pack.callings);
   if (pack.ridables !== undefined) checkRidables(pack.ridables, !!pack.towns);
   if (pack.towns !== undefined) {
     checkTowns(pack.towns, known, shapeOf, solid, narrow, pack.ridables?.kinds);

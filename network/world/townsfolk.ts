@@ -81,6 +81,7 @@ import {advanced, may, spares} from './steps';
 import {brave, heir} from './masters';
 import {DEAL, type Stand} from './stalls';
 import {isLikeness} from './likeness';
+import {isCalled} from './called';
 import type {Context, Actor, Gone, Scene, Sight} from './index';
 
 /** What a view may ask of the town tables. */
@@ -2258,9 +2259,9 @@ export function townsfolk(h: Hooks) {
   function foesAbout(t: Turn, town: Town, here: TownHere): number {
     let n = t.about.get(town.key);
     if (n === undefined) {
-      // Another town's who are neither on a raid nor after anybody are on their way home: nobody waits outside for them. Nor for a likeness.
+      // Another town's who are neither on a raid nor after anybody are on their way home: nobody waits outside for them. Nor for a likeness or somebody called.
       const home = new Set(t.folk.filter(f => !f.raid && !f.foe).map(f => npcKey(f.key)));
-      t.about.set(town.key, n = foesOf(t, {key: '', faction: town.name} as Actor).filter(o => !home.has(o.key) && !isLikeness(o.key) && nearTown(here, o)).length);
+      t.about.set(town.key, n = foesOf(t, {key: '', faction: town.name} as Actor).filter(o => !home.has(o.key) && !isLikeness(o.key) && !isCalled(o.key) && nearTown(here, o)).length);
     }
     return n;
   }
