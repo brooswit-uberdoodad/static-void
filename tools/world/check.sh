@@ -93,6 +93,7 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-better.test.cjs
 # What a town makes: from not one piece of gear, with no cloth and no gems, to guards, soldiers and an escort; and a few of its shops’ hundreds of wares.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-makers.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-wares.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-staples.test.cjs
 # Two shops from nothing: what their wares take is fetched, made, bought and used, and one that was lost comes back from the fence.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-retail.test.cjs
 # What goes wrong while they make it: whoever is at it dies, a new version, a place taken, the building in ruins, and a town that can't pay.

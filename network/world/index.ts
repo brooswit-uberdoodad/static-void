@@ -25,7 +25,7 @@ import {skillsOf, UNSKILLED, type Skills} from './skills';
 import {CLEAR, type Other, Crowd, among, apart, landedOn, landing, open, other} from './bodies';
 import {gauge, type Course, type Leaper, type Reach as Leaps} from './leaps';
 import {steer, type Ground as Footing} from './nav';
-import {handling, moved, type Defs, type Held, type SwingTiming, type Fists, checkDefs, checkFists, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade} from './items';
+import {handling, moved, type Defs, type Held, type SwingTiming, type Fists, checkDefs, checkFists, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade, priced} from './items';
 import {checkStacks, exchange, merges, roomFor as roomInPack, stackDefs, type Carried, type Change} from './stacks';
 import {type Price, type Resource} from './ledger';
 import {isPrivate} from './items';
@@ -2945,7 +2945,7 @@ function trade(ctx:Context, c:Actor, ask:Extract<Intent, {act:'trade'}>, scene:S
   // What came with somebody and was never made is nobody's to keep (holdings.ts shelve).
   if (it && ctx.db.issued.id.find(it.id)) return;
   if (!people.deal(ctx, at.town, buys ? {takes:gold, gives:goods} : {takes:goods, gives:gold})) return;
-  // The town has done its half by now. Whatever goes wrong with the other undoes both, by undoing all of this call.
+  // The town has done its half by now. Should the other fail this throws, for the database to take back the whole call (not tried yet in a running one).
   if (it && !buys && !shelve(ctx, it.id, fenceOf(at.town))) throw new Error('Half a trade');
   repack(ctx, c, done.change);
   if (it && buys) {
@@ -4763,6 +4763,8 @@ for (const u of (towns?.towns ?? []).flatMap(t=>t.units)) for (const held of [u.
 
 for (const [name, b] of Object.entries(towns?.buildings ?? {})) for (const r of [...b.recipes ?? [], ...b.wares ?? []]) for (const item of Object.keys(r.items ?? {}))
   if (!itemsOn || !defs[item]) throw Error('Town building ' + name + ' makes ' + item + ', which is no item');
+for (const [name, b] of Object.entries(towns?.buildings ?? {})) for (const r of b.wares ?? []) if (r.staple) for (const item of Object.keys(r.items ?? {}))
+  if (!priced(defs[item].price)) throw Error('Town building ' + name + ' always has ' + item + ' for sale, which has no price');
 for (const [name, b] of Object.entries(towns?.buildings ?? {})) for (const {item} of b.forges ?? [])
   if (!itemsOn || !defs[item]?.worth) throw Error('Town building ' + name + ' forges ' + item + ', which is no item anybody would trade up to');
 

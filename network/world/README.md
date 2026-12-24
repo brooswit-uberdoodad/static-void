@@ -2585,6 +2585,11 @@ itself has no use for. They are no part of a kit, and of nobody's floor or targe
 - `shelf` is how many pieces of all of them the building has room for (24, at most 64). A list whose
   targets add up to more than that takes turns: each day (UTC) as many kinds as there is room for,
   the same for everybody. What is left from another day stays for sale, and takes up room.
+- `staple: true` marks what a shop is known for. Those take no turns: each has room for its `target`
+  every day, whatever else lies there, and only the rest of the shelf is for the others. A pack
+  whose staples need more room than the shelf has, or have no price, is refused. In a room saved
+  before there were any, what already lies there stays and the staples are made besides, so for a
+  while it may hold more than `shelf`.
 - A building makes one at a time, of the kind it has the smallest part of its target of.
 - They come last: after building, mending, what people wear and what the shelves are to have of
   that. They only take what the town has over and would sell anyhow.
@@ -2914,10 +2919,12 @@ Beside one of a town's shopkeepers or fences a player turns to them with `tradeW
 away) and sees in `trade_lines` what there is to do: a row for each lot, with its price now, how many there are and `why` when
 it can't be done. `tradeIntent({sequence, what, side, n, gold})` takes one up: any whole number of units, for the gold they were
 shown. `stalls.ts` works it out again from the rows as they are; at a worse price nothing happens, at a better one they have
-that. Both sides then change in the same reducer or neither does (`townsfolk.ts` `deal`): should the second fail, it throws.
+that. Both sides change in the same reducer (`townsfolk.ts` `deal`): should the second fail it throws, for the database to
+take back the first. The tests see it throw; that a running database takes it back has not been tried.
 
 - The shop in the hall sells the resources the town can spare, over what it keeps for itself, and buys nothing. Any shop
-  sells the gear on its own shelf over what its building keeps, and its `wares` that are there.
+  sells the gear on its own shelf over what its building keeps, and its `wares` that are there. A staple it is out of has
+  its row too, with why: `being made`, `waits for metal` (all the town has none of to spare), or `none`.
 - A fence buys resources, straight into the town's stores, so has none to sell. Gear they buy and sell again (`trade.ts`),
   until a town's fences have 80 pieces: then they buy no more of it, and still sell.
 - What the town deals in and is out of has a row that says `none`. What the game's towns don't deal in has no row.
