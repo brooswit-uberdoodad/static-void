@@ -11,6 +11,9 @@
 //            same places is instead of that, and not as well: of each item a point
 //            needs the most that any one set has
 //   target   half as many again, rounded up. A town makes more while it has fewer
+//            Each building has its own floor and its own shelf, and makes up its own
+//            half as many again: two smithies with a place each keep one and make two
+//            each. What stands on one shelf is not there to be sold in another
 //   spare    what is over the floor, and all that a shop may sell. Whoever is on the
 //            way to a job already has their set put aside for them. That takes up
 //            their point, so what is put aside counts towards the floor
@@ -55,22 +58,22 @@ const mostOf = (of: readonly Count[]): Count => {
 };
 /** The places of one kind in a building that stands: how many, and every set somebody who learns a job there might need. */
 export interface Offer {points: number; sets: readonly Loadout[]}
-/** The floor: what fits out everybody who could be at one of these points at once, whichever set they need. */
+/** The floor of a building: what fits out everybody who could be at one of these points at once, whichever set they need. */
 export function floorOf(offers: readonly Offer[]): Count {
   const out: Count = {};
   for (const {points, sets} of offers) for (const [item, n] of Object.entries(mostOf(sets.map(pieces)))) out[item] = (out[item] ?? 0) + n * points;
   return out;
 }
-/** How many a town makes up to: half as many again as it has to have. */
+/** How many a building has made for it: half as many again as it has to have. */
 export const targetOf = (floor: number): number => Math.ceil(floor * 1.5);
 
-/** One item in one town. held: pieces in the town's stores. aside: those put by for somebody on the way to a job. */
+/** One item in one building. held: pieces on its shelf. aside: those put by for somebody on the way to a job there. */
 export interface Shelf {held: number; aside: number; floor: number}
 /** How many may be sold without anybody going short. */
 export const spareOf = ({held, aside, floor}: Shelf): number => Math.max(0, held - Math.max(0, floor - aside));
 /** Whether so many may be sold together: all of them or none. */
 export const maySell = (s: Shelf, n = 1): boolean => Number.isInteger(n) && n > 0 && n <= spareOf(s);
-/** How many more a town wants made, with so many being made. */
+/** How many more a building wants made for its shelf, with so many being made. */
 export const shortOf = ({held, floor}: Pick<Shelf, 'held' | 'floor'>, making: number): number => Math.max(0, targetOf(floor) - held - making);
 
 /** What somebody can be fitted out with from what there is: the first of these sets there is every piece of. Where a job may
