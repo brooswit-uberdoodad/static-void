@@ -38,6 +38,9 @@ export type Form = {
   // A lob that bounces does so off walls and floors, so many times, and does what it does where it lands at
   // each of them (once: to nobody twice). One that sticks stays on what it hits, body or wall, for so many
   // seconds, and then does what it does where it is.
+  // tether: ties the user to the one nearest to their aim within `reach` cells, for `seconds`: it does its part to that one as
+  // it takes hold and every `every` seconds (1 if left out), what waits (after, fell) only as it takes hold. It breaks when either of them
+  // falls or leaves, when they lose sight of each other, or when they are more than TIE_SLACK cells further apart than its reach.
   // who: foes, as a shot of theirs lands. friends, whoever may be helped: allies,
   // the user, and any player there is no quarrel with (character.ts maySupport).
   kind:string, who?:Who,
@@ -116,11 +119,11 @@ const wearing = ['amulet', 'ringLeft', 'ringRight', 'belt', 'hands'];
 export const wornOrder = (slot:string) => { const i = wearing.indexOf(slot); return i < 0 ? wearing.length : i; };
 
 // ---- What the engine can do ----
-const forms = new Set(['self', 'bolt', 'lob', 'lance', 'nova', 'trap', 'touch', 'cone', 'coat', 'fan', 'spot', 'line', 'aura', 'volley', 'chain', 'seeker', 'returning']);
+const forms = new Set(['self', 'bolt', 'lob', 'lance', 'nova', 'trap', 'touch', 'cone', 'coat', 'fan', 'spot', 'line', 'aura', 'volley', 'chain', 'seeker', 'returning', 'tether']);
 const parts = new Set(['harm', 'mend', 'push', 'burst', 'has', 'cleanse', 'strip', 'revive', 'other', 'veil', 'zone', 'halo', 'reveal', 'breach', 'when',
   'user', 'after', 'fell', 'steal', 'hand', 'spread', 'pull', 'lift', 'absorb', 'linger', 'refund', 'recharge', 'blink', 'scatter', 'swap', 'anchor', 'leap', 'fetch', 'hook']);
 // Those that do what they do over and over, or in many places at once: nothing of theirs lies down.
-const over = new Set(['fan', 'line', 'aura', 'volley', 'chain']);
+const over = new Set(['fan', 'line', 'aura', 'volley', 'chain', 'tether']);
 const shots = new Set(['bolt', 'lob', 'lance', 'fan', 'volley', 'chain', 'seeker', 'returning']);
 // Those that stop somewhere, and only there.
 const hauls = new Set(['bolt', 'lob', 'lance', 'seeker', 'returning']);
@@ -215,7 +218,7 @@ function checkParts(fail:(why:string)=>never, list:unknown, at:Place) {
       fail('a halo needs radius 0.5 to 6, seconds 1 to 60 and takes 1 to 6');
     if (p.do === 'reveal' && !(least(p.radius, 0.5, 16) && least(p.seconds, 1, 60))) fail('a reveal needs radius 0.5 to 16 and seconds 1 to 60');
     if (p.do === 'breach' && !(whole(p.n, 1, 6) && least(p.radius, 0.5, 2))) fail('a breach needs n 1 to 6 and radius 0.5 to 2');
-    if (lying.has(p.do) && round) fail(p.do + ' can\'t be inside a burst or a zone, nor in a fan, a volley, a chain, a line or an aura');
+    if (lying.has(p.do) && round) fail(p.do + ' can\'t be inside a burst or a zone, nor in a fan, a volley, a chain, a line, an aura or a tether');
     if (p.who !== undefined && !naming.has(p.do)) fail('who goes with ' + [...naming].join(', ') + ', not with ' + p.do);
     if (p.who !== undefined && !(whos.includes(p.who) || p.who === 'others' && p.do === 'burst')) fail(p.do + '.who must be one of ' + whos.join(', ') + ', or others for a burst');
     if (p.most !== undefined && !(p.do === 'burst' && whole(p.most, 1, 8))) fail('most goes with burst, a whole number 1 to 8');
@@ -338,6 +341,8 @@ export function checkUsables(list:unknown, armour:readonly string[]):Map<string,
       if (f.kind === 'spot' && !(least(f.radius, 0.5, 6) && least(f.delay, 0.2, 5))) fail('a spot needs radius 0.5 to 6 and delay 0.2 to 5');
       if (f.kind === 'line' && !(least(f.length, 1, 12) && least(f.seconds, 1, 60))) fail('a line needs length 1 to 12 and seconds 1 to 60');
       if (f.kind === 'aura' && !(least(f.radius, 0.5, 8) && least(f.seconds, 1, 60) && least(f.every, 0.5, 10))) fail('an aura needs radius 0.5 to 8, seconds 1 to 60 and every 0.5 to 10');
+      if (f.kind === 'tether' && !(least(f.reach, 1, 16) && least(f.seconds, 1, 60) && (f.every === undefined || least(f.every, 0.5, 10)) && (f.who === 'foes' || f.who === 'friends')))
+        fail('a tether needs reach 1 to 16 and seconds 1 to 60, every 0.5 to 10 if it has one, and is for foes or for friends');
       if (f.keeps !== undefined && (f.kind !== 'trap' || typeof f.keeps !== 'boolean')) fail('keeps is for a trap');
       if (f.keeps && !e.does.every(p => p.do === 'has')) fail('a trap that keeps gives conditions only');
       if (f.kind === 'trap' && Array.isArray(e.does) && everyPart(e.does).some(p => p.do === 'breach')) fail('a trap does nothing to a building');
@@ -367,7 +372,7 @@ export const flies = (f:Form) => shots.has(f.kind);
 /** Whether it is put on the floor where its user aims. */
 export const aground = (f:Form) => f.kind === 'spot' || f.kind === 'line';
 /** Whether it goes the way its user looks. */
-export const aims = (f:Form) => flies(f) || aground(f) || f.kind === 'touch' || f.kind === 'cone';
+export const aims = (f:Form) => flies(f) || aground(f) || f.kind === 'touch' || f.kind === 'cone' || f.kind === 'tether';
 
 /** The game's item definitions with its usable ones among them (items.ts): one for a quick
  * slot, or one that is worn. A game may give one of its own under the same id, for its worth. */

@@ -3224,6 +3224,14 @@ function takeHit(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy):'hit' 
   if (catalog.size && past && met) past -= use.shelled(ctx, c, past);
   if (catalog.size && past && met && use.absorbs(ctx, c, 'struck', by)) past = 0;
   if (damage && !past && !by.fells && !by.push) return 'blocked';
+  // Whoever is linked to it takes a part of that, before anything of its own: it is looked at anew after that.
+  const linked = catalog.size && past && met ? use.shares(ctx, c, past, by) : 0;
+  if (linked) {
+    past -= linked;
+    const now = characterOf(ctx, c.key);
+    if (!now?.health) return 'hit';
+    c = now;
+  }
   // Up on something: what isn't meant for them alone is shared with it, the one
   // hit in two parts (ridables.ts). It may break or drop under them, and they
   // may go down off it; whoever is left stays as they are.
@@ -4764,8 +4772,17 @@ export const fieldsInMyRoom = db.view({name:'fields_in_my_room', public:true},
       const l = ctx.db.left.id.find(id), p = l?.nextAt ? ctx.db.projectile.id.find(id) : undefined, f = p?.roomId === self.roomId ? ctx.db.flight.id.find(id) : undefined;
       return f ? [{id:ZONES + id, kind:'zone', def, who:ctx.db.shotBy.id.find(id)?.who ?? '', x:p!.x, y:p!.y, z:p!.z, dx:0, dz:0, radius:l!.radius, length:0, at:0n, until:f.launchedAt + f.end}] : [];
     });
-    return zones.concat([...ctx.db.field.iter()].filter(r => r.roomId === self.roomId && (r.kind !== 'aura' || seen(r.key)))
+    return zones.concat([...ctx.db.field.iter()].filter(r => r.roomId === self.roomId && r.kind !== 'tether' && (r.kind !== 'aura' || seen(r.key)))
       .map(({id, kind, def, key:who, x, y, z, dx, dz, radius, length, nextAt, until}) => ({id, kind, def, who, x, y, z, dx, dz, radius, length, at:kind === 'spot' ? nextAt : 0n, until})));
+  });
+
+// Sender-scoped: who is tied to whom in my room, by which item and until when. Only of two that I both see.
+export const tiesInMyRoom = db.view({name:'ties_in_my_room', public:true},
+  t.array(t.row('TieInMyRoom', {id:t.u64().primaryKey(), def:t.string(), who:t.string(), other:t.string(), until:t.u64()})), ctx => {
+    const self = catalog.size && Number(ctx.db.field.count()) ? ctx.db.player.identity.find(ctx.sender) : undefined;
+    if (!self) return [];
+    const seen = seesWho(ctx, self);
+    return [...ctx.db.field.iter()].filter(r => r.kind === 'tether' && r.roomId === self.roomId && seen(r.key) && seen(r.met)).map(({id, def, key:who, met:other, until}) => ({id, def, who, other, until}));
   });
 
 // What of a character a shot can hit: a cylinder on its feet, as tall as its
