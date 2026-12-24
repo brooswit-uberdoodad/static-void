@@ -7,19 +7,24 @@
 //   danger   With a foe near a custodian runs to somebody in arms, with what they carry, and goes on once it is gone. The same for a fence.
 //   killed   One who falls on the way home leaves what they had on the ground, and the next one brings it in.
 //   full     With all the fences have room for, nothing more is fetched.
+//   stores   Stacks of wood, metal and gold go into the town's stores, every unit once, by foot, with the fences full as well; what no
+//            town has a use for stays where it is, a room saved on the way home goes on with it, and somebody else may be there first.
 //   keeper   A shopkeeper goes to the counter of the building they have their job in, once there is one, and stands there.
 //   posts    An outpost of a town has a fence and a custodian too, beside the hall's: that one fetches what lies out there, and
 //            brings it home to the outpost, and it is the same town's to sell.
 //   apart    What one town has is not the other's; a room saved and opened again has the same to sell; a new world has none of it.
-//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-traders.test.cjs [hired|fetch|race|shut|danger|killed|full|keeper|posts|apart]
+//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-traders.test.cjs [hired|fetch|race|shut|danger|killed|full|stores|keeper|posts|apart]
 'use strict'
 const assert = require('node:assert/strict')
 const homes = require('./fixtures/homes.cjs')
 const cell = v => Math.floor(v + 0.5), far = (a, b) => Math.max(Math.abs(cell(a.x) - cell(b.x)), Math.abs(cell(a.z) - cell(b.z))), off = (a, b) => Math.hypot(a.x - b.x, a.z - b.z)
 
-/** Two towns with two workers, three in arms, and a job each for a fence and a custodian. Swords and axes have a price, a mace has none. */
+/** Two towns with two workers, three in arms, and a job each for a fence and a custodian. Swords and axes have a price, a mace has none. Wood, metal, gold and gems come in stacks,
+ * and these towns have no use for gems. */
+const RAW = ['wood', 'metal', 'gold', 'gems'], MOST = 50
 const staged = (outposts = false) => homes({...outposts ? {gather: true, coast: true, outposts} : {metal: 400, stations: true},
-  ruled: s => { for (const [was, now] of [["impact?:number, block?:boolean", "impact?:number, price?:number, block?:boolean"], ["sword: {hand:'one',", "sword: {price:60, hand:'one',"], ["handaxe: {", "handaxe: {price:40, "]]) { assert.ok(s.includes(was), was); s = s.replace(was, now) } return s },
+  ruled: s => { for (const [was, now] of [["impact?:number, block?:boolean", "impact?:number, price?:number, block?:boolean"], ["sword: {hand:'one',", "sword: {price:60, hand:'one',"], ["handaxe: {", "handaxe: {price:40, "],
+    ["twoHandedEquipment?:string,", "twoHandedEquipment?:string, resource?:string, stack?:number,"], ["  bow: {hand:'two', equipment:'bow'},", "  bow: {hand:'two', equipment:'bow'},\n" + RAW.map(r => `  ${r}: {resource:'${r}', stack:${MOST}},`).join('\n')]]) { assert.ok(s.includes(was), was); s = s.replace(was, now) } return s },
   change: p => {
     p.towns.raid = {size: 2, first: 36_000, for: 60}
     const mind = (t, at) => [{creature: t.name + '-fence', role: 'fence', at: 'hall', cost: {gold: 30}, seconds: 5, equipment: '', health: 3, places: 1, pace: 0.8, ...at && {station: ['desk', 'post']}},
@@ -59,6 +64,11 @@ function clear(w, site) {
   return out
 }
 const lay = (w, def, at, issued) => { const {id} = w.db.item.insert({id: 0n, roomId: w.room, def, owner: '', slot: '', scope: w.room, x: at.x, z: at.z}); if (issued) w.db.issued.insert({id, roomId: w.room, at: w.clock}); return id }
+const pile = (w, what, amount, at) => { const id = lay(w, what, at); w.db.stack.insert({id, roomId: w.room, amount}); return id }
+/** How many units of each there are on the ground and in the hands of a town's custodians. */
+const loose = w => { const has = Object.fromEntries(RAW.map(r => [r, 0])); for (const s of w.db.stack.iter()) { const i = w.db.item.id.find(s.id); assert.ok(i, 'no units of nothing'); if (!i.owner || i.owner.startsWith('npc:')) has[i.def] += s.amount } return has }
+/** Called on every tick instead of books: what of it is gone since the tick before has to be in that town's stores, all of it, and nothing else. */
+const handedIn = (w, n) => { let was = loose(w); return () => { const now = loose(w), load = {}; for (const r of RAW) if (now[r] !== was[r]) load[r] = was[r] - now[r]; if (Object.keys(load).length) w.brought.push([n, load]); was = now; w.books() } }
 /** A house made one block of stone, and the middle of it. */
 function shutIn(w, n) {
   const {db} = w, {packBlocks, unpackBlocks, SECTION} = require(stage.out + '/check/masonry.js'), work = w.works(n, 'house').find(k => k.finished), s = db.townSite.key.find(work.key), row = db.townPlan.key.find(work.key), base = w.sites[0].site.base
@@ -124,14 +134,14 @@ const parts = {
     return notes.join(', ')
   },
   killed() {
-    const {w, n, site} = begun(), {db} = w, {hitCharacter, characterOf} = w.api.inside, key = one(w, n, 'custodian').key, cells = openCells(w, site), ids = [lay(w, 'sword', cells[50], true), lay(w, 'handaxe', cells[56])], before = items(w).length
-    w.until('they have both', 300, () => ids.every(id => packed(w, key).includes(id)), w.books)
+    const {w, n, site} = begun(), {db} = w, {hitCharacter, characterOf} = w.api.inside, key = one(w, n, 'custodian').key, cells = openCells(w, site), ids = [lay(w, 'sword', cells[50], true), lay(w, 'handaxe', cells[56])], wood = pile(w, 'wood', 35, cells[53]), before = items(w).length
+    w.until('they have all three', 300, () => [...ids, wood].every(id => packed(w, key).includes(id)), w.books)
     const at = bodyOf(w, key), now = {...w.host, timestamp: {microsSinceUnixEpoch: w.clock}}
     w.lose(() => assert.equal(hitCharacter(now, characterOf(now, 'npc:' + key), 50, {walkable: () => true}, {who: '', impact: 0, cause: 'swing', weapon: 'sword', from: at}), 'kill'))
-    for (const id of ids) { const i = db.item.id.find(id); assert.equal(i.owner, '', 'on the ground'); assert.ok(off(i, at) < 1.5, 'where they fell') }
-    w.until('the next one brings both in', 700, () => ids.every(id => stocked(w, n).includes(id)), () => w.lose(() => {}))
-    const last = one(w, n, 'custodian').key; assert.notEqual(last, key); assert.ok(items(w).length >= before)
-    return 'both lay where they fell, and were brought in by the next'
+    assert.equal(db.stack.id.find(wood).amount, 35, 'all of it'); for (const id of [...ids, wood]) { const i = db.item.id.find(id); assert.equal(i.owner, '', 'on the ground'); assert.ok(off(i, at) < 1.5, 'where they fell') }
+    w.until('the next one brings it all in', 700, () => ids.every(id => stocked(w, n).includes(id)) && !db.item.id.find(wood), () => w.lose(() => {}))
+    const last = one(w, n, 'custodian').key; assert.notEqual(last, key); assert.ok(items(w).length >= before - 1); assert.ok(!db.stack.id.find(wood))
+    return 'all three lay where they fell, and were brought in by the next'
   },
   full() {
     const {w, n, site} = begun(), key = one(w, n, 'custodian').key, cells = openCells(w, site), stock = Array.from({length: 39}, () => w.db.item.insert({id: 0n, roomId: w.room, def: 'sword', owner: stallOf(w, n), slot: '', scope: 'away:' + stallOf(w, n), x: 0, z: 0}).id)
@@ -140,6 +150,22 @@ const parts = {
     assert.equal(ids.filter(id => !w.db.item.id.find(id).owner).length, 1)
     w.db.item.id.delete(stock[0]); w.until('and the other once one is sold', 300, () => ids.every(id => stocked(w, n).includes(id)), w.books)
     return '40, and the next once there is room'
+  },
+  stores() {
+    let {w, n, site} = begun(), key = one(w, n, 'custodian').key, cells = openCells(w, site)
+    for (let i = 0; i < 40; i++) w.db.item.insert({id: 0n, roomId: w.room, def: 'sword', owner: stallOf(w, n), slot: '', scope: 'away:' + stallOf(w, n), x: 0, z: 0})
+    const sword = lay(w, 'sword', cells[10]), gems = pile(w, 'gems', 7, cells[12]), all = [['wood', 50, 20], ['wood', 30, 26], ['metal', 20, 34], ['gold', 45, 40], ['wood', 50, 60], ['metal', 9, 70]].map(([what, amount, i]) => pile(w, what, amount, cells[i]))
+    let look = handedIn(w, n), most = 0
+    w.until('they have some of it', 300, () => packed(w, key).length > 1, look)
+    // Saved with it in their hands, and opened again.
+    const had = packed(w, key), left = loose(w); w = stage.open('alpha', {from: w}); assert.deepEqual([packed(w, key), loose(w)], [had, left]); look = handedIn(w, n)
+    // One of them to somebody else, before anybody has it.
+    const theirs = all.filter(id => w.db.item.id.find(id)?.owner === '').pop(), {amount} = w.db.stack.id.find(theirs); w.db.item.id.update({...w.db.item.id.find(theirs), owner: 'c0ffeeB', slot: 'pack:0', scope: 'pack:c0ffeeB'}); look = handedIn(w, n)
+    w.until('the rest is in the stores', 600, () => all.every(id => id === theirs || !w.db.item.id.find(id)), () => { look(); most = Math.max(most, packed(w, key).length) })
+    w.run(30, look); assert.deepEqual(loose(w), {wood: 0, metal: 0, gold: 0, gems: 7}); assert.equal(w.db.stack.id.find(theirs).amount, amount, 'theirs who took it')
+    assert.equal(w.db.item.id.find(gems).owner, '', 'nobody has a use for that'); assert.equal(w.db.item.id.find(sword).owner, '', 'nor room for that')
+    assert.ok(most <= 3 && stocked(w, n).length === 40 && stocked(w, n).every(id => w.db.item.id.find(id).def === 'sword'), 'and none of it is for sale at the fence')
+    return 'all but what somebody else took, to the unit, with the fences full; saved on the way'
   },
   keeper() {
     const {w, n} = begun(), keeper = () => one(w, n, 'shopkeeper'); w.until('a shopkeeper', 400, () => !!keeper(), w.books); const key = keeper().key

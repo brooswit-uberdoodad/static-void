@@ -88,4 +88,44 @@ namespace StaticVoid
             return Act.Press;
         }
     }
+
+    /// What this player's next press will wind up, as far as the server's rows
+    /// told so far: the side after the last one's, with the weapon, arc and
+    /// wind-up that side last had. Two weapons, or two fists, each keep a side
+    /// (network/world/index.ts attackHand), so each is told with its own; one
+    /// weapon cuts from both. Only for showing a press at once: the server's
+    /// row corrects it.
+    public sealed class StaticVoidNextCut
+    {
+        struct Cut { public string weapon; public float arc, windup; }
+        Cut rightToLeft, leftToRight, last = new Cut { arc = 90, windup = .2f };
+
+        public bool RightToLeft { get; private set; } = true;
+        Cut Next
+        {
+            get { var side = RightToLeft ? rightToLeft : leftToRight; return string.IsNullOrEmpty(side.weapon) ? last : side; }
+        }
+        /// "" until the server has named one.
+        public string Weapon => Next.weapon ?? "";
+        public float Arc => Next.arc;
+        public float WindupSeconds => Next.windup;
+
+        /// One of this player's own attack rows. A side that has another weapon
+        /// than it had means other hands: what the other side had is forgotten.
+        public void Saw(string side, string weapon, float arc, float windupSeconds)
+        {
+            var cut = new Cut { weapon = string.IsNullOrEmpty(weapon) ? last.weapon : weapon,
+                arc = arc > 0 ? arc : last.arc, windup = windupSeconds > 0 ? windupSeconds : last.windup };
+            bool fromRight = side != "lr";
+            var had = fromRight ? rightToLeft : leftToRight;
+            bool changed = !string.IsNullOrEmpty(had.weapon) && had.weapon != cut.weapon;
+            if (fromRight) rightToLeft = cut; else leftToRight = cut;
+            if (changed) { if (fromRight) leftToRight = default(Cut); else rightToLeft = default(Cut); }
+            last = cut;
+            RightToLeft = !fromRight;
+        }
+
+        /// The cut Saw told of last was called off before it landed: it is still that side's turn.
+        public void Dropped() => RightToLeft = !RightToLeft;
+    }
 }

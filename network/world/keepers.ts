@@ -9,6 +9,7 @@ import {spot} from './character';
 import {FETCHED, fetches, homeward, type Lying} from './errands';
 import {fenceOf, piecesOf, shelve} from './holdings';
 import {trades, type JobRole} from './jobs';
+import {type Price, type Resource} from './ledger';
 
 type Folk = NonNullable<ReturnType<Context['db']['folk']['key']['find']>>;
 interface Node {x: number; z: number; y: number}
@@ -34,11 +35,16 @@ export interface Lent<M extends Mind> {
   fetch(m: M, to: Lying, done: (n: Node) => boolean): Way;
   bring(m: M, to: Node & {work: number}): Way;
   goods(ctx: Context, roomId: string): Lying[];
+  /** What an item is so many units of, if it is (items.ts resource). */
+  rawOf(def: string): Resource | undefined;
+  /** So much into a town's stores; false if there is no room for it. */
+  store(ctx: Context, town: string, load: Price): boolean;
   reaches(scene: Scene, c: Actor, from: Node, item: Lying): boolean;
   perform(ctx: Context, c: Actor, action: {act: 'take', item: bigint}, scene: Scene): unknown;
   characterOf(ctx: Context, key: string): Actor | undefined;
 }
 const BESIDE = 1.5;            // cells round an anvil where what lies waits for whoever it was made for
+const AT_ONCE = 100000;         // units, the most one price is of (ledger.ts noPrice)
 const npc = (key: string) => 'npc:' + key;
 const off = (a: {x: number, z: number}, b: {x: number, z: number}) => Math.max(Math.abs(a.x - b.x), Math.abs(a.z - b.z));
 
@@ -46,13 +52,24 @@ export function keepers<M extends Mind>(h: Lent<M>) {
   /** What one of them has picked up and not brought home. */
   const finds = (ctx: Context, key: string) => piecesOf(ctx, npc(key)).filter(i => i.slot.startsWith('pack:'));
 
-  /** Home with what they have, to where the town's fences have it from then on. */
+  /** So many units of something into the stores, where any load goes. Every one of them is either there or still in their hands. */
+  function store(ctx: Context, town: string, id: bigint, what: Resource) {
+    const row = ctx.db.stack.id.find(id);
+    let left = row?.amount ?? 0;
+    for (let n = Math.min(left, AT_ONCE); n && h.store(ctx, town, {[what]: n}); n = Math.min(left, AT_ONCE)) left -= n;
+    if (row && left) { if (left < row.amount) ctx.db.stack.id.update({...row, amount: left}); return; }
+    ctx.db.item.id.delete(id); ctx.db.stack.id.delete(id); ctx.db.issued.id.delete(id);
+  }
+  /** Home with what they have, to where the town's fences have it from then on, or the town has it in its stores. */
   function bring(m: M, mine: ReturnType<typeof finds>, at: Node): boolean {
     const {ctx, now} = m.t, desk = h.deskOf(m);
     // On it or on a cell beside it, wherever on that they stopped.
     if (off(at, desk) < 1.5 && Math.abs(at.y - desk.y) < 1) {
       // Found, and so nobody's any more who was sent out with it.
-      for (const i of mine) { ctx.db.issued.id.delete(i.id); shelve(ctx, i.id, fenceOf(m.town.key)); }
+      for (const i of mine) {
+        const raw = h.rawOf(i.def);
+        if (raw) store(ctx, m.town.key, i.id, raw); else { ctx.db.issued.id.delete(i.id); shelve(ctx, i.id, fenceOf(m.town.key)); }
+      }
       m.save({job: '', at: '', tries: 0, legAt: now});
       return true;
     }
@@ -61,19 +78,19 @@ export function keepers<M extends Mind>(h: Lent<M>) {
     if (way === 'later') m.save();
     return way !== 'none';
   }
-  /** Over to what lies in the town or by an outpost of it and somebody would pay for, take it up, and home
+  /** Over to what lies in the town or by an outpost of it and somebody would pay for, or its stores have a use for, take it up, and home
    * with it to where they have their job. False with nothing to fetch and nothing to bring. */
   function errand(m: M): boolean {
     const {t, town} = m, {ctx, scene} = t, mine = finds(ctx, m.f.key);
     if (m.f.job !== 'loot' && !mine.length && !h.looks(m)) return false;
     const me = h.characterOf(ctx, m.c.key)!, b = me.body!, at = {x: b.x, z: b.z, y: b.y}, near = h.inside(m), anvils = h.anvilsOf(m);
-    const about = h.goods(ctx, t.roomId).filter(l => near(l.x, l.z) && !anvils.some(a => off(l, a) <= BESIDE));
+    const about = h.goods(ctx, t.roomId).filter(l => near(l.x, l.z) && (l.raw || !anvils.some(a => off(l, a) <= BESIDE)));
     const all = t.folk.filter(o => o.town === town.key).flatMap(o => ctx.db.folk.key.find(o.key) ?? []).filter(o => h.roleOf(m, o) === m.unit.role);
     const seekers = all.flatMap(f => {
       const p = f.key === m.f.key ? me : t.people.find(p => p.key === npc(f.key)), on = h.after(f);
       return p ? [{key: f.key, ...spot(p), on, shun: about.filter(l => h.shuns(m, f, l.id)).map(l => l.id)}] : [];
     });
-    const room = FETCHED - piecesOf(ctx, fenceOf(town.key)).length - all.reduce((n, o) => n + finds(ctx, o.key).length, 0);
+    const room = FETCHED - piecesOf(ctx, fenceOf(town.key)).length - all.reduce((n, o) => n + finds(ctx, o.key).filter(i => !h.rawOf(i.def)).length, 0);
     const to = fetches(seekers, about, room).get(m.f.key);
     if (homeward(mine.length, to)) return bring(m, mine, at);
     if (!to) { if (m.f.job === 'loot') m.save({job: '', at: ''}); return false; }
