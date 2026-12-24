@@ -54,7 +54,7 @@ import {keepers} from './keepers';
 import {BY, CLOSE, THREAT, beside, wardOf, type Ward} from './escorts';
 import {ROLES, escorts, fights, holds, inArms, marches, offeredAt, patrols, placesAt, smithed, nearest as closest, openings, posting, raises, shy, trades, unpaid, type Hiring, type Job} from './jobs';
 import {RESOURCES, covers, least, less, most as greatest, noPrice, parts, plus, stock, total, type Price, type Resource, type Stock} from './ledger';
-import {forItem, idle, lacksOf, nextWare, stuffShort, takes, type Lack} from './making';
+import {forItem, idle, lacksOf, nextWare, stuffShort, takes, withParts, type Lack} from './making';
 import {furnished} from './mason';
 import {outlooks, packBlocks, refit, unpackBlocks, workReach, Fabric, SECTION} from './masonry';
 import {Support, type Piece} from './support';
@@ -1489,7 +1489,7 @@ export function townsfolk(h: Hooks) {
       for (const what of RESOURCES) needs[what] += wants[what];
       tell(ctx, town, plus(needs, chest(ctx, town)), needs);
     }
-    town = smelt(t, town, works, needs, kept);
+    town = smelt(t, town, works, folk ? plus(needs, shopOf(t, town)) : needs, kept);
     const owned = ownedBy(ctx, town), over = least(less(owned.town, needs), less(chest(ctx, town), owned.war));
     if (total(over)) town = own(ctx, town, {town: less(owned.town, over), war: plus(owned.war, over)});
     // Somebody new, where there is food for them and a place to learn it. The hands a town
@@ -2378,7 +2378,7 @@ export function townsfolk(h: Hooks) {
   const CRAFT = 'craft', DAY = 86_400n * SECOND;
   /** wants: what its workers fetch for that. first: as much of it as somebody waits for. next: what the first piece that somebody can't do
    * without takes, if nobody is at it. */
-  interface Makes {lacks: Lack[]; wants: Stock; first: Stock; next?: Price}
+  interface Makes {lacks: Lack[]; wants: Stock; first: Stock; next?: Price; shop?: Stock}
   const craftsOf = (ctx: Context, town: Town): Craft[] => Number(ctx.db.craft.count()) ? [...ctx.db.craft.iter()].filter(r => r.town === town.key) : [];
   const recipesAt = (w: Work): Recipe[] => inUse(w) && towns!.buildings[w.name]?.recipes || [];
   const waresAt = (w: Work): Ware[] => inUse(w) && towns!.buildings[w.name]?.wares || [];
@@ -2389,6 +2389,37 @@ export function townsfolk(h: Hooks) {
     const {town: has, war} = ownedBy(ctx, town);
     return idle(from, has, war, what => ctx.db.townNeed.key.find(stockKey(town.key, what)) ?? undefined);
   };
+  /** For each building with too few of its wares and none being made: which it makes next, of those it can. */
+  function waresNext(t: Turn, town: Town, can: (r: Ware) => boolean): {w: Work, next: Ware}[] {
+    const {ctx} = t, crafts = craftsOf(ctx, town), at = worksIn(t, town).filter(w => waresAt(w).length && !crafts.some(r => r.work === w.key && wareOf(ctx, r)));
+    if (!at.length) return [];
+    const day = Number(t.now / DAY), store = piecesOf(ctx, stockOf(town.key));
+    return at.flatMap(w => {
+      const wares = waresAt(w), known = new Set(wares.flatMap(r => Object.keys(r.items!)));
+      const next = nextWare(wares, store.filter(i => i.slot === w.key && known.has(i.def)).map(i => i.def), w.key, day, can, towns!.buildings[w.name].shelf);
+      return next ? [{w, next}] : [];
+    });
+  }
+  /** What a town is short of for the next ware of each of its shops, over all it has a use for itself: 0 for what it has enough of.
+   * What can be made out of something else counts with that. A ware out of what there is no way for it to get asks for nothing. */
+  function shopOf(t: Turn, town: Town): Stock {
+    const made = makesOf(t, town);
+    if (made.shop) return made.shop;
+    made.shop = stock();
+    const {ctx} = t, works = worksIn(t, town);
+    if (!works.some(w => waresAt(w).length)) return made.shop;
+    const here = t.here.find(o => o.index === town.index)!, has = ownedBy(ctx, ctx.db.town.key.find(town.key)!), crafts = craftsOf(ctx, town);
+    const makers = works.filter(w => inUse(w) && towns!.buildings[w.name]?.makes), turns = [...works.flatMap(recipesAt).filter(r => r.to), ...makers.map(w => towns!.buildings[w.name].makes!)];
+    const said = (what: Resource) => ctx.db.townNeed.key.find(stockKey(town.key, what)), dug = (what: Resource) => here.deposits.some(d => towns!.deposits![d.kind].resource === what);
+    const got = (what: Resource, less: Resource[] = []): boolean => !!said(what) && (what === 'gold' || what === 'wood' || what === 'food' || dug(what) ||
+      turns.some(r => r.to![what] && parts(r.from).every(([from]) => from !== what && !less.includes(from) && got(from, [...less, what]))));
+    const coming = makers.reduce((sum, w) => plus(sum, ctx.db.training.key.find(w.key + MAKE) ? towns!.buildings[w.name].makes!.to : {}), crafts.reduce((sum, r) => plus(sum, recipeOf(ctx, r)?.to ?? {}), stock()));
+    const short = (what: Resource, n: number) => { const own = said(what); return own ? Math.max(own.keep, own.need - has.war[what]) + n - has.town[what] - coming[what] : 0; };
+    const next = waresNext(t, town, r => parts(r.from).every(([what, n]) => got(what) || canSpare(ctx, town, {[what]: n}))).reduce((sum, o) => plus(sum, o.next.from), stock());
+    const all = withParts(next, turns, short);
+    for (const what of RESOURCES) if (all[what]) made.shop[what] = Math.max(0, short(what, all[what]));
+    return made.shop;
+  }
   /** The places of a building to work at, with the key of each. */
   const benchesOf = (ctx: Context, work: string): (Spot & {key: string})[] => {
     const n = new Map<string, number>();
@@ -2407,7 +2438,7 @@ export function townsfolk(h: Hooks) {
         if (!r) continue;
         for (const [item, n] of Object.entries(r.items ?? {})) making[item] = (making[item] ?? 0) + n;
         coming = plus(coming, r.to ?? {});
-        if (!c.paid && !wareOf(ctx, c)) owes = plus(owes, r.from); // nobody fetches anything for those
+        if (!c.paid && !wareOf(ctx, c)) owes = plus(owes, r.from); // what those take comes last (shopOf)
       }
       // All shelves at one look through what the town has.
       const store = stockOf(town.key), aside = new Set(t.folk.filter(f => f.town === town.key).map(f => asideFor(f.key))), held = new Map<string, number>(), put = new Map<string, number>();
@@ -2492,20 +2523,9 @@ export function townsfolk(h: Hooks) {
       const w = works.find(w => w.key === r.work), at = w && benchesOf(ctx, r.work).find(b => b.key === r.key);
       if (w && at && free(w, at) && begin(w, at, r.recipe)) return true;
     }
-    if (what === 'wares') {
-      const day = Number(t.now / DAY), store = piecesOf(ctx, stockOf(town.key));
-      for (const w of works) {
-        const wares = waresAt(w);
-        if (!wares.length || crafts.some(r => r.work === w.key && wareOf(ctx, r))) continue;
-        const known = new Set(wares.flatMap(r => Object.keys(r.items!))), there = store.filter(i => i.slot === w.key && known.has(i.def));
-        const next = nextWare(wares, there.map(i => i.def), w.key, day, r => pays(r) && canSpare(ctx, row, r.from), towns!.buildings[w.name].shelf);
-        if (!next) continue;
-        for (const at of benchesOf(ctx, w.key)) if (next.station.includes(at.name) && !crafts.some(r => r.key === at.key) && free(w, at) && begin(w, at, next.name)) return true;
-      }
-      return false;
-    }
-    const {lacks, wants} = makesOf(t, town), all = works.flatMap(w => recipesAt(w).map(recipe => ({w, recipe}))).sort((a, b) => a.recipe.seconds - b.recipe.seconds || far(doorOf(here, a.w.index), c) - far(doorOf(here, b.w.index), c));
-    const making = crafts.reduce((sum, r) => plus(sum, recipeOf(ctx, r)?.to ?? {}), plus(has.town, has.war));
+    if (what === 'wares') for (const {w, next} of waresNext(t, town, r => pays(r) && canSpare(ctx, row, r.from)))
+      for (const at of benchesOf(ctx, w.key)) if (next.station.includes(at.name) && !crafts.some(r => r.key === at.key) && free(w, at) && begin(w, at, next.name)) return true;
+    const all = works.flatMap(w => recipesAt(w).map(recipe => ({w, recipe}))).sort((a, b) => a.recipe.seconds - b.recipe.seconds || far(doorOf(here, a.w.index), c) - far(doorOf(here, b.w.index), c));
     let tried = 0;
     const one = (those: typeof all): boolean => {
       for (const {w, recipe} of those) for (const kind of recipe.station) for (const at of benchesOf(ctx, w.key)) {
@@ -2515,17 +2535,22 @@ export function townsfolk(h: Hooks) {
       }
       return false;
     };
+    // What a ware takes that the town has too little of, if that is made here too.
+    if (what === 'wares') { const shop = shopOf(t, town); return one(all.filter(({recipe}) => parts(recipe.to ?? {}).some(([what]) => shop[what]) && pays(recipe) && canSpare(ctx, row, recipe.from))); }
+    const {lacks, wants} = makesOf(t, town), making = crafts.reduce((sum, r) => plus(sum, recipeOf(ctx, r)?.to ?? {}), plus(has.town, has.war));
     const stuff = all.filter(o => o.recipe.to && stuffShort(o.recipe, wants, making) && pays(o.recipe));
+    // That comes before any piece, as long as one that is wanting takes some: many wait for it, and there are few places to make it at.
+    const into = new Set(lacks.filter(l => !low || l.low).flatMap(l => all.filter(o => o.recipe.items?.[l.item]).flatMap(o => parts(o.recipe.from).map(([what]) => what))));
+    if (one(stuff.filter(o => parts(o.recipe.to!).some(([what]) => into.has(what))))) return true;
     for (const l of lacks) {
       if (low && !l.low) break;
       const those = all.filter(o => o.recipe.items?.[l.item]);
       if (!those.length) continue;
       const {from} = those[0].recipe;
       if (pays(those[0].recipe)) { if (one(those)) return true; continue; }
-      // What it waits for may be made here too. While it is, what there is of that is for this, or a cheaper piece would have it every time.
-      const waits = parts(from).filter(([what, n]) => has.town[what] - keep[what] < n), helps = (o: Recipe) => waits.some(([what]) => o.to?.[what]);
-      if (one(stuff.filter(o => helps(o.recipe)))) return true;
-      for (const [what, n] of waits) if (crafts.some(r => recipeOf(ctx, r)?.to?.[what])) keep = plus(keep, {[what]: n});
+      // While what it waits for is being made here, what there is of that is for this, or a cheaper piece would have it every time.
+      for (const [what, n] of parts(from)) if (has.town[what] - keep[what] < n)
+        if (crafts.some(r => recipeOf(ctx, r)?.to?.[what])) keep = plus(keep, {[what]: n});
     }
     return !low && one(stuff);
   }
@@ -3629,7 +3654,20 @@ export function townsfolk(h: Hooks) {
       if (go(deposits(what).slice(0, 6))) return;
     }
     // Nothing it needs is short: something for its shops then.
-    if (def.folk && !post && digs >= 1 && cuts >= 1 && setTo(m, 'wares', claims, places, home, miss)) return;
+    // While they still put by for war, one of them sees to that.
+    const shop = def.folk && !post ? shopOf(t, town) : stock();
+    const tending = () => craftsOf(ctx, town).filter(r => r.who && r.who !== f.key && wareOf(ctx, r)).length + OTHERS.reduce((n, what) => n + (shop[what] ? fetched(what).at : 0), 0);
+    if (def.folk && !post && (digs >= 1 && cuts >= 1 || has.town.gold >= needs.gold && has.town.wood >= needs.wood && !tending())) {
+      if (setTo(m, 'wares', claims, places, home, miss)) return;
+      // What those take that there is none of to spare, and that isn't made here.
+      if (carrying < def.load) for (const what of OTHERS) if (shop[what]) {
+        const {at, carried} = fetched(what);
+        if (shop[what] <= carried + (load[what] ?? 0) + at * def.load) continue;
+        if (OTHERS.some(o => o !== what && load[o])) { if (home()) return; continue; }
+        if (go(deposits(what).slice(0, 6))) return;
+      }
+      if (OTHERS.some(what => shop[what] && load[what]) && home()) return;
+    }
     // Through a gate on the way to one of them they go on with that.
     // Who works at an outpost digs only where that is the nearest place to bring it.
     const pit = here.site.mine, about = post && storesOf(ctx, town, here, {gold: 1}).sort((p, q) => Math.hypot(p.x - pit.x, p.z - pit.z) - Math.hypot(q.x - pit.x, q.z - pit.z))[0].work === hallAt(post.n);

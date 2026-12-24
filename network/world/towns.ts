@@ -78,7 +78,7 @@ export interface TownBuilding {
   recipes?: Recipe[];
   /** With them as well: what its shop deals in besides, one piece of something at a time that nobody of theirs wears, each kept up to a
    * `target` of its own. However many kinds there are, a town makes no more of them a day than its shelf has room for, one at a time, once
-   * it has nothing better to do and only out of what it has no other use for (making.ts). */
+   * it has nothing better to do and only out of what it has no other use for. What they take that it has none of its workers get, last of all (making.ts). */
   wares?: Ware[];
   shelf?: number;        // how many pieces of all its wares may lie there (default making.ts SHELF)
   /** In a town with townsfolk: units trained at some other building whose job is to be had here as well, and how many may

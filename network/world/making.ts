@@ -13,6 +13,7 @@
 //           game may have hundreds of them, and a shop has room for a few: another choice
 //           for each building and each day, always the same one, so there is nothing to
 //           keep of it. A list its shelf has room for whole is all made every day
+//   nextWare  which of those a building makes next
 //
 // Pure: no tables. townsfolk.ts asks this, and its workers do the making.
 import {shortOf, type Count, type Recipe, type Shelf, type Ware} from './goods';
@@ -36,9 +37,8 @@ export function lacksOf(shelves: readonly (Shelf & {item: string})[], making: Co
   }).sort((a, b) => Number(b.low) - Number(a.low) || a.full - b.full || first(a.item) - first(b.item) || (a.item < b.item ? -1 : 1));
 }
 
-/** The recipe a town goes by for an item, or for a resource: the first there is. */
+/** The recipe a town goes by for an item: the first there is. */
 export const forItem = (recipes: readonly Recipe[], item: string): Recipe | undefined => recipes.find(r => r.items?.[item]);
-const forStuff = (recipes: readonly Recipe[], what: Resource): Recipe | undefined => recipes.find(r => r.to?.[what]);
 
 /** How much of each resource a town wants to have for what it lacks. has: what it has and what is being made of it. ahead: so much of each at
  * most, unless one piece alone takes more. recipes: those of the buildings that stand. */
@@ -51,13 +51,19 @@ export function takes(lacks: readonly Lack[], recipes: readonly Recipe[], has: S
     one = greatest(one, r.from);
   }
   const some = (of: Stock): Stock => stock(Object.fromEntries(parts(of).map(([what, n]) => [what, Math.min(n, Math.max(ahead, one[what]))])));
-  const made = [...new Set(recipes.flatMap(r => parts(r.to ?? {}).map(([what]) => what)))];
-  const base = made.reduce((sum, what) => plus(sum, {[what]: Math.max(0, ...recipes.map(r => r.to?.[what] ? r.keep ?? 0 : 0))}), some(all));
+  const base = madeOf(recipes).reduce((sum, what) => plus(sum, {[what]: Math.max(0, ...recipes.map(r => r.to?.[what] ? r.keep ?? 0 : 0))}), some(all));
+  return withParts(base, recipes, (what, n) => n - has[what]);
+}
+type Turning = Pick<Recipe, 'from' | 'to'>;
+const madeOf = (recipes: readonly Turning[]): Resource[] => [...new Set(recipes.flatMap(r => parts(r.to ?? {}).map(([what]) => what)))];
+/** What a town wants, with what goes into what of it that has to be made first. short: how much it is short of something, to have n of it. */
+export function withParts(base: Stock, recipes: readonly Turning[], short: (what: Resource, n: number) => number): Stock {
+  const made = madeOf(recipes);
   // Once for each of them, so that what is made from what is made counts all the way back.
   let want = base;
   for (let i = 0; i < made.length; i++) want = made.reduce((sum, what) => {
-    const r = forStuff(recipes, what)!;
-    return plus(sum, r.from, Math.ceil(Math.max(0, want[what] - has[what]) / r.to![what]!));
+    const r = recipes.find(r => r.to?.[what])!;
+    return want[what] ? plus(sum, r.from, Math.ceil(Math.max(0, short(what, want[what])) / r.to![what]!)) : sum;
   }, base);
   return want;
 }

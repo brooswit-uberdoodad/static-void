@@ -18,8 +18,8 @@ const change = (pack, tiles) => {
   t.buildings.hall.wares = charms; t.buildings.hall.shelf = 6
   t.tilesets.town.tiles.find(o => o.room === 'council').stations[2].kind = 'counter'
   for (const town of t.towns) town.units.push({creature: town.name + '-keeper', role: 'shopkeeper', at: 'hall', cost: {gold: 40}, seconds: 5, equipment: '', health: 3, places: 1, station: ['counter'], pace: 0.8})
-  // Nothing they build or wear takes fiber: these are never made, and nobody goes to fetch any for them.
-  t.buildings.farm.wares = [ware('rope', {fiber: 5}, 'bench')]
+  // There is no smelter, so no way to get metal: these are never made. And nobody fetches fiber, which nothing takes.
+  t.buildings.farm.wares = [ware('rope', {metal: 5}, 'bench')]
 }
 const ruled = source => source.replace("  bow: {hand:'two', equipment:'bow'},", "  bow: {hand:'two', equipment:'bow'},\n" + [...charms, {name: 'rope'}].map(o => `  '${o.name}': {slots:['chest']},\n`).join(''))
 const stage = homes({coast: true, gather: true, stations: true, change, ruled}); stage.check(stage.towns)
@@ -87,7 +87,7 @@ const look = () => {
     if (c.paid) had.set(c.key + c.recipe, 1); else had.delete(c.key + c.recipe)
     if (c.town === KEY) assert.equal(db.folk.key.find(c.who || '')?.unit ?? T + '-worker', T + '-worker')
   }
-  assert.ok(![...db.item.iter()].some(i => i.def === 'rope'), 'out of nothing'); assert.equal(w.stores(T).fiber, 0, 'nobody fetches anything for a shop')
+  assert.ok(![...db.item.iter()].some(i => i.def === 'rope'), 'out of nothing'); assert.equal(w.stores(T).fiber, 0, 'nobody fetches what nothing takes')
   assert.ok(![...db.burden.iter()].some(b => b.resource === 'fiber'))
 }
 const full = () => shelf().filter(charm).length === 6

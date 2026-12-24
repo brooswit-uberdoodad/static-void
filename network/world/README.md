@@ -2492,7 +2492,8 @@ Workers make it (`making.ts` has the rules, `townsfolk.ts` who does it):
   whole price from the stores with the first stroke there, and is at it for its `seconds`.
   `craft` has a row for each place somebody is at, or began at and left.
 - First comes what a building has less of than its own places need, and what is wanting for
-  that and made here too (fiber into cloth). Then the usual work, and then what is made for
+  that and made here too (fiber into cloth), that before single pieces. They go for the fiber or
+  gems of the first of those before the town is all built. Then the usual work, and then what is made for
   the shelf, and any cloth, up to their targets. Half of the workers at most make things.
 - Whoever stops half way, dies or is called away, leaves it as far as it was. The next goes on with it,
   for the one price, also after a new version or once a ruined building is in use again.
@@ -2503,10 +2504,20 @@ Workers make it (`making.ts` has the rules, `townsfolk.ts` who does it):
   fiber and dig; a job whose gear nobody has made waits.
 
 `wares` of a building are as `recipes` are, up to 512, for its shop alone: things the town
-itself has no use for. Each day (UTC) twelve of them have their turn there, the same for everybody.
-When there is nothing else to make, a worker makes one, out of what the town
-has over and would sell anyhow. There is one at a time in a building, never two of a
-kind, and none while three are on its shelf. Nobody fetches anything for them.
+itself has no use for. They are no part of a kit, and of nobody's floor or target.
+
+- Each has a `target` of its own, how many of it the shop is to have (1 to 8). It has nothing for
+  sale that isn't there, piece by piece.
+- `shelf` is how many pieces of all of them the building has room for (24, at most 64). A list whose
+  targets add up to more than that takes turns: each day (UTC) as many kinds as there is room for,
+  the same for everybody. What is left from another day stays for sale, and takes up room.
+- A building makes one at a time, of the kind it has the smallest part of its target of.
+- They come last: after building, mending, what people wear and what the shelves are to have of
+  that. They only take what the town has over and would sell anyhow.
+- What the next one of a building takes and the town has none of to spare, workers go and
+  get from the deposits, or make first (cloth), also last of all. While the town puts by for war,
+  one worker at a time sees to all of this. One that takes something there is no
+  way to get asks for nothing, and the others are made without it.
 
 Somebody goes from one job to another the way anybody takes up a first one, and stays who
 they are: same key, same work, same name.
