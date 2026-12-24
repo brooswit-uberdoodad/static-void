@@ -64,7 +64,7 @@ namespace StaticVoid
         public void ApplyTowns(StaticVoidTownsFrame frame)
         {
             if (frame == null) return;
-            if (town == null) town = new TownBlocks(TownSpan);
+            if (town == null) town = new TownBlocks(TownSpan, id => definitions.TryGetValue(id, out var d) && d.capRgb != 0);
             var added = new List<TownBlocks.Work>();
             var removed = new List<TownBlocks.Work>();
             var changes = new List<TownBlocks.Change>();
