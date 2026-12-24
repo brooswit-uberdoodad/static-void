@@ -83,7 +83,7 @@ function play(room) {
   const took = seconds(w)
   for (const n of names) {
     const [o] = rowsOf(w, n), roles = postedAt(w, n, 0).map(f => w.unit(n, f.unit).role).sort()
-    assert.deepEqual(roles, ['militia', 'worker']); assert.ok(postedAt(w, n, 0).every(f => w.ledger.fees.get(f.key) === 1), 'who learnt their job for its price')
+    assert.deepEqual(roles, ['militia', 'worker']); assert.ok(postedAt(w, n, 0).every(f => w.ledger.fees.get(f.key + ' ' + f.unit) === 1), 'who learnt their job for its price')
     assert.ok(!workOf(w, n, hallAt(0)).missing)
     assert.ok(w.works(n).every(k => outpostAt(k.index) === undefined || k.index === hallAt(outpostAt(k.index))), 'and no road, with nothing else to go up there')
   }

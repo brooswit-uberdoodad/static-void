@@ -496,6 +496,16 @@ function draft(set: MasonSet, plan: StructurePlan, seed: number, shapeOf: ShapeO
   }
 }
 
+/** The kinds of place there are sure to be in a building of this plan, by the name of its room or opening, in the order its
+ * tile has them. What an opening leads into is any tile that can have it in its side, so only what each of those has counts. */
+export function furnished(set: MasonSet, plan: Pick<StructurePlan, 'levels' | 'openings'>): {name: string, kinds: string[]}[] {
+  const kindsOf = (t: MasonTile) => (t.stations ?? []).map(a => a.kind), on = (l: Level) => set.tiles.filter(t => l.groups.includes(t.group));
+  return [...plan.openings.map(o => {
+    const could = on(plan.levels[o.level]).filter(t => !t.room && t.sockets.some(s => s.split('|').includes(o.socket))).map(kindsOf);
+    return {name: o.name, kinds: could.length ? could[0].filter((k, i) => could.every(c => c.filter(o => o === k).length > could[0].slice(0, i).filter(o => o === k).length)) : []};
+  }), ...plan.levels.flatMap(l => (l.rooms ?? []).flatMap(name => on(l).filter(t => t.room === name).map(t => ({name, kinds: kindsOf(t)}))))];
+}
+
 /** Those of these places that somebody who comes in there can walk to. */
 export function walkable(g: Ground, from: Node, places: Spot[], inside: (x: number, z: number) => boolean): Spot[] {
   const got = new Map<string, number[]>();

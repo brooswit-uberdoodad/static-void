@@ -56,7 +56,7 @@ const mostOf = (of: readonly Count[]): Count => {
   for (const c of of) for (const [item, n] of Object.entries(c)) out[item] = Math.max(out[item] ?? 0, n);
   return out;
 };
-/** The places of one kind in a building that stands: how many, and every set somebody who learns a job there might need. */
+/** The places of one kind in a building that stands: how many, and the set of each job somebody may learn there. */
 export interface Offer {points: number; sets: readonly Loadout[]}
 /** The floor of a building: what fits out everybody who could be at one of these points at once, whichever set they need. */
 export function floorOf(offers: readonly Offer[]): Count {

@@ -104,7 +104,10 @@ if (!only || only === 'trouble') {
 if (!only || only === 'saved') {
   const old = homes({metal: 400, change: ahead}), next = homes({metal: 400, stations: true, change: ahead})
   // Everything one cell on: the same rooms, furnished anew.
-  const moved = homes({metal: 400, stations: true, change: p => { ahead(p); for (const o of p.towns.tilesets.town.tiles) if (o.room === 'council') o.stations = o.stations.slice(0, 2) }})
+  const moved = homes({metal: 400, stations: true, change: p => { ahead(p); for (const o of p.towns.tilesets.town.tiles) { if (o.room === 'council') o.stations = o.stations.slice(0, 1); if (o.name === 'entrance') o.stations = [{kind: 'counter', x: 1, z: 3}] } }})
+  // A place by the door counts as one in a room does, where whatever a door may lead into has it.
+  const sells = ({towns}) => ({...towns, towns: towns.towns.map(o => ({...o, units: o.units.map(u => /militia$/.test(u.creature) ? {...u, station: ['counter']} : u)}))})
+  moved.check(sells(moved)); assert.throws(() => next.check(sells(next)), /has no station of its kinds/)
   const w = old.open('alpha'), n = w.sites[0].name
   w.until('a town with people at work', 900, () => w.works(n, 'barracks')[0]?.finished && w.people(n, 'militia').length >= 2 && w.people(n, 'worker').length >= 4, w.books)
   const state = x => JSON.stringify([[...x.db.townPlan.iter()].map(p => [p.key, p.blocks, p.full]).sort(), [...x.db.townWork.iter()].map(k => [k.key, k.total]).sort()])
@@ -126,6 +129,7 @@ if (!only || only === 'saved') {
   // And its rooms are arranged anew.
   const u = moved.open('alpha', {from: v}), hall = u.works(n, 'hall')[0].key, many = placesOf(u, hall).length, by = () => JSON.parse(u.db.townPlan.key.find(hall).spots).at(-1).name, first = by()
   u.until('the hall as it is now', 60, () => by() !== first, watcher(u, moved.towns).look)
+  assert.equal(placesOf(u, hall).filter(s => s.name.endsWith('counter')).length, 1, 'and somewhere to sell, by the door of a hall that has stood all along')
   assert.ok(placesOf(u, hall).length < many && u.db.townPlan.key.find(hall).blocks === w.db.townPlan.key.find(hall).blocks)
   notes.push('saved: ' + many + ' places in an old hall, ' + placesOf(u, hall).length + ' as arranged later')
 }

@@ -2479,11 +2479,31 @@ For whoever deals with a town, in the same reducer as their own side of it:
 a job takes, how many sets each building has to have by (one for each of its places a job
 is learnt at) and how many are made for it (half as many again, rounded up). Two buildings
 with a place each keep one set and make two each. Somebody is fitted out from the shelf of
-the building they learn at, and else with what no other building needs (`people.fitting`). A piece is one row of `item` from the
+the building they learn at, and else with what no other building needs (`people.fitting`). Whoever
+began with less comes by the rest at home, but gives up nothing they picked up themselves for a piece
+worth no more (`worth`, the measure for gear off the ground); a new job is learnt with its own set. A piece is one row of `item` from the
 day it is made, and only its owner changes: `stock:TOWN`, `aside:KEY` for whoever is on
 the way to a job, or `fence:TOWN`. `steps.ts` says who may go from one job to another
-(`from`, `least`, `cooldown`, `master`). Packs may have all of this and it is checked, but
-**nobody makes gear or is promoted yet**: that comes with the scheduler.
+(`from`, `least`, `cooldown`, `master`). **Nobody makes gear yet**: packs may have recipes and
+they are checked, and pieces that are there are used.
+
+Somebody goes from one job to another the way anybody takes up a first one, and stays who
+they are: same key, same work, same name.
+
+- The town picks who: they have the job it is taken `from`, are at home and well with their
+  hands empty, and have never gone further at a building of that name (`career`). A town
+  keeps the workers it cannot do without, and somebody to hold it.
+- As they set out a place there, a whole set from that building's shelf and the price are
+  put by for them. They have their old job until they are at the place and have learnt the
+  new one, then the old one is somebody else's to take. What they wore goes back on a shelf,
+  or is gone if it was only what they came with.
+- The building then rests for the job's `cooldown` (`facility`, over a restart as well).
+- Killed on the way, or with the building gone, everything is back where it was.
+- Whoever comes to learn may have the place of somebody in arms who only keeps it between
+  watches. Such a one gets the next that is free.
+- A piece goes on the shelf of the building that has least of what it has to have by. Only
+  the first set of a job's `kit` is kept by; the others will do if they are there.
+- A town's outposts have their own shelf and floor, for the jobs they offer.
 
 `jobs.ts` says who does what. A building offers a job, and the world pack says so on
 the units of a town:
