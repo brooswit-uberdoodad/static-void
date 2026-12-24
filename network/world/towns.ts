@@ -72,7 +72,7 @@ export interface TownBuilding {
   grows?: {each: number, again: number, room?: string};
   needs?: string[];      // buildings that must stand before it is begun
   takes?: Resource[];    // loads that may be brought here as well as to the hall; it stands by the gate they come in at
-  holds?: number;        // with `stores` (TownsDef): how many goods there is room for here, of all kinds together, 0 for none. Default: what `stores` says
+  holds?: number;        // with `stores` (TownsDef): how many goods there is room for here, of all kinds together, 0 for none. Default: what `stores` says. Not in a home (isHome)
   storehouse?: boolean;  // with `stores` as well: loads are brought here before any other building, also when it is somewhat further off
   makes?: Making;        // in a town with them: what is smelted here, a batch at a time while the town wants for it
   forges?: Forging[];    // gear made here for soldiers who have worse, whichever most of them would take, the first of those that tie
@@ -243,7 +243,7 @@ export interface TownsDef {
    * building or fence goes where there is room for them and the way there. */
   natural?: {seeds: number[], first?: string[]};
   /** With folk: every building a town has takes in what is brought home, and not only its hall and those that say what they `take` (which still
-   * take nothing else). Each has room for so many goods of all kinds together (`each`), or for as many as it `holds`. It takes a load
+   * take nothing else), but for people's homes (isHome). Each has room for so many goods of all kinds together (`each`), or for as many as it `holds`. It takes a load
    * whole or not at all, and what it has it keeps, however much that is. The hall takes whatever comes, so that none is ever turned away.
    * detour: how many cells further than to the nearest building they go to one that is a `storehouse` (default 16).
    * Without it there is no telling how much a building holds, and nobody goes anywhere else than before. */
@@ -255,6 +255,21 @@ export interface TownsDef {
    * spares: nobody sets out against a town with fewer soldiers than this. Without it every rival is fair game. */
   raid: {size: number, first: number, for: number, spares?: number};
   towns: TownDef[];
+}
+
+const homes = new WeakMap<TownsDef, Set<string>>();
+/** Whether a building is people's home and nothing else: it has beds, and the town has no business there. No loads come in, nothing
+ * grows, is made or sold, and nobody has a job, learns one or keeps watch. What lies in one belongs to who lives there: it is
+ * no part of what the town has, and nobody brings the town's goods there or takes any out. The hall, an outpost or a farm with
+ * beds is not one, and keeps the town's goods apart from its bedrooms. */
+export function isHome(def: TownsDef, name: string): boolean {
+  let all = homes.get(def);
+  if (!all) {
+    const busy = new Set([def.hall, def.outposts?.building, ...def.towns.flatMap(t => [...t.units, ...t.studies ?? []].map(o => o.at))]);
+    homes.set(def, all = new Set(Object.entries(def.buildings).filter(([name, b]) => !!b.homes && !busy.has(name)
+      && !(b.takes || b.grows || b.makes || b.forges || b.recipes || b.wares || b.jobs || b.watch || b.storehouse)).map(([name]) => name)));
+  }
+  return all.has(name);
 }
 
 /** The front door's column of a structure that says none is the middle one (Work door). */
@@ -484,6 +499,7 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
     if (!u || u.role === 'folk' || u.at === name) fail(name + ' jobs name ' + creature + ', who has no job trained at some other building');
     if (built(u!)) fail(name + ' jobs name ' + creature + ', who rides what the ' + u!.at + ' makes, and is taken on there');
   }
+  for (const [name, b] of Object.entries(buildings)) if (b.holds && isHome(def, name)) fail(name + ' holds goods of the town, and is a home and nothing else');
   if (def.stores !== undefined) {
     const {each, detour = 0} = def.stores ?? {};
     if (!folk) fail('stores take folk');

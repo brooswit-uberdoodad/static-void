@@ -124,7 +124,7 @@ function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall
   const errors = ts.getPreEmitDiagnostics(program)
   assert.equal(errors.length, 0, ts.formatDiagnostics(errors, {getCanonicalFileName: f => f, getCurrentDirectory: () => out, getNewLine: () => '\n'}))
   program.emit()
-  const {SECTION, unpackBlocks} = require(out + '/check/masonry.js'), {blockOf, checkTowns, landOf} = require(out + '/check/towns.js')
+  const {SECTION, unpackBlocks} = require(out + '/check/masonry.js'), {blockOf, checkTowns, isHome, landOf} = require(out + '/check/towns.js')
   const {RESOURCES, plus} = require(out + '/check/ledger.js')
   const objects = new Map(catalog.definitions.map(o => [o.id, o]))
   const shapeOf = id => { const o = objects.get(id); return o?.shape && {shape: o.shape, height: o.height ?? 1, climb: o.climb} }
@@ -177,7 +177,7 @@ function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall
       // What lies in its other buildings, each thing on a row of its own while there is any.
       for (const s of db.workStock.iter()) if (s.town === t.key) {
         assert.ok(db.townWork.key.find(s.work) && s.key === s.work + '/stock/' + s.resource && s.amount >= 0 && s.war >= 0 && s.amount + s.war > 0, 'goods lie in a building of ' + name + ': ' + s.key)
-        has[s.resource] += s.amount + s.war
+        if (!isHome(towns, db.townWork.key.find(s.work).name)) has[s.resource] += s.amount + s.war // what is in somebody's home is theirs
       }
       assert.ok(Math.min(t.gold, t.wood, t.warGold, t.warWood) >= 0, name + ' is never in debt')
       return has
