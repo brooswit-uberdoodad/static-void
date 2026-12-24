@@ -18,7 +18,7 @@
 //           until somebody has placed it (index.ts).
 //
 // Pure and deterministic: same data and seed, same towns.
-import {blueprint, checkMason, checkStructure, furnished, type MasonSet, type Spot, type StructurePlan} from './mason';
+import {blueprint, checkMason, checkStructure, furnished, spanAt, type Blueprint, type MasonSet, type Spot, type StructurePlan} from './mason';
 import {maxScavenge} from './camps';
 import {skillsOf, type Skills} from './skills';
 import {escorts, inArms, isRole, mounted, noJob, offeredAt, trades, type FolkDef, type JobRole} from './jobs';
@@ -28,7 +28,7 @@ import {noSteps, type Step} from './steps';
 import {RESOURCES, isResource, noPrice, parts, plus, stock, total, type Price, type Resource, type Stock} from './ledger';
 import {maxHits} from './masonry';
 import {badReputation, type ReputationDef} from './repute';
-import {maxStrength} from './support';
+import {maxStrength, Support, type Piece} from './support';
 import {type GroundRules} from './grades';
 import {KINDS, noStreets, type StreetRules} from './streets';
 import {noGrowth, noOutposts, type GrowthRules, type OutpostRules} from './outposts';
@@ -1201,6 +1201,23 @@ export function along(tile: number, a: {x: number, z: number}, b: {x: number, z:
   const column = (c: {x: number, z: number}) => { const x = Math.floor(c.x / tile); return strip(c) & 1 ? -x : x; };
   return strip(a) - strip(b) || column(a) - column(b) || a.z - b.z || a.x - b.x;
 }
+/** A stepped-back structure's new walls may sit in a different place than
+ * the lower walls. Do not lay a blueprint workers will never be able to finish.
+ * The planned floor is on ground, or on vertical footing down to ground; for a
+ * cellar the lowest floor is on the excavation's ground instead. */
+export function supportsBlueprint(def: TownsDef, town: number, b: Blueprint, shapeOf: ShapeOf): boolean {
+  const paint = def.towns[town].paint ?? {}, columns = new Map<string, Piece[]>(), all: Piece[] = [];
+  const ground = b.cubes.reduce((y, c) => Math.min(y, c.y), 0);
+  for (const c of b.cubes) {
+    const id = paint[c.id] ?? c.id, {lo, hi, beam} = spanAt(c, shapeOf(id)!), {strength, bears} = blockOf(def, town, id);
+    const p: Piece = {x: c.x, z: c.z, lo, hi, strength, bears, there: true, ...(beam === undefined ? {} : {ways: beam})};
+    const key = c.x + ',' + c.z, list = columns.get(key);
+    if (list) list.push(p); else columns.set(key, [p]);
+    all.push(p);
+  }
+  const support = new Support((x, z) => columns.get(x + ',' + z) ?? [], () => ground);
+  return all.every(p => support.stands(p));
+}
 /** Every block of a work, from the ground up: a course at a time, the floors
  * before what stands on them, and along each course tile by tile. */
 export function raise(def: TownsDef, town: number, work: Work, shapeOf: ShapeOf, excavate = false): Raised | undefined {
@@ -1210,7 +1227,9 @@ export function raise(def: TownsDef, town: number, work: Work, shapeOf: ShapeOf,
   const plan = def.structures[work.structure];
   const openings = work.door === undefined ? plan.openings : plan.openings.map((o, i) => i ? o : {...o, at: work.door});
   // Legacy levelled town plans keep their original ground-only layout. Country lots carry a saved foundation and may excavate.
-  const b = blueprint(def.tilesets[plan.tileset], {...plan, basement: excavate ? plan.basement : undefined, openings}, work.seed, shapeOf);
+  const terrace = plan.levels.some(l => l.footprints);
+  const b = blueprint(def.tilesets[plan.tileset], {...plan, basement: excavate ? plan.basement : undefined, openings}, work.seed, shapeOf,
+    terrace ? 128 : 64, terrace ? b => supportsBlueprint(def, town, b, shapeOf) : undefined);
   if (!b) return undefined;
   const put = <T extends Cell>(c: T): T => {
     const t = turned(c.x, c.z, b.width, b.depth, work.turns);
