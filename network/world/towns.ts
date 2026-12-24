@@ -23,7 +23,7 @@ import {maxScavenge} from './camps';
 import {skillsOf, type Skills} from './skills';
 import {escorts, inArms, isRole, mounted, noJob, offeredAt, trades, type FolkDef, type JobRole} from './jobs';
 import {noRecipe, type Recipe, type Ware} from './goods';
-import {MOST, SHELF, TARGET} from './making';
+import {MOST, SHELF, TARGET, roomHeld} from './making';
 import {noSteps, type Step} from './steps';
 import {RESOURCES, isResource, noPrice, parts, plus, stock, total, type Price, type Resource, type Stock} from './ledger';
 import {maxHits} from './masonry';
@@ -394,10 +394,13 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
         const [[item, n] = ['', 0], ...more] = Object.entries(r.items ?? {});
         if (n !== 1 || more.length) fail(name + ' ware ' + r.name + ' must be one piece of one item');
         if (!Number.isInteger(r.target) || r.target < 1 || r.target > Math.min(TARGET, b.shelf ?? SHELF)) fail(name + ' ware ' + r.name + ' target must be 1..' + Math.min(TARGET, b.shelf ?? SHELF) + ' pieces to have for sale');
+        if (r.staple !== undefined && typeof r.staple !== 'boolean') fail(name + ' ware ' + r.name + ' staple must be true or false');
         if (worn.has(item)) fail(name + ' ware ' + r.name + ' is part of a kit: that goes with the recipes');
         price(r.from, name + ' ' + r.name);
         if (!kinds.some(k => r.station.includes(k))) fail(name + ' has no place in a room of it to make ' + r.name + ' at');
       }
+      const room = b.shelf ?? SHELF, always = roomHeld(b.wares);
+      if (always > room) fail(name + ' has staples for ' + always + ' pieces and a shelf for ' + room);
     }
     else if (b.shelf !== undefined) fail(name + ' has a shelf and no wares for it');
     for (const n of b.needs ?? []) if (!buildings[n]) fail(name + ' needs a missing building ' + n);

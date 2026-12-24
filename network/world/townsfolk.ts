@@ -55,6 +55,7 @@ import {BY, CLOSE, THREAT, beside, wardOf, type Ward} from './escorts';
 import {ROLES, escorts, fights, holds, inArms, marches, offeredAt, patrols, placesAt, smithed, nearest as closest, openings, posting, raises, shy, trades, unpaid, type Hiring, type Job} from './jobs';
 import {RESOURCES, covers, least, less, most as greatest, noPrice, parts, plus, stock, total, type Price, type Resource, type Stock} from './ledger';
 import {forItem, idle, lacksOf, nextWare, stuffShort, takes, withParts, type Lack} from './making';
+import type {Out} from './trade';
 import {furnished} from './mason';
 import {outlooks, packBlocks, refit, unpackBlocks, workReach, Fabric, SECTION} from './masonry';
 import {Support, type Piece} from './support';
@@ -673,12 +674,21 @@ export function townsfolk(h: Hooks) {
       const what = r.resource as Resource;
       shelves[what] = {have: has.town[what] + has.war[what], need: r.need, spare: Math.max(0, has.town[what] - kept[what])};
     }
+    const wares = towns!.buildings[at]?.wares ?? [];
+    // Out of a staple. The rows themselves, not how many: whoever looks at this is told when one changes.
+    const out = (def: string): Out => {
+      const r = place && wares.find(r => r.staple && r.items![def]);
+      if (!r) return 'none';
+      if ([...ctx.db.craft.iter()].some(c => c.work === place.work && c.recipe === r.name && c.paid)) return 'being made';
+      const lacks = parts(r.from).filter(([what, n]) => !canSpare(ctx, town, {[what]: n})).map(([what]) => what);
+      return lacks.length ? `waits for ${lacks.join(' and ')}` : 'none';
+    };
     const goods = trade === 'fence' ? piecesOf(ctx, fenceOf(town.key)) : place ? piecesOf(ctx, stockOf(town.key)).filter(i => i.slot === place.work) : [];
     return {town: town.key, stand: {trade, raw: trade === 'fence' || at === towns!.order[0], shelves, gold: Math.max(0, has.town.gold - kept.gold),
-      // What those of its building wear, whether there is any or not; and of the hundreds of things it makes for the shop, those that are there.
+      // What those of its building wear and what it is known for, whether there is any or not; and of the hundreds of other things it makes for the shop, those that are there.
       sells: trade === 'shop' ? [...new Set([...defOf(town).units.filter(u => u.kit && offeredAt({at: u.at, also: alsoAt(u.creature)}).includes(at)).flatMap(u => u.kit!.flatMap(set => Object.values(set))),
-        ...goods.filter(i => towns!.buildings[at]?.wares?.some(r => r.items![i.def])).map(i => i.def)])] : [],
-      goods, full: goods.length >= STOCKED,
+        ...wares.filter(r => r.staple).flatMap(r => Object.keys(r.items!)), ...goods.filter(i => wares.some(r => r.items![i.def])).map(i => i.def)])] : [],
+      goods, out, full: goods.length >= STOCKED,
       spare: def => place ? surplus(ctx, town.key, def, place.work) : 0}};
   }
   /** Where whoever is dealing with one of them stands, while that is near enough to go on with it. */
