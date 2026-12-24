@@ -66,7 +66,7 @@ export interface TownBuilding {
   structure: string;     // the generated structure it is
   label?: string;        // what players read
   food?: number;         // how many people it feeds, in a town without townsfolk (TownsDef folk)
-  homes?: number;        // in one with them: how many people have a bed here. It raises townsfolk while there are more beds than people
+  homes?: number;        // in one with them: how many people have a bed here, where its rooms have no places at any (`bed`), and those count. It raises townsfolk while there are more beds than people
   /** What is picked here for food: so much of it, and seconds until it has grown again once the last is gone. It
    * is picked in the ground-floor room with this in its name, or else just inside the door. */
   grows?: {each: number, again: number, room?: string};
@@ -410,6 +410,8 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
     if (!whole(b.food ?? 0, 0, 100)) fail(name + ' food must be 0..100');
     if (folk ? b.food : b.homes || b.grows) fail(name + (folk ? ' has food, and with folk it has homes, or grows it' : ' has homes or grows food, which takes folk'));
     if (!whole(b.homes ?? 0, 0, 100)) fail(name + ' homes must be 0..100');
+    if (folk && b.homes === undefined && furnished(def.tilesets[def.structures[b.structure].tileset], def.structures[b.structure]).some(r => r.kinds.includes('bed')))
+      fail(name + ' has beds in its rooms, so it needs homes: how many it has where it was laid out without any, or 0 for nobody to live there');
     if (b.grows && (!whole(b.grows.each, 1, 100000) || !(b.grows.again >= 1 && b.grows.again <= 86400) || (b.grows.room !== undefined &&
         !def.structures[b.structure].levels[0].rooms?.some(r => r.includes(b.grows!.room!)))))
       fail(name + ' grows needs each, again of 1..86400 seconds, and a room of its ground floor if it names one');

@@ -3020,8 +3020,9 @@ A pack turns this on with `folk`. Without it towns feed and train their people a
 }
 ```
 
-- `homes` is how many have a bed there. While there are more beds than people, each home
-  raises one at a time for the price of the unit with the role `folk`, which is food.
+- `homes` is how many have a bed there, where its rooms have no beds to walk up to (below).
+  While there are more beds than people, each home raises one at a time for the price of the
+  unit with the role `folk`, which is food.
 - `grows` is a field: `each` food at a time, ripe again `again` seconds after it was
   picked bare. A worker goes to the `room` it names (the middle if none), picks it a
   `bite` at a time and carries it home. Something to eat comes before other work while
@@ -3092,7 +3093,7 @@ wooden-clubbed militia. Then each loses a worker, its farms with all its food, a
 its own way back. Last, everybody goes and all it had: it stays gone, and with `relief` it comes back. `towns-homes.test.cjs` holds a job to one
 payment and a field to what has grown, and sees that only soldiers raid.
 `towns-beds.test.cjs` sees that the bed a person has (`home`) goes with them, and that beds and what is
-in each building (`work_stock`) go with their town, by the town each row names. Nothing writes either of those two tables yet.
+in each building (`work_stock`) go with their town, by the town each row names. Nothing writes `work_stock` yet.
 `towns-meals.test.cjs` empties a town with bare fields: it raises as many as it had laid by food for.
 `towns-beset.test.cjs` puts raiders at the doors of an empty one: it spends nothing and nobody comes
 out until they are gone, and then it is worked again, also with not a coin left.
@@ -3106,6 +3107,32 @@ homes and jobs on in saved towns.
 off to a real job within seconds of it coming free. With a foe near they run to a guard, after him when he moves, to
 another when he falls, and away from it when there is nobody. `manners.ts` has that way out by itself, `refuge`,
 for anybody else who can't face a foe.
+
+#### Beds
+
+A room's tile says where its beds are as it says where people work (next section), with the kind `bed`: `x` and `z`
+are the free cell beside it, where somebody gets in, and not the bed itself.
+
+```json
+{"name": "bedroom", "room": "bedroom", "rows": ["......", ".b..b.", ".b..b.", "......", "......", "......"],
+ "stations": [{"kind": "bed", "x": 2, "z": 4}, {"kind": "bed", "x": 3, "z": 4}]}
+```
+
+- **How many live there.** A building laid out with such places has that many beds, and its `homes` is not read. One without
+  any, like all that stood before the game had them, has as many as `homes` says. `homes` 0 is for a building that shares such
+  rooms and is nobody's home. A building whose rooms may have beds has to say one or the other. No number is the engine's.
+- **One each.** The private table `home` has the building and the number of the bed for each person. It is theirs in every
+  job they go to. Somebody new, or whose bed is gone, gets a free one in the building nearest to them, and whoever has been
+  in the town longest chooses first.
+- **A bed counts** while its building is in use, or is the hall, its floor stands, and, with any block of the building gone,
+  there is still a way to it from the door. Whoever loses theirs lives on, takes a free one, or waits, and has
+  theirs back once it is mended. While there are as many people as beds nobody is raised, but the one a town begins again with.
+- **Saved towns** keep everybody. Buildings that stand get the places as they get those for work, one building a turn, and no
+  block changes. A room that has no free cell for one goes without, so an old building may have fewer than a new one. With
+  more people than beds, nobody leaves, and nobody new comes until there is room.
+
+`towns-housed.test.cjs` looks at every bed on every tick: through every job up to guard, with a house razed and mended and a
+floor gone from under one, and in a town saved with more people than there are beds now.
 
 #### Places to work at, and one job at several buildings
 

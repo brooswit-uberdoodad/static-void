@@ -1447,6 +1447,7 @@ export function townsfolk(h: Hooks) {
     still?: Map<number, Stander[]>; // who stands where (standersIn)
     changed?: bigint; // when a block of any town's last came or went (changedAt)
     makes: Map<string, Makes>; // of each town, what it is short of that it makes (makesOf)
+    beds?: Map<string, Map<string, number[]>>; // of each town, those of each of its works that somebody can sleep in (bedsOf)
   }
   /** Somebody on a cell, and their town if they have one (standersIn). */
   interface Stander {key: string; y: number; town: string}
@@ -1685,6 +1686,7 @@ export function townsfolk(h: Hooks) {
     // With townsfolk nobody comes that way: homes raise them, and they take the jobs there are.
     let more = fed > missing();
     if (folk) fitOut(t, town, here, mine);
+    if (folk) house(t, town, here, works, [...mine, ...fresh]);
     if (folk) ({town, more} = employ(t, town, here, works, [...mine, ...fresh], inTraining, met));
     if (folk) refurnish(t, town, here, works);
     const pays = (cost: Price) => {
@@ -2074,7 +2076,7 @@ export function townsfolk(h: Hooks) {
   // are out, whatever for. A place there is no way to, or that somebody is in, they leave alone for a while like any
   // goal, and take another of those left; with none left they have the job all the same, by the door, until one is.
 
-  const STATION = 'station:', FITTED = 'fitted:', spotIn = (n: {x: number, z: number}) => n.x + ',' + n.z;
+  const STATION = 'station:', BED = 'bed', FITTED = 'fitted:', spotIn = (n: {x: number, z: number}) => n.x + ',' + n.z;
   interface Layout {rooms: Spot[]; stations: Spot[]; by: string; history: string[]}
   /** What a building's stations are laid out by: another word for it when the game's data has them elsewhere. None without any. */
   const fitted = new Map<string, string>();
@@ -2111,12 +2113,12 @@ export function townsfolk(h: Hooks) {
   /** Whether they keep a place of their own once they know their job. A worker is out all day, and a soldier with the
    * others: theirs is for the next who comes to learn it. */
   const settles = (u: TownUnit) => u.places !== undefined || !!u.master || !!u.waits || ROLES[u.role].mends;
-  const placeAt = (ctx: Context, r: Station | null | undefined): Spot | undefined => r?.kind ? laidOut(ctx, r.work).stations.filter(s => s.name === r.kind)[r.n] : undefined;
+  const placeAt = (ctx: Context, r: Pick<Station, 'work' | 'kind' | 'n'> | null | undefined): Spot | undefined => r?.kind ? laidOut(ctx, r.work).stations.filter(s => s.name === r.kind)[r.n] : undefined;
   const stationKey = (r: Pick<Station, 'work' | 'kind' | 'n'>) => STATION + r.work + '#' + r.kind + r.n;
   /** Whether something to ride has its own place there: in a town saved before the rooms had any to work at. */
   const stalled = (ctx: Context, work: string, at: Node) => Number(ctx.db.ridable.count()) > 0 && [...ctx.db.ridable.iter()].some(r => !!r.health && r.home === work && cellOf(r.spotX) === at.x && cellOf(r.spotZ) === at.z);
   /** Whether they could be there now, for all they know: its floor stands, nothing is kept there, and they haven't found it out of reach. */
-  const usable = (t: Turn, f: Folk | null | undefined, r: Station) => {
+  const usable = (t: Turn, f: Folk | null | undefined, r: Pick<Station, 'work' | 'kind' | 'n'>) => {
     const at = placeAt(t.ctx, r), y = at && standAt(t.ground, at.x, at.z, at.y);
     return y !== undefined && Math.abs(y - at!.y) <= 0.6 && !stalled(t.ctx, r.work, at!) && !(f && blocked(t, f, stationKey(r)));
   };
@@ -2231,6 +2233,52 @@ export function townsfolk(h: Hooks) {
     }
     ctx.db.townPlan.key.update({...ctx.db.townPlan.key.find(w.key)!, spots: spotsRow(w.name, rooms, kept, history, structure)});
   }
+  // ---- Beds ----
+
+  /** The places beside a building's beds, in the order they are numbered by (home in index.ts). */
+  const bedsides = (ctx: Context, w: Work) => laidOut(ctx, w.key).stations.filter(s => s.name === BED);
+  /** How many beds a building has, whole or not: as many as its rooms have places at. One whose rooms have none, like everything laid out
+   * before there were any, has as many as its `homes` says, and those are nowhere in particular. */
+  const bedsMade = (ctx: Context, w: Work): number => { const homes = towns!.buildings[w.name]?.homes; return homes ? bedsides(ctx, w).length || homes : 0; };
+  /** The numbers of those somebody can sleep in now: the building is in use, or the hall, and where a bed has a place of its own,
+   * there is a floor there and, with any of the building gone, still a way to it from the door. */
+  function bedsIn(t: Turn, here: TownHere, w: Work): number[] {
+    const {ctx} = t, made = bedsMade(ctx, w), placed = bedsides(ctx, w), all = Array.from({length: made}, (_, n) => n);
+    if (!made || !inUse(w) && !isHall(w)) return [];
+    const stands = placed.length ? all.filter(n => usable(t, undefined, {work: w.key, kind: BED, n})) : all;
+    if (!placed.length || !w.missing || !stands.length) return stands;
+    const door = doorOf(here, w.index), got = flood(t.ground, door, {inside: (x, z) => far({x, z}, door) <= 3 || here.worksAt(x, z).includes(w.index)});
+    return stands.filter(n => got.some(o => o.x === placed[n].x && o.z === placed[n].z && Math.abs(o.y - placed[n].y) <= 0.6));
+  }
+  /** The same for all a town has, once a turn. */
+  function bedsOf(t: Turn, town: Town, here: TownHere, works: Work[]): Map<string, number[]> {
+    let beds = (t.beds ??= new Map()).get(town.key);
+    if (!beds) t.beds.set(town.key, beds = new Map(works.map(w => [w.key, bedsIn(t, here, w)])));
+    return beds;
+  }
+  const bedsFor = (beds: Map<string, number[]>) => [...beds.values()].reduce((n, all) => n + all.length, 0);
+  /** Everybody has a bed of their own, one each, and keeps it whatever they become and wherever they work. Whose bed is gone gets
+   * one that is free, in the building nearest to them, and who has been in the town longest chooses first. While none is free they
+   * live on without, and keep theirs in mind for when it is mended. */
+  function house(t: Turn, town: Town, here: TownHere, works: Work[], mine: Folk[]) {
+    const {ctx} = t, beds = bedsOf(t, town, here, works), at = new Map(works.map(w => [w.key, w])), living = new Set(mine.map(f => f.key));
+    const free = new Map([...beds].map(([work, all]) => [work, new Set(all)])), without = new Set(living);
+    for (const r of [...ctx.db.home.iter()].filter(r => r.town === town.key)) {
+      if (!ctx.db.folk.key.find(r.key)) ctx.db.home.key.delete(r.key);
+      else if (free.get(r.work)?.delete(r.n)) without.delete(r.key); // also of who has just fallen, until they are gone
+    }
+    const age = (key: string) => Number(key.slice(key.lastIndexOf('#') + 1));
+    for (const key of [...without].sort((a, b) => age(a) - age(b))) {
+      const old = ctx.db.home.key.find(key), c = h.characterOf(ctx, npcKey(key)), open = works.filter(w => free.get(w.key)?.size);
+      const off = (w: Work) => { const door = doorOf(here, w.index), {x, z} = c ? spot(c) : door; return Math.hypot(door.x - x, door.z - z); };
+      const w = open.map(w => ({w, off: off(w)})).sort((a, b) => a.off - b.off || a.w.index - b.w.index)[0]?.w;
+      if (w) {
+        const n = Math.min(...free.get(w.key)!), row = {key, roomId: t.roomId, town: town.key, work: w.key, n};
+        free.get(w.key)!.delete(n);
+        if (old) ctx.db.home.key.update(row); else ctx.db.home.insert(row);
+      } else if (old && !(at.has(old.work) && old.n < bedsMade(ctx, at.get(old.work)!))) ctx.db.home.key.delete(key);
+    }
+  }
   /** Whether a foe the town knows of is near this building's door (`folk.quiet`): nobody new comes out to meet them there,
    * and nobody is taken on to work. */
   function beset(t: Turn, town: Town, here: TownHere, w: Work): boolean {
@@ -2251,7 +2299,7 @@ export function townsfolk(h: Hooks) {
     for (const r of coming) add(r.unit);
     const held = keep(t, town, works, mine), workers = () => units.reduce((n, u) => n + (u.role === 'worker' ? count(u.creature) : 0), 0);
     let idle = mine.filter(f => f.unit === folk.creature && !spoken.some(r => r.key === f.key)).map(f => ctx.db.folk.key.find(f.key)!);
-    const homes = works.filter(w => towns!.buildings[w.name]?.homes && offers(w, folk)), beds = homes.reduce((n, w) => n + towns!.buildings[w.name].homes!, 0);
+    const open = bedsOf(t, town, here, works), homes = works.filter(w => open.get(w.key)?.length), beds = bedsFor(open);
 
     // With nobody left who works, what the next one eats and is paid may come out of what was put by for war.
     if (!workers()) {
@@ -4209,7 +4257,7 @@ export function townsfolk(h: Hooks) {
    * lay by more (`meals`), for the day its fields can't be worked, and half that while it is short of hands. */
   function hungry(m: Me, food: number, claims: Claim[]): boolean {
     const {ctx} = m.t, each = defOf(m.town).units.find(u => u.role === 'folk')!.cost.food!, works = worksOf(ctx, m.town);
-    const beds = works.reduce((n, w) => n + (inUse(w) || isHall(w) ? towns!.buildings[w.name]?.homes ?? 0 : 0), 0), living = m.t.folk.filter(f => f.town === m.town.key && !guestOf(m.town, f.unit)).length;
+    const beds = bedsFor(bedsOf(m.t, m.town, m.here, works)), living = m.t.folk.filter(f => f.town === m.town.key && !guestOf(m.town, f.unit)).length;
     const coming = claims.reduce((n, o) => { const w = o.job === 'crop' ? ctx.db.townWork.key.find(o.target) : undefined; const d = o.job === 'deposit' ? m.here.deposits.find(d => d.x + ',' + d.z === o.target) : undefined;
       return n + Math.min(towns!.load, w ? towns!.buildings[w.name].grows?.each ?? 0 : d && towns!.deposits![d.kind].resource === 'food' ? leftAt(ctx, m.town, d) : 0); }, 0)
       + m.t.folk.reduce((n, f) => { const b = f.town === m.town.key && f.key !== m.f.key ? ctx.db.burden.key.find(f.key) : undefined; return n + (b?.resource === 'food' ? b.amount : 0); }, 0);

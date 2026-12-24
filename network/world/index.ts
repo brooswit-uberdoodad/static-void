@@ -774,7 +774,8 @@ const facility = table({name:'facility', public:false}, {key:t.string().primaryK
 // The kinds of building somebody has gone further at, with commas between them, by character key. No row: none yet.
 const career = table({name:'career', public:false}, {key:t.string().primaryKey(), roomId:t.string(), town:t.string(), been:t.string()});
 // The bed somebody of a town has, by character key: the building it is in (work) and which of the beds there, counted from 0. It
-// is theirs whatever job they have or go to, and no two who live have the same. No row: they have none, and wait for one.
+// is theirs whatever job they have or go to, and no two have the same. One that is gone or out of reach stays theirs in here until
+// another is free (townsfolk.ts house). No row: they have none, and wait for one.
 const home = table({name:'home', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), town:t.string(), work:t.string(), n:t.u32()
 });

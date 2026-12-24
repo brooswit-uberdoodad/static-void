@@ -1,0 +1,158 @@
+// Beds people can walk up to (station `bed`, townsfolk.ts house; the table home in index.ts).
+//   life     Every tick: nobody shares a bed, every bed named is one its building has, and nobody is begun
+//            while there are as many people as beds. A town fills the few in its hall, stops, and goes on
+//            once a house stands.
+//   career   Whoever goes from no job to worker, militia and guard is one person in one bed all along.
+//   trouble  A house comes down: everyone in it lives on, whoever can gets a free bed, the rest wait and
+//            nobody new comes. One bed's floor goes: only that bed. Mended, everybody has a bed again; and
+//            one who dies leaves theirs to somebody who had none.
+//   saved    A room saved by a game with no beds in its rooms and none written down: everybody is there still,
+//            nothing but beds is new, nothing is paid twice, and those there is no bed for live on. Then a
+//            game with a bed more in each hall: nobody moves, and more have one.
+//   plain    A game whose rooms have no beds goes on as it did, by its `homes`.
+//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-housed.test.cjs [life|career|trouble|saved|plain]
+'use strict'
+const assert = require('node:assert/strict')
+const homes = require('./fixtures/homes.cjs'), only = process.argv[2], notes = []
+const quiet = p => { const t = p.towns; t.raid = {size: 2, first: 36_000, for: 60}; Object.assign(t.start, {gold: 1500, wood: 1500, food: 600})
+  // One way up: no job, worker, militia at the hall, guard at the barracks.
+  for (const o of t.tilesets.town.tiles) if (['stores', 'armory'].includes(o.room)) o.stations = [[2, 4], [2, 3]].map(([x, z]) => ({kind: o.room === 'stores' ? 'post' : 'drill', x, z}))
+  for (const {name: n, units} of t.towns) { const unit = role => units.find(u => u.creature === n + '-' + role)
+    Object.assign(unit('militia'), {at: 'hall', from: [n + '-worker'], station: ['post'], places: 2}); Object.assign(unit('guard'), {from: [n + '-militia'], station: ['drill'], places: 2}) } }
+/** So many beds in each room of a kind, off the way from the door to the middle. */
+const bedded = (council, granary) => p => {
+  quiet(p)
+  const cells = [[2, 4], [2, 3], [3, 2]], at = {council, granary}
+  for (const o of p.towns.tilesets.town.tiles) if (at[o.room]) o.stations = cells.slice(0, at[o.room]).map(([x, z]) => ({kind: 'bed', x, z}))
+  p.towns.buildings.farm.homes = 0 // the same rooms as a house, and nobody lives there
+}
+const cell = v => Math.floor(v + 0.5)
+const bedsides = (w, work) => JSON.parse(w.db.townPlan.key.find(work).spots).filter(s => s.name === 'station:bed')
+const bedOf = r => r.work + '#' + r.n
+const rowsOf = (w, n) => [...w.db.home.iter()].filter(r => r.town === w.room + '/' + n)
+
+function watcher(w, towns) {
+  /** How many a building has with nothing gone, and those of a town that are in use, if there is a way to them all. */
+  const made = k => { const homes = towns.buildings[k.name]?.homes; return homes ? bedsides(w, k.key).length || homes : 0 }
+  const beds = n => w.works(n).filter(k => !k.index || k.finished && k.missing * 2 < k.total).reduce((sum, k) => sum + made(k), 0)
+  const born = new Map([...w.db.training.iter()].map(r => [r.key + r.until, true])), was = {}
+  const look = () => {
+    w.books()
+    const taken = new Set()
+    for (const r of w.db.home.iter()) {
+      assert.ok(!taken.has(bedOf(r)), 'two have one bed: ' + bedOf(r)); taken.add(bedOf(r))
+      const k = w.db.townWork.key.find(r.work), f = w.db.folk.key.find(r.key)
+      assert.ok(f && f.town === r.town && k.town === r.town && r.roomId === w.room, 'somebody of this town: ' + r.key)
+    }
+    for (const {name: n} of w.sites) {
+      const now = w.people(n).length + [...w.db.training.iter()].filter(r => r.town === w.room + '/' + n && w.unit(n, r.unit)?.role === 'folk').length, had = was[n]
+      const begun = [...w.db.training.iter()].filter(r => r.town === w.room + '/' + n && w.unit(n, r.unit)?.role === 'folk' && !born.has(r.key + r.until))
+      for (const r of begun) born.set(r.key + r.until, true)
+      if (begun.length) assert.ok(now <= Math.max(beds(n), had?.beds ?? 0), n + ' begins somebody with ' + now + ' there and ' + beds(n) + ' beds')
+      was[n] = {beds: beds(n)}
+    }
+  }
+  return {look, made, beds}
+}
+const housed = (w, n) => w.people(n).every(f => w.db.home.key.find(f.key))
+
+if (!only || only === 'life') {
+  const {towns, check, open} = homes({metal: 400, change: bedded(2, 3)}); check(towns)
+  const less = structuredClone(towns); delete less.buildings.farm.homes; assert.throws(() => check(less), /has beds in its rooms, so it needs homes/)
+  const w = open('alpha'), {look, beds} = watcher(w, towns), names = w.sites.map(s => s.name), first = new Map(), full = {}
+  const all = () => { look(); for (const f of w.db.folk.iter()) { const r = w.db.home.key.find(f.key); if (r && !first.has(f.key)) first.set(f.key, bedOf(r)) }
+    // Nothing is ever broken here, so nobody has a reason to leave the bed they have.
+    for (const [key, bed] of first) if (w.db.folk.key.find(key)) assert.equal(bedOf(w.db.home.key.find(key)), bed, key + ' keeps their bed')
+    for (const n of names) if (!w.works(n, 'house')[0]?.finished) full[n] = Math.max(full[n] ?? 0, w.people(n).length) }
+  w.until('a house stands and every bed is somebody\'s', 1200, () => names.every(n => w.works(n, 'house')[0]?.finished && w.people(n).length === beds(n) && housed(w, n)), all)
+  for (const n of names) { const hall = bedsides(w, w.works(n, 'hall')[0].key).length; assert.equal(full[n], hall, 'as many as the hall has beds, until a house stands'); assert.ok(beds(n) > hall) }
+  w.run(60, all); for (const n of names) assert.equal(w.people(n).length, beds(n), 'and no more than that')
+  notes.push(`life: ${names.map(n => full[n] + ' in the hall, ' + beds(n) + ' with houses').join(', ')}`)
+}
+
+if (!only || only === 'career') {
+  // With its barracks up from the start, so there is something to become.
+  const {towns, check, open} = homes({metal: 400, change: p => { bedded(2, 3)(p); p.towns.start.built = 8; p.towns.folk.start = 7
+    for (const t of p.towns.towns) t.units = t.units.filter(u => u.role !== 'soldier') }}); check(towns)
+  const w = open('alpha'), {look} = watcher(w, towns), first = new Map(), been = new Map()
+  const all = () => { look(); for (const f of w.db.folk.iter()) {
+    const r = w.db.home.key.find(f.key); if (r && !first.has(f.key)) first.set(f.key, bedOf(r))
+    if (r) assert.equal(bedOf(r), first.get(f.key), f.key + ' keeps their bed')
+    been.set(f.key, (been.get(f.key) ?? new Set()).add(w.unit(f.town.split('/')[1], f.unit).role)) } }
+  const up = () => [...been].filter(([, roles]) => ['folk', 'worker', 'militia', 'guard'].every(r => roles.has(r)))
+  w.until('two have gone all the way up', 1500, () => up().length >= 2, all)
+  notes.push(`career: ${up().length} went from no job to worker, militia and guard in one bed each`)
+}
+
+
+if (!only || only === 'trouble') {
+  const {towns, check, open, out} = homes({metal: 400, change: p => { bedded(2, 3)(p); p.towns.start.built = 6; p.towns.folk.start = 7 }}); check(towns)
+  const {SECTION, unpackBlocks} = require(out + '/check/masonry.js')
+  const w = open('alpha'), {look, beds} = watcher(w, towns), [n, other] = w.sites.map(s => s.name)
+  w.until('everybody has a bed', 300, () => [n, other].every(o => w.people(o).length >= beds(o) && housed(w, o)), look)
+  const house = w.works(n, 'house')[0].key, hall = w.works(n, 'hall')[0].key, there = rowsOf(w, n).filter(r => r.work === house), before = new Set(w.people(n).map(f => f.key)), theirs = JSON.stringify(rowsOf(w, other)), spare = beds(n) - w.people(n).length
+  assert.ok(there.length && spare === 0)
+  // Nobody mends anything until told: everybody is taken up with nothing.
+  w.raze(w.db.townWork.key.find(house))
+  let over = 0
+  const alive = () => { look(); for (const k of before) assert.ok(w.db.npc.key.find(k)?.health, k + ' lives on'); if (w.people(n).length > beds(n)) { over++; assert.equal(w.people(n).length, before.size, 'and nobody new comes') } }
+  w.run(20, alive); assert.equal(w.people(n).length, before.size); assert.ok(over > 0)
+  assert.deepEqual(rowsOf(w, n).filter(r => r.work === house).map(bedOf).sort(), there.map(bedOf).sort(), 'with no other free they wait for theirs')
+  // One in the hall dies: whoever has been in the town longest of those without one has theirs.
+  const [dies] = rowsOf(w, n).filter(r => r.work === hall), age = k => +k.split('#')[1], next = there.map(r => r.key).sort((a, b) => age(a) - age(b))[0]
+  before.delete(dies.key); w.kill({key: dies.key})
+  w.until('the bed goes to one without', 60, () => { const r = w.db.home.key.find(next); return r.work === hall && r.n === dies.n }, alive)
+  w.until('the house is mended, and everybody has a bed again', 900, () => w.db.townWork.key.find(house).finished && !w.db.townWork.key.find(house).missing && housed(w, n) && w.people(n).length === beds(n), () => { look(); for (const k of before) assert.ok(w.db.npc.key.find(k)?.health, k + ' lives on') })
+  assert.equal(w.db.home.key.find(next).work, hall, 'who has moved stays')
+  assert.equal(JSON.stringify(rowsOf(w, other)), theirs, 'and nobody in the other town moved')
+  // What one bed's place stands on goes: that bed and no other, until it is laid again.
+  const [r] = rowsOf(w, n).filter(r => r.work === house).sort((a, b) => a.n - b.n), side = bedsides(w, house)[r.n], blocks = unpackBlocks(w.db.townPlan.key.find(house).blocks)
+  const under = blocks.map((b, i) => ({i, b, top: w.survey.spanOf(b).hi})).filter(o => o.b.x === side.x && o.b.z === side.z && Math.abs(o.top - side.y) < 0.6).map(o => o.i)
+  notes.push(`trouble: ${there.length} of ${before.size + 1} lost their house, ${over} ticks over and nobody came; ` + (under.length ? 'one bed lost its floor' : 'the bed stands on the ground'))
+  if (under.length) {
+    w.lose(() => { for (const i of under) { const s = w.db.townBlocks.key.find(house + '/' + Math.floor(i / SECTION)), c = [...s.state]; c[i % SECTION] = '0'; w.db.townBlocks.key.update({...s, state: c.join('')}) }
+      const k = w.db.townWork.key.find(house); w.db.townWork.key.update({...k, missing: under.length, stamp: k.stamp + 1n}) })
+    const rest = JSON.stringify(rowsOf(w, n).filter(o => o.key !== r.key)); w.run(2, look)
+    assert.equal(JSON.stringify(rowsOf(w, n).filter(o => o.key !== r.key)), rest, 'the others keep theirs')
+    w.until('it is laid again', 400, () => !w.db.townWork.key.find(house).missing, look); w.run(3, look)
+    assert.equal(bedOf(w.db.home.key.find(r.key)), bedOf(r), 'and theirs is theirs')
+  }
+}
+
+const picture = w => JSON.stringify(['townPlan', 'townBlocks', 'townWork', 'town', 'townStock', 'folk', 'npc', 'item', 'stack', 'lot'].map(t => [t, [...w.db[t].iter()].map(r => t === 'townPlan' ? {...r, spots: 0} : r)]), (_, v) => typeof v === 'bigint' ? String(v) : v)
+if (!only || only === 'saved') {
+  // The hall said 12 and the house 6, as whoever drew them guessed; now their rooms have beds, and fewer.
+  const crowd = p => { quiet(p); p.towns.start.built = 3; p.towns.folk.start = 14; p.towns.buildings.hall.homes = 12 }
+  const old = homes({metal: 400, change: crowd}), w = old.open('alpha'), names = w.sites.map(s => s.name)
+  w.run(240, w.books)
+  // As a build from before there were any rows for it leaves them.
+  for (const r of [...w.db.home.iter()]) w.db.home.key.delete(r.key)
+  const people = new Map([...w.db.folk.iter()].map(f => [f.key, f.unit])), blocks = [...w.db.townPlan.iter()].map(p => p.key + p.blocks + p.full).sort()
+  const next = homes({metal: 400, change: p => { crowd(p); bedded(2, 3)(p) }}); next.check(next.towns)
+  const v = next.open('alpha', {from: w})
+  assert.equal(picture(v), picture(w), 'the same rows')
+  const {look, beds, made} = watcher(v, next.towns), all = () => { look(); for (const k of people.keys()) assert.ok(v.db.npc.key.find(k)?.health, k + ' is there still'); assert.equal(v.db.folk.count(), people.size, 'and nobody new') }
+  v.until('everybody has a bed or waits for one', 30, () => names.every(n => v.works(n).every(k => !next.towns.buildings[k.name]?.homes || bedsides(v, k.key).length) && rowsOf(v, n).length === Math.min(beds(n), v.people(n).length)), all)
+  v.run(120, all)
+  assert.deepEqual([...v.db.townPlan.iter()].filter(p => blocks.some(b => b.startsWith(p.key))).map(p => p.key + p.blocks + p.full).sort().filter(b => !blocks.includes(b)), [], 'not a block of what stood is another')
+  for (const n of names) {
+    assert.ok(v.people(n).length > beds(n), n + ' has more people than beds')
+    assert.equal(rowsOf(v, n).length, beds(n)); for (const r of rowsOf(v, n)) assert.ok(r.n < made(v.db.townWork.key.find(r.work)))
+  }
+  notes.push('saved: ' + names.map(n => v.people(n).length + ' people, ' + beds(n) + ' beds').join(', ') + ', nobody lost')
+  // And one with a bed more in every hall: whoever has one keeps it, and somebody without gets it.
+  const more = homes({metal: 400, change: p => { crowd(p); bedded(3, 3)(p) }}), x = more.open('alpha', {from: v}), kept = new Map([...v.db.home.iter()].map(r => [r.key, bedOf(r)]))
+  const {look: watch} = watcher(x, more.towns)
+  x.until('more of each town have a bed', 60, () => names.every(n => rowsOf(x, n).length > rowsOf(v, n).length), () => { watch(); for (const k of people.keys()) assert.ok(x.db.npc.key.find(k)?.health) })
+  for (const [key, bed] of kept) assert.equal(bedOf(x.db.home.key.find(key)), bed)
+}
+
+if (!only || only === 'plain') {
+  const {towns, check, open} = homes({metal: 400, change: quiet}); check(towns)
+  const w = open('alpha'), {look, beds} = watcher(w, towns), names = w.sites.map(s => s.name)
+  w.until('a house stands and every bed is somebody\'s', 1500, () => names.every(n => w.works(n, 'house')[0]?.finished && w.people(n).length === beds(n) && housed(w, n)), look)
+  for (const n of names) assert.equal(beds(n), 4 + 6 * w.works(n, 'house').filter(k => k.finished).length)
+  notes.push('plain: ' + names.map(n => w.people(n).length + ' people by the number each building says').join(', '))
+}
+for (const s of notes) console.log(s)
+console.log('PASS towns-housed' + (only ? ' ' + only : ''))
