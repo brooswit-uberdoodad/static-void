@@ -308,6 +308,61 @@ namespace StaticVoid
         public double delay, windup, arc;
     }
 
+    /// A character's latest gear change, a player's or an NPC's alike. key,
+    /// target and who are as a StaticVoidAttack's; seq goes up with each.
+    /// kind: draw, stow or swap (what is in its hands), equip or unequip (an
+    /// item put on or taken off, a weapon in a kit among them) or move. item is
+    /// the one it is about, "" where only its owner may know; other is what it
+    /// took the place of, if anything; takes is how long, in microseconds, its
+    /// hands are busy with it: until then it neither attacks, blocks nor climbs.
+    [Serializable]
+    public struct StaticVoidGear
+    {
+        public string key, roomId, target, who, kind, item, other;
+        public uint seq;
+        public long takes;
+    }
+
+    /// Something a usable item left on a character, a player or an NPC. who is as
+    /// a StaticVoidUse's ("player:IDENTITY", "npc:KEY"); is the condition's name
+    /// in the server's list; until the server's time, in microseconds, at which
+    /// it ends (the clock of StaticVoidUseAnswer.now, not this computer's); left
+    /// how many more times it acts, 0 for one that isn't counted.
+    [Serializable]
+    public struct StaticVoidCondition
+    {
+        public string who, @is;
+        public double until;
+        public int left;
+    }
+
+    [Serializable]
+    public sealed class StaticVoidConditionsFrame
+    {
+        public string roomId;
+        public StaticVoidCondition[] rows;
+    }
+
+    /// A trap lying in the room, as far as this player is told: their own and
+    /// their side's, a foe's only from close by. def is the item it came from,
+    /// who laid it (as in StaticVoidCondition); x and z are cells, y the height
+    /// above the ground there; arms is the server's time, in microseconds, from
+    /// which it goes off.
+    [Serializable]
+    public struct StaticVoidTrap
+    {
+        public string id, def, who;
+        public double x, y, z;
+        public double arms;
+    }
+
+    [Serializable]
+    public sealed class StaticVoidTrapsFrame
+    {
+        public string roomId;
+        public StaticVoidTrap[] rows;
+    }
+
     /// How long a weapon's swing takes, in microseconds: its wind-up (the
     /// tell after the press), its active cut (the blade crossing the arc) and
     /// its recovery (until the next wind-up may begin). weapon: the name a
@@ -637,6 +692,15 @@ namespace StaticVoid
         public string roomId;
         public StaticVoidAttack[] rows;
         /// The room's first frame: where attacks stand, not new ones.
+        public bool initial;
+    }
+
+    [Serializable]
+    public sealed class StaticVoidGearFrame
+    {
+        public string roomId;
+        public StaticVoidGear[] rows;
+        /// The room's first frame: what was already done, not new changes.
         public bool initial;
     }
 

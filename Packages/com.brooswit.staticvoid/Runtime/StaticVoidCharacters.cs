@@ -187,6 +187,7 @@ namespace StaticVoid
             bound.BlocksChanged += BlocksChanged;
             bound.AttacksChanged += AttacksChanged;
             bound.RidablesChanged += RidablesChanged;
+            bound.UsesChanged += Apply;
             attackSeen.Clear();
             AttacksChanged(new StaticVoidAttackFrame { roomId = session.RoomId, rows = bound.Attacks, initial = true });
             blockSeq.Clear();
@@ -203,13 +204,14 @@ namespace StaticVoid
             ridden.Clear();
             RidablesChanged(new StaticVoidRidableFrame { roomId = session.RoomId, rows = session.Ridables });
             Apply(new StaticVoidRoomSnapshot { roomId = session.RoomId, players = session.Players, entities = session.Entities });
+            Apply(new StaticVoidUseFrame { roomId = session.RoomId, rows = session.Uses, initial = true });
         }
 
         void Unbind(StaticVoidRoomSession s)
         {
             s.StateChanged -= Apply; s.ItemsChanged -= ItemsChanged; s.HitsChanged -= HitsChanged;
             s.SwingsChanged -= SwingsChanged; s.BlocksChanged -= BlocksChanged; s.NpcsChanged -= NpcsChanged;
-            s.AttacksChanged -= AttacksChanged; s.RidablesChanged -= RidablesChanged;
+            s.AttacksChanged -= AttacksChanged; s.RidablesChanged -= RidablesChanged; s.UsesChanged -= Apply;
         }
 
         // A ridable's own hurt, like an NPC's, and the way it faces standing.

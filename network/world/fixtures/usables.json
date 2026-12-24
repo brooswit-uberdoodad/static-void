@@ -1,0 +1,8 @@
+{"items":[
+{"id":"ember_dart","kind":"scroll","charges":4,"every":10,"cast":0.4,"recover":0.3,"motion":"read","look":"arcane","ai":"foe","form":{"kind":"bolt","who":"foes","speed":20,"range":18},"does":[{"do":"harm","n":1},{"do":"has","is":"burning","seconds":4}]},
+{"id":"ember_rune","kind":"device","charges":1,"every":24,"cast":0.6,"recover":0.4,"form":{"kind":"trap","arm":1.5,"seconds":90,"reach":1},"does":[{"do":"burst","radius":2,"then":[{"do":"harm","n":1}]}]},
+{"id":"healing_draught","kind":"potion","charges":4,"every":10,"cast":0.8,"recover":0.3,"motion":"drink","ai":"hurt","form":{"kind":"self","who":"self"},"does":[{"do":"mend","n":2}]},
+{"id":"phoenix_feather","kind":"artifact","slots":["amulet"],"on":"falling","shares":"falling","cooldown":1800,"does":[{"do":"revive","n":2,"down":1.5}]},
+{"id":"thorn_ring","kind":"artifact","slots":["ringLeft","ringRight"],"on":"struck","cooldown":6,"does":[{"do":"other","then":[{"do":"harm","n":1}]}]},
+{"id":"throwing_knife","kind":"throwable","charges":3,"every":5,"cast":0.1,"recover":0.35,"form":{"kind":"bolt","who":"foes","speed":26,"range":14,"gravity":4},"does":[{"do":"harm","n":1}]}
+]}

@@ -50,8 +50,32 @@ namespace StaticVoid
         {
             if (inventory.GetComponent<StaticVoidQuickBar>() != null) return;
             var bar = inventory.gameObject.AddComponent<StaticVoidQuickBar>();
+            // AddComponent enables it at once; enable it again once wired.
+            bar.enabled = false;
             bar.inventory = inventory;
             inventory.bar = bar;
+            bar.enabled = true;
+        }
+
+        StaticVoidRoomSession heard;
+
+        void OnEnable()
+        {
+            heard = Session;
+            if (heard == null) return;
+            heard.ChargesChanged += Apply;
+            heard.UseAnswered += Apply;
+            // What was said before this listened, the time as it was then.
+            quick.Apply(new StaticVoidChargesFrame { roomId = heard.RoomId, rows = heard.Charges });
+            quick.Answer(heard.UseAnswer, heard.UseAnsweredAt);
+        }
+
+        void OnDisable()
+        {
+            if (heard == null) return;
+            heard.ChargesChanged -= Apply;
+            heard.UseAnswered -= Apply;
+            heard = null;
         }
 
         /// The server's time, from its answers.

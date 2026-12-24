@@ -179,15 +179,19 @@ let trips = 0
 // ---- gear ----
 {
   a.given({sword: 1}); b.given({gold: 100}); const {id} = a.mine()[0], f = upTo(a, n, 'fence'), l = a.lines().find(l => l.kind === 'gear'), was = has(n).gold
+  const told = p => { const g = db.gear.key.find('player:' + p.c.sender.toHexString()); return [g?.seq ?? 0, g?.kind, g?.item, g?.takes] }, [heard] = told(a)
   assert.deepEqual([l.gold, l.def], [15, 'sword']); w.lose(() => a.ask('sell', l.what, 1, l.gold))
+  assert.deepEqual(told(a), [heard + 1, 'move', 'sword', 0n], 'the room is told of it once, and no hand is busy with it')
   assert.deepEqual([a.has('gold'), has(n).gold, db.item.id.find(id).owner], [15, was - 15, 'fence:alpha/' + n])
   a.given({gold: 100}); upTo(b, n, 'fence'); a.stand(db.motion.identity.find(b.c.sender)); a.with(f.key)
   const sale = p => p.lines().find(l => l.kind === 'gear' && l.side === 'buy'); assert.deepEqual([sale(a).gold, sale(b).gold], [45, 45])
-  const {what} = sale(a); w.lose(() => { b.ask('buy', what, 1, 45); a.ask('buy', what, 1, 45) })
+  const {what} = sale(a), [mine, theirs] = [told(a), told(b)[0]]; w.lose(() => { b.ask('buy', what, 1, 45); a.ask('buy', what, 1, 45) })
   assert.deepEqual([db.item.id.find(id).owner, b.has('gold'), a.has('gold'), a.has('sword')], [b.c.sender.toHexString(), 55, 100, 0], 'the same one, to whoever was first')
+  assert.deepEqual([told(a), told(b)], [mine, [theirs + 1, 'move', 'sword', 0n]], 'and only of theirs')
   // Another town's fence knows nothing of what this one has.
   b.given({sword: 1, wood: 10}); upTo(b, n, 'fence'); w.lose(() => b.ask('sell', b.lines().find(l => l.kind === 'gear').what, 1, 15)); upTo(b, other, 'fence'); assert.ok(!sale(b))
   const were = [has(n), has(other).wood]; w.lose(() => b.ask('sell', 'wood', 10, 0)); assert.deepEqual([has(n), has(other).wood], [were[0], were[1] + 10], 'paid and stored where it was sold')
+  assert.deepEqual(told(b).slice(1), ['move', 'wood', 0n], 'of units too')
 }
 
 // ---- over the counter ----

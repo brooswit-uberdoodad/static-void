@@ -8,6 +8,8 @@
 //   'pack:N'        in its owner's backpack, N from 0 to backpackSize-1
 //   an armour slot  one of the game's equipmentSlots ('head', 'feet', 'ammo', ...)
 //   'kitK.mainHand' / 'kitK.offHand'  a hand of saved weapon kit K (0 or 1)
+//   'quick:N'       a quick slot, N from 0 to 3, for something that is used from it
+//                   (usables.ts). Of neither kit: changing weapons leaves them be.
 
 // How an item is held, when it is held at all.
 //   one        a one-handed weapon (main hand; off hand too when dual)
@@ -49,6 +51,11 @@ export type ItemDef = {
   // can begin. Put a weapon's weight in its wind-up and recovery, not its cut.
   // Without it the game's sweep timing applies (sweep.ts).
   swing?: SwingTiming;
+  // How long it takes to bring it to hand and to put it away again, in
+  // microseconds. Until that is over its owner neither attacks, blocks nor has
+  // a hand free to climb with (handling). Without them it takes no time.
+  drawMicros?: bigint;
+  stowMicros?: bigint;
   // How good it is to whoever could use it, for an AI choosing gear (a camp's
   // scavengers, camps.ts): it takes an item only for one worth strictly less,
   // so equal gear is never swapped. Without it (or 0) no AI wants the item.
@@ -61,6 +68,10 @@ export type ItemDef = {
   // What a hundred units are worth, in whole gold, to a town that has just what
   // it needs of it (market.ts). Without it no town deals in it with anybody.
   hundred?: number;
+  // It is used from a quick slot. usables.ts sets it; a game doesn't write it.
+  quick?: boolean;
+  // A held weapon that works by magic (a staff, a wand): a silenced one's does nothing.
+  magic?: boolean;
   // What it costs in a shop, in whole gold (trade.ts). A fence gives a quarter
   // of it and asks three quarters. Without it nobody deals in the item. Never a
   // stat of it, and never read by whoever looks for better gear (worth).
@@ -78,6 +89,11 @@ export const reachCells = 1.5;
 export const maxBackpack = 64;
 export const kitSlot = (kit: number, hand: 'mainHand' | 'offHand') => 'kit' + kit + '.' + hand;
 export const packSlot = (i: number) => 'pack:' + i;
+export const quickCount = 4;
+export const quickSlot = (i: number) => 'quick:' + i;
+const isQuick = (slot: string) => /^quick:[0-3]$/.test(slot);
+// What nobody else is shown: which backpack or quick slot holds what.
+export const isPrivate = (slot: string) => slot.startsWith('pack:') || slot.startsWith('quick:');
 const packIndex = (slot: string) => /^pack:(0|[1-9][0-9]?)$/.test(slot) ? Number(slot.slice(5)) : -1;
 const kitOf = (slot: string) => {
   const m = /^kit([0-9])\.(mainHand|offHand)$/.exec(slot);
@@ -88,13 +104,14 @@ const kitOf = (slot: string) => {
 export function validSlotName(slot: string, armour: readonly string[], backpack: number): boolean {
   const n = packIndex(slot);
   if (n >= 0) return n < backpack;
-  return !!kitOf(slot) || armour.includes(slot);
+  return !!kitOf(slot) || isQuick(slot) || armour.includes(slot);
 }
 
 // Does this one item fit this slot, on its own?
 function fits(def: ItemDef | undefined, slot: string, armour: readonly string[], backpack: number): boolean {
   if (!def || !validSlotName(slot, armour, backpack)) return false;
   if (packIndex(slot) >= 0) return true;
+  if (isQuick(slot)) return !!def.quick;
   const k = kitOf(slot);
   if (!k) return !!def.slots?.includes(slot);
   if (k.hand === 'mainHand') return def.hand === 'one' || def.hand === 'versatile' || def.hand === 'two';
@@ -111,12 +128,16 @@ function pairs(main: ItemDef | undefined, off: ItemDef | undefined): boolean {
 }
 
 // Is a player's whole set of carried items a legal layout? One item per slot,
-// each item in a slot it fits, and each kit's hands paired.
+// each item in a slot it fits, each kit's hands paired, and one of a kind in the
+// quick slots, so that two of one never take turns.
 export function validLayout(defs: Defs, carried: readonly Held[], armour: readonly string[], backpack: number): boolean {
-  const used = new Set<string>();
+  const used = new Set<string>(), quick = new Set<string>();
   for (const it of carried) {
     if (used.has(it.slot) || !fits(defs[it.def], it.slot, armour, backpack)) return false;
     used.add(it.slot);
+    if (!isQuick(it.slot)) continue;
+    if (quick.has(it.def)) return false;
+    quick.add(it.def);
   }
   for (let kit = 0; kit < kitCount; kit++) {
     const at = (hand: 'mainHand' | 'offHand') => carried.find(i => i.slot === kitSlot(kit, hand));
@@ -193,6 +214,10 @@ export function hands(defs: Defs, carried: readonly Held[], stance: Stance) {
     // Holstered weapons stay equipped but leave both hands free for ledges,
     // mantling, climbing and wallrunning. An empty kit leaves them free too.
     handsFree: !stance.drawn || empty,
+    // Whether the off hand has nothing to do: everything put away, or nothing
+    // in it and the main weapon not held in both. What a kick on the block
+    // control, and anything else done with that hand, asks (index.ts offhandFreeOf).
+    offhandFree: !stance.drawn || (!off && !twoHanded),
     // The name primaryAction sees: only a drawn main-hand weapon counts.
     equipment: stance.drawn && mainDef
       ? (twoHanded && mainDef.twoHandedEquipment ? mainDef.twoHandedEquipment : mainDef.equipment)
@@ -208,6 +233,24 @@ export function hands(defs: Defs, carried: readonly Held[], stance: Stance) {
     canBlock: stance.drawn && !!blocker(defs, main, off),
     shieldImpact: stance.drawn ? defs[blocker(defs, main, off)?.def ?? '']?.impact ?? 0 : 0,
   };
+}
+
+// What one change does to what is in a character's drawn hands, before and
+// after: what is put away or let go of, what is brought to hand, and how long
+// that takes. Both hands work at once, so two items take the longer one's time;
+// what goes comes before what follows. Letting go takes no time (letGo).
+export function handling(defs: Defs, before: readonly Held[], after: readonly Held[], letGo: (i: Held) => boolean = () => false) {
+  const gone = before.filter(i => !after.some(o => o.id === i.id)), come = after.filter(i => !before.some(o => o.id === i.id));
+  const longest = (of: readonly Held[], time: 'drawMicros' | 'stowMicros') =>
+    of.reduce((most, i) => { const t = defs[i.def]?.[time] ?? 0n; return t > most ? t : most; }, 0n);
+  return {gone, come, takes: longest(gone.filter(i => !letGo(i)), 'stowMicros') + longest(come, 'drawMicros')};
+}
+
+// What moving an item is to whoever hears it: put on or taken to hand, taken
+// off, or only moved (within the backpack, or from one worn place to another).
+export function moved(from: string, to: string): 'equip' | 'unequip' | 'move' {
+  const worn = (slot: string) => slot !== '' && packIndex(slot) < 0;
+  return worn(to) === worn(from) ? 'move' : worn(to) ? 'equip' : 'unequip';
 }
 
 // The held item that blocks, the off hand's first.
@@ -227,7 +270,7 @@ export function canGrip(defs: Defs, carried: readonly Held[], stance: Stance, tw
 export function checkDefs(defs: Defs, armour: readonly string[], backpack: number) {
   if (!Number.isInteger(backpack) || backpack < 1 || backpack > maxBackpack) throw Error('backpackSize must be 1 to ' + maxBackpack);
   if (new Set(armour).size !== armour.length) throw Error('equipmentSlots repeats a slot');
-  for (const s of armour) if (!/^[a-zA-Z][a-zA-Z0-9]{0,31}$/.test(s) || s.startsWith('kit') || s.startsWith('pack'))
+  for (const s of armour) if (!/^[a-zA-Z][a-zA-Z0-9]{0,31}$/.test(s) || s.startsWith('kit') || s.startsWith('pack') || s.startsWith('quick'))
     throw Error('Invalid equipment slot ' + s);
   for (const [id, def] of Object.entries(defs)) {
     if (!/^[a-z0-9][a-z0-9_-]{0,47}$/.test(id)) throw Error('Invalid item id ' + id);
@@ -243,6 +286,13 @@ export function checkDefs(defs: Defs, armour: readonly string[], backpack: numbe
       throw Error(id + ': worth must be a whole number 0 to 1000');
     if (def.price !== undefined && !priced(def.price)) throw Error(id + ': price must be a whole number ' + CHEAPEST + ' to ' + DEAREST);
     if (def.swing !== undefined) checkSwing(id, def);
+    if (def.magic !== undefined && (typeof def.magic !== 'boolean' || (def.magic && !def.hand))) throw Error(id + ': magic needs an item that is held');
+    for (const time of ['drawMicros', 'stowMicros'] as const) {
+      const v = def[time];
+      if (v === undefined) continue;
+      if (!def.hand) throw Error(id + ': ' + time + ' needs an item that is held');
+      if (typeof v !== 'bigint' || v < 0n || v > 3_000_000n) throw Error(id + ': ' + time + ' must be 0 to 3 s');
+    }
   }
   // Clients look a swing's timing up by the name it swings under, so every
   // weapon swinging under one name has the same timing.
