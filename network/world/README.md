@@ -1148,6 +1148,11 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   with one of the two in the last 8 seconds, though one that shoots leaves neutral players alone, as any shot does. With nobody to fight it keeps within 3 cells of its caller. Its side's help reaches it. Nobody has anything for felling it: no loot, score,
   grudge or artifact's turn. A town isn't called out by one. One for each user, a new one takes the old one's place, and it goes with its time, or as its caller falls or leaves. With no room for it a use is refused (`place`) and costs nothing; if the room goes
   during the delay of a spot, the charge is spent. An AI calls one with a foe there, and not while it has one. Clients get it as an NPC, by its `creature`. In a saved room that goes on in a game without its `kind`, it is gone at once.
+* **`taunt` and `quit`** work on whom an AI goes for: a camp's, a town's or an item's fighter, or the room's creature; a player keeps their own mind. For foes only, for `seconds` 0.5 to 60. `taunt`: it goes for the user before
+  anybody else it would fight, as far as it may go at all: a guard no further than its post, and somebody who isn't its foe has no use of one. Whom it can't see it doesn't go for, taunted or maddened as it may be: until it sees the user again, it is anybody else. `quit`: it has forgotten whomever it is after as it is reached and picks among the others,
+  until that one harms it again. A later one of either goes before the other for that person. They are the conditions `taunted` and `forgetful`, which only these two parts give: nothing cleanses, steals, hands on or spreads them.
+* **`maddened`** turns its bearer on their own side too (`mayRave`): their blows, shots and what they use land on friends as on foes, and an AI goes for whoever is nearest, player or NPC, though not a ridable or whoever is friendly to all. The room's creature goes there too, though it still strikes only back at a player.
+  What only that let them hit, or threw somebody against another, is held against nobody: no grudge, score, anger or reputation, no artifact of a kill, and nobody calls for help over it. Their help still goes to their friends.
 * **Conditions of a fight.** `bleeding` costs 1 for every 8 cells its bearer walks, never for being thrown; `exposed`: no ward or shell
   takes anything for them; `dulled`: their next hit does no harm; `clumsy`: half as long again to wind up and recover, whatever they
   do; `cowed`: they can't hurt whoever did it to them; `charged`: a hit on them does 1 to the nearest of their side within 3 cells;
@@ -1200,6 +1205,7 @@ alone, and everything gone and told again over a room change or a lost connectio
 `node conjured.test.cjs` does so with raised blocks, for a player and a townsperson, in a saved room that goes on in a game without any, and with a town at work around them.
 `node likeness.test.cjs` does so with likenesses and noises, for a player and a townsperson, before a camp's, a town's and the room's creature, and in a saved room that goes on in a game without any.
 `node called.test.cjs` does so with those an item calls, for a player and a townsperson: whom they fight, whose doing it is, and a saved room that goes on in a game without any.
+`node turned.test.cjs` does so with what changes whom somebody goes for: a camp's fighter, a town's, one an item called, the room's creature and a player, taunted, made to forget and maddened.
 
 ## Ownership and protocol
 

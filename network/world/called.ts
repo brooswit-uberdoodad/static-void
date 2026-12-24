@@ -9,7 +9,7 @@
 // One for each caller. What it let go of before it went still lands as its caller's (called_past, called_shot). It goes when its time is up, and as its caller falls or leaves.
 import type {Context, Actor, Reading} from './index';
 import {type Calling} from './camps';
-import {type Feud, type Side, mayShoot, mayStrike, relation, spot} from './character';
+import {type Feud, type Side, mayRave, mayShoot, mayStrike, relation, spot} from './character';
 import {type Vec} from './arrow';
 import {type Part, microsOf} from './usables';
 import {cellOf} from './walk';
@@ -97,14 +97,15 @@ export function called(kinds:readonly Calling[], h:Hooks) {
       const minds = (row:typeof mine, foe:string) => { if (row) ctx.db.called.key.update({...row, foe, foeTill:nowOf(ctx) + MINDS}); };
       minds(mine, who); minds(theirs, key);
     },
-    /** Of all who are there, those it would fight. */
-    foes(ctx:Context, c:Actor, all:readonly Actor[], feud:Feud):Actor[] {
+    /** Of all who are there, those it would fight. raves: maddened, it is anybody near itself. */
+    foes(ctx:Context, c:Actor, all:readonly Actor[], feud:Feud, raves = false):Actor[] {
       const row = rowOf(ctx, c.key), who = row && h.characterOf(ctx, row.of);
       if (!row || !who) return [];
       const near = [spot(c), spot(who)], may = h.shoots(ctx, c) ? mayShoot : mayStrike, minded = row.foeTill > nowOf(ctx) ? row.foe : '';
       return all.filter(o => {
         if (!o.health || o.kind === 'ridable') return false;
         const at = spot(o);
+        if (raves) return mayRave(c, o) && Math.hypot(near[0].x - at.x, near[0].z - at.z) <= SIGHT;
         return near.some(p => Math.hypot(p.x - at.x, p.z - at.z) <= SIGHT) && (o.key === minded || o.stance === 'hostile' || relation(c, o, feud) === 'foe') && may({...c, after:o.key}, o, feud);
       });
     },

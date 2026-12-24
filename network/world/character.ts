@@ -141,6 +141,10 @@ export function mayShoot(by:Side, target:Character, feud:Feud):boolean {
     (relation(by, target, feud) === 'foe' || (target.kind !== 'player' && !target.as?.startsWith('player:') && target.stance !== 'friendly'));
 }
 
+/** Whom somebody maddened may hit besides: its own friends too, and nobody who only stands there for all. */
+export const mayRave = (by:Side, target:Character):boolean =>
+  target.key !== by.key && target.kind !== 'ridable' && target.stance !== 'friendly';
+
 /** Whether what helps may take: on an ally, oneself included, and on any player
  * there is no quarrel with. Never on a foe, nor on an NPC that is nobody's
  * friend, nor on a likeness: there is nobody to help. Whom an AI sets out to help is its own choice, its allies. */
