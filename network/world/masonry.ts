@@ -35,7 +35,7 @@ export class Fabric {
   private readonly columns = new Map<number, number[]>();
   private readonly standing = new Map<number, Span[]>();
   private readonly ledges: boolean; // whether any block of it has something that sticks out
-  constructor(readonly blocks: Cube[], readonly full: Uint8Array, spanOf: (c: Cube) => Span) {
+  constructor(readonly blocks: Cube[], readonly full: Uint8Array, spanOf: (c: Cube) => Span, readonly paint: (id: number) => number = () => 0) {
     this.state = new Uint8Array(blocks.length);
     this.spans = blocks.map(spanOf);
     this.ledges = this.spans.some(s => s.lip);
@@ -63,7 +63,7 @@ export class Fabric {
   spansAt(x: number, z: number): Span[] {
     const k = cell(x, z);
     let s = this.standing.get(k);
-    if (!s) this.standing.set(k, s = (this.columns.get(k) ?? []).filter(i => this.state[i]).map(i => this.spans[i]));
+    if (!s) this.standing.set(k, s = (this.columns.get(k) ?? []).filter(i => this.state[i] && !this.paint(this.blocks[i].id)).map(i => this.spans[i]));
     return s;
   }
   /** The blocks of its blueprint over a cell, there or not. */
@@ -71,7 +71,7 @@ export class Fabric {
   /** The block that fills a point, if one is there: with a ledge out of it, a cell off too. */
   blockAt(x: number, y: number, z: number): number | undefined {
     const k = cellOf(x), j = cellOf(z);
-    const at = (k: number, j: number) => this.columns.get(cell(k, j))?.find(i => this.state[i] && fills(this.spans[i], k, j, x, y, z));
+    const at = (k: number, j: number) => this.columns.get(cell(k, j))?.find(i => this.state[i] && !this.paint(this.blocks[i].id) && fills(this.spans[i], k, j, x, y, z));
     const here = at(k, j);
     if (here !== undefined || !this.ledges) return here;
     for (let i = cellOf(x - LIP); i <= cellOf(x + LIP); i++) for (let l = cellOf(z - LIP); l <= cellOf(z + LIP); l++) {
@@ -83,6 +83,7 @@ export class Fabric {
   /** Whether a body standing with its feet at y would be inside block i, or in what sticks out of it. */
   meets(i: number, x: number, z: number, y: number, radius: number, height: number): boolean {
     const s = this.spans[i], b = this.blocks[i], out = s.lip;
+    if (this.paint(b.id)) return false;
     if (Math.abs(x - b.x) < 0.5 + radius && Math.abs(z - b.z) < 0.5 + radius && s.lo < y + height && s.hi > y + 1e-6) return true;
     if (!out || out.lo >= y + height || out.hi <= y + 1e-6) return false;
     const {faces} = out;
