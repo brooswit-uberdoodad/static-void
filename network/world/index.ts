@@ -12,7 +12,7 @@ import {farTiles, farKey, farReach, centreOf, viewCells, takeTurns} from './hori
 import {OUT} from './country';
 import {townsfolk, overlayOf, strokes, type Lost} from './townsfolk';
 import {fenceOf, giveBack, shelve} from './holdings';
-import {offers, takeUp} from './stalls';
+import {DEAL, offers, takeUp} from './stalls';
 import {SECTION, unpackBlocks} from './masonry';
 import {angerFor, atWar, saddled} from './towns';
 import {type RidableKind, FIRST_OWED, MOUNT_REACH, exposed, refusal, roam, shared, SHY} from './ridables';
@@ -2717,7 +2717,6 @@ function reaches({columns, world, over}:Scene, c:Actor, it:OnGround):boolean {
 
 // Somebody of a town to deal with, and what about: a shopkeeper or a fence who is up and no foe, on the same floor, that near and
 // with nothing between the two at the height they look at each other. undefined: nobody of the kind.
-const DEAL = {open:2.5, stay:3.5}; // cells to turn to one, and to go on dealing
 function across(ctx:Context, c:Actor, trader:string, {world}:Scene, far:number) {
   const other = canWalk(c, ctx.timestamp.microsSinceUnixEpoch) ? characterOf(ctx, npcKey(trader)) : undefined;
   if (!other?.health || other.roomId !== c.roomId) return undefined;

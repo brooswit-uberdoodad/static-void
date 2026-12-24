@@ -72,7 +72,7 @@ import {BODY, INPUT_SCALE, RADIUS, SPRINT, STEP, TICK_MICROS, cellOf, clinging, 
 import {MOUNT_REACH} from './ridables';
 import {floorOf, spareOf, type Count, type Offer, type Shelf} from './goods';
 import {fenceOf, piecesOf, shelfOf, stockOf} from './holdings';
-import type {Stand} from './stalls';
+import {DEAL, type Stand} from './stalls';
 import type {Context, Actor, Gone, Scene, Sight} from './index';
 
 /** What a view may ask of the town tables. */
@@ -638,6 +638,14 @@ export function townsfolk(h: Hooks) {
       sells: trade === 'shop' ? [...new Set(defOf(town).units.filter(u => u.kit && offeredAt({at: u.at, also: alsoAt(u.creature)}).includes(at)).flatMap(u => u.kit!.flatMap(set => Object.values(set))))] : [],
       goods: trade === 'fence' ? piecesOf(ctx, fenceOf(town.key)) : place ? piecesOf(ctx, stockOf(town.key)).filter(i => i.slot === place.work) : [],
       spare: def => place ? surplus(ctx, town.key, def, place.work) : 0}};
+  }
+  /** Where whoever is dealing with one of them stands, while that is near enough to go on with it. */
+  function customerOf({t, c}: Me): {x: number, z: number} | undefined {
+    for (const row of t.ctx.db.dealing.iter()) if (npcKey(row.trader) === c.key && row.roomId === t.roomId) {
+      const who = h.characterOf(t.ctx, row.key), at = who?.health ? spot(who) : undefined;
+      if (at && Math.hypot(at.x - c.body!.x, at.z - c.body!.z) <= DEAL.stay) return at;
+    }
+    return undefined;
   }
   /** What one of its people carries. */
   function loadOf(ctx: Context, f: Folk): Stock {
@@ -2458,6 +2466,11 @@ export function townsfolk(h: Hooks) {
     }
     if ((towns!.folk?.shelters && unit.role === 'folk' || shy(unit.role)) && !c.body.vy && !c.body.grip && shelter(me)) return;
     if ((towns!.folk?.flees && (unit.role === 'worker' || unit.role === 'folk') || shy(unit.role)) && !c.body.vy && !c.body.grip && flee(me)) return;
+    // With a customer: they stand and look at them, unless they are in somebody's way. Afterwards they go on where they were off to.
+    if (trades(unit.role) && !c.body.vy && !c.body.grip && f.job !== ASIDE) {
+      const to = customerOf(me);
+      if (to) { const d = Math.hypot(to.x - c.body.x, to.z - c.body.z) || 1; save({fx: (to.x - c.body.x) / d, fz: (to.z - c.body.z) / d, legAt: now}); return; }
+    }
     const walked = going(me);
     if (walked) { walkOn(me); if (going(me) || !fit()) return; }
     if (f.job === ASIDE) {

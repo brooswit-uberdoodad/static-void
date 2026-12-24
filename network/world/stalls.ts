@@ -21,6 +21,9 @@ import {LOTS, asks, pays, within, type Quoted} from './market';
 import {deal, lines, naming, type Customer, type Stall, type Why} from './trade';
 import {freePack, type Defs} from './items';
 
+/** Cells to turn to somebody, and to go on dealing with them. */
+export const DEAL = {open: 2.5, stay: 3.5};
+
 export type Side = 'buy' | 'sell'; // the customer's
 /** What a town has of a resource: all of it and what it needs, for the price, and how much of it is for sale. */
 export interface Shelf {have: number; need: number; spare: number}
