@@ -23,7 +23,7 @@ import {edged, edgesOf, leads, isStreet, overOf, packPiece, painted, rowsOf, see
 import {atMost, finish, type Seeking} from './seeking';
 import {mix} from './terrain';
 import {buildable, gradeAt, heightAt, keptClear, landChunk, landKnown, seaOf, shapeOf, size, spanOf, terrainPaintOf, towns, type TownHere} from './survey';
-import {apron, climbs, doorway, raise, roadWide, surfaceOf, turned, type Raised} from './towns';
+import {apron, climbs, doorway, isTownGate, raise, roadWide, surfaceOf, turned, type Raised} from './towns';
 import {cellOf, type Columns} from './walk';
 
 /** One as it is kept: all it was when it was laid out, whatever the game's numbers are by now. */
@@ -460,7 +460,7 @@ export const aloft = (here: TownHere, columns: Columns, {x, z, body}: {x: number
 
 /** Whether somebody can walk through a cell of a town: over its roads and through its gates, once all of it stands. */
 function through(t: TownHere, x: number, z: number): boolean {
-  return t.worksAt(x, z).every(i => { const w = t.plan.works[i]; return !w || w.kind === 'road' || w.structure === towns!.ring?.gate; });
+  return t.worksAt(x, z).every(i => { const w = t.plan.works[i]; return !w || w.kind === 'road' || isTownGate(towns!,w.structure); });
 }
 /** What is out in the country by now: built, what somebody can't walk through once it stands; taken, the roads and the cells in front of doors. */
 function thingsOut(all: readonly TownHere[]) {
