@@ -31,7 +31,7 @@ module.exports = function testModule(out, tables) {
     motion:rows('identity'),pace:rows('identity'),item:rows('id',true),issued:rows('id'),stance:rows('identity'),npc:rows('key'),
     projectile:rows('id',true),flight:rows('id'),shotClock:rows('roomId'),hitState:rows('key'),hitForce:rows('key'),swing:rows('identity'),
     presence:rows('identity'),block:rows('identity'),guard:rows('identity'),strike:rows('id'),
-    attack:rows('key'),attackClock:rows('roomId'),gear:rows('key'),gearClock:rows('roomId'),crescent:rows('id'),
+    attack:rows('key'),attackClock:rows('roomId'),blow:rows('id'),gear:rows('key'),gearClock:rows('roomId'),crescent:rows('id'),
     npcBody:rows('key'),allegiance:rows('key'),grudge:rows('key'),shotBy:rows('id'),balm:rows('id'),blast:rows('id'),left:rows('id'),ward:rows('id'),veil:rows('key'),omen:rows('id'),
     camp:rows('key'),campUnit:rows('key'),campClock:rows('roomId'),
     vista:rows('identity'),farLand:rows('key'),farClock:rows('roomId'),farNext:rows('roomId'),farWork:rows('key'),

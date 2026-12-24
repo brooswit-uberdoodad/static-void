@@ -251,6 +251,15 @@ partial class Dispatch
                 new StaticVoidGear { key = "npc:n", target = "npc", who = "n", seq = 3, kind = "draw", item = "sword", takes = 300000 } } });
             Check(uri+" keeps the room's gear changes", session.Gear.Length == 1 && session.Gear[0].item == "sword" && session.Gear[0].takes == 300000 && gearFrames == 1);
             session.GearChanged -= onGear;
+            string blows = ""; Action<BlowEvent> onBlow = b => blows += b.part + " " + b.stage + b.outcome + ";";
+            session.Blows.Mine += onBlow;
+            Func<string, bool, string, StaticVoidBlowFrame> blow = (room, initial, outcome) => new StaticVoidBlowFrame { roomId = room, initial = initial, rows = new[] {
+                new StaticVoidBlow { id = "k/1", target = "player", who = session.Identity, seq = initial ? 1u : 3u, part = "off", weapon = "dagger", outcome = outcome } } };
+            session.ApplyBlows(blow(session.roomId, true, "hit")); session.ApplyBlows(blow("elsewhere", false, ""));
+            Check(uri+" no cue for what stood in the room, nor for another room's", blows == "", blows);
+            session.ApplyBlows(blow(session.roomId, false, "")); session.ApplyBlows(blow(session.roomId, false, "")); session.ApplyBlows(blow(session.roomId, false, "miss"));
+            Check(uri+" one cue for this player's own blow, and one for how it went", blows == "off begun;off endedmiss;", blows);
+            session.Blows.Mine -= onBlow;
             StaticVoidMeleeTiming timing;
             Check(uri+" no swing timings yet", session.MeleeTimings.Length == 0 && !session.TryMeleeTiming("sword", out timing));
             session.ApplyMeleeTimings(new StaticVoidMeleeTimingFrame { rows = new[] {

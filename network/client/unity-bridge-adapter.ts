@@ -52,6 +52,11 @@ type UnityCallbacks = {
   // with it (µs): StaticVoidRoomSession.ApplyGear. seq goes up with each;
   // initial as for onAttacks.
   onGear?: (frame: { roomId: string; rows: unknown[]; initial: boolean }) => void;
+  // Each character's latest two melee attacks as they are let go, landed or
+  // not: part (main, off, kick, shield or mount), weapon, and outcome ('' while
+  // it flies, then hit, kill, blocked, wall or miss):
+  // StaticVoidRoomSession.ApplyBlows. initial as for onAttacks.
+  onBlows?: (frame: { roomId: string; rows: unknown[]; initial: boolean }) => void;
   // Every weapon's swing timing, from the world's item data: wind-up, active
   // cut and recovery (µs) by the weapon name swing rows carry ('*' the
   // default, '' the room creature): StaticVoidRoomSession.ApplyMeleeTimings.
@@ -137,6 +142,8 @@ type Session = {
   attacks?: SubscriptionHandle;
   // Optional too: a world server from before gear changes has no such view.
   gear?: SubscriptionHandle;
+  // Optional too: a world server from before blows has no such view.
+  blows?: SubscriptionHandle;
   // Optional: a world server from before swing timings has no timing view.
   timings?: SubscriptionHandle;
   sprint?: SubscriptionHandle;
@@ -203,6 +210,9 @@ type Session = {
   gearQueued?: boolean;
   gearWatched?: boolean;
   gearInitial?: boolean;
+  blowsQueued?: boolean;
+  blowsWatched?: boolean;
+  blowsInitial?: boolean;
   timingsWatched?: boolean;
   sprintWatched?: boolean;
   sprintSkillsWatched?: boolean;
@@ -245,7 +255,7 @@ function emit(session: Session) {
 }
 
 // The subscriptions are up before the join is, so a room's standing swings,
-// strikes, attacks and gear changes arrive with this player's own row, as inserts. They
+// strikes, attacks, gear changes and blows arrive with this player's own row, as inserts. They
 // happened before it came in: the frame each stream sends for that transaction
 // (even an empty one, so the next swing is new) is initial, like a
 // subscription's first.
@@ -253,8 +263,8 @@ function enter(session: Session) {
   const inside = [...session.connection.db.playersInMyRoom.iter()].some(row =>
     row.roomId === session.roomId && identityText(row.identity) === session.identity);
   if (inside && !session.inside) {
-    session.swingsInitial = session.strikesInitial = session.attacksInitial = session.gearInitial = true;
-    emitSwings(session); emitStrikes(session); emitAttacks(session); emitGear(session);
+    session.swingsInitial = session.strikesInitial = session.attacksInitial = session.gearInitial = session.blowsInitial = true;
+    emitSwings(session); emitStrikes(session); emitAttacks(session); emitGear(session); emitBlows(session);
   }
   session.inside = inside;
 }
@@ -688,6 +698,58 @@ function subscribeGear(session: Session, current: () => boolean) {
       .onError(() => { /* older world server: no gear rows */ })
       .subscribe(['SELECT * FROM gear_in_my_room']);
   } catch { session.gear = undefined; }
+}
+
+// Blows: one frame per committed transaction, like attacks.
+type BlowRow = { id: string; key: string; roomId: string; target: string; who: string; seq: number; part: string; weapon: string; outcome: string; swing: number };
+type BlowTable = { iter(): Iterable<BlowRow>; onInsert(f: () => void): void; onDelete(f: () => void): void; onUpdate?(f: () => void): void };
+const blowTable = (session: Session) => (session.connection.db as unknown as { blowsInMyRoom?: BlowTable }).blowsInMyRoom;
+function emitBlows(session: Session) {
+  if (!session.live() || session.blowsQueued || !session.callbacks.onBlows) return;
+  session.blowsQueued = true;
+  queueMicrotask(() => {
+    session.blowsQueued = false;
+    const table = blowTable(session);
+    if (!session.live() || !table) return;
+    const rows = [...table.iter()].map(row => ({
+      id: row.id, key: row.key, roomId: row.roomId, target: row.target, who: row.who, seq: row.seq,
+      part: row.part, weapon: row.weapon, outcome: row.outcome, swing: row.swing,
+    }));
+    const initial = !!session.blowsInitial;
+    session.blowsInitial = false;
+    session.callbacks.onBlows?.({ roomId: session.roomId, rows, initial });
+  });
+}
+
+function unsubscribeBlows(session?: Session) {
+  const handle = session?.blows;
+  if (!session || !handle) return;
+  session.blows = undefined;
+  try { if (!handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
+}
+
+// Only for a game that poses blows (onBlows), on its own subscription.
+function subscribeBlows(session: Session, current: () => boolean) {
+  unsubscribeBlows(session);
+  if (!session.callbacks.onBlows || !blowTable(session)) return;
+  try {
+    session.blows = session.connection.subscriptionBuilder()
+      .onApplied(() => {
+        if (!current()) return;
+        const table = blowTable(session);
+        if (!session.blowsWatched && table) {
+          session.blowsWatched = true;
+          const changed = () => emitBlows(session);
+          table.onInsert(changed);
+          table.onDelete(changed);
+          table.onUpdate?.(changed);
+        }
+        session.blowsInitial = true;
+        emitBlows(session);
+      })
+      .onError(() => { /* older world server: no blow rows */ })
+      .subscribe(['SELECT * FROM blows_in_my_room']);
+  } catch { session.blows = undefined; }
 }
 
 // Swing timings: fixed by the world's item data, sent whole whenever they
@@ -1901,7 +1963,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       active.delete(key);
       const session = sessions.get(key);
       sessions.delete(key);
-      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); unsubscribeAttacks(session); unsubscribeGear(session); unsubscribeTimings(session); unsubscribeSprint(session); unsubscribeSprintSkills(session); unsubscribeMomentum(session); unsubscribeWallrun(session); unsubscribeWalljump(session); unsubscribeWallride(session); unsubscribeFeather(session); unsubscribeFeathers(session); unsubscribeLoading(session); unsubscribeUsing(session); unsubscribeRidables(session); unsubscribeLand(session); unsubscribeDistantWorks(session); unsubscribeTowns(session); unsubscribeTrade(session); session?.subscription?.unsubscribe(); }
+      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); unsubscribeAttacks(session); unsubscribeGear(session); unsubscribeBlows(session); unsubscribeTimings(session); unsubscribeSprint(session); unsubscribeSprintSkills(session); unsubscribeMomentum(session); unsubscribeWallrun(session); unsubscribeWalljump(session); unsubscribeWallride(session); unsubscribeFeather(session); unsubscribeFeathers(session); unsubscribeLoading(session); unsubscribeUsing(session); unsubscribeRidables(session); unsubscribeLand(session); unsubscribeDistantWorks(session); unsubscribeTowns(session); unsubscribeTrade(session); session?.subscription?.unsubscribe(); }
       finally { socket?.disconnect(); }
     }
     active.set(key, stop);
@@ -2028,6 +2090,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       unsubscribeStrikes(session);
       unsubscribeAttacks(session);
       unsubscribeGear(session);
+      unsubscribeBlows(session);
       unsubscribeTimings(session);
       unsubscribeSprint(session);
       unsubscribeSprintSkills(session);
@@ -2062,6 +2125,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       subscribeStrikes(session, current);
       subscribeAttacks(session, current);
       subscribeGear(session, current);
+      subscribeBlows(session, current);
       subscribeTimings(session, current);
       subscribeSprint(session, current);
       subscribeSprintSkills(session, current);
