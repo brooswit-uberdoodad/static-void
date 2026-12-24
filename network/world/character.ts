@@ -35,8 +35,12 @@ export type Character = {
   /** ridable: a mount or an artifact with nobody up (ridables.ts). */
   kind:'player' | 'npc' | 'creature' | 'ridable';
   roomId:string;
-  /** A likeness (likeness.ts): whose. It stands to everyone as they do. */
+  /** A likeness (likeness.ts) or somebody called (called.ts): whose. It stands to everyone as they do. */
   as?:string;
+  /** A likeness: there is nobody to help or to hurt. */
+  hollow?:boolean;
+  /** Whom it is after though they are no foe (called.ts): its attacks land on them. */
+  after?:string;
   /** What the game calls it: an NPC's creature, a player's equipment. */
   name:string;
   /** An NPC's stance (friendly, neutral or hostile), 'player', or hostile for the creature. */
@@ -105,7 +109,7 @@ export type Task = {on:'block', work:string, block:number, clear?:boolean} | {on
 
 /** Whom an attack comes from: all of it that a hit needs, kept apart from the
  * character so a shot still lands as theirs once they have gone. */
-export type Side = {key:string, faction:string, sparing:boolean};
+export type Side = {key:string, faction:string, sparing:boolean, as?:string, after?:string};
 
 /** The quarrels there are: enemies says whether two factions are at war,
  * grudge whether a faction has turned on one character. */
@@ -123,11 +127,11 @@ export function relation(a:{key:string, faction:string, as?:string}, b:{key:stri
 }
 
 /** Whether a swing may land on a character: never on an ally, always on a foe,
- * and on a neutral unless the swinger spares them. What it then does is the
+ * and on a neutral unless the swinger spares them and isn't after them. What it then does is the
  * game's sweepHit, asked the same way whoever swings. */
 export function mayStrike(by:Side, target:Character, feud:Feud):boolean {
   const r = relation(by, target, feud);
-  return r === 'foe' || (r === 'neutral' && !by.sparing);
+  return r === 'foe' || (r === 'neutral' && (!by.sparing || by.after === target.key));
 }
 
 /** Whether a shot may land: as a swing may, except that it also passes through
@@ -137,12 +141,16 @@ export function mayShoot(by:Side, target:Character, feud:Feud):boolean {
     (relation(by, target, feud) === 'foe' || (target.kind !== 'player' && !target.as?.startsWith('player:') && target.stance !== 'friendly'));
 }
 
+/** Whom somebody maddened may hit besides: its own friends too, and nobody who only stands there for all. */
+export const mayRave = (by:Side, target:Character):boolean =>
+  target.key !== by.key && target.kind !== 'ridable' && target.stance !== 'friendly';
+
 /** Whether what helps may take: on an ally, oneself included, and on any player
  * there is no quarrel with. Never on a foe, nor on an NPC that is nobody's
  * friend, nor on a likeness: there is nobody to help. Whom an AI sets out to help is its own choice, its allies. */
 export function maySupport(by:Side, target:Character, feud:Feud):boolean {
   const r = relation(by, target, feud);
-  return !target.as && (r === 'ally' || (r === 'neutral' && target.kind === 'player'));
+  return !target.hollow && (r === 'ally' || (r === 'neutral' && target.kind === 'player'));
 }
 
 /** Whether a shot that helps may take: as above, but on a living body and never

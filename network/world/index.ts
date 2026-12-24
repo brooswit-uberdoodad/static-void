@@ -7,7 +7,7 @@
 // a person or an AI says what to do. Landed hits may flinch, stagger or knock
 // down their target (impact.ts).
 import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx, type ViewCtx} from 'spacetimedb/server';
-import {conjured as conjurable, size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, waterOf, towersOf, surfaceOf, heightAt, gradeAt, hasSlopes, reach, rooms, PLAYTEST, playtestDatabases, seeds, seedFor, formerSeedFor, numberOf, isNatural, seedAs, spawnsIn, camps, campSites, viewFor, farTile, farLook, workBoxes, towns, townsOf, landChunk, currentPayload, ridables, usables} from './survey';
+import {callings, conjured as conjurable, size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, waterOf, towersOf, surfaceOf, heightAt, gradeAt, hasSlopes, reach, rooms, PLAYTEST, playtestDatabases, seeds, seedFor, formerSeedFor, numberOf, isNatural, seedAs, spawnsIn, camps, campSites, viewFor, farTile, farLook, workBoxes, towns, townsOf, landChunk, currentPayload, ridables, usables} from './survey';
 import {farTiles, farKey, farReach, centreOf, viewCells, takeTurns} from './horizon';
 import {OUT} from './country';
 import {townsfolk, overlayOf, strokes, type Lost} from './townsfolk';
@@ -18,7 +18,7 @@ import {angerFor, atWar, saddled} from './towns';
 import {type RidableKind, FIRST_OWED, MOUNT_REACH, exposed, refusal, roam, shared, SHY} from './ridables';
 import {faded, owed, shifted, type Weight} from './repute';
 import {resident, type SpawnRow, type Stance} from './spawns';
-import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, mayMend, maySupport, canWalk, spot} from './character';
+import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, mayMend, mayRave, maySupport, canWalk, spot} from './character';
 import {type WaveUnit, type Gear, rivals, nextWave, stepToward, stepRound, reachOf, wayTo, openNear, type Reach} from './camps';
 import {move, run, farthest, paced, laden, underWays, sprintUnder, wallrunUnder, featherUnder, halted, handy, BRISK_PACE, DUCK, PACE, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, quantize, validInput, validAct, SPRINT, refill, held, reseat, unheld, rideOf, riding as rideAs, SKIDS, RUN, floors, fitsAt, headroom, straight, clinging, SPENT, heightOf, BODY, LIP, RADIUS, STEP_DOWN, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, FALL_SPEED, featherTicks, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun, type Ways} from './walk';
 import {skillsOf, UNSKILLED, type Skills} from './skills';
@@ -30,7 +30,7 @@ import {checkStacks, exchange, merges, roomFor as roomInPack, stackDefs, type Ca
 import {type Price, type Resource} from './ledger';
 import {isPrivate} from './items';
 import {lyingLooks, microsOf, checkUsables, withUsables, chargingOf} from './usables';
-import {uses, type Answer, type Snare} from './uses';
+import {uses, fogsIn, fogged, type Answer, type Snare} from './uses';
 import {DAZED, FARSIGHTED, SWEEPING} from './effects';
 import {type Breaks, type Shot, type Target, type Vec, at as shotAt, checkBreaks, checkShot, aimOf, scattered, fly, flightTime, burstPoint, inBurst, seesTarget, settle, lob, space, terrain, eyeOf, feetOf as rowFeet, MUZZLE} from './arrow';
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type Fall, type State,
@@ -39,6 +39,7 @@ import {knockback, type Push} from './knockback';
 import {placing} from './places';
 import {conjuring as conjuringOf, stands, workOf, masonryOf} from './conjured';
 import {likenesses, isLikeness} from './likeness';
+import {called as calledBy, callingOf, isCalled} from './called';
 import {type SweepRules, type SweepTarget, type Side as CutSide, checkSweep, swingSide, arcOf, crescentRange, crescentWall, crescentSpeed, crescentLeg, CRESCENT} from './sweep';
 import {type Launch, type Leg, type Window, type Contact, type Resolution, type Stop, advance, expired, seconds, micros} from './projectile';
 import * as gameRules from './rules';
@@ -167,7 +168,7 @@ const blockArc = typeof rules.meleeBlockArc === 'number' && Number.isFinite(rule
 const armour:readonly string[] = rules.equipmentSlots ?? [];
 const backpack = rules.backpackSize ?? 24;
 // What is used from a quick slot, and artifacts that act by themselves while worn (usables.ts): items like any other.
-const catalog = checkUsables(usables ?? [], armour, !!conjurable);
+const catalog = checkUsables(usables ?? [], armour, !!conjurable, callings.map(c => c.kind));
 if (catalog.size && !itemsOn) throw Error('Usables need the game\'s items');
 const defs:Defs = withUsables(rules.items ?? {}, catalog);
 if (itemsOn) checkDefs(defs, armour, backpack);
@@ -212,7 +213,7 @@ const walljump:Walljump | undefined = (hook => {
 })(rules.wallrun?.walljump);
 // Each NPC's skills, by the name clients draw it under: one name, one body.
 const npcSkills = new Map<string, Skills>();
-for (const u of [...camps.flatMap(c => c.wave), ...(towns?.towns ?? []).flatMap(t => [...t.units, ...t.called ?? []])]) {
+for (const u of [...camps.flatMap(c => c.wave), ...callings, ...(towns?.towns ?? []).flatMap(t => [...t.units, ...t.called ?? []])]) {
   const own = skillsOf(u.creature, u.skills, u.wallrun), same = npcSkills.get(u.creature) ?? own;
   if ((Object.keys(own) as (keyof Skills)[]).some(name => own[name] !== same[name])) throw Error(u.creature+' must have the same skills, wallrun and all, wherever it is');
   npcSkills.set(u.creature, own);
@@ -924,6 +925,12 @@ const conjured = table({name:'conjured', public:false}, {id:t.u64().primaryKey()
 const likeness = table({name:'likeness', public:false}, {key:t.string().primaryKey(), roomId:t.string(), of:t.string(), act:t.string(),
   ax:t.f64(), az:t.f64(), until:t.u64(), restsTill:t.u64()});
 const lured = table({name:'lured', public:false}, {key:t.string().primaryKey(), roomId:t.string(), x:t.i32(), z:t.i32(), until:t.u64()});
+// Those an item called to fight beside its user (called.ts): each an NPC by that key and a camp's member of its own kind, of which
+// character, how long it stays, and with whom one of the two has come to blows, for as long as it minds that.
+const called = table({name:'called', public:false}, {key:t.string().primaryKey(), roomId:t.string(), of:t.string(), until:t.u64(), foe:t.string(), foeTill:t.u64()});
+// What outlives one of them: whose it was, for as long as something of its doing may still land, and the side each of its shots left on.
+const calledPast = table({name:'called_past', public:false}, {key:t.string().primaryKey(), roomId:t.string(), of:t.string(), until:t.u64()});
+const calledShot = table({name:'called_shot', public:false}, {id:t.u64().primaryKey(), of:t.string(), after:t.string()});
 // The rest of a volley: how many are still to go, that way, and when the next does.
 const barrage = table({name:'barrage', public:false}, {id:t.u64().primaryKey().autoInc(), roomId:t.string(), key:t.string(), def:t.string(), item:t.u64(), slot:t.string(),
   ax:t.i32(), ay:t.i32(), az:t.i32(), left:t.u32(), at:t.u64()});
@@ -934,7 +941,7 @@ const thrownItem = table({name:'thrown_item', public:false}, {id:t.u64().primary
 const lastUse = table({name:'last_use', public:false}, {identity:t.identity().primaryKey(), at:t.u64(), sequence:t.u32(), answer:t.string()});
 // One clock while there is any condition, veil, trap, field or conjured block (effectTurn).
 const effectClock = table({name:'effect_clock', public:false}, {scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt()});
-const db = schema({stack,dealing,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,roomNatural,motion,pace,item,issued,stance,npc,projectile,flight,course,barrage,conjured,likeness,lured,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,blow,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,townScuff,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,townSpare,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum,gear,gearClock,casting,used,spark,trap,condition,usableCharge,wornSince,wornWays,heading,lastUse,effectClock,waiting,coat,coatedShot,trail,sparkUser,field,volley,thrownItem});
+const db = schema({stack,dealing,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,roomNatural,motion,pace,item,issued,stance,npc,projectile,flight,course,barrage,conjured,likeness,lured,called,calledPast,calledShot,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,blow,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,townScuff,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,townSpare,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum,gear,gearClock,casting,used,spark,trap,condition,usableCharge,wornSince,wornWays,heading,lastUse,effectClock,waiting,coat,coatedShot,trail,sparkUser,field,volley,thrownItem});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.
@@ -1429,7 +1436,7 @@ function dropNpc(ctx:Context, key:string) {
   letGo(ctx, npcKey(key));
   ctx.db.npc.key.delete(key);
   calm(ctx, npcKey(key));
-  ctx.db.likeness.key.delete(key); ctx.db.lured.key.delete(key);
+  ctx.db.likeness.key.delete(key); ctx.db.lured.key.delete(key); summoned.over(ctx, key);
   const body = ctx.db.npcBody.key.find(key);
   if (!body) return;
   // It goes with what it was sent out with; what it took off a player stays.
@@ -1484,8 +1491,8 @@ function update(ctx:Context, roomId:string, budget:number) {
   for (const key of delta.remove) ctx.db.chunk.key.delete(key);
   for (const row of delta.add) ctx.db.chunk.insert(row);
   // NPCs follow their chunks: the ones arriving bring theirs, the ones leaving
-  // take theirs. A town's people live on wherever the players are, and a likeness for its time.
-  const current:SpawnRow[] = [...ctx.db.npc.iter()].filter(n=>n.roomId===roomId && !n.spawn.startsWith('town:') && !isLikeness(npcKey(n.key))).map(n=>({key:n.spawn,
+  // take theirs. A town's people live on wherever the players are, and a likeness or somebody called for their time.
+  const current:SpawnRow[] = [...ctx.db.npc.iter()].filter(n=>n.roomId===roomId && !n.spawn.startsWith('town:') && !isLikeness(npcKey(n.key)) && !isCalled(npcKey(n.key))).map(n=>({key:n.spawn,
     chunk:n.chunk,structure:n.structure,point:0,creature:n.creature,stance:n.stance as Stance,health:n.health,x:n.x,z:n.z}));
   const npcs = resident(current, delta.remove, delta.add.map(c=>{
     const [, cx, cz] = c.key.split(':');
@@ -1637,7 +1644,7 @@ function clearPlaytest(ctx:Context) {
   clearShots(ctx, PLAYTEST);
   clearCamps(ctx, PLAYTEST);
   for (const i of [...ctx.db.item.iter()]) if (i.roomId===PLAYTEST) unmake(ctx, i.id);
-  for (const name of ['casting', 'used', 'trap', 'waiting', 'field', 'barrage', 'conjured', 'likeness', 'lured', 'riding', 'aiming', 'loading', 'gear', 'gearClock', 'ridable', 'chunk', 'lastTile', 'entity', 'entityBody', 'entityClock', 'reaction', 'room', 'roomSeed', 'roomNatural', 'issued', 'stack', 'stance',
+  for (const name of ['casting', 'used', 'trap', 'waiting', 'field', 'barrage', 'conjured', 'likeness', 'lured', 'called', 'calledPast', 'riding', 'aiming', 'loading', 'gear', 'gearClock', 'ridable', 'chunk', 'lastTile', 'entity', 'entityBody', 'entityClock', 'reaction', 'room', 'roomSeed', 'roomNatural', 'issued', 'stack', 'stance',
     'npcBody', 'allegiance', 'campUnit', 'strike', 'blow', 'attack', 'attackClock', 'hitState', 'hitForce', 'vista', 'farLand', 'farClock',
     'farNext', 'folk', 'route', 'watched', 'burden', 'hiring', 'station', 'minding', 'posted', 'playtestClock', 'sprint', 'wallrun', 'walljump', 'wallride', 'feather', 'rush', 'momentum', 'toppled',
     'dealing', 'craft', 'facility', 'career', 'townNeed', 'townSpare'] as const) {
@@ -1870,7 +1877,7 @@ export const entityTurn = db.reducer({onSchedule:entityClock}, {clock:entityCloc
     ctx.db.reaction.roomId.delete(roomId);
   }
   if (part(ctx, c, CREATURE_WALK, scene)) return;
-  const dest = c.body?.vy ? undefined : rules.entityStep({x:c.x,z:c.z}, players.filter(p=>p.health>0).map(p=>mindedFor(ctx, c, p)).filter(o=>canSee(scene.world, c, targetOf(scene.world, o))).map(({x,z})=>({x,z})), g);
+  const dest = c.body?.vy ? undefined : rules.entityStep({x:c.x,z:c.z}, huntedBy(ctx, c, players, scene.world).map(({x,z})=>({x,z})), g);
   const goes = dest && Math.abs(dest.x-c.x)+Math.abs(dest.z-c.z)===1 && g.walkable(dest.x,dest.z) &&
     roomFor(ctx, roomId, c.key, scene.crowd)(dest);
   let left = goes ? CREATURE_WALK : 0;
@@ -1928,7 +1935,7 @@ function nextCell<T extends Actor>(c:Actor, foe:T):T {
 function setOn(ctx:Context, c:Actor):Actor | undefined {
   const armed = ctx.db.reaction.roomId.find(c.roomId);
   const p = armed && ctx.db.player.identity.find(armed.target);
-  return p?.roomId === c.roomId && p.health ? playerCharacter(ctx, p) : undefined;
+  return p?.roomId === c.roomId && p.health && !(catalog.size && use.forgot(ctx, c.key, playerKey(p.identity))) ? playerCharacter(ctx, p) : undefined;
 }
 
 // One sequence stream per player. Choice zero is the primary action; other
@@ -2023,7 +2030,8 @@ type Creature = NonNullable<ReturnType<Context['db']['entity']['roomId']['find']
 export type HitBy = {who:string, impact:number, cause:Cause, weapon:string, from:{x:number, z:number}, steady?:boolean, fells?:boolean, push?:Push,
   /** An artifact did it by itself: it sets off no other. */ quiet?:boolean,
   /** What it had a while longer for is over (uses.ts falls): nothing is in the way of that. */ ends?:boolean,
-  /** Cells above the target's feet that it landed at, when that is known: whether it is the rider's alone (ridables.ts exposed). */ over?:number};
+  /** Cells above the target's feet that it landed at, when that is known: whether it is the rider's alone (ridables.ts exposed). */ over?:number,
+  /** Only madness had it land, there or on whoever was thrown against this one (astray). */ strays?:boolean};
 
 // The state a hit target is in now (impact.ts active).
 function reactionOf(ctx:Context, key:string):State {
@@ -2226,17 +2234,20 @@ const mounted = new Map((towns?.towns ?? []).flatMap(t => t.units.flatMap(u => {
 function npcCharacter(ctx:Context, n:Npc):Actor {
   const key = npcKey(n.key), {roomId} = n;
   const b = Number(ctx.db.npcBody.count()) ? ctx.db.npcBody.key.find(n.key) : undefined, up = mountOf(ctx, key);
+  const likenessOf = drawn.ofWhom(ctx, key);
   return {key, kind:'npc', roomId, name:n.creature, stance:n.stance, x:n.x, z:n.z, health:n.health, tall:up?.kind.tall ?? mounted.get(n.creature), mount:up?.row.key,
     body:b ? {x:b.x, z:b.z, y:b.y, vy:b.vy, crouch:b.crouch, grip:b.grip, ...movesOf(ctx, key)} : undefined,
-    skills:npcSkills.get(n.creature) ?? UNSKILLED, readyAt:b?.readyAt ?? 0n, downUntil:b?.downUntil ?? 0n, faction:factionOf(ctx, key, roomId), sparing:true, as:drawn.ofWhom(ctx, key)};
+    skills:npcSkills.get(n.creature) ?? UNSKILLED, readyAt:b?.readyAt ?? 0n, downUntil:b?.downUntil ?? 0n, faction:factionOf(ctx, key, roomId), sparing:true,
+    ...likenessOf === undefined ? summoned.stands(ctx, key) : {as:likenessOf, hollow:true}};
 }
 
-// Another creature is there now, or none: nothing of the last one's body is left.
+// Another creature is there now, or none: nothing of the last one's body is left, nor of what was on it.
 function afresh(ctx:Context, roomId:string) {
   const key = creatureKey(roomId);
   ctx.db.entityBody.roomId.delete(roomId);
   if (toppling(ctx)) ctx.db.toppled.key.delete(key);
   saveMoves(ctx, key, roomId, {});
+  use.left(ctx, key, true);
 }
 
 // The room's one creature. Its body counts on the cell its row has: with none
@@ -3031,6 +3042,19 @@ function slideOn(ctx:Context, roomId:string, scene:Scene) {
     if (c?.health) stride(ctx, c, WALK_TICKS, b => b.speed ? {mx:0, mz:0, bits:0} : undefined, scene);
   }
 }
+// And whoever turns slight on the spot goes low there, and up again once that is over.
+function stoop(ctx:Context, roomId:string, scene:Scene) {
+  if (!catalog.size) return;
+  const slight = new Set(Number(ctx.db.condition.count()) ? [...ctx.db.condition.iter()].filter(r=>r.is==='slight' && !r.resting).map(r=>r.key) : []);
+  const some = [...ctx.db.npcBody.iter()].filter(b=>(b.crouch || slight.size && slight.has(npcKey(b.key))) && b.roomId === roomId && !b.vy && !b.grip);
+  for (const b of some.sort((a, b) => a.key < b.key ? -1 : 1)) {
+    if (mountOf(ctx, npcKey(b.key))) continue;
+    const ways = waysOf(ctx, npcKey(b.key));
+    if (b.crouch === !!(ways.slight && !ways.asleep)) continue;
+    const c = characterOf(ctx, npcKey(b.key));
+    if (c?.health) stride(ctx, c, 1, () => ({mx:0, mz:0, bits:0}), scene);
+  }
+}
 
 // For an AI on one spot with somebody else, as saved rooms may have them, or
 // beside two who are: a few ticks of getting clear, by whichever way it can go
@@ -3302,7 +3326,11 @@ function hitCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy):'
 function takeHit(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy):'hit' | 'kill' | 'blocked' {
   const met = c.health > 0 && !by.ends;   // what is on them, or by them, has its part in it
   if (by.cause !== 'shot' && by.cause !== 'collision') unveil(ctx, by.who);
-  if (met) wronged(ctx, c.roomId, c.faction, by.who);
+  const beside = isCalled(c.key);   // nobody minds what becomes of somebody called, nor has anything for it
+  const strays = met && astray(ctx, by, c);
+  if (strays && !by.strays) by = {...by, strays};
+  if (met && !beside && !strays) wronged(ctx, c.roomId, c.faction, by.who);
+  if (met && !by.steady && !strays) summoned.blows(ctx, c.key, by.who);
   if (catalog.size && met && use.lingers(ctx, c.key)) damage = 0;
   if (catalog.size && met) ({damage, by} = use.tempered(ctx, c, damage, by));
   let past = damage && met ? damage - warded(ctx, c, damage, by.who) : damage;
@@ -3332,7 +3360,7 @@ function takeHit(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy):'hit' 
     return 'hit';
   }
   if (health !== c.health) saveHealth(ctx, c, health);
-  if (catalog.size && health && health < c.health) use.hurt(ctx, c.key);
+  if (catalog.size && health && health < c.health) use.hurt(ctx, c.key, by);
   if (catalog.size && health === 1 && c.health > 1 && !by.quiet) use.event(ctx, c.key, 'low');
   if (health && part && (up!.kind.braced || !part.rider && !by.fells && !by.push)) return 'hit';
   if (health && c.kind === 'ridable') {
@@ -3362,8 +3390,7 @@ function takeHit(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy):'hit' 
   if (c.kind === 'creature') ctx.db.reaction.roomId.delete(c.roomId);
   if (c.kind !== 'npc') syncClock(ctx, c.roomId);
   if (!c.health) return 'kill';   // it was down already
-  fallen(ctx, c, by.who);
-  people.fell(ctx, c);
+  if (!beside) { if (!strays) fallen(ctx, c, by.who); people.fell(ctx, c); }
   if (catalog.size) use.felled(ctx, c, by);
   if (c.kind === 'npc') spill(ctx, c);
   return 'kill';
@@ -3396,20 +3423,26 @@ function warded(ctx:Context, c:Actor, damage:number, who:string):number {
 // that side sees them by what one of it left. For what an AI goes after and
 // what a client is sent; whatever is on its way at them still lands.
 type Seen = Side & {x:number, z:number};
+type Looker = Seen & {body?:{x:number, z:number}};
 function sightIn(ctx:Reading, roomId:string, feud:Feud) {
+  const fogs = catalog.size ? fogsIn(ctx, roomId) : [];
   const veiled = new Set([...ctx.db.veil.iter()].filter(v=>v.roomId===roomId).map(v=>v.key));
-  const marked = new Set(veiled.size && Number(ctx.db.condition.count()) ? [...ctx.db.condition.iter()].filter(r=>r.is==='marked').map(r=>r.key) : []);
+  const marked = new Set((veiled.size || fogs.length) && Number(ctx.db.condition.count()) ? [...ctx.db.condition.iter()].filter(r=>r.is==='marked').map(r=>r.key) : []);
   const omens = [...ctx.db.omen.iter()].flatMap(o=>{
     const shot = o.up && o.radius ? ctx.db.projectile.id.find(o.id) : undefined;
     return shot?.roomId === roomId && !shot.stopped ? [{x:shot.x, z:shot.z, radius:o.radius, by:sideOf(ctx, shot)}] : [];
   });
   // One who sees far does so for their whole side.
-  if (veiled.size && Number(ctx.db.condition.count())) for (const r of ctx.db.condition.iter()) if (r.is === 'farsighted' && !r.resting) {
+  if ((veiled.size || fogs.length) && Number(ctx.db.condition.count())) for (const r of ctx.db.condition.iter()) if (r.is === 'farsighted' && !r.resting) {
     const at = whereabouts(ctx, r.key, roomId);
     if (at) omens.push({x:at.x, z:at.z, radius:FARSIGHTED, by:{key:r.key, faction:factionOf(ctx, r.key, roomId), sparing:false}});
   }
-  const shown = (by:Side, c:Seen) => omens.some(o=>Math.hypot(c.x-o.x, c.z-o.z) <= o.radius && relation(o.by, by, feud) === 'ally');
-  return {shown, hidden:(by:Side, c:Seen) => veiled.has(c.key) && !marked.has(c.key) && relation(by, c, feud) === 'foe' && !shown(by, c)};
+  const shown = (by:Side, c:{x:number, z:number}) => omens.some(o=>Math.hypot(c.x-o.x, c.z-o.z) <= o.radius && relation(o.by, by, feud) === 'ally');
+  // In a fog that the one who looks isn't in: from outside of it, nobody finds a foe in there.
+  const dim = (by:Looker, c:{key:string, x:number, z:number}) => fogs.length > 0 && !marked.has(c.key) && fogged(fogs, by.body ?? by, c) && !shown(by, c);
+  // What a whole side can't see, wherever any of them is.
+  const unseen = (by:Side, c:Seen) => veiled.has(c.key) && !marked.has(c.key) && relation(by, c, feud) === 'foe' && !shown(by, c);
+  return {shown, dim, unseen, fog:fogs.length > 0, hidden:(by:Looker, c:Seen) => unseen(by, c) || dim(by, c) && relation(by, c, feud) === 'foe'};
 }
 export type Sight = ReturnType<typeof sightIn>;
 // Where a player or an NPC of that room is, for a view as much as for a reducer.
@@ -3420,10 +3453,37 @@ function whereabouts(ctx:Reading, key:string, roomId:string):{x:number, z:number
 }
 // Whether somebody can do nothing to that one, cowed by them.
 const lets = (ctx:Context, key:string, of:string) => catalog.size > 0 && use.cowed(ctx, key, of);
+// Whether somebody maddened would hit that one, whoever's side it is on.
+const raves = (ctx:Context, by:Side, c:Actor) => catalog.size > 0 && mayRave(by, c) && use.raves(ctx, by.key);
+// Whether nothing but that had it hit, or had the blow that threw it there: nobody holds such a hit against them, or has them to thank for it.
+const astray = (ctx:Context, by:HitBy, c:Actor) => {
+  const who = catalog.size > 0 && !by.strays && by.who && use.raves(ctx, by.who) ? characterOf(ctx, by.who) : undefined;
+  return !!by.strays || !!who && !(by.cause === 'shot' ? mayShoot : mayStrike)(who, c, feudIn(ctx, c.roomId));
+};
 // How long it takes over that, with what is on it.
 const stretched = (ctx:Context, key:string, micros:bigint) => catalog.size ? use.paced(ctx, key, micros) : micros;
 // Whether an AI doesn't notice somebody who isn't hidden from it (sightIn), lets them be, or takes a likeness for them.
 const misses = (ctx:Context, c:Actor, o:{key:string, x:number, z:number}) => catalog.size > 0 && (drawn.misses(ctx, c, o) || use.misses(ctx, c, spot(c), o));
+// Where the players are that the room's creature may go after, of those it sees, but for one it was made to forget. Each is where it takes
+// them to be: a likeness of theirs (likeness.ts) in their place. Before anybody else the one who taunted it, an NPC as much as a player, if it
+// sees them; maddened, whoever is nearest of all it sees, an NPC too. It is nobody's foe, so a fog hides everybody in there from it.
+const huntedBy = (ctx:Context, c:Actor, players:readonly Player[], world:ReturnType<typeof arrowWorld>):(Cell & {who:string})[] => {
+  const {hidden, dim} = sightIn(ctx, c.roomId, feudIn(ctx, c.roomId));
+  const seen = players.filter(p=>p.health>0).map(p=>({who:playerKey(p.identity), as:mindedFor(ctx, c, p)})).filter(({who, as})=>!dim(c, {key:who, ...spot(as)}) && canSee(world, c, targetOf(world, as)))
+    .map(({who, as:{x,z}})=>({who,x,z}));
+  if (!catalog.size) return seen;
+  const first = use.first(ctx, c.key), mad = use.raves(ctx, c.key), theirs = seen.filter(p=>p.who === first);
+  if (theirs.length) return theirs;
+  const goes = seen.filter(p=>!use.forgot(ctx, c.key, p.who)), other = first && !first.startsWith('player:') ? characterOf(ctx, first) : undefined;
+  if (!mad && !other) return goes;
+  const far = (o:Cell) => Math.hypot(o.x - c.x, o.z - c.z);
+  const finds = (o:Actor) => o.kind === 'npc' && o.health > 0 && o.roomId === c.roomId && mayRave(c, o) && !hidden(c, {...o, ...spot(o)}) && !dim(c, {...o, ...spot(o)}) &&
+    !misses(ctx, c, {...o, ...spot(o)}) && canSee(world, c, targetOf(world, o));
+  if (other && finds(other)) return [{who:other.key, x:other.x, z:other.z}];
+  if (!mad) return goes;
+  for (const o of charactersIn(ctx, c.roomId)) if (!o.as?.startsWith('player:') && finds(o)) goes.push({who:o.key, x:o.x, z:o.z});
+  return goes.sort((a, b)=>far(a) - far(b)).slice(0, 1);
+};
 // Whom the room's creature takes a player to be: them, or a likeness of theirs.
 const mindedFor = (ctx:Context, c:Actor, p:Player):Actor => {
   const who = playerKey(p.identity), it = catalog.size && drawn.misses(ctx, c, {key:who, x:p.x, z:p.z}) ? drawn.oneOf(ctx, who) : undefined;
@@ -3569,9 +3629,9 @@ function sees(ctx:Reading, self:Player):(n:{key:string, x:number, z:number}) => 
   // Dazed, they see nobody but those next to them (effects.ts DAZED).
   const {roomId} = self, key = playerKey(self.identity), dazed = catalog.size && Number(ctx.db.condition.count()) ? ctx.db.condition.id.find(key + ' dazed') : undefined;
   const near = (n:{x:number, z:number}) => !dazed || dazed.resting || Math.hypot(n.x - self.x, n.z - self.z) <= DAZED;
-  if (![...ctx.db.veil.iter()].length) return n => { const at = stands(n); return near(at) && shows(self, at); };
+  if (!Number(ctx.db.veil.count()) && !(catalog.size && fogsIn(ctx, roomId).length)) return n => { const at = stands(n); return near(at) && shows(self, at); };
   const sight = sightIn(ctx, roomId, feudIn(ctx, roomId));
-  const me:Side = {key, faction:factionOf(ctx, key, roomId), sparing:false};
+  const at = ctx.db.motion.identity.find(self.identity) ?? self, me = {key, faction:factionOf(ctx, key, roomId), sparing:false, x:at.x, z:at.z};
   return n => {
     const {x, z} = stands(n);
     return near({x, z}) && shows(self, {key:n.key, x, z}) && !sight.hidden(me, {key:npcKey(n.key), x, z, faction:factionOf(ctx, npcKey(n.key), roomId), sparing:true});
@@ -3881,7 +3941,7 @@ function bash(ctx:Context, c:Actor, ax:number, az:number, world:ReturnType<typeo
     const there = spot(o), away = Math.hypot(there.x - at.x, there.z - at.z);
     if (away >= near || !inFront(at.x, at.z, ax, az, there.x, there.z, move.reach, move.arc) || Math.abs(feet - feetOf(world, o)) >= BODY) continue;
     if (move.foes) {
-      if (o.kind !== 'creature' && (!mayStrike(c, o, feud) || lets(ctx, c.key, o.key) || rules.sweepHit?.({x:c.x, z:c.z, equipment:kind}, victimOf(c, o, feud), g) === undefined)) continue;
+      if (o.kind !== 'creature' && (!(mayStrike(c, o, feud) || raves(ctx, c, o)) || lets(ctx, c.key, o.key) || rules.sweepHit?.({x:c.x, z:c.z, equipment:kind}, victimOf(ctx, c, o, feud), g) === undefined)) continue;
       const way = toward(at, there);
       if (way && clear(way.x, way.z, away) < away) continue;
     }
@@ -4179,13 +4239,13 @@ const clearFrom = (world:ReturnType<typeof arrowWorld>, at:{x:number, z:number},
 // Whose a shot is (shot_by). One without a row is its owner's.
 function sideOf(ctx:Reading, shot:Projectile):Side {
   const row = ctx.db.shotBy.id.find(shot.id);
-  return row ? {key:row.who, faction:row.faction, sparing:row.sparing} : {key:playerKey(shot.owner), faction:'', sparing:false};
+  return row ? {key:row.who, faction:row.faction, sparing:row.sparing, ...summoned.stood(ctx, shot.id)} : {key:playerKey(shot.owner), faction:'', sparing:false};
 }
 
 // What the game is told about somebody a swing or a kick could meet (sweepHit).
 // Its rules know a ridable as an NPC, by its kind's name.
-const victimOf = (by:Side, c:Actor, feud:Feud):SweepVictim => ({kind:c.kind === 'ridable' ? 'npc' : c.kind, name:c.name, stance:c.stance,
-  health:c.health, x:c.x, z:c.z, foe:relation(by, c, feud) === 'foe'});
+const victimOf = (ctx:Context, by:Side, c:Actor, feud:Feud):SweepVictim => ({kind:c.kind === 'ridable' ? 'npc' : c.kind, name:c.name, stance:c.stance,
+  health:c.health, x:c.x, z:c.z, foe:relation(by, c, feud) === 'foe' || raves(ctx, by, c)});
 
 // What a crescent could meet: in reach of where it was released
 // (at) and on that floor (feet less than a body apart, so not a storey up or
@@ -4203,9 +4263,9 @@ function meleeTargets(ctx:Context, roomId:string, by:Side, at:{x:number, z:numbe
   for (const c of charactersIn(ctx, roomId)) {
     if (!c.health || c.key === by.key) continue;
     const here = spot(c), y = feetOf(world, c);
-    if (!inReach(here.x, here.z, y) || !mayStrike(by, c, feud) || lets(ctx, by.key, c.key)) continue;
+    if (!inReach(here.x, here.z, y) || !(mayStrike(by, c, feud) || raves(ctx, by, c)) || lets(ctx, by.key, c.key)) continue;
     const key = targetName(c.key);
-    victims.set(key, victimOf(by, c, feud));
+    victims.set(key, victimOf(ctx, by, c, feud));
     heights.set(key, y);
     targets.push({key, ...here, radius:0.4});
   }
@@ -4543,6 +4603,7 @@ function launchShot(ctx:Context, d:Launch<Player['identity']>, by:Side) {
   ctx.db.flight.insert({id:row.id, launchedAt:ctx.timestamp.microsSinceUnixEpoch, flown:0n, end:d.end,
     pierce:d.pierce, damage:d.damage, struck:'', impact:d.impact});
   ctx.db.shotBy.insert({id:row.id, who:by.key, faction:by.faction, sparing:by.sparing});
+  summoned.shoots(ctx, row.id, by);
   if (!ctx.db.shotClock.roomId.find(roomId))
     ctx.db.shotClock.insert({scheduledId:0n, scheduledAt:ScheduleAt.interval(TICK_MICROS), roomId});
   return row.id;
@@ -4555,6 +4616,7 @@ function forgetShot(ctx:Context, id:bigint) {
   for (const kind of shotKinds) kind.forget?.(ctx, id);
   if (Number(ctx.db.coatedShot.count())) ctx.db.coatedShot.id.delete(id);
   ctx.db.shotBy.id.delete(id);
+  if (Number(ctx.db.calledShot.count())) ctx.db.calledShot.id.delete(id);
 }
 
 function clearShots(ctx:Context, roomId:string) {
@@ -4689,6 +4751,16 @@ const drawn = likenesses({characterOf, charactersIn, sceneOf:(ctx, roomId) => sc
   stride:(ctx, c, input, scene) => stride(ctx, c, WALK_TICKS, (b, _, tick) => input(b, tick), scene), part:(ctx, c, scene) => part(ctx, c, WALK_TICKS, scene),
   helpless:(ctx, c) => falling(ctx, c.key) || stunned(ctx, c.key), show:flourish,
   minds:(ctx, key) => !!(ctx.db.campUnit.key.find(whoOf(key)) ?? ctx.db.folk.key.find(whoOf(key)))});
+// Those an item calls to fight beside its user (called.ts): members of a camp of their own, with nothing to take.
+const summoned = calledBy(callings, {characterOf, beside:places.beside,
+  enters(ctx, roomId, spawn, kind, camp, faction, at) {
+    const key = roomId+'/'+spawn, cell = {x:cellOf(at.x), z:cellOf(at.z)};
+    ctx.db.npc.insert({key, roomId, spawn, chunk:chunkAt(roomId, cell), creature:kind.creature, stance:'neutral', structure:0, ...cell, health:kind.health ?? 1, revision:1});
+    ctx.db.npcBody.insert({key, roomId, x:at.x, z:at.z, y:at.y, vy:0, crouch:false, grip:0, readyAt:0n, downUntil:0n, equipment:kind.equipment, side:''});
+    if (faction) ctx.db.allegiance.insert({key:npcKey(key), roomId, faction});
+    ctx.db.campUnit.insert({key, roomId, camp, kind:0, foe:'', fx:0, fz:1, wx:cell.x, wz:cell.z, thinkAt:0n, loot:0n, lootAt:0n});
+  },
+  drops:(ctx, key) => dropNpc(ctx, key), shoots:(ctx, c) => !!shotFrom(c, handOf(ctx, c)), wake:wakeEffects});
 // One swings what they hold, with nobody in the way of it.
 function flourish(ctx:Context, c:Actor, facing:{x:number, z:number}) { const hand = handOf(ctx, c); showSwing(ctx, c, {weapon:hand.weapon ?? '', ...cutOf(ctx, c, hand), facing}); }
 const use = uses(catalog, armour, {characterOf, targetOf, saveHealth, wholeOf, delay, winded, dropAttack, unveil, offhandFree:offhandFreeOf,
@@ -4705,6 +4777,12 @@ const use = uses(catalog, armour, {characterOf, targetOf, saveHealth, wholeOf, d
     if (old) ctx.db.hitState.key.update(row); else ctx.db.hitState.insert(row);
     ctx.db.hitForce.key.delete(key);
     delay(ctx, c, c.readyAt < until ? until : c.readyAt, until);
+  },
+  minds:(ctx, c) => c.kind === 'creature' || c.kind === 'npc' && (!!ctx.db.campUnit.key.find(whoOf(c.key)) || people.minds(ctx, whoOf(c.key))),
+  after(ctx, c) {
+    if (c.kind !== 'creature') return (ctx.db.campUnit.key.find(whoOf(c.key)) ?? ctx.db.folk.key.find(whoOf(c.key)))?.foe || undefined;
+    const off = (p:Cell) => Math.hypot(p.x - c.x, p.z - c.z);
+    return setOn(ctx, c)?.key ?? huntedBy(ctx, c, inRoom(ctx, c.roomId), sceneOf(ctx, c.roomId, true).world).sort((a, b)=>off(a) - off(b))[0]?.who;
   },
   reacting:stunned,
   held:(ctx, c) => !!c.mount || clinging(c.body?.grip ?? 0) || rideOf({ride:ridesOf(ctx, c.key)}).state === RUN,
@@ -4756,7 +4834,7 @@ const use = uses(catalog, armour, {characterOf, targetOf, saveHealth, wholeOf, d
   breach(ctx, by, roomId, at, n, radius) {
     if (towns) for (const town of people.breach(ctx, by, at, {blows:n, burst:radius}, sceneOf(ctx, roomId, true))) wronged(ctx, roomId, town, by.key);
   },
-  raised:conjuring, drawn,
+  raised:conjuring, drawn, called:summoned,
   downed:(ctx, key) => putsDown(reactionOf(ctx, key)),
   climbing:c => clinging(c.body?.grip ?? 0),
   weapon:weaponInHand,
@@ -4922,7 +5000,7 @@ function canSee(world:ReturnType<typeof arrowWorld>, c:Actor, foe:Target):boolea
 function shotTargets(ctx:Context, roomId:string, by:Side, world:ReturnType<typeof arrowWorld>):Target[] {
   const out:Target[] = [];
   const feud = feudIn(ctx, roomId);
-  for (const c of charactersIn(ctx, roomId)) if (c.health && mayShoot(by, c, feud) && !lets(ctx, by.key, c.key))
+  for (const c of charactersIn(ctx, roomId)) if (c.health && (mayShoot(by, c, feud) || raves(ctx, by, c)) && !lets(ctx, by.key, c.key))
     out.push({...targetOf(world, c), key:targetName(c.key)});
   return out;
 }
@@ -5199,7 +5277,8 @@ export const hitStatesInMyRoom = db.view({name:'hit_states_in_my_room', public:t
 const CAMP_TICK = 100_000n;
 const WALK_TICKS = Number(CAMP_TICK / TICK_MICROS);
 type Mind = NonNullable<ReturnType<Context['db']['campUnit']['key']['find']>>;
-const unitOf = (u:Mind) => camps.find(d=>d.name===u.camp)?.wave[u.kind];
+const unitOf = (u:Mind):Pick<WaveUnit, 'health' | 'pace' | 'rest' | 'scavenge'> | undefined =>
+  camps.find(d=>d.name===u.camp)?.wave[u.kind] ?? (catalog.size ? callingOf(callings, u.camp) : undefined);
 
 // How whoever holds it fights, if at all: a shooter by the kind of its shot.
 // An AI keeps to its own way: an archer has no use for a wand, however good.
@@ -5219,6 +5298,8 @@ for (const c of camps) for (const u of c.wave) {
   }
 }
 
+for (const c of callings) if (!wayOf(c.equipment) || wayOf(c.equipment) === 'mends')
+  throw Error('Calling ' + c.kind + ' needs the game\'s sweepHit, or equipment that shoots');
 for (const u of (towns?.towns ?? []).flatMap(t=>t.units)) for (const held of [u.equipment, ...(itemsOn ? u.gear ?? [] : []).map(inKit)])
   if ((u.role === 'healer') !== (held !== undefined && wayOf(held) === 'mends'))
     throw Error('Town unit ' + u.creature + (u.role === 'healer' ? ' is a healer and needs equipment whose shot mends' : ' is no healer, and its equipment mends'));
@@ -5248,6 +5329,7 @@ const scoreOf = (ctx:Reading, roomId:string, town:string, who:string) => ctx.db.
 // NPC does is the towns' war, and what nobody did ('') is nobody's.
 // times, gained: how many times over it counts, for the town and for its enemies.
 function credit(ctx:Context, roomId:string, town:string, by:string, {loss, gain}:Weight, times = 1, gained = times) {
+  by = summoned.answers(ctx, by);
   if (!by.startsWith('player:')) return;
   const now = ctx.timestamp.microsSinceUnixEpoch;
   for (const {name} of towns!.towns) {
@@ -5261,6 +5343,7 @@ function credit(ctx:Context, roomId:string, town:string, by:string, {loss, gain}
 // Blocks of a town lost health: all of it counts against whoever did it, but its
 // enemies thank them only for what they had not done to that block before.
 function harmed(ctx:Context, town:{name:string, roomId:string}, who:string, lost:Lost[]) {
+  who = summoned.answers(ctx, who);
   if (!scored(town.name) || !who.startsWith('player:')) return;
   let all = 0, first = 0;
   const dents = new Map<string, string[]>();
@@ -5303,6 +5386,7 @@ function settleScores(ctx:Context, roomId:string) {
 // starts a quarrel; anything more while it lasts keeps a town that forgives
 // angry as long again, and another killing longer (towns.ts angerFor).
 function wronged(ctx:Context, roomId:string, faction:string | undefined, by:string, killed = false) {
+  by = summoned.answers(ctx, by);   // what somebody called does is their caller's doing
   if (!faction || scored(faction) || !by.startsWith('player:')) return;
   const key = grudgeKey(roomId, faction, by), held = ctx.db.grudge.key.find(key);
   if (!held && !killed) return;
@@ -5361,7 +5445,7 @@ function clearCamps(ctx:Context, roomId:string) {
 // The camps' clock runs only while a live player is in the room, so an empty
 // room, or one whose players are all down, sends nobody out.
 function syncCamps(ctx:Context, roomId:string) {
-  if (!camps.length && !towns && !ridables) return;
+  if (!camps.length && !towns && !ridables && !callings.length) return;
   const running = ctx.db.campClock.roomId.find(roomId);
   const needed = inRoom(ctx, roomId).some(p=>p.health>0);
   if (running && !needed) ctx.db.campClock.roomId.delete(roomId);
@@ -5403,11 +5487,12 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
   }
   if (towns) people.turn(ctx, roomId, sceneOf(ctx, roomId, true));
   slideOn(ctx, roomId, sceneOf(ctx, roomId, true));
+  stoop(ctx, roomId, sceneOf(ctx, roomId, true));
   if (towns) drawWorks(ctx, roomId);
 });
 
 // The towns' people, and all a town does (townsfolk.ts): on the camps' clock.
-const people = townsfolk({chip:conjuring.chip, heard:(ctx, key) => catalog.size ? drawn.heard(ctx, key) : undefined, heeded:drawn.heeded, seedOf, characterOf, charactersIn, perform, stride, leaper:leaperOf, part, delay, topple, falling, attackOn, targetOf, feudIn, sightIn, misses, canSee, chunkAt, issue, better:bettered, outfit, dropNpc, harmed,
+const people = townsfolk({chip:conjuring.chip, first:(ctx, key) => catalog.size ? use.first(ctx, key) : undefined, raves:(ctx, key) => catalog.size > 0 && use.raves(ctx, key), heard:(ctx, key) => catalog.size ? drawn.heard(ctx, key) : undefined, heeded:drawn.heeded, seedOf, characterOf, charactersIn, perform, stride, leaper:leaperOf, part, delay, topple, falling, attackOn, targetOf, feudIn, sightIn, misses, canSee, chunkAt, issue, better:bettered, outfit, dropNpc, harmed,
   // Whoever has a backpack gathers into that. An NPC has none: what a town's people carry is on their own rows.
   // undefined where nothing of the kind can be carried, too.
   pocket:(ctx, c) => stacksOn && c.kind !== 'npc' ? {
@@ -5551,9 +5636,12 @@ function think(ctx:Context, c:Actor, u:Mind, scene:Scene):Intent[] {
     if ((Object.keys(next) as (keyof Mind)[]).some(k=>next[k] !== u[k])) ctx.db.campUnit.key.update(next);
   };
   const feud = feudIn(ctx, c.roomId), sight = sightIn(ctx, c.roomId, feud);
-  const foes = charactersIn(ctx, c.roomId).filter(o=>o.health && relation(c, o, feud) === 'foe' && !sight.hidden(c, {...o, ...spot(o)}) && !misses(ctx, c, {...o, ...spot(o)}))
-    .map(o=>targetOf(world, o));
-  const distance = (o:Target) => (o.x-here.x)**2 + (o.z-here.z)**2;
+  const all = charactersIn(ctx, c.roomId), own = isCalled(c.key);   // one of a camp's, or somebody called (called.ts)
+  const mad = catalog.size > 0 && use.raves(ctx, c.key), first = catalog.size ? use.first(ctx, c.key) : undefined;
+  const foes = (own ? summoned.foes(ctx, c, all, feud, mad) : all.filter(o=>o.health && (mad ? mayRave(c, o) : relation(c, o, feud) === 'foe')))
+    .filter(o=>!sight.hidden(c, {...o, ...spot(o)}) && !misses(ctx, c, {...o, ...spot(o)})).map(o=>targetOf(world, o));
+  // Whoever taunted it before anybody nearer, but only while it sees them.
+  const distance = (o:Target) => o.key === first ? -1 : (o.x-here.x)**2 + (o.z-here.z)**2;
   const foe = foes.sort((a,b)=>distance(a)-distance(b) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)).find(o=>canSee(world,c,o));
   const facing = (foe && toward(here, foe)) ?? {x:u.fx, z:u.fz};
   // What it was sent out with to use, before what it fights with.
@@ -5579,8 +5667,8 @@ function think(ctx:Context, c:Actor, u:Mind, scene:Scene):Intent[] {
     Math.hypot(u.wx-here.x, u.wz-here.z) >= .02;
   // Something it heard, once there is nobody to fight: it goes there, has a look, and that was that.
   if (foe && catalog.size) drawn.heeded(ctx, c.key);
-  let heard = catalog.size && !foe && !prizes.length && !continuing ? drawn.heard(ctx, c.key) : undefined;
-  if (heard && Math.hypot(heard.x-here.x, heard.z-here.z) <= HEARD_AT) { drawn.heeded(ctx, c.key); heard = undefined; }
+  let heard = !catalog.size || foe || prizes.length || continuing ? undefined : own ? summoned.follows(ctx, c) : drawn.heard(ctx, c.key);
+  if (heard && !own && Math.hypot(heard.x-here.x, heard.z-here.z) <= HEARD_AT) { drawn.heeded(ctx, c.key); heard = undefined; }
   if (!foe && !prizes.length && !continuing && !heard) { mind({foe:'', loot, lootAt}); return []; }
   const grab = (p:Prize):Intent[] => {
     mind({foe:'', loot:0n});

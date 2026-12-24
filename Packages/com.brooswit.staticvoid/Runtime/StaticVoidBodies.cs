@@ -66,7 +66,8 @@ namespace StaticVoid
             var icy = StaticVoidWalk.OnSlick(w.vy, w.grip, w.crouch, act);
             act &= ~StaticVoidWalk.Slick;
             if (StaticVoidWalk.Soars(w.vy, w.grip, w.pace, w.ride)) return Soar(w, act, leg);
-            int pace = w.crouch ? w.pace : w.speed, way = w.crouch ? w.way : w.course;
+            var low = w.crouch && w.speed == 0;
+            int pace = low ? w.pace : w.speed, way = low ? w.way : w.course;
             if (StaticVoidWalk.Skids(w.vy, w.grip, pace, act)) return Skid(w, act, pace, way, (act & StaticVoidWalk.Sprint) != 0 && skills != null && (mx != 0 || mz != 0), leg);
             pace = w.pace; way = w.way;
             var asked = (act & StaticVoidWalk.Sprint) != 0 && (mx != 0 || mz != 0);
@@ -93,23 +94,23 @@ namespace StaticVoid
             // Down with Duck held: crouched at once, so that it doesn't count as pressed there.
             if ((act & StaticVoidWalk.Duck) != 0 && fell && next.vy == 0 && next.grip == 0) next.crouch = true;
             var running = StaticVoidWalk.Sprinted(held, next.grip, next.crouch, mx, mz, act);
-            if (!running && drift == 0) return Moved(w, next);
+            if (!running && drift == 0) return Moved(w, next, act);
             // A sprint never ducks: with Duck held it began in the air, and what it
             // lands on within the tick it doesn't duck off.
             for (int i = 1; i < legs && StaticVoidWalk.Leaping(next.kick) == 0; i++) next = leg(next, (bits & ~StaticVoidWalk.Duck) | StaticVoidWalk.Glide, far / legs, gx, gz);
             // How fast it went along a wall is the whole tick's.
             if (legs > 1) StaticVoidWalk.Rate(w.x, w.z, w.ride, w.kick, next.x, next.z, next.vy, ref next.kick, ref next.ride);
-            next = Moved(w, next);
+            next = Moved(w, next, act);
             if (going && running) { next.pace = pace; next.way = way; }
             return next;
         }
 
         // walk.ts moved: how fast and where to a tick really took a walker who is on
-        // their feet on the ground now.
-        static Walker Moved(Walker from, Walker to)
+        // their feet on the ground now, or slight.
+        static Walker Moved(Walker from, Walker to, int act)
         {
             double dx = to.x - from.x, dz = to.z - from.z;
-            if (to.vy != 0 || to.crouch || to.grip != 0 || from.grip != 0 || dx == 0 && dz == 0) return to;
+            if (to.vy != 0 || (to.crouch && (act & StaticVoidWalk.Lithe) == 0) || to.grip != 0 || from.grip != 0 || dx == 0 && dz == 0) return to;
             to.speed = (int)Math.Floor(Math.Sqrt(dx * dx + dz * dz) / StaticVoidWalk.Step * StaticVoidWalk.Pace + .5);
             to.course = StaticVoidWalk.Heading(dx, dz);
             return to;

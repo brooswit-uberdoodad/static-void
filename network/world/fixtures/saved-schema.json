@@ -1315,8 +1315,8 @@
    "minZ i32()",
    "maxX i32()",
    "maxZ i32()"
-   ]
-  },
+  ]
+ },
  "town_scuff": {
   "options": "{name:\"town_scuff\",public:false}",
   "columns": [
@@ -1347,6 +1347,34 @@
    "x i32()",
    "z i32()",
    "until u64()"
+  ]
+ },
+ "called": {
+  "options": "{name:\"called\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "of string()",
+   "until u64()",
+   "foe string()",
+   "foeTill u64()"
+  ]
+ },
+ "called_past": {
+  "options": "{name:\"called_past\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "of string()",
+   "until u64()"
+  ]
+ },
+ "called_shot": {
+  "options": "{name:\"called_shot\",public:false}",
+  "columns": [
+   "id u64().primaryKey()",
+   "of string()",
+   "after string()"
   ]
  }
 }

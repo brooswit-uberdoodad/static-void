@@ -9,6 +9,8 @@ namespace StaticVoid
     /// (FieldShape); the colours are the game's (StaticVoidItemCatalog.fields,
     /// else the item's own). The inside of one that will go off fills in as its
     /// time comes, once a use of this player's own has told the server's time.
+    /// A cloud and a light are lying shapes as well, and so is the light round
+    /// whoever is lit, which goes along with them and comes with their conditions.
     /// Needs no quick slots: an NPC's are drawn in any game. Makes no sound.
     public sealed class StaticVoidFields : MonoBehaviour
     {
@@ -36,6 +38,9 @@ namespace StaticVoid
         public StaticVoidInventory inventory;
         readonly Dictionary<string, Drawn> drawn = new Dictionary<string, Drawn>();
         readonly List<string> gone = new List<string>();
+        const float LitCells = 6;
+        StaticVoidField[] areas = System.Array.Empty<StaticVoidField>();
+        StaticVoidCondition[] conditions = System.Array.Empty<StaticVoidCondition>();
         // What stands in each cell, for as long as one shape is being laid.
         readonly Dictionary<Vector2Int, WalkColumn> cells = new Dictionary<Vector2Int, WalkColumn>();
         FieldShape.Laid[] laid = System.Array.Empty<FieldShape.Laid>();
@@ -62,12 +67,18 @@ namespace StaticVoid
             if (tint == null) tint = new MaterialPropertyBlock();
             floor = Floor;
             heard.FieldsChanged += Apply;
+            heard.ConditionsChanged += Apply;
+            conditions = heard.Conditions ?? System.Array.Empty<StaticVoidCondition>();
             Apply(new StaticVoidFieldsFrame { roomId = heard.RoomId, rows = heard.Fields });
         }
 
         void OnDisable()
         {
-            if (heard != null) heard.FieldsChanged -= Apply;
+            if (heard != null)
+            {
+                heard.FieldsChanged -= Apply;
+                heard.ConditionsChanged -= Apply;
+            }
             heard = null;
             foreach (var d in drawn.Values) Clear(d);
             drawn.Clear();
@@ -78,14 +89,31 @@ namespace StaticVoid
         /// Every area this player knows of, or null once the connection is gone.
         public void Apply(StaticVoidFieldsFrame frame)
         {
+            areas = frame?.rows ?? System.Array.Empty<StaticVoidField>();
+            Keep();
+        }
+
+        /// What everybody has on them, of which only whoever is lit counts here.
+        public void Apply(StaticVoidConditionsFrame frame)
+        {
+            conditions = frame?.rows ?? System.Array.Empty<StaticVoidCondition>();
+            Keep();
+        }
+
+        void Keep()
+        {
             foreach (var d in drawn.Values) d.over = true;
-            foreach (var row in frame?.rows ?? System.Array.Empty<StaticVoidField>())
-            {
-                if (string.IsNullOrEmpty(row.id)) continue;
-                if (!drawn.TryGetValue(row.id, out var d)) drawn.Add(row.id, d = Draw(row));
-                d.row = row;
-                d.over = false;
-            }
+            foreach (var row in areas) Keep(row);
+            foreach (var c in conditions)
+                if (c.@is == "lit" && !string.IsNullOrEmpty(c.who)) Keep(new StaticVoidField { id = "lit " + c.who, kind = "glow", def = "", who = c.who, radius = LitCells });
+        }
+
+        void Keep(StaticVoidField row)
+        {
+            if (string.IsNullOrEmpty(row.id)) return;
+            if (!drawn.TryGetValue(row.id, out var d)) drawn.Add(row.id, d = Draw(row));
+            d.row = row;
+            d.over = false;
         }
 
         Drawn Draw(StaticVoidField row)
@@ -146,7 +174,7 @@ namespace StaticVoid
         void Place(Drawn d)
         {
             var at = new Vector3((float)d.row.x, (float)d.row.y, (float)d.row.z);
-            if (d.row.kind == "aura")
+            if (d.row.kind == "aura" || d.row.kind == "glow")
             {
                 if (!Feet(inventory, heard, d.row.who, out at)) { d.placed = false; return; }
                 // Off the ground, it stays on the floor it was on.

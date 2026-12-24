@@ -58,7 +58,7 @@ export function knockback(h: Hooks) {
     let left = cells;
     // What it meets doesn't hurt whoever began it on their own account.
     const blow = (to: string, at: {x: number, z: number}, more: Partial<HitBy>): HitBy =>
-      ({who: by.who === to ? '' : by.who, impact: 0, cause: 'collision', weapon: by.weapon, from: {x: at.x, z: at.z}, ...more});
+      ({who: by.who === to ? '' : by.who, impact: 0, cause: 'collision', weapon: by.weapon, from: {x: at.x, z: at.z}, strays: by.strays, ...more});
     const hurt = (at: {x: number, z: number}, damage: number) => {
       const now = h.characterOf(ctx, key);
       if (now?.health) h.hit(ctx, now, damage, blow(key, at, {steady: true}));
