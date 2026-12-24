@@ -142,12 +142,17 @@ namespace StaticVoid
         /// Put before a creature name for that creature's own kind ("npc:trader").
         public const string Prefix = "npc:";
 
-        /// "npc:" + creature when the set has that kind, else "npc" when it has
-        /// that, else null (the NPC keeps the engine's plain block).
+        /// The creature name of a person's likeness, which their own kind draws.
+        public const string Person = "player";
+
+        /// "npc:" + creature when the set has that kind, else a person's own for
+        /// a person's likeness, else "npc" when it has that, else null (the NPC
+        /// keeps the engine's plain block).
         public static string For(string creature, Func<string, bool> has)
         {
             if (has == null) return null;
             if (!string.IsNullOrEmpty(creature) && has(Prefix + creature)) return Prefix + creature;
+            if (creature == Person && has(Person)) return Person;
             return has(Default) ? Default : null;
         }
 

@@ -63,6 +63,8 @@ namespace StaticVoid
         public static Walker Run(Walker w, int mx, int mz, int act, double step, SprintSkills skills, Leg leg)
         {
             const double Most = StaticVoidWalk.SprintMax * StaticVoidWalk.TickSeconds;
+            var icy = StaticVoidWalk.OnSlick(w.vy, w.grip, w.crouch, act);
+            act &= ~StaticVoidWalk.Slick;
             if (StaticVoidWalk.Soars(w.vy, w.grip, w.pace, w.ride)) return Soar(w, act, leg);
             int pace = w.crouch ? w.pace : w.speed, way = w.crouch ? w.way : w.course;
             if (StaticVoidWalk.Skids(w.vy, w.grip, pace, act)) return Skid(w, act, pace, way, (act & StaticVoidWalk.Sprint) != 0 && skills != null && (mx != 0 || mz != 0), leg);
@@ -73,21 +75,32 @@ namespace StaticVoid
             var far = going ? StaticVoidWalk.Step * pace / StaticVoidWalk.Pace : step;
             // No sprint is slower than its walk.
             if ((act & StaticVoidWalk.Brisk) != 0 && far > 0) far = Math.Max(far, StaticVoidWalk.Step * StaticVoidWalk.BriskPace);
-            var legs = asked && far > Most ? (int)Math.Ceiling(far / Most) : 1;
+            // With no grip it goes on as it went, and only somewhat as asked.
+            int bits = act, gx = mx, gz = mz, drift = 0, course;
+            if (icy) StaticVoidWalk.Drift(w.speed, w.course, mx, mz, asked && far > 0 ? far : StaticVoidWalk.StepOf(act & ~StaticVoidWalk.Sprint, false, 0), out drift, out course);
+            else course = 0;
+            if (drift > 0)
+            {
+                StaticVoidWalk.Headed(course, out gx, out gz);
+                far = StaticVoidWalk.Step * drift / StaticVoidWalk.Pace;
+                bits = (asked ? act : act & ~StaticVoidWalk.Sprint) | StaticVoidWalk.Slick;
+            }
+            var legs = (asked || drift > 0) && far > Most ? (int)Math.Ceiling(far / Most) : 1;
             var held = w.grip;
             var fell = w.vy != 0;
             w.pace = w.way = w.speed = w.course = 0;
-            var next = leg(w, act, far / legs, mx, mz);
+            var next = leg(w, bits, far / legs, gx, gz);
             // Down with Duck held: crouched at once, so that it doesn't count as pressed there.
             if ((act & StaticVoidWalk.Duck) != 0 && fell && next.vy == 0 && next.grip == 0) next.crouch = true;
-            if (!StaticVoidWalk.Sprinted(held, next.grip, next.crouch, mx, mz, act)) return Moved(w, next);
+            var running = StaticVoidWalk.Sprinted(held, next.grip, next.crouch, mx, mz, act);
+            if (!running && drift == 0) return Moved(w, next);
             // A sprint never ducks: with Duck held it began in the air, and what it
             // lands on within the tick it doesn't duck off.
-            for (int i = 1; i < legs && StaticVoidWalk.Leaping(next.kick) == 0; i++) next = leg(next, (act & ~StaticVoidWalk.Duck) | StaticVoidWalk.Glide, far / legs, mx, mz);
+            for (int i = 1; i < legs && StaticVoidWalk.Leaping(next.kick) == 0; i++) next = leg(next, (bits & ~StaticVoidWalk.Duck) | StaticVoidWalk.Glide, far / legs, gx, gz);
             // How fast it went along a wall is the whole tick's.
             if (legs > 1) StaticVoidWalk.Rate(w.x, w.z, w.ride, w.kick, next.x, next.z, next.vy, ref next.kick, ref next.ride);
             next = Moved(w, next);
-            if (going) { next.pace = pace; next.way = way; }
+            if (going && running) { next.pace = pace; next.way = way; }
             return next;
         }
 

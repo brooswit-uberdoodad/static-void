@@ -38,7 +38,7 @@ module.exports = function testModule(out, tables) {
     town:rows('key'),townWork:rows('key'),townPlan:rows('key'),townSite:rows('key'),townBlocks:rows('key'),townScuff:rows('key'),felling:rows('key'),
     training:rows('key'),folk:rows('key'),route:rows('key'),playtestClock:rows('roomId'),sprint:rows('key'),wallrun:rows('key'),walljump:rows('key'),wallride:rows('key'),feather:rows('key'),rush:rows('key'),anger:rows('key'),
     townStock:rows('key'),growth:rows('key'),burden:rows('key'),stack:rows('id'),dealing:rows('key'),craft:rows('key'),facility:rows('key'),career:rows('key'),townNeed:rows('key'),townSpare:rows('key'),hiring:rows('key'),station:rows('key'),minding:rows('key'),watched:rows('key'),townFall:rows('key'),reputation:rows('key'),townDent:rows('key'),toppled:rows('key'),outpost:rows('key'),lot:rows('key'),posted:rows('key'),ridable:rows('key'),riding:rows('key'),aiming:rows('key'),loading:rows('key'),momentum:rows('key'),
-    casting:rows('key'),used:rows('id'),spark:rows('id'),trap:rows('id',true),field:rows('id',true),volley:rows('id'),course:rows('id'),barrage:rows('id',true),thrownItem:rows('id'),condition:rows('id'),usableCharge:rows('id'),wornSince:rows('item'),wornWays:rows('key'),heading:rows('id'),lastUse:rows('identity'),effectClock:rows('scheduledId',true),waiting:rows('id',true),coat:rows('item'),coatedShot:rows('id'),trail:rows('key'),sparkUser:rows('id'),...tables}
+    casting:rows('key'),used:rows('id'),spark:rows('id'),trap:rows('id',true),field:rows('id',true),volley:rows('id'),course:rows('id'),barrage:rows('id',true),conjured:rows('id',true),likeness:rows('key'),lured:rows('key'),thrownItem:rows('id'),condition:rows('id'),usableCharge:rows('id'),wornSince:rows('item'),wornWays:rows('key'),heading:rows('id'),lastUse:rows('identity'),effectClock:rows('scheduledId',true),waiting:rows('id',true),coat:rows('item'),coatedShot:rows('id'),trail:rows('key'),sparkUser:rows('id'),...tables}
   const last = (...args)=>args.at(-1)
   const column = new Proxy({}, {get:()=>()=>column})
   const server = {
@@ -154,7 +154,7 @@ module.exports = function testModule(out, tables) {
     if(id==='./impact'&&impact)return impact
     if(id==='./sweep'&&sweep)return sweep
     if(id==='./projectile'&&projectile)return projectile
-    if(id==='./skills'||id==='./stalls'||id==='./trade'||id==='./stacks'||id==='./market'||id==='./ledger'||id==='./townsfolk'||id==='./towns'||id==='./repute'||id==='./masonry'||id==='./bodies'||id==='./manners'||id==='./leaps'||id==='./nav'||id==='./country'||id==='./ridables'||id==='./knockback'||id==='./places'||id==='./holdings'||id==='./usables'||id==='./effects'||id==='./uses'||id==='./flights')return load(id)
+    if(id==='./skills'||id==='./stalls'||id==='./trade'||id==='./stacks'||id==='./market'||id==='./ledger'||id==='./townsfolk'||id==='./towns'||id==='./repute'||id==='./masonry'||id==='./bodies'||id==='./manners'||id==='./leaps'||id==='./nav'||id==='./country'||id==='./ridables'||id==='./knockback'||id==='./places'||id==='./holdings'||id==='./usables'||id==='./effects'||id==='./uses'||id==='./flights'||id==='./conjured'||id==='./likeness')return load(id)
     assert.equal(id,'./survey')
     return survey
   },api)

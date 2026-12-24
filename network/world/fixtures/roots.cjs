@@ -24,12 +24,30 @@ module.exports = ({towns, out}, room = 'alpha') => {
   const under = (h, x, z) => { const all = [-0.5, 0, 0.5].flatMap(i => [-0.5, 0, 0.5].map(j => drawn(h, x + i, z + j))); return {low: Math.min(...all), high: Math.max(...all)} }
   /** What a work has over each cell, as townsfolk.ts keeps it. */
   const lows = cubes => c.underPlan(cubes)
+  const cellarDepth = row => { const plan = towns.structures[c.structureAt(row)]; return plan?.basement ? plan.basement.height ?? towns.tilesets[plan.tileset].storeyHeight : 0 }
   /** Every block with a price, and what a town paints it as. */
   const priced = new Set(Object.keys(towns.blocks).flatMap(id => [+id, ...towns.towns.map(t => t.paint?.[id])]))
   /** What stands in one place: every block has a price, none is in another, all have a way down to the ground, and what is lowest
    * over a cell stands on the ground at its lowest there, corners and edges too, or in it. */
   function solid(seed, here, works, base, before = new Set()) {
-    const h = ground(seed), spans = new Map(), pieces = new Map()
+    const h = ground(seed), spans = new Map(), pieces = new Map(), cellars = new Map()
+    // Only a real authored, below-grade full-lot cellar may go below native footing.
+    // Rows are carried into held() as well as the initial hall/wall checks.
+    for (const {row} of works) {
+      const name = row && c.structureAt(row), plan = name && towns.structures[name];
+      if (!plan?.basement || streets.isStreet(row.name)) continue;
+      const floor = row.base - (plan.basement.height ?? towns.tilesets[plan.tileset].storeyHeight);
+      const front=row.doorZ>row.maxZ?0:row.doorX>row.maxX?1:row.doorZ<row.minZ?2:3, turned=front & 1, tile=towns.tilesets[plan.tileset].tileSize;
+      const wide=(turned?plan.depth:plan.width)*tile, long=(turned?plan.width:plan.depth)*tile;
+      // The outpost reserves a square plot larger than some authored halls.
+      // Its building sits against the door-facing edge, centered crosswise,
+      // as in the engine's lie(); the unused apron is not a cellar.
+      const x0=front===1?row.maxX+1-wide:front===3?row.minX:row.x-(wide>>1), z0=front===0?row.maxZ+1-long:front===2?row.minZ:row.z-(long>>1);
+      assert(x0>=row.minX && z0>=row.minZ && x0+wide-1<=row.maxX && z0+long-1<=row.maxZ, 'cellar inside its reserved lot');
+      for (let x=x0;x<x0+wide;x++) for(let z=z0;z<z0+long;z++) {
+        const k = key({x,z}); assert(!cellars.has(k), 'cellar footprints cannot overlap'); cellars.set(k, floor);
+      }
+    }
     for (const o of works.flatMap(w => w.cubes)) {
       assert.ok(priced.has(o.id), 'a block with a price: ' + o.id)
       if (terrainPaintOf(o.id)) { assert.equal(o.y,Math.round(h(o.x,o.z)),'paint is on native ground'); continue }
@@ -39,12 +57,20 @@ module.exports = ({towns, out}, room = 'alpha') => {
     }
     let feet = 0
     if (towns.grades) for (const [k, list] of spans) {
-      if (before.has(k)) continue // laid by the rules of its time
+      if (before.has(k) && !cellars.has(k)) continue // laid by the rules of its time
       const {x, z} = cellAt(k), {low} = under(h, x, z), foot = Math.min(...list.map(s => s.lo))
       assert.ok(foot <= low + 1e-6, 'down to the lowest ground under it: ' + (foot - low) + ' over it at ' + k)
-      feet += foot < low - 1
+      const floor = cellars.get(k)
+      if (floor !== undefined) {
+        // The cellar floor is the authored plane, regardless of terrain height.
+        // Only its ordinary slab thickness may extend farther down. If native
+        // ground lies below that plane, normal bearing foundation is allowed.
+        assert.ok(list.some(s => s.hi === floor && s.lo === floor - SLAB), 'exact cellar floor at ' + k + ': ' + floor)
+        assert.ok(foot >= Math.min(Math.floor(low + 1e-6), floor - SLAB) - 1e-6, 'no extra excavation below the cellar at ' + k)
+        cellars.delete(k)
+      } else feet += foot < low - 1
     }
-    assert.equal(feet, 0, 'and none further down than that')
+    assert.equal(feet, 0, 'and none further down outside an authored cellar'); assert.equal(cellars.size, 0, 'every authored cellar cell has its exact floor')
     const support = new Support((x, z) => pieces.get(x + ',' + z) ?? [], (x, z) => base(x, z) ?? here.site.base)
     for (const list of pieces.values()) for (const p of list) assert.ok(support.cost(p) < NONE, 'every block of it has a way down to the ground')
     return spans
@@ -122,14 +148,16 @@ module.exports = ({towns, out}, room = 'alpha') => {
       }
       // Clear of all else: with a gap to every building, and on no road.
       const {gap} = towns.outposts.grows, on = (r, by, q) => q.x >= r.minX - by && q.x <= r.maxX + by && q.z >= r.minZ - by && q.z <= r.maxZ + by
-      for (const {row: r, cubes} of old) if (r.name === c.RING) assert.ok(!cubes.some(q => on(lot, gap, q)), 'clear of the wall as it stands')
+      for (const {row: r, cubes} of old) if (r.name === c.RING || r.name === undefined) assert.ok(!cubes.some(q => on(lot, gap, q)), 'clear of the ' + (r.name ?? 'outpost') + ' as it stands')
       else for (let x = lot.minX; x <= lot.maxX; x++) for (let z = lot.minZ; z <= lot.maxZ; z++) assert.ok(!on(r, streets.isStreet(r.name) ? 0 : gap, {x, z}), 'clear of ' + (r.name ?? 'the outpost'))
-      for (const {p} of pieces) for (const q of streets.rowsOf(p).flat()) assert.ok(![lot, ...old.filter(w => !streets.isStreet(w.row.name)).map(w => w.row)].some(r => on(r, 0, q)), 'no road through a building')
+      for (const {p} of pieces) for (const q of streets.rowsOf(p).flat()) {
+        assert.ok(!on(lot,0,q) && !old.filter(w => !streets.isStreet(w.row.name)).some(w=>w.row.name===undefined ? w.cubes.some(c=>key(c)===key(q)) : on(w.row,0,q)), 'no road through a building')
+      }
       // ---- What goes up: the same whatever stands by then ----
       for (const r of rows) works.push({row: r})
       const plan = town()
       for (const w of works.slice(old.length)) {
-        const made = c.raiseLot(room, seed, plan, w.row); assert.ok(made, w.row.name); w.cubes = made.cubes; w.spots = made.spots
+        let made; try { made = c.raiseLot(room, seed, plan, w.row); } catch (error) { console.error("UNBUILDABLE LOT", JSON.stringify({seed,town:here.name,row:w.row})); throw error; } assert.ok(made, w.row.name); w.cubes = made.cubes; w.spots = made.spots
       }
       for (const w of works.slice(old.length)) assert.deepEqual(c.raiseLot(room, seed, town(), w.row).cubes, w.cubes, 'the same with all of it up')
       const done = town(), spans = held(done); tally.lots++
@@ -138,7 +166,7 @@ module.exports = ({towns, out}, room = 'alpha') => {
       const top = Math.max(...[...cells].map(k => under(h, cellAt(k).x, cellAt(k).z).high))
       if (towns.grades) {
         assert.ok(lot.base >= top - 1e-6 && lot.base < top + 1, 'over the highest ground under it, and no higher: ' + [lot.base, top])
-        const feet = [...cells].map(k => lot.base - Math.min(...cubes.filter(q => key(q) === k).map(q => q.y))); assert.ok(Math.max(...feet) <= towns.grades.deep)
+        const feet = [...cells].map(k => lot.base - Math.min(...cubes.filter(q => key(q) === k).map(q => q.y))); assert.ok(Math.max(...feet) <= Math.max(towns.grades.deep, cellarDepth(lot)))
         tally.footing += feet.reduce((a, b) => a + b, 0); tally.raisedUp += feet.some(n => n > 0)
       }
       assert.ok(spots.length); assert.equal(c.baseOf(done, c.hallAt(lot.n)), lot.base); assert.equal(c.centreOf(done, c.hallAt(lot.n))?.n, post?.n)
@@ -162,7 +190,7 @@ module.exports = ({towns, out}, room = 'alpha') => {
     }
     /** All of it at once, and its fences. */
     function held(now) {
-      const spans = solid(seed, here, works.flatMap(w => [{cubes: w.cubes}, ...w.road ? [{cubes: w.road}] : []]), now.raised, new Set(works.filter(w => w.road).flatMap(w => [...w.cubes, ...w.road]).map(key))), rules = c.streetRules()
+      const spans = solid(seed, here, works.flatMap(w => [{row: w.row, cubes: w.cubes}, ...w.road ? [{cubes: w.road}] : []]), now.raised, new Set(works.filter(w => w.road).flatMap(w => [...w.cubes, ...w.road]).map(key))), rules = c.streetRules()
       const pieces = works.flatMap(w => { const p = c.pieceOf(w.row); return p ? [{p, w}] : [] }), roads = new Set(pieces.flatMap(({p}) => streets.rowsOf(p).flat().map(key)))
       // Nobody lays two roads over each other: each cell has one surface.
       // Where one that was there by then goes on to: up to the building it was laid out with. A later road may well end before a fence.

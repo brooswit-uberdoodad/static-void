@@ -1079,7 +1079,9 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   wallrun or feathering; `asleep`: nothing at all until it is hurt, let go of whatever it held on to; `quick`: walks and crouches
   half as fast again, and no sprint is slower than that; `swift`: one more of the sprint and acceleration skills, or half a walking speed
   more in a game with one sprint speed; `nimble`: loses no speed in a turn; `springy`: jumps twice as high; `feathered`: feathers,
-  and `wallborne` wallruns, for as long as it lasts, in a game that has neither too; `ghostly`: through people, never through walls.
+  and `wallborne` wallruns, for as long as it lasts, in a game that has neither too; `ghostly`: through people, never through walls;
+  `slippery`: keeps the speed and the way it had, which what it asks for only draws round, by `SLICK_GRIP` (4) cells a second every second, so a walker sets off
+  slowly, goes wide in a turn and slides two cells on when it stops: only on its feet, not in the air or crouched, and an NPC that means to stand slides like anybody (`slideOn`), but not while it flinches or strikes, which also ends its slide (`checked`).
   `rooted` and `asleep` can't come back until 6 s after they end. `grounded` goes before `feathered` and `wallborne`, and up on a ridable only
   being rooted or asleep counts: it stands. `node network/world/ways.test.cjs` tests how they move, `usables.test.cjs` them in a room.
 * **What it leaves for later.** `after` does its `then` to them once `seconds` are over, wherever they are by then, and `fell`
@@ -1126,6 +1128,20 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   until the next turn. A `when` with `far` in it sees to whoever is at the end of it. It breaks more than 4 cells past `reach`, out of sight, as either falls or leaves, or by another
   of the same item; walls, wards and the friends' rule are as for any other form. With nobody there the charge is spent all the same. It is a row of `field`, so a republish keeps it.
   Only a tie gives the condition `linked`, and it is over at once with that tie (`looses`): whoever ties them takes half of each hit on its bearer, and the odd one; never of steady harm, nor of a hit by a friend of theirs, and it goes no further than that one.
+* **`raise`** puts up blocks for `seconds` (`conjured.ts`), of the pack's `conjured: {block, ramp}`, in a game with towns: a `wall` five wide and four high across the aim, a `ring`
+  of eight posts, a `pillar` one or two cells ahead, a `dome` three high and open to the sky, `steps` up to a landing, or a `bridge` with a ramp at each end. Once in an entry, on a `self` or a `spot`; a wall and a bridge
+  only on a spot. They hold people up and stop shots by the rules a town's blocks go by, and clients get them in the same two views (the work `conjured`, of no town), so nothing new draws them. But no town owns, counts, repairs or pays for
+  them, breaking one earns nothing and angers nobody, and anybody at all breaks a block in three blows, with what stands on it. They stand on open ground only: never in or within two cells of a town, tower, outpost or stump, over deep water,
+  within four cells of where people arrive, on one another, or in a cell that any body is in or over. A cell that is taken is left out; steps and a bridge need their middle row whole. With no room at all the use is refused (`place`) and costs nothing; if the room goes during the
+  delay of a spot, the charge is spent. Three for each user and 24 in a room, the oldest go first. A town that comes to build there has the ground. When their time is up, all goes at once: whoever is on them falls from there, and traps and areas that lay on them lie on the ground. Those a saved room has standing when a game stops raising any last out their time, to touch and to see; if the pack no longer has their blocks, they are gone for both at once.
+* **`decoy`** leaves a likeness of its user for `seconds` 1 to 60 (`likeness.ts`): it `stand`s, `run`s the way they looked, round what is in its way and never over an edge, or goes for foes in reach and
+  strikes at them (`fight`), which hurts nobody. Once in an entry, right inside `does`, on a `self`, a `spot` or a `lob` that doesn't bounce. It is an NPC like any other, with the user's side, looks and weapon in hand, but it has nothing
+  on it, any hit at all ends it, and nobody has hurt or killed anyone by that: no loot, grudge or credit. It stands to everyone as its user does, except that it can't be helped. An AI that could mind either minds it and not its user, as long as it sees it and is within
+  16 cells of that AI and the user isn't within 2: camps, townsfolk and the room's creature. A town isn't called out by one. One for each user, a new one takes the old one's place, and it goes as they fall or leave. With no room
+  for it a use is refused (`place`) and costs nothing; a thrown one that finds none leaves nothing. Clients get it as an NPC, and whose it is in `likenesses_in_my_room`: `StaticVoidRoomSession.LikenessesChanged`. A person's is drawn
+  as a person and wears and holds what they do, an NPC's what that NPC does; an older client draws a person's as the game's default NPC.
+* **`noise`** gives every foe within `radius` 1 to 32, and 8 up or down, who is an AI a place to go and look at for 12 seconds, once it sees nobody to fight. A camp's goes there; a town's goes no further than the ground it holds, a guard
+  no further than its post's, and a raid under way isn't turned. Once within 2 cells it has seen all there is. Nothing is heard by players: it has no sound of its own.
 * **Conditions of a fight.** `bleeding` costs 1 for every 8 cells its bearer walks, never for being thrown; `exposed`: no ward or shell
   takes anything for them; `dulled`: their next hit does no harm; `clumsy`: half as long again to wind up and recover, whatever they
   do; `cowed`: they can't hurt whoever did it to them; `charged`: a hit on them does 1 to the nearest of their side within 3 cells;
@@ -1175,6 +1191,8 @@ bought back by somebody else, over a republish, fallen with an NPC and fetched b
 `bash tools/world/session.sh` (Mono and a C compiler; `check.sh` runs it too) runs the real `StaticVoidRoomSession`
 as a WebGL build compiles it: the exact item, slot and number a use asks for, another room's frames left
 alone, and everything gone and told again over a room change or a lost connection.
+`node conjured.test.cjs` does so with raised blocks, for a player and a townsperson, in a saved room that goes on in a game without any, and with a town at work around them.
+`node likeness.test.cjs` does so with likenesses and noises, for a player and a townsperson, before a camp's, a town's and the room's creature, and in a saved room that goes on in a game without any.
 
 ## Ownership and protocol
 
@@ -2778,6 +2796,8 @@ Workers make it (`making.ts` has the rules, `townsfolk.ts` who does it):
   for the one price, also after a new version or once a ruined building is in use again.
   Only if the place itself is gone does the town have its price back.
 - A finished piece goes on the shelf of a building that has too few of it, else on this one's.
+  A new one goes first to a building that has none of it and a place free for somebody who takes
+  one along. So nobody waits at an outpost or a guardhouse while the hall's shelf fills up.
   Somebody who came with less goes in for it, also a guard on their rounds.
 - A town starts with none of it. With no cloth and no gems it makes its own as the workers bring in
   fiber and dig; a job whose gear nobody has made waits.
@@ -3350,7 +3370,8 @@ natural: {seeds: [77]}
 `streets.test.cjs` does so with roads, paths and fences. `uneven.test.cjs` grows outposts and halls on hilly worlds, held to one set of rules
 (`fixtures/roots.cjs`): what is under every cell, that every door is walked to and through, and that both are planned by the same code. `towns-uneven.test.cjs`
 plays rooms in which towns pay for it all, use it and mend it, and a saved one. `towns-natural.test.cjs` plays whole towns on land left as it is,
-`towns-natural-wall.test.cjs` those with a wall, and `towns-natural-room.test.cjs` those that keep room for their biggest buildings.
+`towns-natural-wall.test.cjs` those with a wall, `towns-natural-room.test.cjs` those that keep room for their biggest buildings, and
+`towns-natural-steps.test.cjs` one in which militia and fighters go further.
 
 `country.test.cjs` does the same as `uneven.test.cjs` on worlds as they come. `towns-grown.test.cjs` plays two
 rooms in which they grow, knocks a building and its road down and goes on from a saved one. `towns-outposts.test.cjs`
