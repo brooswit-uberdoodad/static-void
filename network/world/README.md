@@ -2806,8 +2806,13 @@ role and `at`, taken `from` that very unit:
 - They stand and fight. A master among the workers goes for a foe the others run from, though not for
   another town's who only came for wood. A master among the healers mends as before, and one who trades
   still runs.
+- A master of riders or pilots names no `rides`: they keep what they rode before (`mastered` in `towns.ts`). It
+  has one of the `places` of that job, so nothing more is made and nobody more is taken on for it. They set out
+  on foot; whoever gets up on the way puts it back in its place first. With one place, the only pilot is the
+  master too. An escort's master rides nothing, so another escort comes.
 
 `towns-masters.test.cjs` goes through it in a town, with a shop whose keeper was a worker.
+`towns-riding-masters.test.cjs` does for riders, pilots and escorts.
 `towns-masters-turns.test.cjs` does with a turn for the shops (`folk.shops`) and without.
 
 `raises` tells a home when to raise one more: a bed free, nobody much without a job, and

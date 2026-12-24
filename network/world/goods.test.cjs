@@ -79,11 +79,17 @@ assert.ok(can('veteran', 'marshal', ['school']) && !can('veteran', 'marshal', ['
 for (const [change, why] of [[{from: ['nobody']}, /other units/], [{from: ['knight']}, /other units/], [{from: ['folk', 'fighter']}, /either/], [{from: ['marshal']}, /itself/], [{master: 'fighter'}, /same building/],
   [{kit: []}, /1\.\.8/], [{least: []}, /slots/], [{cooldown: 0}, /cooldown/]]) assert.match(noSteps(units.map(u => u.creature === 'knight' ? {...u, ...change} : u)), why)
 assert.match(noSteps(units.map(u => u.creature === 'worker' ? {...u, cooldown: 5} : u)), /cooldown/)
+{ // Nobody gets off for good; the master of those who ride stays up.
+  const riders = [...units, {creature: 'rider', role: 'rider', at: 'stable'}, {creature: 'chief', role: 'rider', at: 'stable', from: ['rider'], master: 'rider'}]
+  assert.equal(noSteps(riders), undefined); assert.match(noSteps([...riders, {creature: 'walker', role: 'soldier', at: 'stable', from: ['rider']}]), /nobody gets off/)
+}
 
 // ---- Nobody goes further at the town's expense ----
 const muster = {same: 5, workers: 5, hands: 4, holding: 3}
 assert.ok(spares('worker', 'shopkeeper', muster) && !spares('worker', 'shopkeeper', {...muster, workers: 4}))
 assert.ok(spares('soldier', 'soldier', muster) && !spares('soldier', 'soldier', {...muster, same: 1}))
+// The last of a trade may be its master, which is the same work, but nothing else changes for them.
+assert.ok(spares('pilot', 'pilot', {...muster, same: 1}, true) && !spares('worker', 'shopkeeper', {...muster, workers: 4}, true))
 assert.ok(spares('militia', 'guard', {...muster, same: 2, holding: 1}) && !spares('militia', 'guard', {...muster, same: 1}))
 
 // ---- What it makes next ----

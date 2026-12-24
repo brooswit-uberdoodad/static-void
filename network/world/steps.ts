@@ -13,7 +13,8 @@
 //             master of what they learnt there. With a `cooldown`
 //             that building, and no other, takes nobody else for so long after
 //   master    one at most in each building that has them, and only from their own
-//             trade there: a unit of its own, of the same role
+//             trade there: a unit of its own, of the same role. The last who has the job may be: it
+//             goes on being done. Whoever rides keeps what they ride
 //
 // Pure: no tables. townsfolk.ts keeps the rows, and asks here.
 import {ROLES, holds, mounted, type JobRole} from './jobs';
@@ -47,10 +48,10 @@ export interface Muster {
   hands: number;         // how many of those it cannot do without (jobs.ts FolkDef)
   holding: number;       // everybody who stays to defend it
 }
-/** Whether a town can spare one of these for something else. Going further never empties a job: the last who has it stays, it
- * never goes below the workers it cannot do without, and the last who hold it never go for a job that doesn't. */
-export const spares = (from: JobRole, to: JobRole, town: Muster): boolean =>
-  town.same > 1 && !(ROLES[from].works && !ROLES[to].works && town.workers <= town.hands) && !(holds(from) && !holds(to) && town.holding <= 1);
+/** Whether a town can spare one of these for something else. Going further never empties a job: the last who has it stays, but to be
+ * the master of it, and it never goes below the workers it cannot do without, and the last who hold it never go for a job that doesn't. */
+export const spares = (from: JobRole, to: JobRole, town: Muster, master = false): boolean =>
+  (master || town.same > 1) && !(ROLES[from].works && !ROLES[to].works && town.workers <= town.hands) && !(holds(from) && !holds(to) && town.holding <= 1);
 
 /** Why these steps are no good together, as data, if they aren't: from nobody, or round in a circle. */
 export function noSteps(units: readonly Step[]): string | undefined {
@@ -64,7 +65,7 @@ export function noSteps(units: readonly Step[]): string | undefined {
       return u.creature + ' is a master, and from must name the one unit it is the master of, of the same role at the same building';
     if (u.kit !== undefined && (!Array.isArray(u.kit) || !u.kit.length || u.kit.length > 8 || u.kit.some(k => !k || !Object.keys(k).length))) return u.creature + ' kit must list 1..8 sets';
     if (u.least !== undefined && (!u.kit || !Array.isArray(u.least) || u.least.some(s => !u.kit![0][s]))) return u.creature + ' least must name slots of its first set';
-    const rider = u.from?.find(f => mounted(by.get(f)!.role));
+    const rider = !u.master && u.from?.find(f => mounted(by.get(f)!.role));
     if (rider) return u.creature + ' is taken from ' + rider + ', who rides, and nobody gets off for good';
     if (u.cooldown !== undefined && !(Number.isInteger(u.cooldown) && u.cooldown >= 1 && u.cooldown <= 86400 && advanced(u, folk ?? ''))) return u.creature + ' cooldown must be 1..86400 seconds, for those who had a job before';
   }

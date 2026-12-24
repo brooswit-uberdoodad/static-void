@@ -559,21 +559,22 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
       if (!named(u.creature) || !(isRole(u.role) && (folk || u.role !== 'folk'))) fail(t.name + ' unit ' + u.creature);
       const ride = built(u), rides = saddled(u);
       if (u.places !== undefined && (!folk && !ride || u.role === 'folk' || !whole(u.places, 1, 30))) fail(u.creature + ' places must be 1..30, of a job in a town with folk');
+      if (ride && u.master) fail(u.creature + ' is a master, and keeps what they rode before: it names no rides of its own');
       if (ride) {
         if (u.role !== 'soldier' && !mounted(u.role)) fail(u.creature + ' rides what is made for it, and only soldiers, riders and pilots do');
         if (!Object.prototype.hasOwnProperty.call(kinds, ride.ridable)) fail(u.creature + ' rides a missing ridable ' + ride.ridable);
         if (mounted(u.role) && (mounted(u.role) === 'machine') !== !!kinds[ride.ridable].weapon)
           fail(u.creature + ' is a ' + u.role + ', and rides ' + (u.role === 'pilot' ? 'a machine: a ridable with a weapon' : 'a mount: a ridable without a weapon'));
         if (!u.places || u.places > 8) fail(u.creature + ' needs places of 1..8: its building has room for one ' + ride.ridable + ' each');
-        if (t.units.some(o => o !== u && o.at === u.at && built(o))) fail(u.at + ' makes something to ride for more than one unit');
+        if (t.units.some(o => o !== u && !o.master && o.at === u.at && built(o))) fail(u.at + ' makes something to ride for more than one unit');
         price(ride.cost, u.creature + ' ' + ride.ridable);
         if (!(ride.seconds >= 0 && ride.seconds <= 3600)) fail(u.creature + ' ' + ride.ridable + ' seconds must be 0..3600');
         if (ride.room !== undefined && (!ride.room || typeof ride.room !== 'string' ||
             !def.structures[buildings[u.at]?.structure]?.levels[0].rooms?.some(r => r.includes(ride.room!))))
           fail(u.creature + ' ' + ride.ridable + ' room must name one on the ground floor of the ' + u.at);
       }
-      if (mounted(u.role) && !ride) fail(u.creature + ' is a ' + u.role + ', and rides must name the ridable its building makes');
-      if (escorts(u.role) && (!folk || !u.places || u.rides || !t.units.some(o => o.role !== 'folk' && !escorts(o.role) && at(o).some(b => at(u).includes(b)))))
+      if (mounted(u.role) && !ride && !u.master) fail(u.creature + ' is a ' + u.role + ', and rides must name the ridable its building makes');
+      if (escorts(u.role) && (!folk || !u.places && !u.master || u.rides || !t.units.some(o => o.role !== 'folk' && !escorts(o.role) && at(o).some(b => at(u).includes(b)))))
         fail(u.creature + ' is an escort: it needs places at a building where somebody else has a job, in a town with folk, and rides nothing');
       if ((u.from || u.kit || u.least || u.cooldown || u.master) && !folk) fail(u.creature + ' says how somebody comes to it, which takes folk');
       // What it is fitted out with counts as what it costs.
@@ -633,6 +634,11 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
   }
 }
 
+/** The towns as they are played: a master keeps what they rode before, so it rides what those of its job do. */
+export function mastered(def: TownsDef): TownsDef {
+  const kept = (t: TownsDef['towns'][number], u: TownUnit) => { const of = u.master ? t.units.find(o => o.creature === u.master) : undefined; return of && built(of) ? {...u, rides: of.rides} : u; };
+  return {...def, towns: def.towns.map(t => ({...t, units: t.units.map(u => kept(t, u))}))};
+}
 /** What a unit's building makes for it to ride, or undefined. */
 export const built = (u: Pick<TownUnit, 'rides'>): BuiltRide | undefined => u.rides && 'ridable' in u.rides ? u.rides : undefined;
 /** What a unit rides that is part of itself, or undefined. */
