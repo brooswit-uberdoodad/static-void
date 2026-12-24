@@ -1123,8 +1123,8 @@ export function townsfolk(h: Hooks) {
     return s;
   }
   /** Rooms and stations as a plan's row has them: in one list, the rooms first. */
-  const spotsRow = (name: string, rooms: Spot[], stations: Spot[], history: string[] = []) => {
-    const by = fittings(name);
+  const spotsRow = (name: string, rooms: Spot[], stations: Spot[], history: string[] = [], structure?:string) => {
+    const by = fittings(name,structure);
     return JSON.stringify([...rooms, ...by ? [...stations.map(s => ({...s, name: STATION + s.name})), ...[...history.filter(o => o !== by), by].map(o => ({name: FITTED + o, x: 0, z: 0, y: 0}))] : []].map(({name, x, z, y}) => ({name, x, z, y})));
   };
   /** The room of a building with this in its name, on the ground floor; without
@@ -2013,15 +2013,28 @@ export function townsfolk(h: Hooks) {
   interface Layout {rooms: Spot[]; stations: Spot[]; by: string; history: string[]}
   /** What a building's stations are laid out by: another word for it when the game's data has them elsewhere. None without any. */
   const fitted = new Map<string, string>();
-  function fittings(name: string): string {
-    const s = towns!.structures[towns!.buildings[name]?.structure];
+  function fittings(name: string, structure = towns!.buildings[name]?.structure): string {
+    const s = towns!.structures[structure];
     if (!s) return '';
-    let by = fitted.get(name);
+    let by = fitted.get(structure);
     if (by === undefined) {
       const tiles = towns!.tilesets[s.tileset].tiles.filter(o => s.levels.some(l => l.groups.includes(o.group)));
-      fitted.set(name, by = tiles.some(o => o.stations?.length) ? share(JSON.stringify(tiles.map(o => [o.name, o.stations ?? []]))).toString(36) : '');
+      fitted.set(structure, by = tiles.some(o => o.stations?.length) ? share(JSON.stringify(tiles.map(o => [o.name, o.stations ?? []]))).toString(36) : '');
     }
     return by;
+  }
+  /** Match an existing work's old placement/room contract before any refit.
+   * Newly laid current plans keep their current fittings hash, including in
+   * old worlds. Old natural lots can match by saved footprint and door. */
+  function fittingStructure(ctx:Context, here:TownHere, w:Work):string|undefined {
+    const current=towns!.buildings[w.name]?.structure;
+    if (!current) return undefined;
+    if (w.index<OUT) return here.plan.works[w.index]?.structure ?? current;
+    const row=outpostOf(here,w.index), actual=row && structureAt(row);
+    if (actual && actual!==current) return actual;
+    const old=towns!.legacyStructures?.[current], by=laidOut(ctx,w.key).by;
+    if (old && by!==fittings(w.name,current) && (!here.natural || by===fittings(w.name,old))) return old;
+    return current;
   }
   /** The other buildings that offer a job (towns.ts TownBuilding jobs), and how many. */
   const alsoAt = (creature: string): Record<string, number> =>
@@ -2111,10 +2124,11 @@ export function townsfolk(h: Hooks) {
    * now: as it would be laid out today, where that is the same building, and otherwise wherever there is room. No block of
    * it changes. */
   function refurnish(t: Turn, town: Town, here: TownHere, works: Work[]) {
-    const {ctx} = t, w = works.find(w => w.total && fittings(w.name) && laidOut(ctx, w.key).by !== fittings(w.name)), f = w && fabricOf(ctx, w.key);
+    const {ctx} = t, w = works.find(w => {const by=fittings(w.name,fittingStructure(ctx,here,w)); return w.total && by && laidOut(ctx,w.key).by!==by;}), f = w && fabricOf(ctx, w.key);
     if (!w || !f || t.opened) return;
     t.opened = true;
-    const {rooms, stations, history} = laidOut(ctx, w.key), plan = towns!.structures[towns!.buildings[w.name].structure], has = furnished(towns!.tilesets[plan.tileset], plan), raised = w.index < OUT ? raisedAt(here, w.index) : undefined;
+    const structure=fittingStructure(ctx,here,w)!;
+    const {rooms, stations, history} = laidOut(ctx, w.key), plan = towns!.structures[structure], has = furnished(towns!.tilesets[plan.tileset], plan), raised = w.index < OUT ? raisedAt(here, w.index) : undefined;
     const text = (cubes: Raised['cubes']) => cubes.map(c => [c.id, c.x, c.y, c.z, c.turns].join()).sort().join(';');
     const kinds = (room: string) => has.find(r => r.name === room && r.kinds.length)?.kinds ?? [];
     // Station reservations and craft state refer to a kind's ordinal in this saved list. A new
@@ -2124,7 +2138,7 @@ export function townsfolk(h: Hooks) {
     // A truly unfurnished room can refine its center around its first stations, as before.
     // A saved furnished room and its reserved anchors stay where they were.
     if (!stations.length && !history.length) {
-      ctx.db.townPlan.key.update({...ctx.db.townPlan.key.find(w.key)!, spots: spotsRow(w.name, same?.spots ?? rooms, choices)});
+      ctx.db.townPlan.key.update({...ctx.db.townPlan.key.find(w.key)!, spots: spotsRow(w.name, same?.spots ?? rooms, choices, [], structure)});
       return;
     }
     // Only an explicit loss of capacity in the room contract retires old slots. A refit
@@ -2150,7 +2164,7 @@ export function townsfolk(h: Hooks) {
     for (const s of choices) if ((needed.get(s.name) ?? 0) > 0 && ![...rooms, ...kept].some(o => o.x === s.x && o.y === s.y && o.z === s.z)) {
       kept.push(s); needed.set(s.name, needed.get(s.name)! - 1);
     }
-    ctx.db.townPlan.key.update({...ctx.db.townPlan.key.find(w.key)!, spots: spotsRow(w.name, rooms, kept, history)});
+    ctx.db.townPlan.key.update({...ctx.db.townPlan.key.find(w.key)!, spots: spotsRow(w.name, rooms, kept, history, structure)});
   }
   /** Whether a foe the town knows of is near this building's door (`folk.quiet`): nobody new comes out to meet them there,
    * and nobody is taken on to work. */

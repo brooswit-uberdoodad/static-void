@@ -23,7 +23,7 @@ import {edged, edgesOf, leads, isStreet, overOf, packPiece, painted, rowsOf, see
 import {atMost, finish, type Seeking} from './seeking';
 import {mix} from './terrain';
 import {buildable, gradeAt, heightAt, keptClear, landChunk, landKnown, seaOf, shapeOf, size, spanOf, terrainPaintOf, towns, type TownHere} from './survey';
-import {apron, climbs, doorway, raise, roadWide, surfaceOf, turned, type Raised} from './towns';
+import {apron, climbs, doorway, isTownGate, raise, roadWide, surfaceOf, turned, type Raised} from './towns';
 import {cellOf, type Columns} from './walk';
 
 /** One as it is kept: all it was when it was laid out, whatever the game's numbers are by now. */
@@ -118,7 +118,19 @@ export const RING = 'ring';
 /** What is on a lot. A piece of the wall says for itself which it is, at the end of its way. undefined: the game has no such building any more. */
 export const structureAt = (o: OutpostRow & {name?: string}): string | undefined => {
   const name = o.name === RING ? o.way.split(',')[3] : towns!.buildings[o.name ?? towns!.outposts!.building]?.structure;
-  return name !== undefined && towns!.structures[name] ? name : undefined;
+  if (name === undefined || !towns!.structures[name]) return undefined;
+  const old = towns!.legacyStructures?.[name], front = frontOf(o);
+  // A saved lot is a physical reservation, not a request to regenerate its
+  // footprint. Match its actual bounds and door alignment before selecting
+  // a retained layout, independent of the seed's generation era.
+  const matches = (structure:string) => {
+    const half=plotOf(front,structure);
+    if (o.x-half.x!==o.minX || o.z-half.z!==o.minZ || o.x+half.x-1!==o.maxX || o.z+half.z-1!==o.maxZ) return false;
+    const {step:door,out:[dx,dz]}=lie(half,front,structure);
+    const x=o.doorX-o.x-door.x,z=o.doorZ-o.z-door.z,steps=x*dx+z*dz;
+    return x===steps*dx && z===steps*dz;
+  };
+  return old && !matches(name) && matches(old) ? old : name;
 };
 /** Whether it is a building, with whatever it is for: not a piece of a road, nor of the wall. */
 export const isPlot = (o: {name?: string}): boolean => o.name !== undefined && !isStreet(o.name) && o.name !== RING;
@@ -448,7 +460,7 @@ export const aloft = (here: TownHere, columns: Columns, {x, z, body}: {x: number
 
 /** Whether somebody can walk through a cell of a town: over its roads and through its gates, once all of it stands. */
 function through(t: TownHere, x: number, z: number): boolean {
-  return t.worksAt(x, z).every(i => { const w = t.plan.works[i]; return !w || w.kind === 'road' || w.structure === towns!.ring?.gate; });
+  return t.worksAt(x, z).every(i => { const w = t.plan.works[i]; return !w || w.kind === 'road' || isTownGate(towns!,w.structure); });
 }
 /** What is out in the country by now: built, what somebody can't walk through once it stands; taken, the roads and the cells in front of doors. */
 function thingsOut(all: readonly TownHere[]) {
