@@ -38,6 +38,9 @@ namespace StaticVoid
         readonly Dictionary<Vector2Int,WalkColumn> stumpColumns = new Dictionary<Vector2Int,WalkColumn>();
         readonly Queue<(TownBlocks.Work work, int lot)> remake = new Queue<(TownBlocks.Work, int)>();
         readonly HashSet<(TownBlocks.Work, int)> waiting = new HashSet<(TownBlocks.Work, int)>();
+        // The low blocks of the works that are drawn, which the ground under them is drawn by: at twice their height,
+        // and one more for all but a floor, which may lie under one of the same height.
+        readonly HashSet<(int x, int y, int z)> beds = new HashSet<(int, int, int)>();
         // Chunks that were here at the last frame: a stump in another was there before us.
         readonly HashSet<Vector2Int> seen = new HashSet<Vector2Int>();
 
@@ -169,7 +172,8 @@ namespace StaticVoid
         // Where an outpost or its road is laid out, over open ground (index.ts columnsFor).
         WalkColumn RaisedColumn(int x, int z)
         {
-            var low = town?.Raised(x, z);
+            if (town == null || !TryHeight(x, z, out var ground)) return null;
+            var low = town.Raised(x, z, ground);
             if (low == null) return null;
             return WithTown(Bare(low.Value), x, z);
         }
@@ -208,7 +212,7 @@ namespace StaticVoid
             {
                 var b = work.Blocks[i];
                 var d = definitions[b.Id];
-                if (d.shape == "floor") Floor(b.X, b.Y, b.Z, b.Hits > 0);
+                if (Low(work, b)) Lies(beds, b.X, Bedded(b), b.Z, b.Hits > 0);
                 if (b.Hits == 0) continue;
                 cubes.Add(new Cube { d = d, x = b.X, y = b.Y, z = b.Z, turns = b.Turns, tone = .55f + .45f * Math.Min(1f, (float)b.Hits / b.Full) });
             }
@@ -224,6 +228,7 @@ namespace StaticVoid
                 {
                     var b = work.Blocks[i];
                     if (b.Hits > 0 && !b.Span.Ramp && b.Span.Lo <= lo && b.Span.Hi >= hi && Hides(definitions[b.Id])) return true;
+                    if (b.Hits > 0 && b.Y == lo && hi <= lo + Skin && definitions[b.Id].shape == "floor") return true;
                 }
                 return false;
             });
@@ -249,11 +254,24 @@ namespace StaticVoid
             if (townRoot) townRoot.gameObject.SetActive(cache.Count > 0);
         }
 
+        // Whether the ground under a block may be drawn otherwise with it than without (TownBlocks.Bed).
+        bool Low(TownBlocks.Work work, TownBlocks.Block b)
+        {
+            var d = definitions[b.Id];
+            if (d.shape != "floor" && d.shape != "ramp" && !Hides(d)) return false;
+            foreach (int i in work.At(b.X, b.Z)) if (work.Blocks[i].Y < b.Y - TownBlocks.Pile) return false;
+            return true;
+        }
+
+        int Bedded(TownBlocks.Block b) => 2 * b.Y + (definitions[b.Id].shape == "floor" ? 0 : 1);
+        // One that isn't in its mesh yet leaves the ground as it was.
+        bool Drawn(TownBlocks.Block b) => beds.Contains((b.X, Bedded(b), b.Z));
+
         void Drop(TownBlocks.Work work)
         {
             if (!drawn.TryGetValue(work, out var lots)) return;
             drawn.Remove(work);
-            foreach (var b in work.Blocks) if (definitions[b.Id].shape == "floor") Floor(b.X, b.Y, b.Z, false);
+            foreach (var b in work.Blocks) if (Low(work, b)) Lies(beds, b.X, Bedded(b), b.Z, false);
             if (Application.isPlaying) Destroy(lots.root); else DestroyImmediate(lots.root);
         }
 

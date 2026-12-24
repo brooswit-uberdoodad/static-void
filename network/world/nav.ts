@@ -88,11 +88,13 @@ function visitFrom(g: Ground, n: Node, hands: boolean, visit: (x: number, z: num
     if (slopes && ((!slid && slips(x, z)) || bars(slopes, g.columns, g.solid, n.y, n.x, n.z, x, z))) return;
     const there = g.columns(x, z);
     // Walking: this surface at the shared edge, onto theirs, then to their middle.
+    const ex = n.x + dx / 2, ez = n.z + dz / 2;
     if (!there) {
-      if (!here || (n.y <= here.base + STEP_UP && n.y >= here.base - STEP_DOWN)) { flat[s] = true; visit(x, z, 0, 'walk'); }
+      // Off steps too, over the edge they are as low as the ground at.
+      const off = here ? topIn(here.spans, here.base, on!.at, ex, ez) - here.base : 0;
+      if (off <= STEP_UP && off >= -STEP_DOWN) { flat[s] = !here || Math.abs(n.y - here.base) <= STEP_UP; visit(x, z, 0, 'walk'); }
       return;
     }
-    const ex = n.x + dx / 2, ez = n.z + dz / 2;
     const from = here ? topIn(here.spans, here.base, on!.at, ex, ez) : there.base;
     let step = footing(there, from, ex, ez);
     for (let i = 1; i <= 4 && step.at !== -2; i++) step = footing(there, step.top, ex + dx * i / 8, ez + dz * i / 8);
