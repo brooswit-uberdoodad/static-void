@@ -50,7 +50,7 @@ import {reachCells} from './items';
 import {answer, circuit, onward, type Call, type Holder} from './guards';
 import {BY, CLOSE, THREAT, beside, wardOf, type Ward} from './escorts';
 import {ROLES, escorts, fights, holds, inArms, marches, offeredAt, patrols, placesAt, smithed, nearest as closest, openings, posting, raises, type Job} from './jobs';
-import {RESOURCES, covers, least, less, most as greatest, parts, plus, stock, total, type Price, type Resource, type Stock} from './ledger';
+import {RESOURCES, covers, least, less, most as greatest, noPrice, parts, plus, stock, total, type Price, type Resource, type Stock} from './ledger';
 import {outlooks, packBlocks, refit, unpackBlocks, workReach, Fabric, SECTION} from './masonry';
 import {Support, type Piece} from './support';
 import {CLEAR, type Other} from './bodies';
@@ -68,6 +68,8 @@ import {ranked} from './repute';
 import {along, atWar, blockOf, built, landOf, saddled, studied, wallWatch, weighty, type BuiltRide, type CalledUnit, type Raised, type Study, type TownUnit} from './towns';
 import {BODY, INPUT_SCALE, RADIUS, SPRINT, STEP, TICK_MICROS, cellOf, clinging, footing as surface, hanging, headroom, heightOf, letGo, fitsAt, reseat, straight, topOf, type Span, type Walker} from './walk';
 import {MOUNT_REACH} from './ridables';
+import {floorOf, spareOf, type Count, type Offer, type Shelf} from './goods';
+import {fenceOf, piecesOf, shelfOf, stockOf} from './holdings';
 import type {Context, Actor, Gone, Scene, Sight} from './index';
 
 /** What a view may ask of the town tables. */
@@ -151,12 +153,15 @@ export interface Lost {work: string; block: number; was: number; now: number}
 /** What the towns deal in but for gold and wood, which are on their own row. A
  * game without townsfolk has none, and never reads any of it. */
 const OTHERS: Resource[] = towns?.folk ? RESOURCES.filter(what => what !== 'gold' && what !== 'wood' && (!!towns!.start[what] ||
-  Object.values(towns!.blocks).some(b => b[what]) || Object.values(towns!.buildings).some(b => (what === 'food' && b.grows) || b.makes?.from[what] || b.makes?.to[what] || b.forges?.some(p => p.cost[what])) ||
+  Object.values(towns!.blocks).some(b => b[what]) || Object.values(towns!.buildings).some(b => (what === 'food' && b.grows) || b.makes?.from[what] || b.makes?.to[what] || b.forges?.some(p => p.cost[what]) || b.recipes?.some(r => r.from[what] || r.to?.[what])) ||
   towns!.deposits?.some(d => d.resource === what) || towns!.land?.road?.[what] || towns!.land?.plot?.[what] ||
   towns!.towns.some(t => [...t.units, ...t.studies ?? []].some(o => o.cost[what]) || t.units.some(u => built(u)?.cost[what])))) : [];
+/** Whether the towns of this game have anything to do with a resource. One they do they may have none of; of one they don't there is nothing to say. */
+export const dealsIn = (what: Resource): boolean => what === 'gold' || what === 'wood' ? !!towns : OTHERS.includes(what);
 /** What a town may spend, and what is put by for those in arms. */
 type Owned = Record<'town' | 'war', Stock>;
 
+const HOLDS_ALL = 0xffffffff;    // of one resource, both purses together: what a row can count
 const SECOND = 1_000_000n;
 const TURN = 100_000n;           // between looks at someone near a player
 const WORKING = 800_000n;       // between two strokes of work
@@ -546,6 +551,64 @@ export function townsfolk(h: Hooks) {
   function spend(ctx: Context, town: Town, price: Price, from: keyof Owned = 'town'): Town | undefined {
     const has = ownedBy(ctx, town);
     return covers(has[from], price) ? own(ctx, town, {...has, [from]: less(has[from], price)}) : undefined;
+  }
+  /** How much of what a town may spend is not for sale: what it said it keeps when it last had its turn, or what those on
+   * their way to a job have been promised since, if that is more. */
+  function notForSale(ctx: Context, town: Town): Stock {
+    const said = stock(), due = owed(ctx, town, 'town');
+    for (const r of ctx.db.townNeed.iter()) if (r.town === town.key) said[r.resource as Resource] = r.keep;
+    return greatest(said, due);
+  }
+  /** What a town has a use for just now and what of it isn't for sale, for whoever deals with it: a row for each resource, written
+   * when it changes. need: all of it, whatever the town has of it already. */
+  function tell(ctx: Context, town: Town, need: Stock, keep: Stock) {
+    for (const resource of RESOURCES) if (dealsIn(resource)) {
+      const row = {key: stockKey(town.key, resource), roomId: town.roomId, town: town.key, resource, need: need[resource], keep: keep[resource]}, old = ctx.db.townNeed.key.find(row.key);
+      if (!old) ctx.db.townNeed.insert(row); else if (old.need !== row.need || old.keep !== row.keep) ctx.db.townNeed.key.update(row);
+    }
+  }
+  /** Somebody deals with a town: it gets what it `takes`, as it gets any load, and hands over what it `gives` out of what it may
+   * spend and has no other use for. Both, or neither. Whoever is on the other side does their part in the same reducer.
+   * Both sides are taken as they come: a resource there isn't, or that this game has no use for, anything but whole numbers of
+   * 0..100000, the same one both ways, more than a town's stores can count, or nothing at all, is no deal. */
+  function deal(ctx: Context, townKey: string, {takes = {}, gives = {}}: {takes?: Price, gives?: Price}): boolean {
+    const town = ctx.db.town.key.find(townKey);
+    if (!town || !towns || noPrice(takes) || noPrice(gives)) return false;
+    const comes = parts(takes), goes = parts(gives);
+    if (!comes.length && !goes.length || [...comes, ...goes].some(([what]) => !dealsIn(what)) || comes.some(([what]) => gives[what])) return false;
+    const has = ownedBy(ctx, town);
+    if (comes.some(([what, n]) => has.town[what] + has.war[what] + n > HOLDS_ALL)) return false;
+    if (!covers(less(has.town, notForSale(ctx, town)), gives)) return false;
+    bank(ctx, own(ctx, town, {...has, town: less(has.town, gives)}), takes);
+    return true;
+  }
+  /** Where jobs that take a kit are learnt in one building: for each kind of place there how many, and every set one of them might take. */
+  function offersAt(ctx: Context, town: Town, w: Work): Offer[] {
+    const here = defOf(town).units.filter(u => u.kit && offeredAt({at: u.at, also: alsoAt(u.creature)}).includes(w.name)), places = here.length ? laidOut(ctx, w.key).stations : [];
+    return [...new Set(places.map(s => s.name))].map(kind => ({points: places.filter(s => s.name === kind).length, sets: here.filter(u => u.station?.includes(kind)).flatMap(u => u.kit!)}));
+  }
+  /** What a building has to have on its own shelf, of each item, for everybody who could take up a job in it at once (goods.ts). */
+  const floorIn = (ctx: Context, town: Town, w: Work): Count => inUse(w) ? floorOf(offersAt(ctx, town, w)) : {};
+  /** An item on the shelf of a building, and what of it has to stay there. */
+  const shelfIn = (ctx: Context, town: Town, w: Work, item: string): Shelf =>
+    shelfOf(ctx, town.key, w.key, [...ctx.db.folk.iter()].filter(f => f.town === town.key).map(f => f.key), item, floorIn(ctx, town, w)[item] ?? 0);
+  /** How many of an item the shop in a building may sell now: what is on its own shelf, over what its own places need. What
+   * the town has anywhere else is neither here nor there. */
+  function surplus(ctx: Context, townKey: string, item: string, workKey: string): number {
+    const town = ctx.db.town.key.find(townKey), w = ctx.db.townWork.key.find(workKey);
+    return town && towns?.folk && w?.town === townKey && inUse(w) ? spareOf(shelfIn(ctx, town, w, item)) : 0;
+  }
+  /** The pieces somebody may be fitted out with in a building: all on its own shelf, and then what no other building
+   * needs, which is what is over the floor there, and anything left by a building that is gone. */
+  function fitting(ctx: Context, town: Town, w: Work): ReturnType<typeof piecesOf> {
+    const all = piecesOf(ctx, stockOf(town.key)), spare = new Map<string, number>();
+    return [...all.filter(i => i.slot === w.key), ...all.filter(i => {
+      if (i.slot === w.key) return false;
+      const key = i.slot + ' ' + i.def, there = ctx.db.townWork.key.find(i.slot);
+      const left = spare.get(key) ?? (there && there.town === town.key && inUse(there) ? spareOf(shelfIn(ctx, town, there, i.def)) : Infinity);
+      spare.set(key, left - 1);
+      return left > 0;
+    })];
   }
   /** What one of its people carries. */
   function loadOf(ctx: Context, f: Folk): Stock {
@@ -1010,12 +1073,15 @@ export function townsfolk(h: Hooks) {
   function clear(ctx: Context, roomId: string, town?: string) {
     if (!towns) return;
     for (const f of [...ctx.db.folk.iter()]) if (f.roomId === roomId && (!town || f.town === town)) h.dropNpc(ctx, f.key);
-    for (const table of ['town', 'townWork', 'townPlan', 'townSite', 'townBlocks', 'training', 'felling', 'townStock', 'growth', 'townFall', 'townDent', 'outpost', 'lot', 'posted', 'station'] as const) {
+    for (const table of ['town', 'townWork', 'townPlan', 'townSite', 'townBlocks', 'training', 'felling', 'townStock', 'growth', 'townFall', 'townDent', 'outpost', 'lot', 'posted', 'station', 'townNeed', 'craft', 'facility', 'career'] as const) {
       if (town && table === 'felling') continue; // no town's own
       const rows = ctx.db[table] as unknown as {iter(): Iterable<{key: string, roomId: string}>, key: {delete(key: string): boolean}};
       for (const row of [...rows.iter()])
         if (row.roomId === roomId && (!town || row.key === town || row.key.startsWith(town + '/'))) rows.key.delete(row.key);
     }
+    // What it had made goes with it, whoever that was put by for.
+    if (OTHERS.length) for (const i of [...ctx.db.item.iter()])
+      if (i.roomId === roomId && (town ? i.owner === stockOf(town) || i.owner === fenceOf(town) : /^(stock|fence|aside):/.test(i.owner))) ctx.db.item.id.delete(i.id);
   }
   /** Lay out one work: its blocks are known from now on, and none of them stands yet. */
   function open(ctx: Context, town: Town, here: TownHere, seed: number, index: number, standing: boolean): Town {
@@ -1285,6 +1351,7 @@ export function townsfolk(h: Hooks) {
       const f = fabricOf(ctx, w.key);
       for (const i of f?.todo(AHEAD) ?? []) { const p = blockOf(towns, town.index, f!.blocks[i].id); for (const what of RESOURCES) needs[what] += p[what]; }
     }
+    if (folk) tell(ctx, town, plus(needs, chest(ctx, town)), needs);
     town = smelt(t, town, works, needs, kept);
     const owned = ownedBy(ctx, town), over = least(less(owned.town, needs), less(chest(ctx, town), owned.war));
     if (total(over)) town = own(ctx, town, {town: less(owned.town, over), war: plus(owned.war, over)});
@@ -3663,5 +3730,5 @@ export function townsfolk(h: Hooks) {
     if (r === 'none') giveUp(m, w.key); else if (r === 'later') m.save();
   }
 
-  return {turn, clear, work, fell, struck, smash, breach, standings, stores, wholeOf, arrival, byGates};
+  return {deal, surplus, fitting, turn, clear, work, fell, struck, smash, breach, standings, stores, wholeOf, arrival, byGates};
 }

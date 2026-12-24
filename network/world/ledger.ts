@@ -1,10 +1,11 @@
-// What a town owns, and what things cost: seven resources, each counted in
-// whole units that somebody dug, cut, picked or made. Prices are data (the
+// What a town owns, and what things cost: nine resources, each counted in
+// whole units that somebody dug, cut, picked or made. Fiber is picked, and
+// cloth woven from it, as metal is smelted from ore. Prices are data (the
 // world pack's), and this is the one place that adds, takes away and compares
 // them, so that a thing is paid for whole or not at all.
 //
 // Pure: no tables. townsfolk.ts keeps the rows.
-export const RESOURCES = ['gold', 'wood', 'stone', 'ore', 'metal', 'gems', 'food'] as const;
+export const RESOURCES = ['gold', 'wood', 'stone', 'ore', 'metal', 'gems', 'food', 'fiber', 'cloth'] as const;
 export type Resource = typeof RESOURCES[number];
 /** So much of each; what is left out is none. */
 export type Price = Partial<Record<Resource, number>>;

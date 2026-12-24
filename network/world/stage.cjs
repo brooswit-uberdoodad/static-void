@@ -16,6 +16,8 @@ const defaults = {
   world: path.join(sample, 'World.json'),
   catalog: path.join(sample, 'Tiles.json')
 }
+// What a town makes and keeps by, and how its people go from one job to another.
+sources.push('goods', 'steps', 'holdings')
 
 function input(file, name) {
   if (!path.isAbsolute(file)) throw Error(name + ' must be an absolute path')

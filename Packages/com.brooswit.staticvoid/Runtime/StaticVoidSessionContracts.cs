@@ -541,14 +541,16 @@ namespace StaticVoid
     /// from least to most; all three are 0 where towns keep no scores.
     /// All stock but gold and wood (index.ts storesInMyRoom) is 0 and not
     /// stocked while the server says nothing of it: an older one, or a game
-    /// whose towns have no townsfolk.
+    /// whose towns have no townsfolk. deals names those there is a use for in
+    /// this game: one of them at 0 has run out, any other there never is.
     [Serializable]
     public sealed class StaticVoidTown
     {
         public string key, name, label, building;
         public int x, z, gold, wood, warGold, warWood, workers, soldiers, away, raids, built, works, missing, hurt;
-        public int stone, ore, metal, gems, food, warStone, warOre, warMetal, warGems, warFood;
+        public int stone, ore, metal, gems, food, fiber, cloth, warStone, warOre, warMetal, warGems, warFood, warFiber, warCloth;
         public bool stocked;
+        public string[] deals;
         public int score, least, most;
         public bool Scored => least < most;
         public bool Hostile => score < 0;

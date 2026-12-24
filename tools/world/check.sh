@@ -73,6 +73,9 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/handholds.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-leaps.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-raid-ways.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-raid-many.test.cjs
+# What a town keeps by and may sell, building by building, deals with it, and an older world that gets fiber and cloth.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/goods.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-ledger.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/arrow.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/shooting.test.cjs
 # Loading: a press loads, it stays loaded, the next one shoots; slower and no sprint meanwhile, what stops it, bows as they were.

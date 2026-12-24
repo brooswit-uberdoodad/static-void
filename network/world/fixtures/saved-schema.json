@@ -953,5 +953,56 @@
    "cools u64()",
    "loaded bool()"
   ]
+ },
+ "stack": {
+  "options": "{name:\"stack\",public:false}",
+  "columns": [
+   "id u64().primaryKey()",
+   "roomId string()",
+   "amount u32()"
+  ]
+ },
+ "craft": {
+  "options": "{name:\"craft\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "town string()",
+   "work string()",
+   "recipe string()",
+   "who string()",
+   "paid bool()",
+   "left u32()",
+   "until u64()"
+  ]
+ },
+ "facility": {
+  "options": "{name:\"facility\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "town string()",
+   "ready u64()"
+  ]
+ },
+ "career": {
+  "options": "{name:\"career\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "town string()",
+   "been string()"
+  ]
+ },
+ "town_need": {
+  "options": "{name:\"town_need\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "town string()",
+   "resource string()",
+   "need u32()",
+   "keep u32()"
+  ]
  }
 }
