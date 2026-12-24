@@ -211,16 +211,21 @@ export function conjuring(h:Hooks) {
       h.drop(ctx, c.key, who);
     }
   }
-  /** All of it goes at once, and nothing stays behind: whoever was over it is over open ground now, whose heights count
-   * from the ground (walk.ts reframe), and falls from as high as they were. */
+  /** All of it goes at once, and nothing stays behind: whoever was over it is over open ground now, and falls from exactly
+   * as high in the world as they were. Their height counts from that ground itself, where they are over it, sloped as
+   * it may be, not from the whole height it counted as with blocks there (walk.ts reframe). */
   function end(ctx:Context, row:Row, who = '') {
     const {roomId} = row, bases = basesOf(row), baseAt = (p:{x:number, z:number}) => bases.get(at(cellOf(p.x), cellOf(p.z)));
     const over = [...h.charactersIn(ctx, roomId)].filter(c => c.body && baseAt(c.body) !== undefined);
+    const before = over.length ? h.sceneOf(ctx, roomId).world : undefined, high = over.map(c => c.health ? before!.feet(c.body!) : 0);
     ctx.db.conjured.id.delete(row.id);
     known.delete(conjuredKey(roomId, row.id));
     changes++;
-    for (const c of over) {
-      const b = c.body!, y = c.health ? quantize(Math.max(0, b.y - baseAt(b)!)) : 0, hangs = clinging(b.grip), falls = !!c.health && !b.vy && (y > 0 || hangs);
+    const after = over.length ? h.sceneOf(ctx, roomId) : undefined;
+    for (const [i, c] of over.entries()) {
+      // Where something else stands by now, heights are the world's already.
+      const b = c.body!, ground = after!.columns(cellOf(b.x), cellOf(b.z)) ? 0 : after!.world.feet({x:b.x, z:b.z, y:0, vy:0, crouch:false});
+      const y = c.health ? quantize(Math.max(0, high[i] - ground)) : 0, hangs = clinging(b.grip), falls = !!c.health && !b.vy && (y > 0 || hangs);
       h.put(ctx, c, {...b, y, ...(c.health ? {} : {vy:0}), ...(hangs ? {grip:SPENT} : {}), ...(falls ? loose : {})});
       if (falls) h.drop(ctx, c.key, who);
     }

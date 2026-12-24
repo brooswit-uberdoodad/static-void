@@ -117,7 +117,9 @@ const gone = () => { for (const r of rows()) db.conjured.id.update({...r, until:
 // Open land with nothing near, and level enough for anything.
 const {over, columns, solid, world} = scene(), open = (x, z, r = 9) => { for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j++) if (solid(x + i, z + j) || columns(x + i, z + j)) return false; return true }
 let HERE; for (let x = 12; x < 90 && !HERE; x++) for (let z = -60; z < 60 && !HERE; z++) if (open(x, z)) HERE = {x, z}
-assert.ok(HERE, 'open land'); const EAST = {ax: 1000, ay: 0, az: 0}, DOWN = {ax: 950, ay: -200, az: 0}, OFF = {x: HERE.x - 7, z: HERE.z + 7}
+// And open land on a slope, for one pillar.
+let SLOPE; for (let x = 12; x < 90 && !SLOPE; x++) for (let z = -60; z < 60 && !SLOPE; z++) { const hs = [[0, 0], [2, 0], [1, 1], [1, -1], [2, 1], [2, -1]].map(([i, j]) => world.height(x + i, z + j)); if (open(x, z, 5) && Math.max(...hs) - Math.min(...hs) > 0.3 && Math.abs(hs[1] % 1 - 0.5) < 0.3) SLOPE = {x, z} }
+assert.ok(SLOPE, 'a slope'); const kept = (now, high) => assert.ok(Math.abs(now - high) <= 1 / 2048, `${high} is ${now}`); assert.ok(HERE, 'open land'); const EAST = {ax: 1000, ay: 0, az: 0}, DOWN = {ax: 950, ay: -200, az: 0}, OFF = {x: HERE.x - 7, z: HERE.z + 7}
 const state = () => JSON.stringify([...db.townBlocks.iter()].map(r => [r.key, r.state])), owed = () => JSON.stringify([...db.townWork.iter()].map(w => [w.key, w.missing, w.total]))
 let settled = [state(), owed()], stores = () => JSON.stringify([...db.townStore?.iter() ?? []], (k, v) => typeof v === 'bigint' ? String(v) : v), stored = stores()
 const nothingLeft = () => { assert.equal(rows().length, 0); const s = scene(); for (let i = -12; i <= 12; i++) for (let j = -12; j <= 12; j++) { assert.equal(s.columns(HERE.x + i, HERE.z + j), undefined); assert.ok(!s.over.conjured(HERE.x + i, HERE.z + j)) }
@@ -161,6 +163,11 @@ for (const [name, c] of [['a player', A], ['a town\'s person', N]]) {
     assert.ok(Math.abs(high - cell.base - 4) < 1e-6, 'stands on it'); gone()
     assert.ok(other.body().y > 0 && other.body().vy < 0, 'falls'); assert.ok(Math.abs(feet(other) - high) < 1.01, 'from where it was'); assert.equal(dead.body().y, 0)
     run(4, true); settled = [state(), owed()]; if (other === N) assert.equal(other.body().y, 0, 'and is down'); nothingLeft() }
+  // On uneven ground, over no whole height, they go on from exactly as high in the world as they were, standing or in the air.
+  for (const [dx, dz] of [[0, 0], [0.31, -0.22], [-0.4, 0.37]]) for (const {up = 0, ...air} of [{}, {vy: -2, up: 0.6}, {vy: 3, up: 0.3}]) {
+    away(); c.set(SLOPE); give(c, 'my_pillar'); assert.equal(c.use(0, EAST) || '', ''); run(0.5); const [cell] = cellsOf(rows()[0])
+    other.set({x: cell.x + dx, z: cell.z + dz, y: cell.base + 4 + up, ...air}); const high = feet(other); gone(); kept(feet(other), high); const {vy} = other.body()
+    assert.ok(air.vy ? vy === air.vy : vy < 0 && vy > -0.01, 'and falls from there') }
   // Anybody knocks them down, one block in three blows, and what stood on it comes with it.
   { away(); c.set(HERE); give(c, 'my_pillar'); c.use(0, EAST); run(0.5); const [row] = rows(), [cell] = cellsOf(row), people = api.inside.people, work = scene().over.blockAt(cell.x, cell.base + 1.5, cell.z)
     const side = {key: other.key, faction: 'wild', sparing: true}, hit = block => people.smash(timer(clock), side, {work: work.work, block}, 1)
@@ -179,6 +186,9 @@ for (const c of [A, N]) { away(); A.set(HERE); give(A, 'my_pillar'); A.use(0, EA
   const swing = () => api.inside.people.struck(timer(clock), 'alpha', {key: c.key, faction: 'wild', sparing: c === N}, {x: cell.x - 1, z: cell.z}, {x: 1, z: 0}, [cell.base + 0.5], 1.5, scene())
   assert.ok(scene().world.solid(cell.x, cell.base + 0.5, cell.z)); assert.equal(swing(), undefined, 'no town had any of it'); assert.notEqual(rows()[0].state, was, c.key)
   swing(); swing(); assert.equal(rows().length, 0, 'what stood on it falls with it'); nothingLeft() }
+// The same for a townsperson's whole blow, start to end: no town has any of what it meets.
+{ away(); A.set(HERE); give(A, 'my_pillar'); A.use(0, EAST); run(0.5); const [cell] = cellsOf(rows()[0]), was = rows()[0].state, held = N.body().equipment; A.set(OFF); N.set({x: cell.x - 1, z: cell.z, equipment: 'sword'})
+  assert.equal(api.inside.perform(timer(clock), actor(N.key), {act: 'swing', ax: 1000, az: 0}) || '', ''); run(1.5); assert.ok(!rows().length || rows()[0].state !== was, 'it is hit'); N.set({...OFF, equipment: held}); if (rows().length) gone(); nothingLeft() }
 // A shot stops at them, whoever's it is, theirs too.
 for (const c of [A, N]) { const far = () => { give(c, 'dart'); assert.equal(c.use(0, EAST) || '', ''); let x = 0; run(1.5, false, () => { for (const r of db.projectile.iter()) if (r.stopped) x = r.x + r.vx * Number(r.stopped) / 1e6 }); run(12); return x - HERE.x }
   away(); c.set(HERE); const free = far(); c.set(HERE); give(c, 'far_wall'); assert.equal(c.use(0, DOWN) || '', ''); run(1); const [{x}] = cellsOf(rows()[0]); const short = far(); assert.ok(free > 6 && short < x - HERE.x && short > x - HERE.x - 1.1, c.key + ' ' + [free, short, x - HERE.x]); gone(); nothingLeft() }
@@ -189,6 +199,29 @@ for (const c of [A, N]) { const far = () => { give(c, 'dart'); assert.equal(c.us
     assert.equal(N.use(0, want) || '', ''); run(0.6); assert.equal(rows().length, 1); assert.ok(cellsOf(rows()[0]).every(p => p.x > HERE.x && Math.max(Math.abs(p.x - B.body().x), Math.abs(p.z - B.body().z)) > 0.5)); gone()
     N.set({x: 0, z: 0}); B.set({x: 3, z: 0}); give(N, item); if (item === 'my_pillar') assert.equal(wish({x: 3, z: 0, y: 0}), undefined, 'no room') }
   nothingLeft() }
+// ---- On ground left as it is, towns and all ----
+{
+  const w = require('./fixtures/homes.cjs')({gather: true, coast: true, outposts: true, grows: true, grades: true, fences: true, hall: 2, natural: true, change: p => { p.towns.raid = {size: 2, first: 36000, for: 200}
+    p.conjured = {block: BLOCK, ramp: RAMP}; p.usables = list }}).open('alpha'), {db, api} = w, scene = () => api.inside.sceneOf(w.host, 'alpha', true)
+  assert.ok(db.roomNatural.roomId.find('alpha') && scene().columns.ground); w.until('somebody', 60, () => db.folk.count() > 0)
+  const {columns, solid, world} = scene(), who = [...db.folk.iter()][0].key, me = w.host.sender, body = () => db.npcBody.key.find(who), mine = () => db.motion.identity.find(me), feet = b => scene().world.feet(b), spots = []
+  const free = (x, z) => { for (let i = -5; i <= 5; i++) for (let j = -5; j <= 5; j++) if (solid(x + i, z + j) || columns(x + i, z + j)) return false; return true }
+  for (let x = -400; x < 400 && spots.length < 3; x += 9) for (let z = -400; z < 400 && spots.length < 3; z += 9) { const h = [[1, 0], [2, 0], [1, 1], [2, 1]].map(([i, j]) => world.height(x + i, z + j)); if (free(x, z) && Math.max(...h) - Math.min(...h) > 0.3 && Math.max(...h) - Math.min(...h) < 0.9) spots.push({x, z}) }
+  assert.equal(spots.length, 3, 'slopes')
+  const effects = n => { for (; n--;) { w.clock += 50_000n; w.host.timestamp.microsSinceUnixEpoch = w.clock; for (const clock of [...db.attackClock.iter()]) api.attackTurn(w.timer(w.clock), {clock}); for (const clock of [...db.effectClock.iter()]) api.effectTurn(w.timer(w.clock), {clock}) } }
+  for (const p of spots) for (const [dx, dz] of [[0, 0], [0.31, -0.22]]) {
+    const set = (row, b) => { db.npc.key.update({...db.npc.key.find(row), x: Math.round(b.x), z: Math.round(b.z)}); db.npcBody.key.update({...db.npcBody.key.find(row), vy: 0, crouch: false, grip: 0, readyAt: 0n, downUntil: 0n, ...b}) }
+    const there = {x: cellOf(p.x), z: cellOf(p.z)}; db.player.identity.update({...db.player.identity.find(me), ...there}); db.explorer.identity.update({...db.explorer.identity.find(me), ...there}); db.motion.identity.update({...mine(), x: p.x - 3, z: p.z, y: 0})
+    for (const c of w.survey.windowFor(there)) if (!db.chunk.key.find(c.key)) db.chunk.insert({key: c.key, roomId: 'alpha', payload: JSON.stringify(w.survey.materialize('alpha', w.seed, c.cx, c.cz))})
+    set(who, {...p, y: 0}); for (const r of [...db.usableCharge.iter()]) db.usableCharge.id.delete(r.id); for (const i of [...db.item.iter()]) if (i.owner === 'npc:' + who) db.item.id.delete(i.id)
+    db.item.insert({id: 0n, roomId: 'alpha', def: 'my_pillar', owner: 'npc:' + who, slot: 'quick:0', scope: 'alpha', x: 0, z: 0})
+    assert.equal(api.inside.perform(w.timer(w.clock), api.inside.characterOf(w.host, 'npc:' + who), {act: 'use', slot: 0, ...EAST}) || '', ''); effects(8)
+    const [row] = [...db.conjured.iter()], [x, z, base] = JSON.parse(row.bases); set(who, {x: x + dx, z: z + dz, y: base + 4}); db.motion.identity.update({...mine(), x: x - dx, z: z - dz, y: base + 4.5, vy: 1, crouch: false, grip: 0})
+    const high = feet(body()), over = feet(mine()); assert.ok(Math.abs(high - base - 4) < 1e-6 && Math.abs(over - base - 4.5) < 1e-6)
+    db.conjured.id.update({...row, until: 0n}); effects(1); assert.equal(Number(db.conjured.count()), 0); kept(feet(body()), high); kept(feet(mine()), over)
+    // It is down on that ground from there, and never higher than it was on the way.
+    let was = high; w.run(2, () => { const now = feet(body()); if (was < Infinity) assert.ok(now <= was + 1 / 1024, 'only down'); was = body().vy ? now : Infinity; return was === Infinity }); assert.equal(body().y, 0) }
+}
 // ---- A saved room in a game that raises none any more ----
 { const copy = v => typeof v === 'object' && v !== null && !v.isEqual && Object.getPrototypeOf(v) === Object.prototype ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, copy(x)])) : v
   away(); A.set(HERE); give(A, 'my_pillar'); A.use(0, EAST); run(0.5); const [row] = rows(), [cell] = cellsOf(row)
