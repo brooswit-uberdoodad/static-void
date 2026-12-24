@@ -14,15 +14,19 @@ namespace StaticVoid
         /// head to the ground is the same landing. catch: the hands take hold of a ledge.
         /// mantle: up on top of it. slide: starts scraping down a wall, until
         /// MovementEvents.Sliding says no more. skid: the same along the ground.
+        /// feather: starts feathering, until MovementEvents.Feathering says no
+        /// more. fall: starts coming down at MovementEvents.fast or more, until
+        /// Falling says no more.
         public const string Step = "step", WallStep = "wallstep", Climb = "climb", Jump = "jump",
-            Land = "land", Catch = "catch", Mantle = "mantle", Slide = "slide", Skid = "skid";
+            Land = "land", Catch = "catch", Mantle = "mantle", Slide = "slide", Skid = "skid",
+            Feather = "feather", Fall = "fall";
         public string kind;
         /// "player:IDENTITY" (lowercase hex, no 0x), "npc:KEY" or "creature", as
         /// in CombatEvent.
         public string who;
         /// Where its feet are, as its motion row has them.
         public double x, z, y;
-        /// How fast, in cells per second: down for land, along the way for the
+        /// How fast, in cells per second: down for land and fall, along the way for the
         /// steps and climb, 0 for the rest.
         public double speed;
         /// Counts this character's events, for taking clips in turn.
@@ -53,10 +57,17 @@ namespace StaticVoid
         /// second, a little more. And cells climbed from one hold to the next.
         public double stride = .8, lengthen = .25, rung = .6;
 
+        /// Coming down at this many cells per second or more is a fast fall, heard
+        /// as long as it lasts. Never, unless the game says so (MovementSoundTable.Fast).
+        public double fast = double.PositiveInfinity;
+
         /// Coming down softer than this, or down a small step (StaticVoidWalk.Stepped), is a footfall, not a landing.
         public const double SoftLanding = 2;
         // Standing still this long, a character has both feet down again.
         const double Rest = .25;
+        // Hanging still in the air this long, somebody's rows have stopped
+        // coming (a stalled connection, a knockdown): no air rushes past.
+        const double Stalled = .3;
         // More than this at once is being put somewhere, not moving there. An
         // NPC is thrown a cell or more in one row (knockback.ts), and walks less.
         const double MostMoved = 1.5, MostNpcMoved = .9;
@@ -85,6 +96,10 @@ namespace StaticVoid
             public bool own;
             // Came down on somebody, and hasn't stood on its own feet since.
             public bool perched;
+            // When it last got anywhere, and how many moments running it has
+            // used no more feathering.
+            public double stirred;
+            public int spared;
             public int ticks, jumped = -Settling, landed = -Settling, caught = -Settling, mantled = -Settling;
         }
 
@@ -95,9 +110,11 @@ namespace StaticVoid
         readonly Dictionary<string, Track> players = new Dictionary<string, Track>();
         readonly Dictionary<string, Track> npcs = new Dictionary<string, Track>();
         readonly Dictionary<string, Track> slides = new Dictionary<string, Track>();
+        readonly Dictionary<string, Track> feathers = new Dictionary<string, Track>();
+        readonly Dictionary<string, Track> falls = new Dictionary<string, Track>();
         readonly List<string> gone = new List<string>();
 
-        internal int Remembered => players.Count + npcs.Count + slides.Count;
+        internal int Remembered => players.Count + npcs.Count + slides.Count + feathers.Count + falls.Count;
 
         /// How fast a character was coming down as it landed between two
         /// moments, in cells per second, or 0 if it didn't: it was falling,
@@ -118,6 +135,23 @@ namespace StaticVoid
             return sliding;
         }
 
+        /// Whether that character is feathering now, and where.
+        public bool Feathering(string who, double now, out StaticVoidMovementState at) => Rushing(feathers, who, now, out at);
+
+        /// Whether that character is falling fast now, and where; -at.vy is how
+        /// fast. Both may be so at once. Neither is once it stands, on the ground
+        /// or a head, takes hold of anything, is put elsewhere or is gone.
+        public bool Falling(string who, double now, out StaticVoidMovementState at) => Rushing(falls, who, now, out at);
+
+        static bool Rushing(Dictionary<string, Track> air, string who, double now, out StaticVoidMovementState at)
+        {
+            Track t;
+            bool rushing = air.TryGetValue(who, out t);
+            if (rushing && now - t.stirred > Stalled) { air.Remove(who); rushing = false; }
+            at = rushing ? t.at : default(StaticVoidMovementState);
+            return rushing;
+        }
+
         /// The other players, from the server's rows. self: this player's
         /// identity, whose own row is no news (Own).
         public void Players(StaticVoidMotionFrame frame, string self, double now)
@@ -131,7 +165,7 @@ namespace StaticVoid
                 bool known = players.TryGetValue(row.identity, out t);
                 if (!known) players.Add(row.identity, t = new Track { who = CombatEvents.Player(row.identity) });
                 t.stamp = stamp;
-                var at = new StaticVoidMovementState { x = row.x, z = row.z, y = row.y, vy = row.vy, crouch = row.crouch, grip = row.grip, ride = row.ride, leaps = row.leaps };
+                var at = new StaticVoidMovementState { x = row.x, z = row.z, y = row.y, vy = row.vy, crouch = row.crouch, grip = row.grip, ride = row.ride, leaps = row.leaps, feathered = row.feathered };
                 Follow(t, at, known && t.jump == row.jump, MostMoved, now);
                 t.jump = row.jump;
             }
@@ -150,7 +184,7 @@ namespace StaticVoid
                 bool known = npcs.TryGetValue(row.key, out t);
                 if (!known) npcs.Add(row.key, t = new Track { who = "npc:" + row.key });
                 t.stamp = stamp;
-                Follow(t, new StaticVoidMovementState { x = row.px, z = row.pz, y = row.y, vy = row.vy, crouch = row.crouch, grip = row.grip, ride = row.ride, leaps = row.leaps }, known, MostNpcMoved, now);
+                Follow(t, new StaticVoidMovementState { x = row.px, z = row.pz, y = row.y, vy = row.vy, crouch = row.crouch, grip = row.grip, ride = row.ride, leaps = row.leaps, feathered = row.feathered }, known, MostNpcMoved, now);
             }
             Forget(npcs);
         }
@@ -166,7 +200,7 @@ namespace StaticVoid
         public void Creature(string roomId, bool alive, StaticVoidMovementState at, double now)
         {
             Enter(roomId);
-            if (!alive) { creature = null; return; }
+            if (!alive) { if (creature != null) Hush(creature); creature = null; return; }
             bool known = creature != null;
             if (!known) creature = new Track { who = "creature" };
             Follow(creature, at, known, MostMoved, now);
@@ -180,11 +214,11 @@ namespace StaticVoid
             var who = CombatEvents.Player(self);
             if (me == null || me.who != who)
             {
-                if (me != null) slides.Remove(me.who);
+                if (me != null) Hush(me);
                 me = new Track { who = who, own = true };
                 fresh = true;
             }
-            if (fresh) { Start(me, at); return; }
+            if (fresh) { Start(me, at, now); return; }
             if (moved > 0 || at.vy != 0) me.ticks++;
             Tell(me, at, moved, now);
         }
@@ -197,6 +231,8 @@ namespace StaticVoid
             players.Clear();
             npcs.Clear();
             slides.Clear();
+            feathers.Clear();
+            falls.Clear();
             Cleared?.Invoke();
         }
 
@@ -212,22 +248,33 @@ namespace StaticVoid
         {
             gone.Clear();
             foreach (var pair in of) if (pair.Value.stamp != stamp) gone.Add(pair.Key);
-            foreach (var key in gone) { slides.Remove(of[key].who); of.Remove(key); }
+            foreach (var key in gone) { Hush(of[key]); of.Remove(key); }
+        }
+
+        // Nothing goes on sounding of somebody who is gone.
+        void Hush(Track t)
+        {
+            slides.Remove(t.who);
+            feathers.Remove(t.who);
+            falls.Remove(t.who);
         }
 
         void Follow(Track t, StaticVoidMovementState at, bool known, double most, double now)
         {
-            if (!known) { Start(t, at); return; }
+            if (!known) { Start(t, at, now); return; }
             double dx = at.x - t.at.x, dz = at.z - t.at.z, moved = Math.Sqrt(dx * dx + dz * dz);
-            if (moved > most) Start(t, at); else Tell(t, at, moved, now);
+            if (moved > most) Start(t, at, now); else Tell(t, at, moved, now);
         }
 
-        void Start(Track t, StaticVoidMovementState at)
+        void Start(Track t, StaticVoidMovementState at, double now)
         {
             t.at = at;
             t.gait = Gait.None;
             t.perched = false;
+            t.stirred = now;
             Scrape(t);
+            feathers.Remove(t.who);
+            Fall(t, now);
         }
 
         void Tell(Track t, StaticVoidMovementState at, double moved, double now)
@@ -254,6 +301,7 @@ namespace StaticVoid
             else if (fell > 0 && (fell < SoftLanding || was.grip == StaticVoidWalk.Stepped)) Say(t, MovementEvent.Step, fell);
             else if (fell > 0) Once(t, MovementEvent.Land, ref t.landed, fell);
             Scrape(t);
+            Air(t, was, now);
             var run = StaticVoidMovementState.WallRun;
             // Whoever slides along the ground takes no steps.
             var gait = at.ride == StaticVoidMovementState.GroundSlide ? Gait.None : stood && stands ? Gait.Ground : was.ride == run && at.ride == run ? Gait.Wall
@@ -301,6 +349,31 @@ namespace StaticVoid
             else if (!slides.ContainsKey(t.who)) { slides.Add(t.who, t); Say(t, skids ? MovementEvent.Skid : MovementEvent.Slide, 0); }
         }
 
+        // The air past somebody. The same row again, as other people's changes send
+        // it, is no news.
+        void Air(Track t, StaticVoidMovementState was, double now)
+        {
+            if (t.at.x != was.x || t.at.z != was.z || t.at.y != was.y || t.at.vy != was.vy || t.at.feathered != was.feathered)
+            {
+                t.stirred = now;
+                // One moment without may be a correction; two are the key let go, or its time used up.
+                t.spared = t.at.feathered > was.feathered ? 0 : t.spared + 1;
+            }
+            // On somebody's head it stands, though it isn't told so: at that speed
+            // it may also be at the top of a jump.
+            if (!Airborne(t.at) || t.perched && t.at.vy == Held || t.spared > 1) feathers.Remove(t.who);
+            else if (t.at.feathered > was.feathered && !feathers.ContainsKey(t.who)) { feathers.Add(t.who, t); Say(t, MovementEvent.Feather, 0); }
+            Fall(t, now);
+        }
+
+        void Fall(Track t, double now)
+        {
+            if (!Airborne(t.at) || !(-t.at.vy >= fast)) falls.Remove(t.who);
+            else if (now - t.stirred <= Stalled && !falls.ContainsKey(t.who)) { falls.Add(t.who, t); Say(t, MovementEvent.Fall, -t.at.vy); }
+        }
+
+        static bool Airborne(StaticVoidMovementState at) => at.vy != 0 && !StaticVoidWalk.Clinging(at.grip);
+
         static bool Hangs(StaticVoidMovementState was, StaticVoidMovementState at) => StaticVoidWalk.Hanging(was.grip) && StaticVoidWalk.Hanging(at.grip);
 
         static bool Mantling(int grip) => grip >= 1 && grip <= 4;
@@ -321,9 +394,11 @@ namespace StaticVoid
     ///   {"format":1,"stride":0.8,"lengthen":0.25,"rung":0.6,"sounds":[
     ///     {"event":"land","from":0,"full":16,"soft":0.3,"clips":["MovementSounds/land"],"volume":0.8,"near":2,"far":24}]}
     /// event: a MovementEvent's kind; clips: Resources paths, taken in turn
-    /// (slide and skid: the first, looped; without a skid, slide is heard for both); from: only at this speed or faster, the
+    /// (slide, skid, feather and fall: the first, looped; without a skid, slide is heard for both); from: only at this speed or faster, the
     /// fastest that fits is taken; soft: the part of volume left at speed 0,
-    /// rising to all of it at full. stride, lengthen and rung are
+    /// rising to all of it at full. A fall is heard from its from on, at soft of
+    /// its volume there, and rises with the speed to all of it at full: the
+    /// game's speeds where falling starts to hurt and where it kills. stride, lengthen and rung are
     /// MovementEvents'. An event without a sound is silent.
     [Serializable]
     public sealed class MovementSoundTable
@@ -336,12 +411,24 @@ namespace StaticVoid
             public float from, full, soft = 1, volume = 1, near = 1, far = 20;
 
             public float Volume(double speed) => volume * (full > 0 && speed < full ? soft + (1 - soft) * (float)(speed / full) : 1);
+
+            /// The same for what goes on for as long as it is that fast: soft at from, all of it at full.
+            public float Swell(double speed) => volume * (full > from && speed < full ? soft + (1 - soft) * Math.Max(0, (float)((speed - from) / (full - from))) : 1);
         }
 
         public const int Format = 1;
         public int format;
         public float stride = .8f, lengthen = .25f, rung = .6f;
         public Sound[] sounds = Array.Empty<Sound>();
+
+        /// The slowest fall that has a sound (MovementEvents.fast).
+        public double Fast()
+        {
+            var fast = double.PositiveInfinity;
+            foreach (var s in sounds ?? Array.Empty<Sound>())
+                if (s != null && s.@event == MovementEvent.Fall && s.clips != null && s.clips.Length > 0 && s.from < fast) fast = s.from;
+            return fast;
+        }
 
         public Sound For(string kind, double speed)
         {

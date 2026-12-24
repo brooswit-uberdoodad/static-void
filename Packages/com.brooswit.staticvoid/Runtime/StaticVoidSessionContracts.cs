@@ -66,7 +66,8 @@ namespace StaticVoid
         /// each leap off one until it stands on stable ground. An older server
         /// sends none.
         public int ride, rideWall, leaps;
-        /// Ticks of feathering used (walk.ts feathered), told the same way.
+        /// Ticks of feathering used (walk.ts feathered), for everybody in the room
+        /// (feathers_in_my_room). An older server tells only this player's own.
         public int feathered;
         /// How fast this walker sprints, in millionths of its walking speed,
         /// and where to, in thousandths of a degree, while it builds up speed
@@ -97,6 +98,9 @@ namespace StaticVoid
         /// back to 0 on the ground.
         public int ride, leaps;
         public const int WallRun = 1, WallSlide = 2, GroundSlide = 3;
+        /// Ticks of feathering used since it last stood (walk.ts feathered): one
+        /// more for each tick of it, so it feathers while this goes up.
+        public int feathered;
     }
 
     /// One NPC in the room: placed in a structure by a world pack's spawn list,
@@ -125,7 +129,7 @@ namespace StaticVoid
         /// hold on to and what it does on a wall. An older server sends none.
         public double vy;
         public bool crouch;
-        public int grip, ride, rideWall, leaps;
+        public int grip, ride, rideWall, leaps, feathered;
     }
 
     [Serializable]

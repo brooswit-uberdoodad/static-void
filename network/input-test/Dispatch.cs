@@ -1175,11 +1175,13 @@ partial class Dispatch
         // Heard by whoever listens to it (StaticVoidMovementSounds): down once, at that speed.
         double told = -3, came = 0, landing = 0;
         int landings = 0;
-        Action<StaticVoidMovementState,double,bool> hears = (at, distance, fresh) => { if (told < 0 && at.vy == 0) { landings++; landing = told; } told = at.vy; };
+        int feathers = -1; var feathering = true;
+        Action<StaticVoidMovementState,double,bool> hears = (at, distance, fresh) => { if (told < 0 && at.vy == 0) { landings++; landing = told; } told = at.vy; feathers = at.feathered; };
         session.OwnMoved += hears;
-        for (int i = 0; i < 40 && body.vy != 0; i++) { came = body.vy; run(" down to the ground "+i,1,true,false); session.ApplyMotion(row(s,52)); Call("Follow"); }
+        for (int i = 0; i < 40 && body.vy != 0; i++) { came = body.vy; run(" down to the ground "+i,1,true,false); feathering &= feathers == body.feathered; session.ApplyMotion(row(s,52)); Call("Follow"); }
         session.OwnMoved -= hears;
         Check(uri+" gives it all back", body.y == 0 && body.vy == 0 && body.feathered == 0, both());
+        Check(uri+" tells how long it has feathered", feathering, both());
         Check(uri+" lands once, as fast as it came", landings == 1 && landing == came && came > -8, landings+" at "+landing+", not "+came);
         // With a wallrun: a quarter of it going up, and two times that run out apart.
         session.ApplyWallrun(new StaticVoidWallrunFrame { rows = new[] { new StaticVoidWallrunRule { seconds = .5f, damper = .5 } } });

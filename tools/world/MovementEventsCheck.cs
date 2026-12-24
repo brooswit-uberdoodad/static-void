@@ -71,7 +71,7 @@ static class MovementEventsCheck
     {
         var skill = new WalkWallrun { Ticks = 200, Damper = .2, Wall = (x, z) => z == -2 ? 80 : 0, LeapUp = 7.5, LeapOut = 6, LeapPush = 6, LeapGrace = 3 };
         var w = new StaticVoidBodies.Walker { z = -1.2, y = 40, vy = vy };
-        Func<Move> told = () => new Move { x = w.x, z = w.z, y = w.y, vy = w.vy, crouch = w.crouch, grip = w.grip, ride = W.RideState(w.ride), leaps = W.RideLeaps(w.ride) };
+        Func<Move> told = () => new Move { x = w.x, z = w.z, y = w.y, vy = w.vy, crouch = w.crouch, grip = w.grip, ride = W.RideState(w.ride), leaps = W.RideLeaps(w.ride), feathered = w.feathered };
         var path = new List<Move> { told() };
         foreach (var k in keys.SelectMany(k => k))
         {
@@ -88,7 +88,7 @@ static class MovementEventsCheck
         foreach (var k in keys.SelectMany(k => k))
         {
             W.Move(ref w.x, ref w.z, ref w.y, ref w.vy, ref w.crouch, ref w.grip, ref w.wallran, ref w.kick, ref w.ride, ref w.feathered, k.mx, k.mz, k.act, solid, columns, true, Sprint, null, null, 0);
-            path.Add(new Move { x = w.x, z = w.z, y = w.y, vy = w.vy, crouch = w.crouch, grip = w.grip, ride = W.RideState(w.ride), leaps = W.RideLeaps(w.ride) });
+            path.Add(new Move { x = w.x, z = w.z, y = w.y, vy = w.vy, crouch = w.crouch, grip = w.grip, ride = W.RideState(w.ride), leaps = W.RideLeaps(w.ride), feathered = w.feathered });
         }
         return path;
     }
@@ -104,7 +104,7 @@ static class MovementEventsCheck
                 W.Move(ref at.x, ref at.z, ref at.y, ref at.vy, ref at.crouch, ref at.grip, ref at.wallran, ref at.kick, ref at.ride, ref at.feathered, mx, mz, act, solid, columns, true, step, null, null, 0);
                 return at;
             });
-            path.Add(new Move { x = w.x, z = w.z, y = w.y, vy = w.vy, crouch = w.crouch, grip = w.grip, ride = W.RideState(w.ride), leaps = W.RideLeaps(w.ride) });
+            path.Add(new Move { x = w.x, z = w.z, y = w.y, vy = w.vy, crouch = w.crouch, grip = w.grip, ride = W.RideState(w.ride), leaps = W.RideLeaps(w.ride), feathered = w.feathered });
         }
         return path;
     }
@@ -112,11 +112,11 @@ static class MovementEventsCheck
 
     static StaticVoidMotionState Row(string who, Move m, uint jump = 0)
     {
-        return new StaticVoidMotionState { identity = who, roomId = "a", x = m.x, z = m.z, y = m.y, vy = m.vy, crouch = m.crouch, grip = m.grip, ride = m.ride, leaps = m.leaps, jump = jump };
+        return new StaticVoidMotionState { identity = who, roomId = "a", x = m.x, z = m.z, y = m.y, vy = m.vy, crouch = m.crouch, grip = m.grip, ride = m.ride, leaps = m.leaps, feathered = m.feathered, jump = jump };
     }
     static StaticVoidNpcState Npc(string key, Move m, uint health = 5)
     {
-        return new StaticVoidNpcState { key = key, roomId = "a", walks = true, health = health, px = m.x, pz = m.z, y = m.y, vy = m.vy, crouch = m.crouch, grip = m.grip, ride = m.ride, leaps = m.leaps };
+        return new StaticVoidNpcState { key = key, roomId = "a", walks = true, health = health, px = m.x, pz = m.z, y = m.y, vy = m.vy, crouch = m.crouch, grip = m.grip, ride = m.ride, leaps = m.leaps, feathered = m.feathered };
     }
     static void Players(params StaticVoidMotionState[] rows) { events.Players(new StaticVoidMotionFrame { roomId = "a", rows = rows }, "me", now); }
     static void Npcs(params StaticVoidNpcState[] rows) { events.Npcs(new StaticVoidNpcFrame { roomId = "a", rows = rows }, now); }
@@ -162,6 +162,141 @@ static class MovementEventsCheck
         AsMe(path); Hears(expected, what + ", me");
         AsPlayer(path); Hears(expected, what + ", another player");
         AsNpc(path); Hears(expected, what + ", an NPC");
+    }
+
+    // A fall of real ticks with Space held (feathering, seconds of it) and let go.
+    static List<Move> Dropped(Move from, int feather, params IEnumerable<Keys>[] keys)
+    {
+        var w = new StaticVoidBodies.Walker { x = from.x, z = from.z, y = from.y, vy = from.vy };
+        var path = new List<Move> { from };
+        foreach (var k in keys.SelectMany(k => k))
+        {
+            W.Move(ref w.x, ref w.z, ref w.y, ref w.vy, ref w.crouch, ref w.grip, ref w.wallran, ref w.kick, ref w.ride, ref w.feathered, k.mx, k.mz, k.act, solid, columns, true, Sprint, null, null, feather);
+            path.Add(new Move { x = w.x, z = w.z, y = w.y, vy = w.vy, crouch = w.crouch, grip = w.grip, ride = W.RideState(w.ride), leaps = W.RideLeaps(w.ride), feathered = w.feathered });
+        }
+        return path;
+    }
+
+    // What goes on while the way is told as each of the three: at each moment
+    // whether it feathers, whether it falls fast, and at what speed.
+    struct Air { public bool feathers, falls; public double speed; public Move at; }
+    const double Hurts = 10;
+    static List<Air> Rushes(List<Move> path, string how)
+    {
+        Start();
+        events.fast = Hurts;
+        var who = how == "npc" ? "npc:n" : how == "me" ? "player:me" : "player:other";
+        var air = new List<Air>();
+        for (int i = 0; i < path.Count; i += how == "npc" && i > 0 ? 2 : 1)
+        {
+            if (how == "npc" && i == 1) i = 2;
+            if (i >= path.Count) break;
+            now += how == "npc" ? 2 * Tick : Tick;
+            for (int twice = 0; twice < 2; twice++)
+                if (how == "me") events.Own("me", path[i], i > 0 && twice == 0 ? Between(path[i - 1], path[i]) : 0, i == 0, now);
+                else if (how == "npc") Npcs(Npc("n", path[i]));
+                else Players(Row("other", path[i]));
+            Move at, down;
+            bool feathers = events.Feathering(who, now, out at), falls = events.Falling(who, now, out down);
+            air.Add(new Air { feathers = feathers, falls = falls, speed = -down.vy, at = path[i] });
+        }
+        return air;
+    }
+
+    static void AirRushing()
+    {
+        // As PN's fall rule has it: from 10 on it hurts, and at 20 it takes all there is.
+        var wind = new MovementSoundTable.Sound { @event = "fall", clips = new[] { "wind" }, from = 10, full = 20, soft = .2f, volume = .5f };
+        var game = new MovementSoundTable { sounds = new[] { wind, new MovementSoundTable.Sound { @event = "fall", from = 4 } } };
+        Expect(game.Fast() == 10 && double.IsPositiveInfinity(new MovementSoundTable().Fast()), "a fall is fast from where the game has a sound for it");
+        Expect(Math.Abs(wind.Swell(10) - .1) < 1e-6 && Math.Abs(wind.Swell(15) - .3) < 1e-6 && Math.Abs(wind.Swell(20) - .5) < 1e-6 && Math.Abs(wind.Swell(25) - .5) < 1e-6, "as loud as it would hurt");
+        for (double v = 10; v < 20; v += .1)
+        {
+            double more = wind.Swell(v + .1) - wind.Swell(v);
+            Expect(more > 0 && more < .005, "and evenly, with no jump in it, at " + v + ": " + more);
+        }
+
+        var tall = new Move { y = 14, vy = -1 };
+        var letGo = Hold(2, 0, 0, 0);
+        foreach (var how in new[] { "me", "player", "npc" })
+        {
+            // Down a tower with nothing held: only the fast part of it, until it lands.
+            columns = (x, z) => null;
+            var air = Rushes(Dropped(tall, 0, letGo), how);
+            Hears("fall land", "a long fall, " + how);
+            Expect(air.All(a => a.falls == (-a.at.vy >= Hurts) && !a.feathers && (!a.falls || a.speed == -a.at.vy)), "it rushes exactly while it is that fast, " + how);
+            Expect(air.Count(a => a.falls) > 4 && !air.Last().falls && air.Last().at.y == 0, "and not once it is down, " + how);
+            var louder = air.Where(a => a.falls).Select(a => wind.Swell(a.speed)).ToList();
+            Expect(louder.Zip(louder.Skip(1), (a, b) => b > a || a == .5f).All(b => b), "louder all the way, " + how);
+            Rushes(Path(new Move(), Hold(Tick, 0, 0, W.Jump), Hold(1, 0, 0, 0)), how);
+            Hears("jump land", "and none of it in a jump, " + how);
+
+            // Feathering: from the first tick of it until the key is let go, and again.
+            var float1 = Dropped(new Move { y = 14, vy = 3 }, 40, Hold(.8, 0, 0, W.Hold), Hold(.4, 0, 0, 0), Hold(.6, 0, 0, W.Hold), letGo);
+            air = Rushes(float1, how);
+            Hears("feather fall feather land", "feathering twice on the way down, " + how);
+            int step = how == "npc" ? 2 : 1, first = air.FindIndex(a => a.feathers);
+            Expect(first == 1, "it is heard at once, " + how + ": " + first);
+            int let = 1 + 16 / step, again = 1 + 24 / step;
+            Expect(air.Skip(1).Take(let - 1).All(a => a.feathers) && !air[let + 1].feathers && !air[again - 1].feathers && air[again].feathers, "while Space does something, " + how);
+            Expect(!air.Last().feathers && !air.Last().falls, "and not on the ground, " + how);
+            // Its time used up, the key held down does nothing more.
+            air = Rushes(Dropped(new Move { y = 14, vy = 3 }, 10, Hold(3, 0, 0, W.Hold)), how);
+            Expect(air.FindLastIndex(a => a.feathers) * step <= 14 && air.Count(a => a.feathers) * step >= 10, "until its time is used up, " + how);
+            // Held all the way down.
+            air = Rushes(Dropped(new Move { y = 3, vy = -1 }, 60, Hold(3, 0, 0, W.Hold)), how);
+            int down = air.FindIndex(a => a.at.vy == 0 && a.at.y == 0);
+            Expect(down > 0 && air[down - 1].feathers && !air[down].feathers, "gone as it lands, " + how);
+            // Fast and feathering: both.
+            air = Rushes(Dropped(new Move { y = 30, vy = -12 }, 60, Hold(.5, 0, 0, W.Hold)), how);
+            Expect(air.Skip(1).All(a => a.feathers && a.falls), "a fast fall feathered is both, " + how);
+
+            // Into a hang: neither from then on.
+            columns = (x, z) => x >= 1 ? Column(new WalkSpan { Lo = 0, Hi = 4 }) : Column();
+            foreach (int held in new[] { 0, W.Hold })
+            {
+                var caught = new Move { x = -.6, y = held == 0 ? 6.5 : 6, vy = -11 };
+                var path = Dropped(caught, 60, Hold(1, Forward, 0, held));
+                int hung = path.FindIndex(m => W.Clinging(m.grip));
+                if (hung < 0) { Expect(false, "it takes hold on the way down, held " + held); continue; }
+                air = Rushes(path.Take(hung + 4).ToList(), how);
+                Expect(air.Any(a => a.falls) && air.Any(a => a.feathers) == (held != 0), "it was rushing, " + how + " " + held);
+                Expect(air.All(a => !W.Clinging(a.at.grip) || !a.falls && !a.feathers), "hands on something end it, " + how + " " + held);
+            }
+            columns = (x, z) => null;
+
+            // Everybody at the same speed is as loud.
+            var loud = Rushes(Dropped(tall, 0, letGo), how).Where(a => a.falls && a.speed == 15).Select(a => wind.Swell(a.speed)).Distinct().ToList();
+            Expect(loud.All(l => Math.Abs(l - .3) < 1e-6), "the same loudness, " + how);
+        }
+
+        Move at;
+        // Rows that stop coming: a stalled connection leaves nobody roaring in mid-air.
+        Start(); events.fast = Hurts;
+        var stuck = new Move { y = 9, vy = -15, feathered = 3 };
+        Players(Row("o", new Move { y = 9.7, vy = -14.5, feathered = 2 })); Players(Row("o", stuck));
+        Expect(events.Falling("player:o", now, out at) && at.vy == -15 && events.Feathering("player:o", now, out at), "both going on");
+        for (int i = 0; i < 9; i++) { now += Tick; Players(Row("o", stuck)); }
+        Expect(!events.Falling("player:o", now, out at) && !events.Feathering("player:o", now, out at), "until it hangs still");
+        heard.Clear(); Players(Row("o", stuck)); Hears("", "and it stays so");
+        stuck.y -= .8; stuck.vy = -16; stuck.feathered++; Players(Row("o", stuck));
+        Hears("feather fall", "until it goes on");
+        // Somebody else's row, or a correction, doesn't cut it.
+        stuck.y -= .8; Players(Row("o", stuck));
+        Expect(events.Feathering("player:o", now, out at), "one row without is no end");
+        stuck.y -= .8; Players(Row("o", stuck));
+        Expect(!events.Feathering("player:o", now, out at) && events.Falling("player:o", now, out at), "two are");
+        // Put elsewhere, dead, gone, or another room.
+        Players(Row("o", new Move { x = 30 }, 1));
+        Expect(!events.Falling("player:o", now, out at), "a respawn ends it");
+        Npcs(Npc("n", stuck)); Expect(events.Falling("npc:n", now, out at), "whoever is there already is heard falling");
+        Npcs(Npc("n", stuck, 0)); Expect(!events.Falling("npc:n", now, out at), "the dead aren't");
+        Players(Row("o", stuck, 2)); Players(); Expect(!events.Falling("player:o", now, out at) && events.Remembered == 0, "nor whoever left");
+        Players(Row("o", stuck, 2)); events.Clear(); Expect(!events.Falling("player:o", now, out at) && events.Remembered == 0, "nor anybody once the room is gone");
+        events.Creature("a", true, stuck, now); Expect(events.Falling("creature", now, out at), "the creature falls like anybody");
+        events.Creature("a", false, stuck, now); Expect(!events.Falling("creature", now, out at), "until it is dead");
+        // A game without the sound is never told.
+        Start(); Players(Row("o", new Move { y = 9, vy = -19 })); Players(Row("o", new Move { y = 8, vy = -20 })); Hears("", "no fast falls unless the game has them");
     }
 
     static WalkColumn Column(params WalkSpan[] spans) { return new WalkColumn { Base = 0, Spans = spans }; }
@@ -232,6 +367,8 @@ static class MovementEventsCheck
             way(feathered);
             Expect(heard[1].speed == came && came != 5.5 && heard[1].y == 0, "it lands at the speed it came down: " + heard[1].speed + ", not " + came);
         }
+
+        AirRushing();
 
         // Down from a height: a landing by how far it fell. (Walking stops at an edge.)
         columns = (x, z) => x < 1 ? Column(new WalkSpan { Lo = 0, Hi = 10 }) : Column();
