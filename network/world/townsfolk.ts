@@ -630,10 +630,13 @@ export function townsfolk(h: Hooks) {
     return true;
   }
   /** Where jobs that take a kit are learnt in one building: for each kind of place there how many, and the set each job
-   * there is made (its first: the others are as good, if there is one, and nothing is made or kept for them). */
+   * there is made (its first: the others are as good, if there is one, and nothing is made or kept for them). Of a master's there is one,
+   * however many places could be theirs: a building has no more than one of each. */
   function offersAt(ctx: Context, town: Town, w: Work): Offer[] {
     const here = defOf(town).units.filter(u => u.kit && learntAt(u, w)), places = here.length ? laidOut(ctx, w.key).stations : [];
-    return [...new Set(places.map(s => s.name))].map(kind => ({points: places.filter(s => s.name === kind).length, sets: here.filter(u => u.station?.includes(kind)).map(u => u.kit![0])}));
+    const at = (kind: string) => here.filter(u => !u.master && u.station?.includes(kind)).map(u => u.kit![0]);
+    return [...[...new Set(places.map(s => s.name))].map(kind => ({points: places.filter(s => s.name === kind).length, sets: at(kind)})),
+      ...here.filter(u => u.master && places.some(s => u.station?.includes(s.name))).map(u => ({points: 1, sets: [u.kit![0]]}))];
   }
   /** What a building has to have on its own shelf, of each item, for everybody who could take up a job in it at once (goods.ts). */
   const floorIn = (ctx: Context, town: Town, w: Work): Count => inUse(w) ? floorOf(offersAt(ctx, town, w)) : {};
@@ -1052,8 +1055,8 @@ export function townsfolk(h: Hooks) {
     const works = worksOf(ctx, town);
     return defOf(town).units.some(u => inArms(u.role) && u.at !== towns!.hall && has(works, u.at));
   };
-  /** What the dearest of those in arms costs. */
-  const dearest = (town: Town): Stock => greatest(...defOf(town).units.filter(u => inArms(u.role)).map(u => u.cost));
+  /** What the dearest of those in arms costs, but for the masters: there is one of each, and never a whole raid of them. */
+  const dearest = (town: Town): Stock => greatest(...defOf(town).units.filter(u => inArms(u.role) && !u.master).map(u => u.cost));
   /** Whether what is put by pays for something and still for the dearest of those in arms, if there is room for one. With
    * townsfolk only what it is made of counts: a town without metal is no nearer to a soldier for learning nothing. */
   const affords = (town: Town, war: Stock, cost: Price, room: boolean) => {
@@ -1061,12 +1064,13 @@ export function townsfolk(h: Hooks) {
     return covers(war, cost, towns!.folk ? Object.fromEntries(parts(cost).map(([what]) => [what, next[what] ?? 0])) : next);
   };
   /** The most a town puts by for soldiers: what the dearest raid would cost it,
-   * or one of them and the dearest thing its smiths make or it could learn, if that is more. */
+   * or one of them and the dearest thing its smiths make or it could learn, or its dearest master, if that is more. */
   const chest = (ctx: Context, town: Town): Stock => {
     if (!garrisoned(ctx, town)) return stock();
     const works = worksOf(ctx, town), pieces: {cost: Price}[] = works.flatMap(w => inUse(w) ? towns!.buildings[w.name]?.forges ?? [] : []);
     for (const s of defOf(town).studies ?? []) if (!ctx.db.training.key.find(studyKey(town, s)) && works.some(w => w.name === s.at && inUse(w))) pieces.push(s);
     for (const u of defOf(town).units) { const ride = built(u); if (ride && works.some(w => w.name === u.at && inUse(w))) pieces.push(ride); }
+    for (const u of defOf(town).units) if (u.master && inArms(u.role) && works.some(w => w.name === u.at && inUse(w))) pieces.push(u);
     const each = dearest(town), piece = greatest(...pieces.map(p => p.cost)), most = stock();
     for (const what of RESOURCES) most[what] = Math.max(towns!.raid.size * each[what], piece[what] && piece[what] + each[what]);
     return most;
@@ -2602,7 +2606,10 @@ export function townsfolk(h: Hooks) {
       for (const i of ctx.db.item.iter()) { const on = i.owner === store ? held : aside.has(i.owner) ? put : undefined; if (on) on.set(i.slot + ' ' + i.def, (on.get(i.slot + ' ' + i.def) ?? 0) + 1); }
       const shelves = works.flatMap(w => Object.entries(floorIn(ctx, town, w)).map(([item, floor]) => ({item, floor, held: held.get(w.key + ' ' + item) ?? 0, aside: put.get(w.key + ' ' + item) ?? 0})));
       const first = (item: string) => { const n = units.findIndex(u => u.kit && Object.values(u.kit[0]).includes(item)); return n < 0 ? units.length : n; };
-      const lacks = lacksOf(shelves, making, first), low = lacks.find(l => l.low && forItem(recipes, l.item));
+      // What only a master has is for one of their trade to go on to: with nobody in it yet, everybody else's comes first.
+      const jobs = new Set(t.folk.filter(f => f.town === town.key).map(f => f.unit));
+      const comes = (item: string) => units.some(u => u.kit && Object.values(u.kit[0]).includes(item) && (!u.master || jobs.has(u.master)));
+      const lacks = lacksOf(shelves, making, first, comes), low = lacks.find(l => l.low && forItem(recipes, l.item));
       const ahead = 2 * towns!.load;
       made = {lacks, wants: plus(takes(lacks, recipes, coming, ahead), owes), first: plus(takes(lacks.filter(l => l.low), recipes, coming, ahead), owes), next: low && forItem(recipes, low.item)!.from};
     }

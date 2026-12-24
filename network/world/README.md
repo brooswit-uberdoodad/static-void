@@ -2872,6 +2872,9 @@ role and `at`, taken `from` that very unit:
   has had the job longest of those who are free goes and learns it, at a station of the kind `master`.
   That place is theirs from then on, also while they are out on a raid, so a building needs one for
   each of the jobs it has a master of. When they die it is open again, and the next one goes.
+- A building keeps one set for each master it can have, not one for each place that could be theirs. What nobody but a
+  master wears is made once somebody is in their trade; until then everybody else's gear comes first. And a town
+  puts by for one master at a time, not for a whole raid of them, so a dear one doesn't keep it poor.
 - They keep their trade, and wear and drop the `kit` like anybody's gear. The unit's own `health` and `kit`
   are what makes them stronger.
 - They stand and fight. A master among the workers goes for a foe the others run from, though not for
