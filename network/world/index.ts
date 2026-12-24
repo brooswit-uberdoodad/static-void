@@ -780,6 +780,12 @@ const career = table({name:'career', public:false}, {key:t.string().primaryKey()
 const home = table({name:'home', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), town:t.string(), work:t.string(), n:t.u32()
 });
+// Who bought a building of a town to live in, by the building's key: a character's key, a player's or somebody's of a town. The town
+// has no beds in it from then on, and what is in it is theirs (residence.ts). No row: nobody has, and it is the town's to house
+// people in. It goes with the town, and with an owner who is gone for good; a player who has left the room is not. Nothing writes one yet.
+const homeOwner = table({name:'home_owner', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), town:t.string(), owner:t.string()
+});
 // What a town has of one resource in one building other than its hall, by the building's key and the resource, and how much of it
 // is put by for those in arms. What is in its hall is what the town's own row and town_stock say, so a world from before buildings
 // had any of their own has it all there. A town has all of these together, and that is counted (stores.ts), never kept: there is
@@ -958,7 +964,7 @@ const thrownItem = table({name:'thrown_item', public:false}, {id:t.u64().primary
 const lastUse = table({name:'last_use', public:false}, {identity:t.identity().primaryKey(), at:t.u64(), sequence:t.u32(), answer:t.string()});
 // One clock while there is any condition, veil, trap, field or conjured block (effectTurn).
 const effectClock = table({name:'effect_clock', public:false}, {scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt()});
-const db = schema({stack,dealing,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,roomNatural,motion,pace,item,issued,stance,npc,projectile,flight,course,barrage,conjured,likeness,lured,called,calledPast,calledShot,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,blow,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,townScuff,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,townSpare,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum,gear,gearClock,casting,used,spark,trap,condition,usableCharge,wornSince,wornWays,stood,runUp,heading,lastUse,effectClock,waiting,coat,coatedShot,trail,sparkUser,field,volley,thrownItem,home,workStock});
+const db = schema({stack,dealing,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,roomNatural,motion,pace,item,issued,stance,npc,projectile,flight,course,barrage,conjured,likeness,lured,called,calledPast,calledShot,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,blow,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,townScuff,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,townSpare,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum,gear,gearClock,casting,used,spark,trap,condition,usableCharge,wornSince,wornWays,stood,runUp,heading,lastUse,effectClock,waiting,coat,coatedShot,trail,sparkUser,field,volley,thrownItem,home,homeOwner,workStock});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.
@@ -1519,6 +1525,7 @@ function dropNpc(ctx:Context, key:string) {
   letGo(ctx, npcKey(key));
   ctx.db.npc.key.delete(key);
   ctx.db.home.key.delete(key); // also of one with no body left
+  if (Number(ctx.db.homeOwner.count())) for (const r of [...ctx.db.homeOwner.iter()]) if (r.owner===npcKey(key)) ctx.db.homeOwner.key.delete(r.key);
   calm(ctx, npcKey(key));
   ctx.db.likeness.key.delete(key); ctx.db.lured.key.delete(key); summoned.over(ctx, key);
   const body = ctx.db.npcBody.key.find(key);
@@ -1731,7 +1738,7 @@ function clearPlaytest(ctx:Context) {
   for (const name of ['casting', 'used', 'trap', 'waiting', 'field', 'barrage', 'conjured', 'likeness', 'lured', 'called', 'calledPast', 'riding', 'aiming', 'loading', 'gear', 'gearClock', 'ridable', 'chunk', 'lastTile', 'entity', 'entityBody', 'entityClock', 'reaction', 'room', 'roomSeed', 'roomNatural', 'issued', 'stack', 'stance',
     'npcBody', 'allegiance', 'campUnit', 'strike', 'blow', 'attack', 'attackClock', 'hitState', 'hitForce', 'vista', 'farLand', 'farClock',
     'farNext', 'folk', 'route', 'watched', 'burden', 'hiring', 'station', 'minding', 'posted', 'playtestClock', 'sprint', 'wallrun', 'walljump', 'wallride', 'feather', 'rush', 'momentum', 'toppled',
-    'dealing', 'craft', 'facility', 'career', 'townNeed', 'townSpare', 'home', 'workStock'] as const) {
+    'dealing', 'craft', 'facility', 'career', 'townNeed', 'townSpare', 'home', 'homeOwner', 'workStock'] as const) {
     const rows = ctx.db[name] as unknown as {iter():Iterable<{roomId:string}>, delete(row:{roomId:string}):boolean};
     for (const row of [...rows.iter()]) if (ofPlaytest(row.roomId)) rows.delete(row);
   }

@@ -3161,6 +3161,7 @@ payment and a field to what has grown, and sees that only soldiers raid.
 empty hall out of a full farm, and out of both in ruins, with every bit on the books at every tick.
 `towns-beds.test.cjs` sees that the bed a person has (`home`) goes with them, and that beds and what is
 in each building (`work_stock`) go with their town, by the town each row names.
+`towns-owners.test.cjs` gives an empty house to a player and to somebody of a town, and sees whose it stays and who lives in it.
 `towns-meals.test.cjs` empties a town with bare fields: it raises as many as it had laid by food for.
 `towns-beset.test.cjs` puts raiders at the doors of an empty one: it spends nothing and nobody comes
 out until they are gone, and then it is worked again, also with not a coin left.
@@ -3207,6 +3208,13 @@ are the free cell beside it, where somebody gets in, and not the bed itself.
 - **Saved towns** keep everybody. Buildings that stand get the places as they get those for work, one building a turn, and no
   block changes. A room that has no free cell for one goes without, so an old building may have fewer than a new one. With
   more people than beds, nobody leaves, and nobody new comes until there is room.
+- **A home is private.** Its beds and what is in it are for those who have a bed there, unless somebody bought it: then they are the
+  buyer's alone. `residence.ts` is that rule, one for every character by their key, a player or somebody of a town, and
+  `people.residence` tells it whose a building is. Whoever only works for the town or fetches for it is never let in.
+- **A home somebody bought** has a row in the private table `home_owner`: the building, its town, and the character. The town has
+  no beds there from then on, so it houses nobody in it and raises nobody for it. It stays theirs while they are away and through a new
+  build, and goes back to the town with an owner who is gone for good. Only one that is nobody's and that nobody has a
+  bed in may be given over (`vacant`), so nobody loses theirs. Nothing sells one yet, and older rooms have no such row.
 
 `towns-housed.test.cjs` looks at every bed on every tick: through every job up to guard, with a house razed and mended and a
 floor gone from under one, in a town saved with more people than there are beds now, and in new ones, on built and on natural
