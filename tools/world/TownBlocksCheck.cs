@@ -95,6 +95,17 @@ static class TownBlocksCheck
             lands++;
         }
         Need(lands == 3 && laid > 300 && bare > 20, lands + " lands, " + laid + " cells laid, " + bare + " bare");
+        // Paint-only state: three records, one real footing, never an extra slab.
+        var paint = new TownBlocks((id,x,y,z,turns)=> new WalkSpan { Lo = id==1 ? y : y-.25, Hi = id==1 ? y+1 : y }, paintOf: id=>id==890?1:0);
+        var marks = new StaticVoidWork { key="road",town="alpha",name="road",index=1128, full="353", blocks=new [] {890,0,5,0,0, 1,1,4,0,0, 890,1,5,0,0} };
+        Action<string,bool> frame = (state,add) => paint.Apply(new StaticVoidTownsFrame {keys=new[]{"road"}, add=add?new[]{marks}:new StaticVoidWork[0], masonry=new[]{new StaticVoidMasonry{work="road",section=0,state=state}}},new List<TownBlocks.Work>(),new List<TownBlocks.Work>(),new List<TownBlocks.Change>());
+        frame("000",true);
+        Need(paint.PaintAt(0,0)==null && paint.Raised(0,0,5.17f)==null && paint.Spans(0,0).Count==0,"unpaid paint preserves natural ground");
+        frame("353",false);
+        Need(paint.PaintAt(0,0)?.Paint==1 && paint.Raised(0,0,5.17f)==null && paint.Spans(0,0).Count==0,"paid paint preserves natural ground");
+        Need(paint.PaintAt(1,0)?.Paint==1 && paint.Raised(1,0,4.4f)==4 && paint.Spans(1,0).Count==1,"actual footing remains; no paint slab");
+        frame("050",false);
+        Need(paint.PaintAt(0,0)==null && paint.Spans(0,0).Count==0 && paint.Spans(1,0).Count==1,"removal clears paint, not the physical footing");
         Console.WriteLine("PASS town blocks: " + spans + " spans over " + cells + " cells as the server has them, a two-block breach included; ground under " + laid + " cells of outposts, their roads and paths");
         return 0;
     }
