@@ -28,14 +28,24 @@ export const CONDITIONS:Readonly<Record<string, Condition>> = {
   marked:    {bad:true, left:1},         // can't hide; the next hit on it does MARKED more harm
   silenced:  {bad:true, rests:6},        // no quick items, and no staff or wand (items.ts magic)
   slowed:    {bad:true},                 // walks at SLOWED of its speed, and can't sprint (walk.ts laden)
+  bleeding:  {bad:true},                 // takes 1 harm for every BLEEDS cells it walks
+  exposed:   {bad:true},                 // no ward and no shell takes anything for it
+  dulled:    {bad:true, left:1},         // its next hit does no harm
+  clumsy:    {bad:true},                 // winds up and recovers CLUMSY times as long
+  dazed:     {bad:true},                 // sees nobody further than DAZED cells off
+  cowed:     {bad:true, rests:6},        // can't strike or shoot whoever did this to it
+  charged:   {bad:true},                 // each hit on it does 1 harm to the nearest of its friends within CHARGED cells
   regrowing: {bad:false, steady:{every:4, mend:1}, fragile:true},
   shelled:   {bad:false, left:2},        // takes the next 2 harm meant for it
   steadfast: {bad:false},                // isn't thrown, dragged or knocked down
   unburnt:   {bad:false},                // steady harm does nothing to it
   keen:      {bad:false, left:1},        // its next hit does KEEN more harm
   forceful:  {bad:false},                // its hits have FORCEFUL more Impact
+  hushed:    {bad:false},                // an AI notices it from no further than HUSHED cells, and clients play none of its own sounds (Conditions.Hushed)
 };
-export const BRITTLE = 2, MARKED = 1, KEEN = 1, FORCEFUL = 1;
+export const BRITTLE = 2, MARKED = 1, KEEN = 1, FORCEFUL = 1, BLEEDS = 8, CLUMSY = 1.5, DAZED = 4, CHARGED = 3;
+// Half of how far off anybody is noticed (townsfolk.ts SIGHT).
+export const HUSHED = 7;
 // StaticVoidWalk.Slowed is the same for a player's own client.
 export const SLOWED = 0.5;
 
@@ -58,6 +68,20 @@ export interface Hands<B> {
   breach(at:Vec, n:number, radius:number):void;
   /** Everybody that it reaches (who) within radius of there with no wall between. */
   near(at:Vec, radius:number, who:Who):B[];
+  /** Whoever uses it, the first time this is asked for one use; undefined after that, or when they are gone. */
+  user():B | undefined;
+  /** What is inside of that part (after, fell) waits for it. */
+  later(b:B, part:Part, from:Vec, who:Who):void;
+  /** One good condition of it is the user's now. */
+  steal(b:B):void;
+  /** The user's bad conditions are its own now. */
+  hand(b:B):void;
+  /** Its bad conditions are on every foe within radius of it too. */
+  spread(b:B, radius:number):void;
+  /** Dragged so many cells toward there. */
+  pull(b:B, cells:number, to:Vec):void;
+  /** Thrown up at so many cells a second. */
+  lift(b:B, speed:number):void;
   /** Where it is, a little off its floor; undefined once it is gone. */
   where(b:B):Vec | undefined;
 }
@@ -68,8 +92,8 @@ export const onBodies = (does:readonly Part[]) => does.some(p => !placed(p));
 
 /** Whom a part, and what is inside of it, is for: whom it names, or else whom what it is
  * inside of is for. The other one in an artifact's event has foes round them, whoever it
- * is. What a game may have (usables.ts) and what is done go by this one rule. */
-export const within = (p:Part, who:Who):Who => p.do === 'other' ? 'foes' : p.who ?? who;
+ * is, and so has the user. What a game may have (usables.ts) and what is done go by this one rule. */
+export const within = (p:Part, who:Who):Who => p.do === 'other' || p.do === 'user' ? 'foes' : p.who ?? who;
 
 /** Everything a list does to one body, in order. from: where it came from, which is
  * the way a hit throws. who: whom what is inside of it is for (within).
@@ -87,6 +111,13 @@ export function reach<B>(hands:Hands<B>, does:readonly Part[], b:B, from:Vec, wh
     else if (p.do === 'has') hands.put(b, p.is!, p.seconds!);
     else if (p.do === 'cleanse' || p.do === 'strip') hands.end(b, p.do === 'cleanse');
     else if (p.do === 'veil') hands.veil(b, p);
+    else if (p.do === 'after' || p.do === 'fell') hands.later(b, p, from, within(p, who));
+    else if (p.do === 'steal') hands.steal(b);
+    else if (p.do === 'hand') hands.hand(b);
+    else if (p.do === 'spread') hands.spread(b, p.radius!);
+    else if (p.do === 'pull') hands.pull(b, p.n!, from);
+    else if (p.do === 'lift') hands.lift(b, p.n!);
+    else if (p.do === 'user') { const user = hands.user(); if (user !== undefined) wholly(hands, p.then!, user, from, within(p, who)); }
     else if (p.do === 'other' && other !== undefined) wholly(hands, p.then!, other, hands.where(b) ?? from, within(p, who));
     else if (p.do === 'when' && hands.is(b, p.if!)) {
       if (p.ends) hands.uses(b, p.if as string);

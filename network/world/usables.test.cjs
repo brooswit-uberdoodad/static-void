@@ -19,6 +19,9 @@
 //   8. zones, halos, veils, far eyes and traps that stay do what they do for as long as
 //      they last, a slowed character walks at half speed, player and NPC alike, and what
 //      an artifact gives for as long as it is worn goes with it;
+//      (8c, 8d) what comes later, takes, gives, pulls or throws up, an oil on a blade or a
+//      bow for its next hits, that very one's whatever is in hand once a hit lands, and what
+//      each condition does, to a player and an NPC alike;
 //   9. an NPC's AI uses what it was sent out with, and doesn't leave it behind; it walks
 //      round a foe's trap that it sees, but not with a foe near;
 //  10. what a game may not have is refused, and a game without any is as before.
@@ -59,13 +62,26 @@ const nested=[
   {id:'spite_dew',kind:'scroll',...helps,form:{kind:'bolt',who:'foes',speed:20,range:12},does:[{...low,then:[{do:'zone',radius:2,seconds:3,every:1,who:'friends',then:[mend(1)]}]}]},
   {id:'spite_ring',kind:'artifact',slots:['ringLeft','ringRight'],on:'struck',cooldown:5,does:[{do:'other',then:[round(harm),round(mend(1),'friends')]}]}]
 list.push(...nested)
+// What the later words do, for a foe unless it says (8c, 8d).
+const cast={kind:'scroll',...helps,form:{kind:'bolt',who:'foes',speed:20,range:12}}, words=[
+  {id:'hand_spark',kind:'scroll',...helps,form:{kind:'touch',who:'foes',reach:2},does:[{do:'harm',n:2}]},
+  {id:'hand_balm',kind:'scroll',...helps,form:{kind:'touch',who:'friends',reach:2},does:[{do:'mend',n:3}]},
+  {id:'flame_fan',kind:'scroll',...helps,form:{kind:'cone',who:'foes',reach:5,arc:60},does:[{do:'harm',n:1}]},
+  {id:'tar_oil',kind:'potion',...helps,form:{kind:'coat',who:'foes',hits:2},does:[{do:'has',is:'slowed',seconds:2}]},
+  {id:'leech_flask',kind:'throwable',...helps,form:{kind:'lob',who:'foes',speed:12,range:12,gravity:12},does:[{do:'burst',radius:2,then:[{do:'harm',n:1},{do:'user',then:[{do:'mend',n:2}]}]}]},
+  {id:'leech_dart',...cast,does:[{do:'harm',n:1},{do:'user',then:[{do:'mend',n:2}]}]},
+  {id:'slow_dart',...cast,does:[{do:'after',seconds:1,then:[{do:'harm',n:2}]}]},
+  {id:'death_mark',...cast,does:[{do:'fell',seconds:20,then:[{do:'burst',radius:2,then:[{do:'harm',n:1}]},{do:'user',then:[{do:'mend',n:3}]}]}]},
+  {id:'thief_dart',...cast,does:[{do:'steal'}]},{id:'gift_dart',...cast,does:[{do:'hand'}]},{id:'plague_dart',...cast,does:[{do:'spread',radius:3}]},
+  {id:'hook_dart',...cast,does:[{do:'pull',n:3}]},{id:'toss_dart',...cast,does:[{do:'lift',n:8}]}]
+list.push(...words)
 let fixture=fs.readFileSync(path.join(world,'fixtures/block-rules.ts'),'utf8')
 const edit=(from,to)=>{ assert.ok(fixture.includes(from),from); fixture=fixture.replace(from,to) }
 edit("['head', 'chest', 'hands', 'feet', 'ammo']","['head', 'chest', 'hands', 'feet', 'amulet', 'ringLeft', 'ringRight', 'ammo']")
-edit("  bow: {hand:'two', equipment:'bow'},","  bow: {hand:'two', equipment:'bow'},\n  staff: {hand:'two', equipment:'bow', magic:true},\n  glaive: {hand:'two', equipment:'bow', drawMicros:200_000n, stowMicros:600_000n},")
-edit("pierce?:number, cleave?:number}>","pierce?:number, cleave?:number, magic?:boolean, drawMicros?:bigint, stowMicros?:bigint}>")
+edit("  bow: {hand:'two', equipment:'bow'},","  bow: {hand:'two', equipment:'bow'},\n  staff: {hand:'two', equipment:'bow', magic:true},\n  dirk: {hand:'one', equipment:'dirk', dual:true, swing:{windupMicros:200_000n, activeMicros:100_000n, recoveryMicros:250_000n}},\n  glaive: {hand:'two', equipment:'bow', drawMicros:200_000n, stowMicros:600_000n},")
+edit("pierce?:number, cleave?:number}>","pierce?:number, cleave?:number, magic?:boolean, drawMicros?:bigint, stowMicros?:bigint, swing?:{windupMicros:bigint, activeMicros:bigint, recoveryMicros:bigint}}>")
 // Two of each on the ground, for two players; what is only for one part of this is laid there then (spare).
-const laterOn=['pitch_jar','hush_sigil','gloam_draught','far_eye','tangle_net','ash_end','root_band','cinder_ring',...nested.map(e=>e.id)]
+const laterOn=['pitch_jar','hush_sigil','gloam_draught','far_eye','tangle_net','ash_end','root_band','cinder_ring',...nested.map(e=>e.id),...words.map(e=>e.id)]
 const lying=[...list.filter(e=>!laterOn.includes(e.id)),{id:'pike'},{id:'staff'},{id:'glaive'}].flatMap((e,i)=>[0,1].map(n=>({item:e.id,x:1,z:5+n})))
 edit("{item:'bow', x:1, z:3}]","{item:'bow', x:1, z:3}, "+JSON.stringify(lying).slice(1))
 edit('export const kitsOnly = true;','export const kitsOnly = true;\nexport const sprint = {speed:6, recoveryMicros:350_000n};')
@@ -362,7 +378,7 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
 // (when), and what an artifact gives for as long as it is worn.
 {
   later(100n*S); clear(); for (const i of [...db.item.iter()].filter(i=>i.owner===A.owner)) api.dropItem(tabs.A,{itemId:i.id})
-  for (const def of laterOn) if (!nested.some(e=>e.id===def)) spare(def)
+  for (const def of laterOn) if (![...nested,...words].some(e=>e.id===def)) spare(def)
   api.setDrawn(tabs.A,{drawn:false}); wait(S); E.set({x:-9,z:-9}); B.set({x:-9,z:9}); T.set({x:9,z:-9}); A.set(start)
   const now=()=>timer(clock), actor=c=>api.inside.characterOf(now(),c.key), scene=()=>api.inside.sceneOf(now(),'alpha')
   const steps=(c,n,mx,mz,bits)=>{ const from={...c.body()}; for (let i=0; i<n; i++) { tick(); api.inside.perform(now(),actor(c),{act:'walk',mx,mz,bits},scene()) } return Math.hypot(c.body().x-from.x,c.body().z-from.z) }
@@ -446,6 +462,158 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
   assert.deepEqual([B,T,E].map(c=>c.health()),[11,9,11]); side(A,''); clear(); notes.push('an inner part is for whom the outer one is')
 }
 
+// 8c. The rest of what a use does, by a player and an NPC alike, to a foe of both or a friend:
+// a touch, a cone and what is on a weapon; what comes back to the user, later, or as somebody falls;
+// conditions stolen, handed over and spread; drags and lifts.
+{
+  later(100n*S); clear(); for (const i of [...db.item.iter()].filter(i=>i.owner===A.owner)) api.dropItem(tabs.A,{itemId:i.id})
+  api.setDrawn(tabs.A,{drawn:false}); wait(S)
+  const now=()=>timer(clock), actor=c=>api.inside.characterOf(now(),c.key), scene=()=>api.inside.sceneOf(now(),'alpha'), side=(c,faction)=>{ db.allegiance.key.delete(c.key); if (faction) db.allegiance.insert({key:c.key,roomId:'alpha',faction}) }
+  const far=[{x:-9,z:9},{x:9,z:-9},{x:-9,z:-9},{x:9,z:9}], away=(...kept)=>[A,B,E,T].forEach((c,i)=>{ if (!kept.includes(c)) c.set(far[i]) }), well=()=>{ for (const c of [...db.condition.iter()]) db.condition.id.delete(c.id) }
+  const ail=(c,is,seconds,by='')=>db.condition.insert({id:c.key+' '+is,key:c.key,is,by,until:clock+BigInt(Math.round(seconds*1e6)),left:({shelled:2,dulled:1,marked:1})[is]??0,nextAt:clock+99n*S,resting:false})
+  const hit=(c,by,n=1,how={})=>api.inside.hitCharacter(now(),actor(c),n,scene().land,{who:by.key,impact:0,cause:'swing',weapon:'pike',from:{x:0,z:2},...how})
+  const at=(dx,dz=0)=>({x:start.x+dx,z:start.z+dz}), HERE=start
+  side(A,'ember')
+  for (const [name,c,friend] of [['a player',A,E],['an NPC',E,A]]) {
+    let mine
+    /** It has one of those to use, and everybody is away, well and rested. */
+    const give=def=>{ if (mine) { if (c===A) api.dropItem(tabs.A,{itemId:mine}); db.item.id.delete(mine) } later(60n*S); clear(); well(); away(); wait(TICK_MICROS)
+      if (c===A) { spare(def); mine=A.take(def,'quick:3') } else { mine=spare(def); E.move(mine,'quick:3') } c.set(HERE); wait(TICK_MICROS); return mine }
+    const go=(micros=S,aim=EAST)=>{ assert.equal(c.use(3,aim),'',name); wait(micros) }
+    // A touch: the nearest foe in front, within its reach, and nobody else; a friend it would do nothing for is passed by.
+    give('hand_spark'); T.set(at(1.5)); go(); assert.deepEqual([T.health(),c.charges(mine)],[18,3],name+' touches')
+    wait(S); c.set(HERE); T.set(at(-1.5)); go(); assert.equal(T.health(),20,'not one behind'); wait(S); c.set(HERE); T.set(at(3.5)); go(); assert.deepEqual([T.health(),c.charges(mine)],[20,1],'nor out of reach, and that is a charge')
+    give('hand_balm'); B.set(at(1)); friend.set(at(1.6),10); go(); assert.deepEqual([friend.health(),B.health()],[13,20],'the one who needs it'); friend.set(at(1.6),10); wait(S); T.set(at(1),10); c.set(HERE); go(); assert.deepEqual([T.health(),friend.health()],[10,13],'and no foe')
+    // A cone: every foe within it.
+    give('flame_fan'); side(B,'tide'); T.set(at(3,.8)); B.set(at(4,-.8)); friend.set(at(2.5)); go(); assert.deepEqual([T.health(),B.health(),friend.health(),c.charges(mine)],[19,19,20,3],name+' fans')
+    wait(S); c.set(HERE); T.set(at(1,3)); B.set(at(-2)); go(); assert.deepEqual([T.health(),B.health()],[20,20]); side(B,'')
+    // Once for the user, however many it meets.
+    give('leech_flask'); side(B,'tide'); T.set(at(4)); B.set(at(4,1)); c.set(HERE,10); go(1_500_000n); assert.deepEqual([T.health(),B.health(),c.health()],[19,19,12],'its user has two of it, once')
+    side(B,''); clear()
+    give('leech_dart'); T.set(at(4)); c.set(HERE,10); go(); assert.deepEqual([T.health(),c.health()],[19,12]); assert.equal(Number(db.sparkUser.count()),0,'nothing is kept of it')
+    // Later: and not when its time comes too late.
+    give('slow_dart'); T.set(at(4)); go(700_000n); assert.equal(T.health(),20,'not yet'); assert.equal(Number(db.waiting.count()),1); wait(1_500_000n); assert.deepEqual([T.health(),Number(db.waiting.count())],[18,0])
+    // Once it falls, whoever fells it; a second mark only makes it last longer.
+    give('death_mark'); T.set(at(4)); go(); wait(S); T.set(at(4)); c.set(HERE); go(); assert.equal(Number(db.waiting.count()),1); T.set(at(4),1); side(B,'tide'); B.set(at(4,1)); c.set(HERE,10)
+    hit(B,friend); assert.deepEqual([B.health(),Number(db.waiting.count())],[19,1]); B.set(at(4,1)); assert.equal(T.health(),1)
+    { const had=[...db.item.iter()].filter(i=>i.owner===T.key); hit(T,friend); assert.equal(T.health(),0); for (const i of had) db.item.id.delete(i.id),db.item.insert(i)
+      assert.deepEqual([B.health(),c.health(),Number(db.waiting.count())],[19,13,0],'round where it fell, and for its user'); T.set(at(4)) }
+    B.set(at(4)); T.set(far[3]); wait(S); c.set(HERE,10); give('death_mark'); side(B,'tide'); B.set(at(4)); T.set(at(4,1)); go(); B.set(at(4),1); c.set(HERE,10); hit(B,friend); assert.equal(B.health(),0); assert.deepEqual([T.health(),c.health()],[19,13],'a player who falls the same')
+    B.set(far[1]); side(B,'')
+    give('death_mark'); T.set(at(4)); go(); assert.equal(Number(db.waiting.count()),1); later(21n*S); wait(200_000n); assert.equal(Number(db.waiting.count()),0,'over')
+    // Stolen: the good one that lasts longest, as it is. Handed over: every bad one. Spread: to foes round it.
+    give('thief_dart'); T.set(at(4)); ail(T,'keen',3); ail(T,'shelled',30); go(); assert.deepEqual([conditions(T),conditions(c)],[['keen'],['shelled']],name+' takes it'); { const r=db.condition.id.find(c.key+' shelled'); assert.equal(r.left,2); assert.ok(r.until>clock+27n*S&&r.until<=clock+30n*S) }
+    give('gift_dart'); T.set(at(4)); ail(c,'marked',30); ail(c,'slowed',20); ail(c,'keen',20); go(); assert.deepEqual([conditions(c),conditions(T)],[['keen'],['marked','slowed']],'and gives what it has')
+    give('plague_dart'); side(B,'tide'); T.set(at(4)); B.set(at(4,2)); friend.set(at(4,-2)); ail(T,'slowed',20); ail(T,'marked',20); ail(T,'keen',20); go(); assert.deepEqual([conditions(B),conditions(friend)],[['marked','slowed'],[]],'to those of its side alone'); side(B,'')
+    // Dragged toward the user, never past them, and not at all when steadfast. Up, and down again.
+    give('hook_dart'); T.set(at(5)); go(1_500_000n); assert.ok(Math.abs(T.body().x-at(2).x)<.3,name+' drags it three cells: '+(T.body().x-start.x)); wait(S); c.set(HERE); T.set(at(2)); go(1_500_000n); assert.ok(T.body().x>start.x+.5&&T.body().x<start.x+1.6,'up to them: '+(T.body().x-start.x)); assert.deepEqual([c.health(),T.health()],[20,20],'nobody is hurt by it')
+    wait(S); c.set(HERE); T.set(at(5)); ail(T,'steadfast',30); go(1_500_000n); assert.ok(Math.abs(T.body().x-at(5).x)<.1,'steadfast')
+    give('toss_dart'); T.set(at(4)); assert.equal(c.use(3),''); let top=0; for (let i=0; i<60; i++) { tick(); if (T===T) api.inside.perform(now(),actor(T),{act:'walk',mx:0,mz:0,bits:0},scene()); top=Math.max(top,T.body().y) } assert.ok(top>.8&&top<3,name+' throws it up: '+top); assert.ok(T.body().y<.01)
+    give('hand_spark'); if (c===A) api.dropItem(tabs.A,{itemId:mine}); db.item.id.delete(mine); mine=undefined; away(); wait(S)
+  }
+  side(A,''); clear(); well(); notes.push('touches, cones, what comes back, later or as one falls, what is stolen, handed over and spread, drags and lifts')
+}
+
+// 8d. What is on a weapon, and what the rest of the conditions do, to a player and an NPC alike.
+{
+  later(100n*S); clear(); for (const i of [...db.item.iter()].filter(i=>i.owner===A.owner)) api.dropItem(tabs.A,{itemId:i.id})
+  const now=()=>timer(clock), actor=c=>api.inside.characterOf(now(),c.key), scene=()=>api.inside.sceneOf(now(),'alpha'), {use}=api.inside
+  const side=(c,faction)=>{ db.allegiance.key.delete(c.key); if (faction) db.allegiance.insert({key:c.key,roomId:'alpha',faction}) }
+  const at=(dx,dz=0)=>({x:start.x+dx,z:start.z+dz}), ail=(c,is,seconds,by='')=>{ if (!Number(db.effectClock.count())) db.effectClock.insert({scheduledId:0n,scheduledAt:0n}); db.condition.insert({id:c.key+' '+is,key:c.key,is,by,until:clock+BigInt(Math.round(seconds*1e6)),left:({shelled:2,dulled:1})[is]??0,nextAt:clock+99n*S,resting:false}) }
+  const well=()=>{ for (const c of [...db.condition.iter()]) db.condition.id.delete(c.id) }
+  const hit=(c,by,n=1,how={})=>api.inside.hitCharacter(now(),actor(c),n,scene().land,{who:by.key,impact:0,cause:'swing',weapon:'pike',from:{x:0,z:2},...how})
+  const act=(c,how)=>c===A?({swing:()=>api.windUp(tabs.A,{sequence:A.me().actionSeq+1,ax:1000,az:0,strafe:0}),shoot:()=>api.shootIntent(tabs.A,{sequence:A.me().actionSeq+1,...EAST})})[how]()
+    :api.inside.perform(now(),actor(c),how==='swing'?{act:'swing',press:true,ax:1000,az:0}:{act:'shoot',...EAST},scene())
+  side(A,'ember'); const sword=itemAt(E.key,'kit0.mainHand').id, {equipment}=E.body(), blade=A.take('sword','kit0.mainHand')
+  for (const [name,c,friend,held] of [['a player',A,E,blade],['an NPC',E,A,sword]]) {
+    const oil=spare('tar_oil'); if (c===A) api.setDrawn(tabs.A,{drawn:true})
+    const its=c===A?A.take('tar_oil','quick:3'):oil; if (c===E) E.move(oil,'quick:3')
+    const set=()=>{ later(60n*S); clear(); well(); friend.set({x:-9,z:9}); B.set({x:9,z:9}); T.set(at(1.5)); c.set(start); wait(TICK_MICROS); c.set(start); T.set(at(1.5)) }, coat=()=>db.coat.item.find(held)?.left
+    const swing=()=>{ T.set(at(1.5)); c.set(start); act(c,'swing'); wait(S) }
+    // On the very weapon, for its next two hits; one that meets nobody is none of them.
+    set(); swing(); assert.deepEqual([T.health()<20,conditions(T)],[true,[]],name+' swings')
+    assert.equal(c.use(3),''); wait(2n*S); assert.deepEqual([coat(),c.charges(its)],[2,3],name+' oils it')
+    T.set(at(9)); c.set(start); act(c,'swing'); wait(S); assert.equal(coat(),2,'at nobody')
+    swing(); assert.deepEqual([conditions(T),coat()],[['slowed'],1]); hit(T,c); assert.equal(coat(),1,'a hit by other means leaves it')
+    well(); swing(); assert.deepEqual([conditions(T),coat()],[['slowed'],undefined],'the last of it'); well(); swing(); assert.deepEqual(conditions(T),[])
+    // Again before it is gone: as new. And another's hands have no use of it.
+    set(); assert.equal(c.use(3),''); wait(2n*S); swing(); assert.equal(coat(),1); c.set(start); assert.equal(c.use(3),''); wait(2n*S); assert.equal(coat(),2)
+    if (c===A) { api.setDrawn(tabs.A,{drawn:false}); wait(S); assert.equal(coat(),2,'put away it stays'); api.dropItem(tabs.A,{itemId:held}); assert.equal(coat(),undefined,'dropped it is gone')
+      later(9n*S); const before=A.charges(its); A.set(start); assert.equal(A.use(3),'weapon'); assert.equal(A.charges(its),before,'and with no weapon there is nothing to put it on') }
+    else { db.item.id.delete(held); const row=db.coat.item.find(held); if (row) db.coat.item.delete(held); wait(TICK_MICROS); assert.equal(E.use(3),'weapon') }
+    // A bow's shots carry it as well.
+    const bow=spare('bow'); db.item.id.update({...db.item.id.find(bow),owner:c.owner,slot:'kit0.mainHand',scope:db.item.id.find(its).scope})
+    if (c===A) { api.setDrawn(tabs.A,{drawn:false}); wait(S); set(); assert.equal(c.use(3),'',"put away, it takes no hand"); wait(2n*S); assert.equal(db.coat.item.find(bow)?.left,2); api.setDrawn(tabs.A,{drawn:true}); wait(S); A.set(start); assert.equal(c.use(3),'hands') }
+    else { db.npcBody.key.update({...E.body(),equipment:'bow'}); set(); assert.equal(c.use(3),'hands',"drawn, it takes both"); db.coat.insert({item:bow,key:c.key,def:'tar_oil',left:2}) }
+    T.set(at(4)); c.set(start); act(c,'shoot'); wait(2n*S); assert.deepEqual([T.health()<20,conditions(T),db.coat.item.find(bow)?.left],[true,['slowed'],1],name+' shoots')
+    if (c===A) { api.dropItem(tabs.A,{itemId:bow}); api.dropItem(tabs.A,{itemId:its}); db.item.id.delete(its) } else { db.item.id.delete(its); db.item.insert({...db.item.id.find(bow),id:sword,def:'sword'}); db.npcBody.key.update({...E.body(),equipment}) }
+    db.item.id.delete(bow); db.coat.item.delete(bow)
+  }
+  // It is that very weapon's, the one the shot or the swing left, whatever is in hand by the time that lands.
+  {
+    const put=(c,def,slot)=>{ const n=spare(def); db.item.id.update({...db.item.id.find(n),owner:c.owner,slot,scope:'alpha'}); return n }
+    const oil=(item,c,left=2)=>{ db.coat.item.delete(item); db.coat.insert({item,key:c.key,def:'tar_oil',left}) }, left=item=>db.coat.item.find(item)?.left
+    const kit=n=>api.setKit(tabs.A,{kit:n}), drawn=on=>api.setDrawn(tabs.A,{drawn:on}), unhurt=()=>assert.deepEqual([T.health(),conditions(T)],[20,[]],'still on its way')
+    const mine=[put(A,'bow','kit0.mainHand'),put(A,'bow','kit1.mainHand')], [first,second]=mine
+    const set=()=>{ later(60n*S); clear(); well(); for (const b of mine) db.coat.item.delete(b); E.set({x:-9,z:9}); B.set({x:9,z:9}); T.set(at(4)); kit(0); drawn(true); wait(S); A.set(start); T.set(at(4)) }
+    const loose=()=>{ act(A,'shoot'); wait(TICK_MICROS); assert.equal(shots().length,1); unhurt() }, lands=(slowed,what)=>{ wait(S); assert.deepEqual([T.health()<20,conditions(T)],[true,slowed?['slowed']:[]],what) }
+    set(); oil(first,A,1); loose(); kit(1); lands(true,'from the first bow, with the clean second one in hand'); assert.equal(left(first),undefined,'and that was its last')
+    set(); oil(first,A); loose(); drawn(false); lands(true,'and with it put away'); assert.equal(left(first),1)
+    set(); oil(second,A); loose(); kit(1); lands(false,'a clean one of the same kind has none of what is on the second'); assert.equal(left(second),2)
+    set(); oil(first,A); oil(second,A); loose(); kit(1); lands(true,'both oiled'); assert.deepEqual(mine.map(left),[1,2],'it is the one that shot which has less')
+    set(); loose(); oil(first,A); lands(false,'oiled only after it was loosed'); assert.equal(left(first),2)
+    // Another's by the time it lands: nothing of theirs is used up, nor does it do anything.
+    set(); oil(first,A); loose(); api.dropItem(tabs.A,{itemId:first}); lands(false,'dropped meanwhile'); assert.equal(left(first),undefined)
+    db.item.id.update({...db.item.id.find(first),owner:A.owner,slot:'kit0.mainHand',scope:'alpha'}); set(); oil(first,A); loose()
+    api.dropItem(tabs.A,{itemId:first}); db.item.id.update({...db.item.id.find(first),owner:B.owner,slot:'kit0.mainHand',scope:'alpha'}); oil(first,B); lands(false,"another's now, who has oiled it"); assert.equal(left(first),2)
+    assert.equal(Number(db.coatedShot.count()),0,'and none of it is left lying'); db.coat.item.delete(first); for (const b of mine) db.item.id.delete(b)
+    // An NPC's likewise, whose bow is another one of its kind by then.
+    const its=db.item.id.find(sword), old=E.body().equipment, bow=its.id
+    db.item.id.update({...its,def:'bow'}); db.npcBody.key.update({...E.body(),equipment:'bow'}); later(60n*S); clear(); well(); A.set({x:-9,z:9}); T.set(at(4)); E.set(start); wait(TICK_MICROS); E.set(start); T.set(at(4)); oil(bow,E)
+    act(E,'shoot'); wait(TICK_MICROS); unhurt(); db.item.id.update({...db.item.id.find(bow),slot:'pack:5'}); const next=put({owner:its.owner},'bow','kit0.mainHand'); oil(next,E)
+    lands(true,'an NPC shoots'); assert.deepEqual([left(bow),left(next)],[1,2]); db.item.id.delete(next); for (const b of [bow,next]) db.coat.item.delete(b)
+    db.item.id.update({...its}); db.npcBody.key.update({...E.body(),equipment:old}); well()
+    // A weapon in each hand: each cut has what is on its own.
+    const pair=[put(A,'dirk','kit0.mainHand'),put(A,'dirk','kit0.offHand')], cut=()=>{ T.set(at(1.5)); A.set(start); act(A,'swing'); wait(S); const c=conditions(T); well(); return [T.health()<20,c.join()] }
+    const ready=()=>{ later(60n*S); clear(); well(); E.set({x:-9,z:9}); kit(0); drawn(true); wait(S) }
+    ready(); oil(pair[1],A,3); const cuts=[cut(),cut(),cut(),cut()]; assert.deepEqual(cuts.map(c=>c[0]),[true,true,true,true]); assert.deepEqual(cuts.map(c=>c[1]).sort(),['','','slowed','slowed'],'every other one')
+    assert.notEqual(cuts[0][1],cuts[1][1]); assert.equal(left(pair[1]),1); oil(pair[0],A,3); cut(); cut(); assert.deepEqual(pair.map(left),[2,undefined],'and each uses up its own')
+    // Fists have none of what is on a weapon that is put away.
+    drawn(false); wait(S); const n=left(pair[0]); T.set(at(1)); A.set(start); act(A,'swing'); wait(S); assert.deepEqual([T.health()<20,conditions(T),left(pair[0])],[true,[],n],'fists')
+    // One of the same kind put in its place while it winds up: no strike, of either.
+    ready(); const spareOne=put(A,'dirk','pack:3'); T.set(at(1.5)); A.set(start); act(A,'swing'); assert.equal(db.attack.key.find(A.key).phase,'release'); api.moveItem(tabs.A,{itemId:spareOne,to:'kit0.mainHand'})
+    assert.equal(db.attack.key.find(A.key).phase,'cancel'); wait(S); assert.equal(T.health(),20,'swapped as it winds up')
+    for (const b of [...pair,spareOne]) { db.item.id.delete(b); db.coat.item.delete(b) }
+  }
+  // Conditions: what each does to whoever has it, whichever kind of character that is.
+  const again=A.take('sword','kit0.mainHand'); api.setDrawn(tabs.A,{drawn:true}); wait(S)
+  for (const [name,c,friend] of [['a player',A,E],['an NPC',E,A]]) {
+    const set=()=>{ later(60n*S); clear(); well(); friend.set({x:-9,z:9}); B.set({x:9,z:9}); T.set({x:9,z:-9}); c.set(start); wait(TICK_MICROS); c.set(start) }
+    // Bleeding hurts by the way they walk, not by the clock.
+    set(); c.set({x:-4,z:-9}); ail(c,'bleeding',30); wait(3n*S); assert.equal(c.health(),20,name+' stands'); let from=c.body().z, i=0;
+    for (; i<400&&c.body().z-from<8.6; i++) { tick(); api.inside.perform(now(),actor(c),{act:'walk',mx:0,mz:1000,bits:0},scene()) } wait(200_000n); assert.deepEqual([c.body().z-from>=8.6,c.health()],[true,19],'eight cells on it has cost one')
+    c.set({x:-4,z:-9},19); wait(300_000n); assert.equal(c.health(),19,'put somewhere else is not walked')
+    // Nothing takes harm for one who is exposed; the next hit of one who is dulled does none.
+    set(); ail(c,'shelled',30); ail(c,'exposed',30); hit(c,T,2); assert.equal(c.health(),18,'exposed'); db.condition.id.delete(c.key+' exposed'); hit(c,T,2); assert.equal(c.health(),18)
+    set(); ail(c,'dulled',30); hit(T,c,3); assert.equal(T.health(),20,'dulled'); hit(T,c,3); assert.deepEqual([T.health(),conditions(c)],[17,[]])
+    // Clumsy: half as long again to wind up, and to recover.
+    const flask=spare('healing_draught'); if (c===A) A.take('healing_draught','quick:2'); else E.move(flask,'quick:2')
+    set(); ail(c,'clumsy',30); const began=clock; assert.equal(c.use(2),''); const cast=seen(c); assert.deepEqual([cast.castMicros,cast.recoverMicros],[1_200_000n,450_000n],name+' is clumsy')
+    wait(1_000_000n); assert.equal(seen(c).phase,'cast'); wait(200_000n); assert.deepEqual([seen(c).phase,c.readyAt()-began],['use',1_650_000n]); wait(S); const drunk=itemAt(c.owner,'quick:2').id; if (c===A) api.dropItem(tabs.A,{itemId:drunk}); db.item.id.delete(drunk)
+    // Its weapons too: what they take, by one rule for every blow (index.ts stretched).
+    assert.equal(use.paced(now(),c.key,200_000n),300_000n); well(); assert.equal(use.paced(now(),c.key,200_000n),200_000n)
+    // Cowed: neither its swing nor its shot does anything to that one, and does to another.
+    const strike=()=>{ T.set(at(1.5)); c.set(start); act(c,'swing'); wait(S); return T.health() }
+    set(); ail(c,'cowed',30,T.key); assert.equal(strike(),20,'cowed'); well(); ail(c,'cowed',30,'somebody'); assert.ok(strike()<20)
+    // Charged: a hit on it goes on to the nearest friend near it, and to nobody further off or of another side.
+    set(); ail(c,'charged',30); c.set(at(4)); friend.set(at(4,2)); T.set(at(5)); B.set(at(4,-1)); hit(c,T,2); assert.deepEqual([c.health(),friend.health(),B.health(),T.health()],[18,19,20,20],'charged'); friend.set(at(4,5)); hit(c,T,2); assert.equal(friend.health(),20); B.set({x:9,z:9})
+    // What an AI doesn't notice: the dazed one anybody but close by, and nobody one who is hushed from far off.
+    set(); const sees=(who,o,x)=>!use.misses(now(),who,{x:0,z:0},{key:o.key,x,z:0}); assert.ok(sees(c,T,12)); ail(c,'dazed',30); assert.deepEqual([sees(c,T,5),sees(c,T,3)],[false,true],'dazed'); well()
+    ail(c,'hushed',30); assert.deepEqual([sees(T,c,8),sees(T,c,6),sees(c,T,12)],[false,true,true],'hushed'); well(); ail(c,'cowed',30,T.key); assert.deepEqual([sees(c,T,2),sees(T,c,2)],[false,true])
+  }
+  api.dropItem(tabs.A,{itemId:again}); api.setDrawn(tabs.A,{drawn:false}); side(A,''); well(); clear(); wait(S); notes.push('oils on a blade and a bow, and what each new condition does')
+}
+
 // 9. An NPC's AI, and what it leaves.
 {
   // A trap of the other side right on its way.
@@ -490,6 +658,13 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
   bad('pitch_jar',e=>{e.does=[{do:'breach',n:1,radius:9}]},/a breach needs/); bad('tangle_net',e=>{e.does.push({do:'harm',n:1})},/conditions only/); bad('ember_dart',e=>{e.form.keeps=true},/keeps is for a trap/); bad('tangle_net',e=>{delete e.form.keeps; e.does=[{do:'breach',n:1,radius:1}]},/nothing to a building/)
   bad('ash_end',e=>{e.does[1].if='sleepy'},/sleepy/); bad('ash_end',e=>{e.does[1].if='hurt'},/goes with a condition/); bad('ash_end',e=>{e.does[1].if={healthAtMost:0}},/healthAtMost/)
   for (const is of ['burning','shelled','regrowing','silenced','slowed']) bad('root_band',e=>{e.while[0].is=is},/while must list/); bad('root_band',e=>{e.on='struck'},/while goes without/); bad('root_band',e=>{e.if={other:'hurt'}},/no other one/); bad('cinder_ring',e=>{delete e.cooldown},/cooldown/)
+  // What comes later, what is on a weapon, and what goes to the user.
+  for (const [id,change,why] of [['slow_dart',e=>{e.does[0].seconds=0.2},/after\.seconds/],['death_mark',e=>{e.does[0].seconds=90},/fell\.seconds/],['plague_dart',e=>{e.does[0].radius=9},/spread\.radius/],['hook_dart',e=>{e.does[0].n=1.5},/pull\.n/],['toss_dart',e=>{e.does[0].n=20},/lift\.n/],
+    ['hand_spark',e=>{e.form.reach=9},/touch\.reach/],['hand_spark',e=>{e.form.who='all'},/a touch is for/],['flame_fan',e=>{e.form.arc=200},/a cone needs/],['flame_fan',e=>{delete e.form.reach},/a cone needs/],['tar_oil',e=>{e.form.hits=0},/a coat needs/],['tar_oil',e=>{e.form.who='friends'},/for friends|a coat needs/],
+    ['leech_dart',e=>{e.does.push(e.does[1])},/the user once at most/],['healing_draught',e=>{e.does=[{do:'user',then:[{do:'mend',n:1}]}]},/other than the user/],['healing_draught',e=>{e.does=[{do:'steal'}]},/other than the user/],['spite_ring',e=>{e.does=[{do:'user',then:[{do:'mend',n:1}]}]},/not for one/],
+    ['slow_dart',e=>{delete e.does[0].then},/does must list/]]) bad(id,change,why)
+  for (const p of [{do:'steal'},{do:'hand'},{do:'lift',n:4},{do:'spread',radius:3},{do:'pull',n:2},{do:'after',seconds:1,then:[harm]},{do:'fell',seconds:9,then:[harm]},...['slowed','bleeding','exposed','dulled','clumsy','dazed','cowed','charged'].map(is=>({do:'has',is,seconds:2}))]) bad('kind_dart',e=>{e.does.push(p)},/not for friends/)
+  { const e=one('kind_dart'); e.does.push({do:'has',is:'hushed',seconds:2}); assert.equal(checkUsables([e],armour).size,1) }
   // What it costs in a shop is the item's own price (trade.ts), as with any other.
   { const id='healing_draught', made=price=>withUsables({[id]:{worth:2}},checkUsables([{...one(id),...price}],armour))[id]
     assert.deepEqual(made({price:36}),{worth:2,price:36,quick:true}); assert.deepEqual(made({}),{worth:2,quick:true}) }

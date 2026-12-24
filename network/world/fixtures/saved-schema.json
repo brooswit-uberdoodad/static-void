@@ -1141,5 +1141,55 @@
   "columns": [
    "roomId string().primaryKey()"
   ]
+ },
+ "waiting": {
+  "options": "{name:\"waiting\",public:false}",
+  "columns": [
+   "id u64().primaryKey().autoInc()",
+   "roomId string()",
+   "key string()",
+   "by string()",
+   "faction string()",
+   "sparing bool()",
+   "def string()",
+   "part u32()",
+   "who string()",
+   "fell bool()",
+   "at u64()",
+   "x f64()",
+   "y f64()",
+   "z f64()"
+  ]
+ },
+ "coat": {
+  "options": "{name:\"coat\",public:false}",
+  "columns": [
+   "item u64().primaryKey()",
+   "key string()",
+   "def string()",
+   "left u32()"
+  ]
+ },
+ "trail": {
+  "options": "{name:\"trail\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "x f64()",
+   "z f64()",
+   "cells f64()"
+  ]
+ },
+ "spark_user": {
+  "options": "{name:\"spark_user\",public:false}",
+  "columns": [
+   "id u64().primaryKey()"
+  ]
+ },
+ "coated_shot": {
+  "options": "{name:\"coated_shot\",public:false}",
+  "columns": [
+   "id u64().primaryKey()",
+   "item u64()"
+  ]
  }
 }

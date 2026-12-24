@@ -62,4 +62,12 @@ run(240, watch(true))
 console.log('traps on somebody\'s way:', all.length, 'gone round:', round, 'walked over:', over, 'blocks laid meanwhile:', built() - before)
 assert.ok(all.length >= 20, 'enough of them'); assert.ok(round >= all.length * 0.9, 'nearly all of them are gone round')
 assert.ok(built() > before, 'and the town gets on with its work')
+{ // A dazed player is sent nobody but those next to them, and everybody again after it.
+  const me = db.player.identity.find(a.sender), key = 'player:' + a.sender.toHexString(), sent = () => [api.npcsInMyRoom(a), api.npcMotionInMyRoom(a)].map(l => l.map(n => n.key).sort())
+  const [close, off] = folk(), at = db.motion.identity.find(a.sender); db.npcBody.key.update({...body(close), x: at.x + 2, z: at.z}); db.npcBody.key.update({...body(off), x: at.x + 7, z: at.z})
+  const [all] = sent(); assert.ok(me && all.includes(close.key) && all.includes(off.key))
+  db.condition.insert({id: key + ' dazed', key, is: 'dazed', by: '', until: clock + 3_000_000n, left: 0, nextAt: clock + 99_000_000n, resting: false})
+  for (const l of sent()) { assert.ok(l.includes(close.key) && !l.includes(off.key), 'dazed'); assert.ok(l.length < all.length) }
+  db.condition.id.delete(key + ' dazed'); assert.deepEqual(sent()[0], all)
+}
 console.log('PASS')

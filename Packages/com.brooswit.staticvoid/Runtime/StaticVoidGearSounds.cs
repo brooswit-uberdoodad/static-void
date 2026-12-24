@@ -79,7 +79,7 @@ namespace StaticVoid
         {
             var sound = table.For(e.kind, e.item);
             Vector3 at;
-            if (sound == null || !ChestOf(e.by, out at)) return;
+            if (sound == null || Conditions.Hushed(session.Conditions, e.by) || !ChestOf(e.by, out at)) return;
             voices.Play(GearSoundTable.Clip(sound, e), at, sound.volume, sound.near, sound.far);
         }
 
