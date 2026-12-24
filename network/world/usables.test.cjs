@@ -173,7 +173,7 @@ const errors=ts.getPreEmitDiagnostics(program)
 assert.equal(errors.length,0,ts.formatDiagnostics(errors,{getCanonicalFileName:f=>f,getCurrentDirectory:()=>out,getNewLine:()=>'\n'}))
 program.emit()
 const {missing,checkUsables,withUsables,chargesLeft,spent}=require(out+'/check/usables.js')
-const walk=require(out+'/check/walk.js'), {TICK_MICROS,cellOf,SPRINT,JUMP,HOLD,DUCK,STEP,RADIUS}=walk
+const walk=require(out+'/check/walk.js'), {TICK_MICROS,cellOf,SPRINT,JUMP,HOLD,DUCK,STEP,RADIUS,PACE}=walk
 const load=require('./test-module.cjs')
 let {api,client,timer,db,rules,survey,rolls}=load(out)
 const notes=[], S=1_000_000n
@@ -439,8 +439,9 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
   // An NPC's is no other: a player it has no quarrel with, and not one at war with it. Its AI goes to nobody but its own.
   const its=spare('kind_dart'); E.move(its,'quick:2')
   for (const [faction,health] of [['',12],['tide',10]]) { later(60n*S); A.set({x:-9,z:9}); side(B,faction); E.set(start); B.set({x:start.x+4,z:start.z},10); assert.equal(E.use(2),''); wait(2n*S); assert.deepEqual([B.health(),E.charges(its)],[health,3]) }
-  side(A,''); side(B,''); later(60n*S); E.set(start); B.set({x:start.x+4,z:start.z},10); const wish=()=>{ for (let i=0; i<40; i++) tick(true); return E.charges(its) }; assert.equal(wish(),4,'it sets out to help its own only')
-  side(B,'ember'); E.set(start); B.set({x:start.x+4,z:start.z},10); assert.equal(wish(),3)
+  side(A,''); side(B,''); later(60n*S); E.set(start); B.set({x:start.x+4,z:start.z},10); const wish=()=>{ for (let i=0; i<40 && E.charges(its)===4; i++) { T.set({x:14,z:-14}); tick(true) } return E.charges(its) } // its foe kept out of a dart's reach: it would fight that first
+  assert.equal(wish(),4,'it sets out to help its own only')
+  side(B,'ember'); E.set(start); B.set({x:start.x+4,z:start.z},10); assert.equal(wish(),3); T.set({x:9,z:-9})
   // What hurts is as before: a bolt for foes goes past a player there is no quarrel with.
   side(A,''); side(B,''); E.set({x:-9,z:-9}); api.dropItem(tabs.A,{itemId:has[0]}); wait(S); const dart=A.take('ember_dart','quick:0'); later(60n*S); A.set(start); B.set({x:start.x+4,z:start.z}); assert.equal(A.use(0),''); wait(2n*S); assert.deepEqual([B.health(),A.charges(dart),conditions(B)],[20,3,[]])
   db.item.id.delete(its); clear(); notes.push('what helps reaches players who are no foes')
@@ -981,6 +982,20 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
     const wall={x:-19+.5-RADIUS,z:-28}, blocked=is=>{ settle(wall); assert.ok(!scene().columns(-19,-28)&&scene().columns(-18,-28)); if (is) ail(is); return go(10,1000,0,0) }
     assert.ok(blocked()<.001&&blocked('ghostly')<.001,'a wall is a wall')
 
+    // Slippery: a second to get going and one to stop, a player's by their own ticks and an NPC's by the camps' clock.
+    { settle(); ail('slippery'); const off=go(20,0,1000,0); assert.ok(off>walk*.9&&off<walk*1.2,name+' sets off slowly: '+off); assert.ok(db.momentum.key.find(c.key)?.speed>.95*PACE)
+      const from={...c.body()}; if (c===A) go(30,0,0,0); else { assert.ok(db.campClock.roomId.find('alpha')); db.npcBody.key.update({...E.body(),readyAt:clock+2n*S}); wait(S,true); assert.equal(db.attack.key.find(c.key),undefined,'with nothing to strike yet') }
+      const on=Math.hypot(c.body().x-from.x,c.body().z-from.z); assert.ok(on>1.7&&on<2.1,name+' slides on: '+on); assert.equal(db.momentum.key.find(c.key),undefined,'and is still')
+      settle(); go(20,0,1000,0); if (c===A) assert.equal(go(5,0,0,0),0,'nobody else does'); else { const at=c.body().z; wait(S/2n,true); assert.equal(c.body().z,at,'nobody else does') }
+      // An NPC that reels or strikes stays where it is, and has nothing of its slide left for afterwards.
+      if (c===E) { const slides=()=>{ settle(); rest(c); ail('slippery'); go(20,0,1000,0); assert.ok(db.momentum.key.find(c.key)?.speed>.95*PACE) }, stays=(why,busy)=>{ const {x,z}=c.body(); let n=0; while (busy()) { wait(TICK_MICROS,true); n++; assert.deepEqual([c.body().x,c.body().z],[x,z],why+' '+n) }
+          assert.ok(n>5,why+' for a while: '+n); assert.equal(db.momentum.key.find(c.key),undefined,why+': no speed is kept'); wait(S/2n,true); assert.deepEqual([c.body().x,c.body().z],[x,z],why+', and after it') }
+        const reels=()=>{ const r=db.hitState.key.find(c.key); return !!r&&r.until>clock }
+        slides(); db.hitState.insert({key:c.key,roomId:'alpha',target:'npc',who:c.row,by:T.key,state:'flinch',cause:'swing',seq:1,duration:S,fromX:open.x,fromZ:open.z+2,until:clock+S})
+        stays('flinching',reels)
+        // As its own mind has it throw something.
+        const strikes=()=>['windup','release'].includes(db.attack.key.find(c.key)?.phase); T.set({x:open.x+3,z:open.z}); slides(); { const {x,z}=c.body(); wait(TICK_MICROS,true); assert.ok(strikes(),'throws'); assert.deepEqual([c.body().x,c.body().z],[x,z]) } stays('striking',strikes); rest(c) } }
+
     // Wallborne, in a game where nobody wallruns: up along a wall for as long as run is held.
     const up=(...is)=>{ settle(wall); is.forEach(w=>ail(w)); let top=0; step(0,0,JUMP|HOLD); for (let i=0; i<30; i++) { step(0,0,SPRINT); top=Math.max(top,c.body().y) } return [top,c.body().y] }
     const [plain]=up(), [high]=up('wallborne'); assert.ok(high>plain*1.5,name+' runs up it: '+[plain,high]); assert.deepEqual([...db.wallrun.iter()].length<=1,true); near(up('wallborne','grounded')[0],0,'not grounded')
@@ -1353,7 +1368,7 @@ const near01=(a,b,by)=>Math.abs(a-b)<=by
   for (const [x,z,up,from] of [[-39,31,2.553,1.7],[11,-28,2.461,-1],[-49,-12,-2.061,-.629]]) for (const [what,lay] of [['a trap',net],['a ring',field('spot','sink_ring',0,2)],['a strip',field('line','chalk_line',4,.4)],['a zone',zone]]) {
     const there=y=>side=>{ const [l,off]=lay(side), name=['trap','field'].find(n=>db[n].id.find(l.id))??'projectile', row={...db[name].id.find(l.id),x,y:feet(x,z)+y,z}; db[name].id.update(row); return [row,off] }
     A.set({x:x+9,z:z+9}); assert.deepEqual([feet(x,z),feet(x-5,z)].map(n=>+n.toFixed(1)),[up,from].map(n=>+n.toFixed(1)),'the lie of the land'); assert.equal(E.body().y,0)
-    const near=y=>{ later(100n*S); return over(there(y),{x:x+8,z}) }
+    const near=y=>{ later(100n*S); return over(there(y),{x:x+8,z,y:6}) } // up in the air, where the hill between hides nobody
     assert.deepEqual(near(0),{there:true,within:0},'round '+what+' on its own floor at '+up)
     for (const y of [-up,3,-3]) { const r=near(y); assert.ok(r.there&&r.within,'nothing to it: '+what+' '+y+' off its floor at '+up+': '+JSON.stringify(r)) }
   }

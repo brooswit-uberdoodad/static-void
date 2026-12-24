@@ -361,6 +361,21 @@ namespace StaticVoid
         public StaticVoidCondition[] rows;
     }
 
+    /// An NPC that is somebody's likeness: its key as in StaticVoidNpcState, and
+    /// whom it is of, as in StaticVoidCondition.who. Gone, it is a likeness no more.
+    [Serializable]
+    public struct StaticVoidLikeness
+    {
+        public string key, of;
+    }
+
+    [Serializable]
+    public sealed class StaticVoidLikenessesFrame
+    {
+        public string roomId;
+        public StaticVoidLikeness[] rows;
+    }
+
     /// A trap lying in the room, as far as this player is told: their own and
     /// their side's, a foe's only from close by. def is the item it came from,
     /// who laid it (as in StaticVoidCondition); x, y and z are where its layer's

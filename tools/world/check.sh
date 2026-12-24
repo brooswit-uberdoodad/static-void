@@ -106,6 +106,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-staples.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-retail.test.cjs
 # What goes wrong while they make it: whoever is at it dies, a new version, a place taken, the building in ruins, and a town that can't pay.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-bench.test.cjs
+# Where a new piece goes: first to a building with none of it and a place free. An outpost gets its people, and the town still arms its own.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-outposts-gear.test.cjs
 # Trading with a town: what is on offer and what comes of it, then in real towns, resources and gear, and nothing changed by what is refused.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/stalls.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/trading.test.cjs
@@ -162,9 +164,14 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/coast.test.cjs --cases "$ou
 # Buildings from far away: towers and towns as boxes, on their chunks' ground, as they stand and no more often than they should.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/silhouette.test.cjs --cases "$out/built-cases.txt"
 # Town structures: seeded buildings and walls round locked routes, walked upstairs and up ladders by real people.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/seeking.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/mason.test.cjs
 # Ledges and beams as data: what a catalog may say of one, what each fills turned any way, and buildings with both, gone round and through in the hands.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/shapes.test.cjs "$out/shape-cases.txt"
+# Usable items, and the blocks that some of them raise, each by a player and a townsperson.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/usables.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/conjured.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/likeness.test.cjs
 # Autonomous towns: 17 minutes unattended with exact books, one paid block a stroke, a breach and its mending, trees and stumps.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns.test.cjs --cases "$out/town-cases.txt"
 # What holds a town's blocks up: the rule on its own, then blocks that come down with what they leant on, what workers put back, saved towns.
@@ -183,6 +190,7 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/grades.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/uneven.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-uneven.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-natural.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-natural-steps.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-natural-wall.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-natural-room.test.cjs
 # Places to work at inside, one each, and what people do who have no job: about the town, and to a guard from a foe.
