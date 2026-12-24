@@ -23,7 +23,7 @@ import {edged, edgesOf, leads, isStreet, overOf, packPiece, painted, rowsOf, see
 import {atMost, finish, type Seeking} from './seeking';
 import {mix} from './terrain';
 import {buildable, gradeAt, heightAt, keptClear, landChunk, landKnown, seaOf, shapeOf, size, spanOf, terrainPaintOf, towns, type TownHere} from './survey';
-import {apron, climbs, doorway, isTownGate, raise, roadWide, surfaceOf, turned, type Raised} from './towns';
+import {apron, climbs, doorway, isTownGate, raise, seekingRaise, roadWide, surfaceOf, turned, type Raised} from './towns';
 import {cellOf, type Columns} from './walk';
 
 /** One as it is kept: all it was when it was laid out, whatever the game's numbers are by now. */
@@ -595,10 +595,14 @@ export function* seekingOutpost(roomId: string, seed: number, here: TownHere, po
     const area=(name:string)=>{const s=towns!.structures[structureOf(name)];return s.width*s.depth*towns!.tilesets[s.tileset].tileSize**2;};
     const names=[...new Set(room.names)].sort((a,b)=>area(a)-area(b));
     const possible=function*():Seeking<boolean>{
-      for(const name of names)if(yield* atMost(seekingLot(roomId,seed,there,all,root,name),120000))return true;
+      for(const name of names) {
+        const def=towns!.structures[structureOf(name)], complex=!!def.basement||def.levels.some(l=>l.footprints);
+        if(yield* atMost(seekingLot(roomId,seed,there,all,root,name),complex?520000:120000))return true;
+      }
       return false;
     };
-    return (yield* atMost(possible(),360000)) === true;
+    const complex=names.some(name=>{const def=towns!.structures[structureOf(name)];return !!def.basement||def.levels.some(l=>l.footprints);});
+    return (yield* atMost(possible(),complex?1560000:360000)) === true;
   };
   const site = yield* atMost(seekOutpost(out,seed,here.name,posts,wants,land,press,!!forRoom,witness||undefined),room ? ALL*4 : ALL);
   return site?make(site):undefined;
@@ -651,6 +655,17 @@ export function* seekingLot(roomId: string, seed: number, here: TownHere, all: r
   const pieces = (here.outposts ?? []).flatMap(o => { const p = pieceOf(o); return p ? [{...p, post: o.post}] : []; }), ahead = overOf(rules, pieces);
   const lots = here.outposts?.filter(o => o.name !== undefined) ?? [], first = lots.reduce((n, o) => Math.max(n, o.n + 1), LOT), roll = mix(seed, root.door.x, root.door.z, 0x6c74 + first) >>> 0;
   type Plot = {at: Cell, front: number, half: Cell, bed: Bed};
+  // Only newly complex cellar/terrace plans need a deterministic preflight.
+  // Yield between WFC attempts, so checking a difficult site does not stall a
+  // server turn. Checked result is memoized by seekingRaise for actual commit.
+  const authored = towns!.structures[structure], complex = !!authored.basement || authored.levels.some(l=>l.footprints);
+  const layouts = new Map<string, boolean>(), lays = function*({at:{x,z},front,half}:Plot):Seeking<boolean> {
+    const key = x + ',' + z + ',' + front, existing = layouts.get(key);
+    if (existing !== undefined) return existing;
+    const {turns, door} = lie(half, front, structure);
+    const valid = !!(yield* seekingRaise(towns!, here.index,{kind:'building',name,structure,seed:layoutOf(seed,{x,z}),tx:0,tz:0,turns,door},shapeOf,true));
+    layouts.set(key, valid); return valid;
+  };
   // Nothing stands right beside anybody's door: neither a fence before one there is by now, nor a new door behind a fence.
   const beside = (a: Cell, x: number, z: number) => Math.abs(a.x - x) <= 1 && Math.abs(a.z - z) <= 1, edges = pieces.flatMap(p => edgesOf(rules, p));
   const doors = here.outposts?.filter(o => !isStreet(o.name)).map(o => ({x: o.doorX, z: o.doorZ})) ?? [];
@@ -679,7 +694,7 @@ export function* seekingLot(roomId: string, seed: number, here: TownHere, all: r
   }, undefined, (more, {at, half, bed}) => {
     const own = new Set([...more.flatMap(p => rowsOf(p).flat()), ...bed.cells].map(c => c.x + ',' + c.z));
     return !onward || leading(more, (x, z) => own.has(x + ',' + z) || x >= at.x - half.x - gap && z >= at.z - half.z - gap && x < at.x + half.x + gap && z < at.z + half.z + gap);
-  }), ALL);
+  }, undefined, complex ? lays : undefined), ALL);
   if (!site) return undefined;
   const {at: {x, z}, half, bed} = site.end, stairs = new Set(bed.cells.map(c => c.x + ',' + c.z)), row = {post: root.n};
   const by = (i: number, j: number) => i >= x - half.x - 1 && i <= x + half.x && j >= z - half.z - 1 && j <= z + half.z ||

@@ -163,6 +163,7 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/coast.test.cjs --cases "$ou
 # Buildings from far away: towers and towns as boxes, on their chunks' ground, as they stand and no more often than they should.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/silhouette.test.cjs --cases "$out/built-cases.txt"
 # Town structures: seeded buildings and walls round locked routes, walked upstairs and up ladders by real people.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/seeking.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/mason.test.cjs
 # Ledges and beams as data: what a catalog may say of one, what each fills turned any way, and buildings with both, gone round and through in the hands.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/shapes.test.cjs "$out/shape-cases.txt"
