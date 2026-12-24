@@ -109,6 +109,8 @@ export function landAt(seed:number, x:number, z:number):{height:number, sea:numb
 /** Whether a square of ground (radius cells each way) is dry and level enough
  * to build on. Always true on a seed without a sea. */
 export const buildable = (seed:number, x:number, z:number, radius:number):boolean => sound(terrain(seed), x, z, radius);
+/** How high the sea is in a seed's world, or undefined where it has none. */
+export const seaOf = (seed:number):number | undefined => terrain(seed).sea;
 
 /** How far a player on this seed sees distant land, in cells: the pack's
  * default and most. Zero where there is none to draw. */
@@ -169,9 +171,10 @@ function standing(seed:number, minX:number, minZ:number, maxX:number, maxZ:numbe
 const placements = (seed:number, cx:number, cz:number) => standing(seed, cx-1, cz-1, cx+1, cz+1);
 
 /** Whether a square of ground (radius cells each way) is somebody's already: a town's with all it keeps clear, that round
- * the origin where people start, or a structure's: a tower, a building, whatever levels its ground or has anybody living at it. */
-export function keptClear(seed:number, x:number, z:number, radius:number):boolean {
-  if (Math.max(Math.abs(x), Math.abs(z)) <= world.keepOut+radius || townsOf(seed).some(t => t.keeps(x, z, radius))) return true;
+ * the origin where people start, or a structure's: a tower, a building, whatever levels its ground or has anybody living at it.
+ * own: a town for which only its forest and its mine are. */
+export function keptClear(seed:number, x:number, z:number, radius:number, own?:TownHere):boolean {
+  if (Math.max(Math.abs(x), Math.abs(z)) <= world.keepOut+radius || townsOf(seed).some(t => (t.index===own?.index ? t.works : t.keeps)(x, z, radius))) return true;
   const chunk = (n:number) => Math.floor(n/size), more = radius+size;
   return standing(seed, chunk(x-more), chunk(z-more), chunk(x+more), chunk(z+more)).some(p => {
     const def = world.byId.get(p.id)!;
@@ -217,11 +220,14 @@ export type TownHere = {
   index:number, name:string, site:TownSite, plan:TownPlan,
   past:readonly Stage[],                                 // the former orders it was laid out by, none for one begun by today's
   keeps:(x:number, z:number, radius:number) => boolean,  // ground kept clear of the seed's structures
+  works:(x:number, z:number, radius:number) => boolean,  // of that its forest and its mine
   worksAt:(x:number, z:number) => readonly number[],     // the works whose tiles hold a world cell
   trees:{x:number, z:number}[],                          // its forest, nearest first
   outposts?:readonly Outpost[],                          // what it has outside it, where it has any (country.ts)
   /** How high the lowest block is that these have over a cell, there or still to come. */
   raised?(x:number, z:number):number | undefined;
+  /** How high a road of theirs lies over a cell, or Infinity for its stairs. */
+  paved?(x:number, z:number):number | undefined;
   deposits:{x:number, z:number, kind:number}[]};         // and what else there is to gather, nearest first (towns.ts deposits)
 const laid = new Map<number, TownHere[]>();
 function layOut(seed:number, site:TownSite, past:readonly Stage[]):Pick<TownHere, 'plan' | 'past' | 'worksAt'> {
@@ -277,9 +283,9 @@ export function townsOf(seed:number):TownHere[] {
       return Math.max(...all) - Math.min(...all) <= 2;
     };
     const deposits = depositsAt(def, site, seed, good).sort((a, b) => far(a)-far(b) || a.x-b.x || a.z-b.z);
-    return {index:site.def, name:def.towns[site.def].name, site, trees, deposits, ...layOut(seed, site, []),
-      keeps:(x:number, z:number, radius:number) => box(x, z, half+apron+ease+radius, {x:cx, z:cz}) ||
-        box(x, z, r+radius+1, site.forest) || box(x, z, MINE+blend+radius+1, site.mine)};
+    const works = (x:number, z:number, radius:number) => box(x, z, r+radius+1, site.forest) || box(x, z, MINE+blend+radius+1, site.mine);
+    return {index:site.def, name:def.towns[site.def].name, site, trees, deposits, works, ...layOut(seed, site, []),
+      keeps:(x:number, z:number, radius:number) => box(x, z, half+apron+ease+radius, {x:cx, z:cz}) || works(x, z, radius)};
   });
   if (laid.size >= 8) laid.delete(laid.keys().next().value!);
   laid.set(seed, list);

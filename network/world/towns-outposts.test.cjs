@@ -1,8 +1,8 @@
 // Outposts in a room (country.ts, townsfolk.ts expand): towns that build small halls
 // outside their walls, staff them, bring things to them and hold them.
 //   1. Both towns on both coast worlds, from their first second: each picks a place by
-//      itself, pays for its ground and every block, begins with no road near it, lays one
-//      from it afterwards, and fills its jobs from its own people. Every tick all seven
+//      itself, pays for its ground and every block, with no road near it nor any to come: everybody
+//      walks there over open ground, and it fills its jobs from its own people. Every tick all seven
 //      resources are accounted for (fixtures/homes.cjs), and nobody's feet jump at one.
 //   2. The same load from the same spot, in the same room with the outpost and without
 //      it: how long it takes to put down, once, in its own town's stores.
@@ -19,7 +19,7 @@ const homes = require('./fixtures/homes.cjs'), raid = p => { p.towns.raid = {siz
 const {towns, check, open, out} = homes({gather: true, coast: true, outposts: true, change: raid})
 // The same, where no block stands with nothing to hold it up.
 const weighty = p => { raid(p); for (const [id, b] of Object.entries(p.towns.blocks)) Object.assign(b, {strength: 6}, +id >= 710 && +id <= 719 ? {bears: false} : {}) }
-const {groundAt, hallAt, roadAt, unpackWay} = require(out + '/check/country.js'), {SECTION, packBlocks, unpackBlocks} = require(out + '/check/masonry.js')
+const {groundAt, hallAt, outpostAt} = require(out + '/check/country.js'), {SECTION, packBlocks, unpackBlocks} = require(out + '/check/masonry.js')
 const {spanOf} = require(out + '/check/survey.js'), rules = towns.outposts, notes = [], off = (a, b) => Math.hypot(a.x - b.x, a.z - b.z)
 check(towns)
 const cell = v => Math.floor(v + 0.5)
@@ -31,7 +31,7 @@ const loadOf = (w, key) => { const f = w.db.folk.key.find(key), b = w.db.burden.
 
 function play(room) {
   // ---- 1. From the first second ----
-  const w = open(room), {db} = w, names = w.sites.map(s => s.name), begun = new Map(), stood = new Map(), waited = new Map(), looked = new Map(), feet = new Map(), put = {}
+  const w = open(room), {db} = w, names = w.sites.map(s => s.name), begun = new Map(), looked = new Map(), feet = new Map(), put = {}
   let steepest = 0, watched = 0
   const {sceneOf} = w.api.inside
   const watch = () => {
@@ -46,12 +46,6 @@ function play(room) {
       assert.ok(rowsOf(w, name).length <= rules.most)
       const roads = [...db.townPlan.iter()].filter(p => p.key.startsWith(o.town + '/') && db.townWork.key.find(p.key).name === 'road').flatMap(p => unpackBlocks(p.blocks))
       assert.ok(roads.every(c => Math.hypot(c.x - o.doorX, c.z - o.doorZ) > 25), 'no road leads there')
-    }
-    // Its road is begun soon after it stands, whoever is about.
-    for (const o of rows) {
-      const name = o.town.split('/')[1], hall = workOf(w, name, hallAt(o.n))
-      if (hall?.finished && !stood.has(o.key)) stood.set(o.key, seconds(w))
-      if (stood.has(o.key) && !waited.has(o.key) && workOf(w, name, roadAt(o.n))) waited.set(o.key, seconds(w) - stood.get(o.key))
     }
     // Land is searched for no sooner again than the game says, and never by two towns in one turn.
     for (const {name} of w.sites) {
@@ -82,21 +76,18 @@ function play(room) {
     }
   }
   const jobs = Object.values(rules.jobs).length / names.length
-  w.until('an outpost each, with its road and its people', 2600, () => names.every(n => {
+  w.until('an outpost each, with its people', 2600, () => names.every(n => {
     const at = i => workOf(w, n, i)?.finished
-    return at(hallAt(0)) && at(roadAt(0)) && postedAt(w, n, 0).length >= jobs && w.ledger['at ' + n] >= 3
+    return at(hallAt(0)) && postedAt(w, n, 0).length >= jobs && w.ledger['at ' + n] >= 3
   }), watch)
   const took = seconds(w)
   for (const n of names) {
     const [o] = rowsOf(w, n), roles = postedAt(w, n, 0).map(f => w.unit(n, f.unit).role).sort()
     assert.deepEqual(roles, ['militia', 'worker']); assert.ok(postedAt(w, n, 0).every(f => w.ledger.fees.get(f.key) === 1), 'who learnt their job for its price')
     assert.ok(!workOf(w, n, hallAt(0)).missing)
-    const road = unpackBlocks(db.townPlan.key.find(room + '/' + n + '/' + roadAt(0)).blocks)
-    assert.ok(off(road[0], {x: o.doorX, z: o.doorZ}) < 12, 'its road goes out from its door')
-    assert.deepEqual(unpackWay(o.way).at(-1), {x: o.doorX, z: o.doorZ})
+    assert.ok(w.works(n).every(k => outpostAt(k.index) === undefined || k.index === hallAt(outpostAt(k.index))), 'and no road, with nothing else to go up there')
   }
   assert.ok(watched > 1000 && steepest <= 1.5, 'nobody is lifted there: ' + steepest)
-  assert.ok(waited.size >= names.length && Math.max(...waited.values()) <= 60, 'no road waits for people to be out of its way: ' + [...waited.values()])
   const looks = Math.max(...[...looked.values()].map(l => l.n))
   assert.ok(looks <= took / rules.again && looks < 12, 'few searches: ' + looks)
 
@@ -104,8 +95,8 @@ function play(room) {
   const again = change => { const v = open(room, {from: w}); v.lose(() => change?.(v)); return v }
   const razed = (v, name, n) => { v.raze(workOf(v, name, hallAt(n))) }
   /** Without its outposts, as if it had never begun any. */
-  const hallOnly = v => { for (const o of [...v.db.outpost.iter()]) { v.db.outpost.key.delete(o.key); for (const i of [hallAt(o.n), roadAt(o.n)]) {
-      const key = o.town + '/' + i
+  const hallOnly = v => { for (const o of [...v.db.outpost.iter()]) { v.db.outpost.key.delete(o.key); {
+      const key = o.town + '/' + hallAt(o.n)
       for (const t of ['townWork', 'townPlan', 'townSite']) v.db[t].key.delete(key)
       for (const b of [...v.db.townBlocks.iter()]) if (b.work === key) v.db.townBlocks.key.delete(b.key) } }
     for (const p of [...v.db.posted.iter()]) v.db.posted.key.delete(p.key)
