@@ -118,6 +118,7 @@ export interface Hooks {
   /** Whether they have nothing to fight with but their fists. */
   bare(ctx: Context, c: Actor): boolean;
   targetOf(world: Scene['world'], c: Actor): Target;
+  canSee(world: Scene['world'], c: Actor, foe: Target): boolean;
   feudIn(ctx: Context, roomId: string): Feud;
   sightIn(ctx: Context, roomId: string, feud: Feud): Sight;
   /** Whether they don't notice somebody they could see, or let them be, for what is on either (uses.ts misses). */
@@ -2307,7 +2308,7 @@ export function townsfolk(h: Hooks) {
   function threatsTo(m: Me, within: number): Foe[] {
     const {t, c} = m, b = c.body!;
     const harmless = harmlessIn(t);
-    return foesOf(t, c).filter(o => !harmless.has(o.key) && Math.abs(o.y - b.y) < 7 && Math.hypot(o.x - b.x, o.z - b.z) <= within);
+    return foesOf(t, c).filter(o => !harmless.has(o.key) && Math.abs(o.y - b.y) < 7 && Math.hypot(o.x - b.x, o.z - b.z) <= within && h.canSee(t.scene.world, c, o));
   }
   /** Somebody who is no fighter and has nothing in their hands puts up their fists, against whoever is any danger to
    * them and near enough to hit: only with nowhere to run, or nothing that has them run. They go after nobody. */
@@ -2896,7 +2897,7 @@ export function townsfolk(h: Hooks) {
     const feet = (p: Node) => h.targetOf(scene.world, {...c, ...p, body: {...b, ...p}}).y, me = h.targetOf(scene.world, c);
     const alive = h.charactersIn(ctx, c.roomId).filter(o => o.health), taken = alive.map(o => h.targetOf(scene.world, o));
     const sight = h.sightIn(ctx, c.roomId, feud);
-    if (!alive.some((o, i) => relation(c as Character, o, feud) === 'foe' && against(taken[i], me) && !sight.hidden(c, {...o, ...spot(o)}) && !h.misses(ctx, c, {...o, ...spot(o)}))) return undefined;
+    if (!alive.some((o, i) => relation(c as Character, o, feud) === 'foe' && against(taken[i], me) && !sight.hidden(c, {...o, ...spot(o)}) && !h.misses(ctx, c, {...o, ...spot(o)}) && h.canSee(scene.world, c, taken[i]))) return undefined;
     /** Standing room for one more within `cells` of there, with nothing between it and who calls. */
     const room = (by: Node, cells: number, fits: (y: number, low: number) => boolean) => {
       const spots: Node[] = [];
@@ -3063,6 +3064,12 @@ export function townsfolk(h: Hooks) {
         walkOn(me);
         return;
       }
+    }
+    // A pursuit begun in sight may finish the route already computed to
+    // the last-known location. Never recompute against the unseen target's
+    // coordinates, and give up if the foe died, left, or is no longer hostile.
+    if (f.foe && f.job === 'foe' && going(me) && foesOf(t, c).some(o=>o.key===f.foe)) {
+      walkOn(me); return;
     }
     if (f.foe) save({foe: ''});
     if (f.job === 'foe') {
@@ -3365,7 +3372,7 @@ export function townsfolk(h: Hooks) {
     const y = h.targetOf(t.scene.world, c).y;
     for (const o of list) {
       const d = Math.hypot(o.x - c.body!.x, o.z - c.body!.z);
-      if (d <= at && Math.abs(o.y - y) < high && (d <= ARM || !blocked(t, f, o.key, o)) && (!shown || o.shown) && where(o)) { at = d; best = o; }
+      if (d <= at && Math.abs(o.y - y) < high && (d <= ARM || !blocked(t, f, o.key, o)) && (!shown || o.shown) && where(o) && h.canSee(t.scene.world, c, o)) { at = d; best = o; }
     }
     return best;
   }
@@ -3373,7 +3380,7 @@ export function townsfolk(h: Hooks) {
    * where: only of those there. hands: also with what doesn't shoot. */
   function inShot(t: Turn, c: Actor, f: Folk, sight: number, where: (o: Target) => boolean = () => true, hands = false): Target | undefined {
     const at = c.body!, off = (o: Target) => Math.hypot(o.x - at.x, o.z - at.z);
-    const near = foesOf(t, c).filter(o => off(o) <= sight && where(o)).sort((a, b) => off(a) - off(b)).slice(0, 6);
+    const near = foesOf(t, c).filter(o => off(o) <= sight && where(o)).sort((a, b) => off(a) - off(b)).filter(o => h.canSee(t.scene.world, c, o)).slice(0, 6);
     if (!near.length || !hands && !h.shoots(t.ctx, c)) return undefined;
     return near.find(o => { const d = off(o) || 1; return h.attackOn(t.ctx, c, o, {x: (o.x - at.x) / d, z: (o.z - at.z) / d}, t.scene.world); });
   }
@@ -4256,7 +4263,7 @@ export function townsfolk(h: Hooks) {
   function keepWatch(m: Me, {work, posts, open: there, shun}: Watch) {
     const {t, c, f} = m, {ctx} = t, b = h.characterOf(ctx, c.key)!.body!;
     const off = (p: {x: number, z: number}, q: {x: number, z: number}) => Math.hypot(p.x - q.x, p.z - q.z);
-    const foe = foesOf(t, c).filter(o => off(o, b) <= WATCH && !blocked(t, f, o.key, o)).sort((p, q) => off(p, b) - off(q, b))[0];
+    const foe = foesOf(t, c).filter(o => off(o, b) <= WATCH && !blocked(t, f, o.key, o) && h.canSee(t.scene.world, c, o)).sort((p, q) => off(p, b) - off(q, b))[0];
     if (!foe && gather(m)) return;
     const taken = new Set(t.folk.filter(o => o.town === f.town && o.key !== f.key).map(o => ctx.db.folk.key.find(o.key)).flatMap(o => o && asWas(o).job === 'watch' ? [asWas(o).at] : []));
     const at = posts.findIndex(p => p.x === cellOf(b.x) && p.z === cellOf(b.z) && Math.abs(p.y - b.y) <= 0.6);
