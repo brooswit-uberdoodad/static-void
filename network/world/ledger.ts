@@ -33,6 +33,16 @@ export const total = (p: Price): number => RESOURCES.reduce((n, r) => n + (p[r] 
 /** Pay for something: what is left, or nothing at all when there isn't enough. */
 export const pay = (have: Price, price: Price): Stock | undefined => covers(have, price) ? less(have, price) : undefined;
 
+/** What is in all of these places together. */
+export const sum = (all: Price[]): Stock => all.reduce<Stock>((a, b) => plus(a, b), stock());
+/** Pay for something out of several places, the first of them first: what each has left, in the same order, or nothing at all
+ * when all of them together have too little. No place ends with more than it had, and together they end with just that much less. */
+export function draw(places: Price[], price: Price): Stock[] | undefined {
+  if (!covers(sum(places), price)) return undefined;
+  let due = stock(price);
+  return places.map(has => { const takes = least(has, due); due = less(due, takes); return less(has, takes); });
+}
+
 /** Why this is no price, if it isn't one: whole numbers of 0..max of the resources there are. */
 export function noPrice(p: unknown, max = 100000): string | undefined {
   if (!p || typeof p !== 'object' || Array.isArray(p)) return 'must be a price';

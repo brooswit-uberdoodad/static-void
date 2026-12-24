@@ -1,13 +1,14 @@
 // The client's StaticVoidWalk must land exactly where the server's walk.ts
 // does. Usage: WalkParity.exe CASES [TOWER_CASES [JUMP_CASES [CLIMB_CASES [LEDGE_CASES
-// [SPRINT_CASES [BODY_CASES [SLOPE_CASES [WALLRUN_CASES [RUSH_CASES [STEPDOWN_CASES [HOLDLEAP_CASES [CROUCH_CASES [CHAIN_CASES [OVERHEAD_CASES [SKID_CASES [LOADING_CASES [WAYS_CASES]]]]]]]]]]]]]]]]] (written by network/world/walk.test.cjs,
+// [SPRINT_CASES [BODY_CASES [SLOPE_CASES [WALLRUN_CASES [RUSH_CASES [STEPDOWN_CASES [HOLDLEAP_CASES [CROUCH_CASES [CHAIN_CASES [OVERHEAD_CASES [SKID_CASES [LOADING_CASES [WAYS_CASES [RISING_CASES]]]]]]]]]]]]]]]]]] (written by network/world/walk.test.cjs,
 // tower.test.cjs, jump.test.cjs, climb.test.cjs, ledge.test.cjs, sprint.test.cjs,
-// bodies.test.cjs, slope.test.cjs, wallrun.test.cjs, rush.test.cjs, stepdown.test.cjs, holdleap.test.cjs, crouch.test.cjs, chain.test.cjs, overhead.test.cjs, skid.test.cjs, loading.test.cjs and ways.test.cjs). BODY_CASES hold
+// bodies.test.cjs, slope.test.cjs, wallrun.test.cjs, rush.test.cjs, stepdown.test.cjs, holdleap.test.cjs, crouch.test.cjs, chain.test.cjs, overhead.test.cjs, skid.test.cjs, loading.test.cjs, ways.test.cjs and rising-ground.test.cjs). BODY_CASES hold
 // StaticVoidBodies to bodies.ts. SLOPE_CASES give cells of ground, some too steep
 // to stand on. WALLRUN_CASES give a walker wallrun time and solid tiles their height.
 // RUSH_CASES give a walker the skills its sprint builds up speed by. LOADING_CASES
 // say what a tick comes to while something is being loaded. WAYS_CASES put on a walker
 // what changes how it moves (WalkWays); their ticks are as they are asked of it.
+// RISING_CASES have open land of some height and slope around what is built.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -17,6 +18,16 @@ using StaticVoid;
 static class WalkParity
 {
     static double Number(string text) { return double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture); }
+
+    // Open land around what is built (rising-ground.test.cjs land): Y, rising by X
+    // along X between From and To, and by Z along Z everywhere.
+    sealed class Land : IWalkTerrain
+    {
+        public Func<int, int, WalkColumn> Built;
+        public double Y, X, Z, From, To;
+        public double? GroundAt(double x, double z) { return Y + X * Math.Max(From, Math.Min(To, x)) + Z * z; }
+        public WalkColumn Column(int x, int z) { return Built(x, z); }
+    }
 
     static int Main(string[] args)
     {
@@ -31,7 +42,7 @@ static class WalkParity
         int crowded = 0, turned = 0, laden = 0;
         var others = new List<StaticVoidBodies.Other>();
         var columns = new Dictionary<long, WalkColumn>();
-        Func<int, int, WalkColumn> column = (cx, cz) => { WalkColumn c; return columns.TryGetValue(((long)cx << 32) ^ (uint)cz, out c) ? c : null; };
+        Func<int, int, WalkColumn> built = (cx, cz) => { WalkColumn c; return columns.TryGetValue(((long)cx << 32) ^ (uint)cz, out c) ? c : null; }, column = built;
         // Cells of ground, each its corner's height and those east and north of
         // it: with any, a case has slopes.
         var grades = new Dictionary<long, WalkGrade>();
@@ -62,11 +73,12 @@ static class WalkParity
             var part = line.Split(' ');
             switch (part[0])
             {
-                case "case": solid.Clear(); columns.Clear(); cases++; hands = true; sprint = 0; tall = 0; others.Clear(); grades.Clear(); steep = 0; wallrun = null; walls.Clear(); skills = null; ways = new WalkWays(); feather = 0; break;
+                case "case": solid.Clear(); columns.Clear(); cases++; hands = true; sprint = 0; tall = 0; others.Clear(); grades.Clear(); steep = 0; column = built; wallrun = null; walls.Clear(); skills = null; ways = new WalkWays(); feather = 0; break;
                 case "ways": ways = new WalkWays(); foreach (var way in part[1].Split(',')) ways.Add(way); break;
                 case "hands": hands = part[1] == "1"; break;
                 case "sprint": sprint = Number(part[1]); break;
                 case "skills": skills = new SprintSkills { Sprint = Number(part[1]), Acceleration = Number(part[2]), Juke = Number(part[3]), TurnRate = Number(part[4]) }; break;
+                case "land": column = new Land { Built = built, Y = Number(part[1]), X = Number(part[2]), Z = Number(part[3]), From = Number(part[4]), To = Number(part[5]) }.Column; break;
                 case "steep": steep = Number(part[1]); break;
                 case "wr": wallrun = new WalkWallrun { Ticks = int.Parse(part[1]), Damper = Number(part[2]), Wall = wall }; break;
                 case "wj": wallrun.LeapUp = Number(part[1]); wallrun.LeapOut = Number(part[2]); wallrun.LeapPush = int.Parse(part[3]); wallrun.LeapGrace = int.Parse(part[4]); break;

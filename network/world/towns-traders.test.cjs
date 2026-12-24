@@ -197,8 +197,13 @@ const parts = {
     const w = stage.open('alpha'), n = w.sites[0].name, at = f => w.db.posted.key.find(f.key)?.work, out = role => w.people(n, role).find(f => /\/\d+$/.test(at(f) ?? '')), post = () => [...w.db.outpost.iter()].find(o => o.town === w.room + '/' + n)
     w.until('an outpost', 600, () => !!post(), w.books); w.until('its two, and the hall\'s', 900, () => !!out('fence') && !!out('custodian') && w.people(n, 'fence').length === 2 && w.people(n, 'custodian').length === 2, w.books)
     const o = post(), key = out('custodian').key, home = {x: o.doorX, z: o.doorZ}, hall = w.people(n, 'custodian').find(f => f.key !== key).key
-    w.until('they are out there', 200, () => off(bodyOf(w, key), home) < 14, w.books)
+    // Wherever they are on their way out there, a pause of theirs is just over, in a second that is not one they look about in anyhow.
+    let h = 7; for (const c of key) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193) >>> 0
+    const beat = () => Number((w.clock / 1_000_000n + BigInt(h)) % 8n)
+    w.until('they are out there', 200, () => off(bodyOf(w, key), home) < 14 && beat() > 1 && beat() < 6, w.books)
     const {x, z} = bodyOf(w, key), id = lay(w, 'sword', {x: Math.round(x), z: Math.round(z)}); let had = false
+    w.lose(() => { w.db.route.key.delete(key); w.db.folk.key.update({...rowOf(w, key), job: 'linger', at: String(w.clock), leg: 0, tries: 0, legAt: w.clock, nextAt: w.clock}) })
+    w.until('they take what lies at their feet', 1, () => packed(w, key).includes(id), w.books); assert.ok(beat() > 0, 'and at once')
     w.until('it is the town\'s to sell', 200, () => stocked(w, n).includes(id), () => { w.books(); had ||= packed(w, key).includes(id); assert.ok(!packed(w, hall).length, 'not the one from the hall') })
     assert.ok(had && off(bodyOf(w, key), home) < 14, 'brought home to the outpost'); for (const role of ['fence', 'custodian']) w.run(20, () => { w.books(); assert.ok(w.people(n, role).length <= 2) })
     return 'one of each at the outpost and at the hall; what lay out there was brought in there'

@@ -1346,6 +1346,11 @@ alone, and everything gone and told again over a room change or a lost connectio
   route walks down one cube, and where it goes down more the NPC leaps, as before.
   `stepdown.test.cjs` checks it at every speed: the exact limit and 1/4096 more,
   no floor at all, stairs, corners, seams, hangs, falls and seeded wandering.
+* Rising land (`walk.ts` `meets`): beside something built a height in the air is
+  a real one, so open land that rises on the way can come up to the feet. It
+  carries them from there: whoever falls lands on it, and whoever still rises
+  goes on up from it. Where there is no room for the body over it they stop
+  short. `rising-ground.test.cjs` checks it.
 * Mantle: in the air, holding jump (act 4, sent every tick it is held) while
   pushing into a tower wall pulls the walker up onto the ledge, if the top is
   at most 2 cells over its feet, its hands are free (no weapon drawn; the
@@ -2964,7 +2969,8 @@ and somebody in arms.
   leaves them there: from then on they are the fences' to sell, the very same rows. No two go for
   the same thing, and somebody else may be there first. What they find no way to they leave for a
   while, and what lies by an anvil is left for whoever it was made for. They fetch nothing more
-  while the fences have forty. With nothing to fetch they go about. A stack of wood, or of anything
+  while the fences have forty. With nothing to fetch they go about, and look round where they stop and
+  before they go on. A stack of wood, or of anything
   else the town has a use for (`stacks.ts`), counts as one piece: it goes into the town's stores like any
   load, every unit of it once, and never to the fences, however much those have. What no
   town here has a use for is left where it is.
@@ -3096,6 +3102,8 @@ metal. The resident takes a job, a harvest raises the next, and they fill up to 
 wooden-clubbed militia. Then each loses a worker, its farms with all its food, and everybody, and pays
 its own way back. Last, everybody goes and all it had: it stays gone, and with `relief` it comes back. `towns-homes.test.cjs` holds a job to one
 payment and a field to what has grown, and sees that only soldiers raid.
+`towns-beds.test.cjs` sees that the bed a person has (`home`) goes with them, and that beds and what is
+in each building (`work_stock`) go with their town, by the town each row names. Nothing writes either of those two tables yet.
 `towns-meals.test.cjs` empties a town with bare fields: it raises as many as it had laid by food for.
 `towns-beset.test.cjs` puts raiders at the doors of an empty one: it spends nothing and nobody comes
 out until they are gone, and then it is worked again, also with not a coin left.
