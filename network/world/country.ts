@@ -50,11 +50,19 @@ export type Under = Cell & {y: number, top?: number, stair?: boolean, up?: numbe
 export function underPlan(cubes: ReadonlyArray<Raised['cubes'][number]>): Under[] {
   const low = new Map<string, Under>(), at = new Set<string>();
   for (const {id, x, y, z} of cubes) {
-    const k = x + ',' + z, was = low.get(k); at.add(k + ',' + y);
+    const k = x + ',' + z, was = low.get(k);
+    // Keep a paint-only cell in the plan for ownership and surface placement,
+    // but never count its coordinate as a physical floor or foundation.
+    if (terrainPaintOf(id)) {
+      if (!was) low.set(k,{x,z,y,top:y,paint:true});
+      continue;
+    }
+    const physical = was?.paint ? undefined : was;
+    at.add(k + ',' + y);
     const high = shapeOf(id)?.capRgb ? y + 1 : y;
     if (high !== y) at.add(k + ',' + high);
-    const top = was?.top ?? -Infinity;
-    low.set(k, {x, z, y: Math.min(y, was?.y ?? y), paint: !!terrainPaintOf(id) && (was?.paint ?? true), ...high >= top ? {top: high, stair: shapeOf(id)?.shape === 'ramp'} : {top, stair: was!.stair}});
+    const top = physical?.top ?? -Infinity;
+    low.set(k, {x, z, y: Math.min(y, physical?.y ?? y), paint: false, ...high >= top ? {top: high, stair: shapeOf(id)?.shape === 'ramp'} : {top, stair: physical!.stair}});
   }
   for (const [k, c] of low) { let up = c.y; while (at.has(k + ',' + (up + 1))) up++; c.up = up; }
   return [...low.values()];

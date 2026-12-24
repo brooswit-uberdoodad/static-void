@@ -549,15 +549,9 @@ export function overlayOf(ctx: Context, roomId: string, seed: number): Overlay |
   return {
     spans,
     felled,
-    raised: wide ? (x, z) => {
-      const base = townAt(x, z)?.raised?.(x, z);
-      if (base === undefined) return undefined;
-      const all = over(x, z), records = all.flatMap(([, f]) => f.over(x, z).map(i => [f, i] as const));
-      // A painted cell with no built solid has its own natural terrain height,
-      // not the virtual integer height of the plan. Paid supports stay real.
-      if (records.some(([f, i]) => terrainPaintOf(f.blocks[i].id)) && !records.some(([f, i]) => f.state[i] && !terrainPaintOf(f.blocks[i].id))) return undefined;
-      return {base, spans: spans(x, z)};
-    } : undefined,
+    // underPlan excludes logical paint before it calculates a physical base.
+    // A planned cellar remains excavated even if a mark or its floor is unbuilt.
+    raised: wide ? (x, z) => { const base = townAt(x, z)?.raised?.(x, z); return base === undefined ? undefined : {base, spans: spans(x, z)}; } : undefined,
     open: (x, z) => !!townAt(x, z) || !!felled(x, z),
     blockAt(x, y, z) {
       for (const [work, f] of over(cellOf(x), cellOf(z))) { const block = f.blockAt(x, y, z); if (block !== undefined) return {work, block}; }

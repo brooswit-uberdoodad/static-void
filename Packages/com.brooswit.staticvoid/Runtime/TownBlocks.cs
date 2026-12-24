@@ -160,19 +160,16 @@ namespace StaticVoid
         public int? Raised(int x, int z, float ground)
         {
             int? low = null;
-            bool marked = false, solid = false;
             foreach (var w in order)
             {
                 if (w.Index < Outside || x < w.MinX || x > w.MaxX || z < w.MinZ || z > w.MaxZ) continue;
                 foreach (int i in w.At(x, z))
                 {
                     var b = w.Blocks[i];
+                    if (b.Paint > 0) continue;
                     if (low == null || b.Y < low) low = b.Y;
-                    marked |= b.Paint > 0;
-                    solid |= b.Paint == 0 && b.Hits > 0;
                 }
             }
-            if (marked && !solid) return null;
             while (low + 1 <= ground + Tread && Laid(x, z, low.Value + 1)) low++;
             return low;
         }
@@ -187,7 +184,7 @@ namespace StaticVoid
                 {
                     var b = w.Blocks[i];
                     // The top surface is a logical plan coordinate, not a second block.
-                    if (b.Y == y || b.Y + 1 == y && floorCap?.Invoke(b.Id) == true) return true;
+                    if (b.Paint == 0 && (b.Y == y || b.Y + 1 == y && floorCap?.Invoke(b.Id) == true)) return true;
                 }
             }
             return false;
@@ -243,7 +240,15 @@ namespace StaticVoid
                 if (w.Index < Outside || x < w.MinX || x > w.MaxX || z < w.MinZ || z > w.MaxZ) continue;
                 var ys = new HashSet<int>();
                 int lowest = int.MaxValue;
-                foreach (int i in w.At(x, z)) { int y = w.Blocks[i].Y; ys.Add(y); lowest = Math.Min(lowest, y); }
+                foreach (int i in w.At(x, z))
+                {
+                    var b = w.Blocks[i];
+                    if (b.Paint > 0) continue;
+                    int y = b.Y; ys.Add(y); lowest = Math.Min(lowest, y);
+                    // Match underPlan and Laid: a fused floor cap covers its
+                    // upper coordinate too; it isn't a hole in the cellar.
+                    if (floorCap?.Invoke(b.Id) == true) ys.Add(y + 1);
+                }
                 if (ys.Count < 2) continue;
                 int top = lowest;
                 while (ys.Contains(top + 1)) top++;
