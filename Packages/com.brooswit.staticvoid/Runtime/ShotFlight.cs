@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace StaticVoid
 {
@@ -73,5 +74,12 @@ namespace StaticVoid
         /// there when the view joined, nor what another shot left where it
         /// stopped, which goes nowhere (moves false).
         public static bool Released(bool primed, double stoppedMicros, bool moves = true) => primed && moves && stoppedMicros <= 0;
+
+        /// Whether a release is one of its own, not one more of a shot that
+        /// scatters: those leave together, so they are first seen in the same
+        /// frame, from the same point and by the same owner. let holds the
+        /// releases of this frame so far.
+        public static bool First(HashSet<(string, string, double, double, double)> let, string owner, string kind,
+            double x, double y, double z) => let.Add((owner, kind, x, y, z));
     }
 }
