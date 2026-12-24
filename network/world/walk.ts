@@ -1071,8 +1071,10 @@ function leaves(columns:Columns, px:number, pz:number, f:number, k:number, j:num
 // Across while airborne: a cell blocks if it is solid or the body at f
 // would overlap it, or, for one that stepped off an edge, if it is past the edge
 // of what it is coming down on (STEPPED): what is under it now, or comes under
-// it in the same row of cells.
-function airAxis(columns:Columns, x:number, z:number, y:number, h:number, dx:number, dz:number, solid:Solid, slopes?:Slopes, stepped = false):Point {
+// it in the same row of cells. y: its feet there, in that place's own frame.
+// Open land that comes up to them on the way carries them (meets), or, with no
+// room for the body over it, is in the way.
+function airAxis(columns:Columns, x:number, z:number, y:number, h:number, dx:number, dz:number, solid:Solid, slopes?:Slopes, stepped = false):Point3 {
   const blocks = (k:number, j:number, px:number, pz:number, f:number, on:number) =>
     solid(k, j) || obstructs(columns, px, pz, f, h, k, j) || (stepped && on - below(columns, px, pz, f, k, j) > STEP_OFF);
   const on = stepped ? bearing(columns, x, z, y) : 0;
@@ -1084,7 +1086,12 @@ function airAxis(columns:Columns, x:number, z:number, y:number, h:number, dx:num
   nx = flanks(columns, x, z, y, clip(columns, x, z, y, h, 0, nx, 'x'), z, h, 'x', 0);
   if (slopes) nx = reach(slopes, columns, solid, y, x, z, nx, z, 'x');
   // Its feet as the column it is in by now counts them.
-  const f = reframe(columns, x, z, nx, z, y), next = stepped ? bearing(columns, nx, z, f) : 0;
+  let f = reframe(columns, x, z, nx, z, y);
+  const carried = meets(columns, x, z, nx, z, y, f);
+  if (carried) {
+    if (around(columns, quantize(nx), z, 0, h).hit) { nx = x; f = y; } else f = 0;
+  }
+  const next = stepped ? bearing(columns, nx, z, f) : 0;
   let nz = axis(z, nx, dz, (j, k) => {
     let top = next;
     if (stepped) for (let a = cellOf(nx - RADIUS + EDGE); a <= cellOf(nx + RADIUS - EDGE); a++) top = Math.max(top, below(columns, nx, z, f, a, j));
@@ -1092,8 +1099,21 @@ function airAxis(columns:Columns, x:number, z:number, y:number, h:number, dx:num
   });
   nz = flanks(columns, nx, z, f, nx, clip(columns, nx, z, f, h, 0, nz, 'z'), h, 'z', 0);
   if (slopes) nz = reach(slopes, columns, solid, f, nx, z, nx, nz, 'z');
-  return {x:quantize(nx), z:quantize(nz)};
+  // All the way at once, but from where the land carried it on the way.
+  const fromX = carried ? nx : x, from = carried ? f : y, tx = quantize(nx), tz = quantize(nz);
+  const to = reframe(columns, fromX, z, tx, tz, from);
+  if (!meets(columns, fromX, z, tx, tz, from, to)) return {x:tx, z:tz, y:to};
+  if (!around(columns, tx, tz, 0, h).hit) return {x:tx, z:tz, y:0};
+  const back = reframe(columns, fromX, z, tx, z, from);
+  return {x:tx, z, y:meets(columns, fromX, z, tx, z, from, back) ? 0 : back};
 }
+
+// Whether open land rises to the feet of a body in the air, and past them, on
+// its way from (fromX, fromZ), where they are at y, to (x, z), where that is f.
+// Beside a column its height there is a real one (reframe), so land can; away
+// from any, it goes up with the land it is over.
+const meets = (columns:Columns, fromX:number, fromZ:number, x:number, z:number, y:number, f:number) =>
+  f < 0 && !columns(cellOf(x), cellOf(z)) && (y >= 0 || !!columns(cellOf(fromX), cellOf(fromZ)));
 
 // A height in the frame of the column at (fromX, fromZ), seen from the
 // column at (x, z): a tower counts from its base, open terrain from the
@@ -1947,7 +1967,7 @@ function tick(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:C
     }
     const length = Math.sqrt(mx * mx + mz * mz);
     const scale = step / Math.max(length, INPUT_SCALE);
-    const next = length > 0 ? airAxis(columns, x, z, y, h, mx * scale, mz * scale, solid, slopes, stepped) : {x, z};
+    const next = length > 0 ? airAxis(columns, x, z, y, h, mx * scale, mz * scale, solid, slopes, stepped) : {x, z, y};
     // Pushing into a wall with jump held: mantle, once per time in the air, and
     // not while ducking. A ledge there is room to hang from is caught instead, on the way
     // down past it (below), but for one the hands find no hold on, at most as high as the
@@ -1955,7 +1975,7 @@ function tick(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:C
     const stopped = (v:number, to:number) => Math.abs(v - to) > 2 * EDGE;
     const d = mx !== 0 && stopped(next.x, x + mx * scale) ? (mx > 0 ? 1 : 2)
       : mz !== 0 && stopped(next.z, z + mz * scale) ? (mz > 0 ? 3 : 4) : 0;
-    const from = length > 0 ? reframe(columns, x, z, next.x, next.z, y) : y;
+    const from = next.y;
     if (d && !held && (grip === 0 || stepped || dropped && !left) && (act & HOLD) && (!(act & DUCK) || d === lift) && !crouch && hands) {
       const up = ledge(columns, next.x, next.z, from, d, from + STEP_UP, solid);
       if (!(up && d === lift) && surface(columns, next.x, next.z, from, BODY, d) !== undefined) return clamber(columns, next.x, next.z, from, d, solid, crouch);
@@ -2003,7 +2023,7 @@ function tick(w:Walker, mx:number, mz:number, act:number, solid:Solid, columns:C
     for (const p of ways) {
       const ax = Math.abs(p.x - x), az = Math.abs(p.z - z);
       if (ax + az >= least || ax > STEP + 2 * EDGE || az > STEP + 2 * EDGE) continue;
-      const to = airAxis(columns, x, z, y, h, p.x - x, p.z - z, solid, slopes), ty = reframe(columns, x, z, to.x, to.z, y), next = around(columns, to.x, to.z, ty, h);
+      const to = airAxis(columns, x, z, y, h, p.x - x, p.z - z, solid, slopes), ty = to.y, next = around(columns, to.x, to.z, ty, h);
       if (Math.abs(to.x - p.x) > 2 * EDGE || Math.abs(to.z - p.z) > 2 * EDGE || ty + vy * TICK_SECONDS + h > next.ceiling) continue;
       least = ax + az; round = {x:to.x, z:to.z, y:ty, near:next};
     }

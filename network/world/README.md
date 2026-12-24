@@ -1346,6 +1346,11 @@ alone, and everything gone and told again over a room change or a lost connectio
   route walks down one cube, and where it goes down more the NPC leaps, as before.
   `stepdown.test.cjs` checks it at every speed: the exact limit and 1/4096 more,
   no floor at all, stairs, corners, seams, hangs, falls and seeded wandering.
+* Rising land (`walk.ts` `meets`): beside something built a height in the air is
+  a real one, so open land that rises on the way can come up to the feet. It
+  carries them from there: whoever falls lands on it, and whoever still rises
+  goes on up from it. Where there is no room for the body over it they stop
+  short. `rising-ground.test.cjs` checks it.
 * Mantle: in the air, holding jump (act 4, sent every tick it is held) while
   pushing into a tower wall pulls the walker up onto the ledge, if the top is
   at most 2 cells over its feet, its hands are free (no weapon drawn; the
