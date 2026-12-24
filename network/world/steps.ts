@@ -9,7 +9,8 @@
 //   entry     from somebody without a job (the unit of the role 'folk'), which is
 //             what a unit that says nothing is taken from
 //   advanced  from somebody who has a job. Nobody goes further twice at the same
-//             kind of building, however many of those a town has. With a `cooldown`
+//             kind of building, however many of those a town has, but to be the
+//             master of what they learnt there. With a `cooldown`
 //             that building, and no other, takes nobody else for so long after
 //   master    one at most in each building that has them, and only from their own
 //             trade there: a unit of its own, of the same role
@@ -38,7 +39,7 @@ export const sources = (s: Pick<Step, 'from'>, folk: string): readonly string[] 
 export interface Hopeful {creature: string; been: readonly string[]}
 /** Whether this one may come to it at a building of that name. */
 export const may = (who: Hopeful, s: Step, building: string, folk: string): boolean =>
-  who.creature !== s.creature && sources(s, folk).includes(who.creature) && !(advanced(s, folk) && who.been.includes(building));
+  who.creature !== s.creature && sources(s, folk).includes(who.creature) && !(advanced(s, folk) && !s.master && who.been.includes(building));
 /** What a town has, as `spares` asks. */
 export interface Muster {
   same: number;          // how many have the job somebody would leave, that one included, and not those already on the way out of it

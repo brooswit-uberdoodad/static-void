@@ -2776,8 +2776,29 @@ with a `price` (`items.ts`), in whole gold from 4. `trade.ts` says what a shop a
 do with it: a shop asks all of it and buys nothing, a fence pays a quarter and asks three quarters.
 `keepers.ts` is what they do all day, `errands.ts` who fetches what, and `masters.ts` who
 becomes the one master of a job in a building. `traders.test.cjs` checks the rules and
-`towns-traders.test.cjs` lives with them. Nobody can buy or sell yet, and nobody becomes a
-master: the first comes with the trade screen's side of it, the second with the scheduler.
+`towns-traders.test.cjs` lives with them. With `from` a shopkeeper is taken from the workers, who
+walks to the counter and learns it there like any other step; the shopkeeper a saved town has stays.
+
+**Its masters.** A unit of its own with `master`, the unit it is the master of, and with the same
+role and `at`, taken `from` that very unit:
+
+```json
+{"creature": "ember-guard-master", "master": "ember-guard", "from": ["ember-guard"], "role": "guard", "at": "guardhouse",
+ "station": ["master"], "kit": [{"kit0.mainHand": "battleaxe"}], "cost": {"gold": 60, "metal": 10}, "seconds": 6}
+```
+
+- There is one at most in each building. Once the town has its `hands` and the `kit` is there, whoever
+  has had the job longest of those who are free goes and learns it, at a station of the kind `master`.
+  That place is theirs from then on, also while they are out on a raid, so a building needs one for
+  each of the jobs it has a master of. When they die it is open again, and the next one goes.
+- They keep their trade, and wear and drop the `kit` like anybody's gear. The unit's own `health` and `kit`
+  are what makes them stronger.
+- They stand and fight. A master among the workers goes for a foe the others run from, though not for
+  another town's who only came for wood. A master among the healers mends as before, and one who trades
+  still runs.
+
+`towns-masters.test.cjs` goes through it in a town, with a shop whose keeper was a worker.
+`towns-masters-turns.test.cjs` does with a turn for the shops (`folk.shops`) and without.
 
 `raises` tells a home when to raise one more: a bed free, nobody much without a job, and
 food for it, with the next one's food kept by once there are two workers, so that a town
