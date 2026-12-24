@@ -3077,6 +3077,8 @@ A pack turns this on with `folk`. Without it towns feed and train their people a
 - `folk.start` is how many are there on the first day, `hands` how many workers come before
   any other job, `idle` how many may be without a job before no more are raised. `near` is
   how far a job is heard of, and must reach across the town.
+  On the first day they all stand by the hall's door, on a slope wherever somebody walks to
+  from there.
 - `folk.meals` is how many people's food a town lays by while its fields bear, 3 to 100, and
   half that while fewer than `hands` of them work.
   Without it a town stops at what the next two or three eat, and one whose workers are killed
