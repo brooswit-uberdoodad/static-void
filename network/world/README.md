@@ -2287,14 +2287,21 @@ For whoever deals with a town, in the same reducer as their own side of it:
 
 - `people.deal(ctx, town, {takes, gives})` (`townsfolk.ts`) gives the town what it takes
   and hands over what it gives, both or neither, and never what the town keeps for itself.
+  It is `false`, with nothing changed, for a resource there isn't, for anything but whole
+  numbers of 0 to 100000 a side, for the same one both ways, for more than a town's stores
+  can count, and for nothing at all.
 - The table `town_need` says how much of each a town has a use for (`need`, whatever it
   has of it already) and how much of that is not for sale (`keep`). It is written in the
   town's own turn, when it changes.
-- `people.surplus(ctx, town, item)` is how many pieces of gear a town may sell.
+- `people.surplus(ctx, town, item, work)` is how many pieces of gear the shop in one of its
+  buildings may sell: what is on that building's own shelf, over what its own places need.
+  `onShelf` (`holdings.ts`) are those pieces.
 
 `goods.ts` and `holdings.ts` are for gear a town makes: `recipes` of a building, the `kit`
-a job takes, how many sets a town has to have by (one for each place a job is learnt at)
-and how many it makes up to (half as many again). A piece is one row of `item` from the
+a job takes, how many sets each building has to have by (one for each of its places a job
+is learnt at) and how many are made for it (half as many again, rounded up). Two buildings
+with a place each keep one set and make two each. Somebody is fitted out from the shelf of
+the building they learn at, and else with what no other building needs (`people.fitting`). A piece is one row of `item` from the
 day it is made, and only its owner changes: `stock:TOWN`, `aside:KEY` for whoever is on
 the way to a job, or `fence:TOWN`. `steps.ts` says who may go from one job to another
 (`from`, `least`, `cooldown`, `master`). Packs may have all of this and it is checked, but
