@@ -1129,7 +1129,7 @@ export function townsfolk(h: Hooks) {
       return true;
     }
     // Into the hall's stores, or another building's that takes such a load.
-    const store = total(load) ? storesOf(ctx, town, here, load).sort((p, q) => far(p, b) - far(q, b)).find(s => by(s, s.cell ? 1.6 : 3.5) && handsTo(here, scene, s, b)) : undefined;
+    const store = total(load) ? storesOf(ctx, town, here, load).sort((p, q) => far(p, b) - far(q, b)).find(s => by(s.low ? {...s, y: Math.min(s.y, b.y)} : s, s.cell ? 1.6 : 3.5) && handsTo(here, scene, s, b)) : undefined;
     if (!store) return false;
     if (!putIn(ctx, town, load, ctx.db.townWork.key.find(workKey(town.key, store.work)) ?? undefined)) return false;
     if (OTHERS.length) ctx.db.burden.key.delete(f.key);
@@ -1215,7 +1215,7 @@ export function townsfolk(h: Hooks) {
   type Spot = Node & {name: string};
   /** Where goods are put down in a building. cell: whether it is a place of its own for that (station `store`). first: whether loads go there
    * before anywhere else. out: in front of its door, for one of before with no room known in it. */
-  type Store = Node & {work: number, cell: boolean, first: boolean, out: boolean};
+  type Store = Node & {work: number, cell: boolean, first: boolean, out: boolean, low: boolean};
   const spots = new Map<string, Layout>();
   const spotsOf = (ctx: Context, key: string): Spot[] => laidOut(ctx, key).rooms;
   /** Its places to work at, by kind, and what of the game's data they were laid out by (fittings). */
@@ -1247,10 +1247,12 @@ export function townsfolk(h: Hooks) {
     const w = unit.waits && worksIn(t, town).find(w => w.name === unit.at && inUse(w) && !w.missing);
     return w ? spotsOf(t.ctx, w.key).find(s => s.name.includes(unit.waits!)) : undefined;
   }
-  /** Where goods are put down in one building: its places to do so (station `store`), one each, or else the room for it. */
+  /** Where goods are put down in one building: its places to do so (station `store`), one each, or else the room for it. low: it
+   * lies in ruins, maybe without a floor to bring them up to, so that whoever is in there may stand below it as well. */
   function storesAt(ctx: Context, town: Town, here: TownHere, work: number, name: string): Store[] {
-    const key = workKey(town.key, work), cells = laidOut(ctx, key).stations.filter(s => s.name === 'store'), first = !!towns!.buildings[name]?.storehouse;
-    return (cells.length ? cells : [roomOf(ctx, town, here, work, 'stores')]).map(({x, z, y}) => ({x, z, y, work, cell: !!cells.length, first, out: !cells.length && !spotsOf(ctx, key).length}));
+    const key = workKey(town.key, work), w = ctx.db.townWork.key.find(key), low = !!w && !inUse(w);
+    const cells = laidOut(ctx, key).stations.filter(s => s.name === 'store'), first = !!towns!.buildings[name]?.storehouse;
+    return (cells.length ? cells : [roomOf(ctx, town, here, work, 'stores')]).map(({x, z, y}) => ({x, z, y, work, cell: !!cells.length, first, out: !cells.length && !spotsOf(ctx, key).length, low}));
   }
   /** Where a load may go: the hall's stores, and those of any other building in use that takes all there is in it. With
    * `stores` (towns.ts) that is each with room for it, but nobody's home. */
@@ -1258,14 +1260,14 @@ export function townsfolk(h: Hooks) {
     const lots = towns!.stores && lotsOf(ctx, town);
     const more = worksOf(ctx, town).filter(w => {
       const b = towns!.buildings[w.name];
-      return b && w.index && (b.takes || lots && !isHome(towns!, w.name)) && inUse(w) && (!b.takes || parts(load).every(([what]) => b.takes!.includes(what))) && (!lots || roomAt(w, lots) >= total(load));
+      return b && !isHall(w) && (b.takes || lots && !isHome(towns!, w.name)) && inUse(w) && (!b.takes || parts(load).every(([what]) => b.takes!.includes(what))) && (!lots || roomAt(w, lots) >= total(load));
     });
-    return [{index: 0, name: towns!.hall}, ...more].flatMap(({index, name}) => storesAt(ctx, town, here, index, name));
+    return [{index: hallWork(here), name: towns!.hall}, ...more].flatMap(({index, name}) => storesAt(ctx, town, here, index, name));
   }
   /** Whether something can be put down there from here: only by who has come into the building, on the same floor, with nothing between
    * them and the place at the height of their chest. Never over a wall or through a door that is built shut. */
-  function handsTo(here: TownHere, {world}: Scene, to: Node & {work: number, out?: boolean}, at: Node): boolean {
-    if (Math.abs(at.y - to.y) >= 1) return false;
+  function handsTo(here: TownHere, {world}: Scene, to: Node & {work: number, out?: boolean, low?: boolean}, at: Node): boolean {
+    if (to.low ? at.y - to.y >= 1 : Math.abs(at.y - to.y) >= 1) return false;
     const x = cellOf(at.x), z = cellOf(at.z), o = outpostOf(here, to.work);
     if (!to.out && !(o ? roundOut(o, 0)(x, z) : here.worksAt(x, z).includes(to.work))) return false;
     const [tx, tz] = [cellOf(to.x), cellOf(to.z)], dx = tx - at.x, dz = tz - at.z, n = Math.ceil(Math.hypot(dx, dz) * 10);
@@ -1278,7 +1280,7 @@ export function townsfolk(h: Hooks) {
     return true;
   }
   /** The same for who walks to it and will stand in the middle of that cell. */
-  const handsFrom = (m: Me, to: Node & {work: number, out?: boolean}, n: Node) => handsTo(m.here, m.t.scene, to, {x: cellOf(n.x), z: cellOf(n.z), y: n.y});
+  const handsFrom = (m: Me, to: Node & {work: number, out?: boolean, low?: boolean}, n: Node) => handsTo(m.here, m.t.scene, to, {x: cellOf(n.x), z: cellOf(n.z), y: n.y});
   /** The places on a building's lookout, those with the most to see first (masonry.ts outlooks).
    * out: on the walk of a piece of the wall, to look out this way. */
   const posts = new WeakMap<Fabric, Node[]>();
@@ -4746,7 +4748,8 @@ export function townsfolk(h: Hooks) {
   /** Where whoever has their job at one of its works is to be found: their own place in it, or its door; the hall's, without one. */
   function deskOf(m: Me): Node & {work: number, out: boolean} {
     const {ctx} = m.t, own = ctx.db.station.key.find(m.f.key), place = placeAt(ctx, own), w = own && ctx.db.townWork.key.find(own.work);
-    return {...place ?? doorOf(m.here, w?.index ?? 0), work: w?.index ?? 0, out: !place};
+    const work = w?.index ?? hallWork(m.here);
+    return {...place ?? doorOf(m.here, work), work, out: !place};
   }
   /** Where they put so much down: the stores of the building they have their job at, whatever loads others may bring there, if it has room, or
    * else the nearest stores that do (storesOf); but for those they found no way to. undefined: no way to any. */

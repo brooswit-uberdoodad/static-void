@@ -11,6 +11,9 @@
 //      All of it is on the books at every tick.
 //   5. A custodian of an outpost on a raised floor, down on the ground beside it with metal they found, which no worker may bring
 //      there: they have it until they are up in it, and then it lies there alone, once.
+//   6. The same for the hall of a town on land left as it is, which is a building out there like any other: a worker with a load
+//      and a custodian with metal come from outside its door and have all of it until they stand in there, up on its floor.
+//      While it lies in ruins, without a floor to stand on, they put it down on the ground in there.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-haul.test.cjs
 'use strict'
 const assert = require('node:assert/strict')
@@ -168,11 +171,12 @@ const house = one('house'), store = one('storehouse'), farm = one('farm'), room 
   notes.push('a town of before, opened so: the same goods in the same places; 150 s on they lie in ' + [...used].sort().join(', ') + ', no more than ' + most + ' in one, and what held 90 keeps ' + inIt(v, far))
 }
 
+const metals = s => { for (const [was, now] of [['twoHandedEquipment?:string,', 'twoHandedEquipment?:string, resource?:string, stack?:number,'], ["  bow: {hand:'two', equipment:'bow'},", "  bow: {hand:'two', equipment:'bow'},\n  metal: {resource:'metal', stack:50},"]]) { assert.ok(s.includes(was), was); s = s.replace(was, now) } return s }
+const custodians = p => { for (const t of p.towns.towns) { t.units.push({creature: t.name + '-custodian', role: 'custodian', at: 'hall', cost: {gold: 20}, seconds: 5, equipment: '', health: 3, places: 1, pace: 0.8}); p.towns.outposts.jobs[t.name + '-custodian'] = 1 } }
 // ---- 5. Up to an outpost, by who is based there ----
 {
   const far = homes({gather: true, coast: true, outposts: true, storing: true,
-    ruled: s => { for (const [was, now] of [['twoHandedEquipment?:string,', 'twoHandedEquipment?:string, resource?:string, stack?:number,'], ["  bow: {hand:'two', equipment:'bow'},", "  bow: {hand:'two', equipment:'bow'},\n  metal: {resource:'metal', stack:50},"]]) { assert.ok(s.includes(was), was); s = s.replace(was, now) } return s },
-    change: p => { quiet(p); Object.assign(p.towns.start, {gold: 3000, wood: 6000}); for (const t of p.towns.towns) { t.units.push({creature: t.name + '-custodian', role: 'custodian', at: 'hall', cost: {gold: 20}, seconds: 5, equipment: '', health: 3, places: 1, pace: 0.8}); p.towns.outposts.jobs[t.name + '-custodian'] = 1 } }})
+    ruled: metals, change: p => { quiet(p); Object.assign(p.towns.start, {gold: 3000, wood: 6000}); custodians(p) }})
   const v = far.open('beta'), up = () => { for (const k of [...v.db.townWork.iter()]) if (!k.finished) v.raise(k) }
   v.until('an outpost', 900, () => [...v.db.outpost.iter()].length > 0, up); up()
   const [o] = v.db.outpost.iter(), m = o.town.split('/')[1], {key: work, name} = v.works(m, 'outpost')[0], to = JSON.parse(v.db.townPlan.key.find(work).spots).find(s => s.name === 'door')
@@ -196,5 +200,36 @@ const house = one('house'), store = one('storehouse'), farm = one('farm'), room 
     u.run(20, () => assert.equal(metal(u), JSON.stringify([[work, 37]]), 'once'))
   }
   notes.push('37 metal of a custodian based at an outpost ' + o.base + ' blocks up: in its stores alone once they are up in it, ' + took.map(s => s.toFixed(0) + ' s').join(' and ') + ' from the ground behind it and at its door')
+}
+// ---- 6. A hall on land left as it is ----
+{
+  const wild = homes({gather: true, coast: true, natural: true, outposts: true, grows: true, grades: true, fences: true, storing: true, ruled: metals, change: p => { quiet(p); custodians(p) }})
+  const v = wild.open('alpha'), took = []; assert.ok(v.natural); v.run(1)
+  for (const {name: m} of v.sites) {
+    const [hall] = v.works(m, 'hall'), town = 'alpha/' + m, plan = v.db.townPlan.key.find(hall.key), all = unpackBlocks(plan.blocks), rooms = JSON.parse(plan.spots), door = rooms.find(s => s.name === 'door'), to = rooms.find(s => s.name === 'stores')
+    assert.ok(hall.index && hall.finished && !v.db.townWork.key.find(town + '/0'), 'a building with a number of its own'); assert.ok(to && to.y >= 2, 'and its floor up on its footing')
+    const o = {minX: Math.min(...all.map(b => b.x)), maxX: Math.max(...all.map(b => b.x)), minZ: Math.min(...all.map(b => b.z)), maxZ: Math.max(...all.map(b => b.z))}
+    const within = (b, low) => cell(b.x) >= o.minX && cell(b.x) <= o.maxX && cell(b.z) >= o.minZ && cell(b.z) <= o.maxZ && (low ? b.y < to.y + 1 : Math.abs(b.y - to.y) < 1)
+    // Three cells out from the wall its door is in.
+    const [[dx, dz]] = [[door.x - o.minX, [-1, 0]], [o.maxX - door.x, [1, 0]], [door.z - o.minZ, [0, -1]], [o.maxZ - door.z, [0, 1]]].sort((p, q) => p[0] - q[0]).map(p => p[1])
+    const spot = {x: dx < 0 ? o.minX - 3 : dx > 0 ? o.maxX + 3 : door.x, z: dz < 0 ? o.minZ - 3 : dz > 0 ? o.maxZ + 3 : door.z}
+    for (const how of ['worker', 'custodian', 'ruins']) {
+      const u = wild.open('alpha', {from: v}), [f] = u.people(m), {key} = f, held = what => what === 'wood' ? u.town(m).wood + u.town(m).warWood : u.stores(m)[what], what = how === 'custodian' ? 'metal' : 'wood', much = what === 'metal' ? 37 : towns.load; let id
+      u.lose(() => {
+        for (const p of u.people(m)) if (p.key !== key) u.db.npc.key.update({...u.db.npc.key.find(p.key), health: 0})
+        u.db.npcBody.key.update({...u.db.npcBody.key.find(key), ...spot, y: 0, vy: 0, grip: 0}); u.db.npc.key.update({...u.db.npc.key.find(key), ...spot})
+        u.db.folk.key.update({...f, unit: m + (what === 'metal' ? '-custodian' : '-worker'), job: '', at: '', tries: 0, leg: 0, gold: 0, wood: what === 'wood' ? much : 0, nextAt: 0n, shun: ''}); u.db.route.key.delete(key); u.db.burden.key.delete(key)
+        for (const k of u.works(m)) if (k.key !== hall.key) fill(u, k, 9000) // nowhere else to go with it
+        if (what === 'metal') { id = u.db.item.insert({id: 0n, roomId: 'alpha', def: 'metal', owner: 'npc:' + key, slot: 'pack:0', scope: 'pack:npc:' + key, x: 0, z: 0}).id; u.db.stack.insert({id, roomId: 'alpha', amount: much}) }
+      })
+      if (how === 'ruins') u.raze(u.db.townWork.key.find(hall.key))
+      const has = () => what === 'metal' ? u.db.stack.id.find(id)?.amount ?? 0 : u.db.folk.key.find(key).wood, was = held(what), from = u.clock
+      u.until(how + ': it is put down', 120, () => !has(), () => { if (has()) assert.deepEqual([has(), held(what)], [much, was], 'all of it in hand until then') })
+      const b = u.db.npcBody.key.find(key)
+      assert.ok(within(b, how === 'ruins'), how + ' of ' + m + ': ' + [b.x, b.z, b.y]); assert.equal(held(what), was + much, 'in the hall, once')
+      assert.ok(![...u.db.workStock.iter()].some(g => g.town === town && g.resource === what), 'and nowhere else'); took.push(how + ' ' + (Number(u.clock - from) / 1e6).toFixed(0) + ' s')
+    }
+  }
+  notes.push('into the hall of a town on land left as it is only from inside, up on its floor, or on the ground in there while it lies in ruins: ' + took.join(', '))
 }
 console.log('PASS towns-haul: loads go into the buildings of a town that people can walk to\n  ' + notes.join('\n  '))

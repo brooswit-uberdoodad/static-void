@@ -3170,7 +3170,9 @@ Goods are only ever put down from inside: whoever has them has come into that bu
 has nothing solid between their chest and that place. The same goes for the way there, so that nobody stops outside
 a wall with the room right behind it, or on the ground under a raised outpost. It is so for workers and for custodians, who
 bring what they find to the building they are based in, whatever loads that `takes` from workers, and to the nearest with room when it
-is full. Only a building saved before anybody knew its rooms takes goods at its door, from outside.
+is full. The hall is no exception, also on land left as it is, where it is a building out there like any other. While a
+hall lies in ruins, maybe without a floor, the ground in there will do. Only a building saved before anybody knew its
+rooms takes goods at its door, from outside.
 
 The tables are private: `town_stock` (what a town's hall holds besides gold and wood; no row yet means what
 the pack starts it with), `work_stock` (what its other buildings hold), `growth` (what is left in a field), `burden` (food in somebody's hands)
