@@ -155,6 +155,9 @@ export interface Hiring {
   /** Whether there is somebody to take it here now, a place for them and a set of what it takes (steps.ts). Nobody else waits for
    * one that can't be had. Without it anybody can take any. */
   can?(creature: string): boolean;
+  /** Put off for now, though the town could have it: nobody is taken on for it, and nobody who has a place to hold waits
+   * their turn behind it (waitingFor). Without it nothing is. */
+  later?(creature: string): boolean;
 }
 /** How many may hold a job from one building of this name: none where it isn't offered. */
 export const placesAt = (j: Job, building: string): number => building === j.at ? j.places ?? Infinity : j.also?.[building] ?? 0;
@@ -165,13 +168,13 @@ export const offeredAt = (j: Pick<Job, 'at' | 'also'>): string[] => [j.at, ...Ob
  * rest is furthest behind its share. Only what can be paid for now. */
 export function openings(h: Hiring, building: string): Job[] {
   const {open, wanted, pays, part, works} = asked(h);
-  return h.jobs.filter(j => taken(h, j, c => h.here?.(c) ?? 0) < placesAt(j, building) && open(j) && wanted(j) && pays(j))
+  return h.jobs.filter(j => taken(h, j, c => h.here?.(c) ?? 0) < placesAt(j, building) && open(j) && wanted(j) && pays(j) && !h.later?.(j.creature))
     .sort((a, b) => Number(works(b)) - Number(works(a)) || part(a) - part(b) || h.jobs.indexOf(a) - h.jobs.indexOf(b));
 }
 /** What the town would take somebody on for now, whichever building of it, if it could pay: nobody goes further on what these cost. */
 export function unpaid(h: Hiring): Job[] {
   const {open, wanted, pays} = asked(h);
-  return h.jobs.filter(j => open(j) && wanted(j) && !pays(j));
+  return h.jobs.filter(j => open(j) && wanted(j) && !pays(j) && !h.later?.(j.creature));
 }
 /** How many places of a job are taken, by who is there. */
 const taken = (h: Hiring, j: Job, who: (creature: string) => number): number =>
@@ -192,7 +195,7 @@ function asked(h: Hiring) {
   const saving = (o: Job, j: Job) => parts(lacks(o) ?? o.cost).every(([r, n]) => (purse(o)[r] ?? 0) >= n || !!j.cost[r]);
   // Nor do they wait for whoever only waits their own turn, behind somebody the town can't have yet: nothing is put by for those.
   const turn = (j: Job) => part(j) < fewest(arms) + 1;
-  const due = (j: Job) => j.places === undefined ? turn(j) : part(j) < fewest(arms.filter(o => saving(o, j) && (o.places !== undefined || turn(o)))) + 1;
+  const due = (j: Job) => j.places === undefined ? turn(j) : part(j) < fewest(arms.filter(o => !h.later?.(o.creature) && saving(o, j) && (o.places !== undefined || turn(o)))) + 1;
   const wanted = (j: Job) => {
     // A master was one of the same trade: the town has as many at work and in arms as before.
     if (j.master) return workers >= h.hands;
@@ -211,6 +214,14 @@ export function posting(h: Hiring, places: Readonly<Record<string, number>>, the
   const hands = h.jobs.filter(j => ROLES[j.role].works).reduce((n, j) => n + h.count(j.creature), 0);
   return hands < h.hands ? undefined : Object.keys(places).flatMap(c => h.jobs.filter(j => j.creature === c))
     .find(j => (j.needs ?? []).every(h.met) && there(j.creature) < places[j.creature] && (h.can?.(j.creature) ?? true) && !h.lacks?.(j.creature) && covers(h.purse[ROLES[j.role].purse], j.cost));
+}
+/** How many people an outpost will still ask for until it has whoever deals there, a fence or a custodian: the places nobody
+ * has yet or is on the way to, up to the last of those, since the ones it lists first are filled first (posting). None at one with
+ * no such place. takes: whether somebody without a job can have it. there: as for posting. */
+export function waitingFor(jobs: readonly Job[], places: Readonly<Record<string, number>>, there: (creature: string) => number, takes: (j: Job) => boolean): number {
+  const all = Object.keys(places).flatMap(c => jobs.filter(j => j.creature === c && takes(j))).map(j => ({deals: !!trades(j.role), left: Math.max(0, places[j.creature] - there(j.creature))}));
+  const last = all.reduce((n, o, i) => o.deals && o.left ? i : n, -1);
+  return all.slice(0, last + 1).reduce((n, o) => n + o.left, 0);
 }
 /** Who hears of a job first: the nearest of these to the building's door, no
  * further than `near`. Of two as near, the first by key. */

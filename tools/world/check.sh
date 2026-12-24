@@ -95,12 +95,16 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-haul.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-housed.test.cjs fresh
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-housed.test.cjs last
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-housed.test.cjs bare
+# Everybody a town starts with is there, on a slope too.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-arrive.test.cjs
 # What a town keeps by and may sell, building by building, deals with it, and an older world that gets fiber and cloth.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/goods.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-ledger.test.cjs
 # What gear costs, who sells it, who becomes master, and the people who mind a town's trade: about their rounds, in danger, and at an outpost.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/traders.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-traders.test.cjs
+# Who is kept without a job for an outpost that is still going up: until it stands, or is called off, and never before the town's own hands.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-held.test.cjs
 # Gathering by hand: what a stroke is for, by the rule alone and in a room where what a client works out is what loses a unit; then trade prices.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/aim.test.cjs "$out/aim-cases.txt"
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/gather.test.cjs "$out/gather-cases.txt"
