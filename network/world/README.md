@@ -2005,7 +2005,8 @@ session.Blows.Cleared += arms.Rest;      // joined, left, cut off, came back
   tells the first. "" for one whose end nobody told, because whoever struck
   left as it flew: put the hand back all the same.
 * `seq` counts that attacker's blows. `swing` is the seq of its
-  `StaticVoidSwing`, 0 for a kick or a bash, for what else hangs on the swing.
+  `StaticVoidSwing` (an NPC's: of its `attack` row), 0 for a kick or a bash, for
+  what else hangs on the swing.
 
 Quick blows in turn can overlap: the off hand may begin before the main hand's
 has ended, so keep a pose for each part. Changing weapons after a blow is let go
@@ -2022,7 +2023,11 @@ Joining, coming back or another room replays nothing.
 
 The rows are `blows_in_my_room`: each attacker's latest two, so a blow still
 flying as the next begins keeps its place, for players, NPCs and the creature
-alike. A client or a server without them just gives no cues.
+alike. That is a short history, not a log: a client whose updates stall while
+somebody strikes three times or more is told only the latest two, and one of
+those before it whose end it missed ends with "". Don't count blows with these
+cues or hang anything on them that has to happen; `seq` shows what was passed
+over. A client or a server without the rows just gives no cues.
 
 `blows.test.cjs` checks them on the real reducers, for a player and an NPC alike
 (one weapon, two, fists, a foot, a shield; hit, blocked, killed, walled, missed,
