@@ -11,7 +11,8 @@
 import {type ItemDef, type Defs} from './items';
 import {CONDITIONS, within} from './effects';
 
-export type Who = 'foes' | 'friends' | 'self' | 'all';
+// others: friends, without the user. Only for a burst.
+export type Who = 'foes' | 'friends' | 'others' | 'self' | 'all';
 export type Form = {
   // self: the user, at once. bolt: straight at the first one it can touch. lob:
   // in an arc, to where it lands. lance: straight through `through` bodies.
@@ -62,20 +63,30 @@ export type Part = {
   // they go down within `seconds`. steal: one good condition of theirs is the user's.
   // hand: the user's bad ones are theirs. spread: the bad ones on them, on every foe within
   // `radius` too. pull: dragged n cells toward where it came from. lift: thrown straight up
-  // at n cells a second.
+  // at n cells a second. most: a burst does it to so many at most, the nearest of those it
+  // would do something for.
+  // Only an artifact does these four. absorb: the hit or the landing it answers does no harm
+  // and throws nobody. linger: what would have it go down leaves it at 1 health, and
+  // nothing can hurt or mend it, until `seconds` are over; then it goes down, unless a hit
+  // of its own hurt a foe before. refund: a wait shorter by `seconds` for what was thrown
+  // (what: this), or `charges` back for all in its quick slots (what: quick). recharge, in
+  // while: each charge of that kind of item (what) is back sooner by that part of its time (by).
   // Whom a burst, a zone or a when doesn't name (who), it has from what it is inside of (effects.ts within).
   do:string, n?:number, radius?:number, who?:Who, is?:string, seconds?:number, down?:number, then?:Part[],
   every?:number, takes?:number, if?:Test, ends?:boolean, look?:string,
+  most?:number, what?:string, charges?:number, by?:number,
 };
 export type Usable = {id:string, kind:'potion' | 'scroll' | 'throwable' | 'device',
   charges:number, every:number, cast:number, recover:number, motion?:string, form:Form, does:Part[], look?:string,
   // When an NPC that has one uses it: with a foe in range, hurt itself, or with a hurt friend in reach.
   ai?:'foe' | 'hurt' | 'friend', price?:number};
 // Either on, an event, with what it then does and how long it rests, or while:
-// conditions its wearer has for as long as it is worn. if: only while that is so of
-// the wearer, or, on an event, of the other one in it.
-export type Artifact = {id:string, kind:'artifact', slots:string[], on?:string, cooldown?:number, shares?:string, does?:Part[],
-  while?:{do:'has', is:string}[], if?:Test | {other:Test}, price?:number};
+// conditions its wearer has, or sooner charges, for as long as it is worn. if: only while
+// that is so of the wearer, or, on an event, of the other one in it. cause: only for a
+// strike (a swing, a counter, a bash, a kick), or only for a shot.
+export type Artifact = {id:string, kind:'artifact', slots:string[], on?:string, cause?:'strike' | 'shot', cooldown?:number, shares?:string, does?:Part[],
+  while?:Lasts[], if?:Test | {other:Test}, price?:number};
+export type Lasts = {do:'has', is:string} | {do:'recharge', what:Usable['kind'], by:number};
 export type Entry = Usable | Artifact;
 
 export const isArtifact = (e:Entry):e is Artifact => e.kind === 'artifact';
@@ -91,7 +102,7 @@ export const wornOrder = (slot:string) => { const i = wearing.indexOf(slot); ret
 // ---- What the engine can do ----
 const forms = new Set(['self', 'bolt', 'lob', 'lance', 'nova', 'trap', 'touch', 'cone', 'coat', 'fan', 'spot', 'line', 'aura']);
 const parts = new Set(['harm', 'mend', 'push', 'burst', 'has', 'cleanse', 'strip', 'revive', 'other', 'veil', 'zone', 'halo', 'reveal', 'breach', 'when',
-  'user', 'after', 'fell', 'steal', 'hand', 'spread', 'pull', 'lift']);
+  'user', 'after', 'fell', 'steal', 'hand', 'spread', 'pull', 'lift', 'absorb', 'linger', 'refund', 'recharge']);
 // Those that do what they do over and over, or in many places at once: nothing of theirs lies down.
 const over = new Set(['fan', 'line', 'aura']);
 const lying = new Set(['zone', 'halo', 'reveal', 'breach']);
@@ -101,12 +112,20 @@ const rough = new Set(['harm', 'push', 'steal', 'hand', 'spread', 'pull', 'lift'
 export const tests = new Set(['down', 'airborne', 'hurt', 'whole', 'alone', 'aided', 'ailing', 'winding', 'mounted', 'climbing', 'unaware', 'far']);
 // What is drawn for what lies on the floor, unless the part says (look).
 export const lyingLooks = {zone:'sigil', halo:'halo', reveal:'eye', veil:'veil'} as const;
-const events = new Set(['falling', 'struck', 'felled']);
+// What an artifact answers, all of it its wearer's. falling: a hit would have it go down. struck: hurt
+// by somebody. felled: it put somebody down. low: down to its last health. blocked: a shield
+// took a strike. hit: a swing or a counter of its own got to somebody, shotHit: a shot of its
+// weapon, thrownHit: a throwable for foes, bashed: a bash. afflicted: something bad took hold of it.
+// gaveHealth: it mended somebody else. drank, usedScroll: a potion or a scroll of its own went
+// off. landing: it is about to be hurt by a landing (absorb), or was.
+const events = new Set(['falling', 'struck', 'felled', 'low', 'blocked', 'hit', 'shotHit', 'thrownHit', 'afflicted', 'gaveHealth', 'drank', 'usedScroll', 'landing', 'bashed']);
+// Those with nobody else in them, and those that come by a strike or by a shot.
+const lonely = new Set(['low', 'afflicted', 'drank', 'usedScroll', 'landing']), caused = new Set(['struck', 'blocked']);
 const fields = {
   usable:['id', 'kind', 'charges', 'every', 'cast', 'recover', 'motion', 'form', 'does', 'look', 'ai', 'price'],
-  artifact:['id', 'kind', 'slots', 'on', 'cooldown', 'shares', 'does', 'while', 'if', 'price'],
+  artifact:['id', 'kind', 'slots', 'on', 'cause', 'cooldown', 'shares', 'does', 'while', 'if', 'price'],
   form:['kind', 'who', 'speed', 'range', 'gravity', 'through', 'radius', 'arm', 'seconds', 'reach', 'keeps', 'arc', 'hits', 'count', 'once', 'delay', 'length', 'every'],
-  part:['do', 'n', 'radius', 'who', 'is', 'seconds', 'down', 'then', 'every', 'takes', 'if', 'ends', 'look'],
+  part:['do', 'n', 'radius', 'who', 'is', 'seconds', 'down', 'then', 'every', 'takes', 'if', 'ends', 'look', 'most', 'what', 'charges', 'by'],
 };
 
 /** The words an entry uses that this engine can't do yet, each once: none when it
@@ -127,6 +146,8 @@ export function missing(entry:Record<string, unknown>):string[] {
   if (entry.kind === 'artifact') {
     known(entry, fields.artifact);
     if (entry.on !== undefined && !events.has(String(entry.on))) out.add(String(entry.on));
+    // No shield takes a shot, so nothing would ever set that off.
+    if (entry.on === 'blocked' && entry.cause === 'shot') out.add('shot');
     const of = entry.if as {other?:unknown} | undefined;
     asks(of && typeof of === 'object' && 'other' in of ? of.other : of);
     walk(entry.while);
@@ -154,18 +175,19 @@ const naming = new Set(['burst', 'zone', 'when']);
 export const roundOf = (e:Entry):Who => isArtifact(e) || (e.form.who ?? 'self') === 'self' ? 'foes' : e.form.who!;
 
 // artifact, falling: what kind of entry it is in. who: whom it is for (within). mine: on
-// the user themselves. round: inside a burst or a zone, where nothing more is laid down.
-type Place = {artifact:boolean, falling:boolean, who:Who, mine:boolean, depth:number, round:boolean};
+// the user themselves. on: the event it answers. round: inside a burst or a zone, where nothing more is laid down.
+type Place = {artifact:boolean, falling:boolean, on?:string, who:Who, mine:boolean, depth:number, round:boolean};
 function checkParts(fail:(why:string)=>never, list:unknown, at:Place) {
-  const {artifact, falling, who, mine, depth, round} = at;
+  const {artifact, falling, on, who, mine, depth, round} = at;
   if (!Array.isArray(list) || !list.length || list.length > 8) fail('does must list 1 to 8 parts');
   if (depth > 4) fail('parts inside parts go 4 deep at most');
   for (const p of list as Part[]) {
     if ((p.do === 'harm' || p.do === 'mend') && !whole(p.n, 1, 3)) fail(p.do + '.n must be a whole number 1 to 3');
     if (p.do === 'push' && !whole(p.n, 1, 8)) fail('push.n must be a whole number 1 to 8');
     // Friends may be any player there is no quarrel with, so nothing for them hurts.
-    if (who === 'friends' && (rough.has(p.do) || p.do === 'has' && CONDITIONS[p.is!]?.bad)) fail((p.is ?? p.do) + ' is not for friends');
+    if ((who === 'friends' || who === 'others') && (rough.has(p.do) || p.do === 'has' && CONDITIONS[p.is!]?.bad)) fail((p.is ?? p.do) + ' is not for friends');
     if (p.do === 'has' && !least(p.seconds, 0.1, 3600)) fail('has.seconds must be 0.1 to 3600');
+    if (p.do === 'has' && CONDITIONS[p.is!]?.held || p.ends && CONDITIONS[p.if as string]?.held) fail((p.is ?? p.if) + ' is the engine\'s own to give and to end');
     if (p.do === 'burst' && !least(p.radius, 0.5, 6)) fail('burst.radius must be 0.5 to 6');
     if (p.do === 'veil' && !least(p.seconds, 0.5, 60)) fail('veil.seconds must be 0.5 to 60');
     if (p.do === 'zone' && !(least(p.radius, 0.5, 6) && least(p.seconds, 1, 60) && least(p.every, 0.5, 10)))
@@ -176,7 +198,8 @@ function checkParts(fail:(why:string)=>never, list:unknown, at:Place) {
     if (p.do === 'breach' && !(whole(p.n, 1, 6) && least(p.radius, 0.5, 2))) fail('a breach needs n 1 to 6 and radius 0.5 to 2');
     if (lying.has(p.do) && round) fail(p.do + ' can\'t be inside a burst or a zone, nor in a fan, a line or an aura');
     if (p.who !== undefined && !naming.has(p.do)) fail('who goes with ' + [...naming].join(', ') + ', not with ' + p.do);
-    if (p.who !== undefined && !whos.includes(p.who)) fail(p.do + '.who must be one of ' + whos.join(', '));
+    if (p.who !== undefined && !(whos.includes(p.who) || p.who === 'others' && p.do === 'burst')) fail(p.do + '.who must be one of ' + whos.join(', ') + ', or others for a burst');
+    if (p.most !== undefined && !(p.do === 'burst' && whole(p.most, 1, 8))) fail('most goes with burst, a whole number 1 to 8');
     if (p.look !== undefined && !(p.do in lyingLooks && /^[a-z][a-z0-9_-]{0,31}$/.test(p.look))) fail('invalid look in ' + p.do);
     if (p.do === 'when') {
       checkTest(fail, p.if);
@@ -184,7 +207,15 @@ function checkParts(fail:(why:string)=>never, list:unknown, at:Place) {
     } else if (p.if !== undefined || p.ends !== undefined) fail('if and ends go with when');
     if (p.do === 'revive' && (!falling || depth > 1 || !whole(p.n, 1, 3) || !least(p.down, 0, 5)))
       fail('revive goes with on falling, n 1 to 3 and down 0 to 5');
+    if (p.do === 'linger' && (!falling || depth > 1 || !least(p.seconds, 1, 10))) fail('linger goes with on falling, for 1 to 10 seconds');
+    if (p.do === 'absorb' && (depth > 1 || on !== 'struck' && on !== 'landing')) fail('absorb goes with on struck or on landing');
+    if (p.do === 'refund' && !(artifact && mine && (p.what === 'this' ? on === 'thrownHit' && least(p.seconds, 0.5, 600) && p.charges === undefined
+      : p.what === 'quick' && whole(p.charges, 1, 4) && p.seconds === undefined)))
+      fail('refund is for an artifact\'s wearer: what this on thrownHit with seconds 0.5 to 600, or what quick with charges 1 to 4');
+    if (p.do === 'recharge') fail('recharge goes in while');
+    if (p.what !== undefined && p.do !== 'refund' || p.charges !== undefined && p.do !== 'refund' || p.by !== undefined) fail(p.do + ' has no what, charges or by');
     if (p.do === 'other' && !artifact) fail('other is for artifacts');
+    if (p.do === 'other' && lonely.has(on!)) fail('there is no other one on ' + on);
     if (p.do === 'after' && !least(p.seconds, 0.5, 30)) fail('after.seconds must be 0.5 to 30');
     if (p.do === 'fell' && !least(p.seconds, 1, 60)) fail('fell.seconds must be 1 to 60');
     if (p.do === 'spread' && !least(p.radius, 0.5, 6)) fail('spread.radius must be 0.5 to 6');
@@ -192,7 +223,7 @@ function checkParts(fail:(why:string)=>never, list:unknown, at:Place) {
     if (p.do === 'lift' && !least(p.n, 1, 12)) fail('lift.n must be 1 to 12');
     if (p.do === 'user' && artifact) fail('an artifact\'s user is whom it is on, so user is not for one');
     if (mine && ['user', 'steal', 'hand', 'pull'].includes(p.do)) fail(p.do + ' needs somebody other than the user');
-    if (inner.has(p.do)) checkParts(fail, p.then, {artifact, falling, who:within(p, who), depth:depth + 1, round:round || p.do === 'burst' || p.do === 'zone',
+    if (inner.has(p.do)) checkParts(fail, p.then, {artifact, falling, on, who:within(p, who), depth:depth + 1, round:round || p.do === 'burst' || p.do === 'zone',
       mine:p.do === 'user' || mine && !['other', 'burst', 'zone'].includes(p.do)});
     else if (p.then !== undefined) fail(p.do + ' has nothing inside it');
   }
@@ -212,6 +243,7 @@ export function zoneOf(e:Entry):{zone:Part, who:Who} | undefined {
 }
 
 const lasting = (is:string) => { const c = CONDITIONS[is]; return !!c && !c.bad && !c.left && !c.steady && !c.rests && !c.brief; };
+const lasts = (p:Lasts) => p.do === 'has' ? Object.keys(p).length === 2 && lasting(p.is) : p.do === 'recharge' && Object.keys(p).length === 3 && p.what in motions && least(p.by, 0.05, 0.5);
 
 /** A game's usable items and artifacts, checked once when the module loads: by id.
  * An entry with a word the engine can't do is refused, never half done. */
@@ -230,15 +262,17 @@ export function checkUsables(list:unknown, armour:readonly string[]):Map<string,
       const {if:asked} = e, of = asked && typeof asked === 'object' && 'other' in asked ? asked.other : asked;
       if (asked !== undefined) checkTest(fail, of);
       if (e.while) {
-        if (e.on !== undefined || e.cooldown !== undefined || e.does !== undefined || e.shares !== undefined) fail('while goes without on, cooldown, shares and does');
+        if (e.on !== undefined || e.cooldown !== undefined || e.does !== undefined || e.shares !== undefined || e.cause !== undefined) fail('while goes without on, cause, cooldown, shares and does');
         if (of !== asked) fail('there is no other one beside while');
         // What counts hits, runs on a clock or is bad for them can't be there for good.
-        if (!Array.isArray(e.while) || !e.while.length || e.while.some(p => p.do !== 'has' || Object.keys(p).length > 2 || !lasting(p.is)))
-          fail('while must list conditions, of ' + Object.keys(CONDITIONS).filter(lasting).join(', '));
+        if (!Array.isArray(e.while) || !e.while.length || !e.while.every(lasts))
+          fail('while must list conditions, of ' + Object.keys(CONDITIONS).filter(lasting).join(', ') + ', or recharge with what a kind of item and by 0.05 to 0.5');
         out.set(e.id, e);
         continue;
       }
       if (!events.has(e.on!)) fail('on must be one of ' + [...events].join(', '));
+      if (e.cause !== undefined && !(caused.has(e.on!) && (e.cause === 'strike' || e.cause === 'shot'))) fail('cause is strike or shot, and goes with on struck and on blocked');
+      if (of !== asked && lonely.has(e.on!)) fail('there is no other one on ' + e.on);
       if (!least(e.cooldown, 1, 604_800)) fail('cooldown must be 1 to 604800 seconds');
       // One body gets up again by one of them at a time, however many it wears.
       if (e.on === 'falling' ? e.shares !== 'falling' : e.shares !== undefined) fail('shares must be "falling" for what is on falling, and left out otherwise');
@@ -275,11 +309,13 @@ export function checkUsables(list:unknown, armour:readonly string[]):Map<string,
       if (f.keeps && !e.does.every(p => p.do === 'has')) fail('a trap that keeps gives conditions only');
       if (f.kind === 'trap' && Array.isArray(e.does) && everyPart(e.does).some(p => p.do === 'breach')) fail('a trap does nothing to a building');
     }
-    checkParts(fail, e.does, {artifact:isArtifact(e), falling:isArtifact(e) && e.on === 'falling', who:roundOf(e),
+    checkParts(fail, e.does, {artifact:isArtifact(e), falling:isArtifact(e) && e.on === 'falling', on:isArtifact(e) ? e.on : undefined, who:roundOf(e),
       mine:isArtifact(e) || e.form.kind === 'self', depth:1, round:!isArtifact(e) && over.has(e.form.kind)});
     if (!isArtifact(e) && (e.form.kind === 'fan' || e.form.kind === 'line') && everyPart(e.does).some(p => p.do === 'user')) fail('a ' + e.form.kind + ' does nothing to its user');
+    if (!isArtifact(e) && e.form.once && everyPart(e.does).some(p => p.most !== undefined)) fail('a fan with once goes without most');
     if (!isArtifact(e) && e.form.once && everyPart(e.does).some(p => (p.do === 'after' || p.do === 'fell') && everyPart(p.then ?? []).some(q => q.do === 'burst' || q.do === 'spread')))
       fail('a fan with once reaches nobody twice, so no burst or spread can wait inside its after or fell');
+    if (isArtifact(e) && e.on === 'falling' && e.does!.filter(p => p.do === 'revive' || p.do === 'linger').length !== 1) fail('on falling needs one revive or one linger');
     if (everyPart(e.does!).filter(p => p.do === 'zone').length > 1) fail('leaves one zone at most');
     if (everyPart(e.does!).filter(p => p.do === 'user').length > 1) fail('names the user once at most');
     out.set(e.id, e);
@@ -316,5 +352,10 @@ export function chargesLeft({max, every}:Charging, full:bigint, now:bigint):numb
   const gone = (full - now + every - 1n) / every;
   return gone >= BigInt(max) ? 0 : max - Number(gone);
 }
-/** When every one is back, after one more is spent at now. */
-export const spent = ({every}:Charging, full:bigint, now:bigint):bigint => (full > now ? full : now) + every;
+/** When every one is back, after one more is spent at now. by: the part of its time that this
+ * one is back sooner, though never so soon that it counts as one that wasn't spent. */
+export function spent({every}:Charging, full:bigint, now:bigint, by = 0):bigint {
+  const from = full > now ? full : now, gone = (from - now + every - 1n) / every;
+  const to = from + every - BigInt(Math.round(Number(every) * by)), most = now + gone*every + 1n;
+  return to > most ? to : most;
+}

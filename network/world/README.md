@@ -1100,6 +1100,17 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   and so on (`Test` in `usables.ts`). `ends` uses the condition up. An artifact whose `if` isn't so stays ready.
 * **`while`** in place of `on` gives an artifact's wearer good conditions for exactly as long as it is worn, with both
   hands full too. They have no row and no end, so nothing strips them and no client is told of them.
+  `recharge` there has a charge of one kind of item (`what`) back sooner by a part of its time (`by`, at most half for all it wears).
+* **What an artifact answers** (`on`): `struck` by somebody (not a fall, a burn or itself) or having `blocked` a strike with a shield,
+  either narrowed by `cause` to a `strike` or a `shot`; a `hit` of its weapon that got there, a `shotHit`, a `thrownHit`, a `bashed`
+  or a `felled`; `low`, down to 1; `afflicted` by a bad condition; `gaveHealth` to somebody else; `drank` or `usedScroll`, once that went off;
+  a `landing` that hurts; `falling`. What an artifact does sets off no other, and no shield takes a shot, so `blocked` by one is refused.
+* **What only an artifact does.** `absorb` takes the whole of the hit or the landing it answers: after wards and shells, no harm, and nobody is
+  thrown. `linger`, on `falling`, keeps its wearer at 1 health for `seconds`, past hurting and mending (`lingering`, a condition nothing
+  else gives or ends); then they go down by whoever struck that blow, unless a hit of their own hurt somebody first. `refund` has charges back:
+  `seconds` of the wait of the very item that was thrown (`this`), if whoever threw it still has it in the slot it was thrown from as it
+  lands, and of no other like it, or `charges` for all in the quick slots (`quick`), never more than are missing.
+  `most` on a `burst` keeps it to the nearest few it would do something for, and `who` `others` is friends without the user.
 * **To clients**: `my_charges` (max, seconds and the saved time), `my_use` (the answer to the last
   request, "" when it was taken), `uses_in_my_room` (who uses which kind, with which motion, its cast and
   recovery, `broken` when it was; an artifact that went off has a row of its own with the phase `trigger`),
