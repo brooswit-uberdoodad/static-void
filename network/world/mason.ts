@@ -60,19 +60,26 @@ export interface MasonSet {
   tiles: MasonTile[];
   links: LinkDef[];
 }
+/** The tile rectangle a level occupies, relative to the lot's south-west
+ * corner. A floor may step back but never overhang its predecessor. */
+export interface Footprint {x: number; z: number; width: number; depth: number}
+const inFootprint = (r: Footprint, x: number, z: number): boolean => x >= r.x && z >= r.z && x < r.x + r.width && z < r.z + r.depth;
+const withinFootprint = (outer: Footprint, inner: Footprint): boolean => inFootprint(outer, inner.x, inner.z) && inFootprint(outer, inner.x + inner.width - 1, inner.z + inner.depth - 1);
 export interface Level {
   groups: string[];
   frame: string;
   height?: number;       // cubes of headroom under the next level; the set's by default
   rooms?: string[];      // destinations on this level, one tile each
+  footprints?: Footprint[]; // seeded alternatives, contained in the previous level; omitted inherits it
 }
 /** An opening in the outer sides: on level, the side it is on and the tile
- * column or row; a column left out is rolled from the seed. */
-export interface Opening { level: number; side: number; at?: number; socket: string; name: string }
+ * column or row, local to that level's footprint; a column left out is rolled from the seed. */
+export interface Opening { level: number; side: number; at?: number; socket: string; name: string; terrace?: boolean }
 export interface StructurePlan {
   tileset: string;
   width: number; depth: number; // in tiles
   levels: Level[];
+  basement?: Level & {links?: string[]}; // one excavated level below level 0; optional connector kinds
   border: string;        // the socket of every other outer side
   openings: Opening[];   // the first is the front door
   links?: string[];      // the kinds of connector this structure may use, all by default
@@ -94,6 +101,7 @@ export interface Blueprint {
   ways: Way[];
   locks: Lock[];
   attempt: number;       // collapses it took over all levels
+  footprints?: Footprint[]; // selected level rectangles, only for plans that ask for them
 }
 
 const step = [[0, 1], [1, 0], [0, -1], [-1, 0]];
@@ -183,12 +191,32 @@ export function checkStructure(name: string, plan: StructurePlan, sets: Record<s
   if (![plan.width, plan.depth].every(n => Number.isInteger(n) && n >= 1 && n <= 16)) fail('size must be 1..16 tiles');
   if (!plan.levels?.length || plan.levels.length > 6) fail('needs 1..6 levels');
   if (!plan.openings?.length || plan.openings[0].level !== 0) fail('needs a front door on the ground');
-  for (const l of plan.levels) {
+  if (plan.basement && (plan.climb === false || (plan.basement.height ?? set.storeyHeight) !== set.storeyHeight || plan.basement.footprints !== undefined)) fail('basement needs regular-height climbable full-lot levels');
+  if (plan.openings.some(o => o.terrace && o.level < 1)) fail('terrace exits need an upper level');
+  const full = {x: 0, z: 0, width: plan.width, depth: plan.depth};
+  let previous = [full];
+  for (const [k, l] of plan.levels.entries()) {
+    if (l.footprints !== undefined) {
+      if (!Array.isArray(l.footprints) || !l.footprints.length || l.footprints.length > 16 || l.footprints.some(r =>
+          !r || ![r.x, r.z, r.width, r.depth].every(Number.isInteger) || r.width < 1 || r.depth < 1 || !withinFootprint(full, r) ||
+          !k && (r.width !== full.width || r.depth !== full.depth))) fail('footprints must be 1..16 whole tile rectangles within the lot, ground full');
+      if (l.footprints.some(r => !previous.some(p => withinFootprint(p, r))) || previous.some(p => !l.footprints!.some(r => withinFootprint(p, r))))
+        fail('each footprint alternative must step back from its preceding level');
+      previous = l.footprints;
+    }
+    if (plan.levels.some(l => l.footprints) && plan.openings.some(o => o.level === k && o.at !== undefined && (!Number.isInteger(o.at) || previous.some(r => o.at! < 0 || o.at! >= (o.side & 1 ? r.depth : r.width)))))
+      fail('an opening column is outside its level footprint');
     if (!set.frames[l.frame]) fail('names a missing frame ' + l.frame);
     if (!set.tiles.some(t => l.groups.includes(t.group))) fail('has a level with no tiles: ' + l.groups);
     for (const r of l.rooms ?? []) if (!set.tiles.some(t => l.groups.includes(t.group) && t.room === r)) fail('has no tile for its room ' + r);
   }
-  for (const k of plan.links ?? []) if (!set.links.some(l => l.kind === k)) fail('names a missing connector ' + k);
+  if (plan.basement) {
+    const l = plan.basement;
+    if (!set.frames[l.frame]) fail('names a missing frame ' + l.frame);
+    if (!set.tiles.some(t => l.groups.includes(t.group))) fail('has a basement with no tiles: ' + l.groups);
+    for (const r of l.rooms ?? []) if (!set.tiles.some(t => l.groups.includes(t.group) && t.room === r)) fail('has no tile for its basement room ' + r);
+  }
+  for (const k of [...plan.links ?? [], ...plan.basement?.links ?? []]) if (!set.links.some(l => l.kind === k)) fail('names a missing connector ' + k);
 }
 
 const tileset = (set: MasonSet): Tileset => ({tileSize: set.tileSize, border: '', legend: set.legend, tiles: set.tiles,
@@ -225,39 +253,64 @@ type Need = {sides: Set<number>, room?: string, link?: {name: string, turns: num
 
 /** The blueprint for a plan and a seed; undefined if no roll of the bounded
  * retries gives one whose every destination can be walked to. */
-export function blueprint(set: MasonSet, plan: StructurePlan, seed: number, shapeOf: ShapeOf, rolls = 64): Blueprint | undefined {
+export function blueprint(set: MasonSet, plan: StructurePlan, seed: number, shapeOf: ShapeOf, rolls = 64, accept?: (b: Blueprint) => boolean): Blueprint | undefined {
+  const basement = plan.basement, ground = basement ? 1 : 0;
+  // Keep public openings/levels numbered from the entry level. Internally solve from
+  // bottom to top with the same locked routes, then translate the coordinate origin.
+  const kinds = basement?.links ?? set.links.map(l => l.kind);
+  const groups = (side: 'foot' | 'head') => set.links.filter(l => kinds.includes(l.kind)).map(l => set.tiles.find(t => t.name === l[side])!.group);
+  const add = (l: Level, more: string[]): Level => ({...l, groups: [...new Set([...l.groups, ...more])]});
+  const expanded = basement ? {...plan, levels: [add(basement, groups('foot')), add(plan.levels[0], groups('head')), ...plan.levels.slice(1)],
+    openings: plan.openings.map(o => ({...o, level: o.level + ground}))} : plan;
   for (let roll = 0; roll < rolls; roll++) {
-    const b = draft(set, plan, mix(seed, roll, plan.width * 64 + plan.depth, 0x4d53), shapeOf);
-    if (b) return b;
+    const b = draft(set, expanded, mix(seed, roll, plan.width * 64 + plan.depth, 0x4d53), shapeOf, ground, kinds);
+    if (!b) continue;
+    if (!basement) { if (!accept || accept(b)) return b; continue; }
+    const depth = basement.height ?? set.storeyHeight, lower = <T extends {y: number}>(c: T): T => ({...c, y: c.y - depth});
+    const made = {...b, height: b.height - depth, cubes: b.cubes.map(lower), spots: b.spots.map(lower), stations: b.stations.map(lower),
+      ways: b.ways.map(w => ({...w, from: lower(w.from), to: lower(w.to)})), locks: b.locks.map(l => ({...l, level: l.level - ground})),
+      ...b.footprints ? {footprints: b.footprints.slice(ground)} : {}};
+    if (!accept || accept(made)) return made;
   }
   return undefined;
 }
 
-function draft(set: MasonSet, plan: StructurePlan, seed: number, shapeOf: ShapeOf): Blueprint | undefined {
+function draft(set: MasonSet, plan: StructurePlan, seed: number, shapeOf: ShapeOf, ground = 0,
+    cellarLinks: string[] = []): Blueprint | undefined {
   const {width, depth} = plan, size = set.tileSize, all = tilesOf(set), levels = plan.levels.length;
   const passable = new Set(set.passable);
   let count = 0;
   const roll = (n: number) => (mix(seed, ++count, 0, 0x526f) >>> 0) % n;
-  const inGrid = (x: number, z: number) => x >= 0 && x < width && z >= 0 && z < depth;
+  const full = {x: 0, z: 0, width, depth}, regions: Footprint[] = [];
+  for (let k = 0; k < levels; k++) {
+    const below = regions[k - 1] ?? full, choices = plan.levels[k].footprints?.filter(r => withinFootprint(below, r));
+    if (choices && !choices.length) return undefined;
+    regions.push({...choices ? choices.length === 1 ? choices[0] : choices[roll(choices.length)] : below});
+  }
+  const inLevel = (k: number, x: number, z: number) => inFootprint(regions[k], x, z);
   const at = (x: number, z: number) => z * width + x;
 
   // 1. Destinations. Openings first, then one connector per gap, then rooms.
   const openings = plan.openings.map(o => {
-    const along = o.at ?? roll(o.side & 1 ? depth : width);
-    const [tx, tz] = o.side === 0 ? [along, depth - 1] : o.side === 2 ? [along, 0] : o.side === 1 ? [width - 1, along] : [0, along];
-    return {...o, tx, tz};
+    const r = regions[o.level], along = o.at ?? roll(o.side & 1 ? r.depth : r.width);
+    const [tx, tz] = o.side === 0 ? [along, r.depth - 1] : o.side === 2 ? [along, 0] : o.side === 1 ? [r.width - 1, along] : [0, along];
+    return {...o, tx: r.x + tx, tz: r.z + tz};
   });
+  // An explicitly named terrace exit must have a terrace on its far side in
+  // the particular footprint roll, rather than be an upper door over open air.
+  if (openings.some(o => o.terrace && (o.level < 1 || !inLevel(o.level - 1, o.tx + step[o.side][0], o.tz + step[o.side][1])))) return undefined;
   const links: Rolled[] = [];
   const climbs = plan.climb !== false && levels > 1;
   for (let k = 0; climbs && k < levels - 1; k++) {
     const options: Rolled[] = [];
     for (const def of set.links) {
-      if (plan.links && !plan.links.includes(def.kind)) continue;
+      const kinds = k < ground ? cellarLinks : plan.links;
+      if (kinds && !kinds.includes(def.kind)) continue;
       const group = (name: string) => set.tiles.find(t => t.name === name)!.group;
       if (!plan.levels[k].groups.includes(group(def.foot)) || !plan.levels[k + 1].groups.includes(group(def.head))) continue;
       for (let tz = 0; tz < depth; tz++) for (let tx = 0; tx < width; tx++) for (let turns = 0; turns < 4; turns++) {
         const enter = side(def.enter, turns), leave = side(def.leave, turns);
-        if (!inGrid(tx + step[enter][0], tz + step[enter][1]) || !inGrid(tx + step[leave][0], tz + step[leave][1])) continue;
+        if (!inLevel(k, tx, tz) || !inLevel(k + 1, tx, tz) || !inLevel(k, tx + step[enter][0], tz + step[enter][1]) || !inLevel(k + 1, tx + step[leave][0], tz + step[leave][1])) continue;
         if (openings.some(o => (o.level === k || o.level === k + 1) && o.tx === tx && o.tz === tz)) continue;
         const below = links[k - 1];
         if (below && ((below.tx === tx && below.tz === tz) ||
@@ -286,7 +339,7 @@ function draft(set: MasonSet, plan: StructurePlan, seed: number, shapeOf: ShapeO
       (i === k - 1 && same(l, side(l.def.leave, l.turns), tx, tz)));
     const free: number[][] = [];
     for (let tz = 0; tz < depth; tz++) for (let tx = 0; tx < width; tx++)
-      if (linkOn(k, tx, tz) < 0 && !kept(tx, tz) && !rooms.some(r => r.level === k && r.tx === tx && r.tz === tz) &&
+      if (inLevel(k, tx, tz) && linkOn(k, tx, tz) < 0 && !kept(tx, tz) && !rooms.some(r => r.level === k && r.tx === tx && r.tz === tz) &&
           !openings.some(o => o.level === k && o.tx === tx && o.tz === tz)) free.push([tx, tz]);
     if (!free.length) return undefined;
     const [tx, tz] = free[roll(free.length)];
@@ -309,8 +362,13 @@ function draft(set: MasonSet, plan: StructurePlan, seed: number, shapeOf: ShapeO
       need(k, down.tx + step[s][0], down.tz + step[s][1]).sides.add(opposite(s));
     } else {
       const o = openings.find(o => o.level === k);
-      if (!o) return undefined; // nothing leads here
-      start = at(o.tx, o.tz);
+      if (o) start = at(o.tx, o.tz);
+      else if (k < ground && up) {
+        // An underground level has no outside entrance; the up-connector is
+        // its way back to daylight and the origin of its reserved routes.
+        const s = side(up.def.enter, up.turns);
+        start = at(up.tx + step[s][0], up.tz + step[s][1]);
+      } else return undefined; // nothing leads here
     }
     for (const o of openings) if (o.level === k) { need(k, o.tx, o.tz); targets.push(at(o.tx, o.tz)); }
     for (const r of rooms) if (r.level === k) targets.push(at(r.tx, r.tz));
@@ -340,7 +398,7 @@ function draft(set: MasonSet, plan: StructurePlan, seed: number, shapeOf: ShapeO
         const x = c % width, z = (c - x) / width;
         for (let s = 0; s < 4; s++) {
           const nx = x + step[s][0], nz = z + step[s][1];
-          if (!inGrid(nx, nz) || linkOn(k, nx, nz) >= 0) continue;
+          if (!inLevel(k, nx, nz) || linkOn(k, nx, nz) >= 0) continue;
           const n = at(nx, nz), d = best.get(c)! + cost(c, n);
           if (d < (best.get(n) ?? Infinity)) { best.set(n, d); from.set(n, c); open.add(n); }
         }
@@ -349,7 +407,7 @@ function draft(set: MasonSet, plan: StructurePlan, seed: number, shapeOf: ShapeO
       for (let c = target; !joined.has(c);) {
         const p = from.get(c)!;
         const s = step.findIndex(([dx, dz]) => at((p % width) + dx, Math.floor(p / width) + dz) === c &&
-          inGrid((p % width) + dx, Math.floor(p / width) + dz));
+          inLevel(k, (p % width) + dx, Math.floor(p / width) + dz));
         need(k, p % width, Math.floor(p / width)).sides.add(s);
         need(k, c % width, Math.floor(c / width)).sides.add(opposite(s));
         joined.add(c);
@@ -362,7 +420,7 @@ function draft(set: MasonSet, plan: StructurePlan, seed: number, shapeOf: ShapeO
     openings.find(o => o.level === level && o.side === s && o.tx === x && o.tz === z)?.socket ?? plan.border;
   const placeable = (t: Tile, k: number) => {
     for (let z = 0; z < depth; z++) for (let x = 0; x < width; x++)
-      if (step.every(([dx, dz], s) => inGrid(x + dx, z + dz) ? t.sockets[s] !== plan.border : t.sockets[s] === border(k, x, z, s))) return true;
+      if (inLevel(k, x, z) && step.every(([dx, dz], s) => inLevel(k, x + dx, z + dz) ? t.sockets[s] !== plan.border : t.sockets[s] === border(k, x, z, s))) return true;
     return false;
   };
   const locks: Lock[] = [];
@@ -378,7 +436,7 @@ function draft(set: MasonSet, plan: StructurePlan, seed: number, shapeOf: ShapeO
       const n = needs[k].get(c)!, x = c % width, z = (c - x) / width;
       return [c, group.filter(t => (n.link ? t.payload.name === n.link.name && t.payload.turns === n.link.turns : !t.payload.link && t.payload.room === n.room) &&
         step.every(([dx, dz], s) => (!n.sides.has(s) || passable.has(t.sockets[s])) &&
-          (inGrid(x + dx, z + dz) || t.sockets[s] === border(k, x, z, s))))];
+          (inLevel(k, x + dx, z + dz) || t.sockets[s] === border(k, x, z, s))))];
     }));
     let grid: Tile[] | undefined, picked = new Map<number, Tile>();
     for (let l = 0; l < 6 && !grid; l++) {
@@ -389,7 +447,7 @@ function draft(set: MasonSet, plan: StructurePlan, seed: number, shapeOf: ShapeO
         let c = -1, fits: Tile[] = [];
         for (const o of cells) if (!picked.has(o)) {
           const x = o % width, z = (o - x) / width;
-          const beside = step.map(([dx, dz]) => inGrid(x + dx, z + dz) ? picked.get(at(x + dx, z + dz)) : undefined);
+          const beside = step.map(([dx, dz]) => inLevel(k, x + dx, z + dz) ? picked.get(at(x + dx, z + dz)) : undefined);
           const left = could.get(o)!.filter(t => beside.every((n, s) => !n || n.sockets[opposite(s)] === t.sockets[s]));
           if (!left.length) return false;
           if (c < 0 || left.length < fits.length) { c = o; fits = left; }
@@ -406,16 +464,16 @@ function draft(set: MasonSet, plan: StructurePlan, seed: number, shapeOf: ShapeO
       if (!lock()) continue;
       // 4. The rest, around them. Every open cell must join the routes.
       const first = cells.find(c => !needs[k].get(c)!.link)!;
-      const m = size / 2, w = width * size;
-      const origin = (Math.floor(first / width) * size + m) * w + (first % width) * size + m;
+      const r = regions[k], m = size / 2, w = r.width * size;
+      const origin = ((Math.floor(first / width) - r.z) * size + m) * w + (first % width - r.x) * size + m;
       for (let a = 0; a < 6 && !grid; a++) {
         attempts++;
         const solved = collapse({
-          tiles: group.filter(t => (!t.payload.link && !t.payload.room) || [...picked.values()].includes(t)), width, depth,
-          border: (x, z, s) => border(k, x, z, s),
-          fixed: (x, z) => picked.get(at(x, z))?.key,
+          tiles: group.filter(t => (!t.payload.link && !t.payload.room) || [...picked.values()].includes(t)), width: r.width, depth: r.depth,
+          border: (x, z, s) => border(k, r.x + x, r.z + z, s),
+          fixed: (x, z) => picked.get(at(r.x + x, r.z + z))?.key,
           free: t => !t.payload.link && !t.payload.room,
-          accept: g => joinedUp(set, plan.levels[k], g, width, depth, shapeOf, origin)
+          accept: g => joinedUp(set, plan.levels[k], g, r.width, r.depth, shapeOf, origin)
         }, mix(seed, k * 64 + l, a, 0x4653), 4);
         grid = solved?.grid;
       }
@@ -435,16 +493,19 @@ function draft(set: MasonSet, plan: StructurePlan, seed: number, shapeOf: ShapeO
     bases.push(base);
     const roof = k === levels;
     if (roof && !plan.roof) break;
-    const voids = new Set<string>();
-    if (!roof) grids[k].forEach((t, i) => { for (const v of t.payload.void) voids.add((i % width * size + v.x) + ',' + (Math.floor(i / width) * size + v.z)); });
-    for (let z = 0; z < d; z++) for (let x = 0; x < w; x++)
+    const r = regions[k], under = k ? regions[k - 1] : r, voids = new Set<string>();
+    if (!roof) grids[k].forEach((t, i) => { for (const v of t.payload.void) voids.add(((r.x + i % r.width) * size + v.x) + ',' + ((r.z + Math.floor(i / r.width)) * size + v.z)); });
+    // The roof of what stood below becomes a terrace where this floor steps
+    // back. Its openings and stairs only remove their explicitly reserved voids.
+    for (let z = under.z * size; z < (under.z + under.depth) * size; z++) for (let x = under.x * size; x < (under.x + under.width) * size; x++)
       if (!voids.has(x + ',' + z) && !filledUnder.has(x + ',' + z)) put(set.floor, x, base, z, 0);
     if (roof) break;
     filledUnder.clear();
     const height = plan.levels[k].height ?? set.storeyHeight;
-    for (const c of standing(set, plan.levels[k], grids[k], width, shapeOf)) {
-      put(c.id, c.x, base + c.y, c.z, c.turns);
-      if (shapeOf(c.id)!.shape === 'block' && c.y + 1 === height) filledUnder.add(c.x + ',' + c.z);
+    for (const c of standing(set, plan.levels[k], grids[k], r.width, shapeOf)) {
+      const x = r.x * size + c.x, z = r.z * size + c.z;
+      put(c.id, x, base + c.y, z, c.turns);
+      if (shapeOf(c.id)!.shape === 'block' && c.y + 1 === height) filledUnder.add(x + ',' + z);
     }
     base += height;
   }
@@ -460,9 +521,16 @@ function draft(set: MasonSet, plan: StructurePlan, seed: number, shapeOf: ShapeO
   const spots = [...openings.map(o => {
     // Just inside the opening, on its threshold.
     const s = spot(o.name, o.tx, o.tz, o.level);
-    if (o.side === 0) s.z = d - 1; else if (o.side === 2) s.z = 0; else if (o.side === 1) s.x = w - 1; else s.x = 0;
+    if (o.side === 0) s.z = (o.tz + 1) * size - 1; else if (o.side === 2) s.z = o.tz * size; else if (o.side === 1) s.x = (o.tx + 1) * size - 1; else s.x = o.tx * size;
     return s;
   }), ...rooms.map(r => spot(r.name, r.tx, r.tz, r.level))];
+  // An opening onto a setback has another destination just out on the
+  // terrace. Require an actual traversable floor both ways through its door.
+  const terraces = openings.flatMap((o, i): Spot[] => {
+    const [dx, dz] = step[o.side];
+    return o.level > 0 && inLevel(o.level - 1, o.tx + dx, o.tz + dz) && !inLevel(o.level, o.tx + dx, o.tz + dz)
+      ? [{...spots[i], name: o.name + '-terrace', x: spots[i].x + dx, z: spots[i].z + dz}] : [];
+  });
   const ways = links.map((l, k): Way => ({kind: l.def.kind,
     from: {name: l.def.kind, ...turned(l, l.def.from), y: bases[k]}, to: {name: l.def.kind, ...turned(l, l.def.to), y: bases[k + 1]}}));
 
@@ -472,16 +540,17 @@ function draft(set: MasonSet, plan: StructurePlan, seed: number, shapeOf: ShapeO
   const inside = (x: number, z: number) => x >= -1 && z >= -1 && x <= w && z <= d;
   for (let k = 0; k < levels; k++) {
     if (k > 0 && climbs) break;
-    const from = spots.find(s => s.y === bases[k])!;
-    const goals: Node[] = [...spots, ...ways.map(l => l.to)].filter(s => climbs || s.y === bases[k]);
+    const from = ground && climbs ? spots[0] : spots.find(s => s.y === bases[k])!;
+    const goals: Node[] = [...spots, ...terraces, ...ways.map(l => l.to)].filter(s => climbs || s.y === bases[k]);
     if (!reachable(columns, () => false, from, goals, {inside})) return undefined;
-    if (climbs && !goals.every(g => reachable(columns, () => false, g, [from], {inside}))) return undefined;
+    if ((climbs || terraces.length > 0) && !goals.every(g => reachable(columns, () => false, g, [from], {inside}))) return undefined;
   }
-  return {cubes, width: w, depth: d, height: base, spots: settled(), stations: anchored(), ways, locks, attempt: attempts};
+  return {cubes, width: w, depth: d, height: base, spots: [...settled(), ...terraces], stations: anchored(), ways, locks, attempt: attempts,
+    ...plan.levels.some(l => l.footprints) ? {footprints: regions} : {}};
   /** The rooms' own spots, turned with their tile where people work there, so that they are never on a place of theirs. */
   function settled(): Spot[] {
     return spots.map((s, i) => {
-      const r = rooms[i - openings.length], t = r && grids[r.level][r.tz * width + r.tx].payload;
+      const r = rooms[i - openings.length], f = r && regions[r.level], t = r && grids[r.level][(r.tz - f.z) * f.width + r.tx - f.x].payload;
       return r && set.tiles.find(o => o.name === t!.name)!.stations?.length ? {...s, ...turned({tx: r.tx, tz: r.tz, turns: t!.turns}, {x: m, z: m})} : s;
     });
   }
@@ -490,7 +559,8 @@ function draft(set: MasonSet, plan: StructurePlan, seed: number, shapeOf: ShapeO
     const all = grids.flatMap((grid, k) => grid.flatMap((t, i) => (set.tiles.find(o => o.name === t.payload.name)!.stations ?? []).map(a => {
       let {x, z} = a;
       for (let n = 0; n < t.payload.turns; n++) [x, z] = [size - 1 - z, x];
-      return {name: a.kind, x: i % width * size + x, z: Math.floor(i / width) * size + z, y: bases[k]};
+      const r = regions[k];
+      return {name: a.kind, x: (r.x + i % r.width) * size + x, z: (r.z + Math.floor(i / r.width)) * size + z, y: bases[k]};
     })));
     return all.length ? walkable({columns, solid: () => false}, spots[0], all, inside) : [];
   }
@@ -610,6 +680,7 @@ export function spanAt(c: Cube, {shape, height, climb, ledge, beam}: ShapeInfo):
   return {lo: c.y, hi: c.y + 1, ramp: {x: c.x, z: c.z, dx, dz}};
 }
 export function columnsOf(cubes: Cube[], w: number, d: number, shapeOf: ShapeOf): Columns {
+  const base = cubes.reduce((y, c) => Math.min(y, c.y), 0);
   const spans = new Map<number, Span[]>(), none = {base: 0, spans: []};
   for (const c of cubes) {
     const key = c.z * w + c.x, list = spans.get(key), s = spanAt(c, shapeOf(c.id)!);
@@ -618,6 +689,6 @@ export function columnsOf(cubes: Cube[], w: number, d: number, shapeOf: ShapeOf)
   return (x, z) => {
     if (x < 0 || z < 0 || x >= w || z >= d) return none;
     const list = spans.get(z * w + x);
-    return list ? {base: 0, spans: list} : none;
+    return list ? {base, spans: list} : {base, spans: []};
   };
 }

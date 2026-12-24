@@ -1594,14 +1594,18 @@ export function townsfolk(h: Hooks) {
       const f = fabricOf(ctx, w.key);
       for (const i of f?.todo(AHEAD) ?? []) { const p = blockOf(towns, town.index, f!.blocks[i].id); for (const what of RESOURCES) needs[what] += p[what]; }
     }
+    // But not before what its shelves would only like to have, when everybody who comes for a job now finds a set: that waits for
+    // what a mount or a machine takes, however many sets a town with masters keeps.
+    let later = stock();
     if (folk) {
       tidy(t, town, here, works);
       const {wants, first} = makesOf(t, town);
       for (const what of RESOURCES) needs[what] += wants[what];
-      tell(ctx, town, plus(needs, chest(ctx, town)), needs, less(wants, first));
+      later = less(wants, first);
+      tell(ctx, town, plus(needs, chest(ctx, town)), needs, later);
     }
     town = smelt(t, town, works, folk ? plus(needs, shopOf(t, town)) : needs, kept);
-    const owned = ownedBy(ctx, town), over = least(less(owned.town, needs), less(chest(ctx, town), owned.war));
+    const owned = ownedBy(ctx, town), over = least(less(owned.town, less(needs, later)), less(chest(ctx, town), owned.war));
     if (total(over)) town = own(ctx, town, {town: less(owned.town, over), war: plus(owned.war, over)});
     // Somebody new, where there is food for them and a place to learn it. The hands a town
     // started with come first: what they eat is kept for them while any is missing, and they

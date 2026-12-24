@@ -20,7 +20,8 @@ namespace StaticVoid
         public struct Bed
         {
             public double Lo, WS, ES, WN, EN;
-            public Bed(double lo, double hi) { Lo = lo; WS = ES = WN = EN = hi; }
+            public bool Earth; // excavated ground with no placed floor over it
+            public Bed(double lo, double hi) { Lo = lo; WS = ES = WN = EN = hi; Earth = false; }
         }
 
         /// A corner of a side of earth: where it is, in cells from the chunk's own
@@ -102,6 +103,16 @@ namespace StaticVoid
                     Side(under[o], beds[o], (ge + go) / 2, mid, (beds[o].WS + beds[o].ES) / 2, beds[o].WS), x + 1, z + .5, x + .5, z + .5, e);
             }
             return cut;
+        }
+
+        static void Earth(List<Edge> faces, double x0, double z0, double x1, double z1, double y, int corner)
+        {
+            var a = new Edge { X = x0, Z = z0, Y = y, Corner = corner };
+            var b = new Edge { X = x0, Z = z1, Y = y, Corner = corner };
+            var c = new Edge { X = x1, Z = z1, Y = y, Corner = corner };
+            var d = new Edge { X = x1, Z = z0, Y = y, Corner = corner };
+            faces.Add(a); faces.Add(b); faces.Add(c);
+            faces.Add(a); faces.Add(c); faces.Add(d);
         }
 
         // How low and how high one cell reaches at both ends of an edge: what lies there, or the ground, which is thin.
