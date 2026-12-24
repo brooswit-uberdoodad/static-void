@@ -2760,11 +2760,12 @@ itself has no use for. They are no part of a kit, and of nobody's floor or targe
   `folk.hands` workers, one of them at a time makes such a piece before the next thing is built, for
   the whole price, out of what neither building nor anybody's gear takes. Nobody does while something
   that stood is damaged, a foe is in the town or within 80 cells of it, or needed gear can be made: those
-  come first. A second piece of the same kind, and what is no staple, still come last, and are not begun
-  either while one of those waits. All that is looked at again until the piece is paid for, with the
-  first stroke at the bench: if something comes up on the way there, whoever set out for it lets go of
-  it and the bench is free, with nothing spent. What is paid for is finished, by them or, if they are kept
-  from it, by another later. Off unless the pack says so. `town_spare` says how much of `town_need` is only for gear nobody waits for.
+  come first. All that is looked at again until the piece is paid for, with the first stroke at the
+  bench: if something comes up on the way there, whoever set out for it lets go of it and the bench is
+  free, with nothing spent. What is made last of all, a second piece of the same kind and what is no
+  staple among it, goes on just as it does without `folk.shops`, whatever waits. What is paid for is
+  finished, by them or, if they are kept from it, by another later. Off unless the pack says so.
+  `town_spare` says how much of `town_need` is only for gear nobody waits for.
 - What the next one of a building takes and the town has none of to spare, workers go and
   get from the deposits, or make first (cloth), also last of all. While the town puts by for war,
   one worker at a time sees to all of this. One that takes something there is no
@@ -3273,6 +3274,11 @@ natural: {seeds: [77]}
   town's square as it needs little footing and has room for a road before its door (`hallFor`, `country.ts`).
 - **All of `order`** comes along the roads from the hall's door, by the code that grows an outpost and in the same rows of `lot`.
   Its `start` stands on the first day, roads too, and what doesn't fit anywhere is passed over.
+- **Room for the biggest.** With `first`, such as `natural: {seeds: [77], first: ['temple', 'arcane']}`, ground for one of each of those is found before
+  anything else is laid out, in that order and a little a turn (`roomFor`, `country.ts`). They still come when `order` has them and are paid for then. Until that
+  no other building or fence goes there, though a road may. Without it the smaller ones, which come sooner, can leave no plot large enough. What isn't on
+  the list gets what is left, so name all that a town can't do without, the biggest first. It says where things go from then on and moves nothing, so a
+  room in use can have it any time.
 - **It leaves a way on.** Neither a building nor the way to it may shut the last road in, as long as there is anywhere for one to go (`leads`, `streets.ts`).
 - **Its wall** follows the land, with `ring.land` (`wallFor`, `country.ts`): `{runs: ['rampart', 'stub'], gates: 3, deep: 8}`.
   - `runs`: what it is made of there. Each is a building of its own, closed at both ends, with its door to the inside, all as deep and of one tileset.
@@ -3295,7 +3301,7 @@ natural: {seeds: [77]}
 `streets.test.cjs` does so with roads, paths and fences. `uneven.test.cjs` grows outposts and halls on hilly worlds, held to one set of rules
 (`fixtures/roots.cjs`): what is under every cell, that every door is walked to and through, and that both are planned by the same code. `towns-uneven.test.cjs`
 plays rooms in which towns pay for it all, use it and mend it, and a saved one. `towns-natural.test.cjs` plays whole towns on land left as it is,
-and `towns-natural-wall.test.cjs` those with a wall.
+`towns-natural-wall.test.cjs` those with a wall, and `towns-natural-room.test.cjs` those that keep room for their biggest buildings.
 
 `country.test.cjs` does the same as `uneven.test.cjs` on worlds as they come. `towns-grown.test.cjs` plays two
 rooms in which they grow, knocks a building and its road down and goes on from a saved one. `towns-outposts.test.cjs`

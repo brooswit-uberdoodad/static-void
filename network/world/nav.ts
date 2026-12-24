@@ -131,12 +131,14 @@ function visitFrom(g: Ground, n: Node, hands: boolean, visit: (x: number, z: num
     if (under !== undefined && under >= n.y - DROP && !there.spans.some(t => t.ramp ? t.hi >= under && t.lo <= under : t.beam !== undefined && t.hi > under && t.lo < n.y))
       visit(x, z, under, 'drop');
   });
-  // Corners, where both ways round are level too.
+  // Corners, where both ways round are level too: open ground beside one has to
+  // be as high as either end, or who comes past it walks down there on the way.
   for (const a of [0, 1]) for (const b of [2, 3]) if (flat[a] && flat[b]) {
     const x = n.x + way[a][0], z = n.z + way[b][1], y = standAt(g, x, z, n.y);
     const there = g.columns(x, z);
     if (slopes && (slid || sheer(slopes, g.columns, x, z))) continue;
-    if (y !== undefined && !(there && barred(there.spans, y)) && !!there === !!here && (!here || Math.abs(y - n.y) < 0.01)) visit(x, z, y, 'walk');
+    if (y !== undefined && !(there && barred(there.spans, y)) && !!there === !!here && (!here || Math.abs(y - n.y) < 0.01) &&
+        (!there || Math.abs(y - there.base) <= STEP_UP || (g.columns(x, n.z) && g.columns(n.x, z)))) visit(x, z, y, 'walk');
   }
 }
 
