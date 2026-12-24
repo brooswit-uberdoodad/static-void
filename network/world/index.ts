@@ -1450,6 +1450,7 @@ function equip(p:Equipped, at:Cell, creature?:Cell):string {
 function dropNpc(ctx:Context, key:string) {
   letGo(ctx, npcKey(key));
   ctx.db.npc.key.delete(key);
+  ctx.db.home.key.delete(key); // also of one with no body left
   calm(ctx, npcKey(key));
   ctx.db.likeness.key.delete(key); ctx.db.lured.key.delete(key); summoned.over(ctx, key);
   const body = ctx.db.npcBody.key.find(key);
@@ -1466,7 +1467,7 @@ function dropNpc(ctx:Context, key:string) {
   ctx.db.npcBody.key.delete(key);
   if (toppling(ctx)) ctx.db.toppled.key.delete(npcKey(key));
   ctx.db.campUnit.key.delete(key);
-  if (towns) for (const name of ['folk', 'route', 'watched', ...towns.folk ? ['burden', 'hiring', 'station', 'minding', 'career', 'home'] as const : [], ...towns.outposts ? ['posted'] as const : []] as const) ctx.db[name].key.delete(key);
+  if (towns) for (const name of ['folk', 'route', 'watched', ...towns.folk ? ['burden', 'hiring', 'station', 'minding', 'career'] as const : [], ...towns.outposts ? ['posted'] as const : []] as const) ctx.db[name].key.delete(key);
   ctx.db.allegiance.key.delete(npcKey(key));
   ctx.db.aiming.key.delete(npcKey(key));
   ctx.db.loading.key.delete(npcKey(key));
