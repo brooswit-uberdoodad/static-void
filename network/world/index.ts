@@ -878,11 +878,14 @@ const field = table({name:'field', public:false}, {id:t.u64().primaryKey().autoI
   x:t.f64(), y:t.f64(), z:t.f64(), dx:t.f64(), dz:t.f64(), radius:t.f64(), length:t.f64(), nextAt:t.u64(), until:t.u64(), met:t.string()});
 // The shots of one throw that reaches nobody twice, one sent back among them: which was the first, and whom any of them has reached so far.
 const volley = table({name:'volley', public:false}, {id:t.u64().primaryKey(), first:t.u64(), met:t.string()});
+// The very item a throw is of (by its projectile's id), and the slot it was thrown from: only what is still there is had back
+// sooner for where it landed (uses.ts owed). One sent back is another's throw, and has none.
+const thrownItem = table({name:'thrown_item', public:false}, {id:t.u64().primaryKey(), item:t.u64(), slot:t.string()});
 // What became of a player's latest request to use something (my_use).
 const lastUse = table({name:'last_use', public:false}, {identity:t.identity().primaryKey(), at:t.u64(), sequence:t.u32(), answer:t.string()});
 // One clock while there is any condition, veil, trap or field (effectTurn).
 const effectClock = table({name:'effect_clock', public:false}, {scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt()});
-const db = schema({stack,dealing,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,roomNatural,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,townSpare,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum,gear,gearClock,casting,used,spark,trap,condition,usableCharge,wornSince,lastUse,effectClock,waiting,coat,coatedShot,trail,sparkUser,field,volley});
+const db = schema({stack,dealing,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,roomNatural,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,townSpare,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum,gear,gearClock,casting,used,spark,trap,condition,usableCharge,wornSince,lastUse,effectClock,waiting,coat,coatedShot,trail,sparkUser,field,volley,thrownItem});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.
@@ -1941,6 +1944,7 @@ type Creature = NonNullable<ReturnType<Context['db']['entity']['roomId']['find']
 // it). push: somebody was thrown against it, and this is what is left of that.
 export type HitBy = {who:string, impact:number, cause:Cause, weapon:string, from:{x:number, z:number}, steady?:boolean, fells?:boolean, push?:Push,
   /** An artifact did it by itself: it sets off no other. */ quiet?:boolean,
+  /** What it had a while longer for is over (uses.ts falls): nothing is in the way of that. */ ends?:boolean,
   /** Cells above the target's feet that it landed at, when that is known: whether it is the rider's alone (ridables.ts exposed). */ over?:number};
 
 // The state a hit target is in now (impact.ts active).
@@ -2850,9 +2854,11 @@ function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body, others:readon
 // the floor it came down with (by), but what somebody brings on themselves is nobody's.
 function land(ctx:Context, c:Actor, at:Body, onto:Other | undefined, damage:number, by = onto ? c.key : '') {
   if (!onto && catalog.size && use.has(ctx, c.key, 'surefooted')) return;
-  const hit = characterOf(ctx, onto ? onto.key : c.key);
-  if (hit?.health) hitCharacter(ctx, hit, damage, ground(ctx, c.roomId),
+  const hit = characterOf(ctx, onto ? onto.key : c.key), hard = !onto && damage > 0 && catalog.size > 0;
+  if (!hit?.health || hard && use.absorbs(ctx, hit, 'landing')) return;
+  hitCharacter(ctx, hit, damage, ground(ctx, c.roomId),
     {who:by === hit.key ? '' : by, impact:0, cause:onto ? 'landing' : 'fall', weapon:'', from:{x:at.x, z:at.z}, fells:!!onto});
+  if (hard) use.event(ctx, hit.key, 'landing');
 }
 
 // Blocks of a town are gone: whoever stood on one, and on nothing else that is left,
@@ -3135,6 +3141,7 @@ function strikeCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy
   const p = playerRowOf(ctx, c);
   if (p && shieldTakes(ctx, p, by.from)) {
     recordBlock(ctx, p, byOf(by.who), by.cause === 'counter' ? 'counter' : 'swing', swing, by.from);
+    if (catalog.size) use.event(ctx, c.key, 'blocked', characterOf(ctx, by.who), by);
     return 'blocked';
   }
   return hitCharacter(ctx, c, damage, g, by);
@@ -3147,28 +3154,37 @@ function strikeCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy
 // One that a ward by it takes the whole of is blocked, and does nothing to it,
 // but that whoever is landed on goes down all the same.
 function hitCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy):'hit' | 'kill' | 'blocked' {
+  const how = takeHit(ctx, c, damage, g, by);
+  if (catalog.size && how !== 'blocked') use.hits(ctx, c, by);
+  return how;
+}
+function takeHit(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy):'hit' | 'kill' | 'blocked' {
+  const met = c.health > 0 && !by.ends;   // what is on them, or by them, has its part in it
   if (by.cause !== 'shot' && by.cause !== 'collision') unveil(ctx, by.who);
-  if (c.health) wronged(ctx, c.roomId, c.faction, by.who);
-  if (catalog.size && c.health) ({damage, by} = use.tempered(ctx, c, damage, by));
-  let past = damage && c.health ? damage - warded(ctx, c, damage, by.who) : damage;
-  if (catalog.size && past && c.health) past -= use.shelled(ctx, c, past);
+  if (met) wronged(ctx, c.roomId, c.faction, by.who);
+  if (catalog.size && met && use.lingers(ctx, c.key)) damage = 0;
+  if (catalog.size && met) ({damage, by} = use.tempered(ctx, c, damage, by));
+  let past = damage && met ? damage - warded(ctx, c, damage, by.who) : damage;
+  if (catalog.size && past && met) past -= use.shelled(ctx, c, past);
+  if (catalog.size && past && met && use.absorbs(ctx, c, 'struck', by)) past = 0;
   if (damage && !past && !by.fells && !by.push) return 'blocked';
   // Up on something: what isn't meant for them alone is shared with it, the one
   // hit in two parts (ridables.ts). It may break or drop under them, and they
   // may go down off it; whoever is left stays as they are.
-  const up = c.mount ? mountOf(ctx, c.key) : undefined, both = !!up && !!past && !exposed(up.kind, 0, by.over);
+  const up = c.mount ? mountOf(ctx, c.key) : undefined, both = !!up && !!past && !by.ends && !exposed(up.kind, 0, by.over);
   const part = both ? shared(up.kind, past, up.row.owed) : undefined;
   if (part) harmRidable(ctx, up!.row, part.ride, part.owed, by.who);
   let health = Math.max(0, c.health - (part?.rider ?? past));
-  if (!health && c.health && catalog.size && use.has(ctx, c.key, 'unyielding')) health = 1;
+  if (!health && met && catalog.size && use.has(ctx, c.key, 'unyielding')) health = 1;
   // Something it wears may have it up again before it is down.
-  if (!health && c.health && catalog.size && use.falls(ctx, c, by)) {
+  if (!health && met && catalog.size && use.falls(ctx, c, by)) {
     const again = characterOf(ctx, c.key);
     if (again?.mount) getOff(ctx, again, true);
     return 'hit';
   }
   if (health !== c.health) saveHealth(ctx, c, health);
   if (catalog.size && health && health < c.health) use.hurt(ctx, c.key);
+  if (catalog.size && health === 1 && c.health > 1 && !by.quiet) use.event(ctx, c.key, 'low');
   if (health && part && (up!.kind.braced || !part.rider && !by.fells && !by.push)) return 'hit';
   if (health && c.kind === 'ridable') {
     const r = ctx.db.ridable.key.find(whoOf(c.key))!;
@@ -3271,7 +3287,7 @@ function wholeOf(ctx:Context, c:Actor):number | undefined {
   return camp ? unitOf(camp)?.health ?? 1 : people.wholeOf(ctx, key);
 }
 // Whether there is anything to mend: alive, and short of its health.
-const ails = (ctx:Context, c:Actor) => c.health > 0 && c.health < (wholeOf(ctx, c) ?? 0) && !(catalog.size && use.has(ctx, c.key, 'withered'));
+const ails = (ctx:Context, c:Actor) => c.health > 0 && c.health < (wholeOf(ctx, c) ?? 0) && !(catalog.size && use.unmendable(ctx, c.key));
 
 // Move the whole room to the pack's next seed: new terrain and structures for
 // everyone in it, all back at the origin, and a fresh creature on the new ground.
@@ -3717,7 +3733,8 @@ function bash(ctx:Context, c:Actor, ax:number, az:number, world:ReturnType<typeo
   }
   if (!foe) return;
   const impact = move.impact + (kind === 'kick' ? c.skills.kick : c.identity ? holding(ctx, c.identity)?.shieldImpact ?? 0 : 0);
-  hitCharacter(ctx, foe, move.damage, g, {who:c.key, impact, cause:kind === 'shield' ? 'bash' : 'kick', weapon:kind, from:at});
+  const how = hitCharacter(ctx, foe, move.damage, g, {who:c.key, impact, cause:kind === 'shield' ? 'bash' : 'kick', weapon:kind, from:at});
+  if (catalog.size && how !== 'blocked') use.event(ctx, c.key, 'bashed', foe);
 }
 // Somebody of a town on a ladder has both hands and feet to it (townsfolk.ts).
 const upLadder = (ctx:Context, c:Actor) => !c.identity && !!towns && !!ctx.db.folk.key.find(whoOf(c.key))?.climbing;
@@ -4750,6 +4767,7 @@ const mendKind:ShotKind = {
       const c = targetNamed(ctx, roomId, key), whole = c && ails(ctx, c) ? wholeOf(ctx, c)! : 0;
       if (!c || !whole) return 'passed';
       saveHealth(ctx, c, Math.min(whole, c.health + row.mends));
+      if (catalog.size) use.gave(ctx, side.key, c);
       const wards = ctx.db.ward.id.find(shot.id), veils = ctx.db.omen.id.find(shot.id);
       if (wards || veils) {
         const {x, y, z} = targetOf(world, c), floor = settle({x, y:y + 0.5, z}, world.solid);
@@ -4810,7 +4828,7 @@ const sparkKind:ShotKind = {
     return {shape:pointShape(shot, world, spark.targets.map(target=>({...target, key:targetName(target.key)}))), resolve,
       stopped:({at, stuck}) => { if (gone) return; const s = seconds(at); spark.ends(stuck ? burstPoint(shot, v, shot.gravity, s, world.solid) : shotAt(shot, v, shot.gravity, s)); }};
   },
-  forget:(ctx, id) => { ctx.db.spark.id.delete(id); ctx.db.sparkUser.id.delete(id); ctx.db.volley.id.delete(id); }
+  forget:(ctx, id) => { ctx.db.spark.id.delete(id); ctx.db.sparkUser.id.delete(id); ctx.db.volley.id.delete(id); ctx.db.thrownItem.id.delete(id); }
 };
 
 // What a shot left where it stopped (projectile.ts kind), by its left row. It

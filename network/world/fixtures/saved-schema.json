@@ -1229,6 +1229,14 @@
    "roomId string()",
    "town string()",
    "over u32()"
+   ]
+  },
+ "thrown_item": {
+  "options": "{name:\"thrown_item\",public:false}",
+  "columns": [
+   "id u64().primaryKey()",
+   "item u64()",
+   "slot string()"
   ]
  }
 }
