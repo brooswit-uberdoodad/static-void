@@ -38,6 +38,7 @@ interface Role {
   rides?: 'mount' | 'machine'; // on one of those, made for the job (towns.ts BuiltRide): a machine is what holds a weapon of its own
   wards?: boolean;       // goes with somebody else of its building, wherever they go, and fights whoever comes near them (escorts.ts)
   rounds?: boolean;      // goes round the town while there is nothing else (guards.ts)
+  keeps?: boolean;       // minds what the town buys and sells (trade.ts, errands.ts): has a use for no arms, and runs from a foe
   purse: 'town' | 'war'; // whose stock pays for them: what is put by for soldiers, or the rest
   takes?: readonly Resource[]; // what learning it always costs some of (noJob)
   spares?: readonly Resource[]; // and what it never does
@@ -51,7 +52,10 @@ export const ROLES = {
   rider: {works: false, fights: true, raids: true, mends: false, rides: 'mount', purse: 'war', takes: ['gold', 'metal']},
   pilot: {works: false, fights: true, raids: true, mends: false, rides: 'machine', purse: 'war', takes: ['gold', 'metal']},
   escort: {works: false, fights: true, raids: true, mends: false, wards: true, purse: 'war', takes: ['gold', 'metal']},
-  healer: {works: false, fights: false, raids: true, mends: true, purse: 'war'}
+  healer: {works: false, fights: false, raids: true, mends: true, purse: 'war'},
+  shopkeeper: {works: false, fights: false, raids: false, mends: false, keeps: true, purse: 'town'},
+  fence: {works: false, fights: false, raids: false, mends: false, keeps: true, purse: 'town'},
+  custodian: {works: false, fights: false, raids: false, mends: false, keeps: true, purse: 'town'}
 } as const satisfies Record<string, Role>;
 export type JobRole = keyof typeof ROLES;
 export const isRole = (r: unknown): r is JobRole => typeof r === 'string' && Object.prototype.hasOwnProperty.call(ROLES, r);
@@ -66,12 +70,14 @@ export const holds = (r: JobRole): boolean => fights(r) && !ROLES[r].raids;
 export const escorts = (r: JobRole): boolean => !!(ROLES[r] as Role).wards;
 /** One of those a raid is made of: with too few of them there is none, and with all of them gone it is over. */
 export const marches = (r: JobRole): boolean => fights(r) && ROLES[r].raids && !escorts(r);
+/** Buys, sells or fetches for the town, and never fights. */
+export const keeps = (r: JobRole): boolean => !!(ROLES[r] as Role).keeps;
 /** What has to be made for them before they are taken on, if anything. */
 export const mounted = (r: JobRole): 'mount' | 'machine' | undefined => (ROLES[r] as Role).rides;
 /** Goes the rounds of the town. */
 export const patrols = (r: JobRole): boolean => !!(ROLES[r] as Role).rounds;
 /** Has a use for what a smith makes: not those who never cost any metal. */
-export const smithed = (r: JobRole): boolean => !ROLES[r].works && !(ROLES[r] as Role).spares?.includes('metal');
+export const smithed = (r: JobRole): boolean => !ROLES[r].works && !keeps(r) && !(ROLES[r] as Role).spares?.includes('metal');
 
 /** What a unit says of its job. */
 export interface Job {
@@ -157,12 +163,14 @@ export function openings(h: Hiring, building: string): Job[] {
   // Nobody gets a whole share ahead of those the town has fewest of, so what is put by adds up for the dearer ones.
   // But only where it does: whoever wants something this one doesn't cost, metal say, is no nearer to it for their
   // waiting. Then they may go on past their share, up to the places there are; a job that says none keeps to it.
-  const arms = h.jobs.filter(j => !works(j) && open(j)), fewest = (of: Job[]) => Math.min(Infinity, ...of.map(part));
+  const arms = h.jobs.filter(j => !works(j) && !keeps(j.role) && open(j)), fewest = (of: Job[]) => Math.min(Infinity, ...of.map(part));
   const saving = (o: Job, j: Job) => parts(lacks(o) ?? o.cost).every(([r, n]) => (purse(o)[r] ?? 0) >= n || !!j.cost[r]);
   // Nor do they wait for whoever only waits their own turn, behind somebody the town can't have yet: nothing is put by for those.
   const turn = (j: Job) => part(j) < fewest(arms) + 1;
   const due = (j: Job) => j.places === undefined ? turn(j) : part(j) < fewest(arms.filter(o => saving(o, j) && (o.places !== undefined || turn(o)))) + 1;
   const wanted = (j: Job) => {
+    // Nobody minds a town's trade before it has its hands, and somebody to run to.
+    if (keeps(j.role)) return workers >= h.hands && armed > 0;
     if (!works(j)) return workers >= h.hands && due(j);
     if (workers < h.hands) return true;
     // Past the hands it cannot do without, turn and turn about with those in arms, where any of them can be had.

@@ -882,6 +882,13 @@ function lay(ctx:Context, id:bigint, roomId:string, at:{x:number, z:number}) {
   for (const old of lying.slice(0, Math.max(0, lying.length - maxSpoils))) unmake(ctx, old.id);
 }
 
+// Put an item with what a town's fences have to sell (errands.ts): the same row,
+// in no room's sight, and no longer one of those that make way for others.
+function stow(ctx:Context, id:bigint, stall:string) {
+  ctx.db.item.id.update({...ctx.db.item.id.find(id)!, owner:stall, slot:'', scope:stall, x:0, z:0});
+  ctx.db.issued.id.delete(id);
+}
+
 // Items an NPC is sent out with: rows like any other, in its slots.
 function issue(ctx:Context, key:string, roomId:string, gear:Gear) {
   for (const [slot, def] of Object.entries(gear)) {
@@ -4297,6 +4304,13 @@ const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, le
   },
   prizes:(ctx, c, round, scene, theirs) => prizesFor(ctx, c, round, scene, theirs, 0n, true),
   clear:(ctx, roomId, scene) => { const free = roomFor(ctx, roomId, '', scene.crowd); return at => free(at, at.y); },
+  goods:(ctx, roomId) => [...ctx.db.item.iter()].filter(i=>i.owner==='' && i.roomId===roomId && defs[i.def]?.price).map(({id,x,z})=>({id,x,z})),
+  carries:(ctx, key) => carried(ctx, npcKey(key)).filter(i=>i.slot.startsWith('pack:')).length,
+  stocked:(ctx, stall) => carried(ctx, stall).length,
+  handIn(ctx, key, stall) {
+    for (const {id, slot} of carried(ctx, npcKey(key))) if (slot.startsWith('pack:')) stow(ctx, id, stall);
+  },
+  shut(ctx, stall) { for (const i of carried(ctx, stall)) unmake(ctx, i.id); },
   wants:(ctx, c, item) => !!betterWith(ctx, c)(item),
   shoots(ctx, c) { const shot = shotFrom(c, handOf(ctx, c)); return shot && !shot.mends ? shot.range : 0; },
   mends(ctx, c) { const shot = shotFrom(c, handOf(ctx, c)); return shot?.mends ? shot.range : 0; },

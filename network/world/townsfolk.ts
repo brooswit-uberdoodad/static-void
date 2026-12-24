@@ -48,8 +48,9 @@ import {type Body, type Character, type Feud, type Intent, type Side, type Task,
 import {EYE as AIMS, type Target, type Vec} from './arrow';
 import {reachCells} from './items';
 import {answer, circuit, onward, type Call, type Holder} from './guards';
+import {FETCHED, fetches, homeward, stallOf, type Lying} from './errands';
 import {BY, CLOSE, THREAT, beside, wardOf, type Ward} from './escorts';
-import {ROLES, escorts, fights, holds, inArms, marches, offeredAt, patrols, placesAt, smithed, nearest as closest, openings, posting, raises, type Job} from './jobs';
+import {ROLES, escorts, fights, holds, inArms, keeps, marches, offeredAt, patrols, placesAt, smithed, nearest as closest, openings, posting, raises, type Job} from './jobs';
 import {RESOURCES, covers, least, less, most as greatest, parts, plus, stock, total, type Price, type Resource, type Stock} from './ledger';
 import {outlooks, packBlocks, refit, unpackBlocks, workReach, Fabric, SECTION} from './masonry';
 import {Support, type Piece} from './support';
@@ -122,6 +123,14 @@ export interface Hooks {
   /** Another item in hand than they were sent out with, which they keep. */
   rearm(ctx: Context, key: string, roomId: string, item: string): void;
   prizes(ctx: Context, c: Actor, round: {x: number, z: number, within: number}[], scene: Scene, theirs: Set<bigint>): {it: {id: bigint, x: number, z: number}, to: string}[];
+  /** What lies about in a room that has a price, and what somebody carries in their pack (errands.ts). */
+  goods(ctx: Context, roomId: string): Lying[];
+  carries(ctx: Context, key: string): number;
+  /** How much a town's fences have to sell, and what somebody carries put with it: the same rows, whose they are is all that changes. */
+  stocked(ctx: Context, stall: string): number;
+  handIn(ctx: Context, key: string, stall: string): void;
+  /** What a town that is no more had to sell goes with it. */
+  shut(ctx: Context, stall: string): void;
   /** Whether they would be better off with one of these. */
   wants(ctx: Context, c: Actor, item: string): boolean;
   /** How far what they hold shoots, in cells; 0 for what doesn't. */
@@ -997,6 +1006,7 @@ export function townsfolk(h: Hooks) {
   function clear(ctx: Context, roomId: string, town?: string) {
     if (!towns) return;
     for (const f of [...ctx.db.folk.iter()]) if (f.roomId === roomId && (!town || f.town === town)) h.dropNpc(ctx, f.key);
+    for (const o of ctx.db.town.iter()) if (o.roomId === roomId && (!town || o.key === town)) h.shut(ctx, stallOf(o.key));
     for (const table of ['town', 'townWork', 'townPlan', 'townSite', 'townBlocks', 'training', 'felling', 'townStock', 'growth', 'townFall', 'townDent', 'outpost', 'lot', 'posted', 'station'] as const) {
       if (town && table === 'felling') continue; // no town's own
       const rows = ctx.db[table] as unknown as {iter(): Iterable<{key: string, roomId: string}>, key: {delete(key: string): boolean}};
@@ -2216,7 +2226,7 @@ export function townsfolk(h: Hooks) {
     const ward = escorts(unit.role) ? wardFor(me) : undefined;
     if (escorts(unit.role) && f.raid !== !!ward?.f.raid) f = {...release(ctx, f, {raid: !!ward?.f.raid}), nextAt: f.nextAt};
     const by = escorts(unit.role) && ((o: Target) => far(o, c) <= BY || !!ward && far(o, ward.c) <= THREAT);
-    const foe = unit.role === 'healer' || unit.role === 'folk' ? undefined : home ? theirFoe(me) : by ? nearestFoe(t, c, f, SIGHT, 7, false, by) ?? (!c.body.vy && !c.body.grip ? inShot(t, c, f, SIGHT, by) : undefined) : (up ? undefined : unit.waits && (f.job === 'foe' || c.body.y > here.site.base + 1.5) ? nearestFoe(t, c, f, HEARS, SIGHT) : nearestFoe(t, c, f, soldier ? SIGHT : ARM)) ?? (soldier && !c.body.vy && !c.body.grip ? inShot(t, c, f, up ? WATCH : SIGHT) : undefined)
+    const foe = unit.role === 'healer' || unit.role === 'folk' || keeps(unit.role) ? undefined : home ? theirFoe(me) : by ? nearestFoe(t, c, f, SIGHT, 7, false, by) ?? (!c.body.vy && !c.body.grip ? inShot(t, c, f, SIGHT, by) : undefined) : (up ? undefined : unit.waits && (f.job === 'foe' || c.body.y > here.site.base + 1.5) ? nearestFoe(t, c, f, HEARS, SIGHT) : nearestFoe(t, c, f, soldier ? SIGHT : ARM)) ?? (soldier && !c.body.vy && !c.body.grip ? inShot(t, c, f, up ? WATCH : SIGHT) : undefined)
       ?? (soldier && !up && !unit.waits && !h.breaks(ctx, c) ? nearestFoe(t, c, f, FARSEES, FARSEES, true) : undefined)
       ?? (post && !post.stays ? nearestFoe(t, c, f, HEARS, 7, false, o => within(here, o)) : undefined);
     if (mountUp(me, foe)) return;
@@ -2265,8 +2275,8 @@ export function townsfolk(h: Hooks) {
       const [x, z, ...who] = f.at.split(',');
       if (!ward || who.join() !== ward.c.key || far(ward.c, {x: +x, z: +z}) > Math.max(CLOSE, far(ward.c, c) / 4)) f = {...release(ctx, f), nextAt: f.nextAt};
     }
-    if (towns!.folk?.shelters && unit.role === 'folk' && !c.body.vy && !c.body.grip && shelter(me)) return;
-    if (towns!.folk?.flees && (unit.role === 'worker' || unit.role === 'folk') && !c.body.vy && !c.body.grip && flee(me)) return;
+    if (towns!.folk?.shelters && (unit.role === 'folk' || keeps(unit.role)) && !c.body.vy && !c.body.grip && shelter(me)) return;
+    if (towns!.folk?.flees && (unit.role === 'worker' || unit.role === 'folk' || keeps(unit.role)) && !c.body.vy && !c.body.grip && flee(me)) return;
     const walked = going(me);
     if (walked) { walkOn(me); if (going(me) || !fit()) return; }
     if (f.job === ASIDE) {
@@ -2276,7 +2286,7 @@ export function townsfolk(h: Hooks) {
     // Land first: nobody stops in the middle of a jump.
     if (c.body.vy || c.body.grip) h.stride(ctx, h.characterOf(ctx, c.key)!, me.ticks, (b, others, tick) => b.vy || b.grip ? {...down(t, b, others, tick), bits: 0} : undefined, scene);
     if (!fit()) return;
-    if (unit.role === 'worker') toil(me); else if (unit.role === 'folk') seek(me); else if (unit.role === 'healer') attend(me); else if (escorts(unit.role)) { if (escort(me, ward) && !walked) walkOn(me); } else patrol(me);
+    if (unit.role === 'worker') toil(me); else if (unit.role === 'folk') seek(me); else if (keeps(unit.role)) mind(me); else if (unit.role === 'healer') attend(me); else if (escorts(unit.role)) { if (escort(me, ward) && !walked) walkOn(me); } else patrol(me);
   }
 
   interface Me {
@@ -3270,6 +3280,48 @@ export function townsfolk(h: Hooks) {
     const r = route(m, [at], {budget: 12000, greed: 2, done: n => Math.hypot(n.x - at.x, n.z - at.z) <= 1 && Math.abs(n.y - at.y) < 1}, 'park', own.home);
     if (r === 'none') { avoid(m, own.home, {job: '', at: ''}); return false; }
     if (r === 'later') m.save();
+    return true;
+  }
+
+  // ---- The town's trade ----
+
+  /** A shopkeeper stands at their counter. A fence goes about the town, and so does a custodian with nothing to fetch. */
+  function mind(m: Me) {
+    if (m.unit.role === 'custodian' && errand(m)) return;
+    if (m.unit.role === 'shopkeeper' && toStation(m)) return;
+    if (m.unit.role === 'shopkeeper' || !wander(m)) rest(m);
+  }
+  /** Whatever of any worth lies in the town or by one of its outposts: over to it, take it up, and home with it to
+   * where they have their job (errands.ts). False with nothing to fetch and nothing to bring. */
+  function errand(m: Me): boolean {
+    const {t, c, town, here} = m, {ctx, scene} = t, second = t.now / SECOND, mine = h.carries(ctx, m.f.key);
+    if (m.f.job !== 'loot' && !mine && (second + BigInt(share(m.f.key))) % LOOK) return false;
+    const me = h.characterOf(ctx, c.key)!, b = me.body!, at = {x: b.x, z: b.z, y: b.y}, stall = stallOf(town.key);
+    // What waits by an anvil is for whoever it was made for.
+    const near = atHome(here), anvils = worksIn(t, town).filter(w => towns!.buildings[w.name]?.forges && inUse(w)).map(w => roomOf(ctx, town, here, w.index, 'forge'));
+    const about = h.goods(ctx, t.roomId).filter(l => near(l.x, l.z) && !anvils.some(a => far(l, a) <= 1.5));
+    const others = t.folk.filter(o => o.town === town.key).flatMap(o => ctx.db.folk.key.find(o.key) ?? []).filter(o => unitOf(town, o.unit)?.role === 'custodian');
+    const after = others.flatMap(f => { const who = f.key === m.f.key ? me : t.people.find(p => p.key === npcKey(f.key)), {job, target} = claimOf(f);
+      return !who ? [] : {key: f.key, ...spot(who), ...job === 'loot' && target && {on: BigInt(target)}, shun: about.filter(l => blocked(t, f, LOOT + l.id)).map(l => l.id)}; });
+    const to = fetches(after, about, FETCHED - h.stocked(ctx, stall) - others.reduce((n, o) => n + h.carries(ctx, o.key), 0)).get(m.f.key);
+    if (homeward(mine, to)) {
+      const own = ctx.db.station.key.find(m.f.key), place = own && placeAt(ctx, own), w = own && ctx.db.townWork.key.find(own.work);
+      const door = place ? {x: place.x, z: place.z, y: place.y} : w ? doorOf(here, w.index) : doorOf(here, 0);
+      if (far(at, door) <= 1 && Math.abs(at.y - door.y) < 1) { h.handIn(ctx, m.f.key, stall); m.save({job: '', at: '', tries: 0, legAt: t.now}); return true; }
+      if (toStation(m)) return true;
+      const r = route(m, [door], {close: 1, budget: 12000, greed: 2, ...wayTo(here, w?.index ?? 0)}, 'store', '');
+      if (r === 'later') m.save();
+      return r !== 'none';
+    }
+    if (!to) { if (m.f.job === 'loot') m.save({job: '', at: ''}); return false; }
+    if (h.reaches(scene, me, at, to)) {
+      h.perform(ctx, me, {act: 'take', item: to.id}, scene);
+      m.save({job: '', at: '', tries: 0, legAt: t.now});
+      return true;
+    }
+    const r = route(m, [{x: cellOf(to.x), z: cellOf(to.z), y: b.y}], {close: 1, budget: 8000, inside: insideTown(here),
+      done: n => Math.hypot(n.x - to.x, n.z - to.z) <= reachCells - 0.15 && h.reaches(scene, me, n, to)}, 'loot', String(to.id));
+    if (r === 'none') avoid(m, LOOT + to.id, {job: '', at: ''}); else if (r === 'later') m.save();
     return true;
   }
 
