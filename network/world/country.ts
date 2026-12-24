@@ -557,10 +557,11 @@ export function rootAt(roomId: string, seed: number, here: TownHere, post?: Outp
 /** Where this building goes at a root, as it will be kept: every piece of the way to it that isn't there yet, in the order they are laid, and
  * then itself. undefined: there is no room for it. */
 export const chooseLot = (...of: Parameters<typeof seekingLot>): LotRow[] | undefined => finish(seekingLot(...of));
-/** The same a little at a time. */
-export function* seekingLot(roomId: string, seed: number, here: TownHere, all: readonly TownHere[], root: Root, name: string): Seeking<LotRow[] | undefined> {
+/** The same a little at a time. aside: ground kept for others to come (roomFor), where no building of its own goes. Roads may well go where theirs are to be, but no fence. */
+export function* seekingLot(roomId: string, seed: number, here: TownHere, all: readonly TownHere[], root: Root, name: string, aside: readonly LotRow[] = []): Seeking<LotRow[] | undefined> {
   const {gap} = towns!.outposts!.grows!, structure = structureOf(name), rules = streetRules(), ground = groundRules();
-  const things = thingsOut(all), {built} = things, open = openIn(roomId, seed, here, built), land = streetland(roomId, seed, here, things, open, root.door);
+  const ways = new Set(aside.flatMap(o => { const p = pieceOf(o); return p ? rowsOf(p).flat().map(c => c.x + ',' + c.z) : []; }));
+  const things = thingsOut([...all, {...here, outposts: aside.filter(o => !pieceOf(o)).map(o => ({...o, cells: [], road: []}))}]), {built} = things, open = openIn(roomId, seed, here, built), land = streetland(roomId, seed, here, things, open, root.door);
   const pieces = (here.outposts ?? []).flatMap(o => { const p = pieceOf(o); return p ? [{...p, post: o.post}] : []; }), ahead = overOf(rules, pieces);
   const lots = here.outposts?.filter(o => o.name !== undefined) ?? [], first = lots.reduce((n, o) => Math.max(n, o.n + 1), LOT), roll = mix(seed, root.door.x, root.door.z, 0x6c74 + first) >>> 0;
   type Plot = {at: Cell, front: number, half: Cell, bed: Bed};
@@ -578,7 +579,7 @@ export function* seekingLot(roomId: string, seed: number, here: TownHere, all: r
       if (!root.near(x, z)) continue;
       const bed = standing(land, x, z, half, front, structure, c => top(c.x, c.z) ?? land.road(c.x, c.z));
       if (!bed || bed.steps !== n || bed.foot !== y) continue;
-      const free = (i: number, j: number) => !over(i, j) && !ahead(i, j);
+      const free = (i: number, j: number) => !over(i, j) && !ahead(i, j) && !ways.has(i + ',' + j);
       if (bed.cells.some(c => !free(c.x, c.z)) || edges.some(e => beside(bed.door, e.x, e.z))) continue;
       // All of the way out of a wide door comes down somewhere.
       if (wide.some(w => { const i = at.x + (dz && w), j = at.z + (dx && w); return top(i, j) !== y && land.road(i, j) !== y && Math.abs(land.height(i, j) - y) > LEVEL; })) continue;
@@ -597,9 +598,25 @@ export function* seekingLot(roomId: string, seed: number, here: TownHere, all: r
   const {at: {x, z}, half, bed} = site.end, stairs = new Set(bed.cells.map(c => c.x + ',' + c.z)), row = {post: root.n};
   const by = (i: number, j: number) => i >= x - half.x - 1 && i <= x + half.x && j >= z - half.z - 1 && j <= z + half.z ||
     [-1, 0, 1].some(a => [-1, 0, 1].some(b => stairs.has((i + a) + ',' + (j + b)) || i + a === bed.door.x && j + b === bed.door.z));
-  const lined = edged(rules, ground, roll, root.starts[0], pieces, site.pieces, land, (i, j) => land.road(i, j) === undefined && land.open(i, j) && !by(i, j) && !doors.some(d => beside(d, i, j)));
+  const lined = edged(rules, ground, roll, root.starts[0], pieces, site.pieces, land, (i, j) => land.road(i, j) === undefined && land.open(i, j) && !by(i, j) && !ways.has(i + ',' + j) && !doors.some(d => beside(d, i, j)));
   return [...lined.map((p, i) => laneRow(p, first + i, root.n)), {...row, n: first + lined.length, name, x, z, minX: x - half.x, minZ: z - half.z, maxX: x + half.x - 1, maxZ: z + half.z - 1,
     base: bed.base, doorX: bed.door.x, doorZ: bed.door.z, way: packWay([bed.door])}];
+}
+
+/** Where buildings that ask for much room would go if they were the next to come, one after the other, each with the way to it: ground for the others to leave
+ * free until those come. roots: the root of a town's roads, as it is to be tried first and then after that. One that there is no room for has no part in it. */
+export const roomFor = (...of: Parameters<typeof seekingRoom>): LotRow[][] => finish(seekingRoom(...of));
+export function* seekingRoom(roomId: string, seed: number, here: TownHere, all: readonly TownHere[], roots: readonly Root[], names: readonly string[]): Seeking<LotRow[][]> {
+  const found: LotRow[][] = [];
+  for (const name of names) {
+    // As if those before it were laid out there, with nothing of them standing yet.
+    const then = {...here, outposts: [...here.outposts ?? [], ...found.flat().map(o => ({...o, cells: []}))]};
+    for (const root of roots) {
+      const laid = yield* seekingLot(roomId, seed, then, all.map(o => o.index === here.index ? then : o), root, name);
+      if (laid) { found.push(laid); break; }
+    }
+  }
+  return found;
 }
 
 // ---- A wall on land left as it is ----

@@ -225,8 +225,10 @@ export interface TownsDef {
   streets?: StreetRules;
   /** The seeds whose land is left as it is, under the towns too. There a town is no square with a wall round it: its hall stands wherever
    * it needs the least footing, and every building of `order` comes along the roads from its door, just as they do round an outpost.
-   * Only rooms begun on one of them have it: one in use keeps the ground it has, also on the same number. Takes grades and outposts that grow. */
-  natural?: {seeds: number[]};
+   * Only rooms begun on one of them have it: one in use keeps the ground it has, also on the same number. Takes grades and outposts that grow.
+   * first: buildings of `order` that get their ground first, in this order, such as the biggest. They come when `order` has them, but until then no other
+   * building or fence goes where there is room for them and the way there. */
+  natural?: {seeds: number[], first?: string[]};
   load: number;          // what a worker carries
   bite: number;          // what one stroke brings
   workers: number;       // how many workers a town keeps
@@ -476,6 +478,9 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
     for (const need of buildings[n]?.needs ?? []) if (!before.has(need)) fail('order puts ' + n + ' before ' + need);
     before.add(n);
   }
+  const {first} = def.natural ?? {};
+  if (first !== undefined && (!Array.isArray(first) || !first.length || new Set(first).size !== first.length || first.some(n => [def.hall, 'ring'].includes(n) || !def.order.includes(n))))
+    fail('natural first must list buildings of the order, each once, other than the hall');
   if (def.former !== undefined && (!Array.isArray(def.former) || def.former.length > 64)) fail('former must list up to 64 orders');
   for (const old of def.former ?? []) {
     if (!Array.isArray(old) || old[0] !== def.hall) fail('a former order must begin with the hall');
