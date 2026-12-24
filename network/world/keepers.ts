@@ -49,7 +49,8 @@ export function keepers<M extends Mind>(h: Lent<M>) {
   /** Home with what they have, to where the town's fences have it from then on. */
   function bring(m: M, mine: ReturnType<typeof finds>, at: Node): boolean {
     const {ctx, now} = m.t, desk = h.deskOf(m);
-    if (off(at, desk) <= 1 && Math.abs(at.y - desk.y) < 1) {
+    // On it or on a cell beside it, wherever on that they stopped.
+    if (off(at, desk) < 1.5 && Math.abs(at.y - desk.y) < 1) {
       // Found, and so nobody's any more who was sent out with it.
       for (const i of mine) { ctx.db.issued.id.delete(i.id); shelve(ctx, i.id, fenceOf(m.town.key)); }
       m.save({job: '', at: '', tries: 0, legAt: now});

@@ -1,4 +1,4 @@
-// Who minds a town's trade (jobs.ts keeps, townsfolk.ts mind, errands.ts):
+// Who minds a town's trade (jobs.ts trades, keepers.ts, errands.ts):
 //   hired    With its hands at work and somebody in arms, a town has one fence and one custodian, and no more. They go about.
 //   fetch    What lies in the town is picked up, one piece after another, carried on foot, and is the fences' to sell when
 //            it gets home: the same rows, none lost and none made. What nobody would pay for is left where it is.
@@ -7,28 +7,37 @@
 //   danger   With a foe near a custodian runs to somebody in arms, with what they carry, and goes on once it is gone. The same for a fence.
 //   killed   One who falls on the way home leaves what they had on the ground, and the next one brings it in.
 //   full     With all the fences have room for, nothing more is fetched.
+//   keeper   A shopkeeper goes to the counter of the building they have their job in, once there is one, and stands there.
+//   posts    An outpost of a town has a fence and a custodian too, beside the hall's: that one fetches what lies out there, and
+//            brings it home to the outpost, and it is the same town's to sell. Nothing by an anvil is taken from who it was made for.
 //   apart    What one town has is not the other's; a room saved and opened again has the same to sell; a new world has none of it.
-//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-traders.test.cjs [hired|fetch|race|shut|danger|killed|full|apart]
+//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-traders.test.cjs [hired|fetch|race|shut|danger|killed|full|keeper|posts|apart]
 'use strict'
 const assert = require('node:assert/strict')
 const homes = require('./fixtures/homes.cjs')
 const cell = v => Math.floor(v + 0.5), far = (a, b) => Math.max(Math.abs(cell(a.x) - cell(b.x)), Math.abs(cell(a.z) - cell(b.z))), off = (a, b) => Math.hypot(a.x - b.x, a.z - b.z)
 
 /** Two towns with two workers, three in arms, and a job each for a fence and a custodian. Swords and axes have a price, a mace has none. */
-const staged = () => homes({metal: 400, stations: true,
+const staged = (outposts = false) => homes({...outposts ? {gather: true, coast: true, outposts} : {metal: 400, stations: true},
   ruled: s => { for (const [was, now] of [["impact?:number, block?:boolean", "impact?:number, price?:number, block?:boolean"], ["sword: {hand:'one',", "sword: {price:60, hand:'one',"], ["handaxe: {", "handaxe: {price:40, "]]) { assert.ok(s.includes(was), was); s = s.replace(was, now) } return s },
   change: p => {
-    p.towns.raid = {size: 2, first: 36_000, for: 60}; p.towns.workers = 2
+    p.towns.raid = {size: 2, first: 36_000, for: 60}
+    const mind = (t, at) => [{creature: t.name + '-fence', role: 'fence', at: 'hall', cost: {gold: 30}, seconds: 5, equipment: '', health: 3, places: 1, pace: 0.8, ...at && {station: ['desk', 'post']}},
+      {creature: t.name + '-custodian', role: 'custodian', at: 'hall', cost: {gold: 20}, seconds: 5, equipment: '', health: 3, places: 1, pace: 0.8, ...at && {station: ['till']}}]
+    if (outposts) { p.towns.outposts.most = 1; for (const b of Object.values(p.towns.buildings)) if (b.homes) b.homes += 2; Object.assign(p.towns.folk, {start: 14, wanders: true}); Object.assign(p.towns.start, {gold: 3000, wood: 6000, food: 900, built: 12}); for (const t of p.towns.towns) { t.units.push(...mind(t)); p.towns.outposts.jobs = {[t.name + '-custodian']: 1, [t.name + '-fence']: 1, ...p.towns.outposts.jobs} } return }
+    p.towns.workers = 2
     Object.assign(p.towns.folk, {start: 9, hands: 2, wanders: true}); Object.assign(p.towns.start, {gold: 3000, wood: 3000, food: 600, built: 14})
     p.towns.buildings.hall.jobs = {}
     p.towns.tilesets.town.tiles.find(o => o.room === 'stores').stations.push({kind: 'till', x: 3, z: 2})
+    p.towns.tilesets.town.tiles.find(o => o.room === 'council').stations[2].kind = 'counter'
     for (const t of p.towns.towns) {
       for (const u of t.units) if (u.role === 'soldier') u.cost = {gold: 10, metal: 9000}; else if (u.at === 'barracks') { u.at = 'hall'; u.places = u.role === 'guard' ? 1 : 2 }
-      t.units.push({creature: t.name + '-fence', role: 'fence', at: 'hall', cost: {gold: 30}, seconds: 5, equipment: '', health: 3, places: 1, station: ['desk', 'post'], pace: 0.8},
-        {creature: t.name + '-custodian', role: 'custodian', at: 'hall', cost: {gold: 20}, seconds: 5, equipment: '', health: 3, places: 1, station: ['till'], pace: 0.8})
+      t.units.push(...mind(t, true),
+        {creature: t.name + '-keeper', role: 'shopkeeper', at: 'hall', cost: {gold: 40}, seconds: 5, equipment: '', health: 3, places: 1, station: ['counter'], pace: 0.8})
     }
   }})
-const stage = staged()
+const only = process.argv[2]
+let stage = staged(only === 'posts')
 const bodyOf = (w, key) => w.db.npcBody.key.find(key), rowOf = (w, key) => w.db.folk.key.find(key), stallOf = (w, n) => 'fence:' + w.room + '/' + n
 const items = w => [...w.db.item.iter()], stocked = (w, n) => items(w).filter(i => i.owner === stallOf(w, n)).map(i => i.id), one = (w, n, role) => w.people(n, role)[0]
 /** A room once its towns have everybody, and nothing on its ground. */
@@ -132,6 +141,25 @@ const parts = {
     w.db.item.id.delete(stock[0]); w.until('and the other once one is sold', 300, () => ids.every(id => stocked(w, n).includes(id)), w.books)
     return '40, and the next once there is room'
   },
+  keeper() {
+    const {w, n} = begun(), keeper = () => one(w, n, 'shopkeeper'); w.until('a shopkeeper', 400, () => !!keeper(), w.books); const key = keeper().key
+    const own = () => w.db.station.key.find(key); w.until('at their counter', 120, () => rowOf(w, key).job === 'wait' && w.db.station.key.find(key)?.kind === 'counter', w.books)
+    const [x, z] = rowOf(w, key).at.split(',').map(Number), at = {x, z}, s = w.db.townSite.key.find(w.works(n, 'hall')[0].key); let away = 0
+    assert.ok(x > s.minX && x < s.maxX && z > s.minZ && z < s.maxZ, 'indoors')
+    w.run(120, () => { w.books(); assert.equal(w.people(n, 'shopkeeper').length, 1); away = Math.max(away, off(bodyOf(w, key), at)) }); assert.ok(away < 0.6, 'and there they stay: ' + away)
+    return 'at the counter in the hall, never ' + Math.ceil(away * 10) / 10 + ' cells from it in 120 s'
+  },
+  posts() {
+    if (only !== 'posts') stage = staged(true)
+    const w = stage.open('alpha'), n = w.sites[0].name, at = f => w.db.posted.key.find(f.key)?.work, out = role => w.people(n, role).find(f => /\/\d+$/.test(at(f) ?? '')), post = () => [...w.db.outpost.iter()].find(o => o.town === w.room + '/' + n)
+    w.until('an outpost', 600, () => !!post(), w.books); w.until('its two, and the hall\'s', 900, () => !!out('fence') && !!out('custodian') && w.people(n, 'fence').length === 2 && w.people(n, 'custodian').length === 2, w.books)
+    const o = post(), key = out('custodian').key, home = {x: o.doorX, z: o.doorZ}, hall = w.people(n, 'custodian').find(f => f.key !== key).key
+    w.until('they are out there', 200, () => off(bodyOf(w, key), home) < 14, w.books)
+    const {x, z} = bodyOf(w, key), id = lay(w, 'sword', {x: Math.round(x), z: Math.round(z)}); let had = false
+    w.until('it is the town\'s to sell', 200, () => stocked(w, n).includes(id), () => { w.books(); had ||= packed(w, key).includes(id); assert.ok(!packed(w, hall).length, 'not the one from the hall') })
+    assert.ok(had && off(bodyOf(w, key), home) < 14, 'brought home to the outpost'); for (const role of ['fence', 'custodian']) w.run(20, () => { w.books(); assert.ok(w.people(n, role).length <= 2) })
+    return 'one of each at the outpost and at the hall; what lay out there was brought in there'
+  },
   apart() {
     const {w, n, other} = begun(), of = name => { const s = w.sites.find(s => s.name === name), at = s.plan.works[0].front; return {x: s.site.x + at.x, z: s.site.z + at.z} }, mine = lay(w, 'sword', of(n)), theirs = lay(w, 'sword', of(other))
     w.until('each has its own', 300, () => stocked(w, n).includes(mine) && stocked(w, other).includes(theirs), w.books); assert.ok(!stocked(w, n).includes(theirs) && !stocked(w, other).includes(mine))
@@ -140,4 +168,4 @@ const parts = {
     return 'each its own, kept over a restart, gone with the world'
   },
 }
-for (const name of process.argv[2] ? [process.argv[2]] : Object.keys(parts)) { const from = Date.now(); console.log('PASS towns-traders ' + name + ': ' + parts[name]() + (process.env.TIMES ? ' [' + (Date.now() - from) + ' ms]' : '')) }
+for (const name of only ? [only] : Object.keys(parts)) { const from = Date.now(); console.log('PASS towns-traders ' + name + ': ' + parts[name]() + (process.env.TIMES ? ' [' + (Date.now() - from) + ' ms]' : '')) }

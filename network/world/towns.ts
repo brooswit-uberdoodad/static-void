@@ -406,8 +406,8 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
     if (!(out.again >= 10 && out.again <= 86400)) fail('outposts again must be 10..86400 seconds');
     for (const [creature, n] of Object.entries(out.jobs ?? {})) {
       if (!whole(n, 1, 8)) fail('outposts jobs of ' + creature + ' must be 1..8');
-      if (!def.towns.some(t => t.units.some(u => u.creature === creature && ['worker', 'guard', 'militia'].includes(u.role))))
-        fail('outposts jobs name ' + creature + ', who is no worker, guard or militia of any town');
+      if (!def.towns.some(t => t.units.some(u => u.creature === creature && (['worker', 'guard', 'militia'].includes(u.role) || ['fence', 'finds'].includes(trades(u.role) ?? '')))))
+        fail('outposts jobs name ' + creature + ', who is no worker, guard, militia, fence or custodian of any town');
     }
     if (out.grows !== undefined) {
       const why = noGrowth(out, out.grows);
