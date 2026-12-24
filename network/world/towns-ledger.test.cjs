@@ -21,7 +21,7 @@ assert.ok(!old.api.inside.people.stores(old.host, ROOM).some(r => r.resource ===
 assert.equal(old.api.inside.people.deal(old.host, T, {takes: {cloth: 1}}), false, 'nor will it take what it has no use for')
 
 // ---- Published again: fiber to pick, cloth to weave, swords to forge, and fighters who need one ----
-const {open, towns, check} = stage({...how, change: (pack, tiles) => {
+const again = (pack, tiles) => {
   calm(pack)
   const t = pack.towns
   tiles.definitions.push({id: FLAX, halfX: 0, halfZ: 0, solidHeight: 0.7, boxes: [{width: 1, depth: 1, base: 0, height: 0.7, rgb: 5}]})
@@ -32,7 +32,8 @@ const {open, towns, check} = stage({...how, change: (pack, tiles) => {
     town.units.find(u => u.role === 'soldier').kit = [{'kit0.mainHand': 'sword'}]
     town.units.find(u => u.role === 'militia').cost.fiber = 10 // so there is a use for it before anybody weaves
   }
-}})
+}
+const {open, towns, check} = stage({...how, change: again})
 const tables = ['town', 'townPlan', 'townSite', 'townBlocks', 'townWork', 'folk', 'npc', 'npcBody', 'station', 'felling', 'growth', 'burden', 'hiring', 'training', 'townStock', 'townNeed', 'item']
 const saved = Object.fromEntries(tables.map(t => [t, dump(old.db, t)])), had = Object.fromEntries(names.map(n => [n, old.stores(n)]))
 {
@@ -83,9 +84,28 @@ for (const n of names) for (const p of w.works(n).slice(0, 4)) assert.ok(saved.t
   put('gold', 100, 40); put('metal', 30, 10); put('gems', 0, 0)
   const all = () => text(names.map(n => w.stores(n))), was = w.stores(N), before = all()
   for (const [why, bad] of Object.entries({'what it keeps': {gives: {gold: 61}}, 'one of two it can’t': {takes: {gems: 5}, gives: {gold: 60, metal: 21}}, 'none of it': {gives: {gems: 1}},
-    'less than nothing': {takes: {gold: -5}}, 'half a thing': {gives: {gold: 0.5}}})) {
+    'less than nothing': {takes: {gold: -5}}, 'half a thing': {gives: {gold: 0.5}},
+    // What isn't a resource is no part of a deal that would do without it: the whole of it is off.
+    'a resource there isn’t': {takes: {gold: 5, silver: 5}}, 'one to hand over': {takes: {gems: 5}, gives: {silver: 1}}, 'none of the unknown': {takes: {gems: 5, silver: 0}},
+    'one with a name of its own': {takes: {gems: 5, constructor: 1}}, 'a number in words': {takes: {gems: '5'}}, 'no number': {takes: {gems: NaN}}, 'no end of it': {takes: {gems: Infinity}},
+    'nothing said': {takes: {gems: undefined}}, 'a list': {takes: [5]}, 'none': {takes: null}, 'more than one deal is for': {takes: {gems: 100001}}, 'less than nothing to hand over': {gives: {gold: -1}},
+    'nothing': {}, 'nothing either way': {takes: {gems: 0}, gives: {gold: 0}}, 'gold for gold': {takes: {gold: 5}, gives: {gold: 4}}})) {
     assert.equal(people.deal(host, T, bad), false, why); assert.equal(all(), before, why + ': nothing changed')
   }
+  // A town's stores count so far and no further, both purses together. What fits to the last of it is taken, and one more isn't.
+  for (const what of ['gold', 'gems']) {
+    const row = () => what === 'gold' ? db.town.key.find(T) : db.townStock.key.find(needs(w, T).gems.key), purse = what === 'gold' ? ['gold', 'warGold'] : ['amount', 'war']
+    const was = row(), set = (a, b) => (what === 'gold' ? db.town : db.townStock).key.update({...row(), [purse[0]]: a, [purse[1]]: b}), both = () => row()[purse[0]] + row()[purse[1]]
+    assert.ok(purse.every(p => p in was), what + ' is where this looks')
+    for (const [a, b] of [[0xffffffff - 10, 5], [5, 0xffffffff - 10]]) {
+      set(a, b); const full = all()
+      assert.equal(people.deal(host, T, {takes: {[what]: 6}}), false, 'more ' + what + ' than it can count'); assert.equal(all(), full)
+      assert.equal(people.deal(host, T, {takes: {[what]: 5}}), true); assert.equal(both(), 0xffffffff)
+      assert.ok(purse.every(p => row()[p] >= 0 && row()[p] <= 0xffffffff))
+    }
+    set(was[purse[0]], was[purse[1]])
+  }
+  assert.equal(all(), before)
   assert.equal(people.deal(host, ROOM + '/nowhere', {gives: {}}), false)
   const other = w.stores(names[1])
   assert.equal(people.deal(host, T, {takes: {gems: 5, fiber: 7}, gives: {gold: 60, metal: 20}}), true)
@@ -97,21 +117,22 @@ for (const n of names) for (const p of w.works(n).slice(0, 4)) assert.ok(saved.t
 
 // ---- Gear it has made: what is over the floor, and a set put aside comes back once ----
 {
-  const {made, setAside, giveBack, stockOf, asideFor, piecesOf, countOf, shelve} = w.holdings
+  const {made, setAside, stockOf, asideFor, piecesOf, countOf, shelve} = w.holdings
   const N = names.find(n => w.works(n, 'barracks')[0]?.finished), T = ROOM + '/' + N, rival = names.find(n => n !== N)
   assert.ok(N, 'one of them has its barracks up')
-  const barracks = w.works(N, 'barracks')[0], spare = () => people.surplus(host, T, 'sword'), ids = []
+  const barracks = w.works(N, 'barracks')[0], spare = () => people.surplus(host, T, 'sword', barracks.key), ids = []
   const points = 3 // the places to drill in its armory
   for (let i = 0; i < points; i++) ids.push(made(host, ROOM, T, 'sword', barracks.key))
   assert.equal(spare(), 0, 'one for each place is not for sale')
   ids.push(made(host, ROOM, T, 'sword', barracks.key))
   assert.equal(spare(), 1)
-  assert.equal(people.surplus(host, ROOM + '/' + rival, 'sword'), 0, 'nor is it another town’s')
+  assert.equal(people.surplus(host, ROOM + '/' + rival, 'sword', barracks.key), 0, 'nor is it another town’s')
   const f = w.people(N, 'folk')[0] ?? w.people(N)[0], set = {'kit0.mainHand': 'sword'}
-  assert.ok(setAside(host, T, f.key, set))
+  const from = () => people.fitting(host, db.town.key.find(T), db.townWork.key.find(barracks.key))
+  assert.ok(setAside(host, f.key, set, barracks.key, from()))
   assert.equal(spare(), 1, 'whoever has theirs has the place it was for')
   assert.deepEqual([countOf(host, stockOf(T)), countOf(host, asideFor(f.key))], [{sword: 3}, {sword: 1}])
-  assert.equal(setAside(host, T, f.key, {...set, 'kit0.offHand': 'shield'}), false); assert.deepEqual(countOf(host, asideFor(f.key)), {sword: 1}, 'whole, or not at all')
+  assert.equal(setAside(host, f.key, {...set, 'kit0.offHand': 'shield'}, barracks.key, from()), false); assert.deepEqual(countOf(host, asideFor(f.key)), {sword: 1}, 'whole, or not at all')
   // They die on the way there: it goes back, the same piece, once.
   w.kill(f); w.run(8)
   assert.ok(!db.folk.key.find(f.key), 'gone')
@@ -123,6 +144,44 @@ for (const n of names) for (const p of w.works(n).slice(0, 4)) assert.ok(saved.t
   if (issued) { assert.equal(shelve(host, issued.id, stockOf(T)), false); assert.deepEqual(db.item.id.find(issued.id), issued) }
   // Nobody in the room sees or can pick up what is in store.
   for (const i of piecesOf(host, stockOf(T))) assert.ok(i.scope !== ROOM && i.owner !== '')
+}
+
+// ---- Two shops with a place each: what one sells is on its own shelf, over what its own place needs ----
+{
+  // The same towns, where somebody can learn to fight at a farm and at the smelter: each has one bench for it, and it takes a bow.
+  const next = stage({...how, change: (pack, tiles) => {
+    again(pack, tiles)
+    for (const town of pack.towns.towns) town.units.push({creature: town.name + '-archer', role: 'soldier', at: 'farm', cost: {gold: 60}, seconds: 10, equipment: 'bow', health: 3, station: ['bench'], kit: [{'kit0.mainHand': 'bow'}]})
+    pack.towns.buildings.smelter.jobs = Object.fromEntries(pack.towns.towns.map(({name}) => [name + '-archer', 1]))
+    pack.towns.buildings.farm.recipes.push({name: 'bow', from: {wood: 10, metal: 1}, items: {bow: 1}, seconds: 10, station: ['bench']})
+  }}).open(ROOM, {from: w}), {db, host} = next, {people} = next.api.inside, {made, setAside, giveBack, shelve, onShelf, stockOf, piecesOf} = next.holdings
+  const N = names.find(n => ['farm', 'smelter'].every(b => next.works(n, b)[0]?.finished)), T = ROOM + '/' + N, town = () => db.town.key.find(T)
+  assert.ok(N, 'one of them has both up')
+  const [A, B] = ['farm', 'smelter'].map(b => next.works(N, b)[0].key), spare = key => people.surplus(host, T, 'bow', key), make = key => made(host, ROOM, T, 'bow', key)
+  // Three in the town, all on one shelf: two of them are for sale there, and the other shop has nothing.
+  const three = [make(A), make(A), make(A)]
+  assert.deepEqual([spare(A), spare(B)], [2, 0]); assert.deepEqual(onShelf(host, T, B, 'bow'), []); assert.deepEqual(onShelf(host, T, A, 'bow').map(i => i.id), three)
+  // Two and one: one to sell where there are two, and the other keeps its only one.
+  shelve(host, three[2], stockOf(T), B)
+  assert.deepEqual([spare(A), spare(B)], [1, 0])
+  assert.deepEqual(['hall', 'barracks'].map(b => next.works(N, b)[0]).map(o => o ? people.surplus(host, T, 'bow', o.key) : 0), [0, 0], 'nor has a building with none on its shelf')
+  assert.equal(people.surplus(host, T, 'bow', 'nowhere'), 0)
+  const other = names.find(n => n !== N && next.works(n, 'farm')[0]); if (other) assert.equal(people.surplus(host, T, 'bow', next.works(other, 'farm')[0].key), 0, 'a shop of another town')
+  const [one, two] = [...next.people(N, 'folk'), ...next.people(N)].map(f => f.key), bow = {'kit0.mainHand': 'bow'}, from = key => people.fitting(host, town(), db.townWork.key.find(key))
+  // Stock two, a sale and then somebody who learns: both. The other way round too, and never a third.
+  assert.equal(spare(A), 1); shelve(host, onShelf(host, T, A, 'bow')[0].id, 'fence:' + T); assert.equal(spare(A), 0)
+  assert.ok(setAside(host, one, bow, A, from(A))); assert.deepEqual([spare(A), spare(B)], [0, 0])
+  giveBack(host, T, one); shelve(host, three[0], stockOf(T), A); assert.equal(spare(A), 1)
+  assert.ok(setAside(host, one, bow, A, from(A))); assert.equal(spare(A), 1); shelve(host, onShelf(host, T, A, 'bow')[0].id, 'fence:' + T); assert.equal(spare(A), 0)
+  // A is empty now and B has just its own: nobody takes that to be fitted out at A, and at B they do.
+  assert.deepEqual(from(A), []); assert.ok(!setAside(host, two, bow, A, from(A))); assert.equal(onShelf(host, T, B, 'bow').length, 1)
+  // With two at B there is one to be had for A, and it is A's from then on, also when they don't come for it.
+  make(B); assert.equal(from(A).length, 1); assert.ok(setAside(host, two, bow, A, from(A))); assert.deepEqual([spare(A), spare(B)], [0, 0])
+  giveBack(host, T, two); assert.equal(onShelf(host, T, A, 'bow').length, 1); assert.equal(onShelf(host, T, B, 'bow').length, 1)
+  // What a building that is gone has left is for whoever needs it.
+  const left = made(host, ROOM, T, 'bow', T + '/gone'); assert.equal(spare(A), 1, 'the place there is somebody’s already')
+  assert.deepEqual(from(B).map(i => i.id), [B, A].map(key => onShelf(host, T, key, 'bow')[0].id).concat(left), 'its own first')
+  assert.equal(new Set([...db.item.iter()].map(i => i.id)).size, [...db.item.iter()].length)
 }
 // ---- A new world: the old one's stores go with it ----
 assert.ok([...db.item.iter()].some(i => /^stock:/.test(i.owner)))

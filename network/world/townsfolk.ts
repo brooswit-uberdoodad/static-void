@@ -52,7 +52,7 @@ import type {Lying} from './errands';
 import {keepers} from './keepers';
 import {BY, CLOSE, THREAT, beside, wardOf, type Ward} from './escorts';
 import {ROLES, escorts, fights, holds, inArms, marches, offeredAt, patrols, placesAt, smithed, nearest as closest, openings, posting, raises, shy, trades, type Job} from './jobs';
-import {RESOURCES, covers, least, less, most as greatest, parts, plus, stock, total, type Price, type Resource, type Stock} from './ledger';
+import {RESOURCES, covers, least, less, most as greatest, noPrice, parts, plus, stock, total, type Price, type Resource, type Stock} from './ledger';
 import {outlooks, packBlocks, refit, unpackBlocks, workReach, Fabric, SECTION} from './masonry';
 import {Support, type Piece} from './support';
 import {CLEAR, type Other} from './bodies';
@@ -70,8 +70,8 @@ import {ranked} from './repute';
 import {along, atWar, blockOf, built, landOf, saddled, studied, wallWatch, weighty, type BuiltRide, type CalledUnit, type Raised, type Study, type TownUnit} from './towns';
 import {BODY, INPUT_SCALE, RADIUS, SPRINT, STEP, TICK_MICROS, cellOf, clinging, footing as surface, hanging, headroom, heightOf, letGo, fitsAt, reseat, straight, topOf, type Span, type Walker} from './walk';
 import {MOUNT_REACH} from './ridables';
-import {floorOf, spareOf, type Count, type Offer} from './goods';
-import {fenceOf, shelfOf, stockOf} from './holdings';
+import {floorOf, spareOf, type Count, type Offer, type Shelf} from './goods';
+import {fenceOf, piecesOf, shelfOf, stockOf} from './holdings';
 import type {Context, Actor, Gone, Scene, Sight} from './index';
 
 /** What a view may ask of the town tables. */
@@ -165,6 +165,7 @@ export const dealsIn = (what: Resource): boolean => what === 'gold' || what === 
 /** What a town may spend, and what is put by for those in arms. */
 type Owned = Record<'town' | 'war', Stock>;
 
+const HOLDS_ALL = 0xffffffff;    // of one resource, both purses together: what a row can count
 const SECOND = 1_000_000n;
 const TURN = 100_000n;           // between looks at someone near a player
 const WORKING = 800_000n;       // between two strokes of work
@@ -573,11 +574,16 @@ export function townsfolk(h: Hooks) {
     }
   }
   /** Somebody deals with a town: it gets what it `takes`, as it gets any load, and hands over what it `gives` out of what it may
-   * spend and has no other use for. Both, or neither. Whoever is on the other side does their part in the same reducer. */
+   * spend and has no other use for. Both, or neither. Whoever is on the other side does their part in the same reducer.
+   * Both sides are taken as they come: a resource there isn't, or that this game has no use for, anything but whole numbers of
+   * 0..100000, the same one both ways, more than a town's stores can count, or nothing at all, is no deal. */
   function deal(ctx: Context, townKey: string, {takes = {}, gives = {}}: {takes?: Price, gives?: Price}): boolean {
     const town = ctx.db.town.key.find(townKey);
-    if (!town || !towns || [...parts(takes), ...parts(gives)].some(([what, n]) => !dealsIn(what) || !Number.isInteger(n) || n < 0)) return false;
+    if (!town || !towns || noPrice(takes) || noPrice(gives)) return false;
+    const comes = parts(takes), goes = parts(gives);
+    if (!comes.length && !goes.length || [...comes, ...goes].some(([what]) => !dealsIn(what)) || comes.some(([what]) => gives[what])) return false;
     const has = ownedBy(ctx, town);
+    if (comes.some(([what, n]) => has.town[what] + has.war[what] + n > HOLDS_ALL)) return false;
     if (!covers(less(has.town, notForSale(ctx, town)), gives)) return false;
     bank(ctx, own(ctx, town, {...has, town: less(has.town, gives)}), takes);
     return true;
@@ -587,12 +593,28 @@ export function townsfolk(h: Hooks) {
     const here = defOf(town).units.filter(u => u.kit && offeredAt({at: u.at, also: alsoAt(u.creature)}).includes(w.name)), places = here.length ? laidOut(ctx, w.key).stations : [];
     return [...new Set(places.map(s => s.name))].map(kind => ({points: places.filter(s => s.name === kind).length, sets: here.filter(u => u.station?.includes(kind)).flatMap(u => u.kit!)}));
   }
-  /** What the town has to have made by, of each item, for everybody who could take up a job in it at once (goods.ts). */
-  const stocked = (ctx: Context, town: Town): Count => floorOf([...ctx.db.townWork.iter()].filter(w => w.town === town.key && inUse(w)).flatMap(w => offersAt(ctx, town, w)));
-  /** How many of an item a town may sell now. */
-  function surplus(ctx: Context, townKey: string, item: string): number {
-    const town = ctx.db.town.key.find(townKey);
-    return town && towns?.folk ? spareOf(shelfOf(ctx, townKey, [...ctx.db.folk.iter()].filter(f => f.town === townKey).map(f => f.key), item, stocked(ctx, town)[item] ?? 0)) : 0;
+  /** What a building has to have on its own shelf, of each item, for everybody who could take up a job in it at once (goods.ts). */
+  const floorIn = (ctx: Context, town: Town, w: Work): Count => inUse(w) ? floorOf(offersAt(ctx, town, w)) : {};
+  /** An item on the shelf of a building, and what of it has to stay there. */
+  const shelfIn = (ctx: Context, town: Town, w: Work, item: string): Shelf =>
+    shelfOf(ctx, town.key, w.key, [...ctx.db.folk.iter()].filter(f => f.town === town.key).map(f => f.key), item, floorIn(ctx, town, w)[item] ?? 0);
+  /** How many of an item the shop in a building may sell now: what is on its own shelf, over what its own places need. What
+   * the town has anywhere else is neither here nor there. */
+  function surplus(ctx: Context, townKey: string, item: string, workKey: string): number {
+    const town = ctx.db.town.key.find(townKey), w = ctx.db.townWork.key.find(workKey);
+    return town && towns?.folk && w?.town === townKey && inUse(w) ? spareOf(shelfIn(ctx, town, w, item)) : 0;
+  }
+  /** The pieces somebody may be fitted out with in a building: all on its own shelf, and then what no other building
+   * needs, which is what is over the floor there, and anything left by a building that is gone. */
+  function fitting(ctx: Context, town: Town, w: Work): ReturnType<typeof piecesOf> {
+    const all = piecesOf(ctx, stockOf(town.key)), spare = new Map<string, number>();
+    return [...all.filter(i => i.slot === w.key), ...all.filter(i => {
+      if (i.slot === w.key) return false;
+      const key = i.slot + ' ' + i.def, there = ctx.db.townWork.key.find(i.slot);
+      const left = spare.get(key) ?? (there && there.town === town.key && inUse(there) ? spareOf(shelfIn(ctx, town, there, i.def)) : Infinity);
+      spare.set(key, left - 1);
+      return left > 0;
+    })];
   }
   /** What one of its people carries. */
   function loadOf(ctx: Context, f: Folk): Stock {
@@ -3730,5 +3752,5 @@ export function townsfolk(h: Hooks) {
     if (r === 'none') giveUp(m, w.key); else if (r === 'later') m.save();
   }
 
-  return {deal, surplus, turn, clear, work, fell, struck, smash, breach, standings, stores, wholeOf, arrival, byGates};
+  return {deal, surplus, fitting, turn, clear, work, fell, struck, smash, breach, standings, stores, wholeOf, arrival, byGates};
 }
