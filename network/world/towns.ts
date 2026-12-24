@@ -21,7 +21,7 @@
 import {blueprint, checkMason, checkStructure, type MasonSet, type Spot, type StructurePlan} from './mason';
 import {maxScavenge} from './camps';
 import {skillsOf, type Skills} from './skills';
-import {escorts, inArms, isRole, mounted, noJob, offeredAt, type FolkDef, type JobRole} from './jobs';
+import {escorts, inArms, isRole, mounted, noJob, offeredAt, trades, type FolkDef, type JobRole} from './jobs';
 import {noRecipe, type Recipe} from './goods';
 import {noSteps, type Step} from './steps';
 import {RESOURCES, isResource, noPrice, parts, plus, stock, total, type Price, type Resource, type Stock} from './ledger';
@@ -91,7 +91,7 @@ export interface BuiltRide {
 export interface TownUnit {
   creature: string;      // the game's name for it; clients draw npc:CREATURE
   label?: string;
-  role: JobRole;         // what it does (jobs.ts): 'worker', 'soldier' or 'healer', who holds what mends (arrow.ts) and does nothing else with it; 'guard' or 'militia', who stay and hold the town (guards.ts); 'rider' or 'pilot', a soldier on a mount or a machine that is made for them (`rides`); with folk also 'folk', and 'escort', who goes with somebody else of the same building (escorts.ts)
+  role: JobRole;         // what it does (jobs.ts): 'worker', 'soldier' or 'healer', who holds what mends (arrow.ts) and does nothing else with it; 'guard' or 'militia', who stay and hold the town (guards.ts); 'rider' or 'pilot', a soldier on a mount or a machine that is made for them (`rides`); with folk also 'folk', 'escort', who goes with somebody else of the same building (escorts.ts), and 'shopkeeper', 'fence' and 'custodian', who mind its trade, need no equipment and run from a foe (trade.ts, errands.ts)
   at: string;            // the building it is trained in; with folk, the one that offers the job
   needs?: string[];      // other buildings it takes
   cost: Price;
@@ -410,8 +410,8 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
     if (!(out.again >= 10 && out.again <= 86400)) fail('outposts again must be 10..86400 seconds');
     for (const [creature, n] of Object.entries(out.jobs ?? {})) {
       if (!whole(n, 1, 8)) fail('outposts jobs of ' + creature + ' must be 1..8');
-      if (!def.towns.some(t => t.units.some(u => u.creature === creature && ['worker', 'guard', 'militia'].includes(u.role))))
-        fail('outposts jobs name ' + creature + ', who is no worker, guard or militia of any town');
+      if (!def.towns.some(t => t.units.some(u => u.creature === creature && (['worker', 'guard', 'militia'].includes(u.role) || ['fence', 'finds'].includes(trades(u.role) ?? '')))))
+        fail('outposts jobs name ' + creature + ', who is no worker, guard, militia, fence or custodian of any town');
     }
     if (out.grows !== undefined) {
       const why = noGrowth(out, out.grows);
@@ -479,7 +479,7 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
   if (!Array.isArray(def.towns) || def.towns.length < 1 || def.towns.length > maxTowns) fail('there must be 1..' + maxTowns + ' towns');
   const names = new Set(def.towns.map(t => t.name));
   const body = (u: Pick<TownUnit, 'creature' | 'equipment' | 'health' | 'pace' | 'rest' | 'skills' | 'wallrun' | 'hands'>) => {
-    if (typeof u.equipment !== 'string' || !u.equipment && (u as TownUnit).role !== 'folk') fail(u.creature + ' needs equipment');
+    if (typeof u.equipment !== 'string' || !u.equipment && (u as TownUnit).role !== 'folk' && !(isRole((u as TownUnit).role) && trades((u as TownUnit).role))) fail(u.creature + ' needs equipment');
     if (!whole(u.health ?? 1, 1, 1_000_000) || !((u.pace ?? 1) >= 0.1 && (u.pace ?? 1) <= 1) || !((u.rest ?? 0) >= 0 && (u.rest ?? 0) <= 60))
       fail(u.creature + ' health, pace or rest');
     if (u.hands !== undefined && typeof u.hands !== 'boolean') fail(u.creature + ' hands must be true or false');
