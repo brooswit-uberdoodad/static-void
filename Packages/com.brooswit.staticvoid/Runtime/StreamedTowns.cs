@@ -172,7 +172,8 @@ namespace StaticVoid
         // Where an outpost or its road is laid out, over open ground (index.ts columnsFor).
         WalkColumn RaisedColumn(int x, int z)
         {
-            var low = town?.Raised(x, z);
+            if (town == null || !TryHeight(x, z, out var ground)) return null;
+            var low = town.Raised(x, z, ground);
             if (low == null) return null;
             return WithTown(Bare(low.Value), x, z);
         }

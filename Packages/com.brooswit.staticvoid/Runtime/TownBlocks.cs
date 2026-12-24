@@ -148,9 +148,11 @@ namespace StaticVoid
         }
 
         /// How high the ground of a cell is that an outpost or its road is laid
-        /// out over: its lowest block there, standing or not. Null for a cell
-        /// with none (survey.ts raised).
-        public int? Raised(int x, int z)
+        /// out over: its lowest block there, standing or not, or where its footing
+        /// goes further down than the ground in the middle of the cell, the one
+        /// that somebody comes onto level with that (grades.ts treadOf). Null for
+        /// a cell with none (survey.ts raised).
+        public int? Raised(int x, int z, float ground)
         {
             int? low = null;
             foreach (var w in order)
@@ -158,7 +160,19 @@ namespace StaticVoid
                 if (w.Index < Outside || x < w.MinX || x > w.MaxX || z < w.MinZ || z > w.MaxZ) continue;
                 foreach (int i in w.At(x, z)) if (low == null || w.Blocks[i].Y < low) low = w.Blocks[i].Y;
             }
+            while (low + 1 <= ground + Tread && Laid(x, z, low.Value + 1)) low++;
             return low;
+        }
+        // A step, less a hair (grades.ts LEVEL).
+        const double Tread = .35 - .02;
+        bool Laid(int x, int z, int y)
+        {
+            foreach (var w in order)
+            {
+                if (w.Index < Outside || x < w.MinX || x > w.MaxX || z < w.MinZ || z > w.MaxZ) continue;
+                foreach (int i in w.At(x, z)) if (w.Blocks[i].Y == y) return true;
+            }
+            return false;
         }
 
         // How far over the ground what lies in it may begin, under what it must reach, and how much of a cell's pile counts.

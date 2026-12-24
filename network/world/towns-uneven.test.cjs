@@ -1,25 +1,26 @@
 // Outposts and what goes up round them on ground that isn't level (grades.ts, country.ts), in a room.
-//   1. Towns choose such places by themselves, and workers pay for and put up every block of footing and every
-//      stair as they do any other: each tick all seven resources are accounted for (fixtures/homes.cjs). Nobody's
-//      feet jump on the stairs or the road, and people go in and out by them.
-//   2. Its stairs and footing knocked away, they are put back at their price.
+//   1. Towns choose such places by themselves, and workers pay for and put up every block of footing, every stair
+//      and every fence as they do any other: each tick all seven resources are accounted for (fixtures/homes.cjs).
+//      Nobody's feet jump on the stairs or the road, and people go in and out by them. The same at an outpost by
+//      itself, with no road to its town, and at the gates of the hall.
+//   2. An outpost, and a piece of road with a fence, knocked away: put back at their price, down to the footing.
 //   3. A room saved by a game without this keeps all it has, as it was laid, and builds on uneven ground from then on.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-uneven.test.cjs [alpha|beta|saved]
 'use strict'
 const assert = require('node:assert/strict')
 const homes = require('./fixtures/homes.cjs')
 const given = {gather: true, coast: true, outposts: true, grows: true, change: p => {
-  p.towns.raid = {size: 2, first: 36000, for: 200}; Object.assign(p.towns.start, {gold: 3000, wood: 1000})
+  p.towns.raid = {size: 2, first: 36000, for: 200}; Object.assign(p.towns.start, {gold: 3000, wood: 1000, stone: 2000, built: 99}) // within its walls all of a town stands from the first
   p.towns.deposits.find(d => d.resource === 'stone').each = 3000 }} // footing is of stone too, and one of these goes up twice
-const {towns, check, open, out} = homes({...given, grades: true})
-const {groundAt, hallAt, roadAt} = require(out + '/check/country.js'), {packBlocks, unpackBlocks} = require(out + '/check/masonry.js')
+const {towns, check, open, out} = homes({...given, grades: true, fences: true, hall: 2})
+const {HALL, groundAt, hallAt, pieceOf} = require(out + '/check/country.js'), {unpackBlocks} = require(out + '/check/masonry.js'), {isStreet} = require(out + '/check/streets.js'), {lowest} = require(out + '/check/grades.js'), {spanOf} = require(out + '/check/survey.js')
 const {footing, stair} = towns.grades, notes = [], seconds = w => Number(w.clock / 1_000_000n), cell = v => Math.floor(v + 0.5)
 check(towns)
 const workOf = (w, town, index) => w.db.townWork.key.find(town + '/' + index)
 const blocksOf = (w, town, index) => unpackBlocks(w.db.townPlan.key.find(town + '/' + index)?.blocks ?? '')
 const builtOf = w => [...w.db.outpost.iter(), ...w.db.lot.iter()].filter(o => workOf(w, o.town, hallAt(o.n))?.finished)
-/** The cells of its stairs: before its door, outside its plot. */
-const stairsOf = (w, o) => blocksOf(w, o.town, hallAt(o.n)).filter(c => c.x < o.minX || c.x > o.maxX || c.z < o.minZ || c.z > o.maxZ)
+/** The cells of its stairs: before its door, outside its plot, or anywhere on a road. */
+const stairsOf = (w, o) => blocksOf(w, o.town, hallAt(o.n)).filter(c => isStreet(o.name) ? c.id === stair : c.x < o.minX || c.x > o.maxX || c.z < o.minZ || c.z > o.maxZ)
 // With no player near they walk a second's worth at a time, so how far their feet go up or down is held against how far
 // they went: no stairs are steeper than one up for one along.
 function watchOf(w, seen) {
@@ -39,31 +40,37 @@ function watchOf(w, seen) {
     }
   }
 }
-/** Until two buildings with stairs of their own stand out there and people have been on them. */
-function raisedUp(w, long, many = 2) {
+/** Until two of what stands out there have stairs of their own and people have been on them, and whatever else is asked for. */
+function raisedUp(w, long, many = 2, also = () => true) {
   const seen = {jump: 0, ticks: 0, on: new Map()}, watch = watchOf(w, seen)
   const good = () => builtOf(w).filter(o => stairsOf(w, o).some(c => c.id === stair) && (seen.on.get(o.key)?.size ?? 0) >= 2)
-  w.until(many + ' with stairs, in use', long, () => good().length >= many, watch)
+  w.until(many + ' with stairs, in use', long, () => good().length >= many && also(), watch)
   assert.ok(seen.ticks > 5 && seen.jump <= 0.4, 'nobody\'s feet jump there: ' + seen.jump + ' in ' + seen.ticks)
   return good()
 }
 function sound(w, o) {
   const h = (x, z) => groundAt(w.room, w.seed, x, z), plan = blocksOf(w, o.town, hallAt(o.n)), low = new Map(), work = workOf(w, o.town, hallAt(o.n))
   assert.ok(work.finished && !work.missing)
-  for (const c of plan) { const k = c.x + ',' + c.z; low.set(k, Math.min(low.get(k) ?? c.y, c.y)) }
-  for (const [k, y] of low) { const [x, z] = k.split(',').map(Number); assert.ok(y - h(x, z) < 0.35, 'nothing over open ground') }
-  for (let x = o.minX; x <= o.maxX; x++) for (let z = o.minZ; z <= o.maxZ; z++) if (low.has(x + ',' + z)) assert.ok(h(x, z) <= o.base + 1e-6, 'none under it')
+  for (const c of plan) { const k = c.x + ',' + c.z; low.set(k, Math.min(low.get(k) ?? Infinity, spanOf(c).lo)) }
+  for (const [k, y] of low) { const [x, z] = k.split(',').map(Number); assert.ok(y <= lowest(h, x, z) + 1e-6, 'nothing over open ground, not at its edge either') }
+  if (!isStreet(o.name)) for (let x = o.minX; x <= o.maxX; x++) for (let z = o.minZ; z <= o.maxZ; z++) if (low.has(x + ',' + z)) assert.ok(h(x, z) <= o.base + 1e-6, 'none under it')
   return plan.filter(c => c.id === footing && c.y < o.base).length
 }
+const fenced = (w, o) => isStreet(o.name) && pieceOf(o).edge.some(i => towns.streets.fences[i]?.tall)
+/** What there is by now at each root: pieces, those with a fence, and buildings. */
+const tell = w => Object.entries(Object.groupBy(builtOf(w), o => o.town.split('/')[1] + (o.post === HALL ? "'s hall" : ' outpost ' + (o.post ?? o.n)))).map(([k, all]) => k + ' ' + all.filter(o => isStreet(o.name)).length + '/' + all.filter(o => fenced(w, o)).length + '/' + all.filter(o => o.name && !isStreet(o.name)).length).join(', ')
 function play(room) {
-  const w = open(room), all = raisedUp(w, 5200), feet = all.map(o => sound(w, o))
+  const w = open(room), house = o => o.name && !isStreet(o.name), some = is => builtOf(w).some(is)
+  const steps = raisedUp(w, 5200, 2, () => some(o => house(o) && o.post === HALL) && some(o => house(o) && o.post !== HALL) && some(o => fenced(w, o))), all = builtOf(w), feet = all.map(o => sound(w, o))
   assert.ok(feet.some(n => n > 0))
-  notes.push(room + ': ' + all.map((o, i) => (o.name ?? 'outpost') + ' on ' + feet[i] + ' blocks of footing with ' + stairsOf(w, o).filter(c => c.id === stair).length + ' stairs').join(', ') + ' by ' + seconds(w) + ' s')
+  for (const o of w.db.outpost.iter()) assert.ok(!w.db.townWork.key.find(o.town + '/' + (hallAt(o.n) + 1)), 'no road of any other kind, nor to its town')
+  notes.push(room + ': ' + all.map((o, i) => [o, i]).filter(([o]) => steps.some(s => s.key === o.key)).map(([o, i]) => (o.name ?? 'outpost') + ' on ' + feet[i] + ' blocks of footing with ' + stairsOf(w, o).filter(c => c.id === stair).length + ' stairs').join(', ') + ' by ' + seconds(w) + ' s; pieces/fenced/buildings: ' + tell(w))
   // 2. All of it down, and up again from the ground.
-  const v = open(room, {from: w}), o = all[0]; v.raze(workOf(v, o.town, hallAt(o.n)))
-  assert.ok(workOf(v, o.town, hallAt(o.n)).missing)
-  v.until('it is put up again, stairs and all', 1800, () => !workOf(v, o.town, hallAt(o.n)).missing, v.books)
-  sound(v, o)
+  const v = open(room, {from: w}), both = [steps[0], all.find(o => fenced(w, o) && o.key !== steps[0].key) ?? all.find(o => isStreet(o.name) && o.key !== steps[0].key)], down = () => both.filter(o => workOf(v, o.town, hallAt(o.n)).missing)
+  for (const o of both) v.raze(workOf(v, o.town, hallAt(o.n)))
+  assert.equal(down().length, 2)
+  v.until('they are put up again, stairs, fence and all', 1800, () => !down().length, v.books)
+  for (const o of both) sound(v, o)
 }
 function saved(room) {
   const old = homes(given).open(room); old.until('one built round an outpost', 5200, () => [...old.db.lot.iter()].some(l => workOf(old, l.town, hallAt(l.n))?.finished), old.books)

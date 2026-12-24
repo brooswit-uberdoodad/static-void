@@ -27,6 +27,7 @@ import {maxHits} from './masonry';
 import {badReputation, type ReputationDef} from './repute';
 import {maxStrength} from './support';
 import {type GroundRules} from './grades';
+import {KINDS, noStreets, type StreetRules} from './streets';
 import {noGrowth, noOutposts, type GrowthRules, type OutpostRules} from './outposts';
 import {mix} from './terrain';
 import {WADE} from './land';
@@ -196,6 +197,9 @@ export interface TownsDef {
    * on footing, with stairs from the door down to a road that goes along with the land by stairs of its own. The blocks are
    * painted as any others. Without it those stand only where the ground is level at the door, and their roads have gaps. */
   grades?: GroundRules;
+  /** The pieces its roads and paths out there are made of, and what may stand along them (streets.ts): each a building like
+   * any other, paid for by `land` road, laid block by block and mended. Plain ones as wide as its streets by default. */
+  streets?: StreetRules;
   load: number;          // what a worker carries
   bite: number;          // what one stroke brings
   workers: number;       // how many workers a town keeps
@@ -322,7 +326,7 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
   }
   if (shapeOf(def.road)?.shape !== 'floor') fail('road must be a floor object');
   for (const [name, b] of Object.entries(buildings)) {
-    if (!named(name) || name === 'road' || name === 'ring') fail('building name ' + name);
+    if (!named(name) || name === 'road' || name === 'path' || name === 'ring') fail('building name ' + name);
     if (!def.structures[b.structure]) fail(name + ' names a missing structure ' + b.structure);
     if (!whole(b.food ?? 0, 0, 100)) fail(name + ' food must be 0..100');
     if (folk ? b.food : b.homes || b.grows) fail(name + (folk ? ' has food, and with folk it has homes, or grows it' : ' has homes or grows food, which takes folk'));
@@ -388,6 +392,14 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
     if (shapeOf(stair)?.shape !== 'ramp' || (shapeOf(stair)!.height ?? 1) !== 1) fail('grades stair must be a ramp one block high');
     if (!whole(deep, 1, 4)) fail('grades deep must be 1..4');
     if (!whole(steps, 1, 8)) fail('grades steps must be 1..8');
+  }
+  if (def.streets !== undefined) {
+    const why = noStreets(def.streets, roadWide(def));
+    if (!out) fail('streets take outposts');
+    if (why) fail(why);
+    for (const kind of KINDS) if (def.streets[kind].surface !== undefined && shapeOf(def.streets[kind].surface!)?.shape !== 'floor') fail('streets need a floor for the surface of a ' + kind);
+    for (const f of def.streets.fences ?? []) if (f.block !== undefined && (shapeOf(f.block)?.shape !== 'block' || (shapeOf(f.block)!.height ?? 1) !== 1 || !def.blocks?.[f.block]))
+      fail('the fence ' + f.name + ' must be of a block one high that the towns\' blocks have');
   }
   if (def.order?.[0] !== def.hall) fail('order must begin with the hall');
   if (folk && !buildings[def.hall].homes) fail('the hall must have homes, for somebody to begin again from');
