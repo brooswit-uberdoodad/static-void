@@ -25,8 +25,8 @@ import {most as greatest, parts, plus, stock, type Resource, type Stock} from '.
 export interface Lack {item: string; n: number; low: boolean; full: number}
 
 /** What there is to make. shelves: each item on each building's shelf. making: how many of each are being made. first: which of two items just as short
- * comes first, the smaller number. */
-export function lacksOf(shelves: readonly (Shelf & {item: string})[], making: Count, first: (item: string) => number): Lack[] {
+ * comes first, the smaller number. comes: whether there is anybody who could come for one now. What nobody could is never low, and waits for all that is. */
+export function lacksOf(shelves: readonly (Shelf & {item: string})[], making: Count, first: (item: string) => number, comes: (item: string) => boolean = () => true): Lack[] {
   const all = new Map<string, {short: number, below: number, has: number, want: number}>();
   for (const s of shelves) {
     if (!s.floor) continue;
@@ -35,7 +35,7 @@ export function lacksOf(shelves: readonly (Shelf & {item: string})[], making: Co
   }
   return [...all].flatMap(([item, o]) => {
     const made = making[item] ?? 0, n = o.short - made;
-    return n > 0 ? [{item, n, low: o.below > made, full: (o.has + made) / o.want}] : [];
+    return n > 0 ? [{item, n, low: o.below > made && comes(item), full: (o.has + made) / o.want}] : [];
   }).sort((a, b) => Number(b.low) - Number(a.low) || a.full - b.full || first(a.item) - first(b.item) || (a.item < b.item ? -1 : 1));
 }
 
