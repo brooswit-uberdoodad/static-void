@@ -18,7 +18,7 @@
 //           until somebody has placed it (index.ts).
 //
 // Pure and deterministic: same data and seed, same towns.
-import {blueprint, checkMason, checkStructure, furnished, type MasonSet, type Spot, type StructurePlan} from './mason';
+import {blueprint, checkMason, checkStructure, furnished, spanAt, type Blueprint, type MasonSet, type Spot, type StructurePlan} from './mason';
 import {maxScavenge} from './camps';
 import {skillsOf, type Skills} from './skills';
 import {escorts, inArms, isRole, mounted, noJob, offeredAt, trades, type FolkDef, type JobRole} from './jobs';
@@ -28,7 +28,7 @@ import {noSteps, type Step} from './steps';
 import {RESOURCES, isResource, noPrice, parts, plus, stock, total, type Price, type Resource, type Stock} from './ledger';
 import {maxHits} from './masonry';
 import {badReputation, type ReputationDef} from './repute';
-import {maxStrength} from './support';
+import {maxStrength, Support, type Piece} from './support';
 import {type GroundRules} from './grades';
 import {KINDS, noStreets, type StreetRules} from './streets';
 import {noGrowth, noOutposts, type GrowthRules, type OutpostRules} from './outposts';
@@ -180,6 +180,10 @@ export interface TownsDef {
   buildings: Record<string, TownBuilding>;
   order: string[];       // buildings in the order they go up; 'ring' is the next piece of the wall
   former?: string[][];   // orders the game had before, oldest first; add the last one here when it changes, and never take one out
+  /** Frozen placement/furnishing contracts for towns from the levelled-town era.
+   * Keys are current structure names, values are retained aliases in structures.
+   * These are layouts only, not separate voxel model assets. Never repurpose them. */
+  legacyStructures?: Record<string,string>;
   /** The structures that make up the wall, and how many archers look out from
    * the walk on top of it while they are at home: over each gate first, then on
    * the other pieces with a way up of their own. They go when a raid does. */
@@ -295,6 +299,8 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
   const fail = (why: string): never => { throw new RangeError('World pack towns: ' + why); };
   for (const [name, set] of Object.entries(def.tilesets ?? {})) checkMason(name, set, known, shapeOf);
   for (const [name, plan] of Object.entries(def.structures ?? {})) checkStructure(name, plan, def.tilesets);
+  for (const [name, old] of Object.entries(def.legacyStructures ?? {}))
+    if (name === old || !def.structures[name] || !def.structures[old] || def.legacyStructures?.[old]) fail('invalid legacy structure alias ' + name);
   const sizes = new Set(Object.values(def.structures ?? {}).map(p => def.tilesets[p.tileset].tileSize));
   if (sizes.size !== 1) fail('every structure must use one tile size');
   if (!whole(def.size, 8, 24)) fail('size must be 8..24 tiles');
@@ -474,7 +480,10 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
     const why = noStreets(def.streets, roadWide(def));
     if (!out) fail('streets take outposts');
     if (why) fail(why);
-    for (const kind of KINDS) if (def.streets[kind].surface !== undefined && shapeOf(def.streets[kind].surface!)?.shape !== 'floor') fail('streets need a floor for the surface of a ' + kind);
+    for (const kind of KINDS) {
+      if (def.streets[kind].surface !== undefined && shapeOf(def.streets[kind].surface!)?.shape !== 'floor') fail('streets need a floor for the surface of a ' + kind);
+      if (def.streets[kind].ramp !== undefined && shapeOf(def.streets[kind].ramp!)?.shape !== 'ramp') fail('streets need a ramp for the graded rows of a ' + kind);
+    }
     for (const f of def.streets.fences ?? []) if (f.block !== undefined && (shapeOf(f.block)?.shape !== 'block' || (shapeOf(f.block)!.height ?? 1) !== 1 || !def.blocks?.[f.block]))
       fail('the fence ' + f.name + ' must be of a block one high that the towns\' blocks have');
   }
@@ -647,6 +656,17 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
   }
 }
 
+/** A levelled-town plan must reproduce the same placement and saved signature
+ * even after the natural-town architecture was redesigned. Structure names in
+ * the generated work refer to retained aliases; raise() and footing() can
+ * resolve their exact dimensions and layout through the shared catalog. */
+export function legacyLayout(def: TownsDef): TownsDef {
+  if (!def.legacyStructures) return def;
+  const old = (name:string) => def.legacyStructures?.[name] ?? name;
+  return {...def,
+    buildings:Object.fromEntries(Object.entries(def.buildings).map(([name,b])=>[name,{...b,structure:old(b.structure)}])),
+    ...(def.ring ? {ring:{...def.ring,gate:old(def.ring.gate),corner:old(def.ring.corner),runs:def.ring.runs.map(old)}} : {})};
+}
 /** The towns as they are played: a master keeps what they rode before, so it rides what those of its job do. */
 export function mastered(def: TownsDef): TownsDef {
   const kept = (t: TownsDef['towns'][number], u: TownUnit) => { const of = u.master ? t.units.find(o => o.creature === u.master) : undefined; return of && built(of) ? {...u, rides: of.rides} : u; };
@@ -1201,16 +1221,46 @@ export function along(tile: number, a: {x: number, z: number}, b: {x: number, z:
   const column = (c: {x: number, z: number}) => { const x = Math.floor(c.x / tile); return strip(c) & 1 ? -x : x; };
   return strip(a) - strip(b) || column(a) - column(b) || a.z - b.z || a.x - b.x;
 }
+/** A stepped-back structure's new walls may sit in a different place than
+ * the lower walls. Do not lay a blueprint workers will never be able to finish.
+ * The planned floor is on ground, or on vertical footing down to ground; for a
+ * cellar the lowest floor is on the excavation's ground instead. */
+export function supportsBlueprint(def: TownsDef, town: number, b: Blueprint, shapeOf: ShapeOf): boolean {
+  const paint = def.towns[town].paint ?? {}, columns = new Map<string, Piece[]>(), all: Piece[] = [];
+  const ground = b.cubes.reduce((y, c) => Math.min(y, c.y), 0);
+  for (const c of b.cubes) {
+    const id = paint[c.id] ?? c.id, {lo, hi, beam} = spanAt(c, shapeOf(id)!), {strength, bears} = blockOf(def, town, id);
+    const p: Piece = {x: c.x, z: c.z, lo, hi, strength, bears, there: true, ...(beam === undefined ? {} : {ways: beam})};
+    const key = c.x + ',' + c.z, list = columns.get(key);
+    if (list) list.push(p); else columns.set(key, [p]);
+    all.push(p);
+  }
+  const support = new Support((x, z) => columns.get(x + ',' + z) ?? [], () => ground);
+  return all.every(p => support.stands(p));
+}
+/** Where a basement wall's ceiling itself is the ground floor, its exposed
+ * stone top is a floor cap, not a second overlapping slab. This also retains
+ * the physical floor's top as the plan's native-terrain seam coordinate. */
+export function cellarFloorCaps(def: TownsDef, plan: StructurePlan, b: Blueprint): Blueprint {
+  const floor = def.tilesets[plan.tileset].floor, cap = def.grades?.floorCaps?.[floor], foot = def.grades?.footing ?? def.outposts?.footing;
+  if (!plan.basement || cap === undefined || foot === undefined) return b;
+  const there = new Set(b.cubes.filter(c => c.y === 0).map(c => c.x + ',' + c.z));
+  return {...b, cubes: b.cubes.map(c => c.id === foot && c.y === -1 && !there.has(c.x + ',' + c.z) ? {...c, id: cap} : c)};
+}
 /** Every block of a work, from the ground up: a course at a time, the floors
  * before what stands on them, and along each course tile by tile. */
-export function raise(def: TownsDef, town: number, work: Work, shapeOf: ShapeOf): Raised | undefined {
+export function raise(def: TownsDef, town: number, work: Work, shapeOf: ShapeOf, excavate = false): Raised | undefined {
   const paint = def.towns[town].paint ?? {}, tile = Object.values(def.tilesets)[0].tileSize;
   if (work.kind === 'road')
     return {cubes: work.cells!.map((c, i) => ({id: surfaceOf(def, town), x: c.x, y: work.ys?.[i] ?? 0, z: c.z, turns: 0})), spots: [], stations: []};
   const plan = def.structures[work.structure];
   const openings = work.door === undefined ? plan.openings : plan.openings.map((o, i) => i ? o : {...o, at: work.door});
-  const b = blueprint(def.tilesets[plan.tileset], {...plan, openings}, work.seed, shapeOf);
-  if (!b) return undefined;
+  // Legacy levelled town plans keep their original ground-only layout. Country lots carry a saved foundation and may excavate.
+  const terrace = plan.levels.some(l => l.footprints), authored = {...plan, basement: excavate ? plan.basement : undefined, openings};
+  const raw = blueprint(def.tilesets[plan.tileset], authored, work.seed, shapeOf,
+    terrace ? 128 : 64, terrace ? b => supportsBlueprint(def, town, cellarFloorCaps(def, authored, b), shapeOf) : undefined);
+  if (!raw) return undefined;
+  const b = cellarFloorCaps(def, authored, raw);
   const put = <T extends Cell>(c: T): T => {
     const t = turned(c.x, c.z, b.width, b.depth, work.turns);
     return {...c, x: work.tx * tile + t.x, z: work.tz * tile + t.z};

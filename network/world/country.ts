@@ -19,10 +19,10 @@
 // that. Those stay as they lie, and what is new goes on from them (roadOn).
 import {LEVEL, flight, floorOver, footOf, footUnder, lowest, treadOf, type GroundRules, type Laid} from './grades';
 import {MAX_OUTPOSTS, seekOutpost, type Box, type Cell, type Land, type Post, type Site, type Want} from './outposts';
-import {edged, edgesOf, leads, isStreet, overOf, packPiece, rowsOf, seekStreet, startAt, starting, streetsFor, threshold, unpackPiece, type Piece, type Start, type StreetRules, type Streetland} from './streets';
+import {edged, edgesOf, leads, isStreet, overOf, packPiece, painted, rowsOf, seekStreet, startAt, starting, streetsFor, threshold, unpackPiece, type Piece, type Start, type StreetRules, type Streetland} from './streets';
 import {atMost, finish, type Seeking} from './seeking';
 import {mix} from './terrain';
-import {buildable, gradeAt, heightAt, keptClear, landChunk, landKnown, seaOf, shapeOf, size, spanOf, towns, type TownHere} from './survey';
+import {buildable, gradeAt, heightAt, keptClear, landChunk, landKnown, seaOf, shapeOf, size, spanOf, terrainPaintOf, towns, type TownHere} from './survey';
 import {apron, climbs, doorway, raise, roadWide, surfaceOf, turned, type Raised} from './towns';
 import {cellOf, type Columns} from './walk';
 
@@ -44,17 +44,25 @@ export interface LotRow extends OutpostRow {
  * its own, and those of a road a cell wide to it once that is begun. */
 export interface Outpost extends OutpostRow, Partial<Pick<LotRow, 'post' | 'name'>> {cells: readonly Under[]; road?: readonly Under[]}
 /** top: how high somebody walks over it, y by default. stair: that is a stair. up: the highest block there is from y on with no gap, y by default. */
-export type Under = Cell & {y: number, top?: number, stair?: boolean, up?: number};
+export type Under = Cell & {y: number, top?: number, stair?: boolean, up?: number, paint?: boolean};
 /** The vertical coordinates a plan covers: the cap's upper surface counts
  * as the old floor coordinate for terrain bookkeeping, but never as a block. */
 export function underPlan(cubes: ReadonlyArray<Raised['cubes'][number]>): Under[] {
   const low = new Map<string, Under>(), at = new Set<string>();
   for (const {id, x, y, z} of cubes) {
-    const k = x + ',' + z, was = low.get(k); at.add(k + ',' + y);
+    const k = x + ',' + z, was = low.get(k);
+    // Keep a paint-only cell in the plan for ownership and surface placement,
+    // but never count its coordinate as a physical floor or foundation.
+    if (terrainPaintOf(id)) {
+      if (!was) low.set(k,{x,z,y,top:y,paint:true});
+      continue;
+    }
+    const physical = was?.paint ? undefined : was;
+    at.add(k + ',' + y);
     const high = shapeOf(id)?.capRgb ? y + 1 : y;
     if (high !== y) at.add(k + ',' + high);
-    const top = was?.top ?? -Infinity;
-    low.set(k, {x, z, y: Math.min(y, was?.y ?? y), ...high >= top ? {top: high, stair: shapeOf(id)?.shape === 'ramp'} : {top, stair: was!.stair}});
+    const top = physical?.top ?? -Infinity;
+    low.set(k, {x, z, y: Math.min(y, physical?.y ?? y), paint: false, ...high >= top ? {top: high, stair: shapeOf(id)?.shape === 'ramp'} : {top, stair: physical!.stair}});
   }
   for (const [k, c] of low) { let up = c.y; while (at.has(k + ',' + (up + 1))) up++; c.up = up; }
   return [...low.values()];
@@ -110,10 +118,32 @@ export const RING = 'ring';
 /** What is on a lot. A piece of the wall says for itself which it is, at the end of its way. undefined: the game has no such building any more. */
 export const structureAt = (o: OutpostRow & {name?: string}): string | undefined => {
   const name = o.name === RING ? o.way.split(',')[3] : towns!.buildings[o.name ?? towns!.outposts!.building]?.structure;
-  return name !== undefined && towns!.structures[name] ? name : undefined;
+  if (name === undefined || !towns!.structures[name]) return undefined;
+  const old = towns!.legacyStructures?.[name], front = frontOf(o);
+  // A saved lot is a physical reservation, not a request to regenerate its
+  // footprint. Match its actual bounds and door alignment before selecting
+  // a retained layout, independent of the seed's generation era.
+  const matches = (structure:string) => {
+    const half=plotOf(front,structure);
+    if (o.x-half.x!==o.minX || o.z-half.z!==o.minZ || o.x+half.x-1!==o.maxX || o.z+half.z-1!==o.maxZ) return false;
+    const {step:door,out:[dx,dz]}=lie(half,front,structure);
+    const x=o.doorX-o.x-door.x,z=o.doorZ-o.z-door.z,steps=x*dx+z*dz;
+    return x===steps*dx && z===steps*dz;
+  };
+  return old && !matches(name) && matches(old) ? old : name;
 };
 /** Whether it is a building, with whatever it is for: not a piece of a road, nor of the wall. */
 export const isPlot = (o: {name?: string}): boolean => o.name !== undefined && !isStreet(o.name) && o.name !== RING;
+/** Consume each mandatory building once. A fallback lot at an outpost fulfils
+ * the same requirement as one at the hall; roads, walls and untyped outposts
+ * do not consume a job or a planned building. */
+export function leftOfOrder(order: readonly string[], rows: readonly {name?: string, post?: number}[], allRoots: boolean): string[] {
+  const left = [...order];
+  for (const row of rows) if (isPlot(row) && (allRoots || row.post === HALL)) {
+    const i = left.indexOf(row.name!); if (i >= 0) left.splice(i,1);
+  }
+  return left;
+}
 /** The height an outpost's floor would have here with its door on that side, or undefined on ground that isn't fit:
  * nowhere over the floor, never further under it than its footing goes, and level with it inside and outside the door. */
 export function bedAt(height: (x: number, z: number) => number, x: number, z: number, half: Cell, front: number, deep: number,
@@ -134,12 +164,12 @@ export function bedAt(height: (x: number, z: number) => number, x: number, z: nu
  * go down from it, over which cells, and how high they end. top: as for flight. undefined: not there. */
 type Bed = {base: number, steps: number, foot: number, cells: Laid[], door: Cell};
 export function bedOn(height: (x: number, z: number) => number, x: number, z: number, half: Cell, front: number, structure: string,
-    top?: (c: Cell) => number | undefined, deep = towns!.grades!.deep): Bed | undefined {
+    top?: (c: Cell) => number | undefined, deep = towns!.grades!.deep, nativeEnd?: (c:Cell)=>boolean): Bed | undefined {
   const g = towns!.grades!, {min, wide, long, step: s, out: [dx, dz]} = lie(half, front, structure), x0 = x + min.x, z0 = z + min.z;
   const base = floorOver(height, x0, z0, x0 + wide - 1, z0 + long - 1), door = {x: x + s.x, z: z + s.z};
   for (let i = 0; i < wide; i++) for (let j = 0; j < long; j++) if (base - footUnder(lowest(height, x0 + i, z0 + j), {y: base}) > deep) return undefined;
   const lanes = lanesOf(structure, front).map(n => ({x: door.x + (dz && n), z: door.z + (dx && n)}));
-  const stairs = flight(g, height, base, door, lanes, front, top);
+  const stairs = flight(g, height, base, door, lanes, front, top,nativeEnd);
   return stairs && {...stairs, base, door: {x: door.x + dx * stairs.steps, z: door.z + dz * stairs.steps}};
 }
 /** How wide a building's door is: its cells, across from the one its road leads to. */
@@ -150,7 +180,7 @@ function lanesOf(structure: string, front: number): number[] {
   if (!all) {
     const {turns, door, min, step: s, out: [dx, dz]} = lie({x: 0, z: 0}, front, structure), x = s.x - dx - min.x, z = s.z - dz - min.z;
     let made: Raised | undefined;
-    for (let seed = 1; !made && seed < 32; seed++) made = raise(towns!, 0, {kind: 'building', name: structure, structure, seed, tx: 0, tz: 0, turns, door}, shapeOf);
+    for (let seed = 1; !made && seed < 32; seed++) made = raise(towns!, 0, {kind: 'building', name: structure, structure, seed, tx: 0, tz: 0, turns, door}, shapeOf, true);
     const shut = new Set(made?.cubes.filter(c => c.y >= 0 && c.y < 2 && shapeOf(c.id)!.shape !== 'floor').map(c => c.x + ',' + c.z));
     all = [0];
     for (const way of [-1, 1]) for (let n = way; Math.abs(n) < tile && !shut.has(x + (dz && n) + ',' + (z + (dx && n))); n += way) all.push(n);
@@ -172,20 +202,20 @@ export function unpackWay(text: string): Cell[] {
 export const laneTo = (o: OutpostRow & {name?: string}): boolean => !isStreet(o.name) && unpackWay(o.way).length > 1;
 
 /** Stairs or a road, in the world, each cell on its footing. */
-function pave(height: (x: number, z: number) => number, town: number, cells: readonly Laid[], surface?: number): Raised['cubes'] {
+function pave(height: (x: number, z: number) => number, town: number, cells: readonly Laid[], surface?: number, ramp?: number): Raised['cubes'] {
   const def = towns!, g = groundRules(), paint = (id: number) => def.towns[town].paint?.[id] ?? id;
   return cells.flatMap(({x, z, y, up}) => {
     const out: Raised['cubes'] = [];
     for (let foot = footUnder(lowest(height, x, z), {y, up}); foot < y; foot++) out.push({id: paint(g.footing), x, y: foot, z, turns: 0});
     // A ramp rises to the north as it is, and a turn takes that to the west (mason.ts).
-    return [...out, up === undefined ? {id: surface === undefined ? surfaceOf(def, town) : paint(surface), x, y, z, turns: 0} : {id: paint(g.stair), x, y, z, turns: (4 - up) & 3}];
+    return [...out, up === undefined ? {id: surface === undefined ? surfaceOf(def, town) : paint(surface), x, y, z, turns: 0} : {id: paint(ramp ?? g.stair), x, y, z, turns: (4 - up) & 3}];
   });
 }
 /** A building on this site, in the world, in the order it goes up: its footing first, then its stairs from the ground up. */
 function hallOn(height: (x: number, z: number) => number, town: number, at: Cell, half: Cell, front: number, base: number, seed: number, name: string,
     stairs: readonly Laid[] = [], structure = structureOf(name)): Raised {
   const def = towns!, out = def.outposts!, {turns, door, min} = lie(half, front, structure);
-  const made = raise(def, town, {kind: 'building', name, structure, seed, tx: 0, tz: 0, turns, door}, shapeOf);
+  const made = raise(def, town, {kind: 'building', name, structure, seed, tx: 0, tz: 0, turns, door}, shapeOf, true);
   if (!made) throw Error('No layout for the ' + name + ' of an outpost');
   const put = <T extends {x: number, y: number, z: number}>(c: T): T => ({...c, x: c.x + at.x + min.x, y: c.y + base, z: c.z + at.z + min.z});
   const cubes = made.cubes.map(put), under: typeof cubes = [], done = new Set<string>(), paint = def.towns[town].paint ?? {}, footing = paint[out.footing] ?? out.footing;
@@ -213,7 +243,10 @@ const layoutOf = (seed: number, {x, z}: Cell) => mix(seed, x, z, 0x6f70) >>> 0;
 function raisePiece(height: (x: number, z: number) => number, here: TownHere, row: LotRow, p: Piece): Raised {
   const def = towns!, rules = streetRules(), planned = plannedOf(here), paint = (id: number) => def.towns[here.index].paint?.[id] ?? id;
   const own = rowsOf(p).flat().filter(c => (planned.get(c.x + ',' + c.z)?.n ?? row.n) === row.n);
-  return {cubes: [...pave(height, here.index, own, rules[p.kind].surface), ...edgesOf(rules, p).flatMap(({x, z, y, fence}) => {
+  const laid = painted(p) ? own.map(({x,z}) => ({x,z,y:Math.round(height(x,z))+0,id:paint(rules[p.kind].surface!),turns:0}))
+    : pave(height, here.index, own, rules.paint ? undefined : rules[p.kind].surface, rules.paint ? undefined : rules[p.kind].ramp);
+  return {cubes: [...laid, ...edgesOf(rules, p).flatMap(({x, z, y, fence}) => {
+    if (painted(p)) y = Math.ceil(height(x,z));
     const out: Raised['cubes'] = [], g = groundRules();
     for (let foot = footOf(lowest(height, x, z), y); foot < y; foot++) out.push({id: paint(g.footing), x, y: foot, z, turns: 0});
     // Its front is off the road: a turn takes the north to the west (mason.ts).
@@ -233,7 +266,7 @@ export function raiseLot(roomId: string, seed: number, here: TownHere, row: LotR
   // How far its door comes out from its plot is how many stairs it was laid out with.
   const x = row.doorX - row.x - door.x, z = row.doorZ - row.z - door.z, steps = x * dx + z * dz;
   if (x !== dx * steps || z !== dz * steps || steps && !towns!.grades) return undefined;
-  const bed = steps ? bedOn(height, row.x, row.z, half, front, structure, c => plannedOf(here).get(c.x + ',' + c.z)?.y, row.name === RING ? Infinity : undefined) : undefined; // there was footing enough for a piece of the wall when it was laid out
+  const bed = steps ? bedOn(height, row.x, row.z, half, front, structure, c => roadHeight(plannedOf(here),height,c.x,c.z), row.name === RING ? Infinity : undefined, c=>!!plannedOf(here).get(c.x+','+c.z)?.native) : undefined; // there was footing enough for a piece of the wall when it was laid out
   if (steps && (bed?.steps !== steps || bed.base !== row.base)) return undefined;
   return hallOn(height, here.index, row, half, front, row.base, layoutOf(seed, row), row.name, bed?.cells, structure);
 }
@@ -343,10 +376,12 @@ export function withOutposts(here: TownHere, rows: readonly (OutpostRow | LotRow
     const over = new Map<number, number[]>(), low = new Map<number, {y: number, up: number}>(), bases = new Map<number, number>(), paved = new Map<number, number>();
     const mark = (c: Under, work: number) => {
       const k = keyOf(c.x, c.z), list = over.get(k);
-      const up = c.up ?? c.y, was = low.get(k);
-      if (!was) low.set(k, {y: c.y, up}); else {
-        const [a, b] = was.y <= c.y ? [was, {y: c.y, up}] : [{y: c.y, up}, was];
-        low.set(k, {y: a.y, up: b.y <= a.up + 1 ? Math.max(a.up, b.up) : a.up});
+      if (!c.paint) {
+        const up = c.up ?? c.y, was = low.get(k);
+        if (!was) low.set(k, {y: c.y, up}); else {
+          const [a, b] = was.y <= c.y ? [was, {y: c.y, up}] : [{y: c.y, up}, was];
+          low.set(k, {y: a.y, up: b.y <= a.up + 1 ? Math.max(a.up, b.up) : a.up});
+        }
       }
       if (!list) over.set(k, [work]); else if (!list.includes(work)) list.push(work);
     };
@@ -354,7 +389,7 @@ export function withOutposts(here: TownHere, rows: readonly (OutpostRow | LotRow
       for (const c of o.cells) mark(c, hallAt(o.n));
       for (const c of o.road ?? []) { mark(c, roadAt(o.n)); paved.set(keyOf(c.x, c.z), c.stair ? Infinity : c.top ?? c.y); }
       const p = pieceOf(o), own = new Set(p && o.cells.map(c => keyOf(c.x, c.z)));
-      for (const c of p ? rowsOf(p).flat() : []) { const k = keyOf(c.x, c.z); if (own.has(k) && !paved.has(k)) paved.set(k, c.up === undefined ? c.y : Infinity); }
+      for (const c of p ? rowsOf(p).flat() : []) { const k = keyOf(c.x, c.z); if (own.has(k) && !paved.has(k)) paved.set(k, painted(p!) ? height(c.x,c.z) : c.up === undefined ? c.y : Infinity); }
     }
     const raised = (x: number, z: number) => {
       const k = keyOf(x, z), c = low.get(k);
@@ -368,19 +403,20 @@ export function withOutposts(here: TownHere, rows: readonly (OutpostRow | LotRow
   return t;
 }
 /** How high every road and path of a town's outside it lies, begun or not, Infinity for stairs, and whose it is: of two in one place the first. */
-const planned = new WeakMap<TownHere, ReadonlyMap<string, {y: number, n: number}>>();
-function plannedOf(here: TownHere): ReadonlyMap<string, {y: number, n: number}> {
-  let all = planned.get(here) as Map<string, {y: number, n: number}> | undefined;
+const planned = new WeakMap<TownHere, ReadonlyMap<string, {y: number, n: number, native?: boolean}>>();
+function plannedOf(here: TownHere): ReadonlyMap<string, {y: number, n: number, native?: boolean}> {
+  let all = planned.get(here) as Map<string, {y: number, n: number, native?: boolean}> | undefined;
   if (!all) {
     planned.set(here, all = new Map());
     for (const o of here.outposts ?? []) {
-      const p = pieceOf(o), put = (c: Cell, y: number) => { const k = c.x + ',' + c.z; if (!all!.has(k)) all!.set(k, {y, n: o.n}); };
+      const p = pieceOf(o), put = (c: Cell, y: number, native = false) => { const k = c.x + ',' + c.z; if (!all!.has(k)) all!.set(k, {y, n: o.n, native}); };
       for (const c of o.road ?? []) put(c, c.stair ? Infinity : c.top ?? c.y);
-      for (const c of p ? rowsOf(p).flat() : []) put(c, c.up === undefined ? c.y : Infinity);
+      for (const c of p ? rowsOf(p).flat() : []) put(c, c.up === undefined ? c.y : Infinity, painted(p!));
     }
   }
   return all;
 }
+const roadHeight = (road: ReturnType<typeof plannedOf>, height: (x:number,z:number)=>number, x:number,z:number):number|undefined => { const p = road.get(x+','+z); return p?.native ? height(x,z) : p?.y; };
 export const outpostOf = (here: TownHere, work: number): Outpost | undefined => here.outposts?.find(o => o.n === outpostAt(work));
 /** A town's outposts alone, without the lots round them. */
 export const outpostsOf = (here: TownHere): readonly Outpost[] => here.outposts?.filter(o => o.name === undefined) ?? [];
@@ -474,7 +510,7 @@ function streetland(roomId: string, seed: number, here: TownHere, {taken}: Thing
   const height = kept((x, z) => groundAt(roomId, seed, x, z)), sea = seaOf(seed), road = plannedOf(here), {mine} = here.site, own = door && door.x + ',' + door.z;
   // Every outpost keeps the room for its own first piece.
   const first = new Set((here.outposts ?? []).filter(o => rooted(o) && o.doorX + ',' + o.doorZ !== own).flatMap(o => squareOf(startOf(o, 0))));
-  return {height, road: (x, z) => road.get(x + ',' + z)?.y, open: kept((x, z) => {
+  return {height, walkable: kept((x,z) => !gradeAt(landChunk(roomId,seed,Math.floor(x/size),Math.floor(z/size)).surface,x,z).steep), road: (x, z) => roadHeight(road,height,x,z), open: kept((x, z) => {
     const k = x + ',' + z;
     return !first.has(k) && (k === own || !taken.has(k)) && !within(here, x, z) && Math.max(Math.abs(x - mine.x), Math.abs(z - mine.z)) > 3 && open(x, z) && (sea === undefined || height(x, z) >= sea + 1);
   })};
@@ -483,7 +519,9 @@ function streetland(roomId: string, seed: number, here: TownHere, {taken}: Thing
 function standing(land: Streetland, x: number, z: number, half: Cell, front: number, structure: string, top: (c: Cell) => number | undefined, deep?: number): Bed | undefined {
   for (let i = x - half.x; i < x + half.x; i++) for (let j = z - half.z; j < z + half.z; j++) if (!land.open(i, j) || land.road(i, j) !== undefined) return undefined;
   let bed: Bed | undefined;
-  if (towns!.grades) bed = bedOn(land.height, x, z, half, front, structure, top, deep);
+  if (towns!.grades) bed = bedOn(land.height, x, z, half, front, structure, top, deep, c=>{
+    const road=top(c);return !!streetRules().paint && road!==undefined && Math.abs(road-land.height(c.x,c.z))<1e-6;
+  });
   else {
     const base = bedAt(land.height, x, z, half, front, towns!.outposts!.deep, structure), {step: s} = lie(half, front, structure), door = {x: x + s.x, z: z + s.z};
     if (base !== undefined && (top(door) ?? base) === base) bed = {base, steps: 0, foot: base, cells: [], door};
@@ -529,17 +567,41 @@ export interface Chosen {row: OutpostRow; raised: Raised; site: Site}
 /** The next one a town should have, as it will be kept, with its blocks, and what it is for. */
 export const chooseOutpost = (...of: Parameters<typeof seekingOutpost>): Chosen | undefined => finish(seekingOutpost(...of));
 /** The same a little at a time. */
+export interface RoomNeed {names: readonly string[]; all: readonly TownHere[]}
 export function* seekingOutpost(roomId: string, seed: number, here: TownHere, posts: readonly Post[], wants: readonly Want[], land: Land,
-    press: readonly Cell[]): Seeking<Chosen | undefined> {
-  const out = towns!.outposts!, site = yield* atMost(seekOutpost(out, seed, here.name, posts, wants, land, press), ALL);
-  if (!site) return undefined;
-  const height = (x: number, z: number) => groundAt(roomId, seed, x, z), half = plotOf(0), {x, z, front} = site, structure = structureOf(out.building);
-  const bed = towns!.grades && bedOn(height, x, z, half, front, structure, c => plannedOf(here).get(c.x + ',' + c.z)?.y);
-  const base = bed ? bed.base : bedAt(height, x, z, half, front, out.deep)!, {step: s} = lie(half, front, structure), door = bed ? bed.door : {x: x + s.x, z: z + s.z};
-  // The way there is for people on foot, over open ground: nobody lays a road for it.
-  return {site, raised: hallOn(height, here.index, site, half, front, base, layoutOf(seed, site), out.building, bed?.cells), row: {
-    n: posts.filter(p => p.faction === here.name && !p.hall).length, x, z, minX: x - half.x, minZ: z - half.z, maxX: x + half.x - 1, maxZ: z + half.z - 1,
-    base, doorX: door.x, doorZ: door.z, way: packWay([door])}};
+    press: readonly Cell[], forRoom: boolean | RoomNeed = false): Seeking<Chosen | undefined> {
+  const out = towns!.outposts!, room = typeof forRoom === 'object' ? forRoom : undefined;
+  const height = (x: number, z: number) => groundAt(roomId, seed, x, z), half = plotOf(0), structure = structureOf(out.building);
+  const make = (site: Site): Chosen => {
+    const {x,z,front}=site, bed = towns!.grades && bedOn(height, x, z, half, front, structure, c => roadHeight(plannedOf(here),height,c.x,c.z));
+    const base = bed ? bed.base : bedAt(height, x, z, half, front, out.deep)!, {step: s} = lie(half, front, structure), door = bed ? bed.door : {x: x + s.x, z: z + s.z};
+    // No connector road: this root's streets will begin separately.
+    return {site, raised: hallOn(height, here.index, site, half, front, base, layoutOf(seed, site), out.building, bed?.cells), row: {
+      n: posts.filter(p => p.faction === here.name && !p.hall).length, x, z, minX: x - half.x, minZ: z - half.z, maxX: x + half.x - 1, maxZ: z + half.z - 1,
+      base, doorX: door.x, doorZ: door.z, way: packWay([door])}};
+  };
+  const witness = room && function*(site: Site): Seeking<boolean> {
+    // Provisional only: not paid, inserted or visible. Use the same footprint,
+    // cap-aware foundation and independent root as the eventual real outpost.
+    const {row,raised}=make(site), old=here.outposts ?? [], under=new Map<number,readonly Under[]>();
+    for(const o of old) { under.set(hallAt(o.n),o.cells); if(o.road) under.set(roadAt(o.n),o.road); }
+    under.set(hallAt(row.n),underPlan(raised.cubes));
+    const there=withOutposts(here,[...old,row],n=>under.get(n),height), post=outpostsOf(there).find(o=>o.n===row.n), root=post && rootAt(roomId,seed,there,post);
+    if(!root)return false;
+    const all=room.all.map(o=>o.index===here.index?there:o);
+    // Probe smaller footprints first to establish one feasible required
+    // destination. A bounded search cannot accept without an actual lot/road
+    // plan. The encompassing scout budget also bounds how many sites are tried.
+    const area=(name:string)=>{const s=towns!.structures[structureOf(name)];return s.width*s.depth*towns!.tilesets[s.tileset].tileSize**2;};
+    const names=[...new Set(room.names)].sort((a,b)=>area(a)-area(b));
+    const possible=function*():Seeking<boolean>{
+      for(const name of names)if(yield* atMost(seekingLot(roomId,seed,there,all,root,name),120000))return true;
+      return false;
+    };
+    return (yield* atMost(possible(),360000)) === true;
+  };
+  const site = yield* atMost(seekOutpost(out,seed,here.name,posts,wants,land,press,!!forRoom,witness||undefined),room ? ALL*4 : ALL);
+  return site?make(site):undefined;
 }
 
 // ---- Roads, and the buildings along them ----
@@ -602,11 +664,11 @@ export function* seekingLot(roomId: string, seed: number, here: TownHere, all: r
       const x = at.x - s.x - n * dx, z = at.z - s.z - n * dz, round = Math.max(half.x, half.z) + gap;
       if (!root.near(x, z)) continue;
       const bed = standing(land, x, z, half, front, structure, c => top(c.x, c.z) ?? land.road(c.x, c.z));
-      if (!bed || bed.steps !== n || bed.foot !== y) continue;
+      if (!bed || bed.steps !== n || Math.abs(bed.foot-y)>LEVEL) continue;
       const free = (i: number, j: number) => !over(i, j) && !ahead(i, j) && !ways.has(i + ',' + j);
       if (bed.cells.some(c => !free(c.x, c.z)) || edges.some(e => beside(bed.door, e.x, e.z))) continue;
       // All of the way out of a wide door comes down somewhere.
-      if (wide.some(w => { const i = at.x + (dz && w), j = at.z + (dx && w); return top(i, j) !== y && land.road(i, j) !== y && Math.abs(land.height(i, j) - y) > LEVEL; })) continue;
+      if (wide.some(w => { const i = at.x + (dz && w), j = at.z + (dx && w); return Math.abs((top(i,j) ?? land.road(i,j) ?? land.height(i,j))-bed.foot)>LEVEL; })) continue;
       let clear = !keptClear(seed, x, z, round, here);
       for (let i = x - half.x - gap; clear && i < x + half.x + gap; i++) for (let j = z - half.z - gap; clear && j < z + half.z + gap; j++)
         // A tree may stand beside it, but nothing somebody built, and it leans on no town's walls.
@@ -684,7 +746,7 @@ export function* seekingWall(roomId: string, seed: number, here: TownHere): Seek
     for (const p of found.pieces) {
       if (p.kind !== 'road') break;
       roads.push(p);
-      for (const c of rowsOf(p).flat()) { const k = c.x + ',' + c.z; if (!paved.has(k)) paved.set(k, c.up === undefined ? c.y : Infinity); } // whoever is there first, as everywhere
+      for (const c of rowsOf(p).flat()) { const k = c.x + ',' + c.z; if (!paved.has(k)) paved.set(k, painted(p) ? under.height(c.x,c.z) : c.up === undefined ? c.y : Infinity); } // whoever is there first, as everywhere
       if (beyond(square, {minX: p.x, minZ: p.z, maxX: p.x + wide - 1, maxZ: p.z + wide - 1}, found.end) >= wide - 1) break; // all of it outside
     }
   }

@@ -46,9 +46,9 @@ for (const [d, [dx, dz]] of SIDES.entries()) {
 // ---- A way to a door ----
 /** All that must be so of any: from the root over road, off the side of it over path to the door, each on from another at its height, none over
  * another, neither in the ground nor in the air. */
-function sound(height, starts, laid, found, what) {
+function sound(height, starts, laid, found, what, maximum = rules.path.most) {
   const all = [...laid, ...found.pieces], at = new Map(), paths = found.pieces.filter(p => p.kind === 'path')
-  assert.ok(paths.length >= 1 && paths.length <= rules.path.most, what + ': one path, as long as it takes')
+  assert.ok(paths.length >= 1 && paths.length <= maximum, what + ': one path, as long as it takes')
   assert.deepEqual(found.pieces.map(p => p.kind), [...found.pieces.filter(p => p.kind === 'road'), ...paths].map(p => p.kind))
   for (const p of all) for (const row of rowsOf(p)) for (const c of row) {
     assert.ok(!at.has(key(c)), what + ': none twice'); at.set(key(c), c)
@@ -71,6 +71,37 @@ const field = (height, more = {}) => ({height, open: () => true, road: () => und
 const seek = (land, starts, door, {laid = [], seed = 5, near = (x, z) => Math.max(Math.abs(x), Math.abs(z)) < 32, by = rules, looks} = {}) => finish(seekStreet(by, ground, seed, starts, laid, land, near, (at, d, y) => door({x: at.x + SIDES[d][0], z: at.z + SIDES[d][1]}, d, y), looks))
 const small = (x, z) => Math.abs(x) < 7 && z > -4 && z < 16 // where a search finds nothing, it looks everywhere
 const start = startAt({x: 0, z: 0}, 0, 0, 4), beyond = n => (c, d, y) => c.z >= n ? {...c, d, y} : undefined
+{ // One short road into a tight 2-cell corridor: the useful path is longer than even the old maximum.
+  const biased = {road:{...plain.road,cost:32},path:{size:2,rises:1}};
+  assert.equal(noStreets(biased,4),undefined);
+  assert.match(noStreets({...biased,road:{...biased.road,cost:0}},4),/cost/);
+  const pathOnly = (x,z) => x >= -2 && x <= 1 && z >= 0 && z <= 3 || x >= 2 && x <= 43 && z >= 1 && z <= 2;
+  const land = field(level(0),{open:pathOnly});
+  const door = (c,d,y) => c.x===44 && c.z>=1 && c.z<=2 && d===1 ? {...c,y} : undefined;
+  const long = seek(land,[start],door,{by:biased,near:(x,z)=>x<48 && x>-4 && z<6 && z>-4});
+  assert(long); sound(level(0),[start],[],long,'long narrow access',Infinity);
+  assert.equal(long.pieces.filter(p=>p.kind==='road').length,1);
+  assert.equal(long.pieces.filter(p=>p.kind==='path').length,21);
+  const open = seek(field(level(0)),[start],(c,d,y)=>c.x===20 && c.z>=1 && c.z<=2 && d===1 ? {...c,y} : undefined,{by:biased});
+  assert(open); sound(level(0),[start],[],open,'long access on open ground',Infinity);
+  assert.equal(open.pieces.filter(p=>p.kind==='road').length,1,'prefer narrow access even where a wide road would fit');
+  assert.equal(seek(land,[start],door,{near:(x,z)=>x<48 && x>-4 && z<6 && z>-4}),undefined,'old length limit still works when explicitly configured');
+  console.log('PASS one 4x4 road plus 21 2x2 path pieces, through narrow terrain');
+}
+
+{ // Paint rows follow native land, but never a forbidden slope or a legacy raised slab.
+  const native={...plain,paint:true,road:{...plain.road,surface:890,cost:18},path:{size:2,rises:1,surface:891}};
+  assert.equal(noStreets(native,4),undefined);
+  assert.match(noStreets({...native,road:{...plain.road}},4),/material/);
+  const curve=(x,z)=>z*.2+x*.1, land=field(curve,{walkable:()=>true});
+  assert(starting(native,ground,land,start),'walkable natural slope accepts paint');
+  assert(!starting(native,ground,{...land,walkable:(x,z)=>x!==0||z!==1},start),'no paint over steep terrain');
+  assert(!starting(native,ground,{...land,road:(x,z)=>x===0&&z===0?5:undefined},start),'no painting through old elevated road');
+  const found=seek(land,[start],beyond(20),{by:native});assert(found);
+  assert(found.pieces.every(p=>p.rows==='p'.repeat(p.kind==='road'?4:2)&&rowsOf(p).flat().every(c=>c.up===undefined)), 'no new street ramp');
+  assert.deepEqual(unpackPiece(found.pieces[0].kind,found.pieces[0],found.pieces[0].y,packPiece(found.pieces[0])),found.pieces[0]);
+}
+
 {
   const land = field(level(0)), found = seek(land, [start], beyond(20)), again = seek(land, [start], beyond(20))
   assert.deepEqual(found, again, 'the same again'); sound(level(0), [start], [], found, 'level')
