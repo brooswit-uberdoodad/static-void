@@ -958,7 +958,7 @@ export function townsfolk(h: Hooks) {
         fall(ctx, town.key, [{work: row.key, block: i}], c.key);
       } else {
         const price = blockOf(towns, town.index, block.id);
-        if (fabric.state[i] >= fabric.full[i] || !covers(ownedBy(ctx, town).town, price)) return false;
+        if (fabric.state[i] >= fabric.full[i] || footingFirst(ctx, town, row, fabric)(i) || !covers(ownedBy(ctx, town).town, price)) return false;
         // Where each really stands: the height of one that hasn't moved since may be from before anything was planned there.
         const there = fabric.state[i] ? [] : h.charactersIn(ctx, c.roomId).filter(o => o.health && Math.abs(o.x - block.x) < 3 && Math.abs(o.z - block.z) < 3 &&
           fabric.meets(i, o.body?.x ?? o.x, o.body?.z ?? o.z, o.body ? scene.world.feet(o.body) : scene.world.floor(o.x, o.z), RADIUS, BODY));
@@ -3685,6 +3685,14 @@ export function townsfolk(h: Hooks) {
 
   /** Feet as high as a work's blocks count it. */
   const high = (m: Me, w: Work, at: Node) => w.index < OUT ? at.y : feetAt(m.t.scene, m.t.roomId, m.t.seed, at);
+  /** Read the saved lot rather than regenerating it: old blueprints keep their
+   * exact blocks and all existing progress. Roads have separate construction. */
+  function footingFirst(ctx: Context, town: Town, w: Work, fabric: Fabric): (i: number) => boolean {
+    const rule = towns!.outposts;
+    const plot = rule && !isStreet(w.name) && (ctx.db.lot.key.find(w.key) ?? ctx.db.outpost.key.find(w.key));
+    const footing = rule && (towns!.towns[town.index].paint?.[rule.footing] ?? rule.footing);
+    return plot && footing !== undefined ? fabric.needsFooting(footing, plot) : () => false;
+  }
   /** The blocks of a work that could go up or be mended now, for what the town
    * has and with nobody else standing where they go. What nothing would hold up
    * yet is not to do at all until something does. todo: how many are, up to AHEAD. */
@@ -3692,7 +3700,8 @@ export function townsfolk(h: Hooks) {
     const fabric = fabricOf(m.t.ctx, w.key), town = m.t.ctx.db.town.key.find(m.town.key)!;
     if (!fabric) return undefined;
     const frame = w.missing ? frameOf(m.t.ctx, town.key) : undefined;
-    const todo = fabric.todo(AHEAD, frame && (i => { const p = fabric.state[i] ? undefined : frame!.piece(w.index, i); return !!p && !frame!.support.stands(p); }));
+    const firstFooting = footingFirst(m.t.ctx, town, w, fabric);
+    const todo = fabric.todo(AHEAD, i => { if (firstFooting(i)) return true; const p = fabric.state[i] ? undefined : frame?.piece(w.index, i); return !!p && !frame!.support.stands(p); });
     // Short of hands, nothing is built with what the next worker costs; and in a town with folk never,
     // so that whoever is raised after the last of them is gone can be paid to begin again.
     const units = defOf(m.town).units, hand = units.find(u => u.role === 'worker')!.cost;

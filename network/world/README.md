@@ -3189,7 +3189,7 @@ outposts: {plot: 12, margin: 2, far: 110, apart: 70, walk: 200, most: 2, saves: 
   building: 'outpost', footing: 700, deep: 2, after: 2, again: 60, jobs: {'ember-worker': 1, 'ember-militia': 1}}
 ```
 
-- **When.** One at a time, after each `after` works of its plan that are done, with nothing of its own
+- **When.** One at a time, up to `most` (1..63 per town), after each `after` works of its plan that are done, with nothing of its own
   half built, and when it can pay for the ground (`land.plot`) and still have what its people live on.
   A town looks for a place once for the same reasons, and no sooner than `again` seconds after the last
   time. The land is read a few chunks a turn, and one town begins something in a turn.
@@ -3600,3 +3600,5 @@ C# sample. The sequence now originates in the view, not the test driver.
 This is not attached to a controller, 3D solver or live game. An isolated
 SDK run is still needed to verify commit/notification ordering, coalescing
 and reconnect with the real server.
+
+Retiring a former seeded structure without moving nearby terrain is supported by a placement with `groundOnly`: `raw` preserves a raw-height flattened footprint, `cell` preserves a whole-cell floor footprint, and `reserve` maintains only its place in seeded spacing. These rows never have objects, WFC buildings, towers or NPC spawn points; their children must also be ground-only. Existing chunk payloads are regenerated on the next survey reconciliation when the retirement rules change, and far-land keys already include the world pack.
