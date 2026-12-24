@@ -20,9 +20,10 @@ const change = pack => {
   pack.ridables = {kinds}
   t.order = ['hall', 'farm', 'barracks', 'house', 'works', 'farm', 'house']
   t.buildings.works = {structure: 'farm', needs: ['farm']}
-  t.buildings.barracks.recipes = [
-    {name: SWORD, from: {metal: 10}, items: {[SWORD]: 1}, seconds: 10, station: ['drill']},
-    {name: CLUB, from: {wood: 10}, items: {[CLUB]: 1}, seconds: 10, station: ['drill']}]
+  // Made where neither town has a building: the only ones there are come from this test.
+  t.buildings.forge = {structure: 'farm', recipes: [
+    {name: SWORD, from: {metal: 10}, items: {[SWORD]: 1}, seconds: 10, station: ['bench']},
+    {name: CLUB, from: {wood: 10}, items: {[CLUB]: 1}, seconds: 10, station: ['bench']}]}
   t.buildings.house.homes = 10
   Object.assign(t.start, {gold: 5000, wood: 3000, food: 1500, built: 7}); t.folk.start = 12
   t.raid = {size: 3, first: 36_000, for: 500}
@@ -37,7 +38,7 @@ const change = pack => {
       {creature: n + '-escort', role: 'escort', at: 'works', from: [n + '-guard'], kit: [{[HAND]: SWORD}], cost: {gold: 50, metal: 5}, seconds: 8, equipment: 'sword', health: 6, rest: 0.6, places: 1, station: ['post']})
   }
 }
-const ruled = source => source.replace("  bow: {hand:'two', equipment:'bow'},", "  bow: {hand:'two', equipment:'bow'},\n  lobber: {hand:'two', equipment:'lobber'},")
+const ruled = source => source.replace("  bow: {hand:'two', equipment:'bow'},", "  bow: {hand:'two', equipment:'bow'},\n  lobber: {hand:'two', equipment:'lobber'},\n  staff: {hand:'two', equipment:'staff'},")
   .replace("  if (player.equipment === 'bow')", "  if (player.equipment === 'lobber') return {speed:14, range:18, gravity:10, damage:2, kind:'stone', cooldownMicros:3_000_000n, windupMicros:900_000n, burst:{radius:1.8, damage:1}};\n  if (player.equipment === 'bow')")
   + '\nexport const breaks = {stone:{blows:2, burst:1}};'
 const {towns: def, check, open} = homes({metal: 600, coast: true, outposts: true, stations: true, change, ruled}); check(def)
