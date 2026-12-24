@@ -1178,5 +1178,35 @@
   "columns": [
    "id u64().primaryKey()"
   ]
+ },
+ "field": {
+  "options": "{name:\"field\",public:false}",
+  "columns": [
+   "id u64().primaryKey().autoInc()",
+   "roomId string()",
+   "kind string()",
+   "def string()",
+   "key string()",
+   "faction string()",
+   "sparing bool()",
+   "x f64()",
+   "y f64()",
+   "z f64()",
+   "dx f64()",
+   "dz f64()",
+   "radius f64()",
+   "length f64()",
+   "nextAt u64()",
+   "until u64()",
+   "met string()"
+  ]
+ },
+ "volley": {
+  "options": "{name:\"volley\",public:false}",
+  "columns": [
+   "id u64().primaryKey()",
+   "first u64()",
+   "met string()"
+  ]
  }
 }

@@ -19,6 +19,8 @@ export type Condition = {
   fragile?:boolean,
   /** Can't be put again for this many seconds after it ends. */
   rests?:number,
+  /** Only for a while: no artifact gives it for as long as it is worn. */
+  brief?:boolean,
 };
 export const CONDITIONS:Readonly<Record<string, Condition>> = {
   burning:   {bad:true, steady:{every:2, harm:1}},
@@ -35,6 +37,7 @@ export const CONDITIONS:Readonly<Record<string, Condition>> = {
   dazed:     {bad:true},                 // sees nobody further than DAZED cells off
   cowed:     {bad:true, rests:6},        // can't strike or shoot whoever did this to it
   charged:   {bad:true},                 // each hit on it does 1 harm to the nearest of its friends within CHARGED cells
+  disarmed:  {bad:true, rests:6},        // what it holds is put away, and can't be drawn
   regrowing: {bad:false, steady:{every:4, mend:1}, fragile:true},
   shelled:   {bad:false, left:2},        // takes the next 2 harm meant for it
   steadfast: {bad:false},                // isn't thrown, dragged or knocked down
@@ -42,8 +45,21 @@ export const CONDITIONS:Readonly<Record<string, Condition>> = {
   keen:      {bad:false, left:1},        // its next hit does KEEN more harm
   forceful:  {bad:false},                // its hits have FORCEFUL more Impact
   hushed:    {bad:false},                // is noticed from no further than HUSHED cells, and makes no sound
+  surefooted:{bad:false},                // no landing hurts it
+  clearheaded:{bad:false},               // no bad condition can take hold of it
+  arrowproof:{bad:false, left:2},        // the next 2 shots of foes that would hit it stop dead
+  mirrored:  {bad:false, left:1},        // the next one flies back the way it came
+  unyielding:{bad:false, brief:true},    // its health can't go below 1
+  piercing:  {bad:false},                // its weapon's hits pass through PIERCING more bodies
+  sweeping:  {bad:false},                // its swings have SWEEPING more Cleave
+  hasty:     {bad:false},                // winds up and recovers in HASTY of the time
+  leeching:  {bad:false, brief:true},    // every second hit it lands mends it 1
+  thorny:    {bad:false},                // whoever strikes it from close by takes 1 harm
+  farsighted:{bad:false, brief:true},    // its side sees everybody within FARSIGHTED cells of it, hidden or not
+  primed:    {bad:false, left:1},        // its next scroll has no wind-up
 };
-export const BRITTLE = 2, MARKED = 1, KEEN = 1, FORCEFUL = 1, BLEEDS = 8, CLUMSY = 1.5, DAZED = 4, CHARGED = 3;
+export const BRITTLE = 2, MARKED = 1, KEEN = 1, FORCEFUL = 1, BLEEDS = 8, CLUMSY = 1.5, DAZED = 4, CHARGED = 3,
+  PIERCING = 1, SWEEPING = 2, HASTY = 2/3, FARSIGHTED = 10;
 // Half of how far off anybody is noticed (townsfolk.ts SIGHT).
 export const HUSHED = 7;
 // StaticVoidWalk.Slowed is the same for a player's own client.
@@ -89,6 +105,8 @@ export interface Hands<B> {
 const lies = (p:Part) => p.do === 'zone' || p.do === 'halo' || p.do === 'reveal';
 export const placed = (p:Part) => p.do === 'burst' || p.do === 'breach' || lies(p);
 export const onBodies = (does:readonly Part[]) => does.some(p => !placed(p));
+/** Whether any of them does something to the body it is on, and not only to the user. */
+export const touches = (does:readonly Part[]) => does.some(p => !placed(p) && p.do !== 'user');
 
 /** Whom a part, and what is inside of it, is for: whom it names, or else whom what it is
  * inside of is for. The other one in an artifact's event has foes round them, whoever it
