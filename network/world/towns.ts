@@ -66,7 +66,7 @@ export interface TownBuilding {
   structure: string;     // the generated structure it is
   label?: string;        // what players read
   food?: number;         // how many people it feeds, in a town without townsfolk (TownsDef folk)
-  homes?: number;        // in one with them: how many people have a bed here, where its rooms have no places at any (`bed`), and those count. It raises townsfolk while there are more beds than people
+  homes?: number;        // in one with them: how many people have a bed here, where its rooms have no places at any (`bed`), and those count; on land left as it is, once any building has them, only for what was laid out before (townsfolk.ts bedsMade). It raises townsfolk while there are more beds than people
   /** What is picked here for food: so much of it, and seconds until it has grown again once the last is gone. It
    * is picked in the ground-floor room with this in its name, or else just inside the door. */
   grows?: {each: number, again: number, room?: string};

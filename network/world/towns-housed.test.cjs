@@ -15,11 +15,13 @@
 //            before they come: they wait, paid for, and come once it is there again. A hall in ruins
 //            with its beds upstairs and nobody left has none: nobody comes until it stands. With no beds in its
 //            rooms the same game raises one more beyond them, as ever.
+//   bare     On land left as it is, a farm says that six live there and has no bed in its rooms: nobody does, new or saved, and
+//            nobody is raised for it. Only one that stands as an old drawing kept for it says (legacyStructures) has the six.
 //   saved    A room saved by a game with no beds in its rooms and none written down: everybody is there still,
 //            nothing but beds is new, nothing is paid twice, and those there is no bed for live on. Then a
 //            game with a bed more in each hall: nobody moves, and more have one.
 //   plain    A game whose rooms have no beds goes on as it did, by its `homes`.
-//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-housed.test.cjs [life|fresh|wild|career|trouble|last|saved|plain]
+//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-housed.test.cjs [life|fresh|wild|career|trouble|last|bare|saved|plain]
 'use strict'
 const assert = require('node:assert/strict')
 const homes = require('./fixtures/homes.cjs'), only = process.argv[2], notes = []
@@ -40,9 +42,11 @@ const bedsides = (w, work) => JSON.parse(w.db.townPlan.key.find(work).spots).fil
 const bedOf = r => r.work + '#' + r.n
 const rowsOf = (w, n) => [...w.db.home.iter()].filter(r => r.town === w.room + '/' + n)
 
-function watcher(w, towns) {
+/** old: whether a building is as a game without beds laid it out, on land left as it is. */
+function watcher(w, towns, old = () => false) {
+  const some = towns.tilesets.town.tiles.some(o => o.stations?.some(s => s.kind === 'bed'))
   /** How many a building has with nothing gone, and those of a town that are in use, if there is a way to them all. */
-  const made = k => { const homes = towns.buildings[k.name]?.homes; return homes ? bedsides(w, k.key).length || homes : 0 }
+  const made = k => { const homes = towns.buildings[k.name]?.homes; return homes ? bedsides(w, k.key).length || (some && w.natural && !old(k) ? 0 : homes) : 0 }
   const beds = n => w.works(n).filter(k => !k.index || k.finished && k.missing * 2 < k.total).reduce((sum, k) => sum + made(k), 0)
   const seen = new Map([...w.db.training.iter()].map(r => [r.key + r.until, true])), was = {}
   const look = () => {
@@ -215,6 +219,38 @@ if (!only || only === 'last') {
   const plain = homes({metal: 400, change: change(false)}), x = plain.open('alpha'); begin(x)
   x.until('one more is raised', 60, () => x.sites.every(s => x.people(s.name).length === 5)); for (const s of x.sites) assert.equal(x.stores(s.name).food, 450)
   notes.push(`last: 4 of 4 beds taken and nobody comes for 60 s, one more once one falls; of ${had[mended]} the one whose bed went waited`)
+}
+
+if (!only || only === 'bare') {
+  // On land left as it is, hall and farm stand from the first day. The farm says six live there, and no room of it has a bed: it is laid out
+  // of the granary alone, and beds are in the hall's rooms.
+  const land = {metal: 400, coast: true, natural: true, gather: true, outposts: true, grows: true, grades: true, hall: 2}
+  const change = beds => p => { if (beds) bedded(2, 0)(p); else quiet(p); many(p); p.towns.buildings.farm.homes = 6; p.towns.buildings.house.homes = 0; p.towns.start.built = 2 }
+  const raising = (w, n) => [...w.db.training.iter()].filter(r => r.town === w.room + '/' + n && w.unit(n, r.unit)?.role === 'folk').length
+  const farmUp = (w, n) => w.works(n, 'farm').some(k => k.finished)
+  const {towns, check, open} = homes({...land, change: change(true)}); check(towns)
+  const w = open('alpha'), {look, beds} = watcher(w, towns), names = w.sites.map(s => s.name), up = new Set()
+  assert.ok(w.natural)
+  const all = () => { look(); for (const n of names) if (w.town(n)?.born) {
+    if (farmUp(w, n)) up.add(n)
+    assert.equal(beds(n), 4, 'the beds of the hall and no other'); assert.ok(w.people(n).length + raising(w, n) <= 4, 'nobody comes for a bed that is nowhere')
+    for (const r of rowsOf(w, n)) assert.equal(w.db.townWork.key.find(r.work).name, 'hall') } }
+  w.until('a farm stands in both', 1200, () => up.size === 2, all)
+  w.run(120, all); for (const n of names) { assert.equal(w.people(n).length, 4); assert.ok(housed(w, n)); assert.equal(w.ledger.raised, 0); assert.ok(w.stores(n).food >= towns.start.food - 4 * 30) }
+  // A town like it saved by a game with no beds at all, where the farm really had six: everybody is there still, and only the hall has beds now.
+  const crowd = p => { p.towns.folk.start = 12; p.towns.start.workers = 6; p.towns.start.built = 2 }, old = homes({...land, change: p => { change(false)(p); crowd(p) }}), v = old.open('alpha')
+  v.until('a farm stands in both, before there were beds', 1200, () => names.every(n => farmUp(v, n)), v.books); assert.ok(names.every(n => v.people(n).length > 10))
+  const next = (more = () => {}) => homes({...land, change: p => { change(true)(p); crowd(p); more(p) }}), there = [...v.db.folk.iter()].map(f => f.key)
+  const goOn = (game, count) => { game.check(game.towns); const x = game.open('alpha', {from: v}), farms = new Set(names.flatMap(n => v.works(n, 'farm').map(k => k.key))), {look, beds} = watcher(x, game.towns, k => count && farms.has(k.key))
+    const all = () => { look(); for (const k of there) assert.ok(x.db.npc.key.find(k)?.health, k + ' is there still') }
+    x.until('whoever can has a bed', 60, () => names.every(n => x.works(n, 'hall').every(k => bedsides(x, k.key).length === 4) && rowsOf(x, n).length === beds(n)), all)
+    x.run(30, all); for (const n of names) { assert.equal(beds(n), 4 + count * v.works(n, 'farm').filter(k => k.finished).length); assert.equal(rowsOf(x, n).length, beds(n)) }
+    return names.map(beds) }
+  const now = goOn(next(), 0)
+  // The same with farms drawn anew, and the old drawing kept for what stands: those have the six they said, and are as they were.
+  const kept = goOn(next(p => { const t = p.towns; t.structures.croft = {...t.structures.farm, width: 3}; t.buildings.farm.structure = 'croft'; t.legacyStructures = {croft: 'farm'} }), 6)
+  notes.push(`bare: saved, ${v.db.folk.count()} people and ${now.join(' and ')} beds, ${kept.join(' and ')} with the old farm's drawing kept`)
+  notes.push('bare: a farm that says 6 and has no bed: 4 people in 4 beds, and nobody more')
 }
 
 const picture = w => JSON.stringify(['townPlan', 'townBlocks', 'townWork', 'town', 'townStock', 'folk', 'npc', 'item', 'stack', 'lot'].map(t => [t, [...w.db[t].iter()].map(r => t === 'townPlan' ? {...r, spots: 0} : r)]), (_, v) => typeof v === 'bigint' ? String(v) : v)

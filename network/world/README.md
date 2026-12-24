@@ -3140,9 +3140,11 @@ are the free cell beside it, where somebody gets in, and not the bed itself.
  "stations": [{"kind": "bed", "x": 2, "z": 4}, {"kind": "bed", "x": 3, "z": 4}]}
 ```
 
-- **How many live there.** A building laid out with such places has that many beds, and its `homes` is not read. One without
-  any, like all that stood before the game had them, has as many as `homes` says. `homes` 0 is for a building that shares such
-  rooms and is nobody's home. A building whose rooms may have beds has to say one or the other. No number is the engine's.
+- **How many live there.** A building laid out with such places has that many beds, and its `homes` is not read. On land
+  left as it is, one without any has none in such a game, whatever its `homes` say, so its hall needs some in its rooms. `homes` still
+  counts there for what stands as it was laid out before the game had beds: by a drawing kept for it (`legacyStructures`), or
+  until its turn to get its places comes. It counts too on levelled land for one without any, and in a game with no beds. `homes` 0 is for a building that
+  shares such rooms and is nobody's home. A building whose rooms may have beds has to say one or the other. No number is the engine's.
 - **One each.** The private table `home` has the building and the number of the bed for each person. It is theirs in every
   job they go to. Somebody new, or whose bed is gone, gets a free one in the building nearest to them, and whoever has been
   in the town longest chooses first.
@@ -3164,7 +3166,7 @@ are the free cell beside it, where somebody gets in, and not the bed itself.
 `towns-housed.test.cjs` looks at every bed on every tick: through every job up to guard, with a house razed and mended and a
 floor gone from under one, in a town saved with more people than there are beds now, and in new ones, on built and on natural
 land, whose game asks for three times as many as there are beds. It takes a town's workers away while others have all its
-beds, and a bed while somebody is raised for it.
+beds, and a bed while somebody is raised for it. A farm there that declares six homes and has no bed raises nobody.
 
 #### Places to work at, and one job at several buildings
 

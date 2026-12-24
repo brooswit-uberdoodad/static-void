@@ -2250,12 +2250,22 @@ export function townsfolk(h: Hooks) {
   /** The places beside a building's beds, in the order they are numbered by (home in index.ts). */
   const bedsides = (ctx: Context, w: Work) => laidOut(ctx, w.key).stations.filter(s => s.name === BED);
   /** How many beds a building has, whole or not: as many as its rooms have places at. One whose rooms have none, like everything laid out
-   * before there were any, has as many as its `homes` says, and those are nowhere in particular. */
-  const bedsMade = (ctx: Context, w: Work): number => { const homes = towns!.buildings[w.name]?.homes; return homes ? bedsides(ctx, w).length || homes : 0; };
+   * before there were any, has as many as its `homes` says, and those are nowhere in particular. On land left as it is, in a game with beds,
+   * only what is still as such an old game laid it out does: anything else without a place at a bed has no bed. */
+  const bedsMade = (ctx: Context, here: TownHere, w: Work): number => {
+    const b = towns!.buildings[w.name], placed = b?.homes ? bedsides(ctx, w).length : 0;
+    return !b?.homes || placed || bedded && here.natural && !beforeBeds(ctx, here, w) ? placed : b.homes;
+  };
+  /** Whether a building is as it was laid out before there were beds: by a layout kept for what stands already (`legacyStructures`), or
+   * one that has them now and hasn't given this one its places yet (refurnish). */
+  function beforeBeds(ctx: Context, here: TownHere, w: Work): boolean {
+    const structure = fittingStructure(ctx, here, w), old = towns!.legacyStructures?.[towns!.buildings[w.name].structure];
+    return !!structure && (structure === old || withBeds.has(structure) && laidOut(ctx, w.key).by !== fittings(w.name, structure));
+  }
   /** The numbers of those somebody can sleep in now: the building is in use, or the hall, and where a bed has a place of its own,
    * there is a floor there and, with any of the building gone, still a way to it from the door. */
   function bedsIn(t: Turn, here: TownHere, w: Work): number[] {
-    const {ctx} = t, made = bedsMade(ctx, w), placed = bedsides(ctx, w), all = Array.from({length: made}, (_, n) => n);
+    const {ctx} = t, made = bedsMade(ctx, here, w), placed = bedsides(ctx, w), all = Array.from({length: made}, (_, n) => n);
     if (!made || !inUse(w) && !isHall(w)) return [];
     const stands = placed.length ? all.filter(n => usable(t, undefined, {work: w.key, kind: BED, n})) : all;
     if (!placed.length || !w.missing || !stands.length) return stands;
@@ -2271,6 +2281,8 @@ export function townsfolk(h: Hooks) {
   const bedsFor = (beds: Map<string, number[]>) => [...beds.values()].reduce((n, all) => n + all.length, 0);
   /** Whether this game has beds to walk up to in any building at all. One without goes on as it always did. */
   const bedded = !!towns?.folk && Object.values(towns.buildings).some(b => hasBeds(towns!, b));
+  /** The structures with beds in their rooms. */
+  const withBeds = new Set(bedded ? Object.keys(towns!.structures).filter(structure => hasBeds(towns!, {structure})) : []);
   /** Who is there on the first day, where there are beds: no more than have one, and each has eaten what somebody raised eats. Those
    * who work come first, since nobody else builds a house. Whoever there is no room for is raised later, as anybody is (employ). */
   function settlers(t: Turn, was: Town, here: TownHere, folk: TownUnit, worker: TownUnit): Town {
@@ -2302,7 +2314,7 @@ export function townsfolk(h: Hooks) {
         const n = Math.min(...free.get(w.key)!), row = {key, roomId: t.roomId, town: town.key, work: w.key, n};
         free.get(w.key)!.delete(n);
         if (old) ctx.db.home.key.update(row); else ctx.db.home.insert(row);
-      } else if (old && !(at.has(old.work) && old.n < bedsMade(ctx, at.get(old.work)!))) ctx.db.home.key.delete(key);
+      } else if (old && !(at.has(old.work) && old.n < bedsMade(ctx, here, at.get(old.work)!))) ctx.db.home.key.delete(key);
     }
   }
   /** Whether a foe the town knows of is near this building's door (`folk.quiet`): nobody new comes out to meet them there,
