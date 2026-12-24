@@ -53,6 +53,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/solid.test.cjs
 # Falls that hurt and coming down on somebody: players and NPCs, once a landing, and no more than that.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/landing.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-doorway.test.cjs
+# What a town is out of comes home before another block is laid.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-load.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-rest.test.cjs
 # Ground too steep to stand on: nobody gets up it, whoever is on it slides down, routes and joins keep off it.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/slope.test.cjs "$out/slope-cases.txt"
