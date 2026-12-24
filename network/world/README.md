@@ -3186,7 +3186,7 @@ outposts: {plot: 12, margin: 2, far: 110, apart: 70, walk: 200, most: 2, saves: 
   building: 'outpost', footing: 700, deep: 2, after: 2, again: 60, jobs: {'ember-worker': 1, 'ember-militia': 1}}
 ```
 
-- **When.** One at a time, after each `after` works of its plan that are done, with nothing of its own
+- **When.** One at a time, up to `most` (1..63 per town), after each `after` works of its plan that are done, with nothing of its own
   half built, and when it can pay for the ground (`land.plot`) and still have what its people live on.
   A town looks for a place once for the same reasons, and no sooner than `again` seconds after the last
   time. The land is read a few chunks a turn, and one town begins something in a turn.
