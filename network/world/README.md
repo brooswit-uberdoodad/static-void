@@ -2571,8 +2571,8 @@ grades: {footing: 700, stair: 703, deep: 3, steps: 4}
   height. It bends round what is too steep for that.
 - **All of it** is blocks like any other: in the plan of the building or road, laid from the ground up, paid for, knocked down and
   mended. The ground for a road is paid by the cell, however much is under it. `paint` gives each town its own footing and stairs.
-- **Where stairs or a road start from open ground** there is no footing under that cell, as somebody steps from the
-  ground onto the lowest block of a cell (`walk.ts`).
+- **From open ground** onto such a cell somebody steps at the height the ground has in its middle, however far down its footing
+  goes (`treadOf`, and `TownBlocks.Raised` in the client).
 - **In a saved room** whatever was begun stays where it was laid, and what is begun from then on is built this way.
 
 The town within its walls is still on ground levelled for it. `grades.ts` has the rules, pure. `grades.test.cjs` tries them on made-up land,

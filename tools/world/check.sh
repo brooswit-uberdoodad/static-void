@@ -121,6 +121,7 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-reputation.test.cjs
 # Outposts: the land, blocks, doors and roads of many, then a room whose towns build, staff and mend them, and what they save on the way.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/country.test.cjs --cases "$out/outpost-cases.txt"
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-outposts.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/streets.test.cjs
 # The same on ground that isn't level: floors, footing, stairs and roads on made-up land, on hilly worlds, then in a room.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/grades.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/uneven.test.cjs
