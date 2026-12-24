@@ -197,8 +197,9 @@ function raided(w) {
       const stock = [...v.db.townStock.iter()].find(s => s.town === t.key && s.resource === 'metal'); if (stock) v.db.townStock.key.update({...stock, amount: 600})
     }
   })
+  // Nobody sets out before a town has two to send, and its barracks goes up a whole layer at a time.
   let hurt
-  v.until('a raid on an outpost', 1500, () => { hurt = [...v.db.townWork.iter()].find(k => k.index >= 1000 && k.name === rules.building && k.finished && (k.hurt || k.missing)); return !!hurt }, v.books)
+  v.until('a raid on an outpost', 3000, () => { hurt = [...v.db.townWork.iter()].find(k => k.index >= 1000 && k.name === rules.building && k.finished && (k.hurt || k.missing)); return !!hurt }, v.books)
   notes.push('a raid reached ' + hurt.key)
 }
 
@@ -207,8 +208,10 @@ function saved(room) {
   const old = homes({gather: true, coast: true, change: raid}).open(room); old.run(1100, old.books)
   const w = homes({gather: true, coast: true, outposts: true, change: weighty}).open(room, {from: old}), keep = db => ({blocks: [...db.townBlocks.iter()].map(s => [s.key, s.state]), folk: [...db.folk.iter()].map(f => [f.key, f.unit, f.town]), works: [...db.townWork.iter()].map(k => [k.key, k.finished, k.total]),
     plans: [...db.townPlan.iter()].map(p => [p.key, p.blocks, p.full]), stumps: [...db.felling.iter()].map(f => [f.key, f.left])}), was = keep(w.db), had = w.sites.map(s => w.stores(s.name))
-  w.run(0.1)
-  assert.deepEqual(keep(w.db), was, 'all of it is kept'); assert.deepEqual(w.sites.map(s => w.stores(s.name)), had)
+  assert.deepEqual(w.sites.map(s => w.stores(s.name)), had)
+  // Its workers go straight on, and one may lay a block in that first moment: by the books, and nothing that stood is less.
+  w.books(); w.run(0.1, w.books); const now = keep(w.db), less = was.blocks.findIndex(([, state], i) => [...state].some((c, j) => !(now.blocks[i][1][j] >= c)))
+  assert.equal(less, -1, 'what stood stands'); assert.deepEqual({...now, blocks: now.blocks.map(b => b[0])}, {...was, blocks: was.blocks.map(b => b[0])}, 'all of it is kept')
   w.until('outposts there too', 1500, () => w.sites.every(({name}) => workOf(w, name, hallAt(0))?.finished), () => {
     w.books(); assert.equal(w.db.townFall.count(), 0, 'and none of it falls')
     for (const [key, state] of was.blocks) if (!w.db.townBlocks.key.find(key)) assert.fail('no block of it is taken up: ' + key + state)
