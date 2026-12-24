@@ -2912,6 +2912,16 @@ speak for it, walk to the building, and only there is it paid for, once. They le
 inside and are then the same person with another unit: same key, same place. They keep
 it until they die, and then the place is open again.
 
+The gold of that price is their pay. As it leaves the town's stores it is a stack of gold in
+their own backpack (`earns`), to the coin and once for each job, a first one and the ones after
+it alike; the other resources a job costs are used up. It is an item like any other: it lies
+where they fall, for anybody to pick up, and with no place left in the backpack it lies at their
+feet. The first three places of a backpack are for what a custodian finds, and never had more in them,
+in a town saved before either; from the fourth on it is their own (`isKept`, items.ts), which no
+custodian brings to the town. Pay that was due before there was any isn't made up for. In a
+game whose items have no gold (`resource: 'gold'`) a job's gold is used up like the rest.
+`towns-pay.test.cjs` lives through all of it.
+
 `openings` gives a building's jobs in the order they are filled. Until a town has its
 first `hands` workers nobody takes another job; after that whoever is furthest behind
 their share comes first, and more workers turn and turn about with those in arms.
