@@ -228,7 +228,7 @@ namespace StaticVoid
             GUILayout.BeginVertical(GUILayout.Width(210));
             GUILayout.Label(Catalog.Name(goods.def));
             // The town's need is what moves the price, so it is said beside it.
-            GUILayout.Label(!resource ? (first.Buys ? first.have + " for sale" : "yours") :
+            GUILayout.Label(!resource ? (first.Buys ? (first.have == 0 ? "sold out" : first.have + " for sale") : "yours") :
                 (first.Buys ? (first.have == 0 ? "out of stock" : first.have + " for sale") : "you have " + first.have) + ", " + Need(first.want));
             GUILayout.EndVertical();
             GUILayout.FlexibleSpace();
@@ -262,6 +262,7 @@ namespace StaticVoid
                 case "town short of gold": return "they can't pay that";
                 case "fence full": return "they can't take more";
                 case "too few": return "too few to pay for";
+                // "being made", "waits for metal": in the server's words.
                 default: return line.why;
             }
         }

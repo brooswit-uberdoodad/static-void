@@ -100,7 +100,7 @@ namespace StaticVoid
                 Vector3 chest;
                 bool seen = ChestOf(session, e.by, out chest);
                 queue.Released(e, seen, chest.x, chest.z, Time.time);
-                if (seen) Play(e, chest);
+                if (seen && !Conditions.Hushed(session.Conditions, e.by)) Play(e, chest);
                 return;
             }
             var at = new Vector3((float)e.x, (float)e.y + Chest, (float)e.z);

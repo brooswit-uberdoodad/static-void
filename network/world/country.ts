@@ -19,7 +19,7 @@
 // that. Those stay as they lie, and what is new goes on from them (roadOn).
 import {LEVEL, flight, floorOver, footOf, footUnder, lowest, treadOf, type GroundRules, type Laid} from './grades';
 import {seekOutpost, type Box, type Cell, type Land, type Post, type Site, type Want} from './outposts';
-import {edged, edgesOf, isStreet, overOf, packPiece, rowsOf, seekStreet, startAt, starting, streetsFor, threshold, unpackPiece, type Piece, type Start, type StreetRules, type Streetland} from './streets';
+import {edged, edgesOf, leads, isStreet, overOf, packPiece, rowsOf, seekStreet, startAt, starting, streetsFor, threshold, unpackPiece, type Piece, type Start, type StreetRules, type Streetland} from './streets';
 import {atMost, finish, type Seeking} from './seeking';
 import {mix} from './terrain';
 import {buildable, gradeAt, heightAt, keptClear, landChunk, landKnown, seaOf, shapeOf, size, spanOf, towns, type TownHere} from './survey';
@@ -220,7 +220,54 @@ const meets = (here: TownHere, {x, z}: Cell, y: number) => [-1, 0, 1].some(i => 
   const by = here.raised?.(x + i, z + j);
   return by !== undefined && by !== y && here.worksAt(x + i, z + j).some(w => w >= OUT && w & 1);
 }));
-const within = ({site}: TownHere, x: number, z: number, by = 0) => x >= site.x - by && z >= site.z - by && x < site.x + site.size + by && z < site.z + site.size + by;
+// ---- A town on land left as it is ----
+
+/** Its hall, a building out in the country like all it has. Undefined for a town in a square of its own, or one not begun. */
+export const hallOf = (here: TownHere): Outpost | undefined => here.natural && here.outposts?.find(o => o.name === towns!.hall);
+/** The work its hall is, of whichever town. */
+export const hallWork = (here: TownHere): number => { const o = hallOf(here); return o ? hallAt(o.n) : 0; };
+const halls = new Map<string, LotRow | undefined>();
+/** Where the hall of one goes, as it will be kept: in the middle of its square, or as near to that as it stands on little footing and has
+ * room for a road before its door, the way its main gate would look if it can. undefined: nowhere. */
+export function hallFor(roomId: string, seed: number, here: TownHere): LotRow | undefined {
+  const key = seed + '/' + here.index;
+  if (halls.has(key)) return halls.get(key);
+  const {x, z, size: n} = here.natural!, structure = structureOf(towns!.hall), {road} = streetRules(), all: {x: number, z: number, front: number, off: number}[] = [];
+  const things = thingsOut([here]), land = streetland(roomId, seed, here, things, openIn(roomId, seed, here, things.built)), room = Math.floor(n / 4);
+  for (let i = -room; i <= room; i += 4) for (let j = -room; j <= room; j += 4) for (let d = 0; d < 4; d++)
+    all.push({x: x + (n >> 1) + i, z: z + (n >> 1) + j, front: (here.site.front + d) & 3, off: Math.hypot(i, j) + (d && 4)});
+  let best: {row: LotRow, cost: number} | undefined;
+  for (const at of all.sort((a, b) => a.off - b.off)) {
+    if (best && at.off >= best.cost) break; // each block of footing under a corner of it is as bad as four cells further out
+    const half = plotOf(at.front, structure), bed = standing(land, at.x, at.z, half, at.front, structure, () => undefined);
+    if (!bed || !starting(streetRules(), groundRules(), land, startAt(bed.door, at.front, bed.foot, road.size))) continue;
+    const row = {n: LOT, post: HALL, name: towns!.hall, x: at.x, z: at.z, minX: at.x - half.x, minZ: at.z - half.z, maxX: at.x + half.x - 1, maxZ: at.z + half.z - 1,
+      base: bed.base, doorX: bed.door.x, doorZ: bed.door.z, way: packWay([bed.door])};
+    const cost = at.off + 4 * Math.max(...[row.minX, row.maxX].flatMap(i => [row.minZ, row.maxZ].map(j => bed.base - land.height(i, j)))) + 2 * bed.steps;
+    if (!best || cost < best.cost) best = {row, cost};
+  }
+  if (halls.size >= 64) halls.delete(halls.keys().next().value!);
+  halls.set(key, best?.row);
+  return best?.row;
+}
+const settled = new WeakMap<TownHere, Map<string, TownHere>>();
+/** The town with its site at the door of its hall, saved or as it will be: there is no more to its site than that. Any other town is itself. */
+export function settle(roomId: string, seed: number, here: TownHere, rows: readonly (OutpostRow & {name?: string})[]): TownHere {
+  if (!here.natural) return here;
+  const hall = rows.find(r => r.name === towns!.hall) ?? hallFor(roomId, seed, here);
+  if (!hall) return here;
+  let known = settled.get(here);
+  if (!known) settled.set(here, known = new Map());
+  const {doorX: x, doorZ: z} = hall, key = [x, z, hall.base].join();
+  let t = known.get(key);
+  if (!t) {
+    const side = frontOf(hall), [dx, dz] = step[side];
+    known.set(key, t = {...here, site: {...here.site, x, z, size: 0, front: side, base: Math.round(groundAt(roomId, seed, x, z)) + 0},
+      plan: {...here.plan, gates: [{in: {x: 0, z: 0}, out: {x: 6 * dx, z: 6 * dz}, side}], muster: {x: 0, z: 0}}});
+  }
+  return t;
+}
+const within = ({site, natural}: TownHere, x: number, z: number, by = 0) => !natural && x >= site.x - by && z >= site.z - by && x < site.x + site.size + by && z < site.z + site.size + by;
 
 const wider = new WeakMap<TownHere, Map<string, TownHere>>();
 /** The same town with its outposts. One without any is itself. cells: where a work of theirs has blocks, or undefined for one not begun.
@@ -294,12 +341,14 @@ export const roundAll = (here: TownHere, post: Outpost | undefined, by: number) 
 /** An outpost and the ground round it. */
 export const roundOut = (o: Outpost, by: number) => (x: number, z: number): boolean =>
   x >= o.minX - by && z >= o.minZ - by && x <= o.maxX + by && z <= o.maxZ + by;
-/** Where the first piece of road from an outpost's door goes. */
+/** Whether roads start at its door: an outpost's, or that of a hall out in the country. */
+const rooted = (o: Outpost) => o.name === undefined || o.name === towns!.hall;
+/** Where the first piece of road from such a door goes. */
 const startOf = (o: OutpostRow, y: number): Start => startAt({x: o.doorX, z: o.doorZ}, frontOf(o), y, streetRules().road.size);
 const squareOf = ({x, z}: Cell): string[] => { const n = streetRules().road.size; return Array.from({length: n * n}, (_, i) => (x + i % n) + ',' + (z + Math.floor(i / n))); };
 /** The ground near its door that is in nobody's way: outside it, off the roads and where the first will be, and not straight out from the door. */
 export const besideOf = (here: TownHere, o: Outpost) => {
-  const road = plannedOf(here), first = new Set(o.name === undefined ? squareOf(startOf(o, 0)) : []), wide = o.doorX >= o.minX && o.doorX <= o.maxX;
+  const road = plannedOf(here), first = new Set(rooted(o) ? squareOf(startOf(o, 0)) : []), wide = o.doorX >= o.minX && o.doorX <= o.maxX;
   return (x: number, z: number): boolean => { const k = x + ',' + z; return !roundOut(o, 0)(x, z) && !road.has(k) && !first.has(k) && Math.abs(wide ? x - o.doorX : z - o.doorZ) >= 3; };
 };
 /** How high the floor of a work is. */
@@ -358,7 +407,7 @@ function streetland(roomId: string, seed: number, here: TownHere, {taken}: Thing
   }; };
   const height = kept((x, z) => groundAt(roomId, seed, x, z)), sea = seaOf(seed), road = plannedOf(here), {mine} = here.site, own = door && door.x + ',' + door.z;
   // Every outpost keeps the room for its own first piece.
-  const first = new Set(outpostsOf(here).filter(o => o.doorX + ',' + o.doorZ !== own).flatMap(o => squareOf(startOf(o, 0))));
+  const first = new Set((here.outposts ?? []).filter(o => rooted(o) && o.doorX + ',' + o.doorZ !== own).flatMap(o => squareOf(startOf(o, 0))));
   return {height, road: (x, z) => road.get(x + ',' + z)?.y, open: kept((x, z) => {
     const k = x + ',' + z;
     return !first.has(k) && (k === own || !taken.has(k)) && !within(here, x, z) && Math.max(Math.abs(x - mine.x), Math.abs(z - mine.z)) > 3 && open(x, z) && (sea === undefined || height(x, z) >= sea + 1);
@@ -442,13 +491,16 @@ export function rootAt(roomId: string, seed: number, here: TownHere, post?: Outp
   const {near, order} = towns!.outposts!.grows!, wide = streetRules().road.size, reach = near + 24, {site, plan} = here;
   const height = (x: number, z: number) => Math.round(groundAt(roomId, seed, x, z)) + 0;
   if (!order.length) return undefined;
-  if (post) {
+  // A town on land left as it is starts at its hall's door just as an outpost does at its own.
+  const own = post ?? hallOf(here);
+  if (own) {
+    const post = own, near = (own.name === undefined ? 0 : here.natural!.size >> 1) + towns!.outposts!.grows!.near, reach = near + 24;
     // Where its first road is a stair right at the door that starts where the ground is, as it did.
     const door = {x: post.doorX, z: post.doorZ}, level = here.paved?.(door.x, door.z), starts = [startOf(post, level !== undefined && level < Infinity ? level : height(door.x, door.z))];
     // One with a road from before there were pieces goes on from anywhere along that.
     for (const o of [post, ...plotsOf(here, post)]) for (const [i, c] of (o.road ?? []).entries()) if (i % 3 === 0 && !c.stair)
       for (let d = 0; d < 4; d++) starts.push(startAt(c, d, c.top ?? c.y, wide));
-    return {n: post.n, door, starts, box: {x: post.x - reach, z: post.z - reach, wide: 2 * reach + 1, deep: 2 * reach + 1}, near: (x, z) => (x - post.x) ** 2 + (z - post.z) ** 2 <= near ** 2};
+    return {n: post.name === undefined ? post.n : HALL, door, starts, box: {x: post.x - reach, z: post.z - reach, wide: 2 * reach + 1, deep: 2 * reach + 1}, near: (x, z) => (x - post.x) ** 2 + (z - post.z) ** 2 <= near ** 2};
   }
   const tile = wide + 2, starts = plan.gates.map(({out, side}) => {
     // Straight on from the street through it, just outside.
@@ -473,7 +525,10 @@ export function* seekingLot(roomId: string, seed: number, here: TownHere, all: r
   // Nothing stands right beside anybody's door: neither a fence before one there is by now, nor a new door behind a fence.
   const beside = (a: Cell, x: number, z: number) => Math.abs(a.x - x) <= 1 && Math.abs(a.z - z) <= 1, edges = pieces.flatMap(p => edgesOf(rules, p));
   const doors = here.outposts?.filter(o => !isStreet(o.name)).map(o => ({x: o.doorX, z: o.doorZ})) ?? [];
-  const site = yield* atMost(seekStreet<Plot>(rules, ground, roll, root.starts, pieces.filter(p => p.post === root.n), land, root.near, (at, d, y, over, top) => {
+  // It leaves its root's roads somewhere to go on to, as long as there is anywhere.
+  const roads = pieces.filter(p => p.post === root.n), leading = (more: readonly Piece[], taken: (x: number, z: number) => boolean) => leads(rules, ground, root.starts, [...roads, ...more], land, root.near, taken);
+  const onward = leading([], () => false);
+  const site = yield* atMost(seekStreet<Plot>(rules, ground, roll, root.starts, roads, land, root.near, (at, d, y, over, top) => {
     const front = (d + 2) & 3, half = plotOf(front, structure), {step: s, out: [dx, dz]} = lie(half, front, structure), wide = lanesOf(structure, front);
     // At its end, or so many stairs from there.
     for (let n = 0; n <= ground.steps; n++) {
@@ -492,6 +547,9 @@ export function* seekingLot(roomId: string, seed: number, here: TownHere, all: r
       if (clear) return {at: {x, z}, front, half, bed};
     }
     return undefined;
+  }, undefined, (more, {at, half, bed}) => {
+    const own = new Set([...more.flatMap(p => rowsOf(p).flat()), ...bed.cells].map(c => c.x + ',' + c.z));
+    return !onward || leading(more, (x, z) => own.has(x + ',' + z) || x >= at.x - half.x - gap && z >= at.z - half.z - gap && x < at.x + half.x + gap && z < at.z + half.z + gap);
   }), ALL);
   if (!site) return undefined;
   const {at: {x, z}, half, bed} = site.end, stairs = new Set(bed.cells.map(c => c.x + ',' + c.z)), row = {post: root.n};

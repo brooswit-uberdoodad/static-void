@@ -166,7 +166,7 @@ namespace StaticVoid
                 StaticVoidMovementState at;
                 Vector3 feet;
                 if (!events.Sliding(slides[i], out at)) slides.RemoveAt(i);
-                else if ((at.ride == StaticVoidMovementState.GroundSlide ? floor : wall) is MovementSoundTable.Sound sound && Feet(slides[i], at.x, at.z, at.y, out feet))
+                else if (!Conditions.Hushed(session.Conditions, slides[i]) && (at.ride == StaticVoidMovementState.GroundSlide ? floor : wall) is MovementSoundTable.Sound sound && Feet(slides[i], at.x, at.z, at.y, out feet))
                     Loop(slides[i], sound, feet, sound.volume);
             }
             Air(feathers, false);
@@ -182,6 +182,7 @@ namespace StaticVoid
                 StaticVoidMovementState at;
                 Vector3 feet;
                 if (!(fall ? events.Falling(of[i], Time.time, out at) : events.Feathering(of[i], Time.time, out at))) { of.RemoveAt(i); continue; }
+                if (Conditions.Hushed(session.Conditions, of[i])) continue;
                 var sound = fall ? table.For(MovementEvent.Fall, -at.vy) : table.For(MovementEvent.Feather, 0);
                 if (sound != null && Feet(of[i], at.x, at.z, at.y, out feet))
                     Loop(of[i] + (fall ? " fall" : " feather"), sound, feet, fall ? sound.Swell(session.FallRule.Deadly(-at.vy, Health(of[i]))) : sound.volume);
@@ -213,6 +214,7 @@ namespace StaticVoid
 
         void Play(MovementEvent e)
         {
+            if (Conditions.Hushed(session.Conditions, e.who)) return;
             var sound = table.For(e.kind, e.speed);
             Vector3 feet;
             if (sound != null && Feet(e.who, e.x, e.z, e.y, out feet))

@@ -428,10 +428,11 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     const turn = (i / (count - 1) - 0.5) * arc * Math.PI / 180, cos = Math.cos(turn), sin = Math.sin(turn);
     return {x:aim.x*cos + aim.z*sin, y:aim.y, z:aim.z*cos - aim.x*sin};
   });
-  /** A weapon's hit landed on somebody, from there: what is on that weapon does its part, a hit fewer now. */
+  /** A weapon's hit landed on somebody, from there: what is on that weapon does its part, a hit fewer now.
+   * Only what whoever struck put there: another's, who has the weapon by now, is not theirs to use up. */
   function oiled(ctx:Context, by:Actor, item:bigint, key:string, from:Vec, world:World) {
     const row = ctx.db.coat.item.find(item), e = row && usable(row.def);
-    if (!row) return;
+    if (row?.key !== by.key) return;
     if (!e || row.left <= 1) ctx.db.coat.item.delete(item); else ctx.db.coat.item.update({...row, left:row.left - 1});
     if (e) wholly(handsFor(ctx, {key:by.key, faction:by.faction, sparing:by.sparing}, by.roomId, world, e.id, true), e.does, key, from, 'foes');
   }

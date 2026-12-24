@@ -30,6 +30,15 @@ namespace StaticVoid
         /// server's time isn't known: better warned too early than too late.
         public static bool Armed(StaticVoidTrap trap, double now, bool known) => !known || now >= trap.arms;
 
+        /// Whether somebody makes no sound: nothing they do themselves is played
+        /// (steps, falls, gear, uses and swings) while they have 'hushed'. A blow is
+        /// still heard where it lands, by whoever it lands on.
+        public static bool Hushed(StaticVoidCondition[] rows, string who)
+        {
+            if (rows != null) foreach (var row in rows) if (row.@is == "hushed" && row.who == who) return true;
+            return false;
+        }
+
         /// now is the server's time (ServerClock); known is whether it has come.
         /// One whose time is up is left out before the server says so. One the
         /// game's list doesn't know is shown by its id.

@@ -44,7 +44,7 @@ export const CONDITIONS:Readonly<Record<string, Condition>> = {
   unburnt:   {bad:false},                // steady harm does nothing to it
   keen:      {bad:false, left:1},        // its next hit does KEEN more harm
   forceful:  {bad:false},                // its hits have FORCEFUL more Impact
-  hushed:    {bad:false},                // is noticed from no further than HUSHED cells, and makes no sound
+  hushed:    {bad:false},                // an AI notices it from no further than HUSHED cells, and clients play none of its own sounds (Conditions.Hushed)
   surefooted:{bad:false},                // no landing hurts it
   clearheaded:{bad:false},               // no bad condition can take hold of it
   arrowproof:{bad:false, left:2},        // the next 2 shots of foes that would hit it stop dead

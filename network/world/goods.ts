@@ -43,8 +43,9 @@ export interface Recipe {
   /** Of resources: how much of it a town keeps by, beyond what its recipes and jobs take at once (default 0). */
   keep?: number;
 }
-/** A piece a building makes for its shop and nobody there wears. target: how many of it are to lie there for sale. */
-export interface Ware extends Recipe { target: number }
+/** A piece a building makes for its shop and nobody there wears. target: how many of it are to lie there for sale. staple: its shop always
+ * has a place for that many, and says so when it is out of it; the others take turns at what room is left. */
+export interface Ware extends Recipe { target: number; staple?: boolean }
 
 /** How many of each item one set has. The same item in two slots is two of them. */
 export const pieces = (set: Loadout): Count => {

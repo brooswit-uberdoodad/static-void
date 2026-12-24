@@ -45,6 +45,9 @@ static class ConditionsCheck
         Expect("nothing on somebody else", string.Join(",", Conditions.On(rows, "npc:1", looks, 0, true).Select(c => c.id).ToArray()), "");
         Expect("no rows", Conditions.On(null, "player:a", null, 0, true).Count.ToString(), "0");
         Expect("what it does", Conditions.On(rows, "player:a", looks, 10e6, true)[0].text, "half speed");
+        var hushed = new[] { new StaticVoidCondition { who = "npc:1", @is = "hushed", until = 5e6 }, new StaticVoidCondition { who = "player:a", @is = "slowed", until = 5e6 } };
+        Expect("who makes no sound: whoever is hushed, and nobody else", Conditions.Hushed(hushed, "npc:1") + " " + Conditions.Hushed(hushed, "player:a") + " "
+            + Conditions.Hushed(hushed, "npc:11") + " " + Conditions.Hushed(null, "npc:1"), "True False False False");
         if (failures == 0) Console.WriteLine("PASS conditions");
         return failures == 0 ? 0 : 1;
     }

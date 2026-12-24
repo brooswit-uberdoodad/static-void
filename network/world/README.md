@@ -1010,7 +1010,7 @@ A potion, scroll, throwable or device goes in one of four quick slots and is use
 time; an artifact is worn and acts by itself on an event. Both are data: the game's world pack
 lists them in `usables` (`usables.ts` has the words and refuses one it can't do, `missing(entry)`
 says which those are). An entry is one form, how it reaches somebody (`self`, `touch`, `cone`, `bolt`, `lob`,
-`lance`, `nova`, `trap`, `coat`), and a list of parts, what it then does (`harm`, `mend`, `push`, `pull`, `lift`,
+`lance`, `nova`, `trap`, `coat`, `fan`, `spot`, `line`, `aura`), and a list of parts, what it then does (`harm`, `mend`, `push`, `pull`, `lift`,
 `burst`, `has`, `cleanse`, `strip`, `steal`, `hand`, `spread`, `revive`, `other`, `user`, `after`, `fell`, `veil`,
 `zone`, `halo`, `reveal`, `breach`, `when`), one interpreter for all of them (`effects.ts`):
 
@@ -1072,25 +1072,41 @@ An empty or missing list changes nothing in a game: no slots, no rows.
 * **`coat`** is an oil: on the weapon of the kit in use, drawn or put away, until its `hits` are used up (`coat`, by the weapon's own
   id). Each hit of that weapon that lands does the oil's `does` as well, a swing's or a shot's. A miss or a hit on a raised shield uses none;
   a scatter shot uses one for each pellet that lands. It is gone with the weapon when that is dropped or handed on, and refused
-  (`weapon`) with none there. Like everything else it asks for a free off hand, so a drawn bow is put away first.
+  (`weapon`) with none there. A shot or a swing is the weapon's it left (`coated_shot`, written as it leaves and gone with the shot):
+  changing kits, putting the weapon away or having another of the same kind in hand by the time it lands makes no difference, each of
+  two weapons has only what is on itself, and once the weapon is dropped or somebody else's nothing more comes of it. Like everything else it asks for a free off hand, so a drawn bow is put away first.
+* **More than one place.** A `fan` is `count` bolts at once, level over `arc` degrees; with `once` they hit nobody twice between them
+  (`volley`). A `spot` is a ring on the floor where its user aims, up to `range` off, which goes off after `delay` on whoever stands in
+  it then. A `line` lies across the way they look, `length` long or as far as there is room, and does its part to whoever comes onto it,
+  again only once they have left it. An `aura` goes with its user and does its part every `every` seconds. The last three are rows of
+  their own (`field`), so a republish keeps them; a new line or aura of one item takes the place of its user's old one, an aura ends as
+  its user falls, and all of them go when their user leaves. NPCs don't step round rings and lines yet.
 * **Conditions of a fight.** `bleeding` costs 1 for every 8 cells its bearer walks, never for being thrown; `exposed`: no ward or shell
   takes anything for them; `dulled`: their next hit does no harm; `clumsy`: half as long again to wind up and recover, whatever they
   do; `cowed`: they can't hurt whoever did it to them; `charged`: a hit on them does 1 to the nearest of their side within 3 cells;
-  `hushed`: nobody's AI notices them from beyond 7 cells. `dazed`: nobody further off than 4 is there for them, for an AI as
+  `hushed`: nobody's AI notices them from beyond 7 cells, and every client leaves out the sounds they make themselves: steps, slides,
+  falls, gear, uses and the swing itself (`Conditions.Hushed`, from `conditions_in_my_room`), never a blow where it lands. It only
+  leaves out, nothing is played in their place; an artifact's `while` has no row there, so from one it is the AI's part alone. `dazed`: nobody further off than 4 is there for them, for an AI as
   it looks for foes, for a player in what they are sent of a world with towns (`sees` in `index.ts`, as for a veil).
-* **`when` and `if`** ask something of somebody first: `hurt`, `airborne`, `alone`, a condition's name, `{"healthAtMost": 1}`
+* **Conditions that turn or add.** `arrowproof` stops the next 2 shots of foes dead, a shot's own `burst` still going off there;
+  `mirrored` sends the next one back, as its bearer's. `surefooted`: no landing hurts; `clearheaded`: no bad condition takes hold;
+  `unyielding`: health stays at 1 or more; `piercing` and `sweeping`: a weapon's hits go through 1 body more, a swing has 2 more Cleave;
+  `hasty`: two thirds of the time to wind up and recover; `leeching`: every second blow that harms mends 1; `thorny`: a blow from close
+  by costs its striker 1; `farsighted`: its side sees everybody within 10 cells; `primed`: the next scroll has no wind-up. A bad one,
+  `disarmed`, puts away what they hold until it is over; they still have their fists.
+* **`when` and `if`** ask something of somebody first: `hurt`, `airborne`, `alone`, `unaware` (an NPC after nobody), `far` (over 8 cells off), a condition's name, `{"healthAtMost": 1}`
   and so on (`Test` in `usables.ts`). `ends` uses the condition up. An artifact whose `if` isn't so stays ready.
 * **`while`** in place of `on` gives an artifact's wearer good conditions for exactly as long as it is worn, with both
   hands full too. They have no row and no end, so nothing strips them and no client is told of them.
 * **To clients**: `my_charges` (max, seconds and the saved time), `my_use` (the answer to the last
   request, "" when it was taken), `uses_in_my_room` (who uses which kind, with which motion, its cast and
   recovery, `broken` when it was; an artifact that went off has a row of its own with the phase `trigger`),
-  `conditions_in_my_room`, `traps_in_my_room`. Which very item it was and in which slot only its own player is told.
+  `conditions_in_my_room`, `traps_in_my_room`, `fields_in_my_room` (rings, lines and auras; an aura is wherever `who` is). Which very item it was and in which slot only its own player is told.
   The adapter subscribes to each by itself and only for a client that asks (`onCharges` and so on), so
   a server without them costs a client nothing.
 * **In Unity** `StaticVoidRoomSession.SendUse(sequence, slot, itemId, aim)` asks, with the slot and item of
   `StaticVoidQuickBar.Pressed`, and `ChargesChanged`, `UseAnswered`, `UsesChanged`, `ConditionsChanged` and
-  `TrapsChanged` are those five views. The quick bar, `StaticVoidTraps`, `StaticVoidUseSounds` and the characters listen by themselves; a game only sends.
+  `TrapsChanged` are those views; the adapter doesn't subscribe to `fields_in_my_room` yet, so nothing draws a field so far. The quick bar, `StaticVoidTraps`, `StaticVoidUseSounds` and the characters listen by themselves; a game only sends.
 
 `node usables.test.cjs` plays it with two players and an NPC: every refusal, the swap during a cast,
 leaving and coming back, dropping and picking up, a republish, traps, zones, halos, veils, what is worn, and getting up once.
@@ -2619,6 +2635,11 @@ itself has no use for. They are no part of a kit, and of nobody's floor or targe
 - `shelf` is how many pieces of all of them the building has room for (24, at most 64). A list whose
   targets add up to more than that takes turns: each day (UTC) as many kinds as there is room for,
   the same for everybody. What is left from another day stays for sale, and takes up room.
+- `staple: true` marks what a shop is known for. Those take no turns: each has room for its `target`
+  every day, whatever else lies there, and only the rest of the shelf is for the others. A pack
+  whose staples need more room than the shelf has, or have no price, is refused. In a room saved
+  before there were any, what already lies there stays and the staples are made besides, so for a
+  while it may hold more than `shelf`.
 - A building makes one at a time, of the kind it has the smallest part of its target of.
 - They come last: after building, mending, what people wear and what the shelves are to have of
   that. They only take what the town has over and would sell anyhow.
@@ -2948,10 +2969,12 @@ Beside one of a town's shopkeepers or fences a player turns to them with `tradeW
 away) and sees in `trade_lines` what there is to do: a row for each lot, with its price now, how many there are and `why` when
 it can't be done. `tradeIntent({sequence, what, side, n, gold})` takes one up: any whole number of units, for the gold they were
 shown. `stalls.ts` works it out again from the rows as they are; at a worse price nothing happens, at a better one they have
-that. Both sides then change in the same reducer or neither does (`townsfolk.ts` `deal`): should the second fail, it throws.
+that. Both sides change in the same reducer (`townsfolk.ts` `deal`): should the second fail it throws, for the database to
+take back the first. The tests see it throw; that a running database takes it back has not been tried.
 
 - The shop in the hall sells the resources the town can spare, over what it keeps for itself, and buys nothing. Any shop
-  sells the gear on its own shelf over what its building keeps, and its `wares` that are there.
+  sells the gear on its own shelf over what its building keeps, and its `wares` that are there. A staple it is out of has
+  its row too, with why: `being made`, `waits for metal` (all the town has none of to spare), or `none`.
 - A fence buys resources, straight into the town's stores, so has none to sell. Gear they buy and sell again (`trade.ts`),
   until a town's fences have 80 pieces: then they buy no more of it, and still sell.
 - What the town deals in and is out of has a row that says `none`. What the game's towns don't deal in has no row.
@@ -3090,10 +3113,31 @@ grades: {footing: 700, stair: 703, deep: 3, steps: 4}
   goes (`treadOf`, and `TownBlocks.Raised` in the client).
 - **In a saved room** whatever was begun stays where it was laid, and what is begun from then on is built this way.
 
-The town within its walls is still on ground levelled for it. `grades.ts` has the rules, pure. `grades.test.cjs` tries them on made-up land,
+##### A town on land left as it is
+
+A town within its walls is on ground levelled for it. `natural` names seeds on which nothing is:
+
+```js
+natural: {seeds: [77]}
+```
+
+- **No square, no walls, no plan.** The hall is a building out there like any other. It stands as near the middle of what would be the
+  town's square as it needs little footing and has room for a road before its door (`hallFor`, `country.ts`).
+- **All of `order`** but the ring comes along the roads from the hall's door, by the code that grows an outpost and in the same rows of `lot`.
+  Its `start` stands on the first day, roads too, and what doesn't fit anywhere is passed over.
+- **It leaves a way on.** Neither a building nor the way to it may shut the last road in, as long as there is anywhere for one to go (`leads`, `streets.ts`).
+- **Its wall** is still to come: such a town is open on all sides, so no game should list a seed yet.
+- **Only new rooms, and only where the pack says so.** Any seed may be in `natural`, high or low, old or new, and no number means it by itself.
+  What it says goes for a room when somebody hosts it anew or switches it to that seed. The room then has a row of its own (`room_natural`),
+  written with its seed and never after. So a room in use has the ground it had whatever the list says later: levelled without that row, also
+  if its very seed is listed now, and natural with it, also if its seed is listed no more. Leave `grades` and `outposts` in for those.
+- **Rooms from before `room_seed`** find theirs by the old list, so the pack has to give `formerSeeds` along with `natural`. Only one with a
+  landscape profile on all its seeds needs none, as every such room is older than profiles.
+
+`grades.ts` has the rules, pure. `grades.test.cjs` tries them on made-up land,
 `streets.test.cjs` does so with roads, paths and fences. `uneven.test.cjs` grows outposts and halls on hilly worlds, held to one set of rules
 (`fixtures/roots.cjs`): what is under every cell, that every door is walked to and through, and that both are planned by the same code. `towns-uneven.test.cjs`
-plays rooms in which towns pay for it all, use it and mend it, and a saved one.
+plays rooms in which towns pay for it all, use it and mend it, and a saved one. `towns-natural.test.cjs` plays whole towns on land left as it is.
 
 `country.test.cjs` does the same as `uneven.test.cjs` on worlds as they come. `towns-grown.test.cjs` plays two
 rooms in which they grow, knocks a building and its road down and goes on from a saved one. `towns-outposts.test.cjs`
