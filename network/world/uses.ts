@@ -621,22 +621,30 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
    * along with somebody is no place to keep off. */
   function snares(ctx:Context, c:Actor, cells:number):Snare[] {
     if (!entries.size) return [];
-    const at = spot(c), found:(Snare & {by:Side, who:Who})[] = [], lies = (by:Side, who:Who, {x, y, z}:Vec, reach:number, plain = true) => {
-      if ((who === 'foes' || who === 'all') && Math.abs(y - (c.body?.y ?? y)) < FLOOR && Math.hypot(x - at.x, z - at.z) - reach <= (plain ? PLAIN : cells)) found.push({x, y, z, reach, plain, by, who}); };
+    const at = spot(c), b = c.body ?? {y:0, crouch:false}; let world:World | undefined;
+    // On the floor they are on: as high in the world as their feet would be if they stood there, up or down a hill from here, or as
+    // they are on built ground, whatever stands about there. Never their own y as it is: over natural ground that counts from the ground.
+    const level = (l:Vec) => {
+      world ??= h.worldOf(ctx, c.roomId); const feet = h.targetOf(world, c).y;
+      return Math.abs(l.y - world.feet({...b, x:l.x, z:l.z, vy:0, grip:0})) < FLOOR || feet === b.y && Math.abs(l.y - feet) < FLOOR;
+    };
+    // At: the middle of the whole of it, whose floor it is on.
+    const found:(Snare & {by:Side, who:Who, at:Vec})[] = [], lies = (by:Side, who:Who, {x, y, z}:Vec, reach:number, plain = true, mid = {x, y, z}) => {
+      if ((who === 'foes' || who === 'all') && Math.hypot(x - at.x, z - at.z) - reach <= (plain ? PLAIN : cells)) found.push({x, y, z, reach, plain, by, who, at:mid}); };
     if (Number(ctx.db.trap.count())) for (const r of ctx.db.trap.iter()) {
       const f = r.roomId === c.roomId ? usable(r.def)?.form : undefined;
       if (f?.kind === 'trap') lies(r, f.who ?? 'foes', r, f.reach!, false);
     }
     for (const r of fieldsWhere(ctx, r => r.roomId === c.roomId && r.kind !== 'aura')) {
       const who = usable(r.def)?.form.who ?? 'foes', parts = Math.ceil(r.length/0.75);
-      for (let i = 0; i <= parts; i++) { const n = parts ? r.length*(i/parts - 0.5) : 0; lies(r, who, {x:r.x + r.dx*n, y:r.y, z:r.z + r.dz*n}, r.radius); }
+      for (let i = 0; i <= parts; i++) { const n = parts ? r.length*(i/parts - 0.5) : 0; lies(r, who, {x:r.x + r.dx*n, y:r.y, z:r.z + r.dz*n}, r.radius, true, r); }
     }
     if (Number(ctx.db.spark.count())) for (const {id, def} of ctx.db.spark.iter()) {
       const l = ctx.db.left.id.find(id), p = l?.nextAt ? ctx.db.projectile.id.find(id) : undefined, by = ctx.db.shotBy.id.find(id), e = entries.get(def), left = e && zoneOf(e);
       if (l && by && left && p?.roomId === c.roomId) lies({key:by.who, faction:by.faction, sparing:by.sparing}, left.who, p, l.radius);
     }
     const feud = found.length ? h.feudIn(ctx, c.roomId) : undefined;
-    return found.filter(s => reached(s.by, c, s.who, feud!)).map(({x, y, z, reach, plain}) => ({x, y, z, reach, plain}));
+    return found.filter(s => reached(s.by, c, s.who, feud!) && level(s.at)).map(({x, y, z, reach, plain}) => ({x, y, z, reach, plain}));
   }
 
   /** The clock of what lasts: steady harm and mending, conditions and veils that end, and

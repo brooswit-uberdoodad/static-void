@@ -770,7 +770,7 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
   const own=past({x:-5,z:0},{x:8,z:0},'ember'); assert.ok(own.near<0.5&&!own.slowed,'one of its own side is nothing to it')
   // Rings, strips and zones the same: round them where there is a way, unless they are its own side's or its eyes are on a foe.
   const over=(lay,foe={x:8,z:0},side='tide')=>{
-    const [l,off]=lay(side); A.set({x:9,z:9}); B.set({x:-9,z:9}); E.set({x:l.x-5,z:l.z},20); T.set(foe,20); wait(TICK_MICROS); E.set({x:l.x-5,z:l.z},20); let within=0, i=0
+    const [l,off]=lay(side); A.set({x:l.x+9,z:l.z+9}); B.set({x:l.x-9,z:l.z+9}); E.set({x:l.x-5,z:l.z},20); T.set(foe,20); wait(TICK_MICROS); E.set({x:l.x-5,z:l.z},20); let within=0, i=0
     for (; i<240&&E.body().x<l.x+3; i++) { tick(true); T.set(foe,20); const {x,z}=E.body(); if (off(x-l.x,z-l.z)<.4) within++ }
     const there=E.body().x>=l.x+3; clear(); for (const kind of ['trap','condition','field','left']) for (const r of [...db[kind].iter()]) db[kind].id.delete(r.id); return {there,within}
   }
@@ -783,6 +783,16 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
     later(100n*S); const under=over(s=>{ const [l,off]=lay(s), row=db.field.id.find(l.id)??l, name=db.field.id.find(l.id)?'field':'projectile'; db[name].id.update({...row,y:l.y-3}); return [l,off] }); assert.ok(under.there&&under.within,'over the floor of '+what)
     later(100n*S); const led=over(lay,{x:1,z:0}); assert.ok(led.within,'a foe that near: into '+what)
     later(100n*S); const own=over(lay,{x:8,z:0},'ember'); assert.ok(own.there&&own.within,'through its own side\'s: '+what)
+  }
+  // On natural ground what lies there has its height in the world, and a body's own counts from the ground: up a hill (the last one steep) and down in a hollow
+  // it goes round what lies on the floor it is on, and minds nothing over or under that.
+  const feet=(x,z)=>api.inside.sceneOf(timer(clock),'alpha',true).world.feet({x,z,y:0,vy:0,crouch:false}), net=side=>[db.trap.insert({id:0n,roomId:'alpha',def:'tangle_net',key:T.key,faction:side,sparing:false,x:0,y:0,z:0,armsAt:clock,until:clock+100n*S}),(x,z)=>Math.hypot(x,z)-1]
+  for (const [x,z,up,from] of [[-39,31,2.553,1.7],[11,-28,2.461,-1],[-49,-12,-2.061,-.629]]) for (const [what,lay] of [['a trap',net],['a ring',field('spot','sink_ring',0,2)],['a strip',field('line','chalk_line',4,.4)],['a zone',zone]]) {
+    const there=y=>side=>{ const [l,off]=lay(side), name=['trap','field'].find(n=>db[n].id.find(l.id))??'projectile', row={...db[name].id.find(l.id),x,y:feet(x,z)+y,z}; db[name].id.update(row); return [row,off] }
+    A.set({x:x+9,z:z+9}); assert.deepEqual([feet(x,z),feet(x-5,z)].map(n=>+n.toFixed(1)),[up,from].map(n=>+n.toFixed(1)),'the lie of the land'); assert.equal(E.body().y,0)
+    const near=y=>{ later(100n*S); return over(there(y),{x:x+8,z}) }
+    assert.deepEqual(near(0),{there:true,within:0},'round '+what+' on its own floor at '+up)
+    for (const y of [-up,3,-3]) { const r=near(y); assert.ok(r.there&&r.within,'nothing to it: '+what+' '+y+' off its floor at '+up+': '+JSON.stringify(r)) }
   }
   for (const i of [...db.item.iter()].filter(i=>i.owner===A.owner)) api.dropItem(tabs.A,{itemId:i.id})
   later(100n*S); B.set({x:-9,z:9}); T.set({x:9,z:-9}); E.set({x:-8,z:2},6); const mine=itemAt(E.key,'quick:0').id, had=E.charges(mine)
