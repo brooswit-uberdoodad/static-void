@@ -60,6 +60,18 @@ const moved={...db.npcBody.key.find(old.key)};
 w.until('displaced worker makes progress on another job',12,()=>{const at=db.npcBody.key.find(old.key);return Math.hypot(at.x-moved.x,at.z-moved.z)>.5},()=>{w.books();unique()});
 console.log('PASS closer worker takes capped repair in '+elapsed+'s versus distant lower bound '+minimum+'s, one debit, carries unchanged, displaced worker moves toward '+now(old).job)
 
+// On a building that is still going up, a nearer worker takes the block that nobody has spoken for, though the claimed one
+// is right beside it; with no such block left it takes over the claimed one, as in a repair.
+for(const open of [true,false]){
+ const cubes=[a,b].map(p=>cube(p.x,p.y,p.z)), whole=towns.blocks[700].hits.toString(36);
+ w.lose(()=>{freeze();work(hall,cubes,'0'+(open?'0':whole));db.townWork.key.update({...row(hall),finished:false})
+  assign(old,pa,ea,0);place(near,nearAt);db.folk.key.update({...now(near),nextAt:w.clock})});
+ const held=now(old).at;w.books();
+ if(open)w.until('the nearer worker takes the free block',15,()=>now(near).at.startsWith(key(hall,1)+'@'),()=>{w.books();unique();assert.equal(now(old).at,held,'whoever had spoken for one keeps it')})
+ else w.until('with none free it takes over the claimed one',15,()=>now(near).at.startsWith(key(hall,0)+'@')&&now(old).at!==held,()=>{w.books();unique()});
+}
+console.log('PASS on a building going up, a free block comes before one somebody is on their way to')
+
 // Two actual route owners on a high floor. The third worker is closer in
 // plan view, but the platform has no stairs or ladders, hence no route.
 const up=base+8, highA={x:mid.x-3,z:mid.z,y:up},highB={x:mid.x+3,z:mid.z,y:up},highEA={...highA,z:highA.z-1},highEB={...highB,z:highB.z-1};
