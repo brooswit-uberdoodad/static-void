@@ -117,7 +117,10 @@ const ring={kind:'artifact',slots:['ringLeft','ringRight']}, glad=[{do:'has',is:
   {id:'ember_ring',...ring,on:'usedScroll',cooldown:5,does:[{do:'has',is:'primed',seconds:20}]}]
 list.push(...answers)
 // How somebody moves, from what they wear (8g).
-const worn=[{id:'drift_ring',...ring,while:[{do:'has',is:'feathered'}]},{id:'turn_ring',...ring,while:[{do:'has',is:'nimble'}]},{id:'sore_ring',...ring,if:'hurt',while:[{do:'has',is:'swift'}]}]
+const worn=[{id:'drift_ring',...ring,while:[{do:'has',is:'feathered'}]},{id:'turn_ring',...ring,while:[{do:'has',is:'nimble'}]},{id:'sore_ring',...ring,if:'hurt',while:[{do:'has',is:'swift'}]},
+  // What its wearer's own movement sets off, or what asks how they stand.
+  {id:'on_juked',...ring,on:'juked',cooldown:5,does:glad},{id:'air_ring',...ring,on:'airJump',cooldown:12,does:[{do:'lift',n:7.5}]},{id:'still_ring',...ring,on:'still',seconds:3,cooldown:5,does:glad},{id:'horn_ring',...ring,on:'hit',if:'sprinted',cooldown:5,does:glad},
+  {id:'duel_ring',...ring,if:'duel',while:[{do:'has',is:'hasty'}]},{id:'guard_ring',...ring,if:'blocking',while:[{do:'has',is:'steadfast'}]},{id:'reach_ring',...ring,while:[{do:'reach',by:1}]},{id:'oath_ring',...ring,on:'friendFalling',radius:4,cooldown:300,does:[{do:'takeFor'}]}]
 list.push(...worn)
 let fixture=fs.readFileSync(path.join(world,'fixtures/block-rules.ts'),'utf8')
 const edit=(from,to)=>{ assert.ok(fixture.includes(from),from); fixture=fixture.replace(from,to) }
@@ -909,6 +912,7 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
       const strikes=()=>{ api.inside.perform(now(),actor(E),{act:'swing',press:true,ax:-1000,az:0},scene()); wait(S) }
       strikes(); assert.equal(A.health(),20); does('blocks',()=>{}); settle(); E.set(at(1.2)); api.setGuard(tabs.A,{blocking:false,ax:0,az:0}); strikes(); assert.ok(A.health()<20); not('is only hit',()=>{})
       const more=give('on_struck','ringRight'); settle(); A.move(had[0],'pack:7'); E.set(at(1.2)); api.setGuard(tabs.A,{blocking:true,ax:1000000,az:0}); strikes(); assert.equal(A.health(),20); not('isn\'t struck by what it blocks',()=>{}); assert.ok(more)
+      db.item.id.delete(more); { const it=give('guard_ring','ringRight'), firm=up=>{ api.setGuard(tabs.A,{blocking:up,ax:up?1000000:0,az:0}); return api.inside.use.has(now(),A.key,'steadfast') }; settle(); assert.deepEqual([firm(false),firm(true),firm(false)],[false,true,false],'only behind its shield'); api.setGuard(tabs.A,{blocking:true,ax:1000000,az:0}); db.item.id.delete(it); assert.equal(api.inside.use.has(now(),A.key,'steadfast'),false); firm(false) }
       api.setDrawn(tabs.A,{drawn:false}); wait(S); side(E,'ember') }
 
     // The nearest one only, and only one it would do something for.
@@ -930,7 +934,7 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
   const now=()=>timer(clock), actor=c=>api.inside.characterOf(now(),c.key), scene=()=>api.inside.sceneOf(now(),'alpha')
   const far=[{x:-9,z:9},{x:9,z:-9},{x:-9,z:-9},{x:9,z:9}], open={x:-4,z:-4}, near=(a,b,why)=>assert.ok(Math.abs(a-b)<.011,why+': '+a+' for '+b)
   const {equipment:held}=E.body()
-  const hit=(c,by,n=1)=>api.inside.hitCharacter(now(),actor(c),n,scene().land,{who:by.key,impact:0,cause:'swing',weapon:'pike',from:{x:0,z:2}})
+  const hit=(c,by,n=1,how={})=>api.inside.hitCharacter(now(),actor(c),n,scene().land,{who:by.key,impact:0,cause:'swing',weapon:'pike',from:{x:0,z:2},...how})
   api.setBlocking(tabs.A,{blocking:false})
   for (const [name,c] of [['a player',A],['an NPC',E]]) {
     const ail=(is,seconds=60)=>{ if (!Number(db.effectClock.count())) db.effectClock.insert({scheduledId:0n,scheduledAt:0n}); db.condition.insert({id:c.key+' '+is,key:c.key,is,by:'',until:clock+BigInt(seconds)*S,left:0,nextAt:clock+99n*S,resting:false}) }
@@ -1001,6 +1005,31 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
     on=put('drift_ring'); later(10n*S); c.set(open); assert.ok(jump(HOLD)[1]>air*1.25,name+' drifts'); assert.deepEqual([told(tabs.A),told(tabs.B)],[c===A?[['feathered',0n,0]]:[],[]]); assert.equal(Number(db.wornWays.count()),c===A?1:0)
     off(); on=put('turn_ring'); later(10n*S); c.set(open); assert.equal(jump(HOLD)[1],air,'off it doesn\'t'); assert.deepEqual(told(tabs.A),c===A?[['nimble',0n,0]]:[])
     off(); step(0,0,0); assert.deepEqual([told(tabs.A),Number(db.wornWays.count())],[[],0]); settle()
+
+    // What its own movement sets off, a player's and an NPC's alike.
+    { const ready=def=>{ off(); settle(); on=put(def); later(100n*S); c.set(open) }, glows=()=>conditions(c).includes('forceful'), run=(n,mx,mz,act=SPRINT)=>go(n,mx,mz,act)
+      // Off to the side at a sprint, and neither a bend, nor a turn round, nor on foot.
+      ready('on_juked'); for (const [act,mx,mz] of [[SPRINT,700,700],[SPRINT,0,-1000],[0,1000,0]]) { c.set(open); run(8,0,1000,act); run(1,mx,mz,act); assert.equal(glows(),false,name+' no dodge: '+[act,mx,mz]) } c.set(open); run(8,0,1000); run(1,-1000,0); assert.equal(glows(),true,name+' dodges')
+      // Once more in the air, where there is nothing to jump off; not from the ground, and not again at once.
+      const twice=(again=-1)=>{ c.set(open); step(0,0,JUMP); let top=0; for (let i=0; i<60&&c.body().vy; i++) { step(0,0,i===6||i===again?JUMP:0); top=Math.max(top,c.body().y) } assert.equal(c.body().y,0); return top }
+      settle(); const once=twice(); near(once,height,'a press in the air is nothing'); ready('air_ring'); assert.ok(twice(14)>once*1.5,name+' jumps again'); near(twice(),once,'not again so soon'); later(20n*S); assert.ok(twice()>once*1.5)
+      // In one place for so long, by the clock: a step, or a blow, and it begins again; and again and again for as long as it stands there.
+      ready('still_ring'); step(0,1000,0); wait(2n*S); assert.equal(glows(),false); step(0,1000,0); wait(2n*S); assert.equal(glows(),false,name+' moved'); hit(c,T); rest(c); wait(2n*S); assert.equal(glows(),false,name+' was hurt'); wait(1_300_000n); assert.equal(glows(),true,name+' stood still')
+      wait(3n*S); assert.equal(glows(),false,'it rests'); wait(2_200_000n); assert.equal(glows(),true,'and goes on'); off(); wait(3n*S); assert.equal(Number(db.effectClock.count()),0,'nothing goes on without it')
+      // A sprint of six cells, broken off for a moment only, and then a hit before long.
+      ready('horn_ring'); const lap=(n,act)=>{ c.set(open); for (let i=0; i<n; i++) run(8,0,i%2?-1000:1000,act) }, hits=()=>{ T.set({x:open.x+3,z:open.z}); hit(T,c); return glows() }
+      assert.equal(hits(),false); lap(5,0); assert.equal(hits(),false,name+' only walked'); lap(1,SPRINT); wait(S/2n); lap(1,SPRINT); assert.equal(hits(),false,'two short ones'); lap(5,SPRINT); wait(3n*S); assert.equal(hits(),false,'too late'); lap(5,SPRINT); assert.equal(hits(),true,name+' sprinted'); off(); assert.ok([...db.runUp.iter()].every(r=>[A,E].some(o=>o.key===r.key)),'kept only for who wore it')
+      const side=(c,faction)=>{ db.allegiance.key.delete(c.key); if (faction) db.allegiance.insert({key:c.key,roomId:'alpha',faction}) }, was=[A,B].map(o=>[o,db.allegiance.key.find(o.key)?.faction]), by=(o,d)=>o.set({x:open.x+d,z:open.z}), hasty=()=>api.inside.use.has(now(),c.key,'hasty')
+      side(A,'ember'); side(B,'tide')
+      // Exactly one foe near.
+      ready('duel_ring'); by(B,20); by(T,20); assert.equal(hasty(),false,'nobody'); by(T,5); assert.equal(hasty(),true,name+' and one foe'); by(B,4); assert.equal(hasty(),false,'two'); by(B,20); side(B,'ember'); by(B,4); assert.equal(hasty(),true,'a friend is none'); by(T,7); assert.equal(hasty(),false,'too far off')
+      // What would have a friend near it down is its own hit instead: once, with the health for it, and only a blow of somebody's.
+      const falls=(d,own,n=5,how)=>{ c.set(open,own); by(B,d); B.set({x:open.x+d,z:open.z},3); by(T,20); hit(B,T,n,how); return [B.health(),c.health()] }
+      ready('oath_ring'); assert.deepEqual([falls(6,20),falls(3,5),falls(3,20,2)],[[0,20],[0,5],[1,20]],name+' has no part in it'); assert.deepEqual(falls(3,20,5,{cause:'fall',who:''}),[0,20],'their own fall is theirs'); assert.deepEqual(falls(3,20),[3,15],name+' takes it'); assert.deepEqual(falls(3,20),[0,20],'once'); side(B,'tide'); later(400n*S); assert.deepEqual(falls(3,20),[0,20],'not for a foe'); for (const [o,f] of was) side(o,f); c.set(open); B.set({x:-9,z:9})
+      // Twice as far off for its hands, and its wearer's client is told so.
+      const far=d=>{ c.set(open); const it=spare('throwing_knife'); db.item.id.update({...db.item.id.find(it),x:open.x+d,z:open.z}); if (c===A) try { api.pickUp(tabs.A,{itemId:it}) } catch {} else api.inside.perform(now(),actor(c),{act:'take',item:it},scene()); const got=db.item.id.find(it).owner===c.owner; db.item.id.delete(it); return got }
+      settle(); assert.deepEqual([far(1.4),far(2.8)],[true,false]); ready('reach_ring'); step(0,0,0); assert.deepEqual(told(tabs.A),c===A?[['reach',0n,100]]:[]); assert.deepEqual([far(2.8),far(3.2)],[true,false],name+' reaches further')
+      off(); step(0,0,0); settle(); assert.deepEqual(told(tabs.A),[]) }
   }
   // Told so before its wearer's first input, too: nobody moves in all of this, so only what they wear and the clock can say it.
   {
@@ -1014,7 +1043,7 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
     const pack=()=>[...Array(8).keys()].map(i=>'pack:'+i).find(s=>!itemAt(A.owner,s))
     A.move(turn,pack()); is('one put away','feathered')
     // Away and back, and a session that takes over from another.
-    api.leave(tabs.A); assert.equal(Number(db.wornWays.count()),0); wait(S); api.joinRoom(tabs.A,{roomId:'alpha',intent:'join'}); is('back','feathered')
+    api.leave(tabs.A); assert.deepEqual([db.wornWays,db.runUp,db.stood].map(t=>[...t.iter()].filter(r=>r.key===A.key).length),[0,0,0]); wait(S); api.joinRoom(tabs.A,{roomId:'alpha',intent:'join'}); is('back','feathered')
     api.joinRoom(tabs.A,{roomId:'alpha',intent:'resume'}); is('taken over','feathered')
     // Another in its place is another's ten seconds; then dropped.
     A.move(turn,'ringLeft'); is('swapped'); wait(10n*S+100_000n); is('and worn long enough','nimble'); api.dropItem(tabs.A,{itemId:turn}); is('dropped')
@@ -1420,6 +1449,11 @@ const near01=(a,b,by)=>Math.abs(a-b)<=by
   for (const is of ['surefooted','clearheaded','piercing','sweeping','hasty','thorny']) { const e=one('root_band'); e.while[0].is=is; assert.equal(checkUsables([e],armour).size,1,is) }
   for (const p of [{do:'steal'},{do:'hand'},{do:'lift',n:4},{do:'spread',radius:3},{do:'pull',n:2},{do:'after',seconds:1,then:[harm]},{do:'fell',seconds:9,then:[harm]},...['slowed','bleeding','exposed','dulled','clumsy','dazed','cowed','charged'].map(is=>({do:'has',is,seconds:2}))]) bad('kind_dart',e=>{e.does.push(p)},/not for friends/)
   { const e=one('kind_dart'); e.does.push({do:'has',is:'hushed',seconds:2}); assert.equal(checkUsables([e],armour).size,1) }
+  // What its wearer's own movement sets off, how they stand, and what goes with only one of these.
+  for (const [id,change,why] of [['still_ring',e=>{delete e.seconds},/seconds, 1 to 60/],['still_ring',e=>{e.seconds=61},/seconds, 1 to 60/],['on_juked',e=>{e.seconds=3},/goes with on still/],['oath_ring',e=>{e.radius=17},/radius, 1 to 16/],['on_juked',e=>{e.radius=3},/goes with on friendFalling/],
+    ['on_juked',e=>{e.does=[{do:'takeFor'}]},/takeFor goes with/],['oath_ring',e=>{e.does=glad},/needs one takeFor/],['oath_ring',e=>{e.does=[{do:'other',then:[{do:'takeFor'}]}]},/takeFor goes with/],['on_juked',e=>{e.does=[{do:'other',then:glad}]},/no other one on juked/],
+    ['on_hit',e=>{e.if={other:'sprinted'}},/sprinted is what/],['on_hit',e=>{e.does=[{do:'when',if:'sprinted',then:glad}]},/sprinted is what/],['reach_ring',e=>{e.while[0].by=3},/while must list/],['reach_ring',e=>{e.while[0].is='swift'},/while must list|mustn't|not/],['on_hit',e=>{e.does=[{do:'reach',by:1}]},/reach goes in while|by/]]) bad(id,change,why)
+  for (const e of worn) assert.deepEqual(missing(e),[],e.id)
   // What an artifact answers, and what only one does.
   for (const [id,change,why] of [['on_hit',e=>{e.on='sneezed'},/sneezed|on /],['on_low',e=>{e.does=[{do:'other',then:[harm]}]},/no other one on low/],['on_drank',e=>{e.if={other:'hurt'}},/no other one on drank/],['on_hit',e=>{e.cause='shot'},/cause is/],['edge_ring',e=>{e.cause='kick'},/cause is/],
     ['on_hit',e=>{e.does=[{do:'absorb'}]},/absorb goes with/],['glass_ring',e=>{e.does=[round({do:'absorb'},'foes')]},/absorb goes with/],['on_hit',e=>{e.does=[{do:'linger',seconds:3}]},/linger goes with/],['candle_ring',e=>{e.does[0].seconds=11},/linger goes with/],['candle_ring',e=>{e.does.push({do:'revive',n:2,down:1})},/one revive or one linger/],['candle_ring',e=>{e.does=glad},/one revive or one linger/],

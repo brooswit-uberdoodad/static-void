@@ -1350,5 +1350,24 @@
    "foe string()",
    "foeTill u64()"
   ]
+ },
+ "stood": {
+  "options": "{name:\"stood\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "x f64()",
+   "y f64()",
+   "z f64()",
+   "at u64()"
+  ]
+ },
+ "run_up": {
+  "options": "{name:\"run_up\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "cells f64()",
+   "at u64()",
+   "way i32()"
+  ]
  }
 }

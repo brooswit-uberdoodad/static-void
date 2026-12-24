@@ -1178,15 +1178,21 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   hands full too. They have no row and no end, so nothing strips them, and no client is told of them but the wearer's own of those of moving,
   with an `until` of 0 (`worn_ways`, `conditions_in_my_room`), which no list of conditions shows.
   `recharge` there has a charge of one kind of item (`what`) back sooner by a part of its time (`by`, at most half for all it wears).
+  `reach` there picks things up from further off by a part (`by`, 0.1 to 2) of `reachCells`; its wearer's client is told so as `reach` in `conditions_in_my_room`, with `left` the percent.
+  An `if` of `blocking` is a shield held up, and of `duel` exactly one living foe within six cells.
 * **What an artifact answers** (`on`): `struck` by somebody (not a fall, a burn or itself) or having `blocked` a strike with a shield,
   either narrowed by `cause` to a `strike` or a `shot`; a `hit` of its weapon that got there, a `shotHit`, a `thrownHit`, a `bashed`
   or a `felled`; `low`, down to 1; `afflicted` by a bad condition; `gaveHealth` to somebody else; `drank` or `usedScroll`, once that went off;
-  a `landing` that hurts; `falling`. What an artifact does sets off no other, and no shield takes a shot, so `blocked` by one is refused.
+  a `landing` that hurts; `falling`. Its wearer's own movement: `juked`, a turn of 60 to 120 degrees at a sprint on the ground; `airJump`, a fresh press
+  of Space in the air with nothing to jump off, which their client foresees nothing of; `still`, once they have stood in one place for `seconds` by the clock, which a step or a
+  blow begins again (`stood`), and again whenever its cooldown is over. An `if` of `sprinted` is six cells at a sprint in one go, at most two seconds ago (`run_up`). What an artifact does sets off no other, and no shield takes a shot, so `blocked` by one is refused.
 * **What only an artifact does.** `absorb` takes the whole of the hit or the landing it answers: after wards and shells, no harm, and nobody is
   thrown. `linger`, on `falling`, keeps its wearer at 1 health for `seconds`, past hurting and mending (`lingering`, a condition nothing
   else gives or ends); then they go down by whoever struck that blow, unless a hit of their own hurt somebody first. `refund` has charges back:
   `seconds` of the wait of the very item that was thrown (`this`), if whoever threw it still has it in the slot it was thrown from as it
   lands, and of no other like it, or `charges` for all in the quick slots (`quick`), never more than are missing.
+  `takeFor`, on `friendFalling`, takes the hit that would have a friend within `radius` cells down: the friend isn't hurt at all, and the nearest wearer with more
+  health than the hit costs loses that much, past their armor. Only somebody's blow, as for `struck`.
   `most` on a `burst` keeps it to the nearest few it would do something for, and `who` `others` is friends without the user.
 * **To clients**: `my_charges` (max, seconds and the saved time), `my_use` (the answer to the last
   request, "" when it was taken), `uses_in_my_room` (who uses which kind, with which motion, its cast and
