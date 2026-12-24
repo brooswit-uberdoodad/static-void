@@ -659,8 +659,11 @@ namespace StaticVoid
         /// in the air. A crouched walker never sprints (none is in the air), and one with its hands
         /// on a wall or a ledge climbs at its usual speed.
         public const int Sprint = 8;
+        /// The part of the walking speed the condition 'slowed' leaves anybody
+        /// (effects.ts SLOWED).
+        public const double Slowed = .5;
         /// What a walker is asked to do in a tick while its hands are busy loading
-        /// what it shoots with (walk.ts laden): the same way, at this part of the
+        /// what it shoots with, or something slows it (walk.ts laden): the same way, at this part of the
         /// walking speed, and never a sprint.
         public static void Laden(ref int mx, ref int mz, ref int act, double part)
         {

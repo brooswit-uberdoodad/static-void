@@ -1274,8 +1274,9 @@ partial class Dispatch
         // The server's side: whether it is loading as the tick arrives.
         bool busy = false;
         const double part = .4;
+        double mired = 0; // the part it walks at under 'slowed'
         Action<int,int,int> does = (mx, mz, act) => {
-            if (busy) StaticVoidWalk.Laden(ref mx, ref mz, ref act, part);
+            if (busy || mired > 0) StaticVoidWalk.Laden(ref mx, ref mz, ref act, !busy ? mired : mired > 0 ? Math.Min(part, mired) : part);
             body = StaticVoidBodies.Run(body, mx, mz, act, 6 * StaticVoidWalk.TickSeconds, null, (at, bits, step, gx, gz) => {
                 StaticVoidWalk.Move(ref at.x, ref at.z, ref at.y, ref at.vy, ref at.crouch, ref at.grip, ref at.wallran, ref at.kick, ref at.ride, ref at.feathered, mx, mz, bits, (x, z) => x == -3, (x, z) => null, true, step, null, null, 0);
                 return at;
@@ -1357,6 +1358,25 @@ partial class Dispatch
         session.ApplyLoading(new StaticVoidLoadingFrame { rows = new StaticVoidLoading[0] });
         run(" nor is what is put away",3,false);
         tell(false, false);
+        // Slowed (effects.ts SLOWED): half from the server's row to the end of it, never a
+        // sprint, and the least of the two with something to load.
+        Time.time += 1;
+        Action<string,double> mire = (who, until) => session.ApplyConditions(new StaticVoidConditionsFrame { roomId = session.roomId,
+            rows = who == null ? new StaticVoidCondition[0] : new[] { new StaticVoidCondition { who = who, @is = "slowed", until = until } } });
+        begin();
+        mire("npc:one", 9e6); run(" somebody else slowed changes nothing",2,false);
+        from = Field("z");
+        mire("player:"+session.Identity, 9e6); mired = StaticVoidWalk.Slowed; run(" slowed it walks slower",4,false);
+        Check(uri+" at half its speed", Math.Abs(Field("z") - from - 2 * StaticVoidWalk.Step) < 4 / 4096.0 * 2, "z="+(Field("z")-from));
+        Input.held.Add(KeyCode.LeftShift); run(" slowed it never sprints",3,true); Input.held.Clear();
+        press(); busy = true; run(" and loading is slower yet",3,false);
+        tell(false, false); Time.time += 1; busy = false; run(" slowed still",2,false);
+        // The clock an answer brings ends it where the row comes late; its going does without one.
+        session.ApplyUseAnswer(new StaticVoidUseAnswer { roomId = session.roomId, now = 8e6, answer = "" });
+        run(" a second before its end",2,false);
+        Time.realtimeSinceStartupAsDouble += 1.5; mired = 0; run(" past its end at full speed",3,false);
+        mire("player:"+session.Identity, 19e6); mired = StaticVoidWalk.Slowed; run(" slowed again",2,false);
+        mire(null, 0); mired = 0; run(" and over when its row goes",2,false);
         session.world = world;
         session.ApplyMotion(Row(session,0,0,0));
         Call("Follow");

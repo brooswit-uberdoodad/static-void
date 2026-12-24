@@ -998,7 +998,8 @@ time; an artifact is worn and acts by itself on an event. Both are data: the gam
 lists them in `usables` (`usables.ts` has the words and refuses one it can't do, `missing(entry)`
 says which those are). An entry is one form, how it reaches somebody (`self`, `bolt`, `lob`, `lance`,
 `nova`, `trap`), and a list of parts, what it then does (`harm`, `mend`, `push`, `burst`, `has`,
-`cleanse`, `strip`, `revive`, `other`), one interpreter for all of them (`effects.ts`):
+`cleanse`, `strip`, `revive`, `other`, `veil`, `zone`, `halo`, `reveal`, `breach`, `when`), one interpreter
+for all of them (`effects.ts`):
 
 ```json
 {"id": "healing_draught", "kind": "potion", "charges": 4, "every": 10, "cast": 0.8, "recover": 0.3,
@@ -1010,12 +1011,23 @@ An empty or missing list changes nothing in a game: no slots, no rows.
 * **Who.** Any Character, through the one `perform` (`{act: 'use', ...}` in `character.ts`): a player's
   client asks with `useIntent`, a camp's NPC with something in its quick slots by its own `ai` word.
   The checks are the same (`uses.ts`). Townsfolk don't ask yet.
+* **Whom it helps.** What is for `friends` reaches allies, the user where it is a burst or a nova,
+  and any player in the room who isn't a foe of the user (`maySupport` in `character.ts`: a faction at
+  war, a grudge or a town's anger makes one). A foe gets nothing of it, nor does an NPC that is no
+  ally. Nothing for `friends` may hurt (`harm`, `push`, `burning` and `poisoned` are refused there).
+  An NPC still picks only allies to help.
+* **Whom an inner part is for.** A `burst`, a `zone` or a `when` may name them (`who`). One that doesn't is for whom the
+  part round it is for, all the way out to the form (`within` in `effects.ts`), and that is what the rule on friends
+  goes by too. A potion's or an artifact's own area is for foes, and so is what an artifact does round the `other` one,
+  unless it says. A halo is always for friends.
 * **A free off hand** (`hands` in `items.ts`, `offhandFree`), as the character stands: a two-handed
   weapon that is put away leaves it free, the same one drawn doesn't, nor does anything in the off
   hand of a drawn kit. Artifacts don't need one. A refusal costs nothing.
 * **One very item.** `useIntent` names the item (`item`) as well as the slot. Another one there,
   of the same kind too, is answered `changed`. One that is moved, swapped or dropped before
   the cast is over breaks the use: no charge of either is spent, and the other is neither used nor shown.
+* **When a charge is spent.** As the cast ends and it goes off, whomever it then reaches: a bolt for
+  friends that finds nobody to help costs one like a knife that misses.
 * **Charges** are one saved time for each item, `usable_charge.full`, when all of them are back;
   they come back one after another. It goes with the item wherever that goes, so leaving, coming back,
   another slot, another owner and a republish change nothing. An item is never used up itself.
@@ -1025,6 +1037,18 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   `hitCharacter`, so guards, allegiance and deaths are those of any other hit. Conditions (`condition`,
   the list in `effects.ts`) are one of a name on a body, the longest and strongest of two, saved.
   Traps (`trap`) belong to who laid them, are set off by a foe, and are at most 6 of one layer and 48 in a room.
+  One that `keeps` stays when it is stepped on and gives whoever comes only conditions, anew once less than half of one is left.
+* **What lies there.** A `zone` does its `then` to everybody in it every so often, a `halo` takes harm meant for
+  friends, a `reveal` shows its user's side who is near. They are the rows a caster's shots leave (`left`, `ward`,
+  `omen`), so they are drawn, ended and cleared like those, and a second of one look from the same hands ends the
+  first. A `veil` hides its wearer from foes until it strikes. A `breach` does to a town's blocks what a siege
+  shot does, by the same rules, and nothing else touches them.
+* **`slowed`** walks at half speed with no sprint, players and NPCs alike (`stride`, the least of that and
+  loading), and a player's own client foresees it (`StaticVoidRoomSession.LadenPart`).
+* **`when` and `if`** ask something of somebody first: `hurt`, `airborne`, `alone`, a condition's name, `{"healthAtMost": 1}`
+  and so on (`Test` in `usables.ts`). `ends` uses the condition up. An artifact whose `if` isn't so stays ready.
+* **`while`** in place of `on` gives an artifact's wearer good conditions for exactly as long as it is worn, with both
+  hands full too. They have no row and no end, so nothing strips them and no client is told of them.
 * **To clients**: `my_charges` (max, seconds and the saved time), `my_use` (the answer to the last
   request, "" when it was taken), `uses_in_my_room` (who uses which kind, with which motion, its cast and
   recovery, `broken` when it was; an artifact that went off has a row of its own with the phase `trigger`),
@@ -1036,7 +1060,7 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   `TrapsChanged` are those five views. The quick bar, `StaticVoidTraps`, `StaticVoidUseSounds` and the characters listen by themselves; a game only sends.
 
 `node usables.test.cjs` plays it with two players and an NPC: every refusal, the swap during a cast,
-leaving and coming back, dropping and picking up, a republish, traps, and getting up once.
+leaving and coming back, dropping and picking up, a republish, traps, zones, halos, veils, what is worn, and getting up once.
 `node towns-cooldowns.test.cjs` takes a half used potion and an artifact at rest through a town: sold to the fence,
 bought back by somebody else, over a republish, fallen with an NPC and fetched by the custodian. Only time fills them.
 `NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/test-usables-bridge.mjs OVERLAY` drives the emitted adapter.
@@ -2213,8 +2237,9 @@ whole number of health, for the game's `projectile` hook). That is a shot like a
 other, released with the same `shoot` intent by any character who holds such a
 thing, a player too, but it hurts nobody: it gives that much health back to the
 first friend it reaches who is hurt, up to what they came with, and passes by
-everybody else. A friend is somebody of the shooter's own faction, so a player who
-has none mends nobody. Healers are trained and paid for like soldiers, with a
+everybody else. A friend is somebody of the shooter's own faction, or any player who
+isn't a foe of theirs (`maySupport` in `character.ts`); a player without a faction
+mends other players and no NPC. A town's healer goes to its own people only. Healers are trained and paid for like soldiers, with a
 `share` and a place in the raid's cost, from the building named in `at`, and fight
 nobody. Anywhere inside the town they walk to whoever is hurt, each to somebody else
 where there are several; with nobody hurt they wait in the ground-floor room of that
@@ -2278,7 +2303,7 @@ one place each, paid for and learnt where the unit says.
 friend it mends then has a ward left on the floor by them for `seconds` (0.25 to 30);
 one that finds nobody hurt leaves none. The ward takes what would hurt its sender or a
 friend of theirs within `radius` cells of it (up to 6) with no wall between, whoever or
-whatever it is from, until it has taken `takes` in all, and is over then. Where several
+whatever it is from (but the sender's own blow at a player who is no ally), until it has taken `takes` in all, and is over then. Where several
 reach somebody, the oldest is used first. A blow it takes the whole of is `blocked`,
 as by a raised shield: no harm and no reaction. Of a bigger one the rest goes
 through. It moves with nobody, shelters none of the other side and does not protect the
@@ -2533,8 +2558,40 @@ began with less comes by the rest at home, but gives up nothing they picked up t
 worth no more (`worth`, the measure for gear off the ground); a new job is learnt with its own set. A piece is one row of `item` from the
 day it is made, and only its owner changes: `stock:TOWN`, `aside:KEY` for whoever is on
 the way to a job, or `fence:TOWN`. `steps.ts` says who may go from one job to another
-(`from`, `least`, `cooldown`, `master`). **Nobody makes gear yet**: packs may have recipes and
-they are checked, and pieces that are there are used.
+(`from`, `least`, `cooldown`, `master`).
+
+Workers make it (`making.ts` has the rules, `townsfolk.ts` who does it):
+
+- One of them goes to a place of the recipe's `station` kinds in that building, pays the
+  whole price from the stores with the first stroke there, and is at it for its `seconds`.
+  `craft` has a row for each place somebody is at, or began at and left.
+- First comes what a building has less of than its own places need, and what is wanting for
+  that and made here too (fiber into cloth), that before single pieces. They go for the fiber or
+  gems of the first of those before the town is all built. Then the usual work, and then what is made for
+  the shelf, and any cloth, up to their targets. Half of the workers at most make things.
+- Whoever stops half way, dies or is called away, leaves it as far as it was. The next goes on with it,
+  for the one price, also after a new version or once a ruined building is in use again.
+  Only if the place itself is gone does the town have its price back.
+- A finished piece goes on the shelf of a building that has too few of it, else on this one's.
+  Somebody who came with less goes in for it, also a guard on their rounds.
+- A town starts with none of it. With no cloth and no gems it makes its own as the workers bring in
+  fiber and dig; a job whose gear nobody has made waits.
+
+`wares` of a building are as `recipes` are, up to 512, for its shop alone: things the town
+itself has no use for. They are no part of a kit, and of nobody's floor or target.
+
+- Each has a `target` of its own, how many of it the shop is to have (1 to 8). It has nothing for
+  sale that isn't there, piece by piece.
+- `shelf` is how many pieces of all of them the building has room for (24, at most 64). A list whose
+  targets add up to more than that takes turns: each day (UTC) as many kinds as there is room for,
+  the same for everybody. What is left from another day stays for sale, and takes up room.
+- A building makes one at a time, of the kind it has the smallest part of its target of.
+- They come last: after building, mending, what people wear and what the shelves are to have of
+  that. They only take what the town has over and would sell anyhow.
+- What the next one of a building takes and the town has none of to spare, workers go and
+  get from the deposits, or make first (cloth), also last of all. While the town puts by for war,
+  one worker at a time sees to all of this. One that takes something there is no
+  way to get asks for nothing, and the others are made without it.
 
 Somebody goes from one job to another the way anybody takes up a first one, and stays who
 they are: same key, same work, same name.
@@ -2860,7 +2917,7 @@ shown. `stalls.ts` works it out again from the rows as they are; at a worse pric
 that. Both sides then change in the same reducer or neither does (`townsfolk.ts` `deal`): should the second fail, it throws.
 
 - The shop in the hall sells the resources the town can spare, over what it keeps for itself, and buys nothing. Any shop
-  sells the gear on its own shelf over what its building keeps.
+  sells the gear on its own shelf over what its building keeps, and its `wares` that are there.
 - A fence buys resources, straight into the town's stores, so has none to sell. Gear they buy and sell again (`trade.ts`),
   until a town's fences have 80 pieces: then they buy no more of it, and still sell.
 - What the town deals in and is out of has a row that says `none`. What the game's towns don't deal in has no row.
@@ -3004,7 +3061,7 @@ grades: {footing: 700, stair: 703, deep: 3, steps: 4}
 A town within its walls is on ground levelled for it. `natural` names seeds on which nothing is:
 
 ```js
-natural: {seeds: [2147483725]} // 2^31 + 77
+natural: {seeds: [77]}
 ```
 
 - **No square, no walls, no plan.** The hall is a building out there like any other. It stands as near the middle of what would be the
@@ -3013,10 +3070,12 @@ natural: {seeds: [2147483725]} // 2^31 + 77
   Its `start` stands on the first day, roads too, and what doesn't fit anywhere is passed over.
 - **It leaves a way on.** Neither a building nor the way to it may shut the last road in, as long as there is anywhere for one to go (`leads`, `streets.ts`).
 - **Its wall** is still to come: such a town is open on all sides, so no game should list a seed yet.
-- **Only new rooms.** A saved room keeps the number of its seed, so natural seeds have numbers of their own, from 2^31 up (`NATURAL`, `pack.ts`).
-  The pack is refused if one is lower or in `formerSeeds`, or if any other seed is as high. Whatever the list says later, a room on a lower number
-  stays on levelled ground with all it has, and one on a natural number stays natural. To bring natural land to a running game add new seeds
-  before the old ones and leave the old ones in the list. A new host gets the new land, a room in use doesn't.
+- **Only new rooms, and only where the pack says so.** Any seed may be in `natural`, high or low, old or new, and no number means it by itself.
+  What it says goes for a room when somebody hosts it anew or switches it to that seed. The room then has a row of its own (`room_natural`),
+  written with its seed and never after. So a room in use has the ground it had whatever the list says later: levelled without that row, also
+  if its very seed is listed now, and natural with it, also if its seed is listed no more. Leave `grades` and `outposts` in for those.
+- **Rooms from before `room_seed`** find theirs by the old list, so the pack has to give `formerSeeds` along with `natural`. Only one with a
+  landscape profile on all its seeds needs none, as every such room is older than profiles.
 
 `grades.ts` has the rules, pure. `grades.test.cjs` tries them on made-up land,
 `streets.test.cjs` does so with roads, paths and fences. `uneven.test.cjs` grows outposts and halls on hilly worlds, held to one set of rules

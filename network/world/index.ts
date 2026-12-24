@@ -7,7 +7,7 @@
 // a person or an AI says what to do. Landed hits may flinch, stagger or knock
 // down their target (impact.ts).
 import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx, type ViewCtx} from 'spacetimedb/server';
-import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, waterOf, towersOf, surfaceOf, heightAt, gradeAt, hasSlopes, reach, rooms, PLAYTEST, playtestDatabases, seeds, seedFor, formerSeedFor, spawnsIn, camps, campSites, viewFor, farTile, farLook, workBoxes, towns, townsOf, landChunk, currentPayload, ridables, usables} from './survey';
+import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, waterOf, towersOf, surfaceOf, heightAt, gradeAt, hasSlopes, reach, rooms, PLAYTEST, playtestDatabases, seeds, seedFor, formerSeedFor, numberOf, isNatural, seedAs, spawnsIn, camps, campSites, viewFor, farTile, farLook, workBoxes, towns, townsOf, landChunk, currentPayload, ridables, usables} from './survey';
 import {farTiles, farKey, farReach, centreOf, viewCells, takeTurns} from './horizon';
 import {OUT} from './country';
 import {townsfolk, overlayOf, strokes, type Lost} from './townsfolk';
@@ -18,7 +18,7 @@ import {angerFor, atWar, saddled} from './towns';
 import {type RidableKind, FIRST_OWED, MOUNT_REACH, exposed, refusal, roam, shared, SHY} from './ridables';
 import {faded, owed, shifted, type Weight} from './repute';
 import {resident, type SpawnRow, type Stance} from './spawns';
-import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, mayMend, canWalk, spot} from './character';
+import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, mayMend, maySupport, canWalk, spot} from './character';
 import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, reachOf, wayTo, openNear, type Reach} from './camps';
 import {move, run, farthest, paced, laden, DUCK, PACE, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, validInput, validAct, SPRINT, refill, held, reseat, unheld, rideOf, riding as rideAs, SKIDS, RUN, floors, fitsAt, headroom, straight, clinging, heightOf, BODY, LIP, RADIUS, STEP_DOWN, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, FALL_SPEED, featherTicks, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun} from './walk';
 import {skillsOf, UNSKILLED, type Skills} from './skills';
@@ -29,7 +29,7 @@ import {handling, moved, type Defs, type Held, type SwingTiming, type Fists, che
 import {checkStacks, exchange, merges, roomFor as roomInPack, stackDefs, type Carried, type Change} from './stacks';
 import {type Price, type Resource} from './ledger';
 import {isPrivate} from './items';
-import {checkUsables, withUsables, chargingOf} from './usables';
+import {lyingLooks, microsOf, checkUsables, withUsables, chargingOf} from './usables';
 import {uses, type Answer} from './uses';
 import {type Breaks, type Shot, type Target, type Vec, at as shotAt, checkBreaks, checkShot, aimOf, fly, flightTime, burstPoint, inBurst, settle, lob, space, terrain, eyeOf, feetOf as rowFeet, MUZZLE} from './arrow';
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type Fall, type State,
@@ -280,6 +280,10 @@ const room = table({name:'room', public:false}, {
 // from the former list, the first time anything asks (seedOf). A table of its
 // own because a new column on room would be a breaking publish.
 const roomSeed = table({name:'room_seed', public:false}, {roomId:t.string().primaryKey(), seed:t.u32()});
+// The rooms begun on a seed whose land is left as it is under the towns (towns.ts
+// natural). It is written with the seed and never after, so what the pack lists
+// changes no room in use: one without a row stays on the levelled ground it has.
+const roomNatural = table({name:'room_natural', public:false}, {roomId:t.string().primaryKey()});
 // Where each player really stands, between cell centres (walk.ts). explorer
 // and player keep the cell this position is in, so everything that works in
 // cells (chunks, rules, resume, goals) is unchanged. sequence is the last walk
@@ -852,9 +856,9 @@ const usableCharge = table({name:'usable_charge', public:false}, {id:t.string().
 const wornSince = table({name:'worn_since', public:false}, {item:t.u64().primaryKey(), at:t.u64()});
 // What became of a player's latest request to use something (my_use).
 const lastUse = table({name:'last_use', public:false}, {identity:t.identity().primaryKey(), at:t.u64(), sequence:t.u32(), answer:t.string()});
-// One clock while there is any condition or trap (effectTurn).
+// One clock while there is any condition, veil or trap (effectTurn).
 const effectClock = table({name:'effect_clock', public:false}, {scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt()});
-const db = schema({stack,dealing,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum,gear,gearClock,casting,used,spark,trap,condition,usableCharge,wornSince,lastUse,effectClock});
+const db = schema({stack,dealing,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,roomNatural,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum,gear,gearClock,casting,used,spark,trap,condition,usableCharge,wornSince,lastUse,effectClock});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.
@@ -960,6 +964,8 @@ function ladenBy(ctx:Context, key:string):number | undefined {
   const row = loadingOf(ctx, key);
   return row && isLoading(row, ctx.db.attack.key.find(key)) ? row.part : undefined;
 }
+
+const least = (a:number | undefined, b:number | undefined) => a === undefined || b === undefined ? a ?? b : Math.min(a, b);
 
 // Whether a character is still putting something away or bringing it to hand.
 function handsBusy(ctx:Context, key:string):boolean {
@@ -1348,19 +1354,20 @@ function dropNpc(ctx:Context, key:string) {
 // The seed a room is on now. Everything asks here, never the pack's list.
 function seedOf(ctx:Context, roomId:string):number {
   const kept = ctx.db.roomSeed.roomId.find(roomId);
-  if (kept) return kept.seed;
+  if (kept) return seedAs(kept.seed, !!ctx.db.roomNatural.roomId.find(roomId));
   const seed = formerSeedFor(roomId, ctx.db.room.roomId.find(roomId)?.seedIndex ?? 0);
   ctx.db.roomSeed.insert({roomId, seed});
   return seed;
 }
 
 // Put a room on one of the pack's seeds. Its chunks belong to the old seed.
-function setSeed(ctx:Context, roomId:string, seedIndex:number) {
+function setSeed(ctx:Context, roomId:string, seedIndex:number, seed = seedFor(roomId, seedIndex)) {
   const row = ctx.db.room.roomId.find(roomId), index = row?.seedIndex ?? 0;
-  const before = seedOf(ctx, roomId), seed = seedFor(roomId, seedIndex);
+  const before = seedOf(ctx, roomId);
   if (index === seedIndex && before === seed) return;
   if (row) ctx.db.room.roomId.update({roomId,seedIndex}); else ctx.db.room.insert({roomId,seedIndex});
-  ctx.db.roomSeed.roomId.update({roomId, seed});
+  ctx.db.roomSeed.roomId.update({roomId, seed:numberOf(seed)});
+  if (isNatural(seed) !== isNatural(before)) { if (isNatural(seed)) ctx.db.roomNatural.insert({roomId}); else ctx.db.roomNatural.roomId.delete(roomId); }
   for (const c of [...ctx.db.chunk.iter()]) if (c.roomId===roomId) ctx.db.chunk.key.delete(c.key);
   for (const n of [...ctx.db.npc.iter()]) if (n.roomId===roomId) dropNpc(ctx, n.key);
 }
@@ -1526,7 +1533,7 @@ function clearPlaytest(ctx:Context) {
   clearShots(ctx, PLAYTEST);
   clearCamps(ctx, PLAYTEST);
   for (const i of [...ctx.db.item.iter()]) if (i.roomId===PLAYTEST) unmake(ctx, i.id);
-  for (const name of ['casting', 'used', 'trap', 'riding', 'aiming', 'loading', 'gear', 'gearClock', 'ridable', 'chunk', 'lastTile', 'entity', 'entityBody', 'entityClock', 'reaction', 'room', 'roomSeed', 'issued', 'stack', 'stance',
+  for (const name of ['casting', 'used', 'trap', 'riding', 'aiming', 'loading', 'gear', 'gearClock', 'ridable', 'chunk', 'lastTile', 'entity', 'entityBody', 'entityClock', 'reaction', 'room', 'roomSeed', 'roomNatural', 'issued', 'stack', 'stance',
     'npcBody', 'allegiance', 'campUnit', 'strike', 'attack', 'attackClock', 'hitState', 'hitForce', 'vista', 'farLand', 'farClock',
     'farNext', 'folk', 'route', 'watched', 'burden', 'hiring', 'station', 'minding', 'posted', 'playtestClock', 'sprint', 'wallrun', 'walljump', 'wallride', 'feather', 'rush', 'momentum', 'toppled',
     'dealing', 'craft', 'facility', 'career', 'townNeed'] as const) {
@@ -2757,7 +2764,8 @@ function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body, others:readon
   const wallrun = led ? undefined : wallrunOf(c.skills, wall), feather = led ? 0 : featherTicks(c.skills.feather);
   const gait = (mx:number, mz:number, bits = 0) => led ? (mx || mz ? SPRINT : 0) : bits;
   // Its hands busy loading what it shoots with, it only walks, and slower.
-  const part = led || limp ? undefined : ladenBy(ctx, c.key), slowed = (mx:number, mz:number, bits?:number) =>
+  // The same for whoever something slows (effects.ts).
+  const part = led || limp ? undefined : least(ladenBy(ctx, c.key), catalog.size ? use.slowed(ctx, c.key) : undefined), slowed = (mx:number, mz:number, bits?:number) =>
     part !== undefined ? laden(mx, mz, bits, part) : {mx, mz, act:bits};
   let done = 0, ran = false, onto:Other | undefined, hard = 0;
   for (; done < ticks && !onto && !hard; done++) {
@@ -3095,7 +3103,7 @@ function hitCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy):'
   if (by.cause !== 'shot' && by.cause !== 'collision') unveil(ctx, by.who);
   if (c.health) wronged(ctx, c.roomId, c.faction, by.who);
   if (catalog.size && c.health) ({damage, by} = use.tempered(ctx, c, damage, by));
-  let past = damage && c.health ? damage - warded(ctx, c, damage) : damage;
+  let past = damage && c.health ? damage - warded(ctx, c, damage, by.who) : damage;
   if (catalog.size && past && c.health) past -= use.shelled(ctx, c, past);
   if (damage && !past && !by.fells && !by.push) return 'blocked';
   // Up on something: what isn't meant for them alone is shared with it, the one
@@ -3149,9 +3157,10 @@ function hitCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy):'
 }
 
 // How much of what would hurt a character the wards by them take (ward rows),
-// the oldest first: those of an ally or their own, near enough with no wall
-// between. One with nothing more to take is over.
-function warded(ctx:Context, c:Actor, damage:number):number {
+// the oldest first: their own and those of whoever may help them (character.ts
+// maySupport), near enough with no wall between. Nobody's ward is in the way of
+// their own blow at one who is no ally. One with nothing more to take is over.
+function warded(ctx:Context, c:Actor, damage:number, who:string):number {
   if (!Number(ctx.db.ward.count())) return 0;
   const now = ctx.timestamp.microsSinceUnixEpoch, {roomId} = c;
   let left = damage, seen:{world:ReturnType<typeof arrowWorld>, feud:Feud} | undefined;
@@ -3159,7 +3168,8 @@ function warded(ctx:Context, c:Actor, damage:number):number {
     const shot = left && row.up && row.takes ? ctx.db.projectile.id.find(row.id) : undefined, f = shot && ctx.db.flight.id.find(row.id);
     if (!shot || !f || shot.roomId !== roomId || f.launchedAt + f.end <= now) continue;
     seen ??= {world:arrowWorld(ctx, roomId), feud:feudIn(ctx, roomId)};
-    if (relation(sideOf(ctx, shot), c, seen.feud) !== 'ally' || !inBurst(shot, row.radius, targetOf(seen.world, c), seen.world.solid)) continue;
+    const side = sideOf(ctx, shot);
+    if (!maySupport(side, c, seen.feud) || side.key === who && relation(side, c, seen.feud) !== 'ally' || !inBurst(shot, row.radius, targetOf(seen.world, c), seen.world.solid)) continue;
     const taken = Math.min(left, row.takes);
     left -= taken;
     ctx.db.ward.id.update({...row, takes:row.takes - taken});
@@ -3204,8 +3214,11 @@ function nextWorld(ctx:Context, roomId:string, actor:Player, sequence:number) {
   // The next on the list that isn't this one: a former list may have had it elsewhere.
   const now = seedOf(ctx, roomId);
   let seedIndex = (ctx.db.room.roomId.find(roomId)?.seedIndex ?? 0) + 1;
-  for (let i=1; i < seeds.length && seedFor(roomId, seedIndex) === now; i++) seedIndex++;
-  setSeed(ctx, roomId, seedIndex >= 0xffffffff ? 0 : seedIndex);
+  const again = () => numberOf(seedFor(roomId, seedIndex)) === numberOf(now);
+  for (let i=1; i < seeds.length && again(); i++) seedIndex++;
+  // With no other there is, it is the same world again: clients tell worlds apart by the number.
+  if (seedIndex >= 0xffffffff) seedIndex = 0;
+  setSeed(ctx, roomId, seedIndex, again() ? now : undefined);
   for (const row of [...ctx.db.lastTile.iter()]) if (row.roomId===roomId) ctx.db.lastTile.delete(row);
   ctx.db.reaction.roomId.delete(roomId);
   ctx.db.entityClock.roomId.delete(roomId);
@@ -4382,8 +4395,27 @@ const use = uses(catalog, armour, {characterOf, targetOf, saveHealth, wholeOf, d
     pierce:shot.pierce, damage:0, impact:0}, c),
   aimAt,
   arrivals:(ctx, roomId) => [origin, ...repute ? inRoom(ctx, roomId).flatMap(p => arrival(ctx, roomId, p.identity) ?? []) : []],
+  lay(ctx, by, roomId, def, part, at) {
+    const from = {roomId, owner:ownerIn(ctx, by)}, floor = settle(at, arrowWorld(ctx, roomId).solid);
+    const what = {id:0n, kind:part.look ?? lyingLooks[part.do as keyof typeof lyingLooks], radius:part.radius!, lasts:microsOf(part.seconds!)};
+    if (part.do === 'zone') ctx.db.spark.insert({id:leaveBehind(ctx, from, by, {...what, damage:0, every:microsOf(part.every!)}, floor), def});
+    else if (part.do === 'halo') ctx.db.ward.insert({...what, id:layDown(ctx, from, by, what, floor), takes:part.takes!, up:true});
+    else omenAt(ctx, from, by, {...what, up:true}, floor);
+  },
+  veil(ctx, by, c, part) {
+    const {solid} = arrowWorld(ctx, c.roomId), {x, y, z} = targetOf(arrowWorld(ctx, c.roomId), c);
+    veilOver(ctx, {roomId:c.roomId, owner:ownerIn(ctx, by)}, by, c,
+      {id:0n, kind:part.look ?? lyingLooks.veil, radius:0, lasts:microsOf(part.seconds!), up:true}, settle({x, y:y + 0.5, z}, solid));
+  },
+  breach(ctx, by, roomId, at, n, radius) {
+    if (towns) for (const town of people.breach(ctx, by, at, {blows:n, burst:radius}, sceneOf(ctx, roomId, true))) wronged(ctx, roomId, town, by.key);
+  },
+  downed:(ctx, key) => putsDown(reactionOf(ctx, key)),
+  climbing:c => clinging(c.body?.grip ?? 0),
   wake(ctx) { if (!Number(ctx.db.effectClock.count())) ctx.db.effectClock.insert({scheduledId:0n, scheduledAt:ScheduleAt.interval(EFFECT_TICK)}); }});
 
+// Whose what a character leaves there is to a client: a player's own, or nobody's.
+const ownerIn = (ctx:Context, by:Side) => characterOf(ctx, by.key)?.identity ?? ctx.databaseIdentity;
 const EFFECT_TICK = 100_000n;
 export const effectTurn = db.reducer({onSchedule:effectClock}, {clock:effectClock.rowType}, (ctx, {clock}) => {
   if (ctx.connectionId !== null || !ctx.sender.isEqual(ctx.databaseIdentity)) throw new SenderError('server timer only');
@@ -4529,19 +4561,21 @@ const arrowKind:ShotKind = {
   },
   forget:(ctx, id) => { ctx.db.blast.id.delete(id); }
 };
-function leaveBehind(ctx:Context, shot:Projectile, side:Side, {id:_, ...row}:Left, origin:Vec) {
+type Origin = Pick<Projectile, 'roomId' | 'owner'>;
+function leaveBehind(ctx:Context, shot:Origin, side:Side, {id:_, ...row}:Omit<Left, 'nextAt'>, origin:Vec) {
   const id = layDown(ctx, shot, side, row, origin);
   ctx.db.left.insert({...row, id, nextAt:ctx.timestamp.microsSinceUnixEpoch + row.every});
+  return id;
 }
 // The omen a shot brought, up where it lies from now on.
-function omenAt(ctx:Context, shot:Projectile, side:Side, omen:Omen, origin:Vec) {
+function omenAt(ctx:Context, shot:Origin, side:Side, omen:Omen, origin:Vec) {
   ctx.db.omen.id.delete(omen.id);
   ctx.db.omen.insert({...omen, id:layDown(ctx, shot, side, omen, origin), up:true});
 }
 // What a shot leaves is a shot too, one that stays where it is until it is
 // spent, so the room draws it and clears it away like any other. The one of its
 // kind before it from the same hands in the same room ends, so nobody stacks them.
-function layDown(ctx:Context, {roomId, owner}:Projectile, side:Side, {kind, lasts}:{kind:string, lasts:bigint}, origin:Vec) {
+function layDown(ctx:Context, {roomId, owner}:Origin, side:Side, {kind, lasts}:{kind:string, lasts:bigint}, origin:Vec) {
   const now = ctx.timestamp.microsSinceUnixEpoch;
   for (const p of [...ctx.db.projectile.iter()]) {
     const f = p.roomId === roomId && p.kind === kind && !p.vx && !p.vy && !p.vz && ctx.db.shotBy.id.find(p.id)?.who === side.key && ctx.db.flight.id.find(p.id);
@@ -4579,11 +4613,7 @@ const mendKind:ShotKind = {
           ctx.db.ward.id.delete(shot.id);
           ctx.db.ward.insert({...kept, id:layDown(ctx, shot, side, kept, floor), up:true});
         }
-        if (veils && (camps.length || towns)) { // whose clock ends it
-          unveil(ctx, c.key);
-          ctx.db.veil.insert({key:c.key, roomId, until:ctx.timestamp.microsSinceUnixEpoch + veils.lasts});
-          omenAt(ctx, shot, side, {...veils, lasts:veils.lasts < VEIL_SIGN ? veils.lasts : VEIL_SIGN}, floor);
-        }
+        if (veils && (camps.length || towns)) veilOver(ctx, shot, side, c, veils, floor); // whose clock ends it
       }
       return 'counted';
     };
@@ -4591,6 +4621,12 @@ const mendKind:ShotKind = {
   },
   forget:(ctx, id) => { ctx.db.balm.id.delete(id); }
 };
+
+function veilOver(ctx:Context, shot:Origin, side:Side, c:Actor, veils:Omen, floor:Vec) {
+  unveil(ctx, c.key);
+  ctx.db.veil.insert({key:c.key, roomId:c.roomId, until:ctx.timestamp.microsSinceUnixEpoch + veils.lasts});
+  omenAt(ctx, shot, side, {...veils, lasts:veils.lasts < VEIL_SIGN ? veils.lasts : VEIL_SIGN}, floor);
+}
 
 // A ward one of them left (projectile.ts kind), by its ward row. It goes
 // nowhere and meets nobody: what would hurt somebody by it asks it (warded).
@@ -4611,7 +4647,8 @@ const omenKind:ShotKind = {
 // meets, what it does to each and what where it stops is the item's (uses.ts).
 const sparkKind:ShotKind = {
   turn(ctx, shot, f, world) {
-    if (!catalog.size) return undefined;
+    // What it left where it stopped is that kind's to turn, as any other's is.
+    if (!catalog.size || !ctx.db.spark.id.find(shot.id) || ctx.db.left.id.find(shot.id)) return undefined;
     const {roomId} = shot, v = {x:shot.vx, y:shot.vy, z:shot.vz};
     const spark = use.flying(ctx, shot.id, roomId, sideOf(ctx, shot), world, new Set(f.struck.split(' ')), targetName);
     if (!spark) return undefined;
@@ -4628,15 +4665,18 @@ const sparkKind:ShotKind = {
 
 // What a shot left where it stopped (projectile.ts kind), by its left row. It
 // goes nowhere and meets nobody; each time it is due it hurts whoever its
-// shooter's side may shoot (shotTargets) near it with no wall between.
+// shooter's side may shoot (shotTargets) near it with no wall between, or does
+// what the item does that left it (its spark row; uses.ts pulse).
 const leftKind:ShotKind = {
   turn(ctx, shot, f, world, g) {
     const row = ctx.db.left.id.find(shot.id);
     if (!row?.nextAt) return undefined;
     const now = ctx.timestamp.microsSinceUnixEpoch, over = f.launchedAt + f.end, side = sideOf(ctx, shot);
     let {nextAt} = row;
+    const spark = catalog.size > 0 && !!ctx.db.spark.id.find(shot.id);
     for (; nextAt <= now && nextAt <= over; nextAt += row.every)
-      for (const target of shotTargets(ctx, shot.roomId, side, world)) {
+      if (spark) use.pulse(ctx, shot.id, shot.roomId, side, world, shot);
+      else for (const target of shotTargets(ctx, shot.roomId, side, world)) {
         const c = inBurst(shot, row.radius, target, world.solid) ? targetNamed(ctx, shot.roomId, target.key) : undefined;
         if (c?.health) hitCharacter(ctx, c, row.damage, g, {who:side.key, impact:0, cause:'shot', weapon:shot.kind, from:shot, steady:true});
       }
@@ -4729,6 +4769,8 @@ for (const u of (towns?.towns ?? []).flatMap(t=>t.units)) for (const held of [u.
   if ((u.role === 'healer') !== (held !== undefined && wayOf(held) === 'mends'))
     throw Error('Town unit ' + u.creature + (u.role === 'healer' ? ' is a healer and needs equipment whose shot mends' : ' is no healer, and its equipment mends'));
 
+for (const [name, b] of Object.entries(towns?.buildings ?? {})) for (const r of [...b.recipes ?? [], ...b.wares ?? []]) for (const item of Object.keys(r.items ?? {}))
+  if (!itemsOn || !defs[item]) throw Error('Town building ' + name + ' makes ' + item + ', which is no item');
 for (const [name, b] of Object.entries(towns?.buildings ?? {})) for (const {item} of b.forges ?? [])
   if (!itemsOn || !defs[item]?.worth) throw Error('Town building ' + name + ' forges ' + item + ', which is no item anybody would trade up to');
 
@@ -5363,7 +5405,7 @@ export const distantWorks = db.view({name:'distant_works', public:true},
 export const viewDistance = db.view({name:'view_distance', public:true},
   t.array(t.row('PlayerView', {seed:t.i64(), cells:t.i32(), most:t.i32(), tiles:t.i32()})), ctx => {
     const v = ctx.db.vista.identity.find(ctx.sender);
-    return v ? [{seed:v.seed, cells:v.cells, most:viewFor(Number(v.seed)).max, tiles:shownTiles(v).length}] : [];
+    return v ? [{seed:BigInt(numberOf(Number(v.seed))), cells:v.cells, most:viewFor(Number(v.seed)).max, tiles:shownTiles(v).length}] : [];
   });
 
 // ---- What a player sees of the towns (townsfolk.ts) ----

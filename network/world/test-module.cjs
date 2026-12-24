@@ -27,7 +27,7 @@ module.exports = function testModule(out, tables) {
       delete:r=>data.delete(r[name]), count:()=>data.size}
   }
   const db = {explorer:rows('identity'),chunk:rows('key'),player:rows('identity'),lastTile:rows('identity'),
-    entity:rows('roomId'),entityClock:rows('roomId'),entityBody:rows('roomId'),reaction:rows('roomId'),room:rows('roomId'),roomSeed:rows('roomId'),
+    entity:rows('roomId'),entityClock:rows('roomId'),entityBody:rows('roomId'),reaction:rows('roomId'),room:rows('roomId'),roomSeed:rows('roomId'),roomNatural:rows('roomId'),
     motion:rows('identity'),pace:rows('identity'),item:rows('id',true),issued:rows('id'),stance:rows('identity'),npc:rows('key'),
     projectile:rows('id',true),flight:rows('id'),shotClock:rows('roomId'),hitState:rows('key'),hitForce:rows('key'),swing:rows('identity'),
     presence:rows('identity'),block:rows('identity'),guard:rows('identity'),strike:rows('id'),
@@ -124,7 +124,7 @@ module.exports = function testModule(out, tables) {
   new Function('require','exports',rulesJs)(id=>{throw Error('rules.ts imports '+id)},rules)
   // What the module doesn't export, because only reducers and views may be:
   // the character path itself, for the tests that give an NPC an intent.
-  const inside=/\bfunction perform\(/.test(js)?'\nexports.inside={perform,characterOf,sceneOf,...typeof arrowWorld==="function"?{arrowWorld}:{},...typeof hitCharacter==="function"?{hitCharacter}:{},...typeof getOff==="function"?{getOff}:{},...typeof delay==="function"?{delay}:{},...typeof attackOn==="function"?{attackOn,targetOf}:{},...typeof people==="object"?{people,dropNpc}:{},...typeof offhandFreeOf==="function"?{offhandFreeOf,putItem}:{}}':''
+  const inside=/\bfunction perform\(/.test(js)?'\nexports.inside={perform,characterOf,sceneOf,...typeof arrowWorld==="function"?{arrowWorld}:{},...typeof hitCharacter==="function"?{hitCharacter}:{},...typeof getOff==="function"?{getOff}:{},...typeof delay==="function"?{delay}:{},...typeof attackOn==="function"?{attackOn,targetOf}:{},...typeof people==="object"?{people,dropNpc}:{},...typeof offhandFreeOf==="function"?{offhandFreeOf,putItem,use,sightIn,feudIn}:{}}':''
   // The rest as the test compiled them, or, those it didn't, transpiled here.
   const loaded=new Map()
   const load=id=>{

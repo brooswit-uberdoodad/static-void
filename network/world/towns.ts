@@ -22,7 +22,8 @@ import {blueprint, checkMason, checkStructure, furnished, type MasonSet, type Sp
 import {maxScavenge} from './camps';
 import {skillsOf, type Skills} from './skills';
 import {escorts, inArms, isRole, mounted, noJob, offeredAt, trades, type FolkDef, type JobRole} from './jobs';
-import {noRecipe, type Recipe} from './goods';
+import {noRecipe, type Recipe, type Ware} from './goods';
+import {MOST, SHELF, TARGET} from './making';
 import {noSteps, type Step} from './steps';
 import {RESOURCES, isResource, noPrice, parts, plus, stock, total, type Price, type Resource, type Stock} from './ledger';
 import {maxHits} from './masonry';
@@ -75,6 +76,11 @@ export interface TownBuilding {
   /** With them too: what workers make here, each at a place for it (goods.ts). Pieces of gear go to the town's stores, for whoever
    * takes a job and for its shops. It makes only what it is short of, and one it can't pay for holds up no other. */
   recipes?: Recipe[];
+  /** With them as well: what its shop deals in besides, one piece of something at a time that nobody of theirs wears, each kept up to a
+   * `target` of its own. However many kinds there are, a town makes no more of them a day than its shelf has room for, one at a time, once
+   * it has nothing better to do and only out of what it has no other use for. What they take that it has none of its workers get, last of all (making.ts). */
+  wares?: Ware[];
+  shelf?: number;        // how many pieces of all its wares may lie there (default making.ts SHELF)
   /** In a town with townsfolk: units trained at some other building whose job is to be had here as well, and how many may
    * hold it from each such building. They cost and learn the same. */
   jobs?: Record<string, number>;
@@ -219,7 +225,7 @@ export interface TownsDef {
   streets?: StreetRules;
   /** The seeds whose land is left as it is, under the towns too. There a town is no square with a wall round it: its hall stands wherever
    * it needs the least footing, and every building of `order` comes along the roads from its door, just as they do round an outpost.
-   * Rooms on any other seed are as they were. Takes grades and outposts that grow, and seeds from NATURAL up. */
+   * Only rooms begun on one of them have it: one in use keeps the ground it has, also on the same number. Takes grades and outposts that grow. */
   natural?: {seeds: number[]};
   load: number;          // what a worker carries
   bite: number;          // what one stroke brings
@@ -379,6 +385,25 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
         if (!placesIn(name).some(k => r.station.includes(k))) fail(name + ' has no place in a room of it to make ' + r.name + ' at');
       }
     }
+    if (b.wares !== undefined) {
+      if (!folk) fail(name + ' has wares, which takes folk');
+      if (!Array.isArray(b.wares) || !b.wares.length || b.wares.length > 512) fail(name + ' wares must list 1..512');
+      const names = new Set((b.recipes ?? []).map(r => r.name)), kinds = placesIn(name), worn = new Set(def.towns.flatMap(t => t.units).flatMap(u => u.kit ?? []).flatMap(k => Object.values(k)));
+      if (b.shelf !== undefined && !(Number.isInteger(b.shelf) && b.shelf >= 1 && b.shelf <= MOST)) fail(name + ' shelf must be 1..' + MOST);
+      for (const r of b.wares) {
+        const bad = noRecipe(r, had);
+        if (bad) fail(name + ' ware ' + r?.name + ' ' + bad);
+        if (names.has(r.name)) fail(name + ' has two recipes with the name ' + r.name);
+        names.add(r.name);
+        const [[item, n] = ['', 0], ...more] = Object.entries(r.items ?? {});
+        if (n !== 1 || more.length) fail(name + ' ware ' + r.name + ' must be one piece of one item');
+        if (!Number.isInteger(r.target) || r.target < 1 || r.target > Math.min(TARGET, b.shelf ?? SHELF)) fail(name + ' ware ' + r.name + ' target must be 1..' + Math.min(TARGET, b.shelf ?? SHELF) + ' pieces to have for sale');
+        if (worn.has(item)) fail(name + ' ware ' + r.name + ' is part of a kit: that goes with the recipes');
+        price(r.from, name + ' ' + r.name);
+        if (!kinds.some(k => r.station.includes(k))) fail(name + ' has no place in a room of it to make ' + r.name + ' at');
+      }
+    }
+    else if (b.shelf !== undefined) fail(name + ' has a shelf and no wares for it');
     for (const n of b.needs ?? []) if (!buildings[n]) fail(name + ' needs a missing building ' + n);
     if (b.takes && (!Array.isArray(b.takes) || !b.takes.length || new Set(b.takes).size !== b.takes.length || b.takes.some(t => !isResource(t) || !had(t))))
       fail(name + ' takes must list gold, wood or both' + (folk ? ', or what else the towns come by' : ''));

@@ -3,7 +3,7 @@
 // put by for those; waiting while it stands in ruins. They walk to whoever of
 // their town is hurt and mend them with a shot like any other: a player with
 // the same faction and the same staff mends by the same intent, and neither
-// mends a foe, a neutral, the dead or the well, nor through a wall. One stays
+// mends a foe, a neutral NPC, the dead or the well, nor through a wall. One stays
 // at home while the others go along with a raid.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-heal.test.cjs
 'use strict'
@@ -225,7 +225,7 @@ for (const [name, shoot] of [['player', byPlayer], ['npc', byHealer]]) {
 assert.deepEqual(results.player, {hurt: [3], whole: [3], well: [3], dead: [0], past: [1, 1, 3], first: [3, 1]})
 assert.deepEqual(results.npc, results.player, 'an NPC\'s is no other')
 side(player, '')
-assert.deepEqual(effect(byPlayer, [{f: friend, health: 1, faction: 'ember'}]), [1], 'nobody\'s friend mends nobody')
+assert.deepEqual(effect(byPlayer, [{f: friend, health: 1, faction: 'ember'}]), [1], 'somebody of no faction mends no NPC')
 side(player, 'ember')
 { // Nor through a wall: from one side of the hall's to the other.
   const {world} = sceneOf(a, 'alpha', true), base = site('ember').base, y = base + 1.5, {x, z, size} = site('ember')
