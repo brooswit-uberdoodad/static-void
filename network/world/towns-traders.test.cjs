@@ -1,4 +1,4 @@
-// Who minds a town's trade (jobs.ts trades, keepers.ts, errands.ts):
+// Who minds a town's trade (jobs.ts trades, keepers.ts, errands.ts, counters.ts):
 //   hired    With its hands at work and somebody in arms, a town has one fence and one custodian, and no more. They go about.
 //   fetch    What lies in the town is picked up, one piece after another, carried on foot, and is the fences' to sell when
 //            it gets home: the same rows, none lost and none made. What nobody would pay for is left where it is.
@@ -10,8 +10,14 @@
 //   keeper   A shopkeeper goes to the counter of the building they have their job in, once there is one, and stands there.
 //   posts    An outpost of a town has a fence and a custodian too, beside the hall's: that one fetches what lies out there, and
 //            brings it home to the outpost, and it is the same town's to sell.
+//   shop     A shopkeeper sells what stands on the shelf of their own building, over what its own places need: that very piece, at its
+//            price, and the gold is the town's. Not what is on another's. They buy nothing. Of two who want the last one the
+//            second gets nothing and pays nothing.
+//   bought   A fence gives a quarter and asks three, for that piece and no other, and buys nothing with a town short of gold or
+//            when full. Nothing is lost or made, of gear or gold. The other town's fence has none of it.
+//   across   What the fence at the hall bought, the one at the outpost sells: the same piece. Nobody deals from too far off.
 //   apart    What one town has is not the other's; a room saved and opened again has the same to sell; a new world has none of it.
-//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-traders.test.cjs [hired|fetch|race|shut|danger|killed|full|keeper|posts|apart]
+//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-traders.test.cjs [hired|fetch|race|shut|danger|killed|full|keeper|posts|shop|bought|across|apart]
 'use strict'
 const assert = require('node:assert/strict')
 const homes = require('./fixtures/homes.cjs')
@@ -33,11 +39,14 @@ const staged = (outposts = false) => homes({...outposts ? {gather: true, coast: 
     for (const t of p.towns.towns) {
       for (const u of t.units) if (u.role === 'soldier') u.cost = {gold: 10, metal: 9000}; else if (u.at === 'barracks') { u.at = 'hall'; u.places = u.role === 'guard' ? 1 : 2 }
       t.units.push(...mind(t, true),
-        {creature: t.name + '-keeper', role: 'shopkeeper', at: 'hall', cost: {gold: 40}, seconds: 5, equipment: '', health: 3, places: 1, station: ['counter'], pace: 0.8})
+        {creature: t.name + '-keeper', role: 'shopkeeper', at: 'hall', cost: {gold: 40}, seconds: 5, equipment: '', health: 3, places: 1, station: ['counter'], pace: 0.8},
+        // Who wears a sword made in the hall and learns it there, at two places. Nobody does: it costs what no town has.
+        {creature: t.name + '-blade', role: 'soldier', at: 'hall', cost: {gold: 60, metal: 9000}, seconds: 5, equipment: 'sword', health: 3, station: ['counter'], kit: [{'kit0.mainHand': 'sword'}]})
     }
+    p.towns.buildings.hall.recipes = [{name: 'sword', from: {metal: 10}, items: {sword: 1}, seconds: 10, station: ['desk']}]
   }})
 const only = process.argv[2]
-let stage = staged(only === 'posts')
+let stage = staged(only === 'posts' || only === 'across')
 const bodyOf = (w, key) => w.db.npcBody.key.find(key), rowOf = (w, key) => w.db.folk.key.find(key), stallOf = (w, n) => 'fence:' + w.room + '/' + n
 const items = w => [...w.db.item.iter()], stocked = (w, n) => items(w).filter(i => i.owner === stallOf(w, n)).map(i => i.id), one = (w, n, role) => w.people(n, role)[0]
 /** A room once its towns have everybody, and nothing on its ground. */
@@ -70,7 +79,25 @@ function shutIn(w, n) {
     db.townWork.key.update({...work, total: cubes.length, missing: 0, hurt: 0, stamp: work.stamp + 1n}) })
   return {x: (s.minX + s.maxX) >> 1, z: (s.minZ + s.maxZ) >> 1}
 }
+/** counters.ts over the room's own rows, and what each customer has in gold. */
+function trading(w) {
+  const ts = require('typescript'), fs = require('node:fs'), had = new Map()
+  const load = name => { if (had.has(name)) return had.get(name); const exports = {}; had.set(name, exports)
+    new Function('require', 'exports', ts.transpileModule(fs.readFileSync(stage.out + '/src/' + name + '.ts', 'utf8'), {compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020}}).outputText)(id => id.startsWith('./') ? load(id.slice(2)) : require(id), exports); return exports }
+  const {people, characterOf, sceneOf} = w.api.inside, gold = {}, defs = load('rules').items
+  const purse = {gold: (_, who) => gold[who] ?? 0, pay: (_, who, n) => gold[who] >= n && (gold[who] -= n, true), get: (_, who, n) => { gold[who] = (gold[who] ?? 0) + n; return true }}
+  const c = load('counters').counters({towns: stage.towns, defs, backpack: 2, purse, characterOf, surplus: people.surplus, deal: people.deal}), town = n => w.db.town.key.find(w.room + '/' + n), npc = key => 'npc:' + key
+  const all = () => JSON.stringify([gold, [...w.db.town.iter()].map(t => [t.gold, t.warGold]), items(w).map(i => [i.id, i.def, i.owner, i.slot])], (_, v) => typeof v === 'bigint' ? String(v) : v)
+  return {gold, town, owns: n => town(n).gold + town(n).warGold, who: key => c.traderOf(w.host, npc(key)), lines: (who, key) => c.gearLines(w.host, who, c.traderOf(w.host, npc(key))),
+    at: (key, by, from) => c.traderAt(w.host, {...characterOf(w.host, npc(by)), ...from}, npc(key), sceneOf(w.host, w.room, true)),
+    /** One deal, and with a reason why not, nothing at all has changed. */
+    deal(who, key, ...of) { let said; const was = all(); w.lose(() => { said = c.dealGear(w.host, who, c.traderOf(w.host, npc(key)), ...of) }); if (said) assert.equal(all(), was, said + ': nothing changed'); return said },
+    give: (who, def, slot = 0) => w.db.item.insert({id: 0n, roomId: w.room, def, owner: who, slot: 'pack:' + slot, scope: 'pack:' + who, x: 0, z: 0}).id}
+}
 const packed = (w, key) => items(w).filter(i => i.owner === 'npc:' + key && i.slot.startsWith('pack:')).map(i => i.id)
+
+/** Standing where that one stands. */
+const spotOf = (w, key) => { const {x, z, body} = w.api.inside.characterOf(w.host, 'npc:' + key); return {x, z, body} }
 
 const parts = {
   hired() {
@@ -160,7 +187,54 @@ const parts = {
     assert.ok(had && off(bodyOf(w, key), home) < 14, 'brought home to the outpost'); for (const role of ['fence', 'custodian']) w.run(20, () => { w.books(); assert.ok(w.people(n, role).length <= 2) })
     return 'one of each at the outpost and at the hall; what lay out there was brought in there'
   },
+  shop() {
+    const {w, n, other} = begun(), t = trading(w); w.until('a shopkeeper', 300, () => !!one(w, n, 'shopkeeper'), w.books)
+    const key = one(w, n, 'shopkeeper').key, hall = w.works(n, 'hall')[0].key, T = w.room + '/' + n, make = (work = hall) => w.holdings.made(w.host, w.room, T, 'sword', work), {people} = w.api.inside
+    w.until('at their counter', 200, () => t.who(key).work === hall, w.books); assert.deepEqual([t.who(key).trade, t.who(key).building], ['shop', 'hall'])
+    Object.assign(t.gold, {ann: 130, bob: 60, cyd: 59}); const line = have => [{what: 'sword', side: 'buy', gold: 60, have, why: have ? '' : 'none'}]
+    assert.deepEqual(t.lines('ann', key), line(0)); assert.equal(t.deal('ann', key, 'sword', 'buy', 60), 'none', 'out of stock')
+    const first = make(); make(); assert.deepEqual(t.lines('ann', key), line(0), 'the ones its own two places need'); assert.equal(t.deal('ann', key, 'sword', 'buy', 60), 'none')
+    const elsewhere = w.works(n, 'house').find(k => k.finished).key; make(elsewhere); make(elsewhere); assert.deepEqual(t.lines('ann', key), line(0), 'what is on another shelf is not for sale here')
+    // One more: one sale, and there is still a set for each place.
+    const second = make(); assert.deepEqual(t.lines('ann', key), line(1)); assert.equal(t.deal('cyd', key, 'sword', 'buy', 60), 'short of gold'); assert.equal(t.deal('ann', key, 'sword', 'buy', 59), 'price changed')
+    const had = t.owns(n); assert.equal(t.deal('ann', key, 'sword', 'buy', 60), ''); assert.deepEqual([t.gold.ann, t.owns(n) - had], [70, 60], 'the gold is the town\'s')
+    assert.deepEqual([w.db.item.id.find(first).owner, w.db.item.id.find(first).slot, w.db.item.id.find(first).scope], ['ann', 'pack:0', 'pack:ann'], 'that very piece'); assert.equal(w.db.item.id.find(second).owner, 'stock:' + T)
+    assert.equal(t.deal('bob', key, 'sword', 'buy', 60), 'none', 'the second of two'); assert.equal(t.gold.bob, 60)
+    const from = () => people.fitting(w.host, w.db.town.key.find(T), w.db.townWork.key.find(hall)).filter(i => i.slot === hall), f = one(w, n, 'folk') ?? one(w, n, 'worker')
+    w.lose(() => assert.ok(w.holdings.setAside(w.host, f.key, {'kit0.mainHand': 'sword'}, hall, from()))); assert.equal(t.deal('bob', key, 'sword', 'buy', 60), 'none', 'nor what is put by')
+    make(); assert.equal(t.deal('bob', key, 'sword', 'buy', 60), '', 'one over what is put by')
+    // They buy nothing, and what somebody has no room for stays.
+    assert.ok(t.lines('ann', key).every(l => l.side === 'buy')); assert.equal(t.deal('ann', key, 'sword#' + first, 'sell', 0), 'no such thing')
+    make(); t.give('ann', 'mace', 1); assert.equal(t.deal('ann', key, 'sword', 'buy', 60), 'no room'); assert.deepEqual(t.at(key, one(w, n, 'fence').key, spotOf(w, key))?.key, 'npc:' + key)
+    return 'one of three sold, for its price; the rest kept for who learns there'
+  },
+  bought() {
+    const {w, n, other} = begun(), t = trading(w), [key, theirs] = [n, other].map(o => one(w, o, 'fence').key), id = t.give('ann', 'sword'), mace = t.give('ann', 'mace', 1), T = w.room + '/' + n
+    Object.assign(t.gold, {ann: 0, bob: 45, cyd: 45}); const what = 'sword#' + id, had = t.owns(n), rival = t.owns(other)
+    assert.deepEqual(t.lines('ann', key), [{what, side: 'sell', gold: 15, have: 1, why: ''}], 'nothing for what has no price')
+    assert.equal(t.deal('ann', key, 'sword', 'sell', 15), 'no such thing'); assert.equal(t.deal('ann', key, what, 'sell', 16), 'price changed'); assert.equal(t.deal('bob', key, what, 'sell', 15), 'no such thing', 'nobody sells what another has')
+    const row = w.db.town.key.find(T), need = w.db.townNeed.key.find([...w.db.townNeed.iter()].find(r => r.town === T && r.resource === 'gold').key), purse = gold => w.lose(() => w.db.town.key.update({...w.db.town.key.find(T), gold}))
+    purse(need.keep + 14); assert.equal(t.deal('ann', key, what, 'sell', 15), 'town short of gold'); purse(row.gold)
+    assert.equal(t.deal('ann', key, what, 'sell', 15), ''); assert.deepEqual([t.gold.ann, t.owns(n) - had], [15, -15]); assert.deepEqual(stocked(w, n), [id]); assert.equal(w.db.item.id.find(mace).owner, 'ann')
+    assert.ok(!t.lines('bob', theirs).length, 'the other town has none of it'); assert.equal(t.deal('bob', theirs, what, 'buy', 45), 'none')
+    assert.equal(t.deal('ann', key, what, 'buy', 45), 'short of gold'); assert.equal(t.deal('bob', key, what, 'buy', 45), ''); assert.equal(t.deal('cyd', key, what, 'buy', 45), 'none', 'the second of two'); assert.equal(t.gold.cyd, 45)
+    assert.deepEqual([t.gold.bob, t.owns(n) - had, w.db.item.id.find(id).owner], [0, 30, 'bob']); assert.equal(t.owns(other), rival); assert.equal(items(w).filter(i => i.id === id).length, 1)
+    // Full up, they still sell. And what somebody has on isn't for sale.
+    for (let i = 0; i < 80; i++) w.db.item.insert({id: 0n, roomId: w.room, def: 'handaxe', owner: stallOf(w, n), slot: '', scope: 'away', x: 0, z: 0})
+    assert.equal(t.deal('bob', key, what, 'sell', 15), 'fence full'); w.db.item.id.update({...w.db.item.id.find(id), slot: 'kit0.mainHand', scope: w.room}); assert.ok(t.lines('bob', key).every(l => l.side === 'buy'))
+    return 'a quarter, and three quarters'
+  },
+  across() {
+    const w = stage.open('alpha'), n = w.sites[0].name, T = w.room + '/' + n, out = f => /\/\d+$/.test(w.db.posted.key.find(f.key)?.work ?? '')
+    w.until('a fence at the hall and one at the outpost', 1500, () => w.people(n, 'fence').length === 2 && w.people(n, 'fence').filter(out).length === 1, w.books)
+    const [far, near] = [true, false].map(o => w.people(n, 'fence').find(f => out(f) === o).key), t = trading(w), id = t.give('ann', 'sword'), what = 'sword#' + id; Object.assign(t.gold, {ann: 0, bob: 45})
+    assert.equal(t.deal('ann', near, what, 'sell', 15), ''); assert.ok(t.lines('bob', far).some(l => l.what === what && l.side === 'buy' && l.gold === 45))
+    assert.equal(t.at(far, near), undefined, 'from too far off'); assert.equal(t.at(far, near, spotOf(w, far))?.key, 'npc:' + far)
+    assert.equal(t.deal('bob', far, what, 'buy', 45), ''); assert.equal(w.db.item.id.find(id).owner, 'bob'); assert.ok(!t.lines('ann', near).length)
+    return 'sold at the hall, bought at the outpost, the same piece'
+  },
   apart() {
+    if (!only) stage = staged()
     const {w, n, other} = begun(), of = name => { const s = w.sites.find(s => s.name === name), at = s.plan.works[0].front; return {x: s.site.x + at.x, z: s.site.z + at.z} }, mine = lay(w, 'sword', of(n)), theirs = lay(w, 'sword', of(other))
     w.until('each has its own', 300, () => stocked(w, n).includes(mine) && stocked(w, other).includes(theirs), w.books); assert.ok(!stocked(w, n).includes(theirs) && !stocked(w, other).includes(mine))
     const again = stage.open('alpha', {from: w}); again.run(30, again.books); assert.ok(stocked(again, n).includes(mine) && stocked(again, other).includes(theirs), 'and after it is opened again')

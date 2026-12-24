@@ -2371,8 +2371,14 @@ with a `price` (`items.ts`), in whole gold from 4. `trade.ts` says what a shop a
 do with it: a shop asks all of it and buys nothing, a fence pays a quarter and asks three quarters.
 `keepers.ts` is what they do all day, `errands.ts` who fetches what, and `masters.ts` who
 becomes the one master of a job in a building. `traders.test.cjs` checks the rules and
-`towns-traders.test.cjs` lives with them. Nobody can buy or sell yet, and nobody becomes a
-master: the first comes with the trade screen's side of it, the second with the scheduler.
+`towns-traders.test.cjs` lives with them.
+
+`counters.ts` is the deal itself. `traderAt` says whether somebody stands by a trader: within three
+cells, on one floor, with nothing solid between. `gearLines` is what they could buy and sell there now,
+with the price of each and why not, and `dealGear` does one of them at the price they were shown, or
+says why nothing changed. A shop sells off the shelf of its own building and never what that building
+has to keep. The caller lends it the customer's purse; no reducer calls it yet, and nobody becomes
+a master before the scheduler does it.
 
 `raises` tells a home when to raise one more: a bed free, nobody much without a job, and
 food for it, with the next one's food kept by once there are two workers, so that a town
