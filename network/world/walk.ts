@@ -256,18 +256,22 @@ export function settle(columns:Columns, fromX:number, fromZ:number, f:number, x:
   return quantize(on.at === -2 ? ref : on.top);
 }
 
-// Whether the slope of a ramp at a point is out of a step's reach for feet at f, as that column counts them:
-// there it is a wall, though its foot, which is in the same cell, is not.
-function sided(columns:Columns, x:number, z:number, f:number, h:number) {
+// Whether what stands in a cell is out of a step's reach there for feet at f, as that column counts them. The slope of a
+// ramp is a wall there, though its foot, which is in the same cell, is not; and so is the side of anything else
+// a body leans over by now, as one does that came down past its corner. In the air (step 0) it can't step up at all.
+function sided(columns:Columns, x:number, z:number, f:number, h:number, step = STEP_UP) {
   const col = columns(cellOf(x), cellOf(z));
-  return !!col && col.spans.some(s => !!s.ramp && s.lo < f + h && topOf(s, x, z) > f + STEP_UP) && footing(col, f, x, z, h, beside(columns, x, z)).at === -2;
+  return !!col && col.spans.some(s => s.beam === undefined && s.lo < f + h && topOf(s, x, z) > f + (s.ramp ? STEP_UP : step)) &&
+    (!step || footing(col, f, x, z, h, beside(columns, x, z)).at === -2);
 }
 
-// How far a walker gets along one axis before the side of a ramp bars its centre. A cell is asked for its room
+// How far a walker gets along one axis before the side of a ramp, or of what it leans over, bars its centre. A cell is asked for its room
 // where a body first leans over it, which may be a ramp's foot: from there it could go on up beside the ramp and then in under its slope.
-function flanks(columns:Columns, x:number, z:number, f:number, nx:number, nz:number, h:number, along:'x' | 'z') {
+function flanks(columns:Columns, x:number, z:number, f:number, nx:number, nz:number, h:number, along:'x' | 'z', step = STEP_UP) {
+  // By where rounding leaves it: that may be over the line into a cell it stops short of.
+  nx = quantize(nx); nz = quantize(nz);
   const k = cellOf(nx), j = cellOf(nz), to = along === 'x' ? nx : nz;
-  if ((k === cellOf(x) && j === cellOf(z)) || !sided(columns, nx, nz, reframe(columns, x, z, nx, nz, f), h)) return to;
+  if ((k === cellOf(x) && j === cellOf(z)) || !sided(columns, nx, nz, reframe(columns, x, z, nx, nz, f), h, step)) return to;
   const from = along === 'x' ? x : z, c = along === 'x' ? k : j;
   return to > from ? Math.max(from, c - 0.5 - EDGE) : Math.min(from, c + 0.5);
 }
@@ -1033,7 +1037,7 @@ function airAxis(columns:Columns, x:number, z:number, y:number, h:number, dx:num
     if (stepped) for (let b = cellOf(z - RADIUS + EDGE); b <= cellOf(z + RADIUS - EDGE); b++) top = Math.max(top, below(columns, x, z, y, k, b));
     return blocks(k, j, x, z, y, top);
   });
-  nx = clip(columns, x, z, y, h, 0, nx, 'x');
+  nx = flanks(columns, x, z, y, clip(columns, x, z, y, h, 0, nx, 'x'), z, h, 'x', 0);
   if (slopes) nx = reach(slopes, columns, solid, y, x, z, nx, z, 'x');
   // Its feet as the column it is in by now counts them.
   const f = reframe(columns, x, z, nx, z, y), next = stepped ? bearing(columns, nx, z, f) : 0;
@@ -1042,7 +1046,7 @@ function airAxis(columns:Columns, x:number, z:number, y:number, h:number, dx:num
     if (stepped) for (let a = cellOf(nx - RADIUS + EDGE); a <= cellOf(nx + RADIUS - EDGE); a++) top = Math.max(top, below(columns, nx, z, f, a, j));
     return blocks(k, j, nx, z, f, top);
   });
-  nz = clip(columns, nx, z, f, h, 0, nz, 'z');
+  nz = flanks(columns, nx, z, f, nx, clip(columns, nx, z, f, h, 0, nz, 'z'), h, 'z', 0);
   if (slopes) nz = reach(slopes, columns, solid, f, nx, z, nx, nz, 'z');
   return {x:quantize(nx), z:quantize(nz)};
 }
