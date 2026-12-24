@@ -67,11 +67,15 @@ function weigh(defs: Defs, s: Stand, all: readonly Carried[], backpack: number, 
 }
 
 /** What of theirs they could part with here: gear in their backpack. What they wear or hold is not for sale, and a stack is no gear. */
-const customer = (defs: Defs, all: readonly Carried[], backpack: number): Customer =>
-  ({goods: all.filter(i => i.slot.startsWith('pack:') && !i.amount && !defs[i.def]?.resource), gold: purse(defs, all).gold, room: !!freePack(all, backpack)});
-/** What becomes of a backpack when a piece of gear is dealt with: its price out of it, or into it once the piece is gone. */
-const paid = (defs: Defs, all: readonly Carried[], backpack: number, side: Side, gold: number, id?: bigint): Change | undefined =>
-  side === 'buy' ? exchange(defs, all, backpack, {gold}) : exchange(defs, all.filter(i => i.id !== id), backpack, {}, {gold});
+const customer = (defs: Defs, all: readonly Carried[]): Customer =>
+  ({goods: all.filter(i => i.slot.startsWith('pack:') && !i.amount && !defs[i.def]?.resource), gold: purse(defs, all).gold, room: true}); // paid() sees to the room
+/** What becomes of a backpack when a piece of gear is dealt with: its price out of it, which may be what makes room for the piece, or
+ * into it once the piece is gone. Nothing when there is no room. */
+function paid(defs: Defs, all: readonly Carried[], backpack: number, side: Side, gold: number, id?: bigint): Change | undefined {
+  if (side === 'sell') return exchange(defs, all.filter(i => i.id !== id), backpack, {}, {gold});
+  const change = exchange(defs, all, backpack, {gold});
+  return change && freePack(all.filter(i => !change.gone.includes(i.id)), backpack) ? change : undefined;
+}
 
 const TASTE = 10; // units a price is given for when there are none to deal with
 /** Everything there is to say to this one, in an order that stays the same. */
@@ -88,7 +92,7 @@ export function offers(defs: Defs, s: Stand, all: readonly Carried[], backpack: 
     else if (lots.length) put({...more, n: have, gold: 0, why: 'too few'});
     else put({...more, n: side === 'buy' ? 1 : TASTE, gold: side === 'buy' ? 0 : pays(r.q, TASTE) ?? 0, why: 'none'});
   }
-  for (const l of lines(defs, s, customer(defs, all, backpack)))
+  for (const l of lines(defs, s, customer(defs, all)))
     put({side: l.side, kind: 'gear', what: l.what, def: naming(l.what)?.def ?? l.what, n: 1, gold: l.gold, have: l.have, want: 100, why: l.why || paid(defs, all, backpack, l.side, l.gold, naming(l.what)?.id) ? l.why : 'no room'});
   return out;
 }
@@ -108,7 +112,7 @@ export function takeUp(defs: Defs, s: Stand, all: readonly Carried[], backpack: 
     return why || {gold, resource: r.what, n, change: change!};
   }
   if (n !== 1) return 'no such thing';
-  const done = deal(defs, s, customer(defs, all, backpack), what, side, shown);
+  const done = deal(defs, s, customer(defs, all), what, side, shown);
   if (typeof done === 'string') return done || 'no such thing';
   const change = paid(defs, all, backpack, side, done.gold, done.id);
   return change ? {gold: done.gold, id: done.id, def: done.def, change} : 'no room';

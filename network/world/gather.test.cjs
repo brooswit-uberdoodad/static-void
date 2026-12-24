@@ -13,10 +13,15 @@
 //   7. A town goes on by what is left: its workers fetch no more than that.
 //   8. A room saved before any of this: everything in it is as it was.
 //   9. A game that has no such items: no stroke, and a swing fells as it did.
-//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/gather.test.cjs
+//  10. What a stroke is for (aim.ts), in the room itself: across a corner, of
+//      two, ahead and not behind, on this side of a wall and on one's own
+//      floor. What a client would say it is, out of the chunks it was sent, is
+//      each time what had less in it afterwards; written down for the client's
+//      own copy of the rule (tools/world/AimCheck.cs).
+//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/gather.test.cjs [CASES]
 'use strict'
 const assert = require('node:assert/strict')
-const homes = require('./fixtures/homes.cjs')
+const homes = require('./fixtures/homes.cjs'), {line} = require('./fixtures/aim-cases.cjs')
 const KINDS = ['gold', 'wood', 'stone', 'ore', 'gems', 'food'], MOST = 50, PLACES = 8
 const ruled = source => source.replace("  bow: {hand:'two', equipment:'bow'},", "$&\n" + KINDS.map(r => `  ${r}: {resource:'${r}', stack:${MOST}},`).join('\n'))
   .replace('twoHandedEquipment?:string,', "$& resource?:string, stack?:number,")
@@ -45,7 +50,7 @@ function play(stage, room, from) {
       stand(x, z) {
         const cell = {x: Math.round(x), z: Math.round(z)}
         db.explorer.identity.update({...db.explorer.identity.find(who), ...cell})
-        for (const c of w.survey.windowFor(db.explorer.identity.find(who))) if (!db.chunk.key.find(c.key)) db.chunk.insert({key: c.key, roomId: room, payload: JSON.stringify(w.survey.materialize(room, w.seed, c.cx, c.cz))})
+        for (const c of w.survey.windowFor(db.explorer.identity.find(who))) if (!db.chunk.key.find(c.key)) db.chunk.insert({key: c.key, roomId: room, payload: w.survey.materialize(room, w.seed, c.cx, c.cz)})
         db.player.identity.update({...row(), ...cell, health: 20}); db.motion.identity.update({...db.motion.identity.find(who), x, z, y: 0, vy: 0})
         p.ready()
       },
@@ -216,4 +221,82 @@ for (const first of [true, false]) {
   o.swing(p.key, t)
   assert.equal(o.wood(t), towns.wood.each - bite, 'felled as before'); assert.equal(o.db.item.count(), p.mine().length + [...o.db.item.iter()].filter(i => i.owner !== 'c0ffeeA').length)
 }
-console.log('PASS gather: six resources by the stroke a worker makes, the same one for both to the last unit; ' + RESOURCES.length + ' in the ledger, none of them touched')
+
+// ---- 10. The hint and the stroke ----
+let strokes = 0, hit = 0, empty = 0, hidden = 0
+{
+  const w = play(on, 'alpha'), {a, db, api, survey} = w, lines = [], [n] = w.names, {aimed, shut} = require(on.out + '/check/aim.js')
+  const objects = new Map([...towns.wood.trees.map(id => [id, 1.6]), ...towns.deposits.map(d => [d.object, 1.6])])
+  const mines = new Map(w.sites.map(s => [s.site.mine.x + ',' + s.site.mine.z, 2.6]))
+  /** As StreamedWorld.TryObject goes about it: the tiles of the chunks this player was sent, less the stumps it was told of, on ground in floats. */
+  const hint = (name, at, way) => {
+    const mine = survey.windowFor(db.explorer.identity.find(a.c.sender)).map(c => JSON.parse(db.chunk.key.find(c.key).payload)), size = Math.sqrt(mine[0].heights.length) - 1
+    const scene = api.inside.sceneOf(w.host, 'alpha', false), stumps = new Set(api.stumpsInMyWindow(a.c).map(s => s.x + ',' + s.z)), cells = {}
+    const ground = (k, j) => { const c = mine.find(c => k >= c.cx * size && k < (c.cx + 1) * size && j >= c.cz * size && j < (c.cz + 1) * size); return Math.fround(c.heights[(j - c.cz * size) * (size + 1) + k - c.cx * size]) }
+    const things = mine.flatMap(c => c.tiles).filter(t => !stumps.has(t.x + ',' + t.z)).map(t => ({x: t.x, z: t.z, reach: objects.get(t.id) ?? mines.get(t.x + ',' + t.z) ?? 0}))
+      .filter(t => Math.max(Math.abs(t.x - at.x), Math.abs(t.z - at.z)) <= t.reach).map(t => ({...t, ground: scene.columns(t.x, t.z)?.base ?? ground(t.x, t.z)}))
+    for (let k = Math.round(at.x) - 3; k <= Math.round(at.x) + 3; k++) for (let j = Math.round(at.z) - 3; j <= Math.round(at.z) + 3; j++) {
+      const col = scene.columns(k, j); cells[k + ',' + j] = {ground: col ? col.base : ground(k, j), wall: scene.wall(k, j), ...col && {spans: col.spans}}
+    }
+    // Something else stands before what they would have been at.
+    const open = aimed(things, at, ...way, () => false), best = aimed(things, at, ...way, (k, j, h) => { const c = cells[k + ',' + j]; return shut(c.spans && {base: c.ground, spans: c.spans}, c.ground, c.wall, h) })
+    if (open !== best) hidden++
+    lines.push(line(name, at, way, best, things, cells, 0))
+    return things[best]
+  }
+  const all = () => new Map([...w.names.flatMap(t => [...w.sites.find(s => s.name === t).deposits.map(d => [d.x + ',' + d.z, w.leftAt(t, d)]), [w.site(t).site.mine.x + ',' + w.site(t).site.mine.z, w.town(t).ore]]),
+    ...[...db.felling.iter()].map(t => [t.x + ',' + t.z, t.left])])
+  /** A stroke that way from there; `want` is what it has to be at, or nothing. */
+  const stroke = (name, x, z, way, want, y = 0) => {
+    a.stand(x, z); db.motion.identity.update({...db.motion.identity.find(a.c.sender), y})
+    const scene = api.inside.sceneOf(w.host, 'alpha', false), at = {x, z, feet: Math.fround(scene.columns(Math.round(x), Math.round(z)) ? y : scene.world.feet({x, z, y}))}
+    const said = hint(name, at, way), was = all(); a.empty(); a.stroke(...way)
+    const now = all(), less = [...now].filter(([k, left]) => left < (was.get(k) ?? towns.wood.each)).map(([k]) => k)
+    // A client can't tell that one has nothing left: a stroke at it is a stroke at nothing, and at no other instead.
+    const gets = said && was.get(said.x + ',' + said.z) !== 0
+    assert.deepEqual(less, gets ? [said.x + ',' + said.z] : [], name + ': what it is at is what was said')
+    if (want !== undefined) assert.deepEqual(less, want ? [want.x + ',' + want.z] : [], name)
+    assert.equal(Object.values(a.all()).reduce((n, k) => n + k, 0) > 0, !!gets, name + ': and what comes off it is theirs')
+    strokes++; if (gets) hit++; else if (said) empty++
+  }
+  const E = [1000000, 0], back = [-1000000, 0], over = [1000000, 1000000], free = [-1000000, -1000000]
+  const t = w.tree(4), {mine} = w.site(n).site
+  // Across a corner, as far as a side.
+  stroke('diagonal', t.x - 1.5, t.z - 1.5, over, t)
+  stroke('diagonal, from the other corner', t.x + 1.5, t.z + 1.5, free, t)
+  stroke('diagonal and too far', t.x - 1.7, t.z - 1.5, over, null)
+  stroke('behind', t.x - 1.5, t.z - 1.5, free, null)
+  stroke('a mine, by its corner', mine.x - 2.5, mine.z - 2.5, over, mine)
+  // Two about somebody: two trees with one free cell between them, wherever such stand.
+  const {tree, columns} = api.inside.sceneOf(w.host, 'alpha', true), clear = (x, z) => !tree(x, z) && !columns(x, z)
+  let two
+  for (let r = 4; r < 160 && !two; r++) for (let dx = -r; dx <= r && !two; dx++) for (const dz of [-r, r]) {
+    const x = t.x + dx, z = t.z + dz
+    if (tree(x - 1, z) && tree(x + 1, z) && clear(x, z) && [-1, 0, 1].every(i => clear(x + i, z + 1) && clear(x + i, z - 1))) two = {x, z}
+  }
+  assert.ok(two, 'two trees with a cell between them')
+  const west = {x: two.x - 1, z: two.z}, east = {x: two.x + 1, z: two.z}
+  stroke('two, ahead', two.x, two.z, E, east); stroke('two, the other way', two.x, two.z, back, west)
+  stroke('two, neither ahead', two.x, two.z, [0, 1000000], null)
+  stroke('two, nearer the one behind', two.x - 0.4, two.z, E, east)
+  stroke('two in a line', two.x - 1, two.z + 1, [400000, -1000000], west); stroke('two, as far from both', two.x, two.z + 0.5, [0, -1000000])
+  stroke('high over it', t.x - 1, t.z, E, null, 6)
+  // A long rock beside a tree that nobody gathers from, put into the very chunk both of them read: past it there is no tree.
+  const t2 = w.tree(5), rock = on.catalog.definitions.find(d => d.solidHeight >= 2 && !d.halfZ && !d.shape && !objects.has(d.id)); assert.ok(rock, 'something solid')
+  stroke('before there is a rock', t2.x - 1.6, t2.z, E, t2)
+  const chunk = survey.windowFor(db.explorer.identity.find(a.c.sender)).map(c => db.chunk.key.find(c.key)).find(c => JSON.parse(c.payload).tiles.some(p => p.x === t2.x && p.z === t2.z)), made = JSON.parse(chunk.payload)
+  made.tiles.push({id: rock.id, x: t2.x - 1, z: t2.z, turns: 1}); db.chunk.key.update({...chunk, payload: JSON.stringify(made)})
+  stroke('past a rock', t2.x - 1.6, t2.z, E, null); assert.ok(hidden, 'only the rock is in the way')
+  stroke('from its other side', t2.x + 1, t2.z, back, t2)
+  const d = w.site(n).deposits[0]
+  stroke('a deposit', d.x - 1, d.z, E, d)
+  // Anywhere round every one of them, any way: whatever the client says.
+  let k = 11; const roll = max => (k = Math.imul(k, 48271) % 0x7fffffff, Math.abs(k) % max)
+  for (const at of [t, two, west, mine, ...w.sites.flatMap(s => [s.site.mine, ...s.deposits])]) for (let i = 0; i < 12; i++) {
+    const x = at.x + (roll(401) - 200) / 100, z = at.z + (roll(401) - 200) / 100
+    stroke('round ' + at.x + ',' + at.z + ' ' + i, x, z, [roll(2000001) - 1000000, roll(2) ? 1000000 : -1000000])
+  }
+  assert.ok(hit > 60 && strokes - hit > 60 && hidden && empty, hit + ' of ' + strokes + ', ' + empty + ' empty, ' + hidden + ' hidden')
+  if (process.argv[2]) require('node:fs').writeFileSync(process.argv[2], lines.join('\n') + '\n')
+}
+console.log('PASS gather: six resources by the stroke a worker makes, the same one for both to the last unit; ' + RESOURCES.length + ' in the ledger, none of them touched; ' + strokes + ' strokes from anywhere, ' + hit + ' at something, all where a client says')

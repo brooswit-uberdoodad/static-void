@@ -5,7 +5,7 @@
 // any: a change is worked out whole, or there is none.
 //
 // Pure: no tables. index.ts keeps the rows.
-import {RESOURCES, isResource, parts, stock, type Price, type Resource, type Stock} from './ledger';
+import {RESOURCES, isResource, noPrice, parts, stock, type Price, type Resource, type Stock} from './ledger';
 import {MAX_WORTH} from './market';
 import {freePack, packSlot, type Defs, type Held} from './items';
 
@@ -55,8 +55,10 @@ export function roomFor(defs: Defs, carried: readonly Carried[], backpack: numbe
   return stacksOf(carried, kind.def).reduce((n, i) => n + Math.max(0, kind.most - i.amount), free * kind.most);
 }
 /** So much out of a backpack and so much into it, at once: what goes makes room for what comes. undefined, and nothing
- * changes, if there isn't so much or it doesn't all fit. Out of the last places first and into the first. */
+ * changes, if there isn't so much or it doesn't all fit, or if either is no record of whole units of 0..100000 of resources there
+ * are (ledger.ts noPrice), whoever asked. Out of the last places first and into the first. */
 export function exchange(defs: Defs, carried: readonly Carried[], backpack: number, out: Price, into: Price = {}): Change | undefined {
+  if (noPrice(out) || noPrice(into)) return undefined;
   const kinds = stackDefs(defs), pack = carried.map(i => ({...i})), was = new Map(carried.map(i => [i.id, i.amount]));
   for (const [what, n] of parts(out)) {
     let left = n;

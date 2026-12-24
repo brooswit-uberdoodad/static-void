@@ -391,6 +391,18 @@ const TOWER = [TILE, ...box(STONE, [0], to(0, 2), [0]), ...box(WOOD, to(-5, 5), 
     fell(A.key); const walk = c.walk; c.walk = undefined; const [down] = fall([c]); c.walk = walk
     assert.ok(down.length > 8 && c.body().y === b.base && s.r.clock < until, 'down before they are up'); assert.ok(c.health() < 20)
   }
+  // With nobody about, so that no player has any of the town loaded, one of the town's falls just as before eyes, onto
+  // what stands below: not on through it, as where only loaded chunks count and none is.
+  {
+    const low = 3, over = [...deck, ...box(STONE, [4], to(0, low - 1), [0])], near = c => Math.hypot(c.cx * 16 + 8 - b.x0, c.cz * 16 + 8 - b.z0) < 80
+    const [seen, alone] = [false, true].map(gone => {
+      set([[N, on_(4)]]); replan(s.r, s.work, over)
+      if (gone) for (const c of [...s.db.chunk.iter()]) { const [cx, cz] = c.key.split(':').slice(1).map(Number); if (near({cx, cz})) s.db.chunk.key.delete(c.key) }
+      fell(A.key); const [down] = fall([N]); assert.equal(N.body().y, b.base + low, 'onto what is under it'); assert.equal(s.db.toppled.count(), 0)
+      return [steps(down), 20 - N.health()]
+    })
+    assert.deepEqual(alone, seen, 'the same fall with nobody there'); assert.ok(seen[1] > 0)
+  }
   // Half over what is left of a floor they stay there; beside it an NPC doesn't catch hold of its edge.
   {
     set([[N, on_(1.45, 1)], [P, on_(4)]])

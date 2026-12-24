@@ -108,6 +108,12 @@ assert.deepEqual(exchange(defs, pack, 4, {}, {wood: 60}), {now: [{id: 2n, amount
 assert.deepEqual(exchange(defs, pack, 4, {wood: 160}), {now: [{id: 2n, amount: 90}], gone: [3n], more: []})
 assert.equal(exchange(defs, pack, 3, {}, {ore: 1}), undefined, 'a full pack takes nothing')
 assert.equal(exchange(defs, pack, 4, {wood: 251}), undefined, 'nor gives what it has too little of')
+// Records that are none: nothing goes out and nothing comes in, whichever side they are on and whatever is beside them.
+for (const bad of [{silver: 1}, {silver: 0}, {toString: 1}, {wood: -1}, {wood: 1.5}, {wood: NaN}, {wood: Infinity}, {wood: '60'}, {wood: 5n}, {wood: null}, {wood: 100001}, {wood: 2 ** 53}, null, 60, 'wood', [60]]) {
+  assert.equal(exchange(defs, pack, 4, bad), undefined, 'out'); assert.equal(exchange(defs, pack, 4, {}, bad), undefined, 'in')
+  assert.equal(exchange(defs, pack, 4, {gold: 1}, bad), undefined); assert.equal(exchange(defs, pack, 4, bad, {gold: 1}), undefined)
+}
+assert.deepEqual(exchange(defs, pack, 4, {wood: 0}, {ore: 0}), {now: [], gone: [], more: []}, 'none of something is a record')
 // What is sold makes room for what it fetches.
 assert.deepEqual(exchange(defs, pack, 3, {wood: 150}, {ore: 7}), {now: [], gone: [3n], more: [{def: 'ore-load', slot: 'pack:2', amount: 7}]})
 assert.deepEqual([merges(defs, pack[1], pack[2]), merges(defs, pack[2], pack[1]), merges(defs, pack[1], pack[3]), merges(defs, pack[0], pack[0])], [0, 50, 0, 0])

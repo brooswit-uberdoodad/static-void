@@ -9,6 +9,9 @@
 //   round    Bought in the hall and sold to the same town's fence, in one go or bit by bit, across what the town needs: never a coin gained.
 //   refused  A worse price than was shown, too much, no gold, no room, nobody there any more: nothing at all changes.
 //   gear     A sword sold to a fence is that very sword, and somebody else can buy it, for more; only one of two who want it gets it.
+//   counter  A shop sells the gear on its own shelf, over what its own places need: the oldest, once, for every coin of its price.
+//            Not for a price from before, a coin short or with no room. A fence with no room for more buys no gear.
+//   outpost  What is sold to the fence at the hall can be bought back from the one at that town's outpost.
 //   saved    A room saved in the middle of it and opened again has the same stores, purses and prices.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/trading.test.cjs
 'use strict'
@@ -27,8 +30,11 @@ const stage = homes({metal: 400, stations: true, ruled, change: p => {
   for (const t of p.towns.towns) {
     for (const u of t.units) if (u.role === 'soldier') u.cost = {gold: 10, metal: 9000}; else if (u.at === 'barracks') { u.at = 'hall'; u.places = u.role === 'guard' ? 1 : 2 }
     const more = {at: 'hall', seconds: 5, equipment: '', health: 3, places: 1, pace: 0.8}
-    t.units.push({...more, creature: t.name + '-fence', role: 'fence', cost: {gold: 30}, station: ['desk', 'post']}, {...more, creature: t.name + '-keeper', role: 'shopkeeper', cost: {gold: 40}, station: ['counter']})
+    t.units.push({...more, creature: t.name + '-fence', role: 'fence', cost: {gold: 30}, station: ['desk', 'post']}, {...more, creature: t.name + '-keeper', role: 'shopkeeper', cost: {gold: 40}, station: ['counter']},
+      // Who learns to wear a sword made in the hall, at one place. Nobody does: it costs what no town has.
+      {...more, creature: t.name + '-blade', role: 'soldier', cost: {gold: 60, metal: 9000}, equipment: 'sword', station: ['counter'], kit: [{'kit0.mainHand': 'sword'}]})
   }
+  p.towns.buildings.hall.recipes = [{name: 'sword', from: {metal: 10}, items: {sword: 1}, seconds: 10, station: ['desk']}]
 }})
 const {pays, asks} = require(stage.out + '/check/market.js')
 const w = stage.open('alpha'), {db, api} = w, [n, other] = w.sites.map(s => s.name)
@@ -36,15 +42,16 @@ const one = (town, role) => w.people(town, role)[0], bodyOf = f => db.npcBody.ke
 w.until('both towns have somebody to deal with', 900, () => [n, other].every(t => one(t, 'fence') && one(t, 'shopkeeper') && db.station.key.find(one(t, 'shopkeeper').key)?.kind === 'counter' && db.folk.key.find(one(t, 'shopkeeper').key).job === 'wait'), w.books)
 
 /** Somebody who plays there. */
-function person(c, {db, api, survey, seed} = w) {
+function person(c, w_ = w) {
+  const {db, api, survey, seed} = w_
   const who = c.sender, hex = who.toHexString(), row = () => db.player.identity.find(who), mine = () => [...db.item.iter()].filter(i => i.owner === hex)
-  const p = {c, mine,
+  const p = {c, mine, world: w_,
     stand({x, z, y}) {
       const cell = {x: Math.round(x), z: Math.round(z)}
       db.explorer.identity.update({...db.explorer.identity.find(who), ...cell, readyAt: 0n, downUntil: 0n})
       for (const at of survey.windowFor(db.explorer.identity.find(who))) if (!db.chunk.key.find(at.key)) db.chunk.insert({key: at.key, roomId: row().roomId, payload: JSON.stringify(survey.materialize(row().roomId, seed, at.cx, at.cz))})
       db.player.identity.update({...row(), ...cell, health: 20}); db.motion.identity.update({...db.motion.identity.find(who), x, z, y: y ?? 0, vy: 0})
-      c.timestamp.microsSinceUnixEpoch = w.clock
+      c.timestamp.microsSinceUnixEpoch = w_.clock
     },
     with(trader) { api.tradeWith(c, {sequence: row().actionSeq + 1, trader}); return p.lines() },
     lines: () => api.tradeLines(c), line: (what, n) => p.lines().find(l => l.what === what && (n === undefined || l.n === n)),
@@ -71,8 +78,7 @@ const put = (t, r, amount) => w.lose(() => {
   else { const s = [...db.townStock.iter()].find(s => s.town === row.key && s.resource === r); db.townStock.key.update({...s, amount, war: 0}) }
 })
 /** Up to one of them, a cell off on a side with nothing between. */
-function upTo(p, t, role, away = 1) {
-  const f = one(t, role), at = bodyOf(f)
+function upTo(p, t, role, away = 1, f = one(t, role), at = p.world.db.npcBody.key.find(f.key)) {
   for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { p.stand({x: at.x + dx * away, z: at.z + dz * away}); if (p.with(f.key).length) return f }
   assert.fail('no way up to the ' + role)
 }
@@ -184,6 +190,34 @@ let trips = 0
   const were = [has(n), has(other).wood]; w.lose(() => b.ask('sell', 'wood', 10, 0)); assert.deepEqual([has(n), has(other).wood], [were[0], were[1] + 10], 'paid and stored where it was sold')
 }
 
+// ---- over the counter ----
+{
+  const T = 'alpha/' + n, hall = w.works(n, 'hall')[0].key, make = () => w.holdings.made(w.host, 'alpha', T, 'sword', hall), shelf = () => [...db.item.iter()].filter(i => i.owner === 'stock:' + T && i.def === 'sword' && i.slot === hall).sort((p, q) => Number(p.id - q.id))
+  const same = (why, go) => { const was = everything(); go(); assert.equal(everything(), was, why) }, sword = p => p.lines().find(l => l.what === 'sword')
+  for (const i of shelf()) db.item.id.delete(i.id)
+  a.given({gold: 1060}); b.given({gold: 60}); const k = upTo(a, n, 'shopkeeper'); b.stand(db.motion.identity.find(a.c.sender)); b.with(k.key)
+  assert.deepEqual([sword(a).gold, sword(a).have, sword(a).why], [60, 0, 'none'], 'out of it'); same('none there', () => a.ask('buy', 'sword', 1, 60))
+  let kept = 0; for (; !sword(a).have && kept < 5; kept++) { same('what its own places need stays', () => a.ask('buy', 'sword', 1, 60)); make() }
+  const {id} = shelf()[0]; assert.ok(kept > 1); assert.deepEqual([sword(a).have, sword(a).why], [1, '']); same('a price from before', () => a.ask('buy', 'sword', 1, 59)); same('they buy none', () => a.ask('sell', 'sword#' + id, 1, 0))
+  b.given({gold: 59}); same('a coin short', () => { assert.equal(sword(b).why, 'short of gold'); b.ask('buy', 'sword', 1, 60) })
+  b.given({gold: 70, sword: 7}); same('a full backpack', () => { assert.equal(sword(b).why, 'no room'); b.ask('buy', 'sword', 1, 60) })
+  // The last coin of a stack makes the room there is for it. Two want it, and one gets it.
+  b.given({gold: 60, sword: 7}); a.given({gold: 1060}); const was = has(n).gold, all = [...db.item.iter()].filter(i => i.def === 'sword').length
+  w.lose(() => { b.ask('buy', 'sword', 1, 60); a.ask('buy', 'sword', 1, 60) })
+  assert.deepEqual([b.has('gold'), b.has('sword'), a.has('gold'), a.has('sword'), has(n).gold - was, shelf().length], [0, 8, 1060, 0, 60, kept - 1], 'a coin at a time and a sword at a time')
+  assert.equal(db.item.id.find(id).owner, b.c.sender.toHexString(), 'that very sword, the oldest'); assert.equal([...db.item.iter()].filter(i => i.def === 'sword').length, all)
+}
+
+// ---- a full fence ----
+{
+  const mine = 'fence:alpha/' + n, room = 80 - [...db.item.iter()].filter(i => i.owner === mine).length, ids = []
+  for (let i = 0; i < room; i++) ids.push(db.item.insert({id: 0n, roomId: 'alpha', def: 'bow', owner: mine, slot: '', scope: 'away', x: 0, z: 0}).id)
+  put(n, 'gold', 3000); a.given({sword: 1, wood: 10}); upTo(a, n, 'fence'); const l = a.lines().find(l => l.kind === 'gear' && l.side === 'sell'), was = everything()
+  assert.equal(l.why, 'fence full'); a.ask('sell', l.what, 1, l.gold); assert.equal(everything(), was, 'no more gear'); w.lose(() => a.ask('sell', 'wood', 10, 0)); assert.equal(a.has('wood'), 0, 'though wood goes to the stores')
+  for (const id of ids) db.item.id.delete(id)
+  w.lose(() => a.ask('sell', l.what, 1, l.gold)); assert.equal(a.has('sword'), 0)
+}
+
 // ---- saved ----
 {
   a.given({gold: 300, wood: 80}); const f = upTo(a, n, 'fence'), lines = a.lines(), room = stage.open('alpha', {from: w})
@@ -191,4 +225,18 @@ let trips = 0
   assert.deepEqual(room.api.tradeLines(room.host), lines, 'the same prices, still with ' + f.key)
 }
 w.run(30, w.books)
-console.log(`PASS trading: prices shown by need, out of it and not dealt in told apart; sold to a fence into the right town's stores and used; bought at the hall; ${trips} round trips of 100 without a coin gained; nothing changed by what was refused; gear by the piece; kept over a restart`)
+
+// ---- one town's fences, at the hall and at its outpost ----
+{
+  const v = homes({gather: true, coast: true, outposts: true, ruled, change: p => {
+    p.towns.raid = {size: 2, first: 36_000, for: 60}; p.towns.outposts.most = 1; for (const b of Object.values(p.towns.buildings)) if (b.homes) b.homes += 2
+    Object.assign(p.towns.folk, {start: 14, wanders: true}); Object.assign(p.towns.start, {gold: 3000, wood: 6000, food: 900, built: 12})
+    for (const t of p.towns.towns) { t.units.push({creature: t.name + '-fence', role: 'fence', at: 'hall', cost: {gold: 30}, seconds: 5, equipment: '', health: 3, places: 1, pace: 0.8}); p.towns.outposts.jobs = {[t.name + '-fence']: 1, ...p.towns.outposts.jobs} }
+  }}).open('alpha'), n = v.sites[0].name, out = f => /\/\d+$/.test(v.db.posted.key.find(f.key)?.work ?? '')
+  v.until('a fence at the hall and one at the outpost', 1500, () => v.people(n, 'fence').length === 2 && v.people(n, 'fence').filter(out).length === 1, v.books)
+  const p = person(v.host, v), q = joined('Q', v), fence = far => v.people(n, 'fence').find(f => out(f) === far), coins = () => p.has('gold') + q.has('gold') + v.stores(n).gold
+  p.given({sword: 1}); q.given({gold: 45}); const {id} = p.mine()[0], what = 'sword#' + id, had = coins()
+  upTo(p, n, '', 1, fence(false)); v.lose(() => p.ask('sell', what, 1, 15)); assert.deepEqual([p.has('gold'), p.has('sword')], [15, 0])
+  upTo(q, n, '', 1, fence(true)); v.lose(() => q.ask('buy', what, 1, 45)); assert.deepEqual([q.has('gold'), v.db.item.id.find(id).owner], [0, q.c.sender.toHexString()], 'sold at the hall, bought at the outpost, the same sword'); assert.equal(coins(), had)
+}
+console.log(`PASS trading: prices shown by need, out of it and not dealt in told apart; sold to a fence into the right town's stores and used; bought at the hall; ${trips} round trips of 100 without a coin gained; nothing changed by what was refused; gear by the piece, over the counter and from one fence to the other; kept over a restart`)

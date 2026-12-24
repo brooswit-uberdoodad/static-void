@@ -45,10 +45,11 @@
 // second's worth of walking at once, so a town far from everybody goes on at
 // the same pace for a tenth of the work.
 import {type Body, type Character, type Feud, type Intent, type Side, type Task, relation, spot} from './character';
+import {aimed, gets, shut, type Thing} from './aim';
 import {EYE as AIMS, type Target, type Vec} from './arrow';
 import {reachCells} from './items';
 import {answer, circuit, onward, type Call, type Holder} from './guards';
-import type {Lying} from './errands';
+import {STOCKED, type Lying} from './errands';
 import {keepers} from './keepers';
 import {BY, CLOSE, THREAT, beside, wardOf, type Ward} from './escorts';
 import {ROLES, escorts, fights, holds, inArms, marches, offeredAt, patrols, placesAt, smithed, nearest as closest, openings, posting, raises, shy, trades, type Job} from './jobs';
@@ -634,9 +635,10 @@ export function townsfolk(h: Hooks) {
       const what = r.resource as Resource;
       shelves[what] = {have: has.town[what] + has.war[what], need: r.need, spare: Math.max(0, has.town[what] - kept[what])};
     }
+    const goods = trade === 'fence' ? piecesOf(ctx, fenceOf(town.key)) : place ? piecesOf(ctx, stockOf(town.key)).filter(i => i.slot === place.work) : [];
     return {town: town.key, stand: {trade, raw: trade === 'fence' || at === towns!.order[0], shelves, gold: Math.max(0, has.town.gold - kept.gold),
       sells: trade === 'shop' ? [...new Set(defOf(town).units.filter(u => u.kit && offeredAt({at: u.at, also: alsoAt(u.creature)}).includes(at)).flatMap(u => u.kit!.flatMap(set => Object.values(set))))] : [],
-      goods: trade === 'fence' ? piecesOf(ctx, fenceOf(town.key)) : place ? piecesOf(ctx, stockOf(town.key)).filter(i => i.slot === place.work) : [],
+      goods, full: goods.length >= STOCKED,
       spare: def => place ? surplus(ctx, town.key, def, place.work) : 0}};
   }
   /** Where whoever is dealing with one of them stands, while that is near enough to go on with it. */
@@ -825,23 +827,30 @@ export function townsfolk(h: Hooks) {
     }
     return undefined;
   }
-  /** What there is to gather within somebody's reach that they have room for, and most the way they face. */
-  function near(ctx: Context, c: Actor, facing: {x: number, z: number}, scene: Scene): Task | undefined {
-    const b = c.body, hands = towns && b && h.pocket(ctx, c);
-    if (!hands) return undefined;
-    const found: {task: Task, x: number, z: number}[] = [], long = Math.hypot(facing.x, facing.z) || 1;
-    if (hands.room('wood') > 0) for (let x = Math.ceil(b!.x - TREE); x <= b!.x + TREE; x++) for (let z = Math.ceil(b!.z - TREE); z <= b!.z + TREE; z++)
-      if (scene.tree(x, z)) found.push({task: {on: 'tree', x, z}, x, z});
-    for (const {name, site: {mine}, deposits} of digs(ctx, c.roomId)) {
-      const key = c.roomId + '/' + name;
-      if (reaches(b!, mine.x, mine.z, MINE) && hands.room('gold') > 0 && ctx.db.town.key.find(key)?.ore) found.push({task: {on: 'mine'}, ...mine});
-      for (const d of deposits) if (reaches(b!, d.x, d.z, TREE)) {
-        const of = towns!.deposits![d.kind];
-        if (hands.room(of.resource) > 0 && heldAt(ctx, depositKey(key, d.x, d.z), of)) found.push({task: {on: 'deposit', x: d.x, z: d.z}, x: d.x, z: d.z});
-      }
+  /** What there is to gather round somebody who is none of a town's people, and how they stand to it (aim.ts). */
+  function nodes(ctx: Context, c: Actor, b: Body, scene: Scene) {
+    const found: {task: Task, thing: Thing}[] = [], groundOf = (x: number, z: number) => scene.columns(x, z)?.base ?? scene.world.floor(x, z);
+    const add = (task: Task, x: number, z: number, reach: number) => { if (reaches(b, x, z, reach)) found.push({task, thing: {x, z, reach, ground: groundOf(x, z)}}); };
+    for (let x = Math.ceil(b.x - TREE); x <= b.x + TREE; x++) for (let z = Math.ceil(b.z - TREE); z <= b.z + TREE; z++)
+      if (scene.tree(x, z)) add({on: 'tree', x, z}, x, z, TREE);
+    for (const {site: {mine}, deposits} of digs(ctx, c.roomId)) {
+      add({on: 'mine'}, mine.x, mine.z, MINE);
+      for (const {x, z} of deposits) add({on: 'deposit', x, z}, x, z, TREE);
     }
-    const ahead = ({x, z}: {x: number, z: number}) => ((x - b!.x) * facing.x + (z - b!.z) * facing.z) / long / (Math.hypot(x - b!.x, z - b!.z) || 1);
-    return found.sort((p, q) => ahead(q) - ahead(p) || p.x - q.x || p.z - q.z)[0]?.task;
+    const closed = (k: number, j: number, h: number) => { const col = scene.columns(k, j); return shut(col, col ? col.base : scene.world.floor(k, j), scene.wall(k, j), h); };
+    // Among blocks a body's y is as high as they count it, and on open ground over that.
+    return {found, closed, at: {x: b.x, z: b.z, feet: scene.columns(cellOf(b.x), cellOf(b.z)) ? b.y : scene.world.feet(b)}};
+  }
+  /** What a stroke of theirs that way is for. */
+  function near(ctx: Context, c: Actor, facing: {x: number, z: number}, scene: Scene): Task | undefined {
+    if (!towns || !c.body) return undefined;
+    const {found, closed, at} = nodes(ctx, c, c.body, scene);
+    return found[aimed(found.map(f => f.thing), at, facing.x, facing.z, closed)]?.task;
+  }
+  /** Whether they can get at it from where they are. */
+  function gettable(ctx: Context, c: Actor, b: Body, task: Task, scene: Scene): boolean {
+    const {found, closed, at} = nodes(ctx, c, b, scene);
+    return found.some(({task: t, thing}) => t.on === task.on && (!('x' in t) || 'x' in task && t.x === task.x && t.z === task.z) && gets(at, thing, closed));
   }
 
   /** A stroke of work (character.ts Task) by one of a town's people, if they
@@ -858,8 +867,8 @@ export function townsfolk(h: Hooks) {
       return {fx: facing.x, fz: facing.z};
     };
     if (task.on === 'tree' || task.on === 'mine' || task.on === 'deposit') {
-      // Whoever comes by it on foot may be up on something, or in the middle of something else.
-      const hands = f && town ? handsOf(ctx, f) : b.y <= BODY && h.idle(ctx, c.key) ? h.pocket(ctx, c) : undefined;
+      // Whoever comes by it on foot may be up on something, behind something or in the middle of something else.
+      const hands = f && town ? handsOf(ctx, f) : h.idle(ctx, c.key) && gettable(ctx, c, b, task, scene) ? h.pocket(ctx, c) : undefined;
       const at = hands && gathers(ctx, c, b, task, scene, hands, town);
       if (!at) return false;
       const faced = face(at.x, at.z);
@@ -3158,6 +3167,10 @@ export function townsfolk(h: Hooks) {
         return;
       }
     }
+    // Whoever has some of what the town is out of digs the rest of a load, if there is more of it, and brings it home:
+    // somebody waits for that, and there is always one more block to lay.
+    const out = OTHERS.find(what => load[what] && !has.town[what]);
+    if (out && (own.job !== 'store' && go(deposits(out).slice(0, 6)) || home())) return;
     const unbuilt = works.filter(w => !w.finished && mine(w));
     const list = [...works.filter(w => w.finished && (w.missing || w.hurt) && mine(w)), ...unbuilt.filter(w => w.index >= OUT), ...unbuilt.filter(w => w.index < OUT)];
     for (const w of list) {
