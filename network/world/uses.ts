@@ -1240,8 +1240,8 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     endAll(ctx, c.key);
     const falls = waited.filter(({row}) => row.fell && row.at > now);
     if (falls.length) { const world = h.worldOf(ctx, c.roomId); for (const {row, way} of falls) happens(ctx, row, world, way); }
-    // Nobody has anything for one that was called.
-    const who = c.as || by.quiet || by.steady || by.who === c.key || !artifacts.size ? undefined : h.characterOf(ctx, by.who);
+    // Nobody has anything for one that was called, nor for one they only hit out of madness.
+    const who = c.as || by.strays || by.quiet || by.steady || by.who === c.key || !artifacts.size ? undefined : h.characterOf(ctx, by.who);
     if (who?.health && who.roomId === c.roomId) acts(ctx, who, 'felled', c);
   }
 
