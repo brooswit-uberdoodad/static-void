@@ -29,7 +29,7 @@ const {catalog} = require(out + '/check/catalog.js')
 const {world} = require(out + '/check/worlddata.js')
 const known = id => catalog.definitions.some(d => d.id === id)
 const solid = id => catalog.definitions.some(d => d.id === id && !d.shape && d.solidHeight > 0) // as survey.ts tells it
-const shapeOf = id => { const d = catalog.definitions.find(d => d.id === id); return d?.shape ? {shape: d.shape, height: d.shape === 'block' ? d.height : 1, climb: d.climb, ledge: d.ledge, beam: d.beam} : undefined }
+const shapeOf = id => { const d = catalog.definitions.find(d => d.id === id); return d?.shape ? {shape: d.shape, height: d.shape === 'block' ? d.height : 1, climb: d.climb, ledge: d.ledge, beam: d.beam, capRgb: d.capRgb} : undefined }
 const clone = v => JSON.parse(JSON.stringify(v))
 
 // --- Pack checks -----------------------------------------------------------

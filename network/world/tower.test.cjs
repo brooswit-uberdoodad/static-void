@@ -34,7 +34,7 @@ const {towerLayout, checkTower} = require(out + '/check/tower.js')
 const {catalog} = require(out + '/check/catalog.js')
 const {world} = require(out + '/check/worlddata.js')
 const defs = new Map(catalog.definitions.map(d => [d.id, d]))
-const shapeOf = id => { const d = defs.get(id); return d?.shape ? {shape: d.shape, height: d.shape === 'block' ? d.height : 1, climb: d.climb, ledge: d.ledge, beam: d.beam} : undefined }
+const shapeOf = id => { const d = defs.get(id); return d?.shape ? {shape: d.shape, height: d.shape === 'block' ? d.height : 1, climb: d.climb, ledge: d.ledge, beam: d.beam, capRgb: d.capRgb} : undefined }
 const {climb, settle, reseat, cellOf, BODY} = walk
 const size = survey.size
 const def = world.structures.find(s => s.tower)
