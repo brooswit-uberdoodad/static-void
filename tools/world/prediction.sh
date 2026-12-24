@@ -68,9 +68,9 @@ for dll in "$lib"/{mscorlib,System,System.Core,System.Web.Extensions,Facades/net
            "$managed"/UnityEngine.{CoreModule,PhysicsModule,JSONSerializeModule}.dll; do
   refs+=("-r:$dll")
 done
-# GridReplay and StreamedWorld, and every runtime file those two need to compile.
-runtime=("$pkg"/Runtime/{GridReplay,StreamedWorld,StreamedTowns,TileShapes,TownBlocks,GroundCut,FarMesh,OwnedMesh}.cs \
-         "$pkg"/Runtime/StaticVoid{Aim,Walk,SessionContracts}.cs)
+. tools/world/runtime-files.sh
+runtime=()
+for f in "${runtimeFiles[@]}"; do runtime+=("$pkg/Runtime/$f.cs"); done
 "$data/NetCoreRuntime/dotnet" "$data/DotNetSdkRoslyn/csc.dll" -nologo -noconfig -nostdlib -langversion:9.0 \
   -nowarn:0649 -out:"$out/check.exe" "${refs[@]}" "${runtime[@]}" \
   "$sample/GridPrediction.cs" tools/world/PredictionCoverage.cs "${checks[@]}"
