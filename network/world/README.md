@@ -2878,6 +2878,9 @@ they are: same key, same work, same name.
   put by for them. They have their old job until they are at the place and have learnt the
   new one, then the old one is somebody else's to take. What they wore goes back on a shelf,
   or is gone if it was only what they came with.
+- A piece of the set they have on already, one the town made, needs no second one: they keep
+  it, and only what they lack is put by. The set is whole all the same, or they don't go:
+  the town picks from those there is a whole set for. `towns-worn.test.cjs` does that.
 - The building then rests for the job's `cooldown` (`facility`, over a restart as well).
 - Killed on the way, or with the building gone, everything is back where it was.
 - Whoever comes to learn may have the place of somebody in arms who only keeps it between

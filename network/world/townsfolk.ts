@@ -1973,8 +1973,9 @@ export function townsfolk(h: Hooks) {
       ctx.db.npc.key.update({...n, creature: unit.creature, health: Math.max(1, whole(unit) - Math.max(0, whole(before) - n.health)), revision: n.revision + 1});
       if (!further || unit.gear || unit.kit) ctx.db.npcBody.key.update({...b, equipment: unit.equipment});
       if (unit.kit) {
-        const set = dressed(ctx, unit, r.key) ?? {}, whole = setFrom(unit.kit, item => countOf(ctx, asideFor(r.key))[item] ?? 0);
-        h.outfit(ctx, r.key, t.roomId, town.key, set, item => shelfFor(ctx, town, item, w.key), whole ? undefined : slot => !!unit.kit![0][slot]);
+        const set = dressed(ctx, unit, r.key) ?? {}, worn = wornBy(ctx, r.key);
+        const whole = unit.kit.find(k => Object.entries(k).every(([slot, item]) => (set[slot] ?? worn[slot]) === item)) ?? unit.kit[0];
+        h.outfit(ctx, r.key, t.roomId, town.key, set, item => shelfFor(ctx, town, item, w.key), slot => !!whole[slot]);
       } else if (further && unit.gear) h.outfit(ctx, r.key, t.roomId, town.key, {}, item => shelfFor(ctx, town, item, w.key));
       if (unit.gear && !unit.kit) h.issue(ctx, r.key, t.roomId, unit.gear[Math.min(unit.gear.length - 1, Math.floor(ctx.random() * unit.gear.length))]);
       t.folk[i] = release(ctx, f, {unit: unit.creature, shun: ''});
@@ -2002,11 +2003,14 @@ export function townsfolk(h: Hooks) {
 
   /** The kinds of building somebody has gone further at. */
   const beenAt = (ctx: Context, key: string): string[] => ctx.db.career.key.find(key)?.been.split(',') ?? [];
-  /** What they go to their new job with: a set out of what is put by for them, as much of one as it may be taken with, or
-   * nothing for a job that takes none. Undefined: they can't have it yet. */
+  /** What somebody has on that the town made: a set for their next job is whole with that. What they were only sent out with is no such piece. */
+  const wornBy = (ctx: Context, key: string): Loadout =>
+    Object.fromEntries(piecesOf(ctx, npcKey(key)).filter(i => !ctx.db.issued.id.find(i.id)).map(i => [i.slot, i.def]));
+  /** What they go to their new job with, besides what they have on: a set out of what is put by for them, as much of one as it may be
+   * taken with, or nothing for a job that takes none. Undefined: they can't have it yet. */
   const dressed = (ctx: Context, unit: TownUnit, key: string): Loadout | undefined => {
     const has = countOf(ctx, asideFor(key));
-    return unit.kit ? setFrom(unit.kit, item => has[item] ?? 0, unit.least) : {};
+    return unit.kit ? setFrom(unit.kit, item => has[item] ?? 0, unit.least, wornBy(ctx, key)) : {};
   };
   /** They don't go for that job after all: what was put by for them is the town's again, and their place there anybody's. */
   function forget(ctx: Context, r: {key: string, town: string}) {
@@ -2266,7 +2270,7 @@ export function townsfolk(h: Hooks) {
     // building. Of those jobs as many are learnt there at once as it has places.
     let shelves = new Map<string, ReturnType<typeof piecesOf>>();
     const from = (w: Work) => { let all = shelves.get(w.key); if (!all) shelves.set(w.key, all = fitting(ctx, town, w)); return all; };
-    const made = (u: TownUnit, w: Work) => u.kit ? setFrom(u.kit, item => from(w).filter(i => i.def === item).length, u.role === 'worker' && workers() >= def.hands ? undefined : u.least) : {};
+    const made = (u: TownUnit, w: Work, key?: string) => u.kit ? setFrom(u.kit, item => from(w).filter(i => i.def === item).length, u.role === 'worker' && workers() >= def.hands ? undefined : u.least, key === undefined ? {} : wornBy(ctx, key)) : {};
     const as = (creature: string) => units.find(u => u.creature === creature)!;
     const asked = (w: Work, can: (u: TownUnit) => boolean): Hiring => {
       const jobs = units.map(u => ({...jobOf(u), ...cheap && u.role === 'worker' && {cost: least(u.cost, purse.town)}}));
@@ -2278,7 +2282,7 @@ export function townsfolk(h: Hooks) {
     /** They set out for it: a place there, a set to put on and its price are spoken for from now on. */
     const send = (key: string, unit: TownUnit, w: Work, cost: Price) => {
       const row = {key, roomId, town: town.key, work: w.key, unit: unit.creature, until: 0n};
-      if (unit.kit) { setAside(ctx, key, made(unit, w)!, w.key, from(w)); shelves = new Map(); }
+      if (unit.kit) { setAside(ctx, key, made(unit, w, key)!, w.key, from(w)); shelves = new Map(); }
       ctx.db.hiring.insert(row);
       spoken.push(row);
       const i = held.findIndex(r => r.key === key);
@@ -2313,7 +2317,7 @@ export function townsfolk(h: Hooks) {
       const here = further.filter(u => learntAt(u, w) && offers(w, u));
       if (!here.length || !inUse(w)) continue;
       const who = new Map<string, string | undefined>(), pick = (u: TownUnit) => { if (!who.has(u.creature)) who.set(u.creature, hopeful(u, w)); return who.get(u.creature); };
-      const hiring = asked(w, u => here.includes(u) && !!made(u, w) && !!pick(u)), there = outAt(w) ? holders(ctx, w.key).map(r => r.unit) : [];
+      const hiring = asked(w, u => here.includes(u) && !!pick(u)), there = outAt(w) ? holders(ctx, w.key).map(r => r.unit) : [];
       const job = outAt(w) ? posting(hiring, towns!.outposts!.jobs, c => there.filter(o => o === c).length) : openings(hiring, w.name)[0];
       if (!job) continue;
       const waits = idle.length ? unpaid(asked(w, u => first(u, w))).filter(o => ROLES[o.role].purse === ROLES[job.role].purse || !apart) : [];
@@ -2321,9 +2325,10 @@ export function townsfolk(h: Hooks) {
     }
 
     /** Who takes that job there next, of those who have the one it is taken from: not somebody on a raid, with their hands full,
-     * whom the town can't spare, or who has gone further at such a building before. Nobody comes in from an outpost for it, nor goes out
-     * to one; on land left as it is, where all a town has stands out in the country, that is only what is by an outpost. A master comes from
-     * their own trade there, and is who has been in the town longest (masters.ts); of the rest it is the nearest. */
+     * whom the town can't spare, for whom there is no whole set yet with what they have on, or who has gone further at such a building
+     * before. Nobody comes in from an outpost for it, nor goes out to one; on land left as it is, where all a town has stands out in the
+     * country, that is only what is by an outpost. A master comes from their own trade there, and is who has been in the town longest
+     * (masters.ts); of the rest it is the nearest. */
     function hopeful(u: TownUnit, w: Work): string | undefined {
       const resting = (ctx.db.facility.key.find(w.key)?.ready ?? 0n) > now || spoken.some(r => r.work === w.key && as(r.unit)?.cooldown);
       if (u.cooldown && resting) return undefined;
@@ -2332,7 +2337,7 @@ export function townsfolk(h: Hooks) {
       const able = stays.filter(f => may({creature: f.unit, been: beenAt(ctx, f.key)}, u, w.name, folk.creature) && !f.raid && !total(loadOf(ctx, f)) && !blocked(t, f, w.key) &&
         (centreOf(here, w.index) ? posted(f) === w.key : !postOf(ctx, here, f.key)) && (!u.master || held.some(r => r.key === f.key && r.work === w.key)) &&
         spares(role(f), u.role, {same: stays.filter(o => o.unit === f.unit).length, workers: stays.filter(o => role(o) === 'worker' && !posted(o)).length, hands: def.hands, holding: stays.filter(o => holds(role(o))).length}, !!u.master) &&
-        !!openAt(t, town, f.key, u, w.key));
+        !!made(u, w, f.key) && !!openAt(t, town, f.key, u, w.key));
       const at = able.flatMap(f => { const c = t.people.find(c => c.key === npcKey(f.key)); return c?.health && c.body && !c.mount ? [{key: f.key, ...spot(c)}] : []; });
       if (!u.master) return closest(at, doorOf(here, w.index), Infinity)?.key;
       const fit = new Set(at.map(o => o.key));

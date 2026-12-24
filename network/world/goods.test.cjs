@@ -50,6 +50,12 @@ assert.deepEqual(setFrom([sword], has({}), []), {})
 assert.deepEqual(setFrom([sword], has({coat: 1}), []), {body: 'coat'})
 assert.equal(setFrom([sword], has({coat: 1}), ['hand']), undefined)
 assert.deepEqual(setFrom([sword], has({sword: 1}), ['hand']), {hand: 'sword'})
+// What they have on needs no second one, and isn't given again. Anything else in its place doesn't count.
+assert.deepEqual(setFrom([sword], has({sword: 1}), undefined, {body: 'coat', feet: 'boots'}), {hand: 'sword'})
+assert.equal(setFrom([sword], has({coat: 1}), undefined, {body: 'coat'}), undefined)
+assert.equal(setFrom([sword], has({sword: 1}), undefined, {body: 'rags'}), undefined)
+assert.deepEqual(setFrom([sword, katana], has({katana: 1}), undefined, {body: 'coat'}), {hand: 'katana'})
+assert.deepEqual(setFrom([sword], has({}), ['hand'], {hand: 'sword'}), {})
 assert.deepEqual(setFrom([knives], has({knife: 1}), []), {left: 'knife'})
 
 // ---- Recipes ----

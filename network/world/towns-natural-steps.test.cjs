@@ -49,7 +49,7 @@ const look = () => {
 w.until('all it needs', 900, () => ['barracks', 'works'].every(n => w.works(T, n).some(k => k.finished && !k.missing)), look)
 const since = Number(w.clock / 1_000_000n)
 forge(CLUB, 'barracks', 2); forge(CLUB, 'hall', 2); forge(SWORD, 'barracks', 2)
-w.until('militia and fighters', 600, () => of('militia').length >= 2 && of('soldier').length + of('fighter').length >= 2, look)
+w.until('militia and fighters', 600, () => of('militia').length >= 2 && of('soldier').length + of('fighter').length + of('knight').length >= 2, look) // one may go on already, with the sword they have
 forge(SWORD, 'works', 3)
 w.until('guards and a knight', 900, () => of('guard').length >= 2 && of('knight').length >= 1, look)
 for (const f of of('guard')) assert.equal(nameAt(db.posted.key.find(f.key)?.work), 'works', 'a guard holds the building they learnt it at')
