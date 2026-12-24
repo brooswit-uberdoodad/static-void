@@ -146,7 +146,7 @@ module.exports = function testModule(out, tables) {
     if(id==='./impact'&&impact)return impact
     if(id==='./sweep'&&sweep)return sweep
     if(id==='./projectile'&&projectile)return projectile
-    if(id==='./skills'||id==='./townsfolk'||id==='./towns'||id==='./repute'||id==='./masonry'||id==='./bodies'||id==='./manners'||id==='./leaps'||id==='./nav'||id==='./country'||id==='./ridables'||id==='./knockback')return load(id)
+    if(id==='./skills'||id==='./townsfolk'||id==='./towns'||id==='./repute'||id==='./masonry'||id==='./bodies'||id==='./manners'||id==='./leaps'||id==='./nav'||id==='./country'||id==='./ridables'||id==='./knockback'||id==='./holdings')return load(id)
     assert.equal(id,'./survey')
     return survey
   },api)
@@ -164,5 +164,5 @@ module.exports = function testModule(out, tables) {
   // The module's own scheduled calls: no connection, sent by the database.
   const timer=micros=>({db,from,random,sender:databaseIdentity,databaseIdentity,connectionId:null,
     timestamp:{microsSinceUnixEpoch:micros}})
-  return {api, client, timer, runIn:hex=>{database=hex}, db, survey, rules, walk, items, arrow, impact, sweep, projectile, rolls}
+  return {api, holdings:fs.existsSync(path.join(out,'src/holdings.ts'))?load('./holdings'):undefined, client, timer, runIn:hex=>{database=hex}, db, survey, rules, walk, items, arrow, impact, sweep, projectile, rolls}
 }

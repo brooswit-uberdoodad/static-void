@@ -2262,12 +2262,32 @@ nobody wins the war for good.
 
 #### Jobs and what a town owns
 
-Two modules without tables hold the rules that a town with homes, jobs and seven
+Two modules without tables hold the rules that a town with homes, jobs and nine
 resources goes by, and are what a new kind of job is added to. "Homes, jobs and
 food" below is how a pack turns them on.
 
-`ledger.ts` counts **gold, wood, stone, ore, metal, gems and food** in whole units.
-A price is so many of any of them, and is paid whole or not at all.
+`ledger.ts` counts **gold, wood, stone, ore, metal, gems, food, fiber and cloth** in whole
+units. A price is so many of any of them, and is paid whole or not at all. A town deals
+in those its pack has a use or a source for, and says so with a row for each, 0 when it
+has run out. There is no row for the others: none is not the same as never. A saved town
+has none of what its game deals in from now on.
+
+For whoever deals with a town, in the same reducer as their own side of it:
+
+- `people.deal(ctx, town, {takes, gives})` (`townsfolk.ts`) gives the town what it takes
+  and hands over what it gives, both or neither, and never what the town keeps for itself.
+- The table `town_need` says how much of each a town has a use for (`need`, whatever it
+  has of it already) and how much of that is not for sale (`keep`). It is written in the
+  town's own turn, when it changes.
+- `people.surplus(ctx, town, item)` is how many pieces of gear a town may sell.
+
+`goods.ts` and `holdings.ts` are for gear a town makes: `recipes` of a building, the `kit`
+a job takes, how many sets a town has to have by (one for each place a job is learnt at)
+and how many it makes up to (half as many again). A piece is one row of `item` from the
+day it is made, and only its owner changes: `stock:TOWN`, `aside:KEY` for whoever is on
+the way to a job, or `fence:TOWN`. `steps.ts` says who may go from one job to another
+(`from`, `least`, `cooldown`, `master`). Packs may have all of this and it is checked, but
+**nobody makes gear or is promoted yet**: that comes with the scheduler.
 
 `jobs.ts` says who does what. A building offers a job, and the world pack says so on
 the units of a town:
