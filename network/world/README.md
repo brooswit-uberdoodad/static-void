@@ -49,7 +49,7 @@ chunks loaded around the room's players.
   integer aim from the shooter's eye (1.5 cells over their feet, half that
   crouched, and up with them in a jump), when the game's optional
   `projectile(player)` hook returns `{speed, range, pierce?, gravity?, damage?,
-  cooldownMicros?, impact?, kind?, mends?, burst?, leaves?, wards?, veils?, reveals?}` for what they hold. It shares the action
+  cooldownMicros?, impact?, kind?, mends?, burst?, leaves?, wards?, veils?, reveals?, scatter?}` for what they hold. It shares the action
   sequence with `actionIntent`. The server flies the shot on a room clock
   (`arrow.ts`): it hits targets in travel order, up to `pierce + 1` different
   ones (0 by default), and stops at the first solid ground, wall or tower
@@ -614,6 +614,19 @@ Any shot rule may have `windupMicros`: the attack is shown in `attacks` as
 `release` with side `shot` for that long, for every client to draw, and then one
 projectile leaves along the aim it began with. Getting off, or a hit that would
 break off a swing, cancels it.
+
+**Scattering.** A shot rule with `scatter: {count, spread}` lets `count` shots
+like it go at one press (2 to 12), each a projectile of its own with all of the
+rule's damage, Pierce and Impact, over a cone of `spread` degrees to each side of
+the aim (above 0, at most 45). One goes exactly where it was aimed and the rest
+lie round it (`scattered` in `arrow.ts`): the same aim always gives the same
+spread, nothing is rolled, and a player's and an NPC's are alike. They leave from
+one point in one transaction, after one `windupMicros` or loading and with one
+`cooldownMicros`, and Unity's `StaticVoidShots.Released` tells of them once. Up
+close several can hit the same body, each as a hit of its own. It can't go with
+`mends`, `burst`, `leaves` or `reveals`. It needs no table, and without it a shot
+is as it was. `NODE_PATH="$STATIC_VOID_SDK_ROOT" node
+network/world/scatter.test.cjs` tests it.
 
 **Loading** (a crossbow, say). A shot rule with both `windupMicros` and `loads`
 has to be loaded first: one press loads it for `windupMicros`, and nothing
