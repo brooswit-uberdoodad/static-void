@@ -368,5 +368,70 @@ assert.equal(seen.size, 4, 'a new seed changes the tower')
   notes.push('resume upstairs (same seed keeps the floor, a taken spot moves along it, fresh join and new seed start on the ground)')
 }
 
+// --- into a ramp from its side ----------------------------------------------
+// A body beside a ramp has its edge over the ramp's cell already, so that cell alone doesn't stop it: neither its own
+// steps nor anything it leans on may bring its middle in under the slope. On open ground, on a tower's floor and beside a stair, for all four turns.
+{
+  const {footing, topOf, RADIUS, STEP_UP, BODY: tall} = walk
+  const up = ([dx, dz]) => ({x: 0, z: 0, dx, dz}), dirs = [[0, 1], [1, 0], [0, -1], [-1, 0]]
+  const places = {
+    'on open ground': (x, z, d) => x === 0 && z === 0 ? {base: 7, spans: [{lo: 7, hi: 8, ramp: up(d)}]} :
+      x === d[0] && z === d[1] ? {base: 7, spans: [{lo: 7, hi: 8}]} : undefined,
+    'on a floor': (x, z, d) => Math.max(Math.abs(x), Math.abs(z)) > 3 ? undefined : {base: 0, spans: x === 0 && z === 0 ? [{lo: 0, hi: 1, ramp: up(d)}] :
+      x === d[0] && z === d[1] ? [{lo: 0, hi: 1}] : []},
+    'beside a stair': (x, z, d) => {
+      const on = x * d[0] + z * d[1], off = x * d[1] - z * d[0]
+      if (Math.abs(off) > 1 || on < 0 || on > 3) return undefined
+      return {base: 2, spans: off === 1 ? [] : on === 3 ? [{lo: 2, hi: 5}] : [...on ? [{lo: 2, hi: 2 + on}] : [], {lo: 2 + on, hi: 3 + on, ramp: {x, z, dx: d[0], dz: d[1]}}]}
+    }
+  }
+  let rng = 11
+  const next = () => (rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0) / 4294967296
+  // Whether something fills the place of a body's shins at a point.
+  const inside = (c, x, z, y) => !!c && c.spans.some(s => s.lo < y + tall && topOf(s, x, z) > y + STEP_UP)
+  let walked = 0, climbed = 0, freed = 0
+  for (const [name, place] of Object.entries(places)) for (const d of dirs) {
+    const columns = (x, z) => place(x, z, d), lines = ['case']
+    for (let x = -5; x <= 5; x++) for (let z = -5; z <= 5; z++) {
+      const c = columns(x, z)
+      if (!c) continue
+      lines.push('col ' + x + ' ' + z + ' ' + c.base)
+      for (const s of c.spans) lines.push(s.ramp ? 'rp ' + [x, z, s.lo, s.hi, s.ramp.x, s.ramp.z, s.ramp.dx, s.ramp.dz].join(' ') : 'sp ' + [x, z, s.lo, s.hi].join(' '))
+    }
+    const go = (p, ticks, turn) => {
+      let a = next() * 7
+      lines.push('t ' + p.x + ' ' + p.z + ' ' + p.y)
+      for (let i = 0; i < ticks; i++) {
+        if (next() < turn) a = next() * 7
+        const mx = Math.round(Math.cos(a) * 1000), mz = Math.round(Math.sin(a) * 1000), from = p
+        p = climb(p.x, p.z, reseat(columns, p.x, p.z, p.y), mx, mz, () => false, columns)
+        lines.push('ti ' + mx + ' ' + mz + ' ' + p.x + ' ' + p.z + ' ' + p.y); walked++
+        const c = columns(cellOf(p.x), cellOf(p.z))
+        assert(!inside(c, p.x, p.z, p.y), name + ', uphill ' + d + ': walked in under the slope from ' + JSON.stringify([from, mx, mz, p]))
+        if (c && c.spans.some(s => s.ramp) && p.y > c.base + 0.7) climbed++
+      }
+    }
+    for (let run = 0; run < 400; run++) {
+      const x = walk.quantize(next() * 6 - 3), z = walk.quantize(next() * 6 - 3), c = columns(cellOf(x), cellOf(z)), y = c ? reseat(columns, x, z, c.base) : 0
+      // From where a body has room.
+      const clear = [-RADIUS, 0, RADIUS].every(a => [-RADIUS, 0, RADIUS].every(b => {
+        const o = columns(cellOf(x + a), cellOf(z + b))
+        return !inside(o, x + a, z + b, c ? y : o ? o.base : 0)
+      }))
+      if (clear) go({x, z, y}, 40, 0.15)
+    }
+    // One that is in there from before comes out on the slope at once, and walks on.
+    const c = columns(0, 0), x = 0.3 * d[0], z = 0.3 * d[1]
+    assert(inside(c, x, z, c.base))
+    const y = reseat(columns, x, z, c.base)
+    assert.equal(y, walk.quantize(c.base + 0.8), name + ', uphill ' + d + ': out of the ramp onto its slope')
+    assert.notEqual(footing(c, y, x, z).at, -2)
+    go({x, z, y: c.base}, 40, 0.15); freed++
+    cases.push(...lines)
+  }
+  assert(climbed > 500, 'and the ramps are walked up as before: ' + climbed)
+  notes.push('ramps from the side (' + walked + ' ticks in 12 places, ' + climbed + ' of them high on a ramp, none under it; ' + freed + ' bodies out of one)')
+}
+
 if (casesOut) fs.writeFileSync(casesOut, cases.join('\n') + '\n')
 console.log('PASS tower: ' + notes.join(', '))

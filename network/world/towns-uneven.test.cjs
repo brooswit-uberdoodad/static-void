@@ -36,7 +36,8 @@ function watchOf(w, seen) {
       const y = scene.columns(cell(b.x), cell(b.z)) ? b.y : undefined, was = feet.get(f.key)
       if (y !== undefined && was !== undefined && !b.vy) { seen.jump = Math.max(seen.jump, Math.abs(y - was.y) - Math.hypot(b.x - was.x, b.z - was.z)); seen.ticks++ }
       if (on) { const who = seen.on.get(on[0]) ?? new Set(); who.add(f.key); seen.on.set(on[0], who) }
-      if (on && y !== undefined) feet.set(f.key, {x: b.x, y, z: b.z}); else feet.delete(f.key)
+      // In the air there is nothing to stand on: whoever steps off a wall and is seen once a second lands far below.
+      if (on && y !== undefined && !b.vy) feet.set(f.key, {x: b.x, y, z: b.z}); else feet.delete(f.key)
     }
   }
 }

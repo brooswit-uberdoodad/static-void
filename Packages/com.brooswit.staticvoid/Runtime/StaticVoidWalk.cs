@@ -401,18 +401,54 @@ namespace StaticVoid
             var reference = columns(CellOf(fromX), CellOf(fromZ)) != null ? f : col.Base + f;
             double top;
             var on = Footing(col, reference, x, z, out top, h, Beside(columns, x, z));
+            // Onto a ramp and up it in one step: the height it came onto it at first (Climb goes X first).
+            if (on == -2 && x != fromX && z != fromZ && Sided(columns, x, z, reference, h))
+            {
+                var by = Settle(columns, fromX, fromZ, f, x, fromZ, h);
+                var next = columns(CellOf(x), CellOf(fromZ)) != null ? by : col.Base + by;
+                if (Footing(col, next, x, z, out top, h, Beside(columns, x, z)) != -2) return Quantize(top);
+            }
             return Quantize(on == -2 ? reference : top);
         }
 
+        // Whether the slope of a ramp at a point is out of a step's reach for
+        // feet at f, as that column counts them (walk.ts sided).
+        static bool Sided(Func<int, int, WalkColumn> columns, double x, double z, double f, double h)
+        {
+            var col = columns(CellOf(x), CellOf(z));
+            if (col == null) return false;
+            var steep = false;
+            foreach (var s in col.Spans) if (s.Ramp && s.Lo < f + h && TopOf(s, x, z) > f + StepUp) { steep = true; break; }
+            double top;
+            return steep && Footing(col, f, x, z, out top, h, Beside(columns, x, z)) == -2;
+        }
+
+        // How far a walker gets along one axis before the side of a ramp bars
+        // its centre (walk.ts flanks).
+        static double Flanks(Func<int, int, WalkColumn> columns, double x, double z, double f, double nx, double nz, double h, bool alongX)
+        {
+            int k = CellOf(nx), j = CellOf(nz);
+            double to = alongX ? nx : nz;
+            if ((k == CellOf(x) && j == CellOf(z)) || !Sided(columns, nx, nz, Reframe(columns, x, z, nx, nz, f), h)) return to;
+            double from = alongX ? x : z;
+            int c = alongX ? k : j;
+            return to > from ? Math.Max(from, c - .5 - Edge) : Math.Min(from, c + .5);
+        }
+
         /// Where a walker at (x, z) really stands: y if it fits, else the
-        /// column's lowest footing; 0 on open terrain (walk.ts reseat).
+        /// column's lowest footing, or the slope of the ramp it is in; 0 on open
+        /// terrain (walk.ts reseat).
         public static double Reseat(Func<int, int, WalkColumn> columns, double x, double z, double y, double h = Body)
         {
             var col = columns(CellOf(x), CellOf(z));
             if (col == null) return 0;
             double top;
             if (Footing(col, y, x, z, out top, h, Beside(columns, x, z)) != -2) return y;
-            return Footing(col, col.Base, x, z, out top, h) == -2 ? y : Quantize(top);
+            if (Footing(col, col.Base, x, z, out top, h) != -2) return Quantize(top);
+            // Inside a ramp, however it got there, there is nowhere to go: up onto its slope.
+            foreach (var s in col.Spans)
+                if (s.Ramp && s.Lo <= y && Footing(col, TopOf(s, x, z), x, z, out top, h) != -2 && top > y) return Quantize(top);
+            return y;
         }
 
         /// Where a body at rest at height y really is: there while anything
@@ -456,6 +492,7 @@ namespace StaticVoid
             Func<int, int, bool> xs = columns == null ? solid : (k, j) => Shut(columns, solid, x0, z0, y0, k, j, h, act);
             var nx = Axis(x0, z0, dx, xs);
             if (columns != null) nx = Clip(columns, x0, z0, y0, h, StepUp, nx, true);
+            if (columns != null) nx = Flanks(columns, x0, z0, y0, nx, z0, h, true);
             if (slopes != null) nx = Reach(slopes, columns, solid, y0, x0, z0, nx, z0, true);
             // Its feet as the column it is in by now counts them.
             var f = columns != null ? Reframe(columns, x0, z0, nx, z0, y0) : y0;
@@ -463,6 +500,7 @@ namespace StaticVoid
                 : (a, c) => Shut(columns, solid, nx, z0, f, c, a, h, act);
             var nz = Axis(z0, nx, dz, zs);
             if (columns != null) nz = Clip(columns, nx, z0, f, h, StepUp, nz, false);
+            if (columns != null) nz = Flanks(columns, nx, z0, f, nx, nz, h, false);
             if (slopes != null) nz = Reach(slopes, columns, solid, f, nx, z0, nx, nz, false);
             x = Quantize(nx);
             z = Quantize(nz);
