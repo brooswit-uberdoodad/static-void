@@ -2238,12 +2238,13 @@ function npcCharacter(ctx:Context, n:Npc):Actor {
     ...likenessOf === undefined ? summoned.stands(ctx, key) : {as:likenessOf, hollow:true}};
 }
 
-// Another creature is there now, or none: nothing of the last one's body is left.
+// Another creature is there now, or none: nothing of the last one's body is left, nor of what was on it.
 function afresh(ctx:Context, roomId:string) {
   const key = creatureKey(roomId);
   ctx.db.entityBody.roomId.delete(roomId);
   if (toppling(ctx)) ctx.db.toppled.key.delete(key);
   saveMoves(ctx, key, roomId, {});
+  use.left(ctx, key, true);
 }
 
 // The room's one creature. Its body counts on the cell its row has: with none
@@ -3444,17 +3445,24 @@ const astray = (ctx:Context, by:HitBy, c:Actor) => {
 const stretched = (ctx:Context, key:string, micros:bigint) => catalog.size ? use.paced(ctx, key, micros) : micros;
 // Whether an AI doesn't notice somebody who isn't hidden from it (sightIn), lets them be, or takes a likeness for them.
 const misses = (ctx:Context, c:Actor, o:{key:string, x:number, z:number}) => catalog.size > 0 && (drawn.misses(ctx, c, o) || use.misses(ctx, c, spot(c), o));
-// Where the players are that the room's creature may go after, of those it sees: the one who taunted it, if that one is there, and nobody
-// it was made to forget. Each is where it takes them to be: a likeness of theirs (likeness.ts) in their place. Maddened, whoever is nearest
-// of all it sees, an NPC too.
+// Where the players are that the room's creature may go after, of those it sees, but for one it was made to forget. Each is where it takes
+// them to be: a likeness of theirs (likeness.ts) in their place. Before anybody else the one who taunted it, an NPC as much as a player, if it
+// sees them; maddened, whoever is nearest of all it sees, an NPC too. It is nobody's foe, so a fog hides everybody in there from it.
 const huntedBy = (ctx:Context, c:Actor, players:readonly Player[], world:ReturnType<typeof arrowWorld>):(Cell & {who:string})[] => {
-  const seen = players.filter(p=>p.health>0).map(p=>({who:playerKey(p.identity), as:mindedFor(ctx, c, p)})).filter(({as})=>canSee(world, c, targetOf(world, as)));
-  const first = catalog.size ? use.first(ctx, c.key) : undefined, mad = first ? seen.filter(p=>p.who === first) : [];
-  const goes = (mad.length ? mad : catalog.size ? seen.filter(p=>!use.forgot(ctx, c.key, p.who)) : seen).map(({who, as:{x,z}})=>({who,x,z}));
-  if (mad.length || !catalog.size || !use.raves(ctx, c.key)) return goes;
-  const {hidden} = sightIn(ctx, c.roomId, feudIn(ctx, c.roomId)), far = (o:Cell) => Math.hypot(o.x - c.x, o.z - c.z);
-  for (const o of charactersIn(ctx, c.roomId)) if (o.kind === 'npc' && o.health && !o.as?.startsWith('player:') && mayRave(c, o) && !hidden(c, {...o, ...spot(o)}) &&
-    !misses(ctx, c, {...o, ...spot(o)}) && canSee(world, c, targetOf(world, o))) goes.push({who:o.key, x:o.x, z:o.z});
+  const {hidden, dim} = sightIn(ctx, c.roomId, feudIn(ctx, c.roomId));
+  const seen = players.filter(p=>p.health>0).map(p=>({who:playerKey(p.identity), as:mindedFor(ctx, c, p)})).filter(({who, as})=>!dim(c, {key:who, ...spot(as)}) && canSee(world, c, targetOf(world, as)))
+    .map(({who, as:{x,z}})=>({who,x,z}));
+  if (!catalog.size) return seen;
+  const first = use.first(ctx, c.key), mad = use.raves(ctx, c.key), theirs = seen.filter(p=>p.who === first);
+  if (theirs.length) return theirs;
+  const goes = seen.filter(p=>!use.forgot(ctx, c.key, p.who)), other = first && !first.startsWith('player:') ? characterOf(ctx, first) : undefined;
+  if (!mad && !other) return goes;
+  const far = (o:Cell) => Math.hypot(o.x - c.x, o.z - c.z);
+  const finds = (o:Actor) => o.kind === 'npc' && o.health > 0 && o.roomId === c.roomId && mayRave(c, o) && !hidden(c, {...o, ...spot(o)}) && !dim(c, {...o, ...spot(o)}) &&
+    !misses(ctx, c, {...o, ...spot(o)}) && canSee(world, c, targetOf(world, o));
+  if (other && finds(other)) return [{who:other.key, x:other.x, z:other.z}];
+  if (!mad) return goes;
+  for (const o of charactersIn(ctx, c.roomId)) if (!o.as?.startsWith('player:') && finds(o)) goes.push({who:o.key, x:o.x, z:o.z});
   return goes.sort((a, b)=>far(a) - far(b)).slice(0, 1);
 };
 // Whom the room's creature takes a player to be: them, or a likeness of theirs.

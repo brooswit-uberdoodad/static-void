@@ -217,7 +217,9 @@ export function conjuring(h:Hooks) {
   function end(ctx:Context, row:Row, who = '') {
     const {roomId} = row, bases = basesOf(row), baseAt = (p:{x:number, z:number}) => bases.get(at(cellOf(p.x), cellOf(p.z)));
     const over = [...h.charactersIn(ctx, roomId)].filter(c => c.body && baseAt(c.body) !== undefined);
-    const before = over.length ? h.sceneOf(ctx, roomId).world : undefined, high = over.map(c => c.health ? before!.feet(c.body!) : 0);
+    const before = over.length ? h.sceneOf(ctx, roomId).world : undefined, still = stands(row);
+    // Of blocks the game has no more, whoever is over them still has the height they had there.
+    const high = over.map(c => !c.health ? 0 : still ? before!.feet(c.body!) : c.body!.y);
     ctx.db.conjured.id.delete(row.id);
     known.delete(conjuredKey(roomId, row.id));
     changes++;

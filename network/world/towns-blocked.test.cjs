@@ -75,7 +75,7 @@ const notes = []
 
 // ---- 1. Nothing to build that anybody can get at ----
 {
-  const hands = folk('ember-worker'), lies = [mend, build], ours = o => lies.includes(o.split('#')[0])
+  const hands = folk('ember-worker'), lies = [mend, build], ours = o => lies.includes(o.split(/[#@]/)[0])
   const spoken = key => hands.filter(f => { const c = claim(f); return c.job === 'block' && c.target.split('#')[0] === key })
   assert.equal(hands.length, HANDS)
   for (const k of lies) lay(k, {ladder: true, finished: k === mend})

@@ -22,7 +22,8 @@ const list = [
   {id: 'blast', ...quick, form: nova, does: [{do: 'harm', n: 3}]},
   {id: 'fog', ...quick, form: self, does: [{do: 'fog', radius: 3, seconds: 5}]}, {id: 'star', ...quick, form: {kind: 'seeker', who: 'foes', speed: 8, range: 20}, does: [{do: 'harm', n: 1}]},
   {id: 'dawn', ...quick, form: {kind: 'volley', who: 'foes', speed: 20, range: 12, count: 3}, does: [{do: 'harm', n: 1}, {do: 'lamp', radius: 3, seconds: 6}]},
-  {id: 'guard', ...quick, form: self, does: [{do: 'call', kind: 'stone guard', seconds: 20}]}]
+  {id: 'guard', ...quick, form: self, does: [{do: 'call', kind: 'stone guard', seconds: 20}]},
+  {id: 'ring', kind: 'artifact', slots: ['ringLeft'], on: 'felled', cooldown: 1, does: [{do: 'has', is: 'forceful', seconds: 2}]}]
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'turned-'))
 const edit = pack => {
   const t = pack.towns
@@ -35,6 +36,7 @@ const edit = pack => {
   pack.usables = list; pack.callings = callings; pack.conjured = {block: 700, ramp: 703}
 }
 require('./fixtures/towns.cjs')(out, edit)
+fs.appendFileSync(out + '/src/rules.ts', "\nexport const equipmentSlots = ['ringLeft'];\n")
 const compile = out => ts.createProgram(['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'masonry', 'towns', 'usables', 'pack'].map(f => out + '/src/' + f + '.ts'),
   {strict: true, skipLibCheck: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, outDir: out + '/check'}).emit()
 compile(out)
@@ -180,6 +182,15 @@ for (const [it, friend, sides] of [[R, B, 'rook'], [G, N, 'tide']]) {
   assert.deepEqual(fell(() => { G.set(by(5.5), 1); B.set(by(4)); cast(A, 'shove', toward(A.body(), B.body())); run(1); assert.ok(!db.npc.key.find(G.row)?.health, 'thrown into') })[1], none[1])
 }
 {
+  // Nor does what they wear for when they fell somebody answer to one they only hit out of madness: only to one they would have hit anyway. Whoever is down is so all the same.
+  const worn = db.item.insert({id: 0n, roomId: 'alpha', def: 'ring', owner: A.owner, slot: 'ringLeft', scope: 'alpha', x: 0, z: 0}), glad = () => conds(A).includes('forceful:' + A.key)
+  db.wornSince.insert({item: worn.id, at: 0n})
+  const fell = (mine, mad, does) => { start(); for (const t of ['grudge', 'anger']) for (const r of [...db[t].iter()]) db[t].key.delete(r.key); run(1.2); side(A, mine); side(B, 'rook'); A.set(HERE); B.set(by(4), 1); db.condition.insert({id: B.key + ' dulled', key: B.key, is: 'dulled', by: '', until: clock + 60n * S, left: 0, nextAt: 0n, resting: false})
+    if (mad) db.condition.insert({id: A.key + ' maddened', key: A.key, is: 'maddened', by: B.key, until: clock + 60n * S, left: 0, nextAt: 0n, resting: false}); does(); for (let i = 0; i < 5 && B.health(); i++) run(0.1); assert.equal(B.health(), 0); assert.deepEqual(conds(B), [], 'down'); return glad() }
+  for (const does of [() => cast(A, 'dart', toward(A.body(), B.body())), () => cast(A, 'blast')]) { assert.ok(!fell('', true, does), 'one they would have let be'); assert.ok(fell('wren', true, does), 'a foe'); assert.ok(fell('wren', false, does), 'a foe') }
+  db.wornSince.item.delete(worn.id); db.item.id.delete(worn.id)
+}
+{
   // One an item called turns on its caller, and is theirs again after it.
   start(); side(A, 'wren'); side(B, 'rook'); A.set(HERE); cast(A, 'guard'); const g = it(A); B.set(by(7)); g.set(by(2)); cast(B, 'mad'); assert.ok(conds(g).includes('maddened:' + B.key)); B.set(by(-34)); A.set(HERE); g.set(by(2))
   db.condition.id.delete([...db.condition.iter()].find(r => r.key === A.key).id); const was = scores()
@@ -204,7 +215,20 @@ for (const [it, friend, sides] of [[R, B, 'rook'], [G, N, 'tide']]) {
   put(); raise(4); F.set(by(5.5)); madden(clock + 60n * S); turns(1); assert.ok(x() < at.x, 'not one behind a wall'); gone()
   put(F); madden(clock + 60n * S); cast(B, 'taunt'); assert.ok(conds({key: 'creature:alpha'}).includes('taunted:' + B.key)); db.entity.roomId.update({...db.entity.roomId.find('alpha'), ...at}); turns(1); assert.ok(x() < at.x, 'whoever taunts it first')
   put(F); clear(); turns(1); assert.ok(x() < at.x, 'over it')
-  db.entity.roomId.delete('alpha'); db.entityClock.roomId.delete('alpha')
+  // An NPC who taunted it is gone after like a player, before a nearer one: only that one, only while it is seen and up, and no longer than it lasts.
+  for (let i = 0; i < 30 && rows().length; i++) run(1); side({key: 'creature:alpha'}, 'wren'); put(R); R.set(by(6)); A.set(by(-3)); B.set(by(-34)); const again = () => { db.entity.roomId.update({...db.entity.roomId.find('alpha'), ...at}); R.set(by(6)); A.set(by(-3)); B.set(by(-34)); F.set(by(-34, -34)) }
+  again(); turns(1); assert.ok(x() < at.x, 'no other NPC'); again(); cast(R, 'taunt', {ax: -1000, ay: 0, az: 0}); assert.deepEqual(conds({key: 'creature:alpha'}), ['taunted:' + R.key]); again(); F.set(by(0, 3)); turns(2); assert.ok(x() > at.x + 1, 'the NPC who taunted it')
+  again(); raise(4); again(); turns(1); assert.ok(x() < at.x, 'not behind a wall'); gone(); again(); db.condition.id.update({...db.condition.id.find('creature:alpha taunted'), until: clock + 60n * S}); turns(1); assert.ok(x() > at.x, 'seen again')
+  again(); db.npc.key.update({...db.npc.key.find(R.row), health: 0}); turns(1); assert.ok(x() < at.x, 'not one who is down'); again(); clear(); turns(1); assert.ok(x() < at.x, 'over')
+  side({key: 'creature:alpha'}); db.entity.roomId.delete('alpha'); db.entityClock.roomId.delete('alpha')
+}
+{
+  // What is on the room's creature is gone with it, in another world as with a new host; what is on the players there stays.
+  const c = client(id('C')), key = 'creature:beta', me = 'player:' + hex(c); c.timestamp.microsSinceUnixEpoch = clock; api.joinRoom(c, {roomId: 'beta', intent: 'host'})
+  const put = () => { db.entity.insert({roomId: 'beta', ...db.explorer.identity.find(c.sender), x: 9, z: 9, health: 7, revision: 1})
+    for (const who of [key, me]) for (const is of ['taunted', 'maddened']) if (!db.condition.id.find(who + ' ' + is)) db.condition.insert({id: who + ' ' + is, key: who, is, by: me, until: clock + 60n * S, left: 0, nextAt: 0n, resting: false}) }
+  for (const anew of [() => api.actionIntent(c, {sequence: db.player.identity.find(c.sender).actionSeq + 1, choice: 100}), () => { api.leave(c); api.joinRoom(c, {roomId: 'beta', intent: 'host'}) }]) {
+    put(); assert.equal(conds({key}).length, 2); anew(); assert.ok(!db.entity.roomId.find('beta')); assert.deepEqual([conds({key}), conds({key: me})], [[], ['maddened:' + me, 'taunted:' + me]]) }
 }
 
 // ---- Fog ----
@@ -225,6 +249,17 @@ for (const [it, friend, sides] of [[R, B, 'rook'], [G, N, 'tide']]) {
     cast(A, 'star', {ax: 800, ay: 0, az: 600}); run(2); assert.equal(it.health(), 20); it.set(by(5)); A.set(HERE); cast(A, 'dart', toward(A.body(), it.body())); run(0.5); assert.equal(it.health(), 19)
     dry(); it.set(by(5), 20); A.set(HERE); cast(A, 'star', {ax: 800, ay: 0, az: 600}); run(2); assert.equal(it.health(), 19, 'finds it')
   }
+  // The room's creature too, for all that it is nobody's foe: not after whoever is in a fog it isn't in, a taunter no more than another.
+  start(); dry(); side(A, 'wren'); side(B, 'wren'); for (const n of [F, G, R]) n.set(by(-34, -34))
+  const at = by(0), x = () => db.entity.roomId.find('alpha').x, turn = (a, b, from = at) => { db.entity.roomId.update({...db.entity.roomId.find('alpha'), ...from}); A.set(a); B.set(b); run(0.6); A.set(a); B.set(b); api.entityTurn(timer(clock), {clock: db.entityClock.roomId.find('alpha')}); return Math.sign(x() - from.x) }
+  db.entity.insert({roomId: 'alpha', ...at, health: 7, revision: 1}); db.entityClock.insert({scheduledId: 77n, scheduledAt: 0n, roomId: 'alpha'})
+  const cloud = () => { dry(); A.set(by(-5)); cast(A, 'fog'); assert.deepEqual(clouds().map(r => r.radius), [3]) }, minds = is => { for (const r of [...db.condition.iter()]) db.condition.id.delete(r.id); if (is) db.condition.insert({id: is.key + ' ' + is.is, by: A.key, until: clock + 60n * S, left: 0, nextAt: 0n, resting: false, ...is}) }
+  assert.equal(turn(by(-5), by(8)), -1, 'to the first of them'); cloud(); assert.equal(turn(by(-5), by(8)), 1, 'to the one it sees'); assert.equal(turn(by(-5), by(-4)), 0, 'to nobody')
+  cloud(); assert.equal(turn(by(-5), by(8), by(-3)), -1, 'from inside of it'); assert.equal(turn(by(-9), by(8)), -1, 'out of it again')
+  cloud(); minds({key: 'creature:alpha', is: 'taunted'}); assert.equal(turn(by(-5), by(8)), 1, 'the taunter in it'); minds({key: A.key, is: 'marked'}); assert.equal(turn(by(-5), by(8)), -1, 'marked')
+  // Maddened as well, and an NPC.
+  cloud(); minds({key: 'creature:alpha', is: 'maddened'}); F.set(by(-4)); assert.equal(turn(by(-5), by(8)), 1, 'no NPC in it'); F.set(by(-34, -34)); minds()
+  db.entity.roomId.delete('alpha'); db.entityClock.roomId.delete('alpha')
   // Whoever is unseen lays it unseen. It goes on in a room whose game has it no longer, and goes with its user.
   start(); dry(); side(A, 'wren'); A.set(HERE); db.veil.insert({key: A.key, roomId: 'alpha', until: clock + 60n * S}); cast(A, 'fog'); assert.ok(db.veil.key.find(A.key)); assert.deepEqual(api.fieldsInMyRoom(b).map(f => [f.kind, f.def, f.radius]), [['fog', 'fog', 3]])
   const [r] = clouds(); db.field.id.update({...r, def: 'gone'}); run(3); assert.equal(clouds().length, 1); run(3); assert.equal(clouds().length, 0)

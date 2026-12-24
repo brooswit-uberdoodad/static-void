@@ -193,7 +193,7 @@ type Place = Omit<Piece, 'edge'> & {end: number, cost: number, back: number, man
  * may go off a piece of road. */
 export function* seekStreet<T>(rules: StreetRules, ground: GroundRules, seed: number, starts: readonly Start[], laid: readonly Piece[], land: Streetland,
     near: (x: number, z: number) => boolean, fits: Fits<T>, looks = 200000, leaves: (pieces: readonly Piece[], end: T) => boolean = () => true,
-    off: (road: Omit<Piece, 'edge'>) => boolean = () => true): Seeking<Street<T> | undefined> {
+    off: (road: Omit<Piece, 'edge'>) => boolean = () => true, accepts?: (end: T) => Seeking<boolean>): Seeking<Street<T> | undefined> {
   const seen: Place[] = [], best = new Map<string, number>(), queue: number[][] = [];
   const roll = (c: Cell, salt: number, of: number) => (mix(seed, c.x, c.z, salt) >>> 0) % of;
   let least = 0, second: Street<T> | undefined;
@@ -238,7 +238,7 @@ export function* seekStreet<T>(rules: StreetRules, ground: GroundRules, seed: nu
       const tops = () => at === null ? at = sound(pieces,land) : at;
       const last = across(p, p.d, size, size - 1)[size >> 1];
       const end = fits(last, p.d, painted(p) ? land.height(last.x,last.z) : p.end, (x, z) => (over ??= overOf(rules, [...laid, ...pieces]))(x, z), (x, z) => tops()?.get(x + ',' + z)?.y);
-      if (end === undefined || !tops()) continue;
+      if (end === undefined || !tops() || accepts && !(yield* accepts(end))) continue;
       if (leaves(pieces, end)) return {pieces, end};
       if (!second) { second = {pieces, end}; looks = Math.min(looks, LONGER); }
       continue;
