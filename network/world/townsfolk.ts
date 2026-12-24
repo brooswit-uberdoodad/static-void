@@ -664,12 +664,16 @@ export function townsfolk(h: Hooks) {
     })];
   }
   /** The building whose shelf a piece goes on that somebody has made, or has no more use for: the one with least of what it has to have,
-   * else the one furthest from what it would like, and of two alike the one it was made at. '' where nobody takes up a job with one. */
-  function shelfFor(ctx: Context, town: Town, item: string, at: string): string {
+   * else the one furthest from what it would like, and of two alike the one it was made at. '' where nobody takes up a job with one. But
+   * the first of what is `fresh` goes where there is none, so that whoever waits for a whole set has it before a shelf has one to spare:
+   * to an outpost, whose few people can't come without and bring in what the town lives on, then to where those who keep the town are
+   * taught, then to any other. */
+  function shelfFor(ctx: Context, town: Town, item: string, at: string, fresh = false): string {
     const near = [...ctx.db.townWork.iter()].filter(w => w.town === town.key && inUse(w)).sort((a, b) => Number(b.key === at) - Number(a.key === at) || a.index - b.index)
-      .map(w => ({key: w.key, ...shelfIn(ctx, town, w, item)})).filter(s => s.floor);
-    const by = (short: (s: Shelf) => number) => near.reduce<typeof near[number] | undefined>((best, s) => short(s) > (best ? short(best) : 0) ? s : best, undefined);
-    return (by(s => s.floor - s.aside - s.held) ?? by(s => shortOf(s, 0)) ?? near[0])?.key ?? '';
+      .map(w => ({key: w.key, turn: outAt(w) ? 0 : defOf(town).units.some(u => u.kit && u.at === w.name && holds(u.role)) ? 1 : 2, ...shelfIn(ctx, town, w, item)})).filter(s => s.floor);
+    const by = (short: (s: typeof near[number]) => number) => near.reduce<typeof near[number] | undefined>((best, s) => short(s) > (best ? short(best) : 0) ? s : best, undefined);
+    const lacks = (s: Shelf) => s.floor - s.aside - s.held, none = (turn: number) => fresh ? by(s => s.turn === turn && !(s.aside + s.held) ? lacks(s) : 0) : undefined;
+    return (none(0) ?? none(1) ?? none(2) ?? by(lacks) ?? by(s => shortOf(s, 0)) ?? near[0])?.key ?? '';
   }
   /** What there is to deal in with one of a town's people (stalls.ts), if they keep a shop or are a fence. A shop is that of the
    * building they have their place in, and the hall's has resources too. All as it is now: nothing is changed or put by here. */
@@ -2438,7 +2442,7 @@ export function townsfolk(h: Hooks) {
       const item = r.unit.slice(FORGE.length), known = Object.values(towns!.buildings).some(b => b.recipes?.some(o => o.items?.[item]));
       if (known && now < r.until) continue;
       ctx.db.training.key.delete(r.key);
-      if (known) made(ctx, roomId, town.key, item, shelfFor(ctx, town, item, r.key.slice(0, -FORGE.length)));
+      if (known) made(ctx, roomId, town.key, item, shelfFor(ctx, town, item, r.key.slice(0, -FORGE.length), true));
     }
     for (const w of works) {
       const forges = towns!.buildings[w.name]?.forges;
@@ -2649,7 +2653,7 @@ export function townsfolk(h: Hooks) {
     else if (now >= r.until) {
       ctx.db.craft.key.delete(place);
       if (recipe.to) bank(ctx, town, recipe.to);
-      for (const [item, n] of Object.entries(recipe.items ?? {})) for (let i = 0; i < n; i++) made(ctx, c.roomId, town.key, item, shelfFor(ctx, town, item, w.key) || w.key);
+      for (const [item, n] of Object.entries(recipe.items ?? {})) for (let i = 0; i < n; i++) made(ctx, c.roomId, town.key, item, shelfFor(ctx, town, item, w.key, true) || w.key);
     }
     // They look at what they are at, or on as they stand if that is right there.
     const b = c.body!, right = Math.hypot(at.x - b.x, at.z - b.z) < 0.3;
