@@ -330,6 +330,11 @@ export function flood(g: Ground, from: Node, search: Search = {}): Node[] {
     });
   return out;
 }
+/** The nearest place to one that will do, to go to from there and back with no climbing either way, for not everybody can. */
+export function nearby(g: Ground, from: Node, ok: (n: Node) => boolean, inside: (x: number, z: number) => boolean): Node | undefined {
+  const search = {inside, hands: false}, away = (n: Node) => Math.max(Math.abs(n.x - from.x), Math.abs(n.z - from.z)) + Math.abs(n.y - from.y);
+  return flood(g, from, search).sort((a, b) => away(a) - away(b)).find(n => ok(n) && !!findPath(g, n, [from], search));
+}
 /** Whether every goal can be walked to from one place. */
 export function reachable(columns: Columns, solid: Solid, from: Node, goals: Node[], search: Search = {}): boolean {
   const got = new Places<number>();

@@ -65,7 +65,7 @@ import {conjuredIn, isConjured} from './conjured';
 import {hung, there as holdAt} from './handholds';
 import {FAR, fly, keysOf, settled, Trials, type Course, type Keys, type Leaper} from './leaps';
 import {mix} from './terrain';
-import {dropSpeed, findPath, flood, standAt, steer, type Ground, type Leg, type Node, type Search} from './nav';
+import {dropSpeed, findPath, flood, nearby, standAt, steer, type Ground, type Leg, type Node, type Search} from './nav';
 import {landChunk, raisedAt, shapeOf, terrainPaintOf, size, spanOf, towns, townSince, townsOf, type TownHere} from './survey';
 import {HALL, LOT, OUT, RING, aloft, baseOf, besideOf, centreOf, groundAt, hallAt, hallFor, hallOf, hallWork, isPlot, leftOfOrder, settle, landFor, laneTo, lookoutsOf, outpostAt, outpostOf, outpostsOf, pieceOf, plotsOf, raiseLot, roadAt, roadOn, rootAt, roundAll, roundOut, seekingLot, seekingOutpost, seekingRoom, seekingWall, structureAt, surveyed, underPlan, walledIn, withOutposts, type Chosen, type LotRow, type Outpost, type Root, type Under} from './country';
 import {isStreet, rowsOf} from './streets';
@@ -3121,13 +3121,8 @@ export function townsfolk(h: Hooks) {
       const x = door.x + dx, z = door.z + dz, y = standAt(t.ground, x, z, door.y);
       if (y !== undefined && Math.abs(y - door.y) < 0.1 && clear({x, z, y})) at = {x, z, y};
     }
-    // On a slope little is as high as the door. Then the nearest place to walk to from there with no climbing, and back again.
-    if (!at) {
-      const near = {inside: (x: number, z: number) => far({x, z}, door) < 12};
-      const away = (n: Node) => far(n, door) + Math.abs(n.y - door.y);
-      at = flood(t.ground, door, {...near, hands: false}).sort((a, b) => away(a) - away(b))
-        .find(n => clear(n) && findPath(t.ground, n, [door], near));
-    }
+    // On a slope little is as high as the door. Then the nearest place to walk to from there, and back again.
+    if (!at) at = nearby(t.ground, door, clear, (x, z) => far({x, z}, door) < 12);
     if (!at) return town;
     const c = settle(ctx, town, u, at);
     t.people.push(c);

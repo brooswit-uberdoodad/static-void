@@ -3,6 +3,23 @@
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-arrive.test.cjs
 'use strict'
 const assert = require('node:assert/strict')
+const {nearby, findPath, place} = require('./leaps.test.cjs')
+// Which place that is, on small maps with the door in the first cell and somebody in its way (nav.ts nearby): one down a
+// slope, a step at a time and back up it; none over an edge three deep, where a ladder is the only way back, though
+// somebody free to climb would get up there; and past such an edge the slope still.
+{
+  const door = {x: 0, z: 0, y: 5}, free = n => n.x + n.z > 0, inside = (x, z) => x >= 0 && z >= 0 && x < 4 && z < 2
+  const rung = {'0,0': [{lo: 0, hi: 5, climb: 15}]}, find = (rows, over) => nearby(place(rows, over), door, free, inside)
+  const down = n => ({x: n[0], z: n[1], y: n[2]})
+  assert.deepEqual(find('5432'), down([1, 0, 4]), 'the next one down a slope')
+  assert.deepEqual(nearby(place('5432'), door, n => n.x === 3, inside), down([3, 0, 2]), 'and further down it')
+  assert.equal(find('5222'), undefined, 'none with no way back')
+  const over = place('5222', rung), back = hands => findPath(over, down([1, 0, 2]), [door], {inside, hands})
+  assert.equal(back(true)?.at(-1).move, 'climb', 'a ladder leads up there')
+  assert.equal(back(false), undefined, 'but not for everybody')
+  assert.equal(find('5222', rung), undefined, 'none with only a ladder back')
+  assert.deepEqual(find('4322\n5222', rung), down([0, 1, 4]), 'down the slope beside it instead')
+}
 const homes = require('./fixtures/homes.cjs'), SOME = 18, notes = []
 const change = p => { p.towns.folk.start = SOME; Object.assign(p.towns.start, {workers: SOME, food: 5000}) }
 const {towns, check, open} = homes({coast: true, natural: true, gather: true, outposts: true, grows: true, grades: true, fences: true, hall: 2, change}); check(towns)
