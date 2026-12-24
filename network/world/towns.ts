@@ -175,7 +175,11 @@ export interface TownsDef {
   /** The structures that make up the wall, and how many archers look out from
    * the walk on top of it while they are at home: over each gate first, then on
    * the other pieces with a way up of their own. They go when a raid does. */
-  ring?: {gate: string, corner: string, runs: string[], watch?: number};
+  ring?: {gate: string, corner: string, runs: string[], watch?: number,
+    /** On land left as it is (natural) the wall goes round the edge of the town's square, up and down with the land. runs: what it is made of there, each closed
+     * at both ends, with a door in its front. gates: how many roads go out through it, each over another side, 1..4. deep: how many blocks of footing
+     * there may be under one cell of it, 1..16. Without this a town there has none, and one saved without never gets one. */
+    land?: {runs: string[], gates: number, deep: number}};
   start: Price & {built: number, workers: number}; // works standing on the first day, and who is there
   /** Homes raise townsfolk for food, and the nearest of them take the jobs its buildings offer (jobs.ts): nobody
    * is trained out of nothing, and nobody comes for free (unless it asks for `relief`). Each town has one unit of the role 'folk' then.
@@ -454,6 +458,17 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
     if (corner.width !== 1 || corner.depth !== 1) fail('the ring\'s corner must be one tile');
     if (def.ring.watch !== undefined && !(Number.isInteger(def.ring.watch) && def.ring.watch >= 1 && def.ring.watch <= 8 && climbs(def.structures[def.ring.gate])))
       fail('the ring\'s watch must be 1..8, with a way up in its gate');
+    if (def.ring.land !== undefined) {
+      const {runs, gates, deep} = def.ring.land;
+      if (!def.natural) fail('the ring\'s land takes natural');
+      if (!Array.isArray(runs) || !runs.length || runs.length > 8 || new Set(runs).size !== runs.length) fail('the ring\'s land needs 1..8 runs');
+      for (const s of runs) if (!def.structures[s]) fail('the ring\'s land names a missing structure ' + s);
+      const [first] = runs.map(s => def.structures[s]);
+      if (runs.some(s => def.structures[s].depth !== first.depth || def.structures[s].tileset !== first.tileset)) fail('the ring\'s land needs runs that are all as deep');
+      if (runs.some(s => { const [door] = def.structures[s].openings; return door?.level !== 0 || door.side !== 2; })) fail('the ring\'s land needs runs with a door in front, first of their openings');
+      if (!whole(gates, 1, 4)) fail('the ring\'s land gates must be 1..4');
+      if (!whole(deep, 1, 16)) fail('the ring\'s land deep must be 1..16');
+    }
   } else if ([def.order, ...def.former ?? []].some(o => o.includes('ring'))) fail('order has a ring but no ring is described');
   if (!whole(def.distance?.min, 16, 100000) || !whole(def.distance?.max, def.distance.min, 100000)) fail('distance needs min..max cells');
   // Clear of where players start, whichever way the town lies.

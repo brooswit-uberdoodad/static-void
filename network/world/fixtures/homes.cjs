@@ -82,9 +82,18 @@ function fenced(t, catalog) {
 const copied = v => v && Object.getPrototypeOf(v) === Object.prototype ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, copied(x)])) : v
 const [STONE, ORE, GEMS, BUSH] = [730, 731, 732, 733]
 
+/** walls: what goes round a town on such land: closed pieces with a door to the inside, a long one with a way up, and a short low one for what is left between. */
+function walled(t) {
+  t.tilesets.town.tiles.push({name: 'postern', group: 'gallery', sockets: ['solid', 'open|door|solid', 'gate', 'open|door|solid'], rows: Array(6).fill('......')})
+  const piece = (width, more) => ({tileset: 'town', width, depth: 1, border: 'solid', ...more, levels: [{groups: ['gallery', 'stair'], frame: 'wall'}, {groups: ['walk', 'stair'], frame: 'walk'}],
+    openings: [{level: 0, side: 2, socket: 'gate', name: 'door'}]})
+  t.structures.rampart = piece(3, {}); t.structures.stub = {...piece(1, {roof: true}), levels: [{groups: ['gallery'], frame: 'wall'}]}
+  t.ring.land = {runs: ['rampart', 'stub'], gates: 3, deep: 8}; t.ring.watch ??= 4
+  t.order = ['hall', 'farm', 'house', 'ring', 'ring', 'smelter', 'ring', 'ring', 'barracks', 'ring', 'ring', 'farm', 'ring', 'ring', 'house']
+}
 module.exports = stageHomes
 module.exports.homely = homely
-function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall, natural, stations, change, ruled} = {}) {
+function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall, natural, walls, stations, change, ruled} = {}) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'homes-'))
   process.on('exit', () => fs.rmSync(out, {recursive: true, force: true}))
   let kinds
@@ -94,7 +103,7 @@ function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall
       pack.seeds = [...seeds, ...pack.seeds]
       pack.terrain.profile = {name: 'coast-to-summit', version: 1, seeds, view: {default: 512, max: 768}}
     }
-    homely(pack, metal, gather, tiles); if (outposts) further(pack.towns); if (grows) pack.towns.outposts.grows = {order: ['house', 'farm', 'barracks', 'smelter'], most: 4, near: 34, gap: 2, after: 4, each: 0}; if (grades) pack.towns.grades = {footing: 700, stair: 703, deep: 3, steps: 4}; if (fences) fenced(pack.towns, tiles); if (hall) pack.towns.outposts.grows.hall = hall; if (natural) pack.towns.natural = {seeds: [...NATURAL]}; if (stations) furnished(pack.towns, metal || gather); change?.(pack, tiles); kinds = pack.ridables?.kinds
+    homely(pack, metal, gather, tiles); if (outposts) further(pack.towns); if (grows) pack.towns.outposts.grows = {order: ['house', 'farm', 'barracks', 'smelter'], most: 4, near: 34, gap: 2, after: 4, each: 0}; if (grades) pack.towns.grades = {footing: 700, stair: 703, deep: 3, steps: 4}; if (fences) fenced(pack.towns, tiles); if (hall) pack.towns.outposts.grows.hall = hall; if (natural) pack.towns.natural = {seeds: [...NATURAL]}; if (walls) walled(pack.towns); if (stations) furnished(pack.towns, metal || gather); change?.(pack, tiles); kinds = pack.ridables?.kinds
   }, ruled)
   const names = ['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'manners', 'masonry', 'towns', 'ledger', 'stacks', 'aim', 'jobs', 'outposts', 'seeking', 'grades', 'streets', 'country']
   const program = ts.createProgram(names.map(f => out + '/src/' + f + '.ts'),
