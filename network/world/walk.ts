@@ -195,14 +195,20 @@ function fits(columns:Columns, px:number, pz:number, f:number, k:number, j:numbe
 
 /** Where a walker at (x, z) really stands: y if it fits there, else the
  * column's lowest footing (a jump, a resume or a cardinal step may leave a
- * stale height); 0 on open terrain. The server and the client both reseat
+ * stale height), or the slope of the ramp it is in; 0 on open terrain. The server and the client both reseat
  * before walking or drawing a walker. */
 export function reseat(columns:Columns, x:number, z:number, y:number, h = BODY) {
   const col = columns(cellOf(x), cellOf(z));
   if (!col) return 0;
   if (footing(col, y, x, z, h, beside(columns, x, z)).at !== -2) return y;
   const low = footing(col, col.base, x, z, h);
-  return low.at === -2 ? y : quantize(low.top);
+  if (low.at !== -2) return quantize(low.top);
+  // Inside a ramp, however it got there, there is nowhere to go: up onto its slope.
+  for (const s of col.spans) if (s.ramp && s.lo <= y) {
+    const on = footing(col, topOf(s, x, z), x, z, h);
+    if (on.at !== -2 && on.top > y) return quantize(on.top);
+  }
+  return y;
 }
 
 /** Where a body at rest at height y really is: there while anything under its
@@ -241,7 +247,29 @@ export function settle(columns:Columns, fromX:number, fromZ:number, f:number, x:
   if (!col) return 0;
   const ref = columns(cellOf(fromX), cellOf(fromZ)) ? f : col.base + f;
   const on = footing(col, ref, x, z, h, beside(columns, x, z));
+  // Onto a ramp and up it in one step: the height it came onto it at first (climb goes X first).
+  if (on.at === -2 && x !== fromX && z !== fromZ && sided(columns, x, z, ref, h)) {
+    const by = settle(columns, fromX, fromZ, f, x, fromZ, h), next = columns(cellOf(x), cellOf(fromZ)) ? by : col.base + by;
+    const up = footing(col, next, x, z, h, beside(columns, x, z));
+    if (up.at !== -2) return quantize(up.top);
+  }
   return quantize(on.at === -2 ? ref : on.top);
+}
+
+// Whether the slope of a ramp at a point is out of a step's reach for feet at f, as that column counts them:
+// there it is a wall, though its foot, which is in the same cell, is not.
+function sided(columns:Columns, x:number, z:number, f:number, h:number) {
+  const col = columns(cellOf(x), cellOf(z));
+  return !!col && col.spans.some(s => !!s.ramp && s.lo < f + h && topOf(s, x, z) > f + STEP_UP) && footing(col, f, x, z, h, beside(columns, x, z)).at === -2;
+}
+
+// How far a walker gets along one axis before the side of a ramp bars its centre. A cell is asked for its room
+// where a body first leans over it, which may be a ramp's foot: from there it could go on up beside the ramp and then in under its slope.
+function flanks(columns:Columns, x:number, z:number, f:number, nx:number, nz:number, h:number, along:'x' | 'z') {
+  const k = cellOf(nx), j = cellOf(nz), to = along === 'x' ? nx : nz;
+  if ((k === cellOf(x) && j === cellOf(z)) || !sided(columns, nx, nz, reframe(columns, x, z, nx, nz, f), h)) return to;
+  const from = along === 'x' ? x : z, c = along === 'x' ? k : j;
+  return to > from ? Math.max(from, c - 0.5 - EDGE) : Math.min(from, c + 0.5);
 }
 
 /** The cell a position stands in: cells are centred on whole numbers. */
@@ -371,12 +399,14 @@ export function climb(x:number, z:number, y:number, mx:number, mz:number, solid:
   const xs:Solid = columns ? (k, j) => shut(columns, x, z, y, k, j) : solid;
   let nx = axis(x, z, dx, xs);
   if (columns) nx = clip(columns, x, z, y, h, STEP_UP, nx, 'x');
+  if (columns) nx = flanks(columns, x, z, y, nx, z, h, 'x');
   if (slopes) nx = reach(slopes, columns ?? FLAT, solid, y, x, z, nx, z, 'x');
   // Its feet as the column it is in by now counts them.
   const f = columns ? reframe(columns, x, z, nx, z, y) : y;
   const zs:Solid = columns ? (a, c) => shut(columns, nx, z, f, c, a) : (a, c) => solid(c, a);
   let nz = axis(z, nx, dz, zs);
   if (columns) nz = clip(columns, nx, z, f, h, STEP_UP, nz, 'z');
+  if (columns) nz = flanks(columns, nx, z, f, nx, nz, h, 'z');
   if (slopes) nz = reach(slopes, columns ?? FLAT, solid, f, nx, z, nx, nz, 'z');
   let qx = quantize(nx), qz = quantize(nz);
   // Sliding, but caught on the corner of something beside the way down: in toward the middle of the cell, clear of it.

@@ -1411,7 +1411,8 @@ where you arrive. That guarantees a walking route from the entrance to the top.
 * Walking is floor-aware (`walk.ts climb`): inside a tower region the motion
   row's `y` is the walker's feet. It steps up or down at most 0.35 cubes
   between cells, needs `BODY` headroom, goes over an edge only as Edges (above) has it, and walks up a
-  ramp. Open terrain is walked exactly as before with `y` 0.
+  ramp from its foot; its sides are walls where the slope is higher than a step (`flanks`), and somebody
+  who is inside one all the same comes out on its slope (`reseat`). Open terrain is walked exactly as before with `y` 0.
   Cardinal steps still use the cell grid, where a tower block on any storey
   is a solid cell. The client draws the cubes (`StreamedWorld`), predicts the
   same climb with `StaticVoidWalk.Climb` over `StreamedWorld.Column`, and
