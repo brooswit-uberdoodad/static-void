@@ -34,10 +34,10 @@ export type Form = {
   // of them in all and nobody twice. seeker: goes after the nearest it can see, however that one runs; with
   // seeks, the one nearest to the way they aimed, turning that many degrees a second at most.
   // returning: out to its range or a wall, and back to the user. Each way it reaches 1 + `through` bodies and
-  // goes past the others. curve: how wide it swings out, for whoever draws it; it changes nothing it does.
+  // goes past the others. curve: how wide it is to look as it swings out. Checked and kept only: nothing sends or draws it yet.
   // A lob that bounces does so off walls and floors, so many times, and does what it does where it lands at
   // each of them (once: to nobody twice). One that sticks stays on what it hits, body or wall, for so many
-  // seconds, and then does what it does where it is.
+  // seconds, and only then does what it does: to the one it is on, if they are still up and there, and where it is.
   // tether: ties the user to the one nearest to their aim within `reach` cells, for `seconds`: it does its part to that one as
   // it takes hold and every `every` seconds (1 if left out), what waits (after, fell) only as it takes hold. It breaks when either of them
   // falls or leaves, when they lose sight of each other, or when they are more than TIE_SLACK cells further apart than its reach.
@@ -349,6 +349,7 @@ export function checkUsables(list:unknown, armour:readonly string[]):Map<string,
     }
     checkParts(fail, e.does, {artifact:isArtifact(e), falling:isArtifact(e) && e.on === 'falling', on:isArtifact(e) ? e.on : undefined, who:roundOf(e),
       mine:isArtifact(e) || e.form.kind === 'self', depth:1, round:!isArtifact(e) && over.has(e.form.kind)});
+    if (everyPart(e.does ?? []).some(p => p.do === 'has' && p.is === 'linked') && (isArtifact(e) || e.form.kind !== 'tether')) fail('linked is for a tether');
     if (!isArtifact(e) && (e.form.kind === 'fan' || e.form.kind === 'volley' || e.form.kind === 'line') && everyPart(e.does).some(p => p.do === 'user')) fail('a ' + e.form.kind + ' does nothing to its user');
     if (!isArtifact(e) && e.form.once && everyPart(e.does).some(p => p.most !== undefined)) fail('a ' + e.form.kind + ' with once goes without most');
     if (!isArtifact(e) && e.form.once && everyPart(e.does).some(p => (p.do === 'after' || p.do === 'fell') && everyPart(p.then ?? []).some(q => q.do === 'burst' || q.do === 'spread')))

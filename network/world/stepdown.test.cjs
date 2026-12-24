@@ -371,6 +371,32 @@ const hung = {x: quantize(1.5 + RADIUS), z: 0, y: 1, vy: 0, crouch: true, grip: 
   assert.ok(small > 100 && hangs > 3 && drops > 3, 'saw them all: ' + [small, hangs, drops])
   notes.push(`${small} small drops, ${hangs} hangs and ${drops} deep drops in ${ticks} wandering ticks`)
 }
+// A path over land that falls away: its cells are filled up from the ground each stands on, and beside them the ground is
+// open. Who comes down past a corner of it is half over the next cell already, which must be a wall to them all the same.
+{
+  const filled = {'0,0': 5, '0,-1': 5, '-1,-1': 5, '-1,0': 6, '0,1': 6, '1,1': 6, '-1,1': 6, '2,1': 5}
+  const path = (x, z) => x + ',' + z in filled ? {base: filled[x + ',' + z], spans: [block(5, 6), block(5.75, 6)]} : undefined
+  let rng = 5, down = 0, up = 0
+  const next = () => (rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0) / 4294967296
+  for (let n = 0; n < 600; n++) {
+    const low = n % 2, x = quantize(1 + (next() - 0.5) * 0.9), z = quantize(1 - low + (next() - 0.5) * 0.9), start = {x, z, y: low ? 0 : 6}
+    let a = 0
+    const track = run(path, start, Array.from({length: 24}, () => {
+      if (next() < 0.4) a = next() * 7
+      return [Math.round(Math.cos(a) * 1000), Math.round(Math.sin(a) * 1000), next() < 0.1 ? JUMP : 0]
+    }), {hands: n % 3 === 0})
+    track.forEach((w, i) => {
+      if (!path(cellOf(w.x), cellOf(w.z))) { down++; return }
+      up++
+      assert(w.y >= 6 || (w.grip >= 1 && w.grip <= 4), 'nobody gets into the side of a path: ' + says([track[i - 1], w]))
+    })
+  }
+  assert(down > 1000 && up > 1000)
+  // And no way leads over that corner, past open ground a cube lower.
+  const way = nav.findPath({columns: path, solid: none}, {x: 1, z: 1, y: 6}, [{x: 0, z: 0, y: 6}], {inside: boxed})
+  assert.deepEqual(way.map(n => [n.x, n.z]).slice(-2), [[0, 1], [0, 0]], 'round by the path itself')
+  notes.push(`a path's side beside lower ground (${down} ticks beside it, ${up} on it, none in it)`)
+}
 if (casesOut) fs.writeFileSync(casesOut, cases.join('\n') + '\n')
 
 // ---- An NPC's way ----

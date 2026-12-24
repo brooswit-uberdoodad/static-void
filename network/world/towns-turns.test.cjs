@@ -1,5 +1,6 @@
 // A turn for the shops (towns.ts `folk.shops`, townsfolk.ts turnsOf): what a shop is known for and has none of is made while the
-// town still builds, by one of its people at a time and for the whole price. Mending, a foe and gear somebody waits for go before it.
+// town still builds, by one of its people at a time and for the whole price. Mending, a foe and gear somebody waits for go before it,
+// though not before what is made for a shop last of all.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-turns.test.cjs
 'use strict'
 const assert = require('node:assert/strict')
@@ -79,16 +80,36 @@ const givenUp = (why, during) => {
 }
 
 // ---- Mending goes first ----
-const harm = () => {
-  const farm = w.works(T, 'farm').find(k => k.finished), {db} = w
-  w.lose(() => { let n = 24
+const harm = (t = w, q = o) => {
+  const farm = t.works(T, 'farm').find(k => k.finished), {db} = t
+  t.lose(() => { let n = 24
     for (const r of [...db.townBlocks.iter()].filter(r => r.work === farm.key)) db.townBlocks.key.update({...r, state: r.state.replace(/[^0]/g, c => n-- > 0 ? '0' : c)})
-    db.townWork.key.update({...db.townWork.key.find(farm.key), missing: 24, stamp: w.clock + 1n}) })
-  assert.ok(o.broken())
+    db.townWork.key.update({...db.townWork.key.find(farm.key), missing: 24, stamp: t.clock + 1n}) })
+  assert.ok(q.broken())
 }
 const mended = () => { w.until('it is mended', 20 * 60, () => !o.broken(), () => { watch(); if (o.broken()) assert.ok(!dart(), 'nobody makes anything for the shop meanwhile') }); soon('and then one is made') }
 none(); tight(); harm(); mended()
 underway(); harm(); givenUp('a farm in need of mending', () => {}); mended()
+
+// ---- What is made last of all doesn't wait for it: that goes on as it does without a word of it ----
+{
+  // Plenty of all, and a farm that is damaged again as soon as it is mended: those it has no work for go on to the shop.
+  const late = (t, q) => {
+    q.begun.length = 0; let n = 0
+    t.run(420, () => {
+      if (!q.broken()) harm(t, q)
+      t.lose(() => { if (n++ % 30 === 0) t.db.town.key.update({...t.town(T), gold: 60_000, wood: 60_000}); for (const id of NAMES) for (const i of q.of(id)) t.db.item.id.delete(i.id) })
+      q.look()
+    })
+    return q.begun.filter(b => NAMES.includes(b.what))
+  }
+  const [mine, theirs] = [late(w, o), late(v, p)]
+  assert.ok(theirs.length >= 2, 'without a word of it: ' + names(theirs)); assert.ok(mine.length >= 2 && mine.every(b => b.broken), 'and with it: ' + names(mine))
+  // Out of plenty too a turn is given up, whoever could make it last of all.
+  w.until('the farm is mended', 20 * 60, () => !o.broken(), o.look)
+  none(); w.until('somebody has a turn', 120, () => dart()?.who && !dart().paid && o.builds(), () => { w.lose(() => w.db.town.key.update({...w.town(T), wood: 60_000})); o.look() })
+  const {key, who} = dart(); harm(); w.run(1); assert.notEqual(o.crafts().find(c => c.key === key && !c.paid)?.who, who, 'they let go of it')
+}
 
 // ---- And a foe ----
 {
@@ -123,4 +144,4 @@ underway(); harm(); givenUp('a farm in need of mending', () => {}); mended()
   underway(); bare(9000); givenUp('an axe somebody waits for', () => {})
   w.until('that is made instead', 60, () => o.crafts().some(c => c.recipe === 'axe'), o.look)
 }
-console.log('PASS towns-turns: a shop’s own goods are made while the town builds, one at a time and paid for whole; mending, a foe and needed gear go first, up to the moment it is paid for; without folk.shops they wait')
+console.log('PASS towns-turns: a shop’s own goods are made while the town builds, one at a time and paid for whole; mending, a foe and needed gear go first, up to the moment it is paid for; without folk.shops they wait, and with it what is made last of all goes on as without')

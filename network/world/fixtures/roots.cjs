@@ -3,7 +3,8 @@
 // There is one of everything here for both: whatever is true of the roads of an outpost is true of a town's.
 //   const {posted, rooted} = require('./fixtures/roots.cjs')(homes, room)
 //   posted(seed, here, all, wants)   an outpost where a town would put one: {row, raised, site}, or undefined
-//   rooted(seed, here, all, rows)    a town with those: grow(name, post?) adds a building at a root, held to everything below
+//   rooted(seed, here, all, rows)    a town with those: grow(name, post?, aside?, square?) adds a building at a root, held to everything below; aside: rows with ground of theirs that it keeps off,
+//                                  square: where it has to be, such as inside the town's wall
 'use strict'
 const assert = require('node:assert/strict')
 
@@ -31,12 +32,14 @@ module.exports = ({towns, out}, room = 'alpha') => {
     for (const [k, o] of low) { let up = o.y; while (at.has(k + ',' + (up + 1))) up++; o.up = up }
     return [...low.values()]
   }
+  /** Every block with a price, and what a town paints it as. */
+  const priced = new Set(Object.keys(towns.blocks).flatMap(id => [+id, ...towns.towns.map(t => t.paint?.[id])]))
   /** What stands in one place: every block has a price, none is in another, all have a way down to the ground, and what is lowest
    * over a cell stands on the ground at its lowest there, corners and edges too, or in it. */
   function solid(seed, here, works, base, before = new Set()) {
     const h = ground(seed), spans = new Map(), pieces = new Map()
     for (const o of works.flatMap(w => w.cubes)) {
-      assert.ok(towns.blocks[o.id], 'a block with a price: ' + o.id)
+      assert.ok(priced.has(o.id), 'a block with a price: ' + o.id)
       const span = spanOf(o), list = spans.get(key(o)) ?? []
       if (span.hi - span.lo >= 0.5) for (const s of list) assert.ok(s.hi - s.lo < 0.5 || s.hi <= span.lo + 1e-6 || s.lo >= span.hi - 1e-6, 'none in another: ' + JSON.stringify([o, s]))
       spans.set(key(o), [...list, span]); pieces.set(key(o), [...pieces.get(key(o)) ?? [], {x: o.x, z: o.z, lo: span.lo, hi: span.hi, strength: 6, bears: true, there: true}])
@@ -91,12 +94,13 @@ module.exports = ({towns, out}, room = 'alpha') => {
     const rootOf = post => c.rootAt(room, seed, town(), post && c.outpostsOf(town()).find(o => o.n === post.n))
     const others = now => all.map(t => t === here ? now : t)
 
-    function grow(name, post) {
-      const now = town(), root = rootOf(post), old = [...works]
-      if (!root) return undefined
-      const rows = c.chooseLot(room, seed, now, others(now), root, name)
+    function grow(name, post, aside = [], square = undefined) {
+      const now = town(), whole = rootOf(post), old = [...works]
+      if (!whole) return undefined
+      const root = square ? {...whole, near: (x, z) => whole.near(x, z) && x >= square.x && z >= square.z && x < square.x + square.size && z < square.z + square.size} : whole
+      const rows = c.chooseLot(room, seed, now, others(now), root, name, aside)
       if (!rows) return undefined
-      assert.deepEqual(slowly(c.seekingLot(room, seed, now, others(now), root, name)), rows, 'the same a little at a time')
+      assert.deepEqual(slowly(c.seekingLot(room, seed, now, others(now), root, name, aside)), rows, 'the same a little at a time')
       // ---- What is planned: a way first, and at the end of it the building ----
       const lot = rows.at(-1), laid = rows.slice(0, -1), first = Math.max(c.LOT, ...old.filter(w => w.row.name).map(w => w.row.n + 1))
       assert.equal(lot.name, name); assert.deepEqual(rows.map(r => r.n), rows.map((_, i) => first + i)); assert.ok(rows.every(r => r.post === (post ? post.n : c.HALL)), 'all at its own root')
@@ -125,7 +129,8 @@ module.exports = ({towns, out}, room = 'alpha') => {
       }
       // Clear of all else: with a gap to every building, and on no road.
       const {gap} = towns.outposts.grows, on = (r, by, q) => q.x >= r.minX - by && q.x <= r.maxX + by && q.z >= r.minZ - by && q.z <= r.maxZ + by
-      for (const {row: r} of old) for (let x = lot.minX; x <= lot.maxX; x++) for (let z = lot.minZ; z <= lot.maxZ; z++) assert.ok(!on(r, streets.isStreet(r.name) ? 0 : gap, {x, z}), 'clear of ' + (r.name ?? 'the outpost'))
+      for (const {row: r, cubes} of old) if (r.name === c.RING) assert.ok(!cubes.some(q => on(lot, gap, q)), 'clear of the wall as it stands')
+      else for (let x = lot.minX; x <= lot.maxX; x++) for (let z = lot.minZ; z <= lot.maxZ; z++) assert.ok(!on(r, streets.isStreet(r.name) ? 0 : gap, {x, z}), 'clear of ' + (r.name ?? 'the outpost'))
       for (const {p} of pieces) for (const q of streets.rowsOf(p).flat()) assert.ok(![lot, ...old.filter(w => !streets.isStreet(w.row.name)).map(w => w.row)].some(r => on(r, 0, q)), 'no road through a building')
       // ---- What goes up: the same whatever stands by then ----
       for (const r of rows) works.push({row: r})
@@ -148,7 +153,7 @@ module.exports = ({towns, out}, room = 'alpha') => {
       const doors = (post ? [root.door] : root.starts).map(({x, z}) => ({x, z, y: stands(done, spans, {x, z})}))
       // A town's are each from one of its gates: between those are its own streets.
       const roads = new Set([...paved.keys(), ...doors.map(key), ...works.filter(w => w.road).flatMap(w => c.unpackWay(w.row.way)).map(key)]) // one from before may have gaps
-      for (const w of works.filter(w => w.row.post === root.n && !streets.isStreet(w.row.name))) {
+      for (const w of works.filter(w => w.row.post === root.n && w.row.name !== c.RING && !streets.isStreet(w.row.name))) { // into its wall it is over the ground
         const r = w.row, at = {x: r.doorX, z: r.doorZ, y: stands(done, spans, {x: r.doorX, z: r.doorZ})}, store = w.spots.find(s => s.y === r.base) ?? w.spots[0], stairs = new Set([key(at), ...w.cubes.map(key)])
         const lies = o => (x, z) => o.has(x + ',' + z), legs = [[doors, [at], lies(roads)], [[at], [store], lies(stairs)], [[store], [at], lies(stairs)], [[at], doors, lies(roads)]]
         for (const [from, to, inside] of w.row === lot ? legs : legs.slice(0, 1)) {
@@ -167,7 +172,9 @@ module.exports = ({towns, out}, room = 'alpha') => {
       const spans = solid(seed, here, works.flatMap(w => [{cubes: w.cubes}, ...w.road ? [{cubes: w.road}] : []]), now.raised, new Set(works.filter(w => w.road).flatMap(w => [...w.cubes, ...w.road]).map(key))), rules = c.streetRules()
       const pieces = works.flatMap(w => { const p = c.pieceOf(w.row); return p ? [{p, w}] : [] }), roads = new Set(pieces.flatMap(({p}) => streets.rowsOf(p).flat().map(key)))
       // Nobody lays two roads over each other: each cell has one surface.
-      const ahead = streets.overOf(rules, pieces.map(({p}) => p)), doors = works.filter(w => !streets.isStreet(w.row.name)).map(({row: r}) => r)
+      // Where one that was there by then goes on to: up to the building it was laid out with. A later road may well end before a fence.
+      const upTo = new Map(), ahead = w => { const end = works.findIndex((o, i) => i > works.indexOf(w) && !streets.isStreet(o.row.name)); assert.ok(end > 0); return upTo.get(end) ?? upTo.set(end, streets.overOf(rules, pieces.filter(o => works.indexOf(o.w) <= end).map(({p}) => p))).get(end) }
+      const doors = works.filter(w => !streets.isStreet(w.row.name)).map(({row: r}) => r)
       tally.fences = 0
       for (const {p, w} of pieces) {
         const own = new Set(streets.rowsOf(p).flat().map(key)), beside = w.cubes.filter(q => !own.has(key(q))), edges = streets.edgesOf(rules, p)
@@ -176,7 +183,7 @@ module.exports = ({towns, out}, room = 'alpha') => {
         for (const e of edges) {
           const list = beside.filter(q => key(q) === key(e) && q.y >= e.y); assert.ok(e.fence.tall === 1 || e.fence.tall === 2)
           assert.deepEqual(list.map(q => [q.id, q.y]), Array.from({length: e.fence.tall}, (_, i) => [towns.towns[here.index].paint?.[e.fence.block] ?? e.fence.block, e.y + i]), 'as tall as it says, and of what it says')
-          assert.ok(!roads.has(key(e)) && !ahead(e.x, e.z), 'on no road, nor where one goes on to')
+          assert.ok(!roads.has(key(e)) && !ahead(w)(e.x, e.z), 'on no road, nor where one goes on to')
           for (const r of doors) assert.ok(Math.max(Math.abs(e.x - r.doorX), Math.abs(e.z - r.doorZ)) > 1, 'before nobody\'s door')
           for (const s of [undefined, ...c.outpostsOf(now)]) if (s || towns.outposts.grows?.hall) for (const {x, z} of (c.rootAt(room, seed, now, s)?.starts ?? []).slice(0, s ? 1 : undefined)) // not along one from before
             assert.ok(!(e.x >= x && e.z >= z && e.x < x + rules.road.size && e.z < z + rules.road.size), 'nor where the roads of a root start')
