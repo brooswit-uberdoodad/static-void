@@ -2262,6 +2262,29 @@ leans on one of them breaks. A pack that uses it should check that its own build
 stand (`raisedAt` and `Support`): the engine doesn't, for it would have to raise them all.
 `support.test.cjs` checks the rule, `towns-collapse.test.cjs` a room.
 
+**What is above a block.** A pack with structural strengths may set
+`towns.overburden` (a whole number from 1 to 64, omitted to keep every former
+hit unchanged). Its standing structural blocks take less damage as more is
+connected above them: steps straight up earn 2, up and across earn 1, alongside
+or down (including down and across) earn 0. A path only earns points when
+reaching a new high point, so it can go down and round to a higher part of the
+same structure but cannot get more points by going up and down in a loop.
+Unbuilt or unsupported blocks and furniture don't contribute. Like support,
+every connected work of that town counts, through chunks not loaded. The engine
+calculates all the scores of such a component in one height-ordered merge tree,
+kept until the structure changes.
+
+The tunable damage is `blows / (1 + score / overburden)`; for example a divisor
+of 8 and a score of 8 halve a strike. A fraction of a point is kept by the private
+`town_scuff` table, not rounded away on each swing: ordinary one-blow swings,
+player or NPC, siege bursts and collisions all wear it down. Repairs and gone
+blocks clear that fraction; old saves have none. A collision that breaks a
+block uses up the corresponding incoming force, not merely the integer HP lost,
+and the remainder carries on. The hit totals, existing town tables and their
+published views are unchanged. `overburden.test.cjs` checks scores and damage;
+`towns-overburden.test.cjs` tests actual town damage, persistence and repair.
+
+
 **People** are Characters: a town is their faction, and `townsfolk.ts` only
 decides what they intend. They walk paths `nav.ts` finds with the input a player
 would send, stairs and ladders included, look for another way when a block

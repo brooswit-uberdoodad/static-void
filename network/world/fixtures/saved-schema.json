@@ -1298,5 +1298,14 @@
    "outcome string()",
    "swing u32()"
   ]
+ },
+ "town_scuff": {
+  "options": "{name:\"town_scuff\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "work string()",
+   "units u32()"
+  ]
  }
 }
