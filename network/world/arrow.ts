@@ -284,6 +284,20 @@ export function settle(p:Vec, solid:Space):Vec {
   return {...p, y};
 }
 
+/** A line from an eye to a target's exposed body. The same authoritative
+ * 3D solid space as arrows sees terrain, intact walls, stairs and beams.
+ * Sample finer than a slab; just seeing someone's head over low cover counts.
+ * Distance and hostility are the acquisition caller's independent rules. */
+export function seesTarget(eye: Vec, target: Target, solid: Space): boolean {
+  return [0.9, 0.5, 0.1].some(h => {
+    const dx = target.x - eye.x, dy = target.y + target.height * h - eye.y, dz = target.z - eye.z;
+    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy, dz) / (SAMPLE / 2)));
+    for (let i = 0; i <= steps; i++)
+      if (solid(eye.x + dx * i / steps, eye.y + dy * i / steps, eye.z + dz * i / steps)) return false;
+    return true;
+  });
+}
+
 /** Whether a burst at p reaches a target: some of it is within radius, and
  * nothing solid is between p and its head, its middle or its feet. A burst
  * comes off what stopped it, so p is a point in the open. */

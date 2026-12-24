@@ -17,6 +17,7 @@ const callings = [{kind: 'stone guard', creature: 'guard', equipment: 'sword', h
 const list = [
   {id: 'taunt', ...quick, ai: 'foe', form: nova, does: [taunt]}, {id: 'quit', ...quick, ai: 'foe', form: nova, does: [quit]}, {id: 'mad', ...quick, ai: 'foe', form: nova, does: [mad]},
   {id: 'dart', ...quick, form: {kind: 'bolt', who: 'foes', speed: 20, range: 12}, does: [{do: 'harm', n: 1}]},
+  {id: 'wall', ...quick, form: {kind: 'spot', who: 'foes', range: 10, radius: 1, delay: 0.2}, does: [{do: 'raise', shape: 'wall', seconds: 5}]},
   {id: 'blast', ...quick, form: nova, does: [{do: 'harm', n: 3}]},
   {id: 'fog', ...quick, form: self, does: [{do: 'fog', radius: 3, seconds: 5}]}, {id: 'star', ...quick, form: {kind: 'seeker', who: 'foes', speed: 8, range: 20}, does: [{do: 'harm', n: 1}]},
   {id: 'dawn', ...quick, form: {kind: 'volley', who: 'foes', speed: 20, range: 12, count: 3}, does: [{do: 'harm', n: 1}, {do: 'lamp', radius: 3, seconds: 6}]},
@@ -30,7 +31,7 @@ const edit = pack => {
   const wave = creature => [{creature, equipment: 'sword', gear: [{'kit0.mainHand': 'sword'}], count: 1, health: 20}]
   pack.camps = [{name: 'rook', structure: 'rook-camp', enemies: ['wren'], muster: [{x: 0, z: 0}], wave: wave('rook'), first: 1, every: 3600, cap: 1},
     {name: 'wren', structure: 'wren-camp', muster: [{x: 0, z: 0}], wave: wave('wren'), first: 1, every: 3600, cap: 1}]
-  pack.usables = list; pack.callings = callings
+  pack.usables = list; pack.callings = callings; pack.conjured = {block: 700, ramp: 703}
 }
 require('./fixtures/towns.cjs')(out, edit)
 const compile = out => ts.createProgram(['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'masonry', 'towns', 'usables', 'pack'].map(f => out + '/src/' + f + '.ts'),
@@ -108,6 +109,9 @@ const scores = () => [db.grudge, db.anger, db.reputation].map(t => Number(t.coun
 /** Whom it goes for within a while. */
 const after = (c, want, seconds = 2) => { for (let i = 0; i < seconds * 10 && c.foe() !== want; i++) run(0.1, true); assert.equal(c.foe(), want) }
 const start = () => { clear(); away() }
+/** A wall across, so far on from there, and it gone again. */
+const raise = dx => { N.set(by(dx - 1.5)); give(N, 'wall'); assert.equal(N.use(0, {ax: 707, ay: -707, az: 0}) || '', ''); run(0.4); N.set(by(-34, 34)); assert.equal(Number(db.conjured.count()), 1) }
+const gone = () => { for (const r of [...db.conjured.iter()]) db.conjured.id.update({...r, until: 0n}); run(0.2); assert.equal(Number(db.conjured.count()), 0) }
 start()
 
 // ---- One of a camp's, one of a town's ----
@@ -117,6 +121,11 @@ for (const [it, one, other, sides] of [[R, A, W, ['wren', 'rook']], [G, A, F, ['
   // Taunted, it goes for whoever did it, farther off though they are; and back again once that is over.
   hold(); cast(one, 'taunt'); assert.deepEqual(conds(it), ['taunted:' + one.key]); after(it, one.key, 0.5); run(1, true); assert.equal(it.foe(), one.key)
   run(6); assert.deepEqual(conds(it), []); hold(); after(it, other.key)
+  // A taunt goes no further than its eyes: with a wall between them it is whom it sees, and the taunter again once that is gone.
+  put(); cast(one, 'taunt'); hold(); after(it, one.key, 0.5); raise(4)
+  hold(); after(it, other.key); hold(); run(0.4, true); assert.equal(it.foe(), other.key); assert.deepEqual(conds(it), ['taunted:' + one.key])
+  other.set(by(5.5)); one.set(by(7)); it.set(HERE); run(0.5, true); assert.ok(![one.key, other.key].includes(it.foe()), 'neither of them')
+  gone(); hold(); cast(one, 'taunt'); hold(); after(it, one.key, 0.5)
   // Made to forget whom it is after, it goes for the next; with nobody else there, for nobody.
   put(); after(it, other.key); cast(one, 'quit'); assert.deepEqual(conds(it), ['forgetful:' + other.key]); after(it, one.key)
   side(A, ''); it.set(HERE); after(it, ''); other.set(by(-7)); run(0.4, true); assert.equal(it.foe(), '')
@@ -174,6 +183,9 @@ for (const [it, friend, sides] of [[R, B, 'rook'], [G, N, 'tide']]) {
   A.set(by(-3)); B.set(by(6)); turns(1); assert.ok(x() < at.x, 'the nearest')
   cast(B, 'taunt', {ax: -1000, ay: 0, az: 0}); const from = x(); turns(2); assert.ok(x() > from, 'the taunter')
   clear(); db.entity.roomId.update({...db.entity.roomId.find('alpha'), ...at}); cast(A, 'quit'); const then = x(); turns(1); assert.ok(x() > then, 'not the one it forgot')
+  // Nor does it go for a taunter behind a wall, but for whom it sees; and with neither of them in sight it stays.
+  const back = () => { db.entity.roomId.update({...db.entity.roomId.find('alpha'), ...at}); A.set(by(-3)); B.set(by(6)) }; clear(); back(); cast(B, 'taunt', {ax: -1000, ay: 0, az: 0}); raise(4); back(); turns(1); assert.ok(x() < at.x, 'the one it sees')
+  back(); A.set(by(5.5)); turns(1); assert.equal(x(), at.x, 'nobody it sees'); gone(); back(); turns(1); assert.ok(x() > at.x, 'the taunter again')
   db.entity.roomId.delete('alpha'); db.entityClock.roomId.delete('alpha')
 }
 
