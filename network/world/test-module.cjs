@@ -172,5 +172,5 @@ module.exports = function testModule(out, tables) {
   // The module's own scheduled calls: no connection, sent by the database.
   const timer=micros=>({db,from,random,sender:databaseIdentity,databaseIdentity,connectionId:null,
     timestamp:{microsSinceUnixEpoch:micros}})
-  return {api, holdings:fs.existsSync(path.join(out,'src/holdings.ts'))?load('./holdings'):undefined, client, timer, runIn:hex=>{database=hex}, db, survey, rules, walk, items, arrow, impact, sweep, projectile, rolls}
+  return {api, paintOverlay:(...args)=>load('./townsfolk').overlayOf(...args), holdings:fs.existsSync(path.join(out,'src/holdings.ts'))?load('./holdings'):undefined, client, timer, runIn:hex=>{database=hex}, db, survey, rules, walk, items, arrow, impact, sweep, projectile, rolls}
 }

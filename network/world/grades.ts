@@ -82,7 +82,8 @@ const bared = (ground: number, y: number): boolean => ground + LEVEL >= y;
  * cells before all its width, door the one of them where its road is to be. out: the way out of it. top: how high a road lies already
  * at a cell, or undefined where there is none; they may end at one, but never go over it.
  * [] for a door that is level with the ground before it. undefined: there are none that would do. */
-export function flight(rules: GroundRules, height: Height, base: number, door: Cell, lanes: readonly Cell[], out: number, top: (c: Cell) => number | undefined = () => undefined):
+export function flight(rules: GroundRules, height: Height, base: number, door: Cell, lanes: readonly Cell[], out: number, top: (c: Cell) => number | undefined = () => undefined,
+    nativeEnd: (c: Cell) => boolean = () => false):
     {steps: number, foot: number, cells: Laid[]} | undefined {
   const [dx, dz] = SIDES[out], at = (c: Cell, n: number) => ({x: c.x + dx * n, z: c.z + dz * n}), down = (out + 2) & 3;
   const fits = (n: number, y: number, up?: number) => lanes.every(c => { const {x, z} = at(c, n); return lies(rules, height(x, z), lowest(height, x, z), {y, up}); });
@@ -92,7 +93,15 @@ export function flight(rules: GroundRules, height: Height, base: number, door: C
     for (let falls = steps; falls >= 0; falls--) {
       const foot = base - falls, end = at(door, steps), road = top(end);
       if (road === undefined && !bare(steps - 1, foot)) continue; // off its last cell, or its threshold, onto the ground
-      if (road === undefined ? Math.abs(height(end.x, end.z) - foot) > LEVEL : road !== foot) continue;
+      if (Math.abs((road ?? height(end.x, end.z)) - foot) > LEVEL) continue;
+      // A painted road has no level slab. It meets the lower edge of the
+      // entrance on the original terrain triangle, not merely at the centre
+      // of the destination cell. Both the edge and the cell must agree with
+      // its integer landing, across the actual width of the entrance.
+      if (nativeEnd(end) && lanes.some(c=>{
+        const a=at(c,steps), b=at(c,steps-1), h=height(a.x,a.z), edge=(h+height(b.x,b.z))/2;
+        return Math.abs(h-foot)>LEVEL || Math.abs(edge-foot)>LEVEL-0.10;
+      })) continue;
       // Down as soon as the ground lets them, and level from there.
       const cells: Laid[] = [];
       let y = base, n = 0;
