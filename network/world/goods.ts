@@ -23,7 +23,7 @@
 // use for (`deals`).
 //
 // Pure: no tables. holdings.ts keeps the rows.
-import {parts, plus, stock, type Price, type Resource, type Stock} from './ledger';
+import {isResource, parts, plus, stock, type Price, type Resource, type Stock} from './ledger';
 
 /** One set of gear: which item goes in which slot, as a unit's `gear` has it. */
 export type Loadout = Readonly<Record<string, string>>;
@@ -101,6 +101,8 @@ export function noRecipe(r: Recipe, deals: (what: Resource) => boolean): string 
   if (!r || typeof r.name !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/.test(r.name)) return 'needs a name of small letters';
   const items = Object.entries(r.items ?? {}), to = parts(r.to ?? {}), from = parts(r.from ?? {});
   if (!from.length) return 'is made of nothing';
+  const no = Object.keys({...r.from, ...r.to}).find(what => !isResource(what));
+  if (no) return 'deals in ' + no + ', which is no resource';
   if (!items.length === !to.length) return 'makes either items or resources';
   if (items.some(([, n]) => !Number.isInteger(n) || n < 1 || n > 20)) return 'makes 1..20 of an item';
   if (from.some(([what]) => r.to?.[what])) return 'makes a thing from itself';

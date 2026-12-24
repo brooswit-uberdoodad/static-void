@@ -12,7 +12,8 @@ const change = pack => {
   t.raid = {size: 2, first: 7200, for: 120}
   t.start = {...t.start, gold: 3000, wood: 2000, metal: 400, food: 2000, stone: 800}
   t.buildings.house.homes = 12 // beds for whoever takes the jobs others leave
-  t.buildings.barracks.recipes = [{name: SWORD, from: {metal: 10}, items: {[SWORD]: 1}, seconds: 10, station: ['drill']}]
+  // They are forged where neither town has a building: the only ones there are come from this test.
+  t.buildings.forge = {structure: 'farm', recipes: [{name: SWORD, from: {metal: 10}, items: {[SWORD]: 1}, seconds: 10, station: ['bench']}]}
   for (const town of t.towns) {
     delete t.buildings.hall.jobs[town.name + '-guard'] // so all of them learn it at one building
     const n = town.name, unit = role => town.units.find(u => u.role === role)

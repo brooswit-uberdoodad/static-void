@@ -1,0 +1,77 @@
+// What a town makes next, out of what is on its shelves and what is already
+// being made (goods.ts has the floors and targets).
+//
+//   lacks   every item there are too few of, the most needed first: what a place
+//           somebody learns at goes without, before what a shelf would only like
+//           to have, and of two alike the one the shelf has the smaller part of
+//   takes   what of each resource all that would take, so that the town's workers
+//           fetch it. What is itself made (cloth) counts back to what it is made
+//           of. No more is asked for ahead than the dearest single piece takes, or
+//           a couple of loads: a town short of forty coats still builds its walls
+//
+//   todays  which of the wares of a building it makes that day. A game may have hundreds
+//           of them, and a shop has a few: another choice for each building and each
+//           day, always the same one, so there is nothing to keep of it
+//
+// Pure: no tables. townsfolk.ts asks this, and its workers do the making.
+import {shortOf, type Count, type Recipe, type Shelf} from './goods';
+import {most as greatest, parts, plus, stock, type Resource, type Stock} from './ledger';
+
+/** An item a town has too few of. n: how many more it makes. low: whether somebody who came for a job now could go without. */
+export interface Lack {item: string; n: number; low: boolean; full: number}
+
+/** What there is to make. shelves: each item on each building's shelf. making: how many of each are being made. first: which of two items just as short
+ * comes first, the smaller number. */
+export function lacksOf(shelves: readonly (Shelf & {item: string})[], making: Count, first: (item: string) => number): Lack[] {
+  const all = new Map<string, {short: number, below: number, has: number, want: number}>();
+  for (const s of shelves) {
+    if (!s.floor) continue;
+    const short = shortOf(s, 0), o = all.get(s.item) ?? {short: 0, below: 0, has: 0, want: 0};
+    all.set(s.item, {short: o.short + short, below: o.below + Math.max(0, s.floor - s.aside - s.held), has: o.has + s.held, want: o.want + s.held + short});
+  }
+  return [...all].flatMap(([item, o]) => {
+    const made = making[item] ?? 0, n = o.short - made;
+    return n > 0 ? [{item, n, low: o.below > made, full: (o.has + made) / o.want}] : [];
+  }).sort((a, b) => Number(b.low) - Number(a.low) || a.full - b.full || first(a.item) - first(b.item) || (a.item < b.item ? -1 : 1));
+}
+
+/** The recipe a town goes by for an item, or for a resource: the first there is. */
+export const forItem = (recipes: readonly Recipe[], item: string): Recipe | undefined => recipes.find(r => r.items?.[item]);
+const forStuff = (recipes: readonly Recipe[], what: Resource): Recipe | undefined => recipes.find(r => r.to?.[what]);
+
+/** How much of each resource a town wants to have for what it lacks. has: what it has and what is being made of it. ahead: so much of each at
+ * most, unless one piece alone takes more. recipes: those of the buildings that stand. */
+export function takes(lacks: readonly Lack[], recipes: readonly Recipe[], has: Stock, ahead: number): Stock {
+  let all = stock(), one: Stock = stock();
+  for (const {item, n} of lacks) {
+    const r = forItem(recipes, item);
+    if (!r) continue;
+    all = plus(all, r.from, Math.ceil(n / r.items![item]));
+    one = greatest(one, r.from);
+  }
+  const some = (of: Stock): Stock => stock(Object.fromEntries(parts(of).map(([what, n]) => [what, Math.min(n, Math.max(ahead, one[what]))])));
+  const made = [...new Set(recipes.flatMap(r => parts(r.to ?? {}).map(([what]) => what)))];
+  const base = made.reduce((sum, what) => plus(sum, {[what]: Math.max(0, ...recipes.map(r => r.to?.[what] ? r.keep ?? 0 : 0))}), some(all));
+  // Once for each of them, so that what is made from what is made counts all the way back.
+  let want = base;
+  for (let i = 0; i < made.length; i++) want = made.reduce((sum, what) => {
+    const r = forStuff(recipes, what)!;
+    return plus(sum, r.from, Math.ceil(Math.max(0, want[what] - has[what]) / r.to![what]!));
+  }, base);
+  return want;
+}
+/** Whether a town wants more of a resource it makes: less than it wants to have, with what is being made. */
+export const stuffShort = (r: Recipe, want: Stock, has: Stock): boolean => parts(r.to ?? {}).some(([what]) => has[what] < want[what]);
+
+/** How many kinds of its wares a building makes in a day, and how many pieces it has on its shelf at most. */
+export const KINDS = 12, SHELF = 3;
+const scatter = (key: string): number => { let h = 0x811c9dc5; for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 0x01000193); h ^= h >>> 15; h = Math.imul(h, 0x2c1b3c6d); return (h ^ h >>> 13) >>> 0; };
+/** The wares of a building on a day, in the order it goes by. */
+export const todays = (wares: readonly Recipe[], building: string, day: number): Recipe[] =>
+  wares.map(r => ({r, n: scatter(building + ' ' + day + ' ' + r.name)})).sort((a, b) => a.n - b.n || (a.r.name < b.r.name ? -1 : 1)).slice(0, KINDS).map(o => o.r);
+/** Whether a town can do without what a ware takes. has: what it may spend, and what is put by. need, keep: what it said it has a use for, and what
+ * of that isn't for sale; what it never said anything of it can't do without. */
+export const idle = (from: Recipe['from'], has: Stock, war: Stock, said: (what: Resource) => {need: number, keep: number} | undefined): boolean => parts(from).every(([what, n]) => {
+  const own = said(what);
+  return !!own && has[what] - n >= own.keep && has[what] + war[what] - n >= own.need;
+});

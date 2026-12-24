@@ -6,6 +6,7 @@
 const assert = require('node:assert/strict')
 const stage = require('./fixtures/homes.cjs')
 const ROOM = 'alpha', MAIN = 'kit0.mainHand', OFF = 'kit0.offHand', WORTH = {battleaxe: 6, handaxe: 4, sword: 2, mace: 1}
+// Gear takes more metal here than there is: what is on the shelves is what the test puts there.
 /** The rules, with what each weapon is worth; a shield is worth nothing by itself. */
 const ruled = source => Object.entries(WORTH).reduce((s, [item, worth]) => {
   const to = s.replace(new RegExp(`\\n  ${item}: \\{`), `$&worth:${worth}, `); assert.notEqual(to, s, item); return to
@@ -15,7 +16,7 @@ const change = pack => {
   t.raid = {size: 2, first: 36000, for: 120}
   t.start = {...t.start, gold: 2000, wood: 2000, food: 2000}
   t.buildings.house.homes = 12
-  t.buildings.hall.recipes = ['sword', 'shield'].map(name => ({name, from: {wood: 10}, items: {[name]: 1}, seconds: 10, station: ['desk']}))
+  t.buildings.hall.recipes = ['sword', 'shield'].map(name => ({name, from: {metal: 5000}, items: {[name]: 1}, seconds: 10, station: ['desk']}))
   for (const town of t.towns) Object.assign(town.units.find(u => u.role === 'soldier'), {at: 'hall', station: ['post', 'desk'], places: 4, kit: [{[MAIN]: 'sword', [OFF]: 'shield'}], least: [], scavenge: 6})
 }
 const w = stage({coast: true, metal: 400, stations: true, change, ruled}).open(ROOM), {db, host} = w, {made, stockOf, countOf} = w.holdings
@@ -63,3 +64,21 @@ assert.deepEqual(wears(axe.who), {[MAIN]: 'battleaxe'}); assert.deepEqual(wears(
 const holding = soldiers(N).length, {sword, shield} = stock()
 assert.deepEqual([sword, shield], [2 * all - all - (holding - 2), all - (holding - 1)], 'theirs are still on the shelf')
 console.log(`PASS towns-better: ${holding} soldiers in ${N}, an axe and a hatchet kept, and still in stock: ${sword} sword, ${shield} shield, 1 mace`)
+
+// ---- Guards are on their rounds all day, and never at home by chance: they go in for what is there for them ----
+{
+  const w = stage({coast: true, metal: 400, stations: true, ruled, change: pack => {
+    const t = pack.towns
+    t.raid = {size: 2, first: 36000, for: 120}; t.start = {...t.start, gold: 2000, wood: 2000, food: 2000}; t.buildings.house.homes = 12
+    t.buildings.barracks.recipes = ['sword', 'shield'].map(name => ({name, from: {metal: 5000}, items: {[name]: 1}, seconds: 10, station: ['drill']}))
+    for (const town of t.towns) Object.assign(town.units.find(u => u.role === 'guard'), {kit: [{[MAIN]: 'sword', [OFF]: 'shield'}], least: []})
+  }}).open(ROOM), {db, host} = w, name = w.sites[0].name, guards = () => w.people(name).filter(f => f.unit === name + '-guard' && !db.hiring.key.find(f.key))
+  const wears = f => w.holdings.piecesOf(host, 'npc:' + f.key).map(i => i.def).sort().join()
+  w.until('a guard with nothing, and a barracks', 40 * 60, () => guards().length && w.works(name, 'barracks')[0]?.finished, () => w.books())
+  assert.ok(guards().every(f => !wears(f)))
+  const own = db.station.key.find(guards()[0].key).work
+  for (const item of ['sword', 'shield']) w.holdings.made(host, ROOM, ROOM + '/' + name, item, own)
+  w.until('the guard has a sword and shield', 4 * 60, () => guards().filter(f => wears(f) === 'shield,sword').length === 1, () => w.books())
+  const spots = new Set(); w.until('and is on their rounds again', 5 * 60, () => { for (const f of guards()) if (f.job === 'look' && wears(f)) spots.add(f.at); return spots.size > 3 }, () => w.books())
+}
+console.log('PASS towns-better rounds')

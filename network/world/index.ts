@@ -4314,6 +4314,8 @@ for (const u of (towns?.towns ?? []).flatMap(t=>t.units)) for (const held of [u.
   if ((u.role === 'healer') !== (held !== undefined && wayOf(held) === 'mends'))
     throw Error('Town unit ' + u.creature + (u.role === 'healer' ? ' is a healer and needs equipment whose shot mends' : ' is no healer, and its equipment mends'));
 
+for (const [name, b] of Object.entries(towns?.buildings ?? {})) for (const r of [...b.recipes ?? [], ...b.wares ?? []]) for (const item of Object.keys(r.items ?? {}))
+  if (!itemsOn || !defs[item]) throw Error('Town building ' + name + ' makes ' + item + ', which is no item');
 for (const [name, b] of Object.entries(towns?.buildings ?? {})) for (const {item} of b.forges ?? [])
   if (!itemsOn || !defs[item]?.worth) throw Error('Town building ' + name + ' forges ' + item + ', which is no item anybody would trade up to');
 

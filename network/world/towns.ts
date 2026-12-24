@@ -75,6 +75,10 @@ export interface TownBuilding {
   /** With them too: what workers make here, each at a place for it (goods.ts). Pieces of gear go to the town's stores, for whoever
    * takes a job and for its shops. It makes only what it is short of, and one it can't pay for holds up no other. */
   recipes?: Recipe[];
+  /** With them as well: what its shop deals in besides, one piece of something at a time that nobody of theirs wears. However many
+   * kinds there are, a town makes a few of them a day, one at a time and no more than a few to have on the shelf, once it has nothing
+   * better to do and only out of what it has no other use for (making.ts). */
+  wares?: Recipe[];
   /** In a town with townsfolk: units trained at some other building whose job is to be had here as well, and how many may
    * hold it from each such building. They cost and learn the same. */
   jobs?: Record<string, number>;
@@ -369,6 +373,22 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
         if (bad) fail(name + ' recipe ' + r?.name + ' ' + bad);
         price(r.from, name + ' ' + r.name); price(r.to ?? {}, name + ' ' + r.name + ' to');
         if (!placesIn(name).some(k => r.station.includes(k))) fail(name + ' has no place in a room of it to make ' + r.name + ' at');
+      }
+    }
+    if (b.wares !== undefined) {
+      if (!folk) fail(name + ' has wares, which takes folk');
+      if (!Array.isArray(b.wares) || !b.wares.length || b.wares.length > 512) fail(name + ' wares must list 1..512');
+      const names = new Set((b.recipes ?? []).map(r => r.name)), kinds = placesIn(name), worn = new Set(def.towns.flatMap(t => t.units).flatMap(u => u.kit ?? []).flatMap(k => Object.values(k)));
+      for (const r of b.wares) {
+        const bad = noRecipe(r, had);
+        if (bad) fail(name + ' ware ' + r?.name + ' ' + bad);
+        if (names.has(r.name)) fail(name + ' has two recipes with the name ' + r.name);
+        names.add(r.name);
+        const [[item, n] = ['', 0], ...more] = Object.entries(r.items ?? {});
+        if (n !== 1 || more.length) fail(name + ' ware ' + r.name + ' must be one piece of one item');
+        if (worn.has(item)) fail(name + ' ware ' + r.name + ' is part of a kit: that goes with the recipes');
+        price(r.from, name + ' ' + r.name);
+        if (!kinds.some(k => r.station.includes(k))) fail(name + ' has no place in a room of it to make ' + r.name + ' at');
       }
     }
     for (const n of b.needs ?? []) if (!buildings[n]) fail(name + ' needs a missing building ' + n);

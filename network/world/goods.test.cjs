@@ -1,4 +1,4 @@
-// What a town makes and keeps by (goods.ts), and how somebody goes from one job
+// What a town makes and keeps by (goods.ts), what it makes next (making.ts), and how somebody goes from one job
 // to another (steps.ts), with no town.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/goods.test.cjs
 'use strict'
@@ -9,12 +9,13 @@ const path = require('node:path')
 const ts = require('typescript')
 
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'goods-'))
-const program = ts.createProgram(['goods', 'steps'].map(f => path.join(__dirname, f + '.ts')),
+const program = ts.createProgram(['goods', 'steps', 'making'].map(f => path.join(__dirname, f + '.ts')),
   {strict: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, outDir: out})
 assert.deepEqual(ts.getPreEmitDiagnostics(program).map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n')), [])
 program.emit()
 const {pieces, floorOf, targetOf, spareOf, maySell, shortOf, setFrom, wantedFor, noRecipe} = require(out + '/goods.js')
 const {advanced, sources, may, spares, noSteps} = require(out + '/steps.js')
+const {lacksOf, takes, stuffShort} = require(out + '/making.js'), {stock} = require(out + '/ledger.js')
 fs.rmSync(out, {recursive: true, force: true})
 
 // ---- Floor and target ----
@@ -84,4 +85,31 @@ const muster = {same: 5, workers: 5, hands: 4, holding: 3}
 assert.ok(spares('worker', 'shopkeeper', muster) && !spares('worker', 'shopkeeper', {...muster, workers: 4}))
 assert.ok(spares('soldier', 'soldier', muster) && !spares('soldier', 'soldier', {...muster, same: 1}))
 assert.ok(spares('militia', 'guard', {...muster, same: 2, holding: 1}) && !spares('militia', 'guard', {...muster, same: 1}))
+
+// ---- What it makes next ----
+{
+  const on = (item, floor, held, aside = 0) => ({item, floor, held, aside}), first = item => ['axe', 'coat', 'sword'].indexOf(item), lacks = (shelves, making = {}) => lacksOf(shelves, making, first).map(l => [l.item, l.n, l.low])
+  // Up to one and a half times what the places need, and not one more; what somebody can't do without comes first.
+  assert.deepEqual(lacks([on('sword', 2, 2), on('coat', 2, 1), on('axe', 2, 3)]), [['coat', 2, true], ['sword', 1, false]])
+  // What is put by for somebody who is to learn there does for what their place needs.
+  assert.deepEqual(lacks([on('coat', 2, 1, 1)]).map(l => l[2]), [false])
+  // What is being made counts, so that two workers don't both make the last one. Nothing is made for a building that keeps none.
+  assert.deepEqual(lacks([on('coat', 2, 1)], {coat: 1}), [['coat', 1, false]])
+  assert.deepEqual(lacks([on('coat', 2, 1), on('axe', 0, 0)], {coat: 2}), [])
+  // Too few of two things alike: the one that comes first in the game. Each building's shelf by itself, whatever is on another's.
+  assert.deepEqual(lacks([on('coat', 2, 0), on('axe', 2, 0)]).map(l => l[0]), ['axe', 'coat'])
+  assert.deepEqual(lacks([on('coat', 2, 3), on('coat', 2, 0)]), [['coat', 3, true]])
+
+  const recipes = [{name: 'coat', from: {cloth: 5}, items: {coat: 1}, seconds: 9, station: ['bench']}, {name: 'sword', from: {metal: 60}, items: {sword: 1}, seconds: 9, station: ['bench']},
+    {name: 'cloth', from: {fiber: 10}, to: {cloth: 5}, seconds: 9, station: ['loom'], keep: 10}], one = (item, n) => ({item, n, low: true, full: 0})
+  const want = (lacks, has = {}, ahead = 40) => Object.fromEntries(Object.entries(takes(lacks, recipes, stock(has), ahead)).filter(([, n]) => n))
+  // With no cloth at all it wants fiber: for the coat, and for the ten it keeps by.
+  assert.deepEqual(want([one('coat', 1)]), {cloth: 15, fiber: 30})
+  assert.deepEqual(want([one('coat', 1)], {cloth: 15}), {cloth: 15})
+  // Forty coats are not all fetched for at once, but one piece that takes more than that is.
+  assert.deepEqual(want([one('coat', 40)]), {cloth: 50, fiber: 100})
+  assert.deepEqual(want([one('sword', 3)], {cloth: 10}), {cloth: 10, metal: 60})
+  assert(stuffShort(recipes[2], stock({cloth: 15}), stock({cloth: 10})) && !stuffShort(recipes[2], stock({cloth: 15}), stock({cloth: 15})) && !stuffShort(recipes[0], stock({cloth: 15}), stock()))
+}
+
 console.log('PASS goods and steps: floors, sales either way round, sets whole or short, ' + units.length + ' kinds of job in order')

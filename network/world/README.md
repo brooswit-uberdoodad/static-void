@@ -2340,8 +2340,29 @@ began with less comes by the rest at home, but gives up nothing they picked up t
 worth no more (`worth`, the measure for gear off the ground); a new job is learnt with its own set. A piece is one row of `item` from the
 day it is made, and only its owner changes: `stock:TOWN`, `aside:KEY` for whoever is on
 the way to a job, or `fence:TOWN`. `steps.ts` says who may go from one job to another
-(`from`, `least`, `cooldown`, `master`). **Nobody makes gear yet**: packs may have recipes and
-they are checked, and pieces that are there are used.
+(`from`, `least`, `cooldown`, `master`).
+
+Workers make it (`making.ts` has the rules, `townsfolk.ts` who does it):
+
+- One of them goes to a place of the recipe's `station` kinds in that building, pays the
+  whole price from the stores with the first stroke there, and is at it for its `seconds`.
+  `craft` has a row for each place somebody is at, or began at and left.
+- First comes what a building has less of than its own places need, and what is wanting for
+  that and made here too (fiber into cloth). Then the usual work, and then what is made for
+  the shelf, and any cloth, up to their targets. Half of the workers at most make things.
+- Whoever stops half way, dies or is called away, leaves it as far as it was. The next goes on with it,
+  for the one price, also after a new version or once a ruined building is in use again.
+  Only if the place itself is gone does the town have its price back.
+- A finished piece goes on the shelf of a building that has too few of it, else on this one's.
+  Somebody who came with less goes in for it, also a guard on their rounds.
+- A town starts with none of it. With no cloth and no gems it makes its own as the workers bring in
+  fiber and dig; a job whose gear nobody has made waits.
+
+`wares` of a building are as `recipes` are, up to 512, for its shop alone: things the town
+itself has no use for. Each day (UTC) twelve of them have their turn there, the same for everybody.
+When there is nothing else to make, a worker makes one, out of what the town
+has over and would sell anyhow. There is one at a time in a building, never two of a
+kind, and none while three are on its shelf. Nobody fetches anything for them.
 
 Somebody goes from one job to another the way anybody takes up a first one, and stays who
 they are: same key, same work, same name.
@@ -2661,7 +2682,7 @@ shown. `stalls.ts` works it out again from the rows as they are; at a worse pric
 that. Both sides then change in the same reducer or neither does (`townsfolk.ts` `deal`): should the second fail, it throws.
 
 - The shop in the hall sells the resources the town can spare, over what it keeps for itself, and buys nothing. Any shop
-  sells the gear on its own shelf over what its building keeps.
+  sells the gear on its own shelf over what its building keeps, and its `wares` that are there.
 - A fence buys resources, straight into the town's stores, so has none to sell. Gear they buy and sell again (`trade.ts`),
   until a town's fences have 80 pieces: then they buy no more of it, and still sell.
 - What the town deals in and is out of has a row that says `none`. What the game's towns don't deal in has no row.
