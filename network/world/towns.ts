@@ -1218,6 +1218,15 @@ export function supportsBlueprint(def: TownsDef, town: number, b: Blueprint, sha
   const support = new Support((x, z) => columns.get(x + ',' + z) ?? [], () => ground);
   return all.every(p => support.stands(p));
 }
+/** Where a basement wall's ceiling itself is the ground floor, its exposed
+ * stone top is a floor cap, not a second overlapping slab. This also retains
+ * the physical floor's top as the plan's native-terrain seam coordinate. */
+export function cellarFloorCaps(def: TownsDef, plan: StructurePlan, b: Blueprint): Blueprint {
+  const floor = def.tilesets[plan.tileset].floor, cap = def.grades?.floorCaps?.[floor], foot = def.grades?.footing ?? def.outposts?.footing;
+  if (!plan.basement || cap === undefined || foot === undefined) return b;
+  const there = new Set(b.cubes.filter(c => c.y === 0).map(c => c.x + ',' + c.z));
+  return {...b, cubes: b.cubes.map(c => c.id === foot && c.y === -1 && !there.has(c.x + ',' + c.z) ? {...c, id: cap} : c)};
+}
 /** Every block of a work, from the ground up: a course at a time, the floors
  * before what stands on them, and along each course tile by tile. */
 export function raise(def: TownsDef, town: number, work: Work, shapeOf: ShapeOf, excavate = false): Raised | undefined {
@@ -1227,10 +1236,11 @@ export function raise(def: TownsDef, town: number, work: Work, shapeOf: ShapeOf,
   const plan = def.structures[work.structure];
   const openings = work.door === undefined ? plan.openings : plan.openings.map((o, i) => i ? o : {...o, at: work.door});
   // Legacy levelled town plans keep their original ground-only layout. Country lots carry a saved foundation and may excavate.
-  const terrace = plan.levels.some(l => l.footprints);
-  const b = blueprint(def.tilesets[plan.tileset], {...plan, basement: excavate ? plan.basement : undefined, openings}, work.seed, shapeOf,
-    terrace ? 128 : 64, terrace ? b => supportsBlueprint(def, town, b, shapeOf) : undefined);
-  if (!b) return undefined;
+  const terrace = plan.levels.some(l => l.footprints), authored = {...plan, basement: excavate ? plan.basement : undefined, openings};
+  const raw = blueprint(def.tilesets[plan.tileset], authored, work.seed, shapeOf,
+    terrace ? 128 : 64, terrace ? b => supportsBlueprint(def, town, cellarFloorCaps(def, authored, b), shapeOf) : undefined);
+  if (!raw) return undefined;
+  const b = cellarFloorCaps(def, authored, raw);
   const put = <T extends Cell>(c: T): T => {
     const t = turned(c.x, c.z, b.width, b.depth, work.turns);
     return {...c, x: work.tx * tile + t.x, z: work.tz * tile + t.z};
