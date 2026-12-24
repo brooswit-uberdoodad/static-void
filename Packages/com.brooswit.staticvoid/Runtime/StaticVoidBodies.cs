@@ -55,14 +55,15 @@ namespace StaticVoid
         /// these act bits and this input, a Sprint one step cells far.
         public delegate Walker Leg(Walker w, int act, double step, int mx, int mz);
 
-        /// One tick for a character that may sprint, or slide along the ground
-        /// (walk.ts run): step is the
+        /// One tick for a character that may sprint, slide along the ground, or be
+        /// carried by a leap (walk.ts run): step is the
         /// game's own sprint step, skills what it builds up speed by instead,
         /// or null. One that goes further than a step of walking may is
         /// several.
         public static Walker Run(Walker w, int mx, int mz, int act, double step, SprintSkills skills, Leg leg)
         {
             const double Most = StaticVoidWalk.SprintMax * StaticVoidWalk.TickSeconds;
+            if (StaticVoidWalk.Soars(w.vy, w.grip, w.pace, w.ride)) return Soar(w, act, leg);
             int pace = w.crouch ? w.pace : w.speed, way = w.crouch ? w.way : w.course;
             if (StaticVoidWalk.Skids(w.vy, w.grip, pace, act)) return Skid(w, act, pace, way, (act & StaticVoidWalk.Sprint) != 0 && skills != null && (mx != 0 || mz != 0), leg);
             pace = w.pace; way = w.way;
@@ -126,6 +127,36 @@ namespace StaticVoid
             next.ride = StaticVoidWalk.Ride(StaticVoidWalk.Slid, 0, StaticVoidWalk.RideLeaps(next.ride));
             return next;
         }
+
+        // walk.ts soar: one tick of a leap, as fast as pace says. What is in the way
+        // takes the speed that is lost on it.
+        static Walker Soar(Walker w, int act, Leg leg)
+        {
+            const double Most = StaticVoidWalk.SprintMax * StaticVoidWalk.TickSeconds;
+            int mx, mz;
+            StaticVoidWalk.Headed(w.way, out mx, out mz);
+            var far = StaticVoidWalk.Step * w.pace / StaticVoidWalk.Pace;
+            var legs = Math.Max(1, (int)Math.Ceiling(far / Most));
+            var bits = (act & ~(StaticVoidWalk.Sprint | StaticVoidWalk.Jump)) | StaticVoidWalk.Soar;
+            var from = w;
+            from.pace = from.way = from.speed = from.course = 0;
+            var next = leg(from, bits, far / legs, mx, mz);
+            for (int i = 1; i < legs && Aloft(next); i++) next = leg(next, bits | StaticVoidWalk.Glide, far / legs, mx, mz);
+            if (!Aloft(next))
+            {
+                // Down with Duck held: crouched at once, as after any fall.
+                if ((act & StaticVoidWalk.Duck) != 0 && next.vy == 0 && next.grip == 0) next.crouch = true;
+                return next;
+            }
+            var went = ((next.x - w.x) * mx + (next.z - w.z) * mz) / StaticVoidWalk.InputScale;
+            var left = went < far - 1.0 / 64 ? (int)Math.Floor(went / StaticVoidWalk.Step * StaticVoidWalk.Pace + .5) : w.pace;
+            if (left <= 0) return next;
+            next.pace = left; next.way = w.way;
+            next.ride = StaticVoidWalk.Ride(StaticVoidWalk.Slid, 0, StaticVoidWalk.RideLeaps(next.ride));
+            return next;
+        }
+        static bool Aloft(Walker n) { return n.vy != 0 && !StaticVoidWalk.Clinging(n.grip); }
+
         static bool Grounded(Walker n) { return n.crouch && n.vy == 0 && n.grip == 0; }
 
         static double Tall(bool crouch) { return crouch ? StaticVoidWalk.Crouch : StaticVoidWalk.Body; }

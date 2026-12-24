@@ -798,9 +798,13 @@ namespace StaticVoid
         /// walks at BriskPace times the speed, or jumps at SpringySpeed.
         public const int Brisk = 4096, Springy = 8192;
         public const double BriskPace = 1.5;
+        /// And one of somebody a leap carries (walk.ts SOAR), crouched or not as far
+        /// as it is told.
+        public const int Soar = 16384;
         /// How far a step of Move goes across (walk.ts stepOf), sprint as Move is told it.
         public static double StepOf(int act, bool crouch, double sprint)
         {
+            if ((act & Soar) != 0) return sprint;
             if (crouch) return (act & Skid) != 0 ? sprint : (act & Brisk) != 0 ? CrouchStep * BriskPace : CrouchStep;
             return (act & Sprint) != 0 && sprint > 0 ? sprint : (act & Brisk) != 0 ? Step * BriskPace : Step;
         }
@@ -814,6 +818,10 @@ namespace StaticVoid
         /// it slides at already when it is crouched, else how fast its last tick
         /// really took it on its feet, whatever is asked for in this one.
         public static bool Skids(double vy, int grip, int pace, int act) { return (act & Duck) != 0 && vy == 0 && grip == 0 && pace > 0; }
+        /// Whether a leap that something else than their own legs gave them carries a
+        /// walker in its next tick (walk.ts soars), at pace: for as long as they are in the
+        /// air with nothing in their hands, whatever they press or look at.
+        public static bool Soars(double vy, int grip, int pace, int ride) { return vy != 0 && pace > 0 && !Clinging(grip) && RideState(ride) == Slid; }
 
         /// The most cells a tick may go, walking included: step is the game's
         /// own sprint step, skills what the walker builds up by instead, or null.
@@ -1776,7 +1784,8 @@ namespace StaticVoid
         /// with little or no way along it. RunStart cells a second make a run of
         /// a slide, which stays one down to RunKeep.
         public const int Run = 1, Slides = 2;
-        /// What somebody sliding along the ground does (Skids), on no wall.
+        /// What somebody sliding along the ground does (Skids), on no wall, and in the
+        /// air somebody a leap carries (Soars).
         public const int Slid = 3;
         public const double RunStart = 3.5, RunKeep = 2.5;
         const int Leaps = 32;

@@ -120,6 +120,11 @@ namespace StaticVoid
         /// client never guesses its own. A server from before them sends none.
         public StaticVoidGear[] Gear => gear;
         public event Action<StaticVoidGearFrame> GearChanged;
+        /// A cue for every melee attack the server lets go, struck or missed, and
+        /// what it was made with (main hand, off hand, foot, shield): Blows.Mine
+        /// for this player's own, to pose its hands by, Blows.Happened for
+        /// everybody's. A server from before them tells none.
+        public BlowEvents Blows { get; } = new BlowEvents();
         /// What this player's usable items have left; an item with no row is
         /// full. ChargesChanged fires on every frame, and with null once the
         /// room or the connection is gone. Empty on a server without usable items.
@@ -408,6 +413,7 @@ namespace StaticVoid
             ClearStrikes();
             ClearAttacks();
             ClearGear();
+            Blows.Clear();
             ClearUses();
             ClearNpcs();
 #if UNITY_WEBGL && !UNITY_EDITOR
@@ -806,6 +812,7 @@ namespace StaticVoid
             ClearStrikes();
             ClearAttacks();
             ClearGear();
+            Blows.Clear();
             ClearUses();
             guardSent = false;
             sprint = default(StaticVoidSprintRule);
@@ -1199,6 +1206,17 @@ namespace StaticVoid
             if (gear.Length == 0) return;
             gear = Array.Empty<StaticVoidGear>();
             GearChanged?.Invoke(new StaticVoidGearFrame { roomId = roomId, rows = gear, initial = true });
+        }
+
+        public void StaticVoidSession_OnBlows(string payload)
+        {
+            ApplyBlows(JsonUtility.FromJson<StaticVoidBlowFrame>(payload));
+        }
+
+        internal void ApplyBlows(StaticVoidBlowFrame frame)
+        {
+            if (!bridgeConnected || frame == null || string.IsNullOrEmpty(frame.roomId) || frame.roomId != roomId) return;
+            Blows.Frame(frame, Identity);
         }
 
         public void StaticVoidSession_OnCharges(string payload)

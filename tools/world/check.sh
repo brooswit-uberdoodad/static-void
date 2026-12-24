@@ -135,6 +135,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/windup.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/fists.test.cjs
 # A kick is every character's: force before harm, further by the kick skill, whom it meets, a free off hand.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/kick.test.cjs
+# Every blow told once, with the hand, foot or shield it was, and what came of it; players and NPCs alike.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/blows.test.cjs
 # Players and NPCs as characters: the same intents walk, swing, shoot and hurt alike, a faction works on either.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/character.test.cjs
 # The room's creature as a character: hit, knocked back and countering through the same code.
@@ -220,6 +222,10 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/GearEventsCheck.exe" \
   tools/world/GearEventsCheck.cs "$rt/GearEvents.cs" "$rt/CombatEvents.cs" "$rt/StaticVoidSessionContracts.cs"
 "$data/MonoBleedingEdge/bin/mono" "$out/GearEventsCheck.exe"
+# Blows as told: one cue for each melee attack let go, with the hand, foot or shield it was made with, struck or missed, and nothing replayed.
+"$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/BlowEventsCheck.exe" \
+  tools/world/BlowEventsCheck.cs "$rt/CombatEvents.cs" "$rt/StaticVoidSessionContracts.cs"
+"$data/MonoBleedingEdge/bin/mono" "$out/BlowEventsCheck.exe"
 # Moving as heard: feet by the distance covered, takeoffs, landings, ledges and climbs, the same told as a player, this one or an NPC.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/MovementEventsCheck.exe" \
   tools/world/MovementEventsCheck.cs "$rt/MovementEvents.cs" "$rt/CombatEvents.cs" "$rt/StaticVoidBodies.cs" "$rt/StaticVoidWalk.cs" \

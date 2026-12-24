@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the real StaticVoidRoomSession, as a WebGL build compiles it, through
 # SessionCheck.cs: what SendUse asks the page, and which frames about usable
-# items it takes, over room changes and lost connections. SessionStubs.cs
+# items and blows it takes, over room changes and lost connections. SessionStubs.cs
 # stands in for Unity and session-bridge.c (cc) for the page. With UNITY_DATA
 # set it uses Unity's own Mono, else mcs and mono on the PATH.
 set -euo pipefail

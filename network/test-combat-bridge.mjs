@@ -48,7 +48,7 @@ const {createStaticVoidSpacetimeBridge: make} =
 const generated = [...readFileSync(join(overlay, 'network/client/index.js'), 'utf8')
   .matchAll(/(\w+):\s*__table\(\{\s*name:\s*['"](\w+)['"]/g)].map(([, property, name]) => ({property, name}))
 const leaps = ['walljump_rules', 'my_walljump'], rushes = ['sprint_skills', 'my_sprint', 'my_momentum'], slides = ['my_momentum'], rides = ['wallride_in_my_room'], feathers = ['feather_rules', 'my_feather'], floats = ['feathers_in_my_room'], falls = ['fall_rules'],
-  loads = ['my_loading'], moves = ['npc_moves_in_my_room'], gear = ['gear_in_my_room'], newer = ['sprint_rules', 'wallrun_rules', 'my_wallrun', ...leaps, ...rushes, ...feathers, ...moves, ...rides, ...floats, ...falls, ...loads, ...gear]
+  loads = ['my_loading'], moves = ['npc_moves_in_my_room'], gear = ['gear_in_my_room'], blows = ['blows_in_my_room'], newer = ['sprint_rules', 'wallrun_rules', 'my_wallrun', ...leaps, ...rushes, ...feathers, ...moves, ...rides, ...floats, ...falls, ...loads, ...gear, ...blows]
 for (const name of newer) assert(generated.some(t => t.name === name), 'the generated client has the ' + name + ' view')
 for (const t of generated) assert.equal(typeof api[t.property], 'function', 'the module exports the view behind ' + t.property)
 
@@ -113,7 +113,7 @@ function connection(name, older) {
 
 const settle = async () => { for (let i = 0; i < 6; i++) await new Promise(r => setTimeout(r, 0)) }
 
-const streams = ['Swings', 'Strikes', 'Attacks', 'Gear']
+const streams = ['Swings', 'Strikes', 'Attacks', 'Gear', 'Blows']
 async function player(name, onlineAction, older) {
   const {conn, builder} = connection(name, older)
   const bridge = make({builder: () => builder})
@@ -152,6 +152,8 @@ const swung = (who, seq) => {
     startsAt: 0n, strikeAt: 0n, ax: 0, az: 0, strafe: 0, queued: 0, qax: 0, qaz: 0, qstrafe: 0})
   db.gear.key.delete('npc:x')
   db.gear.insert({key: 'npc:x', roomId: 'alpha', target: 'npc', who: 'x', seq, kind: 'draw', item: 'sword', other: '', takes: 300_000n, until: 0n, hidden: false})
+  for (const place of [0, 1]) db.blow.id.delete('npc:x/' + place)
+  db.blow.insert({id: 'npc:x/' + seq % 2, key: 'npc:x', roomId: 'alpha', target: 'npc', who: 'x', seq, part: 'off', weapon: 'sword', outcome: 'miss', swing: seq})
   for (const f of [...listeners]) f()
 }
 
@@ -167,6 +169,7 @@ assert(timings.some(r => r.weapon === '*') && timings.length > 2)
 assert.deepEqual(host.timings, {rows: timings}, 'and how long each weapon\'s swing takes')
 since(host); swung(host, 1); await settle()
 assert.deepEqual(host.frames.find(f => f.s === 'Gear').rows, [{key: 'npc:x', roomId: 'alpha', target: 'npc', who: 'x', seq: 1, kind: 'draw', item: 'sword', other: '', takes: 300_000}], 'what an NPC draws comes as anybody\'s does')
+assert.deepEqual(host.frames.find(f => f.s === 'Blows').rows, [{id: 'npc:x/1', key: 'npc:x', roomId: 'alpha', target: 'npc', who: 'x', seq: 1, part: 'off', weapon: 'sword', outcome: 'miss', swing: 1}], 'and what it struck with, though it met nobody')
 for (const s of streams) {
   assert.deepEqual([seqs(host, s, false), seqs(host, s, true)], [[1], []], 'the first swing is new: ' + s)
   assert.equal(host.frames.filter(f => f.s === s).length, 1, 'one frame of each for one transaction: ' + s)
@@ -362,9 +365,14 @@ soft.conn.disconnect(); await settle()
 const light = await player('G', 'join', loads)
 assert.deepEqual([light.sprint, light.wallrun, light.feather, light.loading], [host.sprint, host.wallrun, host.feather, []])
 light.conn.disconnect(); await settle()
+// One from before blows, too.
+const quiet = await player('S', 'join', blows)
+since(quiet); swung(host, 5); await settle()
+assert(!quiet.frames.some(f => f.s === 'Blows')); for (const s of streams.slice(0, -1)) assert.deepEqual(seqs(quiet, s, false), [5], s)
+quiet.conn.disconnect(); await settle()
 const old = await player('O', 'join', newer)
 assert.deepEqual([old.sprint, old.wallrun, old.feather, old.fall, old.loading], [undefined, undefined, undefined, undefined, []])
 assert(!old.frames.some(f => f.s === 'Gear') && old.frames.some(f => f.s === 'Attacks'), 'a server from before gear changes tells the rest')
 assert(old.motion.at(-1).every(r => r.wallran === 0 && r.kick === 0 && r.feathered === 0 && r.pace === 0 && r.speed === 0))
 assert.deepEqual([...unknown], [], 'every table the adapter reads is in the generated client')
-console.log('combat bridge: a room\'s standing swings, strikes, attacks and gear changes are initial to whoever joins or comes back, each later one is new once, the sprint, the wallrun, the leap off a wall, feathering, what a fall takes and what has to be loaded are known where there are any, and so is each weapon\'s swing; every table it reads is a generated one')
+console.log('combat bridge: a room\'s standing swings, strikes, attacks, gear changes and blows are initial to whoever joins or comes back, each later one is new once, the sprint, the wallrun, the leap off a wall, feathering, what a fall takes and what has to be loaded are known where there are any, and so is each weapon\'s swing; every table it reads is a generated one')

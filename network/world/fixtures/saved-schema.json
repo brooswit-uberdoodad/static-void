@@ -1229,8 +1229,8 @@
    "roomId string()",
    "town string()",
    "over u32()"
-   ]
-  },
+  ]
+ },
  "thrown_item": {
   "options": "{name:\"thrown_item\",public:false}",
   "columns": [
@@ -1244,6 +1244,29 @@
   "columns": [
    "key string().primaryKey()",
    "given string()"
+  ]
+ },
+ "heading": {
+  "options": "{name:\"heading\",public:false}",
+  "columns": [
+   "id string().primaryKey()",
+   "ax i32()",
+   "az i32()"
+  ]
+ },
+ "blow": {
+  "options": "{name:\"blow\",public:false}",
+  "columns": [
+   "id string().primaryKey()",
+   "key string()",
+   "roomId string()",
+   "target string()",
+   "who string()",
+   "seq u32()",
+   "part string()",
+   "weapon string()",
+   "outcome string()",
+   "swing u32()"
   ]
  }
 }

@@ -94,10 +94,13 @@ namespace StaticVoid
         public bool crouch;
         public int grip;
         /// Along a wall: 0 not, WallRun covering ground beside it, WallSlide
-        /// coming down it. GroundSlide: along the ground, crouched. leaps: goes up by one with each leap off a wall, and
+        /// coming down it. GroundSlide: along the ground, crouched, or carried
+        /// by a leap while it is in the air (Skids tells them apart). leaps: goes up by one with each leap off a wall, and
         /// back to 0 on the ground.
         public int ride, leaps;
         public const int WallRun = 1, WallSlide = 2, GroundSlide = 3;
+        /// Whether it slides along the ground.
+        public bool Skids => ride == GroundSlide && vy == 0;
         /// Ticks of feathering used since it last stood (walk.ts feathered): one
         /// more for each tick of it, so it feathers while this goes up.
         public int feathered;
@@ -321,6 +324,20 @@ namespace StaticVoid
         public string key, roomId, target, who, kind, item, other;
         public uint seq;
         public long takes;
+    }
+
+    /// A melee attack as it was let go, a player's, an NPC's or the creature's
+    /// alike, whether or not it meets anybody. id is its place, one of its
+    /// attacker's latest two; key, target and who are as a StaticVoidAttack's; seq
+    /// goes up with each of its attacker's blows. part: main, off, kick, shield
+    /// or mount. outcome: "" while it flies, then hit, kill, blocked, wall or
+    /// miss. swing: the seq of its swing row (an NPC's: its attack row), 0 for a
+    /// kick or a shield's. BlowEvents tells each of them once.
+    [Serializable]
+    public struct StaticVoidBlow
+    {
+        public string id, key, roomId, target, who, part, weapon, outcome;
+        public uint seq, swing;
     }
 
     /// Something a usable item left on a character, a player or an NPC. who is as
@@ -726,6 +743,15 @@ namespace StaticVoid
         public string roomId;
         public StaticVoidGear[] rows;
         /// The room's first frame: what was already done, not new changes.
+        public bool initial;
+    }
+
+    [Serializable]
+    public sealed class StaticVoidBlowFrame
+    {
+        public string roomId;
+        public StaticVoidBlow[] rows;
+        /// The room's first frame: blows already struck, not new ones.
         public bool initial;
     }
 

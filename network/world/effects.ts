@@ -113,6 +113,20 @@ export interface Hands<B> {
   pull(b:B, cells:number, to:Vec):void;
   /** Thrown up at so many cells a second. */
   lift(b:B, speed:number):void;
+  /** Up to so many cells ahead at once: the way the user faces, or for anybody else away from there. */
+  blink(b:B, cells:number, from:Vec):void;
+  /** So many cells off at once, whichever way. */
+  scatter(b:B, cells:number):void;
+  /** It and the user change places. */
+  swap(b:B):void;
+  /** Beside the user at once. */
+  fetch(b:B):void;
+  /** Off its feet, as fast up and out as the part says: ahead as for blink, or backwards. */
+  leap(b:B, part:Part, from:Vec):void;
+  /** To be back where it is now once the part's time is over. False when it is to be back somewhere by that part already. */
+  mark(b:B, part:Part, who:Who):boolean;
+  /** Back there now. */
+  back(b:B, part:Part):void;
   /** Its items are back sooner (usables.ts refund). */
   refund(b:B, part:Part):void;
   /** Only for a throw that reaches nobody twice (usables.ts once): those of these that nothing
@@ -136,9 +150,11 @@ export const within = (p:Part, who:Who):Who => p.do === 'other' || p.do === 'use
 /** Everything a list does to one body, in order. from: where it came from, which is
  * the way a hit throws. who: whom what is inside of it is for (within).
  * other: the other one in an artifact's event. A push goes with
- * the harm in the same list, as one hit, or is one of its own. */
+ * the harm in the same list, as one hit, or is one of its own. An anchor holds the place
+ * it was at before any of this, and takes it back there, a second time, after all of it. */
 export function reach<B>(hands:Hands<B>, does:readonly Part[], b:B, from:Vec, who:Who, other?:B) {
   const impact = does.reduce((n, p) => n + (p.do === 'push' ? p.n! : 0), 0);
+  const due = does.filter(p => p.do === 'anchor' && !hands.mark(b, p, who));
   let pushed = false;
   for (const p of does) {
     if (p.do === 'harm' || p.do === 'push') {
@@ -155,6 +171,11 @@ export function reach<B>(hands:Hands<B>, does:readonly Part[], b:B, from:Vec, wh
     else if (p.do === 'spread') hands.spread(b, p.radius!);
     else if (p.do === 'pull') hands.pull(b, p.n!, from);
     else if (p.do === 'lift') hands.lift(b, p.n!);
+    else if (p.do === 'blink') hands.blink(b, p.n!, from);
+    else if (p.do === 'scatter') hands.scatter(b, p.n!);
+    else if (p.do === 'swap') hands.swap(b);
+    else if (p.do === 'fetch') hands.fetch(b);
+    else if (p.do === 'leap') hands.leap(b, p, from);
     else if (p.do === 'refund') hands.refund(b, p);
     else if (p.do === 'user') { const user = hands.user(); if (user !== undefined) wholly(hands, p.then!, user, from, within(p, who)); }
     else if (p.do === 'other' && other !== undefined) wholly(hands, p.then!, other, hands.where(b) ?? from, within(p, who));
@@ -163,6 +184,7 @@ export function reach<B>(hands:Hands<B>, does:readonly Part[], b:B, from:Vec, wh
       wholly(hands, p.then!, b, from, within(p, who), other);
     }
   }
+  for (const p of due) hands.back(b, p);
 }
 /** Everything a list does to one body, and then round where it is. */
 export function wholly<B>(hands:Hands<B>, does:readonly Part[], b:B, from:Vec, who:Who, other?:B) {

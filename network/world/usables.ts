@@ -63,7 +63,12 @@ export type Part = {
   // they go down within `seconds`. steal: one good condition of theirs is the user's.
   // hand: the user's bad ones are theirs. spread: the bad ones on them, on every foe within
   // `radius` too. pull: dragged n cells toward where it came from. lift: thrown straight up
-  // at n cells a second. most: a burst does it to so many at most, the nearest of those it
+  // at n cells a second. blink: up to n cells at once the way the user looks, or for anybody
+  // else away from there. scatter: n cells or a little less, whichever way. swap: they and the
+  // user change places. fetch: they are beside the user. anchor: where they are as this begins
+  // holds them: back there once `seconds` are over, or as soon as it is done to them again.
+  // leap: off their feet, `up` and `out` cells a second the way of a blink, or backwards for
+  // less than 0 (places.ts has all of these). most: a burst does it to so many at most, the nearest of those it
   // would do something for.
   // Only an artifact does these four. absorb: the hit or the landing it answers does no harm
   // and throws nobody. linger: what would have it go down leaves it at 1 health, and
@@ -74,7 +79,7 @@ export type Part = {
   // Whom a burst, a zone or a when doesn't name (who), it has from what it is inside of (effects.ts within).
   do:string, n?:number, radius?:number, who?:Who, is?:string, seconds?:number, down?:number, then?:Part[],
   every?:number, takes?:number, if?:Test, ends?:boolean, look?:string,
-  most?:number, what?:string, charges?:number, by?:number,
+  most?:number, what?:string, charges?:number, by?:number, up?:number, out?:number,
 };
 export type Usable = {id:string, kind:'potion' | 'scroll' | 'throwable' | 'device',
   charges:number, every:number, cast:number, recover:number, motion?:string, form:Form, does:Part[], look?:string,
@@ -102,7 +107,7 @@ export const wornOrder = (slot:string) => { const i = wearing.indexOf(slot); ret
 // ---- What the engine can do ----
 const forms = new Set(['self', 'bolt', 'lob', 'lance', 'nova', 'trap', 'touch', 'cone', 'coat', 'fan', 'spot', 'line', 'aura']);
 const parts = new Set(['harm', 'mend', 'push', 'burst', 'has', 'cleanse', 'strip', 'revive', 'other', 'veil', 'zone', 'halo', 'reveal', 'breach', 'when',
-  'user', 'after', 'fell', 'steal', 'hand', 'spread', 'pull', 'lift', 'absorb', 'linger', 'refund', 'recharge']);
+  'user', 'after', 'fell', 'steal', 'hand', 'spread', 'pull', 'lift', 'absorb', 'linger', 'refund', 'recharge', 'blink', 'scatter', 'swap', 'anchor', 'leap', 'fetch']);
 // Those that do what they do over and over, or in many places at once: nothing of theirs lies down.
 const over = new Set(['fan', 'line', 'aura']);
 const lying = new Set(['zone', 'halo', 'reveal', 'breach']);
@@ -125,7 +130,7 @@ const fields = {
   usable:['id', 'kind', 'charges', 'every', 'cast', 'recover', 'motion', 'form', 'does', 'look', 'ai', 'price'],
   artifact:['id', 'kind', 'slots', 'on', 'cause', 'cooldown', 'shares', 'does', 'while', 'if', 'price'],
   form:['kind', 'who', 'speed', 'range', 'gravity', 'through', 'radius', 'arm', 'seconds', 'reach', 'keeps', 'arc', 'hits', 'count', 'once', 'delay', 'length', 'every'],
-  part:['do', 'n', 'radius', 'who', 'is', 'seconds', 'down', 'then', 'every', 'takes', 'if', 'ends', 'look', 'most', 'what', 'charges', 'by'],
+  part:['do', 'n', 'radius', 'who', 'is', 'seconds', 'down', 'then', 'every', 'takes', 'if', 'ends', 'look', 'most', 'what', 'charges', 'by', 'up', 'out'],
 };
 
 /** The words an entry uses that this engine can't do yet, each once: none when it
@@ -221,8 +226,14 @@ function checkParts(fail:(why:string)=>never, list:unknown, at:Place) {
     if (p.do === 'spread' && !least(p.radius, 0.5, 6)) fail('spread.radius must be 0.5 to 6');
     if (p.do === 'pull' && !whole(p.n, 1, 8)) fail('pull.n must be a whole number 1 to 8');
     if (p.do === 'lift' && !least(p.n, 1, 12)) fail('lift.n must be 1 to 12');
+    if (p.do === 'blink' && !whole(p.n, 1, 12)) fail('blink.n must be a whole number 1 to 12');
+    if (p.do === 'scatter' && !whole(p.n, 1, 16)) fail('scatter.n must be a whole number 1 to 16');
+    if (p.do === 'anchor' && !least(p.seconds, 0.5, 30)) fail('anchor.seconds must be 0.5 to 30');
+    if (p.do === 'leap' ? !least(p.up, 1, 12) || !least(p.out, -13, 13) : p.up !== undefined || p.out !== undefined) fail('up 1 to 12 and out -13 to 13 go with leap, and both are needed');
+    // An artifact goes off by itself, with nobody aiming.
+    if (artifact && mine && (p.do === 'blink' || p.do === 'leap' && p.out)) fail(p.do + ' needs a way to go, which an artifact\'s wearer doesn\'t give');
     if (p.do === 'user' && artifact) fail('an artifact\'s user is whom it is on, so user is not for one');
-    if (mine && ['user', 'steal', 'hand', 'pull'].includes(p.do)) fail(p.do + ' needs somebody other than the user');
+    if (mine && ['user', 'steal', 'hand', 'pull', 'swap', 'fetch'].includes(p.do)) fail(p.do + ' needs somebody other than the user');
     if (inner.has(p.do)) checkParts(fail, p.then, {artifact, falling, on, who:within(p, who), depth:depth + 1, round:round || p.do === 'burst' || p.do === 'zone',
       mine:p.do === 'user' || mine && !['other', 'burst', 'zone'].includes(p.do)});
     else if (p.then !== undefined) fail(p.do + ' has nothing inside it');
@@ -322,6 +333,9 @@ export function checkUsables(list:unknown, armour:readonly string[]):Map<string,
   }
   return out;
 }
+/** Whether it takes its user the way they look. */
+export const heads = ({form, does}:Usable) => everyPart(form.kind === 'self' ? does : everyPart(does).flatMap(p => p.do === 'user' ? p.then! : []))
+  .some(p => p.do === 'blink' || p.do === 'leap' && !!p.out);
 export const flies = (f:Form) => f.kind === 'bolt' || f.kind === 'lob' || f.kind === 'lance' || f.kind === 'fan';
 /** Whether it is put on the floor where its user aims. */
 export const aground = (f:Form) => f.kind === 'spot' || f.kind === 'line';

@@ -17,7 +17,7 @@ const engine = {pace: 0.5, seat: 1.2, tall: 2.8, health: 40, rider: 5, weapon: '
 const WINDUP = 900_000n
 require('./fixtures/towns.cjs')(out, pack => {
   pack.ridables = {kinds: {steed, engine}, placed: [{kind: 'engine', x: 6, z: 0, returns: 20}, {kind: 'steed', x: 0, z: 9}, {kind: 'steed', x: 300, z: 0}]}
-}, source => source.replace("  bow: {hand:'two', equipment:'bow'},", "  bow: {hand:'two', equipment:'bow'},\n  lobber: {hand:'two', equipment:'lobber'},")
+}, source => source.replace("  bow: {hand:'two', equipment:'bow'},", "  bow: {hand:'two', equipment:'bow'},\n  lobber: {hand:'two', equipment:'lobber'},\n  scythes: {hand:'two', equipment:'scythes', swing:{windupMicros:200_000n, activeMicros:100_000n, recoveryMicros:300_000n}},")
   .replace("  if (player.equipment === 'bow')", `  if (player.equipment === 'lobber') return {speed:14, range:18, gravity:10, damage:2, kind:'stone', cooldownMicros:2_000_000n, windupMicros:${WINDUP}n, burst:{radius:1.8, damage:1}};\n  if (player.equipment === 'bow')`))
 ts.createProgram(['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'masonry', 'towns', 'ridables'].map(f => out + '/src/' + f + '.ts'),
   {strict: true, skipLibCheck: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, outDir: out + '/check'}).emit()
@@ -312,6 +312,16 @@ api.inside.dropNpc(a, n.key); sound(); assert.equal(ridable(0).rider, '', 'gone,
   if (seat(A)) { throwIt(key(A), 4); assert.equal(seat(A), undefined); assert(ridable(1).x > -17, 'both were'); sound() }
   else assert.fail('up on it')
   stage(6, 6); spot(1, 9); put(A, 5, 0); put(B, 12, 0)
+}
+
+// ---- A weapon of its own that cuts is told as its blow, not its rider's hand ----
+{
+  const {kinds} = require(out + '/check/survey.js').ridables, was = kinds.engine.weapon
+  kinds.engine.weapon = 'scythes'
+  put(B, ridable(0).x + 1, ridable(0).z); act(b, 'mountIntent', {ridable: ENGINE}); assert.equal(seat(B), ENGINE)
+  act(b, 'windUp', {ax: 0, az: 1_000_000, strafe: 0}); run(2)
+  assert.deepEqual([...db.blow.iter()].filter(r => r.key === key(B)).map(r => [r.part, r.weapon, r.outcome]), [['mount', 'scythes', 'miss']])
+  kinds.engine.weapon = was; act(b, 'dismountIntent'); run(1)
 }
 
 // ---- Leaving takes nobody's ridable along ----
