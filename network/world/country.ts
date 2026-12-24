@@ -443,7 +443,8 @@ export function rootAt(roomId: string, seed: number, here: TownHere, post?: Outp
   const height = (x: number, z: number) => Math.round(groundAt(roomId, seed, x, z)) + 0;
   if (!order.length) return undefined;
   if (post) {
-    const door = {x: post.doorX, z: post.doorZ}, starts = [startOf(post, here.paved?.(door.x, door.z) ?? height(door.x, door.z))];
+    // Where its first road is a stair right at the door that starts where the ground is, as it did.
+    const door = {x: post.doorX, z: post.doorZ}, level = here.paved?.(door.x, door.z), starts = [startOf(post, level !== undefined && level < Infinity ? level : height(door.x, door.z))];
     // One with a road from before there were pieces goes on from anywhere along that.
     for (const o of [post, ...plotsOf(here, post)]) for (const [i, c] of (o.road ?? []).entries()) if (i % 3 === 0 && !c.stair)
       for (let d = 0; d < 4; d++) starts.push(startAt(c, d, c.top ?? c.y, wide));

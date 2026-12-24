@@ -910,7 +910,10 @@ export function townsfolk(h: Hooks) {
   /** The road cell in front of a building. */
   const doorOf = (here: TownHere, work: number): Node => {
     const out = outpostOf(here, work);
-    if (out) return {x: out.doorX, z: out.doorZ, y: here.paved!(out.doorX, out.doorZ) ?? 0};
+    if (out) { // on a stair, halfway up it; on open ground 0 as everywhere
+      const {doorX: x, doorZ: z} = out;
+      return {x, z, y: (here.raised!(x, z) ?? 0) + (here.paved!(x, z) === Infinity ? 0.5 : 0)};
+    }
     const w = here.plan.works[work], at = w.front ?? here.plan.muster;
     return {x: here.site.x + at.x, z: here.site.z + at.z, y: here.site.base};
   };

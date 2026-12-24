@@ -375,7 +375,7 @@ if (casesOut) fs.writeFileSync(casesOut, cases.join('\n') + '\n')
 
 // ---- An NPC's way ----
 {
-  const follow = (columns, from, to) => {
+  const follow = (columns, from, to, ground = 0) => {
     const way = nav.findPath({columns, solid: none}, from, [to], {inside: boxed})
     assert.ok(way, 'a way there')
     let w = {...from, vy: 0, crouch: false, grip: 0}, at = 0, jumped = false, n = 0
@@ -387,10 +387,15 @@ if (casesOut) fs.writeFileSync(casesOut, cases.join('\n') + '\n')
       w = move(w, go.mx, go.mz, go.act, none, columns); track.push(w)
     }
     assert.ok(at >= way.length, 'and gets there: ' + says([way, w]))
-    return {way, track: sound(columns, track, 'an NPC'), jumped}
+    return {way, track: sound(columns, track, 'an NPC', {ground}), jumped}
   }
   const small = follow(cubes(0, x => x <= 1 ? [block(0, 1)] : []), {x: 0, z: 0, y: 1}, {x: 5, z: 0, y: 0})
   assert.ok(!small.jumped && small.track.every(w => w.y <= 1), 'walks down a cube')
+  // Steps that end on open ground with nothing laid there, as an outpost's do before its first road: up them, and off them again.
+  const plot = (x, z) => boxed(x, z) && x >= 1 && Math.abs(z) <= 1 ? {base: 7, spans: [x === 1 ? {lo: 7, hi: 8, ramp: {x, z, dx: 1, dz: 0}} : block(7, 8)]} : undefined
+  const off = nav.findPath({columns: plot, solid: none}, {x: 1, z: 0, y: 7.5}, [{x: -2, z: 0, y: 0}], {inside: boxed})
+  assert.deepEqual(off?.[0], {x: 0, z: 0, y: 0, move: 'walk'}, 'straight off the foot of them')
+  for (const [from, to] of [[{x: -2, z: 0, y: 0}, {x: 3, z: 0, y: 8}], [{x: 3, z: 0, y: 8}, {x: -2, z: 0, y: 0}], [{x: 1, z: 0, y: 7.5}, {x: 1, z: 3, y: 0}]]) follow(plot, from, to, 7)
   const deep = follow(three, {x: 0, z: 0, y: 3}, {x: 5, z: 0, y: 0})
   assert.ok(deep.jumped, 'leaps down three, which its way asks for')
   // With stairs a little further, it takes what the finder prefers; pushed at an edge it stops like anybody.
