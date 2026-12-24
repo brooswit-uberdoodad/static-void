@@ -1129,7 +1129,7 @@ export function townsfolk(h: Hooks) {
       return true;
     }
     // Into the hall's stores, or another building's that takes such a load.
-    const store = total(load) ? storesOf(ctx, town, here, load).sort((p, q) => far(p, b) - far(q, b)).find(s => by(s, s.cell ? 1.6 : 3.5) && indoors(here, s.work, b)) : undefined;
+    const store = total(load) ? storesOf(ctx, town, here, load).sort((p, q) => far(p, b) - far(q, b)).find(s => by(s, s.cell ? 1.6 : 3.5) && handsTo(here, scene, s, b)) : undefined;
     if (!store) return false;
     if (!putIn(ctx, town, load, ctx.db.townWork.key.find(workKey(town.key, store.work)) ?? undefined)) return false;
     if (OTHERS.length) ctx.db.burden.key.delete(f.key);
@@ -1213,7 +1213,9 @@ export function townsfolk(h: Hooks) {
     return most;
   };
   type Spot = Node & {name: string};
-  type Store = Node & {work: number, cell: boolean, first: boolean};
+  /** Where goods are put down in a building. cell: whether it is a place of its own for that (station `store`). first: whether loads go there
+   * before anywhere else. out: in front of its door, for one of before with no room known in it. */
+  type Store = Node & {work: number, cell: boolean, first: boolean, out: boolean};
   const spots = new Map<string, Layout>();
   const spotsOf = (ctx: Context, key: string): Spot[] => laidOut(ctx, key).rooms;
   /** Its places to work at, by kind, and what of the game's data they were laid out by (fittings). */
@@ -1245,25 +1247,38 @@ export function townsfolk(h: Hooks) {
     const w = unit.waits && worksIn(t, town).find(w => w.name === unit.at && inUse(w) && !w.missing);
     return w ? spotsOf(t.ctx, w.key).find(s => s.name.includes(unit.waits!)) : undefined;
   }
+  /** Where goods are put down in one building: its places to do so (station `store`), one each, or else the room for it. */
+  function storesAt(ctx: Context, town: Town, here: TownHere, work: number, name: string): Store[] {
+    const key = workKey(town.key, work), cells = laidOut(ctx, key).stations.filter(s => s.name === 'store'), first = !!towns!.buildings[name]?.storehouse;
+    return (cells.length ? cells : [roomOf(ctx, town, here, work, 'stores')]).map(({x, z, y}) => ({x, z, y, work, cell: !!cells.length, first, out: !cells.length && !spotsOf(ctx, key).length}));
+  }
   /** Where a load may go: the hall's stores, and those of any other building in use that takes all there is in it. With
-   * `stores` (towns.ts) that is each with room for it, but nobody's home. Its places to do so (station `store`) are one each, or else there is
-   * the room for it. cell: whether it is such a place. first: whether loads go there before anywhere else. */
+   * `stores` (towns.ts) that is each with room for it, but nobody's home. */
   function storesOf(ctx: Context, town: Town, here: TownHere, load: Price): Store[] {
     const lots = towns!.stores && lotsOf(ctx, town);
     const more = worksOf(ctx, town).filter(w => {
       const b = towns!.buildings[w.name];
       return b && w.index && (b.takes || lots && !isHome(towns!, w.name)) && inUse(w) && (!b.takes || parts(load).every(([what]) => b.takes!.includes(what))) && (!lots || roomAt(w, lots) >= total(load));
     });
-    return [{index: 0, name: towns!.hall}, ...more].flatMap(({index, name}): Store[] => {
-      const cells = laidOut(ctx, workKey(town.key, index)).stations.filter(s => s.name === 'store'), first = !!towns!.buildings[name].storehouse;
-      return (cells.length ? cells : [roomOf(ctx, town, here, index, 'stores')]).map(({x, z, y}) => ({x, z, y, work: index, cell: !!cells.length, first}));
-    });
+    return [{index: 0, name: towns!.hall}, ...more].flatMap(({index, name}) => storesAt(ctx, town, here, index, name));
   }
-  /** An outpost takes nothing over its wall or through a door that is built shut: only from who has come in. */
-  const indoors = (here: TownHere, work: number, {x, z}: {x: number, z: number}) => {
-    const o = outpostOf(here, work);
-    return !o || roundOut(o, 0)(cellOf(x), cellOf(z));
-  };
+  /** Whether something can be put down there from here: only by who has come into the building, on the same floor, with nothing between
+   * them and the place at the height of their chest. Never over a wall or through a door that is built shut. */
+  function handsTo(here: TownHere, {world}: Scene, to: Node & {work: number, out?: boolean}, at: Node): boolean {
+    if (Math.abs(at.y - to.y) >= 1) return false;
+    const x = cellOf(at.x), z = cellOf(at.z), o = outpostOf(here, to.work);
+    if (!to.out && !(o ? roundOut(o, 0)(x, z) : here.worksAt(x, z).includes(to.work))) return false;
+    const [tx, tz] = [cellOf(to.x), cellOf(to.z)], dx = tx - at.x, dz = tz - at.z, n = Math.ceil(Math.hypot(dx, dz) * 10);
+    const chest = world.feet({x: at.x, z: at.z, y: at.y, vy: 0, crouch: false}) + BODY * 0.55;
+    for (let i = 1; i < n; i++) {
+      const px = at.x + dx * i / n, pz = at.z + dz * i / n;
+      if (cellOf(px) === tx && cellOf(pz) === tz) break; // what may stand on the place itself is no wall
+      if (world.solid(px, chest, pz)) return false;
+    }
+    return true;
+  }
+  /** The same for who walks to it and will stand in the middle of that cell. */
+  const handsFrom = (m: Me, to: Node & {work: number, out?: boolean}, n: Node) => handsTo(m.here, m.t.scene, to, {x: cellOf(n.x), z: cellOf(n.z), y: n.y});
   /** The places on a building's lookout, those with the most to see first (masonry.ts outlooks).
    * out: on the walk of a piece of the wall, to look out this way. */
   const posts = new WeakMap<Fabric, Node[]>();
@@ -4498,7 +4513,7 @@ export function townsfolk(h: Hooks) {
     const wide = all.some(s => s.work >= OUT), left = wide || towns!.stores ? all.filter(s => !blocked(m.t, m.f, 'store@' + s.work)) : [], open = left.length ? left : all;
     // To a storehouse first, unless that is too far out of the way.
     const first = open.filter(s => s.first && far(s, m.c) <= far(open[0], m.c) + (towns!.stores?.detour ?? 16)), stores = first.length ? first : open;
-    const r = route(m, stores, {...wide ? {ahead: 2} : {}, done: n => stores.some(s => far(n, s) <= (s.cell ? 1 : 2) && Math.abs(n.y - s.y) < 1 && indoors(m.here, s.work, n)) && (share || !places.has(placeOf(n)))},
+    const r = route(m, stores, {...wide ? {ahead: 2} : {}, done: n => stores.some(s => far(n, s) <= (s.cell ? 1 : 2) && handsFrom(m, s, n)) && (share || !places.has(placeOf(n)))},
       'store', end => claim('', placeOf(end)), '');
     // No way to any of them within the longest look: the nearest is the one that is shut in, so on to the next.
     const shut = new Set((first.length ? first : stores.slice(0, 1)).map(s => s.work));
@@ -4712,16 +4727,17 @@ export function townsfolk(h: Hooks) {
   // ---- The town's trade (keepers.ts) ----
 
   /** Where whoever has their job at one of its works is to be found: their own place in it, or its door; the hall's, without one. */
-  function deskOf(m: Me): Node & {work: number} {
+  function deskOf(m: Me): Node & {work: number, out: boolean} {
     const {ctx} = m.t, own = ctx.db.station.key.find(m.f.key), place = placeAt(ctx, own), w = own && ctx.db.townWork.key.find(own.work);
-    return {...place ?? doorOf(m.here, w?.index ?? 0), work: w?.index ?? 0};
+    return {...place ?? doorOf(m.here, w?.index ?? 0), work: w?.index ?? 0, out: !place};
   }
-  /** There, if that has room for so much, or else the nearest stores that do (storesOf), but for those they found no way to. */
-  function roomFor(m: Me, load: Price): Node & {work: number} {
-    const {ctx} = m.t, desk = deskOf(m), w = ctx.db.townWork.key.find(workKey(m.town.key, desk.work));
-    if (!w || takesIn(ctx, m.town, w, load)) return desk;
-    const all = storesOf(ctx, m.town, m.here, load), open = all.filter(s => !blocked(m.t, m.f, 'store@' + s.work));
-    return (open.length ? open : all).reduce((best, s) => far(s, m.c) < far(best, m.c) ? s : best);
+  /** Where they put so much down: the stores of the building they have their job at, whatever loads others may bring there, if it has room, or
+   * else the nearest stores that do (storesOf); but for those they found no way to. undefined: no way to any. */
+  function roomFor(m: Me, load: Price): Store | undefined {
+    const {ctx} = m.t, {work} = deskOf(m), w = ctx.db.townWork.key.find(workKey(m.town.key, work)), open = (s: Store) => !blocked(m.t, m.f, 'store@' + s.work);
+    const own = !w || takesIn(ctx, m.town, w, load) ? storesAt(ctx, m.town, m.here, work, w?.name ?? towns!.hall).filter(open) : [];
+    const all = own.length ? own : storesOf(ctx, m.town, m.here, load).filter(open);
+    return all.length ? all.reduce((best, s) => far(s, m.c) < far(best, m.c) ? s : best) : undefined;
   }
   /** Where what the town's smiths make waits for whoever it was made for. */
   const anvilsOf = (m: Me): Node[] => worksIn(m.t, m.town).filter(w => towns!.buildings[w.name]?.forges && inUse(w)).map(w => roomOf(m.t.ctx, m.town, m.here, w.index, 'forge'));
@@ -4733,7 +4749,8 @@ export function townsfolk(h: Hooks) {
     fetch: (m, to, done) => route(m, [{x: cellOf(to.x), z: cellOf(to.z), y: m.c.body!.y}], {close: 1, budget: 8000, inside: insideTown(m.here),
       // A little nearer than arm's length: they stop within a tenth of the middle of a cell.
       done: n => Math.hypot(n.x - to.x, n.z - to.z) <= reachCells - 0.15 && done(n)}, 'loot', String(to.id)),
-    bring: (m, to) => route(m, [to], {close: 1, budget: 12000, greed: 2, ...wayTo(m.here, to.work)}, 'store', ''),
+    bring: (m, to) => route(m, [to], {close: 1, budget: 12000, greed: 2, ...wayTo(m.here, to.work), done: n => far(n, to) <= 1 && handsFrom(m, to, n)}, 'store', ''),
+    hands: (m, to, at) => handsTo(m.here, m.t.scene, to, at),
     goods: (ctx, roomId) => h.goods(ctx, roomId).filter(l => !l.raw || dealsIn(l.raw)), rawOf: h.rawOf,
     store: (ctx, key, work, takes) => {
       const town = ctx.db.town.key.find(key), at = workKey(key, work), w = ctx.db.townWork.key.find(at);

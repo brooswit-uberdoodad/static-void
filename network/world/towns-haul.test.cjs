@@ -2,12 +2,15 @@
 //   1. What such data must say, and a town without it takes loads nowhere else than before.
 //   2. A load goes into the nearest building with room, once, and they are in it when they put it down. Not into a home,
 //      though they stand in one with room for it: what is in there is its people's, and the town neither counts, spends nor moves it.
+//      Nor from outside it, however near they are to its room with a wall between: only in there, on its floor.
 //      Should the building fill up while they are on their way, they keep the load and take it on to the next, and none of it
 //      turns up anywhere else. With no room anywhere it goes to the hall.
 //   3. A storehouse comes first, also a little further off, at a place of its own (station `store`). Not from too far off,
 //      not without room, and not when there is no way in: then the load ends up in another.
 //   4. A town of before opened with such data: nothing of it moves, and no building is ever over what it holds.
 //      All of it is on the books at every tick.
+//   5. A custodian of an outpost on a raised floor, down on the ground beside it with metal they found, which no worker may bring
+//      there: they have it until they are up in it, and then it lies there alone, once.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-haul.test.cjs
 'use strict'
 const assert = require('node:assert/strict')
@@ -15,7 +18,7 @@ const homes = require('./fixtures/homes.cjs')
 const quiet = p => { p.towns.raid = {size: 2, first: 3600, for: 120}; for (const t of p.towns.towns) t.studies = [] }
 const {towns, check, open, out} = homes({gather: true, storing: true, change: quiet})
 const {unpackBlocks, packBlocks, SECTION} = require(out + '/check/masonry.js'), {roomIn} = require(out + '/check/stores.js'), {isHome} = require(out + '/check/towns.js')
-const notes = [], cell = v => Math.floor(v), off = (p, q) => Math.max(Math.abs(p.x - q.x), Math.abs(p.z - q.z))
+const notes = [], cell = v => Math.floor(v + 0.5), off = (p, q) => Math.max(Math.abs(p.x - q.x), Math.abs(p.z - q.z))
 
 // ---- 1. The data ----
 {
@@ -51,13 +54,13 @@ const all = w.works(n).filter(k => towns.buildings[k.name] && k.finished)
 const fill = (v, work, amount, room = 'alpha') => { const key = work.key + '/stock/stone'; if (v.db.workStock.key.find(key)) v.db.workStock.key.delete(key); if (amount) v.db.workStock.insert({key, roomId: room, town: work.town, work: work.key, resource: 'stone', amount, war: 0}) }
 /** The same town once more, with a change to it; one worker with a load of wood in hand stands at that spot, and nobody else there works. Where the load goes.
  * during: called at every tick they have it in hand; true when it has just changed what lies there. */
-function carry(spot, change = () => {}, during = () => {}) {
+function carry(spot, change = () => {}, during = () => {}, job = '') {
   const v = open('alpha', {from: w}), f = v.people(n, 'worker')[0] ?? v.people(n, 'folk')[0], {key} = f
   v.lose(() => {
     change(v)
     for (const o of v.people(n)) if (o.key !== key) v.db.npc.key.update({...v.db.npc.key.find(o.key), health: 0})
     v.db.npcBody.key.update({...v.db.npcBody.key.find(key), x: spot.x, z: spot.z, y: 0, vy: 0, grip: 0}); v.db.npc.key.update({...v.db.npc.key.find(key), x: spot.x, z: spot.z})
-    v.db.folk.key.update({...f, unit: n + '-worker', job: '', at: '', tries: 0, leg: 0, gold: 0, wood: towns.load, nextAt: 0n, shun: ''}); v.db.route.key.delete(key); v.db.burden.key.delete(key)
+    v.db.folk.key.update({...f, unit: n + '-worker', job, at: '', tries: 0, leg: 0, gold: 0, wood: towns.load, nextAt: 0n, shun: ''}); v.db.route.key.delete(key); v.db.burden.key.delete(key)
   })
   const had = all.map(k => inIt(v, k)), hall = v.town(n), from = v.clock
   v.until('a load is put down', 200, () => !v.db.folk.key.find(key).wood, () => {
@@ -87,6 +90,23 @@ const house = one('house'), store = one('storehouse'), farm = one('farm'), room 
   notes.push('from a home past it into the ' + at.name + ', without room into the ' + next.work.name + ', filled on the way into the ' + late.work.name + ', and with none anywhere into the hall')
 }
 {
+  // They begin right outside the farm, and then the hall, as if they had got there, at places on open ground within arm's reach of its room but for the
+  // wall. (The farm's is one cell nearer to it than it was planned.) Nothing goes through the wall: they have it until they stand in there, on its floor.
+  const nearer = {...room(farm), x: room(farm).x + 1}, moved = v => { const plan = v.db.townPlan.key.find(farm.key); v.db.townPlan.key.update({...plan, spots: JSON.stringify(spots(farm).map(s => s.name === nearer.name && s.y === nearer.y ? nearer : s))}) }
+  for (const [work, to] of [[farm, nearer], [one('hall'), room(one('hall'))]]) {
+    const o = about(work), outside = []
+    assert.ok(inside(work, to) && !blocksOf(w, work).some(b => b.x === to.x && b.z === to.z && b.y > 0 && b.y < 3), 'a place to stand')
+    for (let x = o.minX - 1; x <= o.maxX + 1; x++) for (let z = o.minZ - 1; z <= o.maxZ + 1; z++)
+      if ((x < o.minX || x > o.maxX || z < o.minZ || z > o.maxZ) && Math.max(Math.abs(x - to.x), Math.abs(z - to.z)) <= 3.5) outside.push({x, z})
+    assert.ok(outside.length > 2, 'places outside near the room of the ' + work.name + ': ' + outside.length)
+    for (const s of [outside[0], outside[outside.length >> 1], outside[outside.length - 1]]) {
+      const put = carry(s, v => { fill(v, store, 2000); moved(v) }, () => {}, 'store'), floor = put.work === farm ? nearer : room(put.work)
+      assert.ok(inside(put.work, put.at), 'put down only in there: ' + JSON.stringify([put.work.name, put.at.x, put.at.z])); assert.ok(Math.abs(put.at.y - floor.y) < 1, 'on its floor')
+    }
+    notes.push('from 3 of ' + outside.length + ' places outside the ' + work.name + ' within reach of its room but for the wall, a load is put down only once they are inside')
+  }
+}
+{
   // What is in somebody's home, in a town that has next to nothing itself.
   const v = open('alpha', {from: w}), rows = u => [...u.db.workStock.iter()].filter(g => g.work === house.key), told = u => JSON.stringify([u.stores(n), u.api.townsInMyRoom({sender: u.host.sender, db: u.db})], (_, x) => typeof x === 'bigint' ? String(x) : x)
   v.lose(() => { v.db.town.key.update({...v.town(n), gold: 5, wood: 5, warGold: 0, warWood: 0}); for (const g of [...v.db.workStock.iter()]) v.db.workStock.key.delete(g.key) })
@@ -105,7 +125,7 @@ const house = one('house'), store = one('storehouse'), farm = one('farm'), room 
   notes.push('the storehouse is ' + near.more + ' cells from the ' + near.k.name + ' and ' + far.more + ' from the ' + far.k.name)
   assert.ok(near.more < 30 && far.more > 40, 'one of them near enough, and one not')
   const first = carry(near.at); notes.push('from the first the load goes to the ' + first.work.name)
-  assert.equal(first.work.key, store.key); assert.ok(inside(store, first.at) && cells.some(c => Math.hypot(c.x + .5 - first.at.x, c.z + .5 - first.at.z) <= 1.7), 'at a place of its own')
+  assert.equal(first.work.key, store.key); assert.ok(inside(store, first.at) && cells.some(c => Math.hypot(c.x - first.at.x, c.z - first.at.z) <= 1.7), 'at a place of its own')
   assert.equal(carry(far.at).work.key, far.k.key, 'not from too far off')
   assert.equal(carry(near.at, v => fill(v, store, 2001 - towns.load)).work.key, others.reduce((a, b) => off(a.at, near.at) <= off(b.at, near.at) ? a : b).k.key, 'nor without room')
   // Its doorway built shut.
@@ -146,5 +166,35 @@ const house = one('house'), store = one('storehouse'), farm = one('farm'), room 
   } })
   assert.ok(used.size > 1, 'goods lie in several buildings: ' + [...used])
   notes.push('a town of before, opened so: the same goods in the same places; 150 s on they lie in ' + [...used].sort().join(', ') + ', no more than ' + most + ' in one, and what held 90 keeps ' + inIt(v, far))
+}
+
+// ---- 5. Up to an outpost, by who is based there ----
+{
+  const far = homes({gather: true, coast: true, outposts: true, storing: true,
+    ruled: s => { for (const [was, now] of [['twoHandedEquipment?:string,', 'twoHandedEquipment?:string, resource?:string, stack?:number,'], ["  bow: {hand:'two', equipment:'bow'},", "  bow: {hand:'two', equipment:'bow'},\n  metal: {resource:'metal', stack:50},"]]) { assert.ok(s.includes(was), was); s = s.replace(was, now) } return s },
+    change: p => { quiet(p); Object.assign(p.towns.start, {gold: 3000, wood: 6000}); for (const t of p.towns.towns) { t.units.push({creature: t.name + '-custodian', role: 'custodian', at: 'hall', cost: {gold: 20}, seconds: 5, equipment: '', health: 3, places: 1, pace: 0.8}); p.towns.outposts.jobs[t.name + '-custodian'] = 1 } }})
+  const v = far.open('beta'), up = () => { for (const k of [...v.db.townWork.iter()]) if (!k.finished) v.raise(k) }
+  v.until('an outpost', 900, () => [...v.db.outpost.iter()].length > 0, up); up()
+  const [o] = v.db.outpost.iter(), m = o.town.split('/')[1], {key: work, name} = v.works(m, 'outpost')[0], to = JSON.parse(v.db.townPlan.key.find(work).spots).find(s => s.name === 'door')
+  assert.ok(!far.towns.buildings[name].takes.includes('metal'), 'workers bring none there'); assert.ok(o.base >= 2 && to.y === o.base, 'its floor is up above the ground: ' + to.y)
+  const metal = u => JSON.stringify([...[...u.db.workStock.iter()].map(g => [g.work, g]), ...[...u.db.townStock.iter()].map(g => [g.town, g])].filter(([, g]) => g.town === o.town && g.resource === 'metal' && g.amount + g.war).map(([at, g]) => [at, g.amount + g.war]).sort())
+  const within = b => cell(b.x) >= o.minX && cell(b.x) <= o.maxX && cell(b.z) >= o.minZ && cell(b.z) <= o.maxZ && Math.abs(b.y - to.y) < 1, took = []
+  // Behind its back wall, and right in front of its door.
+  for (const spot of [{x: o.minX + o.maxX - to.x, z: o.minZ + o.maxZ - to.z}, {x: o.doorX, z: o.doorZ}]) {
+    const u = far.open('beta', {from: v}), [f] = u.people(m), {key} = f, out = {x: spot.x + (spot.x === o.maxX ? 1 : spot.x === o.minX ? -1 : 0), z: spot.z + (spot.z === o.maxZ ? 1 : spot.z === o.minZ ? -1 : 0)}
+    assert.ok(cell(out.x) < o.minX || cell(out.x) > o.maxX || cell(out.z) < o.minZ || cell(out.z) > o.maxZ, 'outside'); let id
+    u.lose(() => {
+      u.db.npcBody.key.update({...u.db.npcBody.key.find(key), ...out, y: 0, vy: 0, grip: 0}); u.db.npc.key.update({...u.db.npc.key.find(key), ...out})
+      u.db.folk.key.update({...f, unit: m + '-custodian', job: '', at: '', tries: 0, leg: 0, gold: 0, wood: 0, nextAt: 0n, shun: ''}); u.db.route.key.delete(key); u.db.burden.key.delete(key)
+      u.db.posted.insert({key, roomId: 'beta', town: o.town, work}); u.db.station.key.delete(key); u.db.station.insert({key, roomId: 'beta', town: o.town, work, unit: m + '-custodian', kind: '', n: 0})
+      id = u.db.item.insert({id: 0n, roomId: 'beta', def: 'metal', owner: 'npc:' + key, slot: 'pack:0', scope: 'pack:npc:' + key, x: 0, z: 0}).id; u.db.stack.insert({id, roomId: 'beta', amount: 37})
+    })
+    const from = u.clock; assert.equal(metal(u), '[]')
+    u.until('it is put down', 120, () => !u.db.stack.id.find(id), () => { if (u.db.stack.id.find(id)) { assert.equal(u.db.stack.id.find(id).amount, 37); assert.equal(metal(u), '[]', 'none of it anywhere before that') } })
+    const b = u.db.npcBody.key.find(key); assert.ok(within(b), 'up in there, on its floor: ' + [b.x, b.z, b.y]); assert.ok(!u.db.item.id.find(id))
+    assert.equal(metal(u), JSON.stringify([[work, 37]]), 'all of it there and nowhere else'); took.push(Number(u.clock - from) / 1e6)
+    u.run(20, () => assert.equal(metal(u), JSON.stringify([[work, 37]]), 'once'))
+  }
+  notes.push('37 metal of a custodian based at an outpost ' + o.base + ' blocks up: in its stores alone once they are up in it, ' + took.map(s => s.toFixed(0) + ' s').join(' and ') + ' from the ground behind it and at its door')
 }
 console.log('PASS towns-haul: loads go into the buildings of a town that people can walk to\n  ' + notes.join('\n  '))
