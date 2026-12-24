@@ -85,12 +85,16 @@ namespace StaticVoid
                 if (!under[n] && !under[f] && !under[o] && !under[e] && !paint[n] && !paint[f] && !paint[o] && !paint[e]) { Square(Point(n, n), Point(f, f), Point(o, o), Point(e, e)); continue; }
                 paintedCorner = paint[n] ? n : -1;
                 if (!under[n]) Square(Point(n, n), Point(n, f), Point(n, o), Point(n, e));
+                else if (beds[n].Earth) Earth(cut.Sides, x, z, x + .5, z + .5, beds[n].Lo, n);
                 paintedCorner = paint[f] ? f : -1;
                 if (!under[f]) Square(Point(n, f), Point(f, f), Point(f, o), Point(n, o));
+                else if (beds[f].Earth) Earth(cut.Sides, x, z + .5, x + .5, z + 1, beds[f].Lo, f);
                 paintedCorner = paint[o] ? o : -1;
                 if (!under[o]) Square(Point(n, o), Point(f, o), Point(o, o), Point(e, o));
+                else if (beds[o].Earth) Earth(cut.Sides, x + .5, z + .5, x + 1, z + 1, beds[o].Lo, o);
                 paintedCorner = paint[e] ? e : -1;
                 if (!under[e]) Square(Point(n, e), Point(n, o), Point(e, o), Point(e, e));
+                else if (beds[e].Earth) Earth(cut.Sides, x + .5, z, x + 1, z + .5, beds[e].Lo, e);
                 // Between each two of its cells: from halfway between their middles to the middle of the square.
                 double gn = ground(x, z), gf = ground(x, z + 1), go = ground(x + 1, z + 1), ge = ground(x + 1, z), mid = (gn + go) / 2;
                 Between(cut.Sides, Side(under[n], beds[n], (gn + ge) / 2, mid, (beds[n].ES + beds[n].EN) / 2, beds[n].EN),
