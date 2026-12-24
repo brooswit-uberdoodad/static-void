@@ -5174,7 +5174,7 @@ const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, le
   show(ctx, c, facing) { const hand = handOf(ctx, c); showSwing(ctx, c, {weapon:hand.weapon ?? '', ...cutOf(ctx, c, hand), facing}); }});
 
 // The traps an NPC sees, as near as a player does (TRAP_SEEN), of those that would
-// go off under it: it walks round them where there is a way. Not with a foe so
+// go off under it, and the rings, strips and zones on the floor: it walks round them where there is a way. Not with a foe so
 // near that its eyes are on them, so one may still be led over a trap.
 const EYES = 6, BESIDE = 0.5;
 function snaresFor(ctx:Context, c:Actor, on = 0):Snare[] {
@@ -5192,7 +5192,7 @@ function snaresFor(ctx:Context, c:Actor, on = 0):Snare[] {
 function shunned(ctx:Context, c:Actor, u:Mind) {
   const here = spot(c), near = snaresFor(ctx, c, TRAP_SEEN).filter(s=>{
     const x = s.x-here.x, z = s.z-here.z;
-    return Math.hypot(x, z) - s.reach <= TRAP_SEEN || x*u.fx + z*u.fz <= 0;
+    return s.plain || Math.hypot(x, z) - s.reach <= TRAP_SEEN || x*u.fx + z*u.fz <= 0;
   });
   return near.length ? (x:number, z:number) => near.some(s=>Math.hypot(s.x-x, s.z-z) < s.reach + BESIDE) : undefined;
 }

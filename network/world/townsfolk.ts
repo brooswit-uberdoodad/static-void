@@ -3425,11 +3425,12 @@ export function townsfolk(h: Hooks) {
     return 'found';
   }
   /** A trap that they see on the way they are on: round it and on, where that is only a few steps longer.
-   * With no such way they go on as they were: it never keeps them from where they are going. */
+   * With no such way they go on as they were: it never keeps them from where they are going.
+   * Only those on the floor they are on: snares has seen to that, with heights in the world, as b.y is not. */
   function roundTraps(m: Me) {
     const {t, c, f} = m, {ctx} = t, b = c.body!, goes = m.ticks * STEP * h.gait(ctx, c), near = b.vy || b.grip || t.spent.looked >= LOOKS ? [] : h.snares(ctx, c, goes);
     if (!near.length) return;
-    const path = pathOf(ctx, f), on = (n: {x: number, z: number}) => near.some(s => Math.hypot(s.x - n.x, s.z - n.z) < s.reach + 0.5 && Math.abs(s.y - b.y) < BODY);
+    const path = pathOf(ctx, f), on = (n: {x: number, z: number}) => near.some(s => Math.hypot(s.x - n.x, s.z - n.z) < s.reach + 0.5);
     const first = path.findIndex((l, i) => i >= f.leg && on(l));
     if (first < 0 || first - f.leg > ROUND + goes) return;
     const past = path.findIndex((l, i) => i > first && !on(l));
