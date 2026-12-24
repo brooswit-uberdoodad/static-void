@@ -109,6 +109,20 @@ for (const [name, mend, by] of [['player', byPlayer, player], ['npc', byHealer, 
   put(foe, o.x, o.z + 2, y); does(foe, {act: 'swing', ax: 0, az: -1000}); run(0.3); assert.deepEqual([health(near), takes()], [[9], [5]], 'the far side has nothing of it')
   put(foe, o.x, o.z - 2, y); does(foe, {act: 'swing', ax: 0, az: 1000}); run(0.3); assert.deepEqual([health(friend), takes()], [[12], [4]])
 }
+{ // Another player who is no foe is mended and sheltered too, though not from the sender's own blow; one who is a foe isn't.
+  clear(); const other = {name: 'C', isEqual(o) { return o === this }, toHexString() { return 'c0ffeeC' }}, c = client(other), key = 'player:c0ffeeC', it = () => db.player.identity.find(other).health
+  c.timestamp.microsSinceUnixEpoch = clock; api.joinRoom(c, {roomId: 'alpha', intent: 'join'})
+  const stand = health => { db.motion.identity.update({...db.motion.identity.find(other), x: here.x, z: here.z + UP, y: 0, vy: 0}); db.player.identity.update({...db.player.identity.find(other), x: here.x, z: here.z + UP, health}) }
+  const blow = who => api.inside.hitCharacter(a, characterOf(a, key), 1, sceneOf(a, 'alpha', true).land, {who, impact: 0, cause: 'swing', weapon: 'sword', from: here})
+  side(player, ''); side(key, 'ember'); stand(10); byPlayer(); run(0.6); assert.deepEqual([it(), takes()], [12, [5]], 'mended, with a ward')
+  stand(12); cut(); assert.deepEqual([it(), takes()], [12, [4]], 'which takes what a foe of theirs does')
+  assert.equal(blow(player), 'hit'); assert.deepEqual([it(), takes()], [11, [4]], 'not what its sender does'); assert.equal(blow('npc:' + foe.key), 'blocked')
+  clear(); side(key, ''); stand(10); byPlayer(); run(0.6); assert.deepEqual([it(), takes()], [12, [5]], 'nor does either need a faction')
+  clear(); side(player, 'ember'); side(key, 'tide'); stand(10); byPlayer(); run(0.6); assert.deepEqual([it(), takes()], [10, []], 'a player at war with them has none of it')
+  // In the lee of one of theirs, a foe is out in the open.
+  stand(20); place(friend, 0, 0, 10); byHealer(); run(0.6); assert.deepEqual(takes(), [5]); place(friend, 60, 60); stand(10); blow(player); assert.deepEqual([it(), takes()], [9, [5]])
+  side(key, ''); api.leave(c); clear()
+}
 { // One in each room: cast in alpha, leave, host beta and cast there. Alpha's lies its whole time, and neither takes what is done in the other.
   clear(); side(player, 'ember'); place(friend, 0, 0, 10); byPlayer(); run(0.6); const [m] = up(), was = db.item.id.find(staff), ends = p => db.flight.id.find(p.id).end
   api.leave(a); api.joinRoom(a, {roomId: 'beta', intent: 'host'})
