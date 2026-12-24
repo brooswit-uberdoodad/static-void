@@ -49,7 +49,7 @@ chunks loaded around the room's players.
   integer aim from the shooter's eye (1.5 cells over their feet, half that
   crouched, and up with them in a jump), when the game's optional
   `projectile(player)` hook returns `{speed, range, pierce?, gravity?, damage?,
-  cooldownMicros?, impact?, kind?, mends?, burst?, leaves?, wards?, veils?, reveals?}` for what they hold. It shares the action
+  cooldownMicros?, impact?, kind?, mends?, burst?, leaves?, wards?, veils?, reveals?, scatter?}` for what they hold. It shares the action
   sequence with `actionIntent`. The server flies the shot on a room clock
   (`arrow.ts`): it hits targets in travel order, up to `pierce + 1` different
   ones (0 by default), and stops at the first solid ground, wall or tower
@@ -615,6 +615,19 @@ Any shot rule may have `windupMicros`: the attack is shown in `attacks` as
 projectile leaves along the aim it began with. Getting off, or a hit that would
 break off a swing, cancels it.
 
+**Scattering.** A shot rule with `scatter: {count, spread}` lets `count` shots
+like it go at one press (2 to 12), each a projectile of its own with all of the
+rule's damage, Pierce and Impact, over a cone of `spread` degrees to each side of
+the aim (above 0, at most 45). One goes exactly where it was aimed and the rest
+lie round it (`scattered` in `arrow.ts`): the same aim always gives the same
+spread, nothing is rolled, and a player's and an NPC's are alike. They leave from
+one point in one transaction, after one `windupMicros` or loading and with one
+`cooldownMicros`, and Unity's `StaticVoidShots.Released` tells of them once. Up
+close several can hit the same body, each as a hit of its own. It can't go with
+`mends`, `burst`, `leaves` or `reveals`. It needs no table, and without it a shot
+is as it was. `NODE_PATH="$STATIC_VOID_SDK_ROOT" node
+network/world/scatter.test.cjs` tests it.
+
 **Loading** (a crossbow, say). A shot rule with both `windupMicros` and `loads`
 has to be loaded first: one press loads it for `windupMicros`, and nothing
 leaves; it then stays loaded, and the next press shoots at once, where the
@@ -1038,6 +1051,11 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   the list in `effects.ts`) are one of a name on a body, the longest and strongest of two, saved.
   Traps (`trap`) belong to who laid them, are set off by a foe, and are at most 6 of one layer and 48 in a room.
   One that `keeps` stays when it is stepped on and gives whoever comes only conditions, anew once less than half of one is left.
+* **Who sees a trap.** Its own side always does; a foe, player or NPC, from 2 cells off where it goes off (`TRAP_SEEN`,
+  `offTrap` in `uses.ts`). An NPC, of a camp or a town, then walks round it where that is only a few steps longer
+  (`stepRound` in `camps.ts`, `roundTraps` in `townsfolk.ts`). One that a camp's
+  NPC has turned aside from it knows of for as far again (`shunned` in `index.ts`), or it would pace to and fro at the
+  edge of its sight. With no such way it walks on over it, so a trap never shuts anybody in. With a foe it can see within 6 cells it minds the foe and no trap, so it may still be led over one.
 * **What lies there.** A `zone` does its `then` to everybody in it every so often, a `halo` takes harm meant for
   friends, a `reveal` shows its user's side who is near. They are the rows a caster's shots leave (`left`, `ward`,
   `omen`), so they are drawn, ended and cleared like those, and a second of one look from the same hands ends the
@@ -1061,6 +1079,7 @@ An empty or missing list changes nothing in a game: no slots, no rows.
 
 `node usables.test.cjs` plays it with two players and an NPC: every refusal, the swap during a cast,
 leaving and coming back, dropping and picking up, a republish, traps, zones, halos, veils, what is worn, and getting up once.
+`node towns-traps.test.cjs` lays traps on the ways of a town's folk, who go round them and build on.
 `node towns-cooldowns.test.cjs` takes a half used potion and an artifact at rest through a town: sold to the fence,
 bought back by somebody else, over a republish, fallen with an NPC and fetched by the custodian. Only time fills them.
 `NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/test-usables-bridge.mjs OVERLAY` drives the emitted adapter.
@@ -2585,6 +2604,11 @@ itself has no use for. They are no part of a kit, and of nobody's floor or targe
 - `shelf` is how many pieces of all of them the building has room for (24, at most 64). A list whose
   targets add up to more than that takes turns: each day (UTC) as many kinds as there is room for,
   the same for everybody. What is left from another day stays for sale, and takes up room.
+- `staple: true` marks what a shop is known for. Those take no turns: each has room for its `target`
+  every day, whatever else lies there, and only the rest of the shelf is for the others. A pack
+  whose staples need more room than the shelf has, or have no price, is refused. In a room saved
+  before there were any, what already lies there stays and the staples are made besides, so for a
+  while it may hold more than `shelf`.
 - A building makes one at a time, of the kind it has the smallest part of its target of.
 - They come last: after building, mending, what people wear and what the shelves are to have of
   that. They only take what the town has over and would sell anyhow.
@@ -2914,10 +2938,12 @@ Beside one of a town's shopkeepers or fences a player turns to them with `tradeW
 away) and sees in `trade_lines` what there is to do: a row for each lot, with its price now, how many there are and `why` when
 it can't be done. `tradeIntent({sequence, what, side, n, gold})` takes one up: any whole number of units, for the gold they were
 shown. `stalls.ts` works it out again from the rows as they are; at a worse price nothing happens, at a better one they have
-that. Both sides then change in the same reducer or neither does (`townsfolk.ts` `deal`): should the second fail, it throws.
+that. Both sides change in the same reducer (`townsfolk.ts` `deal`): should the second fail it throws, for the database to
+take back the first. The tests see it throw; that a running database takes it back has not been tried.
 
 - The shop in the hall sells the resources the town can spare, over what it keeps for itself, and buys nothing. Any shop
-  sells the gear on its own shelf over what its building keeps, and its `wares` that are there.
+  sells the gear on its own shelf over what its building keeps, and its `wares` that are there. A staple it is out of has
+  its row too, with why: `being made`, `waits for metal` (all the town has none of to spare), or `none`.
 - A fence buys resources, straight into the town's stores, so has none to sell. Gear they buy and sell again (`trade.ts`),
   until a town's fences have 80 pieces: then they buy no more of it, and still sell.
 - What the town deals in and is out of has a row that says `none`. What the game's towns don't deal in has no row.

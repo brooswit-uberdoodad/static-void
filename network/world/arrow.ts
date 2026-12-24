@@ -42,9 +42,13 @@ export type Vec = {x:number, y:number, z:number};
 // reveals: for one that doesn't mend. Where it stops it leaves something of its
 // own `kind` on the floor for `seconds`: the shooter's side sees everybody within
 // `radius` cells of it, veiled or not, whatever is between.
+// scatter: one press lets go `count` shots like this one, each with all of its
+// damage, spread over a cone of `spread` degrees around where it is aimed
+// (scattered). Not for one that does something where it stops, or mends.
 export type Shot = {speed:number, range:number, pierce?:number, gravity?:number, damage?:number,
   cooldownMicros?:bigint, windupMicros?:bigint, loads?:number, kind?:string, impact?:number, mends?:number, burst?:Burst, leaves?:Leaves, wards?:Wards,
-  veils?:Veils, reveals?:Reveals};
+  veils?:Veils, reveals?:Reveals, scatter?:Scatter};
+export type Scatter = {count:number, spread:number};
 export type Burst = {radius:number, damage:number};
 export type Leaves = Burst & {kind:string, seconds:number, every:number};
 export type Wards = {kind:string, radius:number, seconds:number, takes:number};
@@ -63,7 +67,7 @@ const SAMPLE = 0.1;
 // How finely to find where a sampled step went into geometry.
 const REFINE = 12;
 // Limits a game's shot can't exceed, so one row can't run the tick for long.
-export const MAX_SPEED = 120, MAX_RANGE = 64, MAX_PIERCE = 15, MAX_GRAVITY = 100, MAX_BURST = 6, MAX_REVEAL = 16, MAX_LEFT = 30, MIN_EVERY = 0.25;
+export const MAX_SPEED = 120, MAX_RANGE = 64, MAX_PIERCE = 15, MAX_GRAVITY = 100, MAX_BURST = 6, MAX_REVEAL = 16, MAX_LEFT = 30, MIN_EVERY = 0.25, MAX_SCATTER = 12, MAX_SPREAD = 45;
 
 /** A game's shot with its numbers checked and its defaults filled in, or
  * undefined if it can't be flown. */
@@ -72,7 +76,7 @@ export function checkShot(s:Shot|undefined) {
   const ok = (v:number, max:number, min = 0) => Number.isFinite(v) && v >= min && v <= max;
   const pierce = s.pierce ?? 0, gravity = s.gravity ?? 0, mends = s.mends ?? 0;
   const damage = s.damage ?? (mends ? 0 : 1), impact = s.impact ?? 0;
-  const cooldownMicros = s.cooldownMicros ?? 0n, windupMicros = s.windupMicros ?? 0n, {loads, burst, leaves, wards, veils, reveals} = s;
+  const cooldownMicros = s.cooldownMicros ?? 0n, windupMicros = s.windupMicros ?? 0n, {loads, burst, leaves, wards, veils, reveals, scatter} = s;
   const round = (radius:number, n:number) => ok(radius, MAX_BURST) && radius > 0 && Number.isInteger(n) && ok(n, 0xffffffff, 1);
   const kind = s.kind ?? (mends ? 'mend' : 'arrow');
   const stays = (l:{kind:string, seconds:number}) => typeof l.kind === 'string' && !!l.kind && l.kind !== 'crescent' && l.kind !== kind && ok(l.seconds, MAX_LEFT, MIN_EVERY);
@@ -85,12 +89,33 @@ export function checkShot(s:Shot|undefined) {
       (wards && (!mends || !round(wards.radius, wards.takes) || !stays(wards))) ||
       (veils && (!mends || !stays(veils))) ||
       (reveals && (mends || !ok(reveals.radius, MAX_REVEAL) || reveals.radius <= 0 || !stays(reveals))) ||
+      (scatter && (!Number.isInteger(scatter.count) || !ok(scatter.count, MAX_SCATTER, 2) || !ok(scatter.spread, MAX_SPREAD) || scatter.spread <= 0 ||
+        mends || burst || leaves || reveals)) ||
       (loads !== undefined && (!ok(loads, 1) || loads <= 0 || !windupMicros)) ||
       typeof cooldownMicros !== 'bigint' ||
       cooldownMicros < 0n || typeof windupMicros !== 'bigint' || windupMicros < 0n || windupMicros > 10_000_000n) return;
   return {speed:s.speed, range:s.range, pierce, gravity, damage, cooldownMicros, ...windupMicros && {windupMicros}, ...loads && {loads}, kind, impact, mends, ...burst && {burst}, ...leaves && {leaves}, ...wards && {wards},
-    ...veils && {veils}, ...reveals && {reveals}};
+    ...veils && {veils}, ...reveals && {reveals}, ...scatter && {scatter}};
 }
+
+/** Which way each shot of one press goes, as unit aims. The same for the same
+ * aim every time: the first goes exactly where it was aimed, and the rest lie
+ * evenly round it, each further out than the last, up to `spread` degrees off. */
+export function scattered(aim:Vec, scatter?:Scatter):Vec[] {
+  if (!scatter) return [aim];
+  const flat = Math.hypot(aim.x, aim.z), wide = scatter.spread * Math.PI / 180;
+  // Straight up or down has no left or right of its own.
+  const rx = flat > 1e-6 ? aim.z / flat : 1, rz = flat > 1e-6 ? -aim.x / flat : 0;
+  const ux = aim.y * rz, uy = aim.z * rx - aim.x * rz, uz = -aim.y * rx;
+  return Array.from({length:scatter.count}, (_, i) => {
+    if (!i) return aim;
+    const off = wide * Math.sqrt(i / (scatter.count - 1)), turn = i * GOLDEN;
+    const on = Math.cos(off), right = Math.sin(off) * Math.cos(turn), up = Math.sin(off) * Math.sin(turn);
+    return {x:aim.x * on + rx * right + ux * up, y:aim.y * on + uy * up, z:aim.z * on + rz * right + uz * up};
+  });
+}
+// Turned by this from one to the next, no two of them line up.
+const GOLDEN = Math.PI * (3 - Math.sqrt(5));
 
 /** What a kind of shot does to the blocks of a town it lands in (rules.ts
  * breaks): blows to each block within burst cells of there, or, with no burst,

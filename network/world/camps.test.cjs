@@ -50,7 +50,7 @@ const moduleErrors=ts.getPreEmitDiagnostics(moduleCheck)
 assert.equal(moduleErrors.length,0,ts.formatDiagnostics(moduleErrors,{getCanonicalFileName:f=>f,getCurrentDirectory:()=>out,getNewLine:()=>'\n'}))
 
 // ---- The parts without tables ----
-const {checkCamps,rivals,nextWave,nearest,stepToward,openNear}=require(out+'/check/camps.js')
+const {checkCamps,rivals,nextWave,nearest,stepToward,stepRound,openNear}=require(out+'/check/camps.js')
 const byName=new Map(pack.structures.map(s=>[s.name,s]))
 checkCamps(pack.camps,byName)
 const bad=(change,why)=>assert.throws(()=>checkCamps([{...ember,...change},tide],byName),why)
@@ -73,6 +73,13 @@ while (Math.abs(at.x-4)+Math.abs(at.z)>1) {
 }
 assert.equal(stepToward({x:0,z:0},{x:9,z:0},(x,z)=>x===0&&z===0),undefined,'shut in: no step')
 assert.deepEqual(openNear({x:0,z:0},(x,z)=>z===2),{x:0,z:2})
+// Round what is shunned where there is a way, over it where there is none, and as ever with nothing of it ahead.
+const trip=(open,shun)=>{ const way=[]; let at={x:0,z:0}; while (Math.abs(at.x-6)+Math.abs(at.z)>1) { at=stepRound(at,{x:6,z:0},open,shun); assert.ok(at&&way.length<20,'it gets there'); way.push(at) } return way }
+const pit=(x,z)=>Math.abs(x-3)<2&&Math.abs(z)<2, over=way=>way.filter(p=>pit(p.x,p.z)).length
+const about=trip(()=>true,pit); assert.deepEqual([over(about),about.length],[0,9],'round it, and no further than that takes')
+const lane=trip((x,z)=>z===0,pit); assert.deepEqual([over(lane),lane.length],[3,5],'a lane with no way round')
+assert.deepEqual(trip(()=>true,(x,z)=>z>5),trip(()=>true,()=>false),'nothing just ahead')
+assert.equal(over(trip((x,z)=>Math.abs(z)<=1||z===12,pit)),3,'the long way isn\'t worth it')
 
 // ---- A room ----
 const {api,client,timer,db,survey,walk}=require('./test-module.cjs')(out)

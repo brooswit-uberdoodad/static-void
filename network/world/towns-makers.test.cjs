@@ -3,7 +3,7 @@
 // piece of gear, to its first cloth, its loom, and militia, guards, soldiers and an
 // escort, each with what somebody made.
 // Every piece and every bit of cloth is paid for once, whole, at the place for it, and
-// is there once; half of the workers at most make things. The rest: towns-bench.test.cjs.
+// is there once. The rest, and how many of the workers make things at once: towns-bench.test.cjs.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-makers.test.cjs
 'use strict'
 const assert = require('node:assert/strict')

@@ -1,6 +1,7 @@
 // Where a shot is drawn (Runtime/ShotFlight.cs), checked without Unity against
 // the server's flight (network/world/arrow.ts at). Exit code 1 on failure.
 using System;
+using System.Collections.Generic;
 using StaticVoid;
 
 static class ShotFlightCheck
@@ -68,6 +69,11 @@ static class ShotFlightCheck
         Expect(!ShotFlight.Released(false, 0), "shots already there on joining are not");
         Expect(!ShotFlight.Released(true, 1), "nor is one first seen already stopped");
         Expect(!ShotFlight.Released(true, 0, false), "nor what another shot left, which goes nowhere");
+        var let = new HashSet<(string, string, double, double, double)>();
+        Expect(ShotFlight.First(let, "a", "pellet", 1, 2, 3), "one that scatters is released once");
+        Expect(!ShotFlight.First(let, "a", "pellet", 1, 2, 3), "not again for each that left with it");
+        Expect(ShotFlight.First(let, "a", "pellet", 1, 2, 4) && ShotFlight.First(let, "b", "pellet", 1, 2, 3)
+            && ShotFlight.First(let, "a", "arrow", 1, 2, 3), "somebody else's, or from elsewhere, is another");
         Expect(double.IsPositiveInfinity(ShotFlight.StopSeconds(0)), "a flying shot has no stop");
 
         Console.WriteLine(failures == 0 ? "PASS shot flight: server path, facing, stop, stuck, bound, late join, crescent launch, release" : "FAIL shot flight");

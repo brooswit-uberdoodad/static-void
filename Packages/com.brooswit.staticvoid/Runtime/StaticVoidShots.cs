@@ -73,6 +73,7 @@ namespace StaticVoid
             var rows = frame?.rows ?? Array.Empty<StaticVoidShotState>();
             bool primed = frame != null && !string.IsNullOrEmpty(frame.roomId) && frame.roomId == primedRoom && session.IsConnected;
             var present = new HashSet<string>();
+            var let = new HashSet<(string, string, double, double, double)>();
             foreach (var row in rows)
             {
                 if (string.IsNullOrEmpty(row.id)) continue;
@@ -86,7 +87,8 @@ namespace StaticVoid
                 drawn.Add(row.id, new Drawn { row = row, shape = shape, launches = launches,
                     origin = launches ? ShotFlight.LaunchOrigin(now) : ShotFlight.Origin(now, row.stopped),
                     view = shape != null ? shape.GetComponent<IStaticVoidShotView>() : null });
-                if (ShotFlight.Released(primed, row.stopped, row.vx != 0 || row.vy != 0 || row.vz != 0)) Released?.Invoke(row.owner, row.kind);
+                if (ShotFlight.Released(primed, row.stopped, row.vx != 0 || row.vy != 0 || row.vz != 0) &&
+                    ShotFlight.First(let, row.owner, row.kind, row.x, row.y, row.z)) Released?.Invoke(row.owner, row.kind);
             }
             var gone = new List<string>();
             foreach (var pair in drawn) if (!present.Contains(pair.Key)) gone.Add(pair.Key);
