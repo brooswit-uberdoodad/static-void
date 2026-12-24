@@ -3144,6 +3144,36 @@ out of the others, and out of the hall last. Putting by for soldiers moves nothi
 spend it and brings no more loads there until it is mended. A world saved before has all it has in its
 hall, on the rows it always had: nothing is moved, so nothing can be moved twice.
 
+Without more data loads go to the hall, and to an outpost or a building that `takes` them. With
+`stores: {each, detour?}` in the towns every building with a room of its own takes them, but for homes:
+`each` is how many goods it holds, of all kinds together, unless the building says another number
+(`holds`, 0 for none). It takes a whole load or none of it. Workers walk to the nearest one with room;
+one they find no way into is left out for a while, and the hall takes whatever comes. Whether there is
+room is looked at once more as they put it down: with none left they keep the load and walk on with it to
+the next. A custodian whose own building is full does so too. Goods never turn up in another building than
+the one somebody stands in: what is made, sold to the town or given back in a full one stays there. A building
+with more in it than it holds keeps it all and is brought no more. `storehouse: true` on a building sends loads there first,
+as long as it is no more than `detour` cells (16) further than the nearest.
+
+A home belongs to who lives there. `towns.ts` `isHome` says which buildings are one: those with `homes`
+where the town has no business, so no hall or outpost, no storehouse, nothing that `takes`, `grows`, `makes`, `forges`, sells or
+keeps watch, and no job to have or learn. Nobody brings a town's goods there, and should a row of `work_stock`
+name one it is no part of what the town has: it is not counted, spent, sold or moved. `holds` on one is an
+error in the data. A hall, an outpost or a farm with beds keeps the town's goods at its `store` places, and
+what is private belongs in its bedrooms, which have no such place.
+
+A tile's `stations` may name places of kind `store`: a free cell where somebody stands to put goods
+down, reached from the door. Every building but a home should have one, and a storehouse several, so that they do
+not wait for each other. Without one they go to a room called `stores` or else to just inside the door, as before.
+
+Goods are only ever put down from inside: whoever has them has come into that building, stands on the floor its place is on, and
+has nothing solid between their chest and that place. The same goes for the way there, so that nobody stops outside
+a wall with the room right behind it, or on the ground under a raised outpost. It is so for workers and for custodians, who
+bring what they find to the building they are based in, whatever loads that `takes` from workers, and to the nearest with room when it
+is full. The hall is no exception, also on land left as it is, where it is a building out there like any other. While a
+hall lies in ruins, maybe without a floor, the ground in there will do. Only a building saved before anybody knew its
+rooms takes goods at its door, from outside.
+
 The tables are private: `town_stock` (what a town's hall holds besides gold and wood; no row yet means what
 the pack starts it with), `work_stock` (what its other buildings hold), `growth` (what is left in a field), `burden` (food in somebody's hands)
 and `hiring` (who is on the way to a job, unpaid, or learning it, paid). An NPC that takes a job
@@ -3159,6 +3189,11 @@ its own way back. Last, everybody goes and all it had: it stays gone, and with `
 payment and a field to what has grown, and sees that only soldiers raid.
 `towns-stores.test.cjs` opens a world from before twice, with the same goods both times, builds with an
 empty hall out of a full farm, and out of both in ruins, with every bit on the books at every tick.
+`towns-haul.test.cjs` follows one load at a time: past the home they stand in to the next building, on to another when that
+is full or fills up before they are there, to the storehouse first, past one whose door is built shut, and into the hall when all are full.
+It also leaves goods in a home of a town with next to nothing, where nobody counts or touches them, puts a worker with a load outside
+the wall of a farm and of the hall, right by its room, and a custodian with metal on the ground under the outpost they are based at: neither puts any
+down before they are in there, on its floor.
 `towns-beds.test.cjs` sees that the bed a person has (`home`) goes with them, and that beds and what is
 in each building (`work_stock`) go with their town, by the town each row names.
 `towns-owners.test.cjs` gives an empty house to a player and to somebody of a town, and sees whose it stays and who lives in it.

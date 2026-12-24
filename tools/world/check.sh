@@ -91,6 +91,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-beds.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-owners.test.cjs
 # What a town has lies in its buildings: counted, spent and saved once, those in ruins and an older world's too.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-stores.test.cjs
+# Loads go into the buildings people can walk to: whole, no more than fits, a storehouse first.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-haul.test.cjs
 # A new town has no more people than beds, and those few build a house for more.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-housed.test.cjs fresh
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-housed.test.cjs last

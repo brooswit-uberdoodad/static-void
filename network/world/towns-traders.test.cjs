@@ -13,6 +13,7 @@
 //   keeper   A shopkeeper goes to the counter of the building they have their job in, once there is one, and stands there.
 //   posts    An outpost of a town has a fence and a custodian too, beside the hall's: that one fetches what lies out there, and
 //            brings it home to the outpost, and it is the same town's to sell. Raw stuff is in the outpost's stores then, not the hall's.
+//            With no room for it there, they walk on with it to a building that has some.
 //   apart    What one town has is not the other's; a room saved and opened again has the same to sell; a new world has none of it.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-traders.test.cjs [hired|fetch|race|shut|danger|moved|killed|full|stores|keeper|posts|apart]
 'use strict'
@@ -23,14 +24,14 @@ const cell = v => Math.floor(v + 0.5), far = (a, b) => Math.max(Math.abs(cell(a.
 /** Two towns with two workers, three in arms, and a job each for a fence and a custodian. Swords and axes have a price, a mace has none. Wood, metal, gold and gems come in stacks,
  * and these towns have no use for gems. */
 const RAW = ['wood', 'metal', 'gold', 'gems'], MOST = 50
-const staged = (outposts = false) => homes({...outposts ? {gather: true, coast: true, outposts} : {metal: 400, stations: true},
+const staged = (outposts = false, stores) => homes({...outposts ? {gather: true, coast: true, outposts} : {metal: 400, stations: true},
   ruled: s => { for (const [was, now] of [["impact?:number, block?:boolean", "impact?:number, price?:number, block?:boolean"], ["sword: {hand:'one',", "sword: {price:60, hand:'one',"], ["handaxe: {", "handaxe: {price:40, "],
     ["twoHandedEquipment?:string,", "twoHandedEquipment?:string, resource?:string, stack?:number,"], ["  bow: {hand:'two', equipment:'bow'},", "  bow: {hand:'two', equipment:'bow'},\n" + RAW.map(r => `  ${r}: {resource:'${r}', stack:${MOST}},`).join('\n')]]) { assert.ok(s.includes(was), was); s = s.replace(was, now) } return s },
   change: p => {
     p.towns.raid = {size: 2, first: 36_000, for: 60}
     const mind = (t, at) => [{creature: t.name + '-fence', role: 'fence', at: 'hall', cost: {gold: 30}, seconds: 5, equipment: '', health: 3, places: 1, pace: 0.8, ...at && {station: ['desk', 'post']}},
       {creature: t.name + '-custodian', role: 'custodian', at: 'hall', cost: {gold: 20}, seconds: 5, equipment: '', health: 3, places: 1, pace: 0.8, ...at && {station: ['till']}}]
-    if (outposts) { p.towns.outposts.most = 1; for (const b of Object.values(p.towns.buildings)) if (b.homes) b.homes += 2; Object.assign(p.towns.folk, {start: 14, wanders: true}); Object.assign(p.towns.start, {gold: 3000, wood: 6000, food: 900, built: 12}); for (const t of p.towns.towns) { t.units.push(...mind(t)); p.towns.outposts.jobs = {[t.name + '-custodian']: 1, [t.name + '-fence']: 1, ...p.towns.outposts.jobs} } return }
+    if (outposts) { p.towns.outposts.most = 1; for (const b of Object.values(p.towns.buildings)) if (b.homes) b.homes += 2; Object.assign(p.towns.folk, {start: 14, wanders: true}); Object.assign(p.towns.start, {gold: 3000, wood: 6000, food: 900, built: 12}); for (const t of p.towns.towns) { t.units.push(...mind(t)); p.towns.outposts.jobs = {[t.name + '-custodian']: 1, [t.name + '-fence']: 1, ...p.towns.outposts.jobs} } if (stores) p.towns.stores = stores; return }
     p.towns.workers = 2
     Object.assign(p.towns.folk, {start: 9, hands: 2, wanders: true}); Object.assign(p.towns.start, {gold: 3000, wood: 3000, food: 600, built: 14})
     p.towns.buildings.hall.jobs = {}
@@ -220,7 +221,18 @@ const parts = {
     assert.ok(!w.db.stack.id.find(raw) && off(bodyOf(w, key), home) < 14, 'by their own hands, at the outpost')
     assert.deepEqual({post: lies(desk), hall: lies(T + '/0'), all: w.stores(n).metal}, {post: was.post + 37, hall: was.hall, all: was.all + 37}, 'all of it out there')
     for (const role of ['fence', 'custodian']) w.run(20, () => { w.books(); assert.ok(w.people(n, role).length <= 2) })
-    return 'one of each at the outpost and at the hall; what lay out there was brought in there, and the metal is in its stores'
+    // The same world where a building holds only so much (towns.ts stores), and that one is full: they walk on with it to one with room, and put it down there.
+    const v = staged(true, {each: 200}).open('alpha', {from: w}), held = work => [...v.db.workStock.iter()].filter(g => g.work === work).reduce((all, g) => all + g.amount + g.war, 0), full = desk + '/stock/stone', row = v.db.workStock.key.find(full)
+    const fill = 200 - 36 - held(desk) + (row ? row.amount + row.war : 0); assert.ok(fill > 0); const it = bodyOf(v, key), more = pile(v, 'metal', 37, {x: Math.round(it.x), z: Math.round(it.z)}), see = handedIn(v, n); let had2, from
+    v.lose(() => { const now = {key: full, roomId: v.room, town: T, work: desk, resource: 'stone', amount: fill, war: 0}; if (row) v.db.workStock.key.update(now); else v.db.workStock.insert(now)
+      v.db.route.key.delete(key); v.db.folk.key.update({...rowOf(v, key), job: 'linger', at: String(v.clock), leg: 0, tries: 0, legAt: v.clock, nextAt: v.clock}) })
+    v.until('they take it', 9, () => packed(v, key).includes(more), see)
+    const places = () => Object.fromEntries([...v.db.townWork.iter()].filter(k => k.town === T).map(k => [k.key, k.index ? held(k.key) : 0]))
+    v.until('and it is in some stores', 400, () => { if (!v.db.item.id.find(more)) return true; had2 = {places: places(), all: v.stores(n).metal}; from = bodyOf(v, key); return false }, see)
+    const now = places(), got = Object.keys(now).find(k => now[k] === had2.places[k] + 37), into = v.db.townWork.key.find(got ?? T + '/0'), s = v.db.townSite.key.find(into.key)
+    assert.equal(v.stores(n).metal, had2.all + 37, 'all of it, once'); assert.notEqual(into.key, desk); assert.ok(held(desk) <= 200, 'no more there than it holds')
+    assert.ok(from.x > s.minX - 4 && from.x < s.maxX + 5 && from.z > s.minZ - 4 && from.z < s.maxZ + 5, 'by their own hands, at the ' + into.name + ': ' + [from.x, from.z, s.minX, s.maxX, s.minZ, s.maxZ])
+    return 'one of each at the outpost and at the hall; what lay out there was brought in there, and the metal is in its stores; with those full, at the ' + into.name + ', ' + Math.round(off(from, home)) + ' cells off'
   },
   apart() {
     const {w, n, other} = begun(), of = name => { const s = w.sites.find(s => s.name === name), at = s.plan.works[0].front; return {x: s.site.x + at.x, z: s.site.z + at.z} }, mine = lay(w, 'sword', of(n)), theirs = lay(w, 'sword', of(other))

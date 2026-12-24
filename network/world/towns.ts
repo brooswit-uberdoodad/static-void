@@ -72,6 +72,8 @@ export interface TownBuilding {
   grows?: {each: number, again: number, room?: string};
   needs?: string[];      // buildings that must stand before it is begun
   takes?: Resource[];    // loads that may be brought here as well as to the hall; it stands by the gate they come in at
+  holds?: number;        // with `stores` (TownsDef): how many goods there is room for here, of all kinds together, 0 for none. Default: what `stores` says. Not in a home (isHome)
+  storehouse?: boolean;  // with `stores` as well: loads are brought here before any other building, also when it is somewhat further off
   makes?: Making;        // in a town with them: what is smelted here, a batch at a time while the town wants for it
   forges?: Forging[];    // gear made here for soldiers who have worse, whichever most of them would take, the first of those that tie
   /** With them too: what workers make here, each at a place for it (goods.ts). Pieces of gear go to the town's stores, for whoever
@@ -240,6 +242,12 @@ export interface TownsDef {
    * first: buildings of `order` that get their ground first, in this order, such as the biggest. They come when `order` has them, but until then no other
    * building or fence goes where there is room for them and the way there. */
   natural?: {seeds: number[], first?: string[]};
+  /** With folk: every building a town has takes in what is brought home, and not only its hall and those that say what they `take` (which still
+   * take nothing else), but for people's homes (isHome). Each has room for so many goods of all kinds together (`each`), or for as many as it `holds`. It takes a load
+   * whole or not at all, and what it has it keeps, however much that is. The hall takes whatever comes, so that none is ever turned away.
+   * detour: how many cells further than to the nearest building they go to one that is a `storehouse` (default 16).
+   * Without it there is no telling how much a building holds, and nobody goes anywhere else than before. */
+  stores?: {each: number, detour?: number};
   load: number;          // what a worker carries
   bite: number;          // what one stroke brings
   workers: number;       // how many workers a town keeps
@@ -247,6 +255,21 @@ export interface TownsDef {
    * spares: nobody sets out against a town with fewer soldiers than this. Without it every rival is fair game. */
   raid: {size: number, first: number, for: number, spares?: number};
   towns: TownDef[];
+}
+
+const homes = new WeakMap<TownsDef, Set<string>>();
+/** Whether a building is people's home and nothing else: it has beds, and the town has no business there. No loads come in, nothing
+ * grows, is made or sold, and nobody has a job, learns one or keeps watch. What lies in one belongs to who lives there: it is
+ * no part of what the town has, and nobody brings the town's goods there or takes any out. The hall, an outpost or a farm with
+ * beds is not one, and keeps the town's goods apart from its bedrooms. */
+export function isHome(def: TownsDef, name: string): boolean {
+  let all = homes.get(def);
+  if (!all) {
+    const busy = new Set([def.hall, def.outposts?.building, ...def.towns.flatMap(t => [...t.units, ...t.studies ?? []].map(o => o.at))]);
+    homes.set(def, all = new Set(Object.entries(def.buildings).filter(([name, b]) => !!b.homes && !busy.has(name)
+      && !(b.takes || b.grows || b.makes || b.forges || b.recipes || b.wares || b.jobs || b.watch || b.storehouse)).map(([name]) => name)));
+  }
+  return all.has(name);
 }
 
 /** The front door's column of a structure that says none is the middle one (Work door). */
@@ -458,6 +481,10 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
     }
     else if (b.shelf !== undefined) fail(name + ' has a shelf and no wares for it');
     for (const n of b.needs ?? []) if (!buildings[n]) fail(name + ' needs a missing building ' + n);
+    if ((b.holds !== undefined || b.storehouse !== undefined) && !def.stores) fail(name + ' holds goods, which takes stores');
+    if (b.holds !== undefined && !whole(b.holds, 0, 1e6)) fail(name + ' holds must be 0..1000000');
+    if (b.storehouse !== undefined && (typeof b.storehouse !== 'boolean' || b.storehouse && (b.holds ?? def.stores!.each) < def.load)) fail(name + ' is a storehouse: true or false, with room for a load');
+    if ((b.holds !== undefined || b.storehouse) && name === def.hall) fail(name + ' is the hall, which takes whatever comes');
     if (b.takes && (!Array.isArray(b.takes) || !b.takes.length || new Set(b.takes).size !== b.takes.length || b.takes.some(t => !isResource(t) || !had(t))))
       fail(name + ' takes must list gold, wood or both' + (folk ? ', or what else the towns come by' : ''));
     // Which items there are is the rules' business (index.ts).
@@ -476,6 +503,12 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
     const u = def.towns.flatMap(t => t.units).find(u => u.creature === creature);
     if (!u || u.role === 'folk' || u.at === name) fail(name + ' jobs name ' + creature + ', who has no job trained at some other building');
     if (built(u!)) fail(name + ' jobs name ' + creature + ', who rides what the ' + u!.at + ' makes, and is taken on there');
+  }
+  for (const [name, b] of Object.entries(buildings)) if (b.holds && isHome(def, name)) fail(name + ' holds goods of the town, and is a home and nothing else');
+  if (def.stores !== undefined) {
+    const {each, detour = 0} = def.stores ?? {};
+    if (!folk) fail('stores take folk');
+    if (!whole(each, 0, 1e6) || !whole(detour, 0, 200)) fail('stores must have each 0..1000000 and detour 0..200');
   }
   const out = def.outposts;
   if (out !== undefined) {
