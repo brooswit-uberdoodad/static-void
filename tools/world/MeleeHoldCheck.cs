@@ -210,8 +210,29 @@ static class MeleeHoldCheck
         Expect(hit.S.Strikes.Count >= 2, "held through a reaction: attacks resume after it");
         Expect(!hit.S.EverQueuedWhileHeld, "held through a reaction: no backlog");
 
+        // What a press shows before the server's row: the next hand's own weapon.
+        var next = new StaticVoidNextCut();
+        Expect(next.RightToLeft && next.Weapon == "" && next.Arc == 90 && next.WindupSeconds == .2f, "next cut: before any row, right to left with nothing known");
+        next.Saw("rl", "axe", 120, .4f);
+        Expect(!next.RightToLeft && next.Weapon == "axe" && next.Arc == 120 && next.WindupSeconds == .4f, "next cut: one weapon comes back the other way");
+        next.Saw("lr", "axe", 120, .4f);
+        next.Saw("rl", "sword", 90, .22f);
+        Expect(!next.RightToLeft && next.Weapon == "sword" && next.WindupSeconds == .22f, "next cut: another weapon in hand, and nothing of the one before it");
+        next.Saw("lr", "knife", 60, .1f);
+        next.Saw("rl", "sword", 90, .22f);
+        for (int i = 0; i < 3; i++)
+        {
+            Expect(!next.RightToLeft && next.Weapon == "knife" && next.Arc == 60 && next.WindupSeconds == .1f, "next cut: a pair, the off hand's turn");
+            next.Saw("lr", "knife", 60, .1f);
+            Expect(next.RightToLeft && next.Weapon == "sword" && next.Arc == 90 && next.WindupSeconds == .22f, "next cut: a pair, the main hand's turn");
+            next.Saw("rl", "sword", 90, .22f);
+        }
+        next.Saw("lr", "knife", 60, .1f);
+        next.Dropped();
+        Expect(!next.RightToLeft && next.Weapon == "knife", "next cut: one called off is still that hand's turn");
+
         if (failures > 0) return 1;
-        Console.WriteLine("PASS melee hold: tap once, held repeat (0.7 s apart, no backlog), release stops in a recovery, completes mid wind-up, buffered tap kept, a buffered tap dropped on focus loss (shown or still in flight), recapture never attacks, resumes after a reaction");
+        Console.WriteLine("PASS melee hold: tap once, held repeat (0.7 s apart, no backlog), release stops in a recovery, completes mid wind-up, buffered tap kept, a buffered tap dropped on focus loss (shown or still in flight), recapture never attacks, resumes after a reaction; the next cut is told with the next hand's own weapon");
         return 0;
     }
 }

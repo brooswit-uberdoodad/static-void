@@ -191,7 +191,8 @@ chunks loaded around the room's players.
 * The front-arc melee sweep, `swingIntent(sequence, ax, az, strafe)` (only
   for a game that exports `sweepHit`; without it `actionIntent` stays the
   swing). A drawn kit's weapon swings, else the loadout's equipment; with
-  `kitsOnly` only a drawn kit does, so a holstered player swings nothing.
+  `kitsOnly` only a drawn kit does, so a holstered player swings nothing but
+  their fists (below).
   Each committed swing (the instant one, or the end of a wind-up) launches
   exactly one crescent: a projectile row in `projectiles_in_my_room` with
   kind `crescent`, released where the attacker stands at chest height
@@ -219,7 +220,8 @@ chunks loaded around the room's players.
   crescent's origin blocks it as it did the sweep. The game's optional
   `sweep` export sets `{reach, arc, perCleave, maxArc, step, cooldownMicros, windupMicros, activeMicros}`
   (defaults 1.5 cells, 60°, 20°, 240°, 5°, 0.6 s, 0 s, 0 s); a weapon's own
-  `swing` timing (below) replaces the last three for it; `sweep.ts` holds the
+  `swing` timing (below) replaces the last three for it and its `reach` (0.5
+  to 8 cells) the first; `sweep.ts` holds the
   geometry (`step` is how finely the crescent's width is checked for
   walls). View `swings_in_my_room`: each player's latest swing (`seq`,
   `side` rl or lr, `arc`, `stop` the arc, `reason` empty while its crescent
@@ -242,7 +244,7 @@ chunks loaded around the room's players.
   to 1 s), and the recovery after it before the next wind-up may begin (0 to
   10 s). Put a weapon's weight in its wind-up and recovery and keep its cut
   short. Weapons swinging under one name (`equipment` or
-  `twoHandedEquipment`) must share one timing. One press, `windUp(sequence,
+  `twoHandedEquipment`) must share one timing and reach. One press, `windUp(sequence,
   ax, az, strafe)`, commits an attack: its wind-up shows at once and the
   strike lands by itself once it has run, on the room's attack clock, with
   the same crescent as `swingIntent`. Letting go early neither cancels nor
@@ -275,6 +277,25 @@ chunks loaded around the room's players.
   item data, so clients draw each cut over its weapon's short active time
   and time effects with it. `windup.test.cjs` runs it with
   `fixtures/block-rules.ts` plus per-weapon timings.
+* Two hands, players and NPCs alike. With a weapon in each (`dual`), attacks
+  take turns: the main hand cuts right to left, the off hand left to right,
+  and each attack goes against the side of the one before it. Each winds up,
+  reaches, cuts and recovers by its own weapon's item def, with its Pierce,
+  Cleave and Impact and its name in the attack and swing rows; a buffered press
+  is the other hand's. An attack called off is still that hand's turn, and a
+  pair just drawn goes on from the last cut made, whatever made it. A `dual`
+  weapon in the off hand alone cuts left to right. A shield or anything else in
+  the off hand swings nothing. `fixedSide` is for a single weapon.
+* Bare hands. A game's `fists` export, `{equipment, swing, reach?, pierce?,
+  cleave?, impact?}`, is what a melee press swings with nothing in hand: the
+  two take turns as a pair does, under the one name (no item's), which `sweepHit` gets
+  as the attacker's equipment. Without it bare hands swing nothing, as before.
+  They are for free hands that hold on to nothing: not in a mantle, a hang, a climb, a
+  ladder or on a ridable, and taking hold of one, or drawing a weapon, drops a
+  punch winding up. Punching leaves `handsFree` as it is. Fists do nothing
+  to a town's blocks and trees. An NPC with no weapon has them too: a camp's
+  unit fights with them as with any weapon, and for townsfolk see
+  `folk.shelters`. `fists.test.cjs` runs both with players and NPCs.
 * A character has skills (`skills.ts`): `sprint`, `acceleration` and `juke` (0
   to 10 each), `wallrun` and `feather` (seconds, 0 to 60 each), numbers in the
   game's data and 0 wherever it gives none. The `skills` hook has the players',
@@ -726,7 +747,7 @@ A game opts in by exporting item data from its `rules.ts` (see
 `fixtures/item-rules.ts`); without an `items` export the module has no items
 and nothing below runs. `items.ts` holds the checks; it never copies an item.
 
-* `items`: item id → `{slots?, hand?, dual?, equipment?, twoHandedEquipment?, pierce?, cleave?, impact?, block?, worth?}`.
+* `items`: item id → `{slots?, hand?, dual?, equipment?, twoHandedEquipment?, swing?, reach?, pierce?, cleave?, impact?, block?, worth?}`.
   `slots` are armour and accessory slots from `equipmentSlots` (a quiver goes
   in an ammo slot and is never held). `hand` is how it is held in a weapon kit:
   `one`, `versatile` (one hand, or two while the off hand is empty), `two` (the
@@ -776,7 +797,7 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   (`shootIntent`), loadout and equipment choices do nothing, and every
   player's `equipment` is `''`, also a player who resumes with a choice made
   before the game turned it on. Whatever can fight is then a drawn kit, so it
-  keeps the hands busy for mantling. Leave it out and loadouts work as before.
+  keeps the hands busy for mantling, or bare hands (`fists`). Leave it out and loadouts work as before.
   `kits.test.cjs` resumes such a legacy player.
 * Carried items follow their owner into any room they join. Worn items of a
   player who disconnects leave the room view (`scope` `away:HEX`) and come back
@@ -2449,6 +2470,9 @@ A pack turns this on with `folk`. Without it towns feed and train their people a
   take another, or keep off. When the turn has no looking left for a way they go a few steps off the foe, not on
   along the way they were on. They run (`sprint` in rules.ts), or walk at their fastest in a game without
   running; every other walk is at their usual `pace`. A job they were called to stays theirs. Somebody of another town who never goes after anybody, a worker out for wood, scares nobody.
+  In a game with `fists`, whoever is no fighter and has nothing in their hands punches a foe who is
+  right at them, but only while they stand: shut in, or by the guard they ran to with the foe still on them. They
+  never stop running to do it, and go after nobody. Without `shelters` or `flees` they punch and go on with their day.
 - `start` may name any resource, and a price may name any that a town can come by: gold,
   wood, food where some grows, and what it starts with. `food` caps are for packs without `folk`.
 - `places` on a unit says how many may hold that job for each such building.

@@ -256,6 +256,10 @@ namespace StaticVoid
         /// climbing and wallrunning: true with nothing drawn, or with no item stance at all.
         public bool HandsFree => !TryStance(state.Identity, out var mine) || mine.handsFree;
 
+        /// Whether a melee press would be a punch, in a game with fists: free
+        /// hands that hold on to nothing, neither a ledge nor a climb nor a ridable.
+        public bool FistsReady => HandsFree && !TryRiding(out _, out _) && !(TryLocalMotion(out var at) && StaticVoidWalk.Clinging(at.grip));
+
         /// Whether this player has a blocking item raised.
         public bool Blocking => TryStance(state.Identity, out var mine) && mine.blocking;
 

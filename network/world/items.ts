@@ -49,6 +49,9 @@ export type ItemDef = {
   // can begin. Put a weapon's weight in its wind-up and recovery, not its cut.
   // Without it the game's sweep timing applies (sweep.ts).
   swing?: SwingTiming;
+  // How far a melee weapon's swing reaches, in cells from whoever swings it
+  // (0.5 to 8). Without it the game's sweep reach applies (sweep.ts).
+  reach?: number;
   // How good it is to whoever could use it, for an AI choosing gear (a camp's
   // scavengers, camps.ts): it takes an item only for one worth strictly less,
   // so equal gear is never swapped. Without it (or 0) no AI wants the item.
@@ -173,6 +176,10 @@ export function freePack(carried: readonly Held[], backpack: number): string | u
 
 // What a player holds in the active kit's hands, and how.
 export type Stance = {activeKit: number, drawn: boolean, gripMask: number};
+// A weapon a hand would swing, with its own numbers.
+export type Strike = {off: boolean, equipment: string, pierce: number, cleave: number, impact: number, swing?: SwingTiming, reach?: number};
+const strike = (def: ItemDef, equipment: string, off: boolean): Strike =>
+  ({off, equipment, pierce: def.pierce ?? 0, cleave: def.cleave ?? 0, impact: def.impact ?? 0, swing: def.swing, reach: def.reach});
 export function hands(defs: Defs, carried: readonly Held[], stance: Stance) {
   const at = (hand: 'mainHand' | 'offHand') => carried.find(i => i.slot === kitSlot(stance.activeKit, hand));
   const main = at('mainHand'), off = at('offHand');
@@ -181,15 +188,21 @@ export function hands(defs: Defs, carried: readonly Held[], stance: Stance) {
   const twoHanded = mainDef?.hand === 'two' ||
     (mainDef?.hand === 'versatile' && !off && (stance.gripMask >> stance.activeKit & 1) === 1);
   const empty = !main && !off;
+  const offDef = off ? defs[off.def] : undefined;
+  const equipment = stance.drawn && mainDef
+    ? (twoHanded && mainDef.twoHandedEquipment ? mainDef.twoHandedEquipment : mainDef.equipment)
+    : undefined;
   return {
     main, off, twoHanded,
     // Holstered weapons stay equipped but leave both hands free for ledges,
     // mantling, climbing and wallrunning. An empty kit leaves them free too.
     handsFree: !stance.drawn || empty,
     // The name primaryAction sees: only a drawn main-hand weapon counts.
-    equipment: stance.drawn && mainDef
-      ? (twoHanded && mainDef.twoHandedEquipment ? mainDef.twoHandedEquipment : mainDef.equipment)
-      : undefined,
+    equipment,
+    // What each hand would swing, the main hand's first: two of them take turns
+    // (index.ts attackHand). A shield, or anything else only the off hand holds, is none.
+    strikes: [...mainDef && equipment ? [strike(mainDef, equipment, false)] : [],
+      ...stance.drawn && offDef?.equipment && offDef.hand !== 'off' ? [strike(offDef, offDef.equipment, true)] : []],
     // The drawn main-hand weapon's stats, 0 when nothing is drawn.
     pierce: stance.drawn && mainDef ? mainDef.pierce ?? 0 : 0,
     cleave: stance.drawn && mainDef ? mainDef.cleave ?? 0 : 0,
@@ -228,25 +241,44 @@ export function checkDefs(defs: Defs, armour: readonly string[], backpack: numbe
     if (def.hand && !['one', 'versatile', 'two', 'off'].includes(def.hand)) throw Error(id + ' has unknown hand ' + def.hand);
     if (def.dual && def.hand !== 'one' && def.hand !== 'versatile') throw Error(id + ': only one-handed weapons are dual');
     if (def.block !== undefined && (typeof def.block !== 'boolean' || (def.block && !def.hand))) throw Error(id + ': block needs an item that is held');
-    for (const stat of ['pierce', 'cleave', 'impact'] as const) {
-      const v = def[stat];
-      if (v !== undefined && (!Number.isInteger(v) || v < 0 || v > 16)) throw Error(id + ': ' + stat + ' must be a whole number 0 to 16');
-    }
+    checkStats(id, def);
     if (def.worth !== undefined && (!Number.isInteger(def.worth) || def.worth < 0 || def.worth > 1000))
       throw Error(id + ': worth must be a whole number 0 to 1000');
     if (def.swing !== undefined) checkSwing(id, def);
   }
-  // Clients look a swing's timing up by the name it swings under, so every
-  // weapon swinging under one name has the same timing.
+  // A swing's timing and reach are looked up by the name it swings under, so
+  // every weapon swinging under one name has the same.
   const timed = new Map<string, string>();
-  const timing = (def: ItemDef) => def.swing ? [def.swing.windupMicros, def.swing.activeMicros, def.swing.recoveryMicros].join('/') : '';
+  const timing = (def: ItemDef) => (def.swing ? [def.swing.windupMicros, def.swing.activeMicros, def.swing.recoveryMicros].join('/') : '') + ' ' + (def.reach ?? '');
   for (const [id, def] of Object.entries(defs)) if (def.hand && def.hand !== 'off')
     for (const name of [def.equipment, def.twoHandedEquipment]) {
       if (!name) continue;
       const before = timed.get(name);
-      if (before !== undefined && before !== timing(def)) throw Error(id + ': every weapon swinging as ' + name + ' needs the same swing timing');
+      if (before !== undefined && before !== timing(def)) throw Error(id + ': every weapon swinging as ' + name + ' needs the same swing timing and reach');
       timed.set(name, timing(def));
     }
+}
+
+// Whoever has nothing in their hands swings those: a weapon that is no item.
+export type Fists = Pick<ItemDef, 'pierce' | 'cleave' | 'impact' | 'reach'> & {equipment: string, swing: SwingTiming};
+export function checkFists(fists: Fists, defs: Defs): Fists {
+  const def: ItemDef = {...fists, hand: 'one'};
+  if (typeof fists.equipment !== 'string' || !fists.equipment) throw Error('fists need equipment, the name they swing under');
+  if (Object.values(defs).some(d => d.equipment === fists.equipment || d.twoHandedEquipment === fists.equipment))
+    throw Error('fists swing as ' + fists.equipment + ', which is an item');
+  checkStats('fists', def);
+  checkSwing('fists', def);
+  return fists;
+}
+
+function checkStats(id: string, def: ItemDef) {
+  for (const stat of ['pierce', 'cleave', 'impact'] as const) {
+    const v = def[stat];
+    if (v !== undefined && (!Number.isInteger(v) || v < 0 || v > 16)) throw Error(id + ': ' + stat + ' must be a whole number 0 to 16');
+  }
+  if (def.reach === undefined) return;
+  if (!def.hand || def.hand === 'off') throw Error(id + ': reach needs a weapon held in the main hand');
+  if (typeof def.reach !== 'number' || !(def.reach >= 0.5 && def.reach <= 8)) throw Error(id + ': reach must be 0.5 to 8 cells');
 }
 
 // A held weapon's swing timing: a wind-up of 0 to 2 s, a cut of 10 ms to 1 s
