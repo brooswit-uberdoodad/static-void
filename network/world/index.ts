@@ -11,7 +11,7 @@ import {callings, conjured as conjurable, size, maxPlayers, windowFor, reconcile
 import {farTiles, farKey, farReach, centreOf, viewCells, takeTurns} from './horizon';
 import {OUT} from './country';
 import {townsfolk, overlayOf, strokes, type Lost} from './townsfolk';
-import {asideFor, fenceOf, giveBack, piecesOf, shelve, stockOf} from './holdings';
+import {asideFor, fenceOf, giveBack, piecesOf, shelve} from './holdings';
 import {DEAL, offers, takeUp} from './stalls';
 import {SECTION, unpackBlocks} from './masonry';
 import {angerFor, atWar, saddled} from './towns';
@@ -28,7 +28,7 @@ import {steer, type Ground as Footing} from './nav';
 import {handling, moved, type Defs, type Held, type SwingTiming, type Fists, checkDefs, checkFists, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade, priced} from './items';
 import {checkStacks, exchange, merges, roomFor as roomInPack, stackDefs, type Carried, type Change} from './stacks';
 import {type Price, type Resource} from './ledger';
-import {isPrivate} from './items';
+import {isKept, isPrivate, keepPack} from './items';
 import {lyingLooks, microsOf, checkUsables, withUsables, chargingOf} from './usables';
 import {uses, fogsIn, fogged, type Answer, type Snare} from './uses';
 import {DAZED, FARSIGHTED, SWEEPING} from './effects';
@@ -1176,12 +1176,18 @@ function bettered(ctx:Context, key:string, set:Gear):{set:Gear, off:string[]} {
   }
   return {set:on, off};
 }
-// What a town put by for one of its people (holdings.ts) goes on them. What they wore goes back into its stores, or is gone if nobody
-// made it; stays: the slots they keep what they have in, unless something new goes there. What is in their pack is theirs.
-function outfit(ctx:Context, key:string, roomId:string, town:string, set:Gear, shelf:(item:string) => string, stays:(slot:string) => boolean = () => false) {
-  for (const it of carried(ctx, npcKey(key))) if (!it.slot.startsWith('pack:') && (set[it.slot] || !stays(it.slot))) {
-    if (ctx.db.issued.id.find(it.id)) unmake(ctx, it.id); else shelve(ctx, it.id, stockOf(town), shelf(it.def));
-  }
+// One of an NPC's own pieces off it and into its pack (items.ts keepPack): the same piece, still its own, and what was only handed to it
+// (`issued`) no more its to sell than before. With no room there it lies at its feet, or, only handed to it, is gone: nobody finds it and sells it.
+function stow(ctx:Context, key:string, roomId:string, id:bigint) {
+  const to = keepPack(carried(ctx, npcKey(key)), backpack);
+  if (to) putItem(ctx, {...ctx.db.item.id.find(id)!, slot:to, scope:scopeFor(npcKey(key), to, roomId)});
+  else if (ctx.db.issued.id.find(id)) unmake(ctx, id);
+  else lay(ctx, id, roomId, spot(characterOf(ctx, npcKey(key))!));
+}
+// What a town put by for one of its people (holdings.ts) goes on them. What they wore stays theirs, in their pack: the town gets none of
+// it back. stays: the slots they keep what they have on in, unless something new goes there.
+function outfit(ctx:Context, key:string, roomId:string, town:string, set:Gear, stays:(slot:string) => boolean = () => false) {
+  for (const it of carried(ctx, npcKey(key))) if (!isPrivate(it.slot) && (set[it.slot] || !stays(it.slot))) stow(ctx, key, roomId, it.id);
   const by = piecesOf(ctx, asideFor(key));
   for (const [slot, def] of Object.entries(set)) {
     const i = by.findIndex(p => p.def === def);
@@ -1217,7 +1223,8 @@ function spill(ctx:Context, c:Actor) {
   for (const [i, it] of mine.entries()) {
     // Camps send people out for as long as somebody is there: what they were
     // given to use up, or to be saved by, is not to be had by felling them.
-    if (catalog.has(it.def) && ctx.db.issued.id.find(it.id)) { unmake(ctx, it.id); continue; }
+    // Nor is what somebody was handed once and has since put away for something better.
+    if ((catalog.has(it.def) || isKept(it.slot)) && ctx.db.issued.id.find(it.id)) { unmake(ctx, it.id); continue; }
     // Side by side, so each can be seen and reached for; never into a wall.
     const turn = 2*Math.PI*i/mine.length, r = mine.length > 1 ? 0.4 : 0;
     const to = {x:at.x + r*Math.cos(turn), z:at.z + r*Math.sin(turn)};

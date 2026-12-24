@@ -202,6 +202,15 @@ export function freePack(carried: readonly Held[], backpack: number): string | u
   for (let n = 0; n < backpack; n++) if (!used.has(packSlot(n))) return packSlot(n);
 }
 
+// Where an NPC keeps gear of its own that it has no use for now: the last free backpack place, but none of the first few. Those are for
+// what it finds and carries to its town (errands.ts). undefined when there is no such place left.
+export const FINDS = 3;
+export const isKept = (slot: string) => packIndex(slot) >= FINDS;
+export function keepPack(carried: readonly Held[], backpack: number): string | undefined {
+  const used = new Set(carried.map(i => i.slot));
+  for (let n = backpack - 1; n >= FINDS; n--) if (!used.has(packSlot(n))) return packSlot(n);
+}
+
 // What a player holds in the active kit's hands, and how.
 export type Stance = {activeKit: number, drawn: boolean, gripMask: number};
 // A weapon a hand would swing, with its own numbers.

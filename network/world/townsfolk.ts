@@ -139,8 +139,8 @@ export interface Hooks {
   /** Which of these pieces they are the better for, by slot: for a slot they have nothing in, or worth more than all that has to
    * go for it, the other hand's too. off: the slots that have to be empty for it. Never what they came with. */
   better(ctx: Context, key: string, set: Loadout): {set: Loadout, off: string[]};
-  /** What was put by for them goes on them, and what they wore into the town's stores, but for the slots they keep. */
-  outfit(ctx: Context, key: string, roomId: string, town: string, set: Loadout, shelf: (item: string) => string, stays?: (slot: string) => boolean): void;
+  /** What was put by for them goes on them, and what they wore into their own pack, but for the slots they keep. */
+  outfit(ctx: Context, key: string, roomId: string, town: string, set: Loadout, stays?: (slot: string) => boolean): void;
   dropNpc(ctx: Context, key: string): void;
   /** Gear on the ground round any of these places that would leave them better off, the best first, but for what others are after. */
   /** How many times as fast as on foot what they are up on goes; 1 on foot. */
@@ -1975,8 +1975,8 @@ export function townsfolk(h: Hooks) {
       if (unit.kit) {
         const set = dressed(ctx, unit, r.key) ?? {}, worn = wornBy(ctx, r.key);
         const whole = unit.kit.find(k => Object.entries(k).every(([slot, item]) => (set[slot] ?? worn[slot]) === item)) ?? unit.kit[0];
-        h.outfit(ctx, r.key, t.roomId, town.key, set, item => shelfFor(ctx, town, item, w.key), slot => !!whole[slot]);
-      } else if (further && unit.gear) h.outfit(ctx, r.key, t.roomId, town.key, {}, item => shelfFor(ctx, town, item, w.key));
+        h.outfit(ctx, r.key, t.roomId, town.key, set, slot => !!whole[slot]);
+      } else if (further && unit.gear) h.outfit(ctx, r.key, t.roomId, town.key, {});
       if (unit.gear && !unit.kit) h.issue(ctx, r.key, t.roomId, unit.gear[Math.min(unit.gear.length - 1, Math.floor(ctx.random() * unit.gear.length))]);
       t.folk[i] = release(ctx, f, {unit: unit.creature, shun: ''});
       if (further) {
@@ -2005,7 +2005,7 @@ export function townsfolk(h: Hooks) {
   const beenAt = (ctx: Context, key: string): string[] => ctx.db.career.key.find(key)?.been.split(',') ?? [];
   /** What somebody has on that the town made: a set for their next job is whole with that. What they were only sent out with is no such piece. */
   const wornBy = (ctx: Context, key: string): Loadout =>
-    Object.fromEntries(piecesOf(ctx, npcKey(key)).filter(i => !ctx.db.issued.id.find(i.id)).map(i => [i.slot, i.def]));
+    Object.fromEntries(piecesOf(ctx, npcKey(key)).filter(i => !i.slot.startsWith('pack:') && !ctx.db.issued.id.find(i.id)).map(i => [i.slot, i.def]));
   /** What they go to their new job with, besides what they have on: a set out of what is put by for them, as much of one as it may be
    * taken with, or nothing for a job that takes none. Undefined: they can't have it yet. */
   const dressed = (ctx: Context, unit: TownUnit, key: string): Loadout | undefined => {
@@ -2045,7 +2045,7 @@ export function townsfolk(h: Hooks) {
       if (!c?.body) continue;
       const own = ctx.db.station.key.find(f.key)?.work, b = c.body, by = here.worksAt(cellOf(b.x), cellOf(b.z));
       const w = by.flatMap(i => ctx.db.townWork.key.find(workKey(town.key, i)) ?? []).find(w => isHall(w) || w.key === own), fit = w && fitAt(ctx, town, f, w);
-      if (fit && setAside(ctx, f.key, fit.set, w.key, fit.from)) h.outfit(ctx, f.key, t.roomId, town.key, fit.set, item => shelfFor(ctx, town, item, w.key), slot => !fit.off.includes(slot));
+      if (fit && setAside(ctx, f.key, fit.set, w.key, fit.from)) h.outfit(ctx, f.key, t.roomId, town.key, fit.set, slot => !fit.off.includes(slot));
     }
   }
   /** Off to the building they have their job at, if there is something for them there. For those whose rounds would never take them in. */

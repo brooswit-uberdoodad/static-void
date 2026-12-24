@@ -1,11 +1,11 @@
 // Whoever holds a town goes further too (steps.ts), and it is held all the while:
 // militia with clubs become guards with swords, at the barracks, at the hall and at
 // an outpost, and a guard an escort where there is somebody to look after. The jobs
-// they leave are filled again from those without one, clubs and all.
+// they leave are filled again from those without one, once there is a club for them.
 //   room   No building ever has more people for a job than places for it, those on the way counted.
 //   held   Whoever holds the town does so before, on the way and after: going further never takes one off the walls.
 //   gear   As many clubs and swords as were made, whoever dies, is called off or lives on; what somebody
-//          wore is the next one's.
+//          wore stays theirs, and the next one needs one of their own.
 //   deals  One of those at the hall and one at each outpost who deal in what is left over, taken on like anybody.
 //   lost   Dead on the way, or the building gone: the set is back, and somebody else has it.
 //   again  Published with somebody on the way: they go on, for the one price and the one sword.
@@ -51,6 +51,8 @@ const workOf = key => db.townWork.key.find(key), first = name => w.works(T, name
 const places = (name, kind) => name === 'outpost' ? def.outposts.jobs[T + '-' + kind] : name === 'hall' && HOLDS.includes(kind) ? def.buildings.hall.jobs[T + '-' + kind] : def.towns.find(o => o.name === T).units.find(u => u.creature === T + '-' + kind).places
 const forged = {[CLUB]: 0, [SWORD]: 0}, ids = new Set(), HOLDS = ['militia', 'guard']
 const forge = (what, n = 1, at = 'barracks') => { for (let i = 0; i < n; i++) { ids.add(made(w.host, 'alpha', KEY, what, first(at).key)); forged[what]++ } }
+/** A club for every place for militia that nobody has, where it is: whoever goes further has theirs with them. */
+const clubs = () => { for (const name of ['barracks', 'hall']) { const at = first(name).key; forge(CLUB, 2 - [...db.station.iter()].filter(s => s.work === at && unitOf(s.unit) === 'militia').length - [...db.item.iter()].filter(i => i.owner.startsWith('stock:') && i.slot === at && i.def === CLUB).length, name) } }
 const holds = new Set(), reached = new Set()
 const look = () => {
   w.books()
@@ -75,12 +77,14 @@ forge(CLUB, 2); forge(CLUB, 2, 'hall')
 w.until('two at the barracks and two at the hall', 400, () => of('militia').length === 4, look)
 assert.equal(countOf(host, w.holdings.stockOf(KEY))[CLUB], undefined, 'every club in somebody’s hand')
 
-// ---- One goes further, and their club arms the next ----
+// ---- One goes further and keeps their club, and the next needs another ----
 forge(SWORD)
 w.until('a guard', 300, () => of('guard').length === 1, look)
 const one = of('guard')[0]
-assert.ok(![...db.item.iter()].some(i => i.owner === 'npc:' + one.key && i.def === CLUB), 'without the club')
-w.until('and another with it', 400, () => of('militia').length === 4 && of('guard').length === 1, look)
+assert.deepEqual([...db.item.iter()].filter(i => i.owner === 'npc:' + one.key).map(i => [i.def, i.slot]).sort(), [[CLUB, 'pack:7'], [SWORD, HAND]], 'with the club put away')
+w.run(60, look); assert.deepEqual([of('militia').length, going('militia').length], [3, 0], 'and nobody takes it from them')
+clubs()
+w.until('and another with a club of their own', 400, () => of('militia').length === 4 && of('guard').length === 1, look)
 
 // ---- Dead on the way ----
 forge(SWORD, 1, 'hall') // the barracks have their guard
@@ -98,7 +102,7 @@ w.until('the next sets out', 120, () => going('guard').length === 1, look)
 
 // ---- The building gone, with somebody on the way ----
 {
-  forge(CLUB)
+  clubs()
   w.until('militia again', 400, () => of('militia').length >= 3, look)
   const taken = db.station.key.find(of('guard')[0].key).work
   w.kill(of('guard')[0])

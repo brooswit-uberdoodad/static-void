@@ -2876,8 +2876,16 @@ they are: same key, same work, same name.
   keeps the workers it cannot do without, and somebody to hold it.
 - As they set out a place there, a whole set from that building's shelf and the price are
   put by for them. They have their old job until they are at the place and have learnt the
-  new one, then the old one is somebody else's to take. What they wore goes back on a shelf,
-  or is gone if it was only what they came with.
+  new one, then the old one is somebody else's to take.
+- All they had stays theirs. What the new job has no use for goes into their own pack, the
+  same `item` row with the same id: the last free place, `pack:23` first, and never the
+  first three, which are for what a custodian finds and brings to the town (`items.ts`
+  `keepPack`, `isKept`). With no place left it lies at their feet. The town gets none of it
+  back, so the next one needs a new one. What they were only handed keeps its `issued` mark
+  in there: no shelf, fence or shop takes it, and it is gone when they fall, or with no
+  place left. The rest they
+  leave where they fall, as all they have on. Better gear that comes later (`fitOut`) works
+  the same way.
 - A piece of the set they have on already, one the town made, needs no second one: they keep
   it, and only what they lack is put by. The set is whole all the same, or they don't go:
   the town picks from those there is a whole set for. `towns-worn.test.cjs` does that.
