@@ -13,8 +13,8 @@ import type {Context, Reading, Actor, HitBy, Scene} from './index';
 import {type Side, type Feud, relation, mayShoot, mayMend, maySupport, spot} from './character';
 import {type Vec, type Target, aimOf, inBurst} from './arrow';
 import {type Held, quickSlot, quickCount} from './items';
-import {CONDITIONS, BRITTLE, MARKED, KEEN, FORCEFUL, SLOWED, type Hands, reach, wholly, land, onBodies} from './effects';
-import {type Entry, type Usable, type Artifact, type Part, type Test, type Who, WORN_MICROS, isArtifact, motionOf, lookOf, flies, everyPart, zoneOf,
+import {CONDITIONS, BRITTLE, MARKED, KEEN, FORCEFUL, SLOWED, type Hands, reach, wholly, land, within, onBodies} from './effects';
+import {type Entry, type Usable, type Artifact, type Part, type Test, type Who, WORN_MICROS, isArtifact, motionOf, lookOf, flies, everyPart, roundOf, zoneOf,
   wornOrder, chargingOf, chargesLeft, spent, microsOf} from './usables';
 
 type World = Scene['world'];
@@ -205,15 +205,13 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
       : p.do === 'mend' ? mended(ctx, c, p.n!) !== undefined
       : p.do === 'has' ? !rests(ctx, c.key, p.is!)
       : p.do === 'cleanse' || p.do === 'strip' ? ails(ctx, c.key, p.do === 'cleanse')
-      : p.do === 'burst' ? near(ctx, by, c.roomId, world, middle(world, c), p.radius!, p.who ?? who).some(key => {
-        const b = h.characterOf(ctx, key); return !!b && able(ctx, by, world, p.then!, b, undefined, p.who ?? who); })
-      : p.do === 'other' ? !!other?.health && able(ctx, by, world, p.then!, other)
-      : p.do === 'when' ? holds(ctx, c, p.if!) && able(ctx, by, world, p.then!, c, other)
+      : p.do === 'burst' ? near(ctx, by, c.roomId, world, middle(world, c), p.radius!, within(p, who)).some(key => {
+        const b = h.characterOf(ctx, key); return !!b && able(ctx, by, world, p.then!, b, undefined, within(p, who)); })
+      : p.do === 'other' ? !!other?.health && able(ctx, by, world, p.then!, other, undefined, within(p, who))
+      : p.do === 'when' ? holds(ctx, c, p.if!) && able(ctx, by, world, p.then!, c, other, within(p, who))
       : p.do === 'veil' ? !ctx.db.veil.key.find(c.key)
       : p.do === 'zone' || p.do === 'halo' || p.do === 'reveal' || p.do === 'breach' || p.do === 'revive');
   }
-  // Whom what an entry does round a place is for, where it doesn't say.
-  const roundOf = (e:Entry):Who => isArtifact(e) || (e.form.who ?? 'self') === 'self' ? 'foes' : e.form.who!;
   // Whether somebody who is unseen gives themselves away with it.
   const strikes = (e:Usable) => e.form.who === 'foes' || e.form.who === 'all' || everyPart(e.does).some(p => p.do === 'harm' || p.do === 'push' || p.do === 'breach');
 
@@ -275,7 +273,7 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     } else if (at) lays(ctx, side, c.roomId, e, at);
     else {
       const on = handsFor(ctx, side, c.roomId, world, e.id), from = middle(world, c), who = f.who ?? (f.kind === 'self' ? 'self' : 'foes');
-      for (const b of f.kind === 'self' ? [key] : near(ctx, side, c.roomId, world, from, f.radius!, who)) reach(on, does, b, from);
+      for (const b of f.kind === 'self' ? [key] : near(ctx, side, c.roomId, world, from, f.radius!, who)) reach(on, does, b, from, roundOf(e));
       land(on, does, from, roundOf(e));
     }
     return true;
@@ -304,15 +302,15 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     const targets = [...h.charactersIn(ctx, roomId)].filter(c => c.health > 0 && (kind === 'foes' ? mayShoot(by, c, feud)
       : mayMend(by, c, feud) && (!direct || able(ctx, by, world, does, c, undefined, 'friends')))).map(c => h.targetOf(world, c));
     return {targets,
-      meets(key:string, from:Vec) { met.add(nameOf(key)); if (direct) reach(on, does, key, from); },
+      meets(key:string, from:Vec) { met.add(nameOf(key)); if (direct) reach(on, does, key, from, kind); },
       ends(p:Vec) { land(on, does, p, kind, key => direct && met.has(nameOf(key))); }};
   }
 
   /** A zone one of these left (index.ts leftKind) does what it does once more. Nobody is thrown off what they are doing by it. */
   function pulse(ctx:Context, id:bigint, roomId:string, by:Side, world:World, at:Vec) {
-    const row = ctx.db.spark.id.find(id), e = row && entries.get(row.def), zone = e && zoneOf(e);
-    if (!e || !zone) return;
-    const who = zone.who ?? (e.does!.includes(zone) ? roundOf(e) : 'foes'), on = handsFor(ctx, by, roomId, world, e.id, isArtifact(e), true);
+    const row = ctx.db.spark.id.find(id), e = row && entries.get(row.def), left = e && zoneOf(e);
+    if (!e || !left) return;
+    const {zone, who} = left, on = handsFor(ctx, by, roomId, world, e.id, isArtifact(e), true);
     for (const b of near(ctx, by, roomId, world, at, zone.radius!, who)) wholly(on, zone.then!, b, at, who);
   }
 
@@ -361,7 +359,7 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     }
     ctx.db.trap.id.delete(row.id);
     const does = handsFor(ctx, by, roomId, world, e.id), direct = onBodies(e.does);
-    if (direct) for (const b of on) reach(does, e.does, b, at);
+    if (direct) for (const b of on) reach(does, e.does, b, at, who);
     land(does, e.does, at, who, b => direct && on.includes(b));
   }
 
@@ -457,8 +455,8 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
       spend(ctx, h.carrierOf(me), it.id, e);
       show(ctx, me, it.id, '', e, 'trigger');
       const hands = handsFor(ctx, side, me.roomId, world, e.id, true), at = middle(world, me);
-      reach(hands, e.does!, me.key, at, them?.key);
-      land(hands, e.does!, at, 'foes');
+      reach(hands, e.does!, me.key, at, roundOf(e), them?.key);
+      land(hands, e.does!, at, roundOf(e));
     }
   }
   /** A hit that would have it go down: whether something it wears has it up again instead. */
@@ -474,8 +472,8 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     show(ctx, c, first.it.id, '', first.e, 'trigger');
     if (up.down) h.down(ctx, h.characterOf(ctx, c.key)!, by, now + microsOf(up.down));
     const world = h.worldOf(ctx, c.roomId), hands = handsFor(ctx, {key:c.key, faction:c.faction, sparing:c.sparing}, c.roomId, world, first.e.id, true), at = middle(world, c);
-    reach(hands, first.e.does!, c.key, at);
-    land(hands, first.e.does!, at, 'foes');
+    reach(hands, first.e.does!, c.key, at, roundOf(first.e));
+    land(hands, first.e.does!, at, roundOf(first.e));
     return true;
   }
   /** It was hurt by somebody and is still up. */

@@ -9,7 +9,7 @@
 // An entry is one FORM, how it reaches somebody, and a list of PARTS, what it then
 // does to them. missing(entry) says which of its words this engine can't do yet.
 import {type ItemDef, type Defs} from './items';
-import {CONDITIONS} from './effects';
+import {CONDITIONS, within} from './effects';
 
 export type Who = 'foes' | 'friends' | 'self' | 'all';
 export type Form = {
@@ -45,6 +45,7 @@ export type Part = {
   // within `radius`, for `seconds`. breach: n blows to the blocks of a building
   // within `radius`. when: `then`, if that is so of them (Test); ends: that
   // condition is used up by it. look: what kind of shot is drawn for what lies there.
+  // Whom a burst, a zone or a when doesn't name (who), it has from what it is inside of (effects.ts within).
   do:string, n?:number, radius?:number, who?:Who, is?:string, seconds?:number, down?:number, then?:Part[],
   every?:number, takes?:number, if?:Test, ends?:boolean, look?:string,
 };
@@ -125,6 +126,10 @@ function checkTest(fail:(why:string)=>never, test:unknown) {
     fail('if must be one of ' + [...tests].join(', ') + ', a condition, or {healthAtMost:n}');
 }
 
+const naming = new Set(['burst', 'zone', 'when']);
+/** Whom what an entry does round a place is for, where nothing says. */
+export const roundOf = (e:Entry):Who => isArtifact(e) || (e.form.who ?? 'self') === 'self' ? 'foes' : e.form.who!;
+
 // round: inside a burst or a zone, where nothing more is laid down.
 function checkParts(fail:(why:string)=>never, list:unknown, artifact:boolean, falling:boolean, who:Who, depth = 1, round = false) {
   if (!Array.isArray(list) || !list.length || list.length > 8) fail('does must list 1 to 8 parts');
@@ -144,7 +149,8 @@ function checkParts(fail:(why:string)=>never, list:unknown, artifact:boolean, fa
     if (p.do === 'reveal' && !(least(p.radius, 0.5, 16) && least(p.seconds, 1, 60))) fail('a reveal needs radius 0.5 to 16 and seconds 1 to 60');
     if (p.do === 'breach' && !(whole(p.n, 1, 6) && least(p.radius, 0.5, 2))) fail('a breach needs n 1 to 6 and radius 0.5 to 2');
     if (lying.has(p.do) && round) fail(p.do + ' can\'t be inside a burst or a zone');
-    if ((p.do === 'burst' || p.do === 'zone') && p.who !== undefined && !whos.includes(p.who)) fail(p.do + '.who must be one of ' + whos.join(', '));
+    if (p.who !== undefined && !naming.has(p.do)) fail('who goes with ' + [...naming].join(', ') + ', not with ' + p.do);
+    if (p.who !== undefined && !whos.includes(p.who)) fail(p.do + '.who must be one of ' + whos.join(', '));
     if (p.look !== undefined && !(p.do in lyingLooks && /^[a-z][a-z0-9_-]{0,31}$/.test(p.look))) fail('invalid look in ' + p.do);
     if (p.do === 'when') {
       checkTest(fail, p.if);
@@ -153,14 +159,23 @@ function checkParts(fail:(why:string)=>never, list:unknown, artifact:boolean, fa
     if (p.do === 'revive' && (!falling || depth > 1 || !whole(p.n, 1, 3) || !least(p.down, 0, 5)))
       fail('revive goes with on falling, n 1 to 3 and down 0 to 5');
     if (p.do === 'other' && !artifact) fail('other is for artifacts');
-    if (inner.has(p.do)) checkParts(fail, p.then, artifact, falling, p.do === 'other' ? 'foes' : p.who ?? who, depth + 1, round || p.do === 'burst' || p.do === 'zone');
+    if (inner.has(p.do)) checkParts(fail, p.then, artifact, falling, within(p, who), depth + 1, round || p.do === 'burst' || p.do === 'zone');
     else if (p.then !== undefined) fail(p.do + ' has nothing inside it');
   }
 }
 /** Every part of a list, whatever it is inside of. */
 export const everyPart = (list:readonly Part[]):Part[] => list.flatMap(p => [p, ...everyPart(p.then ?? [])]);
-/** The one zone an entry leaves, if any. */
-export const zoneOf = (e:Entry):Part | undefined => everyPart(e.does ?? []).find(p => p.do === 'zone');
+/** The one zone an entry leaves, if any, and whom it is for. */
+export function zoneOf(e:Entry):{zone:Part, who:Who} | undefined {
+  const find = (list:readonly Part[], who:Who):{zone:Part, who:Who} | undefined => {
+    for (const p of list) {
+      const found = p.do === 'zone' ? {zone:p, who:within(p, who)} : find(p.then ?? [], within(p, who));
+      if (found) return found;
+    }
+    return undefined;
+  };
+  return find(e.does ?? [], roundOf(e));
+}
 
 const lasting = (is:string) => { const c = CONDITIONS[is]; return !!c && !c.bad && !c.left && !c.steady && !c.rests; };
 
@@ -216,7 +231,7 @@ export function checkUsables(list:unknown, armour:readonly string[]):Map<string,
       if (f.keeps && !e.does.every(p => p.do === 'has')) fail('a trap that keeps gives conditions only');
       if (f.kind === 'trap' && Array.isArray(e.does) && everyPart(e.does).some(p => p.do === 'breach')) fail('a trap does nothing to a building');
     }
-    checkParts(fail, e.does, isArtifact(e), isArtifact(e) && e.on === 'falling', isArtifact(e) ? 'self' : e.form.who ?? 'foes');
+    checkParts(fail, e.does, isArtifact(e), isArtifact(e) && e.on === 'falling', roundOf(e));
     if (everyPart(e.does!).filter(p => p.do === 'zone').length > 1) fail('leaves one zone at most');
     out.set(e.id, e);
   }

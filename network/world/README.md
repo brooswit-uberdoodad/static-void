@@ -1016,6 +1016,10 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   war, a grudge or a town's anger makes one). A foe gets nothing of it, nor does an NPC that is no
   ally. Nothing for `friends` may hurt (`harm`, `push`, `burning` and `poisoned` are refused there).
   An NPC still picks only allies to help.
+* **Whom an inner part is for.** A `burst`, a `zone` or a `when` may name them (`who`). One that doesn't is for whom the
+  part round it is for, all the way out to the form (`within` in `effects.ts`), and that is what the rule on friends
+  goes by too. A potion's or an artifact's own area is for foes, and so is what an artifact does round the `other` one,
+  unless it says. A halo is always for friends.
 * **A free off hand** (`hands` in `items.ts`, `offhandFree`), as the character stands: a two-handed
   weapon that is put away leaves it free, the same one drawn doesn't, nor does anything in the off
   hand of a drawn kit. Artifacts don't need one. A refusal costs nothing.

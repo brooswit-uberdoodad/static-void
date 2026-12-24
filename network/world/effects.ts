@@ -53,7 +53,7 @@ export interface Hands<B> {
   /** That condition of it is used up. */
   uses(b:B, is:string):void;
   /** A zone, a halo or a reveal, on the floor under there. */
-  lay(part:Part, at:Vec, who:Who):void;
+  lay(part:Part, at:Vec):void;
   /** n blows to every block of a building within radius of there, as a siege shot's. */
   breach(at:Vec, n:number, radius:number):void;
   /** Everybody that it reaches (who) within radius of there with no wall between. */
@@ -66,10 +66,16 @@ const lies = (p:Part) => p.do === 'zone' || p.do === 'halo' || p.do === 'reveal'
 export const placed = (p:Part) => p.do === 'burst' || p.do === 'breach' || lies(p);
 export const onBodies = (does:readonly Part[]) => does.some(p => !placed(p));
 
+/** Whom a part, and what is inside of it, is for: whom it names, or else whom what it is
+ * inside of is for. The other one in an artifact's event has foes round them, whoever it
+ * is. What a game may have (usables.ts) and what is done go by this one rule. */
+export const within = (p:Part, who:Who):Who => p.do === 'other' ? 'foes' : p.who ?? who;
+
 /** Everything a list does to one body, in order. from: where it came from, which is
- * the way a hit throws. other: the other one in an artifact's event. A push goes with
+ * the way a hit throws. who: whom what is inside of it is for (within).
+ * other: the other one in an artifact's event. A push goes with
  * the harm in the same list, as one hit, or is one of its own. */
-export function reach<B>(hands:Hands<B>, does:readonly Part[], b:B, from:Vec, other?:B) {
+export function reach<B>(hands:Hands<B>, does:readonly Part[], b:B, from:Vec, who:Who, other?:B) {
   const impact = does.reduce((n, p) => n + (p.do === 'push' ? p.n! : 0), 0);
   let pushed = false;
   for (const p of does) {
@@ -81,16 +87,16 @@ export function reach<B>(hands:Hands<B>, does:readonly Part[], b:B, from:Vec, ot
     else if (p.do === 'has') hands.put(b, p.is!, p.seconds!);
     else if (p.do === 'cleanse' || p.do === 'strip') hands.end(b, p.do === 'cleanse');
     else if (p.do === 'veil') hands.veil(b, p);
-    else if (p.do === 'other' && other !== undefined) wholly(hands, p.then!, other, hands.where(b) ?? from, 'foes');
+    else if (p.do === 'other' && other !== undefined) wholly(hands, p.then!, other, hands.where(b) ?? from, within(p, who));
     else if (p.do === 'when' && hands.is(b, p.if!)) {
       if (p.ends) hands.uses(b, p.if as string);
-      wholly(hands, p.then!, b, from, 'foes', other);
+      wholly(hands, p.then!, b, from, within(p, who), other);
     }
   }
 }
 /** Everything a list does to one body, and then round where it is. */
 export function wholly<B>(hands:Hands<B>, does:readonly Part[], b:B, from:Vec, who:Who, other?:B) {
-  reach(hands, does, b, from, other);
+  reach(hands, does, b, from, who, other);
   const there = does.some(placed) ? hands.where(b) : undefined;
   if (there) land(hands, does, there, who);
 }
@@ -99,7 +105,7 @@ export function wholly<B>(hands:Hands<B>, does:readonly Part[], b:B, from:Vec, w
  * has done something to already, and leaves out of what it does round there. Walls
  * come last: people had their shelter until then. */
 export function land<B>(hands:Hands<B>, does:readonly Part[], at:Vec, who:Who, met:(b:B)=>boolean = () => false) {
-  for (const p of does) if (p.do === 'burst') { for (const b of hands.near(at, p.radius!, p.who ?? who)) if (!met(b)) wholly(hands, p.then!, b, at, p.who ?? who); }
-    else if (lies(p)) hands.lay(p, at, p.who ?? who);
+  for (const p of does) if (p.do === 'burst') { for (const b of hands.near(at, p.radius!, within(p, who))) if (!met(b)) wholly(hands, p.then!, b, at, within(p, who)); }
+    else if (lies(p)) hands.lay(p, at);
   for (const p of does) if (p.do === 'breach') hands.breach(at, p.n!, p.radius!);
 }
