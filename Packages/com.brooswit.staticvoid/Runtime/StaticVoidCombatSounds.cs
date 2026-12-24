@@ -98,7 +98,7 @@ namespace StaticVoid
             if (e.kind == CombatEvent.Swing)
             {
                 Vector3 chest;
-                bool seen = ChestOf(e.by, out chest);
+                bool seen = ChestOf(session, e.by, out chest);
                 queue.Released(e, seen, chest.x, chest.z, Time.time);
                 if (seen) Play(e, chest);
                 return;
@@ -116,8 +116,8 @@ namespace StaticVoid
             while (queue.Next(Time.time, out e)) Play(e, new Vector3((float)e.x, (float)e.y, (float)e.z));
         }
 
-        // Where a character's chest is drawn.
-        bool ChestOf(string who, out Vector3 at)
+        // Where a character's chest is drawn (StaticVoidUseSounds too).
+        internal static bool ChestOf(StaticVoidRoomSession session, string who, out Vector3 at)
         {
             at = Vector3.zero;
             if (who == CombatEvents.Player(session.Identity))
@@ -129,13 +129,13 @@ namespace StaticVoid
             }
             var c = who == "creature" ? StaticVoidCharacters.Find(StaticVoidCharacters.Creature, session.RoomId)
                 : who.StartsWith("npc:") ? StaticVoidCharacters.Find(StaticVoidCharacters.Npc, who.Substring(4))
-                : PlayerNamed(who);
+                : PlayerNamed(session, who);
             if (c == null) return false;
             at = c.transform.position + Vector3.up * Chest;
             return true;
         }
 
-        VoxelCharacter PlayerNamed(string who)
+        static VoxelCharacter PlayerNamed(StaticVoidRoomSession session, string who)
         {
             foreach (var p in session.Players ?? System.Array.Empty<StaticVoidPlayerState>())
                 if (CombatEvents.Player(p.identity) == who) return StaticVoidCharacters.Find(StaticVoidCharacters.Player, p.identity);

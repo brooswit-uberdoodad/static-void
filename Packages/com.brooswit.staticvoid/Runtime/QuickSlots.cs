@@ -203,6 +203,9 @@ namespace StaticVoid
     {
         /// What sort of thing it is ("potion"), and one sentence of what it does.
         public string kind = "", text = "";
+        /// The sound it shares with others like it (UseSoundTable), "" for its
+        /// kind's.
+        public string cue = "";
         /// How many charges it holds, and seconds for each to come back.
         public int charges;
         public float every;
