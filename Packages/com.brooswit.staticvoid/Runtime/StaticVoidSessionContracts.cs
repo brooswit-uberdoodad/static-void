@@ -345,8 +345,8 @@ namespace StaticVoid
 
     /// A trap lying in the room, as far as this player is told: their own and
     /// their side's, a foe's only from close by. def is the item it came from,
-    /// who laid it (as in StaticVoidCondition); x and z are cells, y the height
-    /// above the ground there; arms is the server's time, in microseconds, from
+    /// who laid it (as in StaticVoidCondition); x, y and z are where its layer's
+    /// feet were, in world cells (y an absolute height, as a shot's); arms is the server's time, in microseconds, from
     /// which it goes off.
     [Serializable]
     public struct StaticVoidTrap

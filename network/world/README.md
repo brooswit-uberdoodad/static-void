@@ -898,6 +898,10 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   `StaticVoidUseSounds.Install(clips)` plays a game's clips for them: an item's own
   (`potion_ember.use`), else its cue's (`throw.use`, the item's `cue`), else its
   kind's, else nothing, once for each step seen here.
+  `StaticVoidTraps` lays each trap this player may know of as its item's art, flat on the ground and
+  small until the server's time reaches its `arms`. The quick bar lists this player's own conditions
+  over itself, bad ones first, each with its time left; a game's items JSON names them
+  (`"conditions": [{"id": "slowed", "name": "Slowed", "text": "walks at half speed", "bad": true}]`, `Conditions.cs`).
   `NODE_PATH="$STATIC_VOID_SDK_ROOT"
   node network/test-items-bridge.mjs OVERLAY` drives the emitted adapter through
   pick up, wield, draw, swap, drop, the other player's pick up and units on the ground and carried.
@@ -993,7 +997,7 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   a server without them costs a client nothing.
 * **In Unity** `StaticVoidRoomSession.SendUse(sequence, slot, itemId, aim)` asks, with the slot and item of
   `StaticVoidQuickBar.Pressed`, and `ChargesChanged`, `UseAnswered`, `UsesChanged`, `ConditionsChanged` and
-  `TrapsChanged` are those five views. The quick bar, `StaticVoidUseSounds` and the characters listen by themselves; a game only sends.
+  `TrapsChanged` are those five views. The quick bar, `StaticVoidTraps`, `StaticVoidUseSounds` and the characters listen by themselves; a game only sends.
 
 `node usables.test.cjs` plays it with two players and an NPC: every refusal, the swap during a cast,
 leaving and coming back, dropping and picking up, a republish, traps, and getting up once.
