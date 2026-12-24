@@ -25,7 +25,7 @@ import {skillsOf, UNSKILLED, type Skills} from './skills';
 import {CLEAR, type Other, Crowd, among, apart, landedOn, landing, open, other} from './bodies';
 import {gauge, type Course, type Leaper, type Reach as Leaps} from './leaps';
 import {steer, type Ground as Footing} from './nav';
-import {type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade} from './items';
+import {handling, moved, type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade} from './items';
 import {checkStacks, exchange, merges, roomFor as roomInPack, stackDefs, type Carried, type Change} from './stacks';
 import {type Price, type Resource} from './ledger';
 import {type Breaks, type Shot, type Target, type Vec, at as shotAt, checkBreaks, checkShot, aimOf, fly, flightTime, burstPoint, inBurst, settle, lob, space, terrain, eyeOf, feetOf as rowFeet, MUZZLE} from './arrow';
@@ -538,6 +538,24 @@ const attack = table({name:'attack', public:false}, {...attackFields(),
 const attackClock = table({name:'attack_clock', public:false}, {
   scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
 });
+// Gear changes: each character's latest one, so every client plays its sound
+// once. key, target and who are as an attack's; seq counts this character's.
+// kind: 'draw' (what is in hand was brought out), 'stow' (put away), 'swap'
+// (one for another), 'equip' or 'unequip' (an item put on or taken off, a
+// weapon in a kit among them) or 'move'. item is the one it is about, other
+// what it takes the place of, if anything; takes how long its hands are busy
+// with it, in microseconds. The rest is the server's: until is when they are
+// free (0 once they are), and hidden marks an item only its owner may see.
+// Never subscribed (view gear_in_my_room leaves those out).
+const gearFields = () => ({
+  key:t.string().primaryKey(), roomId:t.string(), target:t.string(), who:t.string(), seq:t.u32(),
+  kind:t.string(), item:t.string(), other:t.string(), takes:t.u64()
+});
+const gear = table({name:'gear', public:false}, {...gearFields(), until:t.u64(), hidden:t.bool()});
+// One clock per room while somebody's hands are busy.
+const gearClock = table({name:'gear_clock', public:false}, {
+  scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
+});
 // Hit reactions (impact.ts): each target's latest flinch, stagger or
 // knockdown. key is 'creature:ROOM', 'player:HEX' or 'npc:KEY'; who is the
 // room id, the player's identity in hex or the NPC's key, by the attacker's
@@ -789,7 +807,7 @@ const loading = table({name:'loading', public:false}, {key:t.string().primaryKey
 const playtestClock = table({name:'playtest_clock', public:false}, {
   scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
 });
-const db = schema({stack,dealing,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum});
+const db = schema({stack,dealing,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum,gear,gearClock});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.
@@ -852,9 +870,9 @@ function refreshStance(ctx:Context, identity:Player['identity'], roomId:string, 
   if (!itemsOn) return;
   const old = ctx.db.stance.identity.find(identity);
   const next = {...noStance, ...(old ?? {}), ...change};
-  const held = hands(defs, carried(ctx, hexOf(identity)), next);
+  const held = hands(defs, carried(ctx, hexOf(identity)), next), busy = handsBusy(ctx, playerKey(identity));
   const value = {identity, roomId, activeKit:next.activeKit, drawn:next.drawn, gripMask:next.gripMask,
-    twoHanded:held.twoHanded, handsFree:held.handsFree, blocking:next.blocking && held.canBlock};
+    twoHanded:held.twoHanded, handsFree:held.handsFree && !busy, blocking:next.blocking && held.canBlock && !busy};
   if (old) ctx.db.stance.identity.update(value); else ctx.db.stance.insert(value);
   bears(ctx, playerKey(identity));
 }
@@ -893,8 +911,53 @@ function ladenBy(ctx:Context, key:string):number | undefined {
   return row && isLoading(row, ctx.db.attack.key.find(key)) ? row.part : undefined;
 }
 
+// Whether a character is still putting something away or bringing it to hand.
+function handsBusy(ctx:Context, key:string):boolean {
+  return !!Number(ctx.db.gear.count()) && (ctx.db.gear.key.find(key)?.until ?? 0n) > ctx.timestamp.microsSinceUnixEpoch;
+}
+// What a character has in its hands, drawn: a player's active kit, an NPC's
+// first, nothing while an NPC has both hands to a ladder.
+function inHands(ctx:Context, c:Actor):Held[] {
+  if (!itemsOn || c.kind !== 'player' && c.kind !== 'npc') return [];
+  const stance = c.identity ? ctx.db.stance.identity.find(c.identity) ?? noStance : npcStance;
+  if (!stance.drawn || !c.identity && putAway(ctx, c)) return [];
+  const {main, off} = hands(defs, carried(ctx, carrierOf(c)), stance);
+  return [main, off].flatMap(i => i ?? []);
+}
+// Somebody of a town on a ladder has both hands to it (townsfolk.ts).
+const putAway = (ctx:Context, c:Actor) => towns && !!ctx.db.folk.key.find(whoOf(c.key))?.climbing;
+
+// A character's items or stance changed, whoever asked for it: everyone in the
+// room is told what it did (gear), and its hands are busy for as long as what it
+// put away and brought out takes. Until then it attacks with nothing, like in
+// a recovery (readyAt: the one gate every attack asks), its shield is down and
+// it has no hand for a ledge or a ladder. Changing again meanwhile never makes
+// it shorter. was: inHands before; did: the item it moved, if it moved one.
+function handled(ctx:Context, key:string, was:readonly Held[], did?:{kind:string, item:string, other:string, hidden:boolean}) {
+  const c = characterOf(ctx, key);
+  if (!c) return;
+  const {gone, come, takes} = handling(defs, was, inHands(ctx, c), i => ctx.db.item.id.find(i.id)?.owner !== carrierOf(c));
+  const [to, from] = [come[0]?.def ?? '', gone[0]?.def ?? ''];
+  const act = did ?? (to || from ? {kind:!from ? 'draw' : !to ? 'stow' : 'swap', item:to || from, other:to && from, hidden:false} : undefined);
+  if (!act) return;
+  const now = ctx.timestamp.microsSinceUnixEpoch, old = ctx.db.gear.key.find(key);
+  const until = [takes && now + takes, old?.until ?? 0n].reduce((a,b)=>a > b ? a : b);
+  const row = {key, roomId:c.roomId, target:c.kind, who:whoOf(key), seq:((old?.seq ?? 0) + 1)>>>0, ...act, takes, until};
+  if (old) ctx.db.gear.key.update(row); else ctx.db.gear.insert(row);
+  if (!takes) return;
+  dropAttack(ctx, key);
+  if (until > c.readyAt) delay(ctx, c, until);
+  if (c.identity) {
+    refreshStance(ctx, c.identity, c.roomId);
+    ctx.db.guard.identity.delete(c.identity);
+  }
+  if (!ctx.db.gearClock.roomId.find(c.roomId))
+    ctx.db.gearClock.insert({scheduledId:0n, scheduledAt:ScheduleAt.interval(TICK_MICROS), roomId:c.roomId});
+}
+
 // Whether a player's hands are free for ledges, mantling, climbing and
-// wallrunning: true unless a weapon kit with something in it is drawn. A player without a
+// wallrunning: true unless a weapon kit with something in it is drawn, or is
+// still being put away. A player without a
 // stance row (no items in this game) always has free hands.
 function handsFree(ctx:Context, identity:Player['identity']):boolean {
   return ctx.db.stance.identity.find(identity)?.handsFree ?? true;
@@ -1193,6 +1256,7 @@ function dropNpc(ctx:Context, key:string) {
   ctx.db.loading.key.delete(npcKey(key));
   saveMoves(ctx, npcKey(key), body.roomId, {});
   ctx.db.attack.key.delete(npcKey(key));
+  ctx.db.gear.key.delete(npcKey(key));
   if (Number(ctx.db.strike.count()) > 0) clearStrikes(ctx, npcKey(key));
 }
 
@@ -1376,7 +1440,7 @@ function clearPlaytest(ctx:Context) {
   clearShots(ctx, PLAYTEST);
   clearCamps(ctx, PLAYTEST);
   for (const i of [...ctx.db.item.iter()]) if (i.roomId===PLAYTEST) unmake(ctx, i.id);
-  for (const name of ['riding', 'aiming', 'loading', 'ridable', 'chunk', 'lastTile', 'entity', 'entityBody', 'entityClock', 'reaction', 'room', 'roomSeed', 'issued', 'stack', 'stance',
+  for (const name of ['riding', 'aiming', 'loading', 'gear', 'gearClock', 'ridable', 'chunk', 'lastTile', 'entity', 'entityBody', 'entityClock', 'reaction', 'room', 'roomSeed', 'issued', 'stack', 'stance',
     'npcBody', 'allegiance', 'campUnit', 'strike', 'attack', 'attackClock', 'hitState', 'hitForce', 'vista', 'farLand', 'farClock',
     'farNext', 'folk', 'route', 'watched', 'burden', 'hiring', 'station', 'minding', 'posted', 'playtestClock', 'sprint', 'wallrun', 'walljump', 'wallride', 'feather', 'rush', 'momentum', 'toppled',
     'dealing', 'craft', 'facility', 'career', 'townNeed'] as const) {
@@ -1536,6 +1600,8 @@ function depart(ctx:Context, p:Explorer) {
   if (Number(ctx.db.strike.count()) > 0) clearStrikes(ctx, hexOf(who));
   ctx.db.presence.identity.delete(who);
   if (Number(ctx.db.attack.count()) > 0) ctx.db.attack.key.delete(playerKey(who));
+  // Hands that are busy stay so until they are done, here or back in a room.
+  if (!handsBusy(ctx, playerKey(who))) ctx.db.gear.key.delete(playerKey(who));
   forgetHit(ctx, who);
   if (self) remember(ctx, self, p.readyAt, feet);
   if (itemsOn) {
@@ -2375,8 +2441,7 @@ function handOf(ctx:Context, c:Actor):Hand {
     return {weapon:held.swing ? held.equipment : undefined, shoots:held.equipment, pierce:held.pierce, cleave:held.cleave, impact:held.impact, swing:held.swing};
   }
   if (c.kind === 'npc') {
-    // Somebody of a town on a ladder has both hands to it (townsfolk.ts).
-    const key = whoOf(c.key), name = !(towns && ctx.db.folk.key.find(key)?.climbing) && ctx.db.npcBody.key.find(key)?.equipment || undefined;
+    const name = !putAway(ctx, c) && ctx.db.npcBody.key.find(whoOf(c.key))?.equipment || undefined;
     if (name?.startsWith(inHand)) {
       const held = wielding(name.slice(inHand.length));
       return {weapon:held.equipment, shoots:held.equipment, pierce:held.pierce, cleave:held.cleave, impact:held.impact, swing:held.swing};
@@ -2391,7 +2456,7 @@ function handOf(ctx:Context, c:Actor):Hand {
 const shotFrom = (c:Actor, hand:Hand) => hand.shoots === undefined ? undefined
   : checkShot(rules.projectile?.({x:c.x, z:c.z, equipment:hand.shoots}));
 const handsFreeOf = (ctx:Context, c:Actor) =>
-  c.identity ? handsFree(ctx, c.identity) : handOf(ctx, c).weapon === undefined;
+  c.identity ? handsFree(ctx, c.identity) : handOf(ctx, c).weapon === undefined && !handsBusy(ctx, c.key);
 // Whether it has something to swing: the game says what a weapon's swing does
 // (sweepHit), and what the counter does (counterDamage).
 const swings = (hand:Hand):hand is Hand & {weapon:string} => hand.weapon !== undefined && (!!hand.only || !!rules.sweepHit);
@@ -2745,6 +2810,9 @@ function trade(ctx:Context, c:Actor, ask:Extract<Intent, {act:'trade'}>, scene:S
     if (!slot) throw new Error('Half a trade');
     putItem(ctx, {...it, roomId:c.roomId, owner, slot, scope:scopeFor(owner, slot, c.roomId), x:0, z:0});
   }
+  // Everyone hears what changed hands once, as anything picked up or laid down.
+  const item = it?.def ?? ('resource' in done ? stackDefs(defs)[done.resource]?.def : undefined);
+  if (item) handled(ctx, c.key, inHands(ctx, c), {kind:'move', item, other:'', hidden:false});
 }
 
 // Take an item off the ground: into the backpack's first free place, or
@@ -2757,6 +2825,8 @@ function take(ctx:Context, c:Actor, id:bigint, to:string|undefined, scene:Scene)
   const owner = carrierOf(c), now = carried(ctx, owner);
   // Units go onto what there is of the same first. What is left of them is taken as anything else is, and stays where it lies if there is no place for it.
   const units = to === undefined && stacksOn ? ctx.db.stack.id.find(id) : undefined;
+  const added = () => handled(ctx, c.key, inHands(ctx, c), {kind:moved('', 'pack:0'), item:it.def, other:'', hidden:false});
+  let some = false;
   if (units) {
     let {amount} = units;
     for (const onto of packed(ctx, owner)) {
@@ -2764,15 +2834,16 @@ function take(ctx:Context, c:Actor, id:bigint, to:string|undefined, scene:Scene)
       if (n) ctx.db.stack.id.update({...ctx.db.stack.id.find(onto.id)!, amount:onto.amount + n});
       amount -= n;
     }
-    if (!amount) return unmake(ctx, id);
-    if (amount < units.amount) ctx.db.stack.id.update({...units, amount});
+    if (!amount) { unmake(ctx, id); return added(); }
+    some = amount < units.amount;
+    if (some) ctx.db.stack.id.update({...units, amount});
   }
   const slot = to ?? freePack(now, backpack);
   const out = to === undefined ? [] : makeRoom(defs, now, it.def, to, armour, backpack);
-  if (!slot || !out) return;
+  if (!slot || !out) { if (some) added(); return; }
   const after = [...now.filter(i=>!out.includes(i)), {id, def:it.def, slot}];
   if (to !== undefined && c.identity && takesHands(ctx, c.identity, after)) return;
-  const was = readied(ctx, c);
+  const was = readied(ctx, c), had = inHands(ctx, c), kind = moved('', slot);
   // Theirs before what it replaces is laid down: laying makes room on a full
   // ground by taking the oldest thing off it, and that could be this one.
   putItem(ctx, {...it, owner, slot, scope:scopeFor(owner, slot, c.roomId)});
@@ -2781,15 +2852,17 @@ function take(ctx:Context, c:Actor, id:bigint, to:string|undefined, scene:Scene)
   else if (mark) ctx.db.issued.id.update({...mark, at:0n});
   for (const o of out) lay(ctx, o.id, c.roomId, spot(c));
   rearmed(ctx, c, was);
+  handled(ctx, c.key, had, {kind, item:it.def, other:out[0]?.def ?? '', hidden:false});
 }
 
 // Put one of its items on the ground where it stands.
 function drop(ctx:Context, c:Actor, id:bigint) {
   const it = itemsOn ? ctx.db.item.id.find(id) : undefined;
   if (!it || it.owner !== carrierOf(c)) return;
-  const was = readied(ctx, c);
+  const was = readied(ctx, c), had = inHands(ctx, c);
   lay(ctx, id, c.roomId, spot(c));
   rearmed(ctx, c, was);
+  handled(ctx, c.key, had, {kind:moved(it.slot, ''), item:it.def, other:'', hidden:false});
 }
 
 // The melee weapon a wind-up shows and its arc, '' with none: an item change
@@ -3156,17 +3229,20 @@ export const moveItem = db.reducer({itemId:t.u64(), to:t.string()}, (ctx,{itemId
     if (n) {
       ctx.db.stack.id.update({...ctx.db.stack.id.find(its.id)!, amount:its.amount + n});
       if (n === mine.amount) unmake(ctx, itemId); else ctx.db.stack.id.update({...ctx.db.stack.id.find(itemId)!, amount:mine.amount - n});
-      return;
+      return handled(ctx, playerKey(actor.identity), inHands(ctx, playerCharacter(ctx, actor)), {kind:'move', item:mine.def, other:its.def, hidden:true});
     }
   }
   const after = now.map(i => ({...i, slot:plan.find(c => c.id===i.id)?.slot ?? i.slot}));
   if (takesHands(ctx, actor.identity, after)) return;
-  const me = playerCharacter(ctx, actor), was = readied(ctx, me);
+  const me = playerCharacter(ctx, actor), was = readied(ctx, me), had = inHands(ctx, me);
+  const it = now.find(i=>i.id===itemId)!, kind = moved(it.slot, to), other = now.find(i=>i.slot===to)?.def ?? '';
   for (const c of plan) {
     const it = ctx.db.item.id.find(c.id)!;
     putItem(ctx, {...it, slot:c.slot, scope:scopeFor(owner, c.slot, actor.roomId)});
   }
   rearmed(ctx, me, was);
+  // What is only in the backpack is nobody else's to know.
+  handled(ctx, me.key, had, {kind, item:it.def, other, hidden:it.slot.startsWith('pack:') && to.startsWith('pack:')});
 });
 
 // Sender-scoped: of how many units each item I am shown is, for those that are some of a resource: in my room, and in my backpack.
@@ -3222,8 +3298,10 @@ export const setKit = db.reducer({kit:t.u8()}, (ctx,{kit}) => {
   const actor = holder(ctx);
   if (!actor || !Number.isInteger(kit) || kit < 0 || kit >= kitCount) return;
   if (takesHands(ctx, actor.identity, carried(ctx, hexOf(actor.identity)), {activeKit:kit})) return;
+  const had = inHands(ctx, playerCharacter(ctx, actor));
   refreshStance(ctx, actor.identity, actor.roomId, {activeKit:kit});
   dropAttack(ctx, playerKey(actor.identity));
+  handled(ctx, playerKey(actor.identity), had);
 });
 
 // Draw or holster the active kit. Holstered items stay equipped.
@@ -3231,8 +3309,10 @@ export const setDrawn = db.reducer({drawn:t.bool()}, (ctx,{drawn}) => {
   const actor = holder(ctx);
   if (!actor) return;
   if (takesHands(ctx, actor.identity, carried(ctx, hexOf(actor.identity)), {drawn:!!drawn})) return;
+  const had = inHands(ctx, playerCharacter(ctx, actor));
   refreshStance(ctx, actor.identity, actor.roomId, {drawn:!!drawn});
   dropAttack(ctx, playerKey(actor.identity));
+  handled(ctx, playerKey(actor.identity), had);
 });
 
 // Switch the active kit's versatile weapon between one and two hands. Two
@@ -3252,6 +3332,36 @@ export const itemsInMyRoom = db.view({name:'items_in_my_room', public:true},
   t.array(t.row('ItemInMyRoom', {id:t.u64(), ...itemFields()})), ctx => {
     const self = ctx.db.player.identity.find(ctx.sender);
     return ctx.from.item.where(row=>row.scope.eq(self?.roomId ?? '-')).build();
+  });
+
+// Hands that are done are free again, or have what they reached for. The clock
+// stops when no hands are busy.
+export const gearTurn = db.reducer({onSchedule:gearClock}, {clock:gearClock.rowType}, (ctx,{clock}) => {
+  if (ctx.connectionId !== null || !ctx.sender.isEqual(ctx.databaseIdentity))
+    throw new SenderError('server timer only');
+  const {roomId} = clock;
+  if (ctx.db.gearClock.roomId.find(roomId)?.scheduledId !== clock.scheduledId) return;
+  const now = ctx.timestamp.microsSinceUnixEpoch, busy = [...ctx.db.gear.iter()].filter(g=>g.roomId===roomId && g.until);
+  for (const g of busy) if (g.until <= now) {
+    ctx.db.gear.key.update({...g, until:0n});
+    if (g.target !== 'player') continue;
+    const s = [...ctx.db.stance.iter()].find(s=>playerKey(s.identity)===g.key);
+    if (s) refreshStance(ctx, s.identity, s.roomId);
+    // Whoever left with busy hands has nothing more to tell.
+    if (!s || !ctx.db.player.identity.find(s.identity)) ctx.db.gear.key.delete(g.key);
+  }
+  if (!busy.some(g=>g.until > now)) ctx.db.gearClock.roomId.delete(roomId);
+});
+
+// Sender-scoped: everyone's latest gear change in my room (gear), without the
+// server's clock. What somebody else moves about in their backpack has no name.
+export const gearInMyRoom = db.view({name:'gear_in_my_room', public:true},
+  t.array(t.row('GearChange', gearFields())), ctx => {
+    const self = ctx.db.player.identity.find(ctx.sender);
+    if (!self) return [];
+    const mine = playerKey(self.identity);
+    return [...ctx.db.gear.iter()].filter(g=>g.roomId===self.roomId)
+      .map(({until:_u, hidden, ...g})=>hidden && g.key !== mine ? {...g, item:'', other:''} : g);
   });
 
 // Sender-scoped: what is in my backpack.
@@ -3282,6 +3392,8 @@ function raiseGuard(ctx:Context, blocking:boolean, ax:number, az:number) {
   if (blockArc && blocking && reactionOf(ctx, playerKey(actor.identity)) !== 'normal') return;
   // Nor while sprinting or recovering from it.
   if (blocking && winded(ctx, playerKey(actor.identity))) return;
+  // Nor before it is in hand, or while something else is on its way there.
+  if (blocking && handsBusy(ctx, playerKey(actor.identity))) return;
   refreshStance(ctx, actor.identity, actor.roomId, {blocking});
   const len = Number.isInteger(ax) && Number.isInteger(az) && Math.abs(ax) <= 1_000_000 && Math.abs(az) <= 1_000_000
     ? Math.hypot(ax, az) : 0;
@@ -4480,10 +4592,15 @@ const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, le
     // What they had in hand goes with them, on their back, or at their feet with no room there.
     const slot = kitSlot(npcStance.activeKit, 'mainHand'), mine = carried(ctx, npcKey(key)), was = mine.find(i => i.slot === slot), to = freePack(mine, backpack);
     if (was?.def === item) return;
+    const had = inHands(ctx, characterOf(ctx, npcKey(key))!);
     if (was && to) putItem(ctx, {...ctx.db.item.id.find(was.id)!, slot:to, scope:scopeFor(npcKey(key), to, roomId)});
     else if (was) lay(ctx, was.id, roomId, spot(characterOf(ctx, npcKey(key))!));
     issue(ctx, key, roomId, {[slot]:item});
+    handled(ctx, npcKey(key), had);
   },
+  // Up a ladder and off it again: what they hold is put away and brought out as anybody's.
+  climbs(ctx, c, to) { const had = inHands(ctx, c); to(); handled(ctx, c.key, had); },
+  busy:(ctx, c) => handsBusy(ctx, c.key),
   prizes:(ctx, c, round, scene, theirs) => prizesFor(ctx, c, round, scene, theirs, 0n, true),
   clear:(ctx, roomId, scene) => { const free = roomFor(ctx, roomId, '', scene.crowd); return at => free(at, at.y); },
   goods:(ctx, roomId) => [...ctx.db.item.iter()].filter(i=>i.owner==='' && i.roomId===roomId && defs[i.def]?.price).map(({id,x,z})=>({id,x,z})),

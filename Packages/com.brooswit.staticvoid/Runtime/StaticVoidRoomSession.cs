@@ -25,6 +25,7 @@ namespace StaticVoid
         private StaticVoidBlock[] blocks = Array.Empty<StaticVoidBlock>();
         private StaticVoidStrike[] strikes = Array.Empty<StaticVoidStrike>();
         private StaticVoidAttack[] attacks = Array.Empty<StaticVoidAttack>();
+        private StaticVoidGear[] gear = Array.Empty<StaticVoidGear>();
         private StaticVoidMeleeTiming[] meleeTimings = Array.Empty<StaticVoidMeleeTiming>();
         private StaticVoidSprintRule sprint;
         private SprintSkills skills;
@@ -105,6 +106,12 @@ namespace StaticVoid
         /// game then shows the creature's tell from them instead of guessing
         /// from damage, and predicts its own wind-up.
         public bool AttacksSeen { get; private set; }
+        /// Each character's latest gear change (what it drew, put away, swapped,
+        /// put on, took off or moved, and for how long its hands are busy);
+        /// GearChanged fires on every frame. Only what the server confirmed: this
+        /// client never guesses its own. A server from before them sends none.
+        public StaticVoidGear[] Gear => gear;
+        public event Action<StaticVoidGearFrame> GearChanged;
         /// Every weapon's swing timing (wind-up, cut, recovery), from the
         /// world's item data; MeleeTimingsChanged fires when it arrives. Empty
         /// from a server from before swing timings.
@@ -321,6 +328,7 @@ namespace StaticVoid
             ClearTrade();
             ClearStrikes();
             ClearAttacks();
+            ClearGear();
             ClearNpcs();
 #if UNITY_WEBGL && !UNITY_EDITOR
             StaticVoidSessionBridge.JoinRoom(name, requestedRoomId);
@@ -699,6 +707,7 @@ namespace StaticVoid
             ClearTrade();
             ClearStrikes();
             ClearAttacks();
+            ClearGear();
             guardSent = false;
             sprint = default(StaticVoidSprintRule);
             skills = null;
@@ -1071,6 +1080,26 @@ namespace StaticVoid
             attacks = frame.rows;
             AttacksSeen = true;
             AttacksChanged?.Invoke(frame);
+        }
+
+        public void StaticVoidSession_OnGear(string payload)
+        {
+            ApplyGear(JsonUtility.FromJson<StaticVoidGearFrame>(payload));
+        }
+
+        internal void ApplyGear(StaticVoidGearFrame frame)
+        {
+            if (!bridgeConnected || frame == null || string.IsNullOrEmpty(frame.roomId) || frame.roomId != roomId) return;
+            if (frame.rows == null) frame.rows = Array.Empty<StaticVoidGear>();
+            gear = frame.rows;
+            GearChanged?.Invoke(frame);
+        }
+
+        private void ClearGear()
+        {
+            if (gear.Length == 0) return;
+            gear = Array.Empty<StaticVoidGear>();
+            GearChanged?.Invoke(new StaticVoidGearFrame { roomId = roomId, rows = gear, initial = true });
         }
 
         private void ClearAttacks()

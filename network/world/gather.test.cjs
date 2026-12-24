@@ -183,18 +183,19 @@ for (const first of [true, false]) {
   api.pickUp(b.c, {itemId: full.id}); api.pickUp(a.c, {itemId: full.id})
   assert.deepEqual([b.has('stone'), a.has('stone')], [MOST, all - MOST], 'one of them has it')
   // Two of the same put together, and what doesn't fit stays.
-  api.dropItem(b.c, {itemId: b.mine()[0].id}); api.pickUp(a.c, {itemId: full.id}); assert.equal(a.has('stone'), all); assert.equal(count(), all)
+  const told = () => db.gear.key.find('player:c0ffeeA').seq; let heard = told()
+  api.dropItem(b.c, {itemId: b.mine()[0].id}); api.pickUp(a.c, {itemId: full.id}); assert.equal(told(), ++heard, 'one gear change for it'); assert.equal(a.has('stone'), all); assert.equal(count(), all)
   api.dropItem(a.c, {itemId: a.mine().find(i => db.stack.id.find(i.id).amount === MOST).id})
   const room = PLACES * MOST; while (a.has('stone') < room - 10) a.stroke(-1, 0)
   const total = count(), fits = room - a.has('stone'), lying = [...db.item.iter()].find(i => i.def === 'stone' && !i.owner)
-  api.pickUp(a.c, {itemId: lying.id}); assert.equal(a.has('stone'), room); assert.equal(db.stack.id.find(lying.id)?.amount ?? 0, MOST - fits); assert.equal(count(), total)
+  heard = told(); api.pickUp(a.c, {itemId: lying.id}); assert.equal(told(), ++heard, 'and for what of it there was room for'); assert.equal(a.has('stone'), room); assert.equal(db.stack.id.find(lying.id)?.amount ?? 0, MOST - fits); assert.equal(count(), total)
   a.empty(); api.pickUp(a.c, {itemId: lying.id}); a.stand(d.x + 1, d.z); if (a.has('stone') === 0) a.stroke(-1, 0)
   // Somewhere else and back.
   a.stroke(-1, 0); const had = a.has('stone'); assert.ok(had > 0)
   const [one] = a.mine(); api.moveItem(a.c, {itemId: one.id, to: 'pack:5'}); assert.equal(db.item.id.find(one.id).slot, 'pack:5'); assert.equal(a.has('stone'), had)
   db.item.insert({id: 0n, roomId: 'alpha', def: 'stone', owner: 'c0ffeeA', slot: 'pack:6', scope: 'pack:c0ffeeA', x: 0, z: 0})
   const two = a.mine().find(i => i.slot === 'pack:6'); db.stack.insert({id: two.id, roomId: 'alpha', amount: 5})
-  api.moveItem(a.c, {itemId: two.id, to: 'pack:5'}); assert.equal(a.has('stone'), had + 5, 'put on the other')
+  heard = told(); api.moveItem(a.c, {itemId: two.id, to: 'pack:5'}); assert.equal(told(), ++heard); assert.equal(a.has('stone'), had + 5, 'put on the other')
   w.intact()
   api.leaveRoom?.(a.c, {}); w.intact()
 }
