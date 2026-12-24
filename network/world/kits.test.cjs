@@ -149,13 +149,15 @@ shoot(a2)
 assert.equal(shots().length,1,'the drawn bow shoots')
 // Holstered, nothing fights and the hands are free again.
 api.setDrawn(a2,{drawn:false})
+assert.equal(stance(a2).handsFree,false)
+api.moveItem(a2,{itemId:bow.id,to:"pack:0"})
 nextToSlime(a2)
 const after=slime().health
 act(a2,0)
-assert.equal(slime().health,after,'a holstered kit doesn\'t attack')
+assert.equal(slime().health,after,'an empty kit does not attack')
 step(a2,0)
-assert.equal(handsSeen,true,'holstered, the hands are free')
+assert.equal(handsSeen,true,'empty selected kit, the hands are free')
 
 console.log('PASS kits: kits-only ignores loadout picks, a legacy manual-equipment resume shows no equipment, ' +
   'attacks and shoots with nothing and mantles with free hands, loadout games still use it, ' +
-  'a drawn kit sword attacks and blocks the mantle, a drawn kit bow shoots, holstered does neither')
+  'a drawn kit sword attacks and blocks the mantle, a drawn kit bow shoots, empty kit does neither')

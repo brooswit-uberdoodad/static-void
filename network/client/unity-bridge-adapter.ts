@@ -129,6 +129,7 @@ type Session = {
   npcMotion?: SubscriptionHandle;
   // Optional too: a world server from before movement sounds doesn't say how they move.
   npcMoves?: SubscriptionHandle;
+  npcKits?: SubscriptionHandle;
   // Optional too: a world server from before items has no item views.
   items?: SubscriptionHandle;
   // Optional too: a world server from before shooting has no shots view.
@@ -1698,6 +1699,9 @@ const npcMotionTable = (session: Session) => (session.connection.db as unknown a
 type NpcMovesRow = { key: string; vy: number; crouch: boolean; grip: number };
 type NpcMovesTable = { iter(): Iterable<NpcMovesRow>; onInsert(f: () => void): void; onDelete(f: () => void): void; onUpdate?(f: () => void): void };
 const npcMovesTable = (session: Session) => (session.connection.db as unknown as { npcMovesInMyRoom?: NpcMovesTable }).npcMovesInMyRoom;
+type NpcKitRow = { key: string; activeKit: number; disarmed: boolean };
+type NpcKitsTable = { iter(): Iterable<NpcKitRow>; onInsert(f: () => void): void; onDelete(f: () => void): void; onUpdate?(f: () => void): void };
+const npcKitsTable = (session: Session) => (session.connection.db as unknown as { npcKitsInMyRoom?: NpcKitsTable }).npcKitsInMyRoom;
 
 // NPC rows change in batches as chunks arrive and leave, or as NPCs
 // walk: one frame per committed transaction.
@@ -1711,14 +1715,16 @@ function emitNpcs(session: Session) {
     const rides = ridesIn(session), feathers = feathersIn(session);
     const motion = new Map([...(session.npcMotion && npcMotionTable(session)?.iter() || [])].map(m => [m.key, m]));
     const moves = new Map([...(session.npcMoves && npcMovesTable(session)?.iter() || [])].map(m => [m.key, m]));
+    const kits = new Map([...(session.npcKits && npcKitsTable(session)?.iter() || [])].map(k => [k.key, k]));
     const rows = [...table.iter()].map(row => {
-      const m = motion.get(row.key), how = moves.get(row.key);
+      const m = motion.get(row.key), how = moves.get(row.key), kit = kits.get(row.key);
       return {
         key: row.key, roomId: row.roomId, creature: row.creature, stance: row.stance,
         x: row.x, z: row.z, health: row.health, revision: row.revision,
         walks: !!m, px: m?.x ?? 0, pz: m?.z ?? 0, y: m?.y ?? 0, fx: m?.fx ?? 0, fz: m?.fz ?? 0,
         faction: m?.faction ?? '', foe: m?.foe ?? '',
         vy: how?.vy ?? 0, crouch: how?.crouch ?? false, grip: how?.grip ?? 0,
+        activeKit: kit?.activeKit ?? 0, kitDisarmed: kit?.disarmed ?? false,
         ...rides('npc:' + row.key), feathered: feathers('npc:' + row.key),
       };
     });
@@ -1735,8 +1741,8 @@ function emitNpcs(session: Session) {
 // own query set, so a world server without the view fails only this one.
 function unsubscribeNpcs(session?: Session) {
   if (!session) return;
-  const handles = [session.npcs, session.npcMotion, session.npcMoves];
-  session.npcs = session.npcMotion = session.npcMoves = undefined;
+  const handles = [session.npcs, session.npcMotion, session.npcMoves, session.npcKits];
+  session.npcs = session.npcMotion = session.npcMoves = session.npcKits = undefined;
   for (const handle of handles) try { if (handle && !handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
 }
 
@@ -1763,6 +1769,13 @@ function subscribeNpcs(session: Session, current: () => boolean) {
       .onError(() => { /* older world server: they only walk */ })
       .subscribe(['SELECT * FROM npc_moves_in_my_room']);
   } catch { session.npcMoves = undefined; }
+  if (!npcKitsTable(session)) return;
+  try {
+    session.npcKits = session.connection.subscriptionBuilder()
+      .onApplied(() => { if (current()) emitNpcs(session); })
+      .onError(() => { /* older world server: NPCs use the first kit */ })
+      .subscribe(['SELECT * FROM npc_kits_in_my_room']);
+  } catch { session.npcKits = undefined; }
 }
 
 // One window stream per session, started once the room subscription applies.
@@ -1808,7 +1821,7 @@ function watch(session: Session) {
     npcsInMyRoom.onInsert(spawned);
     npcsInMyRoom.onDelete(spawned);
     npcsInMyRoom.onUpdate?.(spawned);
-    for (const table of [npcMotionTable(session), npcMovesTable(session)]) {
+    for (const table of [npcMotionTable(session), npcMovesTable(session), npcKitsTable(session)]) {
       table?.onInsert(spawned);
       table?.onDelete(spawned);
       table?.onUpdate?.(spawned);

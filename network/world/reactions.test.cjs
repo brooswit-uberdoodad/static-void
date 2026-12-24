@@ -56,7 +56,7 @@ api.joinRoom(a,{roomId:'alpha',intent:'host'})
 for (const [def,slot] of [['mace','kit0.mainHand'],['shield','kit0.offHand']]) {
   const it=item(def); goTo(a,it.x,it.z); api.pickUp(a,{itemId:it.id}); api.moveItem(a,{itemId:it.id,to:slot})
 }
-api.setDrawn(a,{drawn:true})
+api.setKit(a,{kit:0})
 assert.equal(db.stance.identity.find(a.sender).drawn,true)
 const start=slime()
 goTo(a,start.x-1,0)
@@ -205,11 +205,11 @@ db.motion.identity.update({...db.motion.identity.find(a.sender),vy:2,grip:0})
 // Blocking needs a drawn blocking item; holstering lowers it.
 api.setBlocking(a,{blocking:true})
 assert.equal(db.stance.identity.find(a.sender).blocking,true)
-api.setDrawn(a,{drawn:false})
+api.setKit(a,{kit:1})
 assert.equal(db.stance.identity.find(a.sender).blocking,false,'holstering lowers the shield')
 api.setBlocking(a,{blocking:true})
 assert.equal(db.stance.identity.find(a.sender).blocking,false,'no blocking with nothing drawn')
-api.setDrawn(a,{drawn:true}); api.setBlocking(a,{blocking:true})
+api.setKit(a,{kit:0}); api.setBlocking(a,{blocking:true})
 assert.equal(db.stance.identity.find(a.sender).blocking,true)
 
 // Blocking, the same button is a shield bash, in the air too: Impact 1 plus
