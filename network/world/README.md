@@ -1179,7 +1179,7 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   hands full too. They have no row and no end, so nothing strips them, and no client is told of them but the wearer's own of those of moving,
   with an `until` of 0 (`worn_ways`, `conditions_in_my_room`), which no list of conditions shows.
   `recharge` there has a charge of one kind of item (`what`) back sooner by a part of its time (`by`, at most half for all it wears).
-  `reach` there picks things up from further off by a part (`by`, 0.1 to 2) of `reachCells`; its wearer's client is told so as `reach` in `conditions_in_my_room`, with `left` the percent.
+  `reach` there picks things up from further off by a part (`by`, 0.1 to 2) of `reachCells`; its wearer's client is told so as `reach` in `conditions_in_my_room`, with `left` the percent: the sum of what they wear in whole hundredths, which is also what the server goes by.
   An `if` of `blocking` is a shield held up, and of `duel` exactly one living foe within six cells.
 * **What an artifact answers** (`on`): `struck` by somebody (not a fall, a burn or itself) or having `blocked` a strike with a shield,
   either narrowed by `cause` to a `strike` or a `shot`; a `hit` of its weapon that got there, a `shotHit`, a `thrownHit`, a `bashed`
@@ -1193,7 +1193,7 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   `seconds` of the wait of the very item that was thrown (`this`), if whoever threw it still has it in the slot it was thrown from as it
   lands, and of no other like it, or `charges` for all in the quick slots (`quick`), never more than are missing.
   `takeFor`, on `friendFalling`, takes the hit that would have a friend within `radius` cells down: the friend isn't hurt at all, and the nearest wearer with more
-  health than the hit costs loses that much, past their armor. Only somebody's blow, as for `struck`.
+  health than the hit costs loses that much, past their armor, and past a ward, a shell or `unburnt` of their own. `radius` is measured up and down too. Only somebody's blow, as for `struck`.
   `most` on a `burst` keeps it to the nearest few it would do something for, and `who` `others` is friends without the user.
 * **To clients**: `my_charges` (max, seconds and the saved time), `my_use` (the answer to the last
   request, "" when it was taken), `uses_in_my_room` (who uses which kind, with which motion, its cast and

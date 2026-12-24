@@ -1362,6 +1362,7 @@ function place(ctx:Context, identity:Player['identity'], roomId:string, at:Cell,
   saveMoves(ctx, playerKey(identity), roomId, {});
   if (!m) { ctx.db.motion.insert({identity,roomId,x:at.x,z:at.z,sequence:0,jump:0,y:0,vy:0,crouch:false,grip:0}); return; }
   ctx.db.motion.identity.update({...m,roomId,x:at.x,z:at.z,y:0,vy:0,crouch:false,grip:0,jump:jump ? (m.jump+1)>>>0 : m.jump});
+  if (catalog.size) use.budged(ctx, playerKey(identity));
 }
 
 // Collision over the chunks loaded for this room. A footprint can reach across
@@ -2034,6 +2035,7 @@ export type HitBy = {who:string, impact:number, cause:Cause, weapon:string, from
   /** An artifact did it by itself: it sets off no other. */ quiet?:boolean,
   /** What it had a while longer for is over (uses.ts falls): nothing is in the way of that. */ ends?:boolean,
   /** Cells above the target's feet that it landed at, when that is known: whether it is the rider's alone (ridables.ts exposed). */ over?:number,
+  /** It costs that much health, whatever would take a part of a hit of their own: one they took for somebody else (uses.ts takenFor). */ sure?:boolean,
   /** Only madness had it land, there or on whoever was thrown against this one (astray). */ strays?:boolean};
 
 // The state a hit target is in now (impact.ts active).
@@ -2392,6 +2394,7 @@ function delay(ctx:Context, c:Actor, readyAt:bigint, downUntil = c.downUntil) {
 // row and the chunk it belongs to.
 function saveBody(ctx:Context, c:Actor, {wallran, kick, ride, feathered, pace, way, speed, course, ...b}:Body) {
   if (c.kind !== 'ridable') saveMoves(ctx, c.key, c.roomId, {wallran, kick, ride, feathered, pace, way, speed, course});
+  const went = !c.body || b.x !== c.body.x || b.z !== c.body.z || b.y !== c.body.y;
   const at = {x:cellOf(b.x), z:cellOf(b.z)};
   if (c.kind === 'ridable') {
     ctx.db.ridable.key.update({...ctx.db.ridable.key.find(whoOf(c.key))!, ...b});
@@ -2400,6 +2403,7 @@ function saveBody(ctx:Context, c:Actor, {wallran, kick, ride, feathered, pace, w
   if (c.kind === 'npc') {
     const key = whoOf(c.key), n = ctx.db.npc.key.find(key)!;
     ctx.db.npcBody.key.update({...ctx.db.npcBody.key.find(key)!, ...b});
+    if (went && catalog.size) use.budged(ctx, c.key);
     if (!same(at, n)) ctx.db.npc.key.update({...n, ...at, chunk:chunkAt(n.roomId, at), revision:n.revision+1});
     return;
   }
@@ -2416,6 +2420,7 @@ function saveBody(ctx:Context, c:Actor, {wallran, kick, ride, feathered, pace, w
   }
   const p = playerRowOf(ctx, c)!, lease = ctx.db.explorer.identity.find(p.identity)!;
   ctx.db.motion.identity.update({...ctx.db.motion.identity.find(p.identity)!, ...b});
+  if (went && catalog.size) use.budged(ctx, c.key);
   if (same(at, lease)) return;
   // The cell changed: keep explorer and player on it, as a step would.
   const creature = ctx.db.entity.roomId.find(p.roomId);
@@ -2922,7 +2927,7 @@ function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body, others:readon
     const at = part !== undefined ? laden(mx, mz, bits, part) : {mx, mz, act:bits};
     return underWays(at.mx, at.mz, at.act, on);
   };
-  let done = 0, ran = false, juked = false, sprang = false, onto:Other | undefined, hard = 0;
+  let done = 0, ran = false, went = false, juked = false, sprang = false, onto:Other | undefined, hard = 0;
   for (; done < ticks && !onto && !hard; done++) {
     const from:Body = b, tick:Ahead = (askedX, askedZ, bitsAsked) => {
       onto = undefined;
@@ -2942,6 +2947,7 @@ function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body, others:readon
     if (!i) break;
     const {mx, mz, act:bits} = slowed(i.mx, i.mz, i.bits), next = tick(i.mx, i.mz, i.bits);
     if (fallRules) hard = fallDamage(fallRules, onto ? -from.vy : landing(from, next));
+    if (next.x !== from.x || next.z !== from.z || next.y !== from.y) went = true;
     if (!led && rules.sprint && onTheRun(from, next, mx, mz, bits)) {
       ran = true;
       if (catalog.size && use.sprints(ctx, c, Math.hypot(next.x - from.x, next.z - from.z), headingOf(mx, mz)) && !limp && !from.vy && !from.crouch) juked = true;
@@ -2955,6 +2961,7 @@ function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body, others:readon
     crowd.put({key:c.key, x:cellOf(b.x), z:cellOf(b.z)});
   }
   if (ran) winds(ctx, c);
+  if (went && catalog.size) use.budged(ctx, c.key);
   if (juked) use.event(ctx, c.key, 'juked');
   if (sprang && !onto && !hard) use.event(ctx, c.key, 'airJump');
   const from = toppling(ctx) ? ctx.db.toppled.key.find(c.key) : undefined;
@@ -3159,7 +3166,7 @@ function trade(ctx:Context, c:Actor, ask:Extract<Intent, {act:'trade'}>, scene:S
 // again here. For everyone, person or AI.
 function take(ctx:Context, c:Actor, id:bigint, to:string|undefined, scene:Scene) {
   const it = itemsOn && c.health ? ctx.db.item.id.find(id) : undefined;
-  if (!it || it.owner!=='' || it.roomId!==c.roomId || !reaches(scene, c, it, catalog.size ? use.reaching(ctx, c) : 0)) return;
+  if (!it || it.owner!=='' || it.roomId!==c.roomId || !reaches(scene, c, it, catalog.size ? use.reaching(ctx, c) / 100 : 0)) return;
   const owner = carrierOf(c), now = carried(ctx, owner);
   // Units go onto what there is of the same first. What is left of them is taken as anything else is, and stays where it lies if there is no place for it.
   const units = to === undefined && stacksOn ? ctx.db.stack.id.find(id) : undefined;
@@ -3312,9 +3319,9 @@ function takeHit(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy):'hit' 
   if (met && !beside && !strays) wronged(ctx, c.roomId, c.faction, by.who);
   if (met && !by.steady && !strays) summoned.blows(ctx, c.key, by.who);
   if (catalog.size && met && use.lingers(ctx, c.key)) damage = 0;
-  if (catalog.size && met) ({damage, by} = use.tempered(ctx, c, damage, by));
-  let past = damage && met ? damage - warded(ctx, c, damage, by.who) : damage;
-  if (catalog.size && past && met) past -= use.shelled(ctx, c, past);
+  if (catalog.size && met && !by.sure) ({damage, by} = use.tempered(ctx, c, damage, by));
+  let past = damage && met && !by.sure ? damage - warded(ctx, c, damage, by.who) : damage;
+  if (catalog.size && past && met && !by.sure) past -= use.shelled(ctx, c, past);
   if (catalog.size && past && met && use.absorbs(ctx, c, 'struck', by)) past = 0;
   if (damage && !past && !by.fells && !by.push) return 'blocked';
   // Whoever is linked to it takes a part of that, before anything of its own: it is looked at anew after that.
@@ -3328,7 +3335,7 @@ function takeHit(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy):'hit' 
   // Up on something: what isn't meant for them alone is shared with it, the one
   // hit in two parts (ridables.ts). It may break or drop under them, and they
   // may go down off it; whoever is left stays as they are.
-  const up = c.mount ? mountOf(ctx, c.key) : undefined, both = !!up && !!past && !by.ends && !exposed(up.kind, 0, by.over);
+  const up = c.mount ? mountOf(ctx, c.key) : undefined, both = !!up && !!past && !by.ends && !by.sure && !exposed(up.kind, 0, by.over);
   const part = both ? shared(up.kind, past, up.row.owed) : undefined;
   if (part) harmRidable(ctx, up!.row, part.ride, part.owed, by.who);
   let health = Math.max(0, c.health - (part?.rider ?? past));

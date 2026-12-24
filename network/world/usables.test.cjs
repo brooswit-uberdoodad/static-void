@@ -120,7 +120,7 @@ list.push(...answers)
 const worn=[{id:'drift_ring',...ring,while:[{do:'has',is:'feathered'}]},{id:'turn_ring',...ring,while:[{do:'has',is:'nimble'}]},{id:'sore_ring',...ring,if:'hurt',while:[{do:'has',is:'swift'}]},
   // What its wearer's own movement sets off, or what asks how they stand.
   {id:'on_juked',...ring,on:'juked',cooldown:5,does:glad},{id:'air_ring',...ring,on:'airJump',cooldown:12,does:[{do:'lift',n:7.5}]},{id:'still_ring',...ring,on:'still',seconds:3,cooldown:5,does:glad},{id:'horn_ring',...ring,on:'hit',if:'sprinted',cooldown:5,does:glad},
-  {id:'duel_ring',...ring,if:'duel',while:[{do:'has',is:'hasty'}]},{id:'guard_ring',...ring,if:'blocking',while:[{do:'has',is:'steadfast'}]},{id:'reach_ring',...ring,while:[{do:'reach',by:1}]},{id:'oath_ring',...ring,on:'friendFalling',radius:4,cooldown:300,does:[{do:'takeFor'}]}]
+  {id:'duel_ring',...ring,if:'duel',while:[{do:'has',is:'hasty'}]},{id:'guard_ring',...ring,if:'blocking',while:[{do:'has',is:'steadfast'}]},{id:'reach_ring',...ring,while:[{do:'reach',by:1}]},{id:'long_ring',...ring,while:[{do:'reach',by:.105}]},{id:'oath_ring',...ring,on:'friendFalling',radius:4,cooldown:300,does:[{do:'takeFor'}]}]
 list.push(...worn)
 let fixture=fs.readFileSync(path.join(world,'fixtures/block-rules.ts'),'utf8')
 const edit=(from,to)=>{ assert.ok(fixture.includes(from),from); fixture=fixture.replace(from,to) }
@@ -1016,6 +1016,9 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
       settle(); const once=twice(); near(once,height,'a press in the air is nothing'); ready('air_ring'); assert.ok(twice(14)>once*1.5,name+' jumps again'); near(twice(),once,'not again so soon'); later(20n*S); assert.ok(twice()>once*1.5)
       // In one place for so long, by the clock: a step, or a blow, and it begins again; and again and again for as long as it stands there.
       ready('still_ring'); step(0,1000,0); wait(2n*S); assert.equal(glows(),false); step(0,1000,0); wait(2n*S); assert.equal(glows(),false,name+' moved'); hit(c,T); rest(c); wait(2n*S); assert.equal(glows(),false,name+' was hurt'); wait(1_300_000n); assert.equal(glows(),true,name+' stood still')
+      // There and back again between two looks of that clock is no standing still either.
+      const anew=def=>{ spare(def); ready(def) }
+      anew('still_ring'); wait(2n*S); { const {x,z}=c.body(), began=db.stood.key.find(c.key).at; step(1000,0,0); assert.notEqual(c.body().x,x); step(-1000,0,0); assert.deepEqual([c.body().x,c.body().z],[x,z],'back where it was'); const row=db.stood.key.find(c.key); assert.ok(row.at>began,name+' has moved, there and back'); wait(2n*S); assert.equal(glows(),false,name+' went there and back'); wait(1_300_000n); assert.equal(glows(),true) }
       wait(3n*S); assert.equal(glows(),false,'it rests'); wait(2_200_000n); assert.equal(glows(),true,'and goes on'); off(); wait(3n*S); assert.equal(Number(db.effectClock.count()),0,'nothing goes on without it')
       // A sprint of six cells, broken off for a moment only, and then a hit before long.
       ready('horn_ring'); const lap=(n,act)=>{ c.set(open); for (let i=0; i<n; i++) run(8,0,i%2?-1000:1000,act) }, hits=()=>{ T.set({x:open.x+3,z:open.z}); hit(T,c); return glows() }
@@ -1026,10 +1029,18 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
       ready('duel_ring'); by(B,20); by(T,20); assert.equal(hasty(),false,'nobody'); by(T,5); assert.equal(hasty(),true,name+' and one foe'); by(B,4); assert.equal(hasty(),false,'two'); by(B,20); side(B,'ember'); by(B,4); assert.equal(hasty(),true,'a friend is none'); by(T,7); assert.equal(hasty(),false,'too far off')
       // What would have a friend near it down is its own hit instead: once, with the health for it, and only a blow of somebody's.
       const falls=(d,own,n=5,how)=>{ c.set(open,own); by(B,d); B.set({x:open.x+d,z:open.z},3); by(T,20); hit(B,T,n,how); return [B.health(),c.health()] }
-      ready('oath_ring'); assert.deepEqual([falls(6,20),falls(3,5),falls(3,20,2)],[[0,20],[0,5],[1,20]],name+' has no part in it'); assert.deepEqual(falls(3,20,5,{cause:'fall',who:''}),[0,20],'their own fall is theirs'); assert.deepEqual(falls(3,20),[3,15],name+' takes it'); assert.deepEqual(falls(3,20),[0,20],'once'); side(B,'tide'); later(400n*S); assert.deepEqual(falls(3,20),[0,20],'not for a foe'); for (const [o,f] of was) side(o,f); c.set(open); B.set({x:-9,z:9})
+      ready('oath_ring'); assert.deepEqual([falls(6,20),falls(3,5),falls(3,20,2)],[[0,20],[0,5],[1,20]],name+' has no part in it'); assert.deepEqual(falls(3,20,5,{cause:'fall',who:''}),[0,20],'their own fall is theirs'); assert.deepEqual(falls(3,20),[3,15],name+' takes it'); assert.deepEqual(falls(3,20),[0,20],'once');
+      // It costs them that much, whatever of theirs would have taken a hit of their own; and it is near them up and down as well as along the ground.
+      { const again=()=>later(400n*S); again(); ail('shelled'); db.condition.id.update({...db.condition.id.find(c.key+' shelled'),left:9}); assert.deepEqual(falls(3,20),[3,15],name+"'s shell has no part in it"); assert.equal(db.condition.id.find(c.key+' shelled').left,9); hit(c,T,2); assert.equal(c.health(),15,'only in what is meant for them'); well()
+        again(); ail('unburnt'); assert.deepEqual(falls(3,20),[3,15],name+' takes it unburnt too'); hit(c,T,2,{steady:true}); assert.equal(c.health(),15,'which steady harm of their own does nothing to'); well()
+        const above=(b,o)=>{ again(); c.set({...open,y:o},20); B.set({x:open.x+1,z:open.z,y:b},3); by(T,20); hit(B,T,5); return [B.health(),c.health()] }
+        assert.deepEqual([above(0,9.861),above(9.861,0),above(0,4.2)],[[0,20],[0,20],[0,20]],name+' is too far above or below'); assert.deepEqual(above(0,3),[3,15],'near enough'); again(); assert.ok(falls(3,20)[0]) }
+      side(B,'tide'); later(400n*S); assert.deepEqual(falls(3,20),[0,20],'not for a foe'); for (const [o,f] of was) side(o,f); c.set(open); B.set({x:-9,z:9})
       // Twice as far off for its hands, and its wearer's client is told so.
       const far=d=>{ c.set(open); const it=spare('throwing_knife'); db.item.id.update({...db.item.id.find(it),x:open.x+d,z:open.z}); if (c===A) try { api.pickUp(tabs.A,{itemId:it}) } catch {} else api.inside.perform(now(),actor(c),{act:'take',item:it},scene()); const got=db.item.id.find(it).owner===c.owner; db.item.id.delete(it); return got }
       settle(); assert.deepEqual([far(1.4),far(2.8)],[true,false]); ready('reach_ring'); step(0,0,0); assert.deepEqual(told(tabs.A),c===A?[['reach',0n,100]]:[]); assert.deepEqual([far(2.8),far(3.2)],[true,false],name+' reaches further')
+      // In whole hundredths, for both of them: 1.5 cells and 11 of those.
+      ready('long_ring'); step(0,0,0); assert.deepEqual(told(tabs.A),c===A?[['reach',0n,11]]:[]); assert.deepEqual([far(1.661),far(1.67)],[true,false],name+' reaches just as far as its client is told')
       off(); step(0,0,0); settle(); assert.deepEqual(told(tabs.A),[]) }
   }
   // Told so before its wearer's first input, too: nobody moves in all of this, so only what they wear and the clock can say it.
