@@ -69,9 +69,12 @@ namespace StaticVoid
             var removed = new List<TownBlocks.Work>();
             var changes = new List<TownBlocks.Change>();
             town.Apply(frame, added, removed, changes);
-            foreach (var w in removed) Drop(w);
+            foreach (var w in removed) { RecutWork(w); Drop(w); }
             foreach (var w in added)
+            {
+                RecutWork(w);
                 for (int lot = 0; lot * Lot < w.Blocks.Length; lot++) Remake(w, lot);
+            }
             foreach (var c in changes)
             {
                 var b = c.Work.Blocks[c.Block];
@@ -92,6 +95,16 @@ namespace StaticVoid
                 while (recut.Count > 0) CutNext();
             }
             foreach (var c in changes) BlockChanged?.Invoke(c);
+        }
+
+        // Plans can excavate a cellar before there are any drawn blocks,
+        // so their arrival/removal must recut the terrain independently.
+        void RecutWork(TownBlocks.Work work)
+        {
+            if (work.Index < TownBlocks.Outside) return;
+            for (int cx = ChunkAt(work.MinX - 1); cx <= ChunkAt(work.MaxX); cx++)
+                for (int cz = ChunkAt(work.MinZ - 1); cz <= ChunkAt(work.MaxZ); cz++)
+                    recut.Add(new Vector2Int(cx, cz));
         }
 
         // Trees that fell since the last frame, or that stand again in a new world.

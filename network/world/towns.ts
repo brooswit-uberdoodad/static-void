@@ -1195,13 +1195,14 @@ export function along(tile: number, a: {x: number, z: number}, b: {x: number, z:
 }
 /** Every block of a work, from the ground up: a course at a time, the floors
  * before what stands on them, and along each course tile by tile. */
-export function raise(def: TownsDef, town: number, work: Work, shapeOf: ShapeOf): Raised | undefined {
+export function raise(def: TownsDef, town: number, work: Work, shapeOf: ShapeOf, excavate = false): Raised | undefined {
   const paint = def.towns[town].paint ?? {}, tile = Object.values(def.tilesets)[0].tileSize;
   if (work.kind === 'road')
     return {cubes: work.cells!.map((c, i) => ({id: surfaceOf(def, town), x: c.x, y: work.ys?.[i] ?? 0, z: c.z, turns: 0})), spots: [], stations: []};
   const plan = def.structures[work.structure];
   const openings = work.door === undefined ? plan.openings : plan.openings.map((o, i) => i ? o : {...o, at: work.door});
-  const b = blueprint(def.tilesets[plan.tileset], {...plan, openings}, work.seed, shapeOf);
+  // Legacy levelled town plans keep their original ground-only layout. Country lots carry a saved foundation and may excavate.
+  const b = blueprint(def.tilesets[plan.tileset], {...plan, basement: excavate ? plan.basement : undefined, openings}, work.seed, shapeOf);
   if (!b) return undefined;
   const put = <T extends Cell>(c: T): T => {
     const t = turned(c.x, c.z, b.width, b.depth, work.turns);
