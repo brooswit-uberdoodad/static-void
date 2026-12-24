@@ -200,6 +200,8 @@ const parts = {
     const w = stage.open('alpha'), n = w.sites[0].name, at = f => w.db.posted.key.find(f.key)?.work, out = role => w.people(n, role).find(f => /\/\d+$/.test(at(f) ?? '')), post = () => [...w.db.outpost.iter()].find(o => o.town === w.room + '/' + n)
     w.until('an outpost', 600, () => !!post(), w.books); w.until('its two, and the hall\'s', 900, () => !!out('fence') && !!out('custodian') && w.people(n, 'fence').length === 2 && w.people(n, 'custodian').length === 2, w.books)
     const o = post(), key = out('custodian').key, home = {x: o.doorX, z: o.doorZ}, hall = w.people(n, 'custodian').find(f => f.key !== key).key
+    // Where they stroll is drawn anew each time, one of all the town's buildings: this once it's a corner of their outpost.
+    w.lose(() => { w.db.route.key.delete(key); w.db.folk.key.update({...rowOf(w, key), job: 'gate', at: `stroll ${o.key}#0@`, leg: 0, tries: 0, legAt: w.clock, nextAt: w.clock}) })
     // Wherever they are on their way out there, a pause of theirs is just over, in a second that is not one they look about in anyhow.
     let h = 7; for (const c of key) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193) >>> 0
     const beat = () => Number((w.clock / 1_000_000n + BigInt(h)) % 8n)

@@ -52,7 +52,7 @@ import {answer, circuit, onward, type Call, type Holder} from './guards';
 import {STOCKED, type Lying} from './errands';
 import {keepers} from './keepers';
 import {BY, CLOSE, THREAT, beside, wardOf, type Ward} from './escorts';
-import {ROLES, escorts, fights, holds, inArms, marches, offeredAt, patrols, placesAt, smithed, nearest as closest, openings, posting, raises, shy, trades, unpaid, type Hiring, type Job} from './jobs';
+import {ROLES, escorts, fights, holds, inArms, marches, offeredAt, patrols, placesAt, smithed, nearest as closest, openings, posting, raises, shy, trades, unpaid, waitingFor, type Hiring, type Job} from './jobs';
 import {RESOURCES, covers, least, less, most as greatest, noPrice, parts, plus, stock, total, type Price, type Resource, type Stock} from './ledger';
 import {forItem, idle, lacksOf, nextWare, stuffShort, takes, withParts, type Lack} from './making';
 import type {Out} from './trade';
@@ -2383,6 +2383,15 @@ export function townsfolk(h: Hooks) {
     const made = (u: TownUnit, w: Work, key?: string) => u.kit ? setFrom(u.kit, item => from(w).filter(i => i.def === item).length, u.role === 'worker' && workers() >= def.hands ? undefined : u.least, key === undefined ? {} : wornBy(ctx, key)) : {};
     const fits = (u: TownUnit, w: Work, key: string) => { const set = made(u, w, key); return !!set && roomy(ctx, town, u, key, set); };
     const as = (creature: string) => units.find(u => u.creature === creature)!;
+    const thereAt = (w: Work) => { const all = mine.filter(f => out.get(f.key) === w.key).map(f => spoken.find(r => r.key === f.key)?.unit ?? f.unit); return (c: string) => all.filter(o => o === c).length; };
+    // An outpost opens its places only once it stands, long after it is begun, and by then everybody may have a job and every
+    // bed be taken. So with enough to go on a raid already, no more are taken on for that while those without a job, and those
+    // there is still a bed for, are only as many as the outposts it builds or has are short of. One in ruins, or gone, asks for nobody.
+    const without = () => idle.length + coming.filter(r => r.unit === folk.creature).length, living = () => mine.length + coming.length;
+    const short = () => works.reduce((n, w) => n + (outAt(w) && (!w.finished || inUse(w)) ? waitingFor(units.map(jobOf), towns!.outposts!.jobs, thereAt(w), j => !advanced(as(j.creature), folk.creature) && (j.needs ?? []).every(met)) : 0), 0);
+    const ready = () => { const watch = watchOf(t, town, here); return mine.filter(f => goesOut(town, f.unit) && !spoken.some(r => r.key === f.key) && !watch.get(f.key)?.stays).length; };
+    const enough = short() > 0 && ready() >= towns!.raid.size, spare = () => without() - (enough ? Math.max(0, short() - Math.max(0, beds - living())) : 0);
+    const later = (creature: string) => enough && marches(as(creature).role) && spare() <= 0;
     const asked = (w: Work, can: (u: TownUnit) => boolean): Hiring => {
       const jobs = units.map(u => ({...jobOf(u), ...cheap && u.role === 'worker' && {cost: least(u.cost, purse.town)}}));
       return {jobs, stands: (name: string) => works.filter(o => o.name === name && offers(o, folk)).length, met, count, workers: towns!.workers, hands: def.hands, purse,
@@ -2409,11 +2418,10 @@ export function townsfolk(h: Hooks) {
     for (const w of [...works].sort((a, b) => Number(outAt(b)) - Number(outAt(a)))) {
       const busy = !outAt(w) && spoken.some(r => r.work === w.key);
       if (!idle.length || busy && !units.some(u => u.kit && learntAt(u, w))) continue;
-      const shut = beset(t, town, here, w), hiring = asked(w, u => first(u, w) && (!busy || !!u.kit));
-      const there = outAt(w) ? mine.filter(f => out.get(f.key) === w.key).map(f => spoken.find(r => r.key === f.key)?.unit ?? f.unit) : [];
+      const shut = beset(t, town, here, w), hiring = {...asked(w, u => first(u, w) && (!busy || !!u.kit)), later};
       // With a foe at the door nobody is taken on to work there, but the town still counts the workers it has: enough of
       // them, and it calls to arms. To an outpost, far off, nobody sets out before the foe is gone.
-      const job = outAt(w) ? inUse(w) && !shut ? posting(hiring, towns!.outposts!.jobs, c => there.filter(o => o === c).length) : undefined
+      const job = outAt(w) ? inUse(w) && !shut ? posting(hiring, towns!.outposts!.jobs, thereAt(w)) : undefined
         : openings(hiring, w.name).find(j => !(shut && j.role === 'worker') && offers(w, as(j.creature)));
       const near = job && closest(idle.filter(f => !blocked(t, f, w.key)).map(f => ({key: f.key, ...spot(t.people.find(c => c.key === npcKey(f.key))!)})), doorOf(here, w.index), outAt(w) || def.wanders ? Infinity : def.near);
       if (!job || !near) continue;
@@ -2431,7 +2439,7 @@ export function townsfolk(h: Hooks) {
       const hiring = asked(w, u => here.includes(u) && !!pick(u)), there = outAt(w) ? holders(ctx, w.key).map(r => r.unit) : [];
       const job = outAt(w) ? posting(hiring, towns!.outposts!.jobs, c => there.filter(o => o === c).length) : openings(hiring, w.name)[0];
       if (!job) continue;
-      const waits = idle.length ? unpaid(asked(w, u => first(u, w))).filter(o => ROLES[o.role].purse === ROLES[job.role].purse || !apart) : [];
+      const waits = idle.length ? unpaid({...asked(w, u => first(u, w)), later}).filter(o => ROLES[o.role].purse === ROLES[job.role].purse || !apart) : [];
       if (!waits.some(o => parts(o.cost).some(([what]) => job.cost[what]))) send(pick(as(job.creature))!, as(job.creature), w, job.cost);
     }
 
@@ -2463,7 +2471,6 @@ export function townsfolk(h: Hooks) {
       coming.push(row);
       add(folk.creature);
     };
-    const without = () => idle.length + coming.filter(r => r.unit === folk.creature).length, living = () => mine.length + coming.length;
     // No more wait for a job than there is pay for, but one: a poor town has better use for what they eat.
     const pay = units.find(u => u.role === 'worker')!.cost;
     const paid = () => def.wages === undefined || !without() || covers(plus(ownedBy(ctx, town).town, ownedBy(ctx, town).war), plus({}, pay, without() + 1));
@@ -2476,7 +2483,7 @@ export function townsfolk(h: Hooks) {
       const has = ownedBy(ctx, town).town;
       if (def.relief || covers(has, folk.cost)) begin(works[0], least(folk.cost, has));
     }
-    return {town, more: living() < beds || without() > 0};
+    return {town, more: living() < beds || spare() > 0};
   }
   /** With nobody at work and too little gold to pay the first who would be (`folk.digs`), whoever waits digs for that,
    * and brings it home, as a worker does. Not with a foe in sight. */
@@ -4300,7 +4307,7 @@ export function townsfolk(h: Hooks) {
       }).sort((a,o)=>(w.finished?want.fabric.blocks[o.i].y-want.fabric.blocks[a.i].y:0)||far(b,want.fabric.blocks[a.i])-far(b,want.fabric.blocks[o.i]));
       // Taking an existing worker's job does not increase this work's crew.
       // During repair, stay with the highest eligible layer first.
-      for(const {take,i} of offers.slice(0,3)){
+      const over=():'found'|'later'|undefined=>{for(const {take,i} of offers.slice(0,3)){
         const {fabric}=want, first=fabric.blocks[i], out=w.index>=OUT, ahead=out?2:first.y>here.site.base?1:0;
         if(w.finished&&want.blocks.some(j=>fabric.blocks[j].y>first.y&&!shut(blockKey(w.key,j))))continue;
         const r=handoff(m,take,first,{ahead,inside:out?undefined:insideTown(here)},n=>{
@@ -4308,9 +4315,13 @@ export function townsfolk(h: Hooks) {
           return fabric.within(i,n.x,n.z,y+EYE,workReach-.5)&&!fabric.meets(i,n.x,n.z,y,RADIUS+.2,BODY)&&clearWork(m,w,first,n)&&
             !claims.some(o=>o.worker!==take.claim.worker&&o.job==='block'&&blockIn(o.target).work===w.key&&fabric.blocks[blockIn(o.target).i]&&fabric.meets(blockIn(o.target).i,n.x,n.z,y,RADIUS,BODY));
         },claims);
-        if(r==='found')return;if(r==='later'){later();return;}
-      }
-      if (busy('block', w.key) >= (w.finished ? 2 : Math.max(1, crew - 1))) continue;
+        if(r!=='none')return r;
+      }return undefined;};
+      // What is still to be built goes up soonest with everybody at a block of their own: while there is one nobody has spoken
+      // for, a nearer worker takes that, and not somebody else's, who would have to begin their way again.
+      const taken=w.finished?over():undefined;
+      if(taken){if(taken==='later')later();return;}
+      if (busy('block', w.key) < (w.finished ? 2 : Math.max(1, crew - 1))) {
       // Of the blocks nobody has spoken for, those farthest from where the others are at work, up to
       // out of their reach: then nobody waits for anybody, and all sides of a building go up at once.
       const {fabric} = want, mates = claims.flatMap(o => {
@@ -4320,7 +4331,7 @@ export function townsfolk(h: Hooks) {
       const apart = (i: number) => mates.reduce((d, o) => Math.min(d, Math.hypot(o.x - fabric.blocks[i].x, o.z - fabric.blocks[i].z)), workReach);
       const left = free(w, want.blocks).filter(i => !shut(blockKey(w.key, i)));
       // Every eligible cell already claimed says nothing about reachability.
-      if (!left.length) continue;
+      if (left.length) {
       const levels = w.finished ? [...new Set(left.map(i=>fabric.blocks[i].y))].sort((a,b)=>b-a) : [undefined];
       for (const level of levels) {
       const layer = level === undefined ? left : left.filter(i=>fabric.blocks[i].y===level);
@@ -4341,6 +4352,10 @@ export function townsfolk(h: Hooks) {
       if (level !== undefined) miss(layerKey(w,level));
       }
       miss(w.key);
+      }
+      }
+      const last=w.finished?undefined:over();
+      if(last){if(last==='later')later();return;}
     }
     if (def.folk && !post && setTo(m, 'wanting', claims, places, home, miss)) return;
     if (carrying && carrying * 2 >= def.load && home()) return;
