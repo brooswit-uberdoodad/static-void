@@ -63,7 +63,7 @@ export interface Site extends Cell {
   front: number;         // the side its door is on: 0 north (+z), 1 east, 2 south, 3 west, as in towns.ts
   door: Cell;            // the open cell in front of it
   way: Cell[];           // on foot from the door of the nearest of its own to that one, both of them included
-  why: 'trips' | 'foothold';
+  why: 'trips' | 'foothold' | 'room';
   saves: Partial<Record<Resource, number>>; // how much shorter each walk gets, there and back
   gains: number;         // how much nearer a rival it is than any they have; 0 for one that is for trips
 }
@@ -71,6 +71,7 @@ export interface Site extends Cell {
 /** How a town grows outside its walls: by the same roads from every root, an outpost's door or the hall's gates. */
 export interface GrowthRules {
   order: string[];       // the buildings it puts up at one, in turn; one that takes another the town hasn't yet waits its turn out
+  fillPlanAtOutposts?: boolean; // mandatory native-town buildings may use an independent root when the hall has no space
   most: number;          // to an outpost
   hall?: number;         // and outside the hall's gates, once all of the town's own plan is done; none by default
   near: number;          // from the outpost's middle to theirs, at most, or from the walls: never more than half of `apart`, so nobody else's is among them
@@ -95,6 +96,7 @@ export function noOutposts(r: OutpostRules): string | undefined {
 /** The same for how it grows round them. */
 export function noGrowth(r: OutpostRules, g: GrowthRules): string | undefined {
   if (!Array.isArray(g?.order) || !g.order.length) return 'outposts grow by an order of buildings';
+  if (g.fillPlanAtOutposts !== undefined && typeof g.fillPlanAtOutposts !== 'boolean') return 'outposts fillPlanAtOutposts must be true or false';
   if (g.hall !== undefined && !whole(g.hall, 0, 16)) return 'outposts grow by a hall of 0..16';
   if (!whole(g.most, 1, 16)) return 'outposts grow by a most of 1..16';
   if (!whole(g.near, r.plot, r.apart >> 1)) return 'outposts grow near, from their plot to half of what they are apart';
@@ -221,7 +223,7 @@ export function ranged(r: OutpostRules, from: readonly Post[], wants: readonly W
 export const nextOutpost = (...of: Parameters<typeof seekOutpost>): Site | undefined => finish(seekOutpost(...of));
 /** The same a little at a time. */
 export function* seekOutpost(r: OutpostRules, seed: number, faction: string, posts: readonly Post[], wants: readonly Want[], land: Land,
-    press: readonly Cell[] = []): Seeking<Site | undefined> {
+    press: readonly Cell[] = [], forRoom = false, acceptRoom?: (site: Site) => Seeking<boolean>): Seeking<Site | undefined> {
   const own = posts.filter(p => p.faction === faction), from = own.filter(p => p.stands), mine = own.filter(p => !p.hall);
   if (!from.length || mine.length >= r.most || mine.some(p => !p.stands)) return undefined;
 
@@ -250,7 +252,7 @@ export function* seekOutpost(r: OutpostRules, seed: number, faction: string, pos
   const off = (at: Cell) => press.reduce((n, p) => Math.min(n, Math.sqrt(square(p, at))), Infinity), today = from.reduce((n, p) => Math.min(n, off(p)), Infinity);
 
   type Option = {at: Cell, side: number, door: Cell, score: number, walk: number};
-  const forTrips: Option[] = [], footholds: Option[] = [];
+  const forTrips: Option[] = [], footholds: Option[] = [], forGrowth: Option[] = [];
   for (let gz = Math.floor(box.z / GRID); gz * GRID < box.z + box.deep; gz++) for (let gx = Math.floor(box.x / GRID); gx * GRID < box.x + box.wide; gx++) {
     const at = place(seed, gx, gz);
     if (!allowed(r, faction, posts, at)) continue;
@@ -261,10 +263,13 @@ export function* seekOutpost(r: OutpostRules, seed: number, faction: string, pos
       const score = worth(saved(trips.map(t => t.walks.to(door)))), o = {at, side, door, walk};
       if (score) forTrips.push({...o, score});
       if (gains >= r.gains) footholds.push({...o, score: gains});
+      if (forRoom) forGrowth.push({...o, score: 0});
     }
   }
   const order = (a: Option, b: Option) => b.score - a.score || a.walk - b.walk || a.at.x - b.at.x || a.at.z - b.at.z || a.side - b.side;
-  for (const why of ['trips', 'foothold'] as const) for (const {at, side, door, score} of (why === 'trips' ? forTrips : footholds).sort(order)) {
+  // Room is an explicit last resort when a required job building cannot fit by the hall.
+  // Prefer the same resource-saving and tactical sites as before.
+  for (const why of ['trips', 'foothold', 'room'] as const) for (const {at, side, door, score} of (why === 'trips' ? forTrips : why === 'foothold' ? footholds : forGrowth).sort(order)) {
     if (!land.buildable(at.x, at.z, half + r.margin, side) || !land.free(at.x, at.z, half + r.margin)) continue;
     // As it will be with the outpost there: nobody walks through that.
     yield WALKS;
@@ -274,8 +279,12 @@ export function* seekOutpost(r: OutpostRules, seed: number, faction: string, pos
     const saves = saved(trips.map(t => out.nearest(t.spots)));
     if (why === 'trips' && !worth(saves)) continue;
     const way = out.way(doors.find(c => out.to(c) === end)!).reverse();
-    return {...at, front: side, door, why, way,
+    const site: Site = {...at, front: side, door, why, way,
       saves: Object.fromEntries(trips.flatMap((t, i) => saves[i] ? [[t.what, saves[i]]] : [])), gains: why === 'foothold' ? score : 0};
+    // A room-only root has no value if none of the missing buildings can use it.
+    // Normal resource/tactical sites retain their existing reason and selection.
+    if (why === 'room' && acceptRoom && !(yield* acceptRoom(site))) continue;
+    return site;
   }
   return undefined;
 }

@@ -33,6 +33,8 @@ namespace StaticVoid
         public int height, rgb;
         /// Optional different material on the top of a full block, e.g. finished flooring.
         public int capRgb;
+        /// Optional game-defined terrain material, from paid town surface records.
+        public int terrainPaint;
         /// A block's climbable sides, "n", "e", "s" and "w" in its own frame
         /// (walk.ts climbFaces), drawn in climbRgb (0: a darker rgb).
         public string[] climb;
@@ -571,7 +573,7 @@ namespace StaticVoid
                 int y = Mathf.RoundToInt(h);
                 if (Mathf.Abs(h - y) < .01f && floors.Contains((key.x*Size + x, y, key.y*Size + z))) return new GroundCut.Bed(y - StaticVoidWalk.Slab, y);
                 return town?.Bed(key.x*Size + x, key.y*Size + z, h, Drawn);
-            }, (x, z) => ground[z*(Size+1)+x]);
+            }, (x, z) => ground[z*(Size+1)+x], (x,z) => town?.PaintAt(key.x*Size+x,key.y*Size+z) != null);
             Mesh drawn = null;
             if (cut != null)
             {
@@ -581,6 +583,28 @@ namespace StaticVoid
                 var normals = cut.Points.ConvertAll(p => (facing[p.a] + facing[p.b]).normalized);
                 var colors = cut.Points.ConvertAll(p => Color.Lerp(paint[p.a], paint[p.b], .5f));
                 var triangles = cut.Triangles;
+                var hints = new List<Vector2>();
+                for (int i = 0; i < at.Count; i++) hints.Add(Vector2.zero);
+                // At the half-cell boundaries we duplicate only visual vertices, so
+                // adjacent terrain materials never smear together. Their heights and
+                // normals come from the very same original terrain triangles.
+                for (int i = 0; i < cut.PaintCorners.Count; i++)
+                {
+                    int c = cut.PaintCorners[i];
+                    if (c < 0) continue;
+                    var marked = town?.PaintAt(key.x*Size+c%(Size+1),key.y*Size+c/(Size+1));
+                    if (!marked.HasValue) continue;
+                    var b = marked.Value;
+                    int rgb = definitions[b.Id].rgb;
+                    var color = new Color(((rgb >> 16) & 255)/255f, ((rgb >> 8) & 255)/255f, (rgb & 255)/255f);
+                    for (int k = i*3; k < i*3+3; k++)
+                    {
+                        int a = triangles[k];
+                        triangles[k] = at.Count;
+                        at.Add(at[a]); normals.Add(normals[a]); colors.Add(color);
+                        hints.Add(new Vector2(b.Paint,0));
+                    }
+                }
                 // Earth, a little darker than what grows on it.
                 for (int i = 0; i < cut.Sides.Count; i += 3)
                 {
@@ -590,6 +614,7 @@ namespace StaticVoid
                         triangles.Add(at.Count);
                         at.Add(new Vector3((float)side.X, (float)side.Y, (float)side.Z));
                         colors.Add(Color.Lerp(Color.black, paint[side.Corner], .7f));
+                        hints.Add(Vector2.zero);
                     }
                     int last = at.Count - 1;
                     var normal = Vector3.Cross(at[last - 1] - at[last - 2], at[last] - at[last - 2]).normalized;
@@ -597,6 +622,7 @@ namespace StaticVoid
                 }
                 drawn = new Mesh { indexFormat = at.Count > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16,
                     vertices = at.ToArray(), normals = normals.ToArray(), colors = colors.ToArray(), triangles = triangles.ToArray() };
+                drawn.SetUVs(1, hints);
                 drawn.RecalculateBounds();
             }
             owned.tile.GetComponent<MeshFilter>().sharedMesh = drawn ? drawn : owned.mesh;
@@ -616,7 +642,7 @@ namespace StaticVoid
         struct Cube
         {
             public TileDefinition d;
-            public int x, z, turns;
+            public int x, z, turns, topPaint, topRgb;
             public float y, tone;
         }
 
@@ -655,12 +681,16 @@ namespace StaticVoid
             var points = new List<Vector3>();
             var normals = new List<Vector3>();
             var colors = new List<Color>();
+            var styles = new List<Vector2>();
             var triangles = new List<int>();
+            int currentStyle = 0, currentRgb = 0;
             void Face(Vector3 a, Vector3 b, Vector3 c, Vector3 e, Vector3 normal, Color color)
             {
                 int i = points.Count;
                 points.Add(a); points.Add(b); points.Add(c); points.Add(e);
-                for (int k = 0; k < 4; k++) { normals.Add(normal); colors.Add(color); }
+                bool painted = currentStyle > 0 && normal.y > .55f;
+                if (painted) color = Paint(currentRgb);
+                for (int k = 0; k < 4; k++) { normals.Add(normal); colors.Add(color); styles.Add(new Vector2(painted ? currentStyle : 0,0)); }
                 // Unity draws a triangle's front where its corners run clockwise,
                 // which is where Cross(b-a, c-a) points.
                 bool flip = Vector3.Dot(Vector3.Cross(b - a, c - a), normal) < 0;
@@ -671,7 +701,7 @@ namespace StaticVoid
             {
                 int i = points.Count;
                 points.Add(a); points.Add(b); points.Add(c);
-                for (int k = 0; k < 3; k++) { normals.Add(normal); colors.Add(color); }
+                for (int k = 0; k < 3; k++) { normals.Add(normal); colors.Add(color); styles.Add(Vector2.zero); }
                 bool flip = Vector3.Dot(Vector3.Cross(b - a, c - a), normal) < 0;
                 triangles.Add(i); triangles.Add(flip ? i+2 : i+1); triangles.Add(flip ? i+1 : i+2);
             }
@@ -692,6 +722,7 @@ namespace StaticVoid
             foreach (var c in cubes)
             {
                 var d = c.d;
+                currentStyle = c.topPaint; currentRgb = c.topRgb;
                 var color = Shade(Paint(d.rgb), c.tone);
                 if ((d.shape == "block" || d.shape == "beam") && d.boxes != null && d.boxes.Length > 0)
                 {
@@ -767,6 +798,7 @@ namespace StaticVoid
             mesh.SetVertices(points);
             mesh.SetNormals(normals);
             mesh.SetColors(colors);
+            mesh.SetUVs(1,styles);
             mesh.SetTriangles(triangles, 0);
             mesh.RecalculateBounds();
             return mesh;
