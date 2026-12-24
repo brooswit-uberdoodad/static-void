@@ -189,6 +189,10 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/QuickSlotsCheck.exe" \
   tools/world/QuickSlotsCheck.cs "$rt/QuickSlots.cs"
 "$data/MonoBleedingEdge/bin/mono" "$out/QuickSlotsCheck.exe"
+# What is on a player: bad first, over on time by the server's clock, and only their own.
+"$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/ConditionsCheck.exe" \
+  tools/world/ConditionsCheck.cs "$rt/Conditions.cs" "$rt/QuickSlots.cs"
+"$data/MonoBleedingEdge/bin/mono" "$out/ConditionsCheck.exe"
 # Items as heard: one sound per use begun, made, broken off or set off, whoever uses it, and nothing replayed.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/UseEventsCheck.exe" \
   tools/world/UseEventsCheck.cs "$rt/UseEvents.cs" "$rt/QuickSlots.cs" "$rt/CombatEvents.cs" "$rt/StaticVoidSessionContracts.cs"

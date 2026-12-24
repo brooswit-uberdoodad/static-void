@@ -895,6 +895,10 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   `StaticVoidUseSounds.Install(clips)` plays a game's clips for them: an item's own
   (`potion_ember.use`), else its cue's (`throw.use`, the item's `cue`), else its
   kind's, else nothing, once for each step seen here.
+  `StaticVoidTraps.Apply(StaticVoidTrapsFrame)` lays each trap this player may know of as its item's art, flat on the ground and
+  small until the server's time reaches its `arms`. `StaticVoidQuickBar.Apply(StaticVoidConditionsFrame)` lists this player's own conditions
+  over the bar, bad ones first, each with its time left; a game's items JSON names them
+  (`"conditions": [{"id": "slowed", "name": "Slowed", "text": "walks at half speed", "bad": true}]`, `Conditions.cs`).
   `NODE_PATH="$STATIC_VOID_SDK_ROOT"
   node network/test-items-bridge.mjs OVERLAY` drives the emitted adapter through
   pick up, wield, draw, swap, drop, the other player's pick up and units on the ground and carried.

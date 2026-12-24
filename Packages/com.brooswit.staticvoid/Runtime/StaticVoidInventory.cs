@@ -54,6 +54,8 @@ namespace StaticVoid
 
         public Slot[] equipmentSlots = Array.Empty<Slot>();
         public Node[] nodes = Array.Empty<Node>();
+        /// What the conditions an item can put on somebody are called on screen.
+        public ConditionLook[] conditions = Array.Empty<ConditionLook>();
         public int backpackSize = 24, backpackColumns = 6;
         /// The server's slot names for the quick slots, first key first, four at
         /// most: usable items are put there to be used by a key
@@ -158,7 +160,9 @@ namespace StaticVoid
             inventory.session = session;
             inventory.world = world;
             inventory.enabled = true;
-            if (inventory.catalog.quickSlots.Length > 0) StaticVoidQuickBar.Attach(inventory);
+            if (inventory.catalog.quickSlots.Length == 0) return;
+            StaticVoidQuickBar.Attach(inventory);
+            StaticVoidTraps.Attach(inventory);
         }
 
         readonly Dictionary<string, KeyCode> keys = new Dictionary<string, KeyCode>();
@@ -679,7 +683,7 @@ namespace StaticVoid
             grounded.Clear();
         }
 
-        static int Hash(string s)
+        internal static int Hash(string s)
         {
             unchecked
             {

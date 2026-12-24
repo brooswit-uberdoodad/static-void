@@ -40,6 +40,7 @@ namespace StaticVoid
 
         public StaticVoidInventory inventory;
         readonly QuickSlots quick = new QuickSlots();
+        StaticVoidCondition[] conditions = Array.Empty<StaticVoidCondition>();
         string said;
         float saidUntil;
         // What the last press was for.
@@ -52,6 +53,9 @@ namespace StaticVoid
             bar.inventory = inventory;
             inventory.bar = bar;
         }
+
+        /// The server's time, from its answers.
+        internal ServerClock Clock => quick.clock;
 
         StaticVoidRoomSession Session => inventory != null ? inventory.session : null;
 
@@ -75,6 +79,10 @@ namespace StaticVoid
             Say(line);
             Refused?.Invoke(pressedDef, answer.answer);
         }
+
+        /// The conditions on everybody in sight, or null once the connection is
+        /// gone. This player's own are listed over the bar.
+        public void Apply(StaticVoidConditionsFrame frame) => conditions = frame?.rows ?? Array.Empty<StaticVoidCondition>();
 
         /// Whether the off hand holds something, so nothing here can be used:
         /// the server's own rule, told from this player's stance and kit.
@@ -130,8 +138,27 @@ namespace StaticVoid
             var y = Screen.height - Height;
             var taken = OffHandTaken;
             for (var i = 0; i < Slots.Length; i++) Slot(new Rect(x + i * (Cell + Gap), y, Cell, Cell), i, taken);
+            Upon(Screen.width / 2f, y - 40);
             if (said == null || Time.unscaledTime >= saidUntil) return;
             Words(new Rect(x - 100, y - 20, width + 200, 18), said, small, TextAnchor.UpperCenter, Color.white);
+        }
+
+        // What is on this player, side by side: red for bad, green for good.
+        void Upon(float middle, float y)
+        {
+            if (conditions.Length == 0) return;
+            var on = Conditions.On(conditions, CombatEvents.Player(Session.Identity), inventory.catalog.conditions,
+                quick.clock.At(Time.realtimeSinceStartupAsDouble), quick.clock.Known);
+            float width = 0;
+            foreach (var c in on) width += small.CalcSize(new GUIContent(c.line)).x + 14;
+            var x = middle - width / 2;
+            foreach (var c in on)
+            {
+                var wide = small.CalcSize(new GUIContent(c.line)).x + 10;
+                Fill(new Rect(x, y, wide, 17), c.bad ? new Color(.42f, .1f, .08f, .75f) : new Color(.08f, .3f, .14f, .75f));
+                Words(new Rect(x, y + 1, wide, 16), c.line, small, TextAnchor.UpperCenter, Color.white);
+                x += wide + 4;
+            }
         }
 
         void Slot(Rect r, int i, bool taken)
