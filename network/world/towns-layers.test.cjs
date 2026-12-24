@@ -6,6 +6,25 @@ const assert = require('node:assert/strict')
 const homes=require('./fixtures/homes.cjs')
 const game=homes({change:p=>{p.towns.start={gold:9000,wood:9000,built:2,workers:3};p.towns.raid.first=3600}})
 const {SECTION,packBlocks,Fabric,highestWall,highestLob}=require(game.out+'/check/masonry.js')
+// Logical paint stays a paid work record, even if it lies at an unrelated
+// terrain height or shares (x,z) with an actual ramp or its footing. Only
+// the physical blocks obey strict initial construction layers and siege aim.
+{
+ const cubes=[{id:890,x:0,z:0,y:-2,turns:0},{id:701,x:1,z:0,y:0,turns:0},
+   {id:890,x:1,z:0,y:1,turns:0},{id:703,x:1,z:0,y:1,turns:0},{id:891,x:2,z:0,y:4,turns:0}];
+ const realSpan=require(game.out+'/check/survey.js').spanOf, isPaint=id=>id===890||id===891;
+ const f=new Fabric(cubes,Uint8Array.from([1,3,1,3,1]),b=>isPaint(b.id)?({lo:b.y-.25,hi:b.y}):realSpan(b),id=>isPaint(id)?1:0);
+ const gated=()=>f.needsLayer(), placement=()=>f.todo(10,gated(),'build');
+ assert.deepEqual(cubes.map((_,i)=>gated()(i)),[false,false,false,true,false]);
+ assert(placement().includes(0)&&placement().includes(2)&&placement().includes(4),'all paint remains available for paid worker actions');
+ f.set(1,3);assert.equal(gated()(3),false,'missing lower paint does not block a real ramp over its footing');
+ f.set(3,3);f.set(2,1);f.set(4,1);
+ assert.deepEqual(f.targets(()=>true,()=>0),[3,1],'physical siege targeting never chooses a paint record');
+ assert.deepEqual(f.spansAt(1,0).map(s=>s.lo),[0,1],'paint on a physical ramp column adds no extra collider');
+ assert(f.spansAt(1,0)[1].ramp,'the remaining collider is the real catalog ramp');
+ assert.deepEqual(f.spansAt(2,0),[],'paid paint on native terrain has no collision');
+}
+
 const w=game.open('alpha'),{db,api}=w
 w.run(2)
 const freeze=()=>{for(const t of ['folk','town'])for(const r of [...db[t].iter()])db[t].key.update({...r,nextAt:w.clock+9_000_000_000n})}
