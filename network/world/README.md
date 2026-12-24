@@ -998,6 +998,9 @@ An empty or missing list changes nothing in a game: no slots, no rows.
 `node usables.test.cjs` plays it with two players and an NPC: every refusal, the swap during a cast,
 leaving and coming back, dropping and picking up, a republish, traps, and getting up once.
 `NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/test-usables-bridge.mjs OVERLAY` drives the emitted adapter.
+`bash tools/world/session.sh` (Mono and a C compiler; `check.sh` runs it too) runs the real `StaticVoidRoomSession`
+as a WebGL build compiles it: the exact item, slot and number a use asks for, another room's frames left
+alone, and everything gone and told again over a room change or a lost connection.
 
 ## Ownership and protocol
 
