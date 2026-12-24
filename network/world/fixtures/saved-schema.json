@@ -1136,6 +1136,12 @@
    "scheduledAt scheduleAt()"
   ]
  },
+ "room_natural": {
+  "options": "{name:\"room_natural\",public:false}",
+  "columns": [
+   "roomId string().primaryKey()"
+  ]
+ },
  "waiting": {
   "options": "{name:\"waiting\",public:false}",
   "columns": [

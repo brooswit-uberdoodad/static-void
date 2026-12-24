@@ -68,8 +68,11 @@ for dll in "$lib"/{mscorlib,System,System.Core,System.Web.Extensions,Facades/net
            "$managed"/UnityEngine.{CoreModule,PhysicsModule,JSONSerializeModule}.dll; do
   refs+=("-r:$dll")
 done
+. tools/world/runtime-files.sh
+runtime=()
+for f in "${runtimeFiles[@]}"; do runtime+=("$pkg/Runtime/$f.cs"); done
 "$data/NetCoreRuntime/dotnet" "$data/DotNetSdkRoslyn/csc.dll" -nologo -noconfig -nostdlib -langversion:9.0 \
-  -nowarn:0649 -out:"$out/check.exe" "${refs[@]}" "$pkg"/Runtime/{StreamedWorld,GridReplay}.cs \
+  -nowarn:0649 -out:"$out/check.exe" "${refs[@]}" "${runtime[@]}" \
   "$sample/GridPrediction.cs" tools/world/PredictionCoverage.cs "${checks[@]}"
 MONO_PATH="$managed" "$mono/bin/mono" "$out/check.exe" "${inputs[@]}"
 if [[ "$sourceDir" == --seam-retry ]]; then

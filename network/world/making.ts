@@ -12,7 +12,9 @@
 //   todays  which of the wares of a building it keeps up to their targets that day. A
 //           game may have hundreds of them, and a shop has room for a few: another choice
 //           for each building and each day, always the same one, so there is nothing to
-//           keep of it. A list its shelf has room for whole is all made every day
+//           keep of it. A list its shelf has room for whole is all made every day. What a
+//           shop is known for (`staple`) takes no turns: it has its place there every day,
+//           and only the room it leaves is for the others
 //   nextWare  which of those a building makes next
 //
 // Pure: no tables. townsfolk.ts asks this, and its workers do the making.
@@ -73,20 +75,22 @@ export const stuffShort = (r: Recipe, want: Stock, has: Stock): boolean => parts
 /** How many of a ware a building may be asked to have; and how many pieces of all its wares it has at most, unless its data says (`shelf`), and then no more than MOST. */
 export const TARGET = 8, SHELF = 24, MOST = 64;
 const scatter = (key: string): number => { let h = 0x811c9dc5; for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 0x01000193); h ^= h >>> 15; h = Math.imul(h, 0x2c1b3c6d); return (h ^ h >>> 13) >>> 0; };
-/** The wares a building keeps up to their targets on a day, in the order it goes by: all of them if its shelf has room for that, and of a longer
- * list as many as it has room for. */
+/** How much of a shelf is for the staples of a list, whatever else lies there. */
+export const roomHeld = (wares: readonly Ware[]): number => wares.reduce((n, r) => n + (r.staple ? r.target : 0), 0);
+/** The wares a building keeps up to their targets on a day, in the order it goes by: its staples, and all of the others if its shelf has room for
+ * that, and of a longer list as many as it has room for. */
 export function todays(wares: readonly Ware[], building: string, day: number, shelf = SHELF): Ware[] {
-  const all = wares.map(r => ({r, n: scatter(building + ' ' + day + ' ' + r.name)})).sort((a, b) => a.n - b.n || (a.r.name < b.r.name ? -1 : 1)).map(o => o.r);
-  let room = shelf;
+  const staples = wares.filter(r => r.staple), all = wares.filter(r => !r.staple).map(r => ({r, n: scatter(building + ' ' + day + ' ' + r.name)})).sort((a, b) => a.n - b.n || (a.r.name < b.r.name ? -1 : 1)).map(o => o.r);
+  let room = shelf - roomHeld(wares);
   const past = all.findIndex(r => (room -= r.target) < 0);
-  return past < 0 ? all : all.slice(0, past);
+  return [...staples, ...past < 0 ? all : all.slice(0, past)];
 }
 /** What it makes next for its shelf: of those it has too few of the one it has the smallest part of. there: what of its wares lies there, an item each.
- * What is left there from another day stays, and counts for the room there is. */
+ * What is left there from another day stays, and counts for the room there is for what takes turns; a staple has room of its own. */
 export function nextWare(wares: readonly Ware[], there: readonly string[], building: string, day: number, can: (r: Ware) => boolean, shelf = SHELF): Ware | undefined {
-  if (there.length >= shelf) return undefined;
+  const full = there.filter(item => !wares.some(r => r.staple && r.items![item])).length >= shelf - roomHeld(wares);
   const part = (r: Ware) => there.filter(item => r.items![item]).length / r.target;
-  return todays(wares, building, day, shelf).filter(r => part(r) < 1 && can(r)).reduce<Ware | undefined>((best, r) => best && part(best) <= part(r) ? best : r, undefined);
+  return todays(wares, building, day, shelf).filter(r => part(r) < 1 && (r.staple || !full) && can(r)).reduce<Ware | undefined>((best, r) => best && part(best) <= part(r) ? best : r, undefined);
 }
 /** Whether a town can do without what a ware takes. has: what it may spend, and what is put by. need, keep: what it said it has a use for, and what
  * of that isn't for sale; what it never said anything of it can't do without. */

@@ -10,7 +10,7 @@ import { type Box, type Solid, UNIT, chunkOf, join, packBoxes, silhouette } from
 import { catalog, hash } from './catalog';
 import { world as data } from './worlddata';
 import { type Placement, plan, transform, landmarks, stands } from './structures';
-import { compile, type StructureDef, type WorldPack } from './pack';
+import { compile, NATURAL, type StructureDef, type WorldPack } from './pack';
 import { layout, type Layout } from './building';
 import { badShape, towerLayout, type BeamDef, type LedgeDef, type ShapeInfo, type Tower, type Shape } from './tower';
 import { spanAt } from './mason';
@@ -69,13 +69,20 @@ const placeOf = (roomId:string) => roomId === PLAYTEST && rooms.includes(roomId)
 // catalog: the client computes the same from the catalog it loads.
 export const reach = catalog.definitions.reduce((n, d) => d.solidHeight > 0 ? Math.max(n, d.halfX, d.halfZ) : n, 0);
 
+/** A seed's number in the pack's list, whether or not its land is left as it is (pack.ts NATURAL). */
+export const numberOf = (seed:number) => seed % NATURAL;
+/** Whether the towns of a seed's world are on land left as it is. */
+export const isNatural = (seed:number) => seed >= NATURAL;
+export const seedAs = (number:number, natural:boolean) => natural ? number + NATURAL : number;
+
 // A room's seed: rooms start on different seeds and step through the list.
 export function seedFor(roomId:string, index:number) {
   const room = placeOf(roomId);
   if (room < 0) throw Error('Unknown survey');
-  return seeds[(room + index) % seeds.length];
+  const number = seeds[(room + index) % seeds.length];
+  return seedAs(number, !!towns?.natural?.seeds.includes(number));
 }
-// The same for a room saved when only its place in the list was kept.
+// The same for a room saved when only its place in the list was kept, and all land under towns was levelled.
 export function formerSeedFor(roomId:string, index:number) {
   const list = world.pack.formerSeeds ?? seeds, room = placeOf(roomId);
   if (room < 0) throw Error('Unknown survey');
@@ -85,13 +92,13 @@ export function formerSeedFor(roomId:string, index:number) {
 // A seed the pack's terrain profile covers has a sea and mountains (land.ts);
 // any other is the rolling ground it always was, byte for byte.
 const profile = world.pack.terrain.profile;
-const coastal = (seed:number) => !!profile && (profile.seeds?.includes(seed) ?? true);
+const coastal = (seed:number) => !!profile && (profile.seeds?.includes(numberOf(seed)) ?? true);
 const fields = new Map<number, HeightField>();
 function terrain(seed:number):HeightField {
   let f = fields.get(seed);
   if (!f) {
-    f = coastal(seed) ? new CoastTerrain(seed)
-      : new PerlinTerrain(seed, world.pack.terrain.amplitude, world.pack.terrain.scale);
+    f = coastal(seed) ? new CoastTerrain(numberOf(seed))
+      : new PerlinTerrain(numberOf(seed), world.pack.terrain.amplitude, world.pack.terrain.scale);
     if (fields.size >= 16) fields.delete(fields.keys().next().value!);
     fields.set(seed, f);
   }
@@ -155,7 +162,7 @@ function planned(seed:number, cx:number, cz:number):readonly Placement[] {
   const key = seed+'/'+cx+'/'+cz;
   let p = plans.get(key);
   if (!p) {
-    p = plan(seed,terrain(seed),cx,cz,size,world.roots,{maxDepth:4,maxPlacements:48,keepOut:world.keepOut});
+    p = plan(numberOf(seed),terrain(seed),cx,cz,size,world.roots,{maxDepth:4,maxPlacements:48,keepOut:world.keepOut});
     if (plans.size >= 4096) plans.delete(plans.keys().next().value!);
     plans.set(key, p);
   }
@@ -191,10 +198,10 @@ function flatsOf(seed:number, found:readonly Placement[]):Flat[] {
     const def = world.byId.get(p.id)!;
     if (def.flatten) flats.push({x:p.x,z:p.z,radius:p.radius,height:def.tower || floorOf(def) !== undefined ? groundOf(p) : p.height,ease:blend});
   }
-  for (const {site} of townsOf(seed)) {
+  for (const {site, natural} of townsOf(seed)) {
     const half = site.size/2, {mine} = site;
-    flats.push({x:site.x+half-0.5,z:site.z+half-0.5,radius:half+apron,height:site.base,ease},
-      {x:mine.x,z:mine.z,radius:MINE,height:terrain(seed).sample(mine.x, mine.z),ease:blend});
+    if (!natural) flats.push({x:site.x+half-0.5,z:site.z+half-0.5,radius:half+apron,height:site.base,ease});
+    flats.push({x:mine.x,z:mine.z,radius:MINE,height:terrain(seed).sample(mine.x, mine.z),ease:blend});
   }
   return flats;
 }
@@ -220,6 +227,7 @@ const tileSize = towns ? Object.values(towns.tilesets)[0].tileSize : 1;
 export type TownHere = {
   index:number, name:string, site:TownSite, plan:TownPlan,
   past:readonly Stage[],                                 // the former orders it was laid out by, none for one begun by today's
+  natural?:{x:number, z:number, size:number},            // on land left as it is (towns.ts natural): the square its hall was looked for in
   keeps:(x:number, z:number, radius:number) => boolean,  // ground kept clear of the seed's structures
   works:(x:number, z:number, radius:number) => boolean,  // of that its forest and its mine
   worksAt:(x:number, z:number) => readonly number[],     // the works whose tiles hold a world cell
@@ -277,7 +285,7 @@ export function townsOf(seed:number):TownHere[] {
     const far = (t:{x:number, z:number}) => (t.x-cx)**2 + (t.z-cz)**2;
     trees.sort((a, b) => far(a)-far(b) || a.x-b.x || a.z-b.z);
     // On ground as it will be, levelled for the town: dry, and no steeper anywhere round it than a step.
-    const ground = levelled(terrain(seed), [{x:cx, z:cz, radius:half+apron, height:site.base, ease}]);
+    const natural = isNatural(seed), ground = levelled(terrain(seed), natural ? [] : [{x:cx, z:cz, radius:half+apron, height:site.base, ease}]);
     const good = (x:number, z:number) => {
       if (!buildable(seed, x, z, 1)) return false;
       const all = [-1, 0, 1, 2].flatMap(i => [-1, 0, 1, 2].map(j => ground.sample(x+i, z+j)));
@@ -285,7 +293,9 @@ export function townsOf(seed:number):TownHere[] {
     };
     const deposits = depositsAt(def, site, seed, good).sort((a, b) => far(a)-far(b) || a.x-b.x || a.z-b.z);
     const works = (x:number, z:number, radius:number) => box(x, z, r+radius+1, site.forest) || box(x, z, MINE+blend+radius+1, site.mine);
-    return {index:site.def, name:def.towns[site.def].name, site, trees, deposits, works, ...layOut(seed, site, []),
+    return {index:site.def, name:def.towns[site.def].name, site, trees, deposits, works,
+      // One on land left as it is has no plan: all it has is out in the country (country.ts settle).
+      ...natural ? {natural:{x:site.x, z:site.z, size:site.size}, past:[], worksAt:() => [], plan:{size:0, works:[], gates:[], muster:{x:half, z:half}, late:[]}} : layOut(seed, site, []),
       keeps:(x:number, z:number, radius:number) => box(x, z, half+apron+ease+radius, {x:cx, z:cz}) || works(x, z, radius)};
   });
   if (laid.size >= 8) laid.delete(laid.keys().next().value!);
@@ -387,7 +397,7 @@ export function farTile(seed:number, tile:FarTile):string {
   let boxes = found.flatMap(p => boxesOf(seed, p, tile.level, ground)).filter(here);
   if (boxes.length > farMost) boxes = boxes.sort((a, b) => bulk(b)-bulk(a)).slice(0, farMost);
   const land = raw.land && ((x:number, z:number) => ({...raw.land!(x, z), height:ground.sample(x, z)}));
-  return farPayload({sea:raw.sea, land, sample:ground.sample}, seed, tile, packBoxes(boxes, cx*size, cz*size));
+  return farPayload({sea:raw.sea, land, sample:ground.sample}, numberOf(seed), tile, packBoxes(boxes, cx*size, cz*size));
 }
 
 /** What stands of one work of a town (its blocks, in the world), as a client far
@@ -397,7 +407,7 @@ export function workBoxes(seed:number, base:number, blocks:Iterable<{id:number,x
   if (!boxes.length) return '';
   let x = Infinity, z = Infinity;
   for (const b of boxes) { x = Math.min(x, Math.floor(b[0]/UNIT)); z = Math.min(z, Math.floor(b[2]/UNIT)); }
-  return JSON.stringify({format:1, seed, x, z, ...packBoxes(boxes, x, z)});
+  return JSON.stringify({format:1, seed:numberOf(seed), x, z, ...packBoxes(boxes, x, z)});
 }
 
 // kind 'wfc' is a building; kind 'tower' also gives the height of its ground
@@ -485,7 +495,7 @@ export function materialize(roomId:string, seed:number, cx:number, cz:number) {
   for (const t of townsOf(seed)) {
     const {site, name} = t;
     const minX=site.x, minZ=site.z, maxX=site.x+site.size-1, maxZ=site.z+site.size-1;
-    if (maxX>=x0 && minX<=x1 && maxZ>=z0 && minZ<=z1)
+    if (!t.natural && maxX>=x0 && minX<=x1 && maxZ>=z0 && minZ<=z1)
       regions.push({name,kind:'tower',minX,minZ,maxX,maxZ,base:site.base,storeys:TOWN_STOREYS,storeyHeight:TOWN_STOREY});
     const {mine} = site;
     emit(towns!.gold.mine, mine.x, mine.z, 0);
@@ -500,7 +510,7 @@ export function materialize(roomId:string, seed:number, cx:number, cz:number) {
   const shaped = levelled(raw, flatsOf(seed, found));
   // Old worlds keep their exact payload: cubes appear only when there are some,
   // and the sea's level with a biome digit for every vertex only with a sea.
-  return JSON.stringify({format:catalog.format,catalog:hash,roomId,seed,...steepness,...settled,...landed(seed),cx,cz,
+  return JSON.stringify({format:catalog.format,catalog:hash,roomId,seed:numberOf(seed),...steepness,...settled,...landed(seed),cx,cz,
     heights:heights(shaped,cx,cz,size),tiles,regions,...(cubes.length ? {cubes} : {}),
     ...(raw.sea !== undefined && raw.land ? {sea:raw.sea, land:digits(raw,x0,z0)} : {})});
 }
@@ -538,9 +548,13 @@ const steepness:{steep?:number} = world.pack.terrain.steep === undefined ? {} : 
 // that a chunk without it was made with: another one levels ground and plants a forest.
 const settled:{towns?:number} = (towns?.towns.length ?? 0) > 2 ? {towns:towns!.towns.length} : {};
 // And whether the pack's `ashore` (towns.ts) took one of them out of the sea on
-// this seed: a chunk made before it did levels the sea floor for it.
+// this seed: a chunk made before it did levels the sea floor for it. And whether
+// the land under them is left as it is.
 const moved = new Map<number, {ashore?:number}>();
-function landed(seed:number):{ashore?:number} {
+function landed(seed:number):{natural?:1, ashore?:number} {
+  return isNatural(seed) ? {natural:1, ...ashored(seed)} : ashored(seed);
+}
+function ashored(seed:number):{ashore?:number} {
   if (!towns?.ashore || terrain(seed).sea === undefined) return {};
   let m = moved.get(seed);
   if (!m) {
@@ -557,7 +571,7 @@ function stampOf(roomId:string, seed:number):string {
   const key = seed+'/'+roomId;
   let s = stamps.get(key);
   if (!s) {
-    s = JSON.stringify({format:catalog.format,catalog:hash,roomId,seed,...steepness,...settled,...landed(seed)}).slice(0,-1) + ',"cx":';
+    s = JSON.stringify({format:catalog.format,catalog:hash,roomId,seed:numberOf(seed),...steepness,...settled,...landed(seed)}).slice(0,-1) + ',"cx":';
     if (stamps.size >= 16) stamps.clear();
     stamps.set(key, s);
   }

@@ -2619,6 +2619,11 @@ itself has no use for. They are no part of a kit, and of nobody's floor or targe
 - `shelf` is how many pieces of all of them the building has room for (24, at most 64). A list whose
   targets add up to more than that takes turns: each day (UTC) as many kinds as there is room for,
   the same for everybody. What is left from another day stays for sale, and takes up room.
+- `staple: true` marks what a shop is known for. Those take no turns: each has room for its `target`
+  every day, whatever else lies there, and only the rest of the shelf is for the others. A pack
+  whose staples need more room than the shelf has, or have no price, is refused. In a room saved
+  before there were any, what already lies there stays and the staples are made besides, so for a
+  while it may hold more than `shelf`.
 - A building makes one at a time, of the kind it has the smallest part of its target of.
 - They come last: after building, mending, what people wear and what the shelves are to have of
   that. They only take what the town has over and would sell anyhow.
@@ -2948,10 +2953,12 @@ Beside one of a town's shopkeepers or fences a player turns to them with `tradeW
 away) and sees in `trade_lines` what there is to do: a row for each lot, with its price now, how many there are and `why` when
 it can't be done. `tradeIntent({sequence, what, side, n, gold})` takes one up: any whole number of units, for the gold they were
 shown. `stalls.ts` works it out again from the rows as they are; at a worse price nothing happens, at a better one they have
-that. Both sides then change in the same reducer or neither does (`townsfolk.ts` `deal`): should the second fail, it throws.
+that. Both sides change in the same reducer (`townsfolk.ts` `deal`): should the second fail it throws, for the database to
+take back the first. The tests see it throw; that a running database takes it back has not been tried.
 
 - The shop in the hall sells the resources the town can spare, over what it keeps for itself, and buys nothing. Any shop
-  sells the gear on its own shelf over what its building keeps, and its `wares` that are there.
+  sells the gear on its own shelf over what its building keeps, and its `wares` that are there. A staple it is out of has
+  its row too, with why: `being made`, `waits for metal` (all the town has none of to spare), or `none`.
 - A fence buys resources, straight into the town's stores, so has none to sell. Gear they buy and sell again (`trade.ts`),
   until a town's fences have 80 pieces: then they buy no more of it, and still sell.
 - What the town deals in and is out of has a row that says `none`. What the game's towns don't deal in has no row.
@@ -3090,10 +3097,31 @@ grades: {footing: 700, stair: 703, deep: 3, steps: 4}
   goes (`treadOf`, and `TownBlocks.Raised` in the client).
 - **In a saved room** whatever was begun stays where it was laid, and what is begun from then on is built this way.
 
-The town within its walls is still on ground levelled for it. `grades.ts` has the rules, pure. `grades.test.cjs` tries them on made-up land,
+##### A town on land left as it is
+
+A town within its walls is on ground levelled for it. `natural` names seeds on which nothing is:
+
+```js
+natural: {seeds: [77]}
+```
+
+- **No square, no walls, no plan.** The hall is a building out there like any other. It stands as near the middle of what would be the
+  town's square as it needs little footing and has room for a road before its door (`hallFor`, `country.ts`).
+- **All of `order`** but the ring comes along the roads from the hall's door, by the code that grows an outpost and in the same rows of `lot`.
+  Its `start` stands on the first day, roads too, and what doesn't fit anywhere is passed over.
+- **It leaves a way on.** Neither a building nor the way to it may shut the last road in, as long as there is anywhere for one to go (`leads`, `streets.ts`).
+- **Its wall** is still to come: such a town is open on all sides, so no game should list a seed yet.
+- **Only new rooms, and only where the pack says so.** Any seed may be in `natural`, high or low, old or new, and no number means it by itself.
+  What it says goes for a room when somebody hosts it anew or switches it to that seed. The room then has a row of its own (`room_natural`),
+  written with its seed and never after. So a room in use has the ground it had whatever the list says later: levelled without that row, also
+  if its very seed is listed now, and natural with it, also if its seed is listed no more. Leave `grades` and `outposts` in for those.
+- **Rooms from before `room_seed`** find theirs by the old list, so the pack has to give `formerSeeds` along with `natural`. Only one with a
+  landscape profile on all its seeds needs none, as every such room is older than profiles.
+
+`grades.ts` has the rules, pure. `grades.test.cjs` tries them on made-up land,
 `streets.test.cjs` does so with roads, paths and fences. `uneven.test.cjs` grows outposts and halls on hilly worlds, held to one set of rules
 (`fixtures/roots.cjs`): what is under every cell, that every door is walked to and through, and that both are planned by the same code. `towns-uneven.test.cjs`
-plays rooms in which towns pay for it all, use it and mend it, and a saved one.
+plays rooms in which towns pay for it all, use it and mend it, and a saved one. `towns-natural.test.cjs` plays whole towns on land left as it is.
 
 `country.test.cjs` does the same as `uneven.test.cjs` on worlds as they come. `towns-grown.test.cjs` plays two
 rooms in which they grow, knocks a building and its road down and goes on from a saved one. `towns-outposts.test.cjs`

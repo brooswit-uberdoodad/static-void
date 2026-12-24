@@ -1,4 +1,5 @@
 // What goes wrong while a town's workers make things (townsfolk.ts craft, tidy, setTo):
+//   half   All of its workers are short of something and there are places for them all: half of them at most make things.
 //   left   Somebody dies at it: it stays as far as it was, and the next goes on with it, for the one price.
 //   way    Somebody stands in the place: it is made at another, and that one isn't lost.
 //   again  Published with somebody at it: the same.
@@ -19,6 +20,26 @@ const change = pack => {
   for (const town of t.towns) Object.assign(town.units.find(u => u.role === 'worker'), {kit: [{[HAND]: 'handaxe'}], least: []})
 }
 const {towns, check, open} = homes({coast: true, gather: true, stations: true, change}); check(towns)
+
+// ---- half ----
+const hands = 6, busy = {ember: 0, tide: 0}
+{
+  const {towns, check, open} = homes({coast: true, gather: true, stations: true, change: pack => {
+    change(pack); pack.towns.start.workers = hands
+    Object.assign(pack.towns.buildings.hall.recipes[0], {seconds: 30, station: ['desk', 'post', 'bench']})
+  }}); check(towns)
+  const w = open(ROOM), made = n => [...w.db.item.iter()].filter(i => i.def === 'handaxe' && i.owner.startsWith('npc:') && w.db.folk.key.find(i.owner.slice(4))?.town === ROOM + '/' + n).length
+  w.until('everybody has one', 10 * 60, () => made('ember') >= hands && made('tide') >= hands, () => {
+    w.books()
+    for (const n of ['ember', 'tide']) {
+      const all = w.people(n, 'worker'), at = all.filter(f => f.job === 'craft').length
+      assert.ok(at * 2 <= all.length, `${at} of ${all.length} workers of ${n} make things`); busy[n] = Math.max(busy[n], at)
+    }
+  })
+  for (const n of ['ember', 'tide']) assert.ok(busy[n] > 1, 'more than one at once: ' + busy[n])
+}
+
+// ---- The rest: one piece at a time ----
 let w = open(ROOM)
 const T = 'ember', KEY = ROOM + '/' + T, TIDE = ROOM + '/tide'
 const crafts = (key = KEY) => [...w.db.craft.iter()].filter(c => c.town === key), at = () => crafts().find(c => c.paid && c.until), axes = key => [...w.db.item.iter()].filter(i => i.def === 'handaxe' && (i.owner === 'stock:' + key || w.db.folk.key.find(i.owner.slice(4))?.town === key)).length
@@ -82,4 +103,4 @@ sell(); until('somebody at another', 30 * 60, () => at() && left(at()) > 40_000)
   until('and it is made', 40 * 60, () => done() > n)
 }
 assert.equal(done() + crafts().filter(c => c.paid).length, w.ledger.crafts + 1)
-console.log('PASS towns-bench: ' + bought + ' begun by the time the first was left; ' + done() + ' made after the new version')
+console.log('PASS towns-bench: ' + bought + ' begun by the time the first was left; ' + done() + ' made after the new version; ' + busy.ember + ' and ' + busy.tide + ' of ' + hands + ' at it at once')

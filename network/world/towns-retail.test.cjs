@@ -1,5 +1,6 @@
 // What a town makes to be used, from its stores to somebody's quick slot, in real towns (towns.ts wares, townsfolk.ts, stalls.ts, uses.ts):
-//   retail  A potion in the hall and a scroll at the farm, each in the shop that makes it and in no other. Out of it, a shop has no offer.
+//   retail  A potion in the hall and a scroll at the farm, each in the shop that makes it and in no other. Out of the scroll its shop has no
+//           offer; the potion is one the hall always has a place for, so its line stays and says what it waits for.
 //           The town has none of what either takes: once there is nothing better to do its workers fetch fiber and gems, weave cloth
 //           out of some of it, and make one; a player buys that very one, for its price to the coin, and
 //           uses it from a quick slot, and it has a charge less. What people wear is made and kept as before, and nobody is given a potion.
@@ -25,7 +26,7 @@ const stage = homes({metal: 400, coast: true, gather: true, stations: true, rule
   t.deposits.push({object: FLAX, resource: 'fiber', count: 3, each: 60, again: 60})
   t.buildings.hall.jobs = {}
   rooms.council.stations[2].kind = 'counter'; rooms.granary.stations[1].kind = 'counter'; rooms.stores.stations.push({kind: 'till', x: 3, z: 2})
-  Object.assign(t.buildings.hall, {wares: [ware(POTION, FROM[POTION], 'desk')], shelf: 4}); Object.assign(t.buildings.farm, {wares: [ware(SCROLL, FROM[SCROLL], 'bench')], recipes: [WEAVE]})
+  Object.assign(t.buildings.hall, {wares: [{...ware(POTION, FROM[POTION], 'desk'), staple: true}], shelf: 4}); Object.assign(t.buildings.farm, {wares: [ware(SCROLL, FROM[SCROLL], 'bench')], recipes: [WEAVE]})
   for (const n of t.towns) {
     delete n.studies // nothing but the wares takes gems
     for (const u of n.units) if (u.role === 'soldier') u.cost = {gold: 10, metal: 9000}; else if (u.at === 'barracks') { u.at = 'hall'; u.places = 1 }
@@ -79,12 +80,14 @@ const look = () => {
   had = has
   for (const d of [POTION, SCROLL]) assert.ok(all(d).every(i => !i.owner.startsWith('aside:') && !(i.owner.startsWith('npc:') && !i.slot.startsWith('pack:'))), 'it is nobody’s gear')
 }
+let told // why the hall had no potion
 function retail(def, at, other, effect) {
   let k; w.until('somebody at the counter of the ' + at, 1200, () => !!(k = minding(at)), look)
   const work = db.station.key.find(k.key).work, shelf = () => all(def).filter(i => i.owner === stockOf(T) && i.slot === work)
-  // Out of it: there is no such line, and none to be had by asking. (What they had made by then is gone, on nobody's books.)
+  // Out of it: no line but that of what a shop always has a place for, and none to be had by asking. (What they had made by then is gone, on nobody's books.)
   w.lose(() => { for (const i of shelf()) db.item.id.delete(i.id) })
-  a.to(k.key); assert.equal(a.line(def), undefined, 'no offer of what there is none of'); a.given(PRICE[def])
+  a.to(k.key); a.given(PRICE[def])
+  const none = a.line(def); if (def === POTION) { assert.deepEqual([none.have, none.gold, none.side, none.def], [0, PRICE[def], 'buy', def]); assert.match(none.why, /^(waits for fiber|being made|none)$/); told = none.why } else assert.equal(none, undefined, 'no offer of what there is none of')
   same('nor is there any', () => a.buy({what: def, gold: PRICE[def]}))
   // Made.
   const before = made[def]; w.until('one is made', 2400, () => shelf().length > 0, look); assert.ok(made[def] > before, 'out of the town’s own stores')
@@ -95,7 +98,7 @@ function retail(def, at, other, effect) {
   same('for less', () => a.buy(l, l.gold - 1)); assert.ok(shelf().length >= there)
   const lay = shelf().length; w.lose(() => { a.buy(l); a.buy(l) })
   assert.deepEqual([a.gold(), a.mine().map(i => i.id), w.stores(n), shelf().length], [0, [id], {...stores, gold: stores.gold + PRICE[def]}, lay - 1], 'one, once, the oldest, for its price')
-  assert.equal(a.line(def)?.have ?? 0, lay - 1); assert.ok(!shelf().some(i => i.id === id))
+  assert.equal(a.line(def)?.have ?? 0, lay - 1); assert.equal(a.line(def) !== undefined, def === POTION || lay > 1); assert.ok(!shelf().some(i => i.id === id))
   // Not in the other shop, whatever lies on this one's shelf.
   const o = minding(other); if (o) { a.to(o.key); assert.equal(a.line(def), undefined, 'not made there, not sold there') }
   // Used.
@@ -128,4 +131,4 @@ w.run(120, () => { look(); for (const d of [POTION, SCROLL]) assert.ok(most(d) <
   assert.equal(b.use(1, scroll), 'empty', 'all four are out')
   const again = stage.open('alpha', {from: w}); assert.equal(again.db.usableCharge.id.find('item:' + scroll).full, full + micros(2 * EVERY), 'kept over a restart')
 }
-console.log(`PASS towns-retail: ${made[POTION]} potions and ${made[SCROLL]} scrolls made, ${woven} times woven; each bought once, used, and a lost one back with its charges out`)
+console.log(`PASS towns-retail: ${made[POTION]} potions and ${made[SCROLL]} scrolls made, ${woven} times woven; the hall out of potions said “${told}”; each bought once, used, and a lost one back with its charges out`)

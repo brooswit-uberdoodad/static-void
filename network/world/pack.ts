@@ -41,6 +41,9 @@ export interface TerrainProfile {
   seeds?: number[];      // of the pack's seeds; all of them without
   view?: {default: number, max: number};  // cells of distant land (horizon.ts)
 }
+/** Added to the number of a seed whose land is left as it is under the towns (towns.ts natural), for all that asks which world it is:
+ * the same number without it is the world with levelled towns it always was. Beyond every number a pack can list. */
+export const NATURAL = 2 ** 32;
 export interface WorldPack {
   format: 1;
   seeds: number[];       // a room starts on the first; switching moves to the next
@@ -164,6 +167,14 @@ export function compile(pack: WorldPack, known: (id: number) => boolean, shapeOf
   if (pack.ridables !== undefined) checkRidables(pack.ridables, !!pack.towns);
   if (pack.towns !== undefined) {
     checkTowns(pack.towns, known, shapeOf, solid, narrow, pack.ridables?.kinds);
+    const {natural} = pack.towns;
+    if (natural !== undefined) {
+      if (!Array.isArray(natural.seeds) || !natural.seeds.length || natural.seeds.some(s => !pack.seeds.includes(s))) fail('towns natural seeds must be some of the seeds');
+      // This list is only for rooms begun from now on: one in use stays on the ground it has, whatever its seed is (index.ts roomNatural).
+      // A room that kept only its place in the list finds its seed by the old one. Every such room is from before profiles, so none is on a seed with one.
+      if (!pack.formerSeeds && pack.seeds.some(s => !profile || !(profile.seeds?.includes(s) ?? true))) fail('towns natural needs formerSeeds, the list as it was before');
+      if (!pack.towns.grades || !pack.towns.outposts?.grows) fail('towns natural takes grades and outposts that grow');
+    }
     for (const t of pack.towns.towns) if (pack.camps?.some(c => c.name === t.name)) fail('a town and a camp are both named ' + t.name);
   }
   // Rules share objects for shared children, as structures.ts expects.

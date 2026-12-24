@@ -7,7 +7,7 @@
 // a person or an AI says what to do. Landed hits may flinch, stagger or knock
 // down their target (impact.ts).
 import {schema, table, t, ScheduleAt, SenderError, type ReducerCtx, type ViewCtx} from 'spacetimedb/server';
-import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, waterOf, towersOf, surfaceOf, heightAt, gradeAt, hasSlopes, reach, rooms, PLAYTEST, playtestDatabases, seeds, seedFor, formerSeedFor, spawnsIn, camps, campSites, viewFor, farTile, farLook, workBoxes, towns, townsOf, landChunk, currentPayload, ridables, usables} from './survey';
+import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, blocked, tilesOf, solid, solidCells, waterOf, towersOf, surfaceOf, heightAt, gradeAt, hasSlopes, reach, rooms, PLAYTEST, playtestDatabases, seeds, seedFor, formerSeedFor, numberOf, isNatural, seedAs, spawnsIn, camps, campSites, viewFor, farTile, farLook, workBoxes, towns, townsOf, landChunk, currentPayload, ridables, usables} from './survey';
 import {farTiles, farKey, farReach, centreOf, viewCells, takeTurns} from './horizon';
 import {OUT} from './country';
 import {townsfolk, overlayOf, strokes, type Lost} from './townsfolk';
@@ -25,7 +25,7 @@ import {skillsOf, UNSKILLED, type Skills} from './skills';
 import {CLEAR, type Other, Crowd, among, apart, landedOn, landing, open, other} from './bodies';
 import {gauge, type Course, type Leaper, type Reach as Leaps} from './leaps';
 import {steer, type Ground as Footing} from './nav';
-import {handling, moved, type Defs, type Held, type SwingTiming, type Fists, checkDefs, checkFists, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade} from './items';
+import {handling, moved, type Defs, type Held, type SwingTiming, type Fists, checkDefs, checkFists, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade, priced} from './items';
 import {checkStacks, exchange, merges, roomFor as roomInPack, stackDefs, type Carried, type Change} from './stacks';
 import {type Price, type Resource} from './ledger';
 import {isPrivate} from './items';
@@ -281,6 +281,10 @@ const room = table({name:'room', public:false}, {
 // from the former list, the first time anything asks (seedOf). A table of its
 // own because a new column on room would be a breaking publish.
 const roomSeed = table({name:'room_seed', public:false}, {roomId:t.string().primaryKey(), seed:t.u32()});
+// The rooms begun on a seed whose land is left as it is under the towns (towns.ts
+// natural). It is written with the seed and never after, so what the pack lists
+// changes no room in use: one without a row stays on the levelled ground it has.
+const roomNatural = table({name:'room_natural', public:false}, {roomId:t.string().primaryKey()});
 // Where each player really stands, between cell centres (walk.ts). explorer
 // and player keep the cell this position is in, so everything that works in
 // cells (chunks, rules, resume, goals) is unchanged. sequence is the last walk
@@ -865,7 +869,7 @@ const sparkUser = table({name:'spark_user', public:false}, {id:t.u64().primaryKe
 const lastUse = table({name:'last_use', public:false}, {identity:t.identity().primaryKey(), at:t.u64(), sequence:t.u32(), answer:t.string()});
 // One clock while there is any condition, veil or trap (effectTurn).
 const effectClock = table({name:'effect_clock', public:false}, {scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt()});
-const db = schema({stack,dealing,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum,gear,gearClock,casting,used,spark,trap,condition,usableCharge,wornSince,lastUse,effectClock,waiting,coat,trail,sparkUser});
+const db = schema({stack,dealing,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,roomNatural,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum,gear,gearClock,casting,used,spark,trap,condition,usableCharge,wornSince,lastUse,effectClock,waiting,coat,trail,sparkUser});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.
@@ -1361,19 +1365,20 @@ function dropNpc(ctx:Context, key:string) {
 // The seed a room is on now. Everything asks here, never the pack's list.
 function seedOf(ctx:Context, roomId:string):number {
   const kept = ctx.db.roomSeed.roomId.find(roomId);
-  if (kept) return kept.seed;
+  if (kept) return seedAs(kept.seed, !!ctx.db.roomNatural.roomId.find(roomId));
   const seed = formerSeedFor(roomId, ctx.db.room.roomId.find(roomId)?.seedIndex ?? 0);
   ctx.db.roomSeed.insert({roomId, seed});
   return seed;
 }
 
 // Put a room on one of the pack's seeds. Its chunks belong to the old seed.
-function setSeed(ctx:Context, roomId:string, seedIndex:number) {
+function setSeed(ctx:Context, roomId:string, seedIndex:number, seed = seedFor(roomId, seedIndex)) {
   const row = ctx.db.room.roomId.find(roomId), index = row?.seedIndex ?? 0;
-  const before = seedOf(ctx, roomId), seed = seedFor(roomId, seedIndex);
+  const before = seedOf(ctx, roomId);
   if (index === seedIndex && before === seed) return;
   if (row) ctx.db.room.roomId.update({roomId,seedIndex}); else ctx.db.room.insert({roomId,seedIndex});
-  ctx.db.roomSeed.roomId.update({roomId, seed});
+  ctx.db.roomSeed.roomId.update({roomId, seed:numberOf(seed)});
+  if (isNatural(seed) !== isNatural(before)) { if (isNatural(seed)) ctx.db.roomNatural.insert({roomId}); else ctx.db.roomNatural.roomId.delete(roomId); }
   for (const c of [...ctx.db.chunk.iter()]) if (c.roomId===roomId) ctx.db.chunk.key.delete(c.key);
   for (const n of [...ctx.db.npc.iter()]) if (n.roomId===roomId) dropNpc(ctx, n.key);
 }
@@ -1539,7 +1544,7 @@ function clearPlaytest(ctx:Context) {
   clearShots(ctx, PLAYTEST);
   clearCamps(ctx, PLAYTEST);
   for (const i of [...ctx.db.item.iter()]) if (i.roomId===PLAYTEST) unmake(ctx, i.id);
-  for (const name of ['casting', 'used', 'trap', 'waiting', 'riding', 'aiming', 'loading', 'gear', 'gearClock', 'ridable', 'chunk', 'lastTile', 'entity', 'entityBody', 'entityClock', 'reaction', 'room', 'roomSeed', 'issued', 'stack', 'stance',
+  for (const name of ['casting', 'used', 'trap', 'waiting', 'riding', 'aiming', 'loading', 'gear', 'gearClock', 'ridable', 'chunk', 'lastTile', 'entity', 'entityBody', 'entityClock', 'reaction', 'room', 'roomSeed', 'roomNatural', 'issued', 'stack', 'stance',
     'npcBody', 'allegiance', 'campUnit', 'strike', 'attack', 'attackClock', 'hitState', 'hitForce', 'vista', 'farLand', 'farClock',
     'farNext', 'folk', 'route', 'watched', 'burden', 'hiring', 'station', 'minding', 'posted', 'playtestClock', 'sprint', 'wallrun', 'walljump', 'wallride', 'feather', 'rush', 'momentum', 'toppled',
     'dealing', 'craft', 'facility', 'career', 'townNeed'] as const) {
@@ -2959,7 +2964,7 @@ function trade(ctx:Context, c:Actor, ask:Extract<Intent, {act:'trade'}>, scene:S
   // What came with somebody and was never made is nobody's to keep (holdings.ts shelve).
   if (it && ctx.db.issued.id.find(it.id)) return;
   if (!people.deal(ctx, at.town, buys ? {takes:gold, gives:goods} : {takes:goods, gives:gold})) return;
-  // The town has done its half by now. Whatever goes wrong with the other undoes both, by undoing all of this call.
+  // The town has done its half by now. Should the other fail this throws, for the database to take back the whole call (not tried yet in a running one).
   if (it && !buys && !shelve(ctx, it.id, fenceOf(at.town))) throw new Error('Half a trade');
   repack(ctx, c, done.change);
   if (it && buys) {
@@ -3232,8 +3237,11 @@ function nextWorld(ctx:Context, roomId:string, actor:Player, sequence:number) {
   // The next on the list that isn't this one: a former list may have had it elsewhere.
   const now = seedOf(ctx, roomId);
   let seedIndex = (ctx.db.room.roomId.find(roomId)?.seedIndex ?? 0) + 1;
-  for (let i=1; i < seeds.length && seedFor(roomId, seedIndex) === now; i++) seedIndex++;
-  setSeed(ctx, roomId, seedIndex >= 0xffffffff ? 0 : seedIndex);
+  const again = () => numberOf(seedFor(roomId, seedIndex)) === numberOf(now);
+  for (let i=1; i < seeds.length && again(); i++) seedIndex++;
+  // With no other there is, it is the same world again: clients tell worlds apart by the number.
+  if (seedIndex >= 0xffffffff) seedIndex = 0;
+  setSeed(ctx, roomId, seedIndex, again() ? now : undefined);
   for (const row of [...ctx.db.lastTile.iter()]) if (row.roomId===roomId) ctx.db.lastTile.delete(row);
   ctx.db.reaction.roomId.delete(roomId);
   ctx.db.entityClock.roomId.delete(roomId);
@@ -4819,6 +4827,8 @@ for (const u of (towns?.towns ?? []).flatMap(t=>t.units)) for (const held of [u.
 
 for (const [name, b] of Object.entries(towns?.buildings ?? {})) for (const r of [...b.recipes ?? [], ...b.wares ?? []]) for (const item of Object.keys(r.items ?? {}))
   if (!itemsOn || !defs[item]) throw Error('Town building ' + name + ' makes ' + item + ', which is no item');
+for (const [name, b] of Object.entries(towns?.buildings ?? {})) for (const r of b.wares ?? []) if (r.staple) for (const item of Object.keys(r.items ?? {}))
+  if (!priced(defs[item].price)) throw Error('Town building ' + name + ' always has ' + item + ' for sale, which has no price');
 for (const [name, b] of Object.entries(towns?.buildings ?? {})) for (const {item} of b.forges ?? [])
   if (!itemsOn || !defs[item]?.worth) throw Error('Town building ' + name + ' forges ' + item + ', which is no item anybody would trade up to');
 
@@ -5479,7 +5489,7 @@ export const distantWorks = db.view({name:'distant_works', public:true},
 export const viewDistance = db.view({name:'view_distance', public:true},
   t.array(t.row('PlayerView', {seed:t.i64(), cells:t.i32(), most:t.i32(), tiles:t.i32()})), ctx => {
     const v = ctx.db.vista.identity.find(ctx.sender);
-    return v ? [{seed:v.seed, cells:v.cells, most:viewFor(Number(v.seed)).max, tiles:shownTiles(v).length}] : [];
+    return v ? [{seed:BigInt(numberOf(Number(v.seed))), cells:v.cells, most:viewFor(Number(v.seed)).max, tiles:shownTiles(v).length}] : [];
   });
 
 // ---- What a player sees of the towns (townsfolk.ts) ----

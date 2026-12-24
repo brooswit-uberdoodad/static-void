@@ -8,11 +8,13 @@ dest=${1:?absolute fresh project path}
 pkg=com.brooswit.staticvoid
 mkdir "$dest"
 mkdir -p "$dest"/{Assets/{Editor,Plugins/WebGL,Resources,WebGLTemplates/SurveyV1},Packages,ProjectSettings}
-# Compile only the receiver and sampler, without unrelated games, plugins or generators.
+# Compile only the receiver and sampler, and what they need, without unrelated games, plugins or generators.
 src="../../../Packages/$pkg"
 mkdir -p "$dest/Packages/$pkg/Runtime"
 cp "$src"/{package.json,Runtime}.meta "$src/package.json" "$dest/Packages/$pkg/"
-cp "$src"/Runtime/{Brooswit.StaticVoid.Runtime.asmdef,StreamedWorld.cs,GridReplay.cs}{,.meta} "$dest/Packages/$pkg/Runtime/"
+cp "$src"/Runtime/Brooswit.StaticVoid.Runtime.asmdef{,.meta} "$dest/Packages/$pkg/Runtime/"
+. ../runtime-files.sh
+for f in "${runtimeFiles[@]}"; do cp "$src/Runtime/$f.cs"{,.meta} "$dest/Packages/$pkg/Runtime/"; done
 cp -R "$src/Samples~/WorldSurvey" "$dest/Assets/"
 for input in Tiles.json Survey.shader; do
   mv "$dest/Assets/WorldSurvey/$input" "$dest/Assets/WorldSurvey/$input.meta" "$dest/Assets/Resources/"
