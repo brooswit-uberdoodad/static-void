@@ -134,10 +134,18 @@ export function mayShoot(by:Side, target:Character, feud:Feud):boolean {
     (relation(by, target, feud) === 'foe' || (target.kind !== 'player' && target.stance !== 'friendly'));
 }
 
-/** Whether a shot that mends may take: on a hurt ally's body, never one's own,
- * and on nobody else, a neutral or a foe, whoever sent it. */
+/** Whether what helps may take: on an ally, oneself included, and on any player
+ * there is no quarrel with. Never on a foe, nor on an NPC that is nobody's
+ * friend. Whom an AI sets out to help is its own choice, its allies. */
+export function maySupport(by:Side, target:Character, feud:Feud):boolean {
+  const r = relation(by, target, feud);
+  return r === 'ally' || (r === 'neutral' && target.kind === 'player');
+}
+
+/** Whether a shot that helps may take: as above, but on a living body and never
+ * one's own. */
 export const mayMend = (by:Side, target:Character, feud:Feud):boolean =>
-  target.health > 0 && target.key !== by.key && relation(by, target, feud) === 'ally';
+  target.health > 0 && target.key !== by.key && maySupport(by, target, feud);
 
 /** Whether it can walk at all now. */
 export const canWalk = (c:Character, now:bigint) => c.health > 0 && c.downUntil <= now;
