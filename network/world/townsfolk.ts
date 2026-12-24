@@ -2202,6 +2202,11 @@ export function townsfolk(h: Hooks) {
     if (!who?.body || !who.health || !town || !here || !unit) return;
     let c = who as Actor & {body: Body};
     const near = t.watchers.some(w => far(w, c) <= NEAR), wait = near ? TURN : SECOND;
+    // Whoever a player has just left was looked at a moment ago: that much further now, and a second's worth in a second.
+    // It is on record, for the first look after the server starts again.
+    const watched = !!ctx.db.watched.key.find(was.key), since = watched ? TURN : wait;
+    if (near && !watched) ctx.db.watched.insert({key: was.key, roomId: was.roomId});
+    if (!near && watched) ctx.db.watched.key.delete(was.key);
     // Their own second, whatever turn it falls in.
     let f: Folk = {...was, nextAt: near ? now + TURN : was.nextAt + SECOND > now ? was.nextAt + SECOND : now + SECOND};
     const save = (change: Partial<Folk> = {}) => { f = {...f, ...change}; ctx.db.folk.key.update(f); };
@@ -2211,7 +2216,7 @@ export function townsfolk(h: Hooks) {
     // on the clock, so the parts of a step this look leaves over are in the next one's,
     // however long either is: as many in a second near a player as far from everybody.
     const quarters = BigInt((saddled(unit)?.pace ?? 1) * 4), stepsBy = (at: bigint) => at / TICK_MICROS * quarters / 4n;
-    const ticks = Number(stepsBy(now) - stepsBy(now - wait));
+    const ticks = Number(stepsBy(now) - stepsBy(now - since));
     // Whether they are still on their feet: whoever comes down hard may not be (index.ts land).
     const fit = () => !!h.characterOf(ctx, c.key)?.health && h.idle(ctx, c.key);
     // Nobody hangs in the air, in a fight or not: down with whoever the floor has gone from
@@ -2225,7 +2230,7 @@ export function townsfolk(h: Hooks) {
     }
     // Two on one spot, as saved rooms may have them, get clear of each other first.
     if (h.part(ctx, c, ticks, scene)) { save({legAt: now}); return; }
-    const me: Me = {t, c, town, here, unit, ticks, every: wait, get f() { return f; }, save, again() { f = ctx.db.folk.key.find(f.key)!; }};
+    const me: Me = {t, c, town, here, unit, ticks, every: since, get f() { return f; }, save, again() { f = ctx.db.folk.key.find(f.key)!; }};
 
     /** Call somebody up against a foe near by, if they may. */
     const summon = (foe?: Target) => {
@@ -3238,6 +3243,8 @@ export function townsfolk(h: Hooks) {
   function mountUp(m: Me, foe?: Target): boolean {
     const {t, f, town, here} = m, {ctx, now} = t, ride = built(m.unit), c = h.characterOf(ctx, m.c.key)!, b = c.body!;
     if (!ride || c.mount) return false;
+    // On the way to it already, or to the gate it is beyond.
+    const way = claimOf(f);
     let own = keptBy(ctx, f.key);
     if (!own && within(here, b)) {
       const free = herd(ctx, town).filter(r => r.kind === ride.ridable && r.parked && !r.keeper && !r.rider && !blocked(t, f, r.key)).sort((p, q) => Math.hypot(p.x - b.x, p.z - b.z) - Math.hypot(q.x - b.x, q.z - b.z) || (p.key < q.key ? -1 : 1))[0];
@@ -3245,7 +3252,7 @@ export function townsfolk(h: Hooks) {
     }
     const off = own ? Math.hypot(own.x - b.x, own.z - b.z) : Infinity;
     if (!own || blocked(t, f, own.key, own) || !(f.raid || !own.parked || foe) || foe && Math.hypot(foe.x - b.x, foe.z - b.z) <= off + 2) {
-      if (f.job === 'mount') { release(ctx, f); m.again(); }
+      if (way.job === 'mount') { release(ctx, f); m.again(); }
       return false;
     }
     const {solid, columns, slopes} = t.scene, over = (w: Walker) => straight(w, own!, solid, columns, slopes);
@@ -3255,7 +3262,7 @@ export function townsfolk(h: Hooks) {
       h.perform(ctx, c, {act: 'mount', ridable: own.key}, t.scene);
       if (h.characterOf(ctx, c.key)!.mount) { release(ctx, f); m.again(); m.save({legAt: now, foe: ''}); return true; }
     }
-    if (f.job === 'mount' && f.at.startsWith(own.key + ' ') && going(m) && far(own, {x: +f.at.split(' ')[1], z: +f.at.split(' ')[2]}) <= 1) { walkOn(m); return true; }
+    if (way.job === 'mount' && way.target.startsWith(own.key + ' ') && going(m) && far(own, {x: +way.target.split(' ')[1], z: +way.target.split(' ')[2]}) <= 1) { walkOn(m); return true; }
     const at = {x: cellOf(own.x), z: cellOf(own.z), y: own.y}, taken = new Set(t.people.filter(o => o.key !== c.key).map(o => cellOf(o.x) + ',' + cellOf(o.z)));
     const r = route(m, [at], {close: 1, budget: 12000, greed: 2, done: n => near(n) && !taken.has(n.x + ',' + n.z)}, 'mount', [own.key, at.x, at.z].join(' '));
     if (r === 'none') {

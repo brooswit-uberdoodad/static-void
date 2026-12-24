@@ -61,7 +61,8 @@ function play(room) {
       const b = db.npcBody.key.find(f.key), o = b && rows.find(o => Math.max(Math.abs(b.x - o.x), Math.abs(b.z - o.z)) < 14)
       if (!o || !db.npc.key.find(f.key)?.health) { feet.delete(f.key); continue }
       scene ??= sceneOf(w.host, room, true)
-      const y = scene.columns(cell(b.x), cell(b.z)) ? b.y : groundAt(room, w.seed, cell(b.x), cell(b.z)) + b.y, was = feet.get(f.key)
+      // A road is laid out under whoever is on its way (townsfolk.ts clear): theirs is still from the ground up until they move.
+      const col = scene.columns(cell(b.x), cell(b.z)), y = col && b.y > col.base - 1.5 ? b.y : groundAt(room, w.seed, cell(b.x), cell(b.z)) + b.y, was = feet.get(f.key)
       if (was !== undefined && !b.vy) { steepest = Math.max(steepest, y - was); watched++ }
       feet.set(f.key, y)
     }

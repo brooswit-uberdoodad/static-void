@@ -2102,7 +2102,9 @@ their chest to it must be clear of blocks, bar those of its own cell.
 
 Everything runs on the room's camp clock while somebody is in the room, near or
 not. People within 72 cells of a player are looked after ten times a second; the
-rest take a second's walking at once. Hosting a room founds its towns anew;
+rest take a second's walking at once. Who was near one at their last look is on record
+(private table `watched`), so the next one after a player leaves is worth the tenth it is,
+also when the server has started again in between. Hosting a room founds its towns anew;
 joining and resuming find them as they are.
 
 A server published again with other data goes on with the towns its rooms have.
@@ -2168,7 +2170,8 @@ grudges published over.
 `towns-spares.test.cjs` holds a raid back from a town with too few soldiers and sends it
 when there are enough.
 `towns-paces.test.cjs` times riders at one and a quarter and one and three
-quarters, near a player and far from one, and has two barracks choose in one look.
+quarters, near a player, far from one and as one leaves them, and has two barracks
+choose in one look.
 `towns-corner.test.cjs` puts two foes round a corner from each other, near enough to
 hit but for it: a soldier steps up and hits with the first swing, and a worker, who
 can't, goes on with their work.
