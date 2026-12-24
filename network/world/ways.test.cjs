@@ -125,12 +125,35 @@ const PLAYER={sprint:1,acceleration:0,juke:0}
   notes.push('no grip')
 }
 {
+  // Slight: as low as when crouched on the ground, and in nothing else any different from somebody who stands.
+  const way=['slight'], east=[1000,0,0], still=[0,0,0], line=path=>path.map(w=>[w.x,w.z,w.y,w.vy,w.far,w.speed,w.pace])
+  const both=(why,start,inputs,more={},besides=[])=>{ const lithe=go([...way,...besides],start,inputs,{columns:open,...more}), other=go(besides,start,inputs,{columns:open,...more}); assert.deepEqual(line(lithe),line(other),why); return lithe }
+  for (const more of [{step:STEP*2},{skills:PLAYER}]) for (const besides of [[],['quick'],['slippery'],['nimble','swift']]) {
+    const said=JSON.stringify(more)+besides
+    assert.ok(both('walks '+said,{x:-8},[...repeat(20,east),still],more,besides).every(w=>w.crouch&&heightOf(w)===.9),said)
+    assert.ok(both('runs '+said,{x:-9},[...repeat(30,[1000,0,SPRINT]),...repeat(5,[0,1000,SPRINT]),...repeat(5,still)],more,besides).every(w=>w.crouch),said)
+    // Up to jump, up in the air as anybody is, and low from the tick after it lands.
+    const up=both('jumps '+said,{x:-8},[[1000,0,JUMP],...repeat(25,east)],more,besides); assert.ok(up.every(w=>w.crouch===(w.y===0&&w.was.y===0&&!w.was.vy&&!w.vy))&&up.at(-1).crouch,said)
+  }
+  // Under what somebody standing can't pass, at a walk; standing up there waits until it is out.
+  { const [under,over]=[go(way,{x:3.8,z:-5},repeat(20,east)),go([],{x:3.8,z:-5},repeat(20,east))]; assert.ok(near(under.at(-1).x,3.8+20*STEP)&&over.at(-1).x<4.75,'under it: '+[under.at(-1).x,over.at(-1).x]) }
+  { const w=go(way,{x:5.5,z:-5,crouch:true},[[0,0,JUMP|HOLD],still]); assert.ok(w.every(w=>w.crouch&&w.y===0),'no room to stand up in: '+JSON.stringify(w.at(-1))) }
+  { const w=go([],{x:5.5,z:-5,crouch:true},repeat(8,east)); assert.ok(w[0].crouch&&!w.at(-1).crouch,'and up once it is out') }
+  // With its hands: what it climbs and hangs from as anybody does.
+  for (const [start,inputs] of [[{x:6.6,z:.5},repeat(30,[1000,0,HOLD])],[{x:2.6,z:.5},[[1000,0,JUMP|HOLD],...repeat(30,[1000,0,HOLD])]],[{x:11.6,z:-5},[[1000,0,JUMP|HOLD|SPRINT],...repeat(30,[1000,0,HOLD|SPRINT])]]]) both('with its hands',start,inputs,{columns:yard})
+  // Crouched on purpose it is slow, and slides from a sprint, like anybody.
+  { const inputs=[...repeat(20,[1000,0,SPRINT]),...repeat(30,[1000,0,DUCK])], w=both('slides',{x:-9},inputs,{step:STEP*2}); assert.ok(w[21].far>STEP*1.2&&near(w.at(-1).far,STEP/2,1/256),'a slide: '+[w[21].far,w.at(-1).far]) }
+  assert.ok(near(go(way,{x:-8},repeat(3,[1000,0,DUCK]),{columns:open}).at(-1).far,STEP/2,1/256))
+  assert.ok(!go([...way,'asleep'],{x:-8,crouch:true},[still],{columns:open})[0].crouch,'nobody asleep')
+  notes.push('slight')
+}
+{
   // Seeded, keys at random, each of them alone and then several together.
   let state=77
   const next=()=>(state=(Math.imul(state,1664525)+1013904223)>>>0)/4294967296
   const seen={asked:0,up:0,slid:0,wall:0,held:0,quick:0,through:0,floated:0,still:0}
   const mixes=[[],...WAYS.map(w=>[w]),['quick','springy'],['swift','nimble','quick'],['wallborne','feathered'],['quick','ghostly','springy'],
-    ['rooted','feathered'],['grounded','quick','wallborne'],['asleep','springy','quick'],['swift','wallborne','feathered','springy'],['slippery','quick','springy'],['slippery','swift','wallborne','feathered'],['slippery','ghostly','nimble']]
+    ['rooted','feathered'],['grounded','quick','wallborne'],['asleep','springy','quick'],['swift','wallborne','feathered','springy'],['slippery','quick','springy'],['slippery','swift','wallborne','feathered'],['slippery','ghostly','nimble'],['slight','quick','slippery'],['slight','wallborne','springy','swift']]
   for (const names of mixes) for (const skills of [undefined,PLAYER]) for (const others of [undefined,crowd]) {
     const inputs=[], has=n=>names.includes(n), step=skills?0:STEP*1.5; let a=next()*7
     for (let i=0; i<60; i++) {

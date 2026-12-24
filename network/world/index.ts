@@ -30,7 +30,7 @@ import {checkStacks, exchange, merges, roomFor as roomInPack, stackDefs, type Ca
 import {type Price, type Resource} from './ledger';
 import {isPrivate} from './items';
 import {lyingLooks, microsOf, checkUsables, withUsables, chargingOf} from './usables';
-import {uses, type Answer, type Snare} from './uses';
+import {uses, fogsIn, fogged, type Answer, type Snare} from './uses';
 import {DAZED, FARSIGHTED, SWEEPING} from './effects';
 import {type Breaks, type Shot, type Target, type Vec, at as shotAt, checkBreaks, checkShot, aimOf, scattered, fly, flightTime, burstPoint, inBurst, seesTarget, settle, lob, space, terrain, eyeOf, feetOf as rowFeet, MUZZLE} from './arrow';
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type Fall, type State,
@@ -3020,6 +3020,19 @@ function slideOn(ctx:Context, roomId:string, scene:Scene) {
     if (c?.health) stride(ctx, c, WALK_TICKS, b => b.speed ? {mx:0, mz:0, bits:0} : undefined, scene);
   }
 }
+// And whoever turns slight on the spot goes low there, and up again once that is over.
+function stoop(ctx:Context, roomId:string, scene:Scene) {
+  if (!catalog.size) return;
+  const slight = new Set(Number(ctx.db.condition.count()) ? [...ctx.db.condition.iter()].filter(r=>r.is==='slight' && !r.resting).map(r=>r.key) : []);
+  const some = [...ctx.db.npcBody.iter()].filter(b=>(b.crouch || slight.size && slight.has(npcKey(b.key))) && b.roomId === roomId && !b.vy && !b.grip);
+  for (const b of some.sort((a, b) => a.key < b.key ? -1 : 1)) {
+    if (mountOf(ctx, npcKey(b.key))) continue;
+    const ways = waysOf(ctx, npcKey(b.key));
+    if (b.crouch === !!(ways.slight && !ways.asleep)) continue;
+    const c = characterOf(ctx, npcKey(b.key));
+    if (c?.health) stride(ctx, c, 1, () => ({mx:0, mz:0, bits:0}), scene);
+  }
+}
 
 // For an AI on one spot with somebody else, as saved rooms may have them, or
 // beside two who are: a few ticks of getting clear, by whichever way it can go
@@ -3388,20 +3401,26 @@ function warded(ctx:Context, c:Actor, damage:number, who:string):number {
 // that side sees them by what one of it left. For what an AI goes after and
 // what a client is sent; whatever is on its way at them still lands.
 type Seen = Side & {x:number, z:number};
+type Looker = Seen & {body?:{x:number, z:number}};
 function sightIn(ctx:Reading, roomId:string, feud:Feud) {
+  const fogs = catalog.size ? fogsIn(ctx, roomId) : [];
   const veiled = new Set([...ctx.db.veil.iter()].filter(v=>v.roomId===roomId).map(v=>v.key));
-  const marked = new Set(veiled.size && Number(ctx.db.condition.count()) ? [...ctx.db.condition.iter()].filter(r=>r.is==='marked').map(r=>r.key) : []);
+  const marked = new Set((veiled.size || fogs.length) && Number(ctx.db.condition.count()) ? [...ctx.db.condition.iter()].filter(r=>r.is==='marked').map(r=>r.key) : []);
   const omens = [...ctx.db.omen.iter()].flatMap(o=>{
     const shot = o.up && o.radius ? ctx.db.projectile.id.find(o.id) : undefined;
     return shot?.roomId === roomId && !shot.stopped ? [{x:shot.x, z:shot.z, radius:o.radius, by:sideOf(ctx, shot)}] : [];
   });
   // One who sees far does so for their whole side.
-  if (veiled.size && Number(ctx.db.condition.count())) for (const r of ctx.db.condition.iter()) if (r.is === 'farsighted' && !r.resting) {
+  if ((veiled.size || fogs.length) && Number(ctx.db.condition.count())) for (const r of ctx.db.condition.iter()) if (r.is === 'farsighted' && !r.resting) {
     const at = whereabouts(ctx, r.key, roomId);
     if (at) omens.push({x:at.x, z:at.z, radius:FARSIGHTED, by:{key:r.key, faction:factionOf(ctx, r.key, roomId), sparing:false}});
   }
-  const shown = (by:Side, c:Seen) => omens.some(o=>Math.hypot(c.x-o.x, c.z-o.z) <= o.radius && relation(o.by, by, feud) === 'ally');
-  return {shown, hidden:(by:Side, c:Seen) => veiled.has(c.key) && !marked.has(c.key) && relation(by, c, feud) === 'foe' && !shown(by, c)};
+  const shown = (by:Side, c:{x:number, z:number}) => omens.some(o=>Math.hypot(c.x-o.x, c.z-o.z) <= o.radius && relation(o.by, by, feud) === 'ally');
+  // In a fog that the one who looks isn't in: from outside of it, nobody finds a foe in there.
+  const dim = (by:Looker, c:{key:string, x:number, z:number}) => fogs.length > 0 && !marked.has(c.key) && fogged(fogs, by.body ?? by, c) && !shown(by, c);
+  // What a whole side can't see, wherever any of them is.
+  const unseen = (by:Side, c:Seen) => veiled.has(c.key) && !marked.has(c.key) && relation(by, c, feud) === 'foe' && !shown(by, c);
+  return {shown, dim, unseen, fog:fogs.length > 0, hidden:(by:Looker, c:Seen) => unseen(by, c) || dim(by, c) && relation(by, c, feud) === 'foe'};
 }
 export type Sight = ReturnType<typeof sightIn>;
 // Where a player or an NPC of that room is, for a view as much as for a reducer.
@@ -3425,17 +3444,18 @@ const stretched = (ctx:Context, key:string, micros:bigint) => catalog.size ? use
 const misses = (ctx:Context, c:Actor, o:{key:string, x:number, z:number}) => catalog.size > 0 && (drawn.misses(ctx, c, o) || use.misses(ctx, c, spot(c), o));
 // Where the players are that the room's creature may go after, of those it sees, but for one it was made to forget. Each is where it takes
 // them to be: a likeness of theirs (likeness.ts) in their place. Before anybody else the one who taunted it, an NPC as much as a player, if it
-// sees them; maddened, whoever is nearest of all it sees, an NPC too.
+// sees them; maddened, whoever is nearest of all it sees, an NPC too. It is nobody's foe, so a fog hides everybody in there from it.
 const huntedBy = (ctx:Context, c:Actor, players:readonly Player[], world:ReturnType<typeof arrowWorld>):(Cell & {who:string})[] => {
-  const seen = players.filter(p=>p.health>0).map(p=>({who:playerKey(p.identity), as:mindedFor(ctx, c, p)})).filter(({as})=>canSee(world, c, targetOf(world, as)))
+  const {hidden, dim} = sightIn(ctx, c.roomId, feudIn(ctx, c.roomId));
+  const seen = players.filter(p=>p.health>0).map(p=>({who:playerKey(p.identity), as:mindedFor(ctx, c, p)})).filter(({who, as})=>!dim(c, {key:who, ...spot(as)}) && canSee(world, c, targetOf(world, as)))
     .map(({who, as:{x,z}})=>({who,x,z}));
   if (!catalog.size) return seen;
   const first = use.first(ctx, c.key), mad = use.raves(ctx, c.key), theirs = seen.filter(p=>p.who === first);
   if (theirs.length) return theirs;
   const goes = seen.filter(p=>!use.forgot(ctx, c.key, p.who)), other = first && !first.startsWith('player:') ? characterOf(ctx, first) : undefined;
   if (!mad && !other) return goes;
-  const {hidden} = sightIn(ctx, c.roomId, feudIn(ctx, c.roomId)), far = (o:Cell) => Math.hypot(o.x - c.x, o.z - c.z);
-  const finds = (o:Actor) => o.kind === 'npc' && o.health > 0 && o.roomId === c.roomId && mayRave(c, o) && !hidden(c, {...o, ...spot(o)}) &&
+  const far = (o:Cell) => Math.hypot(o.x - c.x, o.z - c.z);
+  const finds = (o:Actor) => o.kind === 'npc' && o.health > 0 && o.roomId === c.roomId && mayRave(c, o) && !hidden(c, {...o, ...spot(o)}) && !dim(c, {...o, ...spot(o)}) &&
     !misses(ctx, c, {...o, ...spot(o)}) && canSee(world, c, targetOf(world, o));
   if (other && finds(other)) return [{who:other.key, x:other.x, z:other.z}];
   if (!mad) return goes;
@@ -3587,9 +3607,9 @@ function sees(ctx:Reading, self:Player):(n:{key:string, x:number, z:number}) => 
   // Dazed, they see nobody but those next to them (effects.ts DAZED).
   const {roomId} = self, key = playerKey(self.identity), dazed = catalog.size && Number(ctx.db.condition.count()) ? ctx.db.condition.id.find(key + ' dazed') : undefined;
   const near = (n:{x:number, z:number}) => !dazed || dazed.resting || Math.hypot(n.x - self.x, n.z - self.z) <= DAZED;
-  if (![...ctx.db.veil.iter()].length) return n => { const at = stands(n); return near(at) && shows(self, at); };
+  if (!Number(ctx.db.veil.count()) && !(catalog.size && fogsIn(ctx, roomId).length)) return n => { const at = stands(n); return near(at) && shows(self, at); };
   const sight = sightIn(ctx, roomId, feudIn(ctx, roomId));
-  const me:Side = {key, faction:factionOf(ctx, key, roomId), sparing:false};
+  const at = ctx.db.motion.identity.find(self.identity) ?? self, me = {key, faction:factionOf(ctx, key, roomId), sparing:false, x:at.x, z:at.z};
   return n => {
     const {x, z} = stands(n);
     return near({x, z}) && shows(self, {key:n.key, x, z}) && !sight.hidden(me, {key:npcKey(n.key), x, z, faction:factionOf(ctx, npcKey(n.key), roomId), sparing:true});
@@ -5445,6 +5465,7 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
   }
   if (towns) people.turn(ctx, roomId, sceneOf(ctx, roomId, true));
   slideOn(ctx, roomId, sceneOf(ctx, roomId, true));
+  stoop(ctx, roomId, sceneOf(ctx, roomId, true));
   if (towns) drawWorks(ctx, roomId);
 });
 

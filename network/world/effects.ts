@@ -71,6 +71,8 @@ export const CONDITIONS:Readonly<Record<string, Condition>> = {
   wallborne: {bad:false},                // wallruns for as long as this lasts
   ghostly:   {bad:false},                // walks through people, never through walls
   slippery:  {bad:true},                 // keeps sliding when it stops or turns
+  slight:    {bad:false},                // as low as when crouched, at full speed
+  lit:       {bad:false, brief:true},    // a light 6 cells round it, only to be seen (StaticVoidFields)
   // What changes whom an AI goes for (uses.ts misses, first).
   maddened:  {bad:true},                 // its hits land on its own friends too (character.ts mayRave), and an AI goes for whoever is nearest
   taunted:   {bad:true, held:true},      // an AI goes for whoever did this to it before its other foes
@@ -153,7 +155,7 @@ export interface Hands<B> {
   where(b:B):Vec | undefined;
 }
 /** The parts that happen at a place, not to a body. */
-const lies = (p:Part) => p.do === 'zone' || p.do === 'halo' || p.do === 'reveal';
+const lies = (p:Part) => p.do === 'zone' || p.do === 'halo' || p.do === 'reveal' || p.do === 'fog' || p.do === 'lamp';
 export const placed = (p:Part) => p.do === 'burst' || p.do === 'breach' || p.do === 'hook' || p.do === 'raise' || p.do === 'decoy' || p.do === 'noise' || p.do === 'call' || lies(p);
 export const onBodies = (does:readonly Part[]) => does.some(p => !placed(p));
 /** Whether any of them does something to the body it is on, and not only to the user. */

@@ -127,13 +127,13 @@ export const wornOrder = (slot:string) => { const i = wearing.indexOf(slot); ret
 // ---- What the engine can do ----
 const forms = new Set(['self', 'bolt', 'lob', 'lance', 'nova', 'trap', 'touch', 'cone', 'coat', 'fan', 'spot', 'line', 'aura', 'volley', 'chain', 'seeker', 'returning', 'tether']);
 const parts = new Set(['harm', 'mend', 'push', 'burst', 'has', 'cleanse', 'strip', 'revive', 'other', 'veil', 'zone', 'halo', 'reveal', 'breach', 'when',
-  'user', 'after', 'fell', 'steal', 'hand', 'spread', 'pull', 'lift', 'absorb', 'linger', 'refund', 'recharge', 'blink', 'scatter', 'swap', 'anchor', 'leap', 'fetch', 'hook', 'raise', 'decoy', 'noise', 'call', 'taunt', 'quit']);
+  'user', 'after', 'fell', 'steal', 'hand', 'spread', 'pull', 'lift', 'absorb', 'linger', 'refund', 'recharge', 'blink', 'scatter', 'swap', 'anchor', 'leap', 'fetch', 'hook', 'raise', 'decoy', 'noise', 'call', 'taunt', 'quit', 'fog', 'lamp']);
 // Those that do what they do over and over, or in many places at once: nothing of theirs lies down.
 const over = new Set(['fan', 'line', 'aura', 'volley', 'chain', 'tether']);
 const shots = new Set(['bolt', 'lob', 'lance', 'fan', 'volley', 'chain', 'seeker', 'returning']);
 // Those that stop somewhere, and only there.
 const hauls = new Set(['bolt', 'lob', 'lance', 'seeker', 'returning']);
-const lying = new Set(['zone', 'halo', 'reveal', 'breach']);
+const lying = new Set(['zone', 'halo', 'reveal', 'breach', 'fog', 'lamp']);
 // What a likeness does (likeness.ts).
 const acts = ['stand', 'run', 'fight'];
 // The shapes of blocks there are to raise (conjured.ts shapeOf).
@@ -209,7 +209,7 @@ export const roundOf = (e:Entry):Who => isArtifact(e) || (e.form.who ?? 'self') 
 
 // artifact, falling: what kind of entry it is in. who: whom it is for (within). mine: on
 // the user themselves. on: the event it answers. round: inside a burst or a zone, where nothing more is laid down.
-type Place = {artifact:boolean, falling:boolean, on?:string, who:Who, mine:boolean, depth:number, round:boolean};
+type Place = {artifact:boolean, falling:boolean, on?:string, who:Who, mine:boolean, depth:number, round:boolean, volley?:boolean};
 function checkParts(fail:(why:string)=>never, list:unknown, at:Place) {
   const {artifact, falling, on, who, mine, depth, round} = at;
   if (!Array.isArray(list) || !list.length || list.length > 8) fail('does must list 1 to 8 parts');
@@ -230,7 +230,10 @@ function checkParts(fail:(why:string)=>never, list:unknown, at:Place) {
       fail('a halo needs radius 0.5 to 6, seconds 1 to 60 and takes 1 to 6');
     if (p.do === 'reveal' && !(least(p.radius, 0.5, 16) && least(p.seconds, 1, 60))) fail('a reveal needs radius 0.5 to 16 and seconds 1 to 60');
     if (p.do === 'breach' && !(whole(p.n, 1, 6) && least(p.radius, 0.5, 2))) fail('a breach needs n 1 to 6 and radius 0.5 to 2');
-    if (lying.has(p.do) && round) fail(p.do + ' can\'t be inside a burst or a zone, nor in a fan, a volley, a chain, a line, an aura or a tether');
+    if (p.do === 'fog' && !(least(p.radius, 0.5, 8) && least(p.seconds, 1, 60))) fail('a fog needs radius 0.5 to 8 and seconds 1 to 60');
+    if (p.do === 'lamp' && !(least(p.radius, 0.5, 16) && least(p.seconds, 1, 60))) fail('a lamp needs radius 0.5 to 16 and seconds 1 to 60');
+    // A volley's few bolts may each leave a light: nothing comes of those but light.
+    if (lying.has(p.do) && round && !(p.do === 'lamp' && at.volley)) fail(p.do + ' can\'t be inside a burst or a zone, nor in a fan, a volley, a chain, a line, an aura or a tether');
     if (p.who !== undefined && !naming.has(p.do)) fail('who goes with ' + [...naming].join(', ') + ', not with ' + p.do);
     if (p.who !== undefined && !(whos.includes(p.who) || p.who === 'others' && p.do === 'burst')) fail(p.do + '.who must be one of ' + whos.join(', ') + ', or others for a burst');
     if (p.most !== undefined && !(p.do === 'burst' && whole(p.most, 1, 8))) fail('most goes with burst, a whole number 1 to 8');
@@ -369,7 +372,7 @@ export function checkUsables(list:unknown, armour:readonly string[], raises = fa
       if (f.kind === 'trap' && Array.isArray(e.does) && everyPart(e.does).some(p => p.do === 'breach')) fail('a trap does nothing to a building');
     }
     checkParts(fail, e.does, {artifact:isArtifact(e), falling:isArtifact(e) && e.on === 'falling', on:isArtifact(e) ? e.on : undefined, who:roundOf(e),
-      mine:isArtifact(e) || e.form.kind === 'self', depth:1, round:!isArtifact(e) && over.has(e.form.kind)});
+      mine:isArtifact(e) || e.form.kind === 'self', depth:1, round:!isArtifact(e) && over.has(e.form.kind), volley:!isArtifact(e) && e.form.kind === 'volley'});
     if (everyPart(e.does ?? []).some(p => p.do === 'has' && p.is === 'linked') && (isArtifact(e) || e.form.kind !== 'tether')) fail('linked is for a tether');
     if (!isArtifact(e) && (e.form.kind === 'fan' || e.form.kind === 'volley' || e.form.kind === 'line') && everyPart(e.does).some(p => p.do === 'user')) fail('a ' + e.form.kind + ' does nothing to its user');
     if (!isArtifact(e) && e.form.once && everyPart(e.does).some(p => p.most !== undefined)) fail('a ' + e.form.kind + ' with once goes without most');
