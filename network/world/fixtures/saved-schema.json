@@ -1003,6 +1003,38 @@
    "resource string()",
    "need u32()",
    "keep u32()"
+   ]
+  },
+ "gear": {
+  "options": "{name:\"gear\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "target string()",
+   "who string()",
+   "seq u32()",
+   "kind string()",
+   "item string()",
+   "other string()",
+   "takes u64()",
+   "until u64()",
+   "hidden bool()"
+  ]
+ },
+ "gear_clock": {
+  "options": "{name:\"gear_clock\",public:false}",
+  "columns": [
+   "scheduledId u64().primaryKey().autoInc()",
+   "scheduledAt scheduleAt()",
+   "roomId string().unique()"
+  ]
+ },
+ "dealing": {
+  "options": "{name:\"dealing\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "trader string()"
   ]
  },
  "casting": {

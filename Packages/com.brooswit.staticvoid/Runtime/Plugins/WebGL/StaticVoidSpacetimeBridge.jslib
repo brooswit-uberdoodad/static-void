@@ -34,6 +34,7 @@ mergeInto(LibraryManager.library, {
           onBlocks: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnBlocks', JSON.stringify(frame || {})); },
           onStrikes: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnStrikes', JSON.stringify(frame || {})); },
           onAttacks: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnAttacks', JSON.stringify(frame || {})); },
+          onGear: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnGear', JSON.stringify(frame || {})); },
           onMeleeTimings: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnMeleeTimings', JSON.stringify(frame || {})); },
           onSprint: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnSprint', JSON.stringify(frame || {})); },
           onWallrun: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnWallrun', JSON.stringify(frame || {})); },
@@ -44,6 +45,7 @@ mergeInto(LibraryManager.library, {
           onLand: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnLand', String(frame)); },
           onDistantWorks: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnDistantWorks', String(frame)); },
           onTowns: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnTowns', String(frame)); },
+          onTrade: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnTrade', JSON.stringify(frame || {})); },
           onError: function (error) { SendMessage(gameObject, 'StaticVoidSession_OnError', String(error || 'session error')); }
         });
       } catch (error) { SendMessage(gameObject, 'StaticVoidSession_OnError', String(error)); }
@@ -149,6 +151,14 @@ mergeInto(LibraryManager.library, {
   StaticVoidSession_Gather: function (gameObjectPtr, sequence, ax, az) {
     var adapter = globalThis.StaticVoidSpacetimeBridge;
     if (adapter && typeof adapter.gatherIntent === 'function') adapter.gatherIntent(UTF8ToString(gameObjectPtr), sequence >>> 0, ax | 0, az | 0);
+  },
+  StaticVoidSession_TradeWith: function (gameObjectPtr, sequence, traderPtr) {
+    var adapter = globalThis.StaticVoidSpacetimeBridge;
+    if (adapter && typeof adapter.tradeWith === 'function') adapter.tradeWith(UTF8ToString(gameObjectPtr), sequence >>> 0, UTF8ToString(traderPtr));
+  },
+  StaticVoidSession_Trade: function (gameObjectPtr, sequence, whatPtr, sidePtr, n, gold) {
+    var adapter = globalThis.StaticVoidSpacetimeBridge;
+    if (adapter && typeof adapter.tradeIntent === 'function') adapter.tradeIntent(UTF8ToString(gameObjectPtr), sequence >>> 0, UTF8ToString(whatPtr), UTF8ToString(sidePtr), n >>> 0, gold >>> 0);
   },
   StaticVoidSession_Bash: function (gameObjectPtr, sequence, ax, az) {
     var adapter = globalThis.StaticVoidSpacetimeBridge;

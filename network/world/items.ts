@@ -51,6 +51,11 @@ export type ItemDef = {
   // can begin. Put a weapon's weight in its wind-up and recovery, not its cut.
   // Without it the game's sweep timing applies (sweep.ts).
   swing?: SwingTiming;
+  // How long it takes to bring it to hand and to put it away again, in
+  // microseconds. Until that is over its owner neither attacks, blocks nor has
+  // a hand free to climb with (handling). Without them it takes no time.
+  drawMicros?: bigint;
+  stowMicros?: bigint;
   // How good it is to whoever could use it, for an AI choosing gear (a camp's
   // scavengers, camps.ts): it takes an item only for one worth strictly less,
   // so equal gear is never swapped. Without it (or 0) no AI wants the item.
@@ -230,6 +235,24 @@ export function hands(defs: Defs, carried: readonly Held[], stance: Stance) {
   };
 }
 
+// What one change does to what is in a character's drawn hands, before and
+// after: what is put away or let go of, what is brought to hand, and how long
+// that takes. Both hands work at once, so two items take the longer one's time;
+// what goes comes before what follows. Letting go takes no time (letGo).
+export function handling(defs: Defs, before: readonly Held[], after: readonly Held[], letGo: (i: Held) => boolean = () => false) {
+  const gone = before.filter(i => !after.some(o => o.id === i.id)), come = after.filter(i => !before.some(o => o.id === i.id));
+  const longest = (of: readonly Held[], time: 'drawMicros' | 'stowMicros') =>
+    of.reduce((most, i) => { const t = defs[i.def]?.[time] ?? 0n; return t > most ? t : most; }, 0n);
+  return {gone, come, takes: longest(gone.filter(i => !letGo(i)), 'stowMicros') + longest(come, 'drawMicros')};
+}
+
+// What moving an item is to whoever hears it: put on or taken to hand, taken
+// off, or only moved (within the backpack, or from one worn place to another).
+export function moved(from: string, to: string): 'equip' | 'unequip' | 'move' {
+  const worn = (slot: string) => slot !== '' && packIndex(slot) < 0;
+  return worn(to) === worn(from) ? 'move' : worn(to) ? 'equip' : 'unequip';
+}
+
 // The held item that blocks, the off hand's first.
 function blocker(defs: Defs, main: Held | undefined, off: Held | undefined): Held | undefined {
   if (off && defs[off.def]?.block) return off;
@@ -264,6 +287,12 @@ export function checkDefs(defs: Defs, armour: readonly string[], backpack: numbe
     if (def.price !== undefined && !priced(def.price)) throw Error(id + ': price must be a whole number ' + CHEAPEST + ' to ' + DEAREST);
     if (def.swing !== undefined) checkSwing(id, def);
     if (def.magic !== undefined && (typeof def.magic !== 'boolean' || (def.magic && !def.hand))) throw Error(id + ': magic needs an item that is held');
+    for (const time of ['drawMicros', 'stowMicros'] as const) {
+      const v = def[time];
+      if (v === undefined) continue;
+      if (!def.hand) throw Error(id + ': ' + time + ' needs an item that is held');
+      if (typeof v !== 'bigint' || v < 0n || v > 3_000_000n) throw Error(id + ': ' + time + ' must be 0 to 3 s');
+    }
   }
   // Clients look a swing's timing up by the name it swings under, so every
   // weapon swinging under one name has the same timing.

@@ -31,13 +31,13 @@ module.exports = function testModule(out, tables) {
     motion:rows('identity'),pace:rows('identity'),item:rows('id',true),issued:rows('id'),stance:rows('identity'),npc:rows('key'),
     projectile:rows('id',true),flight:rows('id'),shotClock:rows('roomId'),hitState:rows('key'),hitForce:rows('key'),swing:rows('identity'),
     presence:rows('identity'),block:rows('identity'),guard:rows('identity'),strike:rows('id'),
-    attack:rows('key'),attackClock:rows('roomId'),crescent:rows('id'),
+    attack:rows('key'),attackClock:rows('roomId'),gear:rows('key'),gearClock:rows('roomId'),crescent:rows('id'),
     npcBody:rows('key'),allegiance:rows('key'),grudge:rows('key'),shotBy:rows('id'),balm:rows('id'),blast:rows('id'),left:rows('id'),ward:rows('id'),veil:rows('key'),omen:rows('id'),
     camp:rows('key'),campUnit:rows('key'),campClock:rows('roomId'),
     vista:rows('identity'),farLand:rows('key'),farClock:rows('roomId'),farNext:rows('roomId'),farWork:rows('key'),
     town:rows('key'),townWork:rows('key'),townPlan:rows('key'),townSite:rows('key'),townBlocks:rows('key'),felling:rows('key'),
     training:rows('key'),folk:rows('key'),route:rows('key'),playtestClock:rows('roomId'),sprint:rows('key'),wallrun:rows('key'),walljump:rows('key'),wallride:rows('key'),feather:rows('key'),rush:rows('key'),anger:rows('key'),
-    townStock:rows('key'),growth:rows('key'),burden:rows('key'),stack:rows('id'),craft:rows('key'),facility:rows('key'),career:rows('key'),townNeed:rows('key'),hiring:rows('key'),station:rows('key'),minding:rows('key'),watched:rows('key'),townFall:rows('key'),reputation:rows('key'),townDent:rows('key'),toppled:rows('key'),outpost:rows('key'),lot:rows('key'),posted:rows('key'),ridable:rows('key'),riding:rows('key'),aiming:rows('key'),loading:rows('key'),momentum:rows('key'),
+    townStock:rows('key'),growth:rows('key'),burden:rows('key'),stack:rows('id'),dealing:rows('key'),craft:rows('key'),facility:rows('key'),career:rows('key'),townNeed:rows('key'),hiring:rows('key'),station:rows('key'),minding:rows('key'),watched:rows('key'),townFall:rows('key'),reputation:rows('key'),townDent:rows('key'),toppled:rows('key'),outpost:rows('key'),lot:rows('key'),posted:rows('key'),ridable:rows('key'),riding:rows('key'),aiming:rows('key'),loading:rows('key'),momentum:rows('key'),
     casting:rows('key'),used:rows('id'),spark:rows('id'),trap:rows('id',true),condition:rows('id'),usableCharge:rows('id'),wornSince:rows('item'),lastUse:rows('identity'),effectClock:rows('scheduledId',true),...tables}
   const last = (...args)=>args.at(-1)
   const column = new Proxy({}, {get:()=>()=>column})
@@ -152,7 +152,7 @@ module.exports = function testModule(out, tables) {
     if(id==='./impact'&&impact)return impact
     if(id==='./sweep'&&sweep)return sweep
     if(id==='./projectile'&&projectile)return projectile
-    if(id==='./skills'||id==='./stacks'||id==='./market'||id==='./ledger'||id==='./townsfolk'||id==='./towns'||id==='./repute'||id==='./masonry'||id==='./bodies'||id==='./manners'||id==='./leaps'||id==='./nav'||id==='./country'||id==='./ridables'||id==='./knockback'||id==='./holdings'||id==='./usables'||id==='./effects'||id==='./uses')return load(id)
+    if(id==='./skills'||id==='./stalls'||id==='./trade'||id==='./stacks'||id==='./market'||id==='./ledger'||id==='./townsfolk'||id==='./towns'||id==='./repute'||id==='./masonry'||id==='./bodies'||id==='./manners'||id==='./leaps'||id==='./nav'||id==='./country'||id==='./ridables'||id==='./knockback'||id==='./holdings'||id==='./usables'||id==='./effects'||id==='./uses')return load(id)
     assert.equal(id,'./survey')
     return survey
   },api)

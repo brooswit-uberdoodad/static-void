@@ -49,7 +49,7 @@ import {aimed, gets, shut, type Thing} from './aim';
 import {EYE as AIMS, type Target, type Vec} from './arrow';
 import {reachCells} from './items';
 import {answer, circuit, onward, type Call, type Holder} from './guards';
-import type {Lying} from './errands';
+import {STOCKED, type Lying} from './errands';
 import {keepers} from './keepers';
 import {BY, CLOSE, THREAT, beside, wardOf, type Ward} from './escorts';
 import {ROLES, escorts, fights, holds, inArms, marches, offeredAt, patrols, placesAt, smithed, nearest as closest, openings, posting, raises, shy, trades, type Job} from './jobs';
@@ -73,6 +73,7 @@ import {BODY, INPUT_SCALE, RADIUS, SPRINT, STEP, TICK_MICROS, cellOf, clinging, 
 import {MOUNT_REACH} from './ridables';
 import {floorOf, spareOf, type Count, type Offer, type Shelf} from './goods';
 import {fenceOf, piecesOf, shelfOf, stockOf} from './holdings';
+import {DEAL, type Stand} from './stalls';
 import type {Context, Actor, Gone, Scene, Sight} from './index';
 
 /** What a view may ask of the town tables. */
@@ -131,6 +132,10 @@ export interface Hooks {
   pocket(ctx: Context, c: Actor): Hands | undefined;
   /** Another item in hand than they were sent out with, which they keep. */
   rearm(ctx: Context, key: string, roomId: string, item: string): void;
+  /** What they hold is put away for a climb, or brought out after one: to() says so on their row. */
+  climbs(ctx: Context, c: Actor, to: () => void): void;
+  /** Whether their hands are still busy with that, or with any other change of gear. */
+  busy(ctx: Context, c: Actor): boolean;
   prizes(ctx: Context, c: Actor, round: {x: number, z: number, within: number}[], scene: Scene, theirs: Set<bigint>): {it: {id: bigint, x: number, z: number}, to: string}[];
   /** What lies about in a room that somebody would pay for (items.ts price). */
   goods(ctx: Context, roomId: string): Lying[];
@@ -622,6 +627,31 @@ export function townsfolk(h: Hooks) {
       spare.set(key, left - 1);
       return left > 0;
     })];
+  }
+  /** What there is to deal in with one of a town's people (stalls.ts), if they keep a shop or are a fence. A shop is that of the
+   * building they have their place in, and the hall's has resources too. All as it is now: nothing is changed or put by here. */
+  function counter(ctx: Context, key: string): {town: string, stand: Stand} | undefined {
+    const f = towns?.folk ? ctx.db.folk.key.find(key) : undefined, town = f && ctx.db.town.key.find(f.town), unit = town && unitOf(town, f.unit), trade = unit && trades(unit.role);
+    if (!town || trade !== 'shop' && trade !== 'fence') return undefined;
+    const place = ctx.db.station.key.find(key), at = place && ctx.db.townWork.key.find(place.work)?.name || unit!.at;
+    const has = ownedBy(ctx, town), kept = notForSale(ctx, town), shelves: Stand['shelves'] = {};
+    for (const r of ctx.db.townNeed.iter()) if (r.town === town.key && r.resource !== 'gold' && dealsIn(r.resource as Resource)) {
+      const what = r.resource as Resource;
+      shelves[what] = {have: has.town[what] + has.war[what], need: r.need, spare: Math.max(0, has.town[what] - kept[what])};
+    }
+    const goods = trade === 'fence' ? piecesOf(ctx, fenceOf(town.key)) : place ? piecesOf(ctx, stockOf(town.key)).filter(i => i.slot === place.work) : [];
+    return {town: town.key, stand: {trade, raw: trade === 'fence' || at === towns!.order[0], shelves, gold: Math.max(0, has.town.gold - kept.gold),
+      sells: trade === 'shop' ? [...new Set(defOf(town).units.filter(u => u.kit && offeredAt({at: u.at, also: alsoAt(u.creature)}).includes(at)).flatMap(u => u.kit!.flatMap(set => Object.values(set))))] : [],
+      goods, full: goods.length >= STOCKED,
+      spare: def => place ? surplus(ctx, town.key, def, place.work) : 0}};
+  }
+  /** Where whoever is dealing with one of them stands, while that is near enough to go on with it. */
+  function customerOf({t, c}: Me): {x: number, z: number} | undefined {
+    for (const row of t.ctx.db.dealing.iter()) if (npcKey(row.trader) === c.key && row.roomId === t.roomId) {
+      const who = h.characterOf(t.ctx, row.key), at = who?.health ? spot(who) : undefined;
+      if (at && Math.hypot(at.x - c.body!.x, at.z - c.body!.z) <= DEAL.stay) return at;
+    }
+    return undefined;
   }
   /** What one of its people carries. */
   function loadOf(ctx: Context, f: Folk): Stock {
@@ -2449,6 +2479,11 @@ export function townsfolk(h: Hooks) {
     }
     if ((towns!.folk?.shelters && unit.role === 'folk' || shy(unit.role)) && !c.body.vy && !c.body.grip && shelter(me)) return;
     if ((towns!.folk?.flees && (unit.role === 'worker' || unit.role === 'folk') || shy(unit.role)) && !c.body.vy && !c.body.grip && flee(me)) return;
+    // With a customer: they stand and look at them, unless they are in somebody's way. Afterwards they go on where they were off to.
+    if (trades(unit.role) && !c.body.vy && !c.body.grip && f.job !== ASIDE) {
+      const to = customerOf(me);
+      if (to) { const d = Math.hypot(to.x - c.body.x, to.z - c.body.z) || 1; save({fx: (to.x - c.body.x) / d, fz: (to.z - c.body.z) / d, legAt: now}); return; }
+    }
     const walked = going(me);
     if (walked) { walkOn(me); if (going(me) || !fit()) return; }
     if (f.job === ASIDE) {
@@ -2843,7 +2878,7 @@ export function townsfolk(h: Hooks) {
     // Both hands for a ladder or a leap: what they hold is put away while they are on it, and by the
     // time they set off on a leap, however far they walk before the next look.
     const climbing = path.slice(leg, leg + 3).some(l => l.move === 'climb') || path.slice(leg, leg + 3 + Math.ceil(m.ticks * STEP)).some(l => keysOf(l.move)) || c.body!.grip > 0;
-    if (m.f.climbing !== climbing) m.save({climbing});
+    if (m.f.climbing !== climbing) h.climbs(ctx, c, () => m.save({climbing}));
     let met: Other | undefined, missed = false, tried = -1;
     // Somebody stays on a place of theirs: beside them is as near to it as it gets. But up to a foe
     // they go as far as the two bodies let them, for a clear swing.
@@ -2851,6 +2886,7 @@ export function townsfolk(h: Hooks) {
     const on = (at: Leg, others: readonly Other[]) => others.find(o => Math.hypot(o.x - at.x, o.z - at.z) < CLEAR && Math.abs(o.y - at.y) < BODY);
     // For their life they run where it is flat, and don't dawdle in a game that has no running.
     const flees = claimOf(m.f).job === SHELTER;
+    const busy = h.busy(ctx, c); // no hands yet for a ladder or a leap: they wait at the foot of it
     if (!lost) h.stride(ctx, c, m.ticks, (b, others, tick) => {
       const held = others.length ? (at: Leg) => at !== last && !!on(at, others) && stoodOn(t, at.x, at.z, at.y, c.key) : undefined;
       let s = steer({...b}, path, leg, held, usual), step = usual, run = 0;
@@ -2866,6 +2902,7 @@ export function townsfolk(h: Hooks) {
       if (s.lost) { lost = missed = true; return undefined; }
       if (leg >= path.length) return undefined;
       const d = Math.hypot(s.mx, s.mz), {move} = path[leg], keys = keysOf(move), off = keys && path[leg - 1];
+      if (busy && !b.vy && !b.grip && (move === 'climb' || keys)) return undefined;
       if (keys && off && tried !== leg && (off.hold ? holdAt(b, off) : !b.vy && !clinging(b.grip) && Math.abs(b.y - off.y) <= 0.6 && far(b, off) < 0.3)) {
         // Off only if it still ends where it did when it was found, and with nobody in the way.
         const by = h.leaper(c, t.scene, unit.hands), go = by && clears(t, {...c, body: b}, by, path, leg);
@@ -2902,7 +2939,7 @@ export function townsfolk(h: Hooks) {
     // One nobody lets them off on is no better: on foot from here, for a while.
     if (leg < path.length && keysOf(path[leg].move) && !further && now - m.f.legAt > (met ? PATIENCE * STALL : STALL)) lost = missed = true;
     if (missed) avoid(m, LEAPS);
-    if (m.f.climbing && !to.grip && (lost || leg >= path.length)) m.save({climbing: false});
+    if (m.f.climbing && !to.grip && (lost || leg >= path.length)) h.climbs(ctx, c, () => m.save({climbing: false}));
     if (lost || (!further && now - m.f.legAt > (met ? PATIENCE * STALL : STALL))) {
       ctx.db.route.key.delete(m.f.key);
       m.save({leg: 0, legAt: now, fx, fz, tries: tries + (lost ? 0 : 1)});
@@ -3820,5 +3857,5 @@ export function townsfolk(h: Hooks) {
     if (r === 'none') giveUp(m, w.key); else if (r === 'later') m.save();
   }
 
-  return {deal, surplus, fitting, turn, clear, work, near, fell, struck, smash, breach, standings, stores, wholeOf, arrival, byGates};
+  return {deal, counter, surplus, fitting, turn, clear, work, near, fell, struck, smash, breach, standings, stores, wholeOf, arrival, byGates};
 }

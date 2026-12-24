@@ -22,6 +22,13 @@ partial class Dispatch
     [DllImport("libbridge.so")] static extern uint bash_sequence();
     [DllImport("libbridge.so")] static extern int bash_x();
     [DllImport("libbridge.so")] static extern int bash_z();
+    [DllImport("libbridge.so")] static extern int turn_count();
+    [DllImport("libbridge.so")] static extern int trade_count();
+    [DllImport("libbridge.so")] static extern uint trade_sequence();
+    [DllImport("libbridge.so")] static extern uint trade_n();
+    [DllImport("libbridge.so")] static extern uint trade_gold();
+    [DllImport("libbridge.so")] static extern int trade_is(string text);
+    [DllImport("libbridge.so")] static extern int trader_is(string text);
     [DllImport("libbridge.so")] static extern int gather_count();
     [DllImport("libbridge.so")] static extern uint gather_sequence();
     [DllImport("libbridge.so")] static extern int gather_x();
@@ -172,6 +179,17 @@ partial class Dispatch
                 gather_x() == -250000 && gather_z() == 1000000, "gathers="+(gather_count()-gathersBefore)+" aim="+gather_x()+","+gather_z());
             session.SendGather(0, Vector3.forward);
             Check(uri+" gathers nothing without a number", gather_count()-gathersBefore == 1);
+            // Turning to somebody to deal with, a line taken up as it was shown, and turning away.
+            int turnsBefore = turn_count(), tradesBefore = trade_count();
+            session.SendTradeWith(13, "alpha/ember#7");
+            Check(uri+" turns to a trader", turn_count()-turnsBefore == 1 && trade_sequence() == 13 && trader_is("alpha/ember#7") == 1);
+            session.SendTrade(14, new StaticVoidTradeLine { side = "sell", what = "wood", n = 10, gold = 19 });
+            Check(uri+" sells", trade_count()-tradesBefore == 1 && trade_sequence() == 14 && trade_is("sell wood") == 1 && trade_n() == 10 && trade_gold() == 19);
+            session.SendTrade(15, new StaticVoidTradeLine { side = "sell", what = "wood" });
+            session.SendTrade(0, new StaticVoidTradeLine { side = "sell", what = "wood", n = 10 });
+            Check(uri+" deals in nothing without how many or a number", trade_count()-tradesBefore == 1);
+            session.SendTradeWith(16, "");
+            Check(uri+" turns away", turn_count()-turnsBefore == 2 && trader_is("") == 1);
             // A swing goes out like a bash, with the strafe as -1, 0 or 1.
             int swingsBefore = swing_count();
             session.SendSwing(11, new Vector3(-4, 3, 2), -7);
@@ -211,6 +229,14 @@ partial class Dispatch
             session.ApplyAttacks(new StaticVoidAttackFrame { roomId = session.roomId, rows = new[] {
                 new StaticVoidAttack { key = "creature:"+session.roomId, target = "creature", who = session.roomId, seq = 2, phase = "windup", windup = 600000, delay = 0, side = "rl", arc = 120 } } });
             Check(uri+" keeps the room's attacks", session.Attacks.Length == 1 && session.Attacks[0].phase == "windup" && session.Attacks[0].windup == 600000);
+            int gearFrames = 0; Action<StaticVoidGearFrame> onGear = f => gearFrames++;
+            session.GearChanged += onGear;
+            session.ApplyGear(new StaticVoidGearFrame { roomId = "elsewhere", rows = new[] { new StaticVoidGear { key = "x", seq = 1 } } });
+            Check(uri+" ignores another room's gear", session.Gear.Length == 0 && gearFrames == 0);
+            session.ApplyGear(new StaticVoidGearFrame { roomId = session.roomId, rows = new[] {
+                new StaticVoidGear { key = "npc:n", target = "npc", who = "n", seq = 3, kind = "draw", item = "sword", takes = 300000 } } });
+            Check(uri+" keeps the room's gear changes", session.Gear.Length == 1 && session.Gear[0].item == "sword" && session.Gear[0].takes == 300000 && gearFrames == 1);
+            session.GearChanged -= onGear;
             StaticVoidMeleeTiming timing;
             Check(uri+" no swing timings yet", session.MeleeTimings.Length == 0 && !session.TryMeleeTiming("sword", out timing));
             session.ApplyMeleeTimings(new StaticVoidMeleeTimingFrame { rows = new[] {
@@ -342,6 +368,7 @@ partial class Dispatch
             Check(uri+" disconnect clears swings", session.Swings.Length == 0);
             Check(uri+" disconnect clears strikes", session.Strikes.Length == 0);
             Check(uri+" disconnect clears attacks", session.Attacks.Length == 0 && !session.AttacksSeen);
+            Check(uri+" and gear changes", session.Gear.Length == 0);
             Time.deltaTime = .016f;
         }
         Corners();
