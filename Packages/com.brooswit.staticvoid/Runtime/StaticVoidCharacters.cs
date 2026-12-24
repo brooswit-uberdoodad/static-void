@@ -10,7 +10,7 @@ namespace StaticVoid
     /// colours. Other players use kind "player", the room's creature kind
     /// "creature", the local player's first-person arms kind "viewmodel", and
     /// each NPC a spawn list placed its creature's kind "npc:NAME", else "npc"
-    /// (NpcKinds.For); a kind the set lacks keeps the engine's capsule or
+    /// (NpcKinds.For; a person's likeness is drawn as a person); a kind the set lacks keeps the engine's capsule or
     /// block, or shows no arms. Without Install nothing changes.
     public static class StaticVoidCharacters
     {
@@ -182,6 +182,7 @@ namespace StaticVoid
             bound.NpcsChanged += NpcsChanged;
             bound.StateChanged += Apply;
             bound.ItemsChanged += ItemsChanged;
+            bound.LikenessesChanged += LikenessesChanged;
             bound.HitsChanged += HitsChanged;
             bound.SwingsChanged += SwingsChanged;
             bound.BlocksChanged += BlocksChanged;
@@ -212,6 +213,7 @@ namespace StaticVoid
             s.StateChanged -= Apply; s.ItemsChanged -= ItemsChanged; s.HitsChanged -= HitsChanged;
             s.SwingsChanged -= SwingsChanged; s.BlocksChanged -= BlocksChanged; s.NpcsChanged -= NpcsChanged;
             s.AttacksChanged -= AttacksChanged; s.RidablesChanged -= RidablesChanged; s.UsesChanged -= Apply;
+            s.LikenessesChanged -= LikenessesChanged;
         }
 
         // A ridable's own hurt, like an NPC's, and the way it faces standing.
@@ -347,6 +349,35 @@ namespace StaticVoid
             foreach (var pair in carriers)
                 StaticVoidCharacters.Find(StaticVoidCharacters.Npc, pair.Key)
                     ?.Apply(CharacterLook.FromCarried(pair.Value, StaticVoidCharacters.Library?.items));
+            DressAll();
+        }
+
+        // A likeness carries nothing. It shows what the one it is of does, for
+        // as long as it is there.
+        void LikenessesChanged(StaticVoidLikenessesFrame frame) => DressAll();
+        void DressAll()
+        {
+            foreach (var row in bound != null ? bound.Likenesses : Array.Empty<StaticVoidLikeness>())
+            {
+                if (string.IsNullOrEmpty(row.key) || string.IsNullOrEmpty(row.of)) continue;
+                var c = StaticVoidCharacters.Find(StaticVoidCharacters.Npc, row.key);
+                if (c != null) Dress(c, row.of);
+            }
+        }
+
+        void Dress(VoxelCharacter c, string of)
+        {
+            const string npc = "npc:", player = "player:";
+            if (of.StartsWith(npc, StringComparison.Ordinal))
+            {
+                if (carriers.TryGetValue(of.Substring(npc.Length), out var carried))
+                    c.Apply(CharacterLook.FromCarried(carried, StaticVoidCharacters.Library?.items));
+                return;
+            }
+            if (!of.StartsWith(player, StringComparison.Ordinal)) return;
+            var id = of.Substring(player.Length);
+            foreach (var p in latest?.players ?? Array.Empty<StaticVoidPlayerState>())
+                if (p.identity == id) { c.Apply(StaticVoidCharacters.LookFor(p, bound)); return; }
         }
 
         // A new reaction (a new row, or its seq went up) plays once. Rows
@@ -600,6 +631,7 @@ namespace StaticVoid
                 c.SetGuarding(bound != null && bound.TryStance(p.identity, out var stance) && stance.blocking);
                 if (known && p.health < was.health && p.health > 0 && !IsReaction(c.State)) c.Play("hurt");
             }
+            DressAll();
             var swinger = CharacterEvents.ConfirmedSwing(steps, creatureHit);
             if (swinger == null) return;
             // A sweep's own swing (SwingsChanged) already shows it.
@@ -646,6 +678,9 @@ namespace StaticVoid
             }
             else if (kind == StaticVoidCharacters.Npc && carriers.TryGetValue(id, out var carried))
                 c.Apply(CharacterLook.FromCarried(carried, StaticVoidCharacters.Library?.items));
+            else if (kind == StaticVoidCharacters.Npc && bound != null)
+                foreach (var row in bound.Likenesses)
+                    if (row.key == id && !string.IsNullOrEmpty(row.of)) Dress(c, row.of);
         }
 
         // A player's crouch, and the start of a jump, from their motion row.

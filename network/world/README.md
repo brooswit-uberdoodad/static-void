@@ -1136,8 +1136,8 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   strikes at them (`fight`), which hurts nobody. Once in an entry, right inside `does`, on a `self`, a `spot` or a `lob` that doesn't bounce. It is an NPC like any other, with the user's side, looks and weapon in hand, but it has nothing
   on it, any hit at all ends it, and nobody has hurt or killed anyone by that: no loot, grudge or credit. It stands to everyone as its user does, except that it can't be helped. An AI that could mind either minds it and not its user, as long as it sees it and is within
   16 cells of that AI and the user isn't within 2: camps, townsfolk and the room's creature. A town isn't called out by one. One for each user, a new one takes the old one's place, and it goes as they fall or leave. With no room
-  for it a use is refused (`place`) and costs nothing; a thrown one that finds none leaves nothing. Clients get it as an NPC, and whose it is in `likenesses_in_my_room`: **until a client draws it by that, a person's likeness looks like
-  the game's default NPC, so keep `decoy` out of a game's data until then.**
+  for it a use is refused (`place`) and costs nothing; a thrown one that finds none leaves nothing. Clients get it as an NPC, and whose it is in `likenesses_in_my_room`: `StaticVoidRoomSession.LikenessesChanged`. A person's is drawn
+  as a person and wears and holds what they do, an NPC's what that NPC does; an older client draws a person's as the game's default NPC.
 * **`noise`** gives every foe within `radius` 1 to 32, and 8 up or down, who is an AI a place to go and look at for 12 seconds, once it sees nobody to fight. A camp's goes there; a town's goes no further than the ground it holds, a guard
   no further than its post's, and a raid under way isn't turned. Once within 2 cells it has seen all there is. Nothing is heard by players: it has no sound of its own.
 * **Conditions of a fight.** `bleeding` costs 1 for every 8 cells its bearer walks, never for being thrown; `exposed`: no ward or shell

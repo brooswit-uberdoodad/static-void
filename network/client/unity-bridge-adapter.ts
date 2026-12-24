@@ -89,6 +89,8 @@ type UnityCallbacks = {
   onUseAnswer?: (frame: { roomId: string; now: number; sequence: number; answer: string }) => void;
   onUses?: (frame: { roomId: string; rows: unknown[]; initial: boolean }) => void;
   onConditions?: (frame: { roomId: string; rows: unknown[] }) => void;
+  // The NPCs in their room that are somebody's likeness, and whose.
+  onLikenesses?: (frame: { roomId: string; rows: unknown[] }) => void;
   onTraps?: (frame: { roomId: string; rows: unknown[] }) => void;
   onFields?: (frame: { roomId: string; rows: unknown[] }) => void;
   onTies?: (frame: { roomId: string; rows: unknown[] }) => void;
@@ -1245,6 +1247,7 @@ type UseTables = {
   myCharges?: WallrunTable<{ id: bigint; max: number; every: bigint; full: bigint }>;
   myUse?: WallrunTable<{ now: bigint; sequence: number; answer: string }>;
   usesInMyRoom?: WallrunTable<UseRow>;
+  likenessesInMyRoom?: WallrunTable<{ key: string; of: string }>;
   conditionsInMyRoom?: WallrunTable<{ who: string; is: string; until: bigint; left: number }>;
   trapsInMyRoom?: WallrunTable<{ id: bigint; def: string; who: string; x: number; y: number; z: number; arms: bigint }>;
   fieldsInMyRoom?: WallrunTable<{ id: bigint; kind: string; def: string; who: string; x: number; y: number; z: number; dx: number; dz: number;
@@ -1264,6 +1267,9 @@ const useViews: readonly { view: string; table: keyof UseTables; wanted: keyof U
     session.callbacks.onUses?.({ roomId: session.roomId, initial, rows: [...useTables(session).usesInMyRoom!.iter()].map(row =>
       ({ who: row.who, seq: row.seq, item: row.slot ? String(row.item) : '', slot: row.slot, def: row.def, motion: row.motion, phase: row.phase,
         castMicros: Number(row.castMicros), recoverMicros: Number(row.recoverMicros), x: row.x, y: row.y, z: row.z })) });
+  } },
+  { view: 'likenesses_in_my_room', table: 'likenessesInMyRoom', wanted: 'onLikenesses', send(session) {
+    session.callbacks.onLikenesses?.({ roomId: session.roomId, rows: [...useTables(session).likenessesInMyRoom!.iter()].map(row => ({ key: row.key, of: row.of })) });
   } },
   { view: 'conditions_in_my_room', table: 'conditionsInMyRoom', wanted: 'onConditions', send(session) {
     session.callbacks.onConditions?.({ roomId: session.roomId, rows: [...useTables(session).conditionsInMyRoom!.iter()].map(row =>
