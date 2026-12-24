@@ -4124,7 +4124,7 @@ export const myCharges = db.view({name:'my_charges', public:true},
 // Sender-scoped: what became of my latest request to use something, and the
 // server's time then, by which charges and conditions count.
 export const myUse = db.view({name:'my_use', public:true},
-  t.array(t.row('MyUse', {now:t.u64(), sequence:t.u32(), answer:t.string()})), ctx => {
+  t.array(t.row('UseAnswerRow', {now:t.u64(), sequence:t.u32(), answer:t.string()})), ctx => {
     const row = catalog.size ? ctx.db.lastUse.identity.find(ctx.sender) : undefined;
     return row ? [{now:row.at, sequence:row.sequence, answer:row.answer}] : [];
   });
