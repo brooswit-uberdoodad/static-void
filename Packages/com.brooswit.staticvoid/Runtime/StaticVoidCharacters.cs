@@ -368,7 +368,9 @@ namespace StaticVoid
                 if (c != null) PlayReaction(c, h.state, (float)(h.duration / 1e6));
                 if ((h.cause == "bash" || h.cause == "kick") && !string.IsNullOrEmpty(h.by))
                 {
-                    var attacker = StaticVoidCharacters.Find(StaticVoidCharacters.Player, h.by);
+                    // by: a player's identity, or "npc:" and an NPC's key.
+                    bool npc = h.by.StartsWith("npc:", StringComparison.Ordinal);
+                    var attacker = StaticVoidCharacters.Find(npc ? StaticVoidCharacters.Npc : StaticVoidCharacters.Player, npc ? h.by.Substring(4) : h.by);
                     if (attacker != null) attacker.Play(attacker.Has(h.cause) ? h.cause : "attack");
                 }
             }
