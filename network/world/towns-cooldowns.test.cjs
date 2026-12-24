@@ -4,7 +4,7 @@
 //            Who sold it has it no sooner by buying another of its kind that is full.
 //   rested   An artifact that saved its wearer doesn't save who buys it, till it has rested.
 //   saved    Sold, and bought after the room was saved and opened again: the same.
-//   fallen   An NPC that falls with it leaves it on the ground as it is; the custodian brings it in, and it is sold as it is.
+//   fallen   An NPC that falls with it leaves it on the ground as it is; the custodian brings it in, and their pay too, and it is sold as it is.
 //   time     Only time fills it, on a shelf as in a hand.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-cooldowns.test.cjs
 'use strict'
@@ -101,7 +101,10 @@ a.deals('buy', cup); assert.deepEqual([a.left(cup), a.told(cup).full], [0, later
   w.lose(() => putItem(w.host, {...kept(cup), owner, slot: 'pack:0', scope: 'pack:' + owner}))
   const c = w.api.inside.characterOf(w.host, owner); w.lose(() => assert.equal(w.api.inside.hitCharacter(w.host, c, 50, {walkable: () => true}, {who: '', impact: 0, cause: 'swing', weapon: 'sword', from: {x: 0, z: 0}}), 'kill'))
   assert.deepEqual([kept(cup).owner, full(cup)], ['', later], 'on the ground, as it was')
-  w.until('the custodian brings it in', 400, () => kept(cup).owner === fences, w.books); assert.equal(full(cup), later)
+  // And their pay with it, which is the town's again then.
+  const lies = () => [...w.db.stack.iter()].reduce((sum, s) => { const {owner, slot} = w.db.item.id.find(s.id); return owner && !(owner.startsWith('npc:') && Number(slot.slice(5)) < 3) ? sum : sum + s.amount }, 0), pay = lies(); assert.equal(pay, 40)
+  let left = pay; const looks = () => { const now = lies(); if (now !== left) w.brought.push([n, {gold: left - now}]); left = now; w.books() }
+  w.until('the custodian brings it in', 400, () => kept(cup).owner === fences && !left, looks); assert.equal(full(cup), later)
 }
 
 // ---- time ----

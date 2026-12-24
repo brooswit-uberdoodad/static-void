@@ -8,6 +8,7 @@
 // nothing to fetch they walk about.
 //
 // Pure: no tables. townsfolk.ts asks here, and does it.
+import {FINDS} from './items';
 import type {Resource} from './ledger';
 
 /** raw: what it is so many units of, for what goes into the town's stores (stacks.ts). */
@@ -18,7 +19,7 @@ export interface Fetcher {key: string; x: number; z: number; on?: bigint; shun: 
 const KEEP = 8;                // cells nearer something else must be to leave what they are after for it
 /** How much one carries, and how much a town's fences have before nobody fetches any more: there is room
  * left for what players bring (trade.ts Stall full). */
-export const LOAD = 3, FETCHED = 40, STOCKED = 80;
+export const LOAD = FINDS, FETCHED = 40, STOCKED = 80;
 /** Who goes for what, by their key: one each, nobody for the same. `room` is how much more
  * can be sold, which what goes into the stores takes none of; what somebody is after already counts first. */
 export function fetches(custodians: readonly Fetcher[], lying: readonly Lying[], room = Infinity): Map<string, Lying> {

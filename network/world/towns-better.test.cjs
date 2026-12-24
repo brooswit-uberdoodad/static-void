@@ -21,7 +21,7 @@ const change = pack => {
 }
 const w = stage({coast: true, metal: 400, stations: true, change, ruled}).open(ROOM), {db, host} = w, {made, stockOf, countOf} = w.holdings
 const soldiers = n => w.people(n).filter(f => f.unit === n + '-fighter'), key = f => 'npc:' + f.key
-const wears = f => Object.fromEntries(w.holdings.piecesOf(host, key(f)).map(i => [i.slot, i.def]))
+const wears = f => Object.fromEntries(w.holdings.piecesOf(host, key(f)).filter(i => !i.slot.startsWith('pack:')).map(i => [i.slot, i.def]))
 const body = f => db.npcBody.key.find(f.key), names = w.sites.map(s => s.name)
 w.until('a town with four soldiers', 40 * 60, () => names.some(n => soldiers(n).length >= 4), () => w.books())
 const N = names.find(n => soldiers(n).length >= 4), T = ROOM + '/' + N, hall = w.works(N, 'hall')[0], site = db.townSite.key.find(hall.key)
@@ -56,14 +56,14 @@ const look = () => {
 }
 w.until('the one with a mace has a sword and shield for it, as has whoever had nothing', 10 * 60, () =>
   soldiers(N).filter(f => !kept.has(f.key)).every(f => wears(f)[MAIN] === 'sword' && wears(f)[OFF] === 'shield'), look)
-assert.equal(db.item.id.find(mace.id).owner, stockOf(T), 'and the mace is the town’s')
+assert.deepEqual([db.item.id.find(mace.id).owner, db.item.id.find(mace.id).slot], [key(mace.who), 'pack:7'], 'and the mace is still theirs, put away')
 w.until('the one with a hatchet has a shield to go with it', 10 * 60, () => wears(hatchet.who)[OFF] === 'shield', look)
 w.until('the one with the great axe has been in the hall a good while', 20 * 60, () => (home.get(axe.who.key) ?? 0) > 100, look)
 w.run(120, look)
 assert.deepEqual(wears(axe.who), {[MAIN]: 'battleaxe'}); assert.deepEqual(wears(hatchet.who), {[MAIN]: 'handaxe', [OFF]: 'shield'})
 const holding = soldiers(N).length, {sword, shield} = stock()
 assert.deepEqual([sword, shield], [2 * all - all - (holding - 2), all - (holding - 1)], 'theirs are still on the shelf')
-console.log(`PASS towns-better: ${holding} soldiers in ${N}, an axe and a hatchet kept, and still in stock: ${sword} sword, ${shield} shield, 1 mace`)
+console.log(`PASS towns-better: ${holding} soldiers in ${N}, an axe and a hatchet kept, and still in stock: ${sword} sword, ${shield} shield`)
 
 // ---- Guards are on their rounds all day, and never at home by chance: they go in for what is there for them ----
 {

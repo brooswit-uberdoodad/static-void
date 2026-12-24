@@ -2894,8 +2894,23 @@ they are: same key, same work, same name.
   keeps the workers it cannot do without, and somebody to hold it.
 - As they set out a place there, a whole set from that building's shelf and the price are
   put by for them. They have their old job until they are at the place and have learnt the
-  new one, then the old one is somebody else's to take. What they wore goes back on a shelf,
-  or is gone if it was only what they came with.
+  new one, then the old one is somebody else's to take.
+- All they had stays theirs. What the new job has no use for goes into their own pack, the
+  same `item` row with the same id: the last free place, `pack:23` first, and never the
+  first three, which are for what a custodian finds and brings to the town (`items.ts`
+  `keepPack`, `isKept`). The town gets none of it back, so the next one needs a new one.
+- Nobody is made to put any of it down. Without a place for each piece that will come off,
+  and for the pay, somebody isn't picked. Out of places on the way, they don't go after all,
+  and the set and the price are the town's again. Out of places once they have paid, they
+  wait in their old job, with the set still put by, until there is one: it is paid once, and
+  that holds over a restart. Better gear that comes later (`fitOut`) needs a place for the
+  old piece too.
+- What they were only handed is not theirs to sell: it keeps its `issued` mark in the pack,
+  no shelf, fence or shop takes it, it needs no place, and with none left it is gone, as it
+  is when they fall. The rest they leave where they fall, as all they have on.
+- A piece of the set they have on already, one the town made, needs no second one: they keep
+  it, and only what they lack is put by. The set is whole all the same, or they don't go:
+  the town picks from those there is a whole set for. `towns-worn.test.cjs` does that.
 - The building then rests for the job's `cooldown` (`facility`, over a restart as well).
 - Killed on the way, or with the building gone, everything is back where it was.
 - Whoever comes to learn may have the place of somebody in arms who only keeps it between
@@ -2928,12 +2943,22 @@ it until they die, and then the place is open again.
 The gold of that price is their pay. As it leaves the town's stores it is a stack of gold in
 their own backpack (`earns`), to the coin and once for each job, a first one and the ones after
 it alike; the other resources a job costs are used up. It is an item like any other: it lies
-where they fall, for anybody to pick up, and with no place left in the backpack it lies at their
-feet. The first three places of a backpack are for what a custodian finds, and never had more in them,
+where they fall, for anybody to pick up. With no place left in the backpack for all of it the
+pay of a first job lies at their feet, and nobody goes from one job to the next at all
+(`pockets`): they stay as they are, and nothing is paid or put by for it until there is room.
+The first three places of a backpack are for what a custodian finds, and never had more in them,
 in a town saved before either; from the fourth on it is their own (`isKept`, items.ts), which no
-custodian brings to the town. Pay that was due before there was any isn't made up for. In a
-game whose items have no gold (`resource: 'gold'`) a job's gold is used up like the rest.
+custodian brings to the town. Pay that was due before there was any isn't made up for. In a game
+whose items have no gold (`resource: 'gold'`) a job's gold is used up like the rest.
 `towns-pay.test.cjs` lives through all of it.
+
+What is their own and not worn they sell (`sell`). With nothing else to do, called nowhere and in
+no raid they walk to the nearest fence of their town and take up the offer anybody has there, by the
+same `trade`: the piece is the fence's then, and its price comes out of the town's stores into
+their backpack, one piece at a time. With their pack full, only a piece whose price has a place there
+once it is gone. What has no price stays with them, and so does everything while the
+town is short of gold, the fence has all they can keep or there is no way to one. What they came with
+and what a custodian found is never sold. `towns-sells.test.cjs` lives through all of it.
 
 `openings` gives a building's jobs in the order they are filled. Until a town has its
 first `hands` workers nobody takes another job; after that whoever is furthest behind
