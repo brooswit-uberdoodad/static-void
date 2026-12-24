@@ -6,15 +6,17 @@ namespace StaticVoid
 {
     /// Plays how everybody in the room moves: feet by the distance they cover,
     /// takeoffs, landings by how hard, hands on a ledge, a mantle done, and the
-    /// scrape of sliding down a wall or along the ground. Players, NPCs, the room's creature and this
+    /// scrape of sliding down a wall or along the ground, and the air rushing past
+    /// whoever feathers or falls fast. Players, NPCs, the room's creature and this
     /// player all come through MovementEvents, so nobody has a sound path of
     /// their own and nothing plays twice. What to play is the game's
     /// MovementSoundTable; this only decides when, where and how loud.
     public sealed class StaticVoidMovementSounds : MonoBehaviour
     {
         // How many sounds at once, before the quietest gives way, and how many
-        // characters are heard sliding.
-        const int Voices = 24, Slides = 8;
+        // characters are heard sliding, and how many with the air rushing past,
+        // besides this player.
+        const int Voices = 24, Slides = 8, Winds = 8;
         // More than this waiting means nobody is taking them (a hidden page).
         const int MostDue = 256;
 
@@ -57,7 +59,9 @@ namespace StaticVoid
         MovementEvents events;
         SoundVoices voices;
         readonly Queue<Due> due = new Queue<Due>();
-        readonly List<string> slides = new List<string>();
+        readonly List<string> slides = new List<string>(), feathers = new List<string>(), falls = new List<string>();
+        // The voices that go on, by key: a character's slide, feathering and fall are three.
+        readonly HashSet<string> loops = new HashSet<string>();
         // Whether the event being told is this player's own, heard at once.
         bool own;
 
@@ -89,7 +93,7 @@ namespace StaticVoid
             }
             events = null;
             due.Clear();
-            slides.Clear();
+            Still();
             voices?.Close();
         }
 
@@ -121,13 +125,29 @@ namespace StaticVoid
         void Quiet()
         {
             due.Clear();
-            slides.Clear();
+            Still();
             voices.Quiet();
+        }
+
+        void Still()
+        {
+            slides.Clear();
+            feathers.Clear();
+            falls.Clear();
+        }
+
+        // Somebody more to hear for as long as it lasts; this player always.
+        void Keep(List<string> of, string who, int most)
+        {
+            if (of.Contains(who)) return;
+            if (own) of.Insert(0, who); else if (of.Count < most) of.Add(who);
         }
 
         void Happened(MovementEvent e)
         {
-            if (e.kind == MovementEvent.Slide || e.kind == MovementEvent.Skid) { if (slides.Count < Slides && !slides.Contains(e.who)) slides.Add(e.who); return; }
+            if (e.kind == MovementEvent.Slide || e.kind == MovementEvent.Skid) { Keep(slides, e.who, Slides); return; }
+            if (e.kind == MovementEvent.Feather) { Keep(feathers, e.who, Winds); return; }
+            if (e.kind == MovementEvent.Fall) { Keep(falls, e.who, Winds); return; }
             if (own) { Play(e); return; }
             if (due.Count == MostDue) due.Dequeue();
             due.Enqueue(new Due { what = e, when = Time.time + delay });
@@ -137,6 +157,8 @@ namespace StaticVoid
         {
             while (due.Count > 0 && due.Peek().when <= Time.time) Play(due.Dequeue().what);
             if (events == null) return;
+            events.fall = session.FallRule;
+            loops.Clear();
             var wall = slides.Count > 0 ? table.For(MovementEvent.Slide, 0) : null;
             var floor = slides.Count > 0 ? table.For(MovementEvent.Skid, 0) ?? wall : null;
             for (int i = slides.Count - 1; i >= 0; i--)
@@ -145,9 +167,48 @@ namespace StaticVoid
                 Vector3 feet;
                 if (!events.Sliding(slides[i], out at)) slides.RemoveAt(i);
                 else if ((at.ride == StaticVoidMovementState.GroundSlide ? floor : wall) is MovementSoundTable.Sound sound && Feet(slides[i], at.x, at.z, at.y, out feet))
-                    voices.Loop(slides[i], sound.clips[0], feet, sound.volume, sound.near, sound.far);
+                    Loop(slides[i], sound, feet, sound.volume);
             }
-            voices.Loops(slides);
+            Air(feathers, false);
+            Air(falls, true);
+            voices.Loops(loops);
+        }
+
+        // The air past everybody in the list: a fall's as loud as landing now would be deadly to them.
+        void Air(List<string> of, bool fall)
+        {
+            for (int i = of.Count - 1; i >= 0; i--)
+            {
+                StaticVoidMovementState at;
+                Vector3 feet;
+                if (!(fall ? events.Falling(of[i], Time.time, out at) : events.Feathering(of[i], Time.time, out at))) { of.RemoveAt(i); continue; }
+                var sound = fall ? table.For(MovementEvent.Fall, -at.vy) : table.For(MovementEvent.Feather, 0);
+                if (sound != null && Feet(of[i], at.x, at.z, at.y, out feet))
+                    Loop(of[i] + (fall ? " fall" : " feather"), sound, feet, fall ? sound.Swell(session.FallRule.Deadly(-at.vy, Health(of[i]))) : sound.volume);
+            }
+        }
+
+        // The health somebody has left. Whoever isn't told of yet: the most a
+        // fall takes here.
+        uint Health(string who)
+        {
+            uint health = 0;
+            if (who == "creature")
+            {
+                foreach (var e in session.Entities) if (e != null && e.roomId == session.RoomId) health = Math.Max(health, e.health);
+            }
+            else if (who.StartsWith("npc:", StringComparison.Ordinal))
+            {
+                foreach (var n in session.Npcs) if (n.key != null && n.key.Length == who.Length - 4 && who.EndsWith(n.key, StringComparison.Ordinal)) { health = n.health; break; }
+            }
+            else foreach (var p in session.Players) if (CombatEvents.Player(p.identity) == who) { health = p.health; break; }
+            return health > 0 ? health : (uint)session.FallRule.damage;
+        }
+
+        void Loop(string key, MovementSoundTable.Sound sound, Vector3 feet, float volume)
+        {
+            loops.Add(key);
+            voices.Loop(key, sound.clips[0], feet, volume, sound.near, sound.far);
         }
 
         void Play(MovementEvent e)

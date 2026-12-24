@@ -87,7 +87,7 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/loading.test.cjs "$out/load
 # Weapons only from kits: a legacy loadout resume fights with nothing.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/kits.test.cjs
 # Hit reactions, Impact and the Bash control: the table on its own, then the server.
-NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/impact.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/impact.test.cjs "$out/fall-cases.txt"
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/reactions.test.cjs
 # Being thrown, and what is in the way: walls, people, crowds, then what a town built.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/knockback.test.cjs
@@ -184,7 +184,7 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/MovementEventsCheck.exe" \
   tools/world/MovementEventsCheck.cs "$rt/MovementEvents.cs" "$rt/CombatEvents.cs" "$rt/StaticVoidBodies.cs" "$rt/StaticVoidWalk.cs" \
   "$rt/StaticVoidSessionContracts.cs"
-"$data/MonoBleedingEdge/bin/mono" "$out/MovementEventsCheck.exe"
+"$data/MonoBleedingEdge/bin/mono" "$out/MovementEventsCheck.exe" "$out/fall-cases.txt"
 # Distant land as drawn: no cracks between tiles, no jumps when the view moves, the chunks' hole and riser.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/FarMeshCheck.exe" \
   tools/world/FarMeshCheck.cs "$rt/FarMesh.cs"

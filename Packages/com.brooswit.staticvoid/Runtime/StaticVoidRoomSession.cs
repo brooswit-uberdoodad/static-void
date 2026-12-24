@@ -30,6 +30,7 @@ namespace StaticVoid
         private SprintSkills skills;
         private StaticVoidWallrunRule wallrun;
         private StaticVoidFeatherRule feather;
+        private StaticVoidFallRule fall;
         private StaticVoidLoading loading;
         private bool loads;
         private float loadAskedUntil, loadCoolsUntil;
@@ -137,6 +138,8 @@ namespace StaticVoid
         public StaticVoidWallrunRule WallrunRule => wallrun;
         /// How long players feather for in this world: 0 seconds where they don't.
         public StaticVoidFeatherRule FeatherRule => feather;
+        /// What a landing takes in this world: 0 damage where falls take nothing.
+        public StaticVoidFallRule FallRule => fall;
         /// What this player has in hand that has to be loaded before it shoots
         /// (StaticVoidLoading), for a game to show. False with nothing of the kind,
         /// and on a server from before it. SendShoot loads it, and lets it go once
@@ -677,6 +680,7 @@ namespace StaticVoid
             skills = null;
             wallrun = default(StaticVoidWallrunRule);
             feather = default(StaticVoidFeatherRule);
+            fall = default(StaticVoidFallRule);
             loads = false;
             loading = default(StaticVoidLoading);
             loadAskedUntil = loadCoolsUntil = 0;
@@ -914,6 +918,17 @@ namespace StaticVoid
         {
             if (!bridgeConnected || frame == null) return;
             feather = frame.rows != null && frame.rows.Length > 0 ? frame.rows[0] : default(StaticVoidFeatherRule);
+        }
+
+        public void StaticVoidSession_OnFall(string payload)
+        {
+            ApplyFall(JsonUtility.FromJson<StaticVoidFallFrame>(payload));
+        }
+
+        internal void ApplyFall(StaticVoidFallFrame frame)
+        {
+            if (!bridgeConnected || frame == null) return;
+            fall = frame.rows != null && frame.rows.Length > 0 ? frame.rows[0] : default(StaticVoidFallRule);
         }
 
         public void StaticVoidSession_OnLoading(string payload)
