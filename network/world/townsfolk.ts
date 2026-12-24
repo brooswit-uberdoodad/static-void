@@ -120,6 +120,8 @@ export interface Hooks {
   targetOf(world: Scene['world'], c: Actor): Target;
   feudIn(ctx: Context, roomId: string): Feud;
   sightIn(ctx: Context, roomId: string, feud: Feud): Sight;
+  /** Whether they don't notice somebody they could see, or let them be, for what is on either (uses.ts misses). */
+  misses(ctx: Context, c: Actor, o: {key: string, x: number, z: number}): boolean;
   chunkAt(roomId: string, at: {x: number, z: number}): string;
   issue(ctx: Context, key: string, roomId: string, gear: Record<string, string>): void;
   /** Which of these pieces they are the better for, by slot: for a slot they have nothing in, or worth more than all that has to
@@ -2790,7 +2792,7 @@ export function townsfolk(h: Hooks) {
     const feet = (p: Node) => h.targetOf(scene.world, {...c, ...p, body: {...b, ...p}}).y, me = h.targetOf(scene.world, c);
     const alive = h.charactersIn(ctx, c.roomId).filter(o => o.health), taken = alive.map(o => h.targetOf(scene.world, o));
     const sight = h.sightIn(ctx, c.roomId, feud);
-    if (!alive.some((o, i) => relation(c as Character, o, feud) === 'foe' && against(taken[i], me) && !sight.hidden(c, {...o, ...spot(o)}))) return undefined;
+    if (!alive.some((o, i) => relation(c as Character, o, feud) === 'foe' && against(taken[i], me) && !sight.hidden(c, {...o, ...spot(o)}) && !h.misses(ctx, c, {...o, ...spot(o)}))) return undefined;
     /** Standing room for one more within `cells` of there, with nothing between it and who calls. */
     const room = (by: Node, cells: number, fits: (y: number, low: number) => boolean) => {
       const spots: Node[] = [];
@@ -3242,7 +3244,11 @@ export function townsfolk(h: Hooks) {
       t.foes.set(c.faction, list = t.people.filter(o => relation(c as Character, o, feud) === 'foe')
         .flatMap(o => { const at = {...o, ...spot(o)}; return sight.hidden(c, at) ? [] : [{...h.targetOf(t.scene.world, o), shown: sight.shown(c, at)}]; }));
     }
-    return list;
+    if (!c.key || !list.length) return list;
+    // But for whom this one in particular doesn't notice.
+    const own = 'of ' + c.key, mine = t.foes.get(own) ?? list.filter(o => !h.misses(t.ctx, c, o));
+    t.foes.set(own, mine);
+    return mine;
   }
   /** Within sight, and no more than high above or below them. Those who wait upstairs mind who is at the door.
    * shown: only of those a spell shows them. */
