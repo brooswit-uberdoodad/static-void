@@ -12,8 +12,9 @@
 //            one who dies leaves theirs to somebody who had none.
 //   last     Nobody is left who works, and militia have every bed: nobody comes, whatever there is to eat and though the game
 //            grants `relief`. One falls: one more is raised, once and for the whole price. In the other town the bed is gone
-//            before they come: they wait, paid for, and come once it is there again. With no beds in its rooms the same
-//            game raises one more beyond them, as ever.
+//            before they come: they wait, paid for, and come once it is there again. A hall in ruins
+//            with its beds upstairs and nobody left has none: nobody comes until it stands. With no beds in its
+//            rooms the same game raises one more beyond them, as ever.
 //   saved    A room saved by a game with no beds in its rooms and none written down: everybody is there still,
 //            nothing but beds is new, nothing is paid twice, and those there is no bed for live on. Then a
 //            game with a bed more in each hall: nobody moves, and more have one.
@@ -200,6 +201,16 @@ if (!only || only === 'last') {
   v.until('they come, to a bed in the hall', 20, () => came(ruined) && housed(v, ruined), see)
   assert.ok(!v.works(ruined, 'house').some(k => k.missing * 2 < k.total))
   v.run(30, see); for (const n of all) { assert.equal(v.stores(n).food, ate[n] - 30); assert.ok(housed(v, n)); assert.equal(raised(v, n).length, 0); assert.ok(came(n)) }
+  // Both beds are upstairs. The hall comes down with everybody: there is no bed, so nobody comes, until it stands again.
+  const above = homes({metal: 400, change: p => { change(true)(p); bedded(0, 3)(p); for (const o of p.towns.tilesets.town.tiles) if (o.room === 'council') delete o.stations
+    else if (o.room === 'chamber') o.stations = [[2, 4], [2, 3]].map(([x, z]) => ({kind: 'bed', x, z})) }}); above.check(above.towns)
+  const y = above.open('alpha'), {look: watch} = watcher(y, above.towns), names = y.sites.map(s => s.name)
+  y.until('two in each', 60, () => names.every(n => y.people(n).length === 2 && housed(y, n)), watch)
+  for (const n of names) { const [hall] = y.works(n, 'hall'); assert.equal(y.stores(n).food, 540); assert.ok(bedsides(y, hall.key).every(s => s.y >= 3)); y.raze(hall); for (const f of y.people(n)) y.kill(f) }
+  y.run(60, () => { watch(); for (const n of names) { assert.equal(y.people(n).length + raised(y, n).length, 0); assert.equal(y.stores(n).food, 540) } })
+  y.raise(y.works(names[0], 'hall')[0])
+  y.until('one comes where it stands again', 60, () => y.people(names[0]).length === 1, () => { watch(); assert.equal(y.people(names[1]).length + raised(y, names[1]).length, 0) })
+  assert.equal(y.stores(names[0]).food, 540 - 30 * (1 + raised(y, names[0]).length)); assert.equal(y.stores(names[1]).food, 540)
   // With no beds to walk up to, a town begins again beyond what its homes say.
   const plain = homes({metal: 400, change: change(false)}), x = plain.open('alpha'); begin(x)
   x.until('one more is raised', 60, () => x.sites.every(s => x.people(s.name).length === 5)); for (const s of x.sites) assert.equal(x.stores(s.name).food, 450)

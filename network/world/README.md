@@ -3151,6 +3151,7 @@ are the free cell beside it, where somebody gets in, and not the bed itself.
   theirs back once it is mended.
 - **Nobody is raised without one.** It takes a bed that is free and food for one, and whoever is on the way counts as in theirs. That
   goes for a town with nobody left to work too, and `relief` doesn't change it: with all its beds taken by others it waits until one is free.
+  One that has lost everybody, and its hall down to the last bed, is gone.
   If the bed is gone by the time they would come, they wait, paid for once, and come when there is one again.
 - **A new town** in a game with beds in any room starts with no more people than its hall has beds, however many `start.workers` and
   `folk.start` ask for: workers first, since they build the houses, and each costs the food anybody raised costs. The rest are
