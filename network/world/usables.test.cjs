@@ -142,7 +142,8 @@ const flying=[{id:'chain_spark',...sends('chain','foes',{speed:24,range:14,jump:
   {id:'seek_star',...sends('seeker','foes',{speed:8,range:20},[harm])},{id:'seek_dart',...sends('seeker','foes',{speed:16,range:20,seeks:90},[harm],{kind:'throwable'})},{id:'seek_kind',...sends('seeker','friends',{speed:8,range:20},[mend(2)])},{id:'seek_ball',...sends('seeker','foes',{speed:5,range:20},[blast])},
   {id:'salvo_three',...sends('volley','foes',{speed:22,range:18,count:3},[harm])},{id:'home_blade',...sends('returning','foes',{speed:18,range:9},[harm],{kind:'throwable'})},{id:'moon_blade',...sends('returning','foes',{speed:14,range:10,through:7,curve:60},[harm],{kind:'throwable'})},{id:'ring_blade',...sends('returning','foes',{speed:18,range:9},[harm])},
   {id:'hop_pot',...sends('lob','foes',{speed:11,range:14,gravity:16,bounces:3,once:true},[blast],{kind:'device'})},{id:'hop_twice',...sends('lob','foes',{speed:11,range:14,gravity:16,bounces:2},[blast],{kind:'device'})},{id:'hop_knife',...sends('lob','foes',{speed:24,range:20,gravity:2,bounces:2},[harm],{kind:'throwable'})},
-  {id:'cling_pot',...sends('lob','foes',{speed:14,range:12,gravity:12,sticks:1.5},[{do:'burst',radius:1.5,then:[{do:'harm',n:2}]}],{kind:'throwable'})},{id:'vine_dart',...sends('bolt','foes',{speed:20,range:14},[{do:'hook'}])}]
+  {id:'cling_pot',...sends('lob','foes',{speed:14,range:12,gravity:12,sticks:1.5},[{do:'burst',radius:1.5,then:[{do:'harm',n:2}]}],{kind:'throwable'})},{id:'cling_dart',...sends('lob','foes',{speed:14,range:12,gravity:12,sticks:1.5},[{do:'harm',n:2}],{kind:'throwable'})},{id:'cling_both',...sends('lob','foes',{speed:14,range:12,gravity:12,sticks:1.5},[{do:'harm',n:1},{do:'burst',radius:1.5,then:[{do:'harm',n:2}]}],{kind:'throwable'})},
+  {id:'cling_balm',...sends('lob','friends',{speed:14,range:12,gravity:12,sticks:1.5},[mend(2)],{kind:'throwable'})},{id:'vine_dart',...sends('bolt','foes',{speed:20,range:14},[{do:'hook'}])}]
 list.push(...flying)
 // Ties (8j).
 const tie=(who,reach,seconds,does,more)=>({kind:'scroll',...helps,form:{kind:'tether',who,reach,seconds,...more},does}), gets=(is,seconds)=>({do:'has',is,seconds}), away=then=>({do:'when',if:'far',then:[then]})
@@ -1170,6 +1171,11 @@ const near01=(a,b,by)=>Math.abs(a-b)<=by
     settle(); go(0n); fly(); none('one that meets nobody')
     give('chain_two'); T.set(at(4)); B.set(at(5,3)); go(0n); fly(); assert.deepEqual(hp(T,B),[19,19]); none(); settle(); T.set(at(4)); ail(T,'mirrored',1); B.set(at(5,3)); go(0n); fly(); assert.deepEqual([...hp(T,B)],[20,20],'sent back it is a plain one'); assert.equal(c.health(),19); none()
     give('chain_balm'); friend.set(at(4),10); T.set(at(4,3),10); go(0n); fly(); assert.deepEqual(hp(friend,T),[11,10],'for friends'); none()
+    // On to an ally in sight, and to no neutral player, mount or hidden friend.
+    const hide=who=>db.veil.insert({key:who.key,roomId:'alpha',until:clock+60n*S,by:who.key}), mount=where=>db.ridable.insert({key:'alpha/calm',roomId:'alpha',kind:'steed',faction:'ember',home:'',parked:false,keeper:'',rider:'',...where,y:friend.body().y,vy:0,crouch:false,grip:0,fx:1,fz:0,spotX:where.x,spotZ:where.z,health:3,owed:0,readyAt:0n,downUntil:0n,fears:'',placed:-1,until:0n,revision:0})
+    const steed=()=>{ const {health}=db.ridable.key.find('alpha/calm'); db.ridable.key.delete('alpha/calm'); return health }
+    for (const [why,to,faction,left] of [['an ally',()=>{},'ember',11],['a neutral player',()=>{},'',10],['a hidden one',()=>hide(B),'ember',10]]) { settle(); side(B,faction); friend.set(at(4),10); B.set(at(4,3),10); to(); go(0n); fly(); assert.deepEqual(hp(friend,B),[11,left],name+' has it go on to '+why); none() } side(B,'tide')
+    settle(); friend.set(at(4),10); mount(at(4,3)); go(0n); fly(); assert.equal(friend.health(),11); assert.equal(steed(),3,'never to a mount'); none()
 
     // It turns after a foe that isn't where it was sent, and after one that walks off; not after a friend, one unseen, or one who is no foe.
     give('seek_star'); T.set(at(7,4)); legs.clear(); go(0n); fly(note); assert.deepEqual(hp(T,B,friend),[19,20,20],name+' has it find'); assert.ok(legs.size>1&&legs.size<12,'in few legs '+legs.size); none('a seeker')
@@ -1180,6 +1186,11 @@ const near01=(a,b,by)=>Math.abs(a-b)<=by
     // One that turns slowly gets round to somebody ahead of it, and to nobody close by to the side or behind.
     give('seek_dart'); T.set(at(9,3)); go(0n); fly(); assert.equal(T.health(),19,name+' so far ahead'); none(); settle(); T.set(at(1,4)); go(0n); fly(); assert.equal(T.health(),20,'not that sharply'); none(); settle(); T.set(at(-4)); go(0n); fly(); assert.equal(T.health(),20,'nor behind'); none()
     give('seek_kind'); friend.set(at(6,3),10); T.set(at(6,-1),10); go(0n); fly(); assert.deepEqual(hp(friend,T),[12,10],'a friend is found too'); none()
+    settle(); friend.set(at(6,3),10); hide(friend); go(0n); fly(); assert.equal(friend.health(),10,name+' finds no hidden friend'); none()
+    settle(); side(B,''); B.set(at(6,3),10); go(0n); fly(); assert.equal(B.health(),10,'nor a neutral player'); none(); settle(); B.set(at(6),10); go(0n); fly(); assert.equal(B.health(),12,'who is helped by a plain hit'); side(B,'tide'); none()
+    settle(); mount(at(6,3)); go(0n); fly(); assert.equal(steed(),3,'nor a mount'); none()
+    // One it is after that goes unseen on the way is left alone.
+    settle(); friend.set(at(7,4),10); go(0n); fly(t=>{ if (t===12) { hide(friend); friend.set(at(4,6),10) } }); assert.equal(friend.health(),10,'hidden on the way'); wait(12n*S); none()
     give('seek_ball'); T.set(at(6,3)); B.set(at(6,4)); go(0n); fly(); assert.deepEqual(hp(T,B),[19,19],'and it goes off there'); none()
 
     // One charge, one after another, from wherever they are by then, the way they looked.
@@ -1208,6 +1219,13 @@ const near01=(a,b,by)=>Math.abs(a-b)<=by
     // On whom it hits it goes where they go, and goes off there after a while; on a wall or a floor it stays.
     give('cling_pot'); T.set(at(4)); go(S); assert.equal(T.health(),20,'not yet'); assert.equal(shots().length,1); T.set(at(4,6)); B.set(at(4,5)); wait(200_000n); assert.ok(Math.abs(shots()[0].z-T.body().z)<.8,'goes with them'); fly(); assert.deepEqual(hp(T,B),[18,18],name+' there'); none('one that sticks')
     settle(); T.set(at(4)); go(S); T.set(far[3],0); fly(); none('on somebody who fell'); settle(); go(0n); let still=0; fly(()=>{ if (shots()[0]?.vx===0) still++ }); assert.ok(still>=28&&still<=32,'as long '+still); none()
+
+    // What is for whoever it is on comes then too, and once; not to one who fell meanwhile, back up or not. What goes off round it leaves them out.
+    give('cling_dart'); T.set(at(4)); B.set(at(4,1)); go(S); assert.deepEqual([T.health(),shots().length],[20,1],name+' has done nothing yet'); T.set(at(4,6)); fly(()=>assert.ok(T.health()===20||!shots().length,'not before it ends')); wait(2n*S); assert.deepEqual(hp(T,B),[18,20],'once, where they are by then'); none('one that sticks and is for them')
+    settle(); T.set(at(4)); go(S); T.set(at(4),0); tick(); tick(); tick(); T.set(at(4),9); fly(); assert.equal(T.health(),9,'back up, and rid of it'); none(); settle(); T.set(at(4)); go(S); T.set(at(4),0); fly(); assert.equal(T.health(),0); none()
+    settle(); go(0n); fly(); none('on the ground')
+    give('cling_both'); T.set(at(4)); B.set(at(4,1)); go(S); assert.deepEqual(hp(T,B),[20,20]); fly(); assert.deepEqual(hp(T,B),[19,18],name+' each their own part'); none(); settle(); T.set(at(4)); go(S); T.set(at(4),0); tick(); tick(); tick(); T.set(at(4),9); B.set(at(4,1)); fly(); assert.deepEqual(hp(T,B),[7,18],'and what goes off is for whoever is there'); none()
+    give('cling_balm'); friend.set(at(4),10); go(S); assert.equal(friend.health(),10); fly(); assert.equal(friend.health(),12,name+' for a friend'); none()
 
     // Taken along to where it holds: a wall or somebody, and nobody rooted.
     give('vine_dart'); T.set(at(9)); go(1_200_000n); assert.ok(c.body().vy!==0||c.body().x>HERE.x+1,name+' is pulled '+c.body().x); none('one that pulls')
@@ -1275,8 +1293,15 @@ const near01=(a,b,by)=>Math.abs(a-b)<=by
     give('tie_share'); friend.set(at(4)); T.set(at(5,1)); go(); assert.deepEqual([tied(),is(friend,'linked')],[[friend.key],true],name+' ties a friend, not a foe')
     hits(friend,T,3); assert.deepEqual(hp(friend,c),[19,18],'half and the odd one'); hits(friend,T,1); assert.deepEqual(hp(friend,c),[19,17],'one'); hits(friend,T,2,{steady:true}); assert.deepEqual(hp(friend,c),[17,17],'nothing steady')
     hits(c,T,2); assert.deepEqual(hp(friend,c),[17,15],'nor the other way'); assert.equal(hits(friend,T,1),'hit','it is a hit all the same'); assert.equal(c.health(),14)
-    db.condition.insert({id:c.key+' linked',key:c.key,is:'linked',by:friend.key,until:clock+9n*S,left:0,nextAt:0n,resting:false}); hits(friend,T,4); assert.deepEqual(hp(friend,c),[15,12],'and no further'); assert.equal(api.inside.use.shares(now(),actor(friend),2,{who:c.key,cause:'swing'}),0,'none of their own')
+    db.condition.insert({id:c.key+' linked',key:c.key,is:'linked',by:friend.key,until:clock+9n*S,left:0,nextAt:0n,resting:false}); const back=db.field.insert({...ties()[0],id:0n,key:friend.key,met:c.key,nextAt:clock+9n*S}); hits(friend,T,4); assert.deepEqual(hp(friend,c),[15,12],'and no further'); assert.equal(api.inside.use.shares(now(),actor(friend),2,{who:c.key,cause:'swing'}),0,'none of their own')
+    assert.equal(api.inside.use.shares(now(),actor(c),2,{who:T.key,cause:'swing'}),1,'each has the other on a tie'); db.field.id.delete(back.id); assert.equal(api.inside.use.shares(now(),actor(c),2,{who:T.key,cause:'swing'}),0,'linked by nobody who holds on to them'); friend.set(at(4),15); c.set(HERE,12)
     db.condition.id.delete(c.key+' linked'); assert.equal(all(friend,'linked',9n*S),true,'all along'); if (c===A) { c.set(HERE,1); hits(friend,T,2); assert.deepEqual([...hp(friend,c),ties().length],[14,0,0],'it can be the end of them, and of it'); hits(friend,T,2); assert.equal(friend.health(),12,'nobody to share with') }
+    // With the tie the sharing is over, at once: broken, run out, or on somebody else by now. Another's tie on them takes over.
+    const part=o=>api.inside.use.shares(now(),actor(o),2,{who:T.key,cause:'swing'}), afresh=()=>{ settle(); friend.set(at(4)); T.set(at(5,6)); go(); assert.deepEqual([tied(),is(friend,'linked')],[[friend.key],true]) }, alone=why=>{ assert.deepEqual([ties().filter(r=>r.met===friend.key).length,is(friend,'linked'),part(friend)],[0,false,0],name+': '+why); hits(friend,T,2); assert.deepEqual(hp(friend,c),[18,20],why) }
+    afresh(); c.set({x:-20,z:-28}); friend.set({x:-15,z:-28}); wait(200_000n); alone('broken'); afresh(); for (let i=0; i<140&&ties().length; i++) wait(100_000n); alone('run out')
+    side(B,'ember'); afresh(); B.set(at(3,2)); wait(400_000n); go({ax:830,ay:0,az:555}); assert.deepEqual(tied(),[B.key]); alone('on another'); assert.equal(part(B),1); side(B,'tide')
+    afresh(); const its=db.field.insert({...ties()[0],id:0n,key:B.key,nextAt:clock+9n*S}); side(B,'ember'); B.set(at(3,2)); c.set(at(0),0); wait(200_000n); assert.deepEqual([db.condition.id.find(friend.key+' linked')?.by,part(friend)],[B.key,1],name+': the other tie holds'); db.field.id.delete(its.id); side(B,'tide')
+    give('tie_share')
     // An AI asks for it where it would take hold, and not while it holds.
     if (c===E) {
       const mine=[...db.item.iter()].filter(i=>i.owner===E.key&&/^quick:[01]$/.test(i.slot)).map(i=>({...i})); for (const i of mine) db.item.id.update({...i,slot:'pack:'+(7+i.slot.at(-1)/1)})
@@ -1372,7 +1397,7 @@ const near01=(a,b,by)=>Math.abs(a-b)<=by
     ['fork_spray',e=>{e.form.count=1},/a fan needs/],['fork_spray',e=>{e.form.arc=200},/a fan needs/],['fork_spray',e=>{e.form.who='friends'},/a fan needs/],['slow_dart',e=>{e.form.once=true},/once is for a fan/],...['sink_ring','chalk_line','cold_aura'].map(id=>[id,e=>{e.form.once=true},/once is for a fan/]),
     ...['after','fell'].flatMap(d=>[boom([harm]),{do:'spread',radius:2},{...low,then:[boom([harm])]}].map(p=>['fork_spray',e=>{e.does.push({do:d,seconds:2,then:[p]})},/reaches nobody twice/])),['fork_spray',e=>{e.does.push({do:'user',then:[{do:'mend',n:1}]})},/nothing to its user/],
     ['sink_ring',e=>{e.form.radius=9},/a spot needs/],['sink_ring',e=>{e.form.delay=0},/a spot needs/],['sink_ring',e=>{e.form.who='all'},/a spot needs/],['chalk_line',e=>{e.form.length=30},/a line needs/],['chalk_line',e=>{delete e.form.seconds},/a line needs/],['warm_aura',e=>{e.form.every=0.1},/an aura needs/],
-    ...[e=>{e.form.reach=17},e=>{delete e.form.reach},e=>{e.form.seconds=.5},e=>{e.form.every=.1},e=>{e.form.who='all'},e=>{delete e.form.who}].map(f=>['tie_grip',f,/a tether needs/]),['tie_share',e=>{e.does.push(harm)},/not for friends/],['tie_grip',e=>{e.does.push({do:'hook'})},/hook/],
+    ...[e=>{e.form.reach=17},e=>{delete e.form.reach},e=>{e.form.seconds=.5},e=>{e.form.every=.1},e=>{e.form.who='all'},e=>{delete e.form.who}].map(f=>['tie_grip',f,/a tether needs/]),['tie_share',e=>{e.does.push(harm)},/not for friends/],['chain_balm',e=>{e.does=[gets('linked',2)]},/linked is for a tether/],['tie_grip',e=>{e.does.push({do:'hook'})},/hook/],
     ...['fork_spray','chalk_line','cold_aura','tie_grip'].map(id=>[id,e=>{e.does=[{do:'zone',radius:2,seconds:3,every:1,then:[harm]}]},/zone can't be inside/])]) bad(id,change,why)
   // Shots that turn.
   for (const [id,change,why] of [['salvo_three',e=>{e.form.count=1},/a volley needs/],['salvo_three',e=>{e.form.count=10},/a volley needs/],['salvo_three',e=>{e.does.push({do:'user',then:[{do:'mend',n:1}]})},/nothing to its user/],['salvo_three',e=>{e.does=[{do:'zone',radius:2,seconds:3,every:1,then:[harm]}]},/zone can't be inside/],

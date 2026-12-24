@@ -70,7 +70,7 @@ export const CONDITIONS:Readonly<Record<string, Condition>> = {
   feathered: {bad:false},                // falls slowly for as long as jump is held
   wallborne: {bad:false},                // wallruns for as long as this lasts
   ghostly:   {bad:false},                // walks through people, never through walls
-  linked:    {bad:false, brief:true},    // whoever did this to it takes half of each hit on it, and the odd one
+  linked:    {bad:false, brief:true},    // whoever has it on a tie takes half of each hit on it, and the odd one, and it is over with the tie
   lingering: {bad:false, brief:true, held:true}, // at 1 health, past hurting and mending, and down when it is over (uses.ts falls)
 };
 export const BRITTLE = 2, MARKED = 1, KEEN = 1, FORCEFUL = 1, BLEEDS = 8, CLUMSY = 1.5, DAZED = 4, CHARGED = 3,

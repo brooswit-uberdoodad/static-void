@@ -327,9 +327,10 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
   const kept = (ctx:Context, what:Kept, of:bigint):Way | undefined => { const row = ctx.db.heading.id.find(what + of); return row ? {ax:row.ax, az:row.az} : undefined; };
   /** It is no more, nor the way it kept: that is given back. */
   function drops(ctx:Context, what:'waiting' | 'trap' | 'field', of:bigint) {
-    const way = kept(ctx, what, of);
+    const way = kept(ctx, what, of), tie = what === 'field' ? ctx.db.field.id.find(of) : undefined;
     ctx.db[what].id.delete(of);
     if (way) ctx.db.heading.id.delete(what + of);
+    if (tie?.kind === 'tether') looses(ctx, tie);
     return way;
   }
   const wipes = (ctx:Context, item:bigint) => { ctx.db.coat.item.delete(item); ctx.db.heading.id.delete('coat' + item); };
@@ -635,7 +636,12 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     const rests = course?.kind === 'stuck', past = new Set(before);
     const targets = rests ? [] : [...h.charactersIn(ctx, roomId)].filter(c => c.health > 0 && !had.has(nameOf(c.key)) && !past.has(nameOf(c.key)) && (kind === 'foes' ? mayShoot(by, c, feud) && !cowed(ctx, by.key, c.key)
       : mayMend(by, c, feud) && (!direct || able(ctx, by, world, does, c, undefined, 'friends')))).map(c => h.targetOf(world, c));
-    const ends = (p:Vec) => land(on, does, p, kind, key => first && met.has(nameOf(key)));
+    const ends = (p:Vec) => {
+      // One that sticks has done nothing yet to whom it is on: that comes now, if they are still there for it.
+      const c = rests && course!.on ? h.characterOf(ctx, course!.on) : undefined;
+      if (direct && c?.health && c.roomId === roomId && (kind === 'foes' ? mayShoot(by, c, feud) && !cowed(ctx, by.key, c.key) : mayMend(by, c, feud))) reach(on, does, c.key, p, kind);
+      land(on, does, p, kind, key => first && met.has(nameOf(key)));
+    };
     return {targets, foes:kind === 'foes', rests, ends,
       /** Whether it goes past whomever else it meets on this way out, or back. */
       full:(place:number) => e.form.kind === 'returning' && place + before.length > (e.form.through ?? 0),
@@ -647,7 +653,7 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
         met.add(nameOf(key));
         // With nothing for whoever it hits, what goes off there is what reaches them.
         if (first) fresh?.([key]);
-        if (direct) reach(on, does, key, from, kind);
+        if (direct && course?.kind !== 'sticks') reach(on, does, key, from, kind);
         if (was && was.kind !== 'ridable') event(ctx, by.key, 'thrownHit', was, undefined, ctx.db.thrownItem.id.find(id) ?? undefined);
       }};
   }
@@ -660,12 +666,15 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     ctx.db.course.id.delete(course.id);
     ctx.db.course.insert({...course, ...more, id});
   }
-  // Whom it goes for by itself: of those it may meet, foes only and not whoever else a shot may hit, and none that is unseen.
+  // Whom it goes for by itself, of those it may meet: a foe or somebody hostile, or an ally, and not whoever else a shot
+  // may hit or a neutral player it would help; never a mount, and nobody unseen.
+  const seeks = (ctx:Context, by:Side, c:Actor, who:Who, feud:Feud) => c.health > 0 && c.kind !== 'ridable' && !ctx.db.veil.key.find(c.key) &&
+    (who === 'friends' ? relation(by, c, feud) === 'ally' : relation(by, c, feud) === 'foe' || c.stance === 'hostile');
   function sought(ctx:Context, by:Side, e:Usable, roomId:string, world:World, at:Vec, within:number, targets:readonly Target[], v?:Vec):Target | undefined {
     const feud = h.feudIn(ctx, roomId);
     return targets.flatMap(t => {
       const c = h.characterOf(ctx, t.key), to = {x:t.x - at.x, y:t.y + t.height/2 - at.y, z:t.z - at.z}, off = v && e.form.seeks ? apart(v, to) : 0;
-      return c?.health && off <= SEES && inBurst(at, within, t, world.solid) && (e.form.who === 'friends' || c.kind !== 'ridable' && !ctx.db.veil.key.find(t.key) && (relation(by, c, feud) === 'foe' || c.stance === 'hostile'))
+      return c && seeks(ctx, by, c, e.form.who!, feud) && off <= SEES && inBurst(at, within, t, world.solid)
         ? [{t, off, away:Math.hypot(to.x, to.y, to.z)}] : [];
     }).sort((a, b) => a.off - b.off || a.away - b.away || (a.t.key < b.t.key ? -1 : 1))[0]?.t;
   }
@@ -702,6 +711,8 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     if (course.kind === 'stuck') {
       const t = there(course.on), to = t && {x:t.x + course.x, y:t.y + course.y, z:t.z + course.z};
       if (to && Math.hypot(to.x - at.x, to.y - at.y, to.z - at.z) > 0.05) h.shifts(ctx, course.id, to);
+      // Down or gone, it is on nobody any more, and not on them again once they are back.
+      if (!t && course.on) ctx.db.course.id.update({...course, on:'', met:''});
       return;
     }
     if (course.kind === 'back') {
@@ -716,7 +727,7 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     }
     if (flown < TURNS) return;
     // A seeker keeps to whom it is after, while it sees them; a chain only ever goes to the one.
-    const seen = targets.find(t => t.key === course.on), within = f.speed! * now.seconds;
+    const after = course.on ? h.characterOf(ctx, course.on) : undefined, seen = after && seeks(ctx, by, after, f.who!, h.feudIn(ctx, roomId)) ? targets.find(t => t.key === course.on) : undefined, within = f.speed! * now.seconds;
     const to = course.kind === 'chain' ? seen : seen && sought(ctx, by, e, roomId, world, at, Infinity, [seen], v) || sought(ctx, by, e, roomId, world, at, within, targets, v);
     if (to && apart(v, between(at, to)) > STRAIGHT) on(ctx, course, {...now, v:toward(v, between(at, to), f.seeks ? f.seeks * Math.min(flown, 2 * TURNS) : 180)}, {on:to.key});
   }
@@ -742,6 +753,15 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
   type Field = NonNullable<ReturnType<Context['db']['field']['id']['find']>>;
   const fieldsWhere = (ctx:Context, which:(r:Field)=>boolean):Field[] =>
     Number(ctx.db.field.count()) ? [...ctx.db.field.iter()].filter(which).sort((a, b) => a.id < b.id ? -1 : 1) : [];
+  // The ties that have them linked: only while one holds does its user take a part of what hits them.
+  const links = (ctx:Context, key:string) => fieldsWhere(ctx, r => r.kind === 'tether' && r.met === key && r.until > nowOf(ctx) &&
+    everyPart(usable(r.def)?.does ?? []).some(p => p.do === 'has' && p.is === 'linked'));
+  /** That tie is no more, and nor is being linked by it: at once, and not when the condition would have run out. Another's that still holds takes over. */
+  function looses(ctx:Context, tie:Field) {
+    const row = conditionOf(ctx, tie.met, 'linked'), left = row?.by === tie.key ? links(ctx, tie.met) : [];
+    if (row?.by !== tie.key || left.some(r => r.key === tie.key)) return;
+    if (left.length) ctx.db.condition.id.update({...row, by:left[0].key}); else over(ctx, row);
+  }
   // The floor where it looks: under the first one in the way that it is for, before a wall, or as far as it goes.
   function looked(ctx:Context, by:Side, c:Actor, {who, range}:Usable['form'], aim:Vec, world:World):Vec {
     const feud = h.feudIn(ctx, c.roomId), from = h.from(c, world, aim), v = {x:aim.x*range!, y:aim.y*range!, z:aim.z*range!};
@@ -1009,9 +1029,9 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     counts(ctx, row, taken);
     return taken;
   }
-  /** The part of a hit on one who is linked that whoever linked them takes in their place: half, and the odd one. It goes on to nobody else. */
+  /** The part of a hit on one who is linked that whoever linked them takes in their place, while the tie holds: half, and the odd one. It goes on to nobody else. */
   function shares(ctx:Context, c:Actor, damage:number, by:HitBy):number {
-    const row = damage > 0 && !by.steady ? conditionOf(ctx, c.key, 'linked') : undefined, to = row && row.by !== c.key && row.by !== by.who ? h.characterOf(ctx, row.by) : undefined;
+    const row = damage > 0 && !by.steady ? conditionOf(ctx, c.key, 'linked') : undefined, to = row && row.by !== c.key && row.by !== by.who && links(ctx, c.key).some(r => r.key === row.by) ? h.characterOf(ctx, row.by) : undefined;
     const from = to && h.characterOf(ctx, by.who);
     if (!to?.health || to.roomId !== c.roomId || from && from.key !== c.key && relation(from, to, h.feudIn(ctx, c.roomId)) === 'ally') return 0;
     const part = Math.ceil(damage/2);

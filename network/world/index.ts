@@ -756,6 +756,7 @@ const posted = table({name:'posted', public:false}, {
 // What a town is making (goods.ts Recipe), a row for each place in a building where something is being made, by that place's key.
 // who: the one at it or on the way to it, '' for nobody. paid: whether what it takes has been taken. Until then it goes with whoever
 // was to do it; after that it stays, with the milliseconds still to do in `left`, for anybody. until: when it is done, 0 while nobody is at it.
+// Before it is paid for `left` says no more than whether it was begun on a turn for a shop (townsfolk.ts onTurn): 1 for that, 0 for anything else.
 const craft = table({name:'craft', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), town:t.string(), work:t.string(), recipe:t.string(), who:t.string(),
   paid:t.bool(), left:t.u32(), until:t.u64()

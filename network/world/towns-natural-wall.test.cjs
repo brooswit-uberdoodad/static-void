@@ -17,7 +17,7 @@ const homes = require('./fixtures/homes.cjs'), only = process.argv[2], notes = [
 const given = {gather: true, coast: true, outposts: true, grows: true, grades: true, fences: true, hall: 2, natural: true, change: p => {
   p.towns.raid = {size: 2, first: 36000, for: 200}
   for (const d of p.towns.deposits) if (d.resource === 'stone') d.each = 5000 // the footings of a whole town take more of it
-  p.towns.buildings.house.homes = 14; p.towns.workers = 14 // hands enough for that many blocks, and somebody left to fight
+  p.towns.buildings.house.homes = 20; p.towns.workers = 14 // hands enough for that many blocks, and somebody left to fight once the hall has its own
   for (const t of p.towns.towns) t.units.push({creature: t.name + '-archer', role: 'soldier', at: 'barracks', cost: {gold: 60, metal: 10}, seconds: 10, equipment: 'bow', health: 3, share: 2, rest: 0.6})
 }}
 const stage = homes({...given, walls: true}), {towns, open, out, NATURAL, COAST} = stage
@@ -111,7 +111,8 @@ function play(room) {
   const part = k => { const n = c.outpostAt(k.index), post = n >= c.LOT ? db.lot.key.find(k.key).post : n; return post === c.HALL ? undefined : post }
   const raids = [...new Set(w.works(town.name).filter(k => !['ring', 'road', 'path'].includes(k.name) && k.missing < k.total).map(part))].indexOf(undefined); assert.ok(raids >= 0)
   w.lose(() => db.town.key.update({...row(other.name), raids, raidAt: w.clock}))
-  w.until('in at them', 1500, () => raiders().some(f => inFrom(town.natural, body(f)) > 8), () => { w.books(); for (const f of raiders()) had.add(f.key) }); notes.push('raiders in by ' + seconds() + ' s')
+  // It is the way in and out that counts here, not who wins: those sent don't fall to the few at home.
+  w.until('in at them', 1500, () => raiders().some(f => inFrom(town.natural, body(f)) > 8), () => { w.books(); for (const f of raiders()) { had.add(f.key); const m = db.npc.key.find(f.key); if (m?.health) db.npc.key.update({...m, health: Math.max(m.health, 5)}) } }); notes.push('raiders in by ' + seconds() + ' s')
   w.lose(() => db.town.key.update({...row(other.name), raidUntil: w.clock, raidAt: w.clock + 90_000_000_000n}))
   w.until('home again', 1500, () => w.people(other.name).filter(f => had.has(f.key)).every(f => !f.raid && inFrom(town.natural, body(f)) < -3), w.books); notes.push('and gone by ' + seconds() + ' s')
   const next = open(room, {from: w}); assert.deepEqual(lots(next, town.name), lots(w, town.name))

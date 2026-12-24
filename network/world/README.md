@@ -1113,18 +1113,18 @@ An empty or missing list changes nothing in a game: no slots, no rows.
 * **Shots that turn.** Whoever draws a shot goes by its straight way, or its fall, so one that turns is a row of such shots, each a leg from where
   the last one left off (`course`, `flights.ts`; `leg` in `index.ts`): no client needs to know. A `chain` goes from the first it meets to the
   nearest other within `jump` that it can see, `count` of them in all and nobody twice. A `seeker` turns after the nearest it can see, or with
-  `seeks` that many degrees a second at most after the one nearest to its way. Both go only for a foe or somebody hostile, or for friends, never for whoever
-  else a shot may hit, a mount or somebody veiled. `returning` goes out to its `range` or a wall and home to wherever its user is by then: each way it does its part to
-  1 + `through` bodies and goes past the rest; with nobody to catch it, it is gone. A `lob` with `bounces` does its part where it lands and
-  goes on from there so many times, as long as its `range` lasts, unless it hit somebody; with `once` to nobody twice. One with `sticks` stays on what it hits, body or wall, and does its part
-  so many seconds later wherever that is. A `hook` pulls the user off their feet to where the shot stops, or turns, not while `rooted` or `grounded`.
+  `seeks` that many degrees a second at most after the one nearest to its way. Both go only for a foe or somebody hostile, or for friends only for an ally, never for a
+  mount or somebody veiled, one who goes unseen on the way included (`seeks` in `uses.ts`); whoever else a shot may hit, a neutral player for a friend's too, only gets it by standing in the way. `returning` goes out to its `range` or a wall and home to wherever its user is by then: each way it does its part to
+  1 + `through` bodies and goes past the rest; with nobody to catch it, it is gone. Its `curve` is kept for whoever will draw it: so far nothing sends or draws it, so it looks as straight as it flies. A `lob` with `bounces` does its part where it lands and
+  goes on from there so many times, as long as its `range` lasts, unless it hit somebody; with `once` to nobody twice. One with `sticks` stays on what it hits, body or wall, and does all of its part
+  so many seconds later wherever that is, once: what is for a body to the one it is on, unless they fell or left meanwhile, and then what goes off round it. A `hook` pulls the user off their feet to where the shot stops, or turns, not while `rooted` or `grounded`.
   Sent back (`mirrored`), any of them flies on straight, and a guard ends it.
 * **A `volley`** is `count` bolts 0.2 seconds apart for one charge, all the way its user looked, from wherever they are by then (`barrage`). Whoever is down, thrown, asleep or gone sends no more.
 * **A `tether`** ties its user to one other for `seconds`: whoever is nearest to where they aim, within 30 degrees and `reach`, in their sight
   (`ties` in `uses.ts`). It does its part to the one tied every `every` seconds, 1 if it says nothing (`tugs`): harm from it is steady, and a condition it gives holds
   until the next turn. A `when` with `far` in it sees to whoever is at the end of it. It breaks more than 4 cells past `reach`, out of sight, as either falls or leaves, or by another
   of the same item; walls, wards and the friends' rule are as for any other form. With nobody there the charge is spent all the same. It is a row of `field`, so a republish keeps it.
-  Its usual friend, the condition `linked`, has whoever gave it take half of each hit on its bearer, and the odd one; never of steady harm, nor of a hit by a friend of theirs, and it goes no further than that one.
+  Only a tie gives the condition `linked`, and it is over at once with that tie (`looses`): whoever ties them takes half of each hit on its bearer, and the odd one; never of steady harm, nor of a hit by a friend of theirs, and it goes no further than that one.
 * **Conditions of a fight.** `bleeding` costs 1 for every 8 cells its bearer walks, never for being thrown; `exposed`: no ward or shell
   takes anything for them; `dulled`: their next hit does no harm; `clumsy`: half as long again to wind up and recover, whatever they
   do; `cowed`: they can't hurt whoever did it to them; `charged`: a hit on them does 1 to the nearest of their side within 3 cells;
@@ -2765,11 +2765,12 @@ itself has no use for. They are no part of a kit, and of nobody's floor or targe
   `folk.hands` workers, one of them at a time makes such a piece before the next thing is built, for
   the whole price, out of what neither building nor anybody's gear takes. Nobody does while something
   that stood is damaged, a foe is in the town or within 80 cells of it, or needed gear can be made: those
-  come first. A second piece of the same kind, and what is no staple, still come last, and are not begun
-  either while one of those waits. All that is looked at again until the piece is paid for, with the
-  first stroke at the bench: if something comes up on the way there, whoever set out for it lets go of
-  it and the bench is free, with nothing spent. What is paid for is finished, by them or, if they are kept
-  from it, by another later. Off unless the pack says so. `town_spare` says how much of `town_need` is only for gear nobody waits for.
+  come first. All that is looked at again until the piece is paid for, with the first stroke at the
+  bench: if something comes up on the way there, whoever set out for it lets go of it and the bench is
+  free, with nothing spent. What is made last of all, a second piece of the same kind and what is no
+  staple among it, goes on just as it does without `folk.shops`, whatever waits. What is paid for is
+  finished, by them or, if they are kept from it, by another later. Off unless the pack says so.
+  `town_spare` says how much of `town_need` is only for gear nobody waits for.
 - What the next one of a building takes and the town has none of to spare, workers go and
   get from the deposits, or make first (cloth), also last of all. While the town puts by for war,
   one worker at a time sees to all of this. One that takes something there is no
@@ -3278,6 +3279,11 @@ natural: {seeds: [77]}
   town's square as it needs little footing and has room for a road before its door (`hallFor`, `country.ts`).
 - **All of `order`** comes along the roads from the hall's door, by the code that grows an outpost and in the same rows of `lot`.
   Its `start` stands on the first day, roads too, and what doesn't fit anywhere is passed over.
+- **Room for the biggest.** With `first`, such as `natural: {seeds: [77], first: ['temple', 'arcane']}`, ground for one of each of those is found before
+  anything else is laid out, in that order and a little a turn (`roomFor`, `country.ts`). They still come when `order` has them and are paid for then. Until that
+  no other building or fence goes there, though a road may. Without it the smaller ones, which come sooner, can leave no plot large enough. What isn't on
+  the list gets what is left, so name all that a town can't do without, the biggest first. It says where things go from then on and moves nothing, so a
+  room in use can have it any time.
 - **It leaves a way on.** Neither a building nor the way to it may shut the last road in, as long as there is anywhere for one to go (`leads`, `streets.ts`).
 - **Its wall** follows the land, with `ring.land` (`wallFor`, `country.ts`): `{runs: ['rampart', 'stub'], gates: 3, deep: 8}`.
   - `runs`: what it is made of there. Each is a building of its own, closed at both ends, with its door to the inside, all as deep and of one tileset.
@@ -3300,7 +3306,7 @@ natural: {seeds: [77]}
 `streets.test.cjs` does so with roads, paths and fences. `uneven.test.cjs` grows outposts and halls on hilly worlds, held to one set of rules
 (`fixtures/roots.cjs`): what is under every cell, that every door is walked to and through, and that both are planned by the same code. `towns-uneven.test.cjs`
 plays rooms in which towns pay for it all, use it and mend it, and a saved one. `towns-natural.test.cjs` plays whole towns on land left as it is,
-and `towns-natural-wall.test.cjs` those with a wall.
+`towns-natural-wall.test.cjs` those with a wall, and `towns-natural-room.test.cjs` those that keep room for their biggest buildings.
 
 `country.test.cjs` does the same as `uneven.test.cjs` on worlds as they come. `towns-grown.test.cjs` plays two
 rooms in which they grow, knocks a building and its road down and goes on from a saved one. `towns-outposts.test.cjs`
