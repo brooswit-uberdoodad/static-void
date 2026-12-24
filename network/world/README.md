@@ -1108,6 +1108,17 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   and so on (`Test` in `usables.ts`). `ends` uses the condition up. An artifact whose `if` isn't so stays ready.
 * **`while`** in place of `on` gives an artifact's wearer good conditions for exactly as long as it is worn, with both
   hands full too. They have no row and no end, so nothing strips them and no client is told of them.
+  `recharge` there has a charge of one kind of item (`what`) back sooner by a part of its time (`by`, at most half for all it wears).
+* **What an artifact answers** (`on`): `struck` by somebody (not a fall, a burn or itself) or having `blocked` a strike with a shield,
+  either narrowed by `cause` to a `strike` or a `shot`; a `hit` of its weapon that got there, a `shotHit`, a `thrownHit`, a `bashed`
+  or a `felled`; `low`, down to 1; `afflicted` by a bad condition; `gaveHealth` to somebody else; `drank` or `usedScroll`, once that went off;
+  a `landing` that hurts; `falling`. What an artifact does sets off no other, and no shield takes a shot, so `blocked` by one is refused.
+* **What only an artifact does.** `absorb` takes the whole of the hit or the landing it answers: after wards and shells, no harm, and nobody is
+  thrown. `linger`, on `falling`, keeps its wearer at 1 health for `seconds`, past hurting and mending (`lingering`, a condition nothing
+  else gives or ends); then they go down by whoever struck that blow, unless a hit of their own hurt somebody first. `refund` has charges back:
+  `seconds` of the wait of the very item that was thrown (`this`), if whoever threw it still has it in the slot it was thrown from as it
+  lands, and of no other like it, or `charges` for all in the quick slots (`quick`), never more than are missing.
+  `most` on a `burst` keeps it to the nearest few it would do something for, and `who` `others` is friends without the user.
 * **To clients**: `my_charges` (max, seconds and the saved time), `my_use` (the answer to the last
   request, "" when it was taken), `uses_in_my_room` (who uses which kind, with which motion, its cast and
   recovery, `broken` when it was; an artifact that went off has a row of its own with the phase `trigger`),
@@ -2654,6 +2665,15 @@ itself has no use for. They are no part of a kit, and of nobody's floor or targe
 - A building makes one at a time, of the kind it has the smallest part of its target of.
 - They come last: after building, mending, what people wear and what the shelves are to have of
   that. They only take what the town has over and would sell anyhow.
+- With `folk.shops: true` a `staple` a shop has none of doesn't wait for all that. With at least
+  `folk.hands` workers, one of them at a time makes such a piece before the next thing is built, for
+  the whole price, out of what neither building nor anybody's gear takes. Nobody does while something
+  that stood is damaged, a foe is in the town or within 80 cells of it, or needed gear can be made: those
+  come first. A second piece of the same kind, and what is no staple, still come last, and are not begun
+  either while one of those waits. All that is looked at again until the piece is paid for, with the
+  first stroke at the bench: if something comes up on the way there, whoever set out for it lets go of
+  it and the bench is free, with nothing spent. What is paid for is finished, by them or, if they are kept
+  from it, by another later. Off unless the pack says so. `town_spare` says how much of `town_need` is only for gear nobody waits for.
 - What the next one of a building takes and the town has none of to spare, workers go and
   get from the deposits, or make first (cloth), also last of all. While the town puts by for war,
   one worker at a time sees to all of this. One that takes something there is no
@@ -3132,12 +3152,21 @@ A town within its walls is on ground levelled for it. `natural` names seeds on w
 natural: {seeds: [77]}
 ```
 
-- **No square, no walls, no plan.** The hall is a building out there like any other. It stands as near the middle of what would be the
+- **No square, no plan.** The hall is a building out there like any other. It stands as near the middle of what would be the
   town's square as it needs little footing and has room for a road before its door (`hallFor`, `country.ts`).
-- **All of `order`** but the ring comes along the roads from the hall's door, by the code that grows an outpost and in the same rows of `lot`.
+- **All of `order`** comes along the roads from the hall's door, by the code that grows an outpost and in the same rows of `lot`.
   Its `start` stands on the first day, roads too, and what doesn't fit anywhere is passed over.
 - **It leaves a way on.** Neither a building nor the way to it may shut the last road in, as long as there is anywhere for one to go (`leads`, `streets.ts`).
-- **Its wall** is still to come: such a town is open on all sides, so no game should list a seed yet.
+- **Its wall** follows the land, with `ring.land` (`wallFor`, `country.ts`): `{runs: ['rampart', 'stub'], gates: 3, deep: 8}`.
+  - `runs`: what it is made of there. Each is a building of its own, closed at both ends, with its door to the inside, all as deep and of one tileset.
+  - `gates`: how many roads go out through it from the hall, 1 to 4, each over another side. There are fewer only where the land has no way.
+  - `deep`: how much footing there may be under one cell of it. Every piece has its floor over the highest ground under it and is footed to the lowest.
+  - It goes round the edge of the square the hall was looked for in, laid out whole on the first day, and is kept in rows of `lot` like the rest. Nothing
+    else is ever planned on that line, and the pieces go up at each `ring` in `order`, those nearest to a gate first, every block paid for.
+  - Where no piece can stand (the sea, a cliff) there is a gap. Workers and soldiers go out by the roads. `ring.watch` stands on the pieces with a way up.
+  - Without `ring.land` such a town is open on all sides, and one saved without a wall never gets one. So a game gives it before it lists a seed.
+    One saved with a wall keeps it, whatever `ring.land` says later, or if it is gone: its gates, floors and doors come from the rows of `lot`, and what
+    isn't up yet still goes up. Only a piece whose own structure has another size by then, or is gone, isn't begun any more.
 - **Only new rooms, and only where the pack says so.** Any seed may be in `natural`, high or low, old or new, and no number means it by itself.
   What it says goes for a room when somebody hosts it anew or switches it to that seed. The room then has a row of its own (`room_natural`),
   written with its seed and never after. So a room in use has the ground it had whatever the list says later: levelled without that row, also
@@ -3148,7 +3177,8 @@ natural: {seeds: [77]}
 `grades.ts` has the rules, pure. `grades.test.cjs` tries them on made-up land,
 `streets.test.cjs` does so with roads, paths and fences. `uneven.test.cjs` grows outposts and halls on hilly worlds, held to one set of rules
 (`fixtures/roots.cjs`): what is under every cell, that every door is walked to and through, and that both are planned by the same code. `towns-uneven.test.cjs`
-plays rooms in which towns pay for it all, use it and mend it, and a saved one. `towns-natural.test.cjs` plays whole towns on land left as it is.
+plays rooms in which towns pay for it all, use it and mend it, and a saved one. `towns-natural.test.cjs` plays whole towns on land left as it is,
+and `towns-natural-wall.test.cjs` those with a wall.
 
 `country.test.cjs` does the same as `uneven.test.cjs` on worlds as they come. `towns-grown.test.cjs` plays two
 rooms in which they grow, knocks a building and its road down and goes on from a saved one. `towns-outposts.test.cjs`
