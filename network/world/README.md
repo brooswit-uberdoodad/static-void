@@ -637,7 +637,10 @@ stair or ladder, one of them goes back to the nearest place off the other's way 
 lets them by (`townsfolk.ts heldUp`, `letsBy`), never to a place behind the other; and
 if going there gets them nowhere for two seconds, the other makes way. Who stands on the
 way out of a doorway is asked by the step they block, even once the one inside is due to
-leave it (`manners.ts legLeft`), so they don't step aside onto that same spot. A row of people has a way round each of them by the next one's place:
+leave it (`manners.ts legLeft`), so they don't step aside onto that same spot. Whoever the
+edge of a landing holds up over the top step of its stair is on that stair for their way
+(`under`), and on a head with no room to slip off straight away from it they take the nearest
+side there is (`down`). A row of people has a way round each of them by the next one's place:
 after four such on one way (`ROUNDS`), whoever of it stands on their way is asked to make way too, and that
 they set out once more counts for nothing. One held up for longer looks for another way,
 through another door too, or leaves that work for some other for a while: a worker who
@@ -658,7 +661,8 @@ meet on the server in every pairing, walking and sprinting, and then blows, join
 the dead and old overlaps. `towns-doorway.test.cjs` is the crowded doorway: loads in and
 people out past somebody standing in half the door, the whole door stood in, a second
 door, a soldier whose foe stands in it, two who meet over one step of a narrow
-stair, and three at the head of it. `towns-blocked.test.cjs` is what nobody can get to: works, a foe, a stop
+stair, three at the head of it, somebody over its top step beside a taken landing,
+and somebody on another's head. `towns-blocked.test.cjs` is what nobody can get to: works, a foe, a stop
 on the round. `towns-row.test.cjs`
 is people shoulder to shoulder across a gate and a door: their own let a worker by, strangers have
 them go round or leave that work. `towns-rest.test.cjs` is a gate whose last
