@@ -1020,6 +1020,8 @@ const ownPack = (ctx:Context, owner:string) => [...findPlaces, ...packed(ctx, ow
 const theirs = (ctx:Context, c:Actor) => c.kind === 'npc' ? ownPack(ctx, c.key) : packed(ctx, carrierOf(c));
 // What so much gold more changes among somebody's own places of their backpack; undefined with no room for all of it.
 const purseFor = (ctx:Context, owner:string, gold:number):Change|undefined => exchange(defs, ownPack(ctx, owner), backpack, {}, {gold});
+// Whether so much gold more goes into it whole. Always, in a game with none to carry.
+const pockets = (ctx:Context, key:string, gold:number):boolean => !(gold > 0) || !stacksOn || !stackDefs(defs).gold || !!purseFor(ctx, npcKey(key), gold);
 // Gold for one of the server's people to keep, every unit of it there is from now on: in their own places of their backpack, and never
 // on a stack they only found, or at their feet with no place left for it. A game with no gold to carry has no such thing.
 function earns(ctx:Context, c:Actor, gold:number) {
@@ -5596,7 +5598,7 @@ const people = townsfolk({chip:conjuring.chip, first:(ctx, key) => catalog.size 
   pocket:(ctx, c) => stacksOn && c.kind !== 'npc' ? {
     room:what => roomInPack(defs, packed(ctx, carrierOf(c)), backpack, what),
     gain:(what, n) => { trades(ctx, c, {}, {[what]:n}); }} : undefined,
-  earns,
+  earns, pockets,
   bid(ctx, c, stand) {
     // What came with them was never made, and is nobody's to sell (trade).
     const all = stacksOn ? theirs(ctx, c) : [], goods = all.filter(i=>i.id && !i.amount && !ctx.db.issued.id.find(i.id)), at = goods.length ? stand() : undefined;

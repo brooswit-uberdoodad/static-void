@@ -2942,11 +2942,13 @@ it until they die, and then the place is open again.
 The gold of that price is their pay. As it leaves the town's stores it is a stack of gold in
 their own backpack (`earns`), to the coin and once for each job, a first one and the ones after
 it alike; the other resources a job costs are used up. It is an item like any other: it lies
-where they fall, for anybody to pick up, and with no place left in the backpack it lies at their
-feet. The first three places of a backpack are for what a custodian finds, and never had more in them,
+where they fall, for anybody to pick up. With no place left in the backpack for all of it the
+pay of a first job lies at their feet, and nobody goes from one job to the next at all
+(`pockets`): they stay as they are, and nothing is paid or put by for it until there is room.
+The first three places of a backpack are for what a custodian finds, and never had more in them,
 in a town saved before either; from the fourth on it is their own (`isKept`, items.ts), which no
-custodian brings to the town. Pay that was due before there was any isn't made up for. In a
-game whose items have no gold (`resource: 'gold'`) a job's gold is used up like the rest.
+custodian brings to the town. Pay that was due before there was any isn't made up for. In a game
+whose items have no gold (`resource: 'gold'`) a job's gold is used up like the rest.
 `towns-pay.test.cjs` lives through all of it.
 
 What is their own and not worn they sell (`sell`). With nothing else to do, called nowhere and in

@@ -168,6 +168,8 @@ export interface Hooks {
   pocket(ctx: Context, c: Actor): Hands | undefined;
   /** So much gold is theirs from now on, to keep. What a town had of it is gone from there by then. */
   earns(ctx: Context, c: Actor, gold: number): void;
+  /** Whether they have room in their own pack for all of that. */
+  pockets(ctx: Context, key: string, gold: number): boolean;
   /** The next piece of gear in their backpack that is their own and that somebody would have, and for how much. stand: who, asked only with something to sell. */
   bid(ctx: Context, c: Actor, stand: () => Stand | undefined): {id: bigint, what: string, gold: number} | undefined;
   /** Another item in hand than they were sent out with, which they keep. */
@@ -2034,9 +2036,13 @@ export function townsfolk(h: Hooks) {
     const worn = wornBy(ctx, key), whole = unit.kit.find(k => Object.entries(k).every(([slot, item]) => (set[slot] ?? worn[slot]) === item)) ?? unit.kit[0];
     return slot => !!whole[slot];
   };
-  /** Whether they can keep all they have as they go to that job with these, paid for it as well: nobody has to put down anything of theirs. */
-  const roomy = (ctx: Context, town: Town, unit: TownUnit, key: string, set: Loadout): boolean =>
-    !unit.kit && !(unit.gear && unit.from) || h.keepsAll(ctx, key, set, staysOn(ctx, unit, key, set), feeOf(ctx, town, unit).gold);
+  /** Whether they can keep all they have as they go to that job with these, paid for it as well: nobody has to put down anything of theirs.
+   * Nor does anybody go from one job to the next for pay they have no room for. That of a first job may lie at their feet (`earns`). */
+  function roomy(ctx: Context, town: Town, unit: TownUnit, key: string, set: Loadout): boolean {
+    const {gold = 0} = feeOf(ctx, town, unit), f = ctx.db.folk.key.find(key);
+    if (f && unitOf(town, f.unit)?.role !== 'folk' && !h.pockets(ctx, key, gold)) return false;
+    return !unit.kit && !(unit.gear && unit.from) || h.keepsAll(ctx, key, set, staysOn(ctx, unit, key, set), gold);
+  }
   /** They don't go for that job after all: what was put by for them is the town's again, and their place there anybody's. */
   function forget(ctx: Context, r: {key: string, town: string}) {
     ctx.db.hiring.key.delete(r.key);
