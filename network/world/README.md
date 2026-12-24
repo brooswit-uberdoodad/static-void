@@ -1130,7 +1130,7 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   only on a spot. They hold people up and stop shots by the rules a town's blocks go by, and clients get them in the same two views (the work `conjured`, of no town), so nothing new draws them. But no town owns, counts, repairs or pays for
   them, breaking one earns nothing and angers nobody, and anybody at all breaks a block in three blows, with what stands on it. They stand on open ground only: never in or within two cells of a town, tower, outpost or stump, over deep water,
   within four cells of where people arrive, on one another, or in a cell that any body is in or over. A cell that is taken is left out; steps and a bridge need their middle row whole. With no room at all the use is refused (`place`) and costs nothing; if the room goes during the
-  delay of a spot, the charge is spent. Three for each user and 24 in a room, the oldest go first. A town that comes to build there has the ground. When their time is up, all goes at once: whoever is on them falls from there, and traps and areas that lay on them lie on the ground.
+  delay of a spot, the charge is spent. Three for each user and 24 in a room, the oldest go first. A town that comes to build there has the ground. When their time is up, all goes at once: whoever is on them falls from there, and traps and areas that lay on them lie on the ground. Those a saved room has standing when a game stops raising any last out their time, to touch and to see; if the pack no longer has their blocks, they are gone for both at once.
 * **`decoy`** leaves a likeness of its user for `seconds` 1 to 60 (`likeness.ts`): it `stand`s, `run`s the way they looked, round what is in its way and never over an edge, or goes for foes in reach and
   strikes at them (`fight`), which hurts nobody. Once in an entry, right inside `does`, on a `self`, a `spot` or a `lob` that doesn't bounce. It is an NPC like any other, with the user's side, looks and weapon in hand, but it has nothing
   on it, any hit at all ends it, and nobody has hurt or killed anyone by that: no loot, grudge or credit. It stands to everyone as its user does, except that it can't be helped. An AI that could mind either minds it and not its user, as long as it is within
@@ -1188,8 +1188,8 @@ bought back by somebody else, over a republish, fallen with an NPC and fetched b
 `bash tools/world/session.sh` (Mono and a C compiler; `check.sh` runs it too) runs the real `StaticVoidRoomSession`
 as a WebGL build compiles it: the exact item, slot and number a use asks for, another room's frames left
 alone, and everything gone and told again over a room change or a lost connection.
-`node conjured.test.cjs` does so with raised blocks, for a player and a townsperson, and with a town at work around them.
-`node likeness.test.cjs` does so with likenesses and noises, for a player and a townsperson, before a camp's, a town's and the room's creature.
+`node conjured.test.cjs` does so with raised blocks, for a player and a townsperson, in a saved room that goes on in a game without any, and with a town at work around them.
+`node likeness.test.cjs` does so with likenesses and noises, for a player and a townsperson, before a camp's, a town's and the room's creature, and in a saved room that goes on in a game without any.
 
 ## Ownership and protocol
 

@@ -9,11 +9,14 @@
 // height. A cell that is taken is left out, or the whole thing is refused, as its shape needs it (shapeOf).
 // Once their time is over, or a town has come to stand there, the row goes and all of it with it: whoever
 // stood on them falls, and what lay on them is on the ground.
+//
+// What a saved room has standing goes on for its time in a game that raises none any more: to walk on, to shoot
+// at and to be seen, all by the same rows (stands).
 import type {Context, Actor, Scene} from './index';
 import {Fabric, SECTION, packBlocks, unpackBlocks} from './masonry';
 import {LEVEL, SIDES, footOf, lowest, treadOf, type Cell, type Height} from './grades';
 import {type Cube} from './tower';
-import {conjured, spanOf} from './survey';
+import {conjured, shapeOf as kindOf, spanOf} from './survey';
 import {type Body, type Side, spot} from './character';
 import {type Vec, settle} from './arrow';
 import {RADIUS, SPENT, cellOf, clinging, heightOf, quantize, unheld, type Columns} from './walk';
@@ -130,11 +133,14 @@ function standing(row:Row):Standing {
   if (textOf(one!.fabric) !== row.state) for (let i = 0; i < one!.fabric.sections; i++) one!.fabric.read(i, row.state.slice(i * SECTION, (i + 1) * SECTION));
   return one!;
 }
+/** Whether the game still has every block it is made of. One that it can't be made of any more is nowhere, for
+ * nobody, from then on, and its row goes with the next turn. */
+export const stands = ({blocks}:Row) => unpackBlocks(blocks).every(b => kindOf(b.id));
 /** What is conjured up over a cell of that room, for as long as whoever asks goes on asking. */
 export function conjuredIn(ctx:Context, roomId:string):(x:number, z:number) => Standing | undefined {
   let seen = -1, all:Standing[] = [];
   return (x, z) => {
-    if (seen !== changes) { seen = changes; all = Number(ctx.db.conjured.count()) ? [...ctx.db.conjured.iter()].filter(r => r.roomId === roomId).map(standing) : []; }
+    if (seen !== changes) { seen = changes; all = Number(ctx.db.conjured.count()) ? [...ctx.db.conjured.iter()].filter(r => r.roomId === roomId && stands(r)).map(standing) : []; }
     return all.length ? all.find(s => s.bases.has(at(x, z))) : undefined;
   };
 }
@@ -255,7 +261,7 @@ export function conjuring(h:Hooks) {
       const now = ctx.timestamp.microsSinceUnixEpoch, scenes = new Map<string, Scene>();
       for (const {id} of [...ctx.db.conjured.iter()].sort((a, b) => a.id < b.id ? -1 : 1)) {
         const row = ctx.db.conjured.id.find(id)!;
-        if (row.until > now) {
+        if (row.until > now && stands(row)) {
           if (!scenes.has(row.roomId)) scenes.set(row.roomId, h.sceneOf(ctx, row.roomId));
           const {over} = scenes.get(row.roomId)!;
           if (over && ![...basesOf(row).keys()].some(k => { const [x, z] = k.split(',').map(Number); return over.town(x, z); })) continue;

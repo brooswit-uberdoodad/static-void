@@ -27,9 +27,9 @@ require('./fixtures/towns.cjs')(out, pack => {
   for (const town of t.towns) town.units = [town.units[0]]
   pack.conjured = {block: BLOCK, ramp: RAMP}; pack.usables = list
 })
-const program = ts.createProgram(['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'masonry', 'towns', 'usables', 'conjured', 'pack'].map(f => out + '/src/' + f + '.ts'),
-  {strict: true, skipLibCheck: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, outDir: out + '/check'})
-program.emit()
+const compile = out => ts.createProgram(['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'masonry', 'towns', 'usables', 'conjured', 'pack'].map(f => out + '/src/' + f + '.ts'),
+  {strict: true, skipLibCheck: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, outDir: out + '/check'}).emit()
+compile(out)
 const {api, client, timer, db, survey} = require('./test-module.cjs')(out)
 const {shapeOf} = require(out + '/check/conjured.js'), walk = require(out + '/check/walk.js'), {checkUsables} = require(out + '/check/usables.js')
 const cellOf = walk.cellOf, at = (x, z) => x + ',' + z
@@ -189,6 +189,25 @@ for (const c of [A, N]) { const far = () => { give(c, 'dart'); assert.equal(c.us
     assert.equal(N.use(0, want) || '', ''); run(0.6); assert.equal(rows().length, 1); assert.ok(cellsOf(rows()[0]).every(p => p.x > HERE.x && Math.max(Math.abs(p.x - B.body().x), Math.abs(p.z - B.body().z)) > 0.5)); gone()
     N.set({x: 0, z: 0}); B.set({x: 3, z: 0}); give(N, item); if (item === 'my_pillar') assert.equal(wish({x: 3, z: 0, y: 0}), undefined, 'no room') }
   nothingLeft() }
+// ---- A saved room in a game that raises none any more ----
+{ const copy = v => typeof v === 'object' && v !== null && !v.isEqual && Object.getPrototypeOf(v) === Object.prototype ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, copy(x)])) : v
+  away(); A.set(HERE); give(A, 'my_pillar'); A.use(0, EAST); run(0.5); const [row] = rows(), [cell] = cellsOf(row)
+  A.set({x: cell.x, z: cell.z, y: cell.base + 4}); run(0.1); assert.ok(A.body().y > cell.base + 3 && !A.body().vy, 'up on it')
+  const seenBy = m => JSON.stringify([m.api.worksInMyWindow(a).filter(w => w.name === 'conjured'), m.api.masonryInMyWindow(a).filter(w => w.key.includes('/*'))])
+  const was = seenBy({api}); assert.ok(was.length > 20)
+  const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'conjured-')); require('./fixtures/towns.cjs')(plain, pack => { delete pack.conjured; pack.usables = list.filter(i => !JSON.stringify(i).includes('raise')) })
+  compile(plain)
+  for (const [title, edit] of [['its blocks still known', r => r], ['its blocks gone too', r => ({...r, blocks: r.blocks.replace('[' + BLOCK + ',', '[99999,')})]]) {
+    const m = require('./test-module.cjs')(plain), all = [...db.conjured.iter()].map(copy); assert.equal(m.survey.conjured, undefined)
+    for (const [name, table] of Object.entries(db)) for (const r of table.iter()) m.db[name].insert(name === 'conjured' ? edit(copy(r)) : copy(r))
+    const p = {...a, db: m.db}, look = () => { const s = m.api.inside.sceneOf(m.timer(clock), 'alpha', true), n = m.api.worksInMyWindow(p).filter(w => w.name === 'conjured').length, blocks = m.api.masonryInMyWindow(p).filter(w => w.key.includes('/*')).length
+      const met = !!s.world.solid(cell.x, cell.base + 1.5, cell.z); assert.deepEqual([!!s.over.conjured(cell.x, cell.z), n > 0, blocks > 0], [met, met, met], title + ': met just where it is seen'); return met }
+    const turn = micros => { for (const c of [...m.db.effectClock.iter()]) m.api.effectTurn(m.timer(micros), {clock: c}) }, body = () => m.db.motion.identity.find(a.sender)
+    assert.equal(all.length, 1); assert.equal(look(), title === 'its blocks still known')
+    turn(clock)
+    if (title === 'its blocks still known') { assert.equal(m.db.conjured.count() + 0, 1, 'for its time'); assert.equal(JSON.stringify([m.api.worksInMyWindow(p).filter(w => w.name === 'conjured'), m.api.masonryInMyWindow(p).filter(w => w.key.includes('/*'))]), was, 'the same to its client'); assert.ok(!body().vy); turn(row.until) }
+    assert.equal(Number(m.db.conjured.count()), 0, title + ': and it goes'); assert.equal(look(), false); assert.ok(body().vy < 0 && body().y > 0, 'and whoever stood on it falls') }
+  gone(); run(4); away(); nothingLeft() }
 // ---- With a town at work ----
 { const built = () => [...db.townWork.iter()].reduce((n, w) => n + w.total - w.missing, 0), before = built(); let held = 0, freed = 0
 
