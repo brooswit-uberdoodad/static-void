@@ -784,7 +784,7 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   active kit, drawn state, grip, `twoHanded`, `handsFree` and `blocking`), so
   first- and third-person views agree.
 * An item with `resource` (one a town's ledger counts, see `ledger.ts`) and `stack` (how many units go in one
-  place, 1 to 1,000,000) is some of that resource. How many units each is of is its row in the `stack` table,
+  place, 1 to 1,000,000) is some of that resource; `hundred` is its worth in trade (`market.ts`). How many units each is of is its row in the `stack` table,
   under the item's own id; an item without a row is one piece. A stack is held in no hand and worn nowhere.
   Whoever picks one up fills the stacks they have first, and what there is no place for stays on the ground.
   `stacks.ts` works each change out whole, so no units are made or lost; views `stacks_in_my_room` and
@@ -2553,8 +2553,9 @@ the action sequence; it takes both feet on the ground, no steed and no reaction 
 has a player and a worker at one deposit to its last unit, a full backpack, a felled tree, growing back,
 and a server that starts again half way.
 
-`market.ts` is the price rule for trade with a town, pure and not in use yet: what a unit is worth goes from
-twice its `worth` when the town has none, through once at what it needs, to half from twice that on; the town pays
+`market.ts` is the price rule for trade with a town, pure and not in use yet. An item's `hundred` says what a
+hundred units are worth in gold to a town that has just what it needs; without it nobody trades in it. What a unit is worth goes from
+twice what it is worth when the town has none, through once at what it needs, to half from twice that on; the town pays
 three quarters and asks five, over the very units that change hands, so a sale comes to the same however it is
 split and buying back never pays.
 

@@ -14,7 +14,7 @@ const program = ts.createProgram(['market', 'stacks'].map(f => path.join(__dirna
   {strict: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, outDir: out})
 assert.deepEqual(ts.getPreEmitDiagnostics(program).map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n')), [])
 program.emit()
-const {pays, asks, within, lotsUpTo, noWorths} = require(out + '/market.js')
+const {pays, asks, within, lotsUpTo} = require(out + '/market.js')
 const {RESOURCES, isResource, total, stock} = require(out + '/ledger.js')
 const {checkStacks, purse, roomFor, exchange, merges, stackDefs} = require(out + '/stacks.js')
 
@@ -22,15 +22,15 @@ let n = 1
 const roll = max => (n = Math.imul(n, 48271) % 0x7fffffff, Math.abs(n) % max)
 
 // ---- The curve ----
-const at = (have, need, worth = 100) => ({have, need, worth})
+const at = (have, need, worth = 10000) => ({have, need, worth})
 // The definition, unit by unit, in plain fractions: what the sums must come to.
 const share = (s, need) => !need ? 0.5 : s <= need ? 2 - s / need : Math.max(0.5, 1 - (s / need - 1) / 2)
 for (let i = 0; i < 400; i++) {
-  const need = roll(4) ? roll(60) : 0, q = at(roll(200), need, 1 + roll(300)), k = 1 + roll(90)
-  let sum = 0; for (let s = q.have; s < q.have + k; s++) sum += q.worth * share(s, need)
+  const need = roll(4) ? roll(60) : 0, q = at(roll(200), need, 1 + roll(30000)), k = 1 + roll(90)
+  let sum = 0; for (let s = q.have; s < q.have + k; s++) sum += q.worth / 100 * share(s, need)
   assert.ok(Math.abs(pays(q, k) - Math.floor(sum * 0.75 + 1e-6)) <= 0, JSON.stringify([q, k, sum]))
   if (k > q.have) { assert.equal(asks(q, k), undefined); continue }
-  sum = 0; for (let s = q.have - k; s < q.have; s++) sum += q.worth * share(s, need)
+  sum = 0; for (let s = q.have - k; s < q.have; s++) sum += q.worth / 100 * share(s, need)
   assert.equal(asks(q, k), Math.ceil(sum * 1.25 - 1e-6), JSON.stringify([q, k, sum]))
 }
 // Dearer the scarcer, and bounded both ways: a unit is never paid more than 1.5 times its worth, nor asked under 0.625.
@@ -45,15 +45,15 @@ assert.equal(asks(at(0, 100), 1), undefined); assert.equal(pays(at(0, 100), 1), 
 assert.equal(pays({have: 0, need: 100, worth: 0}, 1), undefined); assert.equal(asks({have: 50, need: 100, worth: 0}, 1), undefined)
 for (const bad of [0, -1, 1.5, NaN, Infinity]) assert.ok(pays(at(5, 5), bad) === undefined && asks(at(5, 5), bad) === undefined)
 // A single unit of something cheap is worth less than a coin, so it fetches none; and is asked for a coin.
-assert.deepEqual([pays(at(100, 100, 1), 1), asks(at(100, 100, 1), 1), pays(at(100, 100, 1), 10)], [0, 2, 7])
-assert.ok(Number.isSafeInteger(pays({have: 0, need: 1e6, worth: 10000}, 1e5)))
+assert.deepEqual([pays(at(100, 100, 100), 1), asks(at(100, 100, 100), 1), pays(at(100, 100, 100), 10)], [0, 2, 7])
+assert.ok(Number.isSafeInteger(pays({have: 0, need: 1e6, worth: 1000000}, 1e5)))
 
 // ---- No way round ----
 // Buy and sell back, or sell and buy back, in any pieces, over any stretch of the curve: never a coin ahead.
 const pieces = k => { const all = []; while (k) { const p = 1 + roll(roll(3) ? Math.min(k, 7) : k); if (p > k) continue; all.push(p); k -= p } return all }
 let crossed = 0, even = 0
 for (let i = 0; i < 6000; i++) {
-  const need = roll(120), worth = 1 + roll(roll(2) ? 4 : 200), start = roll(260), first = roll(2) ? 'buy' : 'sell', k = 1 + roll(150)
+  const need = roll(120), worth = 1 + roll(roll(2) ? 400 : 20000), start = roll(260), first = roll(2) ? 'buy' : 'sell', k = 1 + roll(150)
   if (first === 'buy' && k > start) continue
   let have = start, gold = 0
   const step = (way, p) => {
@@ -68,7 +68,7 @@ for (let i = 0; i < 6000; i++) {
 assert.ok(crossed > 800, 'across what is needed and twice that, ' + crossed + ' times'); assert.equal(even, 0)
 // And wandering about for long, however: ending with as much as at first, never ahead.
 for (let i = 0; i < 200; i++) {
-  const need = 1 + roll(80), worth = 1 + roll(60), start = roll(150)
+  const need = 1 + roll(80), worth = 1 + roll(6000), start = roll(150)
   let have = start, gold = 0
   for (let j = 0; j < 40; j++) {
     const buy = roll(2), p = 1 + roll(40)
@@ -91,15 +91,14 @@ for (let i = 0; i < 300; i++) {
   assert.ok((!most || asks(q, most) <= gold) && (most === q.have || asks(q, most + 1) > gold))
 }
 assert.deepEqual([lotsUpTo(0), lotsUpTo(1), lotsUpTo(10), lotsUpTo(37), lotsUpTo(150)], [[], [1], [1, 10], [1, 10, 37], [1, 10, 100, 150]])
-assert.equal(noWorths({wood: 1, ore: 4}, isResource), undefined)
-for (const bad of [undefined, 3, [], {silver: 1}, {gold: 1}, {wood: 0}, {wood: 1.5}, {wood: 10001}]) assert.ok(noWorths(bad, isResource), JSON.stringify(bad))
 
 // ---- What somebody carries ----
 const defs = {sword: {hand: 'one'}, ...Object.fromEntries(RESOURCES.map(r => [r + '-load', {resource: r, stack: r === 'gold' ? 1000 : 150}]))}
 checkStacks(defs)
 assert.deepEqual(Object.keys(stackDefs(defs)), [...RESOURCES], 'every resource there is can be carried')
 for (const [bad, why] of [[{a: {resource: 'silver', stack: 5}}, /no resource/], [{a: {stack: 5}}, /no resource/], [{a: {resource: 'ore'}}, /stack must/],
-  [{a: {resource: 'ore', stack: 0}}, /stack must/], [{a: {resource: 'ore', stack: 5, hand: 'one'}}, /nowhere else/], [{a: {resource: 'ore', stack: 5}, b: {resource: 'ore', stack: 5}}, /Two kinds/]])
+  [{a: {resource: 'ore', stack: 0}}, /stack must/], [{a: {resource: 'ore', stack: 5, hand: 'one'}}, /nowhere else/], [{a: {resource: 'ore', stack: 5}, b: {resource: 'ore', stack: 5}}, /Two kinds/],
+  [{a: {resource: 'ore', stack: 5, hundred: 0}}, /hundred must/], [{a: {resource: 'ore', stack: 5, hundred: 1.5}}, /hundred must/], [{a: {resource: 'gold', stack: 5, hundred: 100}}, /hundred must/], [{a: {hundred: 5}}, /no resource/]])
   assert.throws(() => checkStacks(bad), why)
 const lot = (id, r, slot, amount) => ({id: BigInt(id), def: r + '-load', slot: 'pack:' + slot, amount})
 const pack = [{id: 1n, def: 'sword', slot: 'kit0.mainHand', amount: 0}, lot(2, 'wood', 0, 100), lot(3, 'wood', 2, 150), lot(4, 'gold', 1, 30)]

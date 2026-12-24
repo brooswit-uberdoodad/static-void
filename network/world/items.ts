@@ -58,6 +58,9 @@ export type ItemDef = {
   // lie in one backpack place (stacks.ts). It goes in no hand and is worn nowhere.
   resource?: string;
   stack?: number;
+  // What a hundred units are worth, in whole gold, to a town that has just what
+  // it needs of it (market.ts). Without it no town deals in it with anybody.
+  hundred?: number;
 };
 export type SwingTiming = {windupMicros: bigint, activeMicros: bigint, recoveryMicros: bigint};
 export type Defs = Record<string, ItemDef>;

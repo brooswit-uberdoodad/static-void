@@ -6,6 +6,7 @@
 //
 // Pure: no tables. index.ts keeps the rows.
 import {RESOURCES, isResource, parts, stock, type Price, type Resource, type Stock} from './ledger';
+import {MAX_WORTH} from './market';
 import {freePack, packSlot, type Defs, type Held} from './items';
 
 export const MAX_STACK = 1_000_000;
@@ -24,10 +25,12 @@ export function stackDefs(defs: Defs): Partial<Record<Resource, {def: string, mo
 export function checkStacks(defs: Defs) {
   const seen = new Set<string>();
   for (const [id, d] of Object.entries(defs)) {
-    if (d.resource === undefined && d.stack === undefined) continue;
+    if (d.resource === undefined && d.stack === undefined && d.hundred === undefined) continue;
     if (!isResource(d.resource)) throw Error(id + ' is a stack of no resource there is: ' + d.resource);
     if (!Number.isInteger(d.stack) || d.stack! < 1 || d.stack! > MAX_STACK) throw Error(id + ': stack must be a whole number 1 to ' + MAX_STACK);
     if (d.hand || d.slots?.length || d.worth) throw Error(id + ': a stack goes in a backpack and nowhere else');
+    if (d.hundred !== undefined && (d.resource === 'gold' || !Number.isInteger(d.hundred) || d.hundred < 1 || d.hundred > MAX_WORTH))
+      throw Error(id + ': hundred must be whole gold 1 to ' + MAX_WORTH + ', and gold is what the others are paid in');
     if (seen.has(d.resource)) throw Error('Two kinds of item are ' + d.resource);
     seen.add(d.resource);
   }
