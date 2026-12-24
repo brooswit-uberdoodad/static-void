@@ -404,6 +404,22 @@ namespace StaticVoid
         public StaticVoidField[] rows;
     }
 
+    /// Two that an item has tied together: who used it and the other one, both
+    /// as in StaticVoidTrap.who; until is when it lets go by itself.
+    [Serializable]
+    public struct StaticVoidTie
+    {
+        public string id, def, who, other;
+        public double until;
+    }
+
+    [Serializable]
+    public sealed class StaticVoidTiesFrame
+    {
+        public string roomId;
+        public StaticVoidTie[] rows;
+    }
+
     /// How long a weapon's swing takes, in microseconds: its wind-up (the
     /// tell after the press), its active cut (the blade crossing the arc) and
     /// its recovery (until the next wind-up may begin). weapon: the name a
