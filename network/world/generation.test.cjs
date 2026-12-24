@@ -138,7 +138,7 @@ if (built) {
   assert.throws(bad(p => { p.structures.find(s => s.name === built.name).radius = 1 }), /smaller than its building/)
   assert.throws(bad(p => { p.structures.find(s => s.name === built.name).build.tileset = 'nowhere' }), /missing tileset/)
 }
-const landmarkDef = world.structures.find(s => s.landmark)
+const landmarkDef = world.structures.find(s => s.landmark && !s.groundOnly)
 if (landmarkDef) assert.throws(bad(p => { p.structures.find(s => s.name === landmarkDef.name).landmark = {min: 1, max: 2} }), /spawn clearing/)
 
 // --- Streamed chunks -------------------------------------------------------
@@ -195,8 +195,9 @@ for (const seed of seeds) {
     const coast = Number.isFinite(survey.landAt(seed, 0, 0).sea)
     assert.deepEqual(Object.keys(c), ['format', 'catalog', 'roomId', 'seed',
       ...(world.terrain.steep === undefined ? [] : ['steep']),
-      ...((world.towns?.towns.length ?? 0) > 2 ? ['towns'] : []), ...(survey.isNatural(seed) ? ['natural'] : []), ...(relocated.has(seed) ? ['ashore'] : []), 'cx', 'cz', 'heights', 'tiles', 'regions',
+      ...((world.towns?.towns.length ?? 0) > 2 ? ['towns'] : []), ...(survey.isNatural(seed) ? ['natural'] : []), ...(relocated.has(seed) ? ['ashore'] : []), ...(world.structures.some(s => s.groundOnly) ? ['clearings'] : []), 'cx', 'cz', 'heights', 'tiles', 'regions',
       ...(c.cubes ? ['cubes'] : []), ...(coast ? ['sea', 'land'] : [])])
+    if (world.structures.some(s => s.groundOnly)) assert.match(c.clearings, /^[a-z0-9]+$/, 'retired placement stamp');
     if (coast) assert.ok(c.land.length === c.heights.length && /^[0-7]+$/.test(c.land), 'a biome for every corner of ' + key)
     if (c.cubes) assert.ok(c.cubes.length > 0 && c.cubes.every(q => Math.floor(q.x / size) === c.cx && Math.floor(q.z / size) === c.cz &&
       (defs.get(q.id).shape === 'floor' || !c.tiles.some(t => t.x === q.x && t.z === q.z))), 'cubes inside their chunk and off flat tiles ' + key)

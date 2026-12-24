@@ -33,8 +33,26 @@ const shapeOf = id => { const d = catalog.definitions.find(d => d.id === id); re
 const clone = v => JSON.parse(JSON.stringify(v))
 
 // --- Pack checks -----------------------------------------------------------
-assert.ok(world.spawnLists && Object.keys(world.spawnLists).length, 'the pack under test should have spawn lists')
 compile(world, known, shapeOf, solid)
+// Some packs deliberately retire every static spawn point and leave NPCs to
+// the autonomous towns. Verify zero static spawns, rather than requiring a
+// decorative legacy structure solely to satisfy this fixture.
+if (!Object.keys(world.spawnLists ?? {}).length) {
+  assert.ok(world.structures.every(s => !(s.spawns ?? []).length), 'no points without spawn lists')
+  const survey = require(out + '/check/survey.js')
+  for (const roomId of survey.rooms) for (let i = 0; i < survey.seeds.length; i++) {
+    const seed = survey.seedFor(roomId, i)
+    for (let cx = -4; cx <= 4; cx++) for (let cz = -4; cz <= 4; cz++) {
+      assert.deepEqual(survey.spawnsIn(roomId, seed, cx, cz), [], 'no retired static NPC spawns')
+      const chunk = JSON.parse(survey.materialize(roomId, seed, cx, cz))
+      const cleared = new Set(world.structures.filter(s => s.groundOnly).map(s => s.name))
+      assert.ok(chunk.regions.every(r => !cleared.has(r.name)), 'no retired visible region')
+    }
+  }
+  fs.rmSync(out, {recursive:true,force:true})
+  console.log('PASS no static spawns or retired structure regions in this pack')
+  process.exit(0)
+}
 const broken = (why, edit) => {
   const pack = clone(world)
   edit(pack)
