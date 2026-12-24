@@ -26,6 +26,7 @@ import {CLEAR, type Other, Crowd, among, apart, landedOn, landing, open, other} 
 import {gauge, type Course, type Leaper, type Reach as Leaps} from './leaps';
 import {steer, type Ground as Footing} from './nav';
 import {handling, moved, type Defs, type Held, type SwingTiming, type Fists, checkDefs, checkFists, planMove, freePack, isKept, packSlot, FINDS, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade, priced} from './items';
+import {lines, naming} from './trade';
 import {checkStacks, exchange, merges, roomFor as roomInPack, stackDefs, type Carried, type Change} from './stacks';
 import {type Price, type Resource} from './ledger';
 import {isPrivate, keepPack} from './items';
@@ -1013,9 +1014,13 @@ function repack(ctx:Context, c:Actor, change:Change) {
     makeItem(ctx, {id:0n, roomId:c.roomId, def, owner, slot, scope, x:0, z:0}, amount);
   }
 }
+// What one of the server's people has of their own in their backpack, as if the places for what they find were taken (items.ts isKept).
+const findPlaces = Array.from({length:FINDS}, (_, i)=>({id:0n, def:'', slot:packSlot(i), amount:0}));
+const ownPack = (ctx:Context, owner:string) => [...findPlaces, ...packed(ctx, owner).filter(i=>isKept(i.slot))];
+// What somebody has to deal with: all in their backpack, but of one of the server's people only what is their own.
+const theirs = (ctx:Context, c:Actor) => c.kind === 'npc' ? ownPack(ctx, c.key) : packed(ctx, carrierOf(c));
 // What so much gold more changes among somebody's own places of their backpack; undefined with no room for all of it.
-const purseFor = (ctx:Context, owner:string, gold:number):Change|undefined => exchange(defs, [
-  ...Array.from({length:FINDS}, (_, i)=>({id:0n, def:'', slot:packSlot(i), amount:0})), ...packed(ctx, owner).filter(i=>isKept(i.slot))], backpack, {}, {gold});
+const purseFor = (ctx:Context, owner:string, gold:number):Change|undefined => exchange(defs, ownPack(ctx, owner), backpack, {}, {gold});
 // Whether so much gold more goes into it whole. Always, in a game with none to carry.
 const pockets = (ctx:Context, key:string, gold:number):boolean => !(gold > 0) || !stacksOn || !stackDefs(defs).gold || !!purseFor(ctx, npcKey(key), gold);
 // Gold for one of the server's people to keep, every unit of it there is from now on: in their own places of their backpack, and never
@@ -3244,7 +3249,7 @@ function across(ctx:Context, c:Actor, trader:string, {world}:Scene, far:number) 
 // Buy from one or sell to them: worked out again from what there is now (stalls.ts), and then both sides at once or neither.
 function trade(ctx:Context, c:Actor, ask:Extract<Intent, {act:'trade'}>, scene:Scene) {
   const at = stacksOn ? across(ctx, c, ask.trader, scene, DEAL.stay) : undefined, owner = carrierOf(c);
-  const done = at && takeUp(defs, at.stand, packed(ctx, owner), backpack, ask);
+  const done = at && takeUp(defs, at.stand, theirs(ctx, c), backpack, ask);
   if (!at || !done || typeof done === 'string') return;
   const buys = ask.side === 'buy', gold = {gold:done.gold}, goods = 'id' in done ? {} : {[done.resource]:done.n};
   const it = 'id' in done ? ctx.db.item.id.find(done.id) : undefined;
@@ -5595,6 +5600,13 @@ const people = townsfolk({chip:conjuring.chip, first:(ctx, key) => catalog.size 
     room:what => roomInPack(defs, packed(ctx, carrierOf(c)), backpack, what),
     gain:(what, n) => { trades(ctx, c, {}, {[what]:n}); }} : undefined,
   earns, pockets,
+  bid(ctx, c, stand) {
+    // What came with them was never made, and is nobody's to sell (trade).
+    const all = stacksOn ? theirs(ctx, c) : [], goods = all.filter(i=>i.id && !i.amount && !ctx.db.issued.id.find(i.id)), at = goods.length ? stand() : undefined;
+    // Only what the deal itself would go through for: with their pack full, the price of one piece may find no place where another's does.
+    const line = at && lines(defs, at, {goods, gold:0, room:true}).find(l=>l.side === 'sell' && !l.why && typeof takeUp(defs, at, all, backpack, {what:l.what, side:'sell', n:1, gold:l.gold}) !== 'string');
+    return line && {id:naming(line.what)!.id!, what:line.what, gold:line.gold};
+  },
   idle:(ctx, key) => !stunned(ctx, key) && !pendingAttack(ctx, key),
   harm:speed => fallRules ? fallDamage(fallRules, speed) : 0,
   gait:(ctx, c) => mountOf(ctx, c.key)?.kind.pace ?? (waysOf(ctx, c.key).quick ? BRISK_PACE : 1),

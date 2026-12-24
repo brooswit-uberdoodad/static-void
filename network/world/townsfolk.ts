@@ -170,6 +170,8 @@ export interface Hooks {
   earns(ctx: Context, c: Actor, gold: number): void;
   /** Whether they have room in their own pack for all of that. */
   pockets(ctx: Context, key: string, gold: number): boolean;
+  /** The next piece of gear in their backpack that is their own and that somebody would have, and for how much. stand: who, asked only with something to sell. */
+  bid(ctx: Context, c: Actor, stand: () => Stand | undefined): {id: bigint, what: string, gold: number} | undefined;
   /** Another item in hand than they were sent out with, which they keep. */
   rearm(ctx: Context, key: string, roomId: string, item: string): void;
   /** What they hold is put away for a climb, or brought out after one: to() says so on their row. */
@@ -257,6 +259,7 @@ const LETS = 8_000_000n;         // out of somebody's way at the most, before go
 const AWAY = 8;                  // cells off that still count as on their way past
 /** What somebody leaves alone who found no way to a thing on the ground (Folk shun), before its id. */
 const LOOT = 'loot ';
+const SELL = 'sell';              // folk.job: over to a fence with gear of their own
 const LOOK = 8n;                 // seconds between looks for better gear
 const AHEAD = 48;                // blocks of a work that may be placed now
 const FALLS = 160;               // blocks that come down in one call, all that broke by itself apart, before the rest wait for the next turn
@@ -2660,6 +2663,8 @@ export function townsfolk(h: Hooks) {
   }
 
   const SHELTER = 'shelter', LATER = 'later', STROLL = 'stroll', LINGER = 'linger';
+  /** What nobody waits for: they may as well see to something of their own. */
+  const IDLE = new Set(['rest', 'wait', 'ward', 'look', STROLL, LINGER]);
   /** The ground a building stands on, both ends in it. */
   function groundsOf(here: TownHere, work: number): {minX: number, minZ: number, maxX: number, maxZ: number} | undefined {
     const out = outpostOf(here, work || hallWork(here));
@@ -3386,6 +3391,7 @@ export function townsfolk(h: Hooks) {
     // Land first: nobody stops in the middle of a jump.
     if (c.body.vy || c.body.grip) h.stride(ctx, h.characterOf(ctx, c.key)!, me.ticks, (b, others, tick) => b.vy || b.grip ? {...down(t, b, others, tick), bits: 0} : undefined, scene);
     if (!fit()) return;
+    if (!learning && sell(me)) return;
     if (unit.role === 'folk' || learning) seek(me); else if (unit.role === 'worker') toil(me); else if (trades(unit.role)) mind(me); else if (unit.role === 'healer') attend(me); else if (escorts(unit.role)) { if (escort(me, ward) && !walked) walkOn(me); } else patrol(me);
   }
 
@@ -3424,7 +3430,7 @@ export function townsfolk(h: Hooks) {
     const {t, f} = m, {job, target} = claimOf(f), mind = (key: string) => ({goal: key, at: t.people.find(o => o.key === key)});
     if (job === 'foe') return mind(f.foe);
     if (job === 'call') return mind(target.split('|')[0]);
-    if (job === 'mend' || job === 'follow') return mind(target.split(',').slice(2).join());
+    if (job === 'mend' || job === 'follow' || job === SELL) return mind(target.split(',').slice(2).join());
     if (job === 'watch') { const {work} = blockIn(target); return {goal: t.ctx.db.townWork.key.find(work)?.name === 'ring' ? WALL + work : 'watch'}; }
     if (job === 'round') return {goal: STOP + target};
     if (job === 'loot') return {goal: LOOT + target};
@@ -4673,6 +4679,32 @@ export function townsfolk(h: Hooks) {
     goods: (ctx, roomId) => h.goods(ctx, roomId).filter(l => !l.raw || dealsIn(l.raw)), rawOf: h.rawOf,
     store: (ctx, town, takes) => deal(ctx, town, {takes}), reaches: h.reaches, perform: h.perform, characterOf: h.characterOf,
   });
+
+  /** With gear of their own that they don't wear, and nothing else to do: over to the nearest fence of the town, and sold there for what
+   * anybody gets for it (index.ts trade), a piece at a time. Thought of now and then, each at their own second. False with nobody who has a use for any. */
+  function sell(m: Me): boolean {
+    const {t, c, f, town, here} = m, {ctx, now, scene} = t, on = f.job === SELL;
+    if (f.raid || c.mount || callsOf(t, town, here).has(f.key) || !on && (!IDLE.has(f.job) || (now / SECOND + BigInt(share(f.key))) % LOOK)) return false;
+    const me = h.characterOf(ctx, c.key)!, b = me.body!, home = atHome(here), off = (o: {x: number, z: number}) => Math.hypot(o.x - b.x, o.z - b.z);
+    let fences: {key: string, at: Body}[] = [];
+    const bid = h.bid(ctx, me, () => {
+      fences = t.folk.filter(o => o.town === f.town && o.key !== f.key).flatMap(o => {
+        const who = ctx.db.folk.key.find(o.key), role = who && unitOf(town, who.unit)?.role, to = role && trades(role) === 'fence' ? h.characterOf(ctx, npcKey(o.key)) : undefined;
+        return to?.health && to.body && home(to.body.x, to.body.z) && !['flee', SHELTER].includes(claimOf(who!).job) && !blocked(t, f, to.key, to.body) ? [{key: o.key, at: to.body}] : [];
+      }).sort((p, q) => off(p.at) - off(q.at));
+      return fences.length ? counter(ctx, fences[0].key)?.stand : undefined;
+    });
+    if (!bid) { if (on) m.save({job: '', at: ''}); return false; }
+    const [{key, at}] = fences, goal = {x: cellOf(at.x), z: cellOf(at.z), y: scene.columns(cellOf(at.x), cellOf(at.z)) ? at.y : 0}, claimed = [goal.x, goal.z, npcKey(key)].join();
+    if (off(at) <= DEAL.open && !b.vy && !b.grip) {
+      h.perform(ctx, me, {act: 'trade', trader: key, what: bid.what, side: 'sell', n: 1, gold: bid.gold}, scene);
+      const d = off(at) || 1;
+      if (ctx.db.item.id.find(bid.id)?.owner !== c.key) { m.save({job: SELL, at: claimed, tries: 0, fx: (at.x - b.x) / d, fz: (at.z - b.z) / d, legAt: now, nextAt: now + SECOND}); return true; }
+    }
+    const r = route(m, [goal], {close: 1, budget: 12000, greed: 2, ...insideTown(here)(at.x, at.z) ? {inside: insideTown(here)} : {ahead: 2}}, SELL, claimed);
+    if (r === 'none') avoid(m, npcKey(key), {job: '', at: ''}, at); else if (r === 'later') m.save();
+    return r !== 'none';
+  }
 
   // ---- Soldiers ----
 
