@@ -46,7 +46,7 @@ const staged = (outposts = false) => homes({...outposts ? {gather: true, coast: 
     p.towns.buildings.hall.recipes = [{name: 'sword', from: {metal: 10}, items: {sword: 1}, seconds: 10, station: ['desk']}]
   }})
 const only = process.argv[2]
-let stage = staged(only === 'posts' || only === 'across')
+let stage
 const bodyOf = (w, key) => w.db.npcBody.key.find(key), rowOf = (w, key) => w.db.folk.key.find(key), stallOf = (w, n) => 'fence:' + w.room + '/' + n
 const items = w => [...w.db.item.iter()], stocked = (w, n) => items(w).filter(i => i.owner === stallOf(w, n)).map(i => i.id), one = (w, n, role) => w.people(n, role)[0]
 /** A room once its towns have everybody, and nothing on its ground. */
@@ -177,7 +177,6 @@ const parts = {
     return 'at the counter in the hall, never ' + Math.ceil(away * 10) / 10 + ' cells from it in 120 s'
   },
   posts() {
-    if (only !== 'posts') stage = staged(true)
     const w = stage.open('alpha'), n = w.sites[0].name, at = f => w.db.posted.key.find(f.key)?.work, out = role => w.people(n, role).find(f => /\/\d+$/.test(at(f) ?? '')), post = () => [...w.db.outpost.iter()].find(o => o.town === w.room + '/' + n)
     w.until('an outpost', 600, () => !!post(), w.books); w.until('its two, and the hall\'s', 900, () => !!out('fence') && !!out('custodian') && w.people(n, 'fence').length === 2 && w.people(n, 'custodian').length === 2, w.books)
     const o = post(), key = out('custodian').key, home = {x: o.doorX, z: o.doorZ}, hall = w.people(n, 'custodian').find(f => f.key !== key).key
@@ -203,6 +202,8 @@ const parts = {
     const from = () => people.fitting(w.host, w.db.town.key.find(T), w.db.townWork.key.find(hall)).filter(i => i.slot === hall), f = one(w, n, 'folk') ?? one(w, n, 'worker')
     w.lose(() => assert.ok(w.holdings.setAside(w.host, f.key, {'kit0.mainHand': 'sword'}, hall, from()))); assert.equal(t.deal('bob', key, 'sword', 'buy', 60), 'none', 'nor what is put by')
     make(); assert.equal(t.deal('bob', key, 'sword', 'buy', 60), '', 'one over what is put by')
+    const kept = owner => items(w).filter(i => i.owner === owner && i.def === 'sword' && i.slot === hall).length
+    assert.deepEqual([kept('stock:' + T), kept('aside:' + f.key)], [1, 1], 'one for each of the two places: on the shelf, and put by')
     // They buy nothing, and what somebody has no room for stays.
     assert.ok(t.lines('ann', key).every(l => l.side === 'buy')); assert.equal(t.deal('ann', key, 'sword#' + first, 'sell', 0), 'no such thing')
     make(); t.give('ann', 'mace', 1); assert.equal(t.deal('ann', key, 'sword', 'buy', 60), 'no room'); assert.deepEqual(t.at(key, one(w, n, 'fence').key, spotOf(w, key))?.key, 'npc:' + key)
@@ -234,7 +235,6 @@ const parts = {
     return 'sold at the hall, bought at the outpost, the same piece'
   },
   apart() {
-    if (!only) stage = staged()
     const {w, n, other} = begun(), of = name => { const s = w.sites.find(s => s.name === name), at = s.plan.works[0].front; return {x: s.site.x + at.x, z: s.site.z + at.z} }, mine = lay(w, 'sword', of(n)), theirs = lay(w, 'sword', of(other))
     w.until('each has its own', 300, () => stocked(w, n).includes(mine) && stocked(w, other).includes(theirs), w.books); assert.ok(!stocked(w, n).includes(theirs) && !stocked(w, other).includes(mine))
     const again = stage.open('alpha', {from: w}); again.run(30, again.books); assert.ok(stocked(again, n).includes(mine) && stocked(again, other).includes(theirs), 'and after it is opened again')
@@ -242,4 +242,6 @@ const parts = {
     return 'each its own, kept over a restart, gone with the world'
   },
 }
-for (const name of only ? [only] : Object.keys(parts)) { const from = Date.now(); console.log('PASS towns-traders ' + name + ': ' + parts[name]() + (process.env.TIMES ? ' [' + (Date.now() - from) + ' ms]' : '')) }
+// Each part gets the towns it is about, whichever ran before it.
+const kinds = new Map(), stageFor = name => { const out = name === 'posts' || name === 'across'; if (!kinds.has(out)) kinds.set(out, staged(out)); return kinds.get(out) }
+for (const name of only ? [only] : Object.keys(parts)) { const from = Date.now(); stage = stageFor(name); console.log('PASS towns-traders ' + name + ': ' + parts[name]() + (process.env.TIMES ? ' [' + (Date.now() - from) + ' ms]' : '')) }
