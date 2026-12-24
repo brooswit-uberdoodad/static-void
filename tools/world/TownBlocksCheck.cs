@@ -89,13 +89,13 @@ static class TownBlocksCheck
             foreach (var g in ground)
             {
                 int? expected = g[3] == "none" ? (int?)null : int.Parse(g[3]);
-                Need(land.Raised(int.Parse(g[1]), int.Parse(g[2])) == expected, "ground of " + g[1] + "," + g[2] + " in land " + lands);
+                Need(land.Raised(int.Parse(g[1]), int.Parse(g[2]), float.Parse(g[4], System.Globalization.CultureInfo.InvariantCulture)) == expected, "ground of " + g[1] + "," + g[2] + " in land " + lands);
                 if (expected == null) bare++; else laid++;
             }
             lands++;
         }
         Need(lands == 3 && laid > 300 && bare > 20, lands + " lands, " + laid + " cells laid, " + bare + " bare");
-        Console.WriteLine("PASS town blocks: " + spans + " spans over " + cells + " cells as the server has them, a two-block breach included; ground under " + laid + " cells of outposts and their roads");
+        Console.WriteLine("PASS town blocks: " + spans + " spans over " + cells + " cells as the server has them, a two-block breach included; ground under " + laid + " cells of outposts, their roads and paths");
         return 0;
     }
 }

@@ -60,8 +60,10 @@ import {FAR, fly, keysOf, settled, Trials, type Course, type Keys, type Leaper} 
 import {mix} from './terrain';
 import {dropSpeed, findPath, flood, standAt, steer, type Ground, type Leg, type Node, type Search} from './nav';
 import {landChunk, raisedAt, shapeOf, size, spanOf, towns, townSince, townsOf, type TownHere} from './survey';
-import {LOT, OUT, baseOf, besideOf, centreOf, chooseLot, chooseOutpost, groundAt, hallAt, landFor, lotsBox, outpostAt, outpostOf, outpostsOf, plotsOf, raiseLot, roadAt, roadOn, roundAll, roundOut, surveyed, withOutposts, type Chosen, type LotRow, type Outpost, type Under} from './country';
+import {HALL, LOT, OUT, baseOf, besideOf, centreOf, groundAt, hallAt, landFor, laneTo, outpostAt, outpostOf, outpostsOf, pieceOf, plotsOf, raiseLot, roadAt, roadOn, rootAt, roundAll, roundOut, seekingLot, seekingOutpost, surveyed, withOutposts, type Chosen, type LotRow, type Outpost, type Root, type Under} from './country';
+import {isStreet, rowsOf} from './streets';
 import {ranged, type Post, type Want} from './outposts';
+import {some, type Seeking} from './seeking';
 import {ranked} from './repute';
 import {along, atWar, blockOf, built, landOf, saddled, studied, wallWatch, weighty, type BuiltRide, type CalledUnit, type Raised, type Study, type TownUnit} from './towns';
 import {BODY, INPUT_SCALE, RADIUS, SPRINT, STEP, TICK_MICROS, cellOf, clinging, footing as surface, hanging, headroom, heightOf, letGo, fitsAt, reseat, straight, topOf, type Span, type Walker} from './walk';
@@ -218,6 +220,8 @@ const MAKE = 'make:';            // or a batch of what is made there, the buildi
 const CALLED = 'called:';        // or somebody called up, until when they stay: who called them after this, its key the town's, /called/ and their number
 const FELL = 'fell:';            // or where somebody fell, x,z,y after this, for as long as they may be raised (towns.ts calls): its key theirs, of no town
 const STUDY = 'study:';          // or something the town is learning, its name after this, its key the town's, /study/ and the name
+// How much of a search for a place a town does in one turn (seeking.ts).
+const SOUGHT = 3000;
 const SCOUT = 'scout:';          // or where the next outpost goes was looked into: what for, and whether there was a place, after this, its key the town's and /scout
 const KNOWN = 'known:';          // which stays, as this, once it has been learnt
 const RIDE = 'ride:';            // or something to ride that is being made, its kind after this, its key the work's and this after it
@@ -271,16 +275,22 @@ const townsIn = (ctx: Context, roomId: string, seed: number): TownHere[] => {
   const out = towns!.outposts ? [...ctx.db.outpost.iter(), ...ctx.db.lot.iter()].filter(o => o.roomId === roomId) : [];
   return townsOf(seed).map(today => {
     const key = roomId + '/' + today.name, row = ctx.db.town.key.find(key);
-    return withOutposts(row && laidAs(seed, today, row) || today, out.filter(o => o.town === key), work => { const f = fabricOf(ctx, workKey(key, work)); return f && underOf(f); });
+    return withOutposts(row && laidAs(seed, today, row) || today, out.filter(o => o.town === key), work => { const f = fabricOf(ctx, workKey(key, work)); return f && underOf(f); },
+      (x, z) => groundAt(roomId, seed, x, z));
   });
 };
-/** The lowest block of a work over each cell it covers. */
+/** The lowest block of a work over each cell it covers, the highest, and how high they go from the one without a gap. */
 const unders = new WeakMap<Fabric, Under[]>();
 function underOf(f: Fabric): Under[] {
   let all = unders.get(f);
   if (!all) {
-    const low = new Map<string, Under>();
-    for (const {x, y, z} of f.blocks) { const k = x + ',' + z, was = low.get(k); if (!was || y < was.y) low.set(k, {x, y, z}); }
+    const low = new Map<string, Under>(), at = new Set<string>();
+    for (const {id, x, y, z} of f.blocks) {
+      const k = x + ',' + z, was = low.get(k); at.add(k + ',' + y);
+      const top = was?.top ?? -Infinity;
+      low.set(k, {x, z, y: Math.min(y, was?.y ?? y), ...y >= top ? {top: y, stair: shapeOf(id)?.shape === 'ramp'} : {top, stair: was!.stair}});
+    }
+    for (const [k, c] of low) { let up = c.y; while (at.has(k + ',' + (up + 1))) up++; c.up = up; }
     unders.set(f, all = [...low.values()]);
   }
   return all;
@@ -989,7 +999,10 @@ export function townsfolk(h: Hooks) {
   /** The road cell in front of a building. */
   const doorOf = (here: TownHere, work: number): Node => {
     const out = outpostOf(here, work);
-    if (out) return {x: out.doorX, z: out.doorZ, y: out.road?.some(c => c.x === out.doorX && c.z === out.doorZ) ? here.raised!(out.doorX, out.doorZ)! : 0};
+    if (out) { // on a stair, halfway up it; on open ground 0 as everywhere
+      const {doorX: x, doorZ: z} = out;
+      return {x, z, y: (here.raised!(x, z) ?? 0) + (here.paved!(x, z) === Infinity ? 0.5 : 0)};
+    }
     const w = here.plan.works[work], at = w.front ?? here.plan.muster;
     return {x: here.site.x + at.x, z: here.site.z + at.z, y: here.site.base};
   };
@@ -1431,9 +1444,18 @@ export function townsfolk(h: Hooks) {
 
   /** What a town knows of the land it looks for a place in, and the place, until it has begun something there. Kept
    * only as long as the server runs: after that it looks again. */
-  const scouts = new Map<string, {why: string, at: number, found?: Chosen, tried?: number}>();
+  const scouts = new Map<string, {at: number, box: ReturnType<typeof ranged>, was: string[], why: string, seeking?: Seeking<Chosen | undefined>, found?: Chosen}>();
+  /** And for its next building at a root of its roads, the hall's gates or an outpost: tried, how many it knows there is no room for. */
+  type Plotting = {root: Root, at: number, tried: number, out: string, seeking?: Seeking<LotRow[] | undefined>, lots?: LotRow[]};
+  const plots = new Map<string, Plotting>();
+  /** What has been begun outside their walls so near a place, by whichever town, and all that the one there has begun. */
+  const roundThere = (t: Turn, at: {x: number, z: number}, within: number, own = '') => t.here.flatMap(o => (o.outposts ?? [])
+    .filter(p => o.name === own || Math.hypot(p.x - at.x, p.z - at.z) < within).map(p => o.name + ':' + p.n));
+  /** What roads and buildings of a town's start from outside it: each outpost, and its hall, if the game says so, once its own plan is done. */
+  const rootsOf = (town: Town, here: TownHere): (Outpost | undefined)[] => [...towns!.outposts?.grows?.hall && town.next >= here.plan.works.length ? [undefined] : [], ...outpostsOf(here)];
+  const plotKey = (town: Town, post?: Outpost) => town.key + '/plot/' + (post ? post.n : HALL);
   /** The next work a town begins outside its walls, if it is time for one, there is a place, and it can pay for
-   * the ground: a road from an outpost that stands, whatever the town is at, or between two works of its own another outpost. It looks for a place once for the same
+   * the ground: whatever is laid out already, piece by piece of the road and then the building at its end, or between two works of its own something new. It looks for a place once for the same
    * reasons, no sooner than `again` after the last time, and at a little of the land in one turn. */
   function expand(t: Turn, was: Town, here: TownHere, works: Work[], met: (building: string) => boolean, kept: Stock): Town {
     const {ctx, now, roomId, seed} = t, out = towns!.outposts, all = here.outposts ?? [], rows = outpostsOf(here);
@@ -1456,20 +1478,24 @@ export function townsfolk(h: Hooks) {
       return town;
     };
     const plot = (name: string) => { const {width, depth} = towns!.structures[towns!.buildings[name].structure]; return plus({}, towns!.land?.plot ?? {}, width * depth); };
-    const stands = (o: Outpost) => works.some(w => w.index === hallAt(o.n) && inUse(w));
-    for (const o of all) {
-      // An outpost before its road, and any other building after the road to it.
-      if (o.name === undefined ? stands(o) && !works.some(w => w.index === roadAt(o.n)) : !works.some(w => w.index === roadAt(o.n))) {
-        const raised = roadOn(roomId, seed, here, o), price = plus({}, towns!.land?.road ?? {}, raised?.cubes.length ?? 0);
+    const begun = (index: number) => works.some(w => w.index === index);
+    for (const o of all) if (o.name !== undefined && !begun(hallAt(o.n))) {
+      // One laid out before roads had pieces has a road of its own first.
+      if (laneTo(o) && !begun(roadAt(o.n))) {
+        const raised = roadOn(roomId, seed, here, o), price = plus({}, towns!.land?.road ?? {}, new Set(raised?.cubes.map(c => c.x + ',' + c.z)).size);
         return pays(price) && clear(raised?.cubes ?? [], true) ? begin(roadAt(o.n), 'road', raised, price) : town;
       }
-      if (o.name === undefined || works.some(w => w.index === hallAt(o.n))) continue;
-      const raised = raiseLot(roomId, seed, here, o as LotRow), price = raised && plot(o.name);
-      if (raised) return pays(price!) && clear(raised.cubes) ? begin(hallAt(o.n), o.name, raised, price!) : town;
+      const raised = raiseLot(roomId, seed, here, o as LotRow), piece = pieceOf(o);
+      if (!raised) continue;
+      const road = new Set(piece && rowsOf(piece).flat().map(c => c.x + ',' + c.z)), on = raised.cubes.filter(c => road.has(c.x + ',' + c.z)), off = raised.cubes.filter(c => !on.includes(c));
+      const price = piece ? plus({}, towns!.land?.road ?? {}, new Set(raised.cubes.map(c => c.x + ',' + c.z)).size) : plot(o.name);
+      return pays(price) && clear(on, true) && clear(off) ? begin(hallAt(o.n), o.name, raised, price) : town;
     }
-    if (!works.every(w => w.finished)) return town;
-    town = grow(t, town, here, works, met, name => pays(plot(name)));
-    if (t.opened) return town;
+    // Between two works of its own. But a search that is under way goes on while they build.
+    const between = works.every(w => w.finished), looking = scouts.has(town.key) || rootsOf(town, here).some(o => plots.has(plotKey(town, o)));
+    if (!between && !looking) return town;
+    town = grow(t, town, here, works, met, between, name => pays(plot(name)));
+    if (t.opened || !between && !scouts.has(town.key)) return town;
     const price = plot(out.building);
     if (rows.length >= out.most || town.next < Math.min(here.plan.works.length, out.after * (rows.length + 1)) || !pays(price)) return town;
     const key = town.key + '/scout', row = ctx.db.training.key.find(key);
@@ -1491,48 +1517,67 @@ export function townsfolk(h: Hooks) {
     const wants: Want[] = [...left].map(([what, spots]) => ({what, spots, need: (1 + kept[what] + chest(ctx, town)[what]) / (1 + has[what])}));
     // The same reasons have the same answer.
     const why = share(JSON.stringify([posts.map(p => [p.faction, p.x, p.z, p.stands]), wants.map(w => [w.what, w.spots.length >> 3]), press.length, town.plan])).toString(36);
+    // What it has begun to look into it looks into to the end, whatever has changed since, and there it goes. But if anybody
+    // has begun anything near that place by then it looks afresh, no sooner than ever.
     let scout = scouts.get(town.key);
-    if (scout?.why !== why || !scout.found) {
-      if (row?.unit === SCOUT + why + ':none') { ctx.db.training.key.update({...row, until: now + micros(out.again)}); return town; }
-      if (scout?.why !== why) scouts.set(town.key, scout = {why, at: 0});
-      if (scout.at >= 0) scout.at = surveyed(roomId, seed, ranged(out, posts.filter(p => p.faction === town.name && p.stands), wants), scout.at, 24);
+    if (scout?.found && roundThere(t, scout.found.row, out.apart).some(p => !scout!.was.includes(p))) { scouts.delete(town.key); scout = undefined; }
+    if (!scout && (!between || row && now < row.until)) return town;
+    if (!scout?.found) {
+      if (!scout && row?.unit === SCOUT + why + ':none') { ctx.db.training.key.update({...row, until: now + micros(out.again)}); return town; }
+      if (!scout) scouts.set(town.key, scout = {why, at: 0, was: roundThere(t, here.site, Infinity), box: ranged(out, posts.filter(p => p.faction === town.name && p.stands), wants)});
+      if (scout.at >= 0) scout.at = surveyed(roomId, seed, scout.box, scout.at, 24);
       if (scout.at >= 0) return town;
-      scout.found = chooseOutpost(roomId, seed, here, posts, wants, landFor(roomId, seed, here, t.here), press);
-      const value = {key, roomId, town: town.key, unit: SCOUT + why + ':' + (scout.found ? 'site' : 'none'), until: now + micros(out.again)};
+      scout.seeking ??= seekingOutpost(roomId, seed, here, posts, wants, landFor(roomId, seed, here, t.here), press);
+      const sought = some(scout.seeking!, SOUGHT);
+      if (!sought) return town;
+      scout.found = sought.value;
+      scout.seeking = undefined;
+      const value = {key, roomId, town: town.key, unit: SCOUT + scout.why + ':' + (scout.found ? 'site' : 'none'), until: now + micros(out.again)};
       if (row) ctx.db.training.key.update(value); else ctx.db.training.insert(value);
       if (!scout.found) { scouts.delete(town.key); return town; }
     }
     const {row: at, raised} = scout.found!;
-    if (!clear(raised.cubes)) return town;
+    if (!between || !clear(raised.cubes)) return town;
     scouts.delete(town.key);
     ctx.db.outpost.insert({key: town.key + '/' + hallAt(at.n), roomId, town: town.key, ...at});
     return begin(hallAt(at.n), out.building, raised, price);
   }
-  /** The next building a town puts up round one of its outposts (`outposts.grows`), the one with the fewest first: laid out here, and begun
-   * as any other work out there is. It is the next in the order that it has what it takes for and that there is room for. */
-  function grow(t: Turn, town: Town, here: TownHere, works: Work[], met: (building: string) => boolean, pays: (building: string) => boolean): Town {
-    const {ctx, now, roomId, seed} = t, out = towns!.outposts!, grows = out.grows, all = here.outposts ?? [], lots = all.length - outpostsOf(here).length;
+  /** The next building a town puts up outside its walls (`outposts.grows`), at the root of its roads that has the fewest: laid out here with
+   * all of the road and the path to it, and begun one after the other as any other work out there is. It is the next in the order
+   * that it has what it takes for and that there is room for. The same for its hall and for each outpost. */
+  function grow(t: Turn, town: Town, here: TownHere, works: Work[], met: (building: string) => boolean, between: boolean, pays: (building: string) => boolean): Town {
+    const {ctx, now, roomId, seed} = t, out = towns!.outposts!, grows = out.grows, lots = here.outposts?.filter(o => o.name !== undefined && !isStreet(o.name)).length ?? 0;
     if (!grows || town.next < Math.min(here.plan.works.length, grows.after + grows.each * lots)) return town;
-    const many = (o: Outpost) => plotsOf(here, o).length - 1;
-    for (const post of [...outpostsOf(here)].sort((a, b) => many(a) - many(b) || a.n - b.n)) {
-      const n = many(post), done = (index: number) => works.some(w => w.index === index && inUse(w)), key = town.key + '/plot/' + post.n;
-      if (n >= grows.most || !done(hallAt(post.n)) || !works.some(w => w.index === roadAt(post.n))) continue;
-      const row = ctx.db.training.key.find(key), look = scouts.get(key) ?? {why: '', at: 0, tried: 0};
-      if (row && now < row.until && !scouts.has(key)) continue;
-      scouts.set(key, look);
-      if (look.at >= 0) look.at = surveyed(roomId, seed, lotsBox(post), look.at, 24);
+    const many = (post?: Outpost) => plotsOf(here, post).filter(o => o !== post).length, half = here.site.size / 2;
+    for (const {post, n} of rootsOf(town, here).map(post => ({post, n: many(post)})).sort((a, b) => a.n - b.n || (a.post?.n ?? -1) - (b.post?.n ?? -1))) {
+      const key = plotKey(town, post);
+      if (n >= (post ? grows.most : grows.hall!) || post && !works.some(w => w.index === hallAt(post.n) && inUse(w))) continue;
+      const row = ctx.db.training.key.find(key);
+      let look = plots.get(key);
+      if (!look && (!between || row && now < row.until)) continue;
+      if (!look) {
+        const root = rootAt(roomId, seed, here, post);
+        if (!root) continue;
+        plots.set(key, look = {root, at: 0, tried: 0, out: ''});
+      }
+      if (look.at >= 0) look.at = surveyed(roomId, seed, look.root.box, look.at, 24);
       if (look.at >= 0) return town;
-      const order = grows.order.map((_, i) => grows.order[(i + n + post.n) % grows.order.length]), names = [...new Set(order)].filter(name => (towns!.buildings[name].needs ?? []).every(met));
-      const name = names[look.tried!];
+      const order = grows.order.map((_, i) => grows.order[(i + n + (post?.n ?? 0)) % grows.order.length]), names = [...new Set(order)].filter(name => (towns!.buildings[name].needs ?? []).every(met));
+      const name = names[look.tried];
       if (name !== undefined) {
         if (!pays(name)) return town;
-        const lot = chooseLot(roomId, seed, here, t.here, post, name);
-        if (!lot) { look.tried!++; return town; }
-        ctx.db.lot.insert({key: town.key + '/' + hallAt(lot.n), roomId, town: town.key, ...lot});
+        const begun = name + ' ' + roundThere(t, post ?? {x: here.site.x + half, z: here.site.z + half}, out.far + (post ? 0 : half), town.name);
+        if (look.out !== begun) { look.out = begun; look.lots = undefined; look.seeking = seekingLot(roomId, seed, here, t.here, look.root, name); }
+        const sought = look.lots ? {value: look.lots} : some(look.seeking!, SOUGHT), laid = sought?.value;
+        if (!sought) return town;
+        if (!laid) { look.tried++; return town; }
+        look.lots = laid;
+        if (!between) return town;
+        for (const lot of laid) ctx.db.lot.insert({key: town.key + '/' + hallAt(lot.n), roomId, town: town.key, ...lot});
         t.opened = true;
         frames.delete(town.key);
       }
-      scouts.delete(key);
+      plots.delete(key);
       const value = {key, roomId, town: town.key, unit: SCOUT + (name === undefined ? 'none' : 'site'), until: now + (name === undefined ? micros(out.again) : 0n)};
       if (row) ctx.db.training.key.update(value); else ctx.db.training.insert(value);
       if (name !== undefined) return town;
@@ -1915,7 +1960,7 @@ export function townsfolk(h: Hooks) {
    * the ground before a door. */
   function standing(m: Me): {taken: Set<string>, clear: (n: {x: number, z: number}) => boolean} {
     const {t, c, here, town} = m, works = worksIn(t, town), open = new Set(works.filter(w => w.missing).map(w => w.index));
-    const doors = works.filter(w => w.name !== 'road' && w.name !== 'ring').map(w => doorOf(here, w.index));
+    const doors = works.filter(w => !isStreet(w.name) && w.name !== 'ring').map(w => doorOf(here, w.index));
     return {taken: new Set(t.people.filter(o => o.key !== c.key).map(o => cellOf(o.x) + ',' + cellOf(o.z))),
       clear: n => !doors.some(d => far(d, n) <= 2) && !here.worksAt(n.x, n.z).some(i => open.has(i))};
   }
@@ -1942,7 +1987,7 @@ export function townsfolk(h: Hooks) {
     const others = new Set(t.folk.filter(o => o.town === f.town && o.key !== f.key).flatMap(o => ctx.db.folk.key.find(o.key) ?? []).map(claimOf).filter(o => o.job === STROLL).map(o => o.target));
     const threats = towns!.folk!.shelters ? threatsTo(m, CALM * 4) : []; // not to where there is a foe
     const all = worksIn(t, town).flatMap(w => {
-      const g = w.name !== 'road' && w.name !== 'ring' && w.finished && !w.missing ? groundsOf(here, w.index) : undefined, y = w.index < OUT ? here.site.base : 0;
+      const g = !isStreet(w.name) && w.name !== 'ring' && w.finished && !w.missing ? groundsOf(here, w.index) : undefined, y = w.index < OUT ? here.site.base : 0;
       const corners = g ? [g.minX, g.maxX].flatMap(x => [g.minZ, g.maxZ].map(z => ({x, z, y}))).map((p, i) => ({...p, key: w.key + '#' + i})).filter(p => !others.has(p.key) && !blocked(t, f, p.key) && offFrom(threats, p) > CALM) : [];
       return corners.length ? [{w, g: g!, corners}] : [];
     });
@@ -1951,7 +1996,7 @@ export function townsfolk(h: Hooks) {
     const elsewhere = all.filter(o => o.corners.every(p => far(p, at) > 4)), some = elsewhere.length ? elsewhere : all;
     if (!same && (!some.length || f.tries >= 3)) return false;
     const pick = some[roll(0x7764) % some.length], {w, g, p} = same ?? {...pick, p: pick.corners[roll(0x7765) % pick.corners.length]};
-    const beside = w.index >= OUT ? besideOf(outpostOf(here, w.index)!) : (x: number, z: number) => x <= g.minX || x >= g.maxX || z <= g.minZ || z >= g.maxZ;
+    const beside = w.index >= OUT ? besideOf(here, outpostOf(here, w.index)!) : (x: number, z: number) => x <= g.minX || x >= g.maxX || z <= g.minZ || z >= g.maxZ;
     const paved = (n: Node) => n.y > p.y + 0.6 || !!here.raised?.(n.x, n.z);
     const r = route(m, [p], {...wayTo(here, w.index), done: n => far(n, p) <= 3 && Math.abs(n.y - p.y) < 1 && beside(n.x, n.z) && !paved(n) && !taken.has(n.x + ',' + n.z) && clear(n)}, STROLL, claim(p.key));
     if (r === 'none') avoid(m, p.key, {job: '', at: '', tries: f.tries + 1, nextAt: now + SECOND}); else if (r === 'later') m.save();
@@ -2845,7 +2890,7 @@ export function townsfolk(h: Hooks) {
   function breakOut(m: Me): boolean {
     const {t, here, town} = m, b = h.characterOf(t.ctx, m.c.key)!.body!, over = t.scene.over!;
     if (inArms(m.unit.role) || t.spent.looked >= LOOKS) return false;
-    const post = here.outposts?.find(o => roundOut(o, 0)(cellOf(b.x), cellOf(b.z)));
+    const post = here.outposts?.find(o => !isStreet(o.name) && roundOut(o, 0)(cellOf(b.x), cellOf(b.z)));
     const from = startOf(t, b, m.c.key), out = [doorOf(here, post ? hallAt(post.n) : 0)];
     const look: Search = {close: 3, budget: 12000, greed: 2, inside: post ? roundOut(post, 20) : insideTown(here), spent: t.spent};
     const ground = groundFor(t, m.c), way = findPath(ground, from, out, look);
@@ -3171,10 +3216,11 @@ export function townsfolk(h: Hooks) {
     const s = here.site;
     return x >= s.x && z >= s.z && x < s.x + s.size && z < s.z + s.size;
   };
-  /** The town and the ground round it, so a way that isn't there is soon given up on. */
+  /** The town, with what is outside its gates, and the ground round it, so a way that isn't there is soon given up on. */
   const insideTown = (here: TownHere) => {
-    const {x, z, size: n} = here.site;
-    return (a: number, b: number) => a >= x - 40 && b >= z - 40 && a < x + n + 40 && b < z + n + 40;
+    const {x, z, size: n} = here.site, all = plotsOf(here), [minX, minZ] = [Math.min(x, ...all.map(o => o.minX)), Math.min(z, ...all.map(o => o.minZ))];
+    const maxX = Math.max(x + n, ...all.map(o => o.maxX + 1)), maxZ = Math.max(z + n, ...all.map(o => o.maxZ + 1));
+    return (a: number, b: number) => a >= minX - 40 && b >= minZ - 40 && a < maxX + 40 && b < maxZ + 40;
   };
   /** How a way to one of its works is looked for: not all over the country for one in the town itself. */
   const wayTo = (here: TownHere, work: number): {inside?: (x: number, z: number) => boolean, ahead?: number} => work < OUT ? {inside: insideTown(here)} : {ahead: 2};
@@ -3185,7 +3231,7 @@ export function townsfolk(h: Hooks) {
   };
   /** In the town itself, or by one of its outposts: not only near it. */
   const homeOf = (here: TownHere) => {
-    const {x, z, size: n} = here.site, posts = outpostsOf(here).map(o => roundAll(here, o, ABOUT));
+    const {x, z, size: n} = here.site, posts = [undefined, ...outpostsOf(here)].map(o => roundAll(here, o, ABOUT));
     return (b: {x: number, z: number}) => b.x >= x && b.z >= z && b.x < x + n && b.z < z + n || posts.some(is => is(b.x, b.z));
   };
   /** Nothing to do: off everybody's building plot, to the gate. Nobody can lay
@@ -3194,7 +3240,7 @@ export function townsfolk(h: Hooks) {
     const {t, here, c, town} = m, {x, z} = here.plan.muster, post = by ? undefined : postOf(t.ctx, here, m.f.key);
     const at = by ? doorOf(here, by.index) : post ? doorOf(here, hallAt(post.n)) : {x: here.site.x + x, z: here.site.z + z, y: here.site.base};
     // At an outpost that is outside it, off its road and to a side of its door, which is the way in for everybody.
-    const aside = post ? besideOf(post) : by && ((x: number, z: number) => far({x, z}, at) > 1 && !here.worksAt(x, z).includes(by.index)), clear = (n: {x: number, z: number}) => !aside || aside(n.x, n.z), near = post ? 7 : 5;
+    const aside = post ? besideOf(here, post) : by && ((x: number, z: number) => far({x, z}, at) > 1 && !here.worksAt(x, z).includes(by.index)), clear = (n: {x: number, z: number}) => !aside || aside(n.x, n.z), near = post ? 7 : 5;
     const open = new Set(worksIn(t, town).filter(w => w.missing).map(w => w.index)), plot = (n: {x: number, z: number}) => here.worksAt(n.x, n.z).some(i => open.has(i));
     // Not even partly: whoever was edged aside may lean over the plot from beside it, and is in the way of its wall as much.
     const b = h.characterOf(t.ctx, c.key)!.body!, lean = RADIUS + 1 / 64, own = {x: cellOf(b.x), z: cellOf(b.z), y: standAt(t.ground, cellOf(b.x), cellOf(b.z), b.y)};
@@ -3651,7 +3697,7 @@ export function townsfolk(h: Hooks) {
     if (f.job === 'round') { m.save({job: 'look', tries: 0, nextAt: now + SECOND * 3n}); return; }
     const {x, z, size: n, base} = here.site, works = worksIn(t, town), walled = works.some(w => w.name === 'ring' && inUse(w));
     // Round an outpost it is its door and the ground off each corner.
-    const stops = post ? circuit([...plotsOf(here, post).filter(o => works.some(w => w.index === hallAt(o.n) && inUse(w))).map(o => doorOf(here, hallAt(o.n))), ...[post.minX - 3, post.maxX + 3].flatMap(x => [post.minZ - 3, post.maxZ + 3].map(z => ({x, z, y: 0})))], post).filter(p => !blocked(t, f, STOP + spotAt(p))) : circuit([...works.filter(w => w.name !== 'road' && w.name !== 'ring' && w.index < OUT && inUse(w)).map(w => doorOf(here, w.index)),
+    const stops = post ? circuit([...plotsOf(here, post).filter(o => works.some(w => w.index === hallAt(o.n) && inUse(w))).map(o => doorOf(here, hallAt(o.n))), ...[post.minX - 3, post.maxX + 3].flatMap(x => [post.minZ - 3, post.maxZ + 3].map(z => ({x, z, y: 0})))], post).filter(p => !blocked(t, f, STOP + spotAt(p))) : circuit([...works.filter(w => !isStreet(w.name) && w.name !== 'ring' && !centreOf(here, w.index) && inUse(w)).map(w => doorOf(here, w.index)),
       ...walled ? here.plan.gates.map(g => ({x: x + g.in.x, z: z + g.in.z, y: base})) : [], {x: x + here.plan.muster.x, z: z + here.plan.muster.z, y: base}], {x: x + n / 2, z: z + n / 2}).filter(p => !blocked(t, f, STOP + spotAt(p)));
     const off = new Set(others.map(o => o.target)), to = onward(stops, b, f.tries, p => off.has(spotAt(p)));
     if (!to) { rest(m); return; }
@@ -3662,8 +3708,8 @@ export function townsfolk(h: Hooks) {
   /** What of the others' a raid goes for: their town's buildings, or one of their outposts, all of them the same
    * and another the next time. */
   function marks(ctx: Context, town: Town, theirs: Town): Work[] {
-    const all = worksOf(ctx, theirs).filter(w => w.name !== 'road' && w.name !== 'ring' && w.missing < w.total);
-    const at = (w: Work) => { const n = outpostAt(w.index); return n === undefined || n < LOT ? n : ctx.db.lot.key.find(w.key)?.post; };
+    const all = worksOf(ctx, theirs).filter(w => !isStreet(w.name) && w.name !== 'ring' && w.missing < w.total);
+    const at = (w: Work) => { const n = outpostAt(w.index); if (n === undefined || n < LOT) return n; const post = ctx.db.lot.key.find(w.key)?.post; return post === HALL ? undefined : post; };
     const parts = [...new Set(all.map(at))], part = parts[Math.max(0, ctx.db.town.key.find(town.key)!.raids - 1) % parts.length];
     return all.filter(w => at(w) === part);
   }

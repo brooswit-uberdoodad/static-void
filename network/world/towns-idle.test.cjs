@@ -132,9 +132,9 @@ const parts = {
   },
   outpost() {
     const {open, out} = homes({gather: true, coast: true, outposts: true, change: p => { p.towns.raid = {size: 2, first: 36000, for: 200}; p.towns.folk.wanders = true; p.towns.folk.hands = 2; p.towns.workers = 4; for (const t of p.towns.towns) for (const u of t.units) if (u.places) u.places = 1 }})
-    const {hallAt, roadAt} = require(out + '/check/country.js'), w = open('beta'), {db} = w
-    w.until('an outpost', 2600, () => [...db.outpost.iter()].some(o => db.townWork.key.find(o.town + '/' + roadAt(o.n))?.finished && db.townWork.key.find(o.town + '/' + hallAt(o.n))?.finished && idle(w, o.town.split('/')[1]).length), w.books)
-    const o = [...db.outpost.iter()].find(o => db.townWork.key.find(o.town + '/' + roadAt(o.n))?.finished && idle(w, o.town.split('/')[1]).length), n = o.town.split('/')[1]
+    const {hallAt} = require(out + '/check/country.js'), w = open('beta'), {db} = w
+    w.until('an outpost', 2600, () => [...db.outpost.iter()].some(o => db.townWork.key.find(o.town + '/' + hallAt(o.n))?.finished && idle(w, o.town.split('/')[1]).length), w.books)
+    const o = [...db.outpost.iter()].find(o => db.townWork.key.find(o.town + '/' + hallAt(o.n))?.finished && idle(w, o.town.split('/')[1]).length), n = o.town.split('/')[1]
     let who
     w.until('somebody with nothing to do goes there', 1500, () => { who = idle(w, n).find(f => rowOf(w, f.key).job === 'linger' && far({x: Math.min(Math.max(bodyOf(w, f.key).x, o.minX), o.maxX), z: Math.min(Math.max(bodyOf(w, f.key).z, o.minZ), o.maxZ)}, bodyOf(w, f.key)) <= 4); return !!who }, w.books)
     const b = bodyOf(w, who.key); assert.ok(!(b.x > o.minX + 2 && b.x < o.maxX - 2 && b.z > o.minZ + 2 && b.z < o.maxZ - 2), 'outside it')
@@ -144,16 +144,20 @@ const parts = {
     return 'at an outpost ' + Math.round(off(o, w.sites.find(s => s.name === n).site)) + ' cells off, and back for a job'
   },
   begun() {
-    const {open} = homes({gather: true, coast: true, outposts: true, change: p => { p.towns.raid = {size: 2, first: 36000, for: 200}; p.towns.folk.wanders = true; p.towns.folk.hands = 2; p.towns.workers = 4; for (const t of p.towns.towns) for (const u of t.units) if (u.places) u.places = 1 }})
-    const w = open('beta'), {db} = w, begun = () => [...db.outpost.iter()].length > 0
-    let before = 0
+    const {open} = staged({wanders: true}, {gather: true, coast: true, outposts: true}), w = open('beta'), {db} = w, known = new Set()
+    // Until somebody has nothing to do, their town doesn't look for a place.
+    const wait = () => { for (const {name: n} of w.sites) { const key = 'beta/' + n + '/scout', row = db.training.key.find(key), until = w.clock + (idle(w, n).length ? 0n : 3_600_000_000n)
+      if (row) db.training.key.update({...row, until}); else db.training.insert({key, roomId: 'beta', town: 'beta/' + n, unit: 'scout:', until}) } }
     // Everybody with nothing to do looks for somewhere to go every turn, so also in the one it is begun.
-    w.until('an outpost is begun', 2600, begun, () => { w.books(); if (begun()) return
-      before = 0; for (const s of w.sites) for (const f of idle(w, s.name)) { db.route.key.delete(f.key); db.folk.key.update({...rowOf(w, f.key), job: '', at: '', leg: 0, tries: 0, nextAt: w.clock}); before++ } })
-    const o = [...db.outpost.iter()][0], name = o.town.split('/')[1]
-    assert.ok(before && idle(w, name).length, 'with people about who have nothing to do')
-    w.until('and it is laid out, with them about', 60, () => db.townWork.key.find(o.town + '/' + 1000) && idle(w, name).some(f => ['stroll', 'linger'].includes(rowOf(w, f.key).job)), w.books)
-    return before + ' looked for somewhere to go in the turn ' + name + ' began its outpost'
+    let o, before = new Map()
+    wait(); w.until('an outpost is begun by a town with people about', 900, () => !!o, () => { w.books()
+      for (const p of db.outpost.iter()) if (!known.has(p.key)) { known.add(p.key); const n = p.town.split('/')[1]; if (before.get(n) && idle(w, n).length) o = p }
+      if (o) return
+      wait()
+      before = new Map(); for (const s of w.sites) for (const f of idle(w, s.name)) { db.route.key.delete(f.key); db.folk.key.update({...rowOf(w, f.key), job: '', at: '', leg: 0, tries: 0, nextAt: w.clock}); before.set(s.name, (before.get(s.name) ?? 0) + 1) } })
+    const name = o.town.split('/')[1]
+    w.until('and it is laid out, with them about', 60, () => !!db.townWork.key.find(o.key) && idle(w, name).some(f => ['stroll', 'linger'].includes(rowOf(w, f.key).job)), w.books)
+    return before.get(name) + ' looked for somewhere to go in the turn ' + name + ' began its outpost'
   },
   danger() {
     const {towns, open} = staged({wanders: true, shelters: true}), w = open('alpha'), {db} = w, [n, other] = w.sites.map(s => s.name), {site} = w.sites[0]
