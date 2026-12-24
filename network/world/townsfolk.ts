@@ -146,6 +146,8 @@ export interface Hooks {
   climbs(ctx: Context, c: Actor, to: () => void): void;
   /** Whether their hands are still busy with that, or with any other change of gear. */
   busy(ctx: Context, c: Actor): boolean;
+  /** The traps that would go off under them and that they see from where they are, or from as many cells further on; none with a foe near. */
+  snares(ctx: Context, c: Actor, on: number): {x: number, y: number, z: number, reach: number}[];
   prizes(ctx: Context, c: Actor, round: {x: number, z: number, within: number}[], scene: Scene, theirs: Set<bigint>): {it: {id: bigint, x: number, z: number}, to: string}[];
   /** What lies about in a room that somebody would pay for (items.ts price), or is so many units of a resource. */
   goods(ctx: Context, roomId: string): Lying[];
@@ -2899,6 +2901,7 @@ export function townsfolk(h: Hooks) {
     const legs = JSON.stringify(path.flatMap(l => [l.x, l.z, l.y, l.hold ? l.move + HELD + l.hold : l.move])), row = ctx.db.route.key.find(f.key);
     if (row) ctx.db.route.key.update({...row, legs}); else ctx.db.route.insert({key: f.key, roomId: f.roomId, legs});
   }
+  const ROUND = 6;     // steps that they go out of their way round a trap, and look ahead for one
   const CROWDED = 8;   // steps out of the way that somebody standing there is worth
   const HURTS = 40;    // steps round that a drop is worth for each health it takes
   const PAST = 16;     // steps of somebody's way that others keep off
@@ -3043,8 +3046,25 @@ export function townsfolk(h: Hooks) {
     m.save({job, at: to, leg: 0, legAt: t.now, tries: 0});
     return 'found';
   }
+  /** A trap that they see on the way they are on: round it and on, where that is only a few steps longer.
+   * With no such way they go on as they were: it never keeps them from where they are going. */
+  function roundTraps(m: Me) {
+    const {t, c, f} = m, {ctx} = t, b = c.body!, goes = m.ticks * STEP * h.gait(ctx, c), near = b.vy || b.grip || t.spent.looked >= LOOKS ? [] : h.snares(ctx, c, goes);
+    if (!near.length) return;
+    const path = pathOf(ctx, f), on = (n: {x: number, z: number}) => near.some(s => Math.hypot(s.x - n.x, s.z - n.z) < s.reach + 0.5 && Math.abs(s.y - b.y) < BODY);
+    const first = path.findIndex((l, i) => i >= f.leg && on(l));
+    if (first < 0 || first - f.leg > ROUND + goes) return;
+    const past = path.findIndex((l, i) => i > first && !on(l));
+    if (past < 0 || path.slice(f.leg, past + 1).some(l => l.move !== 'walk')) return;
+    const from = startOf(t, b, c.key), way = findPath(groundFor(t, c), from, [path[past]], {budget: 400, hands: false, spent: t.spent,
+      inside: (x, z) => x === from.x && z === from.z || !on({x, z})});
+    if (!way?.length || way.length > past - f.leg + ROUND || way.some(l => l.move !== 'walk')) return;
+    setOut(ctx, f, [...way, ...path.slice(past + 1)]);
+    m.save({leg: 0});
+  }
   /** Follow the way they are on, for as many ticks as this look is worth. */
   function walkOn(m: Me) {
+    roundTraps(m);
     const {t, c, unit} = m, {ctx, now} = t, path = pathOf(ctx, m.f), pace = unit.pace ?? 1, usual = STEP * h.gait(ctx, c);
     const there = (at: Leg | undefined) => { // whether that surface is still where the path has it
       if (at?.hold) return !!hung(t.ground, at);

@@ -21,6 +21,8 @@ type World = Scene['world'];
 /** Why a use was refused, '' when it wasn't. A refused one costs and changes nothing. */
 export type Answer = '' | 'slot' | 'changed' | 'busy' | 'held' | 'silenced' | 'hands' | 'empty' | 'place';
 export type Aim = {ax:number, ay:number, az:number};
+/** A trap as somebody walking by has to reckon with it. */
+export type Snare = Vec & {reach:number};
 
 export interface Hooks {
   characterOf(ctx:Context, key:string):Actor | undefined;
@@ -363,6 +365,19 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     land(does, e.does, at, who, b => direct && on.includes(b));
   }
 
+  /** How far a foe is from where a trap goes off, none inside of it: from close enough they see it. */
+  const offTrap = (r:{def:string, x:number, z:number}, at:{x:number, z:number}) => Math.max(0, Math.hypot(r.x - at.x, r.z - at.z) - (usable(r.def)?.form.reach ?? 0));
+  /** The traps no more cells off somebody that would go off under them and do them no good. */
+  function snares(ctx:Context, c:Actor, cells:number):Snare[] {
+    if (!entries.size || !Number(ctx.db.trap.count())) return [];
+    const at = spot(c), near = [...ctx.db.trap.iter()].filter(r => r.roomId === c.roomId && offTrap(r, at) <= cells);
+    const feud = near.length ? h.feudIn(ctx, c.roomId) : undefined;
+    return near.flatMap(r => {
+      const f = usable(r.def)?.form, who = f?.who ?? 'foes';
+      return f?.kind === 'trap' && (who === 'foes' || who === 'all') && reached(r, c, who, feud!) ? [{x:r.x, y:r.y, z:r.z, reach:f.reach!}] : [];
+    });
+  }
+
   /** The clock of what lasts: steady harm and mending, conditions and veils that end, and
    * traps that are over or that somebody steps on. Whether there is any left. */
   function tick(ctx:Context):boolean {
@@ -563,6 +578,6 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
   /** The part of its speed it walks at for what is on it, none when that is all of it. */
   const slowed = (ctx:Context, key:string):number | undefined => has(ctx, key, 'slowed') ? SLOWED : undefined;
 
-  return {use, goes, broke, flying, pulse, slowed, tick, tempered, shelled, hurt, falls, struck, felled, moved, unmade, rearmed, left, cleared, wish,
+  return {use, goes, broke, flying, pulse, slowed, tick, tempered, shelled, hurt, falls, struck, felled, moved, unmade, rearmed, left, cleared, wish, snares, offTrap,
     has, fullOf, isUsable:(def:string) => entries.has(def)};
 }

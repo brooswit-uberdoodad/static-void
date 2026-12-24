@@ -1038,6 +1038,10 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   the list in `effects.ts`) are one of a name on a body, the longest and strongest of two, saved.
   Traps (`trap`) belong to who laid them, are set off by a foe, and are at most 6 of one layer and 48 in a room.
   One that `keeps` stays when it is stepped on and gives whoever comes only conditions, anew once less than half of one is left.
+* **Who sees a trap.** Its own side always does; a foe, player or NPC, from 2 cells off where it goes off (`TRAP_SEEN`,
+  `offTrap` in `uses.ts`). An NPC, of a camp or a town, then walks round it where that is only a few steps longer
+  (`stepRound` in `camps.ts`, `roundTraps` in `townsfolk.ts`). With no such way it walks on over it, so a trap never shuts
+  anybody in. With a foe it can see within 6 cells it minds the foe and no trap, so it may still be led over one.
 * **What lies there.** A `zone` does its `then` to everybody in it every so often, a `halo` takes harm meant for
   friends, a `reveal` shows its user's side who is near. They are the rows a caster's shots leave (`left`, `ward`,
   `omen`), so they are drawn, ended and cleared like those, and a second of one look from the same hands ends the
@@ -1061,6 +1065,7 @@ An empty or missing list changes nothing in a game: no slots, no rows.
 
 `node usables.test.cjs` plays it with two players and an NPC: every refusal, the swap during a cast,
 leaving and coming back, dropping and picking up, a republish, traps, zones, halos, veils, what is worn, and getting up once.
+`node towns-traps.test.cjs` lays traps on the ways of a town's folk, who go round them and build on.
 `node towns-cooldowns.test.cjs` takes a half used potion and an artifact at rest through a town: sold to the fence,
 bought back by somebody else, over a republish, fallen with an NPC and fetched by the custodian. Only time fills them.
 `NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/test-usables-bridge.mjs OVERLAY` drives the emitted adapter.
