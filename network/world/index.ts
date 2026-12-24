@@ -5599,8 +5599,9 @@ const people = townsfolk({chip:conjuring.chip, first:(ctx, key) => catalog.size 
   earns,
   bid(ctx, c, stand) {
     // What came with them was never made, and is nobody's to sell (trade).
-    const goods = stacksOn ? theirs(ctx, c).filter(i=>i.id && !i.amount && !ctx.db.issued.id.find(i.id)) : [], at = goods.length ? stand() : undefined;
-    const line = at && lines(defs, at, {goods, gold:0, room:true}).find(l=>l.side === 'sell' && !l.why);
+    const all = stacksOn ? theirs(ctx, c) : [], goods = all.filter(i=>i.id && !i.amount && !ctx.db.issued.id.find(i.id)), at = goods.length ? stand() : undefined;
+    // Only what the deal itself would go through for: with their pack full, the price of one piece may find no place where another's does.
+    const line = at && lines(defs, at, {goods, gold:0, room:true}).find(l=>l.side === 'sell' && !l.why && typeof takeUp(defs, at, all, backpack, {what:l.what, side:'sell', n:1, gold:l.gold}) !== 'string');
     return line && {id:naming(line.what)!.id!, what:line.what, gold:line.gold};
   },
   idle:(ctx, key) => !stunned(ctx, key) && !pendingAttack(ctx, key),

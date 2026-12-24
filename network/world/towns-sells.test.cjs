@@ -3,13 +3,15 @@
 //   sold       On every tick, for each piece: it is the fence's now, the very item, its price out of the town's stores and with whoever had it,
 //              once. What has no price, what came with them and what a custodian found stays where it is, and so does all they wear.
 //   full       Nobody sells to a fence that has all it can keep: they keep it, and go about their day. With room there again, they do.
+//   laden      With their pack full, and no place in it for the price of one piece, they keep that one and sell the next whose price fits, once,
+//              and don't stand at the fence for the other. With room for its price they sell that too.
 //   saved      Over a publish, on the way to the fence: they have it still, sell it after, and have the price of it once.
 //   alone      With no fence left they keep it too.
-//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-sells.test.cjs [sold|full|saved|alone]
+//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-sells.test.cjs [sold|full|laden|saved|alone]
 'use strict'
 const assert = require('node:assert/strict')
 const homes = require('./fixtures/homes.cjs')
-const ROOM = 'alpha', PRICE = 60, PAID = 15, STOCKED = 80
+const ROOM = 'alpha', PRICE = 60, PAID = 15, STOCKED = 80, DEAR = 600, PAYS = {sword: PAID, bow: 150}, PLACES = 8
 const change = pack => {
   const t = pack.towns
   t.raid = {size: 2, first: 36_000, for: 60}
@@ -24,7 +26,7 @@ const change = pack => {
   }
 }
 const ruled = s => [["impact?:number, block?:boolean", "impact?:number, price?:number, block?:boolean"], ["sword: {hand:'one',", `sword: {price:${PRICE}, hand:'one',`],
-  ['twoHandedEquipment?:string,', '$& resource?:string, stack?:number,'], ["  bow: {hand:'two', equipment:'bow'},", "$&\n  gold: {resource:'gold', stack:50},"]]
+  ['twoHandedEquipment?:string,', '$& resource?:string, stack?:number,'], ["  bow: {hand:'two', equipment:'bow'},", `  bow: {price:${DEAR}, hand:'two', equipment:'bow'},` + "\n  gold: {resource:'gold', stack:50},"]]
   .reduce((s, [was, now]) => { assert.ok(s.includes(was), was); return s.replace(was, now) }, s)
 const stage = homes({coast: true, gather: true, metal: 400, stations: true, change, ruled})
 
@@ -40,8 +42,8 @@ function looks(w, n) {
     const now = read(), due = new Map(was.of), more = (key, gold) => due.set(key, (due.get(key) ?? 0) + gold)
     for (const [key, r] of now.hiring) if (r.until && !was.hiring.get(key)?.until) more(key, w.unit(r.town.split('/')[1], r.unit).cost.gold)
     for (const id of now.goods) if (!was.goods.has(id)) {
-      const key = was.had.get(id).slice(4); assert.equal(at(w, id).def, 'sword'); assert.ok(w.db.folk.key.find(key), 'one of theirs had it')
-      more(key, PAID); w.brought.push([n, {gold: -PAID}]); sales.push({id, key})
+      const key = was.had.get(id).slice(4); const pays = PAYS[at(w, id).def]; assert.ok(pays); assert.ok(w.db.folk.key.find(key), 'one of theirs had it')
+      more(key, pays); w.brought.push([n, {gold: -pays}]); sales.push({id, key})
     }
     w.books(); for (const [key, gold] of now.of) assert.equal(gold, due.get(key) ?? 0, key + ' has what they had, and what is due to them')
     was = now
@@ -79,6 +81,19 @@ const parts = {
     for (const i of filler) w.db.item.id.delete(i); look.again()
     w.until('sold with room for it', 300, () => at(w, id).owner === fence(w, n), look)
     return 'kept while the fence had ' + STOCKED + ' things, sold with room for it'
+  },
+  laden() {
+    const {w, n, look} = town(), key = kind(w, n, 'militia')[0].key, held = () => new Set(items(w).filter(i => i.owner === 'npc:' + key).map(i => i.slot)), free = [...Array(PLACES).keys()].slice(3).filter(i => !held().has('pack:' + i))
+    const dear = inPack(w, key, 'bow', free[0]), cheap = inPack(w, key, 'sword', free[1]), filler = free.slice(2).map(i => inPack(w, key, 'mace', i)), had = has(w, key); look.again()
+    assert.ok(w.stores(n).gold >= PAYS.bow + PAID, 'the town could pay for both')
+    w.until('the one whose price fits', 180, () => at(w, cheap).owner === fence(w, n), look)
+    w.run(5, look); w.run(180, () => { look(); assert.notEqual(jobOf(w, key), 'sell', 'on with their day') })
+    assert.equal(at(w, dear).owner, 'npc:' + key); assert.equal(has(w, key), had + PAID)
+    for (const i of filler) w.db.item.id.delete(i); look.again()
+    w.until('with room for its price the other', 300, () => at(w, dear).owner === fence(w, n), look); assert.equal(has(w, key), had + PAID + PAYS.bow)
+    // The parts after this one need places of theirs free.
+    for (const i of golds(w).filter(i => i.owner === 'npc:' + key)) w.db.item.id.delete(i.id); look.again()
+    return 'the sword sold once, the bow kept until its ' + PAYS.bow + ' gold had room'
   },
   saved() {
     const {w, n, look} = town(), key = kind(w, n, 'militia')[1].key, id = inPack(w, key, 'sword', 5), had = has(w, key); look.again()

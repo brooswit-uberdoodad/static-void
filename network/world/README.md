@@ -2952,7 +2952,8 @@ game whose items have no gold (`resource: 'gold'`) a job's gold is used up like 
 What is their own and not worn they sell (`sell`). With nothing else to do, called nowhere and in
 no raid they walk to the nearest fence of their town and take up the offer anybody has there, by the
 same `trade`: the piece is the fence's then, and its price comes out of the town's stores into
-their backpack, one piece at a time. What has no price stays with them, and so does everything while the
+their backpack, one piece at a time. With their pack full, only a piece whose price has a place there
+once it is gone. What has no price stays with them, and so does everything while the
 town is short of gold, the fence has all they can keep or there is no way to one. What they came with
 and what a custodian found is never sold. `towns-sells.test.cjs` lives through all of it.
 
