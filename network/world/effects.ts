@@ -71,6 +71,12 @@ export const CONDITIONS:Readonly<Record<string, Condition>> = {
   wallborne: {bad:false},                // wallruns for as long as this lasts
   ghostly:   {bad:false},                // walks through people, never through walls
   slippery:  {bad:true},                 // keeps sliding when it stops or turns
+  slight:    {bad:false},                // as low as when crouched, at full speed
+  lit:       {bad:false, brief:true},    // a light 6 cells round it, only to be seen (StaticVoidFields)
+  // What changes whom an AI goes for (uses.ts misses, first).
+  maddened:  {bad:true},                 // its hits land on its own friends too (character.ts mayRave), and an AI goes for whoever is nearest
+  taunted:   {bad:true, held:true},      // an AI goes for whoever did this to it before its other foes
+  forgetful: {bad:true, held:true},      // an AI doesn't notice whom it was after, until that one hurts it
   linked:    {bad:false, brief:true},    // whoever has it on a tie takes half of each hit on it, and the odd one, and it is over with the tie
   lingering: {bad:false, brief:true, held:true}, // at 1 health, past hurting and mending, and down when it is over (uses.ts falls)
 };
@@ -87,6 +93,8 @@ export interface Hands<B> {
   harm(b:B, n:number, impact:number, from:Vec):void;
   mend(b:B, n:number):void;
   put(b:B, is:string, seconds:number):void;
+  /** An AI goes for the user first, or forgets whom it was after. */
+  turn(b:B, how:'taunt' | 'quit', seconds:number):void;
   end(b:B, bad:boolean):void;
   /** Unseen by its foes for a while. */
   veil(b:B, part:Part):void;
@@ -136,6 +144,8 @@ export interface Hands<B> {
   /** A likeness of the user beside there, and a noise there (likeness.ts). */
   decoy(part:Part, at:Vec):void;
   noise(part:Part, at:Vec):void;
+  /** Somebody to fight beside the user, beside there (called.ts). */
+  call(part:Part, at:Vec):void;
   /** Its items are back sooner (usables.ts refund). */
   refund(b:B, part:Part):void;
   /** Only for a throw that reaches nobody twice (usables.ts once): those of these that nothing
@@ -145,8 +155,8 @@ export interface Hands<B> {
   where(b:B):Vec | undefined;
 }
 /** The parts that happen at a place, not to a body. */
-const lies = (p:Part) => p.do === 'zone' || p.do === 'halo' || p.do === 'reveal';
-export const placed = (p:Part) => p.do === 'burst' || p.do === 'breach' || p.do === 'hook' || p.do === 'raise' || p.do === 'decoy' || p.do === 'noise' || lies(p);
+const lies = (p:Part) => p.do === 'zone' || p.do === 'halo' || p.do === 'reveal' || p.do === 'fog' || p.do === 'lamp';
+export const placed = (p:Part) => p.do === 'burst' || p.do === 'breach' || p.do === 'hook' || p.do === 'raise' || p.do === 'decoy' || p.do === 'noise' || p.do === 'call' || lies(p);
 export const onBodies = (does:readonly Part[]) => does.some(p => !placed(p));
 /** Whether any of them does something to the body it is on, and not only to the user. */
 export const touches = (does:readonly Part[]) => does.some(p => !placed(p) && p.do !== 'user');
@@ -172,6 +182,7 @@ export function reach<B>(hands:Hands<B>, does:readonly Part[], b:B, from:Vec, wh
       pushed = true;
     } else if (p.do === 'mend') hands.mend(b, p.n!);
     else if (p.do === 'has') hands.put(b, p.is!, p.seconds!);
+    else if (p.do === 'taunt' || p.do === 'quit') hands.turn(b, p.do, p.seconds!);
     else if (p.do === 'cleanse' || p.do === 'strip') hands.end(b, p.do === 'cleanse');
     else if (p.do === 'veil') hands.veil(b, p);
     else if (p.do === 'after' || p.do === 'fell') hands.later(b, p, from, within(p, who));
@@ -215,6 +226,7 @@ export function land<B>(hands:Hands<B>, does:readonly Part[], at:Vec, who:Who, m
     else if (p.do === 'hook') hands.hook(at);
     else if (p.do === 'raise') hands.raise(p, at);
     else if (p.do === 'decoy') hands.decoy(p, at);
+    else if (p.do === 'call') hands.call(p, at);
     else if (p.do === 'noise') hands.noise(p, at);
   for (const p of does) if (p.do === 'breach') hands.breach(at, p.n!, p.radius!);
 }

@@ -172,6 +172,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/shapes.test.cjs "$out/shape
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/usables.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/conjured.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/likeness.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/called.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/turned.test.cjs
 # Autonomous towns: 17 minutes unattended with exact books, one paid block a stroke, a breach and its mending, trees and stumps.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns.test.cjs --cases "$out/town-cases.txt"
 # What holds a town's blocks up: the rule on its own, then blocks that come down with what they leant on, what workers put back, saved towns.
@@ -192,6 +194,7 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-uneven.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-natural.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-natural-steps.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-natural-wall.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-compact.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-natural-room.test.cjs
 # Places to work at inside, one each, and what people do who have no job: about the town, and to a guard from a foe.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-stations.test.cjs

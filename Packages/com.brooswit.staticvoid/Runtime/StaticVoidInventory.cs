@@ -124,7 +124,14 @@ namespace StaticVoid
         }
 
         static readonly FieldLook plain = new FieldLook();
-        public FieldLook FieldLookOf(string kind) => Array.Find(fields ?? Array.Empty<FieldLook>(), f => f != null && f.kind == kind) ?? plain;
+        // Plain ones for what isn't an area to stay out of, until the game has its own.
+        static readonly FieldLook[] usual =
+        {
+            new FieldLook { kind = "fog", color = "#c9ced6", line = .35f, fill = .55f },
+            new FieldLook { kind = "lamp", color = "#ffd98a", line = 0, fill = .3f },
+            new FieldLook { kind = "glow", color = "#ffd98a", line = 0, fill = .22f },
+        };
+        public FieldLook FieldLookOf(string kind) => Array.Find(fields ?? Array.Empty<FieldLook>(), f => f != null && f.kind == kind) ?? Array.Find(usual, f => f.kind == kind) ?? plain;
 
         public Color ColorOf(string id)
         {

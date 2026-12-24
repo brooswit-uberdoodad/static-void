@@ -38,7 +38,11 @@ namespace StaticVoid
         /// From a point of its middle, straight out to the outline.
         public struct Spoke { public double X, Z, Nx, Nz; }
 
-        public static double Reach(StaticVoidField field) => Math.Max(0, field.radius) + Body;
+        public static double Reach(StaticVoidField field) => Math.Max(0, field.radius) + (Hangs(field) ? 0 : Body);
+
+        /// A cloud, a light, or the light round somebody: it goes by where their
+        /// middle is, however high (uses.ts fogged), and does nothing to them.
+        public static bool Hangs(StaticVoidField field) => field.kind == "fog" || field.kind == "lamp" || field.kind == "glow";
 
         /// How far from the middle of an area at height y somebody whose feet are at
         /// that height is reached, by the server's rules (arrow.ts inBurst; uses.ts
@@ -46,6 +50,7 @@ namespace StaticVoid
         /// a body, a ring goes off a little over the floor.
         public static double Far(StaticVoidField field, double y, double feet)
         {
+            if (Hangs(field)) return Reach(field);
             if (field.kind == "line") return Math.Abs(feet - y) < Band ? Reach(field) : -1;
             double from = y + (field.kind == "aura" ? Tall / 2 : field.kind == "spot" ? .5 : 0), radius = Math.Max(0, field.radius);
             var up = Math.Max(0, Math.Max(feet - from, from - feet - Tall));

@@ -333,7 +333,7 @@ namespace StaticVoid
                 // walk or a sprint tells the server it is over, and that a crouch
                 // from then on slides nowhere (StaticVoidWalk.Skids).
                 var clinging = StaticVoidWalk.Clinging(grip);
-                var needed = moving || vy != 0 || clinging || (act & StaticVoidWalk.Jump) != 0 || duck != crouch || pace != 0 || speed != 0 || Slipping();
+                var needed = moving || vy != 0 || clinging || (act & StaticVoidWalk.Jump) != 0 || (up ? duck : session.Ways.Low(act)) != crouch || pace != 0 || speed != 0 || Slipping();
                 if (!session.IsConnected || pending.Count >= MaxPending || Downed() || !needed) continue;
                 var sent = new Sent { sequence = nextSequence++, mx = mx, mz = mz, act = act,
                     walked = act == 0 && !crouch && vy == 0 && !clinging && moving, asked = session.AsksToLoad };
