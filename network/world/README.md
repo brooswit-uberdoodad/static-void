@@ -3088,6 +3088,19 @@ for soldiers moves nothing. A building in ruins keeps what lay in it: the town s
 spend it and brings nothing more there until it is mended. A world saved before has all it has in its
 hall, on the rows it always had: nothing is moved, so nothing can be moved twice.
 
+Without more data loads go to the hall, and to an outpost or a building that `takes` them. With
+`stores: {each, detour?}` in the towns every building with a room of its own takes them, homes too:
+`each` is how many goods it holds, of all kinds together, unless the building says another number
+(`holds`, 0 for none). It takes a whole load or none of it. Workers walk to the nearest one with room;
+one they find no way into is left out for a while, and the hall takes whatever comes. What is made
+where there is no room for it goes to the hall as well. A building with more in it than it holds (the
+data changed) keeps it all and takes no more. `storehouse: true` on a building sends loads there first,
+as long as it is no more than `detour` cells (16) further than the nearest.
+
+A tile's `stations` may name places of kind `store`: a free cell where somebody stands to put goods
+down, reached from the door. Every building should have one, and a storehouse several, so that they do
+not wait for each other. Without one they go to a room called `stores` or else to the door, as before.
+
 The tables are private: `town_stock` (what a town's hall holds besides gold and wood; no row yet means what
 the pack starts it with), `work_stock` (what its other buildings hold), `growth` (what is left in a field), `burden` (food in somebody's hands)
 and `hiring` (who is on the way to a job, unpaid, or learning it, paid). An NPC that takes a job
@@ -3103,6 +3116,8 @@ its own way back. Last, everybody goes and all it had: it stays gone, and with `
 payment and a field to what has grown, and sees that only soldiers raid.
 `towns-stores.test.cjs` opens a world from before twice, with the same goods both times, builds with an
 empty hall out of a full farm, and out of both in ruins, with every bit on the books at every tick.
+`towns-haul.test.cjs` follows one load at a time: into the home they stand in, on to another without room
+there, to the storehouse first, past one whose door is built shut, and into the hall when all are full.
 `towns-beds.test.cjs` sees that the bed a person has (`home`) goes with them, and that beds and what is
 in each building (`work_stock`) go with their town, by the town each row names. Nothing writes the beds yet.
 `towns-meals.test.cjs` empties a town with bare fields: it raises as many as it had laid by food for.

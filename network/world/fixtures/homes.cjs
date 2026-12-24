@@ -10,6 +10,7 @@
 // fences: along its roads and paths out there, none, or one or two high of four kinds; hall: how many buildings go up along roads from its own gates.
 // natural: two more coast worlds come before the others, whose land is left as it is under the towns too.
 // stations: places to work at in the rooms, and jobs for militia and a guard at the hall.
+// storing: every building has room for some goods, and the fourth is a storehouse with room for many.
 //
 // Returns the room to play in, and books(): called on every tick, it accounts
 // for every one of the seven resources against what was really dug, felled,
@@ -69,6 +70,15 @@ function furnished(t, metal) {
   const kinds = {worker: ['desk', 'bench'], militia: ['post', 'drill'], guard: ['post', 'drill'], soldier: ['drill']}
   for (const town of t.towns) for (const u of town.units) if (kinds[u.role]) u.station = kinds[u.role]
 }
+/** Room for goods in every building, and a storehouse with places of its own to put them down. */
+function storing(t) {
+  const {tiles} = t.tilesets.town
+  tiles.push({...tiles.find(o => o.room === 'granary'), name: 'depot', room: 'depot', stations: [[2, 4], [2, 3], [3, 2]].map(([x, z]) => ({kind: 'store', x, z}))})
+  t.structures.depot = {...t.structures.farm, levels: t.structures.farm.levels.map(l => ({...l, rooms: ['depot']}))}
+  t.buildings.storehouse = {structure: 'depot', holds: 2000, storehouse: true}
+  t.stores = {each: 200, detour: 32}
+  t.order.splice(3, 0, 'storehouse')
+}
 /** Roads and paths as they are without a word, with fences along them. */
 const FENCES = {picket: 740, plank: 741, brick: 742, stone: 743}
 function fenced(t, catalog) {
@@ -95,7 +105,7 @@ function walled(t) {
 }
 module.exports = stageHomes
 module.exports.homely = homely
-function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall, natural, walls, stations, change, ruled} = {}) {
+function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall, natural, walls, stations, storing: stored, change, ruled} = {}) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'homes-'))
   process.on('exit', () => fs.rmSync(out, {recursive: true, force: true}))
   let kinds
@@ -106,7 +116,7 @@ function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall
       pack.seeds = [...seeds, ...pack.seeds]
       pack.terrain.profile = {name: 'coast-to-summit', version: 1, seeds, view: {default: 512, max: 768}}
     }
-    homely(pack, metal, gather, tiles); if (outposts) further(pack.towns); if (grows) pack.towns.outposts.grows = {order: ['house', 'farm', 'barracks', 'smelter'], most: 4, near: 34, gap: 2, after: 4, each: 0}; if (grades) pack.towns.grades = {footing: 700, stair: 703, deep: 3, steps: 4}; if (fences) fenced(pack.towns, tiles); if (hall) pack.towns.outposts.grows.hall = hall; if (natural) pack.towns.natural = {seeds: [...NUMBERS]}; if (walls) walled(pack.towns); if (stations) furnished(pack.towns, metal || gather); change?.(pack, tiles); kinds = pack.ridables?.kinds
+    homely(pack, metal, gather, tiles); if (outposts) further(pack.towns); if (grows) pack.towns.outposts.grows = {order: ['house', 'farm', 'barracks', 'smelter'], most: 4, near: 34, gap: 2, after: 4, each: 0}; if (grades) pack.towns.grades = {footing: 700, stair: 703, deep: 3, steps: 4}; if (fences) fenced(pack.towns, tiles); if (hall) pack.towns.outposts.grows.hall = hall; if (natural) pack.towns.natural = {seeds: [...NUMBERS]}; if (walls) walled(pack.towns); if (stations) furnished(pack.towns, metal || gather); if (stored) storing(pack.towns); change?.(pack, tiles); kinds = pack.ridables?.kinds
   }, ruled)
   const names = ['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'manners', 'masonry', 'towns', 'ledger', 'stacks', 'aim', 'jobs', 'outposts', 'seeking', 'grades', 'streets', 'country', 'making', 'stores']
   const program = ts.createProgram(names.map(f => out + '/src/' + f + '.ts'),

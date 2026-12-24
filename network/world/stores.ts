@@ -4,7 +4,7 @@
 // spent there, and what is put by there for those in arms.
 //
 // Pure: no tables. townsfolk.ts keeps the rows.
-import {RESOURCES, draw, least, less, plus, sum, type Resource, type Stock} from './ledger';
+import {RESOURCES, draw, least, less, plus, sum, total, type Resource, type Stock} from './ledger';
 
 /** What may be spent, and what is put by for those in arms. */
 export type Purses = Record<'town' | 'war', Stock>;
@@ -35,5 +35,7 @@ export function shareOut(lots: readonly Lot[], goal: Purses, to = 0): Lot[] {
   }
   return now;
 }
+/** How many goods more there is room for in one that holds so many: none in one that has as many or more, which keeps them all. */
+export const roomIn = (holds: number, lot?: Purses): number => Math.max(0, holds - (lot ? total(lot.town) + total(lot.war) : 0));
 /** The resources one holds any of. */
 export const kinds = (lot: Purses): Resource[] => RESOURCES.filter(what => lot.town[what] || lot.war[what]);
