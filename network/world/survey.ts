@@ -10,7 +10,7 @@ import { type Box, type Solid, UNIT, chunkOf, join, packBoxes, silhouette } from
 import { catalog, hash } from './catalog';
 import { world as data } from './worlddata';
 import { type Placement, plan, transform, landmarks, stands } from './structures';
-import { compile, type StructureDef, type WorldPack } from './pack';
+import { compile, NATURAL, type StructureDef, type WorldPack } from './pack';
 import { layout, type Layout } from './building';
 import { badShape, towerLayout, type BeamDef, type LedgeDef, type ShapeInfo, type Tower, type Shape } from './tower';
 import { spanAt } from './mason';
@@ -75,9 +75,9 @@ export function seedFor(roomId:string, index:number) {
   if (room < 0) throw Error('Unknown survey');
   return seeds[(room + index) % seeds.length];
 }
-// The same for a room saved when only its place in the list was kept.
+// The same for a room saved when only its place in the list was kept, before any seed was natural (pack.ts NATURAL).
 export function formerSeedFor(roomId:string, index:number) {
-  const list = world.pack.formerSeeds ?? seeds, room = placeOf(roomId);
+  const old = seeds.filter(s => s < NATURAL || !towns), list = world.pack.formerSeeds ?? (old.length ? old : seeds), room = placeOf(roomId);
   if (room < 0) throw Error('Unknown survey');
   return list[(room + index) % list.length];
 }
@@ -277,7 +277,7 @@ export function townsOf(seed:number):TownHere[] {
     const far = (t:{x:number, z:number}) => (t.x-cx)**2 + (t.z-cz)**2;
     trees.sort((a, b) => far(a)-far(b) || a.x-b.x || a.z-b.z);
     // On ground as it will be, levelled for the town: dry, and no steeper anywhere round it than a step.
-    const natural = !!def.natural?.seeds.includes(seed), ground = levelled(terrain(seed), natural ? [] : [{x:cx, z:cz, radius:half+apron, height:site.base, ease}]);
+    const natural = seed >= NATURAL, ground = levelled(terrain(seed), natural ? [] : [{x:cx, z:cz, radius:half+apron, height:site.base, ease}]);
     const good = (x:number, z:number) => {
       if (!buildable(seed, x, z, 1)) return false;
       const all = [-1, 0, 1, 2].flatMap(i => [-1, 0, 1, 2].map(j => ground.sample(x+i, z+j)));

@@ -41,6 +41,8 @@ export interface TerrainProfile {
   seeds?: number[];      // of the pack's seeds; all of them without
   view?: {default: number, max: number};  // cells of distant land (horizon.ts)
 }
+/** Seeds from here up have their land left as it is under the towns (towns.ts natural), and no other seed does. */
+export const NATURAL = 2 ** 31;
 export interface WorldPack {
   format: 1;
   seeds: number[];       // a room starts on the first; switching moves to the next
@@ -166,10 +168,13 @@ export function compile(pack: WorldPack, known: (id: number) => boolean, shapeOf
     const {natural} = pack.towns;
     if (natural !== undefined) {
       if (!Array.isArray(natural.seeds) || !natural.seeds.length || natural.seeds.some(s => !pack.seeds.includes(s))) fail('towns natural seeds must be some of the seeds');
-      // A town there now would have to be founded again.
+      // A room keeps the number of its seed for good, and a town on levelled ground would have to be founded again without it.
+      // So the two never share a number: a seed rooms have been on can't be listed here, whatever became of the pack's list.
+      if (natural.seeds.some(s => s < NATURAL)) fail('towns natural seeds must be new ones, from ' + NATURAL + ' up');
       if (pack.formerSeeds?.some(s => natural.seeds.includes(s))) fail('towns natural must leave the formerSeeds as they are');
       if (!pack.towns.grades || !pack.towns.outposts?.grows) fail('towns natural takes grades and outposts that grow');
     }
+    if (pack.seeds.some(s => s >= NATURAL && !natural?.seeds.includes(s))) fail('seeds from ' + NATURAL + ' up are for towns natural');
     for (const t of pack.towns.towns) if (pack.camps?.some(c => c.name === t.name)) fail('a town and a camp are both named ' + t.name);
   }
   // Rules share objects for shared children, as structures.ts expects.

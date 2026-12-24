@@ -6,7 +6,9 @@
 //   3. In a room: a first day with as many works standing as elsewhere, people, stores, all seven resources accounted for on
 //      every tick; it builds on in its order, sends out for an outpost, and that grows too. Saved and opened again it is the same.
 //   4. With the hall in ruins from the first day somebody still learns to build, and begins on it.
-//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-natural.test.cjs [land|ruin|alpha|beta]
+//   5. A room in use on a seed still in the list keeps its ground, blocks, people, stores, learners and felled trees when natural
+//      seeds come into the list, also one from before a room's seed was saved.
+//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-natural.test.cjs [land|saved|ruin|alpha|beta]
 'use strict'
 const assert = require('node:assert/strict')
 const homes = require('./fixtures/homes.cjs'), only = process.argv[2], notes = []
@@ -14,7 +16,7 @@ const given = {gather: true, coast: true, outposts: true, grows: true, grades: t
   p.towns.raid = {size: 2, first: 36000, for: 200}
   for (const d of p.towns.deposits) if (d.resource === 'stone') d.each = 5000 // the footings of a whole town take more of it
 }}
-const stage = homes({...given, natural: true}), {towns, check, open, out, COAST} = stage
+const stage = homes({...given, natural: true}), {towns, check, open, out, COAST, NATURAL} = stage
 const load = name => require(out + '/check/' + name + '.js')
 const c = load('country'), {landChunk, townsOf} = load('survey'), {isStreet} = load('streets')
 const own = towns.order.filter(name => name !== 'ring' && name !== 'hall')
@@ -22,18 +24,22 @@ check(towns)
 
 function land() {
   const bad = (more, why) => assert.throws(() => require(homes({...given, natural: true, ...more}).out + '/check/survey.js'), why)
-  for (const natural of [{seeds: []}, {seeds: [5]}, {}]) bad({change: p => { given.change(p); p.towns.natural = natural }}, /natural seeds must/)
-  bad({change: p => { p.formerSeeds = [COAST[0]]; p.terrain.profile.seeds = [COAST[1]] }}, /natural must leave the formerSeeds/)
+  for (const natural of [{seeds: []}, {seeds: [5]}, {}]) bad({change: p => { given.change(p); p.towns.natural = natural }}, /natural seeds must be some/)
+  // A number a room may be on already is never a natural one, and a natural one is nothing else.
+  bad({change: p => { p.towns.natural.seeds.push(COAST[0]) }}, /natural seeds must be new ones/)
+  bad({change: p => { p.towns.natural.seeds.pop() }}, /are for towns natural/)
+  bad({change: p => { delete p.towns.natural }}, /are for towns natural/)
+  bad({change: p => { p.formerSeeds = [NATURAL[0]]; p.terrain.profile.seeds = COAST }}, /natural must leave the formerSeeds/)
   bad({grades: false, fences: false}, /natural takes grades/)
   // Whatever else there is stays as it was.
   const before = homes(given), was = require(before.out + '/check/survey.js')
-  for (const t of was.townsOf(7)) for (const [i, j] of [[0, 0], [1, 1]]) {
-    const at = [t.site.x, t.site.z].map((v, k) => Math.floor(v / 16) + [i, j][k]); assert.deepEqual(landChunk('alpha', 7, ...at), was.landChunk('alpha', 7, ...at))
+  for (const seed of [7, COAST[0]]) for (const t of was.townsOf(seed)) for (const [i, j] of [[0, 0], [1, 1]]) {
+    const at = [t.site.x, t.site.z].map((v, k) => Math.floor(v / 16) + [i, j][k]); assert.deepEqual(landChunk('alpha', seed, ...at), was.landChunk('alpha', seed, ...at))
   }
   const {rooted, under, ground} = require('./fixtures/roots.cjs')(stage)
-  for (const seed of COAST) {
+  for (const seed of NATURAL) {
     const raw = townsOf(seed), height = ground(seed)
-    assert.deepEqual(raw.map(t => [t.name, t.natural]), was.townsOf(seed).map(t => [t.name, {x: t.site.x, z: t.site.z, size: t.site.size}]), 'where it would be')
+    assert.deepEqual(raw.map(t => [t.name, t.natural]), raw.map(t => [t.name, {x: t.site.x, z: t.site.z, size: t.site.size}]), 'the square it would have')
     const all = raw.map(t => c.settle('alpha', seed, t, []))
     for (const [i, here] of all.entries()) {
       const {x, z, size} = here.natural, hall = c.hallFor('alpha', seed, raw[i]), at = []
@@ -70,5 +76,32 @@ function ruin() {
   w.until('somebody who builds', 150, () => w.people(name, 'worker').length > 0, w.books)
   w.until('some of it stands again', 300, () => hall().missing < all, w.books); notes.push('a hall in ruins is begun on by ' + Number(w.clock / 1_000_000n) + ' s')
 }
-for (const [name, run] of [['land', land], ['ruin', ruin], ['alpha', () => play('alpha')], ['beta', () => play('beta')]]) if (!only || only === name) run()
+/** A room in use on a seed that is still in the list, when the game puts natural ones before it: it keeps its levelled ground and all it has. */
+function saved() {
+  const before = homes(given)
+  for (const room of ['alpha', 'beta']) {
+    const w = before.open(room), {db} = w, had = () => w.sites.map(s => w.town(s.name))
+    assert.ok(COAST.includes(w.seed))
+    w.until('some of everything', 1500, () => db.felling.count() && db.hiring.count() + db.training.count() && had().some(t => t?.next > towns.start.built) && w.sites.some(s => w.people(s.name, 'worker').length) && [...db.townStock.iter()].some(s => s.amount), w.books)
+    const rows = o => Object.fromEntries(['roomSeed', 'town', 'townSite', 'townWork', 'townPlan', 'townBlocks', 'townStock', 'felling', 'growth', 'training', 'hiring', 'folk', 'burden', 'lot'].map(t => [t, new Map([...o.db[t].iter()].map(r => [r.key ?? r.roomId, {...r}]))]))
+    const kept = rows(w)
+    // The second room was saved when only its place in the list was.
+    if (room === 'beta') db.roomSeed.roomId.delete(room)
+    const next = open(room, {from: w})
+    next.seed = w.seed; next.sites = next.survey.townsOf(w.seed); next.natural = false
+    const laid = () => { let n = 0; for (const [key, b] of kept.townBlocks) { const now = next.db.townBlocks.key.find(key); assert.ok(now, key + ' is still there'); for (let i = 0; i < b.state.length; i++) { if (b.state[i] !== '0') n++; assert.ok(b.state[i] === '0' || now.state[i] !== '0', 'a block of ' + key) } } return n }
+    next.run(1)
+    assert.equal(next.db.roomSeed.roomId.find(room).seed, w.seed, 'on the seed it had')
+    const now = rows(next)
+    for (const t of ['townSite', 'townPlan']) assert.deepEqual(now[t], kept[t], t)
+    for (const t of ['town', 'townWork', 'felling', 'training', 'hiring', 'folk', 'lot']) for (const key of kept[t].keys()) assert.ok(now[t].has(key) || t === 'training' || t === 'hiring', t + ' ' + key)
+    for (const [key, t] of kept.town) { assert.equal(now.town.get(key).plan, t.plan); assert.ok(now.town.get(key).next >= t.next, 'not founded again') }
+    for (const [key, f] of kept.felling) assert.ok(now.felling.get(key).left <= f.left, 'a tree chopped is chopped')
+    const n = laid(), next0 = had().map(t => t.next); next.until('more is built', 1500, () => next.sites.some((s, i) => next.town(s.name).next > next0[i]), next.books); laid()
+    notes.push(room + ' on seed ' + w.seed + ' keeps its ' + n + ' blocks, ' + kept.folk.size + ' people and ' + kept.felling.size + ' felled trees')
+    // Only whoever hosts it anew gets the new land.
+    for (const e of [...next.db.explorer.iter()]) next.db.explorer.identity.delete(e.identity); next.api.joinRoom(next.host, {roomId: room, intent: 'host'}); assert.ok(NATURAL.includes(next.db.roomSeed.roomId.find(room).seed))
+  }
+}
+for (const [name, run] of [['land', land], ['saved', saved], ['ruin', ruin], ['alpha', () => play('alpha')], ['beta', () => play('beta')]]) if (!only || only === name) run()
 console.log('PASS towns natural: ' + notes.join('; '))

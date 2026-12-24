@@ -2642,7 +2642,7 @@ grades: {footing: 700, stair: 703, deep: 3, steps: 4}
 A town within its walls is on ground levelled for it. `natural` names seeds on which nothing is:
 
 ```js
-natural: {seeds: [77]}
+natural: {seeds: [2147483725]} // 2^31 + 77
 ```
 
 - **No square, no walls, no plan.** The hall is a building out there like any other. It stands as near the middle of what would be the
@@ -2651,7 +2651,10 @@ natural: {seeds: [77]}
   Its `start` stands on the first day, roads too, and what doesn't fit anywhere is passed over.
 - **It leaves a way on.** Neither a building nor the way to it may shut the last road in, as long as there is anywhere for one to go (`leads`, `streets.ts`).
 - **Its wall** is still to come: such a town is open on all sides, so no game should list a seed yet.
-- **Only new rooms.** A seed of `formerSeeds` can't be listed, and rooms on any other seed are as they were.
+- **Only new rooms.** A saved room keeps the number of its seed, so natural seeds have numbers of their own, from 2^31 up (`NATURAL`, `pack.ts`).
+  The pack is refused if one is lower or in `formerSeeds`, or if any other seed is as high. Whatever the list says later, a room on a lower number
+  stays on levelled ground with all it has, and one on a natural number stays natural. To bring natural land to a running game add new seeds
+  before the old ones and leave the old ones in the list. A new host gets the new land, a room in use doesn't.
 
 `grades.ts` has the rules, pure. `grades.test.cjs` tries them on made-up land,
 `streets.test.cjs` does so with roads, paths and fences. `uneven.test.cjs` grows outposts and halls on hilly worlds, held to one set of rules

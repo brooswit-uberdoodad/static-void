@@ -8,7 +8,7 @@
 // berries lie round it, a smelter makes ore into metal, and it pays for its ground.
 // grades: what goes up out there meets uneven ground, with stairs and footing.
 // fences: along its roads and paths out there, none, or one or two high of four kinds; hall: how many buildings go up along roads from its own gates.
-// natural: the land of the coast worlds is left as it is, under the towns too.
+// natural: two more coast worlds come before the others, whose land is left as it is under the towns too.
 // stations: places to work at in the rooms, and jobs for militia and a guard at the hall.
 //
 // Returns the room to play in, and books(): called on every tick, it accounts
@@ -21,7 +21,7 @@ const os = require('node:os')
 const path = require('node:path')
 const ts = require('typescript')
 
-const COAST = [21, 4242]
+const COAST = [21, 4242], NATURAL = COAST.map(s => 2 ** 31 + s)
 /** The data: two homes to live in besides the hall, and wooden clubs for whoever holds the town. */
 function homely(pack, metal, gather, catalog) {
   const t = pack.towns
@@ -90,10 +90,11 @@ function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall
   let kinds
   const {towns, catalog} = require('./towns.cjs')(out, (pack, tiles) => {
     if (coast) {
-      pack.seeds = [...COAST, ...pack.seeds]
-      pack.terrain.profile = {name: 'coast-to-summit', version: 1, seeds: COAST, view: {default: 512, max: 768}}
+      const seeds = [...natural ? NATURAL : [], ...COAST]
+      pack.seeds = [...seeds, ...pack.seeds]
+      pack.terrain.profile = {name: 'coast-to-summit', version: 1, seeds, view: {default: 512, max: 768}}
     }
-    homely(pack, metal, gather, tiles); if (outposts) further(pack.towns); if (grows) pack.towns.outposts.grows = {order: ['house', 'farm', 'barracks', 'smelter'], most: 4, near: 34, gap: 2, after: 4, each: 0}; if (grades) pack.towns.grades = {footing: 700, stair: 703, deep: 3, steps: 4}; if (fences) fenced(pack.towns, tiles); if (hall) pack.towns.outposts.grows.hall = hall; if (natural) pack.towns.natural = {seeds: COAST}; if (stations) furnished(pack.towns, metal || gather); change?.(pack, tiles); kinds = pack.ridables?.kinds
+    homely(pack, metal, gather, tiles); if (outposts) further(pack.towns); if (grows) pack.towns.outposts.grows = {order: ['house', 'farm', 'barracks', 'smelter'], most: 4, near: 34, gap: 2, after: 4, each: 0}; if (grades) pack.towns.grades = {footing: 700, stair: 703, deep: 3, steps: 4}; if (fences) fenced(pack.towns, tiles); if (hall) pack.towns.outposts.grows.hall = hall; if (natural) pack.towns.natural = {seeds: [...NATURAL]}; if (stations) furnished(pack.towns, metal || gather); change?.(pack, tiles); kinds = pack.ridables?.kinds
   }, ruled)
   const names = ['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'manners', 'masonry', 'towns', 'ledger', 'jobs', 'outposts', 'seeking', 'grades', 'streets', 'country']
   const program = ts.createProgram(names.map(f => out + '/src/' + f + '.ts'),
@@ -120,7 +121,7 @@ function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall
     if (from) for (const [name, table] of Object.entries(from.db)) for (const row of table.iter()) db[name].insert(copied(row))
     else api.joinRoom(w.host, {roomId: room, intent: 'host'})
     w.seed = db.roomSeed.roomId.find(room)?.seed ?? m.survey.seedFor(room, 0)
-    w.sites = m.survey.townsOf(w.seed); w.natural = !!natural
+    w.sites = m.survey.townsOf(w.seed); w.natural = NATURAL.includes(w.seed)
     w.run = (seconds, look = () => {}) => {
       for (let i = 0; i < seconds * 20; i++) {
         w.clock += 50_000n; w.host.timestamp.microsSinceUnixEpoch = w.clock
@@ -245,5 +246,5 @@ function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall
     }
     return w
   }
-  return {towns, catalog, check, open, out, COAST}
+  return {towns, catalog, check, open, out, COAST, NATURAL}
 }
