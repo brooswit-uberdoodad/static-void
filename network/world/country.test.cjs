@@ -41,8 +41,8 @@ bad(grows({gap: 0}), /gap of 1..8/)
 bad(grows({each: undefined}), /each 0..50/)
 bad(grows({hall: 17}), /hall/)
 bad(t => { t.outposts.jobs['ember-worker'] = 0 }, /jobs of ember-worker must be 1..8/)
-bad(t => { t.outposts.jobs['ember-fighter'] = 1 }, /who is no worker, guard or militia/)
-bad(t => { t.outposts.jobs['ember-folk'] = 1 }, /who is no worker, guard or militia/)
+bad(t => { t.outposts.jobs['ember-fighter'] = 1 }, /who is no worker, guard, militia, fence or custodian/)
+bad(t => { t.outposts.jobs['ember-folk'] = 1 }, /who is no worker, guard, militia, fence or custodian/)
 
 // ---- The numbers of its works, and its way as it is kept ----
 for (let n = 0; n < 8; n++) { assert.equal(outpostAt(hallAt(n)), n); assert.equal(outpostAt(roadAt(n)), n) }
