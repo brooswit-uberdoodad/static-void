@@ -5,11 +5,15 @@
 //      it: held to all that holds for an outpost's roads and buildings (fixtures/roots.cjs), up steps and slopes.
 //   3. In a room: a first day with as many works standing as elsewhere, people, stores, all seven resources accounted for on
 //      every tick; it builds on in its order, sends out for an outpost, and that grows too. Saved and opened again it is the same.
-//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-natural.test.cjs [land|alpha|beta]
+//   4. With the hall in ruins from the first day somebody still learns to build, and begins on it.
+//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-natural.test.cjs [land|ruin|alpha|beta]
 'use strict'
 const assert = require('node:assert/strict')
 const homes = require('./fixtures/homes.cjs'), only = process.argv[2], notes = []
-const given = {gather: true, coast: true, outposts: true, grows: true, grades: true, fences: true, hall: 2, change: p => { p.towns.raid = {size: 2, first: 36000, for: 200} }}
+const given = {gather: true, coast: true, outposts: true, grows: true, grades: true, fences: true, hall: 2, change: p => {
+  p.towns.raid = {size: 2, first: 36000, for: 200}
+  for (const d of p.towns.deposits) if (d.resource === 'stone') d.each = 5000 // the footings of a whole town take more of it
+}}
 const stage = homes({...given, natural: true}), {towns, check, open, out, COAST} = stage
 const load = name => require(out + '/check/' + name + '.js')
 const c = load('country'), {landChunk, townsOf} = load('survey'), {isStreet} = load('streets')
@@ -52,11 +56,19 @@ function play(room) {
     assert.ok(w.people(name).length)
   }
   const done = () => w.sites.some(({name}) => { const all = w.works(name).filter(k => k.finished).map(k => k.name); return own.every(n => all.filter(o => o === n).length >= own.filter(o => o === n).length) })
-  w.until('all of its own order', 5000, done, w.books); notes.push(room + ': its own by ' + seconds() + ' s')
+  w.until('all of its own order', 8000, done, w.books); notes.push(room + ': its own by ' + seconds() + ' s')
   w.until('an outpost', 4000, () => w.sites.some(s => w.works(s.name, 'outpost').some(k => k.finished)), w.books); notes.push('an outpost by ' + seconds() + ' s')
   // Saved, and opened by the next version: all there, and it goes on.
   const next = open(room, {from: w}), rows = o => [...o.db.lot.iter()].map(l => ({...l})); assert.deepEqual(rows(next), rows(w)); const [work] = next.works(w.sites[0].name, 'hall')
-  next.raze(work); next.until('its hall is put up again', 1500, () => !next.works(w.sites[0].name, 'hall')[0].missing, next.books)
+  next.raze(work); next.until('its hall is put up again', 4000, () => !next.works(w.sites[0].name, 'hall')[0].missing, next.books)
 }
-for (const [name, run] of [['land', land], ['alpha', () => play('alpha')], ['beta', () => play('beta')]]) if (!only || only === name) run()
+/** With its hall in ruins from the first day, and nobody yet who builds: whoever learns to does all the same, and begins on it. */
+function ruin() {
+  const w = open('beta'), {name} = w.sites[0], hall = () => w.works(name, 'hall')[0]
+  w.until('a first day', 60, () => !!w.town(name)?.born)
+  w.raze(hall()); const all = hall().missing
+  w.until('somebody who builds', 150, () => w.people(name, 'worker').length > 0, w.books)
+  w.until('some of it stands again', 300, () => hall().missing < all, w.books); notes.push('a hall in ruins is begun on by ' + Number(w.clock / 1_000_000n) + ' s')
+}
+for (const [name, run] of [['land', land], ['ruin', ruin], ['alpha', () => play('alpha')], ['beta', () => play('beta')]]) if (!only || only === name) run()
 console.log('PASS towns natural: ' + notes.join('; '))

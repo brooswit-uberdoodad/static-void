@@ -1563,7 +1563,7 @@ export function townsfolk(h: Hooks) {
       const i = t.folk.findIndex(f => f.key === r.key), f = i < 0 ? undefined : ctx.db.folk.key.find(r.key);
       const unit = unitOf(town, r.unit), w = works.find(w => w.key === r.work), before = f && unitOf(town, f.unit);
       if (!f || !unit || !w || before?.role !== 'folk') { ctx.db.hiring.key.delete(r.key); if (f) release(ctx, f); continue; }
-      if (!r.until || now < r.until || !offers(w, unit) || (w.index && !canLearn(unit, w))) continue;
+      if (!r.until || now < r.until || !offers(w, unit) || (!isHall(w) && !canLearn(unit, w))) continue;
       const n = ctx.db.npc.key.find(r.key)!, b = ctx.db.npcBody.key.find(r.key)!, whole = (u: TownUnit) => asLearnt(ctx, town, u.creature)!.health ?? 1;
       ctx.db.hiring.key.delete(r.key);
       // As hurt as they were, and no more.
