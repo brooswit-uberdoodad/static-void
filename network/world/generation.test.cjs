@@ -124,6 +124,8 @@ assert.throws(bad(p => { p.seeds = [] }), /seeds/)
 assert.throws(bad(p => { p.structures.push({...p.structures[0]}) }), /unique/)
 assert.throws(bad(p => { p.structures[0].children = [{structure: 'nowhere', x: 0, z: 0}] }), /missing child/)
 assert.throws(bad(p => { p.structures.find(s => s.object !== undefined).object = 987654 }), /unknown object/)
+assert.throws(bad(p => { p.structures.find(s => s.object !== undefined).groundOnly = 'reserve' }), /groundOnly cannot contain geometry/)
+assert.throws(bad(p => { p.structures.push({id:987654,name:'unlevelled-clearance',root:false,radius:1,groundOnly:'cell'}) }), /groundOnly raw\/cell must flatten/)
 const built = world.structures.find(s => s.build)
 if (built) {
   const lay = (floor, change = () => {}) => bad(p => { p.tilesets[built.build.tileset].floor = floor; change(p) })

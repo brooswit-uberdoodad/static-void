@@ -954,10 +954,11 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   server's reach (its radius and half a body, `FieldShape.cs`). On a stair or a hillside only the floors
   the server reaches from its height are marked: a strip those less than 1.2 over or under it, the others
   as far as their radius goes up and down as well. The inside of a ring fills in until it goes off, once
-  an answer to a use of this player's has told the server's time. Both are there in any game that installs
+  an answer to a use of this player's has told the server's time. `StaticVoidTies` draws each tie as a plain
+  straight band between the two it holds. All are there in any game that installs
   its items, one without quick slots too, for what NPCs use. A game's items JSON may give each kind a look of its own, else it is in the item's `color`
   (`"fields": [{"kind": "spot", "color": "#ff6a3c", "edge": 0.12, "line": 0.9, "fill": 0.12}]`; the kinds are
-  `spot`, `line`, `aura` and `zone`). It draws over whatever a game shows for a zone's own shot, and makes no sound. The quick bar lists this player's own conditions
+  `spot`, `line`, `aura` and `zone`, and `tether` for a tie, whose `edge` is how wide it is and `line` how solid). `StaticVoidFields` draws over whatever a game shows for a zone's own shot. None of it makes a sound. The quick bar lists this player's own conditions
   over itself, bad ones first, each with its time left; a game's items JSON names them
   (`"conditions": [{"id": "slowed", "name": "Slowed", "text": "walks at half speed", "bad": true}]`, `Conditions.cs`).
   `NODE_PATH="$STATIC_VOID_SDK_ROOT"
@@ -1019,7 +1020,7 @@ A potion, scroll, throwable or device goes in one of four quick slots and is use
 time; an artifact is worn and acts by itself on an event. Both are data: the game's world pack
 lists them in `usables` (`usables.ts` has the words and refuses one it can't do, `missing(entry)`
 says which those are). An entry is one form, how it reaches somebody (`self`, `touch`, `cone`, `bolt`, `lob`,
-`lance`, `volley`, `chain`, `seeker`, `returning`, `nova`, `trap`, `coat`, `fan`, `spot`, `line`, `aura`), and a list of parts, what it then does (`harm`, `mend`, `push`, `pull`, `lift`,
+`lance`, `volley`, `chain`, `seeker`, `returning`, `nova`, `trap`, `coat`, `fan`, `spot`, `line`, `aura`, `tether`), and a list of parts, what it then does (`harm`, `mend`, `push`, `pull`, `lift`,
 `burst`, `has`, `cleanse`, `strip`, `steal`, `hand`, `spread`, `revive`, `other`, `user`, `after`, `fell`, `veil`,
 `zone`, `halo`, `reveal`, `breach`, `when`, `blink`, `scatter`, `swap`, `fetch`, `anchor`, `leap`, `hook`), one interpreter for all of them (`effects.ts`):
 
@@ -1120,6 +1121,11 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   so many seconds later wherever that is, once: what is for a body to the one it is on, unless they fell or left meanwhile, and then what goes off round it. A `hook` pulls the user off their feet to where the shot stops, or turns, not while `rooted` or `grounded`.
   Sent back (`mirrored`), any of them flies on straight, and a guard ends it.
 * **A `volley`** is `count` bolts 0.2 seconds apart for one charge, all the way its user looked, from wherever they are by then (`barrage`). Whoever is down, thrown, asleep or gone sends no more.
+* **A `tether`** ties its user to one other for `seconds`: whoever is nearest to where they aim, within 30 degrees and `reach`, in their sight
+  (`ties` in `uses.ts`). It does its part to the one tied every `every` seconds, 1 if it says nothing (`tugs`): harm from it is steady, and a condition it gives holds
+  until the next turn. A `when` with `far` in it sees to whoever is at the end of it. It breaks more than 4 cells past `reach`, out of sight, as either falls or leaves, or by another
+  of the same item; walls, wards and the friends' rule are as for any other form. With nobody there the charge is spent all the same. It is a row of `field`, so a republish keeps it.
+  Only a tie gives the condition `linked`, and it is over at once with that tie (`looses`): whoever ties them takes half of each hit on its bearer, and the odd one; never of steady harm, nor of a hit by a friend of theirs, and it goes no further than that one.
 * **Conditions of a fight.** `bleeding` costs 1 for every 8 cells its bearer walks, never for being thrown; `exposed`: no ward or shell
   takes anything for them; `dulled`: their next hit does no harm; `clumsy`: half as long again to wind up and recover, whatever they
   do; `cowed`: they can't hurt whoever did it to them; `charged`: a hit on them does 1 to the nearest of their side within 3 cells;
@@ -1153,12 +1159,12 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   request, "" when it was taken), `uses_in_my_room` (who uses which kind, with which motion, its cast and
   recovery, `broken` when it was; an artifact that went off has a row of its own with the phase `trigger`),
   `conditions_in_my_room`, `traps_in_my_room`, `fields_in_my_room` (rings, lines and auras, and the zones that lie where something stopped, each with
-  how far it reaches; an aura is wherever `who` is). Which very item it was and in which slot only its own player is told.
+  how far it reaches; an aura is wherever `who` is), `ties_in_my_room` (each tie between two that are both seen: `who`, `other`, the item and until when). Which very item it was and in which slot only its own player is told.
   The adapter subscribes to each by itself and only for a client that asks (`onCharges` and so on), so
   a server without them costs a client nothing.
 * **In Unity** `StaticVoidRoomSession.SendUse(sequence, slot, itemId, aim)` asks, with the slot and item of
   `StaticVoidQuickBar.Pressed`, and `ChargesChanged`, `UseAnswered`, `UsesChanged`, `ConditionsChanged`,
-  `TrapsChanged` and `FieldsChanged` are those views. The quick bar, `StaticVoidTraps`, `StaticVoidFields`, `StaticVoidUseSounds` and the characters listen by themselves; a game only sends.
+  `TrapsChanged`, `FieldsChanged` and `TiesChanged` are those views. The quick bar, `StaticVoidTraps`, `StaticVoidFields`, `StaticVoidTies`, `StaticVoidUseSounds` and the characters listen by themselves; a game only sends.
 
 `node usables.test.cjs` plays it with two players and an NPC: every refusal, the swap during a cast,
 leaving and coming back, dropping and picking up, a republish, traps, zones, halos, veils, shots that turn, what is worn, and getting up once.
@@ -3593,3 +3599,5 @@ C# sample. The sequence now originates in the view, not the test driver.
 This is not attached to a controller, 3D solver or live game. An isolated
 SDK run is still needed to verify commit/notification ordering, coalescing
 and reconnect with the real server.
+
+Retiring a former seeded structure without moving nearby terrain is supported by a placement with `groundOnly`: `raw` preserves a raw-height flattened footprint, `cell` preserves a whole-cell floor footprint, and `reserve` maintains only its place in seeded spacing. These rows never have objects, WFC buildings, towers or NPC spawn points; their children must also be ground-only. Existing chunk payloads are regenerated on the next survey reconciliation when the retirement rules change, and far-land keys already include the world pack.
