@@ -29,6 +29,15 @@ export type Form = {
   // long there, across the way they look, for `seconds`: whoever comes onto it, once, and
   // again only after having left it. aura: goes with the user for `seconds`, everybody within
   // `radius` every `every` seconds, until the user falls or leaves.
+  // volley: `count` bolts one after another, all the way they aimed, from wherever the user is by then.
+  // chain: from the first it meets to the nearest other within `jump` cells that it can see, and on, `count`
+  // of them in all and nobody twice. seeker: goes after the nearest it can see, however that one runs; with
+  // seeks, the one nearest to the way they aimed, turning that many degrees a second at most.
+  // returning: out to its range or a wall, and back to the user. Each way it reaches 1 + `through` bodies and
+  // goes past the others. curve: how wide it swings out, for whoever draws it; it changes nothing it does.
+  // A lob that bounces does so off walls and floors, so many times, and does what it does where it lands at
+  // each of them (once: to nobody twice). One that sticks stays on what it hits, body or wall, for so many
+  // seconds, and then does what it does where it is.
   // who: foes, as a shot of theirs lands. friends, whoever may be helped: allies,
   // the user, and any player there is no quarrel with (character.ts maySupport).
   kind:string, who?:Who,
@@ -39,6 +48,7 @@ export type Form = {
   arm?:number, seconds?:number, reach?:number, keeps?:boolean,
   arc?:number, hits?:number,
   count?:number, once?:boolean, delay?:number, length?:number, every?:number,
+  jump?:number, seeks?:number, bounces?:number, sticks?:number, curve?:number,
 };
 // What can be asked of somebody: down (knocked down), airborne, hurt (at half health
 // or less), whole, alone (no friend within 6 cells), aided or ailing (under any good or
@@ -68,7 +78,8 @@ export type Part = {
   // user change places. fetch: they are beside the user. anchor: where they are as this begins
   // holds them: back there once `seconds` are over, or as soon as it is done to them again.
   // leap: off their feet, `up` and `out` cells a second the way of a blink, or backwards for
-  // less than 0 (places.ts has all of these). most: a burst does it to so many at most, the nearest of those it
+  // less than 0. hook: the user is hauled to where the shot stops, or turns to come back (places.ts
+  // has all of these). most: a burst does it to so many at most, the nearest of those it
   // would do something for.
   // Only an artifact does these four. absorb: the hit or the landing it answers does no harm
   // and throws nobody. linger: what would have it go down leaves it at 1 health, and
@@ -105,11 +116,14 @@ const wearing = ['amulet', 'ringLeft', 'ringRight', 'belt', 'hands'];
 export const wornOrder = (slot:string) => { const i = wearing.indexOf(slot); return i < 0 ? wearing.length : i; };
 
 // ---- What the engine can do ----
-const forms = new Set(['self', 'bolt', 'lob', 'lance', 'nova', 'trap', 'touch', 'cone', 'coat', 'fan', 'spot', 'line', 'aura']);
+const forms = new Set(['self', 'bolt', 'lob', 'lance', 'nova', 'trap', 'touch', 'cone', 'coat', 'fan', 'spot', 'line', 'aura', 'volley', 'chain', 'seeker', 'returning']);
 const parts = new Set(['harm', 'mend', 'push', 'burst', 'has', 'cleanse', 'strip', 'revive', 'other', 'veil', 'zone', 'halo', 'reveal', 'breach', 'when',
-  'user', 'after', 'fell', 'steal', 'hand', 'spread', 'pull', 'lift', 'absorb', 'linger', 'refund', 'recharge', 'blink', 'scatter', 'swap', 'anchor', 'leap', 'fetch']);
+  'user', 'after', 'fell', 'steal', 'hand', 'spread', 'pull', 'lift', 'absorb', 'linger', 'refund', 'recharge', 'blink', 'scatter', 'swap', 'anchor', 'leap', 'fetch', 'hook']);
 // Those that do what they do over and over, or in many places at once: nothing of theirs lies down.
-const over = new Set(['fan', 'line', 'aura']);
+const over = new Set(['fan', 'line', 'aura', 'volley', 'chain']);
+const shots = new Set(['bolt', 'lob', 'lance', 'fan', 'volley', 'chain', 'seeker', 'returning']);
+// Those that stop somewhere, and only there.
+const hauls = new Set(['bolt', 'lob', 'lance', 'seeker', 'returning']);
 const lying = new Set(['zone', 'halo', 'reveal', 'breach']);
 const inner = new Set(['burst', 'other', 'zone', 'when', 'user', 'after', 'fell']);
 // What takes from somebody or moves them: never for friends.
@@ -129,7 +143,7 @@ const lonely = new Set(['low', 'afflicted', 'drank', 'usedScroll', 'landing']), 
 const fields = {
   usable:['id', 'kind', 'charges', 'every', 'cast', 'recover', 'motion', 'form', 'does', 'look', 'ai', 'price'],
   artifact:['id', 'kind', 'slots', 'on', 'cause', 'cooldown', 'shares', 'does', 'while', 'if', 'price'],
-  form:['kind', 'who', 'speed', 'range', 'gravity', 'through', 'radius', 'arm', 'seconds', 'reach', 'keeps', 'arc', 'hits', 'count', 'once', 'delay', 'length', 'every'],
+  form:['kind', 'who', 'speed', 'range', 'gravity', 'through', 'radius', 'arm', 'seconds', 'reach', 'keeps', 'arc', 'hits', 'count', 'once', 'delay', 'length', 'every', 'jump', 'seeks', 'bounces', 'sticks', 'curve'],
   part:['do', 'n', 'radius', 'who', 'is', 'seconds', 'down', 'then', 'every', 'takes', 'if', 'ends', 'look', 'most', 'what', 'charges', 'by', 'up', 'out'],
 };
 
@@ -201,7 +215,7 @@ function checkParts(fail:(why:string)=>never, list:unknown, at:Place) {
       fail('a halo needs radius 0.5 to 6, seconds 1 to 60 and takes 1 to 6');
     if (p.do === 'reveal' && !(least(p.radius, 0.5, 16) && least(p.seconds, 1, 60))) fail('a reveal needs radius 0.5 to 16 and seconds 1 to 60');
     if (p.do === 'breach' && !(whole(p.n, 1, 6) && least(p.radius, 0.5, 2))) fail('a breach needs n 1 to 6 and radius 0.5 to 2');
-    if (lying.has(p.do) && round) fail(p.do + ' can\'t be inside a burst or a zone, nor in a fan, a line or an aura');
+    if (lying.has(p.do) && round) fail(p.do + ' can\'t be inside a burst or a zone, nor in a fan, a volley, a chain, a line or an aura');
     if (p.who !== undefined && !naming.has(p.do)) fail('who goes with ' + [...naming].join(', ') + ', not with ' + p.do);
     if (p.who !== undefined && !(whos.includes(p.who) || p.who === 'others' && p.do === 'burst')) fail(p.do + '.who must be one of ' + whos.join(', ') + ', or others for a burst');
     if (p.most !== undefined && !(p.do === 'burst' && whole(p.most, 1, 8))) fail('most goes with burst, a whole number 1 to 8');
@@ -311,7 +325,15 @@ export function checkUsables(list:unknown, armour:readonly string[]):Map<string,
       if (f.kind === 'cone' && !(least(f.reach, 1, 10) && least(f.arc, 10, 180))) fail('a cone needs reach 1 to 10 and arc 10 to 180');
       if (f.kind === 'coat' && !(whole(f.hits, 1, 8) && f.who === 'foes')) fail('a coat needs hits 1 to 8 and is for foes');
       if (f.kind === 'fan' && !(whole(f.count, 2, 9) && least(f.arc, 10, 120) && f.who === 'foes')) fail('a fan needs count 2 to 9 and arc 10 to 120, and is for foes');
-      if (f.once !== undefined && (f.kind !== 'fan' || typeof f.once !== 'boolean')) fail('once is for a fan');
+      if (f.once !== undefined && (f.kind !== 'fan' && !f.bounces || typeof f.once !== 'boolean')) fail('once is for a fan or a lob that bounces');
+      if (f.kind === 'volley' && !whole(f.count, 2, 9)) fail('a volley needs count 2 to 9');
+      if (f.kind === 'chain' && !(whole(f.count, 2, 8) && least(f.jump, 1, 12))) fail('a chain needs count 2 to 8 and jump 1 to 12');
+      if ((f.kind === 'chain' || f.kind === 'seeker') && f.through || (f.kind === 'chain' || f.kind === 'seeker' || f.kind === 'returning') && f.gravity) fail('a ' + f.kind + ' has no gravity' + (f.kind === 'returning' ? '' : ' and goes through nobody'));
+      if (f.jump !== undefined && f.kind !== 'chain') fail('jump is for a chain');
+      if (f.seeks !== undefined && !(f.kind === 'seeker' && least(f.seeks, 10, 720))) fail('seeks is for a seeker, 10 to 720 degrees a second');
+      if (f.curve !== undefined && !(f.kind === 'returning' && least(f.curve, 0, 90))) fail('curve is for a returning, 0 to 90 degrees');
+      if (f.bounces !== undefined && !(f.kind === 'lob' && whole(f.bounces, 1, 6))) fail('bounces is for a lob, a whole number 1 to 6');
+      if (f.sticks !== undefined && !(f.kind === 'lob' && least(f.sticks, 0.5, 5) && !f.bounces && !f.through)) fail('sticks is for a lob that neither bounces nor goes through anybody, 0.5 to 5 seconds');
       if ((f.kind === 'spot' || f.kind === 'line') && (!least(f.range, 1, 32) || f.who !== 'foes' && f.who !== 'friends')) fail('a ' + f.kind + ' needs range 1 to 32 and is for foes or for friends');
       if (f.kind === 'spot' && !(least(f.radius, 0.5, 6) && least(f.delay, 0.2, 5))) fail('a spot needs radius 0.5 to 6 and delay 0.2 to 5');
       if (f.kind === 'line' && !(least(f.length, 1, 12) && least(f.seconds, 1, 60))) fail('a line needs length 1 to 12 and seconds 1 to 60');
@@ -322,10 +344,15 @@ export function checkUsables(list:unknown, armour:readonly string[]):Map<string,
     }
     checkParts(fail, e.does, {artifact:isArtifact(e), falling:isArtifact(e) && e.on === 'falling', on:isArtifact(e) ? e.on : undefined, who:roundOf(e),
       mine:isArtifact(e) || e.form.kind === 'self', depth:1, round:!isArtifact(e) && over.has(e.form.kind)});
-    if (!isArtifact(e) && (e.form.kind === 'fan' || e.form.kind === 'line') && everyPart(e.does).some(p => p.do === 'user')) fail('a ' + e.form.kind + ' does nothing to its user');
-    if (!isArtifact(e) && e.form.once && everyPart(e.does).some(p => p.most !== undefined)) fail('a fan with once goes without most');
+    if (!isArtifact(e) && (e.form.kind === 'fan' || e.form.kind === 'volley' || e.form.kind === 'line') && everyPart(e.does).some(p => p.do === 'user')) fail('a ' + e.form.kind + ' does nothing to its user');
+    if (!isArtifact(e) && e.form.once && everyPart(e.does).some(p => p.most !== undefined)) fail('a ' + e.form.kind + ' with once goes without most');
     if (!isArtifact(e) && e.form.once && everyPart(e.does).some(p => (p.do === 'after' || p.do === 'fell') && everyPart(p.then ?? []).some(q => q.do === 'burst' || q.do === 'spread')))
-      fail('a fan with once reaches nobody twice, so no burst or spread can wait inside its after or fell');
+      fail('a ' + e.form.kind + ' with once reaches nobody twice, so no burst or spread can wait inside its after or fell');
+    // Whom it goes on to is whom it reached, and nobody is reached twice.
+    if (!isArtifact(e) && e.form.kind === 'chain' && everyPart(e.does).some(p => p.do === 'burst' || p.do === 'spread')) fail('a chain has no burst or spread: it goes from one to the next by itself');
+    const hooks = everyPart(e.does!).filter(p => p.do === 'hook').length;
+    if (hooks && (isArtifact(e) || !hauls.has(e.form.kind) || e.form.bounces || hooks > 1 || !e.does.some(p => p.do === 'hook')))
+      fail('one hook goes with a shot that stops once: right inside does, of a ' + [...hauls].join(', ') + ', without bounces');
     if (isArtifact(e) && e.on === 'falling' && e.does!.filter(p => p.do === 'revive' || p.do === 'linger').length !== 1) fail('on falling needs one revive or one linger');
     if (everyPart(e.does!).filter(p => p.do === 'zone').length > 1) fail('leaves one zone at most');
     if (everyPart(e.does!).filter(p => p.do === 'user').length > 1) fail('names the user once at most');
@@ -336,7 +363,7 @@ export function checkUsables(list:unknown, armour:readonly string[]):Map<string,
 /** Whether it takes its user the way they look. */
 export const heads = ({form, does}:Usable) => everyPart(form.kind === 'self' ? does : everyPart(does).flatMap(p => p.do === 'user' ? p.then! : []))
   .some(p => p.do === 'blink' || p.do === 'leap' && !!p.out);
-export const flies = (f:Form) => f.kind === 'bolt' || f.kind === 'lob' || f.kind === 'lance' || f.kind === 'fan';
+export const flies = (f:Form) => shots.has(f.kind);
 /** Whether it is put on the floor where its user aims. */
 export const aground = (f:Form) => f.kind === 'spot' || f.kind === 'line';
 /** Whether it goes the way its user looks. */

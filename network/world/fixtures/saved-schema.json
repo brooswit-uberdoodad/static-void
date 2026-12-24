@@ -1253,5 +1253,35 @@
    "ax i32()",
    "az i32()"
   ]
+ },
+ "course": {
+  "options": "{name:\"course\",public:false}",
+  "columns": [
+   "id u64().primaryKey()",
+   "kind string()",
+   "turns u32()",
+   "on string()",
+   "x f64()",
+   "y f64()",
+   "z f64()",
+   "met string()",
+   "until u64()"
+  ]
+ },
+ "barrage": {
+  "options": "{name:\"barrage\",public:false}",
+  "columns": [
+   "id u64().primaryKey().autoInc()",
+   "roomId string()",
+   "key string()",
+   "def string()",
+   "item u64()",
+   "slot string()",
+   "ax i32()",
+   "ay i32()",
+   "az i32()",
+   "left u32()",
+   "at u64()"
+  ]
  }
 }

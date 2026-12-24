@@ -1019,9 +1019,9 @@ A potion, scroll, throwable or device goes in one of four quick slots and is use
 time; an artifact is worn and acts by itself on an event. Both are data: the game's world pack
 lists them in `usables` (`usables.ts` has the words and refuses one it can't do, `missing(entry)`
 says which those are). An entry is one form, how it reaches somebody (`self`, `touch`, `cone`, `bolt`, `lob`,
-`lance`, `nova`, `trap`, `coat`, `fan`, `spot`, `line`, `aura`), and a list of parts, what it then does (`harm`, `mend`, `push`, `pull`, `lift`,
+`lance`, `volley`, `chain`, `seeker`, `returning`, `nova`, `trap`, `coat`, `fan`, `spot`, `line`, `aura`), and a list of parts, what it then does (`harm`, `mend`, `push`, `pull`, `lift`,
 `burst`, `has`, `cleanse`, `strip`, `steal`, `hand`, `spread`, `revive`, `other`, `user`, `after`, `fell`, `veil`,
-`zone`, `halo`, `reveal`, `breach`, `when`, `blink`, `scatter`, `swap`, `fetch`, `anchor`, `leap`), one interpreter for all of them (`effects.ts`):
+`zone`, `halo`, `reveal`, `breach`, `when`, `blink`, `scatter`, `swap`, `fetch`, `anchor`, `leap`, `hook`), one interpreter for all of them (`effects.ts`):
 
 ```json
 {"id": "healing_draught", "kind": "potion", "charges": 4, "every": 10, "cast": 0.8, "recover": 0.3,
@@ -1110,6 +1110,16 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   their own (`field`), so a republish keeps them; a new line or aura of one item takes the place of its user's old one, an aura ends as
   its user falls, and all of them go when their user leaves. NPCs keep off a foe's `spot`, `line` and `zone` as off its traps
   (`snares` in `uses.ts`): from as far off as they look ahead, on their own floor only (by its height in the world, up or down a hill too), not with a foe near, and through it where there is no short way round.
+* **Shots that turn.** Whoever draws a shot goes by its straight way, or its fall, so one that turns is a row of such shots, each a leg from where
+  the last one left off (`course`, `flights.ts`; `leg` in `index.ts`): no client needs to know. A `chain` goes from the first it meets to the
+  nearest other within `jump` that it can see, `count` of them in all and nobody twice. A `seeker` turns after the nearest it can see, or with
+  `seeks` that many degrees a second at most after the one nearest to its way. Both go only for a foe or somebody hostile, or for friends, never for whoever
+  else a shot may hit, a mount or somebody veiled. `returning` goes out to its `range` or a wall and home to wherever its user is by then: each way it does its part to
+  1 + `through` bodies and goes past the rest; with nobody to catch it, it is gone. A `lob` with `bounces` does its part where it lands and
+  goes on from there so many times, as long as its `range` lasts, unless it hit somebody; with `once` to nobody twice. One with `sticks` stays on what it hits, body or wall, and does its part
+  so many seconds later wherever that is. A `hook` pulls the user off their feet to where the shot stops, or turns, not while `rooted` or `grounded`.
+  Sent back (`mirrored`), any of them flies on straight, and a guard ends it.
+* **A `volley`** is `count` bolts 0.2 seconds apart for one charge, all the way its user looked, from wherever they are by then (`barrage`). Whoever is down, thrown, asleep or gone sends no more.
 * **Conditions of a fight.** `bleeding` costs 1 for every 8 cells its bearer walks, never for being thrown; `exposed`: no ward or shell
   takes anything for them; `dulled`: their next hit does no harm; `clumsy`: half as long again to wind up and recover, whatever they
   do; `cowed`: they can't hurt whoever did it to them; `charged`: a hit on them does 1 to the nearest of their side within 3 cells;
@@ -1151,7 +1161,7 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   `TrapsChanged` and `FieldsChanged` are those views. The quick bar, `StaticVoidTraps`, `StaticVoidFields`, `StaticVoidUseSounds` and the characters listen by themselves; a game only sends.
 
 `node usables.test.cjs` plays it with two players and an NPC: every refusal, the swap during a cast,
-leaving and coming back, dropping and picking up, a republish, traps, zones, halos, veils, what is worn, and getting up once.
+leaving and coming back, dropping and picking up, a republish, traps, zones, halos, veils, shots that turn, what is worn, and getting up once.
 `node towns-traps.test.cjs` lays traps on the ways of a town's folk, who go round them and build on.
 `node towns-cooldowns.test.cjs` takes a half used potion and an artifact at rest through a town: sold to the fence,
 bought back by somebody else, over a republish, fallen with an NPC and fetched by the custodian. Only time fills them.
