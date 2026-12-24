@@ -18,7 +18,7 @@ import {faded, owed, shifted, type Weight} from './repute';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, mayMend, canWalk, spot} from './character';
 import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, reachOf, wayTo, openNear, type Reach} from './camps';
-import {move, run, farthest, paced, PACE, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, validInput, validAct, SPRINT, refill, held, reseat, unheld, rideOf, floors, fitsAt, headroom, straight, clinging, heightOf, BODY, LIP, RADIUS, STEP_DOWN, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, FALL_SPEED, featherTicks, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun} from './walk';
+import {move, run, farthest, paced, DUCK, PACE, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, validInput, validAct, SPRINT, refill, held, reseat, unheld, rideOf, riding as rideAs, SKIDS, floors, fitsAt, headroom, straight, clinging, heightOf, BODY, LIP, RADIUS, STEP_DOWN, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, FALL_SPEED, featherTicks, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun} from './walk';
 import {skillsOf, UNSKILLED, type Skills} from './skills';
 import {CLEAR, type Other, Crowd, among, apart, landedOn, landing, open, other} from './bodies';
 import {gauge, type Course, type Leaper, type Reach as Leaps} from './leaps';
@@ -722,6 +722,10 @@ const wallride = table({name:'wallride', public:false}, {key:t.string().primaryK
 // How fast a character sprints and where to (walk.ts paced), from its last
 // sprinting tick, at, until one that is none. Kept the same way too.
 const rush = table({name:'rush', public:false}, {key:t.string().primaryKey(), roomId:t.string(), pace:t.u32(), way:t.i32(), at:t.u64()});
+// How fast a character's last tick took it and where to (walk.ts moved), while
+// it is on the move on its feet: what a slide along the ground sets off with.
+// Kept the same way, and apart from rush, which older worlds have as it is.
+const momentum = table({name:'momentum', public:false}, {key:t.string().primaryKey(), roomId:t.string(), speed:t.u32(), course:t.i32(), at:t.u64()});
 // A mount or an artifact somebody can ride (ridables.ts), with its own health and
 // a body on the ground like a walker's. rider: who is up, by their key, or ''.
 // While somebody is, theirs is the body that counts, and this one says where
@@ -749,7 +753,7 @@ const aiming = table({name:'aiming', public:false}, {key:t.string().primaryKey()
 const playtestClock = table({name:'playtest_clock', public:false}, {
   scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,momentum});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.
@@ -1266,7 +1270,7 @@ function clearPlaytest(ctx:Context) {
   for (const i of [...ctx.db.item.iter()]) if (i.roomId===PLAYTEST) unmake(ctx, i.id);
   for (const name of ['riding', 'aiming', 'ridable', 'chunk', 'lastTile', 'entity', 'entityBody', 'entityClock', 'reaction', 'room', 'roomSeed', 'issued', 'stance',
     'npcBody', 'allegiance', 'campUnit', 'strike', 'attack', 'attackClock', 'hitState', 'hitForce', 'vista', 'farLand', 'farClock',
-    'farNext', 'folk', 'route', 'watched', 'burden', 'hiring', 'station', 'minding', 'posted', 'playtestClock', 'sprint', 'wallrun', 'walljump', 'wallride', 'feather', 'rush', 'toppled'] as const) {
+    'farNext', 'folk', 'route', 'watched', 'burden', 'hiring', 'station', 'minding', 'posted', 'playtestClock', 'sprint', 'wallrun', 'walljump', 'wallride', 'feather', 'rush', 'momentum', 'toppled'] as const) {
     const rows = ctx.db[name] as unknown as {iter():Iterable<{roomId:string}>, delete(row:{roomId:string}):boolean};
     for (const row of [...rows.iter()]) if (ofPlaytest(row.roomId)) rows.delete(row);
   }
@@ -1774,15 +1778,24 @@ function rushOf(ctx:Reading & {timestamp?:Context['timestamp']}, key:string):{pa
   const row = Number(ctx.db.rush.count()) ? ctx.db.rush.key.find(key) : undefined;
   return row && !(ctx.timestamp && ctx.timestamp.microsSinceUnixEpoch - row.at > BUDGET_MICROS) ? {pace:row.pace, way:row.way} : {};
 }
+// And so is how fast it last went.
+function momentumOf(ctx:Reading & {timestamp?:Context['timestamp']}, key:string):{speed?:number, course?:number} {
+  const row = Number(ctx.db.momentum.count()) ? ctx.db.momentum.key.find(key) : undefined;
+  return row && !(ctx.timestamp && ctx.timestamp.microsSinceUnixEpoch - row.at > BUDGET_MICROS) ? {speed:row.speed, course:row.course} : {};
+}
 // What a character's last tick leaves for its next, apart from where it is.
-type Moves = Pick<Body, 'wallran' | 'kick' | 'ride' | 'feathered' | 'pace' | 'way'>;
-const movesOf = (ctx:Context, key:string):Moves => ({wallran:wallranOf(ctx, key), kick:kickOf(ctx, key), ride:ridesOf(ctx, key), feathered:featheredOf(ctx, key), ...rushOf(ctx, key)});
-function saveMoves(ctx:Context, key:string, roomId:string, {wallran: used = 0, kick = 0, ride = 0, feathered = 0, pace = 0, way = 0}:Moves) {
+type Moves = Pick<Body, 'wallran' | 'kick' | 'ride' | 'feathered' | 'pace' | 'way' | 'speed' | 'course'>;
+const movesOf = (ctx:Context, key:string):Moves => ({wallran:wallranOf(ctx, key), kick:kickOf(ctx, key), ride:ridesOf(ctx, key), feathered:featheredOf(ctx, key), ...rushOf(ctx, key), ...momentumOf(ctx, key)});
+function saveMoves(ctx:Context, key:string, roomId:string, {wallran: used = 0, kick = 0, ride = 0, feathered = 0, pace = 0, way = 0, speed = 0, course = 0}:Moves) {
   saveRide(ctx, key, roomId, ride);
   const running = Number(ctx.db.rush.count()) ? ctx.db.rush.key.find(key) : undefined, at = ctx.timestamp.microsSinceUnixEpoch;
   if (!pace) { if (running) ctx.db.rush.key.delete(key); }
   else if (running) ctx.db.rush.key.update({key, roomId, pace, way, at});
   else ctx.db.rush.insert({key, roomId, pace, way, at});
+  const moving = Number(ctx.db.momentum.count()) ? ctx.db.momentum.key.find(key) : undefined;
+  if (!speed) { if (moving) ctx.db.momentum.key.delete(key); }
+  else if (moving) ctx.db.momentum.key.update({key, roomId, speed, course, at});
+  else ctx.db.momentum.insert({key, roomId, speed, course, at});
   if (kick !== kickOf(ctx, key)) {
     if (!kick) ctx.db.walljump.key.delete(key);
     else if (ctx.db.walljump.key.find(key)) ctx.db.walljump.key.update({key, roomId, kick});
@@ -1943,8 +1956,13 @@ function saveHealth(ctx:Context, c:Actor, health:number) {
 // neither: its hit row holds it while it reels, and its counter's recovery is
 // only drawn (counterRecoveryMicros), so a wound during one is still answered.
 function delay(ctx:Context, c:Actor, readyAt:bigint, downUntil = c.downUntil) {
-  // Knocked down, a sprint is over.
-  if (downUntil > ctx.timestamp.microsSinceUnixEpoch && Number(ctx.db.rush.count())) ctx.db.rush.key.delete(c.key);
+  // Knocked down, a sprint is over, and so is a slide along the ground.
+  if (downUntil > ctx.timestamp.microsSinceUnixEpoch) {
+    if (Number(ctx.db.rush.count())) ctx.db.rush.key.delete(c.key);
+    if (Number(ctx.db.momentum.count())) ctx.db.momentum.key.delete(c.key);
+    const {state, leaps} = rideOf({ride:ridesOf(ctx, c.key)});
+    if (state === SKIDS) saveRide(ctx, c.key, c.roomId, rideAs(0, 0, leaps));
+  }
   if (c.kind === 'npc') {
     const b = ctx.db.npcBody.key.find(whoOf(c.key));
     if (b) ctx.db.npcBody.key.update({...b, readyAt, downUntil});
@@ -1963,8 +1981,8 @@ function delay(ctx:Context, c:Actor, readyAt:bigint, downUntil = c.downUntil) {
 // Its body after a tick of walking. When that is another cell, whatever is
 // kept by cell follows: a player's chunks and automatic equipment, an NPC's
 // row and the chunk it belongs to.
-function saveBody(ctx:Context, c:Actor, {wallran, kick, ride, feathered, pace, way, ...b}:Body) {
-  if (c.kind !== 'ridable') saveMoves(ctx, c.key, c.roomId, {wallran, kick, ride, feathered, pace, way});
+function saveBody(ctx:Context, c:Actor, {wallran, kick, ride, feathered, pace, way, speed, course, ...b}:Body) {
+  if (c.kind !== 'ridable') saveMoves(ctx, c.key, c.roomId, {wallran, kick, ride, feathered, pace, way, speed, course});
   const at = {x:cellOf(b.x), z:cellOf(b.z)};
   if (c.kind === 'ridable') {
     ctx.db.ridable.key.update({...ctx.db.ridable.key.find(whoOf(c.key))!, ...b});
@@ -2395,7 +2413,7 @@ function leaperOf(c:Actor, on:Course, hands = c.skills.wallrun > 0 || c.skills.f
   const sprint = sprintOf(c.skills), who = JSON.stringify(c.skills) + (hands ? ' hands' : '');
   const tickIn = ({solid, columns, slopes, wall = () => 0}:Course):Leaper['tick'] => {
     const wallrun = wallrunOf(c.skills, wall), feather = featherTicks(c.skills.feather);
-    return (w, mx, mz, act) => run(w, mx, mz, act, sprint, (w, act, step) => move(w, mx, mz, act, solid, columns, true, step, slopes, wallrun, feather));
+    return (w, mx, mz, act) => run(w, mx, mz, act, sprint, (w, act, step, mx, mz) => move(w, mx, mz, act, solid, columns, true, step, slopes, wallrun, feather));
   };
   if (!reachesBy.has(who)) reachesBy.set(who, gauge(tickIn));
   return {who, tick:tickIn(on), reach:reachesBy.get(who)!, feathers:c.skills.feather > 0, hands};
@@ -2421,8 +2439,8 @@ function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body, others:readon
   for (; done < ticks && !onto && !hard; done++) {
     const from:Body = b, tick:Ahead = (mx, mz, bits) => {
       onto = undefined;
-      const act = gait(mx, mz, bits), near = far > 2 && act & SPRINT ? bodiesNear(ctx, crowd, columns, from, c.key, far) : others;
-      return run(from, mx, mz, act, sprint, (w, act, step) => {
+      const act = gait(mx, mz, bits), near = far > 2 && (act & SPRINT || from.pace || act & DUCK && from.speed) ? bodiesNear(ctx, crowd, columns, from, c.key, far) : others;
+      return run(from, mx, mz, act, sprint, (w, act, step, mx, mz) => {
         // Up on something, all of the two has to pass under what hangs there.
         const over = c.mount && c.tall ? headroom(columns, w.x, w.z, w.y, c.tall) : columns;
         const n = among(w, mx, mz, act, (mx, mz, act) => move(w, mx, mz, act, solid, over, free, step, slopes, wallrun, feather), near, columns, step, c.tall);
@@ -2437,7 +2455,7 @@ function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body, others:readon
     const {mx, mz, bits} = i, next = tick(mx, mz, bits);
     if (fallRules) hard = fallDamage(fallRules, onto ? -from.vy : landing(from, next));
     if (!led && rules.sprint && onTheRun(from, next, mx, mz, bits ?? 0)) ran = true;
-    b = {x:next.x, z:next.z, y:next.y, vy:next.vy, crouch:next.crouch, grip:next.grip ?? 0, wallran:next.wallran, kick:next.kick, ride:next.ride, feathered:next.feathered, pace:next.pace, way:next.way};
+    b = {x:next.x, z:next.z, y:next.y, vy:next.vy, crouch:next.crouch, grip:next.grip ?? 0, wallran:next.wallran, kick:next.kick, ride:next.ride, feathered:next.feathered, pace:next.pace, way:next.way, speed:next.speed, course:next.course};
   }
   if (done) {
     saveBody(ctx, c, b);
@@ -2476,7 +2494,7 @@ function topple(ctx:Context, roomId:string, gone:readonly Gone[]) {
     for (const g of gone) if (Math.max(Math.abs(g.x-b.x), Math.abs(g.z-b.z)) < 0.5 + RADIUS + (g.lip ? LIP : 0) && g.lo < b.y && g.hi > b.y - STEP_DOWN
       && (!under || Math.hypot(g.x-b.x, g.z-b.z) < Math.hypot(under.x-b.x, under.z-b.z))) under = g;
     if (!under || !unheld(columns ??= columnsFor(ctx, roomId, true, landOverlay(ctx, roomId)), b.x, b.z, b.y, heightOf(b))) continue;
-    saveBody(ctx, c, {...b, vy:-1 / 4096, pace:0, way:0});
+    saveBody(ctx, c, {...b, vy:-1 / 4096, pace:0, way:0, speed:0, course:0});
     const row = {key:c.key, roomId, who:under.who};
     if (ctx.db.toppled.key.find(c.key)) ctx.db.toppled.key.update(row); else ctx.db.toppled.insert(row);
   }
@@ -3526,6 +3544,13 @@ export const mySprint = db.view({name:'my_sprint', public:true},
     const {pace, way} = rushOf(ctx, playerKey(ctx.sender));
     return pace ? [{pace, way:way!}] : [];
   });
+// Their own speed and course (walk.ts Walker), while they are on the move on their
+// feet. Theirs alone too, and a view of its own: my_sprint stays as clients know it.
+export const myMomentum = db.view({name:'my_momentum', public:true},
+  t.array(t.row('GroundMomentum', {speed:t.u32(), course:t.i32()})), ctx => {
+    const {speed, course} = momentumOf(ctx, playerKey(ctx.sender));
+    return speed ? [{speed, course:course!}] : [];
+  });
 
 // How a player wallruns in this game (rules.ts wallrun), for each client to
 // predict its own with: the seconds it has and the damper of its fall. No row:
@@ -3555,8 +3580,8 @@ export const myWalljump = db.view({name:'my_walljump', public:true},
   });
 // Who is on a wall in my room, and who has leapt off one since they last stood on
 // stable ground: every character, player:HEX or npc:KEY, me among them. ride: 0
-// for on none now, 1 running, 2 sliding; wall: the way to it, 1 to 4 for +x, -x,
-// +z and -z; leaps goes up with each leap. What poses and sounds go by. NPCs whom
+// for on none now, 1 running, 2 sliding, or on no wall 3 sliding along the ground,
+// crouched; wall: the way to it, 1 to 4 for +x, -x, +z and -z; leaps goes up with each leap. What poses and sounds go by. NPCs whom
 // npc_motion_in_my_room leaves out are left out here.
 export const wallrideInMyRoom = db.view({name:'wallride_in_my_room', public:true},
   t.array(t.row('WallrideInRoom', {key:t.string().primaryKey(), ride:t.u32(), wall:t.u32(), leaps:t.u32()})), ctx => {

@@ -86,7 +86,7 @@ export function knockback(h: Hooks) {
     // On its own feet, as anybody who walks.
     function slide() {
       const {roomId} = c!;
-      let scene = h.sceneOf(ctx, roomId, true), w: Walker = {...c!.body!, kick: 0, pace: 0, way: 0}, others: Other[] | undefined, hurting = true;
+      let scene = h.sceneOf(ctx, roomId, true), w: Walker = {...c!.body!, kick: 0, pace: 0, way: 0, speed: 0, course: 0}, others: Other[] | undefined, hurting = true;
       // Hands on a wall or a ledge come off it.
       if (clinging(w.grip ?? 0)) w = {...w, vy: FALLING, grip: SPENT};
       const from = w, tall = Math.max(c!.tall ?? 0, heightOf(w));

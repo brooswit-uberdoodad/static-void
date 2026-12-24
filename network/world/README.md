@@ -374,7 +374,8 @@ chunks loaded around the room's players.
   flicker; falling with less way along it, it slides (`walk.ts` `rideOf`). With
   two walls in reach it stays with the one it was on, else takes the one it pushes
   toward most. The private table `wallride` has it for players and NPCs alike,
-  and view `wallride_in_my_room` (`key`, `ride` 1 running or 2 sliding, `wall` 1
+  and view `wallride_in_my_room` (`key`, `ride` 1 running or 2 sliding, or on no
+  wall 3 sliding along the ground (Ground slide, below), `wall` 1
   to 4 for the way to it, +x, -x, +z and -z, and `leaps`, one more for each leap
   off a wall until it stands again) tells it to everybody in the room, in the
   frame of the tick. The client has it on its motion and NPC rows, all 0 from a
@@ -905,7 +906,7 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   body; releasing it stands up once there is room. In the air (a jump, a fall, a
   wallrun, feathering) nobody crouches, player or NPC: the key doesn't change the
   body, its height or its speed, only that the hands take hold of nothing while
-  it is held, and it crouches on the first tick after the landing. Whoever goes
+  it is held, and it is crouched on the tick it lands. Whoever goes
   over an edge crouched stands up in that same tick, or, under something lower
   than a standing body, as soon as there is room; it is never put inside
   anything. Hanging from an edge gone over that way is the exception (Ledge hang,
@@ -918,6 +919,29 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   Left Ctrl or C crouches, either Shift sprints and wallruns) and `WalkParity`
   checks it against `walk.ts move`
   over the cases in `jump.test.cjs` and wandering ticks in the real tower.
+* Ground slide (`walk.ts` `skids`): crouch pressed by somebody who stands and is
+  on the move doesn't stop them. Crouched, they slide on the way they were going,
+  as fast as they were, walking or sprinting, and lose 6 cells/s of it every
+  second (`SLIDE_BRAKE`): 1.4 cells off a walk, 12 off a player's fastest sprint
+  of 12 cells/s. How they were going is what their last tick really did
+  (`moved`), not what is asked for as crouch is pressed. With the other keys let
+  go of or changed on that very tick they slide on all the same; along a wall
+  they go on along it; and whoever got nowhere against one, stands, or sets off
+  only on that tick just crouches. Nothing they press or look at turns it, speeds
+  it up or holds it up. Letting go of crouch ends it, on their feet where there is
+  room, and so does coming to rest: with the key still held they are crouched like
+  anybody else. A wall ahead ends it at once, one along the way takes the speed
+  that is lost on it, and at an edge they let themselves down into the hang with
+  free hands, or go off it. Still held from the air, crouch only crouches. It is
+  the same tick for players, NPCs and the client's prediction (`run`). Its speed
+  and way are kept as a sprint's are, in `rush` and `my_sprint`. Those of the last
+  tick on their feet have a private table and a view of their own, `momentum` and
+  `my_momentum`: whoever walks or sprints has a row there, and a client that stops
+  sends one tick more to say so. A client from before that view is corrected while it
+  slides, and a server from before it has nobody slide.
+  Everybody sees and hears a slide by `ride` 3. It is no sprint: attacks wait for
+  the recovery of the sprint before it and no longer. A knockdown ends it.
+  `skid.test.cjs` checks it.
 * Edges (`walk.ts` `STEP_OFF`): walking or sprinting goes over an edge when the
   next surface is one cube below the feet or less, exactly one included, and
   stops at the edge for anything deeper. It is the real height between the two
@@ -1639,7 +1663,8 @@ its own prediction (`OwnMoved`). It makes one `MovementEvent` for each:
   level ground, 20 at most; `MovementEvents.Landing`). On somebody's head counts,
   and slipping off it to the ground is the same landing.
 * `catch`: hands take hold of a ledge. `mantle`: up on top of it.
-* `slide`: scraping down a wall starts, and lasts while `Sliding` says so.
+* `slide`: scraping down a wall starts, and lasts while `Sliding` says so. `skid`:
+  the same along the ground, with no feet heard meanwhile.
 
 `wallstep` and `slide` go by what the rows, or this player's own ticks, say is
 done on a wall (`StaticVoidMovementState.ride`), and a leap out from one, which
@@ -1656,7 +1681,8 @@ blow its sound. Which clips, how loud and how far is the game's, as JSON:
 `{"format": 1, "stride": 0.8, "lengthen": 0.25, "rung": 0.6, "sounds":
 [{"event": "land", "from": 0, "full": 16, "soft": 0.3, "clips": ["Folder/name"],
 "volume": 0.8, "near": 1, "far": 24}]}`. `clips` are under Resources and taken in
-turn (`slide` loops its first). `from` picks another sound at that speed and over,
+turn (`slide` and `skid` loop their first, and a table without a `skid` plays its
+`slide` for it). `from` picks another sound at that speed and over,
 and `soft` is the part of `volume` left at speed 0, rising to all of it at `full`.
 An event without a sound is silent.
 
@@ -2185,8 +2211,9 @@ way up and the whole piece; and calls the march.
 not, breaks the floor under three, and counts who marches and who stays.
 `towns-upgrade.test.cjs` publishes seven other builds over a room eight minutes
 old and holds each to the paragraph above. `schema.test.cjs` fails when a
-table that published databases already have changes: such a publish would want
-their data deleted or everybody disconnected.
+table, view or reducer that published databases already have changes: such a
+publish would want their data deleted or everybody disconnected. New ones go into
+its fixtures with `--write`, in the same change.
 
 The hands a town started with (`start.workers`, or `workers` where that is fewer) come before its
 soldiers. What they eat is kept for them while any is missing, and they are trained even where

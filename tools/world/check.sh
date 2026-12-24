@@ -40,6 +40,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/stepdown.test.cjs "$out/ste
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/holdleap.test.cjs "$out/holdleap-cases.txt"
 # Crouching, which is for the ground alone: the air the same with the key held, off edges and roofs, hangs, heads, players and NPCs.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/crouch.test.cjs "$out/crouch-cases.txt"
+# Crouching on the move: a slide along the ground until it rests or is let go.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/skid.test.cjs "$out/skid-cases.txt"
 # Hanging as a way to get about: from ledge to ledge down a wall, along one and round its corners, the four jumps off it, and never back on the one let go.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/chain.test.cjs "$out/chain-cases.txt"
 # Ledges that stick out of a wall, and beams overhead: caught, gone along, round corners and over crossings, and nothing through either.
@@ -133,7 +135,7 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-ashore.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/WalkParity.exe" \
   tools/world/WalkParity.cs "$rt/StaticVoidWalk.cs" "$rt/StaticVoidBodies.cs"
-"$data/MonoBleedingEdge/bin/mono" "$out/WalkParity.exe" "$out/walk-cases.txt" "$out/tower-cases.txt" "$out/jump-cases.txt" "$out/climb-cases.txt" "$out/ledge-cases.txt" "$out/sprint-cases.txt" "$out/body-cases.txt" "$out/slope-cases.txt" "$out/wallrun-cases.txt" "$out/rush-cases.txt" "$out/feather-cases.txt" "$out/stepdown-cases.txt" "$out/holdleap-cases.txt" "$out/crouch-cases.txt" "$out/chain-cases.txt" "$out/overhead-cases.txt"
+"$data/MonoBleedingEdge/bin/mono" "$out/WalkParity.exe" "$out/walk-cases.txt" "$out/tower-cases.txt" "$out/jump-cases.txt" "$out/climb-cases.txt" "$out/ledge-cases.txt" "$out/sprint-cases.txt" "$out/body-cases.txt" "$out/slope-cases.txt" "$out/wallrun-cases.txt" "$out/rush-cases.txt" "$out/feather-cases.txt" "$out/stepdown-cases.txt" "$out/holdleap-cases.txt" "$out/crouch-cases.txt" "$out/chain-cases.txt" "$out/overhead-cases.txt" "$out/skid-cases.txt"
 # Rigged characters: what each body part and hand socket shows for what is worn and held.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/CharacterLookCheck.exe" \
   tools/world/CharacterLookCheck.cs "$rt/CharacterLook.cs"

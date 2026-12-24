@@ -70,13 +70,13 @@ function run(columns, start, inputs, {solid = none, hands = true, speed = 6, wal
       : 'sp ' + [x, z, s.lo, s.hi].join(' ') + (s.climb ? ' ' + s.climb : ''))
   }
   let w = {y: 0, vy: 0, crouch: false, grip: 0, ...start}
-  const row = w => [w.x, w.z, w.y, w.vy, w.crouch ? 1 : 0, w.grip ?? 0, w.wallran ?? 0, w.kick ?? 0, w.ride ?? 0, w.pace ?? 0, w.way ?? 0].join(' ')
+  const row = w => [w.x, w.z, w.y, w.vy, w.crouch ? 1 : 0, w.grip ?? 0, w.wallran ?? 0, w.kick ?? 0, w.ride ?? 0, w.pace ?? 0, w.way ?? 0, w.feathered ?? 0, w.speed ?? 0, w.course ?? 0].join(' ')
   lines.push('w ' + row(w))
   const track = [w]
   inputs.forEach(([mx, mz, act = 0], i) => {
     const now = free(i)
     if (now !== was) { lines.push('hands ' + (now ? 1 : 0)); was = now }
-    w = legs(w, mx, mz, act, {step}, (w, act, step) => move(w, mx, mz, act, solid, columns, now, step, undefined, wr))
+    w = legs(w, mx, mz, act, {step}, (w, act, step, mx, mz) => move(w, mx, mz, act, solid, columns, now, step, undefined, wr))
     w = {...w, grip: w.grip ?? 0}
     lines.push('ru ' + [mx, mz, act].join(' ') + ' ' + row(w))
     track.push(w)
@@ -278,7 +278,7 @@ const hung = {x: quantize(1.5 + RADIUS), z: 0, y: 1, vy: 0, crouch: true, grip: 
     const on = (x, z) => x * dx + z * dz <= 1
     const columns = (x, z) => !boxed(x, z) ? undefined : on(x, z) ? {base: 2, spans: [block(2, 2 + deep)]} : ground ? undefined : {base: 2, spans: []}
     const track = run(columns, {x: 0, z: 0, y: 2 + deep}, [...repeat(30, [dx * 1000, dz * 1000, act]), ...repeat(12, [0, 0, DUCK])], {speed: 15})
-    sound(columns, track, 'ducking off ' + [dx, dz, deep, ground], {ground: 2})
+    sound(columns, track, 'ducking off ' + [dx, dz, deep, ground], {ground: 2, step: 15 * TICK_SECONDS})
     const w = end(track)
     assert.ok(w.grip === HANG + d && height(columns, w, 2) === 2 + deep - HANG_REACH && w.vy === 0, 'hangs: ' + says([dx, dz, act, deep, ground, w]))
     hangs++
@@ -455,7 +455,7 @@ if (casesOut) fs.writeFileSync(casesOut, cases.join('\n') + '\n')
     const act = how.includes('sprint') ? SPRINT : 0
     for (let i = 0; i < 14; i++) {
       tick(); go(e.dx * 1000, e.dz * 1000)
-      w = legs(w, e.dx * 1000, e.dz * 1000, act, {step: 0.3}, (w, act, step) => move(w, e.dx * 1000, e.dz * 1000, act, s.solid, s.columns, false, step))
+      w = legs(w, e.dx * 1000, e.dz * 1000, act, {step: 0.3}, (w, act, step, mx, mz) => move(w, mx, mz, act, s.solid, s.columns, false, step))
       const b = c.body()
       assert.deepEqual([b.x, b.z, b.y, b.vy, b.grip], [w.x, w.z, w.y, w.vy, w.grip ?? 0], `${how} is walk.ts's at tick ${i}: ${says(e)}`)
     }

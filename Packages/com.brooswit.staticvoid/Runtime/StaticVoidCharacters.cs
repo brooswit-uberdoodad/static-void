@@ -620,6 +620,7 @@ namespace StaticVoid
             if (session == null || !key.StartsWith(StaticVoidCharacters.Player + "\n")) return;
             if (!session.TryMotion(key.Substring(key.IndexOf('\n') + 1), out var row)) return;
             c.SetCrouching(row.crouch);
+            c.SetSliding(row.ride == StaticVoidMovementState.GroundSlide);
             airborne.TryGetValue(c, out var was);
             if (row.vy > 0 && !was && !StaticVoidWalk.Climbing(row.grip % 16)) c.Play("jump");
             airborne[c] = row.vy != 0;
