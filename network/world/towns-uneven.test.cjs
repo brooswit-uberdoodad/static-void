@@ -108,9 +108,11 @@ function boxed(w, some) {
 }
 function saved(room) {
   const old = homes(given).open(room); old.until('one built round an outpost', 5200, () => [...old.db.lot.iter()].some(l => workOf(old, l.town, hallAt(l.n))?.finished), old.books)
-  const w = open(room, {from: old}), plans = [...w.db.townPlan.iter()].map(p => [p.key, p.blocks, p.full]), rows = () => [...w.db.outpost.iter(), ...w.db.lot.iter()].map(o => ({...o})), was = rows(), had = w.sites.map(s => w.stores(s.name))
-  const people = [...w.db.folk.iter()].map(f => f.key); w.run(0.1)
-  assert.deepEqual(rows(), was); assert.deepEqual(w.sites.map(s => w.stores(s.name)), had); assert.deepEqual([...w.db.folk.iter()].map(f => f.key), people)
+  const w = open(room, {from: old}), plans = [...w.db.townPlan.iter()].map(p => [p.key, p.blocks, p.full]), rows = () => [...w.db.outpost.iter(), ...w.db.lot.iter()].map(o => ({...o})), was = rows()
+  const people = [...w.db.folk.iter()].map(f => f.key)
+  // Its workers go straight on, so what is in store is checked by the books: nothing given, nothing taken but what they lay.
+  w.books(); w.run(0.1, w.books)
+  assert.deepEqual(rows(), was); assert.deepEqual([...w.db.folk.iter()].map(f => f.key), people)
   raisedUp(w, 5200, 1)
   for (const [key, blocks, full] of plans) { const p = w.db.townPlan.key.find(key); assert.ok(p.blocks === blocks && p.full === full, 'laid as it was: ' + key) }
   notes.push('a saved ' + room + ' keeps its ' + was.length + ' and goes on')
