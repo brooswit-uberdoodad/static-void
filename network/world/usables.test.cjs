@@ -135,7 +135,16 @@ const places=[{id:'side_step',...onSelf([{do:'blink',n:6}])},{id:'long_step',...
   {id:'last_way',...boltTo('foes',[{do:'fell',seconds:20,then:[ahead(3)]}])},{id:'trap_way',kind:'device',...helps,form:{kind:'trap',who:'foes',arm:0.5,seconds:60,reach:1},does:[ahead(3)]},{id:'spot_way',kind:'scroll',...helps,form:{kind:'spot',who:'foes',range:8,radius:2,delay:2},does:[ahead(3)]},
   {id:'zone_way',...boltTo('foes',[{do:'zone',radius:2,seconds:2.5,every:2,then:[ahead(3)]}])},{id:'oil_way',kind:'potion',...helps,form:{kind:'coat',who:'foes',hits:2},does:[ahead(4)]}]
 list.push(...places)
-const laterOn=[...places.map(e=>e.id),'pitch_jar','hush_sigil','gloam_draught','far_eye','tangle_net','ash_end','root_band','cinder_ring',...nested.map(e=>e.id),...words.map(e=>e.id),...fields.map(e=>e.id),...answers.map(e=>e.id),...worn.map(e=>e.id)]
+// Shots that turn (8i).
+const sends=(kind,who,form,does,more={})=>({kind:'scroll',...helps,form:{kind,who,...form},does,...more}), blast={do:'burst',radius:1.5,then:[harm]}
+const flying=[{id:'chain_spark',...sends('chain','foes',{speed:24,range:14,jump:5,count:3},[harm])},{id:'chain_two',...sends('chain','foes',{speed:24,range:14,jump:5,count:2},[harm])},{id:'chain_balm',...sends('chain','friends',{speed:24,range:14,jump:5,count:4},[mend(1)])},
+  {id:'seek_star',...sends('seeker','foes',{speed:8,range:20},[harm])},{id:'seek_dart',...sends('seeker','foes',{speed:16,range:20,seeks:90},[harm],{kind:'throwable'})},{id:'seek_kind',...sends('seeker','friends',{speed:8,range:20},[mend(2)])},{id:'seek_ball',...sends('seeker','foes',{speed:5,range:20},[blast])},
+  {id:'salvo_three',...sends('volley','foes',{speed:22,range:18,count:3},[harm])},{id:'home_blade',...sends('returning','foes',{speed:18,range:9},[harm],{kind:'throwable'})},{id:'moon_blade',...sends('returning','foes',{speed:14,range:10,through:7,curve:60},[harm],{kind:'throwable'})},{id:'ring_blade',...sends('returning','foes',{speed:18,range:9},[harm])},
+  {id:'hop_pot',...sends('lob','foes',{speed:11,range:14,gravity:16,bounces:3,once:true},[blast],{kind:'device'})},{id:'hop_twice',...sends('lob','foes',{speed:11,range:14,gravity:16,bounces:2},[blast],{kind:'device'})},{id:'hop_knife',...sends('lob','foes',{speed:24,range:20,gravity:2,bounces:2},[harm],{kind:'throwable'})},
+  {id:'cling_pot',...sends('lob','foes',{speed:14,range:12,gravity:12,sticks:1.5},[{do:'burst',radius:1.5,then:[{do:'harm',n:2}]}],{kind:'throwable'})},{id:'cling_dart',...sends('lob','foes',{speed:14,range:12,gravity:12,sticks:1.5},[{do:'harm',n:2}],{kind:'throwable'})},{id:'cling_both',...sends('lob','foes',{speed:14,range:12,gravity:12,sticks:1.5},[{do:'harm',n:1},{do:'burst',radius:1.5,then:[{do:'harm',n:2}]}],{kind:'throwable'})},
+  {id:'cling_balm',...sends('lob','friends',{speed:14,range:12,gravity:12,sticks:1.5},[mend(2)],{kind:'throwable'})},{id:'vine_dart',...sends('bolt','foes',{speed:20,range:14},[{do:'hook'}])}]
+list.push(...flying)
+const laterOn=[...flying.map(e=>e.id),...places.map(e=>e.id),'pitch_jar','hush_sigil','gloam_draught','far_eye','tangle_net','ash_end','root_band','cinder_ring',...nested.map(e=>e.id),...words.map(e=>e.id),...fields.map(e=>e.id),...answers.map(e=>e.id),...worn.map(e=>e.id)]
 const lying=[...list.filter(e=>!laterOn.includes(e.id)),{id:'pike'},{id:'staff'},{id:'glaive'}].flatMap((e,i)=>[0,1].map(n=>({item:e.id,x:1,z:5+n})))
 edit("{item:'bow', x:1, z:3}]","{item:'bow', x:1, z:3}, "+JSON.stringify(lying).slice(1))
 edit('export const kitsOnly = true;','export const kitsOnly = true;\nexport const sprint = {speed:6, recoveryMicros:350_000n};')
@@ -152,7 +161,7 @@ pack.camps=[{name:'ember',structure:'ember-camp',enemies:['tide'],muster:[{x:0,z
 pack.usables=list
 fs.writeFileSync(path.join(out,'World.json'),JSON.stringify(pack))
 require('./stage.cjs').stage(out,{rules:path.join(out,'rules.ts'),world:path.join(out,'World.json'),catalog:path.join(world,'fixtures/tower-tiles.json')})
-const program=ts.createProgram(['survey','walk','items','arrow','impact','sweep','bodies','rules','usables','effects'].map(f=>out+'/src/'+f+'.ts'),
+const program=ts.createProgram(['survey','walk','items','arrow','impact','sweep','bodies','rules','usables','effects','flights'].map(f=>out+'/src/'+f+'.ts'),
   {strict:true,skipLibCheck:true,target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS,outDir:out+'/check'})
 const errors=ts.getPreEmitDiagnostics(program)
 assert.equal(errors.length,0,ts.formatDiagnostics(errors,{getCanonicalFileName:f=>f,getCurrentDirectory:()=>out,getNewLine:()=>'\n'}))
@@ -1127,6 +1136,104 @@ const near01=(a,b,by)=>Math.abs(a-b)<=by
   db.npcBody.key.update({...E.body(),equipment:held}); side(A,''); side(B,''); clear(); [A,B,E,T].forEach((o,i)=>o.set(far[i])); wait(S); notes.push('somewhere else at once, and leaps')
 }
 
+// 8i. Shots that turn, come back, jump on, bounce, stick and pull, and those that go one after another, a player and an NPC by the same path.
+{
+  later(100n*S); clear(); for (const i of [...db.item.iter()].filter(i=>i.owner===A.owner)) api.dropItem(tabs.A,{itemId:i.id})
+  api.setDrawn(tabs.A,{drawn:false}); wait(S)
+  const now=()=>timer(clock), actor=c=>api.inside.characterOf(now(),c.key), {equipment:held}=E.body()
+  const side=(c,faction)=>{ db.allegiance.key.delete(c.key); if (faction) db.allegiance.insert({key:c.key,roomId:'alpha',faction}) }
+  const at=(dx,dz=0)=>({x:start.x+dx,z:start.z+dz}), HERE=start, far=[{x:-9,z:9},{x:9,z:-9},{x:-9,z:-9},{x:9,z:9}], hp=(...all)=>all.map(c=>c.health())
+  // Nothing of any of them is left once it is over.
+  const none=why=>assert.deepEqual(['course','barrage','spark','volley','heading'].filter(t=>Number(db[t].count())),[],why)
+  side(A,'ember'); side(B,'tide'); db.npcBody.key.update({...E.body(),equipment:''})
+  for (const [name,c,friend] of [['a player',A,E],['an NPC',E,A]]) {
+    let item
+    const well=()=>{ for (const t of ['condition','waiting','veil']) for (const r of [...db[t].iter()]) db[t][t==='veil'?'key':'id'].delete(t==='veil'?r.key:r.id) }
+    const drop=()=>{ if (!item) return; if (c===A&&db.item.id.find(item)?.owner) api.dropItem(tabs.A,{itemId:item}); db.item.id.delete(item); item=undefined }
+    const settle=(where=HERE)=>{ later(100n*S); clear(); for (const t of ['course','volley','heading']) for (const r of [...db[t].iter()]) db[t].id.delete(r.id); well(); [A,B,E,T].forEach((o,i)=>{ if (o!==c) o.set(far[i]) }); c.set(where) }
+    const give=def=>{ drop(); settle(); item=spare(def); if (c===A) item=A.take(def,'quick:3'); else E.move(item,'quick:3'); c.set(HERE) }
+    const go=(micros=S,aim=EAST)=>{ assert.equal(c.use(3,aim),'',name); wait(micros) }
+    const ail=(who,what,left=0)=>{ if (!Number(db.effectClock.count())) db.effectClock.insert({scheduledId:0n,scheduledAt:0n}); db.condition.insert({id:who.key+' '+what,key:who.key,is:what,by:'',until:clock+60n*S,left,nextAt:clock+99n*S,resting:false}) }
+    // Every tick until nothing flies any more, with what it is by then.
+    const fly=(each=()=>{},most=200)=>{ let t=0; while (t++<most&&(t<12||shots().length||Number(db.barrage.count()))) { tick(); each(t) } assert.ok(t<most,'it ends'); wait(500_000n) }
+    const legs=new Set(), note=()=>{ for (const s of shots()) legs.add(s.id) }
+
+    // From one to the next nearest, each once, as far as it jumps and as often as it may; and only whom it can see.
+    give('chain_spark'); T.set(at(4)); B.set(at(7,3)); go(0n); fly(); assert.deepEqual(hp(T,B,friend),[19,19,20],name+' has it jump'); assert.equal(c.charges(item),3); none('a chain')
+    settle(); T.set(at(4)); B.set(at(9,3)); go(0n); fly(); assert.deepEqual(hp(T,B),[19,20],'too far off'); none()
+    settle(); T.set(at(4)); friend.set(at(6,1)); B.set(at(8,1)); go(0n); fly(); assert.deepEqual(hp(T,B,friend),[19,19,20],'never at a friend'); none()
+    settle(); go(0n); fly(); none('one that meets nobody')
+    give('chain_two'); T.set(at(4)); B.set(at(5,3)); go(0n); fly(); assert.deepEqual(hp(T,B),[19,19]); none(); settle(); T.set(at(4)); ail(T,'mirrored',1); B.set(at(5,3)); go(0n); fly(); assert.deepEqual([...hp(T,B)],[20,20],'sent back it is a plain one'); assert.equal(c.health(),19); none()
+    give('chain_balm'); friend.set(at(4),10); T.set(at(4,3),10); go(0n); fly(); assert.deepEqual(hp(friend,T),[11,10],'for friends'); none()
+    // On to an ally in sight, and to no neutral player, mount or hidden friend.
+    const hide=who=>db.veil.insert({key:who.key,roomId:'alpha',until:clock+60n*S,by:who.key}), mount=where=>db.ridable.insert({key:'alpha/calm',roomId:'alpha',kind:'steed',faction:'ember',home:'',parked:false,keeper:'',rider:'',...where,y:friend.body().y,vy:0,crouch:false,grip:0,fx:1,fz:0,spotX:where.x,spotZ:where.z,health:3,owed:0,readyAt:0n,downUntil:0n,fears:'',placed:-1,until:0n,revision:0})
+    const steed=()=>{ const {health}=db.ridable.key.find('alpha/calm'); db.ridable.key.delete('alpha/calm'); return health }
+    for (const [why,to,faction,left] of [['an ally',()=>{},'ember',11],['a neutral player',()=>{},'',10],['a hidden one',()=>hide(B),'ember',10]]) { settle(); side(B,faction); friend.set(at(4),10); B.set(at(4,3),10); to(); go(0n); fly(); assert.deepEqual(hp(friend,B),[11,left],name+' has it go on to '+why); none() } side(B,'tide')
+    settle(); friend.set(at(4),10); mount(at(4,3)); go(0n); fly(); assert.equal(friend.health(),11); assert.equal(steed(),3,'never to a mount'); none()
+
+    // It turns after a foe that isn't where it was sent, and after one that walks off; not after a friend, one unseen, or one who is no foe.
+    give('seek_star'); T.set(at(7,4)); legs.clear(); go(0n); fly(note); assert.deepEqual(hp(T,B,friend),[19,20,20],name+' has it find'); assert.ok(legs.size>1&&legs.size<12,'in few legs '+legs.size); none('a seeker')
+    settle(); T.set(at(7,0)); go(0n); fly(t=>{ if (t>8&&T.health()===20) T.set(at(7,Math.min(5,(t-8)*.2)),T.health()) }); assert.equal(T.health(),19,'after them'); none()
+    settle(); friend.set(at(6,3)); go(0n); fly(); assert.equal(friend.health(),20); none()
+    settle(); T.set(at(7,4)); db.veil.insert({key:T.key,roomId:'alpha',until:clock+60n*S,by:T.key}); go(0n); fly(); assert.equal(T.health(),20,'unseen'); none()
+    settle(); side(B,''); B.set(at(7,4)); go(0n); fly(); assert.equal(B.health(),20,'nobody\'s foe'); side(B,'tide'); none()
+    // One that turns slowly gets round to somebody ahead of it, and to nobody close by to the side or behind.
+    give('seek_dart'); T.set(at(9,3)); go(0n); fly(); assert.equal(T.health(),19,name+' so far ahead'); none(); settle(); T.set(at(1,4)); go(0n); fly(); assert.equal(T.health(),20,'not that sharply'); none(); settle(); T.set(at(-4)); go(0n); fly(); assert.equal(T.health(),20,'nor behind'); none()
+    give('seek_kind'); friend.set(at(6,3),10); T.set(at(6,-1),10); go(0n); fly(); assert.deepEqual(hp(friend,T),[12,10],'a friend is found too'); none()
+    settle(); friend.set(at(6,3),10); hide(friend); go(0n); fly(); assert.equal(friend.health(),10,name+' finds no hidden friend'); none()
+    settle(); side(B,''); B.set(at(6,3),10); go(0n); fly(); assert.equal(B.health(),10,'nor a neutral player'); none(); settle(); B.set(at(6),10); go(0n); fly(); assert.equal(B.health(),12,'who is helped by a plain hit'); side(B,'tide'); none()
+    settle(); mount(at(6,3)); go(0n); fly(); assert.equal(steed(),3,'nor a mount'); none()
+    // One it is after that goes unseen on the way is left alone.
+    settle(); friend.set(at(7,4),10); go(0n); fly(t=>{ if (t===12) { hide(friend); friend.set(at(4,6),10) } }); assert.equal(friend.health(),10,'hidden on the way'); wait(12n*S); none()
+    give('seek_ball'); T.set(at(6,3)); B.set(at(6,4)); go(0n); fly(); assert.deepEqual(hp(T,B),[19,19],'and it goes off there'); none()
+
+    // One charge, one after another, from wherever they are by then, the way they looked.
+    give('salvo_three'); T.set(at(5)); B.set(at(5,3)); assert.equal(c.use(3),''); let seen=0, last=[]; const starts=[]
+    fly(()=>{ for (const s of shots()) if (!legs.has(s.id)) { legs.add(s.id); starts.push([clock,s.z]); seen++; if (seen===1) c.set(at(0,3)) } }); assert.equal(seen,3); assert.deepEqual([hp(T,B),c.charges(item)],[[19,18],3],name+' '+starts)
+    for (const [i,[t]] of starts.entries()) { const late=t-starts[0][0]-200_000n*BigInt(i); assert.ok(late>=0n&&late<100_000n,'one after another '+late) } none('a volley')
+    for (const [why,stop] of [['down',()=>c.set(HERE,0)],['asleep',()=>ail(c,'asleep')],['another world',()=>api.inside.use.cleared(now(),'alpha')],['gone',()=>api.inside.use.left(now(),c.key)]]) {
+      settle(); T.set(at(5)); assert.equal(c.use(3),''); let n=0; for (let i=0; i<40; i++) { const had=shots().length; tick(); if (!n&&shots().length>had) { n=1; stop() } } assert.equal(T.health()>=19,true,name+' is '+why+': no more of it '+T.health()); assert.equal(Number(db.barrage.count()),0) }
+
+    // Out and back into the hand: through whoever is on its way, once each way, and turned for nobody.
+    give('home_blade'); let top=0, end; go(0n); fly(()=>{ for (const s of shots()) { top=Math.max(top,s.x-HERE.x); end=s } }); assert.ok(top>8&&top<10.5,name+' as far as it goes '+top); none('one that comes back')
+    settle(); T.set(at(6)); B.set(at(8)); go(0n); fly(); assert.deepEqual(hp(T,B),[19,19],'the first on its way out, the first on its way back'); none(); settle(); T.set(at(6)); go(0n); fly(); assert.equal(T.health(),18,'or the same one'); none()
+    give('moon_blade'); T.set(at(4)); B.set(at(6)); go(0n); fly(); assert.deepEqual(hp(T,B),[18,18],'through both, both ways'); none()
+    // It heads for where they are by then; and lies still at last if it can't get there.
+    settle(); go(0n); fly(t=>{ if (t===14) c.set(at(3,5)) }); none(); settle(); go(0n); fly(t=>{ if (t===14) c.set(HERE,0) }); none('nobody to catch it')
+    settle({x:-26,z:-28}); go(0n); top=-99; fly(()=>{ for (const s of shots()) top=Math.max(top,s.x) }); assert.ok(top<-17,'back from a wall '+top); none()
+    // Two in the air at once: each has its own way, and comes home by itself.
+    give('moon_blade'); const other=spare('home_blade'); if (c===A) A.take('home_blade','quick:2'); else E.move(other,'quick:2'); c.set(HERE); T.set(at(4)); B.set(at(3,3)); go(850_000n); assert.equal(c.use(2,{ax:695,ay:-130,az:695}),''); let both=0; fly(()=>{ both=Math.max(both,shots().length) }); assert.equal(both,2); assert.deepEqual(hp(T,B),[18,18],name+' both ways at once'); none('two of them')
+    { const it=itemAt(c.owner,'quick:2').id; if (c===A) api.dropItem(tabs.A,{itemId:it}); db.item.id.delete(it) }
+    give('ring_blade'); T.set(at(4)); go(0n); fly(); assert.deepEqual(hp(T),[18],name+' has some go out side by side'); none()
+
+    // Off walls and floors, as often as it may; each foe once, if it says so.
+    give('hop_pot'); T.set(at(3)); go(0n); fly(); assert.equal(T.health(),19,name+' once'); none('one that bounces'); give('hop_twice'); go(0n); const hops=new Set(), floor=[]; let was; fly(()=>{ for (const s of shots()) { if (was&&was.id!==s.id) floor.push([s.x-HERE.x,s.y].map(n=>+n.toFixed(1))); hops.add(s.id); was=s } }); assert.equal(hops.size,3,name+' '+JSON.stringify(floor)); none(); T.set(at(4.5,1)); go(0n); fly(); assert.equal(T.health(),19,'where it first lands'); settle(); T.set(at(12.5,1)); go(0n); fly(); assert.equal(T.health(),19,'and next'); none()
+    give('hop_knife'); settle({x:-26,z:-28}); T.set({x:-28,z:-28}); go(0n); fly(); assert.equal(T.health(),19,name+' off a wall, behind them'); none()
+
+    // On whom it hits it goes where they go, and goes off there after a while; on a wall or a floor it stays.
+    give('cling_pot'); T.set(at(4)); go(S); assert.equal(T.health(),20,'not yet'); assert.equal(shots().length,1); T.set(at(4,6)); B.set(at(4,5)); wait(200_000n); assert.ok(Math.abs(shots()[0].z-T.body().z)<.8,'goes with them'); fly(); assert.deepEqual(hp(T,B),[18,18],name+' there'); none('one that sticks')
+    settle(); T.set(at(4)); go(S); T.set(far[3],0); fly(); none('on somebody who fell'); settle(); go(0n); let still=0; fly(()=>{ if (shots()[0]?.vx===0) still++ }); assert.ok(still>=28&&still<=32,'as long '+still); none()
+
+    // What is for whoever it is on comes then too, and once; not to one who fell meanwhile, back up or not. What goes off round it leaves them out.
+    give('cling_dart'); T.set(at(4)); B.set(at(4,1)); go(S); assert.deepEqual([T.health(),shots().length],[20,1],name+' has done nothing yet'); T.set(at(4,6)); fly(()=>assert.ok(T.health()===20||!shots().length,'not before it ends')); wait(2n*S); assert.deepEqual(hp(T,B),[18,20],'once, where they are by then'); none('one that sticks and is for them')
+    settle(); T.set(at(4)); go(S); T.set(at(4),0); tick(); tick(); tick(); T.set(at(4),9); fly(); assert.equal(T.health(),9,'back up, and rid of it'); none(); settle(); T.set(at(4)); go(S); T.set(at(4),0); fly(); assert.equal(T.health(),0); none()
+    settle(); go(0n); fly(); none('on the ground')
+    give('cling_both'); T.set(at(4)); B.set(at(4,1)); go(S); assert.deepEqual(hp(T,B),[20,20]); fly(); assert.deepEqual(hp(T,B),[19,18],name+' each their own part'); none(); settle(); T.set(at(4)); go(S); T.set(at(4),0); tick(); tick(); tick(); T.set(at(4),9); B.set(at(4,1)); fly(); assert.deepEqual(hp(T,B),[7,18],'and what goes off is for whoever is there'); none()
+    give('cling_balm'); friend.set(at(4),10); go(S); assert.equal(friend.health(),10); fly(); assert.equal(friend.health(),12,name+' for a friend'); none()
+
+    // Taken along to where it holds: a wall or somebody, and nobody rooted.
+    give('vine_dart'); T.set(at(9)); go(1_200_000n); assert.ok(c.body().vy!==0||c.body().x>HERE.x+1,name+' is pulled '+c.body().x); none('one that pulls')
+    settle(); T.set(at(9)); ail(c,'rooted'); go(1_200_000n); assert.deepEqual([c.body().x,c.body().vy],[HERE.x,0],'rooted'); none()
+    drop(); settle()
+  }
+  // The sums of it.
+  const {apart,toward,bounced,passed}=require(out+'/check/flights.js'), v=(x,y=0,z=0)=>({x,y,z}), near=(a,b)=>assert.ok(Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z)<1e-6,JSON.stringify([a,b]))
+  assert.equal(Math.round(apart(v(1),v(0,0,3))),90); assert.equal(apart(v(1),v(0)),0); near(toward(v(4),v(0,0,9)),v(0,0,4)); near(toward(v(4),v(0,0,9),30),v(4*Math.cos(Math.PI/6),0,2)); near(toward(v(4),v(-1),90),v(0,0,-4)); near(toward(v(4),v(0)),v(4))
+  near(bounced(v(4,-2),v(0),(x,y)=>x>.1),v(-3,-2)); near(bounced(v(4,-2),v(0),(x,y)=>y<-.1),v(4,1.5)); near(bounced(v(4,-2),v(0),(x,y)=>x>.1&&y<-.1),v(-3,1.5))
+  assert.equal(passed(v(1,1),v(0),v(4)),1); assert.equal(passed(v(-3),v(0),v(4)),3); assert.equal(passed(v(2),v(2),v(2)),0)
+  db.npcBody.key.update({...E.body(),equipment:held}); side(A,''); side(B,''); clear(); [A,B,E,T].forEach((o,i)=>o.set(far[i])); wait(S); notes.push('shots that turn, jump on, come back, bounce, stick and pull, and volleys')
+}
+
 // 9. An NPC's AI, and what it leaves.
 {
   // A trap of the other side right on its way.
@@ -1209,6 +1316,13 @@ const near01=(a,b,by)=>Math.abs(a-b)<=by
     ...['after','fell'].flatMap(d=>[boom([harm]),{do:'spread',radius:2},{...low,then:[boom([harm])]}].map(p=>['fork_spray',e=>{e.does.push({do:d,seconds:2,then:[p]})},/reaches nobody twice/])),['fork_spray',e=>{e.does.push({do:'user',then:[{do:'mend',n:1}]})},/nothing to its user/],
     ['sink_ring',e=>{e.form.radius=9},/a spot needs/],['sink_ring',e=>{e.form.delay=0},/a spot needs/],['sink_ring',e=>{e.form.who='all'},/a spot needs/],['chalk_line',e=>{e.form.length=30},/a line needs/],['chalk_line',e=>{delete e.form.seconds},/a line needs/],['warm_aura',e=>{e.form.every=0.1},/an aura needs/],
     ...['fork_spray','chalk_line','cold_aura'].map(id=>[id,e=>{e.does=[{do:'zone',radius:2,seconds:3,every:1,then:[harm]}]},/zone can't be inside/])]) bad(id,change,why)
+  // Shots that turn.
+  for (const [id,change,why] of [['salvo_three',e=>{e.form.count=1},/a volley needs/],['salvo_three',e=>{e.form.count=10},/a volley needs/],['salvo_three',e=>{e.does.push({do:'user',then:[{do:'mend',n:1}]})},/nothing to its user/],['salvo_three',e=>{e.does=[{do:'zone',radius:2,seconds:3,every:1,then:[harm]}]},/zone can't be inside/],
+    ['chain_spark',e=>{delete e.form.jump},/a chain needs/],['chain_spark',e=>{e.form.count=9},/a chain needs/],['chain_spark',e=>{e.form.jump=13},/a chain needs/],['chain_spark',e=>{e.does=[blast]},/chain/],['chain_spark',e=>{e.form.through=1},/through/],['chain_spark',e=>{e.form.gravity=9},/gravity/],
+    ['seek_dart',e=>{e.form.seeks=5},/seeks/],['seek_dart',e=>{e.form.through=1},/through/],['home_blade',e=>{e.form.seeks=90},/seeks/],['seek_star',e=>{e.form.jump=3},/jump/],['moon_blade',e=>{e.form.curve=91},/curve/],['seek_star',e=>{e.form.curve=30},/curve/],['home_blade',e=>{e.form.gravity=9},/gravity/],
+    ['hop_twice',e=>{e.form.bounces=7},/bounces/],['hop_twice',e=>{e.form.bounces=1.5},/bounces/],['salvo_three',e=>{e.form.bounces=2},/bounces/],['cling_pot',e=>{e.form.sticks=9},/sticks/],['cling_pot',e=>{e.form.bounces=2},/sticks|bounces/],['seek_star',e=>{e.form.sticks=1},/sticks/],
+    ['vine_dart',e=>{e.does.push({do:'hook'})},/hook/],['salvo_three',e=>{e.does=[{do:'hook'}]},/hook/],['vine_dart',e=>{e.does=[{do:'burst',radius:1,then:[{do:'hook'}]}]},/hook/],['hop_twice',e=>{e.does=[{do:'hook'}]},/hook/],['cling_pot',e=>{e.form.once=true},/once is for/],['hop_pot',e=>{e.does.push({do:'after',seconds:1,then:[blast]})},/reaches nobody twice/]]) bad(id,change,why)
+  for (const e of flying) assert.deepEqual(missing(e),[],e.id)
   for (const is of ['disarmed','unyielding','leeching','farsighted','arrowproof','mirrored','primed']) bad('root_band',e=>{e.while[0].is=is},/while must list/)
   for (const is of ['surefooted','clearheaded','piercing','sweeping','hasty','thorny']) { const e=one('root_band'); e.while[0].is=is; assert.equal(checkUsables([e],armour).size,1,is) }
   for (const p of [{do:'steal'},{do:'hand'},{do:'lift',n:4},{do:'spread',radius:3},{do:'pull',n:2},{do:'after',seconds:1,then:[harm]},{do:'fell',seconds:9,then:[harm]},...['slowed','bleeding','exposed','dulled','clumsy','dazed','cowed','charged'].map(is=>({do:'has',is,seconds:2}))]) bad('kind_dart',e=>{e.does.push(p)},/not for friends/)

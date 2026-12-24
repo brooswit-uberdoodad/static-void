@@ -105,6 +105,9 @@ assert.ok(spares('militia', 'guard', {...muster, same: 2, holding: 1}) && !spare
   // Too few of two things alike: the one that comes first in the game. Each building's shelf by itself, whatever is on another's.
   assert.deepEqual(lacks([on('coat', 2, 0), on('axe', 2, 0)]).map(l => l[0]), ['axe', 'coat'])
   assert.deepEqual(lacks([on('coat', 2, 3), on('coat', 2, 0)]), [['coat', 3, true]])
+  // What nobody could come for yet, a master's sword with nobody in that trade, waits for all that somebody could, however little there is of it.
+  const come = has => lacksOf([on('sword', 1, 0), on('coat', 4, 3)], {}, first, item => item !== 'sword' || has).map(l => [l.item, l.n, l.low])
+  assert.deepEqual([come(false), come(true)], [[['coat', 3, true], ['sword', 2, false]], [['sword', 2, true], ['coat', 3, true]]])
 
   const recipes = [{name: 'coat', from: {cloth: 5}, items: {coat: 1}, seconds: 9, station: ['bench']}, {name: 'sword', from: {metal: 60}, items: {sword: 1}, seconds: 9, station: ['bench']},
     {name: 'cloth', from: {fiber: 10}, to: {cloth: 5}, seconds: 9, station: ['loom'], keep: 10}], one = (item, n) => ({item, n, low: true, full: 0})
