@@ -39,9 +39,39 @@ static class CellarCutCheck
         var missing=town.Bed(0,0,0,b=>true);
         Need(missing.HasValue && missing.Value.Earth && missing.Value.Lo==-4,"destroyed floor still exposes excavated earth");
         var bare=GroundCut.Of(1,(x,z)=>x==0&&z==0?missing:null,(x,z)=>0);
-        int lowered=0;
-        foreach (var e in bare.Sides) if(e.Y==-4) lowered++;
-        Need(lowered>=6,"lowered earth floor geometry");
+        // Count actual horizontal upward-facing triangles, not merely the
+        // lowered vertices of vertical retaining walls. A corner is one
+        // quarter-cell of bare ground at exactly the movement base.
+        int floorFaces=0; double floorArea=0;
+        for(int i=0;i<bare.Sides.Count;i+=3) {
+            var a=bare.Sides[i]; var b=bare.Sides[i+1]; var c=bare.Sides[i+2];
+            if(a.Y!=-4||b.Y!=-4||c.Y!=-4) continue;
+            double up=(b.Z-a.Z)*(c.X-a.X)-(b.X-a.X)*(c.Z-a.Z);
+            if(Math.Abs(up)<1e-9) continue;
+            Need(up>0,"bare earth triangle faces upward");
+            floorFaces++; floorArea+=up/2;
+        }
+        Need(floorFaces==2 && Math.Abs(floorArea-.25)<1e-9,"destroyed cellar shows exactly one quarter-cell of horizontal earth at its movement base");
+        // Cover all four quadrants and an interior cell, not just the first
+        // corner of a single isolated chunk.
+        for(int cz=0;cz<=1;cz++) for(int cx=0;cx<=1;cx++) {
+            var q=GroundCut.Of(1,(x,z)=>x==cx&&z==cz?missing:null,(x,z)=>0);
+            double area=0;
+            for(int i=0;i<q.Sides.Count;i+=3) {
+                var a=q.Sides[i];var b=q.Sides[i+1];var c=q.Sides[i+2];
+                if(a.Y!=-4||b.Y!=-4||c.Y!=-4)continue;
+                area+=((b.Z-a.Z)*(c.X-a.X)-(b.X-a.X)*(c.Z-a.Z))/2;
+            }
+            Need(Math.Abs(area-.25)<1e-9,"each of the four ground quadrants is closed upwards");
+        }
+        var interior=GroundCut.Of(2,(x,z)=>x==1&&z==1?missing:null,(x,z)=>0);
+        double interiorArea=0;
+        for(int i=0;i<interior.Sides.Count;i+=3) {
+            var a=interior.Sides[i];var b=interior.Sides[i+1];var c=interior.Sides[i+2];
+            if(a.Y!=-4||b.Y!=-4||c.Y!=-4)continue;
+            interiorArea+=((b.Z-a.Z)*(c.X-a.X)-(b.X-a.X)*(c.Z-a.Z))/2;
+        }
+        Need(Math.Abs(interiorArea-1)<1e-9,"interior cellar cell has one complete square of earth, no gap or duplicate");
         town.Apply(new StaticVoidTownsFrame { keys=new[]{"farm","footing"}, masonry=new[]{new StaticVoidMasonry{work="farm",section=0,state="00"}} },
             new List<TownBlocks.Work>(),new List<TownBlocks.Work>(),new List<TownBlocks.Change>());
         Need(town.Bed(0,0,0,b=>true).Value.Earth,"empty planned cellar already excavated");
