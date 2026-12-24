@@ -2027,7 +2027,8 @@ type Creature = NonNullable<ReturnType<Context['db']['entity']['roomId']['find']
 export type HitBy = {who:string, impact:number, cause:Cause, weapon:string, from:{x:number, z:number}, steady?:boolean, fells?:boolean, push?:Push,
   /** An artifact did it by itself: it sets off no other. */ quiet?:boolean,
   /** What it had a while longer for is over (uses.ts falls): nothing is in the way of that. */ ends?:boolean,
-  /** Cells above the target's feet that it landed at, when that is known: whether it is the rider's alone (ridables.ts exposed). */ over?:number};
+  /** Cells above the target's feet that it landed at, when that is known: whether it is the rider's alone (ridables.ts exposed). */ over?:number,
+  /** Only madness had it land, there or on whoever was thrown against this one (astray). */ strays?:boolean};
 
 // The state a hit target is in now (impact.ts active).
 function reactionOf(ctx:Context, key:string):State {
@@ -3279,7 +3280,8 @@ function takeHit(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy):'hit' 
   const met = c.health > 0 && !by.ends;   // what is on them, or by them, has its part in it
   if (by.cause !== 'shot' && by.cause !== 'collision') unveil(ctx, by.who);
   const beside = isCalled(c.key);   // nobody minds what becomes of somebody called, nor has anything for it
-  const strays = met && astray(ctx, by.who, c);
+  const strays = met && astray(ctx, by, c);
+  if (strays && !by.strays) by = {...by, strays};
   if (met && !beside && !strays) wronged(ctx, c.roomId, c.faction, by.who);
   if (met && !by.steady && !strays) summoned.blows(ctx, c.key, by.who);
   if (catalog.size && met && use.lingers(ctx, c.key)) damage = 0;
@@ -3400,21 +3402,27 @@ function whereabouts(ctx:Reading, key:string, roomId:string):{x:number, z:number
 const lets = (ctx:Context, key:string, of:string) => catalog.size > 0 && use.cowed(ctx, key, of);
 // Whether somebody maddened would hit that one, whoever's side it is on.
 const raves = (ctx:Context, by:Side, c:Actor) => catalog.size > 0 && mayRave(by, c) && use.raves(ctx, by.key);
-// Whether nothing but that had it hit: nobody holds such a hit against them, or has them to thank for it.
-const astray = (ctx:Context, by:string, c:Actor) => {
-  const who = catalog.size > 0 && by && use.raves(ctx, by) ? characterOf(ctx, by) : undefined;
-  return !!who && !mayStrike(who, c, feudIn(ctx, c.roomId));
+// Whether nothing but that had it hit, or had the blow that threw it there: nobody holds such a hit against them, or has them to thank for it.
+const astray = (ctx:Context, by:HitBy, c:Actor) => {
+  const who = catalog.size > 0 && !by.strays && by.who && use.raves(ctx, by.who) ? characterOf(ctx, by.who) : undefined;
+  return !!by.strays || !!who && !(by.cause === 'shot' ? mayShoot : mayStrike)(who, c, feudIn(ctx, c.roomId));
 };
 // How long it takes over that, with what is on it.
 const stretched = (ctx:Context, key:string, micros:bigint) => catalog.size ? use.paced(ctx, key, micros) : micros;
 // Whether an AI doesn't notice somebody who isn't hidden from it (sightIn), lets them be, or takes a likeness for them.
 const misses = (ctx:Context, c:Actor, o:{key:string, x:number, z:number}) => catalog.size > 0 && (drawn.misses(ctx, c, o) || use.misses(ctx, c, spot(c), o));
 // Where the players are that the room's creature may go after, of those it sees: the one who taunted it, if that one is there, and nobody
-// it was made to forget. Each is where it takes them to be: a likeness of theirs (likeness.ts) in their place.
+// it was made to forget. Each is where it takes them to be: a likeness of theirs (likeness.ts) in their place. Maddened, whoever is nearest
+// of all it sees, an NPC too.
 const huntedBy = (ctx:Context, c:Actor, players:readonly Player[], world:ReturnType<typeof arrowWorld>):(Cell & {who:string})[] => {
   const seen = players.filter(p=>p.health>0).map(p=>({who:playerKey(p.identity), as:mindedFor(ctx, c, p)})).filter(({as})=>canSee(world, c, targetOf(world, as)));
   const first = catalog.size ? use.first(ctx, c.key) : undefined, mad = first ? seen.filter(p=>p.who === first) : [];
-  return (mad.length ? mad : catalog.size ? seen.filter(p=>!use.forgot(ctx, c.key, p.who)) : seen).map(({who, as:{x,z}})=>({who,x,z}));
+  const goes = (mad.length ? mad : catalog.size ? seen.filter(p=>!use.forgot(ctx, c.key, p.who)) : seen).map(({who, as:{x,z}})=>({who,x,z}));
+  if (mad.length || !catalog.size || !use.raves(ctx, c.key)) return goes;
+  const {hidden} = sightIn(ctx, c.roomId, feudIn(ctx, c.roomId)), far = (o:Cell) => Math.hypot(o.x - c.x, o.z - c.z);
+  for (const o of charactersIn(ctx, c.roomId)) if (o.kind === 'npc' && o.health && !o.as?.startsWith('player:') && mayRave(c, o) && !hidden(c, {...o, ...spot(o)}) &&
+    !misses(ctx, c, {...o, ...spot(o)}) && canSee(world, c, targetOf(world, o))) goes.push({who:o.key, x:o.x, z:o.z});
+  return goes.sort((a, b)=>far(a) - far(b)).slice(0, 1);
 };
 // Whom the room's creature takes a player to be: them, or a likeness of theirs.
 const mindedFor = (ctx:Context, c:Actor, p:Player):Actor => {
