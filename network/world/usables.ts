@@ -156,7 +156,7 @@ const fields = {
   usable:['id', 'kind', 'charges', 'every', 'cast', 'recover', 'motion', 'form', 'does', 'look', 'ai', 'price'],
   artifact:['id', 'kind', 'slots', 'on', 'cause', 'cooldown', 'shares', 'does', 'while', 'if', 'price'],
   form:['kind', 'who', 'speed', 'range', 'gravity', 'through', 'radius', 'arm', 'seconds', 'reach', 'keeps', 'arc', 'hits', 'count', 'once', 'delay', 'length', 'every', 'jump', 'seeks', 'bounces', 'sticks', 'curve'],
-  part:['do', 'n', 'radius', 'who', 'is', 'seconds', 'down', 'then', 'every', 'takes', 'if', 'ends', 'look', 'most', 'what', 'charges', 'by', 'up', 'out', 'shape', 'act'],
+  part:['do', 'n', 'radius', 'who', 'is', 'seconds', 'down', 'then', 'every', 'takes', 'if', 'ends', 'look', 'most', 'what', 'charges', 'by', 'up', 'out', 'shape', 'act', 'kind'],
 };
 
 /** The words an entry uses that this engine can't do yet, each once: none when it

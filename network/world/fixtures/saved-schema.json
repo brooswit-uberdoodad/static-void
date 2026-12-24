@@ -1339,5 +1339,16 @@
    "z i32()",
    "until u64()"
   ]
+ },
+ "called": {
+  "options": "{name:\"called\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "of string()",
+   "until u64()",
+   "foe string()",
+   "foeTill u64()"
+  ]
  }
 }

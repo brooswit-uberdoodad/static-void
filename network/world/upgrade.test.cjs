@@ -53,6 +53,7 @@ const before = clone(pack)
 before.seeds = former
 delete before.formerSeeds
 delete before.terrain.profile
+if (before.towns?.natural) { delete before.towns.natural; delete before.towns.ring?.land } // new with those seeds
 const first = build(before, engine && path.join(path.resolve(engine), 'network/world')), second = build(pack)
 // Plain names for players, equal when the same.
 if (!String.prototype.isEqual)
@@ -174,7 +175,7 @@ for (const [roomId, index] of uses) {
   // --- The next list change: the room knows its seed, formerSeeds or not ----
   api.walkIntent(at(c), {sequence: 1, mx: 1000, mz: 0})
   api.leave(at(c))
-  for (const formerSeeds of [former, undefined]) {
+  for (const formerSeeds of pack.towns?.natural ? [former] : [former, undefined]) { // natural seeds need the list (pack.ts)
     const later = clone(pack)
     later.seeds = [...pack.seeds].reverse()
     later.formerSeeds = formerSeeds

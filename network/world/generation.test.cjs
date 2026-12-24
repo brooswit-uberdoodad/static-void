@@ -141,7 +141,8 @@ if (landmarkDef) assert.throws(bad(p => { p.structures.find(s => s.name === land
 
 // --- Streamed chunks -------------------------------------------------------
 const chunk = (room, seed, cx, cz) => JSON.parse(survey.materialize(room, seed, cx, cz))
-const seeds = survey.seeds
+// Each as the world it makes: one whose towns take the land as they find it (pack.ts natural) isn't its bare number.
+const seeds = survey.seeds.map(s => survey.seedAs(s, !!world.towns?.natural?.seeds.includes(s)))
 assert.ok(seeds.length >= 2, 'a world pack needs a second seed to switch to')
 assert.equal(survey.seedFor('alpha', 0), seeds[0])
 assert.equal(survey.seedFor('alpha', seeds.length), seeds[0])
@@ -186,17 +187,18 @@ for (const seed of seeds) {
   for (const [key, c] of window) {
     // cubes only where a tower stands, a sea and biomes only on a coast seed
     // (land.ts), and how steep ground may be or how many towns stand on it only
-    // where the pack says so, the towns from the third on, and that one was taken
+    // where the pack says so, the towns from the third on, that the land under
+    // them is as it was found only where it is, and that one was taken
     // out of the sea only where it was, so other worlds keep their payloads.
     const coast = Number.isFinite(survey.landAt(seed, 0, 0).sea)
     assert.deepEqual(Object.keys(c), ['format', 'catalog', 'roomId', 'seed',
       ...(world.terrain.steep === undefined ? [] : ['steep']),
-      ...((world.towns?.towns.length ?? 0) > 2 ? ['towns'] : []), ...(relocated.has(seed) ? ['ashore'] : []), 'cx', 'cz', 'heights', 'tiles', 'regions',
+      ...((world.towns?.towns.length ?? 0) > 2 ? ['towns'] : []), ...(survey.isNatural(seed) ? ['natural'] : []), ...(relocated.has(seed) ? ['ashore'] : []), 'cx', 'cz', 'heights', 'tiles', 'regions',
       ...(c.cubes ? ['cubes'] : []), ...(coast ? ['sea', 'land'] : [])])
     if (coast) assert.ok(c.land.length === c.heights.length && /^[0-7]+$/.test(c.land), 'a biome for every corner of ' + key)
     if (c.cubes) assert.ok(c.cubes.length > 0 && c.cubes.every(q => Math.floor(q.x / size) === c.cx && Math.floor(q.z / size) === c.cz &&
       (defs.get(q.id).shape === 'floor' || !c.tiles.some(t => t.x === q.x && t.z === q.z))), 'cubes inside their chunk and off flat tiles ' + key)
-    assert.equal(c.seed, seed)
+    assert.equal(c.seed, survey.numberOf(seed))
     if ('towns' in c) assert.equal(c.towns, world.towns.towns.length)
     if ('ashore' in c) assert.equal(c.ashore, world.towns.ashore)
     assert.equal(c.heights.length, (size + 1) * (size + 1))
@@ -261,7 +263,7 @@ assert.ok(ms < 2000, 'nine chunks took ' + ms + ' ms')
 const {remove, add} = survey.reconcile('alpha', seeds[0], [{roomId: 'alpha', x: 0, z: 0}], [], survey.joinBudget)
 assert.equal(remove.length, 0)
 assert.equal(add.length, 9)
-assert.ok(add.every(c => JSON.parse(c.payload).seed === seeds[0]))
+assert.ok(add.every(c => JSON.parse(c.payload).seed === survey.numberOf(seeds[0])))
 console.log('PASS WFC solver, ' + Object.keys(world.tilesets).length + ' tileset(s) connected, pack checks, ' +
   seeds.length + ' seeds distinct, seams, spawn clear, landmark near spawn (' + ms.toFixed(0) + ' ms for 9 chunks)' +
   (world.towns?.ashore ? `, a town taken out of the sea on ${relocated.size}` : ''))

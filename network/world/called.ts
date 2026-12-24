@@ -39,7 +39,7 @@ const npcOf = (key:string) => key.slice('npc:'.length);
 
 export type Called = ReturnType<typeof called>;
 export function called(kinds:readonly Calling[], h:Hooks) {
-  const any = (ctx:Reading) => kinds.length > 0 && Number(ctx.db.called.count()) > 0;
+  const any = (ctx:Reading) => Number(ctx.db.called.count()) > 0;
   const rowOf = (ctx:Reading, key:string) => isCalled(key) && any(ctx) ? ctx.db.called.key.find(npcOf(key)) : undefined;
   const oneOf = (ctx:Reading, who:string) => any(ctx) ? [...ctx.db.called.iter()].find(r => r.of === who) : undefined;
   const end = (ctx:Context, key:string) => { ctx.db.called.key.delete(key); h.drops(ctx, key); };
@@ -93,12 +93,12 @@ export function called(kinds:readonly Calling[], h:Hooks) {
       const row = rowOf(ctx, c.key), who = row && h.characterOf(ctx, row.of), here = spot(c), at = who && spot(who);
       return at && Math.hypot(at.x - here.x, at.z - here.z) > NEAR ? {x:cellOf(at.x), z:cellOf(at.z)} : undefined;
     },
-    /** Those whose time is over go, and those whose caller is down or away. Whether there are any left. */
+    /** Those whose time is over go, those whose caller is down or away, and those of a kind the game has no more. Whether there are any left. */
     tick(ctx:Context):boolean {
       if (!any(ctx)) return false;
       for (const row of [...ctx.db.called.iter()].sort((a, b) => a.key < b.key ? -1 : 1)) {
         const who = h.characterOf(ctx, row.of);
-        if (row.until <= nowOf(ctx) || !who?.health || who.roomId !== row.roomId) end(ctx, row.key);
+        if (row.until <= nowOf(ctx) || !who?.health || who.roomId !== row.roomId || !callingOf(kinds, ctx.db.campUnit.key.find(row.key)?.camp ?? '')) end(ctx, row.key);
       }
       return any(ctx);
     },

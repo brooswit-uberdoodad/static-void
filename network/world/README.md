@@ -954,10 +954,11 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   server's reach (its radius and half a body, `FieldShape.cs`). On a stair or a hillside only the floors
   the server reaches from its height are marked: a strip those less than 1.2 over or under it, the others
   as far as their radius goes up and down as well. The inside of a ring fills in until it goes off, once
-  an answer to a use of this player's has told the server's time. Both are there in any game that installs
+  an answer to a use of this player's has told the server's time. `StaticVoidTies` draws each tie as a plain
+  straight band between the two it holds. All are there in any game that installs
   its items, one without quick slots too, for what NPCs use. A game's items JSON may give each kind a look of its own, else it is in the item's `color`
   (`"fields": [{"kind": "spot", "color": "#ff6a3c", "edge": 0.12, "line": 0.9, "fill": 0.12}]`; the kinds are
-  `spot`, `line`, `aura` and `zone`). It draws over whatever a game shows for a zone's own shot, and makes no sound. The quick bar lists this player's own conditions
+  `spot`, `line`, `aura` and `zone`, and `tether` for a tie, whose `edge` is how wide it is and `line` how solid). `StaticVoidFields` draws over whatever a game shows for a zone's own shot. None of it makes a sound. The quick bar lists this player's own conditions
   over itself, bad ones first, each with its time left; a game's items JSON names them
   (`"conditions": [{"id": "slowed", "name": "Slowed", "text": "walks at half speed", "bad": true}]`, `Conditions.cs`).
   `NODE_PATH="$STATIC_VOID_SDK_ROOT"
@@ -1132,7 +1133,7 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   only on a spot. They hold people up and stop shots by the rules a town's blocks go by, and clients get them in the same two views (the work `conjured`, of no town), so nothing new draws them. But no town owns, counts, repairs or pays for
   them, breaking one earns nothing and angers nobody, and anybody at all breaks a block in three blows, with what stands on it. They stand on open ground only: never in or within two cells of a town, tower, outpost or stump, over deep water,
   within four cells of where people arrive, on one another, or in a cell that any body is in or over. A cell that is taken is left out; steps and a bridge need their middle row whole. With no room at all the use is refused (`place`) and costs nothing; if the room goes during the
-  delay of a spot, the charge is spent. Three for each user and 24 in a room, the oldest go first. A town that comes to build there has the ground. When their time is up, all goes at once: whoever is on them falls from there, and traps and areas that lay on them lie on the ground.
+  delay of a spot, the charge is spent. Three for each user and 24 in a room, the oldest go first. A town that comes to build there has the ground. When their time is up, all goes at once: whoever is on them falls from there, and traps and areas that lay on them lie on the ground. Those a saved room has standing when a game stops raising any last out their time, to touch and to see; if the pack no longer has their blocks, they are gone for both at once.
 * **`decoy`** leaves a likeness of its user for `seconds` 1 to 60 (`likeness.ts`): it `stand`s, `run`s the way they looked, round what is in its way and never over an edge, or goes for foes in reach and
   strikes at them (`fight`), which hurts nobody. Once in an entry, right inside `does`, on a `self`, a `spot` or a `lob` that doesn't bounce. It is an NPC like any other, with the user's side, looks and weapon in hand, but it has nothing
   on it, any hit at all ends it, and nobody has hurt or killed anyone by that: no loot, grudge or credit. It stands to everyone as its user does, except that it can't be helped. An AI that could mind either minds it and not its user, as long as it is within
@@ -1141,6 +1142,12 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   as a person and wears and holds what they do, an NPC's what that NPC does; an older client draws a person's as the game's default NPC.
 * **`noise`** gives every foe within `radius` 1 to 32, and 8 up or down, who is an AI a place to go and look at for 12 seconds, once it sees nobody to fight. A camp's goes there; a town's goes no further than the ground it holds, a guard
   no further than its post's, and a raid under way isn't turned. Once within 2 cells it has seen all there is. Nothing is heard by players: it has no sound of its own.
+* **`call`** has one of the pack's `callings` fight beside its user for `seconds` 1 to 60 (`called.ts`): `{kind, creature, equipment, health?, pace?, rest?, skills?, wallrun?}`, as in a camp's wave, up to 32, each `kind` its own.
+  Once in an entry, right inside `does`, on a `self` or a `spot`; a kind the pack doesn't have is refused as the module loads. It has the row, body and mind of a camp's member, so it walks, swings, shoots, is hit and falls by the same rules.
+  It stands to everyone as its caller does, and what it does is its caller's doing: scores, grudges and quarrels are theirs. It goes for its caller's foes and whatever is hostile within 16 cells of either of them, and for whoever has come to blows
+  with one of the two in the last 8 seconds, though one that shoots leaves neutral players alone, as any shot does. With nobody to fight it keeps within 3 cells of its caller. Its side's help reaches it. Nobody has anything for felling it: no loot, score,
+  grudge or artifact's turn. A town isn't called out by one. One for each user, a new one takes the old one's place, and it goes with its time, or as its caller falls or leaves. With no room for it a use is refused (`place`) and costs nothing; if the room goes
+  during the delay of a spot, the charge is spent. An AI calls one with a foe there, and not while it has one. Clients get it as an NPC, by its `creature`. In a saved room that goes on in a game without its `kind`, it is gone at once.
 * **Conditions of a fight.** `bleeding` costs 1 for every 8 cells its bearer walks, never for being thrown; `exposed`: no ward or shell
   takes anything for them; `dulled`: their next hit does no harm; `clumsy`: half as long again to wind up and recover, whatever they
   do; `cowed`: they can't hurt whoever did it to them; `charged`: a hit on them does 1 to the nearest of their side within 3 cells;
@@ -1179,7 +1186,7 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   a server without them costs a client nothing.
 * **In Unity** `StaticVoidRoomSession.SendUse(sequence, slot, itemId, aim)` asks, with the slot and item of
   `StaticVoidQuickBar.Pressed`, and `ChargesChanged`, `UseAnswered`, `UsesChanged`, `ConditionsChanged`,
-  `TrapsChanged` and `FieldsChanged` are those views. The quick bar, `StaticVoidTraps`, `StaticVoidFields`, `StaticVoidUseSounds` and the characters listen by themselves; a game only sends.
+  `TrapsChanged`, `FieldsChanged` and `TiesChanged` are those views. The quick bar, `StaticVoidTraps`, `StaticVoidFields`, `StaticVoidTies`, `StaticVoidUseSounds` and the characters listen by themselves; a game only sends.
 
 `node usables.test.cjs` plays it with two players and an NPC: every refusal, the swap during a cast,
 leaving and coming back, dropping and picking up, a republish, traps, zones, halos, veils, shots that turn, what is worn, and getting up once.
@@ -1190,8 +1197,9 @@ bought back by somebody else, over a republish, fallen with an NPC and fetched b
 `bash tools/world/session.sh` (Mono and a C compiler; `check.sh` runs it too) runs the real `StaticVoidRoomSession`
 as a WebGL build compiles it: the exact item, slot and number a use asks for, another room's frames left
 alone, and everything gone and told again over a room change or a lost connection.
-`node conjured.test.cjs` does so with raised blocks, for a player and a townsperson, and with a town at work around them.
-`node likeness.test.cjs` does so with likenesses and noises, for a player and a townsperson, before a camp's, a town's and the room's creature.
+`node conjured.test.cjs` does so with raised blocks, for a player and a townsperson, in a saved room that goes on in a game without any, and with a town at work around them.
+`node likeness.test.cjs` does so with likenesses and noises, for a player and a townsperson, before a camp's, a town's and the room's creature, and in a saved room that goes on in a game without any.
+`node called.test.cjs` does so with those an item calls, for a player and a townsperson: whom they fight, whose doing it is, and a saved room that goes on in a game without any.
 
 ## Ownership and protocol
 
@@ -2905,6 +2913,9 @@ role and `at`, taken `from` that very unit:
   has had the job longest of those who are free goes and learns it, at a station of the kind `master`.
   That place is theirs from then on, also while they are out on a raid, so a building needs one for
   each of the jobs it has a master of. When they die it is open again, and the next one goes.
+- A building keeps one set for each master it can have, not one for each place that could be theirs. What nobody but a
+  master wears is made once somebody is in their trade; until then everybody else's gear comes first. And a town
+  puts by for one master at a time, not for a whole raid of them, so a dear one doesn't keep it poor.
 - They keep their trade, and wear and drop the `kit` like anybody's gear. The unit's own `health` and `kit`
   are what makes them stronger.
 - They stand and fight. A master among the workers goes for a foe the others run from, though not for

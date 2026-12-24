@@ -37,7 +37,7 @@ import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, typ
   checkOdds, checkDurations, checkBash, checkFall, fallDamage, ratio, roll, forceOf, cellsOf, harmOf, apply, atLeast, active, DOWN, putsDown, bashKind, inFront, wayOff} from './impact';
 import {knockback, type Push} from './knockback';
 import {placing} from './places';
-import {conjuring as conjuringOf, workOf, masonryOf} from './conjured';
+import {conjuring as conjuringOf, stands, workOf, masonryOf} from './conjured';
 import {likenesses, isLikeness} from './likeness';
 import {called as calledBy, callingOf, isCalled} from './called';
 import {type SweepRules, type SweepTarget, type Side as CutSide, checkSweep, swingSide, arcOf, crescentRange, crescentWall, crescentSpeed, crescentLeg, CRESCENT} from './sweep';
@@ -1409,7 +1409,7 @@ function dropNpc(ctx:Context, key:string) {
   letGo(ctx, npcKey(key));
   ctx.db.npc.key.delete(key);
   calm(ctx, npcKey(key));
-  if (catalog.size) { ctx.db.likeness.key.delete(key); ctx.db.lured.key.delete(key); ctx.db.called.key.delete(key); }
+  ctx.db.likeness.key.delete(key); ctx.db.lured.key.delete(key); ctx.db.called.key.delete(key);
   const body = ctx.db.npcBody.key.find(key);
   if (!body) return;
   // It goes with what it was sent out with; what it took off a player stays.
@@ -2198,7 +2198,7 @@ const mounted = new Map((towns?.towns ?? []).flatMap(t => t.units.flatMap(u => {
 function npcCharacter(ctx:Context, n:Npc):Actor {
   const key = npcKey(n.key), {roomId} = n;
   const b = Number(ctx.db.npcBody.count()) ? ctx.db.npcBody.key.find(n.key) : undefined, up = mountOf(ctx, key);
-  const likenessOf = catalog.size ? drawn.ofWhom(ctx, key) : undefined;
+  const likenessOf = drawn.ofWhom(ctx, key);
   return {key, kind:'npc', roomId, name:n.creature, stance:n.stance, x:n.x, z:n.z, health:n.health, tall:up?.kind.tall ?? mounted.get(n.creature), mount:up?.row.key,
     body:b ? {x:b.x, z:b.z, y:b.y, vy:b.vy, crouch:b.crouch, grip:b.grip, ...movesOf(ctx, key)} : undefined,
     skills:npcSkills.get(n.creature) ?? UNSKILLED, readyAt:b?.readyAt ?? 0n, downUntil:b?.downUntil ?? 0n, faction:factionOf(ctx, key, roomId), sparing:true,
@@ -5882,9 +5882,10 @@ const worksNear = (ctx:Seeing) => {
     s.minX<=n.maxX && s.maxX>=n.minX && s.minZ<=n.maxZ && s.maxZ>=n.minZ) : [];
 };
 
+// Whether the game raises any now or not: whoever walks into one sees it (conjured.ts stands).
 const conjuredNear = (ctx:Seeing) => {
   const n = nearOf(ctx);
-  return n && conjurable ? [...ctx.db.conjured.iter()].filter(s => s.roomId===n.roomId && s.minX<=n.maxX && s.maxX>=n.minX && s.minZ<=n.maxZ && s.maxZ>=n.minZ) : [];
+  return n ? [...ctx.db.conjured.iter()].filter(s => s.roomId===n.roomId && s.minX<=n.maxX && s.maxX>=n.minX && s.minZ<=n.maxZ && s.maxZ>=n.minZ && stands(s)) : [];
 };
 
 /** The blueprints of every work over a player's chunks, conjured ones (conjured.ts) among them. */
@@ -5938,7 +5939,7 @@ export const storesInMyRoom = db.view({name:'stores_in_my_room', public:true},
 /** Whose likeness an NPC in a player's room is (likeness.ts), so that a person's is drawn as that person. */
 export const likenessesInMyRoom = db.view({name:'likenesses_in_my_room', public:true},
   t.array(t.row('LikenessInRoom', {key:t.string().primaryKey(), of:t.string()})), ctx => {
-    const self = catalog.size && Number(ctx.db.likeness.count()) ? ctx.db.player.identity.find(ctx.sender) : undefined;
+    const self = Number(ctx.db.likeness.count()) ? ctx.db.player.identity.find(ctx.sender) : undefined;
     if (!self) return [];
     const seen = sees(ctx, self);
     return [...ctx.db.likeness.iter()].filter(r => r.roomId === self.roomId).flatMap(({key, of}) => { const b = ctx.db.npcBody.key.find(key); return b && seen(b) ? [{key, of}] : []; });
