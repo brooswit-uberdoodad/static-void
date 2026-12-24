@@ -4078,7 +4078,14 @@ export function townsfolk(h: Hooks) {
     // Nor do its shops wait for that: with hands enough one of them sees to what one is known for and is out of.
     if (def.folk?.shops && !post && crew >= def.folk.hands && setTo(m, 'turn', claims, places, home, miss)) return;
     const unbuilt = works.filter(w => !w.finished && mine(w));
-    const list = [...works.filter(w => broken(w) && mine(w)), ...unbuilt.filter(w => w.index >= OUT), ...unbuilt.filter(w => w.index < OUT)];
+    // An active outpost used to attract every unposted worker before any
+    // core work, delaying the next main building even with plenty of hands.
+    // Keep existing assignments until their next choice, and aim at half the
+    // general crew for the core while both kinds of work are available.
+    const core = unbuilt.filter(w => !centreOf(here, w.index)), outer = unbuilt.filter(w => !!centreOf(here, w.index));
+    const general = !post && core.length && outer.length ? t.folk.filter(o => o.town === town.key && unitOf(town, o.unit)?.role === 'worker' && !postOf(ctx, here, o.key)).length : 0;
+    const coreFirst = !post && (!outer.length || general > 0 && core.reduce((n, w) => n + busy('block', w.key), 0) < Math.ceil(general / 2));
+    const list = [...works.filter(w => broken(w) && mine(w)), ...(coreFirst ? [...core, ...outer] : [...outer, ...core])];
     for (const w of list) {
       const want = wanted(m, w);
       if (!want) continue;
