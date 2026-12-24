@@ -70,7 +70,8 @@ namespace StaticVoid
         /// What the conditions an item can put on somebody are called on screen.
         public ConditionLook[] conditions = Array.Empty<ConditionLook>();
         /// How the areas items make are drawn on the ground, by their kind: spot,
-        /// line, aura or zone (StaticVoidFields). A kind left out has the plain look.
+        /// line, aura or zone (StaticVoidFields), and tether for what ties two
+        /// together (StaticVoidTies). A kind left out has the plain look.
         public FieldLook[] fields = Array.Empty<FieldLook>();
         public int backpackSize = 24, backpackColumns = 6;
         /// The server's slot names for the quick slots, first key first, four at
@@ -191,6 +192,7 @@ namespace StaticVoid
             // Whoever made them: NPCs use items in a game that gives players no quick slots too.
             StaticVoidTraps.Attach(inventory);
             StaticVoidFields.Attach(inventory);
+            StaticVoidTies.Attach(inventory);
             if (inventory.catalog.traders.Length > 0) (inventory.trading = session.gameObject.AddComponent<StaticVoidTrading>()).inventory = inventory;
         }
 
