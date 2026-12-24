@@ -1822,8 +1822,9 @@ that is broken under them, and on nothing else that is left, falls with it for r
 (Landing, above). Until they are down they have a row in `toppled`, a private table: their
 key, and who broke it, which is who is to blame for what the fall does. A player's own
 ticks take them down, as after a jump; NPCs, and players who are knocked down, come down
-on the room's clock. Whoever hung from an edge that goes lets go of it, and that is
-an ordinary fall, nobody's doing.
+on the room's clock, onto the same ground whether or not anybody has that chunk loaded.
+Whoever hung from an edge that goes lets go of it, and that is an ordinary fall, nobody's
+doing.
 
 Nothing looks for what doesn't stand when a pack turns this on. A town saved
 before keeps every block it has, hanging ones too, until something that touches or
