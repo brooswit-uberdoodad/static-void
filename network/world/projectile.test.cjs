@@ -53,6 +53,10 @@ out=advance(progress({pierce:5,struck:'a'}),51_000n,legOf([{key:'a',t:.01},{key:
 assert.deepEqual(asked,['b@1','c@2'],'asked once each, in order, with their places')
 assert.deepEqual([out.struck,out.hits,out.stopped],['a b c',3,0n])
 
+// One it is stopped by ends it there, whatever Pierce it has left.
+out=advance(progress({pierce:5}),101_000n,legOf([{key:'a',t:.01},{key:'b',t:.02},{key:'c',t:.03}]),c=>c.key==='b'?'stopped':'counted')
+assert.deepEqual([out.struck,out.hits,out.stopped,out.stop.stuck],['a b',2,20_000n,false],'stopped by it')
+
 // Pierce 1: the second counted contact stops it, at that contact's time.
 asked.length=0
 out=advance(progress({pierce:1}),101_000n,legOf([{key:'a',t:.01},{key:'b',t:.0375},{key:'c',t:.04}],{at:90_000n,reason:'wall',stuck:true}),counts)

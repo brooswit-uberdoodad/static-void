@@ -27,7 +27,7 @@ module.exports = function testModule(out, tables) {
       delete:r=>data.delete(r[name]), count:()=>data.size}
   }
   const db = {explorer:rows('identity'),chunk:rows('key'),player:rows('identity'),lastTile:rows('identity'),
-    entity:rows('roomId'),entityClock:rows('roomId'),entityBody:rows('roomId'),reaction:rows('roomId'),room:rows('roomId'),roomSeed:rows('roomId'),
+    entity:rows('roomId'),entityClock:rows('roomId'),entityBody:rows('roomId'),reaction:rows('roomId'),room:rows('roomId'),roomSeed:rows('roomId'),roomNatural:rows('roomId'),
     motion:rows('identity'),pace:rows('identity'),item:rows('id',true),issued:rows('id'),stance:rows('identity'),npc:rows('key'),
     projectile:rows('id',true),flight:rows('id'),shotClock:rows('roomId'),hitState:rows('key'),hitForce:rows('key'),swing:rows('identity'),
     presence:rows('identity'),block:rows('identity'),guard:rows('identity'),strike:rows('id'),
@@ -37,8 +37,8 @@ module.exports = function testModule(out, tables) {
     vista:rows('identity'),farLand:rows('key'),farClock:rows('roomId'),farNext:rows('roomId'),farWork:rows('key'),
     town:rows('key'),townWork:rows('key'),townPlan:rows('key'),townSite:rows('key'),townBlocks:rows('key'),felling:rows('key'),
     training:rows('key'),folk:rows('key'),route:rows('key'),playtestClock:rows('roomId'),sprint:rows('key'),wallrun:rows('key'),walljump:rows('key'),wallride:rows('key'),feather:rows('key'),rush:rows('key'),anger:rows('key'),
-    townStock:rows('key'),growth:rows('key'),burden:rows('key'),stack:rows('id'),dealing:rows('key'),craft:rows('key'),facility:rows('key'),career:rows('key'),townNeed:rows('key'),hiring:rows('key'),station:rows('key'),minding:rows('key'),watched:rows('key'),townFall:rows('key'),reputation:rows('key'),townDent:rows('key'),toppled:rows('key'),outpost:rows('key'),lot:rows('key'),posted:rows('key'),ridable:rows('key'),riding:rows('key'),aiming:rows('key'),loading:rows('key'),momentum:rows('key'),
-    casting:rows('key'),used:rows('id'),spark:rows('id'),trap:rows('id',true),condition:rows('id'),usableCharge:rows('id'),wornSince:rows('item'),lastUse:rows('identity'),effectClock:rows('scheduledId',true),...tables}
+    townStock:rows('key'),growth:rows('key'),burden:rows('key'),stack:rows('id'),dealing:rows('key'),craft:rows('key'),facility:rows('key'),career:rows('key'),townNeed:rows('key'),townSpare:rows('key'),hiring:rows('key'),station:rows('key'),minding:rows('key'),watched:rows('key'),townFall:rows('key'),reputation:rows('key'),townDent:rows('key'),toppled:rows('key'),outpost:rows('key'),lot:rows('key'),posted:rows('key'),ridable:rows('key'),riding:rows('key'),aiming:rows('key'),loading:rows('key'),momentum:rows('key'),
+    casting:rows('key'),used:rows('id'),spark:rows('id'),trap:rows('id',true),field:rows('id',true),volley:rows('id'),thrownItem:rows('id'),condition:rows('id'),usableCharge:rows('id'),wornSince:rows('item'),lastUse:rows('identity'),effectClock:rows('scheduledId',true),waiting:rows('id',true),coat:rows('item'),coatedShot:rows('id'),trail:rows('key'),sparkUser:rows('id'),...tables}
   const last = (...args)=>args.at(-1)
   const column = new Proxy({}, {get:()=>()=>column})
   const server = {
@@ -63,9 +63,10 @@ module.exports = function testModule(out, tables) {
   // runs the current adapter against that previous module too).
   const walkJs=path.join(out,'check/walk.js')
   const walk=fs.existsSync(walkJs)?require(walkJs):undefined
-  // Likewise a build from before items has no items.js.
+  // Likewise a build from before items has no items.ts; a test that compiles
+  // only some sources gets it transpiled below.
   const itemsJs=path.join(out,'check/items.js')
-  const items=fs.existsSync(itemsJs)?require(itemsJs):undefined
+  let items=fs.existsSync(itemsJs)?require(itemsJs):undefined
   // And one from before arrows has no arrow.ts. A test that compiles only
   // some sources gets arrow.ts transpiled here.
   const arrowJs=path.join(out,'check/arrow.js'), arrowTs=path.join(out,'src/arrow.ts')
@@ -124,7 +125,7 @@ module.exports = function testModule(out, tables) {
   new Function('require','exports',rulesJs)(id=>{throw Error('rules.ts imports '+id)},rules)
   // What the module doesn't export, because only reducers and views may be:
   // the character path itself, for the tests that give an NPC an intent.
-  const inside=/\bfunction perform\(/.test(js)?'\nexports.inside={perform,characterOf,sceneOf,...typeof arrowWorld==="function"?{arrowWorld}:{},...typeof hitCharacter==="function"?{hitCharacter}:{},...typeof getOff==="function"?{getOff}:{},...typeof delay==="function"?{delay}:{},...typeof attackOn==="function"?{attackOn,targetOf}:{},...typeof people==="object"?{people,dropNpc}:{},...typeof offhandFreeOf==="function"?{offhandFreeOf,putItem}:{}}':''
+  const inside=/\bfunction perform\(/.test(js)?'\nexports.inside={perform,characterOf,sceneOf,...typeof arrowWorld==="function"?{arrowWorld}:{},...typeof hitCharacter==="function"?{hitCharacter}:{},...typeof getOff==="function"?{getOff}:{},...typeof delay==="function"?{delay}:{},...typeof attackOn==="function"?{attackOn,targetOf}:{},...typeof people==="object"?{people,dropNpc}:{},...typeof offhandFreeOf==="function"?{offhandFreeOf,putItem,use,sightIn,feudIn}:{}}':''
   // The rest as the test compiled them, or, those it didn't, transpiled here.
   const loaded=new Map()
   const load=id=>{
@@ -139,6 +140,7 @@ module.exports = function testModule(out, tables) {
     }
     return loaded.get(file)
   }
+  if(!items&&fs.existsSync(path.join(out,'src/items.ts')))items=load('./items')
   new Function('require','exports',js+inside)(id=>{
     if(id==='spacetimedb/server')return server
     if(id==='./rules')return rules

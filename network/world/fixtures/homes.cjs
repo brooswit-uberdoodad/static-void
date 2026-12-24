@@ -8,6 +8,7 @@
 // berries lie round it, a smelter makes ore into metal, and it pays for its ground.
 // grades: what goes up out there meets uneven ground, with stairs and footing.
 // fences: along its roads and paths out there, none, or one or two high of four kinds; hall: how many buildings go up along roads from its own gates.
+// natural: two more coast worlds come before the others, whose land is left as it is under the towns too.
 // stations: places to work at in the rooms, and jobs for militia and a guard at the hall.
 //
 // Returns the room to play in, and books(): called on every tick, it accounts
@@ -20,7 +21,7 @@ const os = require('node:os')
 const path = require('node:path')
 const ts = require('typescript')
 
-const COAST = [21, 4242]
+const COAST = [21, 4242], NUMBERS = COAST.map(s => 2 ** 31 + s), NATURAL = NUMBERS.map(s => 2 ** 32 + s) // as the pack lists them, and as the engine asks for them (pack.ts NATURAL)
 /** The data: two homes to live in besides the hall, and wooden clubs for whoever holds the town. */
 function homely(pack, metal, gather, catalog) {
   const t = pack.towns
@@ -79,22 +80,35 @@ function fenced(t, catalog) {
     fences: [{name: 'none', tall: 0, weight: 3}, ...Object.entries(FENCES).flatMap(([name, block]) => [1, 2].map(tall => ({name: name + ' ' + tall, tall, weight: 1, block})))]}
 }
 const copied = v => v && Object.getPrototypeOf(v) === Object.prototype ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, copied(x)])) : v
+/** Whoever has the room, the same one in every build: no plain object, so rows are copied with this very one. */
+const HOST = Object.create({name: 'A', isEqual(o) { return o === this }, toHexString() { return 'c0ffeeA' }})
 const [STONE, ORE, GEMS, BUSH] = [730, 731, 732, 733]
 
+/** walls: what goes round a town on such land: closed pieces with a door to the inside, a long one with a way up, and a short low one for what is left between. */
+function walled(t) {
+  t.tilesets.town.tiles.push({name: 'postern', group: 'gallery', sockets: ['solid', 'open|door|solid', 'gate', 'open|door|solid'], rows: Array(6).fill('......')})
+  const piece = (width, more) => ({tileset: 'town', width, depth: 1, border: 'solid', ...more, levels: [{groups: ['gallery', 'stair'], frame: 'wall'}, {groups: ['walk', 'stair'], frame: 'walk'}],
+    openings: [{level: 0, side: 2, socket: 'gate', name: 'door'}]})
+  t.structures.rampart = piece(3, {}); t.structures.stub = {...piece(1, {roof: true}), levels: [{groups: ['gallery'], frame: 'wall'}]}
+  t.ring.land = {runs: ['rampart', 'stub'], gates: 3, deep: 8}; t.ring.watch ??= 4
+  t.order = ['hall', 'farm', 'house', 'ring', 'ring', 'smelter', 'ring', 'ring', 'barracks', 'ring', 'ring', 'farm', 'ring', 'ring', 'house']
+}
 module.exports = stageHomes
 module.exports.homely = homely
-function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall, stations, change, ruled} = {}) {
+function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall, natural, walls, stations, change, ruled} = {}) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'homes-'))
   process.on('exit', () => fs.rmSync(out, {recursive: true, force: true}))
   let kinds
   const {towns, catalog} = require('./towns.cjs')(out, (pack, tiles) => {
     if (coast) {
-      pack.seeds = [...COAST, ...pack.seeds]
-      pack.terrain.profile = {name: 'coast-to-summit', version: 1, seeds: COAST, view: {default: 512, max: 768}}
+      const seeds = [...natural ? NUMBERS : [], ...COAST]
+      if (natural) pack.formerSeeds = pack.seeds
+      pack.seeds = [...seeds, ...pack.seeds]
+      pack.terrain.profile = {name: 'coast-to-summit', version: 1, seeds, view: {default: 512, max: 768}}
     }
-    homely(pack, metal, gather, tiles); if (outposts) further(pack.towns); if (grows) pack.towns.outposts.grows = {order: ['house', 'farm', 'barracks', 'smelter'], most: 4, near: 34, gap: 2, after: 4, each: 0}; if (grades) pack.towns.grades = {footing: 700, stair: 703, deep: 3, steps: 4}; if (fences) fenced(pack.towns, tiles); if (hall) pack.towns.outposts.grows.hall = hall; if (stations) furnished(pack.towns, metal || gather); change?.(pack, tiles); kinds = pack.ridables?.kinds
+    homely(pack, metal, gather, tiles); if (outposts) further(pack.towns); if (grows) pack.towns.outposts.grows = {order: ['house', 'farm', 'barracks', 'smelter'], most: 4, near: 34, gap: 2, after: 4, each: 0}; if (grades) pack.towns.grades = {footing: 700, stair: 703, deep: 3, steps: 4}; if (fences) fenced(pack.towns, tiles); if (hall) pack.towns.outposts.grows.hall = hall; if (natural) pack.towns.natural = {seeds: [...NUMBERS]}; if (walls) walled(pack.towns); if (stations) furnished(pack.towns, metal || gather); change?.(pack, tiles); kinds = pack.ridables?.kinds
   }, ruled)
-  const names = ['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'manners', 'masonry', 'towns', 'ledger', 'stacks', 'aim', 'jobs', 'outposts', 'seeking', 'grades', 'streets', 'country']
+  const names = ['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'manners', 'masonry', 'towns', 'ledger', 'stacks', 'aim', 'jobs', 'outposts', 'seeking', 'grades', 'streets', 'country', 'making']
   const program = ts.createProgram(names.map(f => out + '/src/' + f + '.ts'),
     {strict: true, skipLibCheck: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, outDir: out + '/check'})
   const errors = ts.getPreEmitDiagnostics(program)
@@ -114,12 +128,14 @@ function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall
     const w = {...m, room, clock: from?.clock ?? 1_000_000n}
     let roll = dice | 0, ticks = 0
     const next = () => { roll ^= roll << 13; roll ^= roll >>> 17; roll ^= roll << 5; return (roll >>> 0) / 4294967296 }
-    w.host = m.client({name: 'A', isEqual(o) { return o === this }, toHexString() { return 'c0ffeeA' }})
+    w.host = m.client(HOST)
     w.host.timestamp.microsSinceUnixEpoch = w.clock
+    if (from) w.host.connectionId = from.host.connectionId // still on
     if (from) for (const [name, table] of Object.entries(from.db)) for (const row of table.iter()) db[name].insert(copied(row))
     else api.joinRoom(w.host, {roomId: room, intent: 'host'})
-    w.seed = db.roomSeed.roomId.find(room)?.seed ?? m.survey.seedFor(room, 0)
-    w.sites = m.survey.townsOf(w.seed)
+    const kept = db.roomSeed.roomId.find(room)
+    w.seed = kept ? kept.seed + (db.roomNatural.roomId.find(room) ? 2 ** 32 : 0) : m.survey.formerSeedFor(room, db.room.roomId.find(room)?.seedIndex ?? 0)
+    w.sites = m.survey.townsOf(w.seed); w.natural = m.survey.isNatural(w.seed)
     w.run = (seconds, look = () => {}) => {
       for (let i = 0; i < seconds * 20; i++) {
         w.clock += 50_000n; w.host.timestamp.microsSinceUnixEpoch = w.clock
@@ -155,18 +171,21 @@ function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall
     const laid = name => m.survey.townSince(w.seed, w.sites.find(s => s.name === name), (w.town(name).plan.split(':')[2] ?? '').split(',').filter(Boolean)
       .map(p => { const [order, until] = p.split('@').map(Number); return {order, until} }))
     const plans = new Map(), blocksOf = work => { if (!plans.has(work)) plans.set(work, unpackBlocks(db.townPlan.key.find(work).blocks)); return plans.get(work) }
+    w.named = new Map()
     const read = () => {
-      const r = {towns: {}, blocks: new Map(), training: new Map(), hiring: new Map(), folk: new Map(), felled: 0, growth: new Map(), works: new Set([...db.townWork.iter()].map(k => k.key))}
+      for (const k of db.townWork.iter()) w.named.set(k.key, k.name)
+      const r = {towns: {}, blocks: new Map(), training: new Map(), hiring: new Map(), crafts: new Map(), folk: new Map(), felled: 0, growth: new Map(), works: new Set([...db.townWork.iter()].map(k => k.key))}
       for (const {name} of w.sites) if (w.town(name)) r.towns[name] = {row: {...w.town(name)}, has: w.stores(name)}
       for (const s of db.townBlocks.iter()) r.blocks.set(s.key, {...s})
       for (const t of db.training.iter()) r.training.set(t.key + '@' + t.until, {...t})
       for (const t of db.hiring.iter()) r.hiring.set(t.key, {...t})
+      for (const c of db.craft.iter()) r.crafts.set(c.key, {...c})
       for (const g of db.growth.iter()) r.growth.set(g.key, {...g})
       for (const f of db.folk.iter()) r.folk.set(f.key, {...f, burden: {...db.burden.key.find(f.key) ?? {amount: 0}}})
       for (const f of db.felling.iter()) r.felled += towns.wood.each - f.left
       return r
     }
-    w.ledger = {blocks: 0, raised: 0, learnt: 0, picked: 0, ticks: 0, got: {}, batches: 0, land: 0, studied: 0, made: {}, fees: new Map()}
+    w.ledger = {blocks: 0, raised: 0, learnt: 0, picked: 0, ticks: 0, got: {}, batches: 0, land: 0, studied: 0, crafts: 0, crafted: {}, made: {}, fees: new Map()}
     // What somebody handed in to a town since the tick before: [its name, what of each]. For a test to say.
     w.brought = []
     let was
@@ -175,6 +194,11 @@ function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall
     w.kill = f => w.lose(() => db.npc.key.update({...db.npc.key.find(f.key), health: 0}))
     w.raze = work => w.lose(() => { for (const s of [...db.townBlocks.iter()]) if (s.work === work.key) db.townBlocks.key.update({...s, state: s.state.replace(/./g, '0')})
       const now = db.townWork.key.find(work.key); db.townWork.key.update({...now, missing: now.total, hurt: 0, stamp: now.stamp + 1n}) })
+    /** All of it is there at once, and nobody paid for it: for what comes after it is built. */
+    w.raise = work => w.lose(() => { const full = db.townPlan.key.find(work.key).full
+      for (let i = 0; i * SECTION < full.length; i++) { const value = {key: work.key + '/' + i, roomId: room, work: work.key, section: i, state: full.slice(i * SECTION, (i + 1) * SECTION)}
+        if (db.townBlocks.key.find(value.key)) db.townBlocks.key.update(value); else db.townBlocks.insert(value) }
+      const now = db.townWork.key.find(work.key); db.townWork.key.update({...now, missing: 0, hurt: 0, finished: true, stamp: now.stamp + 1n}) })
     w.books = () => {
       const now = read(), L = w.ledger
       if (was && Object.keys(was.towns).length === 2) {
@@ -184,15 +208,15 @@ function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall
         for (const [key, s] of now.blocks) {
           const before = was.blocks.get(key)?.state ?? '', name = s.work.split('/')[1]
           // What stands there on the first day was never built.
-          if (before === s.state || !was.blocks.has(key) && db.townWork.key.find(s.work).index < towns.start.built) continue
+          if (before === s.state || !was.blocks.has(key) && (w.natural ? !was.towns[name].row.born : db.townWork.key.find(s.work).index < towns.start.built)) continue
           for (let k = 0; k < s.state.length; k++) if (parseInt(s.state[k], 36) > parseInt(before[k] ?? '0', 36)) {
             const {hits, ...price} = blockOf(towns, now.towns[name].row.index, blocksOf(s.work)[s.section * SECTION + k].id)
             pay(name, price); L.blocks++
           }
         }
         // The ground of whatever was begun, once.
-        for (const key of now.works) if (!was.works.has(key) && +key.split('/')[2] >= towns.start.built) {
-          const [, name, index] = key.split('/'), {name: what} = db.townWork.key.find(key), {width, depth} = towns.structures[towns.buildings[what]?.structure] ?? {}
+        for (const key of now.works) if (!was.works.has(key) && +key.split('/')[2] >= towns.start.built && !(w.natural && !was.towns[key.split('/')[1]].row.born)) {
+          const [, name, index] = key.split('/'), {name: what} = db.townWork.key.find(key), {width, depth} = towns.structures[towns.buildings[what]?.structure ?? (what === 'ring' && +index >= 1000 && [...db.lot.iter()].find(l => l.town === room + '/' + name && 1000 + 2 * l.n === +index).way.split(',')[3])] ?? {}
           const price = +index < 1000 ? landOf(towns, laid(name).plan.works[index]) : plus({}, (width ? towns.land?.plot : towns.land?.road) ?? {}, width ? width * depth : new Set(blocksOf(key).map(c => c.x + ',' + c.z)).size)
           pay(name, price); L.land += price.gold
         }
@@ -201,6 +225,15 @@ function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall
         for (const [key, o] of here) { const b = then.get(key); if (!b || b.until <= w.clock) { pay(o.town.split('/')[1], towns.buildings[o.unit.slice(5)].makes.from); L.batches++ } }
         for (const [key, b] of then) if (b.until <= w.clock) for (const [r, n] of Object.entries(towns.buildings[b.unit.slice(5)].makes.to)) due[b.town.split('/')[1]][r] += n
           else assert.ok(here.has(key), 'a batch is never lost')
+        // What somebody makes at a place is paid for once, as they begin, and is there once it is done; back it comes only if the place is gone.
+        const recipe = c => { const b = towns.buildings[(db.townWork.key.find(c.work) ?? {}).name ?? w.named.get(c.work)]; return [...b.recipes ?? [], ...b.wares ?? []].find(o => o.name === c.recipe) }
+        for (const c of now.crafts.values()) if (c.paid && !was.crafts.get(c.key)?.paid) { pay(c.town.split('/')[1], recipe(c).from); L.crafts++ }
+        for (const [key, c] of was.crafts) if (c.paid && !now.crafts.get(key)?.paid) {
+          const o = recipe(c), done = c.until && c.until <= w.clock
+          assert.ok(done || !db.townWork.key.find(c.work), 'what somebody has begun is never lost: ' + key)
+          for (const [r, n] of Object.entries(done ? o.to ?? {} : o.from)) due[c.town.split('/')[1]][r] += n
+          if (done) { L.crafted[o.name] = (L.crafted[o.name] ?? 0) + 1; w.finished?.(c, o) }
+        }
         for (const t of now.training.values()) if (t.unit.startsWith('study:') && ![...was.training.values()].some(o => o.key === t.key)) {
           const name = t.town.split('/')[1]; pay(name, w.defOf(name).studies.find(s => 'study:' + s.name === t.unit).cost); L.studied++
         }
@@ -247,5 +280,5 @@ function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall
     }
     return w
   }
-  return {towns, catalog, check, open, out, COAST}
+  return {towns, catalog, check, open, out, COAST, NUMBERS, NATURAL, load: name => require(out + '/check/' + name + '.js')}
 }

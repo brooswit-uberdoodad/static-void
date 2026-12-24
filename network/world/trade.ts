@@ -33,6 +33,7 @@ export interface Stall {
   spare: (def: string) => number;         // how many of a kind a shop may part with
   gold: number;                           // what the town can pay out of
   full?: boolean;                         // a fence who has no room for more
+  out?: (def: string) => Out;             // what becomes of a kind a shop has none of
 }
 /** Who asks. */
 export interface Customer {
@@ -40,8 +41,10 @@ export interface Customer {
   gold: number;
   room: boolean;                          // for one more item
 }
+/** Why there is none of something: it is being made, the town has nothing to spare of what it takes, or that is all there is to say. */
+export type Out = 'none' | 'being made' | `waits for ${string}`;
 /** Why nothing can be done about a line now. */
-export type Why = '' | 'none' | 'short of gold' | 'no room' | 'town short of gold' | 'fence full';
+export type Why = '' | Out | 'short of gold' | 'no room' | 'town short of gold' | 'fence full';
 /** `side` is the customer's. A shop's line is a kind of item, one like another; a fence's, and what somebody
  * sells, is one item and no other. `have` is how many there are to be had. */
 export interface Line {what: string; side: 'buy' | 'sell'; gold: number; have: number; why: Why}
@@ -55,7 +58,7 @@ export function naming(what: string): {def: string, id?: bigint} | undefined {
 }
 
 const byId = (a: Good, b: Good) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-const buying = (gold: number, have: number, c: Customer): Why => have < 1 ? 'none' : c.gold < gold ? 'short of gold' : c.room ? '' : 'no room';
+const buying = (gold: number, have: number, c: Customer, out: () => Out = () => 'none'): Why => have < 1 ? out() : c.gold < gold ? 'short of gold' : c.room ? '' : 'no room';
 /** What a shop would hand over next of a kind: the oldest. */
 const next = (s: Stall, def: string) => s.goods.filter(g => g.def === def).sort(byId)[0];
 const left = (s: Stall, def: string) => Math.max(0, Math.min(Math.floor(s.spare(def)), s.goods.filter(g => g.def === def).length));
@@ -64,7 +67,7 @@ const left = (s: Stall, def: string) => Math.max(0, Math.min(Math.floor(s.spare(
 export function lines(defs: Defs, s: Stall, c: Customer): Line[] {
   if (s.trade === 'shop') return [...new Set(s.sells)].filter(def => priced(defs[def]?.price)).map(def => {
     const gold = defs[def].price!, have = left(s, def);
-    return {what: def, side: 'buy' as const, gold, have, why: buying(gold, have, c)};
+    return {what: def, side: 'buy' as const, gold, have, why: buying(gold, have, c, () => s.out?.(def) ?? 'none')};
   });
   const of = (all: readonly Good[]) => all.filter(g => priced(defs[g.def]?.price)).sort(byId);
   return [

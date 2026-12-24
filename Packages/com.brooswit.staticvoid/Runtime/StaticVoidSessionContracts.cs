@@ -669,7 +669,8 @@ namespace StaticVoid
     /// what they could sell. want is what the town makes of a unit now, in hundredths of what
     /// one is worth: 200 when it has none, 50 when it has twice what it needs. why
     /// is empty when it can be done, else why not: none, short of gold, no room,
-    /// town short of gold, fence full or too few.
+    /// town short of gold, fence full or too few; of what a shop always has a place
+    /// for and is out of also being made, or waits for and what the town lacks.
     [Serializable]
     public struct StaticVoidTradeLine
     {

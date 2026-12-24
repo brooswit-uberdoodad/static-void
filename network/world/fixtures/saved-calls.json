@@ -90,5 +90,6 @@
  "myUse": "view {name:\"my_use\",public:true} t.array(t.row(\"UseAnswerRow\",{now:t.u64(),sequence:t.u32(),answer:t.string()}))",
  "usesInMyRoom": "view {name:\"uses_in_my_room\",public:true} t.array(t.row(\"UseInMyRoom\",{who:t.string(),seq:t.u32(),item:t.u64(),slot:t.string(),def:t.string(),motion:t.string(),phase:t.string(),castMicros:t.u64(),recoverMicros:t.u64(),x:t.f64(),y:t.f64(),z:t.f64()}))",
  "conditionsInMyRoom": "view {name:\"conditions_in_my_room\",public:true} t.array(t.row(\"ConditionInMyRoom\",{who:t.string(),is:t.string(),until:t.u64(),left:t.i32()}))",
- "trapsInMyRoom": "view {name:\"traps_in_my_room\",public:true} t.array(t.row(\"TrapInMyRoom\",{id:t.u64().primaryKey(),def:t.string(),who:t.string(),x:t.f64(),y:t.f64(),z:t.f64(),arms:t.u64()}))"
+ "trapsInMyRoom": "view {name:\"traps_in_my_room\",public:true} t.array(t.row(\"TrapInMyRoom\",{id:t.u64().primaryKey(),def:t.string(),who:t.string(),x:t.f64(),y:t.f64(),z:t.f64(),arms:t.u64()}))",
+ "fieldsInMyRoom": "view {name:\"fields_in_my_room\",public:true} t.array(t.row(\"FieldInMyRoom\",{id:t.u64().primaryKey(),kind:t.string(),def:t.string(),who:t.string(),x:t.f64(),y:t.f64(),z:t.f64(),dx:t.f64(),dz:t.f64(),radius:t.f64(),length:t.f64(),at:t.u64(),until:t.u64()}))"
 }

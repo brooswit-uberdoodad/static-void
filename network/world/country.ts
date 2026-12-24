@@ -19,11 +19,12 @@
 // that. Those stay as they lie, and what is new goes on from them (roadOn).
 import {LEVEL, flight, floorOver, footOf, footUnder, lowest, treadOf, type GroundRules, type Laid} from './grades';
 import {seekOutpost, type Box, type Cell, type Land, type Post, type Site, type Want} from './outposts';
-import {edged, edgesOf, isStreet, overOf, packPiece, rowsOf, seekStreet, startAt, starting, streetsFor, threshold, unpackPiece, type Piece, type Start, type StreetRules, type Streetland} from './streets';
+import {edged, edgesOf, leads, isStreet, overOf, packPiece, rowsOf, seekStreet, startAt, starting, streetsFor, threshold, unpackPiece, type Piece, type Start, type StreetRules, type Streetland} from './streets';
 import {atMost, finish, type Seeking} from './seeking';
 import {mix} from './terrain';
 import {buildable, gradeAt, heightAt, keptClear, landChunk, landKnown, seaOf, shapeOf, size, spanOf, towns, type TownHere} from './survey';
-import {apron, doorway, raise, roadWide, surfaceOf, turned, type Raised} from './towns';
+import {apron, climbs, doorway, raise, roadWide, surfaceOf, turned, type Raised} from './towns';
+import {cellOf, type Columns} from './walk';
 
 /** One as it is kept: all it was when it was laid out, whatever the game's numbers are by now. */
 export interface OutpostRow {
@@ -90,6 +91,15 @@ const plotOf = (front: number, structure?: string): Cell => {
 /** Which side of one its door is on. */
 const frontOf = (o: OutpostRow): number => o.doorZ > o.maxZ ? 0 : o.doorX > o.maxX ? 1 : o.doorZ < o.minZ ? 2 : 3;
 const structureOf = (name: string) => towns!.buildings[name].structure;
+/** The pieces of the wall a town has on land left as it is, by the name their works have, as those of any town's. */
+export const RING = 'ring';
+/** What is on a lot. A piece of the wall says for itself which it is, at the end of its way. undefined: the game has no such building any more. */
+export const structureAt = (o: OutpostRow & {name?: string}): string | undefined => {
+  const name = o.name === RING ? o.way.split(',')[3] : towns!.buildings[o.name ?? towns!.outposts!.building]?.structure;
+  return name !== undefined && towns!.structures[name] ? name : undefined;
+};
+/** Whether it is a building, with whatever it is for: not a piece of a road, nor of the wall. */
+export const isPlot = (o: {name?: string}): boolean => o.name !== undefined && !isStreet(o.name) && o.name !== RING;
 /** The height an outpost's floor would have here with its door on that side, or undefined on ground that isn't fit:
  * nowhere over the floor, never further under it than its footing goes, and level with it inside and outside the door. */
 export function bedAt(height: (x: number, z: number) => number, x: number, z: number, half: Cell, front: number, deep: number,
@@ -110,10 +120,10 @@ export function bedAt(height: (x: number, z: number) => number, x: number, z: nu
  * go down from it, over which cells, and how high they end. top: as for flight. undefined: not there. */
 type Bed = {base: number, steps: number, foot: number, cells: Laid[], door: Cell};
 export function bedOn(height: (x: number, z: number) => number, x: number, z: number, half: Cell, front: number, structure: string,
-    top?: (c: Cell) => number | undefined): Bed | undefined {
+    top?: (c: Cell) => number | undefined, deep = towns!.grades!.deep): Bed | undefined {
   const g = towns!.grades!, {min, wide, long, step: s, out: [dx, dz]} = lie(half, front, structure), x0 = x + min.x, z0 = z + min.z;
   const base = floorOver(height, x0, z0, x0 + wide - 1, z0 + long - 1), door = {x: x + s.x, z: z + s.z};
-  for (let i = 0; i < wide; i++) for (let j = 0; j < long; j++) if (base - footUnder(lowest(height, x0 + i, z0 + j), {y: base}) > g.deep) return undefined;
+  for (let i = 0; i < wide; i++) for (let j = 0; j < long; j++) if (base - footUnder(lowest(height, x0 + i, z0 + j), {y: base}) > deep) return undefined;
   const lanes = lanesOf(structure, front).map(n => ({x: door.x + (dz && n), z: door.z + (dx && n)}));
   const stairs = flight(g, height, base, door, lanes, front, top);
   return stairs && {...stairs, base, door: {x: door.x + dx * stairs.steps, z: door.z + dz * stairs.steps}};
@@ -159,8 +169,8 @@ function pave(height: (x: number, z: number) => number, town: number, cells: rea
 }
 /** A building on this site, in the world, in the order it goes up: its footing first, then its stairs from the ground up. */
 function hallOn(height: (x: number, z: number) => number, town: number, at: Cell, half: Cell, front: number, base: number, seed: number, name: string,
-    stairs: readonly Laid[] = []): Raised {
-  const def = towns!, out = def.outposts!, structure = structureOf(name), {turns, door, min} = lie(half, front, structure);
+    stairs: readonly Laid[] = [], structure = structureOf(name)): Raised {
+  const def = towns!, out = def.outposts!, {turns, door, min} = lie(half, front, structure);
   const made = raise(def, town, {kind: 'building', name, structure, seed, tx: 0, tz: 0, turns, door}, shapeOf);
   if (!made) throw Error('No layout for the ' + name + ' of an outpost');
   const put = <T extends {x: number, y: number, z: number}>(c: T): T => ({...c, x: c.x + at.x + min.x, y: c.y + base, z: c.z + at.z + min.z});
@@ -172,7 +182,9 @@ function hallOn(height: (x: number, z: number) => number, town: number, at: Cell
     for (let y = def.grades ? footOf(lowest(height, c.x, c.z), c.y, spanOf(c).lo) : Math.max(base - out.deep, Math.floor(height(c.x, c.z) + STEP)); y < c.y; y++) under.push({id: footing, x: c.x, y, z: c.z, turns: 0});
   }
   under.sort((a, b) => a.y - b.y);
-  return {cubes: [...under, ...pave(height, town, [...stairs].reverse()), ...cubes], spots: made.spots.map(put), stations: made.stations.map(put)};
+  return {cubes: [...under, ...pave(height, town, [...stairs].reverse()), ...cubes], stations: made.stations.map(put),
+    // The watch on the wall starts from where its way up ends, whatever rooms it has (townsfolk.ts postsOf).
+    spots: [...made.spots, ...name === RING ? made.tops! : []].map(put)};
 }
 const layoutOf = (seed: number, {x, z}: Cell) => mix(seed, x, z, 0x6f70) >>> 0;
 /** A piece of road or path as any other building, in the world, from the ground up: what of it no other lies on already, then what is along its edges. */
@@ -192,16 +204,16 @@ function raisePiece(height: (x: number, z: number) => number, here: TownHere, ro
 export function raiseLot(roomId: string, seed: number, here: TownHere, row: LotRow): Raised | undefined {
   const piece = pieceOf(row);
   if (piece) return raisePiece((x, z) => groundAt(roomId, seed, x, z), here, row, piece);
-  const front = frontOf(row), structure = towns!.buildings[row.name]?.structure;
+  const front = frontOf(row), structure = structureAt(row);
   if (!structure) return undefined;
   const half = plotOf(front, structure), {step: door, out: [dx, dz]} = lie(half, front, structure), height = (x: number, z: number) => groundAt(roomId, seed, x, z);
   if (row.x - half.x !== row.minX || row.z - half.z !== row.minZ) return undefined;
   // How far its door comes out from its plot is how many stairs it was laid out with.
   const x = row.doorX - row.x - door.x, z = row.doorZ - row.z - door.z, steps = x * dx + z * dz;
   if (x !== dx * steps || z !== dz * steps || steps && !towns!.grades) return undefined;
-  const bed = steps ? bedOn(height, row.x, row.z, half, front, structure, c => plannedOf(here).get(c.x + ',' + c.z)?.y) : undefined;
+  const bed = steps ? bedOn(height, row.x, row.z, half, front, structure, c => plannedOf(here).get(c.x + ',' + c.z)?.y, row.name === RING ? Infinity : undefined) : undefined; // there was footing enough for a piece of the wall when it was laid out
   if (steps && (bed?.steps !== steps || bed.base !== row.base)) return undefined;
-  return hallOn(height, here.index, row, half, front, row.base, layoutOf(seed, row), row.name, bed?.cells);
+  return hallOn(height, here.index, row, half, front, row.base, layoutOf(seed, row), row.name, bed?.cells, structure);
 }
 /** The road to one from before there were pieces, a cell wide, from its door on: over ground that is as good as level
  * with a whole height, and not where two such meet, nor where one lies already. None where there is no such ground. */
@@ -220,7 +232,77 @@ const meets = (here: TownHere, {x, z}: Cell, y: number) => [-1, 0, 1].some(i => 
   const by = here.raised?.(x + i, z + j);
   return by !== undefined && by !== y && here.worksAt(x + i, z + j).some(w => w >= OUT && w & 1);
 }));
-const within = ({site}: TownHere, x: number, z: number, by = 0) => x >= site.x - by && z >= site.z - by && x < site.x + site.size + by && z < site.z + site.size + by;
+// ---- A town on land left as it is ----
+
+/** Its hall, a building out in the country like all it has. Undefined for a town in a square of its own, or one not begun. */
+export const hallOf = (here: TownHere): Outpost | undefined => here.natural && here.outposts?.find(o => o.name === towns!.hall);
+/** The work its hall is, of whichever town. */
+export const hallWork = (here: TownHere): number => { const o = hallOf(here); return o ? hallAt(o.n) : 0; };
+const halls = new Map<string, LotRow | undefined>();
+/** Where the hall of one goes, as it will be kept: in the middle of its square, or as near to that as it stands on little footing and has
+ * room for a road before its door, the way its main gate would look if it can. undefined: nowhere. */
+export function hallFor(roomId: string, seed: number, here: TownHere): LotRow | undefined {
+  const key = seed + '/' + here.index;
+  if (halls.has(key)) return halls.get(key);
+  const {x, z, size: n} = here.natural!, structure = structureOf(towns!.hall), {road} = streetRules(), all: {x: number, z: number, front: number, off: number}[] = [];
+  const things = thingsOut([here]), land = streetland(roomId, seed, here, things, openIn(roomId, seed, here, things.built)), room = Math.floor(n / 4);
+  for (let i = -room; i <= room; i += 4) for (let j = -room; j <= room; j += 4) for (let d = 0; d < 4; d++)
+    all.push({x: x + (n >> 1) + i, z: z + (n >> 1) + j, front: (here.site.front + d) & 3, off: Math.hypot(i, j) + (d && 4)});
+  let best: {row: LotRow, cost: number} | undefined;
+  for (const at of all.sort((a, b) => a.off - b.off)) {
+    if (best && at.off >= best.cost) break; // each block of footing under a corner of it is as bad as four cells further out
+    const half = plotOf(at.front, structure), bed = standing(land, at.x, at.z, half, at.front, structure, () => undefined);
+    if (!bed || !starting(streetRules(), groundRules(), land, startAt(bed.door, at.front, bed.foot, road.size))) continue;
+    const row = {n: LOT, post: HALL, name: towns!.hall, x: at.x, z: at.z, minX: at.x - half.x, minZ: at.z - half.z, maxX: at.x + half.x - 1, maxZ: at.z + half.z - 1,
+      base: bed.base, doorX: bed.door.x, doorZ: bed.door.z, way: packWay([bed.door])};
+    const cost = at.off + 4 * Math.max(...[row.minX, row.maxX].flatMap(i => [row.minZ, row.maxZ].map(j => bed.base - land.height(i, j)))) + 2 * bed.steps;
+    if (!best || cost < best.cost) best = {row, cost};
+  }
+  if (halls.size >= 64) halls.delete(halls.keys().next().value!);
+  halls.set(key, best?.row);
+  return best?.row;
+}
+const settled = new WeakMap<TownHere, Map<string, TownHere>>();
+/** The town with its site at the door of its hall, saved or as it will be: there is no more to its site than that. Any other town is itself. */
+export function settle(roomId: string, seed: number, here: TownHere, rows: readonly (OutpostRow & {name?: string})[]): TownHere {
+  if (!here.natural) return here;
+  const hall = rows.find(r => r.name === towns!.hall) ?? hallFor(roomId, seed, here);
+  if (!hall) return here;
+  let known = settled.get(here);
+  if (!known) settled.set(here, known = new Map());
+  const {doorX: x, doorZ: z} = hall, gates = gatesOf(here, rows), key = [x, z, hall.base, ...gates.flatMap(g => [g.side, g.in.x, g.in.z])].join();
+  let t = known.get(key);
+  if (!t) {
+    const side = frontOf(hall), [dx, dz] = step[side];
+    known.set(key, t = {...here, site: {...here.site, x, z, size: 0, front: side, base: Math.round(groundAt(roomId, seed, x, z)) + 0},
+      plan: {...here.plan, gates: gates.length ? gates.map(g => ({side: g.side, in: {x: g.in.x - x, z: g.in.z - z}, out: {x: g.out.x - x, z: g.out.z - z}})) : [{in: {x: 0, z: 0}, out: {x: 6 * dx, z: 6 * dz}, side}], muster: {x: 0, z: 0}}});
+  }
+  return t;
+}
+/** Where the roads of a town with a wall on land left as it is go through that: for each of them the first cell of its middle that is well outside, and
+ * the last well inside. The first out on a side is the gate there. None for a town without a wall. */
+function gatesOf({natural}: TownHere, rows: readonly (OutpostRow & {name?: string, post?: number})[]): {side: number, in: Cell, out: Cell}[] {
+  const wall = natural ? rows.filter(r => r.name === RING) : [];
+  if (!natural || !wall.length) return [];
+  // As deep as it was laid out, whatever the game says of such walls by now, if anything.
+  const {x, z, size: n} = natural, deep = Math.max(...wall.map(r => frontOf(r) & 1 ? r.maxX - r.minX + 1 : r.maxZ - r.minZ + 1)), found: {side: number, in: Cell, out: Cell}[] = [];
+  for (const r of rows.filter(r => r.name === 'road' && r.post === HALL).sort((a, b) => a.n - b.n)) {
+    const p = pieceOf(r)!, wide = p.rows.length, side = p.d, far = beyond({x, z, size: n}, r, side);
+    if (far < 0 || far >= wide || found.some(g => g.side === side)) continue; // one that is the first with a row outside
+    const at = (by: number): Cell => side & 1 ? {x: side === 1 ? x + n + by : x - 1 - by, z: p.z + (wide >> 1)} : {x: p.x + (wide >> 1), z: side ? z - 1 - by : z + n + by};
+    found.push({side, in: at(-deep - 2), out: at(1)});
+  }
+  return found;
+}
+/** How many cells of a plot are outside a square's side, less one: how far out its last is. */
+const beyond = ({x, z, size: n}: {x: number, z: number, size: number}, o: {minX: number, minZ: number, maxX: number, maxZ: number}, side: number): number =>
+  side === 0 ? o.maxZ - z - n : side === 1 ? o.maxX - x - n : side === 2 ? z - 1 - o.minZ : x - 1 - o.minX;
+/** How many cells deep a wall on such land is to be. One that is there is as deep as its pieces were laid out. */
+function wallDeep(): number { const s = towns!.structures[towns!.ring!.land!.runs[0]]; return s.depth * towns!.tilesets[s.tileset].tileSize; }
+/** The pieces of that wall with a way up, those beside a gate first, and which way is out. */
+export const lookoutsOf = (here: TownHere): {n: number, out: Cell}[] => (here.natural ? here.outposts ?? [] : []).filter(o => o.name === RING && climbs(towns!.structures[structureAt(o)!] ?? {levels: []}))
+  .map(o => { const [x, z] = step[(frontOf(o) + 2) & 3]; return {n: o.n, out: {x, z}}; });
+const within = ({site, natural}: TownHere, x: number, z: number, by = 0) => !natural && x >= site.x - by && z >= site.z - by && x < site.x + site.size + by && z < site.z + site.size + by;
 
 const wider = new WeakMap<TownHere, Map<string, TownHere>>();
 /** The same town with its outposts. One without any is itself. cells: where a work of theirs has blocks, or undefined for one not begun.
@@ -285,7 +367,7 @@ export function centreOf(here: TownHere, work: number): Outpost | undefined {
 }
 /** An outpost and all its buildings, or those outside the town's own gates. */
 export const plotsOf = (here: TownHere, post?: Outpost): readonly Outpost[] =>
-  here.outposts?.filter(o => o === post || o.name !== undefined && !isStreet(o.name) && o.post === (post ? post.n : HALL)) ?? [];
+  here.outposts?.filter(o => o === post || isPlot(o) && o.post === (post ? post.n : HALL)) ?? [];
 /** The ground round any of those, and round their roads. */
 export const roundAll = (here: TownHere, post: Outpost | undefined, by: number) => {
   const all = (here.outposts ?? []).filter(o => o === post || o.name !== undefined && o.post === (post ? post.n : HALL)).map(o => roundOut(o, by));
@@ -294,16 +376,25 @@ export const roundAll = (here: TownHere, post: Outpost | undefined, by: number) 
 /** An outpost and the ground round it. */
 export const roundOut = (o: Outpost, by: number) => (x: number, z: number): boolean =>
   x >= o.minX - by && z >= o.minZ - by && x <= o.maxX + by && z <= o.maxZ + by;
-/** Where the first piece of road from an outpost's door goes. */
+/** Whether roads start at its door: an outpost's, or that of a hall out in the country. */
+const rooted = (o: Outpost) => o.name === undefined || o.name === towns!.hall;
+/** Where the first piece of road from such a door goes. */
 const startOf = (o: OutpostRow, y: number): Start => startAt({x: o.doorX, z: o.doorZ}, frontOf(o), y, streetRules().road.size);
 const squareOf = ({x, z}: Cell): string[] => { const n = streetRules().road.size; return Array.from({length: n * n}, (_, i) => (x + i % n) + ',' + (z + Math.floor(i / n))); };
 /** The ground near its door that is in nobody's way: outside it, off the roads and where the first will be, and not straight out from the door. */
 export const besideOf = (here: TownHere, o: Outpost) => {
-  const road = plannedOf(here), first = new Set(o.name === undefined ? squareOf(startOf(o, 0)) : []), wide = o.doorX >= o.minX && o.doorX <= o.maxX;
+  const road = plannedOf(here), first = new Set(rooted(o) ? squareOf(startOf(o, 0)) : []), wide = o.doorX >= o.minX && o.doorX <= o.maxX;
   return (x: number, z: number): boolean => { const k = x + ',' + z; return !roundOut(o, 0)(x, z) && !road.has(k) && !first.has(k) && Math.abs(wide ? x - o.doorX : z - o.doorZ) >= 3; };
 };
 /** How high the floor of a work is. */
 export const baseOf = (here: TownHere, work: number): number => outpostOf(here, work)?.base ?? here.site.base;
+/** Whether somebody is up on something: that much over the ground they are at, or over the floor of what is built there, where that is higher. On open ground
+ * their height is over the ground already, and over a column it is as blocks count it (walk.ts), so each is held against its own. */
+export const aloft = (here: TownHere, columns: Columns, {x, z, body}: {x: number, z: number, body?: {y: number}}): boolean => {
+  if (!body) return false;
+  const i = cellOf(x), j = cellOf(z), col = columns(i, j);
+  return body.y > (col ? Math.max(col.base, ...here.worksAt(i, j).map(w => baseOf(here, w))) : 0) + 1.5;
+};
 
 // ---- Where the next one goes ----
 
@@ -358,17 +449,17 @@ function streetland(roomId: string, seed: number, here: TownHere, {taken}: Thing
   }; };
   const height = kept((x, z) => groundAt(roomId, seed, x, z)), sea = seaOf(seed), road = plannedOf(here), {mine} = here.site, own = door && door.x + ',' + door.z;
   // Every outpost keeps the room for its own first piece.
-  const first = new Set(outpostsOf(here).filter(o => o.doorX + ',' + o.doorZ !== own).flatMap(o => squareOf(startOf(o, 0))));
+  const first = new Set((here.outposts ?? []).filter(o => rooted(o) && o.doorX + ',' + o.doorZ !== own).flatMap(o => squareOf(startOf(o, 0))));
   return {height, road: (x, z) => road.get(x + ',' + z)?.y, open: kept((x, z) => {
     const k = x + ',' + z;
     return !first.has(k) && (k === own || !taken.has(k)) && !within(here, x, z) && Math.max(Math.abs(x - mine.x), Math.abs(z - mine.z)) > 3 && open(x, z) && (sea === undefined || height(x, z) >= sea + 1);
   })};
 }
 /** How a building would stand there, whose cells and stairs are all free and dry (Bed). top: how high a road lies at a cell. */
-function standing(land: Streetland, x: number, z: number, half: Cell, front: number, structure: string, top: (c: Cell) => number | undefined): Bed | undefined {
+function standing(land: Streetland, x: number, z: number, half: Cell, front: number, structure: string, top: (c: Cell) => number | undefined, deep?: number): Bed | undefined {
   for (let i = x - half.x; i < x + half.x; i++) for (let j = z - half.z; j < z + half.z; j++) if (!land.open(i, j) || land.road(i, j) !== undefined) return undefined;
   let bed: Bed | undefined;
-  if (towns!.grades) bed = bedOn(land.height, x, z, half, front, structure, top);
+  if (towns!.grades) bed = bedOn(land.height, x, z, half, front, structure, top, deep);
   else {
     const base = bedAt(land.height, x, z, half, front, towns!.outposts!.deep, structure), {step: s} = lie(half, front, structure), door = {x: x + s.x, z: z + s.z};
     if (base !== undefined && (top(door) ?? base) === base) bed = {base, steps: 0, foot: base, cells: [], door};
@@ -442,13 +533,16 @@ export function rootAt(roomId: string, seed: number, here: TownHere, post?: Outp
   const {near, order} = towns!.outposts!.grows!, wide = streetRules().road.size, reach = near + 24, {site, plan} = here;
   const height = (x: number, z: number) => Math.round(groundAt(roomId, seed, x, z)) + 0;
   if (!order.length) return undefined;
-  if (post) {
+  // A town on land left as it is starts at its hall's door just as an outpost does at its own.
+  const own = post ?? hallOf(here);
+  if (own) {
+    const post = own, near = (own.name === undefined ? 0 : here.natural!.size >> 1) + towns!.outposts!.grows!.near, reach = near + 24;
     // Where its first road is a stair right at the door that starts where the ground is, as it did.
     const door = {x: post.doorX, z: post.doorZ}, level = here.paved?.(door.x, door.z), starts = [startOf(post, level !== undefined && level < Infinity ? level : height(door.x, door.z))];
     // One with a road from before there were pieces goes on from anywhere along that.
     for (const o of [post, ...plotsOf(here, post)]) for (const [i, c] of (o.road ?? []).entries()) if (i % 3 === 0 && !c.stair)
       for (let d = 0; d < 4; d++) starts.push(startAt(c, d, c.top ?? c.y, wide));
-    return {n: post.n, door, starts, box: {x: post.x - reach, z: post.z - reach, wide: 2 * reach + 1, deep: 2 * reach + 1}, near: (x, z) => (x - post.x) ** 2 + (z - post.z) ** 2 <= near ** 2};
+    return {n: post.name === undefined ? post.n : HALL, door, starts, box: {x: post.x - reach, z: post.z - reach, wide: 2 * reach + 1, deep: 2 * reach + 1}, near: (x, z) => (x - post.x) ** 2 + (z - post.z) ** 2 <= near ** 2};
   }
   const tile = wide + 2, starts = plan.gates.map(({out, side}) => {
     // Straight on from the street through it, just outside.
@@ -473,7 +567,10 @@ export function* seekingLot(roomId: string, seed: number, here: TownHere, all: r
   // Nothing stands right beside anybody's door: neither a fence before one there is by now, nor a new door behind a fence.
   const beside = (a: Cell, x: number, z: number) => Math.abs(a.x - x) <= 1 && Math.abs(a.z - z) <= 1, edges = pieces.flatMap(p => edgesOf(rules, p));
   const doors = here.outposts?.filter(o => !isStreet(o.name)).map(o => ({x: o.doorX, z: o.doorZ})) ?? [];
-  const site = yield* atMost(seekStreet<Plot>(rules, ground, roll, root.starts, pieces.filter(p => p.post === root.n), land, root.near, (at, d, y, over, top) => {
+  // It leaves its root's roads somewhere to go on to, as long as there is anywhere.
+  const roads = pieces.filter(p => p.post === root.n), leading = (more: readonly Piece[], taken: (x: number, z: number) => boolean) => leads(rules, ground, root.starts, [...roads, ...more], land, root.near, taken);
+  const onward = leading([], () => false);
+  const site = yield* atMost(seekStreet<Plot>(rules, ground, roll, root.starts, roads, land, root.near, (at, d, y, over, top) => {
     const front = (d + 2) & 3, half = plotOf(front, structure), {step: s, out: [dx, dz]} = lie(half, front, structure), wide = lanesOf(structure, front);
     // At its end, or so many stairs from there.
     for (let n = 0; n <= ground.steps; n++) {
@@ -492,16 +589,97 @@ export function* seekingLot(roomId: string, seed: number, here: TownHere, all: r
       if (clear) return {at: {x, z}, front, half, bed};
     }
     return undefined;
+  }, undefined, (more, {at, half, bed}) => {
+    const own = new Set([...more.flatMap(p => rowsOf(p).flat()), ...bed.cells].map(c => c.x + ',' + c.z));
+    return !onward || leading(more, (x, z) => own.has(x + ',' + z) || x >= at.x - half.x - gap && z >= at.z - half.z - gap && x < at.x + half.x + gap && z < at.z + half.z + gap);
   }), ALL);
   if (!site) return undefined;
   const {at: {x, z}, half, bed} = site.end, stairs = new Set(bed.cells.map(c => c.x + ',' + c.z)), row = {post: root.n};
   const by = (i: number, j: number) => i >= x - half.x - 1 && i <= x + half.x && j >= z - half.z - 1 && j <= z + half.z ||
     [-1, 0, 1].some(a => [-1, 0, 1].some(b => stairs.has((i + a) + ',' + (j + b)) || i + a === bed.door.x && j + b === bed.door.z));
   const lined = edged(rules, ground, roll, root.starts[0], pieces, site.pieces, land, (i, j) => land.road(i, j) === undefined && land.open(i, j) && !by(i, j) && !doors.some(d => beside(d, i, j)));
-  return [...lined.map((p, i): LotRow => {
-    const {size} = rules[p.kind], door = threshold(p);
-    return {...row, n: first + i, name: p.kind, x: p.x + (size >> 1), z: p.z + (size >> 1), minX: p.x, minZ: p.z, maxX: p.x + size - 1, maxZ: p.z + size - 1,
-      base: p.y, doorX: door.x, doorZ: door.z, way: packPiece(p)};
-  }), {...row, n: first + lined.length, name, x, z, minX: x - half.x, minZ: z - half.z, maxX: x + half.x - 1, maxZ: z + half.z - 1,
+  return [...lined.map((p, i) => laneRow(p, first + i, root.n)), {...row, n: first + lined.length, name, x, z, minX: x - half.x, minZ: z - half.z, maxX: x + half.x - 1, maxZ: z + half.z - 1,
     base: bed.base, doorX: bed.door.x, doorZ: bed.door.z, way: packWay([bed.door])}];
+}
+
+// ---- A wall on land left as it is ----
+
+/** For whoever looks for ways: the line that a town's wall is on, or undefined without one. */
+export const walledIn = (here: TownHere): {x: number, z: number, size: number} | undefined => here.natural && here.outposts?.some(o => o.name === RING) ? here.natural : undefined;
+const BARE = 40, PIECE = 6;
+/** The wall of a town on such land as it will be kept: first as many roads out through it as the game says and the land has room for, each from its hall over another
+ * side, and then every piece of it, those nearest to a gate first. It goes round the edge of the square the hall was looked for in. Each piece is a building of its
+ * own with its door to the inside, its floor over the highest ground under it and footing down to the lowest, so the wall goes up and down with the land. Where no
+ * piece can stand it has a gap, and over the roads. here: with its hall. []: there is no way out for a road, so there will be none. */
+export const wallFor = (...of: Parameters<typeof seekingWall>): LotRow[] => finish(seekingWall(...of));
+export function* seekingWall(roomId: string, seed: number, here: TownHere): Seeking<LotRow[]> {
+  const {runs, gates, deep} = towns!.ring!.land!, square = here.natural!, {x: x0, z: z0, size: n} = square, thick = wallDeep(), root = rootAt(roomId, seed, here);
+  if (!root) return [];
+  const rules = streetRules(), ground = groundRules(), wide = rules.road.size, things = thingsOut([here]), open = openIn(roomId, seed, here, things.built);
+  const under = streetland(roomId, seed, here, things, open, root.door), roads: Piece[] = [], paved = new Map<string, number>(), used = new Set<number>();
+  const land: Streetland = {...under, road: (x, z) => paved.get(x + ',' + z) ?? under.road(x, z)};
+  const one = {...rules, path: {...rules.path, most: 1}}, room = wide * 2 + rules.path.size; // of a path there is only the first piece, and that isn't laid
+  /** How far outside each side a cell is, 0 for the first of them. */
+  const outs = (x: number, z: number) => [0, 1, 2, 3].filter(d => beyond(square, {minX: x, maxX: x, minZ: z, maxZ: z}, d) >= 0);
+  /** A cell of the wall's line on a side: so far along it, and so far in from its edge. Each side has one of its corners. */
+  const cell = (d: number, along: number, in_: number): Cell => d === 0 ? {x: x0 + along, z: z0 + n - 1 - in_} : d === 1 ? {x: x0 + n - 1 - in_, z: z0 + thick + along} :
+    d === 2 ? {x: x0 + thick + along, z: z0 + in_} : {x: x0 + in_, z: z0 + along};
+  while (used.size < gates) {
+    // The middle of a road, of which no cell may lie in the line of a side that has its road, nor of two at once: past a corner.
+    const near = (x: number, z: number) => {
+      const road = {minX: x - (wide >> 1), maxX: x + (wide - 1 >> 1), minZ: z - (wide >> 1), maxZ: z + (wide - 1 >> 1)}, on = [0, 1, 2, 3].filter(d => beyond(square, road, d) >= -thick);
+      return !on.length || on.length === 1 && !used.has(on[0]) && beyond(square, road, on[0]) < room + wide * 2;
+    };
+    const found = yield* atMost(seekStreet<number>(one, ground, mix(seed, x0, z0, 0x7761 + used.size) >>> 0, root.starts, roads, land, near, (at, _d, _y, over) => {
+      const [side, more] = outs(at.x, at.z);
+      if (side === undefined || more !== undefined || used.has(side) || beyond(square, {minX: at.x, maxX: at.x, minZ: at.z, maxZ: at.z}, side) < wide + rules.path.size) return undefined;
+      // Straight out through the line: a road along it leaves no room for a wall.
+      let crossed = 0;
+      for (let i = 0; i < n - thick; i++) for (let j = 0; j < thick + 3; j++) { const c = cell(side, i, j); if (over(c.x, c.z)) { crossed++; break; } }
+      return crossed <= wide ? side : undefined;
+    }, undefined, undefined, p => { const [side, more] = outs(p.x + (wide >> 1), p.z + (wide >> 1)); return side !== undefined && more === undefined && !used.has(side); }), ALL);
+    if (!found) break;
+    used.add(found.end);
+    for (const p of found.pieces) {
+      if (p.kind !== 'road') break;
+      roads.push(p);
+      for (const c of rowsOf(p).flat()) { const k = c.x + ',' + c.z; if (!paved.has(k)) paved.set(k, c.up === undefined ? c.y : Infinity); } // whoever is there first, as everywhere
+      if (beyond(square, {minX: p.x, minZ: p.z, maxX: p.x + wide - 1, maxZ: p.z + wide - 1}, found.end) >= wide - 1) break; // all of it outside
+    }
+  }
+  if (!used.size) return [];
+  type Stands = {x: number, z: number, half: Cell, bed: Bed, structure: string};
+  const pieces: Stands[] = [], stairs = new Set<string>(), inside = (x: number, z: number) => x >= x0 + thick && z >= z0 + thick && x < x0 + n - thick && z < z0 + n - thick;
+  for (let d = 0; d < 4; d++) {
+    const front = (d + 2) & 3, long = n - thick, [dx, dz] = step[front], best: {cost: number, stands?: Stands, next: number}[] = [];
+    best[long] = {cost: 0, next: long};
+    for (let i = long - 1; i >= 0; i--) {
+      yield 100;
+      const crossed = Array.from({length: thick}, (_, j) => cell(d, i, j)).some(c => land.road(c.x, c.z) !== undefined);
+      best[i] = {cost: best[i + 1].cost + (crossed ? 0 : BARE), next: i + 1};
+      for (const structure of runs) {
+        const half = plotOf(front, structure), length = 2 * (d & 1 ? half.z : half.x);
+        if (i + length > long || best[i + length].cost + PIECE >= best[i].cost) continue;
+        const a = cell(d, i, thick - 1), b = cell(d, i + length - 1, 0), x = Math.min(a.x, b.x) + half.x, z = Math.min(a.z, b.z) + half.z;
+        const bed = standing(land, x, z, half, front, structure, c => land.road(c.x, c.z), deep);
+        yield 20;
+        // Its door comes out inside the wall, where nothing of that is, nor the stairs of one round the corner, with a step to stand on before it.
+        if (!bed || ![...bed.cells, bed.door, {x: bed.door.x + dx, z: bed.door.z + dz}].every(c => inside(c.x, c.z) && !stairs.has(c.x + ',' + c.z)) || !land.open(bed.door.x, bed.door.z)) continue;
+        const cost = best[i + length].cost + PIECE + (mix(seed, x, z, 0x7270) >>> 0) % 3 + Math.min(deep, Math.max(...[-half.x, half.x - 1].flatMap(p => [-half.z, half.z - 1].map(q => bed.base - land.height(x + p, z + q)))));
+        if (cost < best[i].cost) best[i] = {cost, stands: {x, z, half, bed, structure}, next: i + length};
+      }
+    }
+    for (let i = 0; i < long; i = best[i].next) if (best[i].stands) pieces.push(best[i].stands!);
+    for (const {bed} of pieces) for (const c of [...bed.cells, bed.door]) stairs.add(c.x + ',' + c.z);
+  }
+  const ways = roads.filter(p => outs(p.x + (wide >> 1), p.z + (wide >> 1)).length), off = (o: Cell) => Math.min(...ways.map(p => Math.hypot(p.x + wide / 2 - o.x, p.z + wide / 2 - o.z)));
+  const first = (here.outposts ?? []).reduce((most, o) => Math.max(most, o.n + 1), LOT);
+  return [...roads.map((p, i) => laneRow(p, first + i, HALL)), ...pieces.map(p => ({p, by: off(p)})).sort((a, b) => a.by - b.by).map(({p: {x, z, half, bed, structure}}, i): LotRow =>
+    ({n: first + roads.length + i, post: HALL, name: RING, x, z, minX: x - half.x, minZ: z - half.z, maxX: x + half.x - 1, maxZ: z + half.z - 1,
+      base: bed.base, doorX: bed.door.x, doorZ: bed.door.z, way: packWay([bed.door]) + ',' + structure}))];
+}
+/** A piece of a road as it is kept. */
+function laneRow(p: Piece, n: number, post: number): LotRow {
+  const {size} = streetRules()[p.kind], door = threshold(p);
+  return {n, post, name: p.kind, x: p.x + (size >> 1), z: p.z + (size >> 1), minX: p.x, minZ: p.z, maxX: p.x + size - 1, maxZ: p.z + size - 1, base: p.y, doorX: door.x, doorZ: door.z, way: packPiece(p)};
 }

@@ -22,7 +22,8 @@ import {blueprint, checkMason, checkStructure, furnished, type MasonSet, type Sp
 import {maxScavenge} from './camps';
 import {skillsOf, type Skills} from './skills';
 import {escorts, inArms, isRole, mounted, noJob, offeredAt, trades, type FolkDef, type JobRole} from './jobs';
-import {noRecipe, type Recipe} from './goods';
+import {noRecipe, type Recipe, type Ware} from './goods';
+import {MOST, SHELF, TARGET, roomHeld} from './making';
 import {noSteps, type Step} from './steps';
 import {RESOURCES, isResource, noPrice, parts, plus, stock, total, type Price, type Resource, type Stock} from './ledger';
 import {maxHits} from './masonry';
@@ -75,6 +76,11 @@ export interface TownBuilding {
   /** With them too: what workers make here, each at a place for it (goods.ts). Pieces of gear go to the town's stores, for whoever
    * takes a job and for its shops. It makes only what it is short of, and one it can't pay for holds up no other. */
   recipes?: Recipe[];
+  /** With them as well: what its shop deals in besides, one piece of something at a time that nobody of theirs wears, each kept up to a
+   * `target` of its own. However many kinds there are, a town makes no more of them a day than its shelf has room for, one at a time, once
+   * it has nothing better to do and only out of what it has no other use for. What they take that it has none of its workers get, last of all (making.ts). */
+  wares?: Ware[];
+  shelf?: number;        // how many pieces of all its wares may lie there (default making.ts SHELF)
   /** In a town with townsfolk: units trained at some other building whose job is to be had here as well, and how many may
    * hold it from each such building. They cost and learn the same. */
   jobs?: Record<string, number>;
@@ -175,7 +181,11 @@ export interface TownsDef {
   /** The structures that make up the wall, and how many archers look out from
    * the walk on top of it while they are at home: over each gate first, then on
    * the other pieces with a way up of their own. They go when a raid does. */
-  ring?: {gate: string, corner: string, runs: string[], watch?: number};
+  ring?: {gate: string, corner: string, runs: string[], watch?: number,
+    /** On land left as it is (natural) the wall goes round the edge of the town's square, up and down with the land. runs: what it is made of there, each closed
+     * at both ends, with a door in its front. gates: how many roads go out through it, each over another side, 1..4. deep: how many blocks of footing
+     * there may be under one cell of it, 1..16. Without this a town there has none, and one saved without never gets one. */
+    land?: {runs: string[], gates: number, deep: number}};
   start: Price & {built: number, workers: number}; // works standing on the first day, and who is there
   /** Homes raise townsfolk for food, and the nearest of them take the jobs its buildings offer (jobs.ts): nobody
    * is trained out of nothing, and nobody comes for free (unless it asks for `relief`). Each town has one unit of the role 'folk' then.
@@ -213,6 +223,10 @@ export interface TownsDef {
   /** The pieces its roads and paths out there are made of, and what may stand along them (streets.ts): each a building like
    * any other, paid for by `land` road, laid block by block and mended. Plain ones as wide as its streets by default. */
   streets?: StreetRules;
+  /** The seeds whose land is left as it is, under the towns too. There a town is no square with a wall round it: its hall stands wherever
+   * it needs the least footing, and every building of `order` comes along the roads from its door, just as they do round an outpost.
+   * Only rooms begun on one of them have it: one in use keeps the ground it has, also on the same number. Takes grades and outposts that grow. */
+  natural?: {seeds: number[]};
   load: number;          // what a worker carries
   bite: number;          // what one stroke brings
   workers: number;       // how many workers a town keeps
@@ -316,6 +330,7 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
   if (folk?.flees !== undefined && typeof folk.flees !== 'boolean') fail('folk flees must be true or false');
   if (folk?.wanders !== undefined && typeof folk.wanders !== 'boolean') fail('folk wanders must be true or false');
   if (folk?.shelters !== undefined && typeof folk.shelters !== 'boolean') fail('folk shelters must be true or false');
+  if (folk?.shops !== undefined && typeof folk.shops !== 'boolean') fail('folk shops must be true or false');
   if (folk?.quiet !== undefined && !whole(folk.quiet, 1, 100)) fail('folk quiet must be 1 to 100 cells');
   // They wait in the middle of the town: a job out of hearing from there would never be anybody's.
   if (folk && folk.near < def.size * [...sizes][0]) fail('folk near must be at least ' + def.size * [...sizes][0] + ' cells, to hear across the town');
@@ -371,6 +386,28 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
         if (!placesIn(name).some(k => r.station.includes(k))) fail(name + ' has no place in a room of it to make ' + r.name + ' at');
       }
     }
+    if (b.wares !== undefined) {
+      if (!folk) fail(name + ' has wares, which takes folk');
+      if (!Array.isArray(b.wares) || !b.wares.length || b.wares.length > 512) fail(name + ' wares must list 1..512');
+      const names = new Set((b.recipes ?? []).map(r => r.name)), kinds = placesIn(name), worn = new Set(def.towns.flatMap(t => t.units).flatMap(u => u.kit ?? []).flatMap(k => Object.values(k)));
+      if (b.shelf !== undefined && !(Number.isInteger(b.shelf) && b.shelf >= 1 && b.shelf <= MOST)) fail(name + ' shelf must be 1..' + MOST);
+      for (const r of b.wares) {
+        const bad = noRecipe(r, had);
+        if (bad) fail(name + ' ware ' + r?.name + ' ' + bad);
+        if (names.has(r.name)) fail(name + ' has two recipes with the name ' + r.name);
+        names.add(r.name);
+        const [[item, n] = ['', 0], ...more] = Object.entries(r.items ?? {});
+        if (n !== 1 || more.length) fail(name + ' ware ' + r.name + ' must be one piece of one item');
+        if (!Number.isInteger(r.target) || r.target < 1 || r.target > Math.min(TARGET, b.shelf ?? SHELF)) fail(name + ' ware ' + r.name + ' target must be 1..' + Math.min(TARGET, b.shelf ?? SHELF) + ' pieces to have for sale');
+        if (r.staple !== undefined && typeof r.staple !== 'boolean') fail(name + ' ware ' + r.name + ' staple must be true or false');
+        if (worn.has(item)) fail(name + ' ware ' + r.name + ' is part of a kit: that goes with the recipes');
+        price(r.from, name + ' ' + r.name);
+        if (!kinds.some(k => r.station.includes(k))) fail(name + ' has no place in a room of it to make ' + r.name + ' at');
+      }
+      const room = b.shelf ?? SHELF, always = roomHeld(b.wares);
+      if (always > room) fail(name + ' has staples for ' + always + ' pieces and a shelf for ' + room);
+    }
+    else if (b.shelf !== undefined) fail(name + ' has a shelf and no wares for it');
     for (const n of b.needs ?? []) if (!buildings[n]) fail(name + ' needs a missing building ' + n);
     if (b.takes && (!Array.isArray(b.takes) || !b.takes.length || new Set(b.takes).size !== b.takes.length || b.takes.some(t => !isResource(t) || !had(t))))
       fail(name + ' takes must list gold, wood or both' + (folk ? ', or what else the towns come by' : ''));
@@ -450,6 +487,17 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
     if (corner.width !== 1 || corner.depth !== 1) fail('the ring\'s corner must be one tile');
     if (def.ring.watch !== undefined && !(Number.isInteger(def.ring.watch) && def.ring.watch >= 1 && def.ring.watch <= 8 && climbs(def.structures[def.ring.gate])))
       fail('the ring\'s watch must be 1..8, with a way up in its gate');
+    if (def.ring.land !== undefined) {
+      const {runs, gates, deep} = def.ring.land;
+      if (!def.natural) fail('the ring\'s land takes natural');
+      if (!Array.isArray(runs) || !runs.length || runs.length > 8 || new Set(runs).size !== runs.length) fail('the ring\'s land needs 1..8 runs');
+      for (const s of runs) if (!def.structures[s]) fail('the ring\'s land names a missing structure ' + s);
+      const [first] = runs.map(s => def.structures[s]);
+      if (runs.some(s => def.structures[s].depth !== first.depth || def.structures[s].tileset !== first.tileset)) fail('the ring\'s land needs runs that are all as deep');
+      if (runs.some(s => { const [door] = def.structures[s].openings; return door?.level !== 0 || door.side !== 2; })) fail('the ring\'s land needs runs with a door in front, first of their openings');
+      if (!whole(gates, 1, 4)) fail('the ring\'s land gates must be 1..4');
+      if (!whole(deep, 1, 16)) fail('the ring\'s land deep must be 1..16');
+    }
   } else if ([def.order, ...def.former ?? []].some(o => o.includes('ring'))) fail('order has a ring but no ring is described');
   if (!whole(def.distance?.min, 16, 100000) || !whole(def.distance?.max, def.distance.min, 100000)) fail('distance needs min..max cells');
   // Clear of where players start, whichever way the town lies.
@@ -1113,6 +1161,7 @@ export interface Raised {
   cubes: Cube[];         // in the town's cells, y up from its ground, in the order they are placed
   spots: Spot[];         // its destinations (mason.ts), in the town's cells
   stations: Spot[];      // and its places to work at, by kind
+  tops?: Spot[];         // and where its ways up end, of a building
 }
 /** Whether the blocks of a game's towns need holding up (BlockDef strength). */
 export const weighty = (def: TownsDef) => Object.values(def.blocks ?? {}).some(b => b.strength !== undefined);
@@ -1150,5 +1199,5 @@ export function raise(def: TownsDef, town: number, work: Work, shapeOf: ShapeOf)
   const cubes = b.cubes.map(c => ({...put(c), id: paint[c.id] ?? c.id, turns: (c.turns + work.turns) & 3}));
   const floor = (c: Cube) => shapeOf(c.id)!.shape === 'floor' ? 0 : 1;
   cubes.sort((a, b) => a.y - b.y || floor(a) - floor(b) || along(tile, a, b));
-  return {cubes, spots: b.spots.map(put), stations: b.stations.map(put)};
+  return {cubes, spots: b.spots.map(put), stations: b.stations.map(put), tops: b.ways.map(w => put(w.to))};
 }
