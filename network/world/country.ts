@@ -130,6 +130,11 @@ export const structureAt = (o: OutpostRow & {name?: string}): string | undefined
     const x=o.doorX-o.x-door.x,z=o.doorZ-o.z-door.z,steps=x*dx+z*dz;
     return x===steps*dx && z===steps*dz;
   };
+  const compact=towns!.compactStructures?.[name], variant=o.name===RING?undefined:o.way.split(',')[3];
+  // New compact lots explicitly carry a layout name after the ordinary door
+  // path. It must match an allowed variant AND the exact saved physical lot.
+  // An old unmarked lot with the same dimensions continues to use its alias.
+  if (variant) return variant===compact && matches(variant) ? variant : undefined;
   return old && !matches(name) && matches(old) ? old : name;
 };
 /** Whether it is a building, with whatever it is for: not a piece of a road, nor of the wall. */
@@ -596,8 +601,12 @@ export function* seekingOutpost(roomId: string, seed: number, here: TownHere, po
     const names=[...new Set(room.names)].sort((a,b)=>area(a)-area(b));
     const possible=function*():Seeking<boolean>{
       for(const name of names) {
-        const def=towns!.structures[structureOf(name)], complex=!!def.basement||def.levels.some(l=>l.footprints);
-        if(yield* atMost(seekingLot(roomId,seed,there,all,root,name),complex?520000:120000))return true;
+        const structure=structureOf(name),def=towns!.structures[structure], complex=!!def.basement||def.levels.some(l=>l.footprints);
+        // A compact alternative can prove a useful root without spending the
+        // full-size search budget at every candidate. Actual placement still
+        // prefers the original full-size budget when it grows there.
+        const compact=!!towns!.compactStructures?.[structure];
+        if(compact ? yield* seekingLot(roomId,seed,there,all,root,name,[],120000,180000) : yield* atMost(seekingLot(roomId,seed,there,all,root,name),complex?520000:120000)) return true;
       }
       return false;
     };
@@ -648,8 +657,14 @@ export function rootAt(roomId: string, seed: number, here: TownHere, post?: Outp
  * then itself. undefined: there is no room for it. */
 export const chooseLot = (...of: Parameters<typeof seekingLot>): LotRow[] | undefined => finish(seekingLot(...of));
 /** The same a little at a time. aside: ground kept for others to come (roomFor), where no building of its own goes. Roads may well go where theirs are to be, but no fence. */
-export function* seekingLot(roomId: string, seed: number, here: TownHere, all: readonly TownHere[], root: Root, name: string, aside: readonly LotRow[] = []): Seeking<LotRow[] | undefined> {
-  const {gap} = towns!.outposts!.grows!, structure = structureOf(name), rules = streetRules(), ground = groundRules();
+export function* seekingLot(roomId: string, seed: number, here: TownHere, all: readonly TownHere[], root: Root, name: string, aside: readonly LotRow[] = [], fullLimit=ALL, compactLimit=ALL): Seeking<LotRow[] | undefined> {
+  const structure=structureOf(name), compact=here.natural?towns!.compactStructures?.[structure]:undefined;
+  const full=fullLimit>0 ? yield* seekingLotOf(roomId,seed,here,all,root,name,aside,structure,fullLimit) : undefined;
+  if(full || !compact || compactLimit<=0) return full;
+  return yield* seekingLotOf(roomId,seed,here,all,root,name,aside,compact,compactLimit);
+}
+function* seekingLotOf(roomId:string,seed:number,here:TownHere,all:readonly TownHere[],root:Root,name:string,aside:readonly LotRow[],structure:string,limit:number):Seeking<LotRow[]|undefined> {
+  const {gap}=towns!.outposts!.grows!, rules=streetRules(),ground=groundRules();
   const ways = new Set(aside.flatMap(o => { const p = pieceOf(o); return p ? rowsOf(p).flat().map(c => c.x + ',' + c.z) : []; }));
   const things = thingsOut([...all, {...here, outposts: aside.filter(o => !pieceOf(o)).map(o => ({...o, cells: [], road: []}))}]), {built} = things, open = openIn(roomId, seed, here, built), land = streetland(roomId, seed, here, things, open, root.door);
   const pieces = (here.outposts ?? []).flatMap(o => { const p = pieceOf(o); return p ? [{...p, post: o.post}] : []; }), ahead = overOf(rules, pieces);
@@ -658,7 +673,7 @@ export function* seekingLot(roomId: string, seed: number, here: TownHere, all: r
   // Only newly complex cellar/terrace plans need a deterministic preflight.
   // Yield between WFC attempts, so checking a difficult site does not stall a
   // server turn. Checked result is memoized by seekingRaise for actual commit.
-  const authored = towns!.structures[structure], complex = !!authored.basement || authored.levels.some(l=>l.footprints);
+  const authored = towns!.structures[structure], complex = !!authored.basement || authored.levels.some(l=>l.footprints) || structure!==structureOf(name);
   const layouts = new Map<string, boolean>(), lays = function*({at:{x,z},front,half}:Plot):Seeking<boolean> {
     const key = x + ',' + z + ',' + front, existing = layouts.get(key);
     if (existing !== undefined) return existing;
@@ -694,14 +709,14 @@ export function* seekingLot(roomId: string, seed: number, here: TownHere, all: r
   }, undefined, (more, {at, half, bed}) => {
     const own = new Set([...more.flatMap(p => rowsOf(p).flat()), ...bed.cells].map(c => c.x + ',' + c.z));
     return !onward || leading(more, (x, z) => own.has(x + ',' + z) || x >= at.x - half.x - gap && z >= at.z - half.z - gap && x < at.x + half.x + gap && z < at.z + half.z + gap);
-  }, undefined, complex ? lays : undefined), ALL);
+  }, undefined, complex ? lays : undefined), limit);
   if (!site) return undefined;
   const {at: {x, z}, half, bed} = site.end, stairs = new Set(bed.cells.map(c => c.x + ',' + c.z)), row = {post: root.n};
   const by = (i: number, j: number) => i >= x - half.x - 1 && i <= x + half.x && j >= z - half.z - 1 && j <= z + half.z ||
     [-1, 0, 1].some(a => [-1, 0, 1].some(b => stairs.has((i + a) + ',' + (j + b)) || i + a === bed.door.x && j + b === bed.door.z));
   const lined = edged(rules, ground, roll, root.starts[0], pieces, site.pieces, land, (i, j) => land.road(i, j) === undefined && land.open(i, j) && !by(i, j) && !ways.has(i + ',' + j) && !doors.some(d => beside(d, i, j)));
   return [...lined.map((p, i) => laneRow(p, first + i, root.n)), {...row, n: first + lined.length, name, x, z, minX: x - half.x, minZ: z - half.z, maxX: x + half.x - 1, maxZ: z + half.z - 1,
-    base: bed.base, doorX: bed.door.x, doorZ: bed.door.z, way: packWay([bed.door])}];
+    base: bed.base, doorX: bed.door.x, doorZ: bed.door.z, way: packWay([bed.door])+(structure!==structureOf(name)?','+structure:'')}];
 }
 
 /** Where buildings that ask for much room would go if they were the next to come, one after the other, each with the way to it: ground for the others to leave
