@@ -66,8 +66,8 @@ export type Stop = {at:bigint, reason:string, stuck:boolean};
 export type Leg = {contacts:readonly Contact[], stop?:Stop};
 
 // The game's answer for one contact: it counts against Pierce, or passes
-// through untouched.
-export type Resolution = 'counted' | 'passed';
+// through untouched, or is where the shot ends, whatever Pierce it has left.
+export type Resolution = 'counted' | 'passed' | 'stopped';
 export const PASSED = '~';
 
 // One tick's result, for index.ts to write: the flight row's flown and
@@ -100,9 +100,10 @@ export function advance(p:Progress, now:bigint, shape:(w:Window) => Leg,
       if (leg.stop && micros(contact.t) > leg.stop.at) continue;
       if (skip.has(contact.key)) continue;
       skip.add(contact.key);
-      if (resolve(contact, hits) === 'passed') { struck.push(PASSED + contact.key); continue; }
+      const answer = resolve(contact, hits);
+      if (answer === 'passed') { struck.push(PASSED + contact.key); continue; }
       struck.push(contact.key);
-      if (++hits >= limit) { stop = {at:micros(contact.t), reason:'pierce', stuck:false}; break; }
+      if (++hits >= limit || answer === 'stopped') { stop = {at:micros(contact.t), reason:'pierce', stuck:false}; break; }
     }
     stop ??= leg.stop;
     // Every shot is spent at its end, whatever its shape reports.

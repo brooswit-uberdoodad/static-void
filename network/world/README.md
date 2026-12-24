@@ -1010,7 +1010,7 @@ A potion, scroll, throwable or device goes in one of four quick slots and is use
 time; an artifact is worn and acts by itself on an event. Both are data: the game's world pack
 lists them in `usables` (`usables.ts` has the words and refuses one it can't do, `missing(entry)`
 says which those are). An entry is one form, how it reaches somebody (`self`, `touch`, `cone`, `bolt`, `lob`,
-`lance`, `nova`, `trap`, `coat`), and a list of parts, what it then does (`harm`, `mend`, `push`, `pull`, `lift`,
+`lance`, `nova`, `trap`, `coat`, `fan`, `spot`, `line`, `aura`), and a list of parts, what it then does (`harm`, `mend`, `push`, `pull`, `lift`,
 `burst`, `has`, `cleanse`, `strip`, `steal`, `hand`, `spread`, `revive`, `other`, `user`, `after`, `fell`, `veil`,
 `zone`, `halo`, `reveal`, `breach`, `when`), one interpreter for all of them (`effects.ts`):
 
@@ -1075,6 +1075,14 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   (`weapon`) with none there. A shot or a swing is the weapon's it left (`coated_shot`, written as it leaves and gone with the shot):
   changing kits, putting the weapon away or having another of the same kind in hand by the time it lands makes no difference, each of
   two weapons has only what is on itself, and once the weapon is dropped or somebody else's nothing more comes of it. Like everything else it asks for a free off hand, so a drawn bow is put away first.
+* **More than one place.** A `fan` is `count` bolts at once, level over `arc` degrees; with `once` they reach nobody twice between them,
+  by a hit, by a `burst` round where any of them lands or by one inside of that (`volley`): the bursts of the first landing that reaches
+  somebody all do their part, everything after it leaves them out, and a bolt sent back still counts. A `burst` or `spread` that would
+  only come later (`after`, `fell`) is refused beside it. A `spot` is a ring on the floor where its user aims, up to `range` off, which
+  goes off after `delay` on whoever stands in it then. A `line` lies across the way they look, `length` long or as far as there is room, and does its part to whoever comes onto it,
+  again only once they have left it. An `aura` goes with its user and does its part every `every` seconds. The last three are rows of
+  their own (`field`), so a republish keeps them; a new line or aura of one item takes the place of its user's old one, an aura ends as
+  its user falls, and all of them go when their user leaves. NPCs don't step round rings and lines yet.
 * **Conditions of a fight.** `bleeding` costs 1 for every 8 cells its bearer walks, never for being thrown; `exposed`: no ward or shell
   takes anything for them; `dulled`: their next hit does no harm; `clumsy`: half as long again to wind up and recover, whatever they
   do; `cowed`: they can't hurt whoever did it to them; `charged`: a hit on them does 1 to the nearest of their side within 3 cells;
@@ -1082,19 +1090,25 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   falls, gear, uses and the swing itself (`Conditions.Hushed`, from `conditions_in_my_room`), never a blow where it lands. It only
   leaves out, nothing is played in their place; an artifact's `while` has no row there, so from one it is the AI's part alone. `dazed`: nobody further off than 4 is there for them, for an AI as
   it looks for foes, for a player in what they are sent of a world with towns (`sees` in `index.ts`, as for a veil).
-* **`when` and `if`** ask something of somebody first: `hurt`, `airborne`, `alone`, a condition's name, `{"healthAtMost": 1}`
+* **Conditions that turn or add.** `arrowproof` stops the next 2 shots of foes dead, a shot's own `burst` still going off there;
+  `mirrored` sends the next one back, as its bearer's. `surefooted`: no landing hurts; `clearheaded`: no bad condition takes hold;
+  `unyielding`: health stays at 1 or more; `piercing` and `sweeping`: a weapon's hits go through 1 body more, a swing has 2 more Cleave;
+  `hasty`: two thirds of the time to wind up and recover; `leeching`: every second blow that harms mends 1; `thorny`: a blow from close
+  by costs its striker 1; `farsighted`: its side sees everybody within 10 cells; `primed`: the next scroll has no wind-up. A bad one,
+  `disarmed`, puts away what they hold until it is over; they still have their fists.
+* **`when` and `if`** ask something of somebody first: `hurt`, `airborne`, `alone`, `unaware` (an NPC after nobody), `far` (over 8 cells off), a condition's name, `{"healthAtMost": 1}`
   and so on (`Test` in `usables.ts`). `ends` uses the condition up. An artifact whose `if` isn't so stays ready.
 * **`while`** in place of `on` gives an artifact's wearer good conditions for exactly as long as it is worn, with both
   hands full too. They have no row and no end, so nothing strips them and no client is told of them.
 * **To clients**: `my_charges` (max, seconds and the saved time), `my_use` (the answer to the last
   request, "" when it was taken), `uses_in_my_room` (who uses which kind, with which motion, its cast and
   recovery, `broken` when it was; an artifact that went off has a row of its own with the phase `trigger`),
-  `conditions_in_my_room`, `traps_in_my_room`. Which very item it was and in which slot only its own player is told.
+  `conditions_in_my_room`, `traps_in_my_room`, `fields_in_my_room` (rings, lines and auras; an aura is wherever `who` is). Which very item it was and in which slot only its own player is told.
   The adapter subscribes to each by itself and only for a client that asks (`onCharges` and so on), so
   a server without them costs a client nothing.
 * **In Unity** `StaticVoidRoomSession.SendUse(sequence, slot, itemId, aim)` asks, with the slot and item of
   `StaticVoidQuickBar.Pressed`, and `ChargesChanged`, `UseAnswered`, `UsesChanged`, `ConditionsChanged` and
-  `TrapsChanged` are those five views. The quick bar, `StaticVoidTraps`, `StaticVoidUseSounds` and the characters listen by themselves; a game only sends.
+  `TrapsChanged` are those views; the adapter doesn't subscribe to `fields_in_my_room` yet, so nothing draws a field so far. The quick bar, `StaticVoidTraps`, `StaticVoidUseSounds` and the characters listen by themselves; a game only sends.
 
 `node usables.test.cjs` plays it with two players and an NPC: every refusal, the swap during a cast,
 leaving and coming back, dropping and picking up, a republish, traps, zones, halos, veils, what is worn, and getting up once.
