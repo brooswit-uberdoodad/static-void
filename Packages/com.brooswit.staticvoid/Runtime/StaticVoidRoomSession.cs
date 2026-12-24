@@ -26,6 +26,11 @@ namespace StaticVoid
         private StaticVoidStrike[] strikes = Array.Empty<StaticVoidStrike>();
         private StaticVoidAttack[] attacks = Array.Empty<StaticVoidAttack>();
         private StaticVoidGear[] gear = Array.Empty<StaticVoidGear>();
+        private StaticVoidItemCharge[] charges = Array.Empty<StaticVoidItemCharge>();
+        private StaticVoidUseAnswer useAnswer;
+        private StaticVoidUse[] uses = Array.Empty<StaticVoidUse>();
+        private StaticVoidCondition[] conditions = Array.Empty<StaticVoidCondition>();
+        private StaticVoidTrap[] traps = Array.Empty<StaticVoidTrap>();
         private StaticVoidMeleeTiming[] meleeTimings = Array.Empty<StaticVoidMeleeTiming>();
         private StaticVoidSprintRule sprint;
         private SprintSkills skills;
@@ -112,6 +117,32 @@ namespace StaticVoid
         /// client never guesses its own. A server from before them sends none.
         public StaticVoidGear[] Gear => gear;
         public event Action<StaticVoidGearFrame> GearChanged;
+        /// What this player's usable items have left; an item with no row is
+        /// full. ChargesChanged fires on every frame, and with null once the
+        /// room or the connection is gone. Empty on a server without usable items.
+        public StaticVoidItemCharge[] Charges => charges;
+        public event Action<StaticVoidChargesFrame> ChargesChanged;
+        /// The server's answer to this player's last SendUse with its own time
+        /// as it said so, null before the first, and when it came here
+        /// (Time.realtimeSinceStartupAsDouble). It is said once on joining too,
+        /// so that a countdown has the server's time before anything is used.
+        /// UseAnswered fires on each, and with null once the room or the
+        /// connection is gone.
+        public StaticVoidUseAnswer UseAnswer => useAnswer;
+        public double UseAnsweredAt { get; private set; }
+        public event Action<StaticVoidUseAnswer> UseAnswered;
+        /// Each character's latest use of an item, a player's or an NPC's alike,
+        /// and the latest artifact of theirs that went off (UseEvents reads
+        /// them); UsesChanged fires on every frame. Only what the server
+        /// confirmed: this player's own use is played from its row too.
+        public StaticVoidUse[] Uses => uses;
+        public event Action<StaticVoidUseFrame> UsesChanged;
+        /// What usable items left on the characters in sight.
+        public StaticVoidCondition[] Conditions => conditions;
+        public event Action<StaticVoidConditionsFrame> ConditionsChanged;
+        /// The traps this player knows of.
+        public StaticVoidTrap[] Traps => traps;
+        public event Action<StaticVoidTrapsFrame> TrapsChanged;
         /// Every weapon's swing timing (wind-up, cut, recovery), from the
         /// world's item data; MeleeTimingsChanged fires when it arrives. Empty
         /// from a server from before swing timings.
@@ -329,6 +360,7 @@ namespace StaticVoid
             ClearStrikes();
             ClearAttacks();
             ClearGear();
+            ClearUses();
             ClearNpcs();
 #if UNITY_WEBGL && !UNITY_EDITOR
             StaticVoidSessionBridge.JoinRoom(name, requestedRoomId);
@@ -374,6 +406,24 @@ namespace StaticVoid
             int ax = Mathf.RoundToInt(direction.x * AimScale), ay = Mathf.RoundToInt(direction.y * AimScale), az = Mathf.RoundToInt(direction.z * AimScale);
 #if UNITY_WEBGL && !UNITY_EDITOR
             StaticVoidSessionBridge.Shoot(name, sequence, ax, ay, az);
+#endif
+        }
+
+        /// Uses the item in a quick slot (from 0) toward a direction in this
+        /// scene's space. itemId is the very item that was shown there: the
+        /// server uses no other, not even one of the same kind. It is sent
+        /// whatever this side thinks of it (a hand that is taken, no charge, a
+        /// player still reeling): the server decides, a refusal uses nothing up,
+        /// and what it said comes with UseAnswered. It shares the action
+        /// sequence with SendActionIntent.
+        public void SendUse(uint sequence, int slot, string itemId, Vector3 aim)
+        {
+            if (!bridgeConnected || sequence == 0 || slot < 0 || string.IsNullOrEmpty(itemId)) return;
+            if (world != null) aim = world.transform.InverseTransformDirection(aim);
+            if (!(aim.sqrMagnitude > 1e-12f)) return;
+            aim /= Mathf.Max(Mathf.Abs(aim.x), Mathf.Abs(aim.y), Mathf.Abs(aim.z));
+#if UNITY_WEBGL && !UNITY_EDITOR
+            StaticVoidSessionBridge.Use(name, sequence, slot, itemId, Mathf.RoundToInt(aim.x * AimScale), Mathf.RoundToInt(aim.y * AimScale), Mathf.RoundToInt(aim.z * AimScale));
 #endif
         }
 
@@ -708,6 +758,7 @@ namespace StaticVoid
             ClearStrikes();
             ClearAttacks();
             ClearGear();
+            ClearUses();
             guardSent = false;
             sprint = default(StaticVoidSprintRule);
             skills = null;
@@ -1102,6 +1153,96 @@ namespace StaticVoid
             GearChanged?.Invoke(new StaticVoidGearFrame { roomId = roomId, rows = gear, initial = true });
         }
 
+        public void StaticVoidSession_OnCharges(string payload)
+        {
+            ApplyCharges(JsonUtility.FromJson<StaticVoidChargesFrame>(payload));
+        }
+
+        internal void ApplyCharges(StaticVoidChargesFrame frame)
+        {
+            if (!bridgeConnected || frame == null || string.IsNullOrEmpty(frame.roomId) || frame.roomId != roomId) return;
+            if (frame.rows == null) frame.rows = Array.Empty<StaticVoidItemCharge>();
+            charges = frame.rows;
+            ChargesChanged?.Invoke(frame);
+        }
+
+        public void StaticVoidSession_OnUseAnswer(string payload)
+        {
+            ApplyUseAnswer(JsonUtility.FromJson<StaticVoidUseAnswer>(payload));
+        }
+
+        internal void ApplyUseAnswer(StaticVoidUseAnswer answer)
+        {
+            if (!bridgeConnected || answer == null || string.IsNullOrEmpty(answer.roomId) || answer.roomId != roomId) return;
+            useAnswer = answer;
+            UseAnsweredAt = Time.realtimeSinceStartupAsDouble;
+            UseAnswered?.Invoke(answer);
+        }
+
+        public void StaticVoidSession_OnUses(string payload)
+        {
+            ApplyUses(JsonUtility.FromJson<StaticVoidUseFrame>(payload));
+        }
+
+        internal void ApplyUses(StaticVoidUseFrame frame)
+        {
+            if (!bridgeConnected || frame == null || string.IsNullOrEmpty(frame.roomId) || frame.roomId != roomId) return;
+            if (frame.rows == null) frame.rows = Array.Empty<StaticVoidUse>();
+            uses = frame.rows;
+            UsesChanged?.Invoke(frame);
+        }
+
+        public void StaticVoidSession_OnConditions(string payload)
+        {
+            ApplyConditions(JsonUtility.FromJson<StaticVoidConditionsFrame>(payload));
+        }
+
+        internal void ApplyConditions(StaticVoidConditionsFrame frame)
+        {
+            if (!bridgeConnected || frame == null || string.IsNullOrEmpty(frame.roomId) || frame.roomId != roomId) return;
+            if (frame.rows == null) frame.rows = Array.Empty<StaticVoidCondition>();
+            conditions = frame.rows;
+            ConditionsChanged?.Invoke(frame);
+        }
+
+        public void StaticVoidSession_OnTraps(string payload)
+        {
+            ApplyTraps(JsonUtility.FromJson<StaticVoidTrapsFrame>(payload));
+        }
+
+        internal void ApplyTraps(StaticVoidTrapsFrame frame)
+        {
+            if (!bridgeConnected || frame == null || string.IsNullOrEmpty(frame.roomId) || frame.roomId != roomId) return;
+            if (frame.rows == null) frame.rows = Array.Empty<StaticVoidTrap>();
+            traps = frame.rows;
+            TrapsChanged?.Invoke(frame);
+        }
+
+        // Everything about usable items: the next room says its own again.
+        private void ClearUses()
+        {
+            charges = Array.Empty<StaticVoidItemCharge>();
+            useAnswer = null;
+            UseAnsweredAt = 0;
+            ChargesChanged?.Invoke(null);
+            UseAnswered?.Invoke(null);
+            if (uses.Length > 0)
+            {
+                uses = Array.Empty<StaticVoidUse>();
+                UsesChanged?.Invoke(new StaticVoidUseFrame { roomId = roomId, rows = uses, initial = true });
+            }
+            if (conditions.Length > 0)
+            {
+                conditions = Array.Empty<StaticVoidCondition>();
+                ConditionsChanged?.Invoke(new StaticVoidConditionsFrame { roomId = roomId, rows = conditions });
+            }
+            if (traps.Length > 0)
+            {
+                traps = Array.Empty<StaticVoidTrap>();
+                TrapsChanged?.Invoke(new StaticVoidTrapsFrame { roomId = roomId, rows = traps });
+            }
+        }
+
         private void ClearAttacks()
         {
             AttacksSeen = false;
@@ -1179,6 +1320,7 @@ namespace StaticVoid
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_SetDrawn")] internal static extern void SetDrawn(string gameObject, int drawn);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_SetGrip")] internal static extern void SetGrip(string gameObject, int twoHanded);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Shoot")] internal static extern void Shoot(string gameObject, uint sequence, int ax, int ay, int az);
+            [DllImport("__Internal", EntryPoint = "StaticVoidSession_Use")] internal static extern void Use(string gameObject, uint sequence, int slot, string item, int ax, int ay, int az);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Mount")] internal static extern void Mount(string gameObject, uint sequence, string ridable);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Dismount")] internal static extern void Dismount(string gameObject, uint sequence);
             [DllImport("__Internal", EntryPoint = "StaticVoidSession_Bash")] internal static extern void Bash(string gameObject, uint sequence, int ax, int az);
@@ -1206,6 +1348,7 @@ namespace StaticVoid
             internal static void SetDrawn(string gameObject, int drawn) { }
             internal static void SetGrip(string gameObject, int twoHanded) { }
             internal static void Shoot(string gameObject, uint sequence, int ax, int ay, int az) { }
+            internal static void Use(string gameObject, uint sequence, int slot, string item, int ax, int ay, int az) { }
             internal static void Mount(string gameObject, uint sequence, string ridable) { }
             internal static void Dismount(string gameObject, uint sequence) { }
             internal static void Bash(string gameObject, uint sequence, int ax, int az) { }

@@ -55,13 +55,16 @@ namespace StaticVoid
             events.Happened += Happened;
             events.Cleared += voices.Quiet;
             session.ItemsChanged += ItemsChanged;
+            // What already happened by now stays unheard.
+            Apply(new StaticVoidUseFrame { roomId = session.RoomId, rows = session.Uses, initial = true });
+            session.UsesChanged += Apply;
             StaticVoidQuickBar.Refused += Refused;
         }
 
         void OnDisable()
         {
             StaticVoidQuickBar.Refused -= Refused;
-            if (session != null) session.ItemsChanged -= ItemsChanged;
+            if (session != null) { session.ItemsChanged -= ItemsChanged; session.UsesChanged -= Apply; }
             events = null;
             voices?.Close();
         }
