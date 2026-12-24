@@ -61,7 +61,14 @@ export type ItemDef = {
   // What a hundred units are worth, in whole gold, to a town that has just what
   // it needs of it (market.ts). Without it no town deals in it with anybody.
   hundred?: number;
+  // What it costs in a shop, in whole gold (trade.ts). A fence gives a quarter
+  // of it and asks three quarters. Without it nobody deals in the item. Never a
+  // stat of it, and never read by whoever looks for better gear (worth).
+  price?: number;
 };
+/** The least an item can be priced at, so that a fence has something to give for it, and the most. */
+export const CHEAPEST = 4, DEAREST = 1_000_000;
+export const priced = (price: number | undefined): price is number => Number.isInteger(price) && price! >= CHEAPEST && price! <= DEAREST;
 export type SwingTiming = {windupMicros: bigint, activeMicros: bigint, recoveryMicros: bigint};
 export type Defs = Record<string, ItemDef>;
 export type Held = {id: bigint, def: string, slot: string};
@@ -234,6 +241,7 @@ export function checkDefs(defs: Defs, armour: readonly string[], backpack: numbe
     }
     if (def.worth !== undefined && (!Number.isInteger(def.worth) || def.worth < 0 || def.worth > 1000))
       throw Error(id + ': worth must be a whole number 0 to 1000');
+    if (def.price !== undefined && !priced(def.price)) throw Error(id + ': price must be a whole number ' + CHEAPEST + ' to ' + DEAREST);
     if (def.swing !== undefined) checkSwing(id, def);
   }
   // Clients look a swing's timing up by the name it swings under, so every
