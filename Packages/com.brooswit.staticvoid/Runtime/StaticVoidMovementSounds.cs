@@ -74,7 +74,6 @@ namespace StaticVoid
             if (table.stride > 0) events.stride = table.stride;
             if (table.lengthen >= 0) events.lengthen = table.lengthen;
             if (table.rung > 0) events.rung = table.rung;
-            events.fast = table.Fast();
             events.Happened += Happened;
             events.Cleared += Quiet;
             session.MotionChanged += Motion;
@@ -158,6 +157,7 @@ namespace StaticVoid
         {
             while (due.Count > 0 && due.Peek().when <= Time.time) Play(due.Dequeue().what);
             if (events == null) return;
+            events.fall = session.FallRule;
             loops.Clear();
             var wall = slides.Count > 0 ? table.For(MovementEvent.Slide, 0) : null;
             var floor = slides.Count > 0 ? table.For(MovementEvent.Skid, 0) ?? wall : null;
@@ -174,7 +174,7 @@ namespace StaticVoid
             voices.Loops(loops);
         }
 
-        // The air past everybody in the list: a fall's as loud as it is fast.
+        // The air past everybody in the list: a fall's as loud as landing now would be deadly to them.
         void Air(List<string> of, bool fall)
         {
             for (int i = of.Count - 1; i >= 0; i--)
@@ -184,8 +184,25 @@ namespace StaticVoid
                 if (!(fall ? events.Falling(of[i], Time.time, out at) : events.Feathering(of[i], Time.time, out at))) { of.RemoveAt(i); continue; }
                 var sound = fall ? table.For(MovementEvent.Fall, -at.vy) : table.For(MovementEvent.Feather, 0);
                 if (sound != null && Feet(of[i], at.x, at.z, at.y, out feet))
-                    Loop(of[i] + (fall ? " fall" : " feather"), sound, feet, fall ? sound.Swell(-at.vy) : sound.volume);
+                    Loop(of[i] + (fall ? " fall" : " feather"), sound, feet, fall ? sound.Swell(session.FallRule.Deadly(-at.vy, Health(of[i]))) : sound.volume);
             }
+        }
+
+        // The health somebody has left. Whoever isn't told of yet: the most a
+        // fall takes here.
+        uint Health(string who)
+        {
+            uint health = 0;
+            if (who == "creature")
+            {
+                foreach (var e in session.Entities) if (e != null && e.roomId == session.RoomId) health = Math.Max(health, e.health);
+            }
+            else if (who.StartsWith("npc:", StringComparison.Ordinal))
+            {
+                foreach (var n in session.Npcs) if (n.key != null && n.key.Length == who.Length - 4 && who.EndsWith(n.key, StringComparison.Ordinal)) { health = n.health; break; }
+            }
+            else foreach (var p in session.Players) if (CombatEvents.Player(p.identity) == who) { health = p.health; break; }
+            return health > 0 ? health : (uint)session.FallRule.damage;
         }
 
         void Loop(string key, MovementSoundTable.Sound sound, Vector3 feet, float volume)

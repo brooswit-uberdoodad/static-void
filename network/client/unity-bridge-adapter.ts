@@ -61,6 +61,9 @@ type UnityCallbacks = {
   // How long players feather for in this world (the game's skills): seconds,
   // one row or none: StaticVoidRoomSession.ApplyFeather.
   onFeather?: (frame: { rows: unknown[] }) => void;
+  // What a landing takes in this world (the game's fall rule): safe, full,
+  // damage and curve, one row or none: StaticVoidRoomSession.ApplyFall.
+  onFall?: (frame: { rows: unknown[] }) => void;
   // What this player has in hand that has to be loaded, if anything: the weapon,
   // the part of their speed they walk at meanwhile, how long it takes and its
   // recovery after a shot (µs), and whether it is being loaded or is loaded, one
@@ -121,6 +124,7 @@ type Session = {
   wallride?: SubscriptionHandle;
   feather?: SubscriptionHandle;
   feathers?: SubscriptionHandle;
+  fall?: SubscriptionHandle;
   loading?: SubscriptionHandle;
   ridables?: SubscriptionHandle;
   // Optional too: a world server from before distant land has no such views.
@@ -174,6 +178,7 @@ type Session = {
   wallrideWatched?: boolean;
   featherWatched?: boolean;
   feathersWatched?: boolean;
+  fallWatched?: boolean;
   loadingWatched?: boolean;
   loadingQueued?: boolean;
   ridablesWatched?: boolean;
@@ -968,6 +973,42 @@ function subscribeFeathers(session: Session, current: () => boolean) {
   } catch { session.feathers = undefined; }
 }
 
+// What a landing takes, the same way: how loud the air is past whoever falls.
+type FallRow = { safe: number; full: number; damage: number; curve: number };
+const fallTable = (session: Session) => (session.connection.db as unknown as { fallRulesView?: WallrunTable<FallRow> }).fallRulesView;
+function emitFall(session: Session) {
+  const table = fallTable(session);
+  if (!session.live() || !table) return;
+  session.callbacks.onFall?.({ rows: [...table.iter()].map(({ safe, full, damage, curve }) => ({ safe, full, damage, curve })) });
+}
+
+function unsubscribeFall(session?: Session) {
+  const handle = session?.fall;
+  if (!session || !handle) return;
+  session.fall = undefined;
+  try { if (!handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
+}
+
+function subscribeFall(session: Session, current: () => boolean) {
+  unsubscribeFall(session);
+  const table = fallTable(session);
+  if (!session.callbacks.onFall || !table) return;
+  try {
+    session.fall = session.connection.subscriptionBuilder()
+      .onApplied(() => {
+        if (!current()) return;
+        if (!session.fallWatched) {
+          session.fallWatched = true;
+          const changed = () => queueMicrotask(() => emitFall(session));
+          table.onInsert(changed); table.onDelete(changed);
+        }
+        emitFall(session);
+      })
+      .onError(() => { /* older world server: nobody says what a fall takes */ })
+      .subscribe(['SELECT * FROM fall_rules']);
+  } catch { session.fall = undefined; }
+}
+
 // What this player has in hand that has to be loaded, on a subscription of its
 // own too. Sent once per transaction and before Unity's next frame, so that it
 // goes with the motion row of the same one.
@@ -1748,6 +1789,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       unsubscribeWallride(session);
       unsubscribeFeather(session);
       unsubscribeFeathers(session);
+      unsubscribeFall(session);
       unsubscribeLoading(session);
       unsubscribeRidables(session);
       unsubscribeLand(session); unsubscribeDistantWorks(session);
@@ -1779,6 +1821,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       subscribeWallride(session, current);
       subscribeFeather(session, current);
       subscribeFeathers(session, current);
+      subscribeFall(session, current);
       subscribeLoading(session, current);
       subscribeRidables(session, current);
       subscribeLand(session, current);

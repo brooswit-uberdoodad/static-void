@@ -321,6 +321,7 @@ partial class Dispatch
             Check(uri+" disconnect forgets the sprint", !session.CanSprint);
             Check(uri+" disconnect forgets the wallrun", !session.CanWallrun);
             Check(uri+" disconnect forgets feathering", session.FeatherRule.seconds == 0);
+            Check(uri+" disconnect forgets what a fall takes", session.FallRule.damage == 0 && session.FallRule.Takes(20) == 0);
             Check(uri+" disconnect forgets what is loaded", !session.TryLoading(out _) && session.LadenPart(true) == 0);
             Check(uri+" disconnect forgets the ridables", session.Ridables.Length == 0 && !session.TryRidableKind("steed", out _));
             Frame(uri+" disconnected");
@@ -1152,6 +1153,10 @@ partial class Dispatch
         Check(uri+" is a fall", body.vy == -4 && body.feathered == 0, both());
         session.ApplyFeather(new StaticVoidFeatherFrame { rows = new StaticVoidFeatherRule[0] });
         Check(uri+" no row, no feathering", session.FeatherRule.seconds == 0);
+        session.ApplyFall(new StaticVoidFallFrame { rows = new StaticVoidFallRule[0] });
+        Check(uri+" nor any harm in a fall", session.FallRule.Takes(20) == 0);
+        session.ApplyFall(new StaticVoidFallFrame { rows = new[] { new StaticVoidFallRule { safe = 10, full = 20, damage = 3, curve = 1 } } });
+        Check(uri+" one says what it takes", session.FallRule.Takes(10) == 0 && session.FallRule.Takes(15.5) == 2 && session.FallRule.Takes(20) == 3);
         session.ApplyFeather(new StaticVoidFeatherFrame { rows = new[] { new StaticVoidFeatherRule { seconds = 1 } } });
         ticks = 20;
         put(5,6,2,0,51);

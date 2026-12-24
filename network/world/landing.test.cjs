@@ -123,6 +123,8 @@ const {JUMP, DUCK, SPRINT, HOLD, GRAVITY, TICK_SECONDS, JUMP_SPEED, FALL_SPEED} 
 const rule = impact.checkFall({safe: SAFE, damage: MOST}, -FALL_SPEED), takes = speed => impact.fallDamage(rule, speed)
 // The open ground west of the start, clear of the creature's row and the items.
 const X = -6, Z = 3, notes = []
+// Anybody may ask what a fall takes.
+assert.deepEqual(r.api.fallRulesView(r.tabs.B), [rule])
 
 // ---- 1. Onto the ground ----
 {
@@ -319,6 +321,7 @@ const over = (y, x = X, z = Z) => ({x, z, y, vy: -1 / 4096})
   const off = room(build('off', ''))
   for (const c of [off.A, off.T]) { off.place([[c, over(14)]]); off.drop(c); assert.deepEqual([c.health(), c.hit()], [20, undefined]) }
   off.place([[off.A, over(14)], [off.E, {x: X, z: Z}]]); off.drop(off.A); assert.deepEqual([off.E.health(), off.E.hit(), off.A.health()], [20, undefined, 20])
+  assert.deepEqual(off.api.fallRulesView(off.tabs.B), [])
   notes.push('nothing in a game without the rule')
   for (const bad of ['{safe:20}', '{safe:-1}', '{full:5}', '{damage:1.5}', '{curve:0}']) assert.throws(() => build('bad', 'export const fall = ' + bad + ';'), /fall\./, bad)
 }

@@ -15,8 +15,8 @@ namespace StaticVoid
         /// mantle: up on top of it. slide: starts scraping down a wall, until
         /// MovementEvents.Sliding says no more. skid: the same along the ground.
         /// feather: starts feathering, until MovementEvents.Feathering says no
-        /// more. fall: starts coming down at MovementEvents.fast or more, until
-        /// Falling says no more.
+        /// more. fall: starts coming down so fast that landing would hurt
+        /// (MovementEvents.fall), until Falling says no more.
         public const string Step = "step", WallStep = "wallstep", Climb = "climb", Jump = "jump",
             Land = "land", Catch = "catch", Mantle = "mantle", Slide = "slide", Skid = "skid",
             Feather = "feather", Fall = "fall";
@@ -57,9 +57,9 @@ namespace StaticVoid
         /// second, a little more. And cells climbed from one hold to the next.
         public double stride = .8, lengthen = .25, rung = .6;
 
-        /// Coming down at this many cells per second or more is a fast fall, heard
-        /// as long as it lasts. Never, unless the game says so (MovementSoundTable.Fast).
-        public double fast = double.PositiveInfinity;
+        /// What a landing takes here. Coming down so fast that it would take any
+        /// health is a fast fall, for as long as it lasts: never, without the rule.
+        public StaticVoidFallRule fall;
 
         /// Coming down softer than this, or down a small step (StaticVoidWalk.Stepped), is a footfall, not a landing.
         public const double SoftLanding = 2;
@@ -368,7 +368,7 @@ namespace StaticVoid
 
         void Fall(Track t, double now)
         {
-            if (!Airborne(t.at) || !(-t.at.vy >= fast)) falls.Remove(t.who);
+            if (!Airborne(t.at) || fall.Takes(-t.at.vy) == 0) falls.Remove(t.who);
             else if (now - t.stirred <= Stalled && !falls.ContainsKey(t.who)) { falls.Add(t.who, t); Say(t, MovementEvent.Fall, -t.at.vy); }
         }
 
@@ -396,9 +396,9 @@ namespace StaticVoid
     /// event: a MovementEvent's kind; clips: Resources paths, taken in turn
     /// (slide, skid, feather and fall: the first, looped; without a skid, slide is heard for both); from: only at this speed or faster, the
     /// fastest that fits is taken; soft: the part of volume left at speed 0,
-    /// rising to all of it at full. A fall is heard from its from on, at soft of
-    /// its volume there, and rises with the speed to all of it at full: the
-    /// game's speeds where falling starts to hurt and where it kills. stride, lengthen and rung are
+    /// rising to all of it at full. A fall has no full: it is heard while landing
+    /// would hurt, soft of its volume where that takes the first health and all
+    /// of it where it takes the last they have (StaticVoidFallRule.Deadly). stride, lengthen and rung are
     /// MovementEvents'. An event without a sound is silent.
     [Serializable]
     public sealed class MovementSoundTable
@@ -412,23 +412,14 @@ namespace StaticVoid
 
             public float Volume(double speed) => volume * (full > 0 && speed < full ? soft + (1 - soft) * (float)(speed / full) : 1);
 
-            /// The same for what goes on for as long as it is that fast: soft at from, all of it at full.
-            public float Swell(double speed) => volume * (full > from && speed < full ? soft + (1 - soft) * Math.Max(0, (float)((speed - from) / (full - from))) : 1);
+            /// As loud as a fall is deadly, from 0 to 1.
+            public float Swell(double deadly) => volume * (soft + (1 - soft) * (float)deadly);
         }
 
         public const int Format = 1;
         public int format;
         public float stride = .8f, lengthen = .25f, rung = .6f;
         public Sound[] sounds = Array.Empty<Sound>();
-
-        /// The slowest fall that has a sound (MovementEvents.fast).
-        public double Fast()
-        {
-            var fast = double.PositiveInfinity;
-            foreach (var s in sounds ?? Array.Empty<Sound>())
-                if (s != null && s.@event == MovementEvent.Fall && s.clips != null && s.clips.Length > 0 && s.from < fast) fast = s.from;
-            return fast;
-        }
 
         public Sound For(string kind, double speed)
         {

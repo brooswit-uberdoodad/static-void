@@ -3681,6 +3681,11 @@ export const wallrideInMyRoom = db.view({name:'wallride_in_my_room', public:true
     });
   });
 
+// What a landing takes in this game (rules.ts fall, its defaults filled in), for
+// each client to price the fall somebody is in as fallDamage does. No row: nothing.
+export const fallRulesView = db.view({name:'fall_rules', public:true},
+  t.array(t.row('FallRule', {safe:t.f64(), full:t.f64(), damage:t.u32(), curve:t.f64()})), _ctx => fallRules ? [fallRules] : []);
+
 // How long a player can feather for in this game (rules.ts skills.feather), for
 // each client to predict its own with. No row: no player does. The same for
 // everyone.

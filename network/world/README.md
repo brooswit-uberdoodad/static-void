@@ -1593,7 +1593,9 @@ the body really had, so no client says how far it fell.
 * `curve`: how it grows between the two, 1 evenly, over 1 gently at first.
 
 `fallDamage(rule, speed)` (`impact.ts`) is that sum and nothing else, to price a
-landing with; a bad number stops the module at its start.
+landing with; a bad number stops the module at its start. `fall_rules` tells
+clients the numbers, one row or none, and `StaticVoidFallRule.Takes` is the same
+sum there (`StaticVoidRoomSession.FallRule`).
 
 * **On the ground** the one who fell takes it, by the shared `hitCharacter`: with
   the game's reaction odds, and if it kills them the ordinary death, with nobody to
@@ -1696,7 +1698,8 @@ its own prediction (`OwnMoved`). It makes one `MovementEvent` for each:
   `Feathering` says so: until the key is let go, its time is used up, or it
   stands or takes hold of something. It goes by the count of ticks used
   (`StaticVoidMovementState.feathered`), so not by any key.
-* `fall`: coming down at `MovementEvents.fast` cells per second or more, with how
+* `fall`: coming down so fast that landing now would take any health (the game's
+  `fall` rule, rounded as the server rounds it; none, no fast falls), with how
   fast, and lasts while `Falling` says so: until it lands, on the ground or a head,
   hangs, climbs, is slowed, put elsewhere or gone. Both may go on at once.
 
@@ -1721,10 +1724,15 @@ blow its sound. Which clips, how loud and how far is the game's, as JSON:
 turn (`slide`, `skid`, `feather` and `fall` loop their first, and a table without a `skid` plays its
 `slide` for it). `from` picks another sound at that speed and over,
 and `soft` is the part of `volume` left at speed 0, rising to all of it at `full`.
-For `fall`, `soft` is the part at `from`, and it rises evenly from there to all of
-it at `full`, tick by tick as the speed does: give it the speeds where the game's
-falls start to hurt and where they kill. The lowest `from` of a `fall` with clips is
-`MovementEvents.fast`. A sound with no clips is as if it weren't there.
+A `fall` has no `full`: it is as loud as landing now would be deadly to that very
+character (`StaticVoidFallRule.Deadly`), a player or an NPC. It has `soft` of its
+`volume` where the first health would go and all of it from where the last they have
+left would. Between them it follows the damage before rounding, `curve` and all, so
+it rises tick by tick with no jump. With one health left it is all there at once; where even the
+worst fall leaves them alive, it never gets to all of it. Whoever's health isn't
+told yet counts as having the rule's `damage`. It prices the fall alone: not a ward
+that would take part of it, nor a landing on somebody, who would take it instead.
+A sound with no clips is as if it weren't there.
 An event without a sound is silent.
 
 Not covered yet: a rider sounds as if on foot, and an NPC's row comes every other tick, so its landing may be told up to 1 cell per second

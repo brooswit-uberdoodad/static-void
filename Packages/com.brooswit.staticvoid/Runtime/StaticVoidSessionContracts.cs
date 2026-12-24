@@ -386,6 +386,38 @@ namespace StaticVoid
         public StaticVoidFeatherRule[] rows;
     }
 
+    /// What a landing takes in this world (impact.ts Fall): nothing up to safe
+    /// cells per second, all of damage from full on, and by curve between. One
+    /// row, or none where falls take nothing; a server from before it sends none.
+    [Serializable]
+    public struct StaticVoidFallRule
+    {
+        public double safe, full, damage, curve;
+
+        /// The health a landing at that speed takes, before it is rounded.
+        public double Hurts(double speed)
+        {
+            double part = Math.Min(1, (speed - safe) / (full - safe));
+            return damage > 0 && part > 0 ? damage * Math.Pow(part, curve) : 0;
+        }
+
+        /// The health it takes: impact.ts fallDamage, to the point.
+        public int Takes(double speed) => (int)Math.Floor(Hurts(speed) + .5);
+
+        /// How near it comes to killing somebody with that much health left: 0
+        /// where it first takes any, 1 where it takes all of it, and between them
+        /// with the damage before rounding, so it grows without a jump. A world
+        /// whose worst fall leaves them alive never gets to 1.
+        public double Deadly(double speed, uint health) =>
+            Takes(speed) == 0 ? 0 : health <= 1 ? 1 : Math.Min(1, (Hurts(speed) - .5) / (health - 1));
+    }
+
+    [Serializable]
+    public sealed class StaticVoidFallFrame
+    {
+        public StaticVoidFallRule[] rows;
+    }
+
     /// What this player has in hand that has to be loaded before it shoots
     /// (arrow.ts loads), if anything: its weapon, as an attack row names it; the
     /// part of their speed they walk at while they load it, without sprinting

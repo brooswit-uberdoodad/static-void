@@ -180,11 +180,12 @@ static class MovementEventsCheck
     // What goes on while the way is told as each of the three: at each moment
     // whether it feathers, whether it falls fast, and at what speed.
     struct Air { public bool feathers, falls; public double speed; public Move at; }
-    const double Hurts = 10;
+    // PN's: at 10 it begins to hurt, and at 20 it takes 3.
+    static readonly StaticVoidFallRule Falls = new StaticVoidFallRule { safe = 10, full = 20, damage = 3, curve = 1 };
     static List<Air> Rushes(List<Move> path, string how)
     {
         Start();
-        events.fast = Hurts;
+        events.fall = Falls;
         var who = how == "npc" ? "npc:n" : how == "me" ? "player:me" : "player:other";
         var air = new List<Air>();
         for (int i = 0; i < path.Count; i += how == "npc" && i > 0 ? 2 : 1)
@@ -205,16 +206,23 @@ static class MovementEventsCheck
 
     static void AirRushing()
     {
-        // As PN's fall rule has it: from 10 on it hurts, and at 20 it takes all there is.
-        var wind = new MovementSoundTable.Sound { @event = "fall", clips = new[] { "wind" }, from = 10, full = 20, soft = .2f, volume = .5f };
-        var game = new MovementSoundTable { sounds = new[] { wind, new MovementSoundTable.Sound { @event = "fall", from = 4 } } };
-        Expect(game.Fast() == 10 && double.IsPositiveInfinity(new MovementSoundTable().Fast()), "a fall is fast from where the game has a sound for it");
-        Expect(Math.Abs(wind.Swell(10) - .1) < 1e-6 && Math.Abs(wind.Swell(15) - .3) < 1e-6 && Math.Abs(wind.Swell(20) - .5) < 1e-6 && Math.Abs(wind.Swell(25) - .5) < 1e-6, "as loud as it would hurt");
-        for (double v = 10; v < 20; v += .1)
-        {
-            double more = wind.Swell(v + .1) - wind.Swell(v);
-            Expect(more > 0 && more < .005, "and evenly, with no jump in it, at " + v + ": " + more);
-        }
+        var wind = new MovementSoundTable.Sound { @event = "fall", clips = new[] { "wind" }, soft = .2f, volume = .5f };
+        Expect(Math.Abs(wind.Swell(0) - .1) < 1e-6 && Math.Abs(wind.Swell(.5) - .3) < 1e-6 && Math.Abs(wind.Swell(1) - .5) < 1e-6, "as loud as it is deadly");
+        // 11.6 still takes nothing, as it is rounded; 18.4 takes all 3.
+        Expect(Falls.Deadly(11.6, 3) == 0 && Falls.Takes(11.6) == 0 && Falls.Takes(11.7) == 1 && Falls.Deadly(11.7, 3) > 0 && Falls.Deadly(11.7, 3) < .01, "from the first health it takes");
+        Expect(Falls.Deadly(18.3, 3) < 1 && Falls.Deadly(18.3, 3) > .99 && Falls.Deadly(18.4, 3) == 1 && Falls.Deadly(20, 3) == 1, "to the last");
+        Expect(Falls.Deadly(11.7, 1) == 1 && Falls.Deadly(15.1, 2) == 1 && Falls.Deadly(15.1, 3) < .6, "of what they have left");
+        Expect(Falls.Deadly(20, 9) < .4, "and never all of it where it can't kill");
+        Expect(new StaticVoidFallRule().Takes(20) == 0 && new StaticVoidFallRule().Deadly(0, 0) == 0, "no rule, no harm");
+        foreach (var rule in new[] { Falls, new StaticVoidFallRule { safe = 5, full = 12, damage = 40, curve = 2 }, new StaticVoidFallRule { safe = 0, full = 20, damage = 9, curve = .5 } })
+            for (uint health = 1; health <= 45; health += health < 6 ? 1u : 13u)
+                for (double v = 0; v < 20; v += .01)
+                {
+                    double a = rule.Deadly(v, health), b = rule.Deadly(v + .01, health);
+                    int takes = rule.Takes(v);
+                    if (b < a || b > 1 || a > 0 && takes == 0 || a == 1 != (takes >= health) || health > 1 && b - a > .15)
+                    { Expect(false, "it grows with the harm, without a jump, at " + v + " with " + health + " of " + rule.damage + ": " + a + " " + b + " " + takes); break; }
+                }
 
         var tall = new Move { y = 14, vy = -1 };
         var letGo = Hold(2, 0, 0, 0);
@@ -224,9 +232,9 @@ static class MovementEventsCheck
             columns = (x, z) => null;
             var air = Rushes(Dropped(tall, 0, letGo), how);
             Hears("fall land", "a long fall, " + how);
-            Expect(air.All(a => a.falls == (-a.at.vy >= Hurts) && !a.feathers && (!a.falls || a.speed == -a.at.vy)), "it rushes exactly while it is that fast, " + how);
+            Expect(air.All(a => a.falls == (Falls.Takes(-a.at.vy) > 0) && !a.feathers && (!a.falls || a.speed == -a.at.vy)), "it rushes exactly while landing would hurt, " + how);
             Expect(air.Count(a => a.falls) > 4 && !air.Last().falls && air.Last().at.y == 0, "and not once it is down, " + how);
-            var louder = air.Where(a => a.falls).Select(a => wind.Swell(a.speed)).ToList();
+            var louder = air.Where(a => a.falls).Select(a => wind.Swell(Falls.Deadly(a.speed, 3))).ToList();
             Expect(louder.Zip(louder.Skip(1), (a, b) => b > a || a == .5f).All(b => b), "louder all the way, " + how);
             Rushes(Path(new Move(), Hold(Tick, 0, 0, W.Jump), Hold(1, 0, 0, 0)), how);
             Hears("jump land", "and none of it in a jump, " + how);
@@ -266,13 +274,13 @@ static class MovementEventsCheck
             columns = (x, z) => null;
 
             // Everybody at the same speed is as loud.
-            var loud = Rushes(Dropped(tall, 0, letGo), how).Where(a => a.falls && a.speed == 15).Select(a => wind.Swell(a.speed)).Distinct().ToList();
+            var loud = Rushes(Dropped(tall, 0, letGo), how).Where(a => a.falls && a.speed == 15).Select(a => wind.Swell(Falls.Deadly(a.speed, 3))).Distinct().ToList();
             Expect(loud.All(l => Math.Abs(l - .3) < 1e-6), "the same loudness, " + how);
         }
 
         Move at;
         // Rows that stop coming: a stalled connection leaves nobody roaring in mid-air.
-        Start(); events.fast = Hurts;
+        Start(); events.fall = Falls;
         var stuck = new Move { y = 9, vy = -15, feathered = 3 };
         Players(Row("o", new Move { y = 9.7, vy = -14.5, feathered = 2 })); Players(Row("o", stuck));
         Expect(events.Falling("player:o", now, out at) && at.vy == -15 && events.Feathering("player:o", now, out at), "both going on");
@@ -295,14 +303,26 @@ static class MovementEventsCheck
         Players(Row("o", stuck, 2)); events.Clear(); Expect(!events.Falling("player:o", now, out at) && events.Remembered == 0, "nor anybody once the room is gone");
         events.Creature("a", true, stuck, now); Expect(events.Falling("creature", now, out at), "the creature falls like anybody");
         events.Creature("a", false, stuck, now); Expect(!events.Falling("creature", now, out at), "until it is dead");
-        // A game without the sound is never told.
-        Start(); Players(Row("o", new Move { y = 9, vy = -19 })); Players(Row("o", new Move { y = 8, vy = -20 })); Hears("", "no fast falls unless the game has them");
+        // A game without the rule is never told.
+        Start(); Players(Row("o", new Move { y = 9, vy = -19 })); Players(Row("o", new Move { y = 8, vy = -20 })); Hears("", "no fast falls where falls take nothing");
     }
 
     static WalkColumn Column(params WalkSpan[] spans) { return new WalkColumn { Base = 0, Spans = spans }; }
 
-    static int Main()
+    static int Main(string[] args)
     {
+        // The server's own sums (impact.test.cjs): safe, full, damage, curve, speed, what it takes.
+        if (args.Length > 0)
+        {
+            var cases = System.IO.File.ReadAllLines(args[0]).Select(l => l.Split(' ').Select(n => double.Parse(n, System.Globalization.CultureInfo.InvariantCulture)).ToArray()).ToList();
+            Expect(cases.Count > 1000, "the server's falls: " + cases.Count);
+            foreach (var c in cases)
+            {
+                int takes = new StaticVoidFallRule { safe = c[0], full = c[1], damage = c[2], curve = c[3] }.Takes(c[4]);
+                Expect(takes == c[5], "a fall takes what the server says, at " + string.Join(" ", c) + ": " + takes);
+            }
+        }
+
         var still = Hold(.5, 0, 0, 0);
 
         // Feet by the distance covered.
