@@ -34,6 +34,7 @@ namespace StaticVoid
         private readonly Dictionary<string, double> mine = new Dictionary<string, double>();
         private StaticVoidTrap[] traps = Array.Empty<StaticVoidTrap>();
         private StaticVoidField[] fields = Array.Empty<StaticVoidField>();
+        private StaticVoidTie[] ties = Array.Empty<StaticVoidTie>();
         private StaticVoidMeleeTiming[] meleeTimings = Array.Empty<StaticVoidMeleeTiming>();
         private StaticVoidSprintRule sprint;
         private SprintSkills skills;
@@ -154,6 +155,9 @@ namespace StaticVoid
         /// The areas items made in this room (StaticVoidFields draws them).
         public StaticVoidField[] Fields => fields;
         public event Action<StaticVoidFieldsFrame> FieldsChanged;
+        /// Who is tied to whom, of those this player sees (StaticVoidTies draws it).
+        public StaticVoidTie[] Ties => ties;
+        public event Action<StaticVoidTiesFrame> TiesChanged;
         /// Every weapon's swing timing (wind-up, cut, recovery), from the
         /// world's item data; MeleeTimingsChanged fires when it arrives. Empty
         /// from a server from before swing timings.
@@ -1303,6 +1307,19 @@ namespace StaticVoid
             FieldsChanged?.Invoke(frame);
         }
 
+        public void StaticVoidSession_OnTies(string payload)
+        {
+            ApplyTies(JsonUtility.FromJson<StaticVoidTiesFrame>(payload));
+        }
+
+        internal void ApplyTies(StaticVoidTiesFrame frame)
+        {
+            if (!bridgeConnected || frame == null || string.IsNullOrEmpty(frame.roomId) || frame.roomId != roomId) return;
+            if (frame.rows == null) frame.rows = Array.Empty<StaticVoidTie>();
+            ties = frame.rows;
+            TiesChanged?.Invoke(frame);
+        }
+
         // Everything about usable items: the next room says its own again.
         private void ClearUses()
         {
@@ -1331,6 +1348,11 @@ namespace StaticVoid
             {
                 fields = Array.Empty<StaticVoidField>();
                 FieldsChanged?.Invoke(new StaticVoidFieldsFrame { roomId = roomId, rows = fields });
+            }
+            if (ties.Length > 0)
+            {
+                ties = Array.Empty<StaticVoidTie>();
+                TiesChanged?.Invoke(new StaticVoidTiesFrame { roomId = roomId, rows = ties });
             }
         }
 

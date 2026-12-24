@@ -148,7 +148,7 @@ namespace StaticVoid
             var at = new Vector3((float)d.row.x, (float)d.row.y, (float)d.row.z);
             if (d.row.kind == "aura")
             {
-                if (!Feet(d.row.who, out at)) { d.placed = false; return; }
+                if (!Feet(inventory, heard, d.row.who, out at)) { d.placed = false; return; }
                 // Off the ground, it stays on the floor it was on.
                 cells.Clear();
                 if (Floor(at.x, at.z, at.y, out var under)) at.y = (float)under;
@@ -193,7 +193,7 @@ namespace StaticVoid
         }
 
         // Where somebody's feet are drawn, in the world's own space.
-        bool Feet(string who, out Vector3 at)
+        internal static bool Feet(StaticVoidInventory inventory, StaticVoidRoomSession heard, string who, out Vector3 at)
         {
             at = Vector3.zero;
             var world = inventory.world;
