@@ -2294,7 +2294,9 @@ first `hands` workers nobody takes another job; after that whoever is furthest b
 their share comes first, and more workers turn and turn about with those in arms.
 What is put by adds up for the dearer ones, and those ahead of their share wait for it.
 They don't wait for whoever lacks something they don't cost themselves: a town without
-metal goes on taking militia, up to their `places`.
+metal goes on taking militia, up to their `places`. Nor do those with `places` wait for somebody
+who only waits their own turn: a town without gems, whose soldiers wait for a healer, goes on
+filling its guards' and militia's posts.
 
 Guards and militia hold the town and stay when a raid goes; soldiers are who raids. All
 three are paid from what is put by for soldiers, and all three cost gold. Guards and
