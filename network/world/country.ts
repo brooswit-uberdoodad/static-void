@@ -633,7 +633,7 @@ export function* seekingWall(roomId: string, seed: number, here: TownHere): Seek
   }
   if (!used.size) return [];
   type Stands = {x: number, z: number, half: Cell, bed: Bed, structure: string};
-  const pieces: Stands[] = [], inside = (x: number, z: number) => x >= x0 + thick && z >= z0 + thick && x < x0 + n - thick && z < z0 + n - thick;
+  const pieces: Stands[] = [], stairs = new Set<string>(), inside = (x: number, z: number) => x >= x0 + thick && z >= z0 + thick && x < x0 + n - thick && z < z0 + n - thick;
   for (let d = 0; d < 4; d++) {
     const front = (d + 2) & 3, long = n - thick, [dx, dz] = step[front], best: {cost: number, stands?: Stands, next: number}[] = [];
     best[long] = {cost: 0, next: long};
@@ -647,13 +647,14 @@ export function* seekingWall(roomId: string, seed: number, here: TownHere): Seek
         const a = cell(d, i, thick - 1), b = cell(d, i + length - 1, 0), x = Math.min(a.x, b.x) + half.x, z = Math.min(a.z, b.z) + half.z;
         const bed = standing(land, x, z, half, front, structure, c => land.road(c.x, c.z), deep);
         yield 20;
-        // Its door comes out inside the wall, where nothing of that is, with a step to stand on before it.
-        if (!bed || ![...bed.cells, bed.door, {x: bed.door.x + dx, z: bed.door.z + dz}].every(c => inside(c.x, c.z)) || !land.open(bed.door.x, bed.door.z)) continue;
+        // Its door comes out inside the wall, where nothing of that is, nor the stairs of one round the corner, with a step to stand on before it.
+        if (!bed || ![...bed.cells, bed.door, {x: bed.door.x + dx, z: bed.door.z + dz}].every(c => inside(c.x, c.z) && !stairs.has(c.x + ',' + c.z)) || !land.open(bed.door.x, bed.door.z)) continue;
         const cost = best[i + length].cost + PIECE + (mix(seed, x, z, 0x7270) >>> 0) % 3 + Math.min(deep, Math.max(...[-half.x, half.x - 1].flatMap(p => [-half.z, half.z - 1].map(q => bed.base - land.height(x + p, z + q)))));
         if (cost < best[i].cost) best[i] = {cost, stands: {x, z, half, bed, structure}, next: i + length};
       }
     }
     for (let i = 0; i < long; i = best[i].next) if (best[i].stands) pieces.push(best[i].stands!);
+    for (const {bed} of pieces) for (const c of [...bed.cells, bed.door]) stairs.add(c.x + ',' + c.z);
   }
   const ways = roads.filter(p => outs(p.x + (wide >> 1), p.z + (wide >> 1)).length), off = (o: Cell) => Math.min(...ways.map(p => Math.hypot(p.x + wide / 2 - o.x, p.z + wide / 2 - o.z)));
   const first = (here.outposts ?? []).reduce((most, o) => Math.max(most, o.n + 1), LOT);

@@ -200,7 +200,7 @@ function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall
         }
         // The ground of whatever was begun, once.
         for (const key of now.works) if (!was.works.has(key) && +key.split('/')[2] >= towns.start.built && !(w.natural && !was.towns[key.split('/')[1]].row.born)) {
-          const [, name, index] = key.split('/'), {name: what} = db.townWork.key.find(key), {width, depth} = towns.structures[towns.buildings[what]?.structure] ?? {}
+          const [, name, index] = key.split('/'), {name: what} = db.townWork.key.find(key), {width, depth} = towns.structures[towns.buildings[what]?.structure ?? (what === 'ring' && +index >= 1000 && [...db.lot.iter()].find(l => l.town === room + '/' + name && 1000 + 2 * l.n === +index).way.split(',')[3])] ?? {}
           const price = +index < 1000 ? landOf(towns, laid(name).plan.works[index]) : plus({}, (width ? towns.land?.plot : towns.land?.road) ?? {}, width ? width * depth : new Set(blocksOf(key).map(c => c.x + ',' + c.z)).size)
           pay(name, price); L.land += price.gold
         }
