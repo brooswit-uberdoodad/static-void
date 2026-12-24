@@ -216,8 +216,13 @@ function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall
         }
         // The ground of whatever was begun, once.
         for (const key of now.works) if (!was.works.has(key) && +key.split('/')[2] >= towns.start.built && !(w.natural && !was.towns[key.split('/')[1]].row.born)) {
-          const [, name, index] = key.split('/'), {name: what} = db.townWork.key.find(key), {width, depth} = towns.structures[towns.buildings[what]?.structure ?? (what === 'ring' && +index >= 1000 && [...db.lot.iter()].find(l => l.town === room + '/' + name && 1000 + 2 * l.n === +index).way.split(',')[3])] ?? {}
-          const price = +index < 1000 ? landOf(towns, laid(name).plan.works[index]) : plus({}, (width ? towns.land?.plot : towns.land?.road) ?? {}, width ? width * depth : new Set(blocksOf(key).map(c => c.x + ',' + c.z)).size)
+          const [, name, index] = key.split('/'), {name: what} = db.townWork.key.find(key), lot = +index >= 1000 && [...db.lot.iter()].find(l => l.town === room + '/' + name && 1000 + 2 * l.n === +index)
+          const {width, depth, tileset} = towns.structures[towns.buildings[what]?.structure ?? (what === 'ring' && lot && lot.way.split(',')[3])] ?? {}
+          // A lot's paid area follows the actual saved physical bounds, not its primary layout's footprint.
+          // All authored variants share one tile size, so derive its area independently from the saved geometry.
+          const tile = width && towns.tilesets[tileset].tileSize, area = width && lot ? (lot.maxX - lot.minX + 1) * (lot.maxZ - lot.minZ + 1) / (tile * tile) : width * depth
+          if (width && lot) assert(Number.isInteger(area) && area > 0, 'saved lot has a whole positive tile area')
+          const price = +index < 1000 ? landOf(towns, laid(name).plan.works[index]) : plus({}, (width ? towns.land?.plot : towns.land?.road) ?? {}, width ? area : new Set(blocksOf(key).map(c => c.x + ',' + c.z)).size)
           pay(name, price); L.land += price.gold
         }
         // A batch goes in at its price, and comes out once, when its time is up.

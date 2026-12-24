@@ -111,7 +111,8 @@ run(3); const thrownBy = stones.size, before = state('tide'), stock = {...row('t
 assert.ok(folk('ember', 'slinger').every(f => !f.raid), 'called home')
 const broken = [...before].flatMap(([key, b]) => works('tide').find(w => w.key === key).finished ? b.filter((n, i) => n < whole.get(key)[i]).length : [0]).reduce((p, q) => p + q, 0)
 assert.ok(broken, 'there is something to mend')
-s = until(() => [...state('tide')].every(([key, b]) => b.every((n, i) => n >= whole.get(key)[i])), 900, 'every block is back as it was')
+// What they have gone on to build since is no part of that.
+s = until(() => { const now = state('tide'); return [...whole].every(([key, was]) => was.every((n, i) => now.get(key)?.[i] >= n)) }, 900, 'every block is back as it was')
 assert.equal(stones.size, thrownBy, 'and nobody shells it meanwhile')
 console.log(broken, 'blocks mended in', s, 's')
 
