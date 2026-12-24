@@ -2954,6 +2954,10 @@ export function townsfolk(h: Hooks) {
         return;
       }
     }
+    // Whoever has some of what the town is out of digs the rest of a load, if there is more of it, and brings it home:
+    // somebody waits for that, and there is always one more block to lay.
+    const out = OTHERS.find(what => load[what] && !has.town[what]);
+    if (out && (own.job !== 'store' && go(deposits(out).slice(0, 6)) || home())) return;
     const unbuilt = works.filter(w => !w.finished && mine(w));
     const list = [...works.filter(w => w.finished && (w.missing || w.hurt) && mine(w)), ...unbuilt.filter(w => w.index >= OUT), ...unbuilt.filter(w => w.index < OUT)];
     for (const w of list) {
