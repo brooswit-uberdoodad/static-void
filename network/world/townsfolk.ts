@@ -1386,6 +1386,7 @@ export function townsfolk(h: Hooks) {
     course: Course;      // what those are flown over: as the ground was when the turn began
     opened: boolean;     // a work was laid out: one a turn, it takes a while
     foes: Map<string, Foe[]>;
+    sight?: Sight;
     overrun: Map<string, boolean>; // of each town, whether it is (overrun)
     about: Map<string, number>; // and how many foes are in it or near it (foesAbout)
     harmless?: Set<string>; // those of any town who go after nobody (threatsTo)
@@ -3373,14 +3374,14 @@ export function townsfolk(h: Hooks) {
   /** Those of the other side they can see (index.ts sightIn). */
   function foesOf(t: Turn, c: Actor): Foe[] {
     let list = t.foes.get(c.faction);
+    const feud = h.feudIn(t.ctx, t.roomId), sight = t.sight ??= h.sightIn(t.ctx, t.roomId, feud);
     if (!list) {
-      const feud = h.feudIn(t.ctx, t.roomId), sight = h.sightIn(t.ctx, t.roomId, feud);
       t.foes.set(c.faction, list = t.people.filter(o => relation(c as Character, o, feud) === 'foe')
-        .flatMap(o => { const at = {...o, ...spot(o)}; return sight.hidden(c, at) ? [] : [{...h.targetOf(t.scene.world, o), shown: sight.shown(c, at)}]; }));
+        .flatMap(o => { const at = {...o, ...spot(o)}; return sight.unseen(c, at) ? [] : [{...h.targetOf(t.scene.world, o), shown: sight.shown(c, at)}]; }));
     }
-    if (!c.key || !list.length) return list;
-    // But for whom this one in particular doesn't notice.
-    const own = 'of ' + c.key, mine = t.foes.get(own) ?? list.filter(o => !h.misses(t.ctx, c, o));
+    if (!list.length || !c.key && !sight.fog) return list;
+    // But for whom this one in particular doesn't notice, or can't see from where it is: nobody looks into a fog from a town as such.
+    const own = 'of ' + (c.key || ' ' + c.faction), mine = t.foes.get(own) ?? list.filter(o => !sight.dim(c, o) && !(c.key && h.misses(t.ctx, c, o)));
     t.foes.set(own, mine);
     return mine;
   }

@@ -30,7 +30,7 @@ static class FieldShapeCheck
     static void Outline(StaticVoidField f, string what)
     {
         var reach = FieldShape.Reach(f);
-        Expect(Same(reach, f.radius + .4), what + ": as far as a body's middle can be and be reached");
+        Expect(Same(reach, f.radius + (FieldShape.Hangs(f) ? 0 : .4)), what + ": as far as a body's middle can be and be reached");
         var at = FieldShape.Spokes(f).Select(s => new { x = s.X + s.Nx * reach, z = s.Z + s.Nz * reach }).ToArray();
         Expect(at.All(p => Same(From(f, p.x, p.z), reach)), what + ": every point is just that far");
         double area = 0, step = 0;
@@ -143,6 +143,7 @@ static class FieldShapeCheck
     {
         Outline(new StaticVoidField { kind = "spot", radius = 3 }, "a ring");
         Outline(new StaticVoidField { kind = "aura", radius = 6 }, "a wide one");
+        foreach (var kind in new[] { "fog", "lamp", "glow" }) Outline(new StaticVoidField { kind = kind, radius = 3 }, "a " + kind);
         Outline(new StaticVoidField { kind = "line", radius = .4, length = 5, dx = 0, dz = 1 }, "a strip");
         Outline(new StaticVoidField { kind = "line", radius = .4, length = 7, dx = .6, dz = -.8 }, "a strip aslant");
 

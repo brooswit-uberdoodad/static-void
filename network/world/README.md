@@ -950,15 +950,15 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   kind's, else nothing, once for each step seen here.
   `StaticVoidTraps` lays each trap this player may know of as its item's art, flat on the ground and
   small until the server's time reaches its `arms`. `StaticVoidFields` draws each ring, line, aura and
-  thrown zone as a plain shape on the floor, its outline where the middle of somebody is just out of the
-  server's reach (its radius and half a body, `FieldShape.cs`). On a stair or a hillside only the floors
+  thrown zone, each fog, lamp and light round whoever is `lit` as a plain shape on the floor, its outline where the middle of somebody is just out of the
+  server's reach (its radius and half a body, `FieldShape.cs`; of the last three their radius). On a stair or a hillside only the floors
   the server reaches from its height are marked: a strip those less than 1.2 over or under it, the others
   as far as their radius goes up and down as well. The inside of a ring fills in until it goes off, once
   an answer to a use of this player's has told the server's time. `StaticVoidTies` draws each tie as a plain
   straight band between the two it holds. All are there in any game that installs
   its items, one without quick slots too, for what NPCs use. A game's items JSON may give each kind a look of its own, else it is in the item's `color`
   (`"fields": [{"kind": "spot", "color": "#ff6a3c", "edge": 0.12, "line": 0.9, "fill": 0.12}]`; the kinds are
-  `spot`, `line`, `aura` and `zone`, and `tether` for a tie, whose `edge` is how wide it is and `line` how solid). `StaticVoidFields` draws over whatever a game shows for a zone's own shot. None of it makes a sound. The quick bar lists this player's own conditions
+  `spot`, `line`, `aura`, `zone`, `fog`, `lamp` and `glow`, the last for whoever is `lit`, and `tether` for a tie, whose `edge` is how wide it is and `line` how solid). `StaticVoidFields` draws over whatever a game shows for a zone's own shot. None of it makes a sound. The quick bar lists this player's own conditions
   over itself, bad ones first, each with its time left; a game's items JSON names them
   (`"conditions": [{"id": "slowed", "name": "Slowed", "text": "walks at half speed", "bad": true}]`, `Conditions.cs`).
   `NODE_PATH="$STATIC_VOID_SDK_ROOT"
@@ -1153,6 +1153,10 @@ An empty or missing list changes nothing in a game: no slots, no rows.
 * **`taunt` and `quit`** work on whom an AI goes for: a camp's, a town's or an item's fighter, or the room's creature; a player keeps their own mind. For foes only, for `seconds` 0.5 to 60. `taunt`: it goes for the user before
   anybody else it would fight, as far as it may go at all: a guard no further than its post, and somebody who isn't its foe has no use of one. `quit`: it has forgotten whomever it is after as it is reached and picks among the others,
   until that one harms it again. A later one of either goes before the other for that person. They are the conditions `taunted` and `forgetful`, which only these two parts give: nothing cleanses, steals, hands on or spreads them.
+* **`fog` and `lamp`** lie on the floor where they are laid for `seconds` 1 to 60, up to `radius` 8 and 16, and do nothing to anybody (`hangs` and `fieldTurn` in `uses.ts`). Whoever is in a `fog`, anybody's, at any height, can't be found there by a foe
+  who is outside of that one: no AI goes for them, no `seeker` or `chain` turns after them, and a player isn't sent an NPC that is in it (`sightIn`), as with a `veil`; players are always sent. `marked`, a `reveal` and one who sees far undo it, and what is sent in there by hand lands.
+  Within the fog, and out of it, everybody sees as ever. A `lamp`, and the condition `lit`, which is 6 cells round whoever has it, are light to look at and nothing else: they hide, show and draw nobody. Each bolt of a `volley` may leave a `lamp`.
+  Whatever a game's items are by then, those a saved room has last out their time.
 * **`maddened`** turns its bearer on their own side too (`mayRave`): their blows, shots and what they use land on friends as on foes, and an AI goes for whoever is nearest, though not a ridable or whoever is friendly to all.
   What only that let them hit is held against nobody: no grudge, score, anger or reputation, no artifact of a kill, and nobody calls for help over it. Their help still goes to their friends.
 * **Conditions of a fight.** `bleeding` costs 1 for every 8 cells its bearer walks, never for being thrown; `exposed`: no ward or shell

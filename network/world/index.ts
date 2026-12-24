@@ -30,7 +30,7 @@ import {checkStacks, exchange, merges, roomFor as roomInPack, stackDefs, type Ca
 import {type Price, type Resource} from './ledger';
 import {isPrivate} from './items';
 import {lyingLooks, microsOf, checkUsables, withUsables, chargingOf} from './usables';
-import {uses, type Answer, type Snare} from './uses';
+import {uses, fogsIn, fogged, type Answer, type Snare} from './uses';
 import {DAZED, FARSIGHTED, SWEEPING} from './effects';
 import {type Breaks, type Shot, type Target, type Vec, at as shotAt, checkBreaks, checkShot, aimOf, scattered, fly, flightTime, burstPoint, inBurst, settle, lob, space, terrain, eyeOf, feetOf as rowFeet, MUZZLE} from './arrow';
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type Fall, type State,
@@ -3361,20 +3361,26 @@ function warded(ctx:Context, c:Actor, damage:number, who:string):number {
 // that side sees them by what one of it left. For what an AI goes after and
 // what a client is sent; whatever is on its way at them still lands.
 type Seen = Side & {x:number, z:number};
+type Looker = Seen & {body?:{x:number, z:number}};
 function sightIn(ctx:Reading, roomId:string, feud:Feud) {
+  const fogs = catalog.size ? fogsIn(ctx, roomId) : [];
   const veiled = new Set([...ctx.db.veil.iter()].filter(v=>v.roomId===roomId).map(v=>v.key));
-  const marked = new Set(veiled.size && Number(ctx.db.condition.count()) ? [...ctx.db.condition.iter()].filter(r=>r.is==='marked').map(r=>r.key) : []);
+  const marked = new Set((veiled.size || fogs.length) && Number(ctx.db.condition.count()) ? [...ctx.db.condition.iter()].filter(r=>r.is==='marked').map(r=>r.key) : []);
   const omens = [...ctx.db.omen.iter()].flatMap(o=>{
     const shot = o.up && o.radius ? ctx.db.projectile.id.find(o.id) : undefined;
     return shot?.roomId === roomId && !shot.stopped ? [{x:shot.x, z:shot.z, radius:o.radius, by:sideOf(ctx, shot)}] : [];
   });
   // One who sees far does so for their whole side.
-  if (veiled.size && Number(ctx.db.condition.count())) for (const r of ctx.db.condition.iter()) if (r.is === 'farsighted' && !r.resting) {
+  if ((veiled.size || fogs.length) && Number(ctx.db.condition.count())) for (const r of ctx.db.condition.iter()) if (r.is === 'farsighted' && !r.resting) {
     const at = whereabouts(ctx, r.key, roomId);
     if (at) omens.push({x:at.x, z:at.z, radius:FARSIGHTED, by:{key:r.key, faction:factionOf(ctx, r.key, roomId), sparing:false}});
   }
-  const shown = (by:Side, c:Seen) => omens.some(o=>Math.hypot(c.x-o.x, c.z-o.z) <= o.radius && relation(o.by, by, feud) === 'ally');
-  return {shown, hidden:(by:Side, c:Seen) => veiled.has(c.key) && !marked.has(c.key) && relation(by, c, feud) === 'foe' && !shown(by, c)};
+  const shown = (by:Side, c:{x:number, z:number}) => omens.some(o=>Math.hypot(c.x-o.x, c.z-o.z) <= o.radius && relation(o.by, by, feud) === 'ally');
+  // In a fog that the one who looks isn't in: from outside of it, nobody finds a foe in there.
+  const dim = (by:Looker, c:{key:string, x:number, z:number}) => fogs.length > 0 && !marked.has(c.key) && fogged(fogs, by.body ?? by, c) && !shown(by, c);
+  // What a whole side can't see, wherever any of them is.
+  const unseen = (by:Side, c:Seen) => veiled.has(c.key) && !marked.has(c.key) && relation(by, c, feud) === 'foe' && !shown(by, c);
+  return {shown, dim, unseen, fog:fogs.length > 0, hidden:(by:Looker, c:Seen) => unseen(by, c) || dim(by, c) && relation(by, c, feud) === 'foe'};
 }
 export type Sight = ReturnType<typeof sightIn>;
 // Where a player or an NPC of that room is, for a view as much as for a reducer.
@@ -3548,9 +3554,9 @@ function sees(ctx:Reading, self:Player):(n:{key:string, x:number, z:number}) => 
   // Dazed, they see nobody but those next to them (effects.ts DAZED).
   const {roomId} = self, key = playerKey(self.identity), dazed = catalog.size && Number(ctx.db.condition.count()) ? ctx.db.condition.id.find(key + ' dazed') : undefined;
   const near = (n:{x:number, z:number}) => !dazed || dazed.resting || Math.hypot(n.x - self.x, n.z - self.z) <= DAZED;
-  if (![...ctx.db.veil.iter()].length) return n => { const at = stands(n); return near(at) && shows(self, at); };
+  if (!Number(ctx.db.veil.count()) && !(catalog.size && fogsIn(ctx, roomId).length)) return n => { const at = stands(n); return near(at) && shows(self, at); };
   const sight = sightIn(ctx, roomId, feudIn(ctx, roomId));
-  const me:Side = {key, faction:factionOf(ctx, key, roomId), sparing:false};
+  const at = ctx.db.motion.identity.find(self.identity) ?? self, me = {key, faction:factionOf(ctx, key, roomId), sparing:false, x:at.x, z:at.z};
   return n => {
     const {x, z} = stands(n);
     return near({x, z}) && shows(self, {key:n.key, x, z}) && !sight.hidden(me, {key:npcKey(n.key), x, z, faction:factionOf(ctx, npcKey(n.key), roomId), sparing:true});

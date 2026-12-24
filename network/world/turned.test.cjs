@@ -1,6 +1,6 @@
 // Whom an NPC goes for (effects.ts taunted, forgetful, maddened): that one who is taunted goes for whoever did it before a
 // nearer foe, one made to forget lets that one be until its time is over or they hurt it, and one who is maddened goes for
-// whoever is nearest and hits its friends; that all of it goes for a camp's, a town's, somebody called and the room's
+// whoever is nearest and hits its friends, and that nobody outside of a fog finds a foe in it; that all of it goes for a camp's, a town's, somebody called and the room's
 // creature by the same rules, leaves a player their mind, and that nobody answers to a faction for a hit gone astray.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/turned.test.cjs
 'use strict'
@@ -18,6 +18,8 @@ const list = [
   {id: 'taunt', ...quick, ai: 'foe', form: nova, does: [taunt]}, {id: 'quit', ...quick, ai: 'foe', form: nova, does: [quit]}, {id: 'mad', ...quick, ai: 'foe', form: nova, does: [mad]},
   {id: 'dart', ...quick, form: {kind: 'bolt', who: 'foes', speed: 20, range: 12}, does: [{do: 'harm', n: 1}]},
   {id: 'blast', ...quick, form: nova, does: [{do: 'harm', n: 3}]},
+  {id: 'fog', ...quick, form: self, does: [{do: 'fog', radius: 3, seconds: 5}]}, {id: 'star', ...quick, form: {kind: 'seeker', who: 'foes', speed: 8, range: 20}, does: [{do: 'harm', n: 1}]},
+  {id: 'dawn', ...quick, form: {kind: 'volley', who: 'foes', speed: 20, range: 12, count: 3}, does: [{do: 'harm', n: 1}, {do: 'lamp', radius: 3, seconds: 6}]},
   {id: 'guard', ...quick, form: self, does: [{do: 'call', kind: 'stone guard', seconds: 20}]}]
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'turned-'))
 const edit = pack => {
@@ -42,6 +44,12 @@ const {cellOf} = walk, far = (p, q) => Math.hypot(p.x - q.x, p.z - q.z)
   const item = (does, form = nova) => ({id: 'a', ...quick, form, does}), no = (e, why) => assert.throws(() => checkUsables([e]), why)
   checkUsables([item([taunt]), {...item([quit, mad]), id: 'b'}])
   for (const p of [taunt, quit]) { no(item([{...p, seconds: 0.2}]), /seconds/); no(item([{...p, seconds: 61}]), /seconds/); no(item([p], self), /./); no(item([p], {...nova, who: 'friends'}), /./) }
+  const bolt = {kind: 'bolt', who: 'foes', speed: 20, range: 12}, volley = {...bolt, kind: 'volley', count: 3}, puts = (p, form = bolt, more = []) => item([p, ...more], form)
+  for (const [p, most] of [[{do: 'fog', radius: 3, seconds: 5}, 8], [{do: 'lamp', radius: 3, seconds: 5}, 16]]) {
+    checkUsables([puts(p), {...puts(p, self), id: 'b'}, {...puts({...p, radius: most, seconds: 60}), id: 'c'}]); for (const x of [{radius: most + 1}, {radius: 0.4}, {seconds: 0.5}, {seconds: 61}]) no(puts({...p, ...x}), /radius 0.5 to/)
+    no(puts({do: 'burst', radius: 2, then: [p]}), /inside a burst/); no(puts({do: 'burst', radius: 2, then: [p]}, volley), /inside a burst/) }
+  checkUsables([puts({do: 'lamp', radius: 3, seconds: 5}, volley, [{do: 'harm', n: 1}])]); no(puts({do: 'fog', radius: 3, seconds: 5}, volley), /volley/)
+  checkUsables([puts({do: 'has', is: 'lit', seconds: 8}, self)]); assert.throws(() => checkUsables([{id: 'a', kind: 'artifact', slots: ['ringLeft'], while: [{do: 'has', is: 'lit'}]}], ['ringLeft']), /while/)
   for (const is of ['taunted', 'forgetful']) no(item([{do: 'has', is, seconds: 3}]), /own/)
 }
 
@@ -167,5 +175,32 @@ for (const [it, friend, sides] of [[R, B, 'rook'], [G, N, 'tide']]) {
   cast(B, 'taunt', {ax: -1000, ay: 0, az: 0}); const from = x(); turns(2); assert.ok(x() > from, 'the taunter')
   clear(); db.entity.roomId.update({...db.entity.roomId.find('alpha'), ...at}); cast(A, 'quit'); const then = x(); turns(1); assert.ok(x() > then, 'not the one it forgot')
   db.entity.roomId.delete('alpha'); db.entityClock.roomId.delete('alpha')
+}
+
+// ---- Fog ----
+{
+  const clouds = () => [...db.field.iter()].filter(r => r.kind === 'fog'), sees = (p, c) => api.npcsInMyRoom(p).some(n => n.key === c.row), dry = () => { for (const r of [...db.field.iter()]) db.field.id.delete(r.id); for (const r of [...db.veil.iter()]) db.veil.key.delete(r.key) }
+  for (let i = 0; i < 30 && rows().length; i++) run(1); assert.equal(rows().length, 0)
+  for (const [it, foe, own] of [[R, 'wren', 'rook'], [G, 'ember', 'tide']]) {
+    // It goes for whoever is out in the open, not for the one in the fog; from inside of it, it finds them.
+    start(); dry(); side(A, foe); side(B, own); it.set(HERE); A.set(by(7)); after(it, A.key)
+    A.set(by(7)); it.set(HERE); cast(A, 'fog'); assert.deepEqual(clouds().map(r => [r.key, r.radius]), [[A.key, 3]]); after(it, ''); A.set(by(7)); it.set(HERE); run(1, true); assert.equal(it.foe(), '')
+    for (let i = 0; i < 30 && it.foe() !== A.key; i++) { it.set(by(5)); run(0.1, true) } assert.equal(it.foe(), A.key, 'from inside of it'); run(6); assert.equal(clouds().length, 0, 'over'); A.set(by(7)); it.set(HERE); after(it, A.key)
+    // Anybody's fog hides anybody from their foes: from a player's own view, not from their friends' nor from one who is in it.
+    dry(); it.set(by(5)); B.set(HERE); A.set(HERE); assert.ok(sees(a, it) && sees(b, it)); it.set(by(5)); B.set(by(5)); cast(B, 'fog'); B.set(by(0, -8)); it.set(by(5)); assert.ok(!sees(a, it), 'from outside'); assert.ok(sees(b, it), 'a friend')
+    A.set(by(4)); assert.ok(sees(a, it), 'from inside'); A.set(HERE); it.set(by(9)); assert.ok(sees(a, it), 'out of it again'); it.set(by(5))
+    const mark = is => db.condition.insert({id: (is === 'marked' ? it : A).key + ' ' + is, key: (is === 'marked' ? it : A).key, is, by: '', until: clock + 9n * S, left: 0, resting: false})
+    mark('marked'); assert.ok(sees(a, it), 'marked'); clear(); mark('farsighted'); assert.ok(sees(a, it), 'by one who sees far'); clear(); assert.ok(!sees(a, it))
+    // What seeks goes by; what is sent there lands.
+    cast(A, 'star', {ax: 800, ay: 0, az: 600}); run(2); assert.equal(it.health(), 20); it.set(by(5)); A.set(HERE); cast(A, 'dart', toward(A.body(), it.body())); run(0.5); assert.equal(it.health(), 19)
+    dry(); it.set(by(5), 20); A.set(HERE); cast(A, 'star', {ax: 800, ay: 0, az: 600}); run(2); assert.equal(it.health(), 19, 'finds it')
+  }
+  // Whoever is unseen lays it unseen. It goes on in a room whose game has it no longer, and goes with its user.
+  start(); dry(); side(A, 'wren'); A.set(HERE); db.veil.insert({key: A.key, roomId: 'alpha', until: clock + 60n * S}); cast(A, 'fog'); assert.ok(db.veil.key.find(A.key)); assert.deepEqual(api.fieldsInMyRoom(b).map(f => [f.kind, f.def, f.radius]), [['fog', 'fog', 3]])
+  const [r] = clouds(); db.field.id.update({...r, def: 'gone'}); run(3); assert.equal(clouds().length, 1); run(3); assert.equal(clouds().length, 0)
+}
+{
+  // Each of three bolts leaves a light where it stops.
+  start(); A.set(HERE); cast(A, 'dawn', DOWN); run(2); const lights = api.fieldsInMyRoom(b); assert.deepEqual(lights.map(f => [f.kind, f.radius]), [['lamp', 3], ['lamp', 3], ['lamp', 3]]); run(6); assert.equal(api.fieldsInMyRoom(b).length, 0)
 }
 console.log('PASS')
