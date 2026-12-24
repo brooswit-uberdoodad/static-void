@@ -330,6 +330,7 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
   if (folk?.flees !== undefined && typeof folk.flees !== 'boolean') fail('folk flees must be true or false');
   if (folk?.wanders !== undefined && typeof folk.wanders !== 'boolean') fail('folk wanders must be true or false');
   if (folk?.shelters !== undefined && typeof folk.shelters !== 'boolean') fail('folk shelters must be true or false');
+  if (folk?.shops !== undefined && typeof folk.shops !== 'boolean') fail('folk shops must be true or false');
   if (folk?.quiet !== undefined && !whole(folk.quiet, 1, 100)) fail('folk quiet must be 1 to 100 cells');
   // They wait in the middle of the town: a job out of hearing from there would never be anybody's.
   if (folk && folk.near < def.size * [...sizes][0]) fail('folk near must be at least ' + def.size * [...sizes][0] + ' cells, to hear across the town');

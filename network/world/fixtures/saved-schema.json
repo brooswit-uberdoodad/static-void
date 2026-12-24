@@ -1222,6 +1222,15 @@
    "item u64()"
   ]
  },
+ "town_spare": {
+  "options": "{name:\"town_spare\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "town string()",
+   "over u32()"
+   ]
+  },
  "thrown_item": {
   "options": "{name:\"thrown_item\",public:false}",
   "columns": [

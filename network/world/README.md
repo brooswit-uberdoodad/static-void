@@ -2656,6 +2656,15 @@ itself has no use for. They are no part of a kit, and of nobody's floor or targe
 - A building makes one at a time, of the kind it has the smallest part of its target of.
 - They come last: after building, mending, what people wear and what the shelves are to have of
   that. They only take what the town has over and would sell anyhow.
+- With `folk.shops: true` a `staple` a shop has none of doesn't wait for all that. With at least
+  `folk.hands` workers, one of them at a time makes such a piece before the next thing is built, for
+  the whole price, out of what neither building nor anybody's gear takes. Nobody does while something
+  that stood is damaged, a foe is in the town or within 80 cells of it, or needed gear can be made: those
+  come first. A second piece of the same kind, and what is no staple, still come last, and are not begun
+  either while one of those waits. All that is looked at again until the piece is paid for, with the
+  first stroke at the bench: if something comes up on the way there, whoever set out for it lets go of
+  it and the bench is free, with nothing spent. What is paid for is finished, by them or, if they are kept
+  from it, by another later. Off unless the pack says so. `town_spare` says how much of `town_need` is only for gear nobody waits for.
 - What the next one of a building takes and the town has none of to spare, workers go and
   get from the deposits, or make first (cloth), also last of all. While the town puts by for war,
   one worker at a time sees to all of this. One that takes something there is no

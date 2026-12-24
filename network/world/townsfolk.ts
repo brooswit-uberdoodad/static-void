@@ -597,11 +597,14 @@ export function townsfolk(h: Hooks) {
     return greatest(said, due);
   }
   /** What a town has a use for just now and what of it isn't for sale, for whoever deals with it: a row for each resource, written
-   * when it changes. need: all of it, whatever the town has of it already. */
-  function tell(ctx: Context, town: Town, need: Stock, keep: Stock) {
+   * when it changes. need: all of it, whatever the town has of it already. spare: what of either is for gear beyond what somebody waits for. */
+  function tell(ctx: Context, town: Town, need: Stock, keep: Stock, spare: Stock) {
     for (const resource of RESOURCES) if (dealsIn(resource)) {
       const row = {key: stockKey(town.key, resource), roomId: town.roomId, town: town.key, resource, need: need[resource], keep: keep[resource]}, old = ctx.db.townNeed.key.find(row.key);
       if (!old) ctx.db.townNeed.insert(row); else if (old.need !== row.need || old.keep !== row.keep) ctx.db.townNeed.key.update(row);
+      const over = towns!.folk?.shops ? spare[resource] : 0, was = ctx.db.townSpare.key.find(row.key);
+      if (!over) { if (was) ctx.db.townSpare.key.delete(row.key); }
+      else if (!was) ctx.db.townSpare.insert({key: row.key, roomId: town.roomId, town: town.key, over}); else if (was.over !== over) ctx.db.townSpare.key.update({...was, over});
     }
   }
   /** What a town could hand over of one resource now, in a deal or for anything else it has no need to. */
@@ -1014,6 +1017,8 @@ export function townsfolk(h: Hooks) {
     [...ctx.db.townWork.iter()].filter(w => w.town === town.key).sort((a, b) => a.index - b.index);
   /** In use: finished once, and most of it still there. */
   const inUse = (w: Work) => w.finished && w.missing * 2 < w.total;
+  /** Whether something of it is to be mended. */
+  const broken = (w: Work) => w.finished && !!(w.missing || w.hurt);
   const has = (works: Work[], name: string) => works.some(w => w.name === name && inUse(w));
   const defOf = (town: Town) => towns!.towns[town.index];
   // Those who are called are nobody the town trains, feeds or counts: only what
@@ -1223,7 +1228,7 @@ export function townsfolk(h: Hooks) {
   function clear(ctx: Context, roomId: string, town?: string) {
     if (!towns) return;
     for (const f of [...ctx.db.folk.iter()]) if (f.roomId === roomId && (!town || f.town === town)) h.dropNpc(ctx, f.key);
-    for (const table of ['town', 'townWork', 'townPlan', 'townSite', 'townBlocks', 'training', 'felling', 'townStock', 'growth', 'townFall', 'townDent', 'outpost', 'lot', 'posted', 'station', 'townNeed', 'craft', 'facility', 'career'] as const) {
+    for (const table of ['town', 'townWork', 'townPlan', 'townSite', 'townBlocks', 'training', 'felling', 'townStock', 'growth', 'townFall', 'townDent', 'outpost', 'lot', 'posted', 'station', 'townNeed', 'townSpare', 'craft', 'facility', 'career'] as const) {
       if (town && table === 'felling') continue; // no town's own
       const rows = ctx.db[table] as unknown as {iter(): Iterable<{key: string, roomId: string}>, key: {delete(key: string): boolean}};
       for (const row of [...rows.iter()])
@@ -1340,6 +1345,7 @@ export function townsfolk(h: Hooks) {
     opened: boolean;     // a work was laid out: one a turn, it takes a while
     foes: Map<string, Foe[]>;
     overrun: Map<string, boolean>; // of each town, whether it is (overrun)
+    about: Map<string, number>; // and how many foes are in it or near it (foesAbout)
     harmless?: Set<string>; // those of any town who go after nobody (threatsTo)
     hurt: Map<string, Actor[]>; // of each faction, who is
     works: Map<string, Work[]>;
@@ -1429,7 +1435,7 @@ export function townsfolk(h: Hooks) {
     if (!due.length && !ready.length) return;
     const people = h.charactersIn(ctx, roomId).filter(c => c.health);
     const t: Turn = {ctx, roomId, now, seed, scene, ground: {columns: scene.columns, solid: scene.solid, slopes: scene.slopes}, here: townsIn(ctx, roomId, seed), people,
-      watchers: people.filter(c => c.kind === 'player'), folk: alive, spent: {looked: 0}, trials: trialsIn(roomId, now), queue: queueIn(roomId), course: settled(scene), opened: false, foes: new Map(), overrun: new Map(), hurt: new Map(), works: new Map(), watch: new Map(), calls: new Map(), makes: new Map()};
+      watchers: people.filter(c => c.kind === 'player'), folk: alive, spent: {looked: 0}, trials: trialsIn(roomId, now), queue: queueIn(roomId), course: settled(scene), opened: false, foes: new Map(), overrun: new Map(), about: new Map(), hurt: new Map(), works: new Map(), watch: new Map(), calls: new Map(), makes: new Map()};
     for (const town of ready) manage(t, town);
     // The town may just have called them out or home: go by what stands now.
     // Who has waited to look for a way that may take a skill goes first, so nobody waits for good.
@@ -1541,10 +1547,10 @@ export function townsfolk(h: Hooks) {
       for (const i of f?.todo(AHEAD) ?? []) { const p = blockOf(towns, town.index, f!.blocks[i].id); for (const what of RESOURCES) needs[what] += p[what]; }
     }
     if (folk) {
-      tidy(t, town, works);
-      const {wants} = makesOf(t, town);
+      tidy(t, town, here, works);
+      const {wants, first} = makesOf(t, town);
       for (const what of RESOURCES) needs[what] += wants[what];
-      tell(ctx, town, plus(needs, chest(ctx, town)), needs);
+      tell(ctx, town, plus(needs, chest(ctx, town)), needs, less(wants, first));
     }
     town = smelt(t, town, works, folk ? plus(needs, shopOf(t, town)) : needs, kept);
     const owned = ownedBy(ctx, town), over = least(less(owned.town, needs), less(chest(ctx, town), owned.war));
@@ -2189,15 +2195,24 @@ export function townsfolk(h: Hooks) {
     if (r === 'none') giveUp(m, 'mine'); else if (r === 'later') m.save();
     return true;
   }
-  /** Whether more foes are in this town, or near it, than those of its own who are there to fight can hold off. */
-  function overrun(t: Turn, town: Town, here: TownHere): boolean {
-    const {x, z, size: n} = here.site, edge = NEARS, about = (o: {x: number, z: number}) => o.x >= x - edge && o.z >= z - edge && o.x < x + n + edge && o.z < z + n + edge;
-    let is = t.overrun.get(town.key);
-    if (is === undefined) {
+  /** Whether that is in a town, or near it. */
+  const nearTown = ({site: {x, z, size: n}}: TownHere, o: {x: number, z: number}) => o.x >= x - NEARS && o.z >= z - NEARS && o.x < x + n + NEARS && o.z < z + n + NEARS;
+  /** How many foes are in this town, or near it. */
+  function foesAbout(t: Turn, town: Town, here: TownHere): number {
+    let n = t.about.get(town.key);
+    if (n === undefined) {
       // Another town's who are neither on a raid nor after anybody are on their way home: nobody waits outside for them.
       const home = new Set(t.folk.filter(f => !f.raid && !f.foe).map(f => npcKey(f.key)));
-      const foes = foesOf(t, {key: '', faction: town.name} as Actor).filter(o => !home.has(o.key) && about(o)).length;
-      const own = foes ? t.folk.filter(f => f.town === town.key && ROLES[unitOf(town, f.unit)?.role ?? 'folk'].fights).map(f => t.people.find(c => c.key === npcKey(f.key))).filter(c => c && about(spot(c))).length : 0;
+      t.about.set(town.key, n = foesOf(t, {key: '', faction: town.name} as Actor).filter(o => !home.has(o.key) && nearTown(here, o)).length);
+    }
+    return n;
+  }
+  /** Whether more foes are in this town, or near it, than those of its own who are there to fight can hold off. */
+  function overrun(t: Turn, town: Town, here: TownHere): boolean {
+    let is = t.overrun.get(town.key);
+    if (is === undefined) {
+      const foes = foesAbout(t, town, here);
+      const own = foes ? t.folk.filter(f => f.town === town.key && ROLES[unitOf(town, f.unit)?.role ?? 'folk'].fights).map(f => t.people.find(c => c.key === npcKey(f.key))).filter(c => c && nearTown(here, spot(c))).length : 0;
       t.overrun.set(town.key, is = foes > HOLDS * own);
     }
     return is;
@@ -2493,6 +2508,36 @@ export function townsfolk(h: Hooks) {
     const {town: has, war} = ownedBy(ctx, town);
     return idle(from, has, war, what => ctx.db.townNeed.key.find(stockKey(town.key, what)) ?? undefined);
   };
+  /** Whether somebody may make what a shop is known for out of that already (`folk.shops`): out of what isn't for anything but more gear
+   * than anybody waits for. */
+  const canTurn = (ctx: Context, town: Town, from: Price): boolean => {
+    if (!towns!.folk?.shops) return false;
+    const {town: has, war} = ownedBy(ctx, town);
+    return idle(from, has, war, what => { const key = stockKey(town.key, what), row = ctx.db.townNeed.key.find(key), over = ctx.db.townSpare.key.find(key)?.over ?? 0; return row ? {need: row.need - over, keep: row.keep - over} : undefined; });
+  };
+  /** Whether something somebody can't take up a job without could be begun now: with what it takes there, and a place to make it at. */
+  function gearDue(t: Turn, town: Town): boolean {
+    const {ctx} = t, low = makesOf(t, town).lacks.filter(l => l.low);
+    if (!low.length) return false;
+    const crafts = craftsOf(ctx, town), has = ownedBy(ctx, town).town, works = worksIn(t, town);
+    const keep = crafts.reduce((sum, r) => plus(sum, r.paid || wareOf(ctx, r) ? {} : recipeOf(ctx, r)?.from ?? {}), keptBack(ctx, town));
+    const held = new Set([...ctx.db.station.iter()].filter(r => r.town === town.key && r.kind && !kept(ctx, town, r)).map(stationKey));
+    return low.some(l => works.some(w => recipesAt(w).some(r => r.items?.[l.item] && covers(has, r.from, only(keep, r.from)) &&
+      benchesOf(ctx, w.key).some(b => r.station.includes(b.name) && !held.has(b.key) && !crafts.some(o => o.key === b.key) && !stalled(ctx, w.key, b)))));
+  }
+  /** With `folk.shops`, whether nothing is begun or paid for on behalf of a shop now: something is to be mended, a foe is about, or gear
+   * somebody waits for could be made. Who is at something that is paid for finishes it all the same. */
+  const shopsWait = (t: Turn, town: Town, here: TownHere): boolean =>
+    !!towns!.folk?.shops && (worksOf(t.ctx, town).some(broken) || !!foesAbout(t, town, here) || gearDue(t, town));
+  /** What a town's shops are known for and have none of, of what it can make now: a turn for those, before the next thing is built. While
+   * one of its people is at something for a shop nobody else is. */
+  function turnsOf(t: Turn, town: Town, here: TownHere): {w: Work, next: Ware}[] {
+    const {ctx} = t, crafts = craftsOf(ctx, town);
+    if (crafts.some(r => r.who && wareOf(ctx, r)) || shopsWait(t, town, here)) return [];
+    let store: ReturnType<typeof piecesOf> | undefined;
+    return worksIn(t, town).flatMap(w => waresAt(w).filter(r => r.staple).flatMap(next =>
+      !(store ??= piecesOf(ctx, stockOf(town.key))).some(i => i.slot === w.key && next.items![i.def]) && canTurn(ctx, town, next.from) ? [{w, next}] : []));
+  }
   /** For each building with too few of its wares and none being made: which it makes next, of those it can. */
   function waresNext(t: Turn, town: Town, can: (r: Ware) => boolean): {w: Work, next: Ware}[] {
     const {ctx} = t, crafts = craftsOf(ctx, town), at = worksIn(t, town).filter(w => waresAt(w).length && !crafts.some(r => r.work === w.key && wareOf(ctx, r)));
@@ -2558,7 +2603,7 @@ export function townsfolk(h: Hooks) {
   }
   /** Once a second: whatever nobody is at any more is left for the next, or, if it isn't paid for, was never begun. What was paid for
    * something at a place that is no more comes back. */
-  function tidy(t: Turn, town: Town, works: Work[]) {
+  function tidy(t: Turn, town: Town, here: TownHere, works: Work[]) {
     const {ctx, now} = t;
     for (const r of craftsOf(ctx, town)) {
       const f = r.who ? ctx.db.folk.key.find(r.who) : undefined, job = f && claimOf(f), at = job?.job === CRAFT && job.target === r.key;
@@ -2567,6 +2612,13 @@ export function townsfolk(h: Hooks) {
       if (recipe && there && r.paid) { ctx.db.craft.key.update({...r, who: '', left: r.until ? Number((r.until > now ? r.until - now : 0n) / 1000n) : r.left, until: 0n}); continue; }
       ctx.db.craft.key.delete(r.key);
       if (r.paid && recipe) { const row = ctx.db.town.key.find(town.key)!, has = ownedBy(ctx, row); own(ctx, row, {...has, town: plus(has.town, recipe.from)}); }
+    }
+    // Nor does anybody go on to what a shop is to have and isn't paid for once that has to wait.
+    for (const r of craftsOf(ctx, town)) if (!r.paid && wareOf(ctx, r) && shopsWait(t, town, here)) {
+      const f = ctx.db.folk.key.find(r.who);
+      ctx.db.craft.key.delete(r.key);
+      if (f) release(ctx, f);
+      t.makes.delete(town.key);
     }
   }
   /** What a town keeps by whatever it makes: the pay of who is on the way to a job, and what the next to come and to work cost. */
@@ -2582,7 +2634,7 @@ export function townsfolk(h: Hooks) {
     if (!at || !by(at, 1)) return false;
     if (!r.paid) {
       const {from} = recipe;
-      if (!covers(ownedBy(ctx, town).town, from, only(keptBack(ctx, town), from)) || (wareOf(ctx, r) && !canSpare(ctx, town, from))) { ctx.db.craft.key.delete(place); return false; }
+      if (!covers(ownedBy(ctx, town).town, from, only(keptBack(ctx, town), from)) || (wareOf(ctx, r) && !canSpare(ctx, town, from) && !(wareOf(ctx, r)!.staple && canTurn(ctx, town, from)))) { ctx.db.craft.key.delete(place); return false; }
       spend(ctx, town, from);
       ctx.db.craft.key.update({...r, paid: true, left: recipe.seconds * 1000, until: now + micros(recipe.seconds)});
     } else if (!r.until) ctx.db.craft.key.update({...r, until: now + BigInt(r.left) * 1000n});
@@ -2597,8 +2649,8 @@ export function townsfolk(h: Hooks) {
     return true;
   }
   /** Off to make something, if there is anything to make that can be: what somebody began and left first, then what is most needed. For
-   * needed only that, or what is wanting for it; for wares only those. False: nothing they could do. */
-  function setTo(m: Me, what: 'needed' | 'wanting' | 'wares', claims: Claim[], places: Set<string>, home: () => boolean, miss: (goal: string) => void): boolean {
+   * needed only that, or what is wanting for it; for wares only those, and for a turn only what a shop is known for and out of. False: nothing they could do. */
+  function setTo(m: Me, what: 'needed' | 'wanting' | 'wares' | 'turn', claims: Claim[], places: Set<string>, home: () => boolean, miss: (goal: string) => void): boolean {
     const {t, town, here, f, c} = m, {ctx} = t, low = what === 'needed', works = worksIn(t, town).filter(w => recipesAt(w).length || waresAt(w).length);
     if (!works.length || claims.filter(o => o.job === CRAFT).length >= Math.max(1, claims.length >> 1)) return false;
     const crafts = craftsOf(ctx, town), row = ctx.db.town.key.find(town.key)!, has = ownedBy(ctx, row);
@@ -2623,11 +2675,15 @@ export function townsfolk(h: Hooks) {
       if (whose) reserve(t, town, whose.key, unitOf(town, whose.unit)!, w.key);
       return true;
     };
-    for (const r of crafts) if (r.paid && !r.who && (!low || !wareOf(ctx, r))) {
+    const turns = what === 'turn' ? turnsOf(t, row, here) : [];
+    if (what === 'turn' && !turns.length) return false;
+    for (const r of crafts) if (r.paid && !r.who && (!low || !wareOf(ctx, r)) && (what !== 'turn' || turns.some(o => o.w.key === r.work && o.next.name === r.recipe))) {
       const w = works.find(w => w.key === r.work), at = w && benchesOf(ctx, r.work).find(b => b.key === r.key);
       if (w && at && free(w, at) && begin(w, at, r.recipe)) return true;
     }
-    if (what === 'wares') for (const {w, next} of waresNext(t, town, r => pays(r) && canSpare(ctx, row, r.from)))
+    // Something that is paid for is finished last of all whatever comes up, or it would keep the place from others; nothing new is begun.
+    if (what === 'wares' && shopsWait(t, row, here)) return false;
+    for (const {w, next} of what === 'turn' ? turns.filter(o => pays(o.next)) : what === 'wares' ? waresNext(t, town, r => pays(r) && canSpare(ctx, row, r.from)) : [])
       for (const at of benchesOf(ctx, w.key)) if (next.station.includes(at.name) && !crafts.some(r => r.key === at.key) && free(w, at) && begin(w, at, next.name)) return true;
     const all = works.flatMap(w => recipesAt(w).map(recipe => ({w, recipe}))).sort((a, b) => a.recipe.seconds - b.recipe.seconds || far(doorOf(here, a.w.index), c) - far(doorOf(here, b.w.index), c));
     let tried = 0;
@@ -2639,6 +2695,7 @@ export function townsfolk(h: Hooks) {
       }
       return false;
     };
+    if (what === 'turn') return false;
     // What a ware takes that the town has too little of, if that is made here too.
     if (what === 'wares') { const shop = shopOf(t, town); return one(all.filter(({recipe}) => parts(recipe.to ?? {}).some(([what]) => shop[what]) && pays(recipe) && canSpare(ctx, row, recipe.from))); }
     const {lacks, wants} = makesOf(t, town), making = crafts.reduce((sum, r) => plus(sum, recipeOf(ctx, r)?.to ?? {}), plus(has.town, has.war));
@@ -3630,7 +3687,10 @@ export function townsfolk(h: Hooks) {
     } else if (f.job === 'mine' && carrying < def.load) {
       if (stroke({on: 'mine'})) return;
     } else if (f.job === CRAFT && own.target) {
-      if (stroke({on: 'craft', place: own.target})) return;
+      // It is paid for with the first stroke: what came up since they set out goes before a shop then too.
+      const r = ctx.db.craft.key.find(own.target);
+      if (r && !r.paid && wareOf(ctx, r) && shopsWait(t, m.town, m.here)) ctx.db.craft.key.delete(r.key);
+      else if (stroke({on: 'craft', place: own.target})) return;
     } else if (f.job === 'crop' && carrying < def.load && own.target) {
       if (stroke({on: 'crop', work: own.target})) return;
       if (load.food) { fetchOrCarry(m, places); return; } // the last of it: home with that
@@ -3719,8 +3779,10 @@ export function townsfolk(h: Hooks) {
         if (first[what] > has.town[what] + carried + at * def.load && go(deposits(what).slice(0, 6))) return;
       }
     }
+    // Nor do its shops wait for that: with hands enough one of them sees to what one is known for and is out of.
+    if (def.folk?.shops && !post && crew >= def.folk.hands && setTo(m, 'turn', claims, places, home, miss)) return;
     const unbuilt = works.filter(w => !w.finished && mine(w));
-    const list = [...works.filter(w => w.finished && (w.missing || w.hurt) && mine(w)), ...unbuilt.filter(w => w.index >= OUT), ...unbuilt.filter(w => w.index < OUT)];
+    const list = [...works.filter(w => broken(w) && mine(w)), ...unbuilt.filter(w => w.index >= OUT), ...unbuilt.filter(w => w.index < OUT)];
     for (const w of list) {
       const want = wanted(m, w);
       if (!want) continue;
