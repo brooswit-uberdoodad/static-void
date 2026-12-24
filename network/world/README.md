@@ -1637,6 +1637,11 @@ below).
 * A `StructurePlan` is a size in tiles, its `levels` (tile groups, frame,
   rooms), its `openings` (the first is the front door) and the connector kinds
   it may use. `climb: false` is a wall run with no way up of its own.
+  An optional `basement` is a normal level, with optional connector kinds,
+  solved below level 0. Its walls and rooms retain locked routes from the
+  surface entrance in both directions. Country lots excavate the saved plan's
+  lowest columns; legacy levelled town works still use their original layout.
+  New and damaged cellars keep the excavated ground visible even without a floor.
 
 `nav.ts` finds the way: `findPath` searches the places a body can stand, over
 walks (stairs included), jumps, tagged faces and drops, and `steer` turns the
