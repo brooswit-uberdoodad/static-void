@@ -1,49 +1,33 @@
-// A building has one master of each job it offers. A master is somebody of that
-// job who has gone on to be the best of it there: the same person, the same work,
-// better gear, and they stand and fight whoever comes.
+// A building has one master of each job it offers that has any (steps.ts `master`).
+// A master is somebody of that job who has gone on to be the best of it there: the
+// same person, the same work, better gear, and they stand and fight whoever comes.
 //
 // Theirs is one place, and it is taken by whoever holds it or is on the way to it,
-// wherever they are: out on a raid is not gone. It is open once nobody is. Then one
-// of those who have the job, from that same building, goes to the master's place in it
-// and becomes the master there. Who that is comes out of what is there to be seen, so
-// two never go for one place, and nobody has to be told.
+// wherever they are: out on a raid is not gone. It is open once nobody living is
+// either. Then one of those who have the job, from that same building, goes to the
+// master's place in it and becomes the master there. Who that is comes out of what is
+// there to be seen, whoever asks and in whatever order, so two never go for one place.
 //
-// Pure: no tables. townsfolk.ts asks here.
+// Pure: no tables. townsfolk.ts asks here, and speaks for the place in the same go.
 
-/** A master's place: the job it is for, the building, and what whoever takes it becomes. */
-export interface Seat {job: string; plot: string; becomes: string}
-/** Somebody of the town who lives: what they are, whose building they are of, and what they are on the way to become. */
+/** The place: the job it is for, what whoever takes it becomes, and the building, by its key. */
+export interface Seat {from: string; becomes: string; work: string}
+/** Somebody of the town who lives: what they are, the building they have it at, and what they are on the way to become. */
 export interface Person {
-  key: string;
+  key: string;           // ends in #N, N from the first who came to the town upwards
   unit: string;
-  plot: string;
-  going?: string;        // what they are off to become already, if anything
-  free: boolean;         // nothing holds them: not hurt, not out on a raid, not taken on for a call
-  since: number;         // when they took the job: who has been at it longest goes first
-  shun?: readonly string[]; // the seats they found no way to
+  work: string;
+  going?: string;
+  free: boolean;         // could go now: at home and well, not on a raid or a call, not one who found no way there a moment ago
 }
-export const seatKey = (s: Seat): string => s.becomes + '@' + s.plot;
+/** Whether nobody has it, or is on the way to it. */
+export const vacant = (seat: Seat, people: readonly Person[]): boolean =>
+  !people.some(p => p.work === seat.work && (p.unit === seat.becomes || p.going === seat.becomes));
 
-/** The places nobody has and nobody is on the way to. */
-export const vacant = (seats: readonly Seat[], people: readonly Person[]): Seat[] =>
-  seats.filter(s => !people.some(p => p.plot === s.plot && (p.unit === s.becomes || p.going === s.becomes)));
-
-/** Who goes for which, by their key: one each, and never two for one place. */
-export function heirs(seats: readonly Seat[], people: readonly Person[]): Map<string, Seat> {
-  const out = new Map<string, Seat>();
-  for (const s of [...vacant(seats, people)].sort((a, b) => seatKey(a) < seatKey(b) ? -1 : 1)) {
-    const next = people.filter(p => p.free && !p.going && p.unit === s.job && p.plot === s.plot && !out.has(p.key) && !p.shun?.includes(seatKey(s)))
-      .sort((a, b) => a.since - b.since || (a.key < b.key ? -1 : 1))[0];
-    if (next) out.set(next.key, s);
-  }
-  return out;
-}
-
-/** Whether somebody on the way to a place may still have it, once there: nobody else became it, and of those who are
- * off to it, they are the one it falls to. Two can only be when both set off before either was seen. */
-export function mayTake(seat: Seat, key: string, people: readonly Person[]): boolean {
-  const there = people.filter(p => p.plot === seat.plot);
-  if (there.some(p => p.unit === seat.becomes && p.key !== key)) return false;
-  const first = there.filter(p => p.going === seat.becomes).sort((a, b) => a.since - b.since || (a.key < b.key ? -1 : 1))[0];
-  return !!first && first.key === key;
+const came = (key: string) => Number(/#(\d+)$/.exec(key)?.[1] ?? 0);
+/** Who goes for it: whoever has been in the town longest. Nobody while somebody has it. */
+export function heir(seat: Seat, people: readonly Person[]): string | undefined {
+  if (!vacant(seat, people)) return undefined;
+  return people.filter(p => p.free && !p.going && p.unit === seat.from && p.work === seat.work)
+    .sort((a, b) => came(a.key) - came(b.key) || (a.key < b.key ? -1 : 1))[0]?.key;
 }

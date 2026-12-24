@@ -6,12 +6,15 @@
 // then they go for another. What they found no way to they leave for a while. With
 // nothing to fetch they walk about.
 //
-// Pure: no tables. keepers.ts asks here.
+// Pure: no tables. townsfolk.ts asks here, and does it.
 export interface Lying {id: bigint; x: number; z: number}
 /** One of them, and what they are after already. */
 export interface Fetcher {key: string; x: number; z: number; on?: bigint; shun: readonly bigint[]}
 
 const KEEP = 8;                // cells nearer something else must be to leave what they are after for it
+/** How much one carries, and how much a town's fences have before nobody fetches any more: there is room
+ * left for what players bring (trade.ts Stall full). */
+export const LOAD = 3, FETCHED = 40, STOCKED = 80;
 /** Who goes for what, by their key: one each, nobody for the same. `room` is how much more
  * can be sold; what somebody is after already counts first. */
 export function fetches(custodians: readonly Fetcher[], lying: readonly Lying[], room = Infinity): Map<string, Lying> {
@@ -23,5 +26,5 @@ export function fetches(custodians: readonly Fetcher[], lying: readonly Lying[],
   return out;
 }
 
-/** Things that can't be got to, for as long as that is worth remembering. Oldest go first. */
-export const shunned = (shun: readonly bigint[], id: bigint, most = 8): bigint[] => [...shun.filter(s => s !== id), id].slice(-most);
+/** Whether to take home what they have: with all they carry, or nothing more to fetch. */
+export const homeward = (load: number, target: Lying | undefined): boolean => load >= LOAD || load > 0 && !target;

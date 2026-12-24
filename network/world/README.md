@@ -2315,7 +2315,8 @@ the units of a town:
  "cost": {"gold": 20, "metal": 2}, "seconds": 10, "needs": ["barracks"], "share": 1}
 ```
 
-- `role` is one of `folk`, `worker`, `guard`, `militia`, `soldier` and `healer`.
+- `role` is one of `folk`, `worker`, `guard`, `militia`, `soldier`, `healer`, `shopkeeper`,
+  `fence` and `custodian`.
   `ROLES` says what each does: works, fights, goes on raids, mends, and whose stock pays
   for it. Code asks that table, never whether somebody "is no worker".
 - `at` is the building that offers it, `places` how many may hold it for each of
@@ -2362,6 +2363,27 @@ says who goes where, worked out afresh every turn, so there is nothing saved and
 `guards.test.cjs` checks who is sent, and `towns-guards.test.cjs` lives through all of it in
 a town. In a pack with `folk` they are hired and paid for like any other job, and `noJob`
 checks their prices.
+
+**Who minds its trade.** Three more roles keep a town's trade. They don't fight, and run from a
+foe near them to whoever does. Nobody takes one of these jobs before the town has its `hands`
+and somebody in arms.
+
+- A **`shopkeeper`** has a place of their own (`station`) in their building and stands at it.
+- A **`fence`** goes about the town. All the fences of a town have the same to sell.
+- A **`custodian`** picks up what lies in and round the town, carries up to three pieces home and
+  leaves them there: from then on they are the fences' to sell, the very same rows. No two go for
+  the same thing, and somebody else may be there first. What they find no way to they leave for a
+  while, and what lies by an anvil is left for whoever it was made for. They fetch nothing more
+  while the fences have forty. With nothing to fetch they go about.
+
+A fence and a custodian can have their job at an outpost too (`outposts.jobs`), and that
+custodian brings what lies out there in there. An item is worth something to any of them only
+with a `price` (`items.ts`), in whole gold from 4. `trade.ts` says what a shop and a fence
+do with it: a shop asks all of it and buys nothing, a fence pays a quarter and asks three quarters.
+`keepers.ts` is what they do all day, `errands.ts` who fetches what, and `masters.ts` who
+becomes the one master of a job in a building. `traders.test.cjs` checks the rules and
+`towns-traders.test.cjs` lives with them. Nobody can buy or sell yet, and nobody becomes a
+master: the first comes with the trade screen's side of it, the second with the scheduler.
 
 `raises` tells a home when to raise one more: a bed free, nobody much without a job, and
 food for it, with the next one's food kept by once there are two workers, so that a town
