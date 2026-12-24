@@ -350,6 +350,7 @@ partial class Dispatch
             Check(uri+" disconnect forgets the sprint", !session.CanSprint);
             Check(uri+" disconnect forgets the wallrun", !session.CanWallrun);
             Check(uri+" disconnect forgets feathering", session.FeatherRule.seconds == 0);
+            Check(uri+" disconnect forgets what a fall takes", session.FallRule.damage == 0 && session.FallRule.Takes(20) == 0);
             Check(uri+" disconnect forgets what is loaded", !session.TryLoading(out _) && session.LadenPart(true) == 0);
             Check(uri+" disconnect forgets the ridables", session.Ridables.Length == 0 && !session.TryRidableKind("steed", out _));
             Frame(uri+" disconnected");
@@ -1181,6 +1182,10 @@ partial class Dispatch
         Check(uri+" is a fall", body.vy == -4 && body.feathered == 0, both());
         session.ApplyFeather(new StaticVoidFeatherFrame { rows = new StaticVoidFeatherRule[0] });
         Check(uri+" no row, no feathering", session.FeatherRule.seconds == 0);
+        session.ApplyFall(new StaticVoidFallFrame { rows = new StaticVoidFallRule[0] });
+        Check(uri+" nor any harm in a fall", session.FallRule.Takes(20) == 0);
+        session.ApplyFall(new StaticVoidFallFrame { rows = new[] { new StaticVoidFallRule { safe = 10, full = 20, damage = 3, curve = 1 } } });
+        Check(uri+" one says what it takes", session.FallRule.Takes(10) == 0 && session.FallRule.Takes(15.5) == 2 && session.FallRule.Takes(20) == 3);
         session.ApplyFeather(new StaticVoidFeatherFrame { rows = new[] { new StaticVoidFeatherRule { seconds = 1 } } });
         ticks = 20;
         put(5,6,2,0,51);
@@ -1204,11 +1209,13 @@ partial class Dispatch
         // Heard by whoever listens to it (StaticVoidMovementSounds): down once, at that speed.
         double told = -3, came = 0, landing = 0;
         int landings = 0;
-        Action<StaticVoidMovementState,double,bool> hears = (at, distance, fresh) => { if (told < 0 && at.vy == 0) { landings++; landing = told; } told = at.vy; };
+        int feathers = -1; var feathering = true;
+        Action<StaticVoidMovementState,double,bool> hears = (at, distance, fresh) => { if (told < 0 && at.vy == 0) { landings++; landing = told; } told = at.vy; feathers = at.feathered; };
         session.OwnMoved += hears;
-        for (int i = 0; i < 40 && body.vy != 0; i++) { came = body.vy; run(" down to the ground "+i,1,true,false); session.ApplyMotion(row(s,52)); Call("Follow"); }
+        for (int i = 0; i < 40 && body.vy != 0; i++) { came = body.vy; run(" down to the ground "+i,1,true,false); feathering &= feathers == body.feathered; session.ApplyMotion(row(s,52)); Call("Follow"); }
         session.OwnMoved -= hears;
         Check(uri+" gives it all back", body.y == 0 && body.vy == 0 && body.feathered == 0, both());
+        Check(uri+" tells how long it has feathered", feathering, both());
         Check(uri+" lands once, as fast as it came", landings == 1 && landing == came && came > -8, landings+" at "+landing+", not "+came);
         // With a wallrun: a quarter of it going up, and two times that run out apart.
         session.ApplyWallrun(new StaticVoidWallrunFrame { rows = new[] { new StaticVoidWallrunRule { seconds = .5f, damper = .5 } } });

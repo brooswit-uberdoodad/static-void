@@ -61,6 +61,9 @@ type UnityCallbacks = {
   // How long players feather for in this world (the game's skills): seconds,
   // one row or none: StaticVoidRoomSession.ApplyFeather.
   onFeather?: (frame: { rows: unknown[] }) => void;
+  // What a landing takes in this world (the game's fall rule): safe, full,
+  // damage and curve, one row or none: StaticVoidRoomSession.ApplyFall.
+  onFall?: (frame: { rows: unknown[] }) => void;
   // What this player has in hand that has to be loaded, if anything: the weapon,
   // the part of their speed they walk at meanwhile, how long it takes and its
   // recovery after a shot (µs), and whether it is being loaded or is loaded, one
@@ -124,6 +127,8 @@ type Session = {
   walljump?: SubscriptionHandle;
   wallride?: SubscriptionHandle;
   feather?: SubscriptionHandle;
+  feathers?: SubscriptionHandle;
+  fall?: SubscriptionHandle;
   loading?: SubscriptionHandle;
   ridables?: SubscriptionHandle;
   // Optional too: a world server from before distant land has no such views.
@@ -179,6 +184,8 @@ type Session = {
   walljumpWatched?: boolean;
   wallrideWatched?: boolean;
   featherWatched?: boolean;
+  feathersWatched?: boolean;
+  fallWatched?: boolean;
   loadingWatched?: boolean;
   loadingQueued?: boolean;
   ridablesWatched?: boolean;
@@ -233,7 +240,7 @@ function emitMotion(session: Session) {
   queueMicrotask(() => {
     session.motionQueued = false;
     if (!session.live()) return;
-    const rides = ridesIn(session);
+    const rides = ridesIn(session), feathers = feathersIn(session);
     const rows = [...session.connection.db.motionInMyRoom.iter()].map(row => ({
       identity: identityText(row.identity), roomId: row.roomId, x: row.x, z: row.z,
       y: row.y ?? 0, sequence: row.sequence, jump: row.jump,
@@ -241,7 +248,7 @@ function emitMotion(session: Session) {
       wallran: identityText(row.identity) === session.identity ? wallran(session) : 0,
       kick: identityText(row.identity) === session.identity ? kicked(session) : 0,
       ...rides('player:' + identityText(row.identity)),
-      feathered: identityText(row.identity) === session.identity ? feathered(session) : 0,
+      feathered: identityText(row.identity) === session.identity ? feathered(session) : feathers('player:' + identityText(row.identity)),
       ...identityText(row.identity) === session.identity ? rushed(session) : { pace: 0, way: 0, speed: 0, course: 0 },
     }));
     session.callbacks.onMotion?.({ roomId: session.roomId, rows });
@@ -969,6 +976,80 @@ function subscribeFeather(session: Session, current: () => boolean) {
   } catch { session.feather = undefined; }
 }
 
+// The ticks everybody in the room has used (feathers_in_my_room), by the same
+// keys as wallride_in_my_room, for others' motion rows and the NPCs' rows: what
+// is heard and drawn of them. This player's own come from my_feather, in step
+// with its prediction. 0 from an older server.
+type FeathersTable = WallrunTable<{ key: string; used: number }> & { onUpdate?(f: () => void): void };
+const feathersTable = (session: Session) => (session.connection.db as unknown as { feathersInMyRoom?: FeathersTable }).feathersInMyRoom;
+function feathersIn(session: Session) {
+  const rows = new Map([...(session.feathers && feathersTable(session)?.iter() || [])].map(r => [r.key, r.used]));
+  return (key: string) => rows.get(key) ?? 0;
+}
+
+function unsubscribeFeathers(session?: Session) {
+  const handle = session?.feathers;
+  if (!session || !handle) return;
+  session.feathers = undefined;
+  try { if (!handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
+}
+
+function subscribeFeathers(session: Session, current: () => boolean) {
+  unsubscribeFeathers(session);
+  const table = feathersTable(session);
+  if (!table) return;
+  const moved = () => { emitMotion(session); emitNpcs(session); };
+  try {
+    session.feathers = session.connection.subscriptionBuilder()
+      .onApplied(() => {
+        if (!current()) return;
+        if (!session.feathersWatched) {
+          session.feathersWatched = true;
+          table.onInsert(moved); table.onDelete(moved); table.onUpdate?.(moved);
+        }
+        moved();
+      })
+      .onError(() => { /* older world server: nobody says that they feather */ })
+      .subscribe(['SELECT * FROM feathers_in_my_room']);
+  } catch { session.feathers = undefined; }
+}
+
+// What a landing takes, the same way: how loud the air is past whoever falls.
+type FallRow = { safe: number; full: number; damage: number; curve: number };
+const fallTable = (session: Session) => (session.connection.db as unknown as { fallRulesView?: WallrunTable<FallRow> }).fallRulesView;
+function emitFall(session: Session) {
+  const table = fallTable(session);
+  if (!session.live() || !table) return;
+  session.callbacks.onFall?.({ rows: [...table.iter()].map(({ safe, full, damage, curve }) => ({ safe, full, damage, curve })) });
+}
+
+function unsubscribeFall(session?: Session) {
+  const handle = session?.fall;
+  if (!session || !handle) return;
+  session.fall = undefined;
+  try { if (!handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
+}
+
+function subscribeFall(session: Session, current: () => boolean) {
+  unsubscribeFall(session);
+  const table = fallTable(session);
+  if (!session.callbacks.onFall || !table) return;
+  try {
+    session.fall = session.connection.subscriptionBuilder()
+      .onApplied(() => {
+        if (!current()) return;
+        if (!session.fallWatched) {
+          session.fallWatched = true;
+          const changed = () => queueMicrotask(() => emitFall(session));
+          table.onInsert(changed); table.onDelete(changed);
+        }
+        emitFall(session);
+      })
+      .onError(() => { /* older world server: nobody says what a fall takes */ })
+      .subscribe(['SELECT * FROM fall_rules']);
+  } catch { session.fall = undefined; }
+}
+
 // What this player has in hand that has to be loaded, on a subscription of its
 // own too. Sent once per transaction and before Unity's next frame, so that it
 // goes with the motion row of the same one.
@@ -1388,7 +1469,7 @@ function emitNpcs(session: Session) {
     session.npcsQueued = false;
     const table = session.connection.db.npcsInMyRoom;
     if (!session.live() || !table) return;
-    const rides = ridesIn(session);
+    const rides = ridesIn(session), feathers = feathersIn(session);
     const motion = new Map([...(session.npcMotion && npcMotionTable(session)?.iter() || [])].map(m => [m.key, m]));
     const moves = new Map([...(session.npcMoves && npcMovesTable(session)?.iter() || [])].map(m => [m.key, m]));
     const rows = [...table.iter()].map(row => {
@@ -1399,7 +1480,7 @@ function emitNpcs(session: Session) {
         walks: !!m, px: m?.x ?? 0, pz: m?.z ?? 0, y: m?.y ?? 0, fx: m?.fx ?? 0, fz: m?.fz ?? 0,
         faction: m?.faction ?? '', foe: m?.foe ?? '',
         vy: how?.vy ?? 0, crouch: how?.crouch ?? false, grip: how?.grip ?? 0,
-        ...rides('npc:' + row.key),
+        ...rides('npc:' + row.key), feathered: feathers('npc:' + row.key),
       };
     });
     // The room's creature walks like them, by its own key; its cell and health
@@ -1655,7 +1736,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       active.delete(key);
       const session = sessions.get(key);
       sessions.delete(key);
-      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); unsubscribeAttacks(session); unsubscribeTimings(session); unsubscribeSprint(session); unsubscribeSprintSkills(session); unsubscribeMomentum(session); unsubscribeWallrun(session); unsubscribeWalljump(session); unsubscribeWallride(session); unsubscribeFeather(session); unsubscribeLoading(session); unsubscribeRidables(session); unsubscribeLand(session); unsubscribeDistantWorks(session); unsubscribeTowns(session); unsubscribeTrade(session); session?.subscription?.unsubscribe(); }
+      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); unsubscribeAttacks(session); unsubscribeTimings(session); unsubscribeSprint(session); unsubscribeSprintSkills(session); unsubscribeMomentum(session); unsubscribeWallrun(session); unsubscribeWalljump(session); unsubscribeWallride(session); unsubscribeFeather(session); unsubscribeFeathers(session); unsubscribeLoading(session); unsubscribeRidables(session); unsubscribeLand(session); unsubscribeDistantWorks(session); unsubscribeTowns(session); unsubscribeTrade(session); session?.subscription?.unsubscribe(); }
       finally { socket?.disconnect(); }
     }
     active.set(key, stop);
@@ -1789,6 +1870,8 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       unsubscribeWalljump(session);
       unsubscribeWallride(session);
       unsubscribeFeather(session);
+      unsubscribeFeathers(session);
+      unsubscribeFall(session);
       unsubscribeLoading(session);
       unsubscribeRidables(session);
       unsubscribeLand(session); unsubscribeDistantWorks(session);
@@ -1819,6 +1902,8 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       subscribeWalljump(session, current);
       subscribeWallride(session, current);
       subscribeFeather(session, current);
+      subscribeFeathers(session, current);
+      subscribeFall(session, current);
       subscribeLoading(session, current);
       subscribeRidables(session, current);
       subscribeLand(session, current);
