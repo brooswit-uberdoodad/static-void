@@ -9,7 +9,7 @@
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-owners.test.cjs
 'use strict'
 const assert = require('node:assert/strict')
-const {open, out} = require('./fixtures/homes.cjs')({change: p => Object.assign(p.towns.start, {built: 6, gold: 900, wood: 900, food: 400})}), {mayUse, vacant} = require(out + '/check/residence.js')
+const {open, out} = require('./fixtures/homes.cjs')({change: p => { p.towns.workers = 10; Object.assign(p.towns.start, {built: 6, gold: 900, wood: 900, food: 400}) }}), {mayUse, vacant} = require(out + '/check/residence.js')
 
 // ---- rule ----
 const [player, npc, other] = ['player:aa', 'npc:alpha/town:ember#1', 'npc:alpha/town:ember#2']
