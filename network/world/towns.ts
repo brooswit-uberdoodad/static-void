@@ -215,7 +215,7 @@ export interface TownsDef {
   streets?: StreetRules;
   /** The seeds whose land is left as it is, under the towns too. There a town is no square with a wall round it: its hall stands wherever
    * it needs the least footing, and every building of `order` comes along the roads from its door, just as they do round an outpost.
-   * Rooms on any other seed are as they were. Takes grades and outposts that grow, and seeds from NATURAL up. */
+   * Only rooms begun on one of them have it: one in use keeps the ground it has, also on the same number. Takes grades and outposts that grow. */
   natural?: {seeds: number[]};
   load: number;          // what a worker carries
   bite: number;          // what one stroke brings

@@ -3012,7 +3012,7 @@ grades: {footing: 700, stair: 703, deep: 3, steps: 4}
 A town within its walls is on ground levelled for it. `natural` names seeds on which nothing is:
 
 ```js
-natural: {seeds: [2147483725]} // 2^31 + 77
+natural: {seeds: [77]}
 ```
 
 - **No square, no walls, no plan.** The hall is a building out there like any other. It stands as near the middle of what would be the
@@ -3021,10 +3021,12 @@ natural: {seeds: [2147483725]} // 2^31 + 77
   Its `start` stands on the first day, roads too, and what doesn't fit anywhere is passed over.
 - **It leaves a way on.** Neither a building nor the way to it may shut the last road in, as long as there is anywhere for one to go (`leads`, `streets.ts`).
 - **Its wall** is still to come: such a town is open on all sides, so no game should list a seed yet.
-- **Only new rooms.** A saved room keeps the number of its seed, so natural seeds have numbers of their own, from 2^31 up (`NATURAL`, `pack.ts`).
-  The pack is refused if one is lower or in `formerSeeds`, or if any other seed is as high. Whatever the list says later, a room on a lower number
-  stays on levelled ground with all it has, and one on a natural number stays natural. To bring natural land to a running game add new seeds
-  before the old ones and leave the old ones in the list. A new host gets the new land, a room in use doesn't.
+- **Only new rooms, and only where the pack says so.** Any seed may be in `natural`, high or low, old or new, and no number means it by itself.
+  What it says goes for a room when somebody hosts it anew or switches it to that seed. The room then has a row of its own (`room_natural`),
+  written with its seed and never after. So a room in use has the ground it had whatever the list says later: levelled without that row, also
+  if its very seed is listed now, and natural with it, also if its seed is listed no more. Leave `grades` and `outposts` in for those.
+- **Rooms from before `room_seed`** find theirs by the old list, so the pack has to give `formerSeeds` along with `natural`. Only one with a
+  landscape profile on all its seeds needs none, as every such room is older than profiles.
 
 `grades.ts` has the rules, pure. `grades.test.cjs` tries them on made-up land,
 `streets.test.cjs` does so with roads, paths and fences. `uneven.test.cjs` grows outposts and halls on hilly worlds, held to one set of rules
