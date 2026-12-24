@@ -3,7 +3,7 @@
 // raid, keep their distance and shell the rival's buildings, and whatever of
 // the rival's is in the way, its wall too; never their own. The rival's workers
 // put back what they broke, a block at a time and at its price. An arrow breaks
-// nothing.
+// nothing, and a usable item that says so breaks as a stone does.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-siege.test.cjs
 'use strict'
 const assert = require('node:assert/strict')
@@ -22,6 +22,8 @@ const {towns: def} = require('./fixtures/towns.cjs')(out, pack => {
   // One town of workers and siege, and one of workers alone: what falls in the second is the first's doing.
   t.towns[0].units = [t.towns[0].units[0], {creature: 'ember-slinger', role: 'soldier', at: 'barracks', cost: {gold: 200, wood: 60}, seconds: 8, equipment: 'sling', health: 4, pace: 0.8, rest: 1}]
   t.towns[1].units = [t.towns[1].units[0]]
+  // The same from a quick slot (usables.ts breach).
+  pack.usables = [{id: 'petard', kind: 'device', charges: 2, every: 60, cast: 0.2, recover: 0.2, form: {kind: 'lob', who: 'foes', speed: 14, range: 18, gravity: 10}, does: [{do: 'breach', n: BLOWS, radius: BURST}]}]
 }, source => source.replace("  bow: {hand:'two', equipment:'bow'},", "  bow: {hand:'two', equipment:'bow'},\n  sling: {hand:'two', equipment:'sling'},")
   .replace("  if (player.equipment === 'bow')", "  if (player.equipment === 'sling') return {speed:14, range:18, gravity:10, damage:2, kind:'stone', cooldownMicros:2_000_000n, burst:{radius:1.8, damage:1}};\n  if (player.equipment === 'bow')")
   + `\nexport const breaks = {stone:{blows:${BLOWS}, burst:${BURST}}};`)
@@ -136,6 +138,14 @@ const arm = item => { for (const i of [...db.item.iter()]) if (i.owner === a.sen
   assert.equal(lost.bow, 0, 'an arrow breaks nothing'); assert.ok(lost.sling >= 1, "a player's stone breaks a wall, anybody's")
   assert.ok((npc(by)?.health ?? 0) < health, 'and the same stone hurts whoever stands by, as its burst says')
   console.log("a player's stone broke or cracked", lost.sling, 'blocks, an arrow none')
+  { // What breaks walls from a quick slot does it as a stone does, whoever throws it, and hurts nobody it doesn't say it hurts.
+    const {id} = db.item.insert({id: 0n, roomId: 'alpha', def: 'petard', owner: a.sender.toHexString(), slot: 'quick:0', scope: 'alpha', x: 0, z: 0})
+    api.setDrawn(a, {drawn: false}); run(1); const was = standing(farm), had = npc(by).health, d = lob(wall.x - at.x, wall.y - 1, wall.z - at.z, 14, 10)
+    api.useIntent(a, {sequence: db.player.identity.find(a.sender).actionSeq + 1, slot: 0, item: id, ax: Math.round(d.x * 1000), ay: Math.round(d.y * 1000), az: Math.round(d.z * 1000)}); assert.equal(api.myUse(a)[0].answer, ''); run(4)
+    const now = standing(farm), took = now.flatMap((n, i) => n < was[i] ? [[was[i], n]] : [])
+    assert.ok(took.length >= 1 && took.every(([p, q]) => q === Math.max(0, p - BLOWS)), 'and a petard breaks one: ' + took); assert.equal(npc(by).health, had)
+    api.dropItem(a, {itemId: id}); api.setDrawn(a, {drawn: true}); console.log('a petard broke or cracked', took.length, 'blocks')
+  }
   // A town angry with them minds its walls alone (towns.ts forgive).
   for (const f of folk('ember')) db.npcBody.key.update({...body(f), x: at.x + 300, z: at.z + 300}); bodies = new Map()
   const key = 'alpha/ember/player:' + a.sender.toHexString(), quarrel = {key, roomId: 'alpha', faction: 'ember', who: 'player:' + a.sender.toHexString()}

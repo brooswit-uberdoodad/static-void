@@ -998,7 +998,8 @@ time; an artifact is worn and acts by itself on an event. Both are data: the gam
 lists them in `usables` (`usables.ts` has the words and refuses one it can't do, `missing(entry)`
 says which those are). An entry is one form, how it reaches somebody (`self`, `bolt`, `lob`, `lance`,
 `nova`, `trap`), and a list of parts, what it then does (`harm`, `mend`, `push`, `burst`, `has`,
-`cleanse`, `strip`, `revive`, `other`), one interpreter for all of them (`effects.ts`):
+`cleanse`, `strip`, `revive`, `other`, `veil`, `zone`, `halo`, `reveal`, `breach`, `when`), one interpreter
+for all of them (`effects.ts`):
 
 ```json
 {"id": "healing_draught", "kind": "potion", "charges": 4, "every": 10, "cast": 0.8, "recover": 0.3,
@@ -1032,6 +1033,18 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   `hitCharacter`, so guards, allegiance and deaths are those of any other hit. Conditions (`condition`,
   the list in `effects.ts`) are one of a name on a body, the longest and strongest of two, saved.
   Traps (`trap`) belong to who laid them, are set off by a foe, and are at most 6 of one layer and 48 in a room.
+  One that `keeps` stays when it is stepped on and gives whoever comes only conditions, anew once less than half of one is left.
+* **What lies there.** A `zone` does its `then` to everybody in it every so often, a `halo` takes harm meant for
+  friends, a `reveal` shows its user's side who is near. They are the rows a caster's shots leave (`left`, `ward`,
+  `omen`), so they are drawn, ended and cleared like those, and a second of one look from the same hands ends the
+  first. A `veil` hides its wearer from foes until it strikes. A `breach` does to a town's blocks what a siege
+  shot does, by the same rules, and nothing else touches them.
+* **`slowed`** walks at half speed with no sprint, players and NPCs alike (`stride`, the least of that and
+  loading), and a player's own client foresees it (`StaticVoidRoomSession.LadenPart`).
+* **`when` and `if`** ask something of somebody first: `hurt`, `airborne`, `alone`, a condition's name, `{"healthAtMost": 1}`
+  and so on (`Test` in `usables.ts`). `ends` uses the condition up. An artifact whose `if` isn't so stays ready.
+* **`while`** in place of `on` gives an artifact's wearer good conditions for exactly as long as it is worn, with both
+  hands full too. They have no row and no end, so nothing strips them and no client is told of them.
 * **To clients**: `my_charges` (max, seconds and the saved time), `my_use` (the answer to the last
   request, "" when it was taken), `uses_in_my_room` (who uses which kind, with which motion, its cast and
   recovery, `broken` when it was; an artifact that went off has a row of its own with the phase `trigger`),
@@ -1043,7 +1056,7 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   `TrapsChanged` are those five views. The quick bar, `StaticVoidTraps`, `StaticVoidUseSounds` and the characters listen by themselves; a game only sends.
 
 `node usables.test.cjs` plays it with two players and an NPC: every refusal, the swap during a cast,
-leaving and coming back, dropping and picking up, a republish, traps, and getting up once.
+leaving and coming back, dropping and picking up, a republish, traps, zones, halos, veils, what is worn, and getting up once.
 `node towns-cooldowns.test.cjs` takes a half used potion and an artifact at rest through a town: sold to the fence,
 bought back by somebody else, over a republish, fallen with an NPC and fetched by the custodian. Only time fills them.
 `NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/test-usables-bridge.mjs OVERLAY` drives the emitted adapter.
