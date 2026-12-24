@@ -1049,9 +1049,9 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   part round it is for, all the way out to the form (`within` in `effects.ts`), and that is what the rule on friends
   goes by too. A potion's or an artifact's own area is for foes, and so is what an artifact does round the `other` one,
   unless it says. A halo is always for friends.
-* **A free off hand** (`hands` in `items.ts`, `offhandFree`), as the character stands: a two-handed
-  weapon that is put away leaves it free, the same one drawn doesn't, nor does anything in the off
-  hand of a drawn kit. Artifacts don't need one. A refusal costs nothing.
+* **A free off hand** (`hands` in `items.ts`, `offhandFree`), as the character stands: only the selected
+  kit matters. A two-handed weapon or anything in its offhand takes it;
+  inactive kits do not occupy the hands. Artifacts don't need one. A refusal costs nothing.
 * **One very item.** `useIntent` names the item (`item`) as well as the slot. Another one there,
   of the same kind too, is answered `changed`. One that is moved, swapped or dropped before
   the cast is over breaks the use: no charge of either is spent, and the other is neither used nor shown.

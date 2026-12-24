@@ -142,8 +142,8 @@ for (const [i,r] of [...db.ridable.iter()].entries()) db.ridable.key.update({...
 // 1. Load, stay loaded, let go.
 {
   assert.deepEqual([row(A),A.sees()],[undefined,undefined],'empty hands')
-  const bolt=A.hold('crossbow'); assert.equal(row(A),undefined,'in the kit, not in hand')
-  api.setDrawn(A.p,{drawn:true})
+  api.setKit(A.p,{kit:1}); const bolt=A.hold('crossbow'); assert.equal(row(A),undefined,'in inactive kit 0, not in hand')
+  api.setKit(A.p,{kit:0})
   const told=(loading,loaded)=>({weapon:'crossbow',part:PART,takes:LOAD,cools:COOL,loading,loaded})
   assert.deepEqual(A.sees(),told(false,false),'drawn, it has to be loaded'); assert.equal(B.sees(),undefined,'nobody else is told')
   clock+=5_000_000n; stamp(); const pressed=clock
