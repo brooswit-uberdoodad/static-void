@@ -49,7 +49,7 @@ import {aimed, gets, shut, type Thing} from './aim';
 import {EYE as AIMS, type Target, type Vec} from './arrow';
 import {reachCells} from './items';
 import {answer, circuit, onward, type Call, type Holder} from './guards';
-import type {Lying} from './errands';
+import {STOCKED, type Lying} from './errands';
 import {keepers} from './keepers';
 import {BY, CLOSE, THREAT, beside, wardOf, type Ward} from './escorts';
 import {ROLES, escorts, fights, holds, inArms, marches, offeredAt, patrols, placesAt, smithed, nearest as closest, openings, posting, raises, shy, trades, type Job} from './jobs';
@@ -73,6 +73,7 @@ import {BODY, INPUT_SCALE, RADIUS, SPRINT, STEP, TICK_MICROS, cellOf, clinging, 
 import {MOUNT_REACH} from './ridables';
 import {floorOf, spareOf, type Count, type Offer, type Shelf} from './goods';
 import {fenceOf, piecesOf, shelfOf, stockOf} from './holdings';
+import {DEAL, type Stand} from './stalls';
 import type {Context, Actor, Gone, Scene, Sight} from './index';
 
 /** What a view may ask of the town tables. */
@@ -622,6 +623,31 @@ export function townsfolk(h: Hooks) {
       spare.set(key, left - 1);
       return left > 0;
     })];
+  }
+  /** What there is to deal in with one of a town's people (stalls.ts), if they keep a shop or are a fence. A shop is that of the
+   * building they have their place in, and the hall's has resources too. All as it is now: nothing is changed or put by here. */
+  function counter(ctx: Context, key: string): {town: string, stand: Stand} | undefined {
+    const f = towns?.folk ? ctx.db.folk.key.find(key) : undefined, town = f && ctx.db.town.key.find(f.town), unit = town && unitOf(town, f.unit), trade = unit && trades(unit.role);
+    if (!town || trade !== 'shop' && trade !== 'fence') return undefined;
+    const place = ctx.db.station.key.find(key), at = place && ctx.db.townWork.key.find(place.work)?.name || unit!.at;
+    const has = ownedBy(ctx, town), kept = notForSale(ctx, town), shelves: Stand['shelves'] = {};
+    for (const r of ctx.db.townNeed.iter()) if (r.town === town.key && r.resource !== 'gold' && dealsIn(r.resource as Resource)) {
+      const what = r.resource as Resource;
+      shelves[what] = {have: has.town[what] + has.war[what], need: r.need, spare: Math.max(0, has.town[what] - kept[what])};
+    }
+    const goods = trade === 'fence' ? piecesOf(ctx, fenceOf(town.key)) : place ? piecesOf(ctx, stockOf(town.key)).filter(i => i.slot === place.work) : [];
+    return {town: town.key, stand: {trade, raw: trade === 'fence' || at === towns!.order[0], shelves, gold: Math.max(0, has.town.gold - kept.gold),
+      sells: trade === 'shop' ? [...new Set(defOf(town).units.filter(u => u.kit && offeredAt({at: u.at, also: alsoAt(u.creature)}).includes(at)).flatMap(u => u.kit!.flatMap(set => Object.values(set))))] : [],
+      goods, full: goods.length >= STOCKED,
+      spare: def => place ? surplus(ctx, town.key, def, place.work) : 0}};
+  }
+  /** Where whoever is dealing with one of them stands, while that is near enough to go on with it. */
+  function customerOf({t, c}: Me): {x: number, z: number} | undefined {
+    for (const row of t.ctx.db.dealing.iter()) if (npcKey(row.trader) === c.key && row.roomId === t.roomId) {
+      const who = h.characterOf(t.ctx, row.key), at = who?.health ? spot(who) : undefined;
+      if (at && Math.hypot(at.x - c.body!.x, at.z - c.body!.z) <= DEAL.stay) return at;
+    }
+    return undefined;
   }
   /** What one of its people carries. */
   function loadOf(ctx: Context, f: Folk): Stock {
@@ -2449,6 +2475,11 @@ export function townsfolk(h: Hooks) {
     }
     if ((towns!.folk?.shelters && unit.role === 'folk' || shy(unit.role)) && !c.body.vy && !c.body.grip && shelter(me)) return;
     if ((towns!.folk?.flees && (unit.role === 'worker' || unit.role === 'folk') || shy(unit.role)) && !c.body.vy && !c.body.grip && flee(me)) return;
+    // With a customer: they stand and look at them, unless they are in somebody's way. Afterwards they go on where they were off to.
+    if (trades(unit.role) && !c.body.vy && !c.body.grip && f.job !== ASIDE) {
+      const to = customerOf(me);
+      if (to) { const d = Math.hypot(to.x - c.body.x, to.z - c.body.z) || 1; save({fx: (to.x - c.body.x) / d, fz: (to.z - c.body.z) / d, legAt: now}); return; }
+    }
     const walked = going(me);
     if (walked) { walkOn(me); if (going(me) || !fit()) return; }
     if (f.job === ASIDE) {
@@ -3820,5 +3851,5 @@ export function townsfolk(h: Hooks) {
     if (r === 'none') giveUp(m, w.key); else if (r === 'later') m.save();
   }
 
-  return {deal, surplus, fitting, turn, clear, work, near, fell, struck, smash, breach, standings, stores, wholeOf, arrival, byGates};
+  return {deal, counter, surplus, fitting, turn, clear, work, near, fell, struck, smash, breach, standings, stores, wholeOf, arrival, byGates};
 }

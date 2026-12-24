@@ -83,6 +83,9 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-traders.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/aim.test.cjs "$out/aim-cases.txt"
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/gather.test.cjs "$out/gather-cases.txt"
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/market.test.cjs
+# Trading with a town: what is on offer and what comes of it, then in real towns, resources and gear, and nothing changed by what is refused.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/stalls.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/trading.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/arrow.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/shooting.test.cjs
 # Loading: a press loads, it stays loaded, the next one shoots; slower and no sprint meanwhile, what stops it, bows as they were.
