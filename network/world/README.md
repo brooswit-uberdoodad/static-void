@@ -3042,8 +3042,9 @@ A pack turns this on with `folk`. Without it towns feed and train their people a
 }
 ```
 
-- `homes` is how many have a bed there. While there are more beds than people, each home
-  raises one at a time for the price of the unit with the role `folk`, which is food.
+- `homes` is how many have a bed there, where its rooms have no beds to walk up to (below).
+  While there are more beds than people, each home raises one at a time for the price of the
+  unit with the role `folk`, which is food.
 - `grows` is a field: `each` food at a time, ripe again `again` seconds after it was
   picked bare. A worker goes to the `room` it names (the middle if none), picks it a
   `bite` at a time and carries it home. Something to eat comes before other work while
@@ -3093,12 +3094,12 @@ A pack turns this on with `folk`. Without it towns feed and train their people a
 Nobody comes for free: every resident is paid for in food and every job at its price. A town looks
 after its own way back. It keeps by what the next resident eats and the next worker is paid, and
 builds with neither. With nobody left who works or could, the hall, even in ruins, raises one more
-for that food, and what was put by for war may help pay. A town that has lost everybody and
+for that food, and what was put by for war may help pay. In a game with [beds](#beds) it needs a free one for them as well. A town that has lost everybody and
 that too is gone.
 
 `"relief": true` in `folk` is an emergency for a pack that would rather have such a town back. The hall
 then raises one more for whatever there is to eat, even nothing, and a town with fewer than half its
-`hands` takes a worker for whatever gold it has. It is off by default.
+`hands` takes a worker for whatever gold it has. In a game with beds only the second holds. It is off by default.
 
 The tables are private: `town_stock` (what a town owns besides gold and wood; no row yet means what
 the pack starts it with), `growth` (what is left in a field), `burden` (food in somebody's hands)
@@ -3114,7 +3115,7 @@ wooden-clubbed militia. Then each loses a worker, its farms with all its food, a
 its own way back. Last, everybody goes and all it had: it stays gone, and with `relief` it comes back. `towns-homes.test.cjs` holds a job to one
 payment and a field to what has grown, and sees that only soldiers raid.
 `towns-beds.test.cjs` sees that the bed a person has (`home`) goes with them, and that beds and what is
-in each building (`work_stock`) go with their town, by the town each row names. Nothing writes either of those two tables yet.
+in each building (`work_stock`) go with their town, by the town each row names. Nothing writes `work_stock` yet.
 `towns-meals.test.cjs` empties a town with bare fields: it raises as many as it had laid by food for.
 `towns-beset.test.cjs` puts raiders at the doors of an empty one: it spends nothing and nobody comes
 out until they are gone, and then it is worked again, also with not a coin left.
@@ -3128,6 +3129,44 @@ homes and jobs on in saved towns.
 off to a real job within seconds of it coming free. With a foe near they run to a guard, after him when he moves, to
 another when he falls, and away from it when there is nobody. `manners.ts` has that way out by itself, `refuge`,
 for anybody else who can't face a foe.
+
+#### Beds
+
+A room's tile says where its beds are as it says where people work (next section), with the kind `bed`: `x` and `z`
+are the free cell beside it, where somebody gets in, and not the bed itself.
+
+```json
+{"name": "bedroom", "room": "bedroom", "rows": ["......", ".b..b.", ".b..b.", "......", "......", "......"],
+ "stations": [{"kind": "bed", "x": 2, "z": 4}, {"kind": "bed", "x": 3, "z": 4}]}
+```
+
+- **How many live there.** A building laid out with such places has that many beds, and its `homes` is not read. On land
+  left as it is, one without any has none in such a game, whatever its `homes` say, so its hall needs some in its rooms. `homes` still
+  counts there for what stands as it was laid out before the game had beds: by a drawing kept for it (`legacyStructures`), or
+  until its turn to get its places comes. It counts too on levelled land for one without any, and in a game with no beds. `homes` 0 is for a building that
+  shares such rooms and is nobody's home. A building whose rooms may have beds has to say one or the other. No number is the engine's.
+- **One each.** The private table `home` has the building and the number of the bed for each person. It is theirs in every
+  job they go to. Somebody new, or whose bed is gone, gets a free one in the building nearest to them, and whoever has been
+  in the town longest chooses first.
+- **A bed counts** while its building is in use, or is the hall, its floor stands, and, with any block of the building gone,
+  there is still a way to it from the door. Whoever loses theirs lives on, takes a free one, or waits, and has
+  theirs back once it is mended.
+- **Nobody is raised without one.** It takes a bed that is free and food for one, and whoever is on the way counts as in theirs. That
+  goes for a town with nobody left to work too, and `relief` doesn't change it: with all its beds taken by others it waits until one is free.
+  One that has lost everybody, and its hall down to the last bed, is gone.
+  If the bed is gone by the time they would come, they wait, paid for once, and come when there is one again.
+- **A new town** in a game with beds in any room starts with no more people than its hall has beds, however many `start.workers` and
+  `folk.start` ask for: workers first, since they build the houses, and each costs the food anybody raised costs. The rest are
+  raised as beds come. Put a building with beds early in the towns' `order`, because until it stands the town works with
+  those few. A game with no beds has all of them there on the first day, as ever.
+- **Saved towns** keep everybody. Buildings that stand get the places as they get those for work, one building a turn, and no
+  block changes. A room that has no free cell for one goes without, so an old building may have fewer than a new one. With
+  more people than beds, nobody leaves, and nobody new comes until there is room.
+
+`towns-housed.test.cjs` looks at every bed on every tick: through every job up to guard, with a house razed and mended and a
+floor gone from under one, in a town saved with more people than there are beds now, and in new ones, on built and on natural
+land, whose game asks for three times as many as there are beds. It takes a town's workers away while others have all its
+beds, and a bed while somebody is raised for it. A farm there that declares six homes and has no bed raises nobody.
 
 #### Places to work at, and one job at several buildings
 

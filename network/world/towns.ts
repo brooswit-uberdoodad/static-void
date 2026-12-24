@@ -66,7 +66,7 @@ export interface TownBuilding {
   structure: string;     // the generated structure it is
   label?: string;        // what players read
   food?: number;         // how many people it feeds, in a town without townsfolk (TownsDef folk)
-  homes?: number;        // in one with them: how many people have a bed here. It raises townsfolk while there are more beds than people
+  homes?: number;        // in one with them: how many people have a bed here, where its rooms have no places at any (`bed`), and those count; on land left as it is, once any building has them, only for what was laid out before (townsfolk.ts bedsMade). It raises townsfolk while there are more beds than people
   /** What is picked here for food: so much of it, and seconds until it has grown again once the last is gone. It
    * is picked in the ground-floor room with this in its name, or else just inside the door. */
   grows?: {each: number, again: number, room?: string};
@@ -197,7 +197,7 @@ export interface TownsDef {
      * at both ends, with a door in its front. gates: how many roads go out through it, each over another side, 1..4. deep: how many blocks of footing
      * there may be under one cell of it, 1..16. Without this a town there has none, and one saved without never gets one. */
     land?: {runs: string[], gates: number, deep: number}};
-  start: Price & {built: number, workers: number}; // works standing on the first day, and who is there
+  start: Price & {built: number, workers: number}; // works standing on the first day, and who is there: of those no more than have a bed, in a game with beds in its rooms
   /** Homes raise townsfolk for food, and the nearest of them take the jobs its buildings offer (jobs.ts): nobody
    * is trained out of nothing, and nobody comes for free (unless it asks for `relief`). Each town has one unit of the role 'folk' then.
    * Without this a building trains whoever the town has food for, as ever. */
@@ -297,6 +297,9 @@ export function studied<U extends Pick<TownUnit, 'creature' | 'health' | 'pace' 
   const exact = (n: number) => Math.round(n * 1000) / 1000;
   return {...u, health: (u.health ?? 1) + sum('health'), pace: exact((u.pace ?? 1) + sum('pace')), rest: exact((u.rest ?? 0) - sum('rest'))};
 }
+
+/** Whether the rooms a building is laid out with have beds somebody can walk up to (townsfolk.ts house). */
+export const hasBeds = (def: TownsDef, b: {structure: string}) => furnished(def.tilesets[def.structures[b.structure].tileset], def.structures[b.structure]).some(r => r.kinds.includes('bed'));
 
 /** Check the world pack's towns once, as the module loads. flat: a flat catalog object that blocks the way; narrow: one of a single cell. */
 export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeOf: ShapeOf, flat: (id: number) => boolean,
@@ -410,6 +413,8 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
     if (!whole(b.food ?? 0, 0, 100)) fail(name + ' food must be 0..100');
     if (folk ? b.food : b.homes || b.grows) fail(name + (folk ? ' has food, and with folk it has homes, or grows it' : ' has homes or grows food, which takes folk'));
     if (!whole(b.homes ?? 0, 0, 100)) fail(name + ' homes must be 0..100');
+    if (folk && b.homes === undefined && hasBeds(def, b))
+      fail(name + ' has beds in its rooms, so it needs homes: how many it has where it was laid out without any, or 0 for nobody to live there');
     if (b.grows && (!whole(b.grows.each, 1, 100000) || !(b.grows.again >= 1 && b.grows.again <= 86400) || (b.grows.room !== undefined &&
         !def.structures[b.structure].levels[0].rooms?.some(r => r.includes(b.grows!.room!)))))
       fail(name + ' grows needs each, again of 1..86400 seconds, and a room of its ground floor if it names one');
@@ -560,6 +565,9 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
   price(def.start, 'start');
   if (!whole(def.start.built, 1, 1000) || !whole(def.start.workers, folk ? 0 : 1, 30)) fail('start needs built and workers');
   if (folk && !folk.start && !def.start.workers) fail('start and folk leave nobody there on the first day');
+  // Where there are beds to walk up to, whoever is there on the first day has eaten too (townsfolk.ts settlers).
+  if (folk && Object.values(buildings).some(b => hasBeds(def, b)) && def.towns.some(t => (def.start.food ?? 0) < (t.units?.find(u => u.role === 'folk')?.cost?.food ?? 0)))
+    fail('start needs food for one of its folk, in a game with beds in its rooms');
   if (!def.wood?.trees?.length || !def.wood.trees.every(flat)) fail('wood.trees must be flat solid objects');
   if (shapeOf(def.wood.stump)?.shape !== 'block' || shapeOf(def.wood.stump)!.height !== 1) fail('wood.stump must be a block one cube high');
   if (!whole(def.wood.each, 1, 100000) || !whole(def.wood.radius, 6, 40)) fail('wood needs each and a radius of 6..40');
