@@ -181,7 +181,9 @@ function hallOn(height: (x: number, z: number) => number, town: number, at: Cell
     for (let y = def.grades ? footOf(lowest(height, c.x, c.z), c.y, spanOf(c).lo) : Math.max(base - out.deep, Math.floor(height(c.x, c.z) + STEP)); y < c.y; y++) under.push({id: footing, x: c.x, y, z: c.z, turns: 0});
   }
   under.sort((a, b) => a.y - b.y);
-  return {cubes: [...under, ...pave(height, town, [...stairs].reverse()), ...cubes], spots: made.spots.map(put), stations: made.stations.map(put)};
+  return {cubes: [...under, ...pave(height, town, [...stairs].reverse()), ...cubes], stations: made.stations.map(put),
+    // The watch on the wall starts from where its way up ends, whatever rooms it has (townsfolk.ts postsOf).
+    spots: [...made.spots, ...name === RING ? made.tops! : []].map(put)};
 }
 const layoutOf = (seed: number, {x, z}: Cell) => mix(seed, x, z, 0x6f70) >>> 0;
 /** A piece of road or path as any other building, in the world, from the ground up: what of it no other lies on already, then what is along its edges. */

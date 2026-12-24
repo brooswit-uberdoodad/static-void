@@ -14,6 +14,8 @@ const homes = require('./fixtures/homes.cjs'), only = process.argv[2], notes = [
 const given = {gather: true, coast: true, outposts: true, grows: true, grades: true, fences: true, hall: 2, natural: true, change: p => {
   p.towns.raid = {size: 2, first: 36000, for: 200}
   for (const d of p.towns.deposits) if (d.resource === 'stone') d.each = 5000 // the footings of a whole town take more of it
+  p.towns.buildings.house.homes = 14; p.towns.workers = 14 // hands enough for that many blocks, and somebody left to fight
+  for (const t of p.towns.towns) t.units.push({creature: t.name + '-archer', role: 'soldier', at: 'barracks', cost: {gold: 60, metal: 10}, seconds: 10, equipment: 'bow', health: 3, share: 2, rest: 0.6})
 }}
 const stage = homes({...given, walls: true}), {towns, open, out, NATURAL, COAST} = stage
 const load = name => require(out + '/check/' + name + '.js')
@@ -23,13 +25,11 @@ const key = o => o.x + ',' + o.z, isRing = o => o.name === c.RING
 const inFrom = ({x, z, size: n}, p) => Math.min(p.x - x, p.z - z, x + n - 1 - p.x, z + n - 1 - p.z)
 
 function land() {
-  if (!process.env.QUICK) {
   const bad = (more, why) => assert.throws(() => require(homes({...given, walls: true, ...more}).out + '/check/survey.js'), why), change = f => ({change: p => { given.change(p); f(p.towns.ring.land, p.towns) }})
   bad(change(l => { l.runs = [] }), /the ring's land/); bad(change(l => { l.runs = ['nothing'] }), /the ring's land/); bad(change(l => { l.gates = 0 }), /the ring's land/); bad(change(l => { l.gates = 5 }), /the ring's land/); bad(change(l => { l.deep = 0 }), /the ring's land/)
   // A world of another seed is what it was.
   const plain = {...given, natural: false}, a = require(homes(plain).out + '/check/survey.js'), b = require(homes({...plain, change: p => { given.change(p); p.towns.ring.land = undefined }}).out + '/check/survey.js')
   for (const seed of [7, COAST[0]]) assert.deepEqual(a.townsOf(seed).map(t => t.plan.works), b.townsOf(seed).map(t => t.plan.works))
-  }
   const {solid, stands, lows, ground, slowly} = require('./fixtures/roots.cjs')(stage)
   for (const seed of NATURAL) for (const raw of townsOf(seed)) {
     const hall = c.hallFor('alpha', seed, raw), h = ground(seed), bare = c.withOutposts(c.settle('alpha', seed, raw, [hall]), [hall], () => undefined, h), square = bare.natural, rows = c.wallFor('alpha', seed, bare)
@@ -74,9 +74,22 @@ function play(room) {
     for (const f of db.folk.iter()) { const m = db.npc.key.find(f.key), s = w.sites.find(s => f.town === room + '/' + s.name); if (!m?.health || !s) continue; const d = inFrom(s.natural, {x: m.x / 1, z: m.z / 1}); if (d < -3) out.add(f.key); else if (d > 6 && out.has(f.key)) home.add(f.key) }
   }
   const whole = () => w.sites.some(({name}) => rings(name).filter(k => k.finished).length >= first.get(name).length)
-  w.until('all of a wall', 14000, whole, look); notes.push('all of one by ' + seconds() + ' s'); assert.ok(home.size, 'somebody has been out and home'); notes.push(home.size + ' out and home')
+  // On one world they build all of one themselves; on the other the rest of it is there as they begin it, for what comes after.
+  const by = room === 'beta' ? look : () => { look(); for (const {name} of w.sites) for (const k of rings(name)) if (!k.finished) w.raise(k) }
+  w.until('all of a wall', 14000, whole, by); notes.push('all of one by ' + seconds() + ' s'); assert.ok(home.size, 'somebody has been out and home'); notes.push(home.size + ' out and home')
   const town = w.sites.find(({name}) => rings(name).filter(k => k.finished).length >= first.get(name).length)
   assert.deepEqual(lots(w, town.name).filter(isRing), first.get(town.name), 'as it was laid out')
+  // Up on it, over whatever ground there is, for as long as nobody is called out.
+  const body = f => db.npcBody.key.find(f.key), aloft = f => body(f).y > c.groundAt(room, w.seed, Math.floor(body(f).x + 0.5), Math.floor(body(f).z + 0.5)) + 1.5
+  const onWatch = f => f.job === 'watch' && isRing(db.townWork.key.find(f.at.split('#')[0])) && aloft(f)
+  w.until('an archer', 6000, () => w.people(town.name).some(f => f.unit.endsWith('-archer')), w.books); notes.push('an archer by ' + seconds() + ' s')
+  w.until('somebody on watch up on it', 1500, () => w.people(town.name).some(onWatch), w.books); notes.push('on watch by ' + seconds() + ' s')
+  // The other town's come in, and home again.
+  const other = w.sites.find(s => s !== town), row = name => w.town(name), raiders = () => w.people(other.name).filter(f => f.raid), had = new Set()
+  w.lose(() => db.town.key.update({...row(other.name), raidAt: w.clock}))
+  w.until('in at them', 1500, () => raiders().some(f => inFrom(town.natural, body(f)) > 8), () => { w.books(); for (const f of raiders()) had.add(f.key) }); notes.push('raiders in by ' + seconds() + ' s')
+  w.lose(() => db.town.key.update({...row(other.name), raidUntil: w.clock, raidAt: w.clock + 90_000_000_000n}))
+  w.until('home again', 1500, () => w.people(other.name).filter(f => had.has(f.key)).every(f => !f.raid && inFrom(town.natural, body(f)) < -3), w.books); notes.push('and gone by ' + seconds() + ' s')
   const next = open(room, {from: w}); assert.deepEqual(lots(next, town.name), lots(w, town.name))
   const [work] = next.works(town.name).filter(isRing); next.raze(work)
   next.until('it is put up again', 4000, () => !next.works(town.name).find(k => k.key === work.key).missing, next.books)

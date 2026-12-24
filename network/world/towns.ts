@@ -1157,6 +1157,7 @@ export interface Raised {
   cubes: Cube[];         // in the town's cells, y up from its ground, in the order they are placed
   spots: Spot[];         // its destinations (mason.ts), in the town's cells
   stations: Spot[];      // and its places to work at, by kind
+  tops?: Spot[];         // and where its ways up end, of a building
 }
 /** Whether the blocks of a game's towns need holding up (BlockDef strength). */
 export const weighty = (def: TownsDef) => Object.values(def.blocks ?? {}).some(b => b.strength !== undefined);
@@ -1194,5 +1195,5 @@ export function raise(def: TownsDef, town: number, work: Work, shapeOf: ShapeOf)
   const cubes = b.cubes.map(c => ({...put(c), id: paint[c.id] ?? c.id, turns: (c.turns + work.turns) & 3}));
   const floor = (c: Cube) => shapeOf(c.id)!.shape === 'floor' ? 0 : 1;
   cubes.sort((a, b) => a.y - b.y || floor(a) - floor(b) || along(tile, a, b));
-  return {cubes, spots: b.spots.map(put), stations: b.stations.map(put)};
+  return {cubes, spots: b.spots.map(put), stations: b.stations.map(put), tops: b.ways.map(w => put(w.to))};
 }

@@ -163,6 +163,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/streets.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/grades.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/uneven.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-uneven.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-natural.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-natural-wall.test.cjs
 # Places to work at inside, one each, and what people do who have no job: about the town, and to a guard from a foe.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-stations.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-idle.test.cjs
