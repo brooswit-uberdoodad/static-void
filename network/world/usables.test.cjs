@@ -22,6 +22,9 @@
 //      (8c, 8d) what comes later, takes, gives, pulls or throws up, an oil on a blade or a
 //      bow for its next hits, that very one's whatever is in hand once a hit lands, and what
 //      each condition does, to a player and an NPC alike;
+//      (8f) what an artifact answers: a hit of its own, a block, a throw, a drink, a landing and so
+//      on, once each and never what an artifact did; one that takes a hit or a landing whole, one
+//      that leaves somebody up for a while yet, and charges that are back sooner, for both;
 //      (8e) a fan of bolts, a ring that goes off, a line to cross and an aura that goes along,
 //      and the conditions that turn a shot, spare from harm or make a blow do more, for both;
 //   9. an NPC's AI uses what it was sent out with, and doesn't leave it behind; it walks
@@ -95,13 +98,25 @@ const boom=(then,radius=3)=>({do:'burst',radius,then}), harm1={do:'harm',n:1}, f
   ['fork_when',[harm1,{do:'when',if:{healthAtMost:20},then:[boom([harm1,boom([harm1])])]}]],['fork_both',[boom([harm1]),boom([{do:'has',is:'dulled',seconds:9}])]],['fork_plague',[{do:'has',is:'dulled',seconds:9},{do:'spread',radius:3}]]]
 fields.push(...forks.map(([id,does])=>({id,kind:'scroll',...helps,form:{...spray,once:true},does})),{id:'flood_blast',kind:'scroll',...helps,form:spray,does:[harm1,boom([harm1])]})
 list.push(...fields)
+// What artifacts answer (8f): each that has something happen shows it by a condition.
+const ring={kind:'artifact',slots:['ringLeft','ringRight']}, glad=[{do:'has',is:'forceful',seconds:2}], answers=[
+  ...['struck','hit','shotHit','thrownHit','felled','blocked','low','afflicted','gaveHealth','drank','usedScroll','landing','bashed'].map(on=>({id:'on_'+on.toLowerCase(),...ring,on,cooldown:5,does:glad})),
+  {id:'edge_ring',...ring,on:'struck',cause:'strike',cooldown:5,does:glad},{id:'dart_ring',...ring,on:'struck',cause:'shot',cooldown:5,does:glad},
+  {id:'glass_ring',...ring,on:'struck',cooldown:30,does:[{do:'absorb'},...glad]},{id:'feather_ring',...ring,on:'landing',cooldown:30,does:[{do:'absorb'}]},
+  {id:'candle_ring',...ring,on:'falling',cooldown:600,shares:'falling',does:[{do:'linger',seconds:4}]},
+  {id:'return_ring',...ring,on:'thrownHit',cooldown:1,does:[{do:'refund',what:'this',seconds:2}]},{id:'wind_ring',...ring,on:'low',cooldown:90,does:[{do:'refund',what:'quick',charges:1}]},
+  {id:'belt_ring',...ring,while:[{do:'recharge',what:'potion',by:0.2},{do:'has',is:'surefooted'}]},
+  {id:'arc_ring',...ring,on:'hit',cooldown:5,does:[{do:'burst',radius:3,who:'foes',most:1,then:[{do:'harm',n:1}]}]},
+  {id:'cup_ring',...ring,on:'drank',cooldown:5,does:[{do:'burst',radius:3,who:'others',most:1,then:[{do:'mend',n:1}]}]},
+  {id:'ember_ring',...ring,on:'usedScroll',cooldown:5,does:[{do:'has',is:'primed',seconds:20}]}]
+list.push(...answers)
 let fixture=fs.readFileSync(path.join(world,'fixtures/block-rules.ts'),'utf8')
 const edit=(from,to)=>{ assert.ok(fixture.includes(from),from); fixture=fixture.replace(from,to) }
 edit("['head', 'chest', 'hands', 'feet', 'ammo']","['head', 'chest', 'hands', 'feet', 'amulet', 'ringLeft', 'ringRight', 'ammo']")
 edit("  bow: {hand:'two', equipment:'bow'},","  bow: {hand:'two', equipment:'bow'},\n  staff: {hand:'two', equipment:'bow', magic:true},\n  dirk: {hand:'one', equipment:'dirk', dual:true, swing:{windupMicros:200_000n, activeMicros:100_000n, recoveryMicros:250_000n}},\n  glaive: {hand:'two', equipment:'bow', drawMicros:200_000n, stowMicros:600_000n},")
 edit("pierce?:number, cleave?:number}>","pierce?:number, cleave?:number, magic?:boolean, drawMicros?:bigint, stowMicros?:bigint, swing?:{windupMicros:bigint, activeMicros:bigint, recoveryMicros:bigint}}>")
 // Two of each on the ground, for two players; what is only for one part of this is laid there then (spare).
-const laterOn=['pitch_jar','hush_sigil','gloam_draught','far_eye','tangle_net','ash_end','root_band','cinder_ring',...nested.map(e=>e.id),...words.map(e=>e.id),...fields.map(e=>e.id)]
+const laterOn=['pitch_jar','hush_sigil','gloam_draught','far_eye','tangle_net','ash_end','root_band','cinder_ring',...nested.map(e=>e.id),...words.map(e=>e.id),...fields.map(e=>e.id),...answers.map(e=>e.id)]
 const lying=[...list.filter(e=>!laterOn.includes(e.id)),{id:'pike'},{id:'staff'},{id:'glaive'}].flatMap((e,i)=>[0,1].map(n=>({item:e.id,x:1,z:5+n})))
 edit("{item:'bow', x:1, z:3}]","{item:'bow', x:1, z:3}, "+JSON.stringify(lying).slice(1))
 edit('export const kitsOnly = true;','export const kitsOnly = true;\nexport const sprint = {speed:6, recoveryMicros:350_000n};')
@@ -201,7 +216,7 @@ const seen=c=>{ const u=api.usesInMyRoom(tabs.B).find(u=>u.who===c.key&&u.phase!
   return {...u,item:row.item} }
 const conditions=c=>api.conditionsInMyRoom(tabs.B).filter(r=>r.who===c.key).map(r=>r.is).sort()
 const start={x:-4,z:2}, shots=()=>[...db.projectile.iter()].filter(s=>!s.stopped)
-const clear=()=>{ for (const s of [...db.projectile.iter()]) { db.projectile.id.delete(s.id); db.flight.id.delete(s.id); db.spark.id.delete(s.id) } }
+const clear=()=>{ for (const s of [...db.projectile.iter()]) { db.projectile.id.delete(s.id); db.flight.id.delete(s.id); db.spark.id.delete(s.id); db.thrownItem.id.delete(s.id) } }
 db.entity.roomId.update({...db.entity.roomId.find('alpha'),health:0})
 B.set({x:-9,z:9}); T.set({x:9,z:-9}); E.set({x:-9,z:-9}); A.set(start)
 
@@ -753,6 +768,117 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
   api.setDrawn(tabs.A,{drawn:false}); side(A,''); side(B,''); well(); clear(); wait(S); notes.push('fans, rings, lines and auras, and what guards or helps whoever has it')
 }
 
+// 8f. What artifacts answer, by a player and an NPC alike.
+{
+  later(100n*S); clear(); for (const i of [...db.item.iter()].filter(i=>i.owner===A.owner||i.owner===B.owner)) api.dropItem(tabs[i.owner===A.owner?'A':'B'],{itemId:i.id})
+  for (const p of [tabs.A,tabs.B]) api.setDrawn(p,{drawn:false})
+  wait(S)
+  const now=()=>timer(clock), actor=c=>api.inside.characterOf(now(),c.key), scene=()=>api.inside.sceneOf(now(),'alpha')
+  const side=(c,faction)=>{ db.allegiance.key.delete(c.key); if (faction) db.allegiance.insert({key:c.key,roomId:'alpha',faction}) }
+  const at=(dx,dz=0)=>({x:start.x+dx,z:start.z+dz}), HERE=start, far=[{x:-9,z:9},{x:9,z:-9},{x:-9,z:-9},{x:9,z:9}]
+  const hit=(c,by,n=1,how={})=>api.inside.hitCharacter(now(),actor(c),n,scene().land,{who:by?.key??'',impact:0,cause:'swing',weapon:'pike',from:{x:0,z:2},...how})
+  // An NPC that goes down loses what it had, and is to have it again.
+  const its=[...db.item.iter()].filter(i=>i.owner===E.key), issued=its.map(i=>db.issued.id.find(i.id)).filter(Boolean), {equipment:held}=E.body()
+  side(A,'ember'); side(B,'tide')
+  for (const [name,c,friend] of [['a player',A,E],['an NPC',E,A]]) {
+    const had=[], settle=()=>{ later(1000n*S); clear(); for (const r of [...db.condition.iter()]) db.condition.id.delete(r.id); [A,B,E,T].forEach((o,i)=>{ if (o!==c) o.set(far[i]) }); wait(TICK_MICROS); c.set(HERE) }
+    const drop=()=>{ for (const i of had.splice(0)) { if (c===A&&db.item.id.find(i)?.owner) api.dropItem(tabs.A,{itemId:i}); db.item.id.delete(i) } }
+    const give=(def,slot)=>{ let i=spare(def); if (c===A) i=A.take(def,slot); else E.move(i,slot); had.push(i); return i }
+    // Worn, and long enough for it to be ready.
+    const wear=(def,use)=>{ drop(); settle(); const it=give(def,'ringLeft'), used=use&&give(use,'quick:3'); settle(); return [it,used] }
+    const go=(micros=S,aim=EAST)=>{ assert.equal(c.use(3,aim),'',name); wait(micros) }
+    const glowing=()=>conditions(c).includes('forceful'), does=(why,act)=>{ act(); assert.equal(glowing(),true,name+' '+why) }, not=(why,act)=>{ act(); assert.equal(glowing(),false,name+' '+why) }
+
+    // Struck by somebody, and by what; a fall is no blow, nor what only lasts, nor what an artifact did.
+    wear('on_struck'); not('isn\'t struck by a fall',()=>hit(c,null,1,{cause:'fall'})); not('nor by itself',()=>hit(c,c)); not('nor by a burn',()=>hit(c,T,1,{steady:true})); not('nor by an artifact',()=>hit(c,T,1,{quiet:true})); does('is struck',()=>hit(c,T))
+    wait(3n*S); not('is struck again too soon',()=>hit(c,T)); wait(3n*S); does('is struck again',()=>hit(c,T))
+    for (const [id,yes,no] of [['edge_ring',['swing','counter','bash','kick'],['shot','collision']],['dart_ring',['shot'],['swing','kick','collision']]]) { wear(id); for (const cause of no) not(id+' '+cause,()=>hit(c,T,1,{cause})); for (const cause of yes) { settle(); does(id+' '+cause,()=>hit(c,T,1,{cause})) } }
+    // Its own hits: of a blade, of its weapon's shot, of what it threw, and one that fells.
+    wear('on_hit'); not('hits with a shot',()=>hit(T,c,1,{cause:'shot',weapon:'bow'})); not('hits with a kick',()=>hit(T,c,1,{cause:'kick'})); not('is hit',()=>hit(c,T)); not('hits itself',()=>hit(c,c)); does('hits',()=>hit(T,c)); settle(); does('counters',()=>hit(T,c,1,{cause:'counter'}))
+    wear('on_shothit','ember_dart'); not('shoots with a blade',()=>hit(T,c)); T.set(at(4)); go(); assert.ok(T.health()<20); not('has shot a spell',()=>{}); does('has shot it',()=>hit(T,c,1,{cause:'shot',weapon:'bow'}))
+    { const [,knife]=wear('on_thrownhit','throwing_knife'); go(2n*S); not('has thrown past',()=>{}); assert.equal(c.charges(knife),2); c.set(HERE); T.set(at(4)); go(); assert.equal(T.health(),19); does('has thrown it',()=>{}) }
+    wear('on_felled'); not('has only hurt it',()=>hit(B,c)); B.set(at(4),1); does('fells',()=>hit(B,c)); assert.equal(B.health(),0)
+    // A bash or a kick that got there.
+    { wear('on_bashed'); const kick=()=>c===A?api.bashIntent(tabs.A,{sequence:A.me().actionSeq+1,ax:1000,az:0}):api.inside.perform(now(),actor(E),{act:'bash',ax:1000,az:0},scene())
+      const sword=c===E&&itemAt(E.key,'kit0.mainHand'), {equipment}=E.body(); if (sword) { db.item.id.delete(sword.id); db.npcBody.key.update({...E.body(),equipment:''}); wait(S) }
+      not('kicks at nobody',kick); wait(2n*S); c.set(HERE); T.set(at(1.5)); does('kicks',kick); if (sword) { db.item.insert(sword); db.npcBody.key.update({...E.body(),equipment}) } }
+    // Down to the last of it, by a blow or by what lasts, and once.
+    wear('on_low'); not('is low at 2',()=>hit(c,T,18)); does('is low',()=>hit(c,T)); settle(); does('is low by a burn',()=>hit(c,T,19,{steady:true})); settle(); not('is down',()=>hit(c,T,20)); c.set(HERE)
+    // Something bad on it, and nothing good.
+    { wear('on_afflicted','flame_fan'); drop(); settle(); give('on_afflicted','ringLeft'); settle(); spare('ember_dart'); const d=B.take('ember_dart','quick:3'); B.set(at(4)); c.set(HERE); assert.equal(B.use(3,WEST),''); wait(S); assert.ok(conditions(c).includes('burning')); does('is afflicted',()=>{}); api.dropItem(tabs.B,{itemId:d}); db.item.id.delete(d) }
+    wear('on_afflicted','healing_draught'); go(); not('has only drunk',()=>{})
+    // Health it gave somebody else; none to itself, nor to one who is well.
+    wear('on_gavehealth','hand_balm'); friend.set(at(1.5)); go(); not('has nothing to give',()=>{}); wait(S); c.set(HERE); friend.set(at(1.5),10); go(); assert.equal(friend.health(),13); does('gave it',()=>{})
+    // A potion or a scroll of its own that went off, once it did.
+    wear('on_drank','healing_draught'); go(200_000n); not('hasn\'t drunk yet',()=>{}); wait(S); does('has drunk',()=>{}); wear('on_drank','ember_dart'); go(); not('has read, not drunk',()=>{})
+    wear('on_usedscroll','ember_dart'); go(600_000n); does('has read',()=>{}); wear('on_usedscroll','healing_draught'); go(); not('has drunk, not read',()=>{})
+    // What that gives for the next one isn't for this one.
+    wear('ember_ring','ember_dart'); go(); assert.ok(conditions(c).includes('primed'),name+' keeps it for the next')
+
+    // A landing that hurt it, or that something took the whole of.
+    const plunge=()=>{ const row=c===A?db.motion.identity:db.npcBody.key; row.update({...c.body(),y:9,vy:-1,grip:0,x:HERE.x,z:HERE.z}); for (let i=0; i<120&&(c.body().y>.01||i<3); i++) { tick(); api.inside.perform(now(),actor(c),{act:'walk',mx:0,mz:0,bits:0},scene()) } assert.ok(c.body().y<.01); return c.health() }
+    wear('on_landing'); assert.ok(plunge()<20); does('has landed',()=>{}); wear('feather_ring'); assert.equal(plunge(),20,name+' lands on it'); c.set(HERE); assert.ok(plunge()<20,'once')
+    // One hit taken whole: no harm, and nobody is thrown; not a fall, a burn or one's own.
+    { wear('glass_ring'); hit(c,null,1,{cause:'fall'}); hit(c,c); hit(c,T,1,{steady:true}); assert.equal(c.health(),17); assert.equal(hit(c,T,9,{impact:9}),'blocked'); assert.equal(c.health(),17); assert.equal(db.hitState.key.find(c.key),undefined); does('took it',()=>{}); hit(c,T,2); assert.equal(c.health(),15,'the next one hurts') }
+
+    // Up for a while yet: nothing hurts or mends it, and then it goes down, by whoever had it down.
+    { const brink=()=>{ wear('candle_ring','healing_draught'); c.set(HERE,3); hit(c,T,9); assert.deepEqual([c.health(),conditions(c)],[1,['lingering']],name+' is up yet') }
+      brink(); assert.equal(c.use(3),''); wait(S); assert.equal(c.health(),1,'not mended'); hit(c,B,9); hit(c,c,9,{steady:true}); assert.equal(c.health(),1,'nor hurt'); wait(2n*S); assert.equal(c.health(),1)
+      wait(1_200_000n); if (c===A) assert.equal(A.health(),0,'and down'); else assert.equal(E.health(),0,'and down'); assert.deepEqual([...db.condition.iter()].filter(r=>r.key===c.key),[])
+      if (c===E) { E.set(HERE) } else A.set(HERE)
+      brink(); hit(c,T,1,{quiet:true}); hit(friend,c); assert.deepEqual(conditions(c),[],name+' lives: it hurt somebody'); c.set(HERE,c.health()); wait(5n*S); assert.equal(c.health(),1); later(100n*S); hit(c,T,9); assert.equal(c.health(),0,'and it has rested too little for another'); c.set(HERE)
+      brink(); hit(T,c,0); hit(T,c,1,{steady:true}); assert.deepEqual(conditions(c),['lingering'],'a blow that does nothing is none') }
+
+    // Charges sooner: of what it threw, of all in its quick slots, and of a kind for as long as it is worn.
+    { const [,knife]=wear('return_ring','throwing_knife'), left=()=>Number(db.usableCharge.id.find('item:'+knife)?.full??0n)-Number(clock)
+      go(2n*S); const missed=left(); settle(); T.set(at(4)); go(2n*S); assert.equal(T.health(),19); assert.equal(missed-left(),2e6,name+' has it back 2 seconds sooner') }
+    // Of the very knife that was thrown, wherever others like it are by then, and only where it was thrown from.
+    { const id='throwing_knife', put=(it,owner,slot)=>api.inside.putItem(now(),{...db.item.id.find(it),owner,slot,scope:'alpha'}), full=id=>db.usableCharge.id.find(id)?.full??0n, U=c===A?B:T
+      const thrown=(why,back,meanwhile=()=>{})=>{
+        const [ring,knife]=wear('return_ring',id), other=give(id,'pack:7'), its='item:'+other, kind=c.owner+' '+id; let theirs
+        settle(); T.set(at(5.5)); db.usableCharge.insert({id:its,full:clock+100n*S,owner:''}); go(0n); while (!shots().length) tick()
+        assert.equal(Number(db.thrownItem.count()),1); assert.deepEqual([...db.thrownItem.iter()].map(r=>[r.item,r.slot]),[[knife,'quick:3']])
+        const was=[full('item:'+knife),full(its),full(kind)], hp=T.health(); assert.ok(was.every(f=>f>clock)); theirs=meanwhile(knife,other); assert.equal(T.health(),hp,'still on its way'); wait(2n*S)
+        const what=name+', '+why, less=['item:'+knife,its,kind].map((id,i)=>Number(was[i]-full(id)))
+        if (why!=='sent back') assert.equal(T.health(),19,what)
+        assert.deepEqual(less,[back?2e6:why==='gone for good'?Number(was[0]):0,0,back?2e6:0],what); assert.equal(full('item:'+ring)>0n,back,what+': the ring rests only for something')
+        if (theirs) assert.equal(full(theirs[0]),theirs[1],what+': nor has whoever has it now'); assert.equal(Number(db.thrownItem.count()),0,'nothing is kept of it') }
+      const swap=(knife,other)=>{ if (c===A) api.moveItem(tabs.A,{itemId:other,to:'quick:3'}); else { put(knife,c.owner,'pack:7'); put(other,c.owner,'quick:3') }
+        assert.deepEqual([knife,other].map(i=>db.item.id.find(i).slot),['pack:7','quick:3']) }
+      const drops=knife=>{ if (c===A) api.dropItem(tabs.A,{itemId:knife}); else put(knife,'',''); assert.equal(db.item.id.find(knife).owner,'') }
+      thrown('two of a kind',true)
+      thrown('dropped',false,drops)
+      thrown('dropped, with the other one in its place',false,(knife,other)=>{ drops(knife); c.move(other,'quick:3') })
+      thrown('swapped with the other one',false,swap)
+      thrown('in another slot',false,knife=>c.move(knife,'quick:2'))
+      thrown('there again in time',true,(knife,other)=>{ swap(knife,other); swap(other,knife) })
+      thrown('somebody else\'s, who wears one too',false,knife=>{ const theirs=U.owner+' '+id, band=spare('return_ring'); put(band,U.owner,'ringRight'); had.push(band); db.wornSince.item.update({item:band,at:1n}); db.usableCharge.id.delete(theirs); db.usableCharge.insert({id:theirs,full:clock+50n*S,owner:U.owner}); put(knife,U.owner,'quick:3'); return [theirs,clock+50n*S] })
+      thrown('gone for good',false,knife=>{ db.item.id.delete(knife); had.splice(had.indexOf(knife),1); api.inside.use.unmade(now(),knife) })
+      thrown('sent back',false,()=>{ db.condition.insert({id:T.key+' mirrored',key:T.key,is:'mirrored',by:'',until:clock+30n*S,left:1,nextAt:0n,resting:false}) }); assert.deepEqual([c.health(),T.health()],[19,20],name+' has the knife itself back') }
+    { const [,potion]=wear('wind_ring','healing_draught'); c.set(HERE,10); go(1_200_000n); c.set(HERE,10); go(1_200_000n); assert.equal(c.charges(potion),2); hit(c,T,c.health()-1); assert.equal(c.charges(potion),3,name+' has one back') }
+    { const wait1=def=>{ const [,p]=wear(def,'healing_draught'); go(); return Number(db.usableCharge.id.find('item:'+p).full-clock) }, plain=wait1('on_hit'), sooner=wait1('belt_ring'), {every}=list.find(e=>e.id==='healing_draught')
+      assert.equal(plain-sooner,every*2e5,name+' has a potion back a fifth sooner'); const [,d]=wear('belt_ring','ember_dart'); go(); const w=Number(db.usableCharge.id.find('item:'+d).full-clock); wear('on_hit','ember_dart'); go(); assert.equal(w,Number(db.usableCharge.id.find('item:'+had[1]).full-clock),'and nothing else') }
+
+    // A shield that takes a strike: that is no hit, for either.
+    if (c===A) { side(E,'tide'); wear('on_blocked'); give('shield','kit0.offHand'); api.setKit(tabs.A,{kit:0}); api.setDrawn(tabs.A,{drawn:true}); settle(); E.set(at(1.2)); api.setGuard(tabs.A,{blocking:true,ax:1000000,az:0})
+      const strikes=()=>{ api.inside.perform(now(),actor(E),{act:'swing',press:true,ax:-1000,az:0},scene()); wait(S) }
+      strikes(); assert.equal(A.health(),20); does('blocks',()=>{}); settle(); E.set(at(1.2)); api.setGuard(tabs.A,{blocking:false,ax:0,az:0}); strikes(); assert.ok(A.health()<20); not('is only hit',()=>{})
+      const more=give('on_struck','ringRight'); settle(); A.move(had[0],'pack:7'); E.set(at(1.2)); api.setGuard(tabs.A,{blocking:true,ax:1000000,az:0}); strikes(); assert.equal(A.health(),20); not('isn\'t struck by what it blocks',()=>{}); assert.ok(more)
+      api.setDrawn(tabs.A,{drawn:false}); wait(S); side(E,'ember') }
+
+    // The nearest one only, and only one it would do something for.
+    wear('arc_ring'); T.set(at(2)); B.set(at(1)); hit(T,c); assert.deepEqual([T.health(),B.health()],[19,19],name+' has it on the nearest')
+    wear('cup_ring','healing_draught'); c.set(HERE,10); friend.set(at(2),10); T.set(at(1),10); go(); assert.deepEqual([c.health(),friend.health(),T.health()],[12,11,10],name+' shares a drink'); wait(6n*S); c.set(HERE,10); friend.set(at(2)); go(); assert.equal(friend.health(),20)
+    // What one artifact does sets off no other.
+    { wear('arc_ring'); const more=give('on_hit','ringRight'); settle(); T.set(at(2)); hit(T,c,1,{quiet:true}); assert.equal(glowing(),false,name+' has none by another'); assert.equal(T.health(),19); db.item.id.find(more) }
+    drop(); settle()
+  }
+  for (const i of [...db.item.iter()].filter(i=>i.owner===A.owner)) api.dropItem(tabs.A,{itemId:i.id})
+  for (const i of its) { db.item.id.delete(i.id); db.item.insert(i) } for (const i of issued) if (!db.issued.id.find(i.id)) db.issued.insert(i)
+  db.npcBody.key.update({...E.body(),equipment:held})
+  side(A,''); side(B,''); for (const r of [...db.condition.iter()]) db.condition.id.delete(r.id); clear(); [A,B,E,T].forEach((o,i)=>o.set(far[i])); wait(S); notes.push('what an artifact answers, takes, puts off and has back sooner')
+}
+
 // 9. An NPC's AI, and what it leaves.
 {
   // A trap of the other side right on its way.
@@ -837,6 +963,15 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
   for (const is of ['surefooted','clearheaded','piercing','sweeping','hasty','thorny']) { const e=one('root_band'); e.while[0].is=is; assert.equal(checkUsables([e],armour).size,1,is) }
   for (const p of [{do:'steal'},{do:'hand'},{do:'lift',n:4},{do:'spread',radius:3},{do:'pull',n:2},{do:'after',seconds:1,then:[harm]},{do:'fell',seconds:9,then:[harm]},...['slowed','bleeding','exposed','dulled','clumsy','dazed','cowed','charged'].map(is=>({do:'has',is,seconds:2}))]) bad('kind_dart',e=>{e.does.push(p)},/not for friends/)
   { const e=one('kind_dart'); e.does.push({do:'has',is:'hushed',seconds:2}); assert.equal(checkUsables([e],armour).size,1) }
+  // What an artifact answers, and what only one does.
+  for (const [id,change,why] of [['on_hit',e=>{e.on='sneezed'},/sneezed|on /],['on_low',e=>{e.does=[{do:'other',then:[harm]}]},/no other one on low/],['on_drank',e=>{e.if={other:'hurt'}},/no other one on drank/],['on_hit',e=>{e.cause='shot'},/cause is/],['edge_ring',e=>{e.cause='kick'},/cause is/],
+    ['on_hit',e=>{e.does=[{do:'absorb'}]},/absorb goes with/],['glass_ring',e=>{e.does=[round({do:'absorb'},'foes')]},/absorb goes with/],['on_hit',e=>{e.does=[{do:'linger',seconds:3}]},/linger goes with/],['candle_ring',e=>{e.does[0].seconds=11},/linger goes with/],['candle_ring',e=>{e.does.push({do:'revive',n:2,down:1})},/one revive or one linger/],['candle_ring',e=>{e.does=glad},/one revive or one linger/],
+    ['return_ring',e=>{e.on='hit'},/refund is for/],['return_ring',e=>{e.does[0].charges=1},/refund is for/],['wind_ring',e=>{e.does[0].charges=5},/refund is for/],['wind_ring',e=>{e.does=[round(e.does[0],'others')]},/refund is for|./],['healing_draught',e=>{e.does.push({do:'refund',what:'quick',charges:1})},/refund|artifact/],
+    ['belt_ring',e=>{e.while[0].by=0.6},/while must list/],['belt_ring',e=>{e.while[0].what='sword'},/while must list/],['belt_ring',e=>{e.while[0].is='hasty'},/while must list/],['on_hit',e=>{e.does=[{do:'recharge',what:'potion',by:0.2}]},/recharge goes in while/],['belt_ring',e=>{e.while[1].is='lingering'},/while must list/],
+    ['arc_ring',e=>{e.does[0].most=0},/most goes with/],['on_hit',e=>{e.does=[{...glad[0],most:1}]},/most goes with/],['cup_ring',e=>{e.does[0].then=[harm]},/not for friends/],['kind_dart',e=>{e.form.who='others'},/./],['on_hit',e=>{e.does=[{do:'has',is:'lingering',seconds:3}]},/engine's own/],['fork_blast',e=>{e.does[1].most=1},/without most/]]) bad(id,change,why)
+  { const e=one('on_blocked'); e.cause='shot'; assert.deepEqual(missing(e),['shot'],'no shield takes a shot') }
+  assert.equal(spent({max:4,every:10n},0n,5n,0.2),13n); assert.equal(spent({max:4,every:10n},13n,5n,0.5),18n); assert.equal(spent({max:4,every:1000n},0n,5n,0.5),505n)
+  { let full=0n; for (let i=1; i<=4; i++) { full=spent({max:4,every:1000n},full,5n,0.5); assert.equal(chargesLeft({max:4,every:1000n},full,5n),4-i,'each one counts, however much sooner it is back') } }
   // What it costs in a shop is the item's own price (trade.ts), as with any other.
   { const id='healing_draught', made=price=>withUsables({[id]:{worth:2}},checkUsables([{...one(id),...price}],armour))[id]
     assert.deepEqual(made({price:36}),{worth:2,price:36,quick:true}); assert.deepEqual(made({}),{worth:2,quick:true}) }

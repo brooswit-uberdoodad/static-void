@@ -128,6 +128,10 @@ export interface FolkDef {
   /** Those without a job run from a foe who comes near, before they go for a job or anywhere: to somebody of their town in arms
    * whom they can get to, or, with nobody, wherever is farthest from it. Without it they take no notice. */
   shelters?: boolean;
+  /** What its shops are known for (`staple`) and are out of is made before the next thing is built, by one of its people at a time,
+   * for the whole price. Never while something is to be mended, a foe is about or needed gear can be made, up to the moment it is paid
+   * for, nor out of what any of that takes. Without it shops wait until there is nothing left to build and gear for everybody lies ready. */
+  shops?: boolean;
   /** An emergency: a town with nobody left raises one more even with nothing to feed them, and one with fewer than half its
    * hands takes a worker on for less than their price. Off unless a pack says so: then nobody ever comes without the food for them,
    * and a town that has lost everybody and what it kept by is gone. */
