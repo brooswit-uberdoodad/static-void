@@ -903,6 +903,13 @@ const field = table({name:'field', public:false}, {id:t.u64().primaryKey().autoI
   x:t.f64(), y:t.f64(), z:t.f64(), dx:t.f64(), dz:t.f64(), radius:t.f64(), length:t.f64(), nextAt:t.u64(), until:t.u64(), met:t.string()});
 // The shots of one throw that reaches nobody twice, one sent back among them: which was the first, and whom any of them has reached so far.
 const volley = table({name:'volley', public:false}, {id:t.u64().primaryKey(), first:t.u64(), met:t.string()});
+// A usable item's shot that turns (uses.ts courses), by the leg of its way that flies now: a chain, a seeker, out or back, one that
+// bounces, or one that sticks, on something by then. turns: whom a chain has still to reach, or how often it still bounces. on: whom
+// it heads for or is on, x, y, z from there. met: whom its legs this way have met. until: when one that comes back gives up.
+const course = table({name:'course', public:false}, {id:t.u64().primaryKey(), kind:t.string(), turns:t.u32(), on:t.string(), x:t.f64(), y:t.f64(), z:t.f64(), met:t.string(), until:t.u64()});
+// The rest of a volley: how many are still to go, that way, and when the next does.
+const barrage = table({name:'barrage', public:false}, {id:t.u64().primaryKey().autoInc(), roomId:t.string(), key:t.string(), def:t.string(), item:t.u64(), slot:t.string(),
+  ax:t.i32(), ay:t.i32(), az:t.i32(), left:t.u32(), at:t.u64()});
 // The very item a throw is of (by its projectile's id), and the slot it was thrown from: only what is still there is had back
 // sooner for where it landed (uses.ts owed). One sent back is another's throw, and has none.
 const thrownItem = table({name:'thrown_item', public:false}, {id:t.u64().primaryKey(), item:t.u64(), slot:t.string()});
@@ -910,7 +917,7 @@ const thrownItem = table({name:'thrown_item', public:false}, {id:t.u64().primary
 const lastUse = table({name:'last_use', public:false}, {identity:t.identity().primaryKey(), at:t.u64(), sequence:t.u32(), answer:t.string()});
 // One clock while there is any condition, veil, trap or field (effectTurn).
 const effectClock = table({name:'effect_clock', public:false}, {scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt()});
-const db = schema({stack,dealing,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,roomNatural,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,blow,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,townSpare,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum,gear,gearClock,casting,used,spark,trap,condition,usableCharge,wornSince,wornWays,heading,lastUse,effectClock,waiting,coat,coatedShot,trail,sparkUser,field,volley,thrownItem});
+const db = schema({stack,dealing,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,roomNatural,motion,pace,item,issued,stance,npc,projectile,flight,course,barrage,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,blow,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,townSpare,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum,gear,gearClock,casting,used,spark,trap,condition,usableCharge,wornSince,wornWays,heading,lastUse,effectClock,waiting,coat,coatedShot,trail,sparkUser,field,volley,thrownItem});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.
@@ -1594,7 +1601,7 @@ function clearPlaytest(ctx:Context) {
   clearShots(ctx, PLAYTEST);
   clearCamps(ctx, PLAYTEST);
   for (const i of [...ctx.db.item.iter()]) if (i.roomId===PLAYTEST) unmake(ctx, i.id);
-  for (const name of ['casting', 'used', 'trap', 'waiting', 'field', 'riding', 'aiming', 'loading', 'gear', 'gearClock', 'ridable', 'chunk', 'lastTile', 'entity', 'entityBody', 'entityClock', 'reaction', 'room', 'roomSeed', 'roomNatural', 'issued', 'stack', 'stance',
+  for (const name of ['casting', 'used', 'trap', 'waiting', 'field', 'barrage', 'riding', 'aiming', 'loading', 'gear', 'gearClock', 'ridable', 'chunk', 'lastTile', 'entity', 'entityBody', 'entityClock', 'reaction', 'room', 'roomSeed', 'roomNatural', 'issued', 'stack', 'stance',
     'npcBody', 'allegiance', 'campUnit', 'strike', 'blow', 'attack', 'attackClock', 'hitState', 'hitForce', 'vista', 'farLand', 'farClock',
     'farNext', 'folk', 'route', 'watched', 'burden', 'hiring', 'station', 'minding', 'posted', 'playtestClock', 'sprint', 'wallrun', 'walljump', 'wallride', 'feather', 'rush', 'momentum', 'toppled',
     'dealing', 'craft', 'facility', 'career', 'townNeed', 'townSpare'] as const) {
@@ -4421,7 +4428,9 @@ function arrowWorld(ctx:Context, roomId:string, over = landOverlay(ctx, roomId))
 type ShotTurn = {
   shape:(w:Window) => Leg,
   resolve:(contact:Contact, place:number) => Resolution,
-  stopped?:(stop:Stop, hits:number) => void
+  stopped?:(stop:Stop, hits:number) => void,
+  /** Still on its way, this long after it left, having met those. */
+  flew?:(flown:bigint, struck:string) => void
 };
 type ShotKind = {
   turn(ctx:Context, shot:Projectile, f:Flight, world:ReturnType<typeof arrowWorld>, g:Ground):ShotTurn | undefined,
@@ -4585,6 +4594,23 @@ const use = uses(catalog, armour, {characterOf, targetOf, saveHealth, wholeOf, d
   fire:(ctx, c, world, aim, shot) => launchShot(ctx, {roomId:c.roomId, owner:ownerOf(ctx, c), kind:shot.kind, origin:muzzle(c.body!, aim, world, upTo(c)),
     velocity:{x:aim.x*shot.speed, y:aim.y*shot.speed, z:aim.z*shot.speed}, gravity:shot.gravity, end:micros(flightTime(shot)), until:0n,
     pierce:shot.pierce, damage:0, impact:0}, c),
+  leg(ctx, id, {at, v, gravity, seconds, pierce}, stays) {
+    const shot = ctx.db.projectile.id.find(id)!, way = ctx.db.heading.id.find('spark' + id);
+    // Nobody's hand let go of it: the server's own, though it hits as whoever sent it (shotBy).
+    const next = launchShot(ctx, {roomId:shot.roomId, owner:ctx.databaseIdentity, kind:shot.kind, origin:at, velocity:v, gravity, end:micros(seconds), until:0n, pierce, damage:0, impact:0}, sideOf(ctx, shot));
+    // All that goes with it is with that leg now.
+    const {spark, thrownItem, volley, sparkUser} = ctx.db;
+    const a = spark.id.find(id), b = thrownItem.id.find(id), c = volley.id.find(id), d = sparkUser.id.find(id);
+    if (a) { spark.id.delete(id); spark.insert({...a, id:next}); }
+    if (b) { thrownItem.id.delete(id); thrownItem.insert({...b, id:next}); }
+    if (c) { volley.id.delete(id); volley.insert({...c, id:next}); }
+    if (d) { sparkUser.id.delete(id); sparkUser.insert({id:next}); }
+    if (way) { ctx.db.heading.id.delete(way.id); ctx.db.heading.insert({...way, id:'spark' + next}); }
+    if (!stays) forgetShot(ctx, id);
+    return next;
+  },
+  shifts(ctx, id, at) { const shot = ctx.db.projectile.id.find(id); if (shot) ctx.db.projectile.id.update({...shot, ...at}); },
+  forget:(ctx, id) => forgetShot(ctx, id),
   from:(c, world, aim) => muzzle(c.body!, aim, world, upTo(c)),
   aimAt,
   arrivals:(ctx, roomId) => [origin, ...repute ? inRoom(ctx, roomId).flatMap(p => arrival(ctx, roomId, p.identity) ?? []) : []],
@@ -4929,19 +4955,29 @@ const sparkKind:ShotKind = {
     const {roomId} = shot, v = {x:shot.vx, y:shot.vy, z:shot.vz};
     const spark = use.flying(ctx, shot.id, roomId, sideOf(ctx, shot), world, new Set(f.struck.split(' ')), targetName);
     if (!spark) return undefined;
-    let gone = false;
-    const resolve = ({key, t}:Contact):Resolution => {
+    let gone = false, held = false, hit = '';
+    const resolve = ({key, t}:Contact, place:number):Resolution => {
+      if (spark.full(place)) return 'passed';
       const c = targetNamed(ctx, roomId, key);
       const how = c?.health && spark.foes ? turned(ctx, shot, f, c, t, id => { gone = true; use.turnsBack(ctx, shot.id, id);
         const thrown = ctx.db.volley.id.find(shot.id); if (thrown) ctx.db.volley.insert({...thrown, id}); }) : '';
-      if (how) return 'stopped';
+      if (how) { held = true; return 'stopped'; }
+      hit = c?.key ?? '';
       if (c?.health) spark.meets(c.key, {x:c.x - v.x, y:shotAt(shot, v, shot.gravity, t).y, z:c.z - v.z});
       return 'counted';
     };
-    return {shape:pointShape(shot, world, spark.targets.map(target=>({...target, key:targetName(target.key)}))), resolve,
-      stopped:({at, stuck}) => { if (gone) return; const s = seconds(at); spark.ends(stuck ? burstPoint(shot, v, shot.gravity, s, world.solid) : shotAt(shot, v, shot.gravity, s)); }};
+    const now = (s:number) => ({at:shotAt(shot, v, shot.gravity, s), v:{...v, y:v.y - shot.gravity * s}, gravity:shot.gravity, seconds:seconds(f.end) - s});
+    return {shape:spark.rests ? () => ({contacts:[]}) : pointShape(shot, world, spark.targets.map(target=>({...target, key:targetName(target.key)}))), resolve,
+      stopped({at, stuck, reason}, hits) {
+        if (gone) return;
+        const s = seconds(at), leg = {...now(s), pierce:f.pierce - hits};
+        if (stuck) leg.at = burstPoint(shot, v, shot.gravity, s, world.solid);
+        // One that somebody's guard stopped goes nowhere from there.
+        if (held) spark.ends(leg.at); else spark.stops(leg, stuck ? 'wall' : reason === 'pierce' ? 'hit' : 'spent', hit);
+      },
+      flew:(flown, struck) => spark.flew?.({...now(seconds(flown)), pierce:f.pierce}, shotAt(shot, v, shot.gravity, seconds(f.flown)), seconds(flown), struck)};
   },
-  forget:(ctx, id) => { use.forgets(ctx, id); ctx.db.sparkUser.id.delete(id); ctx.db.volley.id.delete(id); ctx.db.thrownItem.id.delete(id); }
+  forget:(ctx, id) => { use.forgets(ctx, id); ctx.db.sparkUser.id.delete(id); ctx.db.volley.id.delete(id); ctx.db.thrownItem.id.delete(id); ctx.db.course.id.delete(id); }
 };
 
 // What a shot left where it stopped (projectile.ts kind), by its left row. It
@@ -4995,7 +5031,7 @@ export const shotTurn = db.reducer({onSchedule:shotClock}, {clock:shotClock.rowT
     ctx.db.flight.id.update({...f, flown:out.flown, struck:out.struck});
     if (out.stopped || out.hits !== shot.hits)
       ctx.db.projectile.id.update({...shot, stopped:out.stopped, stuck:out.stop?.stuck ?? shot.stuck, hits:out.hits});
-    if (out.stop) turn.stopped?.(out.stop, out.hits);
+    if (out.stop) turn.stopped?.(out.stop, out.hits); else turn.flew?.(out.flown, out.struck);
   }
   if (![...ctx.db.projectile.iter()].some(p=>p.roomId===roomId)) ctx.db.shotClock.roomId.delete(roomId);
 });

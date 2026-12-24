@@ -10,7 +10,7 @@
 // how they would stand there. When there is no such place, nothing happens.
 import type {Context, Actor, Scene} from './index';
 import {type Target, type Vec, inBurst} from './arrow';
-import {BODY, CROUCH, PACE, SKIDS, SPEED, SPENT, cellOf, clinging, fitsAt, floors, heading, rideOf, riding, unheld, type Walker} from './walk';
+import {BODY, CROUCH, GRAVITY, PACE, SKIDS, SPEED, SPENT, cellOf, clinging, fitsAt, floors, heading, rideOf, riding, unheld, type Walker} from './walk';
 
 export interface Hooks {
   /** That one, unless nothing moves it: up on something, braced, or steadfast against whoever does it (who). */
@@ -31,6 +31,8 @@ type Spot = {x: number, z: number, y: number};
 
 // How much higher or lower than their own floor somebody is put, and how much beside somebody else.
 const RISE = 2, STEP = 1;
+// How fast somebody is hauled along, how near to there, and how fast up at most.
+const HAUL = 12, SHORT = 1, UP = 14;
 // Ways a scatter tries.
 const WAYS = 8;
 // In the air: exactly 0 would be standing (walk.ts).
@@ -69,7 +71,27 @@ export function placing(h: Hooks) {
     return undefined;
   }
 
+  /** Off its feet: up, and out that way (walk.ts soars), or backwards for less than 0, in cells a second. */
+  function leap(ctx: Context, key: string, up: number, out: number, way: Way | undefined, who: string) {
+    const c = h.movable(ctx, key, who), b = c?.body;
+    if (!b) return;
+    // A little over a whole number: exactly nothing left of it at the top would be standing.
+    const goes = !!out && !!way && !!(way.x || way.z), on = Math.sign(out);
+    h.put(ctx, c, {...b, kick: 0, speed: 0, course: 0, vy: up + 1 / 4096, grip: clinging(b.grip ?? 0) ? SPENT : 0,
+      ...(goes ? {pace: Math.round(Math.abs(out) / SPEED * PACE), way: heading(way.x * on, way.z * on), ride: riding(SKIDS, 0, rideOf(b).leaps)} : {pace: 0, way: 0, ride: riding(0, 0, rideOf(b).leaps)})});
+    h.drop(ctx, c.key, who === c.key ? '' : who);
+  }
+
   return {
+    leap,
+    /** Pulled off its feet to beside there, in one leap that comes down about there. */
+    haul(ctx: Context, key: string, to: Vec, who: string) {
+      const c = h.movable(ctx, key, who);
+      if (!c) return;
+      const at = middle(h.targetOf(h.sceneOf(ctx, c.roomId, true).world, c)), way = {x: to.x - at.x, z: to.z - at.z};
+      const far = Math.max(0, Math.hypot(way.x, way.z) - SHORT), high = to.y - at.y, takes = Math.max(0.3, far / HAUL);
+      if (far > 0.5 || high > 1) leap(ctx, key, Math.max(1, Math.min(UP, high / takes + GRAVITY * takes / 2)), far / takes, way, who);
+    },
     /** Up to so many cells that way. */
     blink(ctx: Context, key: string, way: Way, cells: number, who: string) {
       const c = h.movable(ctx, key, who), to = c && furthest(ctx, c, way, cells, h.sceneOf(ctx, c.roomId, true));
@@ -126,16 +148,6 @@ export function placing(h: Hooks) {
       const vy = (col ? unheld(columns, x, z, y, crouch ? CROUCH : BODY) : y > 0) ? FALLING : 0;
       h.put(ctx, c, {...still, x, z, y, vy, crouch, grip: 0});
       if (vy) h.drop(ctx, c.key, who === c.key ? '' : who);
-    },
-    /** Off its feet: up, and out that way (walk.ts soars), or backwards for less than 0, in cells a second. */
-    leap(ctx: Context, key: string, up: number, out: number, way: Way | undefined, who: string) {
-      const c = h.movable(ctx, key, who), b = c?.body;
-      if (!b) return;
-      // A little over a whole number: exactly nothing left of it at the top would be standing.
-      const goes = !!out && !!way && !!(way.x || way.z), on = Math.sign(out);
-      h.put(ctx, c, {...b, kick: 0, speed: 0, course: 0, vy: up + 1 / 4096, grip: clinging(b.grip ?? 0) ? SPENT : 0,
-        ...(goes ? {pace: Math.round(Math.abs(out) / SPEED * PACE), way: heading(way.x * on, way.z * on), ride: riding(SKIDS, 0, rideOf(b).leaps)} : {pace: 0, way: 0, ride: riding(0, 0, rideOf(b).leaps)})});
-      h.drop(ctx, c.key, who === c.key ? '' : who);
     },
   };
 }
