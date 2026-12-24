@@ -223,7 +223,7 @@ export function ranged(r: OutpostRules, from: readonly Post[], wants: readonly W
 export const nextOutpost = (...of: Parameters<typeof seekOutpost>): Site | undefined => finish(seekOutpost(...of));
 /** The same a little at a time. */
 export function* seekOutpost(r: OutpostRules, seed: number, faction: string, posts: readonly Post[], wants: readonly Want[], land: Land,
-    press: readonly Cell[] = [], forRoom = false): Seeking<Site | undefined> {
+    press: readonly Cell[] = [], forRoom = false, acceptRoom?: (site: Site) => Seeking<boolean>): Seeking<Site | undefined> {
   const own = posts.filter(p => p.faction === faction), from = own.filter(p => p.stands), mine = own.filter(p => !p.hall);
   if (!from.length || mine.length >= r.most || mine.some(p => !p.stands)) return undefined;
 
@@ -279,8 +279,12 @@ export function* seekOutpost(r: OutpostRules, seed: number, faction: string, pos
     const saves = saved(trips.map(t => out.nearest(t.spots)));
     if (why === 'trips' && !worth(saves)) continue;
     const way = out.way(doors.find(c => out.to(c) === end)!).reverse();
-    return {...at, front: side, door, why, way,
+    const site: Site = {...at, front: side, door, why, way,
       saves: Object.fromEntries(trips.flatMap((t, i) => saves[i] ? [[t.what, saves[i]]] : [])), gains: why === 'foothold' ? score : 0};
+    // A room-only root has no value if none of the missing buildings can use it.
+    // Normal resource/tactical sites retain their existing reason and selection.
+    if (why === 'room' && acceptRoom && !(yield* acceptRoom(site))) continue;
+    return site;
   }
   return undefined;
 }

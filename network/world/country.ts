@@ -555,17 +555,41 @@ export interface Chosen {row: OutpostRow; raised: Raised; site: Site}
 /** The next one a town should have, as it will be kept, with its blocks, and what it is for. */
 export const chooseOutpost = (...of: Parameters<typeof seekingOutpost>): Chosen | undefined => finish(seekingOutpost(...of));
 /** The same a little at a time. */
+export interface RoomNeed {names: readonly string[]; all: readonly TownHere[]}
 export function* seekingOutpost(roomId: string, seed: number, here: TownHere, posts: readonly Post[], wants: readonly Want[], land: Land,
-    press: readonly Cell[], forRoom = false): Seeking<Chosen | undefined> {
-  const out = towns!.outposts!, site = yield* atMost(seekOutpost(out, seed, here.name, posts, wants, land, press, forRoom), ALL);
-  if (!site) return undefined;
-  const height = (x: number, z: number) => groundAt(roomId, seed, x, z), half = plotOf(0), {x, z, front} = site, structure = structureOf(out.building);
-  const bed = towns!.grades && bedOn(height, x, z, half, front, structure, c => roadHeight(plannedOf(here),height,c.x,c.z));
-  const base = bed ? bed.base : bedAt(height, x, z, half, front, out.deep)!, {step: s} = lie(half, front, structure), door = bed ? bed.door : {x: x + s.x, z: z + s.z};
-  // The way there is for people on foot, over open ground: nobody lays a road for it.
-  return {site, raised: hallOn(height, here.index, site, half, front, base, layoutOf(seed, site), out.building, bed?.cells), row: {
-    n: posts.filter(p => p.faction === here.name && !p.hall).length, x, z, minX: x - half.x, minZ: z - half.z, maxX: x + half.x - 1, maxZ: z + half.z - 1,
-    base, doorX: door.x, doorZ: door.z, way: packWay([door])}};
+    press: readonly Cell[], forRoom: boolean | RoomNeed = false): Seeking<Chosen | undefined> {
+  const out = towns!.outposts!, room = typeof forRoom === 'object' ? forRoom : undefined;
+  const height = (x: number, z: number) => groundAt(roomId, seed, x, z), half = plotOf(0), structure = structureOf(out.building);
+  const make = (site: Site): Chosen => {
+    const {x,z,front}=site, bed = towns!.grades && bedOn(height, x, z, half, front, structure, c => roadHeight(plannedOf(here),height,c.x,c.z));
+    const base = bed ? bed.base : bedAt(height, x, z, half, front, out.deep)!, {step: s} = lie(half, front, structure), door = bed ? bed.door : {x: x + s.x, z: z + s.z};
+    // No connector road: this root's streets will begin separately.
+    return {site, raised: hallOn(height, here.index, site, half, front, base, layoutOf(seed, site), out.building, bed?.cells), row: {
+      n: posts.filter(p => p.faction === here.name && !p.hall).length, x, z, minX: x - half.x, minZ: z - half.z, maxX: x + half.x - 1, maxZ: z + half.z - 1,
+      base, doorX: door.x, doorZ: door.z, way: packWay([door])}};
+  };
+  const witness = room && function*(site: Site): Seeking<boolean> {
+    // Provisional only: not paid, inserted or visible. Use the same footprint,
+    // cap-aware foundation and independent root as the eventual real outpost.
+    const {row,raised}=make(site), old=here.outposts ?? [], under=new Map<number,readonly Under[]>();
+    for(const o of old) { under.set(hallAt(o.n),o.cells); if(o.road) under.set(roadAt(o.n),o.road); }
+    under.set(hallAt(row.n),underPlan(raised.cubes));
+    const there=withOutposts(here,[...old,row],n=>under.get(n),height), post=outpostsOf(there).find(o=>o.n===row.n), root=post && rootAt(roomId,seed,there,post);
+    if(!root)return false;
+    const all=room.all.map(o=>o.index===here.index?there:o);
+    // Probe smaller footprints first to establish one feasible required
+    // destination. A bounded search cannot accept without an actual lot/road
+    // plan. The encompassing scout budget also bounds how many sites are tried.
+    const area=(name:string)=>{const s=towns!.structures[structureOf(name)];return s.width*s.depth*towns!.tilesets[s.tileset].tileSize**2;};
+    const names=[...new Set(room.names)].sort((a,b)=>area(a)-area(b));
+    const possible=function*():Seeking<boolean>{
+      for(const name of names)if(yield* atMost(seekingLot(roomId,seed,there,all,root,name),120000))return true;
+      return false;
+    };
+    return (yield* atMost(possible(),360000)) === true;
+  };
+  const site = yield* atMost(seekOutpost(out,seed,here.name,posts,wants,land,press,!!forRoom,witness||undefined),room ? ALL*4 : ALL);
+  return site?make(site):undefined;
 }
 
 // ---- Roads, and the buildings along them ----

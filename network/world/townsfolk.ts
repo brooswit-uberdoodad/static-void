@@ -1769,7 +1769,7 @@ export function townsfolk(h: Hooks) {
     for (const d of here.deposits) if (leftAt(ctx, town, d)) add(towns!.deposits![d.kind].resource, [{x: d.x, z: d.z}]);
     const wants: Want[] = [...left].map(([what, spots]) => ({what, spots, need: (1 + kept[what] + chest(ctx, town)[what]) / (1 + has[what])}));
     // The same reasons have the same answer.
-    const roomNeeded = townwide(here) && hallExhausted(ctx,town,here) ? leftToBuild(here) : [];
+    const roomNeeded = townwide(here) && hallExhausted(ctx,town,here) ? leftToBuild(here).filter(name => (towns!.buildings[name].needs ?? []).every(met)) : [];
     const why = share(JSON.stringify([posts.map(p => [p.faction, p.x, p.z, p.stands]), wants.map(w => [w.what, w.spots.length >> 3]), press.length, town.plan,...roomNeeded.length?[roomNeeded]:[]])).toString(36);
     // What it has begun to look into it looks into to the end, whatever has changed since, and there it goes. But if anybody
     // has begun anything near that place by then it looks afresh, no sooner than ever.
@@ -1781,7 +1781,7 @@ export function townsfolk(h: Hooks) {
       if (!scout) scouts.set(town.key, scout = {why, at: 0, was: roundThere(t, here.site, Infinity), box: ranged(out, posts.filter(p => p.faction === town.name && p.stands), wants)});
       if (scout.at >= 0) scout.at = surveyed(roomId, seed, scout.box, scout.at, 24);
       if (scout.at >= 0) return town;
-      scout.seeking ??= seekingOutpost(roomId, seed, here, posts, wants, landFor(roomId, seed, here, t.here), press,!!roomNeeded.length);
+      scout.seeking ??= seekingOutpost(roomId, seed, here, posts, wants, landFor(roomId, seed, here, t.here), press,roomNeeded.length ? {names:roomNeeded,all:t.here} : false);
       const sought = some(scout.seeking!, SOUGHT);
       if (!sought) return town;
       scout.found = sought.value;
