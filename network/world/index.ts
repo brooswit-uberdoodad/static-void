@@ -1015,6 +1015,8 @@ function repack(ctx:Context, c:Actor, change:Change) {
 // What so much gold more changes among somebody's own places of their backpack; undefined with no room for all of it.
 const purseFor = (ctx:Context, owner:string, gold:number):Change|undefined => exchange(defs, [
   ...Array.from({length:FINDS}, (_, i)=>({id:0n, def:'', slot:packSlot(i), amount:0})), ...packed(ctx, owner).filter(i=>isKept(i.slot))], backpack, {}, {gold});
+// Whether so much gold more goes into it whole. Always, in a game with none to carry.
+const pockets = (ctx:Context, key:string, gold:number):boolean => !(gold > 0) || !stacksOn || !stackDefs(defs).gold || !!purseFor(ctx, npcKey(key), gold);
 // Gold for one of the server's people to keep, every unit of it there is from now on: in their own places of their backpack, and never
 // on a stack they only found, or at their feet with no place left for it. A game with no gold to carry has no such thing.
 function earns(ctx:Context, c:Actor, gold:number) {
@@ -5591,7 +5593,7 @@ const people = townsfolk({chip:conjuring.chip, first:(ctx, key) => catalog.size 
   pocket:(ctx, c) => stacksOn && c.kind !== 'npc' ? {
     room:what => roomInPack(defs, packed(ctx, carrierOf(c)), backpack, what),
     gain:(what, n) => { trades(ctx, c, {}, {[what]:n}); }} : undefined,
-  earns,
+  earns, pockets,
   idle:(ctx, key) => !stunned(ctx, key) && !pendingAttack(ctx, key),
   harm:speed => fallRules ? fallDamage(fallRules, speed) : 0,
   gait:(ctx, c) => mountOf(ctx, c.key)?.kind.pace ?? (waysOf(ctx, c.key).quick ? BRISK_PACE : 1),
