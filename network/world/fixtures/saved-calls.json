@@ -79,5 +79,5 @@
  "gatherIntent": "reducer {sequence:t.u32(),ax:t.i32(),az:t.i32()}",
  "tradeWith": "reducer {sequence:t.u32(),trader:t.string()}",
  "tradeIntent": "reducer {sequence:t.u32(),what:t.string(),side:t.string(),n:t.u32(),gold:t.u32()}",
- "tradeLines": "view {name:\"trade_lines\",public:true} t.array(t.row(\"TradeLine\",{key:t.string(),trader:t.string(),side:t.string(),kind:t.string(),what:t.string(),n:t.u32(),gold:t.u32(),have:t.u32(),want:t.u32(),why:t.string()}))"
+ "tradeLines": "view {name:\"trade_lines\",public:true} t.array(t.row(\"TradeLine\",{key:t.string(),trader:t.string(),side:t.string(),kind:t.string(),what:t.string(),def:t.string(),n:t.u32(),gold:t.u32(),have:t.u32(),want:t.u32(),why:t.string()}))"
 }

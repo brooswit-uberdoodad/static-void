@@ -22,6 +22,13 @@ partial class Dispatch
     [DllImport("libbridge.so")] static extern uint bash_sequence();
     [DllImport("libbridge.so")] static extern int bash_x();
     [DllImport("libbridge.so")] static extern int bash_z();
+    [DllImport("libbridge.so")] static extern int turn_count();
+    [DllImport("libbridge.so")] static extern int trade_count();
+    [DllImport("libbridge.so")] static extern uint trade_sequence();
+    [DllImport("libbridge.so")] static extern uint trade_n();
+    [DllImport("libbridge.so")] static extern uint trade_gold();
+    [DllImport("libbridge.so")] static extern int trade_is(string text);
+    [DllImport("libbridge.so")] static extern int trader_is(string text);
     [DllImport("libbridge.so")] static extern int gather_count();
     [DllImport("libbridge.so")] static extern uint gather_sequence();
     [DllImport("libbridge.so")] static extern int gather_x();
@@ -172,6 +179,17 @@ partial class Dispatch
                 gather_x() == -250000 && gather_z() == 1000000, "gathers="+(gather_count()-gathersBefore)+" aim="+gather_x()+","+gather_z());
             session.SendGather(0, Vector3.forward);
             Check(uri+" gathers nothing without a number", gather_count()-gathersBefore == 1);
+            // Turning to somebody to deal with, a line taken up as it was shown, and turning away.
+            int turnsBefore = turn_count(), tradesBefore = trade_count();
+            session.SendTradeWith(13, "alpha/ember#7");
+            Check(uri+" turns to a trader", turn_count()-turnsBefore == 1 && trade_sequence() == 13 && trader_is("alpha/ember#7") == 1);
+            session.SendTrade(14, new StaticVoidTradeLine { side = "sell", what = "wood", n = 10, gold = 19 });
+            Check(uri+" sells", trade_count()-tradesBefore == 1 && trade_sequence() == 14 && trade_is("sell wood") == 1 && trade_n() == 10 && trade_gold() == 19);
+            session.SendTrade(15, new StaticVoidTradeLine { side = "sell", what = "wood" });
+            session.SendTrade(0, new StaticVoidTradeLine { side = "sell", what = "wood", n = 10 });
+            Check(uri+" deals in nothing without how many or a number", trade_count()-tradesBefore == 1);
+            session.SendTradeWith(16, "");
+            Check(uri+" turns away", turn_count()-turnsBefore == 2 && trader_is("") == 1);
             // A swing goes out like a bash, with the strafe as -1, 0 or 1.
             int swingsBefore = swing_count();
             session.SendSwing(11, new Vector3(-4, 3, 2), -7);

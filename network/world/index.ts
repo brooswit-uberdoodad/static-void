@@ -3204,7 +3204,7 @@ export const tradeIntent = db.reducer({sequence:t.u32(), what:t.string(), side:t
 });
 // What I could buy and sell with whoever I am dealing with, each at its price now (stalls.ts Offer). No rows: nobody, or not any more.
 export const tradeLines = db.view({name:'trade_lines', public:true}, t.array(t.row('TradeLine', {key:t.string(), trader:t.string(), side:t.string(),
-  kind:t.string(), what:t.string(), n:t.u32(), gold:t.u32(), have:t.u32(), want:t.u32(), why:t.string()})), view => {
+  kind:t.string(), what:t.string(), def:t.string(), n:t.u32(), gold:t.u32(), have:t.u32(), want:t.u32(), why:t.string()})), view => {
   const row = view.db.dealing.key.find(playerKey(view.sender)), ctx = view as unknown as Context; // only looks
   const at = row && people.counter(ctx, row.trader);
   return at ? offers(defs, at.stand, packed(ctx, hexOf(view.sender)), backpack).map(o=>({...o, trader:row.trader})) : [];

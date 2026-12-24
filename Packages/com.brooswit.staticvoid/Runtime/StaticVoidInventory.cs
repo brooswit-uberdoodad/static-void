@@ -49,6 +49,19 @@ namespace StaticVoid
             public float reach = 1.6f;
         }
 
+        /// Those of the world's people to deal with, by the creature they look
+        /// like, and what to call them: only for who is asked on screen, as the
+        /// server decides who deals in what (StaticVoidTrading).
+        [Serializable]
+        public sealed class Trader
+        {
+            public string[] creatures = Array.Empty<string>();
+            public string label;
+        }
+
+        public Trader[] traders = Array.Empty<Trader>();
+        /// The item that is money.
+        public string money = "gold";
         public Slot[] equipmentSlots = Array.Empty<Slot>();
         public Node[] nodes = Array.Empty<Node>();
         public int backpackSize = 24, backpackColumns = 6;
@@ -63,6 +76,7 @@ namespace StaticVoid
             catalog.items = catalog.items ?? Array.Empty<Item>();
             catalog.keys = catalog.keys ?? Array.Empty<Key>();
             catalog.nodes = Array.FindAll(catalog.nodes ?? Array.Empty<Node>(), n => n != null && n.objects != null);
+            catalog.traders = Array.FindAll(catalog.traders ?? Array.Empty<Trader>(), t => t != null && t.creatures != null);
             catalog.backpackSize = Mathf.Clamp(catalog.backpackSize, 1, 64);
             catalog.backpackColumns = Mathf.Clamp(catalog.backpackColumns, 1, 16);
             return catalog;
@@ -84,6 +98,13 @@ namespace StaticVoid
         public Node NodeOf(int obj)
         {
             foreach (var node in nodes) if (Array.IndexOf(node.objects, obj) >= 0) return node;
+            return null;
+        }
+
+        /// The trader who looks like this, or null.
+        public Trader TraderOf(string creature)
+        {
+            foreach (var trader in traders) if (Array.IndexOf(trader.creatures, creature) >= 0) return trader;
             return null;
         }
 
@@ -146,6 +167,7 @@ namespace StaticVoid
             inventory.session = session;
             inventory.world = world;
             inventory.enabled = true;
+            if (inventory.catalog.traders.Length > 0) session.gameObject.AddComponent<StaticVoidTrading>().inventory = inventory;
         }
 
         readonly Dictionary<string, KeyCode> keys = new Dictionary<string, KeyCode>();
@@ -164,6 +186,9 @@ namespace StaticVoid
         bool wasDrawn;
 
         public bool IsOpen => open;
+
+        /// Set while another screen is up, which has its own lines to show.
+        internal bool hidden;
 
         /// The key the game gathers with (StaticVoidRoomSession.SendGather),
         /// for the hint; None shows none.
@@ -661,7 +686,7 @@ namespace StaticVoid
                 rebinding = null;
                 Event.current.Use();
             }
-            if (!open) { Hud(); return; }
+            if (!open) { if (!hidden) Hud(); return; }
             var width = Mathf.Min(760, Screen.width - 24);
             var height = Mathf.Min(520, Screen.height - 24);
             var area = new Rect((Screen.width - width) / 2, (Screen.height - height) / 2, width, height);
@@ -768,17 +793,7 @@ namespace StaticVoid
             GUI.color = old;
             if (filled)
             {
-                var swatch = new Rect(r.x + 6, r.y + 6, r.width - 12, r.height - 26);
-                // The item's own art where the game has some, else its colour.
-                var picture = StaticVoidItemModels.Cached(StaticVoidCharacters.Library, item.def);
-                if (picture != null) GUI.DrawTexture(swatch, picture, ScaleMode.ScaleToFit, true);
-                else
-                {
-                    var tint = GUI.color;
-                    GUI.color = catalog.ColorOf(item.def);
-                    GUI.DrawTexture(swatch, Texture2D.whiteTexture);
-                    GUI.color = tint;
-                }
+                Picture(new Rect(r.x + 6, r.y + 6, r.width - 12, r.height - 26), item.def);
                 GUI.Label(new Rect(r.x + 2, r.yMax - 19, r.width - 4, 18), catalog.Name(item.def));
                 if (item.amount > 0) GUI.Label(new Rect(r.x + 4, r.y + 2, r.width - 6, 18), item.amount.ToString());
             }
@@ -787,6 +802,17 @@ namespace StaticVoid
             if (chosen) { selected = null; return; }
             session.MoveItem(selected, slot);
             selected = null;
+        }
+
+        // The item's own art where the game has some, else its colour.
+        internal void Picture(Rect r, string def)
+        {
+            var picture = StaticVoidItemModels.Cached(StaticVoidCharacters.Library, def);
+            if (picture != null) { GUI.DrawTexture(r, picture, ScaleMode.ScaleToFit, true); return; }
+            var tint = GUI.color;
+            GUI.color = catalog.ColorOf(def);
+            GUI.DrawTexture(r, Texture2D.whiteTexture);
+            GUI.color = tint;
         }
 
         void Selection()

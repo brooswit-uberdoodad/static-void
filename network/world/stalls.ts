@@ -28,16 +28,16 @@ export interface Shelf {have: number; need: number; spare: number}
 export interface Stand extends Stall {raw: boolean; shelves: Partial<Record<Resource, Shelf>>}
 /** Why nothing comes of it. */
 export type No = Exclude<Why, ''> | 'too few' | 'no such thing' | 'price changed';
-/** what: a resource, an item, or an item and which (trade.ts named). n: so many of it for this much gold. have: how many are for sale, or
+/** what: a resource, an item, or an item and which (trade.ts named). def: the item it is, to show it by. n: so many of it for this much gold. have: how many are for sale, or
  * how many the customer has. want: what the town makes of a unit just now, in hundredths of what one is worth: 200 when it has none, 50
  * when it has twice what it needs. why: '' when it can be done. */
-export interface Offer {key: string; side: Side; kind: 'resource' | 'gear'; what: string; n: number; gold: number; have: number; want: number; why: '' | No}
+export interface Offer {key: string; side: Side; kind: 'resource' | 'gear'; what: string; def: string; n: number; gold: number; have: number; want: number; why: '' | No}
 
 const PRICED = (defs: Defs, s: Stand) => {
-  const kinds = stackDefs(defs), out: {what: Resource, q: Quoted, spare: number}[] = [];
+  const kinds = stackDefs(defs), out: {what: Resource, def: string, q: Quoted, spare: number}[] = [];
   if (s.raw) for (const what of RESOURCES) {
     const shelf = s.shelves[what], worth = kinds[what] && defs[kinds[what]!.def].hundred;
-    if (shelf && worth) out.push({what, q: {have: shelf.have, need: shelf.need, worth}, spare: Math.max(0, Math.min(shelf.spare, shelf.have))});
+    if (shelf && worth) out.push({what, def: kinds[what]!.def, q: {have: shelf.have, need: shelf.need, worth}, spare: Math.max(0, Math.min(shelf.spare, shelf.have))});
   }
   return out;
 };
@@ -76,7 +76,7 @@ export function offers(defs: Defs, s: Stand, all: readonly Carried[], backpack: 
   const out: Offer[] = [], side: Side = s.trade === 'shop' ? 'buy' : 'sell', has = purse(defs, all);
   const put = (o: Omit<Offer, 'key'>) => out.push({key: [o.side, o.what, o.n].join(' '), ...o});
   for (const r of PRICED(defs, s)) {
-    const have = side === 'buy' ? r.spare : has[r.what], more = {side, kind: 'resource' as const, what: r.what as string, have, want: wanted(r.q)};
+    const have = side === 'buy' ? r.spare : has[r.what], more = {side, kind: 'resource' as const, what: r.what as string, def: r.def, have, want: wanted(r.q)};
     // As many as they could have now, or be paid for, is offered besides the round numbers.
     const most = within(0, have, n => ['', 'too few'].includes(weigh(defs, s, all, backpack, side, r, n).why) ? 0 : 1);
     const lots = [...new Set([...LOTS.filter(n => n <= have), ...most ? [most] : []])].sort((a, b) => a - b).map(n => ({n, ...weigh(defs, s, all, backpack, side, r, n)}));
@@ -86,7 +86,7 @@ export function offers(defs: Defs, s: Stand, all: readonly Carried[], backpack: 
     else put({...more, n: side === 'buy' ? 1 : TASTE, gold: side === 'buy' ? 0 : pays(r.q, TASTE) ?? 0, why: 'none'});
   }
   for (const l of lines(defs, s, customer(defs, all, backpack)))
-    put({side: l.side, kind: 'gear', what: l.what, n: 1, gold: l.gold, have: l.have, want: 100, why: l.why || paid(defs, all, backpack, l.side, l.gold, naming(l.what)?.id) ? l.why : 'no room'});
+    put({side: l.side, kind: 'gear', what: l.what, def: naming(l.what)?.def ?? l.what, n: 1, gold: l.gold, have: l.have, want: 100, why: l.why || paid(defs, all, backpack, l.side, l.gold, naming(l.what)?.id) ? l.why : 'no room'});
   return out;
 }
 
