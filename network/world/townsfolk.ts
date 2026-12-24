@@ -1314,7 +1314,7 @@ export function townsfolk(h: Hooks) {
   function clear(ctx: Context, roomId: string, town?: string) {
     if (!towns) return;
     for (const f of [...ctx.db.folk.iter()]) if (f.roomId === roomId && (!town || f.town === town)) h.dropNpc(ctx, f.key);
-    for (const table of ['town', 'townWork', 'townPlan', 'townSite', 'townBlocks', 'townScuff', 'training', 'felling', 'townStock', 'growth', 'townFall', 'townDent', 'outpost', 'lot', 'posted', 'station', 'townNeed', 'townSpare', 'craft', 'facility', 'career'] as const) {
+    for (const table of ['town', 'townWork', 'townPlan', 'townSite', 'townBlocks', 'townScuff', 'training', 'felling', 'townStock', 'growth', 'townFall', 'townDent', 'outpost', 'lot', 'posted', 'station', 'townNeed', 'townSpare', 'craft', 'facility', 'career', 'home', 'workStock'] as const) {
       if (town && table === 'felling') continue; // no town's own
       const rows = ctx.db[table] as unknown as {iter(): Iterable<{key: string, roomId: string}>, key: {delete(key: string): boolean}};
       for (const row of [...rows.iter()])

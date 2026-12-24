@@ -1377,8 +1377,8 @@
    "cells f64()",
    "at u64()",
    "way i32()"
-   ]
-  },
+  ]
+ },
  "called_past": {
   "options": "{name:\"called_past\",public:false}",
   "columns": [
@@ -1394,6 +1394,28 @@
    "id u64().primaryKey()",
    "of string()",
    "after string()"
+  ]
+ },
+ "home": {
+  "options": "{name:\"home\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "town string()",
+   "work string()",
+   "n u32()"
+  ]
+ },
+ "work_stock": {
+  "options": "{name:\"work_stock\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "town string()",
+   "work string()",
+   "resource string()",
+   "amount u32()",
+   "war u32()"
   ]
  }
 }

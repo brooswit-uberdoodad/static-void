@@ -82,6 +82,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-lift.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-layers.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-next-supplies.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-work-balance.test.cjs
+# Whose bed is whose, and what is in each building: gone with the person, and with the town.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-beds.test.cjs
 # What a town keeps by and may sell, building by building, deals with it, and an older world that gets fiber and cloth.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/goods.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-ledger.test.cjs

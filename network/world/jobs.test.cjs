@@ -13,7 +13,7 @@ const program = ts.createProgram(['ledger', 'jobs'].map(f => path.join(__dirname
   {strict: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, outDir: out})
 assert.deepEqual(ts.getPreEmitDiagnostics(program).map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n')), [])
 program.emit()
-const {RESOURCES, stock, plus, less, covers, pay, most, least, parts, total, noPrice} = require(out + '/ledger.js')
+const {RESOURCES, stock, plus, less, covers, pay, most, least, parts, total, sum, draw, noPrice} = require(out + '/ledger.js')
 const {ROLES, inArms, isRole, noJob, offeredAt, openings, placesAt, posting, nearest, raises} = require(out + '/jobs.js')
 
 // ---- What it owns ----
@@ -38,6 +38,21 @@ for (let i = 0; i < 1000; i++) {
   have = left; paid++
 }
 assert.ok(paid > 50 && refused > 50)
+// Out of several places: the first of them first, whole or not at all, and nothing lost or made on the way.
+assert.deepEqual(sum([]), stock()); assert.deepEqual(sum([{gold: 2}, {gold: 3, ore: 1}]), stock({gold: 5, ore: 1}))
+assert.deepEqual(draw([{gold: 2, wood: 7}, {gold: 5}, {gold: 9}], {gold: 6, wood: 7}), [stock(), stock({gold: 1}), stock({gold: 9})])
+assert.equal(draw([{gold: 2}, {wood: 5}], {gold: 3}), undefined); assert.equal(draw([], {gold: 1}), undefined); assert.deepEqual(draw([], {}), [])
+let places = [0, 1, 2, 3].map(() => stock(Object.fromEntries(RESOURCES.map(r => [r, 150])))), drawn = 0, short = 0
+for (let i = 0; i < 1000; i++) {
+  const price = Object.fromEntries(RESOURCES.filter(() => roll(3)).map(r => [r, roll(12)])), was = JSON.stringify(places), left = draw(places, price)
+  assert.equal(JSON.stringify(places), was, 'the places it is given stay as they are')
+  assert.equal(!!left, covers(sum(places), price))
+  if (!left) { short++; continue }
+  assert.equal(left.length, places.length); assert.deepEqual(plus(sum(left), price), sum(places))
+  for (const r of RESOURCES) assert.ok(left.every((p, j) => p[r] >= 0 && p[r] <= places[j][r]) && left.every((p, j) => p[r] === places[j][r] || left.slice(0, j).every(o => !o[r])), r)
+  places = left; drawn++
+}
+assert.ok(drawn > 50 && short > 50)
 assert.equal(noPrice({gold: 1, food: 0}), undefined)
 for (const bad of [undefined, 3, [], {silver: 1}, {gold: 1.5}, {wood: -1}, {ore: 100001}]) assert.ok(noPrice(bad), JSON.stringify(bad))
 
