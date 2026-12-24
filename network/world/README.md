@@ -1142,6 +1142,12 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   as a person and wears and holds what they do, an NPC's what that NPC does; an older client draws a person's as the game's default NPC.
 * **`noise`** gives every foe within `radius` 1 to 32, and 8 up or down, who is an AI a place to go and look at for 12 seconds, once it sees nobody to fight. A camp's goes there; a town's goes no further than the ground it holds, a guard
   no further than its post's, and a raid under way isn't turned. Once within 2 cells it has seen all there is. Nothing is heard by players: it has no sound of its own.
+* **`call`** has one of the pack's `callings` fight beside its user for `seconds` 1 to 60 (`called.ts`): `{kind, creature, equipment, health?, pace?, rest?, skills?, wallrun?}`, as in a camp's wave, up to 32, each `kind` its own.
+  Once in an entry, right inside `does`, on a `self` or a `spot`; a kind the pack doesn't have is refused as the module loads. It has the row, body and mind of a camp's member, so it walks, swings, shoots, is hit and falls by the same rules.
+  It stands to everyone as its caller does, and what it does is its caller's doing: scores, grudges and quarrels are theirs, also for a shot of its that lands once it is gone. It goes for its caller's foes and whatever is hostile within 16 cells of either of them, and for whoever has come to blows
+  with one of the two in the last 8 seconds, though one that shoots leaves neutral players alone, as any shot does. With nobody to fight it keeps within 3 cells of its caller. Its side's help reaches it. Nobody has anything for felling it: no loot, score,
+  grudge or artifact's turn. A town isn't called out by one. One for each user, a new one takes the old one's place, and it goes with its time, or as its caller falls or leaves. With no room for it a use is refused (`place`) and costs nothing; if the room goes
+  during the delay of a spot, the charge is spent. An AI calls one with a foe there, and not while it has one. Clients get it as an NPC, by its `creature`. In a saved room that goes on in a game without its `kind`, it is gone at once.
 * **Conditions of a fight.** `bleeding` costs 1 for every 8 cells its bearer walks, never for being thrown; `exposed`: no ward or shell
   takes anything for them; `dulled`: their next hit does no harm; `clumsy`: half as long again to wind up and recover, whatever they
   do; `cowed`: they can't hurt whoever did it to them; `charged`: a hit on them does 1 to the nearest of their side within 3 cells;
@@ -1193,6 +1199,7 @@ as a WebGL build compiles it: the exact item, slot and number a use asks for, an
 alone, and everything gone and told again over a room change or a lost connection.
 `node conjured.test.cjs` does so with raised blocks, for a player and a townsperson, in a saved room that goes on in a game without any, and with a town at work around them.
 `node likeness.test.cjs` does so with likenesses and noises, for a player and a townsperson, before a camp's, a town's and the room's creature, and in a saved room that goes on in a game without any.
+`node called.test.cjs` does so with those an item calls, for a player and a townsperson: whom they fight, whose doing it is, and a saved room that goes on in a game without any.
 
 ## Ownership and protocol
 

@@ -38,6 +38,9 @@ export interface WaveUnit {
 }
 /** Slot to item id. */
 export type Gear = Record<string, string>;
+/** What a usable item calls up to fight beside its user (called.ts), by the name its entry gives it: a fighter as in a wave, with only what
+ * is in equipment. */
+export type Calling = {kind:string} & Pick<WaveUnit, 'creature' | 'equipment' | 'health' | 'pace' | 'rest' | 'skills' | 'wallrun'>;
 export interface CampDef {
   name:string;
   structure:string;      // a landmark root structure: one per world, at a seeded spot
@@ -54,7 +57,28 @@ const whole = (n:unknown, min:number, max:number):n is number =>
 const span = (n:unknown, min:number, max:number) => typeof n === 'number' && Number.isFinite(n) && n >= min && n <= max;
 const named = (n:unknown) => typeof n === 'string' && /^[a-z0-9][a-z0-9_-]{0,31}$/.test(n);
 
-export const maxCamps = 8, maxCap = 32, maxScavenge = 16;
+export const maxCamps = 8, maxCap = 32, maxScavenge = 16, maxCallings = 32;
+
+function checkFighter(u:Omit<Calling, 'kind'>, fail:(why:string)=>never) {
+  if (!named(u?.creature)) fail('creature names are 1..32 of a-z, 0-9, - and _');
+  if (typeof u.equipment !== 'string' || !u.equipment) fail(u.creature + ' needs equipment');
+  if (!whole(u.health ?? 1, 1, 1_000_000)) fail(u.creature + ' health must be 1..1000000');
+  if (!span(u.pace ?? 1, 0.1, 1)) fail(u.creature + ' pace must be 0.1 to 1');
+  if (!span(u.rest ?? 0, 0, 60)) fail(u.creature + ' rest must be 0 to 60 seconds');
+  try { skillsOf(u.creature, u.skills, u.wallrun); } catch (e) { fail((e as Error).message); }
+}
+/** Check what the world pack has for items to call (called.ts), once, as the module loads. */
+export function checkCallings(callings:Calling[]):void {
+  if (!Array.isArray(callings) || callings.length > maxCallings) throw new RangeError('World pack: callings must be a list of up to ' + maxCallings);
+  const words = new Set(['kind', 'creature', 'equipment', 'health', 'pace', 'rest', 'skills', 'wallrun']);
+  if (new Set(callings.map(c => c?.kind)).size !== callings.length) throw new RangeError('World pack: callings must each have a kind of their own');
+  for (const c of callings) {
+    const fail = (why:string):never => { throw new RangeError('World pack: calling ' + c?.kind + ' ' + why); };
+    if (typeof c?.kind !== 'string' || !/^[a-z0-9][a-z0-9 _-]{0,31}$/.test(c.kind)) fail('kind must be 1..32 of a-z, 0-9, spaces, - and _');
+    checkFighter(c, fail);
+    for (const word of Object.keys(c)) if (!words.has(word)) fail('has nothing called ' + word);
+  }
+}
 
 /** Check the world pack's camps once, as the module loads. */
 export function checkCamps(camps:CampDef[], structures:ReadonlyMap<string, StructureDef>):void {
@@ -76,14 +100,9 @@ export function checkCamps(camps:CampDef[], structures:ReadonlyMap<string, Struc
       fail('has a muster cell outside its structure');
     if (!Array.isArray(c.wave) || !c.wave.length || c.wave.length > 8) fail('needs 1..8 kinds in its wave');
     for (const u of c.wave) {
-      if (!named(u?.creature)) fail('creature names are 1..32 of a-z, 0-9, - and _');
-      if (typeof u.equipment !== 'string' || !u.equipment) fail(u.creature + ' needs equipment');
+      checkFighter(u, fail);
       if (!whole(u.count, 1, maxCap)) fail(u.creature + ' count must be 1..' + maxCap);
-      if (!whole(u.health ?? 1, 1, 1_000_000)) fail(u.creature + ' health must be 1..1000000');
-      if (!span(u.pace ?? 1, 0.1, 1)) fail(u.creature + ' pace must be 0.1 to 1');
-      if (!span(u.rest ?? 0, 0, 60)) fail(u.creature + ' rest must be 0 to 60 seconds');
       if (!span(u.scavenge ?? 0, 0, maxScavenge)) fail(u.creature + ' scavenge must be 0 to ' + maxScavenge + ' cells');
-      try { skillsOf(u.creature, u.skills, u.wallrun); } catch (e) { fail((e as Error).message); }
       // Which items and slots there are is the rules' business (index.ts).
       if (u.gear !== undefined && (!Array.isArray(u.gear) || !u.gear.length || u.gear.length > 16 ||
           u.gear.some(set => !set || typeof set !== 'object' || Array.isArray(set) || !Object.keys(set).length ||

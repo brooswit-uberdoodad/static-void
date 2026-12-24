@@ -17,7 +17,7 @@ import { spanAt } from './mason';
 import { type Span, floors } from './walk';
 import { spawnsOf, type Spawn } from './spawns';
 import type { Outpost } from './country';
-import { type CampDef } from './camps';
+import { type Calling, type CampDef } from './camps';
 import { apron, depositsAt, ease, legacyLayout, mastered, planTown, raise, townSites, treeAt, type Lay, type Raised, type Stage, type TownPlan, type TownSite, type TownsDef } from './towns';
 
 export const size = 32;
@@ -532,6 +532,8 @@ function digits(field:HeightField, x0:number, z0:number) {
 // its waves muster on, in the world, and its structure's id. The spot depends
 // only on the seed, so it is known before any of its chunks are loaded.
 export const camps:readonly CampDef[] = world.pack.camps ?? [];
+/** Whom a usable item can call (called.ts). */
+export const callings:readonly Calling[] = world.pack.callings ?? [];
 export type CampSite = {camp:CampDef, structure:number, muster:{x:number, z:number}[]};
 const sites = new Map<number, CampSite[]>();
 export function campSites(seed:number):CampSite[] {
