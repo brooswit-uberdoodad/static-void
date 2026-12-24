@@ -20,7 +20,7 @@ import {faded, owed, shifted, type Weight} from './repute';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, mayMend, mayRave, maySupport, canWalk, spot} from './character';
 import {type WaveUnit, type Gear, rivals, nextWave, stepToward, stepRound, reachOf, wayTo, openNear, type Reach} from './camps';
-import {move, run, farthest, paced, laden, underWays, sprintUnder, wallrunUnder, featherUnder, halted, handy, BRISK_PACE, DUCK, PACE, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, quantize, validInput, validAct, SPRINT, refill, held, reseat, unheld, rideOf, riding as rideAs, SKIDS, RUN, floors, fitsAt, headroom, straight, clinging, SPENT, heightOf, BODY, LIP, RADIUS, STEP_DOWN, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, FALL_SPEED, featherTicks, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun, type Ways} from './walk';
+import {move, run, farthest, paced, heading as headingOf, JUMP, laden, underWays, sprintUnder, wallrunUnder, featherUnder, halted, handy, BRISK_PACE, DUCK, PACE, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, quantize, validInput, validAct, SPRINT, refill, held, reseat, unheld, rideOf, riding as rideAs, SKIDS, RUN, floors, fitsAt, headroom, straight, clinging, SPENT, heightOf, BODY, LIP, RADIUS, STEP_DOWN, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, FALL_SPEED, featherTicks, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun, type Ways} from './walk';
 import {skillsOf, UNSKILLED, type Skills} from './skills';
 import {CLEAR, type Other, Crowd, among, apart, landedOn, landing, open, other} from './bodies';
 import {gauge, type Course, type Leaper, type Reach as Leaps} from './leaps';
@@ -892,6 +892,9 @@ const wornWays = table({name:'worn_ways', public:false}, {key:t.string().primary
 // Which way somebody looked as they used what takes its user that way (usables.ts heads), for each thing that use left to be done later:
 // what waits, a shot or a zone, a trap, a field, an oil. By which of these it is and its id; it goes with it (uses.ts drops).
 const heading = table({name:'heading', public:false}, {id:t.string().primaryKey(), ax:t.i32(), az:t.i32()});
+// Since when somebody has stood right there, and how far somebody has sprinted, when they last did and which way: only of those who wear what asks for that (uses.ts).
+const stood = table({name:'stood', public:false}, {key:t.string().primaryKey(), x:t.f64(), y:t.f64(), z:t.f64(), at:t.u64()});
+const runUp = table({name:'run_up', public:false}, {key:t.string().primaryKey(), cells:t.f64(), at:t.u64(), way:t.i32()});
 // What waits on somebody (effects.ts after, fell, anchor): the part of that item, by its place
 // among all its parts, for when `at` comes, or for when they go down before that.
 const waiting = table({name:'waiting', public:false}, {id:t.u64().primaryKey().autoInc(), roomId:t.string(), key:t.string(), by:t.string(), faction:t.string(), sparing:t.bool(),
@@ -941,7 +944,7 @@ const thrownItem = table({name:'thrown_item', public:false}, {id:t.u64().primary
 const lastUse = table({name:'last_use', public:false}, {identity:t.identity().primaryKey(), at:t.u64(), sequence:t.u32(), answer:t.string()});
 // One clock while there is any condition, veil, trap, field or conjured block (effectTurn).
 const effectClock = table({name:'effect_clock', public:false}, {scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt()});
-const db = schema({stack,dealing,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,roomNatural,motion,pace,item,issued,stance,npc,projectile,flight,course,barrage,conjured,likeness,lured,called,calledPast,calledShot,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,blow,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,townScuff,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,townSpare,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum,gear,gearClock,casting,used,spark,trap,condition,usableCharge,wornSince,wornWays,heading,lastUse,effectClock,waiting,coat,coatedShot,trail,sparkUser,field,volley,thrownItem});
+const db = schema({stack,dealing,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,roomNatural,motion,pace,item,issued,stance,npc,projectile,flight,course,barrage,conjured,likeness,lured,called,calledPast,calledShot,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,blow,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,townScuff,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,townSpare,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum,gear,gearClock,casting,used,spark,trap,condition,usableCharge,wornSince,wornWays,stood,runUp,heading,lastUse,effectClock,waiting,coat,coatedShot,trail,sparkUser,field,volley,thrownItem});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.
@@ -1359,6 +1362,7 @@ function place(ctx:Context, identity:Player['identity'], roomId:string, at:Cell,
   saveMoves(ctx, playerKey(identity), roomId, {});
   if (!m) { ctx.db.motion.insert({identity,roomId,x:at.x,z:at.z,sequence:0,jump:0,y:0,vy:0,crouch:false,grip:0}); return; }
   ctx.db.motion.identity.update({...m,roomId,x:at.x,z:at.z,y:0,vy:0,crouch:false,grip:0,jump:jump ? (m.jump+1)>>>0 : m.jump});
+  if (catalog.size) use.budged(ctx, playerKey(identity));
 }
 
 // Collision over the chunks loaded for this room. A footprint can reach across
@@ -1598,7 +1602,7 @@ function join(ctx:Context, roomId:string, asked:string, sequenced:boolean, repla
   ctx.db.player.insert({identity:ctx.sender, roomId, ...at, health:back?.health ?? rules.initialPlayerHealth,
     ...chosen, equipment:equip(chosen, at, live), actionSeq:back?.actionSeq ?? 0});
   bringItems(ctx, ctx.sender, roomId);
-  if (catalog.size) { told(ctx, ctx.sender, back?.actionSeq ?? 0, ''); use.gives(ctx, playerKey(ctx.sender)); }
+  if (catalog.size) { told(ctx, ctx.sender, back?.actionSeq ?? 0, ''); use.gives(ctx, playerKey(ctx.sender)); use.comes(ctx, playerKey(ctx.sender)); }
   syncClock(ctx,roomId);
   if (playtest && !ctx.db.playtestClock.roomId.find(roomId))
     ctx.db.playtestClock.insert({scheduledId:0n, scheduledAt:ScheduleAt.interval(PLAYTEST_TICK), roomId});
@@ -2031,6 +2035,7 @@ export type HitBy = {who:string, impact:number, cause:Cause, weapon:string, from
   /** An artifact did it by itself: it sets off no other. */ quiet?:boolean,
   /** What it had a while longer for is over (uses.ts falls): nothing is in the way of that. */ ends?:boolean,
   /** Cells above the target's feet that it landed at, when that is known: whether it is the rider's alone (ridables.ts exposed). */ over?:number,
+  /** It costs that much health, whatever would take a part of a hit of their own: one they took for somebody else (uses.ts takenFor). */ sure?:boolean,
   /** Only madness had it land, there or on whoever was thrown against this one (astray). */ strays?:boolean};
 
 // The state a hit target is in now (impact.ts active).
@@ -2395,6 +2400,7 @@ function delay(ctx:Context, c:Actor, readyAt:bigint, downUntil = c.downUntil) {
 // row and the chunk it belongs to.
 function saveBody(ctx:Context, c:Actor, {wallran, kick, ride, feathered, pace, way, speed, course, ...b}:Body) {
   if (c.kind !== 'ridable') saveMoves(ctx, c.key, c.roomId, {wallran, kick, ride, feathered, pace, way, speed, course});
+  const went = !c.body || b.x !== c.body.x || b.z !== c.body.z || b.y !== c.body.y;
   const at = {x:cellOf(b.x), z:cellOf(b.z)};
   if (c.kind === 'ridable') {
     ctx.db.ridable.key.update({...ctx.db.ridable.key.find(whoOf(c.key))!, ...b});
@@ -2403,6 +2409,7 @@ function saveBody(ctx:Context, c:Actor, {wallran, kick, ride, feathered, pace, w
   if (c.kind === 'npc') {
     const key = whoOf(c.key), n = ctx.db.npc.key.find(key)!;
     ctx.db.npcBody.key.update({...ctx.db.npcBody.key.find(key)!, ...b});
+    if (went && catalog.size) use.budged(ctx, c.key);
     if (!same(at, n)) ctx.db.npc.key.update({...n, ...at, chunk:chunkAt(n.roomId, at), revision:n.revision+1});
     return;
   }
@@ -2419,6 +2426,7 @@ function saveBody(ctx:Context, c:Actor, {wallran, kick, ride, feathered, pace, w
   }
   const p = playerRowOf(ctx, c)!, lease = ctx.db.explorer.identity.find(p.identity)!;
   ctx.db.motion.identity.update({...ctx.db.motion.identity.find(p.identity)!, ...b});
+  if (went && catalog.size) use.budged(ctx, c.key);
   if (same(at, lease)) return;
   // The cell changed: keep explorer and player on it, as a step would.
   const creature = ctx.db.entity.roomId.find(p.roomId);
@@ -2947,7 +2955,7 @@ function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body, others:readon
     const at = part !== undefined ? laden(mx, mz, bits, part) : {mx, mz, act:bits};
     return underWays(at.mx, at.mz, at.act, on);
   };
-  let done = 0, ran = false, onto:Other | undefined, hard = 0;
+  let done = 0, ran = false, went = false, juked = false, sprang = false, onto:Other | undefined, hard = 0;
   for (; done < ticks && !onto && !hard; done++) {
     const from:Body = b, tick:Ahead = (askedX, askedZ, bitsAsked) => {
       onto = undefined;
@@ -2967,7 +2975,13 @@ function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body, others:readon
     if (!i) break;
     const {mx, mz, act:bits} = slowed(i.mx, i.mz, i.bits), next = tick(i.mx, i.mz, i.bits);
     if (fallRules) hard = fallDamage(fallRules, onto ? -from.vy : landing(from, next));
-    if (!led && rules.sprint && onTheRun(from, next, mx, mz, bits)) ran = true;
+    if (next.x !== from.x || next.z !== from.z || next.y !== from.y) went = true;
+    if (!led && rules.sprint && onTheRun(from, next, mx, mz, bits)) {
+      ran = true;
+      if (catalog.size && use.sprints(ctx, c, Math.hypot(next.x - from.x, next.z - from.z), headingOf(mx, mz)) && !limp && !from.vy && !from.crouch) juked = true;
+    }
+    // Nothing came of the jump it asked for: it only goes on falling.
+    if (catalog.size && !led && !limp && bits & JUMP && from.vy && next.vy && next.vy <= from.vy && !clinging(from.grip ?? 0) && !clinging(next.grip ?? 0) && (next.wallran ?? 0) === (from.wallran ?? 0)) sprang = true;
     b = {x:next.x, z:next.z, y:next.y, vy:next.vy, crouch:next.crouch, grip:next.grip ?? 0, wallran:next.wallran, kick:next.kick, ride:next.ride, feathered:next.feathered, pace:next.pace, way:next.way, speed:next.speed, course:next.course};
   }
   if (done) {
@@ -2975,6 +2989,9 @@ function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body, others:readon
     crowd.put({key:c.key, x:cellOf(b.x), z:cellOf(b.z)});
   }
   if (ran) winds(ctx, c);
+  if (went && catalog.size) use.budged(ctx, c.key);
+  if (juked) use.event(ctx, c.key, 'juked');
+  if (sprang && !onto && !hard) use.event(ctx, c.key, 'airJump');
   const from = toppling(ctx) ? ctx.db.toppled.key.find(c.key) : undefined;
   if (from && !b.vy) ctx.db.toppled.key.delete(c.key);
   if ((onto || hard) && c.health) land(ctx, c, b, onto, hard, from?.who);
@@ -3121,9 +3138,9 @@ const carrierOf = (c:Actor) => c.identity ? hexOf(c.identity) : c.key;
 // table would be out of everybody's reach. Of one inside a generated tower
 // only the distance is known.
 type OnGround = {x:number, z:number};
-function reaches({columns, world, over}:Scene, c:Actor, it:OnGround):boolean {
+function reaches({columns, world, over}:Scene, c:Actor, it:OnGround, more = 0):boolean {
   const at = spot(c), dx = it.x-at.x, dz = it.z-at.z, distance = Math.hypot(dx, dz);
-  if (distance > reachCells) return false;
+  if (distance > reachCells * (1 + more)) return false;
   const x = cellOf(it.x), z = cellOf(it.z), col = columns(x, z);
   if (col && !over?.open(x, z)) return true;
   const feet = feetOf(world, c), low = col ? col.base : world.feet({x:it.x, z:it.z, y:0, vy:0, crouch:false});
@@ -3179,7 +3196,7 @@ function trade(ctx:Context, c:Actor, ask:Extract<Intent, {act:'trade'}>, scene:S
 // again here. For everyone, person or AI.
 function take(ctx:Context, c:Actor, id:bigint, to:string|undefined, scene:Scene) {
   const it = itemsOn && c.health ? ctx.db.item.id.find(id) : undefined;
-  if (!it || it.owner!=='' || it.roomId!==c.roomId || !reaches(scene, c, it)) return;
+  if (!it || it.owner!=='' || it.roomId!==c.roomId || !reaches(scene, c, it, catalog.size ? use.reaching(ctx, c) / 100 : 0)) return;
   const owner = carrierOf(c), now = carried(ctx, owner);
   // Units go onto what there is of the same first. What is left of them is taken as anything else is, and stays where it lies if there is no place for it.
   const units = to === undefined && stacksOn ? ctx.db.stack.id.find(id) : undefined;
@@ -3332,9 +3349,9 @@ function takeHit(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy):'hit' 
   if (met && !beside && !strays) wronged(ctx, c.roomId, c.faction, by.who);
   if (met && !by.steady && !strays) summoned.blows(ctx, c.key, by.who);
   if (catalog.size && met && use.lingers(ctx, c.key)) damage = 0;
-  if (catalog.size && met) ({damage, by} = use.tempered(ctx, c, damage, by));
-  let past = damage && met ? damage - warded(ctx, c, damage, by.who) : damage;
-  if (catalog.size && past && met) past -= use.shelled(ctx, c, past);
+  if (catalog.size && met && !by.sure) ({damage, by} = use.tempered(ctx, c, damage, by));
+  let past = damage && met && !by.sure ? damage - warded(ctx, c, damage, by.who) : damage;
+  if (catalog.size && past && met && !by.sure) past -= use.shelled(ctx, c, past);
   if (catalog.size && past && met && use.absorbs(ctx, c, 'struck', by)) past = 0;
   if (damage && !past && !by.fells && !by.push) return 'blocked';
   // Whoever is linked to it takes a part of that, before anything of its own: it is looked at anew after that.
@@ -3348,7 +3365,7 @@ function takeHit(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy):'hit' 
   // Up on something: what isn't meant for them alone is shared with it, the one
   // hit in two parts (ridables.ts). It may break or drop under them, and they
   // may go down off it; whoever is left stays as they are.
-  const up = c.mount ? mountOf(ctx, c.key) : undefined, both = !!up && !!past && !by.ends && !exposed(up.kind, 0, by.over);
+  const up = c.mount ? mountOf(ctx, c.key) : undefined, both = !!up && !!past && !by.ends && !by.sure && !exposed(up.kind, 0, by.over);
   const part = both ? shared(up.kind, past, up.row.owed) : undefined;
   if (part) harmRidable(ctx, up!.row, part.ride, part.owed, by.who);
   let health = Math.max(0, c.health - (part?.rider ?? past));
@@ -3359,6 +3376,7 @@ function takeHit(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy):'hit' 
     if (again?.mount) getOff(ctx, again, true);
     return 'hit';
   }
+  if (!health && c.health && met && catalog.size && use.takenFor(ctx, c, part?.rider ?? past, by)) return 'hit';
   if (health !== c.health) saveHealth(ctx, c, health);
   if (catalog.size && health && health < c.health) use.hurt(ctx, c.key, by);
   if (catalog.size && health === 1 && c.health > 1 && !by.quiet) use.event(ctx, c.key, 'low');
@@ -3875,11 +3893,14 @@ function raiseGuard(ctx:Context, blocking:boolean, ax:number, az:number) {
 // in a drawn kit with a facing, and the strike comes from within blockArc of
 // that facing. From behind, from the very spot it stands on, or with the
 // shield lowered, the strike lands as usual.
+/** Which way somebody holds their raised shield, if they do. */
+function shieldUp(ctx:Context, identity:Player['identity']) {
+  return ctx.db.stance.identity.find(identity)?.blocking && holding(ctx, identity)?.canBlock ? ctx.db.guard.identity.find(identity) ?? undefined : undefined;
+}
 function shieldTakes(ctx:Context, target:Player, from:{x:number, z:number}):boolean {
   if (!blockArc || !target.health) return false;
-  const s = ctx.db.stance.identity.find(target.identity);
-  const g = ctx.db.guard.identity.find(target.identity);
-  if (!s?.blocking || !g || !holding(ctx, target.identity)?.canBlock) return false;
+  const g = shieldUp(ctx, target.identity);
+  if (!g) return false;
   const here = standing(ctx, target);
   if (Math.hypot(from.x - here.x, from.z - here.z) < 1e-6) return false;
   return inFront(here.x, here.z, g.x, g.z, from.x, from.z, Infinity, blockArc);
@@ -4854,6 +4875,7 @@ const use = uses(catalog, armour, {characterOf, targetOf, saveHealth, wholeOf, d
     if (c.identity) { if (away) refreshStance(ctx, c.identity, c.roomId); } else bears(ctx, c.key);
     handled(ctx, c.key, had);
   },
+  blocking:(ctx, c) => !!blockArc && !!c.identity && !!shieldUp(ctx, c.identity),
   unaware:(ctx, c) => c.kind === 'npc' && !(ctx.db.campUnit.key.find(whoOf(c.key)) ?? ctx.db.folk.key.find(whoOf(c.key)))?.foe,
   pull(ctx, key, to, cells, by) {
     const c = characterOf(ctx, key);
@@ -4924,13 +4946,14 @@ export const usesInMyRoom = db.view({name:'uses_in_my_room', public:true},
       .map(({id:_i, roomId:_r, key, item, slot, ...u}) => ({who:key, ...u, item:key === mine && slot ? item : 0n, slot:key === mine ? slot : ''}));
   });
 // Sender-scoped: what everybody I see has for a while. until by the server's clock.
-// 0: for as long as I wear what gives it, only of mine and what my client moves me by (walk.ts Ways).
+// 0: for as long as I wear what gives it, only of mine and what my client moves me by (walk.ts Ways), or how much further off I
+// can pick something up (reach), left then being that part in hundredths.
 export const conditionsInMyRoom = db.view({name:'conditions_in_my_room', public:true},
   t.array(t.row('ConditionInMyRoom', {who:t.string(), is:t.string(), until:t.u64(), left:t.i32()})), ctx => {
     const mine = playerKey(ctx.sender), worn = catalog.size ? ctx.db.wornWays.key.find(mine) : undefined, any = catalog.size > 0 && Number(ctx.db.condition.count()) > 0;
     const self = any || worn ? ctx.db.player.identity.find(ctx.sender) : undefined;
     if (!self) return [];
-    const seen = any ? seesWho(ctx, self) : undefined, own = worn?.given.split(' ').map(is => ({who:mine, is, until:0n, left:0})) ?? [];
+    const seen = any ? seesWho(ctx, self) : undefined, own = worn?.given.split(' ').map(word => { const [is, left = '0'] = word.split(':'); return {who:mine, is, until:0n, left:Number(left)}; }) ?? [];
     return seen ? [...[...ctx.db.condition.iter()].filter(r => !r.resting && seen(r.key)).map(({key, is, until, left}) => ({who:key, is, until, left})), ...own] : own;
   });
 // Sender-scoped: the traps in my room, a foe's only from close by. arms: when
@@ -5277,7 +5300,7 @@ export const hitStatesInMyRoom = db.view({name:'hit_states_in_my_room', public:t
 const CAMP_TICK = 100_000n;
 const WALK_TICKS = Number(CAMP_TICK / TICK_MICROS);
 type Mind = NonNullable<ReturnType<Context['db']['campUnit']['key']['find']>>;
-const unitOf = (u:Mind):Pick<WaveUnit, 'health' | 'pace' | 'rest' | 'scavenge'> | undefined =>
+const unitOf = (u:Mind):Pick<WaveUnit, 'health' | 'pace' | 'rest' | 'scavenge'> & {stays?:boolean} | undefined =>
   camps.find(d=>d.name===u.camp)?.wave[u.kind] ?? (catalog.size ? callingOf(callings, u.camp) : undefined);
 
 // How whoever holds it fights, if at all: a shooter by the kind of its shot.
@@ -5652,6 +5675,7 @@ function think(ctx:Context, c:Actor, u:Mind, scene:Scene):Intent[] {
     mind({foe:foe.key, fx:facing.x, fz:facing.z, loot:0n});
     return attack && now >= c.readyAt + micros(unit.rest ?? 0) ? [attack] : [];
   }
+  if (unit.stays) { mind({foe:foe?.key ?? '', ...(foe ? {fx:facing.x, fz:facing.z} : {})}); return []; }
   // Gear comes after staying alive: not with a foe near, nor with one who
   // could hit it from where they are.
   const looks = !!unit.scavenge && (u.loot !== 0n || now >= u.lootAt);

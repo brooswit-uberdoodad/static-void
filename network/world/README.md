@@ -1144,7 +1144,7 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   as a person and wears and holds what they do, an NPC's what that NPC does; an older client draws a person's as the game's default NPC.
 * **`noise`** gives every foe within `radius` 1 to 32, and 8 up or down, who is an AI a place to go and look at for 12 seconds, once it sees nobody to fight. A camp's goes there; a town's goes no further than the ground it holds, a guard
   no further than its post's, and a raid under way isn't turned. Once within 2 cells it has seen all there is. Nothing is heard by players: it has no sound of its own.
-* **`call`** has one of the pack's `callings` fight beside its user for `seconds` 1 to 60 (`called.ts`): `{kind, creature, equipment, health?, pace?, rest?, skills?, wallrun?}`, as in a camp's wave, up to 32, each `kind` its own.
+* **`call`** has one of the pack's `callings` fight beside its user for `seconds` 1 to 60 (`called.ts`): `{kind, creature, equipment, health?, pace?, rest?, skills?, wallrun?, stays?}`, as in a camp's wave, up to 32, each `kind` its own; one that `stays` never leaves where it was put, such as a post that shoots.
   Once in an entry, right inside `does`, on a `self` or a `spot`; a kind the pack doesn't have is refused as the module loads. It has the row, body and mind of a camp's member, so it walks, swings, shoots, is hit and falls by the same rules.
   It stands to everyone as its caller does, and what it does is its caller's doing: scores, grudges and quarrels are theirs, also for a shot of its that lands once it is gone. It goes for its caller's foes and whatever is hostile within 16 cells of either of them, and for whoever has come to blows
   with one of the two in the last 8 seconds, though one that shoots leaves neutral players alone, as any shot does. With nobody to fight it keeps within 3 cells of its caller. Its side's help reaches it. Nobody has anything for felling it: no loot, score,
@@ -1179,15 +1179,21 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   hands full too. They have no row and no end, so nothing strips them, and no client is told of them but the wearer's own of those of moving,
   with an `until` of 0 (`worn_ways`, `conditions_in_my_room`), which no list of conditions shows.
   `recharge` there has a charge of one kind of item (`what`) back sooner by a part of its time (`by`, at most half for all it wears).
+  `reach` there picks things up from further off by a part (`by`, 0.1 to 2) of `reachCells`; its wearer's client is told so as `reach` in `conditions_in_my_room`, with `left` the percent: the sum of what they wear in whole hundredths, which is also what the server goes by.
+  An `if` of `blocking` is a shield held up, and of `duel` exactly one living foe within six cells.
 * **What an artifact answers** (`on`): `struck` by somebody (not a fall, a burn or itself) or having `blocked` a strike with a shield,
   either narrowed by `cause` to a `strike` or a `shot`; a `hit` of its weapon that got there, a `shotHit`, a `thrownHit`, a `bashed`
   or a `felled`; `low`, down to 1; `afflicted` by a bad condition; `gaveHealth` to somebody else; `drank` or `usedScroll`, once that went off;
-  a `landing` that hurts; `falling`. What an artifact does sets off no other, and no shield takes a shot, so `blocked` by one is refused.
+  a `landing` that hurts; `falling`. Its wearer's own movement: `juked`, a turn of 60 to 120 degrees at a sprint on the ground; `airJump`, a fresh press
+  of Space in the air with nothing to jump off, which their client foresees nothing of; `still`, once they have stood in one place for `seconds` by the clock, which a step or a
+  blow begins again (`stood`), and again whenever its cooldown is over. An `if` of `sprinted` is six cells at a sprint in one go, at most two seconds ago (`run_up`). What an artifact does sets off no other, and no shield takes a shot, so `blocked` by one is refused.
 * **What only an artifact does.** `absorb` takes the whole of the hit or the landing it answers: after wards and shells, no harm, and nobody is
   thrown. `linger`, on `falling`, keeps its wearer at 1 health for `seconds`, past hurting and mending (`lingering`, a condition nothing
   else gives or ends); then they go down by whoever struck that blow, unless a hit of their own hurt somebody first. `refund` has charges back:
   `seconds` of the wait of the very item that was thrown (`this`), if whoever threw it still has it in the slot it was thrown from as it
   lands, and of no other like it, or `charges` for all in the quick slots (`quick`), never more than are missing.
+  `takeFor`, on `friendFalling`, takes the hit that would have a friend within `radius` cells down: the friend isn't hurt at all, and the nearest wearer with more
+  health than the hit costs loses that much, past their armor, and past a ward, a shell or `unburnt` of their own. `radius` is measured up and down too. Only somebody's blow, as for `struck`.
   `most` on a `burst` keeps it to the nearest few it would do something for, and `who` `others` is friends without the user.
 * **To clients**: `my_charges` (max, seconds and the saved time), `my_use` (the answer to the last
   request, "" when it was taken), `uses_in_my_room` (who uses which kind, with which motion, its cast and
