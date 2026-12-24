@@ -30,11 +30,13 @@ namespace StaticVoid
     /// separated by '/' and run back to front (z), and each character is one
     /// voxel along x: '.' or ' ' is empty, any other character is a palette key.
     /// palette entries are "k=#rrggbb". pivot is the point, in voxels, that sits
-    /// on the bone or socket.
+    /// on the bone or socket. voxel is the size of one of its voxels where it
+    /// isn't the set's (0), for a small thing drawn finely.
     [Serializable]
     public sealed class VoxelModelData
     {
         public string id;
+        public float voxel;
         public float[] pivot;
         public string[] palette;
         public string[] layers;

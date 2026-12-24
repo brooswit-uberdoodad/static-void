@@ -22,16 +22,18 @@ namespace StaticVoid
 
         /// One item id from the game's items: its name, a colour (#rrggbb)
         /// and the size of the placeholder drawn in hand, and on the ground and
-        /// in slots when the game's character set has no art for the item.
+        /// in slots when the game's character set has no art for the item. What
+        /// using it is like (ItemUse) is for its tooltip and the quick bar.
         [Serializable]
-        public sealed class Item
+        public sealed class Item : ItemUse
         {
             public string id, name, color;
             public float length = .7f, width = .08f;
         }
 
         /// A default key for an action: inventory, pickUp, drawHolster,
-        /// swapKit, grip or drop. Players can rebind each on the screen.
+        /// swapKit, grip, drop or quick1 to quick4. Players can rebind each on
+        /// the screen.
         [Serializable]
         public sealed class Key
         {
@@ -50,9 +52,26 @@ namespace StaticVoid
             public float reach = 1.6f;
         }
 
+        /// Those of the world's people to deal with, by the creature they look
+        /// like, and what to call them: only for who is asked on screen, as the
+        /// server decides who deals in what (StaticVoidTrading).
+        [Serializable]
+        public sealed class Trader
+        {
+            public string[] creatures = Array.Empty<string>();
+            public string label;
+        }
+
+        public Trader[] traders = Array.Empty<Trader>();
+        /// The item that is money.
+        public string money = "gold";
         public Slot[] equipmentSlots = Array.Empty<Slot>();
         public Node[] nodes = Array.Empty<Node>();
         public int backpackSize = 24, backpackColumns = 6;
+        /// The server's slot names for the quick slots, first key first, four at
+        /// most: usable items are put there to be used by a key
+        /// (StaticVoidQuickBar). None in a game without usable items.
+        public string[] quickSlots = Array.Empty<string>();
         public Item[] items = Array.Empty<Item>();
         public Key[] keys = Array.Empty<Key>();
 
@@ -61,9 +80,12 @@ namespace StaticVoid
             var catalog = string.IsNullOrEmpty(json) ? new StaticVoidItemCatalog() : JsonUtility.FromJson<StaticVoidItemCatalog>(json);
             catalog = catalog ?? new StaticVoidItemCatalog();
             catalog.equipmentSlots = catalog.equipmentSlots ?? Array.Empty<Slot>();
+            catalog.quickSlots = Array.FindAll(catalog.quickSlots ?? Array.Empty<string>(), slot => !string.IsNullOrEmpty(slot));
+            if (catalog.quickSlots.Length > StaticVoidInventory.QuickKeys) Array.Resize(ref catalog.quickSlots, StaticVoidInventory.QuickKeys);
             catalog.items = catalog.items ?? Array.Empty<Item>();
             catalog.keys = catalog.keys ?? Array.Empty<Key>();
             catalog.nodes = Array.FindAll(catalog.nodes ?? Array.Empty<Node>(), n => n != null && n.objects != null);
+            catalog.traders = Array.FindAll(catalog.traders ?? Array.Empty<Trader>(), t => t != null && t.creatures != null);
             catalog.backpackSize = Mathf.Clamp(catalog.backpackSize, 1, 64);
             catalog.backpackColumns = Mathf.Clamp(catalog.backpackColumns, 1, 16);
             return catalog;
@@ -85,6 +107,13 @@ namespace StaticVoid
         public Node NodeOf(int obj)
         {
             foreach (var node in nodes) if (Array.IndexOf(node.objects, obj) >= 0) return node;
+            return null;
+        }
+
+        /// The trader who looks like this, or null.
+        public Trader TraderOf(string creature)
+        {
+            foreach (var trader in traders) if (Array.IndexOf(trader.creatures, creature) >= 0) return trader;
             return null;
         }
 
@@ -114,11 +143,14 @@ namespace StaticVoid
     public sealed class StaticVoidInventory : MonoBehaviour
     {
         public const float ReachCells = 1.5f;
-        public static readonly string[] Actions = { "inventory", "pickUp", "drawHolster", "swapKit", "grip", "drop" };
+        public const int QuickKeys = 4;
+        public static readonly string[] Actions = { "inventory", "pickUp", "drawHolster", "swapKit", "grip", "drop",
+            "quick1", "quick2", "quick3", "quick4" };
         static readonly Dictionary<string, KeyCode> Defaults = new Dictionary<string, KeyCode>
         {
             { "inventory", KeyCode.I }, { "pickUp", KeyCode.E }, { "drawHolster", KeyCode.F },
             { "swapKit", KeyCode.Q }, { "grip", KeyCode.V }, { "drop", KeyCode.X },
+            { "quick1", KeyCode.Alpha1 }, { "quick2", KeyCode.Alpha2 }, { "quick3", KeyCode.Alpha3 }, { "quick4", KeyCode.Alpha4 },
         };
         const string PrefsPrefix = "sv.keys.";
 
@@ -147,6 +179,8 @@ namespace StaticVoid
             inventory.session = session;
             inventory.world = world;
             inventory.enabled = true;
+            if (inventory.catalog.quickSlots.Length > 0) StaticVoidQuickBar.Attach(inventory);
+            if (inventory.catalog.traders.Length > 0) (inventory.trading = session.gameObject.AddComponent<StaticVoidTrading>()).inventory = inventory;
         }
 
         readonly Dictionary<string, KeyCode> keys = new Dictionary<string, KeyCode>();
@@ -165,6 +199,9 @@ namespace StaticVoid
         bool wasDrawn;
 
         public bool IsOpen => open;
+
+        /// Set while another screen is up, which has its own lines to show.
+        internal bool hidden;
 
         /// The key the game gathers with (StaticVoidRoomSession.SendGather),
         /// for the hint; None shows none.
@@ -202,6 +239,22 @@ namespace StaticVoid
             return units;
         }
 
+        /// The quick bar beside this, if the game has quick slots: its height is
+        /// kept clear under the hints, and the screen shows its charges.
+        [NonSerialized] public StaticVoidQuickBar bar;
+        StaticVoidTrading trading;
+
+        /// Whether the equipment screen or dealing with a trader has the screen,
+        /// and with it the keys.
+        public bool ScreenTaken => open || trading != null && trading.IsOpen;
+
+        /// The action a quick slot's key is bound as, from 0.
+        public static string QuickAction(int slot) => "quick" + (slot + 1);
+
+        // Whether this game has any use for an action.
+        bool Used(string action) => !action.StartsWith("quick", StringComparison.Ordinal) ||
+            action[action.Length - 1] - '0' <= catalog.quickSlots.Length;
+
         void OnEnable()
         {
             LoadKeys();
@@ -229,9 +282,17 @@ namespace StaticVoid
             foreach (var pair in Defaults) keys[pair.Key] = pair.Value;
             foreach (var key in catalog.keys)
                 if (key != null && Defaults.ContainsKey(key.action ?? "") && TryKey(key.key, out var code)) keys[key.action] = code;
+            var own = new Dictionary<string, KeyCode>(keys);
             foreach (var action in Actions)
                 if (TryKey(PlayerPrefs.GetString(PrefsPrefix + action, ""), out var code)) keys[action] = code;
+            // A choice from before there were quick slots (1 to draw a kit) must
+            // not make one key do two jobs. Kept, so it is settled only once.
+            foreach (var action in QuickBindings.Settle(Array.FindAll(Actions, Quick), Array.FindAll(Actions, a => !a.StartsWith("quick", StringComparison.Ordinal)), keys, own))
+                PlayerPrefs.SetString(PrefsPrefix + action, keys[action].ToString());
         }
+
+        // A quick slot this game has.
+        bool Quick(string action) => action.StartsWith("quick", StringComparison.Ordinal) && Used(action);
 
         static bool TryKey(string name, out KeyCode code)
         {
@@ -247,7 +308,7 @@ namespace StaticVoid
             if (!Defaults.ContainsKey(action) || code == KeyCode.None || code == KeyCode.Escape) return;
             // One key, one action: a key already in use swaps with this one.
             foreach (var other in Actions)
-                if (other != action && KeyFor(other) == code)
+                if (other != action && Used(other) && KeyFor(other) == code)
                 {
                     keys[other] = KeyFor(action);
                     PlayerPrefs.SetString(PrefsPrefix + other, keys[other].ToString());
@@ -263,7 +324,8 @@ namespace StaticVoid
 
         IEnumerable<StaticVoidItemState> Items => frame?.items ?? Array.Empty<StaticVoidItemState>();
 
-        bool TryMine(string slot, out StaticVoidItemState item)
+        /// What this player has in a slot, by the server's name for it.
+        public bool TryMine(string slot, out StaticVoidItemState item)
         {
             foreach (var candidate in Items)
                 if (candidate.owner == Me && candidate.slot == slot) { item = candidate; return true; }
@@ -670,10 +732,11 @@ namespace StaticVoid
                 rebinding = null;
                 Event.current.Use();
             }
-            if (!open) { Hud(); return; }
+            if (!open) { if (!hidden) Hud(); return; }
             var width = Mathf.Min(760, Screen.width - 24);
             var height = Mathf.Min(520, Screen.height - 24);
             var area = new Rect((Screen.width - width) / 2, (Screen.height - height) / 2, width, height);
+            pointed = null;
             GUI.Box(area, "Equipment");
             GUILayout.BeginArea(new Rect(area.x + 12, area.y + 24, area.width - 24, area.height - 36));
             scroll = GUILayout.BeginScrollView(scroll);
@@ -682,6 +745,7 @@ namespace StaticVoid
             Armour();
             GUILayout.Space(8);
             Kits();
+            Quick();
             GUILayout.EndVertical();
             GUILayout.BeginVertical();
             GUILayout.Label("Backpack");
@@ -694,6 +758,48 @@ namespace StaticVoid
             GUILayout.EndHorizontal();
             GUILayout.EndScrollView();
             GUILayout.EndArea();
+            if (pointed != null && Event.current.type == EventType.Repaint) Tooltip(Event.current.mousePosition, pointed);
+        }
+
+        // The item the pointer is over this pass.
+        string pointed;
+
+        // What an item is and does, by the pointer and all on the screen.
+        void Tooltip(Vector2 at, string id)
+        {
+            if (!TryOwned(id, out var item)) return;
+            var content = new GUIContent(string.Join("\n", Words(item).ToArray()));
+            var style = new GUIStyle(GUI.skin.box) { alignment = TextAnchor.UpperLeft, wordWrap = true, padding = new RectOffset(10, 10, 8, 8) };
+            var width = Mathf.Min(280, Screen.width - 8, style.CalcSize(content).x + 1);
+            var height = style.CalcHeight(content, width);
+            var r = new Rect(at.x + 16, at.y + 12, width, height);
+            if (r.xMax > Screen.width - 4) r.x = Mathf.Max(4, at.x - 10 - width);
+            r.y = Mathf.Clamp(r.y, 4, Mathf.Max(4, Screen.height - height - 4));
+            // The skin's box lets the slots behind it show through.
+            var old = GUI.color;
+            GUI.color = new Color(.07f, .08f, .1f, .96f);
+            GUI.DrawTexture(r, Texture2D.whiteTexture);
+            GUI.color = old;
+            GUI.Box(r, content, style);
+        }
+
+        List<string> Words(StaticVoidItemState item) =>
+            QuickWords.Tooltip(catalog.Name(item), catalog.Find(item.def), Charge(item));
+
+        QuickSlot Charge(StaticVoidItemState item) => bar != null ? bar.Look(item.slot, item) : new QuickSlot { id = item.id, def = item.def };
+
+        // The quick slots, with the key that uses each.
+        void Quick()
+        {
+            if (catalog.quickSlots.Length == 0) return;
+            GUILayout.Label("Quick slots");
+            var row = GUILayoutUtility.GetRect(catalog.quickSlots.Length * (Cell + Gap), Cell + 16);
+            for (var i = 0; i < catalog.quickSlots.Length; i++)
+            {
+                var r = new Rect(row.x + i * (Cell + Gap), row.y + 15, Cell, Cell);
+                GUI.Label(new Rect(r.x, row.y, Cell, 15), QuickWords.Key(KeyFor(QuickAction(i)).ToString()));
+                SlotButton(r, catalog.quickSlots[i]);
+            }
         }
 
         void Hud()
@@ -710,7 +816,7 @@ namespace StaticVoid
             if (lines.Count == 0) return;
             var text = string.Join("\n", lines);
             var h = 22 * lines.Count + 8;
-            GUI.Box(new Rect(Screen.width / 2f - 200, Screen.height - h - 16, 400, h), text);
+            GUI.Box(new Rect(Screen.width / 2f - 200, Screen.height - h - 16 - (bar != null ? bar.Height : 0), 400, h), text);
         }
 
         void Armour()
@@ -777,25 +883,29 @@ namespace StaticVoid
             GUI.color = old;
             if (filled)
             {
-                var swatch = new Rect(r.x + 6, r.y + 6, r.width - 12, r.height - 26);
-                // The item's own art where the game has some, else its colour.
-                var picture = StaticVoidItemModels.Cached(StaticVoidCharacters.Library, item.def);
-                if (picture != null) GUI.DrawTexture(swatch, picture, ScaleMode.ScaleToFit, true);
-                else
-                {
-                    var tint = GUI.color;
-                    GUI.color = catalog.ColorOf(item.def);
-                    GUI.DrawTexture(swatch, Texture2D.whiteTexture);
-                    GUI.color = tint;
-                }
+                Picture(new Rect(r.x + 6, r.y + 6, r.width - 12, r.height - 26), item.def);
                 GUI.Label(new Rect(r.x + 2, r.yMax - 19, r.width - 4, 18), catalog.Name(item.def));
                 if (item.amount > 0) GUI.Label(new Rect(r.x + 4, r.y + 2, r.width - 6, 18), item.amount.ToString());
+                var charge = Charge(item);
+                if (charge.counted) GUI.Label(new Rect(r.x + 4, r.y + (item.amount > 0 ? 18 : 2), r.width - 6, 18), charge.charges + "/" + charge.max);
+                if (r.Contains(Event.current.mousePosition)) pointed = item.id;
             }
             if (!clicked) return;
             if (selected == null) { if (filled) selected = item.id; return; }
             if (chosen) { selected = null; return; }
             session.MoveItem(selected, slot);
             selected = null;
+        }
+
+        // The item's own art where the game has some, else its colour.
+        internal void Picture(Rect r, string def)
+        {
+            var picture = StaticVoidItemModels.Cached(StaticVoidCharacters.Library, def);
+            if (picture != null) { GUI.DrawTexture(r, picture, ScaleMode.ScaleToFit, true); return; }
+            var tint = GUI.color;
+            GUI.color = catalog.ColorOf(def);
+            GUI.DrawTexture(r, Texture2D.whiteTexture);
+            GUI.color = tint;
         }
 
         void Selection()
@@ -806,7 +916,8 @@ namespace StaticVoid
                 return;
             }
             GUILayout.BeginHorizontal();
-            GUILayout.Label(catalog.Name(item));
+            // The words are here too, for a screen with no pointer to hover with.
+            GUILayout.Label(string.Join("\n", Words(item).ToArray()));
             if (GUILayout.Button("Drop", GUILayout.Width(90))) { session.DropItem(item.id); selected = null; }
             GUILayout.EndHorizontal();
         }
@@ -816,6 +927,7 @@ namespace StaticVoid
             GUILayout.Label("Controls (click to change)");
             foreach (var action in Actions)
             {
+                if (!Used(action)) continue;
                 GUILayout.BeginHorizontal();
                 GUILayout.Label(Label(action), GUILayout.Width(150));
                 var text = rebinding == action ? "Press a key…" : KeyFor(action).ToString();
@@ -834,7 +946,7 @@ namespace StaticVoid
                 case "swapKit": return "Swap kit";
                 case "grip": return "Change grip";
                 case "drop": return "Drop weapon";
-                default: return action;
+                default: return action.StartsWith("quick", StringComparison.Ordinal) ? "Use quick slot " + action.Substring(5) : action;
             }
         }
     }

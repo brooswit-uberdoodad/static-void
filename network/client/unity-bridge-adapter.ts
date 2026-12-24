@@ -47,6 +47,11 @@ type UnityCallbacks = {
   // and its wind-up (µs): StaticVoidRoomSession.ApplyAttacks. initial as for
   // onHits.
   onAttacks?: (frame: { roomId: string; rows: unknown[]; initial: boolean }) => void;
+  // Each character's latest gear change (draw, stow, swap, equip, unequip,
+  // move), the item, what it took the place of and how long its hands are busy
+  // with it (µs): StaticVoidRoomSession.ApplyGear. seq goes up with each;
+  // initial as for onAttacks.
+  onGear?: (frame: { roomId: string; rows: unknown[]; initial: boolean }) => void;
   // Every weapon's swing timing, from the world's item data: wind-up, active
   // cut and recovery (µs) by the weapon name swing rows carry ('*' the
   // default, '' the room creature): StaticVoidRoomSession.ApplyMeleeTimings.
@@ -69,6 +74,17 @@ type UnityCallbacks = {
   // recovery after a shot (µs), and whether it is being loaded or is loaded, one
   // row or none: StaticVoidRoomSession.ApplyLoading.
   onLoading?: (frame: { rows: unknown[] }) => void;
+  // Using items (uses.ts), each on a subscription of its own, whole each time:
+  // the charges missing from what this player carries (none listed: full), how
+  // their latest request to use something went and the server's time then, each
+  // character's latest use, what everybody has for a while, and the traps they
+  // know of. Item and trap ids are decimal strings, '' for an item that isn't
+  // this player's to know; times are microseconds.
+  onCharges?: (frame: { roomId: string; rows: unknown[] }) => void;
+  onUseAnswer?: (frame: { roomId: string; now: number; sequence: number; answer: string }) => void;
+  onUses?: (frame: { roomId: string; rows: unknown[]; initial: boolean }) => void;
+  onConditions?: (frame: { roomId: string; rows: unknown[] }) => void;
+  onTraps?: (frame: { roomId: string; rows: unknown[] }) => void;
   // The kinds of ridable in this world and the ones near this player
   // (ridables.ts): StaticVoidRoomSession.ApplyRidables. Whole each time.
   onRidables?: (frame: { roomId: string; kinds: unknown[]; rows: unknown[] }) => void;
@@ -85,6 +101,10 @@ type UnityCallbacks = {
   // before, each section of one whose blocks changed, and every stump near, as
   // JSON: StaticVoidRoomSession.ApplyTowns. A few works a frame when there are many.
   onTowns?: (frame: string) => void;
+  // What this player could buy and sell with whoever they are dealing with, each
+  // at its price now or with why not: StaticVoidRoomSession.ApplyTrade. All of
+  // it each time, and no lines when they are dealing with nobody.
+  onTrade?: (frame: { lines: unknown[] }) => void;
   onError: (error: unknown) => void;
 };
 
@@ -114,6 +134,8 @@ type Session = {
   strikes?: SubscriptionHandle;
   // Optional too: a world server from before telegraphed melee has no attack view.
   attacks?: SubscriptionHandle;
+  // Optional too: a world server from before gear changes has no such view.
+  gear?: SubscriptionHandle;
   // Optional: a world server from before swing timings has no timing view.
   timings?: SubscriptionHandle;
   sprint?: SubscriptionHandle;
@@ -126,6 +148,11 @@ type Session = {
   feathers?: SubscriptionHandle;
   fall?: SubscriptionHandle;
   loading?: SubscriptionHandle;
+  // By view: a world server from before usable items has none of them.
+  using?: Map<string, SubscriptionHandle>;
+  usingWatched?: Set<string>;
+  usingQueued?: Set<string>;
+  usingInitial?: Set<string>;
   ridables?: SubscriptionHandle;
   // Optional too: a world server from before distant land has no such views.
   land?: SubscriptionHandle;
@@ -151,6 +178,7 @@ type Session = {
   npcsQueued?: boolean;
   itemsQueued?: boolean;
   itemsWatched?: boolean;
+  trade?: { handle?: SubscriptionHandle; stop?: () => void; queued?: boolean };
   // How many units each item is of that is some of a resource: came later than items.
   stacks?: { handle?: SubscriptionHandle; stop?: () => void }[];
   shotsQueued?: boolean;
@@ -171,6 +199,9 @@ type Session = {
   attacksQueued?: boolean;
   attacksWatched?: boolean;
   attacksInitial?: boolean;
+  gearQueued?: boolean;
+  gearWatched?: boolean;
+  gearInitial?: boolean;
   timingsWatched?: boolean;
   sprintWatched?: boolean;
   sprintSkillsWatched?: boolean;
@@ -213,7 +244,7 @@ function emit(session: Session) {
 }
 
 // The subscriptions are up before the join is, so a room's standing swings,
-// strikes and attacks arrive with this player's own row, as inserts. They
+// strikes, attacks and gear changes arrive with this player's own row, as inserts. They
 // happened before it came in: the frame each stream sends for that transaction
 // (even an empty one, so the next swing is new) is initial, like a
 // subscription's first.
@@ -221,8 +252,8 @@ function enter(session: Session) {
   const inside = [...session.connection.db.playersInMyRoom.iter()].some(row =>
     row.roomId === session.roomId && identityText(row.identity) === session.identity);
   if (inside && !session.inside) {
-    session.swingsInitial = session.strikesInitial = session.attacksInitial = true;
-    emitSwings(session); emitStrikes(session); emitAttacks(session);
+    session.swingsInitial = session.strikesInitial = session.attacksInitial = session.gearInitial = true;
+    emitSwings(session); emitStrikes(session); emitAttacks(session); emitGear(session);
   }
   session.inside = inside;
 }
@@ -604,6 +635,58 @@ function subscribeAttacks(session: Session, current: () => boolean) {
       .onError(() => { /* older world server: no attack rows */ })
       .subscribe(['SELECT * FROM attacks_in_my_room']);
   } catch { session.attacks = undefined; }
+}
+
+// Gear changes: one frame per committed transaction, like attacks.
+type GearRow = { key: string; roomId: string; target: string; who: string; seq: number; kind: string; item: string; other: string; takes: bigint | number };
+type GearTable = { iter(): Iterable<GearRow>; onInsert(f: () => void): void; onDelete(f: () => void): void; onUpdate?(f: () => void): void };
+const gearTable = (session: Session) => (session.connection.db as unknown as { gearInMyRoom?: GearTable }).gearInMyRoom;
+function emitGear(session: Session) {
+  if (!session.live() || session.gearQueued || !session.callbacks.onGear) return;
+  session.gearQueued = true;
+  queueMicrotask(() => {
+    session.gearQueued = false;
+    const table = gearTable(session);
+    if (!session.live() || !table) return;
+    const rows = [...table.iter()].map(row => ({
+      key: row.key, roomId: row.roomId, target: row.target, who: row.who, seq: row.seq,
+      kind: row.kind, item: row.item, other: row.other, takes: Number(row.takes),
+    }));
+    const initial = !!session.gearInitial;
+    session.gearInitial = false;
+    session.callbacks.onGear?.({ roomId: session.roomId, rows, initial });
+  });
+}
+
+function unsubscribeGear(session?: Session) {
+  const handle = session?.gear;
+  if (!session || !handle) return;
+  session.gear = undefined;
+  try { if (!handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
+}
+
+// Only for a game that shows gear changes (onGear), on its own subscription.
+function subscribeGear(session: Session, current: () => boolean) {
+  unsubscribeGear(session);
+  if (!session.callbacks.onGear || !gearTable(session)) return;
+  try {
+    session.gear = session.connection.subscriptionBuilder()
+      .onApplied(() => {
+        if (!current()) return;
+        const table = gearTable(session);
+        if (!session.gearWatched && table) {
+          session.gearWatched = true;
+          const changed = () => emitGear(session);
+          table.onInsert(changed);
+          table.onDelete(changed);
+          table.onUpdate?.(changed);
+        }
+        session.gearInitial = true;
+        emitGear(session);
+      })
+      .onError(() => { /* older world server: no gear rows */ })
+      .subscribe(['SELECT * FROM gear_in_my_room']);
+  } catch { session.gear = undefined; }
 }
 
 // Swing timings: fixed by the world's item data, sent whole whenever they
@@ -1089,6 +1172,85 @@ function subscribeLoading(session: Session, current: () => boolean) {
   } catch { session.loading = undefined; }
 }
 
+// Using items (network/world/uses.ts): five sender-scoped views, each on a
+// subscription of its own, so that a server with only some of them still sends
+// those. Sent once per transaction.
+type UseRow = { who: string; seq: number; item: bigint; slot: string; def: string; motion: string; phase: string;
+  castMicros: bigint; recoverMicros: bigint; x: number; y: number; z: number };
+type UseTables = {
+  myCharges?: WallrunTable<{ id: bigint; max: number; every: bigint; full: bigint }>;
+  myUse?: WallrunTable<{ now: bigint; sequence: number; answer: string }>;
+  usesInMyRoom?: WallrunTable<UseRow>;
+  conditionsInMyRoom?: WallrunTable<{ who: string; is: string; until: bigint; left: number }>;
+  trapsInMyRoom?: WallrunTable<{ id: bigint; def: string; who: string; x: number; y: number; z: number; arms: bigint }> };
+const useTables = (session: Session) => session.connection.db as unknown as UseTables;
+const useViews: readonly { view: string; table: keyof UseTables; wanted: keyof UnityCallbacks; send(session: Session, initial: boolean): void }[] = [
+  { view: 'my_charges', table: 'myCharges', wanted: 'onCharges', send(session) {
+    session.callbacks.onCharges?.({ roomId: session.roomId, rows: [...useTables(session).myCharges!.iter()].map(row =>
+      ({ id: String(row.id), max: row.max, every: Number(row.every), full: Number(row.full) })) });
+  } },
+  { view: 'my_use', table: 'myUse', wanted: 'onUseAnswer', send(session) {
+    for (const row of useTables(session).myUse!.iter())
+      session.callbacks.onUseAnswer?.({ roomId: session.roomId, now: Number(row.now), sequence: row.sequence, answer: row.answer });
+  } },
+  { view: 'uses_in_my_room', table: 'usesInMyRoom', wanted: 'onUses', send(session, initial) {
+    session.callbacks.onUses?.({ roomId: session.roomId, initial, rows: [...useTables(session).usesInMyRoom!.iter()].map(row =>
+      ({ who: row.who, seq: row.seq, item: row.slot ? String(row.item) : '', slot: row.slot, def: row.def, motion: row.motion, phase: row.phase,
+        castMicros: Number(row.castMicros), recoverMicros: Number(row.recoverMicros), x: row.x, y: row.y, z: row.z })) });
+  } },
+  { view: 'conditions_in_my_room', table: 'conditionsInMyRoom', wanted: 'onConditions', send(session) {
+    session.callbacks.onConditions?.({ roomId: session.roomId, rows: [...useTables(session).conditionsInMyRoom!.iter()].map(row =>
+      ({ who: row.who, is: row.is, until: Number(row.until), left: row.left })) });
+  } },
+  { view: 'traps_in_my_room', table: 'trapsInMyRoom', wanted: 'onTraps', send(session) {
+    session.callbacks.onTraps?.({ roomId: session.roomId, rows: [...useTables(session).trapsInMyRoom!.iter()].map(row =>
+      ({ id: String(row.id), def: row.def, who: row.who, x: row.x, y: row.y, z: row.z, arms: Number(row.arms) })) });
+  } },
+];
+
+function emitUsing(session: Session, at: typeof useViews[number]) {
+  const queued = session.usingQueued ??= new Set();
+  if (!session.live() || queued.has(at.view)) return;
+  queued.add(at.view);
+  queueMicrotask(() => {
+    queued.delete(at.view);
+    if (!session.live() || !session.using?.has(at.view)) return;
+    at.send(session, session.usingInitial?.delete(at.view) ?? false);
+  });
+}
+
+function unsubscribeUsing(session?: Session) {
+  const handles = session?.using;
+  if (!session || !handles) return;
+  session.using = undefined;
+  for (const handle of handles.values()) try { if (!handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
+}
+
+function subscribeUsing(session: Session, current: () => boolean) {
+  unsubscribeUsing(session);
+  const using = session.using = new Map<string, SubscriptionHandle>();
+  for (const at of useViews) {
+    const table = useTables(session)[at.table];
+    if (!session.callbacks[at.wanted] || !table) continue;
+    try {
+      using.set(at.view, session.connection.subscriptionBuilder()
+        .onApplied(() => {
+          if (!current()) return;
+          const watched = session.usingWatched ??= new Set();
+          if (!watched.has(at.view)) {
+            watched.add(at.view);
+            const changed = () => emitUsing(session, at);
+            table.onInsert(changed); table.onDelete(changed);
+          }
+          (session.usingInitial ??= new Set()).add(at.view);
+          emitUsing(session, at);
+        })
+        .onError(() => { /* older world server: nobody uses anything there */ })
+        .subscribe(['SELECT * FROM ' + at.view]));
+    } catch { using.delete(at.view); }
+  }
+}
+
 // Distant land (network/world/horizon.ts): two sender-scoped views that change
 // together. A square never changes, so each is sent to the page once while it
 // stays in view, and a whole new view goes over a few animation frames.
@@ -1214,6 +1376,46 @@ function subscribeDistantWorks(session: Session, current: () => boolean) {
       .onError(() => { /* older world server: no distant towns */ })
       .subscribe(['SELECT * FROM distant_works']);
   } catch { session.distantWorks = undefined; }
+}
+
+// Dealing with a shopkeeper or a fence (network/world/stalls.ts), only for a game
+// with a screen for it (onTrade). A subscription of its own: a world server
+// without it fails only that, and there is nobody to deal with.
+type TradeRow = { key: string; trader: string; side: string; kind: string; what: string; def: string; n: number; gold: number; have: number; want: number; why: string };
+const tradeTable = (session: Session) => (session.connection.db as unknown as { tradeLines?: LandTable<TradeRow> }).tradeLines;
+function unsubscribeTrade(session?: Session) {
+  const trade = session?.trade;
+  if (!session || !trade) return;
+  session.trade = undefined;
+  trade.stop?.();
+  try { if (trade.handle && !trade.handle.isEnded()) trade.handle.unsubscribe(); } catch { /* already ended */ }
+}
+function subscribeTrade(session: Session, current: () => boolean) {
+  unsubscribeTrade(session);
+  const table = tradeTable(session);
+  if (!session.callbacks.onTrade || !table) return;
+  const trade: NonNullable<Session['trade']> = session.trade = {}, here = () => current() && session.live() && session.trade === trade;
+  // One frame for all that a deal changes at once.
+  const changed = () => {
+    if (trade.queued) return;
+    trade.queued = true;
+    queueMicrotask(() => {
+      trade.queued = false;
+      if (here()) session.callbacks.onTrade?.({ lines: [...table.iter()].map(({ key, trader, side, kind, what, def, n, gold, have, want, why }) =>
+        ({ key, trader, side, kind, what, def, n, gold, have, want, why })) });
+    });
+  };
+  try {
+    trade.handle = session.connection.subscriptionBuilder()
+      .onApplied(() => {
+        if (!here() || trade.stop) return;
+        table.onInsert(changed); table.onDelete(changed);
+        trade.stop = () => { table.removeOnInsert(changed); table.removeOnDelete(changed); };
+        changed();
+      })
+      .onError(() => { /* older world server: nobody to deal with */ })
+      .subscribe(['SELECT * FROM trade_lines']);
+  } catch { session.trade = undefined; }
 }
 
 // Towns (network/world/townsfolk.ts): four sender-scoped views, a fifth with
@@ -1691,7 +1893,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       active.delete(key);
       const session = sessions.get(key);
       sessions.delete(key);
-      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); unsubscribeAttacks(session); unsubscribeTimings(session); unsubscribeSprint(session); unsubscribeSprintSkills(session); unsubscribeMomentum(session); unsubscribeWallrun(session); unsubscribeWalljump(session); unsubscribeWallride(session); unsubscribeFeather(session); unsubscribeFeathers(session); unsubscribeLoading(session); unsubscribeRidables(session); unsubscribeLand(session); unsubscribeDistantWorks(session); unsubscribeTowns(session); session?.subscription?.unsubscribe(); }
+      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); unsubscribeAttacks(session); unsubscribeGear(session); unsubscribeTimings(session); unsubscribeSprint(session); unsubscribeSprintSkills(session); unsubscribeMomentum(session); unsubscribeWallrun(session); unsubscribeWalljump(session); unsubscribeWallride(session); unsubscribeFeather(session); unsubscribeFeathers(session); unsubscribeLoading(session); unsubscribeUsing(session); unsubscribeRidables(session); unsubscribeLand(session); unsubscribeDistantWorks(session); unsubscribeTowns(session); unsubscribeTrade(session); session?.subscription?.unsubscribe(); }
       finally { socket?.disconnect(); }
     }
     active.set(key, stop);
@@ -1817,6 +2019,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       unsubscribeBlocks(session);
       unsubscribeStrikes(session);
       unsubscribeAttacks(session);
+      unsubscribeGear(session);
       unsubscribeTimings(session);
       unsubscribeSprint(session);
       unsubscribeSprintSkills(session);
@@ -1828,9 +2031,10 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       unsubscribeFeathers(session);
       unsubscribeFall(session);
       unsubscribeLoading(session);
+      unsubscribeUsing(session);
       unsubscribeRidables(session);
       unsubscribeLand(session); unsubscribeDistantWorks(session);
-      unsubscribeTowns(session);
+      unsubscribeTowns(session); unsubscribeTrade(session);
       session.subscription?.unsubscribe();
       session.subscription = session.connection.subscriptionBuilder().onApplied(() => {
         if (!current()) return;
@@ -1849,6 +2053,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       subscribeBlocks(session, current);
       subscribeStrikes(session, current);
       subscribeAttacks(session, current);
+      subscribeGear(session, current);
       subscribeTimings(session, current);
       subscribeSprint(session, current);
       subscribeSprintSkills(session, current);
@@ -1860,10 +2065,12 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       subscribeFeathers(session, current);
       subscribeFall(session, current);
       subscribeLoading(session, current);
+      subscribeUsing(session, current);
       subscribeRidables(session, current);
       subscribeLand(session, current);
       subscribeDistantWorks(session, current);
       subscribeTowns(session, current);
+      subscribeTrade(session, current);
       // Everyone joins the playtest room: the server makes it for the first.
       const wanted = session.callbacks.onlineAction ?? 'join';
       const intent = session.resumed ? 'resume' : wanted === 'playtest' ? 'join' : wanted;
@@ -1961,6 +2168,18 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
         if (session.live()) session.callbacks.onError('Action unavailable');
       });
     },
+    // Use what is in this quick slot, at this aim (as for shootIntent). item: the
+    // id of the one that was shown there, as a decimal string; the server uses no
+    // other. How it went comes with onUseAnswer. Shares the action sequence with
+    // actionIntent. A server from before usable items has no such reducer.
+    useIntent(gameObject: string, sequence: number, slot: number, item: string, ax: number, ay: number, az: number) {
+      const session = sessions.get(gameObject);
+      if (!session?.ready?.('action') || !/^\d{1,20}$/.test(item)) return;
+      const { useIntent } = session.connection.reducers as unknown as { useIntent?(p: { sequence: number; slot: number; item: bigint; ax: number; ay: number; az: number }): Promise<void> };
+      useIntent?.call(session.connection.reducers, { sequence, slot, item: BigInt(item), ax, ay, az }).catch(() => {
+        if (session.live()) session.callbacks.onError('Action unavailable');
+      });
+    },
     // Get on the ridable with this key, and off whatever this player is on. Both
     // share the action sequence with actionIntent. A server from before
     // ridables has neither.
@@ -1989,6 +2208,27 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       if (!session?.ready?.('action')) return;
       const { gatherIntent } = session.connection.reducers as unknown as { gatherIntent?(p: { sequence: number; ax: number; az: number }): Promise<void> };
       gatherIntent?.call(session.connection.reducers, { sequence, ax, az }).catch(() => {
+        if (session.live()) session.callbacks.onError('Action unavailable');
+      });
+    },
+    // Turn to a shopkeeper or a fence by their key, or away from whoever it was
+    // (''), and take up a line of onTrade as it was shown, for any number of
+    // units of a resource. Both share the action sequence with actionIntent. A
+    // server from before trading has neither.
+    tradeWith(gameObject: string, sequence: number, trader: string) {
+      const session = sessions.get(gameObject);
+      if (!session?.ready?.('action')) return;
+      const { tradeWith } = session.connection.reducers as unknown as { tradeWith?(p: { sequence: number; trader: string }): Promise<void> };
+      tradeWith?.call(session.connection.reducers, { sequence, trader }).catch(() => {
+        if (session.live()) session.callbacks.onError('Action unavailable');
+      });
+    },
+    tradeIntent(gameObject: string, sequence: number, what: string, side: string, n: number, gold: number) {
+      const session = sessions.get(gameObject);
+      if (!session?.ready?.('action')) return;
+      const { tradeIntent } = session.connection.reducers as unknown as {
+        tradeIntent?(p: { sequence: number; what: string; side: string; n: number; gold: number }): Promise<void> };
+      tradeIntent?.call(session.connection.reducers, { sequence, what, side, n, gold }).catch(() => {
         if (session.live()) session.callbacks.onError('Action unavailable');
       });
     },
