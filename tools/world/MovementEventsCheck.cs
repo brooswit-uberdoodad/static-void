@@ -92,6 +92,22 @@ static class MovementEventsCheck
         }
         return path;
     }
+    // The same as fast as a tick goes, in a game of one sprint speed: on foot, and sliding along the ground.
+    static List<Move> Rushed(Move from, params IEnumerable<Keys>[] keys)
+    {
+        var w = new StaticVoidBodies.Walker { x = from.x, z = from.z, y = from.y };
+        var path = new List<Move> { from };
+        foreach (var k in keys.SelectMany(k => k))
+        {
+            w = StaticVoidBodies.Run(w, k.mx, k.mz, k.act, Sprint, null, (at, act, step, mx, mz) =>
+            {
+                W.Move(ref at.x, ref at.z, ref at.y, ref at.vy, ref at.crouch, ref at.grip, ref at.wallran, ref at.kick, ref at.ride, ref at.feathered, mx, mz, act, solid, columns, true, step, null, null, 0);
+                return at;
+            });
+            path.Add(new Move { x = w.x, z = w.z, y = w.y, vy = w.vy, crouch = w.crouch, grip = w.grip, ride = W.RideState(w.ride), leaps = W.RideLeaps(w.ride) });
+        }
+        return path;
+    }
     static double Between(Move a, Move b) { return Math.Sqrt((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z)); }
 
     static StaticVoidMotionState Row(string who, Move m, uint jump = 0)
@@ -383,6 +399,17 @@ static class MovementEventsCheck
         // no height, and a run and the leap up from it, heard alike by everybody.
         Everybody("slide jump", "a slide and the leap out from it", Beside(-1, Hold(1, 0, 0, W.Sprint), Hold(Tick, 0, 0, W.Sprint | W.Jump), Hold(.35, 0, 0, 0)));
         Everybody("wallstep wallstep wallstep wallstep jump", "a run and the leap up from it", Beside(5, Hold(1.6, Forward, 0, W.Sprint), Hold(Tick, Forward, 0, W.Sprint | W.Jump), Hold(.35, Forward, 0, 0)));
+
+        // Along the ground: one long scrape and no feet, however far it goes.
+        var skid = Rushed(new Move(), Hold(Tick, Forward, 0, W.Sprint), Hold(Tick, Forward, 0, W.Sprint | W.Duck), Hold(2, 0, 0, W.Duck));
+        Expect(Between(skid[1], skid[skid.Count - 1]) > 2.5, "a slide off a sprint goes a good way: " + Between(skid[1], skid[skid.Count - 1]));
+        Everybody("skid", "a slide along the ground", skid);
+        Everybody("skid jump land", "gone on from into a jump, on its feet again", Rushed(new Move(), Hold(Tick, Forward, 0, W.Sprint), Hold(Tick, Forward, 0, W.Sprint | W.Duck), Hold(.3, 0, 0, W.Duck), Hold(Tick, 0, 0, W.Jump), Hold(1.45, 0, 0, 0)));
+        Everybody("", "crouching where it stands is no slide", Rushed(new Move(), Hold(1, 0, 0, W.Duck)));
+        AsPlayer(skid.GetRange(0, 5));
+        Expect(events.Sliding("player:other", out at) && at.ride == Move.GroundSlide, "it goes on until it rests");
+        for (int i = 5; i < skid.Count; i++) { now += Tick; Players(Row("other", skid[i])); }
+        Expect(!events.Sliding("player:other", out at) && skid[skid.Count - 1].crouch, "and is over then, still crouched");
 
         // This player's own ticks, corrected by the server.
         var jump = Path(new Move(), Hold(Tick, 0, 0, W.Jump), Hold(.9, 0, 0, 0));

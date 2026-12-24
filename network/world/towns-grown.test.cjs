@@ -8,7 +8,7 @@
 //   4. A room saved by a game whose outposts stayed alone keeps all it has, and grows round them.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-grown.test.cjs [alpha|beta]
 'use strict'
-const assert = require('node:assert/strict'), {isDeepStrictEqual} = require('node:util')
+const assert = require('node:assert/strict')
 const homes = require('./fixtures/homes.cjs'), quiet = p => { p.towns.raid = {size: 2, first: 36000, for: 200} }
 const given = {gather: true, coast: true, outposts: true, change: quiet}
 const {towns, check, open, out} = homes({...given, grows: true})
@@ -75,14 +75,12 @@ function play(room) {
   assert.equal(down(), 3); v.until('they are put up again', 1500, () => !down(), watchOf(v))
 }
 function saved(room) {
-  const before = homes(given), old = before.open(room); old.until('outposts', 2600, () => old.sites.every(s => workOf(old, room + '/' + s.name, hallAt(0))?.finished), old.books)
-  const keep = db => ({blocks: [...db.townBlocks.iter()].map(s => [s.key, s.state]), folk: [...db.folk.iter()].map(f => [f.key, f.unit, f.town]), outposts: [...db.outpost.iter()].map(o => ({...o})), posted: [...db.posted.iter()].map(p => ({...p})),
-    works: [...db.townWork.iter()].map(k => [k.key, k.finished]), stumps: [...db.felling.iter()].map(f => [f.key, f.left])})
-  // At a moment when nobody is about to put a block down, whichever build goes on from there.
-  const still = () => { const next = before.open(room, {from: old}); next.run(0.1); return isDeepStrictEqual(keep(next.db), keep(old.db)) }
-  for (let i = 0; !still(); i++) { assert.ok(i < 40, 'a quiet moment'); old.run(0.5) }
-  const w = open(room, {from: old}), was = keep(w.db), had = w.sites.map(s => w.stores(s.name)), plans = [...w.db.townPlan.iter()].map(p => [p.key, p.blocks, p.full])
-  assert.equal(rowsIn(w).length, 0); w.run(0.1)
+  const old = homes(given).open(room); old.until('outposts', 2600, () => old.sites.every(s => workOf(old, room + '/' + s.name, hallAt(0))?.finished), old.books)
+  const w = open(room, {from: old}), keep = db => ({blocks: [...db.townBlocks.iter()].map(s => [s.key, s.state]), folk: [...db.folk.iter()].map(f => [f.key, f.unit, f.town]), outposts: [...db.outpost.iter()].map(o => ({...o})), posted: [...db.posted.iter()].map(p => ({...p})),
+    works: [...db.townWork.iter()].map(k => [k.key, k.finished]), stumps: [...db.felling.iter()].map(f => [f.key, f.left])}), plans = [...w.db.townPlan.iter()].map(p => [p.key, p.blocks, p.full])
+  assert.equal(rowsIn(w).length, 0)
+  // Its people work on meanwhile: all it has after a moment is what it would have had without the change.
+  old.run(0.1); const was = keep(old.db), had = old.sites.map(s => old.stores(s.name)); w.run(0.1)
   assert.deepEqual(keep(w.db), was, 'all of it is kept'); assert.deepEqual(w.sites.map(s => w.stores(s.name)), had)
   grows(w, 1, 2600)
   for (const [key, blocks, full] of plans) { const p = w.db.townPlan.key.find(key); assert.ok(p.blocks === blocks && p.full === full, 'laid as it was: ' + key) }

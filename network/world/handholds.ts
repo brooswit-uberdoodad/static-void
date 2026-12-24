@@ -93,7 +93,8 @@ export function byHand(w: Walker, from: Node, to: Node | undefined, {hand, way =
   // On their feet, before it.
   const gone = (w.x - from.x) * dx + (w.z - from.z) * dz;
   if (from.hold || Math.abs(w.y - from.y) > 0.6 || Math.max(Math.abs(w.x - from.x), Math.abs(w.z - from.z)) > (hand === 'lower' ? 1 : 0.5)) return undefined;
-  if (hand === 'lower') return push(DUCK);
+  // Pressed on the move it would slide, the way it came: to a halt first.
+  if (hand === 'lower') return w.speed ? still() : push(DUCK);
   if (hand !== 'catch') return undefined;
   if (w.pace && Math.abs(gone) <= NEAR) return still();
   if (to && to.x === from.x && to.z === from.z) return {...ledge(to.hold!) ? push(0) : still(), act: JUMP | held};
@@ -122,7 +123,7 @@ export function explore(g: Ground, by: Leaper, from: Node, start: Walker, keys: 
     const go = byHand(w, from, to, keys);
     if (!go) return {ticks};
     const next = by.tick(w, go.mx, go.mz, go.act);
-    if (next.x === w.x && next.z === w.z && next.y === w.y && next.vy === w.vy && (next.grip ?? 0) === grip && next.pace === w.pace && next.crouch === w.crouch) return {ticks};
+    if (next.x === w.x && next.z === w.z && next.y === w.y && next.vy === w.vy && (next.grip ?? 0) === grip && next.pace === w.pace && next.speed === w.speed && next.crouch === w.crouch) return {ticks};
     w = next;
   }
   return {ticks};

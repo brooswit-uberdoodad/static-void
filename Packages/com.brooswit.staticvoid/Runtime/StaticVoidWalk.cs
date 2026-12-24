@@ -646,7 +646,7 @@ namespace StaticVoid
         public static double TurnLoss(double degrees, double juke, double rate) { return degrees / (rate * (1 + Skill(juke)) * TickSeconds); }
         public static double SprintTop(double sprint) { return 2 + Skill(sprint); }
         /// Which way input goes, in thousandths of a degree from +z toward +x.
-        public static int Heading(int mx, int mz) { return (int)Math.Floor(Math.Atan2(mx, mz) * 180000 / Math.PI + .5); }
+        public static int Heading(double mx, double mz) { return (int)Math.Floor(Math.Atan2(mx, mz) * 180000 / Math.PI + .5); }
         /// The shortest way round between two headings, in degrees.
         public static double Turn(int a, int b)
         {
@@ -667,6 +667,26 @@ namespace StaticVoid
             }
             way = next;
         }
+        // Sliding along the ground (walk.ts SLIDE_BRAKE to moved): Duck pressed on
+        // the move goes on crouched the way the last tick went, as fast, and loses
+        // SlideBrake cells a second of it every second, whatever is asked for or
+        // looked at, until Duck is let go, it is at rest or the ground ends.
+        public const double SlideBrake = 6;
+        public static readonly int SlideLoss = (int)Math.Floor(SlideBrake * TickSeconds / Speed * Pace + .5);
+        /// The act bit StaticVoidBodies.Run gives its steps (walk.ts SKID):
+        /// crouched, as far as it is told.
+        public const int Skid = 2048;
+        /// The way of a slide as an input of its own.
+        public static void Headed(int way, out int mx, out int mz)
+        {
+            mx = (int)Math.Floor(Math.Sin(way * Math.PI / 180000) * InputScale + .5);
+            mz = (int)Math.Floor(Math.Cos(way * Math.PI / 180000) * InputScale + .5);
+        }
+        /// Whether a walker slides along the ground in its next tick: pace is what
+        /// it slides at already when it is crouched, else how fast its last tick
+        /// really took it on its feet, whatever is asked for in this one.
+        public static bool Skids(double vy, int grip, int pace, int act) { return (act & Duck) != 0 && vy == 0 && grip == 0 && pace > 0; }
+
         /// The most cells a tick may go, walking included: step is the game's
         /// own sprint step, skills what the walker builds up by instead, or null.
         public static double Farthest(double step, SprintSkills skills)
@@ -1628,10 +1648,12 @@ namespace StaticVoid
         /// with little or no way along it. RunStart cells a second make a run of
         /// a slide, which stays one down to RunKeep.
         public const int Run = 1, Slides = 2;
+        /// What somebody sliding along the ground does (Skids), on no wall.
+        public const int Slid = 3;
         public const double RunStart = 3.5, RunKeep = 2.5;
         const int Leaps = 32;
 
-        /// A walker's ride as one number: Run, Slides or 0, the way to the wall,
+        /// A walker's ride as one number: Run, Slides, Slid or 0, the way to the wall,
         /// 1 to 4 as WayX and WayZ have them or 0, and the leaps off walls since
         /// it last stood on stable ground.
         public static int Ride(int state, int wall, int leaps) { return state + 4 * wall + Leaps * leaps; }
@@ -1744,7 +1766,10 @@ namespace StaticVoid
             {
                 double downX, downZ;
                 if (!Downhill(slopes, columns, solid, CellOf(x), CellOf(z), out downX, out downZ))
+                {
                     Tread(ref x, ref z, ref y, ref vy, ref crouch, ref grip, mx, mz, act, solid, columns, hands, h, step, slopes);
+                    crouch = StaysLow(x, z, y, vy, crouch, grip, act, columns);
+                }
                 return;
             }
             double nx = x, nz = z;
@@ -2156,7 +2181,7 @@ namespace StaticVoid
                 if (!hit) crouch = false;
             }
             var h = crouch ? Crouch : Body;
-            var step = crouch ? CrouchStep : (act & Sprint) != 0 && sprint > 0 ? sprint : Step;
+            var step = crouch ? (act & Skid) != 0 ? sprint : CrouchStep : (act & Sprint) != 0 && sprint > 0 ? sprint : Step;
             var air = vy != 0;
             if (!air) y = Stand(columns, x, z, y, h);
             // Sliding down a slope, the feet have nothing to push off from.

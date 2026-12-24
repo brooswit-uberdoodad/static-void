@@ -60,7 +60,8 @@ namespace StaticVoid
         /// the same way.
         public int kick;
         /// What this walker does on a wall (walk.ts rideOf), for everybody in
-        /// the room: 0 nothing, 1 running, 2 sliding down it; rideWall the way
+        /// the room: 0 nothing, 1 running, 2 sliding down it, or on no wall 3
+        /// sliding along the ground, crouched; rideWall the way
         /// to that wall, 1 to 4 for +x, -x, +z and -z, or 0; leaps goes up with
         /// each leap off one until it stands on stable ground. An older server
         /// sends none.
@@ -71,6 +72,10 @@ namespace StaticVoid
         /// and where to, in thousandths of a degree, while it builds up speed
         /// (walk.ts pace and way), told the same way. 0 when it isn't.
         public int pace, way;
+        /// How fast and where to its last tick took it on its feet, in the same
+        /// units (walk.ts speed and course), told the same way: what a slide
+        /// along the ground goes on with. 0 when it stood.
+        public int speed, course;
     }
 
     [Serializable]
@@ -88,10 +93,10 @@ namespace StaticVoid
         public bool crouch;
         public int grip;
         /// Along a wall: 0 not, WallRun covering ground beside it, WallSlide
-        /// coming down it. leaps: goes up by one with each leap off a wall, and
+        /// coming down it. GroundSlide: along the ground, crouched. leaps: goes up by one with each leap off a wall, and
         /// back to 0 on the ground.
         public int ride, leaps;
-        public const int WallRun = 1, WallSlide = 2;
+        public const int WallRun = 1, WallSlide = 2, GroundSlide = 3;
     }
 
     /// One NPC in the room: placed in a structure by a world pack's spawn list,

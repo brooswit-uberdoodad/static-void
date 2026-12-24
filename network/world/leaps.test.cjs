@@ -33,7 +33,7 @@ const on = (g, x, z) => ({x, z, y: tall(g.map[z][x])})
 // Somebody, by the seconds they can wallrun and feather. Their run key goes 1.5 times a walk, building up.
 const who = (seconds, feather = 0) => {
   const sprint = {step: 0, skills: {sprint: 0, acceleration: 0, juke: 0}}
-  const tickIn = (g, hands = true) => (w, mx, mz, act) => run(w, mx, mz, act, sprint, (w, act, step) => move(w, mx, mz, act, g.solid, g.columns, hands, step, undefined,
+  const tickIn = (g, hands = true) => (w, mx, mz, act) => run(w, mx, mz, act, sprint, (w, act, step, mx, mz) => move(w, mx, mz, act, g.solid, g.columns, hands, step, undefined,
     seconds ? {ticks: wallrunTicks(seconds), damper: WALLRUN_DAMPER, wall: () => 0, jump: {...WALLJUMP, push: wallrunTicks(WALLJUMP.push), grace: wallrunTicks(WALLJUMP.grace)}} : undefined, featherTicks(feather)))
   const reach = leaps.gauge(g => tickIn(g))
   return {seconds, reach, tickIn, in: g => ({who: 'wallrun ' + seconds + ' feather ' + feather, tick: tickIn(g), reach, feathers: feather > 0})}

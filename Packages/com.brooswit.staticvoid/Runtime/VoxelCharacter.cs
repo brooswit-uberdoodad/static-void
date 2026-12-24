@@ -162,7 +162,7 @@ namespace StaticVoid
         // rest, its follow-through, over swingRecovery. 0: the clip as authored.
         float swingActive, swingRecovery;
         const float TimedFadeIn = .015f, TimedRecoilBack = .15f;
-        bool dead, crouching, guarding;
+        bool dead, crouching, sliding, guarding;
         float guardWeight;
         // A telegraphed melee attack's wind-up (WindUp): the clip it poses
         // from, whether that is the swing clip held at its start, which way the
@@ -534,6 +534,9 @@ namespace StaticVoid
         }
 
         public void SetCrouching(bool value) => crouching = value;
+        /// Sliding along the ground, crouched: the rig's slide pose, or without
+        /// one its crouch held still.
+        public void SetSliding(bool value) => sliding = value;
 
         ClipData Clip(string state)
         {
@@ -562,7 +565,8 @@ namespace StaticVoid
             {
                 float walk = Rig.walkSpeed > 0 ? Rig.walkSpeed : .3f, run = Rig.runSpeed > 0 ? Rig.runSpeed : 4.5f;
                 string want = Speed >= run ? "run" : Speed >= walk ? "walk" : "idle";
-                if (crouching) want = want == "idle" ? "crouch" : "crouchWalk";
+                if (crouching) want = sliding ? "slide" : want == "idle" ? "crouch" : "crouchWalk";
+                if (Clip(want) == null && want == "slide") want = "crouch";
                 if (Clip(want) == null && want == "crouchWalk") want = "crouch";
                 if (Clip(want) == null && want == "run") want = "walk";
                 SetBase(want);

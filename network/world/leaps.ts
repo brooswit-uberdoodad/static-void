@@ -174,7 +174,7 @@ export function fly(g: Ground, by: Leaper, from: Node, to: Node, keys: Keys, sta
     const go = leap(w, from, to, keys);
     if (!go) return undefined;
     const next = by.tick(w, go.mx, go.mz, go.act);
-    if (next.x === w.x && next.z === w.z && next.y === w.y && next.vy === w.vy && (next.grip ?? 0) === (w.grip ?? 0) && next.pace === w.pace && next.crouch === w.crouch) return undefined;
+    if (next.x === w.x && next.z === w.z && next.y === w.y && next.vy === w.vy && (next.grip ?? 0) === (w.grip ?? 0) && next.pace === w.pace && next.speed === w.speed && next.crouch === w.crouch) return undefined;
     const off = frame(next.x, next.z), at = next.y + off;
     if (at < under) return undefined;
     // Too low for the hands already, and nothing takes them up again.

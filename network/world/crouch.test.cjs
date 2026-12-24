@@ -6,7 +6,8 @@
 //      to the last bit with crouch held, standing up all the while;
 //   2. whoever leaves the ground crouched stands up at once, or as soon as what
 //      is overhead ends, and is never inside any of it;
-//   3. held on the way down, it crouches from the tick after the landing;
+//   3. held on the way down, it lands crouched, and doesn't slide from there
+//      (skid.test.cjs has what pressing it on the ground does);
 //   4. off an edge into a hang, down on a fresh press, also where a low roof keeps
 //      it crouched for a while, off a ladder, and nothing caught in the air with
 //      it held;
@@ -64,11 +65,11 @@ function run(columns, start, inputs, {hands = true, speed = 6, others} = {}) {
   }
   for (const o of others ?? []) lines.push(['o', o.x, o.z, o.y, o.height, 'open'].join(' '))
   let w = {z: 0, y: 0, vy: 0, crouch: false, grip: 0, ...start}
-  const row = w => [w.x, w.z, w.y, w.vy, w.crouch ? 1 : 0, w.grip ?? 0, w.wallran ?? 0, w.kick ?? 0, w.ride ?? 0, w.pace ?? 0, w.way ?? 0, w.feathered ?? 0].join(' ')
+  const row = w => [w.x, w.z, w.y, w.vy, w.crouch ? 1 : 0, w.grip ?? 0, w.wallran ?? 0, w.kick ?? 0, w.ride ?? 0, w.pace ?? 0, w.way ?? 0, w.feathered ?? 0, w.speed ?? 0, w.course ?? 0].join(' ')
   lines.push('w ' + row(w))
   const track = [w]
   for (const [mx, mz, act = 0] of inputs) {
-    const once = (at, act, step) => {
+    const once = (at, act, step, mx, mz) => {
       const tick = (mx, mz, act) => move(at, mx, mz, act, none, columns, hands, step, undefined, wallrun, feather)
       return others ? bodies.among(at, mx, mz, act, tick, others, columns, step, 0) : tick(mx, mz, act)
     }
@@ -104,7 +105,7 @@ const flat = cubes(() => [])
 
 assert.deepEqual([walk.validAct(DUCK), walk.validAct(HELD), walk.validAct(DUCK | HELD)], [true, false, false], 'that a head holds it is not for a client to say')
 
-// 1. In the air with the key held or not: the same, up to and with the landing.
+// 1. In the air with the key held or not: the same, up to the landing, which it makes where the other does and crouched.
 {
   const wall = cubes((x, z) => x === 1 ? [block(0, 40)] : []), shaft = cubes((x, z) => x === 1 || x === -1 ? [block(0, 40)] : [])
   const wide = cubes(x => x >= 6 || x <= -6 ? [block(0, 40)] : []), roof = cubes(() => [block(2.4, 5)])
@@ -120,6 +121,8 @@ assert.deepEqual([walk.validAct(DUCK), walk.validAct(HELD), walk.validAct(DUCK |
     ['both up a wall', wall, {x: EAST}, [[0, 0, JUMP | HOLD | SPRINT], ...repeat(60, [0, 0, HOLD | SPRINT])]],
     ['leaps off a wall', wide, {x: 6 - .5 - RADIUS, y: 12, vy: -1}, [...repeat(5, [0, 0, SPRINT]), [-1000, 0, SPRINT | JUMP], ...repeat(39, [-1000, 0]), ...repeat(20, [-1000, 0, SPRINT])]],
     ['leaps up between two', shaft, {x: EAST, y: 5, vy: -1}, Array.from({length: 40}, (_, i) => i % 8 < 5 ? [0, 0, SPRINT] : [0, 300, i % 8 > 5 ? 0 : SPRINT | JUMP])]]
+  // How fast it went on its feet is what a slide would go on with: crouched it has none.
+  const onFeet = ({speed, course, ...w}) => w
   let ticks = 0
   const did = {feathered: 0, wallran: 0, kick: 0}
   for (const [what, columns, start, inputs] of ways) {
@@ -128,9 +131,9 @@ assert.deepEqual([walk.validAct(DUCK), walk.validAct(HELD), walk.validAct(DUCK |
     const held = sound(columns, run(columns, start, low), what + ' with crouch held')
     const lands = plain.findIndex((w, i) => i > from && w.vy === 0), last = lands < 0 ? plain.length - 1 : lands
     assert.ok(last - from > 4, what + ' lasts')
-    for (let i = 0; i <= last; i++) { assert.deepEqual(held[i], plain[i], `${what} at tick ${i}`); assert.ok(!held[i].crouch) }
-    // Down, it crouches from the next tick, without a third one in between.
-    if (lands >= 0 && lands < inputs.length) assert.ok(held[lands + 1].crouch && held[lands + 1].vy === 0 && !held[lands].crouch, what + ' lands standing and crouches')
+    for (let i = 0; i <= last; i++) { assert.deepEqual(held[i], i === lands ? {...onFeet(plain[i]), crouch: true} : plain[i], `${what} at tick ${i}`) }
+    // Down, it stays crouched: held since the air the key is no press on the ground, so it doesn't slide.
+    if (lands >= 0 && lands < inputs.length) assert.ok(held[lands + 1].crouch && held[lands + 1].vy === 0 && !held[lands + 1].pace, what + ' lands crouched')
     ticks += last - from
     for (const k of Object.keys(did)) if (held.some(w => k === 'kick' ? leaping(w.kick) : w[k])) did[k]++
   }
@@ -140,7 +143,7 @@ assert.deepEqual([walk.validAct(DUCK), walk.validAct(HELD), walk.validAct(DUCK |
   for (let i = 1; i < 12; i++) assert.deepEqual(run(flat, {x: 0}, jump.map((k, j) => j === i ? ducked([k])[0] : k)), usual, 'a tap at tick ' + i)
   // Both keys on the ground: it crouches and doesn't jump, as before.
   assert.ok(run(flat, {x: 0}, [[0, 0, JUMP | DUCK]])[1].crouch && run(flat, {x: 0}, [[0, 0, JUMP | DUCK]])[1].vy === 0)
-  notes.push(`${ways.length} ways through the air the same with crouch held, ${ticks} ticks, and crouched from the tick after landing`)
+  notes.push(`${ways.length} ways through the air the same with crouch held, ${ticks} ticks, and crouched from the landing on`)
 }
 // 2. Off the ground crouched.
 {
@@ -152,7 +155,7 @@ assert.deepEqual([walk.validAct(DUCK), walk.validAct(HELD), walk.validAct(DUCK |
     // Across it goes as anybody in the air.
     assert.ok(tall === 1 || Math.abs(track[at + 2].x - track[at + 1].x - STEP) <= 2 / 4096)
     const lands = track.findIndex((w, i) => i > at && w.vy === 0)
-    assert.ok(track[lands].y === 0 && !track[lands].crouch && track[lands + 1].crouch, 'down on its feet, then crouched')
+    assert.ok(track[lands].y === 0 && track[lands].crouch && track[lands + 1].crouch, 'down, and crouched there')
   }
   // Out of a crawlway over a drop: low while any of its roof is overhead, then up.
   const crawl = cubes(x => x <= 1 ? [block(0, 4), block(5, 6)] : [])
@@ -206,7 +209,7 @@ assert.deepEqual([walk.validAct(DUCK), walk.validAct(HELD), walk.validAct(DUCK |
   // A sprint that comes down within a tick on the brink doesn't duck off it.
   for (let d = 0; d < 12; d++) {
     const track = run(three, {x: -.6 + d / 16, y: 3.3, vy: -4}, repeat(3, [1000, 0, SPRINT | DUCK]), {speed: 15})
-    const lands = track.findIndex(w => w.vy === 0); assert.ok(track.slice(0, lands + 1).every(w => !w.crouch && !w.grip), says(track))
+    const lands = track.findIndex(w => w.vy === 0); assert.ok(lands > 0 && track[lands].crouch && track.slice(0, lands + 1).every(w => (!w.crouch || w === track[lands]) && !w.grip), says(track))
   }
   // A ladder: up it, let go by the key, spent and upright.
   const ladder = cubes(x => x === 1 ? [block(0, 8, 15)] : []), up = run(ladder, {x: EAST}, [[1000, 0, JUMP | HOLD], ...repeat(20, [1000, 0, HOLD])])
@@ -333,7 +336,8 @@ if (casesOut) fs.writeFileSync(casesOut, cases.join('\n') + '\n')
     ['a fall', {...ground, y: 9, vy: FALLING}, repeat(30, [0, 500, 0])]]) {
     const plain = go(from, keys), first = plain.findIndex(w => w.vy !== 0), held = go(from, keys.map((k, i) => i <= first && what !== 'a fall' ? k : ducked([k])[0]))
     const lands = plain.findIndex((w, i) => i > first && w.vy === 0); assert.ok(lands > 8, what)
-    assert.deepEqual(held.slice(0, lands + 1), plain.slice(0, lands + 1), what + ' with crouch held')
+    assert.deepEqual(held.slice(0, lands), plain.slice(0, lands), what + ' with crouch held')
+    assert.deepEqual(held[lands], {...plain[lands], crouch: true}, 'and down there crouched')
     assert.ok(held[lands + 1]?.crouch ?? true, 'and crouched after it')
   }
   // Off the tower's edges crouched: into the hang, or down upright with something in the hands.
