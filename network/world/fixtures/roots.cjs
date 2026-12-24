@@ -187,5 +187,5 @@ module.exports = ({towns, out}, room = 'alpha') => {
     }
     return {works, town, grow, held: () => held(town()), rootOf, tally}
   }
-  return {posted, rooted, solid, walked, lows, under, drawn, ground, load, slowly, SLAB, LEVEL}
+  return {posted, rooted, solid, stands, walked, lows, under, drawn, ground, load, slowly, SLAB, LEVEL}
 }
