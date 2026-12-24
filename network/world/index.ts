@@ -37,7 +37,7 @@ import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, typ
   checkOdds, checkDurations, checkBash, checkFall, fallDamage, ratio, roll, forceOf, cellsOf, harmOf, apply, atLeast, active, DOWN, putsDown, bashKind, inFront, wayOff} from './impact';
 import {knockback, type Push} from './knockback';
 import {placing} from './places';
-import {conjuring as conjuringOf, workOf, masonryOf} from './conjured';
+import {conjuring as conjuringOf, stands, workOf, masonryOf} from './conjured';
 import {type SweepRules, type SweepTarget, type Side as CutSide, checkSweep, swingSide, arcOf, crescentRange, crescentWall, crescentSpeed, crescentLeg, CRESCENT} from './sweep';
 import {type Launch, type Leg, type Window, type Contact, type Resolution, type Stop, advance, expired, seconds, micros} from './projectile';
 import * as gameRules from './rules';
@@ -5806,9 +5806,10 @@ const worksNear = (ctx:Seeing) => {
     s.minX<=n.maxX && s.maxX>=n.minX && s.minZ<=n.maxZ && s.maxZ>=n.minZ) : [];
 };
 
+// Whether the game raises any now or not: whoever walks into one sees it (conjured.ts stands).
 const conjuredNear = (ctx:Seeing) => {
   const n = nearOf(ctx);
-  return n && conjurable ? [...ctx.db.conjured.iter()].filter(s => s.roomId===n.roomId && s.minX<=n.maxX && s.maxX>=n.minX && s.minZ<=n.maxZ && s.maxZ>=n.minZ) : [];
+  return n ? [...ctx.db.conjured.iter()].filter(s => s.roomId===n.roomId && s.minX<=n.maxX && s.maxX>=n.minX && s.minZ<=n.maxZ && s.maxZ>=n.minZ && stands(s)) : [];
 };
 
 /** The blueprints of every work over a player's chunks, conjured ones (conjured.ts) among them. */
