@@ -940,5 +940,18 @@
    "key string().primaryKey()",
    "roomId string()"
   ]
+ },
+ "loading": {
+  "options": "{name:\"loading\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "weapon string()",
+   "held string()",
+   "part f64()",
+   "takes u64()",
+   "cools u64()",
+   "loaded bool()"
+  ]
  }
 }

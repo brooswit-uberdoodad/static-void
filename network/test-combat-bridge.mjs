@@ -10,7 +10,8 @@
 // timing comes with them, and the game's sprint and wallrun, unless the server
 // is from before those, and a player's own used wallrun ticks, and where it is
 // with a leap off a wall, and its used feather ticks, come in its own motion row
-// alone, as does how fast it sprints where a sprint builds up. How an NPC jumps,
+// alone, as does how fast it sprints where a sprint builds up. What a player has
+// in hand that has to be loaded is told to them alone. How an NPC jumps,
 // falls, crouches or holds on comes with its row, all at once. The tables carry
 // the names in the overlay's own generated client, and the adapter may ask for
 // no other.
@@ -47,7 +48,7 @@ const {createStaticVoidSpacetimeBridge: make} =
 const generated = [...readFileSync(join(overlay, 'network/client/index.js'), 'utf8')
   .matchAll(/(\w+):\s*__table\(\{\s*name:\s*['"](\w+)['"]/g)].map(([, property, name]) => ({property, name}))
 const leaps = ['walljump_rules', 'my_walljump'], rushes = ['sprint_skills', 'my_sprint', 'my_momentum'], slides = ['my_momentum'], rides = ['wallride_in_my_room'], feathers = ['feather_rules', 'my_feather'],
-  moves = ['npc_moves_in_my_room'], newer = ['sprint_rules', 'wallrun_rules', 'my_wallrun', ...leaps, ...rushes, ...feathers, ...moves, ...rides]
+  loads = ['my_loading'], moves = ['npc_moves_in_my_room'], newer = ['sprint_rules', 'wallrun_rules', 'my_wallrun', ...leaps, ...rushes, ...feathers, ...moves, ...rides, ...loads]
 for (const name of newer) assert(generated.some(t => t.name === name), 'the generated client has the ' + name + ' view')
 for (const t of generated) assert.equal(typeof api[t.property], 'function', 'the module exports the view behind ' + t.property)
 
@@ -116,7 +117,7 @@ const streams = ['Swings', 'Strikes', 'Attacks']
 async function player(name, onlineAction, older) {
   const {conn, builder} = connection(name, older)
   const bridge = make({builder: () => builder})
-  const out = {conn, errors: [], frames: [], sprint: undefined, wallrun: undefined, feather: undefined, motion: [], npcs: [], creatures: []}
+  const out = {conn, errors: [], frames: [], sprint: undefined, wallrun: undefined, feather: undefined, loading: [], motion: [], npcs: [], creatures: []}
   const options = {gameObject: name, database: 'fixture', uri: 'wss://other.invalid', onlineAction,
     onConnected() { bridge.joinRoom(name, 'alpha') }, onSnapshot() {}, onMotion(frame) { out.motion.push(frame.rows) }, onWindow() {},
     onError(e) { out.errors.push(e); bridge.disconnect(name) }}
@@ -124,6 +125,7 @@ async function player(name, onlineAction, older) {
   options.onSprint = frame => { out.sprint = frame }
   options.onWallrun = frame => { out.wallrun = frame }
   options.onFeather = frame => { out.feather = frame }
+  options.onLoading = frame => { out.loading.push(frame.rows) }
   options.onMeleeTimings = frame => { out.timings = frame }
   // The rest of what a page may ask for, so that every table is looked for.
   options.onNpcs = frame => { out.npcs.push(frame.rows); out.creatures.push(frame.creature) }
@@ -247,6 +249,23 @@ for (const [pace, way, speed, course] of [[1_500_000, -90_000, 1_500_244, -90_00
   assert.equal(host.motion.length, 1, 'one frame for one transaction')
   assert.deepEqual(runs(host), [['H', pace, way, speed, course], ['L', 0, 0, 0, 0]]); assert.deepEqual(runs(back), [['H', 0, 0, 0, 0], ['L', 0, 0, 0, 0]], 'nobody else is told')
 }
+// What it has to load, and how far that is, comes to it alone too, in the one
+// frame that its motion row comes in, as numbers.
+assert.deepEqual([host.loading.at(-1), back.loading.at(-1)], [[], []], 'nothing in hand has to be loaded')
+for (const [has, phase, loaded] of [[true, '', false], [true, 'release', false], [true, 'loaded', true], [true, 'strike', false], [false, '', false]]) {
+  host.loading.length = back.loading.length = host.motion.length = 0
+  const key = 'player:' + host.conn.ctx.sender.toHexString(), row = db.motion.identity.find(host.conn.ctx.sender)
+  db.loading.key.delete(key); db.attack.key.delete(key)
+  if (has) db.loading.insert({key, roomId: 'alpha', weapon: 'crossbow', part: .4, takes: 1_500_000n, cools: 300_000n, loaded})
+  if (phase) db.attack.insert({key, roomId: 'alpha', target: 'player', who: 'H', seq: 1, phase, delay: 0n, windup: 1_500_000n, weapon: 'crossbow', side: 'shot', arc: 0,
+    startsAt: 0n, strikeAt: 0n, ax: 0, az: 0, strafe: 0, queued: 0, qax: 0, qaz: 0, qstrafe: 0})
+  db.motion.identity.update({...row, sequence: row.sequence + 1})
+  for (const f of [...listeners]) f()
+  await settle()
+  assert.equal(host.motion.length, 1)
+  assert.deepEqual(host.loading, [has ? [{weapon: 'crossbow', part: .4, takes: 1_500_000, cools: 300_000, loading: phase === 'release', loaded}] : []], 'one frame for one transaction')
+  assert.deepEqual(back.loading.at(-1), [], 'nobody else is told')
+}
 // An NPC's row says how it moves, in the one frame of the tick, and that it
 // only stands or walks once it does.
 const spot = (vy, crouch, grip) => {
@@ -314,8 +333,12 @@ const heavy = await player('Q', 'join', feathers)
 assert.deepEqual([heavy.sprint, heavy.wallrun, heavy.feather], [host.sprint, host.wallrun, undefined])
 assert(heavy.motion.at(-1).every(r => r.feathered === 0))
 heavy.conn.disconnect(); await settle()
+// One from before anything was loaded, too.
+const light = await player('G', 'join', loads)
+assert.deepEqual([light.sprint, light.wallrun, light.feather, light.loading], [host.sprint, host.wallrun, host.feather, []])
+light.conn.disconnect(); await settle()
 const old = await player('O', 'join', newer)
-assert.deepEqual([old.sprint, old.wallrun, old.feather], [undefined, undefined, undefined])
+assert.deepEqual([old.sprint, old.wallrun, old.feather, old.loading], [undefined, undefined, undefined, []])
 assert(old.motion.at(-1).every(r => r.wallran === 0 && r.kick === 0 && r.feathered === 0 && r.pace === 0 && r.speed === 0))
 assert.deepEqual([...unknown], [], 'every table the adapter reads is in the generated client')
-console.log('combat bridge: a room\'s standing swings, strikes and attacks are initial to whoever joins or comes back, each later one is new once, the sprint, the wallrun, the leap off a wall and feathering are known where there are any, and so is each weapon\'s swing; every table it reads is a generated one')
+console.log('combat bridge: a room\'s standing swings, strikes and attacks are initial to whoever joins or comes back, each later one is new once, the sprint, the wallrun, the leap off a wall, feathering and what has to be loaded are known where there are any, and so is each weapon\'s swing; every table it reads is a generated one')

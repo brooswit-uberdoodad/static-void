@@ -757,6 +757,14 @@ export function run(w:Walker, mx:number, mz:number, act:number, sprint:Sprint, l
   return going ? {...next, ...going} : next;
 }
 
+/** What a walker is asked to do in a tick, while its hands are busy loading what
+ * it shoots with (arrow.ts loads): the same way, at this part of the walking
+ * speed, and never a sprint. */
+export function laden<Bits extends number | undefined>(mx:number, mz:number, act:Bits, part:number):{mx:number, mz:number, act:Bits} {
+  const k = part * INPUT_SCALE / Math.max(Math.sqrt(mx * mx + mz * mz), INPUT_SCALE);
+  return {mx:Math.trunc(mx * k), mz:Math.trunc(mz * k), act:(act === undefined ? act : act & ~SPRINT) as Bits};
+}
+
 /** Valid act bits: it looks one way at most. */
 export function validAct(act:number) {
   const looks = act & (AWAY | PLUS | MINUS);
