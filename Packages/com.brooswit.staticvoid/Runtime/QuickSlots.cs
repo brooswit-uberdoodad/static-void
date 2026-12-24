@@ -3,49 +3,55 @@ using System.Collections.Generic;
 
 namespace StaticVoid
 {
-    /// How many charges one usable item had when the server last wrote it, and
-    /// when the next one is back. next is the server's own time, so what is
-    /// left of a recharge is the same after a reload, a reconnect or a move to
-    /// another slot. Times are microseconds since the Unix epoch, which a
+    /// The charges of one usable item, as the server keeps them: when all of
+    /// them are back, and how long each takes. It is one saved time and not a
+    /// count, so what is left of a recharge is the same after a reload, a
+    /// reconnect or a move to another slot, and nothing is written as each
+    /// charge comes back. Times are microseconds since the Unix epoch, which a
     /// double holds exactly.
     [Serializable]
     public struct StaticVoidItemCharge
     {
         public string id;
-        public int charges, max;
-        /// When the next charge is back, 0 with all of them there.
-        public double next;
-        /// How long each charge takes, 0 for one that never comes back.
-        public double every;
+        public int max;
+        /// How long each charge takes, and when the last one is back.
+        public double every, full;
 
         /// How many are there now, and how many microseconds until one more is
-        /// (0 when none is coming). The server counts the same way, so nothing
-        /// is written each time a charge comes back.
+        /// (0 with all of them there). The server counts the same way.
         public int At(double now, out double left)
         {
             left = 0;
-            int most = Math.Max(0, max), have = Math.Max(0, Math.Min(charges, most));
-            if (have >= most || next <= 0) return have;
-            if (now < next) { left = next - now; return have; }
-            have++;
-            if (every <= 0) return Math.Min(have, most);
-            var more = Math.Floor((now - next) / every);
-            if (more >= most - have) return most;
-            have += (int)more;
-            left = next + (more + 1) * every - now;
-            return have;
+            int most = Math.Max(0, max);
+            var wait = full - now;
+            if (wait <= 0 || most == 0) return most;
+            int missing = every <= 0 ? most : (int)Math.Min(most, Math.Ceiling(wait / every));
+            left = every <= 0 ? wait : wait - (missing - 1) * every;
+            return most - missing;
         }
     }
 
     /// The charges of what this player carries, as the server last sent them.
-    /// now is the server's time as it wrote this player's stamp: a stamp seen
-    /// before says nothing new. An item with no row has every charge it can.
+    /// An item with no row has every charge it can.
     [Serializable]
     public sealed class StaticVoidChargesFrame
     {
         public string roomId;
-        public double now;
         public StaticVoidItemCharge[] rows;
+    }
+
+    /// What the server said of this player's last request to use an item, and its
+    /// own time as it said so. It is written again on joining and coming back.
+    [Serializable]
+    public sealed class StaticVoidUseAnswer
+    {
+        public const string Hands = "hands", Empty = "empty", Busy = "busy", Held = "held", Silenced = "silenced", Slot = "slot";
+
+        public string roomId;
+        public double now;
+        /// The request it answers, and "" when that went through, else why not.
+        public uint sequence;
+        public string answer;
     }
 
     /// The server's time, told from the last stamp it sent and how long this
@@ -101,14 +107,29 @@ namespace StaticVoid
         readonly Dictionary<string, StaticVoidItemCharge> charges = new Dictionary<string, StaticVoidItemCharge>();
         public readonly ServerClock clock = new ServerClock();
 
-        /// A frame of charges, and the page's running time in seconds.
-        public void Apply(StaticVoidChargesFrame frame, double seconds)
+        uint answered;
+        bool listening;
+
+        /// The charges as they stand now, or null once the connection is gone.
+        public void Apply(StaticVoidChargesFrame frame)
         {
             charges.Clear();
-            if (frame == null) { clock.Forget(); return; }
+            if (frame == null) { Answer(null, 0); return; }
             foreach (var row in frame.rows ?? Array.Empty<StaticVoidItemCharge>())
                 if (!string.IsNullOrEmpty(row.id)) charges[row.id] = row;
-            clock.Hear(frame.now, seconds);
+        }
+
+        /// The server's answer, and the page's running time in seconds as it
+        /// came; null once the connection is gone. Tells whether it answers a
+        /// request it hadn't yet: the first one heard is from before this page.
+        public bool Answer(StaticVoidUseAnswer answer, double seconds)
+        {
+            if (answer == null) { clock.Forget(); listening = false; answered = 0; return false; }
+            clock.Hear(answer.now, seconds);
+            bool fresh = listening && answer.sequence != answered;
+            listening = true;
+            answered = answer.sequence;
+            return fresh;
         }
 
         /// An item as it stands. max and every are what the game's item list
@@ -128,7 +149,7 @@ namespace StaticVoid
             look.counted = row.max > 0;
             look.max = row.max;
             look.every = Math.Max(0, row.every / 1e6);
-            if (!look.known) { look.charges = Math.Max(0, Math.Min(row.charges, row.max)); return look; }
+            if (!look.known) { look.charges = Math.Max(0, row.max); return look; }
             double left;
             look.charges = row.At(clock.At(seconds), out left);
             look.left = left / 1e6;
@@ -171,7 +192,24 @@ namespace StaticVoid
             if (!slot.Filled) return "Nothing in this slot";
             if (slot.Ready) return null;
             if (slot.left > 0) return name + ": ready in " + Time(slot.left);
-            return name + ": no charges" + (slot.known || slot.every <= 0 ? " left" : " yet");
+            return name + ": no charges left";
+        }
+
+        /// Why the server turned a request down, or null when it didn't. name is
+        /// what was in the slot, and slot is how it stands now.
+        public static string Refused(string answer, string name, QuickSlot slot)
+        {
+            switch (answer)
+            {
+                case null: case "": return null;
+                case StaticVoidUseAnswer.Hands: return name + ": your off hand is taken";
+                case StaticVoidUseAnswer.Empty: return slot.Ready ? name + ": not ready yet" : Empty(slot, name);
+                case StaticVoidUseAnswer.Busy: return name + ": not in the middle of something";
+                case StaticVoidUseAnswer.Held: return name + ": not while climbing or riding";
+                case StaticVoidUseAnswer.Silenced: return name + ": you are silenced";
+                case StaticVoidUseAnswer.Slot: return "Nothing to use in this slot";
+                default: return name + ": can't be used now";
+            }
         }
 
         /// What an item is, does and has left, a line for each. Whatever the
@@ -182,7 +220,7 @@ namespace StaticVoid
             if (use == null) return lines;
             var what = string.IsNullOrEmpty(use.kind) ? "" : char.ToUpperInvariant(use.kind[0]) + use.kind.Substring(1);
             if (use.passive) what += (what == "" ? "Works" : ", works") + " by itself while worn";
-            else if (use.hands > 0) what += (what == "" ? "Needs" : ", needs") + (use.hands == 1 ? " a free hand" : " both hands free");
+            else if (use.charges > 0) what += (what == "" ? "Needs" : ", needs") + " a free off hand";
             if (what != "") lines.Add(what);
             if (!string.IsNullOrEmpty(use.text)) lines.Add(use.text);
             if (use.cast > 0) lines.Add("Takes " + Length(use.cast) + " to use");
@@ -209,9 +247,8 @@ namespace StaticVoid
         /// How many charges it holds, and seconds for each to come back.
         public int charges;
         public float every;
-        /// Seconds before it takes effect, and how many hands must be free.
+        /// Seconds before it takes effect.
         public float cast;
-        public int hands;
         /// Goes off by itself while it is worn, rather than by a key.
         public bool passive;
     }

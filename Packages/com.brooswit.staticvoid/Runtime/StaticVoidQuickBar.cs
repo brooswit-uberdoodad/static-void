@@ -13,6 +13,11 @@ namespace StaticVoid
     /// (QuickSlots), and a key press only raises Pressed for the game to send:
     /// nothing here uses up a charge or starts a recharge.
     ///
+    /// What is in a quick slot is used with the off hand. While that is taken (a
+    /// drawn kit with something in it, or a weapon held in both hands) the slots
+    /// are dimmed and say so, but a press is still sent: the server has the last
+    /// word, and its answer is what the line over the bar says.
+    ///
     /// Keys do nothing while the equipment screen is open or a key is being
     /// bound there, while a text field has the keyboard, before the server has
     /// let this player in, and whenever the game says so (Blocked).
@@ -25,6 +30,10 @@ namespace StaticVoid
         /// which slot from 0, and what is in it. The game sends the request.
         public static event Action<int, StaticVoidItemState> Pressed;
 
+        /// The server turned a press down: which item, and why
+        /// (StaticVoidUseAnswer). Nothing was used up.
+        public static event Action<string, string> Refused;
+
         /// The game's own reasons not to listen just now, such as a panel of its
         /// own being open or the player being down.
         public static Func<bool> Blocked;
@@ -33,6 +42,8 @@ namespace StaticVoid
         readonly QuickSlots quick = new QuickSlots();
         string said;
         float saidUntil;
+        // What the last press was for.
+        string pressedSlot, pressedId, pressedDef;
 
         internal static void Attach(StaticVoidInventory inventory)
         {
@@ -52,7 +63,23 @@ namespace StaticVoid
         bool Shown => isActiveAndEnabled && Slots.Length > 0 && Session != null && Session.IsConnected && Session.Items != null;
 
         /// The charges the server sent, or null once the connection is gone.
-        public void Apply(StaticVoidChargesFrame frame) => quick.Apply(frame, Time.realtimeSinceStartupAsDouble);
+        public void Apply(StaticVoidChargesFrame frame) => quick.Apply(frame);
+
+        /// The server's answer to this player's last press, and its time.
+        public void Apply(StaticVoidUseAnswer answer)
+        {
+            if (!quick.Answer(answer, Time.realtimeSinceStartupAsDouble) || pressedDef == null || inventory == null) return;
+            var now = Look(pressedSlot, new StaticVoidItemState { id = pressedId, def = pressedDef });
+            var line = QuickWords.Refused(answer.answer, inventory.catalog.Name(pressedDef), now);
+            if (line == null) return;
+            Say(line);
+            Refused?.Invoke(pressedDef, answer.answer);
+        }
+
+        /// Whether the off hand holds something, so nothing here can be used:
+        /// the server's own rule, told from this player's stance and kit.
+        public bool OffHandTaken => Session != null && Session.TryStance(Session.Identity, out var stance) && stance.drawn &&
+            (stance.twoHanded || inventory.TryMine("kit" + stance.activeKit + ".offHand", out _));
 
         /// An item's charges as they stand now, wherever it is carried.
         public QuickSlot Look(string slot, StaticVoidItemState item)
@@ -73,7 +100,11 @@ namespace StaticVoid
                 var name = inventory.catalog.Name(item.def);
                 var empty = QuickWords.Empty(Look(Slots[i], item), name);
                 Say(empty ?? name);
-                if (empty == null) Pressed?.Invoke(i, item);
+                if (empty != null) continue;
+                pressedSlot = Slots[i];
+                pressedId = item.id;
+                pressedDef = item.def;
+                Pressed?.Invoke(i, item);
             }
         }
 
@@ -97,12 +128,13 @@ namespace StaticVoid
             var width = Slots.Length * (Cell + Gap) - Gap;
             var x = (Screen.width - width) / 2f;
             var y = Screen.height - Height;
-            for (var i = 0; i < Slots.Length; i++) Slot(new Rect(x + i * (Cell + Gap), y, Cell, Cell), i);
+            var taken = OffHandTaken;
+            for (var i = 0; i < Slots.Length; i++) Slot(new Rect(x + i * (Cell + Gap), y, Cell, Cell), i, taken);
             if (said == null || Time.unscaledTime >= saidUntil) return;
             Words(new Rect(x - 100, y - 20, width + 200, 18), said, small, TextAnchor.UpperCenter, Color.white);
         }
 
-        void Slot(Rect r, int i)
+        void Slot(Rect r, int i, bool taken)
         {
             Fill(r, new Color(.05f, .06f, .08f, .62f));
             var key = QuickWords.Key(inventory.KeyFor(StaticVoidInventory.QuickAction(i)).ToString());
@@ -116,7 +148,9 @@ namespace StaticVoid
                 // Dark until it is back: all of it with nothing to use, else
                 // only a line along the bottom.
                 if (!look.Ready) Fill(new Rect(r.x, r.y, r.width, r.height * (1 - look.Progress)), new Color(0, 0, 0, .66f));
-                else if (look.left > 0) Fill(new Rect(r.x, r.yMax - 3, r.width * look.Progress, 3), new Color(.55f, .8f, 1f, .9f));
+                else if (taken) Fill(r, new Color(0, 0, 0, .55f));
+                if (look.Ready && look.left > 0) Fill(new Rect(r.x, r.yMax - 3, r.width * look.Progress, 3), new Color(.55f, .8f, 1f, .9f));
+                if (taken && look.Ready) Words(r, "hand taken", small, TextAnchor.MiddleCenter, new Color(1f, .8f, .55f));
                 if (look.counted)
                 {
                     Words(new Rect(r.x, r.y + 1, r.width - 4, 16), look.charges + "/" + look.max, small, TextAnchor.UpperRight,

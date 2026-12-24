@@ -135,7 +135,7 @@ namespace StaticVoid
             return true;
         }
 
-        static VoxelCharacter PlayerNamed(StaticVoidRoomSession session, string who)
+        internal static VoxelCharacter PlayerNamed(StaticVoidRoomSession session, string who)
         {
             foreach (var p in session.Players ?? System.Array.Empty<StaticVoidPlayerState>())
                 if (CombatEvents.Player(p.identity) == who) return StaticVoidCharacters.Find(StaticVoidCharacters.Player, p.identity);

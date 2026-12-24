@@ -164,13 +164,14 @@ namespace StaticVoid
         // Install adds the driver and then sets its session, after OnEnable
         // has run, so Start binds it too.
         StaticVoidRoomSession bound;
-        void OnEnable() { Bind(); StaticVoidShots.Released += Release; }
+        void OnEnable() { Bind(); StaticVoidShots.Released += Release; uses.Happened += UseHappened; }
         void Start() { Bind(); }
         void OnDisable()
         {
             if (bound != null) Unbind(bound);
             bound = null;
             StaticVoidShots.Released -= Release;
+            uses.Happened -= UseHappened;
         }
 
         void Bind()
@@ -398,6 +399,30 @@ namespace StaticVoid
             var gone = new List<string>();
             foreach (var key in swingSeq.Keys) if (!present.Contains(key)) gone.Add(key);
             foreach (var key in gone) swingSeq.Remove(key);
+        }
+
+        /// Where every character's latest use of an item stands: the item in
+        /// the off hand of each one using one, moved as it is drunk, read,
+        /// thrown or put down.
+        public void Apply(StaticVoidUseFrame frame) => uses.Uses(frame);
+
+        readonly UseEvents uses = new UseEvents();
+        void UseHappened(UseEvent e)
+        {
+            var c = !e.by.StartsWith("player:", StringComparison.Ordinal) ? StaticVoidCharacters.Find(StaticVoidCharacters.Npc, e.by.Substring(e.by.IndexOf(':') + 1))
+                : bound != null ? StaticVoidCombatSounds.PlayerNamed(bound, e.by) : null;
+            if (c != null) PlayUse(c, e);
+            Used?.Invoke(e);
+        }
+
+        /// One step of using an item, for the first-person view model.
+        public static event Action<UseEvent> Used;
+
+        internal static void PlayUse(VoxelCharacter c, UseEvent e)
+        {
+            if (e.kind == UseEvent.Cast) c.CastItem(e.def, e.motion, e.cast);
+            else if (e.kind == UseEvent.Use) c.UseItem(e.def, e.motion, e.recover);
+            else if (e.kind == UseEvent.Broken) c.EndUse();
         }
 
         /// A confirmed melee swing, for the first-person view model.
@@ -762,6 +787,7 @@ namespace StaticVoid
             StaticVoidCharacterDriver.Shot += Shoot;
             StaticVoidCharacterDriver.BlockConfirmed += Blocked;
             StaticVoidCharacterDriver.AttackChanged += Attacks;
+            StaticVoidCharacterDriver.Used += Used;
             session.WindUpSent += WindUpSent;
             session.CancelSent += CancelSent;
             Apply(new StaticVoidRoomSnapshot { players = session.Players });
@@ -777,6 +803,7 @@ namespace StaticVoid
                 session.WindUpSent -= WindUpSent; session.CancelSent -= CancelSent;
             }
             StaticVoidCharacterDriver.AttackChanged -= Attacks;
+            StaticVoidCharacterDriver.Used -= Used;
             StaticVoidCharacterDriver.Swung -= Swing;
             StaticVoidCharacterDriver.SwingConfirmed -= Sweep;
             StaticVoidCharacterDriver.Shot -= Shoot;
@@ -799,6 +826,12 @@ namespace StaticVoid
         void Blocked(StaticVoidBlock block)
         {
             if (arms != null && session != null && block.identity == session.Identity) arms.Jolt(StaticVoidCharacterDriver.BlockHitState);
+        }
+
+        // An item I use: itself in my off hand, and the hand back as it was.
+        void Used(UseEvent e)
+        {
+            if (arms != null && session != null && e.by == CombatEvents.Player(session.Identity)) StaticVoidCharacterDriver.PlayUse(arms, e);
         }
 
         void Sweep(StaticVoidSwing swing)

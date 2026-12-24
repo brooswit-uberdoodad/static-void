@@ -864,7 +864,7 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   in its JSON as `quickSlots`: `StaticVoidQuickBar` then draws them along the
   bottom of the screen, each with its key (1 to 4 by default), picture, charges,
   how long a charge takes and how long until the next, and the equipment screen
-  has a row for them. An item's `kind`, `text`, `charges`, `every`, `cast`, `hands`
+  has a row for them. An item's `kind`, `text`, `charges`, `every`, `cast`
   and `passive` in the JSON are the words of its tooltip there, and change
   nothing the server decides. What is left of a recharge is told from the server's
   own deadline and the server's own clock (`QuickSlots.cs`), so a reload, a
@@ -872,6 +872,21 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   raises `StaticVoidQuickBar.Pressed`, with the slot and the item, for the game to
   send; nothing is raised while the equipment screen is open, a text field has the
   keyboard, or the game's own `StaticVoidQuickBar.Blocked` says so.
+  While the off hand is taken (a drawn kit with something in it, or a main weapon
+  held in both), usable items are dimmed and marked; a press is still sent, since
+  the server has the last word, and its answer is said over the bar
+  (`Apply(StaticVoidUseAnswer)`, then the event `Refused`).
+  While an item is used, the item itself is shown in the off hand, of the view
+  model and of the character others see, moved by the rig's clip for its motion:
+  the states `useDrink`, `useRead`, `useThrow` and `usePlace`, whose `active` is
+  the moment of use. The clip runs up to that moment over the cast and on from
+  it over the recovery (`UseMotion.cs`), a thrown or put down item leaves the
+  hand there, and a broken cast lets go at once; only the bones the clip poses
+  move, so the main hand keeps its weapon. `StaticVoidCharacterDriver.Apply(StaticVoidUseFrame)`
+  and `StaticVoidUseSounds.Apply` take the server's rows for it, players and NPCs alike.
+  `StaticVoidUseSounds.Install(clips)` plays a game's clips for them: an item's own
+  (`potion_ember.use`), else its cue's (`throw.use`, the item's `cue`), else its
+  kind's, else nothing, once for each step seen here.
   `NODE_PATH="$STATIC_VOID_SDK_ROOT"
   node network/test-items-bridge.mjs OVERLAY` drives the emitted adapter through
   pick up, wield, draw, swap, drop, the other player's pick up and units on the ground and carried.

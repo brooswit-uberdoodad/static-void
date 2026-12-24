@@ -18,6 +18,12 @@ namespace StaticVoid
         /// that. trigger: something worn went off by itself. Anything else says
         /// nothing.
         public string phase;
+        /// What the off hand does with it (UseMotion), "" for something worn.
+        public string motion;
+        /// How long it takes to take effect, and for the hand to be back after.
+        public double castMicros, recoverMicros;
+        /// Where it was, in world cells.
+        public double x, y, z;
     }
 
     [Serializable]
@@ -33,8 +39,12 @@ namespace StaticVoid
     public struct UseEvent
     {
         public const string Cast = "cast", Use = "use", Broken = "broken", Trigger = "trigger";
-        public string kind, by, def;
+        /// Only for sound, and only this player's: the server said no.
+        public const string Refused = "refused";
+        public string kind, by, def, motion;
         public uint seq;
+        /// Seconds until it takes effect, and for the hand to be back after.
+        public float cast, recover;
     }
 
     /// Turns the rows into UseEvents, each exactly once, as CombatEvents does for
@@ -78,7 +88,8 @@ namespace StaticVoid
                 told[by] = new Told { seq = row.seq, phase = row.phase };
                 // What is over (used or broken) can't begin again.
                 if (!live || !Said(row.phase) || same && before.phase != UseEvent.Cast) continue;
-                Happened?.Invoke(new UseEvent { kind = row.phase, by = by, def = row.def ?? "", seq = row.seq });
+                Happened?.Invoke(new UseEvent { kind = row.phase, by = by, def = row.def ?? "", seq = row.seq,
+                    motion = row.motion ?? "", cast = (float)(row.castMicros / 1e6), recover = (float)(row.recoverMicros / 1e6) });
             }
             gone.Clear();
             foreach (var by in told.Keys) if (!present.Contains(by)) gone.Add(by);
@@ -90,7 +101,7 @@ namespace StaticVoid
 
     /// Which clips a game plays for each UseEvent, read from its JSON:
     ///   {"format":1,"sounds":[{"event":"use","of":"knife","clips":["CombatSounds/swing"],"volume":0.6,"near":1,"far":24}]}
-    /// event: cast, use, broken or trigger; of: one item, a cue several share
+    /// event: cast, use, broken, trigger or refused; of: one item, a cue several share
     /// (ItemUse.cue), a kind of item (ItemUse.kind), or "" for every item without
     /// one; clips: Resources paths, taken in turn use by use.
     [Serializable]

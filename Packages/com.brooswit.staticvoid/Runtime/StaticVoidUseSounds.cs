@@ -54,16 +54,24 @@ namespace StaticVoid
             events = new UseEvents();
             events.Happened += Happened;
             events.Cleared += voices.Quiet;
+            StaticVoidQuickBar.Refused += Refused;
         }
 
         void OnDisable()
         {
+            StaticVoidQuickBar.Refused -= Refused;
             events = null;
             voices?.Close();
         }
 
         /// Where every character's latest use stands.
         public void Apply(StaticVoidUseFrame frame) => events?.Uses(frame);
+
+        // The server said no to this player: heard by nobody else.
+        void Refused(string def, string why)
+        {
+            if (session != null) Happened(new UseEvent { kind = UseEvent.Refused, by = CombatEvents.Player(session.Identity), def = def });
+        }
 
         void Happened(UseEvent e)
         {
