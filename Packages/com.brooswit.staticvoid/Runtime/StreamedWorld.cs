@@ -31,6 +31,8 @@ namespace StaticVoid
         /// the middle of its cube.
         public string shape;
         public int height, rgb;
+        /// Optional different material on the top of a full block, e.g. finished flooring.
+        public int capRgb;
         /// A block's climbable sides, "n", "e", "s" and "w" in its own frame
         /// (walk.ts climbFaces), drawn in climbRgb (0: a darker rgb).
         public string[] climb;
@@ -725,7 +727,7 @@ namespace StaticVoid
                     : Shade(color, .5f);
                 Color Side(int bit, float k) => (climb & bit) != 0 ? Shade(climbColor, k) : Shade(color, k);
                 if (!Covered(c.x, c.z, hi, hi + Skin) || d.shape != "block")
-                    Face(new Vector3(x0, hi, z0), new Vector3(x0, hi, z1), new Vector3(x1, hi, z1), new Vector3(x1, hi, z0), Vector3.up, color);
+                    Face(new Vector3(x0, hi, z0), new Vector3(x0, hi, z1), new Vector3(x1, hi, z1), new Vector3(x1, hi, z0), Vector3.up, d.capRgb != 0 && d.shape == "block" ? Shade(Paint(d.capRgb), c.tone) : color);
                 Face(new Vector3(x0, lo, z0), new Vector3(x1, lo, z0), new Vector3(x1, lo, z1), new Vector3(x0, lo, z1), Vector3.down, Shade(color, .6f));
                 if (!Covered(c.x + 1, c.z, lo, hi))
                     Face(new Vector3(x1, lo, z0), new Vector3(x1, lo, z1), new Vector3(x1, hi, z1), new Vector3(x1, hi, z0), Vector3.right, Side(1, .85f));

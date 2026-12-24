@@ -5345,6 +5345,7 @@ const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, le
   wants:(ctx, c, item) => !!betterWith(ctx, c)(item),
   bare:(ctx, c) => !!fists && strikesOf(ctx, c)[0]?.weapon === fists.equipment,
   shoots(ctx, c) { const shot = shotFrom(c, handOf(ctx, c)); return shot && !shot.mends ? shot.range : 0; },
+  strikeReach(ctx, c) { return strikeReach(attackHand(ctx,c).weapon ?? ''); },
   mends(ctx, c) { const shot = shotFrom(c, handOf(ctx, c)); return shot?.mends ? shot.range : 0; },
   ails,
   breaks(ctx, c) { const shot = shotFrom(c, handOf(ctx, c)); return shot && breaking.has(shot.kind) ? shot.range : 0; },

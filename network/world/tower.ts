@@ -47,7 +47,7 @@ export interface LedgeDef { sides: Sides; base: number; height: number; corner?:
  * An arm ends in the middle of that side of the cube, and is joined there if the
  * next cube has a block, or a beam with an arm to meet it (looseEnds). */
 export interface BeamDef { ways: Sides; base: number; height: number }
-export interface ShapeInfo { shape: Shape; height: number; climb?: Sides; ledge?: LedgeDef; beam?: BeamDef }
+export interface ShapeInfo { shape: Shape; height: number; climb?: Sides; ledge?: LedgeDef; beam?: BeamDef; capRgb?: number }
 export type ShapeOf = (id: number) => ShapeInfo | undefined;
 
 /** The least a ledge or a beam can be thick, and the most that sticks up of
@@ -57,11 +57,12 @@ const sides = (list: unknown): list is Sides => Array.isArray(list) && list.leng
   new Set(list).size === list.length && list.every(s => ['n', 'e', 's', 'w'].includes(s));
 /** What is wrong with an object's shape in a catalog, or undefined. of: the
  * others there, for the corner a ledge names. */
-export function badShape(d: {shape?: string, height?: number, climb?: unknown, ledge?: Partial<LedgeDef>, beam?: Partial<BeamDef>},
+export function badShape(d: {shape?: string, height?: number, climb?: unknown, ledge?: Partial<LedgeDef>, beam?: Partial<BeamDef>, capRgb?: number},
                          of: (id: number) => {shape?: string, height?: number, ledge?: Partial<LedgeDef>} | undefined): string | undefined {
   const block = d.shape === 'block', whole = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
   if (d.shape !== undefined && !shapes.includes(d.shape as Shape)) return 'shape';
   if (block && !(Number.isInteger(d.height) && d.height! >= 1 && d.height! <= 8)) return 'shape';
+  if (d.capRgb !== undefined && !(block && d.height === 1 && Number.isInteger(d.capRgb) && d.capRgb > 0 && d.capRgb <= 0xffffff)) return 'floor cap';
   if (d.climb !== undefined && !(block && sides(d.climb))) return 'climb';
   const within = (p: {base?: number, height?: number}, top: number) =>
     whole(p.base) && whole(p.height) && p.base >= 0 && p.height >= thinnest && p.base + p.height <= top;
@@ -83,7 +84,7 @@ export function alike(a: ShapeInfo, b: ShapeInfo): boolean {
     const of = (r?: LedgeDef | BeamDef) => r && [r.base, r.height, ...('sides' in r ? r.sides : r.ways).slice().sort()].join();
     return of(p) === of(q);
   };
-  return a.shape === b.shape && a.height === b.height && same(a.ledge, b.ledge) && same(a.beam, b.beam);
+  return a.shape === b.shape && a.height === b.height && !!a.capRgb === !!b.capRgb && same(a.ledge, b.ledge) && same(a.beam, b.beam);
 }
 const ends: [string, number, number, string][] = [['n', 0, 1, 's'], ['e', 1, 0, 'w'], ['s', 0, -1, 'n'], ['w', -1, 0, 'e']];
 /** The arms of beams that end in the air, for tests and tools: which cube, and

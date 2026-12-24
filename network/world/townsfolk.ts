@@ -57,7 +57,7 @@ import {RESOURCES, covers, least, less, most as greatest, noPrice, parts, plus, 
 import {forItem, idle, lacksOf, nextWare, stuffShort, takes, withParts, type Lack} from './making';
 import type {Out} from './trade';
 import {furnished} from './mason';
-import {outlooks, packBlocks, refit, unpackBlocks, workReach, Fabric, SECTION} from './masonry';
+import {outlooks, packBlocks, refit, unpackBlocks, workReach, Fabric, SECTION, highestWall, highestLob} from './masonry';
 import {Support, type Piece} from './support';
 import {CLEAR, type Other} from './bodies';
 import {WARY, clearOf, dread, heeds, legLeft, nearest, offFrom, onLadder, refuge, skirt, through} from './manners';
@@ -66,7 +66,7 @@ import {FAR, fly, keysOf, settled, Trials, type Course, type Keys, type Leaper} 
 import {mix} from './terrain';
 import {dropSpeed, findPath, flood, standAt, steer, type Ground, type Leg, type Node, type Search} from './nav';
 import {landChunk, raisedAt, shapeOf, size, spanOf, towns, townSince, townsOf, type TownHere} from './survey';
-import {HALL, LOT, OUT, RING, aloft, baseOf, besideOf, centreOf, groundAt, hallAt, hallFor, hallOf, hallWork, isPlot, settle, landFor, laneTo, lookoutsOf, outpostAt, outpostOf, outpostsOf, pieceOf, plotsOf, raiseLot, roadAt, roadOn, rootAt, roundAll, roundOut, seekingLot, seekingOutpost, seekingRoom, seekingWall, structureAt, surveyed, walledIn, withOutposts, type Chosen, type LotRow, type Outpost, type Root, type Under} from './country';
+import {HALL, LOT, OUT, RING, aloft, baseOf, besideOf, centreOf, groundAt, hallAt, hallFor, hallOf, hallWork, isPlot, settle, landFor, laneTo, lookoutsOf, outpostAt, outpostOf, outpostsOf, pieceOf, plotsOf, raiseLot, roadAt, roadOn, rootAt, roundAll, roundOut, seekingLot, seekingOutpost, seekingRoom, seekingWall, structureAt, surveyed, underPlan, walledIn, withOutposts, type Chosen, type LotRow, type Outpost, type Root, type Under} from './country';
 import {isStreet, rowsOf} from './streets';
 import {ranged, type Post, type Want} from './outposts';
 import {some, type Seeking} from './seeking';
@@ -166,6 +166,8 @@ export interface Hooks {
   wants(ctx: Context, c: Actor, item: string): boolean;
   /** How far what they hold shoots, in cells; 0 for what doesn't. */
   shoots(ctx: Context, c: Actor): number;
+  /** The physical reach of the next melee swing. */
+  strikeReach(ctx: Context, c: Actor): number;
   /** How far what they hold mends; 0 for what doesn't. */
   mends(ctx: Context, c: Actor): number;
   /** Alive, and short of the health they came with. */
@@ -322,16 +324,7 @@ const townsIn = (ctx: Context, roomId: string, seed: number): TownHere[] => {
 const unders = new WeakMap<Fabric, Under[]>();
 function underOf(f: Fabric): Under[] {
   let all = unders.get(f);
-  if (!all) {
-    const low = new Map<string, Under>(), at = new Set<string>();
-    for (const {id, x, y, z} of f.blocks) {
-      const k = x + ',' + z, was = low.get(k); at.add(k + ',' + y);
-      const top = was?.top ?? -Infinity;
-      low.set(k, {x, z, y: Math.min(y, was?.y ?? y), ...y >= top ? {top: y, stair: shapeOf(id)?.shape === 'ramp'} : {top, stair: was!.stair}});
-    }
-    for (const [k, c] of low) { let up = c.y; while (at.has(k + ',' + (up + 1))) up++; c.up = up; }
-    unders.set(f, all = [...low.values()]);
-  }
+  if (!all) unders.set(f, all = underPlan(f.blocks));
   return all;
 }
 
@@ -816,6 +809,14 @@ export function townsfolk(h: Hooks) {
       heights: number[], reach: number, scene: Scene): string | undefined {
     const over = scene.over;
     if (!over) return;
+    if (by.sparing) {
+      const townOf = (hit:{work:string}) => ctx.db.town.key.find(ctx.db.townWork.key.find(hit.work)!.town);
+      const target = highestWall(at,facing,heights,reach,(x,y,z)=>over.blockAt(x,y,z),(x,y,z)=>scene.world.solid(x,y,z),
+        hit=>{const town=townOf(hit);return !!town && atWar(towns,by.faction,town.name)});
+      if(!target)return;
+      hurt(ctx,by,[[target.hit.work,[target.hit.block]]]);
+      return townOf(target.hit)?.name;
+    }
     for (const y of heights) for (let d = 0.1; d <= reach; d += 0.1) {
       const x = at.x + facing.x * d, z = at.z + facing.z * d, hit = over.blockAt(x, y, z);
       if (hit) {
@@ -958,7 +959,7 @@ export function townsfolk(h: Hooks) {
         fall(ctx, town.key, [{work: row.key, block: i}], c.key);
       } else {
         const price = blockOf(towns, town.index, block.id);
-        if (fabric.state[i] >= fabric.full[i] || footingFirst(ctx, town, row, fabric)(i) || !covers(ownedBy(ctx, town).town, price)) return false;
+        if (fabric.state[i] >= fabric.full[i] || buildFirst(row, fabric)(i) || !covers(ownedBy(ctx, town).town, price)) return false;
         // Where each really stands: the height of one that hasn't moved since may be from before anything was planned there.
         const there = fabric.state[i] ? [] : h.charactersIn(ctx, c.roomId).filter(o => o.health && Math.abs(o.x - block.x) < 3 && Math.abs(o.z - block.z) < 3 &&
           fabric.meets(i, o.body?.x ?? o.x, o.body?.z ?? o.z, o.body ? scene.world.feet(o.body) : scene.world.floor(o.x, o.z), RADIUS, BODY));
@@ -3685,14 +3686,13 @@ export function townsfolk(h: Hooks) {
 
   /** Feet as high as a work's blocks count it. */
   const high = (m: Me, w: Work, at: Node) => w.index < OUT ? at.y : feetAt(m.t.scene, m.t.roomId, m.t.seed, at);
-  /** Read the saved lot rather than regenerating it: old blueprints keep their
-   * exact blocks and all existing progress. Roads have separate construction. */
-  function footingFirst(ctx: Context, town: Town, w: Work, fabric: Fabric): (i: number) => boolean {
-    const rule = towns!.outposts;
-    const plot = rule && !isStreet(w.name) && (ctx.db.lot.key.find(w.key) ?? ctx.db.outpost.key.find(w.key));
-    const footing = rule && (towns!.towns[town.index].paint?.[rule.footing] ?? rule.footing);
-    return plot && footing !== undefined ? fabric.needsFooting(footing, plot) : () => false;
+  /** The saved finished flag is monotonic: a work once fully raised remains
+   * a repair even if every block is destroyed. Only new placements on an
+   * unfinished work must wait for the whole preceding layer. */
+  function buildFirst(w: Work, fabric: Fabric): (i:number)=>boolean {
+    return w.finished ? () => false : fabric.needsLayer();
   }
+  const layerKey = (w: Work, y: number) => w.key + '@layer:' + y;
   /** The blocks of a work that could go up or be mended now, for what the town
    * has and with nobody else standing where they go. What nothing would hold up
    * yet is not to do at all until something does. todo: how many are, up to AHEAD. */
@@ -3700,8 +3700,14 @@ export function townsfolk(h: Hooks) {
     const fabric = fabricOf(m.t.ctx, w.key), town = m.t.ctx.db.town.key.find(m.town.key)!;
     if (!fabric) return undefined;
     const frame = w.missing ? frameOf(m.t.ctx, town.key) : undefined;
-    const firstFooting = footingFirst(m.t.ctx, town, w, fabric);
-    const todo = fabric.todo(AHEAD, i => { if (firstFooting(i)) return true; const p = fabric.state[i] ? undefined : frame?.piece(w.index, i); return !!p && !frame!.support.stands(p); });
+    const firstBlock = buildFirst(w, fabric);
+    // Repair candidates must include lower layers too: the top forty-eight
+    // can all be out of reach, spoken for, or unaffordable.
+    const todo = fabric.todo(w.finished ? Infinity : AHEAD, i => {
+      if (firstBlock(i) || w.finished && blocked(m.t,m.f,layerKey(w,fabric.blocks[i].y))) return true;
+      const p = fabric.state[i] ? undefined : frame?.piece(w.index, i);
+      return !!p && !frame!.support.stands(p);
+    }, w.finished ? 'repair' : 'build');
     // Short of hands, nothing is built with what the next worker costs; and in a town with folk never,
     // so that whoever is raised after the last of them is gone can be paid to begin again.
     const units = defOf(m.town).units, hand = units.find(u => u.role === 'worker')!.cost;
@@ -3719,14 +3725,15 @@ export function townsfolk(h: Hooks) {
       .map(o => h.characterOf(m.t.ctx, o.key)).flatMap(o => o?.health && o.body ? [post ? {...o.body, y: high(m, w, o.body)} : o.body] : []);
     // A town that keeps by pay (`wages`) and has too little for the next of those hands earns that first.
     const poor = few && towns!.folk?.wages !== undefined && !covers(has, hand);
-    const cost = stock();
+    const cost = stock(), counted = new Map<number,number>();
     const blocks = todo.filter(i => {
       const p = blockOf(towns!, town.index, fabric.blocks[i].id);
-      for (const what of RESOURCES) cost[what] += p[what];
+      const y = fabric.blocks[i].y, n=counted.get(y) ?? 0;
+      if (n < AHEAD) { for (const what of RESOURCES) cost[what] += p[what]; counted.set(y,n+1); }
       return !poor && covers(has, p, towns!.folk ? Object.fromEntries(parts(p).map(([what]) => [what, kept[what]])) : kept) &&
         !leaving.some(b => far(b, fabric.blocks[i]) <= 2.5) && (!!fabric.state[i] || !bodies.some(b => fabric.meets(i, b.x, b.z, b.y, RADIUS, BODY)));
     });
-    return {fabric, blocks, cost, todo: todo.length};
+    return {fabric, blocks, cost, todo: Math.min(AHEAD,todo.length)};
   }
 
   function toil(m: Me) {
@@ -3754,7 +3761,7 @@ export function townsfolk(h: Hooks) {
       const at = blockIn(own.target), w = ctx.db.townWork.key.find(at.work), want = w && wanted(m, w);
       if (w && want) {
         const y = high(m, w, b), reach = free(w, want.blocks).filter(i => want.fabric.within(i, b.x, b.z, y + EYE) && !want.fabric.meets(i, b.x, b.z, y, RADIUS, BODY));
-        if (reach.includes(at.i)) reach.unshift(...reach.splice(reach.indexOf(at.i), 1));
+        if (!w.finished && reach.includes(at.i)) reach.unshift(...reach.splice(reach.indexOf(at.i), 1));
         for (const i of reach) if (stroke({on: 'block', work: w.key, block: i})) {
           m.save({at: claim(blockKey(w.key, reach.find(j => j !== i) ?? ''), own.place)});
           return;
@@ -3869,7 +3876,7 @@ export function townsfolk(h: Hooks) {
       for (const what of RESOURCES) needs[what] += want.cost[what];
       // Enough in stock to be worth the walk, or to finish it; and somebody
       // always fetches more.
-      const worth = want.blocks.length >= Math.min(12, want.todo);
+      const worth = w.finished ? want.blocks.length > 0 : want.blocks.length >= Math.min(12, want.todo);
       if (!worth || busy('block', w.key) >= (w.finished ? 2 : Math.max(1, crew - 1)) || shut(w.key)) continue;
       if (w.finished && nearestFoe(t, c, f, SIGHT)) continue;
       // Of the blocks nobody has spoken for, those farthest from where the others are at work, up to
@@ -3879,20 +3886,26 @@ export function townsfolk(h: Hooks) {
         return o.job !== 'block' || work !== w.key ? [] : o.place ? [{x, z, i}] : fabric.blocks[i] ? [{x: fabric.blocks[i].x, z: fabric.blocks[i].z, i}] : [];
       });
       const apart = (i: number) => mates.reduce((d, o) => Math.min(d, Math.hypot(o.x - fabric.blocks[i].x, o.z - fabric.blocks[i].z)), workReach);
-      const left = free(w, want.blocks).filter(i => !shut(blockKey(w.key, i))), most = left.reduce((d, i) => Math.max(d, apart(i)), 0);
-      const best = left.filter(i => apart(i) >= most - 1);
-      if (!best.length) continue;
-      // With no way to those, to any of it.
-      for (const blocks of best.length < left.length ? [best, left] : [left]) {
+      const left = free(w, want.blocks).filter(i => !shut(blockKey(w.key, i)));
+      // All of it spoken for by others says nothing about a way to it.
+      if (!left.length) continue;
+      const levels = w.finished ? [...new Set(left.map(i=>fabric.blocks[i].y))].sort((a,b)=>b-a) : [undefined];
+      for (const level of levels) {
+      const layer = level === undefined ? left : left.filter(i=>fabric.blocks[i].y===level);
+      const most = layer.reduce((d, i) => Math.max(d, apart(i)), 0);
+      const best = layer.filter(i => apart(i) >= most - 1);
+      // With no way to those, to any in this layer. Only after that layer
+      // really has no route, consider the next; a deferred search isn't proof.
+      for (const blocks of best.length < layer.length ? [best, layer] : [layer]) {
       const first = fabric.blocks[blocks[0]];
       const from = (n: Node) => { const y = high(m, w, n); return blocks.find(i => fabric.within(i, n.x, n.z, y + EYE, workReach - 0.5) && !fabric.meets(i, n.x, n.z, y, RADIUS + 0.2, BODY)); };
-      // Upstairs is a long way round from outside: look as far at once as on a second try, or a town that
-      // once ran out of wood with only an upper wall to go never goes back up to it.
       const out = w.index >= OUT, ahead = out ? 2 : first.y > here.site.base ? 1 : 0;
       const r = route(m, [{x: first.x, z: first.z, y: first.y}], {ahead, inside: out ? undefined : insideTown(here), done: n => !places.has(placeOf(n)) && from(n) !== undefined &&
         !mates.some(o => fabric.blocks[o.i] && fabric.meets(o.i, n.x, n.z, high(m, w, n), RADIUS, BODY))}, 'block', end => claim(blockKey(w.key, from(end) ?? ''), placeOf(end)), blockKey(w.key, blocks[0]));
       if (r === 'later') { later(); return; }
       if (r === 'found') return;
+      }
+      if (level !== undefined) miss(layerKey(w,level));
       }
       miss(w.key);
     }
@@ -4411,16 +4424,19 @@ export function townsfolk(h: Hooks) {
     if (target && inUse(target) === standing.some(inUse)) {
       if (now < c.readyAt + micros(m.unit.rest ?? 0)) { m.save({legAt: now}); return; }
       const fabric = fabricOf(ctx, target.key)!, off = (i: number) => Math.hypot(fabric.blocks[i].x - b.x, fabric.blocks[i].z - b.z);
-      const left = fabric.blocks.map((_, i) => i).filter(i => fabric.state[i] && off(i) <= reach).sort((p, q) => off(p) - off(q) || p - q);
-      // The nearest, and a few of the rest in case none can be got at.
-      for (let k = 0; k < 6 && k < left.length; k++) {
-        const {x, z} = fabric.blocks[left[Math.floor(k * left.length / 6)]], i = left[Math.floor(k * left.length / 6)];
-        const shot = h.lobAt(ctx, h.characterOf(ctx, c.key)!, {x, z, y: (spanOf(fabric.blocks[i]).lo + spanOf(fabric.blocks[i]).hi) / 2}, scene.world);
-        const {lands} = shot ?? {}, hit = lands && scene.over!.blockAt(lands.x, lands.y, lands.z);
-        if (!hit?.work.startsWith(theirs.key + '/')) continue;
-        const d = off(i) || 1;
-        h.perform(ctx, h.characterOf(ctx, c.key)!, shot!.intent, scene);
-        m.save({fx: (x - b.x) / d, fz: (z - b.z) / d, legAt: now});
+      const left = fabric.targets(i => off(i) <= reach,off);
+      const aimed = highestLob(fabric,left,i=>{
+        const {x,z}=fabric.blocks[i], span=spanOf(fabric.blocks[i]);
+        const shot=h.lobAt(ctx,h.characterOf(ctx,c.key)!,{x,z,y:(span.lo+span.hi)/2},scene.world);
+        const lands=shot?.lands, hit=lands && scene.over!.blockAt(lands.x,lands.y,lands.z);
+        if(!shot || !hit?.work.startsWith(theirs.key+'/'))return;
+        const struck=fabricOf(ctx,hit.work)?.blocks[hit.block];
+        return struck && {shot:{shot,i},height:struck.y};
+      });
+      if(aimed){
+        const {shot,i}=aimed,{x,z}=fabric.blocks[i],d=off(i)||1;
+        h.perform(ctx,h.characterOf(ctx,c.key)!,shot.intent,scene);
+        m.save({fx:(x-b.x)/d,fz:(z-b.z)/d,legAt:now});
         return;
       }
       closer++;
@@ -4456,7 +4472,7 @@ export function townsfolk(h: Hooks) {
       else if (!fights(unit.role) && near(x, z) && h.ails(ctx, c)) hurt.push({key: c.key, foe: false, x: cellOf(x), z: cellOf(z), y});
     }
     const struck = worksIn(t, town).filter(w => centreOf(here, w.index) === post && w.finished && (w.missing || w.hurt) && now - w.stamp < FRESH * SECOND).flatMap((w): Call[] => {
-      const fabric = fabricOf(ctx, w.key), i = fabric?.todo(1)[0];
+      const fabric = fabricOf(ctx, w.key), i = fabric?.todo(1,undefined,'repair')[0];
       return i === undefined ? [] : [{key: w.key, foe: false, x: fabric!.blocks[i].x, z: fabric!.blocks[i].z, y: baseOf(here, w.index)}];
     });
     const calls = [...foes.values(), ...hurt, ...struck];
@@ -4536,14 +4552,17 @@ export function townsfolk(h: Hooks) {
     // At a wall of theirs: knock it about.
     const b = h.characterOf(ctx, c.key)!.body!, x = cellOf(b.x), z = cellOf(b.z);
     const wall = (n: Node) => {
-      for (const y of strokes(rival.outposts ? feetAt(scene, t.roomId, t.seed, n) : n.y)) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        const hit = scene.over!.blockAt(n.x + dx, y, n.z + dz);
-        if (hit?.work.startsWith(theirs.key + '/')) return {dx, dz};
+      const feet = scene.world.feet({...n,vy:0,crouch:b.crouch}), heights=strokes(feet,heightOf(b)), reach=h.strikeReach(ctx,c);
+      let best:{dx:number,dz:number,y:number}|undefined;
+      for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]){
+        const hit=highestWall(n,{x:dx,z:dz},heights,reach,(x,y,z)=>scene.over!.blockAt(x,y,z),
+          (x,y,z)=>scene.world.solid(x,y,z),hit=>hit.work.startsWith(theirs.key+'/'));
+        if(hit && (!best || hit.y>best.y))best={dx,dz,y:hit.y};
       }
-      return undefined;
+      return best;
     };
     if (f.job === 'raze') {
-      const at = wall({x, z, y: b.y});
+      const at = wall({x: b.x, z: b.z, y: b.y});
       if (at) {
         if (now >= c.readyAt + micros(m.unit.rest ?? 0))
           h.perform(ctx, h.characterOf(ctx, c.key)!, {act: 'swing', ax: at.dx * INPUT_SCALE, az: at.dz * INPUT_SCALE, press: true}, scene);
