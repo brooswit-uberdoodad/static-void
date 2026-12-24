@@ -18,7 +18,7 @@ import { type Span, floors } from './walk';
 import { spawnsOf, type Spawn } from './spawns';
 import type { Outpost } from './country';
 import { type CampDef } from './camps';
-import { apron, depositsAt, ease, mastered, planTown, raise, townSites, treeAt, type Lay, type Raised, type Stage, type TownPlan, type TownSite, type TownsDef } from './towns';
+import { apron, depositsAt, ease, legacyLayout, mastered, planTown, raise, townSites, treeAt, type Lay, type Raised, type Stage, type TownPlan, type TownSite, type TownsDef } from './towns';
 
 export const size = 32;
 export const maxPlayers = 4;
@@ -248,7 +248,7 @@ export type TownHere = {
   deposits:{x:number, z:number, kind:number}[]};         // and what else there is to gather, nearest first (towns.ts deposits)
 const laid = new Map<number, TownHere[]>();
 function layOut(seed:number, site:TownSite, past:readonly Stage[]):Pick<TownHere, 'plan' | 'past' | 'worksAt'> {
-  const def = towns!, plan = planTown(def, mix(seed, site.def, 0, 0x7438)>>>0, site.front,
+  const def = isNatural(seed) ? towns! : legacyLayout(towns!), plan = planTown(def, mix(seed, site.def, 0, 0x7438)>>>0, site.front,
     {wood:{x:site.forest.x-site.x, z:site.forest.z-site.z}, gold:{x:site.mine.x-site.x, z:site.mine.z-site.z}}, [...past]), n = def.size;
   const tiles:number[][] = Array.from({length:n*n}, () => []);
   const mark = (tx:number, tz:number, i:number) => { const t = tiles[tz*n+tx]; if (!t.includes(i)) t.push(i); };
