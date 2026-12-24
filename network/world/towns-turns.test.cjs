@@ -66,30 +66,49 @@ let n = 0
 const watch = () => { o.look(); if (n++ % 10 === 0) tight() }
 const soon = (why, look = watch) => w.until(why, 120, () => names(o.begun).includes('dart'), look)
 
+// Each of them both before anybody sets out for it, and after: it is paid for with the first stroke at the desk, and until then it is given up.
+const dart = () => o.crafts().find(c => c.recipe === 'dart')
+/** Somebody is on their way to one: neither paid for nor begun. */
+const underway = () => { none(); w.until('somebody sets out to make one', 120, () => dart()?.who && !dart().paid, watch) }
+/** What comes up then: they let go of it at once, nothing is paid, and the desk is free. */
+const givenUp = (why, during) => {
+  const {who} = dart()
+  during(); w.run(2, () => { during(); o.look(); assert.ok(!dart()?.paid, why + ': not paid for any more') })
+  assert.ok(!dart(), why + ': the desk is free again'); assert.equal(o.of('dart').length, 0)
+  assert.ok(!w.db.folk.key.find(who)?.at.includes('desk') || o.crafts().some(c => c.who === who), why + ': they do something else')
+}
+
 // ---- Mending goes first ----
-{
-  none()
-  const farm = w.works(T, 'farm').find(k => k.finished), {db} = w; tight()
+const harm = () => {
+  const farm = w.works(T, 'farm').find(k => k.finished), {db} = w
   w.lose(() => { let n = 24
     for (const r of [...db.townBlocks.iter()].filter(r => r.work === farm.key)) db.townBlocks.key.update({...r, state: r.state.replace(/[^0]/g, c => n-- > 0 ? '0' : c)})
     db.townWork.key.update({...db.townWork.key.find(farm.key), missing: 24, stamp: w.clock + 1n}) })
-  assert.ok(o.broken()); w.until('it is mended', 20 * 60, () => !o.broken(), () => { watch(); if (o.broken()) assert.ok(!o.crafts().some(c => c.recipe === 'dart'), 'nobody makes anything for the shop meanwhile') })
-  soon('and then one is made')
+  assert.ok(o.broken())
 }
+const mended = () => { w.until('it is mended', 20 * 60, () => !o.broken(), () => { watch(); if (o.broken()) assert.ok(!dart(), 'nobody makes anything for the shop meanwhile') }); soon('and then one is made') }
+none(); tight(); harm(); mended()
+underway(); harm(); givenUp('a farm in need of mending', () => {}); mended()
 
 // ---- And a foe ----
 {
-  none()
   const {db} = w, {site} = w.sites[0], foe = w.people('tide')[0]
   const wait = () => { const x = site.x - 40, z = site.z + (site.size >> 1)
     db.npc.key.update({...db.npc.key.find(foe.key), health: 500, x, z}); db.npcBody.key.update({...db.npcBody.key.find(foe.key), x, z, y: site.base, vy: 0, grip: 0})
     db.folk.key.update({...db.folk.key.find(foe.key), foe: '', raid: true, nextAt: w.clock + 900_000_000n}) }
   // On a raid that lasts; it only stands there.
   const until = n => db.town.key.update({...w.town('tide'), raidUntil: n})
-  w.lose(() => { db.folk.key.update({...db.folk.key.find(foe.key), unit: 'tide-fighter'}); until(w.clock + 36_000_000_000n); wait() }); w.run(2, wait); none()
-  w.run(120, () => { wait(); watch(); assert.ok(!o.crafts().some(c => c.recipe === 'dart'), 'not with one of them outside') })
-  w.lose(() => { db.folk.key.update({...db.folk.key.find(foe.key), raid: false, unit: foe.unit}); until(0n) }) // on the way home now
+  const come = () => w.lose(() => { db.folk.key.update({...db.folk.key.find(foe.key), unit: 'tide-fighter'}); until(w.clock + 36_000_000_000n); wait() })
+  const go = () => w.lose(() => { db.folk.key.update({...db.folk.key.find(foe.key), raid: false, unit: foe.unit}); until(0n) }) // on the way home now
+  const stays = () => w.run(120, () => { wait(); watch(); assert.ok(!dart(), 'not with one of them outside') })
+  none(); come(); w.run(2, wait); none(); stays(); go()
   soon('it is over, and one is made')
+  underway(); come(); givenUp('a raider outside', wait); stays(); go()
+  soon('it is over, and one is made')
+  // But what is paid for by then is finished, and paid for that once (look: the books).
+  none(); w.until('one is paid for', 120, () => dart()?.paid, watch); come(); o.begun.length = 0
+  w.until('it is done all the same', 60, () => o.of('dart').length > 0, () => { wait(); o.look(); assert.ok(o.of('dart').length || dart()?.paid, 'nothing of it is lost') })
+  assert.equal(o.of('dart').length, 1); assert.ok(names(o.begun).length <= 1); o.out(); stays(); go(); soon('it is over, and one is made')
 }
 
 // ---- And gear somebody waits for ----
@@ -101,5 +120,7 @@ const soon = (why, look = watch) => w.until(why, 120, () => names(o.begun).inclu
   w.run(60, () => { bare(300); o.look(); assert.ok(!names(o.begun).includes('dart'), 'not out of what an axe somebody waits for takes') })
   bare(9000)
   soon('one is made', o.look); const at = names(o.begun).indexOf('dart'); assert.ok(at >= 3 && names(o.begun).slice(0, at).every(n => n === 'axe'), 'axes first: ' + names(o.begun))
+  underway(); bare(9000); givenUp('an axe somebody waits for', () => {})
+  w.until('that is made instead', 60, () => o.crafts().some(c => c.recipe === 'axe'), o.look)
 }
-console.log('PASS towns-turns: a shop’s own goods are made while the town builds, one at a time and paid for whole; mending, a foe and needed gear go first; without folk.shops they wait')
+console.log('PASS towns-turns: a shop’s own goods are made while the town builds, one at a time and paid for whole; mending, a foe and needed gear go first, up to the moment it is paid for; without folk.shops they wait')
