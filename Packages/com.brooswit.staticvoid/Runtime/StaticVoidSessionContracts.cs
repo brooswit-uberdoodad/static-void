@@ -133,6 +133,9 @@ namespace StaticVoid
         public double vy;
         public bool crouch;
         public int grip, ride, rideWall, leaps, feathered;
+        /// Actual selected NPC weapon set; older frames default to kit 0.
+        public int activeKit;
+        public bool kitDisarmed;
     }
 
     [Serializable]

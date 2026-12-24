@@ -114,7 +114,8 @@ function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall
   const errors = ts.getPreEmitDiagnostics(program)
   assert.equal(errors.length, 0, ts.formatDiagnostics(errors, {getCanonicalFileName: f => f, getCurrentDirectory: () => out, getNewLine: () => '\n'}))
   program.emit()
-  const {SECTION, unpackBlocks} = require(out + '/check/masonry.js'), {blockOf, checkTowns, landOf} = require(out + '/check/towns.js')
+  const {SECTION, unpackBlocks} = require(out + '/check/masonry.js'), {blockOf, checkTowns, hasBeds, landOf} = require(out + '/check/towns.js')
+  const beds = Object.values(towns.buildings).some(b => hasBeds(towns, b))
   const {RESOURCES, plus} = require(out + '/check/ledger.js')
   const objects = new Map(catalog.definitions.map(o => [o.id, o]))
   const shapeOf = id => { const o = objects.get(id); return o?.shape && {shape: o.shape, height: o.height ?? 1, climb: o.climb} }
@@ -210,6 +211,8 @@ function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall
         const due = {}, pay = (name, price) => { for (const [r, n] of Object.entries(price)) due[name][r] -= n }
         for (const {name} of w.sites) { due[name] = Object.fromEntries(RESOURCES.map(r => [r, 0])); due[name].gold += was.towns[name].row.ore - now.towns[name].row.ore }
         for (const [name, load] of w.brought) for (const [r, n] of Object.entries(load)) due[name][r] += n
+        // Whoever is there on the first day of a game with beds has eaten, as anybody raised has.
+        if (beds) for (const {name} of w.sites) if (!was.towns[name].row.born) for (let n = now.towns[name].row.born; n > 0; n--) { pay(name, w.defOf(name).units.find(u => u.role === 'folk').cost); L.settled = (L.settled ?? 0) + 1 }
         for (const [key, s] of now.blocks) {
           const before = was.blocks.get(key)?.state ?? '', name = s.work.split('/')[1]
           // What stands there on the first day was never built.

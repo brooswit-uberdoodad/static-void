@@ -84,10 +84,15 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-lift.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-layers.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-next-supplies.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-work-balance.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-handoff.test.cjs
 # Whose bed is whose, and what is in each building: gone with the person, and with the town.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-beds.test.cjs
 # What a town has lies in its buildings: counted, spent and saved once, those in ruins and an older world's too.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-stores.test.cjs
+# A new town has no more people than beds, and those few build a house for more.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-housed.test.cjs fresh
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-housed.test.cjs last
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-housed.test.cjs bare
 # What a town keeps by and may sell, building by building, deals with it, and an older world that gets fiber and cloth.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/goods.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-ledger.test.cjs

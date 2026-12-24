@@ -231,13 +231,13 @@ run(1_000_000n); assert.equal(swingSeq(a),n+2,'and lands')
 
 // Holstering or switching kits drops an attack winding up.
 later(); n=swingSeq(a)
-press(a); api.setDrawn(a,{drawn:false})
+press(a); api.setKit(a,{kit:1})
 assert.equal(attackOf(a).phase,'cancel','holstering drops it')
-api.setDrawn(a,{drawn:true}); run(500_000n)
+api.setKit(a,{kit:0}); run(500_000n)
 assert.equal(swingSeq(a),n,'nothing lands after redrawing')
 press(a); api.setKit(a,{kit:1})
 assert.equal(attackOf(a).phase,'cancel','a kit change drops it')
-api.setKit(a,{kit:0}); api.setDrawn(a,{drawn:true}); run(500_000n)
+api.setKit(a,{kit:0}); api.setKit(a,{kit:0}); run(500_000n)
 assert.equal(swingSeq(a),n,'nothing lands after switching back')
 
 // Changing the weapon in hand drops what is winding up or buffered, so the
