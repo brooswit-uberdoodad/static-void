@@ -20,6 +20,7 @@ const list = [
   {id: 'fights', ...quick, form: self, does: [{do: 'decoy', act: 'fight', seconds: 6}, {do: 'veil', seconds: 4}]},
   {id: 'there', ...quick, form: spot, does: [{do: 'decoy', act: 'stand', seconds: 10}]},
   {id: 'thrown', ...quick, kind: 'device', form: lob, does: [{do: 'decoy', act: 'stand', seconds: 10}]},
+  {id: 'wall', ...quick, form: {...spot, who: 'foes'}, does: [{do: 'raise', shape: 'wall', seconds: 5}]},
   {id: 'cry', ...quick, form: self, does: [{do: 'noise', radius: 20}]},
   {id: 'rattle', ...quick, kind: 'device', form: lob, does: [{do: 'noise', radius: 20}]},
   {id: 'dart', ...quick, form: {kind: 'bolt', who: 'foes', speed: 20, range: 12}, does: [{do: 'harm', n: 3}, {do: 'push', n: 3}, {do: 'has', is: 'rooted', seconds: 3}]},
@@ -34,7 +35,7 @@ const edit = pack => {
   const wave = creature => [{creature, equipment: 'sword', gear: [{'kit0.mainHand': 'sword'}], count: 1, health: 20}]
   pack.camps = [{name: 'rook', structure: 'rook-camp', enemies: ['wren'], muster: [{x: 0, z: 0}], wave: wave('rook'), first: 1, every: 3600, cap: 1},
     {name: 'wren', structure: 'wren-camp', muster: [{x: 0, z: 0}], wave: wave('wren'), first: 1, every: 3600, cap: 1}]
-  pack.usables = list
+  pack.usables = list; pack.conjured = {block: 700, ramp: 703}
 }
 require('./fixtures/towns.cjs')(out, edit)
 const compile = out => ts.createProgram(['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'masonry', 'towns', 'usables', 'pack'].map(f => out + '/src/' + f + '.ts'),
@@ -144,6 +145,11 @@ const minds = (c, seconds = 0.3) => { run(seconds, true); return c.foe() }
   away(); A.set(by(7)); const q = makes(A, 'there', {ax: -960, ay: -140, az: 0}); R.set(by(5.5, 0.5)); assert.equal(minds(R), A.key, 'right beside them'); assert.ok(q)
   // From too far off nobody takes it for them.
   R.set({x: bodyOf(q).x + 18, z: HERE.z}); assert.equal(minds(R), A.key); run(11); none()
+  // Nor does anybody who can't see it: it is behind a wall and they aren't.
+  away(); A.set(by(1, 6)); const w = makes(A, 'stands'), put = () => { db.npcBody.key.update({...bodyOf(w), ...by(5)}); db.npc.key.update({...db.npc.key.find(w.key), ...by(5)}); R.set(HERE) }
+  put(); assert.equal(minds(R), 'npc:' + w.key); B.set(by(1)); give(B, 'wall'); assert.equal(B.use(0, {ax: 707, ay: -707, az: 0}), ''); run(0.4); B.set(by(-34, 20)); assert.equal(Number(db.conjured.count()), 1)
+  A.set(by(1, 6)); put(); assert.equal(minds(R), A.key, 'the one it sees'); A.set(by(7)); put(); assert.ok(![A.key, 'npc:' + w.key].includes(minds(R)), 'neither of them')
+  run(5); assert.equal(Number(db.conjured.count()), 0); A.set(by(1, 6)); put(); assert.equal(minds(R), 'npc:' + w.key); run(11); none()
 }
 {
   // The room's creature, by the cell it goes to.

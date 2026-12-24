@@ -42,6 +42,8 @@ export interface Hooks {
   holds(ctx:Context, c:Actor):string;
   feudIn(ctx:Context, roomId:string):Feud;
   sightIn(ctx:Context, roomId:string, feud:Feud):{hidden(c:Actor, o:Actor):boolean};
+  /** Whether nothing solid is between that AI and them. */
+  sees(ctx:Context, c:Actor, o:Actor):boolean;
   /** So many ticks of its own on the effects' clock (index.ts stride), and out of anybody it is in (index.ts part). */
   stride(ctx:Context, c:Actor, input:(b:Going, tick:(mx:number, mz:number) => Going) => {mx:number, mz:number} | undefined, scene:Scene):void;
   part(ctx:Context, c:Actor, scene:Scene):boolean;
@@ -141,10 +143,12 @@ export function likenesses(h:Hooks) {
     },
     /** It has been to look, or has something better to do. */
     heeded(ctx:Context, key:string) { if (Number(ctx.db.lured.count())) ctx.db.lured.key.delete(npcOf(key)); },
-    /** Whether that AI minds a likeness of them instead of them. */
+    /** Whether that AI minds a likeness of them instead of them: one near enough that it sees, unless they are right beside it. */
     misses(ctx:Context, c:Actor, o:{key:string, x:number, z:number}):boolean {
       const row = oneOf(ctx, o.key), n = row && ctx.db.npcBody.key.find(row.key), here = spot(c);
-      return !!n && n.roomId === c.roomId && Math.hypot(n.x - here.x, n.z - here.z) <= TAKEN && Math.hypot(o.x - here.x, o.z - here.z) > BESIDE;
+      if (!n || n.roomId !== c.roomId || Math.hypot(n.x - here.x, n.z - here.z) > TAKEN || Math.hypot(o.x - here.x, o.z - here.z) <= BESIDE) return false;
+      const it = h.characterOf(ctx, 'npc:' + row!.key);
+      return !!it && h.sees(ctx, c, it);
     },
     /** A hit on one of these: nothing comes of it but that it is over, on the next turn, so that whatever else the hit does has somebody to do it to. */
     struck(ctx:Context, c:Actor):boolean {
