@@ -1931,7 +1931,10 @@ export function townsfolk(h: Hooks) {
         if (ctx.db.facility.key.find(w.key)) ctx.db.facility.key.update(rest); else ctx.db.facility.insert(rest);
       }
       if (!settles(unit)) reserve(t, town, r.key, unit, w.key, false); // whoever comes to learn it next needs the place
-      if ((outAt(w) || w.index >= OUT && holds(unit.role)) && !ctx.db.posted.key.find(r.key)) ctx.db.posted.insert({key: r.key, roomId: t.roomId, town: town.key, work: w.key});
+      // Who held the town at one building and has learnt their next job at another holds it there from now on, or nowhere.
+      const post = ctx.db.posted.key.find(r.key), stays = {key: r.key, roomId: t.roomId, town: town.key, work: w.key};
+      if (outAt(w) || w.index >= OUT && holds(unit.role)) { if (post) ctx.db.posted.key.update(stays); else ctx.db.posted.insert(stays); }
+      else if (post) ctx.db.posted.key.delete(r.key);
       const p = t.people.findIndex(c => c.key === npcKey(r.key));
       if (p >= 0) t.people[p] = h.characterOf(ctx, npcKey(r.key))!;
     }
@@ -2260,14 +2263,15 @@ export function townsfolk(h: Hooks) {
 
     /** Who takes that job there next, of those who have the one it is taken from: not somebody on a raid, with their hands full,
      * whom the town can't spare, or who has gone further at such a building before. Nobody comes in from an outpost for it, nor goes out
-     * to one. A master comes from their own trade there, and is who has been in the town longest (masters.ts); of the rest it is the nearest. */
+     * to one; on land left as it is, where all a town has stands out in the country, that is only what is by an outpost. A master comes from
+     * their own trade there, and is who has been in the town longest (masters.ts); of the rest it is the nearest. */
     function hopeful(u: TownUnit, w: Work): string | undefined {
       const resting = (ctx.db.facility.key.find(w.key)?.ready ?? 0n) > now || spoken.some(r => r.work === w.key && as(r.unit)?.cooldown);
       if (u.cooldown && resting) return undefined;
       const stays = mine.flatMap(f => ctx.db.folk.key.find(f.key) ?? []).filter(f => !spoken.some(r => r.key === f.key));
       const role = (f: Folk) => unitOf(town, f.unit)?.role ?? 'folk', posted = (f: Folk) => here.outposts ? ctx.db.posted.key.find(f.key)?.work : undefined;
       const able = stays.filter(f => may({creature: f.unit, been: beenAt(ctx, f.key)}, u, w.name, folk.creature) && !f.raid && !total(loadOf(ctx, f)) && !blocked(t, f, w.key) &&
-        (w.index >= OUT ? posted(f) === w.key : !posted(f)) && (!u.master || held.some(r => r.key === f.key && r.work === w.key)) &&
+        (centreOf(here, w.index) ? posted(f) === w.key : !postOf(ctx, here, f.key)) && (!u.master || held.some(r => r.key === f.key && r.work === w.key)) &&
         spares(role(f), u.role, {same: stays.filter(o => o.unit === f.unit).length, workers: stays.filter(o => role(o) === 'worker' && !posted(o)).length, hands: def.hands, holding: stays.filter(o => holds(role(o))).length}, !!u.master) &&
         !!openAt(t, town, f.key, u, w.key));
       const at = able.flatMap(f => { const c = t.people.find(c => c.key === npcKey(f.key)); return c?.health && c.body && !c.mount ? [{key: f.key, ...spot(c)}] : []; });

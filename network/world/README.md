@@ -3350,7 +3350,8 @@ natural: {seeds: [77]}
 `streets.test.cjs` does so with roads, paths and fences. `uneven.test.cjs` grows outposts and halls on hilly worlds, held to one set of rules
 (`fixtures/roots.cjs`): what is under every cell, that every door is walked to and through, and that both are planned by the same code. `towns-uneven.test.cjs`
 plays rooms in which towns pay for it all, use it and mend it, and a saved one. `towns-natural.test.cjs` plays whole towns on land left as it is,
-`towns-natural-wall.test.cjs` those with a wall, and `towns-natural-room.test.cjs` those that keep room for their biggest buildings.
+`towns-natural-wall.test.cjs` those with a wall, `towns-natural-room.test.cjs` those that keep room for their biggest buildings, and
+`towns-natural-steps.test.cjs` one in which militia and fighters go further.
 
 `country.test.cjs` does the same as `uneven.test.cjs` on worlds as they come. `towns-grown.test.cjs` plays two
 rooms in which they grow, knocks a building and its road down and goes on from a saved one. `towns-outposts.test.cjs`
