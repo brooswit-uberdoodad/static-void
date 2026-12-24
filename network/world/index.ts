@@ -38,6 +38,7 @@ import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, typ
 import {knockback, type Push} from './knockback';
 import {placing} from './places';
 import {conjuring as conjuringOf, workOf, masonryOf} from './conjured';
+import {likenesses, isLikeness} from './likeness';
 import {type SweepRules, type SweepTarget, type Side as CutSide, checkSweep, swingSide, arcOf, crescentRange, crescentWall, crescentSpeed, crescentLeg, CRESCENT} from './sweep';
 import {type Launch, type Leg, type Window, type Contact, type Resolution, type Stop, advance, expired, seconds, micros} from './projectile';
 import * as gameRules from './rules';
@@ -912,6 +913,11 @@ const course = table({name:'course', public:false}, {id:t.u64().primaryKey(), ki
 // each cell counts (bases: x, z, height after one another).
 const conjured = table({name:'conjured', public:false}, {id:t.u64().primaryKey().autoInc(), roomId:t.string(), key:t.string(), def:t.string(), blocks:t.string(), full:t.string(),
   state:t.string(), bases:t.string(), until:t.u64(), minX:t.i32(), minZ:t.i32(), maxX:t.i32(), maxZ:t.i32()});
+// Likenesses (likeness.ts): each an NPC by that key, of which character, what it does, that way, how long it stays and rests
+// between two blows. And where an NPC heard something, for as long as it has that in mind.
+const likeness = table({name:'likeness', public:false}, {key:t.string().primaryKey(), roomId:t.string(), of:t.string(), act:t.string(),
+  ax:t.f64(), az:t.f64(), until:t.u64(), restsTill:t.u64()});
+const lured = table({name:'lured', public:false}, {key:t.string().primaryKey(), roomId:t.string(), x:t.i32(), z:t.i32(), until:t.u64()});
 // The rest of a volley: how many are still to go, that way, and when the next does.
 const barrage = table({name:'barrage', public:false}, {id:t.u64().primaryKey().autoInc(), roomId:t.string(), key:t.string(), def:t.string(), item:t.u64(), slot:t.string(),
   ax:t.i32(), ay:t.i32(), az:t.i32(), left:t.u32(), at:t.u64()});
@@ -922,7 +928,7 @@ const thrownItem = table({name:'thrown_item', public:false}, {id:t.u64().primary
 const lastUse = table({name:'last_use', public:false}, {identity:t.identity().primaryKey(), at:t.u64(), sequence:t.u32(), answer:t.string()});
 // One clock while there is any condition, veil, trap, field or conjured block (effectTurn).
 const effectClock = table({name:'effect_clock', public:false}, {scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt()});
-const db = schema({stack,dealing,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,roomNatural,motion,pace,item,issued,stance,npc,projectile,flight,course,barrage,conjured,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,blow,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,townSpare,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum,gear,gearClock,casting,used,spark,trap,condition,usableCharge,wornSince,wornWays,heading,lastUse,effectClock,waiting,coat,coatedShot,trail,sparkUser,field,volley,thrownItem});
+const db = schema({stack,dealing,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,roomNatural,motion,pace,item,issued,stance,npc,projectile,flight,course,barrage,conjured,likeness,lured,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,blow,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,townSpare,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum,gear,gearClock,casting,used,spark,trap,condition,usableCharge,wornSince,wornWays,heading,lastUse,effectClock,waiting,coat,coatedShot,trail,sparkUser,field,volley,thrownItem});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.
@@ -1399,6 +1405,7 @@ function dropNpc(ctx:Context, key:string) {
   letGo(ctx, npcKey(key));
   ctx.db.npc.key.delete(key);
   calm(ctx, npcKey(key));
+  if (catalog.size) { ctx.db.likeness.key.delete(key); ctx.db.lured.key.delete(key); }
   const body = ctx.db.npcBody.key.find(key);
   if (!body) return;
   // It goes with what it was sent out with; what it took off a player stays.
@@ -1453,8 +1460,8 @@ function update(ctx:Context, roomId:string, budget:number) {
   for (const key of delta.remove) ctx.db.chunk.key.delete(key);
   for (const row of delta.add) ctx.db.chunk.insert(row);
   // NPCs follow their chunks: the ones arriving bring theirs, the ones leaving
-  // take theirs. A town's people live on wherever the players are.
-  const current:SpawnRow[] = [...ctx.db.npc.iter()].filter(n=>n.roomId===roomId && !n.spawn.startsWith('town:')).map(n=>({key:n.spawn,
+  // take theirs. A town's people live on wherever the players are, and a likeness for its time.
+  const current:SpawnRow[] = [...ctx.db.npc.iter()].filter(n=>n.roomId===roomId && !n.spawn.startsWith('town:') && !isLikeness(npcKey(n.key))).map(n=>({key:n.spawn,
     chunk:n.chunk,structure:n.structure,point:0,creature:n.creature,stance:n.stance as Stance,health:n.health,x:n.x,z:n.z}));
   const npcs = resident(current, delta.remove, delta.add.map(c=>{
     const [, cx, cz] = c.key.split(':');
@@ -1606,7 +1613,7 @@ function clearPlaytest(ctx:Context) {
   clearShots(ctx, PLAYTEST);
   clearCamps(ctx, PLAYTEST);
   for (const i of [...ctx.db.item.iter()]) if (i.roomId===PLAYTEST) unmake(ctx, i.id);
-  for (const name of ['casting', 'used', 'trap', 'waiting', 'field', 'barrage', 'conjured', 'riding', 'aiming', 'loading', 'gear', 'gearClock', 'ridable', 'chunk', 'lastTile', 'entity', 'entityBody', 'entityClock', 'reaction', 'room', 'roomSeed', 'roomNatural', 'issued', 'stack', 'stance',
+  for (const name of ['casting', 'used', 'trap', 'waiting', 'field', 'barrage', 'conjured', 'likeness', 'lured', 'riding', 'aiming', 'loading', 'gear', 'gearClock', 'ridable', 'chunk', 'lastTile', 'entity', 'entityBody', 'entityClock', 'reaction', 'room', 'roomSeed', 'roomNatural', 'issued', 'stack', 'stance',
     'npcBody', 'allegiance', 'campUnit', 'strike', 'blow', 'attack', 'attackClock', 'hitState', 'hitForce', 'vista', 'farLand', 'farClock',
     'farNext', 'folk', 'route', 'watched', 'burden', 'hiring', 'station', 'minding', 'posted', 'playtestClock', 'sprint', 'wallrun', 'walljump', 'wallride', 'feather', 'rush', 'momentum', 'toppled',
     'dealing', 'craft', 'facility', 'career', 'townNeed', 'townSpare'] as const) {
@@ -1839,7 +1846,7 @@ export const entityTurn = db.reducer({onSchedule:entityClock}, {clock:entityCloc
     ctx.db.reaction.roomId.delete(roomId);
   }
   if (part(ctx, c, CREATURE_WALK, scene)) return;
-  const dest = c.body?.vy ? undefined : rules.entityStep({x:c.x,z:c.z}, players.filter(p=>p.health>0).map(({x,z})=>({x,z})), g);
+  const dest = c.body?.vy ? undefined : rules.entityStep({x:c.x,z:c.z}, players.filter(p=>p.health>0).map(p=>mindedFor(ctx, c, p)), g);
   const goes = dest && Math.abs(dest.x-c.x)+Math.abs(dest.z-c.z)===1 && g.walkable(dest.x,dest.z) &&
     roomFor(ctx, roomId, c.key, scene.crowd)(dest);
   let left = goes ? CREATURE_WALK : 0;
@@ -2188,7 +2195,7 @@ function npcCharacter(ctx:Context, n:Npc):Actor {
   const b = Number(ctx.db.npcBody.count()) ? ctx.db.npcBody.key.find(n.key) : undefined, up = mountOf(ctx, key);
   return {key, kind:'npc', roomId, name:n.creature, stance:n.stance, x:n.x, z:n.z, health:n.health, tall:up?.kind.tall ?? mounted.get(n.creature), mount:up?.row.key,
     body:b ? {x:b.x, z:b.z, y:b.y, vy:b.vy, crouch:b.crouch, grip:b.grip, ...movesOf(ctx, key)} : undefined,
-    skills:npcSkills.get(n.creature) ?? UNSKILLED, readyAt:b?.readyAt ?? 0n, downUntil:b?.downUntil ?? 0n, faction:factionOf(ctx, key, roomId), sparing:true};
+    skills:npcSkills.get(n.creature) ?? UNSKILLED, readyAt:b?.readyAt ?? 0n, downUntil:b?.downUntil ?? 0n, faction:factionOf(ctx, key, roomId), sparing:true, as:catalog.size ? drawn.ofWhom(ctx, key) : undefined};
 }
 
 // Another creature is there now, or none: nothing of the last one's body is left.
@@ -3216,6 +3223,10 @@ function strikeCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy
 // One that a ward by it takes the whole of is blocked, and does nothing to it,
 // but that whoever is landed on goes down all the same.
 function hitCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy):'hit' | 'kill' | 'blocked' {
+  if (c.as !== undefined && drawn.struck(ctx, c)) {
+    if (by.cause !== 'shot' && by.cause !== 'collision') unveil(ctx, by.who);
+    return 'hit';
+  }
   const how = takeHit(ctx, c, damage, g, by);
   if (catalog.size && how !== 'blocked') use.hits(ctx, c, by);
   return how;
@@ -3343,8 +3354,13 @@ function whereabouts(ctx:Reading, key:string, roomId:string):{x:number, z:number
 const lets = (ctx:Context, key:string, of:string) => catalog.size > 0 && use.cowed(ctx, key, of);
 // How long it takes over that, with what is on it.
 const stretched = (ctx:Context, key:string, micros:bigint) => catalog.size ? use.paced(ctx, key, micros) : micros;
-// Whether an AI doesn't notice somebody who isn't hidden from it (sightIn), or lets them be.
-const misses = (ctx:Context, c:Actor, o:{key:string, x:number, z:number}) => catalog.size > 0 && use.misses(ctx, c, spot(c), o);
+// Whether an AI doesn't notice somebody who isn't hidden from it (sightIn), lets them be, or takes a likeness for them.
+const misses = (ctx:Context, c:Actor, o:{key:string, x:number, z:number}) => catalog.size > 0 && (drawn.misses(ctx, c, o) || use.misses(ctx, c, spot(c), o));
+// Where the room's creature takes a player to be.
+const mindedFor = (ctx:Context, c:Actor, p:Player):Cell => {
+  const who = playerKey(p.identity), it = catalog.size && drawn.misses(ctx, c, {key:who, x:p.x, z:p.z}) ? drawn.oneOf(ctx, who) : undefined, n = it && ctx.db.npc.key.find(it.key);
+  return n ? {x:n.x, z:n.z} : {x:p.x, z:p.z};
+};
 function unveil(ctx:Context, key:string) { if (Number(ctx.db.veil.count())) ctx.db.veil.key.delete(key); }
 
 // What a character has when nothing ails it: a player as they join, one of a
@@ -4582,6 +4598,31 @@ const landings = (ctx:Context, roomId:string) => [origin, ...repute ? inRoom(ctx
 // Conjured blocks (conjured.ts), for the usable items that raise some.
 const conjuring = conjuringOf({charactersIn, sceneOf:(ctx, roomId) => sceneOf(ctx, roomId, true), columnsOf:(ctx, roomId) => columnsFor(ctx, roomId, true),
   arrivals:landings, put:flung.put, drop:flung.drop, wake:wakeEffects});
+// The ways somebody is put somewhere else at once (places.ts), and where there is room for one more.
+const places = placing({
+  movable(ctx, key, who) {
+    const c = characterOf(ctx, key);
+    return c?.body && !c.mount && c.kind !== 'ridable' && !stays(ctx, key, who) && !flung.fixed(ctx, c) ? c : undefined;
+  },
+  sceneOf, targetOf, put:flung.put, drop:flung.drop,
+  walkable(ctx, roomId) { const {walkable} = ground(ctx, roomId, true); return walkable; },
+  free:(ctx, c, {columns, crowd}) => (at, y) => open(columns, {...at, y}, bodiesNear(ctx, crowd, columns, {x:cellOf(at.x), z:cellOf(at.z)}, c.key), Math.max(BODY, c.tall ?? 0)),
+});
+// Likenesses and noises (likeness.ts), for those that draw AI away from somebody.
+const drawn = likenesses({characterOf, charactersIn, sceneOf:(ctx, roomId) => sceneOf(ctx, roomId, true), beside:places.beside,
+  enters(ctx, roomId, spawn, {creature, stance, equipment, faction}, at) {
+    const key = roomId+'/'+spawn, cell = {x:cellOf(at.x), z:cellOf(at.z)};
+    ctx.db.npc.insert({key, roomId, spawn, chunk:chunkAt(roomId, cell), creature, stance, structure:0, ...cell, health:1, revision:1});
+    ctx.db.npcBody.insert({key, roomId, x:at.x, z:at.z, y:at.y, vy:0, crouch:false, grip:0, readyAt:0n, downUntil:0n, equipment, side:''});
+    if (faction) ctx.db.allegiance.insert({key:npcKey(key), roomId, faction});
+  },
+  drops:dropNpc, feudIn, sightIn, wake:wakeEffects,
+  holds:(ctx, c) => c.kind === 'npc' ? ctx.db.npcBody.key.find(whoOf(c.key))?.equipment ?? '' : c.name,
+  stride:(ctx, c, input, scene) => stride(ctx, c, WALK_TICKS, (b, _, tick) => input(b, tick), scene), part:(ctx, c, scene) => part(ctx, c, WALK_TICKS, scene),
+  helpless:(ctx, c) => falling(ctx, c.key) || stunned(ctx, c.key), show:flourish,
+  minds:(ctx, key) => !!(ctx.db.campUnit.key.find(whoOf(key)) ?? ctx.db.folk.key.find(whoOf(key)))});
+// One swings what they hold, with nobody in the way of it.
+function flourish(ctx:Context, c:Actor, facing:{x:number, z:number}) { const hand = handOf(ctx, c); showSwing(ctx, c, {weapon:hand.weapon ?? '', ...cutOf(ctx, c, hand), facing}); }
 const use = uses(catalog, armour, {characterOf, targetOf, saveHealth, wholeOf, delay, winded, dropAttack, unveil, offhandFree:offhandFreeOf,
   charactersIn:(ctx, roomId) => charactersIn(ctx, roomId),
   carrying(ctx, owner) { const p = owner && !owner.includes(':') ? [...ctx.db.player.iter()].find(p=>hexOf(p.identity)===owner) : undefined; return p && playerKey(p.identity); },
@@ -4647,7 +4688,7 @@ const use = uses(catalog, armour, {characterOf, targetOf, saveHealth, wholeOf, d
   breach(ctx, by, roomId, at, n, radius) {
     if (towns) for (const town of people.breach(ctx, by, at, {blows:n, burst:radius}, sceneOf(ctx, roomId, true))) wronged(ctx, roomId, town, by.key);
   },
-  raised:conjuring,
+  raised:conjuring, drawn,
   downed:(ctx, key) => putsDown(reactionOf(ctx, key)),
   climbing:c => clinging(c.body?.grip ?? 0),
   weapon:weaponInHand,
@@ -4682,15 +4723,7 @@ const use = uses(catalog, armour, {characterOf, targetOf, saveHealth, wholeOf, d
     flung.put(ctx, c, {...b, vy:speed + 1/4096, grip:clinging(b.grip ?? 0) ? SPENT : 0, kick:0, pace:0, way:0, speed:0, course:0});
     flung.drop(ctx, key, who === key ? '' : who);
   },
-  place:placing({
-    movable(ctx, key, who) {
-      const c = characterOf(ctx, key);
-      return c?.body && !c.mount && c.kind !== 'ridable' && !stays(ctx, key, who) && !flung.fixed(ctx, c) ? c : undefined;
-    },
-    sceneOf, targetOf, put:flung.put, drop:flung.drop,
-    walkable(ctx, roomId) { const {walkable} = ground(ctx, roomId, true); return walkable; },
-    free:(ctx, c, {columns, crowd}) => (at, y) => open(columns, {...at, y}, bodiesNear(ctx, crowd, columns, {x:cellOf(at.x), z:cellOf(at.z)}, c.key), Math.max(BODY, c.tall ?? 0)),
-  }),
+  place:places,
   wake:wakeEffects});
 
 // Whose what a character leaves there is to a client: a player's own, or nobody's.
@@ -5297,7 +5330,7 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
 });
 
 // The towns' people, and all a town does (townsfolk.ts): on the camps' clock.
-const people = townsfolk({chip:conjuring.chip, seedOf, characterOf, charactersIn, perform, stride, leaper:leaperOf, part, delay, topple, falling, attackOn, targetOf, feudIn, sightIn, misses, chunkAt, issue, better:bettered, outfit, dropNpc, harmed,
+const people = townsfolk({chip:conjuring.chip, heard:(ctx, key) => catalog.size ? drawn.heard(ctx, key) : undefined, heeded:drawn.heeded, seedOf, characterOf, charactersIn, perform, stride, leaper:leaperOf, part, delay, topple, falling, attackOn, targetOf, feudIn, sightIn, misses, chunkAt, issue, better:bettered, outfit, dropNpc, harmed,
   // Whoever has a backpack gathers into that. An NPC has none: what a town's people carry is on their own rows.
   // undefined where nothing of the kind can be carried, too.
   pocket:(ctx, c) => stacksOn && c.kind !== 'npc' ? {
@@ -5353,7 +5386,7 @@ const people = townsfolk({chip:conjuring.chip, seedOf, characterOf, charactersIn
     lay(ctx, id, roomId, at);
   },
   reaches:(scene, c, at, it) => reaches(scene, {...c, ...at, body:{...c.body!, ...at}}, it),
-  show(ctx, c, facing) { const hand = handOf(ctx, c); showSwing(ctx, c, {weapon:hand.weapon ?? '', ...cutOf(ctx, c, hand), facing}); }});
+  show:flourish});
 
 // The traps an NPC sees, as near as a player does (TRAP_SEEN), of those that would
 // go off under it, and the rings, strips and zones on the floor: it walks round them where there is a way. Not with a foe so
@@ -5460,7 +5493,11 @@ function think(ctx:Context, c:Actor, u:Mind, scene:Scene):Intent[] {
     if (them && attackOn(ctx, them, me, toward(spot(them), me) ?? facing, world)) prizes = [];
   }
   let loot = 0n, lootAt = looks && !prizes.length ? now + LOOK : u.lootAt;
-  if (!foe && !prizes.length) { mind({foe:'', loot, lootAt}); return []; }
+  // Something it heard, once there is nobody to fight: it goes there, has a look, and that was that.
+  if (foe && catalog.size) drawn.heeded(ctx, c.key);
+  let heard = catalog.size && !foe && !prizes.length ? drawn.heard(ctx, c.key) : undefined;
+  if (heard && Math.hypot(heard.x-here.x, heard.z-here.z) <= HEARD_AT) { drawn.heeded(ctx, c.key); heard = undefined; }
+  if (!foe && !prizes.length && !heard) { mind({foe:'', loot, lootAt}); return []; }
   const grab = (p:Prize):Intent[] => {
     mind({foe:'', loot:0n});
     return [{act:'take', item:p.it.id, to:p.to}];
@@ -5485,7 +5522,7 @@ function think(ctx:Context, c:Actor, u:Mind, scene:Scene):Intent[] {
       if (next) { loot = p.it.id; break; }
     }
     if (prizes.length && !loot) lootAt = now + LOOK;   // nothing it can get to
-    const goal = foe && {x:cellOf(foe.x), z:cellOf(foe.z)};
+    const goal = foe ? {x:cellOf(foe.x), z:cellOf(foe.z)} : heard;
     next ??= goal && (shun ? stepRound(c, goal, free, shun) : stepToward(c, goal, free));
     if (!next) { mind({foe:foe?.key ?? '', fx:facing.x, fz:facing.z, wx:to.x, wz:to.z, loot, lootAt}); return []; }
     to = next;
@@ -5508,6 +5545,8 @@ function think(ctx:Context, c:Actor, u:Mind, scene:Scene):Intent[] {
 // How long it gives itself to reach the next cell, how long before it looks for
 // gear again after finding none, and how near a foe keeps its mind off gear.
 const ARRIVE = 3_000_000n, LOOK = 500_000n, WARY = 8;
+// How near to where it heard something it has seen all there is.
+const HEARD_AT = 2;
 
 // Where an item would leave a character of the server's better off, and by how
 // much; undefined for one it has no use for: worth no more than all it pushes
@@ -5857,6 +5896,15 @@ export const storesInMyRoom = db.view({name:'stores_in_my_room', public:true},
   t.array(t.row('VisibleStore', {key:t.string(), town:t.string(), resource:t.string(), amount:t.u32(), war:t.u32()})), ctx => {
     const n = nearOf(ctx);
     return n ? people.stores(ctx, n.roomId) : [];
+  });
+
+/** Whose likeness an NPC in a player's room is (likeness.ts), so that a person's is drawn as that person. */
+export const likenessesInMyRoom = db.view({name:'likenesses_in_my_room', public:true},
+  t.array(t.row('LikenessInRoom', {key:t.string().primaryKey(), of:t.string()})), ctx => {
+    const self = catalog.size && Number(ctx.db.likeness.count()) ? ctx.db.player.identity.find(ctx.sender) : undefined;
+    if (!self) return [];
+    const seen = sees(ctx, self);
+    return [...ctx.db.likeness.iter()].filter(r => r.roomId === self.roomId).flatMap(({key, of}) => { const b = ctx.db.npcBody.key.find(key); return b && seen(b) ? [{key, of}] : []; });
   });
 
 /** What each town of a player's room makes of them, where towns keep scores: 0

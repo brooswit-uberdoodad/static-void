@@ -93,5 +93,6 @@
  "trapsInMyRoom": "view {name:\"traps_in_my_room\",public:true} t.array(t.row(\"TrapInMyRoom\",{id:t.u64().primaryKey(),def:t.string(),who:t.string(),x:t.f64(),y:t.f64(),z:t.f64(),arms:t.u64()}))",
  "fieldsInMyRoom": "view {name:\"fields_in_my_room\",public:true} t.array(t.row(\"FieldInMyRoom\",{id:t.u64().primaryKey(),kind:t.string(),def:t.string(),who:t.string(),x:t.f64(),y:t.f64(),z:t.f64(),dx:t.f64(),dz:t.f64(),radius:t.f64(),length:t.f64(),at:t.u64(),until:t.u64()}))",
  "blowsInMyRoom": "view {name:\"blows_in_my_room\",public:true} t.array(t.row(\"BlowInMyRoom\",{id:t.string().primaryKey(),key:t.string(),roomId:t.string(),target:t.string(),who:t.string(),seq:t.u32(),part:t.string(),weapon:t.string(),outcome:t.string(),swing:t.u32()}))",
- "tiesInMyRoom": "view {name:\"ties_in_my_room\",public:true} t.array(t.row(\"TieInMyRoom\",{id:t.u64().primaryKey(),def:t.string(),who:t.string(),other:t.string(),until:t.u64()}))"
+ "tiesInMyRoom": "view {name:\"ties_in_my_room\",public:true} t.array(t.row(\"TieInMyRoom\",{id:t.u64().primaryKey(),def:t.string(),who:t.string(),other:t.string(),until:t.u64()}))",
+ "likenessesInMyRoom": "view {name:\"likenesses_in_my_room\",public:true} t.array(t.row(\"LikenessInRoom\",{key:t.string().primaryKey(),of:t.string()}))"
 }
