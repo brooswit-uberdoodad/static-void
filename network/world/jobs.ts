@@ -93,6 +93,7 @@ export interface Job {
   places?: number;       // how many may hold it for each such building in use; as many as its share allows if not said
   share?: number;        // how many of these for each of the others in arms (default 1)
   also?: Readonly<Record<string, number>>; // the other buildings that offer it, and how many may hold it from each such building
+  master?: string;       // whom it is the master of (steps.ts)
 }
 /** Why a town with townsfolk can't offer this job at its price, if it can't. */
 export function noJob({role, cost}: Pick<Job, 'role' | 'cost'>): string | undefined {
@@ -185,6 +186,8 @@ function asked(h: Hiring) {
   const turn = (j: Job) => part(j) < fewest(arms) + 1;
   const due = (j: Job) => j.places === undefined ? turn(j) : part(j) < fewest(arms.filter(o => saving(o, j) && (o.places !== undefined || turn(o)))) + 1;
   const wanted = (j: Job) => {
+    // A master was one of the same trade: the town has as many at work and in arms as before.
+    if (j.master) return workers >= h.hands;
     // Nobody minds a town's trade before it has its hands, and somebody to run to.
     if (trades(j.role)) return workers >= h.hands && armed > 0;
     if (!works(j)) return workers >= h.hands && due(j);
