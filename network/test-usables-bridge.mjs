@@ -38,7 +38,7 @@ globalThis.location = {protocol: 'https:', host: 'fixture.invalid', pathname: '/
 let micros = 1_000_000n
 const listeners = new Set(), subscriptions = [], ids = {}
 const identity = name => ids[name] ??= {name, isEqual(o) { return o === this }, toHexString() { return name }}
-const VIEWS = {myCharges: 'my_charges', myUse: 'my_use', usesInMyRoom: 'uses_in_my_room', conditionsInMyRoom: 'conditions_in_my_room', trapsInMyRoom: 'traps_in_my_room', fieldsInMyRoom: 'fields_in_my_room'}
+const VIEWS = {myCharges: 'my_charges', myUse: 'my_use', usesInMyRoom: 'uses_in_my_room', conditionsInMyRoom: 'conditions_in_my_room', trapsInMyRoom: 'traps_in_my_room', fieldsInMyRoom: 'fields_in_my_room', tiesInMyRoom: 'ties_in_my_room'}
 VIEWS.likenessesInMyRoom = 'likenesses_in_my_room'
 
 function connection(name, without) {
@@ -84,7 +84,7 @@ async function player(name, onlineAction, without = []) {
   bridge.connect({gameObject: name, database: 'fixture', uri: 'wss://other.invalid', onlineAction,
     onConnected() { bridge.joinRoom(name, 'alpha') }, onSnapshot() {}, onMotion() {}, onWindow() {},
     onItems(frame) { out.items = frame }, onCharges(frame) { out.charges = frame }, onUseAnswer(frame) { out.answers.push(frame) },
-    onUses(frame) { out.uses.push(frame) }, onConditions(frame) { out.conditions = frame }, onTraps(frame) { out.traps = frame }, onFields(frame) { out.fields = frame },
+    onUses(frame) { out.uses.push(frame) }, onConditions(frame) { out.conditions = frame }, onTraps(frame) { out.traps = frame }, onFields(frame) { out.fields = frame }, onTies(frame) { out.ties = frame },
     onLikenesses(frame) { out.likenesses = frame },
     onError(e) { out.errors.push(e); bridge.disconnect(name) }})
   await settle()
@@ -96,7 +96,7 @@ const host = await player('H', 'host'), guest = await player('G', 'join')
 for (const [p, name] of [[host, 'H'], [guest, 'G']]) {
   assert.deepEqual(p.errors, [])
   for (const sql of Object.values(VIEWS)) assert(subscriptions.some(s => s.name === name && s.sql.length === 1 && s.sql[0] === 'SELECT * FROM ' + sql), sql + ' on a subscription of its own')
-  assert.deepEqual([p.uses[0], p.charges, p.conditions, p.traps, p.fields], [{roomId: 'alpha', rows: [], initial: true}, {roomId: 'alpha', rows: []}, {roomId: 'alpha', rows: []}, {roomId: 'alpha', rows: []}, {roomId: 'alpha', rows: []}])
+  assert.deepEqual([p.uses[0], p.charges, p.conditions, p.traps, p.fields, p.ties], [{roomId: 'alpha', rows: [], initial: true}, {roomId: 'alpha', rows: []}, {roomId: 'alpha', rows: []}, {roomId: 'alpha', rows: []}, {roomId: 'alpha', rows: []}, {roomId: 'alpha', rows: []}])
 }
 assert.deepEqual([host.likenesses, guest.likenesses], [{roomId: 'alpha', rows: []}, {roomId: 'alpha', rows: []}])
 const row = [...db.item.iter()][0], me = db.player.identity.find(host.conn.ctx.sender)
@@ -150,13 +150,20 @@ for (const p of [host, guest]) assert.deepEqual(p.fields, {roomId: 'alpha', rows
 db.field.id.delete(ring.id); db.field.id.delete(aura.id); host.bridge.setKit('H', 1); await settle()
 assert.deepEqual([host.fields.rows, guest.fields.rows], [[], []], 'and gone once they are over')
 
+// A tie between the two: who made it, who the other is, and no area on the ground.
+const tie = db.field.insert({...area, id: 0n, kind: 'tether', met: 'player:G'})
+host.bridge.setKit('H', 0); await settle()
+for (const p of [host, guest]) assert.deepEqual([p.ties, p.fields.rows], [{roomId: 'alpha', rows: [{id: String(tie.id), def: 'healing_draught', who: 'player:H', other: 'player:G', until: Number(full)}]}, []])
+db.field.id.delete(tie.id); host.bridge.setKit('H', 1); await settle()
+assert.deepEqual([host.ties.rows, guest.ties.rows], [[], []], 'and gone once it lets go')
+
 // Older world servers.
 const old = await player('O', 'join', ['useIntent', ...Object.keys(VIEWS)])
 assert(!subscriptions.some(s => s.name === 'O' && s.sql.some(q => Object.values(VIEWS).some(v => q.endsWith(' ' + v)))), 'asks for no view that is not there')
 old.bridge.useIntent('O', 1, 0, '1', 0, 0, 1000); await settle()
 assert.deepEqual([old.errors, old.uses, old.answers], [[], [], []]); assert(old.items, 'and all else goes on')
 old.bridge.disconnect('O'); await settle()
-const some = await player('S', 'join', ['server:likenesses_in_my_room', 'server:traps_in_my_room', 'server:fields_in_my_room', 'server:my_charges'])
-assert.deepEqual([some.errors, some.traps, some.fields, some.charges], [[], undefined, undefined, undefined]); assert.equal(some.likenesses, undefined); assert(some.uses[0].initial && some.conditions && some.items, 'one missing view takes no other with it')
+const some = await player('S', 'join', ['server:likenesses_in_my_room', 'server:traps_in_my_room', 'server:fields_in_my_room', 'server:ties_in_my_room', 'server:my_charges'])
+assert.deepEqual([some.errors, some.traps, some.fields, some.ties, some.charges], [[], undefined, undefined, undefined, undefined]); assert.equal(some.likenesses, undefined); assert(some.uses[0].initial && some.conditions && some.items, 'one missing view takes no other with it')
 for (const p of [host, guest]) assert.deepEqual(p.errors, [])
-console.log('usables bridge: asked with the item shown, answered, seen by both, its id only by its player; a swap breaks it unspent; charges, conditions, areas and likenesses; servers with none or some of the views')
+console.log('usables bridge: asked with the item shown, answered, seen by both, its id only by its player; a swap breaks it unspent; charges, conditions, areas, ties and likenesses; servers with none or some of the views')
