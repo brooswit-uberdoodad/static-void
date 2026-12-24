@@ -79,7 +79,16 @@
  "stacksInMyRoom": "view {name:\"stacks_in_my_room\",public:true} t.array(t.row(\"StackInMyRoom\",{id:t.u64().primaryKey(),roomId:t.string(),amount:t.u32()}))",
  "myStacks": "view {name:\"my_stacks\",public:true} t.array(t.row(\"MyStack\",{id:t.u64().primaryKey(),roomId:t.string(),amount:t.u32()}))",
  "gatherIntent": "reducer {sequence:t.u32(),ax:t.i32(),az:t.i32()}",
+ "gearTurn": "reducer {onSchedule:{}} {clock:undefined}",
+ "gearInMyRoom": "view {name:\"gear_in_my_room\",public:true} t.array(t.row(\"GearChange\",{key:t.string().primaryKey(),roomId:t.string(),target:t.string(),who:t.string(),seq:t.u32(),kind:t.string(),item:t.string(),other:t.string(),takes:t.u64()}))",
  "tradeWith": "reducer {sequence:t.u32(),trader:t.string()}",
  "tradeIntent": "reducer {sequence:t.u32(),what:t.string(),side:t.string(),n:t.u32(),gold:t.u32()}",
- "tradeLines": "view {name:\"trade_lines\",public:true} t.array(t.row(\"TradeLine\",{key:t.string(),trader:t.string(),side:t.string(),kind:t.string(),what:t.string(),def:t.string(),n:t.u32(),gold:t.u32(),have:t.u32(),want:t.u32(),why:t.string()}))"
+ "tradeLines": "view {name:\"trade_lines\",public:true} t.array(t.row(\"TradeLine\",{key:t.string(),trader:t.string(),side:t.string(),kind:t.string(),what:t.string(),def:t.string(),n:t.u32(),gold:t.u32(),have:t.u32(),want:t.u32(),why:t.string()}))",
+ "useIntent": "reducer {sequence:t.u32(),slot:t.u8(),item:t.u64(),ax:t.i32(),ay:t.i32(),az:t.i32()}",
+ "effectTurn": "reducer {onSchedule:{}} {clock:undefined}",
+ "myCharges": "view {name:\"my_charges\",public:true} t.array(t.row(\"MyCharge\",{id:t.u64().primaryKey(),max:t.u32(),every:t.u64(),full:t.u64()}))",
+ "myUse": "view {name:\"my_use\",public:true} t.array(t.row(\"UseAnswerRow\",{now:t.u64(),sequence:t.u32(),answer:t.string()}))",
+ "usesInMyRoom": "view {name:\"uses_in_my_room\",public:true} t.array(t.row(\"UseInMyRoom\",{who:t.string(),seq:t.u32(),item:t.u64(),slot:t.string(),def:t.string(),motion:t.string(),phase:t.string(),castMicros:t.u64(),recoverMicros:t.u64(),x:t.f64(),y:t.f64(),z:t.f64()}))",
+ "conditionsInMyRoom": "view {name:\"conditions_in_my_room\",public:true} t.array(t.row(\"ConditionInMyRoom\",{who:t.string(),is:t.string(),until:t.u64(),left:t.i32()}))",
+ "trapsInMyRoom": "view {name:\"traps_in_my_room\",public:true} t.array(t.row(\"TrapInMyRoom\",{id:t.u64().primaryKey(),def:t.string(),who:t.string(),x:t.f64(),y:t.f64(),z:t.f64(),arms:t.u64()}))"
 }

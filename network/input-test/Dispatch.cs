@@ -229,6 +229,14 @@ partial class Dispatch
             session.ApplyAttacks(new StaticVoidAttackFrame { roomId = session.roomId, rows = new[] {
                 new StaticVoidAttack { key = "creature:"+session.roomId, target = "creature", who = session.roomId, seq = 2, phase = "windup", windup = 600000, delay = 0, side = "rl", arc = 120 } } });
             Check(uri+" keeps the room's attacks", session.Attacks.Length == 1 && session.Attacks[0].phase == "windup" && session.Attacks[0].windup == 600000);
+            int gearFrames = 0; Action<StaticVoidGearFrame> onGear = f => gearFrames++;
+            session.GearChanged += onGear;
+            session.ApplyGear(new StaticVoidGearFrame { roomId = "elsewhere", rows = new[] { new StaticVoidGear { key = "x", seq = 1 } } });
+            Check(uri+" ignores another room's gear", session.Gear.Length == 0 && gearFrames == 0);
+            session.ApplyGear(new StaticVoidGearFrame { roomId = session.roomId, rows = new[] {
+                new StaticVoidGear { key = "npc:n", target = "npc", who = "n", seq = 3, kind = "draw", item = "sword", takes = 300000 } } });
+            Check(uri+" keeps the room's gear changes", session.Gear.Length == 1 && session.Gear[0].item == "sword" && session.Gear[0].takes == 300000 && gearFrames == 1);
+            session.GearChanged -= onGear;
             StaticVoidMeleeTiming timing;
             Check(uri+" no swing timings yet", session.MeleeTimings.Length == 0 && !session.TryMeleeTiming("sword", out timing));
             session.ApplyMeleeTimings(new StaticVoidMeleeTimingFrame { rows = new[] {
@@ -360,6 +368,7 @@ partial class Dispatch
             Check(uri+" disconnect clears swings", session.Swings.Length == 0);
             Check(uri+" disconnect clears strikes", session.Strikes.Length == 0);
             Check(uri+" disconnect clears attacks", session.Attacks.Length == 0 && !session.AttacksSeen);
+            Check(uri+" and gear changes", session.Gear.Length == 0);
             Time.deltaTime = .016f;
         }
         Corners();

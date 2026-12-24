@@ -84,6 +84,8 @@ export type Intent =
   | {act:'drop', item:bigint}
   /** One stroke of work for its town. */
   | {act:'work', task:Task}
+  // Use what is in quick slot 0 to 3, aimed like a shot.
+  | {act:'use', slot:number, item?:bigint, ax:number, ay:number, az:number}
   /** Deal with a shopkeeper or a fence within reach (stalls.ts): so many of
    * something bought or sold, at a price no worse than this. */
   | {act:'trade', trader:string, what:string, side:'buy' | 'sell', n:number, gold:number};
