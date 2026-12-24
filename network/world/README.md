@@ -863,8 +863,10 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   pick up, wield, draw, swap, drop, the other player's pick up and units on the ground and carried.
   Stacks show how many units they are of, and what has just been gained shows for a moment. For the hint
   to gather, a game's items JSON names `nodes` (`{"objects": [20, 21], "item": "wood", "reach": 1.6}`,
-  tile ids of the world's catalog; reach is 2.6 for a gold mine), and the game sets `gather` to its key and calls
-  `StaticVoidRoomSession.SendGather(sequence, facing)`.
+  tile ids of the world's catalog; reach is along the sides and has to be what the server goes by: 1.6, and 2.6 for a
+  gold mine), and the game sets `gather` to its key and calls `StaticVoidRoomSession.SendGather(sequence, facing)`.
+  The hint names what that stroke is for by the server's own rule (Gathering by hand below). It can't tell that a
+  deposit has nothing left just now.
 
 ## Ownership and protocol
 
@@ -2549,16 +2551,29 @@ deposit appears walks out of it. What is left in a deposit is kept in `growth`, 
 #### Gathering by hand
 
 Whoever is nobody's worker, a player or an NPC, gathers from the same trees, mines and deposits by the same
-`work` as a town's workers (`townsfolk.ts`, `gathers`): the same reach, the same time to a stroke, one `bite` at
+`work` as a town's workers (`townsfolk.ts`): the same time to a stroke, one `bite` at
 a time, a tree felled and kept as a stump, a deposit left empty or growing back. What is there is counted once,
 so two at one deposit, whoever they are, take no more than it had. What comes off goes into their backpack as
 stacks (Items above) and into no town's stores. Only what fits comes off: with no room, nothing does.
 A resource that no item stands for can't be gathered by hand.
 
-`gatherIntent({sequence, ax, az})` is one stroke at whatever is in reach that lies most the way they face, on
-the action sequence; it takes both feet on the ground, no steed and no reaction under way. `gather.test.cjs`
-has a player and a worker at one deposit to its last unit, a full backpack, a felled tree, growing back,
-and a server that starts again half way.
+`gatherIntent({sequence, ax, az})` is one stroke the way they face, on the action sequence; it takes both feet
+on the ground, no steed and no reaction under way. What it is for is one rule, `aim.ts` on the server and
+`StaticVoidAim.cs` line by line for the client's hint. In turn:
+
+- **In reach:** 1.6 along each side from the middle of a tree or a deposit, 2.6 from a mine's, so 1.5 by 1.5 is
+  near enough. That is as near as a worker works from. (Workers get there by their own routes and are asked
+  no more than they were.)
+- **On their level:** the ground under it no more than a body's height above or below their feet.
+- **Nothing between:** no solid block, tile or ground in the way at an arm's height, 1.36 above the feet.
+- **In front:** within 60 degrees of the way they face, or right underfoot. Without a way they face, nothing.
+- **Which one:** the one most ahead, then the nearest, then the lower `x`, then the lower `z`.
+
+One that is picked but has nothing left isn't passed over for another; the stroke does nothing. `aim.test.cjs` has the
+rule's edges and 4000 made-up places. `gather.test.cjs` has a player and a worker at one deposit to its last
+unit, a full backpack, a felled tree, growing back, a server that starts again half way, and strokes from all
+round, on the diagonal and between two trees, each worked out from the chunks the player was sent and then
+held against what really lost units. `tools/world/AimCheck.cs` runs the client's copy over both tests' cases.
 
 `market.ts` is the price rule for trade with a town, pure and not in use yet. An item's `hundred` says what a
 hundred units are worth in gold to a town that has just what it needs; without it nobody trades in it. What a unit is worth goes from

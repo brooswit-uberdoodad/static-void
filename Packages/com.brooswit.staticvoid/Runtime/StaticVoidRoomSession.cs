@@ -400,6 +400,19 @@ namespace StaticVoid
 #endif
         }
 
+        // A way in this scene's space as SendGather sends it, both 0 for none:
+        // what says what a stroke would be at (StaticVoidInventory.TryNode)
+        // asks with the same numbers.
+        internal void GatherAim(Vector3 direction, out int ax, out int az)
+        {
+            ax = az = 0;
+            if (world != null) direction = world.transform.InverseTransformDirection(direction);
+            direction.y = 0f;
+            if (direction.sqrMagnitude <= 1e-12f) return;
+            direction /= Mathf.Max(Mathf.Abs(direction.x), Mathf.Abs(direction.z));
+            ax = Mathf.RoundToInt(direction.x * AimScale); az = Mathf.RoundToInt(direction.z * AimScale);
+        }
+
         /// One stroke at the tree, mine or deposit in reach that lies most the
         /// way the player faces in this scene's space (only its flat part
         /// counts), by the rules a town's workers gather by. What comes off
@@ -407,14 +420,7 @@ namespace StaticVoid
         public void SendGather(uint sequence, Vector3 direction)
         {
             if (!bridgeConnected || sequence == 0 || Winded) return;
-            if (world != null) direction = world.transform.InverseTransformDirection(direction);
-            direction.y = 0f;
-            int ax = 0, az = 0;
-            if (direction.sqrMagnitude > 1e-12f)
-            {
-                direction /= Mathf.Max(Mathf.Abs(direction.x), Mathf.Abs(direction.z));
-                ax = Mathf.RoundToInt(direction.x * AimScale); az = Mathf.RoundToInt(direction.z * AimScale);
-            }
+            GatherAim(direction, out var ax, out var az);
 #if UNITY_WEBGL && !UNITY_EDITOR
             StaticVoidSessionBridge.Gather(name, sequence, ax, az);
 #endif

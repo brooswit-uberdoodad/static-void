@@ -40,7 +40,8 @@ namespace StaticVoid
 
         /// Objects of the world something can be gathered from, the item that
         /// comes off them, and how near its middle the server lets somebody
-        /// stand: only for the hint on screen, as the server decides.
+        /// stand, along either side of the cells: only for the hint on screen,
+        /// as the server decides.
         [Serializable]
         public sealed class Node
         {
@@ -174,15 +175,23 @@ namespace StaticVoid
         const float GainedSeconds = 2.5f;
 
         /// What a stroke would be at from where the server has this player,
-        /// facing that way in the scene: as far as this client can tell.
+        /// facing that way in the scene, by the rule the server chooses by. It
+        /// can't tell what has been dug out.
         public bool TryNode(Vector3 facing, out StaticVoidItemCatalog.Node node)
         {
             node = null;
-            if (session == null || session.world == null || catalog.nodes.Length == 0 || !TryPosition(out var x, out var z)) return false;
-            facing = session.world.transform.InverseTransformDirection(facing);
-            if (!session.world.TryObject(x, z, facing, id => catalog.NodeOf(id)?.reach ?? 0, out var found)) return false;
+            if (session == null || session.world == null || catalog.nodes.Length == 0 || !session.TryLocalMotion(out var row)) return false;
+            session.GatherAim(facing, out var ax, out var az);
+            if (!session.world.TryObject(row.x, row.z, row.y, ax, az, ReachOf, out var found)) return false;
             node = catalog.NodeOf(found.id);
             return true;
+        }
+
+        // As the server has it: 1.6 as a float is a little more than 1.6.
+        double ReachOf(int id)
+        {
+            var node = catalog.NodeOf(id);
+            return node == null ? 0 : Math.Round(node.reach, 3);
         }
 
         /// How many units of a resource this player carries, as the item it is.
