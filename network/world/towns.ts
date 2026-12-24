@@ -308,13 +308,26 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
     if (name === old || !def.structures[name] || !def.structures[old] || def.legacyStructures?.[old]) fail('invalid legacy structure alias ' + name);
   for (const [name, small] of Object.entries(def.compactStructures ?? {})) {
     const primary=def.structures[name], compact=def.structures[small];
-    if (name===small || !primary || !compact || def.compactStructures?.[small] || Object.values(def.legacyStructures??{}).includes(small)
+    if (typeof small!=='string' || !small || small.includes(',') || name===small || !primary || !compact || def.compactStructures?.[small] || Object.values(def.legacyStructures??{}).includes(small)
         || compact.width>primary.width || compact.depth>primary.depth || compact.width*compact.depth>=primary.width*primary.depth)
       fail('invalid compact structure '+name);
     if (primary.levels.length!==compact.levels.length || primary.levels.some((l,i)=>(l.rooms??[]).some(room=>!compact.levels[i].rooms?.includes(room))))
       fail('compact structure must retain required rooms and floors '+name);
-    const kinds=(plan:StructurePlan)=>new Set(furnished(def.tilesets[plan.tileset],plan).flatMap(room=>room.kinds));
+    if (primary.basement && (!compact.basement || (primary.basement.rooms??[]).some(room=>!compact.basement!.rooms?.includes(room))))
+      fail('compact structure must retain required basement rooms and floor '+name);
+    const kinds=(plan:StructurePlan)=>new Set([...furnished(def.tilesets[plan.tileset],plan), ...plan.basement ? furnished(def.tilesets[plan.tileset],{levels:[plan.basement],openings:[]}) : []].flatMap(room=>room.kinds));
     const actual=kinds(compact);if([...kinds(primary)].some(k=>!actual.has(k)))fail('compact structure must retain station kinds '+name);
+    const guaranteed=(plan:StructurePlan) => {
+      const set=def.tilesets[plan.tileset], counts=new Map<string,number>(), add=(k:string,n:number)=>counts.set(k,(counts.get(k)??0)+n);
+      for(const room of furnished(set,plan).slice(0,plan.openings.length)) for(const k of room.kinds) add(k,1);
+      for(const level of [...plan.levels,...plan.basement?[plan.basement]:[]]) for(const room of level.rooms??[]){
+        const options=set.tiles.filter(t=>level.groups.includes(t.group)&&t.room===room).map(t=>(t.stations??[]).map(a=>a.kind));
+        for(const k of new Set(options.flat())) add(k,Math.min(...options.map(o=>o.filter(s=>s===k).length)));
+      }
+      return counts;
+    };
+    const capacity=guaranteed(compact);
+    if([...guaranteed(primary)].some(([k,n])=>(capacity.get(k)??0)<n)) fail('compact structure must retain required station capacity '+name);
   }
   const sizes = new Set(Object.values(def.structures ?? {}).map(p => def.tilesets[p.tileset].tileSize));
   if (sizes.size !== 1) fail('every structure must use one tile size');
@@ -334,7 +347,11 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
   // The kinds of place in a building, one for each place: only what is in a room that every such building has, or by a door of it, can be counted on.
   const placesIn = (name: string): string[] => {
     const plan = def.structures[buildings[name].structure];
-    return furnished(def.tilesets[plan.tileset], plan).flatMap(r => r.kinds);
+    const primary = furnished(def.tilesets[plan.tileset], plan).flatMap(r => r.kinds), small = def.compactStructures?.[buildings[name].structure];
+    if (!small) return primary;
+    const compact = def.structures[small], available = furnished(def.tilesets[compact.tileset], compact).flatMap(r => r.kinds);
+    // A job guaranteed by either layout must have its place in both.
+    return primary.filter((kind,i)=>available.filter(k=>k===kind).length>primary.slice(0,i).filter(k=>k===kind).length);
   };
   // What each piece of gear made somewhere is made of, the dearest way.
   const madeOf = (item: string) => Object.values(buildings).flatMap(b => b.recipes ?? []).filter(r => r.items?.[item]).map(r => r.from);

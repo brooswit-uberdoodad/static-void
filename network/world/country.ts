@@ -659,8 +659,8 @@ export const chooseLot = (...of: Parameters<typeof seekingLot>): LotRow[] | unde
 /** The same a little at a time. aside: ground kept for others to come (roomFor), where no building of its own goes. Roads may well go where theirs are to be, but no fence. */
 export function* seekingLot(roomId: string, seed: number, here: TownHere, all: readonly TownHere[], root: Root, name: string, aside: readonly LotRow[] = [], fullLimit=ALL, compactLimit=ALL): Seeking<LotRow[] | undefined> {
   const structure=structureOf(name), compact=here.natural?towns!.compactStructures?.[structure]:undefined;
-  const full=yield* seekingLotOf(roomId,seed,here,all,root,name,aside,structure,fullLimit);
-  if(full || !compact) return full;
+  const full=fullLimit>0 ? yield* seekingLotOf(roomId,seed,here,all,root,name,aside,structure,fullLimit) : undefined;
+  if(full || !compact || compactLimit<=0) return full;
   return yield* seekingLotOf(roomId,seed,here,all,root,name,aside,compact,compactLimit);
 }
 function* seekingLotOf(roomId:string,seed:number,here:TownHere,all:readonly TownHere[],root:Root,name:string,aside:readonly LotRow[],structure:string,limit:number):Seeking<LotRow[]|undefined> {
