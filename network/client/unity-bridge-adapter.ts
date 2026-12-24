@@ -69,6 +69,17 @@ type UnityCallbacks = {
   // recovery after a shot (µs), and whether it is being loaded or is loaded, one
   // row or none: StaticVoidRoomSession.ApplyLoading.
   onLoading?: (frame: { rows: unknown[] }) => void;
+  // Using items (uses.ts), each on a subscription of its own, whole each time:
+  // the charges missing from what this player carries (none listed: full), how
+  // their latest request to use something went and the server's time then, each
+  // character's latest use, what everybody has for a while, and the traps they
+  // know of. Item and trap ids are decimal strings, '' for an item that isn't
+  // this player's to know; times are microseconds.
+  onCharges?: (frame: { roomId: string; rows: unknown[] }) => void;
+  onUseAnswer?: (frame: { roomId: string; now: number; sequence: number; answer: string }) => void;
+  onUses?: (frame: { roomId: string; rows: unknown[]; initial: boolean }) => void;
+  onConditions?: (frame: { roomId: string; rows: unknown[] }) => void;
+  onTraps?: (frame: { roomId: string; rows: unknown[] }) => void;
   // The kinds of ridable in this world and the ones near this player
   // (ridables.ts): StaticVoidRoomSession.ApplyRidables. Whole each time.
   onRidables?: (frame: { roomId: string; kinds: unknown[]; rows: unknown[] }) => void;
@@ -126,6 +137,11 @@ type Session = {
   feathers?: SubscriptionHandle;
   fall?: SubscriptionHandle;
   loading?: SubscriptionHandle;
+  // By view: a world server from before usable items has none of them.
+  using?: Map<string, SubscriptionHandle>;
+  usingWatched?: Set<string>;
+  usingQueued?: Set<string>;
+  usingInitial?: Set<string>;
   ridables?: SubscriptionHandle;
   // Optional too: a world server from before distant land has no such views.
   land?: SubscriptionHandle;
@@ -1089,6 +1105,85 @@ function subscribeLoading(session: Session, current: () => boolean) {
   } catch { session.loading = undefined; }
 }
 
+// Using items (network/world/uses.ts): five sender-scoped views, each on a
+// subscription of its own, so that a server with only some of them still sends
+// those. Sent once per transaction.
+type UseRow = { who: string; seq: number; item: bigint; slot: string; def: string; motion: string; phase: string;
+  castMicros: bigint; recoverMicros: bigint; x: number; y: number; z: number };
+type UseTables = {
+  myCharges?: WallrunTable<{ id: bigint; max: number; every: bigint; full: bigint }>;
+  myUse?: WallrunTable<{ now: bigint; sequence: number; answer: string }>;
+  usesInMyRoom?: WallrunTable<UseRow>;
+  conditionsInMyRoom?: WallrunTable<{ who: string; is: string; until: bigint; left: number }>;
+  trapsInMyRoom?: WallrunTable<{ id: bigint; def: string; who: string; x: number; y: number; z: number; arms: bigint }> };
+const useTables = (session: Session) => session.connection.db as unknown as UseTables;
+const useViews: readonly { view: string; table: keyof UseTables; wanted: keyof UnityCallbacks; send(session: Session, initial: boolean): void }[] = [
+  { view: 'my_charges', table: 'myCharges', wanted: 'onCharges', send(session) {
+    session.callbacks.onCharges?.({ roomId: session.roomId, rows: [...useTables(session).myCharges!.iter()].map(row =>
+      ({ id: String(row.id), max: row.max, every: Number(row.every), full: Number(row.full) })) });
+  } },
+  { view: 'my_use', table: 'myUse', wanted: 'onUseAnswer', send(session) {
+    for (const row of useTables(session).myUse!.iter())
+      session.callbacks.onUseAnswer?.({ roomId: session.roomId, now: Number(row.now), sequence: row.sequence, answer: row.answer });
+  } },
+  { view: 'uses_in_my_room', table: 'usesInMyRoom', wanted: 'onUses', send(session, initial) {
+    session.callbacks.onUses?.({ roomId: session.roomId, initial, rows: [...useTables(session).usesInMyRoom!.iter()].map(row =>
+      ({ who: row.who, seq: row.seq, item: row.slot ? String(row.item) : '', slot: row.slot, def: row.def, motion: row.motion, phase: row.phase,
+        castMicros: Number(row.castMicros), recoverMicros: Number(row.recoverMicros), x: row.x, y: row.y, z: row.z })) });
+  } },
+  { view: 'conditions_in_my_room', table: 'conditionsInMyRoom', wanted: 'onConditions', send(session) {
+    session.callbacks.onConditions?.({ roomId: session.roomId, rows: [...useTables(session).conditionsInMyRoom!.iter()].map(row =>
+      ({ who: row.who, is: row.is, until: Number(row.until), left: row.left })) });
+  } },
+  { view: 'traps_in_my_room', table: 'trapsInMyRoom', wanted: 'onTraps', send(session) {
+    session.callbacks.onTraps?.({ roomId: session.roomId, rows: [...useTables(session).trapsInMyRoom!.iter()].map(row =>
+      ({ id: String(row.id), def: row.def, who: row.who, x: row.x, y: row.y, z: row.z, arms: Number(row.arms) })) });
+  } },
+];
+
+function emitUsing(session: Session, at: typeof useViews[number]) {
+  const queued = session.usingQueued ??= new Set();
+  if (!session.live() || queued.has(at.view)) return;
+  queued.add(at.view);
+  queueMicrotask(() => {
+    queued.delete(at.view);
+    if (!session.live() || !session.using?.has(at.view)) return;
+    at.send(session, session.usingInitial?.delete(at.view) ?? false);
+  });
+}
+
+function unsubscribeUsing(session?: Session) {
+  const handles = session?.using;
+  if (!session || !handles) return;
+  session.using = undefined;
+  for (const handle of handles.values()) try { if (!handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
+}
+
+function subscribeUsing(session: Session, current: () => boolean) {
+  unsubscribeUsing(session);
+  const using = session.using = new Map<string, SubscriptionHandle>();
+  for (const at of useViews) {
+    const table = useTables(session)[at.table];
+    if (!session.callbacks[at.wanted] || !table) continue;
+    try {
+      using.set(at.view, session.connection.subscriptionBuilder()
+        .onApplied(() => {
+          if (!current()) return;
+          const watched = session.usingWatched ??= new Set();
+          if (!watched.has(at.view)) {
+            watched.add(at.view);
+            const changed = () => emitUsing(session, at);
+            table.onInsert(changed); table.onDelete(changed);
+          }
+          (session.usingInitial ??= new Set()).add(at.view);
+          emitUsing(session, at);
+        })
+        .onError(() => { /* older world server: nobody uses anything there */ })
+        .subscribe(['SELECT * FROM ' + at.view]));
+    } catch { using.delete(at.view); }
+  }
+}
+
 // Distant land (network/world/horizon.ts): two sender-scoped views that change
 // together. A square never changes, so each is sent to the page once while it
 // stays in view, and a whole new view goes over a few animation frames.
@@ -1691,7 +1786,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       active.delete(key);
       const session = sessions.get(key);
       sessions.delete(key);
-      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); unsubscribeAttacks(session); unsubscribeTimings(session); unsubscribeSprint(session); unsubscribeSprintSkills(session); unsubscribeMomentum(session); unsubscribeWallrun(session); unsubscribeWalljump(session); unsubscribeWallride(session); unsubscribeFeather(session); unsubscribeFeathers(session); unsubscribeLoading(session); unsubscribeRidables(session); unsubscribeLand(session); unsubscribeDistantWorks(session); unsubscribeTowns(session); session?.subscription?.unsubscribe(); }
+      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); unsubscribeAttacks(session); unsubscribeTimings(session); unsubscribeSprint(session); unsubscribeSprintSkills(session); unsubscribeMomentum(session); unsubscribeWallrun(session); unsubscribeWalljump(session); unsubscribeWallride(session); unsubscribeFeather(session); unsubscribeFeathers(session); unsubscribeLoading(session); unsubscribeUsing(session); unsubscribeRidables(session); unsubscribeLand(session); unsubscribeDistantWorks(session); unsubscribeTowns(session); session?.subscription?.unsubscribe(); }
       finally { socket?.disconnect(); }
     }
     active.set(key, stop);
@@ -1828,6 +1923,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       unsubscribeFeathers(session);
       unsubscribeFall(session);
       unsubscribeLoading(session);
+      unsubscribeUsing(session);
       unsubscribeRidables(session);
       unsubscribeLand(session); unsubscribeDistantWorks(session);
       unsubscribeTowns(session);
@@ -1860,6 +1956,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       subscribeFeathers(session, current);
       subscribeFall(session, current);
       subscribeLoading(session, current);
+      subscribeUsing(session, current);
       subscribeRidables(session, current);
       subscribeLand(session, current);
       subscribeDistantWorks(session, current);
@@ -1958,6 +2055,18 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       const session = sessions.get(gameObject);
       if (!session?.ready?.('action')) return;
       session.connection.reducers.shootIntent({ sequence, ax, ay, az }).catch(() => {
+        if (session.live()) session.callbacks.onError('Action unavailable');
+      });
+    },
+    // Use what is in this quick slot, at this aim (as for shootIntent). item: the
+    // id of the one that was shown there, as a decimal string; the server uses no
+    // other. How it went comes with onUseAnswer. Shares the action sequence with
+    // actionIntent. A server from before usable items has no such reducer.
+    useIntent(gameObject: string, sequence: number, slot: number, item: string, ax: number, ay: number, az: number) {
+      const session = sessions.get(gameObject);
+      if (!session?.ready?.('action') || !/^\d{1,20}$/.test(item)) return;
+      const { useIntent } = session.connection.reducers as unknown as { useIntent?(p: { sequence: number; slot: number; item: bigint; ax: number; ay: number; az: number }): Promise<void> };
+      useIntent?.call(session.connection.reducers, { sequence, slot, item: BigInt(item), ax, ay, az }).catch(() => {
         if (session.live()) session.callbacks.onError('Action unavailable');
       });
     },

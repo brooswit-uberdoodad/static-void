@@ -8,6 +8,8 @@
 //   'pack:N'        in its owner's backpack, N from 0 to backpackSize-1
 //   an armour slot  one of the game's equipmentSlots ('head', 'feet', 'ammo', ...)
 //   'kitK.mainHand' / 'kitK.offHand'  a hand of saved weapon kit K (0 or 1)
+//   'quick:N'       a quick slot, N from 0 to 3, for something that is used from it
+//                   (usables.ts). Of neither kit: changing weapons leaves them be.
 
 // How an item is held, when it is held at all.
 //   one        a one-handed weapon (main hand; off hand too when dual)
@@ -61,6 +63,10 @@ export type ItemDef = {
   // What a hundred units are worth, in whole gold, to a town that has just what
   // it needs of it (market.ts). Without it no town deals in it with anybody.
   hundred?: number;
+  // It is used from a quick slot. usables.ts sets it; a game doesn't write it.
+  quick?: boolean;
+  // A held weapon that works by magic (a staff, a wand): a silenced one's does nothing.
+  magic?: boolean;
 };
 export type SwingTiming = {windupMicros: bigint, activeMicros: bigint, recoveryMicros: bigint};
 export type Defs = Record<string, ItemDef>;
@@ -71,6 +77,11 @@ export const reachCells = 1.5;
 export const maxBackpack = 64;
 export const kitSlot = (kit: number, hand: 'mainHand' | 'offHand') => 'kit' + kit + '.' + hand;
 export const packSlot = (i: number) => 'pack:' + i;
+export const quickCount = 4;
+export const quickSlot = (i: number) => 'quick:' + i;
+const isQuick = (slot: string) => /^quick:[0-3]$/.test(slot);
+// What nobody else is shown: which backpack or quick slot holds what.
+export const isPrivate = (slot: string) => slot.startsWith('pack:') || slot.startsWith('quick:');
 const packIndex = (slot: string) => /^pack:(0|[1-9][0-9]?)$/.test(slot) ? Number(slot.slice(5)) : -1;
 const kitOf = (slot: string) => {
   const m = /^kit([0-9])\.(mainHand|offHand)$/.exec(slot);
@@ -81,13 +92,14 @@ const kitOf = (slot: string) => {
 export function validSlotName(slot: string, armour: readonly string[], backpack: number): boolean {
   const n = packIndex(slot);
   if (n >= 0) return n < backpack;
-  return !!kitOf(slot) || armour.includes(slot);
+  return !!kitOf(slot) || isQuick(slot) || armour.includes(slot);
 }
 
 // Does this one item fit this slot, on its own?
 function fits(def: ItemDef | undefined, slot: string, armour: readonly string[], backpack: number): boolean {
   if (!def || !validSlotName(slot, armour, backpack)) return false;
   if (packIndex(slot) >= 0) return true;
+  if (isQuick(slot)) return !!def.quick;
   const k = kitOf(slot);
   if (!k) return !!def.slots?.includes(slot);
   if (k.hand === 'mainHand') return def.hand === 'one' || def.hand === 'versatile' || def.hand === 'two';
@@ -104,12 +116,16 @@ function pairs(main: ItemDef | undefined, off: ItemDef | undefined): boolean {
 }
 
 // Is a player's whole set of carried items a legal layout? One item per slot,
-// each item in a slot it fits, and each kit's hands paired.
+// each item in a slot it fits, each kit's hands paired, and one of a kind in the
+// quick slots, so that two of one never take turns.
 export function validLayout(defs: Defs, carried: readonly Held[], armour: readonly string[], backpack: number): boolean {
-  const used = new Set<string>();
+  const used = new Set<string>(), quick = new Set<string>();
   for (const it of carried) {
     if (used.has(it.slot) || !fits(defs[it.def], it.slot, armour, backpack)) return false;
     used.add(it.slot);
+    if (!isQuick(it.slot)) continue;
+    if (quick.has(it.def)) return false;
+    quick.add(it.def);
   }
   for (let kit = 0; kit < kitCount; kit++) {
     const at = (hand: 'mainHand' | 'offHand') => carried.find(i => i.slot === kitSlot(kit, hand));
@@ -186,6 +202,9 @@ export function hands(defs: Defs, carried: readonly Held[], stance: Stance) {
     // Holstered weapons stay equipped but leave both hands free for ledges,
     // mantling, climbing and wallrunning. An empty kit leaves them free too.
     handsFree: !stance.drawn || empty,
+    // The off hand alone, for what is used from a quick slot: nothing in it, and
+    // no two-handed grip that needs it.
+    offhandFree: !stance.drawn || (!off && !twoHanded),
     // The name primaryAction sees: only a drawn main-hand weapon counts.
     equipment: stance.drawn && mainDef
       ? (twoHanded && mainDef.twoHandedEquipment ? mainDef.twoHandedEquipment : mainDef.equipment)
@@ -220,7 +239,7 @@ export function canGrip(defs: Defs, carried: readonly Held[], stance: Stance, tw
 export function checkDefs(defs: Defs, armour: readonly string[], backpack: number) {
   if (!Number.isInteger(backpack) || backpack < 1 || backpack > maxBackpack) throw Error('backpackSize must be 1 to ' + maxBackpack);
   if (new Set(armour).size !== armour.length) throw Error('equipmentSlots repeats a slot');
-  for (const s of armour) if (!/^[a-zA-Z][a-zA-Z0-9]{0,31}$/.test(s) || s.startsWith('kit') || s.startsWith('pack'))
+  for (const s of armour) if (!/^[a-zA-Z][a-zA-Z0-9]{0,31}$/.test(s) || s.startsWith('kit') || s.startsWith('pack') || s.startsWith('quick'))
     throw Error('Invalid equipment slot ' + s);
   for (const [id, def] of Object.entries(defs)) {
     if (!/^[a-z0-9][a-z0-9_-]{0,47}$/.test(id)) throw Error('Invalid item id ' + id);
@@ -232,6 +251,7 @@ export function checkDefs(defs: Defs, armour: readonly string[], backpack: numbe
       const v = def[stat];
       if (v !== undefined && (!Number.isInteger(v) || v < 0 || v > 16)) throw Error(id + ': ' + stat + ' must be a whole number 0 to 16');
     }
+    if (def.magic !== undefined && (typeof def.magic !== 'boolean' || (def.magic && !def.hand))) throw Error(id + ': magic needs an item that is held');
     if (def.worth !== undefined && (!Number.isInteger(def.worth) || def.worth < 0 || def.worth > 1000))
       throw Error(id + ': worth must be a whole number 0 to 1000');
     if (def.swing !== undefined) checkSwing(id, def);

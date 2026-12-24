@@ -83,7 +83,9 @@ export type Intent =
   /** Put one of its items on the ground where it stands. */
   | {act:'drop', item:bigint}
   /** One stroke of work for its town. */
-  | {act:'work', task:Task};
+  | {act:'work', task:Task}
+  // Use what is in quick slot 0 to 3, aimed like a shot.
+  | {act:'use', slot:number, item?:bigint, ax:number, ay:number, az:number};
 
 /** What one of a town's people puts their hands to (townsfolk.ts): place or
  * mend a block of its town's (or take it out again, to get past), cut a tree,
