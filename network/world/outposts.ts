@@ -45,6 +45,9 @@ export interface Want {
   need: number;          // how badly, against the others; 0: not at all
   spots: readonly Cell[]; // where there is any left
 }
+/** Save-format capacity: outpost roots 0..62; 63 is the hall and 64+ are lots. */
+export const MAX_OUTPOSTS = 63;
+
 /** How a game sets its outposts, in cells. */
 export interface OutpostRules {
   plot: number;          // along each side, an even number
@@ -84,7 +87,7 @@ export function noOutposts(r: OutpostRules): string | undefined {
   if (!whole(r.apart, r.plot + 2 * r.margin, 400)) return 'outposts must be apart by at least ' + (r.plot + 2 * r.margin) + ' cells, and at most 400';
   if (!whole(r.far, r.apart, 400)) return 'outposts must reach as far as they are apart, and at most 400 cells';
   if (!whole(r.walk, r.far, 800)) return 'outposts need a walk from far to 800 cells';
-  if (!whole(r.most, 1, 8)) return 'outposts need a most of 1..8';
+  if (!whole(r.most, 1, MAX_OUTPOSTS)) return 'outposts need a most of 1..' + MAX_OUTPOSTS;
   if (!whole(r.saves, 1, 2 * r.walk) || !whole(r.gains, 1, r.far)) return 'outposts need saves and gains of a cell or more';
   return undefined;
 }

@@ -954,10 +954,11 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   server's reach (its radius and half a body, `FieldShape.cs`). On a stair or a hillside only the floors
   the server reaches from its height are marked: a strip those less than 1.2 over or under it, the others
   as far as their radius goes up and down as well. The inside of a ring fills in until it goes off, once
-  an answer to a use of this player's has told the server's time. Both are there in any game that installs
+  an answer to a use of this player's has told the server's time. `StaticVoidTies` draws each tie as a plain
+  straight band between the two it holds. All are there in any game that installs
   its items, one without quick slots too, for what NPCs use. A game's items JSON may give each kind a look of its own, else it is in the item's `color`
   (`"fields": [{"kind": "spot", "color": "#ff6a3c", "edge": 0.12, "line": 0.9, "fill": 0.12}]`; the kinds are
-  `spot`, `line`, `aura` and `zone`). It draws over whatever a game shows for a zone's own shot, and makes no sound. The quick bar lists this player's own conditions
+  `spot`, `line`, `aura` and `zone`, and `tether` for a tie, whose `edge` is how wide it is and `line` how solid). `StaticVoidFields` draws over whatever a game shows for a zone's own shot. None of it makes a sound. The quick bar lists this player's own conditions
   over itself, bad ones first, each with its time left; a game's items JSON names them
   (`"conditions": [{"id": "slowed", "name": "Slowed", "text": "walks at half speed", "bad": true}]`, `Conditions.cs`).
   `NODE_PATH="$STATIC_VOID_SDK_ROOT"
@@ -1169,7 +1170,7 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   a server without them costs a client nothing.
 * **In Unity** `StaticVoidRoomSession.SendUse(sequence, slot, itemId, aim)` asks, with the slot and item of
   `StaticVoidQuickBar.Pressed`, and `ChargesChanged`, `UseAnswered`, `UsesChanged`, `ConditionsChanged`,
-  `TrapsChanged` and `FieldsChanged` are those views. The quick bar, `StaticVoidTraps`, `StaticVoidFields`, `StaticVoidUseSounds` and the characters listen by themselves; a game only sends.
+  `TrapsChanged`, `FieldsChanged` and `TiesChanged` are those views. The quick bar, `StaticVoidTraps`, `StaticVoidFields`, `StaticVoidTies`, `StaticVoidUseSounds` and the characters listen by themselves; a game only sends.
 
 `node usables.test.cjs` plays it with two players and an NPC: every refusal, the swap during a cast,
 leaving and coming back, dropping and picking up, a republish, traps, zones, halos, veils, shots that turn, what is worn, and getting up once.
@@ -2268,6 +2269,29 @@ leans on one of them breaks. A pack that uses it should check that its own build
 stand (`raisedAt` and `Support`): the engine doesn't, for it would have to raise them all.
 `support.test.cjs` checks the rule, `towns-collapse.test.cjs` a room.
 
+**What is above a block.** A pack with structural strengths may set
+`towns.overburden` (a whole number from 1 to 64, omitted to keep every former
+hit unchanged). Its standing structural blocks take less damage as more is
+connected above them: steps straight up earn 2, up and across earn 1, alongside
+or down (including down and across) earn 0. A path only earns points when
+reaching a new high point, so it can go down and round to a higher part of the
+same structure but cannot get more points by going up and down in a loop.
+Unbuilt or unsupported blocks and furniture don't contribute. Like support,
+every connected work of that town counts, through chunks not loaded. The engine
+calculates all the scores of such a component in one height-ordered merge tree,
+kept until the structure changes.
+
+The tunable damage is `blows / (1 + score / overburden)`; for example a divisor
+of 8 and a score of 8 halve a strike. A fraction of a point is kept by the private
+`town_scuff` table, not rounded away on each swing: ordinary one-blow swings,
+player or NPC, siege bursts and collisions all wear it down. Repairs and gone
+blocks clear that fraction; old saves have none. A collision that breaks a
+block uses up the corresponding incoming force, not merely the integer HP lost,
+and the remainder carries on. The hit totals, existing town tables and their
+published views are unchanged. `overburden.test.cjs` checks scores and damage;
+`towns-overburden.test.cjs` tests actual town damage, persistence and repair.
+
+
 **People** are Characters: a town is their faction, and `townsfolk.ts` only
 decides what they intend. They walk paths `nav.ts` finds with the input a player
 would send, stairs and ladders included, look for another way when a block
@@ -2546,8 +2570,16 @@ while.
 trained in, on any floor. With nothing to do it goes there by the building's own
 stairs, spirals or ladders and takes a place of its own, instead of standing about at
 the muster. From upstairs it notices a foe within 24 cells, two floors down as well,
-and comes down and out to them. While the building is in ruins, or there is no way to
+if there is a clear line of sight, and comes down and out to them. While the building is in ruins, or there is no way to
 the room, it waits outside with the others.
+
+**Seeing a foe.** New personal aggro requires a clear geometric line from the
+observer's eye to an exposed part of the target, within that NPC's existing
+range. Walls, intact floors and terrain block it; a head above low cover can
+be seen. This uses the same solid world as arrows, in addition to veils and
+other awareness rules. Faction hatred, grudges and raid orders do not change.
+A guard may answer a witnessed ally's call; a pursuit already in progress can
+finish its known route, but never retargets the unseen foe's current position.
 
 **Trees.** `wood.trees` are the flat objects anybody may fell with a weapon.
 What is left is `wood.stump`, a cube: it stops a walk and is jumped onto. It
@@ -2894,6 +2926,9 @@ role and `at`, taken `from` that very unit:
   has had the job longest of those who are free goes and learns it, at a station of the kind `master`.
   That place is theirs from then on, also while they are out on a raid, so a building needs one for
   each of the jobs it has a master of. When they die it is open again, and the next one goes.
+- A building keeps one set for each master it can have, not one for each place that could be theirs. What nobody but a
+  master wears is made once somebody is in their trade; until then everybody else's gear comes first. And a town
+  puts by for one master at a time, not for a whole raid of them, so a dear one doesn't keep it poor.
 - They keep their trade, and wear and drop the `kit` like anybody's gear. The unit's own `health` and `kit`
   are what makes them stronger.
 - They stand and fight. A master among the workers goes for a foe the others run from, though not for
@@ -3189,7 +3224,7 @@ outposts: {plot: 12, margin: 2, far: 110, apart: 70, walk: 200, most: 2, saves: 
   building: 'outpost', footing: 700, deep: 2, after: 2, again: 60, jobs: {'ember-worker': 1, 'ember-militia': 1}}
 ```
 
-- **When.** One at a time, after each `after` works of its plan that are done, with nothing of its own
+- **When.** One at a time, up to `most` (1..63 per town), after each `after` works of its plan that are done, with nothing of its own
   half built, and when it can pay for the ground (`land.plot`) and still have what its people live on.
   A town looks for a place once for the same reasons, and no sooner than `again` seconds after the last
   time. The land is read a few chunks a turn, and one town begins something in a turn.
@@ -3600,3 +3635,5 @@ C# sample. The sequence now originates in the view, not the test driver.
 This is not attached to a controller, 3D solver or live game. An isolated
 SDK run is still needed to verify commit/notification ordering, coalescing
 and reconnect with the real server.
+
+Retiring a former seeded structure without moving nearby terrain is supported by a placement with `groundOnly`: `raw` preserves a raw-height flattened footprint, `cell` preserves a whole-cell floor footprint, and `reserve` maintains only its place in seeded spacing. These rows never have objects, WFC buildings, towers or NPC spawn points; their children must also be ground-only. Existing chunk payloads are regenerated on the next survey reconciliation when the retirement rules change, and far-land keys already include the world pack.

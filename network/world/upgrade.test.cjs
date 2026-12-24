@@ -53,6 +53,7 @@ const before = clone(pack)
 before.seeds = former
 delete before.formerSeeds
 delete before.terrain.profile
+if (before.towns?.natural) { delete before.towns.natural; delete before.towns.ring?.land } // new with those seeds
 const first = build(before, engine && path.join(path.resolve(engine), 'network/world')), second = build(pack)
 // Plain names for players, equal when the same.
 if (!String.prototype.isEqual)
@@ -174,7 +175,7 @@ for (const [roomId, index] of uses) {
   // --- The next list change: the room knows its seed, formerSeeds or not ----
   api.walkIntent(at(c), {sequence: 1, mx: 1000, mz: 0})
   api.leave(at(c))
-  for (const formerSeeds of [former, undefined]) {
+  for (const formerSeeds of pack.towns?.natural ? [former] : [former, undefined]) { // natural seeds need the list (pack.ts)
     const later = clone(pack)
     later.seeds = [...pack.seeds].reverse()
     later.formerSeeds = formerSeeds
@@ -215,7 +216,7 @@ for (const [roomId, index] of uses) {
   const {compile} = require(second.out + '/check/pack.js'), {catalog} = require(second.out + '/check/catalog.js')
   const defs = new Map(catalog.definitions.map(d => [d.id, d]))
   const solid = id => { const d = defs.get(id); return !!d && !d.shape && d.solidHeight > 0 } // as survey.ts tells it
-  const shapeOf = id => { const d = defs.get(id); return d?.shape ? {shape: d.shape, height: d.shape === 'block' ? d.height : 1, climb: d.climb, ledge: d.ledge, beam: d.beam} : undefined }
+  const shapeOf = id => { const d = defs.get(id); return d?.shape ? {shape: d.shape, height: d.shape === 'block' ? d.height : 1, climb: d.climb, ledge: d.ledge, beam: d.beam, capRgb: d.capRgb} : undefined }
   const check = edit => { const p = clone(pack); edit(p); return compile(p, id => defs.has(id), shapeOf, solid) }
   check(() => {})
   assert.throws(() => check(p => { p.formerSeeds = [] }), RangeError)

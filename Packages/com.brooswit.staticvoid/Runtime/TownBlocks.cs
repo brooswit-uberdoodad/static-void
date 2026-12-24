@@ -48,10 +48,11 @@ namespace StaticVoid
         readonly List<Work> order = new List<Work>();
         readonly Dictionary<long, IList<WalkSpan>> spans = new Dictionary<long, IList<WalkSpan>>();
         readonly Func<int, int, int, int, int, WalkSpan?> spanOf;
+        readonly Func<int, bool> floorCap;
 
         /// spanOf: what an object (id, x, y, z, turns) fills, or null for one
         /// this client's catalog has no cube for.
-        public TownBlocks(Func<int, int, int, int, int, WalkSpan?> spanOf) { this.spanOf = spanOf; }
+        public TownBlocks(Func<int, int, int, int, int, WalkSpan?> spanOf, Func<int, bool> floorCap = null) { this.spanOf = spanOf; this.floorCap = floorCap; }
 
         static long Cell(int x, int z) => ((long)x << 32) | (uint)z;
         static int Digit(char c) => c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'z' ? c - 'a' + 10 : 0;
@@ -170,7 +171,12 @@ namespace StaticVoid
             foreach (var w in order)
             {
                 if (w.Index < Outside || x < w.MinX || x > w.MaxX || z < w.MinZ || z > w.MaxZ) continue;
-                foreach (int i in w.At(x, z)) if (w.Blocks[i].Y == y) return true;
+                foreach (int i in w.At(x, z))
+                {
+                    var b = w.Blocks[i];
+                    // The top surface is a logical plan coordinate, not a second block.
+                    if (b.Y == y || b.Y + 1 == y && floorCap?.Invoke(b.Id) == true) return true;
+                }
             }
             return false;
         }

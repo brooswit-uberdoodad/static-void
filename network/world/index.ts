@@ -19,7 +19,7 @@ import {type RidableKind, FIRST_OWED, MOUNT_REACH, exposed, refusal, roam, share
 import {faded, owed, shifted, type Weight} from './repute';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, mayMend, maySupport, canWalk, spot} from './character';
-import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, stepRound, reachOf, wayTo, openNear, type Reach} from './camps';
+import {type WaveUnit, type Gear, rivals, nextWave, stepToward, stepRound, reachOf, wayTo, openNear, type Reach} from './camps';
 import {move, run, farthest, paced, laden, underWays, sprintUnder, wallrunUnder, featherUnder, halted, handy, BRISK_PACE, DUCK, PACE, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, validInput, validAct, SPRINT, refill, held, reseat, unheld, rideOf, riding as rideAs, SKIDS, RUN, floors, fitsAt, headroom, straight, clinging, SPENT, heightOf, BODY, LIP, RADIUS, STEP_DOWN, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, FALL_SPEED, featherTicks, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun, type Ways} from './walk';
 import {skillsOf, UNSKILLED, type Skills} from './skills';
 import {CLEAR, type Other, Crowd, among, apart, landedOn, landing, open, other} from './bodies';
@@ -32,7 +32,7 @@ import {isPrivate} from './items';
 import {lyingLooks, microsOf, checkUsables, withUsables, chargingOf} from './usables';
 import {uses, type Answer, type Snare} from './uses';
 import {DAZED, FARSIGHTED, SWEEPING} from './effects';
-import {type Breaks, type Shot, type Target, type Vec, at as shotAt, checkBreaks, checkShot, aimOf, scattered, fly, flightTime, burstPoint, inBurst, settle, lob, space, terrain, eyeOf, feetOf as rowFeet, MUZZLE} from './arrow';
+import {type Breaks, type Shot, type Target, type Vec, at as shotAt, checkBreaks, checkShot, aimOf, scattered, fly, flightTime, burstPoint, inBurst, seesTarget, settle, lob, space, terrain, eyeOf, feetOf as rowFeet, MUZZLE} from './arrow';
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type Fall, type State,
   checkOdds, checkDurations, checkBash, checkFall, fallDamage, ratio, roll, forceOf, cellsOf, harmOf, apply, atLeast, active, DOWN, putsDown, bashKind, inFront, wayOff} from './impact';
 import {knockback, type Push} from './knockback';
@@ -676,6 +676,12 @@ const townSite = table({name:'town_site', public:false}, {
 const townBlocks = table({name:'town_blocks', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), work:t.string(), section:t.u32(), state:t.string()
 });
+// Fractions of a hit against a block whose structure above hardens it. New
+// private table so published HP rows and clients retain their exact format.
+// No row is zero; the key is work/block, cleared when it is mended or gone.
+const townScuff = table({name:'town_scuff', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), work:t.string(), units:t.u32()
+});
 // What is still to fall in a town: more came loose at once than one turn takes
 // away (townsfolk.ts collapse). Its blocks, work#block,... and the key of who
 // broke what held them up, a line for each of those; no row once all is down.
@@ -922,7 +928,7 @@ const thrownItem = table({name:'thrown_item', public:false}, {id:t.u64().primary
 const lastUse = table({name:'last_use', public:false}, {identity:t.identity().primaryKey(), at:t.u64(), sequence:t.u32(), answer:t.string()});
 // One clock while there is any condition, veil, trap, field or conjured block (effectTurn).
 const effectClock = table({name:'effect_clock', public:false}, {scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt()});
-const db = schema({stack,dealing,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,roomNatural,motion,pace,item,issued,stance,npc,projectile,flight,course,barrage,conjured,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,blow,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,townSpare,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum,gear,gearClock,casting,used,spark,trap,condition,usableCharge,wornSince,wornWays,heading,lastUse,effectClock,waiting,coat,coatedShot,trail,sparkUser,field,volley,thrownItem});
+const db = schema({stack,dealing,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,roomNatural,motion,pace,item,issued,stance,npc,projectile,flight,course,barrage,conjured,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,blow,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,townScuff,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,townSpare,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum,gear,gearClock,casting,used,spark,trap,condition,usableCharge,wornSince,wornWays,heading,lastUse,effectClock,waiting,coat,coatedShot,trail,sparkUser,field,volley,thrownItem});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.
@@ -1242,7 +1248,7 @@ function payloadAt(ctx:Context, key:string):string|undefined {
 function columnsFor(ctx:Context, roomId:string, everywhere = false, over = landOverlay(ctx, roomId)):Columns {
   const towerRows = new Map<string, ReturnType<typeof towersOf> | undefined>();
   const far = everywhere && over ? seedOf(ctx, roomId) : undefined;
-  return (x, z) => {
+  const columns:Columns = (x, z) => {
     const cx = Math.floor(x/size), cz = Math.floor(z/size), key = roomId+':'+cx+':'+cz;
     if (!towerRows.has(key)) {
       const row = far === undefined ? payloadAt(ctx, key) : undefined;
@@ -1261,6 +1267,24 @@ function columnsFor(ctx:Context, roomId:string, everywhere = false, over = landO
     const spans = t.spans.size ? t.spans.get(x+','+z) ?? [] : [], built = over?.spans(x, z);
     return {base:r.base!, spans:built?.length ? spans.concat(built) : spans};
   };
+  // Natural towns lack a flattened region around every building. An open cell
+  // beside their walls must use its own actual terrain, not the wall's base.
+  // Match the client's vertex floats and triangle interpolation, on loaded
+  // chunks for players and seeded chunks for NPCs beyond the window.
+  if (ctx.db.roomNatural.roomId.find(roomId)) {
+    const surfaces = new Map<string, ReturnType<typeof surfaceOf> | undefined>();
+    const corner = (x:number,z:number) => {
+      const cx=Math.floor(x/size), cz=Math.floor(z/size), key=roomId+':'+cx+':'+cz;
+      if (!surfaces.has(key)) {
+        const row=far===undefined ? payloadAt(ctx,key) : undefined;
+        surfaces.set(key,row ? surfaceOf(row) : far===undefined ? undefined : landChunk(roomId,far,cx,cz).surface);
+      }
+      const s=surfaces.get(key);
+      return s ? Math.fround(heightAt(s,x,z)) : undefined;
+    };
+    columns.ground = (x,z) => terrain(corner,x,z);
+  }
+  return columns;
 }
 // The slope of the ground at each cell (walk.ts Slopes), for a world with ground
 // too steep to stand on: over the same chunks as columnsFor.
@@ -1839,7 +1863,7 @@ export const entityTurn = db.reducer({onSchedule:entityClock}, {clock:entityCloc
     ctx.db.reaction.roomId.delete(roomId);
   }
   if (part(ctx, c, CREATURE_WALK, scene)) return;
-  const dest = c.body?.vy ? undefined : rules.entityStep({x:c.x,z:c.z}, players.filter(p=>p.health>0).map(({x,z})=>({x,z})), g);
+  const dest = c.body?.vy ? undefined : rules.entityStep({x:c.x,z:c.z}, players.filter(p=>p.health>0 && canSee(scene.world, c, targetOf(scene.world, playerCharacter(ctx, p)))).map(({x,z})=>({x,z})), g);
   const goes = dest && Math.abs(dest.x-c.x)+Math.abs(dest.z-c.z)===1 && g.walkable(dest.x,dest.z) &&
     roomFor(ctx, roomId, c.key, scene.crowd)(dest);
   let left = goes ? CREATURE_WALK : 0;
@@ -1865,6 +1889,8 @@ function provoked(ctx:Context, c:Actor, wounded:boolean, reacting:boolean, by:Hi
   if (reacting) { ctx.db.reaction.roomId.delete(roomId); return; }
   const from = wounded && rules.turnMicros > 0n ? playerOf(ctx, by.who) : undefined, foe = from && playerCharacter(ctx, from);
   if (foe?.roomId !== roomId || rules.counterDamage(c, nextCell(c, foe), g) <= 0 || ctx.db.reaction.roomId.find(roomId)) return;
+  const world = arrowWorld(ctx, roomId);
+  if (!canSee(world, c, targetOf(world, foe))) return;
   ctx.db.reaction.insert({roomId, target:foe.identity!, armedAt:ctx.timestamp.microsSinceUnixEpoch});
   if (counterWindup <= 0n) return;
   const now = characterOf(ctx, c.key)!;
@@ -4805,6 +4831,14 @@ function targetOf(world:ReturnType<typeof arrowWorld>, c:Actor):Target {
   return {key:c.key, ...spot(c), y:feetOf(world, c), radius:0.4, height:c.body ? c.tall && !c.body.crouch ? c.tall : heightOf(c.body) : BODY};
 }
 
+// The one geometric sight test for camps, towns and creatures. This is not
+// reputation: hostile actors can be unseen, and veils still have their own rules.
+function canSee(world:ReturnType<typeof arrowWorld>, c:Actor, foe:Target):boolean {
+  const me = targetOf(world, c);
+  const y = c.body ? world.eye(c.body, c.tall && !c.body.crouch ? c.tall : undefined) : me.y + me.height * .75;
+  return seesTarget({x:me.x, y, z:me.z}, foe, world.solid);
+}
+
 // What a shot with these numbers does to one target it reaches is the shot's
 // own damage, through the same path as a swing (hitCharacter). It meets whom
 // its shooter's side may shoot (character.ts mayShoot) and passes through
@@ -5297,7 +5331,7 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
 });
 
 // The towns' people, and all a town does (townsfolk.ts): on the camps' clock.
-const people = townsfolk({chip:conjuring.chip, seedOf, characterOf, charactersIn, perform, stride, leaper:leaperOf, part, delay, topple, falling, attackOn, targetOf, feudIn, sightIn, misses, chunkAt, issue, better:bettered, outfit, dropNpc, harmed,
+const people = townsfolk({chip:conjuring.chip, seedOf, characterOf, charactersIn, perform, stride, leaper:leaperOf, part, delay, topple, falling, attackOn, targetOf, feudIn, sightIn, misses, canSee, chunkAt, issue, better:bettered, outfit, dropNpc, harmed,
   // Whoever has a backpack gathers into that. An NPC has none: what a town's people carry is on their own rows.
   // undefined where nothing of the kind can be carried, too.
   pocket:(ctx, c) => stacksOn && c.kind !== 'npc' ? {
@@ -5334,6 +5368,7 @@ const people = townsfolk({chip:conjuring.chip, seedOf, characterOf, charactersIn
   wants:(ctx, c, item) => !!betterWith(ctx, c)(item),
   bare:(ctx, c) => !!fists && strikesOf(ctx, c)[0]?.weapon === fists.equipment,
   shoots(ctx, c) { const shot = shotFrom(c, handOf(ctx, c)); return shot && !shot.mends ? shot.range : 0; },
+  strikeReach(ctx, c) { return strikeReach(attackHand(ctx,c).weapon ?? ''); },
   mends(ctx, c) { const shot = shotFrom(c, handOf(ctx, c)); return shot?.mends ? shot.range : 0; },
   ails,
   breaks(ctx, c) { const shot = shotFrom(c, handOf(ctx, c)); return shot && breaking.has(shot.kind) ? shot.range : 0; },
@@ -5362,10 +5397,10 @@ const EYES = 6, BESIDE = 0.5;
 function snaresFor(ctx:Context, c:Actor, on = 0):Snare[] {
   const near = catalog.size ? use.snares(ctx, c, TRAP_SEEN + on) : [];
   if (!near.length) return near;
-  const here = spot(c), feud = feudIn(ctx, c.roomId), sight = sightIn(ctx, c.roomId, feud);
+  const here = spot(c), feud = feudIn(ctx, c.roomId), sight = sightIn(ctx, c.roomId, feud), world = arrowWorld(ctx, c.roomId);
   return charactersIn(ctx, c.roomId).some(o=>{
     const at = spot(o);
-    return o.health && Math.hypot(at.x-here.x, at.z-here.z) <= EYES && relation(c, o, feud) === 'foe' && !sight.hidden(c, {...o, ...at}) && !misses(ctx, c, {...o, ...at});
+    return o.health && Math.hypot(at.x-here.x, at.z-here.z) <= EYES && relation(c, o, feud) === 'foe' && !sight.hidden(c, {...o, ...at}) && !misses(ctx, c, {...o, ...at}) && canSee(world, c, targetOf(world, o));
   }) ? [] : near;
 }
 // The cells of those: a way from middle to middle, corners cut or not, stays clear of them.
@@ -5440,8 +5475,10 @@ function think(ctx:Context, c:Actor, u:Mind, scene:Scene):Intent[] {
     if ((Object.keys(next) as (keyof Mind)[]).some(k=>next[k] !== u[k])) ctx.db.campUnit.key.update(next);
   };
   const feud = feudIn(ctx, c.roomId), sight = sightIn(ctx, c.roomId, feud);
-  const foe = nearest(here, charactersIn(ctx, c.roomId).filter(o=>o.health && relation(c, o, feud) === 'foe' && !sight.hidden(c, {...o, ...spot(o)}) && !misses(ctx, c, {...o, ...spot(o)}))
-    .map(o=>targetOf(world, o)));
+  const foes = charactersIn(ctx, c.roomId).filter(o=>o.health && relation(c, o, feud) === 'foe' && !sight.hidden(c, {...o, ...spot(o)}) && !misses(ctx, c, {...o, ...spot(o)}))
+    .map(o=>targetOf(world, o));
+  const distance = (o:Target) => (o.x-here.x)**2 + (o.z-here.z)**2;
+  const foe = foes.sort((a,b)=>distance(a)-distance(b) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)).find(o=>canSee(world,c,o));
   const facing = (foe && toward(here, foe)) ?? {x:u.fx, z:u.fz};
   // What it was sent out with to use, before what it fights with.
   const wish = catalog.size ? use.wish(ctx, c, foe, world) : undefined;
@@ -5460,7 +5497,11 @@ function think(ctx:Context, c:Actor, u:Mind, scene:Scene):Intent[] {
     if (them && attackOn(ctx, them, me, toward(spot(them), me) ?? facing, world)) prizes = [];
   }
   let loot = 0n, lootAt = looks && !prizes.length ? now + LOOK : u.lootAt;
-  if (!foe && !prizes.length) { mind({foe:'', loot, lootAt}); return []; }
+  // Finish the already chosen step towards someone seen on the previous
+  // turn, at most until its existing timeout; never use an unseen position.
+  const continuing = !foe && !prizes.length && !!u.foe && foes.some(o=>o.key===u.foe) && now < u.thinkAt &&
+    Math.hypot(u.wx-here.x, u.wz-here.z) >= .02;
+  if (!foe && !prizes.length && !continuing) { mind({foe:'', loot, lootAt}); return []; }
   const grab = (p:Prize):Intent[] => {
     mind({foe:'', loot:0n});
     return [{act:'take', item:p.it.id, to:p.to}];
@@ -5497,7 +5538,7 @@ function think(ctx:Context, c:Actor, u:Mind, scene:Scene):Intent[] {
   }
   if (to.x !== u.wx || to.z !== u.wz || now >= thinkAt) thinkAt = now + ARRIVE;
   const way = toward(here, to)!, left = Math.hypot(to.x-here.x, to.z-here.z) / STEP;
-  mind({foe:loot || !foe ? '' : foe.key, fx:way.x, fz:way.z, wx:to.x, wz:to.z, thinkAt, loot, lootAt});
+  mind({foe:loot ? '' : foe?.key ?? (continuing ? u.foe : ''), fx:way.x, fz:way.z, wx:to.x, wz:to.z, thinkAt, loot, lootAt});
   const brisk = !c.mount && waysOf(ctx, c.key).quick ? BRISK_PACE : 1, speed = (unit.pace ?? 1) * brisk, walk:Intent[] = [];
   for (let i=0; i<WALK_TICKS && left - i*speed > 1e-6; i++) {
     const share = Math.min(speed, left - i*speed) / brisk * INPUT_SCALE;

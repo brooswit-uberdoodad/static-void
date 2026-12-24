@@ -83,7 +83,7 @@ type UnityCallbacks = {
   // the charges missing from what this player carries (none listed: full), how
   // their latest request to use something went and the server's time then, each
   // character's latest use, what everybody has for a while, the traps they know
-  // of, and the areas on the ground. Ids are decimal strings, '' for an item that
+  // of, the areas on the ground, and who is tied to whom. Ids are decimal strings, '' for an item that
   // isn't this player's to know; times are microseconds.
   onCharges?: (frame: { roomId: string; rows: unknown[] }) => void;
   onUseAnswer?: (frame: { roomId: string; now: number; sequence: number; answer: string }) => void;
@@ -91,6 +91,7 @@ type UnityCallbacks = {
   onConditions?: (frame: { roomId: string; rows: unknown[] }) => void;
   onTraps?: (frame: { roomId: string; rows: unknown[] }) => void;
   onFields?: (frame: { roomId: string; rows: unknown[] }) => void;
+  onTies?: (frame: { roomId: string; rows: unknown[] }) => void;
   // The kinds of ridable in this world and the ones near this player
   // (ridables.ts): StaticVoidRoomSession.ApplyRidables. Whole each time.
   onRidables?: (frame: { roomId: string; kinds: unknown[]; rows: unknown[] }) => void;
@@ -1235,7 +1236,7 @@ function subscribeLoading(session: Session, current: () => boolean) {
   } catch { session.loading = undefined; }
 }
 
-// Using items (network/world/uses.ts): six sender-scoped views, each on a
+// Using items (network/world/uses.ts): seven sender-scoped views, each on a
 // subscription of its own, so that a server with only some of them still sends
 // those. Sent once per transaction.
 type UseRow = { who: string; seq: number; item: bigint; slot: string; def: string; motion: string; phase: string;
@@ -1247,7 +1248,8 @@ type UseTables = {
   conditionsInMyRoom?: WallrunTable<{ who: string; is: string; until: bigint; left: number }>;
   trapsInMyRoom?: WallrunTable<{ id: bigint; def: string; who: string; x: number; y: number; z: number; arms: bigint }>;
   fieldsInMyRoom?: WallrunTable<{ id: bigint; kind: string; def: string; who: string; x: number; y: number; z: number; dx: number; dz: number;
-    radius: number; length: number; at: bigint; until: bigint }> };
+    radius: number; length: number; at: bigint; until: bigint }>;
+  tiesInMyRoom?: WallrunTable<{ id: bigint; def: string; who: string; other: string; until: bigint }> };
 const useTables = (session: Session) => session.connection.db as unknown as UseTables;
 const useViews: readonly { view: string; table: keyof UseTables; wanted: keyof UnityCallbacks; send(session: Session, initial: boolean): void }[] = [
   { view: 'my_charges', table: 'myCharges', wanted: 'onCharges', send(session) {
@@ -1275,6 +1277,10 @@ const useViews: readonly { view: string; table: keyof UseTables; wanted: keyof U
     session.callbacks.onFields?.({ roomId: session.roomId, rows: [...useTables(session).fieldsInMyRoom!.iter()].map(row =>
       ({ id: String(row.id), kind: row.kind, def: row.def, who: row.who, x: row.x, y: row.y, z: row.z, dx: row.dx, dz: row.dz,
         radius: row.radius, length: row.length, at: Number(row.at), until: Number(row.until) })) });
+  } },
+  { view: 'ties_in_my_room', table: 'tiesInMyRoom', wanted: 'onTies', send(session) {
+    session.callbacks.onTies?.({ roomId: session.roomId, rows: [...useTables(session).tiesInMyRoom!.iter()].map(row =>
+      ({ id: String(row.id), def: row.def, who: row.who, other: row.other, until: Number(row.until) })) });
   } },
 ];
 
