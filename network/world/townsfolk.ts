@@ -687,7 +687,7 @@ export function townsfolk(h: Hooks) {
     const has = ownedBy(ctx, town);
     if (comes.some(([what, n]) => has.town[what] + has.war[what] + n > HOLDS_ALL)) return false;
     if (!covers(less(has.town, notForSale(ctx, town)), gives)) return false;
-    const w = at ? ctx.db.townWork.key.find(at) : undefined;
+    const w = at ? ctx.db.townWork.key.find(at) ?? undefined : undefined;
     bank(ctx, own(ctx, town, {...has, town: less(has.town, gives)}, w), takes, w);
     return true;
   }
@@ -1108,7 +1108,7 @@ export function townsfolk(h: Hooks) {
     // Into the hall's stores, or another building's that takes such a load.
     const store = total(load) ? storesOf(ctx, town, here, load).sort((p, q) => far(p, b) - far(q, b)).find(s => by(s, s.cell ? 1.6 : 3.5) && indoors(here, s.work, b)) : undefined;
     if (!store) return false;
-    bank(ctx, town, load, ctx.db.townWork.key.find(workKey(town.key, store.work)));
+    bank(ctx, town, load, ctx.db.townWork.key.find(workKey(town.key, store.work)) ?? undefined);
     if (OTHERS.length) ctx.db.burden.key.delete(f.key);
     ctx.db.folk.key.update({...f, gold: 0, wood: 0, ...face(store.x, store.z)});
     return true;
@@ -2877,7 +2877,7 @@ export function townsfolk(h: Hooks) {
       if (recipe && there && (at || (r.paid && !r.who))) continue;
       if (recipe && there && r.paid) { ctx.db.craft.key.update({...r, who: '', left: r.until ? Number((r.until > now ? r.until - now : 0n) / 1000n) : r.left, until: 0n}); continue; }
       ctx.db.craft.key.delete(r.key);
-      if (r.paid && recipe) { const row = ctx.db.town.key.find(town.key)!, has = ownedBy(ctx, row); own(ctx, row, {...has, town: plus(has.town, recipe.from)}, ctx.db.townWork.key.find(r.work)); }
+      if (r.paid && recipe) { const row = ctx.db.town.key.find(town.key)!, has = ownedBy(ctx, row); own(ctx, row, {...has, town: plus(has.town, recipe.from)}, ctx.db.townWork.key.find(r.work) ?? undefined); }
     }
     // Nor does anybody go on to what they had a turn for and isn't paid for once that has to wait.
     for (const r of craftsOf(ctx, town)) if (onTurn(r) && turnsWait(t, town, here)) {
