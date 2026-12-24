@@ -947,6 +947,7 @@
    "key string().primaryKey()",
    "roomId string()",
    "weapon string()",
+   "held string()",
    "part f64()",
    "takes u64()",
    "cools u64()",

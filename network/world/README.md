@@ -585,8 +585,10 @@ part of its speed the shooter walks at meanwhile, above 0 and at most 1; it
 can't sprint or attack then either. A hit that hurts, or a stagger, breaks the
 loading off, and the next press begins it anew. What is loaded stays so through
 hits, jumps and sprints, until it leaves the hand (another kit or weapon,
-holstering, dropping it) or its holder goes down. Riding, nobody is slowed. A
-player and an NPC follow the same rule. Without `loads` a shot is as it was.
+holstering, dropping it) or its holder goes down. Each one is loaded by itself:
+another of the same kind has to be loaded anew, and stops a loading under way.
+Riding, nobody is slowed. A player and an NPC follow the same rule. Without
+`loads` a shot is as it was.
 
 `my_loading` tells a player about the weapon in their own hand alone:
 `{weapon, part, takes, cools, loading, loaded}`, with no row while nothing there

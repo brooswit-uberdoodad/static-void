@@ -8,8 +8,11 @@
 //      lands it in the same place;
 //   3. a hit, another weapon, another kit, holstering, dropping it,
 //      going down, leaving and a new world each stop it, and none of them shoots;
-//   4. a bow still shoots at once, and a sling leaves by itself where it was aimed;
-//   5. numbers a game may not have are refused.
+//   4. each one is loaded by itself: another of the same kind, from the other kit,
+//      the pack, the ground, a loadout or what they ride, is not, and moving
+//      anything else about leaves it as it was;
+//   5. a bow still shoots at once, and a sling leaves by itself where it was aimed;
+//   6. numbers a game may not have are refused.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/loading.test.cjs [CASES_OUT]
 // CASES_OUT, if given, receives what the C# StaticVoidWalk.Laden must match
 // exactly (tools/world/WalkParity.cs).
@@ -31,6 +34,9 @@ edit("cooldownMicros:1_000_000n};\n}",`cooldownMicros:1_000_000n};
   if (player.equipment === 'crossbow') return {speed:30, range:12, damage:1, cooldownMicros:${COOL}n, windupMicros:${LOAD}n, loads:${PART}};
   if (player.equipment === 'sling') return {speed:20, range:12, damage:1, cooldownMicros:${COOL}n, windupMicros:${LOAD}n};
 }`)
+edit("choice === 4 ? 'bow' : undefined","choice === 4 ? 'bow' : loadout === 1 && choice === 5 ? 'crossbow' : undefined")
+edit("  bow: {hand:'two', equipment:'bow'},","  bow: {hand:'two', equipment:'bow'},\n  helm: {slots:['head']},")
+edit("{item:'bow', x:1, z:3}, ","{item:'bow', x:1, z:3}, {item:'helm', x:0, z:4}, ")
 edit('export const kitsOnly = true;','export const kitsOnly = true;\nexport const sprint = {speed:6, recoveryMicros:350_000n};')
 fs.writeFileSync(path.join(out,'rules.ts'),fixture)
 // Two camps far off, each with one fighter, who holds a crossbow or a bow.
@@ -40,6 +46,9 @@ pack.structures.push({id:10,name:'ember-camp',root:true,radius:2,landmark:{min:9
   {id:11,name:'tide-camp',root:true,radius:2,landmark:{min:9,max:14},flatten:true})
 pack.camps=[{name:'ember',structure:'ember-camp',enemies:['tide'],muster:[{x:0,z:0}],wave:wave('runner','crossbow'),first:1,every:3600,cap:1},
   {name:'tide',structure:'tide-camp',muster:[{x:0,z:0}],wave:wave('plodder','bow'),first:1,every:3600,cap:1}]
+// Two emplacements whose rider shoots their crossbow, a cart that brings none.
+const kind={pace:.5,seat:1.2,tall:2.4,health:40,rider:5}
+pack.ridables={kinds:{turret:{...kind,weapon:'crossbow'},cart:kind},placed:['turret','turret','cart'].map((kind,i)=>({kind,x:-9,z:3-3*i}))}
 fs.writeFileSync(path.join(out,'World.json'),JSON.stringify(pack))
 require('./stage.cjs').stage(out,{rules:path.join(out,'rules.ts'),world:path.join(out,'World.json'),catalog:path.join(world,'fixtures/tower-tiles.json')})
 const program=ts.createProgram(['survey','walk','items','arrow','impact','sweep','bodies','rules'].map(f=>out+'/src/'+f+'.ts'),
@@ -47,7 +56,7 @@ const program=ts.createProgram(['survey','walk','items','arrow','impact','sweep'
 const errors=ts.getPreEmitDiagnostics(program)
 assert.equal(errors.length,0,ts.formatDiagnostics(errors,{getCanonicalFileName:f=>f,getCurrentDirectory:()=>out,getNewLine:()=>'\n'}))
 program.emit()
-const {api,client,timer,db,survey,walk,rolls}=require('./test-module.cjs')(out)
+const {api,client,timer,db,rules,survey,walk,rolls}=require('./test-module.cjs')(out)
 const {checkShot}=require(out+'/check/arrow.js')
 const {laden,move,run,cellOf,SPRINT,JUMP,DUCK,HOLD,INPUT_SCALE,TICK_MICROS,STEP}=walk
 const {perform,characterOf,hitCharacter}=api.inside
@@ -128,6 +137,7 @@ const A=player('A'), B=player('B'), C=player('C'), E=npc('ember'), T=npc('tide')
 const row=c=>db.loading.key.find(c.key), attack=c=>db.attack.key.find(c.key), start={x:-4,z:2}
 const flying=()=>[...db.projectile.iter()].length, clear=()=>{ for (const s of [...db.projectile.iter()]) { db.projectile.id.delete(s.id); db.flight.id.delete(s.id) } }
 B.set({x:-7,z:-7}); C.set({x:-7,z:7}); T.set({x:-9,z:9}); E.set({x:-9,z:-9}); A.set(start)
+for (const [i,r] of [...db.ridable.iter()].entries()) db.ridable.key.update({...r,x:-9,z:3-3*i,spotX:-9,spotZ:3-3*i})
 
 // 1. Load, stay loaded, let go.
 {
@@ -159,6 +169,9 @@ B.set({x:-7,z:-7}); C.set({x:-7,z:7}); T.set({x:-9,z:9}); E.set({x:-9,z:-9}); A.
   const items=[...db.item.iter()].length
   for (let i=0; i<12; i++) { A.shoot(EAST); assert.equal(A.sees().loaded,false); wait(COOL); A.shoot(EAST); wait(LOAD); assert.equal(A.sees().loaded,true) }
   assert.equal([...db.item.iter()].length,items); assert.equal(db.item.id.find(bolt).owner,id('A').toHexString())
+  const another=A.hold('crossbow','kit1.mainHand'); assert.notEqual(another,bolt); assert.equal(A.sees().loaded,true)
+  api.setKit(A.p,{kit:1}); assert.equal(A.sees().loaded,false,'another crossbow is not loaded by this one'); api.setKit(A.p,{kit:0}); assert.equal(A.sees().loaded,false)
+  api.dropItem(A.p,{itemId:another})
   clear(); notes.push('one press loads, it stays loaded, the next shoots where it is aimed')
 }
 
@@ -247,7 +260,99 @@ const NORTH=[0,1000,0], inputs=[NORTH,[0,1000,SPRINT],[600,800,SPRINT],[-1000,0,
   notes.push('a hit, another weapon or kit, holstering, dropping it and going down stop it')
 }
 
-// 4. A bow and a sling are as they were.
+// 4. Each one by itself.
+{
+  const mine=def=>[...db.item.iter()].filter(i=>i.def===def&&i.owner===id('A').toHexString()), slot=i=>db.item.id.find(i).slot
+  const move=(i,to)=>{ api.moveItem(A.p,{itemId:i,to}); assert.equal(slot(i),to) }
+  A.set(start); clear()
+  if (db.stance.identity.find(A.p.sender).activeKit) api.setKit(A.p,{kit:0})
+  const bolt=mine('crossbow')[0]?.id??A.hold('crossbow'), sword=mine('sword')[0].id; move(sword,'pack:7'); if (slot(bolt)!=='kit0.mainHand') move(bolt,'kit0.mainHand')
+  api.setDrawn(A.p,{drawn:true}); const another=A.hold('crossbow','kit1.mainHand'), helm=A.hold('helm','head'); assert.notEqual(another,bolt)
+  const state=()=>[A.sees().weapon,A.sees().loading,A.sees().loaded]
+  // As in play: nothing but the reducers brings it there.
+  const ready=(it,loaded)=>{ const kit=slot(it)==='kit1.mainHand'?1:0; if (!slot(it).startsWith('kit')) move(it,'kit0.mainHand')
+    A.set(start); clear(); wait(COOL); if (db.stance.identity.find(A.p.sender).activeKit!==kit) api.setKit(A.p,{kit})
+    if (A.sees().loaded) { A.shoot(); clear(); wait(COOL) }
+    A.shoot(); wait(loaded?LOAD:LOAD/2n); assert.deepEqual(state(),['crossbow',!loaded,loaded]); assert.equal(row(A).held,'item:'+it) }
+  const anew=(why,first,wasLoaded)=>{
+    assert.deepEqual(state(),['crossbow',false,false],why+': the other is not loaded'); assert.notEqual(row(A).held,'item:'+first); assert.equal(attack(A).phase,'cancel',why)
+    assert.equal(db.aiming.key.find(A.key)??undefined,undefined)
+    tick(); A.walk(...NORTH); assert.ok(near(A.body().z-start.z,STEP),why+': nothing slows it')
+    wait(LOAD*2n); assert.deepEqual([state(),flying()],[['crossbow',false,false],0],why+': what was begun loads nothing, and nothing leaves')
+    A.shoot(EAST); assert.deepEqual([flying(),A.sees().loading],[0,true],why+': it has a loading of its own'); wait(LOAD-TICK_MICROS); assert.equal(A.sees().loaded,false,why+': all of it')
+    tick(); assert.equal(A.sees().loaded,true); A.shoot(EAST); assert.equal(flying(),1); clear() }
+  const swaps={
+    'the other kit':()=>api.setKit(A.p,{kit:1}),
+    'the two kits change places':()=>move(another,'kit0.mainHand'),
+    'one from the pack':()=>move(another,'kit0.mainHand')}
+  for (const [why,swap] of Object.entries(swaps)) for (const loaded of [false,true]) {
+    api.setKit(A.p,{kit:0}); if (slot(bolt)!=='kit0.mainHand') move(bolt,'kit0.mainHand'); const place=why==='one from the pack'?'pack:3':'kit1.mainHand'; if (slot(another)!==place) move(another,place)
+    ready(bolt,loaded); swap(); anew(why,bolt,loaded)
+    // Nor is the first one, back in hand.
+    if (why==='the other kit') api.setKit(A.p,{kit:0}); else move(bolt,'kit0.mainHand')
+    assert.equal(row(A).held,'item:'+bolt); assert.deepEqual(state(),['crossbow',false,false],why+': nor the first one again')
+  }
+  // Laid down and taken up again, it has to be loaded too.
+  ready(bolt,true); api.dropItem(A.p,{itemId:bolt}); assert.equal(A.sees(),undefined); api.pickUp(A.p,{itemId:bolt}); move(bolt,'kit0.mainHand'); assert.deepEqual(state(),['crossbow',false,false])
+  // Moving anything else about leaves it be, loading and loaded.
+  if (slot(another)!=='pack:3') move(another,'pack:3')
+  for (const loaded of [false,true]) {
+    ready(bolt,loaded); const still=why=>{ assert.deepEqual([...state(),row(A).held,attack(A).phase],['crossbow',!loaded,loaded,'item:'+bolt,loaded?'loaded':'release'],why) }
+    move(another,'pack:4'); still('another about the pack'); move(another,'kit1.mainHand'); still('another into the other kit'); move(another,'pack:3'); still('and out of it')
+    move(helm,'pack:5'); still('armour off'); move(helm,'head'); still('armour on'); move(sword,'kit1.mainHand'); still('a sword into the other kit'); move(sword,'pack:7')
+    api.setKit(A.p,{kit:9}); api.moveItem(A.p,{itemId:another,to:'head'}); still('what is refused')
+    api.dropItem(A.p,{itemId:another}); still('another laid down'); api.pickUp(A.p,{itemId:another}); still('and taken up'); if (slot(another)!=='pack:3') move(another,'pack:3')
+    if (!loaded) wait(LOAD/2n); assert.equal(A.sees().loaded,true); assert.equal(flying(),0); A.shoot(WEST); assert.equal(flying(),1)
+  }
+  // An NPC with items: by the item it holds. One with only a weapon's name has
+  // no other of that name, until it is given an item.
+  const crossbows=[bolt,another]; for (const i of crossbows) api.dropItem(A.p,{itemId:i}); A.set({x:-7,z:-7}); clear(); clock+=2_000_000n; stamp()
+  const lie=(i,c)=>{ const it=db.item.id.find(i); db.item.id.update({...it,x:c.body().x,z:c.body().z}) }
+  const take=(c,i)=>{ lie(i,c); perform(timer(clock),characterOf(timer(clock),c.key),{act:'take',item:i,to:'kit0.mainHand'}); assert.equal(db.item.id.find(i).owner,c.key) }
+  const plodder=T.body().equipment
+  T.set(start); for (const loaded of [false,true]) {
+    db.npcBody.key.update({...T.body(),equipment:'crossbow',readyAt:0n}); db.attack.key.delete(T.key); db.loading.key.delete(T.key); clock+=2_000_000n; stamp()
+    T.shoot(EAST); assert.equal(row(T).held,'name:crossbow'); wait(loaded?LOAD:LOAD/2n); assert.equal(row(T).loaded,loaded)
+    if (loaded) { T.shoot(EAST); assert.equal(flying(),1,'by its name alone it loads and shoots'); clear(); wait(COOL); T.shoot(EAST); wait(LOAD); assert.equal(row(T).loaded,true) }
+    for (const i of crossbows) { take(T,i); assert.deepEqual([row(T).held,row(T).loaded,attack(T).phase],['item:'+i,false,'cancel'],'an NPC\'s other one is not loaded either')
+      wait(LOAD*2n); assert.deepEqual([row(T).loaded,flying()],[false,0]); T.shoot(EAST); wait(loaded?LOAD:LOAD/2n); assert.equal(row(T).loaded,loaded) }
+    for (const i of crossbows) if (db.item.id.find(i).owner) perform(timer(clock),characterOf(timer(clock),T.key),{act:'drop',item:i})
+    assert.equal(row(T)??undefined,undefined,'laid down, it is gone')
+  }
+  db.npcBody.key.update({...T.body(),equipment:plodder}); T.set({x:-9,z:9})
+  // What they ride brings one of its own: neither theirs nor the next one's.
+  A.set(start); for (const i of crossbows) { const it=db.item.id.find(i); A.set({x:it.x,z:it.z}); api.pickUp(A.p,{itemId:i}) }
+  move(bolt,'kit0.mainHand'); api.setDrawn(A.p,{drawn:true})
+  const ride=(kind,n=0)=>[...db.ridable.iter()].filter(r=>r.kind===kind).sort((a,b)=>a.key<b.key?-1:1)[n], up=r=>{ A.set({x:r.x-1,z:r.z}); wait(COOL); api.mountIntent(A.p,{sequence:A.me().actionSeq+1,ridable:r.key}); assert.equal(db.riding.key.find(A.key)?.on,r.key) }
+  const off=()=>{ api.dismountIntent(A.p,{sequence:A.me().actionSeq+1}); assert.equal(db.riding.key.find(A.key)??undefined,undefined) }
+  assert.equal([...db.ridable.iter()].length,3)
+  const own=loaded=>{ if (A.sees().loaded) { A.shoot(); clear(); wait(COOL) } A.shoot(); wait(loaded?LOAD:LOAD/2n); assert.deepEqual(state(),['crossbow',!loaded,loaded]) }
+  for (const loaded of [false,true]) {
+    A.set(start); wait(COOL); own(loaded); const [one,two]=[ride('turret',0),ride('turret',1)]
+    // Beside it as if they had walked there: set would drop what they are loading.
+    const at={x:one.x-1,z:one.z}; db.motion.identity.update({...A.body(),...at,y:0}); db.player.identity.update({...A.me(),x:cellOf(at.x),z:cellOf(at.z)}); db.explorer.identity.update({...db.explorer.identity.find(A.p.sender),x:cellOf(at.x),z:cellOf(at.z)})
+    api.mountIntent(A.p,{sequence:A.me().actionSeq+1,ridable:one.key}); assert.equal(db.riding.key.find(A.key)?.on,one.key)
+    assert.deepEqual([row(A).held,...state()],['ridable:'+one.key,'crossbow',false,false],'its own is not loaded by theirs'); assert.equal(attack(A).phase,'cancel')
+    wait(LOAD*2n); assert.deepEqual([A.sees().loaded,flying()],[false,0]); own(loaded)
+    // Moving their own things about up there is nothing to it.
+    move(another,'kit1.mainHand'); api.moveItem(A.p,{itemId:another,to:'pack:3'}); assert.deepEqual([row(A).held,...state()],['ridable:'+one.key,'crossbow',!loaded,loaded])
+    off(); assert.deepEqual([row(A).held,...state()],['item:'+bolt,'crossbow',false,false],'nor theirs by its'); wait(LOAD*2n); assert.equal(flying(),0)
+    up(two); assert.deepEqual([row(A).held,...state()],['ridable:'+two.key,'crossbow',false,false],'nor the next one\'s'); off()
+  }
+  // Up on what brings none they keep their own, loaded as it was.
+  up(ride('cart')); own(true); off(); assert.deepEqual([row(A).held,...state()],['item:'+bolt,'crossbow',false,true])
+  // A loadout's has only its name, and is not the item of that name (games without kitsOnly).
+  rules.kitsOnly=false
+  { const pick=choice=>api.actionIntent(A.p,{sequence:A.me().actionSeq+1,choice}); A.set(start); api.setDrawn(A.p,{drawn:false}); assert.equal(A.sees(),undefined); pick(1); pick(5); assert.equal(A.me().equipment,'crossbow')
+    for (const loaded of [false,true]) { api.setDrawn(A.p,{drawn:false}); assert.deepEqual([row(A).held,...state()],['name:crossbow','crossbow',false,false]); wait(COOL); own(loaded)
+      move(another,'pack:4'); move(another,'pack:3'); assert.deepEqual(state(),['crossbow',!loaded,loaded]); api.setDrawn(A.p,{drawn:true}); assert.deepEqual([row(A).held,...state()],['item:'+bolt,'crossbow',false,false]); wait(LOAD*2n); assert.equal(flying(),0) } }
+  rules.kitsOnly=true
+  // The rest of the test wants them where they lay.
+  A.set({x:-9,z:-9}); for (const i of crossbows) api.dropItem(A.p,{itemId:i}); clear(); wait(COOL)
+  notes.push('another of the same kind has to be loaded itself, whoever holds it and wherever it comes from')
+}
+
+// 5. A bow and a sling are as they were.
 {
   const hands=def=>{ const it=[...db.item.iter()].find(i=>i.def===def&&!i.owner); assert.ok(it,def); C.set({x:it.x,z:it.z}); api.pickUp(C.p,{itemId:it.id})
     api.moveItem(C.p,{itemId:it.id,to:'kit0.mainHand'}); api.setDrawn(C.p,{drawn:true}); C.set(start); clear(); clock+=5_000_000n; stamp(); return it.id }

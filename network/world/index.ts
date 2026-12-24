@@ -749,11 +749,12 @@ const riding = table({name:'riding', public:false}, {key:t.string().primaryKey()
 // attack row says that it is on its way. Never subscribed.
 const aiming = table({name:'aiming', public:false}, {key:t.string().primaryKey(), roomId:t.string(), ax:t.i32(), ay:t.i32(), az:t.i32()});
 // What a character has in hand that has to be loaded (arrow.ts loads): which
-// weapon, the part of its speed it walks at meanwhile, how long that takes, its
-// recovery after a shot, and whether it is loaded. While it is being loaded its attack row says so. It goes
-// when the weapon leaves the hand, and is unloaded when they go down. Never
-// subscribed as it is (my_loading).
-const loading = table({name:'loading', public:false}, {key:t.string().primaryKey(), roomId:t.string(), weapon:t.string(), part:t.f64(), takes:t.u64(), cools:t.u64(), loaded:t.bool()});
+// weapon, which one of them (heldBy: another crossbow is not loaded by this one),
+// the part of its speed it walks at meanwhile, how long that takes, its recovery
+// after a shot, and whether it is loaded. While it is being loaded its attack
+// row says so. It goes when the weapon leaves the hand, and is unloaded when
+// they go down. Never subscribed as it is (my_loading).
+const loading = table({name:'loading', public:false}, {key:t.string().primaryKey(), roomId:t.string(), weapon:t.string(), held:t.string(), part:t.f64(), takes:t.u64(), cools:t.u64(), loaded:t.bool()});
 // The playtest room's clock (playtestTurn), from its first player until it is
 // cleared away.
 const playtestClock = table({name:'playtest_clock', public:false}, {
@@ -800,15 +801,29 @@ function refreshStance(ctx:Context, identity:Player['identity'], roomId:string, 
 }
 
 // What a character has in hand now, if it has to be loaded (loading rows). It
-// stays loaded for as long as it stays there. loaded: it just was, or no more.
+// stays loaded for as long as that very one stays there. loaded: it just was, or no more.
 function bears(ctx:Context, key:string, loaded?:boolean) {
-  const c = characterOf(ctx, key), hand = c && handOf(ctx, c), shot = hand && shotFrom(c, hand);
-  const old = loadingOf(ctx, key), weapon = hand?.shoots;
-  // What it was loading goes with the weapon: another is not loaded by it.
-  if (old && old.weapon !== weapon && isLoading(old, ctx.db.attack.key.find(key))) dropAttack(ctx, key);
+  const old = loadingOf(ctx, key), c = characterOf(ctx, key), hand = c && handOf(ctx, c), shot = hand && shotFrom(c, hand);
+  const held = c && shot?.loads ? heldBy(ctx, c, hand!) : undefined, same = !!old && old.held === held && old.weapon === hand!.shoots;
+  // What it was loading, or had loaded, goes with it: another is not loaded by that.
+  if (old && !same) {
+    const a = ctx.db.attack.key.find(key);
+    if (isLoading(old, a)) dropAttack(ctx, key);
+    else if (old.loaded && a?.phase === 'loaded') writeAttack(ctx, {...a, phase:'cancel'});
+  }
   if (!c || !shot?.loads) { if (old) ctx.db.loading.key.delete(key); return; }
-  const value = {key, roomId:c.roomId, weapon:weapon!, part:shot.loads, takes:shot.windupMicros!, cools:shot.cooldownMicros, loaded:loaded ?? (old?.weapon === weapon && old!.loaded)};
+  const value = {key, roomId:c.roomId, weapon:hand!.shoots!, held:held!, part:shot.loads, takes:shot.windupMicros!, cools:shot.cooldownMicros, loaded:loaded ?? (same && old!.loaded)};
   if (old) ctx.db.loading.key.update(value); else ctx.db.loading.insert(value);
+}
+// Which one of its kind that is: the item itself for whoever has items, person
+// or NPC; what they ride, for the weapon that brings; and only its name for a
+// loadout's, or an NPC sent out without items, who have no other to change it for.
+function heldBy(ctx:Context, c:Actor, hand:Hand):string {
+  const on = c.mount ? mountOf(ctx, c.key) : undefined;
+  if (on?.kind.weapon) return 'ridable:' + on.row.key;
+  const has = c.identity ? holding(ctx, c.identity)
+    : ctx.db.npcBody.key.find(whoOf(c.key))?.equipment.startsWith(inHand) ? hands(defs, carried(ctx, c.key), npcStance) : undefined;
+  return has?.equipment && has.main ? 'item:' + has.main.id : 'name:' + hand.shoots;
 }
 const loadingOf = (ctx:Reading, key:string) => Number(ctx.db.loading.count()) ? ctx.db.loading.key.find(key) ?? undefined : undefined;
 const isLoading = (row:{weapon:string, loaded:boolean}, a:{phase:string, side:string, weapon:string} | null | undefined) =>
@@ -2700,7 +2715,7 @@ function shoot(ctx:Context, c:Actor, ax:number, ay:number, az:number, world:Retu
   const shot = shotFrom(c, hand), aim = aimOf(ax, ay, az);
   if (!c.health || !shot || !aim || now < c.readyAt || !c.body) return;
   const mine = shot.loads ? loadingOf(ctx, c.key) : undefined;
-  if (mine?.loaded && mine.weapon === hand.shoots) {
+  if (mine?.loaded && mine.weapon === hand.shoots && mine.held === heldBy(ctx, c, hand)) {
     bears(ctx, c.key, false);
     const row = ctx.db.attack.key.find(c.key);
     if (c.identity && row?.phase === 'loaded') writeAttack(ctx, {...row, phase:'strike'});
@@ -3342,8 +3357,10 @@ function strikeDue(ctx:Context, row:Attack) {
     const aim = ctx.db.aiming.key.find(row.key);
     if (!c?.health || !aim || hand?.shoots !== row.weapon || c.roomId !== row.roomId || now < c.readyAt ||
         reactionOf(ctx, row.key) !== 'normal' || winded(ctx, row.key)) { dropAttack(ctx, row.key); return; }
+    const loads = !!shotFrom(c, hand)?.loads;
+    if (loads && loadingOf(ctx, row.key)?.held !== heldBy(ctx, c, hand)) { dropAttack(ctx, row.key); return; }
     ctx.db.aiming.key.delete(row.key);
-    if (shotFrom(c, hand)?.loads) {
+    if (loads) {
       writeAttack(ctx, {...row, phase:'loaded', strikeAt:0n, queued:0});
       bears(ctx, c.key, true);
       return;
