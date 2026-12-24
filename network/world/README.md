@@ -2579,7 +2579,8 @@ other awareness rules. Faction hatred, grudges and raid orders do not change.
 A guard may answer a witnessed ally's call; a pursuit already in progress can
 finish its known route, but never retargets the unseen foe's current position.
 Whoever runs from a foe to somebody in arms likewise finishes the way there,
-though a corner hides that foe, while it is still about.
+though a corner hides that foe, while it is still about and whoever they run to
+is still there: once that one has moved off or can't look after them, they stop.
 
 **Trees.** `wood.trees` are the flat objects anybody may fell with a weapon.
 What is left is `wood.stump`, a cube: it stops a walk and is jumped onto. It
