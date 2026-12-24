@@ -2272,7 +2272,14 @@ when they finish, die, are called off, find no way or get nowhere for three
 seconds, or somebody else has done it meanwhile, and the others may have it.
 A row saved without a place reads as one who has spoken for none. Only the
 stores are ever shared, by who has twice found no place left there.
-`towns-jobs.test.cjs` checks it.
+A worker choosing its next block, tree, deposit or crop may take one from
+another worker still on a known route, provided it has a reachable work
+position and its own route is meaningfully shorter in travel time (including
+height). The former owner's claim and path are released in the same turn;
+its load, posting and any paid work stay its own. Ties, active strokes,
+provisional gate routes and paid crafting are not transferred. A handoff
+doesn't add to the work's crew limit.
+`towns-jobs.test.cjs` and `towns-handoff.test.cjs` check it.
 
 **Blocks break.** A melee blow that reaches a block of a town takes one from
 its hits, whoever swings; at none it is gone, from collision, from everybody's
