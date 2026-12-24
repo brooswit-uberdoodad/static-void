@@ -52,6 +52,7 @@ const ARRIVALS = 8;  // kept at once at one place, each with more of a skill's t
 const DROP = 8;      // cubes a character will drop
 const LEAP = 1.2;    // what a jump's 1.225 clears with something to spare
 const AT_EDGE = 0.5 - RADIUS; // how far from the middle of a cell a body meets the next one
+const MEETS = AT_EDGE - 1 / 4096; // and the last place short of that it can be at (walk.ts GRID)
 const COST = {walk: 1, jump: 5, climb: 4, drop: 6};
 type OnFoot = keyof typeof COST;
 
@@ -83,8 +84,11 @@ function visitFrom(g: Ground, n: Node, hands: boolean, visit: (x: number, z: num
   const slid = !!slopes && sheer(slopes, g.columns, n.x, n.z);
   const slips = (x: number, z: number) => sheer(slopes!, g.columns, x, z) &&
     (slopes!(x, z)!.y !== slopes!(n.x, n.z)?.y || !!downhill(slopes!, g.columns, g.solid, x, z));
-  // Land left as it is, is seldom as high as the base of a column in it: it is as walk.ts has it where a body comes to the edge.
-  const land = (dx: number, dz: number, base: number) => g.columns.ground?.(n.x + dx * AT_EDGE, n.z + dz * AT_EDGE) ?? base;
+  // Land left as it is, is seldom as high as the base of a column in it, nor as high all along: walk.ts has it as it is
+  // under the middle of whoever goes there. So how high it is so far toward the next cell: as a body comes to the edge
+  // between the two, and as its middle is over that.
+  const land = (dx: number, dz: number, off: number, base: number) => g.columns.ground?.(n.x + dx * off, n.z + dz * off) ?? base;
+  const meets = (dx: number, dz: number, base: number) => Math.max(land(dx, dz, MEETS, base), land(dx, dz, AT_EDGE, base));
   const ramped = !!on && on.at >= 0 && !!here!.spans[on.at].ramp;
   way.forEach(([dx, dz], s) => {
     const x = n.x + dx, z = n.z + dz;
@@ -95,15 +99,29 @@ function visitFrom(g: Ground, n: Node, hands: boolean, visit: (x: number, z: num
     const ex = n.x + dx / 2, ez = n.z + dz / 2;
     if (!there) {
       // Off steps too, over the edge they are as low as the ground at.
-      const low = here && !ramped ? land(dx, dz, here.base) : here?.base ?? 0;
-      const off = here ? topIn(here.spans, here.base, on!.at, ex, ez) - low : 0;
-      if (off <= STEP_UP && off >= -STEP_DOWN) { flat[s] = !here || Math.abs(n.y - low) <= STEP_UP; visit(x, z, 0, 'walk'); }
-      // Out of a hole in it, as one still to be filled under a building: over the edge, with room to rise.
-      else if (here && !g.level && !ramped && off < 0 && off >= -LEAP && clear(here.spans, n.y, BODY - off, n.x, n.z)) visit(x, z, 0, 'jump');
+      const top = here ? topIn(here.spans, here.base, on!.at, n.x + dx * AT_EDGE, n.z + dz * AT_EDGE) : 0;
+      const edge = here ? meets(dx, dz, here.base) : 0, over = here ? land(dx, dz, 0.5, here.base) : 0;
+      if (top - edge <= STEP_UP && edge - top <= STEP_DOWN) {
+        // Not where that goes on up by more than a step before they are off the column.
+        if (over - edge > STEP_UP) return;
+        flat[s] = !here || Math.abs(n.y - edge) <= STEP_UP;
+        visit(x, z, 0, 'walk');
+      } else if (here && !ramped && !g.level && edge > top) {
+        // Out of a hole in it, as one still to be filled under a building: over the edge, with room to rise. The top of the
+        // jump has to be over all of the land up to the middle of the next cell, or they come down with it over their feet.
+        // Where it goes on up past the edge they meet it on their way down: under that top by some more, then.
+        const past = Math.max(land(dx, dz, 0.75, here.base), land(dx, dz, 1, here.base)), up = Math.max(edge, over, past) - top;
+        if (up <= (past > over ? LEAP - 0.1 : LEAP) && clear(here.spans, n.y, BODY + up, n.x, n.z)) visit(x, z, 0, 'jump');
+      }
       return;
     }
-    const from = here ? topIn(here.spans, here.base, on!.at, ex, ez) : there.base;
+    // Onto one from the land beside it goes by that land too, where the body comes to the column and where the middle does.
+    const from = here ? topIn(here.spans, here.base, on!.at, ex, ez) : land(dx, dz, 0.5, there.base);
     let step = footing(there, from, ex, ez);
+    if (!here && step.at !== -2) {
+      const edge = meets(dx, dz, there.base);
+      if (step.top - edge > STEP_UP || edge - step.top > STEP_DOWN) return;
+    }
     for (let i = 1; i <= 4 && step.at !== -2; i++) step = footing(there, step.top, ex + dx * i / 8, ez + dz * i / 8);
     if (step.at !== -2) {
       if (barred(there.spans, step.top)) return;
@@ -138,6 +156,11 @@ function visitFrom(g: Ground, n: Node, hands: boolean, visit: (x: number, z: num
     if (under !== undefined && under >= n.y - DROP && !there.spans.some(t => t.ramp ? t.hi >= under && t.lo <= under : t.beam !== undefined && t.hi > under && t.lo < n.y))
       visit(x, z, under, 'drop');
   });
+  // Past the corner of a column, from land to land: a step on or off it at the most, as high as the land is there.
+  const passes = (x: number, z: number, dx: number, dz: number) => {
+    const col = g.columns(x, z);
+    return !col || [MEETS, 0.5, 1 - AT_EDGE].every(off => footing(col, land(dx, dz, off, col.base), n.x + dx / 2, n.z + dz / 2).at !== -2);
+  };
   // Corners, where both ways round are level too: open ground beside one has to
   // be as high as either end, or who comes past it walks down there on the way.
   for (const a of [0, 1]) for (const b of [2, 3]) if (flat[a] && flat[b]) {
@@ -145,7 +168,8 @@ function visitFrom(g: Ground, n: Node, hands: boolean, visit: (x: number, z: num
     const there = g.columns(x, z);
     if (slopes && (slid || sheer(slopes, g.columns, x, z))) continue;
     if (y !== undefined && !(there && barred(there.spans, y)) && !!there === !!here && (!here || Math.abs(y - n.y) < 0.01) &&
-        (!there || Math.abs(y - there.base) <= STEP_UP || (g.columns(x, n.z) && g.columns(n.x, z)))) visit(x, z, y, 'walk');
+        (!there || Math.abs(y - there.base) <= STEP_UP || (g.columns(x, n.z) && g.columns(n.x, z))) &&
+        (here || passes(x, n.z, way[a][0], way[b][1]) && passes(n.x, z, way[a][0], way[b][1]))) visit(x, z, y, 'walk');
   }
 }
 
