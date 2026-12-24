@@ -29,8 +29,8 @@ const ground = (shut = () => false, posts = []) => {
   return {open, free: clear, buildable: () => true}
 }
 /** One site, held to everything that must be so of any. */
-function pick(posts, wants, {seed = 7, shut, land = ground(shut, posts), press, r = rules, faction = 'ember'} = {}) {
-  const s = nextOutpost(r, seed, faction, posts, wants, land, press)
+function pick(posts, wants, {seed = 7, shut, land = ground(shut, posts), press, room = false, r = rules, faction = 'ember'} = {}) {
+  const s = nextOutpost(r, seed, faction, posts, wants, land, press,room)
   if (!s) return s
   const half = r.plot / 2, own = posts.filter(p => p.faction === faction && p.stands)
   assert(allowed(r, faction, posts, s))
@@ -49,7 +49,7 @@ function pick(posts, wants, {seed = 7, shut, land = ground(shut, posts), press, 
   })
   assert(s.way.length <= r.walk)
   if (s.why === 'trips') assert(Object.values(s.saves).some(n => n >= r.saves))
-  else assert(s.gains >= r.gains)
+  else if (s.why === 'foothold') assert(s.gains >= r.gains); else assert(room && s.why === 'room' && s.gains === 0)
   return s
 }
 const none = (...a) => assert.equal(pick(...a), undefined)
@@ -78,6 +78,10 @@ assert.match(noOutposts(undefined), /plot/)
 
 // ---- Shorter walks ----
 const ember = hall('ember', 0, 0), tide = hall('tide', 0, 330), mine = at(140, 0)
+const growth = pick([ember,tide],[],{room:true});assert(growth && growth.why==='room','an explicit unmet building can claim independent room without resource demand')
+assert.equal(pick([ember,tide],[want('gold',[mine])],{room:true}).why,'trips','resource sites remain preferred even during a room shortage');
+assert.equal(pick([ember,tide],[],{room:true,press:[tide]}).why,'foothold','tactical sites remain preferred too');
+none([ember,outpost('ember',0,100,{stands:false})],[],{room:true});
 const first = pick([ember, tide], [want('gold', [mine])])
 assert.equal(first.why, 'trips'); assert.equal(first.gains, 0)
 assert(off(first, mine) < 45, 'by the mine'); assert(first.saves.gold > 200 && first.saves.gold < 2 * 140)

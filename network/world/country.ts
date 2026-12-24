@@ -114,6 +114,16 @@ export const structureAt = (o: OutpostRow & {name?: string}): string | undefined
 };
 /** Whether it is a building, with whatever it is for: not a piece of a road, nor of the wall. */
 export const isPlot = (o: {name?: string}): boolean => o.name !== undefined && !isStreet(o.name) && o.name !== RING;
+/** Consume each mandatory building once. A fallback lot at an outpost fulfils
+ * the same requirement as one at the hall; roads, walls and untyped outposts
+ * do not consume a job or a planned building. */
+export function leftOfOrder(order: readonly string[], rows: readonly {name?: string, post?: number}[], allRoots: boolean): string[] {
+  const left = [...order];
+  for (const row of rows) if (isPlot(row) && (allRoots || row.post === HALL)) {
+    const i = left.indexOf(row.name!); if (i >= 0) left.splice(i,1);
+  }
+  return left;
+}
 /** The height an outpost's floor would have here with its door on that side, or undefined on ground that isn't fit:
  * nowhere over the floor, never further under it than its footing goes, and level with it inside and outside the door. */
 export function bedAt(height: (x: number, z: number) => number, x: number, z: number, half: Cell, front: number, deep: number,
@@ -538,8 +548,8 @@ export interface Chosen {row: OutpostRow; raised: Raised; site: Site}
 export const chooseOutpost = (...of: Parameters<typeof seekingOutpost>): Chosen | undefined => finish(seekingOutpost(...of));
 /** The same a little at a time. */
 export function* seekingOutpost(roomId: string, seed: number, here: TownHere, posts: readonly Post[], wants: readonly Want[], land: Land,
-    press: readonly Cell[]): Seeking<Chosen | undefined> {
-  const out = towns!.outposts!, site = yield* atMost(seekOutpost(out, seed, here.name, posts, wants, land, press), ALL);
+    press: readonly Cell[], forRoom = false): Seeking<Chosen | undefined> {
+  const out = towns!.outposts!, site = yield* atMost(seekOutpost(out, seed, here.name, posts, wants, land, press, forRoom), ALL);
   if (!site) return undefined;
   const height = (x: number, z: number) => groundAt(roomId, seed, x, z), half = plotOf(0), {x, z, front} = site, structure = structureOf(out.building);
   const bed = towns!.grades && bedOn(height, x, z, half, front, structure, c => roadHeight(plannedOf(here),height,c.x,c.z));

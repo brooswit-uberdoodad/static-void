@@ -44,6 +44,16 @@ bad(t => { t.outposts.jobs['ember-worker'] = 0 }, /jobs of ember-worker must be 
 bad(t => { t.outposts.jobs['ember-fighter'] = 1 }, /who is no worker, guard, militia, fence or custodian/)
 bad(t => { t.outposts.jobs['ember-folk'] = 1 }, /who is no worker, guard, militia, fence or custodian/)
 
+// Mandatory town plan is a multiset, and each building at any approved root
+// fulfils the same requirement, not a second copy at the hall.
+{
+  const {leftOfOrder,HALL}=load('country'), order=['hall','farm','farm','stable'];
+  const rows=[{name:'hall',post:HALL},{name:'farm',post:HALL},{name:'farm',post:0},{name:'stable',post:0},{name:'path',post:0},{post:0}];
+  assert.deepEqual(leftOfOrder(order,rows,false),['farm','stable']);
+  assert.deepEqual(leftOfOrder(order,rows,true),[]);
+  assert.deepEqual(leftOfOrder(order,rows.slice(0,3),true),['stable']);
+}
+
 // ---- The numbers of its works, and its way as it is kept ----
 for (let n = 0; n < 8; n++) { assert.equal(outpostAt(hallAt(n)), n); assert.equal(outpostAt(roadAt(n)), n) }
 assert.equal(outpostAt(999), undefined)
