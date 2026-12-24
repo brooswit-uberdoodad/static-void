@@ -105,13 +105,16 @@ export class Fabric {
    * Do not infer foundations from material or plot.base: a cellar's stone
    * walls belong to its ordinary construction layers. */
   needsLayer(): (i:number) => boolean {
-    const next = this.lowFirst.find(i => !this.state[i]);
+    // Surface records cost resources but have no physical layer. They neither
+    // delay the next physical layer nor wait for any physical layer themselves.
+    const physical = (i:number) => !this.paint(this.blocks[i].id);
+    const next = this.lowFirst.find(i => !this.state[i] && physical(i));
     const y = next === undefined ? Infinity : this.blocks[next].y;
-    return i => !this.state[i] && this.blocks[i].y > y;
+    return i => !this.state[i] && physical(i) && this.blocks[i].y > y;
   }
   /** Still-standing blocks in descending physical layer, distance breaking ties. */
   targets(reach: (i:number) => boolean, distance: (i:number) => number): number[] {
-    return this.highFirst.filter(i => this.state[i] && reach(i))
+    return this.highFirst.filter(i => this.state[i] && !this.paint(this.blocks[i].id) && reach(i))
       .sort((i,j) => this.blocks[j].y - this.blocks[i].y || distance(i)-distance(j) || i-j);
   }
   /** The first blocks still to place or mend, in order, up to a count. */
