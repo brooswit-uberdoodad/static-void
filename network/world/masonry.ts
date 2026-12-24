@@ -37,7 +37,7 @@ export class Fabric {
   private readonly lowFirst: number[];
   private readonly highFirst: number[];
   private readonly ledges: boolean; // whether any block of it has something that sticks out
-  constructor(readonly blocks: Cube[], readonly full: Uint8Array, spanOf: (c: Cube) => Span) {
+  constructor(readonly blocks: Cube[], readonly full: Uint8Array, spanOf: (c: Cube) => Span, readonly paint: (id: number) => number = () => 0) {
     this.state = new Uint8Array(blocks.length);
     this.spans = blocks.map(spanOf);
     this.ledges = this.spans.some(s => s.lip);
@@ -68,7 +68,7 @@ export class Fabric {
   spansAt(x: number, z: number): Span[] {
     const k = cell(x, z);
     let s = this.standing.get(k);
-    if (!s) this.standing.set(k, s = (this.columns.get(k) ?? []).filter(i => this.state[i]).map(i => this.spans[i]));
+    if (!s) this.standing.set(k, s = (this.columns.get(k) ?? []).filter(i => this.state[i] && !this.paint(this.blocks[i].id)).map(i => this.spans[i]));
     return s;
   }
   /** The blocks of its blueprint over a cell, there or not. */
@@ -76,7 +76,7 @@ export class Fabric {
   /** The block that fills a point, if one is there: with a ledge out of it, a cell off too. */
   blockAt(x: number, y: number, z: number): number | undefined {
     const k = cellOf(x), j = cellOf(z);
-    const at = (k: number, j: number) => this.columns.get(cell(k, j))?.find(i => this.state[i] && fills(this.spans[i], k, j, x, y, z));
+    const at = (k: number, j: number) => this.columns.get(cell(k, j))?.find(i => this.state[i] && !this.paint(this.blocks[i].id) && fills(this.spans[i], k, j, x, y, z));
     const here = at(k, j);
     if (here !== undefined || !this.ledges) return here;
     for (let i = cellOf(x - LIP); i <= cellOf(x + LIP); i++) for (let l = cellOf(z - LIP); l <= cellOf(z + LIP); l++) {
@@ -88,6 +88,7 @@ export class Fabric {
   /** Whether a body standing with its feet at y would be inside block i, or in what sticks out of it. */
   meets(i: number, x: number, z: number, y: number, radius: number, height: number): boolean {
     const s = this.spans[i], b = this.blocks[i], out = s.lip;
+    if (this.paint(b.id)) return false;
     if (Math.abs(x - b.x) < 0.5 + radius && Math.abs(z - b.z) < 0.5 + radius && s.lo < y + height && s.hi > y + 1e-6) return true;
     if (!out || out.lo >= y + height || out.hi <= y + 1e-6) return false;
     const {faces} = out;
@@ -104,13 +105,16 @@ export class Fabric {
    * Do not infer foundations from material or plot.base: a cellar's stone
    * walls belong to its ordinary construction layers. */
   needsLayer(): (i:number) => boolean {
-    const next = this.lowFirst.find(i => !this.state[i]);
+    // Surface records cost resources but have no physical layer. They neither
+    // delay the next physical layer nor wait for any physical layer themselves.
+    const physical = (i:number) => !this.paint(this.blocks[i].id);
+    const next = this.lowFirst.find(i => !this.state[i] && physical(i));
     const y = next === undefined ? Infinity : this.blocks[next].y;
-    return i => !this.state[i] && this.blocks[i].y > y;
+    return i => !this.state[i] && physical(i) && this.blocks[i].y > y;
   }
   /** Still-standing blocks in descending physical layer, distance breaking ties. */
   targets(reach: (i:number) => boolean, distance: (i:number) => number): number[] {
-    return this.highFirst.filter(i => this.state[i] && reach(i))
+    return this.highFirst.filter(i => this.state[i] && !this.paint(this.blocks[i].id) && reach(i))
       .sort((i,j) => this.blocks[j].y - this.blocks[i].y || distance(i)-distance(j) || i-j);
   }
   /** The first blocks still to place or mend, in order, up to a count. */
