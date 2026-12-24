@@ -45,6 +45,7 @@
 // second's worth of walking at once, so a town far from everybody goes on at
 // the same pace for a tenth of the work.
 import {type Body, type Character, type Feud, type Intent, type Side, type Task, relation, spot} from './character';
+import {aimed, gets, shut, type Thing} from './aim';
 import {EYE as AIMS, type Target, type Vec} from './arrow';
 import {reachCells} from './items';
 import {answer, circuit, onward, type Call, type Holder} from './guards';
@@ -123,6 +124,9 @@ export interface Hooks {
   putUp(ctx: Context, key: string, roomId: string, kind: string, at: Node, own: {faction: string, home: string, keeper: string}, up?: boolean): void;
   /** A ridable that is nobody's, pushed off a place it is in the way on, as far as there is room for it to go. Whether it moved. */
   shove(ctx: Context, key: string, from: {x: number, z: number}, scene: Scene): boolean;
+  /** What somebody who is none of a town's people gathers into, if they have anything to: how much more of a thing
+   * there is room for, and that much of it put in. */
+  pocket(ctx: Context, c: Actor): Hands | undefined;
   /** Another item in hand than they were sent out with, which they keep. */
   rearm(ctx: Context, key: string, roomId: string, item: string): void;
   prizes(ctx: Context, c: Actor, round: {x: number, z: number, within: number}[], scene: Scene, theirs: Set<bigint>): {it: {id: bigint, x: number, z: number}, to: string}[];
@@ -147,6 +151,8 @@ export interface Hooks {
    * Whatever takes health off a block says so here, once for each loss. */
   harmed(ctx: Context, town: Town, who: string, lost: Lost[]): void;
 }
+/** Where what is gathered goes. gain takes no more than there is room for. */
+export interface Hands {room(what: Resource): number; gain(what: Resource, n: number): void}
 /** Health a block really lost: a work, a block of it, and its health before and after. */
 export interface Lost {work: string; block: number; was: number; now: number}
 
@@ -165,6 +171,7 @@ const HOLDS_ALL = 0xffffffff;    // of one resource, both purses together: what 
 const SECOND = 1_000_000n;
 const TURN = 100_000n;           // between looks at someone near a player
 const WORKING = 800_000n;       // between two strokes of work
+const TREE = 1.6, MINE = 2.6;   // how near to stand for one, a deposit as for a tree; a mine is three across
 const NEAR = 72;                 // cells from a player that count as near
 const SIGHT = 14;                // cells a soldier notices a foe at
 const FRESH = 60n;               // seconds a block's last blow or mending keeps a guard by it
@@ -636,15 +643,25 @@ export function townsfolk(h: Hooks) {
   }
   /** What there is at one of the deposits round a town. */
   const leftAt = (ctx: Context, town: Town, d: TownHere['deposits'][number]) => heldAt(ctx, depositKey(town.key, d.x, d.z), towns!.deposits![d.kind]);
-  /** Take up to a stroke's worth from there into somebody's hands, who holds nothing else of the kind that goes there. */
-  function harvest(ctx: Context, f: Folk, room: number, key: string, of: {each: number, again?: number}, resource: Resource): boolean {
-    const held = ctx.db.burden.key.find(f.key), has = heldAt(ctx, key, of), taken = Math.min(room, towns!.bite, has);
-    if (taken <= 0 || (held && held.resource !== resource)) return false;
-    const left = has - taken, row = {key, roomId: f.roomId, left, at: left || !of.again ? 0n : ctx.timestamp.microsSinceUnixEpoch + micros(of.again)};
+  /** Take up to a stroke's worth from there into somebody's hands. */
+  function harvest(ctx: Context, roomId: string, hands: Hands, key: string, of: {each: number, again?: number}, resource: Resource): boolean {
+    const has = heldAt(ctx, key, of), taken = Math.min(hands.room(resource), towns!.bite, has);
+    if (taken <= 0) return false;
+    const left = has - taken, row = {key, roomId, left, at: left || !of.again ? 0n : ctx.timestamp.microsSinceUnixEpoch + micros(of.again)};
     if (ctx.db.growth.key.find(key)) ctx.db.growth.key.update(row); else ctx.db.growth.insert(row);
-    if (held) ctx.db.burden.key.update({...held, amount: held.amount + taken});
-    else ctx.db.burden.insert({key: f.key, roomId: f.roomId, resource, amount: taken});
+    hands.gain(resource, taken);
     return true;
+  }
+  /** What one of a town's people has hands for: a load in all, and of what comes from fields and deposits one kind at a time. */
+  function handsOf(ctx: Context, f: Folk): Hands {
+    const room = towns!.load - total(loadOf(ctx, f)), held = ctx.db.burden.key.find(f.key), own = (what: Resource) => what === 'gold' || what === 'wood';
+    return {
+      room: what => own(what) || !held || held.resource === what ? room : 0,
+      gain(what, n) {
+        if (own(what)) { const now = ctx.db.folk.key.find(f.key)!; ctx.db.folk.key.update({...now, [what]: now[what as 'gold' | 'wood'] + n}); }
+        else if (held) ctx.db.burden.key.update({...held, amount: held.amount + n});
+        else ctx.db.burden.insert({key: f.key, roomId: f.roomId, resource: what, amount: n});
+      }};
   }
 
   /** Somebody's blows land on some blocks, all at once. Those that take their last of it are
@@ -705,7 +722,10 @@ export function townsfolk(h: Hooks) {
         return town?.name;
       }
       if (!by.sparing && scene.tree(cellOf(x), cellOf(z)) && scene.world.solid(x, y, z)) {
-        chop(ctx, roomId, cellOf(x), cellOf(z), towns!.bite);
+        // What comes off is theirs, as far as they have room for it: the rest stays on the tree.
+        const who = h.characterOf(ctx, by.key), hands = who && h.pocket(ctx, who);
+        const cut = chop(ctx, roomId, cellOf(x), cellOf(z), hands ? Math.min(towns!.bite, hands.room('wood')) : towns!.bite);
+        if (cut) hands?.gain('wood', cut);
         return;
       }
       if (scene.world.solid(x, y, z)) break;
@@ -748,19 +768,82 @@ export function townsfolk(h: Hooks) {
     const r = key.startsWith('ridable:') ? ctx.db.ridable.key.find(key.slice('ridable:'.length)) : undefined;
     return !!r?.health && !r.rider && !r.keeper && !r.home;
   };
+  /** Whose mine or deposits somebody gathers at: their own town's, or for whoever is of none, any there is. */
+  const digs = (ctx: Context, roomId: string, own?: Town) =>
+    (towns!.outposts ? townsIn(ctx, roomId, h.seedOf(ctx, roomId)) : townsOf(h.seedOf(ctx, roomId))).filter(t => !own || t.name === own.name);
+  const reaches = (b: {x: number, z: number}, x: number, z: number, reach: number) => Math.max(Math.abs(x - b.x), Math.abs(z - b.z)) <= reach;
+  /** What a stroke at a tree, a mine or a deposit takes, and where: the same for everybody, one of a town's
+   * people or not. Each has only so much, so whoever strokes last finds what the others left. */
+  function gathers(ctx: Context, c: Actor, b: Body, task: Task, scene: Scene, hands: Hands, own?: Town): {x: number, z: number} | undefined {
+    if (task.on === 'tree') {
+      const {x, z} = task, room = hands.room('wood');
+      const cut = room > 0 && reaches(b, x, z, TREE) && scene.tree(x, z) ? chop(ctx, c.roomId, x, z, Math.min(room, towns!.bite)) : 0;
+      if (cut) hands.gain('wood', cut);
+      return cut ? {x, z} : undefined;
+    }
+    if (task.on === 'mine') for (const {name, site: {mine: {x, z}}} of digs(ctx, c.roomId, own)) {
+      const town = reaches(b, x, z, MINE) ? ctx.db.town.key.find(c.roomId + '/' + name) : undefined;
+      const dug = town ? Math.max(0, Math.min(hands.room('gold'), towns!.bite, town.ore)) : 0;
+      if (!dug) continue;
+      ctx.db.town.key.update({...town!, ore: town!.ore - dug});
+      hands.gain('gold', dug);
+      return {x, z};
+    }
+    if (task.on === 'deposit') for (const {name, deposits} of digs(ctx, c.roomId, own)) {
+      const d = deposits.find(d => d.x === task.x && d.z === task.z), of = d && towns!.deposits![d.kind];
+      if (d && of && reaches(b, d.x, d.z, TREE) && harvest(ctx, c.roomId, hands, depositKey(c.roomId + '/' + name, d.x, d.z), of, of.resource)) return {x: d.x, z: d.z};
+    }
+    return undefined;
+  }
+  /** What there is to gather round somebody who is none of a town's people, and how they stand to it (aim.ts). */
+  function nodes(ctx: Context, c: Actor, b: Body, scene: Scene) {
+    const found: {task: Task, thing: Thing}[] = [], groundOf = (x: number, z: number) => scene.columns(x, z)?.base ?? scene.world.floor(x, z);
+    const add = (task: Task, x: number, z: number, reach: number) => { if (reaches(b, x, z, reach)) found.push({task, thing: {x, z, reach, ground: groundOf(x, z)}}); };
+    for (let x = Math.ceil(b.x - TREE); x <= b.x + TREE; x++) for (let z = Math.ceil(b.z - TREE); z <= b.z + TREE; z++)
+      if (scene.tree(x, z)) add({on: 'tree', x, z}, x, z, TREE);
+    for (const {site: {mine}, deposits} of digs(ctx, c.roomId)) {
+      add({on: 'mine'}, mine.x, mine.z, MINE);
+      for (const {x, z} of deposits) add({on: 'deposit', x, z}, x, z, TREE);
+    }
+    const closed = (k: number, j: number, h: number) => { const col = scene.columns(k, j); return shut(col, col ? col.base : scene.world.floor(k, j), scene.wall(k, j), h); };
+    // Among blocks a body's y is as high as they count it, and on open ground over that.
+    return {found, closed, at: {x: b.x, z: b.z, feet: scene.columns(cellOf(b.x), cellOf(b.z)) ? b.y : scene.world.feet(b)}};
+  }
+  /** What a stroke of theirs that way is for. */
+  function near(ctx: Context, c: Actor, facing: {x: number, z: number}, scene: Scene): Task | undefined {
+    if (!towns || !c.body) return undefined;
+    const {found, closed, at} = nodes(ctx, c, c.body, scene);
+    return found[aimed(found.map(f => f.thing), at, facing.x, facing.z, closed)]?.task;
+  }
+  /** Whether they can get at it from where they are. */
+  function gettable(ctx: Context, c: Actor, b: Body, task: Task, scene: Scene): boolean {
+    const {found, closed, at} = nodes(ctx, c, b, scene);
+    return found.some(({task: t, thing}) => t.on === task.on && (!('x' in t) || 'x' in task && t.x === task.x && t.z === task.z) && gets(at, thing, closed));
+  }
+
   /** A stroke of work (character.ts Task) by one of a town's people, if they
-   * can: in reach, rested, and, for a block, with its price in stock. */
+   * can: in reach, rested, and, for a block, with its price in stock. Whoever
+   * is none of them can only gather, into what they carry (Hooks.pocket). */
   function work(ctx: Context, c: Actor, task: Task, scene: Scene): boolean {
     const now = ctx.timestamp.microsSinceUnixEpoch, b = c.body;
-    const f = c.kind === 'npc' ? ctx.db.folk.key.find(c.key.slice(4)) : undefined, town = f && ctx.db.town.key.find(f.town);
-    if (!towns || !b || !f || !town || !c.health || now < c.readyAt || now < c.downUntil) return false;
+    const f = c.kind === 'npc' ? ctx.db.folk.key.find(c.key.slice(4)) : undefined, town = (f && ctx.db.town.key.find(f.town)) ?? undefined;
+    if (!towns || !b || !c.health || now < c.readyAt || now < c.downUntil) return false;
     const face = (x: number, z: number) => {
       const d = Math.hypot(x - b.x, z - b.z) || 1, facing = {x: (x - b.x) / d, z: (z - b.z) / d};
       h.show(ctx, c, facing);
       h.delay(ctx, c, now + WORKING);
       return {fx: facing.x, fz: facing.z};
     };
-    const beside = (x: number, z: number, reach: number) => Math.max(Math.abs(x - b.x), Math.abs(z - b.z)) <= reach;
+    if (task.on === 'tree' || task.on === 'mine' || task.on === 'deposit') {
+      // Whoever comes by it on foot may be up on something, behind something or in the middle of something else.
+      const hands = f && town ? handsOf(ctx, f) : h.idle(ctx, c.key) && gettable(ctx, c, b, task, scene) ? h.pocket(ctx, c) : undefined;
+      const at = hands && gathers(ctx, c, b, task, scene, hands, town);
+      if (!at) return false;
+      const faced = face(at.x, at.z);
+      if (f) ctx.db.folk.key.update({...ctx.db.folk.key.find(f.key)!, ...faced});
+      return true;
+    }
+    if (!f || !town) return false;
     if (task.on === 'block') {
       const row = ctx.db.townWork.key.find(task.work), fabric = row && fabricOf(ctx, task.work), i = task.block;
       if (!row || !fabric || row.town !== town.key || !(i in fabric.blocks)) return false;
@@ -797,33 +880,14 @@ export function townsfolk(h: Hooks) {
       if (to) ctx.db.folk.key.update({...f, ...face(to.x, to.z)});
       return !!to;
     }
-    const load = loadOf(ctx, f), room = towns.load - total(load);
-    if (task.on === 'tree') {
-      const {x, z} = task, cut = room > 0 && beside(x, z, 1.6) && scene.tree(x, z) ? chop(ctx, c.roomId, x, z, Math.min(room, towns.bite)) : 0;
-      if (cut) ctx.db.folk.key.update({...f, wood: f.wood + cut, ...face(x, z)});
-      return cut > 0;
-    }
-    const here = (towns.outposts ? townsIn(ctx, c.roomId, h.seedOf(ctx, c.roomId)) : townsOf(h.seedOf(ctx, c.roomId))).find(t => t.name === town.name);
+    const load = loadOf(ctx, f), [here] = digs(ctx, c.roomId, town);
     if (!here) return false;
-    if (task.on === 'mine') {
-      const {x, z} = here.site.mine, dug = room > 0 && beside(x, z, 2.6) ? Math.min(room, towns.bite, town.ore) : 0;
-      if (!dug) return false;
-      ctx.db.town.key.update({...town, ore: town.ore - dug});
-      ctx.db.folk.key.update({...f, gold: f.gold + dug, ...face(x, z)});
-      return true;
-    }
-    if (task.on === 'deposit') {
-      const d = here.deposits.find(d => d.x === task.x && d.z === task.z), of = d && towns.deposits![d.kind];
-      if (!d || !of || !beside(d.x, d.z, 1.6) || !harvest(ctx, f, room, depositKey(town.key, d.x, d.z), of, of.resource)) return false;
-      ctx.db.folk.key.update({...f, ...face(d.x, d.z)});
-      return true;
-    }
-    const by = (at: Node, reach: number) => beside(at.x, at.z, reach) && Math.abs(at.y - b.y) <= BODY;
+    const by = (at: Node, reach: number) => reaches(b, at.x, at.z, reach) && Math.abs(at.y - b.y) <= BODY;
     if (task.on === 'crop') {
       const row = ctx.db.townWork.key.find(task.work), grows = row && inUse(row) ? towns.buildings[row.name]?.grows : undefined;
       if (!row || !grows || row.town !== town.key) return false;
       const at = roomOf(ctx, town, here, row.index, grows.room ?? '');
-      if (!by(at, 2.6) || !harvest(ctx, f, room, row.key, grows, 'food')) return false;
+      if (!by(at, 2.6) || !harvest(ctx, c.roomId, handsOf(ctx, f), row.key, grows, 'food')) return false;
       ctx.db.folk.key.update({...f, ...face(at.x, at.z)});
       return true;
     }
@@ -3730,5 +3794,5 @@ export function townsfolk(h: Hooks) {
     if (r === 'none') giveUp(m, w.key); else if (r === 'later') m.save();
   }
 
-  return {deal, surplus, fitting, turn, clear, work, fell, struck, smash, breach, standings, stores, wholeOf, arrival, byGates};
+  return {deal, surplus, fitting, turn, clear, work, near, fell, struck, smash, breach, standings, stores, wholeOf, arrival, byGates};
 }

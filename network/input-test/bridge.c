@@ -35,6 +35,13 @@ void StaticVoidSession_Bash(const char *name, unsigned int seq, int ax, int az) 
     bashes++; bash_seq = seq; bx = ax; bz = az;
 }
 void StaticVoidSession_SetBlocking(const char *name, int on, int ax, int az) { blocks++; blocking = on; gx = ax; gz = az; }
+static int gathers, hx, hz;
+static unsigned int gather_seq;
+void StaticVoidSession_Gather(const char *name, unsigned int seq, int ax, int az) { gathers++; gather_seq = seq; hx = ax; hz = az; }
+int gather_count(void) { return gathers; }
+unsigned int gather_sequence(void) { return gather_seq; }
+int gather_x(void) { return hx; }
+int gather_z(void) { return hz; }
 int bash_count(void) { return bashes; }
 unsigned int bash_sequence(void) { return bash_seq; }
 int bash_x(void) { return bx; }

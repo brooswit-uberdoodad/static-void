@@ -145,6 +145,10 @@ mergeInto(LibraryManager.library, {
     var adapter = globalThis.StaticVoidSpacetimeBridge;
     if (adapter && typeof adapter.dismountIntent === 'function') adapter.dismountIntent(UTF8ToString(gameObjectPtr), sequence >>> 0);
   },
+  StaticVoidSession_Gather: function (gameObjectPtr, sequence, ax, az) {
+    var adapter = globalThis.StaticVoidSpacetimeBridge;
+    if (adapter && typeof adapter.gatherIntent === 'function') adapter.gatherIntent(UTF8ToString(gameObjectPtr), sequence >>> 0, ax | 0, az | 0);
+  },
   StaticVoidSession_Bash: function (gameObjectPtr, sequence, ax, az) {
     var adapter = globalThis.StaticVoidSpacetimeBridge;
     if (adapter && typeof adapter.bashIntent === 'function') adapter.bashIntent(UTF8ToString(gameObjectPtr), sequence >>> 0, ax | 0, az | 0);

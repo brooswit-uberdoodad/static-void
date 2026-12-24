@@ -76,6 +76,10 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-raid-many.test.cjs
 # What a town keeps by and may sell, building by building, deals with it, and an older world that gets fiber and cloth.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/goods.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-ledger.test.cjs
+# Gathering by hand: what a stroke is for, by the rule alone and in a room where what a client works out is what loses a unit; then trade prices.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/aim.test.cjs "$out/aim-cases.txt"
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/gather.test.cjs "$out/gather-cases.txt"
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/market.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/arrow.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/shooting.test.cjs
 # Loading: a press loads, it stays loaded, the next one shoots; slower and no sprint meanwhile, what stops it, bows as they were.
@@ -148,6 +152,10 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/WalkParity.exe" \
   tools/world/WalkParity.cs "$rt/StaticVoidWalk.cs" "$rt/StaticVoidBodies.cs"
 "$data/MonoBleedingEdge/bin/mono" "$out/WalkParity.exe" "$out/walk-cases.txt" "$out/tower-cases.txt" "$out/jump-cases.txt" "$out/climb-cases.txt" "$out/ledge-cases.txt" "$out/sprint-cases.txt" "$out/body-cases.txt" "$out/slope-cases.txt" "$out/wallrun-cases.txt" "$out/rush-cases.txt" "$out/feather-cases.txt" "$out/stepdown-cases.txt" "$out/holdleap-cases.txt" "$out/crouch-cases.txt" "$out/chain-cases.txt" "$out/overhead-cases.txt" "$out/skid-cases.txt" "$out/loading-cases.txt"
+# What a stroke of gathering is for: the client's pick is the server's, on the rule's own cases and on strokes in a real room.
+"$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/AimCheck.exe" \
+  tools/world/AimCheck.cs "$rt/StaticVoidAim.cs" "$rt/StaticVoidWalk.cs"
+"$data/MonoBleedingEdge/bin/mono" "$out/AimCheck.exe" "$out/aim-cases.txt" "$out/gather-cases.txt"
 # Rigged characters: what each body part and hand socket shows for what is worn and held.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/CharacterLookCheck.exe" \
   tools/world/CharacterLookCheck.cs "$rt/CharacterLook.cs"

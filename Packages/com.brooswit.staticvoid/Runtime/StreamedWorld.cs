@@ -435,6 +435,48 @@ namespace StaticVoid
             return column;
         }
 
+        // Whether something solid is so high in a cell; ground that is not loaded is.
+        bool Shut(int x, int z, double h)
+        {
+            var column = Column(x, z);
+            float ground = 0;
+            return column == null && !TryHeight(x, z, out ground) || StaticVoidAim.Shut(column, ground, WallHeight(x, z), h);
+        }
+
+        readonly List<WorldTile> about = new List<WorldTile>();
+        readonly List<StaticVoidAim.Thing> things = new List<StaticVoidAim.Thing>();
+
+        /// The object a stroke that way (whole numbers, as they are sent) is
+        /// for, by somebody whom the server has at x, z and y: of those within
+        /// the reach asked for each (0 for one nobody is after), and no tree
+        /// that has been felled. The server chooses by the same rule
+        /// (StaticVoidAim; townsfolk.ts near).
+        public bool TryObject(double x, double z, double y, int ax, int az, Func<int, double> reachOf, out WorldTile found)
+        {
+            found = null;
+            if (!TryFeet(x, z, y, out var feet)) return false;
+            about.Clear(); things.Clear();
+            int far = Mathf.CeilToInt(reach) + 3;
+            for (int cx = ChunkAt(StaticVoidWalk.CellOf(x) - far); cx <= ChunkAt(StaticVoidWalk.CellOf(x) + far); cx++)
+                for (int cz = ChunkAt(StaticVoidWalk.CellOf(z) - far); cz <= ChunkAt(StaticVoidWalk.CellOf(z) + far); cz++)
+                {
+                    if (!sent.TryGetValue(new Vector2Int(cx, cz), out var chunk)) continue;
+                    foreach (var p in chunk.tiles)
+                    {
+                        var within = reachOf(p.id);
+                        if (within <= 0 || Math.Abs(p.x - x) > within || Math.Abs(p.z - z) > within || stumps.ContainsKey(new Vector2Int(p.x, p.z))) continue;
+                        var column = Column(p.x, p.z);
+                        float ground = 0;
+                        if (column == null && !TryHeight(p.x, p.z, out ground)) continue;
+                        about.Add(p);
+                        things.Add(new StaticVoidAim.Thing { X = p.x, Z = p.z, Reach = within, Ground = column != null ? column.Base : ground });
+                    }
+                }
+            var at = StaticVoidAim.Aimed(things, x, z, feet, ax, az, Shut);
+            if (at >= 0) found = about[at];
+            return found != null;
+        }
+
         /// Where to draw a walker's feet, in this component's local space: its
         /// height y on a tower's cubes, else the terrain under it. False if
         /// the terrain under it is not loaded.
