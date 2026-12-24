@@ -197,6 +197,20 @@ export function wayTo(reach:Reach, goals:readonly Cell[]):Cell | undefined {
   return best?.first;
 }
 
+/** The same first step, but by a way round what they would rather not walk over
+ * (shun), where that is no more than a few steps longer. With no such way, or
+ * nothing of the kind just ahead, it is the step they would take anyhow: what
+ * they shun never shuts them in. */
+export function stepRound(from:Cell, goal:Cell, open:(x:number, z:number) => boolean, shun:(x:number, z:number) => boolean, ahead = 8):Cell | undefined {
+  const first = stepToward(from, goal, open);
+  for (let at = first, over = false, i = 0; at && i < ahead; i++) {
+    if (shun(at.x, at.z)) over = true;
+    else if (over) return wayTo(reachOf(from, (x, z) => open(x, z) && !shun(x, z), ahead * 2), [at]) ?? first;
+    at = stepToward(at, goal, open);
+  }
+  return first;
+}
+
 /** The nearest open cell to a muster cell, itself included, within a few
  * cells of it, so a wave still leaves when somebody stands on one. */
 export function openNear(from:Cell, open:(x:number, z:number) => boolean, within = 3):Cell | undefined {

@@ -19,7 +19,7 @@ import {type RidableKind, FIRST_OWED, MOUNT_REACH, exposed, refusal, roam, share
 import {faded, owed, shifted, type Weight} from './repute';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, mayMend, maySupport, canWalk, spot} from './character';
-import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, reachOf, wayTo, openNear, type Reach} from './camps';
+import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, stepRound, reachOf, wayTo, openNear, type Reach} from './camps';
 import {move, run, farthest, paced, laden, DUCK, PACE, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, validInput, validAct, SPRINT, refill, held, reseat, unheld, rideOf, riding as rideAs, SKIDS, RUN, floors, fitsAt, headroom, straight, clinging, heightOf, BODY, LIP, RADIUS, STEP_DOWN, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, FALL_SPEED, featherTicks, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun} from './walk';
 import {skillsOf, UNSKILLED, type Skills} from './skills';
 import {CLEAR, type Other, Crowd, among, apart, landedOn, landing, open, other} from './bodies';
@@ -30,7 +30,7 @@ import {checkStacks, exchange, merges, roomFor as roomInPack, stackDefs, type Ca
 import {type Price, type Resource} from './ledger';
 import {isPrivate} from './items';
 import {lyingLooks, microsOf, checkUsables, withUsables, chargingOf} from './usables';
-import {uses, type Answer} from './uses';
+import {uses, type Answer, type Snare} from './uses';
 import {type Breaks, type Shot, type Target, type Vec, at as shotAt, checkBreaks, checkShot, aimOf, scattered, fly, flightTime, burstPoint, inBurst, settle, lob, space, terrain, eyeOf, feetOf as rowFeet, MUZZLE} from './arrow';
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type Fall, type State,
   checkOdds, checkDurations, checkBash, checkFall, fallDamage, ratio, roll, forceOf, cellsOf, harmOf, apply, atLeast, active, DOWN, putsDown, bashKind, inFront, wayOff} from './impact';
@@ -4468,7 +4468,8 @@ export const conditionsInMyRoom = db.view({name:'conditions_in_my_room', public:
     return [...ctx.db.condition.iter()].filter(r => !r.resting && seen(r.key)).map(({key, is, until, left}) => ({who:key, is, until, left}));
   });
 // Sender-scoped: the traps in my room, a foe's only from close by. arms: when
-// it goes off for whoever steps on it, by the server's clock.
+// it goes off for whoever steps on it, by the server's clock. How near is by the edge
+// of where it does (uses.ts offTrap), so that a wide one is seen before it is stepped on.
 const TRAP_SEEN = 2;
 export const trapsInMyRoom = db.view({name:'traps_in_my_room', public:true},
   t.array(t.row('TrapInMyRoom', {id:t.u64().primaryKey(), def:t.string(), who:t.string(), x:t.f64(), y:t.f64(), z:t.f64(), arms:t.u64()})), ctx => {
@@ -4477,7 +4478,7 @@ export const trapsInMyRoom = db.view({name:'traps_in_my_room', public:true},
     const key = playerKey(self.identity), feud = feudIn(ctx, self.roomId), at = ctx.db.motion.identity.find(self.identity) ?? self;
     const me = {key, faction:factionOf(ctx, key, self.roomId), sparing:false};
     return [...ctx.db.trap.iter()].filter(r => r.roomId === self.roomId &&
-      (relation(me, r, feud) !== 'foe' || Math.hypot(r.x - at.x, r.z - at.z) <= TRAP_SEEN))
+      (relation(me, r, feud) !== 'foe' || use.offTrap(r, at) <= TRAP_SEEN))
       .map(({id, def, key:who, x, y, z, armsAt}) => ({id, def, who, x, y, z, arms:armsAt}));
   });
 
@@ -4968,7 +4969,7 @@ const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, le
   },
   // Up a ladder and off it again: what they hold is put away and brought out as anybody's.
   climbs(ctx, c, to) { const had = inHands(ctx, c); to(); handled(ctx, c.key, had); },
-  busy:(ctx, c) => handsBusy(ctx, c.key),
+  busy:(ctx, c) => handsBusy(ctx, c.key), snares:snaresFor,
   prizes:(ctx, c, round, scene, theirs) => prizesFor(ctx, c, round, scene, theirs, 0n, true),
   clear:(ctx, roomId, scene) => { const free = roomFor(ctx, roomId, '', scene.crowd); return at => free(at, at.y); },
   goods:(ctx, roomId) => [...ctx.db.item.iter()].filter(i=>i.owner==='' && i.roomId===roomId && (defs[i.def]?.price || rawOf(i.def))).map(({id,def,x,z})=>({id,x,z,raw:rawOf(def)})),
@@ -4996,6 +4997,30 @@ const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, le
   },
   reaches:(scene, c, at, it) => reaches(scene, {...c, ...at, body:{...c.body!, ...at}}, it),
   show(ctx, c, facing) { const hand = handOf(ctx, c); showSwing(ctx, c, {weapon:hand.weapon ?? '', ...cutOf(ctx, c, hand), facing}); }});
+
+// The traps an NPC sees, as near as a player does (TRAP_SEEN), of those that would
+// go off under it: it walks round them where there is a way. Not with a foe so
+// near that its eyes are on them, so one may still be led over a trap.
+const EYES = 6, BESIDE = 0.5;
+function snaresFor(ctx:Context, c:Actor, on = 0):Snare[] {
+  const near = catalog.size ? use.snares(ctx, c, TRAP_SEEN + on) : [];
+  if (!near.length) return near;
+  const here = spot(c), feud = feudIn(ctx, c.roomId), sight = sightIn(ctx, c.roomId, feud);
+  return charactersIn(ctx, c.roomId).some(o=>{
+    const at = spot(o);
+    return o.health && Math.hypot(at.x-here.x, at.z-here.z) <= EYES && relation(c, o, feud) === 'foe' && !sight.hidden(c, {...o, ...at});
+  }) ? [] : near;
+}
+// The cells of those: a way from middle to middle, corners cut or not, stays clear of them.
+// One it has turned aside from it still knows of a little further off, or it would step
+// out of sight of it, head straight for it again and pace to and fro there.
+function shunned(ctx:Context, c:Actor, u:Mind) {
+  const here = spot(c), near = snaresFor(ctx, c, TRAP_SEEN).filter(s=>{
+    const x = s.x-here.x, z = s.z-here.z;
+    return Math.hypot(x, z) - s.reach <= TRAP_SEEN || x*u.fx + z*u.fz <= 0;
+  });
+  return near.length ? (x:number, z:number) => near.some(s=>Math.hypot(s.x-x, s.z-z) < s.reach + BESIDE) : undefined;
+}
 
 // Where a camp's NPC may head: open ground outside towers with room for it
 // beside everybody there, that nobody else of a camp is walking to.
@@ -5095,14 +5120,16 @@ function think(ctx:Context, c:Actor, u:Mind, scene:Scene):Intent[] {
     // The best it can get to, however many better ones it can't: one search of
     // the ground around it, bounded by scavenge, does for all of them. Nothing
     // is remembered, so when a way opens its next look finds it.
-    const reach = prizes.length ? reachOf(c, free, 2*Math.ceil(unit.scavenge!)) : undefined;
+    const shun = shunned(ctx, c, u), far = 2*Math.ceil(unit.scavenge!);
+    const reaching = !prizes.length ? [] : [...shun ? [reachOf(c, (x, z)=>free(x, z) && !shun(x, z), far)] : [], reachOf(c, free, far)];
     for (const p of prizes) {
       if (reaches(scene, c, p.it)) return grab(p);
-      next = wayTo(reach!, graspFrom(scene, c, p.it, reach!));
+      for (const reach of reaching) next ??= wayTo(reach, graspFrom(scene, c, p.it, reach));
       if (next) { loot = p.it.id; break; }
     }
     if (prizes.length && !loot) lootAt = now + LOOK;   // nothing it can get to
-    next ??= foe && stepToward(c, {x:cellOf(foe.x), z:cellOf(foe.z)}, free);
+    const goal = foe && {x:cellOf(foe.x), z:cellOf(foe.z)};
+    next ??= goal && (shun ? stepRound(c, goal, free, shun) : stepToward(c, goal, free));
     if (!next) { mind({foe:foe?.key ?? '', fx:facing.x, fz:facing.z, wx:to.x, wz:to.z, loot, lootAt}); return []; }
     to = next;
   } else {
