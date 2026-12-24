@@ -14,7 +14,7 @@
 // steer() turns the path back into that input one tick at a time. Nothing here
 // moves anybody: a path is only ever walked by walk.ts, so a wrong path gets a
 // character stuck and replanned, never through a wall. Pure and deterministic.
-import {BODY, DUCK, FALL_SPEED, GRAVITY, HOLD, INPUT_SCALE, JUMP, JUMP_SPEED, STEP, STEP_DOWN, STEP_OFF, STEPPED, STEP_UP, TICK_SECONDS, bars, clinging, downhill,
+import {BODY, DUCK, FALL_SPEED, GRAVITY, HOLD, INPUT_SCALE, JUMP, JUMP_SPEED, RADIUS, STEP, STEP_DOWN, STEP_OFF, STEPPED, STEP_UP, TICK_SECONDS, bars, clinging, downhill,
   footing, hanging, letGo, pullUp, sheer, topOf, upon,
   type Columns, type Slopes, type Solid, type Span, type Walker} from './walk';
 import {there} from './handholds';
@@ -51,6 +51,7 @@ const way = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const ARRIVALS = 8;  // kept at once at one place, each with more of a skill's time left than the cheaper ones
 const DROP = 8;      // cubes a character will drop
 const LEAP = 1.2;    // what a jump's 1.225 clears with something to spare
+const AT_EDGE = 0.5 - RADIUS; // how far from the middle of a cell a body meets the next one
 const COST = {walk: 1, jump: 5, climb: 4, drop: 6};
 type OnFoot = keyof typeof COST;
 
@@ -82,6 +83,9 @@ function visitFrom(g: Ground, n: Node, hands: boolean, visit: (x: number, z: num
   const slid = !!slopes && sheer(slopes, g.columns, n.x, n.z);
   const slips = (x: number, z: number) => sheer(slopes!, g.columns, x, z) &&
     (slopes!(x, z)!.y !== slopes!(n.x, n.z)?.y || !!downhill(slopes!, g.columns, g.solid, x, z));
+  // Land left as it is, is seldom as high as the base of a column in it: it is as walk.ts has it where a body comes to the edge.
+  const land = (dx: number, dz: number, base: number) => g.columns.ground?.(n.x + dx * AT_EDGE, n.z + dz * AT_EDGE) ?? base;
+  const ramped = !!on && on.at >= 0 && !!here!.spans[on.at].ramp;
   way.forEach(([dx, dz], s) => {
     const x = n.x + dx, z = n.z + dz;
     if (g.solid(x, z)) return;
@@ -91,8 +95,11 @@ function visitFrom(g: Ground, n: Node, hands: boolean, visit: (x: number, z: num
     const ex = n.x + dx / 2, ez = n.z + dz / 2;
     if (!there) {
       // Off steps too, over the edge they are as low as the ground at.
-      const off = here ? topIn(here.spans, here.base, on!.at, ex, ez) - here.base : 0;
-      if (off <= STEP_UP && off >= -STEP_DOWN) { flat[s] = !here || Math.abs(n.y - here.base) <= STEP_UP; visit(x, z, 0, 'walk'); }
+      const low = here && !ramped ? land(dx, dz, here.base) : here?.base ?? 0;
+      const off = here ? topIn(here.spans, here.base, on!.at, ex, ez) - low : 0;
+      if (off <= STEP_UP && off >= -STEP_DOWN) { flat[s] = !here || Math.abs(n.y - low) <= STEP_UP; visit(x, z, 0, 'walk'); }
+      // Out of a hole in it, as one still to be filled under a building: over the edge, with room to rise.
+      else if (here && !g.level && !ramped && off < 0 && off >= -LEAP && clear(here.spans, n.y, BODY - off, n.x, n.z)) visit(x, z, 0, 'jump');
       return;
     }
     const from = here ? topIn(here.spans, here.base, on!.at, ex, ez) : there.base;
