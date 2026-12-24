@@ -46,6 +46,7 @@ const T = 'ember', KEY = ROOM + '/' + T
 function watched(w, made = new Map()) {
   const {db, host} = w, {people} = w.api.inside, first = {}, log = {}
   const of = (kind, n = T) => w.people(n).filter(f => unitOf(f.unit) === kind), mark = what => { first[what] ??= Math.round(Number(w.clock) / 1e6) }
+  let bound = new Map() // where each was off to, a look ago
   let fresh = []
   w.finished = (c, o) => { for (const [item, n] of Object.entries(o.items ?? {})) for (let i = 0; i < n; i++) fresh.push({item, town: c.town}) }
   const look = () => {
@@ -57,6 +58,13 @@ function watched(w, made = new Map()) {
       made.set(i.id, fresh.splice(at, 1)[0]); mark(i.def)
     }
     assert.equal(fresh.length, 0, 'made, and not there')
+    // Whoever keeps a place gives it up to who makes things there, so no worker leaves one be for want of a way to it, unless kept from it as they went.
+    for (const f of db.folk.iter()) for (const [goal, since] of f.shun.split('\n').map(o => o.split('\t'))) {
+      const last = bound.get(f.key)
+      if (goal.startsWith('station:') && unitOf(f.unit) === 'worker' && last && !last.shun.includes(goal + '\t' + since) && !last.at.startsWith(goal + '@'))
+        assert.ok(![...db.station.iter()].some(r => r.kind && `station:${r.work}#${r.kind}${r.n}` === goal && unitOf(r.unit) !== 'worker'), 'a worker finds the way to a place that a soldier keeps')
+    }
+    bound = new Map([...db.folk.iter()].map(f => [f.key, {at: f.at, shun: f.shun}]))
     for (const [id, m] of made) { const i = db.item.id.find(id); if (i && i.owner.startsWith('stock:')) assert.equal(i.owner, 'stock:' + m.town, 'on its own town’s shelf') }
     const at = {}
     for (const c of db.craft.iter()) {

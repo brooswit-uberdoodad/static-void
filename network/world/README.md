@@ -2953,7 +2953,8 @@ and somebody in arms.
   leaves them there: from then on they are the fences' to sell, the very same rows. No two go for
   the same thing, and somebody else may be there first. What they find no way to they leave for a
   while, and what lies by an anvil is left for whoever it was made for. They fetch nothing more
-  while the fences have forty. With nothing to fetch they go about. A stack of wood, or of anything
+  while the fences have forty. With nothing to fetch they go about, and look round where they stop and
+  before they go on. A stack of wood, or of anything
   else the town has a use for (`stacks.ts`), counts as one piece: it goes into the town's stores like any
   load, every unit of it once, and never to the fences, however much those have. What no
   town here has a use for is left where it is.
