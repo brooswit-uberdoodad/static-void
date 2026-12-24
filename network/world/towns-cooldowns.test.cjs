@@ -34,7 +34,7 @@ w.until('a fence and a custodian', 900, () => !!one('fence') && !!one('custodian
 
 /** Somebody who plays there. */
 function person(c) {
-  Object.setPrototypeOf(c.sender, Object.create(null)) // no plain row, so that a copy of the room keeps the very same
+  if (Object.getPrototypeOf(c.sender) === Object.prototype) Object.setPrototypeOf(c.sender, Object.create(null)) // no plain row, so that a copy of the room keeps the very same
   const who = c.sender, hex = who.toHexString(), row = () => w.db.player.identity.find(who), now = () => { c.timestamp.microsSinceUnixEpoch = w.clock }
   const p = {hex, key: 'player:' + hex, mine: () => [...w.db.item.iter()].filter(i => i.owner === hex),
     stand({x, z}, health = 20) {

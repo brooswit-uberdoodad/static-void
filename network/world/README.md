@@ -1072,11 +1072,15 @@ An empty or missing list changes nothing in a game: no slots, no rows.
 * **`coat`** is an oil: on the weapon of the kit in use, drawn or put away, until its `hits` are used up (`coat`, by the weapon's own
   id). Each hit of that weapon that lands does the oil's `does` as well, a swing's or a shot's. A miss or a hit on a raised shield uses none;
   a scatter shot uses one for each pellet that lands. It is gone with the weapon when that is dropped or handed on, and refused
-  (`weapon`) with none there. Like everything else it asks for a free off hand, so a drawn bow is put away first.
+  (`weapon`) with none there. A shot or a swing is the weapon's it left (`coated_shot`, written as it leaves and gone with the shot):
+  changing kits, putting the weapon away or having another of the same kind in hand by the time it lands makes no difference, each of
+  two weapons has only what is on itself, and once the weapon is dropped or somebody else's nothing more comes of it. Like everything else it asks for a free off hand, so a drawn bow is put away first.
 * **Conditions of a fight.** `bleeding` costs 1 for every 8 cells its bearer walks, never for being thrown; `exposed`: no ward or shell
   takes anything for them; `dulled`: their next hit does no harm; `clumsy`: half as long again to wind up and recover, whatever they
   do; `cowed`: they can't hurt whoever did it to them; `charged`: a hit on them does 1 to the nearest of their side within 3 cells;
-  `hushed`: nobody's AI notices them from beyond 7 cells. `dazed`: nobody further off than 4 is there for them, for an AI as
+  `hushed`: nobody's AI notices them from beyond 7 cells, and every client leaves out the sounds they make themselves: steps, slides,
+  falls, gear, uses and the swing itself (`Conditions.Hushed`, from `conditions_in_my_room`), never a blow where it lands. It only
+  leaves out, nothing is played in their place; an artifact's `while` has no row there, so from one it is the AI's part alone. `dazed`: nobody further off than 4 is there for them, for an AI as
   it looks for foes, for a player in what they are sent of a world with towns (`sees` in `index.ts`, as for a veil).
 * **`when` and `if`** ask something of somebody first: `hurt`, `airborne`, `alone`, a condition's name, `{"healthAtMost": 1}`
   and so on (`Test` in `usables.ts`). `ends` uses the condition up. An artifact whose `if` isn't so stays ready.

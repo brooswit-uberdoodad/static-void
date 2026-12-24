@@ -382,10 +382,11 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     }).sort((a, b) => a.away - b.away || (a.key < b.key ? -1 : 1)).map(o => o.key);
     return touch ? met.slice(0, 1) : met;
   }
-  /** A weapon's hit landed on somebody, from there: what is on that weapon does its part, a hit fewer now. */
+  /** A weapon's hit landed on somebody, from there: what is on that weapon does its part, a hit fewer now.
+   * Only what whoever struck put there: another's, who has the weapon by now, is not theirs to use up. */
   function oiled(ctx:Context, by:Actor, item:bigint, key:string, from:Vec, world:World) {
     const row = ctx.db.coat.item.find(item), e = row && usable(row.def);
-    if (!row) return;
+    if (row?.key !== by.key) return;
     if (!e || row.left <= 1) ctx.db.coat.item.delete(item); else ctx.db.coat.item.update({...row, left:row.left - 1});
     if (e) wholly(handsFor(ctx, {key:by.key, faction:by.faction, sparing:by.sparing}, by.roomId, world, e.id, true), e.does, key, from, 'foes');
   }

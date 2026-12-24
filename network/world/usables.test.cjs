@@ -20,7 +20,8 @@
 //      they last, a slowed character walks at half speed, player and NPC alike, and what
 //      an artifact gives for as long as it is worn goes with it;
 //      (8c, 8d) what comes later, takes, gives, pulls or throws up, an oil on a blade or a
-//      bow for its next hits, and what each condition does, to a player and an NPC alike;
+//      bow for its next hits, that very one's whatever is in hand once a hit lands, and what
+//      each condition does, to a player and an NPC alike;
 //   9. an NPC's AI uses what it was sent out with, and doesn't leave it behind; it walks
 //      round a foe's trap that it sees, but not with a foe near;
 //  10. what a game may not have is refused, and a game without any is as before.
@@ -77,8 +78,8 @@ list.push(...words)
 let fixture=fs.readFileSync(path.join(world,'fixtures/block-rules.ts'),'utf8')
 const edit=(from,to)=>{ assert.ok(fixture.includes(from),from); fixture=fixture.replace(from,to) }
 edit("['head', 'chest', 'hands', 'feet', 'ammo']","['head', 'chest', 'hands', 'feet', 'amulet', 'ringLeft', 'ringRight', 'ammo']")
-edit("  bow: {hand:'two', equipment:'bow'},","  bow: {hand:'two', equipment:'bow'},\n  staff: {hand:'two', equipment:'bow', magic:true},\n  glaive: {hand:'two', equipment:'bow', drawMicros:200_000n, stowMicros:600_000n},")
-edit("pierce?:number, cleave?:number}>","pierce?:number, cleave?:number, magic?:boolean, drawMicros?:bigint, stowMicros?:bigint}>")
+edit("  bow: {hand:'two', equipment:'bow'},","  bow: {hand:'two', equipment:'bow'},\n  staff: {hand:'two', equipment:'bow', magic:true},\n  dirk: {hand:'one', equipment:'dirk', dual:true, swing:{windupMicros:200_000n, activeMicros:100_000n, recoveryMicros:250_000n}},\n  glaive: {hand:'two', equipment:'bow', drawMicros:200_000n, stowMicros:600_000n},")
+edit("pierce?:number, cleave?:number}>","pierce?:number, cleave?:number, magic?:boolean, drawMicros?:bigint, stowMicros?:bigint, swing?:{windupMicros:bigint, activeMicros:bigint, recoveryMicros:bigint}}>")
 // Two of each on the ground, for two players; what is only for one part of this is laid there then (spare).
 const laterOn=['pitch_jar','hush_sigil','gloam_draught','far_eye','tangle_net','ash_end','root_band','cinder_ring',...nested.map(e=>e.id),...words.map(e=>e.id)]
 const lying=[...list.filter(e=>!laterOn.includes(e.id)),{id:'pike'},{id:'staff'},{id:'glaive'}].flatMap((e,i)=>[0,1].map(n=>({item:e.id,x:1,z:5+n})))
@@ -547,6 +548,42 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
     T.set(at(4)); c.set(start); act(c,'shoot'); wait(2n*S); assert.deepEqual([T.health()<20,conditions(T),db.coat.item.find(bow)?.left],[true,['slowed'],1],name+' shoots')
     if (c===A) { api.dropItem(tabs.A,{itemId:bow}); api.dropItem(tabs.A,{itemId:its}); db.item.id.delete(its) } else { db.item.id.delete(its); db.item.insert({...db.item.id.find(bow),id:sword,def:'sword'}); db.npcBody.key.update({...E.body(),equipment}) }
     db.item.id.delete(bow); db.coat.item.delete(bow)
+  }
+  // It is that very weapon's, the one the shot or the swing left, whatever is in hand by the time that lands.
+  {
+    const put=(c,def,slot)=>{ const n=spare(def); db.item.id.update({...db.item.id.find(n),owner:c.owner,slot,scope:'alpha'}); return n }
+    const oil=(item,c,left=2)=>{ db.coat.item.delete(item); db.coat.insert({item,key:c.key,def:'tar_oil',left}) }, left=item=>db.coat.item.find(item)?.left
+    const kit=n=>api.setKit(tabs.A,{kit:n}), drawn=on=>api.setDrawn(tabs.A,{drawn:on}), unhurt=()=>assert.deepEqual([T.health(),conditions(T)],[20,[]],'still on its way')
+    const mine=[put(A,'bow','kit0.mainHand'),put(A,'bow','kit1.mainHand')], [first,second]=mine
+    const set=()=>{ later(60n*S); clear(); well(); for (const b of mine) db.coat.item.delete(b); E.set({x:-9,z:9}); B.set({x:9,z:9}); T.set(at(4)); kit(0); drawn(true); wait(S); A.set(start); T.set(at(4)) }
+    const loose=()=>{ act(A,'shoot'); wait(TICK_MICROS); assert.equal(shots().length,1); unhurt() }, lands=(slowed,what)=>{ wait(S); assert.deepEqual([T.health()<20,conditions(T)],[true,slowed?['slowed']:[]],what) }
+    set(); oil(first,A,1); loose(); kit(1); lands(true,'from the first bow, with the clean second one in hand'); assert.equal(left(first),undefined,'and that was its last')
+    set(); oil(first,A); loose(); drawn(false); lands(true,'and with it put away'); assert.equal(left(first),1)
+    set(); oil(second,A); loose(); kit(1); lands(false,'a clean one of the same kind has none of what is on the second'); assert.equal(left(second),2)
+    set(); oil(first,A); oil(second,A); loose(); kit(1); lands(true,'both oiled'); assert.deepEqual(mine.map(left),[1,2],'it is the one that shot which has less')
+    set(); loose(); oil(first,A); lands(false,'oiled only after it was loosed'); assert.equal(left(first),2)
+    // Another's by the time it lands: nothing of theirs is used up, nor does it do anything.
+    set(); oil(first,A); loose(); api.dropItem(tabs.A,{itemId:first}); lands(false,'dropped meanwhile'); assert.equal(left(first),undefined)
+    db.item.id.update({...db.item.id.find(first),owner:A.owner,slot:'kit0.mainHand',scope:'alpha'}); set(); oil(first,A); loose()
+    api.dropItem(tabs.A,{itemId:first}); db.item.id.update({...db.item.id.find(first),owner:B.owner,slot:'kit0.mainHand',scope:'alpha'}); oil(first,B); lands(false,"another's now, who has oiled it"); assert.equal(left(first),2)
+    assert.equal(Number(db.coatedShot.count()),0,'and none of it is left lying'); db.coat.item.delete(first); for (const b of mine) db.item.id.delete(b)
+    // An NPC's likewise, whose bow is another one of its kind by then.
+    const its=db.item.id.find(sword), old=E.body().equipment, bow=its.id
+    db.item.id.update({...its,def:'bow'}); db.npcBody.key.update({...E.body(),equipment:'bow'}); later(60n*S); clear(); well(); A.set({x:-9,z:9}); T.set(at(4)); E.set(start); wait(TICK_MICROS); E.set(start); T.set(at(4)); oil(bow,E)
+    act(E,'shoot'); wait(TICK_MICROS); unhurt(); db.item.id.update({...db.item.id.find(bow),slot:'pack:5'}); const next=put({owner:its.owner},'bow','kit0.mainHand'); oil(next,E)
+    lands(true,'an NPC shoots'); assert.deepEqual([left(bow),left(next)],[1,2]); db.item.id.delete(next); for (const b of [bow,next]) db.coat.item.delete(b)
+    db.item.id.update({...its}); db.npcBody.key.update({...E.body(),equipment:old}); well()
+    // A weapon in each hand: each cut has what is on its own.
+    const pair=[put(A,'dirk','kit0.mainHand'),put(A,'dirk','kit0.offHand')], cut=()=>{ T.set(at(1.5)); A.set(start); act(A,'swing'); wait(S); const c=conditions(T); well(); return [T.health()<20,c.join()] }
+    const ready=()=>{ later(60n*S); clear(); well(); E.set({x:-9,z:9}); kit(0); drawn(true); wait(S) }
+    ready(); oil(pair[1],A,3); const cuts=[cut(),cut(),cut(),cut()]; assert.deepEqual(cuts.map(c=>c[0]),[true,true,true,true]); assert.deepEqual(cuts.map(c=>c[1]).sort(),['','','slowed','slowed'],'every other one')
+    assert.notEqual(cuts[0][1],cuts[1][1]); assert.equal(left(pair[1]),1); oil(pair[0],A,3); cut(); cut(); assert.deepEqual(pair.map(left),[2,undefined],'and each uses up its own')
+    // Fists have none of what is on a weapon that is put away.
+    drawn(false); wait(S); const n=left(pair[0]); T.set(at(1)); A.set(start); act(A,'swing'); wait(S); assert.deepEqual([T.health()<20,conditions(T),left(pair[0])],[true,[],n],'fists')
+    // One of the same kind put in its place while it winds up: no strike, of either.
+    ready(); const spareOne=put(A,'dirk','pack:3'); T.set(at(1.5)); A.set(start); act(A,'swing'); assert.equal(db.attack.key.find(A.key).phase,'release'); api.moveItem(tabs.A,{itemId:spareOne,to:'kit0.mainHand'})
+    assert.equal(db.attack.key.find(A.key).phase,'cancel'); wait(S); assert.equal(T.health(),20,'swapped as it winds up')
+    for (const b of [...pair,spareOne]) { db.item.id.delete(b); db.coat.item.delete(b) }
   }
   // Conditions: what each does to whoever has it, whichever kind of character that is.
   const again=A.take('sword','kit0.mainHand'); api.setDrawn(tabs.A,{drawn:true}); wait(S)

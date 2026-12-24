@@ -41,7 +41,7 @@ export const CONDITIONS:Readonly<Record<string, Condition>> = {
   unburnt:   {bad:false},                // steady harm does nothing to it
   keen:      {bad:false, left:1},        // its next hit does KEEN more harm
   forceful:  {bad:false},                // its hits have FORCEFUL more Impact
-  hushed:    {bad:false},                // is noticed from no further than HUSHED cells, and makes no sound
+  hushed:    {bad:false},                // an AI notices it from no further than HUSHED cells, and clients play none of its own sounds (Conditions.Hushed)
 };
 export const BRITTLE = 2, MARKED = 1, KEEN = 1, FORCEFUL = 1, BLEEDS = 8, CLUMSY = 1.5, DAZED = 4, CHARGED = 3;
 // Half of how far off anybody is noticed (townsfolk.ts SIGHT).

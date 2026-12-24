@@ -861,6 +861,9 @@ const waiting = table({name:'waiting', public:false}, {id:t.u64().primaryKey().a
   def:t.string(), part:t.u32(), who:t.string(), fell:t.bool(), at:t.u64(), x:t.f64(), y:t.f64(), z:t.f64()});
 // What is on a weapon, that very one, and for how many hits more.
 const coat = table({name:'coat', public:false}, {item:t.u64().primaryKey(), key:t.string(), def:t.string(), left:t.u32()});
+// The very weapon a shot or a swing's crescent left (by its projectile's id), for one that had
+// something on it as it did: whatever is in that hand by the time it lands is no matter.
+const coatedShot = table({name:'coated_shot', public:false}, {id:t.u64().primaryKey(), item:t.u64()});
 // Where one who bleeds was last looked for, and the cells they walked since it last hurt.
 const trail = table({name:'trail', public:false}, {key:t.string().primaryKey(), x:t.f64(), z:t.f64(), cells:t.f64()});
 // The shots of usable items that did what they do to their user, which is once each.
@@ -869,7 +872,7 @@ const sparkUser = table({name:'spark_user', public:false}, {id:t.u64().primaryKe
 const lastUse = table({name:'last_use', public:false}, {identity:t.identity().primaryKey(), at:t.u64(), sequence:t.u32(), answer:t.string()});
 // One clock while there is any condition, veil or trap (effectTurn).
 const effectClock = table({name:'effect_clock', public:false}, {scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt()});
-const db = schema({stack,dealing,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,roomNatural,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum,gear,gearClock,casting,used,spark,trap,condition,usableCharge,wornSince,lastUse,effectClock,waiting,coat,trail,sparkUser});
+const db = schema({stack,dealing,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,roomNatural,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum,gear,gearClock,casting,used,spark,trap,condition,usableCharge,wornSince,lastUse,effectClock,waiting,coat,coatedShot,trail,sparkUser});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.
@@ -2594,6 +2597,15 @@ function attackHand(ctx:Context, c:Actor):Hand {
   const all = strikesOf(ctx, c);
   return all.length < 2 ? all[0] ?? {pierce:0, cleave:0, impact:0} : all[+(lastSide(ctx, c) === PAIR[0])];
 }
+// Which item that hand's weapon is: none for fists, for what a mount brings, and
+// for an NPC sent out with only a weapon's name.
+function itemOf(ctx:Context, c:Actor, hand:Hand):bigint | undefined {
+  if (!itemsOn || c.mount && mountOf(ctx, c.key)?.kind.weapon) return undefined;
+  const held = itemsInHand(ctx, c), name = hand.weapon ?? hand.shoots;
+  const off = hand.side === PAIR[1] ? held?.strikes.find(s => s.off) : undefined;
+  const [it, its] = off ? [held?.off, off.equipment] : [held?.main, held?.equipment];
+  return its !== undefined && its === name ? it?.id : undefined;
+}
 // How far a swing under a name reaches: its weapon's own, else the game's sweep.
 const strikeReach = (weapon:string):number => (weapon === fists?.equipment ? fists.reach : weaponOf.get(weapon)?.reach) ?? sweepRules.reach;
 const longest = Math.max(sweepRules.reach, fists?.reach ?? 0, ...Object.values(defs).map(def => def.reach ?? 0));
@@ -3027,12 +3039,12 @@ function drop(ctx:Context, c:Actor, id:bigint) {
   handled(ctx, c.key, had, {kind:moved(it.slot, ''), item:it.def, other:'', hidden:false});
 }
 
-// The melee weapons it swings and their arcs, '' with none: an item change
+// The melee weapons it swings, which ones they are and their arcs, '' with none: an item change
 // that alters it drops a winding-up or buffered attack, so the tell
-// never shows one weapon and the strike lands with another. Moving anything
+// never shows one weapon and the strike lands with another, one of the same kind included. Moving anything
 // else (a backpack item, armour) leaves it.
 function readied(ctx:Context, c:Actor):string {
-  return strikesOf(ctx, c).filter(s => s.weapon).map(s => s.weapon + '/' + arcOf(sweepRules, s.cleave)).join();
+  return strikesOf(ctx, c).filter(s => s.weapon).map(s => s.weapon + '#' + (itemOf(ctx, c, s) ?? '') + '/' + arcOf(sweepRules, s.cleave)).join();
 }
 // After its items changed: its stance or what it has in hand, worked out again.
 function rearmed(ctx:Context, c:Actor, was:string) {
@@ -3079,9 +3091,10 @@ function shoot(ctx:Context, c:Actor, ax:number, ay:number, az:number, world:Retu
   if (shot.cooldownMicros > 0n) delay(ctx, c, now + stretched(ctx, c.key, shot.cooldownMicros));
   // One that scatters is several shots from one point, which do nothing but hit.
   const origin = muzzle(c.body, aim, world, upTo(c));
-  const [id] = scattered(aim, shot.scatter).map(way => launchShot(ctx, {roomId:c.roomId, owner:ownerOf(ctx, c), kind:shot.kind, origin,
+  const flown = scattered(aim, shot.scatter).map(way => launchShot(ctx, {roomId:c.roomId, owner:ownerOf(ctx, c), kind:shot.kind, origin,
     velocity:{x:way.x*shot.speed, y:way.y*shot.speed, z:way.z*shot.speed}, gravity:shot.gravity,
-    end:micros(flightTime(shot)), until:0n, pierce:shot.pierce, damage:shot.damage, impact:shot.impact}, c));
+    end:micros(flightTime(shot)), until:0n, pierce:shot.pierce, damage:shot.damage, impact:shot.impact}, c)), [id] = flown;
+  coated(ctx, c, hand, flown);
   if (shot.mends) ctx.db.balm.insert({id, mends:shot.mends}); else unveil(ctx, c.key);
   const omens = shot.veils ?? shot.reveals;
   if (omens) ctx.db.omen.insert({id, kind:omens.kind, radius:shot.reveals?.radius ?? 0, lasts:micros(omens.seconds), up:false});
@@ -3893,7 +3906,7 @@ function swingNow(ctx:Context, c:Actor, hand:Hand, weapon:string, ax:number, az:
   if (hand.only) { landCounter(ctx, c, seq); return; }
   const world = arrowWorld(ctx, c.roomId);
   clearStrikes(ctx, byOf(c.key));
-  releaseCrescent(ctx, world, c, {feet:feetOf(world, c), facing, arc, pierce:hand.pierce, impact:hand.impact, weapon, seq, activeMicros});
+  coated(ctx, c, hand, [releaseCrescent(ctx, world, c, {feet:feetOf(world, c), facing, arc, pierce:hand.pierce, impact:hand.impact, weapon, seq, activeMicros})]);
 }
 
 // The counter reaches the one it was meant for, if they are still there and
@@ -3924,6 +3937,7 @@ function releaseCrescent(ctx:Context, world:ReturnType<typeof arrowWorld>, c:Act
   const id = launchShot(ctx, {roomId:c.roomId, owner:ownerOf(ctx, c), kind:CRESCENT, origin:{x:at.x, y:chest, z:at.z},
     velocity:{x:facing.x*speed, y:0, z:facing.z*speed}, gravity:0, end, until:end, pierce:s.pierce, damage:0, impact:s.impact}, c);
   ctx.db.crescent.insert({id, seq, weapon, arc, feet, chest, range, walled});
+  return id;
 }
 
 // How far from `at` a crescent travels along unit direction (dx, dz) at
@@ -4015,7 +4029,7 @@ const crescentKind:ShotKind = {
       if (target?.health) {
         const outcome = strikeCharacter(ctx, target, dealt, g, by, c.seq);
         struck(outcome);
-        if (outcome !== 'blocked') oiled(ctx, actor, {swing:c.weapon}, target.key, {x:at.x, y:c.chest, z:at.z}, world);
+        if (outcome !== 'blocked') oiled(ctx, actor, shot.id, target.key, {x:at.x, y:c.chest, z:at.z}, world);
       }
       return 'counted';
     };
@@ -4300,6 +4314,7 @@ function forgetShot(ctx:Context, id:bigint) {
   ctx.db.projectile.id.delete(id);
   ctx.db.flight.id.delete(id);
   for (const kind of shotKinds) kind.forget?.(ctx, id);
+  if (Number(ctx.db.coatedShot.count())) ctx.db.coatedShot.id.delete(id);
   ctx.db.shotBy.id.delete(id);
 }
 
@@ -4388,12 +4403,16 @@ const itemsInHand = (ctx:Context, c:Actor) => c.identity ? holding(ctx, c.identi
   : itemsOn && c.kind === 'npc' ? hands(defs, carried(ctx, c.key), npcStance) : undefined;
 // The weapon in the main hand of its kit in use, drawn or put away.
 const weaponInHand = (ctx:Context, c:Actor):Held | undefined => { const main = itemsInHand(ctx, c)?.main; return main && defs[main.def].equipment ? main : undefined; };
-// A hit of somebody's landed on that one: what is on their weapon does its part, if it was that weapon's.
-function oiled(ctx:Context, by:Actor | undefined, name:{swing:string} | {shot:string}, key:string, from:Vec, world:ReturnType<typeof arrowWorld>) {
-  if (!catalog.size || !by || !Number(ctx.db.coat.count())) return;
-  const it = weaponInHand(ctx, by), {equipment, twoHandedEquipment} = it ? defs[it.def] : {};
-  if (it && [equipment, twoHandedEquipment].some(n => n !== undefined && ('swing' in name ? n === name.swing
-    : shotFrom(by, {pierce:0, cleave:0, impact:0, shoots:n})?.kind === name.shot))) use.oiled(ctx, by, it.id, key, from, world);
+// These leave that hand's weapon now: if something is on it, they are that one's from here on (coated_shot).
+function coated(ctx:Context, c:Actor, hand:Hand, shots:readonly bigint[]) {
+  if (!catalog.size || !Number(ctx.db.coat.count())) return;
+  const item = itemOf(ctx, c, hand);
+  if (item !== undefined && ctx.db.coat.item.find(item)) for (const id of shots) ctx.db.coatedShot.insert({id, item});
+}
+// A shot or a crescent of somebody's landed on that one: what is on the weapon it left does its part.
+function oiled(ctx:Context, by:Actor | undefined, shot:bigint, key:string, from:Vec, world:ReturnType<typeof arrowWorld>) {
+  const row = by && Number(ctx.db.coatedShot.count()) ? ctx.db.coatedShot.id.find(shot) : undefined;
+  if (row) use.oiled(ctx, by!, row.item, key, from, world);
 }
 // Whether what is in its main hand works by magic, which one who is silenced can't use.
 const muted = (ctx:Context, c:Actor):boolean => {
@@ -4591,7 +4610,7 @@ const arrowKind:ShotKind = {
       const landed = c?.health && hitCharacter(ctx, c, f.damage, g,
         {who:side.key, impact:f.impact, cause:'shot', weapon:shot.kind, from:{x:c.x - shot.vx, z:c.z - shot.vz},
           over:shotAt(shot, {x:shot.vx, y:shot.vy, z:shot.vz}, shot.gravity, t).y - feetOf(world, c)});
-      if (landed && landed !== 'blocked') oiled(ctx, characterOf(ctx, side.key), {shot:shot.kind}, c.key, {x:c.x - shot.vx, y:shot.y, z:c.z - shot.vz}, world);
+      if (landed && landed !== 'blocked') oiled(ctx, characterOf(ctx, side.key), shot.id, c.key, {x:c.x - shot.vx, y:shot.y, z:c.z - shot.vz}, world);
       met.add(key);
       return 'counted';
     };

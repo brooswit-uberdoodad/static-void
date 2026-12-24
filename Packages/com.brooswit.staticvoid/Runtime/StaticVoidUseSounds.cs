@@ -91,6 +91,8 @@ namespace StaticVoid
         void Happened(UseEvent e)
         {
             Vector3 at;
+            // The server's no is this player's alone to hear, hushed or not.
+            if (e.kind != UseEvent.Refused && Conditions.Hushed(session.Conditions, e.by)) return;
             if (!StaticVoidCombatSounds.ChestOf(session, e.by, out at)) return;
             if (inventory == null) inventory = FindAnyObjectByType<StaticVoidInventory>();
             var sound = table.For(e.kind, e.def, inventory != null ? inventory.catalog.Find(e.def) : null);
