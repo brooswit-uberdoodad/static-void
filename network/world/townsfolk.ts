@@ -162,6 +162,8 @@ export interface Hooks {
   /** What somebody who is none of a town's people gathers into, if they have anything to: how much more of a thing
    * there is room for, and that much of it put in. */
   pocket(ctx: Context, c: Actor): Hands | undefined;
+  /** So much gold is theirs from now on, to keep. What a town had of it is gone from there by then. */
+  earns(ctx: Context, c: Actor, gold: number): void;
   /** Another item in hand than they were sent out with, which they keep. */
   rearm(ctx: Context, key: string, roomId: string, item: string): void;
   /** What they hold is put away for a climb, or brought out after one: to() says so on their row. */
@@ -675,8 +677,9 @@ export function townsfolk(h: Hooks) {
   /** Somebody deals with a town: it gets what it `takes`, as it gets any load, and hands over what it `gives` out of what it may
    * spend and has no other use for. Both, or neither. Whoever is on the other side does their part in the same reducer.
    * Both sides are taken as they come: a resource there isn't, or that this game has no use for, anything but whole numbers of
-   * 0..100000, the same one both ways, more than a town's stores can count, or nothing at all, is no deal. */
-  function deal(ctx: Context, townKey: string, {takes = {}, gives = {}}: {takes?: Price, gives?: Price}): boolean {
+   * 0..100000, the same one both ways, more than a town's stores can count, or nothing at all, is no deal.
+   * at: the building it is done in, by its key: what the town gets is there from then on, and what it gives is taken from there first. */
+  function deal(ctx: Context, townKey: string, {takes = {}, gives = {}, at}: {takes?: Price, gives?: Price, at?: string}): boolean {
     const town = ctx.db.town.key.find(townKey);
     if (!town || !towns || noPrice(takes) || noPrice(gives)) return false;
     const comes = parts(takes), goes = parts(gives);
@@ -684,7 +687,8 @@ export function townsfolk(h: Hooks) {
     const has = ownedBy(ctx, town);
     if (comes.some(([what, n]) => has.town[what] + has.war[what] + n > HOLDS_ALL)) return false;
     if (!covers(less(has.town, notForSale(ctx, town)), gives)) return false;
-    bank(ctx, own(ctx, town, {...has, town: less(has.town, gives)}), takes);
+    const w = at ? ctx.db.townWork.key.find(at) : undefined;
+    bank(ctx, own(ctx, town, {...has, town: less(has.town, gives)}, w), takes, w);
     return true;
   }
   /** Where jobs that take a kit are learnt in one building: for each kind of place there how many, and the set each job
@@ -738,9 +742,9 @@ export function townsfolk(h: Hooks) {
     const waits = fresh ? by(s => !(s.aside + s.held) && awaits(ctx, town, s.work, item) ? s.floor : 0) : undefined;
     return (waits ?? by(s => s.floor - s.aside - s.held) ?? by(s => shortOf(s, 0)) ?? near[0])?.key ?? '';
   }
-  /** What there is to deal in with one of a town's people (stalls.ts), if they keep a shop or are a fence. A shop is that of the
+  /** What there is to deal in with one of a town's people (stalls.ts), if they keep a shop or are a fence, and the building they do it in (work). A shop is that of the
    * building they have their place in, and the hall's has resources too. All as it is now: nothing is changed or put by here. */
-  function counter(ctx: Context, key: string): {town: string, stand: Stand} | undefined {
+  function counter(ctx: Context, key: string): {town: string, work?: string, stand: Stand} | undefined {
     const f = towns?.folk ? ctx.db.folk.key.find(key) : undefined, town = f && ctx.db.town.key.find(f.town), unit = town && unitOf(town, f.unit), trade = unit && trades(unit.role);
     if (!town || trade !== 'shop' && trade !== 'fence') return undefined;
     const place = ctx.db.station.key.find(key), at = place && ctx.db.townWork.key.find(place.work)?.name || unit!.at;
@@ -759,7 +763,7 @@ export function townsfolk(h: Hooks) {
       return lacks.length ? `waits for ${lacks.join(' and ')}` : 'none';
     };
     const goods = trade === 'fence' ? piecesOf(ctx, fenceOf(town.key)) : place ? piecesOf(ctx, stockOf(town.key)).filter(i => i.slot === place.work) : [];
-    return {town: town.key, stand: {trade, raw: trade === 'fence' || at === towns!.order[0], shelves, gold: Math.max(0, has.town.gold - kept.gold),
+    return {town: town.key, work: place?.work, stand: {trade, raw: trade === 'fence' || at === towns!.order[0], shelves, gold: Math.max(0, has.town.gold - kept.gold),
       // What those of its building wear and what it is known for, whether there is any or not; and of the hundreds of other things it makes for the shop, those that are there.
       sells: trade === 'shop' ? [...new Set([...defOf(town).units.filter(u => u.kit && offeredAt({at: u.at, also: alsoAt(u.creature)}).includes(at)).flatMap(u => u.kit!.flatMap(set => Object.values(set))),
         ...wares.filter(r => r.staple).flatMap(r => Object.keys(r.items!)), ...goods.filter(i => wares.some(r => r.items![i.def])).map(i => i.def)])] : [],
@@ -1093,7 +1097,10 @@ export function townsfolk(h: Hooks) {
       const own = placeAt(ctx, ctx.db.station.key.find(f.key)), at = own ?? roomOf(ctx, town, here, w.index, '');
       // What they were to ride went to somebody else meanwhile.
       if (readyFor(ctx, town, unit, w.key) < 0) return false;
-      if (!by(at, own ? 0.5 : 3.5) || !spend(ctx, town, feeOf(ctx, town, unit), fundOf(ctx, town, unit), w)) return false;
+      const fee = feeOf(ctx, town, unit);
+      if (!by(at, own ? 0.5 : 3.5) || !spend(ctx, town, fee, fundOf(ctx, town, unit), w)) return false;
+      // The gold of it is their pay. What else it takes is used up.
+      h.earns(ctx, c, fee.gold ?? 0);
       ctx.db.hiring.key.update({...row, until: now + micros(unit.seconds)});
       ctx.db.folk.key.update({...f, ...face(at.x, at.z)});
       return true;
@@ -4487,7 +4494,7 @@ export function townsfolk(h: Hooks) {
       done: n => Math.hypot(n.x - to.x, n.z - to.z) <= reachCells - 0.15 && done(n)}, 'loot', String(to.id)),
     bring: (m, to) => route(m, [to], {close: 1, budget: 12000, greed: 2, ...wayTo(m.here, to.work)}, 'store', ''),
     goods: (ctx, roomId) => h.goods(ctx, roomId).filter(l => !l.raw || dealsIn(l.raw)), rawOf: h.rawOf,
-    store: (ctx, town, takes) => deal(ctx, town, {takes}), reaches: h.reaches, perform: h.perform, characterOf: h.characterOf,
+    store: (ctx, town, work, takes) => deal(ctx, town, {takes, at: workKey(town, work)}), reaches: h.reaches, perform: h.perform, characterOf: h.characterOf,
   });
 
   // ---- Soldiers ----

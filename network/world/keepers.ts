@@ -6,6 +6,7 @@
 // walk, reach and take things as any character does, by what townsfolk.ts lends.
 import type {Actor, Context, Scene} from './index';
 import {spot} from './character';
+import {isKept} from './items';
 import {FETCHED, fetches, homeward, type Lying} from './errands';
 import {fenceOf, piecesOf, shelve} from './holdings';
 import {trades, type JobRole} from './jobs';
@@ -37,8 +38,8 @@ export interface Lent<M extends Mind> {
   goods(ctx: Context, roomId: string): Lying[];
   /** What an item is so many units of, if it is (items.ts resource). */
   rawOf(def: string): Resource | undefined;
-  /** So much into a town's stores; false if there is no room for it. */
-  store(ctx: Context, town: string, load: Price): boolean;
+  /** So much into what one of a town's buildings holds (work: its number, 0 for the hall); false if there is no room for it. */
+  store(ctx: Context, town: string, work: number, load: Price): boolean;
   reaches(scene: Scene, c: Actor, from: Node, item: Lying): boolean;
   perform(ctx: Context, c: Actor, action: {act: 'take', item: bigint}, scene: Scene): unknown;
   characterOf(ctx: Context, key: string): Actor | undefined;
@@ -49,14 +50,14 @@ const npc = (key: string) => 'npc:' + key;
 const off = (a: {x: number, z: number}, b: {x: number, z: number}) => Math.max(Math.abs(a.x - b.x), Math.abs(a.z - b.z));
 
 export function keepers<M extends Mind>(h: Lent<M>) {
-  /** What one of them has picked up and not brought home. */
-  const finds = (ctx: Context, key: string) => piecesOf(ctx, npc(key)).filter(i => i.slot.startsWith('pack:'));
+  /** What one of them has picked up and not brought home. What is their own is no find (items.ts isKept). */
+  const finds = (ctx: Context, key: string) => piecesOf(ctx, npc(key)).filter(i => i.slot.startsWith('pack:') && !isKept(i.slot));
 
-  /** So many units of something into the stores, where any load goes. Every one of them is either there or still in their hands. */
-  function store(ctx: Context, town: string, id: bigint, what: Resource) {
+  /** So many units of something into the stores of the building they are in. Every one of them is either there or still in their hands. */
+  function store(ctx: Context, town: string, work: number, id: bigint, what: Resource) {
     const row = ctx.db.stack.id.find(id);
     let left = row?.amount ?? 0;
-    for (let n = Math.min(left, AT_ONCE); n && h.store(ctx, town, {[what]: n}); n = Math.min(left, AT_ONCE)) left -= n;
+    for (let n = Math.min(left, AT_ONCE); n && h.store(ctx, town, work, {[what]: n}); n = Math.min(left, AT_ONCE)) left -= n;
     if (row && left) { if (left < row.amount) ctx.db.stack.id.update({...row, amount: left}); return; }
     ctx.db.item.id.delete(id); ctx.db.stack.id.delete(id); ctx.db.issued.id.delete(id);
   }
@@ -68,7 +69,7 @@ export function keepers<M extends Mind>(h: Lent<M>) {
       // Found, and so nobody's any more who was sent out with it.
       for (const i of mine) {
         const raw = h.rawOf(i.def);
-        if (raw) store(ctx, m.town.key, i.id, raw); else { ctx.db.issued.id.delete(i.id); shelve(ctx, i.id, fenceOf(m.town.key)); }
+        if (raw) store(ctx, m.town.key, desk.work, i.id, raw); else { ctx.db.issued.id.delete(i.id); shelve(ctx, i.id, fenceOf(m.town.key)); }
       }
       m.save({job: '', at: '', tries: 0, legAt: now});
       return true;

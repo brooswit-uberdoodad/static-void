@@ -25,7 +25,7 @@ import {skillsOf, UNSKILLED, type Skills} from './skills';
 import {CLEAR, type Other, Crowd, among, apart, landedOn, landing, open, other} from './bodies';
 import {gauge, type Course, type Leaper, type Reach as Leaps} from './leaps';
 import {steer, type Ground as Footing} from './nav';
-import {handling, moved, type Defs, type Held, type SwingTiming, type Fists, checkDefs, checkFists, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade, priced} from './items';
+import {handling, moved, type Defs, type Held, type SwingTiming, type Fists, checkDefs, checkFists, planMove, freePack, isKept, packSlot, FINDS, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade, priced} from './items';
 import {checkStacks, exchange, merges, roomFor as roomInPack, stackDefs, type Carried, type Change} from './stacks';
 import {type Price, type Resource} from './ledger';
 import {isPrivate} from './items';
@@ -1012,6 +1012,16 @@ function repack(ctx:Context, c:Actor, change:Change) {
     const scope = scopeFor(owner, slot, c.roomId);
     makeItem(ctx, {id:0n, roomId:c.roomId, def, owner, slot, scope, x:0, z:0}, amount);
   }
+}
+// Gold for one of the server's people to keep, every unit of it there is from now on: in their own places of their backpack, and never
+// on a stack they only found, or at their feet with no place left for it. A game with no gold to carry has no such thing.
+function earns(ctx:Context, c:Actor, gold:number) {
+  const kind = stacksOn ? stackDefs(defs).gold : undefined;
+  if (!kind || !(gold > 0)) return;
+  const finds = Array.from({length:FINDS}, (_, i)=>({id:0n, def:'', slot:packSlot(i), amount:0}));
+  const change = exchange(defs, [...finds, ...packed(ctx, carrierOf(c)).filter(i=>isKept(i.slot))], backpack, {}, {gold});
+  if (change) return repack(ctx, c, change);
+  for (let left = gold; left > 0; left -= kind.most) makeItem(ctx, {id:0n, roomId:c.roomId, def:kind.def, owner:'', slot:'', scope:c.roomId, ...spot(c)}, left);
 }
 const scopeFor = (owner:string, slot:string, roomId:string) => isPrivate(slot) ? 'pack:'+owner : roomId;
 const noStance = {activeKit:0, drawn:false, gripMask:0, blocking:false};
@@ -3189,7 +3199,7 @@ function trade(ctx:Context, c:Actor, ask:Extract<Intent, {act:'trade'}>, scene:S
   const it = 'id' in done ? ctx.db.item.id.find(done.id) : undefined;
   // What came with somebody and was never made is nobody's to keep (holdings.ts shelve).
   if (it && ctx.db.issued.id.find(it.id)) return;
-  if (!people.deal(ctx, at.town, buys ? {takes:gold, gives:goods} : {takes:goods, gives:gold})) return;
+  if (!people.deal(ctx, at.town, {...buys ? {takes:gold, gives:goods} : {takes:goods, gives:gold}, at:at.work})) return;
   // The town has done its half by now. Should the other fail this throws, for the database to take back the whole call (not tried yet in a running one).
   if (it && !buys && !shelve(ctx, it.id, fenceOf(at.town))) throw new Error('Half a trade');
   repack(ctx, c, done.change);
@@ -3218,6 +3228,7 @@ function take(ctx:Context, c:Actor, id:bigint, to:string|undefined, scene:Scene)
   if (units) {
     let {amount} = units;
     for (const onto of packed(ctx, owner)) {
+      if (c.kind === 'npc' && isKept(onto.slot)) continue; // what is their own stays apart from what they find
       const n = merges(defs, {...it, amount}, onto);
       if (n) ctx.db.stack.id.update({...ctx.db.stack.id.find(onto.id)!, amount:onto.amount + n});
       amount -= n;
@@ -5534,6 +5545,7 @@ const people = townsfolk({chip:conjuring.chip, first:(ctx, key) => catalog.size 
   pocket:(ctx, c) => stacksOn && c.kind !== 'npc' ? {
     room:what => roomInPack(defs, packed(ctx, carrierOf(c)), backpack, what),
     gain:(what, n) => { trades(ctx, c, {}, {[what]:n}); }} : undefined,
+  earns,
   idle:(ctx, key) => !stunned(ctx, key) && !pendingAttack(ctx, key),
   harm:speed => fallRules ? fallDamage(fallRules, speed) : 0,
   gait:(ctx, c) => mountOf(ctx, c.key)?.kind.pace ?? (waysOf(ctx, c.key).quick ? BRISK_PACE : 1),

@@ -12,7 +12,7 @@
 //            town has a use for stays where it is, a room saved on the way home goes on with it, and somebody else may be there first.
 //   keeper   A shopkeeper goes to the counter of the building they have their job in, once there is one, and stands there.
 //   posts    An outpost of a town has a fence and a custodian too, beside the hall's: that one fetches what lies out there, and
-//            brings it home to the outpost, and it is the same town's to sell.
+//            brings it home to the outpost, and it is the same town's to sell. Raw stuff is in the outpost's stores then, not the hall's.
 //   apart    What one town has is not the other's; a room saved and opened again has the same to sell; a new world has none of it.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-traders.test.cjs [hired|fetch|race|shut|danger|moved|killed|full|stores|keeper|posts|apart]
 'use strict'
@@ -66,8 +66,10 @@ function clear(w, site) {
 }
 const lay = (w, def, at, issued) => { const {id} = w.db.item.insert({id: 0n, roomId: w.room, def, owner: '', slot: '', scope: w.room, x: at.x, z: at.z}); if (issued) w.db.issued.insert({id, roomId: w.room, at: w.clock}); return id }
 const pile = (w, what, amount, at) => { const id = lay(w, what, at); w.db.stack.insert({id, roomId: w.room, amount}); return id }
-/** How many units of each there are on the ground and in the hands of a town's custodians. */
-const loose = w => { const has = Object.fromEntries(RAW.map(r => [r, 0])); for (const s of w.db.stack.iter()) { const i = w.db.item.id.find(s.id); assert.ok(i, 'no units of nothing'); if (!i.owner || i.owner.startsWith('npc:')) has[i.def] += s.amount } return has }
+/** Their own, from the fourth place of a backpack on (items.ts isKept). */
+const kept = i => i.slot.startsWith('pack:') && Number(i.slot.slice(5)) >= 3
+/** How many units of each there are on the ground and in the hands of a town's custodians, but for anybody's pay. */
+const loose = w => { const has = Object.fromEntries(RAW.map(r => [r, 0])); for (const s of w.db.stack.iter()) { const i = w.db.item.id.find(s.id); assert.ok(i, 'no units of nothing'); if (!kept(i) && (!i.owner || i.owner.startsWith('npc:'))) has[i.def] += s.amount } return has }
 /** Called on every tick instead of books: what of it is gone since the tick before has to be in that town's stores, all of it, and nothing else. */
 const handedIn = (w, n) => { let was = loose(w); return () => { const now = loose(w), load = {}; for (const r of RAW) if (now[r] !== was[r]) load[r] = was[r] - now[r]; if (Object.keys(load).length) w.brought.push([n, load]); was = now; w.books() } }
 /** A house made one block of stone, and the middle of it. */
@@ -81,7 +83,8 @@ function shutIn(w, n) {
     db.townWork.key.update({...work, total: cubes.length, missing: 0, hurt: 0, stamp: work.stamp + 1n}) })
   return {x: (s.minX + s.maxX) >> 1, z: (s.minZ + s.maxZ) >> 1}
 }
-const packed = (w, key) => items(w).filter(i => i.owner === 'npc:' + key && i.slot.startsWith('pack:')).map(i => i.id)
+/** What somebody has picked up: all in their backpack but their own pay. */
+const packed = (w, key) => items(w).filter(i => i.owner === 'npc:' + key && i.slot.startsWith('pack:') && !kept(i)).map(i => i.id)
 
 const parts = {
   hired() {
@@ -92,10 +95,10 @@ const parts = {
   },
   fetch() {
     const {w, n, site} = begun(), key = one(w, n, 'custodian').key, cells = openCells(w, site), left = lay(w, 'mace', cells[12])
-    const ids = [6, 20, 34, 48, 60].map((i, k) => lay(w, k % 2 ? 'sword' : 'handaxe', cells[i], k % 2)), before = items(w).length
+    const ids = [6, 20, 34, 48, 60].map((i, k) => lay(w, k % 2 ? 'sword' : 'handaxe', cells[i], k % 2)), pieces = () => items(w).filter(i => !kept(i)).length, before = pieces()
     let most = 0, last, from = w.clock
     w.until('all of it is the fence\'s', 600, () => ids.every(id => stocked(w, n).includes(id)), () => { w.books(); const b = bodyOf(w, key); most = Math.max(most, packed(w, key).length)
-      assert.equal(items(w).length, before, 'none lost, none made'); if (last) assert.ok(off(last, b) < 3.5, 'on foot, at most a second at a time'); last = {x: b.x, z: b.z} })
+      assert.equal(pieces(), before, 'none lost, none made'); if (last) assert.ok(off(last, b) < 3.5, 'on foot, at most a second at a time'); last = {x: b.x, z: b.z} })
     assert.ok(most >= 2 && most <= 3, 'several at a time: ' + most); assert.equal(w.db.item.id.find(left).owner, '', 'nobody pays for that')
     for (const id of ids) { const i = w.db.item.id.find(id); assert.equal(i.scope, 'away:' + stallOf(w, n)); assert.equal(i.slot, ''); assert.ok(!w.db.issued.id.find(id), 'and it stays') }
     return ids.length + ' in ' + Number(w.clock - from) / 1e6 + ' s, ' + most + ' at a time'
@@ -205,8 +208,17 @@ const parts = {
     w.lose(() => { w.db.route.key.delete(key); w.db.folk.key.update({...rowOf(w, key), job: 'linger', at: String(w.clock), leg: 0, tries: 0, legAt: w.clock, nextAt: w.clock}) })
     w.until('they take what lies at their feet', 1, () => packed(w, key).includes(id), w.books); assert.ok(beat() > 0, 'and at once')
     w.until('it is the town\'s to sell', 200, () => stocked(w, n).includes(id), () => { w.books(); had ||= packed(w, key).includes(id); assert.ok(!packed(w, hall).length, 'not the one from the hall') })
-    assert.ok(had && off(bodyOf(w, key), home) < 14, 'brought home to the outpost'); for (const role of ['fence', 'custodian']) w.run(20, () => { w.books(); assert.ok(w.people(n, role).length <= 2) })
-    return 'one of each at the outpost and at the hall; what lay out there was brought in there'
+    assert.ok(had && off(bodyOf(w, key), home) < 14, 'brought home to the outpost')
+    // Raw stuff goes into the stores of the building they are based in: all of it there, none of it in the hall, and the town has as much more.
+    const T = w.room + '/' + n, desk = w.db.station.key.find(key).work, lies = work => { const r = work === T + '/0' ? w.db.townStock.key.find(T + '/stock/metal') : w.db.workStock.key.find(work + '/stock/metal'); return r ? r.amount + r.war : 0 }
+    assert.notEqual(desk, T + '/0'); w.until('a moment as before', 10, () => beat() > 1 && beat() < 6, w.books); const b = bodyOf(w, key), raw = pile(w, 'metal', 37, {x: Math.round(b.x), z: Math.round(b.z)}), look = handedIn(w, n); let was
+    w.lose(() => { w.db.route.key.delete(key); w.db.folk.key.update({...rowOf(w, key), job: 'linger', at: String(w.clock), leg: 0, tries: 0, legAt: w.clock, nextAt: w.clock}) })
+    w.until('they take that too', 1, () => packed(w, key).includes(raw), look)
+    w.until('and it is in the stores', 200, () => { if (!w.db.item.id.find(raw)) return true; assert.ok(packed(w, key).includes(raw)); was = {post: lies(desk), hall: lies(T + '/0'), all: w.stores(n).metal}; return false }, look)
+    assert.ok(!w.db.stack.id.find(raw) && off(bodyOf(w, key), home) < 14, 'by their own hands, at the outpost')
+    assert.deepEqual({post: lies(desk), hall: lies(T + '/0'), all: w.stores(n).metal}, {post: was.post + 37, hall: was.hall, all: was.all + 37}, 'all of it out there')
+    for (const role of ['fence', 'custodian']) w.run(20, () => { w.books(); assert.ok(w.people(n, role).length <= 2) })
+    return 'one of each at the outpost and at the hall; what lay out there was brought in there, and the metal is in its stores'
   },
   apart() {
     const {w, n, other} = begun(), of = name => { const s = w.sites.find(s => s.name === name), at = s.plan.works[0].front; return {x: s.site.x + at.x, z: s.site.z + at.z} }, mine = lay(w, 'sword', of(n)), theirs = lay(w, 'sword', of(other))

@@ -5,6 +5,7 @@
 //      and what its players are told of it is the same.
 //   3. A town with next to nothing in its hall builds with what lies in another building of its own. What players are
 //      told is the sum. All of it is on the books at every tick.
+//      What somebody deals with it for in a building comes into that one and out of it.
 //   4. That building in ruins, and the hall too: what lay there is the town's still, and it builds itself up again with it.
 //   5. A batch is stored where it is smelted.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-stores.test.cjs
@@ -89,6 +90,15 @@ bare(); put(farm, LOT)
   const left = inIt(farm)
   assert.ok((left.wood ?? 0) < 900 || (left.stone ?? 0) < 900, 'and that is where it was taken')
   notes.push('an empty hall and a full farm: ' + (w.ledger.blocks - before) + ' blocks, out of what lay there')
+}
+// Somebody deals with it there: what they bring lies there, and what they get comes from there while there is any. Nothing else moves.
+{
+  const {people} = api.inside, hall = w.works(n, 'hall')[0], dealt = (at, takes, gives) => w.lose(() => assert.equal(people.deal(w.host, key, {takes, gives, at: at.key}), true))
+  const inHall = () => [text(w.town(n)), ...[...db.townStock.iter()].filter(s => s.town === key && s.resource !== 'metal').map(text)], metal = () => db.townStock.key.find(key + '/stock/metal').amount
+  w.lose(() => put(farm, {...LOT, stone: 3000})); const was = inHall(), had = w.stores(n), there = inIt(farm), bars = metal()
+  dealt(farm, {metal: 7}, {stone: 5}); assert.equal(metal(), bars, 'none of it comes to the hall'); assert.deepEqual(inIt(farm), {...there, metal: there.metal + 7, stone: there.stone - 5})
+  dealt(hall, {metal: 3}); assert.equal(metal(), bars + 3)
+  assert.deepEqual(inHall(), was); assert.deepEqual(w.stores(n), {...had, metal: had.metal + 10, stone: had.stone - 5})
 }
 {
   w.raze(farm); w.raze(w.works(n, 'hall')[0])
