@@ -718,9 +718,11 @@ export const GLIDE = 512;
 /** Act bits of these steps too, never a client's: what lasts on the walker (Ways) that
  * a step goes by. It walks at BRISK_PACE times the speed, or jumps at SPRINGY_SPEED. */
 export const BRISK = 4096, SPRINGY = 8192, BRISK_PACE = 1.5;
+/** And one of somebody a leap carries (soars), crouched or not as far as it is told. */
+export const SOAR = 16384;
 /** How far a step of move() goes across, sprint as move() is told it. */
 export const stepOf = (act:number, crouch:boolean, sprint:number) =>
-  crouch ? act & SKID ? sprint : act & BRISK ? CROUCH_STEP * BRISK_PACE : CROUCH_STEP
+  act & SOAR ? sprint : crouch ? act & SKID ? sprint : act & BRISK ? CROUCH_STEP * BRISK_PACE : CROUCH_STEP
     : (act & SPRINT) && sprint > 0 ? sprint : act & BRISK ? STEP * BRISK_PACE : STEP;
 /** One step of a tick: move(), on its own or among others, from w with these act
  * bits and this input, step cells far. */
@@ -774,10 +776,34 @@ function skid(w:Walker, act:number, {pace, way}:{pace:number, way:number}, runs:
   return left > 0 ? {...next, pace:left, way, ride:riding(SKIDS, 0, rideOf(next).leaps)} : next;
 }
 
-/** One tick for a character that may sprint, or slide along the ground: one or
- * more legs of it. */
+// A leap that something else than their own legs gave them (places.ts). It carries
+// whoever it threw, on the way and at the speed it did, for as long as they are in the air
+// with nothing in their hands: what they press or look at neither turns nor speeds nor holds
+// them up, but they catch a ledge in reach as they do in any jump, and that ends it. What
+// is in the way takes the speed that is lost on it, as of a slide, and once there is none
+// left they steer again like anybody who falls. It is kept as a slide is, in pace, way and
+// ride: SKIDS on the ground is a slide, and in the air this.
+/** How fast and where to a leap carries a walker in its next tick, if one does. */
+export function soars(w:Walker):{pace:number, way:number} | undefined {
+  const {pace = 0, way = 0} = w;
+  return w.vy !== 0 && pace > 0 && !clinging(w.grip ?? 0) && rideOf(w).state === SKIDS ? {pace, way} : undefined;
+}
+function soar(w:Walker, act:number, {pace, way}:{pace:number, way:number}, leg:Leg):Walker {
+  const {pace:_, way:__, speed:___, course:____, ...from} = w, [mx, mz] = headed(way), far = STEP * pace / PACE, legs = Math.max(1, Math.ceil(far / LEG));
+  const bits = act & ~(SPRINT | JUMP) | SOAR, on = (n:Walker) => n.vy !== 0 && !clinging(n.grip ?? 0);
+  let next = leg(from, bits, far / legs, mx, mz);
+  for (let i = 1; i < legs && on(next); i++) next = leg(next, bits | GLIDE, far / legs, mx, mz);
+  // Down with DUCK held: crouched at once, as after any fall.
+  if (!on(next)) return act & DUCK && next.vy === 0 && !next.grip ? {...next, crouch:true} : next;
+  const went = ((next.x - w.x) * mx + (next.z - w.z) * mz) / INPUT_SCALE, left = went < far - 1 / 64 ? whole(went / STEP * PACE) : pace;
+  return left > 0 ? {...next, pace:left, way, ride:riding(SKIDS, 0, rideOf(next).leaps)} : next;
+}
+
+/** One tick for a character that may sprint, slide along the ground, or be carried by a
+ * leap: one or more legs of it. */
 export function run(w:Walker, mx:number, mz:number, act:number, sprint:Sprint, leg:Leg):Walker {
-  const slide = skids(w, act);
+  const flight = soars(w), slide = skids(w, act);
+  if (flight) return soar(w, act, flight, leg);
   if (slide) return skid(w, act, slide, (act & SPRINT) !== 0 && !!sprint.skills && (mx !== 0 || mz !== 0), leg);
   const {pace, way, speed, course, ...from} = w, asked = (act & SPRINT) !== 0 && (mx !== 0 || mz !== 0);
   const going = asked && sprint.skills ? paced(w, mx, mz, sprint.skills, sprint.turnRate) : undefined;
@@ -1457,7 +1483,7 @@ const LEAPS = 32;
 export const riding = (state:number, wall:number, leaps:number) => state + 4 * wall + LEAPS * leaps;
 /** What a walker's ride says: state is 0 for neither, RUN or SLIDE; wall the
  * way to the wall, 1 to 4 for +x, -x, +z and -z, or 0; leaps the count. On the
- * ground state is SKIDS for whoever slides along it. */
+ * ground state is SKIDS for whoever slides along it, and in the air for whoever a leap carries. */
 export function rideOf(w:{ride?:number}) {
   const ride = w.ride ?? 0;
   return {state:ride % 4, wall:Math.floor(ride % LEAPS / 4), leaps:Math.floor(ride / LEAPS)};
