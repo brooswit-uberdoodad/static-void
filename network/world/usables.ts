@@ -35,8 +35,8 @@ export type Part = {
 export type Usable = {id:string, kind:'potion' | 'scroll' | 'throwable' | 'device',
   charges:number, every:number, cast:number, recover:number, motion?:string, form:Form, does:Part[], look?:string,
   // When an NPC that has one uses it: with a foe in range, hurt itself, or with a hurt friend in reach.
-  ai?:'foe' | 'hurt' | 'friend'};
-export type Artifact = {id:string, kind:'artifact', slots:string[], on:string, cooldown:number, shares?:string, does:Part[]};
+  ai?:'foe' | 'hurt' | 'friend', price?:number};
+export type Artifact = {id:string, kind:'artifact', slots:string[], on:string, cooldown:number, shares?:string, does:Part[], price?:number};
 export type Entry = Usable | Artifact;
 
 export const isArtifact = (e:Entry):e is Artifact => e.kind === 'artifact';
@@ -158,7 +158,7 @@ export function withUsables(defs:Defs, usables:ReadonlyMap<string, Entry>):Defs 
   const more = [...usables.values()].map((e):[string, ItemDef] => {
     const own = defs[e.id];
     if (own && (own.hand || own.resource || own.slots)) throw Error('usable ' + e.id + ' is already an item that is held or worn');
-    return [e.id, {...own, ...(isArtifact(e) ? {slots:e.slots} : {quick:true})}];
+    return [e.id, {...own, ...(e.price === undefined ? {} : {price:e.price}), ...(isArtifact(e) ? {slots:e.slots} : {quick:true})}];
   });
   return more.length ? {...defs, ...Object.fromEntries(more)} : defs;
 }

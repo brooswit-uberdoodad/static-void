@@ -50,7 +50,7 @@ const program=ts.createProgram(['survey','walk','items','arrow','impact','sweep'
 const errors=ts.getPreEmitDiagnostics(program)
 assert.equal(errors.length,0,ts.formatDiagnostics(errors,{getCanonicalFileName:f=>f,getCurrentDirectory:()=>out,getNewLine:()=>'\n'}))
 program.emit()
-const {missing,checkUsables,chargesLeft,spent}=require(out+'/check/usables.js')
+const {missing,checkUsables,withUsables,chargesLeft,spent}=require(out+'/check/usables.js')
 const {TICK_MICROS,cellOf,SPRINT}=require(out+'/check/walk.js')
 const load=require('./test-module.cjs')
 let {api,client,timer,db,rules,survey,rolls}=load(out)
@@ -275,6 +275,9 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
   bad('healing_draught',e=>{e.charges=0},/charges/); bad('healing_draught',e=>{e.does[0].n=9},/mend\.n/); bad('ember_dart',e=>{delete e.form.speed},/./); bad('ember_dart',e=>{e.form.kind='blink'},/blink/)
   bad('phoenix_feather',e=>{e.slots=['nose']},/./); bad('ember_dart',e=>{e.does.push({do:'raise'})},/raise/); assert.deepEqual(missing(one('ember_dart')),[])
   assert.throws(()=>checkUsables([list[0],list[0]],armour),/twice/)
+  // What it costs in a shop is the item's own price (trade.ts), as with any other.
+  { const id='healing_draught', made=price=>withUsables({[id]:{worth:2}},checkUsables([{...one(id),...price}],armour))[id]
+    assert.deepEqual(made({price:36}),{worth:2,price:36,quick:true}); assert.deepEqual(made({}),{worth:2,quick:true}) }
   assert.equal(chargesLeft({max:4,every:10n},0n,5n),4); assert.equal(spent({max:4,every:10n},0n,5n),15n); assert.equal(chargesLeft({max:4,every:10n},15n,5n),3)
   notes.push('numbers and words a game may not have')
 }
