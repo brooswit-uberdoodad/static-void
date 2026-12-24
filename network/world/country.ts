@@ -18,7 +18,7 @@
 // Before there were such pieces, an outpost had a road a cell wide back to its town, and a lot one to
 // that. Those stay as they lie, and what is new goes on from them (roadOn).
 import {LEVEL, flight, floorOver, footOf, footUnder, lowest, treadOf, type GroundRules, type Laid} from './grades';
-import {seekOutpost, type Box, type Cell, type Land, type Post, type Site, type Want} from './outposts';
+import {MAX_OUTPOSTS, seekOutpost, type Box, type Cell, type Land, type Post, type Site, type Want} from './outposts';
 import {edged, edgesOf, leads, isStreet, overOf, packPiece, rowsOf, seekStreet, startAt, starting, streetsFor, threshold, unpackPiece, type Piece, type Start, type StreetRules, type Streetland} from './streets';
 import {atMost, finish, type Seeking} from './seeking';
 import {mix} from './terrain';
@@ -45,12 +45,26 @@ export interface LotRow extends OutpostRow {
 export interface Outpost extends OutpostRow, Partial<Pick<LotRow, 'post' | 'name'>> {cells: readonly Under[]; road?: readonly Under[]}
 /** top: how high somebody walks over it, y by default. stair: that is a stair. up: the highest block there is from y on with no gap, y by default. */
 export type Under = Cell & {y: number, top?: number, stair?: boolean, up?: number};
+/** The vertical coordinates a plan covers: the cap's upper surface counts
+ * as the old floor coordinate for terrain bookkeeping, but never as a block. */
+export function underPlan(cubes: ReadonlyArray<Raised['cubes'][number]>): Under[] {
+  const low = new Map<string, Under>(), at = new Set<string>();
+  for (const {id, x, y, z} of cubes) {
+    const k = x + ',' + z, was = low.get(k); at.add(k + ',' + y);
+    const high = shapeOf(id)?.capRgb ? y + 1 : y;
+    if (high !== y) at.add(k + ',' + high);
+    const top = was?.top ?? -Infinity;
+    low.set(k, {x, z, y: Math.min(y, was?.y ?? y), ...high >= top ? {top: high, stair: shapeOf(id)?.shape === 'ramp'} : {top, stair: was!.stair}});
+  }
+  for (const [k, c] of low) { let up = c.y; while (at.has(k + ',' + (up + 1))) up++; c.up = up; }
+  return [...low.values()];
+}
 /** The numbers of an outpost's works. */
 export const OUT = 1000;
 export const hallAt = (n: number) => OUT + 2 * n;
 export const roadAt = (n: number) => OUT + 2 * n + 1;
 /** The number of the first lot, and of all lots after that: there are never so many outposts. */
-export const LOT = 64;
+export const LOT = MAX_OUTPOSTS + 1;
 /** The root of what is built outside the town's own gates. */
 export const HALL = LOT - 1;
 /** Which outpost or lot a work belongs to, or undefined for one of the town's own. */
@@ -174,15 +188,23 @@ function hallOn(height: (x: number, z: number) => number, town: number, at: Cell
   const made = raise(def, town, {kind: 'building', name, structure, seed, tx: 0, tz: 0, turns, door}, shapeOf);
   if (!made) throw Error('No layout for the ' + name + ' of an outpost');
   const put = <T extends {x: number, y: number, z: number}>(c: T): T => ({...c, x: c.x + at.x + min.x, y: c.y + base, z: c.z + at.z + min.z});
-  const cubes = made.cubes.map(put), under: typeof cubes = [], done = new Set<string>(), footing = def.towns[town].paint?.[out.footing] ?? out.footing;
+  const cubes = made.cubes.map(put), under: typeof cubes = [], done = new Set<string>(), paint = def.towns[town].paint ?? {}, footing = paint[out.footing] ?? out.footing;
+  const caps = new Map(Object.entries(def.grades?.floorCaps ?? {}).map(([floor, cap]) => [paint[floor] ?? Number(floor), paint[cap] ?? cap]));
+  const combined = new Set<(typeof cubes)[number]>();
   for (const c of cubes) {
     const k = c.x + ',' + c.z;
     if (done.has(k)) continue; // from the ground up: the first over a cell is the lowest
     done.add(k);
-    for (let y = def.grades ? footOf(lowest(height, c.x, c.z), c.y, spanOf(c).lo) : Math.max(base - out.deep, Math.floor(height(c.x, c.z) + STEP)); y < c.y; y++) under.push({id: footing, x: c.x, y, z: c.z, turns: 0});
+    for (let y = def.grades ? footOf(lowest(height, c.x, c.z), c.y, spanOf(c).lo) : Math.max(base - out.deep, Math.floor(height(c.x, c.z) + STEP)); y < c.y; y++) {
+      // The top quarter of the highest footing already holds the ground floor.
+      // Give it that floor as its surface instead of placing a second overlapping slab.
+      const cap = y === c.y - 1 && c.y === base ? caps.get(c.id) : undefined;
+      if (cap !== undefined) combined.add(c);
+      under.push({id: cap ?? footing, x: c.x, y, z: c.z, turns: 0});
+    }
   }
   under.sort((a, b) => a.y - b.y);
-  return {cubes: [...under, ...pave(height, town, [...stairs].reverse()), ...cubes], stations: made.stations.map(put),
+  return {cubes: [...under, ...pave(height, town, [...stairs].reverse()), ...cubes.filter(c => !combined.has(c))], stations: made.stations.map(put),
     // The watch on the wall starts from where its way up ends, whatever rooms it has (townsfolk.ts postsOf).
     spots: [...made.spots, ...name === RING ? made.tops! : []].map(put)};
 }

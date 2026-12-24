@@ -439,8 +439,9 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
   // An NPC's is no other: a player it has no quarrel with, and not one at war with it. Its AI goes to nobody but its own.
   const its=spare('kind_dart'); E.move(its,'quick:2')
   for (const [faction,health] of [['',12],['tide',10]]) { later(60n*S); A.set({x:-9,z:9}); side(B,faction); E.set(start); B.set({x:start.x+4,z:start.z},10); assert.equal(E.use(2),''); wait(2n*S); assert.deepEqual([B.health(),E.charges(its)],[health,3]) }
-  side(A,''); side(B,''); later(60n*S); E.set(start); B.set({x:start.x+4,z:start.z},10); const wish=()=>{ for (let i=0; i<40; i++) tick(true); return E.charges(its) }; assert.equal(wish(),4,'it sets out to help its own only')
-  side(B,'ember'); E.set(start); B.set({x:start.x+4,z:start.z},10); assert.equal(wish(),3)
+  side(A,''); side(B,''); later(60n*S); E.set(start); B.set({x:start.x+4,z:start.z},10); const wish=()=>{ for (let i=0; i<40 && E.charges(its)===4; i++) { T.set({x:14,z:-14}); tick(true) } return E.charges(its) } // its foe kept out of a dart's reach: it would fight that first
+  assert.equal(wish(),4,'it sets out to help its own only')
+  side(B,'ember'); E.set(start); B.set({x:start.x+4,z:start.z},10); assert.equal(wish(),3); T.set({x:9,z:-9})
   // What hurts is as before: a bolt for foes goes past a player there is no quarrel with.
   side(A,''); side(B,''); E.set({x:-9,z:-9}); api.dropItem(tabs.A,{itemId:has[0]}); wait(S); const dart=A.take('ember_dart','quick:0'); later(60n*S); A.set(start); B.set({x:start.x+4,z:start.z}); assert.equal(A.use(0),''); wait(2n*S); assert.deepEqual([B.health(),A.charges(dart),conditions(B)],[20,3,[]])
   db.item.id.delete(its); clear(); notes.push('what helps reaches players who are no foes')
@@ -1353,7 +1354,7 @@ const near01=(a,b,by)=>Math.abs(a-b)<=by
   for (const [x,z,up,from] of [[-39,31,2.553,1.7],[11,-28,2.461,-1],[-49,-12,-2.061,-.629]]) for (const [what,lay] of [['a trap',net],['a ring',field('spot','sink_ring',0,2)],['a strip',field('line','chalk_line',4,.4)],['a zone',zone]]) {
     const there=y=>side=>{ const [l,off]=lay(side), name=['trap','field'].find(n=>db[n].id.find(l.id))??'projectile', row={...db[name].id.find(l.id),x,y:feet(x,z)+y,z}; db[name].id.update(row); return [row,off] }
     A.set({x:x+9,z:z+9}); assert.deepEqual([feet(x,z),feet(x-5,z)].map(n=>+n.toFixed(1)),[up,from].map(n=>+n.toFixed(1)),'the lie of the land'); assert.equal(E.body().y,0)
-    const near=y=>{ later(100n*S); return over(there(y),{x:x+8,z}) }
+    const near=y=>{ later(100n*S); return over(there(y),{x:x+8,z,y:6}) } // up in the air, where the hill between hides nobody
     assert.deepEqual(near(0),{there:true,within:0},'round '+what+' on its own floor at '+up)
     for (const y of [-up,3,-3]) { const r=near(y); assert.ok(r.there&&r.within,'nothing to it: '+what+' '+y+' off its floor at '+up+': '+JSON.stringify(r)) }
   }

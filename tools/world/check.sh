@@ -14,6 +14,7 @@ node "$out/module/check/terrain.test.cjs"
 node "$out/module/check/structures.test.cjs"
 echo 'PASS seeded Perlin, seams, bounds, rules, rotation, load order, suppression, recursion, landmarks'
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/generation.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/ground-only.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/overlap.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/spawns.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/session.test.cjs "$out/module"
@@ -75,6 +76,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/handholds.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-leaps.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-raid-ways.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-raid-many.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/foundation-order.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-layers.test.cjs
 # What a town keeps by and may sell, building by building, deals with it, and an older world that gets fiber and cloth.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/goods.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-ledger.test.cjs
@@ -145,6 +148,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/creature.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/creature-body.test.cjs
 # Rival camps: the two fight each other, a killing blow turns one on the killer, waves stop at the cap.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/camps.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/aggro-los.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-los.test.cjs
 # NPC gear: real items, dropped once at death, one winner, a scavenger's real upgrade and none for equal gear.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/gear.test.cjs
 # The playtest room: joined and never reset, apart from the other rooms' players, gear and places, gone without a trace.
@@ -167,6 +172,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/likeness.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns.test.cjs --cases "$out/town-cases.txt"
 # What holds a town's blocks up: the rule on its own, then blocks that come down with what they leant on, what workers put back, saved towns.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/support.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/overburden.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-overburden.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-collapse.test.cjs
 # What towns make of a player: who a deed is put down to, once, scores that fade, where they come in, saved grudges.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-reputation.test.cjs
@@ -210,6 +217,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/HandPoseCheck.exe" \
   tools/world/HandPoseCheck.cs "$rt/StaticVoidHands.cs" "$rt/StaticVoidGrasp.cs" "$rt/StaticVoidWalk.cs" "$rt/StaticVoidSessionContracts.cs"
 "$data/MonoBleedingEdge/bin/mono" "$out/HandPoseCheck.exe"
+"$data/MonoBleedingEdge/bin/mono" "$out/HandPoseCheck.exe" --contact-frame > "$out/natural-ledge.txt"
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/natural-ledge.test.cjs "$out/natural-ledge.txt"
 # Ledges and beams of the catalog: the client fills what the server does, and draws just that.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/TileShapesCheck.exe" \
   tools/world/TileShapesCheck.cs "$rt/TileShapes.cs" "$rt/StaticVoidWalk.cs"
