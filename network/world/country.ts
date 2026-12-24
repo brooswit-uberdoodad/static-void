@@ -24,6 +24,7 @@ import {atMost, finish, type Seeking} from './seeking';
 import {mix} from './terrain';
 import {buildable, gradeAt, heightAt, keptClear, landChunk, landKnown, seaOf, shapeOf, size, spanOf, towns, type TownHere} from './survey';
 import {apron, climbs, doorway, raise, roadWide, surfaceOf, turned, type Raised} from './towns';
+import {cellOf, type Columns} from './walk';
 
 /** One as it is kept: all it was when it was laid out, whatever the game's numbers are by now. */
 export interface OutpostRow {
@@ -210,7 +211,7 @@ export function raiseLot(roomId: string, seed: number, here: TownHere, row: LotR
   // How far its door comes out from its plot is how many stairs it was laid out with.
   const x = row.doorX - row.x - door.x, z = row.doorZ - row.z - door.z, steps = x * dx + z * dz;
   if (x !== dx * steps || z !== dz * steps || steps && !towns!.grades) return undefined;
-  const bed = steps ? bedOn(height, row.x, row.z, half, front, structure, c => plannedOf(here).get(c.x + ',' + c.z)?.y, row.name === RING ? towns!.ring?.land?.deep : undefined) : undefined;
+  const bed = steps ? bedOn(height, row.x, row.z, half, front, structure, c => plannedOf(here).get(c.x + ',' + c.z)?.y, row.name === RING ? Infinity : undefined) : undefined; // there was footing enough for a piece of the wall when it was laid out
   if (steps && (bed?.steps !== steps || bed.base !== row.base)) return undefined;
   return hallOn(height, here.index, row, half, front, row.base, layoutOf(seed, row), row.name, bed?.cells, structure);
 }
@@ -281,8 +282,10 @@ export function settle(roomId: string, seed: number, here: TownHere, rows: reado
 /** Where the roads of a town with a wall on land left as it is go through that: for each of them the first cell of its middle that is well outside, and
  * the last well inside. The first out on a side is the gate there. None for a town without a wall. */
 function gatesOf({natural}: TownHere, rows: readonly (OutpostRow & {name?: string, post?: number})[]): {side: number, in: Cell, out: Cell}[] {
-  if (!natural || !rows.some(r => r.name === RING)) return [];
-  const {x, z, size: n} = natural, deep = wallDeep(), found: {side: number, in: Cell, out: Cell}[] = [];
+  const wall = natural ? rows.filter(r => r.name === RING) : [];
+  if (!natural || !wall.length) return [];
+  // As deep as it was laid out, whatever the game says of such walls by now, if anything.
+  const {x, z, size: n} = natural, deep = Math.max(...wall.map(r => frontOf(r) & 1 ? r.maxX - r.minX + 1 : r.maxZ - r.minZ + 1)), found: {side: number, in: Cell, out: Cell}[] = [];
   for (const r of rows.filter(r => r.name === 'road' && r.post === HALL).sort((a, b) => a.n - b.n)) {
     const p = pieceOf(r)!, wide = p.rows.length, side = p.d, far = beyond({x, z, size: n}, r, side);
     if (far < 0 || far >= wide || found.some(g => g.side === side)) continue; // one that is the first with a row outside
@@ -294,7 +297,7 @@ function gatesOf({natural}: TownHere, rows: readonly (OutpostRow & {name?: strin
 /** How many cells of a plot are outside a square's side, less one: how far out its last is. */
 const beyond = ({x, z, size: n}: {x: number, z: number, size: number}, o: {minX: number, minZ: number, maxX: number, maxZ: number}, side: number): number =>
   side === 0 ? o.maxZ - z - n : side === 1 ? o.maxX - x - n : side === 2 ? z - 1 - o.minZ : x - 1 - o.minX;
-/** How many cells deep the wall on such land is. */
+/** How many cells deep a wall on such land is to be. One that is there is as deep as its pieces were laid out. */
 function wallDeep(): number { const s = towns!.structures[towns!.ring!.land!.runs[0]]; return s.depth * towns!.tilesets[s.tileset].tileSize; }
 /** The pieces of that wall with a way up, those beside a gate first, and which way is out. */
 export const lookoutsOf = (here: TownHere): {n: number, out: Cell}[] => (here.natural ? here.outposts ?? [] : []).filter(o => o.name === RING && climbs(towns!.structures[structureAt(o)!] ?? {levels: []}))
@@ -385,6 +388,13 @@ export const besideOf = (here: TownHere, o: Outpost) => {
 };
 /** How high the floor of a work is. */
 export const baseOf = (here: TownHere, work: number): number => outpostOf(here, work)?.base ?? here.site.base;
+/** Whether somebody is up on something: that much over the ground they are at, or over the floor of what is built there, where that is higher. On open ground
+ * their height is over the ground already, and over a column it is as blocks count it (walk.ts), so each is held against its own. */
+export const aloft = (here: TownHere, columns: Columns, {x, z, body}: {x: number, z: number, body?: {y: number}}): boolean => {
+  if (!body) return false;
+  const i = cellOf(x), j = cellOf(z), col = columns(i, j);
+  return body.y > (col ? Math.max(col.base, ...here.worksAt(i, j).map(w => baseOf(here, w))) : 0) + 1.5;
+};
 
 // ---- Where the next one goes ----
 

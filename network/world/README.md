@@ -3136,6 +3136,8 @@ natural: {seeds: [77]}
     else is ever planned on that line, and the pieces go up at each `ring` in `order`, those nearest to a gate first, every block paid for.
   - Where no piece can stand (the sea, a cliff) there is a gap. Workers and soldiers go out by the roads. `ring.watch` stands on the pieces with a way up.
   - Without `ring.land` such a town is open on all sides, and one saved without a wall never gets one. So a game gives it before it lists a seed.
+    One saved with a wall keeps it, whatever `ring.land` says later, or if it is gone: its gates, floors and doors come from the rows of `lot`, and what
+    isn't up yet still goes up. Only a piece whose own structure has another size by then, or is gone, isn't begun any more.
 - **Only new rooms, and only where the pack says so.** Any seed may be in `natural`, high or low, old or new, and no number means it by itself.
   What it says goes for a room when somebody hosts it anew or switches it to that seed. The room then has a row of its own (`room_natural`),
   written with its seed and never after. So a room in use has the ground it had whatever the list says later: levelled without that row, also

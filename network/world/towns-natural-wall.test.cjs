@@ -6,8 +6,11 @@
 //      gate and into every piece; and with all of it up nobody walks in but by the roads and where no piece could stand.
 //   3. In a room: the line is there from the first day and the wall goes up in the order, each block paid for; people go out and
 //      come home, and somebody is on watch up on it. Saved and opened again it is the same, and what is shot down is put up again.
+//   0. (height) Who is up on something counts the same on a hill as on ground under zero.
 //   4. A natural town saved before there were such walls gets none, and loses nothing.
-//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-natural-wall.test.cjs [land|alpha|beta|saved]
+//   5. (kept, changed) One saved with a wall keeps that whatever the game says of such walls later: nothing, another depth, other
+//      pieces, or its own ones in another size. The same gates and the same blocks, and in a room it is lived in, mended and gone on with.
+//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-natural-wall.test.cjs [height|land|kept|changed|alpha|beta|saved]
 'use strict'
 const assert = require('node:assert/strict')
 const homes = require('./fixtures/homes.cjs'), only = process.argv[2], notes = []
@@ -61,6 +64,23 @@ function land() {
     notes.push(here.name + ' of ' + seed + ': ' + ring.length + ' pieces, ' + gates.length + ' gates, ' + Math.round(open / all * 100) + '% open' )
   }
 }
+/** Who is up on something and who is only high up, whatever the height of the land: on open ground a body's own height is over the ground there, and
+ * over what is built, a stump or a tower's floor it is as blocks count it. */
+function height() {
+  const {aloft} = c, ground = 1000, stairs = 1002, wall = 1004, seen = []
+  for (const h of [2.553, 40, -3.4, -40]) {
+    const low = Math.floor(h), floor = low + 3 // the floor of a hall over a slope, at the highest of the ground under it
+    // By cell: 0 is open ground, 1 is that hall where it stands deepest, 2 a piece of wall, 3 a stump, 4 a way of stairs
+    const cols = {1: low, 2: low, 3: low, 4: low}, works = {1: [ground], 2: [wall], 4: [stairs]}
+    const here = {natural: {x: 0, z: 0, size: 120}, site: {x: 0, z: 0, size: 0, base: floor}, raised: x => x === 3 ? undefined : cols[x], worksAt: x => works[x] ?? [],
+      outposts: [{n: 0, base: floor}, {n: 1, base: low}, {n: 2, base: low}]}
+    const up = (x, y) => aloft(here, x => x in cols ? {base: cols[x], spans: []} : undefined, {x, z: 0, body: {y}})
+    seen.push([up(0, 0), up(0, 0.4), up(0, 2), up(1, floor), up(1, floor + 4), up(2, low + 1), up(2, low + 4), up(3, low + 1), up(4, low + 1)])
+    assert.equal(aloft(here, () => undefined, {x: 0, z: 0}), false, 'nor anybody with no body yet')
+  }
+  // On the ground; a step up; in the air over it; on the hall's floor, and on the one over that; at the foot of a wall and on top of it; on a stump; on the stairs.
+  for (const s of seen) assert.deepEqual(s, [false, false, true, false, true, false, true, false, false], 'the same on a hill as under zero')
+}
 const lots = (w, name) => [...w.db.lot.iter()].filter(l => l.town === w.room + '/' + name).sort((a, b) => a.n - b.n)
 function play(room) {
   const w = open(room), {db} = w, seconds = () => Number(w.clock / 1_000_000n), rings = name => w.works(name).filter(isRing)
@@ -98,11 +118,57 @@ function play(room) {
   const [work] = next.works(town.name).filter(isRing); next.raze(work)
   next.until('it is put up again', 4000, () => !next.works(town.name).find(k => k.key === work.key).missing, next.books)
 }
+/** What a game may say of such walls after it has some. thick: deeper pieces, that of its saves are still there; other: its own ones are deeper now. */
+const deeper = t => { t.structures.thick = {...structuredClone(t.structures.rampart), depth: 2}; t.structures.block = {...structuredClone(t.structures.stub), depth: 2}; t.ring.land = {runs: ['thick', 'block'], gates: 2, deep: 1} }
+const LATER = {none: t => { t.ring.land = undefined }, thick: deeper, other: t => { t.structures.rampart.depth = t.structures.stub.depth = 2 }, gone: t => { deeper(t); delete t.structures.rampart; delete t.structures.stub }}
+const games = {}, later = name => games[name] ??= homes({...given, walls: true, change: p => { given.change(p); LATER[name](p.towns) }})
+/** The rows of a wall are all there is to know of it: its gates, and what stands or is still to go up. */
+function kept() {
+  const {solid, stands, lows, ground} = require('./fixtures/roots.cjs')(stage)
+  for (const seed of NATURAL) for (const raw of townsOf(seed)) {
+    const h = ground(seed), hall = c.hallFor('alpha', seed, raw), bare = c.withOutposts(c.settle('alpha', seed, raw, [hall]), [hall], () => undefined, h), rows = [hall, ...c.wallFor('alpha', seed, bare)]
+    const was = c.withOutposts(c.settle('alpha', seed, raw, rows), rows, () => undefined, h), made = rows.map(r => c.raiseLot('alpha', seed, was, r))
+    for (const name of Object.keys(LATER)) {
+      const {out} = later(name), d = require(out + '/check/country.js'), at = require(out + '/check/survey.js').townsOf(seed).find(t => t.name === raw.name), why = name + ' ' + seed + ' ' + raw.name
+      const here = d.withOutposts(d.settle('alpha', seed, at, rows), rows, () => undefined, h)
+      assert.deepEqual(here.plan.gates, was.plan.gates, 'its gates: ' + why); assert.deepEqual(d.walledIn(here), was.natural, why); d.lookoutsOf(here)
+      // What isn't the size it was laid out for any more, or isn't there, isn't begun. What is keeps every block, also over more footing than there may be now.
+      const again = rows.map(r => d.raiseLot('alpha', seed, here, r)), same = name === 'none' || name === 'thick'
+      rows.forEach((r, i) => { if (isRing(r) && !same) assert.equal(again[i], undefined, why); else assert.deepEqual(again[i], made[i], why + ' ' + r.n) })
+      // A town with no wall gets none of what is there already, and has the way out it had.
+      if (name === 'none') { const open = [hall], a = d.withOutposts(d.settle('alpha', seed, at, open), open, () => undefined, h); assert.deepEqual(a.plan.gates, bare.plan.gates, why); assert.equal(d.walledIn(a), undefined) }
+    }
+    // And with all of it up, each gate is still a way out on foot.
+    const blocks = new Map(rows.map((r, i) => [c.hallAt(r.n), lows(made[i].cubes)])), d = require(later('none').out + '/check/country.js'), nav = require(later('none').out + '/check/nav.js')
+    const up = d.withOutposts(d.settle('alpha', seed, raw, rows), rows, n => blocks.get(n), h), spans = solid(seed, up, rows.map((row, i) => ({row, ...made[i]})), up.raised), chunk = (x, z) => landChunk('alpha', seed, Math.floor(x / size), Math.floor(z / size))
+    const on = {solid: (x, z) => chunk(x, z).solid.has(x + ',' + z), slopes: (x, z) => gradeAt(chunk(x, z).surface, x, z), columns: (x, z) => { const s = spans.get(x + ',' + z); return s && {base: up.raised(x, z), spans: s} }, drops: () => Infinity}
+    const node = p => ({x: p.x, z: p.z, y: stands(up, spans, p)}), roads = new Set([key({x: hall.doorX, z: hall.doorZ}), ...rows.filter(o => o.name === 'road').flatMap(o => streets.rowsOf(c.pieceOf(o)).flat()).map(key)])
+    for (const g of up.plan.gates) assert.ok(nav.findPath(on, node({x: hall.doorX, z: hall.doorZ}), [node({x: g.out.x + up.site.x, z: g.out.z + up.site.z})], {inside: (x, z) => roads.has(x + ',' + z), hands: false, budget: 400000})?.every(n => n.move === 'walk'), 'out by its road')
+    notes.push('kept ' + raw.name + ' of ' + seed + ': ' + rows.filter(isRing).length + ' pieces')
+  }
+}
+/** The same in a room, opened again by a game that says something else of its walls: one with some of that built, and some not. */
+function changed() {
+  const w = open('alpha'), rings = (w, name) => w.works(name).filter(isRing), walls = w => w.sites.map(({name}) => lots(w, name).filter(isRing))
+  w.until('a first day', 120, () => w.sites.every(s => w.town(s.name)?.born)); w.until('two pieces of it each', 6000, () => w.sites.every(s => rings(w, s.name).length > 1), () => { for (const {name} of w.sites) for (const k of w.works(name)) if (!k.finished) w.raise(k) })
+  for (const name of Object.keys(LATER)) {
+    const next = later(name).open('alpha', {from: w}), had = walls(w), stood = next.sites.map(s => rings(next, s.name)), blocks = k => [...next.db.townBlocks.iter()].filter(b => b.work === k.key).map(b => b.state)
+    const before = new Map(stood.flat().map(k => [k.key, blocks(k)])), [shot] = stood[0], out = new Set(), home = new Set()
+    next.raze(shot)
+    const look = () => { next.books(); for (const f of next.db.folk.iter()) { const m = next.db.npc.key.find(f.key), s = next.sites.find(s => f.town === 'alpha/' + s.name); if (!m?.health || !s) continue; const d = inFrom(s.natural, {x: m.x, z: m.z}); if (d < -3) out.add(f.key); else if (d > 6 && out.has(f.key)) home.add(f.key) } }
+    next.until(name + ': what is shot down is put up again', 4000, () => !next.db.townWork.key.find(shot.key).missing, look)
+    assert.deepEqual(blocks(shot), before.get(shot.key), name); for (const k of stood.flat()) if (k !== shot) assert.deepEqual(blocks(k), before.get(k.key), name + ' ' + k.key)
+    assert.deepEqual(walls(next), had, name + ': the line as it was laid out')
+    if (name === 'none' || name === 'thick') next.until(name + ': it goes on with it', 4000, () => next.sites.some((s, i) => rings(next, s.name).length > stood[i].length), look)
+    next.until(name + ': out by its gates and home', 4000, () => home.size > 0, look)
+    notes.push(name + ': ' + stood.flat().length + ' pieces kept, ' + home.size + ' out and home')
+  }
+}
 /** A natural town that was founded before such towns had walls keeps to that: its buildings stand where one would go. */
 function saved() {
   const w = homes(given).open('alpha'); w.until('a first day', 60, () => w.sites.every(s => w.town(s.name)?.born)); w.run(60)
   const had = [...w.db.lot.iter()].map(l => l.key), next = open('alpha', {from: w}); next.run(300, next.books)
   assert.ok(![...next.db.lot.iter()].some(isRing)); assert.ok(had.every(k => next.db.lot.key.find(k))); notes.push('one from before has none')
 }
-for (const [name, run] of [['land', land], ['saved', saved], ['alpha', () => play('alpha')], ['beta', () => play('beta')]]) if (!only || only === name) run()
+for (const [name, run] of [['height', height], ['land', land], ['kept', kept], ['changed', changed], ['saved', saved], ['alpha', () => play('alpha')], ['beta', () => play('beta')]]) if (!only || only === name) run()
 console.log('PASS towns natural wall: ' + notes.join('; '))

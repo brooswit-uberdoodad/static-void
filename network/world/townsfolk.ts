@@ -66,7 +66,7 @@ import {FAR, fly, keysOf, settled, Trials, type Course, type Keys, type Leaper} 
 import {mix} from './terrain';
 import {dropSpeed, findPath, flood, standAt, steer, type Ground, type Leg, type Node, type Search} from './nav';
 import {landChunk, raisedAt, shapeOf, size, spanOf, towns, townSince, townsOf, type TownHere} from './survey';
-import {HALL, LOT, OUT, RING, baseOf, besideOf, centreOf, groundAt, hallAt, hallFor, hallOf, hallWork, isPlot, settle, landFor, laneTo, lookoutsOf, outpostAt, outpostOf, outpostsOf, pieceOf, plotsOf, raiseLot, roadAt, roadOn, rootAt, roundAll, roundOut, seekingLot, seekingOutpost, seekingWall, structureAt, surveyed, walledIn, withOutposts, type Chosen, type LotRow, type Outpost, type Root, type Under} from './country';
+import {HALL, LOT, OUT, RING, aloft, baseOf, besideOf, centreOf, groundAt, hallAt, hallFor, hallOf, hallWork, isPlot, settle, landFor, laneTo, lookoutsOf, outpostAt, outpostOf, outpostsOf, pieceOf, plotsOf, raiseLot, roadAt, roadOn, rootAt, roundAll, roundOut, seekingLot, seekingOutpost, seekingWall, structureAt, surveyed, walledIn, withOutposts, type Chosen, type LotRow, type Outpost, type Root, type Under} from './country';
 import {isStreet, rowsOf} from './streets';
 import {ranged, type Post, type Want} from './outposts';
 import {some, type Seeking} from './seeking';
@@ -265,9 +265,6 @@ const treeKey = (roomId: string, x: number, z: number) => roomId + '/' + x + '/'
 const micros = (seconds: number) => BigInt(Math.round(seconds * 1e6));
 const far = (a: {x: number, z: number}, b: {x: number, z: number}) => Math.max(Math.abs(a.x - b.x), Math.abs(a.z - b.z));
 const inSquare = (o: {x: number, z: number, size: number}, p: {x: number, z: number}) => p.x >= o.x && p.z >= o.z && p.x < o.x + o.size && p.z < o.z + o.size;
-/** Whether somebody is up on something, by how high the ground of their town is there. */
-const aloft = (here: TownHere, {x, z, body}: {x: number, z: number, body?: {y: number}}) =>
-  !!body && body.y > (here.natural ? here.raised?.(cellOf(x), cellOf(z)) ?? 0 : here.site.base) + 1.5;
 const share = (key: string) => { let h = 7; for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 0x01000193) >>> 0; return h; };
 /** What a town row stands on: the seed, where the town is and how the works it
  * has laid out so far lie. A server published with other data goes on with the
@@ -2914,7 +2911,7 @@ export function townsfolk(h: Hooks) {
     // Whoever is in the way comes first. Up on watch it is whoever they can hit, and they
     // stay where they are, but come down off the wall to one inside it whom they can't;
     // from the ground they shoot back at somebody that high.
-    const soldier = fights(unit.role), home = holds(unit.role), post = soldier && aloft(here, c) ? watchOf(t, town, here).get(f.key) : undefined, up = !!post;
+    const soldier = fights(unit.role), home = holds(unit.role), post = soldier && aloft(here, t.ground.columns, c) ? watchOf(t, town, here).get(f.key) : undefined, up = !!post;
     // On the way from the job they have to another they go on with it for as long as there is nothing to learn there, and
     // while they are called to whoever is after the town.
     const next = towns!.folk && unit.role !== 'folk' ? ctx.db.hiring.key.find(f.key) : undefined, to = next && ctx.db.townWork.key.find(next.work), into = next && unitOf(town, next.unit);
@@ -2924,7 +2921,7 @@ export function townsfolk(h: Hooks) {
     const ward = escorts(unit.role) && !next ? wardFor(me) : undefined;
     if (escorts(unit.role) && f.raid !== !!ward?.f.raid) f = {...release(ctx, f, {raid: !!ward?.f.raid}), nextAt: f.nextAt};
     const by = escorts(unit.role) && ((o: Target) => far(o, c) <= BY || !!ward && far(o, ward.c) <= THREAT);
-    const foe = unit.role === 'healer' || unit.role === 'folk' || trades(unit.role) ? undefined : home ? theirFoe(me) : by ? nearestFoe(t, c, f, SIGHT, 7, false, by) ?? (!c.body.vy && !c.body.grip ? inShot(t, c, f, SIGHT, by) : undefined) : (up ? undefined : unit.waits && (f.job === 'foe' || aloft(here, c)) ? nearestFoe(t, c, f, HEARS, SIGHT) : nearestFoe(t, c, f, soldier ? SIGHT : ARM)) ?? (soldier && !c.body.vy && !c.body.grip ? inShot(t, c, f, up ? WATCH : SIGHT) : undefined)
+    const foe = unit.role === 'healer' || unit.role === 'folk' || trades(unit.role) ? undefined : home ? theirFoe(me) : by ? nearestFoe(t, c, f, SIGHT, 7, false, by) ?? (!c.body.vy && !c.body.grip ? inShot(t, c, f, SIGHT, by) : undefined) : (up ? undefined : unit.waits && (f.job === 'foe' || aloft(here, t.ground.columns, c)) ? nearestFoe(t, c, f, HEARS, SIGHT) : nearestFoe(t, c, f, soldier ? SIGHT : ARM)) ?? (soldier && !c.body.vy && !c.body.grip ? inShot(t, c, f, up ? WATCH : SIGHT) : undefined)
       ?? (soldier && !up && !unit.waits && !h.breaks(ctx, c) ? nearestFoe(t, c, f, FARSEES, FARSEES, true) : undefined)
       ?? (post && !post.stays ? nearestFoe(t, c, f, HEARS, 7, false, o => within(here, o)) : undefined);
     if (mountUp(me, foe)) return;
