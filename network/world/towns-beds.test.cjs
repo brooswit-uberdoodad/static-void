@@ -1,8 +1,8 @@
-// Whose bed is whose, and what is in each building (the tables home and
-// work_stock in index.ts):
+// Whose bed is whose, and what is in each building (the tables home,
+// home_owner and work_stock in index.ts):
 //   1. Who dies or is gone leaves their bed; nobody else's goes with it.
 //   2. A resume keeps them all; a new host begins them again.
-//   3. A town cleared takes every bed and store that names it, also a bed whose person has no body
+//   3. A town cleared takes every bed, bought home and store that names it, also a bed whose person has no body
 //      or no rows at all any more, and nothing of another town or another room. The same in a pack
 //      with no townsfolk, and in one with no towns.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-beds.test.cjs
@@ -35,6 +35,7 @@ api.leave(w.host); api.joinRoom(w.host, {roomId: 'alpha', intent: 'host'}); asse
 function cleared(m, ctx, town, other, folk) {
   const {db, api: {inside}} = m, home = (key, at, roomId = 'alpha') => db.home.insert({key, roomId, town: at, work: at + '/0', n: db.home.count()})
   const store = (at, roomId = 'alpha') => db.workStock.insert({key: at + '/0/stock/ore', roomId, town: at, work: at + '/0', resource: 'ore', amount: 3, war: 1})
+  const bought = (at, roomId = 'alpha') => db.homeOwner.insert({key: at + '/9', roomId, town: at, owner: 'player:aa'})
   const keys = table => [...db[table].iter()].map(r => r.key).sort()
   for (const h of [...db.home.iter()]) db.home.key.delete(h.key)
   // Without a body, dropNpc has little left to do, but the bed is given up.
@@ -46,12 +47,14 @@ function cleared(m, ctx, town, other, folk) {
   const [half, theirs] = [town, other].map(at => folk.find(f => f.town === at))
   if (half) { home(half.key, town); db.npcBody.key.delete(half.key); home(theirs.key, other); kept.push(theirs.key) }
   store(town); store(other); store(town.replace('alpha', 'beta'), 'beta')
-  const rest = () => JSON.stringify(['home', 'workStock'].map(t => [...db[t].iter()].filter(r => r.town !== town))), before = rest()
+  for (const [at, roomId] of [[town], [other], [town.replace('alpha', 'beta'), 'beta']]) bought(at, roomId)
+  const rest = () => JSON.stringify(['home', 'homeOwner', 'workStock'].map(t => [...db[t].iter()].filter(r => r.town !== town))), before = rest()
   inside.people.clear(ctx, 'alpha', town)
   assert.deepEqual(keys('home'), kept.sort(), 'every bed of that town, and no other')
   assert.deepEqual(keys('workStock'), [other, town.replace('alpha', 'beta')].map(t => t + '/0/stock/ore').sort(), 'and all in its buildings')
+  assert.deepEqual(keys('homeOwner'), [other, town.replace('alpha', 'beta')].map(t => t + '/9').sort(), 'and whose a home there was')
   assert.equal(rest(), before, 'the others as they were')
-  inside.people.clear(ctx, 'alpha'); assert.deepEqual([...db.home.iter(), ...db.workStock.iter()].map(r => r.roomId), ['beta', 'beta'], 'a room cleared leaves the other room')
+  inside.people.clear(ctx, 'alpha'); assert.deepEqual([...db.home.iter(), ...db.homeOwner.iter(), ...db.workStock.iter()].map(r => r.roomId), ['beta', 'beta', 'beta'], 'a room cleared leaves the other room')
 }
 w.run(1); cleared(w, w.host, 'alpha/' + ember, 'alpha/' + tide, [...db.folk.iter()])
 

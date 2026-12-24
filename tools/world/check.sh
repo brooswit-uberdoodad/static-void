@@ -87,6 +87,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-work-balance.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-handoff.test.cjs
 # Whose bed is whose, and what is in each building: gone with the person, and with the town.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-beds.test.cjs
+# A home somebody bought is theirs alone: no beds of the town's in it, through a leave, a new build and a town cleared.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-owners.test.cjs
 # A new town has no more people than beds, and those few build a house for more.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-housed.test.cjs fresh
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-housed.test.cjs last
