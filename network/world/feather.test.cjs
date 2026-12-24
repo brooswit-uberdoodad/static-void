@@ -372,6 +372,9 @@ for (const at of [ground,beside]) {
     for (const c of [A,E,T]) { alone(on,c,()=>c.walk(...input)); high[c.key]=Math.max(high[c.key],c.body().y) }
     assert.deepEqual(body(E),body(A),'tick '+i); assert.deepEqual([on.used(E),on.ran(E)],[on.used(A),on.ran(A)]); assert.deepEqual([on.used(T),on.ran(T)],[0,0],'an NPC that has none')
     assert.deepEqual(A.mine(),on.used(A)?[{used:on.used(A)}]:[]); assert.deepEqual(B.mine(),[],'nobody else is told')
+    // What others hear and see: the same rows for both players, a player's and an NPC's alike.
+    for (const tab of [on.tabs.A,on.tabs.B]) assert.deepEqual(on.api.feathersInMyRoom(tab).sort((a,b)=>a.key<b.key?-1:1),
+      [E,A].filter(c=>on.used(c)).map(c=>({key:c.key,used:on.used(c)})).sort((a,b)=>a.key<b.key?-1:1),'everybody in the room is told who feathers')
     most=Math.max(most,on.used(A))
   })
   assert.ok(most===14&&on.used(A)===4&&high[A.key]>1.7&&high[T.key]<1.3,JSON.stringify([most,on.used(A),high]))
@@ -383,16 +386,18 @@ notes.push('a player and an NPC the same on the server, one without the time as 
 // 2. Whose it is and when it goes.
 const airborne=(c=A,r=on)=>{ c.set(ground); for (const input of [LEAP,...repeat(8,SPACE)]) { r.tick(); alone(r,c,()=>c.walk(...input)) } }
 airborne(); assert.equal(on.used(A),8)
+const others=(tab='B',c=A)=>on.api.feathersInMyRoom(on.tabs[tab]).filter(r=>r.key===c.key)
+assert.deepEqual(others(),[{key:A.key,used:8}])
 {
   on.tick(); on.api.playHere(A.open(),{roomId:'alpha'}); on.tick()
   assert.equal(A.body().vy,0); assert.deepEqual(A.mine(),[])
-  airborne(); A.leave(); assert.equal(on.used(A),0); assert.deepEqual(A.mine(),[])
+  airborne(); assert.equal(others().length,1); A.leave(); assert.equal(on.used(A),0); assert.deepEqual([A.mine(),others(),on.api.feathersInMyRoom(on.tabs.A)],[[],[],[]],'nor whoever is in no room')
   on.tick(); on.api.joinRoom(A.open(),{roomId:'alpha',intent:'resume'}); assert.deepEqual(A.mine(),[])
   airborne(); for (let i=0; i<40&&A.body().vy; i++) { assert.ok(on.used(A)); on.tick(); alone(on,A,()=>A.walk(0,0,0)) }
-  assert.equal(on.used(A),0)
-  airborne(E); assert.deepEqual([...on.db.feather.iter()].map(r=>[r.key,r.used]),[[E.key,8]],'rows only while there is something to keep')
+  assert.equal(on.used(A),0); assert.deepEqual(others(),[],'nobody is told of it on the ground')
+  airborne(E); for (const tab of ['A','B']) assert.deepEqual(others(tab,E),[{key:E.key,used:8}]); assert.deepEqual([...on.db.feather.iter()].map(r=>[r.key,r.used]),[[E.key,8]],'rows only while there is something to keep')
 }
-notes.push('used ticks kept for its own client, gone on landing, leaving and coming back')
+notes.push('used ticks kept for its own client and told to the room, gone on landing, leaving and coming back')
 
 // 3. Where falls hurt (rules.fall): by the speed it really comes down at, on the
 // ground or on somebody, whom it still puts down.

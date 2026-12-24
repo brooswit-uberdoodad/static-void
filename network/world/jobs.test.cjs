@@ -17,8 +17,8 @@ const {RESOURCES, stock, plus, less, covers, pay, most, least, parts, total, noP
 const {ROLES, inArms, isRole, noJob, offeredAt, openings, placesAt, posting, nearest, raises} = require(out + '/jobs.js')
 
 // ---- What it owns ----
-assert.deepEqual(RESOURCES, ['gold', 'wood', 'stone', 'ore', 'metal', 'gems', 'food'])
-assert.deepEqual(stock({ore: 2}), {gold: 0, wood: 0, stone: 0, ore: 2, metal: 0, gems: 0, food: 0})
+assert.deepEqual(RESOURCES, ['gold', 'wood', 'stone', 'ore', 'metal', 'gems', 'food', 'fiber', 'cloth'])
+assert.deepEqual(stock({ore: 2}), {gold: 0, wood: 0, stone: 0, ore: 2, metal: 0, gems: 0, food: 0, fiber: 0, cloth: 0})
 assert.deepEqual(parts({food: 3, gold: 1, wood: 0}), [['gold', 1], ['food', 3]])
 assert.equal(total(plus({gold: 2, ore: 1}, {gold: 3}, 2)), 9)
 assert.deepEqual(less({gold: 5, wood: 1}, {gold: 2, wood: 4}), stock({gold: 3}))

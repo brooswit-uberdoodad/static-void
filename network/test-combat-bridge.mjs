@@ -9,8 +9,8 @@
 // What happens after that arrives in frames that aren't. Each weapon's swing
 // timing comes with them, and the game's sprint and wallrun, unless the server
 // is from before those, and a player's own used wallrun ticks, and where it is
-// with a leap off a wall, and its used feather ticks, come in its own motion row
-// alone, as does how fast it sprints where a sprint builds up. What a player has
+// with a leap off a wall, come in its own motion row alone, as does how fast it
+// sprints where a sprint builds up. Used feather ticks come in everybody's row. What a player has
 // in hand that has to be loaded is told to them alone. How an NPC jumps,
 // falls, crouches or holds on comes with its row, all at once. The tables carry
 // the names in the overlay's own generated client, and the adapter may ask for
@@ -28,10 +28,10 @@ const require = createRequire(import.meta.url)
 const ts = require('typescript')
 const here = dirname(fileURLToPath(import.meta.url))
 
-// The module with the sweep fixture as its rules, a sprint that builds up, a wallrun and feathering.
+// The module with the sweep fixture as its rules, a sprint that builds up, a wallrun, feathering and falls that hurt.
 const out = mkdtempSync(join(tmpdir(), 'combat-bridge-'))
 writeFileSync(join(out, 'rules.ts'), readFileSync(join(here, 'world/fixtures/sweep-rules.ts'), 'utf8') +
-  '\nexport const sprint = {recoveryMicros: 350_000n, turnRate: 20};\nexport const skills = {sprint: 1, wallrun: 3, feather: 2.5};\nexport const wallrun = {damper: .25, walljump: {out: 5}};\n')
+  '\nexport const sprint = {recoveryMicros: 350_000n, turnRate: 20};\nexport const skills = {sprint: 1, wallrun: 3, feather: 2.5};\nexport const wallrun = {damper: .25, walljump: {out: 5}};\nexport const fall = {safe: 11, damage: 4, curve: 1.5};\n')
 require('./world/stage.cjs').stage(out, {rules: join(out, 'rules.ts')})
 const program = ts.createProgram(['survey', 'walk', 'items', 'impact', 'sweep', 'rules'].map(f => out + '/src/' + f + '.ts'),
   {strict: true, skipLibCheck: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, outDir: out + '/check'})
@@ -47,8 +47,8 @@ const {createStaticVoidSpacetimeBridge: make} =
 // made up here would hide it from this test.
 const generated = [...readFileSync(join(overlay, 'network/client/index.js'), 'utf8')
   .matchAll(/(\w+):\s*__table\(\{\s*name:\s*['"](\w+)['"]/g)].map(([, property, name]) => ({property, name}))
-const leaps = ['walljump_rules', 'my_walljump'], rushes = ['sprint_skills', 'my_sprint', 'my_momentum'], slides = ['my_momentum'], rides = ['wallride_in_my_room'], feathers = ['feather_rules', 'my_feather'],
-  loads = ['my_loading'], moves = ['npc_moves_in_my_room'], newer = ['sprint_rules', 'wallrun_rules', 'my_wallrun', ...leaps, ...rushes, ...feathers, ...moves, ...rides, ...loads]
+const leaps = ['walljump_rules', 'my_walljump'], rushes = ['sprint_skills', 'my_sprint', 'my_momentum'], slides = ['my_momentum'], rides = ['wallride_in_my_room'], feathers = ['feather_rules', 'my_feather'], floats = ['feathers_in_my_room'], falls = ['fall_rules'],
+  loads = ['my_loading'], moves = ['npc_moves_in_my_room'], newer = ['sprint_rules', 'wallrun_rules', 'my_wallrun', ...leaps, ...rushes, ...feathers, ...moves, ...rides, ...floats, ...falls, ...loads]
 for (const name of newer) assert(generated.some(t => t.name === name), 'the generated client has the ' + name + ' view')
 for (const t of generated) assert.equal(typeof api[t.property], 'function', 'the module exports the view behind ' + t.property)
 
@@ -117,7 +117,7 @@ const streams = ['Swings', 'Strikes', 'Attacks']
 async function player(name, onlineAction, older) {
   const {conn, builder} = connection(name, older)
   const bridge = make({builder: () => builder})
-  const out = {conn, errors: [], frames: [], sprint: undefined, wallrun: undefined, feather: undefined, loading: [], motion: [], npcs: [], creatures: []}
+  const out = {conn, errors: [], frames: [], sprint: undefined, wallrun: undefined, feather: undefined, fall: undefined, loading: [], motion: [], npcs: [], creatures: []}
   const options = {gameObject: name, database: 'fixture', uri: 'wss://other.invalid', onlineAction,
     onConnected() { bridge.joinRoom(name, 'alpha') }, onSnapshot() {}, onMotion(frame) { out.motion.push(frame.rows) }, onWindow() {},
     onError(e) { out.errors.push(e); bridge.disconnect(name) }}
@@ -125,6 +125,7 @@ async function player(name, onlineAction, older) {
   options.onSprint = frame => { out.sprint = frame }
   options.onWallrun = frame => { out.wallrun = frame }
   options.onFeather = frame => { out.feather = frame }
+  options.onFall = frame => { out.fall = frame }
   options.onLoading = frame => { out.loading.push(frame.rows) }
   options.onMeleeTimings = frame => { out.timings = frame }
   // The rest of what a page may ask for, so that every table is looked for.
@@ -158,6 +159,7 @@ assert(!host.frames.some(f => !f.initial), 'and nothing new')
 assert.deepEqual(host.sprint, {rows: [{speed: 6, recovery: 350_000, builds: true, sprint: 1, acceleration: 0, juke: 0, turnRate: 20}]}, 'the page hears how sprinting works here, and by which skills')
 assert.deepEqual(host.wallrun, {rows: [{seconds: 3, damper: .25, leapUp: 7.5, leapOut: 5, leapPush: 6, leapGrace: 3}]}, 'and how wallrunning does, and leaping off a wall')
 assert.deepEqual(host.feather, {rows: [{seconds: 2.5}]}, 'and for how long they feather')
+assert.deepEqual(host.fall, {rows: [{safe: 11, full: 20, damage: 4, curve: 1.5}]}, 'and what a landing takes')
 const timings = api.meleeTimingsView(host.conn.ctx).map(r => ({weapon: r.weapon, windup: Number(r.windup), active: Number(r.active), recovery: Number(r.recovery)}))
 assert(timings.some(r => r.weapon === '*') && timings.length > 2)
 assert.deepEqual(host.timings, {rows: timings}, 'and how long each weapon\'s swing takes')
@@ -183,7 +185,7 @@ const back = await player('L', 'join')
 for (const s of streams) assert.deepEqual(seqs(back, s, false), [], 'nothing old is new after a reconnect: ' + s)
 since(back); swung(host, 3); await settle()
 for (const s of streams) assert.deepEqual(seqs(back, s, false), [3], 'and the next one is: ' + s)
-assert.deepEqual(back.sprint, host.sprint); assert.deepEqual(back.wallrun, host.wallrun); assert.deepEqual(back.feather, host.feather)
+assert.deepEqual(back.sprint, host.sprint); assert.deepEqual(back.wallrun, host.wallrun); assert.deepEqual(back.feather, host.feather); assert.deepEqual(back.fall, host.fall)
 
 // Used wallrun ticks come in the player's own motion row and nobody else's, in
 // the frame of the tick that used them, and so does having them all back.
@@ -221,7 +223,7 @@ for (const [ride, ...is] of [[9, 1, 2, 0], [10, 2, 2, 0], [32, 0, 0, 1], [0, 0, 
     assert.deepEqual(riding(p), [['H', ...is], ['L', 0, 0, 0]], 'everybody is told what it does on a wall')
   }
 }
-// So do used feather ticks.
+// So everybody is told the feather ticks it has used.
 const floated = p => p.motion.at(-1).map(r => [r.identity, r.feathered]).sort()
 for (const used of [1, 2, 0]) {
   host.motion.length = back.motion.length = 0
@@ -232,9 +234,10 @@ for (const used of [1, 2, 0]) {
   for (const f of [...listeners]) f()
   await settle()
   assert.equal(host.motion.length, 1, 'one frame for one transaction')
-  assert.deepEqual(floated(host), [['H', used], ['L', 0]]); assert.deepEqual(floated(back), [['H', 0], ['L', 0]], 'nobody else is told')
+  assert.equal(back.motion.length, 1, 'and one for whoever else is there')
+  for (const p of [host, back]) assert.deepEqual(floated(p), [['H', used], ['L', 0]], 'everybody is told')
 }
-// So does how fast it sprints and where to, until it stops, and how fast and where
+// How fast it sprints comes to it alone and where to, until it stops, and how fast and where
 // to it really went on its feet, which it does walking too.
 const runs = p => p.motion.at(-1).map(r => [r.identity, r.pace, r.way, r.speed, r.course]).sort()
 for (const [pace, way, speed, course] of [[1_500_000, -90_000, 1_500_244, -90_000], [1_518_750, -90_000, 911_000, 180_000], [0, 0, 1_000_000, 45_000], [500_000, 45_000, 0, 0], [0, 0, 0, 0]]) {
@@ -303,6 +306,21 @@ for (const p of [host, back]) assert.deepEqual(onWall(p.npcs.at(-1).find(r => r.
 const before = await player('W', 'join', rides)
 assert.deepEqual(onWall(before.npcs.at(-1).find(r => r.key === 'n')), [0, 0, 0], 'an older server has no such view')
 before.conn.disconnect(); db.wallride.key.delete('npc:n'); await settle()
+// So is how long it has feathered.
+const used = p => p.npcs.at(-1).find(r => r.key === 'n').feathered
+for (const n of [1, 3, 0]) {
+  host.npcs.length = back.npcs.length = 0
+  db.feather.key.delete('npc:n'); if (n) db.feather.insert({key: 'npc:n', roomId: 'alpha', used: n})
+  spot(n ? -n : 0, false, 0); await settle()
+  for (const p of [host, back]) assert.deepEqual([p.npcs.length, used(p)], [1, n], 'one frame, with its ticks')
+}
+// An older server tells a player its own ticks and nobody else's.
+const lone = await player('O', 'join', floats)
+for (const key of ['npc:n', 'player:H', 'player:O']) db.feather.insert({key, roomId: 'alpha', used: 4})
+spot(-1, false, 0); await settle()
+assert.deepEqual([used(lone), floated(lone)], [0, [['H', 0], ['L', 0], ['O', 4]]])
+assert.deepEqual([used(host), floated(host)], [4, [['H', 4], ['L', 0], ['O', 4]]])
+lone.conn.disconnect(); for (const key of ['npc:n', 'player:H']) db.feather.key.delete(key); spot(0, false, 0); await settle()
 // A server from before that says only where they are.
 spot(6.5, true, 0); await settle()
 const still = await player('S', 'join', moves)
@@ -333,12 +351,16 @@ const heavy = await player('Q', 'join', feathers)
 assert.deepEqual([heavy.sprint, heavy.wallrun, heavy.feather], [host.sprint, host.wallrun, undefined])
 assert(heavy.motion.at(-1).every(r => r.feathered === 0))
 heavy.conn.disconnect(); await settle()
+// One from before anybody was told what a fall takes, too.
+const soft = await player('R', 'join', falls)
+assert.deepEqual([soft.sprint, soft.wallrun, soft.feather, soft.fall], [host.sprint, host.wallrun, host.feather, undefined])
+soft.conn.disconnect(); await settle()
 // One from before anything was loaded, too.
 const light = await player('G', 'join', loads)
 assert.deepEqual([light.sprint, light.wallrun, light.feather, light.loading], [host.sprint, host.wallrun, host.feather, []])
 light.conn.disconnect(); await settle()
 const old = await player('O', 'join', newer)
-assert.deepEqual([old.sprint, old.wallrun, old.feather, old.loading], [undefined, undefined, undefined, []])
+assert.deepEqual([old.sprint, old.wallrun, old.feather, old.fall, old.loading], [undefined, undefined, undefined, undefined, []])
 assert(old.motion.at(-1).every(r => r.wallran === 0 && r.kick === 0 && r.feathered === 0 && r.pace === 0 && r.speed === 0))
 assert.deepEqual([...unknown], [], 'every table the adapter reads is in the generated client')
-console.log('combat bridge: a room\'s standing swings, strikes and attacks are initial to whoever joins or comes back, each later one is new once, the sprint, the wallrun, the leap off a wall, feathering and what has to be loaded are known where there are any, and so is each weapon\'s swing; every table it reads is a generated one')
+console.log('combat bridge: a room\'s standing swings, strikes and attacks are initial to whoever joins or comes back, each later one is new once, the sprint, the wallrun, the leap off a wall, feathering, what a fall takes and what has to be loaded are known where there are any, and so is each weapon\'s swing; every table it reads is a generated one')
