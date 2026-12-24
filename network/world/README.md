@@ -3086,7 +3086,7 @@ wooden-clubbed militia. Then each loses a worker, its farms with all its food, a
 its own way back. Last, everybody goes and all it had: it stays gone, and with `relief` it comes back. `towns-homes.test.cjs` holds a job to one
 payment and a field to what has grown, and sees that only soldiers raid.
 `towns-beds.test.cjs` sees that the bed a person has (`home`) goes with them, and that beds and what is
-in each building (`work_stock`) go with their town. Nothing writes either of those two tables yet.
+in each building (`work_stock`) go with their town, by the town each row names. Nothing writes either of those two tables yet.
 `towns-meals.test.cjs` empties a town with bare fields: it raises as many as it had laid by food for.
 `towns-beset.test.cjs` puts raiders at the doors of an empty one: it spends nothing and nobody comes
 out until they are gone, and then it is worked again, also with not a coin left.
