@@ -141,7 +141,7 @@ export function checkUsables(list:unknown, armour:readonly string[]):Map<string,
           fail('a shot needs speed 1 to 120 and range 1 to 64, with gravity to 100 and through to 15');
         if (f.who !== 'foes' && f.who !== 'friends') fail('a shot is for foes or for friends');
       }
-      if (f.kind === 'nova' && !least(f.radius, 0.5, 6)) fail('nova.radius must be 0.5 to 6');
+      if (f.kind === 'nova' && !least(f.radius, 0.5, 8)) fail('nova.radius must be 0.5 to 8');
       if (f.kind === 'trap' && (!least(f.arm, 0.5, 10) || !least(f.seconds, 1, 600) || !least(f.reach, 0.5, 3)))
         fail('a trap needs arm 0.5 to 10, seconds 1 to 600 and reach 0.5 to 3');
     }
