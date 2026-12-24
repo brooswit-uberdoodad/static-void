@@ -9,7 +9,7 @@
 //   full     With all the fences have room for, nothing more is fetched.
 //   keeper   A shopkeeper goes to the counter of the building they have their job in, once there is one, and stands there.
 //   posts    An outpost of a town has a fence and a custodian too, beside the hall's: that one fetches what lies out there, and
-//            brings it home to the outpost, and it is the same town's to sell. Nothing by an anvil is taken from who it was made for.
+//            brings it home to the outpost, and it is the same town's to sell.
 //   apart    What one town has is not the other's; a room saved and opened again has the same to sell; a new world has none of it.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-traders.test.cjs [hired|fetch|race|shut|danger|killed|full|keeper|posts|apart]
 'use strict'
