@@ -2583,10 +2583,13 @@ and somebody in arms.
   leaves them there: from then on they are the fences' to sell, the very same rows. No two go for
   the same thing, and somebody else may be there first. What they find no way to they leave for a
   while, and what lies by an anvil is left for whoever it was made for. They fetch nothing more
-  while the fences have forty. With nothing to fetch they go about.
+  while the fences have forty. With nothing to fetch they go about. A stack of wood, or of anything
+  else the town has a use for (`stacks.ts`), counts as one piece: it goes into the town's stores like any
+  load, every unit of it once, and never to the fences, however much those have. What no
+  town here has a use for is left where it is.
 
 A fence and a custodian can have their job at an outpost too (`outposts.jobs`), and that
-custodian brings what lies out there in there. An item is worth something to any of them only
+custodian brings what lies out there in there. An item that is no stack is worth something to any of them only
 with a `price` (`items.ts`), in whole gold from 4. `trade.ts` says what a shop and a fence
 do with it: a shop asks all of it and buys nothing, a fence pays a quarter and asks three quarters.
 `keepers.ts` is what they do all day, `errands.ts` who fetches what, and `masters.ts` who
