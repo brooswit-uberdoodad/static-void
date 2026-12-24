@@ -90,16 +90,16 @@ assert.deepEqual([s0.x,s0.z],[2,0],'the slime starts east of the start')
 // A at (1,0) facing +z: B front-right, C straight ahead, D front-left, the
 // slime hard right (outside the narrow arc, inside a cleaved one).
 goTo(d,-1,1); goTo(b,2,1); goTo(c,1,1); goTo(d,0,1)
-wield('sword'); api.setDrawn(a,{drawn:true}); goTo(a,1,0)
+wield('sword'); api.setKit(a,{kit:0}); goTo(a,1,0)
 // Kits only (kitsOnly): holstered, an old loadout string (as a resume can
 // keep) swings nothing; the sequence is spent and no swing is recorded.
-api.setDrawn(a,{drawn:false})
+api.setKit(a,{kit:1})
 db.player.identity.update({...me(a),loadout:1,equipment:'sword'})
 const holsteredSeq=me(a).actionSeq
 assert.equal(swing(),undefined,'a holstered player never swings a loadout weapon')
 assert.equal(me(a).actionSeq,holsteredSeq+1); assert.deepEqual([health(b),health(c),health(d)],[4,4,4])
 db.player.identity.update({...me(a),loadout:0,equipment:''})
-api.setDrawn(a,{drawn:true})
+api.setKit(a,{kit:0})
 
 // Pierce 0: the crescent meets the nearest target and stops on it, C
 // straight ahead, whichever way the cut goes. Each hit takes 1.

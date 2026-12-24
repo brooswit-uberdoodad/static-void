@@ -181,10 +181,10 @@ chunks loaded around the room's players.
   the next. No NPC raises a shield yet, so none bashes with one. `kick.test.cjs` runs both at players and NPCs.
   The off hand is free (`hands(...).offhandFree` in items.ts, `offhandFreeOf`
   for any character, `StaticVoidRoomSession.OffhandFree` in the client) with
-  the kit put away, or drawn with nothing in the off hand and its weapon not
+  the selected kit having nothing in the off hand and its weapon not
   held in both. The control kicks whatever the hands hold; a game that puts it
   on the button that raises a shield asks this first. `setBlocking({blocking})` raises or lowers a drawn
-  blocking item (refused with none; holstering lowers it), with no facing;
+  blocking item (refused with none; switching away lowers it), with no facing;
   `setGuard({blocking, ax, az})` does the same facing `ax, az` (send it again
   as the player turns). Without `meleeBlockArc` either changes the Bash
   control and the stance only, not damage taken. `setBlocking` keeps its
@@ -206,7 +206,7 @@ chunks loaded around the room's players.
 * The front-arc melee sweep, `swingIntent(sequence, ax, az, strafe)` (only
   for a game that exports `sweepHit`; without it `actionIntent` stays the
   swing). A drawn kit's weapon swings, else the loadout's equipment; with
-  `kitsOnly` only a drawn kit does, so a holstered player swings nothing but
+  `kitsOnly` only a selected armed kit does, so an empty-kit player swings nothing but
   their fists (below).
   Each committed swing (the instant one, or the end of a wind-up) launches
   exactly one crescent: a projectile row in `projectiles_in_my_room` with
@@ -272,7 +272,7 @@ chunks loaded around the room's players.
   (letting go of a held button, focus or pointer lock lost) drops a buffered
   attack or one still waiting out the recovery; one already winding up
   still lands. A reaction,
-  going down, leaving, a kit or grip change, holstering, a bash, and an item
+  going down, leaving, a kit or grip change, a bash, and an item
   move or drop that changes the weapon in hand (or its arc) drop it all, so
   the tell and the strike always show the same weapon; moving other items
   leaves it. With a wind-up, the legacy `swingIntent` is a press. The creature's
@@ -385,9 +385,9 @@ chunks loaded around the room's players.
   Letting go of the key, or leaving the wall, stops the count and never gives
   any back, nor does touching a wall; standing on ground that holds it gives
   back all of it. Free hands are those a ledge takes (below): no weapon or
-  shield drawn, for an NPC none in hand. Drawing one on the way is not refused,
-  as it is on a ledge, but ends the run with the next tick and leaves the time
-  it has; put away again, it goes on. A wall is a tower's or town's cube at the
+  shield in the active kit for players or NPCs. Selecting an occupied kit on the
+  way is not refused as it is on a ledge, but ends the run with the next tick and leaves the time
+  it has; after switching to an empty kit it can go on. A wall is a tower's or town's cube at the
   height of the body, or a solid tile whose top is over the feet: not the
   world's edge, deep water, an unloaded chunk or another character. Nothing
   pushes the walker up or toward the wall, and mantling, climbing and hanging go
@@ -433,8 +433,8 @@ chunks loaded around the room's players.
   Holding jump on leaps no second time: every leap takes a press of its own and a
   wallrun since the last one, which a leap up goes straight on with while the run
   key is held. Letting go of the run key only ends the wallrun: no leap, no push,
-  nothing used, and no chance left. Only the ground gives time back. Drawing a weapon or shield loses the
-  chance, and holstering it again doesn't bring it back; a leap already made
+  nothing used, and no chance left. Only the ground gives time back. Selecting a weapon or shield loses the
+  chance, and switching to an empty set doesn't bring it back; a leap already made
   goes on. A leap turns round nobody: one out with somebody in its way isn't
   made. Players and NPCs have the same numbers, though no NPC's AI holds the run
   key in the air yet. The private table `walljump` has a character's chance or
@@ -637,7 +637,7 @@ part of its speed the shooter walks at meanwhile, above 0 and at most 1; it
 can't sprint or attack then either. A hit that hurts, or a stagger, breaks the
 loading off, and the next press begins it anew. What is loaded stays so through
 hits, jumps and sprints, until it leaves the hand (another kit or weapon,
-holstering, dropping it) or its holder goes down. Each one is loaded by itself:
+dropping it) or its holder goes down. Each one is loaded by itself:
 another of the same kind has to be loaded anew, and stops a loading under way.
 Riding, nobody is slowed. A player and an NPC follow the same rule. Without
 `loads` a shot is as it was.
@@ -817,13 +817,16 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   player stands), `setKit({kit})`, `setDrawn({drawn})`, `setGrip({twoHanded})`.
   A refused request changes nothing and is not an error, since a failed call
   ends a browser session.
-* Two saved weapon kits. `stance` keeps the active kit, whether it is drawn and
-  each kit's grip; switching a holstered kit never draws it. `handsFree` is true
-  unless a kit with something in it is drawn: holstered weapons stay equipped
-  and leave both hands free for ledges, mantling and climbing. Movement code in
-  this module reads it with `handsFree(ctx, identity)` (true for a player with
-  no stance row). A drawn main-hand weapon is used by `actionIntent`'s primary
-  action without a loadout; otherwise the loadout's equipment is used as before.
+* Two saved weapon kits. `stance` keeps the active kit and each kit's grip.
+  The selected kit is always active after its handling time; only an empty
+  selected kit leaves both hands free for ledges, mantling, climbing and wallrun.
+  The legacy `drawn` flag now represents temporary disarm alone, and historical
+  manually holstered rows normalize on reconnect. `setDrawn` is retained as an
+  inert compatibility reducer; it cannot free occupied hands. Movement reads
+  `handsFree(ctx, identity)` (true for a game without items). An active main-hand
+  weapon is used by `actionIntent`'s primary action without a loadout; otherwise
+  the legacy loadout's equipment is used as before. Town NPCs select a real empty
+  alternate kit for hand routes; two occupied kits cannot take them.
 * `export const kitsOnly = true` in the rules makes drawn kits the only weapons:
   the loadout's equipment never attacks (`actionIntent`) or shoots
   (`shootIntent`), loadout and equipment choices do nothing, and every
@@ -837,7 +840,9 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
 * Views: `items_in_my_room` (ground items and everyone's worn and held items),
   `my_backpack` (only my backpack) and `stance_in_my_room` (each player's
   active kit, drawn state, grip, `twoHanded`, `handsFree` and `blocking`), so
-  first- and third-person views agree.
+  first- and third-person views agree. The optional `npc_kits_in_my_room` view
+  adds selected kit and temporary disarm state for visible NPCs without
+  changing existing motion rows.
 * An item with `resource` (one a town's ledger counts, see `ledger.ts`) and `stack` (how many units go in one
   place, 1 to 1,000,000) is some of that resource; `hundred` is its worth in trade (`market.ts`). How many units each is of is its row in the `stack` table,
   under the item's own id; an item without a row is one piece. A stack is held in no hand and worn nowhere.
@@ -897,11 +902,11 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   `StaticVoidInventory.Install(itemsJson)` adds the equipment screen to each
   session: ground items drawn where they lie, a pick-up prompt in reach, armour
   slots laid out from the game's JSON, both kits, the backpack, rebindable keys
-  (defaults: I screen, E pick up, F draw or holster, Q swap kit, V grip, X drop;
+  (defaults: I screen, E pick up, Q swap kit, V grip, X drop;
   G stays with the playtest goals panel;
   a game's JSON may change them, a player's choice is kept in PlayerPrefs) and
   a placeholder block in hand for each drawn weapon (first person, and on
-  other players' capsules, with holstered weapons on the back) in games without
+  other players' capsules, with temporarily disarmed weapons on the back) in games without
   characters; where `StaticVoidCharacters` draws a player or the viewmodel, the
   rig shows held items instead. Where the character set has art for an item
   (its `held` model, else the models its `parts` put on, side by side),
@@ -910,7 +915,7 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   ground floor inside a tower, hidden until its terrain is loaded) and as the
   picture in its equipment-screen slots; items without art keep the coloured
   block and swatch from the items JSON. It raises playtest events `items.pickedUp`,
-  `items.equipped`, `items.drawn`, `items.dropped`, `items.gained` (more units of
+  `items.equipped`, `items.drawn`, `items.swapped`, `items.dropped`, `items.gained` (more units of
   a resource are carried than before) and
   `items.takenByOther` from server frames only, and no `items.used` until the
   server confirms a swing. A game with usable items lists up to four server slots
@@ -928,7 +933,7 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   The slots keep their keys: an action a player had bound to one of them before
   there were quick slots goes back to its own key, or to another of the game's
   that is free (`QuickBindings`). A player can still give a slot another key.
-  While the off hand is taken (a drawn kit with something in it, or a main weapon
+  While the off hand is taken (a populated offhand in the selected kit, or a main weapon
   held in both), usable items are dimmed and marked; a press is still sent, since
   the server has the last word, and its answer is said over the bar
   (`StaticVoidRoomSession.UseAnswered`, then the event `Refused`).
@@ -981,8 +986,8 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
 ### Changing gear
 
 Every character changes gear through one path (`handled` in `index.ts`), whether
-a player asked for it, an NPC took something better or somebody of a town put
-their tool away for a ladder. What is in its hands before and after says what is
+a player asked for it, an NPC took something better or somebody of a town selected
+an empty kit for a ladder. What is in its hands before and after says what is
 put away and what is brought out; both hands work at once, so a change takes the
 longest `stowMicros` of what goes and then the longest `drawMicros` of what
 comes. Letting go (`dropItem`) takes no time of its own.
@@ -1000,7 +1005,7 @@ hands are busy:
 * Changing again never makes it shorter, and neither does dropping what was
   drawn, leaving the room or coming back.
 
-Armour, what is only in the backpack, and a kit that isn't drawn change at once.
+Armour, what is only in the backpack, and an inactive kit change at once.
 
 `gear_in_my_room` has each character's latest change, players and NPCs alike:
 `seq` counts them, `kind` is `draw`, `stow` or `swap` for what is in its hands,
@@ -1044,9 +1049,9 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   part round it is for, all the way out to the form (`within` in `effects.ts`), and that is what the rule on friends
   goes by too. A potion's or an artifact's own area is for foes, and so is what an artifact does round the `other` one,
   unless it says. A halo is always for friends.
-* **A free off hand** (`hands` in `items.ts`, `offhandFree`), as the character stands: a two-handed
-  weapon that is put away leaves it free, the same one drawn doesn't, nor does anything in the off
-  hand of a drawn kit. Artifacts don't need one. A refusal costs nothing.
+* **A free off hand** (`hands` in `items.ts`, `offhandFree`), as the character stands: only the selected
+  kit matters. A two-handed weapon or anything in its offhand takes it;
+  inactive kits do not occupy the hands. Artifacts don't need one. A refusal costs nothing.
 * **One very item.** `useIntent` names the item (`item`) as well as the slot. Another one there,
   of the same kind too, is answered `changed`. One that is moved, swapped or dropped before
   the cast is over breaks the use: no charge of either is spent, and the other is neither used nor shown.
@@ -1100,12 +1105,12 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   jump, so from high enough it hurts. Somebody `rooted` or `grounded` can't do it to themselves.
 * **Conditions passed about.** `steal` takes a good one for the user, `hand` gives them the user's bad ones, `spread`
   puts their bad ones on their side within `radius` too, each with the time it had left.
-* **`coat`** is an oil: on the weapon of the kit in use, drawn or put away, until its `hits` are used up (`coat`, by the weapon's own
+* **`coat`** is an oil: on the weapon of the selected kit, until its `hits` are used up (`coat`, by the weapon's own
   id). Each hit of that weapon that lands does the oil's `does` as well, a swing's or a shot's. A miss or a hit on a raised shield uses none;
   a scatter shot uses one for each pellet that lands. It is gone with the weapon when that is dropped or handed on, and refused
   (`weapon`) with none there. A shot or a swing is the weapon's it left (`coated_shot`, written as it leaves and gone with the shot):
   changing kits, putting the weapon away or having another of the same kind in hand by the time it lands makes no difference, each of
-  two weapons has only what is on itself, and once the weapon is dropped or somebody else's nothing more comes of it. Like everything else it asks for a free off hand, so a drawn bow is put away first.
+  two weapons has only what is on itself, and once the weapon is dropped or somebody else's nothing more comes of it. Like everything else it asks for a free off hand; an inactive bow isn't a target for oil.
 * **More than one place.** A `fan` is `count` bolts at once, level over `arc` degrees; with `once` they reach nobody twice between them,
   by a hit, by a `burst` round where any of them lands or by one inside of that (`volley`): the bursts of the first landing that reaches
   somebody all do their part, everything after it leaves them out, and a bolt sent back still counts. A `burst` or `spread` that would
@@ -1365,8 +1370,8 @@ alone, and everything gone and told again over a room change or a lost connectio
   then steps across at walking speed to stand just past the edge, ignoring
   input until it stands; one that loses its ledge, or whose hands become
   busy on the way, falls and can't mantle again until it lands. While a
-  player mantles, the server refuses `setDrawn`, `setKit` and `moveItem`
-  changes that would fill their hands (holstering still works). The motion row adds `grip` (0 nothing, 1 to 4
+  player mantles, the server refuses `setKit` and `moveItem`
+  changes that would fill their hands (an empty set can still be selected). The motion row adds `grip` (0 nothing, 1 to 4
   mantling toward +x, -x, +z, -z, 5 spent, 6 to 9 climbing, 10 to 13 hanging,
   14 falling off a small edge, 15 and up letting go of a ledge; a climber who has let go of jump has 16 more for
   each tick it still holds on), and the shot eye follows it.
@@ -2272,7 +2277,14 @@ when they finish, die, are called off, find no way or get nowhere for three
 seconds, or somebody else has done it meanwhile, and the others may have it.
 A row saved without a place reads as one who has spoken for none. Only the
 stores are ever shared, by who has twice found no place left there.
-`towns-jobs.test.cjs` checks it.
+A worker choosing its next block, tree, deposit or crop may take one from
+another worker still on a known route, provided it has a reachable work
+position and its own route is meaningfully shorter in travel time (including
+height). The former owner's claim and path are released in the same turn;
+its load, posting and any paid work stay its own. Ties, active strokes,
+provisional gate routes and paid crafting are not transferred. A handoff
+doesn't add to the work's crew limit.
+`towns-jobs.test.cjs` and `towns-handoff.test.cjs` check it.
 
 **Blocks break.** A melee blow that reaches a block of a town takes one from
 its hits, whoever swings; at none it is gone, from collision, from everybody's
@@ -3031,8 +3043,9 @@ A pack turns this on with `folk`. Without it towns feed and train their people a
 }
 ```
 
-- `homes` is how many have a bed there. While there are more beds than people, each home
-  raises one at a time for the price of the unit with the role `folk`, which is food.
+- `homes` is how many have a bed there, where its rooms have no beds to walk up to (below).
+  While there are more beds than people, each home raises one at a time for the price of the
+  unit with the role `folk`, which is food.
 - `grows` is a field: `each` food at a time, ripe again `again` seconds after it was
   picked bare. A worker goes to the `room` it names (the middle if none), picks it a
   `bite` at a time and carries it home. Something to eat comes before other work while
@@ -3082,12 +3095,12 @@ A pack turns this on with `folk`. Without it towns feed and train their people a
 Nobody comes for free: every resident is paid for in food and every job at its price. A town looks
 after its own way back. It keeps by what the next resident eats and the next worker is paid, and
 builds with neither. With nobody left who works or could, the hall, even in ruins, raises one more
-for that food, and what was put by for war may help pay. A town that has lost everybody and
+for that food, and what was put by for war may help pay. In a game with [beds](#beds) it needs a free one for them as well. A town that has lost everybody and
 that too is gone.
 
 `"relief": true` in `folk` is an emergency for a pack that would rather have such a town back. The hall
 then raises one more for whatever there is to eat, even nothing, and a town with fewer than half its
-`hands` takes a worker for whatever gold it has. It is off by default.
+`hands` takes a worker for whatever gold it has. In a game with beds only the second holds. It is off by default.
 
 What a town has lies in its buildings. What its hall holds is on the town's own row and in `town_stock`;
 every other building, outposts too, has a row in `work_stock` for each thing there is any of. The town
@@ -3141,7 +3154,7 @@ empty hall out of a full farm, and out of both in ruins, with every bit on the b
 is full or fills up before they are there, to the storehouse first, past one whose door is built shut, and into the hall when all are full.
 It also leaves goods in a home of a town with next to nothing, where nobody counts or touches them.
 `towns-beds.test.cjs` sees that the bed a person has (`home`) goes with them, and that beds and what is
-in each building (`work_stock`) go with their town, by the town each row names. Nothing writes the beds yet.
+in each building (`work_stock`) go with their town, by the town each row names.
 `towns-meals.test.cjs` empties a town with bare fields: it raises as many as it had laid by food for.
 `towns-beset.test.cjs` puts raiders at the doors of an empty one: it spends nothing and nobody comes
 out until they are gone, and then it is worked again, also with not a coin left.
@@ -3155,6 +3168,44 @@ homes and jobs on in saved towns.
 off to a real job within seconds of it coming free. With a foe near they run to a guard, after him when he moves, to
 another when he falls, and away from it when there is nobody. `manners.ts` has that way out by itself, `refuge`,
 for anybody else who can't face a foe.
+
+#### Beds
+
+A room's tile says where its beds are as it says where people work (next section), with the kind `bed`: `x` and `z`
+are the free cell beside it, where somebody gets in, and not the bed itself.
+
+```json
+{"name": "bedroom", "room": "bedroom", "rows": ["......", ".b..b.", ".b..b.", "......", "......", "......"],
+ "stations": [{"kind": "bed", "x": 2, "z": 4}, {"kind": "bed", "x": 3, "z": 4}]}
+```
+
+- **How many live there.** A building laid out with such places has that many beds, and its `homes` is not read. On land
+  left as it is, one without any has none in such a game, whatever its `homes` say, so its hall needs some in its rooms. `homes` still
+  counts there for what stands as it was laid out before the game had beds: by a drawing kept for it (`legacyStructures`), or
+  until its turn to get its places comes. It counts too on levelled land for one without any, and in a game with no beds. `homes` 0 is for a building that
+  shares such rooms and is nobody's home. A building whose rooms may have beds has to say one or the other. No number is the engine's.
+- **One each.** The private table `home` has the building and the number of the bed for each person. It is theirs in every
+  job they go to. Somebody new, or whose bed is gone, gets a free one in the building nearest to them, and whoever has been
+  in the town longest chooses first.
+- **A bed counts** while its building is in use, or is the hall, its floor stands, and, with any block of the building gone,
+  there is still a way to it from the door. Whoever loses theirs lives on, takes a free one, or waits, and has
+  theirs back once it is mended.
+- **Nobody is raised without one.** It takes a bed that is free and food for one, and whoever is on the way counts as in theirs. That
+  goes for a town with nobody left to work too, and `relief` doesn't change it: with all its beds taken by others it waits until one is free.
+  One that has lost everybody, and its hall down to the last bed, is gone.
+  If the bed is gone by the time they would come, they wait, paid for once, and come when there is one again.
+- **A new town** in a game with beds in any room starts with no more people than its hall has beds, however many `start.workers` and
+  `folk.start` ask for: workers first, since they build the houses, and each costs the food anybody raised costs. The rest are
+  raised as beds come. Put a building with beds early in the towns' `order`, because until it stands the town works with
+  those few. A game with no beds has all of them there on the first day, as ever.
+- **Saved towns** keep everybody. Buildings that stand get the places as they get those for work, one building a turn, and no
+  block changes. A room that has no free cell for one goes without, so an old building may have fewer than a new one. With
+  more people than beds, nobody leaves, and nobody new comes until there is room.
+
+`towns-housed.test.cjs` looks at every bed on every tick: through every job up to guard, with a house razed and mended and a
+floor gone from under one, in a town saved with more people than there are beds now, and in new ones, on built and on natural
+land, whose game asks for three times as many as there are beds. It takes a town's workers away while others have all its
+beds, and a bed while somebody is raised for it. A farm there that declares six homes and has no bed raises nobody.
 
 #### Places to work at, and one job at several buildings
 

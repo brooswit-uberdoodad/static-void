@@ -1,4 +1,4 @@
-// Drawing, holstering, swapping and moving gear take time and are told to the
+// Selecting kits and moving gear take time and are told to the
 // room (items.ts handling and moved, index.ts handled, gearTurn and the view
 // gear_in_my_room), with the module's real reducers and views, in-memory tables
 // and two camps on flat ground. Each held item has its own draw and stow time.
@@ -119,12 +119,12 @@ refused({hand:'one',equipment:'x',drawMicros:-1n},/0 to 3 s/); refused({hand:'on
 // ---- Input and time, weapon by weapon ----
 const a=r.join('A','host'), b=r.join('B','join')
 r.put(a,1,1); r.put(b,3,3)
-const A=r.key(a), sword=r.give(a,'sword')
+const A=r.key(a), sword=r.give(a,'sword'); api.setKit(a,{kit:1})
 assert.deepEqual(r.told(b,A),['move','sword','',0],'picked up into the backpack')
-r.move(a,sword,'kit0.mainHand'); assert.deepEqual(r.told(b,A),['equip','sword','',0],'put on its belt: holstered, so its hands are free')
+r.move(a,sword,'kit0.mainHand'); assert.deepEqual(r.told(b,A),['equip','sword','',0],'into an inactive kit: its active kit is empty')
 assert.equal(r.free(a),true)
 const others={}
-others.battleaxe=r.give(a,'battleaxe','kit1.mainHand'); others.bow=r.give(a,'bow')
+others.battleaxe=r.give(a,'battleaxe'); others.bow=r.give(a,'bow')
 r.run(100); assert.equal(db.gearClock.roomId.find('alpha'),undefined,'no clock with no hands busy')
 
 let n=r.seq(A), at=r.clock
@@ -133,35 +133,35 @@ const busy=(ms,what)=>{
   while (r.clock-at<BigInt(ms)*MS) { assert.ok(db.gear.key.find(A).until>r.clock,what); r.run(50) }
   assert.equal(db.gear.key.find(A).until,0n,what+' is over at '+ms+' ms')
 }
-api.setDrawn(a,{drawn:true}); assert.deepEqual([r.told(b,A),r.seq(A)],[['draw','sword','',300],n+1])
+api.setKit(a,{kit:0}); assert.deepEqual([r.told(b,A),r.seq(A)],[['draw','sword','',300],n+1])
 busy(300,'drawing a sword'); assert.equal(r.stance(a).handsFree,false,'and then the sword is in them')
-at=r.clock; api.setKit(a,{kit:1}); assert.deepEqual(r.told(b,A),['swap','battleaxe','sword',800]); busy(800,'sword to battle axe')
+r.move(a,others.battleaxe,'kit1.mainHand'); at=r.clock; api.setKit(a,{kit:1}); assert.deepEqual(r.told(b,A),['swap','battleaxe','sword',800]); busy(800,'sword to battle axe')
 at=r.clock; r.move(a,others.bow,'kit1.mainHand'); assert.deepEqual(r.told(b,A),['equip','bow','battleaxe',900]); busy(900,'battle axe to bow')
-at=r.clock; api.setDrawn(a,{drawn:false}); assert.deepEqual(r.told(b,A),['stow','bow','',350]); busy(350,'holstering a bow')
-assert.deepEqual([r.stance(a).handsFree,r.free(a),r.seq(A)],[true,true,n+4],'hands free at last, one number for each change')
+r.move(a,sword,'pack:7'); at=r.clock; n=r.seq(A); api.setKit(a,{kit:0}); assert.deepEqual(r.told(b,A),['stow','bow','',350]); busy(350,'selecting an empty kit')
+assert.deepEqual([r.stance(a).handsFree,r.free(a),r.seq(A)],[true,true,n+1],'hands free at last, one number for each change')
 r.run(50); assert.equal(db.gearClock.roomId.find('alpha'),undefined,'the clock stops')
-api.setKit(a,{kit:0}); api.setKit(a,{kit:0}); api.setDrawn(a,{drawn:false})
-assert.deepEqual([r.seq(A),r.free(a)],[n+4,true],'another kit while holstered, or the same again: nothing to hear, no time')
+api.setKit(a,{kit:0}); api.setKit(a,{kit:0})
+assert.deepEqual([r.seq(A),r.free(a)],[n+1,true],'same empty kit again: nothing to hear, no time')
 assert.ok(!('until' in r.seen(b)[0])&&!('hidden' in r.seen(b)[0]),'the room does not see the server\'s clock')
 
-r.move(a,others.battleaxe,'kit1.mainHand'); assert.deepEqual(r.told(b,A),['equip','battleaxe','bow',0],'into a holstered kit: no time')
+r.move(a,others.battleaxe,'kit1.mainHand'); assert.deepEqual(r.told(b,A),['equip','battleaxe','bow',0],'into an inactive kit: no time')
 
 // ---- No attack starts meanwhile: it starts as the hands are done ----
-const drawnAt=r.clock; api.setDrawn(a,{drawn:true}); r.press(a); r.press(a)
+const drawnAt=r.clock; r.move(a,sword,'kit0.mainHand'); r.press(a); r.press(a)
 let swung=r.swings(a)
 while (r.swings(a)===swung) { r.run(50); assert.ok(r.clock-drawnAt<=500_000n) }
 assert.equal(r.clock-drawnAt,300n*MS+SWING.windup,'the press waits out the draw, then its own wind-up')
 r.run(1500); swung=r.swings(a)
 // Out of a recovery it is no quicker, and what was winding up is off.
-r.press(a); r.run(100); api.setDrawn(a,{drawn:false}); r.run(200); assert.equal(r.swings(a),swung,'holstering drops the wind-up')
+r.move(a,others.battleaxe,'pack:7'); r.press(a); r.run(100); api.setKit(a,{kit:1}); r.run(200); assert.equal(r.swings(a),swung,'selecting an empty kit drops the wind-up')
 // Spamming never helps: back and forth, each change has its own time from the press on.
-api.setDrawn(a,{drawn:true}); r.run(50); api.setDrawn(a,{drawn:false}); r.run(50); api.setDrawn(a,{drawn:true})
+api.setKit(a,{kit:0}); r.run(50); api.setKit(a,{kit:1}); r.run(50); api.setKit(a,{kit:0})
 const last=r.clock; r.press(a)
 while (r.swings(a)===swung) r.run(50)
 assert.equal(r.clock-last,500n*MS,'the last draw counts in full')
 r.run(1500)
 // A slow swap can't be cut short by a quicker change, nor by letting go of what is in hand.
-api.setKit(a,{kit:1}); let free=db.gear.key.find(A).until
+r.move(a,others.battleaxe,'kit1.mainHand'); api.setKit(a,{kit:1}); let free=db.gear.key.find(A).until
 assert.equal(free,r.clock+800n*MS); r.run(50); api.dropItem(a,{itemId:others.battleaxe})
 assert.deepEqual(r.told(b,A),['unequip','battleaxe','',0]); assert.equal(db.gear.key.find(A).until,free,'still busy')
 assert.equal(r.free(a),false,'no ledge with it yet'); r.run(800); assert.equal(r.free(a),true)
@@ -178,8 +178,8 @@ const shield=r.give(a,'shield'); api.setKit(a,{kit:0}); r.run(1500)
 const raise=()=>{ api.setGuard(a,{blocking:true,ax:0,az:1_000_000}); return r.stance(a).blocking }
 r.move(a,shield,'kit0.offHand'); assert.deepEqual(r.told(b,A),['equip','shield','',350])
 assert.equal(raise(),false,'not in hand yet'); r.run(350); assert.equal(raise(),true)
-api.setDrawn(a,{drawn:false}); assert.equal(r.stance(a).blocking,false); assert.deepEqual(r.told(b,A),['stow','sword','',250],'both go: the longer time')
-r.run(500); api.setDrawn(a,{drawn:true}); r.run(400)
+r.move(a,others.bow,'pack:7'); api.setKit(a,{kit:1}); assert.equal(r.stance(a).blocking,false); assert.deepEqual(r.told(b,A),['stow','sword','',250],'both go: the longer time')
+r.run(500); api.setKit(a,{kit:0}); r.run(400); r.move(a,others.bow,'kit1.mainHand')
 
 // ---- Worn things and the backpack ----
 r.give(a,'boots','feet'); assert.deepEqual(r.told(b,A),['equip','boots','',0])
@@ -221,10 +221,10 @@ assert.equal(db.gear.key.find(N),undefined,'and its row goes with it')
 
 // ---- A game without times: as before ----
 const p=room(load(false)), d=p.join('A','host'), e=p.join('B','join'), D=p.key(d)
-p.put(d,1,1); p.put(e,3,3); p.give(d,'sword','kit0.mainHand')
-p.api.setDrawn(d,{drawn:true}); assert.deepEqual(p.told(e,D),['draw','sword','',0]); const start=p.clock; p.press(d)
+p.put(d,1,1); p.put(e,3,3); p.api.setKit(d,{kit:1}); p.give(d,'sword','kit0.mainHand')
+p.api.setKit(d,{kit:0}); assert.deepEqual(p.told(e,D),['draw','sword','',0]); const start=p.clock; p.press(d)
 while (!p.swings(d)) p.run(50)
 assert.equal(p.clock-start,SWING.windup,'a press right after the draw winds up at once')
-p.run(1500); p.api.setDrawn(d,{drawn:false}); assert.equal(p.stance(d).handsFree,true,'and hands are free at once')
+p.run(1500); p.api.setKit(d,{kit:1}); assert.equal(p.stance(d).handsFree,true,'and hands are free at once')
 assert.equal(p.db.gearClock.roomId.find('alpha'),undefined)
 console.log('PASS gear changes: each weapon\'s own time, no attack, shield or ledge meanwhile, one row for each change that every client sees, camp members alike')

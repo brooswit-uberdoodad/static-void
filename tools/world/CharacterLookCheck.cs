@@ -134,6 +134,9 @@ static class CharacterLookCheck
         var fighter = CharacterLook.FromCarried(new[] { kv("feet", "boots_leather"), kv("kit0.mainHand", "sword"), kv("pack:0", "bow") }, items);
         Expect(fighter.mainHand == "sword" && fighter.drawn && fighter.grip == 1 && fighter.worn.Length == 1 && fighter.worn[0] == "boots_leather",
                "an NPC shows the items it carries, its weapon drawn");
+        var climbing = CharacterLook.FromCarried(new[] { kv("feet", "boots_leather"), kv("kit0.mainHand", "sword") }, items, 1);
+        Expect(climbing.mainHand == "" && climbing.offHand == "" && climbing.worn.Length == 1,
+               "an NPC selecting its empty kit leaves the hands free, but retains armor");
         var bowman = CharacterLook.FromCarried(new[] { kv("kit0.mainHand", "bow") }, items);
         Expect(bowman.mainHand == "bow" && bowman.grip == 2, "an NPC holds a two-handed weapon in both hands");
         Expect(CharacterLook.FromCarried(new KeyValuePair<string, string>[0], items).SameAs(new CharacterLook()),

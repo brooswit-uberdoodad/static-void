@@ -12,11 +12,10 @@ const fs = require('node:fs'), os = require('node:os'), path = require('node:pat
 const {open} = require('./fixtures/homes.cjs')({})
 
 const w = open('alpha'), {db, api} = w, [ember, tide] = w.sites.map(t => t.name)
-w.run(1); assert.deepEqual([db.home.count(), db.workStock.count()], [0, 0], 'nothing writes either yet')
+w.until('each has a bed', 30, () => db.home.count() === db.folk.count() && db.folk.count() > 1); assert.equal(db.workStock.count(), 0, 'nothing writes that one yet')
 const all = [ember, tide].flatMap(n => w.people(n)), [goes, ...stay] = all; assert.ok(stay.length)
 for (const n of [ember, tide]) {
   const hall = w.works(n, 'hall')[0]
-  w.people(n).forEach((f, i) => db.home.insert({key: f.key, roomId: 'alpha', town: f.town, work: hall.key, n: i}))
   db.workStock.insert({key: hall.key + '/stock/ore', roomId: 'alpha', town: hall.town, work: hall.key, resource: 'ore', amount: 3, war: 1})
 }
 const beds = () => [...db.home.iter()].map(h => h.key).sort()
@@ -24,7 +23,7 @@ assert.deepEqual(beds(), all.map(f => f.key).sort())
 
 // ---- 1. ----
 w.kill(goes); w.until('who is dead is gone', 60, () => !db.folk.key.find(goes.key))
-assert.deepEqual(beds(), stay.map(f => f.key).sort()); assert.equal(db.workStock.count(), 2, 'what is in a building is the town\'s')
+assert.ok(!db.home.key.find(goes.key)); for (const f of stay) assert.ok(db.home.key.find(f.key)); assert.equal(db.workStock.count(), 2, 'what is in a building is the town\'s')
 
 // ---- 2. ----
 const rows = () => ['folk', 'home', 'workStock'].map(t => JSON.stringify([...db[t].iter()], (_, v) => typeof v === 'bigint' ? String(v) : v)), kept = rows()
