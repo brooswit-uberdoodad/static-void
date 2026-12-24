@@ -18,6 +18,10 @@ export type Vec = {x:number, y:number, z:number};
 // target's health. cooldownMicros: recovery after releasing a shot, hit or not.
 // windupMicros: how long it is readied, for everybody to see, before it leaves
 // where it was aimed; left out, it leaves at once.
+// loads: for one with a windupMicros. The press loads it instead, over that time,
+// while whoever loads it walks at this part of their speed (over 0, at most 1) and
+// can't sprint (walk.ts laden). It stays loaded, and the next press lets it go at
+// once where it is aimed then. Left out, nothing is loaded: a bow.
 // impact (impact.ts) raises each hit's chance to flinch, stagger or knock down.
 // mends: it hurts nobody. It gives this much health back to a hurt friend it
 // reaches, up to what they began with, and passes everybody else by.
@@ -39,7 +43,7 @@ export type Vec = {x:number, y:number, z:number};
 // own `kind` on the floor for `seconds`: the shooter's side sees everybody within
 // `radius` cells of it, veiled or not, whatever is between.
 export type Shot = {speed:number, range:number, pierce?:number, gravity?:number, damage?:number,
-  cooldownMicros?:bigint, windupMicros?:bigint, kind?:string, impact?:number, mends?:number, burst?:Burst, leaves?:Leaves, wards?:Wards,
+  cooldownMicros?:bigint, windupMicros?:bigint, loads?:number, kind?:string, impact?:number, mends?:number, burst?:Burst, leaves?:Leaves, wards?:Wards,
   veils?:Veils, reveals?:Reveals};
 export type Burst = {radius:number, damage:number};
 export type Leaves = Burst & {kind:string, seconds:number, every:number};
@@ -68,7 +72,7 @@ export function checkShot(s:Shot|undefined) {
   const ok = (v:number, max:number, min = 0) => Number.isFinite(v) && v >= min && v <= max;
   const pierce = s.pierce ?? 0, gravity = s.gravity ?? 0, mends = s.mends ?? 0;
   const damage = s.damage ?? (mends ? 0 : 1), impact = s.impact ?? 0;
-  const cooldownMicros = s.cooldownMicros ?? 0n, windupMicros = s.windupMicros ?? 0n, {burst, leaves, wards, veils, reveals} = s;
+  const cooldownMicros = s.cooldownMicros ?? 0n, windupMicros = s.windupMicros ?? 0n, {loads, burst, leaves, wards, veils, reveals} = s;
   const round = (radius:number, n:number) => ok(radius, MAX_BURST) && radius > 0 && Number.isInteger(n) && ok(n, 0xffffffff, 1);
   const kind = s.kind ?? (mends ? 'mend' : 'arrow');
   const stays = (l:{kind:string, seconds:number}) => typeof l.kind === 'string' && !!l.kind && l.kind !== 'crescent' && l.kind !== kind && ok(l.seconds, MAX_LEFT, MIN_EVERY);
@@ -81,9 +85,10 @@ export function checkShot(s:Shot|undefined) {
       (wards && (!mends || !round(wards.radius, wards.takes) || !stays(wards))) ||
       (veils && (!mends || !stays(veils))) ||
       (reveals && (mends || !ok(reveals.radius, MAX_REVEAL) || reveals.radius <= 0 || !stays(reveals))) ||
+      (loads !== undefined && (!ok(loads, 1) || loads <= 0 || !windupMicros)) ||
       typeof cooldownMicros !== 'bigint' ||
       cooldownMicros < 0n || typeof windupMicros !== 'bigint' || windupMicros < 0n || windupMicros > 10_000_000n) return;
-  return {speed:s.speed, range:s.range, pierce, gravity, damage, cooldownMicros, ...windupMicros && {windupMicros}, kind, impact, mends, ...burst && {burst}, ...leaves && {leaves}, ...wards && {wards},
+  return {speed:s.speed, range:s.range, pierce, gravity, damage, cooldownMicros, ...windupMicros && {windupMicros}, ...loads && {loads}, kind, impact, mends, ...burst && {burst}, ...leaves && {leaves}, ...wards && {wards},
     ...veils && {veils}, ...reveals && {reveals}};
 }
 

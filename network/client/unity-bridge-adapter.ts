@@ -61,6 +61,11 @@ type UnityCallbacks = {
   // How long players feather for in this world (the game's skills): seconds,
   // one row or none: StaticVoidRoomSession.ApplyFeather.
   onFeather?: (frame: { rows: unknown[] }) => void;
+  // What this player has in hand that has to be loaded, if anything: the weapon,
+  // the part of their speed they walk at meanwhile, how long it takes and its
+  // recovery after a shot (µs), and whether it is being loaded or is loaded, one
+  // row or none: StaticVoidRoomSession.ApplyLoading.
+  onLoading?: (frame: { rows: unknown[] }) => void;
   // The kinds of ridable in this world and the ones near this player
   // (ridables.ts): StaticVoidRoomSession.ApplyRidables. Whole each time.
   onRidables?: (frame: { roomId: string; kinds: unknown[]; rows: unknown[] }) => void;
@@ -115,6 +120,7 @@ type Session = {
   walljump?: SubscriptionHandle;
   wallride?: SubscriptionHandle;
   feather?: SubscriptionHandle;
+  loading?: SubscriptionHandle;
   ridables?: SubscriptionHandle;
   // Optional too: a world server from before distant land has no such views.
   land?: SubscriptionHandle;
@@ -166,6 +172,8 @@ type Session = {
   walljumpWatched?: boolean;
   wallrideWatched?: boolean;
   featherWatched?: boolean;
+  loadingWatched?: boolean;
+  loadingQueued?: boolean;
   ridablesWatched?: boolean;
   ridablesQueued?: boolean;
   live: () => boolean;
@@ -920,6 +928,50 @@ function subscribeFeather(session: Session, current: () => boolean) {
   } catch { session.feather = undefined; }
 }
 
+// What this player has in hand that has to be loaded, on a subscription of its
+// own too. Sent once per transaction and before Unity's next frame, so that it
+// goes with the motion row of the same one.
+type LoadingRow = { weapon: string; part: number; takes: bigint; cools: bigint; loading: boolean; loaded: boolean };
+const loadingTable = (session: Session) => (session.connection.db as unknown as { myLoading?: WallrunTable<LoadingRow> }).myLoading;
+function emitLoading(session: Session) {
+  const table = loadingTable(session);
+  if (!session.live() || session.loadingQueued || !table) return;
+  session.loadingQueued = true;
+  queueMicrotask(() => {
+    session.loadingQueued = false;
+    if (!session.live()) return;
+    session.callbacks.onLoading?.({ rows: [...table.iter()].map(row => ({ weapon: row.weapon, part: row.part,
+      takes: Number(row.takes), cools: Number(row.cools), loading: row.loading, loaded: row.loaded })) });
+  });
+}
+
+function unsubscribeLoading(session?: Session) {
+  const handle = session?.loading;
+  if (!session || !handle) return;
+  session.loading = undefined;
+  try { if (!handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
+}
+
+function subscribeLoading(session: Session, current: () => boolean) {
+  unsubscribeLoading(session);
+  const table = loadingTable(session);
+  if (!session.callbacks.onLoading || !table) return;
+  try {
+    session.loading = session.connection.subscriptionBuilder()
+      .onApplied(() => {
+        if (!current()) return;
+        if (!session.loadingWatched) {
+          session.loadingWatched = true;
+          const changed = () => emitLoading(session);
+          table.onInsert(changed); table.onDelete(changed);
+        }
+        emitLoading(session);
+      })
+      .onError(() => { /* older world server: nothing is loaded */ })
+      .subscribe(['SELECT * FROM my_loading']);
+  } catch { session.loading = undefined; }
+}
+
 // Distant land (network/world/horizon.ts): two sender-scoped views that change
 // together. A square never changes, so each is sent to the page once while it
 // stays in view, and a whole new view goes over a few animation frames.
@@ -1521,7 +1573,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       active.delete(key);
       const session = sessions.get(key);
       sessions.delete(key);
-      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); unsubscribeAttacks(session); unsubscribeTimings(session); unsubscribeSprint(session); unsubscribeSprintSkills(session); unsubscribeMomentum(session); unsubscribeWallrun(session); unsubscribeWalljump(session); unsubscribeWallride(session); unsubscribeFeather(session); unsubscribeRidables(session); unsubscribeLand(session); unsubscribeDistantWorks(session); unsubscribeTowns(session); session?.subscription?.unsubscribe(); }
+      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); unsubscribeAttacks(session); unsubscribeTimings(session); unsubscribeSprint(session); unsubscribeSprintSkills(session); unsubscribeMomentum(session); unsubscribeWallrun(session); unsubscribeWalljump(session); unsubscribeWallride(session); unsubscribeFeather(session); unsubscribeLoading(session); unsubscribeRidables(session); unsubscribeLand(session); unsubscribeDistantWorks(session); unsubscribeTowns(session); session?.subscription?.unsubscribe(); }
       finally { socket?.disconnect(); }
     }
     active.set(key, stop);
@@ -1655,6 +1707,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       unsubscribeWalljump(session);
       unsubscribeWallride(session);
       unsubscribeFeather(session);
+      unsubscribeLoading(session);
       unsubscribeRidables(session);
       unsubscribeLand(session); unsubscribeDistantWorks(session);
       unsubscribeTowns(session);
@@ -1684,6 +1737,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       subscribeWalljump(session, current);
       subscribeWallride(session, current);
       subscribeFeather(session, current);
+      subscribeLoading(session, current);
       subscribeRidables(session, current);
       subscribeLand(session, current);
       subscribeDistantWorks(session, current);

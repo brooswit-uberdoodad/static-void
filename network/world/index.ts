@@ -18,7 +18,7 @@ import {faded, owed, shifted, type Weight} from './repute';
 import {resident, type SpawnRow, type Stance} from './spawns';
 import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, mayMend, canWalk, spot} from './character';
 import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, reachOf, wayTo, openNear, type Reach} from './camps';
-import {move, run, farthest, paced, DUCK, PACE, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, validInput, validAct, SPRINT, refill, held, reseat, unheld, rideOf, riding as rideAs, SKIDS, floors, fitsAt, headroom, straight, clinging, heightOf, BODY, LIP, RADIUS, STEP_DOWN, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, FALL_SPEED, featherTicks, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun} from './walk';
+import {move, run, farthest, paced, laden, DUCK, PACE, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, validInput, validAct, SPRINT, refill, held, reseat, unheld, rideOf, riding as rideAs, SKIDS, floors, fitsAt, headroom, straight, clinging, heightOf, BODY, LIP, RADIUS, STEP_DOWN, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, FALL_SPEED, featherTicks, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun} from './walk';
 import {skillsOf, UNSKILLED, type Skills} from './skills';
 import {CLEAR, type Other, Crowd, among, apart, landedOn, landing, open, other} from './bodies';
 import {gauge, type Course, type Leaper, type Reach as Leaps} from './leaps';
@@ -748,12 +748,19 @@ const riding = table({name:'riding', public:false}, {key:t.string().primaryKey()
 // Where a shot that winds up first is aimed (arrow.ts windupMicros), while its
 // attack row says that it is on its way. Never subscribed.
 const aiming = table({name:'aiming', public:false}, {key:t.string().primaryKey(), roomId:t.string(), ax:t.i32(), ay:t.i32(), az:t.i32()});
+// What a character has in hand that has to be loaded (arrow.ts loads): which
+// weapon, which one of them (heldBy: another crossbow is not loaded by this one),
+// the part of its speed it walks at meanwhile, how long that takes, its recovery
+// after a shot, and whether it is loaded. While it is being loaded its attack
+// row says so. It goes when the weapon leaves the hand, and is unloaded when
+// they go down. Never subscribed as it is (my_loading).
+const loading = table({name:'loading', public:false}, {key:t.string().primaryKey(), roomId:t.string(), weapon:t.string(), held:t.string(), part:t.f64(), takes:t.u64(), cools:t.u64(), loaded:t.bool()});
 // The playtest room's clock (playtestTurn), from its first player until it is
 // cleared away.
 const playtestClock = table({name:'playtest_clock', public:false}, {
   scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,momentum});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.
@@ -790,6 +797,41 @@ function refreshStance(ctx:Context, identity:Player['identity'], roomId:string, 
   const value = {identity, roomId, activeKit:next.activeKit, drawn:next.drawn, gripMask:next.gripMask,
     twoHanded:held.twoHanded, handsFree:held.handsFree, blocking:next.blocking && held.canBlock};
   if (old) ctx.db.stance.identity.update(value); else ctx.db.stance.insert(value);
+  bears(ctx, playerKey(identity));
+}
+
+// What a character has in hand now, if it has to be loaded (loading rows). It
+// stays loaded for as long as that very one stays there. loaded: it just was, or no more.
+function bears(ctx:Context, key:string, loaded?:boolean) {
+  const old = loadingOf(ctx, key), c = characterOf(ctx, key), hand = c && handOf(ctx, c), shot = hand && shotFrom(c, hand);
+  const held = c && shot?.loads ? heldBy(ctx, c, hand!) : undefined, same = !!old && old.held === held && old.weapon === hand!.shoots;
+  // What it was loading, or had loaded, goes with it: another is not loaded by that.
+  if (old && !same) {
+    const a = ctx.db.attack.key.find(key);
+    if (isLoading(old, a)) dropAttack(ctx, key);
+    else if (old.loaded && a?.phase === 'loaded') writeAttack(ctx, {...a, phase:'cancel'});
+  }
+  if (!c || !shot?.loads) { if (old) ctx.db.loading.key.delete(key); return; }
+  const value = {key, roomId:c.roomId, weapon:hand!.shoots!, held:held!, part:shot.loads, takes:shot.windupMicros!, cools:shot.cooldownMicros, loaded:loaded ?? (same && old!.loaded)};
+  if (old) ctx.db.loading.key.update(value); else ctx.db.loading.insert(value);
+}
+// Which one of its kind that is: the item itself for whoever has items, person
+// or NPC; what they ride, for the weapon that brings; and only its name for a
+// loadout's, or an NPC sent out without items, who have no other to change it for.
+function heldBy(ctx:Context, c:Actor, hand:Hand):string {
+  const on = c.mount ? mountOf(ctx, c.key) : undefined;
+  if (on?.kind.weapon) return 'ridable:' + on.row.key;
+  const has = c.identity ? holding(ctx, c.identity)
+    : ctx.db.npcBody.key.find(whoOf(c.key))?.equipment.startsWith(inHand) ? hands(defs, carried(ctx, c.key), npcStance) : undefined;
+  return has?.equipment && has.main ? 'item:' + has.main.id : 'name:' + hand.shoots;
+}
+const loadingOf = (ctx:Reading, key:string) => Number(ctx.db.loading.count()) ? ctx.db.loading.key.find(key) ?? undefined : undefined;
+const isLoading = (row:{weapon:string, loaded:boolean}, a:{phase:string, side:string, weapon:string} | null | undefined) =>
+  !row.loaded && !!a && pending(a) && a.side === 'shot' && a.weapon === row.weapon;
+// The part of its speed it walks at while it loads something, none when it doesn't.
+function ladenBy(ctx:Context, key:string):number | undefined {
+  const row = loadingOf(ctx, key);
+  return row && isLoading(row, ctx.db.attack.key.find(key)) ? row.part : undefined;
 }
 
 // Whether a player's hands are free for ledges, mantling, climbing and
@@ -857,7 +899,9 @@ const inHand = 'item:';
 function arm(ctx:Context, key:string) {
   const b = ctx.db.npcBody.key.find(key);
   const {main} = hands(defs, carried(ctx, npcKey(key)), npcStance);
-  if (b) ctx.db.npcBody.key.update({...b, equipment:main ? inHand + main.def : ''});
+  if (!b) return;
+  ctx.db.npcBody.key.update({...b, equipment:main ? inHand + main.def : ''});
+  bears(ctx, npcKey(key));
 }
 
 // Everything a fallen NPC had goes on the ground around it, each its own item
@@ -1083,6 +1127,7 @@ function dropNpc(ctx:Context, key:string) {
   if (towns) for (const name of ['folk', 'route', 'watched', ...towns.folk ? ['burden', 'hiring', 'station', 'minding'] as const : [], ...towns.outposts ? ['posted'] as const : []] as const) ctx.db[name].key.delete(key);
   ctx.db.allegiance.key.delete(npcKey(key));
   ctx.db.aiming.key.delete(npcKey(key));
+  ctx.db.loading.key.delete(npcKey(key));
   saveMoves(ctx, npcKey(key), body.roomId, {});
   ctx.db.attack.key.delete(npcKey(key));
   if (Number(ctx.db.strike.count()) > 0) clearStrikes(ctx, npcKey(key));
@@ -1268,7 +1313,7 @@ function clearPlaytest(ctx:Context) {
   clearShots(ctx, PLAYTEST);
   clearCamps(ctx, PLAYTEST);
   for (const i of [...ctx.db.item.iter()]) if (i.roomId===PLAYTEST) unmake(ctx, i.id);
-  for (const name of ['riding', 'aiming', 'ridable', 'chunk', 'lastTile', 'entity', 'entityBody', 'entityClock', 'reaction', 'room', 'roomSeed', 'issued', 'stance',
+  for (const name of ['riding', 'aiming', 'loading', 'ridable', 'chunk', 'lastTile', 'entity', 'entityBody', 'entityClock', 'reaction', 'room', 'roomSeed', 'issued', 'stance',
     'npcBody', 'allegiance', 'campUnit', 'strike', 'attack', 'attackClock', 'hitState', 'hitForce', 'vista', 'farLand', 'farClock',
     'farNext', 'folk', 'route', 'watched', 'burden', 'hiring', 'station', 'minding', 'posted', 'playtestClock', 'sprint', 'wallrun', 'walljump', 'wallride', 'feather', 'rush', 'momentum', 'toppled'] as const) {
     const rows = ctx.db[name] as unknown as {iter():Iterable<{roomId:string}>, delete(row:{roomId:string}):boolean};
@@ -1414,6 +1459,7 @@ function depart(ctx:Context, p:Explorer) {
   const feet = ctx.db.motion.identity.find(who)?.y ?? 0;
   letGo(ctx, playerKey(who));
   ctx.db.aiming.key.delete(playerKey(who));
+  ctx.db.loading.key.delete(playerKey(who));
   ctx.db.explorer.identity.delete(who);
   ctx.db.player.identity.delete(who);
   ctx.db.motion.identity.delete(who);
@@ -1611,10 +1657,12 @@ export const actionIntent = db.reducer({sequence:t.u32(), choice:t.u32()}, (ctx,
       if (!rules.validLoadout(choice)) return;
       ctx.db.player.identity.update({...actor,loadout:choice,
         equipment:rules.equipmentFor(choice,actor,current),actionSeq:sequence});
+      bears(ctx, playerKey(actor.identity));
     } else {
       const equipment = rules.selectEquipment(actor.loadout, choice);
       if (!equipment || (actor.manualEquipment && equipment === actor.equipment)) return;
       ctx.db.player.identity.update({...actor,equipment,manualEquipment:true,actionSeq:sequence});
+      bears(ctx, playerKey(actor.identity));
     }
     return; // selection never spends or resets attack recovery
   }
@@ -2075,6 +2123,7 @@ function getOn(ctx:Context, c:Actor, key:string, {solid, columns, slopes, crowd}
   ctx.db.riding.insert({key:c.key, roomId:c.roomId, on:key});
   calm(ctx, ridableKey(key));
   saveBody(ctx, characterOf(ctx, c.key)!, {x:r.x, z:r.z, y:r.y, vy:r.vy, crouch:false, grip:0});
+  if (kind.weapon) bears(ctx, c.key);
 }
 
 // Get off, onto clear ground beside it: with none, they stay up. thrown: they come
@@ -2092,6 +2141,7 @@ function getOff(ctx:Context, c:Actor, thrown = false, scene?:Scene) {
   r.parked = !!r.home && Math.hypot(r.x - r.spotX, r.z - r.spotZ) <= PARKED;
   ctx.db.ridable.key.update(r);
   if (beside) saveBody(ctx, characterOf(ctx, c.key)!, {...beside, vy:0, crouch:false, grip:0});
+  if (up.kind.weapon) bears(ctx, c.key);
 }
 const PARKED = 1.5;
 // The nearest cell centre next to a rider that they could stand on: open, on a
@@ -2435,10 +2485,14 @@ function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body, others:readon
   const sprint = led ? gaitOf(pace) : sprintOf(c.skills), far = 1 + Math.ceil(CLEAR + farthest(sprint) + 1 / 64);
   const wallrun = led ? undefined : wallrunOf(c.skills, wall), feather = led ? 0 : featherTicks(c.skills.feather);
   const gait = (mx:number, mz:number, bits = 0) => led ? (mx || mz ? SPRINT : 0) : bits;
+  // Its hands busy loading what it shoots with, it only walks, and slower.
+  const part = led || limp ? undefined : ladenBy(ctx, c.key), slowed = (mx:number, mz:number, bits?:number) =>
+    part !== undefined ? laden(mx, mz, bits, part) : {mx, mz, act:bits};
   let done = 0, ran = false, onto:Other | undefined, hard = 0;
   for (; done < ticks && !onto && !hard; done++) {
-    const from:Body = b, tick:Ahead = (mx, mz, bits) => {
+    const from:Body = b, tick:Ahead = (askedX, askedZ, bitsAsked) => {
       onto = undefined;
+      const {mx, mz, act:bits} = slowed(askedX, askedZ, bitsAsked);
       const act = gait(mx, mz, bits), near = far > 2 && (act & SPRINT || from.pace || act & DUCK && from.speed) ? bodiesNear(ctx, crowd, columns, from, c.key, far) : others;
       return run(from, mx, mz, act, sprint, (w, act, step, mx, mz) => {
         // Up on something, all of the two has to pass under what hangs there.
@@ -2452,7 +2506,7 @@ function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body, others:readon
     // Only the tick it takes counts, not those it was asked about.
     onto = undefined;
     if (!i) break;
-    const {mx, mz, bits} = i, next = tick(mx, mz, bits);
+    const {mx, mz, act:bits} = slowed(i.mx, i.mz, i.bits), next = tick(i.mx, i.mz, i.bits);
     if (fallRules) hard = fallDamage(fallRules, onto ? -from.vy : landing(from, next));
     if (!led && rules.sprint && onTheRun(from, next, mx, mz, bits ?? 0)) ran = true;
     b = {x:next.x, z:next.z, y:next.y, vy:next.vy, crouch:next.crouch, grip:next.grip ?? 0, wallran:next.wallran, kick:next.kick, ride:next.ride, feathered:next.feathered, pace:next.pace, way:next.way, speed:next.speed, course:next.course};
@@ -2653,14 +2707,22 @@ function swingAt(ctx:Context, c:Actor, ax:number, az:number, strafe:number, wind
 
 // Shoot with what is in hand, from its eye.
 // One that winds up first (Shot windupMicros) shows that as an attack row, like
-// a swing's, and leaves when it is due (strikeDue): loosed is that row.
+// a swing's, and leaves when it is due (strikeDue): loosed is that row. One that
+// is loaded (Shot loads) spends that time being loaded, with the same row, and
+// leaves on a press of its own once it is.
 function shoot(ctx:Context, c:Actor, ax:number, ay:number, az:number, world:ReturnType<typeof arrowWorld>, loosed?:Attack) {
   const now = ctx.timestamp.microsSinceUnixEpoch, hand = handOf(ctx, c);
   const shot = shotFrom(c, hand), aim = aimOf(ax, ay, az);
   if (!c.health || !shot || !aim || now < c.readyAt || !c.body) return;
-  if (shot.windupMicros && !loosed) {
+  const mine = shot.loads ? loadingOf(ctx, c.key) : undefined;
+  if (mine?.loaded && mine.weapon === hand.shoots && mine.held === heldBy(ctx, c, hand)) {
+    bears(ctx, c.key, false);
+    const row = ctx.db.attack.key.find(c.key);
+    if (c.identity && row?.phase === 'loaded') writeAttack(ctx, {...row, phase:'strike'});
+  } else if (shot.windupMicros && !loosed) {
     if (pendingAttack(ctx, c.key) || reactionOf(ctx, c.key) !== 'normal') return;
     unveil(ctx, c.key);
+    if (shot.loads) bears(ctx, c.key, false);
     const held = {key:c.key, roomId:c.roomId, ax, ay, az};
     if (ctx.db.aiming.key.find(c.key)) ctx.db.aiming.key.update(held); else ctx.db.aiming.insert(held);
     writeAttack(ctx, {key:c.key, roomId:c.roomId, target:c.kind, who:whoOf(c.key), seq:((ctx.db.attack.key.find(c.key)?.seq ?? 0) + 1)>>>0,
@@ -2731,6 +2793,8 @@ function hitCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy):'
     const reacting = by.steady ? reactionOf(ctx, c.key) !== 'normal' : react(ctx, c, c.health - health, c.health, by, g);
     // What it was thrown against may have been the end of it.
     if (!characterOf(ctx, c.key)?.health) return 'kill';
+    // Hurt while loading what it shoots with, it has to begin again.
+    if (!by.steady && health < c.health && ladenBy(ctx, c.key) !== undefined) dropAttack(ctx, c.key);
     if (c.kind === 'creature') provoked(ctx, c, health < c.health, reacting, by, g);
     // Put down, they come off what they were on.
     if (up && putsDown(reactionOf(ctx, c.key))) getOff(ctx, characterOf(ctx, c.key)!, true);
@@ -2738,6 +2802,7 @@ function hitCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy):'
   }
   calm(ctx, c.key);
   dropAttack(ctx, c.key);
+  if (loadingOf(ctx, c.key)?.loaded) bears(ctx, c.key, false);
   unveil(ctx, c.key);
   if (c.kind === 'ridable') { if (c.health) broken(ctx, whoOf(c.key)); return 'kill'; }
   if (up) getOff(ctx, c, true);
@@ -2844,6 +2909,7 @@ function nextWorld(ctx:Context, roomId:string, actor:Player, sequence:number) {
     if (town) settleIn(ctx, p.identity, town); else if (!same(at, origin)) moveExplorer(ctx, p.identity, at);
     if (town && first.includes(p)) begins = at;
     ctx.db.player.identity.update({...p,...at,equipment:equip(p,at,live)});
+    bears(ctx, playerKey(p.identity));
     if (p.health) crowd.put({key:playerKey(p.identity), ...at});
   }
   resetGroundItems(ctx, roomId, ground(ctx, roomId), begins);
@@ -3291,7 +3357,14 @@ function strikeDue(ctx:Context, row:Attack) {
     const aim = ctx.db.aiming.key.find(row.key);
     if (!c?.health || !aim || hand?.shoots !== row.weapon || c.roomId !== row.roomId || now < c.readyAt ||
         reactionOf(ctx, row.key) !== 'normal' || winded(ctx, row.key)) { dropAttack(ctx, row.key); return; }
+    const loads = !!shotFrom(c, hand)?.loads;
+    if (loads && loadingOf(ctx, row.key)?.held !== heldBy(ctx, c, hand)) { dropAttack(ctx, row.key); return; }
     ctx.db.aiming.key.delete(row.key);
+    if (loads) {
+      writeAttack(ctx, {...row, phase:'loaded', strikeAt:0n, queued:0});
+      bears(ctx, c.key, true);
+      return;
+    }
     writeAttack(ctx, {...row, phase:'strike', strikeAt:0n, queued:0});
     shoot(ctx, c, aim.ax, aim.ay, aim.az, arrowWorld(ctx, c.roomId), row);
     return;
@@ -3550,6 +3623,16 @@ export const myMomentum = db.view({name:'my_momentum', public:true},
   t.array(t.row('GroundMomentum', {speed:t.u32(), course:t.i32()})), ctx => {
     const {speed, course} = momentumOf(ctx, playerKey(ctx.sender));
     return speed ? [{speed, course:course!}] : [];
+  });
+
+// What the asking player has in hand that has to be loaded (arrow.ts loads), so
+// that their client predicts the slower walk meanwhile as the server runs it
+// (walk.ts laden), and shows whether it is loaded: part is of their speed, takes and
+// cools (after a shot, before it can be loaded again) in microseconds. No row: nothing to load. Theirs alone.
+export const myLoading = db.view({name:'my_loading', public:true},
+  t.array(t.row('OwnLoading', {weapon:t.string(), part:t.f64(), takes:t.u64(), cools:t.u64(), loading:t.bool(), loaded:t.bool()})), ctx => {
+    const key = playerKey(ctx.sender), row = ctx.db.loading.key.find(key);
+    return row ? [{weapon:row.weapon, part:row.part, takes:row.takes, cools:row.cools, loading:isLoading(row, ctx.db.attack.key.find(key)), loaded:row.loaded}] : [];
   });
 
 // How a player wallruns in this game (rules.ts wallrun), for each client to
@@ -4145,7 +4228,7 @@ function clearCamps(ctx:Context, roomId:string) {
   for (const a of [...ctx.db.anger.iter()]) if (a.roomId===roomId) ctx.db.anger.key.delete(a.key);
   for (const r of [...ctx.db.reputation.iter()]) if (r.roomId===roomId) ctx.db.reputation.key.delete(r.key);
   for (const v of [...ctx.db.veil.iter()]) if (v.roomId===roomId) ctx.db.veil.key.delete(v.key);
-  for (const name of ['riding', 'aiming', 'ridable'] as const) for (const row of [...ctx.db[name].iter()]) if (row.roomId===roomId) ctx.db[name].key.delete(row.key);
+  for (const name of ['riding', 'aiming', 'loading', 'ridable'] as const) for (const row of [...ctx.db[name].iter()]) if (row.roomId===roomId) ctx.db[name].key.delete(row.key);
   people.clear(ctx, roomId);
   for (const w of [...ctx.db.farWork.iter()]) if (w.roomId===roomId) ctx.db.farWork.key.delete(w.key);
   ctx.db.campClock.roomId.delete(roomId);

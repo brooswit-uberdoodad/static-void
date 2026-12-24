@@ -286,12 +286,13 @@ namespace StaticVoid
     /// phase: "windup" (the creature's tell; an older server's held press),
     /// "release" (a player's press: it lands by itself once the wind-up has
     /// run), "strike" (it landed; a player's swing arrives as a
-    /// StaticVoidSwing) or "cancel" (dropped: a reaction, a holster, a lost
+    /// StaticVoidSwing), "loaded" (a shot that has to be loaded is, and waits for
+    /// a press of its own) or "cancel" (dropped: a reaction, a holster, a lost
     /// focus, a buffered press let go). delay: how long, in
     /// microseconds, until the wind-up begins (a press buffered during the
     /// last swing's recovery waits that long); windup: the wind-up's length in
     /// microseconds; side: "rl" or "lr", the way the swing will go, or "shot"
-    /// for an NPC that shoots; arc: its width in degrees (0 for a shot). seq
+    /// for one that shoots; arc: its width in degrees (0 for a shot). seq
     /// goes up with each new attack.
     [Serializable]
     public struct StaticVoidAttack
@@ -379,6 +380,26 @@ namespace StaticVoid
     public sealed class StaticVoidFeatherFrame
     {
         public StaticVoidFeatherRule[] rows;
+    }
+
+    /// What this player has in hand that has to be loaded before it shoots
+    /// (arrow.ts loads), if anything: its weapon, as an attack row names it; the
+    /// part of their speed they walk at while they load it, without sprinting
+    /// (StaticVoidWalk.Laden); how long that takes and how long after a shot it
+    /// can be loaded again, in microseconds; and whether they are loading it or
+    /// have. One row or none; a server from before it sends none.
+    [Serializable]
+    public struct StaticVoidLoading
+    {
+        public string weapon;
+        public double part, takes, cools;
+        public bool loading, loaded;
+    }
+
+    [Serializable]
+    public sealed class StaticVoidLoadingFrame
+    {
+        public StaticVoidLoading[] rows;
     }
 
     /// A kind of ridable of this world (ridables.ts): how fast it goes against

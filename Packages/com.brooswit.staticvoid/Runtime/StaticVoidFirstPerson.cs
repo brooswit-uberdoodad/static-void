@@ -59,7 +59,7 @@ namespace StaticVoid
         // truth; between rows the client predicts with the same steps.
         // walked: sent as walkIntent (upright, on a surface, no act), else as
         // stepIntent. The server runs the same tick for both.
-        private struct Sent { public uint sequence; public int mx, mz, act; public bool walked; }
+        private struct Sent { public uint sequence; public int mx, mz, act; public bool walked, asked; }
         private readonly List<Sent> pending = new List<Sent>();
         // Everybody else near enough to be in the way, where the server last
         // had them (Gather).
@@ -332,12 +332,13 @@ namespace StaticVoid
                 var needed = moving || vy != 0 || clinging || (act & StaticVoidWalk.Jump) != 0 || duck != crouch || pace != 0 || speed != 0 || Slipping();
                 if (!session.IsConnected || pending.Count >= MaxPending || Downed() || !needed) continue;
                 var sent = new Sent { sequence = nextSequence++, mx = mx, mz = mz, act = act,
-                    walked = act == 0 && !crouch && vy == 0 && !clinging && moving };
+                    walked = act == 0 && !crouch && vy == 0 && !clinging && moving, asked = session.AsksToLoad };
                 int held = grip, ran = wallran;
                 Step(ref x, ref z, ref y, ref vy, ref crouch, ref grip, ref wallran, ref kick, ref ride, ref feathered, ref pace, ref way, ref speed, ref course, sent);
                 cornering += 90 * StaticVoidWalk.Corner(held, grip);
                 Moved(Math.Sqrt((x - previousX) * (x - previousX) + (z - previousZ) * (z - previousZ)));
-                if (session.CanSprint && StaticVoidWalk.Ran(held, grip, crouch, ran, wallran, mx, mz, act)) session.Sprinted();
+                Slowed(sent, out var goesX, out var goesZ, out var does);
+                if (session.CanSprint && StaticVoidWalk.Ran(held, grip, crouch, ran, wallran, goesX, goesZ, does)) session.Sprinted();
                 pending.Add(sent);
                 if (sent.walked) session.SendWalk(sent.sequence, mx, mz);
                 else session.SendStep(sent.sequence, mx, mz, act);
@@ -372,6 +373,8 @@ namespace StaticVoid
             Func<int, int, WalkColumn> columns = world != null ? (Func<int, int, WalkColumn>)world.Column : NoColumn;
             StaticVoidRidableKind on;
             if (session.TryRiding(out _, out on)) { Ridden(ref px, ref pz, ref py, ref pvy, ref pc, ref pg, ref pw, ref pk, ref pr, ref pf, ref pp, ref pa, ref ps, ref po, sent, on, columns); return; }
+            int toX, toZ, bitsSent;
+            Slowed(sent, out toX, out toZ, out bitsSent);
             var slopes = world != null && world.HasSlopes ? (Func<int, int, WalkGrade>)world.Slope : null;
             var rule = session.WallrunRule;
             var wallrun = session.CanWallrun && world != null
@@ -379,13 +382,24 @@ namespace StaticVoid
                     LeapUp = rule.leapUp, LeapOut = rule.leapOut, LeapPush = rule.leapPush, LeapGrace = rule.leapGrace } : null;
             var feather = StaticVoidWalk.FeatherTicks(session.FeatherRule.seconds);
             var from = new StaticVoidBodies.Walker { x = px, z = pz, y = py, vy = pvy, crouch = pc, grip = pg, wallran = pw, kick = pk, ride = pr, feathered = pf, pace = pp, way = pa, speed = ps, course = po };
-            var next = StaticVoidBodies.Run(from, sent.mx, sent.mz, sent.act, session.SprintStep, session.Skills, (at, bits, step, gx, gz) => StaticVoidBodies.Among(at, gx, gz, bits, (mx, mz, act) =>
+            var next = StaticVoidBodies.Run(from, toX, toZ, bitsSent, session.SprintStep, session.Skills, (at, bits, step, gx, gz) => StaticVoidBodies.Among(at, gx, gz, bits, (mx, mz, act) =>
             {
                 var w = at;
                 StaticVoidWalk.Move(ref w.x, ref w.z, ref w.y, ref w.vy, ref w.crouch, ref w.grip, ref w.wallran, ref w.kick, ref w.ride, ref w.feathered, mx, mz, act, Solid, columns, session.HandsFree, step, slopes, wallrun, feather);
                 return w;
             }, others, columns, step));
             px = next.x; pz = next.z; py = next.y; pvy = next.vy; pc = next.crouch; pg = next.grip; pw = next.wallran; pk = next.kick; pr = next.ride; pf = next.feathered; pp = next.pace; pa = next.way; ps = next.speed; po = next.course;
+        }
+
+        // What a tick comes to on foot, as the server has it (index.ts stride):
+        // slower, and no sprint, while they load what they shoot with. It is sent
+        // as the keys have it: the server knows best when that is over.
+        private void Slowed(Sent sent, out int mx, out int mz, out int act)
+        {
+            mx = sent.mx; mz = sent.mz; act = sent.act;
+            StaticVoidRidableKind on;
+            var part = session.TryRiding(out _, out on) ? 0 : session.LadenPart(sent.asked);
+            if (part > 0) StaticVoidWalk.Laden(ref mx, ref mz, ref act, part);
         }
 
         // One tick up on a ridable (index.ts stride): at its pace, on the feet it
