@@ -151,7 +151,7 @@ module.exports = function testModule(out, tables) {
     if(id==='./impact'&&impact)return impact
     if(id==='./sweep'&&sweep)return sweep
     if(id==='./projectile'&&projectile)return projectile
-    if(id==='./skills'||id==='./stacks'||id==='./market'||id==='./ledger'||id==='./townsfolk'||id==='./towns'||id==='./repute'||id==='./masonry'||id==='./bodies'||id==='./manners'||id==='./leaps'||id==='./nav'||id==='./country'||id==='./ridables'||id==='./knockback'||id==='./holdings')return load(id)
+    if(id==='./skills'||id==='./stalls'||id==='./trade'||id==='./stacks'||id==='./market'||id==='./ledger'||id==='./townsfolk'||id==='./towns'||id==='./repute'||id==='./masonry'||id==='./bodies'||id==='./manners'||id==='./leaps'||id==='./nav'||id==='./country'||id==='./ridables'||id==='./knockback'||id==='./holdings')return load(id)
     assert.equal(id,'./survey')
     return survey
   },api)

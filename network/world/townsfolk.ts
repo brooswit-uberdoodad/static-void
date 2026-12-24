@@ -49,7 +49,7 @@ import {EYE as AIMS, type Target, type Vec} from './arrow';
 import {reachCells} from './items';
 import {answer, circuit, onward, type Call, type Holder} from './guards';
 import {BY, CLOSE, THREAT, beside, wardOf, type Ward} from './escorts';
-import {ROLES, escorts, fights, holds, inArms, marches, offeredAt, patrols, placesAt, smithed, nearest as closest, openings, posting, raises, type Job} from './jobs';
+import {trades, ROLES, escorts, fights, holds, inArms, marches, offeredAt, patrols, placesAt, smithed, nearest as closest, openings, posting, raises, type Job} from './jobs';
 import {RESOURCES, covers, least, less, most as greatest, parts, plus, stock, total, type Price, type Resource, type Stock} from './ledger';
 import {outlooks, packBlocks, refit, unpackBlocks, workReach, Fabric, SECTION} from './masonry';
 import {Support, type Piece} from './support';
@@ -69,7 +69,8 @@ import {along, atWar, blockOf, built, landOf, saddled, studied, wallWatch, weigh
 import {BODY, INPUT_SCALE, RADIUS, SPRINT, STEP, TICK_MICROS, cellOf, clinging, footing as surface, hanging, headroom, heightOf, letGo, fitsAt, reseat, straight, topOf, type Span, type Walker} from './walk';
 import {MOUNT_REACH} from './ridables';
 import {floorOf, spareOf, type Count, type Offer} from './goods';
-import {fenceOf, shelfOf, stockOf} from './holdings';
+import {fenceOf, piecesOf, shelfOf, stockOf} from './holdings';
+import type {Stand} from './stalls';
 import type {Context, Actor, Gone, Scene, Sight} from './index';
 
 /** What a view may ask of the town tables. */
@@ -593,6 +594,21 @@ export function townsfolk(h: Hooks) {
   function surplus(ctx: Context, townKey: string, item: string): number {
     const town = ctx.db.town.key.find(townKey);
     return town && towns?.folk ? spareOf(shelfOf(ctx, townKey, [...ctx.db.folk.iter()].filter(f => f.town === townKey).map(f => f.key), item, stocked(ctx, town)[item] ?? 0)) : 0;
+  }
+  /** What there is to deal in with one of a town's people (stalls.ts), if they keep a shop or are a fence. A shop is that of the
+   * building they have their place in, and the hall's has resources too. All as it is now: nothing is changed or put by here. */
+  function counter(ctx: Context, key: string): {town: string, stand: Stand} | undefined {
+    const f = towns?.folk ? ctx.db.folk.key.find(key) : undefined, town = f && ctx.db.town.key.find(f.town), unit = town && unitOf(town, f.unit), trade = unit && trades(unit.role);
+    if (!town || trade !== 'shop' && trade !== 'fence') return undefined;
+    const place = ctx.db.station.key.find(key), at = place && ctx.db.townWork.key.find(place.work)?.name || unit!.at;
+    const has = ownedBy(ctx, town), kept = notForSale(ctx, town), shelves: Stand['shelves'] = {};
+    for (const r of ctx.db.townNeed.iter()) if (r.town === town.key && r.resource !== 'gold' && dealsIn(r.resource as Resource)) {
+      const what = r.resource as Resource;
+      shelves[what] = {have: has.town[what] + has.war[what], need: r.need, spare: Math.max(0, has.town[what] - kept[what])};
+    }
+    return {town: town.key, stand: {trade, raw: trade === 'fence' || at === towns!.order[0], shelves, gold: Math.max(0, has.town.gold - kept.gold),
+      sells: trade === 'shop' ? [...new Set(defOf(town).units.filter(u => u.kit && offeredAt({at: u.at, also: alsoAt(u.creature)}).includes(at)).flatMap(u => u.kit!.flatMap(set => Object.values(set))))] : [],
+      goods: piecesOf(ctx, trade === 'shop' ? stockOf(town.key) : fenceOf(town.key)), spare: def => surplus(ctx, town.key, def)}};
   }
   /** What one of its people carries. */
   function loadOf(ctx: Context, f: Folk): Stock {
@@ -3760,5 +3776,5 @@ export function townsfolk(h: Hooks) {
     if (r === 'none') giveUp(m, w.key); else if (r === 'later') m.save();
   }
 
-  return {deal, surplus, turn, clear, work, near, fell, struck, smash, breach, standings, stores, wholeOf, arrival, byGates};
+  return {deal, counter, surplus, turn, clear, work, near, fell, struck, smash, breach, standings, stores, wholeOf, arrival, byGates};
 }

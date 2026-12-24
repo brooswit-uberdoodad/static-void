@@ -1004,5 +1004,13 @@
    "need u32()",
    "keep u32()"
   ]
+ },
+ "dealing": {
+  "options": "{name:\"dealing\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "trader string()"
+  ]
  }
 }

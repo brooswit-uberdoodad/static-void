@@ -19,7 +19,7 @@ const defaults = {
 // What a town makes and keeps by, and how its people go from one job to another.
 sources.push('goods', 'steps', 'holdings')
 // What a character carries of what towns are made of, and what it fetches there.
-sources.push('market', 'stacks')
+sources.push('market', 'stacks', 'trade', 'stalls')
 
 function input(file, name) {
   if (!path.isAbsolute(file)) throw Error(name + ' must be an absolute path')

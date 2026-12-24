@@ -76,5 +76,8 @@
  "myLoading": "view {name:\"my_loading\",public:true} t.array(t.row(\"OwnLoading\",{weapon:t.string(),part:t.f64(),takes:t.u64(),cools:t.u64(),loading:t.bool(),loaded:t.bool()}))",
  "stacksInMyRoom": "view {name:\"stacks_in_my_room\",public:true} t.array(t.row(\"StackInMyRoom\",{id:t.u64().primaryKey(),roomId:t.string(),amount:t.u32()}))",
  "myStacks": "view {name:\"my_stacks\",public:true} t.array(t.row(\"MyStack\",{id:t.u64().primaryKey(),roomId:t.string(),amount:t.u32()}))",
- "gatherIntent": "reducer {sequence:t.u32(),ax:t.i32(),az:t.i32()}"
+ "gatherIntent": "reducer {sequence:t.u32(),ax:t.i32(),az:t.i32()}",
+ "tradeWith": "reducer {sequence:t.u32(),trader:t.string()}",
+ "tradeIntent": "reducer {sequence:t.u32(),what:t.string(),side:t.string(),n:t.u32(),gold:t.u32()}",
+ "tradeLines": "view {name:\"trade_lines\",public:true} t.array(t.row(\"TradeLine\",{key:t.string(),trader:t.string(),side:t.string(),kind:t.string(),what:t.string(),n:t.u32(),gold:t.u32(),have:t.u32(),want:t.u32(),why:t.string()}))"
 }
