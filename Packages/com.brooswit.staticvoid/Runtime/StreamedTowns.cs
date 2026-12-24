@@ -64,20 +64,27 @@ namespace StaticVoid
         public void ApplyTowns(StaticVoidTownsFrame frame)
         {
             if (frame == null) return;
-            if (town == null) town = new TownBlocks(TownSpan, id => definitions.TryGetValue(id, out var d) && d.capRgb != 0);
+            if (town == null) town = new TownBlocks(TownSpan, id => definitions.TryGetValue(id, out var d) && d.capRgb != 0, id => definitions.TryGetValue(id, out var p) ? p.terrainPaint : 0);
             var added = new List<TownBlocks.Work>();
             var removed = new List<TownBlocks.Work>();
             var changes = new List<TownBlocks.Change>();
             town.Apply(frame, added, removed, changes);
-            foreach (var w in removed) { RecutWork(w); Drop(w); }
+            foreach (var w in removed)
+            {
+                RecutWork(w);
+                foreach (var b in w.Blocks) if (b.Paint > 0) PaintChanged(b);
+                Drop(w);
+            }
             foreach (var w in added)
             {
                 RecutWork(w);
+                foreach (var b in w.Blocks) if (b.Paint > 0 && b.Hits > 0) PaintChanged(b);
                 for (int lot = 0; lot * Lot < w.Blocks.Length; lot++) Remake(w, lot);
             }
             foreach (var c in changes)
             {
                 var b = c.Work.Blocks[c.Block];
+                if (b.Paint > 0) PaintChanged(b);
                 Remake(c.Work, c.Block / Lot);
                 if ((c.Was == 0) == (c.Now == 0)) continue;
                 // Its neighbours' faces show or hide with it.
@@ -105,6 +112,17 @@ namespace StaticVoid
             for (int cx = ChunkAt(work.MinX - 1); cx <= ChunkAt(work.MaxX); cx++)
                 for (int cz = ChunkAt(work.MinZ - 1); cz <= ChunkAt(work.MaxZ); cz++)
                     recut.Add(new Vector2Int(cx, cz));
+        }
+
+        // A coloured cell straddles up to four chunks. Its appearance is
+        // rebuilt only when the placement state (or its frame) changes.
+        void PaintChanged(TownBlocks.Block b)
+        {
+            for (int dx = -1; dx <= 0; dx++) for (int dz = -1; dz <= 0; dz++)
+                recut.Add(new Vector2Int(ChunkAt(b.X + dx),ChunkAt(b.Z + dz)));
+            if (town != null) foreach (var w in town.Works)
+                foreach (int i in w.At(b.X,b.Z))
+                    if (w.Blocks[i].Paint == 0) Remake(w,i / Lot);
         }
 
         // Trees that fell since the last frame, or that stand again in a new world.
@@ -225,9 +243,13 @@ namespace StaticVoid
             {
                 var b = work.Blocks[i];
                 var d = definitions[b.Id];
+                if (b.Paint > 0) continue; // paint is drawn on the ground, not a cube
                 if (Low(work, b)) Lies(beds, b.X, Bedded(b), b.Z, b.Hits > 0);
                 if (b.Hits == 0) continue;
-                cubes.Add(new Cube { d = d, x = b.X, y = b.Y, z = b.Z, turns = b.Turns, tone = .55f + .45f * Math.Min(1f, (float)b.Hits / b.Full) });
+                var paint = town.PaintAt(b.X,b.Z);
+                bool top = paint.HasValue && Hides(d) && b.Y+d.height == paint.Value.Y;
+                cubes.Add(new Cube { d = d, x = b.X, y = b.Y, z = b.Z, turns = b.Turns, tone = .55f + .45f * Math.Min(1f, (float)b.Hits / b.Full),
+                    topPaint = top ? paint.Value.Paint : 0, topRgb = top ? definitions[paint.Value.Id].rgb : 0 });
             }
             var (part, old) = lots.parts[lot];
             if (cubes.Count == 0)
@@ -240,6 +262,7 @@ namespace StaticVoid
                 foreach (int i in work.At(x, z))
                 {
                     var b = work.Blocks[i];
+                    if (b.Paint > 0) continue;
                     if (b.Hits > 0 && !b.Span.Ramp && b.Span.Lo <= lo && b.Span.Hi >= hi && Hides(definitions[b.Id])) return true;
                     if (b.Hits > 0 && b.Y == lo && hi <= lo + Skin && definitions[b.Id].shape == "floor") return true;
                 }
@@ -271,6 +294,7 @@ namespace StaticVoid
         bool Low(TownBlocks.Work work, TownBlocks.Block b)
         {
             var d = definitions[b.Id];
+            if (b.Paint > 0) return false;
             if (d.shape != "floor" && d.shape != "ramp" && !Hides(d)) return false;
             foreach (int i in work.At(b.X, b.Z)) if (work.Blocks[i].Y < b.Y - TownBlocks.Pile) return false;
             return true;
@@ -290,6 +314,7 @@ namespace StaticVoid
 
         void ClearTowns()
         {
+            if (town != null) foreach (var w in town.Works) foreach (var b in w.Blocks) if (b.Paint > 0) PaintChanged(b);
             foreach (var w in new List<TownBlocks.Work>(drawn.Keys)) Drop(w);
             town?.Clear();
             stumps.Clear();

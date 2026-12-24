@@ -474,7 +474,10 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
     const why = noStreets(def.streets, roadWide(def));
     if (!out) fail('streets take outposts');
     if (why) fail(why);
-    for (const kind of KINDS) if (def.streets[kind].surface !== undefined && shapeOf(def.streets[kind].surface!)?.shape !== 'floor') fail('streets need a floor for the surface of a ' + kind);
+    for (const kind of KINDS) {
+      if (def.streets[kind].surface !== undefined && shapeOf(def.streets[kind].surface!)?.shape !== 'floor') fail('streets need a floor for the surface of a ' + kind);
+      if (def.streets[kind].ramp !== undefined && shapeOf(def.streets[kind].ramp!)?.shape !== 'ramp') fail('streets need a ramp for the graded rows of a ' + kind);
+    }
     for (const f of def.streets.fences ?? []) if (f.block !== undefined && (shapeOf(f.block)?.shape !== 'block' || (shapeOf(f.block)!.height ?? 1) !== 1 || !def.blocks?.[f.block]))
       fail('the fence ' + f.name + ' must be of a block one high that the towns\' blocks have');
   }

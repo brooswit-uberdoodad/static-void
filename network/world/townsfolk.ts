@@ -65,7 +65,7 @@ import {hung, there as holdAt} from './handholds';
 import {FAR, fly, keysOf, settled, Trials, type Course, type Keys, type Leaper} from './leaps';
 import {mix} from './terrain';
 import {dropSpeed, findPath, flood, standAt, steer, type Ground, type Leg, type Node, type Search} from './nav';
-import {landChunk, raisedAt, shapeOf, size, spanOf, towns, townSince, townsOf, type TownHere} from './survey';
+import {landChunk, raisedAt, shapeOf, terrainPaintOf, size, spanOf, towns, townSince, townsOf, type TownHere} from './survey';
 import {HALL, LOT, OUT, RING, aloft, baseOf, besideOf, centreOf, groundAt, hallAt, hallFor, hallOf, hallWork, isPlot, settle, landFor, laneTo, lookoutsOf, outpostAt, outpostOf, outpostsOf, pieceOf, plotsOf, raiseLot, roadAt, roadOn, rootAt, roundAll, roundOut, seekingLot, seekingOutpost, seekingRoom, seekingWall, structureAt, surveyed, underPlan, walledIn, withOutposts, type Chosen, type LotRow, type Outpost, type Root, type Under} from './country';
 import {isStreet, rowsOf} from './streets';
 import {ranged, type Post, type Want} from './outposts';
@@ -338,7 +338,7 @@ function fabricOf(ctx: Context, key: string): Fabric | undefined {
   if (!plan) return undefined;
   const blocks = unpackBlocks(plan.blocks);
   if (blocks.some(b => !shapeOf(b.id))) return undefined; // saved with an object the game no longer has: found() sees to it
-  f = new Fabric(blocks, Uint8Array.from(blocks, (_, i) => parseInt(plan.full[i], 36)), spanOf);
+  f = new Fabric(blocks, Uint8Array.from(blocks, (_, i) => parseInt(plan.full[i], 36)), spanOf, terrainPaintOf);
   for (let s = 0; s < f.sections; s++) f.read(s, ctx.db.townBlocks.key.find(key + '/' + s)?.state ?? '');
   f.stamp = row.stamp;
   fabrics.delete(key);
@@ -398,10 +398,10 @@ class Frame {
     const {site} = this.here, k = (x - site.x) * 65536 + z - site.z;
     let all = this.columns.get(k);
     if (!all) {
-      const ours = x >= site.x && z >= site.z && x < site.x + site.size && z < site.z + site.size || this.here.raised?.(x, z) !== undefined;
+      const ours = x >= site.x && z >= site.z && x < site.x + site.size && z < site.z + site.size || this.here.raised?.(x, z) !== undefined || this.here.worksAt(x,z).length > 0;
       this.columns.set(k, all = (ours ? this.here.worksAt(x, z) : []).flatMap(index => {
         const w = this.workOf(index);
-        return (w?.fabric.over(x, z) ?? []).map(block => {
+        return (w?.fabric.over(x, z) ?? []).filter(block => !terrainPaintOf(w!.fabric.blocks[block].id)).map(block => {
           const cube = w!.fabric.blocks[block], {lo, hi, beam} = spanOf(cube), {strength, bears} = blockOf(towns!, this.here.index, cube.id);
           return w!.pieces[block] = {x, z, lo, hi, strength, bears, ...(beam === undefined ? {} : {ways: beam}), there: !!w!.fabric.state[block], work: index, block};
         });
@@ -523,7 +523,7 @@ export function overlayOf(ctx: Context, roomId: string, seed: number): Overlay |
     if (x === lastX && z === lastZ) return last;
     lastX = x; lastZ = z;
     return last = sites.find(t => x >= t.site.x && z >= t.site.z && x < t.site.x + t.site.size && z < t.site.z + t.site.size) ??
-      (wide ? sites.find(t => t.raised?.(x, z) !== undefined) : undefined);
+      (wide ? sites.find(t => t.raised?.(x, z) !== undefined || t.worksAt(x,z).length > 0) : undefined);
   };
   const felled = (x: number, z: number) => {
     const row = ctx.db.felling.key.find(treeKey(roomId, x, z));
@@ -549,6 +549,8 @@ export function overlayOf(ctx: Context, roomId: string, seed: number): Overlay |
   return {
     spans,
     felled,
+    // underPlan excludes logical paint before it calculates a physical base.
+    // A planned cellar remains excavated even if a mark or its floor is unbuilt.
     raised: wide ? (x, z) => { const base = townAt(x, z)?.raised?.(x, z); return base === undefined ? undefined : {base, spans: spans(x, z)}; } : undefined,
     open: (x, z) => !!townAt(x, z) || !!felled(x, z),
     blockAt(x, y, z) {
@@ -799,7 +801,7 @@ export function townsfolk(h: Hooks) {
     const gone: Gone[] = [];
     for (const [by, all] of collapse(ctx, key, broken, who)) {
       harmed(ctx, key, by, all);
-      for (const {work, block} of all) { const b = fabricOf(ctx, work)!.blocks[block]; gone.push({x: b.x, z: b.z, ...spanOf(b), who: by}); }
+      for (const {work, block} of all) { const b = fabricOf(ctx, work)!.blocks[block]; if (!terrainPaintOf(b.id)) gone.push({x: b.x, z: b.z, ...spanOf(b), who: by}); }
     }
     if (gone.length) h.topple(ctx, ctx.db.town.key.find(key)!.roomId, gone);
   }
@@ -1316,7 +1318,7 @@ export function townsfolk(h: Hooks) {
     const all = Array.from({length: cells}, (_, i) => ({block: {id, x: minX + i % wide, y, z: minZ + Math.floor(i / wide), turns: laid.turns}, full: hits, now: i < drawn ? hits : 0}))
       .sort((a, b) => along(set.tileSize, own(a.block), own(b.block)))
       .concat(old.blocks.map((block, i) => ({block, full: old.full[i], now: old.state[i]})));
-    const next = new Fabric(all.map(a => a.block), Uint8Array.from(all, a => a.full), spanOf);
+    const next = new Fabric(all.map(a => a.block), Uint8Array.from(all, a => a.full), spanOf, terrainPaintOf);
     all.forEach((a, i) => next.set(i, a.now));
     // A migrated old plan prepends new floors, changing every block index.
     // A fractional scratch belongs to the old indices, not to the new ones.
@@ -1735,7 +1737,7 @@ export function townsfolk(h: Hooks) {
       }
       const raised = raiseLot(roomId, seed, here, o as LotRow), piece = pieceOf(o);
       if (!raised) continue;
-      const road = new Set(piece && rowsOf(piece).flat().map(c => c.x + ',' + c.z)), on = raised.cubes.filter(c => road.has(c.x + ',' + c.z)), off = raised.cubes.filter(c => !on.includes(c));
+      const road = new Set(piece && rowsOf(piece).flat().map(c => c.x + ',' + c.z)), physical = raised.cubes.filter(c=>!terrainPaintOf(c.id)), on = physical.filter(c => road.has(c.x + ',' + c.z)), off = physical.filter(c => !on.includes(c));
       const price = piece ? plus({}, towns!.land?.road ?? {}, new Set(raised.cubes.map(c => c.x + ',' + c.z)).size) : plot(o.name, structureAt(o));
       return pays(price) && clear(on, true) && clear(off) ? begin(hallAt(o.n), o.name, raised, price) : town;
     }

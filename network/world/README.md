@@ -3277,7 +3277,7 @@ streets: {road: {size: 4, rises: 2}, path: {size: 2, rises: 1, most: 4}, every: 
 ```
 
 - **A road** is made of squares as wide as the town's streets, `size` cells, one after another or out of the side of a level one.
-  **A path** is one or more narrower squares, at most `most`, from the side of a road to a door. `rises` is how many rows of stairs one may have.
+  **A path** is one or more narrower squares from the side of a road to a door, at most `most` if given; otherwise the search budget bounds its extent. A per-piece `cost` may prefer narrower access paths over new wide roads. `surface` and `ramp` optionally choose the flat and graded materials. `rises` is how many rows of stairs one may have. With `streets.paint: true`, both kinds need a catalog `shape: "floor"` surface marked `terrainPaint` (positive game-defined material style). Newly laid rows are stored as `p` and paint the walkable native terrain, after their ordinary construction cost; no collision slab or new street ramp is generated. Existing `=`, `+`, `-` plans and legacy physical tile IDs stay as they were. Entrances still build their real paid footing, landing and ramps down to a native threshold. Native marked cells never support structures or have a synthetic walking height. Near terrain meshes receive exact per-cell vertex colour and UV2.x style; distant boxes omit these flat records.
 - **Roots.** Roads start at a hall or an outpost. Each has its own, and they need not meet. Where a road comes to another one, of whichever
   root, at its height, it goes on over it, and from then on they are one.
 - **The way first.** `seekStreet` looks for the cheapest way from a root over pieces to where a building fits with its door at the last.
