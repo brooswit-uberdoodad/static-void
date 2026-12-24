@@ -31,6 +31,19 @@ unsigned int step_sequence(void) { return step_seq; }
 int step_x(void) { return step_mx; }
 int step_z(void) { return step_mz; }
 int step_act(void) { return step_bits; }
+static int uses, use_index, ux, uy, uz;
+static unsigned int use_seq;
+static char used_item[160];
+void StaticVoidSession_Use(const char *name, unsigned int seq, int slot, const char *item, int ax, int ay, int az) {
+    uses++; use_seq = seq; use_index = slot; ux = ax; uy = ay; uz = az; snprintf(used_item, sizeof used_item, "%s", item);
+}
+int use_count(void) { return uses; }
+unsigned int use_sequence(void) { return use_seq; }
+int use_slot(void) { return use_index; }
+int use_is(const char *text) { return !strcmp(text, used_item); }
+int use_x(void) { return ux; }
+int use_y(void) { return uy; }
+int use_z(void) { return uz; }
 static int bashes, bx, bz, blocks, blocking, gx, gz;
 static unsigned int bash_seq;
 void StaticVoidSession_Bash(const char *name, unsigned int seq, int ax, int az) {
