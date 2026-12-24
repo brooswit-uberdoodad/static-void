@@ -2648,6 +2648,25 @@ export function townsfolk(h: Hooks) {
   /** What the ground of the next thing to build costs, once the last one stands: undefined when there is nothing to begin. */
   const groundOf = (town: Town, here: TownHere, works: Work[]): Stock | undefined =>
     works.every(w => w.finished || w.index >= OUT) && town.next < here.plan.works.length ? landOf(towns!, here.plan.works[town.next]) : undefined;
+  /** Material demand for one known next work, not a made-up future site.
+   * Prefetch only one carry-load of each material it really uses. The work
+   * remains unopened and none of its blocks become eligible to place. */
+  const beforeWork = new WeakMap<object, Stock>();
+  function nextSupplies(town: Town, here: TownHere): Stock {
+    if (here.natural) return stock(); // no future lot has been allocated yet
+    const work = here.plan.works[town.next];
+    if (!work) return stock();
+    let cost = beforeWork.get(work);
+    if (!cost) {
+      cost = stock(); const limit = towns!.load;
+      for (const c of raisedAt(here, town.next)?.cubes ?? []) {
+        const p = blockOf(towns!, town.index, c.id);
+        for (const what of RESOURCES) cost[what] = Math.min(limit, cost[what] + p[what]);
+      }
+      beforeWork.set(work, cost);
+    }
+    return cost;
+  }
   /** What of a stock a price asks for. */
   const only = (of: Stock, price: Price): Price => Object.fromEntries(parts(price).map(([what]) => [what, of[what]]));
   /** Buildings that turn one thing into another (towns.ts Making), each a batch at a time: paid for from the stores as it goes in,
@@ -4095,7 +4114,7 @@ export function townsfolk(h: Hooks) {
     // Fetch what is shorter, counting who is at it already.
     const war = chest(ctx, town);
     if (def.folk) {
-      for (const p of [owed(ctx, town, 'town'), groundOf(town, here, works) ?? {}, makesOf(t, town).wants]) for (const [what, n] of parts(p)) needs[what] += n;
+      for (const p of [owed(ctx, town, 'town'), groundOf(town, here, works) ?? {}, nextSupplies(town, here), makesOf(t, town).wants]) for (const [what, n] of parts(p)) needs[what] += n;
       // What goes into what is made, for as much of that as is wanting: no more than two loads ahead.
       const makers = new Set(works.filter(w => inUse(w) && def.buildings[w.name]?.makes).map(w => w.name));
       const short = makers.size ? wanting(ctx, town, works, needs, has) : stock();
