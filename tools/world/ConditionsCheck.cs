@@ -4,6 +4,8 @@ using System;
 using System.Linq;
 using StaticVoid;
 
+namespace UnityEngine { }
+
 static class ConditionsCheck
 {
     static int failures;
@@ -25,7 +27,7 @@ static class ConditionsCheck
         };
         var trap = new StaticVoidTrap { arms = 10e6 };
         Expect("a trap before its time, at it, and with no time known",
-            trap.Armed(9e6, true) + " " + trap.Armed(10e6, true) + " " + trap.Armed(0, false), "False True True");
+            Conditions.Armed(trap, 9e6, true) + " " + Conditions.Armed(trap, 10e6, true) + " " + Conditions.Armed(trap, 0, false), "False True True");
 
         var rows = new[]
         {

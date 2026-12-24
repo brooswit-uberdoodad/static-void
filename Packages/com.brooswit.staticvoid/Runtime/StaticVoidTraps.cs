@@ -27,17 +27,36 @@ namespace StaticVoid
 
         internal static void Attach(StaticVoidInventory inventory)
         {
-            if (inventory.GetComponent<StaticVoidTraps>() == null)
-                inventory.gameObject.AddComponent<StaticVoidTraps>().inventory = inventory;
+            if (inventory.GetComponent<StaticVoidTraps>() != null) return;
+            var traps = inventory.gameObject.AddComponent<StaticVoidTraps>();
+            // AddComponent enables it at once; enable it again once wired.
+            traps.enabled = false;
+            traps.inventory = inventory;
+            traps.enabled = true;
+        }
+
+        StaticVoidRoomSession heard;
+
+        void OnEnable()
+        {
+            heard = inventory != null ? inventory.session : null;
+            if (heard == null) return;
+            heard.TrapsChanged += Apply;
+            Apply(new StaticVoidTrapsFrame { roomId = heard.RoomId, rows = heard.Traps });
         }
 
         bool Armed(StaticVoidTrap row)
         {
             var clock = inventory != null && inventory.bar != null ? inventory.bar.Clock : null;
-            return clock == null || row.Armed(clock.At(Time.realtimeSinceStartupAsDouble), clock.Known);
+            return clock == null || Conditions.Armed(row, clock.At(Time.realtimeSinceStartupAsDouble), clock.Known);
         }
 
-        void OnDisable() => Apply(null);
+        void OnDisable()
+        {
+            if (heard != null) heard.TrapsChanged -= Apply;
+            heard = null;
+            Apply(null);
+        }
 
         /// Every trap this player knows of, or null once the connection is gone.
         public void Apply(StaticVoidTrapsFrame frame)

@@ -65,9 +65,11 @@ namespace StaticVoid
             if (heard == null) return;
             heard.ChargesChanged += Apply;
             heard.UseAnswered += Apply;
+            heard.ConditionsChanged += Apply;
             // What was said before this listened, the time as it was then.
             quick.Apply(new StaticVoidChargesFrame { roomId = heard.RoomId, rows = heard.Charges });
             quick.Answer(heard.UseAnswer, heard.UseAnsweredAt);
+            conditions = heard.Conditions;
         }
 
         void OnDisable()
@@ -75,6 +77,7 @@ namespace StaticVoid
             if (heard == null) return;
             heard.ChargesChanged -= Apply;
             heard.UseAnswered -= Apply;
+            heard.ConditionsChanged -= Apply;
             heard = null;
         }
 
