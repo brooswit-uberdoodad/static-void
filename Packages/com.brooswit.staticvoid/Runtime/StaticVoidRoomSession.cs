@@ -30,6 +30,8 @@ namespace StaticVoid
         private StaticVoidUseAnswer useAnswer;
         private StaticVoidUse[] uses = Array.Empty<StaticVoidUse>();
         private StaticVoidCondition[] conditions = Array.Empty<StaticVoidCondition>();
+        // When this player's 'slowed' ends, by the server's clock; 0 when nothing slows them.
+        private double slowedUntil;
         private StaticVoidTrap[] traps = Array.Empty<StaticVoidTrap>();
         private StaticVoidMeleeTiming[] meleeTimings = Array.Empty<StaticVoidMeleeTiming>();
         private StaticVoidSprintRule sprint;
@@ -192,7 +194,16 @@ namespace StaticVoid
         internal bool AsksToLoad => loads && Time.time < loadAskedUntil;
         // The part of their speed this player walks at, as far as this client
         // knows, or 0 when they aren't loading anything. asked: for a tick sent after such a press.
-        internal double LadenPart(bool asked) => loads && (loading.loading || asked && AsksToLoad) ? loading.part : 0;
+        // Under the condition 'slowed' it is at most half: the least of the two, as index.ts stride has it.
+        internal double LadenPart(bool asked)
+        {
+            var part = loads && (loading.loading || asked && AsksToLoad) ? loading.part : 0;
+            return !IsSlowed ? part : part > 0 ? Math.Min(part, StaticVoidWalk.Slowed) : StaticVoidWalk.Slowed;
+        }
+        // Until the server's row for it is gone, or before that once its time is
+        // up by the server's clock, where an answer to a use has told it.
+        private bool IsSlowed => slowedUntil > 0 &&
+            (useAnswer == null || useAnswer.now + (Time.realtimeSinceStartupAsDouble - UseAnsweredAt) * 1e6 < slowedUntil);
         const float LoadAnswer = .6f;
 
         /// The ridables near this player, ridden or not (ridables.ts); none on a
@@ -1223,6 +1234,9 @@ namespace StaticVoid
             if (!bridgeConnected || frame == null || string.IsNullOrEmpty(frame.roomId) || frame.roomId != roomId) return;
             if (frame.rows == null) frame.rows = Array.Empty<StaticVoidCondition>();
             conditions = frame.rows;
+            slowedUntil = 0;
+            foreach (var c in conditions)
+                if (c.@is == "slowed" && c.who == "player:" + Identity) slowedUntil = Math.Max(slowedUntil, c.until);
             ConditionsChanged?.Invoke(frame);
         }
 
@@ -1245,6 +1259,7 @@ namespace StaticVoid
             charges = Array.Empty<StaticVoidItemCharge>();
             useAnswer = null;
             UseAnsweredAt = 0;
+            slowedUntil = 0;
             ChargesChanged?.Invoke(null);
             UseAnswered?.Invoke(null);
             if (uses.Length > 0)

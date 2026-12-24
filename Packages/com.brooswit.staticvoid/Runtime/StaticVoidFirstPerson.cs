@@ -392,7 +392,8 @@ namespace StaticVoid
         }
 
         // What a tick comes to on foot, as the server has it (index.ts stride):
-        // slower, and no sprint, while they load what they shoot with. It is sent
+        // slower, and no sprint, while they load what they shoot with or something
+        // slows them. It is sent
         // as the keys have it: the server knows best when that is over.
         private void Slowed(Sent sent, out int mx, out int mz, out int act)
         {
