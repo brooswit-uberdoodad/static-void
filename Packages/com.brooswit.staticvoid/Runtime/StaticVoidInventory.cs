@@ -252,15 +252,17 @@ namespace StaticVoid
             foreach (var pair in Defaults) keys[pair.Key] = pair.Value;
             foreach (var key in catalog.keys)
                 if (key != null && Defaults.ContainsKey(key.action ?? "") && TryKey(key.key, out var code)) keys[key.action] = code;
+            var own = new Dictionary<string, KeyCode>(keys);
             foreach (var action in Actions)
                 if (TryKey(PlayerPrefs.GetString(PrefsPrefix + action, ""), out var code)) keys[action] = code;
-            // A key the player gave something else before there were quick slots
-            // stays that: the quick slot waits for a key of its own.
-            for (var i = 0; i < QuickKeys; i++)
-                foreach (var other in Actions)
-                    if (other != QuickAction(i) && KeyFor(other) == KeyFor(QuickAction(i)) && !other.StartsWith("quick", StringComparison.Ordinal))
-                        keys[QuickAction(i)] = KeyCode.None;
+            // A choice from before there were quick slots (1 to draw a kit) must
+            // not make one key do two jobs. Kept, so it is settled only once.
+            foreach (var action in QuickBindings.Settle(Array.FindAll(Actions, Quick), Array.FindAll(Actions, a => !a.StartsWith("quick", StringComparison.Ordinal)), keys, own))
+                PlayerPrefs.SetString(PrefsPrefix + action, keys[action].ToString());
         }
+
+        // A quick slot this game has.
+        bool Quick(string action) => action.StartsWith("quick", StringComparison.Ordinal) && Used(action);
 
         static bool TryKey(string name, out KeyCode code)
         {

@@ -20,7 +20,7 @@ static class UseEventsCheck
     }
 
     static StaticVoidUse Use(string who, uint seq, string phase, string def = "knife") =>
-        new StaticVoidUse { who = who, seq = seq, phase = phase, def = def };
+        new StaticVoidUse { who = who, seq = seq, phase = phase, def = def, motion = "throw", castMicros = 250000, recoverMicros = 400000 };
 
     static void Send(string room, bool initial, params StaticVoidUse[] rows) =>
         events.Uses(new StaticVoidUseFrame { roomId = room, rows = rows, initial = initial });
@@ -50,8 +50,15 @@ static class UseEventsCheck
         Hears("one whose cast was never seen", "player:ab:knife#6=use", Use("player:0xAB", 6, "use"), Use("npc:7", 1, "use", "pot"));
         Hears("a cast is broken off", "player:ab:knife#7=cast", Use("player:0xAB", 7, "cast"));
         Hears("", "player:ab:knife#7=broken", Use("player:0xAB", 7, "broken"));
-        Hears("something worn goes off", "player:ab:feather#8=trigger", Use("player:0xAB", 8, "trigger", "feather"));
-        Hears("a phase this page doesn't know", "", Use("player:0xAB", 9, "later"));
+        UseEvent last = default(UseEvent);
+        Action<UseEvent> keep = e => last = e;
+        events.Happened += keep;
+        Hears("a cast to be swapped", "player:ab:knife#71=cast", Use("player:0xAB", 71, "cast"));
+        Expect(last.motion == "throw" && last.cast == .25f && last.recover == .4f, "the motion and its lengths, in seconds");
+        Hears("another item in its place is never shown", "player:ab:knife#71=broken", Use("player:0xAB", 71, "use", "pot"));
+        events.Happened -= keep;
+        Hears("something worn goes off", "player:ab:feather#80=trigger", Use("player:0xAB", 80, "trigger", "feather"));
+        Hears("a phase this page doesn't know", "", Use("player:0xAB", 90, "later"));
         Hears("everybody has gone", "");
         Expect(events.Remembered == 0, "somebody who has gone is still remembered");
         Hears("somebody comes back and counts from 1", "player:ab:knife#1=use", Use("player:0xAB", 1, "use"));

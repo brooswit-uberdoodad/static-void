@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace StaticVoid
 {
@@ -45,7 +46,8 @@ namespace StaticVoid
     [Serializable]
     public sealed class StaticVoidUseAnswer
     {
-        public const string Hands = "hands", Empty = "empty", Busy = "busy", Held = "held", Silenced = "silenced", Slot = "slot";
+        public const string Hands = "hands", Empty = "empty", Busy = "busy", Held = "held", Silenced = "silenced", Slot = "slot",
+            Place = "place", Changed = "changed";
 
         public string roomId;
         public double now;
@@ -157,6 +159,36 @@ namespace StaticVoid
         }
     }
 
+    /// The quick slots keep their keys: something else a player bound to one of
+    /// them, before there were quick slots, goes back to its own key.
+    public static class QuickBindings
+    {
+        /// Changes keys so that no other action shares a quick slot's key, and
+        /// says which it changed. One goes back to the key the game gives it (own),
+        /// or, if the player has put something else there, to the first other of
+        /// the game's keys that nothing uses, one a quick slot has left last. There
+        /// always is one, unless the game itself gives two actions one key.
+        public static List<string> Settle<T>(string[] quick, string[] others, IDictionary<string, T> keys, IDictionary<string, T> own)
+        {
+            var same = EqualityComparer<T>.Default;
+            var changed = new List<string>();
+            foreach (var action in others)
+            {
+                if (!Array.Exists(quick, q => same.Equals(keys[q], keys[action]))) continue;
+                var key = default(T);
+                foreach (var from in others.Concat(quick))
+                {
+                    var wanted = own[from];
+                    bool taken = Array.Exists(quick, q => same.Equals(keys[q], wanted)) || Array.Exists(others, o => o != action && same.Equals(keys[o], wanted));
+                    if (!taken && (from == action || same.Equals(key, default(T)))) key = wanted;
+                }
+                keys[action] = key;
+                changed.Add(action);
+            }
+            return changed;
+        }
+    }
+
     /// The words the quick bar and the item tooltip use.
     public static class QuickWords
     {
@@ -208,6 +240,8 @@ namespace StaticVoid
                 case StaticVoidUseAnswer.Held: return name + ": not while climbing or riding";
                 case StaticVoidUseAnswer.Silenced: return name + ": you are silenced";
                 case StaticVoidUseAnswer.Slot: return "Nothing to use in this slot";
+                case StaticVoidUseAnswer.Place: return name + ": it can't lie here";
+                case StaticVoidUseAnswer.Changed: return name + ": it is no longer in this slot";
                 default: return name + ": can't be used now";
             }
         }

@@ -58,7 +58,7 @@ namespace StaticVoid
         /// Another room, or this one again after a gap.
         public event Action Cleared;
 
-        struct Told { public uint seq; public string phase; }
+        struct Told { public uint seq; public string phase, def; }
         readonly Dictionary<string, Told> told = new Dictionary<string, Told>();
         readonly HashSet<string> present = new HashSet<string>();
         readonly List<string> gone = new List<string>();
@@ -85,10 +85,13 @@ namespace StaticVoid
                 Told before;
                 bool same = told.TryGetValue(by, out before) && before.seq == row.seq;
                 if (same && before.phase == row.phase) continue;
-                told[by] = new Told { seq = row.seq, phase = row.phase };
+                told[by] = new Told { seq = row.seq, phase = row.phase, def = row.def ?? "" };
                 // What is over (used or broken) can't begin again.
                 if (!live || !Said(row.phase) || same && before.phase != UseEvent.Cast) continue;
-                Happened?.Invoke(new UseEvent { kind = row.phase, by = by, def = row.def ?? "", seq = row.seq,
+                // One use is of one item: what was begun with is never shown turning
+                // into whatever has taken its place.
+                bool other = same && before.def != (row.def ?? "");
+                Happened?.Invoke(new UseEvent { kind = other ? UseEvent.Broken : row.phase, by = by, def = other ? before.def : row.def ?? "", seq = row.seq,
                     motion = row.motion ?? "", cast = (float)(row.castMicros / 1e6), recover = (float)(row.recoverMicros / 1e6) });
             }
             gone.Clear();

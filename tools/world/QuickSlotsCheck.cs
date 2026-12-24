@@ -135,7 +135,7 @@ static class QuickSlotsCheck
         Same(QuickWords.Refused("", "Flask", Look(slots, 105)), null, "one that went through");
         Same(QuickWords.Refused("hands", "Flask", Look(slots, 105)), "Flask: your off hand is taken", "a full hand");
         Same(QuickWords.Refused("empty", "Flask", Look(slots, 105)), "Flask: ready in 5s", "no charge, and when");
-        foreach (var why in new[] { "busy", "held", "silenced", "slot", "a new one" })
+        foreach (var why in new[] { "busy", "held", "silenced", "slot", "place", "changed", "a new one" })
             Expect(!string.IsNullOrEmpty(QuickWords.Refused(why, "Flask", Look(slots, 105))), why + " says something");
         var use = new ItemUse { kind = "potion", text = "Gives back 2 health.", charges = 3, every = 30, cast = 1.5f };
         Same(string.Join("|", QuickWords.Tooltip("Flask", use, Look(slots, 105)).ToArray()),
@@ -145,8 +145,49 @@ static class QuickSlotsCheck
             "Ember Heart|Artifact, works by itself while worn|Stands you up once.|1 of 1 charge, one back every 1h", "one that is worn");
         Same(string.Join("|", QuickWords.Tooltip("Sword", new ItemUse(), slots.Look("pack:0", "3", "sword", 0, 0, 105)).ToArray()), "Sword", "a plain item is its name");
 
+        Keys();
         if (failures > 0) return 1;
-        Console.WriteLine("PASS quick slots: charges from the server's deadline, reloads, clocks, answers, tooltips");
+        Console.WriteLine("PASS quick slots: charges from the server's deadline, reloads, clocks, answers, tooltips, and no other action on their keys");
         return 0;
+    }
+
+    // Older choices of keys that now meet the quick slots'.
+    static void Keys()
+    {
+        Bound("nothing chosen", "", "");
+        Bound("choices that meet nothing", "draw=Z swap=X", "draw=Z swap=X");
+        Bound("1 to draw", "draw=1", "draw=F");
+        Bound("1 and 2 for the kits", "draw=1 swap=2", "draw=F swap=Q");
+        Bound("its own key has gone to another", "draw=1 bag=F", "draw=I bag=F");
+        Bound("round in a ring", "draw=1 bag=F swap=I", "draw=Q bag=F swap=I");
+        Bound("two on one", "draw=3 swap=3", "draw=F swap=Q");
+        Bound("a slot moved off its key leaves it free", "quick1=Z draw=1", "quick1=Z draw=1");
+        Bound("a slot moved onto another's", "quick1=F", "quick1=F draw=1");
+        // Every way to put three actions on seven keys: no key ever does a quick slot's job and another.
+        var names = new[] { "F", "Q", "I", "1", "2", "3", "Z" };
+        foreach (var a in names) foreach (var b in names) foreach (var c in names)
+        {
+            var keys = Choose("draw=" + a + " swap=" + b + " bag=" + c, out var own);
+            QuickBindings.Settle(Quick, Others, keys, own);
+            foreach (var o in Others) Expect(!string.IsNullOrEmpty(keys[o]) && !Array.Exists(Quick, q => keys[q] == keys[o]), a + b + c + ": " + o + " on " + keys[o]);
+        }
+    }
+
+    static readonly string[] Quick = { "quick1", "quick2", "quick3", "quick4" }, Others = { "bag", "draw", "swap" };
+    static System.Collections.Generic.Dictionary<string, string> Choose(string chosen, out System.Collections.Generic.Dictionary<string, string> own)
+    {
+        own = new System.Collections.Generic.Dictionary<string, string> { { "bag", "I" }, { "draw", "F" }, { "swap", "Q" }, { "quick1", "1" }, { "quick2", "2" }, { "quick3", "3" }, { "quick4", "4" } };
+        var keys = new System.Collections.Generic.Dictionary<string, string>(own);
+        foreach (var one in chosen.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries)) keys[one.Split('=')[0]] = one.Split('=')[1];
+        return keys;
+    }
+
+    static void Bound(string what, string chosen, string wanted)
+    {
+        var keys = Choose(chosen, out var own);
+        QuickBindings.Settle(Quick, Others, keys, own);
+        var want = Choose(wanted, out own);
+        foreach (var pair in want) Same(keys[pair.Key], pair.Value, what + ", " + pair.Key);
+        Expect(QuickBindings.Settle(Quick, Others, keys, own).Count == 0, what + ": it isn't settled the first time");
     }
 }

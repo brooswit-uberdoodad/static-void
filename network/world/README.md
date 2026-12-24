@@ -869,9 +869,12 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   nothing the server decides. What is left of a recharge is told from the server's
   own deadline and the server's own clock (`QuickSlots.cs`), so a reload, a
   reconnect or a move between slots never starts it again. A key press only
-  raises `StaticVoidQuickBar.Pressed`, with the slot and the item, for the game to
+  raises `StaticVoidQuickBar.Pressed`, with the slot and the very item in it, for the game to
   send; nothing is raised while the equipment screen is open, a text field has the
   keyboard, or the game's own `StaticVoidQuickBar.Blocked` says so.
+  The slots keep their keys: an action a player had bound to one of them before
+  there were quick slots goes back to its own key, or to another of the game's
+  that is free (`QuickBindings`). A player can still give a slot another key.
   While the off hand is taken (a drawn kit with something in it, or a main weapon
   held in both), usable items are dimmed and marked; a press is still sent, since
   the server has the last word, and its answer is said over the bar
@@ -881,8 +884,10 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   the states `useDrink`, `useRead`, `useThrow` and `usePlace`, whose `active` is
   the moment of use. The clip runs up to that moment over the cast and on from
   it over the recovery (`UseMotion.cs`), a thrown or put down item leaves the
-  hand there, and a broken cast lets go at once; only the bones the clip poses
-  move, so the main hand keeps its weapon. `StaticVoidCharacterDriver.Apply(StaticVoidUseFrame)`
+  hand there, and a broken cast lets go at once (a row that names another item
+  for the same use counts as broken: a replacement is never shown); only the bones the clip poses
+  move, so the main hand keeps its weapon. A rig may give the item a socket of its own, `use.l`
+  (else the off hand's), and a small item's model may be drawn finer with a `voxel` size of its own. `StaticVoidCharacterDriver.Apply(StaticVoidUseFrame)`
   and `StaticVoidUseSounds.Apply` take the server's rows for it, players and NPCs alike.
   `StaticVoidUseSounds.Install(clips)` plays a game's clips for them: an item's own
   (`potion_ember.use`), else its cue's (`throw.use`, the item's `cue`), else its

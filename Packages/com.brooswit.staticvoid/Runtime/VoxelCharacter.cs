@@ -43,7 +43,7 @@ namespace StaticVoid
         {
             if (string.IsNullOrEmpty(id)) return null;
             if (meshes.TryGetValue(id, out var mesh)) return mesh;
-            mesh = models.TryGetValue(id, out var model) ? VoxelMeshBuilder.Build(model, Voxel) : null;
+            mesh = models.TryGetValue(id, out var model) ? VoxelMeshBuilder.Build(model, model.voxel > 0 ? model.voxel : Voxel) : null;
             meshes[id] = mesh;
             return mesh;
         }
@@ -358,6 +358,11 @@ namespace StaticVoid
         /// Broken off: the hand goes back at once.
         public void EndUse() => use.End();
 
+        /// Where a used item sits, for a rig that holds it another way round
+        /// than a weapon (the side to read towards the reader); else the off
+        /// hand's own socket.
+        public const string UseSocket = "use.l";
+
         /// The item the off hand is using now ("" for none), for checks.
         public string UsedItem => use.Holding ? use.Item : "";
 
@@ -376,7 +381,7 @@ namespace StaticVoid
             usedMesh = want;
             if (used == null)
             {
-                if (!sockets.TryGetValue(CharacterLookResolver.OffSocket, out var socket)) return;
+                if (!sockets.TryGetValue(UseSocket, out var socket) && !sockets.TryGetValue(CharacterLookResolver.OffSocket, out socket)) return;
                 used = Renderer(Child("used", socket));
             }
             var mesh = want.Length > 0 ? Library.Mesh(want) : null;
