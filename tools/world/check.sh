@@ -83,6 +83,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/market.test.cjs
 # From one job to another: with the very piece there is and never without, sold or worn but not both, rests over a restart, and guards at outposts, fences and escorts.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-steps.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-posts.test.cjs
+# What they find that is better than the town’s own set they keep, and the town keeps its set.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-better.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/arrow.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/shooting.test.cjs
 # Loading: a press loads, it stays loaded, the next one shoots; slower and no sprint meanwhile, what stops it, bows as they were.

@@ -114,6 +114,9 @@ export interface Hooks {
   sightIn(ctx: Context, roomId: string, feud: Feud): Sight;
   chunkAt(roomId: string, at: {x: number, z: number}): string;
   issue(ctx: Context, key: string, roomId: string, gear: Record<string, string>): void;
+  /** Which of these pieces they are the better for, by slot: for a slot they have nothing in, or worth more than all that has to
+   * go for it, the other hand's too. off: the slots that have to be empty for it. Never what they came with. */
+  better(ctx: Context, key: string, set: Loadout): {set: Loadout, off: string[]};
   /** What was put by for them goes on them, and what they wore into the town's stores, but for the slots they keep. */
   outfit(ctx: Context, key: string, roomId: string, town: string, set: Loadout, shelf: (item: string) => string, stays?: (slot: string) => boolean): void;
   dropNpc(ctx: Context, key: string): void;
@@ -1721,7 +1724,7 @@ export function townsfolk(h: Hooks) {
     giveBack(ctx, r.town, r.key);
   }
   /** Whoever had to start with less than a whole set comes by the rest of it at the building they have their job at, or in the
-   * hall, out of what the town has made since. */
+   * hall, out of what the town has made since. Nobody gives up anything better for it. */
   function fitOut(t: Turn, town: Town, here: TownHere, mine: Folk[]) {
     const {ctx} = t, some = mine.filter(f => unitOf(town, f.unit)?.kit && !f.raid);
     if (!some.length || !piecesOf(ctx, stockOf(town.key)).length) return;
@@ -1734,13 +1737,15 @@ export function townsfolk(h: Hooks) {
       const own = ctx.db.station.key.find(f.key)?.work, b = c.body, by = here.worksAt(cellOf(b.x), cellOf(b.z));
       const w = by.flatMap(i => ctx.db.townWork.key.find(workKey(town.key, i)) ?? []).find(w => !w.index || w.key === own);
       if (!w) continue;
-      const from = fitting(ctx, town, w), set: Record<string, string> = {}, left: Count = {};
+      const from = fitting(ctx, town, w), some: Record<string, string> = {}, left: Count = {};
       for (const i of from) left[i.def] = (left[i.def] ?? 0) + 1;
       for (const [slot, def] of Object.entries(kit[0])) {
         const i = worn.get(slot);
-        if ((!i || !fits(slot, i.def) && !ctx.db.issued.id.find(i.id)) && left[def]) { set[slot] = def; left[def]--; }
+        if ((!i || !fits(slot, i.def)) && left[def]) { some[slot] = def; left[def]--; }
       }
-      if (Object.keys(set).length && setAside(ctx, f.key, set, w.key, from)) h.outfit(ctx, f.key, t.roomId, town.key, set, item => shelfFor(ctx, town, item, w.key), () => true);
+      // Only what they are the better for: whatever good thing they came by themselves they keep, and the town its piece.
+      const {set, off} = h.better(ctx, f.key, some);
+      if (Object.keys(set).length && setAside(ctx, f.key, set, w.key, from)) h.outfit(ctx, f.key, t.roomId, town.key, set, item => shelfFor(ctx, town, item, w.key), slot => !off.includes(slot));
     }
   }
   /** Everybody whose job is at that building, or who is on the way to one there: what they have, or will, and which of the two. */

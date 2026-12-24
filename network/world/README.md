@@ -2304,7 +2304,9 @@ For whoever deals with a town, in the same reducer as their own side of it:
 a job takes, how many sets each building has to have by (one for each of its places a job
 is learnt at) and how many are made for it (half as many again, rounded up). Two buildings
 with a place each keep one set and make two each. Somebody is fitted out from the shelf of
-the building they learn at, and else with what no other building needs (`people.fitting`). A piece is one row of `item` from the
+the building they learn at, and else with what no other building needs (`people.fitting`). Whoever
+began with less comes by the rest at home, but gives up nothing they picked up themselves for a piece
+worth no more (`worth`, the measure for gear off the ground); a new job is learnt with its own set. A piece is one row of `item` from the
 day it is made, and only its owner changes: `stock:TOWN`, `aside:KEY` for whoever is on
 the way to a job, or `fence:TOWN`. `steps.ts` says who may go from one job to another
 (`from`, `least`, `cooldown`, `master`). **Nobody makes gear yet**: packs may have recipes and
