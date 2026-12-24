@@ -36,16 +36,16 @@ type Cube = {id:number,x:number,y:number,z:number,turns:number};
 // in its own frame, turned with it. So go the sides a ledge sticks out of a block
 // and those a beam reaches (tower.ts LedgeDef, BeamDef).
 type Definition = {id:number,halfX:number,halfZ:number,solidHeight:number,shape?:Shape,height?:number,climb?:string[],
-  ledge?:LedgeDef,beam?:BeamDef,rgb?:number,boxes?:{width:number,depth:number,height:number,base:number,rgb:number}[]};
+  ledge?:LedgeDef,beam?:BeamDef,rgb?:number,capRgb?:number,boxes?:{width:number,depth:number,height:number,base:number,rgb:number}[]};
 const definitions = new Map<number,Definition>((catalog.definitions as Definition[]).map(d=>[d.id,d]));
 if (catalog.format!==2 || definitions.size!==catalog.definitions.length) throw Error('Invalid catalog');
 for (const d of definitions.values()) {
-  const why = badShape(d, id => definitions.get(id)) ?? (d.shape !== undefined && (d.halfX !== 0 || d.halfZ !== 0) ? 'shape' : undefined);
+  const why = badShape(d, id => definitions.get(id)) ?? (d.shape !== undefined && (d.halfX !== 0 || d.halfZ !== 0) ? 'shape' : undefined) ?? (d.capRgb !== undefined && d.boxes?.length ? 'floor cap boxes' : undefined);
   if (why) throw Error('Invalid catalog ' + why + ' ' + d.id);
 }
 const infos = new Map<number,ShapeInfo>();
-for (const {id, shape, height, climb, ledge, beam} of definitions.values()) if (shape)
-  infos.set(id, {shape, height:shape==='block' ? height! : 1, climb, ...(ledge ? {ledge} : {}), ...(beam ? {beam} : {})});
+for (const {id, shape, height, climb, ledge, beam, capRgb} of definitions.values()) if (shape)
+  infos.set(id, {shape, height:shape==='block' ? height! : 1, climb, ...(ledge ? {ledge} : {}), ...(beam ? {beam} : {}), ...(capRgb ? {capRgb} : {})});
 export const shapeOf = (id:number) => infos.get(id);
 const world = compile(data as unknown as WorldPack, id => definitions.has(id), shapeOf, id => {
   const d = definitions.get(id);

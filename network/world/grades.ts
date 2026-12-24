@@ -26,6 +26,7 @@ export interface Cell {x: number; z: number}
 /** How a game's towns meet uneven ground. */
 export interface GroundRules {
   footing: number;       // the block that floors, stairs and roads stand on where the ground is lower
+  floorCaps?: Record<string, number>; // floor object id -> one-block-high footing with its finished floor on top
   stair: number;         // the ramp they go up and down by
   deep: number;          // how many blocks of footing there may be under one cell
   steps: number;         // how many cells of stairs there may be before a door

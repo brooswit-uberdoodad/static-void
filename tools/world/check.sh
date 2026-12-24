@@ -76,6 +76,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/handholds.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-leaps.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-raid-ways.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-raid-many.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/foundation-order.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-layers.test.cjs
 # What a town keeps by and may sell, building by building, deals with it, and an older world that gets fiber and cloth.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/goods.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-ledger.test.cjs
@@ -146,6 +148,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/creature.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/creature-body.test.cjs
 # Rival camps: the two fight each other, a killing blow turns one on the killer, waves stop at the cap.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/camps.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/aggro-los.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-los.test.cjs
 # NPC gear: real items, dropped once at death, one winner, a scavenger's real upgrade and none for equal gear.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/gear.test.cjs
 # The playtest room: joined and never reset, apart from the other rooms' players, gear and places, gone without a trace.

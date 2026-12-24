@@ -462,6 +462,10 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
     const {footing, stair, deep, steps} = def.grades;
     if (!out) fail('grades take outposts');
     if (shapeOf(footing)?.shape !== 'block') fail('grades footing must be a block');
+    for (const [floor, cap] of Object.entries(def.grades.floorCaps ?? {})) {
+      if (shapeOf(Number(floor))?.shape !== 'floor' || shapeOf(cap)?.shape !== 'block' || shapeOf(cap)!.height !== 1 || !shapeOf(cap)!.capRgb || !def.blocks[cap])
+        fail('grades floor caps must map a floor to a priced one-block footing');
+    }
     if (shapeOf(stair)?.shape !== 'ramp' || (shapeOf(stair)!.height ?? 1) !== 1) fail('grades stair must be a ramp one block high');
     if (!whole(deep, 1, 4)) fail('grades deep must be 1..4');
     if (!whole(steps, 1, 8)) fail('grades steps must be 1..8');
