@@ -1138,7 +1138,7 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   delay of a spot, the charge is spent. Three for each user and 24 in a room, the oldest go first. A town that comes to build there has the ground. When their time is up, all goes at once: whoever is on them falls from there, and traps and areas that lay on them lie on the ground. Those a saved room has standing when a game stops raising any last out their time, to touch and to see; if the pack no longer has their blocks, they are gone for both at once.
 * **`decoy`** leaves a likeness of its user for `seconds` 1 to 60 (`likeness.ts`): it `stand`s, `run`s the way they looked, round what is in its way and never over an edge, or goes for foes in reach and
   strikes at them (`fight`), which hurts nobody. Once in an entry, right inside `does`, on a `self`, a `spot` or a `lob` that doesn't bounce. It is an NPC like any other, with the user's side, looks and weapon in hand, but it has nothing
-  on it, any hit at all ends it, and nobody has hurt or killed anyone by that: no loot, grudge or credit. It stands to everyone as its user does, except that it can't be helped. An AI that could mind either minds it and not its user, as long as it is within
+  on it, any hit at all ends it, and nobody has hurt or killed anyone by that: no loot, grudge or credit. It stands to everyone as its user does, except that it can't be helped. An AI that could mind either minds it and not its user, as long as it sees it and is within
   16 cells of that AI and the user isn't within 2: camps, townsfolk and the room's creature. A town isn't called out by one. One for each user, a new one takes the old one's place, and it goes as they fall or leave. With no room
   for it a use is refused (`place`) and costs nothing; a thrown one that finds none leaves nothing. Clients get it as an NPC, and whose it is in `likenesses_in_my_room`: `StaticVoidRoomSession.LikenessesChanged`. A person's is drawn
   as a person and wears and holds what they do, an NPC's what that NPC does; an older client draws a person's as the game's default NPC.
@@ -1151,7 +1151,7 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   grudge or artifact's turn. A town isn't called out by one. One for each user, a new one takes the old one's place, and it goes with its time, or as its caller falls or leaves. With no room for it a use is refused (`place`) and costs nothing; if the room goes
   during the delay of a spot, the charge is spent. An AI calls one with a foe there, and not while it has one. Clients get it as an NPC, by its `creature`. In a saved room that goes on in a game without its `kind`, it is gone at once.
 * **`taunt` and `quit`** work on whom an AI goes for: a camp's, a town's or an item's fighter, or the room's creature; a player keeps their own mind. For foes only, for `seconds` 0.5 to 60. `taunt`: it goes for the user before
-  anybody else it would fight, as far as it may go at all: a guard no further than its post, and somebody who isn't its foe has no use of one. `quit`: it has forgotten whomever it is after as it is reached and picks among the others,
+  anybody else it would fight, as far as it may go at all: a guard no further than its post, and somebody who isn't its foe has no use of one. Whom it can't see it doesn't go for, taunted or maddened as it may be: until it sees the user again, it is anybody else. `quit`: it has forgotten whomever it is after as it is reached and picks among the others,
   until that one harms it again. A later one of either goes before the other for that person. They are the conditions `taunted` and `forgetful`, which only these two parts give: nothing cleanses, steals, hands on or spreads them.
 * **`fog` and `lamp`** lie on the floor where they are laid for `seconds` 1 to 60, up to `radius` 8 and 16, and do nothing to anybody (`hangs` and `fieldTurn` in `uses.ts`). Whoever is in a `fog`, anybody's, at any height, can't be found there by a foe
   who is outside of that one: no AI goes for them, no `seeker` or `chain` turns after them, and a player isn't sent an NPC that is in it (`sightIn`), as with a `veil`; players are always sent. `marked`, a `reveal` and one who sees far undo it, and what is sent in there by hand lands.
@@ -2305,6 +2305,29 @@ leans on one of them breaks. A pack that uses it should check that its own build
 stand (`raisedAt` and `Support`): the engine doesn't, for it would have to raise them all.
 `support.test.cjs` checks the rule, `towns-collapse.test.cjs` a room.
 
+**What is above a block.** A pack with structural strengths may set
+`towns.overburden` (a whole number from 1 to 64, omitted to keep every former
+hit unchanged). Its standing structural blocks take less damage as more is
+connected above them: steps straight up earn 2, up and across earn 1, alongside
+or down (including down and across) earn 0. A path only earns points when
+reaching a new high point, so it can go down and round to a higher part of the
+same structure but cannot get more points by going up and down in a loop.
+Unbuilt or unsupported blocks and furniture don't contribute. Like support,
+every connected work of that town counts, through chunks not loaded. The engine
+calculates all the scores of such a component in one height-ordered merge tree,
+kept until the structure changes.
+
+The tunable damage is `blows / (1 + score / overburden)`; for example a divisor
+of 8 and a score of 8 halve a strike. A fraction of a point is kept by the private
+`town_scuff` table, not rounded away on each swing: ordinary one-blow swings,
+player or NPC, siege bursts and collisions all wear it down. Repairs and gone
+blocks clear that fraction; old saves have none. A collision that breaks a
+block uses up the corresponding incoming force, not merely the integer HP lost,
+and the remainder carries on. The hit totals, existing town tables and their
+published views are unchanged. `overburden.test.cjs` checks scores and damage;
+`towns-overburden.test.cjs` tests actual town damage, persistence and repair.
+
+
 **People** are Characters: a town is their faction, and `townsfolk.ts` only
 decides what they intend. They walk paths `nav.ts` finds with the input a player
 would send, stairs and ladders included, look for another way when a block
@@ -2583,8 +2606,16 @@ while.
 trained in, on any floor. With nothing to do it goes there by the building's own
 stairs, spirals or ladders and takes a place of its own, instead of standing about at
 the muster. From upstairs it notices a foe within 24 cells, two floors down as well,
-and comes down and out to them. While the building is in ruins, or there is no way to
+if there is a clear line of sight, and comes down and out to them. While the building is in ruins, or there is no way to
 the room, it waits outside with the others.
+
+**Seeing a foe.** New personal aggro requires a clear geometric line from the
+observer's eye to an exposed part of the target, within that NPC's existing
+range. Walls, intact floors and terrain block it; a head above low cover can
+be seen. This uses the same solid world as arrows, in addition to veils and
+other awareness rules. Faction hatred, grudges and raid orders do not change.
+A guard may answer a witnessed ally's call; a pursuit already in progress can
+finish its known route, but never retargets the unseen foe's current position.
 
 **Trees.** `wood.trees` are the flat objects anybody may fell with a weapon.
 What is left is `wood.stump`, a cube: it stops a walk and is jumped onto. It
@@ -3229,7 +3260,7 @@ outposts: {plot: 12, margin: 2, far: 110, apart: 70, walk: 200, most: 2, saves: 
   building: 'outpost', footing: 700, deep: 2, after: 2, again: 60, jobs: {'ember-worker': 1, 'ember-militia': 1}}
 ```
 
-- **When.** One at a time, after each `after` works of its plan that are done, with nothing of its own
+- **When.** One at a time, up to `most` (1..63 per town), after each `after` works of its plan that are done, with nothing of its own
   half built, and when it can pay for the ground (`land.plot`) and still have what its people live on.
   A town looks for a place once for the same reasons, and no sooner than `again` seconds after the last
   time. The land is read a few chunks a turn, and one town begins something in a turn.
@@ -3640,3 +3671,5 @@ C# sample. The sequence now originates in the view, not the test driver.
 This is not attached to a controller, 3D solver or live game. An isolated
 SDK run is still needed to verify commit/notification ordering, coalescing
 and reconnect with the real server.
+
+Retiring a former seeded structure without moving nearby terrain is supported by a placement with `groundOnly`: `raw` preserves a raw-height flattened footprint, `cell` preserves a whole-cell floor footprint, and `reserve` maintains only its place in seeded spacing. These rows never have objects, WFC buildings, towers or NPC spawn points; their children must also be ground-only. Existing chunk payloads are regenerated on the next survey reconciliation when the retirement rules change, and far-land keys already include the world pack.
