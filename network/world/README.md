@@ -2742,8 +2742,8 @@ Workers make it (`making.ts` has the rules, `townsfolk.ts` who does it):
   for the one price, also after a new version or once a ruined building is in use again.
   Only if the place itself is gone does the town have its price back.
 - A finished piece goes on the shelf of a building that has too few of it, else on this one's.
-  The first of a new one goes where there is none: to an outpost, then to where militia and
-  guards are taught, then to any other. So nobody waits for a whole set while another shelf fills up.
+  A new one goes to a building with none of it before one that has some. So an outpost, which
+  needs few, doesn't wait until the hall has all it has to have.
   Somebody who came with less goes in for it, also a guard on their rounds.
 - A town starts with none of it. With no cloth and no gems it makes its own as the workers bring in
   fiber and dig; a job whose gear nobody has made waits.

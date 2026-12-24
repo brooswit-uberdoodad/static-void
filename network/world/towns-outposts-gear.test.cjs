@@ -1,6 +1,5 @@
 // Where a finished piece goes (townsfolk.ts shelfFor), in a town that makes less than its buildings wait for.
-//   shelf    The first of a thing goes where there is none, an outpost before those who keep the town, and
-//            those before any other. No building has a second while one that needs it has none.
+//   shelf    It goes to a building with none of it before one that has some, outposts too.
 //   people   So both an outpost's people come, in a whole set each, all of it made and paid for in that town.
 //   home     And meanwhile the town goes on taking up militia, a guard and fighters in what it makes.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-outposts-gear.test.cjs
@@ -31,9 +30,6 @@ const {towns: def, check, open} = homes({gather: true, coast: true, outposts: tr
 const w = open('alpha'), {db, host} = w, {people} = w.api.inside, unitOf = u => u.split('-').at(-1)
 const out = () => w.works(T, 'outpost').find(k => k.finished && !k.missing), now = () => Math.round(Number(w.clock) / 1e6)
 const have = (work, item) => w.holdings.onShelf(host, KEY, work, item).length + [...db.hiring.iter()].filter(r => r.work === work).flatMap(r => [...db.item.iter()].filter(i => i.owner === 'aside:' + r.key && i.def === item)).length
-const keeps = def.towns.find(t => t.name === T).units.filter(u => ['militia', 'guard'].includes(u.role)).map(u => u.at)
-/** How soon a building with none of a thing is to have one. */
-const turn = name => name === 'outpost' ? 0 : keeps.includes(name) ? 1 : 2
 /** How many of each there are by every building that has to have some. */
 const shelves = () => w.works(T).filter(k => k.finished && !k.missing).flatMap(k => Object.entries(people.floors(host, KEY, k.key)).filter(([, floor]) => floor).map(([item]) => ({work: k.key, name: k.name, item, n: have(k.key, item)})))
 const posted = () => { const k = out(); return k ? w.people(T).filter(f => db.posted.key.find(f.key)?.work === k.key && !db.hiring.key.find(f.key)) : [] }
@@ -50,8 +46,8 @@ const look = () => {
     if (i.owner !== 'stock:' + KEY || !fresh.includes(i.def)) continue
     const here = had(i.slot, i.def); if (!here) continue
     // Those with none before and still none now: it could have been sent to any of them.
-    const wait = is.filter(s => s.item === i.def && !s.n && had(s.work, i.def)?.n === 0), own = here.n ? 3 : turn(here.name)
-    assert.ok(wait.every(s => turn(s.name) >= own), `a ${i.def} for ${here.name}, which had ${here.n}, and ${wait.map(s => s.name)} waits`)
+    const wait = is.filter(s => s.item === i.def && !s.n && had(s.work, i.def)?.n === 0)
+    assert.ok(!here.n || !wait.length, `a ${i.def} for ${here.name}, which had ${here.n}, and ${wait.map(s => s.name)} waits`)
     at[here.n ? 'more' : here.name === 'outpost' ? 'out' : 'first']++
   }
   before = is
