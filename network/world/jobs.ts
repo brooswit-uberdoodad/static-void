@@ -9,7 +9,7 @@
 //
 // Where a town has a unit of the role 'folk', that is the only way in:
 //
-//   homes     raise townsfolk, for food, as long as there is a bed for them
+//   homes     raise townsfolk, for food, as long as there is a bed and a job for them
 //   townsfolk have no job. The nearest of them within hearing of a building with
 //             a job to give speaks for it, and walks there
 //   the job   is paid for when they get there, once, and learnt inside. Then the
@@ -106,7 +106,7 @@ export interface FolkDef {
   start: number;         // how many of them are there on the first day
   hands: number;         // while there are fewer workers than this, nobody takes any other job
   near: number;          // how far off a building's jobs are heard of, in cells, straight over
-  idle: number;          // no more are raised while so many are without a job
+  idle: number;          // no more are raised while so many are without a job, nor ever more than there are jobs for (employs)
   /** How many people's food a town lays by while its fields bear, 3 or more, and half that while fewer than
    * `hands` of them work. Without it a town keeps enough for the next two or three, and one whose workers are killed soon
    * has nobody to raise. */
@@ -179,8 +179,10 @@ export function unpaid(h: Hiring): Job[] {
 /** How many places of a job are taken, by who is there. */
 const taken = (h: Hiring, j: Job, who: (creature: string) => number): number =>
   who(j.creature) + (j.mounts ? h.jobs.reduce((n, o) => n + (o.master === j.creature ? who(o.creature) : 0), 0) : 0);
+/** How many may hold a job from all the buildings that offer it together. */
+const roomFor = (j: Job, stands: (building: string) => number): number => offeredAt(j).reduce((n, b) => n + (stands(b) && placesAt(j, b) * stands(b)), 0);
 function asked(h: Hiring) {
-  const room = (j: Job) => offeredAt(j).reduce((n, b) => n + (h.stands(b) && placesAt(j, b) * h.stands(b)), 0);
+  const room = (j: Job) => roomFor(j, h.stands);
   const open = (j: Job) => j.role !== 'folk' && (j.needs ?? []).every(h.met) && taken(h, j, h.count) < room(j) && (h.can?.(j.creature) ?? true);
   const lacks = (j: Job) => h.lacks?.(j.creature);
   const part = (j: Job) => h.count(j.creature) / (j.share ?? 1);
@@ -223,16 +225,27 @@ export function waitingFor(jobs: readonly Job[], places: Readonly<Record<string,
   const last = all.reduce((n, o, i) => o.deals && o.left ? i : n, -1);
   return all.slice(0, last + 1).reduce((n, o) => n + o.left, 0);
 }
+/** How many people a town has work for, whoever has it now: every place of every job at the buildings that offer it, workers up to
+ * the most it keeps, and what its outposts have places for besides. No end to it where a job says no number of places, a soldier's
+ * say: whoever wants a town to stop there says how many each building has.
+ * offered: how many buildings of that name offer that job now. posts: how many outposts stand or are being built, each with these `places`. */
+export function employs(jobs: readonly Job[], town: {offered(j: Job, building: string): number, met(building: string): boolean, workers: number,
+    posts: number, places: Readonly<Record<string, number>>}): number {
+  const all = jobs.filter(j => j.role !== 'folk' && (j.needs ?? []).every(town.met)), sum = (of: Job[]) => of.reduce((n, j) => n + roomFor(j, b => town.offered(j, b)), 0);
+  // Whoever is the master of those who ride has one of their places, and is nobody more.
+  const own = all.filter(j => !jobs.some(o => o.mounts && o.creature === j.master)), works = (j: Job) => ROLES[j.role].works;
+  return Math.min(town.workers, sum(own.filter(works))) + sum(own.filter(j => !works(j))) + town.posts * all.reduce((n, j) => n + (town.places[j.creature] ?? 0), 0);
+}
 /** Who hears of a job first: the nearest of these to the building's door, no
  * further than `near`. Of two as near, the first by key. */
 export function nearest<T extends {key: string, x: number, z: number}>(folk: readonly T[], door: {x: number, z: number}, near: number): T | undefined {
   const off = (f: T) => Math.hypot(f.x - door.x, f.z - door.z);
   return folk.filter(f => off(f) <= near).sort((a, b) => off(a) - off(b) || (a.key < b.key ? -1 : 1))[0];
 }
-/** Whether a home raises one more: a bed free, nobody much without a job, and
- * the food for it. A town with two hands or more also keeps by what the next
+/** Whether a home raises one more: a bed free, a job for them one day (employs), nobody much without one, and
+ * the food for it. Who is there already stays, however many more than that they are. A town with two hands or more also keeps by what the next
  * one eats, so that whatever becomes of the rest, somebody can be raised again. */
-export function raises(folk: Job, town: {beds: number, living: number, idle: number, workers: number, food: Price}, def: FolkDef): boolean {
-  return town.living < town.beds && town.idle < def.idle &&
+export function raises(folk: Job, town: {beds: number, jobs: number, living: number, idle: number, workers: number, food: Price}, def: FolkDef): boolean {
+  return town.living < Math.min(town.beds, town.jobs) && town.idle < def.idle &&
     covers(town.food, town.workers > 1 ? plus(folk.cost, folk.cost) : folk.cost);
 }

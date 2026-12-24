@@ -14,7 +14,7 @@ const program = ts.createProgram(['ledger', 'jobs'].map(f => path.join(__dirname
 assert.deepEqual(ts.getPreEmitDiagnostics(program).map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n')), [])
 program.emit()
 const {RESOURCES, stock, plus, less, covers, pay, most, least, parts, total, sum, draw, noPrice} = require(out + '/ledger.js')
-const {ROLES, inArms, isRole, noJob, offeredAt, openings, placesAt, posting, nearest, raises, unpaid, waitingFor} = require(out + '/jobs.js')
+const {ROLES, inArms, isRole, noJob, offeredAt, openings, placesAt, posting, nearest, raises, employs, unpaid, waitingFor} = require(out + '/jobs.js')
 
 // ---- What it owns ----
 assert.deepEqual(RESOURCES, ['gold', 'wood', 'stone', 'ore', 'metal', 'gems', 'food', 'fiber', 'cloth'])
@@ -191,10 +191,31 @@ assert.deepEqual(names({has: all, count: {worker: 6}}, 'hall'), [], 'as many as 
 const folk = [{key: 'b', x: 3, z: 4}, {key: 'a', x: -3, z: 4}, {key: 'c', x: 40, z: 0}]
 assert.equal(nearest(folk, {x: 0, z: 0}, 5).key, 'a'); assert.equal(nearest(folk, {x: 38, z: 0}, 5).key, 'c'); assert.equal(nearest(folk, {x: 0, z: 0}, 4), undefined)
 
-const home = {start: 1, hands: 2, near: 60, idle: 1}, raised = t => raises(jobs[0], {beds: 4, living: 1, idle: 0, workers: 1, food: {food: 10}, ...t}, home)
+const home = {start: 1, hands: 2, near: 60, idle: 1}, raised = t => raises(jobs[0], {beds: 4, jobs: Infinity, living: 1, idle: 0, workers: 1, food: {food: 10}, ...t}, home)
 assert.ok(raised({})); assert.ok(!raised({food: {food: 9}})); assert.ok(!raised({living: 4}), 'no bed'); assert.ok(!raised({idle: 1}))
 assert.ok(!raised({workers: 2, food: {food: 19}}) && raised({workers: 2, food: {food: 20}}), 'the next one\'s food is kept by')
 assert.ok(raised({living: 0, workers: 0}), 'and brings an empty town back')
+assert.ok(raised({jobs: 2}) && !raised({jobs: 1}) && !raised({jobs: 1, living: 3}) && !raised({living: 4, jobs: 9}), 'nor more than there are jobs, nor beds')
+
+// How many a town has jobs for: by its buildings, up to the workers it keeps, and at its outposts.
+{
+  const of = (creature, role, at, more = {}) => ({creature, role, at, cost: {}, seconds: 1, ...more}), none = of('none', 'folk', 'hall')
+  const hand = of('hand', 'worker', 'hall'), club = of('club', 'militia', 'yard', {places: 3, also: {hall: 2}}), guard = of('guard', 'guard', 'post', {places: 2, needs: ['yard']})
+  const by = (jobs, stands, more = {}) => employs(jobs, {offered: (_, b) => stands[b] ?? 0, met: b => !!stands[b], workers: 4, posts: 0, places: {}, ...more})
+  assert.equal(by([none], {hall: 1}), 0, 'nobody is needed to have no job')
+  assert.equal(by([none, hand], {hall: 1}), 4); assert.equal(by([none, hand], {}), 0, 'nor where no building stands')
+  assert.equal(by([none, hand, club], {hall: 1}), 4 + 2); assert.equal(by([none, hand, club], {hall: 1, yard: 2}), 4 + 2 + 6)
+  assert.equal(by([none, hand, guard], {hall: 1, post: 1}), 4, 'what a job needs has to stand'); assert.equal(by([none, hand, guard], {hall: 1, post: 1, yard: 1}), 4 + 2)
+  assert.equal(by([hand, of('mason', 'worker', 'hall', {places: 2})], {hall: 1}), 4, 'workers of whatever kind up to the most there are'); assert.equal(by([of('mason', 'worker', 'hall', {places: 2})], {hall: 1}), 2)
+  // One more for the master of a trade, and none for that of those who ride.
+  const rider = of('rider', 'rider', 'stable', {places: 2, mounts: true})
+  assert.equal(by([club, of('club-master', 'militia', 'yard', {places: 1, master: 'club'})], {yard: 2}), 6 + 2); assert.equal(by([rider, of('rider-master', 'rider', 'stable', {places: 1, master: 'rider'})], {stable: 1}), 2)
+  // An outpost's are besides those, more workers too.
+  const places = {hand: 2, guard: 1, club: 1}
+  assert.equal(by([hand, club, guard], {hall: 1}, {posts: 2, places}), 4 + 2 + 2 * 3, 'a guard needs a yard there as well'); assert.equal(by([hand, club, guard], {hall: 1, yard: 1}, {posts: 1, places}), 4 + 2 + 3 + 4)
+  // A job with no number of places has no end, once it is there to have.
+  const any = of('sword', 'soldier', 'barracks'); assert.equal(by([hand, any], {hall: 1}), 4); assert.equal(by([hand, any], {hall: 1, barracks: 1}), Infinity)
+}
 
 fs.rmSync(out, {recursive: true, force: true})
 console.log('PASS jobs and ledger: ' + paid + ' payments whole, ' + refused + ' refused; ' + Object.keys(ROLES).length + ' kinds of job')
