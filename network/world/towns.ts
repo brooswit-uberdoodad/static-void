@@ -120,7 +120,7 @@ export interface TownUnit {
   rides?: BuiltRide | {pace: number, tall: number};
   rest?: number;         // seconds between attacks, past the weapon's own
   scavenge?: number;     // how far off, in cells, it notices better gear on the ground (default 0: never)
-  skills?: Partial<Skills>; // how well it sprints, wallruns and feathers (skills.ts, default 0 each)
+  skills?: Partial<Skills>; // how well it sprints, wallruns, feathers and kicks (skills.ts, default 0 each)
   wallrun?: number;      // skills.wallrun, as packs had it before there were others
   hands?: boolean;       // whether it finds ways along ledges and under beams too, by its hands (handholds.ts). Default: whoever wallruns or feathers does; nobody who rides
   waits?: string;        // while at home with nothing to do: in the room of the building it was trained in with this in its name, on any floor (healers: 'ward', on the ground)

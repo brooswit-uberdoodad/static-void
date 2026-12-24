@@ -170,6 +170,8 @@ function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall
       return r
     }
     w.ledger = {blocks: 0, raised: 0, learnt: 0, picked: 0, ticks: 0, got: {}, batches: 0, land: 0, studied: 0, crafts: 0, crafted: {}, made: {}, fees: new Map()}
+    // What somebody handed in to a town since the tick before: [its name, what of each]. For a test to say.
+    w.brought = []
     let was
     // What the test takes away itself is on nobody's books.
     w.lose = change => { change(); was = undefined }
@@ -181,6 +183,7 @@ function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall
       if (was && Object.keys(was.towns).length === 2) {
         const due = {}, pay = (name, price) => { for (const [r, n] of Object.entries(price)) due[name][r] -= n }
         for (const {name} of w.sites) { due[name] = Object.fromEntries(RESOURCES.map(r => [r, 0])); due[name].gold += was.towns[name].row.ore - now.towns[name].row.ore }
+        for (const [name, load] of w.brought) for (const [r, n] of Object.entries(load)) due[name][r] += n
         for (const [key, s] of now.blocks) {
           const before = was.blocks.get(key)?.state ?? '', name = s.work.split('/')[1]
           // What stands there on the first day was never built.
@@ -252,7 +255,7 @@ function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall
         assert.equal(wood, now.felled - was.felled, 'wood comes off trees at ' + w.clock)
         L.ticks++
       }
-      was = now
+      was = now; w.brought = []
     }
     return w
   }

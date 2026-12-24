@@ -18,14 +18,14 @@ import {angerFor, atWar, saddled} from './towns';
 import {type RidableKind, FIRST_OWED, MOUNT_REACH, exposed, refusal, roam, shared, SHY} from './ridables';
 import {faded, owed, shifted, type Weight} from './repute';
 import {resident, type SpawnRow, type Stance} from './spawns';
-import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, mayMend, canWalk, spot} from './character';
+import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, mayMend, maySupport, canWalk, spot} from './character';
 import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, reachOf, wayTo, openNear, type Reach} from './camps';
 import {move, run, farthest, paced, laden, DUCK, PACE, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, validInput, validAct, SPRINT, refill, held, reseat, unheld, rideOf, riding as rideAs, SKIDS, RUN, floors, fitsAt, headroom, straight, clinging, heightOf, BODY, LIP, RADIUS, STEP_DOWN, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, FALL_SPEED, featherTicks, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun} from './walk';
 import {skillsOf, UNSKILLED, type Skills} from './skills';
 import {CLEAR, type Other, Crowd, among, apart, landedOn, landing, open, other} from './bodies';
 import {gauge, type Course, type Leaper, type Reach as Leaps} from './leaps';
 import {steer, type Ground as Footing} from './nav';
-import {handling, moved, type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade} from './items';
+import {handling, moved, type Defs, type Held, type SwingTiming, type Fists, checkDefs, checkFists, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade} from './items';
 import {checkStacks, exchange, merges, roomFor as roomInPack, stackDefs, type Carried, type Change} from './stacks';
 import {type Price, type Resource} from './ledger';
 import {isPrivate} from './items';
@@ -35,7 +35,7 @@ import {type Breaks, type Shot, type Target, type Vec, at as shotAt, checkBreaks
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type Fall, type State,
   checkOdds, checkDurations, checkBash, checkFall, fallDamage, ratio, roll, forceOf, cellsOf, harmOf, apply, atLeast, active, DOWN, putsDown, bashKind, inFront, wayOff} from './impact';
 import {knockback, type Push} from './knockback';
-import {type SweepRules, type SweepTarget, checkSweep, swingSide, arcOf, crescentRange, crescentWall, crescentSpeed, crescentLeg, CRESCENT} from './sweep';
+import {type SweepRules, type SweepTarget, type Side as CutSide, checkSweep, swingSide, arcOf, crescentRange, crescentWall, crescentSpeed, crescentLeg, CRESCENT} from './sweep';
 import {type Launch, type Leg, type Window, type Contact, type Resolution, type Stop, advance, expired, seconds, micros} from './projectile';
 import * as gameRules from './rules';
 import type {Cell, Ground} from './rules';
@@ -63,8 +63,15 @@ type OptionalHooks = {
   // or shoots, loadout and equipment choices do nothing, and the equipment
   // string the room sees is always '', also for a player resuming with an
   // older choice. So whatever a player can fight with is a drawn kit, which
-  // keeps the hands busy for mantling. Leave it out to keep loadouts.
+  // keeps the hands busy for mantling, or their fists. Leave it out to keep loadouts.
   kitsOnly?: boolean;
+  // Bare hands (items.ts Fists): what whoever has nothing in them swings, a
+  // player with an empty or holstered kit or an NPC without a weapon, by the name
+  // sweepHit sees and with numbers of its own. The two take turns, as a pair of
+  // weapons does. They are never in anybody's hands: hands stay free for
+  // ledges, and hands on a wall, a ladder or the reins don't punch. They leave
+  // a town's walls and trees alone. Without it bare hands do nothing.
+  fists?: Fists;
   // Hit reactions (impact.ts): the chance a landed hit flinches, staggers or
   // knocks down its target, from how much of its current health the hit took.
   // The attack's Impact is added to what they come to, a tier a point, so odds
@@ -89,7 +96,8 @@ type OptionalHooks = {
   // damage. Without this hook swingIntent does nothing and primaryAction
   // (actionIntent) is the game's swing. Asked the same way whoever swings, a
   // player or an NPC, but only about targets their factions let them strike
-  // (character.ts mayStrike): never an ally, and for an NPC only a foe.
+  // (character.ts mayStrike): never an ally, and for an NPC only a foe. A kick
+  // (the Bash control) asks too, with the equipment 'kick'.
   sweepHit?: (attacker:Cell & {equipment:string}, target:SweepVictim, ground:Ground) => number | undefined;
   // Melee blocking: a player holding a blocking item raised (setBlocking)
   // takes a melee strike on it, with no damage and no reaction, when the
@@ -114,7 +122,7 @@ type OptionalHooks = {
   // them (or 0) the rig's clip plays as authored.
   counterActiveMicros?: bigint;
   counterRecoveryMicros?: bigint;
-  // How good every player is at moving (skills.ts), 0 each unless it says so.
+  // How good every player is at moving and kicking (skills.ts), 0 each unless it says so.
   // An NPC's are in the world pack (skills, camps.ts and towns.ts).
   skills?: Partial<Skills>;
   // Sprinting (walk.ts SPRINT): a sprint builds up speed and loses some in a
@@ -162,8 +170,10 @@ if (itemsOn) checkDefs(defs, armour, backpack);
 checkStacks(defs);
 // Whether anybody can carry off what towns are made of here (gather).
 const stacksOn = Object.keys(stackDefs(defs)).length > 0;
+const rawOf = (def:string) => defs[def]?.resource as Resource|undefined;
 const durations = checkDurations(rules.reactionMicros);
 const bashMoves = checkBash(rules.bash);
+const fists = rules.fists && checkFists(rules.fists, defs);
 const sweepRules = checkSweep(rules.sweep);
 const fallRules = rules.fall && checkFall(rules.fall, -FALL_SPEED);
 const counterWindup = rules.counterWindupMicros ?? 0n;
@@ -204,8 +214,8 @@ for (const u of [...camps.flatMap(c => c.wave), ...(towns?.towns ?? []).flatMap(
   npcSkills.set(u.creature, own);
 }
 // Telegraphed melee: a press winds up and the strike follows by itself, when
-// the game's sweep or any of its weapons has a wind-up timing.
-const telegraphed = sweepRules.windupMicros > 0n || Object.values(defs).some(d => !!d.swing);
+// the game's sweep, any of its weapons or its fists have a wind-up timing.
+const telegraphed = sweepRules.windupMicros > 0n || !!fists || Object.values(defs).some(d => !!d.swing);
 // A swing's timing: the drawn weapon's own (items.ts ItemDef.swing), else the
 // game's sweep timing.
 const timingOf = (own:SwingTiming | undefined):SwingTiming => own ??
@@ -2505,7 +2515,7 @@ const STROLL_PACE = 0.5;
 // weapon's numbers. The creature has
 // its counter, named '' as in melee_timings, and only while it is set on
 // somebody: a blow for that one player and nobody else (only).
-type Hand = {weapon?:string, shoots?:string, pierce:number, cleave:number, impact:number, swing?:SwingTiming, only?:boolean};
+type Hand = {weapon?:string, shoots?:string, pierce:number, cleave:number, impact:number, swing?:SwingTiming, only?:boolean, side?:CutSide};
 const counterHand:Hand = {weapon:'', only:true, pierce:0, cleave:0, impact:0,
   swing:{windupMicros:counterWindup, activeMicros:counterActive, recoveryMicros:counterRecovery}};
 const weaponOf = new Map(Object.values(defs).flatMap(def => def.hand && def.hand !== 'off'
@@ -2535,6 +2545,37 @@ function handOf(ctx:Context, c:Actor):Hand {
   return {weapon:meleeWeapon(ctx, p) || undefined, shoots:held?.equipment ?? (rules.kitsOnly ? undefined : p.equipment),
     pierce:held?.pierce ?? 0, cleave:held?.cleave ?? 0, impact:held?.impact ?? 0, swing:held?.swing};
 }
+// What it would swing, one for each hand that has something to. A pair of
+// weapons, or of fists, is two, the main hand's first: that one cuts right to
+// left and the other left to right (side), so a cut's side says whose it was.
+// Fists are for whoever's hands are free and on nothing: no wall, no
+// ladder, no reins.
+const PAIR = ['rl', 'lr'] as const;
+function strikesOf(ctx:Context, c:Actor):(Hand & {weapon:string})[] {
+  const hand = handOf(ctx, c), {weapon} = hand, on = c.mount ? mountOf(ctx, c.key) : undefined;
+  if (c.kind === 'creature' || c.kind === 'ridable' || on?.kind.weapon) return weapon === undefined ? [] : [{...hand, weapon}];
+  // Reading what an NPC carries is only for one whose off hand may have something to swing.
+  const name = c.identity ? undefined : ctx.db.npcBody.key.find(whoOf(c.key))?.equipment, main = name?.startsWith(inHand) ? defs[name.slice(inHand.length)] : undefined;
+  const climbs = upLadder(ctx, c);
+  const held = !itemsOn || climbs ? undefined : c.identity ? holding(ctx, c.identity) : !name || main?.dual ? hands(defs, carried(ctx, c.key), npcStance) : undefined;
+  if (held && held.strikes.some(s => s.off))
+    return held.strikes.map(({off, equipment, pierce, cleave, impact, swing}) => ({weapon:equipment, pierce, cleave, impact, swing, side:PAIR[+off]}));
+  if (weapon !== undefined) return [{...hand, weapon}];
+  const grip = c.identity ? ctx.db.motion.identity.find(c.identity)?.grip : c.body?.grip;
+  if (!fists || climbs || on || clinging(grip ?? 0) || !(c.identity ? handsFree(ctx, c.identity) : (held ? held.handsFree : !name) && !handsBusy(ctx, c.key))) return [];
+  const {equipment, pierce = 0, cleave = 0, impact = 0, swing} = fists;
+  return PAIR.map(side => ({weapon:equipment, pierce, cleave, impact, swing, side}));
+}
+// What it swings next: the one weapon it has, or of two the one that didn't
+// make its latest cut. The one place an attack's weapon, timing, reach and
+// numbers come from, player or NPC.
+function attackHand(ctx:Context, c:Actor):Hand {
+  const all = strikesOf(ctx, c);
+  return all.length < 2 ? all[0] ?? {pierce:0, cleave:0, impact:0} : all[+(lastSide(ctx, c) === PAIR[0])];
+}
+// How far a swing under a name reaches: its weapon's own, else the game's sweep.
+const strikeReach = (weapon:string):number => (weapon === fists?.equipment ? fists.reach : weaponOf.get(weapon)?.reach) ?? sweepRules.reach;
+const longest = Math.max(sweepRules.reach, fists?.reach ?? 0, ...Object.values(defs).map(def => def.reach ?? 0));
 const shotFrom = (c:Actor, hand:Hand) => hand.shoots === undefined ? undefined
   : checkShot(rules.projectile?.({x:c.x, z:c.z, equipment:hand.shoots}));
 const handsFreeOf = (ctx:Context, c:Actor) =>
@@ -2546,6 +2587,14 @@ const offhandFreeOf = (ctx:Context, c:Actor):boolean => {
   const name = ctx.db.npcBody.key.find(whoOf(c.key))?.equipment ?? '';
   return !itemsOn || (name && !name.startsWith(inHand)) ? weaponOf.get(name)?.hand !== 'two' : hands(defs, carried(ctx, c.key), npcStance).offhandFree;
 };
+// Whether an NPC would rather kick that foe than swing: one with a skill for it
+// (skills.ts kick), its off hand free, and not when it has only just kicked it.
+const KICK_AGAIN = 3_000_000n;
+function kicks(ctx:Context, c:Actor, foe:string):boolean {
+  if (!c.skills.kick || c.mount || !offhandFreeOf(ctx, c)) return false;
+  const last = ctx.db.hitState.key.find(foe);
+  return !(last?.cause === 'kick' && last.by === byOf(c.key) && ctx.timestamp.microsSinceUnixEpoch < last.until + KICK_AGAIN);
+}
 // Whether it has something to swing: the game says what a weapon's swing does
 // (sweepHit), and what the counter does (counterDamage).
 const swings = (hand:Hand):hand is Hand & {weapon:string} => hand.weapon !== undefined && (!!hand.only || !!rules.sweepHit);
@@ -2566,7 +2615,7 @@ function lastSide(ctx:Context, c:Actor):string {
 // The cut its next swing makes: which side from and how wide. A blow for one
 // player sweeps nothing.
 const cutOf = (ctx:Context, c:Actor, hand:Hand) => hand.only ? {side:'', arc:0}
-  : {side:swingSide(sweepRules, lastSide(ctx, c)), arc:arcOf(sweepRules, hand.cleave)};
+  : {side:hand.side ?? swingSide(sweepRules, lastSide(ctx, c)), arc:arcOf(sweepRules, hand.cleave)};
 
 // Show the room a swing as it leaves, and return its number: a player's swing
 // row; for an NPC or the creature, which have none (the row is keyed by
@@ -2654,11 +2703,12 @@ function sceneOf(ctx:Context, roomId:string, everywhere = false) {
 // for a person, the camps' clock or the creature's for an AI.
 // Sprinting, or just after it, nobody swings, shoots or works (winded).
 function perform(ctx:Context, c:Actor, intent:Intent, scene:Scene = sceneOf(ctx, c.roomId, !c.identity)):Answer | void {
-  if ((intent.act === 'swing' || intent.act === 'shoot' || intent.act === 'work') && winded(ctx, c.key)) return;
+  if ((intent.act === 'swing' || intent.act === 'shoot' || intent.act === 'bash' || intent.act === 'work') && winded(ctx, c.key)) return;
   // Nobody works from a saddle.
   if (intent.act === 'work' && c.mount) return;
   if (intent.act === 'walk') walkTick(ctx, c, intent.mx, intent.mz, intent.bits, scene);
   else if (intent.act === 'shoot') shoot(ctx, c, intent.ax, intent.ay, intent.az, scene.world);
+  else if (intent.act === 'bash') bash(ctx, c, intent.ax, intent.az, scene.world);
   else if (intent.act === 'take') take(ctx, c, intent.item, intent.to, scene);
   else if (intent.act === 'drop') drop(ctx, c, intent.item);
   else if (intent.act === 'mount') getOn(ctx, c, intent.ridable, scene);
@@ -2955,13 +3005,12 @@ function drop(ctx:Context, c:Actor, id:bigint) {
   handled(ctx, c.key, had, {kind:moved(it.slot, ''), item:it.def, other:'', hidden:false});
 }
 
-// The melee weapon a wind-up shows and its arc, '' with none: an item change
+// The melee weapons it swings and their arcs, '' with none: an item change
 // that alters it drops a winding-up or buffered attack, so the tell
 // never shows one weapon and the strike lands with another. Moving anything
 // else (a backpack item, armour) leaves it.
 function readied(ctx:Context, c:Actor):string {
-  const {weapon, cleave} = handOf(ctx, c);
-  return weapon ? weapon + '/' + arcOf(sweepRules, cleave) : '';
+  return strikesOf(ctx, c).filter(s => s.weapon).map(s => s.weapon + '/' + arcOf(sweepRules, s.cleave)).join();
 }
 // After its items changed: its stance or what it has in hand, worked out again.
 function rearmed(ctx:Context, c:Actor, was:string) {
@@ -2974,7 +3023,7 @@ function rearmed(ctx:Context, c:Actor, was:string) {
 function swingAt(ctx:Context, c:Actor, ax:number, az:number, strafe:number, windsUp:boolean) {
   if (windsUp) { press(ctx, c, ax, az, strafe); return; }
   if (!c.health || !aimed(ax, az, strafe) || ctx.timestamp.microsSinceUnixEpoch < c.readyAt) return;
-  const hand = handOf(ctx, c);
+  const hand = attackHand(ctx, c);
   if (swings(hand)) swingNow(ctx, c, hand, hand.weapon, ax, az);
 }
 
@@ -3046,7 +3095,7 @@ function hitCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy):'
   if (by.cause !== 'shot' && by.cause !== 'collision') unveil(ctx, by.who);
   if (c.health) wronged(ctx, c.roomId, c.faction, by.who);
   if (catalog.size && c.health) ({damage, by} = use.tempered(ctx, c, damage, by));
-  let past = damage && c.health ? damage - warded(ctx, c, damage) : damage;
+  let past = damage && c.health ? damage - warded(ctx, c, damage, by.who) : damage;
   if (catalog.size && past && c.health) past -= use.shelled(ctx, c, past);
   if (damage && !past && !by.fells && !by.push) return 'blocked';
   // Up on something: what isn't meant for them alone is shared with it, the one
@@ -3100,9 +3149,10 @@ function hitCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy):'
 }
 
 // How much of what would hurt a character the wards by them take (ward rows),
-// the oldest first: those of an ally or their own, near enough with no wall
-// between. One with nothing more to take is over.
-function warded(ctx:Context, c:Actor, damage:number):number {
+// the oldest first: their own and those of whoever may help them (character.ts
+// maySupport), near enough with no wall between. Nobody's ward is in the way of
+// their own blow at one who is no ally. One with nothing more to take is over.
+function warded(ctx:Context, c:Actor, damage:number, who:string):number {
   if (!Number(ctx.db.ward.count())) return 0;
   const now = ctx.timestamp.microsSinceUnixEpoch, {roomId} = c;
   let left = damage, seen:{world:ReturnType<typeof arrowWorld>, feud:Feud} | undefined;
@@ -3110,7 +3160,8 @@ function warded(ctx:Context, c:Actor, damage:number):number {
     const shot = left && row.up && row.takes ? ctx.db.projectile.id.find(row.id) : undefined, f = shot && ctx.db.flight.id.find(row.id);
     if (!shot || !f || shot.roomId !== roomId || f.launchedAt + f.end <= now) continue;
     seen ??= {world:arrowWorld(ctx, roomId), feud:feudIn(ctx, roomId)};
-    if (relation(sideOf(ctx, shot), c, seen.feud) !== 'ally' || !inBurst(shot, row.radius, targetOf(seen.world, c), seen.world.solid)) continue;
+    const side = sideOf(ctx, shot);
+    if (!maySupport(side, c, seen.feud) || side.key === who && relation(side, c, seen.feud) !== 'ally' || !inBurst(shot, row.radius, targetOf(seen.world, c), seen.world.solid)) continue;
     const taken = Math.min(left, row.takes);
     left -= taken;
     ctx.db.ward.id.update({...row, takes:row.takes - taken});
@@ -3547,32 +3598,50 @@ export const bashIntent = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32()},
     throw new SenderError('Not an active player');
   if (sequence !== actor.actionSeq + 1) return;
   ctx.db.player.identity.update({...actor,actionSeq:sequence});
-  const now = ctx.timestamp.microsSinceUnixEpoch;
-  if (!actor.health || now < lease.readyAt || winded(ctx, playerKey(actor.identity)) || !Number.isInteger(ax) || !Number.isInteger(az) ||
-      Math.abs(ax) > 1_000_000 || Math.abs(az) > 1_000_000 || mountOf(ctx, playerKey(actor.identity))) return; // no kick from a seat
-  const m = ctx.db.motion.identity.find(actor.identity);
-  // In the air (a jump) there is no kick, nor with hands on a wall or ledge
-  // (walk.ts clinging: a mantle, a hang from a ledge, or a climb stopped at a
-  // capped face, all with no vertical speed). Otherwise a walker without vertical speed is on the ground.
-  const grounded = !m || (m.vy === 0 && !clinging(m.grip));
-  const stance = ctx.db.stance.identity.find(actor.identity);
-  const kind = bashKind(!!stance?.blocking, grounded);
-  if (!kind) return;
-  // A bash takes the place of a readied melee attack.
-  dropAttack(ctx, playerKey(actor.identity));
-  const move = bashMoves[kind];
-  if (move.cooldownMicros > 0n) ctx.db.explorer.identity.update({...lease,readyAt:now+move.cooldownMicros});
-  const foe = characterOf(ctx, creatureKey(actor.roomId)), there = foe && spot(foe);
-  const at = standing(ctx, actor);
-  if (!foe?.health || !there || !inFront(at.x, at.z, ax, az, there.x, there.z, move.reach, move.arc)) return;
-  // Only on the same floor: the same x, z a storey up or down is out of reach.
-  const world = arrowWorld(ctx, actor.roomId);
-  const mine = m && m.roomId === actor.roomId ? world.feet(m) : world.floor(at.x, at.z);
-  if (Math.abs(mine - feetOf(world, foe)) >= BODY) return;
-  const impact = move.impact + (kind === 'shield' ? holding(ctx, actor.identity)?.shieldImpact ?? 0 : 0);
-  hitCharacter(ctx, foe, move.damage, ground(ctx, actor.roomId),
-    {who:playerKey(actor.identity), impact, cause:kind === 'shield' ? 'bash' : 'kick', weapon:kind, from:at});
+  if (Number.isInteger(ax) && Number.isInteger(az) && Math.abs(ax) <= 1_000_000 && Math.abs(az) <= 1_000_000)
+    perform(ctx, playerCharacter(ctx, actor), {act:'bash', ax, az});
 });
+
+// A character's shield bash or kick (Bash control, impact.ts), player or NPC.
+// Not from a seat, nor by what isn't on two feet of its own: the creature or a ridable. In
+// the air (a jump) there is no kick, nor with hands on a wall, a ladder or a
+// ledge (walk.ts clinging: a mantle, a hang from a ledge, or a climb stopped at a
+// capped face, all with no vertical speed). Otherwise a walker without vertical
+// speed is on the ground.
+function bash(ctx:Context, c:Actor, ax:number, az:number, world:ReturnType<typeof arrowWorld>) {
+  const now = ctx.timestamp.microsSinceUnixEpoch, {body, roomId} = c;
+  if (!c.health || now < c.readyAt || c.mount || c.kind === 'creature' || c.kind === 'ridable') return;
+  const grounded = !body || (body.vy === 0 && !clinging(body.grip));
+  const kind = bashKind(!!c.identity && !!ctx.db.stance.identity.find(c.identity)?.blocking, grounded && !upLadder(ctx, c));
+  if (!kind) return;
+  // It takes the place of a readied attack, and shows whoever went unseen when it lands.
+  dropAttack(ctx, c.key);
+  const move = bashMoves[kind];
+  if (move.cooldownMicros > 0n) delay(ctx, c, now + move.cooldownMicros);
+  const at = spot(c), feet = feetOf(world, c), feud = feudIn(ctx, roomId), g = ground(ctx, roomId);
+  const clear = clearFrom(world, at, feet + (body ? heightOf(body) : BODY)*CHEST);
+  // The nearest in front, on the same floor: the same x, z a storey up or down is
+  // out of reach. A move for foes (impact.ts BashMove) meets whom a swing would, asking the
+  // game's sweepHit whether they count (as 'shield' or 'kick'), with nothing
+  // solid between; the creature always counts. One that isn't is for the creature alone.
+  let foe:Actor | undefined, near = Infinity;
+  for (const o of charactersIn(ctx, roomId)) {
+    if (!o.health || o.key === c.key || (!move.foes && o.kind !== 'creature')) continue;
+    const there = spot(o), away = Math.hypot(there.x - at.x, there.z - at.z);
+    if (away >= near || !inFront(at.x, at.z, ax, az, there.x, there.z, move.reach, move.arc) || Math.abs(feet - feetOf(world, o)) >= BODY) continue;
+    if (move.foes) {
+      if (o.kind !== 'creature' && (!mayStrike(c, o, feud) || rules.sweepHit?.({x:c.x, z:c.z, equipment:kind}, victimOf(c, o, feud), g) === undefined)) continue;
+      const way = toward(at, there);
+      if (way && clear(way.x, way.z, away) < away) continue;
+    }
+    foe = o; near = away;
+  }
+  if (!foe) return;
+  const impact = move.impact + (kind === 'kick' ? c.skills.kick : c.identity ? holding(ctx, c.identity)?.shieldImpact ?? 0 : 0);
+  hitCharacter(ctx, foe, move.damage, g, {who:c.key, impact, cause:kind === 'shield' ? 'bash' : 'kick', weapon:kind, from:at});
+}
+// Somebody of a town on a ladder has both hands and feet to it (townsfolk.ts).
+const upLadder = (ctx:Context, c:Actor) => !c.identity && !!towns && !!ctx.db.folk.key.find(whoOf(c.key))?.climbing;
 
 // The melee swing (sweep.ts): the server picks the strike's side, the other
 // way from the last one whatever the movement, sweeps the drawn weapon's arc (wider with
@@ -3604,7 +3673,8 @@ const aimed = (ax:number, az:number, strafe:number) => Number.isInteger(ax) && N
   Number.isInteger(strafe) && Math.abs(ax) <= 1_000_000 && Math.abs(az) <= 1_000_000 && Math.abs(strafe) <= 1;
 // A drawn kit's weapon swings as it is; otherwise the loadout's equipment,
 // unless the game's weapons come only from kits (kitsOnly): then a holstered
-// player swings nothing, even with an old loadout kept on a resume.
+// player has only their fists, if the game has any, even with an old loadout
+// kept on a resume.
 const meleeWeapon = (ctx:Context, actor:Player) =>
   wielded(ctx, actor.identity) ?? (rules.kitsOnly || !actor.loadout ? undefined : actor.equipment);
 
@@ -3619,7 +3689,9 @@ const meleeWeapon = (ctx:Context, actor:Player) =>
 // which winds up as soon as the recovery ends and then strikes by itself.
 // cancelAttack drops the buffered attack (focus or pointer lock lost); one
 // already winding up still lands. A reaction, going down, leaving, a kit
-// change, a change of the weapon in hand or a bash drops it all. windUp
+// change, a change of the weapon in hand or a bash drops it all. With a weapon
+// in each hand, or bare hands, they take turns: each attack winds up, reaches
+// and lands as its own hand's does (attackHand). windUp
 // shares the action sequence with the other actions; ax, az and strafe are as
 // for swingIntent, taken at the press. releaseAttack is kept for older
 // clients and does nothing.
@@ -3653,7 +3725,7 @@ const pendingAttack = (ctx:Context, key:string) => {
 // attack.
 function press(ctx:Context, c:Actor, ax:number, az:number, strafe:number) {
   if (!c.health || !aimed(ax, az, strafe)) return;
-  const hand = handOf(ctx, c);
+  const hand = attackHand(ctx, c);
   if (!swings(hand)) return;
   const {key} = c;
   const row = ctx.db.attack.key.find(key);
@@ -3728,7 +3800,7 @@ export const attackTurn = db.reducer({onSchedule:attackClock}, {clock:attackCloc
 
 // A due strike lands, whoever wound it up.
 function strikeDue(ctx:Context, row:Attack) {
-  const c = characterOf(ctx, row.key), hand = c && handOf(ctx, c);
+  const c = characterOf(ctx, row.key);
   const now = ctx.timestamp.microsSinceUnixEpoch;
   if (row.side === 'use') {
     writeAttack(ctx, {...row, phase:'strike', strikeAt:0n, queued:0});
@@ -3736,6 +3808,7 @@ function strikeDue(ctx:Context, row:Attack) {
     return;
   }
   if (row.side === 'shot') {
+    const hand = c && handOf(ctx, c);
     const aim = ctx.db.aiming.key.find(row.key);
     if (!c?.health || !aim || hand?.shoots !== row.weapon || c.roomId !== row.roomId || now < c.readyAt ||
         reactionOf(ctx, row.key) !== 'normal' || winded(ctx, row.key) || muted(ctx, c)) { dropAttack(ctx, row.key); return; }
@@ -3751,16 +3824,17 @@ function strikeDue(ctx:Context, row:Attack) {
     shoot(ctx, c, aim.ax, aim.ay, aim.az, arrowWorld(ctx, c.roomId), row);
     return;
   }
+  const hand = c && attackHand(ctx, c);
   // The strike lands with the weapon and arc the wind-up showed, or not at all.
   if (!c || !hand || !swings(hand) || !c.health || c.roomId !== row.roomId || now < c.readyAt ||
       hand.weapon !== row.weapon || cutOf(ctx, c, hand).arc !== row.arc ||
       reactionOf(ctx, row.key) !== 'normal' || winded(ctx, row.key)) { dropAttack(ctx, row.key); return; }
   writeAttack(ctx, {...row, phase:'strike', strikeAt:0n, queued:0});
   swingNow(ctx, c, hand, hand.weapon, row.ax, row.az, row);
-  // The buffered press winds up as the recovery ends.
+  // The buffered press winds up as the recovery ends, with the hand whose turn it is.
   if (row.queued) {
-    const after = characterOf(ctx, row.key)!;
-    begin(ctx, after, hand, hand.weapon, row.seq, after.readyAt > now ? after.readyAt : now, row.qax, row.qaz, row.qstrafe);
+    const after = characterOf(ctx, row.key)!, next = attackHand(ctx, after);
+    if (swings(next)) begin(ctx, after, next, next.weapon, row.seq, after.readyAt > now ? after.readyAt : now, row.qax, row.qaz, row.qstrafe);
   }
 }
 
@@ -3804,10 +3878,10 @@ function landCounter(ctx:Context, c:Actor, seq:number) {
 // chest height: solid geometry there stops it.
 function releaseCrescent(ctx:Context, world:ReturnType<typeof arrowWorld>, c:Actor, s:{feet:number,
     facing:{x:number, z:number}, arc:number, pierce:number, impact:number, weapon:string, seq:number, activeMicros:bigint}) {
-  const {facing, arc, feet, seq, weapon} = s, at = spot(c);
+  const {facing, arc, feet, seq, weapon} = s, at = spot(c), reach = strikeReach(weapon);
   const chest = feet + (c.body ? heightOf(c.body) : BODY) * CHEST;
-  const {range, walled} = crescentRange(facing, arc, sweepRules.reach, clearFrom(world, at, chest), sweepRules.step);
-  const speed = crescentSpeed(sweepRules.reach, s.activeMicros);
+  const {range, walled} = crescentRange(facing, arc, reach, clearFrom(world, at, chest), sweepRules.step);
+  const speed = crescentSpeed(reach, s.activeMicros);
   let end = micros(range / speed);
   if (end < 1n) end = 1n;
   const id = launchShot(ctx, {roomId:c.roomId, owner:ownerOf(ctx, c), kind:CRESCENT, origin:{x:at.x, y:chest, z:at.z},
@@ -3829,26 +3903,30 @@ function sideOf(ctx:Reading, shot:Projectile):Side {
   return row ? {key:row.who, faction:row.faction, sparing:row.sparing} : {key:playerKey(shot.owner), faction:'', sparing:false};
 }
 
+// What the game is told about somebody a swing or a kick could meet (sweepHit).
+// Its rules know a ridable as an NPC, by its kind's name.
+const victimOf = (by:Side, c:Actor, feud:Feud):SweepVictim => ({kind:c.kind === 'ridable' ? 'npc' : c.kind, name:c.name, stance:c.stance,
+  health:c.health, x:c.x, z:c.z, foe:relation(by, c, feud) === 'foe'});
+
 // What a crescent could meet: in reach of where it was released
 // (at) and on that floor (feet less than a body apart, so not a storey up or
 // down), with where each target's feet are and what the game is told about
 // it (sweepHit, asked only once the crescent meets it). Only whom the
 // swinger's side may strike (character.ts mayStrike).
-function meleeTargets(ctx:Context, roomId:string, by:Side, at:{x:number, z:number}, feet:number,
+function meleeTargets(ctx:Context, roomId:string, by:Side, at:{x:number, z:number}, feet:number, reach:number,
     world:ReturnType<typeof arrowWorld>) {
   const victims = new Map<string, SweepVictim>();
   const heights = new Map<string, number>();
   const targets:SweepTarget[] = [];
   const feud = feudIn(ctx, roomId);
   const inReach = (x:number, z:number, y:number) =>
-    Math.hypot(x - at.x, z - at.z) - 0.4 <= sweepRules.reach && Math.abs(y - feet) < BODY;
+    Math.hypot(x - at.x, z - at.z) - 0.4 <= reach && Math.abs(y - feet) < BODY;
   for (const c of charactersIn(ctx, roomId)) {
     if (!c.health || c.key === by.key) continue;
     const here = spot(c), y = feetOf(world, c);
     if (!inReach(here.x, here.z, y) || !mayStrike(by, c, feud)) continue;
     const key = targetName(c.key);
-    // A game's rules know a ridable as an NPC, by its kind's name.
-    victims.set(key, {kind:c.kind === 'ridable' ? 'npc' : c.kind, name:c.name, stance:c.stance, health:c.health, x:c.x, z:c.z, foe:relation(by, c, feud) === 'foe'});
+    victims.set(key, victimOf(by, c, feud));
     heights.set(key, y);
     targets.push({key, ...here, radius:0.4});
   }
@@ -3871,10 +3949,10 @@ const crescentKind:ShotKind = {
     if (!c) return undefined;
     const speed = Math.hypot(shot.vx, shot.vz) || 1;
     const facing = {x:shot.vx/speed, z:shot.vz/speed}, at = {x:shot.x, z:shot.z};
-    const {roomId} = shot;
+    const {roomId} = shot, reach = strikeReach(c.weapon);
     const side = sideOf(ctx, shot), swinger = characterOf(ctx, side.key);
     const actor = swinger?.roomId === roomId ? swinger : undefined;
-    const scene = actor && meleeTargets(ctx, roomId, side, at, c.feet, world);
+    const scene = actor && meleeTargets(ctx, roomId, side, at, c.feet, reach, world);
     const shape = (w:Window):Leg => {
       const from = w.from ? seconds(w.from) * speed : -1;
       const front = w.to >= w.end ? c.range : seconds(w.to) * speed;
@@ -3904,15 +3982,15 @@ const crescentKind:ShotKind = {
       const row = ctx.db.swing.identity.find(shot.owner);
       if (row && row.seq === c.seq && row.roomId === roomId) ctx.db.swing.identity.update({...row, reason:stop.reason, hits});
       if (actor && stop.reason === 'wall') {
-        const met = crescentWall(facing, c.arc, sweepRules.reach, clearFrom(world, at, c.chest), sweepRules.step)
+        const met = crescentWall(facing, c.arc, reach, clearFrom(world, at, c.chest), sweepRules.step)
           ?? {x:facing.x * c.range, z:facing.z * c.range};
         const who = byOf(side.key);
         ctx.db.strike.insert({id:who+':'+hits, roomId, by:who, swing:c.seq, place:hits, target:'', outcome:'wall',
           x:at.x + met.x, z:at.z + met.z, y:c.feet});
       }
-      // What it cut into, if it met nobody: a town's wall, or a tree.
-      if (towns && actor && !hits) wronged(ctx, roomId,
-        people.struck(ctx, roomId, side, at, facing, strokes(c.feet, (c.chest - c.feet) / CHEST), sweepRules.reach, sceneOf(ctx, roomId, true)), side.key);
+      // What it cut into, if it met nobody: a town's wall, or a tree. A fist does nothing to either.
+      if (towns && actor && !hits && c.weapon !== fists?.equipment) wronged(ctx, roomId,
+        people.struck(ctx, roomId, side, at, facing, strokes(c.feet, (c.chest - c.feet) / CHEST), reach, sceneOf(ctx, roomId, true)), side.key);
     };
     return {shape, resolve, stopped};
   },
@@ -3957,7 +4035,7 @@ export const attacksInMyRoom = db.view({name:'attacks_in_my_room', public:true},
 
 // Every melee weapon's swing timing, in microseconds, so each client plays a
 // wind-up, cut and recovery as long as the server's: weapon is the name a
-// swing or attack row names (an item's equipment, or its two-handed one), ''
+// swing or attack row names (an item's equipment, or its two-handed one, or the fists'), ''
 // the room creature's counter, '*' any weapon without its own timing (the
 // game's sweep). active 0: the rig's clip as authored. The same for everyone.
 const meleeTimingRow = () => ({weapon:t.string(), windup:t.u64(), active:t.u64(), recovery:t.u64()});
@@ -3971,6 +4049,7 @@ const meleeTimings = (() => {
     if (def.equipment) add(def.equipment, def.swing);
     if (def.twoHandedEquipment) add(def.twoHandedEquipment, def.swing);
   }
+  if (fists) add(fists.equipment, fists.swing);
   add('*', undefined);
   rows.set('', {weapon:'', windup:counterWindup, active:counterActive, recovery:counterRecovery});
   return [...rows.values()];
@@ -4860,8 +4939,10 @@ const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, le
   busy:(ctx, c) => handsBusy(ctx, c.key),
   prizes:(ctx, c, round, scene, theirs) => prizesFor(ctx, c, round, scene, theirs, 0n, true),
   clear:(ctx, roomId, scene) => { const free = roomFor(ctx, roomId, '', scene.crowd); return at => free(at, at.y); },
-  goods:(ctx, roomId) => [...ctx.db.item.iter()].filter(i=>i.owner==='' && i.roomId===roomId && defs[i.def]?.price).map(({id,x,z})=>({id,x,z})),
+  goods:(ctx, roomId) => [...ctx.db.item.iter()].filter(i=>i.owner==='' && i.roomId===roomId && (defs[i.def]?.price || rawOf(i.def))).map(({id,def,x,z})=>({id,x,z,raw:rawOf(def)})),
+  rawOf,
   wants:(ctx, c, item) => !!betterWith(ctx, c)(item),
+  bare:(ctx, c) => !!fists && strikesOf(ctx, c)[0]?.weapon === fists.equipment,
   shoots(ctx, c) { const shot = shotFrom(c, handOf(ctx, c)); return shot && !shot.mends ? shot.range : 0; },
   mends(ctx, c) { const shot = shotFrom(c, handOf(ctx, c)); return shot?.mends ? shot.range : 0; },
   ails,
@@ -5093,13 +5174,16 @@ function attackOn(ctx:Context, c:Actor, foe:Target, facing:{x:number, z:number},
   const here = spot(c), dx = foe.x-here.x, dz = foe.z-here.z, hand = handOf(ctx, c), shot = shotFrom(c, hand);
   if (shot && c.body) { const aim = aimAt(c, foe, shot, world); return aim && {act:'shoot', ...aim}; }
   const distance = Math.hypot(dx, dz), feet = feetOf(world, c), way = toward(here, foe);
-  if (!hand.weapon || distance > sweepRules.reach || Math.abs(foe.y-feet) >= BODY) return;
+  if (distance > longest || Math.abs(foe.y-feet) >= BODY) return;
+  const next = attackHand(ctx, c), reach = strikeReach(next.weapon ?? '');
+  if (!next.weapon || distance > reach) return;
   const clear = clearFrom(world, here, feet + (c.body ? heightOf(c.body) : BODY)*CHEST);
   if (way && clear(way.x, way.z, distance) < distance) return;
   // Nor to either side: the first wall or post across its arc stops it (releaseCrescent).
-  const {arc} = cutOf(ctx, c, hand), {range} = crescentRange(facing, arc, sweepRules.reach, clear, sweepRules.step);
-  if (range < sweepRules.reach && !crescentLeg(here, facing, arc, range, -1, range, [foe], clear, new Set(), 1).length) return;
-  return {act:'swing', ax:Math.round(facing.x*AIM), az:Math.round(facing.z*AIM), press:true};
+  const {arc} = cutOf(ctx, c, next), {range} = crescentRange(facing, arc, reach, clear, sweepRules.step);
+  if (range < reach && !crescentLeg(here, facing, arc, range, -1, range, [foe], clear, new Set(), 1).length) return;
+  const ax = Math.round(facing.x*AIM), az = Math.round(facing.z*AIM);
+  return distance <= bashMoves.kick.reach && kicks(ctx, c, foe.key) ? {act:'bash', ax, az} : {act:'swing', ax, az, press:true};
 }
 
 // Sender-scoped: where each NPC in my room that walks really stands, between
