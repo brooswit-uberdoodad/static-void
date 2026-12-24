@@ -61,7 +61,16 @@ export type Span = {lo:number, hi:number, ramp?:{x:number, z:number, dx:number, 
 // A cell inside a tower: the height of its ground and the spans over it, in
 // payload order. undefined: a cell of open terrain, walked as before.
 export type Column = {base:number, spans:Span[]} | undefined;
-export type Columns = (x:number, z:number) => Column;
+export type Columns = ((x:number, z:number) => Column) & {ground?: (x:number, z:number) => number | undefined};
+// A terrain-relative walker's y is over the actual ground at its centre,
+// not over the base of any neighbouring constructed column. The optional
+// provider uses the same triangle interpolation as the drawn surface.
+// Old callers with no terrain provider retain their previous reference.
+const ground = (columns:Columns, x:number, z:number, fallback:number) => columns.ground?.(x,z) ?? fallback;
+const shiftAt = (columns:Columns, x:number, z:number, centre:Column, col:Column) =>
+  centre ? 0 : col ? -ground(columns,x,z,col.base) : 0;
+const groundAt = (columns:Columns, x:number, z:number, centre:Column, col:Column, shift:number) =>
+  col ? col.base + shift : centre ? ground(columns,x,z,centre.base) : 0;
 
 const clamp = (v:number, lo:number, hi:number) => v < lo ? lo : v > hi ? hi : v;
 
@@ -105,7 +114,7 @@ export function fills(s:Span, k:number, j:number, x:number, y:number, z:number):
   return at;
 }
 // All that reach into this much ground. centre: whether the asker counts heights as a tower does.
-function boxes(columns:Columns, centre:boolean, x0:number, x1:number, z0:number, z1:number):Box[] {
+function boxes(columns:Columns, centre:boolean, x0:number, x1:number, z0:number, z1:number, ox:number, oz:number):Box[] {
   let out = NO_BOXES;
   const add = (b:Box) => {
     if (b.x0 >= x1 || b.x1 <= x0 || b.z0 >= z1 || b.z1 <= z0) return;
@@ -114,13 +123,13 @@ function boxes(columns:Columns, centre:boolean, x0:number, x1:number, z0:number,
   };
   for (let k = cellOf(x0 - LIP); k <= cellOf(x1 + LIP); k++) for (let j = cellOf(z0 - LIP); j <= cellOf(z1 + LIP); j++) {
     const col = columns(k, j);
-    if (col) for (const s of col.spans) if (s.beam !== undefined || s.lip) parts(s, k, j, centre ? 0 : -col.base, add);
+    if (col) for (const s of col.spans) if (s.beam !== undefined || s.lip) parts(s, k, j, centre ? 0 : -ground(columns,ox,oz,col.base), add);
   }
   return out;
 }
 // Those in the footprint of a body at (x, z), in its own frame.
-const beside = (columns:Columns, x:number, z:number, centre = !!columns(cellOf(x), cellOf(z))) =>
-  boxes(columns, centre, x - RADIUS + EDGE, x + RADIUS - EDGE, z - RADIUS + EDGE, z + RADIUS - EDGE);
+const beside = (columns:Columns, x:number, z:number, centre = !!columns(cellOf(x), cellOf(z)), ox=x, oz=z) =>
+  boxes(columns, centre, x - RADIUS + EDGE, x + RADIUS - EDGE, z - RADIUS + EDGE, z + RADIUS - EDGE, ox, oz);
 // How far a body at (x, z), feet at f, gets toward `to` on one axis before one of
 // them with its top over f + step is in its way.
 function clip(columns:Columns, x:number, z:number, f:number, h:number, step:number, to:number, along:'x' | 'z') {
@@ -128,7 +137,7 @@ function clip(columns:Columns, x:number, z:number, f:number, h:number, step:numb
   if (to === from) return to;
   const a0 = Math.min(from, to) - RADIUS + EDGE, a1 = Math.max(from, to) + RADIUS - EDGE, across = along === 'x' ? z : x;
   const c0 = across - RADIUS + EDGE, c1 = across + RADIUS - EDGE, centre = !!columns(cellOf(x), cellOf(z));
-  for (const b of along === 'x' ? boxes(columns, centre, a0, a1, c0, c1) : boxes(columns, centre, c0, c1, a0, a1)) {
+  for (const b of along === 'x' ? boxes(columns, centre, a0, a1, c0, c1, x, z) : boxes(columns, centre, c0, c1, a0, a1, x, z)) {
     if (b.lo >= f + h || b.hi <= f + step) continue;
     const lo = along === 'x' ? b.x0 : b.z0, hi = along === 'x' ? b.x1 : b.z1;
     // Not what it is in already.
@@ -177,10 +186,10 @@ function fits(columns:Columns, px:number, pz:number, f:number, k:number, j:numbe
   const ck = cellOf(px), cj = cellOf(pz);
   const here = columns(ck, cj);
   // On open terrain f is over the ground: 0 but for a body still held by an edge beside it.
-  const ground = here ? here.base : 0;
-  if (!target) return f <= ground + STEP_UP && f >= ground - STEP_DOWN;
+  const floor = here ? ground(columns,px,pz,here.base) : 0;
+  if (!target) return f <= floor + STEP_UP && f >= floor - STEP_DOWN;
   const tx = clamp(px, k - 0.5, k + 0.5), tz = clamp(pz, j - 0.5, j + 0.5);
-  let ref = target.base + f, only = true;
+  let ref = ground(columns,px,pz,target.base) + f, only = true;
   if (here) {
     ref = f;
     const on = footing(here, f, px, pz, h);
@@ -245,11 +254,11 @@ export function floors(col:{base:number, spans:Span[]}, px:number, pz:number):nu
 export function settle(columns:Columns, fromX:number, fromZ:number, f:number, x:number, z:number, h = BODY) {
   const col = columns(cellOf(x), cellOf(z));
   if (!col) return 0;
-  const ref = columns(cellOf(fromX), cellOf(fromZ)) ? f : col.base + f;
+  const ref = columns(cellOf(fromX), cellOf(fromZ)) ? f : ground(columns,fromX,fromZ,col.base) + f;
   const on = footing(col, ref, x, z, h, beside(columns, x, z));
   // Onto a ramp and up it in one step: the height it came onto it at first (climb goes X first).
   if (on.at === -2 && x !== fromX && z !== fromZ && sided(columns, x, z, ref, h)) {
-    const by = settle(columns, fromX, fromZ, f, x, fromZ, h), next = columns(cellOf(x), cellOf(fromZ)) ? by : col.base + by;
+    const by = settle(columns, fromX, fromZ, f, x, fromZ, h), next = columns(cellOf(x), cellOf(fromZ)) ? by : ground(columns,x,fromZ,col.base) + by;
     const up = footing(col, next, x, z, h, beside(columns, x, z));
     if (up.at !== -2) return quantize(up.top);
   }
@@ -924,8 +933,8 @@ function around(columns:Columns, x:number, z:number, f:number, h:number) {
   under(x, z, (k, j) => {
     const col = columns(k, j);
     const tx = clamp(x, k - 0.5, k + 0.5), tz = clamp(z, j - 0.5, j + 0.5);
-    const shift = centre ? 0 : col ? -col.base : 0;
-    const ground = col ? col.base + shift : centre ? centre.base : 0;
+    const shift = shiftAt(columns,x,z,centre,col);
+    const ground = groundAt(columns,x,z,centre,col,shift);
     if (ground <= f) floor = Math.max(floor, ground);
     else if (ground > f + STEP_UP) hit = true;
     if (!col) return;
@@ -968,6 +977,7 @@ export function headroom(columns:Columns, x:number, z:number, y:number, tall:num
     seen.set(key, low);
     return low;
   };
+  lowered.ground = columns.ground;
   return fitsAt(lowered, x, z, y) ? lowered : columns;
 }
 
@@ -992,8 +1002,8 @@ function overlaps(columns:Columns, x:number, z:number, f:number, h:number) {
   under(x, z, (k, j) => {
     const col = columns(k, j);
     const tx = clamp(x, k - 0.5, k + 0.5), tz = clamp(z, j - 0.5, j + 0.5);
-    const shift = centre ? 0 : col ? -col.base : 0;
-    if ((col ? col.base + shift : centre ? centre.base : 0) > f) hit = true;
+    const shift = shiftAt(columns,x,z,centre,col);
+    if ((groundAt(columns,x,z,centre,col,shift)) > f) hit = true;
     if (col) for (const s of col.spans) if (s.beam === undefined && s.lo + shift < f + h && quantize(topOf(s, tx, tz) + shift) > f) hit = true;
   });
   return hit || beside(columns, x, z, !!centre).some(b => b.lo < f + h && b.hi > f);
@@ -1004,8 +1014,8 @@ function overlaps(columns:Columns, x:number, z:number, f:number, h:number) {
 function obstructs(columns:Columns, px:number, pz:number, f:number, h:number, k:number, j:number) {
   const centre = columns(cellOf(px), cellOf(pz)), col = columns(k, j);
   const tx = clamp(px, k - 0.5, k + 0.5), tz = clamp(pz, j - 0.5, j + 0.5);
-  const shift = centre ? 0 : col ? -col.base : 0;
-  if ((col ? col.base + shift : centre ? centre.base : 0) > f) return true;
+  const shift = shiftAt(columns,px,pz,centre,col);
+  if ((groundAt(columns,px,pz,centre,col,shift)) > f) return true;
   if (col) for (const s of col.spans) if (s.beam === undefined && s.lo + shift < f + h && topOf(s, tx, tz) + shift > f) return true;
   return false;
 }
@@ -1016,14 +1026,14 @@ function obstructs(columns:Columns, px:number, pz:number, f:number, h:number, k:
 function below(columns:Columns, px:number, pz:number, f:number, k:number, j:number) {
   const centre = columns(cellOf(px), cellOf(pz)), col = columns(k, j);
   const tx = clamp(px, k - 0.5, k + 0.5), tz = clamp(pz, j - 0.5, j + 0.5);
-  const shift = centre ? 0 : col ? -col.base : 0;
-  let top = quantize(col ? col.base + shift : centre ? centre.base : 0);
+  const shift = shiftAt(columns,px,pz,centre,col);
+  let top = quantize(groundAt(columns,px,pz,centre,col,shift));
   if (col) for (const s of col.spans) {
     if (s.beam !== undefined) continue;
     const t = quantize(topOf(s, tx, tz) + shift);
     if (t <= f && t > top) top = t;
   }
-  for (const b of beside(columns, tx, tz, !!centre)) if (!b.lip && b.hi <= f && b.hi > top) top = b.hi;
+  for (const b of beside(columns, tx, tz, !!centre, px,pz)) if (!b.lip && b.hi <= f && b.hi > top) top = b.hi;
   return top;
 }
 
@@ -1087,8 +1097,12 @@ function airAxis(columns:Columns, x:number, z:number, y:number, h:number, dx:num
 // ground at the tower.
 function reframe(columns:Columns, fromX:number, fromZ:number, x:number, z:number, y:number) {
   const a = columns(cellOf(fromX), cellOf(fromZ)), b = columns(cellOf(x), cellOf(z));
-  if (a && !b) return quantize(y - a.base);
-  if (!a && b) return quantize(y + b.base);
+  if (a && !b) return quantize(y - ground(columns,x,z,a.base));
+  if (!a && b) return quantize(y + ground(columns,fromX,fromZ,b.base));
+  if (!a && !b && y !== 0 && columns.ground) {
+    const near = (px:number,pz:number) => DIRS.slice(1).some(([dx,dz]) => columns(cellOf(px)+dx,cellOf(pz)+dz));
+    if (near(fromX,fromZ) || near(x,z)) return quantize(y + ground(columns,fromX,fromZ,0) - ground(columns,x,z,0));
+  }
   return y;
 }
 
@@ -1098,7 +1112,7 @@ const opposite = (d:number) => d % 2 ? d + 1 : d - 1;
 function lips(columns:Columns, x:number, z:number, d:number, far = 0):Box[] {
   const [dx, dz] = DIRS[d], a = 2 * EDGE, fx = dx ? 0 : far, fz = dz ? 0 : far;
   return boxes(columns, !!columns(cellOf(x), cellOf(z)), x - RADIUS - fx + (dx < 0 ? -a : EDGE), x + RADIUS + fx + (dx > 0 ? a : -EDGE),
-    z - RADIUS - fz + (dz < 0 ? -a : EDGE), z + RADIUS + fz + (dz > 0 ? a : -EDGE)).filter(b => b.lip === opposite(d));
+    z - RADIUS - fz + (dz < 0 ? -a : EDGE), z + RADIUS + fz + (dz > 0 ? a : -EDGE), x, z).filter(b => b.lip === opposite(d));
 }
 // Those it has ahead and isn't over: it touches their edge.
 const edged = (columns:Columns, x:number, z:number, d:number, far = 0) => {
@@ -1145,8 +1159,8 @@ function ledge(columns:Columns, x:number, z:number, f:number, d:number, above:nu
     const lx = dx ? quantize(k - dx * (0.5 - RADIUS - EDGE)) : x;
     const lz = dz ? quantize(j - dz * (0.5 - RADIUS - EDGE)) : z;
     const centre = columns(cellOf(x), cellOf(z)), col = columns(k, j);
-    const shift = centre ? 0 : col ? -col.base : 0;
-    tops.push(col ? col.base + shift : centre ? centre.base : 0);
+    const shift = shiftAt(columns,x,z,centre,col);
+    tops.push(groundAt(columns,x,z,centre,col,shift));
     if (col) for (const s of col.spans) if (s.beam === undefined) tops.push(quantize(topOf(s, lx, lz) + shift));
   }
   tops.sort((a, b) => a - b);
@@ -1174,7 +1188,7 @@ function surface(columns:Columns, x:number, z:number, f:number, h:number, d:numb
   const visit = (a:number, b:number) => {
     const col = columns(a, b);
     if (!col) return;
-    const shift = centre ? 0 : -col.base;
+    const shift = - (centre ? 0 : ground(columns,x,z,col.base));
     for (const s of col.spans) if (s.climb && (s.climb & FACING[d])) parts.push([s.lo + shift, s.hi + shift]);
   };
   if (dx) for (let b = cellOf(z - RADIUS + EDGE); b <= cellOf(z + RADIUS - EDGE); b++) visit(k, b);
@@ -1215,7 +1229,7 @@ function holdings(columns:Columns, x:number, z:number, d:number, over = 0):Hold[
   if (next) {
     const lx = dx ? k - dx * 0.5 : x, lz = dz ? j - dz * 0.5 : z, col = columns(k, j);
     const px = dx ? quantize(k - dx * (0.5 - RADIUS - EDGE)) : x, pz = dz ? quantize(j - dz * (0.5 - RADIUS - EDGE)) : z;
-    const shift = centre ? 0 : col ? -col.base : 0, along = dx ? j : k, base = col ? col.base + shift : centre ? centre.base : 0;
+    const shift = shiftAt(columns,x,z,centre,col), along = dx ? j : k, base = groundAt(columns,x,z,centre,col,shift);
     const spans = (col?.spans ?? []).filter(s => s.beam === undefined).map(s => ({lo:s.lo + shift, top:quantize(topOf(s, lx, lz) + shift), on:quantize(topOf(s, px, pz) + shift)}));
     for (const {lo, top, on} of [{lo:-Infinity, top:base, on:base}, ...spans])
       if (spans.every(s => s.top <= top || s.lo >= top + HAND_ROOM)) out.push({t:top, on, k, j, lo, hi:top, from:along - 0.5, to:along + 0.5});
@@ -1224,9 +1238,9 @@ function holdings(columns:Columns, x:number, z:number, d:number, over = 0):Hold[
     if ((dx ? b.j : b.k) !== (dx ? j : k)) continue;
     // In the open in front of its wall, and over it.
     const fk = b.k - dx, fj = b.j - dz, front = columns(fk, fj), wall = columns(b.k, b.j)!;
-    const shift = centre ? 0 : front ? -front.base : 0, up = centre ? 0 : -wall.base;
+    const shift = shiftAt(columns,x,z,centre,front), up = shiftAt(columns,x,z,centre,wall);
     if (front?.spans.some(s => s.beam === undefined && s.lo + shift < b.hi + HAND_ROOM && s.hi + shift > b.hi)) continue;
-    if (boxes(columns, !!centre, b.x0, b.x1, b.z0, b.z1).some(a => a.lo < b.hi + HAND_ROOM && a.hi > b.hi)) continue;
+    if (boxes(columns, !!centre, b.x0, b.x1, b.z0, b.z1, x, z).some(a => a.lo < b.hi + HAND_ROOM && a.hi > b.hi)) continue;
     const of = wall.spans.find(s => s.lip && s.lip.lo + up === b.lo && quantize(s.lip.hi + up) === b.hi && s.lip.faces & 1 << b.lip - 1)!;
     out.push({t:b.hi, on:b.hi, k:b.k, j:b.j, lo:of.lo + up, hi:quantize(of.hi + up), from:dx ? b.z0 : b.x0, to:dx ? b.z1 : b.x1, lip:b.lo});
   }
@@ -1259,7 +1273,7 @@ function holding(columns:Columns, x:number, z:number, y:number, d:number, rise =
 function gripped(columns:Columns, x:number, z:number, y:number, d:number, solid:Solid):Hold & {over:number} | undefined {
   const at = DIRS[d][0] ? z : x;
   for (const over of [0, -1, 1]) {
-    const near = holdings(columns, x, z, d, over).filter(h => h.t > y && h.t <= y + HANG_REACH &&
+    const near = holdings(columns, x, z, d, over).filter(h => h.t > y && h.t <= y + HANG_REACH + EDGE &&
       h.from <= at + RADIUS + 2 * EDGE && h.to >= at - RADIUS - 2 * EDGE && hangs(columns, x, z, h.t));
     if (!near.length) continue;
     const top = near[near.length - 1];
@@ -1435,8 +1449,11 @@ function shimmy(columns:Columns, x:number, z:number, y:number, d:number, mx:numb
     } else to = s > 0 ? Math.max(at, Math.min(to, end - HAND)) : Math.min(at, Math.max(to, end + HAND));
   } else if (Math.abs(side) > into && s * (to - at) < far - 2 * EDGE && could(place(to), ahead, 0)) next = ahead;
   const p = place(to), f = feet(p);
-  if (next === d && p.x === x && p.z === z || !gripped(columns, p.x, p.z, f, next, solid)) return undefined;
-  return {x:p.x, z:p.z, y:f, d:next};
+  if (next === d && p.x === x && p.z === z) return undefined;
+  const there = gripped(columns, p.x, p.z, f, next, solid);
+  if (!there) return undefined;
+  const rest = quantize(there.t - HANG_REACH);
+  return {x:p.x, z:p.z, y:Math.abs(rest - f) <= EDGE ? rest : f, d:next};
 }
 
 // One tick on a tagged face toward d: hang from a ledge in reach of the
@@ -1634,8 +1651,8 @@ function flank(columns:Columns, x:number, z:number, f:number, h:number, wall:Wal
   const centre = columns(cellOf(x), cellOf(z));
   const stands = (k:number, j:number) => {
     const col = columns(k, j);
-    const shift = centre ? 0 : col ? -col.base : 0;
-    const ground = col ? col.base + shift : centre ? centre.base : 0;
+    const shift = shiftAt(columns,x,z,centre,col);
+    const ground = groundAt(columns,x,z,centre,col,shift);
     if (ground <= f && ground + quantize(wall(k, j)) > f) return true;
     if (!col) return false;
     const tx = clamp(x, k - 0.5, k + 0.5), tz = clamp(z, j - 0.5, j + 0.5);
@@ -1644,7 +1661,7 @@ function flank(columns:Columns, x:number, z:number, f:number, h:number, wall:Wal
   const [dx, dz] = DIRS[d], along = dx ? x : z, across = dx ? z : x;
   // The edge of a ledge out of one is as good.
   if (boxes(columns, !!centre, x + (dx > 0 ? RADIUS - EDGE : dx < 0 ? -RADIUS - WALLRUN_REACH : -RADIUS + EDGE), x + (dx > 0 ? RADIUS + WALLRUN_REACH : dx < 0 ? -RADIUS + EDGE : RADIUS - EDGE),
-      z + (dz > 0 ? RADIUS - EDGE : dz < 0 ? -RADIUS - WALLRUN_REACH : -RADIUS + EDGE), z + (dz > 0 ? RADIUS + WALLRUN_REACH : dz < 0 ? -RADIUS + EDGE : RADIUS - EDGE))
+      z + (dz > 0 ? RADIUS - EDGE : dz < 0 ? -RADIUS - WALLRUN_REACH : -RADIUS + EDGE), z + (dz > 0 ? RADIUS + WALLRUN_REACH : dz < 0 ? -RADIUS + EDGE : RADIUS - EDGE), x, z)
     .some(b => b.lip === opposite(d) && b.lo < f + h && b.hi > f)) return true;
   if (next === cellOf(along + (dx + dz) * (RADIUS - EDGE))) return false;
   for (let c = cellOf(across - RADIUS + EDGE); c <= cellOf(across + RADIUS - EDGE); c++)
@@ -1724,7 +1741,7 @@ function handhold(columns:Columns, x:number, z:number, y:number, d:number, solid
   const centre = columns(cellOf(x), cellOf(z)), col = columns(k, j);
   if (!col) return {held, footed:false};
   // The block it holds, or that the ledge in its hands is out of.
-  const shift = centre ? 0 : -col.base, top = held.hi, spans = col.spans.filter(s => s.beam === undefined);
+  const shift = - (centre ? 0 : ground(columns,x,z,col.base)), top = held.hi, spans = col.spans.filter(s => s.beam === undefined);
   let under = top - 1, lo = -Infinity;
   for (const s of spans) if (quantize(topOf(s, lx, lz) + shift) === top) { under = Math.max(under, s.lo + shift); lo = Math.max(lo, s.lo + shift); }
   if (col.base + shift >= under || spans.some(s => s.lo + shift < under && topOf(s, lx, lz) + shift >= under)) return {held, footed:true};
