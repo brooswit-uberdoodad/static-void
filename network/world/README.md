@@ -1835,8 +1835,9 @@ that is broken under them, and on nothing else that is left, falls with it for r
 (Landing, above). Until they are down they have a row in `toppled`, a private table: their
 key, and who broke it, which is who is to blame for what the fall does. A player's own
 ticks take them down, as after a jump; NPCs, and players who are knocked down, come down
-on the room's clock. Whoever hung from an edge that goes lets go of it, and that is
-an ordinary fall, nobody's doing.
+on the room's clock, onto the same ground whether or not anybody has that chunk loaded.
+Whoever hung from an edge that goes lets go of it, and that is an ordinary fall, nobody's
+doing.
 
 Nothing looks for what doesn't stand when a pack turns this on. A town saved
 before keeps every block it has, hanging ones too, until something that touches or
@@ -2543,7 +2544,10 @@ ground costs. Each part is optional.
 - Any price may then name these: blocks of stone, soldiers and guards for metal, studies for gems.
   The pack is refused if a price names something a town could never come by.
 
-Workers fetch whatever the town is shortest of for what it is building, training and learning. New kinds
+Workers fetch whatever the town is shortest of for what it is building, training and learning. Whoever
+has some of what there is none of in store lays no block before that is home, with as much more of it as they can dig
+and carry: whoever is to be hired for it waits. Any other part of a load they keep in hand while there is something
+to build. New kinds
 of deposit go at the end of the list, so those before them stay where they are. A pack in use can turn any
 of this on: what a town has begun is never charged for ground, and somebody standing where a
 deposit appears walks out of it. What is left in a deposit is kept in `growth`, and a batch in `training`.
@@ -2584,6 +2588,7 @@ split and buying back never pays.
 `towns-gather.test.cjs` starts both towns on both coast worlds with one resident and none of any of it, and
 sees them dig, smelt, and only then train guards and soldiers and learn what takes gems, with
 every tick accounting for all seven resources. `towns-gather-upgrade.test.cjs` turns it on in saved towns.
+`towns-load.test.cjs` has somebody bring home the little a town was out of, with plenty left to build.
 
 #### Outposts: choosing a place
 
