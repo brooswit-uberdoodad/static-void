@@ -31,6 +31,10 @@ namespace StaticVoid
         public IList<WalkSpan> Spans;
     }
 
+    /// Optional exact world terrain reference on the object which supplies Column.
+    /// The provider uses the same triangle interpolation as the displayed terrain.
+    public interface IWalkTerrain { double? GroundAt(double x, double z); }
+
     /// The ground at a cell (walk.ts Grade): its height, and whether it is too
     /// steep to stand on. Known is false where its chunk isn't loaded.
     public struct WalkGrade
@@ -310,6 +314,22 @@ namespace StaticVoid
 
         static double Clamp(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
 
+        static double Reference(Func<int,int,WalkColumn> columns, double x, double z, double fallback)
+            => (columns.Target as IWalkTerrain)?.GroundAt(x,z) ?? fallback;
+        static double ShiftAt(Func<int,int,WalkColumn> columns,double x,double z,WalkColumn centre,WalkColumn col)
+            => centre != null ? 0 : col != null ? -Reference(columns,x,z,col.Base) : 0;
+        static double GroundAt(Func<int,int,WalkColumn> columns,double x,double z,WalkColumn centre,WalkColumn col,double shift)
+            => col != null ? col.Base + shift : centre != null ? Reference(columns,x,z,centre.Base) : 0;
+
+        // Keep terrain metadata when a mounted walker uses a clearance-adjusted column provider.
+        sealed class FramedColumns : IWalkTerrain
+        {
+            readonly Func<int,int,WalkColumn> cols, basis;
+            public FramedColumns(Func<int,int,WalkColumn> cols, Func<int,int,WalkColumn> basis) { this.cols=cols; this.basis=basis; }
+            public WalkColumn Column(int x,int z) => cols(x,z);
+            public double? GroundAt(double x,double z) => (basis.Target as IWalkTerrain)?.GroundAt(x,z);
+        }
+
         // Things narrower than a cell (walk.ts Box): ledges that stick out of a wall
         // and beams through the middle of a cell. They are where they are drawn.
         /// How far a ledge sticks out of its wall, and half the width of a beam.
@@ -324,7 +344,7 @@ namespace StaticVoid
 
         // walk.ts boxes: all that reach into this much ground, as heights count for
         // one whose cell is centre's.
-        static List<Box> Boxes(Func<int, int, WalkColumn> columns, bool centre, double x0, double x1, double z0, double z1)
+        static List<Box> Boxes(Func<int, int, WalkColumn> columns, bool centre, double x0, double x1, double z0, double z1, double ox, double oz)
         {
             var found = NoBoxes;
             Action<double, double, double, double, double, double, int, int, int> add = (ax, bx, az, bz, lo, hi, lip, k, j) =>
@@ -342,7 +362,7 @@ namespace StaticVoid
                     {
                         var s = col.Spans[i];
                         if (!s.Beam && s.Lip == 0) continue;
-                        var shift = centre ? 0 : -col.Base;
+                        var shift = centre ? 0 : -Reference(columns,ox,oz,col.Base);
                         if (s.Beam)
                         {
                             double lo = s.Lo + shift, hi = Quantize(s.Hi + shift);
@@ -367,9 +387,9 @@ namespace StaticVoid
         }
 
         // walk.ts beside: those in the footprint of a body at (x, z), in its own frame.
-        static List<Box> Beside(Func<int, int, WalkColumn> columns, double x, double z, bool centre)
+        static List<Box> Beside(Func<int, int, WalkColumn> columns, double x, double z, bool centre, double? ox=null, double? oz=null)
         {
-            return Boxes(columns, centre, x - Radius + Edge, x + Radius - Edge, z - Radius + Edge, z + Radius - Edge);
+            return Boxes(columns, centre, x - Radius + Edge, x + Radius - Edge, z - Radius + Edge, z + Radius - Edge, ox ?? x, oz ?? z);
         }
         static List<Box> Beside(Func<int, int, WalkColumn> columns, double x, double z)
         {
@@ -385,7 +405,7 @@ namespace StaticVoid
             double a0 = Math.Min(from, to) - Radius + Edge, a1 = Math.Max(from, to) + Radius - Edge, across = alongX ? z : x;
             double c0 = across - Radius + Edge, c1 = across + Radius - Edge;
             var centre = columns(CellOf(x), CellOf(z)) != null;
-            foreach (var b in alongX ? Boxes(columns, centre, a0, a1, c0, c1) : Boxes(columns, centre, c0, c1, a0, a1))
+            foreach (var b in alongX ? Boxes(columns, centre, a0, a1, c0, c1, x, z) : Boxes(columns, centre, c0, c1, a0, a1, x, z))
             {
                 if (b.Lo >= f + h || b.Hi <= f + step) continue;
                 double lo = alongX ? b.X0 : b.Z0, hi = alongX ? b.X1 : b.Z1;
@@ -435,10 +455,10 @@ namespace StaticVoid
             var target = columns(k, j);
             int ck = CellOf(px), cj = CellOf(pz);
             var here = columns(ck, cj);
-            var ground = here != null ? here.Base : 0;
+            var ground = here != null ? Reference(columns,px,pz,here.Base) : 0;
             if (target == null) return f <= ground + StepUp && f >= ground - StepDown;
             double tx = Clamp(px, k - .5, k + .5), tz = Clamp(pz, j - .5, j + .5);
-            var reference = target.Base + f;
+            var reference = Reference(columns,px,pz,target.Base) + f;
             var only = true;
             if (here != null)
             {
@@ -461,14 +481,14 @@ namespace StaticVoid
         {
             var col = columns(CellOf(x), CellOf(z));
             if (col == null) return 0;
-            var reference = columns(CellOf(fromX), CellOf(fromZ)) != null ? f : col.Base + f;
+            var reference = columns(CellOf(fromX), CellOf(fromZ)) != null ? f : Reference(columns,fromX,fromZ,col.Base) + f;
             double top;
             var on = Footing(col, reference, x, z, out top, h, Beside(columns, x, z));
             // Onto a ramp and up it in one step: the height it came onto it at first (Climb goes X first).
             if (on == -2 && x != fromX && z != fromZ && Sided(columns, x, z, reference, h))
             {
                 var by = Settle(columns, fromX, fromZ, f, x, fromZ, h);
-                var next = columns(CellOf(x), CellOf(fromZ)) != null ? by : col.Base + by;
+                var next = columns(CellOf(x), CellOf(fromZ)) != null ? by : Reference(columns,x,fromZ,col.Base) + by;
                 if (Footing(col, next, x, z, out top, h, Beside(columns, x, z)) != -2) return Quantize(top);
             }
             return Quantize(on == -2 ? reference : top);
@@ -876,8 +896,8 @@ namespace StaticVoid
                 {
                     var col = columns(k, j);
                     double tx = Clamp(x, k - .5, k + .5), tz = Clamp(z, j - .5, j + .5);
-                    var shift = centre != null ? 0 : col != null ? -col.Base : 0;
-                    var ground = col != null ? col.Base + shift : centre != null ? centre.Base : 0;
+                    var shift = ShiftAt(columns,x,z,centre,col);
+                    var ground = GroundAt(columns,x,z,centre,col,shift);
                     if (ground <= f) floor = Math.Max(floor, ground);
                     else if (ground > f + StepUp) hit = true;
                     if (col == null) continue;
@@ -922,6 +942,7 @@ namespace StaticVoid
                 foreach (var s in col.Spans) if (s.Ramp) spans.Add(new WalkSpan { Lo = s.Lo - more, Hi = s.Lo });
                 return seen[key] = new WalkColumn { Base = col.Base, Spans = spans };
             };
+            if (columns.Target is IWalkTerrain) lowered = new FramedColumns(lowered, columns).Column;
             Around(lowered, x, z, y, Body, out _, out _, out var hit);
             return hit ? columns : lowered;
         }
@@ -935,8 +956,8 @@ namespace StaticVoid
                 {
                     var col = columns(k, j);
                     double tx = Clamp(x, k - .5, k + .5), tz = Clamp(z, j - .5, j + .5);
-                    var shift = centre != null ? 0 : col != null ? -col.Base : 0;
-                    if ((col != null ? col.Base + shift : centre != null ? centre.Base : 0) > f) return true;
+                    var shift = ShiftAt(columns,x,z,centre,col);
+                    if ((GroundAt(columns,x,z,centre,col,shift)) > f) return true;
                     if (col == null) continue;
                     foreach (var s in col.Spans)
                         if (!s.Beam && s.Lo + shift < f + h && Quantize(TopOf(s, tx, tz) + shift) > f) return true;
@@ -951,8 +972,8 @@ namespace StaticVoid
         {
             WalkColumn centre = columns(CellOf(px), CellOf(pz)), col = columns(k, j);
             double tx = Clamp(px, k - .5, k + .5), tz = Clamp(pz, j - .5, j + .5);
-            var shift = centre != null ? 0 : col != null ? -col.Base : 0;
-            if ((col != null ? col.Base + shift : centre != null ? centre.Base : 0) > f) return true;
+            var shift = ShiftAt(columns,px,pz,centre,col);
+            if ((GroundAt(columns,px,pz,centre,col,shift)) > f) return true;
             if (col != null)
                 foreach (var s in col.Spans)
                     if (!s.Beam && s.Lo + shift < f + h && TopOf(s, tx, tz) + shift > f) return true;
@@ -964,8 +985,8 @@ namespace StaticVoid
         {
             WalkColumn centre = columns(CellOf(px), CellOf(pz)), col = columns(k, j);
             double tx = Clamp(px, k - .5, k + .5), tz = Clamp(pz, j - .5, j + .5);
-            var shift = centre != null ? 0 : col != null ? -col.Base : 0;
-            var top = Quantize(col != null ? col.Base + shift : centre != null ? centre.Base : 0);
+            var shift = ShiftAt(columns,px,pz,centre,col);
+            var top = Quantize(GroundAt(columns,px,pz,centre,col,shift));
             if (col != null)
                 foreach (var s in col.Spans)
                 {
@@ -973,7 +994,7 @@ namespace StaticVoid
                     var t = Quantize(TopOf(s, tx, tz) + shift);
                     if (t <= f && t > top) top = t;
                 }
-            foreach (var b in Beside(columns, tx, tz, centre != null)) if (b.Lip == 0 && b.Hi <= f && b.Hi > top) top = b.Hi;
+            foreach (var b in Beside(columns, tx, tz, centre != null, px,pz)) if (b.Lip == 0 && b.Hi <= f && b.Hi > top) top = b.Hi;
             return top;
         }
 
@@ -1022,8 +1043,14 @@ namespace StaticVoid
         internal static double Reframe(Func<int, int, WalkColumn> columns, double fromX, double fromZ, double x, double z, double y)
         {
             WalkColumn a = columns(CellOf(fromX), CellOf(fromZ)), b = columns(CellOf(x), CellOf(z));
-            if (a != null && b == null) return Quantize(y - a.Base);
-            if (a == null && b != null) return Quantize(y + b.Base);
+            if (a != null && b == null) return Quantize(y - Reference(columns,x,z,a.Base));
+            if (a == null && b != null) return Quantize(y + Reference(columns,fromX,fromZ,b.Base));
+            if (a == null && b == null && y != 0 && columns.Target is IWalkTerrain)
+            {
+                bool near = false;
+                for (int i=1;i<=4;i++) near |= columns(CellOf(fromX)+DirX[i],CellOf(fromZ)+DirZ[i]) != null || columns(CellOf(x)+DirX[i],CellOf(z)+DirZ[i]) != null;
+                if (near) return Quantize(y + Reference(columns,fromX,fromZ,0) - Reference(columns,x,z,0));
+            }
             return y;
         }
 
@@ -1036,7 +1063,7 @@ namespace StaticVoid
             int dx = DirX[d], dz = DirZ[d];
             double a = 2 * Edge, fx = dx != 0 ? 0 : far, fz = dz != 0 ? 0 : far;
             var found = Boxes(columns, columns(CellOf(x), CellOf(z)) != null, x - Radius - fx + (dx < 0 ? -a : Edge), x + Radius + fx + (dx > 0 ? a : -Edge),
-                z - Radius - fz + (dz < 0 ? -a : Edge), z + Radius + fz + (dz > 0 ? a : -Edge));
+                z - Radius - fz + (dz < 0 ? -a : Edge), z + Radius + fz + (dz > 0 ? a : -Edge), x, z);
             if (found.Count > 0) found.RemoveAll(b => b.Lip != Opposite(d));
             return found;
         }
@@ -1103,8 +1130,8 @@ namespace StaticVoid
                 lx = dx != 0 ? Quantize(k - dx * (.5 - Radius - Edge)) : x;
                 lz = dz != 0 ? Quantize(j - dz * (.5 - Radius - Edge)) : z;
                 WalkColumn centre = columns(CellOf(x), CellOf(z)), col = columns(k, j);
-                var shift = centre != null ? 0 : col != null ? -col.Base : 0;
-                tops.Add(col != null ? col.Base + shift : centre != null ? centre.Base : 0);
+                var shift = ShiftAt(columns,x,z,centre,col);
+                tops.Add(GroundAt(columns,x,z,centre,col,shift));
                 if (col != null) foreach (var s in col.Spans) if (!s.Beam) tops.Add(Quantize(TopOf(s, lx, lz) + shift));
             }
             tops.Sort();
@@ -1140,7 +1167,7 @@ namespace StaticVoid
             {
                 var col = dx != 0 ? columns(k, c) : columns(c, j);
                 if (col == null) continue;
-                var shift = centre != null ? 0 : -col.Base;
+                var shift = ShiftAt(columns,x,z,centre,col);
                 foreach (var s in col.Spans)
                     if (s.Climb != 0 && (s.Climb & Facing[d]) != 0) parts.Add(new KeyValuePair<double, double>(s.Lo + shift, s.Hi + shift));
             }
@@ -1191,8 +1218,8 @@ namespace StaticVoid
                 double lx = dx != 0 ? k - dx * .5 : x, lz = dz != 0 ? j - dz * .5 : z;
                 double px = dx != 0 ? Quantize(k - dx * (.5 - Radius - Edge)) : x, pz = dz != 0 ? Quantize(j - dz * (.5 - Radius - Edge)) : z;
                 var col = columns(k, j);
-                var shift = centre != null ? 0 : col != null ? -col.Base : 0;
-                double along = dx != 0 ? j : k, ground = col != null ? col.Base + shift : centre != null ? centre.Base : 0;
+                var shift = ShiftAt(columns,x,z,centre,col);
+                double along = dx != 0 ? j : k, ground = GroundAt(columns,x,z,centre,col,shift);
                 var los = new List<double>();
                 var tops = new List<double>();
                 var ons = new List<double>();
@@ -1211,12 +1238,12 @@ namespace StaticVoid
                 if ((dx != 0 ? b.J : b.K) != (dx != 0 ? j : k)) continue;
                 // In the open in front of its wall, and over it.
                 WalkColumn front = columns(b.K - dx, b.J - dz), wall = columns(b.K, b.J);
-                double shift = centre != null ? 0 : front != null ? -front.Base : 0, up = centre != null ? 0 : -wall.Base;
+                double shift = ShiftAt(columns,x,z,centre,front), up = ShiftAt(columns,x,z,centre,wall);
                 var clear = true;
                 if (front != null)
                     foreach (var s in front.Spans) if (!s.Beam && s.Lo + shift < b.Hi + HandRoom && s.Hi + shift > b.Hi) clear = false;
                 if (clear)
-                    foreach (var a in Boxes(columns, centre != null, b.X0, b.X1, b.Z0, b.Z1)) if (a.Lo < b.Hi + HandRoom && a.Hi > b.Hi) clear = false;
+                    foreach (var a in Boxes(columns, centre != null, b.X0, b.X1, b.Z0, b.Z1, x, z)) if (a.Lo < b.Hi + HandRoom && a.Hi > b.Hi) clear = false;
                 if (!clear) continue;
                 foreach (var s in wall.Spans)
                 {
@@ -1278,7 +1305,7 @@ namespace StaticVoid
                 over = i == 0 ? 0 : i == 1 ? -1 : 1;
                 var near = new List<Grasp>();
                 foreach (var g in Holdings(columns, x, z, d, over))
-                    if (g.T > y && g.T <= y + HangReach && g.From <= at + Radius + 2 * Edge && g.To >= at - Radius - 2 * Edge && Hangs(columns, x, z, g.T)) near.Add(g);
+                    if (g.T > y && g.T <= y + HangReach + Edge && g.From <= at + Radius + 2 * Edge && g.To >= at - Radius - 2 * Edge && Hangs(columns, x, z, g.T)) near.Add(g);
                 if (near.Count == 0) continue;
                 held = near[near.Count - 1];
                 double stand;
@@ -1569,7 +1596,8 @@ namespace StaticVoid
             else if (Math.Abs((double)side) > into && s * (to - at) < far - 2 * Edge && could(to, 0, ahead, 0)) next = ahead;
             double nx = dx != 0 ? Quantize(x) : Quantize(to), nz = dz != 0 ? Quantize(z) : Quantize(to), f = Reframe(columns, x, z, nx, nz, y);
             if ((next == d && nx == x && nz == z) || !Gripped(columns, nx, nz, f, next, solid, out there, out over0)) return false;
-            x = nx; z = nz; y = f; d = next;
+            var rest = Quantize(there.T - HangReach);
+            x = nx; z = nz; y = Math.Abs(rest-f) <= Edge ? rest : f; d = next;
             return true;
         }
 
@@ -1599,7 +1627,7 @@ namespace StaticVoid
             double lx = dx != 0 ? k - dx * .5 : Clamp(x, k - .5, k + .5), lz = dz != 0 ? j - dz * .5 : Clamp(z, j - .5, j + .5);
             WalkColumn centre = columns(CellOf(x), CellOf(z)), col = columns(k, j);
             if (col == null) return true;
-            var shift = centre != null ? 0 : -col.Base;
+            var shift = ShiftAt(columns,x,z,centre,col);
             // The block it holds, or that the ledge in its hands is out of.
             var t = held.Hi;
             var foot = t - 1;
@@ -1990,7 +2018,7 @@ namespace StaticVoid
             int dx = DirX[d], dz = DirZ[d];
             foreach (var b in Boxes(columns, columns(CellOf(x), CellOf(z)) != null,
                 x + (dx > 0 ? Radius - Edge : dx < 0 ? -Radius - WallrunReach : -Radius + Edge), x + (dx > 0 ? Radius + WallrunReach : dx < 0 ? -Radius + Edge : Radius - Edge),
-                z + (dz > 0 ? Radius - Edge : dz < 0 ? -Radius - WallrunReach : -Radius + Edge), z + (dz > 0 ? Radius + WallrunReach : dz < 0 ? -Radius + Edge : Radius - Edge)))
+                z + (dz > 0 ? Radius - Edge : dz < 0 ? -Radius - WallrunReach : -Radius + Edge), z + (dz > 0 ? Radius + WallrunReach : dz < 0 ? -Radius + Edge : Radius - Edge), x, z))
                 if (b.Lip == Opposite(d) && b.Lo < f + h && b.Hi > f) return true;
             if (next == CellOf(along + (DirX[d] + DirZ[d]) * (Radius - Edge))) return false;
             for (int c = CellOf(across - Radius + Edge); c <= CellOf(across + Radius - Edge); c++)
@@ -2096,18 +2124,18 @@ namespace StaticVoid
             {
                 var at = across + i * Half;
                 var there = false;
-                foreach (var b in wide ? Boxes(columns, centre, at - Edge, at + Edge, middle - Edge, middle + Edge) : Boxes(columns, centre, middle - Edge, middle + Edge, at - Edge, at + Edge))
+                foreach (var b in wide ? Boxes(columns, centre, at - Edge, at + Edge, middle - Edge, middle + Edge, x, z) : Boxes(columns, centre, middle - Edge, middle + Edge, at - Edge, at + Edge, x, z))
                     there |= b.Lip == 0 && b.Lo <= lo + StepUp && b.Hi > lo + Half;
                 if (!there) return false;
             }
-            foreach (var b in wide ? Boxes(columns, centre, across - Half, across + Half, a0, a1) : Boxes(columns, centre, a0, a1, across - Half, across + Half))
+            foreach (var b in wide ? Boxes(columns, centre, across - Half, across + Half, a0, a1, x, z) : Boxes(columns, centre, a0, a1, across - Half, across + Half, x, z))
                 if (b.Lo < lo + high && b.Hi > lo) return false;
             for (int k = CellOf(wide ? across - Half : a0); k <= CellOf(wide ? across + Half : a1); k++)
                 for (int j = CellOf(wide ? a0 : across - Half); j <= CellOf(wide ? a1 : across + Half); j++)
                 {
                     var col = columns(k, j);
                     if (col == null) continue;
-                    var shift = centre ? 0 : -col.Base;
+                    var shift = centre ? 0 : -Reference(columns,x,z,col.Base);
                     foreach (var s in col.Spans) if (!s.Beam && s.Lo + shift < lo + high && s.Hi + shift > lo) return false;
                 }
             return true;
@@ -2133,16 +2161,17 @@ namespace StaticVoid
             WalkColumn centre = columns(CellOf(x), CellOf(z)), front = columns(k, j);
             if (front != null)
             {
-                var shift = centre != null ? 0 : -front.Base;
+                var shift = ShiftAt(columns,x,z,centre,front);
                 if (front.Base + shift > top) return false;
                 foreach (var s in front.Spans)
                     if (!s.Beam && s.Lo + shift < top + HandRoom && TopOf(s, k, j) + shift > top) return false;
             }
             const double Half = .1;
-            foreach (var b in DirX[d] != 0 ? Boxes(columns, centre != null, x - Radius, x + Radius, across - Half, across + Half) : Boxes(columns, centre != null, across - Half, across + Half, z - Radius, z + Radius))
+            foreach (var b in DirX[d] != 0 ? Boxes(columns, centre != null, x - Radius, x + Radius, across - Half, across + Half, x, z) : Boxes(columns, centre != null, across - Half, across + Half, z - Radius, z + Radius, x, z))
                 if (b.Lo < top + HandRoom && b.Hi > top + Edge) return false;
+            var handTop = Reframe(columns,x,z,DirX[d] != 0 ? x : across,DirX[d] != 0 ? across : z,top);
             foreach (var hold in DirX[d] != 0 ? Holds(columns, x, across, d) : Holds(columns, across, z, d))
-                if (Math.Abs(hold - top) < 1.0 / 64) return true;
+                if (Math.Abs(hold - handTop) < 1.0 / 64) return true;
             return false;
         }
 
@@ -2171,8 +2200,8 @@ namespace StaticVoid
         static bool Stands(Func<int, int, WalkColumn> columns, double x, double z, double f, double h, Func<int, int, double> wall, int k, int j)
         {
             WalkColumn centre = columns(CellOf(x), CellOf(z)), col = columns(k, j);
-            var shift = centre != null ? 0 : col != null ? -col.Base : 0;
-            var ground = col != null ? col.Base + shift : centre != null ? centre.Base : 0;
+            var shift = ShiftAt(columns,x,z,centre,col);
+            var ground = GroundAt(columns,x,z,centre,col,shift);
             if (ground <= f && ground + Quantize(wall(k, j)) > f) return true;
             if (col == null) return false;
             double tx = Clamp(x, k - .5, k + .5), tz = Clamp(z, j - .5, j + .5);
