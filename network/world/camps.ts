@@ -39,8 +39,8 @@ export interface WaveUnit {
 /** Slot to item id. */
 export type Gear = Record<string, string>;
 /** What a usable item calls up to fight beside its user (called.ts), by the name its entry gives it: a fighter as in a wave, with only what
- * is in equipment. */
-export type Calling = {kind:string} & Pick<WaveUnit, 'creature' | 'equipment' | 'health' | 'pace' | 'rest' | 'skills' | 'wallrun'>;
+ * is in equipment. stays: it never leaves where it was put, and fights only whoever it can reach from there. */
+export type Calling = {kind:string, stays?:boolean} & Pick<WaveUnit, 'creature' | 'equipment' | 'health' | 'pace' | 'rest' | 'skills' | 'wallrun'>;
 export interface CampDef {
   name:string;
   structure:string;      // a landmark root structure: one per world, at a seeded spot
@@ -70,11 +70,12 @@ function checkFighter(u:Omit<Calling, 'kind'>, fail:(why:string)=>never) {
 /** Check what the world pack has for items to call (called.ts), once, as the module loads. */
 export function checkCallings(callings:Calling[]):void {
   if (!Array.isArray(callings) || callings.length > maxCallings) throw new RangeError('World pack: callings must be a list of up to ' + maxCallings);
-  const words = new Set(['kind', 'creature', 'equipment', 'health', 'pace', 'rest', 'skills', 'wallrun']);
+  const words = new Set(['kind', 'creature', 'equipment', 'health', 'pace', 'rest', 'skills', 'wallrun', 'stays']);
   if (new Set(callings.map(c => c?.kind)).size !== callings.length) throw new RangeError('World pack: callings must each have a kind of their own');
   for (const c of callings) {
     const fail = (why:string):never => { throw new RangeError('World pack: calling ' + c?.kind + ' ' + why); };
     if (typeof c?.kind !== 'string' || !/^[a-z0-9][a-z0-9 _-]{0,31}$/.test(c.kind)) fail('kind must be 1..32 of a-z, 0-9, spaces, - and _');
+    if (c.stays !== undefined && typeof c.stays !== 'boolean') fail('stays must be true or false');
     checkFighter(c, fail);
     for (const word of Object.keys(c)) if (!words.has(word)) fail('has nothing called ' + word);
   }

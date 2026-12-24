@@ -90,6 +90,8 @@ export type Part = {
   // of its own hurt a foe before. refund: a wait shorter by `seconds` for what was thrown
   // (what: this), or `charges` back for all in its quick slots (what: quick). recharge, in
   // while: each charge of that kind of item (what) is back sooner by that part of its time (by).
+  // reach, in while: it picks things up from further off, by that part of how far it could (by).
+  // takeFor: the hit a friend would fall to is its wearer's instead.
   // raise: blocks conjured up in that shape (shapes) for `seconds`, the way its user aims (conjured.ts).
   // decoy: a likeness of its user that does that (act) for `seconds`, or until anything hits it: it stands, runs the way
   // its user aims, or fights without hurting anybody (likeness.ts). noise: foes within `radius` who have nobody to fight come to look.
@@ -110,8 +112,10 @@ export type Usable = {id:string, kind:'potion' | 'scroll' | 'throwable' | 'devic
 // that is so of the wearer, or, on an event, of the other one in it. cause: only for a
 // strike (a swing, a counter, a bash, a kick), or only for a shot.
 export type Artifact = {id:string, kind:'artifact', slots:string[], on?:string, cause?:'strike' | 'shot', cooldown?:number, shares?:string, does?:Part[],
+  // seconds: how long it has to stand still (on still). radius: how near a friend has to be (on friendFalling).
+  seconds?:number, radius?:number,
   while?:Lasts[], if?:Test | {other:Test}, price?:number};
-export type Lasts = {do:'has', is:string} | {do:'recharge', what:Usable['kind'], by:number};
+export type Lasts = {do:'has', is:string} | {do:'recharge', what:Usable['kind'], by:number} | {do:'reach', by:number};
 export type Entry = Usable | Artifact;
 
 export const isArtifact = (e:Entry):e is Artifact => e.kind === 'artifact';
@@ -127,7 +131,7 @@ export const wornOrder = (slot:string) => { const i = wearing.indexOf(slot); ret
 // ---- What the engine can do ----
 const forms = new Set(['self', 'bolt', 'lob', 'lance', 'nova', 'trap', 'touch', 'cone', 'coat', 'fan', 'spot', 'line', 'aura', 'volley', 'chain', 'seeker', 'returning', 'tether']);
 const parts = new Set(['harm', 'mend', 'push', 'burst', 'has', 'cleanse', 'strip', 'revive', 'other', 'veil', 'zone', 'halo', 'reveal', 'breach', 'when',
-  'user', 'after', 'fell', 'steal', 'hand', 'spread', 'pull', 'lift', 'absorb', 'linger', 'refund', 'recharge', 'blink', 'scatter', 'swap', 'anchor', 'leap', 'fetch', 'hook', 'raise', 'decoy', 'noise', 'call', 'taunt', 'quit', 'fog', 'lamp']);
+  'user', 'after', 'fell', 'steal', 'hand', 'spread', 'pull', 'lift', 'absorb', 'linger', 'refund', 'recharge', 'blink', 'scatter', 'swap', 'anchor', 'leap', 'fetch', 'hook', 'raise', 'decoy', 'noise', 'call', 'taunt', 'quit', 'fog', 'lamp', 'reach', 'takeFor']);
 // Those that do what they do over and over, or in many places at once: nothing of theirs lies down.
 const over = new Set(['fan', 'line', 'aura', 'volley', 'chain', 'tether']);
 const shots = new Set(['bolt', 'lob', 'lance', 'fan', 'volley', 'chain', 'seeker', 'returning']);
@@ -142,7 +146,7 @@ export type Shape = typeof shapes[number];
 const inner = new Set(['burst', 'other', 'zone', 'when', 'user', 'after', 'fell']);
 // What takes from somebody, moves them or turns their mind: never for friends.
 const rough = new Set(['harm', 'push', 'steal', 'hand', 'spread', 'pull', 'lift', 'taunt', 'quit']);
-export const tests = new Set(['down', 'airborne', 'hurt', 'whole', 'alone', 'aided', 'ailing', 'winding', 'mounted', 'climbing', 'unaware', 'far']);
+export const tests = new Set(['down', 'airborne', 'hurt', 'whole', 'alone', 'aided', 'ailing', 'winding', 'mounted', 'climbing', 'unaware', 'far', 'blocking', 'duel', 'sprinted']);
 // What is drawn for what lies on the floor, unless the part says (look).
 export const lyingLooks = {zone:'sigil', halo:'halo', reveal:'eye', veil:'veil'} as const;
 // What an artifact answers, all of it its wearer's. falling: a hit would have it go down. struck: hurt
@@ -150,13 +154,15 @@ export const lyingLooks = {zone:'sigil', halo:'halo', reveal:'eye', veil:'veil'}
 // took a strike. hit: a swing or a counter of its own got to somebody, shotHit: a shot of its
 // weapon, thrownHit: a throwable for foes, bashed: a bash. afflicted: something bad took hold of it.
 // gaveHealth: it mended somebody else. drank, usedScroll: a potion or a scroll of its own went
-// off. landing: it is about to be hurt by a landing (absorb), or was.
-const events = new Set(['falling', 'struck', 'felled', 'low', 'blocked', 'hit', 'shotHit', 'thrownHit', 'afflicted', 'gaveHealth', 'drank', 'usedScroll', 'landing', 'bashed']);
+// off. landing: it is about to be hurt by a landing (absorb), or was. juked: sprinting, it turned off to the
+// side. airJump: it asked for a jump in the air, and there was nothing to jump off. still: it has stood in one
+// place for `seconds`, and nothing hurt it. friendFalling: a hit would have a friend within `radius` go down.
+const events = new Set(['falling', 'struck', 'felled', 'low', 'blocked', 'hit', 'shotHit', 'thrownHit', 'afflicted', 'gaveHealth', 'drank', 'usedScroll', 'landing', 'bashed', 'juked', 'airJump', 'still', 'friendFalling']);
 // Those with nobody else in them, and those that come by a strike or by a shot.
-const lonely = new Set(['low', 'afflicted', 'drank', 'usedScroll', 'landing']), caused = new Set(['struck', 'blocked']);
+const lonely = new Set(['low', 'afflicted', 'drank', 'usedScroll', 'landing', 'juked', 'airJump', 'still']), caused = new Set(['struck', 'blocked']);
 const fields = {
   usable:['id', 'kind', 'charges', 'every', 'cast', 'recover', 'motion', 'form', 'does', 'look', 'ai', 'price'],
-  artifact:['id', 'kind', 'slots', 'on', 'cause', 'cooldown', 'shares', 'does', 'while', 'if', 'price'],
+  artifact:['id', 'kind', 'slots', 'on', 'cause', 'cooldown', 'shares', 'does', 'while', 'if', 'seconds', 'radius', 'price'],
   form:['kind', 'who', 'speed', 'range', 'gravity', 'through', 'radius', 'arm', 'seconds', 'reach', 'keeps', 'arc', 'hits', 'count', 'once', 'delay', 'length', 'every', 'jump', 'seeks', 'bounces', 'sticks', 'curve'],
   part:['do', 'n', 'radius', 'who', 'is', 'seconds', 'down', 'then', 'every', 'takes', 'if', 'ends', 'look', 'most', 'what', 'charges', 'by', 'up', 'out', 'shape', 'act', 'kind'],
 };
@@ -249,7 +255,9 @@ function checkParts(fail:(why:string)=>never, list:unknown, at:Place) {
     if (p.do === 'refund' && !(artifact && mine && (p.what === 'this' ? on === 'thrownHit' && least(p.seconds, 0.5, 600) && p.charges === undefined
       : p.what === 'quick' && whole(p.charges, 1, 4) && p.seconds === undefined)))
       fail('refund is for an artifact\'s wearer: what this on thrownHit with seconds 0.5 to 600, or what quick with charges 1 to 4');
-    if (p.do === 'recharge') fail('recharge goes in while');
+    if (p.do === 'recharge' || p.do === 'reach') fail(p.do + ' goes in while');
+    if (p.do === 'takeFor' && (on !== 'friendFalling' || depth > 1)) fail('takeFor goes with on friendFalling');
+    if (p.if === 'sprinted') fail('sprinted is what an artifact itself asks of its wearer');
     if (p.what !== undefined && p.do !== 'refund' || p.charges !== undefined && p.do !== 'refund' || p.by !== undefined) fail(p.do + ' has no what, charges or by');
     if (p.do === 'other' && !artifact) fail('other is for artifacts');
     if (p.do === 'other' && lonely.has(on!)) fail('there is no other one on ' + on);
@@ -294,7 +302,7 @@ export function zoneOf(e:Entry):{zone:Part, who:Who} | undefined {
 }
 
 const lasting = (is:string) => { const c = CONDITIONS[is]; return !!c && !c.bad && !c.left && !c.steady && !c.rests && !c.brief; };
-const lasts = (p:Lasts) => p.do === 'has' ? Object.keys(p).length === 2 && lasting(p.is) : p.do === 'recharge' && Object.keys(p).length === 3 && p.what in motions && least(p.by, 0.05, 0.5);
+const lasts = (p:Lasts) => p.do === 'has' ? Object.keys(p).length === 2 && lasting(p.is) : p.do === 'reach' ? Object.keys(p).length === 2 && least(p.by, 0.1, 2) : p.do === 'recharge' && Object.keys(p).length === 3 && p.what in motions && least(p.by, 0.05, 0.5);
 
 /** A game's usable items and artifacts, checked once when the module loads: by id.
  * An entry with a word the engine can't do is refused, never half done.
@@ -313,12 +321,15 @@ export function checkUsables(list:unknown, armour:readonly string[], raises = fa
       if (!Array.isArray(e.slots) || !e.slots.length || e.slots.some(s => !armour.includes(s))) fail('slots must be some of the game\'s equipmentSlots');
       const {if:asked} = e, of = asked && typeof asked === 'object' && 'other' in asked ? asked.other : asked;
       if (asked !== undefined) checkTest(fail, of);
+      if (of === 'sprinted' && of !== asked) fail('sprinted is what an artifact itself asks of its wearer');
+      if (e.on === 'still' ? !least(e.seconds, 1, 60) : e.seconds !== undefined) fail('seconds, 1 to 60, goes with on still');
+      if (e.on === 'friendFalling' ? !least(e.radius, 1, 16) : e.radius !== undefined) fail('radius, 1 to 16, goes with on friendFalling');
       if (e.while) {
         if (e.on !== undefined || e.cooldown !== undefined || e.does !== undefined || e.shares !== undefined || e.cause !== undefined) fail('while goes without on, cause, cooldown, shares and does');
         if (of !== asked) fail('there is no other one beside while');
         // What counts hits, runs on a clock or is bad for them can't be there for good.
         if (!Array.isArray(e.while) || !e.while.length || !e.while.every(lasts))
-          fail('while must list conditions, of ' + Object.keys(CONDITIONS).filter(lasting).join(', ') + ', or recharge with what a kind of item and by 0.05 to 0.5');
+          fail('while must list conditions, of ' + Object.keys(CONDITIONS).filter(lasting).join(', ') + ', or recharge with what a kind of item and by 0.05 to 0.5, or reach with by 0.1 to 2');
         out.set(e.id, e);
         continue;
       }
@@ -395,6 +406,7 @@ export function checkUsables(list:unknown, armour:readonly string[], raises = fa
     if (called.length && (isArtifact(e) || e.form.kind !== 'self' && e.form.kind !== 'spot' || called.length > 1 || !calling(e))) fail('one call goes with a self or a spot, right inside does');
     if (called.some(p => !calls.includes(p.kind!))) fail('calls a ' + called[0].kind + ', which the pack\'s callings don\'t have');
     if (isArtifact(e) && e.on === 'falling' && e.does!.filter(p => p.do === 'revive' || p.do === 'linger').length !== 1) fail('on falling needs one revive or one linger');
+    if (isArtifact(e) && e.on === 'friendFalling' && e.does!.filter(p => p.do === 'takeFor').length !== 1) fail('on friendFalling needs one takeFor');
     if (everyPart(e.does!).filter(p => p.do === 'zone').length > 1) fail('leaves one zone at most');
     if (everyPart(e.does!).filter(p => p.do === 'user').length > 1) fail('names the user once at most');
     out.set(e.id, e);

@@ -14,7 +14,7 @@ import {type Side, type Feud, relation, mayShoot, mayMend, mayRave, maySupport, 
 import {type Vec, type Target, aimOf, at as shotAt, burstPoint, fly, inBurst, settle} from './arrow';
 import {PASSED} from './projectile';
 import {inFront} from './impact';
-import {WAYS, type Ways} from './walk';
+import {WAYS, turn, type Ways} from './walk';
 import {type Held, quickSlot, quickCount} from './items';
 import type {Places} from './places';
 import type {Conjuring} from './conjured';
@@ -109,6 +109,8 @@ export interface Hooks {
   /** An NPC that is after nobody. */
   unaware(ctx:Context, c:Actor):boolean;
   downed(ctx:Context, key:string):boolean;
+  /** Its shield is up. */
+  blocking(ctx:Context, c:Actor):boolean;
   /** Both hands to a ledge, a ladder or a wall. */
   climbing(c:Actor):boolean;
   /** Keep the clock of all that lasts going (tick). */
@@ -127,8 +129,12 @@ const VOLLEY_GAP = 200_000n, TURNS = 0.15, STRAIGHT = 2.5, SEES = 90, GIVEN_UP =
 const own = (key:string, kind:string) => key + ' ' + kind;
 // The traps there are at most, of one layer and in a room, and how near an arrival none is laid.
 const TRAPS_EACH = 6, TRAPS_ROOM = 48, CLEAR_OF_ARRIVALS = 4;
-// How near a friend has to be for somebody not to be alone.
+// How near a friend has to be for somebody not to be alone, and a foe for the two to be in a duel.
 const ALONE_CELLS = 6;
+// How far somebody has to have sprinted for it to count, for how long it does after that, and how long a break in it may be.
+const RUN_UP = 6, SPRUNG = 2_000_000n, RUN_BREAK = 300_000n;
+// How far off the way it sprinted a dodge is, in degrees: straight on or a little off it is none, and back is a turn round.
+const DODGES = [60, 120];
 // Further from the user than this is far (usables.ts Test).
 const FAR_CELLS = 8;
 // How near the middle of a strip somebody is on it, and how fast an AI thinks a look goes there.
@@ -160,7 +166,9 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
   // What an artifact gives for as long as it is worn.
   const always = new Set([...artifacts.values()].flatMap(e => (e.while ?? []).flatMap(p => p.do === 'has' ? [p.is] : [])));
   // Those that change how their wearer moves, which a player's own client goes by.
-  const striders = new Set([...artifacts.values()].filter(e => e.while?.some(p => p.do === 'has' && (WAYS as readonly string[]).includes(p.is!))).map(e => e.id));
+  const striders = new Set([...artifacts.values()].filter(e => e.while?.some(p => p.do === 'has' && (WAYS as readonly string[]).includes(p.is!) || p.do === 'reach')).map(e => e.id));
+  // Those that go off for one who stands still, and those that ask how their wearer has just sprinted.
+  const standers = new Set([...artifacts.values()].filter(e => e.on === 'still').map(e => e.id)), dashers = new Set([...artifacts.values()].filter(e => e.if === 'sprinted' || e.on === 'juked').map(e => e.id));
 
   // ---- Conditions ----
   const conditionsOf = (ctx:Context, key:string) =>
@@ -191,6 +199,13 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
         return ![...h.charactersIn(ctx, c.roomId)].some(o => o.key !== c.key && !o.hollow && o.health > 0 && o.kind !== 'ridable' && relation(side, o, feud) === 'ally' &&
           Math.hypot(spot(o).x - a.x, spot(o).z - a.z) <= ALONE_CELLS);
       }
+      case 'duel': {
+        const feud = h.feudIn(ctx, c.roomId), side:Side = {key:c.key, faction:c.faction, sparing:c.sparing}, a = spot(c);
+        return [...h.charactersIn(ctx, c.roomId)].filter(o => o.key !== c.key && o.health > 0 && o.kind !== 'ridable' && relation(side, o, feud) === 'foe' &&
+          Math.hypot(spot(o).x - a.x, spot(o).z - a.z) <= ALONE_CELLS).length === 1;
+      }
+      case 'blocking': return h.blocking(ctx, c);
+      case 'sprinted': { const row = ctx.db.runUp.key.find(c.key); return !!row && row.cells >= RUN_UP && nowOf(ctx) - row.at <= SPRUNG; }
       case 'aided': case 'ailing': return ails(ctx, c.key, test === 'ailing');
       case 'winding': return h.pending(ctx, c.key);
       case 'mounted': return !!c.mount;
@@ -1039,6 +1054,7 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     const raised = h.raised.tick(ctx), drawn = h.drawn.tick(ctx), called = h.called.tick(ctx);
     let striding = false;
     if (striders.size) for (const owner of new Set([...ctx.db.wornSince.iter()].flatMap(({item}) => { const i = ctx.db.item.id.find(item); return i && striders.has(i.def) && isOn(i) ? [i.owner] : []; }))) striding = gives(ctx, h.carrying(ctx, owner)) || striding;
+    if (standers.size) for (const owner of new Set([...ctx.db.wornSince.iter()].flatMap(({item}) => { const i = ctx.db.item.id.find(item); return i && standers.has(i.def) && isOn(i) ? [i.owner] : []; }))) striding = stands(ctx, h.carrying(ctx, owner) ?? owner) || striding;
     return Number(ctx.db.condition.count()) > 0 || Number(ctx.db.trap.count()) > 0 || Number(ctx.db.veil.count()) > 0 || Number(ctx.db.waiting.count()) > 0 || Number(ctx.db.field.count()) > 0 || Number(ctx.db.barrage.count()) > 0 || raised || drawn || called || striding;
   }
   function steadily(ctx:Context, c:Actor, is:string, by:string) {
@@ -1085,6 +1101,8 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
   /** It lost health to that: what ends with it. */
   function hurt(ctx:Context, key:string, by:HitBy) {
     endAll(ctx, key, is => !!CONDITIONS[is]?.fragile);
+    const stood = standers.size ? ctx.db.stood.key.find(key) : undefined;
+    if (stood) ctx.db.stood.key.update({...stood, at:nowOf(ctx)});
     const row = by.steady ? undefined : conditionOf(ctx, key, 'forgetful');
     if (row?.by === by.who) over(ctx, row!);   // that reminds it of them
   }
@@ -1133,6 +1151,7 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
   function made(ctx:Context, item:bigint, i:{owner:string, slot:string, def:string}):boolean {
     if (!isOn(i) || ctx.db.wornSince.item.find(item)) return false;
     ctx.db.wornSince.insert({item, at:0n});
+    if (standers.has(i.def)) h.wake(ctx);
     return true;
   }
   // What it has worn for long enough, in the order they answer an event, one of a kind.
@@ -1148,11 +1167,12 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     });
   }
   // Those of them for an event that are ready, and whose test is met.
-  const worn = (ctx:Context, c:Actor, on:string, other?:Actor, by?:HitBy):{it:Held, e:Artifact}[] => wearing(ctx, c).filter(({it, e}) =>
-    e.on === on && (!e.cause || !!by && e.cause === (by.cause === 'shot' ? 'shot' : blows.has(by.cause) ? 'strike' : '')) && charges(ctx, h.carrierOf(c), it.id, e) > 0 && (e.if === undefined ||
+  // long: for how long that has gone on.
+  const worn = (ctx:Context, c:Actor, on:string, other?:Actor, by?:HitBy, long?:bigint):{it:Held, e:Artifact}[] => wearing(ctx, c).filter(({it, e}) =>
+    e.on === on && (e.seconds === undefined || long !== undefined && long >= microsOf(e.seconds)) && (!e.cause || !!by && e.cause === (by.cause === 'shot' ? 'shot' : blows.has(by.cause) ? 'strike' : '')) && charges(ctx, h.carrierOf(c), it.id, e) > 0 && (e.if === undefined ||
       (typeof e.if === 'object' && 'other' in e.if ? !!other && holds(ctx, other, e.if.other, c.key) : holds(ctx, c, e.if))));
-  function acts(ctx:Context, c:Actor, on:string, other?:Actor, by?:HitBy, thrown?:Thrown) {
-    const all = worn(ctx, c, on, other, by);
+  function acts(ctx:Context, c:Actor, on:string, other?:Actor, by?:HitBy, thrown?:Thrown, long?:bigint) {
+    const all = worn(ctx, c, on, other, by, long);
     if (!all.length) return;
     const world = h.worldOf(ctx, c.roomId), side:Side = {key:c.key, faction:c.faction, sparing:c.sparing};
     for (const {it, e} of all) {
@@ -1225,6 +1245,47 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     land(hands, first.e.does!, at, roundOf(first.e));
     return true;
   }
+  /** A hit that would have somebody go down: whether a friend of theirs takes it for them, the nearest who wears something for that and has the health for it.
+   * It is that health it costs them: nothing that would take a hit of their own has a part in it, or the friend would be saved for nothing. */
+  function takenFor(ctx:Context, c:Actor, harm:number, by:HitBy):boolean {
+    if (!answering.has('friendFalling') || !told(c, by) || c.kind === 'ridable' || c.as) return false;
+    const feud = h.feudIn(ctx, c.roomId), world = h.worldOf(ctx, c.roomId), at = h.targetOf(world, c), from = h.characterOf(ctx, by.who);
+    const off = (o:Actor) => { const t = h.targetOf(world, o); return Math.hypot(t.x - at.x, t.y - at.y, t.z - at.z); };
+    const [to] = [...h.charactersIn(ctx, c.roomId)].filter(o => o.key !== c.key && o.key !== by.who && !o.hollow && o.health > harm && !lingers(ctx, o.key) && mayMend({key:o.key, faction:o.faction, sparing:o.sparing}, c, feud) &&
+      !(from && relation(from, o, feud) === 'ally')).flatMap(o => { const one = worn(ctx, o, 'friendFalling', c, by).find(({e}) => off(o) <= e.radius!); return one ? [{o, ...one}] : []; })
+      .sort((a, b) => off(a.o) - off(b.o) || (a.o.key < b.o.key ? -1 : 1));
+    if (!to) return false;
+    goesOff(ctx, to.o, to.it, to.e, world, c);
+    h.hit(ctx, h.characterOf(ctx, to.o.key)!, harm, {who:by.who, impact:0, cause:'shot', weapon:'takeFor', from:{x:at.x, z:at.z}, steady:true, quiet:true, sure:true});
+    return true;
+  }
+  /** One who wears what goes off for standing still: since when it has stood where it is, by the clock. Whether there is such a one. */
+  function stands(ctx:Context, key:string):boolean {
+    const c = h.characterOf(ctx, key);
+    if (!c?.body) return false;
+    const {x, z} = spot(c), {y} = c.body, row = ctx.db.stood.key.find(key), now = nowOf(ctx);
+    if (row && c.health && row.x === x && row.y === y && row.z === z) acts(ctx, c, 'still', undefined, undefined, undefined, now - row.at);
+    else if (row) ctx.db.stood.key.update({key, x, y, z, at:now}); else ctx.db.stood.insert({key, x, y, z, at:now});
+    return true;
+  }
+  /** It has moved, if only there and back: it stands where it is only from now on. */
+  function budged(ctx:Context, key:string) {
+    const row = standers.size ? ctx.db.stood.key.find(key) : undefined, c = row && h.characterOf(ctx, key);
+    if (c?.body) ctx.db.stood.key.update({key, x:spot(c).x, y:c.body.y, z:spot(c).z, at:nowOf(ctx)});
+  }
+  /** Somebody came in: what they wear may go off for standing still. */
+  const comes = (ctx:Context, key:string) => { const c = standers.size ? h.characterOf(ctx, key) : undefined; if (c && donned(ctx, h.carrierOf(c)).some(i => standers.has(i.def))) h.wake(ctx); };
+  /** It has just sprinted so many cells further, that way (walk.ts heading): whether that is a dodge. Kept only for one who wears what asks for that. */
+  function sprints(ctx:Context, c:Actor, cells:number, way:number):boolean {
+    if (!dashers.size || !(cells > 0) || !donned(ctx, h.carrierOf(c)).some(i => dashers.has(i.def))) return false;
+    const now = nowOf(ctx), old = ctx.db.runUp.key.find(c.key), on = !!old && now - old.at <= RUN_BREAK, off = on ? turn(old!.way, way) : 0;
+    const row = {key:c.key, cells:cells + (on ? old!.cells : 0), at:now, way};
+    if (old) ctx.db.runUp.key.update(row); else ctx.db.runUp.insert(row);
+    return off >= DODGES[0] && off <= DODGES[1];
+  }
+  /** How much further off it can pick something up, in whole hundredths of how far everybody can: just what its client is told. */
+  const reaching = (ctx:Context, c:Actor):number => !striders.size || !c.health ? 0 : Math.round(100 * wearing(ctx, c).filter(({e}) => e.while && (e.if === undefined || holds(ctx, c, e.if as Test)))
+    .reduce((n, {e}) => n + e.while!.reduce((n, p) => p.do === 'reach' ? n + p.by : n, 0), 0));
   /** It was hurt by somebody and is still up. */
   function struck(ctx:Context, c:Actor, by:HitBy) {
     answers(ctx, c, by);
@@ -1256,6 +1317,7 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     if (on(now) && was.owner === now.owner && on(was)) return;
     if (old) ctx.db.wornSince.item.delete(was.id);
     if (on(now)) ctx.db.wornSince.insert({item:was.id, at:nowOf(ctx)});
+    if (on(now) && standers.has(was.def)) h.wake(ctx);
     if (striders.has(was.def)) for (const owner of new Set([was.owner, now.owner])) gives(ctx, h.carrying(ctx, owner));
   }
   function breaks(ctx:Context, item:bigint) {
@@ -1286,6 +1348,7 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     if (Number(ctx.db.barrage.count())) for (const row of [...ctx.db.barrage.iter()]) if (row.key === key) ctx.db.barrage.id.delete(row.id);
     ctx.db.trail.key.delete(key);
     ctx.db.wornWays.key.delete(key);
+    ctx.db.stood.key.delete(key); ctx.db.runUp.key.delete(key);
     h.drawn.left(ctx, key);
     h.called.left(ctx, key);
     if (!gone) return;
@@ -1372,7 +1435,7 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     const c = striders.size && key ? h.characterOf(ctx, key) : undefined;
     if (!c?.identity) return false;
     const on = donned(ctx, h.carrierOf(c)).some(i => striders.has(i.def)), now = on ? giving(ctx, c) : undefined;
-    const given = now ? WAYS.filter(way => now.has(way)).join(' ') : '', old = ctx.db.wornWays.key.find(c.key);
+    const far = on ? reaching(ctx, c) : 0, given = now ? [...WAYS.filter(way => now.has(way)), ...far ? ['reach:' + far] : []].join(' ') : '', old = ctx.db.wornWays.key.find(c.key);
     if (on) h.wake(ctx);
     if ((old?.given ?? '') === given) return on;
     if (!given) ctx.db.wornWays.key.delete(c.key); else if (old) ctx.db.wornWays.key.update({key:c.key, given}); else ctx.db.wornWays.insert({key:c.key, given});
@@ -1380,6 +1443,6 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
   }
   const asleep = (ctx:Context, key:string) => !!conditionOf(ctx, key, 'asleep');
 
-  return {use, ways, gives, asleep, goes, broke, oiled, cowed, raves, first, forgot, misses, paced, deeper, wider, turns, disarmed, flying, turnsBack, forgets, pulse, slowed, tick, tempered, shelled, shares, absorbs, lingers, unmendable, hits, event, gave, hurt, falls, struck, felled, made, moved, unmade, rearmed, left, cleared, wish, snares, offTrap,
+  return {use, ways, gives, asleep, goes, broke, oiled, cowed, raves, first, forgot, misses, paced, deeper, wider, turns, disarmed, flying, turnsBack, forgets, pulse, slowed, tick, tempered, shelled, shares, absorbs, takenFor, comes, budged, sprints, reaching, lingers, unmendable, hits, event, gave, hurt, falls, struck, felled, made, moved, unmade, rearmed, left, cleared, wish, snares, offTrap,
     has, fullOf, isUsable:(def:string) => entries.has(def)};
 }

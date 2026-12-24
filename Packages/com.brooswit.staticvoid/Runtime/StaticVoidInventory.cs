@@ -377,11 +377,12 @@ namespace StaticVoid
             nearest = default(StaticVoidItemState);
             if (!TryPosition(out var x, out var z)) return false;
             var best = double.MaxValue;
+            var reach = ReachCells * (1 + session.Further);
             foreach (var item in Items)
             {
                 if (!item.OnGround) continue;
                 var d = (item.x - x) * (item.x - x) + (item.z - z) * (item.z - z);
-                if (d <= ReachCells * ReachCells && d < best) { best = d; nearest = item; }
+                if (d <= reach * reach && d < best) { best = d; nearest = item; }
             }
             return best < double.MaxValue;
         }
