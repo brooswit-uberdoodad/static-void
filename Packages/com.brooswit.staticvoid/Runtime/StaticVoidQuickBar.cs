@@ -88,7 +88,7 @@ namespace StaticVoid
             return quick.Look(slot, item.id, item.def, use?.charges ?? 0, use?.every ?? 0, Time.realtimeSinceStartupAsDouble);
         }
 
-        bool Listening => Shown && !inventory.IsOpen && GUIUtility.keyboardControl == 0 && !(Blocked?.Invoke() ?? false);
+        bool Listening => Shown && !inventory.ScreenTaken && GUIUtility.keyboardControl == 0 && !(Blocked?.Invoke() ?? false);
 
         void Update()
         {
@@ -119,7 +119,7 @@ namespace StaticVoid
 
         void OnGUI()
         {
-            if (!Shown || inventory.IsOpen || Event.current.type != EventType.Repaint) return;
+            if (!Shown || inventory.ScreenTaken || Event.current.type != EventType.Repaint) return;
             if (small == null)
             {
                 small = new GUIStyle(GUI.skin.label) { fontSize = 11, alignment = TextAnchor.UpperCenter, wordWrap = false, clipping = TextClipping.Overflow };
@@ -142,9 +142,7 @@ namespace StaticVoid
             {
                 var look = Look(Slots[i], item);
                 var picture = new Rect(r.x + 8, r.y + 10, r.width - 16, r.height - 16);
-                var art = StaticVoidItemModels.Cached(StaticVoidCharacters.Library, item.def);
-                if (art != null) GUI.DrawTexture(picture, art, ScaleMode.ScaleToFit, true);
-                else Fill(new Rect(r.x + 16, r.y + 18, r.width - 32, r.height - 32), inventory.catalog.ColorOf(item.def));
+                inventory.Picture(picture, item.def);
                 // Dark until it is back: all of it with nothing to use, else
                 // only a line along the bottom.
                 if (!look.Ready) Fill(new Rect(r.x, r.y, r.width, r.height * (1 - look.Progress)), new Color(0, 0, 0, .66f));

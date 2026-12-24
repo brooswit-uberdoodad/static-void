@@ -85,6 +85,10 @@ type UnityCallbacks = {
   // before, each section of one whose blocks changed, and every stump near, as
   // JSON: StaticVoidRoomSession.ApplyTowns. A few works a frame when there are many.
   onTowns?: (frame: string) => void;
+  // What this player could buy and sell with whoever they are dealing with, each
+  // at its price now or with why not: StaticVoidRoomSession.ApplyTrade. All of
+  // it each time, and no lines when they are dealing with nobody.
+  onTrade?: (frame: { lines: unknown[] }) => void;
   onError: (error: unknown) => void;
 };
 
@@ -151,6 +155,7 @@ type Session = {
   npcsQueued?: boolean;
   itemsQueued?: boolean;
   itemsWatched?: boolean;
+  trade?: { handle?: SubscriptionHandle; stop?: () => void; queued?: boolean };
   // How many units each item is of that is some of a resource: came later than items.
   stacks?: { handle?: SubscriptionHandle; stop?: () => void }[];
   shotsQueued?: boolean;
@@ -1216,6 +1221,46 @@ function subscribeDistantWorks(session: Session, current: () => boolean) {
   } catch { session.distantWorks = undefined; }
 }
 
+// Dealing with a shopkeeper or a fence (network/world/stalls.ts), only for a game
+// with a screen for it (onTrade). A subscription of its own: a world server
+// without it fails only that, and there is nobody to deal with.
+type TradeRow = { key: string; trader: string; side: string; kind: string; what: string; def: string; n: number; gold: number; have: number; want: number; why: string };
+const tradeTable = (session: Session) => (session.connection.db as unknown as { tradeLines?: LandTable<TradeRow> }).tradeLines;
+function unsubscribeTrade(session?: Session) {
+  const trade = session?.trade;
+  if (!session || !trade) return;
+  session.trade = undefined;
+  trade.stop?.();
+  try { if (trade.handle && !trade.handle.isEnded()) trade.handle.unsubscribe(); } catch { /* already ended */ }
+}
+function subscribeTrade(session: Session, current: () => boolean) {
+  unsubscribeTrade(session);
+  const table = tradeTable(session);
+  if (!session.callbacks.onTrade || !table) return;
+  const trade: NonNullable<Session['trade']> = session.trade = {}, here = () => current() && session.live() && session.trade === trade;
+  // One frame for all that a deal changes at once.
+  const changed = () => {
+    if (trade.queued) return;
+    trade.queued = true;
+    queueMicrotask(() => {
+      trade.queued = false;
+      if (here()) session.callbacks.onTrade?.({ lines: [...table.iter()].map(({ key, trader, side, kind, what, def, n, gold, have, want, why }) =>
+        ({ key, trader, side, kind, what, def, n, gold, have, want, why })) });
+    });
+  };
+  try {
+    trade.handle = session.connection.subscriptionBuilder()
+      .onApplied(() => {
+        if (!here() || trade.stop) return;
+        table.onInsert(changed); table.onDelete(changed);
+        trade.stop = () => { table.removeOnInsert(changed); table.removeOnDelete(changed); };
+        changed();
+      })
+      .onError(() => { /* older world server: nobody to deal with */ })
+      .subscribe(['SELECT * FROM trade_lines']);
+  } catch { session.trade = undefined; }
+}
+
 // Towns (network/world/townsfolk.ts): four sender-scoped views, a fifth with
 // what the towns make of this player, and a sixth with what they have besides gold and wood. A blueprint goes
 // to the page once while its work is near; after that only the sections in which
@@ -1691,7 +1736,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       active.delete(key);
       const session = sessions.get(key);
       sessions.delete(key);
-      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); unsubscribeAttacks(session); unsubscribeTimings(session); unsubscribeSprint(session); unsubscribeSprintSkills(session); unsubscribeMomentum(session); unsubscribeWallrun(session); unsubscribeWalljump(session); unsubscribeWallride(session); unsubscribeFeather(session); unsubscribeFeathers(session); unsubscribeLoading(session); unsubscribeRidables(session); unsubscribeLand(session); unsubscribeDistantWorks(session); unsubscribeTowns(session); session?.subscription?.unsubscribe(); }
+      try { unstream(session); unsubscribeMotion(session); unsubscribeNpcs(session); unsubscribeItems(session); unsubscribeShots(session); unsubscribeHits(session); unsubscribeSwings(session); unsubscribeBlocks(session); unsubscribeStrikes(session); unsubscribeAttacks(session); unsubscribeTimings(session); unsubscribeSprint(session); unsubscribeSprintSkills(session); unsubscribeMomentum(session); unsubscribeWallrun(session); unsubscribeWalljump(session); unsubscribeWallride(session); unsubscribeFeather(session); unsubscribeFeathers(session); unsubscribeLoading(session); unsubscribeRidables(session); unsubscribeLand(session); unsubscribeDistantWorks(session); unsubscribeTowns(session); unsubscribeTrade(session); session?.subscription?.unsubscribe(); }
       finally { socket?.disconnect(); }
     }
     active.set(key, stop);
@@ -1830,7 +1875,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       unsubscribeLoading(session);
       unsubscribeRidables(session);
       unsubscribeLand(session); unsubscribeDistantWorks(session);
-      unsubscribeTowns(session);
+      unsubscribeTowns(session); unsubscribeTrade(session);
       session.subscription?.unsubscribe();
       session.subscription = session.connection.subscriptionBuilder().onApplied(() => {
         if (!current()) return;
@@ -1864,6 +1909,7 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       subscribeLand(session, current);
       subscribeDistantWorks(session, current);
       subscribeTowns(session, current);
+      subscribeTrade(session, current);
       // Everyone joins the playtest room: the server makes it for the first.
       const wanted = session.callbacks.onlineAction ?? 'join';
       const intent = session.resumed ? 'resume' : wanted === 'playtest' ? 'join' : wanted;
@@ -1989,6 +2035,27 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       if (!session?.ready?.('action')) return;
       const { gatherIntent } = session.connection.reducers as unknown as { gatherIntent?(p: { sequence: number; ax: number; az: number }): Promise<void> };
       gatherIntent?.call(session.connection.reducers, { sequence, ax, az }).catch(() => {
+        if (session.live()) session.callbacks.onError('Action unavailable');
+      });
+    },
+    // Turn to a shopkeeper or a fence by their key, or away from whoever it was
+    // (''), and take up a line of onTrade as it was shown, for any number of
+    // units of a resource. Both share the action sequence with actionIntent. A
+    // server from before trading has neither.
+    tradeWith(gameObject: string, sequence: number, trader: string) {
+      const session = sessions.get(gameObject);
+      if (!session?.ready?.('action')) return;
+      const { tradeWith } = session.connection.reducers as unknown as { tradeWith?(p: { sequence: number; trader: string }): Promise<void> };
+      tradeWith?.call(session.connection.reducers, { sequence, trader }).catch(() => {
+        if (session.live()) session.callbacks.onError('Action unavailable');
+      });
+    },
+    tradeIntent(gameObject: string, sequence: number, what: string, side: string, n: number, gold: number) {
+      const session = sessions.get(gameObject);
+      if (!session?.ready?.('action')) return;
+      const { tradeIntent } = session.connection.reducers as unknown as {
+        tradeIntent?(p: { sequence: number; what: string; side: string; n: number; gold: number }): Promise<void> };
+      tradeIntent?.call(session.connection.reducers, { sequence, what, side, n, gold }).catch(() => {
         if (session.live()) session.callbacks.onError('Action unavailable');
       });
     },
