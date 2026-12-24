@@ -146,6 +146,8 @@ type Session = {
   npcsQueued?: boolean;
   itemsQueued?: boolean;
   itemsWatched?: boolean;
+  // How many units each item is of that is some of a resource: came later than items.
+  stacks?: { handle?: SubscriptionHandle; stop?: () => void }[];
   shotsQueued?: boolean;
   hitsQueued?: boolean;
   hitsWatched?: boolean;
@@ -252,11 +254,13 @@ function emitItems(session: Session) {
     const { itemsInMyRoom, myBackpack, stanceInMyRoom } = session.connection.db;
     const seen = new Set<string>();
     const items: unknown[] = [];
+    // amount: how many units of a resource it is, 0 for what is one piece of its own.
+    const amounts = new Map(stackTables(session).flatMap(([table]) => [...table.iter()]).map(row => [String(row.id), row.amount]));
     for (const row of [...itemsInMyRoom.iter(), ...myBackpack.iter()]) {
       const id = String(row.id);
       if (seen.has(id)) continue;
       seen.add(id);
-      items.push({ id, roomId: row.roomId, def: row.def, owner: row.owner, slot: row.slot, x: row.x, z: row.z });
+      items.push({ id, roomId: row.roomId, def: row.def, owner: row.owner, slot: row.slot, x: row.x, z: row.z, amount: amounts.get(id) ?? 0 });
     }
     const stances = [...stanceInMyRoom.iter()].map(row => ({
       identity: identityText(row.identity), roomId: row.roomId, activeKit: row.activeKit, drawn: row.drawn,
@@ -267,7 +271,38 @@ function emitItems(session: Session) {
   });
 }
 
+type StackRow = { id: bigint; roomId: string; amount: number };
+type StackTable = LandTable<StackRow> & { onUpdate?(f: () => void): void; removeOnUpdate?(f: () => void): void };
+// The views with what each item is some of, and their names; none from a build from before them.
+function stackTables(session: Session): [StackTable, string][] {
+  const db = session.connection.db as unknown as { stacksInMyRoom?: StackTable; myStacks?: StackTable };
+  return db.stacksInMyRoom && db.myStacks ? [[db.stacksInMyRoom, 'stacks_in_my_room'], [db.myStacks, 'my_stacks']] : [];
+}
+// On a query set of its own: a world server without the views fails only this, and every item is one piece.
+function subscribeStacks(session: Session, current: () => boolean) {
+  const tables = stackTables(session);
+  if (!tables.length) return;
+  const changed = () => emitItems(session), later: { handle?: SubscriptionHandle; stop?: () => void } = {};
+  session.stacks = [later];
+  try {
+    later.handle = session.connection.subscriptionBuilder()
+      .onApplied(() => {
+        if (!current() || later.stop || !session.stacks?.includes(later)) return;
+        for (const [table] of tables) { table.onInsert(changed); table.onDelete(changed); table.onUpdate?.(changed); }
+        later.stop = () => { for (const [table] of tables) { table.removeOnInsert(changed); table.removeOnDelete(changed); table.removeOnUpdate?.(changed); } };
+        changed();
+      })
+      .onError(() => { /* older world server: no stacks */ })
+      .subscribe(tables.map(([, view]) => 'SELECT * FROM ' + view));
+  } catch { session.stacks = undefined; }
+}
+
 function unsubscribeItems(session?: Session) {
+  for (const { handle, stop } of session?.stacks ?? []) {
+    stop?.();
+    try { if (handle && !handle.isEnded()) handle.unsubscribe(); } catch { /* already ended */ }
+  }
+  if (session) session.stacks = undefined;
   const handle = session?.items;
   if (!session || !handle) return;
   session.items = undefined;
@@ -298,6 +333,7 @@ function subscribeItems(session: Session, current: () => boolean) {
       .onError(() => { /* older world server: no items */ })
       .subscribe(['SELECT * FROM items_in_my_room', 'SELECT * FROM my_backpack', 'SELECT * FROM stance_in_my_room']);
   } catch { session.items = undefined; }
+  subscribeStacks(session, current);
 }
 
 // The world server refuses an item request it can't honour (out of reach, a
@@ -1855,6 +1891,18 @@ export function createStaticVoidSpacetimeBridge(ConnectionType: typeof DbConnect
       if (!session?.ready?.('action')) return;
       const { dismountIntent } = session.connection.reducers as unknown as { dismountIntent?(p: { sequence: number }): Promise<void> };
       dismountIntent?.call(session.connection.reducers, { sequence }).catch(() => {
+        if (session.live()) session.callbacks.onError('Action unavailable');
+      });
+    },
+    // One stroke at the tree, mine or deposit in reach that lies most the way
+    // the player faces (ax, az as for bashIntent). What comes off it goes into
+    // the backpack, as items. Shares the action sequence with actionIntent. A
+    // server from before gathering hasn't it.
+    gatherIntent(gameObject: string, sequence: number, ax: number, az: number) {
+      const session = sessions.get(gameObject);
+      if (!session?.ready?.('action')) return;
+      const { gatherIntent } = session.connection.reducers as unknown as { gatherIntent?(p: { sequence: number; ax: number; az: number }): Promise<void> };
+      gatherIntent?.call(session.connection.reducers, { sequence, ax, az }).catch(() => {
         if (session.live()) session.callbacks.onError('Action unavailable');
       });
     },

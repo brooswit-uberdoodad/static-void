@@ -980,7 +980,7 @@ function resetGroundItems(ctx:Context, roomId:string, g:Ground, near:Cell = orig
     if (placed >= 32) break;
     if (!defs[p.item] || !Number.isFinite(p.x) || !Number.isFinite(p.z) ||
         !g.walkable(Math.round(p.x), Math.round(p.z))) continue;
-    makeItem(ctx, {id:0n, roomId, def:p.item, owner:'', slot:'', scope:roomId, x:p.x, z:p.z}, p.amount);
+    makeItem(ctx, {id:0n, roomId, def:p.item, owner:'', slot:'', scope:roomId, x:p.x, z:p.z}, (p as {amount?:number}).amount);
     placed++;
   }
 }
@@ -1367,7 +1367,8 @@ function clearPlaytest(ctx:Context) {
   for (const i of [...ctx.db.item.iter()]) if (i.roomId===PLAYTEST) unmake(ctx, i.id);
   for (const name of ['riding', 'aiming', 'loading', 'ridable', 'chunk', 'lastTile', 'entity', 'entityBody', 'entityClock', 'reaction', 'room', 'roomSeed', 'issued', 'stance',
     'npcBody', 'allegiance', 'campUnit', 'strike', 'attack', 'attackClock', 'hitState', 'hitForce', 'vista', 'farLand', 'farClock',
-    'farNext', 'folk', 'route', 'watched', 'burden', 'hiring', 'station', 'minding', 'posted', 'playtestClock', 'sprint', 'wallrun', 'walljump', 'wallride', 'feather', 'rush', 'momentum', 'toppled'] as const) {
+    'farNext', 'folk', 'route', 'watched', 'burden', 'hiring', 'station', 'minding', 'posted', 'playtestClock', 'sprint', 'wallrun', 'walljump', 'wallride', 'feather', 'rush', 'momentum', 'toppled',
+    'stack', 'craft', 'facility', 'career', 'townNeed'] as const) {
     const rows = ctx.db[name] as unknown as {iter():Iterable<{roomId:string}>, delete(row:{roomId:string}):boolean};
     for (const row of [...rows.iter()]) if (ofPlaytest(row.roomId)) rows.delete(row);
   }

@@ -435,6 +435,32 @@ namespace StaticVoid
             return column;
         }
 
+        /// The object standing nearest the way somebody at x, z faces, of
+        /// those within the reach asked for each (0 for one nobody is after),
+        /// by the middle of its cell: no tree that has been felled. As the
+        /// world server chooses what a stroke is at (townsfolk.ts near).
+        public bool TryObject(double x, double z, Vector3 facing, Func<int, float> reachOf, out WorldTile found)
+        {
+            found = null;
+            double best = double.NegativeInfinity;
+            int far = Mathf.CeilToInt(reach) + 3;
+            for (int cx = ChunkAt(StaticVoidWalk.CellOf(x) - far); cx <= ChunkAt(StaticVoidWalk.CellOf(x) + far); cx++)
+                for (int cz = ChunkAt(StaticVoidWalk.CellOf(z) - far); cz <= ChunkAt(StaticVoidWalk.CellOf(z) + far); cz++)
+                {
+                    if (!sent.TryGetValue(new Vector2Int(cx, cz), out var chunk)) continue;
+                    foreach (var p in chunk.tiles)
+                    {
+                        if (stumps.ContainsKey(new Vector2Int(p.x, p.z))) continue;
+                        double dx = p.x - x, dz = p.z - z, off = Math.Sqrt(dx * dx + dz * dz);
+                        var within = reachOf(p.id);
+                        if (within <= 0 || off > within) continue;
+                        var ahead = off < 1e-6 ? 0 : (dx * facing.x + dz * facing.z) / off;
+                        if (ahead > best) { best = ahead; found = p; }
+                    }
+                }
+            return found != null;
+        }
+
         /// Where to draw a walker's feet, in this component's local space: its
         /// height y on a tower's cubes, else the terrain under it. False if
         /// the terrain under it is not loaded.

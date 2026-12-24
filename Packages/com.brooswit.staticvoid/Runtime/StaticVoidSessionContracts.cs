@@ -150,6 +150,8 @@ namespace StaticVoid
     {
         public string id, roomId, def, owner, slot;
         public double x, z;
+        /// How many units of a resource it is, 0 for what is one piece.
+        public int amount;
         public bool OnGround => string.IsNullOrEmpty(owner);
     }
 

@@ -38,7 +38,19 @@ namespace StaticVoid
             public string action, key;
         }
 
+        /// Objects of the world something can be gathered from, the item that
+        /// comes off them, and how near its middle the server lets somebody
+        /// stand: only for the hint on screen, as the server decides.
+        [Serializable]
+        public sealed class Node
+        {
+            public int[] objects = Array.Empty<int>();
+            public string item;
+            public float reach = 1.6f;
+        }
+
         public Slot[] equipmentSlots = Array.Empty<Slot>();
+        public Node[] nodes = Array.Empty<Node>();
         public int backpackSize = 24, backpackColumns = 6;
         public Item[] items = Array.Empty<Item>();
         public Key[] keys = Array.Empty<Key>();
@@ -50,6 +62,7 @@ namespace StaticVoid
             catalog.equipmentSlots = catalog.equipmentSlots ?? Array.Empty<Slot>();
             catalog.items = catalog.items ?? Array.Empty<Item>();
             catalog.keys = catalog.keys ?? Array.Empty<Key>();
+            catalog.nodes = Array.FindAll(catalog.nodes ?? Array.Empty<Node>(), n => n != null && n.objects != null);
             catalog.backpackSize = Mathf.Clamp(catalog.backpackSize, 1, 64);
             catalog.backpackColumns = Mathf.Clamp(catalog.backpackColumns, 1, 16);
             return catalog;
@@ -62,6 +75,17 @@ namespace StaticVoid
         }
 
         public string Name(string id) => Find(id)?.name ?? id;
+
+        /// What an item is called on screen, with how many units it is of
+        /// where it is some of a resource.
+        public string Name(StaticVoidItemState item) => (item.amount > 0 ? item.amount + " " : "") + Name(item.def);
+
+        /// What comes off an object of the world, or null.
+        public Node NodeOf(int obj)
+        {
+            foreach (var node in nodes) if (Array.IndexOf(node.objects, obj) >= 0) return node;
+            return null;
+        }
 
         public Color ColorOf(string id)
         {
@@ -83,7 +107,7 @@ namespace StaticVoid
     /// Raises playtest events from what the server confirmed (no identities):
     /// items.pickedUp, items.equipped, items.drawn, items.dropped,
     /// items.takenByOther (an item this player dropped was picked up or worn by
-    /// another player). There is no items.used yet: the server confirms no swing
+    /// another player), items.gained (more units of a resource are on them than before). There is no items.used yet: the server confirms no swing
     /// today (a changed action sequence also covers selections and refused
     /// attacks), so weapon use waits for the combat follow-up's confirmed event.
     public sealed class StaticVoidInventory : MonoBehaviour
@@ -140,6 +164,34 @@ namespace StaticVoid
         bool wasDrawn;
 
         public bool IsOpen => open;
+
+        /// The key the game gathers with (StaticVoidRoomSession.SendGather),
+        /// for the hint; None shows none.
+        public KeyCode gather = KeyCode.None;
+
+        // What this player has just come by of each resource, shown for a moment.
+        readonly Dictionary<string, (int units, float until)> gained = new Dictionary<string, (int, float)>();
+        const float GainedSeconds = 2.5f;
+
+        /// What a stroke would be at from where the server has this player,
+        /// facing that way in the scene: as far as this client can tell.
+        public bool TryNode(Vector3 facing, out StaticVoidItemCatalog.Node node)
+        {
+            node = null;
+            if (session == null || session.world == null || catalog.nodes.Length == 0 || !TryPosition(out var x, out var z)) return false;
+            facing = session.world.transform.InverseTransformDirection(facing);
+            if (!session.world.TryObject(x, z, facing, id => catalog.NodeOf(id)?.reach ?? 0, out var found)) return false;
+            node = catalog.NodeOf(found.id);
+            return true;
+        }
+
+        /// How many units of a resource this player carries, as the item it is.
+        public int Carried(string def)
+        {
+            var units = 0;
+            foreach (var item in Items) if (item.owner == Me && item.def == def) units += item.amount;
+            return units;
+        }
 
         void OnEnable()
         {
@@ -315,6 +367,21 @@ namespace StaticVoid
                         droppedByMe.Remove(pair.Key);
                         if (groundKept) PlaytestEvents.Raise("items.takenByOther", ("item", pair.Value.def));
                     }
+            }
+            // What this player carries more of than a moment ago, from wherever. How
+            // many units an item is may be told after the item itself: that is no news.
+            if (last.Count > 0 && !string.IsNullOrEmpty(Me))
+            {
+                var more = new Dictionary<string, int>();
+                foreach (var item in now.Values) if (item.owner == Me && item.amount > 0 && !(last.TryGetValue(item.id, out var was) && was.owner == Me && was.amount == 0)) { more.TryGetValue(item.def, out var n); more[item.def] = n + item.amount; }
+                foreach (var item in last.Values) if (item.owner == Me && more.TryGetValue(item.def, out var n)) more[item.def] = n - item.amount;
+                foreach (var pair in more)
+                {
+                    if (pair.Value <= 0) continue;
+                    var before = gained.TryGetValue(pair.Key, out var g) && g.until > Time.unscaledTime ? g.units : 0;
+                    gained[pair.Key] = (before + pair.Value, Time.unscaledTime + GainedSeconds);
+                    PlaytestEvents.Raise("items.gained", ("item", pair.Key));
+                }
             }
             last.Clear();
             foreach (var pair in now) last[pair.Key] = pair.Value;
@@ -623,7 +690,10 @@ namespace StaticVoid
         void Hud()
         {
             var lines = new List<string>();
-            if (TryNearest(out var nearest)) lines.Add(KeyFor("pickUp") + ": pick up " + catalog.Name(nearest.def));
+            foreach (var pair in gained) if (pair.Value.until > Time.unscaledTime) lines.Add("+" + pair.Value.units + " " + catalog.Name(pair.Key));
+            var eyes = Camera.main != null ? Camera.main.transform : player != null ? player.transform : null;
+            if (gather != KeyCode.None && eyes != null && TryNode(eyes.forward, out var node)) lines.Add(gather + ": gather " + catalog.Name(node.item));
+            if (TryNearest(out var nearest)) lines.Add(KeyFor("pickUp") + ": pick up " + catalog.Name(nearest));
             if (TryStance(out var stance) && (TryMine(KitSlot(stance.activeKit, true), out _) || TryMine(KitSlot(stance.activeKit, false), out _)))
                 lines.Add("Kit " + (stance.activeKit + 1) + (stance.drawn ? " drawn" : " holstered") +
                     "   " + KeyFor("drawHolster") + ": " + (stance.drawn ? "holster" : "draw") + "   " + KeyFor("swapKit") + ": swap kit");
@@ -710,6 +780,7 @@ namespace StaticVoid
                     GUI.color = tint;
                 }
                 GUI.Label(new Rect(r.x + 2, r.yMax - 19, r.width - 4, 18), catalog.Name(item.def));
+                if (item.amount > 0) GUI.Label(new Rect(r.x + 4, r.y + 2, r.width - 6, 18), item.amount.ToString());
             }
             if (!clicked) return;
             if (selected == null) { if (filled) selected = item.id; return; }
@@ -726,7 +797,7 @@ namespace StaticVoid
                 return;
             }
             GUILayout.BeginHorizontal();
-            GUILayout.Label(catalog.Name(item.def));
+            GUILayout.Label(catalog.Name(item));
             if (GUILayout.Button("Drop", GUILayout.Width(90))) { session.DropItem(item.id); selected = null; }
             GUILayout.EndHorizontal();
         }
