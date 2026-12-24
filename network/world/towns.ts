@@ -18,7 +18,7 @@
 //           until somebody has placed it (index.ts).
 //
 // Pure and deterministic: same data and seed, same towns.
-import {blueprint, checkMason, checkStructure, furnished, spanAt, type Blueprint, type MasonSet, type Spot, type StructurePlan} from './mason';
+import {seekingBlueprint, checkMason, checkStructure, furnished, spanAt, type Blueprint, type MasonSet, type Spot, type StructurePlan} from './mason';
 import {maxScavenge} from './camps';
 import {skillsOf, type Skills} from './skills';
 import {escorts, inArms, isRole, mounted, noJob, offeredAt, trades, type FolkDef, type JobRole} from './jobs';
@@ -36,6 +36,7 @@ import {mix} from './terrain';
 import {WADE} from './land';
 import {alike, type Cube, type ShapeOf} from './tower';
 import {BODY} from './walk';
+import {finish, type Seeking} from './seeking';
 
 export type Cell = {x: number, z: number};
 export type {Price} from './ledger';
@@ -1253,7 +1254,12 @@ export function cellarFloorCaps(def: TownsDef, plan: StructurePlan, b: Blueprint
 }
 /** Every block of a work, from the ground up: a course at a time, the floors
  * before what stands on them, and along each course tile by tile. */
-export function raise(def: TownsDef, town: number, work: Work, shapeOf: ShapeOf, excavate = false): Raised | undefined {
+// Pure data-pack definitions are stable for a server lifetime. Keep a small
+// cache of exact checked layouts (not world geometry), so the reservation and
+// later construction commit reuse the same supported blueprint.
+const checkedLayouts = new WeakMap<TownsDef, WeakMap<ShapeOf, Map<string, Blueprint | undefined>>>();
+export function raise(...args: Parameters<typeof seekingRaise>): Raised | undefined { return finish(seekingRaise(...args)); }
+export function* seekingRaise(def: TownsDef, town: number, work: Work, shapeOf: ShapeOf, excavate = false): Seeking<Raised | undefined> {
   const paint = def.towns[town].paint ?? {}, tile = Object.values(def.tilesets)[0].tileSize;
   if (work.kind === 'road')
     return {cubes: work.cells!.map((c, i) => ({id: surfaceOf(def, town), x: c.x, y: work.ys?.[i] ?? 0, z: c.z, turns: 0})), spots: [], stations: []};
@@ -1261,8 +1267,22 @@ export function raise(def: TownsDef, town: number, work: Work, shapeOf: ShapeOf,
   const openings = work.door === undefined ? plan.openings : plan.openings.map((o, i) => i ? o : {...o, at: work.door});
   // Legacy levelled town plans keep their original ground-only layout. Country lots carry a saved foundation and may excavate.
   const terrace = plan.levels.some(l => l.footprints), authored = {...plan, basement: excavate ? plan.basement : undefined, openings};
-  const raw = blueprint(def.tilesets[plan.tileset], authored, work.seed, shapeOf,
-    terrace ? 128 : 64, terrace ? b => supportsBlueprint(def, town, cellarFloorCaps(def, authored, b), shapeOf) : undefined);
+  const checked = terrace || !!authored.basement;
+  let raw: Blueprint | undefined;
+  if (checked) {
+    let shapes = checkedLayouts.get(def); if (!shapes) checkedLayouts.set(def, shapes = new WeakMap());
+    let cached = shapes.get(shapeOf); if (!cached) shapes.set(shapeOf, cached = new Map());
+    const key = JSON.stringify([town,work.structure,work.seed,work.door,work.turns,work.tx,work.tz,excavate]);
+    raw = cached.get(key);
+    if (raw) { cached.delete(key); cached.set(key, raw); }
+    else {
+      raw = yield* seekingBlueprint(def.tilesets[plan.tileset], authored, work.seed, shapeOf, 128,
+        b => supportsBlueprint(def, town, cellarFloorCaps(def, authored, b), shapeOf));
+      // A rejected candidate is remembered by its active search, not allowed
+      // to evict valid layout entries awaited by real reservations.
+      if (raw) { if (cached.size >= 64) cached.delete(cached.keys().next().value!); cached.set(key, raw); }
+    }
+  } else raw = yield* seekingBlueprint(def.tilesets[plan.tileset], authored, work.seed, shapeOf, 64);
   if (!raw) return undefined;
   const b = cellarFloorCaps(def, authored, raw);
   const put = <T extends Cell>(c: T): T => {
