@@ -27,7 +27,7 @@ export interface Lent<M extends Mind> {
   /** Whether that is in their town, or by an outpost of it. */
   inside(m: M): (x: number, z: number) => boolean;
   toStation(m: M): boolean; wander(m: M): boolean; rest(m: M): void;
-  /** Whether it is the second in which they look round. */
+  /** Whether they look round now: every so often, and where they stroll to before they stop there and before they go on. */
   looks(m: M): boolean;
   shuns(m: M, f: Folk, id: bigint): boolean; gaveUp(m: M, id: bigint): void;
   /** What that one is off to take up. */
