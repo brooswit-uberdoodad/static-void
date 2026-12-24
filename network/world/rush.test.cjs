@@ -475,7 +475,7 @@ const paceOf=c=>(r.rush(c)?.pace??0)/PACE
   }
   // Nor in a wallrun on the same key with no way asked for, or for as long after
   // it: hands free, as it takes, and a weapon drawn right after. It is no sprint otherwise.
-  const sword=[...r.db.item.iter()].find(i=>i.def==='sword'&&i.owner), arm=(c,on)=>c===A?r.api.setDrawn(r.tabs.A,{drawn:on}):c.arm(on?'sword':'')
+  const sword=[...r.db.item.iter()].find(i=>i.def==='sword'&&i.owner), arm=(c,on)=>c===A?r.api.setKit(r.tabs.A,{kit:on?0:1}):c.arm(on?'sword':'')
   assert.ok(sword)
   const beside={x:-19+.5-RADIUS,z:-28,y:6,vy:-1}, used=c=>r.db.wallrun.key.find(c.key)?.used??0, until=c=>r.db.sprint.key.find(c.key)?.until
   for (const c of [A,E]) for (const bits of [SPRINT,SPRINT|DUCK]) {

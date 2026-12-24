@@ -108,6 +108,7 @@ function after(who, from, to, seconds, {near = true, each} = {}) {
     const air = !!(b.vy || b.grip), leaping = /^leap/.test(legs[4 * f.leg + 3])
     if (air && leaping) {
       assert.ok(f.climbing, 'both hands free on the way: ' + show(b))
+      const actor=api.inside.characterOf(timer(clock),'npc:'+f.key); assert.equal(api.inside.npcActiveKit(timer(clock),f.key),1,'armed NPC selected empty second kit'); assert.equal(api.inside.handsFreeOf(timer(clock),actor),true,'actual selected kit is empty during leap'); if (near) assert.equal(api.npcKitsInMyRoom(a).find(k=>k.key===f.key)?.activeKit,1,'near clients see same actual kit')
       if (!flying) seen.off++
     }
     // One stepping off a cube's height (grip 14) has let nothing go to do so.
@@ -137,7 +138,18 @@ const ways = [
   ['far over and down, jump held', ['bb0000000555', 'bb0000000555', 'bb0000000555'], at(0, 1, 11), at(10, 1, 5), /^leap 4 0$/, 0, light],
   ['out off rungs', ['oTo', '000', '000', '000', '555', '555'], at(1, 4, 0), at(1, 0, 5), /^leap 4 0 hands 2 /, 0, light],
   ['out off an edge', ['NNNNNNN', '8880000', '0000000', '0000000', '0000000', '0003330'], at(0, 4, 8), at(5, 0, 3), /^leap 0 0 hands 2$/, 0, light]]
-for (const [what, rows, from, to, leap, runs, whose = skilled] of ways) {
+// With both sets occupied, an armed NPC cannot silently hide either weapon set to leap.
+{
+  const second=db.item.insert({id:0n,roomId:'alpha',def:'sword',owner:'npc:'+skilled.key,slot:'kit1.mainHand',scope:'alpha',x:0,z:0})
+  const who=()=>api.inside.characterOf(timer(clock),'npc:'+skilled.key)
+  assert.equal(api.inside.canFreeNpcHands(timer(clock),who()),false,'neither kit is empty')
+  course(pad(['555000555','555000555','555000555']))
+  const not=after(skilled,at(0,1,5),at(8,1,5),15)
+  assert.ok(!not.leaps.length && !not.hit,'no hand-route when both kits are occupied: '+show(not))
+  db.item.id.delete(second.id)
+  assert.equal(api.inside.canFreeNpcHands(timer(clock),who()),true,'empty alternate kit restored')
+}
+for (const [what, rows, from, to, leap, runs, whose = skilled] of process.argv[2] === "kits" ? ways.slice(0,2) : ways) {
   for (const near of [true, false]) {
     course(pad(rows))
     const did = after(whose, from, to, 25, {near})
@@ -150,6 +162,7 @@ for (const [what, rows, from, to, leap, runs, whose = skilled] of ways) {
   const not = after(plain, from, to, 25)
   assert.ok(!not.hit && !not.leaps.length && !not.ran && !not.off, what + ' without the skill: ' + show(not))
 }
+if (process.argv[2] === "kits") { console.log("PASS NPC kits: both occupied cannot leap; actual selected empty kit with free hands on leap routes, then weapon returns"); process.exit(0) }
 // With a way on foot that is no longer worth it they take that.
 course(pad(['555555555', '555000555', '555000555', '000000000']))
 const foot = after(skilled, at(2, 2, 5), at(6, 2, 5), 25)

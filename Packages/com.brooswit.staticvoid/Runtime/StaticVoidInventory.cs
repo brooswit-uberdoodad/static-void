@@ -31,7 +31,7 @@ namespace StaticVoid
             public float length = .7f, width = .08f;
         }
 
-        /// A default key for an action: inventory, pickUp, drawHolster,
+        /// A default key for an action: inventory, pickUp, swapKit,
         /// swapKit, grip, drop or quick1 to quick4. Players can rebind each on
         /// the screen.
         [Serializable]
@@ -143,7 +143,7 @@ namespace StaticVoid
     /// Items on the client: ground items drawn where they lie (from the item's
     /// own voxel art in the game's character set, else a coloured block), "pick up" when
     /// one is in reach, the equipment screen (armour slots, two weapon kits,
-    /// the backpack), keys to draw or holster the active kit and swap kits,
+    /// the backpack), keys to switch between active weapon kits,
     /// and a placeholder in hand for whatever each player has drawn (in first
     /// person for this player, on the capsule for others), left out where a
     /// game's characters draw held items themselves. Everything shown
@@ -151,7 +151,7 @@ namespace StaticVoid
     /// server may refuse, so the screen never moves an item itself.
     ///
     /// Raises playtest events from what the server confirmed (no identities):
-    /// items.pickedUp, items.equipped, items.drawn, items.dropped,
+    /// items.pickedUp, items.equipped, items.drawn, items.swapped, items.dropped,
     /// items.takenByOther (an item this player dropped was picked up or worn by
     /// another player), items.gained (more units of a resource are on them than before). There is no items.used yet: the server confirms no swing
     /// today (a changed action sequence also covers selections and refused
@@ -160,11 +160,11 @@ namespace StaticVoid
     {
         public const float ReachCells = 1.5f;
         public const int QuickKeys = 4;
-        public static readonly string[] Actions = { "inventory", "pickUp", "drawHolster", "swapKit", "grip", "drop",
+        public static readonly string[] Actions = { "inventory", "pickUp", "swapKit", "grip", "drop",
             "quick1", "quick2", "quick3", "quick4" };
         static readonly Dictionary<string, KeyCode> Defaults = new Dictionary<string, KeyCode>
         {
-            { "inventory", KeyCode.I }, { "pickUp", KeyCode.E }, { "drawHolster", KeyCode.F },
+            { "inventory", KeyCode.I }, { "pickUp", KeyCode.E },
             { "swapKit", KeyCode.Q }, { "grip", KeyCode.V }, { "drop", KeyCode.X },
             { "quick1", KeyCode.Alpha1 }, { "quick2", KeyCode.Alpha2 }, { "quick3", KeyCode.Alpha3 }, { "quick4", KeyCode.Alpha4 },
         };
@@ -217,6 +217,7 @@ namespace StaticVoid
         readonly Dictionary<string, StaticVoidItemState> last = new Dictionary<string, StaticVoidItemState>();
         readonly HashSet<string> droppedByMe = new HashSet<string>();
         bool wasDrawn;
+        uint? lastKit;
 
         public bool IsOpen => open;
 
@@ -389,7 +390,7 @@ namespace StaticVoid
 
         void Apply(StaticVoidItemsFrame next)
         {
-            if (next == null || next.items == null) { frame = null; last.Clear(); ClearGround(); return; }
+            if (next == null || next.items == null) { frame = null; last.Clear(); lastKit = null; wasDrawn = false; ClearGround(); return; }
             frame = next;
             Notice(next);
             var present = new HashSet<string>();
@@ -478,7 +479,11 @@ namespace StaticVoid
             last.Clear();
             foreach (var pair in now) last[pair.Key] = pair.Value;
             var main = default(StaticVoidItemState);
-            var drawn = TryStance(out var stance) && stance.drawn && TryMine(KitSlot(stance.activeKit, true), out main);
+            var haveKit = TryStance(out var stance);
+            var drawn = haveKit && stance.drawn && TryMine(KitSlot(stance.activeKit, true), out main);
+            if (haveKit && lastKit.HasValue && lastKit.Value != stance.activeKit)
+                PlaytestEvents.Raise("items.swapped", ("kit", stance.activeKit), ("item", main.def ?? string.Empty));
+            if (haveKit) lastKit = stance.activeKit;
             if (drawn && !wasDrawn)
                 PlaytestEvents.Raise("items.drawn", ("item", main.def), ("kit", stance.activeKit), ("twoHanded", stance.twoHanded));
             wasDrawn = drawn;
@@ -505,8 +510,7 @@ namespace StaticVoid
             if (Input.GetKeyDown(KeyFor("inventory"))) { if (open) Close(); else Open(); return; }
             var haveStance = TryStance(out var stance);
             if (Input.GetKeyDown(KeyFor("pickUp")) && TryNearest(out var nearest)) session.PickUp(nearest.id);
-            if (Input.GetKeyDown(KeyFor("drawHolster"))) session.SetDrawn(!(haveStance && stance.drawn));
-            // Swapping never draws: a holstered kit stays holstered.
+            // Select the other active set. Only an empty set frees the hands.
             if (Input.GetKeyDown(KeyFor("swapKit"))) session.SetKit(haveStance && stance.activeKit == 1 ? 0 : 1);
             if (Input.GetKeyDown(KeyFor("grip"))) session.SetGrip(!(haveStance && stance.twoHanded));
             if (Input.GetKeyDown(KeyFor("drop")) && TryMine(KitSlot(haveStance ? stance.activeKit : 0, true), out var weapon))
@@ -550,7 +554,7 @@ namespace StaticVoid
                 foreach (var main in new[] { true, false })
                 {
                     if (!TryHeld(stance.identity, KitSlot(stance.activeKit, main), out var item)) continue;
-                    // Holstered weapons stay equipped: others see them on the back;
+                    // Temporarily disarmed weapons stay equipped: others see them on the back;
                     // in first person they are out of view.
                     if (!stance.drawn && (local || !main)) continue;
                     var key = stance.identity + "|" + (main ? "main" : "off");
@@ -830,9 +834,9 @@ namespace StaticVoid
             var eyes = Camera.main != null ? Camera.main.transform : player != null ? player.transform : null;
             if (gather != KeyCode.None && eyes != null && TryNode(eyes.forward, out var node)) lines.Add(gather + ": gather " + catalog.Name(node.item));
             if (TryNearest(out var nearest)) lines.Add(KeyFor("pickUp") + ": pick up " + catalog.Name(nearest));
-            if (TryStance(out var stance) && (TryMine(KitSlot(stance.activeKit, true), out _) || TryMine(KitSlot(stance.activeKit, false), out _)))
-                lines.Add("Kit " + (stance.activeKit + 1) + (stance.drawn ? " drawn" : " holstered") +
-                    "   " + KeyFor("drawHolster") + ": " + (stance.drawn ? "holster" : "draw") + "   " + KeyFor("swapKit") + ": swap kit");
+            if (TryStance(out var stance))
+                lines.Add("Kit " + (stance.activeKit + 1) + (TryMine(KitSlot(stance.activeKit, true), out _) || TryMine(KitSlot(stance.activeKit, false), out _) ? " active" : " empty") +
+                    "   " + KeyFor("swapKit") + ": swap kit");
             if (frame != null) lines.Add(KeyFor("inventory") + ": equipment");
             if (lines.Count == 0) return;
             var text = string.Join("\n", lines);
@@ -863,7 +867,7 @@ namespace StaticVoid
             {
                 var active = haveStance ? stance.activeKit == kit : kit == 0;
                 GUILayout.BeginHorizontal();
-                GUILayout.Label("Kit " + (kit + 1) + (active ? (haveStance && stance.drawn ? "  (active, drawn)" : "  (active, holstered)") : ""));
+                GUILayout.Label("Kit " + (kit + 1) + (active ? "  (active)" : ""));
                 if (!active && GUILayout.Button("Make active", GUILayout.Width(100))) session.SetKit((int)kit);
                 GUILayout.EndHorizontal();
                 var row = GUILayoutUtility.GetRect(2 * (Cell + Gap) + 140, Cell + 16);
@@ -874,10 +878,8 @@ namespace StaticVoid
                 if (active)
                 {
                     var x = row.x + 2 * (Cell + Gap);
-                    if (GUI.Button(new Rect(x, row.y + 15, 130, 26), haveStance && stance.drawn ? "Holster" : "Draw"))
-                        session.SetDrawn(!(haveStance && stance.drawn));
                     var twoHanded = haveStance && ((stance.gripMask >> (int)kit) & 1) == 1;
-                    if (GUI.Button(new Rect(x, row.y + 15 + 30, 130, 26), twoHanded ? "Grip: two hands" : "Grip: one hand"))
+                    if (GUI.Button(new Rect(x, row.y + 15, 130, 26), twoHanded ? "Grip: two hands" : "Grip: one hand"))
                         session.SetGrip(!twoHanded);
                 }
             }
@@ -963,7 +965,6 @@ namespace StaticVoid
             {
                 case "inventory": return "Equipment screen";
                 case "pickUp": return "Pick up";
-                case "drawHolster": return "Draw / holster";
                 case "swapKit": return "Swap kit";
                 case "grip": return "Change grip";
                 case "drop": return "Drop weapon";

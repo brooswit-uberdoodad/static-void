@@ -111,7 +111,7 @@ const plain=room('plain'), able=room('able',1), shoving=room('shoving',undefined
 { const {hands}=plain.lib('items'), {skillsOf,UNSKILLED}=plain.lib('skills')
   const defs={sword:{hand:'one',dual:true,equipment:'sword'},axe:{hand:'versatile',equipment:'axe',twoHandedEquipment:'axe2'},bow:{hand:'two',equipment:'bow'},shield:{hand:'off',block:true}}
   const free=(main,off,{drawn=true,gripMask=0}={})=>hands(defs,[[main,'mainHand'],[off,'offHand']].filter(([def])=>def).map(([def,hand])=>({id:0n,def,slot:'kit0.'+hand})),{activeKit:0,drawn,gripMask}).offhandFree
-  assert.deepEqual([free(),free('sword'),free('axe'),free('bow','',{drawn:false}),free('sword','shield',{drawn:false})],[true,true,true,true,true])
+  assert.deepEqual([free(),free('sword'),free('axe'),free('bow','',{drawn:false}),free('sword','shield',{drawn:false})],[true,true,true,false,false])
   assert.deepEqual([free('sword','shield'),free('','shield'),free('sword','sword'),free('bow'),free('axe','',{gripMask:1})],[false,false,false,false,false])
   assert.equal(UNSKILLED.kick,0); assert.equal(skillsOf('x',{kick:3}).kick,3)
   for (const bad of [-1,.5,17,NaN]) assert.throws(()=>skillsOf('x',{kick:bad}),/kick/) }
