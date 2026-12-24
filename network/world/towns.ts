@@ -166,6 +166,8 @@ export interface TownsDef {
   tilesets: Record<string, MasonSet>;
   structures: Record<string, StructurePlan>;
   blocks: Record<string, BlockDef>;    // by object id
+  /** Damage divisor for structure above a block (support.ts). Lower is stronger. Off unless given. */
+  overburden?: number;
   size: number;          // tiles along each side of a town
   distance: {min: number, max: number}; // from the origin to a town's middle, in cells
   /** One of the first two that would lie under water too deep to stand in goes to dry land instead. Without
@@ -352,6 +354,8 @@ export function checkTowns(def: TownsDef, known: (id: number) => boolean, shapeO
     if (what !== 'road' && what !== 'plot') fail('land has no ' + what + ', only road and plot');
     price(p, 'land ' + what);
   }
+  if (def.overburden !== undefined && (!weighty(def) || !whole(def.overburden, 1, 64)))
+    fail('overburden needs structural strengths and a damage divisor of 1..64');
   for (const [id, b] of Object.entries(def.blocks ?? {})) {
     if (!shapeOf(Number(id))) fail('blocks names ' + id + ', which is no cube');
     price(b, 'block ' + id);

@@ -58,7 +58,7 @@ import {forItem, idle, lacksOf, nextWare, stuffShort, takes, withParts, type Lac
 import type {Out} from './trade';
 import {furnished} from './mason';
 import {outlooks, packBlocks, refit, unpackBlocks, workReach, Fabric, SECTION} from './masonry';
-import {Support, type Piece} from './support';
+import {Support, resisted, type Piece} from './support';
 import {CLEAR, type Other} from './bodies';
 import {WARY, clearOf, dread, heeds, legLeft, nearest, offFrom, onLadder, refuge, skirt, through} from './manners';
 import {hung, there as holdAt} from './handholds';
@@ -359,7 +359,13 @@ const later = (ctx: Context, stamp: bigint) => {
 /** Change some blocks of a work, and the rows that say so, each once. */
 function setBlocks(ctx: Context, work: Work, f: Fabric, list: Iterable<number>, hits: number) {
   const sections = new Set<number>();
-  for (const i of list) { f.set(i, hits); sections.add(Math.floor(i / SECTION)); }
+  for (const i of list) {
+    if (!hits || hits >= f.full[i]) {
+      const key = work.key + '/' + i;
+      if (ctx.db.townScuff.key.find(key)) ctx.db.townScuff.key.delete(key);
+    }
+    f.set(i, hits); sections.add(Math.floor(i / SECTION));
+  }
   for (const section of sections) {
     const key = work.key + '/' + section, row = ctx.db.townBlocks.key.find(key);
     const value = {key, roomId: work.roomId, work: work.key, section, state: f.text(section)};
@@ -768,16 +774,30 @@ export function townsfolk(h: Hooks) {
    * gone, and with them, only then, what they held up. */
   function hurt(ctx: Context, by: Side, hit: Iterable<[string, Iterable<number>]>, blows = 1) {
     const broken = new Map<string, {work: string, block: number}[]>(), lost = new Map<string, Lost[]>();
+    const result = new Map<string, {took: number, broke: boolean}>();
     for (const [key, blocks] of hit) for (const i of blocks) {
       const work = ctx.db.townWork.key.find(key), f = work && fabricOf(ctx, key), was = f?.state[i];
-      if (!work || !f || !was) continue;
-      if (was > blows) {
-        setBlock(ctx, work, f, i, was - blows);
-        lost.set(work.town, [...lost.get(work.town) ?? [], {work: key, block: i, was, now: was - blows}]);
-      } else broken.set(work.town, [...broken.get(work.town) ?? [], {work: key, block: i}]);
+      if (!work || !f || !was || !blows) continue;
+      const scuff = key + '/' + i, before = ctx.db.townScuff.key.find(scuff), divisor = towns?.overburden ?? 0;
+      const frame = divisor ? frameOf(ctx, work.town) : undefined, piece = frame?.piece(work.index, i);
+      const score = piece ? frame!.support.above(piece) : 0;
+      const hit = resisted(blows, was, score, divisor, divisor ? before?.units ?? 0 : 0);
+      result.set(scuff, {took: hit.took, broke: hit.broke});
+      // A hit need not remove a whole point of health. Its remaining fraction
+      // stays with this block even across restart or a different attacker.
+      if (hit.carry) {
+        const row = {key: scuff, roomId: work.roomId, work: key, units: hit.carry};
+        if (!before) ctx.db.townScuff.insert(row); else if (before.units !== hit.carry) ctx.db.townScuff.key.update(row);
+      } else if (before) ctx.db.townScuff.key.delete(scuff);
+      if (hit.broke) broken.set(work.town, [...broken.get(work.town) ?? [], {work: key, block: i}]);
+      else if (hit.harm) {
+        setBlock(ctx, work, f, i, was - hit.harm);
+        lost.set(work.town, [...lost.get(work.town) ?? [], {work: key, block: i, was, now: was - hit.harm}]);
+      }
     }
     for (const [town, all] of lost) harmed(ctx, town, by.key, all);
     for (const [town, blocks] of broken) fall(ctx, town, blocks, by.key);
+    return result;
   }
   /** collapse, and whoever it is for answers for it: this and hurt are where a town's blocks are harmed.
    * Down with it goes whoever stood on any of it. */
@@ -837,8 +857,8 @@ export function townsfolk(h: Hooks) {
   function smash(ctx: Context, by: Side, {work, block}: {work: string, block: number}, blows: number): {took: number, broke: boolean, town?: string} | undefined {
     const row = ctx.db.townWork.key.find(work), town = row && ctx.db.town.key.find(row.town), was = fabricOf(ctx, work)?.state[block];
     if (!was || (by.sparing && !(town && atWar(towns, by.faction, town.name)))) return undefined;
-    hurt(ctx, by, [[work, [block]]], blows);
-    return {took: Math.min(was, blows), broke: was <= blows, town: town?.name};
+    const done = hurt(ctx, by, [[work, [block]]], blows).get(work + '/' + block);
+    return done && {...done, town: town?.name};
   }
 
   /** Where a shot that breaks walls came down: every block that near takes its
@@ -1241,7 +1261,7 @@ export function townsfolk(h: Hooks) {
   function clear(ctx: Context, roomId: string, town?: string) {
     if (!towns) return;
     for (const f of [...ctx.db.folk.iter()]) if (f.roomId === roomId && (!town || f.town === town)) h.dropNpc(ctx, f.key);
-    for (const table of ['town', 'townWork', 'townPlan', 'townSite', 'townBlocks', 'training', 'felling', 'townStock', 'growth', 'townFall', 'townDent', 'outpost', 'lot', 'posted', 'station', 'townNeed', 'townSpare', 'craft', 'facility', 'career'] as const) {
+    for (const table of ['town', 'townWork', 'townPlan', 'townSite', 'townBlocks', 'townScuff', 'training', 'felling', 'townStock', 'growth', 'townFall', 'townDent', 'outpost', 'lot', 'posted', 'station', 'townNeed', 'townSpare', 'craft', 'facility', 'career'] as const) {
       if (town && table === 'felling') continue; // no town's own
       const rows = ctx.db[table] as unknown as {iter(): Iterable<{key: string, roomId: string}>, key: {delete(key: string): boolean}};
       for (const row of [...rows.iter()])
@@ -1295,6 +1315,9 @@ export function townsfolk(h: Hooks) {
       .concat(old.blocks.map((block, i) => ({block, full: old.full[i], now: old.state[i]})));
     const next = new Fabric(all.map(a => a.block), Uint8Array.from(all, a => a.full), spanOf);
     all.forEach((a, i) => next.set(i, a.now));
+    // A migrated old plan prepends new floors, changing every block index.
+    // A fractional scratch belongs to the old indices, not to the new ones.
+    for (const r of [...ctx.db.townScuff.iter()]) if (r.work === work.key) ctx.db.townScuff.key.delete(r.key);
     ctx.db.townPlan.key.update({...plan, blocks: packBlocks(next.blocks), full: all.map(a => a.full.toString(36)).join('')});
     ctx.db.townSite.key.update({...site, sections: next.sections});
     for (let section = 0; section < next.sections; section++) {
