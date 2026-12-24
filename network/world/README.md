@@ -783,6 +783,12 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   `my_backpack` (only my backpack) and `stance_in_my_room` (each player's
   active kit, drawn state, grip, `twoHanded`, `handsFree` and `blocking`), so
   first- and third-person views agree.
+* An item with `resource` (one a town's ledger counts, see `ledger.ts`) and `stack` (how many units go in one
+  place, 1 to 1,000,000) is some of that resource. How many units each is of is its row in the `stack` table,
+  under the item's own id; an item without a row is one piece. A stack is held in no hand and worn nowhere.
+  Whoever picks one up fills the stacks they have first, and what there is no place for stays on the ground.
+  `stacks.ts` works each change out whole, so no units are made or lost; views `stacks_in_my_room` and
+  `my_stacks` show the numbers to whoever sees the item.
 * Unity: `StaticVoidCharacterDriver` draws an NPC that has items from those rows,
   as it does a player, and bare once it has dropped them; an NPC that never had
   any keeps the items its character kind names.
@@ -849,11 +855,16 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   ground floor inside a tower, hidden until its terrain is loaded) and as the
   picture in its equipment-screen slots; items without art keep the coloured
   block and swatch from the items JSON. It raises playtest events `items.pickedUp`,
-  `items.equipped`, `items.drawn`, `items.dropped` and
+  `items.equipped`, `items.drawn`, `items.dropped`, `items.gained` (more units of
+  a resource are carried than before) and
   `items.takenByOther` from server frames only, and no `items.used` until the
   server confirms a swing. `NODE_PATH="$STATIC_VOID_SDK_ROOT"
   node network/test-items-bridge.mjs OVERLAY` drives the emitted adapter through
-  pick up, wield, draw, swap, drop and the other player's pick up.
+  pick up, wield, draw, swap, drop, the other player's pick up and units on the ground and carried.
+  Stacks show how many units they are of, and what has just been gained shows for a moment. For the hint
+  to gather, a game's items JSON names `nodes` (`{"objects": [20, 21], "item": "wood", "reach": 1.6}`,
+  tile ids of the world's catalog; reach is 2.6 for a gold mine), and the game sets `gather` to its key and calls
+  `StaticVoidRoomSession.SendGather(sequence, facing)`.
 
 ## Ownership and protocol
 
@@ -2507,6 +2518,25 @@ Workers fetch whatever the town is shortest of for what it is building, training
 of deposit go at the end of the list, so those before them stay where they are. A pack in use can turn any
 of this on: what a town has begun is never charged for ground, and somebody standing where a
 deposit appears walks out of it. What is left in a deposit is kept in `growth`, and a batch in `training`.
+
+#### Gathering by hand
+
+Whoever is nobody's worker, a player or an NPC, gathers from the same trees, mines and deposits by the same
+`work` as a town's workers (`townsfolk.ts`, `gathers`): the same reach, the same time to a stroke, one `bite` at
+a time, a tree felled and kept as a stump, a deposit left empty or growing back. What is there is counted once,
+so two at one deposit, whoever they are, take no more than it had. What comes off goes into their backpack as
+stacks (Items above) and into no town's stores. Only what fits comes off: with no room, nothing does.
+A resource that no item stands for can't be gathered by hand.
+
+`gatherIntent({sequence, ax, az})` is one stroke at whatever is in reach that lies most the way they face, on
+the action sequence; it takes both feet on the ground, no steed and no reaction under way. `gather.test.cjs`
+has a player and a worker at one deposit to its last unit, a full backpack, a felled tree, growing back,
+and a server that starts again half way.
+
+`market.ts` is the price rule for trade with a town, pure and not in use yet: what a unit is worth goes from
+twice its `worth` when the town has none, through once at what it needs, to half from twice that on; the town pays
+three quarters and asks five, over the very units that change hands, so a sale comes to the same however it is
+split and buying back never pays.
 
 `towns-gather.test.cjs` starts both towns on both coast worlds with one resident and none of any of it, and
 sees them dig, smelt, and only then train guards and soldiers and learn what takes gems, with
