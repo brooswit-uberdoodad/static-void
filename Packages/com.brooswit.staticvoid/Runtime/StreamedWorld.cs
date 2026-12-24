@@ -66,7 +66,7 @@ namespace StaticVoid
     }
     [Serializable] public sealed class ChunkData
     {
-        public int format, cx, cz;
+        public int format, cx, cz, natural;
         public long seed;
         public string roomId;
         public float[] heights;
@@ -96,7 +96,7 @@ namespace StaticVoid
     // Receive only complete SDK frames; the server chooses all vertices,
     // placements, rotations and building tiles. The seed only names the world:
     // this client never generates anything from it.
-    public sealed partial class StreamedWorld : MonoBehaviour
+    public sealed partial class StreamedWorld : MonoBehaviour, IWalkTerrain
     {
         [Serializable] sealed class Frame
         {
@@ -194,7 +194,7 @@ namespace StaticVoid
                 if (chunk == null || chunk.format != 2 || chunk.roomId != frame.roomId ||
                     chunk.catalog != catalogHash || chunk.heights?.Length != stride*stride ||
                     chunk.tiles == null || chunk.tiles.Length > Size*Size ||
-                    chunk.seed < 0 || chunk.seed > uint.MaxValue || chunk.seed != frame.chunks[0].seed || chunk.steep != frame.chunks[0].steep ||
+                    chunk.seed < 0 || chunk.seed > uint.MaxValue || chunk.seed != frame.chunks[0].seed || chunk.steep != frame.chunks[0].steep || chunk.natural != frame.chunks[0].natural ||
                     chunk.cx < cx-1 || chunk.cx > cx+1 || chunk.cz < cz-1 || chunk.cz > cz+1)
                     return false;
                 var key = new Vector2Int(chunk.cx,chunk.cz);
@@ -261,6 +261,7 @@ namespace StaticVoid
             if (seed != Seed) foreach (var key in new List<Vector2Int>(cache.Keys)) Retire(key);
             Seed = seed;
             steepest = frame.chunks[0].steep;
+            naturalTerrain = frame.chunks[0].natural == 1;
             foreach (var key in new List<Vector2Int>(cache.Keys))
                 if (!window.ContainsKey(key)) Retire(key);
             foreach (var chunk in frame.chunks)
@@ -365,6 +366,7 @@ namespace StaticVoid
 
         // How steep the ground may be in the world shown; 0 for as it likes.
         double steepest;
+        bool naturalTerrain;
 
         /// Whether this world has ground too steep to stand on.
         public bool HasSlopes => steepest > 0;
@@ -414,6 +416,29 @@ namespace StaticVoid
                 height = h00 + fx*(h10-h00) + fz*(h11-h10);
             }
             return true;
+        }
+
+        // Same triangle interpolation as TryGround, using doubles over the
+        // streamed float vertices so server and predictor quantize alike.
+        double? IWalkTerrain.GroundAt(double x,double z)
+        {
+            if (!naturalTerrain) return null;
+            int x0=(int)Math.Floor(x), z0=(int)Math.Floor(z);
+            double fx=x-x0, fz=z-z0;
+            if (!TryHeight(x0,z0,out var h00) || !TryHeight(x0+1,z0+1,out var h11)) return null;
+            double a=h00, c=h11;
+            if(fz>=fx)
+            {
+                if(!TryHeight(x0,z0+1,out var h01)) return null;
+                double b=h01;
+                return a+fz*(b-a)+fx*(c-b);
+            }
+            else
+            {
+                if(!TryHeight(x0+1,z0,out var h10)) return null;
+                double b=h10;
+                return a+fx*(b-a)+fz*(c-b);
+            }
         }
 
         /// The column of a world cell inside a tower or a town, of a stump, or of a town's outpost, for floor-aware walking
@@ -832,6 +857,7 @@ namespace StaticVoid
             foreach (var key in new List<Vector2Int>(cache.Keys)) Retire(key);
             room = null;
             Seed = -1;
+            naturalTerrain = false;
             ShowTowns();
         }
 
