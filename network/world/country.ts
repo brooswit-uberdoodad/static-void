@@ -613,7 +613,11 @@ export function* seekingWall(roomId: string, seed: number, here: TownHere): Seek
   const cell = (d: number, along: number, in_: number): Cell => d === 0 ? {x: x0 + along, z: z0 + n - 1 - in_} : d === 1 ? {x: x0 + n - 1 - in_, z: z0 + thick + along} :
     d === 2 ? {x: x0 + thick + along, z: z0 + in_} : {x: x0 + in_, z: z0 + along};
   while (used.size < gates) {
-    const near = (x: number, z: number) => { const o = outs(x, z); return !o.length || o.length === 1 && !used.has(o[0]) && beyond(square, {minX: x, maxX: x, minZ: z, maxZ: z}, o[0]) < room + wide; };
+    // The middle of a road, of which no cell may lie in the line of a side that has its road, nor of two at once: past a corner.
+    const near = (x: number, z: number) => {
+      const road = {minX: x - (wide >> 1), maxX: x + (wide - 1 >> 1), minZ: z - (wide >> 1), maxZ: z + (wide - 1 >> 1)}, on = [0, 1, 2, 3].filter(d => beyond(square, road, d) >= -thick);
+      return !on.length || on.length === 1 && !used.has(on[0]) && beyond(square, road, on[0]) < room + wide * 2;
+    };
     const found = yield* atMost(seekStreet<number>(one, ground, mix(seed, x0, z0, 0x7761 + used.size) >>> 0, root.starts, roads, land, near, (at, _d, _y, over) => {
       const [side, more] = outs(at.x, at.z);
       if (side === undefined || more !== undefined || used.has(side) || beyond(square, {minX: at.x, maxX: at.x, minZ: at.z, maxZ: at.z}, side) < wide + rules.path.size) return undefined;

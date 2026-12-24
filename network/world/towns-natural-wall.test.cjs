@@ -17,18 +17,20 @@ const given = {gather: true, coast: true, outposts: true, grows: true, grades: t
 }}
 const stage = homes({...given, walls: true}), {towns, open, out, NATURAL, COAST} = stage
 const load = name => require(out + '/check/' + name + '.js')
-const c = load('country'), {gradeAt, landChunk, shapeOf, size, townsOf} = load('survey'), {findPath, flood} = load('nav'), streets = load('streets')
+const c = load('country'), {gradeAt, landChunk, shapeOf, size, townsOf} = load('survey'), {findPath} = load('nav'), streets = load('streets')
 const key = o => o.x + ',' + o.z, isRing = o => o.name === c.RING
 /** The square a natural town was laid out in, and how far in from its edge a cell is: under 0 is outside. */
 const inFrom = ({x, z, size: n}, p) => Math.min(p.x - x, p.z - z, x + n - 1 - p.x, z + n - 1 - p.z)
 
 function land() {
+  if (!process.env.QUICK) {
   const bad = (more, why) => assert.throws(() => require(homes({...given, walls: true, ...more}).out + '/check/survey.js'), why), change = f => ({change: p => { given.change(p); f(p.towns.ring.land, p.towns) }})
   bad(change(l => { l.runs = [] }), /the ring's land/); bad(change(l => { l.runs = ['nothing'] }), /the ring's land/); bad(change(l => { l.gates = 0 }), /the ring's land/); bad(change(l => { l.gates = 5 }), /the ring's land/); bad(change(l => { l.deep = 0 }), /the ring's land/)
   // A world of another seed is what it was.
   const plain = {...given, natural: false}, a = require(homes(plain).out + '/check/survey.js'), b = require(homes({...plain, change: p => { given.change(p); p.towns.ring.land = undefined }}).out + '/check/survey.js')
   for (const seed of [7, COAST[0]]) assert.deepEqual(a.townsOf(seed).map(t => t.plan.works), b.townsOf(seed).map(t => t.plan.works))
-  const {solid, ground, slowly, drawn} = require('./fixtures/roots.cjs')(stage)
+  }
+  const {solid, stands, lows, ground, slowly} = require('./fixtures/roots.cjs')(stage)
   for (const seed of NATURAL) for (const raw of townsOf(seed)) {
     const hall = c.hallFor('alpha', seed, raw), h = ground(seed), bare = c.withOutposts(c.settle('alpha', seed, raw, [hall]), [hall], () => undefined, h), square = bare.natural, rows = c.wallFor('alpha', seed, bare)
     assert.deepEqual(slowly(c.seekingWall('alpha', seed, bare)), rows, 'the same a little at a time')
@@ -39,27 +41,24 @@ function land() {
     // Each road goes out over a side of its own, and there is a gate where it does.
     const {gates} = here.plan, at = p => ({x: p.x + here.site.x, z: p.z + here.site.z})
     assert.equal(gates.length, towns.ring.land.gates, 'as many ways out as it is to have'); assert.equal(new Set(gates.map(g => g.side)).size, gates.length)
-    for (const g of gates) { assert.ok(inFrom(square, at(g.out)) < 0); assert.ok(inFrom(square, at(g.in)) > 0) }
+    for (const g of gates) { assert.ok(inFrom(square, at(g.out)) < 0); assert.ok(inFrom(square, at(g.in)) > 0, JSON.stringify([seed, here.name, here.site, square, gates])) }
     const paved = new Map(lanes.flatMap(o => streets.rowsOf(c.pieceOf(o)).flat()).map(q => [key(q), q])), line = new Set(), deep = ring[0].maxX - ring[0].minX < ring[0].maxZ - ring[0].minZ ? ring[0].maxX - ring[0].minX + 1 : ring[0].maxZ - ring[0].minZ + 1
     for (const o of ring) for (let x = o.minX; x <= o.maxX; x++) for (let z = o.minZ; z <= o.maxZ; z++) {
       const k = x + ',' + z, d = inFrom(square, {x, z}); assert.ok(d >= 0 && d < deep, 'on the edge of the square'); assert.ok(!line.has(k), 'in no other piece'); assert.ok(!paved.has(k), 'on no road'); line.add(k)
     }
     // What goes up: the hall, those roads and every piece, each block with a price and a way down to the ground.
     const works = [hall, ...rows].map(row => { const made = c.raiseLot('alpha', seed, here, row); assert.ok(made?.cubes.length, 'it can be built: ' + JSON.stringify(row)); return {row, ...made} })
-    const spans = solid(seed, here, works, here.raised)
+    const blocks = new Map(works.map(w => [c.hallAt(w.row.n), lows(w.cubes)])), up = c.withOutposts(c.settle('alpha', seed, raw, [hall, ...rows]), [hall, ...rows], n => blocks.get(n), h), spans = solid(seed, up, works, up.raised)
     const chunk = (x, z) => landChunk('alpha', seed, Math.floor(x / size), Math.floor(z / size))
-    const on = {solid: (x, z) => chunk(x, z).solid.has(x + ',' + z), slopes: (x, z) => gradeAt(chunk(x, z).surface, x, z), columns: (x, z) => { const s = spans.get(x + ',' + z); return s && {base: here.raised(x, z), spans: s} }, drops: () => Infinity}
-    const feet = p => { const s = spans.get(key(p)); return s ? Math.max(...s.filter(o => o.lo <= (paved.get(key(p))?.y ?? Infinity) + 1).map(o => o.hi)) - here.raised(p.x, p.z) : 0 }
-    const door = {x: hall.doorX, z: hall.doorZ}, from = {...door, y: feet(door)}, walk = (to, what) => {
-      const way = findPath(on, from, to, {hands: false, budget: 400000}); assert.ok(way?.every(n => n.move === 'walk' || n.move === 'drop' || n.move === 'step'), 'on foot ' + what + ': ' + JSON.stringify([seed, here.name, to])); return way
-    }
-    for (const g of gates) { const o = at(g.out); walk([{...o, y: feet(o)}], 'out by a gate') }
-    const {spots} = works.find(w => isRing(w.row)); assert.ok(spots)
-    const barred = works.filter(w => isRing(w.row) && !findPath(on, from, w.spots.map(s => ({x: s.x, z: s.z, y: s.y - here.raised(s.x, s.z)})), {hands: false, budget: 400000}))
+    const on = {solid: (x, z) => chunk(x, z).solid.has(x + ',' + z), slopes: (x, z) => gradeAt(chunk(x, z).surface, x, z), columns: (x, z) => { const s = spans.get(x + ',' + z); return s && {base: up.raised(x, z), spans: s} }, drops: () => Infinity}
+    const node = p => ({x: p.x, z: p.z, y: stands(up, spans, p)}), from = node({x: hall.doorX, z: hall.doorZ}), roads = new Set([...paved.keys(), key(from)])
+    const walk = (to, inside, what) => { const way = findPath(on, from, to, {inside, hands: false, budget: 400000}); assert.ok(way?.every(n => n.move === 'walk'), 'on foot ' + what + ': ' + JSON.stringify([seed, here.name, from, to, way?.find(n => n.move !== 'walk')])) }
+    for (const g of gates) walk([node(at(g.out))], (x, z) => roads.has(x + ',' + z), 'out along its road')
+    for (const w of works) if (isRing(w.row)) walk(w.spots, (x, z) => inFrom(square, {x, z}) >= 0, 'into ' + w.row.n)
     // How much of the line is wall, and that what is not is a road, or too steep for one.
     let all = 0, open = 0
     for (let x = square.x; x < square.x + square.size; x++) for (let z = square.z; z < square.z + square.size; z++) { const d = inFrom(square, {x, z}); if (d < 0 || d >= deep) continue; all++; if (!line.has(x + ',' + z) && !paved.has(x + ',' + z)) open++ }
-    notes.push(here.name + ' of ' + seed + ': ' + ring.length + ' pieces, ' + gates.length + ' gates, ' + Math.round(open / all * 100) + '% open' + (barred.length ? ', NO WAY INTO ' + barred.length : ''))
+    notes.push(here.name + ' of ' + seed + ': ' + ring.length + ' pieces, ' + gates.length + ' gates, ' + Math.round(open / all * 100) + '% open' )
   }
 }
 const lots = (w, name) => [...w.db.lot.iter()].filter(l => l.town === w.room + '/' + name).sort((a, b) => a.n - b.n)
