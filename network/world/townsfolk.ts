@@ -72,7 +72,7 @@ import {isStreet, rowsOf} from './streets';
 import {ranged, type Post, type Want} from './outposts';
 import {some, type Seeking} from './seeking';
 import {ranked} from './repute';
-import {along, atWar, blockOf, built, landOf, saddled, studied, wallWatch, weighty, type BuiltRide, type CalledUnit, type Raised, type Study, type TownUnit} from './towns';
+import {along, atWar, blockOf, built, hasBeds, landOf, saddled, studied, wallWatch, weighty, type BuiltRide, type CalledUnit, type Raised, type Study, type TownUnit} from './towns';
 import {BODY, INPUT_SCALE, RADIUS, SPRINT, STEP, TICK_MICROS, cellOf, clinging, footing as surface, hanging, headroom, heightOf, letGo, fitsAt, reseat, straight, topOf, type Span, type Walker} from './walk';
 import {MOUNT_REACH} from './ridables';
 import {floorOf, pieces, setFrom, shortOf, spareOf, type Count, type Loadout, type Offer, type Recipe, type Shelf, type Ware} from './goods';
@@ -1596,8 +1596,11 @@ export function townsfolk(h: Hooks) {
     }
     const units = defOf(town).units, worker = units.find(u => u.role === 'worker')!, folk = units.find(u => u.role === 'folk');
     if (!town.born) {
-      for (let i = 0; folk && i < towns.folk!.start; i++) town = arrive(t, town, here, folk, 0);
-      for (let i = 0; i < towns.start.workers; i++) town = arrive(t, town, here, worker, 0);
+      if (folk && bedded) town = settlers(t, town, here, folk, worker);
+      else {
+        for (let i = 0; folk && i < towns.folk!.start; i++) town = arrive(t, town, here, folk, 0);
+        for (let i = 0; i < towns.start.workers; i++) town = arrive(t, town, here, worker, 0);
+      }
       save({nextAt: now + SECOND});
       return;
     }
@@ -2262,6 +2265,20 @@ export function townsfolk(h: Hooks) {
     return beds;
   }
   const bedsFor = (beds: Map<string, number[]>) => [...beds.values()].reduce((n, all) => n + all.length, 0);
+  /** Whether this game has beds to walk up to in any building at all. One without goes on as it always did. */
+  const bedded = !!towns?.folk && Object.values(towns.buildings).some(b => hasBeds(towns!, b));
+  /** Who is there on the first day, where there are beds: no more than have one, and each has eaten what somebody raised eats. Those
+   * who work come first, since nobody else builds a house. Whoever there is no room for is raised later, as anybody is (employ). */
+  function settlers(t: Turn, was: Town, here: TownHere, folk: TownUnit, worker: TownUnit): Town {
+    const {start} = towns!, room = bedsFor(bedsOf(t, was, here, worksIn(t, was)));
+    let town = was;
+    for (const u of [...Array(start.workers).fill(worker), ...Array(towns!.folk!.start).fill(folk)].slice(0, room)) {
+      if (!covers(ownedBy(t.ctx, town).town, folk.cost)) break;
+      const {born} = town, next = arrive(t, town, here, u, 0);
+      if (next.born > born) town = spend(t.ctx, next, folk.cost)!;
+    }
+    return town;
+  }
   /** Everybody has a bed of their own, one each, and keeps it whatever they become and wherever they work. Whose bed is gone gets
    * one that is free, in the building nearest to them, and who has been in the town longest chooses first. While none is free they
    * live on without, and keep theirs in mind for when it is mended. */

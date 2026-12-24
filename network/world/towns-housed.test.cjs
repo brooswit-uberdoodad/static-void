@@ -2,6 +2,10 @@
 //   life     Every tick: nobody shares a bed, every bed named is one its building has, and nobody is begun
 //            while there are as many people as beds. A town fills the few in its hall, stops, and goes on
 //            once a house stands.
+//   fresh    A game that starts a town with twelve: only as many are there as the hall has beds, workers first, and each
+//            has eaten. Those few build a house, and the rest are raised for food. With no beds in its rooms the same
+//            game has all twelve there, as ever.
+//   wild     The same on land left as it is, with outposts.
 //   career   Whoever goes from no job to worker, militia and guard is one person in one bed all along.
 //   trouble  A house comes down: everyone in it lives on, whoever can gets a free bed, the rest wait and
 //            nobody new comes. One bed's floor goes: only that bed. Mended, everybody has a bed again; and
@@ -10,7 +14,7 @@
 //            nothing but beds is new, nothing is paid twice, and those there is no bed for live on. Then a
 //            game with a bed more in each hall: nobody moves, and more have one.
 //   plain    A game whose rooms have no beds goes on as it did, by its `homes`.
-//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-housed.test.cjs [life|career|trouble|saved|plain]
+//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-housed.test.cjs [life|fresh|wild|career|trouble|saved|plain]
 'use strict'
 const assert = require('node:assert/strict')
 const homes = require('./fixtures/homes.cjs'), only = process.argv[2], notes = []
@@ -35,7 +39,7 @@ function watcher(w, towns) {
   /** How many a building has with nothing gone, and those of a town that are in use, if there is a way to them all. */
   const made = k => { const homes = towns.buildings[k.name]?.homes; return homes ? bedsides(w, k.key).length || homes : 0 }
   const beds = n => w.works(n).filter(k => !k.index || k.finished && k.missing * 2 < k.total).reduce((sum, k) => sum + made(k), 0)
-  const born = new Map([...w.db.training.iter()].map(r => [r.key + r.until, true])), was = {}
+  const seen = new Map([...w.db.training.iter()].map(r => [r.key + r.until, true])), was = {}
   const look = () => {
     w.books()
     const taken = new Set()
@@ -46,10 +50,13 @@ function watcher(w, towns) {
     }
     for (const {name: n} of w.sites) {
       const now = w.people(n).length + [...w.db.training.iter()].filter(r => r.town === w.room + '/' + n && w.unit(n, r.unit)?.role === 'folk').length, had = was[n]
-      const begun = [...w.db.training.iter()].filter(r => r.town === w.room + '/' + n && w.unit(n, r.unit)?.role === 'folk' && !born.has(r.key + r.until))
-      for (const r of begun) born.set(r.key + r.until, true)
+      const begun = [...w.db.training.iter()].filter(r => r.town === w.room + '/' + n && w.unit(n, r.unit)?.role === 'folk' && !seen.has(r.key + r.until))
+      for (const r of begun) seen.set(r.key + r.until, true)
+      // The first day too: whoever a town starts with has a bed.
+      const born = w.town(n)?.born ?? 0
+      if (born && had && !had.born) assert.ok(w.people(n).length <= beds(n), n + ' starts with ' + w.people(n).length + ' and ' + beds(n) + ' beds')
       if (begun.length) assert.ok(now <= Math.max(beds(n), had?.beds ?? 0), n + ' begins somebody with ' + now + ' there and ' + beds(n) + ' beds')
-      was[n] = {beds: beds(n)}
+      was[n] = {beds: beds(n), born}
     }
   }
   return {look, made, beds}
@@ -68,6 +75,35 @@ if (!only || only === 'life') {
   for (const n of names) { const hall = bedsides(w, w.works(n, 'hall')[0].key).length; assert.equal(full[n], hall, 'as many as the hall has beds, until a house stands'); assert.ok(beds(n) > hall) }
   w.run(60, all); for (const n of names) assert.equal(w.people(n).length, beds(n), 'and no more than that')
   notes.push(`life: ${names.map(n => full[n] + ' in the hall, ' + beds(n) + ' with houses').join(', ')}`)
+}
+
+const many = p => { p.towns.folk.start = 2; p.towns.start.workers = 10 }
+for (const [part, natural] of [['fresh', false], ['wild', true]]) if (!only || only === part) {
+  const cost = 30
+  const options = {metal: 400, ...natural && {coast: true, natural: true, gather: true, outposts: true, grows: true, grades: true, fences: true, hall: 2}}
+  const change = p => { bedded(2, 3)(p); many(p); for (const n of ['outpost', 'smelter']) if (p.towns.buildings[n]) p.towns.buildings[n].homes = 0 }
+  const {towns, check, open} = homes({...options, change}); check(towns)
+  const hungry = structuredClone(towns); delete hungry.start.food; assert.throws(() => check(hungry), /start needs food for one of its folk/)
+  const w = open('alpha'), {look, beds} = watcher(w, towns), names = w.sites.map(s => s.name), day = {}
+  assert.equal(w.natural, natural)
+  const all = () => { look(); for (const n of names) { const born = w.town(n)?.born
+    if (born && !day[n]) day[n] = {people: w.people(n).length, workers: w.people(n, 'worker').length, beds: beds(n), food: w.stores(n).food}
+    // Everybody who ever came was one of those or has been paid for: books() has every bite.
+    if (born) assert.ok(w.people(n).length <= Math.max(beds(n), day[n].people)) } }
+  w.until('both towns have begun', 60, () => names.every(n => day[n]), all)
+  for (const n of names) {
+    assert.equal(day[n].people, day[n].beds, 'as many as have a bed'); assert.equal(day[n].beds, 4)
+    assert.equal(day[n].workers, day[n].beds, 'who work come first'); assert.equal(day[n].food, towns.start.food - cost * day[n].beds, 'and each has eaten')
+  }
+  const t0 = w.clock
+  w.until('those few build a house, and more are raised', 2400, () => names.every(n => w.works(n, 'house').some(k => k.finished && w.people(n).length > day[n].people)), all)
+  assert.ok(names.every(n => !w.db.townWork.key.find(w.works(n, 'house')[0].key).missing))
+  notes.push(`${part}: ${names.map(n => day[n].people + ' of 12 the first day, ' + w.people(n).length).join('; ')} within ${Math.round(Number(w.clock - t0) / 1e6)} s, once a house stood`)
+}
+
+if (!only || only === 'fresh') {
+  const {towns, check, open} = homes({metal: 400, change: p => { quiet(p); many(p) }}); check(towns)
+  const w = open('alpha'); w.run(2, w.books); for (const {name: n} of w.sites) { assert.equal(w.people(n).length, 12); assert.equal(w.stores(n).food, 600) }
 }
 
 if (!only || only === 'career') {

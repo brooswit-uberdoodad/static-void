@@ -3144,12 +3144,17 @@ are the free cell beside it, where somebody gets in, and not the bed itself.
 - **A bed counts** while its building is in use, or is the hall, its floor stands, and, with any block of the building gone,
   there is still a way to it from the door. Whoever loses theirs lives on, takes a free one, or waits, and has
   theirs back once it is mended. While there are as many people as beds nobody is raised, but the one a town begins again with.
+- **A new town** in a game with beds in any room starts with no more people than its hall has beds, however many `start.workers` and
+  `folk.start` ask for: workers first, since they build the houses, and each costs the food anybody raised costs. The rest are
+  raised as beds come. Put a building with beds early in the towns' `order`, because until it stands the town works with
+  those few. A game with no beds has all of them there on the first day, as ever.
 - **Saved towns** keep everybody. Buildings that stand get the places as they get those for work, one building a turn, and no
   block changes. A room that has no free cell for one goes without, so an old building may have fewer than a new one. With
   more people than beds, nobody leaves, and nobody new comes until there is room.
 
 `towns-housed.test.cjs` looks at every bed on every tick: through every job up to guard, with a house razed and mended and a
-floor gone from under one, and in a town saved with more people than there are beds now.
+floor gone from under one, in a town saved with more people than there are beds now, and in new ones, on built and on natural
+land, whose game asks for three times as many as there are beds.
 
 #### Places to work at, and one job at several buildings
 
