@@ -29,8 +29,8 @@ const ground = (shut = () => false, posts = []) => {
   return {open, free: clear, buildable: () => true}
 }
 /** One site, held to everything that must be so of any. */
-function pick(posts, wants, {seed = 7, shut, land = ground(shut, posts), press, r = rules, faction = 'ember'} = {}) {
-  const s = nextOutpost(r, seed, faction, posts, wants, land, press)
+function pick(posts, wants, {seed = 7, shut, land = ground(shut, posts), press, room = false, acceptRoom, r = rules, faction = 'ember'} = {}) {
+  const s = nextOutpost(r, seed, faction, posts, wants, land, press,room,acceptRoom)
   if (!s) return s
   const half = r.plot / 2, own = posts.filter(p => p.faction === faction && p.stands)
   assert(allowed(r, faction, posts, s))
@@ -49,7 +49,7 @@ function pick(posts, wants, {seed = 7, shut, land = ground(shut, posts), press, 
   })
   assert(s.way.length <= r.walk)
   if (s.why === 'trips') assert(Object.values(s.saves).some(n => n >= r.saves))
-  else assert(s.gains >= r.gains)
+  else if (s.why === 'foothold') assert(s.gains >= r.gains); else assert(room && s.why === 'room' && s.gains === 0)
   return s
 }
 const none = (...a) => assert.equal(pick(...a), undefined)
@@ -78,6 +78,19 @@ assert.match(noOutposts(undefined), /plot/)
 
 // ---- Shorter walks ----
 const ember = hall('ember', 0, 0), tide = hall('tide', 0, 330), mine = at(140, 0)
+const growth = pick([ember,tide],[],{room:true});assert(growth && growth.why==='room','an explicit unmet building can claim independent room without resource demand')
+let probed=0;
+const witnessed=pick([ember,tide],[],{room:true,acceptRoom:function*(site){yield 10;return ++probed>1;}});
+assert(witnessed&&witnessed.why==='room'&&probed===2,'reject an unusable candidate and continue to the next');
+assert.notDeepEqual([witnessed.x,witnessed.z,witnessed.front],[growth.x,growth.z,growth.front]);
+const only=ground(undefined,[ember,tide]);
+only.buildable=(x,z,r,side)=>x===growth.x&&z===growth.z&&side===growth.front;
+const unwitnessed=pick([ember,tide],[],{room:true,land:only,acceptRoom:function*(){yield 1;return false;}});
+assert.equal(unwitnessed,undefined,'never accept room without a witness');
+
+assert.equal(pick([ember,tide],[want('gold',[mine])],{room:true,acceptRoom:function*(){throw Error('not for trips');}}).why,'trips','resource sites remain preferred even during a room shortage');
+assert.equal(pick([ember,tide],[],{room:true,press:[tide],acceptRoom:function*(){throw Error('not for foothold');}}).why,'foothold','tactical sites remain preferred too');
+none([ember,outpost('ember',0,100,{stands:false})],[],{room:true});
 const first = pick([ember, tide], [want('gold', [mine])])
 assert.equal(first.why, 'trips'); assert.equal(first.gains, 0)
 assert(off(first, mine) < 45, 'by the mine'); assert(first.saves.gold > 200 && first.saves.gold < 2 * 140)

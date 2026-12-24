@@ -928,6 +928,9 @@ const lured = table({name:'lured', public:false}, {key:t.string().primaryKey(), 
 // Those an item called to fight beside its user (called.ts): each an NPC by that key and a camp's member of its own kind, of which
 // character, how long it stays, and with whom one of the two has come to blows, for as long as it minds that.
 const called = table({name:'called', public:false}, {key:t.string().primaryKey(), roomId:t.string(), of:t.string(), until:t.u64(), foe:t.string(), foeTill:t.u64()});
+// What outlives one of them: whose it was, for as long as something of its doing may still land, and the side each of its shots left on.
+const calledPast = table({name:'called_past', public:false}, {key:t.string().primaryKey(), roomId:t.string(), of:t.string(), until:t.u64()});
+const calledShot = table({name:'called_shot', public:false}, {id:t.u64().primaryKey(), of:t.string(), after:t.string()});
 // The rest of a volley: how many are still to go, that way, and when the next does.
 const barrage = table({name:'barrage', public:false}, {id:t.u64().primaryKey().autoInc(), roomId:t.string(), key:t.string(), def:t.string(), item:t.u64(), slot:t.string(),
   ax:t.i32(), ay:t.i32(), az:t.i32(), left:t.u32(), at:t.u64()});
@@ -938,7 +941,7 @@ const thrownItem = table({name:'thrown_item', public:false}, {id:t.u64().primary
 const lastUse = table({name:'last_use', public:false}, {identity:t.identity().primaryKey(), at:t.u64(), sequence:t.u32(), answer:t.string()});
 // One clock while there is any condition, veil, trap, field or conjured block (effectTurn).
 const effectClock = table({name:'effect_clock', public:false}, {scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt()});
-const db = schema({stack,dealing,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,roomNatural,motion,pace,item,issued,stance,npc,projectile,flight,course,barrage,conjured,likeness,lured,called,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,blow,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,townScuff,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,townSpare,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum,gear,gearClock,casting,used,spark,trap,condition,usableCharge,wornSince,wornWays,heading,lastUse,effectClock,waiting,coat,coatedShot,trail,sparkUser,field,volley,thrownItem});
+const db = schema({stack,dealing,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,roomNatural,motion,pace,item,issued,stance,npc,projectile,flight,course,barrage,conjured,likeness,lured,called,calledPast,calledShot,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,blow,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,townScuff,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,townSpare,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum,gear,gearClock,casting,used,spark,trap,condition,usableCharge,wornSince,wornWays,heading,lastUse,effectClock,waiting,coat,coatedShot,trail,sparkUser,field,volley,thrownItem});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.
@@ -1433,7 +1436,7 @@ function dropNpc(ctx:Context, key:string) {
   letGo(ctx, npcKey(key));
   ctx.db.npc.key.delete(key);
   calm(ctx, npcKey(key));
-  ctx.db.likeness.key.delete(key); ctx.db.lured.key.delete(key); ctx.db.called.key.delete(key);
+  ctx.db.likeness.key.delete(key); ctx.db.lured.key.delete(key); summoned.over(ctx, key);
   const body = ctx.db.npcBody.key.find(key);
   if (!body) return;
   // It goes with what it was sent out with; what it took off a player stays.
@@ -1641,7 +1644,7 @@ function clearPlaytest(ctx:Context) {
   clearShots(ctx, PLAYTEST);
   clearCamps(ctx, PLAYTEST);
   for (const i of [...ctx.db.item.iter()]) if (i.roomId===PLAYTEST) unmake(ctx, i.id);
-  for (const name of ['casting', 'used', 'trap', 'waiting', 'field', 'barrage', 'conjured', 'likeness', 'lured', 'called', 'riding', 'aiming', 'loading', 'gear', 'gearClock', 'ridable', 'chunk', 'lastTile', 'entity', 'entityBody', 'entityClock', 'reaction', 'room', 'roomSeed', 'roomNatural', 'issued', 'stack', 'stance',
+  for (const name of ['casting', 'used', 'trap', 'waiting', 'field', 'barrage', 'conjured', 'likeness', 'lured', 'called', 'calledPast', 'riding', 'aiming', 'loading', 'gear', 'gearClock', 'ridable', 'chunk', 'lastTile', 'entity', 'entityBody', 'entityClock', 'reaction', 'room', 'roomSeed', 'roomNatural', 'issued', 'stack', 'stance',
     'npcBody', 'allegiance', 'campUnit', 'strike', 'blow', 'attack', 'attackClock', 'hitState', 'hitForce', 'vista', 'farLand', 'farClock',
     'farNext', 'folk', 'route', 'watched', 'burden', 'hiring', 'station', 'minding', 'posted', 'playtestClock', 'sprint', 'wallrun', 'walljump', 'wallride', 'feather', 'rush', 'momentum', 'toppled',
     'dealing', 'craft', 'facility', 'career', 'townNeed', 'townSpare'] as const) {
@@ -2027,7 +2030,8 @@ type Creature = NonNullable<ReturnType<Context['db']['entity']['roomId']['find']
 export type HitBy = {who:string, impact:number, cause:Cause, weapon:string, from:{x:number, z:number}, steady?:boolean, fells?:boolean, push?:Push,
   /** An artifact did it by itself: it sets off no other. */ quiet?:boolean,
   /** What it had a while longer for is over (uses.ts falls): nothing is in the way of that. */ ends?:boolean,
-  /** Cells above the target's feet that it landed at, when that is known: whether it is the rider's alone (ridables.ts exposed). */ over?:number};
+  /** Cells above the target's feet that it landed at, when that is known: whether it is the rider's alone (ridables.ts exposed). */ over?:number,
+  /** Only madness had it land, there or on whoever was thrown against this one (astray). */ strays?:boolean};
 
 // The state a hit target is in now (impact.ts active).
 function reactionOf(ctx:Context, key:string):State {
@@ -3292,7 +3296,8 @@ function takeHit(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy):'hit' 
   const met = c.health > 0 && !by.ends;   // what is on them, or by them, has its part in it
   if (by.cause !== 'shot' && by.cause !== 'collision') unveil(ctx, by.who);
   const beside = isCalled(c.key);   // nobody minds what becomes of somebody called, nor has anything for it
-  const strays = met && astray(ctx, by.who, c);
+  const strays = met && astray(ctx, by, c);
+  if (strays && !by.strays) by = {...by, strays};
   if (met && !beside && !strays) wronged(ctx, c.roomId, c.faction, by.who);
   if (met && !by.steady && !strays) summoned.blows(ctx, c.key, by.who);
   if (catalog.size && met && use.lingers(ctx, c.key)) damage = 0;
@@ -3419,21 +3424,27 @@ function whereabouts(ctx:Reading, key:string, roomId:string):{x:number, z:number
 const lets = (ctx:Context, key:string, of:string) => catalog.size > 0 && use.cowed(ctx, key, of);
 // Whether somebody maddened would hit that one, whoever's side it is on.
 const raves = (ctx:Context, by:Side, c:Actor) => catalog.size > 0 && mayRave(by, c) && use.raves(ctx, by.key);
-// Whether nothing but that had it hit: nobody holds such a hit against them, or has them to thank for it.
-const astray = (ctx:Context, by:string, c:Actor) => {
-  const who = catalog.size > 0 && by && use.raves(ctx, by) ? characterOf(ctx, by) : undefined;
-  return !!who && !mayStrike(who, c, feudIn(ctx, c.roomId));
+// Whether nothing but that had it hit, or had the blow that threw it there: nobody holds such a hit against them, or has them to thank for it.
+const astray = (ctx:Context, by:HitBy, c:Actor) => {
+  const who = catalog.size > 0 && !by.strays && by.who && use.raves(ctx, by.who) ? characterOf(ctx, by.who) : undefined;
+  return !!by.strays || !!who && !(by.cause === 'shot' ? mayShoot : mayStrike)(who, c, feudIn(ctx, c.roomId));
 };
 // How long it takes over that, with what is on it.
 const stretched = (ctx:Context, key:string, micros:bigint) => catalog.size ? use.paced(ctx, key, micros) : micros;
 // Whether an AI doesn't notice somebody who isn't hidden from it (sightIn), lets them be, or takes a likeness for them.
 const misses = (ctx:Context, c:Actor, o:{key:string, x:number, z:number}) => catalog.size > 0 && (drawn.misses(ctx, c, o) || use.misses(ctx, c, spot(c), o));
 // Where the players are that the room's creature may go after, of those it sees: the one who taunted it, if that one is there, and nobody
-// it was made to forget. Each is where it takes them to be: a likeness of theirs (likeness.ts) in their place.
+// it was made to forget. Each is where it takes them to be: a likeness of theirs (likeness.ts) in their place. Maddened, whoever is nearest
+// of all it sees, an NPC too.
 const huntedBy = (ctx:Context, c:Actor, players:readonly Player[], world:ReturnType<typeof arrowWorld>):(Cell & {who:string})[] => {
   const seen = players.filter(p=>p.health>0).map(p=>({who:playerKey(p.identity), as:mindedFor(ctx, c, p)})).filter(({as})=>canSee(world, c, targetOf(world, as)));
   const first = catalog.size ? use.first(ctx, c.key) : undefined, mad = first ? seen.filter(p=>p.who === first) : [];
-  return (mad.length ? mad : catalog.size ? seen.filter(p=>!use.forgot(ctx, c.key, p.who)) : seen).map(({who, as:{x,z}})=>({who,x,z}));
+  const goes = (mad.length ? mad : catalog.size ? seen.filter(p=>!use.forgot(ctx, c.key, p.who)) : seen).map(({who, as:{x,z}})=>({who,x,z}));
+  if (mad.length || !catalog.size || !use.raves(ctx, c.key)) return goes;
+  const {hidden} = sightIn(ctx, c.roomId, feudIn(ctx, c.roomId)), far = (o:Cell) => Math.hypot(o.x - c.x, o.z - c.z);
+  for (const o of charactersIn(ctx, c.roomId)) if (o.kind === 'npc' && o.health && !o.as?.startsWith('player:') && mayRave(c, o) && !hidden(c, {...o, ...spot(o)}) &&
+    !misses(ctx, c, {...o, ...spot(o)}) && canSee(world, c, targetOf(world, o))) goes.push({who:o.key, x:o.x, z:o.z});
+  return goes.sort((a, b)=>far(a) - far(b)).slice(0, 1);
 };
 // Whom the room's creature takes a player to be: them, or a likeness of theirs.
 const mindedFor = (ctx:Context, c:Actor, p:Player):Actor => {
@@ -4190,7 +4201,7 @@ const clearFrom = (world:ReturnType<typeof arrowWorld>, at:{x:number, z:number},
 // Whose a shot is (shot_by). One without a row is its owner's.
 function sideOf(ctx:Reading, shot:Projectile):Side {
   const row = ctx.db.shotBy.id.find(shot.id);
-  return row ? {key:row.who, faction:row.faction, sparing:row.sparing, ...summoned.stands(ctx, row.who)} : {key:playerKey(shot.owner), faction:'', sparing:false};
+  return row ? {key:row.who, faction:row.faction, sparing:row.sparing, ...summoned.stood(ctx, shot.id)} : {key:playerKey(shot.owner), faction:'', sparing:false};
 }
 
 // What the game is told about somebody a swing or a kick could meet (sweepHit).
@@ -4554,6 +4565,7 @@ function launchShot(ctx:Context, d:Launch<Player['identity']>, by:Side) {
   ctx.db.flight.insert({id:row.id, launchedAt:ctx.timestamp.microsSinceUnixEpoch, flown:0n, end:d.end,
     pierce:d.pierce, damage:d.damage, struck:'', impact:d.impact});
   ctx.db.shotBy.insert({id:row.id, who:by.key, faction:by.faction, sparing:by.sparing});
+  summoned.shoots(ctx, row.id, by);
   if (!ctx.db.shotClock.roomId.find(roomId))
     ctx.db.shotClock.insert({scheduledId:0n, scheduledAt:ScheduleAt.interval(TICK_MICROS), roomId});
   return row.id;
@@ -4566,6 +4578,7 @@ function forgetShot(ctx:Context, id:bigint) {
   for (const kind of shotKinds) kind.forget?.(ctx, id);
   if (Number(ctx.db.coatedShot.count())) ctx.db.coatedShot.id.delete(id);
   ctx.db.shotBy.id.delete(id);
+  if (Number(ctx.db.calledShot.count())) ctx.db.calledShot.id.delete(id);
 }
 
 function clearShots(ctx:Context, roomId:string) {

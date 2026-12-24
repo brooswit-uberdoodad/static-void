@@ -83,7 +83,8 @@ const npc = row => { const key = 'npc:' + row; return {key, row, owner: key, bod
     if (f) db.folk.key.update({...f, foe: '', shun: '', job: '', at: '', nextAt: 0n}); if (u) db.campUnit.key.update({...u, foe: '', wx: cellOf(to.x), wz: cellOf(to.z), thinkAt: 0n}) }} }
 let F = npc(folkOf('ember', 'fighter')[0].key)
 const camper = name => npc([...db.campUnit.iter()].find(u => u.camp === name).key)
-const A = player(a), B = player(b), N = npc(folkOf('tide', 'worker')[0].key), G = npc(folkOf('tide', 'fighter')[0].key), R = camper('rook'), W = camper('wren')
+let R = camper('rook')
+const A = player(a), B = player(b), N = npc(folkOf('tide', 'worker')[0].key), G = npc(folkOf('tide', 'fighter')[0].key), W = camper('wren')
 const side = (c, faction) => { db.allegiance.key.delete(c.key); if (faction) db.allegiance.insert({key: c.key, roomId: 'alpha', faction}) }
 const give = (c, def) => { for (const i of [...db.item.iter()]) if (i.owner === c.owner && i.slot === 'quick:0') db.item.id.delete(i.id)
   for (const r of [...db.usableCharge.iter()]) if (r.owner === c.key || r.owner === c.owner) db.usableCharge.id.delete(r.id)
@@ -101,8 +102,8 @@ const rows = () => [...db.called.iter()], of = c => rows().find(r => r.of === c.
 /** Whoever has one uses it, and theirs is there. */
 const calls = (c, def = 'guard', aim = EAST) => { give(c, def); assert.equal(c.use(0, aim) || '', '', def); run(0.5); assert.ok(of(c), def + ' of ' + c.key); return it(c) }
 /** All that one of them could have cost, earned or left behind. */
-const count = () => JSON.stringify(Object.fromEntries(Object.entries(db).filter(([k, t]) => t?.count && !/clock|crescent|used|casting|charge|projectile|flight|spark|chunk|lured|route|swing|blow|hitState|hitForce|attack|thrown|condition|trail|veil|shotBy|waiting|ways/i.test(k)).map(([k, t]) => [k, k === 'item' ? [...t.iter()].filter(i => !i.slot).length : Number(t.count())])))
-const none = was => { assert.equal(rows().length, 0); for (const [k, t] of Object.entries(db)) if (t?.iter && !/crescent|projectile|flight|shotBy|spark|strike/i.test(k)) for (const r of t.iter()) assert.ok(!Object.values(r).some(v => typeof v === 'string' && v.includes('/called:') && k !== 'hitState' && k !== 'hitForce'), 'no trace of one in ' + k); if (was) assert.equal(count(), was) }
+const count = () => JSON.stringify(Object.fromEntries(Object.entries(db).filter(([k, t]) => t?.count && !/clock|crescent|used|casting|charge|projectile|flight|spark|chunk|lured|route|swing|blow|hitState|hitForce|attack|thrown|condition|trail|veil|shotBy|calledPast|calledShot|waiting|ways/i.test(k)).map(([k, t]) => [k, k === 'item' ? [...t.iter()].filter(i => !i.slot).length : Number(t.count())])))
+const none = was => { assert.equal(rows().length, 0); for (const [k, t] of Object.entries(db)) if (t?.iter && !/crescent|projectile|flight|shotBy|calledPast|spark|strike/i.test(k)) for (const r of t.iter()) assert.ok(!Object.values(r).some(v => typeof v === 'string' && v.includes('/called:') && k !== 'hitState' && k !== 'hitForce'), 'no trace of one in ' + k); if (was) assert.equal(count(), was) }
 away(); side(A, 'wren'); side(B, 'rook'); none()
 
 for (const c of [A, N]) {
@@ -159,6 +160,18 @@ for (const c of [A, N]) {
   // One that shoots.
   away(); A.set(HERE); R.set(by(9)); const g = calls(A, 'archer'); for (let i = 0; i < 40 && R.health() === 20; i++) run(0.1, true); assert.ok(R.health() < 20, 'shoots'); assert.equal(A.health(), 20); R.set(by(-34)); run(10); none(); assert.ok(g)
 }
+
+// Its shot is still in the air as it goes, whichever way: it lands on the side it left on, and what it does is its caller's doing.
+for (const faction of ['wren', '']) for (const [n, goes] of [g => db.called.key.update({...db.called.key.find(g.row), until: clock}), () => calls(A), () => A.set(HERE, 0), g => db.npc.key.update({...db.npc.key.find(g.row), health: 0})].entries()) {
+  const why = [faction, n].join(' '), angry = () => [...db.grudge.iter()].filter(r => r.faction === 'rook').map(r => r.who); for (const r of [...db.grudge.iter()]) db.grudge.key.delete(r.key)
+  if (!db.npc.key.find(R.row)?.health) { for (let i = 0; i < 40 && !db.campUnit.key.find(R.row); i++) run(0.5, true); R = camper('rook') }
+  away(); side(A, faction); A.set(HERE); R.set(by(14), 1); const g = calls(A, 'archer'), shot = () => [...db.projectile.iter()].find(p => db.shotBy.id.find(p.id)?.who === g.key)
+  if (!faction) db.called.key.update({...db.called.key.find(g.row), foe: R.key, foeTill: clock + 60n * S})
+  for (let i = 0; i < 80 && !shot(); i++) run(0.05, true); assert.ok(shot(), 'shoots, ' + why); assert.ok(R.health(), why); assert.deepEqual(angry(), [], why); goes(g); run(0.1); if (n < 3) assert.ok(!db.npc.key.find(g.row), 'gone, ' + why); assert.ok(shot(), 'in the air, ' + why)
+  for (let i = 0; i < 40 && db.npc.key.find(R.row)?.health; i++) run(0.05); assert.ok(!db.npc.key.find(R.row)?.health, 'lands, ' + why); assert.deepEqual(angry(), [A.key], why)
+  A.set(HERE); run(32); none(); assert.equal(Number(db.calledPast.count()) + Number(db.calledShot.count()), 0, 'nothing is kept of it, ' + why)
+}
+side(A, 'wren'); for (const r of [...db.grudge.iter()]) db.grudge.key.delete(r.key)
 
 // A saved room in a game that has nobody to call any more: it goes at once, with nothing left.
 { const copy = v => typeof v === 'object' && v !== null && !v.isEqual && Object.getPrototypeOf(v) === Object.prototype ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, copy(x)])) : v

@@ -6,7 +6,7 @@
 // one of the two, though it is nobody's foe by itself; with none about, it stays by its caller. It has nothing on
 // it to take, and nobody has anything for felling it.
 //
-// One for each caller. It goes when its time is up, and as its caller falls or leaves.
+// One for each caller. What it let go of before it went still lands as its caller's (called_past, called_shot). It goes when its time is up, and as its caller falls or leaves.
 import type {Context, Actor, Reading} from './index';
 import {type Calling} from './camps';
 import {type Feud, type Side, mayRave, mayShoot, mayStrike, relation, spot} from './character';
@@ -16,6 +16,8 @@ import {cellOf} from './walk';
 
 /** How near itself or its caller it looks for somebody to fight, how long it minds blows, and how near its caller it stays. */
 const SIGHT = 16, MINDS = 8_000_000n, NEAR = 3;
+/** How long at least it is kept whose one was that is gone: whom it knocked away may yet hit a wall. */
+const AFTER = 10_000_000n;
 const NAME = '/called:', CAMP = 'called:';
 /** Whether that character is one. */
 export const isCalled = (key:string) => key.startsWith('npc:') && key.includes(NAME);
@@ -42,16 +44,34 @@ export function called(kinds:readonly Calling[], h:Hooks) {
   const any = (ctx:Reading) => Number(ctx.db.called.count()) > 0;
   const rowOf = (ctx:Reading, key:string) => isCalled(key) && any(ctx) ? ctx.db.called.key.find(npcOf(key)) : undefined;
   const oneOf = (ctx:Reading, who:string) => any(ctx) ? [...ctx.db.called.iter()].find(r => r.of === who) : undefined;
-  const end = (ctx:Context, key:string) => { ctx.db.called.key.delete(key); h.drops(ctx, key); };
+  const pastOf = (ctx:Reading, key:string) => isCalled(key) && Number(ctx.db.calledPast.count()) ? ctx.db.calledPast.key.find(npcOf(key)) : undefined;
+  /** How it stands to others: as its caller, and to whom it is after now as one it may strike. */
+  const stands = (ctx:Reading, key:string):Pick<Side, 'as' | 'after'> | undefined => {
+    const row = rowOf(ctx, key);
+    return row ? {as:row.of, after:ctx.db.campUnit.key.find(row.key)?.foe || undefined} : undefined;
+  };
+  const answers = (ctx:Reading, key:string) => (rowOf(ctx, key) ?? pastOf(ctx, key))?.of ?? key;
 
   return {
-    /** How it stands to others: as its caller, and to whom it is after now as one it may strike. */
-    stands(ctx:Reading, key:string):Pick<Side, 'as' | 'after'> | undefined {
-      const row = rowOf(ctx, key);
-      return row ? {as:row.of, after:ctx.db.campUnit.key.find(row.key)?.foe || undefined} : undefined;
+    stands,
+    /** Who answers for what that one does, or did before it went: its caller, or itself. */
+    answers,
+    /** One is gone, whichever way: whose it was stays known. */
+    over(ctx:Context, key:string) {
+      const row = any(ctx) && ctx.db.called.key.find(key);
+      if (!row) return;
+      ctx.db.called.key.delete(key);
+      ctx.db.calledPast.insert({key, roomId:row.roomId, of:row.of, until:nowOf(ctx) + AFTER});
     },
-    /** Who answers for what that one does: its caller, or itself. */
-    answers:(ctx:Reading, key:string) => rowOf(ctx, key)?.of ?? key,
+    /** One of them lets a shot go: it lands on the side it left on, whatever has become of its shooter by then. */
+    shoots(ctx:Context, id:bigint, by:Side) {
+      const side = isCalled(by.key) ? by.as === undefined ? stands(ctx, by.key) : by : undefined;
+      if (side?.as) ctx.db.calledShot.insert({id, of:side.as, after:side.after ?? ''});
+    },
+    stood(ctx:Reading, id:bigint):Pick<Side, 'as' | 'after'> | undefined {
+      const row = Number(ctx.db.calledShot.count()) ? ctx.db.calledShot.id.find(id) : undefined;
+      return row ? {as:row.of, after:row.after || undefined} : undefined;
+    },
     /** Whether they have one. */
     has:(ctx:Reading, who:string) => !!oneOf(ctx, who),
     /** Whether there would be room for one. */
@@ -61,9 +81,9 @@ export function called(kinds:readonly Calling[], h:Hooks) {
       const c = h.characterOf(ctx, by.key), kind = kinds.find(k => k.kind === part.kind), to = kind && h.beside(ctx, roomId, at);
       if (!to || !c || c.roomId !== roomId || !c.health || c.as) return;
       const old = oneOf(ctx, by.key);
-      if (old) end(ctx, old.key);
+      if (old) h.drops(ctx, old.key);
       let n = nowOf(ctx);
-      while (ctx.db.npc.key.find(roomId + NAME + n)) n++;
+      while (ctx.db.npc.key.find(roomId + NAME + n) || ctx.db.calledPast.key.find(roomId + NAME + n)) n++;
       const key = roomId + NAME + n;
       ctx.db.called.insert({key, roomId, of:by.key, until:nowOf(ctx) + microsOf(part.seconds!), foe:'', foeTill:0n});
       h.enters(ctx, roomId, key.slice(roomId.length + 1), kind!, CAMP + kind!.kind, c.faction, to);
@@ -72,7 +92,7 @@ export function called(kinds:readonly Calling[], h:Hooks) {
     /** Those two have come to blows: whichever of them called one, or is one, it goes for the other. */
     blows(ctx:Context, key:string, who:string) {
       if (!who || key === who || !any(ctx)) return;
-      const mine = rowOf(ctx, key) ?? oneOf(ctx, key), theirs = rowOf(ctx, who) ?? oneOf(ctx, who);
+      const mine = rowOf(ctx, key) ?? oneOf(ctx, key), theirs = rowOf(ctx, who) ?? oneOf(ctx, answers(ctx, who));
       if (mine && theirs && mine.key === theirs.key) return;
       const minds = (row:typeof mine, foe:string) => { if (row) ctx.db.called.key.update({...row, foe, foeTill:nowOf(ctx) + MINDS}); };
       minds(mine, who); minds(theirs, key);
@@ -96,16 +116,19 @@ export function called(kinds:readonly Calling[], h:Hooks) {
     },
     /** Those whose time is over go, those whose caller is down or away, and those of a kind the game has no more. Whether there are any left. */
     tick(ctx:Context):boolean {
-      if (!any(ctx)) return false;
+      if (Number(ctx.db.calledPast.count())) for (const row of [...ctx.db.calledPast.iter()])
+        if (row.until <= nowOf(ctx) && ![...ctx.db.shotBy.iter()].some(s => s.who === 'npc:' + row.key)) ctx.db.calledPast.key.delete(row.key);
+      if (!any(ctx)) return Number(ctx.db.calledPast.count()) > 0;
       for (const row of [...ctx.db.called.iter()].sort((a, b) => a.key < b.key ? -1 : 1)) {
         const who = h.characterOf(ctx, row.of);
-        if (row.until <= nowOf(ctx) || !who?.health || who.roomId !== row.roomId || !callingOf(kinds, ctx.db.campUnit.key.find(row.key)?.camp ?? '')) end(ctx, row.key);
+        if (row.until <= nowOf(ctx) || !who?.health || who.roomId !== row.roomId || !callingOf(kinds, ctx.db.campUnit.key.find(row.key)?.camp ?? '')) h.drops(ctx, row.key);
       }
-      return any(ctx);
+      return any(ctx) || Number(ctx.db.calledPast.count()) > 0;
     },
     /** Somebody is gone from their room: so is theirs. */
-    left(ctx:Context, who:string) { for (let row = oneOf(ctx, who); row; row = oneOf(ctx, who)) end(ctx, row.key); },
+    left(ctx:Context, who:string) { for (let row = oneOf(ctx, who); row; row = oneOf(ctx, who)) h.drops(ctx, row.key); },
     /** Another world, or none. */
-    cleared(ctx:Context, roomId:string) { if (any(ctx)) for (const row of [...ctx.db.called.iter()]) if (row.roomId === roomId) end(ctx, row.key); }
+    cleared(ctx:Context, roomId:string) { if (any(ctx)) for (const row of [...ctx.db.called.iter()]) if (row.roomId === roomId) h.drops(ctx, row.key);
+      if (Number(ctx.db.calledPast.count())) for (const row of [...ctx.db.calledPast.iter()]) if (row.roomId === roomId) ctx.db.calledPast.key.delete(row.key); }
   };
 }

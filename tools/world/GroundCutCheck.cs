@@ -100,7 +100,10 @@ static class GroundCutCheck
                 if (rough && dice.Next(4) == 0) { bed.WS++; bed.WN++; bed.ES += dice.Next(2); bed.EN = bed.ES; }
                 beds.Add(i, bed);
             }
-            var cut = GroundCut.Of(Size, (x, z) => beds.TryGetValue(z * Row + x, out var bed) ? bed : (GroundCut.Bed?)null, (x, z) => ground[z * Row + x]);
+            var painted = new HashSet<int>();
+            for(int i=0;i<ground.Length;i++) if ((i+round)%11==0) painted.Add(i);
+            var cut = GroundCut.Of(Size, (x, z) => beds.TryGetValue(z * Row + x, out var bed) ? bed : (GroundCut.Bed?)null, (x, z) => ground[z * Row + x], (x,z)=>painted.Contains(z*Row+x));
+            Need(cut.PaintCorners.Count == cut.Triangles.Count/3,"one paint tag per original terrain triangle");
             var points = cut.Points; var t = cut.Triangles;
             sides += Sides(cut.Sides, beds);
             // Drawn, by quarters of a square: half a cell a side, each under one corner's cell.
@@ -114,6 +117,7 @@ static class GroundCutCheck
                 double mx = (X(a) + X(b) + X(c)) / 3, mz = (Z(a) + Z(b) + Z(c)) / 3;
                 Need(Math.Abs((Y(a) + Y(b) + Y(c)) / 3 - At(mx, mz)) < 1e-9, "as high as the ground walked on");
                 foreach (var p in new[] { a, b, c }) Need(Math.Abs(Y(p) - At(X(p), Z(p))) < 1e-9, "every point on the ground");
+                if (area < .3) { int key=Cell(mz)*Row+Cell(mx); Need(cut.PaintCorners[i/3] == (painted.Contains(key)?key:-1), "paint matches exact half-cell, with no smear"); }
                 if (area > .3) // a whole triangle: a square with no floor at any corner
                 {
                     int x = (int)mx, z = (int)mz;

@@ -17,6 +17,7 @@ const callings = [{kind: 'stone guard', creature: 'guard', equipment: 'sword', h
 const list = [
   {id: 'taunt', ...quick, ai: 'foe', form: nova, does: [taunt]}, {id: 'quit', ...quick, ai: 'foe', form: nova, does: [quit]}, {id: 'mad', ...quick, ai: 'foe', form: nova, does: [mad]},
   {id: 'dart', ...quick, form: {kind: 'bolt', who: 'foes', speed: 20, range: 12}, does: [{do: 'harm', n: 1}]},
+  {id: 'shove', ...quick, form: {kind: 'bolt', who: 'foes', speed: 20, range: 12}, does: [{do: 'harm', n: 1}, {do: 'push', n: 4}]},
   {id: 'wall', ...quick, form: {kind: 'spot', who: 'foes', range: 10, radius: 1, delay: 0.2}, does: [{do: 'raise', shape: 'wall', seconds: 5}]},
   {id: 'blast', ...quick, form: nova, does: [{do: 'harm', n: 3}]},
   {id: 'fog', ...quick, form: self, does: [{do: 'fog', radius: 3, seconds: 5}]}, {id: 'star', ...quick, form: {kind: 'seeker', who: 'foes', speed: 8, range: 20}, does: [{do: 'harm', n: 1}]},
@@ -170,6 +171,15 @@ for (const [it, friend, sides] of [[R, B, 'rook'], [G, N, 'tide']]) {
   clear(); side(A, ''); B.set(by(5)); cast(B, 'mad'); B.set(by(-34)); F.set(by(1), 1); assert.ok(blow(F) > 0); assert.ok(!db.npc.key.find(F.row)?.health); assert.notEqual(scores(), was)
 }
 {
+  // A shot or what an item does passes a neutral player by, unless whoever sent it is maddened: then their faction doesn't hold it against them either, nor what it throws them into. A swing would have hit them anyway: they answer for that.
+  const fell = (does, mad = true) => { start(); for (const t of ['grudge', 'anger']) for (const r of [...db[t].iter()]) db[t].key.delete(r.key); side(A, ''); side(B, 'rook'); A.set(HERE); B.set(by(4), 2)
+    if (mad) db.condition.insert({id: A.key + ' maddened', key: A.key, is: 'maddened', by: B.key, until: clock + 60n * S, left: 0, nextAt: 0n, resting: false}); does(); return [B.health(), scores()] }
+  const shoot = () => { cast(A, 'dart', toward(A.body(), B.body())); run(0.5) }, blast = () => cast(A, 'blast')
+  assert.equal(fell(shoot, false)[0], 2); const none = fell(blast, false); assert.equal(none[0], 2)
+  assert.deepEqual(fell(shoot), [1, none[1]]); assert.deepEqual(fell(blast), [0, none[1]])
+  assert.deepEqual(fell(() => { G.set(by(5.5), 1); B.set(by(4)); cast(A, 'shove', toward(A.body(), B.body())); run(1); assert.ok(!db.npc.key.find(G.row)?.health, 'thrown into') })[1], none[1])
+}
+{
   // One an item called turns on its caller, and is theirs again after it.
   start(); side(A, 'wren'); side(B, 'rook'); A.set(HERE); cast(A, 'guard'); const g = it(A); B.set(by(7)); g.set(by(2)); cast(B, 'mad'); assert.ok(conds(g).includes('maddened:' + B.key)); B.set(by(-34)); A.set(HERE); g.set(by(2))
   db.condition.id.delete([...db.condition.iter()].find(r => r.key === A.key).id); const was = scores()
@@ -186,6 +196,14 @@ for (const [it, friend, sides] of [[R, B, 'rook'], [G, N, 'tide']]) {
   // Nor does it go for a taunter behind a wall, but for whom it sees; and with neither of them in sight it stays.
   const back = () => { db.entity.roomId.update({...db.entity.roomId.find('alpha'), ...at}); A.set(by(-3)); B.set(by(6)) }; clear(); back(); cast(B, 'taunt', {ax: -1000, ay: 0, az: 0}); raise(4); back(); turns(1); assert.ok(x() < at.x, 'the one it sees')
   back(); A.set(by(5.5)); turns(1); assert.equal(x(), at.x, 'nobody it sees'); gone(); back(); turns(1); assert.ok(x() > at.x, 'the taunter again')
+  // Maddened, it goes for whoever is nearest, an NPC of any side as much as a player; not for one behind a wall, nor one friendly to all. Over it, for players alone again.
+  gone(); const madden = until => db.condition.insert({id: 'creature:alpha maddened', key: 'creature:alpha', is: 'maddened', by: A.key, until, left: 0, nextAt: 0n, resting: false}), put = who => { clear(); start(); db.entity.roomId.update({...db.entity.roomId.find('alpha'), ...at}); A.set(by(-6)); B.set(by(-8)); who?.set(by(3)) }
+  assert.equal(actor('creature:alpha').kind, 'creature')
+  for (const who of [F, R]) { put(who); turns(1); assert.ok(x() < at.x, 'a player'); put(who); madden(clock + 60n * S); turns(1); assert.ok(x() > at.x, 'the nearest, an NPC'); put(who); A.set(by(-2)); madden(clock + 60n * S); turns(1); assert.ok(x() < at.x, 'the nearest, a player') }
+  put(F); db.npc.key.update({...db.npc.key.find(F.row), stance: 'friendly'}); madden(clock + 60n * S); turns(1); assert.ok(x() < at.x, 'not one friendly to all'); db.npc.key.update({...db.npc.key.find(F.row), stance: 'neutral'})
+  put(); raise(4); F.set(by(5.5)); madden(clock + 60n * S); turns(1); assert.ok(x() < at.x, 'not one behind a wall'); gone()
+  put(F); madden(clock + 60n * S); cast(B, 'taunt'); assert.ok(conds({key: 'creature:alpha'}).includes('taunted:' + B.key)); db.entity.roomId.update({...db.entity.roomId.find('alpha'), ...at}); turns(1); assert.ok(x() < at.x, 'whoever taunts it first')
+  put(F); clear(); turns(1); assert.ok(x() < at.x, 'over it')
   db.entity.roomId.delete('alpha'); db.entityClock.roomId.delete('alpha')
 }
 
