@@ -92,7 +92,7 @@ namespace UnityEngine
             return m < 1e-12 ? 0f : (float)(System.Math.Acos(System.Math.Max(-1, System.Math.Min(1, (a.x*b.x+a.y*b.y+a.z*b.z)/m)))*180/System.Math.PI);
         }
     }
-    public static class Time { public static float time, unscaledTime, deltaTime = .016f; }
+    public static class Time { public static float time, unscaledTime, deltaTime = .016f; public static double realtimeSinceStartupAsDouble; }
     public static class Input {
         public static float vertical = 1, horizontal, mouseX, mouseY;
         public static float GetAxisRaw(string s) => s=="Vertical" ? vertical : s=="Horizontal" ? horizontal : 0;
