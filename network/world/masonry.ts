@@ -96,8 +96,8 @@ export class Fabric {
   }
   /** Terrain foundations are placed before building the structure above them. A
    * repair to a standing block is safe even if its foundation is incomplete. */
-  needsFooting(footing: number, plot: {base: number, minX: number, maxX: number, minZ: number, maxZ: number}): (i: number) => boolean {
-    const isFoot = (b: Cube) => b.id === footing && b.y < plot.base && b.x >= plot.minX && b.x <= plot.maxX && b.z >= plot.minZ && b.z <= plot.maxZ;
+  needsFooting(footing: number, plot: {base: number, minX: number, maxX: number, minZ: number, maxZ: number}, caps?: ReadonlySet<number>): (i: number) => boolean {
+    const isFoot = (b: Cube) => (b.id === footing || caps?.has(b.id)) && b.y < plot.base && b.x >= plot.minX && b.x <= plot.maxX && b.z >= plot.minZ && b.z <= plot.maxZ;
     const pending = this.blocks.some((b, i) => !this.state[i] && isFoot(b));
     return i => pending && !this.state[i] && !isFoot(this.blocks[i]);
   }

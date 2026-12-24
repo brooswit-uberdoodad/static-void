@@ -66,7 +66,7 @@ import {FAR, fly, keysOf, settled, Trials, type Course, type Keys, type Leaper} 
 import {mix} from './terrain';
 import {dropSpeed, findPath, flood, standAt, steer, type Ground, type Leg, type Node, type Search} from './nav';
 import {landChunk, raisedAt, shapeOf, size, spanOf, towns, townSince, townsOf, type TownHere} from './survey';
-import {HALL, LOT, OUT, RING, aloft, baseOf, besideOf, centreOf, groundAt, hallAt, hallFor, hallOf, hallWork, isPlot, settle, landFor, laneTo, lookoutsOf, outpostAt, outpostOf, outpostsOf, pieceOf, plotsOf, raiseLot, roadAt, roadOn, rootAt, roundAll, roundOut, seekingLot, seekingOutpost, seekingRoom, seekingWall, structureAt, surveyed, walledIn, withOutposts, type Chosen, type LotRow, type Outpost, type Root, type Under} from './country';
+import {HALL, LOT, OUT, RING, aloft, baseOf, besideOf, centreOf, groundAt, hallAt, hallFor, hallOf, hallWork, isPlot, settle, landFor, laneTo, lookoutsOf, outpostAt, outpostOf, outpostsOf, pieceOf, plotsOf, raiseLot, roadAt, roadOn, rootAt, roundAll, roundOut, seekingLot, seekingOutpost, seekingRoom, seekingWall, structureAt, surveyed, underPlan, walledIn, withOutposts, type Chosen, type LotRow, type Outpost, type Root, type Under} from './country';
 import {isStreet, rowsOf} from './streets';
 import {ranged, type Post, type Want} from './outposts';
 import {some, type Seeking} from './seeking';
@@ -319,16 +319,7 @@ const townsIn = (ctx: Context, roomId: string, seed: number): TownHere[] => {
 const unders = new WeakMap<Fabric, Under[]>();
 function underOf(f: Fabric): Under[] {
   let all = unders.get(f);
-  if (!all) {
-    const low = new Map<string, Under>(), at = new Set<string>();
-    for (const {id, x, y, z} of f.blocks) {
-      const k = x + ',' + z, was = low.get(k); at.add(k + ',' + y);
-      const top = was?.top ?? -Infinity;
-      low.set(k, {x, z, y: Math.min(y, was?.y ?? y), ...y >= top ? {top: y, stair: shapeOf(id)?.shape === 'ramp'} : {top, stair: was!.stair}});
-    }
-    for (const [k, c] of low) { let up = c.y; while (at.has(k + ',' + (up + 1))) up++; c.up = up; }
-    unders.set(f, all = [...low.values()]);
-  }
+  if (!all) unders.set(f, all = underPlan(f.blocks));
   return all;
 }
 
@@ -3679,7 +3670,8 @@ export function townsfolk(h: Hooks) {
     const rule = towns!.outposts;
     const plot = rule && !isStreet(w.name) && (ctx.db.lot.key.find(w.key) ?? ctx.db.outpost.key.find(w.key));
     const footing = rule && (towns!.towns[town.index].paint?.[rule.footing] ?? rule.footing);
-    return plot && footing !== undefined ? fabric.needsFooting(footing, plot) : () => false;
+    const paint = towns!.towns[town.index].paint ?? {}, caps = new Set(Object.values(towns!.grades?.floorCaps ?? {}).map(id => paint[id] ?? id));
+    return plot && footing !== undefined ? fabric.needsFooting(footing, plot, caps) : () => false;
   }
   /** The blocks of a work that could go up or be mended now, for what the town
    * has and with nobody else standing where they go. What nothing would hold up
