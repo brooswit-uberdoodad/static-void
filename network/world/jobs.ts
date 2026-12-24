@@ -159,7 +159,9 @@ export function openings(h: Hiring, building: string): Job[] {
   // waiting. Then they may go on past their share, up to the places there are; a job that says none keeps to it.
   const arms = h.jobs.filter(j => !works(j) && open(j)), fewest = (of: Job[]) => Math.min(Infinity, ...of.map(part));
   const saving = (o: Job, j: Job) => parts(lacks(o) ?? o.cost).every(([r, n]) => (purse(o)[r] ?? 0) >= n || !!j.cost[r]);
-  const due = (j: Job) => part(j) < fewest(j.places === undefined ? arms : arms.filter(o => saving(o, j))) + 1;
+  // Nor do they wait for whoever only waits their own turn, behind somebody the town can't have yet: nothing is put by for those.
+  const turn = (j: Job) => part(j) < fewest(arms) + 1;
+  const due = (j: Job) => j.places === undefined ? turn(j) : part(j) < fewest(arms.filter(o => saving(o, j) && (o.places !== undefined || turn(o)))) + 1;
   const wanted = (j: Job) => {
     if (!works(j)) return workers >= h.hands && due(j);
     if (workers < h.hands) return true;

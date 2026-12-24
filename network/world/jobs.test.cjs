@@ -134,6 +134,17 @@ assert.deepEqual(names({has: all, count: {worker: 6}}, 'hall'), [], 'as many as 
   assert.deepEqual(open(all, 1, {gold: 9, wood: 50, metal: 9}), [], 'gold put by for a guard')
   assert.deepEqual(open(all, 1, {gold: 50, wood: 50, metal: 9}), []); assert.deepEqual(open(all, 1, {gold: 50, wood: 50, metal: 9}, 'watch'), ['guard'])
   assert.deepEqual(open(all, 1, {gold: 9, wood: 50, metal: 9}, 'muster', {guard: 1, soldier: 1}), ['club'], 'and evenly again after that')
+  // A healer needs gems and there are none, so the soldiers are at their share and wait for one. Clubs and guards wait for
+  // neither: they come up to their places. With gems, all is saved up for the healer again.
+  {
+    const healer = metal('healer', 'chapel', {gold: 14, gems: 1}), posted = {...guard, places: 3}, all = [worker, paid, posted, soldier, healer]
+    const war = {gold: 50, wood: 50, metal: 9}, count = {guard: 2, soldier: 1}
+    assert.deepEqual(open(all, 2, war, 'barracks', count), [], 'no soldier ahead of the healer')
+    assert.deepEqual([open(all, 2, war, 'muster', count), open(all, 2, war, 'watch', count)], [['club'], ['guard']], 'clubs and guards go on')
+    assert.deepEqual([open(all, 4, war, 'muster', count), open(all, 2, war, 'watch', {...count, guard: 3})], [[], []], 'up to their places')
+    assert.deepEqual([open(all, 2, {...war, gems: 1}, 'muster', count), open(all, 2, {...war, gems: 1}, 'chapel', count)], [[], ['healer']], 'the healer first')
+    assert.deepEqual(open(all, 2, war, 'muster', {guard: 2}), [], 'and a soldier the town can have first')
+  }
   // With no number of places there is only their share to stop them, and it does. Workers don't wait for them then.
   const {places, ...any} = paid
   assert.deepEqual(open([worker, any, soldier], 0, {gold: 50, wood: 50}), ['club']); assert.deepEqual(open([worker, any, soldier], 1, {gold: 50, wood: 50}), [])
