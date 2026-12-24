@@ -998,7 +998,7 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
 
     // Slight: low at a walk's own speed, so what comes at a head goes over it; also on the spot, a player by their own ticks and an NPC by the camps' clock.
     { under('slight',()=>{ near(go(10,0,1000,0),walk,name+' as fast'); assert.equal(c.body().crouch,true); near(go(10,0,1000,SPRINT),fast,'sprints'); const [top,ticks]=jump(); assert.deepEqual([top,ticks],[height,air],'jumps') })
-      const rest=(is)=>{ if (c===A) step(0,0,0); else wait(S/2n,true); return c.body().crouch }; settle(); const {x,z}=c.body(); ail('slight'); assert.equal(rest(),true,name+' goes low'); well(); assert.equal(rest(),false,name+' stands up again'); assert.deepEqual([c.body().x,c.body().z],[x,z]) }
+      const rest=(is)=>{ if (c===A) step(0,0,0); else wait(S/2n,true); return c.body().crouch }; settle(); if (c===E) db.npcBody.key.update({...E.body(),readyAt:clock+5n*S}); const {x,z}=c.body(); ail('slight'); assert.equal(rest(),true,name+' goes low'); well(); assert.equal(rest(),false,name+' stands up again'); assert.deepEqual([c.body().x,c.body().z],[x,z]) }
 
     // Wallborne, in a game where nobody wallruns: up along a wall for as long as run is held.
     const up=(...is)=>{ settle(wall); is.forEach(w=>ail(w)); let top=0; step(0,0,JUMP|HOLD); for (let i=0; i<30; i++) { step(0,0,SPRINT); top=Math.max(top,c.body().y) } return [top,c.body().y] }
