@@ -2614,11 +2614,12 @@ Beside one of a town's shopkeepers or fences a player turns to them with `tradeW
 away) and sees in `trade_lines` what there is to do: a row for each lot, with its price now, how many there are and `why` when
 it can't be done. `tradeIntent({sequence, what, side, n, gold})` takes one up: any whole number of units, for the gold they were
 shown. `stalls.ts` works it out again from the rows as they are; at a worse price nothing happens, at a better one they have
-that. Both sides then change in the same reducer or neither does (`townsfolk.ts` `deal`).
+that. Both sides then change in the same reducer or neither does (`townsfolk.ts` `deal`): should the second fail, it throws.
 
 - The shop in the hall sells the resources the town can spare, over what it keeps for itself, and buys nothing. Any shop
   sells the gear on its own shelf over what its building keeps.
-- A fence buys resources, straight into the town's stores, so has none to sell. Gear they buy and sell again (`trade.ts`).
+- A fence buys resources, straight into the town's stores, so has none to sell. Gear they buy and sell again (`trade.ts`),
+  until a town's fences have 80 pieces: then they buy no more of it, and still sell.
 - What the town deals in and is out of has a row that says `none`. What the game's towns don't deal in has no row.
 - They stand still while somebody deals with them, unless they are in the way or have to run.
 
@@ -2627,7 +2628,8 @@ hundred units are worth in gold to a town that has just what it needs; without i
 twice what it is worth when the town has none, through once at what it needs, to half from twice that on; the town pays
 three quarters and asks five, over the very units that change hands, so a sale comes to the same however it is
 split and buying back never pays. `trading.test.cjs` has it in real towns: into the right town's stores and used there, round
-trips over what the town needs, everything that is refused, and a server that starts again half way.
+trips over what the town needs, everything that is refused, gear over the counter and from the fence at the hall to the one at an outpost, a deal that breaks
+halfway, and a server that starts again half way.
 
 `towns-gather.test.cjs` starts both towns on both coast worlds with one resident and none of any of it, and
 sees them dig, smelt, and only then train guards and soldiers and learn what takes gems, with
