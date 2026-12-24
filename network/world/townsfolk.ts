@@ -133,8 +133,10 @@ export interface Hooks {
   /** Another item in hand than they were sent out with, which they keep. */
   rearm(ctx: Context, key: string, roomId: string, item: string): void;
   prizes(ctx: Context, c: Actor, round: {x: number, z: number, within: number}[], scene: Scene, theirs: Set<bigint>): {it: {id: bigint, x: number, z: number}, to: string}[];
-  /** What lies about in a room that somebody would pay for (items.ts price). */
+  /** What lies about in a room that somebody would pay for (items.ts price), or is so many units of a resource. */
   goods(ctx: Context, roomId: string): Lying[];
+  /** What an item is so many units of, if it is (items.ts resource). */
+  rawOf(def: string): Resource | undefined;
   /** Whether they would be better off with one of these. */
   wants(ctx: Context, c: Actor, item: string): boolean;
   /** How far what they hold shoots, in cells; 0 for what doesn't. */
@@ -3509,7 +3511,8 @@ export function townsfolk(h: Hooks) {
       // A little nearer than arm's length: they stop within a tenth of the middle of a cell.
       done: n => Math.hypot(n.x - to.x, n.z - to.z) <= reachCells - 0.15 && done(n)}, 'loot', String(to.id)),
     bring: (m, to) => route(m, [to], {close: 1, budget: 12000, greed: 2, ...wayTo(m.here, to.work)}, 'store', ''),
-    goods: h.goods, reaches: h.reaches, perform: h.perform, characterOf: h.characterOf,
+    goods: (ctx, roomId) => h.goods(ctx, roomId).filter(l => !l.raw || dealsIn(l.raw)), rawOf: h.rawOf,
+    store: (ctx, town, takes) => deal(ctx, town, {takes}), reaches: h.reaches, perform: h.perform, characterOf: h.characterOf,
   });
 
   // ---- Soldiers ----

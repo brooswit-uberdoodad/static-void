@@ -156,6 +156,7 @@ if (itemsOn) checkDefs(defs, armour, backpack);
 checkStacks(defs);
 // Whether anybody can carry off what towns are made of here (gather).
 const stacksOn = Object.keys(stackDefs(defs)).length > 0;
+const rawOf = (def:string) => defs[def]?.resource as Resource|undefined;
 const durations = checkDurations(rules.reactionMicros);
 const bashMoves = checkBash(rules.bash);
 const sweepRules = checkSweep(rules.sweep);
@@ -4486,7 +4487,8 @@ const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, le
   },
   prizes:(ctx, c, round, scene, theirs) => prizesFor(ctx, c, round, scene, theirs, 0n, true),
   clear:(ctx, roomId, scene) => { const free = roomFor(ctx, roomId, '', scene.crowd); return at => free(at, at.y); },
-  goods:(ctx, roomId) => [...ctx.db.item.iter()].filter(i=>i.owner==='' && i.roomId===roomId && defs[i.def]?.price).map(({id,x,z})=>({id,x,z})),
+  goods:(ctx, roomId) => [...ctx.db.item.iter()].filter(i=>i.owner==='' && i.roomId===roomId && (defs[i.def]?.price || rawOf(i.def))).map(({id,def,x,z})=>({id,x,z,raw:rawOf(def)})),
+  rawOf,
   wants:(ctx, c, item) => !!betterWith(ctx, c)(item),
   shoots(ctx, c) { const shot = shotFrom(c, handOf(ctx, c)); return shot && !shot.mends ? shot.range : 0; },
   mends(ctx, c) { const shot = shotFrom(c, handOf(ctx, c)); return shot?.mends ? shot.range : 0; },
