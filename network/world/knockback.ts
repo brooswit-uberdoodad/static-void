@@ -21,7 +21,7 @@
 // them go the same way, so it ends: after LINKS bodies at the latest.
 import type {Context, Actor, HitBy, Scene} from './index';
 import type {Side} from './character';
-import {type Other, CLEAR, open, other} from './bodies';
+import {type Other, CLEAR, open} from './bodies';
 import {harmOf} from './impact';
 import {GLIDE, DUCK, INPUT_SCALE, RADIUS, SPENT, cellOf, clinging, downhill, headroom, heightOf, move, type Walker} from './walk';
 import {strokes} from './townsfolk';
@@ -33,10 +33,6 @@ export interface Hooks {
   characterOf(ctx: Context, key: string): Actor | undefined;
   sceneOf(ctx: Context, roomId: string, everywhere: boolean): Scene;
   bodiesNear(ctx: Context, crowd: Scene['crowd'], columns: Scene['columns'], at: {x: number, z: number}, but: string, cells: number): Other[];
-  /** The room's creature while it lives: its whole cell is in the way of everybody else on its floor. */
-  creatureAt(ctx: Context, roomId: string): {key: string, x: number, z: number} | undefined;
-  /** Whether the creature may stand on a cell, whoever is there. */
-  walkable(ctx: Context, roomId: string): (x: number, z: number) => boolean;
   /** One that nothing moves: it keeps to its post, or what it is or sits on is braced. */
   fixed(ctx: Context, c: Actor): boolean;
   /** Keep where it is by now. */
@@ -58,7 +54,7 @@ export function knockback(h: Hooks) {
   return function fling(ctx: Context, key: string, {cells, way, met}: Push, by: HitBy) {
     const c = h.characterOf(ctx, key);
     met.add(key);
-    if (!c?.health || !(way.x || way.z) || h.fixed(ctx, c)) return;
+    if (!c?.health || !c.body || !(way.x || way.z) || h.fixed(ctx, c)) return;
     let left = cells;
     // What it meets doesn't hurt whoever began it on their own account.
     const blow = (to: string, at: {x: number, z: number}, more: Partial<HitBy>): HitBy =>
@@ -85,7 +81,6 @@ export function knockback(h: Hooks) {
       left = Math.max(0, left - (done?.took ?? 0));
       return !!done?.broke;
     };
-    if (!c.body) return hop();
     slide();
 
     // On its own feet, as anybody who walks.
@@ -96,16 +91,11 @@ export function knockback(h: Hooks) {
       if (clinging(w.grip ?? 0)) w = {...w, vy: FALLING, grip: SPENT};
       const from = w, tall = Math.max(c!.tall ?? 0, heightOf(w));
       const step = (d: number): Walker => {
-        const {columns, slopes} = scene, beast = creature(), solid = beast ? (x: number, z: number) => scene.land(x, z) || (x === beast.x && z === beast.z) : scene.land, over = c!.mount && c!.tall ? headroom(columns, w.x, w.z, w.y, c!.tall) : columns;
+        const {columns, slopes} = scene, solid = scene.solid, over = c!.mount && c!.tall ? headroom(columns, w.x, w.z, w.y, c!.tall) : columns;
         // It doesn't slide down steep ground on the way, it flies over it.
         const at = !w.vy && slopes && downhill(slopes, columns, solid, cellOf(w.x), cellOf(w.z)) ? {...w, vy: FALLING, grip: 0} : w;
         const n = move(at, way.x * INPUT_SCALE, way.z * INPUT_SCALE, GLIDE | DUCK, solid, over, false, d, slopes);
         return n.vy && !w.vy ? {...n, grip: 0} : n;
-      };
-      // The room's creature, if it stands on the floor this one is on: nobody on another has it in their way.
-      const creature = () => {
-        const beast = h.creatureAt(ctx, roomId);
-        return beast && !open(scene.columns, {...w, x: beast.x, z: beast.z}, [other(scene.columns, beast.key, beast)], tall) ? beast : undefined;
       };
       const save = () => { const now = h.characterOf(ctx, key); if (now?.body && (now.body.x !== w.x || now.body.z !== w.z || now.body.y !== w.y || now.body.vy !== w.vy)) h.put(ctx, now, w); };
       while (left > 0) {
@@ -119,7 +109,6 @@ export function knockback(h: Hooks) {
         if (went >= d) continue;
         const thing = inFront();
         save();
-        if (thing && 'key' in thing) { strike(thing.key, w); break; }
         const broke = crash(w, thing, hurting), now = h.characterOf(ctx, key);
         hurting = false;
         if (!now?.health || !now.body) return;
@@ -144,42 +133,14 @@ export function knockback(h: Hooks) {
         }
         return best;
       }
-      // What solid thing it is up against, its middle first: the creature, or a town's block. undefined: nothing that gives.
-      function inFront(): {key: string} | {work: string, block: number} | undefined {
-        const beast = creature(), heights = strokes(scene.world.feet({...w, grip: w.grip ?? 0}), tall);
+      // What solid thing it is up against, its middle first: a town's block. undefined: nothing that gives.
+      function inFront(): {work: string, block: number} | undefined {
+        const heights = strokes(scene.world.feet({...w, grip: w.grip ?? 0}), tall);
         for (const off of [0, RADIUS - 1 / 64, 1 / 64 - RADIUS]) {
           const x = w.x + way.x * (RADIUS + 1 / 16) + way.z * off, z = w.z + way.z * (RADIUS + 1 / 16) + way.x * off;
-          if (beast && cellOf(x) === beast.x && cellOf(z) === beast.z) return {key: beast.key};
           for (const y of heights) { const block = scene.over?.blockAt(x, y, z); if (block) return block; }
         }
         return undefined;
-      }
-    }
-
-    // The room's creature keeps to cells, so it goes by whole ones.
-    function hop() {
-      const {roomId} = c!;
-      let at = {x: c!.x, z: c!.z}, hurting = true;
-      while (left > 0) {
-        const to = {x: at.x + way.x, z: at.z + way.z}, scene = h.sceneOf(ctx, roomId, true), {columns} = scene;
-        const y = other(columns, key, at).y, others = h.bodiesNear(ctx, scene.crowd, columns, to, key, 3);
-        const first = [0.25, 0.5, 0.75, 1].flatMap(d => others.filter(o => !open(columns, {x: at.x + way.x * d, z: at.z + way.z * d, y}, [o]) &&
-          (o.x - at.x) * way.x + (o.z - at.z) * way.z > 0).sort((a, b) => a.key < b.key ? -1 : 1))[0];
-        if (first) return strike(first.key, at);
-        if (!h.walkable(ctx, roomId)(to.x, to.z)) {
-          let block: {work: string, block: number} | undefined;
-          for (const y of strokes(scene.world.floor(at.x, at.z))) block ??= scene.over?.blockAt(to.x, y, to.z);
-          const broke = crash(at, block, hurting);
-          hurting = false;
-          if (!broke || !h.characterOf(ctx, key)?.health) return;
-          continue;
-        }
-        // Less than a cell doesn't take it to the next.
-        if (left < 1) return;
-        h.put(ctx, h.characterOf(ctx, key)!, {...to, y: 0, vy: 0, crouch: false, grip: 0});
-        at = to;
-        left--;
-        hurting = true;
       }
     }
   };

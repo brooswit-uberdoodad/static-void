@@ -133,6 +133,11 @@ namespace StaticVoid
     {
         public string roomId;
         public StaticVoidNpcState[] rows;
+        /// Where the room's creature stands, or lies, by the fields a walking
+        /// NPC has for that (walks, px, pz, y, vy, crouch, grip); the
+        /// rest of it is its StaticVoidEntityState. An older server sends none:
+        /// walks is false, and it fills the cell it is on.
+        public StaticVoidNpcState creature;
     }
 
     /// One item the server lets this player see: on the ground in the room

@@ -48,8 +48,8 @@ const player = c => ({name: c.sender.name, key: 'player:' + c.sender.toHexString
     db.motion.identity.update({...db.motion.identity.find(c.sender), y: base, vy: 0, crouch: false, grip: 0, ...p})
     for (const k of w.survey.windowFor(db.explorer.identity.find(c.sender))) if (!db.chunk.key.find(k.key)) db.chunk.insert({key: k.key, roomId: 'alpha', payload: JSON.stringify(w.survey.materialize('alpha', w.seed, k.cx, k.cz))}) }})
 const A = player(w.host), P = player(B), E = npc(N, 'ember’s'), T = npc(M, 'tide’s'), all = [A, P, E, T]
-const slime = {name: 'the creature', key: 'creature:alpha', body: () => { const e = db.entity.roomId.find('alpha'); return {x: e.x, z: e.z, y: base, vy: 0} }, health: () => db.entity.roomId.find('alpha').health,
-  set(p, health = 20) { db.entity.roomId.update({...db.entity.roomId.find('alpha'), x: p.x, z: p.z, health}) }}
+const slime = {name: 'the creature', key: 'creature:alpha', body: () => db.entityBody.roomId.find('alpha'), health: () => db.entity.roomId.find('alpha').health,
+  set(p, health = 20) { db.entity.roomId.update({...db.entity.roomId.find('alpha'), x: Math.round(p.x), z: Math.round(p.z), health}); db.entityBody.roomId.delete('alpha'); db.entityBody.insert({roomId: 'alpha', y: base, vy: 0, crouch: false, grip: 0, ...p}) }}
 db.entity.insert({roomId: 'alpha', x: X - 14, z: Z - 12, health: 20, revision: 1})
 const stateOf = c => { const s = db.hitState.key.find(c.key); return s && s.until > w.clock ? s.state : 'normal' }, lost = c => 20 - c.health()
 /** These on the plot, and everybody where given or out of the way, unhurt. */
@@ -67,23 +67,22 @@ const went = c => c.body().x - X
 const thrown = [P, E, T]
 // ---- 1. It holds ----
 for (const c of [...thrown, slime]) {
-  // Two cells off: 1.2 along, and 2.8 of 4 left, three blows of the five a stone takes. The creature goes one whole cell.
+  // Two cells off: 1.2 along, and 2.8 of 4 left, three blows of the five a stone takes.
   stage(post(STONE, 2, 3), [c, 0]); fling(c, 4, A.key)
-  const cells = c === slime ? 1 : 2 - FREE
-  near(went(c), cells, c.name + ', up to it'); assert.equal(lost(c), 3); assert.equal(stateOf(c), 'knockdown')
+  near(went(c), 2 - FREE, c.name + ', up to it'); assert.equal(lost(c), 3); assert.equal(stateOf(c), 'knockdown')
   assert.deepEqual(at(2).slice().sort(), [2, 5, 5], 'one block has it all'); 
 }
 // ---- 2. It breaks ----
 for (const c of [...thrown, slime]) {
   // One cube high, with one blow left in it: that comes off, and the rest of the way is free.
-  const cells = c === slime ? 1 : 2 - FREE
+  const cells = 2 - FREE
   stage(post(WOOD, 2, 1, 1), [c, 0]); fling(c, 4, A.key)
   assert.deepEqual(at(2), [0]); assert.equal(lost(c), 3, 'hurt by what it hit it with')
   near(went(c), 3, c.name + ', through it, one cell short', 1 / 128)
   near(c.body().y, base, 'on the ground')
   // And on into the next, which holds: hurt again by what is left there.
   stage([...post(WOOD, 2, 1, 1), ...post(STONE, 4, 3)], [c, 0]); fling(c, 5, A.key)
-  const second = c === slime ? 3 : 4 - FREE, left = 5 - 1 - second
+  const second = 4 - FREE, left = 5 - 1 - second
   assert.deepEqual(at(2), [0]); near(went(c), second, c.name + ', up to the next', 1 / 128)
   assert.equal(lost(c), Math.floor(5 - cells + 0.5) + Math.floor(left + 0.5)); assert.equal(at(4).reduce((a, b) => a + b), 15 - Math.floor(left + 0.5))
 }

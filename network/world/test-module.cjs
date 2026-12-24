@@ -27,7 +27,7 @@ module.exports = function testModule(out, tables) {
       delete:r=>data.delete(r[name]), count:()=>data.size}
   }
   const db = {explorer:rows('identity'),chunk:rows('key'),player:rows('identity'),lastTile:rows('identity'),
-    entity:rows('roomId'),entityClock:rows('roomId'),reaction:rows('roomId'),room:rows('roomId'),roomSeed:rows('roomId'),
+    entity:rows('roomId'),entityClock:rows('roomId'),entityBody:rows('roomId'),reaction:rows('roomId'),room:rows('roomId'),roomSeed:rows('roomId'),
     motion:rows('identity'),pace:rows('identity'),item:rows('id',true),issued:rows('id'),stance:rows('identity'),npc:rows('key'),
     projectile:rows('id',true),flight:rows('id'),shotClock:rows('roomId'),hitState:rows('key'),hitForce:rows('key'),swing:rows('identity'),
     presence:rows('identity'),block:rows('identity'),guard:rows('identity'),strike:rows('id'),
@@ -37,7 +37,7 @@ module.exports = function testModule(out, tables) {
     vista:rows('identity'),farLand:rows('key'),farClock:rows('roomId'),farNext:rows('roomId'),farWork:rows('key'),
     town:rows('key'),townWork:rows('key'),townPlan:rows('key'),townSite:rows('key'),townBlocks:rows('key'),felling:rows('key'),
     training:rows('key'),folk:rows('key'),route:rows('key'),playtestClock:rows('roomId'),sprint:rows('key'),wallrun:rows('key'),walljump:rows('key'),wallride:rows('key'),feather:rows('key'),rush:rows('key'),anger:rows('key'),
-    townStock:rows('key'),growth:rows('key'),burden:rows('key'),hiring:rows('key'),station:rows('key'),minding:rows('key'),townFall:rows('key'),reputation:rows('key'),townDent:rows('key'),toppled:rows('key'),outpost:rows('key'),lot:rows('key'),posted:rows('key'),ridable:rows('key'),riding:rows('key'),aiming:rows('key'),momentum:rows('key'),...tables}
+    townStock:rows('key'),growth:rows('key'),burden:rows('key'),hiring:rows('key'),station:rows('key'),minding:rows('key'),watched:rows('key'),townFall:rows('key'),reputation:rows('key'),townDent:rows('key'),toppled:rows('key'),outpost:rows('key'),lot:rows('key'),posted:rows('key'),ridable:rows('key'),riding:rows('key'),aiming:rows('key'),momentum:rows('key'),...tables}
   const last = (...args)=>args.at(-1)
   const column = new Proxy({}, {get:()=>()=>column})
   const server = {
@@ -146,7 +146,7 @@ module.exports = function testModule(out, tables) {
     if(id==='./impact'&&impact)return impact
     if(id==='./sweep'&&sweep)return sweep
     if(id==='./projectile'&&projectile)return projectile
-    if(id==='./skills'||id==='./townsfolk'||id==='./towns'||id==='./repute'||id==='./masonry'||id==='./bodies'||id==='./manners'||id==='./leaps'||id==='./country'||id==='./ridables'||id==='./knockback')return load(id)
+    if(id==='./skills'||id==='./townsfolk'||id==='./towns'||id==='./repute'||id==='./masonry'||id==='./bodies'||id==='./manners'||id==='./leaps'||id==='./nav'||id==='./country'||id==='./ridables'||id==='./knockback')return load(id)
     assert.equal(id,'./survey')
     return survey
   },api)

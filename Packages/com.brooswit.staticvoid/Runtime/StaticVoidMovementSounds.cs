@@ -94,7 +94,13 @@ namespace StaticVoid
         }
 
         void Motion(StaticVoidMotionFrame frame) { events.Players(frame, session.Identity, Time.time); }
-        void Npcs(StaticVoidNpcFrame frame) { if (session.IsConnected) events.Npcs(frame, Time.time); }
+        void Npcs(StaticVoidNpcFrame frame)
+        {
+            if (!session.IsConnected) return;
+            events.Npcs(frame, Time.time);
+            var c = frame.creature;
+            if (c.walks && session.CreatureLives) events.Creature(frame.roomId, true, new StaticVoidMovementState { x = c.px, z = c.pz, y = c.y, vy = c.vy, crouch = c.crouch, grip = c.grip }, Time.time);
+        }
         void OwnMoved(StaticVoidMovementState at, double distance, bool fresh)
         {
             own = true;
@@ -107,7 +113,9 @@ namespace StaticVoid
             // The connection is gone: whoever is there after it is new.
             if (!session.IsConnected) { events.Clear(); return; }
             foreach (var entity in snapshot.entities ?? Array.Empty<StaticVoidEntityState>())
-                if (entity != null && entity.roomId == session.RoomId) events.Creature(entity.roomId, entity.health > 0, entity.x, entity.z, Time.time);
+                // Where it stands between cells is Npcs' to tell.
+                if (entity != null && entity.roomId == session.RoomId && (entity.health == 0 || !session.TryCreature(out _)))
+                    events.Creature(entity.roomId, entity.health > 0, entity.x, entity.z, Time.time);
         }
 
         void Quiet()
@@ -155,7 +163,7 @@ namespace StaticVoid
         bool Feet(string who, double x, double z, double y, out Vector3 at)
         {
             float ground = 0;
-            bool there = world == null || (who == "creature" ? world.TryHeight((int)x, (int)z, out ground) : world.TryFeet(x, z, y, out ground));
+            bool there = world == null || (who == "creature" && !session.TryCreature(out _) ? world.TryHeight((int)x, (int)z, out ground) : world.TryFeet(x, z, y, out ground));
             at = new Vector3((float)x, ground, (float)z);
             if (world != null) at = world.transform.TransformPoint(at);
             return there;

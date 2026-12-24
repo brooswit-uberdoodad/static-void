@@ -921,5 +921,24 @@
    "course i32()",
    "at u64()"
   ]
+ },
+ "entity_body": {
+  "options": "{name:\"entity_body\",public:false}",
+  "columns": [
+   "roomId string().primaryKey()",
+   "x f64()",
+   "z f64()",
+   "y f64()",
+   "vy f64()",
+   "crouch bool()",
+   "grip u8()"
+  ]
+ },
+ "watched": {
+  "options": "{name:\"watched\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()"
+  ]
  }
 }

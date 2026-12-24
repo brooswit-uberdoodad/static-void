@@ -196,6 +196,22 @@ namespace StaticVoid
         /// without spawn lists never sends one.
         public event Action<StaticVoidNpcFrame> NpcsChanged;
         public StaticVoidNpcState[] Npcs => npcs == null || npcs.rows == null ? Array.Empty<StaticVoidNpcState>() : npcs.rows;
+        /// Where the room's creature stands between cells, or lies
+        /// (StaticVoidNpcFrame.creature). False from a server that only says
+        /// which cell it is on.
+        public bool TryCreature(out StaticVoidNpcState body)
+        {
+            body = npcs != null ? npcs.creature : default(StaticVoidNpcState);
+            return body.walks;
+        }
+        internal bool CreatureLives
+        {
+            get
+            {
+                foreach (var entity in Entities) if (entity != null && entity.health != 0) return true;
+                return false;
+            }
+        }
         /// Changes with every applied motion frame and on disconnect.
         internal int MotionVersion { get; private set; }
         /// Items the server lets this player see and every player's weapon
@@ -1087,6 +1103,7 @@ namespace StaticVoid
         private readonly Dictionary<string, List<Sample>> samples = new Dictionary<string, List<Sample>>();
         // The same for the NPCs that walk (StaticVoidNpcState.walks).
         private readonly Dictionary<string, List<Sample>> npcSamples = new Dictionary<string, List<Sample>>();
+        private readonly Dictionary<string, List<Sample>> creatureSamples = new Dictionary<string, List<Sample>>();
         private const int KeptSamples = 8;
 
         private void OnEnable()
@@ -1108,6 +1125,7 @@ namespace StaticVoid
             ridableSamples.Clear();
             samples.Clear();
             npcSamples.Clear();
+            creatureSamples.Clear();
         }
 
         private bool Local(string identity) => identity == session.Identity;
@@ -1240,6 +1258,8 @@ namespace StaticVoid
             Sweep(npcs, present);
             npcRigs.IntersectWith(present);
             Forget(npcSamples, present);
+            if (session.TryCreature(out var creature)) Keep(creatureSamples, session.RoomId, now, creature.px, creature.pz, creature.y, 0);
+            else creatureSamples.Clear();
         }
 
         // What an NPC is drawn as: its creature, with what it rides when one rig
@@ -1350,6 +1370,12 @@ namespace StaticVoid
         {
             if (npcCells.Count > 0) PlaceNpcs();
             if (ridables.Count > 0) PlaceRidables();
+            foreach (var pair in creatureSamples)
+            {
+                if (!creatures.TryGetValue(pair.Key, out var creature)) continue;
+                var at = Between(pair.Value);
+                creature.transform.position = Ground(at.x, at.z, at.y, avatarHeight);
+            }
             if (samples.Count == 0) return;
             foreach (var pair in samples)
             {
@@ -1403,8 +1429,9 @@ namespace StaticVoid
             {
                 if (entity == null || string.IsNullOrEmpty(entity.roomId) || (entity.health == 0 && CreateAvatar == null)) continue;
                 present.Add(entity.roomId);
-                Avatar(creatures, "creature", entity.roomId, "Static Void Creature ", new Color(.86f, .27f, .22f, 1f))
-                    .transform.position = Cell(entity.x, entity.z, avatarHeight);
+                var avatar = Avatar(creatures, "creature", entity.roomId, "Static Void Creature ", new Color(.86f, .27f, .22f, 1f));
+                // Once the server reports where it stands between cells, Update has it.
+                if (!creatureSamples.ContainsKey(entity.roomId)) avatar.transform.position = Cell(entity.x, entity.z, avatarHeight);
             }
             Sweep(creatures, present);
         }

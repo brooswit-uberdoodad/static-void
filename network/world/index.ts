@@ -22,7 +22,7 @@ import {move, run, farthest, paced, DUCK, PACE, SPRINT_START, TURN_RATE, bars, d
 import {skillsOf, UNSKILLED, type Skills} from './skills';
 import {CLEAR, type Other, Crowd, among, apart, landedOn, landing, open, other} from './bodies';
 import {gauge, type Course, type Leaper, type Reach as Leaps} from './leaps';
-import type {Ground as Footing} from './nav';
+import {steer, type Ground as Footing} from './nav';
 import {type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade} from './items';
 import {type Breaks, type Shot, type Target, type Vec, at as shotAt, checkBreaks, checkShot, aimOf, fly, flightTime, burstPoint, inBurst, settle, lob, space, terrain, eyeOf, feetOf as rowFeet, MUZZLE} from './arrow';
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type Fall, type State,
@@ -234,6 +234,13 @@ const entityRow = () => ({
   roomId:t.string().primaryKey(), x:t.i32(), z:t.i32(), health:t.u32(), revision:t.u32()
 });
 const entity = table({name:'entity', public:false}, entityRow());
+// Its body, as npc_body is an NPC's: feet and motion between cell centres. A
+// table of its own, because entity is published as it is. It counts only on the
+// cell the entity row has (creatureCharacter), so a room saved before it, or a
+// creature put somewhere by that row alone, stands on its cell's centre. Never subscribed.
+const entityBody = table({name:'entity_body', public:false}, {
+  roomId:t.string().primaryKey(), x:t.f64(), z:t.f64(), y:t.f64(), vy:t.f64(), crouch:t.bool(), grip:t.u8()
+});
 const entityClock = table({name:'entity_clock', public:false}, {
   scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
 });
@@ -684,6 +691,9 @@ const station = table({name:'station', public:false}, {
 // Whom an escort looks after (escorts.ts), from when it takes them on, in its town, until they are dead or have another
 // job. One who is out and has none takes on nobody else before it is home again.
 const minding = table({name:'minding', public:false}, {key:t.string().primaryKey(), roomId:t.string(), who:t.string()});
+// Which of a town's people a player was near when they were last looked at: a tenth
+// of a second ago, then, and not the second it is between two looks at anybody else.
+const watched = table({name:'watched', public:false}, {key:t.string().primaryKey(), roomId:t.string()});
 // The way they are on (nav.ts legs).
 const route = table({name:'route', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), legs:t.string()
@@ -743,7 +753,7 @@ const aiming = table({name:'aiming', public:false}, {key:t.string().primaryKey()
 const playtestClock = table({name:'playtest_clock', public:false}, {
   scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,ridable,riding,aiming,momentum});
+const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,momentum});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.
@@ -1070,7 +1080,7 @@ function dropNpc(ctx:Context, key:string) {
   ctx.db.npcBody.key.delete(key);
   if (toppling(ctx)) ctx.db.toppled.key.delete(npcKey(key));
   ctx.db.campUnit.key.delete(key);
-  if (towns) for (const name of ['folk', 'route', ...towns.folk ? ['burden', 'hiring', 'station', 'minding'] as const : [], ...towns.outposts ? ['posted'] as const : []] as const) ctx.db[name].key.delete(key);
+  if (towns) for (const name of ['folk', 'route', 'watched', ...towns.folk ? ['burden', 'hiring', 'station', 'minding'] as const : [], ...towns.outposts ? ['posted'] as const : []] as const) ctx.db[name].key.delete(key);
   ctx.db.allegiance.key.delete(npcKey(key));
   ctx.db.aiming.key.delete(npcKey(key));
   saveMoves(ctx, npcKey(key), body.roomId, {});
@@ -1178,6 +1188,7 @@ function join(ctx:Context, roomId:string, asked:string, sequenced:boolean, repla
     clearCamps(ctx, roomId);
     const old = ctx.db.entity.roomId.find(roomId);
     const next = rules.initialEntity(origin, ground(ctx,roomId));
+    afresh(ctx, roomId);
     if (next) {
       if (!ground(ctx,roomId).walkable(next.x,next.z) || same(next,origin))
         throw new SenderError('Invalid creature spawn');
@@ -1257,9 +1268,9 @@ function clearPlaytest(ctx:Context) {
   clearShots(ctx, PLAYTEST);
   clearCamps(ctx, PLAYTEST);
   for (const i of [...ctx.db.item.iter()]) if (i.roomId===PLAYTEST) unmake(ctx, i.id);
-  for (const name of ['riding', 'aiming', 'ridable', 'chunk', 'lastTile', 'entity', 'entityClock', 'reaction', 'room', 'roomSeed', 'issued', 'stance',
+  for (const name of ['riding', 'aiming', 'ridable', 'chunk', 'lastTile', 'entity', 'entityBody', 'entityClock', 'reaction', 'room', 'roomSeed', 'issued', 'stance',
     'npcBody', 'allegiance', 'campUnit', 'strike', 'attack', 'attackClock', 'hitState', 'hitForce', 'vista', 'farLand', 'farClock',
-    'farNext', 'folk', 'route', 'burden', 'hiring', 'station', 'minding', 'posted', 'playtestClock', 'sprint', 'wallrun', 'walljump', 'wallride', 'feather', 'rush', 'momentum', 'toppled'] as const) {
+    'farNext', 'folk', 'route', 'watched', 'burden', 'hiring', 'station', 'minding', 'posted', 'playtestClock', 'sprint', 'wallrun', 'walljump', 'wallride', 'feather', 'rush', 'momentum', 'toppled'] as const) {
     const rows = ctx.db[name] as unknown as {iter():Iterable<{roomId:string}>, delete(row:{roomId:string}):boolean};
     for (const row of [...rows.iter()]) if (ofPlaytest(row.roomId)) rows.delete(row);
   }
@@ -1338,7 +1349,7 @@ function step(ctx:Context, dx:number, dy:number, input?:{joinId:string,sequence:
   if (!self.health || knockedDown(p, now)) return refuse('Downed');
   const creature = ctx.db.entity.roomId.find(p.roomId);
   const live = creature?.health ? creature : undefined;
-  if (live && live.x===x && live.z===z || !passes(ctx, playerCharacter(ctx, self), {x,z})) return refuse('Blocked cell');
+  if (!passes(ctx, playerCharacter(ctx, self), {x,z})) return refuse('Blocked cell');
   ctx.db.explorer.identity.update({...p,x,z,processed,nextStep:now+100000n});
   ctx.db.player.identity.update({...self,x,z,equipment:equip(self,{x,z},live)});
   place(ctx, ctx.sender, p.roomId, {x,z}, false);
@@ -1457,8 +1468,10 @@ export const myPositionV1 = db.view({name:'my_position_v1',public:true},
   });
 
 // The creature's turn. It does nothing while it reels from a hit or winds up.
-// A counter without a wind-up lands now; else it may take one cardinal step.
-// Never both in one turn.
+// A counter without a wind-up lands now; else it may walk one cell, to the
+// middle of the next one (rules.entityStep says which). Never both in one turn.
+// It goes there as anybody walks (stride), which stops it at whoever is in the way.
+const CREATURE_TICKS = 20, CREATURE_WALK = 8;
 export const entityTurn = db.reducer({onSchedule:entityClock}, {clock:entityClock.rowType}, (ctx,{clock}) => {
   if (ctx.connectionId !== null || !ctx.sender.isEqual(ctx.databaseIdentity))
     throw new SenderError('server timer only');
@@ -1468,7 +1481,11 @@ export const entityTurn = db.reducer({onSchedule:entityClock}, {clock:entityCloc
   const players = inRoom(ctx,roomId);
   if (!c?.health || !players.length) return;
   if (reactionOf(ctx, c.key) !== 'normal' || pendingAttack(ctx, c.key)) return;
-  const g = ground(ctx,roomId);
+  // Somebody's doing has it in the air: the camps' clock brings it down (comeDown).
+  if (falling(ctx, c.key)) return;
+  const g = ground(ctx,roomId), scene = sceneOf(ctx, roomId, true);
+  // One from before it had a body gets it on its first turn, where it stands.
+  if (!keptBody(ctx, {roomId, x:c.x, z:c.z})) saveBody(ctx, c, {...c.body!, y:other(scene.columns, c.key, c, c.body).y});
   const armed = ctx.db.reaction.roomId.find(roomId);
   if (armed) {
     if (ctx.timestamp.microsSinceUnixEpoch <= armed.armedAt) return;
@@ -1476,11 +1493,17 @@ export const entityTurn = db.reducer({onSchedule:entityClock}, {clock:entityCloc
     if (intent) { perform(ctx, c, intent); return; }
     ctx.db.reaction.roomId.delete(roomId);
   }
-  const dest = rules.entityStep({x:c.x,z:c.z}, players.filter(p=>p.health>0).map(({x,z})=>({x,z})), g);
-  if (!dest) return;
-  if (Math.abs(dest.x-c.x)+Math.abs(dest.z-c.z)!==1 || !g.walkable(dest.x,dest.z) ||
-      !roomFor(ctx, roomId, c.key)(dest)) return;
-  stand(ctx, c, dest);
+  if (part(ctx, c, CREATURE_WALK, scene)) return;
+  const dest = c.body?.vy ? undefined : rules.entityStep({x:c.x,z:c.z}, players.filter(p=>p.health>0).map(({x,z})=>({x,z})), g);
+  const goes = dest && Math.abs(dest.x-c.x)+Math.abs(dest.z-c.z)===1 && g.walkable(dest.x,dest.z) &&
+    roomFor(ctx, roomId, c.key, scene.crowd)(dest);
+  let left = goes ? CREATURE_WALK : 0;
+  stride(ctx, c, CREATURE_TICKS, b => {
+    if (b.vy) return {mx:0, mz:0, bits:0};
+    if (left-- <= 0) return;
+    const {mx, mz} = steer(b, [{...dest!, y:b.y, move:'walk'}], 0);
+    return mx || mz ? {mx, mz, bits:0} : undefined;
+  }, scene);
 });
 
 // ---- The creature's mind ----
@@ -1495,9 +1518,9 @@ export const entityTurn = db.reducer({onSchedule:entityClock}, {clock:entityCloc
 function provoked(ctx:Context, c:Actor, wounded:boolean, reacting:boolean, by:HitBy, g:Ground) {
   const {roomId} = c;
   if (reacting) { ctx.db.reaction.roomId.delete(roomId); return; }
-  const foe = wounded && rules.turnMicros > 0n ? playerOf(ctx, by.who) : undefined;
-  if (foe?.roomId !== roomId || rules.counterDamage(c, foe, g) <= 0 || ctx.db.reaction.roomId.find(roomId)) return;
-  ctx.db.reaction.insert({roomId, target:foe.identity, armedAt:ctx.timestamp.microsSinceUnixEpoch});
+  const from = wounded && rules.turnMicros > 0n ? playerOf(ctx, by.who) : undefined, foe = from && playerCharacter(ctx, from);
+  if (foe?.roomId !== roomId || rules.counterDamage(c, nextCell(c, foe), g) <= 0 || ctx.db.reaction.roomId.find(roomId)) return;
+  ctx.db.reaction.insert({roomId, target:foe.identity!, armedAt:ctx.timestamp.microsSinceUnixEpoch});
   if (counterWindup <= 0n) return;
   const now = characterOf(ctx, c.key)!;
   perform(ctx, now, swingToward(now, foe));
@@ -1507,12 +1530,21 @@ function provoked(ctx:Context, c:Actor, wounded:boolean, reacting:boolean, by:Hi
 // swing, if the game's counter still reaches them.
 function counter(ctx:Context, c:Actor, g:Ground):Intent | undefined {
   const foe = setOn(ctx, c);
-  return foe && rules.counterDamage(c, foe, g) > 0 ? swingToward(c, foe) : undefined;
+  return foe && rules.counterDamage(c, nextCell(c, foe), g) > 0 ? swingToward(c, foe) : undefined;
 }
-const swingToward = (c:Actor, foe:Cell):Intent => {
-  const way = toward(c, foe);
+const swingToward = (c:Actor, foe:Actor):Intent => {
+  const way = toward(spot(c), spot(foe));
   return {act:'swing', ax:Math.round((way?.x ?? 0)*AIM), az:Math.round((way?.z ?? 0)*AIM), press:counterWindup > 0n};
 };
+// The game's rules for the two go by cells (counterDamage, primaryAction), and
+// were written when its cell was its own. Now somebody can be up against it, or on
+// its head, with their middle in that same cell: they count as in the next one on
+// their side.
+function nextCell<T extends Actor>(c:Actor, foe:T):T {
+  if (!same(c, foe) || Math.abs((c.body?.y ?? 0) - (foe.body?.y ?? 0)) > BODY + 0.1) return foe;
+  const a = spot(c), b = spot(foe), dx = b.x-a.x, dz = b.z-a.z;
+  return Math.abs(dx) >= Math.abs(dz) ? {...foe, x:c.x + (dx < 0 ? -1 : 1)} : {...foe, z:c.z + (dz < 0 ? -1 : 1)};
+}
 // The player it is set on, if they are still here and up.
 function setOn(ctx:Context, c:Actor):Actor | undefined {
   const armed = ctx.db.reaction.roomId.find(c.roomId);
@@ -1561,6 +1593,7 @@ export const actionIntent = db.reducer({sequence:t.u32(), choice:t.u32()}, (ctx,
     ctx.db.reaction.roomId.delete(roomId);
     dropAttack(ctx, creatureKey(roomId));
     calm(ctx, creatureKey(roomId));
+    afresh(ctx, roomId);
     ctx.db.entity.roomId.update({...current,...point,health:next.health,revision:current.revision+1});
     for (const p of players) {
       const actionSeq = p.identity.isEqual(actor.identity) ? sequence : p.actionSeq;
@@ -1592,7 +1625,8 @@ export const actionIntent = db.reducer({sequence:t.u32(), choice:t.u32()}, (ctx,
   ctx.db.player.identity.update({...actor,actionSeq:sequence});
   const now = ctx.timestamp.microsSinceUnixEpoch;
   if (now < lease.readyAt || winded(ctx, playerKey(actor.identity))) return;
-  const hit = rules.primaryAction(weapon ? {...actor, equipment:weapon} : actor, current, g);
+  const {x, z} = nextCell(creatureCharacter(ctx, current), playerCharacter(ctx, actor));
+  const hit = rules.primaryAction({...actor, x, z, ...(weapon ? {equipment:weapon} : {})}, current, g);
   const {health, cooldownMicros} = typeof hit === 'number' ? {health:hit, cooldownMicros:0n} : hit;
   if (health === current.health) return;
   if (cooldownMicros > 0n) ctx.db.explorer.identity.update({...lease,readyAt:now+cooldownMicros});
@@ -1688,11 +1722,8 @@ const thrown = new WeakMap<Context, Set<string>>();
 // Throw a character back (knockback.ts).
 const fling = knockback({characterOf, sceneOf, bodiesNear,
   hit:(ctx, c, damage, by) => { hitCharacter(ctx, c, damage, ground(ctx, c.roomId), by); },
-  creatureAt(ctx, roomId) { const e = ctx.db.entity.roomId.find(roomId); return e?.health ? {key:creatureKey(roomId), x:e.x, z:e.z} : undefined; },
-  walkable:(ctx, roomId) => ground(ctx, roomId, !!towns).walkable,
-  fixed:(ctx, c) => (!c.body && c.kind !== 'creature') || bracedUnder(ctx, c),
+  fixed:(ctx, c) => !c.body || bracedUnder(ctx, c),
   put(ctx, c, at) {
-    if (c.kind === 'creature') { stand(ctx, c, at); return; }
     saveBody(ctx, c, {...at, grip:at.grip ?? 0});
     if (!thrown.has(ctx)) thrown.set(ctx, new Set());
     thrown.get(ctx)!.add(c.key);
@@ -1799,15 +1830,31 @@ function npcCharacter(ctx:Context, n:Npc):Actor {
     skills:npcSkills.get(n.creature) ?? UNSKILLED, readyAt:b?.readyAt ?? 0n, downUntil:b?.downUntil ?? 0n, faction:factionOf(ctx, key, roomId), sparing:true};
 }
 
-// The room's one creature: a cell and its health. What it can't do yet follows
-// from the hit it reels from, which is also all that ever holds it.
+// Another creature is there now, or none: nothing of the last one's body is left.
+function afresh(ctx:Context, roomId:string) {
+  const key = creatureKey(roomId);
+  ctx.db.entityBody.roomId.delete(roomId);
+  if (toppling(ctx)) ctx.db.toppled.key.delete(key);
+  saveMoves(ctx, key, roomId, {});
+}
+
+// The room's one creature. Its body counts on the cell its row has: with none
+// there (entityBody) it stands on the middle of that cell, on the ground. What
+// it can't do yet follows from the hit it reels from, which is also all that
+// ever holds it.
 function creatureCharacter(ctx:Context, e:Creature):Actor {
   const {roomId, x, z, health} = e, key = creatureKey(roomId);
   const hit = Number(ctx.db.hitState.count()) ? ctx.db.hitState.key.find(key) : undefined;
   const state = hit ? hit.state as State : 'normal', until = hit?.until ?? 0n;
-  return {key, kind:'creature', roomId, name:'creature', stance:'hostile', x, z, health, skills:UNSKILLED,
+  return {key, kind:'creature', roomId, name:'creature', stance:'hostile', x, z, health, body:creatureBody(ctx, e), skills:UNSKILLED,
     readyAt:state === 'normal' ? 0n : until, downUntil:putsDown(state) ? until : 0n,
     faction:factionOf(ctx, key, roomId), sparing:true};
+}
+
+const creatureBody = (ctx:Reading, e:Creature):Body => keptBody(ctx, e) ?? {x:e.x, z:e.z, y:0, vy:0, crouch:false, grip:0};
+function keptBody(ctx:Reading, {roomId, x, z}:Pick<Creature, 'roomId' | 'x' | 'z'>):Body | undefined {
+  const b = ctx.db.entityBody.roomId.find(roomId);
+  return b && cellOf(b.x)===x && cellOf(b.z)===z ? {x:b.x, z:b.z, y:b.y, vy:b.vy, crouch:b.crouch, grip:b.grip} : undefined;
 }
 
 // One with nobody up. With a rider it is the rider's Character that everybody
@@ -1843,13 +1890,15 @@ const charactersIn = (ctx:Context, roomId:string):Actor[] => [
 type Whereabouts = Crowd<{key:string, x:number, z:number}>;
 function crowdOf(ctx:Context, roomId:string):Whereabouts {
   const crowd:Whereabouts = new Crowd();
+  const e = ctx.db.entity.roomId.find(roomId);
+  if (e?.health) crowd.put({key:creatureKey(roomId), x:e.x, z:e.z});
   for (const n of ctx.db.npc.iter()) if (n.health && n.roomId===roomId) crowd.put({key:npcKey(n.key), x:n.x, z:n.z});
   for (const p of inRoom(ctx, roomId)) if (p.health) crowd.put({key:playerKey(p.identity), x:p.x, z:p.z});
   for (const r of idle(ctx, roomId)) crowd.put({key:ridableKey(r.key), x:cellOf(r.x), z:cellOf(r.z)});
   return crowd;
 }
 // The bodies within some cells of a place, as they stand now: the living but
-// for one. The creature is not among them. Its whole cell is solid (sceneOf).
+// for one.
 // cells: one more than is asked about, for who was knocked aside meanwhile.
 function bodiesNear(ctx:Context, crowd:Whereabouts, columns:Columns, at:{x:number, z:number}, but:string, cells = 2):Other[] {
   // A throw goes further than that.
@@ -1862,6 +1911,10 @@ function bodiesNear(ctx:Context, crowd:Whereabouts, columns:Columns, at:{x:numbe
       const n = ctx.db.npc.key.find(whoOf(key)), b = n?.health ? ctx.db.npcBody.key.find(n.key) ?? undefined : undefined;
       return n?.health ? [other(columns, key, n, b, tallest(ctx, key) ?? mounted.get(n.creature))] : [];
     }
+    if (key.startsWith('creature:')) {
+      const e = ctx.db.entity.roomId.find(whoOf(key));
+      return e?.health ? [other(columns, key, e, creatureBody(ctx, e))] : [];
+    }
     if (key.startsWith('ridable:')) {
       const r = ctx.db.ridable.key.find(whoOf(key));
       return r?.health && !r.rider ? [other(columns, key, {x:cellOf(r.x), z:cellOf(r.z)}, r, kindOf(r.kind)?.seat)] : [];
@@ -1873,16 +1926,14 @@ function bodiesNear(ctx:Context, crowd:Whereabouts, columns:Columns, at:{x:numbe
 // Whether somebody put on a cell's centre in a room would be clear of everyone
 // living there, but for one: on the lowest floor there, or with the feet at y.
 function roomFor(ctx:Context, roomId:string, but = '', crowd?:Whereabouts):(at:Cell, y?:number) => boolean {
-  const columns = columnsFor(ctx, roomId), creature = but.startsWith('creature:') ? undefined : ctx.db.entity.roomId.find(roomId);
-  return (at, y = other(columns, but, at).y) => !(creature?.health && same(creature, at)) &&
+  const columns = columnsFor(ctx, roomId);
+  return (at, y = other(columns, but, at).y) =>
     open(columns, {...at, y}, bodiesNear(ctx, crowd ??= crowdOf(ctx, roomId), columns, at, but));
 }
 // Whether one can be shoved straight to a cell's centre next to it, on the
 // ground it is on, with nobody in the way there or in between.
 function passes(ctx:Context, c:Actor, to:Cell):boolean {
   const {roomId} = c, columns = columnsFor(ctx, roomId), from = spot(c), y = c.body && !columns(from.x, from.z) ? c.body.y : 0;
-  const creature = c.kind === 'creature' ? undefined : ctx.db.entity.roomId.find(roomId);
-  if (creature?.health && same(creature, to)) return false;
   const others = bodiesNear(ctx, crowdOf(ctx, roomId), columns, to, c.key, 3);
   return [0.25, 0.5, 0.75, 1].every(d => open(columns, {x:from.x + (to.x-from.x)*d, z:from.z + (to.z-from.z)*d, y}, others,
     c.body ? Math.max(c.tall ?? 0, heightOf(c.body)) : BODY));
@@ -1943,6 +1994,17 @@ function saveBody(ctx:Context, c:Actor, {wallran, kick, ride, feathered, pace, w
     if (!same(at, n)) ctx.db.npc.key.update({...n, ...at, chunk:chunkAt(n.roomId, at), revision:n.revision+1});
     return;
   }
+  if (c.kind === 'creature') {
+    const {roomId} = c, body = {roomId, x:b.x, z:b.z, y:b.y, vy:b.vy, crouch:b.crouch, grip:b.grip}, e = ctx.db.entity.roomId.find(roomId)!;
+    if (ctx.db.entityBody.roomId.find(roomId)) ctx.db.entityBody.roomId.update(body); else ctx.db.entityBody.insert(body);
+    if (same(at, e)) return;
+    ctx.db.entity.roomId.update({...e, ...at, revision:e.revision+1});
+    for (const p of inRoom(ctx, roomId)) {
+      const equipment = p.health ? equip(p, p, at) : p.equipment;
+      if (equipment !== p.equipment) ctx.db.player.identity.update({...p, equipment});
+    }
+    return;
+  }
   const p = playerRowOf(ctx, c)!, lease = ctx.db.explorer.identity.find(p.identity)!;
   ctx.db.motion.identity.update({...ctx.db.motion.identity.find(p.identity)!, ...b});
   if (same(at, lease)) return;
@@ -1957,17 +2019,7 @@ function saveBody(ctx:Context, c:Actor, {wallran, kick, ride, feathered, pace, w
 // Stand it on a cell centre at ground level, however it got there but by
 // walking (a knock back, the creature's step).
 function stand(ctx:Context, c:Actor, at:Cell) {
-  if (c.kind === 'npc' || c.kind === 'ridable') { saveBody(ctx, c, {x:at.x, z:at.z, y:0, vy:0, crouch:false, grip:0}); return; }
-  if (c.kind === 'creature') {
-    const e = ctx.db.entity.roomId.find(c.roomId)!;
-    ctx.db.entity.roomId.update({...e, x:at.x, z:at.z, revision:e.revision+1});
-    for (const p of inRoom(ctx, c.roomId)) {
-      if (!p.health) continue;
-      const equipment = equip(p, p, at);
-      if (equipment !== p.equipment) ctx.db.player.identity.update({...p, equipment});
-    }
-    return;
-  }
+  if (c.kind !== 'player') { saveBody(ctx, c, {x:at.x, z:at.z, y:0, vy:0, crouch:false, grip:0}); return; }
   const p = playerRowOf(ctx, c)!, creature = ctx.db.entity.roomId.find(p.roomId);
   ctx.db.player.identity.update({...p, x:at.x, z:at.z, equipment:equip(p, at, creature?.health ? creature : undefined)});
   moveExplorer(ctx, p.identity, at);
@@ -2290,8 +2342,6 @@ const feudIn = (ctx:Reading, roomId:string):Feud => ({
 // everywhere: chunks nobody has loaded are read from the seed instead (columnsFor).
 export type Scene = ReturnType<typeof sceneOf>;
 function sceneOf(ctx:Context, roomId:string, everywhere = false) {
-  const creature = ctx.db.entity.roomId.find(roomId);
-  const live = creature?.health ? creature : undefined;
   const chunks = new Map<string, ReturnType<typeof solidCells> | undefined>();
   const chunk = (cx:number, cz:number) => {
     const key = roomId+':'+cx+':'+cz;
@@ -2319,12 +2369,11 @@ function sceneOf(ctx:Context, roomId:string, everywhere = false) {
       }
     return high && over?.felled(x, z) ? 0 : high;
   };
-  const land = (x:number, z:number) => Math.max(Math.abs(x),Math.abs(z)) > 9_999_800 || (held(x, z, reach, size, chunk) && !over?.felled(x, z));
+  const solid = (x:number, z:number) => Math.max(Math.abs(x),Math.abs(z)) > 9_999_800 || (held(x, z, reach, size, chunk) && !over?.felled(x, z));
   return {wall, /** Who is about (bodiesNear), kept up as they walk. */ get crowd() { return crowd ??= crowdOf(ctx, roomId); },
     columns:columnsFor(ctx, roomId, everywhere, over), slopes:slopesFor(ctx, roomId, everywhere), over, get world() { return world ??= arrowWorld(ctx, roomId, over); },
     // A felled tree leaves a stump to stand on (columnsFor) in place of its cell.
-    solid:(x:number, z:number) => (!!live && live.x===x && live.z===z) || land(x, z),
-    /** The same but for the creature, whose cell is solid on every floor. */ land,
+    solid,
     /** A tree a town could fell, still standing. */
     tree:(x:number, z:number) => !!over && !over.felled(x, z) &&
       landChunk(roomId, far ?? seedOf(ctx, roomId), Math.floor(x/size), Math.floor(z/size)).towers.trees.has(x+','+z)};
@@ -2776,6 +2825,7 @@ function nextWorld(ctx:Context, roomId:string, actor:Player, sequence:number) {
   const g = ground(ctx, roomId);
   const old = ctx.db.entity.roomId.find(roomId);
   const next = rules.initialEntity(origin, g);
+  afresh(ctx, roomId);
   if (next && g.walkable(next.x,next.z) && !same(next,origin)) {
     const value = {roomId,x:next.x,z:next.z,health:next.health,revision:(old?.revision ?? 0) + 1};
     if (old) ctx.db.entity.roomId.update(value); else ctx.db.entity.insert(value);
@@ -3071,15 +3121,15 @@ export const bashIntent = db.reducer({sequence:t.u32(), ax:t.i32(), az:t.i32()},
   dropAttack(ctx, playerKey(actor.identity));
   const move = bashMoves[kind];
   if (move.cooldownMicros > 0n) ctx.db.explorer.identity.update({...lease,readyAt:now+move.cooldownMicros});
-  const current = ctx.db.entity.roomId.find(actor.roomId);
+  const foe = characterOf(ctx, creatureKey(actor.roomId)), there = foe && spot(foe);
   const at = standing(ctx, actor);
-  if (!current?.health || !inFront(at.x, at.z, ax, az, current.x, current.z, move.reach, move.arc)) return;
+  if (!foe?.health || !there || !inFront(at.x, at.z, ax, az, there.x, there.z, move.reach, move.arc)) return;
   // Only on the same floor: the same x, z a storey up or down is out of reach.
   const world = arrowWorld(ctx, actor.roomId);
   const mine = m && m.roomId === actor.roomId ? world.feet(m) : world.floor(at.x, at.z);
-  if (Math.abs(mine - world.floor(current.x, current.z)) >= BODY) return;
+  if (Math.abs(mine - feetOf(world, foe)) >= BODY) return;
   const impact = move.impact + (kind === 'shield' ? holding(ctx, actor.identity)?.shieldImpact ?? 0 : 0);
-  hitCharacter(ctx, creatureCharacter(ctx, current), move.damage, ground(ctx, actor.roomId),
+  hitCharacter(ctx, foe, move.damage, ground(ctx, actor.roomId),
     {who:playerKey(actor.identity), impact, cause:kind === 'shield' ? 'bash' : 'kick', weapon:kind, from:at});
 });
 
@@ -3287,11 +3337,11 @@ function landCounter(ctx:Context, c:Actor, seq:number) {
   ctx.db.strike.id.delete(id);
   const foe = setOn(ctx, c), g = ground(ctx, c.roomId);
   ctx.db.reaction.roomId.delete(c.roomId);
-  const damage = foe ? rules.counterDamage(c, foe, g) : 0;
+  const damage = foe ? rules.counterDamage(c, nextCell(c, foe), g) : 0;
   if (!foe || damage <= 0) return;
   const at = spot(foe), y = feetOf(arrowWorld(ctx, c.roomId), foe);
   const outcome = strikeCharacter(ctx, foe, damage, g,
-    {who:c.key, impact:0, cause:'counter', weapon:'', from:{x:c.x, z:c.z}}, 0);
+    {who:c.key, impact:0, cause:'counter', weapon:'', from:spot(c)}, 0);
   ctx.db.strike.insert({id, roomId:c.roomId, by:byOf(c.key), swing:seq, place:0, target:targetName(foe.key), outcome, ...at, y});
 }
 
@@ -4398,7 +4448,8 @@ function attackOn(ctx:Context, c:Actor, foe:Target, facing:{x:number, z:number},
 }
 
 // Sender-scoped: where each NPC in my room that walks really stands, between
-// cell centres and, y, above the ground, as motion_in_my_room has the players;
+// cell centres and, y, above the ground, as motion_in_my_room has the players,
+// and by its character's key (creature:ROOM) the room's creature, once it has a body;
 // its faction, whom it is after ('npc:KEY', 'player:HEX' or '') and the way it
 // faces, by npc row key.
 const npcMotionRow = () => ({key:t.string().primaryKey(), roomId:t.string(), x:t.f64(), z:t.f64(), y:t.f64(),
@@ -4407,11 +4458,16 @@ export const npcMotionInMyRoom = db.view({name:'npc_motion_in_my_room', public:t
   t.array(t.row('NpcMotion', npcMotionRow())), ctx => {
     const self = ctx.db.player.identity.find(ctx.sender);
     if (!self) return [];
-    return [...ctx.db.npcBody.iter()].filter(b=>b.roomId===self.roomId).filter(sees(ctx, self)).map(({key, roomId, x, z, y})=>{
+    const npcs = [...ctx.db.npcBody.iter()].filter(b=>b.roomId===self.roomId).filter(sees(ctx, self)).map(({key, roomId, x, z, y})=>{
       const u = ctx.db.campUnit.key.find(key) ?? (towns && ctx.db.folk.key.find(key));
       return {key, roomId, x, z, y, faction:ctx.db.allegiance.key.find('npc:'+key)?.faction ?? '',
         foe:u?.foe ?? '', fx:u?.fx ?? 0, fz:u?.fz ?? 1};
     });
+    const e = ctx.db.entity.roomId.find(self.roomId);
+    const b = e && keptBody(ctx, e);
+    if (!b) return npcs;
+    const key = creatureKey(self.roomId), {x, z, y} = b;
+    return [...npcs, {key, roomId:self.roomId, x, z, y, faction:ctx.db.allegiance.key.find(key)?.faction ?? '', foe:'', fx:0, fz:1}];
   });
 // How they move besides, as motion_in_my_room has the players: the speed up or
 // down, whether crouched and what the hands do. Only those doing any of it have
@@ -4421,8 +4477,10 @@ export const npcMovesInMyRoom = db.view({name:'npc_moves_in_my_room', public:tru
   t.array(t.row('NpcMoves', npcMovesRow())), ctx => {
     const self = ctx.db.player.identity.find(ctx.sender);
     if (!self) return [];
-    return [...ctx.db.npcBody.iter()].filter(b=>b.roomId===self.roomId && (b.vy !== 0 || b.crouch || b.grip !== 0)).filter(sees(ctx, self))
+    const npcs = [...ctx.db.npcBody.iter()].filter(b=>b.roomId===self.roomId && (b.vy !== 0 || b.crouch || b.grip !== 0)).filter(sees(ctx, self))
       .map(({key, vy, crouch, grip})=>({key, vy, crouch, grip}));
+    const e = ctx.db.entity.roomId.find(self.roomId), b = e && keptBody(ctx, e);
+    return b && (b.vy !== 0 || b.crouch || b.grip) ? [...npcs, {key:creatureKey(self.roomId), vy:b.vy, crouch:b.crouch, grip:b.grip ?? 0}] : npcs;
   });
 
 // Distant land (horizon.ts). Each player's view follows them loosely; its tiles

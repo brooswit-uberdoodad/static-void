@@ -18,7 +18,7 @@ type UnityCallbacks = {
   // Shots in flight in the room (arrows): StaticVoidRoomSession.ApplyShots.
   onShots?: (frame: { roomId: string; rows: unknown[] }) => void;
   // NPCs the world pack's spawn lists placed in the room's resident chunks.
-  onNpcs?: (frame: { roomId: string; rows: unknown[] }) => void;
+  onNpcs?: (frame: { roomId: string; rows: unknown[]; creature?: unknown }) => void;
   // The streamed terrain around this player: StreamedWorld.ApplyWindow / ClearWorld.
   onWindow?: (frame: string) => void;
   onClearWorld?: () => void;
@@ -1268,7 +1268,12 @@ function emitNpcs(session: Session) {
         ...rides('npc:' + row.key),
       };
     });
-    session.callbacks.onNpcs?.({ roomId: session.roomId, rows });
+    // The room's creature walks like them, by its own key; its cell and health
+    // are its entity row's (emit). An older server has no such row.
+    const beast = motion.get('creature:' + session.roomId), how = moves.get('creature:' + session.roomId);
+    const creature = beast && { key: beast.key, roomId: session.roomId, walks: true, px: beast.x, pz: beast.z, y: beast.y,
+      vy: how?.vy ?? 0, crouch: how?.crouch ?? false, grip: how?.grip ?? 0 };
+    session.callbacks.onNpcs?.({ roomId: session.roomId, rows, ...creature && { creature } });
   });
 }
 

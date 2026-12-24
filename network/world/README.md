@@ -98,7 +98,8 @@ chunks loaded around the room's players.
   a crescent flying side by side in one room.
 * While a live creature has a live player, a scheduled turn runs every
   `turnMicros`: one counter against the last player who hit it, or one
-  cardinal step from `entityStep`. A creature in a hit reaction skips its turns.
+  cardinal step from `entityStep`, walked as anybody walks. A creature in a hit
+  reaction, or in the air, skips its turns.
 * Hit reactions (`impact.ts`). Every hit that leaves its target alive (a swing,
   a shot, a bash or kick, the creature's counter) comes to a force on the server,
   a whole number with no upper end: 0 nothing; 1 a flinch, which interrupts and
@@ -156,8 +157,7 @@ chunks loaded around the room's players.
   | the same with a wall 0.2 behind the last | 0.9, 0.9 and 0.2 | 4, 7 and 3 + 3 |
 
   All of it is put down to whoever landed the first hit: a kill, a grudge, a block.
-  The creature keeps to cells, so it goes by whole ones, and less than one left
-  doesn't move it. `knockback.test.cjs` checks this over open ground, against walls
+  `knockback.test.cjs` checks this over open ground, against walls
   and through people, `towns-knockback.test.cjs` through what a town built.
 * The Bash control, `bashIntent(sequence, ax, az)`: one button. While a
   blocking item (a shield) is raised it is a shield bash (Impact 1, plus the
@@ -509,7 +509,11 @@ things stay apart:
 The tables, saves and views that clients know are as they were: `playerCharacter`,
 `npcCharacter` and `creatureCharacter` read a character from its rows, and
 `saveBody`, `saveHealth` and `delay` write it back. An NPC that walks has a private `npc_body` row and
-shows in `npc_motion_in_my_room`. `by` in `hit_state`, `strikes` and `blocks`
+shows in `npc_motion_in_my_room`. So does the creature, by the private `entity_body`
+and the key `creature:ROOM`. A room saved before it had a body has no such row: the
+creature is on the middle of the cell its `entity` row says, and gets one there on
+its first turn. The row counts only on that cell, so an older server may move it in
+between, and nothing else of the save changes. `by` in `hit_state`, `strikes` and `blocks`
 is the player's identity, `npc:KEY`, or empty for the creature. A knock back
 never ends on a cell another living character stands on, whoever is knocked.
 
@@ -598,7 +602,8 @@ below). Nobody is ever pushed by another's step.
 Somebody held up by a head, before slipping off it, isn't free in the air
 (`walk.ts` `LOW`): crouch works there as on the ground, and off the head the body
 stands up again.
-The dead are in nobody's way. The creature's whole cell is solid, as before.
+The dead are in nobody's way. The room's creature is a body like the rest, not a
+solid cell.
 
 * Everybody's ticks go through it: a player's `walkIntent` and `stepIntent` at any
   speed, and all an AI's (`stride`). The old one-cell steps are refused where
@@ -662,9 +667,13 @@ blocks wait for two at rest who lean over their place: they step back
 
 What still differs, and isn't solved yet:
 
-* The creature moves by its own rule. It has no body: `entityTurn` takes one
-  cardinal step from the game's `entityStep` on its own clock, not a `walk`
-  intent, so it can't take stairs, jump or climb.
+* The creature walks with everybody's steps, but where to is still the game's
+  `entityStep`: on its own clock, one cell of open ground at a time. So it takes
+  no stairs, never jumps or climbs, and on top of a wall it stays there until
+  something throws it off. It goes round nobody: whoever is in the way stops it.
+* The game's `counterDamage` and `primaryAction` go by cells. Somebody up against
+  the creature, or on its head, with their middle in its own cell counts as in the
+  next one on their side.
 * The creature's counter is the shared attack up to the moment it lands (its
   wind-up, clock, seq and cancelling). Then it does the game's `counterDamage`
   to the one player it is set on, where any other swing lets a crescent go. Its
@@ -866,7 +875,7 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   The player's integer cell (`player`, `explorer`, `my_position`) is always
   the cell under that position, so windows, goals, combat and resume work on
   cells as before. Collision is the server's: solid tile footprints (X/Z half
-  extents swapped on odd turns), plus the live creature's cell. Unknown
+  extents swapped on odd turns), then everybody's bodies. Unknown
   terrain holds: a cell is solid until every chunk that could hold a footprint
   over it (within the catalog's widest solid half extent, `reach`) has a row,
   so a walker waits at a seam whose chunk is still pending and walks on the
@@ -1226,8 +1235,8 @@ where you arrive. That guarantees a walking route from the entrance to the top.
 * Walking is floor-aware (`walk.ts climb`): inside a tower region the motion
   row's `y` is the walker's feet. It steps up or down at most 0.35 cubes
   between cells, needs `BODY` headroom, goes over an edge only as Edges (above) has it, and walks up a
-  ramp. Open terrain is walked exactly as before with `y` 0. Creatures and
-  cardinal steps still use the cell grid, where a tower block on any storey
+  ramp. Open terrain is walked exactly as before with `y` 0.
+  Cardinal steps still use the cell grid, where a tower block on any storey
   is a solid cell. The client draws the cubes (`StreamedWorld`), predicts the
   same climb with `StaticVoidWalk.Climb` over `StreamedWorld.Column`, and
   places walkers with `StreamedWorld.TryFeet`. Anything that needs to stand a
@@ -1444,6 +1453,7 @@ older server fails only that one) and draws each NPC as a capsule on its cell,
 tinted by stance (`StaticVoidReplicatedMovement`), shown only once its ground
 has loaded locally. A character set with a kind named `npc:` plus the creature
 (`npc:knight`) draws that creature as a rigged character instead;
+`StaticVoidRoomSession.TryCreature` says where the room's creature stands between cells.
 `StaticVoidRoomSession.Npcs` and `NpcsChanged` give a game the rows to draw its
 own. NPCs from a spawn list only stand where they were placed, and a defeated
 one would come back when its chunk loads again; the ones that walk and fight
@@ -1586,8 +1596,7 @@ landing with; a bad number stops the module at its start.
   go by the stair where there is one near enough.
 
 Known limits: a standing person's head is over a level jump's reach (1.8 cells to
-1.2), so it takes a height, somebody who crouches, or feathering (2.27); the creature
-is a solid cell and can't be landed on; somebody who leaves the room in the air doesn't land.
+1.2), so it takes a height, somebody who crouches, or feathering (2.27); somebody who leaves the room in the air doesn't land.
 
 `landing.test.cjs` checks all this through the reducers, players and NPCs landing on
 each other every way round; `impact.test.cjs` the numbers, `bodies.test.cjs` the
@@ -1638,7 +1647,8 @@ sword and by arrow with the wave cap.
 Every character's movement is heard through one path too. `MovementEvents`
 (Unity runtime) is told where characters are, tick by tick, in the same few
 numbers for all (`StaticVoidMovementState`): other players from `MotionChanged`,
-NPCs from `NpcsChanged`, the room's creature from its cell, and this player from
+NPCs from `NpcsChanged`, the room's creature from the same frame (`StaticVoidNpcFrame.creature`; its cell, with
+an older server), and this player from
 its own prediction (`OwnMoved`). It makes one `MovementEvent` for each:
 
 * `step`: a foot down, by the distance really covered: half a stride from
@@ -2118,7 +2128,9 @@ their chest to it must be clear of blocks, bar those of its own cell.
 
 Everything runs on the room's camp clock while somebody is in the room, near or
 not. People within 72 cells of a player are looked after ten times a second; the
-rest take a second's walking at once. Hosting a room founds its towns anew;
+rest take a second's walking at once. Who was near one at their last look is on record
+(private table `watched`), so the next one after a player leaves is worth the tenth it is,
+also when the server has started again in between. Hosting a room founds its towns anew;
 joining and resuming find them as they are.
 
 A server published again with other data goes on with the towns its rooms have.
@@ -2184,7 +2196,8 @@ grudges published over.
 `towns-spares.test.cjs` holds a raid back from a town with too few soldiers and sends it
 when there are enough.
 `towns-paces.test.cjs` times riders at one and a quarter and one and three
-quarters, near a player and far from one, and has two barracks choose in one look.
+quarters, near a player, far from one and as one leaves them, and has two barracks
+choose in one look.
 `towns-corner.test.cjs` puts two foes round a corner from each other, near enough to
 hit but for it: a soldier steps up and hits with the first swing, and a worker, who
 can't, goes on with their work.

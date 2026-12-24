@@ -155,15 +155,21 @@ namespace StaticVoid
             Forget(npcs);
         }
 
-        /// The room's creature, which goes from cell to cell. alive: whether there
-        /// is one.
+        /// The room's creature from a server that only says which cell it is on.
+        /// alive: whether there is one.
         public void Creature(string roomId, bool alive, int x, int z, double now)
+        {
+            Creature(roomId, alive, new StaticVoidMovementState { x = x, z = z }, now);
+        }
+
+        /// The room's creature, where it stands.
+        public void Creature(string roomId, bool alive, StaticVoidMovementState at, double now)
         {
             Enter(roomId);
             if (!alive) { creature = null; return; }
             bool known = creature != null;
             if (!known) creature = new Track { who = "creature" };
-            Follow(creature, new StaticVoidMovementState { x = x, z = z }, known, MostMoved, now);
+            Follow(creature, at, known, MostMoved, now);
         }
 
         /// This player, as predicted. moved: how far this tick went, 0 where the

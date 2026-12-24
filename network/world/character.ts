@@ -52,8 +52,7 @@ export type Character = {
    * game's rules, an NPC's from the world pack, which leaves most at 0. */
   skills:Skills;
   /** Undefined for one who stands on its cell and never walks: an NPC that
-   * keeps to its post (a spawn list's), which nothing moves, and the creature,
-   * which steps from cell to cell. */
+   * keeps to its post (a spawn list's), which nothing moves. */
   body?:Body;
   /** Server clock: no new attack before readyAt, no walking before downUntil. */
   readyAt:bigint; downUntil:bigint;
