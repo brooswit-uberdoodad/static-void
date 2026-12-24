@@ -3779,6 +3779,11 @@ export const wallrideInMyRoom = db.view({name:'wallride_in_my_room', public:true
     });
   });
 
+// What a landing takes in this game (rules.ts fall, its defaults filled in), for
+// each client to price the fall somebody is in as fallDamage does. No row: nothing.
+export const fallRulesView = db.view({name:'fall_rules', public:true},
+  t.array(t.row('FallRule', {safe:t.f64(), full:t.f64(), damage:t.u32(), curve:t.f64()})), _ctx => fallRules ? [fallRules] : []);
+
 // How long a player can feather for in this game (rules.ts skills.feather), for
 // each client to predict its own with. No row: no player does. The same for
 // everyone.
@@ -3790,6 +3795,22 @@ export const myFeather = db.view({name:'my_feather', public:true},
   t.array(t.row('FeatherUsed', {used:t.u32()})), ctx => {
     const used = featheredOf(ctx, playerKey(ctx.sender));
     return used ? [{used}] : [];
+  });
+// The same for everybody in the room, by the keys of wallride_in_my_room, and
+// with the NPCs left out that it leaves out: whoever's goes up is feathering
+// now, which others hear and see. A view of its own, because what a published
+// one gives can't change.
+export const feathersInMyRoom = db.view({name:'feathers_in_my_room', public:true},
+  t.array(t.row('FeatherInRoom', {key:t.string().primaryKey(), used:t.u32()})), ctx => {
+    const self = Number(ctx.db.feather.count()) ? ctx.db.player.identity.find(ctx.sender) : undefined;
+    const rows = self ? [...ctx.db.feather.iter()].filter(r => r.roomId === self.roomId) : [];
+    if (!self || !rows.length) return [];
+    const seen = sees(ctx, self);
+    return rows.filter(r => {
+      if (!r.key.startsWith('npc:')) return true;
+      const body = ctx.db.npcBody.key.find(whoOf(r.key));
+      return !!body && seen(body);
+    }).map(({key, used}) => ({key, used}));
   });
 
 export const stanceInMyRoom = db.view({name:'stance_in_my_room', public:true},

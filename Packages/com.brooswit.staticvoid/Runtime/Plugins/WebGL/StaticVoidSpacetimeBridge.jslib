@@ -38,6 +38,7 @@ mergeInto(LibraryManager.library, {
           onSprint: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnSprint', JSON.stringify(frame || {})); },
           onWallrun: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnWallrun', JSON.stringify(frame || {})); },
           onFeather: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnFeather', JSON.stringify(frame || {})); },
+          onFall: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnFall', JSON.stringify(frame || {})); },
           onLoading: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnLoading', JSON.stringify(frame || {})); },
           onRidables: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnRidables', JSON.stringify(frame || {})); },
           onLand: function (frame) { SendMessage(gameObject, 'StaticVoidSession_OnLand', String(frame)); },

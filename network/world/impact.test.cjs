@@ -90,14 +90,18 @@ assert.deepEqual(atLeast({state:'knockdown',until:200n},100n,3,d),{force:3,state
 const fall=checkFall({},20)
 assert.deepEqual(fall,{safe:10,full:20,damage:3,curve:1})
 assert.deepEqual([0,-7.5,5.5,10,11.5,12,14.5,15.5,18.5,20,30].map(v=>fallDamage(fall,v)),[0,0,0,0,0,1,1,2,3,3,3])
-for (const f of [{},{safe:0,damage:100},{safe:5,full:12,damage:40,curve:2},{curve:0.5,damage:9},{damage:0}]) {
+// FALLS_OUT, if given, receives them for StaticVoidFallRule (tools/world/MovementEventsCheck.cs).
+const falls=[]
+for (const f of [{},{safe:0,damage:100},{safe:5,full:12,damage:40,curve:2},{curve:0.5,damage:9},{damage:0},{full:12.5,damage:7,curve:4},{safe:2.5,damage:1}]) {
   const rule=checkFall(f,20)
   let last=0
   for (let v=0;v<=20;v+=0.125) {
     const d=fallDamage(rule,v)
     assert.ok(Number.isInteger(d)&&d>=last&&d<=rule.damage&&(v>rule.safe||d===0)&&(v<rule.full||d===rule.damage),JSON.stringify([f,v,d])); last=d
+    falls.push([rule.safe,rule.full,rule.damage,rule.curve,v,d].join(' '))
   }
 }
+if (process.argv[2]) require('node:fs').writeFileSync(process.argv[2],falls.join('\n')+'\n')
 assert.ok(fallDamage(checkFall({damage:100,curve:2},20),15)<fallDamage(checkFall({damage:100},20),15),'a curve over 1 is gentle at first')
 for (const bad of [{safe:-1},{safe:20},{safe:NaN},{full:10},{full:21},{full:NaN},{damage:-1},{damage:1.5},{damage:70000},{curve:0},{curve:5},{curve:NaN}])
   assert.throws(()=>checkFall(bad,20),/fall\./,JSON.stringify(bad))
