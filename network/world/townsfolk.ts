@@ -2514,7 +2514,7 @@ export function townsfolk(h: Hooks) {
     const {town: has, war} = ownedBy(ctx, town);
     return idle(from, has, war, what => ctx.db.townNeed.key.find(stockKey(town.key, what)) ?? undefined);
   };
-  /** Whether somebody may make what a shop is known for out of that already (`folk.shops`): out of what isn't for anything but more gear
+  /** Whether somebody may make what a shop is known for out of that on a turn (`folk.shops`): out of what isn't for anything but more gear
    * than anybody waits for. */
   const canTurn = (ctx: Context, town: Town, from: Price): boolean => {
     if (!towns!.folk?.shops) return false;
@@ -2531,15 +2531,17 @@ export function townsfolk(h: Hooks) {
     return low.some(l => works.some(w => recipesAt(w).some(r => r.items?.[l.item] && covers(has, r.from, only(keep, r.from)) &&
       benchesOf(ctx, w.key).some(b => r.station.includes(b.name) && !held.has(b.key) && !crafts.some(o => o.key === b.key) && !stalled(ctx, w.key, b)))));
   }
-  /** With `folk.shops`, whether nothing is begun or paid for on behalf of a shop now: something is to be mended, a foe is about, or gear
-   * somebody waits for could be made. Who is at something that is paid for finishes it all the same. */
-  const shopsWait = (t: Turn, town: Town, here: TownHere): boolean =>
-    !!towns!.folk?.shops && (worksOf(t.ctx, town).some(broken) || !!foesAbout(t, town, here) || gearDue(t, town));
+  /** Whether somebody set out for it on a turn for a shop and hasn't paid for it yet. */
+  const onTurn = (r: Craft): boolean => !r.paid && r.left > 0;
+  /** Whether nobody has a turn for a shop now, nor pays for what they set out for on one: something is to be mended, a foe is about, or gear
+   * somebody waits for could be made. Who is at something that is paid for finishes it all the same, and what is made last of all goes by none of it. */
+  const turnsWait = (t: Turn, town: Town, here: TownHere): boolean =>
+    worksOf(t.ctx, town).some(broken) || !!foesAbout(t, town, here) || gearDue(t, town);
   /** What a town's shops are known for and have none of, of what it can make now: a turn for those, before the next thing is built. While
    * one of its people is at something for a shop nobody else is. */
   function turnsOf(t: Turn, town: Town, here: TownHere): {w: Work, next: Ware}[] {
     const {ctx} = t, crafts = craftsOf(ctx, town);
-    if (crafts.some(r => r.who && wareOf(ctx, r)) || shopsWait(t, town, here)) return [];
+    if (crafts.some(r => r.who && wareOf(ctx, r)) || turnsWait(t, town, here)) return [];
     let store: ReturnType<typeof piecesOf> | undefined;
     return worksIn(t, town).flatMap(w => waresAt(w).filter(r => r.staple).flatMap(next =>
       !(store ??= piecesOf(ctx, stockOf(town.key))).some(i => i.slot === w.key && next.items![i.def]) && canTurn(ctx, town, next.from) ? [{w, next}] : []));
@@ -2619,8 +2621,8 @@ export function townsfolk(h: Hooks) {
       ctx.db.craft.key.delete(r.key);
       if (r.paid && recipe) { const row = ctx.db.town.key.find(town.key)!, has = ownedBy(ctx, row); own(ctx, row, {...has, town: plus(has.town, recipe.from)}); }
     }
-    // Nor does anybody go on to what a shop is to have and isn't paid for once that has to wait.
-    for (const r of craftsOf(ctx, town)) if (!r.paid && wareOf(ctx, r) && shopsWait(t, town, here)) {
+    // Nor does anybody go on to what they had a turn for and isn't paid for once that has to wait.
+    for (const r of craftsOf(ctx, town)) if (onTurn(r) && turnsWait(t, town, here)) {
       const f = ctx.db.folk.key.find(r.who);
       ctx.db.craft.key.delete(r.key);
       if (f) release(ctx, f);
@@ -2640,7 +2642,7 @@ export function townsfolk(h: Hooks) {
     if (!at || !by(at, 1)) return false;
     if (!r.paid) {
       const {from} = recipe;
-      if (!covers(ownedBy(ctx, town).town, from, only(keptBack(ctx, town), from)) || (wareOf(ctx, r) && !canSpare(ctx, town, from) && !(wareOf(ctx, r)!.staple && canTurn(ctx, town, from)))) { ctx.db.craft.key.delete(place); return false; }
+      if (!covers(ownedBy(ctx, town).town, from, only(keptBack(ctx, town), from)) || (wareOf(ctx, r) && !(onTurn(r) ? canTurn : canSpare)(ctx, town, from))) { ctx.db.craft.key.delete(place); return false; }
       spend(ctx, town, from);
       ctx.db.craft.key.update({...r, paid: true, left: recipe.seconds * 1000, until: now + micros(recipe.seconds)});
     } else if (!r.until) ctx.db.craft.key.update({...r, until: now + BigInt(r.left) * 1000n});
@@ -2675,7 +2677,7 @@ export function townsfolk(h: Hooks) {
       if (r === 'none') { miss(at.key); return false; }
       if (r === 'later') { m.save({at: ''}); return true; }
       const old = ctx.db.craft.key.find(at.key);
-      if (old) ctx.db.craft.key.update({...old, who: f.key}); else ctx.db.craft.insert({key: at.key, roomId: t.roomId, town: town.key, work: w.key, recipe, who: f.key, paid: false, left: 0, until: 0n});
+      if (old) ctx.db.craft.key.update({...old, who: f.key}); else ctx.db.craft.insert({key: at.key, roomId: t.roomId, town: town.key, work: w.key, recipe, who: f.key, paid: false, left: what === 'turn' ? 1 : 0, until: 0n});
       t.makes.delete(town.key);
       const whose = holds.get(at.key);
       if (whose) reserve(t, town, whose.key, unitOf(town, whose.unit)!, w.key);
@@ -2687,8 +2689,6 @@ export function townsfolk(h: Hooks) {
       const w = works.find(w => w.key === r.work), at = w && benchesOf(ctx, r.work).find(b => b.key === r.key);
       if (w && at && free(w, at) && begin(w, at, r.recipe)) return true;
     }
-    // Something that is paid for is finished last of all whatever comes up, or it would keep the place from others; nothing new is begun.
-    if (what === 'wares' && shopsWait(t, row, here)) return false;
     for (const {w, next} of what === 'turn' ? turns.filter(o => pays(o.next)) : what === 'wares' ? waresNext(t, town, r => pays(r) && canSpare(ctx, row, r.from)) : [])
       for (const at of benchesOf(ctx, w.key)) if (next.station.includes(at.name) && !crafts.some(r => r.key === at.key) && free(w, at) && begin(w, at, next.name)) return true;
     const all = works.flatMap(w => recipesAt(w).map(recipe => ({w, recipe}))).sort((a, b) => a.recipe.seconds - b.recipe.seconds || far(doorOf(here, a.w.index), c) - far(doorOf(here, b.w.index), c));
@@ -3703,9 +3703,9 @@ export function townsfolk(h: Hooks) {
     } else if (f.job === 'mine' && carrying < def.load) {
       if (stroke({on: 'mine'})) return;
     } else if (f.job === CRAFT && own.target) {
-      // It is paid for with the first stroke: what came up since they set out goes before a shop then too.
+      // It is paid for with the first stroke: what came up since they set out goes before a turn for a shop then too.
       const r = ctx.db.craft.key.find(own.target);
-      if (r && !r.paid && wareOf(ctx, r) && shopsWait(t, m.town, m.here)) ctx.db.craft.key.delete(r.key);
+      if (r && onTurn(r) && turnsWait(t, m.town, m.here)) ctx.db.craft.key.delete(r.key);
       else if (stroke({on: 'craft', place: own.target})) return;
     } else if (f.job === 'crop' && carrying < def.load && own.target) {
       if (stroke({on: 'crop', work: own.target})) return;
