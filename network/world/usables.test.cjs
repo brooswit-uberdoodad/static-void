@@ -173,7 +173,7 @@ const errors=ts.getPreEmitDiagnostics(program)
 assert.equal(errors.length,0,ts.formatDiagnostics(errors,{getCanonicalFileName:f=>f,getCurrentDirectory:()=>out,getNewLine:()=>'\n'}))
 program.emit()
 const {missing,checkUsables,withUsables,chargesLeft,spent}=require(out+'/check/usables.js')
-const walk=require(out+'/check/walk.js'), {TICK_MICROS,cellOf,SPRINT,JUMP,HOLD,DUCK,STEP,RADIUS}=walk
+const walk=require(out+'/check/walk.js'), {TICK_MICROS,cellOf,SPRINT,JUMP,HOLD,DUCK,STEP,RADIUS,PACE}=walk
 const load=require('./test-module.cjs')
 let {api,client,timer,db,rules,survey,rolls}=load(out)
 const notes=[], S=1_000_000n
@@ -980,6 +980,12 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
     assert.ok(people()<.5,'somebody is in the way'); near(people('ghostly'),12*STEP,'but not for it')
     const wall={x:-19+.5-RADIUS,z:-28}, blocked=is=>{ settle(wall); assert.ok(!scene().columns(-19,-28)&&scene().columns(-18,-28)); if (is) ail(is); return go(10,1000,0,0) }
     assert.ok(blocked()<.001&&blocked('ghostly')<.001,'a wall is a wall')
+
+    // Slippery: a second to get going and one to stop, a player's by their own ticks and an NPC's by the camps' clock.
+    { settle(); ail('slippery'); const off=go(20,0,1000,0); assert.ok(off>walk*.9&&off<walk*1.2,name+' sets off slowly: '+off); assert.ok(db.momentum.key.find(c.key)?.speed>.95*PACE)
+      const from={...c.body()}; if (c===A) go(30,0,0,0); else { assert.ok(db.campClock.roomId.find('alpha')); wait(S,true) }
+      const on=Math.hypot(c.body().x-from.x,c.body().z-from.z); assert.ok(on>1.7&&on<2.1,name+' slides on: '+on); assert.equal(db.momentum.key.find(c.key),undefined,'and is still')
+      settle(); go(20,0,1000,0); if (c===A) assert.equal(go(5,0,0,0),0,'nobody else does'); else { const at=c.body().z; wait(S/2n,true); assert.equal(c.body().z,at,'nobody else does') } }
 
     // Wallborne, in a game where nobody wallruns: up along a wall for as long as run is held.
     const up=(...is)=>{ settle(wall); is.forEach(w=>ail(w)); let top=0; step(0,0,JUMP|HOLD); for (let i=0; i<30; i++) { step(0,0,SPRINT); top=Math.max(top,c.body().y) } return [top,c.body().y] }

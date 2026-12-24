@@ -3,7 +3,7 @@
 // with one of them on, then with several, each tick made of what was asked as
 // index.ts stride makes it. Nobody rooted or asleep leaves where they are,
 // nobody grounded gets off the ground or takes hold of anything, a quick one
-// goes further than another could, a springy one twice as high, nobody gets
+// goes further than another could, a springy one twice as high, one with no grip slides on, nobody gets
 // out of the yard or into a cube, and each does what it is for. And a leap that an
 // item gave (walk.ts soars): it goes the way it was thrown at that speed, whatever is
 // asked for, until it lands, catches a ledge or has run into something. What players
@@ -99,12 +99,38 @@ const PLAYER={sprint:1,acceleration:0,juke:0}
   notes.push('what each is for')
 }
 {
+  // With no grip: a second to get up to a walk and one to stop, two cells on; a turn goes wide; and a wall ends it.
+  const way=['slippery'], sum=path=>path.reduce((n,w)=>n+w.far,0), east=[1000,0,0], still=[0,0,0], walked={speed:PACE,course:90000}
+  const off=go(way,{x:-8},repeat(20,east),{columns:open})
+  assert.ok(off.every((w,i)=>near(w.far,STEP*Math.min(1,(i+1)/20)))&&near(off.at(-1).far,STEP),'sets off slowly: '+off.map(w=>w.far))
+  const on=go(way,{x:-8,...walked},repeat(25,still),{columns:open})
+  assert.ok(near(sum(on),1.9,.05)&&on.slice(1).every((w,i)=>w.far<=on[i].far)&&on.slice(-4).every(w=>w.far===0&&!w.speed),'slides on: '+sum(on))
+  assert.equal(sum(go([],{x:-8,...walked},repeat(5,still),{columns:open})),0,'with a grip it stops')
+  const round=go(way,{x:-8,...walked},repeat(40,[0,1000,0]),{columns:open})
+  assert.ok(round.at(-1).x>-8+1&&near(round.at(-1).far,STEP)&&near(round.at(-1).x,round.at(-2).x)&&round.every(w=>w.far<=STEP+1/256),'goes wide: '+round.at(-1).x)
+  assert.ok(go(way,{x:7,z:-4,...walked},repeat(60,still)).at(-1).x<10,'comes to rest'); { const all=go(way,{x:9.5,z:-4,speed:3*PACE,course:90000},repeat(20,still)), w=all.at(-1); assert.ok(w.x<11.21&&w.x>11.1&&all.findIndex(w=>w.far===0)<6,'a wall ends it: '+JSON.stringify(w)) }
+  // Along a wall only what is lost on it goes.
+  { const w=go(way,{x:11.2,z:-6,speed:PACE,course:45000},repeat(3,still)).at(-1); assert.ok(w.z>-5.7&&near(w.x,11.2,.05)&&w.speed>PACE*.4,'along a wall: '+JSON.stringify(w)) }
+  // Its feet leave the ground as they went, and in the air it steers like anybody; crouched it walks as ever.
+  { const w=go(way,{x:-8,...walked},[[0,0,JUMP],...repeat(3,still)],{columns:open}); assert.ok(near(w[0].far,STEP*.95)&&w[1].vy&&w[1].far===0) }
+  assert.ok(near(go(way,{x:-8,crouch:true},repeat(3,[1000,0,DUCK]),{columns:open}).at(-1).far,go([],{x:-8,crouch:true},repeat(3,[1000,0,DUCK]),{columns:open}).at(-1).far))
+  // A sprint builds up behind it, and what it had stays on the walker when the key is let go.
+  for (const more of [{step:STEP*2},{skills:PLAYER}]) {
+    const all=go(way,{x:-9},[...repeat(50,[1000,0,SPRINT]),...repeat(60,still)],{columns:open,...more})
+    assert.ok(all[49].far>STEP*1.9&&all[50].far>STEP*1.8&&!all[50].pace&&all[50].speed&&all.slice(51,60).every((w,i)=>w.far<all[50+i].far),'from a sprint: '+all[49].far)
+  }
+  // Somebody in the way stops it, never entered; held where it is, it stays.
+  { const w=go(way,{x:-1,z:-5,speed:2*PACE,course:90000},repeat(40,still),{others:crowd}); assert.ok(w.every(w=>Math.hypot(w.x-1,w.z+5)>=CLEAR-1/1024)&&w.at(-1).x<1.01,'somebody: '+w.at(-1).x) }
+  for (const held of ['rooted','asleep']) assert.ok(go(['slippery',held],{x:-8,...walked},repeat(4,east),{columns:open}).every(w=>w.far===0),held)
+  notes.push('no grip')
+}
+{
   // Seeded, keys at random, each of them alone and then several together.
   let state=77
   const next=()=>(state=(Math.imul(state,1664525)+1013904223)>>>0)/4294967296
-  const seen={asked:0,up:0,wall:0,held:0,quick:0,through:0,floated:0,still:0}
+  const seen={asked:0,up:0,slid:0,wall:0,held:0,quick:0,through:0,floated:0,still:0}
   const mixes=[[],...WAYS.map(w=>[w]),['quick','springy'],['swift','nimble','quick'],['wallborne','feathered'],['quick','ghostly','springy'],
-    ['rooted','feathered'],['grounded','quick','wallborne'],['asleep','springy','quick'],['swift','wallborne','feathered','springy']]
+    ['rooted','feathered'],['grounded','quick','wallborne'],['asleep','springy','quick'],['swift','wallborne','feathered','springy'],['slippery','quick','springy'],['slippery','swift','wallborne','feathered'],['slippery','ghostly','nimble']]
   for (const names of mixes) for (const skills of [undefined,PLAYER]) for (const others of [undefined,crowd]) {
     const inputs=[], has=n=>names.includes(n), step=skills?0:STEP*1.5; let a=next()*7
     for (let i=0; i<60; i++) {
@@ -123,7 +149,7 @@ const PLAYER={sprint:1,acceleration:0,juke:0}
       const into=crowd.some(o=>o.y<w.y+h&&w.y<o.y+o.height&&Math.hypot(o.x-w.x,o.z-w.z)<CLEAR-1/1024)
       if (others&&has('ghostly')) { if (into) seen.through++ } else if (others) assert.ok(!into,said+', into somebody: '+JSON.stringify(w))
       seen.asked++; if (w.vy>JUMP_SPEED) seen.up++; if (clinging(w.grip)) seen.held++; if (w.wallran>OWN.ticks+1) seen.wall++
-      if (w.feathered>10) seen.floated++; if (has('quick')&&w.far>STEP*1.4) seen.quick++
+      if (w.feathered>10) seen.floated++; if (has('quick')&&w.far>STEP*1.4) seen.quick++; if (has('slippery')&&w.far&&w.was.speed&&Math.abs(w.far/STEP-w.was.speed/PACE)<=1/16) seen.slid++
       assert.ok(w.vy<=SPRINGY_SPEED&&(w.wallran??0)<ENDLESS&&(w.feathered??0)<ENDLESS)
     }
   }

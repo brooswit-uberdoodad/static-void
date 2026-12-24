@@ -1850,9 +1850,10 @@ export const entityTurn = db.reducer({onSchedule:entityClock}, {clock:entityCloc
   const goes = dest && Math.abs(dest.x-c.x)+Math.abs(dest.z-c.z)===1 && g.walkable(dest.x,dest.z) &&
     roomFor(ctx, roomId, c.key, scene.crowd)(dest);
   let left = goes ? CREATURE_WALK : 0;
+  const {slippery} = waysOf(ctx, c.key);
   stride(ctx, c, CREATURE_TICKS, b => {
     if (b.vy) return {mx:0, mz:0, bits:0};
-    if (left-- <= 0) return;
+    if (left-- <= 0) return slippery && b.speed ? {mx:0, mz:0, bits:0} : undefined;
     const {mx, mz} = steer(b, [{...dest!, y:b.y, move:'walk'}], 0);
     return mx || mz ? {mx, mz, bits:0} : undefined;
   }, scene);
@@ -2886,7 +2887,7 @@ function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body, others:readon
     const from:Body = b, tick:Ahead = (askedX, askedZ, bitsAsked) => {
       onto = undefined;
       const {mx, mz, act:bits} = slowed(askedX, askedZ, bitsAsked);
-      const act = gait(mx, mz, bits), near = far > 2 && !ways.ghostly && (act & SPRINT || brisk || from.pace || act & DUCK && from.speed) ? bodiesNear(ctx, crowd, columns, from, c.key, far) : others;
+      const act = gait(mx, mz, bits), near = far > 2 && !ways.ghostly && (act & SPRINT || brisk || from.pace || (act & DUCK || ways.slippery) && from.speed) ? bodiesNear(ctx, crowd, columns, from, c.key, far) : others;
       return run(from, mx, mz, act, sprint, (w, act, step, mx, mz) => {
         // Up on something, all of the two has to pass under what hangs there.
         const over = c.mount && c.tall ? headroom(columns, w.x, w.z, w.y, c.tall) : columns;
@@ -2961,6 +2962,17 @@ function comeDown(ctx:Context, roomId:string, scene:Scene) {
     if (!c?.body?.vy) ctx.db.toppled.key.delete(row.key);
     else if (c.kind !== 'player' || !canWalk(c, ctx.timestamp.microsSinceUnixEpoch))
       stride(ctx, c, WALK_TICKS, b => b.vy ? {mx:0, mz:0, bits:0} : undefined, scene, true);
+  }
+}
+
+// Whoever has no grip (walk.ts drift) slides on when nothing has it walk, as a player's own
+// ticks have them do: an NPC that has not walked in this turn of the clock.
+function slideOn(ctx:Context, roomId:string, scene:Scene) {
+  if (!catalog.size || !Number(ctx.db.momentum.count())) return;
+  for (const row of [...ctx.db.momentum.iter()].sort((a, b) => a.key < b.key ? -1 : 1)) {
+    if (row.roomId !== roomId || !row.key.startsWith('npc:') || row.at >= ctx.timestamp.microsSinceUnixEpoch || !waysOf(ctx, row.key).slippery) continue;
+    const c = characterOf(ctx, row.key);
+    if (c?.health) stride(ctx, c, WALK_TICKS, b => b.speed ? {mx:0, mz:0, bits:0} : undefined, scene);
   }
 }
 
@@ -5326,6 +5338,7 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
     for (const intent of think(ctx, c, u, scene)) perform(ctx, characterOf(ctx, c.key)!, intent, scene);
   }
   if (towns) people.turn(ctx, roomId, sceneOf(ctx, roomId, true));
+  slideOn(ctx, roomId, sceneOf(ctx, roomId, true));
   if (towns) drawWorks(ctx, roomId);
 });
 
