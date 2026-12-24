@@ -369,7 +369,7 @@ export function checkUsables(list:unknown, armour:readonly string[], raises = fa
     const raised = everyPart(e.does!).filter(p => p.do === 'raise').length;
     if (raised && (isArtifact(e) || e.form.kind !== 'self' && e.form.kind !== 'spot' || raised > 1 || !e.does.some(p => p.do === 'raise')))
       fail('one raise goes with a self or a spot, right inside does');
-    if (e.form.kind === 'self' && ['wall', 'bridge'].includes(raising(e)?.shape!)) fail('a wall and a bridge go up on a spot: their user stands where they would');
+    if (raised && (e as Usable).form.kind === 'self' && ['wall', 'bridge'].includes(raising(e)!.shape!)) fail('a wall and a bridge go up on a spot: their user stands where they would');
     if (raised && !raises) fail('raise needs a game with towns, and the blocks to raise in its conjured');
     if (isArtifact(e) && e.on === 'falling' && e.does!.filter(p => p.do === 'revive' || p.do === 'linger').length !== 1) fail('on falling needs one revive or one linger');
     if (everyPart(e.does!).filter(p => p.do === 'zone').length > 1) fail('leaves one zone at most');

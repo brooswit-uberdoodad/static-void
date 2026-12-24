@@ -18,6 +18,7 @@ const quick = {kind: 'scroll', charges: 4, every: 60, cast: 0.2, recover: 0.2}
 const list = [
   ...Object.entries(SHAPES).map(([shape, seconds]) => ({id: 'my_' + shape, ...quick, ai: 'foe', form: SPOT(shape) ? {kind: 'spot', who: 'foes', range: 10, radius: 1, delay: 0.2} : {kind: 'self'}, does: [{do: 'raise', shape, seconds}]})),
   {id: 'far_wall', ...quick, form: {kind: 'spot', who: 'foes', range: 10, radius: 1, delay: 0.2}, does: [{do: 'raise', shape: 'wall', seconds: 20}]},
+  {id: 'dart', ...quick, form: {kind: 'bolt', who: 'foes', speed: 20, range: 9}, does: [{do: 'harm', n: 1}]},
   {id: 'burst', ...quick, form: {kind: 'spot', who: 'foes', range: 10, radius: 1, delay: 0.2}, does: [{do: 'burst', radius: 2, then: [{do: 'harm', n: 1}]}, {do: 'breach', n: 3, radius: 2}]}]
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'conjured-'))
 require('./fixtures/towns.cjs')(out, pack => {
@@ -173,10 +174,21 @@ for (const [name, c] of [['a player', A], ['a town\'s person', N]]) {
   { away(); const ids = []; for (let i = 0; i < 4; i++) { c.set({x: HERE.x - 6 + 3 * i, z: HERE.z - 6}); give(c, 'my_pillar'); assert.equal(c.use(0, EAST) || '', ''); run(0.5); ids.push(rows().map(r => r.id).sort((p, q) => p < q ? -1 : 1).pop()) }
     assert.deepEqual(rows().map(r => r.id).sort((p, q) => p < q ? -1 : 1), ids.slice(1)); const all = rows().flatMap(cellsOf).map(p => at(p.x, p.z)); assert.equal(new Set(all).size, all.length); gone(); nothingLeft() }
 }
-// A swing and a shot meet them as they do a town's.
-{ away(); A.set(HERE); give(A, 'my_pillar'); A.use(0, EAST); run(0.5); const [cell] = cellsOf(rows()[0]), s = scene()
-  assert.ok(s.world.solid(cell.x, cell.base + 1.5, cell.z)); api.inside.people.struck(timer(clock), {key: A.key, faction: 'wild'}, {x: cell.x - 1, z: cell.z, y: cell.base + 1}, {x: 1, z: 0}, 1.5, s.over)
-  gone(); nothingLeft() }
+// A swing meets them as it does a town's, whoever it is; one that is through is gone for the next.
+for (const c of [A, N]) { away(); A.set(HERE); give(A, 'my_pillar'); A.use(0, EAST); run(0.5); const [cell] = cellsOf(rows()[0]), was = rows()[0].state
+  const swing = () => api.inside.people.struck(timer(clock), 'alpha', {key: c.key, faction: 'wild', sparing: c === N}, {x: cell.x - 1, z: cell.z}, {x: 1, z: 0}, [cell.base + 0.5], 1.5, scene())
+  assert.ok(scene().world.solid(cell.x, cell.base + 0.5, cell.z)); assert.equal(swing(), undefined, 'no town had any of it'); assert.notEqual(rows()[0].state, was, c.key)
+  swing(); swing(); assert.equal(rows().length, 0, 'what stood on it falls with it'); nothingLeft() }
+// A shot stops at them, whoever's it is, theirs too.
+for (const c of [A, N]) { const far = () => { give(c, 'dart'); assert.equal(c.use(0, EAST) || '', ''); let x = 0; run(1.5, false, () => { for (const r of db.projectile.iter()) if (r.stopped) x = r.x + r.vx * Number(r.stopped) / 1e6 }); run(12); return x - HERE.x }
+  away(); c.set(HERE); const free = far(); c.set(HERE); give(c, 'far_wall'); assert.equal(c.use(0, DOWN) || '', ''); run(1); const [{x}] = cellsOf(rows()[0]); const short = far(); assert.ok(free > 6 && short < x - HERE.x && short > x - HERE.x - 1.1, c.key + ' ' + [free, short, x - HERE.x]); gone(); nothingLeft() }
+// An AI raises them toward its foe, and only where there is room.
+{ const foe = {key: B.key, radius: 0.3, height: 1.8}, wish = to => api.inside.use.wish(timer(clock), actor(N.key), to && {...foe, ...to}, scene().world)
+  for (const item of ['my_pillar', 'my_wall']) { away(); N.set(HERE); B.set({x: HERE.x + 5, z: HERE.z}); give(N, item); run(0.2)
+    const to = {x: HERE.x + 5, z: HERE.z, y: feet(B)}, want = wish(to); assert.ok(want && want.act === 'use' && want.ax > 0 && Math.abs(want.az) < want.ax / 4, item + ' ' + JSON.stringify(want)); assert.equal(wish(), undefined, 'no foe')
+    assert.equal(N.use(0, want) || '', ''); run(0.6); assert.equal(rows().length, 1); assert.ok(cellsOf(rows()[0]).every(p => p.x > HERE.x && Math.max(Math.abs(p.x - B.body().x), Math.abs(p.z - B.body().z)) > 0.5)); gone()
+    N.set({x: 0, z: 0}); B.set({x: 3, z: 0}); give(N, item); if (item === 'my_pillar') assert.equal(wish({x: 3, z: 0, y: 0}), undefined, 'no room') }
+  nothingLeft() }
 // ---- With a town at work ----
 { const built = () => [...db.townWork.iter()].reduce((n, w) => n + w.total - w.missing, 0), before = built(); let held = 0, freed = 0
 
