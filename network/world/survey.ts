@@ -196,7 +196,7 @@ function flatsOf(seed:number, found:readonly Placement[]):Flat[] {
   const flats:Flat[] = [];
   for (const p of found) {
     const def = world.byId.get(p.id)!;
-    if (def.flatten) flats.push({x:p.x,z:p.z,radius:p.radius,height:def.tower || floorOf(def) !== undefined ? groundOf(p) : p.height,ease:blend});
+    if (def.flatten) flats.push({x:p.x,z:p.z,radius:p.radius,height:def.groundOnly === 'cell' || def.tower || floorOf(def) !== undefined ? groundOf(p) : p.height,ease:blend});
   }
   for (const {site, natural} of townsOf(seed)) {
     const half = site.size/2, {mine} = site;
@@ -510,7 +510,7 @@ export function materialize(roomId:string, seed:number, cx:number, cz:number) {
   const shaped = levelled(raw, flatsOf(seed, found));
   // Old worlds keep their exact payload: cubes appear only when there are some,
   // and the sea's level with a biome digit for every vertex only with a sea.
-  return JSON.stringify({format:catalog.format,catalog:hash,roomId,seed:numberOf(seed),...steepness,...settled,...landed(seed),cx,cz,
+  return JSON.stringify({format:catalog.format,catalog:hash,roomId,seed:numberOf(seed),...steepness,...settled,...landed(seed),...clearings,cx,cz,
     heights:heights(shaped,cx,cz,size),tiles,regions,...(cubes.length ? {cubes} : {}),
     ...(raw.sea !== undefined && raw.land ? {sea:raw.sea, land:digits(raw,x0,z0)} : {})});
 }
@@ -547,6 +547,15 @@ const steepness:{steep?:number} = world.pack.terrain.steep === undefined ? {} : 
 // How many towns lie on it, said the same way once there are more than the two
 // that a chunk without it was made with: another one levels ground and plants a forest.
 const settled:{towns?:number} = (towns?.towns.length ?? 0) > 2 ? {towns:towns!.towns.length} : {};
+// A retired placement changes the visible chunk even when its catalogue and terrain have not changed.
+// Omit the marker for packs without ground-only reservations, preserving their existing chunk stamp.
+const clearings = (() => {
+  const rules = world.pack.structures.filter(s => s.groundOnly);
+  if (!rules.length) return {};
+  let h = 0x811c9dc5;
+  for (const c of JSON.stringify(rules)) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193);
+  return {clearings:(h>>>0).toString(36)};
+})();
 // And whether the pack's `ashore` (towns.ts) took one of them out of the sea on
 // this seed: a chunk made before it did levels the sea floor for it. And whether
 // the land under them is left as it is.
@@ -571,7 +580,7 @@ function stampOf(roomId:string, seed:number):string {
   const key = seed+'/'+roomId;
   let s = stamps.get(key);
   if (!s) {
-    s = JSON.stringify({format:catalog.format,catalog:hash,roomId,seed:numberOf(seed),...steepness,...settled,...landed(seed)}).slice(0,-1) + ',"cx":';
+    s = JSON.stringify({format:catalog.format,catalog:hash,roomId,seed:numberOf(seed),...steepness,...settled,...landed(seed),...clearings}).slice(0,-1) + ',"cx":';
     if (stamps.size >= 16) stamps.clear();
     stamps.set(key, s);
   }

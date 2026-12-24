@@ -3597,3 +3597,5 @@ C# sample. The sequence now originates in the view, not the test driver.
 This is not attached to a controller, 3D solver or live game. An isolated
 SDK run is still needed to verify commit/notification ordering, coalescing
 and reconnect with the real server.
+
+Retiring a former seeded structure without moving nearby terrain is supported by a placement with `groundOnly`: `raw` preserves a raw-height flattened footprint, `cell` preserves a whole-cell floor footprint, and `reserve` maintains only its place in seeded spacing. These rows never have objects, WFC buildings, towers or NPC spawn points; their children must also be ground-only. Existing chunk payloads are regenerated on the next survey reconciliation when the retirement rules change, and far-land keys already include the world pack.

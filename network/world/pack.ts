@@ -24,6 +24,8 @@ export interface StructureDef {
   maxSlope?: number;
   landmark?: {min: number, max: number};
   flatten?: boolean;     // level the ground under the footprint
+  // Retired structure placement: keep its terrain footprint and seeded spacing, with no geometry or inhabitants.
+  groundOnly?: 'raw' | 'cell' | 'reserve';
   object?: number;       // one catalog object at the anchor
   objects?: number[];    // or one of these, picked by the placement's seed
   build?: {tileset: string, width: number, depth: number};  // or a WFC building
@@ -122,6 +124,10 @@ export function compile(pack: WorldPack, known: (id: number) => boolean, shapeOf
     byId.set(s.id, s);
     const shapes = [s.object !== undefined, s.objects !== undefined, s.build !== undefined, s.tower !== undefined].filter(Boolean).length;
     if (shapes > 1) fail(s.name + ' has more than one of object, objects, build and tower');
+    if (s.groundOnly !== undefined) {
+      if (!['raw', 'cell', 'reserve'].includes(s.groundOnly) || shapes || s.spawns?.length) fail(s.name + ' groundOnly cannot contain geometry or spawns');
+      if ((s.groundOnly !== 'reserve') !== !!s.flatten) fail(s.name + ' groundOnly raw/cell must flatten and reserve must not');
+    }
     for (const id of s.object !== undefined ? [s.object] : s.objects ?? []) {
       if (!known(id)) fail(s.name + ' uses unknown object ' + id);
       if (shapeOf(id)) fail(s.name + ' places cube object ' + id + ' on the terrain; cube objects are for towers');
@@ -189,6 +195,7 @@ export function compile(pack: WorldPack, known: (id: number) => boolean, shapeOf
     r.children = (s.children ?? []).map(c => {
       const child = byName.get(c.structure);
       if (!child) fail(s.name + ' has a missing child ' + c.structure);
+      if (s.groundOnly && !child!.groundOnly) fail(s.name + ' groundOnly requires groundOnly children');
       return {rule: rule(child!), x: c.x, z: c.z, turns: c.turns};
     });
     return r;
