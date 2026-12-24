@@ -873,7 +873,7 @@ const sparkUser = table({name:'spark_user', public:false}, {id:t.u64().primaryKe
 // spot goes off, or an aura next does what it does. met: who is on a line now, one to a line of it.
 const field = table({name:'field', public:false}, {id:t.u64().primaryKey().autoInc(), roomId:t.string(), kind:t.string(), def:t.string(), key:t.string(), faction:t.string(), sparing:t.bool(),
   x:t.f64(), y:t.f64(), z:t.f64(), dx:t.f64(), dz:t.f64(), radius:t.f64(), length:t.f64(), nextAt:t.u64(), until:t.u64(), met:t.string()});
-// The shots of one throw that hits nobody twice: which was the first of them, and whom they hit so far.
+// The shots of one throw that reaches nobody twice, one sent back among them: which was the first, and whom any of them has reached so far.
 const volley = table({name:'volley', public:false}, {id:t.u64().primaryKey(), first:t.u64(), met:t.string()});
 // What became of a player's latest request to use something (my_use).
 const lastUse = table({name:'last_use', public:false}, {identity:t.identity().primaryKey(), at:t.u64(), sequence:t.u32(), answer:t.string()});
@@ -4798,7 +4798,8 @@ const sparkKind:ShotKind = {
     let gone = false;
     const resolve = ({key, t}:Contact):Resolution => {
       const c = targetNamed(ctx, roomId, key);
-      const how = c?.health && spark.foes ? turned(ctx, shot, f, c, t, id => { gone = true; ctx.db.spark.insert({id, def}); }) : '';
+      const how = c?.health && spark.foes ? turned(ctx, shot, f, c, t, id => { gone = true; ctx.db.spark.insert({id, def});
+        const thrown = ctx.db.volley.id.find(shot.id); if (thrown) ctx.db.volley.insert({...thrown, id}); }) : '';
       if (how) return 'stopped';
       if (c?.health) spark.meets(c.key, {x:c.x - v.x, y:shotAt(shot, v, shot.gravity, t).y, z:c.z - v.z});
       return 'counted';

@@ -98,6 +98,9 @@ export interface Hands<B> {
   pull(b:B, cells:number, to:Vec):void;
   /** Thrown up at so many cells a second. */
   lift(b:B, speed:number):void;
+  /** Only for a throw that reaches nobody twice (usables.ts once): those of these that nothing
+   * of it has reached yet, who count as reached from now on. */
+  fresh?(bs:readonly B[]):B[];
   /** Where it is, a little off its floor; undefined once it is gone. */
   where(b:B):Vec | undefined;
 }
@@ -152,9 +155,13 @@ export function wholly<B>(hands:Hands<B>, does:readonly Part[], b:B, from:Vec, w
 
 /** Everything a list does where it lands, or round the one it is on. met: whoever it
  * has done something to already, and leaves out of what it does round there. Walls
- * come last: people had their shelter until then. */
+ * come last: people had their shelter until then. Of a throw that reaches nobody
+ * twice, the bursts of one landing share whom they reach, and those further in, or of
+ * its other bolts, leave them out. */
 export function land<B>(hands:Hands<B>, does:readonly Part[], at:Vec, who:Who, met:(b:B)=>boolean = () => false) {
-  for (const p of does) if (p.do === 'burst') { for (const b of hands.near(at, p.radius!, within(p, who))) if (!met(b)) wholly(hands, p.then!, b, at, within(p, who)); }
+  const round = (p:Part) => hands.near(at, p.radius!, within(p, who)).filter(b => !met(b));
+  const open = hands.fresh && new Set(hands.fresh(does.flatMap(p => p.do === 'burst' ? round(p) : [])));
+  for (const p of does) if (p.do === 'burst') { for (const b of round(p)) if (!open || open.has(b)) wholly(hands, p.then!, b, at, within(p, who)); }
     else if (lies(p)) hands.lay(p, at);
   for (const p of does) if (p.do === 'breach') hands.breach(at, p.n!, p.radius!);
 }

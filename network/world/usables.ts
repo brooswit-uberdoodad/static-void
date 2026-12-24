@@ -21,8 +21,9 @@ export type Form = {
   // touch: the nearest one in front within `reach` cells. cone: everybody in front
   // within `reach` cells and `arc` degrees, unless a wall is between. coat: on the
   // weapon of the kit in use, drawn or put away: the next `hits` hits with it do this too.
-  // fan: `count` bolts at once, spread level over `arc` degrees. once: of all of them only one
-  // hits the same body. spot: a ring on the floor where they aim, up to `range` cells off:
+  // fan: `count` bolts at once, spread level over `arc` degrees. once: together they reach
+  // the same body once, by a hit or a burst, however deep that is; what waits (after, fell) may
+  // hold no burst or spread then. spot: a ring on the floor where they aim, up to `range` cells off:
   // everybody within `radius` of it once `delay` seconds are over. line: a strip `length` cells
   // long there, across the way they look, for `seconds`: whoever comes onto it, once, and
   // again only after having left it. aura: goes with the user for `seconds`, everybody within
@@ -277,6 +278,8 @@ export function checkUsables(list:unknown, armour:readonly string[]):Map<string,
     checkParts(fail, e.does, {artifact:isArtifact(e), falling:isArtifact(e) && e.on === 'falling', who:roundOf(e),
       mine:isArtifact(e) || e.form.kind === 'self', depth:1, round:!isArtifact(e) && over.has(e.form.kind)});
     if (!isArtifact(e) && (e.form.kind === 'fan' || e.form.kind === 'line') && everyPart(e.does).some(p => p.do === 'user')) fail('a ' + e.form.kind + ' does nothing to its user');
+    if (!isArtifact(e) && e.form.once && everyPart(e.does).some(p => (p.do === 'after' || p.do === 'fell') && everyPart(p.then ?? []).some(q => q.do === 'burst' || q.do === 'spread')))
+      fail('a fan with once reaches nobody twice, so no burst or spread can wait inside its after or fell');
     if (everyPart(e.does!).filter(p => p.do === 'zone').length > 1) fail('leaves one zone at most');
     if (everyPart(e.does!).filter(p => p.do === 'user').length > 1) fail('names the user once at most');
     out.set(e.id, e);

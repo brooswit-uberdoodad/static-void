@@ -255,11 +255,12 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
       inBurst(at, radius, h.targetOf(world, c), world.solid)).map(c => c.key);
   }
   /** What the interpreter (effects.ts) works with, for one use. Everybody is looked up again at each part.
-   * first: true once a use, for what it does to its user. */
-  function handsFor(ctx:Context, by:Side, roomId:string, world:World, weapon:string, quiet = false, steady = false, first = once()):Hands<string> {
+   * first: true once a use, for what it does to its user. fresh: of a throw that reaches nobody twice. */
+  function handsFor(ctx:Context, by:Side, roomId:string, world:World, weapon:string, quiet = false, steady = false, first = once(), fresh?:Hands<string>['fresh']):Hands<string> {
     const here = (key:string) => { const c = h.characterOf(ctx, key); return c?.roomId === roomId ? c : undefined; };
     const alive = (key:string) => { const c = here(key); return c?.health ? c : undefined; };
     return {
+      fresh,
       harm(key, n, impact, from) { const c = alive(key); if (c) h.hit(ctx, c, n, {who:by.key, impact, cause:'shot', weapon, from:{x:from.x, z:from.z}, quiet, steady:steady && !impact}); },
       mend(key, n) { const c = alive(key), to = c && mended(ctx, c, n); if (c && to !== undefined) h.saveHealth(ctx, c, to); },
       put(key, is, seconds) { const c = alive(key); if (c) put(ctx, c, is, seconds, by.key); },
@@ -282,7 +283,8 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
       },
       spread(key, radius) {
         const c = here(key), rows = c ? having(ctx, key, true) : [];
-        if (rows.length) for (const k of near(ctx, by, roomId, world, middle(world, c!), radius, 'foes')) for (const row of k === key ? [] : rows) { const o = alive(k); if (o) passOn(ctx, row, o, by.key); }
+        const round = rows.length ? near(ctx, by, roomId, world, middle(world, c!), radius, 'foes').filter(k => k !== key) : [];
+        for (const k of fresh ? fresh(round) : round) for (const row of rows) { const o = alive(k); if (o) passOn(ctx, row, o, by.key); }
       },
       pull(key, cells, to) { if (alive(key)) h.pull(ctx, key, to, cells, {who:by.key, impact:0, cause:'shot', weapon, from:{x:to.x, z:to.z}, quiet}); },
       lift(key, speed) { if (alive(key)) h.lift(ctx, key, speed, by.key); },
@@ -456,17 +458,25 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     const row = ctx.db.spark.id.find(id), e = row && usable(row.def);
     if (!e) return undefined;
     const met = new Set(struck), feud = h.feudIn(ctx, roomId), {does} = e, kind = e.form.who!;
-    // Whether it did something to its user yet is kept: this is built anew at every step of its way.
-    const on = handsFor(ctx, by, roomId, world, e.id, false, false, () => { if (ctx.db.sparkUser.id.find(id)) return false; ctx.db.sparkUser.insert({id}); return true; });
-    const direct = onBodies(does), first = touches(does);
-    // Of a throw that hits nobody twice, the others go past whom one of them hit.
+    // Of a throw that reaches nobody twice, whom any of its shots has reached so far, by a hit or by
+    // what goes off round one: the others go past them and leave them out.
     const volley = ctx.db.volley.id.find(id), had = new Set(volley?.met.split(' '));
+    const fresh = !volley ? undefined : (keys:readonly string[]) => {
+      const more = [...new Set(keys)].filter(key => !had.has(nameOf(key)));
+      for (const key of more) had.add(nameOf(key));
+      if (more.length) for (const row of [...ctx.db.volley.iter()]) if (row.first === volley.first) ctx.db.volley.id.update({...row, met:[...had].join(' ').trim()});
+      return more;
+    };
+    // Whether it did something to its user yet is kept: this is built anew at every step of its way.
+    const on = handsFor(ctx, by, roomId, world, e.id, false, false, () => { if (ctx.db.sparkUser.id.find(id)) return false; ctx.db.sparkUser.insert({id}); return true; }, fresh);
+    const direct = onBodies(does), first = touches(does);
     const targets = [...h.charactersIn(ctx, roomId)].filter(c => c.health > 0 && !had.has(nameOf(c.key)) && (kind === 'foes' ? mayShoot(by, c, feud) && !cowed(ctx, by.key, c.key)
       : mayMend(by, c, feud) && (!direct || able(ctx, by, world, does, c, undefined, 'friends')))).map(c => h.targetOf(world, c));
     return {targets, foes:kind === 'foes',
       meets(key:string, from:Vec) {
         met.add(nameOf(key));
-        if (volley) for (const row of [...ctx.db.volley.iter()]) if (row.first === volley.first) ctx.db.volley.id.update({...row, met:row.met ? row.met + ' ' + nameOf(key) : nameOf(key)});
+        // With nothing for whoever it hits, what goes off there is what reaches them.
+        if (first) fresh?.([key]);
         if (direct) reach(on, does, key, from, kind);
       },
       ends(p:Vec) { land(on, does, p, kind, key => first && met.has(nameOf(key))); }};

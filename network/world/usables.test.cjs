@@ -90,6 +90,10 @@ const spray={kind:'fan',who:'foes',speed:20,range:12,count:3,arc:10}, fields=[
   {id:'off_dart',...cast,does:[{do:'has',is:'disarmed',seconds:2}]},
   {id:'sly_dart',...cast,does:[{do:'when',if:'unaware',then:[{do:'harm',n:3}]}]},
   {id:'long_dart',...cast,form:{...cast.form,range:16},does:[{do:'harm',n:1},{do:'when',if:'far',then:[{do:'harm',n:2}]}]}]
+// Hits nobody twice, whatever its bolts do round there.
+const boom=(then,radius=3)=>({do:'burst',radius,then}), harm1={do:'harm',n:1}, forks=[['fork_blast',[harm1,boom([harm1])]],['fork_boom',[boom([harm1])]],['fork_chain',[boom([harm1,boom([harm1])])]],
+  ['fork_when',[harm1,{do:'when',if:{healthAtMost:20},then:[boom([harm1,boom([harm1])])]}]],['fork_both',[boom([harm1]),boom([{do:'has',is:'dulled',seconds:9}])]],['fork_plague',[{do:'has',is:'dulled',seconds:9},{do:'spread',radius:3}]]]
+fields.push(...forks.map(([id,does])=>({id,kind:'scroll',...helps,form:{...spray,once:true},does})),{id:'flood_blast',kind:'scroll',...helps,form:spray,does:[harm1,boom([harm1])]})
 list.push(...fields)
 let fixture=fs.readFileSync(path.join(world,'fixtures/block-rules.ts'),'utf8')
 const edit=(from,to)=>{ assert.ok(fixture.includes(from),from); fixture=fixture.replace(from,to) }
@@ -659,6 +663,16 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
     c.set(HERE); T.set(at(2)); B.set(at(5,-.44)); go(); assert.deepEqual([T.health(),B.health()],[19,19],'the others go on past it')
     give('wide_fan'); T.set(at(2,-.93)); B.set(at(2,.93)); friend.set(at(4)); go(); assert.deepEqual([T.health(),B.health(),friend.health()],[19,19,20],'from one end of its arc to the other, and no friend')
 
+    // Nor does what goes off round one of them, round another or deeper in, reach somebody again: each has it once,
+    // here with a bolt of its own for either of two who stand in the burst of the other.
+    for (const [def] of forks) { give(def); T.set(at(3,-.5)); B.set(at(3,.5)); friend.set(at(4,1.5)); go(1_500_000n)
+      const has=def==='fork_plague'?[20,20,20]:[19,19,20]; assert.deepEqual([T.health(),B.health(),friend.health(),c.charges(mine)],[...has,3],name+' '+def)
+      if (def==='fork_both'||def==='fork_plague') assert.deepEqual([conditions(T),conditions(B),conditions(friend)],[['dulled'],['dulled'],[]],'all of one landing: '+def) }
+    assert.equal(Number(db.volley.count()),0,'nothing is kept of it')
+    give('flood_blast'); T.set(at(3)); B.set(at(3,1)); go(1_500_000n); assert.ok(T.health()<19&&B.health()<19,'without it, each of them counts')
+    // One that is sent back is of the same throw still.
+    give('fork_blast'); T.set(at(3)); ail(T,'mirrored'); for (const r of [...db.condition.iter()]) if (r.is==='mirrored') db.condition.id.update({...r,left:3}); go(1_500_000n); assert.deepEqual([c.health(),T.health()],[19,20],name+' has it back once')
+
     // A ring under the one they aim at. It goes off where it lies, whoever is there by then; it gives its user something once.
     give('sink_ring'); T.set(at(4)); c.set(HERE,10); go(500_000n); { const [r]=rings(); assert.deepEqual([rings().length,r.kind,r.def,r.who,r.radius],[1,'spot','sink_ring',c.key,2]); assert.ok(Math.hypot(r.x-at(4).x,r.z-at(4).z)<.6&&Math.abs(r.y)<.1,'under it: '+JSON.stringify([r.x,r.y,r.z])); assert.ok(r.at>clock&&r.at<=clock+S,'everybody sees when') }
     B.set(at(4,1)); friend.set(at(4,-1)); assert.equal(T.health(),20,'not yet'); wait(S); assert.deepEqual([T.health(),B.health(),friend.health(),c.health(),rings().length],[18,18,20,12,0],name+"'s ring goes off")
@@ -788,7 +802,8 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
     ['hand_spark',e=>{e.form.reach=9},/touch\.reach/],['hand_spark',e=>{e.form.who='all'},/a touch is for/],['flame_fan',e=>{e.form.arc=200},/a cone needs/],['flame_fan',e=>{delete e.form.reach},/a cone needs/],['tar_oil',e=>{e.form.hits=0},/a coat needs/],['tar_oil',e=>{e.form.who='friends'},/for friends|a coat needs/],
     ['leech_dart',e=>{e.does.push(e.does[1])},/the user once at most/],['healing_draught',e=>{e.does=[{do:'user',then:[{do:'mend',n:1}]}]},/other than the user/],['healing_draught',e=>{e.does=[{do:'steal'}]},/other than the user/],['spite_ring',e=>{e.does=[{do:'user',then:[{do:'mend',n:1}]}]},/not for one/],
     ['slow_dart',e=>{delete e.does[0].then},/does must list/],
-    ['fork_spray',e=>{e.form.count=1},/a fan needs/],['fork_spray',e=>{e.form.arc=200},/a fan needs/],['fork_spray',e=>{e.form.who='friends'},/a fan needs/],['slow_dart',e=>{e.form.once=true},/once is for a fan/],['fork_spray',e=>{e.does.push({do:'user',then:[{do:'mend',n:1}]})},/nothing to its user/],
+    ['fork_spray',e=>{e.form.count=1},/a fan needs/],['fork_spray',e=>{e.form.arc=200},/a fan needs/],['fork_spray',e=>{e.form.who='friends'},/a fan needs/],['slow_dart',e=>{e.form.once=true},/once is for a fan/],...['sink_ring','chalk_line','cold_aura'].map(id=>[id,e=>{e.form.once=true},/once is for a fan/]),
+    ...['after','fell'].flatMap(d=>[boom([harm]),{do:'spread',radius:2},{...low,then:[boom([harm])]}].map(p=>['fork_spray',e=>{e.does.push({do:d,seconds:2,then:[p]})},/reaches nobody twice/])),['fork_spray',e=>{e.does.push({do:'user',then:[{do:'mend',n:1}]})},/nothing to its user/],
     ['sink_ring',e=>{e.form.radius=9},/a spot needs/],['sink_ring',e=>{e.form.delay=0},/a spot needs/],['sink_ring',e=>{e.form.who='all'},/a spot needs/],['chalk_line',e=>{e.form.length=30},/a line needs/],['chalk_line',e=>{delete e.form.seconds},/a line needs/],['warm_aura',e=>{e.form.every=0.1},/an aura needs/],
     ...['fork_spray','chalk_line','cold_aura'].map(id=>[id,e=>{e.does=[{do:'zone',radius:2,seconds:3,every:1,then:[harm]}]},/zone can't be inside/])]) bad(id,change,why)
   for (const is of ['disarmed','unyielding','leeching','farsighted','arrowproof','mirrored','primed']) bad('root_band',e=>{e.while[0].is=is},/while must list/)

@@ -1075,9 +1075,11 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   (`weapon`) with none there. A shot or a swing is the weapon's it left (`coated_shot`, written as it leaves and gone with the shot):
   changing kits, putting the weapon away or having another of the same kind in hand by the time it lands makes no difference, each of
   two weapons has only what is on itself, and once the weapon is dropped or somebody else's nothing more comes of it. Like everything else it asks for a free off hand, so a drawn bow is put away first.
-* **More than one place.** A `fan` is `count` bolts at once, level over `arc` degrees; with `once` they hit nobody twice between them
-  (`volley`). A `spot` is a ring on the floor where its user aims, up to `range` off, which goes off after `delay` on whoever stands in
-  it then. A `line` lies across the way they look, `length` long or as far as there is room, and does its part to whoever comes onto it,
+* **More than one place.** A `fan` is `count` bolts at once, level over `arc` degrees; with `once` they reach nobody twice between them,
+  by a hit, by a `burst` round where any of them lands or by one inside of that (`volley`): the bursts of the first landing that reaches
+  somebody all do their part, everything after it leaves them out, and a bolt sent back still counts. A `burst` or `spread` that would
+  only come later (`after`, `fell`) is refused beside it. A `spot` is a ring on the floor where its user aims, up to `range` off, which
+  goes off after `delay` on whoever stands in it then. A `line` lies across the way they look, `length` long or as far as there is room, and does its part to whoever comes onto it,
   again only once they have left it. An `aura` goes with its user and does its part every `every` seconds. The last three are rows of
   their own (`field`), so a republish keeps them; a new line or aura of one item takes the place of its user's old one, an aura ends as
   its user falls, and all of them go when their user leaves. NPCs don't step round rings and lines yet.
