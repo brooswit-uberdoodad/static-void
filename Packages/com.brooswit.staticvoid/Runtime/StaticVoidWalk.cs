@@ -1352,10 +1352,10 @@ namespace StaticVoid
                 foreach (var cd in order)
                 {
                     if (cd == 0) continue;
-                    double ax = x, az = z;
+                    double ax = x, az = z, feet;
                     if (pass > 0)
                     {
-                        Over(ref ax, ref az, from, Body, DirX[cd] * reach, DirZ[cd] * reach, solid, columns, null, false);
+                        Over(ref ax, ref az, from, Body, DirX[cd] * reach, DirZ[cd] * reach, solid, columns, null, false, out feet);
                         if (Reframe(columns, x, z, ax, az, from) != from) continue;
                     }
                     var holds = Holds(columns, ax, az, cd);
@@ -1726,8 +1726,8 @@ namespace StaticVoid
                 if (a == 0) way = go > 2 ? 3 : 1;
             }
             var c = Nearer(d == 1 ? pz : px, pace);
-            double nx = x, nz = z, ignored;
-            Over(ref nx, ref nz, y, Body, d == 1 ? a - px : c - px, d == 1 ? c - pz : a - pz, solid, columns, null, false);
+            double nx = x, nz = z, ignored, feet;
+            Over(ref nx, ref nz, y, Body, d == 1 ? a - px : c - px, d == 1 ? c - pz : a - pz, solid, columns, null, false, out feet);
             var f = Reframe(columns, x, z, nx, nz, y);
             vy = 0;
             if (nx != x || nz != z || way != d)
@@ -1911,8 +1911,8 @@ namespace StaticVoid
             if (leap == null) leap = Bare;
             var way = d % 2 != 0 ? d + 1 : d - 1;
             var far = leap.LeapOut * TickSeconds;
-            double tx = x + DirX[way] * far, tz = z + DirZ[way] * far, nx = x, nz = z;
-            Over(ref nx, ref nz, y, h, DirX[way] * far, DirZ[way] * far, solid, columns, slopes, false);
+            double tx = x + DirX[way] * far, tz = z + DirZ[way] * far, nx = x, nz = z, feet;
+            Over(ref nx, ref nz, y, h, DirX[way] * far, DirZ[way] * far, solid, columns, slopes, false, out feet);
             if (Math.Abs(nx - tx) > 2 * Edge || Math.Abs(nz - tz) > 2 * Edge) return 0;
             return Kick * leap.LeapPush + way;
         }
@@ -1972,8 +1972,8 @@ namespace StaticVoid
                 }
                 return;
             }
-            double nx = x, nz = z;
-            Across(ref nx, ref nz, y, h, mx, mz, step, solid, columns, slopes, grip == Stepped);
+            double nx = x, nz = z, feet;
+            Across(ref nx, ref nz, y, h, mx, mz, step, solid, columns, slopes, grip == Stepped, out feet);
             var f = Reframe(columns, x, z, nx, nz, y);
             if (Overlaps(columns, nx, nz, f, h)) return;
             x = nx; z = nz; y = f;
@@ -1991,15 +1991,16 @@ namespace StaticVoid
         }
 
         // walk.ts airAxis: X first, then Z, at the height a body in the air is at.
+        // feet: where they are then, up on open land that came up to them.
         static void Across(ref double x, ref double z, double y, double h, int mx, int mz, double step,
-            Func<int, int, bool> solid, Func<int, int, WalkColumn> columns, Func<int, int, WalkGrade> slopes, bool stepped)
+            Func<int, int, bool> solid, Func<int, int, WalkColumn> columns, Func<int, int, WalkGrade> slopes, bool stepped, out double feet)
         {
             var scale = step / Math.Max(Math.Sqrt((double)mx * mx + (double)mz * mz), InputScale);
-            Over(ref x, ref z, y, h, mx * scale, mz * scale, solid, columns, slopes, stepped);
+            Over(ref x, ref z, y, h, mx * scale, mz * scale, solid, columns, slopes, stepped, out feet);
         }
 
         static void Over(ref double x, ref double z, double y, double h, double dx, double dz,
-            Func<int, int, bool> solid, Func<int, int, WalkColumn> columns, Func<int, int, WalkGrade> slopes, bool stepped)
+            Func<int, int, bool> solid, Func<int, int, WalkColumn> columns, Func<int, int, WalkGrade> slopes, bool stepped, out double feet)
         {
             double x0 = x, z0 = z;
             var on = stepped ? Bearing(columns, x0, z0, y) : 0;
@@ -2009,13 +2010,43 @@ namespace StaticVoid
             if (slopes != null) ax = Reach(slopes, columns, solid, y, x0, z0, ax, z0, true);
             // Its feet as the column it is in by now counts them.
             var f = Reframe(columns, x0, z0, ax, z0, y);
+            var carried = Meets(columns, x0, z0, ax, z0, y, f);
+            if (carried)
+            {
+                if (Overlapped(columns, Quantize(ax), z0, h)) { ax = x0; f = y; } else f = 0;
+            }
             var next = stepped ? Bearing(columns, ax, z0, f) : 0;
             var az = Axis(z0, ax, dz, (a, c) =>
                 AirBlocks(columns, solid, c, a, ax, z0, f, h, stepped, stepped ? Math.Max(next, Row(columns, ax, z0, f, a, false)) : 0));
             az = Flanks(columns, ax, z0, f, ax, Clip(columns, ax, z0, f, h, 0, az, false), h, false, 0);
             if (slopes != null) az = Reach(slopes, columns, solid, f, ax, z0, ax, az, false);
+            // All the way at once, but from where the land carried it on the way.
+            double fromX = carried ? ax : x0, from = carried ? f : y;
             z = Quantize(az);
             x = Quantize(ax);
+            feet = Reframe(columns, fromX, z0, x, z, from);
+            if (!Meets(columns, fromX, z0, x, z, from, feet)) return;
+            if (!Overlapped(columns, x, z, h)) { feet = 0; return; }
+            z = z0;
+            feet = Reframe(columns, fromX, z0, x, z, from);
+            if (Meets(columns, fromX, z0, x, z, from, feet)) feet = 0;
+        }
+
+        // walk.ts meets: whether open land rises to the feet of a body in the air, and
+        // past them, on its way from (fromX, fromZ), where they are at y, to (x, z),
+        // where that is f.
+        static bool Meets(Func<int, int, WalkColumn> columns, double fromX, double fromZ, double x, double z, double y, double f)
+        {
+            return f < 0 && columns(CellOf(x), CellOf(z)) == null && (y >= 0 || columns(CellOf(fromX), CellOf(fromZ)) != null);
+        }
+
+        // Whether a body with its feet on open land there reaches into anything over it.
+        static bool Overlapped(Func<int, int, WalkColumn> columns, double x, double z, double h)
+        {
+            double floor, ceiling;
+            bool hit;
+            Around(columns, x, z, 0, h, out floor, out ceiling, out hit);
+            return hit;
         }
 
         // walk.ts flank: whether a wall stands in the row of cells next, beside a body that doesn't reach into it.
@@ -2289,10 +2320,9 @@ namespace StaticVoid
                 else foreach (var b in over) Outside(b, ref px, ref pz);
                 double ax = Math.Abs(px - x0), az = Math.Abs(pz - z0);
                 if (ax + az >= least || ax > Step + 2 * Edge || az > Step + 2 * Edge) continue;
-                double tx = x0, tz = z0, low, high;
+                double tx = x0, tz = z0, ty, low, high;
                 bool hit;
-                Over(ref tx, ref tz, y0, h, px - x0, pz - z0, solid, columns, slopes, false);
-                var ty = Reframe(columns, x0, z0, tx, tz, y0);
+                Over(ref tx, ref tz, y0, h, px - x0, pz - z0, solid, columns, slopes, false, out ty);
                 Around(columns, tx, tz, ty, h, out low, out high, out hit);
                 if (Math.Abs(tx - px) > 2 * Edge || Math.Abs(tz - pz) > 2 * Edge || ty + vy * TickSeconds + h > high) continue;
                 least = ax + az;
@@ -2425,7 +2455,7 @@ namespace StaticVoid
                 if (length > 0)
                 {
                     var scale = step / Math.Max(length, InputScale);
-                    Across(ref nx, ref nz, y, h, mx, mz, step, solid, columns, slopes, stepped);
+                    Across(ref nx, ref nz, y, h, mx, mz, step, solid, columns, slopes, stepped, out from);
                     // Pushing into a wall with jump held: mantle, once per time in the
                     // air, and not while ducking. A ledge there is room to hang from is
                     // caught instead, on the way down past it (below), but for one the
@@ -2433,7 +2463,6 @@ namespace StaticVoid
                     // gravity, or the one the same press left upward.
                     d = mx != 0 && Math.Abs(nx - (x + mx * scale)) > 2 * Edge ? (mx > 0 ? 1 : 2)
                         : mz != 0 && Math.Abs(nz - (z + mz * scale)) > 2 * Edge ? (mz > 0 ? 3 : 4) : 0;
-                    from = Reframe(columns, x, z, nx, nz, y);
                 }
                 if (d != 0 && !held && (grip == 0 || stepped || (dropped && below == 0)) && (act & Hold) != 0 && ((act & Duck) == 0 || d == lift) && !crouch && hands)
                 {
