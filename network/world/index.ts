@@ -1863,7 +1863,7 @@ export const entityTurn = db.reducer({onSchedule:entityClock}, {clock:entityCloc
   const c = characterOf(ctx, creatureKey(roomId));
   const players = inRoom(ctx,roomId);
   if (!c?.health || !players.length) return;
-  if (stunned(ctx, c.key) || pendingAttack(ctx, c.key)) return;
+  if (checked(ctx, c.key)) return;
   // Somebody's doing has it in the air: the camps' clock brings it down (comeDown).
   if (falling(ctx, c.key)) return;
   const g = ground(ctx,roomId), scene = sceneOf(ctx, roomId, true);
@@ -2042,6 +2042,12 @@ const NO_WAYS:Ways = {};
 const waysOf = (ctx:Context, key:string):Ways => catalog.size ? use.ways(ctx, key) : NO_WAYS;
 /** Whether it can't do anything just now: flinching, staggered, knocked down or asleep. */
 const stunned = (ctx:Context, key:string) => reactionOf(ctx, key) !== 'normal' || catalog.size > 0 && use.asleep(ctx, key);
+/** One the server walks goes nowhere while it reels or strikes: not on what it still had of its last steps either, then or afterwards. Whether that is so. */
+function checked(ctx:Context, key:string):boolean {
+  if (!stunned(ctx, key) && !pendingAttack(ctx, key)) return false;
+  if (Number(ctx.db.momentum.count())) ctx.db.momentum.key.delete(key);
+  return true;
+}
 const creatureKey = (roomId:string) => 'creature:'+roomId;
 const playerKey = (identity:Player['identity']) => 'player:'+hexOf(identity);
 const npcKey = (key:string) => 'npc:'+key;
@@ -3005,7 +3011,9 @@ function comeDown(ctx:Context, roomId:string, scene:Scene) {
 function slideOn(ctx:Context, roomId:string, scene:Scene) {
   if (!catalog.size || !Number(ctx.db.momentum.count())) return;
   for (const row of [...ctx.db.momentum.iter()].sort((a, b) => a.key < b.key ? -1 : 1)) {
-    if (row.roomId !== roomId || !row.key.startsWith('npc:') || row.at >= ctx.timestamp.microsSinceUnixEpoch || !waysOf(ctx, row.key).slippery) continue;
+    if (row.roomId !== roomId || !row.key.startsWith('npc:')) continue;
+    if (checked(ctx, row.key)) continue;
+    if (row.at >= ctx.timestamp.microsSinceUnixEpoch || !waysOf(ctx, row.key).slippery) continue;
     const c = characterOf(ctx, row.key);
     if (c?.health) stride(ctx, c, WALK_TICKS, b => b.speed ? {mx:0, mz:0, bits:0} : undefined, scene);
   }
