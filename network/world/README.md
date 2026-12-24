@@ -400,7 +400,8 @@ chunks loaded around the room's players.
   intent wallruns like a player. The ticks used are in the private table
   `wallrun` while there are any, and `my_wallrun` gives a player its own.
   `wallrun_rules` gives every client the players' two numbers, or no row in a
-  game without it. Coming into a room, also after a lost connection, puts a
+  game without it; with 0 seconds in a game that has quick items but no wallrun of its own,
+  for whoever something makes `wallborne`. Coming into a room, also after a lost connection, puts a
   player on the ground, with all its time. `wallrun.test.cjs` covers it, and
   `WalkParity` runs its cases through `StaticVoidWalk.Move`, by which the client
   predicts it.
@@ -438,7 +439,7 @@ chunks loaded around the room's players.
   made. Players and NPCs have the same numbers, though no NPC's AI holds the run
   key in the air yet. The private table `walljump` has a character's chance or
   leap while there is one, `my_walljump` a player's own and `walljump_rules` the
-  numbers, which clients from before it don't ask for. `walk.ts` `leapOff`
+  numbers (also in a game with quick items where only something `wallborne` runs on walls), which clients from before it don't ask for. `walk.ts` `leapOff`
   (`StaticVoidWalk.LeapOff`) is the one rule for both leaps: given a place, the
   way to the wall, run or slide, and what has been used, it says how the leap goes
   or that there is none, so a search for a way can ask it too. `pushOff` is the
@@ -948,7 +949,15 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   (`potion_ember.use`), else its cue's (`throw.use`, the item's `cue`), else its
   kind's, else nothing, once for each step seen here.
   `StaticVoidTraps` lays each trap this player may know of as its item's art, flat on the ground and
-  small until the server's time reaches its `arms`. The quick bar lists this player's own conditions
+  small until the server's time reaches its `arms`. `StaticVoidFields` draws each ring, line, aura and
+  thrown zone as a plain shape on the floor, its outline where the middle of somebody is just out of the
+  server's reach (its radius and half a body, `FieldShape.cs`). On a stair or a hillside only the floors
+  the server reaches from its height are marked: a strip those less than 1.2 over or under it, the others
+  as far as their radius goes up and down as well. The inside of a ring fills in until it goes off, once
+  an answer to a use of this player's has told the server's time. Both are there in any game that installs
+  its items, one without quick slots too, for what NPCs use. A game's items JSON may give each kind a look of its own, else it is in the item's `color`
+  (`"fields": [{"kind": "spot", "color": "#ff6a3c", "edge": 0.12, "line": 0.9, "fill": 0.12}]`; the kinds are
+  `spot`, `line`, `aura` and `zone`). It draws over whatever a game shows for a zone's own shot, and makes no sound. The quick bar lists this player's own conditions
   over itself, bad ones first, each with its time left; a game's items JSON names them
   (`"conditions": [{"id": "slowed", "name": "Slowed", "text": "walks at half speed", "bad": true}]`, `Conditions.cs`).
   `NODE_PATH="$STATIC_VOID_SDK_ROOT"
@@ -1064,6 +1073,14 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   shot does, by the same rules, and nothing else touches them.
 * **`slowed`** walks at half speed with no sprint, players and NPCs alike (`stride`, the least of that and
   loading), and a player's own client foresees it (`StaticVoidRoomSession.LadenPart`).
+* **Conditions of moving** (`Ways` in `walk.ts`, `WalkWays` in Unity), for players and NPCs alike, in `stride`, and foreseen by a
+  player's own client. `rooted`: no walk or jump, but it may turn, duck, fight and use items; `grounded`: no jump, climb, ledge,
+  wallrun or feathering; `asleep`: nothing at all until it is hurt, let go of whatever it held on to; `quick`: walks and crouches
+  half as fast again, and no sprint is slower than that; `swift`: one more of the sprint and acceleration skills, or half a walking speed
+  more in a game with one sprint speed; `nimble`: loses no speed in a turn; `springy`: jumps twice as high; `feathered`: feathers,
+  and `wallborne` wallruns, for as long as it lasts, in a game that has neither too; `ghostly`: through people, never through walls.
+  `rooted` and `asleep` can't come back until 6 s after they end. `grounded` goes before `feathered` and `wallborne`, and up on a ridable only
+  being rooted or asleep counts: it stands. `node network/world/ways.test.cjs` tests how they move, `usables.test.cjs` them in a room.
 * **What it leaves for later.** `after` does its `then` to them once `seconds` are over, wherever they are by then, and `fell`
   where they fall, if that is within `seconds`. Both wait as rows of their own (`waiting`), so a republish loses nothing;
   one who falls or leaves has no `after` left. `user` does its `then` to whoever used it, once a use, if it reached anybody at all.
@@ -1100,7 +1117,8 @@ An empty or missing list changes nothing in a game: no slots, no rows.
 * **`when` and `if`** ask something of somebody first: `hurt`, `airborne`, `alone`, `unaware` (an NPC after nobody), `far` (over 8 cells off), a condition's name, `{"healthAtMost": 1}`
   and so on (`Test` in `usables.ts`). `ends` uses the condition up. An artifact whose `if` isn't so stays ready.
 * **`while`** in place of `on` gives an artifact's wearer good conditions for exactly as long as it is worn, with both
-  hands full too. They have no row and no end, so nothing strips them and no client is told of them.
+  hands full too. They have no row and no end, so nothing strips them, and no client is told of them but the wearer's own of those of moving,
+  with an `until` of 0 (`worn_ways`, `conditions_in_my_room`), which no list of conditions shows.
   `recharge` there has a charge of one kind of item (`what`) back sooner by a part of its time (`by`, at most half for all it wears).
 * **What an artifact answers** (`on`): `struck` by somebody (not a fall, a burn or itself) or having `blocked` a strike with a shield,
   either narrowed by `cause` to a `strike` or a `shot`; a `hit` of its weapon that got there, a `shotHit`, a `thrownHit`, a `bashed`
@@ -1115,12 +1133,13 @@ An empty or missing list changes nothing in a game: no slots, no rows.
 * **To clients**: `my_charges` (max, seconds and the saved time), `my_use` (the answer to the last
   request, "" when it was taken), `uses_in_my_room` (who uses which kind, with which motion, its cast and
   recovery, `broken` when it was; an artifact that went off has a row of its own with the phase `trigger`),
-  `conditions_in_my_room`, `traps_in_my_room`, `fields_in_my_room` (rings, lines and auras; an aura is wherever `who` is). Which very item it was and in which slot only its own player is told.
+  `conditions_in_my_room`, `traps_in_my_room`, `fields_in_my_room` (rings, lines and auras, and the zones that lie where something stopped, each with
+  how far it reaches; an aura is wherever `who` is). Which very item it was and in which slot only its own player is told.
   The adapter subscribes to each by itself and only for a client that asks (`onCharges` and so on), so
   a server without them costs a client nothing.
 * **In Unity** `StaticVoidRoomSession.SendUse(sequence, slot, itemId, aim)` asks, with the slot and item of
-  `StaticVoidQuickBar.Pressed`, and `ChargesChanged`, `UseAnswered`, `UsesChanged`, `ConditionsChanged` and
-  `TrapsChanged` are those views; the adapter doesn't subscribe to `fields_in_my_room` yet, so nothing draws a field so far. The quick bar, `StaticVoidTraps`, `StaticVoidUseSounds` and the characters listen by themselves; a game only sends.
+  `StaticVoidQuickBar.Pressed`, and `ChargesChanged`, `UseAnswered`, `UsesChanged`, `ConditionsChanged`,
+  `TrapsChanged` and `FieldsChanged` are those views. The quick bar, `StaticVoidTraps`, `StaticVoidFields`, `StaticVoidUseSounds` and the characters listen by themselves; a game only sends.
 
 `node usables.test.cjs` plays it with two players and an NPC: every refusal, the swap during a cast,
 leaving and coming back, dropping and picking up, a republish, traps, zones, halos, veils, what is worn, and getting up once.
@@ -2767,8 +2786,34 @@ with a `price` (`items.ts`), in whole gold from 4. `trade.ts` says what a shop a
 do with it: a shop asks all of it and buys nothing, a fence pays a quarter and asks three quarters.
 `keepers.ts` is what they do all day, `errands.ts` who fetches what, and `masters.ts` who
 becomes the one master of a job in a building. `traders.test.cjs` checks the rules and
-`towns-traders.test.cjs` lives with them. Nobody can buy or sell yet, and nobody becomes a
-master: the first comes with the trade screen's side of it, the second with the scheduler.
+`towns-traders.test.cjs` lives with them. With `from` a shopkeeper is taken from the workers, who
+walks to the counter and learns it there like any other step; the shopkeeper a saved town has stays.
+
+**Its masters.** A unit of its own with `master`, the unit it is the master of, and with the same
+role and `at`, taken `from` that very unit:
+
+```json
+{"creature": "ember-guard-master", "master": "ember-guard", "from": ["ember-guard"], "role": "guard", "at": "guardhouse",
+ "station": ["master"], "kit": [{"kit0.mainHand": "battleaxe"}], "cost": {"gold": 60, "metal": 10}, "seconds": 6}
+```
+
+- There is one at most in each building. Once the town has its `hands` and the `kit` is there, whoever
+  has had the job longest of those who are free goes and learns it, at a station of the kind `master`.
+  That place is theirs from then on, also while they are out on a raid, so a building needs one for
+  each of the jobs it has a master of. When they die it is open again, and the next one goes.
+- They keep their trade, and wear and drop the `kit` like anybody's gear. The unit's own `health` and `kit`
+  are what makes them stronger.
+- They stand and fight. A master among the workers goes for a foe the others run from, though not for
+  another town's who only came for wood. A master among the healers mends as before, and one who trades
+  still runs.
+- A master of riders or pilots names no `rides`: they keep what they rode before (`mastered` in `towns.ts`). It
+  has one of the `places` of that job, so nothing more is made and nobody more is taken on for it. They set out
+  on foot; whoever gets up on the way puts it back in its place first. With one place, the only pilot is the
+  master too. An escort's master rides nothing, so another escort comes.
+
+`towns-masters.test.cjs` goes through it in a town, with a shop whose keeper was a worker.
+`towns-riding-masters.test.cjs` does for riders, pilots and escorts.
+`towns-masters-turns.test.cjs` does with a turn for the shops (`folk.shops`) and without.
 
 `raises` tells a home when to raise one more: a bed free, nobody much without a job, and
 food for it, with the next one's food kept by once there are two workers, so that a town

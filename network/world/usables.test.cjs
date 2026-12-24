@@ -27,6 +27,8 @@
 //      that leaves somebody up for a while yet, and charges that are back sooner, for both;
 //      (8e) a fan of bolts, a ring that goes off, a line to cross and an aura that goes along,
 //      and the conditions that turn a shot, spare from harm or make a blow do more, for both;
+//      (8g) the conditions that change how somebody moves, or hold them where they are, and an
+//      artifact that gives one, which its wearer's own client alone is told, for both;
 //   9. an NPC's AI uses what it was sent out with, and doesn't leave it behind; it walks
 //      round a foe's trap that it sees, and its rings, strips and zones, but not with a foe near;
 //  10. what a game may not have is refused, and a game without any is as before.
@@ -110,13 +112,16 @@ const ring={kind:'artifact',slots:['ringLeft','ringRight']}, glad=[{do:'has',is:
   {id:'cup_ring',...ring,on:'drank',cooldown:5,does:[{do:'burst',radius:3,who:'others',most:1,then:[{do:'mend',n:1}]}]},
   {id:'ember_ring',...ring,on:'usedScroll',cooldown:5,does:[{do:'has',is:'primed',seconds:20}]}]
 list.push(...answers)
+// How somebody moves, from what they wear (8g).
+const worn=[{id:'drift_ring',...ring,while:[{do:'has',is:'feathered'}]},{id:'turn_ring',...ring,while:[{do:'has',is:'nimble'}]},{id:'sore_ring',...ring,if:'hurt',while:[{do:'has',is:'swift'}]}]
+list.push(...worn)
 let fixture=fs.readFileSync(path.join(world,'fixtures/block-rules.ts'),'utf8')
 const edit=(from,to)=>{ assert.ok(fixture.includes(from),from); fixture=fixture.replace(from,to) }
 edit("['head', 'chest', 'hands', 'feet', 'ammo']","['head', 'chest', 'hands', 'feet', 'amulet', 'ringLeft', 'ringRight', 'ammo']")
 edit("  bow: {hand:'two', equipment:'bow'},","  bow: {hand:'two', equipment:'bow'},\n  staff: {hand:'two', equipment:'bow', magic:true},\n  dirk: {hand:'one', equipment:'dirk', dual:true, swing:{windupMicros:200_000n, activeMicros:100_000n, recoveryMicros:250_000n}},\n  glaive: {hand:'two', equipment:'bow', drawMicros:200_000n, stowMicros:600_000n},")
 edit("pierce?:number, cleave?:number}>","pierce?:number, cleave?:number, magic?:boolean, drawMicros?:bigint, stowMicros?:bigint, swing?:{windupMicros:bigint, activeMicros:bigint, recoveryMicros:bigint}}>")
 // Two of each on the ground, for two players; what is only for one part of this is laid there then (spare).
-const laterOn=['pitch_jar','hush_sigil','gloam_draught','far_eye','tangle_net','ash_end','root_band','cinder_ring',...nested.map(e=>e.id),...words.map(e=>e.id),...fields.map(e=>e.id),...answers.map(e=>e.id)]
+const laterOn=['pitch_jar','hush_sigil','gloam_draught','far_eye','tangle_net','ash_end','root_band','cinder_ring',...nested.map(e=>e.id),...words.map(e=>e.id),...fields.map(e=>e.id),...answers.map(e=>e.id),...worn.map(e=>e.id)]
 const lying=[...list.filter(e=>!laterOn.includes(e.id)),{id:'pike'},{id:'staff'},{id:'glaive'}].flatMap((e,i)=>[0,1].map(n=>({item:e.id,x:1,z:5+n})))
 edit("{item:'bow', x:1, z:3}]","{item:'bow', x:1, z:3}, "+JSON.stringify(lying).slice(1))
 edit('export const kitsOnly = true;','export const kitsOnly = true;\nexport const sprint = {speed:6, recoveryMicros:350_000n};')
@@ -139,7 +144,7 @@ const errors=ts.getPreEmitDiagnostics(program)
 assert.equal(errors.length,0,ts.formatDiagnostics(errors,{getCanonicalFileName:f=>f,getCurrentDirectory:()=>out,getNewLine:()=>'\n'}))
 program.emit()
 const {missing,checkUsables,withUsables,chargesLeft,spent}=require(out+'/check/usables.js')
-const {TICK_MICROS,cellOf,SPRINT}=require(out+'/check/walk.js')
+const walk=require(out+'/check/walk.js'), {TICK_MICROS,cellOf,SPRINT,JUMP,HOLD,DUCK,STEP,RADIUS}=walk
 const load=require('./test-module.cjs')
 let {api,client,timer,db,rules,survey,rolls}=load(out)
 const notes=[], S=1_000_000n
@@ -425,9 +430,12 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
   arm('pitch_jar','hush_sigil','gloam_draught','far_eye')
   T.set({x:start.x+4,z:start.z}); B.set({x:start.x+4,z:start.z+1}); assert.equal(A.use(0),''); wait(S)
   assert.deepEqual([lies('sigil').length,T.health(),conditions(T)],[1,20,[]],'it lies there, and has done nothing yet')
+  // Everybody in the room is told how far it reaches, by a number no ring has.
+  { const [shot]=lies('sigil'), seen=[tabs.A,tabs.B].map(tab=>api.fieldsInMyRoom(tab)); assert.deepEqual(seen.map(rows=>rows.length),[1,1])
+    for (const [z] of seen) assert.deepEqual([z.id,z.kind,z.def,z.who,z.x,z.z,z.radius,z.length,z.at,z.until-clock],[shot.id+(1n<<63n),'zone','pitch_jar',A.key,shot.x,shot.z,2,0,0n,4n*S-(clock-db.flight.id.find(shot.id).launchedAt)]) }
   wait(S); assert.deepEqual([T.health(),B.health(),conditions(T),conditions(B)],[19,20,['slowed'],[]],'a player there is no quarrel with has none of it')
   T.set({x:9,z:-9}); wait(S); E.set({x:start.x+4,z:start.z}); wait(S); assert.deepEqual([T.health(),E.health()],[20,19],'whoever comes meanwhile, and nobody who left')
-  assert.equal(A.use(0),''); wait(S); assert.equal(lies('sigil').length,1,'a second one ends the first'); E.set({x:-9,z:-9}); wait(5n*S); assert.deepEqual([lies('sigil').length,Number(db.left.count()),Number(db.spark.count())],[0,0,0],'and nothing is left of them')
+  assert.equal(A.use(0),''); wait(S); assert.deepEqual([lies('sigil').length,api.fieldsInMyRoom(tabs.B).length],[1,1],'a second one ends the first'); E.set({x:-9,z:-9}); wait(5n*S); assert.deepEqual([lies('sigil').length,Number(db.left.count()),Number(db.spark.count()),api.fieldsInMyRoom(tabs.B).length],[0,0,0,0],'and nothing is left of them')
   // Steady harm: nobody's use is broken by it.
   T.set({x:9,z:-9}); later(60n*S); E.set({x:start.x+4,z:start.z},10); A.set(start); assert.equal(A.use(0),''); wait(1_200_000n)
   { const mine=itemAt(E.key,'quick:0').id, had=E.charges(mine); assert.equal(E.use(0),''); wait(900_000n); assert.deepEqual([E.health(),E.charges(mine)],[11,had-1]) } wait(4n*S); clear()
@@ -877,6 +885,114 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
   for (const i of its) { db.item.id.delete(i.id); db.item.insert(i) } for (const i of issued) if (!db.issued.id.find(i.id)) db.issued.insert(i)
   db.npcBody.key.update({...E.body(),equipment:held})
   side(A,''); side(B,''); for (const r of [...db.condition.iter()]) db.condition.id.delete(r.id); clear(); [A,B,E,T].forEach((o,i)=>o.set(far[i])); wait(S); notes.push('what an artifact answers, takes, puts off and has back sooner')
+}
+
+// 8g. What changes how somebody moves, a player and an NPC by the same path.
+{
+  later(100n*S); clear(); api.setDrawn(tabs.A,{drawn:false}); wait(S)
+  const now=()=>timer(clock), actor=c=>api.inside.characterOf(now(),c.key), scene=()=>api.inside.sceneOf(now(),'alpha')
+  const far=[{x:-9,z:9},{x:9,z:-9},{x:-9,z:-9},{x:9,z:9}], open={x:-4,z:-4}, near=(a,b,why)=>assert.ok(Math.abs(a-b)<.011,why+': '+a+' for '+b)
+  const {equipment:held}=E.body()
+  const hit=(c,by,n=1)=>api.inside.hitCharacter(now(),actor(c),n,scene().land,{who:by.key,impact:0,cause:'swing',weapon:'pike',from:{x:0,z:2}})
+  api.setBlocking(tabs.A,{blocking:false})
+  for (const [name,c] of [['a player',A],['an NPC',E]]) {
+    const ail=(is,seconds=60)=>{ if (!Number(db.effectClock.count())) db.effectClock.insert({scheduledId:0n,scheduledAt:0n}); db.condition.insert({id:c.key+' '+is,key:c.key,is,by:'',until:clock+BigInt(seconds)*S,left:0,nextAt:clock+99n*S,resting:false}) }
+    const well=()=>{ for (const r of [...db.condition.iter()]) db.condition.id.delete(r.id) }
+    const settle=(at=open)=>{ well(); [A,B,E,T].forEach((o,i)=>{ if (o!==c) o.set(far[i]) }); for (const t of ['momentum','sprint','feather','wallrun','walljump','wallride','rush']) db[t]?.key.delete(c.key); c.set(at); if (c===E) db.npcBody.key.update({...E.body(),equipment:''}) }
+    const step=(mx,mz,bits=0)=>{ tick(); api.inside.perform(now(),actor(c),{act:'walk',mx,mz,bits},scene()) }
+    const go=(n,mx,mz,bits)=>{ const from={...c.body()}; for (let i=0; i<n; i++) step(mx,mz,bits); return Math.hypot(c.body().x-from.x,c.body().z-from.z) }
+    // As high as a jump goes, how long it lasts, and the harm of coming down.
+    const jump=(bits=0,each=()=>{})=>{ let top=0, ticks=0; step(0,0,JUMP|HOLD); while (c.body().vy&&ticks<400) { top=Math.max(top,c.body().y); ticks++; step(0,0,bits); each() } return [top,ticks] }
+    const under=(is,act)=>{ settle(); ail(is); const it=act(); assert.ok(conditions(c).includes(is),name+' '+is); return it }
+
+    settle(); const walk=go(10,0,1000,0); settle(); const low=go(10,0,1000,DUCK); settle(); const fast=go(10,0,1000,SPRINT); settle(); const [height,air]=jump()
+    near(walk,10*STEP,'a walk'); near(low,5*STEP,'crouched'); assert.ok(fast>walk*1.2&&height>1.1&&height<1.3)
+
+    // Rooted: no step and no jump, but it ducks, falls where it is, uses and fights.
+    under('rooted',()=>{ assert.equal(go(10,0,1000,0)+go(5,1000,0,SPRINT),0,name+' stays'); assert.deepEqual(jump(),[0,0],name+' has no jump'); step(0,0,DUCK); assert.equal(c.body().crouch,true); step(0,0,0)
+      const item=c===A?A.take('healing_draught','quick:3'):itemAt(E.key,'quick:0').id, had=c.charges(item); c.set(open,10); assert.equal(c.use(c===A?3:0),''); wait(2n*S); assert.equal(c.health()>10&&c.charges(item)===had-1,true,name+' drinks'); if (c===A) api.dropItem(tabs.A,{itemId:item}) })
+    settle(); step(0,1000,JUMP|HOLD|SPRINT); step(0,1000,SPRINT); assert.ok(c.body().vy>0); ail('rooted'); assert.equal(go(20,0,1000,SPRINT),0,'caught in the air it falls where it is'); assert.deepEqual([c.body().y,c.body().vy],[0,0])
+
+    // Asleep: nothing at all, till it is hurt.
+    const drink=c===A?A.take('healing_draught','quick:3'):itemAt(E.key,'quick:0').id, knife=spare('throwing_knife')
+    under('asleep',()=>{ assert.equal(go(10,0,1000,0),0); assert.deepEqual(jump(),[0,0]); step(0,0,DUCK); assert.equal(c.body().crouch,false); db.item.id.update({...db.item.id.find(knife),x:c.body().x,z:c.body().z}); api.inside.perform(now(),actor(c),{act:'take',item:knife},scene()); assert.equal(db.item.id.find(knife).owner,'','picks nothing up')
+      const item=drink, had=c.charges(item); c.set(open,10); assert.notEqual(c.use(c===A?3:0),'',name+' drinks nothing'); wait(S); assert.deepEqual([c.health(),c.charges(item)],[10,had])
+      T.set({x:open.x,z:open.z+1}); api.inside.perform(now(),actor(c),{act:'swing',ax:0,az:1000,strafe:0},scene()); assert.equal(db.attack.key.find(c.key)?.phase==='windup',false,name+' swings at nothing'); wait(S); assert.equal(T.health(),20) })
+    hit(c,T); assert.equal(conditions(c).includes('asleep'),false,name+' wakes hurt'); db.item.id.delete(knife); if (c===A) api.dropItem(tabs.A,{itemId:drink}); rest(c); assert.ok(go(10,0,-1000,0)>0,'and is up')
+    // Put to sleep it falls from a wall or out of the air, where nothing hangs it; a player by their own ticks.
+    settle(); step(0,0,JUMP|HOLD); step(0,0,HOLD); assert.ok(c.body().y>0)
+    { const oil=c===A?E:A; if (oil===A) A.set({x:open.x+3,z:open.z}); ail('asleep'); if (c===A) go(40,0,0,HOLD); else go(40,0,0,0); assert.deepEqual([c.body().y,c.body().vy],[0,0],name+' lands asleep') }
+
+    // Grounded: it walks and sprints, and stays on the ground.
+    under('grounded',()=>{ near(go(10,0,1000,0),walk,'as ever'); assert.deepEqual(jump(),[0,0]) }); under('grounded',()=>near(go(10,0,1000,SPRINT),fast,'sprints as ever')); settle(); ail('grounded'); ail('springy'); assert.deepEqual(jump(),[0,0])
+
+    // Quick: half as fast again, crouched too, and never slower on the run than on foot. Slowed as well it is of that.
+    under('quick',()=>near(go(10,0,1000,0),walk*1.5,name+' quick')); under('quick',()=>near(go(10,0,1000,DUCK),low*1.5,'crouched')); under('quick',()=>assert.ok(go(10,0,1000,SPRINT)>=Math.max(fast,walk*1.5)-.011)); under('quick',()=>near(go(10,0,400,0),walk*.6,'part of it'))
+    settle(); ail('quick'); ail('slowed'); near(go(10,0,1000,0),walk*.75,'both')
+    // Swift: faster on the run alone.
+    under('swift',()=>near(go(10,0,1000,0),walk,'no quicker on foot')); assert.ok(under('swift',()=>go(20,0,1000,SPRINT))>(settle(),go(20,0,1000,SPRINT))*1.03,name+' swift')
+
+    // Springy: twice as high, which hurts nobody who comes down on the level.
+    { const [top]=under('springy',()=>jump()); assert.ok(Math.abs(top/height-2)<.05,name+' springs: '+[top,height]); assert.equal(c.health(),20) }
+    // Feathered: slowly, while jump is held, for as long as that lasts; and a jump that lets go is any other.
+    { const [,slow]=under('feathered',()=>jump(HOLD)), [,quick]=under('feathered',()=>jump()); assert.ok(slow>air*1.25,'it is up longer: '+[slow,air]); assert.equal(quick,air); settle(); assert.equal(jump(HOLD)[1],air,'and nobody else is')
+      const drop=is=>{ settle({...open,y:7,vy:-1}); if (is) ail(is); go(100,0,0,HOLD); assert.equal(c.body().y,0); return c.health() }; assert.deepEqual([drop()<20,drop('feathered')],[true,20],'nor does it come down as hard') }
+
+    // Ghostly: through people, and not through what is built. Nobody it ends up in is pushed about by it.
+    const people=is=>{ settle(); T.set({x:open.x,z:open.z+1}); if (is) ail(is); const by=go(12,0,1000,0); assert.deepEqual([T.body().x,T.body().z],[open.x,open.z+1]); return by }
+    assert.ok(people()<.5,'somebody is in the way'); near(people('ghostly'),12*STEP,'but not for it')
+    const wall={x:-19+.5-RADIUS,z:-28}, blocked=is=>{ settle(wall); assert.ok(!scene().columns(-19,-28)&&scene().columns(-18,-28)); if (is) ail(is); return go(10,1000,0,0) }
+    assert.ok(blocked()<.001&&blocked('ghostly')<.001,'a wall is a wall')
+
+    // Wallborne, in a game where nobody wallruns: up along a wall for as long as run is held.
+    const up=(...is)=>{ settle(wall); is.forEach(w=>ail(w)); let top=0; step(0,0,JUMP|HOLD); for (let i=0; i<30; i++) { step(0,0,SPRINT); top=Math.max(top,c.body().y) } return [top,c.body().y] }
+    const [plain]=up(), [high]=up('wallborne'); assert.ok(high>plain*1.5,name+' runs up it: '+[plain,high]); assert.deepEqual([...db.wallrun.iter()].length<=1,true); near(up('wallborne','grounded')[0],0,'not grounded')
+
+    // From a ring: for as long as it is worn. A player's own client is told, and nobody else; an NPC has no client.
+    settle(); const told=p=>api.conditionsInMyRoom(p).filter(r=>r.who===c.key).map(r=>[r.is,r.until,r.left]); let on
+    const put=def=>{ if (c===A) return A.take(def,'ringLeft'); const i=spare(def); E.move(i,'ringLeft'); return i }, off=()=>{ if (c===A) api.dropItem(tabs.A,{itemId:on}); db.item.id.delete(on) }
+    on=put('drift_ring'); later(10n*S); c.set(open); assert.ok(jump(HOLD)[1]>air*1.25,name+' drifts'); assert.deepEqual([told(tabs.A),told(tabs.B)],[c===A?[['feathered',0n,0]]:[],[]]); assert.equal(Number(db.wornWays.count()),c===A?1:0)
+    off(); on=put('turn_ring'); later(10n*S); c.set(open); assert.equal(jump(HOLD)[1],air,'off it doesn\'t'); assert.deepEqual(told(tabs.A),c===A?[['nimble',0n,0]]:[])
+    off(); step(0,0,0); assert.deepEqual([told(tabs.A),Number(db.wornWays.count())],[[],0]); settle()
+  }
+  // Told so before its wearer's first input, too: nobody moves in all of this, so only what they wear and the clock can say it.
+  {
+    wait(2n*S); assert.equal(Number(db.effectClock.count()),0,'nothing lasts'); A.set({x:0,z:0}); B.set({x:3,z:0}); const from=A.body().sequence
+    const is=(why,...want)=>{ assert.deepEqual(api.conditionsInMyRoom(tabs.A).map(r=>[r.who,r.is,r.until,r.left]),want.map(w=>[A.key,w,0n,0]),why); assert.deepEqual(api.conditionsInMyRoom(tabs.B),[],why+': nobody else is told'); assert.equal(A.body().sequence,from,why) }
+    const taken=(def,slot)=>{ spare(def); return A.take(def,slot) }
+    const drift=taken('drift_ring','ringLeft'); is('put on'); wait(9n*S); is('not for long enough yet'); wait(S+100_000n); is('worn long enough','feathered')
+    const turn=taken('turn_ring','ringRight'); wait(S); is('another beside it','feathered'); wait(9n*S+100_000n); is('both','nimble','feathered')
+    const pack=()=>[...Array(8).keys()].map(i=>'pack:'+i).find(s=>!itemAt(A.owner,s))
+    A.move(turn,pack()); is('one put away','feathered')
+    // Away and back, and a session that takes over from another.
+    api.leave(tabs.A); assert.equal(Number(db.wornWays.count()),0); wait(S); api.joinRoom(tabs.A,{roomId:'alpha',intent:'join'}); is('back','feathered')
+    api.joinRoom(tabs.A,{roomId:'alpha',intent:'resume'}); is('taken over','feathered')
+    // Another in its place is another's ten seconds; then dropped.
+    A.move(turn,'ringLeft'); is('swapped'); wait(10n*S+100_000n); is('and worn long enough','nimble'); api.dropItem(tabs.A,{itemId:turn}); is('dropped')
+    A.move(drift,'ringLeft'); wait(10n*S+100_000n); is('on again','feathered'); api.inside.unmake(timer(clock),drift); is('no more')
+    // One that works only for the hurt: by their health, whoever changes it; and for nobody who is down.
+    const sore=taken('sore_ring','ringLeft'), health=n=>{ db.player.identity.update({...A.me(),health:n}); wait(100_000n) }
+    wait(10n*S+100_000n); is('whole'); health(8); is('hurt','swift'); health(0); is('down'); health(8); is('up again','swift'); health(20); is('mended'); api.dropItem(tabs.A,{itemId:sore}); is('dropped')
+    wait(2n*S); assert.equal(Number(db.effectClock.count()),0,'and nothing keeps the clock going'); for (const i of [...db.item.iter()]) if (worn.some(e=>e.id===i.def)) db.item.id.delete(i.id)
+  }
+  // An NPC's own mind under them: it stays put rooted or asleep, comes on sooner quick, and no further than it meant to.
+  {
+    const its=itemAt(E.key,'quick:1'); db.item.id.delete(its.id)
+    const from={x:-5,z:0}, foe={x:8,z:0}, nears=is=>{ later(100n*S); clear(); for (const r of [...db.condition.iter()]) db.condition.id.delete(r.id); [A,B].forEach((o,i)=>o.set({x:-9,z:9-i})); E.set(from); db.npcBody.key.update({...E.body(),equipment:held}); T.set(foe); later(9n*S); E.set(from); T.set(foe)
+      if (is) db.condition.insert({id:E.key+' '+is,key:E.key,is,by:'',until:clock+60n*S,left:0,nextAt:clock+99n*S,resting:false}); for (let i=0; i<20; i++) { tick(true); T.set(foe) } return Math.hypot(E.body().x-from.x,E.body().z-from.z) }
+    const usual=nears(), brisk=nears('quick'); assert.ok(usual>1,'it goes for its foe'); assert.deepEqual([nears('rooted'),nears('asleep')],[0,0]); assert.ok(brisk>usual*1.3,'quicker '+[usual,brisk]); db.item.insert(its)
+  }
+  // Where a run builds up by skills (walk.ts run): swift is a skill more of both, and no turn costs who is nimble any of it.
+  {
+    const {run,sprintUnder,sprintTop,PACE}=walk, skills={sprint:2,acceleration:2,juke:0}, s={step:0,skills}, leg=(w,_act,step,mx,mz)=>({...w,x:w.x+mx/1000*step,z:w.z+mz/1000*step})
+    const after=(ways,...inputs)=>{ let w={x:0,z:0,y:0,vy:0}; for (const [n,mx,mz] of inputs) for (let i=0; i<n; i++) w=run(w,mx,mz,SPRINT,sprintUnder(s,ways),leg); return w.pace/PACE }
+    const top=after({},[400,1000,0]); near(top,sprintTop(2),'all it has'); near(after({swift:true},[400,1000,0]),sprintTop(3),'swift'); assert.ok(after({swift:true},[10,1000,0])>after({},[10,1000,0]),'and sooner')
+    assert.ok(after({},[400,1000,0],[1,-1000,0])<top-.05,'a turn costs'); near(after({nimble:true},[400,1000,0],[1,-1000,0]),top,'but not the nimble')
+    assert.equal(sprintUnder({step:0},{swift:true}).step,0,'nobody runs where nobody does')
+  }
+  // The numbers for a client whose own player may have it from an item.
+  assert.deepEqual(api.wallrunRulesView(tabs.A).map(r=>r.seconds),[0])
+  db.npcBody.key.update({...E.body(),equipment:held}); for (const r of [...db.condition.iter()]) db.condition.id.delete(r.id); clear(); [A,B,E,T].forEach((o,i)=>o.set(far[i])); wait(S); notes.push('what changes how somebody moves or holds them, and is told to whoever wears it')
 }
 
 // 9. An NPC's AI, and what it leaves.

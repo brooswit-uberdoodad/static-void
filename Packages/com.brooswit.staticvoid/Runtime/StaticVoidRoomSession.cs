@@ -30,9 +30,10 @@ namespace StaticVoid
         private StaticVoidUseAnswer useAnswer;
         private StaticVoidUse[] uses = Array.Empty<StaticVoidUse>();
         private StaticVoidCondition[] conditions = Array.Empty<StaticVoidCondition>();
-        // When this player's 'slowed' ends, by the server's clock; 0 when nothing slows them.
-        private double slowedUntil;
+        // When each condition of this player's ends, by the server's clock: 0 for one that lasts as long as they wear what gives it.
+        private readonly Dictionary<string, double> mine = new Dictionary<string, double>();
         private StaticVoidTrap[] traps = Array.Empty<StaticVoidTrap>();
+        private StaticVoidField[] fields = Array.Empty<StaticVoidField>();
         private StaticVoidMeleeTiming[] meleeTimings = Array.Empty<StaticVoidMeleeTiming>();
         private StaticVoidSprintRule sprint;
         private SprintSkills skills;
@@ -145,6 +146,9 @@ namespace StaticVoid
         /// The traps this player knows of.
         public StaticVoidTrap[] Traps => traps;
         public event Action<StaticVoidTrapsFrame> TrapsChanged;
+        /// The areas items made in this room (StaticVoidFields draws them).
+        public StaticVoidField[] Fields => fields;
+        public event Action<StaticVoidFieldsFrame> FieldsChanged;
         /// Every weapon's swing timing (wind-up, cut, recovery), from the
         /// world's item data; MeleeTimingsChanged fires when it arrives. Empty
         /// from a server from before swing timings.
@@ -200,10 +204,22 @@ namespace StaticVoid
             var part = loads && (loading.loading || asked && AsksToLoad) ? loading.part : 0;
             return !IsSlowed ? part : part > 0 ? Math.Min(part, StaticVoidWalk.Slowed) : StaticVoidWalk.Slowed;
         }
+        private bool IsSlowed => mine.TryGetValue("slowed", out var until) && Lasts(until);
         // Until the server's row for it is gone, or before that once its time is
         // up by the server's clock, where an answer to a use has told it.
-        private bool IsSlowed => slowedUntil > 0 &&
-            (useAnswer == null || useAnswer.now + (Time.realtimeSinceStartupAsDouble - UseAnsweredAt) * 1e6 < slowedUntil);
+        private bool Lasts(double until) => until <= 0 ||
+            useAnswer == null || useAnswer.now + (Time.realtimeSinceStartupAsDouble - UseAnsweredAt) * 1e6 < until;
+        /// What is on this player that changes how they move, as far as this client
+        /// knows: their own steps are predicted by it (index.ts stride).
+        internal WalkWays Ways
+        {
+            get
+            {
+                var ways = new WalkWays();
+                foreach (var on in mine) if (Lasts(on.Value)) ways.Add(on.Key);
+                return ways;
+            }
+        }
         const float LoadAnswer = .6f;
 
         /// The ridables near this player, ridden or not (ridables.ts); none on a
@@ -1234,9 +1250,12 @@ namespace StaticVoid
             if (!bridgeConnected || frame == null || string.IsNullOrEmpty(frame.roomId) || frame.roomId != roomId) return;
             if (frame.rows == null) frame.rows = Array.Empty<StaticVoidCondition>();
             conditions = frame.rows;
-            slowedUntil = 0;
+            mine.Clear();
             foreach (var c in conditions)
-                if (c.@is == "slowed" && c.who == "player:" + Identity) slowedUntil = Math.Max(slowedUntil, c.until);
+            {
+                if (string.IsNullOrEmpty(c.@is) || c.who != "player:" + Identity) continue;
+                mine[c.@is] = c.until <= 0 || mine.TryGetValue(c.@is, out var had) && had <= 0 ? 0 : c.until;
+            }
             ConditionsChanged?.Invoke(frame);
         }
 
@@ -1253,13 +1272,26 @@ namespace StaticVoid
             TrapsChanged?.Invoke(frame);
         }
 
+        public void StaticVoidSession_OnFields(string payload)
+        {
+            ApplyFields(JsonUtility.FromJson<StaticVoidFieldsFrame>(payload));
+        }
+
+        internal void ApplyFields(StaticVoidFieldsFrame frame)
+        {
+            if (!bridgeConnected || frame == null || string.IsNullOrEmpty(frame.roomId) || frame.roomId != roomId) return;
+            if (frame.rows == null) frame.rows = Array.Empty<StaticVoidField>();
+            fields = frame.rows;
+            FieldsChanged?.Invoke(frame);
+        }
+
         // Everything about usable items: the next room says its own again.
         private void ClearUses()
         {
             charges = Array.Empty<StaticVoidItemCharge>();
             useAnswer = null;
             UseAnsweredAt = 0;
-            slowedUntil = 0;
+            mine.Clear();
             ChargesChanged?.Invoke(null);
             UseAnswered?.Invoke(null);
             if (uses.Length > 0)
@@ -1276,6 +1308,11 @@ namespace StaticVoid
             {
                 traps = Array.Empty<StaticVoidTrap>();
                 TrapsChanged?.Invoke(new StaticVoidTrapsFrame { roomId = roomId, rows = traps });
+            }
+            if (fields.Length > 0)
+            {
+                fields = Array.Empty<StaticVoidField>();
+                FieldsChanged?.Invoke(new StaticVoidFieldsFrame { roomId = roomId, rows = fields });
             }
         }
 

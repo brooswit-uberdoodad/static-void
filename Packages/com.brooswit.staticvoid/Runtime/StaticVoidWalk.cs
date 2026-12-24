@@ -60,6 +60,67 @@ namespace StaticVoid
         public double Sprint, Acceleration, Juke, TurnRate = 15;
     }
 
+    /// What lasts on a character that changes how it moves (walk.ts Ways), by the
+    /// names the server's conditions have, and what comes of each.
+    public struct WalkWays
+    {
+        public bool Rooted, Grounded, Asleep, Quick, Swift, Nimble, Springy, Feathered, Wallborne, Ghostly;
+
+        /// One more of them; a condition that is none of them changes nothing.
+        public void Add(string way)
+        {
+            switch (way)
+            {
+                case "rooted": Rooted = true; break;
+                case "grounded": Grounded = true; break;
+                case "asleep": Asleep = true; break;
+                case "quick": Quick = true; break;
+                case "swift": Swift = true; break;
+                case "nimble": Nimble = true; break;
+                case "springy": Springy = true; break;
+                case "feathered": Feathered = true; break;
+                case "wallborne": Wallborne = true; break;
+                case "ghostly": Ghostly = true; break;
+            }
+        }
+
+        /// Whether it stays where it is, whatever is asked of it.
+        public bool Still => Rooted || Asleep;
+        /// Whether it has its hands for ledges, ladders and walls (walk.ts handy).
+        public bool Handy => !Asleep && !Grounded;
+
+        /// What comes of what a walker is asked to do in a tick (walk.ts underWays).
+        public void Under(ref int mx, ref int mz, ref int act)
+        {
+            if (Asleep) { mx = mz = act = 0; return; }
+            if (Rooted) { mx = mz = 0; act &= StaticVoidWalk.Duck; }
+            if (Grounded) act &= ~(StaticVoidWalk.Jump | StaticVoidWalk.Hold);
+            if (Quick) act |= StaticVoidWalk.Brisk;
+            if (Springy) act |= StaticVoidWalk.Springy;
+        }
+
+        // What being swift adds: to both skills, or to a game's one sprint in walking speeds.
+        const double SwiftMore = 1, SwiftStep = .5, Unturned = 1e9;
+        /// The ticks of wallrun or feather time of somebody who has it for as long as that lasts.
+        public const int Endless = 1000000000;
+
+        /// How it sprints under them (walk.ts sprintUnder).
+        public void Sprint(ref double step, ref SprintSkills skills)
+        {
+            if (skills != null)
+            {
+                if (!Swift && !Nimble) return;
+                var more = Swift ? SwiftMore : 0;
+                skills = new SprintSkills { Sprint = StaticVoidWalk.Skill(skills.Sprint) + more, Acceleration = StaticVoidWalk.Skill(skills.Acceleration) + more,
+                    Juke = Nimble ? Unturned : skills.Juke, TurnRate = skills.TurnRate };
+            }
+            else if (Swift && step > 0) step += StaticVoidWalk.Step * SwiftStep;
+        }
+
+        /// The ticks it can feather for, of those it has without them.
+        public int Feather(int own) { return Grounded ? 0 : Feathered ? Endless : own; }
+    }
+
     /// Continuous walking over the cell grid, the same steps as the world
     /// server's network/world/walk.ts. The client runs them to predict its own
     /// player; the server runs them to decide where that player is. Keep the two
@@ -537,6 +598,8 @@ namespace StaticVoid
         /// takes Gravity * TickSeconds off it, then moves the feet by it.
         public const double Gravity = 20;
         public const double JumpSpeed = 7.5;
+        /// The same for whoever is springy (WalkWays): twice as high.
+        public const double SpringySpeed = 10.5;
         public const double FallSpeed = -20;
         /// A crouched walker's height and speed.
         public const double Crouch = .9;
@@ -691,7 +754,7 @@ namespace StaticVoid
         public const double SprintStart = 1.5;
         /// One times the walking speed, as a pace has it.
         public const int Pace = 1000000;
-        static double Skill(double n) { return !double.IsNaN(n) && !double.IsInfinity(n) && n > 0 ? n : 0; }
+        internal static double Skill(double n) { return !double.IsNaN(n) && !double.IsInfinity(n) && n > 0 ? n : 0; }
         public static double RampSeconds(double acceleration) { return 4 * ((4 / (1 + Skill(acceleration))) / 4); }
         public static double TurnLoss(double degrees, double juke, double rate) { return degrees / (rate * (1 + Skill(juke)) * TickSeconds); }
         public static double SprintTop(double sprint) { return 2 + Skill(sprint); }
@@ -726,6 +789,16 @@ namespace StaticVoid
         /// The act bit StaticVoidBodies.Run gives its steps (walk.ts SKID):
         /// crouched, as far as it is told.
         public const int Skid = 2048;
+        /// Act bits of these steps too, never a client's (walk.ts BRISK, SPRINGY): it
+        /// walks at BriskPace times the speed, or jumps at SpringySpeed.
+        public const int Brisk = 4096, Springy = 8192;
+        public const double BriskPace = 1.5;
+        /// How far a step of Move goes across (walk.ts stepOf), sprint as Move is told it.
+        public static double StepOf(int act, bool crouch, double sprint)
+        {
+            if (crouch) return (act & Skid) != 0 ? sprint : (act & Brisk) != 0 ? CrouchStep * BriskPace : CrouchStep;
+            return (act & Sprint) != 0 && sprint > 0 ? sprint : (act & Brisk) != 0 ? Step * BriskPace : Step;
+        }
         /// The way of a slide as an input of its own.
         public static void Headed(int way, out int mx, out int mz)
         {
@@ -739,9 +812,9 @@ namespace StaticVoid
 
         /// The most cells a tick may go, walking included: step is the game's
         /// own sprint step, skills what the walker builds up by instead, or null.
-        public static double Farthest(double step, SprintSkills skills)
+        public static double Farthest(double step, SprintSkills skills, bool brisk = false)
         {
-            return Math.Max(Step, skills != null ? Step * SprintTop(skills.Sprint) : step);
+            return Math.Max(brisk ? Step * BriskPace : Step, skills != null ? Step * SprintTop(skills.Sprint) : step);
         }
 
         /// Valid act bits: it looks one way at most (walk.ts validAct).
@@ -2231,7 +2304,7 @@ namespace StaticVoid
                 if (!hit) crouch = false;
             }
             var h = crouch ? Crouch : Body;
-            var step = crouch ? (act & Skid) != 0 ? sprint : CrouchStep : (act & Sprint) != 0 && sprint > 0 ? sprint : Step;
+            var step = StepOf(act, crouch, sprint);
             var air = vy != 0;
             if (!air) y = Stand(columns, x, z, y, h);
             // Sliding down a slope, the feet have nothing to push off from.
@@ -2244,7 +2317,7 @@ namespace StaticVoid
                 var td = Toward(columns, x, z, y, mx, mz);
                 if (td != 0) { Clamber(columns, ref x, ref z, ref y, ref vy, ref crouch, ref grip, td, solid); return; }
             }
-            if (!air && !slips && (act & Jump) != 0 && !crouch) { air = true; vy = JumpSpeed; }
+            if (!air && !slips && (act & Jump) != 0 && !crouch) { air = true; vy = (act & Springy) != 0 ? SpringySpeed : JumpSpeed; }
             if (!air)
             {
                 Tread(ref x, ref z, ref y, ref vy, ref crouch, ref grip, mx, mz, act, solid, columns, hands, h, step, slopes);
@@ -2348,7 +2421,7 @@ namespace StaticVoid
                 { y = Quantize(ct - HangReach); vy = 0; grip = HangGrip + cd + kept; return; }
                 if (free && Strung(columns, x, z, y, next, mx, mz, out ct, out cd)) { y = ct; vy = 0; grip = BeamSlung + HangGrip + cd + kept; return; }
                 // Down a wall onto a ledge out of it, let go of one above, on the wall or fast: into the hands, not onto the feet.
-                if (next <= floor && free && (dropped || beside != 0 || vy0 < -JumpSpeed) && LetDown(columns, ref x, ref z, ref y, ref vy, ref grip, floor, crouch))
+                if (next <= floor && free && (dropped || beside != 0 || vy0 < -((act & Springy) != 0 ? SpringySpeed : JumpSpeed)) && LetDown(columns, ref x, ref z, ref y, ref vy, ref grip, floor, crouch))
                 { grip += kept; return; }
                 if (next <= floor)
                 {

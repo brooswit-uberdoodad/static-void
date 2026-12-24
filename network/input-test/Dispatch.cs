@@ -1275,9 +1275,13 @@ partial class Dispatch
         bool busy = false;
         const double part = .4;
         double mired = 0; // the part it walks at under 'slowed'
+        var ways = new WalkWays(); // and what else is on it
         Action<int,int,int> does = (mx, mz, act) => {
             if (busy || mired > 0) StaticVoidWalk.Laden(ref mx, ref mz, ref act, !busy ? mired : mired > 0 ? Math.Min(part, mired) : part);
-            body = StaticVoidBodies.Run(body, mx, mz, act, 6 * StaticVoidWalk.TickSeconds, null, (at, bits, step, gx, gz) => {
+            ways.Under(ref mx, ref mz, ref act);
+            double most = 6 * StaticVoidWalk.TickSeconds; SprintSkills none = null;
+            ways.Sprint(ref most, ref none);
+            body = StaticVoidBodies.Run(body, mx, mz, act, most, none, (at, bits, step, gx, gz) => {
                 StaticVoidWalk.Move(ref at.x, ref at.z, ref at.y, ref at.vy, ref at.crouch, ref at.grip, ref at.wallran, ref at.kick, ref at.ride, ref at.feathered, mx, mz, bits, (x, z) => x == -3, (x, z) => null, true, step, null, null, 0);
                 return at;
             });
@@ -1377,6 +1381,24 @@ partial class Dispatch
         Time.realtimeSinceStartupAsDouble += 1.5; mired = 0; run(" past its end at full speed",3,false);
         mire("player:"+session.Identity, 19e6); mired = StaticVoidWalk.Slowed; run(" slowed again",2,false);
         mire(null, 0); mired = 0; run(" and over when its row goes",2,false);
+        // What else changes how they move (WalkWays), until its time or, at 0, for as long as its row is there.
+        Action<string,double> on = (way, until) => {
+            session.ApplyConditions(new StaticVoidConditionsFrame { roomId = session.roomId, rows = new[] {
+                new StaticVoidCondition { who = "npc:one", @is = "rooted", until = 0 }, new StaticVoidCondition { who = "player:"+session.Identity, @is = way, until = until } } });
+            ways = new WalkWays(); ways.Add(way);
+        };
+        begin();
+        from = Field("z");
+        on("quick", 0); run(" quick it walks faster, with somebody else rooted",4,false);
+        Check(uri+" by half", Math.Abs(Field("z") - from - 6 * StaticVoidWalk.Step) < 4 / 4096.0 * 2, "z="+(Field("z")-from));
+        Input.held.Add(KeyCode.LeftShift);
+        on("swift", 29e6); run(" swift it sprints faster",4,true);
+        Time.realtimeSinceStartupAsDouble += 30; ways = new WalkWays(); run(" until its time",2,true);
+        Input.held.Clear();
+        from = Field("z");
+        on("rooted", 0); run(" rooted it stays where it is, whatever it asks",4,false);
+        Check(uri+" there and then", Field("z") == from);
+        mire(null, 0); ways = new WalkWays(); run(" and walks on when that goes",2,false);
         session.world = world;
         session.ApplyMotion(Row(session,0,0,0));
         Call("Follow");

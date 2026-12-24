@@ -93,6 +93,8 @@ export interface Job {
   places?: number;       // how many may hold it for each such building in use; as many as its share allows if not said
   share?: number;        // how many of these for each of the others in arms (default 1)
   also?: Readonly<Record<string, number>>; // the other buildings that offer it, and how many may hold it from each such building
+  master?: string;       // whom it is the master of (steps.ts)
+  mounts?: boolean;      // each who has it rides one that was made for it: its places are for those, and its master has one of them
 }
 /** Why a town with townsfolk can't offer this job at its price, if it can't. */
 export function noJob({role, cost}: Pick<Job, 'role' | 'cost'>): string | undefined {
@@ -163,7 +165,7 @@ export const offeredAt = (j: Pick<Job, 'at' | 'also'>): string[] => [j.at, ...Ob
  * rest is furthest behind its share. Only what can be paid for now. */
 export function openings(h: Hiring, building: string): Job[] {
   const {open, wanted, pays, part, works} = asked(h);
-  return h.jobs.filter(j => (h.here?.(j.creature) ?? 0) < placesAt(j, building) && open(j) && wanted(j) && pays(j))
+  return h.jobs.filter(j => taken(h, j, c => h.here?.(c) ?? 0) < placesAt(j, building) && open(j) && wanted(j) && pays(j))
     .sort((a, b) => Number(works(b)) - Number(works(a)) || part(a) - part(b) || h.jobs.indexOf(a) - h.jobs.indexOf(b));
 }
 /** What the town would take somebody on for now, whichever building of it, if it could pay: nobody goes further on what these cost. */
@@ -171,9 +173,12 @@ export function unpaid(h: Hiring): Job[] {
   const {open, wanted, pays} = asked(h);
   return h.jobs.filter(j => open(j) && wanted(j) && !pays(j));
 }
+/** How many places of a job are taken, by who is there. */
+const taken = (h: Hiring, j: Job, who: (creature: string) => number): number =>
+  who(j.creature) + (j.mounts ? h.jobs.reduce((n, o) => n + (o.master === j.creature ? who(o.creature) : 0), 0) : 0);
 function asked(h: Hiring) {
   const room = (j: Job) => offeredAt(j).reduce((n, b) => n + (h.stands(b) && placesAt(j, b) * h.stands(b)), 0);
-  const open = (j: Job) => j.role !== 'folk' && (j.needs ?? []).every(h.met) && h.count(j.creature) < room(j) && (h.can?.(j.creature) ?? true);
+  const open = (j: Job) => j.role !== 'folk' && (j.needs ?? []).every(h.met) && taken(h, j, h.count) < room(j) && (h.can?.(j.creature) ?? true);
   const lacks = (j: Job) => h.lacks?.(j.creature);
   const part = (j: Job) => h.count(j.creature) / (j.share ?? 1);
   const works = (j: Job) => ROLES[j.role].works, workers = h.jobs.filter(works).reduce((n, j) => n + h.count(j.creature), 0);
@@ -189,6 +194,8 @@ function asked(h: Hiring) {
   const turn = (j: Job) => part(j) < fewest(arms) + 1;
   const due = (j: Job) => j.places === undefined ? turn(j) : part(j) < fewest(arms.filter(o => saving(o, j) && (o.places !== undefined || turn(o)))) + 1;
   const wanted = (j: Job) => {
+    // A master was one of the same trade: the town has as many at work and in arms as before.
+    if (j.master) return workers >= h.hands;
     // Nobody minds a town's trade before it has its hands, and somebody to run to.
     if (trades(j.role)) return workers >= h.hands && armed > 0;
     if (!works(j)) return workers >= h.hands && due(j);

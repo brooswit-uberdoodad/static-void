@@ -13,6 +13,7 @@ import type {Context, Reading, Actor, HitBy, Scene} from './index';
 import {type Side, type Feud, relation, mayShoot, mayMend, maySupport, spot} from './character';
 import {type Vec, type Target, aimOf, at as shotAt, burstPoint, fly, inBurst, settle} from './arrow';
 import {inFront} from './impact';
+import {WAYS, type Ways} from './walk';
 import {type Held, quickSlot, quickCount} from './items';
 import {CONDITIONS, BRITTLE, MARKED, KEEN, FORCEFUL, SLOWED, BLEEDS, CLUMSY, DAZED, CHARGED, HUSHED, PIERCING, SWEEPING, HASTY, type Hands, reach, wholly, land, within, onBodies, touches} from './effects';
 import {type Entry, type Usable, type Artifact, type Part, type Test, type Who, WORN_MICROS, isArtifact, motionOf, lookOf, flies, aims, aground, everyPart, roundOf, zoneOf,
@@ -28,6 +29,8 @@ export type Snare = Vec & {reach:number, plain?:boolean};   // plain: in plain s
 export interface Hooks {
   characterOf(ctx:Context, key:string):Actor | undefined;
   charactersIn(ctx:Context, roomId:string):Iterable<Actor>;
+  /** The key of the player who carries what is that owner's, if they are in a room. */
+  carrying(ctx:Context, owner:string):string | undefined;
   worldOf(ctx:Context, roomId:string):World;
   targetOf(world:World, c:Actor):Target;
   feudIn(ctx:Context, roomId:string):Feud;
@@ -75,6 +78,8 @@ export interface Hooks {
   lift(ctx:Context, key:string, speed:number, who:string):void;
   /** What it holds is put away by that (to), or, not away, may be in its hands again after it. */
   stows(ctx:Context, c:Actor, away:boolean, to:()=>void):void;
+  /** It fell asleep: what it was about to do is dropped, its guard comes down, and an NPC that is in the air or hangs falls. */
+  dozes(ctx:Context, c:Actor, who:string):void;
   /** An NPC that is after nobody. */
   unaware(ctx:Context, c:Actor):boolean;
   downed(ctx:Context, key:string):boolean;
@@ -116,6 +121,8 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
   const answering = new Set([...artifacts.values()].map(e => e.on)), recharging = [...artifacts.values()].some(e => e.while?.some(p => p.do === 'recharge'));
   // What an artifact gives for as long as it is worn.
   const always = new Set([...artifacts.values()].flatMap(e => (e.while ?? []).flatMap(p => p.do === 'has' ? [p.is] : [])));
+  // Those that change how their wearer moves, which a player's own client goes by.
+  const striders = new Set([...artifacts.values()].filter(e => e.while?.some(p => p.do === 'has' && (WAYS as readonly string[]).includes(p.is!))).map(e => e.id));
 
   // ---- Conditions ----
   const conditionsOf = (ctx:Context, key:string) =>
@@ -186,6 +193,7 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
       left, nextAt:on ? on.nextAt : every ? now + every : 0n, resting:false};
     const to = () => { if (old) ctx.db.condition.id.update(row); else ctx.db.condition.insert(row); };
     if (is === 'disarmed' && !on) h.stows(ctx, c, true, to); else to();
+    if (is === 'asleep' && !on) h.dozes(ctx, c, by === c.key ? '' : by);
     if (is === 'bleeding' && !on) trails(ctx, c, 0);
     if (is === 'silenced' && ctx.db.casting.key.find(c.key)) h.dropAttack(ctx, c.key);
     h.wake(ctx);
@@ -728,7 +736,10 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
       if (row.armsAt > now) continue;
       springs(ctx, row, worldOf(row.roomId));
     }
-    return Number(ctx.db.condition.count()) > 0 || Number(ctx.db.trap.count()) > 0 || Number(ctx.db.veil.count()) > 0 || Number(ctx.db.waiting.count()) > 0 || Number(ctx.db.field.count()) > 0;
+    // What somebody wears works after a while, or only for one who is hurt or alone, and they need not move for that.
+    let striding = false;
+    if (striders.size) for (const owner of new Set([...ctx.db.item.iter()].filter(i => striders.has(i.def) && armour.includes(i.slot)).map(i => i.owner))) striding = gives(ctx, h.carrying(ctx, owner)) || striding;
+    return Number(ctx.db.condition.count()) > 0 || Number(ctx.db.trap.count()) > 0 || Number(ctx.db.veil.count()) > 0 || Number(ctx.db.waiting.count()) > 0 || Number(ctx.db.field.count()) > 0 || striding;
   }
   function steadily(ctx:Context, c:Actor, is:string, by:string) {
     const {harm = 0, mend = 0, spares = false} = CONDITIONS[is].steady!;
@@ -914,17 +925,19 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     if (on(now) && was.owner === now.owner && on(was)) return;
     if (old) ctx.db.wornSince.item.delete(was.id);
     if (on(now)) ctx.db.wornSince.insert({item:was.id, at:nowOf(ctx)});
+    if (striders.has(was.def)) for (const owner of new Set([was.owner, now.owner])) gives(ctx, h.carrying(ctx, owner));
   }
   function breaks(ctx:Context, item:bigint) {
     if (!Number(ctx.db.casting.count())) return;
     for (const row of [...ctx.db.casting.iter()]) if (row.item === item) h.dropAttack(ctx, row.key);
   }
-  /** It is no more. */
-  function unmade(ctx:Context, item:bigint) {
+  /** It is no more, nor its owner's. */
+  function unmade(ctx:Context, item:bigint, was?:{owner:string, def:string}) {
     breaks(ctx, item);
     ctx.db.usableCharge.id.delete('item:' + item);
     ctx.db.wornSince.item.delete(item);
     ctx.db.coat.item.delete(item);
+    if (was && striders.has(was.def)) gives(ctx, h.carrying(ctx, was.owner));
   }
   /** What it has in hand changed: a use goes on only with a free off hand. */
   function rearmed(ctx:Context, key:string) {
@@ -940,6 +953,7 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     for (const row of waitingOn(ctx, key)) ctx.db.waiting.id.delete(row.id);
     for (const row of fieldsWhere(ctx, r => r.key === key)) ctx.db.field.id.delete(row.id);
     ctx.db.trail.key.delete(key);
+    ctx.db.wornWays.key.delete(key);
     if (!gone) return;
     for (const row of conditionsOf(ctx, key)) ctx.db.condition.id.delete(row.id);
     if (Number(ctx.db.usableCharge.count())) for (const row of [...ctx.db.usableCharge.iter()]) if (row.owner === key) ctx.db.usableCharge.id.delete(row.id);
@@ -999,6 +1013,27 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
   /** The part of its speed it walks at for what is on it, none when that is all of it. */
   const slowed = (ctx:Context, key:string):number | undefined => has(ctx, key, 'slowed') ? SLOWED : undefined;
 
-  return {use, goes, broke, oiled, cowed, misses, paced, deeper, wider, turns, disarmed, flying, pulse, slowed, tick, tempered, shelled, absorbs, lingers, unmendable, hits, event, gave, hurt, falls, struck, felled, moved, unmade, rearmed, left, cleared, wish, snares, offTrap,
+  /** What is on it that changes how it moves (walk.ts Ways). */
+  const still:Ways = {};
+  function ways(ctx:Context, key:string):Ways {
+    if (!striders.size && !Number(ctx.db.condition.count())) return still;
+    return Object.fromEntries(WAYS.filter(way => has(ctx, key, way)).map(way => [way, true]));
+  }
+  /** Those of them a player has from what they wear, kept for their own client to go by (index.ts conditionsInMyRoom): looked
+   * at when they come in, when what they wear changes, before each of their inputs and, while they wear any that may, by the clock (tick).
+   * True if they do. */
+  function gives(ctx:Context, key?:string):boolean {
+    const c = striders.size && key ? h.characterOf(ctx, key) : undefined;
+    if (!c?.identity) return false;
+    const on = h.carried(ctx, c).some(i => striders.has(i.def) && armour.includes(i.slot));
+    const given = on ? WAYS.filter(way => always.has(way) && wears(ctx, c.key, way)).join(' ') : '', old = ctx.db.wornWays.key.find(c.key);
+    if (on) h.wake(ctx);
+    if ((old?.given ?? '') === given) return on;
+    if (!given) ctx.db.wornWays.key.delete(c.key); else if (old) ctx.db.wornWays.key.update({key:c.key, given}); else ctx.db.wornWays.insert({key:c.key, given});
+    return on;
+  }
+  const asleep = (ctx:Context, key:string) => !!conditionOf(ctx, key, 'asleep');
+
+  return {use, ways, gives, asleep, goes, broke, oiled, cowed, misses, paced, deeper, wider, turns, disarmed, flying, pulse, slowed, tick, tempered, shelled, absorbs, lingers, unmendable, hits, event, gave, hurt, falls, struck, felled, moved, unmade, rearmed, left, cleared, wish, snares, offTrap,
     has, fullOf, isUsable:(def:string) => entries.has(def)};
 }

@@ -48,6 +48,8 @@ namespace StaticVoid
             foreach (var row in rows ?? Array.Empty<StaticVoidCondition>())
             {
                 if (row.who != who || string.IsNullOrEmpty(row.@is)) continue;
+                // 0: for as long as they wear what gives it, which that itself shows.
+                if (row.until <= 0) continue;
                 var left = known ? (row.until - now) / 1e6 : 0;
                 if (known && left <= 0) continue;
                 var look = Array.Find(looks ?? Array.Empty<ConditionLook>(), l => l != null && l.id == row.@is);

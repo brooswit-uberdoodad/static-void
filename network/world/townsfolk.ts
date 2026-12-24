@@ -77,7 +77,7 @@ import {MOUNT_REACH} from './ridables';
 import {floorOf, setFrom, shortOf, spareOf, type Count, type Loadout, type Offer, type Recipe, type Shelf, type Ware} from './goods';
 import {asideFor, countOf, fenceOf, giveBack, made, piecesOf, setAside, shelfOf, stockOf} from './holdings';
 import {advanced, may, spares} from './steps';
-import {heir} from './masters';
+import {brave, heir} from './masters';
 import {DEAL, type Stand} from './stalls';
 import type {Context, Actor, Gone, Scene, Sight} from './index';
 
@@ -101,7 +101,7 @@ export interface Hooks {
   stride(ctx: Context, c: Actor, ticks: number, input: (b: Body, others: readonly Other[], tick: (mx: number, mz: number, bits?: number) => Walker) =>
     {mx: number, mz: number, bits: number} | undefined, scene: Scene): void;
   /** What somebody with a skill for it can do beyond going on foot (leaps.ts); undefined for everybody else. */
-  leaper(c: Actor, on: Course, hands?: boolean): Leaper | undefined;
+  leaper(ctx: Context, c: Actor, on: Course, hands?: boolean): Leaper | undefined;
   /** These blocks of a town are gone: whoever stood on them falls. */
   topple(ctx: Context, roomId: string, gone: readonly Gone[]): void;
   /** Whether somebody is coming down with a floor. Till they land nothing else moves them. */
@@ -133,6 +133,8 @@ export interface Hooks {
   /** Gear on the ground round any of these places that would leave them better off, the best first, but for what others are after. */
   /** How many times as fast as on foot what they are up on goes; 1 on foot. */
   gait(ctx: Context, c: Actor): number;
+  /** Something holds it where it is: it doesn't walk, but does all else. */
+  rooted(ctx: Context, key: string): boolean;
   /** How far its next tick on the run takes it that way, in cells: 0 in a game where nobody runs, or for whoever is on something. */
   sprint(ctx: Context, c: Actor, b: Body, mx: number, mz: number): number;
   /** How much room a kind of ridable takes with somebody up on it. */
@@ -1981,7 +1983,7 @@ export function townsfolk(h: Hooks) {
   /** Whether a job is to be had at that building. An outpost has its own list (country.ts). */
   const learntAt = (u: TownUnit, w: Work): boolean => outAt(w) ? !!towns!.outposts!.jobs[u.creature] : offeredAt({at: u.at, also: alsoAt(u.creature)}).includes(w.name);
   /** A unit as the job it is. Each building has one master of a trade at most. */
-  const jobOf = (u: TownUnit): Job => ({...u, also: alsoAt(u.creature), ...u.master && {places: 1}});
+  const jobOf = (u: TownUnit): Job => ({...u, also: alsoAt(u.creature), ...u.master ? {places: 1} : built(u) && {mounts: true}});
   /** Whether they keep a place of their own once they know their job. A worker is out all day, and a soldier with the
    * others: theirs is for the next who comes to learn it. */
   const settles = (u: TownUnit) => u.places !== undefined || !!u.master || !!u.waits || ROLES[u.role].mends;
@@ -2174,9 +2176,9 @@ export function townsfolk(h: Hooks) {
       const role = (f: Folk) => unitOf(town, f.unit)?.role ?? 'folk', posted = (f: Folk) => here.outposts ? ctx.db.posted.key.find(f.key)?.work : undefined;
       const able = stays.filter(f => may({creature: f.unit, been: beenAt(ctx, f.key)}, u, w.name, folk.creature) && !f.raid && !total(loadOf(ctx, f)) && !blocked(t, f, w.key) &&
         (w.index >= OUT ? posted(f) === w.key : !posted(f)) && (!u.master || held.some(r => r.key === f.key && r.work === w.key)) &&
-        spares(role(f), u.role, {same: stays.filter(o => o.unit === f.unit).length, workers: stays.filter(o => role(o) === 'worker' && !posted(o)).length, hands: def.hands, holding: stays.filter(o => holds(role(o))).length}) &&
+        spares(role(f), u.role, {same: stays.filter(o => o.unit === f.unit).length, workers: stays.filter(o => role(o) === 'worker' && !posted(o)).length, hands: def.hands, holding: stays.filter(o => holds(role(o))).length}, !!u.master) &&
         !!openAt(t, town, f.key, u, w.key));
-      const at = able.flatMap(f => { const c = t.people.find(c => c.key === npcKey(f.key)); return c?.health && c.body ? [{key: f.key, ...spot(c)}] : []; });
+      const at = able.flatMap(f => { const c = t.people.find(c => c.key === npcKey(f.key)); return c?.health && c.body && !c.mount ? [{key: f.key, ...spot(c)}] : []; });
       if (!u.master) return closest(at, doorOf(here, w.index), Infinity)?.key;
       const fit = new Set(at.map(o => o.key));
       return heir({from: '', becomes: u.creature, work: w.key}, held.map(r => ({key: r.key, unit: fit.has(r.key) ? '' : r.unit, work: r.work, free: fit.has(r.key)})));
@@ -2243,7 +2245,7 @@ export function townsfolk(h: Hooks) {
     let is = t.overrun.get(town.key);
     if (is === undefined) {
       const foes = foesAbout(t, town, here);
-      const own = foes ? t.folk.filter(f => f.town === town.key && ROLES[unitOf(town, f.unit)?.role ?? 'folk'].fights).map(f => t.people.find(c => c.key === npcKey(f.key))).filter(c => c && nearTown(here, spot(c))).length : 0;
+      const own = foes ? t.folk.filter(f => f.town === town.key && brave(unitOf(town, f.unit))).map(f => t.people.find(c => c.key === npcKey(f.key))).filter(c => c && nearTown(here, spot(c))).length : 0;
       t.overrun.set(town.key, is = foes > HOLDS * own);
     }
     return is;
@@ -2255,7 +2257,7 @@ export function townsfolk(h: Hooks) {
     if (!overrun(t, town, here) || !within(here, at) && postOf(ctx, here, f.key)) return false;
     // Whoever is called to arms goes and learns it: with them gone too, the next raid would find nobody to hold the town.
     const call = ctx.db.hiring.key.find(f.key);
-    if (call && ROLES[unitOf(town, call.unit)?.role ?? 'folk'].fights) return false;
+    if (call && brave(unitOf(town, call.unit))) return false;
     if (now < c.readyAt) { m.save(); return true; }
     type Spot = {x: number, z: number};
     const foes = foesOf(t, c), off = (p: Spot) => foes.reduce((d, o) => Math.min(d, Math.hypot(o.x - p.x, o.z - p.z)), Infinity);
@@ -2289,11 +2291,13 @@ export function townsfolk(h: Hooks) {
     }
     return go(safe, 2, 'mine', n => Math.abs(n.y) < 1);
   }
+  /** Those of the towns who are out for wood, or for a walk, and never go after anybody first. */
+  const harmlessIn = (t: Turn): Set<string> => t.harmless ??= new Set(t.folk.filter(f => { const town = t.ctx.db.town.key.find(f.town), u = town && unitOf(town, f.unit); return u && !fights(u.role); }).map(f => npcKey(f.key)));
   /** The foes near somebody that are any danger to them: not those of another town who are out for wood, or for a walk. */
   function threatsTo(m: Me, within: number): Foe[] {
     const {t, c} = m, b = c.body!;
-    t.harmless ??= new Set(t.folk.filter(f => { const town = t.ctx.db.town.key.find(f.town), u = town && unitOf(town, f.unit); return u && !ROLES[u.role].fights; }).map(f => npcKey(f.key)));
-    return foesOf(t, c).filter(o => !t.harmless!.has(o.key) && Math.abs(o.y - b.y) < 7 && Math.hypot(o.x - b.x, o.z - b.z) <= within);
+    const harmless = harmlessIn(t);
+    return foesOf(t, c).filter(o => !harmless.has(o.key) && Math.abs(o.y - b.y) < 7 && Math.hypot(o.x - b.x, o.z - b.z) <= within);
   }
   /** Somebody who is no fighter and has nothing in their hands puts up their fists, against whoever is any danger to
    * them and near enough to hit: only with nowhere to run, or nothing that has them run. They go after nobody. */
@@ -2318,7 +2322,7 @@ export function townsfolk(h: Hooks) {
   function shelter(m: Me): boolean {
     const {t, c, here, town} = m, {ctx, now} = t, own = claimOf(m.f), hid = own.job === SHELTER, call = ctx.db.hiring.key.find(m.f.key);
     // Whoever is learning to fight has all but done it.
-    if (call?.until && ROLES[unitOf(town, call.unit)?.role ?? 'folk'].fights) return false;
+    if (call?.until && brave(unitOf(town, call.unit))) return false;
     const threats = threatsTo(m, hid ? CALM : SIGHT);
     if (!threats.length) {
       // They don't turn back half way, to run again.
@@ -2330,7 +2334,7 @@ export function townsfolk(h: Hooks) {
     const b = c.body!, off = (p: {x: number, z: number}) => offFrom(threats, p), at = {x: cellOf(b.x), z: cellOf(b.z), y: b.y};
     const bodyOf = (f: Folk) => { const o = h.characterOf(ctx, npcKey(f.key)); return o?.health && o.body && !o.body.grip ? {key: o.key, x: o.body.x, z: o.body.z, y: o.body.y} : undefined; };
     const armed = overrun(t, town, here) ? [] : t.folk.flatMap(f => {
-      if (f.town !== town.key || f.key === m.f.key || !ROLES[unitOf(town, f.unit)?.role ?? 'folk'].fights || ctx.db.folk.key.find(f.key)?.raid) return [];
+      if (f.town !== town.key || f.key === m.f.key || !brave(unitOf(town, f.unit)) || ctx.db.folk.key.find(f.key)?.raid) return [];
       const o = bodyOf(f);
       return o && Math.abs(o.y - b.y) < 3 && far(o, b) <= GUARDED ? [o] : [];
     });
@@ -2422,6 +2426,8 @@ export function townsfolk(h: Hooks) {
   function seek(m: Me) {
     const {t, c, f, here, town} = m, {ctx, now} = t, row = ctx.db.hiring.key.find(f.key), w = row && ctx.db.townWork.key.find(row.work);
     if (f.job === 'out' && breakOut(m)) return;
+    // Nobody learns anything from up there: what they ride goes back in its place first.
+    if (row && c.mount && park(m)) return;
     if (!row || !w) { if (!scrape(m) && !wander(m)) rest(m); return; }
     // At the place they have there, if one can be had; else by the door, as near as there is room.
     const work = asLearnt(ctx, town, row.unit)!, own = theirPlace(m, work, w.key), post = placeAt(ctx, own);
@@ -2983,7 +2989,7 @@ export function townsfolk(h: Hooks) {
     const summon = (foe?: Target) => {
       if (!foe || !unit.calls || now < c.readyAt || !against(foe, h.targetOf(scene.world, c)) || calledBy(ctx, f) >= unit.calls.most) return false;
       const d = Math.hypot(foe.x - c.body!.x, foe.z - c.body!.z) || 1;
-      save({fx: (foe.x - c.body!.x) / d, fz: (foe.z - c.body!.z) / d, legAt: now, ...ROLES[unit.role].fights && {foe: foe.key}});
+      save({fx: (foe.x - c.body!.x) / d, fz: (foe.z - c.body!.z) / d, legAt: now, ...brave(unit) && {foe: foe.key}});
       h.perform(ctx, c, {act: 'work', task: {on: 'call'}}, scene);
       return ctx.db.npcBody.key.find(f.key)!.readyAt > now;
     };
@@ -2999,7 +3005,7 @@ export function townsfolk(h: Hooks) {
     // Whoever is in the way comes first. Up on watch it is whoever they can hit, and they
     // stay where they are, but come down off the wall to one inside it whom they can't;
     // from the ground they shoot back at somebody that high.
-    const soldier = fights(unit.role), home = holds(unit.role), post = soldier && aloft(here, t.ground.columns, c) ? watchOf(t, town, here).get(f.key) : undefined, up = !!post;
+    const soldier = brave(unit), home = holds(unit.role), post = soldier && aloft(here, t.ground.columns, c) ? watchOf(t, town, here).get(f.key) : undefined, up = !!post;
     // On the way from the job they have to another they go on with it for as long as there is nothing to learn there, and
     // while they are called to whoever is after the town.
     const next = towns!.folk && unit.role !== 'folk' ? ctx.db.hiring.key.find(f.key) : undefined, to = next && ctx.db.townWork.key.find(next.work), into = next && unitOf(town, next.unit);
@@ -3009,8 +3015,10 @@ export function townsfolk(h: Hooks) {
     const ward = escorts(unit.role) && !next ? wardFor(me) : undefined;
     if (escorts(unit.role) && f.raid !== !!ward?.f.raid) f = {...release(ctx, f, {raid: !!ward?.f.raid}), nextAt: f.nextAt};
     const by = escorts(unit.role) && ((o: Target) => far(o, c) <= BY || !!ward && far(o, ward.c) <= THREAT);
-    const foe = unit.role === 'healer' || unit.role === 'folk' || trades(unit.role) ? undefined : home ? theirFoe(me) : by ? nearestFoe(t, c, f, SIGHT, 7, false, by) ?? (!c.body.vy && !c.body.grip ? inShot(t, c, f, SIGHT, by) : undefined) : (up ? undefined : unit.waits && (f.job === 'foe' || aloft(here, t.ground.columns, c)) ? nearestFoe(t, c, f, HEARS, SIGHT) : nearestFoe(t, c, f, soldier ? SIGHT : ARM)) ?? (soldier && !c.body.vy && !c.body.grip ? inShot(t, c, f, up ? WATCH : SIGHT) : undefined)
-      ?? (soldier && !up && !unit.waits && !h.breaks(ctx, c) ? nearestFoe(t, c, f, FARSEES, FARSEES, true) : undefined)
+    // A master who works stands and fights like a soldier, but leaves alone those of another town who only came for wood.
+    const calm = soldier && !fights(unit.role) ? (o: Target) => Math.hypot(o.x - c.body!.x, o.z - c.body!.z) <= ARM || !harmlessIn(t).has(o.key) : undefined;
+    const foe = unit.role === 'healer' || unit.role === 'folk' || trades(unit.role) ? undefined : home ? theirFoe(me) : by ? nearestFoe(t, c, f, SIGHT, 7, false, by) ?? (!c.body.vy && !c.body.grip ? inShot(t, c, f, SIGHT, by) : undefined) : (up ? undefined : unit.waits && (f.job === 'foe' || aloft(here, t.ground.columns, c)) ? nearestFoe(t, c, f, HEARS, SIGHT) : nearestFoe(t, c, f, soldier ? SIGHT : ARM, 7, false, calm)) ?? (soldier && !c.body.vy && !c.body.grip ? inShot(t, c, f, up ? WATCH : SIGHT, calm) : undefined)
+      ?? (soldier && fights(unit.role) && !up && !unit.waits && !h.breaks(ctx, c) ? nearestFoe(t, c, f, FARSEES, FARSEES, true) : undefined)
       ?? (post && !post.stays ? nearestFoe(t, c, f, HEARS, 7, false, o => within(here, o)) : undefined);
     if (mountUp(me, foe)) return;
     // Whoever is no fighter and has only their fists looks to getting away first (scrap).
@@ -3060,7 +3068,7 @@ export function townsfolk(h: Hooks) {
       if (!ward || who.join() !== ward.c.key || far(ward.c, {x: +x, z: +z}) > Math.max(CLOSE, far(ward.c, c) / 4)) f = {...release(ctx, f), nextAt: f.nextAt};
     }
     if ((towns!.folk?.shelters && unit.role === 'folk' || shy(unit.role)) && !c.body.vy && !c.body.grip && shelter(me)) { if (!going(me)) scrap(me); return; }
-    if ((towns!.folk?.flees && (unit.role === 'worker' || unit.role === 'folk') || shy(unit.role)) && !c.body.vy && !c.body.grip && flee(me)) { if (!going(me)) scrap(me); return; }
+    if ((towns!.folk?.flees && (unit.role === 'worker' && !soldier || unit.role === 'folk') || shy(unit.role)) && !c.body.vy && !c.body.grip && flee(me)) { if (!going(me)) scrap(me); return; }
     if (scrap(me)) return;
     // With a customer: they stand and look at them, unless they are in somebody's way. Afterwards they go on where they were off to.
     if (trades(unit.role) && !c.body.vy && !c.body.grip && f.job !== ASIDE) {
@@ -3377,7 +3385,7 @@ export function townsfolk(h: Hooks) {
   }
   /** What somebody can do that takes a skill. undefined: nothing, or it came to nothing just now. */
   const leaperFor = ({t, c, f, unit}: Me): Leaper | undefined => {
-    const by = saddled(unit) || c.mount || blocked(t, f, LEAPS) ? undefined : h.leaper(c, t.course, unit.hands);
+    const by = saddled(unit) || c.mount || blocked(t, f, LEAPS) ? undefined : h.leaper(t.ctx, c, t.course, unit.hands);
     return by && {...by, lands: hurts(c)};
   };
   /** findPath, with the leaps of whoever has a skill for them. Trying those out counts as looking. */
@@ -3472,8 +3480,15 @@ export function townsfolk(h: Hooks) {
     setOut(ctx, f, [...way, ...path.slice(past + 1)]);
     m.save({leg: 0});
   }
+  /** Something holds them where they are: they go on once it lets go, and only come down meanwhile if they are off the ground. */
+  function stuck(m: Me) {
+    const {ctx, scene, now} = m.t;
+    h.stride(ctx, m.c, m.ticks, b => b.vy || clinging(b.grip) ? {mx: 0, mz: 0, bits: 0} : undefined, scene);
+    m.save({legAt: now});
+  }
   /** Follow the way they are on, for as many ticks as this look is worth. */
   function walkOn(m: Me) {
+    if (h.rooted(m.t.ctx, m.c.key)) { stuck(m); return; }
     roundTraps(m);
     const {t, c, unit} = m, {ctx, now} = t, path = pathOf(ctx, m.f), pace = unit.pace ?? 1, usual = STEP * h.gait(ctx, c);
     const there = (at: Leg | undefined) => { // whether that surface is still where the path has it
@@ -3513,7 +3528,7 @@ export function townsfolk(h: Hooks) {
       if (busy && !b.vy && !b.grip && (move === 'climb' || keys)) return undefined;
       if (keys && off && tried !== leg && (off.hold ? holdAt(b, off) : !b.vy && !clinging(b.grip) && Math.abs(b.y - off.y) <= 0.6 && far(b, off) < 0.3)) {
         // Off only if it still ends where it did when it was found, and with nobody in the way.
-        const by = h.leaper(c, t.scene, unit.hands), go = by && clears(t, {...c, body: b}, by, path, leg);
+        const by = h.leaper(ctx, c, t.scene, unit.hands), go = by && clears(t, {...c, body: b}, by, path, leg);
         if (!go?.lands) { lost = missed = true; return undefined; }
         met = go.met;
         if (met) return undefined;
@@ -4011,11 +4026,12 @@ export function townsfolk(h: Hooks) {
    * and those with one still to find counted in: less than none when it went to somebody else. Infinity for a unit that needs none. */
   function readyFor(ctx: Context, town: Town, unit: TownUnit, work?: string): number {
     const ride = built(unit);
-    if (!ride) return Infinity;
+    // Whoever becomes a master has theirs already.
+    if (!ride || unit.master) return Infinity;
     const free = herd(ctx, town).filter(r => r.kind === ride.ridable && r.parked && !r.keeper && !r.rider);
     const coming = [...ctx.db.hiring.iter(), ...ctx.db.training.iter()].filter(r => r.town === town.key && r.unit === unit.creature && !('work' in r && keptBy(ctx, r.key)))
       .map(r => 'work' in r ? r.work as string : r.key);
-    const without = [...ctx.db.folk.iter()].filter(f => f.town === town.key && f.unit === unit.creature && !keptBy(ctx, f.key)).length;
+    const without = [...ctx.db.folk.iter()].filter(f => f.town === town.key && (f.unit === unit.creature || unitOf(town, f.unit)?.master === unit.creature) && !keptBy(ctx, f.key)).length;
     return Math.min(free.length - coming.length - without, ...work ? [free.filter(r => r.home === work).length - coming.filter(w => w === work).length] : []);
   }
   /** Where one more stands at a building: in the room for them, on its ground floor, out of the middle of it, off
@@ -4042,7 +4058,7 @@ export function townsfolk(h: Hooks) {
     const {ctx, roomId, now} = t;
     for (const u of defOf(town).units) {
       const ride = built(u), key = ridden(town, u);
-      if (!ride || ctx.db.training.key.find(key)) continue;
+      if (!ride || u.master || ctx.db.training.key.find(key)) continue;
       const homes = works.filter(w => w.name === u.at && w.finished), at = new Map(homes.map(w => [w.key, 0]));
       const give = (who: string, up: boolean, own?: string) => {
         const home = homes.find(w => w.key === own) ?? homes.sort((a, b) => at.get(a.key)! - at.get(b.key)! || a.index - b.index)[0];
@@ -4069,7 +4085,7 @@ export function townsfolk(h: Hooks) {
     const {ctx, now, roomId} = t, units = defOf(was).units;
     let town = was;
     for (const w of works) {
-      const u = units.find(o => o.at === w.name && built(o)), ride = u && built(u), key = w.key + RIDE, row = ctx.db.training.key.find(key);
+      const u = units.find(o => o.at === w.name && !o.master && built(o)), ride = u && built(u), key = w.key + RIDE, row = ctx.db.training.key.find(key);
       if (!u || !ride) { if (row) ctx.db.training.key.delete(key); continue; }
       if (row) {
         // Paid for already: in ruins, or with nowhere to stand yet, it waits.

@@ -18,7 +18,7 @@ import { type Span, floors } from './walk';
 import { spawnsOf, type Spawn } from './spawns';
 import type { Outpost } from './country';
 import { type CampDef } from './camps';
-import { apron, depositsAt, ease, planTown, raise, townSites, treeAt, type Lay, type Raised, type Stage, type TownPlan, type TownSite, type TownsDef } from './towns';
+import { apron, depositsAt, ease, mastered, planTown, raise, townSites, treeAt, type Lay, type Raised, type Stage, type TownPlan, type TownSite, type TownsDef } from './towns';
 
 export const size = 32;
 export const maxPlayers = 4;
@@ -221,7 +221,7 @@ function levelled(raw:HeightField, flats:readonly Flat[]):HeightField {
 // The world pack's towns (towns.ts) as a seed lays them out: where each stands
 // and its plan. Known before any of its chunks are loaded.
 export const ridables = world.pack.ridables;
-export const towns:TownsDef | undefined = world.pack.towns;
+export const towns:TownsDef | undefined = world.pack.towns && mastered(world.pack.towns);
 export const usables = world.pack.usables;
 const tileSize = towns ? Object.values(towns.tilesets)[0].tileSize : 1;
 export type TownHere = {

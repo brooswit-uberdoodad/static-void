@@ -70,6 +70,8 @@ namespace StaticVoid
             var going = asked && skills != null;
             if (going) StaticVoidWalk.Paced(ref pace, ref way, mx, mz, skills);
             var far = going ? StaticVoidWalk.Step * pace / StaticVoidWalk.Pace : step;
+            // No sprint is slower than its walk.
+            if ((act & StaticVoidWalk.Brisk) != 0 && far > 0) far = Math.Max(far, StaticVoidWalk.Step * StaticVoidWalk.BriskPace);
             var legs = asked && far > Most ? (int)Math.Ceiling(far / Most) : 1;
             var held = w.grip;
             var fell = w.vy != 0;
@@ -276,8 +278,7 @@ namespace StaticVoid
             if (w.vy == Falling && !StaticVoidWalk.Clinging(w.grip))
                 for (int i = 0; i < others.Count && !low; i++) low = On(others[i], w, here);
             if (low) act |= StaticVoidWalk.Low;
-            var speed = (act & StaticVoidWalk.Skid) != 0 ? sprint : w.crouch || ((act & StaticVoidWalk.Duck) != 0 && (w.vy == 0 || low)) ? StaticVoidWalk.CrouchStep
-                : (act & StaticVoidWalk.Sprint) != 0 && sprint > 0 ? sprint : StaticVoidWalk.Step;
+            var speed = StaticVoidWalk.StepOf(act, w.crouch || ((act & StaticVoidWalk.Duck) != 0 && (w.vy == 0 || low)) || (act & StaticVoidWalk.Skid) != 0, sprint);
             var first = step(mx, mz, act);
             // On a leap off a wall (StaticVoidWalk.LeapOff), which goes its own way.
             var flung = StaticVoidWalk.Leaping(first.kick) > 0 || StaticVoidWalk.Leaping(w.kick) > 0;

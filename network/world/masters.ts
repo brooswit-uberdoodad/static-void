@@ -9,6 +9,7 @@
 // there to be seen, whoever asks and in whatever order, so two never go for one place.
 //
 // Pure: no tables. townsfolk.ts asks here, and speaks for the place in the same go.
+import {ROLES, fights, type JobRole} from './jobs';
 
 /** The place: the job it is for, what whoever takes it becomes, and the building, by its key. */
 export interface Seat {from: string; becomes: string; work: string}
@@ -31,3 +32,8 @@ export function heir(seat: Seat, people: readonly Person[]): string | undefined 
   return people.filter(p => p.free && !p.going && p.unit === seat.from && p.work === seat.work)
     .sort((a, b) => came(a.key) - came(b.key) || (a.key < b.key ? -1 : 1))[0]?.key;
 }
+
+/** Whether somebody goes after a foe they see instead of running from it: those whose job it is, and a master among those who
+ * work. A healer never runs either, and mends; whoever deals in what the town has runs, master or not (jobs.ts `shy`). */
+export const brave = (unit?: {role: JobRole; master?: string}): boolean =>
+  !!unit && (fights(unit.role) || !!unit.master && ROLES[unit.role].works);

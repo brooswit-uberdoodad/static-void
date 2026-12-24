@@ -87,6 +87,10 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/gather.test.cjs "$out/gathe
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/market.test.cjs
 # From one job to another: with the very piece there is and never without, sold or worn but not both, rests over a restart, and guards at outposts, fences and escorts.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-steps.test.cjs
+# Masters: one of a trade in a building, chosen, walked to and replaced; and a worker who takes over a shop.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-masters.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-masters-turns.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-riding-masters.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-posts.test.cjs
 # What they find that is better than the town’s own set they keep, and the town keeps its set.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-better.test.cjs
@@ -107,6 +111,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/shooting.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/scatter.test.cjs
 # Loading: a press loads, it stays loaded, the next one shoots; slower and no sprint meanwhile, what stops it, bows as they were.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/loading.test.cjs "$out/loading-cases.txt"
+# What changes how somebody moves (rooted, quick, springy and the rest): what becomes of each tick under it.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/ways.test.cjs "$out/ways-cases.txt"
 # Weapons only from kits: a legacy loadout resume fights with nothing.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/kits.test.cjs
 # Hit reactions, Impact and the Bash control: the table on its own, then the server.
@@ -181,7 +187,7 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-ashore.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/WalkParity.exe" \
   tools/world/WalkParity.cs "$rt/StaticVoidWalk.cs" "$rt/StaticVoidBodies.cs"
-"$data/MonoBleedingEdge/bin/mono" "$out/WalkParity.exe" "$out/walk-cases.txt" "$out/tower-cases.txt" "$out/jump-cases.txt" "$out/climb-cases.txt" "$out/ledge-cases.txt" "$out/sprint-cases.txt" "$out/body-cases.txt" "$out/slope-cases.txt" "$out/wallrun-cases.txt" "$out/rush-cases.txt" "$out/feather-cases.txt" "$out/stepdown-cases.txt" "$out/holdleap-cases.txt" "$out/crouch-cases.txt" "$out/chain-cases.txt" "$out/overhead-cases.txt" "$out/skid-cases.txt" "$out/loading-cases.txt"
+"$data/MonoBleedingEdge/bin/mono" "$out/WalkParity.exe" "$out/walk-cases.txt" "$out/tower-cases.txt" "$out/jump-cases.txt" "$out/climb-cases.txt" "$out/ledge-cases.txt" "$out/sprint-cases.txt" "$out/body-cases.txt" "$out/slope-cases.txt" "$out/wallrun-cases.txt" "$out/rush-cases.txt" "$out/feather-cases.txt" "$out/stepdown-cases.txt" "$out/holdleap-cases.txt" "$out/crouch-cases.txt" "$out/chain-cases.txt" "$out/overhead-cases.txt" "$out/skid-cases.txt" "$out/loading-cases.txt" "$out/ways-cases.txt"
 # What a stroke of gathering is for: the client's pick is the server's, on the rule's own cases and on strokes in a real room.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/AimCheck.exe" \
   tools/world/AimCheck.cs "$rt/StaticVoidAim.cs" "$rt/StaticVoidWalk.cs"
@@ -227,6 +233,10 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/ConditionsCheck.exe" \
   tools/world/ConditionsCheck.cs "$rt/Conditions.cs" "$rt/QuickSlots.cs" "$rt/StaticVoidSessionContracts.cs"
 "$data/MonoBleedingEdge/bin/mono" "$out/ConditionsCheck.exe"
+# The areas items make as they are drawn: outlines where the server stops reaching, on whichever floor they are.
+"$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -langversion:7.2 -out:"$out/FieldShapeCheck.exe" \
+  tools/world/FieldShapeCheck.cs "$rt/FieldShape.cs" "$rt/StaticVoidSessionContracts.cs" "$rt/StaticVoidWalk.cs"
+"$data/MonoBleedingEdge/bin/mono" "$out/FieldShapeCheck.exe"
 # Items as heard: one sound per use begun, made, broken off or set off, whoever uses it, and nothing replayed.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/UseEventsCheck.exe" \
   tools/world/UseEventsCheck.cs "$rt/UseEvents.cs" "$rt/QuickSlots.cs" "$rt/CombatEvents.cs" "$rt/StaticVoidSessionContracts.cs"

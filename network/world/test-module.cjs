@@ -38,7 +38,7 @@ module.exports = function testModule(out, tables) {
     town:rows('key'),townWork:rows('key'),townPlan:rows('key'),townSite:rows('key'),townBlocks:rows('key'),felling:rows('key'),
     training:rows('key'),folk:rows('key'),route:rows('key'),playtestClock:rows('roomId'),sprint:rows('key'),wallrun:rows('key'),walljump:rows('key'),wallride:rows('key'),feather:rows('key'),rush:rows('key'),anger:rows('key'),
     townStock:rows('key'),growth:rows('key'),burden:rows('key'),stack:rows('id'),dealing:rows('key'),craft:rows('key'),facility:rows('key'),career:rows('key'),townNeed:rows('key'),townSpare:rows('key'),hiring:rows('key'),station:rows('key'),minding:rows('key'),watched:rows('key'),townFall:rows('key'),reputation:rows('key'),townDent:rows('key'),toppled:rows('key'),outpost:rows('key'),lot:rows('key'),posted:rows('key'),ridable:rows('key'),riding:rows('key'),aiming:rows('key'),loading:rows('key'),momentum:rows('key'),
-    casting:rows('key'),used:rows('id'),spark:rows('id'),trap:rows('id',true),field:rows('id',true),volley:rows('id'),thrownItem:rows('id'),condition:rows('id'),usableCharge:rows('id'),wornSince:rows('item'),lastUse:rows('identity'),effectClock:rows('scheduledId',true),waiting:rows('id',true),coat:rows('item'),coatedShot:rows('id'),trail:rows('key'),sparkUser:rows('id'),...tables}
+    casting:rows('key'),used:rows('id'),spark:rows('id'),trap:rows('id',true),field:rows('id',true),volley:rows('id'),thrownItem:rows('id'),condition:rows('id'),usableCharge:rows('id'),wornSince:rows('item'),wornWays:rows('key'),lastUse:rows('identity'),effectClock:rows('scheduledId',true),waiting:rows('id',true),coat:rows('item'),coatedShot:rows('id'),trail:rows('key'),sparkUser:rows('id'),...tables}
   const last = (...args)=>args.at(-1)
   const column = new Proxy({}, {get:()=>()=>column})
   const server = {
@@ -125,7 +125,7 @@ module.exports = function testModule(out, tables) {
   new Function('require','exports',rulesJs)(id=>{throw Error('rules.ts imports '+id)},rules)
   // What the module doesn't export, because only reducers and views may be:
   // the character path itself, for the tests that give an NPC an intent.
-  const inside=/\bfunction perform\(/.test(js)?'\nexports.inside={perform,characterOf,sceneOf,...typeof arrowWorld==="function"?{arrowWorld}:{},...typeof hitCharacter==="function"?{hitCharacter}:{},...typeof getOff==="function"?{getOff}:{},...typeof delay==="function"?{delay}:{},...typeof attackOn==="function"?{attackOn,targetOf}:{},...typeof people==="object"?{people,dropNpc}:{},...typeof offhandFreeOf==="function"?{offhandFreeOf,putItem,use,sightIn,feudIn}:{}}':''
+  const inside=/\bfunction perform\(/.test(js)?'\nexports.inside={perform,characterOf,sceneOf,...typeof arrowWorld==="function"?{arrowWorld}:{},...typeof hitCharacter==="function"?{hitCharacter}:{},...typeof getOff==="function"?{getOff}:{},...typeof delay==="function"?{delay}:{},...typeof attackOn==="function"?{attackOn,targetOf}:{},...typeof people==="object"?{people,dropNpc}:{},...typeof offhandFreeOf==="function"?{offhandFreeOf,putItem,unmake,use,sightIn,feudIn}:{}}':''
   // The rest as the test compiled them, or, those it didn't, transpiled here.
   const loaded=new Map()
   const load=id=>{

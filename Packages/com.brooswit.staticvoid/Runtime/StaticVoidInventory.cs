@@ -69,6 +69,9 @@ namespace StaticVoid
         public Node[] nodes = Array.Empty<Node>();
         /// What the conditions an item can put on somebody are called on screen.
         public ConditionLook[] conditions = Array.Empty<ConditionLook>();
+        /// How the areas items make are drawn on the ground, by their kind: spot,
+        /// line, aura or zone (StaticVoidFields). A kind left out has the plain look.
+        public FieldLook[] fields = Array.Empty<FieldLook>();
         public int backpackSize = 24, backpackColumns = 6;
         /// The server's slot names for the quick slots, first key first, four at
         /// most: usable items are put there to be used by a key
@@ -118,6 +121,9 @@ namespace StaticVoid
             foreach (var trader in traders) if (Array.IndexOf(trader.creatures, creature) >= 0) return trader;
             return null;
         }
+
+        static readonly FieldLook plain = new FieldLook();
+        public FieldLook FieldLookOf(string kind) => Array.Find(fields ?? Array.Empty<FieldLook>(), f => f != null && f.kind == kind) ?? plain;
 
         public Color ColorOf(string id)
         {
@@ -181,11 +187,10 @@ namespace StaticVoid
             inventory.session = session;
             inventory.world = world;
             inventory.enabled = true;
-            if (inventory.catalog.quickSlots.Length > 0)
-            {
-                StaticVoidQuickBar.Attach(inventory);
-                StaticVoidTraps.Attach(inventory);
-            }
+            if (inventory.catalog.quickSlots.Length > 0) StaticVoidQuickBar.Attach(inventory);
+            // Whoever made them: NPCs use items in a game that gives players no quick slots too.
+            StaticVoidTraps.Attach(inventory);
+            StaticVoidFields.Attach(inventory);
             if (inventory.catalog.traders.Length > 0) (inventory.trading = session.gameObject.AddComponent<StaticVoidTrading>()).inventory = inventory;
         }
 

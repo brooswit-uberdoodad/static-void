@@ -59,6 +59,17 @@ export const CONDITIONS:Readonly<Record<string, Condition>> = {
   thorny:    {bad:false},                // whoever strikes it from close by takes 1 harm
   farsighted:{bad:false, brief:true},    // its side sees everybody within FARSIGHTED cells of it, hidden or not
   primed:    {bad:false, left:1},        // its next scroll has no wind-up
+  // What changes how it moves, players and NPCs alike (walk.ts Ways).
+  rooted:    {bad:true, rests:6},        // can't walk, jump or climb on, but may turn, fight and use items
+  grounded:  {bad:true},                 // can't jump, climb, hang, wallrun or fall slowly
+  asleep:    {bad:true, fragile:true, rests:6}, // does nothing at all until it is over, or it is hurt
+  quick:     {bad:false},                // walks at BRISK_PACE times the speed
+  swift:     {bad:false},                // sprints faster, and gets there sooner
+  nimble:    {bad:false},                // loses no speed in a turn
+  springy:   {bad:false},                // jumps twice as high
+  feathered: {bad:false},                // falls slowly for as long as jump is held
+  wallborne: {bad:false},                // wallruns for as long as this lasts
+  ghostly:   {bad:false},                // walks through people, never through walls
   lingering: {bad:false, brief:true, held:true}, // at 1 health, past hurting and mending, and down when it is over (uses.ts falls)
 };
 export const BRITTLE = 2, MARKED = 1, KEEN = 1, FORCEFUL = 1, BLEEDS = 8, CLUMSY = 1.5, DAZED = 4, CHARGED = 3,
