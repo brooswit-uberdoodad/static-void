@@ -44,7 +44,7 @@
 // Someone near a player is looked after ten times a second. The rest take a
 // second's worth of walking at once, so a town far from everybody goes on at
 // the same pace for a tenth of the work.
-import {type Body, type Character, type Feud, type Intent, type Side, type Task, relation, spot} from './character';
+import {type Body, type Character, type Feud, type Intent, type Side, type Task, mayRave, relation, spot} from './character';
 import {aimed, gets, shut, type Thing} from './aim';
 import {EYE as AIMS, type Target, type Vec} from './arrow';
 import {reachCells} from './items';
@@ -127,6 +127,9 @@ export interface Hooks {
   sightIn(ctx: Context, roomId: string, feud: Feud): Sight;
   /** Whether they don't notice somebody they could see, or let them be, for what is on either (uses.ts misses). */
   misses(ctx: Context, c: Actor, o: {key: string, x: number, z: number}): boolean;
+  /** Who has them go for them before their other foes, and whether they hit anybody (uses.ts). */
+  first(ctx: Context, key: string): string | undefined;
+  raves(ctx: Context, key: string): boolean;
   /** Where they heard something and might go and look, and that they have, or have better to do (likeness.ts). */
   heard(ctx: Context, key: string): {x: number, z: number} | undefined;
   heeded(ctx: Context, key: string): void;
@@ -1077,6 +1080,12 @@ export function townsfolk(h: Hooks) {
   function wholeOf(ctx: Context, key: string): number | undefined {
     const f = towns && ctx.db.folk.key.find(key), town = f && ctx.db.town.key.find(f.town), unit = town && asLearnt(ctx, town, f.unit);
     return unit ? unit.health ?? 1 : undefined;
+  }
+  /** Whether they go for a foe at all. */
+  const goesFor = (u: TownUnit) => u.role !== 'healer' && u.role !== 'folk' && !trades(u.role);
+  function minds(ctx: Context, key: string): boolean {
+    const f = towns && ctx.db.folk.key.find(key), town = f && ctx.db.town.key.find(f.town), unit = town && unitOf(town, f.unit);
+    return !!unit && goesFor(unit);
   }
   const garrisoned = (ctx: Context, town: Town) => {
     const works = worksOf(ctx, town);
@@ -3049,9 +3058,9 @@ export function townsfolk(h: Hooks) {
     const by = escorts(unit.role) && ((o: Target) => far(o, c) <= BY || !!ward && far(o, ward.c) <= THREAT);
     // A master who works stands and fights like a soldier, but leaves alone those of another town who only came for wood.
     const calm = soldier && !fights(unit.role) ? (o: Target) => Math.hypot(o.x - c.body!.x, o.z - c.body!.z) <= ARM || !harmlessIn(t).has(o.key) : undefined;
-    const foe = unit.role === 'healer' || unit.role === 'folk' || trades(unit.role) ? undefined : home ? theirFoe(me) : by ? nearestFoe(t, c, f, SIGHT, 7, false, by) ?? (!c.body.vy && !c.body.grip ? inShot(t, c, f, SIGHT, by) : undefined) : (up ? undefined : unit.waits && (f.job === 'foe' || aloft(here, t.ground.columns, c)) ? nearestFoe(t, c, f, HEARS, SIGHT) : nearestFoe(t, c, f, soldier ? SIGHT : ARM, 7, false, calm)) ?? (soldier && !c.body.vy && !c.body.grip ? inShot(t, c, f, up ? WATCH : SIGHT, calm) : undefined)
+    const foe = !goesFor(unit) ? undefined : turnedOn(me, up, home || by) ?? (home ? theirFoe(me) : by ? nearestFoe(t, c, f, SIGHT, 7, false, by) ?? (!c.body.vy && !c.body.grip ? inShot(t, c, f, SIGHT, by) : undefined) : (up ? undefined : unit.waits && (f.job === 'foe' || aloft(here, t.ground.columns, c)) ? nearestFoe(t, c, f, HEARS, SIGHT) : nearestFoe(t, c, f, soldier ? SIGHT : ARM, 7, false, calm)) ?? (soldier && !c.body.vy && !c.body.grip ? inShot(t, c, f, up ? WATCH : SIGHT, calm) : undefined)
       ?? (soldier && fights(unit.role) && !up && !unit.waits && !h.breaks(ctx, c) ? nearestFoe(t, c, f, FARSEES, FARSEES, true) : undefined)
-      ?? (post && !post.stays ? nearestFoe(t, c, f, HEARS, 7, false, o => within(here, o)) : undefined);
+      ?? (post && !post.stays ? nearestFoe(t, c, f, HEARS, 7, false, o => within(here, o)) : undefined));
     if (mountUp(me, foe)) return;
     // Whoever is no fighter and has only their fists looks to getting away first (scrap).
     if (foe && (soldier || !h.bare(ctx, c))) {
@@ -3377,8 +3386,7 @@ export function townsfolk(h: Hooks) {
   }
   /** Within sight, and no more than high above or below them. Those who wait upstairs mind who is at the door.
    * shown: only of those a spell shows them. */
-  function nearestFoe(t: Turn, c: Actor, f: Folk, sight: number, high = 7, shown = false, where: (o: Target) => boolean = () => true): Target | undefined {
-    const list = foesOf(t, c);
+  function nearestFoe(t: Turn, c: Actor, f: Folk, sight: number, high = 7, shown = false, where: (o: Target) => boolean = () => true, list = foesOf(t, c)): Target | undefined {
     if (!list.length) return undefined;
     let best: Target | undefined, at = sight;
     const y = h.targetOf(t.scene.world, c).y;
@@ -3390,11 +3398,27 @@ export function townsfolk(h: Hooks) {
   }
   /** The nearest foe that what they hold would hit from where they stand, however far up or down.
    * where: only of those there. hands: also with what doesn't shoot. */
-  function inShot(t: Turn, c: Actor, f: Folk, sight: number, where: (o: Target) => boolean = () => true, hands = false): Target | undefined {
+  function inShot(t: Turn, c: Actor, f: Folk, sight: number, where: (o: Target) => boolean = () => true, hands = false, list = foesOf(t, c)): Target | undefined {
     const at = c.body!, off = (o: Target) => Math.hypot(o.x - at.x, o.z - at.z);
-    const near = foesOf(t, c).filter(o => off(o) <= sight && where(o)).sort((a, b) => off(a) - off(b)).slice(0, 6);
+    const near = list.filter(o => off(o) <= sight && where(o)).sort((a, b) => off(a) - off(b)).slice(0, 6);
     if (!near.length || !hands && !h.shoots(t.ctx, c)) return undefined;
     return near.find(o => { const d = off(o) || 1; return h.attackOn(t.ctx, c, o, {x: (o.x - at.x) / d, z: (o.z - at.z) / d}, t.scene.world); });
+  }
+
+  /** Whom something has them go for before anybody else: one who taunted them, if that is a foe they can get at,
+   * and maddened, whoever is nearest, their own too. Within what they hold or look after, as ever. */
+  function turnedOn(m: Me, up: boolean, limit: boolean | ((o: Target) => boolean)): Target | undefined {
+    const {t, c, f, unit} = m, first = h.first(t.ctx, c.key), mad = h.raves(t.ctx, c.key), b = c.body!;
+    if (!first && !mad) return undefined;
+    const inside = limit === true ? heldBy(t, m.here, f) : undefined;
+    const may = inside ? (o: Target) => Math.hypot(o.x - b.x, o.z - b.z) <= ARM || inside(o.x, o.z) : typeof limit === 'function' ? limit : () => true;
+    const sight = unit.waits ? HEARS : brave(unit) ? SIGHT : ARM;
+    const pick = (where: (o: Target) => boolean, list = foesOf(t, c)) => (up ? undefined : nearestFoe(t, c, f, sight, unit.waits ? SIGHT : 7, false, where, list))
+      ?? (brave(unit) && (up || !b.vy && !b.grip) ? inShot(t, c, f, up ? WATCH : sight, where, !!inside, list) : undefined);
+    const them = first ? pick(o => o.key === first && may(o)) : undefined;
+    if (them || !mad) return them;
+    const feud = h.feudIn(t.ctx, t.roomId), eyes = h.sightIn(t.ctx, t.roomId, feud);
+    return pick(may, t.people.filter(o => o.health && mayRave(c as Character, o) && !eyes.hidden(c, {...o, ...spot(o)}) && !h.misses(t.ctx, c, {...o, ...spot(o)})).map(o => ({...h.targetOf(t.scene.world, o), shown: false})));
   }
 
   /** The near side of the gate to take for a place on the other side of a town's
@@ -4570,5 +4594,5 @@ export function townsfolk(h: Hooks) {
     if (r === 'none') giveUp(m, w.key); else if (r === 'later') m.save();
   }
 
-  return {deal, counter, spare, surplus, floors, fitting, holders, turn, clear, work, near, fell, struck, smash, breach, standings, stores, wholeOf, arrival, byGates};
+  return {deal, counter, spare, surplus, floors, fitting, holders, turn, clear, work, near, fell, struck, smash, breach, standings, stores, wholeOf, minds, arrival, byGates};
 }

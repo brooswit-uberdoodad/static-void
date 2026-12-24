@@ -164,6 +164,7 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/usables.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/conjured.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/likeness.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/called.test.cjs
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/turned.test.cjs
 # Autonomous towns: 17 minutes unattended with exact books, one paid block a stroke, a breach and its mending, trees and stumps.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns.test.cjs --cases "$out/town-cases.txt"
 # What holds a town's blocks up: the rule on its own, then blocks that come down with what they leant on, what workers put back, saved towns.

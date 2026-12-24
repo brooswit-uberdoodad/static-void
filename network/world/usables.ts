@@ -94,6 +94,8 @@ export type Part = {
   // decoy: a likeness of its user that does that (act) for `seconds`, or until anything hits it: it stands, runs the way
   // its user aims, or fights without hurting anybody (likeness.ts). noise: foes within `radius` who have nobody to fight come to look.
   // call: one of that kind (the pack's callings) fights beside its user for `seconds` (called.ts).
+  // taunt: an AI goes for the user before its other foes for `seconds`. quit: an AI forgets whom it is after for `seconds`,
+  // or until that one hurts it.
   // Whom a burst, a zone or a when doesn't name (who), it has from what it is inside of (effects.ts within).
   do:string, n?:number, radius?:number, who?:Who, is?:string, seconds?:number, down?:number, then?:Part[],
   every?:number, takes?:number, if?:Test, ends?:boolean, look?:string,
@@ -125,7 +127,7 @@ export const wornOrder = (slot:string) => { const i = wearing.indexOf(slot); ret
 // ---- What the engine can do ----
 const forms = new Set(['self', 'bolt', 'lob', 'lance', 'nova', 'trap', 'touch', 'cone', 'coat', 'fan', 'spot', 'line', 'aura', 'volley', 'chain', 'seeker', 'returning', 'tether']);
 const parts = new Set(['harm', 'mend', 'push', 'burst', 'has', 'cleanse', 'strip', 'revive', 'other', 'veil', 'zone', 'halo', 'reveal', 'breach', 'when',
-  'user', 'after', 'fell', 'steal', 'hand', 'spread', 'pull', 'lift', 'absorb', 'linger', 'refund', 'recharge', 'blink', 'scatter', 'swap', 'anchor', 'leap', 'fetch', 'hook', 'raise', 'decoy', 'noise', 'call']);
+  'user', 'after', 'fell', 'steal', 'hand', 'spread', 'pull', 'lift', 'absorb', 'linger', 'refund', 'recharge', 'blink', 'scatter', 'swap', 'anchor', 'leap', 'fetch', 'hook', 'raise', 'decoy', 'noise', 'call', 'taunt', 'quit']);
 // Those that do what they do over and over, or in many places at once: nothing of theirs lies down.
 const over = new Set(['fan', 'line', 'aura', 'volley', 'chain', 'tether']);
 const shots = new Set(['bolt', 'lob', 'lance', 'fan', 'volley', 'chain', 'seeker', 'returning']);
@@ -138,8 +140,8 @@ const acts = ['stand', 'run', 'fight'];
 export const shapes = ['wall', 'ring', 'pillar', 'steps', 'bridge', 'dome'] as const;
 export type Shape = typeof shapes[number];
 const inner = new Set(['burst', 'other', 'zone', 'when', 'user', 'after', 'fell']);
-// What takes from somebody or moves them: never for friends.
-const rough = new Set(['harm', 'push', 'steal', 'hand', 'spread', 'pull', 'lift']);
+// What takes from somebody, moves them or turns their mind: never for friends.
+const rough = new Set(['harm', 'push', 'steal', 'hand', 'spread', 'pull', 'lift', 'taunt', 'quit']);
 export const tests = new Set(['down', 'airborne', 'hurt', 'whole', 'alone', 'aided', 'ailing', 'winding', 'mounted', 'climbing', 'unaware', 'far']);
 // What is drawn for what lies on the floor, unless the part says (look).
 export const lyingLooks = {zone:'sigil', halo:'halo', reveal:'eye', veil:'veil'} as const;
@@ -218,6 +220,7 @@ function checkParts(fail:(why:string)=>never, list:unknown, at:Place) {
     // Friends may be any player there is no quarrel with, so nothing for them hurts.
     if ((who === 'friends' || who === 'others') && (rough.has(p.do) || p.do === 'has' && CONDITIONS[p.is!]?.bad)) fail((p.is ?? p.do) + ' is not for friends');
     if (p.do === 'has' && !least(p.seconds, 0.1, 3600)) fail('has.seconds must be 0.1 to 3600');
+    if ((p.do === 'taunt' || p.do === 'quit') && !least(p.seconds, 0.5, 60)) fail(p.do + '.seconds must be 0.5 to 60');
     if (p.do === 'has' && CONDITIONS[p.is!]?.held || p.ends && CONDITIONS[p.if as string]?.held) fail((p.is ?? p.if) + ' is the engine\'s own to give and to end');
     if (p.do === 'burst' && !least(p.radius, 0.5, 6)) fail('burst.radius must be 0.5 to 6');
     if (p.do === 'veil' && !least(p.seconds, 0.5, 60)) fail('veil.seconds must be 0.5 to 60');
@@ -267,7 +270,7 @@ function checkParts(fail:(why:string)=>never, list:unknown, at:Place) {
     if (p.do === 'noise' && !least(p.radius, 1, 32)) fail('noise.radius must be 1 to 32');
     if (p.do === 'noise' && round) fail('a noise is made once, not over and over or in many places');
     if (p.do === 'user' && artifact) fail('an artifact\'s user is whom it is on, so user is not for one');
-    if (mine && ['user', 'steal', 'hand', 'pull', 'swap', 'fetch'].includes(p.do)) fail(p.do + ' needs somebody other than the user');
+    if (mine && ['user', 'steal', 'hand', 'pull', 'swap', 'fetch', 'taunt', 'quit'].includes(p.do)) fail(p.do + ' needs somebody other than the user');
     if (inner.has(p.do)) checkParts(fail, p.then, {artifact, falling, on, who:within(p, who), depth:depth + 1, round:round || p.do === 'burst' || p.do === 'zone',
       mine:p.do === 'user' || mine && !['other', 'burst', 'zone'].includes(p.do)});
     else if (p.then !== undefined) fail(p.do + ' has nothing inside it');

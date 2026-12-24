@@ -71,6 +71,10 @@ export const CONDITIONS:Readonly<Record<string, Condition>> = {
   wallborne: {bad:false},                // wallruns for as long as this lasts
   ghostly:   {bad:false},                // walks through people, never through walls
   slippery:  {bad:true},                 // keeps sliding when it stops or turns
+  // What changes whom an AI goes for (uses.ts misses, first).
+  maddened:  {bad:true},                 // its hits land on its own friends too (character.ts mayRave), and an AI goes for whoever is nearest
+  taunted:   {bad:true, held:true},      // an AI goes for whoever did this to it before its other foes
+  forgetful: {bad:true, held:true},      // an AI doesn't notice whom it was after, until that one hurts it
   linked:    {bad:false, brief:true},    // whoever has it on a tie takes half of each hit on it, and the odd one, and it is over with the tie
   lingering: {bad:false, brief:true, held:true}, // at 1 health, past hurting and mending, and down when it is over (uses.ts falls)
 };
@@ -87,6 +91,8 @@ export interface Hands<B> {
   harm(b:B, n:number, impact:number, from:Vec):void;
   mend(b:B, n:number):void;
   put(b:B, is:string, seconds:number):void;
+  /** An AI goes for the user first, or forgets whom it was after. */
+  turn(b:B, how:'taunt' | 'quit', seconds:number):void;
   end(b:B, bad:boolean):void;
   /** Unseen by its foes for a while. */
   veil(b:B, part:Part):void;
@@ -174,6 +180,7 @@ export function reach<B>(hands:Hands<B>, does:readonly Part[], b:B, from:Vec, wh
       pushed = true;
     } else if (p.do === 'mend') hands.mend(b, p.n!);
     else if (p.do === 'has') hands.put(b, p.is!, p.seconds!);
+    else if (p.do === 'taunt' || p.do === 'quit') hands.turn(b, p.do, p.seconds!);
     else if (p.do === 'cleanse' || p.do === 'strip') hands.end(b, p.do === 'cleanse');
     else if (p.do === 'veil') hands.veil(b, p);
     else if (p.do === 'after' || p.do === 'fell') hands.later(b, p, from, within(p, who));
