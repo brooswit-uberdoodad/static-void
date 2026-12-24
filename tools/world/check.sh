@@ -89,6 +89,7 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-handoff.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-beds.test.cjs
 # A new town has no more people than beds, and those few build a house for more.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-housed.test.cjs fresh
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-housed.test.cjs last
 # What a town keeps by and may sell, building by building, deals with it, and an older world that gets fiber and cloth.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/goods.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-ledger.test.cjs

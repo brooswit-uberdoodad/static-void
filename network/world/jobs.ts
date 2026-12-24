@@ -135,8 +135,8 @@ export interface FolkDef {
    * for, nor out of what any of that takes. Without it shops wait until there is nothing left to build and gear for everybody lies ready. */
   shops?: boolean;
   /** An emergency: a town with nobody left raises one more even with nothing to feed them, and one with fewer than half its
-   * hands takes a worker on for less than their price. Off unless a pack says so: then nobody ever comes without the food for them,
-   * and a town that has lost everybody and what it kept by is gone. */
+   * hands takes a worker on for less than their price. In a game with beds to walk up to it is only the second. Off unless a
+   * pack says so: then nobody ever comes without the food for them, and a town that has lost everybody and what it kept by is gone. */
   relief?: boolean;
 }
 

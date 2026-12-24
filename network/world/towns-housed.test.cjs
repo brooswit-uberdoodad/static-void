@@ -10,11 +10,15 @@
 //   trouble  A house comes down: everyone in it lives on, whoever can gets a free bed, the rest wait and
 //            nobody new comes. One bed's floor goes: only that bed. Mended, everybody has a bed again; and
 //            one who dies leaves theirs to somebody who had none.
+//   last     Nobody is left who works, and militia have every bed: nobody comes, whatever there is to eat and though the game
+//            grants `relief`. One falls: one more is raised, once and for the whole price. In the other town the bed is gone
+//            before they come: they wait, paid for, and come once it is there again. With no beds in its rooms the same
+//            game raises one more beyond them, as ever.
 //   saved    A room saved by a game with no beds in its rooms and none written down: everybody is there still,
 //            nothing but beds is new, nothing is paid twice, and those there is no bed for live on. Then a
 //            game with a bed more in each hall: nobody moves, and more have one.
 //   plain    A game whose rooms have no beds goes on as it did, by its `homes`.
-//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-housed.test.cjs [life|fresh|wild|career|trouble|saved|plain]
+//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-housed.test.cjs [life|fresh|wild|career|trouble|last|saved|plain]
 'use strict'
 const assert = require('node:assert/strict')
 const homes = require('./fixtures/homes.cjs'), only = process.argv[2], notes = []
@@ -153,6 +157,53 @@ if (!only || only === 'trouble') {
     w.until('it is laid again', 400, () => !w.db.townWork.key.find(house).missing, look); w.run(3, look)
     assert.equal(bedOf(w.db.home.key.find(r.key)), bedOf(r), 'and theirs is theirs')
   }
+}
+
+if (!only || only === 'last') {
+  const change = beds => p => { if (beds) bedded(2, 3)(p); else quiet(p)
+    Object.assign(p.towns.start, {built: 1, food: beds ? 600 : 480}); p.towns.folk.start = 4; p.towns.folk.relief = beds }
+  /** Everybody there is becomes militia: nobody works, and nobody is without a job. */
+  const arm = w => w.lose(() => { for (const f of [...w.db.folk.iter()]) { const n = f.town.split('/')[1], {creature} = w.defOf(n).units.find(u => u.role === 'militia')
+    w.db.folk.key.update({...w.db.folk.key.find(f.key), unit: creature, job: ''}); w.db.npc.key.update({...w.db.npc.key.find(f.key), creature}); if (w.db.hiring.key.find(f.key)) w.db.hiring.key.delete(f.key) } })
+  const raised = (w, n) => [...w.db.training.iter()].filter(r => r.town === w.room + '/' + n && w.unit(n, r.unit)?.role === 'folk')
+  const begin = (w, look) => { w.until('both towns have begun', 60, () => w.sites.every(s => w.people(s.name).length), look); arm(w); for (const {name: n} of w.sites) { assert.equal(w.people(n, 'militia').length, 4); assert.equal(w.stores(n).food, 480) } }
+  const {towns, check, open} = homes({metal: 400, change: change(true)}); check(towns)
+  const w = open('alpha'), {look, beds} = watcher(w, towns), [a, b] = w.sites.map(s => s.name)
+  begin(w, look)
+  const full = n => { assert.equal(w.people(n).length, 4); assert.equal(raised(w, n).length, 0); assert.equal(w.stores(n).food, 480) }
+  assert.equal(beds(a), 4); w.run(60, () => { look(); full(a); full(b) })
+  // A bed is free, and one bite too few: nobody. With that bite too, one.
+  const food = (n, amount) => w.lose(() => { const row = [...w.db.townStock.iter()].find(s => s.town === w.room + '/' + n && s.resource === 'food'); w.db.townStock.key.update({...row, amount}) })
+  food(a, 29); w.kill(w.people(a)[0])
+  w.run(30, () => { look(); full(b); assert.equal(raised(w, a).length, 0); assert.equal(w.people(a).length, 3) })
+  food(a, 480)
+  w.until('one more is raised', 60, () => w.people(a).length === 4, () => { look(); full(b); assert.ok(w.people(a).length + raised(w, a).length <= 4) })
+  assert.equal(w.stores(a).food, 450); assert.ok(housed(w, a))
+  // With a house up in both, one in each falls and another is on the way. Before they come the house is gone, and their bed with it.
+  const more = homes({metal: 400, change: p => { change(true)(p); p.towns.start.built = 6; p.towns.folk.start = 12 }}); more.check(more.towns)
+  const v = more.open('alpha'), {look: see, beds: left} = watcher(v, more.towns), all = v.sites.map(s => s.name), had = {}
+  v.until('every bed is somebody\'s', 60, () => all.every(n => v.people(n).length && housed(v, n)), see); arm(v)
+  for (const n of all) {
+    assert.ok(v.people(n).length === left(n) && left(n) > 4); had[n] = left(n)
+    v.kill(v.db.folk.key.find(rowsOf(v, n).find(r => r.work === v.works(n, 'house')[0].key).key))
+  }
+  const ate = Object.fromEntries(all.map(n => [n, v.stores(n).food]))
+  v.until('one is on the way in each', 30, () => all.every(n => raised(v, n).length === 1), see)
+  for (const n of all) { assert.equal(v.stores(n).food, ate[n] - 30); v.raze(v.works(n, 'house')[0]) }
+  const waits = n => { assert.equal(v.people(n).length, had[n] - 1); assert.equal(raised(v, n).length, 1, 'they wait'); assert.equal(v.stores(n).food, ate[n] - 30, 'and are paid for once') }
+  v.run(60, () => { see(); all.forEach(waits) })
+  // In one town the house is there again. In the other it is not, and enough fall for one of the hall's beds to be free.
+  const [mended, ruined] = all, came = n => v.people(n).length === (n === mended ? had[n] : 4)
+  v.raise(v.works(mended, 'house')[0])
+  v.until('they come, where there is a bed again', 20, () => came(mended), () => { see(); waits(ruined) })
+  while (v.people(ruined).length > 3) { assert.equal(raised(v, ruined).length, 1); v.kill(v.people(ruined)[0]) }
+  v.until('they come, to a bed in the hall', 20, () => came(ruined) && housed(v, ruined), see)
+  assert.ok(!v.works(ruined, 'house').some(k => k.missing * 2 < k.total))
+  v.run(30, see); for (const n of all) { assert.equal(v.stores(n).food, ate[n] - 30); assert.ok(housed(v, n)); assert.equal(raised(v, n).length, 0); assert.ok(came(n)) }
+  // With no beds to walk up to, a town begins again beyond what its homes say.
+  const plain = homes({metal: 400, change: change(false)}), x = plain.open('alpha'); begin(x)
+  x.until('one more is raised', 60, () => x.sites.every(s => x.people(s.name).length === 5)); for (const s of x.sites) assert.equal(x.stores(s.name).food, 450)
+  notes.push(`last: 4 of 4 beds taken and nobody comes for 60 s, one more once one falls; of ${had[mended]} the one whose bed went waited`)
 }
 
 const picture = w => JSON.stringify(['townPlan', 'townBlocks', 'townWork', 'town', 'townStock', 'folk', 'npc', 'item', 'stack', 'lot'].map(t => [t, [...w.db[t].iter()].map(r => t === 'townPlan' ? {...r, spots: 0} : r)]), (_, v) => typeof v === 'bigint' ? String(v) : v)

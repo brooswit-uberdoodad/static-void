@@ -1624,7 +1624,9 @@ export function townsfolk(h: Hooks) {
     const fresh: Folk[] = []; // whoever comes in this look, whom `mine` knows nothing of
     for (const r of learning) {
       const unit = unitOf(town, r.unit), place = works.find(w => w.key === r.key);
-      if (unit && place && (!canLearn(unit, place) || (unit.role === 'folk' && beset(t, town, here, place)))) held.add(r.key);
+      // Somebody raised for a bed comes out while any is free, whatever has become of the home they grew up in, and waits while none is.
+      const grown = bedded && unit?.role === 'folk' ? mine.length + fresh.length < bedsFor(bedsOf(t, town, here, works)) : !unit || !place || canLearn(unit, place);
+      if (!grown || unit?.role === 'folk' && place && beset(t, town, here, place)) held.add(r.key);
       if (now < r.until || held.has(r.key)) { inTraining.push(r); add(r.unit); continue; }
       const {born} = town;
       if (unit) town = arrive(t, town, here, unit, Number(r.key.slice(town.key.length + 1)));
@@ -2426,9 +2428,10 @@ export function townsfolk(h: Hooks) {
     const paid = () => def.wages === undefined || !without() || covers(plus(ownedBy(ctx, town).town, ownedBy(ctx, town).war), plus({}, pay, without() + 1));
     for (const w of homes) if (!coming.some(r => r.key === w.key) && !beset(t, town, here, w) && paid() &&
       raises(folk, {beds, living: living(), idle: without(), workers: workers(), food: ownedBy(ctx, town).town}, def)) begin(w, folk.cost);
-    // With nobody left who works or could, the hall raises one more, beds or none: for what anybody eats, which the town
+    // With nobody left who works or could, the hall raises one more, whatever its `homes` say: for what anybody eats, which the town
     // has kept by (raises, wanted). Without that it is gone for good, unless the pack grants it `relief`: then for whatever there is.
-    if (!workers() && !without() && !coming.some(r => r.key === works[0].key) && !beset(t, town, here, works[0])) {
+    // Where there are beds to walk up to, nobody is ever raised without one that is free and the whole of that food, then neither (above).
+    if (!bedded && !workers() && !without() && !coming.some(r => r.key === works[0].key) && !beset(t, town, here, works[0])) {
       const has = ownedBy(ctx, town).town;
       if (def.relief || covers(has, folk.cost)) begin(works[0], least(folk.cost, has));
     }

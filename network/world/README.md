@@ -3089,12 +3089,12 @@ A pack turns this on with `folk`. Without it towns feed and train their people a
 Nobody comes for free: every resident is paid for in food and every job at its price. A town looks
 after its own way back. It keeps by what the next resident eats and the next worker is paid, and
 builds with neither. With nobody left who works or could, the hall, even in ruins, raises one more
-for that food, and what was put by for war may help pay. A town that has lost everybody and
+for that food, and what was put by for war may help pay. In a game with [beds](#beds) it needs a free one for them as well. A town that has lost everybody and
 that too is gone.
 
 `"relief": true` in `folk` is an emergency for a pack that would rather have such a town back. The hall
 then raises one more for whatever there is to eat, even nothing, and a town with fewer than half its
-`hands` takes a worker for whatever gold it has. It is off by default.
+`hands` takes a worker for whatever gold it has. In a game with beds only the second holds. It is off by default.
 
 The tables are private: `town_stock` (what a town owns besides gold and wood; no row yet means what
 the pack starts it with), `growth` (what is left in a field), `burden` (food in somebody's hands)
@@ -3143,7 +3143,10 @@ are the free cell beside it, where somebody gets in, and not the bed itself.
   in the town longest chooses first.
 - **A bed counts** while its building is in use, or is the hall, its floor stands, and, with any block of the building gone,
   there is still a way to it from the door. Whoever loses theirs lives on, takes a free one, or waits, and has
-  theirs back once it is mended. While there are as many people as beds nobody is raised, but the one a town begins again with.
+  theirs back once it is mended.
+- **Nobody is raised without one.** It takes a bed that is free and food for one, and whoever is on the way counts as in theirs. That
+  goes for a town with nobody left to work too, and `relief` doesn't change it: with all its beds taken by others it waits until one is free.
+  If the bed is gone by the time they would come, they wait, paid for once, and come when there is one again.
 - **A new town** in a game with beds in any room starts with no more people than its hall has beds, however many `start.workers` and
   `folk.start` ask for: workers first, since they build the houses, and each costs the food anybody raised costs. The rest are
   raised as beds come. Put a building with beds early in the towns' `order`, because until it stands the town works with
@@ -3154,7 +3157,8 @@ are the free cell beside it, where somebody gets in, and not the bed itself.
 
 `towns-housed.test.cjs` looks at every bed on every tick: through every job up to guard, with a house razed and mended and a
 floor gone from under one, in a town saved with more people than there are beds now, and in new ones, on built and on natural
-land, whose game asks for three times as many as there are beds.
+land, whose game asks for three times as many as there are beds. It takes a town's workers away while others have all its
+beds, and a bed while somebody is raised for it.
 
 #### Places to work at, and one job at several buildings
 
