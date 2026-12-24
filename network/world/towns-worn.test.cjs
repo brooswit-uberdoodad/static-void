@@ -1,8 +1,9 @@
 // What somebody has on counts towards the set of their next job (goods.ts setFrom, townsfolk.ts employ, graduate).
 //   worn     The town puts by only what they lack. They keep the very pieces they wear, and what the job has no use for in their own pack.
 //   kept     That is theirs over a restart, and nobody else's: the town gets none of it. Handed out and never made, it is nothing a shelf or a
-//            fence takes. With no place left in their pack a piece lies at their feet, and one they were
-//            only handed is gone. Dead, they leave each piece once.
+//            fence takes, it needs no place in their pack, and with none left it is gone. Dead, they leave each piece once.
+//   full     Nobody puts down a piece of theirs for it. Without a place for what comes off they don't set out, and out of places on the way
+//            they don't go after all: nothing is paid. Out of places once it is paid they wait, over a restart too, and it is paid once.
 //   whole    A set is still whole, or nobody goes: not in less, and not in what was only handed to them.
 //   who      Of two, the one it makes whole goes, though the other is nearer.
 //   pieces   Every tick: each piece somebody made is there once, and no other is.
@@ -33,12 +34,14 @@ const of = unit => w.people(N).filter(f => unitOf(f) === unit), going = unit => 
 const on = f => Object.fromEntries([...db.item.iter()].filter(i => i.owner === 'npc:' + f.key && !i.slot.startsWith('pack:')).map(i => [i.slot, i]))
 const wears = f => Object.fromEntries(Object.entries(on(f)).map(([slot, i]) => [slot, i.def]))
 const packed = f => Object.fromEntries([...db.item.iter()].filter(i => i.owner === 'npc:' + f.key && i.slot.startsWith('pack:')).map(i => [i.slot, i]))
+const dues = new Set() // each time a guard has paid
 const mine = new Map(), seen = new Set(), before = new Set([...db.item.iter()].map(i => i.id)) // what the player came with
 let shelf
 const lay = item => { const id = made(host, ROOM, T, item, shelf); mine.set(id, item); return id }
 /** Every tick: the books, every piece there once, and no guard in less than a whole set of them. */
 const look = () => {
   w.books()
+  for (const r of going('guard')) if (r.until) dues.add(r.key + '@' + r.until)
   const there = [...db.item.iter()].filter(i => [CLUB, COAT, SWORD].includes(i.def) && !before.has(i.id) && !db.issued.id.find(i.id))
   assert.deepEqual(there.map(i => [i.id, i.def]).sort(), [...mine].sort(), 'each piece somebody made, once')
   for (const f of of('guard')) if (!seen.has(f.key)) { seen.add(f.key); assert.deepEqual(wears(f), {[HAND]: SWORD, chest: COAT}, 'whole as they start') }
@@ -124,11 +127,43 @@ const third = db.folk.key.find(going('guard')[0].key)
 // ---- No place left at all ----
 {
   lay(CLUB); w.until('two in arms again', 300, () => of('militia').length === 2, look)
-  for (const f of of('militia')) for (let n = 3; n < 8; n++) mine.set(give(f, CLUB, 'pack:' + n), CLUB)
-  const clubs = new Map(of('militia').map(f => [f.key, on(f)[HAND].id])); lay(SWORD); lay(COAT)
-  w.until('one more sets out', 200, () => going('guard').length === 1, look)
-  const f = db.folk.key.find(going('guard')[0].key), lies = () => db.item.id.find(clubs.get(f.key))
-  w.until('they learn it', 240, () => unitOf(db.folk.key.find(f.key)) === 'guard', look)
-  assert.equal(lies().owner, '', 'their old club lies at their feet, and the town has not taken it'); assert.deepEqual(wears(f), {[HAND]: SWORD, chest: COAT})
+  for (const f of of('militia')) { const i = on(f).chest; if (i && db.issued.id.find(i.id)) { db.item.id.delete(i.id); db.issued.id.delete(i.id) } }
+  for (const f of of('militia')) if (!on(f).chest) lay(COAT) // so that each is whole with a sword
+  w.until('and both in a coat', 300, () => of('militia').every(f => on(f).chest), look)
+  const pair = of('militia'), fills = new Map(pair.map(f => [f.key, [3, 4, 5, 6, 7].map(n => { const id = give(f, CLUB, 'pack:' + n); mine.set(id, CLUB); return id })]))
+  const all = (d = db) => [...d.item.iter()].filter(i => mine.has(i.id)).map(({id, def, owner, slot}) => [String(id), def, owner, slot]).sort(), guards = () => of('guard').length, had = guards()
+  const clubs = new Map(pair.map(f => [f.key, on(f)[HAND].id])), sword = lay(SWORD), where = id => { const {owner, slot} = db.item.id.find(id); return [owner, slot] }
+  const f = pair[0], own = 'npc:' + f.key, last = fills.get(f.key)[4], put = (d, slot) => d.item.id.update({...d.item.id.find(last), owner: slot ? own : 'somebody', slot})
+  // Nobody sets out, and nothing is anywhere else for it.
+  const lies = all(), paid = dues.size; quiet('nobody goes who would have to put down their club')
+  assert.deepEqual(all(), lies, 'nothing has moved'); assert.equal(dues.size, paid)
+  const sets = () => w.until('one with a place for it sets out', 200, () => going('guard').length === 1, look)
+  put(db, ''); sets(); assert.equal(going('guard')[0].key, f.key, 'and not the other, who has none')
+
+  // The place is gone on the way: they don't go after all, and nothing is paid.
+  assert.equal(going('guard')[0].until, 0n); assert.equal(where(sword)[0], asideFor(f.key))
+  put(db, 'pack:7'); w.run(1, look); quiet('nor on with it')
+  assert.deepEqual(all(), lies, 'the sword is on the shelf again, and all of theirs where it was'); assert.equal(dues.size, paid)
+
+  // Gone once they have paid: they wait for one, as they were, and it is all there.
+  put(db, ''); sets(); assert.equal(going('guard')[0].key, f.key)
+  w.until('they pay for it', 240, () => going('guard')[0].until > 0n, look); assert.equal(dues.size, paid + 1)
+  put(db, 'pack:7')
+  const {until} = going('guard')[0], waits = all(), still = (d, why) => {
+    assert.equal(d.folk.key.find(f.key).unit, N + '-militia', why); assert.equal(d.hiring.key.find(f.key).until, until, 'paid for then, and not again')
+    assert.deepEqual(all(d), waits, 'every piece where it was, the same one')
+  }
+  w.run(90, look); still(db, 'in their old job'); assert.equal(where(sword)[0], asideFor(f.key)); assert.equal(dues.size, paid + 1)
+  const again = open(ROOM, {from: w}); again.run(60, () => { again.books() }); still(again.db, 'over a restart as well')
+
+  // And have it with the first place there is.
+  for (const o of [again, w]) {
+    put(o.db, ''); o.until('they learn it with a place for their club', 240, () => o.db.folk.key.find(f.key).unit === N + '-guard', o === w ? look : () => again.books())
+    const {owner, slot, def} = o.db.item.id.find(clubs.get(f.key)); assert.deepEqual([owner, slot, def], [own, 'pack:7', CLUB], 'the very club they had')
+    const has = [...o.db.item.iter()].filter(i => i.owner === own); assert.deepEqual(has.filter(i => !i.slot.startsWith('pack:')).map(i => [i.slot, i.def]).sort(), [['chest', COAT], [HAND, SWORD]])
+    assert.deepEqual(fills.get(f.key).slice(0, 4).map(id => o.db.item.id.find(id)).map(i => [i.owner, i.slot]), [3, 4, 5, 6].map(n => [own, 'pack:' + n]))
+    assert.deepEqual(all(o.db).map(i => i[0]), waits.map(i => i[0]), 'all of it is there, once')
+  }
+  assert.equal(dues.size, paid + 1, 'paid once'); assert.equal(guards(), had + 1)
 }
 console.log(`PASS towns-worn: ${seen.size} guards, each whole as they started, and ${mine.size} pieces of gear that are all still there`)

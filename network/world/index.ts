@@ -1012,13 +1012,15 @@ function repack(ctx:Context, c:Actor, change:Change) {
     makeItem(ctx, {id:0n, roomId:c.roomId, def, owner, slot, scope, x:0, z:0}, amount);
   }
 }
+// What so much gold more changes among somebody's own places of their backpack; undefined with no room for all of it.
+const purseFor = (ctx:Context, owner:string, gold:number):Change|undefined => exchange(defs, [
+  ...Array.from({length:FINDS}, (_, i)=>({id:0n, def:'', slot:packSlot(i), amount:0})), ...packed(ctx, owner).filter(i=>isKept(i.slot))], backpack, {}, {gold});
 // Gold for one of the server's people to keep, every unit of it there is from now on: in their own places of their backpack, and never
 // on a stack they only found, or at their feet with no place left for it. A game with no gold to carry has no such thing.
 function earns(ctx:Context, c:Actor, gold:number) {
   const kind = stacksOn ? stackDefs(defs).gold : undefined;
   if (!kind || !(gold > 0)) return;
-  const finds = Array.from({length:FINDS}, (_, i)=>({id:0n, def:'', slot:packSlot(i), amount:0}));
-  const change = exchange(defs, [...finds, ...packed(ctx, carrierOf(c)).filter(i=>isKept(i.slot))], backpack, {}, {gold});
+  const change = purseFor(ctx, carrierOf(c), gold);
   if (change) return repack(ctx, c, change);
   for (let left = gold; left > 0; left -= kind.most) makeItem(ctx, {id:0n, roomId:c.roomId, def:kind.def, owner:'', slot:'', scope:c.roomId, ...spot(c)}, left);
 }
@@ -1197,23 +1199,46 @@ function bettered(ctx:Context, key:string, set:Gear):{set:Gear, off:string[]} {
   for (const [slot, def] of Object.entries(set)) {
     const out = makeRoom(defs, held, def, slot, armour, backpack);
     if (!out || out.some(i => ctx.db.issued.id.find(i.id)) || (out.length && worth(def) <= out.reduce((n, i) => n + worth(i.def), 0))) continue;
-    held = [...held.filter(i => !out.includes(i)), {id:0n, def, slot}];
+    const after = putBy(held, out);
+    if (!after) continue; // nor for a piece they would have nowhere to keep the old one for
+    held = [...after, {id:0n, def, slot}];
     on[slot] = def; off.push(...out.map(i => i.slot));
   }
   return {set:on, off};
 }
-// One of an NPC's own pieces off it and into its pack (items.ts keepPack): the same piece, still its own, and what was only handed to it
-// (`issued`) no more its to sell than before. With no room there it lies at its feet, or, only handed to it, is gone: nobody finds it and sells it.
-function stow(ctx:Context, key:string, roomId:string, id:bigint) {
-  const to = keepPack(carried(ctx, npcKey(key)), backpack);
-  if (to) putItem(ctx, {...ctx.db.item.id.find(id)!, slot:to, scope:scopeFor(npcKey(key), to, roomId)});
-  else if (ctx.db.issued.id.find(id)) unmake(ctx, id);
-  else lay(ctx, id, roomId, spot(characterOf(ctx, npcKey(key))!));
+// What somebody has once these are off them and in their own pack (items.ts keepPack), or undefined with no room there for every one.
+function putBy(held:Held[], off:readonly Held[]):Held[]|undefined {
+  for (const i of off) {
+    const to = keepPack(held, backpack);
+    if (!to) return undefined;
+    held = held.map(o => o === i ? {...i, slot:to} : o);
+  }
+  return held;
 }
-// What a town put by for one of its people (holdings.ts) goes on them. What they wore stays theirs, in their pack: the town gets none of
-// it back. stays: the slots they keep what they have on in, unless something new goes there.
+// What of an NPC's own comes off it for these: all it has on, but for the slots it keeps (`stays`), unless something new goes there. First
+// what somebody made, then what was only handed to it (`issued`).
+const comesOff = (ctx:Context, mine:readonly Held[], set:Gear, stays:(slot:string) => boolean) => {
+  const off = mine.filter(i => !isPrivate(i.slot) && (set[i.slot] || !stays(i.slot))), handed = off.filter(i => ctx.db.issued.id.find(i.id));
+  return {made:off.filter(i => !handed.includes(i)), handed};
+};
+// Whether it has room in its own pack for each piece that comes off, once it has been paid this gold as well (earns). Nobody is fitted out
+// before: what they have is never put on the ground for it.
+function keepsAll(ctx:Context, key:string, set:Gear, stays:(slot:string) => boolean, gold = 0):boolean {
+  const mine = carried(ctx, npcKey(key)), {made} = comesOff(ctx, mine, set, stays);
+  if (!made.length) return true;
+  const more = gold > 0 && stacksOn && stackDefs(defs).gold ? purseFor(ctx, npcKey(key), gold)?.more ?? [] : [];
+  return !!putBy([...mine, ...more.map(({def, slot}) => ({id:0n, def, slot}))], made);
+}
+// What a town put by for one of its people (holdings.ts) goes on them. What they wore stays theirs, in their pack: the same pieces, and the
+// town gets none of it back. What was only handed to them is no more theirs to sell in there than before, and is gone with no place left:
+// nobody finds it and sells it. stays: the slots they keep what they have on in, unless something new goes there.
 function outfit(ctx:Context, key:string, roomId:string, town:string, set:Gear, stays:(slot:string) => boolean = () => false) {
-  for (const it of carried(ctx, npcKey(key))) if (!isPrivate(it.slot) && (set[it.slot] || !stays(it.slot))) stow(ctx, key, roomId, it.id);
+  if (!keepsAll(ctx, key, set, stays)) return giveBack(ctx, town, key);
+  const {made, handed} = comesOff(ctx, carried(ctx, npcKey(key)), set, stays);
+  for (const {id} of [...made, ...handed]) {
+    const to = keepPack(carried(ctx, npcKey(key)), backpack);
+    if (to) putItem(ctx, {...ctx.db.item.id.find(id)!, slot:to, scope:scopeFor(npcKey(key), to, roomId)}); else unmake(ctx, id);
+  }
   const by = piecesOf(ctx, asideFor(key));
   for (const [slot, def] of Object.entries(set)) {
     const i = by.findIndex(p => p.def === def);
@@ -5560,7 +5585,7 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
 });
 
 // The towns' people, and all a town does (townsfolk.ts): on the camps' clock.
-const people = townsfolk({chip:conjuring.chip, first:(ctx, key) => catalog.size ? use.first(ctx, key) : undefined, raves:(ctx, key) => catalog.size > 0 && use.raves(ctx, key), heard:(ctx, key) => catalog.size ? drawn.heard(ctx, key) : undefined, heeded:drawn.heeded, seedOf, characterOf, charactersIn, perform, stride, leaper:leaperOf, part, delay, topple, falling, attackOn, targetOf, feudIn, sightIn, misses, canSee, chunkAt, issue, better:bettered, outfit, dropNpc, harmed,
+const people = townsfolk({chip:conjuring.chip, first:(ctx, key) => catalog.size ? use.first(ctx, key) : undefined, raves:(ctx, key) => catalog.size > 0 && use.raves(ctx, key), heard:(ctx, key) => catalog.size ? drawn.heard(ctx, key) : undefined, heeded:drawn.heeded, seedOf, characterOf, charactersIn, perform, stride, leaper:leaperOf, part, delay, topple, falling, attackOn, targetOf, feudIn, sightIn, misses, canSee, chunkAt, issue, better:bettered, keepsAll, outfit, dropNpc, harmed,
   // Whoever has a backpack gathers into that. An NPC has none: what a town's people carry is on their own rows.
   // undefined where nothing of the kind can be carried, too.
   pocket:(ctx, c) => stacksOn && c.kind !== 'npc' ? {
