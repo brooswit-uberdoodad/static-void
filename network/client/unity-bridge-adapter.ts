@@ -1184,10 +1184,11 @@ function emitTowns(session: Session) {
   // What each town makes of this player, beside how it is doing.
   const scores = new Map([...tables.scores?.iter() ?? []].map(({ town, score, least, most }) => [town, { score, least, most }]));
   // And its stock, under the names StaticVoidTown gives it: metal, and warMetal for what is put by. Without a word
-  // of it from the server it isn't `stocked`, which is not the same as having none.
-  const stores = new Map<string, Record<string, number | boolean>>();
+  // of it from the server it isn't `stocked`, which is not the same as having none. Nor is a resource it `deals` in and is out of
+  // the same as one its game has no use for.
+  const stores = new Map<string, Record<string, number | boolean | string[]> & { deals: string[] }>();
   for (const { town, resource, amount, war } of tables.stores?.iter() ?? [])
-    stores.set(town, { ...stores.get(town), stocked: true, [resource]: amount, ['war' + resource[0]!.toUpperCase() + resource.slice(1)]: war });
+    stores.set(town, { ...stores.get(town), stocked: true, deals: [...stores.get(town)?.deals ?? [], resource], [resource]: amount, ['war' + resource[0]!.toUpperCase() + resource.slice(1)]: war });
   const rest = { masonry, stumps: [...tables.stumps.iter()].map(({ object, x, z, base }) => ({ object, x, z, base })), towns: [...tables.towns.iter()].map(t => ({ ...t, ...stores.get(t.key), ...scores.get(t.name) })) };
   session.callbacks.onTowns?.('{"keys":' + JSON.stringify([...keys]) + ',"add":[' + add.join(',') + '],' + JSON.stringify(rest).slice(1));
   if (waiting && session.townsTimer === undefined)

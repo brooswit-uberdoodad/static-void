@@ -564,6 +564,14 @@ export function townsfolk(h: Hooks) {
     for (const r of ctx.db.townNeed.iter()) if (r.town === town.key) said[r.resource as Resource] = r.keep;
     return greatest(said, due);
   }
+  /** What a town has a use for just now and what of it isn't for sale, for whoever deals with it: a row for each resource, written
+   * when it changes. need: all of it, whatever the town has of it already. */
+  function tell(ctx: Context, town: Town, need: Stock, keep: Stock) {
+    for (const resource of RESOURCES) if (dealsIn(resource)) {
+      const row = {key: stockKey(town.key, resource), roomId: town.roomId, town: town.key, resource, need: need[resource], keep: keep[resource]}, old = ctx.db.townNeed.key.find(row.key);
+      if (!old) ctx.db.townNeed.insert(row); else if (old.need !== row.need || old.keep !== row.keep) ctx.db.townNeed.key.update(row);
+    }
+  }
   /** Somebody deals with a town: it gets what it `takes`, as it gets any load, and hands over what it `gives` out of what it may
    * spend and has no other use for. Both, or neither. Whoever is on the other side does their part in the same reducer. */
   function deal(ctx: Context, townKey: string, {takes = {}, gives = {}}: {takes?: Price, gives?: Price}): boolean {
@@ -1099,7 +1107,7 @@ export function townsfolk(h: Hooks) {
   function clear(ctx: Context, roomId: string, town?: string) {
     if (!towns) return;
     for (const f of [...ctx.db.folk.iter()]) if (f.roomId === roomId && (!town || f.town === town)) h.dropNpc(ctx, f.key);
-    for (const table of ['town', 'townWork', 'townPlan', 'townSite', 'townBlocks', 'training', 'felling', 'townStock', 'growth', 'townFall', 'townDent', 'outpost', 'lot', 'posted', 'station'] as const) {
+    for (const table of ['town', 'townWork', 'townPlan', 'townSite', 'townBlocks', 'training', 'felling', 'townStock', 'growth', 'townFall', 'townDent', 'outpost', 'lot', 'posted', 'station', 'townNeed', 'craft', 'facility', 'career'] as const) {
       if (town && table === 'felling') continue; // no town's own
       const rows = ctx.db[table] as unknown as {iter(): Iterable<{key: string, roomId: string}>, key: {delete(key: string): boolean}};
       for (const row of [...rows.iter()])
@@ -1377,6 +1385,7 @@ export function townsfolk(h: Hooks) {
       const f = fabricOf(ctx, w.key);
       for (const i of f?.todo(AHEAD) ?? []) { const p = blockOf(towns, town.index, f!.blocks[i].id); for (const what of RESOURCES) needs[what] += p[what]; }
     }
+    if (folk) tell(ctx, town, plus(needs, chest(ctx, town)), needs);
     town = smelt(t, town, works, needs, kept);
     const owned = ownedBy(ctx, town), over = least(less(owned.town, needs), less(chest(ctx, town), owned.war));
     if (total(over)) town = own(ctx, town, {town: less(owned.town, over), war: plus(owned.war, over)});

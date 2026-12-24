@@ -4,7 +4,7 @@
 // never copied: it only ever changes hands. `owner` says whose it is.
 //
 //   stock:TOWN    in the town's stores: made there, nobody's yet
-//   aside:WHO     put by for one of its people on the way to a job (npc:KEY)
+//   aside:KEY     put by for one of its people on the way to a job (their key in the table `folk`)
 //   fence:TOWN    what the town's fences have to sell, all of them together
 //   npc:KEY, HEX  somebody's, as ever
 //
@@ -55,7 +55,7 @@ export function setAside(ctx: Context, town: string, who: string, set: Loadout):
 export function giveBack(ctx: Context, town: string, who: string) {
   for (const i of piecesOf(ctx, asideFor(who))) shelve(ctx, i.id, stockOf(town), i.slot);
 }
-/** What a town has of an item, for goods.ts. people: the character keys of those who live there. */
+/** What a town has of an item, for goods.ts. people: the keys of those who live there. */
 export function shelfOf(ctx: Reading, town: string, people: readonly string[], item: string, floor: number): Shelf {
   const store = stockOf(town), aside = new Set(people.map(asideFor)), all = [...ctx.db.item.iter()].filter(i => i.def === item);
   return {held: all.filter(i => i.owner === store).length, aside: all.filter(i => aside.has(i.owner)).length, floor};
