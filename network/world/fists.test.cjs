@@ -102,7 +102,7 @@ const player=p=>{
         this.set({x:it.x,z:it.z}); api.pickUp(p,{itemId:it.id}); api.moveItem(p,{itemId:it.id,to:'kit0.'+hand})
         assert.equal(db.item.id.find(it.id).slot,'kit0.'+hand)
       }
-      if (stance(p)?.drawn!==(drawn&&!!(main||off))) api.setDrawn(p,{drawn:drawn&&!!(main||off)})
+      api.setKit(p,{kit:drawn?0:1}); api.setDrawn(p,{drawn:true})
       this.set({x:back.x,z:back.z,y:back.y})
     }}
 }
@@ -195,9 +195,9 @@ for (const c of [A,E,B,T]) c.hold()
 const jabs=[cut(150,'fists','rl',150,1),cut(650,'fists','lr',150,1),cut(2150,'fists','rl',150,1)]
 assert.deepEqual(alike('punches',1,[0,4,40]),jabs)
 assert.deepEqual(alike('punches at two cells',2,[0,4,40]),jabs.map(({hurt,...c})=>c),'an arm is only so long')
-// A holstered kit leaves the hands free: they punch, and it stays where it is.
+// An empty active kit leaves hands free for punching; the weapon in the inactive kit stays where it is.
 A.hold('sword',undefined,false); assert.ok(stance(a).handsFree)
-assert.deepEqual(fight(A,B,1,[0,4,40]).cuts,jabs); assert.equal(stance(a).drawn,false)
+assert.deepEqual(fight(A,B,1,[0,4,40]).cuts,jabs); assert.deepEqual([stance(a).activeKit,stance(a).handsFree],[1,true])
 
 // ---- 3. No fist to throw ----
 const press=(c,why)=>{ db.attack.key.delete(c.key); c.set({x:0,z:0}); c.swing(0,1_000_000); return attackOf(c)?.weapon }
@@ -215,7 +215,7 @@ for (const c of [A,E]) {
   assert.notEqual(attackOf(c)?.phase,'strike','the punch is dropped')
 }
 rest(); A.hold('sword',undefined,false); A.set({x:0,z:0}); B.set({x:0,z:1}); A.swing(0,1_000_000)
-assert.equal(attackOf(A).weapon,'fists'); api.setDrawn(a,{drawn:true})
+assert.equal(attackOf(A).weapon,'fists'); api.setKit(a,{kit:0})
 for (let i=0; i<8; i++) tick()
 assert.deepEqual([attackOf(A)?.phase==='strike',B.health()],[false,20],'a sword drawn meanwhile drops it')
 A.swing(0,1_000_000); assert.equal(attackOf(A).weapon,'sword')

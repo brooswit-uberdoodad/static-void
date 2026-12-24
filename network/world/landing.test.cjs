@@ -272,12 +272,12 @@ const over = (y, x = X, z = Z) => ({x, z, y, vy: -1 / 4096})
   const {api, tabs} = r, hex = A.who.toHexString()
   // B raises a shield, and swings: both go with a landing, from behind or in front.
   const give = (def, to) => { const it = db.item.insert({id: 0n, roomId: 'alpha', def, owner: '', slot: '', scope: 'alpha', x: X, z: Z}).id; api.pickUp(tabs.B, {itemId: it}); api.moveItem(tabs.B, {itemId: it, to}) }
-  place([[B, {x: X, z: Z}]]); give('sword', 'kit0.mainHand'); give('shield', 'kit0.offHand'); api.setDrawn(tabs.B, {drawn: true})
+  place([[B, {x: X, z: Z}]]); give('sword', 'kit0.mainHand'); give('shield', 'kit0.offHand'); api.setKit(tabs.B,{kit:0})
   const stance = () => db.stance.identity.find(B.who)
   place([[B, {x: X, z: Z}], [T, over(2.3)]]); api.setGuard(tabs.B, {blocking: true, ax: 0, az: 1_000_000}); assert.ok(stance().blocking)
   drop(T); assert.deepEqual([stance().blocking, B.state(), B.health()], [false, 'knockdown', 20], 'a shield is no roof')
   place([[B, {x: X, z: Z}], [T, over(2.3)]]); r.api.windUp(tabs.B, {sequence: B.me().actionSeq + 1, ax: 0, az: 1_000_000, strafe: 0})
-  const swing = () => db.attack.key.find(B.key)?.phase; assert.equal(swing(), 'release'); drop(T); assert.equal(swing(), 'cancel', 'a swing on its way is dropped'); api.setDrawn(tabs.B, {drawn: false})
+  const swing = () => db.attack.key.find(B.key)?.phase; assert.equal(swing(), 'release'); drop(T); assert.equal(swing(), 'cancel', 'a swing on its way is dropped'); api.setKit(tabs.B,{kit:1})
   // Down, they go nowhere.
   const {x} = B.body(); tick(); B.walk(1000, 0); assert.equal(B.body().x, x)
 

@@ -617,8 +617,8 @@ airborne(); assert.equal(on.used(A),8)
 }
 notes.push('used ticks kept for its own client, gone on landing, leaving and coming back')
 
-// The hands, by the stance row a ledge goes by: anything holstered is free to
-// run, a weapon or a shield drawn is not, and drawing it ends the run there. An
+// The hands, by the stance row a ledge goes by: selecting an empty kit frees the hands to
+// run, a weapon or shield selected is not, and selecting it ends the run there. An
 // NPC's are full with its weapon in hand.
 {
   const {api,db,tabs}=on, who=tabs.A.sender, ground=[...db.item.iter()].filter(i=>i.owner==='')
@@ -627,19 +627,21 @@ notes.push('used ticks kept for its own client, gone on landing, leaving and com
   const sword=give('sword','kit0.mainHand'), shield=give('shield','kit1.offHand')
   const start=c=>{ c.set(beside); step(c,LEAP); for (let i=0;i<3;i++) step(c,STILL) }
   for (const [kit,what] of [[0,'a sword'],[1,'only a shield']]) {
-    api.setKit(tabs.A,{kit}); api.setDrawn(tabs.A,{drawn:false})
-    start(A); assert.equal(on.used(A),3,what+' put away')
-    const {vy}=A.body(); api.setDrawn(tabs.A,{drawn:true})
-    assert.equal(db.stance.identity.find(who).handsFree,false,'nothing refuses drawing '+what+' on a wall')
-    step(A,STILL); assert.deepEqual([on.used(A),A.body().vy],[3,vy-drop],what+' drawn ends it')
+    const current=kit?shield:sword, other=kit?sword:shield, slot=kit?'kit1.offHand':'kit0.mainHand'
+    api.moveItem(tabs.A,{itemId:other.id,to:'pack:'+(1-kit)})
+    api.moveItem(tabs.A,{itemId:current.id,to:slot})
+    api.setKit(tabs.A,{kit:1-kit})
+    start(A); assert.equal(on.used(A),3,what+' in inactive kit')
+    const {vy}=A.body(); api.setKit(tabs.A,{kit})
+    assert.equal(db.stance.identity.find(who).handsFree,false,'selected armed kit occupies hands')
+    step(A,STILL); assert.deepEqual([on.used(A),A.body().vy],[3,vy-drop],what+' selected ends run')
     for (let i=0;i<3;i++) step(A,STILL); assert.equal(on.used(A),3)
-    api.setDrawn(tabs.A,{drawn:false}); step(A,STILL); assert.equal(on.used(A),4,'put away it goes on')
-    // Changing to a kit with nothing in it frees them, taking the thing off as well.
-    api.setDrawn(tabs.A,{drawn:true}); start(A); assert.equal(on.used(A),0,what+' drawn from the ground on')
-    api.moveItem(tabs.A,{itemId:(kit?shield:sword).id,to:'pack:'+kit}); step(A,STILL); assert.equal(on.used(A),1,'an empty kit drawn is free hands')
-    api.moveItem(tabs.A,{itemId:(kit?shield:sword).id,to:kit?'kit1.offHand':'kit0.mainHand'}); step(A,STILL); assert.equal(on.used(A),1,'and filled again is not')
+    api.setKit(tabs.A,{kit:1-kit}); step(A,STILL); assert.equal(on.used(A),4,'empty kit resumes it')
+    api.setKit(tabs.A,{kit}); start(A); assert.equal(on.used(A),0,what+' from the ground on')
+    api.moveItem(tabs.A,{itemId:current.id,to:'pack:'+kit}); step(A,STILL); assert.equal(on.used(A),1,'empty active kit')
+    api.moveItem(tabs.A,{itemId:current.id,to:slot}); step(A,STILL); assert.equal(on.used(A),1,'filled again is not')
   }
-  api.setDrawn(tabs.A,{drawn:false})
+  api.setKit(tabs.A,{kit:0})
   start(E); assert.equal(on.used(E),3); const {vy}=E.body(); E.arm('sword'); step(E,STILL)
   assert.deepEqual([on.used(E),E.body().vy],[3,vy-drop],'an NPC with its sword in hand'); E.arm(''); step(E,STILL); assert.equal(on.used(E),4)
 }
@@ -681,7 +683,7 @@ notes.push('drawing a weapon or a shield ends a run on the server, for a player 
     if (c===E) E.arm('sword'); else { const it=[...r.db.item.iter()].find(i=>i.def==='sword'&&i.owner===''); r.db.item.id.update({...it,owner:r.tabs.A.sender.toHexString(),slot:'kit0.mainHand',scope:it.roomId}); r.api.setDrawn(r.tabs.A,{drawn:true}) }
     r.tick(); alone(r,c,()=>c.walk(...WEST)); assert.deepEqual([r.kick(c),r.used(c)],[0,4]); assert.ok(c.body().vy<4)
   }
-  r.api.setDrawn(r.tabs.A,{drawn:false})
+  r.api.setKit(r.tabs.A,{kit:1})
   // The bit bodies.ts gives a leap is no client's to send.
   assert.throws(()=>A.walk(0,0,128))
   // In a pack's own NPCs where the players have no time.

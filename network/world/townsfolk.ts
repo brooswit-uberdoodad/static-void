@@ -105,6 +105,8 @@ export interface Hooks {
     {mx: number, mz: number, bits: number} | undefined, scene: Scene): void;
   /** What somebody with a skill for it can do beyond going on foot (leaps.ts); undefined for everybody else. */
   leaper(ctx: Context, c: Actor, on: Course, hands?: boolean): Leaper | undefined;
+  /** Whether at least one actual weapon set leaves both hands empty. */
+  canFreeHands(ctx: Context, c: Actor): boolean;
   /** Blows to some conjured blocks (conjured.ts), which are nobody's: anybody's count. */
   chip(ctx: Context, work: string, blocks: Iterable<number>, blows: number, who: string): {took: number, broke: boolean} | undefined;
   /** These blocks of a town are gone: whoever stood on them falls. */
@@ -3461,7 +3463,7 @@ export function townsfolk(h: Hooks) {
     // Nobody leaps for that alone: only who had to anyhow.
     const leaps = path.slice(f.leg).some(l => keysOf(l.move));
     const past = (all: boolean) => {
-      const search: Search = {greed: 1.4, budget: Math.min(3000, 500 + left * 60), hands: !rides(m), spent: t.spent,
+      const search: Search = {greed: 1.4, budget: Math.min(3000, 500 + left * 60), hands: !rides(m) && h.canFreeHands(t.ctx,c), spent: t.spent,
         extra: (x, z, y) => inWay(x, z, y) || all && strange(x, z, y) ? Infinity : stoodOn(t, x, z, y, c.key) ? CROWDED : 0};
       return leaps ? wayFor(m, from, [end], search) : findPath(groundFor(t, c), from, [end], search);
     };
@@ -3596,7 +3598,7 @@ export function townsfolk(h: Hooks) {
   }
   /** What somebody can do that takes a skill. undefined: nothing, or it came to nothing just now. */
   const leaperFor = ({t, c, f, unit}: Me): Leaper | undefined => {
-    const by = saddled(unit) || c.mount || blocked(t, f, LEAPS) ? undefined : h.leaper(t.ctx, c, t.course, unit.hands);
+    const by = saddled(unit) || c.mount || !h.canFreeHands(t.ctx,c) || blocked(t, f, LEAPS) ? undefined : h.leaper(t.ctx, c, t.course, unit.hands);
     return by && {...by, lands: hurts(c)};
   };
   /** findPath, with the leaps of whoever has a skill for them. Trying those out counts as looking. */
@@ -3639,7 +3641,7 @@ export function townsfolk(h: Hooks) {
     }
     const b = h.characterOf(ctx, c.key)!.body!; // where the last step of this turn took them: not back on the ladder they just got off
     const from = startOf(t, b, c.key), {x, z} = from;
-    const hands = !rides(m); // nothing that is ridden climbs a ladder
+    const hands = !rides(m) && h.canFreeHands(ctx,c); // mount or two occupied sets cannot take a ladder
     // Round whoever stands about, where there is a way round, and never to where somebody does.
     const crowded = standersIn(t).size > 0, extra = crowded ? (x: number, z: number, y: number) => stoodOn(t, x, z, y, c.key) ? CROWDED : 0 : undefined;
     const {inside, ahead = 0, whose, ...rest} = search, tries = Math.min(f.tries + ahead, 2), longest = tries > 1 || !!rest.budget, how = {budget: 6000 << tries, greed: 1.4, hands, extra, ...rest, spent: t.spent,
@@ -3714,7 +3716,8 @@ export function townsfolk(h: Hooks) {
     // Both hands for a ladder or a leap: what they hold is put away while they are on it, and by the
     // time they set off on a leap, however far they walk before the next look.
     const climbing = path.slice(leg, leg + 3).some(l => l.move === 'climb') || path.slice(leg, leg + 3 + Math.ceil(m.ticks * STEP)).some(l => keysOf(l.move)) || c.body!.grip > 0;
-    if (m.f.climbing !== climbing) h.climbs(ctx, c, () => m.save({climbing}));
+    if (climbing && !h.canFreeHands(ctx,c)) lost = true;
+    if (m.f.climbing !== (climbing && !lost)) h.climbs(ctx, c, () => m.save({climbing:climbing && !lost}));
     let met: Other | undefined, missed = false, tried = -1;
     // Somebody stays on a place of theirs: beside them is as near to it as it gets. But up to a foe
     // they go as far as the two bodies let them, for a clear swing.

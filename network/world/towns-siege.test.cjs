@@ -122,7 +122,7 @@ const farm = works('ember').find(w => w.name === 'farm' && w.finished), site = t
 for (const f of [...db.folk.iter()]) db.folk.key.update({...f, nextAt: clock + 9_000_000_000n}) // everybody stays as they are
 const arm = item => { for (const i of [...db.item.iter()]) if (i.owner === a.sender.toHexString()) api.dropItem(a, {itemId: i.id})
   const m = db.motion.identity.find(a.sender), {id} = db.item.insert({id: 0n, roomId: 'alpha', def: item, owner: '', slot: '', scope: 'alpha', x: Math.round(m.x), z: Math.round(m.z)})
-  api.pickUp(a, {itemId: id}); api.moveItem(a, {itemId: id, to: 'kit0.mainHand'}); api.setDrawn(a, {drawn: true}) }
+  api.pickUp(a, {itemId: id}); api.moveItem(a, {itemId: id, to: 'kit0.mainHand'}); api.setKit(a,{kit:0}) }
 { // on its road, facing its front wall a little beside the door
   const {front} = site.plan.works[farm.index], at = {x: site.site.x + front.x, z: site.site.z + front.z}
   const wall = blocks(farm).map((q, i) => ({...q, i, d: Math.hypot(q.x - at.x, q.z - at.z)})).filter(q => q.d > 3 && q.y < 3 && q.y >= 1).sort((p, q) => p.d - q.d)[0]
@@ -141,11 +141,11 @@ const arm = item => { for (const i of [...db.item.iter()]) if (i.owner === a.sen
   console.log("a player's stone broke or cracked", lost.sling, 'blocks, an arrow none')
   { // What breaks walls from a quick slot does it as a stone does, whoever throws it, and hurts nobody it doesn't say it hurts.
     const {id} = db.item.insert({id: 0n, roomId: 'alpha', def: 'petard', owner: a.sender.toHexString(), slot: 'quick:0', scope: 'alpha', x: 0, z: 0})
-    api.setDrawn(a, {drawn: false}); run(1); const was = standing(farm), had = npc(by).health, d = lob(wall.x - at.x, wall.y - 1, wall.z - at.z, 14, 10)
+    api.setKit(a,{kit:1}); run(1); const was = standing(farm), had = npc(by).health, d = lob(wall.x - at.x, wall.y - 1, wall.z - at.z, 14, 10)
     api.useIntent(a, {sequence: db.player.identity.find(a.sender).actionSeq + 1, slot: 0, item: id, ax: Math.round(d.x * 1000), ay: Math.round(d.y * 1000), az: Math.round(d.z * 1000)}); assert.equal(api.myUse(a)[0].answer, ''); run(4)
     const now = standing(farm), took = now.flatMap((n, i) => n < was[i] ? [[was[i], n]] : [])
     assert.ok(took.length >= 1 && took.every(([p, q]) => q === Math.max(0, p - BLOWS)), 'and a petard breaks one: ' + took); assert.equal(npc(by).health, had)
-    api.dropItem(a, {itemId: id}); api.setDrawn(a, {drawn: true}); console.log('a petard broke or cracked', took.length, 'blocks')
+    api.dropItem(a, {itemId: id}); api.setKit(a,{kit:0}); console.log('a petard broke or cracked', took.length, 'blocks')
   }
   // A town angry with them minds its walls alone (towns.ts forgive).
   for (const f of folk('ember')) db.npcBody.key.update({...body(f), x: at.x + 300, z: at.z + 300}); bodies = new Map()

@@ -228,7 +228,7 @@ namespace StaticVoid
         /// counts. Items in armour slots are worn after the string's worn ids,
         /// in slot order; the backpack and the other kit don't show. The hands
         /// show what the server attacks with: the active kit while it is drawn,
-        /// else the string's weapon, else the kit holstered.
+        /// else the string's legacy weapon, else the temporarily disarmed kit.
         public static CharacterLook FromItems(IEnumerable<KeyValuePair<string, string>> carried, uint activeKit,
                                               bool drawn, bool twoHanded, string equipment,
                                               IReadOnlyDictionary<string, ItemLookData> items)
@@ -260,17 +260,17 @@ namespace StaticVoid
         }
 
         /// What an NPC with items of its own wears and holds: those and nothing
-        /// else, its first kit always drawn, in two hands when that is how the
+        /// else, its selected kit, in two hands when that is how the
         /// weapon is held. With nothing left (it fell and dropped it all) it
         /// is bare: it doesn't go back to the items its kind shows.
         public static CharacterLook FromCarried(IReadOnlyCollection<KeyValuePair<string, string>> carried,
-                                                IReadOnlyDictionary<string, ItemLookData> items)
+                                                IReadOnlyDictionary<string, ItemLookData> items, int activeKit = 0, bool drawn = true)
         {
             bool twoHanded = false;
             foreach (var pair in carried ?? Array.Empty<KeyValuePair<string, string>>())
-                if (pair.Key == "kit0.mainHand" && pair.Value != null && items != null && items.TryGetValue(pair.Value, out var held))
+                if (pair.Key == "kit" + activeKit + ".mainHand" && pair.Value != null && items != null && items.TryGetValue(pair.Value, out var held))
                     twoHanded = held.grip == 2;
-            return FromItems(carried, 0, true, twoHanded, string.Empty, items);
+            return FromItems(carried, (uint)activeKit, drawn, twoHanded, string.Empty, items);
         }
 
         public static CharacterLook FromKind(CharacterKindData kind)
