@@ -21,6 +21,8 @@ export type Condition = {
   rests?:number,
   /** Only for a while: no artifact gives it for as long as it is worn. */
   brief?:boolean,
+  /** Only the engine gives it, and no part ends it, takes it or passes it on. */
+  held?:boolean,
 };
 export const CONDITIONS:Readonly<Record<string, Condition>> = {
   burning:   {bad:true, steady:{every:2, harm:1}},
@@ -57,6 +59,7 @@ export const CONDITIONS:Readonly<Record<string, Condition>> = {
   thorny:    {bad:false},                // whoever strikes it from close by takes 1 harm
   farsighted:{bad:false, brief:true},    // its side sees everybody within FARSIGHTED cells of it, hidden or not
   primed:    {bad:false, left:1},        // its next scroll has no wind-up
+  lingering: {bad:false, brief:true, held:true}, // at 1 health, past hurting and mending, and down when it is over (uses.ts falls)
 };
 export const BRITTLE = 2, MARKED = 1, KEEN = 1, FORCEFUL = 1, BLEEDS = 8, CLUMSY = 1.5, DAZED = 4, CHARGED = 3,
   PIERCING = 1, SWEEPING = 2, HASTY = 2/3, FARSIGHTED = 10;
@@ -82,8 +85,9 @@ export interface Hands<B> {
   lay(part:Part, at:Vec):void;
   /** n blows to every block of a building within radius of there, as a siege shot's. */
   breach(at:Vec, n:number, radius:number):void;
-  /** Everybody that it reaches (who) within radius of there with no wall between. */
-  near(at:Vec, radius:number, who:Who):B[];
+  /** Everybody that it reaches (who) within radius of there with no wall between. most: only
+   * those which what is in that part would do something for, the nearest first. */
+  near(at:Vec, radius:number, who:Who, most?:Part):B[];
   /** Whoever uses it, the first time this is asked for one use; undefined after that, or when they are gone. */
   user():B | undefined;
   /** What is inside of that part (after, fell) waits for it. */
@@ -98,6 +102,8 @@ export interface Hands<B> {
   pull(b:B, cells:number, to:Vec):void;
   /** Thrown up at so many cells a second. */
   lift(b:B, speed:number):void;
+  /** Its items are back sooner (usables.ts refund). */
+  refund(b:B, part:Part):void;
   /** Only for a throw that reaches nobody twice (usables.ts once): those of these that nothing
    * of it has reached yet, who count as reached from now on. */
   fresh?(bs:readonly B[]):B[];
@@ -138,6 +144,7 @@ export function reach<B>(hands:Hands<B>, does:readonly Part[], b:B, from:Vec, wh
     else if (p.do === 'spread') hands.spread(b, p.radius!);
     else if (p.do === 'pull') hands.pull(b, p.n!, from);
     else if (p.do === 'lift') hands.lift(b, p.n!);
+    else if (p.do === 'refund') hands.refund(b, p);
     else if (p.do === 'user') { const user = hands.user(); if (user !== undefined) wholly(hands, p.then!, user, from, within(p, who)); }
     else if (p.do === 'other' && other !== undefined) wholly(hands, p.then!, other, hands.where(b) ?? from, within(p, who));
     else if (p.do === 'when' && hands.is(b, p.if!)) {
@@ -159,7 +166,7 @@ export function wholly<B>(hands:Hands<B>, does:readonly Part[], b:B, from:Vec, w
  * twice, the bursts of one landing share whom they reach, and those further in, or of
  * its other bolts, leave them out. */
 export function land<B>(hands:Hands<B>, does:readonly Part[], at:Vec, who:Who, met:(b:B)=>boolean = () => false) {
-  const round = (p:Part) => hands.near(at, p.radius!, within(p, who)).filter(b => !met(b));
+  const round = (p:Part) => hands.near(at, p.radius!, within(p, who), p.most ? p : undefined).filter(b => !met(b)).slice(0, p.most);
   const open = hands.fresh && new Set(hands.fresh(does.flatMap(p => p.do === 'burst' ? round(p) : [])));
   for (const p of does) if (p.do === 'burst') { for (const b of round(p)) if (!open || open.has(b)) wholly(hands, p.then!, b, at, within(p, who)); }
     else if (lies(p)) hands.lay(p, at);
