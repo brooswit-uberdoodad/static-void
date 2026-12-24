@@ -203,9 +203,10 @@ export function wayTo(reach:Reach, goals:readonly Cell[]):Cell | undefined {
  * they shun never shuts them in. */
 export function stepRound(from:Cell, goal:Cell, open:(x:number, z:number) => boolean, shun:(x:number, z:number) => boolean, ahead = 8):Cell | undefined {
   const first = stepToward(from, goal, open);
-  for (let at = first, over = false, i = 0; at && i < ahead; i++) {
+  // Once it has seen the near side of it, it looks as far as the other one, or it would mind it from one place and not from the next.
+  for (let at = first, over = false, i = 0; at && i < (over ? ahead * 3 : ahead); i++) {
     if (shun(at.x, at.z)) over = true;
-    else if (over) return wayTo(reachOf(from, (x, z) => open(x, z) && !shun(x, z), ahead * 2), [at]) ?? first;
+    else if (over) return wayTo(reachOf(from, (x, z) => open(x, z) && !shun(x, z), ahead + Math.max(ahead, i + 1)), [at]) ?? first;
     at = stepToward(at, goal, open);
   }
   return first;
