@@ -857,7 +857,8 @@ const condition = table({name:'condition', public:false}, {id:t.string().primary
 // another of the kind nor dropping it, wearing it anew or leaving brings any back.
 // No row, or one that is past: full.
 const usableCharge = table({name:'usable_charge', public:false}, {id:t.string().primaryKey(), full:t.u64(), owner:t.string()});
-// When an artifact was put on, until it is taken off. No row: long enough ago.
+// When an artifact was put on, until it is taken off. 0: somebody came with it on, or it was no artifact then, and that is long enough. Every one
+// that somebody has on has its row (uses.ts donned), so what is worn is found without a look through all the items.
 const wornSince = table({name:'worn_since', public:false}, {item:t.u64().primaryKey(), at:t.u64()});
 // What a player's artifacts change of how they move (walk.ts Ways), by name with a space between: for their own client.
 const wornWays = table({name:'worn_ways', public:false}, {key:t.string().primaryKey(), given:t.string()});
@@ -926,6 +927,7 @@ function putItem(ctx:Context, row:Item) {
 // An item there was not before. amount: of how many units, for what is carried by the unit.
 function makeItem(ctx:Context, row:Item, amount = 1) {
   const {id} = ctx.db.item.insert(row), most = defs[row.def].stack;
+  if (catalog.size) use.made(ctx, id, row);
   if (most) ctx.db.stack.insert({id, roomId:row.roomId, amount:Math.max(1, Math.min(Math.trunc(amount) || 1, most))});
   return id;
 }
@@ -1103,6 +1105,7 @@ function issue(ctx:Context, key:string, roomId:string, gear:Gear) {
   for (const [slot, def] of Object.entries(gear)) {
     const {id} = ctx.db.item.insert({id:0n, roomId, def, owner:npcKey(key), slot, scope:scopeFor(npcKey(key), slot, roomId), x:0, z:0});
     ctx.db.issued.insert({id, roomId, at:0n});
+    if (catalog.size) use.made(ctx, id, {owner:npcKey(key), slot, def});
   }
   arm(ctx, key);
 }
@@ -1130,7 +1133,9 @@ function outfit(ctx:Context, key:string, roomId:string, town:string, set:Gear, s
   for (const [slot, def] of Object.entries(set)) {
     const i = by.findIndex(p => p.def === def);
     if (i < 0) continue;
-    ctx.db.item.id.update({...by.splice(i, 1)[0], owner:npcKey(key), slot, scope:scopeFor(npcKey(key), slot, roomId)});
+    const [it] = by.splice(i, 1);
+    ctx.db.item.id.update({...it, owner:npcKey(key), slot, scope:scopeFor(npcKey(key), slot, roomId)});
+    if (catalog.size) use.made(ctx, it.id, {owner:npcKey(key), slot, def});
   }
   giveBack(ctx, town, key);
   arm(ctx, key);

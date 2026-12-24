@@ -176,7 +176,10 @@ function tick(camps=false) {
 const wait=(micros,camps)=>{ for (let t=0n; t<micros; t+=TICK_MICROS) tick(camps) }
 // A long while, without playing every tick of it.
 const later=micros=>{ clock+=micros; stamp(); tick() }
+// Worn since before this server could tell that it was an artifact: noted as it starts, as worn for long enough.
+const before=db.item.insert({id:0n,roomId:'beta',def:'drift_ring',owner:'npc:nobody',slot:'ringLeft',scope:'beta',x:0,z:0}).id
 api.joinRoom(tabs.A,{roomId:'alpha',intent:'host'}); api.joinRoom(tabs.B,{roomId:'alpha',intent:'join'})
+assert.equal(db.wornSince.item.find(before)?.at,0n); api.inside.unmake(timer(clock),before); assert.equal(Number(db.wornSince.count()),0)
 for (let i=0; i<24; i++) tick(true)
 const loadLand=who=>{ const seed=survey.seedFor('alpha',0)
   for (const c of survey.windowFor(db.explorer.identity.find(who))) if (!db.chunk.key.find(c.key))
@@ -968,6 +971,8 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
     const is=(why,...want)=>{ assert.deepEqual(api.conditionsInMyRoom(tabs.A).map(r=>[r.who,r.is,r.until,r.left]),want.map(w=>[A.key,w,0n,0]),why); assert.deepEqual(api.conditionsInMyRoom(tabs.B),[],why+': nobody else is told'); assert.equal(A.body().sequence,from,why) }
     const taken=(def,slot)=>{ spare(def); return A.take(def,slot) }
     const drift=taken('drift_ring','ringLeft'); is('put on'); wait(9n*S); is('not for long enough yet'); wait(S+100_000n); is('worn long enough','feathered')
+    // The clock looks at what is worn alone, and an input at that and at what is in its hands: never through every item there is for each thing it may do.
+    { const {iter}=db.item; let looks=0; db.item.iter=()=>{ looks++; return iter.call(db.item) }; try { wait(S) } finally { db.item.iter=iter } assert.equal(looks,0); is('and still','feathered') }
     const turn=taken('turn_ring','ringRight'); wait(S); is('another beside it','feathered'); wait(9n*S+100_000n); is('both','nimble','feathered')
     const pack=()=>[...Array(8).keys()].map(i=>'pack:'+i).find(s=>!itemAt(A.owner,s))
     A.move(turn,pack()); is('one put away','feathered')

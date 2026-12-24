@@ -134,10 +134,11 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     return row && !row.resting && row.until > nowOf(ctx) ? row : undefined;
   };
   const has = (ctx:Context, key:string, is:string):boolean => !!conditionOf(ctx, key, is) || always.has(is) && wears(ctx, key, is);
-  const wears = (ctx:Context, key:string, is:string) => {
-    const c = h.characterOf(ctx, key);
-    return !!c?.health && wearing(ctx, c).some(({e}) => !!e.while?.some(p => p.do === 'has' && p.is === is) && (e.if === undefined || holds(ctx, c, e.if as Test)));
-  };
+  const wears = (ctx:Context, key:string, is:string) => giving(ctx, h.characterOf(ctx, key)).has(is);
+  /** All that what it wears gives it now. */
+  function giving(ctx:Context, c?:Actor):ReadonlySet<string> {
+    return new Set(!c?.health ? [] : wearing(ctx, c).filter(({e}) => e.while && (e.if === undefined || holds(ctx, c, e.if as Test))).flatMap(({e}) => e.while!.flatMap(p => p.do === 'has' ? [p.is!] : [])));
+  }
   // Whether that is so of somebody. By the name of a condition: one that it was given, not one that it wears.
   // user: whose doing it would be.
   function holds(ctx:Context, c:Actor, test:Test, user = c.key):boolean {
@@ -757,7 +758,7 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     }
     // What somebody wears works after a while, or only for one who is hurt or alone, and they need not move for that.
     let striding = false;
-    if (striders.size) for (const owner of new Set([...ctx.db.item.iter()].filter(i => striders.has(i.def) && armour.includes(i.slot)).map(i => i.owner))) striding = gives(ctx, h.carrying(ctx, owner)) || striding;
+    if (striders.size) for (const owner of new Set([...ctx.db.wornSince.iter()].flatMap(({item}) => { const i = ctx.db.item.id.find(item); return i && striders.has(i.def) && isOn(i) ? [i.owner] : []; }))) striding = gives(ctx, h.carrying(ctx, owner)) || striding;
     return Number(ctx.db.condition.count()) > 0 || Number(ctx.db.trap.count()) > 0 || Number(ctx.db.veil.count()) > 0 || Number(ctx.db.waiting.count()) > 0 || Number(ctx.db.field.count()) > 0 || striding;
   }
   function steadily(ctx:Context, c:Actor, is:string, by:string) {
@@ -823,11 +824,29 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
   }
 
   // ---- Artifacts ----
+  // The artifacts somebody has on, by the note of when each was put on: an artifact on somebody always has one, so nobody has to look
+  // through all the items there are to find out that they wear none. A new game may make an artifact of what they wore before: that is
+  // noted as this server starts, as worn for long enough.
+  let noted = !artifacts.size;
+  const isOn = (i:{owner:string, slot:string, def:string}) => !!i.owner && armour.includes(i.slot) && artifacts.has(i.def);
+  function donned(ctx:Context, owner:string):Held[] {
+    if (!noted) {
+      noted = true;
+      for (const i of [...ctx.db.item.iter()]) if (made(ctx, i.id, i)) noted = false;   // until one look finds nothing to note, as this turn may yet fail
+    }
+    return [...ctx.db.wornSince.iter()].flatMap(({item}) => { const i = ctx.db.item.id.find(item); return i && i.owner === owner && isOn(i) ? [{id:i.id, def:i.def, slot:i.slot}] : []; });
+  }
+  /** Somebody comes with it on: it works at once. True if that was news. */
+  function made(ctx:Context, item:bigint, i:{owner:string, slot:string, def:string}):boolean {
+    if (!isOn(i) || ctx.db.wornSince.item.find(item)) return false;
+    ctx.db.wornSince.insert({item, at:0n});
+    return true;
+  }
   // What it has worn for long enough, in the order they answer an event, one of a kind.
   function wearing(ctx:Context, c:Actor):{it:Held, e:Artifact}[] {
     if (!artifacts.size || c.kind !== 'player' && c.kind !== 'npc') return [];
     const now = nowOf(ctx), kinds = new Set<string>();
-    return h.carried(ctx, c).filter(i => armour.includes(i.slot)).sort((a, b) => wornOrder(a.slot) - wornOrder(b.slot) || (a.slot < b.slot ? -1 : 1)).flatMap(it => {
+    return donned(ctx, h.carrierOf(c)).sort((a, b) => wornOrder(a.slot) - wornOrder(b.slot) || (a.slot < b.slot ? -1 : 1)).flatMap(it => {
       const e = artifacts.get(it.def);
       if (!e || kinds.has(e.id)) return [];
       kinds.add(e.id);
@@ -1039,7 +1058,8 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
   const still:Ways = {};
   function ways(ctx:Context, key:string):Ways {
     if (!striders.size && !Number(ctx.db.condition.count())) return still;
-    return Object.fromEntries(WAYS.filter(way => has(ctx, key, way)).map(way => [way, true]));
+    const worn = striders.size ? giving(ctx, h.characterOf(ctx, key)) : undefined;
+    return Object.fromEntries(WAYS.filter(way => conditionOf(ctx, key, way) || worn?.has(way)).map(way => [way, true]));
   }
   /** Those of them a player has from what they wear, kept for their own client to go by (index.ts conditionsInMyRoom): looked
    * at when they come in, when what they wear changes, before each of their inputs and, while they wear any that may, by the clock (tick).
@@ -1047,8 +1067,8 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
   function gives(ctx:Context, key?:string):boolean {
     const c = striders.size && key ? h.characterOf(ctx, key) : undefined;
     if (!c?.identity) return false;
-    const on = h.carried(ctx, c).some(i => striders.has(i.def) && armour.includes(i.slot));
-    const given = on ? WAYS.filter(way => always.has(way) && wears(ctx, c.key, way)).join(' ') : '', old = ctx.db.wornWays.key.find(c.key);
+    const on = donned(ctx, h.carrierOf(c)).some(i => striders.has(i.def)), now = on ? giving(ctx, c) : undefined;
+    const given = now ? WAYS.filter(way => now.has(way)).join(' ') : '', old = ctx.db.wornWays.key.find(c.key);
     if (on) h.wake(ctx);
     if ((old?.given ?? '') === given) return on;
     if (!given) ctx.db.wornWays.key.delete(c.key); else if (old) ctx.db.wornWays.key.update({key:c.key, given}); else ctx.db.wornWays.insert({key:c.key, given});
@@ -1056,6 +1076,6 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
   }
   const asleep = (ctx:Context, key:string) => !!conditionOf(ctx, key, 'asleep');
 
-  return {use, ways, gives, asleep, goes, broke, oiled, cowed, misses, paced, deeper, wider, turns, disarmed, flying, pulse, slowed, tick, tempered, shelled, absorbs, lingers, unmendable, hits, event, gave, hurt, falls, struck, felled, moved, unmade, rearmed, left, cleared, wish, snares, offTrap,
+  return {use, ways, gives, asleep, goes, broke, oiled, cowed, misses, paced, deeper, wider, turns, disarmed, flying, pulse, slowed, tick, tempered, shelled, absorbs, lingers, unmendable, hits, event, gave, hurt, falls, struck, felled, made, moved, unmade, rearmed, left, cleared, wish, snares, offTrap,
     has, fullOf, isUsable:(def:string) => entries.has(def)};
 }
