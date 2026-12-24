@@ -294,6 +294,27 @@ namespace StaticVoid
         /// climbing and wallrunning: true with nothing drawn, or with no item stance at all.
         public bool HandsFree => !TryStance(state.Identity, out var mine) || mine.handsFree;
 
+        /// Whether a melee press would be a punch, in a game with fists: free
+        /// hands that hold on to nothing, neither a ledge nor a climb nor a ridable.
+        public bool FistsReady => HandsFree && !TryRiding(out _, out _) && !(TryLocalMotion(out var at) && StaticVoidWalk.Clinging(at.grip));
+
+        /// Whether this player's off hand is free, as the server has it
+        /// (items.ts offhandFree): the kit put away, or drawn with nothing in the
+        /// off hand and its weapon not held in both. What a kick on a button that
+        /// otherwise raises a shield asks, and anything else the off hand does.
+        public bool OffhandFree
+        {
+            get
+            {
+                if (!TryStance(state.Identity, out var mine) || !mine.drawn) return true;
+                if (mine.twoHanded) return false;
+                string hand = "kit" + mine.activeKit + ".offHand";
+                foreach (var item in items.items ?? Array.Empty<StaticVoidItemState>())
+                    if (item.owner == mine.identity && item.slot == hand) return false;
+                return true;
+            }
+        }
+
         /// Whether this player has a blocking item raised.
         public bool Blocking => TryStance(state.Identity, out var mine) && mine.blocking;
 
