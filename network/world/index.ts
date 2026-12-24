@@ -978,7 +978,7 @@ const inRoom = (ctx:Context, roomId:string) => [...ctx.db.player.iter()].filter(
 // Items (items.ts). Everything a character carries is keyed by its owner: a
 // player's identity in hex, an NPC's 'npc:KEY' (carrierOf).
 const hexOf = (identity:Player['identity']) => identity.toHexString();
-const carried = (ctx:Context, owner:string):Held[] =>
+const carried = (ctx:Reading, owner:string):Held[] =>
   [...ctx.db.item.iter()].filter(i=>i.owner===owner).map(({id,def,slot})=>({id,def,slot}));
 // An item somewhere else from now on, or somebody else's: the one way a row of one changes.
 type Item = NonNullable<ReturnType<Context['db']['item']['id']['find']>>;
@@ -1013,21 +1013,24 @@ function repack(ctx:Context, c:Actor, change:Change) {
     makeItem(ctx, {id:0n, roomId:c.roomId, def, owner, slot, scope, x:0, z:0}, amount);
   }
 }
-// What somebody has to deal with: all in their backpack, but of one of the server's people only what is their own, as if the places
-// for what they find were taken (items.ts isKept).
+// What one of the server's people has of their own in their backpack, as if the places for what they find were taken (items.ts isKept).
 const findPlaces = Array.from({length:FINDS}, (_, i)=>({id:0n, def:'', slot:packSlot(i), amount:0}));
-const theirs = (ctx:Context, c:Actor) => c.kind === 'npc' ? [...findPlaces, ...packed(ctx, c.key).filter(i=>isKept(i.slot))] : packed(ctx, carrierOf(c));
+const ownPack = (ctx:Context, owner:string) => [...findPlaces, ...packed(ctx, owner).filter(i=>isKept(i.slot))];
+// What somebody has to deal with: all in their backpack, but of one of the server's people only what is their own.
+const theirs = (ctx:Context, c:Actor) => c.kind === 'npc' ? ownPack(ctx, c.key) : packed(ctx, carrierOf(c));
+// What so much gold more changes among somebody's own places of their backpack; undefined with no room for all of it.
+const purseFor = (ctx:Context, owner:string, gold:number):Change|undefined => exchange(defs, ownPack(ctx, owner), backpack, {}, {gold});
 // Gold for one of the server's people to keep, every unit of it there is from now on: in their own places of their backpack, and never
 // on a stack they only found, or at their feet with no place left for it. A game with no gold to carry has no such thing.
 function earns(ctx:Context, c:Actor, gold:number) {
   const kind = stacksOn ? stackDefs(defs).gold : undefined;
   if (!kind || !(gold > 0)) return;
-  const change = exchange(defs, theirs(ctx, c), backpack, {}, {gold});
+  const change = purseFor(ctx, carrierOf(c), gold);
   if (change) return repack(ctx, c, change);
   for (let left = gold; left > 0; left -= kind.most) makeItem(ctx, {id:0n, roomId:c.roomId, def:kind.def, owner:'', slot:'', scope:c.roomId, ...spot(c)}, left);
 }
 const scopeFor = (owner:string, slot:string, roomId:string) => isPrivate(slot) ? 'pack:'+owner : roomId;
-const noStance = {activeKit:0, drawn:false, gripMask:0, blocking:false};
+const noStance = {activeKit:0, drawn:true, gripMask:0, blocking:false};
 
 // Work out a player's grip and free hands again after their items or stance
 // change, and keep the row in their room. Without items, no row is kept.
@@ -1035,7 +1038,9 @@ function refreshStance(ctx:Context, identity:Player['identity'], roomId:string, 
   if (!itemsOn) return;
   const old = ctx.db.stance.identity.find(identity);
   const next = {...noStance, ...(old ?? {}), ...change};
-  if (unarmed(ctx, playerKey(identity))) next.drawn = false;
+  // Legacy saved drawn=false is not a third weapon set. Only the temporary
+  // disarm condition suppresses the selected kit; it returns automatically.
+  next.drawn = !unarmed(ctx, playerKey(identity));
   const held = hands(defs, carried(ctx, hexOf(identity)), next), busy = handsBusy(ctx, playerKey(identity));
   const value = {identity, roomId, activeKit:next.activeKit, drawn:next.drawn, gripMask:next.gripMask,
     twoHanded:held.twoHanded, handsFree:held.handsFree && !busy, blocking:next.blocking && held.canBlock && !busy};
@@ -1066,7 +1071,7 @@ function heldBy(ctx:Context, c:Actor, hand:Hand):string {
   const on = c.mount ? mountOf(ctx, c.key) : undefined;
   if (on?.kind.weapon) return 'ridable:' + on.row.key;
   const has = c.identity ? holding(ctx, c.identity)
-    : ctx.db.npcBody.key.find(whoOf(c.key))?.equipment.startsWith(inHand) ? hands(defs, carried(ctx, c.key), npcStance) : undefined;
+    : ctx.db.npcBody.key.find(whoOf(c.key))?.equipment.startsWith(inHand) ? npcHolding(ctx, whoOf(c.key)) : undefined;
   return has?.equipment && has.main ? 'item:' + has.main.id : 'name:' + hand.shoots;
 }
 const loadingOf = (ctx:Reading, key:string) => Number(ctx.db.loading.count()) ? ctx.db.loading.key.find(key) ?? undefined : undefined;
@@ -1084,19 +1089,18 @@ const least = (a:number | undefined, b:number | undefined) => a === undefined ||
 function handsBusy(ctx:Context, key:string):boolean {
   return !!Number(ctx.db.gear.count()) && (ctx.db.gear.key.find(key)?.until ?? 0n) > ctx.timestamp.microsSinceUnixEpoch;
 }
-// What a character has in its hands, drawn: a player's active kit, an NPC's
-// first, nothing while an NPC has both hands to a ladder.
+// What a character has in its hands: the selected kit, suppressed only
+// by a temporary disarm. NPCs select an empty set for hand-routes.
 function inHands(ctx:Context, c:Actor):Held[] {
   if (!itemsOn || c.kind !== 'player' && c.kind !== 'npc') return [];
-  const stance = c.identity ? ctx.db.stance.identity.find(c.identity) ?? noStance : npcStance;
-  if (!stance.drawn || !c.identity && putAway(ctx, c)) return [];
-  const {main, off} = hands(defs, carried(ctx, carrierOf(c)), stance);
+  const held = c.identity ? holding(ctx, c.identity) : npcHolding(ctx, whoOf(c.key));
+  if (!held || unarmed(ctx, c.key)) return [];
+  const {main, off} = held;
   return [main, off].flatMap(i => i ?? []);
 }
 // Whether something keeps it from holding anything (effects.ts disarmed).
 const unarmed = (ctx:Reading, key:string) => catalog.size > 0 && use.disarmed(ctx, key);
-// Somebody of a town on a ladder has both hands to it (townsfolk.ts).
-const putAway = (ctx:Context, c:Actor) => unarmed(ctx, c.key) || towns && !!ctx.db.folk.key.find(whoOf(c.key))?.climbing;
+
 
 // A character's items or stance changed, whoever asked for it: everyone in the
 // room is told what it did (gear), and its hands are busy for as long as what it
@@ -1131,13 +1135,17 @@ function handled(ctx:Context, key:string, was:readonly Held[], did?:{kind:string
 // still being put away. A player without a
 // stance row (no items in this game) always has free hands.
 function handsFree(ctx:Context, identity:Player['identity']):boolean {
-  return ctx.db.stance.identity.find(identity)?.handsFree ?? true;
+  if (!itemsOn) return true;
+  const row = ctx.db.stance.identity.find(identity);
+  // Derived row is refreshed on all actual equipment/kit changes and join.
+  // Old manually holstered rows can survive publication until first input.
+  return (row?.drawn ? row.handsFree : !!holding(ctx, identity)?.handsFree) && !handsBusy(ctx, playerKey(identity));
 }
 
 // A player rising onto a ledge or climbing a tagged face keeps their hands on
 // it: a stance or item change that would take the hands while they cling
 // (walk.ts clinging: grip 1 to 4, 6 to 9 or 10 to 13) is refused, so nobody finishes a
-// climb with a weapon drawn. Holstering still works.
+// climb with an armed active set. Swapping to an empty set still works.
 function takesHands(ctx:Context, identity:Player['identity'], items:Held[], change:Partial<typeof noStance> = {}):boolean {
   if (!clinging(ctx.db.motion.identity.find(identity)?.grip ?? 0)) return false;
   const next = {...noStance, ...(ctx.db.stance.identity.find(identity) ?? {}), ...change};
@@ -1152,7 +1160,7 @@ function wielded(ctx:Context, identity:Player['identity']):string|undefined {
 // What a player holds in the active kit, and how (items.ts hands).
 function holding(ctx:Context, identity:Player['identity']) {
   if (!itemsOn) return;
-  return hands(defs, carried(ctx, hexOf(identity)), ctx.db.stance.identity.find(identity) ?? noStance);
+  return hands(defs, carried(ctx, hexOf(identity)), {...(ctx.db.stance.identity.find(identity) ?? noStance), drawn:!unarmed(ctx, playerKey(identity))});
 }
 
 function unmake(ctx:Context, id:bigint) {
@@ -1196,23 +1204,46 @@ function bettered(ctx:Context, key:string, set:Gear):{set:Gear, off:string[]} {
   for (const [slot, def] of Object.entries(set)) {
     const out = makeRoom(defs, held, def, slot, armour, backpack);
     if (!out || out.some(i => ctx.db.issued.id.find(i.id)) || (out.length && worth(def) <= out.reduce((n, i) => n + worth(i.def), 0))) continue;
-    held = [...held.filter(i => !out.includes(i)), {id:0n, def, slot}];
+    const after = putBy(held, out);
+    if (!after) continue; // nor for a piece they would have nowhere to keep the old one for
+    held = [...after, {id:0n, def, slot}];
     on[slot] = def; off.push(...out.map(i => i.slot));
   }
   return {set:on, off};
 }
-// One of an NPC's own pieces off it and into its pack (items.ts keepPack): the same piece, still its own, and what was only handed to it
-// (`issued`) no more its to sell than before. With no room there it lies at its feet, or, only handed to it, is gone: nobody finds it and sells it.
-function stow(ctx:Context, key:string, roomId:string, id:bigint) {
-  const to = keepPack(carried(ctx, npcKey(key)), backpack);
-  if (to) putItem(ctx, {...ctx.db.item.id.find(id)!, slot:to, scope:scopeFor(npcKey(key), to, roomId)});
-  else if (ctx.db.issued.id.find(id)) unmake(ctx, id);
-  else lay(ctx, id, roomId, spot(characterOf(ctx, npcKey(key))!));
+// What somebody has once these are off them and in their own pack (items.ts keepPack), or undefined with no room there for every one.
+function putBy(held:Held[], off:readonly Held[]):Held[]|undefined {
+  for (const i of off) {
+    const to = keepPack(held, backpack);
+    if (!to) return undefined;
+    held = held.map(o => o === i ? {...i, slot:to} : o);
+  }
+  return held;
 }
-// What a town put by for one of its people (holdings.ts) goes on them. What they wore stays theirs, in their pack: the town gets none of
-// it back. stays: the slots they keep what they have on in, unless something new goes there.
+// What of an NPC's own comes off it for these: all it has on, but for the slots it keeps (`stays`), unless something new goes there. First
+// what somebody made, then what was only handed to it (`issued`).
+const comesOff = (ctx:Context, mine:readonly Held[], set:Gear, stays:(slot:string) => boolean) => {
+  const off = mine.filter(i => !isPrivate(i.slot) && (set[i.slot] || !stays(i.slot))), handed = off.filter(i => ctx.db.issued.id.find(i.id));
+  return {made:off.filter(i => !handed.includes(i)), handed};
+};
+// Whether it has room in its own pack for each piece that comes off, once it has been paid this gold as well (earns). Nobody is fitted out
+// before: what they have is never put on the ground for it.
+function keepsAll(ctx:Context, key:string, set:Gear, stays:(slot:string) => boolean, gold = 0):boolean {
+  const mine = carried(ctx, npcKey(key)), {made} = comesOff(ctx, mine, set, stays);
+  if (!made.length) return true;
+  const more = gold > 0 && stacksOn && stackDefs(defs).gold ? purseFor(ctx, npcKey(key), gold)?.more ?? [] : [];
+  return !!putBy([...mine, ...more.map(({def, slot}) => ({id:0n, def, slot}))], made);
+}
+// What a town put by for one of its people (holdings.ts) goes on them. What they wore stays theirs, in their pack: the same pieces, and the
+// town gets none of it back. What was only handed to them is no more theirs to sell in there than before, and is gone with no place left:
+// nobody finds it and sells it. stays: the slots they keep what they have on in, unless something new goes there.
 function outfit(ctx:Context, key:string, roomId:string, town:string, set:Gear, stays:(slot:string) => boolean = () => false) {
-  for (const it of carried(ctx, npcKey(key))) if (!isPrivate(it.slot) && (set[it.slot] || !stays(it.slot))) stow(ctx, key, roomId, it.id);
+  if (!keepsAll(ctx, key, set, stays)) return giveBack(ctx, town, key);
+  const {made, handed} = comesOff(ctx, carried(ctx, npcKey(key)), set, stays);
+  for (const {id} of [...made, ...handed]) {
+    const to = keepPack(carried(ctx, npcKey(key)), backpack);
+    if (to) putItem(ctx, {...ctx.db.item.id.find(id)!, slot:to, scope:scopeFor(npcKey(key), to, roomId)}); else unmake(ctx, id);
+  }
   const by = piecesOf(ctx, asideFor(key));
   for (const [slot, def] of Object.entries(set)) {
     const i = by.findIndex(p => p.def === def);
@@ -1230,6 +1261,18 @@ function outfit(ctx:Context, key:string, roomId:string, town:string, set:Gear, s
 // rules know, so an item is never taken for a bare name.
 const npcStance = {activeKit:0, drawn:true, gripMask:0};
 const inHand = 'item:';
+// A townsperson normally uses kit 0. During a hand-route they actually select
+// an empty second set. A named weapon in an older game is a virtual kit 0.
+const npcKitEmpty = (ctx:Reading, key:string, kit:number):boolean => {
+  const named = kit === 0 && ctx.db.npcBody.key.find(key)?.equipment;
+  // Named and item-backed main hands are reflected in the body row by arm().
+  // Avoid scanning the whole room's inventory for the usual armed kit 0.
+  if (named) return false;
+  return !carried(ctx, npcKey(key)).some(i => i.slot === kitSlot(kit, 'mainHand') || i.slot === kitSlot(kit, 'offHand'));
+};
+const npcActiveKit = (ctx:Reading, key:string):number => towns && ctx.db.folk.key.find(key)?.climbing && !npcKitEmpty(ctx, key, 0) && npcKitEmpty(ctx, key, 1) ? 1 : 0;
+const npcHolding = (ctx:Reading, key:string) => hands(defs, carried(ctx, npcKey(key)), {...npcStance, activeKit:npcActiveKit(ctx, key), drawn:!unarmed(ctx, npcKey(key))});
+const canFreeNpcHands = (ctx:Context, c:Actor) => c.kind === 'npc' && (npcKitEmpty(ctx, whoOf(c.key), 0) || npcKitEmpty(ctx, whoOf(c.key), 1));
 function arm(ctx:Context, key:string) {
   const b = ctx.db.npcBody.key.find(key);
   const {main} = hands(defs, carried(ctx, npcKey(key)), npcStance);
@@ -2737,9 +2780,10 @@ function handOf(ctx:Context, c:Actor):Hand {
     return {weapon:held.swing ? held.equipment : undefined, shoots:held.equipment, pierce:held.pierce, cleave:held.cleave, impact:held.impact, swing:held.swing};
   }
   if (c.kind === 'npc') {
-    const name = !putAway(ctx, c) && ctx.db.npcBody.key.find(whoOf(c.key))?.equipment || undefined;
-    if (name?.startsWith(inHand)) {
-      const held = wielding(name.slice(inHand.length));
+    const key = whoOf(c.key), kit = npcActiveKit(ctx, key);
+    const name = !unarmed(ctx, c.key) && !kit && ctx.db.npcBody.key.find(key)?.equipment || undefined;
+    if (kit || name?.startsWith(inHand)) {
+      const held = npcHolding(ctx, key);
       return {weapon:held.equipment, shoots:held.equipment, pierce:held.pierce, cleave:held.cleave, impact:held.impact, swing:held.swing};
     }
     const weapon = name, def = weapon ? weaponOf.get(weapon) : undefined;
@@ -2760,9 +2804,9 @@ function strikesOf(ctx:Context, c:Actor):(Hand & {weapon:string})[] {
   if (c.kind === 'creature' || c.kind === 'ridable' || on?.kind.weapon) return weapon === undefined ? [] : [{...hand, weapon}];
   // Reading what an NPC carries is only for one whose off hand may have something to swing.
   const bare = !c.identity && unarmed(ctx, c.key);
-  const name = c.identity || bare ? undefined : ctx.db.npcBody.key.find(whoOf(c.key))?.equipment, main = name?.startsWith(inHand) ? defs[name.slice(inHand.length)] : undefined;
+  const name = c.identity || npcActiveKit(ctx, whoOf(c.key)) ? undefined : ctx.db.npcBody.key.find(whoOf(c.key))?.equipment, main = name?.startsWith(inHand) ? defs[name.slice(inHand.length)] : undefined;
   const climbs = upLadder(ctx, c);
-  const held = !itemsOn || climbs || bare ? undefined : c.identity ? holding(ctx, c.identity) : !name || main?.dual ? hands(defs, carried(ctx, c.key), npcStance) : undefined;
+  const held = !itemsOn || climbs || bare ? undefined : c.identity ? holding(ctx, c.identity) : !name || main?.dual ? npcHolding(ctx, whoOf(c.key)) : undefined;
   if (held && held.strikes.some(s => s.off))
     return held.strikes.map(({off, equipment, pierce, cleave, impact, swing}) => ({weapon:equipment, pierce, cleave, impact, swing, side:PAIR[+off]}));
   if (weapon !== undefined) return [{...hand, weapon}];
@@ -2793,14 +2837,13 @@ const longest = Math.max(sweepRules.reach, fists?.reach ?? 0, ...Object.values(d
 const shotFrom = (c:Actor, hand:Hand) => hand.shoots === undefined ? undefined
   : checkShot(rules.projectile?.({x:c.x, z:c.z, equipment:hand.shoots}));
 const handsFreeOf = (ctx:Context, c:Actor) =>
-  c.identity ? handsFree(ctx, c.identity) : handOf(ctx, c).weapon === undefined && !handsBusy(ctx, c.key);
+  c.identity ? handsFree(ctx, c.identity) : (c.kind === 'npc' ? npcKitEmpty(ctx, whoOf(c.key), npcActiveKit(ctx, whoOf(c.key))) : handOf(ctx,c).weapon === undefined) && !handsBusy(ctx, c.key);
 // Whether its off hand has nothing to do (items.ts offhandFree), player or NPC:
 // one that came with a weapon and no items has it free unless that takes both.
 const offhandFreeOf = (ctx:Context, c:Actor):boolean => {
   if (c.identity) return holding(ctx, c.identity)?.offhandFree ?? true;
-  if (unarmed(ctx, c.key)) return true;
-  const name = ctx.db.npcBody.key.find(whoOf(c.key))?.equipment ?? '';
-  return !itemsOn || (name && !name.startsWith(inHand)) ? weaponOf.get(name)?.hand !== 'two' : hands(defs, carried(ctx, c.key), npcStance).offhandFree;
+  const key = whoOf(c.key), kit = npcActiveKit(ctx, key), name = kit ? '' : ctx.db.npcBody.key.find(key)?.equipment ?? '';
+  return name && !name.startsWith(inHand) ? weaponOf.get(name)?.hand !== 'two' : npcHolding(ctx, key).offhandFree;
 };
 // Whether an NPC would rather kick that foe than swing: one with a skill for it
 // (skills.ts kick), its off hand free, and not when it has only just kicked it.
@@ -3806,8 +3849,8 @@ export const dropItem = db.reducer({itemId:t.u64()}, (ctx,{itemId}) => {
   if (actor) perform(ctx, playerCharacter(ctx, actor), {act:'drop', item:itemId});
 });
 
-// Make another saved weapon kit active. Drawn stays as it was: switching a
-// holstered kit never draws it.
+// Select the active weapon kit. A kit with items is ready after handling;
+// only an empty kit gives free hands.
 export const setKit = db.reducer({kit:t.u8()}, (ctx,{kit}) => {
   const actor = holder(ctx);
   if (!actor || !Number.isInteger(kit) || kit < 0 || kit >= kitCount) return;
@@ -3818,15 +3861,13 @@ export const setKit = db.reducer({kit:t.u8()}, (ctx,{kit}) => {
   handled(ctx, playerKey(actor.identity), had);
 });
 
-// Draw or holster the active kit. Holstered items stay equipped.
+// Legacy wire reducer, intentionally inert for manual holstering.
 export const setDrawn = db.reducer({drawn:t.bool()}, (ctx,{drawn}) => {
   const actor = holder(ctx);
   if (!actor) return;
-  if (takesHands(ctx, actor.identity, carried(ctx, hexOf(actor.identity)), {drawn:!!drawn})) return;
-  const had = inHands(ctx, playerCharacter(ctx, actor));
-  refreshStance(ctx, actor.identity, actor.roomId, {drawn:!!drawn});
-  dropAttack(ctx, playerKey(actor.identity));
-  handled(ctx, playerKey(actor.identity), had);
+  // Kept for published clients, but no manual holster or drawer exists.
+  // No change to gear, attack, or active kit; normalize only a stale save.
+  refreshStance(ctx, actor.identity, actor.roomId);
 });
 
 // Switch the active kit's versatile weapon between one and two hands. Two
@@ -4756,7 +4797,7 @@ function told(ctx:Context, identity:Player['identity'], sequence:number, answer:
 
 // What is in its hands, a player's or an NPC's with items.
 const itemsInHand = (ctx:Context, c:Actor) => c.identity ? holding(ctx, c.identity)
-  : itemsOn && c.kind === 'npc' ? hands(defs, carried(ctx, c.key), npcStance) : undefined;
+  : itemsOn && c.kind === 'npc' ? npcHolding(ctx, whoOf(c.key)) : undefined;
 // The weapon in the main hand of its kit in use, drawn or put away.
 const weaponInHand = (ctx:Context, c:Actor):Held | undefined => { const main = itemsInHand(ctx, c)?.main; return main && defs[main.def].equipment ? main : undefined; };
 // These leave that hand's weapon now: if something is on it, they are that one's from here on (coated_shot).
@@ -4906,7 +4947,7 @@ const use = uses(catalog, armour, {characterOf, targetOf, saveHealth, wholeOf, d
     const had = inHands(ctx, c);
     to();
     if (away) dropAttack(ctx, c.key);
-    if (c.identity) { if (away) refreshStance(ctx, c.identity, c.roomId); } else bears(ctx, c.key);
+    if (c.identity) refreshStance(ctx, c.identity, c.roomId); else bears(ctx, c.key);
     handled(ctx, c.key, had);
   },
   blocking:(ctx, c) => !!blockArc && !!c.identity && !!shieldUp(ctx, c.identity),
@@ -5549,7 +5590,7 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
 });
 
 // The towns' people, and all a town does (townsfolk.ts): on the camps' clock.
-const people = townsfolk({chip:conjuring.chip, first:(ctx, key) => catalog.size ? use.first(ctx, key) : undefined, raves:(ctx, key) => catalog.size > 0 && use.raves(ctx, key), heard:(ctx, key) => catalog.size ? drawn.heard(ctx, key) : undefined, heeded:drawn.heeded, seedOf, characterOf, charactersIn, perform, stride, leaper:leaperOf, part, delay, topple, falling, attackOn, targetOf, feudIn, sightIn, misses, canSee, chunkAt, issue, better:bettered, outfit, dropNpc, harmed,
+const people = townsfolk({chip:conjuring.chip, first:(ctx, key) => catalog.size ? use.first(ctx, key) : undefined, raves:(ctx, key) => catalog.size > 0 && use.raves(ctx, key), heard:(ctx, key) => catalog.size ? drawn.heard(ctx, key) : undefined, heeded:drawn.heeded, seedOf, characterOf, charactersIn, perform, stride, leaper:leaperOf, part, delay, topple, falling, attackOn, targetOf, feudIn, sightIn, misses, canSee, chunkAt, issue, better:bettered, keepsAll, outfit, dropNpc, harmed,
   // Whoever has a backpack gathers into that. An NPC has none: what a town's people carry is on their own rows.
   // undefined where nothing of the kind can be carried, too.
   pocket:(ctx, c) => stacksOn && c.kind !== 'npc' ? {
@@ -5584,7 +5625,8 @@ const people = townsfolk({chip:conjuring.chip, first:(ctx, key) => catalog.size 
     handled(ctx, npcKey(key), had);
   },
   // Up a ladder and off it again: what they hold is put away and brought out as anybody's.
-  climbs(ctx, c, to) { const had = inHands(ctx, c); to(); handled(ctx, c.key, had); },
+  climbs(ctx, c, to) { const had = inHands(ctx, c); to(); bears(ctx, c.key); handled(ctx, c.key, had); },
+  canFreeHands:canFreeNpcHands,
   busy:(ctx, c) => handsBusy(ctx, c.key), snares:snaresFor,
   prizes:(ctx, c, round, scene, theirs) => prizesFor(ctx, c, round, scene, theirs, 0n, true),
   clear:(ctx, roomId, scene) => { const free = roomFor(ctx, roomId, '', scene.crowd); return at => free(at, at.y); },
@@ -5912,6 +5954,18 @@ export const npcMovesInMyRoom = db.view({name:'npc_moves_in_my_room', public:tru
       .map(({key, vy, crouch, grip})=>({key, vy, crouch, grip}));
     const e = ctx.db.entity.roomId.find(self.roomId), b = e && keptBody(ctx, e);
     return b && (b.vy !== 0 || b.crouch || b.grip) ? [...npcs, {key:creatureKey(self.roomId), vy:b.vy, crouch:b.crouch, grip:b.grip ?? 0}] : npcs;
+  });
+
+// The NPC's actual selected kit, including before they touch a wall. A new
+// optional view keeps every published NPC motion view unchanged.
+export const npcKitsInMyRoom = db.view({name:'npc_kits_in_my_room', public:true},
+  t.array(t.row('NpcKit', {key:t.string().primaryKey(), activeKit:t.u8(), disarmed:t.bool()})), ctx => {
+    const self = ctx.db.player.identity.find(ctx.sender);
+    if (!self) return [];
+    return [...ctx.db.npcBody.iter()].filter(b=>b.roomId===self.roomId).filter(sees(ctx,self)).flatMap(({key})=>{
+      const activeKit=npcActiveKit(ctx,key), disarmed=unarmed(ctx,npcKey(key));
+      return activeKit || disarmed ? [{key,activeKit,disarmed}] : [];
+    });
   });
 
 // Distant land (horizon.ts). Each player's view follows them loosely; its tiles

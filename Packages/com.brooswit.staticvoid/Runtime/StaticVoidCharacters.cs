@@ -248,6 +248,7 @@ namespace StaticVoid
         {
             var present = new HashSet<string>();
             facing.Clear();
+            var previousKits = new Dictionary<string, StaticVoidNpcState>(walkers);
             walkers.Clear();
             foreach (var row in frame?.rows ?? Array.Empty<StaticVoidNpcState>())
             {
@@ -257,6 +258,17 @@ namespace StaticVoid
                 {
                     facing[StaticVoidCharacters.Npc + "\n" + row.key] = new Vector3((float)row.fx, 0, (float)row.fz);
                     walkers[row.key] = row;
+                }
+                // The active-kit view can change before the first climb step.
+                var changed = !previousKits.TryGetValue(row.key, out var oldKit) || oldKit.activeKit != row.activeKit || oldKit.kitDisarmed != row.kitDisarmed;
+                var avatar = StaticVoidCharacters.Find(StaticVoidCharacters.Npc, row.key);
+                if (changed && avatar != null)
+                {
+                    if (carriers.TryGetValue(row.key, out var gear)) avatar.Apply(LookOfNpc(row.key, gear));
+                    else if (row.activeKit != 0 || row.kitDisarmed || oldKit.activeKit != 0 || oldKit.kitDisarmed)
+                    {
+                        avatar.Apply(LookOfNominalNpc(row));
+                    }
                 }
                 bool known = npcs.TryGetValue(row.key, out var before);
                 npcs[row.key] = row.health;
@@ -273,6 +285,20 @@ namespace StaticVoid
         // appeared: one that dropped everything shows nothing, not its kind's
         // items again. The server owns an NPC's item as "npc:KEY".
         readonly Dictionary<string, List<KeyValuePair<string, string>>> carriers = new Dictionary<string, List<KeyValuePair<string, string>>>();
+        CharacterLook LookOfNominalNpc(StaticVoidNpcState row)
+        {
+            var library = StaticVoidCharacters.Library;
+            var k = library?.Kind(NpcKinds.For(row.creature, name => library.Kind(name) != null));
+            var look = CharacterLook.FromKind(k);
+            if (row.activeKit != 0) { look.mainHand = look.offHand = string.Empty; look.grip = 1; }
+            if (row.kitDisarmed) look.drawn = false;
+            return look;
+        }
+        CharacterLook LookOfNpc(string key, List<KeyValuePair<string, string>> carried)
+        {
+            walkers.TryGetValue(key, out var npc);
+            return CharacterLook.FromCarried(carried, StaticVoidCharacters.Library?.items, npc.activeKit, !npc.kitDisarmed);
+        }
         void Carried(StaticVoidItemsFrame frame)
         {
             const string npc = "npc:";
@@ -348,7 +374,7 @@ namespace StaticVoid
             Carried(frame);
             foreach (var pair in carriers)
                 StaticVoidCharacters.Find(StaticVoidCharacters.Npc, pair.Key)
-                    ?.Apply(CharacterLook.FromCarried(pair.Value, StaticVoidCharacters.Library?.items));
+                    ?.Apply(LookOfNpc(pair.Key, pair.Value));
             DressAll();
         }
 
@@ -371,7 +397,7 @@ namespace StaticVoid
             if (of.StartsWith(npc, StringComparison.Ordinal))
             {
                 if (carriers.TryGetValue(of.Substring(npc.Length), out var carried))
-                    c.Apply(CharacterLook.FromCarried(carried, StaticVoidCharacters.Library?.items));
+                    c.Apply(LookOfNpc(of.Substring(npc.Length), carried));
                 return;
             }
             if (!of.StartsWith(player, StringComparison.Ordinal)) return;
@@ -677,10 +703,15 @@ namespace StaticVoid
                     if (e != null && e.roomId == id) c.SetDead(e.health == 0);
             }
             else if (kind == StaticVoidCharacters.Npc && carriers.TryGetValue(id, out var carried))
-                c.Apply(CharacterLook.FromCarried(carried, StaticVoidCharacters.Library?.items));
-            else if (kind == StaticVoidCharacters.Npc && bound != null)
-                foreach (var row in bound.Likenesses)
-                    if (row.key == id && !string.IsNullOrEmpty(row.of)) Dress(c, row.of);
+                c.Apply(LookOfNpc(id, carried));
+            else if (kind == StaticVoidCharacters.Npc)
+            {
+                if (walkers.TryGetValue(id, out var npc) && (npc.activeKit != 0 || npc.kitDisarmed))
+                    c.Apply(LookOfNominalNpc(npc));
+                if (bound != null)
+                    foreach (var row in bound.Likenesses)
+                        if (row.key == id && !string.IsNullOrEmpty(row.of)) Dress(c, row.of);
+            }
         }
 
         // A player's crouch, and the start of a jump, from their motion row.

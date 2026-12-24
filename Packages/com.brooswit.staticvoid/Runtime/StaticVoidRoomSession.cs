@@ -341,7 +341,7 @@ namespace StaticVoid
         }
 
         /// Whether this player's hands are free for ledges, mantling,
-        /// climbing and wallrunning: true with nothing drawn, or with no item stance at all.
+        /// climbing and wallrunning: true with an empty active set, or no item stance.
         public bool HandsFree => !TryStance(state.Identity, out var mine) || mine.handsFree;
 
         /// Whether a melee press would be a punch, in a game with fists: free
@@ -349,14 +349,14 @@ namespace StaticVoid
         public bool FistsReady => HandsFree && !TryRiding(out _, out _) && !(TryLocalMotion(out var at) && StaticVoidWalk.Clinging(at.grip));
 
         /// Whether this player's off hand is free, as the server has it
-        /// (items.ts offhandFree): the kit put away, or drawn with nothing in the
+        /// (items.ts offhandFree): the active kit has nothing in the
         /// off hand and its weapon not held in both. What a kick on a button that
         /// otherwise raises a shield asks, and anything else the off hand does.
         public bool OffhandFree
         {
             get
             {
-                if (!TryStance(state.Identity, out var mine) || !mine.drawn) return true;
+                if (!TryStance(state.Identity, out var mine)) return true;
                 if (mine.twoHanded) return false;
                 string hand = "kit" + mine.activeKit + ".offHand";
                 foreach (var item in items.items ?? Array.Empty<StaticVoidItemState>())
@@ -770,7 +770,7 @@ namespace StaticVoid
 #endif
         }
 
-        /// Make weapon kit 0 or 1 active. A holstered kit stays holstered.
+        /// Select weapon kit 0 or 1; what is in it becomes active.
         public void SetKit(int kit)
         {
             if (!bridgeConnected || (kit != 0 && kit != 1)) return;
