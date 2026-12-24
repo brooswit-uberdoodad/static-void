@@ -54,18 +54,30 @@ namespace StaticVoid
             events = new UseEvents();
             events.Happened += Happened;
             events.Cleared += voices.Quiet;
+            session.ItemsChanged += ItemsChanged;
             StaticVoidQuickBar.Refused += Refused;
         }
 
         void OnDisable()
         {
             StaticVoidQuickBar.Refused -= Refused;
+            if (session != null) session.ItemsChanged -= ItemsChanged;
             events = null;
             voices?.Close();
         }
 
         /// Where every character's latest use stands.
-        public void Apply(StaticVoidUseFrame frame) => events?.Uses(frame);
+        public void Apply(StaticVoidUseFrame frame)
+        {
+            events?.Uses(frame);
+            ItemsChanged(session != null ? session.Items : null);
+        }
+
+        // A use of an item no longer in its slot has no sound to come.
+        void ItemsChanged(StaticVoidItemsFrame frame)
+        {
+            if (session != null) events?.Carried(session.Identity, frame?.items);
+        }
 
         // The server said no to this player: heard by nobody else.
         void Refused(string def, string why)

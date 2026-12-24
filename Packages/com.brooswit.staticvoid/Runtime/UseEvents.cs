@@ -12,8 +12,12 @@ namespace StaticVoid
         public string who;
         /// Which of its uses; goes up by one with each.
         public uint seq;
-        /// The item (its definition, not the one carried).
+        /// The item's definition, for everybody who sees it used.
         public string def;
+        /// The very item it is, by its row's id, and the slot it is used from.
+        /// Only on this player's own row: what others carry is not told, so
+        /// theirs are "" and the server alone breaks theirs off.
+        public string item, slot;
         /// cast: it began. use: it took effect. broken: it was stopped before
         /// that. trigger: something worn went off by itself. Anything else says
         /// nothing.
@@ -58,7 +62,7 @@ namespace StaticVoid
         /// Another room, or this one again after a gap.
         public event Action Cleared;
 
-        struct Told { public uint seq; public string phase, def; }
+        struct Told { public uint seq; public string phase, def, item, slot; public UseEvent began; }
         readonly Dictionary<string, Told> told = new Dictionary<string, Told>();
         readonly HashSet<string> present = new HashSet<string>();
         readonly List<string> gone = new List<string>();
@@ -85,18 +89,36 @@ namespace StaticVoid
                 Told before;
                 bool same = told.TryGetValue(by, out before) && before.seq == row.seq;
                 if (same && before.phase == row.phase) continue;
-                told[by] = new Told { seq = row.seq, phase = row.phase, def = row.def ?? "" };
+                var now = new UseEvent { kind = row.phase, by = by, def = row.def ?? "", seq = row.seq,
+                    motion = row.motion ?? "", cast = (float)(row.castMicros / 1e6), recover = (float)(row.recoverMicros / 1e6) };
+                told[by] = new Told { seq = row.seq, phase = row.phase, def = now.def, item = row.item ?? "", slot = row.slot ?? "", began = now };
                 // What is over (used or broken) can't begin again.
                 if (!live || !Said(row.phase) || same && before.phase != UseEvent.Cast) continue;
                 // One use is of one item: what was begun with is never shown turning
-                // into whatever has taken its place.
-                bool other = same && before.def != (row.def ?? "");
-                Happened?.Invoke(new UseEvent { kind = other ? UseEvent.Broken : row.phase, by = by, def = other ? before.def : row.def ?? "", seq = row.seq,
-                    motion = row.motion ?? "", cast = (float)(row.castMicros / 1e6), recover = (float)(row.recoverMicros / 1e6) });
+                // into whatever has taken its place, another of its kind included.
+                if (same && (before.def != now.def || before.item != (row.item ?? ""))) { now = before.began; now.kind = UseEvent.Broken; }
+                Happened?.Invoke(now);
             }
             gone.Clear();
             foreach (var by in told.Keys) if (!present.Contains(by)) gone.Add(by);
             foreach (var by in gone) told.Remove(by);
+        }
+
+        /// What this player has now, each time the server says: a use under way of
+        /// an item that has left the slot it is used from is over at once, whatever
+        /// lies there instead. The server breaks it off as well; this only saves
+        /// showing it until its row comes, and nothing later of that use is played.
+        public void Carried(string identity, StaticVoidItemState[] items)
+        {
+            var by = CombatEvents.Player(identity);
+            Told use;
+            if (items == null || !told.TryGetValue(by, out use) || use.phase != UseEvent.Cast || use.item == "") return;
+            foreach (var item in items)
+                if (item.id == use.item && item.slot == use.slot && !item.OnGround && CombatEvents.Player(item.owner) == by) return;
+            use.phase = UseEvent.Broken;
+            told[by] = use;
+            use.began.kind = UseEvent.Broken;
+            Happened?.Invoke(use.began);
         }
 
         static bool Said(string phase) => phase == UseEvent.Cast || phase == UseEvent.Use || phase == UseEvent.Broken || phase == UseEvent.Trigger;

@@ -340,6 +340,7 @@ namespace StaticVoid
                 c.Apply(StaticVoidCharacters.LookFor(p, bound));
                 c.SetGuarding(bound != null && bound.TryStance(p.identity, out var stance) && stance.blocking);
             }
+            if (bound != null) uses.Carried(bound.Identity, frame?.items);
             Carried(frame);
             foreach (var pair in carriers)
                 StaticVoidCharacters.Find(StaticVoidCharacters.Npc, pair.Key)
@@ -404,7 +405,11 @@ namespace StaticVoid
         /// Where every character's latest use of an item stands: the item in
         /// the off hand of each one using one, moved as it is drunk, read,
         /// thrown or put down.
-        public void Apply(StaticVoidUseFrame frame) => uses.Uses(frame);
+        public void Apply(StaticVoidUseFrame frame)
+        {
+            uses.Uses(frame);
+            if (bound != null) uses.Carried(bound.Identity, bound.Items?.items);
+        }
 
         readonly UseEvents uses = new UseEvents();
         void UseHappened(UseEvent e)
