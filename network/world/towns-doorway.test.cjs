@@ -17,6 +17,10 @@
 //   8. somebody at rest on the one step out of a door, with others beside them, and
 //      one inside bound past the jamb: the one at rest leaves that step, and the
 //      other is out within seconds.
+//   9. somebody over the top step of a stair, held up by the edge of the landing, which
+//      somebody else has: down they go;
+//  10. somebody who came down on somebody's head, with one more in the way they would slip
+//      off by: they get off it by another side.
 // Every tick nobody is nearer to anybody on their floor than two bodies are.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-doorway.test.cjs
 'use strict'
@@ -240,6 +244,42 @@ function town(name, change) {
   }
   stand(0, {x: 300, z: 300})
   said.push('three at the head of a stair, ' + tried + ' ways, all off it within ' + slowest + ' s')
+
+  // ---- 9. Over the top step ----
+  // The edge of the landing holds them up to a third of a cell over the stair, which is the one way they have.
+  const last = up.findIndex((q, i) => i > n && up[i + 1] && q.y < up[i + 1].y && up[i + 1].y - q.y < 0.6 && standAt(ground, up[i + 1].x, up[i + 1].z, up[i + 1].y) === up[i + 1].y && !ground.columns(up[i + 1].x, up[i + 1].z).spans.some(s => s.ramp && Math.abs(s.hi - up[i + 1].y) < 1.1))
+  assert.ok(last > 0, 'a stair with a landing')
+  const head = up[last], landing = up[last + 1], [hx, hz] = [landing.x - head.x, landing.z - head.z], still = {nextAt: T.now() + 9_000_000_000n}
+  const beside = []
+  for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) if (standAt(ground, head.x + i, head.z + j, landing.y) === landing.y) beside.push({x: head.x + i, z: head.z + j, y: landing.y})
+  let longest = 0
+  for (const near of [true, false]) for (const k of [0.25, 0.35, 0.45]) {
+    stand(0, near ? {x: head.x + 60, z: head.z} : {x: 300, z: 300})
+    workers.forEach((f, i) => { put(f, {x: 200 + 2 * i, z: 200, y: 0}); T.db.folk.key.update({...folkOf(f), ...still}) })
+    const [who, ...others] = workers; assert.ok(beside.length <= others.length)
+    beside.forEach((p, i) => put(others[i], {...p, x: p.x + 0.15 * hx, z: p.z + 0.15 * hz}, still))
+    put(who, {x: head.x + k * hx, z: head.z + k * hz, y: landing.y})
+    const down = () => body(who).y < landing.y - 1.5, time = run(20, down)
+    assert.ok(down(), 'stuck over the top step of a stair: ' + JSON.stringify([k, folkOf(who).job, folkOf(who).tries, body(who).x - head.x, body(who).z - head.z, body(who).y - landing.y]))
+    longest = Math.max(longest, time)
+  }
+  said.push('from the edge of a taken landing down its stair within ' + longest + ' s')
+
+  // ---- 10. On somebody's head ----
+  const [low, high, by] = workers, spot = start; longest = 0
+  for (const crouch of [false, true]) for (const near of [true, false]) {
+    stand(0, near ? {x: spot.x + 60, z: spot.z} : {x: 300, z: 300})
+    workers.forEach((f, i) => { put(f, {x: 200 + 2 * i, z: 200, y: 0}); T.db.folk.key.update({...folkOf(f), ...still}) })
+    put(low, spot, still); T.db.npcBody.key.update({...body(low), crouch})
+    put(by, {...spot, x: spot.x - 0.65}, still)
+    const y = spot.y + (crouch ? 0.9 : 1.8) + 1 / 8192
+    put(high, {x: spot.x - 1 / 64, z: spot.z, y}); T.db.npcBody.key.update({...body(high), vy: -1 / 4096})
+    const off = () => body(high).y < y - 0.5, time = run(15, off)
+    assert.ok(off(), 'still on their head: ' + JSON.stringify([crouch, near, body(high).x - spot.x, body(high).z - spot.z, body(high).y - spot.y]))
+    longest = Math.max(longest, time)
+  }
+  stand(0, {x: 300, z: 300})
+  said.push('off the head of somebody within ' + longest + ' s')
 }
 {
   const T = town('two', pack => {
