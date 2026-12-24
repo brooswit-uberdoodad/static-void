@@ -2552,7 +2552,7 @@ function lift(ctx:Context, keys:readonly string[], under:{x:number, z:number, lo
   for (const key of keys) {
     const c = characterOf(ctx, key), b = c?.body;
     if (c?.kind !== 'ridable' || !b || b.vy) return;
-    const k = cellOf(b.x), j = cellOf(b.z), tall = kindOf(c.name)?.seat ?? BODY;
+    const k = cellOf(b.x), j = cellOf(b.z), tall = c.tall ?? BODY;
     // Over open ground heights are from there, and that stays so.
     if (under.lo > world.feet(b) + LAID || !columns(k, j) && (k !== under.x || j !== under.z)) return;
     const clear = [{x:b.x, z:b.z, y}, {x:k, z:j, y}].filter(at => open(columns, at, bodiesNear(ctx, crowd, columns, at, key), tall));

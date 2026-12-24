@@ -983,7 +983,7 @@ export function townsfolk(h: Hooks) {
         if (fabric.state[i] >= fabric.full[i] || buildFirst(row, fabric)(i) || !covers(ownedBy(ctx, town).town, price)) return false;
         // Where each really stands: the height of one that hasn't moved since may be from before anything was planned there.
         const there = fabric.state[i] ? [] : h.charactersIn(ctx, c.roomId).filter(o => o.health && Math.abs(o.x - block.x) < 3 && Math.abs(o.z - block.z) < 3 &&
-          fabric.meets(i, o.body?.x ?? o.x, o.body?.z ?? o.z, o.body ? scene.world.feet(o.body) : scene.world.floor(o.x, o.z), RADIUS, BODY));
+          fabric.meets(i, o.body?.x ?? o.x, o.body?.z ?? o.z, o.body ? scene.world.feet(o.body) : scene.world.floor(o.x, o.z), RADIUS, Math.max(BODY, o.tall ?? 0)));
         // What nobody has any more and doesn't move of itself is pushed off it first: that is this stroke.
         if (there.length && !there.every(o => stray(ctx, o.key))) return false;
         if (there.map(o => h.shove(ctx, o.key, block, scene)).some(moved => moved)) {

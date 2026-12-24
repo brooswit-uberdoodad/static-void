@@ -99,7 +99,7 @@ function boxed(w, some) {
     w.until('the hole of ' + n + ' filled under it', 900, () => !h.left(), () => { w.books(); const y = feet(h.now()); if (y > up + 0.3) { assert.ok(y - up <= 1.3, 'one block at a time: ' + (y - up)); risen++; up = y } })
     const r = h.now(); sound(w, h.o)
     assert.ok(r.health === 8 && !r.rider && risen >= 1 && up >= spanOf(h.out[n - 1]).hi - 0.05, 'alive, and it came up on what was laid: ' + risen)
-    assert.ok(!blocksOf(w, h.o.town, hallAt(h.o.n)).some(c => Math.abs(c.x - r.x) < 0.75 && Math.abs(c.z - r.z) < 0.75 && spanOf(c).lo < feet(r) + 1.4 && spanOf(c).hi > feet(r) + 0.6), 'in none of it')
+    assert.ok(!blocksOf(w, h.o.town, hallAt(h.o.n)).some(c => Math.abs(c.x - r.x) < 0.75 && Math.abs(c.z - r.z) < 0.75 && spanOf(c).lo < feet(r) + 1.8 && spanOf(c).hi > feet(r) + 0.6), 'in none of it')
     notes.push('out of a hole of ' + n + ' in ' + risen)
   }
   // Somebody's own is no such thing: only what wouldn't go into it is laid.
