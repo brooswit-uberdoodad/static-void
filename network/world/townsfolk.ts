@@ -3975,6 +3975,8 @@ export function townsfolk(h: Hooks) {
       });
       const apart = (i: number) => mates.reduce((d, o) => Math.min(d, Math.hypot(o.x - fabric.blocks[i].x, o.z - fabric.blocks[i].z)), workReach);
       const left = free(w, want.blocks).filter(i => !shut(blockKey(w.key, i)));
+      // Every eligible cell already claimed says nothing about reachability.
+      if (!left.length) continue;
       const levels = w.finished ? [...new Set(left.map(i=>fabric.blocks[i].y))].sort((a,b)=>b-a) : [undefined];
       for (const level of levels) {
       const layer = level === undefined ? left : left.filter(i=>fabric.blocks[i].y===level);
