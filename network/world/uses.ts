@@ -257,12 +257,13 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
   // By what part of its time a charge of that is back sooner, for what they wear.
   const sooner = (ctx:Context, c:Actor, e:Entry) => isArtifact(e) || !recharging ? 0 : Math.min(0.5, wearing(ctx, c).filter(w => w.e.if === undefined || holds(ctx, c, w.e.if as Test))
     .flatMap(w => w.e.while ?? []).reduce((n, p) => n + (p.do === 'recharge' && p.what === e.kind ? p.by : 0), 0));
-  /** The waits a refund makes shorter, and by how much: of what was thrown, or of all in its quick slots. */
-  function owed(ctx:Context, c:Actor, p:Part, thrown?:Usable):{id:string, less:bigint}[] {
+  /** The waits a refund makes shorter, and by how much: of the very item that was thrown, if whoever threw it still has it where
+   * they threw it from, and of no other like it; or of all in its quick slots. */
+  function owed(ctx:Context, c:Actor, p:Part, thrown?:Thrown):{id:string, less:bigint}[] {
     const now = nowOf(ctx), owner = h.carrierOf(c), out = new Map<string, bigint>();
     for (const it of h.carried(ctx, c)) {
       const e = usable(it.def);
-      if (!e || (p.what === 'this' ? e !== thrown : !quick.has(it.slot))) continue;
+      if (!e || (p.what === 'this' ? it.id !== thrown?.item || it.slot !== thrown.slot : !quick.has(it.slot))) continue;
       for (const id of chargeIds(owner, it.id, e)) if ((ctx.db.usableCharge.id.find(id)?.full ?? 0n) > now)
         out.set(id, p.what === 'this' ? microsOf(p.seconds!) : BigInt(p.charges!) * chargingOf(e).every);
     }
@@ -277,9 +278,10 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     return [...h.charactersIn(ctx, roomId)].filter(c => !(who === 'foes' && cowed(ctx, by.key, c.key)) && (who === 'foes' && c.kind === 'ridable' ? c.health > 0 && mayShoot(by, c, feud) : reached(by, c, who, feud)) &&
       inBurst(at, radius, h.targetOf(world, c), world.solid)).map(c => c.key);
   }
+  type Thrown = {item:bigint, slot:string};
   /** What the interpreter (effects.ts) works with, for one use. Everybody is looked up again at each part.
-   * first: true once a use, for what it does to its user. fresh: of a throw that reaches nobody twice. thrown: what an artifact answers was thrown. */
-  function handsFor(ctx:Context, by:Side, roomId:string, world:World, weapon:string, quiet = false, steady = false, first = once(), fresh?:Hands<string>['fresh'], thrown?:Usable):Hands<string> {
+   * first: true once a use, for what it does to its user. fresh: of a throw that reaches nobody twice. thrown: the item, for an artifact that answers a throw. */
+  function handsFor(ctx:Context, by:Side, roomId:string, world:World, weapon:string, quiet = false, steady = false, first = once(), fresh?:Hands<string>['fresh'], thrown?:Thrown):Hands<string> {
     const here = (key:string) => { const c = h.characterOf(ctx, key); return c?.roomId === roomId ? c : undefined; };
     const alive = (key:string) => { const c = here(key); return c?.health ? c : undefined; };
     return {
@@ -349,7 +351,7 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
   /** Whether nothing gives it health now. */
   const unmendable = (ctx:Context, key:string) => has(ctx, key, 'withered') || lingers(ctx, key);
   // Whether any of it would do something to that one, or round there. What absorbs or lingers does so where that is asked (absorbs, falls).
-  function able(ctx:Context, by:Side, world:World, does:readonly Part[], c:Actor, other?:Actor, who:Who = 'foes', thrown?:Usable):boolean {
+  function able(ctx:Context, by:Side, world:World, does:readonly Part[], c:Actor, other?:Actor, who:Who = 'foes', thrown?:Thrown):boolean {
     return does.some(p => p.do === 'harm' || p.do === 'push' ? true
       : p.do === 'mend' ? mended(ctx, c, p.n!) !== undefined
       : p.do === 'has' ? !spared(ctx, c.key, p.is!)
@@ -430,6 +432,7 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
       const ids = fanned(aim, f).map(way => h.fire(ctx, c, world, way, shot));
       for (const id of ids) {
         ctx.db.spark.insert({id, def:e.id});
+        if (e.kind === 'throwable') ctx.db.thrownItem.insert({id, item:cast.item, slot:cast.slot});
         if (f.once) ctx.db.volley.insert({id, first:ids[0], met:''});
       }
     } else if (at) lays(ctx, side, c.roomId, e, at);
@@ -517,7 +520,7 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
         // With nothing for whoever it hits, what goes off there is what reaches them.
         if (first) fresh?.([key]);
         if (direct) reach(on, does, key, from, kind);
-        if (was && was.kind !== 'ridable') event(ctx, by.key, 'thrownHit', was, undefined, e);
+        if (was && was.kind !== 'ridable') event(ctx, by.key, 'thrownHit', was, undefined, ctx.db.thrownItem.id.find(id) ?? undefined);
       },
       ends(p:Vec) { land(on, does, p, kind, key => first && met.has(nameOf(key))); }};
   }
@@ -784,7 +787,7 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
   const worn = (ctx:Context, c:Actor, on:string, other?:Actor, by?:HitBy):{it:Held, e:Artifact}[] => wearing(ctx, c).filter(({it, e}) =>
     e.on === on && (!e.cause || !!by && e.cause === (by.cause === 'shot' ? 'shot' : blows.has(by.cause) ? 'strike' : '')) && charges(ctx, h.carrierOf(c), it.id, e) > 0 && (e.if === undefined ||
       (typeof e.if === 'object' && 'other' in e.if ? !!other && holds(ctx, other, e.if.other, c.key) : holds(ctx, c, e.if))));
-  function acts(ctx:Context, c:Actor, on:string, other?:Actor, by?:HitBy, thrown?:Usable) {
+  function acts(ctx:Context, c:Actor, on:string, other?:Actor, by?:HitBy, thrown?:Thrown) {
     const all = worn(ctx, c, on, other, by);
     if (!all.length) return;
     const world = h.worldOf(ctx, c.roomId), side:Side = {key:c.key, faction:c.faction, sparing:c.sparing};
@@ -795,7 +798,7 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     }
   }
   // It does what it does, and rests.
-  function goesOff(ctx:Context, me:Actor, it:Held, e:Artifact, world:World, them?:Actor, thrown?:Usable) {
+  function goesOff(ctx:Context, me:Actor, it:Held, e:Artifact, world:World, them?:Actor, thrown?:Thrown) {
     spend(ctx, me, it.id, e);
     show(ctx, me, it.id, '', e, 'trigger');
     const hands = handsFor(ctx, {key:me.key, faction:me.faction, sparing:me.sparing}, me.roomId, world, e.id, true, false, once(), undefined, thrown), at = middle(world, me);
@@ -803,7 +806,7 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     land(hands, e.does!, at, roundOf(e));
   }
   /** That happened to somebody, or they did it: what they wear for it. other: the other one in it, as they were before. */
-  function event(ctx:Context, key:string, on:string, other?:Actor, by?:HitBy, thrown?:Usable) {
+  function event(ctx:Context, key:string, on:string, other?:Actor, by?:HitBy, thrown?:Thrown) {
     const c = answering.has(on) ? h.characterOf(ctx, key) : undefined;
     if (c?.health && (!other || other.roomId === c.roomId)) acts(ctx, c, on, other, by, thrown);
   }

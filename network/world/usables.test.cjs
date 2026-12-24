@@ -216,7 +216,7 @@ const seen=c=>{ const u=api.usesInMyRoom(tabs.B).find(u=>u.who===c.key&&u.phase!
   return {...u,item:row.item} }
 const conditions=c=>api.conditionsInMyRoom(tabs.B).filter(r=>r.who===c.key).map(r=>r.is).sort()
 const start={x:-4,z:2}, shots=()=>[...db.projectile.iter()].filter(s=>!s.stopped)
-const clear=()=>{ for (const s of [...db.projectile.iter()]) { db.projectile.id.delete(s.id); db.flight.id.delete(s.id); db.spark.id.delete(s.id) } }
+const clear=()=>{ for (const s of [...db.projectile.iter()]) { db.projectile.id.delete(s.id); db.flight.id.delete(s.id); db.spark.id.delete(s.id); db.thrownItem.id.delete(s.id) } }
 db.entity.roomId.update({...db.entity.roomId.find('alpha'),health:0})
 B.set({x:-9,z:9}); T.set({x:9,z:-9}); E.set({x:-9,z:-9}); A.set(start)
 
@@ -832,6 +832,29 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
     // Charges sooner: of what it threw, of all in its quick slots, and of a kind for as long as it is worn.
     { const [,knife]=wear('return_ring','throwing_knife'), left=()=>Number(db.usableCharge.id.find('item:'+knife)?.full??0n)-Number(clock)
       go(2n*S); const missed=left(); settle(); T.set(at(4)); go(2n*S); assert.equal(T.health(),19); assert.equal(missed-left(),2e6,name+' has it back 2 seconds sooner') }
+    // Of the very knife that was thrown, wherever others like it are by then, and only where it was thrown from.
+    { const id='throwing_knife', put=(it,owner,slot)=>api.inside.putItem(now(),{...db.item.id.find(it),owner,slot,scope:'alpha'}), full=id=>db.usableCharge.id.find(id)?.full??0n, U=c===A?B:T
+      const thrown=(why,back,meanwhile=()=>{})=>{
+        const [ring,knife]=wear('return_ring',id), other=give(id,'pack:7'), its='item:'+other, kind=c.owner+' '+id; let theirs
+        settle(); T.set(at(5.5)); db.usableCharge.insert({id:its,full:clock+100n*S,owner:''}); go(0n); while (!shots().length) tick()
+        assert.equal(Number(db.thrownItem.count()),1); assert.deepEqual([...db.thrownItem.iter()].map(r=>[r.item,r.slot]),[[knife,'quick:3']])
+        const was=[full('item:'+knife),full(its),full(kind)], hp=T.health(); assert.ok(was.every(f=>f>clock)); theirs=meanwhile(knife,other); assert.equal(T.health(),hp,'still on its way'); wait(2n*S)
+        const what=name+', '+why, less=['item:'+knife,its,kind].map((id,i)=>Number(was[i]-full(id)))
+        if (why!=='sent back') assert.equal(T.health(),19,what)
+        assert.deepEqual(less,[back?2e6:why==='gone for good'?Number(was[0]):0,0,back?2e6:0],what); assert.equal(full('item:'+ring)>0n,back,what+': the ring rests only for something')
+        if (theirs) assert.equal(full(theirs[0]),theirs[1],what+': nor has whoever has it now'); assert.equal(Number(db.thrownItem.count()),0,'nothing is kept of it') }
+      const swap=(knife,other)=>{ if (c===A) api.moveItem(tabs.A,{itemId:other,to:'quick:3'}); else { put(knife,c.owner,'pack:7'); put(other,c.owner,'quick:3') }
+        assert.deepEqual([knife,other].map(i=>db.item.id.find(i).slot),['pack:7','quick:3']) }
+      const drops=knife=>{ if (c===A) api.dropItem(tabs.A,{itemId:knife}); else put(knife,'',''); assert.equal(db.item.id.find(knife).owner,'') }
+      thrown('two of a kind',true)
+      thrown('dropped',false,drops)
+      thrown('dropped, with the other one in its place',false,(knife,other)=>{ drops(knife); c.move(other,'quick:3') })
+      thrown('swapped with the other one',false,swap)
+      thrown('in another slot',false,knife=>c.move(knife,'quick:2'))
+      thrown('there again in time',true,(knife,other)=>{ swap(knife,other); swap(other,knife) })
+      thrown('somebody else\'s, who wears one too',false,knife=>{ const theirs=U.owner+' '+id, band=spare('return_ring'); put(band,U.owner,'ringRight'); had.push(band); db.wornSince.item.update({item:band,at:1n}); db.usableCharge.id.delete(theirs); db.usableCharge.insert({id:theirs,full:clock+50n*S,owner:U.owner}); put(knife,U.owner,'quick:3'); return [theirs,clock+50n*S] })
+      thrown('gone for good',false,knife=>{ db.item.id.delete(knife); had.splice(had.indexOf(knife),1); api.inside.use.unmade(now(),knife) })
+      thrown('sent back',false,()=>{ db.condition.insert({id:T.key+' mirrored',key:T.key,is:'mirrored',by:'',until:clock+30n*S,left:1,nextAt:0n,resting:false}) }); assert.deepEqual([c.health(),T.health()],[19,20],name+' has the knife itself back') }
     { const [,potion]=wear('wind_ring','healing_draught'); c.set(HERE,10); go(1_200_000n); c.set(HERE,10); go(1_200_000n); assert.equal(c.charges(potion),2); hit(c,T,c.health()-1); assert.equal(c.charges(potion),3,name+' has one back') }
     { const wait1=def=>{ const [,p]=wear(def,'healing_draught'); go(); return Number(db.usableCharge.id.find('item:'+p).full-clock) }, plain=wait1('on_hit'), sooner=wait1('belt_ring'), {every}=list.find(e=>e.id==='healing_draught')
       assert.equal(plain-sooner,every*2e5,name+' has a potion back a fifth sooner'); const [,d]=wear('belt_ring','ember_dart'); go(); const w=Number(db.usableCharge.id.find('item:'+d).full-clock); wear('on_hit','ember_dart'); go(); assert.equal(w,Number(db.usableCharge.id.find('item:'+had[1]).full-clock),'and nothing else') }
