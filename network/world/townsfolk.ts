@@ -141,8 +141,11 @@ export interface Hooks {
   /** Which of these pieces they are the better for, by slot: for a slot they have nothing in, or worth more than all that has to
    * go for it, the other hand's too. off: the slots that have to be empty for it. Never what they came with. */
   better(ctx: Context, key: string, set: Loadout): {set: Loadout, off: string[]};
-  /** What was put by for them goes on them, and what they wore into the town's stores, but for the slots they keep. */
-  outfit(ctx: Context, key: string, roomId: string, town: string, set: Loadout, shelf: (item: string) => string, stays?: (slot: string) => boolean): void;
+  /** Whether they have room in their own pack for all that comes off them for that, once they are paid so much gold as well. */
+  keepsAll(ctx: Context, key: string, set: Loadout, stays: (slot: string) => boolean, gold?: number): boolean;
+  /** What was put by for them goes on them, and what they wore into their own pack, but for the slots they keep. Without room there
+   * (`keepsAll`) nothing changes. */
+  outfit(ctx: Context, key: string, roomId: string, town: string, set: Loadout, stays?: (slot: string) => boolean): void;
   dropNpc(ctx: Context, key: string): void;
   /** Gear on the ground round any of these places that would leave them better off, the best first, but for what others are after. */
   /** How many times as fast as on foot what they are up on goes; 1 on foot. */
@@ -165,6 +168,8 @@ export interface Hooks {
   pocket(ctx: Context, c: Actor): Hands | undefined;
   /** So much gold is theirs from now on, to keep. What a town had of it is gone from there by then. */
   earns(ctx: Context, c: Actor, gold: number): void;
+  /** Whether they have room in their own pack for all of that. */
+  pockets(ctx: Context, key: string, gold: number): boolean;
   /** Another item in hand than they were sent out with, which they keep. */
   rearm(ctx: Context, key: string, roomId: string, item: string): void;
   /** What they hold is put away for a climb, or brought out after one: to() says so on their row. */
@@ -1069,7 +1074,8 @@ export function townsfolk(h: Hooks) {
       const own = placeAt(ctx, ctx.db.station.key.find(f.key)), at = own ?? roomOf(ctx, town, here, w.index, '');
       // What they were to ride went to somebody else meanwhile.
       if (readyFor(ctx, town, unit, w.key) < 0) return false;
-      const fee = feeOf(ctx, town, unit);
+      const fee = feeOf(ctx, town, unit), set = dressed(ctx, unit, f.key);
+      if (!set || !roomy(ctx, town, unit, f.key, set)) return false; // the town sees to it (graduate)
       if (!by(at, own ? 0.5 : 3.5) || !spend(ctx, town, fee, fundOf(ctx, town, unit))) return false;
       // The gold of it is their pay. What else it takes is used up.
       h.earns(ctx, c, fee.gold ?? 0);
@@ -1976,23 +1982,23 @@ export function townsfolk(h: Hooks) {
       const unit = unitOf(town, r.unit), w = works.find(w => w.key === r.work), before = f && unitOf(town, f.unit);
       const further = !!before && before.role !== 'folk';
       if (!f || !unit || !w || !before || further && !may({creature: f.unit, been: beenAt(ctx, r.key)}, unit, w.name, folk.creature)) { forget(ctx, r); if (f) release(ctx, f); continue; }
-      // Nothing is paid yet, and the place is gone, or what was put by for them: the same goes for somebody else then, or for them later.
-      if (!r.until && (further || unit.kit) && (!offers(w, unit) || !dressed(ctx, unit, r.key))) { forget(ctx, r); t.folk[i] = release(ctx, f); continue; }
+      // Nothing is paid yet, and the place is gone, or what was put by for them, or their room for what they have on: the same goes for
+      // somebody else then, or for them later.
+      const set = dressed(ctx, unit, r.key), keeps = staysOn(ctx, unit, r.key, set ?? {});
+      if (!r.until && (further || unit.kit) && (!offers(w, unit) || !set || !roomy(ctx, town, unit, r.key, set))) { forget(ctx, r); t.folk[i] = release(ctx, f); continue; }
       if (r.until && further) {
         // They learn it there and nowhere else: called away, they come back and have it then.
         const c = h.characterOf(ctx, npcKey(r.key)), post = placeAt(ctx, ctx.db.station.key.find(r.key)), at = post ?? roomOf(ctx, town, here, w.index, '');
         if (!c?.body || far({x: cellOf(c.body.x), z: cellOf(c.body.z)}, at) > (post ? 0 : 2) || Math.abs(c.body.y - at.y) >= 1) continue;
       }
       if (!r.until || now < r.until || !offers(w, unit) || (!isHall(w) && !canLearn(unit, w))) continue;
+      if ((unit.kit || further && unit.gear) && !h.keepsAll(ctx, r.key, set ?? {}, keeps)) continue; // paid for, and theirs once they have room
       const n = ctx.db.npc.key.find(r.key)!, b = ctx.db.npcBody.key.find(r.key)!, whole = (u: TownUnit) => asLearnt(ctx, town, u.creature)!.health ?? 1;
       ctx.db.hiring.key.delete(r.key);
       // As hurt as they were, and no more.
       ctx.db.npc.key.update({...n, creature: unit.creature, health: Math.max(1, whole(unit) - Math.max(0, whole(before) - n.health)), revision: n.revision + 1});
       if (!further || unit.gear || unit.kit) ctx.db.npcBody.key.update({...b, equipment: unit.equipment});
-      if (unit.kit) {
-        const set = dressed(ctx, unit, r.key) ?? {}, whole = setFrom(unit.kit, item => countOf(ctx, asideFor(r.key))[item] ?? 0);
-        h.outfit(ctx, r.key, t.roomId, town.key, set, item => shelfFor(ctx, town, item, w.key), whole ? undefined : slot => !!unit.kit![0][slot]);
-      } else if (further && unit.gear) h.outfit(ctx, r.key, t.roomId, town.key, {}, item => shelfFor(ctx, town, item, w.key));
+      if (unit.kit || further && unit.gear) h.outfit(ctx, r.key, t.roomId, town.key, set ?? {}, keeps);
       if (unit.gear && !unit.kit) h.issue(ctx, r.key, t.roomId, unit.gear[Math.min(unit.gear.length - 1, Math.floor(ctx.random() * unit.gear.length))]);
       t.folk[i] = release(ctx, f, {unit: unit.creature, shun: ''});
       if (further) {
@@ -2019,12 +2025,28 @@ export function townsfolk(h: Hooks) {
 
   /** The kinds of building somebody has gone further at. */
   const beenAt = (ctx: Context, key: string): string[] => ctx.db.career.key.find(key)?.been.split(',') ?? [];
-  /** What they go to their new job with: a set out of what is put by for them, as much of one as it may be taken with, or
-   * nothing for a job that takes none. Undefined: they can't have it yet. */
+  /** What somebody has on that the town made: a set for their next job is whole with that. What they were only sent out with is no such piece. */
+  const wornBy = (ctx: Context, key: string): Loadout =>
+    Object.fromEntries(piecesOf(ctx, npcKey(key)).filter(i => !i.slot.startsWith('pack:') && !ctx.db.issued.id.find(i.id)).map(i => [i.slot, i.def]));
+  /** What they go to their new job with, besides what they have on: a set out of what is put by for them, as much of one as it may be
+   * taken with, or nothing for a job that takes none. Undefined: they can't have it yet. */
   const dressed = (ctx: Context, unit: TownUnit, key: string): Loadout | undefined => {
     const has = countOf(ctx, asideFor(key));
-    return unit.kit ? setFrom(unit.kit, item => has[item] ?? 0, unit.least) : {};
+    return unit.kit ? setFrom(unit.kit, item => has[item] ?? 0, unit.least, wornBy(ctx, key)) : {};
   };
+  /** The slots they keep what they have on in, as they go to that job with these besides. */
+  const staysOn = (ctx: Context, unit: TownUnit, key: string, set: Loadout): (slot: string) => boolean => {
+    if (!unit.kit) return () => false;
+    const worn = wornBy(ctx, key), whole = unit.kit.find(k => Object.entries(k).every(([slot, item]) => (set[slot] ?? worn[slot]) === item)) ?? unit.kit[0];
+    return slot => !!whole[slot];
+  };
+  /** Whether they can keep all they have as they go to that job with these, paid for it as well: nobody has to put down anything of theirs.
+   * Nor does anybody go from one job to the next for pay they have no room for. That of a first job may lie at their feet (`earns`). */
+  function roomy(ctx: Context, town: Town, unit: TownUnit, key: string, set: Loadout): boolean {
+    const {gold = 0} = feeOf(ctx, town, unit), f = ctx.db.folk.key.find(key);
+    if (f && unitOf(town, f.unit)?.role !== 'folk' && !h.pockets(ctx, key, gold)) return false;
+    return !unit.kit && !(unit.gear && unit.from) || h.keepsAll(ctx, key, set, staysOn(ctx, unit, key, set), gold);
+  }
   /** They don't go for that job after all: what was put by for them is the town's again, and their place there anybody's. */
   function forget(ctx: Context, r: {key: string, town: string}) {
     ctx.db.hiring.key.delete(r.key);
@@ -2058,7 +2080,7 @@ export function townsfolk(h: Hooks) {
       if (!c?.body) continue;
       const own = ctx.db.station.key.find(f.key)?.work, b = c.body, by = here.worksAt(cellOf(b.x), cellOf(b.z));
       const w = by.flatMap(i => ctx.db.townWork.key.find(workKey(town.key, i)) ?? []).find(w => isHall(w) || w.key === own), fit = w && fitAt(ctx, town, f, w);
-      if (fit && setAside(ctx, f.key, fit.set, w.key, fit.from)) h.outfit(ctx, f.key, t.roomId, town.key, fit.set, item => shelfFor(ctx, town, item, w.key), slot => !fit.off.includes(slot));
+      if (fit && setAside(ctx, f.key, fit.set, w.key, fit.from)) h.outfit(ctx, f.key, t.roomId, town.key, fit.set, slot => !fit.off.includes(slot));
     }
   }
   /** Off to the building they have their job at, if there is something for them there. For those whose rounds would never take them in. */
@@ -2355,7 +2377,8 @@ export function townsfolk(h: Hooks) {
     // building. Of those jobs as many are learnt there at once as it has places.
     let shelves = new Map<string, ReturnType<typeof piecesOf>>();
     const from = (w: Work) => { let all = shelves.get(w.key); if (!all) shelves.set(w.key, all = fitting(ctx, town, w)); return all; };
-    const made = (u: TownUnit, w: Work) => u.kit ? setFrom(u.kit, item => from(w).filter(i => i.def === item).length, u.role === 'worker' && workers() >= def.hands ? undefined : u.least) : {};
+    const made = (u: TownUnit, w: Work, key?: string) => u.kit ? setFrom(u.kit, item => from(w).filter(i => i.def === item).length, u.role === 'worker' && workers() >= def.hands ? undefined : u.least, key === undefined ? {} : wornBy(ctx, key)) : {};
+    const fits = (u: TownUnit, w: Work, key: string) => { const set = made(u, w, key); return !!set && roomy(ctx, town, u, key, set); };
     const as = (creature: string) => units.find(u => u.creature === creature)!;
     const asked = (w: Work, can: (u: TownUnit) => boolean): Hiring => {
       const jobs = units.map(u => ({...jobOf(u), ...cheap && u.role === 'worker' && {cost: least(u.cost, purse.town)}}));
@@ -2367,7 +2390,7 @@ export function townsfolk(h: Hooks) {
     /** They set out for it: a place there, a set to put on and its price are spoken for from now on. */
     const send = (key: string, unit: TownUnit, w: Work, cost: Price) => {
       const row = {key, roomId, town: town.key, work: w.key, unit: unit.creature, until: 0n};
-      if (unit.kit) { setAside(ctx, key, made(unit, w)!, w.key, from(w)); shelves = new Map(); }
+      if (unit.kit) { setAside(ctx, key, made(unit, w, key)!, w.key, from(w)); shelves = new Map(); }
       ctx.db.hiring.insert(row);
       spoken.push(row);
       const i = held.findIndex(r => r.key === key);
@@ -2402,7 +2425,7 @@ export function townsfolk(h: Hooks) {
       const here = further.filter(u => learntAt(u, w) && offers(w, u));
       if (!here.length || !inUse(w)) continue;
       const who = new Map<string, string | undefined>(), pick = (u: TownUnit) => { if (!who.has(u.creature)) who.set(u.creature, hopeful(u, w)); return who.get(u.creature); };
-      const hiring = asked(w, u => here.includes(u) && !!made(u, w) && !!pick(u)), there = outAt(w) ? holders(ctx, w.key).map(r => r.unit) : [];
+      const hiring = asked(w, u => here.includes(u) && !!pick(u)), there = outAt(w) ? holders(ctx, w.key).map(r => r.unit) : [];
       const job = outAt(w) ? posting(hiring, towns!.outposts!.jobs, c => there.filter(o => o === c).length) : openings(hiring, w.name)[0];
       if (!job) continue;
       const waits = idle.length ? unpaid(asked(w, u => first(u, w))).filter(o => ROLES[o.role].purse === ROLES[job.role].purse || !apart) : [];
@@ -2410,9 +2433,10 @@ export function townsfolk(h: Hooks) {
     }
 
     /** Who takes that job there next, of those who have the one it is taken from: not somebody on a raid, with their hands full,
-     * whom the town can't spare, or who has gone further at such a building before. Nobody comes in from an outpost for it, nor goes out
-     * to one; on land left as it is, where all a town has stands out in the country, that is only what is by an outpost. A master comes from
-     * their own trade there, and is who has been in the town longest (masters.ts); of the rest it is the nearest. */
+     * whom the town can't spare, for whom there is no whole set yet with what they have on, who has no room for what comes off,
+     * or who has gone further at such a building before. Nobody comes in from an outpost for it, nor goes out to one; on land left as it is, where all a town has stands out in the
+     * country, that is only what is by an outpost. A master comes from their own trade there, and is who has been in the town longest
+     * (masters.ts); of the rest it is the nearest. */
     function hopeful(u: TownUnit, w: Work): string | undefined {
       const resting = (ctx.db.facility.key.find(w.key)?.ready ?? 0n) > now || spoken.some(r => r.work === w.key && as(r.unit)?.cooldown);
       if (u.cooldown && resting) return undefined;
@@ -2421,7 +2445,7 @@ export function townsfolk(h: Hooks) {
       const able = stays.filter(f => may({creature: f.unit, been: beenAt(ctx, f.key)}, u, w.name, folk.creature) && !f.raid && !total(loadOf(ctx, f)) && !blocked(t, f, w.key) &&
         (centreOf(here, w.index) ? posted(f) === w.key : !postOf(ctx, here, f.key)) && (!u.master || held.some(r => r.key === f.key && r.work === w.key)) &&
         spares(role(f), u.role, {same: stays.filter(o => o.unit === f.unit).length, workers: stays.filter(o => role(o) === 'worker' && !posted(o)).length, hands: def.hands, holding: stays.filter(o => holds(role(o))).length}, !!u.master) &&
-        !!openAt(t, town, f.key, u, w.key));
+        fits(u, w, f.key) && !!openAt(t, town, f.key, u, w.key));
       const at = able.flatMap(f => { const c = t.people.find(c => c.key === npcKey(f.key)); return c?.health && c.body && !c.mount ? [{key: f.key, ...spot(c)}] : []; });
       if (!u.master) return closest(at, doorOf(here, w.index), Infinity)?.key;
       const fit = new Set(at.map(o => o.key));

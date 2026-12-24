@@ -4,11 +4,13 @@
 //              books say it is less by the same. A first job and the ones after it alike; what else a job takes is used up.
 //   kept       A custodian brings what they find to the town and keeps what is their own, on a stack of its own.
 //   fallen     Whoever dies leaves it where they fell, to the coin, for anybody to pick up.
-//   full       With no place left in the backpack it lies at their feet, on as many stacks as it takes, and they have the job all the same.
+//   full       With no place left in the backpack for all of it nobody goes from one job to the next: they don't set out, or don't go on
+//              with it, and nothing is paid, put by or put down. With room for all of it they do, over a publish too, and are paid once.
+//   first      That of a first job lies at their feet then, on as many stacks as it takes, and they have the job all the same.
 //   saved      Over a publish: who had paid before there was any pay gets none, who hadn't yet is paid as they do, and all a custodian had on
 //              them is still the town's.
 //   none       In a game without gold to carry a job costs what it did, and nobody has anything of it.
-//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-pay.test.cjs [paid|kept|fallen|full|saved|none]
+//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-pay.test.cjs [paid|kept|fallen|full|first|saved|none]
 'use strict'
 const assert = require('node:assert/strict')
 const homes = require('./fixtures/homes.cjs')
@@ -105,14 +107,45 @@ const parts = {
     return 'all ' + had + ' of it on the ground, and nobody\'s'
   },
   full() {
-    const {w, look, n} = town(), key = hopeful(w, n, look), before = own(w, key), used = new Set([...w.db.item.iter()].filter(i => i.owner === 'npc:' + key).map(i => i.slot)), there = new Set(golds(w).map(i => i.id))
+    const {w, look, n} = town(), key = hopeful(w, n, look), before = own(w, key), mine = purse(w, key).map(i => [i.id, units(w, i)]), militia = w.db.folk.key.find(key).unit
+    const aside = (d = w) => [...d.db.item.iter()].filter(i => i.owner === 'aside:' + key).length, going = (d = w) => d.db.hiring.key.find(key), sword = [...w.db.item.iter()].find(i => i.owner === 'aside:' + key).id
+    const theirs = (k = key, d = w) => [...d.db.item.iter()].filter(i => i.owner === 'npc:' + k)
+    const fill = (d, k) => { const used = new Set(theirs(k, d).map(i => i.slot)); return Array.from({length: 24}, (_, i) => 'pack:' + i).filter(slot => !used.has(slot)).map(slot => d.db.item.insert({id: 0n, roomId: ROOM, def: 'mace', owner: 'npc:' + k, slot, scope: 'pack:npc:' + k, x: 0, z: 0}).id) }
+    const stuff = fill(w, key)
+    // The 30 they have take 20 more on that stack, and the other 50 a place of their own.
+    const lies = golds(w).filter(i => !i.owner).length, paid = look.paid.length, was = theirs().map(i => [i.id, i.slot]).sort(), guards = () => look.paid.slice(paid).filter(p => p.key === key).length
+    w.run(1, look); w.until('they don\'t go for it after all', 60, () => !going(), look)
+    w.run(90, () => { look(); assert.ok(!going(), 'nor set out again'); assert.equal(aside(), 0) })
+    assert.ok(!['aside:' + key, 'npc:' + key].includes(w.db.item.id.find(sword).owner), 'and the sword isn\'t theirs: the town\'s again, or already with another')
+    assert.deepEqual(theirs().map(i => [i.id, i.slot]).sort(), was, 'all of theirs where it was'); assert.deepEqual(purse(w, key).map(i => [i.id, units(w, i)]), mine)
+    assert.equal(w.db.folk.key.find(key).unit, militia); assert.equal(guards(), 0, 'nothing paid'); assert.equal(golds(w).filter(i => !i.owner).length, lies, 'and none of it on the ground')
+    // The same after a publish, and with one place for it they go, and have all of it.
+    const again = stage.open(ROOM, {from: w}); again.run(30, () => { again.books(); assert.ok(!going(again)) })
+    for (const d of [again, w]) {
+      const free = stuff.find(id => Number(d.db.item.id.find(id).slot.slice(5)) >= 3); d.db.item.id.delete(free)
+      // Nobody else of the militia has any for theirs, so the sword is for them.
+      const others = kind(d, n, 'militia').filter(f => f.key !== key).flatMap(f => fill(d, f.key)); forge(d, n)
+      d.until('a guard, with a place for the pay', 600, () => d.db.folk.key.find(key).unit === n + '-guard', d === w ? look : d.books)
+      for (const id of others) d.db.item.id.delete(id)
+      assert.equal(own(d, key), before + 70, 'paid once'); assert.equal(golds(d).filter(i => !i.owner).length, lies)
+      for (const id of stuff) if (id !== free) assert.equal(d.db.item.id.find(id).owner, 'npc:' + key)
+    }
+    assert.equal(guards(), 1)
+    return 'nobody set out, before a publish or after it; with one place more ' + before + ' and 70 are all with them'
+  },
+  first() {
+    const {w, look, n} = town(); let row
+    // One of a job with nobody waiting for it any more: the next of them is somebody's first.
+    w.kill(kind(w, n, 'militia')[0]); w.run(1, w.books); for (const i of golds(w)) if (!i.owner) { w.db.item.id.delete(i.id); w.db.stack.id.delete(i.id) } look.again()
+    w.until('somebody on the way to their first job', 900, () => !!(row = [...w.db.hiring.iter()].find(r => r.town.endsWith('/' + n) && !r.until && w.db.folk.key.find(r.key).unit === n + '-folk')), look)
+    const {key} = row, {gold} = costOf(w, row), there = new Set(golds(w).map(i => i.id)), used = new Set([...w.db.item.iter()].filter(i => i.owner === 'npc:' + key).map(i => i.slot))
     for (let i = 0; i < 24; i++) if (!used.has('pack:' + i)) w.db.item.insert({id: 0n, roomId: ROOM, def: 'mace', owner: 'npc:' + key, slot: 'pack:' + i, scope: 'pack:npc:' + key, x: 0, z: 0})
     w.until('paid', 300, () => w.db.hiring.key.find(key)?.until > 0n, () => w.books())
     const down = golds(w).filter(i => !there.has(i.id) && !i.owner), b = w.db.npcBody.key.find(key)
-    assert.equal(own(w, key), before); assert.deepEqual(down.map(i => units(w, i)), [50, 20])
+    assert.equal(own(w, key), 0); assert.equal(sum(w, down), gold)
     for (const i of down) { assert.ok(Math.hypot(i.x - b.x, i.z - b.z) < 1); w.db.item.id.delete(i.id); w.db.stack.id.delete(i.id) }
-    look.again(); w.until('a guard all the same', 300, () => w.db.folk.key.find(key).unit === n + '-guard', look)
-    return '50 and 20 at their feet, and the job is theirs'
+    look.again(); w.until('the job is theirs all the same', 300, () => w.db.folk.key.find(key).unit === row.unit, look)
+    return gold + ' at their feet, and the job is theirs'
   },
   saved() {
     const {w, look, n} = town(), key = hopeful(w, n, look), custodian = kind(w, n, 'custodian')[0].key
