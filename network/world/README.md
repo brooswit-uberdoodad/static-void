@@ -1079,7 +1079,9 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   wallrun or feathering; `asleep`: nothing at all until it is hurt, let go of whatever it held on to; `quick`: walks and crouches
   half as fast again, and no sprint is slower than that; `swift`: one more of the sprint and acceleration skills, or half a walking speed
   more in a game with one sprint speed; `nimble`: loses no speed in a turn; `springy`: jumps twice as high; `feathered`: feathers,
-  and `wallborne` wallruns, for as long as it lasts, in a game that has neither too; `ghostly`: through people, never through walls.
+  and `wallborne` wallruns, for as long as it lasts, in a game that has neither too; `ghostly`: through people, never through walls;
+  `slippery`: keeps the speed and the way it had, which what it asks for only draws round, by `SLICK_GRIP` (4) cells a second every second, so a walker sets off
+  slowly, goes wide in a turn and slides two cells on when it stops: only on its feet, not in the air or crouched, and an NPC that means to stand slides like anybody (`slideOn`), but not while it flinches or strikes, which also ends its slide (`checked`).
   `rooted` and `asleep` can't come back until 6 s after they end. `grounded` goes before `feathered` and `wallborne`, and up on a ridable only
   being rooted or asleep counts: it stands. `node network/world/ways.test.cjs` tests how they move, `usables.test.cjs` them in a room.
 * **What it leaves for later.** `after` does its `then` to them once `seconds` are over, wherever they are by then, and `fell`

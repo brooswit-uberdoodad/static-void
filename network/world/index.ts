@@ -1856,7 +1856,7 @@ export const entityTurn = db.reducer({onSchedule:entityClock}, {clock:entityCloc
   const c = characterOf(ctx, creatureKey(roomId));
   const players = inRoom(ctx,roomId);
   if (!c?.health || !players.length) return;
-  if (stunned(ctx, c.key) || pendingAttack(ctx, c.key)) return;
+  if (checked(ctx, c.key)) return;
   // Somebody's doing has it in the air: the camps' clock brings it down (comeDown).
   if (falling(ctx, c.key)) return;
   const g = ground(ctx,roomId), scene = sceneOf(ctx, roomId, true);
@@ -1874,9 +1874,10 @@ export const entityTurn = db.reducer({onSchedule:entityClock}, {clock:entityCloc
   const goes = dest && Math.abs(dest.x-c.x)+Math.abs(dest.z-c.z)===1 && g.walkable(dest.x,dest.z) &&
     roomFor(ctx, roomId, c.key, scene.crowd)(dest);
   let left = goes ? CREATURE_WALK : 0;
+  const {slippery} = waysOf(ctx, c.key);
   stride(ctx, c, CREATURE_TICKS, b => {
     if (b.vy) return {mx:0, mz:0, bits:0};
-    if (left-- <= 0) return;
+    if (left-- <= 0) return slippery && b.speed ? {mx:0, mz:0, bits:0} : undefined;
     const {mx, mz} = steer(b, [{...dest!, y:b.y, move:'walk'}], 0);
     return mx || mz ? {mx, mz, bits:0} : undefined;
   }, scene);
@@ -2034,6 +2035,12 @@ const NO_WAYS:Ways = {};
 const waysOf = (ctx:Context, key:string):Ways => catalog.size ? use.ways(ctx, key) : NO_WAYS;
 /** Whether it can't do anything just now: flinching, staggered, knocked down or asleep. */
 const stunned = (ctx:Context, key:string) => reactionOf(ctx, key) !== 'normal' || catalog.size > 0 && use.asleep(ctx, key);
+/** One the server walks goes nowhere while it reels or strikes: not on what it still had of its last steps either, then or afterwards. Whether that is so. */
+function checked(ctx:Context, key:string):boolean {
+  if (!stunned(ctx, key) && !pendingAttack(ctx, key)) return false;
+  if (Number(ctx.db.momentum.count())) ctx.db.momentum.key.delete(key);
+  return true;
+}
 const creatureKey = (roomId:string) => 'creature:'+roomId;
 const playerKey = (identity:Player['identity']) => 'player:'+hexOf(identity);
 const npcKey = (key:string) => 'npc:'+key;
@@ -2912,7 +2919,7 @@ function stride(ctx:Context, c:Actor, ticks:number, input:(b:Body, others:readon
     const from:Body = b, tick:Ahead = (askedX, askedZ, bitsAsked) => {
       onto = undefined;
       const {mx, mz, act:bits} = slowed(askedX, askedZ, bitsAsked);
-      const act = gait(mx, mz, bits), near = far > 2 && !ways.ghostly && (act & SPRINT || brisk || from.pace || act & DUCK && from.speed) ? bodiesNear(ctx, crowd, columns, from, c.key, far) : others;
+      const act = gait(mx, mz, bits), near = far > 2 && !ways.ghostly && (act & SPRINT || brisk || from.pace || (act & DUCK || ways.slippery) && from.speed) ? bodiesNear(ctx, crowd, columns, from, c.key, far) : others;
       return run(from, mx, mz, act, sprint, (w, act, step, mx, mz) => {
         // Up on something, all of the two has to pass under what hangs there.
         const over = c.mount && c.tall ? headroom(columns, w.x, w.z, w.y, c.tall) : columns;
@@ -2987,6 +2994,19 @@ function comeDown(ctx:Context, roomId:string, scene:Scene) {
     if (!c?.body?.vy) ctx.db.toppled.key.delete(row.key);
     else if (c.kind !== 'player' || !canWalk(c, ctx.timestamp.microsSinceUnixEpoch))
       stride(ctx, c, WALK_TICKS, b => b.vy ? {mx:0, mz:0, bits:0} : undefined, scene, true);
+  }
+}
+
+// Whoever has no grip (walk.ts drift) slides on when nothing has it walk, as a player's own
+// ticks have them do: an NPC that has not walked in this turn of the clock.
+function slideOn(ctx:Context, roomId:string, scene:Scene) {
+  if (!catalog.size || !Number(ctx.db.momentum.count())) return;
+  for (const row of [...ctx.db.momentum.iter()].sort((a, b) => a.key < b.key ? -1 : 1)) {
+    if (row.roomId !== roomId || !row.key.startsWith('npc:')) continue;
+    if (checked(ctx, row.key)) continue;
+    if (row.at >= ctx.timestamp.microsSinceUnixEpoch || !waysOf(ctx, row.key).slippery) continue;
+    const c = characterOf(ctx, row.key);
+    if (c?.health) stride(ctx, c, WALK_TICKS, b => b.speed ? {mx:0, mz:0, bits:0} : undefined, scene);
   }
 }
 
@@ -5360,6 +5380,7 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
     for (const intent of think(ctx, c, u, scene)) perform(ctx, characterOf(ctx, c.key)!, intent, scene);
   }
   if (towns) people.turn(ctx, roomId, sceneOf(ctx, roomId, true));
+  slideOn(ctx, roomId, sceneOf(ctx, roomId, true));
   if (towns) drawWorks(ctx, roomId);
 });
 

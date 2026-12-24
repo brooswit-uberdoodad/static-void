@@ -173,7 +173,7 @@ const errors=ts.getPreEmitDiagnostics(program)
 assert.equal(errors.length,0,ts.formatDiagnostics(errors,{getCanonicalFileName:f=>f,getCurrentDirectory:()=>out,getNewLine:()=>'\n'}))
 program.emit()
 const {missing,checkUsables,withUsables,chargesLeft,spent}=require(out+'/check/usables.js')
-const walk=require(out+'/check/walk.js'), {TICK_MICROS,cellOf,SPRINT,JUMP,HOLD,DUCK,STEP,RADIUS}=walk
+const walk=require(out+'/check/walk.js'), {TICK_MICROS,cellOf,SPRINT,JUMP,HOLD,DUCK,STEP,RADIUS,PACE}=walk
 const load=require('./test-module.cjs')
 let {api,client,timer,db,rules,survey,rolls}=load(out)
 const notes=[], S=1_000_000n
@@ -981,6 +981,20 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
     assert.ok(people()<.5,'somebody is in the way'); near(people('ghostly'),12*STEP,'but not for it')
     const wall={x:-19+.5-RADIUS,z:-28}, blocked=is=>{ settle(wall); assert.ok(!scene().columns(-19,-28)&&scene().columns(-18,-28)); if (is) ail(is); return go(10,1000,0,0) }
     assert.ok(blocked()<.001&&blocked('ghostly')<.001,'a wall is a wall')
+
+    // Slippery: a second to get going and one to stop, a player's by their own ticks and an NPC's by the camps' clock.
+    { settle(); ail('slippery'); const off=go(20,0,1000,0); assert.ok(off>walk*.9&&off<walk*1.2,name+' sets off slowly: '+off); assert.ok(db.momentum.key.find(c.key)?.speed>.95*PACE)
+      const from={...c.body()}; if (c===A) go(30,0,0,0); else { assert.ok(db.campClock.roomId.find('alpha')); db.npcBody.key.update({...E.body(),readyAt:clock+2n*S}); wait(S,true); assert.equal(db.attack.key.find(c.key),undefined,'with nothing to strike yet') }
+      const on=Math.hypot(c.body().x-from.x,c.body().z-from.z); assert.ok(on>1.7&&on<2.1,name+' slides on: '+on); assert.equal(db.momentum.key.find(c.key),undefined,'and is still')
+      settle(); go(20,0,1000,0); if (c===A) assert.equal(go(5,0,0,0),0,'nobody else does'); else { const at=c.body().z; wait(S/2n,true); assert.equal(c.body().z,at,'nobody else does') }
+      // An NPC that reels or strikes stays where it is, and has nothing of its slide left for afterwards.
+      if (c===E) { const slides=()=>{ settle(); rest(c); ail('slippery'); go(20,0,1000,0); assert.ok(db.momentum.key.find(c.key)?.speed>.95*PACE) }, stays=(why,busy)=>{ const {x,z}=c.body(); let n=0; while (busy()) { wait(TICK_MICROS,true); n++; assert.deepEqual([c.body().x,c.body().z],[x,z],why+' '+n) }
+          assert.ok(n>5,why+' for a while: '+n); assert.equal(db.momentum.key.find(c.key),undefined,why+': no speed is kept'); wait(S/2n,true); assert.deepEqual([c.body().x,c.body().z],[x,z],why+', and after it') }
+        const reels=()=>{ const r=db.hitState.key.find(c.key); return !!r&&r.until>clock }
+        slides(); db.hitState.insert({key:c.key,roomId:'alpha',target:'npc',who:c.row,by:T.key,state:'flinch',cause:'swing',seq:1,duration:S,fromX:open.x,fromZ:open.z+2,until:clock+S})
+        stays('flinching',reels)
+        // As its own mind has it throw something.
+        const strikes=()=>['windup','release'].includes(db.attack.key.find(c.key)?.phase); T.set({x:open.x+3,z:open.z}); slides(); { const {x,z}=c.body(); wait(TICK_MICROS,true); assert.ok(strikes(),'throws'); assert.deepEqual([c.body().x,c.body().z],[x,z]) } stays('striking',strikes); rest(c) } }
 
     // Wallborne, in a game where nobody wallruns: up along a wall for as long as run is held.
     const up=(...is)=>{ settle(wall); is.forEach(w=>ail(w)); let top=0; step(0,0,JUMP|HOLD); for (let i=0; i<30; i++) { step(0,0,SPRINT); top=Math.max(top,c.body().y) } return [top,c.body().y] }

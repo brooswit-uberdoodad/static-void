@@ -68,7 +68,7 @@ namespace StaticVoid
     /// names the server's conditions have, and what comes of each.
     public struct WalkWays
     {
-        public bool Rooted, Grounded, Asleep, Quick, Swift, Nimble, Springy, Feathered, Wallborne, Ghostly;
+        public bool Rooted, Grounded, Asleep, Quick, Swift, Nimble, Springy, Feathered, Wallborne, Ghostly, Slippery;
 
         /// One more of them; a condition that is none of them changes nothing.
         public void Add(string way)
@@ -85,6 +85,7 @@ namespace StaticVoid
                 case "feathered": Feathered = true; break;
                 case "wallborne": Wallborne = true; break;
                 case "ghostly": Ghostly = true; break;
+                case "slippery": Slippery = true; break;
             }
         }
 
@@ -101,6 +102,7 @@ namespace StaticVoid
             if (Grounded) act &= ~(StaticVoidWalk.Jump | StaticVoidWalk.Hold);
             if (Quick) act |= StaticVoidWalk.Brisk;
             if (Springy) act |= StaticVoidWalk.Springy;
+            if (Slippery) act |= StaticVoidWalk.Slick;
         }
 
         // What being swift adds: to both skills, or to a game's one sprint in walking speeds.
@@ -821,10 +823,13 @@ namespace StaticVoid
         /// And one of somebody a leap carries (walk.ts SOAR), crouched or not as far
         /// as it is told.
         public const int Soar = 16384;
+        /// And one of somebody on their feet with nothing to grip (walk.ts SLICK), as
+        /// far as it is told.
+        public const int Slick = 32768;
         /// How far a step of Move goes across (walk.ts stepOf), sprint as Move is told it.
         public static double StepOf(int act, bool crouch, double sprint)
         {
-            if ((act & Soar) != 0) return sprint;
+            if ((act & Soar) != 0 || ((act & Slick) != 0 && !crouch)) return sprint;
             if (crouch) return (act & Skid) != 0 ? sprint : (act & Brisk) != 0 ? CrouchStep * BriskPace : CrouchStep;
             return (act & Sprint) != 0 && sprint > 0 ? sprint : (act & Brisk) != 0 ? Step * BriskPace : Step;
         }
@@ -833,6 +838,28 @@ namespace StaticVoid
         {
             mx = (int)Math.Floor(Math.Sin(way * Math.PI / 180000) * InputScale + .5);
             mz = (int)Math.Floor(Math.Cos(way * Math.PI / 180000) * InputScale + .5);
+        }
+        // Ground with no grip (walk.ts SLICK_GRIP to drift): a walker keeps the speed and
+        // the way its last tick really had, and what it asks for only draws it toward
+        // that, by SlickGrip cells a second every second.
+        public const double SlickGrip = 4;
+        static readonly double SlickPull = Math.Floor(SlickGrip * TickSeconds / Speed * Pace + .5);
+        /// Whether a tick with these act bits is one on such ground: only on its feet.
+        public static bool OnSlick(double vy, int grip, bool crouch, int act)
+        {
+            return (act & Slick) != 0 && (act & Duck) == 0 && vy == 0 && grip == 0 && !crouch;
+        }
+        /// How fast and where to it goes, for a walker that went at speed on course and
+        /// asks for (mx, mz) at so many cells a tick.
+        public static void Drift(int speed, int course, int mx, int mz, double far, out int pace, out int way)
+        {
+            int hx, hz;
+            Headed(course, out hx, out hz);
+            double had = speed / (double)InputScale, k = far / Step * Pace / Math.Max(Math.Sqrt((double)mx * mx + (double)mz * mz), InputScale);
+            double vx = hx * had, vz = hz * had, dx = mx * k - vx, dz = mz * k - vz, off = Math.Sqrt(dx * dx + dz * dz), part = off > SlickPull ? SlickPull / off : 1;
+            double x = vx + dx * part, z = vz + dz * part;
+            pace = (int)Math.Floor(Math.Sqrt(x * x + z * z) + .5);
+            way = pace > 0 ? Heading(x, z) : 0;
         }
         /// Whether a walker slides along the ground in its next tick: pace is what
         /// it slides at already when it is crouched, else how fast its last tick
