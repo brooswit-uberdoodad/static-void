@@ -66,7 +66,7 @@ import {ranged, type Post, type Want} from './outposts';
 import {some, type Seeking} from './seeking';
 import {ranked} from './repute';
 import {along, atWar, blockOf, built, landOf, saddled, studied, wallWatch, weighty, type BuiltRide, type CalledUnit, type Raised, type Study, type TownUnit} from './towns';
-import {BODY, INPUT_SCALE, RADIUS, SPRINT, STEP, TICK_MICROS, cellOf, clinging, footing as surface, hanging, headroom, letGo, fitsAt, reseat, straight, topOf, type Span, type Walker} from './walk';
+import {BODY, INPUT_SCALE, RADIUS, SPRINT, STEP, TICK_MICROS, cellOf, clinging, footing as surface, hanging, headroom, heightOf, letGo, fitsAt, reseat, straight, topOf, type Span, type Walker} from './walk';
 import {MOUNT_REACH} from './ridables';
 import type {Context, Actor, Gone, Scene, Sight} from './index';
 
@@ -2224,7 +2224,7 @@ export function townsfolk(h: Hooks) {
     const {x, z, y, vy, grip} = c.body, idle = f.leg >= pathOf(ctx, f).length, hung = hanging(grip) && idle, loose = !vy && !grip && (standAt(t.ground, cellOf(x), cellOf(z), y) ?? -Infinity) < y - 0.05;
     if (loose || hung || (vy && idle)) {
       let first = loose;
-      h.stride(ctx, c, ticks, b => b.vy || b.grip || first ? (first = false, {mx: 0, mz: 0, bits: letGo(b)}) : undefined, scene);
+      h.stride(ctx, c, ticks, (b, others, tick) => b.vy || b.grip || first ? (first = false, {...down(t, b, others, tick), bits: letGo(b)}) : undefined, scene);
       c = h.characterOf(ctx, c.key) as typeof c;
       if (c.body.vy || !fit()) { save({legAt: now}); return; }
     }
@@ -2316,7 +2316,7 @@ export function townsfolk(h: Hooks) {
       f = {...release(ctx, f, asWas(f)), nextAt: f.nextAt};
     }
     // Land first: nobody stops in the middle of a jump.
-    if (c.body.vy || c.body.grip) h.stride(ctx, h.characterOf(ctx, c.key)!, me.ticks, b => b.vy || b.grip ? {mx: 0, mz: 0, bits: 0} : undefined, scene);
+    if (c.body.vy || c.body.grip) h.stride(ctx, h.characterOf(ctx, c.key)!, me.ticks, (b, others, tick) => b.vy || b.grip ? {...down(t, b, others, tick), bits: 0} : undefined, scene);
     if (!fit()) return;
     if (unit.role === 'worker') toil(me); else if (unit.role === 'folk') seek(me); else if (unit.role === 'healer') attend(me); else if (escorts(unit.role)) { if (escort(me, ward) && !walked) walkOn(me); } else patrol(me);
   }
@@ -2409,14 +2409,13 @@ export function townsfolk(h: Hooks) {
   const stoodOn = (t: Turn, x: number, z: number, y: number, but: string, or = '') =>
     !!standersIn(t).get(cellNo(x, z))?.some(o => o.key !== but && o.key !== or && Math.abs(o.y - y) < BODY);
 
-  /** The height of the middle of the cell somebody is on, as a way goes there. Near the top of a stair
-   * they are more than a step above that: it is still the stair they stand on. */
+  /** The height of the middle of the cell somebody is on, as a way goes there. Near the top of a stair they are
+   * more than a step above that, and so is whoever the edge of the floor before it still holds up over it. */
   function under(t: Turn, b: Body): number | undefined {
     const x = cellOf(b.x), z = cellOf(b.z), col = t.ground.columns(x, z), y = standAt(t.ground, x, z, b.y);
-    if (y !== undefined || !col) return y;
+    if (y !== undefined || !col || t.ground.solid(x, z)) return y;
     const {at} = surface(col, b.y, b.x, b.z);
-    // Not the floor below one whose edge is all that holds them.
-    return at < 0 || Math.abs(topOf(col.spans[at], b.x, b.z) - b.y) > 0.1 ? undefined : standAt(t.ground, x, z, topOf(col.spans[at], x, z));
+    return at < 0 || !col.spans[at].ramp ? undefined : standAt(t.ground, x, z, topOf(col.spans[at], x, z));
   }
 
   /** Where a way for somebody starts: their own cell, or the nearest free one beside it
@@ -2432,6 +2431,28 @@ export function townsfolk(h: Hooks) {
       if (y !== undefined && Math.abs(y - from.y) <= 0.6 && !stoodOn(t, i, j, y, key) && (!best || far({x: i, z: j}, b) < far(best, b))) best = {x: i, z: j, y};
     }
     return best && far(best, b) <= 1.1 ? {...best, aside: true} : from;
+  }
+
+  /** The input of somebody in the air with nowhere to go: down. Held up on a head there they slip off by
+   * themselves (bodies.ts among), but only straight away from its middle. With a wall or somebody else in the way
+   * of that they take the nearest side of it with room for them, over a floor no more than a storey down. */
+  function down(t: Turn, b: Body, others: readonly Other[], tick: (mx: number, mz: number, bits?: number) => Walker) {
+    const none = {mx: 0, mz: 0}, off = (n: {x: number, z: number}, o: {x: number, z: number}) => Math.hypot(n.x - o.x, n.z - o.z);
+    const head = others.filter(o => o.y < b.y && off(b, o) < CLEAR).sort((o, p) => off(b, o) - off(b, p))[0];
+    if (!b.vy || clinging(b.grip) || !head) return none;
+    const still = tick(0, 0), {columns} = t.scene;
+    if (!still.vy || still.x !== b.x || still.z !== b.z || still.y !== b.y) return none;
+    const sides = Array.from({length: 16}, (_, i) => ({x: head.x + Math.cos(i * Math.PI / 8) * (CLEAR + 1 / 32), z: head.z + Math.sin(i * Math.PI / 8) * (CLEAR + 1 / 32)}))
+      .filter(at => {
+        const col = columns(cellOf(at.x), cellOf(at.z)), under = col && Math.max(...[col.base, ...col.spans.map(s => topOf(s, at.x, at.z))].filter(top => top <= b.y));
+        return (under === undefined || under > b.y - 3) && fitsAt(columns, at.x, at.z, b.y, heightOf(b)) &&
+          others.every(o => o === head || off(at, o) >= CLEAR || o.y >= b.y + BODY || o.y + o.height <= (under ?? b.y - 2));
+      }).sort((p, q) => off(p, b) - off(q, b));
+    for (const to of sides) {
+      const r = off(to, b), mx = Math.round((to.x - b.x) / r * INPUT_SCALE), mz = Math.round((to.z - b.z) / r * INPUT_SCALE), n = tick(mx, mz);
+      if (off(n, to) < r - 1 / 32 || off(n, head) >= CLEAR) return {mx, mz};
+    }
+    return none;
   }
 
   /** Somebody is right in the way, with no room to go round. */
