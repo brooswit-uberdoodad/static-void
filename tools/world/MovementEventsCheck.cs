@@ -567,6 +567,11 @@ static class MovementEventsCheck
         Expect(events.Sliding("player:other", out at) && at.ride == Move.GroundSlide, "it goes on until it rests");
         for (int i = 5; i < skid.Count; i++) { now += Tick; Players(Row("other", skid[i])); }
         Expect(!events.Sliding("player:other", out at) && skid[skid.Count - 1].crouch, "and is over then, still crouched");
+        // Carried by a leap, whose rows say the same in the air, nobody slides.
+        Start();
+        Players(Row("o", new Move())); Players(Row("o", new Move { x = .4, y = .3, vy = 4, ride = Move.GroundSlide })); Players(Row("o", new Move { x = .8, y = .5, vy = 3, ride = Move.GroundSlide }));
+        Hears("jump", "a leap an item gave is a takeoff");
+        Expect(!events.Sliding("player:o", out at), "and no slide");
 
         // This player's own ticks, corrected by the server.
         var jump = Path(new Move(), Hold(Tick, 0, 0, W.Jump), Hold(.9, 0, 0, 0));

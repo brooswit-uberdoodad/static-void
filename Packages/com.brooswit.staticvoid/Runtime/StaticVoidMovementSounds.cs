@@ -166,7 +166,7 @@ namespace StaticVoid
                 StaticVoidMovementState at;
                 Vector3 feet;
                 if (!events.Sliding(slides[i], out at)) slides.RemoveAt(i);
-                else if (!Conditions.Hushed(session.Conditions, slides[i]) && (at.ride == StaticVoidMovementState.GroundSlide ? floor : wall) is MovementSoundTable.Sound sound && Feet(slides[i], at.x, at.z, at.y, out feet))
+                else if (!Conditions.Hushed(session.Conditions, slides[i]) && (at.Skids ? floor : wall) is MovementSoundTable.Sound sound && Feet(slides[i], at.x, at.z, at.y, out feet))
                     Loop(slides[i], sound, feet, sound.volume);
             }
             Air(feathers, false);

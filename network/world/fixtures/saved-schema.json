@@ -1246,6 +1246,14 @@
    "given string()"
   ]
  },
+ "heading": {
+  "options": "{name:\"heading\",public:false}",
+  "columns": [
+   "id string().primaryKey()",
+   "ax i32()",
+   "az i32()"
+  ]
+ },
  "blow": {
   "options": "{name:\"blow\",public:false}",
   "columns": [

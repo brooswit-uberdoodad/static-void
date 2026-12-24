@@ -4,7 +4,9 @@
 // index.ts stride makes it. Nobody rooted or asleep leaves where they are,
 // nobody grounded gets off the ground or takes hold of anything, a quick one
 // goes further than another could, a springy one twice as high, nobody gets
-// out of the yard or into a cube, and each does what it is for. What players
+// out of the yard or into a cube, and each does what it is for. And a leap that an
+// item gave (walk.ts soars): it goes the way it was thrown at that speed, whatever is
+// asked for, until it lands, catches a ledge or has run into something. What players
 // and NPCs do under them in a room is in usables.test.cjs.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/ways.test.cjs [CASES_OUT]
 // CASES_OUT, if given, receives the ticks as they were asked, and where the C#
@@ -22,7 +24,7 @@ for (const name of ['walk','bodies'])
   fs.writeFileSync(path.join(out,name+'.js'),ts.transpileModule(fs.readFileSync(path.join(__dirname,name+'.ts'),'utf8'),
     {compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText)
 const walk=require(path.join(out,'walk.js')), bodies=require(path.join(out,'bodies.js'))
-const {move,cellOf,quantize,heightOf,clinging,farthest,WAYS,SPRINT,JUMP,DUCK,HOLD,STEP,JUMP_SPEED,SPRINGY_SPEED,BRISK_PACE,PACE,ENDLESS}=walk
+const {move,cellOf,quantize,heightOf,clinging,farthest,WAYS,SPRINT,JUMP,DUCK,HOLD,STEP,SPEED,JUMP_SPEED,SPRINGY_SPEED,BRISK_PACE,PACE,ENDLESS,SKIDS,riding,soars}=walk
 const {CLEAR,other,among}=bodies
 
 const boxed=(x,z)=>x>=-10&&x<=21&&z>=-10&&z<=10
@@ -127,6 +129,43 @@ const PLAYER={sprint:1,acceleration:0,juke:0}
   }
   for (const [what,n] of Object.entries(seen)) assert.ok(n>(what==='through'?0:10),'the runs covered '+what+': '+n)
   notes.push('random runs in a yard ('+JSON.stringify(seen).replace(/["{}]/g,'').replace(/,/g,', ')+')')
+}
+// A leap up and out, so many cells a second, that way (places.ts leap).
+const leap=(up,out,way,more={})=>({vy:up+1/4096,...out?{pace:Math.round(out/SPEED*PACE),way,ride:riding(SKIDS,0,0)}:{},...more})
+{
+  const flown=path=>{ const i=path.findIndex(w=>!w.vy); return i<0?path:path.slice(0,i+1) }
+  // That far each tick whatever is pressed, and up as far as anything thrown up.
+  const own=flown(go([],leap(5,9,90000,{x:-9}),repeat(60,[0,0,0]),{columns:open})), end=own.at(-1)
+  assert.ok(end.x+9>9*(own.length-1)/20&&end.x+9<9*own.length/20+.05&&near(end.z,0)&&end.y===0&&!end.pace&&!end.ride,'lands and is over: '+JSON.stringify(end))
+  assert.ok(own.slice(0,-1).every(w=>near(w.far,9/20)&&soars(w)),'at that speed')
+  for (const [mx,mz,act] of [[-1000,0,SPRINT],[0,1000,JUMP|HOLD],[1000,0,SPRINT|HOLD]]) for (const skills of [undefined,PLAYER]) for (const names of [[],['quick','swift','wallborne']])
+    assert.deepEqual(flown(go(names,leap(5,9,90000,{x:-9}),repeat(60,[mx,mz,act]),{columns:open,skills})).map(w=>[w.x,w.z,w.y]),own.map(w=>[w.x,w.z,w.y]),'nor steered, nor sped up')
+  assert.equal(flown(go([],leap(5,0,0),repeat(60,[0,0,0]),{columns:open})).at(-1).x,0); assert.ok(Math.abs(flown(go([],leap(5,0,0),repeat(60,[1000,0,0]),{columns:open})).at(-1).x)>1,'straight up it steers as in a jump')
+  // Down with Duck held it is crouched and slides no further; crouched it goes as fast.
+  { const low=flown(go([],leap(5,9,90000,{x:-9,crouch:true}),repeat(60,[0,0,DUCK]),{columns:open})), n=low.at(-1); assert.ok(n.crouch&&near(low[3].far,9/20)&&!n.pace) }
+  // Held where it is, it only comes down.
+  for (const way of ['rooted','asleep']) assert.ok(go([way],leap(5,9,90000),repeat(40,[0,0,HOLD]),{columns:open}).every(w=>w.far===0))
+  // Against a wall the speed is gone; at a ledge in reach with the key held it hangs, and that ends it; somebody in the way stops it.
+  { const w=go([],leap(4,9,90000,{x:7.6,z:-4}),repeat(40,[0,0,0])).at(-1); assert.ok(w.x<11&&w.x>10.4&&w.y===0&&!w.pace,'the wall: '+JSON.stringify(w)) }
+  { const all=go([],leap(9,5,90000,{x:8,z:-4}),repeat(30,[1000,0,HOLD])), w=all.find(w=>clinging(w.grip)); assert.ok(w&&!w.pace&&!soars(w),'catches it: '+JSON.stringify(all.at(-1))) }
+  { const w=flown(go([],leap(3,9,90000,{x:-3,z:-5}),repeat(40,[0,0,0]),{others:crowd})).at(-1); assert.ok(w.x<1+.01&&Math.hypot(w.x-1,w.z+5)>=CLEAR-1/1024,'somebody: '+JSON.stringify(w)) }
+  // Thrown anywhere in the yard, by any amount a game may have.
+  let state=91, caught=0, stopped=0
+  const next=()=>(state=(Math.imul(state,1664525)+1013904223)>>>0)/4294967296
+  for (let i=0; i<240; i++) {
+    const up=1+Math.floor(next()*12), out=1+Math.floor(next()*13), way=Math.floor(next()*360000), a=next()*7, act=[0,HOLD,SPRINT|HOLD,DUCK][i%4]
+    const names=i%5?[]:['springy','wallborne','feathered'], others=i%2?crowd:undefined
+    for (const w of go(names,leap(up,out,way,{x:-2,z:-3}),repeat(50,[Math.round(Math.cos(a)*1000),Math.round(Math.sin(a)*1000),act]),{others,feather:10,step:STEP*1.5,keep:i<80})) {
+      assert.ok(w.x>-8.5&&w.x<19.5&&w.z>-8.5&&w.z<8.5&&w.y>=0,'out of the yard: '+JSON.stringify(w))
+      const h=heightOf(w), carried=soars(w.was)
+      for (const s of yard(cellOf(w.x),cellOf(w.z)).spans) if (!s.ramp) assert.ok(quantize(s.hi)<=w.y||s.lo>=w.y+h-1e-9,'inside a cube: '+JSON.stringify(w))
+      if (others) assert.ok(!crowd.some(o=>o.y<w.y+h&&w.y<o.y+o.height&&Math.hypot(o.x-w.x,o.z-w.z)<CLEAR-1/1024),'into somebody: '+JSON.stringify(w))
+      if (!carried) continue
+      assert.ok(clinging(w.grip)||w.far<=carried.pace/PACE*STEP+1/256,'faster than thrown: '+JSON.stringify(w)); assert.ok((w.pace??0)<=carried.pace)
+      if (clinging(w.grip)) caught++; else if (w.vy&&(w.pace??0)<carried.pace*.9) stopped++
+    }
+  }
+  assert.ok(caught>5&&stopped>5,[caught,stopped]+''); notes.push('leaps ('+caught+' caught a ledge, '+stopped+' were stopped by something)')
 }
 if (casesOut) fs.writeFileSync(casesOut,cases.join('\n')+'\n')
 console.log('PASS ways of moving: '+notes.join('; '))
