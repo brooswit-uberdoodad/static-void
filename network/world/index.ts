@@ -4642,7 +4642,7 @@ const drawn = likenesses({characterOf, charactersIn, sceneOf:(ctx, roomId) => sc
     ctx.db.npcBody.insert({key, roomId, x:at.x, z:at.z, y:at.y, vy:0, crouch:false, grip:0, readyAt:0n, downUntil:0n, equipment, side:''});
     if (faction) ctx.db.allegiance.insert({key:npcKey(key), roomId, faction});
   },
-  drops:dropNpc, feudIn, sightIn, wake:wakeEffects,
+  drops:dropNpc, feudIn, sightIn, wake:wakeEffects, sees(ctx, c, o) { const {world} = sceneOf(ctx, c.roomId, true); return canSee(world, c, targetOf(world, o)); },
   holds:(ctx, c) => c.kind === 'npc' ? ctx.db.npcBody.key.find(whoOf(c.key))?.equipment ?? '' : c.name,
   stride:(ctx, c, input, scene) => stride(ctx, c, WALK_TICKS, (b, _, tick) => input(b, tick), scene), part:(ctx, c, scene) => part(ctx, c, WALK_TICKS, scene),
   helpless:(ctx, c) => falling(ctx, c.key) || stunned(ctx, c.key), show:flourish,
