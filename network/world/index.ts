@@ -5012,8 +5012,13 @@ function snaresFor(ctx:Context, c:Actor, on = 0):Snare[] {
   }) ? [] : near;
 }
 // The cells of those: a way from middle to middle, corners cut or not, stays clear of them.
-function shunned(ctx:Context, c:Actor) {
-  const near = snaresFor(ctx, c);
+// One it has turned aside from it still knows of a little further off, or it would step
+// out of sight of it, head straight for it again and pace to and fro there.
+function shunned(ctx:Context, c:Actor, u:Mind) {
+  const here = spot(c), near = snaresFor(ctx, c, TRAP_SEEN).filter(s=>{
+    const x = s.x-here.x, z = s.z-here.z;
+    return Math.hypot(x, z) - s.reach <= TRAP_SEEN || x*u.fx + z*u.fz <= 0;
+  });
   return near.length ? (x:number, z:number) => near.some(s=>Math.hypot(s.x-x, s.z-z) < s.reach + BESIDE) : undefined;
 }
 
@@ -5115,7 +5120,7 @@ function think(ctx:Context, c:Actor, u:Mind, scene:Scene):Intent[] {
     // The best it can get to, however many better ones it can't: one search of
     // the ground around it, bounded by scavenge, does for all of them. Nothing
     // is remembered, so when a way opens its next look finds it.
-    const shun = shunned(ctx, c), far = 2*Math.ceil(unit.scavenge!);
+    const shun = shunned(ctx, c, u), far = 2*Math.ceil(unit.scavenge!);
     const reaching = !prizes.length ? [] : [...shun ? [reachOf(c, (x, z)=>free(x, z) && !shun(x, z), far)] : [], reachOf(c, free, far)];
     for (const p of prizes) {
       if (reaches(scene, c, p.it)) return grab(p);

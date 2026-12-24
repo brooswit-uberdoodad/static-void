@@ -1053,8 +1053,9 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   One that `keeps` stays when it is stepped on and gives whoever comes only conditions, anew once less than half of one is left.
 * **Who sees a trap.** Its own side always does; a foe, player or NPC, from 2 cells off where it goes off (`TRAP_SEEN`,
   `offTrap` in `uses.ts`). An NPC, of a camp or a town, then walks round it where that is only a few steps longer
-  (`stepRound` in `camps.ts`, `roundTraps` in `townsfolk.ts`). With no such way it walks on over it, so a trap never shuts
-  anybody in. With a foe it can see within 6 cells it minds the foe and no trap, so it may still be led over one.
+  (`stepRound` in `camps.ts`, `roundTraps` in `townsfolk.ts`). One that a camp's
+  NPC has turned aside from it knows of for as far again (`shunned` in `index.ts`), or it would pace to and fro at the
+  edge of its sight. With no such way it walks on over it, so a trap never shuts anybody in. With a foe it can see within 6 cells it minds the foe and no trap, so it may still be led over one.
 * **What lies there.** A `zone` does its `then` to everybody in it every so often, a `halo` takes harm meant for
   friends, a `reveal` shows its user's side who is near. They are the rows a caster's shots leave (`left`, `ward`,
   `omen`), so they are drawn, ended and cleared like those, and a second of one look from the same hands ends the

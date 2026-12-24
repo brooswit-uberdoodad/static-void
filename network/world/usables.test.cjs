@@ -449,14 +449,16 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
 // 9. An NPC's AI, and what it leaves.
 {
   // A trap of the other side right on its way.
-  const past=(at,foe,who='tide')=>{
+  const past=(at,foe,who='tide',by={x:9,z:9})=>{
     later(100n*S); clear(); for (const t of [...db.trap.iter()]) db.trap.id.delete(t.id); for (const c of [...db.condition.iter()]) db.condition.id.delete(c.id)
-    E.set(at); T.set(foe); B.set({x:-9,z:9}); A.set({x:9,z:9}); later(9n*S); E.set(at); T.set(foe)
+    E.set(at); T.set(foe); B.set({x:-9,z:9}); A.set(by); later(9n*S); E.set(at); T.set(foe)
     const lies=db.trap.insert({id:0n,roomId:'alpha',def:'tangle_net',key:T.key,faction:who,sparing:false,x:at.x+3,y:0,z:at.z,armsAt:clock,until:clock+100n*S}); let near=9, i=0
     for (; i<200&&E.body().x<lies.x+1&&!conditions(E).includes('slowed'); i++) { tick(true); T.set(foe); near=Math.min(near,Math.hypot(E.body().x-lies.x,E.body().z-lies.z)) }
     return {there:E.body().x>=lies.x+1,near,slowed:conditions(E).includes('slowed')}
   }
   const round=past({x:-5,z:0},{x:8,z:0}); assert.ok(round.there,'it gets there'); assert.ok(round.near>1&&!round.slowed,'round it: '+round.near)
+  // The step aside takes it out of sight of the trap: it goes on round it, and doesn't walk back to look again.
+  for (const by of [{x:8,z:1},{x:8,z:-1},{x:9,z:0}]) for (const z of [-1,0,1]) { const r=past({x:-5,z},{x:8,z:0},'tide',by); assert.ok(r.there&&!r.slowed,'on it goes: '+JSON.stringify([by,z,r])) }
   const led=past({x:-5,z:0},{x:0,z:0}); assert.ok(led.slowed,'its eyes are on a foe that near')
   const own=past({x:-5,z:0},{x:8,z:0},'ember'); assert.ok(own.near<0.5&&!own.slowed,'one of its own side is nothing to it')
   later(100n*S); B.set({x:-9,z:9}); T.set({x:9,z:-9}); E.set({x:-8,z:2},6); const mine=itemAt(E.key,'quick:0').id, had=E.charges(mine)
