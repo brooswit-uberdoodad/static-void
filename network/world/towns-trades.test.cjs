@@ -77,7 +77,7 @@ const plans = new Map(), blocksOf = work => { if (!plans.has(work)) plans.set(wo
 const read = () => ({
   towns: Object.fromEntries(names.map(n => [n, {...row(n)}])), folk: new Map([...db.folk.iter()].map(f => [f.key, f])), blocks: new Map([...db.townBlocks.iter()].map(s => [s.key, s])),
   jobs: new Map([...db.training.iter()].map(t => [t.key + '@' + t.until, t])), bodies: new Map([...db.npcBody.iter()].map(b => [b.key, b])),
-  felled: [...db.felling.iter()].reduce((n, f) => n + def.wood.each - f.left, 0)})
+  put: [...db.workStock.iter()], felled: [...db.felling.iter()].reduce((n, f) => n + def.wood.each - f.left, 0)})
 const brought = {ember: {hall: 0, mill: 0, gold: 0}, tide: {hall: 0, mill: 0, gold: 0}}, forged = [], fetched = []
 let was, arms = new Map(), wild = false
 function watch() {
@@ -86,6 +86,8 @@ function watch() {
     let logs = now.felled - was.felled
     for (const n of names) {
       const t = now.towns[n], b = was.towns[n], has = (r, what) => r.towns[n][what] + r.towns[n]['war' + what[0].toUpperCase() + what.slice(1)] +
+        // What lies in its other buildings is as much its own.
+        r.put.reduce((s, g) => s + (g.town === key(n) && g.resource === what ? g.amount + g.war : 0), 0) +
         [...r.folk.values()].reduce((s, f) => s + (f.town === key(n) ? f[what] : 0), 0)
       const due = {gold: b.ore - t.ore, wood: 0}
       for (const [k, s] of now.blocks) if (s.work.startsWith(key(n) + '/') && s.state !== was.blocks.get(k)?.state) for (let i = 0; i < s.state.length; i++)

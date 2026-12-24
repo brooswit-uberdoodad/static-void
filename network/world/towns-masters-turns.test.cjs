@@ -88,9 +88,11 @@ for (const [rule, stage] of [['on', on], ['off', off]]) {
   // ---- next ----
   w.until('nobody at anything', 600, () => !o.crafts().length, () => { o.look(); if (rule === 'on') o.clear('dart') })
   o.clear('scythe', 'dart'); o.begun.length = 0; w.kill(master)
-  w.until('a new master', 30 * 60, () => o.unit('worker-master').length === 1, o.look)
+  // Whoever is sent for it may come from farther off than whoever is sent for the shop's next, so it goes by who is sent first.
+  const sent = []
+  w.until('a new master', 30 * 60, () => o.unit('worker-master').length === 1, () => { o.look(); for (const c of o.crafts()) if (c.who && !sent.includes(c.recipe)) sent.push(c.recipe) })
   assert.notEqual(o.unit('worker-master')[0].key, master.key)
-  const i = names(o).indexOf('scythe'); assert.ok(i >= 0 && !names(o).slice(0, i).includes('dart'), 'what the next one wears comes first: ' + names(o))
+  assert.ok(names(o).includes('scythe') && sent[0] === 'scythe', 'what the next one wears comes first: ' + [sent, names(o)])
   assert.equal(o.unit('keeper')[0].key, keeper.key)
   saved.push([w, o.unit('worker-master')[0].key, keeper.key])
 }

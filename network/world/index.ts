@@ -786,9 +786,10 @@ const home = table({name:'home', public:false}, {
 const homeOwner = table({name:'home_owner', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), town:t.string(), owner:t.string()
 });
-// What a town has of one resource in one building, by the building's key and the resource, and how much of it is put by for those in
-// arms: the same two that town and town_stock have for the town as a whole. Nothing has written any yet, and nothing reads them:
-// until then those two are all a town has.
+// What a town has of one resource in one building other than its hall, by the building's key and the resource, and how much of it
+// is put by for those in arms. What is in its hall is what the town's own row and town_stock say, so a world from before buildings
+// had any of their own has it all there. A town has all of these together, and that is counted (stores.ts), never kept: there is
+// no other number. No row: there is none of it there.
 const workStock = table({name:'work_stock', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), town:t.string(), work:t.string(), resource:t.string(), amount:t.u32(), war:t.u32()
 });
@@ -3262,7 +3263,7 @@ function trade(ctx:Context, c:Actor, ask:Extract<Intent, {act:'trade'}>, scene:S
   const it = 'id' in done ? ctx.db.item.id.find(done.id) : undefined;
   // What came with somebody and was never made is nobody's to keep (holdings.ts shelve).
   if (it && ctx.db.issued.id.find(it.id)) return;
-  if (!people.deal(ctx, at.town, buys ? {takes:gold, gives:goods} : {takes:goods, gives:gold})) return;
+  if (!people.deal(ctx, at.town, {...buys ? {takes:gold, gives:goods} : {takes:goods, gives:gold}, at:at.work})) return;
   // The town has done its half by now. Should the other fail this throws, for the database to take back the whole call (not tried yet in a running one).
   if (it && !buys && !shelve(ctx, it.id, fenceOf(at.town))) throw new Error('Half a trade');
   repack(ctx, c, done.change);

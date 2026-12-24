@@ -15,7 +15,7 @@ const errors = ts.getPreEmitDiagnostics(program)
 assert.equal(errors.length, 0, ts.formatDiagnostics(errors, {getCanonicalFileName: f => f, getCurrentDirectory: () => out, getNewLine: () => '\n'}))
 program.emit()
 const DIRS = [[0,0],[1,0],[-1,0],[0,1],[0,-1]] // walk.ts's own
-const {findPath, steer} = require(out + '/nav.js'), leaps = require(out + '/leaps.js')
+const {findPath, nearby, steer} = require(out + '/nav.js'), leaps = require(out + '/leaps.js')
 const {move, run, wallrunTicks, featherTicks, clinging, climbing, hanging, rideOf, WALLRUN_DAMPER, WALLJUMP, INPUT_SCALE} = require(out + '/walk.js')
 
 // A place by its rows, north (+z) up: a digit is how high the cubes stand in that
@@ -64,7 +64,7 @@ const arrives = (g, one, from, to, route, what) => {
   assert.ok(!r.lost && !r.stuck && Math.hypot(r.w.x - to.x, r.w.z - to.z) < 0.15 && r.w.y === to.y, what + ': ' + JSON.stringify({...r, track: undefined, route}))
   return r
 }
-module.exports = {leaps, move, run, findPath, steer, place, on, who, search, go, moves, every, wallrunTicks}
+module.exports = {leaps, move, run, findPath, nearby, steer, place, on, who, search, go, moves, every, wallrunTicks}
 if (require.main === module) {
 
 const zero = who(0), one = who(1), two = who(2), four = who(4), rows = (n, r) => (r + '\n').repeat(n)

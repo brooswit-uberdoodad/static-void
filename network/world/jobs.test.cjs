@@ -14,7 +14,7 @@ const program = ts.createProgram(['ledger', 'jobs'].map(f => path.join(__dirname
 assert.deepEqual(ts.getPreEmitDiagnostics(program).map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n')), [])
 program.emit()
 const {RESOURCES, stock, plus, less, covers, pay, most, least, parts, total, sum, draw, noPrice} = require(out + '/ledger.js')
-const {ROLES, inArms, isRole, noJob, offeredAt, openings, placesAt, posting, nearest, raises} = require(out + '/jobs.js')
+const {ROLES, inArms, isRole, noJob, offeredAt, openings, placesAt, posting, nearest, raises, unpaid, waitingFor} = require(out + '/jobs.js')
 
 // ---- What it owns ----
 assert.deepEqual(RESOURCES, ['gold', 'wood', 'stone', 'ore', 'metal', 'gems', 'food', 'fiber', 'cloth'])
@@ -111,6 +111,28 @@ assert.deepEqual(names({has: all, count: {worker: 6}}, 'hall'), [], 'as many as 
   assert.equal(go({}, {hands: 1}), undefined, 'not before the town has its hands')
   assert.equal(go({}, {town: {}}), 'club', 'who can be paid'); assert.equal(go({worker: 2}, {war: {}}), undefined)
   assert.equal(go({worker: 2}, {met: () => false}), undefined, 'nor without what the job needs')
+}
+
+// Which of those it still has nobody for, up to the last who deals there: they come after the ones listed before them. None where nobody does.
+{
+  const jobs = ['worker', 'militia', 'fence', 'custodian', 'guard', 'soldier'].map(role => ({creature: role, role, at: 'hall', cost: {gold: 5}, seconds: 4}))
+  const short = (places, there = {}, takes = () => true) => waitingFor(jobs, places, c => there[c] ?? 0, takes)
+  assert.deepEqual([short({fence: 1, custodian: 1}), short({fence: 1, custodian: 1}, {fence: 1}), short({fence: 1, custodian: 1}, {fence: 1, custodian: 1})], [2, 1, 0])
+  assert.deepEqual([short({worker: 2, militia: 1, fence: 1, custodian: 1, guard: 3}), short({worker: 2, militia: 1, fence: 1, custodian: 1}, {worker: 2, custodian: 1})], [5, 2], 'and whoever comes before them')
+  assert.deepEqual([short({worker: 2, militia: 1}), short({worker: 2, fence: 1}, {fence: 1})], [0, 0], 'nobody there deals, or they have come already')
+  assert.deepEqual([short({fence: 1}, {fence: 3}), short({smith: 2, fence: 1}), short({worker: 2, fence: 1, custodian: 1}, {}, j => j.role !== 'worker')], [0, 1, 2], 'nor for a job the town has not, or nobody without one can take')
+}
+
+// Who is put off for now: nobody is taken on for that, nothing is put by for it, and those who hold a place don't wait their turn behind it; the rest do as ever.
+{
+  const job = (role, more = {}) => ({creature: role, role, at: 'hall', cost: {gold: 5}, seconds: 4, ...more}), all = [job('worker'), job('soldier'), job('healer', {needs: []}), job('militia', {places: 4}), job('guard', {places: 2})]
+  const hiring = (counts, later, war = {gold: 50}) => ({jobs: all, stands: () => 1, met: () => true, hands: 2, workers: 4, count: c => counts[c] ?? 0, purse: {town: {gold: 50}, war}, later})
+  const go = (...a) => openings(hiring(...a), 'hall').map(j => j.creature), off = c => c === 'soldier'
+  assert.ok(go({worker: 4, healer: 1, militia: 1, guard: 1}).includes('soldier')); assert.ok(!go({worker: 4, healer: 1, militia: 1, guard: 1}, off).includes('soldier'))
+  assert.deepEqual(go({worker: 4, healer: 3, militia: 1, guard: 1}).filter(c => c !== 'soldier'), [], 'behind a soldier the others wait')
+  assert.deepEqual(go({worker: 4, healer: 3, militia: 1, guard: 1}, off), ['militia', 'guard'], 'but not behind one who is put off')
+  assert.deepEqual(go({worker: 1, healer: 3, militia: 1, guard: 1}, off)[0], 'worker', 'its hands come first'); assert.deepEqual(go({worker: 4, healer: 1, militia: 1, guard: 1}, () => false), go({worker: 4, healer: 1, militia: 1, guard: 1}))
+  assert.deepEqual([unpaid(hiring({worker: 4}, undefined, {})).map(j => j.creature).includes('soldier'), unpaid(hiring({worker: 4}, off, {})).map(j => j.creature).includes('soldier')], [true, false])
 }
 
 // Another building that offers some of a job as well, as many from each of those; and nobody while what they would ride is still to be made.

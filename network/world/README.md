@@ -2283,7 +2283,11 @@ position and its own route is meaningfully shorter in travel time (including
 height). The former owner's claim and path are released in the same turn;
 its load, posting and any paid work stay its own. Ties, active strokes,
 provisional gate routes and paid crafting are not transferred. A handoff
-doesn't add to the work's crew limit.
+doesn't add to the work's crew limit. On a building that is still going up a
+worker first takes a block of it that nobody has spoken for, and one of
+somebody else's only when it can get to none of those: that way everybody lays
+blocks, and nobody begins their way again for nothing. In a repair the highest
+layer comes first, claimed or not.
 `towns-jobs.test.cjs` and `towns-handoff.test.cjs` check it.
 
 **Blocks break.** A melee blow that reaches a block of a town takes one from
@@ -2809,8 +2813,9 @@ has none of what its game deals in from now on.
 
 For whoever deals with a town, in the same reducer as their own side of it:
 
-- `people.deal(ctx, town, {takes, gives})` (`townsfolk.ts`) gives the town what it takes
+- `people.deal(ctx, town, {takes, gives, at})` (`townsfolk.ts`) gives the town what it takes
   and hands over what it gives, both or neither, and never what the town keeps for itself.
+  `at` is the building it is done in (`counter` says which), the hall without one.
   It is `false`, with nothing changed, for a resource there isn't, for anything but whole
   numbers of 0 to 100000 a side, for the same one both ways, for more than a town's stores
   can count, and for nothing at all.
@@ -3007,7 +3012,7 @@ and somebody in arms.
   while, and what lies by an anvil is left for whoever it was made for. They fetch nothing more
   while the fences have forty. With nothing to fetch they go about, and look round where they stop and
   before they go on. A stack of wood, or of anything
-  else the town has a use for (`stacks.ts`), counts as one piece: it goes into the town's stores like any
+  else the town has a use for (`stacks.ts`), counts as one piece: it goes into the stores of the building they are based in, like any
   load, every unit of it once, and never to the fences, however much those have. What no
   town here has a use for is left where it is.
 
@@ -3077,6 +3082,8 @@ A pack turns this on with `folk`. Without it towns feed and train their people a
 - `folk.start` is how many are there on the first day, `hands` how many workers come before
   any other job, `idle` how many may be without a job before no more are raised. `near` is
   how far a job is heard of, and must reach across the town.
+  On the first day they all stand by the hall's door, on a slope wherever somebody walks to
+  from there.
 - `folk.meals` is how many people's food a town lays by while its fields bear, 3 to 100, and
   half that while fewer than `hands` of them work.
   Without it a town stops at what the next two or three eat, and one whose workers are killed
@@ -3126,8 +3133,19 @@ that too is gone.
 then raises one more for whatever there is to eat, even nothing, and a town with fewer than half its
 `hands` takes a worker for whatever gold it has. In a game with beds only the second holds. It is off by default.
 
-The tables are private: `town_stock` (what a town owns besides gold and wood; no row yet means what
-the pack starts it with), `growth` (what is left in a field), `burden` (food in somebody's hands)
+What a town has lies in its buildings. What its hall holds is on the town's own row and in `town_stock`;
+every other building, outposts too, has a row in `work_stock` for each thing there is any of. The town
+has all of these together: `stores.ts` counts it when somebody asks, and it is saved nowhere, so no
+second number can say something else. A load lies where it was brought, and what is smelted or made lies
+where that was done. What a custodian fetches lies in the building they are based in, and what somebody
+buys or sells comes out of and into the one whoever they deal with is based in. What is spent comes out
+of the building it is spent in first (a fee where the job is learnt, a batch where it is smelted), then
+out of the others, and out of the hall last. Putting by for soldiers moves nothing. A building in ruins keeps what lay in it: the town still owns it, may
+spend it and brings no more loads there until it is mended. A world saved before has all it has in its
+hall, on the rows it always had: nothing is moved, so nothing can be moved twice.
+
+The tables are private: `town_stock` (what a town's hall holds besides gold and wood; no row yet means what
+the pack starts it with), `work_stock` (what its other buildings hold), `growth` (what is left in a field), `burden` (food in somebody's hands)
 and `hiring` (who is on the way to a job, unpaid, or learning it, paid). An NPC that takes a job
 keeps its key and changes its `creature`; the Unity adapter draws it again.
 
@@ -3139,8 +3157,10 @@ metal. The resident takes a job, a harvest raises the next, and they fill up to 
 wooden-clubbed militia. Then each loses a worker, its farms with all its food, and everybody, and pays
 its own way back. Last, everybody goes and all it had: it stays gone, and with `relief` it comes back. `towns-homes.test.cjs` holds a job to one
 payment and a field to what has grown, and sees that only soldiers raid.
+`towns-stores.test.cjs` opens a world from before twice, with the same goods both times, builds with an
+empty hall out of a full farm, and out of both in ruins, with every bit on the books at every tick.
 `towns-beds.test.cjs` sees that the bed a person has (`home`) goes with them, and that beds and what is
-in each building (`work_stock`) go with their town, by the town each row names. Nothing writes `work_stock` yet.
+in each building (`work_stock`) go with their town, by the town each row names.
 `towns-owners.test.cjs` gives an empty house to a player and to somebody of a town, and sees whose it stays and who lives in it.
 `towns-meals.test.cjs` empties a town with bare fields: it raises as many as it had laid by food for.
 `towns-beset.test.cjs` puts raiders at the doors of an empty one: it spends nothing and nobody comes
@@ -3393,6 +3413,11 @@ outposts: {plot: 12, margin: 2, far: 110, apart: 70, walk: 200, most: 2, saves: 
   `hands` it cannot do without. They come before the next job in the town. With `homes` of its own the building has
   beds for them, so the town keeps as many people at home as before. Workers there gather what is near it and mend
   it. Militia and guards stand by its door and see off whoever comes at it. A raid may go for an outpost in place of the town, turn about.
+- **Kept for it.** Its places open only once it stands. From the day it is begun, a town that has enough ready for a raid
+  (`raid.size`) takes on no more who go on raids while its people without a job, and the beds it has free, are only as many as the
+  places of `jobs` that are open there or will be. Those are counted up to the last fence or custodian in `jobs`, as they are filled in that
+  order; an outpost whose `jobs` have neither keeps nobody. Workers, militia, guards and all others are taken on as ever. It counts anew each turn: called off,
+  in ruins or with its places filled, an outpost keeps nobody. Nobody is raised for it without a bed or food, and nobody loses a job for it. `towns-held.test.cjs` checks it.
 - **Where it is kept.** In the tables `outpost` and `posted`, both new and private; its blocks are works of the
   town like the others, numbered from 1000. A saved town keeps its plan and all it has, and begins them when due.
 - **Its ground.** A cell with a block of an outpost or a road is a column from its lowest planned block up, standing

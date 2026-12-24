@@ -98,7 +98,8 @@ function play(room) {
   const hallOnly = v => { for (const o of [...v.db.outpost.iter()]) { v.db.outpost.key.delete(o.key); {
       const key = o.town + '/' + hallAt(o.n)
       for (const t of ['townWork', 'townPlan', 'townSite']) v.db[t].key.delete(key)
-      for (const b of [...v.db.townBlocks.iter()]) if (b.work === key) v.db.townBlocks.key.delete(b.key) } }
+      for (const b of [...v.db.townBlocks.iter()]) if (b.work === key) v.db.townBlocks.key.delete(b.key)
+      for (const g of [...v.db.workStock.iter()]) if (g.work === key) v.db.workStock.key.delete(g.key) } } // and what lies in it
     for (const p of [...v.db.posted.iter()]) v.db.posted.key.delete(p.key)
     for (const t of [...v.db.training.iter()]) if (t.key.endsWith('/scout')) v.db.training.key.update({...t, unit: 'scout:x:none', until: v.clock + 3_600_000_000n}) }
   /** Of all that grows or lies there for a town, what an outpost of its own is worth most to. */
