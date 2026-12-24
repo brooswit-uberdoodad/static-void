@@ -11,6 +11,7 @@ import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, bloc
 import {farTiles, farKey, farReach, centreOf, viewCells, takeTurns} from './horizon';
 import {OUT} from './country';
 import {townsfolk, overlayOf, strokes, type Lost} from './townsfolk';
+import {giveBack} from './holdings';
 import {SECTION, unpackBlocks} from './masonry';
 import {angerFor, atWar, saddled} from './towns';
 import {type RidableKind, FIRST_OWED, MOUNT_REACH, exposed, refusal, roam, shared, SHY} from './ridables';
@@ -1140,10 +1141,13 @@ function dropNpc(ctx:Context, key:string) {
   if (itemsOn) for (const it of carried(ctx, npcKey(key))) {
     if (ctx.db.issued.id.find(it.id)) unmake(ctx, it.id); else lay(ctx, it.id, body.roomId, body);
   }
+  // What a town had put by for them on the way to a job is the town's again.
+  const folk = towns?.folk && ctx.db.folk.key.find(key);
+  if (folk) giveBack(ctx, folk.town, key);
   ctx.db.npcBody.key.delete(key);
   if (toppling(ctx)) ctx.db.toppled.key.delete(npcKey(key));
   ctx.db.campUnit.key.delete(key);
-  if (towns) for (const name of ['folk', 'route', 'watched', ...towns.folk ? ['burden', 'hiring', 'station', 'minding'] as const : [], ...towns.outposts ? ['posted'] as const : []] as const) ctx.db[name].key.delete(key);
+  if (towns) for (const name of ['folk', 'route', 'watched', ...towns.folk ? ['burden', 'hiring', 'station', 'minding', 'career'] as const : [], ...towns.outposts ? ['posted'] as const : []] as const) ctx.db[name].key.delete(key);
   ctx.db.allegiance.key.delete(npcKey(key));
   ctx.db.aiming.key.delete(npcKey(key));
   ctx.db.loading.key.delete(npcKey(key));

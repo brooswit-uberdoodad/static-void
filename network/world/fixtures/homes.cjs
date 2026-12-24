@@ -6,6 +6,8 @@
 // ruled(source) returns the rules to use for these.
 // gather: a town that begins with none and comes by it: stone, ore, gems and
 // berries lie round it, a smelter makes ore into metal, and it pays for its ground.
+// grades: what goes up out there meets uneven ground, with stairs and footing.
+// fences: along its roads and paths out there, none, or one or two high of four kinds; hall: how many buildings go up along roads from its own gates.
 // stations: places to work at in the rooms, and jobs for militia and a guard at the hall.
 //
 // Returns the room to play in, and books(): called on every tick, it accounts
@@ -66,12 +68,22 @@ function furnished(t, metal) {
   const kinds = {worker: ['desk', 'bench'], militia: ['post', 'drill'], guard: ['post', 'drill'], soldier: ['drill']}
   for (const town of t.towns) for (const u of town.units) if (kinds[u.role]) u.station = kinds[u.role]
 }
+/** Roads and paths as they are without a word, with fences along them. */
+const FENCES = {picket: 740, plank: 741, brick: 742, stone: 743}
+function fenced(t, catalog) {
+  for (const [name, id] of Object.entries(FENCES)) {
+    catalog.definitions.push({id, halfX: 0, halfZ: 0, solidHeight: 0, boxes: [], shape: 'block', height: 1, rgb: id})
+    t.blocks[id] = /brick|stone/.test(name) ? {stone: 1, hits: 5} : {wood: 1, hits: 3}
+  }
+  t.streets = {road: {size: 4, rises: 2}, path: {size: 2, rises: 1, most: 4}, every: 3,
+    fences: [{name: 'none', tall: 0, weight: 3}, ...Object.entries(FENCES).flatMap(([name, block]) => [1, 2].map(tall => ({name: name + ' ' + tall, tall, weight: 1, block})))]}
+}
 const copied = v => v && Object.getPrototypeOf(v) === Object.prototype ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, copied(x)])) : v
 const [STONE, ORE, GEMS, BUSH] = [730, 731, 732, 733]
 
 module.exports = stageHomes
 module.exports.homely = homely
-function stageHomes({coast, metal, gather, outposts, grows, stations, change, ruled} = {}) {
+function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall, stations, change, ruled} = {}) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'homes-'))
   process.on('exit', () => fs.rmSync(out, {recursive: true, force: true}))
   let kinds
@@ -80,9 +92,9 @@ function stageHomes({coast, metal, gather, outposts, grows, stations, change, ru
       pack.seeds = [...COAST, ...pack.seeds]
       pack.terrain.profile = {name: 'coast-to-summit', version: 1, seeds: COAST, view: {default: 512, max: 768}}
     }
-    homely(pack, metal, gather, tiles); if (outposts) further(pack.towns); if (grows) pack.towns.outposts.grows = {order: ['house', 'farm', 'barracks', 'smelter'], most: 4, near: 34, gap: 2, after: 4, each: 0}; if (stations) furnished(pack.towns, metal || gather); change?.(pack, tiles); kinds = pack.ridables?.kinds
+    homely(pack, metal, gather, tiles); if (outposts) further(pack.towns); if (grows) pack.towns.outposts.grows = {order: ['house', 'farm', 'barracks', 'smelter'], most: 4, near: 34, gap: 2, after: 4, each: 0}; if (grades) pack.towns.grades = {footing: 700, stair: 703, deep: 3, steps: 4}; if (fences) fenced(pack.towns, tiles); if (hall) pack.towns.outposts.grows.hall = hall; if (stations) furnished(pack.towns, metal || gather); change?.(pack, tiles); kinds = pack.ridables?.kinds
   }, ruled)
-  const names = ['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'manners', 'masonry', 'towns', 'ledger', 'jobs', 'outposts', 'country']
+  const names = ['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'manners', 'masonry', 'towns', 'ledger', 'jobs', 'outposts', 'seeking', 'grades', 'streets', 'country']
   const program = ts.createProgram(names.map(f => out + '/src/' + f + '.ts'),
     {strict: true, skipLibCheck: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, outDir: out + '/check'})
   const errors = ts.getPreEmitDiagnostics(program)
@@ -177,8 +189,8 @@ function stageHomes({coast, metal, gather, outposts, grows, stations, change, ru
         }
         // The ground of whatever was begun, once.
         for (const key of now.works) if (!was.works.has(key) && +key.split('/')[2] >= towns.start.built) {
-          const [, name, index] = key.split('/'), {name: what, total} = db.townWork.key.find(key), {width, depth} = towns.structures[towns.buildings[what]?.structure] ?? {}
-          const price = +index < 1000 ? landOf(towns, laid(name).plan.works[index]) : plus({}, (width ? towns.land?.plot : towns.land?.road) ?? {}, width ? width * depth : total)
+          const [, name, index] = key.split('/'), {name: what} = db.townWork.key.find(key), {width, depth} = towns.structures[towns.buildings[what]?.structure] ?? {}
+          const price = +index < 1000 ? landOf(towns, laid(name).plan.works[index]) : plus({}, (width ? towns.land?.plot : towns.land?.road) ?? {}, width ? width * depth : new Set(blocksOf(key).map(c => c.x + ',' + c.z)).size)
           pay(name, price); L.land += price.gold
         }
         // A batch goes in at its price, and comes out once, when its time is up.

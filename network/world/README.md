@@ -2262,12 +2262,32 @@ nobody wins the war for good.
 
 #### Jobs and what a town owns
 
-Two modules without tables hold the rules that a town with homes, jobs and seven
+Two modules without tables hold the rules that a town with homes, jobs and nine
 resources goes by, and are what a new kind of job is added to. "Homes, jobs and
 food" below is how a pack turns them on.
 
-`ledger.ts` counts **gold, wood, stone, ore, metal, gems and food** in whole units.
-A price is so many of any of them, and is paid whole or not at all.
+`ledger.ts` counts **gold, wood, stone, ore, metal, gems, food, fiber and cloth** in whole
+units. A price is so many of any of them, and is paid whole or not at all. A town deals
+in those its pack has a use or a source for, and says so with a row for each, 0 when it
+has run out. There is no row for the others: none is not the same as never. A saved town
+has none of what its game deals in from now on.
+
+For whoever deals with a town, in the same reducer as their own side of it:
+
+- `people.deal(ctx, town, {takes, gives})` (`townsfolk.ts`) gives the town what it takes
+  and hands over what it gives, both or neither, and never what the town keeps for itself.
+- The table `town_need` says how much of each a town has a use for (`need`, whatever it
+  has of it already) and how much of that is not for sale (`keep`). It is written in the
+  town's own turn, when it changes.
+- `people.surplus(ctx, town, item)` is how many pieces of gear a town may sell.
+
+`goods.ts` and `holdings.ts` are for gear a town makes: `recipes` of a building, the `kit`
+a job takes, how many sets a town has to have by (one for each place a job is learnt at)
+and how many it makes up to (half as many again). A piece is one row of `item` from the
+day it is made, and only its owner changes: `stock:TOWN`, `aside:KEY` for whoever is on
+the way to a job, or `fence:TOWN`. `steps.ts` says who may go from one job to another
+(`from`, `least`, `cooldown`, `master`). Packs may have all of this and it is checked, but
+**nobody makes gear or is promoted yet**: that comes with the scheduler.
 
 `jobs.ts` says who does what. A building offers a job, and the world pack says so on
 the units of a town:
@@ -2530,8 +2550,7 @@ nextOutpost({plot: 12, margin: 4, far: 130, apart: 80, walk: 260, most: 3, saves
   whatever is in the way, so what is close by but can't be reached counts for nothing. Failing
   that, with rivals to `press`, it may be a foothold at least `gains` nearer to one.
 - `most` is how many a town may have. It gets no other while one is unbuilt or in ruins.
-- It needs level, free ground of `plot` and `margin`, and a way on foot of at most `walk`, not a
-  road. The site brings that `way` along, for a road to be laid on later.
+- It needs level, free ground of `plot` and `margin`, and a way on foot of at most `walk`. No road.
 
 All are cells, and these numbers are a first guess. `land` must count everything that stands as not
 free and not open, towers and other landmarks too. The same seed, map and needs always give the same
@@ -2555,7 +2574,7 @@ outposts: {plot: 12, margin: 2, far: 110, apart: 70, walk: 200, most: 2, saves: 
 - **How.** `country.ts` fits the building to the ground: its door to the way in, level inside and out, on
   `footing` blocks where the ground falls away, at most `deep` of them. It needs no road. Workers walk there
   and lay it a block at a time at the usual price, footing first, so every block has what holds it up
-  (`support.ts`). Once it stands, a road goes out from its door towards the town, at `land.road` a cell.
+  (`support.ts`). Nothing joins it to the town but the open ground between: that is how people walk there and carry home.
 - **What it is for.** Loads go to the nearest of the town's stores that takes them, hall or outpost, into the one
   ledger. Only from inside: with its door built shut or the building in ruins, on to the next.
 - **Who.** `jobs` are filled from the townsfolk like any other, at the usual fee, once it stands and the town has the
@@ -2564,7 +2583,7 @@ outposts: {plot: 12, margin: 2, far: 110, apart: 70, walk: 200, most: 2, saves: 
   it. Militia and guards stand by its door and see off whoever comes at it. A raid may go for an outpost in place of the town, turn about.
 - **Where it is kept.** In the tables `outpost` and `posted`, both new and private; its blocks are works of the
   town like the others, numbered from 1000. A saved town keeps its plan and all it has, and begins them when due.
-- **Its ground.** A cell with a block of an outpost or its road is a column from its lowest planned block up, standing
+- **Its ground.** A cell with a block of an outpost or a road is a column from its lowest planned block up, standing
   or not. Client and server find that the same way (`TownBlocks.Raised`, `TownHere.raised`).
 
 ##### Growing round one
@@ -2572,22 +2591,74 @@ outposts: {plot: 12, margin: 2, far: 110, apart: 70, walk: 200, most: 2, saves: 
 With `outposts.grows` an outpost that stands is one more middle of the same town, and not only a place to put things down:
 
 ```js
-grows: {order: ['farm', 'house', 'barracks'], most: 4, near: 40, gap: 2, after: 12, each: 2}
+grows: {order: ['farm', 'house', 'barracks'], most: 4, near: 40, gap: 2, after: 12, each: 2, hall: 2}
 ```
+
+The hall itself is another such middle, once the town's own plan is done, with `hall` buildings at most outside its gates; without `hall`
+none. The two have the same roads, by the same code: `rootAt` (`country.ts`) says where they start, at an outpost's door or before each
+of the town's gates, and nothing after that asks which it was.
 
 - **What goes up.** The next of `order` whose `needs` stand and that there is room for, at the outpost with fewest round it, `most`
   to each. The first once the town has done `after` works of its plan, and one for every `each` more until that is done.
-- **Where.** `nextLot` picks among places whose door is on a road that leads to that outpost, or at the end of a new one that goes on from
-  those; every third building opens a street of its own where it can. Its middle is within `near` of the outpost's, which is never more
-  than half of `apart`, so two outposts' buildings are never mixed. `gap` cells round it stay clear of whatever else was built.
-- **In what order.** Its road is begun and finished first, then the building. As with all a town builds out there, one work at a time.
+- **Where.** At the end of a path, off a road that leads from that outpost or hall, by the way that costs least (`streets.ts`, below).
+  Its middle is within `near` of the outpost's, which is never more than half of `apart`. `gap` cells round it stay clear of whatever else was built.
+- **In what order.** The way to it first, piece by piece, then the building. As with all a town builds out there, one work at a time.
 - **Whose it is.** The town's: the same stock pays for the ground, the road and every block; `homes`, `needs`, jobs, fields and smelters count as they do at
   home, and its people repair and defend it as part of that outpost.
 - **Where it is kept.** In the table `lot`, new and private, shaped as `outpost` is; its works are numbered from `hallAt(64)` on. A room
   saved before a pack said `grows` keeps all it has and goes on from its outposts as they stand.
 
-`country.test.cjs` puts 89 of them on 16 worlds and walks in through each door. `towns-grown.test.cjs` plays two
-rooms in which they grow, knocks a building down and goes on from a saved one. `towns-outposts.test.cjs`
+##### Roads and paths
+
+A road is no more than a row of buildings with nothing on them. Each piece is a row of `lot` and a work like any other: a plan of blocks,
+paid for and laid one at a time, knocked down and mended (`streets.ts`). There is nothing else that lays roads out there.
+
+```js
+streets: {road: {size: 4, rises: 2}, path: {size: 2, rises: 1, most: 4}, every: 3, fences: [
+  {name: 'none', tall: 0, weight: 3}, {name: 'low picket', tall: 1, weight: 1, block: 740}, {name: 'picket', tall: 2, weight: 1, block: 740}]}
+```
+
+- **A road** is made of squares as wide as the town's streets, `size` cells, one after another or out of the side of a level one.
+  **A path** is one or more narrower squares, at most `most`, from the side of a road to a door. `rises` is how many rows of stairs one may have.
+- **Roots.** Roads start at a hall or an outpost. Each has its own, and they need not meet. Where a road comes to another one, of whichever
+  root, at its height, it goes on over it, and from then on they are one.
+- **The way first.** `seekStreet` looks for the cheapest way from a root over pieces to where a building fits with its door at the last.
+  Everything out there is found so: a place that no road comes to is not taken.
+- **Then the fences**, by wave function collapse along each side (`wfc.ts`), the same for the same seed. One is `tall` 0, 1 or 2 blocks of
+  `block`, on the cells beside a level piece, and part of its work and price. What must stay open is settled before: wherever another
+  piece, a road's end or a door comes to, beside stairs, and every `every`th piece, for what is built later. Nothing goes up later
+  where a fence stands, but beside it.
+- Without `streets`, both are half stairs at most, a path is half as wide as a road, and there are no fences.
+- **In a saved room** a road of the old kind, one cell wide, stays as it was laid, is mended as ever, and new ones may start anywhere along it.
+
+##### On ground that isn't level
+
+Without more, an outpost stands only where the ground is level at its door, and roads go only where it is nearly level.
+`towns.grades` has all that a town builds out there fit the land instead, which is never changed:
+
+```js
+grades: {footing: 700, stair: 703, deep: 3, steps: 4}
+```
+
+- **A floor** lies at the lowest whole height that no ground under its plot reaches over, edges and corners included. What is open
+  beneath it is filled with `footing`, from the ground up: under each cell from the lowest the ground is anywhere in it, edges and corners
+  too (`lowest`, over the triangles it is drawn with), so nothing hangs over a falling edge. A place that would need more than `deep` under any cell is no place for it.
+- **Its way in** goes down from the whole width of the door by `stair` ramps, at most `steps` cells of them, to its road.
+- **A piece of road or path** is level, or goes up or down by rows of `stair` across it, on the same `footing` as a floor, and meets the next at its
+  height. It bends round what is too steep for that.
+- **All of it** is blocks like any other: in the plan of the building or road, laid from the ground up, paid for, knocked down and
+  mended. The ground for a road is paid by the cell, however much is under it. `paint` gives each town its own footing and stairs.
+- **From open ground** onto such a cell somebody steps at the height the ground has in its middle, however far down its footing
+  goes (`treadOf`, and `TownBlocks.Raised` in the client).
+- **In a saved room** whatever was begun stays where it was laid, and what is begun from then on is built this way.
+
+The town within its walls is still on ground levelled for it. `grades.ts` has the rules, pure. `grades.test.cjs` tries them on made-up land,
+`streets.test.cjs` does so with roads, paths and fences. `uneven.test.cjs` grows outposts and halls on hilly worlds, held to one set of rules
+(`fixtures/roots.cjs`): what is under every cell, that every door is walked to and through, and that both are planned by the same code. `towns-uneven.test.cjs`
+plays rooms in which towns pay for it all, use it and mend it, and a saved one.
+
+`country.test.cjs` does the same as `uneven.test.cjs` on worlds as they come. `towns-grown.test.cjs` plays two
+rooms in which they grow, knocks a building and its road down and goes on from a saved one. `towns-outposts.test.cjs`
 plays two rooms: the same load from the same spot with and without the outpost, a door built shut, ruins, a raid, a
 saved room, and every tick's books. All the numbers above are a first guess.
 

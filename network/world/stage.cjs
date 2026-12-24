@@ -10,12 +10,14 @@ const {createHash} = require('node:crypto')
 
 const world = __dirname
 const sample = path.join(world, '../../Packages/com.brooswit.staticvoid/Samples~/WorldSurvey')
-const sources = ['index', 'survey', 'walk', 'bodies', 'skills', 'items', 'structures', 'terrain', 'land', 'horizon', 'silhouette', 'wfc', 'building', 'tower', 'pack', 'ridables', 'spawns', 'character', 'camps', 'nav', 'leaps', 'handholds', 'manners', 'mason', 'towns', 'repute', 'masonry', 'support', 'ledger', 'jobs', 'goods', 'steps', 'holdings', 'escorts', 'errands', 'keepers', 'guards', 'outposts', 'country', 'townsfolk', 'arrow', 'impact', 'knockback', 'sweep', 'projectile', 'rules']
+const sources = ['index', 'survey', 'walk', 'bodies', 'skills', 'items', 'structures', 'terrain', 'land', 'horizon', 'silhouette', 'wfc', 'building', 'tower', 'pack', 'ridables', 'spawns', 'character', 'camps', 'nav', 'leaps', 'handholds', 'manners', 'mason', 'towns', 'repute', 'masonry', 'support', 'ledger', 'jobs', 'escorts', 'guards', 'outposts', 'seeking', 'grades', 'streets', 'country', 'townsfolk', 'arrow', 'impact', 'knockback', 'sweep', 'projectile', 'rules']
 const defaults = {
   rules: path.join(world, 'rules.ts'),
   world: path.join(sample, 'World.json'),
   catalog: path.join(sample, 'Tiles.json')
 }
+// What a town makes and keeps by, and how its people go from one job to another.
+sources.push('goods', 'steps', 'holdings', 'trade', 'masters', 'errands', 'keepers')
 
 function input(file, name) {
   if (!path.isAbsolute(file)) throw Error(name + ' must be an absolute path')
