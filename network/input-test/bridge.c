@@ -1,4 +1,6 @@
 // Mono maps only the test executable's __Internal calls here. No sockets.
+#include <string.h>
+#include <stdio.h>
 static int count, x, y, walks, wx, wz;
 static unsigned int sequence;
 void StaticVoidSession_JoinRoom(const char *name, const char *room) {}
@@ -29,6 +31,19 @@ unsigned int step_sequence(void) { return step_seq; }
 int step_x(void) { return step_mx; }
 int step_z(void) { return step_mz; }
 int step_act(void) { return step_bits; }
+static int uses, use_index, ux, uy, uz;
+static unsigned int use_seq;
+static char used_item[160];
+void StaticVoidSession_Use(const char *name, unsigned int seq, int slot, const char *item, int ax, int ay, int az) {
+    uses++; use_seq = seq; use_index = slot; ux = ax; uy = ay; uz = az; snprintf(used_item, sizeof used_item, "%s", item);
+}
+int use_count(void) { return uses; }
+unsigned int use_sequence(void) { return use_seq; }
+int use_slot(void) { return use_index; }
+int use_is(const char *text) { return !strcmp(text, used_item); }
+int use_x(void) { return ux; }
+int use_y(void) { return uy; }
+int use_z(void) { return uz; }
 static int bashes, bx, bz, blocks, blocking, gx, gz;
 static unsigned int bash_seq;
 void StaticVoidSession_Bash(const char *name, unsigned int seq, int ax, int az) {
@@ -38,6 +53,19 @@ void StaticVoidSession_SetBlocking(const char *name, int on, int ax, int az) { b
 static int gathers, hx, hz;
 static unsigned int gather_seq;
 void StaticVoidSession_Gather(const char *name, unsigned int seq, int ax, int az) { gathers++; gather_seq = seq; hx = ax; hz = az; }
+static int turns, trades;
+static unsigned int trade_seq, trade_units, trade_price;
+static char trader_name[160], trade_text[160];
+void StaticVoidSession_TradeWith(const char *name, unsigned int seq, const char *trader) { turns++; trade_seq = seq; snprintf(trader_name, sizeof trader_name, "%s", trader); }
+void StaticVoidSession_Trade(const char *name, unsigned int seq, const char *what, const char *side, unsigned int n, unsigned int gold)
+{ trades++; trade_seq = seq; trade_units = n; trade_price = gold; snprintf(trade_text, sizeof trade_text, "%s %s", side, what); }
+int turn_count(void) { return turns; }
+int trade_count(void) { return trades; }
+unsigned int trade_sequence(void) { return trade_seq; }
+unsigned int trade_n(void) { return trade_units; }
+unsigned int trade_gold(void) { return trade_price; }
+int trade_is(const char *text) { return !strcmp(text, trade_text); }
+int trader_is(const char *text) { return !strcmp(text, trader_name); }
 int gather_count(void) { return gathers; }
 unsigned int gather_sequence(void) { return gather_seq; }
 int gather_x(void) { return hx; }

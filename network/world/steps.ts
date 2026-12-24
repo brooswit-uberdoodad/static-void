@@ -15,7 +15,7 @@
 //             trade there: a unit of its own, of the same role
 //
 // Pure: no tables. townsfolk.ts keeps the rows, and asks here.
-import {ROLES, holds, type JobRole} from './jobs';
+import {ROLES, holds, mounted, type JobRole} from './jobs';
 import type {Loadout} from './goods';
 
 /** What a unit says of how it is come to (towns.ts TownUnit). */
@@ -63,6 +63,8 @@ export function noSteps(units: readonly Step[]): string | undefined {
       return u.creature + ' is a master, and from must name the one unit it is the master of, of the same role at the same building';
     if (u.kit !== undefined && (!Array.isArray(u.kit) || !u.kit.length || u.kit.length > 8 || u.kit.some(k => !k || !Object.keys(k).length))) return u.creature + ' kit must list 1..8 sets';
     if (u.least !== undefined && (!u.kit || !Array.isArray(u.least) || u.least.some(s => !u.kit![0][s]))) return u.creature + ' least must name slots of its first set';
+    const rider = u.from?.find(f => mounted(by.get(f)!.role));
+    if (rider) return u.creature + ' is taken from ' + rider + ', who rides, and nobody gets off for good';
     if (u.cooldown !== undefined && !(Number.isInteger(u.cooldown) && u.cooldown >= 1 && u.cooldown <= 86400 && advanced(u, folk ?? ''))) return u.creature + ' cooldown must be 1..86400 seconds, for those who had a job before';
   }
   const done = new Set<string>(), on = new Set<string>();
