@@ -113,8 +113,7 @@ namespace StaticVoid
 
         /// Whether the off hand holds something, so nothing here can be used:
         /// the server's own rule, told from this player's stance and kit.
-        public bool OffHandTaken => Session != null && Session.TryStance(Session.Identity, out var stance) && stance.drawn &&
-            (stance.twoHanded || inventory.TryMine("kit" + stance.activeKit + ".offHand", out _));
+        public bool OffHandTaken => Session != null && !Session.OffhandFree;
 
         /// An item's charges as they stand now, wherever it is carried.
         public QuickSlot Look(string slot, StaticVoidItemState item)

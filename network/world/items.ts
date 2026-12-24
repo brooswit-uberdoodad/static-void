@@ -232,13 +232,13 @@ export function hands(defs: Defs, carried: readonly Held[], stance: Stance) {
     : undefined;
   return {
     main, off, twoHanded,
-    // Holstered weapons stay equipped but leave both hands free for ledges,
-    // mantling, climbing and wallrunning. An empty kit leaves them free too.
-    handsFree: !stance.drawn || empty,
-    // Whether the off hand has nothing to do: everything put away, or nothing
-    // in it and the main weapon not held in both. What a kick on the block
+    // Only an empty active kit leaves both hands free for traversal. Temporary
+    // disarm suppresses the weapon, but is not a separate empty kit.
+    handsFree: empty,
+    // Whether the active kit leaves its off hand empty and the main weapon is
+    // not held in both. What a kick on the block
     // control, and anything else done with that hand, asks (index.ts offhandFreeOf).
-    offhandFree: !stance.drawn || (!off && !twoHanded),
+    offhandFree: !off && !twoHanded,
     // The name primaryAction sees: only a drawn main-hand weapon counts.
     equipment,
     // What each hand would swing, the main hand's first: two of them take turns

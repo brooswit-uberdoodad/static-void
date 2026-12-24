@@ -73,7 +73,7 @@ for (const i of all()) spawned.add(i.id)
 assert.equal(all().length,8,'eight known items placed, the unknown one skipped')
 assert.ok(ground().every(i=>i.roomId==='alpha'))
 api.joinRoom(b,{roomId:'alpha',intent:'join'})
-assert.deepEqual(stance(a),{identity:ids.A,roomId:'alpha',activeKit:0,drawn:false,gripMask:0,twoHanded:false,handsFree:true,blocking:false})
+assert.deepEqual(stance(a),{identity:ids.A,roomId:'alpha',activeKit:0,drawn:true,gripMask:0,twoHanded:false,handsFree:true,blocking:false})
 assert.equal(api.itemsInMyRoom(b).length,8,'everyone in the room sees the ground items')
 intact('host')
 
@@ -92,21 +92,23 @@ assert.equal(db.item.id.find(sword.id).owner,hex(a))
 intact('pickup')
 goTo(b,-2,0)
 
-// Equip it in kit 0's main hand: holstered, so hands stay free and it can't attack yet.
+// Active kit requires no extra draw; legacy holstering cannot free the hands.
 api.moveItem(a,{itemId:sword.id,to:'kit0.mainHand'})
 assert.equal(db.item.id.find(sword.id).slot,'kit0.mainHand')
 assert.ok(seen(b).has(sword.id),'the room sees what A wears')
-assert.equal(stance(a).handsFree,true,'holstered weapons leave the hands free')
+assert.equal(stance(a).handsFree,false,'active weapons occupy the hands')
+api.setDrawn(a,{drawn:false})
+assert.deepEqual([stance(a).drawn,stance(a).handsFree],[true,false],'legacy holster inert')
+api.setKit(a,{kit:1})
+assert.equal(stance(a).handsFree,true,'empty selected kit leaves hands free')
 goTo(a,slime().x-1,0)
 const start=slime().health
 act(a,0)
-assert.equal(slime().health,start,'no loadout and nothing drawn: no attack')
-// Draw and use it: the drawn item is the weapon, without picking a loadout.
-api.setDrawn(a,{drawn:true})
-assert.deepEqual([stance(a).drawn,stance(a).handsFree],[true,false],'a drawn weapon fills the hands')
+assert.equal(slime().health,start,'empty kit does not use inactive sword')
+api.setKit(a,{kit:0})
 act(a,0)
 assert.equal(me(a).loadout,0)
-assert.equal(slime().health,start-1,'the drawn sword hits')
+assert.equal(slime().health,start-1,'active sword hits without drawing')
 intact('wield')
 
 // Grip rules. Walk over to each item and pick it up.
@@ -153,10 +155,10 @@ assert.equal(move(a,knife,'kit0.offHand'),'kit0.offHand','a knife beside the dua
 assert.equal(db.item.id.find(shield).slot,knifeWas,'the shield took the knife\'s place')
 intact('grips')
 
-// Kits: switching a holstered kit doesn't draw it; switching a drawn kit keeps it drawn.
+// Kits: armed kit swaps retain equipped hands.
 api.setDrawn(a,{drawn:false})
 api.setKit(a,{kit:1})
-assert.deepEqual([stance(a).activeKit,stance(a).drawn,stance(a).handsFree,stance(a).twoHanded],[1,false,true,true])
+assert.deepEqual([stance(a).activeKit,stance(a).drawn,stance(a).handsFree,stance(a).twoHanded],[1,true,false,true])
 api.setDrawn(a,{drawn:true})
 assert.equal(stance(a).handsFree,false)
 api.setKit(a,{kit:0})
@@ -188,21 +190,24 @@ assert.equal(stance(b).handsFree,false)
 intact('handover')
 
 // Mid-mantle (motion grip 1 to 4) or climbing the hands stay on the wall: nothing that
-// would take them goes through, holstering still does, and a spent mantle
+// would take them goes through, and a spent mantle
 // (grip 5) or the ground lets the hands go again.
 const grip=(p,g)=>db.motion.identity.update({...db.motion.identity.find(p.sender),grip:g})
 const handsOf=p=>[stance(p).activeKit,stance(p).drawn,stance(p).handsFree]
 const swordAt=()=>db.item.id.find(sword.id).slot
-grip(b,1)
 api.setDrawn(b,{drawn:false})
-assert.deepEqual(handsOf(b),[0,false,true],'holstering mid-mantle is fine')
-api.setDrawn(b,{drawn:true})
-assert.deepEqual(handsOf(b),[0,false,true],'no drawing during the rise')
-grip(b,5)
-api.setDrawn(b,{drawn:true})
-assert.deepEqual(handsOf(b),[0,true,false],'a spent mantle lets the hands go')
+assert.deepEqual(handsOf(b),[0,true,false],'legacy holster cannot free occupied hands')
 api.setKit(b,{kit:1})
-assert.deepEqual(handsOf(b),[1,true,true],'an empty drawn kit leaves the hands free')
+assert.deepEqual(handsOf(b),[1,true,true],'empty selected kit leaves hands free')
+grip(b,1)
+api.setDrawn(b,{drawn:true})
+assert.deepEqual(handsOf(b),[1,true,true],'old draw inert')
+api.setKit(b,{kit:0})
+assert.deepEqual(handsOf(b),[1,true,true],'no switching to armed kit mid-mantle')
+grip(b,5)
+api.setKit(b,{kit:0})
+assert.deepEqual(handsOf(b),[0,true,false],'spent mantle allows armed kit')
+api.setKit(b,{kit:1})
 grip(b,3)
 api.setKit(b,{kit:0})
 assert.deepEqual(handsOf(b),[1,true,true],'no switching to a loaded drawn kit mid-mantle')
@@ -233,6 +238,7 @@ for (const itemId of worn) {
 }
 assert.equal(api.stanceInMyRoom(b).some(s=>s.identity===ids.A),false)
 intact('away')
+db.stance.identity.update({...stance(a),drawn:false,handsFree:true}) // historical saved holster
 const a2=client(id('A'))
 api.joinRoom(a2,{roomId:'alpha',intent:'resume'})
 for (const itemId of worn) assert.ok(seen(b).has(itemId),'worn items are back')
@@ -280,7 +286,7 @@ intact('next world')
   const drawn=logic.hands(rules.items,axe,{activeKit:0,drawn:true,gripMask:0})
   assert.deepEqual([drawn.pierce,drawn.cleave],[3,2],'drawn axe stats')
   const holstered=logic.hands(rules.items,axe,{activeKit:0,drawn:false,gripMask:0})
-  assert.deepEqual([holstered.pierce,holstered.cleave],[0,0],'holstered axe stats')
+  assert.deepEqual([holstered.pierce,holstered.cleave,holstered.handsFree],[0,0,false],'forced disarm disables stats but does not free occupied hands')
   const knife=logic.hands(rules.items,[{id:2n,def:'knife',slot:logic.kitSlot(0,'mainHand')}],{activeKit:0,drawn:true,gripMask:0})
   assert.deepEqual([knife.pierce,knife.cleave],[0,0],'knife stats default to 0')
   for (const bad of [{pierce:-1},{pierce:1.5},{cleave:17}])
@@ -309,6 +315,6 @@ intact('next world')
   assert.equal(logic.hands(bladeDefs,blade,{activeKit:0,drawn:false,gripMask:0}).swing,undefined,'holstered: no swing timing')
 }
 
-console.log('PASS items: ground items, reach, private backpack, equip, holstered and drawn use, sword+shield, ' +
+console.log('PASS items: ground items, reach, private backpack, equip, active and inactive kit use, sword+shield, ' +
   'versatile grip, two-handed limits, quiver and boots slots, two kits, drop and pick up by another player, ' +
   'away and back, 2000 racing requests with no copies, new world, pierce and cleave data, swing timing data')

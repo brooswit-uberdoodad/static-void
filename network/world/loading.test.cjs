@@ -142,8 +142,8 @@ for (const [i,r] of [...db.ridable.iter()].entries()) db.ridable.key.update({...
 // 1. Load, stay loaded, let go.
 {
   assert.deepEqual([row(A),A.sees()],[undefined,undefined],'empty hands')
-  const bolt=A.hold('crossbow'); assert.equal(row(A),undefined,'in the kit, not in hand')
-  api.setDrawn(A.p,{drawn:true})
+  api.setKit(A.p,{kit:1}); const bolt=A.hold('crossbow'); assert.equal(row(A),undefined,'in inactive kit 0, not in hand')
+  api.setKit(A.p,{kit:0})
   const told=(loading,loaded)=>({weapon:'crossbow',part:PART,takes:LOAD,cools:COOL,loading,loaded})
   assert.deepEqual(A.sees(),told(false,false),'drawn, it has to be loaded'); assert.equal(B.sees(),undefined,'nobody else is told')
   clock+=5_000_000n; stamp(); const pressed=clock
@@ -230,7 +230,7 @@ const NORTH=[0,1000,0], inputs=[NORTH,[0,1000,SPRINT],[600,800,SPRINT],[-1000,0,
     A.shoot(); if (loaded) wait(LOAD); else wait(LOAD/2n); assert.deepEqual([A.sees().loading,A.sees().loaded],[!loaded,!!loaded]) }
   const sword=A.hold('sword','kit1.mainHand')
   const ways={
-    'another kit':()=>api.setKit(A.p,{kit:1}), 'holstering':()=>api.setDrawn(A.p,{drawn:false}), 'dropping it':()=>api.dropItem(A.p,{itemId:weapon.id}),
+    'another kit':()=>api.setKit(A.p,{kit:1}), 'dropping it':()=>api.dropItem(A.p,{itemId:weapon.id}),
     'another weapon':()=>{ const it=db.item.id.find(sword); api.moveItem(A.p,{itemId:it.id,to:'kit0.mainHand'}) }}
   for (const [name,stop] of Object.entries(ways)) for (const loaded of [false,true]) {
     if (name!=='another weapon'&&db.item.id.find(sword).slot!=='kit1.mainHand') api.moveItem(A.p,{itemId:sword,to:'kit1.mainHand'})
@@ -241,7 +241,7 @@ const NORTH=[0,1000,0], inputs=[NORTH,[0,1000,SPRINT],[600,800,SPRINT],[-1000,0,
     if (name==='another kit') { api.setKit(A.p,{kit:0}); api.setDrawn(A.p,{drawn:true}); assert.deepEqual([A.sees().loading,A.sees().loaded],[false,false],'back in hand it has to be loaded') }
   }
   // Moving something else about leaves it.
-  ready(true); api.moveItem(A.p,{itemId:sword,to:'kit1.mainHand'}); assert.equal(A.sees().loaded,true)
+  ready(true); api.setDrawn(A.p,{drawn:false}); assert.equal(A.sees().loaded,true,'deprecated holster cannot drop a loaded weapon'); api.moveItem(A.p,{itemId:sword,to:'kit1.mainHand'}); assert.equal(A.sees().loaded,true)
   // Hurt, it has to begin again, thrown off its feet or not; what is loaded stays so, until it goes down.
   const hurt=(c,damage,roll,more)=>{ if (roll!==undefined) rolls.push(roll); return hitCharacter(timer(clock),characterOf(timer(clock),c.key),damage,{walkable:()=>true},
     {who:B.key,impact:0,cause:'swing',weapon:'sword',from:{x:c.body().x-1,z:c.body().z},...more}) }
@@ -343,9 +343,9 @@ const NORTH=[0,1000,0], inputs=[NORTH,[0,1000,SPRINT],[600,800,SPRINT],[-1000,0,
   up(ride('cart')); own(true); off(); assert.deepEqual([row(A).held,...state()],['item:'+bolt,'crossbow',false,true])
   // A loadout's has only its name, and is not the item of that name (games without kitsOnly).
   rules.kitsOnly=false
-  { const pick=choice=>api.actionIntent(A.p,{sequence:A.me().actionSeq+1,choice}); A.set(start); api.setDrawn(A.p,{drawn:false}); assert.equal(A.sees(),undefined); pick(1); pick(5); assert.equal(A.me().equipment,'crossbow')
-    for (const loaded of [false,true]) { api.setDrawn(A.p,{drawn:false}); assert.deepEqual([row(A).held,...state()],['name:crossbow','crossbow',false,false]); wait(COOL); own(loaded)
-      move(another,'pack:4'); move(another,'pack:3'); assert.deepEqual(state(),['crossbow',!loaded,loaded]); api.setDrawn(A.p,{drawn:true}); assert.deepEqual([row(A).held,...state()],['item:'+bolt,'crossbow',false,false]); wait(LOAD*2n); assert.equal(flying(),0) } }
+  { const pick=choice=>api.actionIntent(A.p,{sequence:A.me().actionSeq+1,choice}); A.set(start); api.setKit(A.p,{kit:1}); move(another,'pack:3'); assert.equal(A.sees(),undefined); pick(1); pick(5); assert.equal(A.me().equipment,'crossbow')
+    for (const loaded of [false,true]) { api.setKit(A.p,{kit:1}); assert.deepEqual([row(A).held,...state()],['name:crossbow','crossbow',false,false]); wait(COOL); own(loaded)
+      move(another,'pack:4'); move(another,'pack:3'); assert.deepEqual(state(),['crossbow',!loaded,loaded]); api.setKit(A.p,{kit:0}); assert.deepEqual([row(A).held,...state()],['item:'+bolt,'crossbow',false,false]); wait(LOAD*2n); assert.equal(flying(),0) } }
   rules.kitsOnly=true
   // The rest of the test wants them where they lay.
   A.set({x:-9,z:-9}); for (const i of crossbows) api.dropItem(A.p,{itemId:i}); clear(); wait(COOL)

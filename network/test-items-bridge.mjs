@@ -142,11 +142,11 @@ assert(!guest.items.items.some(i => i.id === sword.id), 'the guest no longer see
 
 host.bridge.moveItem('H', sword.id, 'kit0.mainHand'); await settle()
 assert.equal(mine(guest, 'H', 'kit0.mainHand')?.def, 'sword', 'the guest sees the host wield it')
-assert.equal(stance(guest, 'H')?.drawn, false, 'equipped holstered')
-assert.equal(stance(guest, 'H')?.handsFree, true)
+assert.equal(stance(guest, 'H')?.drawn, true, 'active kit is ready')
+assert.equal(stance(guest, 'H')?.handsFree, false)
 
-host.bridge.setDrawn('H', true); await settle()
-assert.deepEqual([stance(guest, 'H').drawn, stance(guest, 'H').handsFree], [true, false], 'drawn: hands busy, for everyone')
+host.bridge.setDrawn('H', false); await settle()
+assert.deepEqual([stance(guest, 'H').drawn, stance(guest, 'H').handsFree], [true, false], 'legacy holster inert: hands busy for everyone')
 host.bridge.setGrip('H', true); await settle()
 assert.equal(stance(guest, 'H').twoHanded, true, 'versatile sword in both hands')
 
@@ -154,9 +154,9 @@ assert.equal(stance(guest, 'H').twoHanded, true, 'versatile sword in both hands'
 // keeps it holstered.
 host.bridge.setDrawn('H', false); await settle()
 host.bridge.setKit('H', 1); await settle()
-assert.deepEqual([stance(guest, 'H').activeKit, stance(guest, 'H').drawn], [1, false])
+assert.deepEqual([stance(guest, 'H').activeKit, stance(guest, 'H').drawn], [1, true])
 host.bridge.setKit('H', 0); await settle()
-assert.deepEqual([stance(guest, 'H').activeKit, stance(guest, 'H').drawn, stance(guest, 'H').handsFree], [0, false, true])
+assert.deepEqual([stance(guest, 'H').activeKit, stance(guest, 'H').drawn, stance(guest, 'H').handsFree], [0, true, false])
 
 host.bridge.dropItem('H', sword.id); await settle()
 assert(ground(guest).some(i => i.id === sword.id), 'the guest sees the sword on the ground')
