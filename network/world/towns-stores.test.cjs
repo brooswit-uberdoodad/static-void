@@ -99,6 +99,10 @@ bare(); put(farm, LOT)
   dealt(farm, {metal: 7}, {stone: 5}); assert.equal(metal(), bars, 'none of it comes to the hall'); assert.deepEqual(inIt(farm), {...there, metal: there.metal + 7, stone: there.stone - 5})
   dealt(hall, {metal: 3}); assert.equal(metal(), bars + 3)
   assert.deepEqual(inHall(), was); assert.deepEqual(w.stores(n), {...had, metal: had.metal + 10, stone: had.stone - 5})
+  // Gold for a piece of gear somebody sells there, though other buildings have some too: out of the purse of that one.
+  const more = w.works(n).find(k => ![farm.key, hall.key].includes(k.key)); put(more, {gold: 200}); const all = w.stores(n).gold, lay = inIt(farm).gold
+  dealt(farm, {}, {gold: 15}); assert.equal(inIt(farm).gold, lay - 15); assert.equal(inIt(more).gold, 200); dealt(more, {}, {gold: 15}); assert.equal(inIt(more).gold, 185); assert.equal(inIt(farm).gold, lay - 15)
+  assert.deepEqual(inHall(), was); assert.equal(w.stores(n).gold, all - 30)
 }
 {
   w.raze(farm); w.raze(w.works(n, 'hall')[0])

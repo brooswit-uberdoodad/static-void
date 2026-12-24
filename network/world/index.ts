@@ -11,7 +11,7 @@ import {callings, conjured as conjurable, size, maxPlayers, windowFor, reconcile
 import {farTiles, farKey, farReach, centreOf, viewCells, takeTurns} from './horizon';
 import {OUT} from './country';
 import {townsfolk, overlayOf, strokes, type Lost} from './townsfolk';
-import {asideFor, fenceOf, giveBack, piecesOf, shelve, stockOf} from './holdings';
+import {asideFor, fenceOf, giveBack, piecesOf, shelve} from './holdings';
 import {DEAL, offers, takeUp} from './stalls';
 import {SECTION, unpackBlocks} from './masonry';
 import {angerFor, atWar, saddled} from './towns';
@@ -26,9 +26,10 @@ import {CLEAR, type Other, Crowd, among, apart, landedOn, landing, open, other} 
 import {gauge, type Course, type Leaper, type Reach as Leaps} from './leaps';
 import {steer, type Ground as Footing} from './nav';
 import {handling, moved, type Defs, type Held, type SwingTiming, type Fists, checkDefs, checkFists, planMove, freePack, isKept, packSlot, FINDS, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade, priced} from './items';
+import {lines, naming} from './trade';
 import {checkStacks, exchange, merges, roomFor as roomInPack, stackDefs, type Carried, type Change} from './stacks';
 import {type Price, type Resource} from './ledger';
-import {isPrivate} from './items';
+import {isPrivate, keepPack} from './items';
 import {lyingLooks, microsOf, checkUsables, withUsables, chargingOf} from './usables';
 import {uses, fogsIn, fogged, type Answer, type Snare} from './uses';
 import {DAZED, FARSIGHTED, SWEEPING} from './effects';
@@ -1014,13 +1015,21 @@ function repack(ctx:Context, c:Actor, change:Change) {
     makeItem(ctx, {id:0n, roomId:c.roomId, def, owner, slot, scope, x:0, z:0}, amount);
   }
 }
+// What one of the server's people has of their own in their backpack, as if the places for what they find were taken (items.ts isKept).
+const findPlaces = Array.from({length:FINDS}, (_, i)=>({id:0n, def:'', slot:packSlot(i), amount:0}));
+const ownPack = (ctx:Context, owner:string) => [...findPlaces, ...packed(ctx, owner).filter(i=>isKept(i.slot))];
+// What somebody has to deal with: all in their backpack, but of one of the server's people only what is their own.
+const theirs = (ctx:Context, c:Actor) => c.kind === 'npc' ? ownPack(ctx, c.key) : packed(ctx, carrierOf(c));
+// What so much gold more changes among somebody's own places of their backpack; undefined with no room for all of it.
+const purseFor = (ctx:Context, owner:string, gold:number):Change|undefined => exchange(defs, ownPack(ctx, owner), backpack, {}, {gold});
+// Whether so much gold more goes into it whole. Always, in a game with none to carry.
+const pockets = (ctx:Context, key:string, gold:number):boolean => !(gold > 0) || !stacksOn || !stackDefs(defs).gold || !!purseFor(ctx, npcKey(key), gold);
 // Gold for one of the server's people to keep, every unit of it there is from now on: in their own places of their backpack, and never
 // on a stack they only found, or at their feet with no place left for it. A game with no gold to carry has no such thing.
 function earns(ctx:Context, c:Actor, gold:number) {
   const kind = stacksOn ? stackDefs(defs).gold : undefined;
   if (!kind || !(gold > 0)) return;
-  const finds = Array.from({length:FINDS}, (_, i)=>({id:0n, def:'', slot:packSlot(i), amount:0}));
-  const change = exchange(defs, [...finds, ...packed(ctx, carrierOf(c)).filter(i=>isKept(i.slot))], backpack, {}, {gold});
+  const change = purseFor(ctx, carrierOf(c), gold);
   if (change) return repack(ctx, c, change);
   for (let left = gold; left > 0; left -= kind.most) makeItem(ctx, {id:0n, roomId:c.roomId, def:kind.def, owner:'', slot:'', scope:c.roomId, ...spot(c)}, left);
 }
@@ -1199,16 +1208,45 @@ function bettered(ctx:Context, key:string, set:Gear):{set:Gear, off:string[]} {
   for (const [slot, def] of Object.entries(set)) {
     const out = makeRoom(defs, held, def, slot, armour, backpack);
     if (!out || out.some(i => ctx.db.issued.id.find(i.id)) || (out.length && worth(def) <= out.reduce((n, i) => n + worth(i.def), 0))) continue;
-    held = [...held.filter(i => !out.includes(i)), {id:0n, def, slot}];
+    const after = putBy(held, out);
+    if (!after) continue; // nor for a piece they would have nowhere to keep the old one for
+    held = [...after, {id:0n, def, slot}];
     on[slot] = def; off.push(...out.map(i => i.slot));
   }
   return {set:on, off};
 }
-// What a town put by for one of its people (holdings.ts) goes on them. What they wore goes back into its stores, or is gone if nobody
-// made it; stays: the slots they keep what they have in, unless something new goes there. What is in their pack is theirs.
-function outfit(ctx:Context, key:string, roomId:string, town:string, set:Gear, shelf:(item:string) => string, stays:(slot:string) => boolean = () => false) {
-  for (const it of carried(ctx, npcKey(key))) if (!it.slot.startsWith('pack:') && (set[it.slot] || !stays(it.slot))) {
-    if (ctx.db.issued.id.find(it.id)) unmake(ctx, it.id); else shelve(ctx, it.id, stockOf(town), shelf(it.def));
+// What somebody has once these are off them and in their own pack (items.ts keepPack), or undefined with no room there for every one.
+function putBy(held:Held[], off:readonly Held[]):Held[]|undefined {
+  for (const i of off) {
+    const to = keepPack(held, backpack);
+    if (!to) return undefined;
+    held = held.map(o => o === i ? {...i, slot:to} : o);
+  }
+  return held;
+}
+// What of an NPC's own comes off it for these: all it has on, but for the slots it keeps (`stays`), unless something new goes there. First
+// what somebody made, then what was only handed to it (`issued`).
+const comesOff = (ctx:Context, mine:readonly Held[], set:Gear, stays:(slot:string) => boolean) => {
+  const off = mine.filter(i => !isPrivate(i.slot) && (set[i.slot] || !stays(i.slot))), handed = off.filter(i => ctx.db.issued.id.find(i.id));
+  return {made:off.filter(i => !handed.includes(i)), handed};
+};
+// Whether it has room in its own pack for each piece that comes off, once it has been paid this gold as well (earns). Nobody is fitted out
+// before: what they have is never put on the ground for it.
+function keepsAll(ctx:Context, key:string, set:Gear, stays:(slot:string) => boolean, gold = 0):boolean {
+  const mine = carried(ctx, npcKey(key)), {made} = comesOff(ctx, mine, set, stays);
+  if (!made.length) return true;
+  const more = gold > 0 && stacksOn && stackDefs(defs).gold ? purseFor(ctx, npcKey(key), gold)?.more ?? [] : [];
+  return !!putBy([...mine, ...more.map(({def, slot}) => ({id:0n, def, slot}))], made);
+}
+// What a town put by for one of its people (holdings.ts) goes on them. What they wore stays theirs, in their pack: the same pieces, and the
+// town gets none of it back. What was only handed to them is no more theirs to sell in there than before, and is gone with no place left:
+// nobody finds it and sells it. stays: the slots they keep what they have on in, unless something new goes there.
+function outfit(ctx:Context, key:string, roomId:string, town:string, set:Gear, stays:(slot:string) => boolean = () => false) {
+  if (!keepsAll(ctx, key, set, stays)) return giveBack(ctx, town, key);
+  const {made, handed} = comesOff(ctx, carried(ctx, npcKey(key)), set, stays);
+  for (const {id} of [...made, ...handed]) {
+    const to = keepPack(carried(ctx, npcKey(key)), backpack);
+    if (to) putItem(ctx, {...ctx.db.item.id.find(id)!, slot:to, scope:scopeFor(npcKey(key), to, roomId)}); else unmake(ctx, id);
   }
   const by = piecesOf(ctx, asideFor(key));
   for (const [slot, def] of Object.entries(set)) {
@@ -1257,7 +1295,8 @@ function spill(ctx:Context, c:Actor) {
   for (const [i, it] of mine.entries()) {
     // Camps send people out for as long as somebody is there: what they were
     // given to use up, or to be saved by, is not to be had by felling them.
-    if (catalog.has(it.def) && ctx.db.issued.id.find(it.id)) { unmake(ctx, it.id); continue; }
+    // Nor is what somebody was handed once and has since put away for something better.
+    if ((catalog.has(it.def) || isKept(it.slot)) && ctx.db.issued.id.find(it.id)) { unmake(ctx, it.id); continue; }
     // Side by side, so each can be seen and reached for; never into a wall.
     const turn = 2*Math.PI*i/mine.length, r = mine.length > 1 ? 0.4 : 0;
     const to = {x:at.x + r*Math.cos(turn), z:at.z + r*Math.sin(turn)};
@@ -3211,7 +3250,7 @@ function across(ctx:Context, c:Actor, trader:string, {world}:Scene, far:number) 
 // Buy from one or sell to them: worked out again from what there is now (stalls.ts), and then both sides at once or neither.
 function trade(ctx:Context, c:Actor, ask:Extract<Intent, {act:'trade'}>, scene:Scene) {
   const at = stacksOn ? across(ctx, c, ask.trader, scene, DEAL.stay) : undefined, owner = carrierOf(c);
-  const done = at && takeUp(defs, at.stand, packed(ctx, owner), backpack, ask);
+  const done = at && takeUp(defs, at.stand, theirs(ctx, c), backpack, ask);
   if (!at || !done || typeof done === 'string') return;
   const buys = ask.side === 'buy', gold = {gold:done.gold}, goods = 'id' in done ? {} : {[done.resource]:done.n};
   const it = 'id' in done ? ctx.db.item.id.find(done.id) : undefined;
@@ -5555,13 +5594,20 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
 });
 
 // The towns' people, and all a town does (townsfolk.ts): on the camps' clock.
-const people = townsfolk({chip:conjuring.chip, first:(ctx, key) => catalog.size ? use.first(ctx, key) : undefined, raves:(ctx, key) => catalog.size > 0 && use.raves(ctx, key), heard:(ctx, key) => catalog.size ? drawn.heard(ctx, key) : undefined, heeded:drawn.heeded, seedOf, characterOf, charactersIn, perform, stride, leaper:leaperOf, part, delay, topple, falling, attackOn, targetOf, feudIn, sightIn, misses, canSee, chunkAt, issue, better:bettered, outfit, dropNpc, harmed,
+const people = townsfolk({chip:conjuring.chip, first:(ctx, key) => catalog.size ? use.first(ctx, key) : undefined, raves:(ctx, key) => catalog.size > 0 && use.raves(ctx, key), heard:(ctx, key) => catalog.size ? drawn.heard(ctx, key) : undefined, heeded:drawn.heeded, seedOf, characterOf, charactersIn, perform, stride, leaper:leaperOf, part, delay, topple, falling, attackOn, targetOf, feudIn, sightIn, misses, canSee, chunkAt, issue, better:bettered, keepsAll, outfit, dropNpc, harmed,
   // Whoever has a backpack gathers into that. An NPC has none: what a town's people carry is on their own rows.
   // undefined where nothing of the kind can be carried, too.
   pocket:(ctx, c) => stacksOn && c.kind !== 'npc' ? {
     room:what => roomInPack(defs, packed(ctx, carrierOf(c)), backpack, what),
     gain:(what, n) => { trades(ctx, c, {}, {[what]:n}); }} : undefined,
-  earns,
+  earns, pockets,
+  bid(ctx, c, stand) {
+    // What came with them was never made, and is nobody's to sell (trade).
+    const all = stacksOn ? theirs(ctx, c) : [], goods = all.filter(i=>i.id && !i.amount && !ctx.db.issued.id.find(i.id)), at = goods.length ? stand() : undefined;
+    // Only what the deal itself would go through for: with their pack full, the price of one piece may find no place where another's does.
+    const line = at && lines(defs, at, {goods, gold:0, room:true}).find(l=>l.side === 'sell' && !l.why && typeof takeUp(defs, at, all, backpack, {what:l.what, side:'sell', n:1, gold:l.gold}) !== 'string');
+    return line && {id:naming(line.what)!.id!, what:line.what, gold:line.gold};
+  },
   idle:(ctx, key) => !stunned(ctx, key) && !pendingAttack(ctx, key),
   harm:speed => fallRules ? fallDamage(fallRules, speed) : 0,
   gait:(ctx, c) => mountOf(ctx, c.key)?.kind.pace ?? (waysOf(ctx, c.key).quick ? BRISK_PACE : 1),

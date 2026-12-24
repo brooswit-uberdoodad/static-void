@@ -80,14 +80,16 @@ export const maySell = (s: Shelf, n = 1): boolean => Number.isInteger(n) && n > 
 export const shortOf = ({held, floor}: Pick<Shelf, 'held' | 'floor'>, making: number): number => Math.max(0, targetOf(floor) - held - making);
 
 /** What somebody can be fitted out with from what there is: the first of these sets there is every piece of. Where a job may
- * be taken with less (`least`: the slots nobody goes without), as much of the first as there is, once there is that. */
-export function setFrom(sets: readonly Loadout[], held: (item: string) => number, least?: readonly string[]): Loadout | undefined {
-  const whole = sets.find(s => Object.entries(pieces(s)).every(([item, n]) => held(item) >= n));
-  if (whole || !least || !sets.length) return whole;
-  const left = new Map<string, number>(), some: Record<string, string> = {}, slots = Object.keys(sets[0]);
-  for (const slot of [...least, ...slots.filter(s => !least.includes(s))]) {
-    const item = sets[0][slot], n = left.get(item) ?? held(item);
-    if (n > 0) { some[slot] = item; left.set(item, n - 1); } else if (least.includes(slot)) return undefined;
+ * be taken with less (`least`: the slots nobody goes without), as much of the first as there is, once there is that. What they
+ * have on already (`worn`) needs no second piece: a set is whole with it, and it isn't among what this gives. */
+export function setFrom(sets: readonly Loadout[], held: (item: string) => number, least?: readonly string[], worn: Loadout = {}): Loadout | undefined {
+  const has = Object.keys(worn).length > 0, rest = has ? sets.map(s => Object.fromEntries(Object.entries(s).filter(([slot, item]) => worn[slot] !== item))) : sets;
+  const whole = rest.find(s => Object.entries(pieces(s)).every(([item, n]) => held(item) >= n));
+  if (whole || !least || !rest.length) return whole;
+  const left = new Map<string, number>(), some: Record<string, string> = {}, slots = Object.keys(rest[0]), must = least.filter(s => slots.includes(s));
+  for (const slot of [...must, ...slots.filter(s => !must.includes(s))]) {
+    const item = rest[0][slot], n = left.get(item) ?? held(item);
+    if (n > 0) { some[slot] = item; left.set(item, n - 1); } else if (must.includes(slot)) return undefined;
   }
   return some;
 }
