@@ -67,11 +67,12 @@ function rises(unit, def, at, id = forge(def, at)) {
   const all = of(unit), first = eldest(all.filter(f => !rowOf(f).raid)); let seen, last
   w.until('one sets out to be master ' + unit, 120, () => going(unit + '-master').length === 1, look)
   const {key} = going(unit + '-master')[0], from = {...bodyOf({key})}; assert.ok(key === first || unit === 'worker' && all.some(f => f.key === key), 'who has been there longest, and of workers whoever has their hands free'); assert.equal(rowOf({key}).unit, N + '-' + unit); assert.equal(db.item.id.find(id).owner, asideFor(key))
-  const had = [...db.item.iter()].filter(i => i.owner === 'npc:' + key)
+  const gear = () => [...db.item.iter()].filter(i => i.owner === 'npc:' + key && i.def !== 'gold') // their pay is theirs too (towns-pay.test.cjs)
+  const had = gear()
   const spare = forge(def, at); let far = 0
   w.until('and becomes it', 240, () => { const h = db.hiring.key.find(key), b = bodyOf({key}); if (last) assert.ok(off(last, b) < 5, 'on foot, a second at a time'); last = {x: b.x, z: b.z}; far = Math.max(far, off(from, b)); if (h) seen = {work: h.work, kind: db.station.key.find(key).kind, job: rowOf({key}).job, paid: h.until > 0n}; return !h }, look)
   assert.deepEqual(seen, {work: at, kind: 'master', job: 'learn', paid: true}, 'at a place for a master, and paid for')
-  assert.equal(rowOf({key}).unit, N + '-' + unit + '-master'); const mine = [...db.item.iter()].filter(i => i.owner === 'npc:' + key)
+  assert.equal(rowOf({key}).unit, N + '-' + unit + '-master'); const mine = gear()
   assert.deepEqual(mine.map(i => [i.id, i.def, i.slot]), [...had.map((i, k) => [i.id, i.def, 'pack:' + (7 - k)]), [id, def, 'kit0.mainHand']], 'that one, with what they had put away, and nothing else'); assert.equal(bodyOf({key}).equipment, 'item:' + def); assert.equal(db.npc.key.find(key).health, w.unit(N, N + '-' + unit).health + 3)
   w.run(90, () => { look(); assert.equal(going(unit + '-master').length, 0, 'nobody else, with another there to wear') })
   assert.equal(db.item.id.find(spare).owner, stockOf(T))
