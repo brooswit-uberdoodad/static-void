@@ -924,6 +924,10 @@ export function landOf(def: TownsDef, work: Work): Stock {
 
 // ---- The plan ----
 
+/** A legacy layout alias is still the same gate for traversal and defense. */
+export const isTownGate = (def:TownsDef, structure:string|undefined):boolean =>
+  !!def.ring && !!structure && (structure === def.ring.gate || structure === def.legacyStructures?.[def.ring.gate]);
+
 /** The pieces of a town's wall to look out from, in the order they are manned,
  * and which way is out: each gate first, then whatever else has a way up of its
  * own. stands: whether a work is in use. Past the gates only pieces joined to
@@ -933,7 +937,7 @@ export function wallWatch(def: TownsDef, plan: Pick<TownPlan, 'works'>, stands: 
   const pieces = plan.works.flatMap((w, work) => {
     if (!w.ring || !stands(work)) return [];
     const p = def.structures[w.structure], odd = w.turns & 1, [x, z] = step[side(2, w.turns)];
-    return [{work, out: {x, z}, gate: w.structure === def.ring!.gate, up: climbs(p), x0: w.tx, z0: w.tz, x1: w.tx + (odd ? p.depth : p.width), z1: w.tz + (odd ? p.width : p.depth)}];
+    return [{work, out: {x, z}, gate: isTownGate(def,w.structure), up: climbs(p), x0: w.tx, z0: w.tz, x1: w.tx + (odd ? p.depth : p.width), z1: w.tz + (odd ? p.width : p.depth)}];
   });
   const joined = pieces.filter(p => p.gate);
   for (const a of joined) for (const b of pieces) {
