@@ -164,18 +164,21 @@ chunks loaded around the room's players.
   shield's own `impact`); otherwise, with both feet on the ground, a forward
   kick (Impact 2, and a point more for each of the kicker's `kick` skill). Neither deals damage by default: their Impact alone makes a
   bash at least a flinch and a kick at least a stagger, so a cell back. The game's
-  optional `bash` export changes `{impact, damage, reach, arc, cooldownMicros}` for `shield` and `kick`. It reaches
+  optional `bash` export changes `{impact, damage, reach, arc, cooldownMicros, foes}` for `shield` and `kick`. It reaches
   within `reach` cells in front of the facing `ax, az` and on the
   same floor (feet less than `BODY` apart, so not a storey up), shares the
   action sequence and recovery with `actionIntent`, and one that meets
-  nobody still recovers. A shield bash is for the room's creature. A kick is for
+  nobody still recovers. With `foes` true it is for
   the nearest character there with nothing solid between: the creature, or
-  anybody a swing would count (`sweepHit`, asked with the equipment `'kick'`),
-  never an ally, and a raised shield doesn't stop it. There is none from a
-  ridable or with hands on a wall, a ledge or a ladder. It is every character's action
+  anybody a swing would count (`sweepHit`, asked with the equipment `'shield'`
+  or `'kick'`), never an ally. With it false it is for the room's creature alone,
+  whatever stands between. A kick has it true unless the game says otherwise, a
+  shield bash only if the game says so (`bash = {shield:{foes:true}}`). A raised
+  shield stops neither. There is no kick from a
+  ridable or with hands on a wall, a ledge or a ladder. Either is every character's action
   (`{act:'bash', ax, az}`, character.ts): an NPC with a `kick` skill and its off
   hand free kicks a foe in reach, then fights on for 3 seconds or more before
-  the next. `kick.test.cjs` runs it with players and NPCs.
+  the next. No NPC raises a shield yet, so none bashes with one. `kick.test.cjs` runs both at players and NPCs.
   The off hand is free (`hands(...).offhandFree` in items.ts, `offhandFreeOf`
   for any character, `StaticVoidRoomSession.OffhandFree` in the client) with
   the kit put away, or drawn with nothing in the off hand and its weapon not

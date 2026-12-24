@@ -7,7 +7,9 @@
 //      and a point more for each point of the skill (0 unless the game says so).
 //   3. Whom and when it doesn't: a friend, somebody behind, out of reach, a storey
 //      up or behind a wall; in the air, hanging or recovering.
-//   4. A shield raised is a bash, for the creature alone; one lowered doesn't stop a kick.
+//   4. A shield raised is a bash, for the creature alone unless the game says it is
+//      for foes: then it meets, and misses, whom a kick would, a player or an
+//      NPC, by its own force. One lowered doesn't stop a kick.
 //   5. An NPC's AI kicks with a skill for it and a free off hand, then fights on.
 //   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/kick.test.cjs
 'use strict'
@@ -24,12 +26,13 @@ assert.ok(source.includes(slime))
 
 // A room with two players and a fighter of each of two camps, where everybody's
 // kick skill is `kick` (undefined: the game says nothing of it).
-function room(name,kick) {
+// moves: the game's bash numbers.
+function room(name,kick,moves=kick===undefined?'':'kick:{reach:2.5}') {
   const out=path.join(all,name); fs.mkdirSync(out)
   const skills=kick===undefined?{}:{skills:{kick}}
   fs.writeFileSync(path.join(out,'rules.ts'),source.replace(slime,slime.replace('if (','if (!ground || x > 2 && '))+
     `\nexport const kitsOnly = true;\nexport const fists = {equipment:'fists', swing:{windupMicros:150_000n, activeMicros:100_000n, recoveryMicros:250_000n}};\n`+
-    (kick===undefined?'':`export const skills = {kick:${kick}};\nexport const bash = {kick:{reach:2.5}};\n`))
+    (kick===undefined?'':`export const skills = {kick:${kick}};\n`)+(moves&&`export const bash = {${moves}};\n`))
   const pack=JSON.parse(fs.readFileSync(path.join(world,'fixtures/tower-world.json'),'utf8'))
   const wave=[{creature:'fighter',equipment:'sword',count:1,health:20,...skills}]
   pack.structures.push({id:10,name:'ember-camp',root:true,radius:2,landmark:{min:9,max:14},flatten:true},
@@ -104,7 +107,7 @@ function room(name,kick) {
 const N=1_000_000
 
 // ---- 1. Rules ----
-const plain=room('plain'), able=room('able',1)
+const plain=room('plain'), able=room('able',1), shoving=room('shoving',undefined,'shield:{foes:true,reach:2.5}')
 { const {hands}=plain.lib('items'), {skillsOf,UNSKILLED}=plain.lib('skills')
   const defs={sword:{hand:'one',dual:true,equipment:'sword'},axe:{hand:'versatile',equipment:'axe',twoHandedEquipment:'axe2'},bow:{hand:'two',equipment:'bow'},shield:{hand:'off',block:true}}
   const free=(main,off,{drawn=true,gripMask=0}={})=>hands(defs,[[main,'mainHand'],[off,'offHand']].filter(([def])=>def).map(([def,hand])=>({id:0n,def,slot:'kit0.'+hand})),{activeKit:0,drawn,gripMask}).offhandFree
@@ -166,6 +169,37 @@ for (const [r,want] of [[plain,{state:'stagger',back:1}],[able,{state:'knockdown
   A.kick(0,N); assert.equal(hitOf(T),undefined,'a shield bash is for the creature'); assert.equal(Number(A.readyAt()-able.time()),600_000)
   api.setGuard(a,{blocking:false,ax:0,az:0}); A.hold() }
 
+// The same with a game whose shield bash is for foes, at a player and at an NPC.
+{ const {A,B,E,T,a,b,stand,put,hitOf,api,db,walk,tick,survey,time}=shoving
+  const guard=(p,on)=>{ api.setGuard(p,{blocking:on,ax:0,az:on?N:0}); assert.equal(!!db.stance.identity.find(p.sender).blocking,on) }
+  A.hold('sword','shield')
+  const bashes=(foe,where={x:0,z:1},at={x:0,z:0},ax=0,az=N)=>{ guard(a,false); stand(A,at,foe,where); guard(a,true); A.kick(ax,az) }
+  for (const foe of [B,T]) {
+    // Impact 1 and the shield's own 1: a stagger, thrown a cell back, no harm.
+    bashes(foe)
+    const hit=hitOf(foe); assert.ok(hit,'the bash meets '+foe.key)
+    assert.deepEqual([hit.cause,hit.state,hit.by,foe.health(),foe.body().z],['bash','stagger','c0ffeeA',20,2],foe.key)
+    assert.deepEqual([Number(A.readyAt()-time()),db.stance.identity.find(a.sender).blocking],[600_000,true],'its own recovery, the shield still up')
+    assert.deepEqual(api.hitStatesInMyRoom(a).find(h=>h.cause==='bash'),api.hitStatesInMyRoom(b).find(h=>h.cause==='bash'),'both players are told the same')
+    for (const [why,where] of [['behind',{x:0,z:-1}],['out of reach',{x:0,z:3}],['a storey up',{x:0,z:1,y:walk.LEVEL??2.4}]]) {
+      bashes(foe,where); assert.equal(hitOf(foe),undefined,why+', '+foe.key) }
+    // A friend nearer by is neither hit nor cover.
+    guard(a,false); stand(A,{x:0,z:0},foe,{x:0,z:1.4}); put(E,{x:.3,z:.8}); guard(a,true); A.kick(0,N)
+    assert.deepEqual([hitOf(foe)?.cause,hitOf(E)],['bash',undefined])
+    // Not through a wall, by the same shield that reaches as far without it.
+    const key='alpha:0:0', open=db.chunk.key.find(key).payload, walled=JSON.parse(open); walled.tiles.push({id:20,x:1,z:1,turns:0})
+    for (const wall of [true,false]) {
+      db.chunk.key.update({...db.chunk.key.find(key),payload:wall?JSON.stringify(walled):open})
+      assert.equal(survey.solidCells(db.chunk.key.find(key).payload).has('1,1'),wall)
+      bashes(foe,{x:1,z:2},{x:1,z:0}); assert.equal(hitOf(foe)?.cause,wall?undefined:'bash',(wall?'through a wall, ':'as far as the game says, ')+foe.key) }
+  }
+  bashes(E); assert.equal(hitOf(E),undefined,'a friend')
+  // A raised shield keeps swings off, never a bash.
+  B.hold('sword','shield'); guard(a,false); stand(A,{x:0,z:0},B,{x:0,z:1}); guard(a,true); api.setGuard(b,{blocking:true,ax:0,az:-N}); A.kick(0,N); assert.equal(hitOf(B)?.cause,'bash')
+  guard(a,false); A.kick(0,N); for (let i=0; i<14; i++) tick()
+  // Nobody but a player raises a shield so far, so an NPC with one kicks.
+  E.hold('sword','shield'); stand(E,{x:0,z:0},T,{x:0,z:1}); E.kick(0,N); assert.equal(hitOf(T)?.cause,'kick') }
+
 // ---- 5. What an NPC makes of it ----
 { const wants=(r,main,off,foe=r.T)=>{
     r.E.hold(main,off); r.stand(r.E,{x:0,z:0},foe,{x:0,z:1}); const ctx=r.now(), {world}=r.sceneOf(ctx,'alpha')
@@ -180,4 +214,4 @@ for (const [r,want] of [[plain,{state:'stagger',back:1}],[able,{state:'knockdown
   const did=new Set()
   for (let i=0; i<160; i++) { tick(true); const hit=hitOf(T); if (hit) did.add(hit.cause); if (db.attack.key.find(E.key)?.phase==='strike') did.add('punch') }
   assert.ok(did.has('kick')&&did.has('punch'),'it kicks and punches: '+[...did]) }
-console.log('PASS kick: one kick for players and NPCs, a cell back and no harm, further by the kick skill; not at friends, behind, out of reach, a storey up, through a wall, in the air, hanging or recovering; a raised shield still bashes; an NPC with the skill and a free off hand kicks, then fights on')
+console.log('PASS kick: one kick for players and NPCs, a cell back and no harm, further by the kick skill; not at friends, behind, out of reach, a storey up, through a wall, in the air, hanging or recovering; a raised shield still bashes, the creature alone or, where the game says so, whom a kick would, never a friend or through a wall; an NPC with the skill and a free off hand kicks, then fights on')

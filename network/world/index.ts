@@ -3347,15 +3347,15 @@ function bash(ctx:Context, c:Actor, ax:number, az:number, world:ReturnType<typeo
   const at = spot(c), feet = feetOf(world, c), feud = feudIn(ctx, roomId), g = ground(ctx, roomId);
   const clear = clearFrom(world, at, feet + (body ? heightOf(body) : BODY)*CHEST);
   // The nearest in front, on the same floor: the same x, z a storey up or down is
-  // out of reach. A shield bash is for the creature alone. A kick meets
-  // whom a swing would, asking the game's sweepHit whether they count (as
-  // 'kick'), with nothing solid between; the creature always does.
+  // out of reach. A move for foes (impact.ts BashMove) meets whom a swing would, asking the
+  // game's sweepHit whether they count (as 'shield' or 'kick'), with nothing
+  // solid between; the creature always counts. One that isn't is for the creature alone.
   let foe:Actor | undefined, near = Infinity;
   for (const o of charactersIn(ctx, roomId)) {
-    if (!o.health || o.key === c.key || (kind === 'shield' && o.kind !== 'creature')) continue;
+    if (!o.health || o.key === c.key || (!move.foes && o.kind !== 'creature')) continue;
     const there = spot(o), away = Math.hypot(there.x - at.x, there.z - at.z);
     if (away >= near || !inFront(at.x, at.z, ax, az, there.x, there.z, move.reach, move.arc) || Math.abs(feet - feetOf(world, o)) >= BODY) continue;
-    if (kind === 'kick') {
+    if (move.foes) {
       if (o.kind !== 'creature' && (!mayStrike(c, o, feud) || rules.sweepHit?.({x:c.x, z:c.z, equipment:kind}, victimOf(c, o, feud), g) === undefined)) continue;
       const way = toward(at, there);
       if (way && clear(way.x, way.z, away) < away) continue;
