@@ -2559,7 +2559,6 @@ const toppling = (ctx:Reading) => Number(ctx.db.toppled.count()) > 0;
 // own, NPCs whatever they were at and players who are knocked down. Nobody hangs in
 // the air until they are up. Nothing else moves them meanwhile (campTurn, townsfolk.ts act).
 function comeDown(ctx:Context, roomId:string, scene:Scene) {
-  if (!toppling(ctx)) return;
   for (const row of [...ctx.db.toppled.iter()].sort((a, b) => a.key < b.key ? -1 : 1)) {
     if (row.roomId !== roomId) continue;
     const c = characterOf(ctx, row.key);
@@ -4266,7 +4265,9 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
   forgive(ctx, roomId);
   const scene = sceneOf(ctx, roomId);
   sendWaves(ctx, roomId, scene);
-  comeDown(ctx, roomId, scene);
+  // Over what the seed says is there, also where no player has the chunk: on nothing but
+  // loaded ones, a town's own would go on down through the ground under their feet.
+  if (toppling(ctx)) comeDown(ctx, roomId, sceneOf(ctx, roomId, true));
   if (ridables) tendRidables(ctx, roomId, sceneOf(ctx, roomId, true));
   for (const u of units()) {
     const c = characterOf(ctx, npcKey(u.key));
