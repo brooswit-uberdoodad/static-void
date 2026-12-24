@@ -5208,7 +5208,7 @@ export const hitStatesInMyRoom = db.view({name:'hit_states_in_my_room', public:t
 const CAMP_TICK = 100_000n;
 const WALK_TICKS = Number(CAMP_TICK / TICK_MICROS);
 type Mind = NonNullable<ReturnType<Context['db']['campUnit']['key']['find']>>;
-const unitOf = (u:Mind):Pick<WaveUnit, 'health' | 'pace' | 'rest' | 'scavenge'> | undefined =>
+const unitOf = (u:Mind):Pick<WaveUnit, 'health' | 'pace' | 'rest' | 'scavenge'> & {stays?:boolean} | undefined =>
   camps.find(d=>d.name===u.camp)?.wave[u.kind] ?? (catalog.size ? callingOf(callings, u.camp) : undefined);
 
 // How whoever holds it fights, if at all: a shooter by the kind of its shot.
@@ -5580,6 +5580,7 @@ function think(ctx:Context, c:Actor, u:Mind, scene:Scene):Intent[] {
     mind({foe:foe.key, fx:facing.x, fz:facing.z, loot:0n});
     return attack && now >= c.readyAt + micros(unit.rest ?? 0) ? [attack] : [];
   }
+  if (unit.stays) { mind({foe:foe?.key ?? '', ...(foe ? {fx:facing.x, fz:facing.z} : {})}); return []; }
   // Gear comes after staying alive: not with a foe near, nor with one who
   // could hit it from where they are.
   const looks = !!unit.scavenge && (u.loot !== 0n || now >= u.lootAt);
