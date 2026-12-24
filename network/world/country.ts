@@ -304,6 +304,8 @@ export const lookoutsOf = (here: TownHere): {n: number, out: Cell}[] => (here.na
   .map(o => { const [x, z] = step[(frontOf(o) + 2) & 3]; return {n: o.n, out: {x, z}}; });
 const within = ({site, natural}: TownHere, x: number, z: number, by = 0) => !natural && x >= site.x - by && z >= site.z - by && x < site.x + site.size + by && z < site.z + site.size + by;
 
+/** One number for a cell: asked for so often that a text would show. */
+const keyOf = (x: number, z: number) => x * 0x100000 + z;
 const wider = new WeakMap<TownHere, Map<string, TownHere>>();
 /** The same town with its outposts. One without any is itself. cells: where a work of theirs has blocks, or undefined for one not begun.
  * height: the ground there: on to what has footing deeper than that, somebody still comes level with it. */
@@ -316,9 +318,9 @@ export function withOutposts(here: TownHere, rows: readonly (OutpostRow | LotRow
   const key = outposts.map(o => [o.n, o.x, o.z, o.base, o.cells.length, o.road?.length, o.way].join()).join('|');
   let t = known.get(key);
   if (!t) {
-    const over = new Map<string, number[]>(), low = new Map<string, {y: number, up: number}>(), bases = new Map<string, number>(), paved = new Map<string, number>();
+    const over = new Map<number, number[]>(), low = new Map<number, {y: number, up: number}>(), bases = new Map<number, number>(), paved = new Map<number, number>();
     const mark = (c: Under, work: number) => {
-      const k = c.x + ',' + c.z, list = over.get(k);
+      const k = keyOf(c.x, c.z), list = over.get(k);
       const up = c.up ?? c.y, was = low.get(k);
       if (!was) low.set(k, {y: c.y, up}); else {
         const [a, b] = was.y <= c.y ? [was, {y: c.y, up}] : [{y: c.y, up}, was];
@@ -328,16 +330,16 @@ export function withOutposts(here: TownHere, rows: readonly (OutpostRow | LotRow
     };
     for (const o of outposts) {
       for (const c of o.cells) mark(c, hallAt(o.n));
-      for (const c of o.road ?? []) { mark(c, roadAt(o.n)); paved.set(c.x + ',' + c.z, c.stair ? Infinity : c.top ?? c.y); }
-      const p = pieceOf(o), own = new Set(p && o.cells.map(c => c.x + ',' + c.z));
-      for (const c of p ? rowsOf(p).flat() : []) { const k = c.x + ',' + c.z; if (own.has(k) && !paved.has(k)) paved.set(k, c.up === undefined ? c.y : Infinity); }
+      for (const c of o.road ?? []) { mark(c, roadAt(o.n)); paved.set(keyOf(c.x, c.z), c.stair ? Infinity : c.top ?? c.y); }
+      const p = pieceOf(o), own = new Set(p && o.cells.map(c => keyOf(c.x, c.z)));
+      for (const c of p ? rowsOf(p).flat() : []) { const k = keyOf(c.x, c.z); if (own.has(k) && !paved.has(k)) paved.set(k, c.up === undefined ? c.y : Infinity); }
     }
     const raised = (x: number, z: number) => {
-      const k = x + ',' + z, c = low.get(k);
+      const k = keyOf(x, z), c = low.get(k);
       if (c && !bases.has(k)) bases.set(k, c.up > c.y ? treadOf(height(x, z), c.y, c.up) : c.y);
       return bases.get(k);
     };
-    t = {...here, outposts, raised, paved: (x, z) => paved.get(x + ',' + z), worksAt: (x, z) => within(here, x, z) ? here.worksAt(x, z) : over.get(x + ',' + z) ?? here.worksAt(x, z)};
+    t = {...here, outposts, raised, paved: (x, z) => paved.get(keyOf(x, z)), worksAt: (x, z) => within(here, x, z) ? here.worksAt(x, z) : over.get(keyOf(x, z)) ?? here.worksAt(x, z)};
     if (known.size >= 8) known.delete(known.keys().next().value!);
     known.set(key, t);
   }

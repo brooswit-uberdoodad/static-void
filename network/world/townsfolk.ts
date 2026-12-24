@@ -517,9 +517,14 @@ export function overlayOf(ctx: Context, roomId: string, seed: number): Overlay |
   if (!towns) return undefined;
   const sites = townsIn(ctx, roomId, seed), known = new Map<string, Fabric | undefined>();
   const wide = sites.some(t => t.outposts); // most towns have nothing outside
-  const townAt = (x: number, z: number) =>
-    sites.find(t => x >= t.site.x && z >= t.site.z && x < t.site.x + t.site.size && z < t.site.z + t.site.size) ??
-    (wide ? sites.find(t => t.raised?.(x, z) !== undefined) : undefined);
+  // The same cell is asked for again and again: by raised, by spans and by open.
+  let lastX = NaN, lastZ = NaN, last: TownHere | undefined;
+  const townAt = (x: number, z: number) => {
+    if (x === lastX && z === lastZ) return last;
+    lastX = x; lastZ = z;
+    return last = sites.find(t => x >= t.site.x && z >= t.site.z && x < t.site.x + t.site.size && z < t.site.z + t.site.size) ??
+      (wide ? sites.find(t => t.raised?.(x, z) !== undefined) : undefined);
+  };
   const felled = (x: number, z: number) => {
     const row = ctx.db.felling.key.find(treeKey(roomId, x, z));
     return row && !row.left ? row : undefined;
