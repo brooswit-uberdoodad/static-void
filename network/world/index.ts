@@ -18,7 +18,7 @@ import {angerFor, atWar, saddled} from './towns';
 import {type RidableKind, FIRST_OWED, MOUNT_REACH, exposed, refusal, roam, shared, SHY} from './ridables';
 import {faded, owed, shifted, type Weight} from './repute';
 import {resident, type SpawnRow, type Stance} from './spawns';
-import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, mayMend, canWalk, spot} from './character';
+import {type Character, type Body, type Intent, type Side, type Feud, relation, mayStrike, mayShoot, mayMend, maySupport, canWalk, spot} from './character';
 import {type WaveUnit, type Gear, rivals, nextWave, nearest, stepToward, reachOf, wayTo, openNear, type Reach} from './camps';
 import {move, run, farthest, paced, laden, DUCK, PACE, SPRINT_START, TURN_RATE, bars, downhill, ran as onTheRun, cellOf, validInput, validAct, SPRINT, refill, held, reseat, unheld, rideOf, riding as rideAs, SKIDS, RUN, floors, fitsAt, headroom, straight, clinging, heightOf, BODY, LIP, RADIUS, STEP_DOWN, INPUT_SCALE, STEP, SPEED, SPRINT_MAX, TICK_MICROS, TICK_SECONDS, BUDGET_MICROS, WALLRUN_DAMPER, WALLJUMP, GRAVITY, FALL_SPEED, featherTicks, wallrunTicks, type Columns, type Slopes, type Sprint, type Walker, type Walljump, type Wallrun} from './walk';
 import {skillsOf, UNSKILLED, type Skills} from './skills';
@@ -3046,7 +3046,7 @@ function hitCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy):'
   if (by.cause !== 'shot' && by.cause !== 'collision') unveil(ctx, by.who);
   if (c.health) wronged(ctx, c.roomId, c.faction, by.who);
   if (catalog.size && c.health) ({damage, by} = use.tempered(ctx, c, damage, by));
-  let past = damage && c.health ? damage - warded(ctx, c, damage) : damage;
+  let past = damage && c.health ? damage - warded(ctx, c, damage, by.who) : damage;
   if (catalog.size && past && c.health) past -= use.shelled(ctx, c, past);
   if (damage && !past && !by.fells && !by.push) return 'blocked';
   // Up on something: what isn't meant for them alone is shared with it, the one
@@ -3100,9 +3100,10 @@ function hitCharacter(ctx:Context, c:Actor, damage:number, g:Ground, by:HitBy):'
 }
 
 // How much of what would hurt a character the wards by them take (ward rows),
-// the oldest first: those of an ally or their own, near enough with no wall
-// between. One with nothing more to take is over.
-function warded(ctx:Context, c:Actor, damage:number):number {
+// the oldest first: their own and those of whoever may help them (character.ts
+// maySupport), near enough with no wall between. Nobody's ward is in the way of
+// their own blow at one who is no ally. One with nothing more to take is over.
+function warded(ctx:Context, c:Actor, damage:number, who:string):number {
   if (!Number(ctx.db.ward.count())) return 0;
   const now = ctx.timestamp.microsSinceUnixEpoch, {roomId} = c;
   let left = damage, seen:{world:ReturnType<typeof arrowWorld>, feud:Feud} | undefined;
@@ -3110,7 +3111,8 @@ function warded(ctx:Context, c:Actor, damage:number):number {
     const shot = left && row.up && row.takes ? ctx.db.projectile.id.find(row.id) : undefined, f = shot && ctx.db.flight.id.find(row.id);
     if (!shot || !f || shot.roomId !== roomId || f.launchedAt + f.end <= now) continue;
     seen ??= {world:arrowWorld(ctx, roomId), feud:feudIn(ctx, roomId)};
-    if (relation(sideOf(ctx, shot), c, seen.feud) !== 'ally' || !inBurst(shot, row.radius, targetOf(seen.world, c), seen.world.solid)) continue;
+    const side = sideOf(ctx, shot);
+    if (!maySupport(side, c, seen.feud) || side.key === who && relation(side, c, seen.feud) !== 'ally' || !inBurst(shot, row.radius, targetOf(seen.world, c), seen.world.solid)) continue;
     const taken = Math.min(left, row.takes);
     left -= taken;
     ctx.db.ward.id.update({...row, takes:row.takes - taken});

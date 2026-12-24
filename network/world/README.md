@@ -974,12 +974,19 @@ An empty or missing list changes nothing in a game: no slots, no rows.
 * **Who.** Any Character, through the one `perform` (`{act: 'use', ...}` in `character.ts`): a player's
   client asks with `useIntent`, a camp's NPC with something in its quick slots by its own `ai` word.
   The checks are the same (`uses.ts`). Townsfolk don't ask yet.
+* **Whom it helps.** What is for `friends` reaches allies, the user where it is a burst or a nova,
+  and any player in the room who isn't a foe of the user (`maySupport` in `character.ts`: a faction at
+  war, a grudge or a town's anger makes one). A foe gets nothing of it, nor does an NPC that is no
+  ally. Nothing for `friends` may hurt (`harm`, `push`, `burning` and `poisoned` are refused there).
+  An NPC still picks only allies to help.
 * **A free off hand** (`hands` in `items.ts`, `offhandFree`), as the character stands: a two-handed
   weapon that is put away leaves it free, the same one drawn doesn't, nor does anything in the off
   hand of a drawn kit. Artifacts don't need one. A refusal costs nothing.
 * **One very item.** `useIntent` names the item (`item`) as well as the slot. Another one there,
   of the same kind too, is answered `changed`. One that is moved, swapped or dropped before
   the cast is over breaks the use: no charge of either is spent, and the other is neither used nor shown.
+* **When a charge is spent.** As the cast ends and it goes off, whomever it then reaches: a bolt for
+  friends that finds nobody to help costs one like a knife that misses.
 * **Charges** are one saved time for each item, `usable_charge.full`, when all of them are back;
   they come back one after another. It goes with the item wherever that goes, so leaving, coming back,
   another slot, another owner and a republish change nothing. An item is never used up itself.
@@ -2175,8 +2182,9 @@ whole number of health, for the game's `projectile` hook). That is a shot like a
 other, released with the same `shoot` intent by any character who holds such a
 thing, a player too, but it hurts nobody: it gives that much health back to the
 first friend it reaches who is hurt, up to what they came with, and passes by
-everybody else. A friend is somebody of the shooter's own faction, so a player who
-has none mends nobody. Healers are trained and paid for like soldiers, with a
+everybody else. A friend is somebody of the shooter's own faction, or any player who
+isn't a foe of theirs (`maySupport` in `character.ts`); a player without a faction
+mends other players and no NPC. A town's healer goes to its own people only. Healers are trained and paid for like soldiers, with a
 `share` and a place in the raid's cost, from the building named in `at`, and fight
 nobody. Anywhere inside the town they walk to whoever is hurt, each to somebody else
 where there are several; with nobody hurt they wait in the ground-floor room of that
@@ -2240,7 +2248,7 @@ one place each, paid for and learnt where the unit says.
 friend it mends then has a ward left on the floor by them for `seconds` (0.25 to 30);
 one that finds nobody hurt leaves none. The ward takes what would hurt its sender or a
 friend of theirs within `radius` cells of it (up to 6) with no wall between, whoever or
-whatever it is from, until it has taken `takes` in all, and is over then. Where several
+whatever it is from (but the sender's own blow at a player who is no ally), until it has taken `takes` in all, and is over then. Where several
 reach somebody, the oldest is used first. A blow it takes the whole of is `blocked`,
 as by a raised shield: no harm and no reaction. Of a bigger one the rest goes
 through. It moves with nobody, shelters none of the other side and does not protect the

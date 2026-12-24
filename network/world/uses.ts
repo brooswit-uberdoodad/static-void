@@ -10,7 +10,7 @@
 // before the cast is over, the use is broken: it costs nothing, and what is in the
 // slot by then is neither used nor shown.
 import type {Context, Reading, Actor, HitBy, Scene} from './index';
-import {type Side, type Feud, relation, mayShoot, mayMend, spot} from './character';
+import {type Side, type Feud, relation, mayShoot, mayMend, maySupport, spot} from './character';
 import {type Vec, type Target, aimOf, inBurst} from './arrow';
 import {type Held, quickSlot, quickCount} from './items';
 import {CONDITIONS, BRITTLE, MARKED, KEEN, FORCEFUL, type Hands, reach, land, onBodies} from './effects';
@@ -129,7 +129,7 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
 
   // ---- What an entry does ----
   const reached = (by:Side, c:Actor, who:Who, feud:Feud) => c.health > 0 && c.kind !== 'ridable' &&
-    (who === 'all' || (who === 'self' ? c.key === by.key : who === 'foes' ? mayShoot(by, c, feud) : relation(by, c, feud) === 'ally'));
+    (who === 'all' || (who === 'self' ? c.key === by.key : who === 'foes' ? mayShoot(by, c, feud) : maySupport(by, c, feud)));
   function near(ctx:Context, by:Side, roomId:string, world:World, at:Vec, radius:number, who:Who):string[] {
     const feud = h.feudIn(ctx, roomId);
     return [...h.charactersIn(ctx, roomId)].filter(c => (who === 'foes' && c.kind === 'ridable' ? c.health > 0 && mayShoot(by, c, feud) : reached(by, c, who, feud)) &&
@@ -474,7 +474,7 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
       } else if (e.ai === 'friend') {
         const feud = h.feudIn(ctx, c.roomId);
         for (const o of h.charactersIn(ctx, c.roomId)) {
-          if (!mayMend(side, o, feud) || !able(ctx, side, world, e.does, o, undefined, 'friends')) continue;
+          if (relation(side, o, feud) !== 'ally' || !mayMend(side, o, feud) || !able(ctx, side, world, e.does, o, undefined, 'friends')) continue;
           const t = h.targetOf(world, o), aim = flies(f) ? h.aimAt(c, t, shot, world) : undefined;
           if (aim) return at(aim);
           if (f.kind === 'nova' && inBurst(middle(world, c), f.radius!, t, world.solid)) return at();
