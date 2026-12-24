@@ -196,6 +196,10 @@ export function upgrade(defs: Defs, carried: readonly Held[], def: string, kit: 
   return best;
 }
 
+// A town's custodian carries home at most this many things they found (errands.ts LOAD), in the first places of their backpack. What any
+// of a town's people have in a place after those is their own, and no custodian brings it to a fence.
+export const FINDS = 3;
+export const isKept = (slot: string) => packIndex(slot) >= FINDS;
 // The first free backpack place, or undefined when the backpack is full.
 export function freePack(carried: readonly Held[], backpack: number): string | undefined {
   const used = new Set(carried.map(i => i.slot));
