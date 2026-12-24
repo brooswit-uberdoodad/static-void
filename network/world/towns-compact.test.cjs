@@ -43,3 +43,19 @@ const paid=[...w.db.lot.iter()].find(l=>l.town==='alpha/'+who&&l.name==='market'
 assert.equal(c2.structureAt(paid),'market-small','the real growth loop chooses affordable compact even with a legal primary')
 assert(w.stores(who).stone>=8&&w.stores(who).stone<32,'compact affordable, primary unaffordable')
 console.log('PASS actual town growth reserved compact with only '+w.stores(who).stone+' stone; full land price 32 and compact 8')
+
+// The land is charged when work actually starts, not when it is reserved.
+// Finish any road work directly in this fixture, leaving the real land debits
+// observed by the ledger; the market must pay its own compact footprint.
+const key=paid.key;let before=w.stores(who).stone,after=before;w.books()
+w.until('real compact work is started',60,()=>!!w.db.townWork.key.find(key),()=>{
+  w.books()
+  if(w.db.townWork.key.find(key)){after=w.stores(who).stone;return}
+  for(const k of w.works(who))if((k.name==='road'||k.name==='path')&&!k.finished)w.raise(k)
+  w.books();before=w.stores(who).stone
+})
+assert.equal(before-after,8,'actual compact ground debit is the selected area, not primary')
+const work=w.db.townWork.key.find(key),plan=w.db.townPlan.key.find(key)
+assert.equal(work.name,'market');assert.ok(work.total>0&&plan.blocks.length>0)
+assert.ok(JSON.parse(plan.spots).some(s=>s.name.startsWith('station:')),'actual compact work has its stations')
+console.log('PASS actual compact work land debit '+before+' -> '+after+' with '+work.total+' blocks and stored stations')
