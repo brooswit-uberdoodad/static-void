@@ -3105,7 +3105,8 @@ Without more data loads go to the hall, and to an outpost or a building that `ta
 `each` is how many goods it holds, of all kinds together, unless the building says another number
 (`holds`, 0 for none). It takes a whole load or none of it. Workers walk to the nearest one with room;
 one they find no way into is left out for a while, and the hall takes whatever comes. What is made
-where there is no room for it goes to the hall as well. A building with more in it than it holds (the
+where there is no room for it goes to the hall as well. A custodian whose own building is full walks on
+to the nearest with room. A building with more in it than it holds (the
 data changed) keeps it all and takes no more. `storehouse: true` on a building sends loads there first,
 as long as it is no more than `detour` cells (16) further than the nearest.
 

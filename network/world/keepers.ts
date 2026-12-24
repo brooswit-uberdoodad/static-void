@@ -24,6 +24,9 @@ type Way = 'found' | 'none' | 'later';
 export interface Lent<M extends Mind> {
   roleOf(m: M, f: Folk): JobRole | undefined;
   deskOf(m: M): Node & {work: number};
+  /** Where that much of what they have goes: their desk, if there is room for it there, or else the nearest stores with room; and with no way there. */
+  roomFor(m: M, load: Price): Node & {work: number};
+  noWay(m: M, work: number): void;
   anvilsOf(m: M): Node[];
   /** Whether that is in their town, or by an outpost of it. */
   inside(m: M): (x: number, z: number) => boolean;
@@ -61,22 +64,25 @@ export function keepers<M extends Mind>(h: Lent<M>) {
     if (row && left) { if (left < row.amount) ctx.db.stack.id.update({...row, amount: left}); return; }
     ctx.db.item.id.delete(id); ctx.db.stack.id.delete(id); ctx.db.issued.id.delete(id);
   }
-  /** Home with what they have, to where the town's fences have it from then on, or the town has it in its stores. */
+  /** Home with what they have, to where the town's fences have it from then on, or the town has it in its stores. What there is no
+   * room for at home goes to stores with room first (towns.ts stores). */
   function bring(m: M, mine: ReturnType<typeof finds>, at: Node): boolean {
-    const {ctx, now} = m.t, desk = h.deskOf(m);
+    const {ctx, now} = m.t, home = h.deskOf(m), load: Price = {};
+    for (const i of mine) { const raw = h.rawOf(i.def); if (raw) load[raw] = (load[raw] ?? 0) + (ctx.db.stack.id.find(i.id)?.amount ?? 0); }
+    const desk = Object.keys(load).length ? h.roomFor(m, load) : home, there = desk.work === home.work;
     // On it or on a cell beside it, wherever on that they stopped.
     if (off(at, desk) < 1.5 && Math.abs(at.y - desk.y) < 1) {
       // Found, and so nobody's any more who was sent out with it.
       for (const i of mine) {
         const raw = h.rawOf(i.def);
-        if (raw) store(ctx, m.town.key, desk.work, i.id, raw); else { ctx.db.issued.id.delete(i.id); shelve(ctx, i.id, fenceOf(m.town.key)); }
+        if (raw) store(ctx, m.town.key, desk.work, i.id, raw); else if (there) { ctx.db.issued.id.delete(i.id); shelve(ctx, i.id, fenceOf(m.town.key)); }
       }
       m.save({job: '', at: '', tries: 0, legAt: now});
       return true;
     }
-    if (h.toStation(m)) return true;
+    if (there && h.toStation(m)) return true;
     const way = h.bring(m, desk);
-    if (way === 'later') m.save();
+    if (way === 'later') m.save(); else if (way === 'none' && !there) { h.noWay(m, desk.work); return true; }
     return way !== 'none';
   }
   /** Over to what lies in the town or by an outpost of it and somebody would pay for, or its stores have a use for, take it up, and home

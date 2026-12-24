@@ -4482,10 +4482,17 @@ export function townsfolk(h: Hooks) {
     const {ctx} = m.t, own = ctx.db.station.key.find(m.f.key), place = placeAt(ctx, own), w = own && ctx.db.townWork.key.find(own.work);
     return {...place ?? doorOf(m.here, w?.index ?? 0), work: w?.index ?? 0};
   }
+  /** There, if that has room for so much, or else the nearest stores that do (storesOf), but for those they found no way to. */
+  function roomFor(m: Me, load: Price): Node & {work: number} {
+    const {ctx} = m.t, desk = deskOf(m), w = ctx.db.townWork.key.find(workKey(m.town.key, desk.work));
+    if (!towns!.stores || !w || roomAt(w, lotsOf(ctx, m.town)) >= total(load)) return desk;
+    const all = storesOf(ctx, m.town, m.here, load), open = all.filter(s => !blocked(m.t, m.f, 'store@' + s.work));
+    return (open.length ? open : all).reduce((best, s) => far(s, m.c) < far(best, m.c) ? s : best);
+  }
   /** Where what the town's smiths make waits for whoever it was made for. */
   const anvilsOf = (m: Me): Node[] => worksIn(m.t, m.town).filter(w => towns!.buildings[w.name]?.forges && inUse(w)).map(w => roomOf(m.t.ctx, m.town, m.here, w.index, 'forge'));
   const {mind} = keepers<Me>({
-    roleOf: (m, f) => unitOf(m.town, f.unit)?.role, deskOf, anvilsOf, inside: m => atHome(m.here), toStation, wander, rest,
+    roleOf: (m, f) => unitOf(m.town, f.unit)?.role, deskOf, roomFor, noWay: (m, work) => avoid(m, 'store@' + work, {job: '', at: ''}), anvilsOf, inside: m => atHome(m.here), toStation, wander, rest,
     looks: ({t: {now}, f}) => f.job === STROLL || f.job === LINGER && now >= BigInt(f.at) || !((now / SECOND + BigInt(share(f.key))) % LOOK),
     shuns: (m, f, id) => blocked(m.t, f, LOOT + id), gaveUp: (m, id) => avoid(m, LOOT + id, {job: '', at: ''}),
     after: f => { const {job, target} = claimOf(f); return job === 'loot' && target ? BigInt(target) : undefined; },
