@@ -293,6 +293,9 @@ const item = table({name:'item', public:false}, {id:t.u64().primaryKey().autoInc
 // on the ground, the latest (maxSpoils). at is when it was last laid down, 0
 // while an NPC has it. Never subscribed.
 const issued = table({name:'issued', public:false}, {id:t.u64().primaryKey(), roomId:t.string(), at:t.u64()});
+// How many units of a resource an item is of, by its id: only for items that are some of a resource, and a
+// row goes with its item. Every other item is one piece of gear, and has none.
+const stack = table({name:'stack', public:false}, {id:t.u64().primaryKey(), roomId:t.string(), amount:t.u32()});
 // Which weapon kit a player has active, whether it is drawn, and each kit's
 // grip (bit K set: kit K's versatile weapon is held two-handed). twoHanded and
 // handsFree are worked out from these and the items, for the room to see.
@@ -685,6 +688,22 @@ const posted = table({name:'posted', public:false}, {
 // The place somebody has at the building their job is at (mason.ts Anchor), from when they set out to learn it: which of
 // those of its kind there. One without a kind is no place in particular, for whoever found none left. It says who has a
 // job there, wherever they are just now, and is there as long as they have it and the building is the town's.
+// What a town is making (goods.ts Recipe), a row for each place in a building where something is being made, by that place's key.
+// who: the one at it or on the way to it, '' for nobody. paid: whether what it takes has been taken. Until then it goes with whoever
+// was to do it; after that it stays, with the milliseconds still to do in `left`, for anybody. until: when it is done, 0 while nobody is at it.
+const craft = table({name:'craft', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), town:t.string(), work:t.string(), recipe:t.string(), who:t.string(),
+  paid:t.bool(), left:t.u32(), until:t.u64()
+});
+// A building that has just taken somebody further (steps.ts `cooldown`): when it takes the next, by the building's key.
+const facility = table({name:'facility', public:false}, {key:t.string().primaryKey(), roomId:t.string(), town:t.string(), ready:t.u64()});
+// The kinds of building somebody has gone further at, with commas between them, by character key. No row: none yet.
+const career = table({name:'career', public:false}, {key:t.string().primaryKey(), roomId:t.string(), town:t.string(), been:t.string()});
+// What a town needs of a resource for all it is about, whatever it has, and how much of its own purse is spoken for: a row for
+// each it deals in, brought up to date as the town takes its turn.
+const townNeed = table({name:'town_need', public:false}, {
+  key:t.string().primaryKey(), roomId:t.string(), town:t.string(), resource:t.string(), need:t.u32(), keep:t.u32()
+});
 const station = table({name:'station', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), town:t.string(), work:t.string(), unit:t.string(), kind:t.string(), n:t.u32()
 });
@@ -760,7 +779,7 @@ const loading = table({name:'loading', public:false}, {key:t.string().primaryKey
 const playtestClock = table({name:'playtest_clock', public:false}, {
   scheduledId:t.u64().primaryKey().autoInc(), scheduledAt:t.scheduleAt(), roomId:t.string().unique()
 });
-const db = schema({explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum});
+const db = schema({stack,explorer,chunk,player,lastTile,entity,entityClock,reaction,room,roomSeed,motion,pace,item,issued,stance,npc,projectile,flight,crescent,balm,blast,left,ward,veil,omen,shotClock,hitState,hitForce,swing,presence,block,guard,strike,attack,attackClock,npcBody,allegiance,grudge,campUnit,camp,campClock,shotBy,vista,farLand,farClock,farNext,farWork,town,townWork,townPlan,townSite,townBlocks,felling,training,folk,route,playtestClock,sprint,wallrun,walljump:walljumps,wallride,feather,rush,anger,townStock,growth,burden,craft,facility,career,townNeed,hiring,townFall,reputation,townDent,toppled,outpost,lot,posted,station,minding,watched,ridable,riding,aiming,entityBody,loading,momentum});
 export default db;
 export type Context = ReducerCtx<typeof db.schemaType>;
 // What only reads: a view's context, or a reducer's.

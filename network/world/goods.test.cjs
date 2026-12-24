@@ -1,0 +1,87 @@
+// What a town makes and keeps by (goods.ts), and how somebody goes from one job
+// to another (steps.ts), with no town.
+//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/goods.test.cjs
+'use strict'
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const ts = require('typescript')
+
+const out = fs.mkdtempSync(path.join(os.tmpdir(), 'goods-'))
+const program = ts.createProgram(['goods', 'steps'].map(f => path.join(__dirname, f + '.ts')),
+  {strict: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, outDir: out})
+assert.deepEqual(ts.getPreEmitDiagnostics(program).map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n')), [])
+program.emit()
+const {pieces, floorOf, targetOf, spareOf, maySell, shortOf, setFrom, wantedFor, noRecipe} = require(out + '/goods.js')
+const {advanced, sources, may, spares, noSteps} = require(out + '/steps.js')
+fs.rmSync(out, {recursive: true, force: true})
+
+// ---- Floor and target ----
+assert.deepEqual(pieces({left: 'knife', right: 'knife', body: 'coat'}), {knife: 2, coat: 1})
+assert.deepEqual([0, 1, 2, 3, 4].map(targetOf), [0, 2, 3, 5, 6]) // one place: 1 and 2, two: 2 and 3, three: 3 and 5
+const sword = {hand: 'sword', body: 'coat'}, katana = {hand: 'katana', body: 'coat'}, bow = {hand: 'bow', body: 'coat'}, knives = {left: 'knife', right: 'knife'}
+// Three jobs at the same three places want three coats, and not nine: only one of them is learnt at each.
+assert.deepEqual(floorOf([{points: 3, sets: [sword, katana, bow, knives]}]), {sword: 3, katana: 3, bow: 3, coat: 3, knife: 6})
+// Two buildings are places of their own.
+assert.deepEqual(floorOf([{points: 1, sets: [sword]}, {points: 1, sets: [bow]}, {points: 0, sets: [knives]}]), {sword: 1, bow: 1, coat: 2, knife: 0})
+
+// ---- What a shop may sell: a smithy with one place ----
+const one = held => ({held, aside: 0, floor: 1})
+assert.deepEqual([0, 1, 2, 3].map(n => spareOf(one(n))), [0, 0, 1, 2])
+// Two in stock: one sale and one who takes the job, whichever comes first.
+let shelf = one(2)
+assert.ok(maySell(shelf)); shelf = {...shelf, held: 1}; assert.ok(!maySell(shelf)); assert.ok(setFrom([{hand: 'plate'}], () => shelf.held))
+shelf = {held: 1, aside: 1, floor: 1}
+assert.ok(maySell(shelf)); assert.ok(!maySell({...shelf, held: 0}))
+// One in stock: it is for the job, and never for sale. Nor are two at once when only one is spare.
+assert.ok(!maySell(one(1)) && setFrom([{hand: 'plate'}], () => 1))
+assert.ok(!maySell(one(2), 2) && maySell(one(3), 2) && !maySell(one(9), 0) && !maySell(one(9), .5) && !maySell(one(9), -1))
+assert.deepEqual([shortOf(one(0), 0), shortOf(one(0), 1), shortOf(one(1), 1), shortOf(one(3), 0), shortOf({held: 0, floor: 0}, 0)], [2, 1, 0, 0, 0])
+
+// ---- What somebody is fitted out with ----
+const has = c => item => c[item] ?? 0
+assert.equal(setFrom([sword, katana], has({sword: 1, katana: 1, coat: 1})), sword)
+assert.equal(setFrom([sword, katana], has({katana: 1, coat: 1})), katana)
+assert.equal(setFrom([sword, katana], has({sword: 1, katana: 1})), undefined) // whole, or not at all
+assert.equal(setFrom([knives], has({knife: 1})), undefined)
+assert.deepEqual(setFrom([sword], has({}), []), {})
+assert.deepEqual(setFrom([sword], has({coat: 1}), []), {body: 'coat'})
+assert.equal(setFrom([sword], has({coat: 1}), ['hand']), undefined)
+assert.deepEqual(setFrom([sword], has({sword: 1}), ['hand']), {hand: 'sword'})
+assert.deepEqual(setFrom([knives], has({knife: 1}), []), {left: 'knife'})
+
+// ---- Recipes ----
+const cloth = {name: 'cloth', from: {fiber: 10}, to: {cloth: 5}, seconds: 20, station: ['loom'], keep: 10}, coat = {name: 'coat', from: {cloth: 4}, items: {coat: 1}, seconds: 8, station: ['bench']}
+const all = what => what !== 'gems'
+assert.equal(noRecipe(cloth, all), undefined); assert.equal(noRecipe(coat, all), undefined)
+for (const [change, why] of [[{from: {}}, /nothing/], [{to: undefined}, /either/], [{items: {coat: 1}}, /either/], [{from: {cloth: 1}}, /itself/], [{from: {gems: 1}}, /gems, which no town/],
+  [{seconds: 0}, /seconds/], [{station: []}, /place/], [{name: 'A b'}, /name/], [{keep: -1}, /keeps/]]) assert.match(noRecipe({...cloth, ...change}, all), why)
+assert.match(noRecipe({...coat, keep: 1}, all), /keeps/)
+assert.match(noRecipe({...coat, items: {coat: 0}}, all), /1\.\.20/)
+const wanted = wantedFor([coat.from, {gold: 30, cloth: 1}], [cloth, coat])
+assert.deepEqual([wanted.cloth, wanted.gold, wanted.fiber], [15, 30, 0])
+
+// ---- Who may take which job ----
+const units = [
+  {creature: 'folk', role: 'folk', at: 'hall'}, {creature: 'worker', role: 'worker', at: 'hall', kit: [{hand: 'axe', body: 'coat'}], least: []},
+  {creature: 'keeper', role: 'shopkeeper', at: 'hall', from: ['worker']}, {creature: 'militia', role: 'militia', at: 'yard'}, {creature: 'guard', role: 'guard', at: 'post', from: ['militia'], cooldown: 60},
+  {creature: 'fighter', role: 'soldier', at: 'barracks', kit: [sword]}, {creature: 'knight', role: 'soldier', at: 'smith', from: ['fighter'], cooldown: 300},
+  {creature: 'veteran', role: 'soldier', at: 'school', from: ['fighter', 'knight'], cooldown: 300}, {creature: 'marshal', role: 'soldier', at: 'smith', from: ['veteran']},
+  {creature: 'head', role: 'soldier', at: 'barracks', from: ['fighter'], master: 'fighter'}]
+const unit = c => units.find(u => u.creature === c), can = (who, job, been = []) => may({creature: who, been}, unit(job), unit(job).at, 'folk')
+assert.equal(noSteps(units), undefined)
+assert.deepEqual(sources(unit('worker'), 'folk'), ['folk']); assert.ok(!advanced(unit('worker'), 'folk') && advanced(unit('guard'), 'folk'))
+assert.ok(can('folk', 'worker') && can('worker', 'keeper') && !can('folk', 'keeper') && can('militia', 'guard') && !can('folk', 'guard') && can('fighter', 'knight') && !can('folk', 'knight'))
+// Once at each kind of building: a second smithy is the same kind.
+assert.ok(can('veteran', 'marshal', ['school']) && !can('veteran', 'marshal', ['smith', 'school']) && !can('knight', 'veteran', ['smith', 'school']) && can('knight', 'veteran', ['smith']))
+for (const [change, why] of [[{from: ['nobody']}, /other units/], [{from: ['knight']}, /other units/], [{from: ['folk', 'fighter']}, /either/], [{from: ['marshal']}, /itself/], [{master: 'fighter'}, /same building/],
+  [{kit: []}, /1\.\.8/], [{least: []}, /slots/], [{cooldown: 0}, /cooldown/]]) assert.match(noSteps(units.map(u => u.creature === 'knight' ? {...u, ...change} : u)), why)
+assert.match(noSteps(units.map(u => u.creature === 'worker' ? {...u, cooldown: 5} : u)), /cooldown/)
+
+// ---- Nobody goes further at the town's expense ----
+const muster = {same: 5, workers: 5, hands: 4, holding: 3}
+assert.ok(spares('worker', 'shopkeeper', muster) && !spares('worker', 'shopkeeper', {...muster, workers: 4}))
+assert.ok(spares('soldier', 'soldier', muster) && !spares('soldier', 'soldier', {...muster, same: 1}))
+assert.ok(spares('militia', 'guard', {...muster, same: 2, holding: 1}) && !spares('militia', 'guard', {...muster, same: 1}))
+console.log('PASS goods and steps: floors, sales either way round, sets whole or short, ' + units.length + ' kinds of job in order')

@@ -66,6 +66,8 @@ import {ranked} from './repute';
 import {along, atWar, blockOf, built, landOf, saddled, studied, wallWatch, weighty, type BuiltRide, type CalledUnit, type Raised, type Study, type TownUnit} from './towns';
 import {BODY, INPUT_SCALE, RADIUS, SPRINT, STEP, TICK_MICROS, cellOf, clinging, footing as surface, hanging, headroom, heightOf, letGo, fitsAt, reseat, straight, topOf, type Span, type Walker} from './walk';
 import {MOUNT_REACH} from './ridables';
+import {floorOf, spareOf, type Count, type Offer} from './goods';
+import {fenceOf, shelfOf, stockOf} from './holdings';
 import type {Context, Actor, Gone, Scene, Sight} from './index';
 
 /** What a view may ask of the town tables. */
@@ -149,9 +151,11 @@ export interface Lost {work: string; block: number; was: number; now: number}
 /** What the towns deal in but for gold and wood, which are on their own row. A
  * game without townsfolk has none, and never reads any of it. */
 const OTHERS: Resource[] = towns?.folk ? RESOURCES.filter(what => what !== 'gold' && what !== 'wood' && (!!towns!.start[what] ||
-  Object.values(towns!.blocks).some(b => b[what]) || Object.values(towns!.buildings).some(b => (what === 'food' && b.grows) || b.makes?.from[what] || b.makes?.to[what] || b.forges?.some(p => p.cost[what])) ||
+  Object.values(towns!.blocks).some(b => b[what]) || Object.values(towns!.buildings).some(b => (what === 'food' && b.grows) || b.makes?.from[what] || b.makes?.to[what] || b.forges?.some(p => p.cost[what]) || b.recipes?.some(r => r.from[what] || r.to?.[what])) ||
   towns!.deposits?.some(d => d.resource === what) || towns!.land?.road?.[what] || towns!.land?.plot?.[what] ||
   towns!.towns.some(t => [...t.units, ...t.studies ?? []].some(o => o.cost[what]) || t.units.some(u => built(u)?.cost[what])))) : [];
+/** Whether the towns of this game have anything to do with a resource. One they do they may have none of; of one they don't there is nothing to say. */
+export const dealsIn = (what: Resource): boolean => what === 'gold' || what === 'wood' ? !!towns : OTHERS.includes(what);
 /** What a town may spend, and what is put by for those in arms. */
 type Owned = Record<'town' | 'war', Stock>;
 
@@ -536,6 +540,35 @@ export function townsfolk(h: Hooks) {
   function spend(ctx: Context, town: Town, price: Price, from: keyof Owned = 'town'): Town | undefined {
     const has = ownedBy(ctx, town);
     return covers(has[from], price) ? own(ctx, town, {...has, [from]: less(has[from], price)}) : undefined;
+  }
+  /** How much of what a town may spend is not for sale: what it said it keeps when it last had its turn, or what those on
+   * their way to a job have been promised since, if that is more. */
+  function notForSale(ctx: Context, town: Town): Stock {
+    const said = stock(), due = owed(ctx, town, 'town');
+    for (const r of ctx.db.townNeed.iter()) if (r.town === town.key) said[r.resource as Resource] = r.keep;
+    return greatest(said, due);
+  }
+  /** Somebody deals with a town: it gets what it `takes`, as it gets any load, and hands over what it `gives` out of what it may
+   * spend and has no other use for. Both, or neither. Whoever is on the other side does their part in the same reducer. */
+  function deal(ctx: Context, townKey: string, {takes = {}, gives = {}}: {takes?: Price, gives?: Price}): boolean {
+    const town = ctx.db.town.key.find(townKey);
+    if (!town || !towns || [...parts(takes), ...parts(gives)].some(([what, n]) => !dealsIn(what) || !Number.isInteger(n) || n < 0)) return false;
+    const has = ownedBy(ctx, town);
+    if (!covers(less(has.town, notForSale(ctx, town)), gives)) return false;
+    bank(ctx, own(ctx, town, {...has, town: less(has.town, gives)}), takes);
+    return true;
+  }
+  /** Where jobs that take a kit are learnt in one building: for each kind of place there how many, and every set one of them might take. */
+  function offersAt(ctx: Context, town: Town, w: Work): Offer[] {
+    const here = defOf(town).units.filter(u => u.kit && offeredAt({at: u.at, also: alsoAt(u.creature)}).includes(w.name)), places = here.length ? laidOut(ctx, w.key).stations : [];
+    return [...new Set(places.map(s => s.name))].map(kind => ({points: places.filter(s => s.name === kind).length, sets: here.filter(u => u.station?.includes(kind)).flatMap(u => u.kit!)}));
+  }
+  /** What the town has to have made by, of each item, for everybody who could take up a job in it at once (goods.ts). */
+  const stocked = (ctx: Context, town: Town): Count => floorOf([...ctx.db.townWork.iter()].filter(w => w.town === town.key && inUse(w)).flatMap(w => offersAt(ctx, town, w)));
+  /** How many of an item a town may sell now. */
+  function surplus(ctx: Context, townKey: string, item: string): number {
+    const town = ctx.db.town.key.find(townKey);
+    return town && towns?.folk ? spareOf(shelfOf(ctx, townKey, [...ctx.db.folk.iter()].filter(f => f.town === townKey).map(f => f.key), item, stocked(ctx, town)[item] ?? 0)) : 0;
   }
   /** What one of its people carries. */
   function loadOf(ctx: Context, f: Folk): Stock {
@@ -1003,6 +1036,9 @@ export function townsfolk(h: Hooks) {
       for (const row of [...rows.iter()])
         if (row.roomId === roomId && (!town || row.key === town || row.key.startsWith(town + '/'))) rows.key.delete(row.key);
     }
+    // What it had made goes with it, whoever that was put by for.
+    if (OTHERS.length) for (const i of [...ctx.db.item.iter()])
+      if (i.roomId === roomId && (town ? i.owner === stockOf(town) || i.owner === fenceOf(town) : /^(stock|fence|aside):/.test(i.owner))) ctx.db.item.id.delete(i.id);
   }
   /** Lay out one work: its blocks are known from now on, and none of them stands yet. */
   function open(ctx: Context, town: Town, here: TownHere, seed: number, index: number, standing: boolean): Town {
@@ -3613,5 +3649,5 @@ export function townsfolk(h: Hooks) {
     if (r === 'none') giveUp(m, w.key); else if (r === 'later') m.save();
   }
 
-  return {turn, clear, work, fell, struck, smash, breach, standings, stores, wholeOf, arrival, byGates};
+  return {deal, surplus, turn, clear, work, fell, struck, smash, breach, standings, stores, wholeOf, arrival, byGates};
 }
