@@ -63,9 +63,10 @@ module.exports = function testModule(out, tables) {
   // runs the current adapter against that previous module too).
   const walkJs=path.join(out,'check/walk.js')
   const walk=fs.existsSync(walkJs)?require(walkJs):undefined
-  // Likewise a build from before items has no items.js.
+  // Likewise a build from before items has no items.ts; a test that compiles
+  // only some sources gets it transpiled below.
   const itemsJs=path.join(out,'check/items.js')
-  const items=fs.existsSync(itemsJs)?require(itemsJs):undefined
+  let items=fs.existsSync(itemsJs)?require(itemsJs):undefined
   // And one from before arrows has no arrow.ts. A test that compiles only
   // some sources gets arrow.ts transpiled here.
   const arrowJs=path.join(out,'check/arrow.js'), arrowTs=path.join(out,'src/arrow.ts')
@@ -139,6 +140,7 @@ module.exports = function testModule(out, tables) {
     }
     return loaded.get(file)
   }
+  if(!items&&fs.existsSync(path.join(out,'src/items.ts')))items=load('./items')
   new Function('require','exports',js+inside)(id=>{
     if(id==='spacetimedb/server')return server
     if(id==='./rules')return rules

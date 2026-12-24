@@ -6,13 +6,18 @@ const {api, client, db, survey} = require('./test-module.cjs')(out)
 const {catalog, hash} = require(out + '/check/catalog.js')
 assert.equal(require('node:crypto').createHash('sha256').update(JSON.stringify(catalog)).digest('hex'),hash)
 const p = client('seam')
-const roomId = 'alpha'
+const roomId = 'alpha', seed = survey.seedFor(roomId,0)
 function preload(x) {
   for (const {key,cx,cz} of survey.windowFor({roomId,x,z:0})) {
     if (db.chunk.key.find(key)) continue
+    // The chunk as this build makes it, with the synthetic tile put in: the
+    // server makes any other row again (survey.ts currentPayload), without it.
+    const chunk = JSON.parse(survey.materialize(roomId,seed,cx,cz))
+    assert.deepEqual(chunk.tiles,[])
     // Rotating the long axis puts (0,1) inside a solid owned by chunk -1.
-    const tiles = cx === -1 && cz === 0 ? [{id:901,x:-1,z:1,turns:1}] : []
-    const payload = JSON.stringify({format:catalog.format,catalog:hash,roomId,cx,cz,tiles})
+    if (cx === -1 && cz === 0) chunk.tiles.push({id:901,x:-1,z:1,turns:1})
+    const payload = JSON.stringify(chunk)
+    assert.equal(survey.currentPayload({key,roomId,payload},seed),payload)
     db.chunk.insert({key,roomId,payload})
   }
 }
