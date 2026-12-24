@@ -93,6 +93,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/windup.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/character.test.cjs
 # The room's creature as a character: hit, knocked back and countering through the same code.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/creature.test.cjs
+# Its body: walks, is in the way, falls, is landed on and thrown as anybody; a room saved without one.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/creature-body.test.cjs
 # Rival camps: the two fight each other, a killing blow turns one on the killer, waves stop at the cap.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/camps.test.cjs
 # NPC gear: real items, dropped once at death, one winner, a scavenger's real upgrade and none for equal gear.
