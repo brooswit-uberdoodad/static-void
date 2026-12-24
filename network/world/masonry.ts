@@ -34,11 +34,16 @@ export class Fabric {
   private readonly spans: Span[];
   private readonly columns = new Map<number, number[]>();
   private readonly standing = new Map<number, Span[]>();
+  private readonly lowFirst: number[];
+  private readonly highFirst: number[];
   private readonly ledges: boolean; // whether any block of it has something that sticks out
   constructor(readonly blocks: Cube[], readonly full: Uint8Array, spanOf: (c: Cube) => Span) {
     this.state = new Uint8Array(blocks.length);
     this.spans = blocks.map(spanOf);
     this.ledges = this.spans.some(s => s.lip);
+    const byHeight = (i: number, j: number) => blocks[i].y - blocks[j].y;
+    this.lowFirst = blocks.map((_, i) => i).sort((i,j) => byHeight(i,j) || i-j);
+    this.highFirst = [...this.lowFirst].sort((i,j) => byHeight(j,i) || i-j);
     blocks.forEach((b, i) => {
       const k = cell(b.x, b.z), list = this.columns.get(k);
       if (list) list.push(i); else this.columns.set(k, [i]);
@@ -94,17 +99,28 @@ export class Fabric {
     const b = this.blocks[i];
     return (b.x - x) ** 2 + (b.z - z) ** 2 + ((this.spans[i].lo + this.spans[i].hi) / 2 - eye) ** 2 <= reach * reach;
   }
-  /** Terrain foundations are placed before building the structure above them. A
-   * repair to a standing block is safe even if its foundation is incomplete. */
-  needsFooting(footing: number, plot: {base: number, minX: number, maxX: number, minZ: number, maxZ: number}, caps?: ReadonlySet<number>): (i: number) => boolean {
-    const isFoot = (b: Cube) => (b.id === footing || caps?.has(b.id)) && b.y < plot.base && b.x >= plot.minX && b.x <= plot.maxX && b.z >= plot.minZ && b.z <= plot.maxZ;
-    const pending = this.blocks.some((b, i) => !this.state[i] && isFoot(b));
-    return i => pending && !this.state[i] && !isFoot(this.blocks[i]);
+  /** Initial construction finishes every missing block in a layer before
+   * placing the next, including actual foundations and fused floor caps.
+   * Do not infer foundations from material or plot.base: a cellar's stone
+   * walls belong to its ordinary construction layers. */
+  needsLayer(): (i:number) => boolean {
+    const next = this.lowFirst.find(i => !this.state[i]);
+    const y = next === undefined ? Infinity : this.blocks[next].y;
+    return i => !this.state[i] && this.blocks[i].y > y;
+  }
+  /** Still-standing blocks in descending physical layer, distance breaking ties. */
+  targets(reach: (i:number) => boolean, distance: (i:number) => number): number[] {
+    return this.highFirst.filter(i => this.state[i] && reach(i))
+      .sort((i,j) => this.blocks[j].y - this.blocks[i].y || distance(i)-distance(j) || i-j);
   }
   /** The first blocks still to place or mend, in order, up to a count. */
-  todo(count: number, skip: (i: number) => boolean = () => false): number[] {
+  todo(count: number, skip: (i: number) => boolean = () => false, order?: 'build' | 'repair'): number[] {
     const out: number[] = [];
-    for (let i = 0; i < this.state.length && out.length < count; i++) if (this.state[i] < this.full[i] && !skip(i)) out.push(i);
+    const indices = order === 'build' ? this.lowFirst : order === 'repair' ? this.highFirst : this.state.keys();
+    for (const i of indices) {
+      if (out.length >= count) break;
+      if (this.state[i] < this.full[i] && !skip(i)) out.push(i);
+    }
     return out;
   }
   tally() {
@@ -112,6 +128,39 @@ export class Fabric {
     for (let i = 0; i < this.state.length; i++) if (!this.state[i]) missing++; else if (this.state[i] < this.full[i]) hurt++;
     return {missing, hurt};
   }
+}
+
+/** Highest strike ray that can actually reach an eligible wall. A nearer
+ * stone, terrain, or ally on a ray blocks it; another height can still be
+ * tried. The same probe chooses the raid direction and resolves the hit. */
+export function highestWall<T>(at:{x:number,z:number}, facing:{x:number,z:number}, heights:number[], reach:number,
+    hitAt:(x:number,y:number,z:number)=>T|undefined, solid:(x:number,y:number,z:number)=>boolean, enemy:(hit:T)=>boolean):{hit:T,y:number}|undefined {
+  for (const y of [...heights].sort((a,b)=>b-a)) for (let d=0.1;d<=reach;d+=0.1) {
+    const x=at.x+facing.x*d,z=at.z+facing.z*d, hit=hitAt(x,y,z);
+    if (hit) { if (enemy(hit)) return {hit,y}; break; }
+    if (solid(x,y,z)) break;
+  }
+}
+
+/** The highest reachable actual siege impact among the physical lob probes,
+ * not simply the closest block aimed at. Search high layers first; a small
+ * set spread over each layer keeps projectile ray work bounded and lower
+ * layers are still tried when higher targets are occluded. */
+export function highestLob<T>(f:Fabric, candidates:number[], probe:(i:number)=>{shot:T, height:number}|undefined):T|undefined {
+  let best:{shot:T,height:number}|undefined;
+  for (let a=0;a<candidates.length;) {
+    const y=f.blocks[candidates[a]].y;
+    let b=a+1; while(b<candidates.length && f.blocks[candidates[b]].y===y)b++;
+    if (best && best.height>=y) break;
+    const count=Math.min(6,b-a);
+    for(let k=0;k<count;k++){
+      const hit=probe(candidates[a+Math.floor(k*(b-a)/count)]);
+      if(hit && (!best || hit.height>best.height))best=hit;
+      if(best && best.height>=y)break;
+    }
+    a=b;
+  }
+  return best?.shot;
 }
 
 /** Places to work at (mason.ts Anchor) for a building that was laid out without any: by the middle of each of its rooms,
