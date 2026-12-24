@@ -2788,6 +2788,7 @@ role and `at`, taken `from` that very unit:
   still runs.
 
 `towns-masters.test.cjs` goes through it in a town, with a shop whose keeper was a worker.
+`towns-masters-turns.test.cjs` does with a turn for the shops (`folk.shops`) and without.
 
 `raises` tells a home when to raise one more: a bed free, nobody much without a job, and
 food for it, with the next one's food kept by once there are two workers, so that a town
