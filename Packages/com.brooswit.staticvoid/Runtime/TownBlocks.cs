@@ -199,20 +199,45 @@ namespace StaticVoid
                 foreach (int i in w.At(x, z))
                     if (w.Blocks[i].Hits > 0 && shut(w.Blocks[i])) (here ?? (here = new List<Block>())).Add(w.Blocks[i]);
             }
-            if (here == null) return null;
+            var excavation = Excavated(x, z, ground);
+            // The plan is excavated before a worker lays its first block, and
+            // it stays that way after any floor is destroyed. Show bare earth
+            // at the same base the movement simulation uses.
+            GroundCut.Bed? earth = excavation.HasValue ? new GroundCut.Bed(excavation.Value, excavation.Value) { Earth = true } : (GroundCut.Bed?)null;
+            if (here == null) return earth;
             here.Sort((a, b) => a.Span.Lo.CompareTo(b.Span.Lo));
             double lo = here[0].Span.Lo, hi = here[0].Span.Hi;
+            if (excavation.HasValue && lo > excavation.Value + Level) return earth;
             if (lo > ground + Over || !Flat(here[0]) && !here[0].Span.Ramp && Math.Abs(lo - ground) < Level) return null;
             var top = here[0];
             for (int i = 1; i < here.Count && !top.Span.Ramp && here[i].Span.Lo <= hi + Level; i++)
                 if (here[i].Span.Hi >= hi) { top = here[i]; hi = top.Span.Hi; }
-            if (hi < ground - Buried) return null;
+            // A cellar's planned low floor is separated from the upper storey by
+            // usable air. Cut the ground there even if its lowest visible surface
+            // is far below the original terrain. Ordinary unfinished foundations
+            // remain covered until their continuous planned pile reaches ground.
+            if (hi < ground - Buried && !excavation.HasValue) return null;
             var bed = new GroundCut.Bed(lo, hi);
             if (!top.Span.Ramp) return bed;
             double middle = hi - .5, east = top.Span.Dx * .5, north = top.Span.Dz * .5;
             bed.WS = middle - east - north; bed.ES = middle + east - north;
             bed.WN = middle - east + north; bed.EN = middle + east + north;
             return bed;
+        }
+        int? Excavated(int x, int z, double ground)
+        {
+            foreach (var w in order)
+            {
+                if (w.Index < Outside || x < w.MinX || x > w.MaxX || z < w.MinZ || z > w.MaxZ) continue;
+                var ys = new HashSet<int>();
+                int lowest = int.MaxValue;
+                foreach (int i in w.At(x, z)) { int y = w.Blocks[i].Y; ys.Add(y); lowest = Math.Min(lowest, y); }
+                if (ys.Count < 2) continue;
+                int top = lowest;
+                while (ys.Contains(top + 1)) top++;
+                if (ys.Count > top - lowest + 1 && top < ground - Buried) return top;
+            }
+            return null;
         }
         static bool Flat(Block b) => b.Span.Hi == b.Y;
 

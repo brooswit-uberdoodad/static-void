@@ -1122,19 +1122,20 @@ export function townsfolk(h: Hooks) {
   /** Its places to work at, by kind, and what of the game's data they were laid out by (fittings). */
   function laidOut(ctx: Context, key: string): Layout {
     const row = ctx.db.townPlan.key.find(key);
-    if (!row) return {rooms: [], stations: [], by: ''};
+    if (!row) return {rooms: [], stations: [], by: '', history: []};
     let s = spots.get(row.spots);
     if (!s) {
       if (spots.size >= 256) spots.clear();
       const all = JSON.parse(row.spots) as Spot[], those = (what: string) => all.filter(s => s.name.startsWith(what)).map(s => ({...s, name: s.name.slice(what.length)}));
-      spots.set(row.spots, s = {rooms: all.filter(s => !s.name.startsWith(STATION) && !s.name.startsWith(FITTED)), stations: those(STATION), by: those(FITTED)[0]?.name ?? ''});
+      const history = those(FITTED).map(s => s.name);
+      spots.set(row.spots, s = {rooms: all.filter(s => !s.name.startsWith(STATION) && !s.name.startsWith(FITTED)), stations: those(STATION), by: history[history.length - 1] ?? '', history});
     }
     return s;
   }
   /** Rooms and stations as a plan's row has them: in one list, the rooms first. */
-  const spotsRow = (name: string, rooms: Spot[], stations: Spot[]) => {
+  const spotsRow = (name: string, rooms: Spot[], stations: Spot[], history: string[] = []) => {
     const by = fittings(name);
-    return JSON.stringify([...rooms, ...by ? [...stations.map(s => ({...s, name: STATION + s.name})), {name: FITTED + by, x: 0, z: 0, y: 0}] : []].map(({name, x, z, y}) => ({name, x, z, y})));
+    return JSON.stringify([...rooms, ...by ? [...stations.map(s => ({...s, name: STATION + s.name})), ...[...history.filter(o => o !== by), by].map(o => ({name: FITTED + o, x: 0, z: 0, y: 0}))] : []].map(({name, x, z, y}) => ({name, x, z, y})));
   };
   /** The room of a building with this in its name, on the ground floor; without
    * one just inside its door, or failing that outside it. */
@@ -1597,14 +1598,18 @@ export function townsfolk(h: Hooks) {
       const f = fabricOf(ctx, w.key);
       for (const i of f?.todo(AHEAD) ?? []) { const p = blockOf(towns, town.index, f!.blocks[i].id); for (const what of RESOURCES) needs[what] += p[what]; }
     }
+    // But not before what its shelves would only like to have, when everybody who comes for a job now finds a set: that waits for
+    // what a mount or a machine takes, however many sets a town with masters keeps.
+    let later = stock();
     if (folk) {
       tidy(t, town, here, works);
       const {wants, first} = makesOf(t, town);
       for (const what of RESOURCES) needs[what] += wants[what];
-      tell(ctx, town, plus(needs, chest(ctx, town)), needs, less(wants, first));
+      later = less(wants, first);
+      tell(ctx, town, plus(needs, chest(ctx, town)), needs, later);
     }
     town = smelt(t, town, works, folk ? plus(needs, shopOf(t, town)) : needs, kept);
-    const owned = ownedBy(ctx, town), over = least(less(owned.town, needs), less(chest(ctx, town), owned.war));
+    const owned = ownedBy(ctx, town), over = least(less(owned.town, less(needs, later)), less(chest(ctx, town), owned.war));
     if (total(over)) town = own(ctx, town, {town: less(owned.town, over), war: plus(owned.war, over)});
     // Somebody new, where there is food for them and a place to learn it. The hands a town
     // started with come first: what they eat is kept for them while any is missing, and they
@@ -2010,7 +2015,7 @@ export function townsfolk(h: Hooks) {
   // goal, and take another of those left; with none left they have the job all the same, by the door, until one is.
 
   const STATION = 'station:', FITTED = 'fitted:', spotIn = (n: {x: number, z: number}) => n.x + ',' + n.z;
-  interface Layout {rooms: Spot[]; stations: Spot[]; by: string}
+  interface Layout {rooms: Spot[]; stations: Spot[]; by: string; history: string[]}
   /** What a building's stations are laid out by: another word for it when the game's data has them elsewhere. None without any. */
   const fitted = new Map<string, string>();
   function fittings(name: string): string {
@@ -2114,11 +2119,43 @@ export function townsfolk(h: Hooks) {
     const {ctx} = t, w = works.find(w => w.total && fittings(w.name) && laidOut(ctx, w.key).by !== fittings(w.name)), f = w && fabricOf(ctx, w.key);
     if (!w || !f || t.opened) return;
     t.opened = true;
-    const {rooms} = laidOut(ctx, w.key), plan = towns!.structures[towns!.buildings[w.name].structure], has = furnished(towns!.tilesets[plan.tileset], plan), raised = w.index < OUT ? raisedAt(here, w.index) : undefined;
+    const {rooms, stations, history} = laidOut(ctx, w.key), plan = towns!.structures[towns!.buildings[w.name].structure], has = furnished(towns!.tilesets[plan.tileset], plan), raised = w.index < OUT ? raisedAt(here, w.index) : undefined;
     const text = (cubes: Raised['cubes']) => cubes.map(c => [c.id, c.x, c.y, c.z, c.turns].join()).sort().join(';');
     const kinds = (room: string) => has.find(r => r.name === room && r.kinds.length)?.kinds ?? [];
-    const now = raised && text(raised.cubes) === text(f.blocks) ? raised : {spots: rooms, stations: refit(f, spanOf, rooms, kinds)};
-    ctx.db.townPlan.key.update({...ctx.db.townPlan.key.find(w.key)!, spots: spotsRow(w.name, now.spots, now.stations)});
+    // Station reservations and craft state refer to a kind's ordinal in this saved list. A new
+    // WFC variant must never move or reorder those anchors, even if its fittings hash changed.
+    const same = raised && text(raised.cubes) === text(f.blocks) ? raised : undefined;
+    const choices = same ? same.stations : refit(f, spanOf, rooms, kinds);
+    // A truly unfurnished room can refine its center around its first stations, as before.
+    // A saved furnished room and its reserved anchors stay where they were.
+    if (!stations.length && !history.length) {
+      ctx.db.townPlan.key.update({...ctx.db.townPlan.key.find(w.key)!, spots: spotsRow(w.name, same?.spots ?? rooms, choices)});
+      return;
+    }
+    // Only an explicit loss of capacity in the room contract retires old slots. A refit
+    // can find fewer candidates on the old geometry; that does not make the old slots invalid.
+    const capacity = new Map<string, number>();
+    for (const room of rooms) {
+      const most = new Map<string, number>();
+      for (const option of has.filter(o => o.name === room.name)) {
+        const count = new Map<string, number>();
+        for (const kind of option.kinds) count.set(kind, (count.get(kind) ?? 0) + 1);
+        for (const [kind, n] of count) most.set(kind, Math.max(n, most.get(kind) ?? 0));
+      }
+      for (const [kind, n] of most) capacity.set(kind, n + (capacity.get(kind) ?? 0));
+    }
+    const used = new Map<string, number>();
+    const kept = stations.filter(s => {
+      const n = (used.get(s.name) ?? 0) + 1;
+      used.set(s.name, n);
+      return n <= (capacity.get(s.name) ?? 0);
+    }), needed = new Map<string, number>();
+    for (const s of choices) needed.set(s.name, (needed.get(s.name) ?? 0) + 1);
+    for (const s of kept) needed.set(s.name, (needed.get(s.name) ?? 0) - 1);
+    for (const s of choices) if ((needed.get(s.name) ?? 0) > 0 && ![...rooms, ...kept].some(o => o.x === s.x && o.y === s.y && o.z === s.z)) {
+      kept.push(s); needed.set(s.name, needed.get(s.name)! - 1);
+    }
+    ctx.db.townPlan.key.update({...ctx.db.townPlan.key.find(w.key)!, spots: spotsRow(w.name, rooms, kept, history)});
   }
   /** Whether a foe the town knows of is near this building's door (`folk.quiet`): nobody new comes out to meet them there,
    * and nobody is taken on to work. */
@@ -3567,10 +3604,10 @@ export function townsfolk(h: Hooks) {
     const busy = h.busy(ctx, c); // no hands yet for a ladder or a leap: they wait at the foot of it
     if (!lost) h.stride(ctx, c, m.ticks, (b, others, tick) => {
       const held = others.length ? (at: Leg) => at !== last && !!on(at, others) && stoodOn(t, at.x, at.z, at.y, c.key) : undefined;
-      let s = steer({...b}, path, leg, held, usual), step = usual, run = 0;
+      let s = steer({...b}, path, leg, held, usual,t.ground.columns), step = usual, run = 0;
       if (flees && !s.act && !s.lost && path[s.at]?.move === 'walk' && (path[s.at + 1]?.move ?? 'walk') === 'walk') {
         const most = h.sprint(ctx, c, b, s.mx, s.mz);
-        if (most > usual) { step = most; run = SPRINT; s = steer({...b}, path, leg, held, step); }
+        if (most > usual) { step = most; run = SPRINT; s = steer({...b}, path, leg, held, step,t.ground.columns); }
       }
       if (s.at !== leg) {
         leg = s.at;
@@ -3581,7 +3618,7 @@ export function townsfolk(h: Hooks) {
       if (leg >= path.length) return undefined;
       const d = Math.hypot(s.mx, s.mz), {move} = path[leg], keys = keysOf(move), off = keys && path[leg - 1];
       if (busy && !b.vy && !b.grip && (move === 'climb' || keys)) return undefined;
-      if (keys && off && tried !== leg && (off.hold ? holdAt(b, off) : !b.vy && !clinging(b.grip) && Math.abs(b.y - off.y) <= 0.6 && far(b, off) < 0.3)) {
+      if (keys && off && tried !== leg && (off.hold ? holdAt(b, off,t.ground.columns) : !b.vy && !clinging(b.grip) && Math.abs(b.y - off.y) <= 0.6 && far(b, off) < 0.3)) {
         // Off only if it still ends where it did when it was found, and with nobody in the way.
         const by = h.leaper(ctx, c, t.scene, unit.hands), go = by && clears(t, {...c, body: b}, by, path, leg);
         if (!go?.lands) { lost = missed = true; return undefined; }
@@ -3666,6 +3703,7 @@ export function townsfolk(h: Hooks) {
       const col = ground.columns(x, z);
       return col && {...col, spans: col.spans.filter(s => !shuts(x, z, s))};
     }};
+    ghost.columns.ground = ground.columns.ground;
     // By as few of them as can be: they only reach the first two, and what is a step away over a rack may be a whole wall ahead.
     const kept = (x: number, z: number) => (ghost.columns(x, z)?.spans.length ?? 0) < (t.ground.columns(x, z)?.spans.length ?? 0);
     // Going corner to corner takes both cells beside it as well.

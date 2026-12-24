@@ -213,6 +213,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/schema.test.cjs
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/HandPoseCheck.exe" \
   tools/world/HandPoseCheck.cs "$rt/StaticVoidHands.cs" "$rt/StaticVoidGrasp.cs" "$rt/StaticVoidWalk.cs" "$rt/StaticVoidSessionContracts.cs"
 "$data/MonoBleedingEdge/bin/mono" "$out/HandPoseCheck.exe"
+"$data/MonoBleedingEdge/bin/mono" "$out/HandPoseCheck.exe" --contact-frame > "$out/natural-ledge.txt"
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/natural-ledge.test.cjs "$out/natural-ledge.txt"
 # Ledges and beams of the catalog: the client fills what the server does, and draws just that.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/TileShapesCheck.exe" \
   tools/world/TileShapesCheck.cs "$rt/TileShapes.cs" "$rt/StaticVoidWalk.cs"
@@ -272,6 +274,10 @@ bash tools/world/session.sh
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/TownBlocksCheck.exe" \
   tools/world/TownBlocksCheck.cs "$rt/TownBlocks.cs" "$rt/GroundCut.cs" "$rt/StaticVoidWalk.cs" "$rt/StaticVoidSessionContracts.cs"
 "$data/MonoBleedingEdge/bin/mono" "$out/TownBlocksCheck.exe" "$out/town-cases.txt" "$out/outpost-cases.txt"
+# Below-grade cellars: terrain remains excavated before a floor is laid or after it is broken.
+"$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/CellarCutCheck.exe" \
+  tools/world/CellarCutCheck.cs "$rt/TownBlocks.cs" "$rt/GroundCut.cs" "$rt/StaticVoidWalk.cs" "$rt/StaticVoidSessionContracts.cs"
+"$data/MonoBleedingEdge/bin/mono" "$out/CellarCutCheck.exe"
 # The ground under floors as drawn: left out there and nowhere else, and closed beside them where it isn't level.
 "$data/MonoBleedingEdge/bin/mono" "$data/MonoBleedingEdge/lib/mono/4.5/mcs.exe" -nologo -out:"$out/GroundCutCheck.exe" \
   tools/world/GroundCutCheck.cs "$rt/GroundCut.cs"

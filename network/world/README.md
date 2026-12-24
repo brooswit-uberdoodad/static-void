@@ -1637,6 +1637,11 @@ below).
 * A `StructurePlan` is a size in tiles, its `levels` (tile groups, frame,
   rooms), its `openings` (the first is the front door) and the connector kinds
   it may use. `climb: false` is a wall run with no way up of its own.
+  An optional `basement` is a normal level, with optional connector kinds,
+  solved below level 0. Its walls and rooms retain locked routes from the
+  surface entrance in both directions. Country lots excavate the saved plan's
+  lowest columns; legacy levelled town works still use their original layout.
+  New and damaged cellars keep the excavated ground visible even without a floor.
 
 `nav.ts` finds the way: `findPath` searches the places a body can stand, over
 walks (stairs included), jumps, tagged faces and drops, and `steer` turns the
@@ -2806,6 +2811,9 @@ itself has no use for. They are no part of a kit, and of nobody's floor or targe
   staple among it, goes on just as it does without `folk.shops`, whatever waits. What is paid for is
   finished, by them or, if they are kept from it, by another later. Off unless the pack says so.
   `town_spare` says how much of `town_need` is only for gear nobody waits for.
+- What a town still has to make for gear nobody waits for doesn't keep it from putting by for war, up
+  to what it puts by at most. So a mount or a machine comes before the third sword on a shelf, also in
+  a town that has less metal than all its shelves would take. `towns-put-by.test.cjs` does that.
 - What the next one of a building takes and the town has none of to spare, workers go and
   get from the deposits, or make first (cloth), also last of all. While the town puts by for war,
   one worker at a time sees to all of this. One that takes something there is no
