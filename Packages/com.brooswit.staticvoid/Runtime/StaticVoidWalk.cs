@@ -472,25 +472,30 @@ namespace StaticVoid
             return Quantize(on == -2 ? reference : top);
         }
 
-        // Whether the slope of a ramp at a point is out of a step's reach for
-        // feet at f, as that column counts them (walk.ts sided).
-        static bool Sided(Func<int, int, WalkColumn> columns, double x, double z, double f, double h)
+        // Whether what stands in a cell is out of a step's reach there for feet
+        // at f, as that column counts them: the slope of a ramp, or the side of
+        // anything else a body leans over by now. In the air (step 0) it can't
+        // step up at all (walk.ts sided).
+        static bool Sided(Func<int, int, WalkColumn> columns, double x, double z, double f, double h, double step = StepUp)
         {
             var col = columns(CellOf(x), CellOf(z));
             if (col == null) return false;
             var steep = false;
-            foreach (var s in col.Spans) if (s.Ramp && s.Lo < f + h && TopOf(s, x, z) > f + StepUp) { steep = true; break; }
+            foreach (var s in col.Spans) if (!s.Beam && s.Lo < f + h && TopOf(s, x, z) > f + (s.Ramp ? StepUp : step)) { steep = true; break; }
             double top;
-            return steep && Footing(col, f, x, z, out top, h, Beside(columns, x, z)) == -2;
+            return steep && (step == 0 || Footing(col, f, x, z, out top, h, Beside(columns, x, z)) == -2);
         }
 
-        // How far a walker gets along one axis before the side of a ramp bars
-        // its centre (walk.ts flanks).
-        static double Flanks(Func<int, int, WalkColumn> columns, double x, double z, double f, double nx, double nz, double h, bool alongX)
+        // How far a walker gets along one axis before the side of a ramp, or of
+        // what it leans over, bars its centre (walk.ts flanks).
+        static double Flanks(Func<int, int, WalkColumn> columns, double x, double z, double f, double nx, double nz, double h, bool alongX, double step = StepUp)
         {
+            // By where rounding leaves it: that may be over the line into a cell it stops short of.
+            nx = Quantize(nx);
+            nz = Quantize(nz);
             int k = CellOf(nx), j = CellOf(nz);
             double to = alongX ? nx : nz;
-            if ((k == CellOf(x) && j == CellOf(z)) || !Sided(columns, nx, nz, Reframe(columns, x, z, nx, nz, f), h)) return to;
+            if ((k == CellOf(x) && j == CellOf(z)) || !Sided(columns, nx, nz, Reframe(columns, x, z, nx, nz, f), h, step)) return to;
             double from = alongX ? x : z;
             int c = alongX ? k : j;
             return to > from ? Math.Max(from, c - .5 - Edge) : Math.Min(from, c + .5);
@@ -1928,14 +1933,14 @@ namespace StaticVoid
             var on = stepped ? Bearing(columns, x0, z0, y) : 0;
             var ax = Axis(x0, z0, dx, (k, j) =>
                 AirBlocks(columns, solid, k, j, x0, z0, y, h, stepped, stepped ? Math.Max(on, Row(columns, x0, z0, y, k, true)) : 0));
-            ax = Clip(columns, x0, z0, y, h, 0, ax, true);
+            ax = Flanks(columns, x0, z0, y, Clip(columns, x0, z0, y, h, 0, ax, true), z0, h, true, 0);
             if (slopes != null) ax = Reach(slopes, columns, solid, y, x0, z0, ax, z0, true);
             // Its feet as the column it is in by now counts them.
             var f = Reframe(columns, x0, z0, ax, z0, y);
             var next = stepped ? Bearing(columns, ax, z0, f) : 0;
             var az = Axis(z0, ax, dz, (a, c) =>
                 AirBlocks(columns, solid, c, a, ax, z0, f, h, stepped, stepped ? Math.Max(next, Row(columns, ax, z0, f, a, false)) : 0));
-            az = Clip(columns, ax, z0, f, h, 0, az, false);
+            az = Flanks(columns, ax, z0, f, ax, Clip(columns, ax, z0, f, h, 0, az, false), h, false, 0);
             if (slopes != null) az = Reach(slopes, columns, solid, f, ax, z0, ax, az, false);
             z = Quantize(az);
             x = Quantize(ax);
