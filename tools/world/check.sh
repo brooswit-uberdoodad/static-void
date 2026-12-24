@@ -87,6 +87,8 @@ NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-work-balance.test.cjs
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-handoff.test.cjs
 # Whose bed is whose, and what is in each building: gone with the person, and with the town.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-beds.test.cjs
+# What a town has lies in its buildings: counted, spent and saved once, those in ruins and an older world's too.
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-stores.test.cjs
 # A new town has no more people than beds, and those few build a house for more.
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-housed.test.cjs fresh
 NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/world/towns-housed.test.cjs last

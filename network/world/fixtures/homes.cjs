@@ -108,7 +108,7 @@ function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall
     }
     homely(pack, metal, gather, tiles); if (outposts) further(pack.towns); if (grows) pack.towns.outposts.grows = {order: ['house', 'farm', 'barracks', 'smelter'], most: 4, near: 34, gap: 2, after: 4, each: 0}; if (grades) pack.towns.grades = {footing: 700, stair: 703, deep: 3, steps: 4}; if (fences) fenced(pack.towns, tiles); if (hall) pack.towns.outposts.grows.hall = hall; if (natural) pack.towns.natural = {seeds: [...NUMBERS]}; if (walls) walled(pack.towns); if (stations) furnished(pack.towns, metal || gather); change?.(pack, tiles); kinds = pack.ridables?.kinds
   }, ruled)
-  const names = ['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'manners', 'masonry', 'towns', 'ledger', 'stacks', 'aim', 'jobs', 'outposts', 'seeking', 'grades', 'streets', 'country', 'making']
+  const names = ['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'manners', 'masonry', 'towns', 'ledger', 'stacks', 'aim', 'jobs', 'outposts', 'seeking', 'grades', 'streets', 'country', 'making', 'stores']
   const program = ts.createProgram(names.map(f => out + '/src/' + f + '.ts'),
     {strict: true, skipLibCheck: true, target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, outDir: out + '/check'})
   const errors = ts.getPreEmitDiagnostics(program)
@@ -164,6 +164,11 @@ function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall
         const row = [...db.townStock.iter()].find(s => s.town === t.key && s.resource === r)
         has[r] = row ? row.amount + row.war : start[r] ?? 0
         assert.ok(has[r] >= 0 && (!row || row.amount >= 0 && row.war >= 0), name + ' is never in debt for ' + r)
+      }
+      // What lies in its other buildings, each thing on a row of its own while there is any.
+      for (const s of db.workStock.iter()) if (s.town === t.key) {
+        assert.ok(db.townWork.key.find(s.work) && s.key === s.work + '/stock/' + s.resource && s.amount >= 0 && s.war >= 0 && s.amount + s.war > 0, 'goods lie in a building of ' + name + ': ' + s.key)
+        has[s.resource] += s.amount + s.war
       }
       assert.ok(Math.min(t.gold, t.wood, t.warGold, t.warWood) >= 0, name + ' is never in debt')
       return has
