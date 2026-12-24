@@ -163,6 +163,13 @@ export function compile(pack: WorldPack, known: (id: number) => boolean, shapeOf
   if (pack.ridables !== undefined) checkRidables(pack.ridables, !!pack.towns);
   if (pack.towns !== undefined) {
     checkTowns(pack.towns, known, shapeOf, solid, narrow, pack.ridables?.kinds);
+    const {natural} = pack.towns;
+    if (natural !== undefined) {
+      if (!Array.isArray(natural.seeds) || !natural.seeds.length || natural.seeds.some(s => !pack.seeds.includes(s))) fail('towns natural seeds must be some of the seeds');
+      // A town there now would have to be founded again.
+      if (pack.formerSeeds?.some(s => natural.seeds.includes(s))) fail('towns natural must leave the formerSeeds as they are');
+      if (!pack.towns.grades || !pack.towns.outposts?.grows) fail('towns natural takes grades and outposts that grow');
+    }
     for (const t of pack.towns.towns) if (pack.camps?.some(c => c.name === t.name)) fail('a town and a camp are both named ' + t.name);
   }
   // Rules share objects for shared children, as structures.ts expects.

@@ -163,13 +163,14 @@ export function laying(ground: GroundRules, land: Streetland, p: Pick<Piece, 'x'
 export type Fits<T> = (at: Cell, d: number, y: number, over: (x: number, z: number) => boolean, top: (x: number, z: number) => number | undefined) => T | undefined;
 export interface Street<T> {pieces: Piece[]; end: T}
 /** The pieces it takes from the root to a door, and what is there: the cheapest there is, give or take what the seed says. laid: what the root
- * has. near: whether a road may go there. looks: how many places may be looked at. */
+ * has. near: whether a road may go there. looks: how many places may be looked at. leaves: whether there is a way on for the roads with
+ * that there; one without is taken only where a while longer finds none with. */
 export function* seekStreet<T>(rules: StreetRules, ground: GroundRules, seed: number, starts: readonly Start[], laid: readonly Piece[], land: Streetland,
-    near: (x: number, z: number) => boolean, fits: Fits<T>, looks = 200000): Seeking<Street<T> | undefined> {
+    near: (x: number, z: number) => boolean, fits: Fits<T>, looks = 200000, leaves: (pieces: readonly Piece[], end: T) => boolean = () => true): Seeking<Street<T> | undefined> {
   type Place = Omit<Piece, 'edge'> & {end: number, cost: number, back: number, many: number, fresh: boolean, last?: boolean};
   const seen: Place[] = [], best = new Map<string, number>(), queue: number[][] = [];
   const roll = (c: Cell, salt: number, of: number) => (mix(seed, c.x, c.z, salt) >>> 0) % of;
-  let least = 0;
+  let least = 0, second: Street<T> | undefined;
   const add = (p: Place) => {
     const k = [p.kind, p.x, p.z, p.d, p.end, level(p.rows), p.last, p.kind === 'path' ? p.many : 0].join();
     if ((best.get(k) ?? Infinity) <= p.cost) return;
@@ -196,7 +197,7 @@ export function* seekStreet<T>(rules: StreetRules, ground: GroundRules, seed: nu
   for (; least < queue.length; least++) for (let next = 0; next < (queue[least]?.length ?? 0); next++) {
     const i = queue[least][next], p = seen[i];
     if (p.cost < least) continue;
-    if (--looks < 0) return undefined;
+    if (--looks < 0) return second;
     if (looks % 100 === 0) yield 1500;
     const size = sizeOf(p);
     if (p.last) {
@@ -209,7 +210,9 @@ export function* seekStreet<T>(rules: StreetRules, ground: GroundRules, seed: nu
       let at: ReturnType<typeof sound> | null = null, over: ReturnType<typeof overOf> | undefined;
       const tops = () => at === null ? at = sound(pieces) : at;
       const end = fits(across(p, p.d, size, size - 1)[size >> 1], p.d, p.end, (x, z) => (over ??= overOf(rules, [...laid, ...pieces]))(x, z), (x, z) => tops()?.get(x + ',' + z)?.y);
-      if (end !== undefined && tops()) return {pieces, end};
+      if (end === undefined || !tops()) continue;
+      if (leaves(pieces, end)) return {pieces, end};
+      if (!second) { second = {pieces, end}; looks = Math.min(looks, LONGER); }
       continue;
     }
     const even = level(p.rows), left = (p.d + 3) & 3, right = (p.d + 1) & 3;
@@ -223,7 +226,25 @@ export function* seekStreet<T>(rules: StreetRules, ground: GroundRules, seed: nu
     if (even) for (const d of [left, right]) for (let shift = 0; shift <= size - by; shift++)
       on('path', onFrom(p, size, d, by, shift), d, p.end, i, p.cost + Math.abs(2 * shift - size + by), 1);
   }
-  return undefined;
+  return second;
+}
+const LONGER = 6000, ON = 20;
+/** Whether a road can go on from the end of any of these, or from a start with nothing at it: twenty cells over ground with none, further
+ * than any one building could block. taken: what more there would be by then. */
+export function leads(rules: StreetRules, ground: GroundRules, starts: readonly Start[], laid: readonly Piece[], land: Streetland, near: (x: number, z: number) => boolean, taken: (x: number, z: number) => boolean): boolean {
+  const {size, rises} = rules.road, mid = size >> 1, been = new Set<string>(), open = {...land, open: (x: number, z: number) => !taken(x, z) && land.open(x, z)};
+  const go = (at: Cell, d: number, y: number, far: number): boolean => {
+    const key = [at.x, at.z, d, y].join();
+    if (been.has(key) || !near(at.x + mid, at.z + mid)) return false;
+    been.add(key);
+    return rowsFor(size, ground.steps ? rises : 0).some(rows => {
+      const p = {kind: 'road' as const, ...at, d, y, rows};
+      return laying(ground, open, p)?.fresh === size * size && (far <= size || on(p, far - size));
+    });
+  };
+  const on = (p: Omit<Piece, 'edge'>, far: number) => (level(p.rows) ? [p.d, (p.d + 3) & 3, (p.d + 1) & 3] : [p.d]).some(d => go(onFrom(p, size, d, size), d, endOf(p), far));
+  const roads = laid.filter(p => p.kind === 'road').reverse();
+  return roads.some(p => on(p, ON)) || starts.some(s => !roads.some(p => p.x === s.x && p.z === s.z) && go(s, s.d, s.y, ON));
 }
 /** How high each cell of them lies, if no two lie over each other, nor side by side at other heights but where one leads on to the next. */
 function sound(pieces: readonly Piece[]): Map<string, {y: number, n: number}> | undefined {

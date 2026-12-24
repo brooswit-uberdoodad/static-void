@@ -2637,10 +2637,26 @@ grades: {footing: 700, stair: 703, deep: 3, steps: 4}
   goes (`treadOf`, and `TownBlocks.Raised` in the client).
 - **In a saved room** whatever was begun stays where it was laid, and what is begun from then on is built this way.
 
-The town within its walls is still on ground levelled for it. `grades.ts` has the rules, pure. `grades.test.cjs` tries them on made-up land,
+##### A town on land left as it is
+
+A town within its walls is on ground levelled for it. `natural` names seeds on which nothing is:
+
+```js
+natural: {seeds: [77]}
+```
+
+- **No square, no walls, no plan.** The hall is a building out there like any other. It stands as near the middle of what would be the
+  town's square as it needs little footing and has room for a road before its door (`hallFor`, `country.ts`).
+- **All of `order`** but the ring comes along the roads from the hall's door, by the code that grows an outpost and in the same rows of `lot`.
+  Its `start` stands on the first day, roads too, and what doesn't fit anywhere is passed over.
+- **It leaves a way on.** Neither a building nor the way to it may shut the last road in, as long as there is anywhere for one to go (`leads`, `streets.ts`).
+- **Its wall** is still to come: such a town is open on all sides, so no game should list a seed yet.
+- **Only new rooms.** A seed of `formerSeeds` can't be listed, and rooms on any other seed are as they were.
+
+`grades.ts` has the rules, pure. `grades.test.cjs` tries them on made-up land,
 `streets.test.cjs` does so with roads, paths and fences. `uneven.test.cjs` grows outposts and halls on hilly worlds, held to one set of rules
 (`fixtures/roots.cjs`): what is under every cell, that every door is walked to and through, and that both are planned by the same code. `towns-uneven.test.cjs`
-plays rooms in which towns pay for it all, use it and mend it, and a saved one.
+plays rooms in which towns pay for it all, use it and mend it, and a saved one. `towns-natural.test.cjs` plays whole towns on land left as it is.
 
 `country.test.cjs` does the same as `uneven.test.cjs` on worlds as they come. `towns-grown.test.cjs` plays two
 rooms in which they grow, knocks a building and its road down and goes on from a saved one. `towns-outposts.test.cjs`

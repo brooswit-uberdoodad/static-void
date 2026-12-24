@@ -14,7 +14,7 @@ const program = ts.createProgram([path.join(__dirname, 'streets.ts')],
 const errors = ts.getPreEmitDiagnostics(program)
 assert.equal(errors.length, 0, ts.formatDiagnostics(errors, {getCanonicalFileName: f => f, getCurrentDirectory: () => __dirname, getNewLine: () => '\n'}))
 program.emit()
-const {besides, edged, edgesOf, endOf, noStreets, overOf, packPiece, rowsOf, seekStreet, startAt, starting, streetsFor, threshold, unpackPiece} = require(out + '/streets.js')
+const {besides, edged, edgesOf, endOf, leads, noStreets, overOf, packPiece, rowsOf, seekStreet, startAt, starting, streetsFor, threshold, unpackPiece} = require(out + '/streets.js')
 const {LEVEL, SIDES, footUnder, lowest} = require(out + '/grades.js'), {finish} = require(out + '/seeking.js')
 const ground = {footing: 1, stair: 2, deep: 3, steps: 4}, key = c => c.x + ',' + c.z, level = h => () => h
 const kinds = ['picket', 'plank', 'brick', 'stone'], fences = [{name: 'none', tall: 0, weight: 3}, ...kinds.flatMap((name, i) => [1, 2].map(tall => ({name: name + tall, tall, weight: 4, block: 10 + i})))]
@@ -100,6 +100,21 @@ const start = startAt({x: 0, z: 0}, 0, 0, 4), beyond = n => (c, d, y) => c.z >= 
   assert.equal(seek(field((x, z) => z > 5 ? -5 : 0), [start], beyond(12), {near: small}), undefined, 'nor on stilts')
   assert.equal(starting(rules, ground, field(level(4)), start), false); assert.equal(starting(rules, ground, field(level(0)), start), true)
   assert.equal(seek(field(level(0)), [start], () => undefined, {looks: 3000}), undefined, 'and no longer than it is let')
+}
+
+// ---- A way on ----
+{
+  const near = (x, z) => Math.abs(x) < 40 && Math.abs(z) < 40, none = () => false, flat = field(level(0)), of = (starts, laid, land, taken = none, by = near) => leads(rules, ground, starts, laid, land, by, taken)
+  const lane = (x, z) => x > -3 && x < 4 && z > -2, road = [0, 1].map(i => ({kind: 'road', x: start.x, z: start.z + 4 * i, y: 0, d: 0, rows: '====', edge: [-1, -1]}))
+  assert.ok(of([start], [], flat)); assert.ok(of([start], [], field(level(0), {open: lane})), 'straight on is enough')
+  assert.equal(of([start], [], flat, none, (x, z) => near(x, z) && z < 16), true, 'or round to a side'); assert.equal(of([start], [], field(level(0), {open: lane}), (x, z) => z > 14), false, 'not up to a wall')
+  assert.equal(of([start], [], field((x, z) => z > 14 ? 6 : 0, {open: lane})), false, 'nor a cliff'); assert.ok(of([start], [], field((x, z) => Math.max(0, z) * 0.2, {open: lane})), 'but up a slope')
+  assert.ok(of([start], road, field(level(0), {open: (x, z) => lane(x, z) && z >= start.z + 8})), 'on from what is laid'); assert.equal(of([start], road, field(level(0), {open: (x, z) => lane(x, z) && z >= start.z + 8}), (x, z) => z > 20), false)
+  // Of two doors the nearer, unless that leaves no way on; and still that where there is no other.
+  const look = leaves => finish(seekStreet(rules, ground, 5, [start], [], flat, near, (at, d, y) => (at.z >= 14 || at.x < -9) ? {...at, y} : undefined, 200000, leaves))
+  const any = look(() => true).end, west = p => p.x < -9 && p.z < 14
+  const other = look((pieces, end) => west(end) !== west(any)).end
+  assert.notEqual(west(other), west(any), 'another that does'); assert.deepEqual(look(none).end, any, 'or the first, if none does')
 }
 
 // ---- Fences ----

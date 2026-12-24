@@ -191,10 +191,10 @@ function flatsOf(seed:number, found:readonly Placement[]):Flat[] {
     const def = world.byId.get(p.id)!;
     if (def.flatten) flats.push({x:p.x,z:p.z,radius:p.radius,height:def.tower || floorOf(def) !== undefined ? groundOf(p) : p.height,ease:blend});
   }
-  for (const {site} of townsOf(seed)) {
+  for (const {site, natural} of townsOf(seed)) {
     const half = site.size/2, {mine} = site;
-    flats.push({x:site.x+half-0.5,z:site.z+half-0.5,radius:half+apron,height:site.base,ease},
-      {x:mine.x,z:mine.z,radius:MINE,height:terrain(seed).sample(mine.x, mine.z),ease:blend});
+    if (!natural) flats.push({x:site.x+half-0.5,z:site.z+half-0.5,radius:half+apron,height:site.base,ease});
+    flats.push({x:mine.x,z:mine.z,radius:MINE,height:terrain(seed).sample(mine.x, mine.z),ease:blend});
   }
   return flats;
 }
@@ -219,6 +219,7 @@ const tileSize = towns ? Object.values(towns.tilesets)[0].tileSize : 1;
 export type TownHere = {
   index:number, name:string, site:TownSite, plan:TownPlan,
   past:readonly Stage[],                                 // the former orders it was laid out by, none for one begun by today's
+  natural?:{x:number, z:number, size:number},            // on land left as it is (towns.ts natural): the square its hall was looked for in
   keeps:(x:number, z:number, radius:number) => boolean,  // ground kept clear of the seed's structures
   works:(x:number, z:number, radius:number) => boolean,  // of that its forest and its mine
   worksAt:(x:number, z:number) => readonly number[],     // the works whose tiles hold a world cell
@@ -276,7 +277,7 @@ export function townsOf(seed:number):TownHere[] {
     const far = (t:{x:number, z:number}) => (t.x-cx)**2 + (t.z-cz)**2;
     trees.sort((a, b) => far(a)-far(b) || a.x-b.x || a.z-b.z);
     // On ground as it will be, levelled for the town: dry, and no steeper anywhere round it than a step.
-    const ground = levelled(terrain(seed), [{x:cx, z:cz, radius:half+apron, height:site.base, ease}]);
+    const natural = !!def.natural?.seeds.includes(seed), ground = levelled(terrain(seed), natural ? [] : [{x:cx, z:cz, radius:half+apron, height:site.base, ease}]);
     const good = (x:number, z:number) => {
       if (!buildable(seed, x, z, 1)) return false;
       const all = [-1, 0, 1, 2].flatMap(i => [-1, 0, 1, 2].map(j => ground.sample(x+i, z+j)));
@@ -284,7 +285,9 @@ export function townsOf(seed:number):TownHere[] {
     };
     const deposits = depositsAt(def, site, seed, good).sort((a, b) => far(a)-far(b) || a.x-b.x || a.z-b.z);
     const works = (x:number, z:number, radius:number) => box(x, z, r+radius+1, site.forest) || box(x, z, MINE+blend+radius+1, site.mine);
-    return {index:site.def, name:def.towns[site.def].name, site, trees, deposits, works, ...layOut(seed, site, []),
+    return {index:site.def, name:def.towns[site.def].name, site, trees, deposits, works,
+      // One on land left as it is has no plan: all it has is out in the country (country.ts settle).
+      ...natural ? {natural:{x:site.x, z:site.z, size:site.size}, past:[], worksAt:() => [], plan:{size:0, works:[], gates:[], muster:{x:half, z:half}, late:[]}} : layOut(seed, site, []),
       keeps:(x:number, z:number, radius:number) => box(x, z, half+apron+ease+radius, {x:cx, z:cz}) || works(x, z, radius)};
   });
   if (laid.size >= 8) laid.delete(laid.keys().next().value!);
@@ -484,7 +487,7 @@ export function materialize(roomId:string, seed:number, cx:number, cz:number) {
   for (const t of townsOf(seed)) {
     const {site, name} = t;
     const minX=site.x, minZ=site.z, maxX=site.x+site.size-1, maxZ=site.z+site.size-1;
-    if (maxX>=x0 && minX<=x1 && maxZ>=z0 && minZ<=z1)
+    if (!t.natural && maxX>=x0 && minX<=x1 && maxZ>=z0 && minZ<=z1)
       regions.push({name,kind:'tower',minX,minZ,maxX,maxZ,base:site.base,storeys:TOWN_STOREYS,storeyHeight:TOWN_STOREY});
     const {mine} = site;
     emit(towns!.gold.mine, mine.x, mine.z, 0);

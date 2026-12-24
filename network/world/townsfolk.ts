@@ -60,7 +60,7 @@ import {FAR, fly, keysOf, settled, Trials, type Course, type Keys, type Leaper} 
 import {mix} from './terrain';
 import {dropSpeed, findPath, flood, standAt, steer, type Ground, type Leg, type Node, type Search} from './nav';
 import {landChunk, raisedAt, shapeOf, size, spanOf, towns, townSince, townsOf, type TownHere} from './survey';
-import {HALL, LOT, OUT, baseOf, besideOf, centreOf, groundAt, hallAt, landFor, laneTo, outpostAt, outpostOf, outpostsOf, pieceOf, plotsOf, raiseLot, roadAt, roadOn, rootAt, roundAll, roundOut, seekingLot, seekingOutpost, surveyed, withOutposts, type Chosen, type LotRow, type Outpost, type Root, type Under} from './country';
+import {HALL, LOT, OUT, baseOf, besideOf, centreOf, groundAt, hallAt, hallFor, hallOf, hallWork, settle, landFor, laneTo, outpostAt, outpostOf, outpostsOf, pieceOf, plotsOf, raiseLot, roadAt, roadOn, rootAt, roundAll, roundOut, seekingLot, seekingOutpost, surveyed, withOutposts, type Chosen, type LotRow, type Outpost, type Root, type Under} from './country';
 import {isStreet, rowsOf} from './streets';
 import {ranged, type Post, type Want} from './outposts';
 import {some, type Seeking} from './seeking';
@@ -264,8 +264,8 @@ function laidAs(seed: number, today: TownHere, row: {plan: string, next: number}
 const townsIn = (ctx: Context, roomId: string, seed: number): TownHere[] => {
   const out = towns!.outposts ? [...ctx.db.outpost.iter(), ...ctx.db.lot.iter()].filter(o => o.roomId === roomId) : [];
   return townsOf(seed).map(today => {
-    const key = roomId + '/' + today.name, row = ctx.db.town.key.find(key);
-    return withOutposts(row && laidAs(seed, today, row) || today, out.filter(o => o.town === key), work => { const f = fabricOf(ctx, workKey(key, work)); return f && underOf(f); },
+    const key = roomId + '/' + today.name, row = ctx.db.town.key.find(key), own = out.filter(o => o.town === key);
+    return withOutposts(settle(roomId, seed, row && laidAs(seed, today, row) || today, own), own, work => { const f = fabricOf(ctx, workKey(key, work)); return f && underOf(f); },
       (x, z) => groundAt(roomId, seed, x, z));
   });
 };
@@ -909,12 +909,12 @@ export function townsfolk(h: Hooks) {
   }
   /** The road cell in front of a building. */
   const doorOf = (here: TownHere, work: number): Node => {
-    const out = outpostOf(here, work);
+    const out = outpostOf(here, work || hallWork(here));
     if (out) { // on a stair, halfway up it; on open ground 0 as everywhere
       const {doorX: x, doorZ: z} = out;
       return {x, z, y: (here.raised!(x, z) ?? 0) + (here.paved!(x, z) === Infinity ? 0.5 : 0)};
     }
-    const w = here.plan.works[work], at = w.front ?? here.plan.muster;
+    const w = here.plan.works[work], at = w?.front ?? here.plan.muster;
     return {x: here.site.x + at.x, z: here.site.z + at.z, y: here.site.base};
   };
 
@@ -1221,12 +1221,36 @@ export function townsfolk(h: Hooks) {
     for (const {key} of due) { const f = ctx.db.folk.key.find(key); if (f) act(t, f); }
   }
 
+  /** The first day of a town on land left as it is: its hall, then as much along its roads as it begins with, all of it standing already.
+   * One building a turn. True until that is there, or all there is room for. */
+  function firstDay(t: Turn, town: Town, here: TownHere): boolean {
+    const {ctx, roomId, seed} = t, works = worksIn(t, town);
+    if (t.opened) return true;
+    const stand = (o: LotRow) => {
+      layDown(ctx, town, hallAt(o.n), o.name, raiseLot(roomId, seed, here, o), true);
+      t.opened = true;
+      frames.delete(town.key);
+      t.works.delete(town.key);
+    };
+    if (!hallOf(here)) {
+      const hall = hallFor(roomId, seed, here);
+      if (!hall) return true; // no ground for it anywhere: there will be no such town
+      ctx.db.lot.insert({key: town.key + '/' + hallAt(hall.n), roomId, town: town.key, ...hall});
+      stand(hall);
+      return true;
+    }
+    for (const o of here.outposts!) if (!works.some(w => w.index === hallAt(o.n))) { stand(o as LotRow); if (!isStreet(o.name)) return true; }
+    if (planOf(town, here).begun >= towns!.start.built || ctx.db.training.key.find(plotKey(town))?.unit === SCOUT + 'none') return t.opened;
+    grow(t, town, here, works, n => has(works, n), true, () => true);
+    return true;
+  }
   /** Once a second: what the town as a whole does next. */
   function manage(t: Turn, was: Town) {
     const {ctx, now} = t, here = t.here.find(o => o.index === was.index);
     if (!here || !towns) return;
     let town = was;
     const save = (change: Partial<Town>) => { town = {...town, ...change}; ctx.db.town.key.update(town); };
+    if (here.natural && !town.born && firstDay(t, town, here)) return;
     if (town.next < Math.min(towns.start.built, here.plan.works.length)) { // the first day
       if (t.opened) return;
       t.opened = true;
@@ -1246,7 +1270,7 @@ export function townsfolk(h: Hooks) {
     // they need in ruins, they wait for it, paid for already.
     // A town begun before the game had such a building does without until its own has once stood.
     const met = (n: string) => has(works, n) || here.plan.late.includes(n) && !works.some(w => w.name === n && w.finished);
-    const canLearn = (u: TownUnit, w: Work) => (inUse(w) || (u.role === 'folk' && !w.index)) && (u.needs ?? []).every(met);
+    const canLearn = (u: TownUnit, w: Work) => (inUse(w) || (u.role === 'folk' && isHall(w))) && (u.needs ?? []).every(met);
     converted(t, town, here, works);
     if (folk) graduate(t, town, works, canLearn);
     const all = t.folk.filter(f => f.town === town.key), mine = all.filter(f => !guestOf(town, f.unit));
@@ -1360,14 +1384,24 @@ export function townsfolk(h: Hooks) {
   const roundThere = (t: Turn, at: {x: number, z: number}, within: number, own = '') => t.here.flatMap(o => (o.outposts ?? [])
     .filter(p => o.name === own || Math.hypot(p.x - at.x, p.z - at.z) < within).map(p => o.name + ':' + p.n));
   /** What roads and buildings of a town's start from outside it: each outpost, and its hall, if the game says so, once its own plan is done. */
-  const rootsOf = (town: Town, here: TownHere): (Outpost | undefined)[] => [...towns!.outposts?.grows?.hall && town.next >= here.plan.works.length ? [undefined] : [], ...outpostsOf(here)];
+  const rootsOf = (town: Town, here: TownHere): (Outpost | undefined)[] => [...here.natural || towns!.outposts?.grows?.hall && town.next >= here.plan.works.length ? [undefined] : [], ...outpostsOf(here)];
   const plotKey = (town: Town, post?: Outpost) => town.key + '/plot/' + (post ? post.n : HALL);
+  /** How many works a town has begun of its own plan, and how many those are in all. On land left as it is they are the buildings along the
+   * roads from its hall, each as good as two with its road. */
+  const isHall = (w: Work) => !w.index || w.name === towns!.hall;
+  const planOf = (town: Town, here: TownHere) => here.natural ? {begun: 2 * plotsOf(here).length, all: 2 * ownOrder().length} : {begun: town.next, all: here.plan.works.length};
+  const ownOrder = () => towns!.order.filter(name => name !== 'ring');
+  /** Whether it has done so many of those, or all it can. */
+  const ahead = (ctx: Context, town: Town, here: TownHere, works: number) => {
+    const {begun, all} = planOf(town, here);
+    return begun >= Math.min(all, works) || !!here.natural && ctx.db.training.key.find(plotKey(town))?.unit === SCOUT + 'none';
+  };
   /** The next work a town begins outside its walls, if it is time for one, there is a place, and it can pay for
    * the ground: whatever is laid out already, piece by piece of the road and then the building at its end, or between two works of its own something new. It looks for a place once for the same
    * reasons, no sooner than `again` after the last time, and at a little of the land in one turn. */
   function expand(t: Turn, was: Town, here: TownHere, works: Work[], met: (building: string) => boolean, kept: Stock): Town {
     const {ctx, now, roomId, seed} = t, out = towns!.outposts, all = here.outposts ?? [], rows = outpostsOf(here);
-    if (!out || t.opened || was.next < Math.min(here.plan.works.length, out.after) || works.some(w => !w.finished && w.index >= OUT)) return was;
+    if (!out || t.opened || !here.natural && !ahead(ctx, was, here, out.after) || works.some(w => !w.finished && w.index >= OUT)) return was;
     let town = was;
     const has = ownedBy(ctx, town).town, pays = (price: Stock) => covers(has, price, only(kept, price));
     // Its blocks make other ground of those cells: with somebody on one, later. A road's is as high as what was
@@ -1405,15 +1439,15 @@ export function townsfolk(h: Hooks) {
     town = grow(t, town, here, works, met, between, name => pays(plot(name)));
     if (t.opened || !between && !scouts.has(town.key)) return town;
     const price = plot(out.building);
-    if (rows.length >= out.most || town.next < Math.min(here.plan.works.length, out.after * (rows.length + 1)) || !pays(price)) return town;
+    if (rows.length >= out.most || !ahead(ctx, town, here, out.after * (rows.length + 1)) || !pays(price)) return town;
     const key = town.key + '/scout', row = ctx.db.training.key.find(key);
     if (row && now < row.until && !scouts.has(town.key)) return town;
 
     const posts: Post[] = t.here.flatMap(o => {
       const key = roomId + '/' + o.name, state = (index: number) => { const w = o.name === town.name && ctx.db.townWork.key.find(workKey(key, index)); return !w || inUse(w); };
-      const at = ctx.db.townSite.key.find(workKey(key, 0)), half = o.site.size / 2;
+      const at = ctx.db.townSite.key.find(workKey(key, hallWork(o))), half = o.site.size / 2;
       return [{faction: o.name, x: at ? (at.minX + at.maxX + 1) / 2 : o.site.x + half, z: at ? (at.minZ + at.maxZ + 1) / 2 : o.site.z + half,
-        door: doorOf(o, 0), hall: true, stands: state(0)},
+        door: doorOf(o, hallWork(o)), hall: true, stands: state(hallWork(o))},
         ...outpostsOf(o).map(p => ({faction: o.name, x: p.x, z: p.z, door: {x: p.doorX, z: p.doorZ}, stands: state(hallAt(p.n))}))];
     });
     const press = posts.filter(p => p.hall && atWar(towns, town.name, p.faction));
@@ -1455,11 +1489,18 @@ export function townsfolk(h: Hooks) {
    * that it has what it takes for and that there is room for. The same for its hall and for each outpost. */
   function grow(t: Turn, town: Town, here: TownHere, works: Work[], met: (building: string) => boolean, between: boolean, pays: (building: string) => boolean): Town {
     const {ctx, now, roomId, seed} = t, out = towns!.outposts!, grows = out.grows, lots = here.outposts?.filter(o => o.name !== undefined && !isStreet(o.name)).length ?? 0;
-    if (!grows || town.next < Math.min(here.plan.works.length, grows.after + grows.each * lots)) return town;
+    if (!grows) return town;
+    // On land left as it is what a town's own plan names comes along the roads from its hall too, and before all else.
+    const own = here.natural ? ownOrder() : [], todo = [...own];
+    if (here.natural) for (const o of plotsOf(here)) { const i = todo.indexOf(o.name!); if (i >= 0) todo.splice(i, 1); }
+    const more = ahead(ctx, town, here, grows.after + grows.each * (lots - (own.length - todo.length)));
+    if (!more && !todo.length) return town;
     const many = (post?: Outpost) => plotsOf(here, post).filter(o => o !== post).length, half = here.site.size / 2;
-    for (const {post, n} of rootsOf(town, here).map(post => ({post, n: many(post)})).sort((a, b) => a.n - b.n || (a.post?.n ?? -1) - (b.post?.n ?? -1))) {
+    for (const {post, n} of rootsOf(town, here).map(post => ({post, n: many(post) - (post ? 0 : own.length - todo.length)})).sort((a, b) => Number(!b.post && !!todo.length) - Number(!a.post && !!todo.length) || a.n - b.n || (a.post?.n ?? -1) - (b.post?.n ?? -1))) {
       const key = plotKey(town, post);
-      if (n >= (post ? grows.most : grows.hall!) || post && !works.some(w => w.index === hallAt(post.n) && inUse(w))) continue;
+      const planned = !post && !!todo.length;
+      if (planned && !todo.some(name => (towns!.buildings[name].needs ?? []).every(met))) continue; // it is being built
+      if (!planned && (!more || n >= (post ? grows.most : grows.hall ?? 0)) || post && !works.some(w => w.index === hallAt(post.n) && inUse(w))) continue;
       const row = ctx.db.training.key.find(key);
       let look = plots.get(key);
       if (!look && (!between || row && now < row.until)) continue;
@@ -1470,7 +1511,7 @@ export function townsfolk(h: Hooks) {
       }
       if (look.at >= 0) look.at = surveyed(roomId, seed, look.root.box, look.at, 24);
       if (look.at >= 0) return town;
-      const order = grows.order.map((_, i) => grows.order[(i + n + (post?.n ?? 0)) % grows.order.length]), names = [...new Set(order)].filter(name => (towns!.buildings[name].needs ?? []).every(met));
+      const order = planned ? todo : grows.order.map((_, i) => grows.order[(i + n + (post?.n ?? 0)) % grows.order.length]), names = [...new Set(order)].filter(name => (towns!.buildings[name].needs ?? []).every(met));
       const name = names[look.tried];
       if (name !== undefined) {
         if (!pays(name)) return town;
@@ -1498,7 +1539,7 @@ export function townsfolk(h: Hooks) {
   /** Whether this is an outpost: not a road, nor a building of the town's round one. */
   const outAt = (w: Work) => w.index >= OUT && outpostAt(w.index)! < LOT && !(w.index & 1);
   /** Whether somebody may take up a job there now. The hall gives work out even in ruins: there a town begins again. */
-  const offers = (w: Work, u: TownUnit) => inUse(w) || (!w.index && !inArms(u.role));
+  const offers = (w: Work, u: TownUnit) => inUse(w) || (isHall(w) && !inArms(u.role));
   const workersOf = (ctx: Context, town: Town) => [...ctx.db.folk.iter()].filter(f => f.town === town.key && unitOf(town, f.unit)?.role === 'worker').length;
   /** What a job is paid from: what is put by for those in arms, once anything is. */
   const fundOf = (ctx: Context, town: Town, u: TownUnit): keyof Owned => ROLES[u.role].purse === 'war' && garrisoned(ctx, town) ? 'war' : 'town';
@@ -1778,7 +1819,7 @@ export function townsfolk(h: Hooks) {
       if (r === 'later') m.save();
       return r !== 'none' || stop();
     };
-    if (within(here, at)) {
+    if (within(here, at) && !here.natural) {
       // Out by the nearest gate they are at well before any foe is; with none, as far from them as the town goes.
       const gate = here.plan.gates.map(g => ({x: x + g.out.x, z: z + g.out.z})).filter(g => off(g) > far(g, at) + 2 * SIGHT).sort((p, q) => far(p, at) - far(q, at))[0];
       if (gate) return go(gate, 4, 'flee', n => !within(here, n));
@@ -1876,7 +1917,7 @@ export function townsfolk(h: Hooks) {
   const SHELTER = 'shelter', LATER = 'later', STROLL = 'stroll', LINGER = 'linger';
   /** The ground a building stands on, both ends in it. */
   function groundsOf(here: TownHere, work: number): {minX: number, minZ: number, maxX: number, maxZ: number} | undefined {
-    const out = outpostOf(here, work);
+    const out = outpostOf(here, work || hallWork(here));
     if (out) return out;
     const w = here.plan.works[work], s = w && !w.cells && towns!.structures[w.structure];
     if (!s) return undefined;
@@ -3105,7 +3146,7 @@ export function townsfolk(h: Hooks) {
    * lay by more (`meals`), for the day its fields can't be worked, and half that while it is short of hands. */
   function hungry(m: Me, food: number, claims: Claim[]): boolean {
     const {ctx} = m.t, each = defOf(m.town).units.find(u => u.role === 'folk')!.cost.food!, works = worksOf(ctx, m.town);
-    const beds = works.reduce((n, w) => n + (inUse(w) || !w.index ? towns!.buildings[w.name]?.homes ?? 0 : 0), 0), living = m.t.folk.filter(f => f.town === m.town.key && !guestOf(m.town, f.unit)).length;
+    const beds = works.reduce((n, w) => n + (inUse(w) || isHall(w) ? towns!.buildings[w.name]?.homes ?? 0 : 0), 0), living = m.t.folk.filter(f => f.town === m.town.key && !guestOf(m.town, f.unit)).length;
     const coming = claims.reduce((n, o) => { const w = o.job === 'crop' ? ctx.db.townWork.key.find(o.target) : undefined; const d = o.job === 'deposit' ? m.here.deposits.find(d => d.x + ',' + d.z === o.target) : undefined;
       return n + Math.min(towns!.load, w ? towns!.buildings[w.name].grows?.each ?? 0 : d && towns!.deposits![d.kind].resource === 'food' ? leftAt(ctx, m.town, d) : 0); }, 0)
       + m.t.folk.reduce((n, f) => { const b = f.town === m.town.key && f.key !== m.f.key ? ctx.db.burden.key.find(f.key) : undefined; return n + (b?.resource === 'food' ? b.amount : 0); }, 0);
@@ -3125,6 +3166,7 @@ export function townsfolk(h: Hooks) {
   }
   /** Inside a town's walls, or where they will be. */
   const within = (here: TownHere, {x, z}: {x: number, z: number}) => {
+    if (here.natural) return roundAll(here, undefined, 4)(Math.floor(x), Math.floor(z));
     const s = here.site;
     return x >= s.x && z >= s.z && x < s.x + s.size && z < s.z + s.size;
   };

@@ -8,6 +8,7 @@
 // berries lie round it, a smelter makes ore into metal, and it pays for its ground.
 // grades: what goes up out there meets uneven ground, with stairs and footing.
 // fences: along its roads and paths out there, none, or one or two high of four kinds; hall: how many buildings go up along roads from its own gates.
+// natural: the land of the coast worlds is left as it is, under the towns too.
 // stations: places to work at in the rooms, and jobs for militia and a guard at the hall.
 //
 // Returns the room to play in, and books(): called on every tick, it accounts
@@ -83,7 +84,7 @@ const [STONE, ORE, GEMS, BUSH] = [730, 731, 732, 733]
 
 module.exports = stageHomes
 module.exports.homely = homely
-function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall, stations, change, ruled} = {}) {
+function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall, natural, stations, change, ruled} = {}) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'homes-'))
   process.on('exit', () => fs.rmSync(out, {recursive: true, force: true}))
   let kinds
@@ -92,7 +93,7 @@ function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall
       pack.seeds = [...COAST, ...pack.seeds]
       pack.terrain.profile = {name: 'coast-to-summit', version: 1, seeds: COAST, view: {default: 512, max: 768}}
     }
-    homely(pack, metal, gather, tiles); if (outposts) further(pack.towns); if (grows) pack.towns.outposts.grows = {order: ['house', 'farm', 'barracks', 'smelter'], most: 4, near: 34, gap: 2, after: 4, each: 0}; if (grades) pack.towns.grades = {footing: 700, stair: 703, deep: 3, steps: 4}; if (fences) fenced(pack.towns, tiles); if (hall) pack.towns.outposts.grows.hall = hall; if (stations) furnished(pack.towns, metal || gather); change?.(pack, tiles); kinds = pack.ridables?.kinds
+    homely(pack, metal, gather, tiles); if (outposts) further(pack.towns); if (grows) pack.towns.outposts.grows = {order: ['house', 'farm', 'barracks', 'smelter'], most: 4, near: 34, gap: 2, after: 4, each: 0}; if (grades) pack.towns.grades = {footing: 700, stair: 703, deep: 3, steps: 4}; if (fences) fenced(pack.towns, tiles); if (hall) pack.towns.outposts.grows.hall = hall; if (natural) pack.towns.natural = {seeds: COAST}; if (stations) furnished(pack.towns, metal || gather); change?.(pack, tiles); kinds = pack.ridables?.kinds
   }, ruled)
   const names = ['survey', 'walk', 'items', 'arrow', 'impact', 'sweep', 'rules', 'nav', 'manners', 'masonry', 'towns', 'ledger', 'jobs', 'outposts', 'seeking', 'grades', 'streets', 'country']
   const program = ts.createProgram(names.map(f => out + '/src/' + f + '.ts'),
@@ -119,7 +120,7 @@ function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall
     if (from) for (const [name, table] of Object.entries(from.db)) for (const row of table.iter()) db[name].insert(copied(row))
     else api.joinRoom(w.host, {roomId: room, intent: 'host'})
     w.seed = db.roomSeed.roomId.find(room)?.seed ?? m.survey.seedFor(room, 0)
-    w.sites = m.survey.townsOf(w.seed)
+    w.sites = m.survey.townsOf(w.seed); w.natural = !!natural
     w.run = (seconds, look = () => {}) => {
       for (let i = 0; i < seconds * 20; i++) {
         w.clock += 50_000n; w.host.timestamp.microsSinceUnixEpoch = w.clock
@@ -181,14 +182,14 @@ function stageHomes({coast, metal, gather, outposts, grows, grades, fences, hall
         for (const [key, s] of now.blocks) {
           const before = was.blocks.get(key)?.state ?? '', name = s.work.split('/')[1]
           // What stands there on the first day was never built.
-          if (before === s.state || !was.blocks.has(key) && db.townWork.key.find(s.work).index < towns.start.built) continue
+          if (before === s.state || !was.blocks.has(key) && (w.natural ? !was.towns[name].row.born : db.townWork.key.find(s.work).index < towns.start.built)) continue
           for (let k = 0; k < s.state.length; k++) if (parseInt(s.state[k], 36) > parseInt(before[k] ?? '0', 36)) {
             const {hits, ...price} = blockOf(towns, now.towns[name].row.index, blocksOf(s.work)[s.section * SECTION + k].id)
             pay(name, price); L.blocks++
           }
         }
         // The ground of whatever was begun, once.
-        for (const key of now.works) if (!was.works.has(key) && +key.split('/')[2] >= towns.start.built) {
+        for (const key of now.works) if (!was.works.has(key) && +key.split('/')[2] >= towns.start.built && !(w.natural && !was.towns[key.split('/')[1]].row.born)) {
           const [, name, index] = key.split('/'), {name: what} = db.townWork.key.find(key), {width, depth} = towns.structures[towns.buildings[what]?.structure] ?? {}
           const price = +index < 1000 ? landOf(towns, laid(name).plan.works[index]) : plus({}, (width ? towns.land?.plot : towns.land?.road) ?? {}, width ? width * depth : new Set(blocksOf(key).map(c => c.x + ',' + c.z)).size)
           pay(name, price); L.land += price.gold
