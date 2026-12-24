@@ -94,10 +94,13 @@ namespace StaticVoid
         public bool crouch;
         public int grip;
         /// Along a wall: 0 not, WallRun covering ground beside it, WallSlide
-        /// coming down it. GroundSlide: along the ground, crouched. leaps: goes up by one with each leap off a wall, and
+        /// coming down it. GroundSlide: along the ground, crouched, or carried
+        /// by a leap while it is in the air (Skids tells them apart). leaps: goes up by one with each leap off a wall, and
         /// back to 0 on the ground.
         public int ride, leaps;
         public const int WallRun = 1, WallSlide = 2, GroundSlide = 3;
+        /// Whether it slides along the ground.
+        public bool Skids => ride == GroundSlide && vy == 0;
         /// Ticks of feathering used since it last stood (walk.ts feathered): one
         /// more for each tick of it, so it feathers while this goes up.
         public int feathered;

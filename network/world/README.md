@@ -1013,7 +1013,7 @@ lists them in `usables` (`usables.ts` has the words and refuses one it can't do,
 says which those are). An entry is one form, how it reaches somebody (`self`, `touch`, `cone`, `bolt`, `lob`,
 `lance`, `nova`, `trap`, `coat`, `fan`, `spot`, `line`, `aura`), and a list of parts, what it then does (`harm`, `mend`, `push`, `pull`, `lift`,
 `burst`, `has`, `cleanse`, `strip`, `steal`, `hand`, `spread`, `revive`, `other`, `user`, `after`, `fell`, `veil`,
-`zone`, `halo`, `reveal`, `breach`, `when`), one interpreter for all of them (`effects.ts`):
+`zone`, `halo`, `reveal`, `breach`, `when`, `blink`, `scatter`, `swap`, `fetch`, `anchor`, `leap`), one interpreter for all of them (`effects.ts`):
 
 ```json
 {"id": "healing_draught", "kind": "potion", "charges": 4, "every": 10, "cast": 0.8, "recover": 0.3,
@@ -1076,6 +1076,15 @@ An empty or missing list changes nothing in a game: no slots, no rows.
 * **What it leaves for later.** `after` does its `then` to them once `seconds` are over, wherever they are by then, and `fell`
   where they fall, if that is within `seconds`. Both wait as rows of their own (`waiting`), so a republish loses nothing;
   one who falls or leaves has no `after` left. `user` does its `then` to whoever used it, once a use, if it reached anybody at all.
+* **Somewhere else at once** (`places.ts`), a player, an NPC or the creature alike. `blink`: up to `n` cells the way the user looks, as far as is
+  any good; anybody else goes away from where it reached them. `scatter`: `n` cells some way or other, or a few less. `swap`: they and the user change
+  places. `fetch`: beside the user. `anchor`: back to where they were as it began, after `seconds` or at the next use. Nobody is ever put into anything or
+  anybody, or where there is no floor within 2 cells of their own height, and `blink`, `scatter` and `fetch` need a clear line to there as well, so uphill a blink
+  may be a short one. With no such place nothing happens, and the charge is spent. It goes through `rooted`, but moves nobody who is up on something, braced or steadfast against a
+  foe. A client shows a player there and nothing between (`motion.jump`), an NPC as if thrown that far. Whoever falls has no `anchor` left.
+* **`leap`** throws them `up` and `out` cells a second, backwards for an `out` below 0. On the way what they press neither turns nor speeds them, a wall takes the speed that is
+  lost on it, and a ledge in reach can be caught (`soars` in `walk.ts`, `StaticVoidWalk.Soars` in Unity, foreseen by a player's own client). They come down as from any
+  jump, so from high enough it hurts. Somebody `rooted` or `grounded` can't do it to themselves.
 * **Conditions passed about.** `steal` takes a good one for the user, `hand` gives them the user's bad ones, `spread`
   puts their bad ones on their side within `radius` too, each with the time it had left.
 * **`coat`** is an oil: on the weapon of the kit in use, drawn or put away, until its `hits` are used up (`coat`, by the weapon's own

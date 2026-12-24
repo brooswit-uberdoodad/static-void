@@ -1229,8 +1229,8 @@
    "roomId string()",
    "town string()",
    "over u32()"
-   ]
-  },
+  ]
+ },
  "thrown_item": {
   "options": "{name:\"thrown_item\",public:false}",
   "columns": [
@@ -1244,6 +1244,15 @@
   "columns": [
    "key string().primaryKey()",
    "given string()"
+  ]
+ },
+ "looked": {
+  "options": "{name:\"looked\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "ax i32()",
+   "az i32()"
   ]
  }
 }

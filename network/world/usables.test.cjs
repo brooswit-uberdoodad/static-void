@@ -29,6 +29,9 @@
 //      and the conditions that turn a shot, spare from harm or make a blow do more, for both;
 //      (8g) the conditions that change how somebody moves, or hold them where they are, and an
 //      artifact that gives one, which its wearer's own client alone is told, for both;
+//      (8h) what puts somebody elsewhere at once, only where there is room and a floor and, on their
+//      own account, where they see it: steps, scatters, changed places, fetches and returns; and
+//      leaps, own and given; for both, and at no cost with no way to go;
 //   9. an NPC's AI uses what it was sent out with, and doesn't leave it behind; it walks
 //      round a foe's trap that it sees, but not with a foe near;
 //  10. what a game may not have is refused, and a game without any is as before.
@@ -121,7 +124,14 @@ edit("['head', 'chest', 'hands', 'feet', 'ammo']","['head', 'chest', 'hands', 'f
 edit("  bow: {hand:'two', equipment:'bow'},","  bow: {hand:'two', equipment:'bow'},\n  staff: {hand:'two', equipment:'bow', magic:true},\n  dirk: {hand:'one', equipment:'dirk', dual:true, swing:{windupMicros:200_000n, activeMicros:100_000n, recoveryMicros:250_000n}},\n  glaive: {hand:'two', equipment:'bow', drawMicros:200_000n, stowMicros:600_000n},")
 edit("pierce?:number, cleave?:number}>","pierce?:number, cleave?:number, magic?:boolean, drawMicros?:bigint, stowMicros?:bigint, swing?:{windupMicros:bigint, activeMicros:bigint, recoveryMicros:bigint}}>")
 // Two of each on the ground, for two players; what is only for one part of this is laid there then (spare).
-const laterOn=['pitch_jar','hush_sigil','gloam_draught','far_eye','tangle_net','ash_end','root_band','cinder_ring',...nested.map(e=>e.id),...words.map(e=>e.id),...fields.map(e=>e.id),...answers.map(e=>e.id),...worn.map(e=>e.id)]
+// Being somewhere else at once, and leaps.
+const onSelf=does=>({kind:'scroll',...helps,form:{kind:'self'},does}), boltTo=(who,does)=>({kind:'scroll',...helps,form:{kind:'bolt',who,speed:20,range:12},does})
+const places=[{id:'side_step',...onSelf([{do:'blink',n:6}])},{id:'long_step',...onSelf([{do:'blink',n:12}])},{id:'late_step',...onSelf([{do:'after',seconds:1,then:[{do:'blink',n:6}]}])},{id:'home_rum',...onSelf([{do:'anchor',seconds:4}])},{id:'bottled_door',...onSelf([{do:'blink',n:6},{do:'anchor',seconds:2}])},
+  {id:'wild_goose',...onSelf([{do:'scatter',n:6}])},{id:'send_off',...boltTo('foes',[{do:'scatter',n:5}])},{id:'loop_dart',...boltTo('foes',[{do:'anchor',seconds:2}])},{id:'trade_dart',...boltTo('foes',[{do:'swap'}])},{id:'mirror_dart',...boltTo('friends',[{do:'swap'}])},
+  {id:'summon_dart',...boltTo('foes',[{do:'fetch'}])},{id:'rescue_dart',...boltTo('friends',[{do:'fetch'}])},{id:'dash_scroll',...onSelf([{do:'leap',up:2,out:13}])},{id:'updraft',...onSelf([{do:'leap',up:8,out:0}])},{id:'toss_up',...boltTo('foes',[{do:'leap',up:6,out:5}])},
+  {id:'parting_gale',kind:'scroll',...helps,form:{kind:'nova',who:'foes',radius:3},does:[{do:'harm',n:1},{do:'user',then:[{do:'leap',up:4,out:-8}]}]},{id:'scatter_ring',...ring,on:'struck',cooldown:5,does:[{do:'scatter',n:6}]},{id:'flee_step',ai:'hurt',...onSelf([{do:'blink',n:6}])},{id:'close_step',ai:'foe',...onSelf([{do:'blink',n:3}])}]
+list.push(...places)
+const laterOn=[...places.map(e=>e.id),'pitch_jar','hush_sigil','gloam_draught','far_eye','tangle_net','ash_end','root_band','cinder_ring',...nested.map(e=>e.id),...words.map(e=>e.id),...fields.map(e=>e.id),...answers.map(e=>e.id),...worn.map(e=>e.id)]
 const lying=[...list.filter(e=>!laterOn.includes(e.id)),{id:'pike'},{id:'staff'},{id:'glaive'}].flatMap((e,i)=>[0,1].map(n=>({item:e.id,x:1,z:5+n})))
 edit("{item:'bow', x:1, z:3}]","{item:'bow', x:1, z:3}, "+JSON.stringify(lying).slice(1))
 edit('export const kitsOnly = true;','export const kitsOnly = true;\nexport const sprint = {speed:6, recoveryMicros:350_000n};')
@@ -992,6 +1002,99 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
   db.npcBody.key.update({...E.body(),equipment:held}); for (const r of [...db.condition.iter()]) db.condition.id.delete(r.id); clear(); [A,B,E,T].forEach((o,i)=>o.set(far[i])); wait(S); notes.push('what changes how somebody moves or holds them, and is told to whoever wears it')
 }
 
+const near01=(a,b,by)=>Math.abs(a-b)<=by
+// 8h. Somewhere else at once, and leaps, a player and an NPC by the same path.
+{
+  later(100n*S); clear(); for (const i of [...db.item.iter()].filter(i=>i.owner===A.owner)) api.dropItem(tabs.A,{itemId:i.id})
+  api.setDrawn(tabs.A,{drawn:false}); wait(S)
+  const now=()=>timer(clock), actor=c=>api.inside.characterOf(now(),c.key), scene=()=>api.inside.sceneOf(now(),'alpha',true), feet=c=>api.inside.targetOf(scene().world,actor(c)).y
+  const side=(c,faction)=>{ db.allegiance.key.delete(c.key); if (faction) db.allegiance.insert({key:c.key,roomId:'alpha',faction}) }
+  const at=(dx,dz=0)=>({x:start.x+dx,z:start.z+dz}), HERE=start, far=[{x:-9,z:9},{x:9,z:-9},{x:-9,z:-9},{x:9,z:9}], {equipment:held}=E.body()
+  const is=(c,{x,z},why)=>assert.ok(Math.hypot(c.body().x-x,c.body().z-z)<.02,why+': '+JSON.stringify(c.body(),(_,v)=>typeof v==='bigint'?''+v:v))
+  const off=(c,{x,z})=>Math.hypot(c.body().x-x,c.body().z-z), stands=c=>assert.deepEqual([c.body().vy,c.body().crouch,c.body().grip],[0,false,0])
+  // Everybody clear of everybody, and nobody in a wall.
+  const sound=why=>{ const all=[A,B,E,T].map(c=>({k:c.key,...c.body(),y:feet(c)})); for (const p of all) for (const q of all) if (p.k<q.k) assert.ok(Math.hypot(p.x-q.x,p.z-q.z)>2*RADIUS-.01||Math.abs(p.y-q.y)>1.7,why+' '+p.k+' is in '+q.k) }
+  side(A,'ember'); side(B,'tide'); db.npcBody.key.update({...E.body(),equipment:''})
+  for (const [name,c,friend] of [['a player',A,E],['an NPC',E,A]]) {
+    let item
+    const well=()=>{ for (const t of ['condition','waiting']) for (const r of [...db[t]?.iter()??[]]) db[t].id.delete(r.id) }
+    const drop=()=>{ if (!item) return; if (c===A&&db.item.id.find(item)?.owner) api.dropItem(tabs.A,{itemId:item}); db.item.id.delete(item); item=undefined }
+    const settle=(where=HERE)=>{ later(100n*S); clear(); well(); [A,B,E,T].forEach((o,i)=>{ if (o!==c) o.set(far[i]) }); c.set(where) }
+    const give=def=>{ drop(); settle(); item=spare(def); if (c===A) item=A.take(def,'quick:3'); else E.move(item,'quick:3'); c.set(HERE) }
+    const go=(micros=S,aim=EAST)=>{ assert.equal(c.use(3,aim),'',name); wait(micros) }
+    // Every tick they do nothing but fall or fly, the NPC as the camps' clock has it.
+    const step=(who,bits=0,mx=0,mz=0)=>{ tick(); api.inside.perform(now(),actor(who),{act:'walk',mx,mz,bits},scene()) }
+    const up=()=>{ assert.equal(c.use(3),'',name); let t=0; while (!T.body().vy&&t++<20) tick(); assert.ok(T.body().vy>0) }
+    const jumps=()=>c===A?c.body().jump:0, ail=(who,what)=>db.condition.insert({id:who.key+' '+what,key:who.key,is:what,by:'',until:clock+60n*S,left:0,nextAt:clock+99n*S,resting:false})
+
+    // Up to six cells that way, on its feet, and told to a client as something it didn't walk.
+    give('side_step'); let had=c.charges(item), j=jumps(); go(); is(c,at(6),name+' steps'); stands(c); assert.equal(c.charges(item),had-1); if (c===A) assert.ok(c.body().jump>j)
+    settle(); go(S,{ax:800,ay:300,az:-600}); { const b=c.body(); assert.ok(off(c,at(4.8,-3.6))<1&&b.x===cellOf(b.x)&&b.z===cellOf(b.z),name+' any way '+[b.x,b.z,api.usesInMyRoom(tabs.A).map(u=>u.phase+u.who)]) }
+    // Not into anybody, whoever: short of them; and past them if there is room.
+    settle(); T.set(at(6)); go(); is(c,at(5),'short of somebody'); settle(); friend.set(at(3)); go(); is(c,at(6),'past somebody'); sound('step')
+    // With no way to look, or straight up, there is none to go, and it costs nothing.
+    settle(); had=c.charges(item); assert.notEqual(c.use(3,{ax:0,ay:1000,az:0}),'',name+' has nowhere to go'); wait(S); is(c,HERE,'stays'); assert.equal(c.charges(item),had)
+    // Rooted it goes all the same; steadfast nothing moves it.
+    settle(); ail(c,'rooted'); go(); is(c,at(6),'rooted'); settle(); ail(c,'steadfast'); go(); is(c,at(6),'steadfast against others')
+    // In a tower: along its floor and no further than its wall, to no other storey, and not through a wall from outside.
+    settle({x:-16,z:-30,y:2}); go(); is(c,{x:-10,z:-30},name+' upstairs'); assert.equal(c.body().y,2)
+    settle({x:-16,z:-30,y:2}); go(S,WEST); is(c,{x:-16,z:-30},'against a wall'); assert.equal(c.body().y,2)
+    settle({x:-20,z:-28}); go(); is(c,{x:-19,z:-28},'up to a wall'); settle({x:-22,z:-24}); go(); { const b=c.body(); is(c,{x:-16,z:-24},'in by the door'); assert.equal(b.y,-1) }
+    settle({x:-16,z:-24,y:-1}); go(S,WEST); is(c,{x:-22,z:-24},'and out')
+    give('long_step'); settle({x:-16,z:-30,y:2}); go(); is(c,{x:-9,z:-30},'as far as there is room')
+    // Later on, the way it looked as it was used.
+    give('late_step'); go(700_000n); is(c,HERE,'not yet'); wait(S); is(c,at(6),name+' later')
+
+    // Back where it was, exactly, and from where it stood before a step.
+    give('home_rum'); { const spot={x:HERE.x-.3,z:HERE.z+.2}; c.set(spot); go(); c.set(at(4)); wait(2n*S); is(c,at(4),'not yet'); wait(2n*S); is(c,spot,name+' is back'); stands(c) }
+    settle(); go(); c.set(at(4)); T.set(HERE); wait(5n*S); is(c,at(4),'not onto somebody'); T.set(far[3]); wait(5n*S); is(c,at(4),'nor afterwards')
+    give('bottled_door'); go(); is(c,at(6),name+' through the door'); wait(2n*S); is(c,HERE,'and back')
+    give('loop_dart'); T.set(at(4)); go(); T.set(at(4,3)); wait(2n*S); is(T,at(4),'a foe goes back'); T.set(at(4)); later(60n*S); go(); T.set(at(4,3),0); assert.equal(T.health(),0)
+    wait(3n*S); is(T,at(4,3),'nobody who is down'); T.set(far[3])
+
+    // Off some way nobody chose.
+    give('wild_goose'); const ways=new Set(); for (let i=0; i<8; i++) { settle(); rolls.push(i/8+.01); go(); assert.equal(rolls.length,0); assert.ok(off(c,HERE)>4.9&&off(c,HERE)<7,name+' '+off(c,HERE)); stands(c); sound('scatter'); ways.add(Math.round(Math.atan2(c.body().x-HERE.x,c.body().z-HERE.z)*4)) } assert.ok(ways.size>2,'not always the same way')
+    settle({x:-16,z:-30,y:2}); go(); assert.ok(off(c,{x:-16,z:-30})>2,'where there is room'); assert.equal(feet(c)>1,true,'on that floor')
+    give('send_off'); T.set(at(4)); go(); assert.ok(off(T,at(4))>3.9,'a foe goes'); sound('banish'); settle(); T.set(at(4)); ail(T,'steadfast'); go(); is(T,at(4),'but not the steadfast')
+    { const had=friend.body(); settle(); friend.set(at(4)); go(); is(friend,at(4),'nor a friend') }
+
+    // Each where the other one was.
+    for (const [def,o] of [['trade_dart',T],['mirror_dart',friend]]) {
+      give(def); o.set({x:HERE.x+5.25,z:HERE.z}); go(); is(c,at(5.25),name+' '+def); is(o,HERE,'and the other'); stands(c); sound(def)
+      settle({x:-16,z:-30,y:2}); o.set({x:-11,z:-30,y:2}); go(); is(c,{x:-11,z:-30},'upstairs'); is(o,{x:-16,z:-30},'too'); assert.deepEqual([c.body().y,o.body().y],[2,2])
+      settle(); o.set(at(5)); ail(o,'steadfast'); go(); is(o,at(5),'steadfast'); is(c,HERE,'so nobody does')
+    }
+    // Next to the user, on the side it came from.
+    for (const [def,o] of [['summon_dart',T],['rescue_dart',friend]]) { give(def); o.set(at(7)); go(); is(o,at(1),name+' '+def); is(c,HERE,'stays'); stands(o); sound(def); B.set(at(1)); o.set(at(7,0)); B.set(far[1]) }
+    settle(); friend.set(at(1,1)); B.set(at(0,1)); sound('before')
+
+    // A leap: up and that way, at that speed, whatever is pressed; and down again on its feet.
+    give('dash_scroll'); assert.equal(c.use(3),''); let n=0; while (!c.body().vy&&n++<20) tick(); assert.ok(c.body().vy>0&&n<20,name+' leaps')
+    { const from=c.body().x; let top=0, t=0; while (c.body().vy&&t++<60) { step(c,SPRINT,-1000); top=Math.max(top,c.body().y) } assert.ok(near01(c.body().x-from,13*t/20,.7),name+' '+[c.body().x-from,t]); assert.ok(top>.05&&top<.3&&near01(c.body().z,HERE.z,.01),[top,c.body().z]+''); const on=c.body().x; step(c); assert.ok(Math.abs(c.body().x-on)<.01,'and stops') }
+    give('updraft'); go(500_000n); { let t=0; while (c.body().vy&&t++<60) step(c); is(c,HERE,'straight up and down'); stands(c) }
+    // Nobody rooted or grounded gets off the ground by their own leap, for all they use.
+    for (const what of ['rooted','grounded']) { settle(); ail(c,what); had=c.charges(item); go(); is(c,HERE,name+' '+what); assert.deepEqual([c.body().vy,c.charges(item)],[0,had-1]) }
+    // Away from what they strike, and a foe that way from the user; rooted a foe is thrown all the same but goes nowhere.
+    give('parting_gale'); T.set(at(2)); assert.equal(c.use(3),''); for (let i=0; i<40; i++) step(c); assert.ok(c.body().x<HERE.x-1.5,name+' backwards '+c.body().x); assert.equal(T.health(),19)
+    give('toss_up'); T.set(at(3)); go(400_000n); for (let i=0; i<40; i++) step(T); assert.ok(T.body().x>at(4.5).x,'thrown off '+T.body().x); assert.equal(T.body().vy,0)
+    settle(); T.set(at(3)); ail(T,'rooted'); up(); for (let i=0; i<40; i++) step(T); is(T,at(3),'up it goes, but no way off')
+    // As the camps' clock has whoever was thrown, two ticks at a time.
+    settle(); T.set(at(3)); up(); { const from=T.body().x; let t=0; while (T.body().vy&&t<4) { tick(true); t++ } assert.ok(t===4&&near01(T.body().x-from,5*t/10,.02),'carried '+[T.body().x-from,t]) }
+    // An artifact that takes its wearer away from a blow.
+    drop(); settle(); const band=spare('scatter_ring'); if (c===A) A.take('scatter_ring','ringLeft'); else E.move(band,'ringLeft'); wait(11n*S); c.set(HERE)
+    rolls.length=0; rolls.push(.26); api.inside.hitCharacter(now(),actor(c),1,scene().land,{who:T.key,impact:0,cause:'swing',weapon:'pike',from:{x:0,z:2}}); wait(200_000n); assert.ok(off(c,HERE)>3,name+' is gone '+off(c,HERE)); item=itemAt(c.owner,'ringLeft').id; drop(); settle()
+  }
+  // An NPC's own mind: hurt, away from its foe; with one far enough off, toward it.
+  {
+    const kept=[0,1,2,3].map(n=>itemAt(E.key,'quick:'+n)).filter(Boolean); for (const i of kept) db.item.id.delete(i.id)
+    const mind=(def,foe,health)=>{ later(100n*S); clear(); const i=spare(def); E.move(i,'quick:3'); [A,B].forEach((o,n)=>o.set(far[n])); T.set(at(foe)); E.set(HERE,health); let t=0; while (db.used.id.find(E.key)?.item!==i&&t++<60) { tick(true); T.set(at(foe)) }
+      const x=E.body().x; let x2=x; for (let k=0; k<30&&Math.abs(x2-x)<2; k++) { tick(true); T.set(at(foe)); x2=E.body().x } db.item.id.delete(i); return [t<60,x2-x] }
+    const [used,gone]=mind('flee_step',3,5); assert.ok(used&&gone<-1.5,'away '+[used,gone]); const [went,on]=mind('close_step',7,20); assert.ok(went&&on>1.5,'nearer '+[went,on])
+    for (const i of kept) db.item.insert(i)
+  }
+  db.npcBody.key.update({...E.body(),equipment:held}); side(A,''); side(B,''); clear(); [A,B,E,T].forEach((o,i)=>o.set(far[i])); wait(S); notes.push('somewhere else at once, and leaps')
+}
+
 // 9. An NPC's AI, and what it leaves.
 {
   // A trap of the other side right on its way.
@@ -1040,6 +1143,8 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
   for (const [id,change,why] of [['slow_dart',e=>{e.does[0].seconds=0.2},/after\.seconds/],['death_mark',e=>{e.does[0].seconds=90},/fell\.seconds/],['plague_dart',e=>{e.does[0].radius=9},/spread\.radius/],['hook_dart',e=>{e.does[0].n=1.5},/pull\.n/],['toss_dart',e=>{e.does[0].n=20},/lift\.n/],
     ['hand_spark',e=>{e.form.reach=9},/touch\.reach/],['hand_spark',e=>{e.form.who='all'},/a touch is for/],['flame_fan',e=>{e.form.arc=200},/a cone needs/],['flame_fan',e=>{delete e.form.reach},/a cone needs/],['tar_oil',e=>{e.form.hits=0},/a coat needs/],['tar_oil',e=>{e.form.who='friends'},/for friends|a coat needs/],
     ['leech_dart',e=>{e.does.push(e.does[1])},/the user once at most/],['healing_draught',e=>{e.does=[{do:'user',then:[{do:'mend',n:1}]}]},/other than the user/],['healing_draught',e=>{e.does=[{do:'steal'}]},/other than the user/],['spite_ring',e=>{e.does=[{do:'user',then:[{do:'mend',n:1}]}]},/not for one/],
+    ['side_step',e=>{e.does[0].n=13},/blink\.n/],['side_step',e=>{e.does[0].n=1.5},/blink\.n/],['wild_goose',e=>{e.does[0].n=17},/scatter\.n/],['home_rum',e=>{e.does[0].seconds=31},/anchor\.seconds/],['dash_scroll',e=>{delete e.does[0].out},/go with leap/],['dash_scroll',e=>{e.does[0].up=13},/go with leap/],['side_step',e=>{e.does[0].out=3},/go with leap/],
+    ['scatter_ring',e=>{e.does=[{do:'blink',n:3}]},/needs a way to go/],['scatter_ring',e=>{e.does=[{do:'leap',up:3,out:2}]},/needs a way to go/],['side_step',e=>{e.does=[{do:'swap'}]},/other than the user/],['side_step',e=>{e.does=[{do:'fetch'}]},/other than the user/],
     ['slow_dart',e=>{delete e.does[0].then},/does must list/],
     ['fork_spray',e=>{e.form.count=1},/a fan needs/],['fork_spray',e=>{e.form.arc=200},/a fan needs/],['fork_spray',e=>{e.form.who='friends'},/a fan needs/],['slow_dart',e=>{e.form.once=true},/once is for a fan/],...['sink_ring','chalk_line','cold_aura'].map(id=>[id,e=>{e.form.once=true},/once is for a fan/]),
     ...['after','fell'].flatMap(d=>[boom([harm]),{do:'spread',radius:2},{...low,then:[boom([harm])]}].map(p=>['fork_spray',e=>{e.does.push({do:d,seconds:2,then:[p]})},/reaches nobody twice/])),['fork_spray',e=>{e.does.push({do:'user',then:[{do:'mend',n:1}]})},/nothing to its user/],

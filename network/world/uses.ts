@@ -15,9 +15,10 @@ import {type Vec, type Target, aimOf, at as shotAt, burstPoint, fly, inBurst, se
 import {inFront} from './impact';
 import {WAYS, type Ways} from './walk';
 import {type Held, quickSlot, quickCount} from './items';
+import type {Places} from './places';
 import {CONDITIONS, BRITTLE, MARKED, KEEN, FORCEFUL, SLOWED, BLEEDS, CLUMSY, DAZED, CHARGED, HUSHED, PIERCING, SWEEPING, HASTY, type Hands, reach, wholly, land, within, onBodies, touches} from './effects';
 import {type Entry, type Usable, type Artifact, type Part, type Test, type Who, WORN_MICROS, isArtifact, motionOf, lookOf, flies, aims, aground, everyPart, roundOf, zoneOf,
-  wornOrder, chargingOf, chargesLeft, spent, microsOf} from './usables';
+  wornOrder, heads, chargingOf, chargesLeft, spent, microsOf} from './usables';
 
 type World = Scene['world'];
 /** Why a use was refused, '' when it wasn't. A refused one costs and changes nothing. */
@@ -76,6 +77,8 @@ export interface Hooks {
   pull(ctx:Context, key:string, to:Vec, cells:number, by:HitBy):void;
   /** Thrown straight up at so many cells a second, by whom. */
   lift(ctx:Context, key:string, speed:number, who:string):void;
+  /** Somewhere else at once, and leaps (places.ts). */
+  place:Places;
   /** What it holds is put away by that (to), or, not away, may be in its hands again after it. */
   stows(ctx:Context, c:Actor, away:boolean, to:()=>void):void;
   /** It fell asleep: what it was about to do is dropped, its guard comes down, and an NPC that is in the air or hangs falls. */
@@ -99,7 +102,7 @@ const FAR_CELLS = 8;
 // How near the middle of a strip somebody is on it, and how fast an AI thinks a look goes there.
 const STRIP = 0.4, LOOK = 64;
 // Up to how far a foe an AI makes itself ready, and lays a trap.
-const READY_CELLS = 8, TRAP_CELLS = [2, 6];
+const READY_CELLS = 8, TRAP_CELLS = [2, 6], HEAD_CELLS = 4;
 // How far to either side of straight ahead a touch finds somebody, in degrees.
 const TOUCH_ARC = 45;
 // Who covers more than this between two looks didn't walk it: thrown, or put somewhere.
@@ -292,6 +295,11 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
   function handsFor(ctx:Context, by:Side, roomId:string, world:World, weapon:string, quiet = false, steady = false, first = once(), fresh?:Hands<string>['fresh'], thrown?:Thrown):Hands<string> {
     const here = (key:string) => { const c = h.characterOf(ctx, key); return c?.roomId === roomId ? c : undefined; };
     const alive = (key:string) => { const c = here(key); return c?.health ? c : undefined; };
+    // The way the user looked as they used it, and for anybody else away from there.
+    const wayOf = (key:string, from:Vec) => {
+      const me = key === by.key ? ctx.db.looked.key.find(key) : undefined, c = me ? undefined : here(key), at = c && spot(c);
+      return {x:me ? me.ax : at ? at.x - from.x : 0, z:me ? me.az : at ? at.z - from.z : 0};
+    };
     return {
       fresh,
       harm(key, n, impact, from) { const c = alive(key); if (c) h.hit(ctx, c, n, {who:by.key, impact, cause:'shot', weapon, from:{x:from.x, z:from.z}, quiet, steady:steady && !impact}); },
@@ -327,6 +335,21 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
       },
       pull(key, cells, to) { if (alive(key)) h.pull(ctx, key, to, cells, {who:by.key, impact:0, cause:'shot', weapon, from:{x:to.x, z:to.z}, quiet}); },
       lift(key, speed) { if (alive(key)) h.lift(ctx, key, speed, by.key); },
+      blink(key, cells, from) { if (alive(key)) { h.place.blink(ctx, key, wayOf(key, from), cells, by.key); skips(ctx, key); } },
+      scatter(key, cells) { if (alive(key)) { h.place.scatter(ctx, key, cells, by.key); skips(ctx, key); } },
+      swap(key) { if (alive(key) && alive(by.key)) { h.place.swap(ctx, key, by.key); skips(ctx, key); skips(ctx, by.key); } },
+      fetch(key) { const me = alive(by.key); if (me && alive(key)) { h.place.fetch(ctx, key, by.key, me); skips(ctx, key); } },
+      leap(key, {up, out}, from) {
+        // On its own feet it leaps no better than it jumps.
+        if (alive(key) && (key !== by.key || !has(ctx, key, 'rooted') && !has(ctx, key, 'grounded'))) h.place.leap(ctx, key, up!, out!, wayOf(key, from), by.key);
+      },
+      mark(key, part, who) {
+        const c = alive(key);
+        if (c && markOf(ctx, key, by.key, part)) return false;
+        if (c?.body && c.kind !== 'ridable') waits(ctx, by, c, weapon, part, c.body, who);
+        return true;
+      },
+      back(key, part) { const row = markOf(ctx, key, by.key, part); if (row) { ctx.db.waiting.id.delete(row.id); returns(ctx, row); } },
       refund(key, part) {
         const c = alive(key), now = nowOf(ctx);
         if (c) for (const {id, less} of owed(ctx, c, part, thrown)) { const row = ctx.db.usableCharge.id.find(id)!; ctx.db.usableCharge.id.update({...row, full:row.full - less > now ? row.full - less : now}); }
@@ -346,9 +369,22 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     if (old) ctx.db.waiting.id.update(row); else ctx.db.waiting.insert(row);
     h.wake(ctx);
   }
+  const markOf = (ctx:Context, key:string, by:string, p:Part) => waitingOn(ctx, key).find(r => r.by === by && partOf(r) === p);
+  /** Back where an anchor holds it. */
+  function returns(ctx:Context, {key, roomId, by, x, y, z}:{key:string, roomId:string, by:string} & Vec) {
+    if (h.characterOf(ctx, key)?.roomId !== roomId) return;
+    h.place.back(ctx, key, {x, y, z}, by);
+    skips(ctx, key);
+  }
+  // It was put somewhere else: nobody bleeds for the way between.
+  function skips(ctx:Context, key:string) {
+    const was = ctx.db.trail.key.find(key), c = was && h.characterOf(ctx, key);
+    if (c) trails(ctx, c, was.cells);
+  }
   function happens(ctx:Context, row:NonNullable<ReturnType<Context['db']['waiting']['id']['find']>>, world:World) {
     const e = entries.get(row.def), p = partOf(row), {by:key, faction, sparing, roomId, x, y, z} = row;
-    if (e && p?.then) wholly(handsFor(ctx, {key, faction, sparing}, roomId, world, e.id, isArtifact(e)), p.then, row.key, {x, y, z}, row.who as Who);
+    if (e && p?.do === 'anchor') returns(ctx, row);
+    else if (e && p?.then) wholly(handsFor(ctx, {key, faction, sparing}, roomId, world, e.id, isArtifact(e)), p.then, row.key, {x, y, z}, row.who as Who);
   }
   const middle = (world:World, c:Actor):Vec => { const t = h.targetOf(world, c); return {x:t.x, y:t.y + t.height/2, z:t.z}; };
   // What its health would be after mending, undefined when there is nothing to mend.
@@ -370,11 +406,12 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
       : p.do === 'when' ? holds(ctx, c, p.if!, by.key) && able(ctx, by, world, p.then!, c, other, within(p, who), thrown)
       : p.do === 'refund' ? owed(ctx, c, p, thrown).length > 0
       : p.do === 'veil' ? !ctx.db.veil.key.find(c.key)
+      : p.do === 'swap' || p.do === 'fetch' ? c.key !== by.key
       : p.do === 'steal' ? ails(ctx, c.key, false)
       : p.do === 'hand' ? ails(ctx, by.key, true)
       : p.do === 'spread' ? ails(ctx, c.key, true)
       : p.do === 'fell' ? !waitingOn(ctx, c.key).some(r => r.fell && r.by === by.key && partOf(r) === p)
-      : p.do === 'user' || p.do === 'after' || p.do === 'pull' || p.do === 'lift' || p.do === 'zone' || p.do === 'halo' || p.do === 'reveal' || p.do === 'breach' || p.do === 'revive');
+      : p.do === 'user' || p.do === 'after' || p.do === 'pull' || p.do === 'lift' || p.do === 'blink' || p.do === 'scatter' || p.do === 'anchor' || p.do === 'leap' || p.do === 'zone' || p.do === 'halo' || p.do === 'reveal' || p.do === 'breach' || p.do === 'revive');
   }
   // Whether somebody who is unseen gives themselves away with it.
   const strikes = (e:Usable) => e.form.kind !== 'coat' && (e.form.who === 'foes' || e.form.who === 'all' || everyPart(e.does).some(p => p.do === 'harm' || p.do === 'push' || p.do === 'breach'));
@@ -411,7 +448,7 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     if (asked !== undefined && asked !== what.it.id) return 'changed';
     const {it, e} = what, no = refuses(ctx, c, e, it.id);
     if (no) return no;
-    if (h.pending(ctx, c.key) || aims(e.form) && (!c.body || !aimOf(ax, ay, az))) return 'busy';
+    if (h.pending(ctx, c.key) || (aims(e.form) || heads(e)) && (!c.body || !aimOf(ax, ay, az)) || heads(e) && !ax && !az) return 'busy';
     if (e.form.kind === 'trap' && !layAt(ctx, c, scene.world)) return 'place';
     if (strikes(e)) h.unveil(ctx, c.key);
     ctx.db.casting.key.delete(c.key);
@@ -435,6 +472,10 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     spend(ctx, c, cast.item, e);
     show(ctx, c, cast.item, cast.slot, e, 'use');
     h.delay(ctx, c, now + paced(ctx, key, microsOf(e.recover)));
+    if (heads(e)) {
+      const row = {key, roomId:c.roomId, ax:cast.ax, az:cast.az};
+      if (ctx.db.looked.key.find(key)) ctx.db.looked.key.update(row); else ctx.db.looked.insert(row);
+    }
     if (flies(f)) {
       const aim = aimOf(cast.ax, cast.ay, cast.az)!, shot = {kind:lookOf(e), speed:f.speed!, range:f.range!, gravity:f.gravity ?? 0, pierce:f.through ?? 0};
       const ids = fanned(aim, f).map(way => h.fire(ctx, c, world, way, shot));
@@ -932,6 +973,7 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
     for (const row of fieldsWhere(ctx, r => r.key === key)) ctx.db.field.id.delete(row.id);
     ctx.db.trail.key.delete(key);
     ctx.db.wornWays.key.delete(key);
+    ctx.db.looked.key.delete(key);
     if (!gone) return;
     for (const row of conditionsOf(ctx, key)) ctx.db.condition.id.delete(row.id);
     if (Number(ctx.db.usableCharge.count())) for (const row of [...ctx.db.usableCharge.iter()]) if (row.owner === key) ctx.db.usableCharge.id.delete(row.id);
@@ -955,14 +997,16 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
       const {e} = what, {form:f} = e, at = (aim:Aim = {ax:0, ay:0, az:1_000_000}) => ({act:'use' as const, slot, ...aim});
       const shot = {speed:f.speed ?? 1, range:f.range ?? 1, gravity:f.gravity ?? 0}, side:Side = {key:c.key, faction:c.faction, sparing:c.sparing};
       const straight = flies(f) ? shot : aground(f) ? {...shot, speed:LOOK} : undefined;
-      // Facing them, near enough for a hand or a cone.
-      const facing = (t:Target) => {
-        if (f.kind !== 'touch' && f.kind !== 'cone' || !inBurst(middle(world, c), f.reach!, t, world.solid)) return;
-        const dx = t.x - here.x, dz = t.z - here.z, d = Math.hypot(dx, dz);
+      // Facing them, or with their back to them (-1).
+      const turnedTo = (t:Target, on = 1) => {
+        const dx = (t.x - here.x) * on, dz = (t.z - here.z) * on, d = Math.hypot(dx, dz);
         return at(d ? {ax:Math.round(dx/d*1_000_000), ay:0, az:Math.round(dz/d*1_000_000)} : undefined);
       };
+      // Near enough for a hand or a cone.
+      const facing = (t:Target) => (f.kind === 'touch' || f.kind === 'cone') && inBurst(middle(world, c), f.reach!, t, world.solid) ? turnedTo(t) : undefined;
       if (e.ai === 'hurt') {
-        if (c.health * 2 <= (h.wholeOf(ctx, c) ?? 0) && able(ctx, side, world, e.does, c)) return at();
+        // What takes it somewhere takes it away from its foe.
+        if (c.health * 2 <= (h.wholeOf(ctx, c) ?? 0) && able(ctx, side, world, e.does, c)) return foe && heads(e) ? turnedTo(foe, everyPart(e.does).some(p => p.do === 'leap' && p.out! < 0) ? 1 : -1) : at();
       } else if (e.ai === 'friend') {
         const feud = h.feudIn(ctx, c.roomId);
         for (const o of h.charactersIn(ctx, c.roomId)) {
@@ -983,7 +1027,7 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
           : f.kind === 'aura' ? !goingWith(ctx, c.key, e.id) && (e.form.who === 'foes' ? inBurst(middle(world, c), f.radius!, foe, world.solid) : far <= READY_CELLS && able(ctx, side, world, e.does, c, undefined, e.form.who))
           : f.kind === 'nova' ? inBurst(middle(world, c), f.radius!, foe, world.solid)
           : f.kind === 'trap' ? far >= TRAP_CELLS[0] && far <= TRAP_CELLS[1] && !!layAt(ctx, c, world)
-          : f.kind === 'self' && far <= READY_CELLS && e.does.some(p => p.do === 'has' ? !has(ctx, c.key, p.is!) : p.do === 'zone' ? far <= p.radius! : able(ctx, side, world, [p], c))) return at();
+          : f.kind === 'self' && far <= READY_CELLS && e.does.some(p => p.do === 'has' ? !has(ctx, c.key, p.is!) : p.do === 'zone' ? far <= p.radius! : able(ctx, side, world, [p], c)) && (!heads(e) || far >= HEAD_CELLS)) return heads(e) ? turnedTo(foe) : at();
       }
     }
   }
