@@ -778,9 +778,10 @@ const career = table({name:'career', public:false}, {key:t.string().primaryKey()
 const home = table({name:'home', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), town:t.string(), work:t.string(), n:t.u32()
 });
-// What a town has of one resource in one building, by the building's key and the resource, and how much of it is put by for those in
-// arms: the same two that town and town_stock have for the town as a whole. Nothing has written any yet, and nothing reads them:
-// until then those two are all a town has.
+// What a town has of one resource in one building other than its hall, by the building's key and the resource, and how much of it
+// is put by for those in arms. What is in its hall is what the town's own row and town_stock say, so a world from before buildings
+// had any of their own has it all there. A town has all of these together, and that is counted (stores.ts), never kept: there is
+// no other number. No row: there is none of it there.
 const workStock = table({name:'work_stock', public:false}, {
   key:t.string().primaryKey(), roomId:t.string(), town:t.string(), work:t.string(), resource:t.string(), amount:t.u32(), war:t.u32()
 });

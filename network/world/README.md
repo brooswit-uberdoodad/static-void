@@ -3078,8 +3078,18 @@ that too is gone.
 then raises one more for whatever there is to eat, even nothing, and a town with fewer than half its
 `hands` takes a worker for whatever gold it has. It is off by default.
 
-The tables are private: `town_stock` (what a town owns besides gold and wood; no row yet means what
-the pack starts it with), `growth` (what is left in a field), `burden` (food in somebody's hands)
+What a town has lies in its buildings. What its hall holds is on the town's own row and in `town_stock`;
+every other building, outposts too, has a row in `work_stock` for each thing there is any of. The town
+has all of these together: `stores.ts` counts it when somebody asks, and it is saved nowhere, so no
+second number can say something else. A load lies where it was brought, and what is smelted or made lies
+where that was done. What is spent comes out of the building it is spent in first (a fee where the job
+is learnt, a batch where it is smelted), then out of the others, and out of the hall last. Putting by
+for soldiers moves nothing. A building in ruins keeps what lay in it: the town still owns it, may
+spend it and brings nothing more there until it is mended. A world saved before has all it has in its
+hall, on the rows it always had: nothing is moved, so nothing can be moved twice.
+
+The tables are private: `town_stock` (what a town's hall holds besides gold and wood; no row yet means what
+the pack starts it with), `work_stock` (what its other buildings hold), `growth` (what is left in a field), `burden` (food in somebody's hands)
 and `hiring` (who is on the way to a job, unpaid, or learning it, paid). An NPC that takes a job
 keeps its key and changes its `creature`; the Unity adapter draws it again.
 
@@ -3091,8 +3101,10 @@ metal. The resident takes a job, a harvest raises the next, and they fill up to 
 wooden-clubbed militia. Then each loses a worker, its farms with all its food, and everybody, and pays
 its own way back. Last, everybody goes and all it had: it stays gone, and with `relief` it comes back. `towns-homes.test.cjs` holds a job to one
 payment and a field to what has grown, and sees that only soldiers raid.
+`towns-stores.test.cjs` opens a world from before twice, with the same goods both times, builds with an
+empty hall out of a full farm, and out of both in ruins, with every bit on the books at every tick.
 `towns-beds.test.cjs` sees that the bed a person has (`home`) goes with them, and that beds and what is
-in each building (`work_stock`) go with their town, by the town each row names. Nothing writes either of those two tables yet.
+in each building (`work_stock`) go with their town, by the town each row names. Nothing writes the beds yet.
 `towns-meals.test.cjs` empties a town with bare fields: it raises as many as it had laid by food for.
 `towns-beset.test.cjs` puts raiders at the doors of an empty one: it spends nothing and nobody comes
 out until they are gone, and then it is worked again, also with not a coin left.
