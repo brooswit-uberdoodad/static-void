@@ -1001,6 +1001,8 @@ An empty or missing list changes nothing in a game: no slots, no rows.
 
 `node usables.test.cjs` plays it with two players and an NPC: every refusal, the swap during a cast,
 leaving and coming back, dropping and picking up, a republish, traps, and getting up once.
+`node towns-cooldowns.test.cjs` takes a half used potion and an artifact at rest through a town: sold to the fence,
+bought back by somebody else, over a republish, fallen with an NPC and fetched by the custodian. Only time fills them.
 `NODE_PATH="$STATIC_VOID_SDK_ROOT" node network/test-usables-bridge.mjs OVERLAY` drives the emitted adapter.
 `bash tools/world/session.sh` (Mono and a C compiler; `check.sh` runs it too) runs the real `StaticVoidRoomSession`
 as a WebGL build compiles it: the exact item, slot and number a use asks for, another room's frames left
