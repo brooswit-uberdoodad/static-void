@@ -125,7 +125,10 @@ const parts = {
       const key = one(w, n, role).key, id = lay(w, 'sword', openCells(w, site)[60]), me = () => bodyOf(w, key), near = () => off(me(), bodyOf(w, foe)); at.set(foe, farOff); at.set(guard, {...farOff, x: farOff.x + 30})
       const look = () => { w.lose(hold) }
       if (role === 'custodian') w.until('they have it', 300, () => packed(w, key).includes(id), look); else w.until('they are about', 300, () => rowOf(w, key).job === 'linger', look)
-      const open = clear(w, site), beside = open.filter(c => off(c, me()) > 7 && off(c, me()) < 10), by = open.find(c => off(c, me()) > 18 && off(c, me()) < 30 && beside.some(q => off(c, q) > off(c, me()) + 5)), q = beside.find(q => off(by, q) > off(by, me()) + 5)
+      const open = clear(w, site), {canSee, characterOf, sceneOf, targetOf} = w.api.inside, ctx = w.host, {world} = sceneOf(ctx, w.room, true)
+      // Where they see it, with no wall in between.
+      const mine = characterOf(ctx, 'npc:' + key), its = characterOf(ctx, 'npc:' + foe), seen = c => canSee(world, mine, targetOf(world, {...its, x: c.x, z: c.z, body: {...its.body, x: c.x, z: c.z, y: site.base}}))
+      const beside = open.filter(c => off(c, me()) > 7 && off(c, me()) < 10).filter(seen), by = open.find(c => off(c, me()) > 18 && off(c, me()) < 30 && beside.some(q => off(c, q) > off(c, me()) + 5)), q = beside.find(q => off(by, q) > off(by, me()) + 5)
       assert.ok(q && by, 'room for it'); at.set(foe, q); at.set(guard, by); w.lose(hold); const had = near(); let hid = false
       w.until(role + ' gets to the guard', 30, () => off(me(), by) <= 7 && near() > had, () => { look(); hid ||= rowOf(w, key).job === 'shelter' }); assert.ok(hid, role + ' ran for it'); const now = near()
       if (role === 'custodian') { assert.deepEqual(packed(w, key), [id], 'with what they carry'); at.set(foe, farOff); w.until('and brings it in after', 300, () => stocked(w, n).includes(id), look) }

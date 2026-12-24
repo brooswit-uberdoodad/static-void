@@ -2372,10 +2372,10 @@ export function townsfolk(h: Hooks) {
   /** Those of the towns who are out for wood, or for a walk, and never go after anybody first. */
   const harmlessIn = (t: Turn): Set<string> => t.harmless ??= new Set(t.folk.filter(f => { const town = t.ctx.db.town.key.find(f.town), u = town && unitOf(town, f.unit); return u && !fights(u.role); }).map(f => npcKey(f.key)));
   /** The foes near somebody that are any danger to them: not those of another town who are out for wood, or for a walk. */
-  function threatsTo(m: Me, within: number): Foe[] {
+  function threatsTo(m: Me, within: number, unseen = false): Foe[] {
     const {t, c} = m, b = c.body!;
     const harmless = harmlessIn(t);
-    return foesOf(t, c).filter(o => !harmless.has(o.key) && Math.abs(o.y - b.y) < 7 && Math.hypot(o.x - b.x, o.z - b.z) <= within && h.canSee(t.scene.world, c, o));
+    return foesOf(t, c).filter(o => !harmless.has(o.key) && Math.abs(o.y - b.y) < 7 && Math.hypot(o.x - b.x, o.z - b.z) <= within && (unseen || h.canSee(t.scene.world, c, o)));
   }
   /** Somebody who is no fighter and has nothing in their hands puts up their fists, against whoever is any danger to
    * them and near enough to hit: only with nowhere to run, or nothing that has them run. They go after nobody. */
@@ -2403,8 +2403,8 @@ export function townsfolk(h: Hooks) {
     if (call?.until && brave(unitOf(town, call.unit))) return false;
     const threats = threatsTo(m, hid ? CALM : SIGHT);
     if (!threats.length) {
-      // They don't turn back half way, to run again.
-      if (hid && own.target && going(m) && threatsTo(m, CALM * 2).length) { walkOn(m); return true; }
+      // They don't turn back half way, to run again: nor at the first corner that hides who they run from, who is still about.
+      if (hid && own.target && going(m) && threatsTo(m, CALM * 2, true).length) { walkOn(m); return true; }
       if (hid) { const {nextAt} = m.f; release(ctx, m.f); m.again(); m.save({nextAt, legAt: now}); }
       return false;
     }
