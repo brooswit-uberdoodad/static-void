@@ -171,6 +171,126 @@ namespace StaticVoid
             : outcome == "blocked" ? CombatEvent.Block : outcome == "wall" ? CombatEvent.Wall : null;
     }
 
+    /// One moment of one melee attack, as the server lets it go: a cue to pose
+    /// the attacker by, landed or not. The same for this player, another one,
+    /// an NPC and the room's creature.
+    public struct BlowEvent
+    {
+        /// begun: it was let go, its wind-up over. ended: how it went is known.
+        /// Every blow told begins once and ends once, in that order.
+        public const string Begun = "begun", Ended = "ended";
+        public string stage;
+        /// Whose: "player:IDENTITY" (lowercase hex, no 0x), "npc:KEY" or
+        /// "creature".
+        public string by;
+        /// What it struck with, from the server's own choice, never guessed
+        /// from what is held: the main hand, the off hand (of a pair of weapons
+        /// or two fists), a foot, a raised shield, or the ridable under it.
+        public const string Main = "main", Off = "off", Kick = "kick", Shield = "shield", Mount = "mount";
+        public string part;
+        /// What was in that hand, as its swing row names it; "kick" and
+        /// "shield" for those two.
+        public string weapon;
+        /// How it went, once ended: hit, kill, blocked (a guard took it), wall
+        /// (stopped before it met anybody) or miss. "" while it is begun, and
+        /// for one whose end nobody told.
+        public const string Hit = "hit", Kill = "kill", Blocked = "blocked", Wall = "wall", Miss = "miss";
+        public string outcome;
+        public bool Landed => outcome == Hit || outcome == Kill;
+        /// Which of its blows, of every kind.
+        public uint seq;
+        /// The StaticVoidSwing (or an NPC's StaticVoidAttack) it is, by seq; 0
+        /// for a kick or a shield's blow, which have none.
+        public uint swing;
+    }
+
+    /// Turns the session's blow rows into BlowEvents. Only what the server did:
+    /// an attack it refused has no row, and nothing here is predicted, so
+    /// nothing is told twice or taken back. Rows are where things stand, each
+    /// attacker's latest two, sent whole whenever anything changes, so a
+    /// repeated frame says nothing new and a blow still flying as the next is
+    /// let go is told its own end. A room's first frame, and any marked initial
+    /// (joining, coming back), only says what is already over, one still flying
+    /// then included. Checked without the editor (tools/world/BlowEventsCheck.cs).
+    public sealed class BlowEvents
+    {
+        /// Everybody's, this player's included.
+        public event Action<BlowEvent> Happened;
+        /// This player's own.
+        public event Action<BlowEvent> Mine;
+        /// This page joined, came back, left or went to another room: a blow
+        /// still begun will not be told its end.
+        public event Action Cleared;
+
+        sealed class Seen { public BlowEvent what; public bool ended; }
+        readonly Dictionary<string, Seen> told = new Dictionary<string, Seen>();
+        readonly HashSet<string> present = new HashSet<string>();
+        readonly List<string> gone = new List<string>();
+        readonly List<StaticVoidBlow> rows = new List<StaticVoidBlow>();
+        string room;
+
+        internal int Remembered => told.Count;
+
+        /// me: this player's identity.
+        public void Frame(StaticVoidBlowFrame frame, string me)
+        {
+            if (frame == null) return;
+            bool live = !frame.initial && room != null && room == frame.roomId;
+            if (!live) Clear();
+            room = frame.roomId;
+            rows.Clear();
+            rows.AddRange(frame.rows ?? Array.Empty<StaticVoidBlow>());
+            // An attacker's own in the order they were let go.
+            rows.Sort((a, b) => a.seq.CompareTo(b.seq));
+            var mine = CombatEvents.Player(me);
+            present.Clear();
+            foreach (var row in rows)
+            {
+                if (string.IsNullOrEmpty(row.id)) continue;
+                present.Add(row.id);
+                Seen seen;
+                if (!told.TryGetValue(row.id, out seen) || seen.what.seq != row.seq)
+                {
+                    // Its place was taken before anybody told how it went.
+                    if (seen != null && !seen.ended && live) Tell(seen.what, BlowEvent.Ended, "", mine);
+                    told[row.id] = seen = new Seen { ended = !live, what = new BlowEvent {
+                        by = row.target == "player" ? CombatEvents.Player(row.who) : row.target == "npc" ? "npc:" + row.who : "creature",
+                        part = row.part ?? "", weapon = row.weapon ?? "", seq = row.seq, swing = row.swing } };
+                    if (live) Tell(seen.what, BlowEvent.Begun, "", mine);
+                }
+                if (seen.ended || string.IsNullOrEmpty(row.outcome)) continue;
+                seen.ended = true;
+                Tell(seen.what, BlowEvent.Ended, row.outcome, mine);
+            }
+            gone.Clear();
+            foreach (var id in told.Keys) if (!present.Contains(id)) gone.Add(id);
+            foreach (var id in gone)
+            {
+                // Whoever it was has left, or died: over, however it went.
+                var seen = told[id];
+                told.Remove(id);
+                if (!seen.ended) Tell(seen.what, BlowEvent.Ended, "", mine);
+            }
+        }
+
+        void Tell(BlowEvent e, string stage, string outcome, string mine)
+        {
+            e.stage = stage;
+            e.outcome = outcome;
+            Happened?.Invoke(e);
+            if (e.by == mine) Mine?.Invoke(e);
+        }
+
+        /// Out of the room, or cut off.
+        public void Clear()
+        {
+            told.Clear();
+            if (room == null) return;
+            room = null;
+            Cleared?.Invoke();
+        }
+    }
+
     /// Something to know of each of the latest swings, by whose it was and which:
     /// a fixed number of them, the oldest giving way, so a town that is born and
     /// dies all day takes no more room than a duel.

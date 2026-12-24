@@ -326,6 +326,20 @@ namespace StaticVoid
         public long takes;
     }
 
+    /// A melee attack as it was let go, a player's, an NPC's or the creature's
+    /// alike, whether or not it meets anybody. id is its place, one of its
+    /// attacker's latest two; key, target and who are as a StaticVoidAttack's; seq
+    /// goes up with each of its attacker's blows. part: main, off, kick, shield
+    /// or mount. outcome: "" while it flies, then hit, kill, blocked, wall or
+    /// miss. swing: the seq of its swing row (an NPC's: its attack row), 0 for a
+    /// kick or a shield's. BlowEvents tells each of them once.
+    [Serializable]
+    public struct StaticVoidBlow
+    {
+        public string id, key, roomId, target, who, part, weapon, outcome;
+        public uint seq, swing;
+    }
+
     /// Something a usable item left on a character, a player or an NPC. who is as
     /// a StaticVoidUse's ("player:IDENTITY", "npc:KEY"); is the condition's name
     /// in the server's list; until the server's time, in microseconds, at which
@@ -729,6 +743,15 @@ namespace StaticVoid
         public string roomId;
         public StaticVoidGear[] rows;
         /// The room's first frame: what was already done, not new changes.
+        public bool initial;
+    }
+
+    [Serializable]
+    public sealed class StaticVoidBlowFrame
+    {
+        public string roomId;
+        public StaticVoidBlow[] rows;
+        /// The room's first frame: blows already struck, not new ones.
         public bool initial;
     }
 

@@ -281,13 +281,58 @@ static class SessionCheck
         told.Clear();
     }
 
+    // This player's own blows, through the method the page calls by name, over
+    // rooms and lost connections: none twice, none replayed.
+    static void Blows()
+    {
+        var s = Session();
+        s.Blows.Mine += b => told.Add(b.seq + ":" + b.part + ":" + b.stage + (b.outcome == "" ? "" : ":" + b.outcome));
+        s.Blows.Cleared += () => told.Add("cleared");
+        Action<string, bool, uint, string> blow = (room, initial, seq, outcome) =>
+        {
+            JsonUtility.Next = new StaticVoidBlowFrame { roomId = room, initial = initial, rows = new[] {
+                new StaticVoidBlow { id = "player:me/" + seq % 2, target = "player", who = "me", seq = seq, part = seq % 2 == 1 ? "main" : "off", outcome = outcome },
+                new StaticVoidBlow { id = "npc:n/1", target = "npc", who = "n", seq = seq, part = "main", outcome = "hit" } } };
+            s.StaticVoidSession_OnBlows("");
+        };
+        blow("alpha", false, 1, "hit");
+        Told("a blow before there is a connection", "");
+        Connect(s);
+        told.Clear();
+        blow("alpha", true, 1, "hit");
+        Told("blows that stood in the room", "");
+        blow("alpha", false, 2, ""); blow("alpha", false, 2, ""); blow("beta", false, 9, "hit"); blow("alpha", false, 2, "blocked"); blow("alpha", false, 2, "blocked");
+        Told("one blow", "2:off:begun 2:off:ended:blocked");
+        blow("alpha", false, 3, "");
+        Told("the next", "3:main:begun");
+        s.StaticVoidSession_OnDisconnected("");
+        Told("cut off as it flies", "cleared charges:none answer:none");
+        blow("alpha", false, 3, "hit");
+        Told("its end, after that", "");
+        Connect(s);
+        told.Clear();
+        blow("alpha", true, 3, "hit");
+        Told("back in the room", "");
+        blow("alpha", false, 4, "miss");
+        Told("the next after that", "4:off:begun 4:off:ended:miss");
+        s.JoinRoom("beta");
+        told.Clear();
+        blow("alpha", false, 5, "hit"); blow("beta", true, 1, "hit"); blow("beta", false, 2, "kill");
+        Told("another room", "2:off:begun 2:off:ended:kill");
+        JsonUtility.Next = null;
+        s.StaticVoidSession_OnBlows("");
+        s.Disconnect();
+        told.Clear();
+    }
+
     static int Main()
     {
+        Blows();
         Frames();
         Rooms();
         Connections();
         Uses();
-        if (failures == 0) Console.WriteLine("PASS the room session and usable items: requests, rooms, lost connections");
+        if (failures == 0) Console.WriteLine("PASS the room session and usable items: requests, rooms, lost connections; and one cue a blow");
         return failures == 0 ? 0 : 1;
     }
 }
