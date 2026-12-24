@@ -202,8 +202,9 @@ export function hands(defs: Defs, carried: readonly Held[], stance: Stance) {
     // Holstered weapons stay equipped but leave both hands free for ledges,
     // mantling, climbing and wallrunning. An empty kit leaves them free too.
     handsFree: !stance.drawn || empty,
-    // The off hand alone, for what is used from a quick slot: nothing in it, and
-    // no two-handed grip that needs it.
+    // Whether the off hand has nothing to do: everything put away, or nothing
+    // in it and the main weapon not held in both. What a kick on the block
+    // control, and anything else done with that hand, asks (index.ts offhandFreeOf).
     offhandFree: !stance.drawn || (!off && !twoHanded),
     // The name primaryAction sees: only a drawn main-hand weapon counts.
     equipment: stance.drawn && mainDef
@@ -251,10 +252,10 @@ export function checkDefs(defs: Defs, armour: readonly string[], backpack: numbe
       const v = def[stat];
       if (v !== undefined && (!Number.isInteger(v) || v < 0 || v > 16)) throw Error(id + ': ' + stat + ' must be a whole number 0 to 16');
     }
-    if (def.magic !== undefined && (typeof def.magic !== 'boolean' || (def.magic && !def.hand))) throw Error(id + ': magic needs an item that is held');
     if (def.worth !== undefined && (!Number.isInteger(def.worth) || def.worth < 0 || def.worth > 1000))
       throw Error(id + ': worth must be a whole number 0 to 1000');
     if (def.swing !== undefined) checkSwing(id, def);
+    if (def.magic !== undefined && (typeof def.magic !== 'boolean' || (def.magic && !def.hand))) throw Error(id + ': magic needs an item that is held');
   }
   // Clients look a swing's timing up by the name it swings under, so every
   // weapon swinging under one name has the same timing.

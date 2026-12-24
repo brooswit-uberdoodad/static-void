@@ -24,11 +24,12 @@ import {skillsOf, UNSKILLED, type Skills} from './skills';
 import {CLEAR, type Other, Crowd, among, apart, landedOn, landing, open, other} from './bodies';
 import {gauge, type Course, type Leaper, type Reach as Leaps} from './leaps';
 import {steer, type Ground as Footing} from './nav';
-import {type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade, isPrivate} from './items';
-import {checkUsables, withUsables, chargingOf} from './usables';
-import {uses, type Answer} from './uses';
+import {type Defs, type Held, type SwingTiming, checkDefs, planMove, freePack, hands, canGrip, kitCount, reachCells, kitSlot, validLayout, makeRoom, upgrade} from './items';
 import {checkStacks, exchange, merges, roomFor as roomInPack, stackDefs, type Carried} from './stacks';
 import {type Price, type Resource} from './ledger';
+import {isPrivate} from './items';
+import {checkUsables, withUsables, chargingOf} from './usables';
+import {uses, type Answer} from './uses';
 import {type Breaks, type Shot, type Target, type Vec, at as shotAt, checkBreaks, checkShot, aimOf, fly, flightTime, burstPoint, inBurst, settle, lob, space, terrain, eyeOf, feetOf as rowFeet, MUZZLE} from './arrow';
 import {type Odds, type HitFacts, type Cause, type Durations, type BashMove, type BashKind, type Fall, type State,
   checkOdds, checkDurations, checkBash, checkFall, fallDamage, ratio, roll, forceOf, cellsOf, harmOf, apply, atLeast, active, DOWN, putsDown, bashKind, inFront, wayOff} from './impact';
@@ -2436,17 +2437,12 @@ const shotFrom = (c:Actor, hand:Hand) => hand.shoots === undefined ? undefined
   : checkShot(rules.projectile?.({x:c.x, z:c.z, equipment:hand.shoots}));
 const handsFreeOf = (ctx:Context, c:Actor) =>
   c.identity ? handsFree(ctx, c.identity) : handOf(ctx, c).weapon === undefined;
-// Whether its off hand is free for a quick item or a kick, a player's or an
-// NPC's: as it holds things now, so what is put away takes no hand, and what is
-// drawn takes it only with something in it or a main one held in both (items.ts hands).
-const offhandFreeOf = (ctx:Context, c:Actor):boolean => itemsInHand(ctx, c)?.offhandFree ?? true;
-const itemsInHand = (ctx:Context, c:Actor) => c.identity ? holding(ctx, c.identity)
-  : itemsOn && c.kind === 'npc' ? hands(defs, carried(ctx, c.key), npcStance) : undefined;
-// Whether what is in its main hand works by magic, which one who is silenced can't use.
-const muted = (ctx:Context, c:Actor):boolean => {
-  if (!catalog.size || !use.has(ctx, c.key, 'silenced')) return false;
-  const main = itemsInHand(ctx, c)?.main;
-  return !!main && !!defs[main.def].magic;
+// Whether its off hand has nothing to do (items.ts offhandFree), player or NPC:
+// one that came with a weapon and no items has it free unless that takes both.
+const offhandFreeOf = (ctx:Context, c:Actor):boolean => {
+  if (c.identity) return holding(ctx, c.identity)?.offhandFree ?? true;
+  const name = ctx.db.npcBody.key.find(whoOf(c.key))?.equipment ?? '';
+  return !itemsOn || (name && !name.startsWith(inHand)) ? weaponOf.get(name)?.hand !== 'two' : hands(defs, carried(ctx, c.key), npcStance).offhandFree;
 };
 // Whether it has something to swing: the game says what a weapon's swing does
 // (sweepHit), and what the counter does (counterDamage).
@@ -4061,6 +4057,16 @@ function told(ctx:Context, identity:Player['identity'], sequence:number, answer:
   const row = {identity, at:ctx.timestamp.microsSinceUnixEpoch, sequence, answer};
   if (ctx.db.lastUse.identity.find(identity)) ctx.db.lastUse.identity.update(row); else ctx.db.lastUse.insert(row);
 }
+
+// What is in its hands, a player's or an NPC's with items.
+const itemsInHand = (ctx:Context, c:Actor) => c.identity ? holding(ctx, c.identity)
+  : itemsOn && c.kind === 'npc' ? hands(defs, carried(ctx, c.key), npcStance) : undefined;
+// Whether what is in its main hand works by magic, which one who is silenced can't use.
+const muted = (ctx:Context, c:Actor):boolean => {
+  if (!catalog.size || !use.has(ctx, c.key, 'silenced')) return false;
+  const main = itemsInHand(ctx, c)?.main;
+  return !!main && !!defs[main.def].magic;
+};
 
 // Everything about using items is in uses.ts; what it needs of the engine is here.
 const use = uses(catalog, armour, {characterOf, targetOf, saveHealth, wholeOf, delay, winded, dropAttack, unveil, offhandFree:offhandFreeOf,
