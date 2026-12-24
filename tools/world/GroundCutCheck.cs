@@ -21,6 +21,7 @@ static class GroundCutCheck
         double beside = ground[z0 * Row + x0 + 1];
         return h + fx * (beside - h) + fz * (over - beside);
     }
+    static int Cell(double v) => (int)Math.Floor(v + .5);
     static void Need(bool yes, string what) { if (!yes) throw new Exception(what); }
 
     // How low and how high a cell reaches at a place on its edge.
@@ -45,7 +46,6 @@ static class GroundCutCheck
             double x = (a.X + b.X + c.X) / 3, y = (a.Y + b.Y + c.Y) / 3, z = (a.Z + b.Z + c.Z) / 3;
             nx = Math.Sign(Math.Round(nx, 9)); nz = Math.Sign(Math.Round(nz, 9));
             Need(Math.Abs(nx) + Math.Abs(nz) == 1, "earth stands upright");
-            int Cell(double v) => (int)Math.Floor(v + .5);
             Need(Reach(beds, Cell(x + nx * .1), Cell(z + nz * .1), x, z).hi < y + 1e-9, "faces the lower");
             Need(Reach(beds, Cell(x - nx * .1), Cell(z - nz * .1), x, z).lo > y - 1e-9, "under the higher");
         }
