@@ -18,7 +18,7 @@
 // Before there were such pieces, an outpost had a road a cell wide back to its town, and a lot one to
 // that. Those stay as they lie, and what is new goes on from them (roadOn).
 import {LEVEL, flight, floorOver, footOf, footUnder, lowest, treadOf, type GroundRules, type Laid} from './grades';
-import {seekOutpost, type Box, type Cell, type Land, type Post, type Site, type Want} from './outposts';
+import {MAX_OUTPOSTS, seekOutpost, type Box, type Cell, type Land, type Post, type Site, type Want} from './outposts';
 import {edged, edgesOf, leads, isStreet, overOf, packPiece, rowsOf, seekStreet, startAt, starting, streetsFor, threshold, unpackPiece, type Piece, type Start, type StreetRules, type Streetland} from './streets';
 import {atMost, finish, type Seeking} from './seeking';
 import {mix} from './terrain';
@@ -50,7 +50,7 @@ export const OUT = 1000;
 export const hallAt = (n: number) => OUT + 2 * n;
 export const roadAt = (n: number) => OUT + 2 * n + 1;
 /** The number of the first lot, and of all lots after that: there are never so many outposts. */
-export const LOT = 64;
+export const LOT = MAX_OUTPOSTS + 1;
 /** The root of what is built outside the town's own gates. */
 export const HALL = LOT - 1;
 /** Which outpost or lot a work belongs to, or undefined for one of the town's own. */
