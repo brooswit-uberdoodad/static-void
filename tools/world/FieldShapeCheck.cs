@@ -74,6 +74,71 @@ static class FieldShapeCheck
         Expect(!FieldShape.Floor(beam, false, 0, .5, .5, 1, out y), "not on a beam");
     }
 
+    // Whether the server reaches somebody whose feet are there (uses.ts fieldTurn, arrow.ts inBurst), but for walls.
+    static bool Reached(StaticVoidField f, double x, double z, double feet)
+    {
+        if (f.kind == "line") return From(f, x, z) <= f.radius + .4 && Math.Abs(feet) < 1.2;
+        double from = f.kind == "spot" ? .5 : f.kind == "aura" ? .9 : 0;
+        double flat = Math.Max(0, Math.Sqrt(x * x + z * z) - .4), up = Math.Max(0, Math.Max(feet - from, from - feet - 1.8));
+        return flat * flat + up * up <= f.radius * f.radius;
+    }
+
+    // Laid at 0, 0, 0 where each cell along x has these floors: every mark is on
+    // one where somebody is reached, and wherever one is, there is a mark, to
+    // within a little of the outline.
+    static void Laid(StaticVoidField f, Func<int, WalkColumn> cells, string what, Func<double, bool> marked = null)
+    {
+        FieldShape.FloorAt floor = (double x, double z, double from, out double y) => FieldShape.Floor(cells(StaticVoidWalk.CellOf(x)), false, 0, x, z, from, out y);
+        var loops = FieldShape.Loops(FieldShape.Reach(f), .12);
+        var laid = new FieldShape.Laid[loops.Length];
+        bool safe = true, close = true, as_ = true;
+        int on = 0;
+        foreach (var spoke in FieldShape.Spokes(f))
+        {
+            FieldShape.Lay(f, 0, 0, 0, spoke, loops, floor, laid);
+            foreach (var p in laid)
+            {
+                // The edge itself is a matter of rounding: a hair further in.
+                if (p.On) { on++; safe &= Reached(f, p.X - spoke.Nx * .002, p.Z - spoke.Nz * .002, p.Y); }
+                if (marked != null) as_ &= p.On == marked(p.X);
+            }
+            // Where its outline is, but where the spoke starts out of reach.
+            var end = laid[laid.Length - 1];
+            if (!laid[0].On) continue;
+            double x = end.X + spoke.Nx * .15, z = end.Z + spoke.Nz * .15, y;
+            if (end.On && floor(x, z, end.Y, out y)) close &= !Reached(f, x, z, y);
+        }
+        Expect(on > 0 && safe, what + ": no mark where nobody is reached");
+        Expect(close, what + ": its outline is where the reach ends");
+        Expect(as_, what + ": marked just there");
+    }
+
+    static WalkColumn To(double top) => new WalkColumn { Base = 0, Spans = top > 0 ? new[] { new WalkSpan { Lo = 0, Hi = top } } : new WalkSpan[0] };
+
+    static void Stairs()
+    {
+        var strip = new StaticVoidField { kind = "line", radius = .4, length = 9, dx = 1, dz = 0 };
+        var ring = new StaticVoidField { kind = "spot", radius = 3 };
+        // Three steps of .75 and more: a strip is crossed from the first alone, though each is a legal step from the last.
+        Func<int, WalkColumn> up = i => To(Math.Max(0, i) * .75);
+        Laid(strip, up, "a strip up a stair", x => x < 1.5);
+        Laid(ring, up, "a ring by a stair");
+        Laid(new StaticVoidField { kind = "aura", radius = 3 }, up, "an aura by a stair");
+        Laid(new StaticVoidField { kind = "zone", radius = 2 }, up, "a zone by a stair");
+        // Down the other side it goes on.
+        Laid(strip, i => To(i < 1 ? 0 : i < 3 ? i * .75 : i < 5 ? (4 - i) * .75 : 0), "a strip over a hump", x => x < 1.5 || x >= 2.5);
+        // Down a stair.
+        Func<int, WalkColumn> down = i => new WalkColumn { Base = Math.Max(0, i) * -.75, Spans = new WalkSpan[0] };
+        Laid(strip, down, "a strip down a stair", x => x < 1.5);
+        Laid(ring, down, "a ring at the top of a stair");
+        // Under a stair that is open below, somebody crosses it all the same.
+        Laid(strip, i => i < 1 ? To(0) : new WalkColumn { Base = 0, Spans = new[] { new WalkSpan { Lo = i * .75 - .2, Hi = i * .75 } } }, "a strip under an open stair", x => x < 9);
+        // All on one floor.
+        Laid(strip, i => To(0), "a strip on the flat", x => true);
+        Laid(ring, i => To(0), "a ring on the flat", x => true);
+        Laid(ring, i => To(i > 0 ? .75 : 0), "a ring over one step", x => true);
+    }
+
     static int Main()
     {
         Outline(new StaticVoidField { kind = "spot", radius = 3 }, "a ring");
@@ -91,6 +156,7 @@ static class FieldShapeCheck
         Expect(FieldShape.Loops(.1, .5).All(l => l >= 0 && l <= .1), "an outline wider than the area fills it");
 
         Floors();
+        Stairs();
 
         var ring = new StaticVoidField { kind = "spot", at = 10e6 };
         Expect(FieldShape.Near(ring, 8e6, 8e6, true) == 0 && Same(FieldShape.Near(ring, 8e6, 9e6, true), .5) && FieldShape.Near(ring, 8e6, 11e6, true) == 1, "a ring fills as its time comes");

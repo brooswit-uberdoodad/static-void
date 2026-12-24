@@ -8,7 +8,8 @@ namespace StaticVoid
     /// it was thrown. Where they are, how big and until when are the server's
     /// (FieldShape); the colours are the game's (StaticVoidItemCatalog.fields,
     /// else the item's own). The inside of one that will go off fills in as its
-    /// time comes. Makes no sound.
+    /// time comes, once a use of this player's own has told the server's time.
+    /// Needs no quick slots: an NPC's are drawn in any game. Makes no sound.
     public sealed class StaticVoidFields : MonoBehaviour
     {
         const float Lift = .03f, FadeSeconds = .15f, Refit = .5f, Full = .5f;
@@ -37,6 +38,8 @@ namespace StaticVoid
         readonly List<string> gone = new List<string>();
         // What stands in each cell, for as long as one shape is being laid.
         readonly Dictionary<Vector2Int, WalkColumn> cells = new Dictionary<Vector2Int, WalkColumn>();
+        FieldShape.Laid[] laid = System.Array.Empty<FieldShape.Laid>();
+        FieldShape.FloorAt floor;
         StaticVoidRoomSession heard;
         Material material;
         MaterialPropertyBlock tint;
@@ -57,6 +60,7 @@ namespace StaticVoid
             if (heard == null) return;
             if (material == null) material = Resources.Load<Material>("StaticVoidMark");
             if (tint == null) tint = new MaterialPropertyBlock();
+            floor = Floor;
             heard.FieldsChanged += Apply;
             Apply(new StaticVoidFieldsFrame { roomId = heard.RoomId, rows = heard.Fields });
         }
@@ -156,20 +160,16 @@ namespace StaticVoid
             d.placed = true;
             cells.Clear();
             int across = d.loops.Length;
+            if (laid.Length < across) laid = new FieldShape.Laid[across];
             for (int i = 0; i < d.spokes.Length; i++)
             {
-                var spoke = d.spokes[i];
-                double height = at.y;
-                // Along a strip, the floor its middle is on there.
-                if (d.row.length > 0) height = Middle(at, spoke);
+                FieldShape.Lay(d.row, at.x, at.y, at.z, d.spokes[i], d.loops, floor, laid);
                 for (int j = 0; j < across; j++)
                 {
-                    double x = at.x + spoke.X + spoke.Nx * d.loops[j], z = at.z + spoke.Z + spoke.Nz * d.loops[j];
-                    var there = Floor(x, z, height, out var y);
-                    if (there) height = y;
-                    d.points[i * across + j] = new Vector3((float)x - at.x, (float)height - at.y + Lift, (float)z - at.z);
-                    // Red: whether there is a floor. Green: whether it is the outline.
-                    d.marks[i * across + j] = new Color32(there ? (byte)255 : (byte)0, j > across - 3 ? (byte)255 : (byte)0, 0, 255);
+                    var p = laid[j];
+                    d.points[i * across + j] = new Vector3((float)p.X - at.x, (float)p.Y - at.y + Lift, (float)p.Z - at.z);
+                    // Red: whether somebody there is reached. Green: whether it is the outline.
+                    d.marks[i * across + j] = new Color32(p.On ? (byte)255 : (byte)0, j > across - 3 ? (byte)255 : (byte)0, 0, 255);
                 }
             }
             d.mesh.vertices = d.points;
@@ -178,15 +178,6 @@ namespace StaticVoid
             var world = inventory.world;
             if (world != null) d.shown.transform.SetPositionAndRotation(world.transform.TransformPoint(at), world.transform.rotation);
             else d.shown.transform.SetPositionAndRotation(at, Quaternion.identity);
-        }
-
-        double Middle(Vector3 at, FieldShape.Spoke to)
-        {
-            double height = at.y, far = System.Math.Sqrt(to.X * to.X + to.Z * to.Z);
-            int steps = (int)System.Math.Ceiling(far / FieldShape.Apart);
-            for (int i = 1; i <= steps; i++)
-                if (Floor(at.x + to.X * i / steps, at.z + to.Z * i / steps, height, out var y)) height = y;
-            return height;
         }
 
         bool Floor(double x, double z, double from, out double y)

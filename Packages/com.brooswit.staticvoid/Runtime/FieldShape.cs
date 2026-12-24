@@ -27,12 +27,85 @@ namespace StaticVoid
         /// How far apart the points are, and how much higher or lower the floor may
         /// be from one to the next: a ramp or a hillside, never another storey.
         public const double Apart = .75, Step = 1.1;
+        /// How tall a standing body is to it (walk.ts BODY), and how far over or
+        /// under a strip somebody's feet may be and still cross it (uses.ts
+        /// fieldTurn).
+        public const double Tall = 1.8, Band = 1.2;
         const int Around = 48;
+        // How finely the end of its reach is looked for on a stair.
+        const double Fine = .125;
 
         /// From a point of its middle, straight out to the outline.
         public struct Spoke { public double X, Z, Nx, Nz; }
 
         public static double Reach(StaticVoidField field) => Math.Max(0, field.radius) + Body;
+
+        /// How far from the middle of an area at height y somebody whose feet are at
+        /// that height is reached, by the server's rules (arrow.ts inBurst; uses.ts
+        /// for a strip); less than 0 for not at all. An aura is around the middle of
+        /// a body, a ring goes off a little over the floor.
+        public static double Far(StaticVoidField field, double y, double feet)
+        {
+            if (field.kind == "line") return Math.Abs(feet - y) < Band ? Reach(field) : -1;
+            double from = y + (field.kind == "aura" ? Tall / 2 : field.kind == "spot" ? .5 : 0), radius = Math.Max(0, field.radius);
+            var up = Math.Max(0, Math.Max(feet - from, from - feet - Tall));
+            return up > radius ? -1 : Body + Math.Sqrt(radius * radius - up * up);
+        }
+
+        /// The floor at a point, near a height: false where there is none.
+        public delegate bool FloorAt(double x, double z, double from, out double y);
+
+        /// A point of the shape: where, and whether somebody there is reached.
+        public struct Laid { public double X, Y, Z; public bool On; }
+
+        enum Ground { None, On, Beyond }
+
+        /// One spoke of an area at x, y, z, a point for each loop, on the floors the
+        /// server reaches from there. Up or down a stair it ends sooner, its outline
+        /// with it; a floor too high or low for it has no mark at all.
+        public static void Lay(StaticVoidField field, double x, double y, double z, Spoke spoke, double[] loops, FloorAt floor, Laid[] into)
+        {
+            // Along a strip first, to the floor its middle is on there.
+            double height = y;
+            int steps = (int)Math.Ceiling(Math.Sqrt(spoke.X * spoke.X + spoke.Z * spoke.Z) / Apart);
+            for (int i = 1; i <= steps; i++) Follow(field, y, x + spoke.X * i / steps, z + spoke.Z * i / steps, 0, floor, ref height);
+            var reach = loops[loops.Length - 1];
+            if (Along(field, x, y, z, spoke, loops, reach, height, floor, into) != Ground.Beyond) return;
+            double end = 0, at = height;
+            for (int i = 0; i * Fine <= reach; i++)
+                if (Follow(field, y, x + spoke.X + spoke.Nx * i * Fine, z + spoke.Z + spoke.Nz * i * Fine, i * Fine, floor, ref at) == Ground.On) end = i * Fine;
+            Along(field, x, y, z, spoke, loops, end, height, floor, into);
+        }
+
+        // Out along a spoke as far as end, and what is there.
+        static Ground Along(StaticVoidField field, double x, double y, double z, Spoke spoke, double[] loops, double end, double height, FloorAt floor, Laid[] into)
+        {
+            int last = loops.Length - 1;
+            double inside = Math.Max(0, end - (loops[last] - loops[last - 1]));
+            var ground = Ground.None;
+            for (int j = 0; j <= last; j++)
+            {
+                var off = j == last ? end : Math.Min(loops[j], inside);
+                double px = x + spoke.X + spoke.Nx * off, pz = z + spoke.Z + spoke.Nz * off;
+                ground = Follow(field, y, px, pz, off, floor, ref height);
+                into[j] = new Laid { X = px, Y = height, Z = pz, On = ground == Ground.On };
+            }
+            return ground;
+        }
+
+        // Onto the floor at a point so far off the middle, from the height it was a
+        // step before; else the one by the area's own height, which may go on under
+        // a stair or past a hill.
+        static Ground Follow(StaticVoidField field, double y, double x, double z, double off, FloorAt floor, ref double height)
+        {
+            double next, own;
+            var there = floor(x, z, height, out next);
+            if (there && off <= Far(field, y, next) + 1e-3) { height = next; return Ground.On; }
+            if (floor(x, z, y, out own) && off <= Far(field, y, own) + 1e-3) { height = own; return Ground.On; }
+            if (!there) return Ground.None;
+            height = next;
+            return Ground.Beyond;
+        }
 
         /// All the way round, in order, from the middle of the area.
         public static Spoke[] Spokes(StaticVoidField field)

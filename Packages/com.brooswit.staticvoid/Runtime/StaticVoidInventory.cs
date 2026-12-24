@@ -187,12 +187,10 @@ namespace StaticVoid
             inventory.session = session;
             inventory.world = world;
             inventory.enabled = true;
-            if (inventory.catalog.quickSlots.Length > 0)
-            {
-                StaticVoidQuickBar.Attach(inventory);
-                StaticVoidTraps.Attach(inventory);
-                StaticVoidFields.Attach(inventory);
-            }
+            if (inventory.catalog.quickSlots.Length > 0) StaticVoidQuickBar.Attach(inventory);
+            // Whoever made them: NPCs use items in a game that gives players no quick slots too.
+            StaticVoidTraps.Attach(inventory);
+            StaticVoidFields.Attach(inventory);
             if (inventory.catalog.traders.Length > 0) (inventory.trading = session.gameObject.AddComponent<StaticVoidTrading>()).inventory = inventory;
         }
 

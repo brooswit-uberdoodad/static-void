@@ -950,8 +950,11 @@ and nothing below runs. `items.ts` holds the checks; it never copies an item.
   `StaticVoidTraps` lays each trap this player may know of as its item's art, flat on the ground and
   small until the server's time reaches its `arms`. `StaticVoidFields` draws each ring, line, aura and
   thrown zone as a plain shape on the floor, its outline where the middle of somebody is just out of the
-  server's reach (its radius and half a body, `FieldShape.cs`); the inside of a ring fills in until it goes
-  off. A game's items JSON may give each kind a look of its own, else it is in the item's `color`
+  server's reach (its radius and half a body, `FieldShape.cs`). On a stair or a hillside only the floors
+  the server reaches from its height are marked: a strip those less than 1.2 over or under it, the others
+  as far as their radius goes up and down as well. The inside of a ring fills in until it goes off, once
+  an answer to a use of this player's has told the server's time. Both are there in any game that installs
+  its items, one without quick slots too, for what NPCs use. A game's items JSON may give each kind a look of its own, else it is in the item's `color`
   (`"fields": [{"kind": "spot", "color": "#ff6a3c", "edge": 0.12, "line": 0.9, "fill": 0.12}]`; the kinds are
   `spot`, `line`, `aura` and `zone`). It draws over whatever a game shows for a zone's own shot, and makes no sound. The quick bar lists this player's own conditions
   over itself, bad ones first, each with its time left; a game's items JSON names them
