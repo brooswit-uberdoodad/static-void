@@ -15,7 +15,7 @@ const program = ts.createProgram(['outposts', 'land', 'nav'].map(f => path.join(
 const errors = ts.getPreEmitDiagnostics(program)
 assert.equal(errors.length, 0, ts.formatDiagnostics(errors, {getCanonicalFileName: f => f, getCurrentDirectory: () => __dirname, getNewLine: () => '\n'}))
 program.emit()
-const {noOutposts, allowed, planned, nextOutpost} = require(out + '/outposts.js')
+const {MAX_OUTPOSTS, noOutposts, allowed, planned, nextOutpost} = require(out + '/outposts.js')
 
 const rules = {plot: 12, margin: 4, far: 130, apart: 80, walk: 260, most: 3, saves: 60, gains: 40}
 const at = (x, z) => ({x, z}), off = (a, b) => Math.hypot(a.x - b.x, a.z - b.z)
@@ -56,6 +56,22 @@ const none = (...a) => assert.equal(pick(...a), undefined)
 
 // ---- A game's numbers ----
 assert.equal(noOutposts(rules), undefined)
+assert.equal(noOutposts({...rules, most:24}), undefined)
+assert.equal(noOutposts({...rules, most:MAX_OUTPOSTS}), undefined)
+assert.match(noOutposts({...rules, most:MAX_OUTPOSTS + 1}), /most/)
+// A distant rival gives a town a reason to extend beyond the hall's own reach,
+// using the same walking rules with no roads whatsoever.
+{
+  const ember = hall('ember', 0, 0), rival = hall('tide', 900, 0), posts = [ember, rival], r = {...rules, most:24};
+  for (let i = 0; i < 5; i++) {
+    const s = pick(posts, [], {r, press:[rival]});
+    assert(s && s.why === 'foothold', 'town can extend to foothold ' + (i + 1));
+    if (i) assert(off(s, ember) > r.far, 'not confined to hall reach');
+    posts.push({...planned('ember', s), stands:true});
+  }
+  assert.equal(posts.filter(p => !p.hall).length, 5);
+  console.log('PASS chained footholds: 5 without connecting roads, final ' + Math.round(off(posts.at(-1), ember)) + ' cells from hall');
+}
 for (const [bad, why] of [[{plot: 11}, /plot/], [{plot: 4}, /plot/], [{margin: 0}, /margin/], [{apart: 19}, /apart by at least 20/], [{far: 79}, /reach/],
   [{walk: 129}, /walk/], [{most: 0}, /most/], [{most: 1.5}, /most/], [{saves: 0}, /saves/], [{gains: 131}, /gains/]]) assert.match(noOutposts({...rules, ...bad}), why)
 assert.match(noOutposts(undefined), /plot/)
