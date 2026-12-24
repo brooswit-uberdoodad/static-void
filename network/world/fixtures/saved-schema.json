@@ -1221,5 +1221,14 @@
    "id u64().primaryKey()",
    "item u64()"
   ]
+ },
+ "town_spare": {
+  "options": "{name:\"town_spare\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "town string()",
+   "over u32()"
+  ]
  }
 }
