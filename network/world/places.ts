@@ -84,6 +84,17 @@ export function placing(h: Hooks) {
 
   return {
     leap,
+    /** Somewhere free for one more body, on there or beside it and in sight of it: ahead rather than behind, of those as near. */
+    beside(ctx: Context, roomId: string, at: Vec, way?: Way): Spot | undefined {
+      const one = {key: '', roomId} as Actor, scene = h.sceneOf(ctx, roomId, true), spot = spots(ctx, one, scene), long = way && Math.hypot(way.x, way.z) || 1;
+      const off = (p: Way) => Math.hypot(p.x - at.x, p.z - at.z) - (way ? ((p.x - at.x) * way.x + (p.z - at.z) * way.z) / long : 0) / 2;
+      const round = [-2, -1, 0, 1, 2].flatMap(dx => [-2, -1, 0, 1, 2].map(dz => ({x: cellOf(at.x) + dx, z: cellOf(at.z) + dz}))).sort((p, q) => off(p) - off(q) || p.x - q.x || p.z - q.z);
+      for (const {x, z} of round) {
+        const there = spot(x, z, at.y, RISE);
+        if (there && sees({...at, y: at.y + 0.2}, one, there, scene)) return there;
+      }
+      return undefined;
+    },
     /** Pulled off its feet to beside there, in one leap that comes down about there. */
     haul(ctx: Context, key: string, to: Vec, who: string) {
       const c = h.movable(ctx, key, who);

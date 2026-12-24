@@ -80,6 +80,7 @@ import {asideFor, countOf, fenceOf, giveBack, made, piecesOf, setAside, shelfOf,
 import {advanced, may, spares} from './steps';
 import {brave, heir} from './masters';
 import {DEAL, type Stand} from './stalls';
+import {isLikeness} from './likeness';
 import type {Context, Actor, Gone, Scene, Sight} from './index';
 
 /** What a view may ask of the town tables. */
@@ -126,6 +127,9 @@ export interface Hooks {
   sightIn(ctx: Context, roomId: string, feud: Feud): Sight;
   /** Whether they don't notice somebody they could see, or let them be, for what is on either (uses.ts misses). */
   misses(ctx: Context, c: Actor, o: {key: string, x: number, z: number}): boolean;
+  /** Where they heard something and might go and look, and that they have, or have better to do (likeness.ts). */
+  heard(ctx: Context, key: string): {x: number, z: number} | undefined;
+  heeded(ctx: Context, key: string): void;
   chunkAt(roomId: string, at: {x: number, z: number}): string;
   issue(ctx: Context, key: string, roomId: string, gear: Record<string, string>): void;
   /** Which of these pieces they are the better for, by slot: for a slot they have nothing in, or worth more than all that has to
@@ -2342,9 +2346,9 @@ export function townsfolk(h: Hooks) {
   function foesAbout(t: Turn, town: Town, here: TownHere): number {
     let n = t.about.get(town.key);
     if (n === undefined) {
-      // Another town's who are neither on a raid nor after anybody are on their way home: nobody waits outside for them.
+      // Another town's who are neither on a raid nor after anybody are on their way home: nobody waits outside for them. Nor for a likeness.
       const home = new Set(t.folk.filter(f => !f.raid && !f.foe).map(f => npcKey(f.key)));
-      t.about.set(town.key, n = foesOf(t, {key: '', faction: town.name} as Actor).filter(o => !home.has(o.key) && nearTown(here, o)).length);
+      t.about.set(town.key, n = foesOf(t, {key: '', faction: town.name} as Actor).filter(o => !home.has(o.key) && !isLikeness(o.key) && nearTown(here, o)).length);
     }
     return n;
   }
@@ -4601,6 +4605,17 @@ export function townsfolk(h: Hooks) {
     return inShot(t, c, f, b.vy || b.grip ? ARM : SIGHT, o => Math.hypot(o.x - b.x, o.z - b.z) <= ARM || home(o.x, o.z), true)
       ?? (call?.foe ? nearestFoe(t, c, f, SIGHT, 7, false, o => o.key === call.key && home(o.x, o.z)) : undefined);
   }
+  /** Off to where they heard something, no further than what they hold, and a look round there. False when there is nothing to look for. */
+  function listens(m: Me): boolean {
+    const {t, c, f} = m, {ctx, now} = t, at = h.heard(ctx, c.key), inside = heldBy(t, m.here, f), b = h.characterOf(ctx, c.key)!.body!;
+    if (!at) return false;
+    const near = far(at, b) <= 2;
+    if (near || !inside(at.x, at.z)) { h.heeded(ctx, c.key); if (near) m.save({job: 'look', tries: 0, nextAt: now + SECOND * 3n}); return near; }
+    const to = {...at, y: b.y}, r = route(m, [to], {done: n => far(n, at) <= 2, budget: 12000, greed: 2, inside}, 'look', end => claim(placeOf(to), placeOf(end)), placeOf(to));
+    if (r === 'none') { h.heeded(ctx, c.key); return false; }
+    if (r === 'later') m.save();
+    return true;
+  }
   /** Nobody to fight in sight: where they are called, or round the town, or ready at home. */
   function defend(m: Me) {
     const {t, c, town, here, unit} = m, {ctx, now} = t;
@@ -4627,7 +4642,7 @@ export function townsfolk(h: Hooks) {
       if (r === 'none') avoid(m, call.key, {job: '', at: '', legAt: now, nextAt: now + SECOND}, call); else if (r === 'later') m.save(); else walkOn(m);
       return;
     }
-    if (toShelf(m)) return;
+    if (listens(m) || toShelf(m)) return;
     if (!patrols(unit.role)) { if (!wait(m)) rest(m); return; }
     // Round by the doors of what stands and the gates, a moment at each. No two set out for the same one.
     if (f.job === 'round') { m.save({job: 'look', tries: 0, nextAt: now + SECOND * 3n}); return; }
@@ -4656,7 +4671,7 @@ export function townsfolk(h: Hooks) {
     if (watch) { keepWatch(m, watch); return; }
     if (!m.c.mount && !h.breaks(m.t.ctx, m.c) && !guestOf(m.town, m.f.unit) && gather(m)) return;
     const {t, c, town} = m, {ctx, now, scene} = t, {f} = m;
-    if (!f.raid) { if (!park(m) && !wait(m)) rest(m); return; }
+    if (!f.raid) { if (!listens(m) && !park(m) && !wait(m)) rest(m); return; }
     const rival = rivalOf(t, town), theirs = rival && ctx.db.town.key.find(t.roomId + '/' + rival.name);
     if (!rival || !theirs) { rest(m); return; }
     if (h.breaks(ctx, c)) { bombard(m, rival, theirs); return; }

@@ -35,6 +35,8 @@ export type Character = {
   /** ridable: a mount or an artifact with nobody up (ridables.ts). */
   kind:'player' | 'npc' | 'creature' | 'ridable';
   roomId:string;
+  /** A likeness (likeness.ts): whose. It stands to everyone as they do. */
+  as?:string;
   /** What the game calls it: an NPC's creature, a player's equipment. */
   name:string;
   /** An NPC's stance (friendly, neutral or hostile), 'player', or hostile for the creature. */
@@ -112,9 +114,10 @@ export type Relation = 'ally' | 'neutral' | 'foe';
 
 /** How two characters stand to each other. A grudge comes before a shared
  * faction; without a faction on both sides nobody else is an ally or a foe. */
-export function relation(a:{key:string, faction:string}, b:{key:string, faction:string}, feud:Feud):Relation {
-  if (a.key === b.key) return 'ally';
-  if ((a.faction && feud.grudge(a.faction, b.key)) || (b.faction && feud.grudge(b.faction, a.key))) return 'foe';
+export function relation(a:{key:string, faction:string, as?:string}, b:{key:string, faction:string, as?:string}, feud:Feud):Relation {
+  const one = a.as ?? a.key, other = b.as ?? b.key;
+  if (one === other) return 'ally';
+  if ((a.faction && feud.grudge(a.faction, other)) || (b.faction && feud.grudge(b.faction, one))) return 'foe';
   if (!a.faction || !b.faction) return 'neutral';
   return a.faction === b.faction ? 'ally' : feud.enemies(a.faction, b.faction) ? 'foe' : 'neutral';
 }
@@ -131,15 +134,15 @@ export function mayStrike(by:Side, target:Character, feud:Feud):boolean {
  * a friendly NPC and any player its shooter has no quarrel with. */
 export function mayShoot(by:Side, target:Character, feud:Feud):boolean {
   return mayStrike(by, target, feud) &&
-    (relation(by, target, feud) === 'foe' || (target.kind !== 'player' && target.stance !== 'friendly'));
+    (relation(by, target, feud) === 'foe' || (target.kind !== 'player' && !target.as?.startsWith('player:') && target.stance !== 'friendly'));
 }
 
 /** Whether what helps may take: on an ally, oneself included, and on any player
  * there is no quarrel with. Never on a foe, nor on an NPC that is nobody's
- * friend. Whom an AI sets out to help is its own choice, its allies. */
+ * friend, nor on a likeness: there is nobody to help. Whom an AI sets out to help is its own choice, its allies. */
 export function maySupport(by:Side, target:Character, feud:Feud):boolean {
   const r = relation(by, target, feud);
-  return r === 'ally' || (r === 'neutral' && target.kind === 'player');
+  return !target.as && (r === 'ally' || (r === 'neutral' && target.kind === 'player'));
 }
 
 /** Whether a shot that helps may take: as above, but on a living body and never

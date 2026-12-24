@@ -1325,5 +1325,28 @@
    "work string()",
    "units u32()"
   ]
+ },
+ "likeness": {
+  "options": "{name:\"likeness\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "of string()",
+   "act string()",
+   "ax f64()",
+   "az f64()",
+   "until u64()",
+   "restsTill u64()"
+  ]
+ },
+ "lured": {
+  "options": "{name:\"lured\",public:false}",
+  "columns": [
+   "key string().primaryKey()",
+   "roomId string()",
+   "x i32()",
+   "z i32()",
+   "until u64()"
+  ]
  }
 }
