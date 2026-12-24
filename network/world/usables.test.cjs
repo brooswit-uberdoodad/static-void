@@ -780,6 +780,7 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
     db.flight.id.update({...f,end:200n*S}); db.shotBy.id.update({...by,who:T.key,faction:side,sparing:false}); return [db.projectile.id.find(l.id),(x,z)=>Math.hypot(x,z)-l.radius] }
   for (const [what,lay] of [['a ring',field('spot','sink_ring',0,2)],['a strip',field('line','chalk_line',4,.4)],['a zone',zone]]) {
     later(100n*S); assert.deepEqual(over(lay),{there:true,within:0},'round '+what)
+    later(100n*S); const under=over(s=>{ const [l,off]=lay(s), row=db.field.id.find(l.id)??l, name=db.field.id.find(l.id)?'field':'projectile'; db[name].id.update({...row,y:l.y-3}); return [l,off] }); assert.ok(under.there&&under.within,'over the floor of '+what)
     later(100n*S); const led=over(lay,{x:1,z:0}); assert.ok(led.within,'a foe that near: into '+what)
     later(100n*S); const own=over(lay,{x:8,z:0},'ember'); assert.ok(own.there&&own.within,'through its own side\'s: '+what)
   }

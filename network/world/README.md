@@ -1083,7 +1083,7 @@ An empty or missing list changes nothing in a game: no slots, no rows.
   again only once they have left it. An `aura` goes with its user and does its part every `every` seconds. The last three are rows of
   their own (`field`), so a republish keeps them; a new line or aura of one item takes the place of its user's old one, an aura ends as
   its user falls, and all of them go when their user leaves. NPCs keep off a foe's `spot`, `line` and `zone` as off its traps
-  (`snares` in `uses.ts`): from as far off as they look ahead, not with a foe near, and through it where there is no short way round.
+  (`snares` in `uses.ts`): from as far off as they look ahead, on their own floor only, not with a foe near, and through it where there is no short way round.
 * **Conditions of a fight.** `bleeding` costs 1 for every 8 cells its bearer walks, never for being thrown; `exposed`: no ward or shell
   takes anything for them; `dulled`: their next hit does no harm; `clumsy`: half as long again to wind up and recover, whatever they
   do; `cowed`: they can't hurt whoever did it to them; `charged`: a hit on them does 1 to the nearest of their side within 3 cells;

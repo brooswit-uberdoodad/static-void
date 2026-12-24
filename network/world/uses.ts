@@ -94,6 +94,7 @@ const FAR_CELLS = 8;
 // How near the middle of a strip somebody is on it, and how fast an AI thinks a look goes there.
 const STRIP = 0.4, LOOK = 64;
 const PLAIN = 10;   // how many cells off the edge of a ring, strip or zone an NPC minds it: further than it looks ahead
+const FLOOR = 2;    // and how far over or under it: what lies on another floor of a building is nothing to it
 // Up to how far a foe an AI makes itself ready, and lays a trap.
 const READY_CELLS = 8, TRAP_CELLS = [2, 6];
 // How far to either side of straight ahead a touch finds somebody, in degrees.
@@ -621,7 +622,7 @@ export function uses(entries:ReadonlyMap<string, Entry>, armour:readonly string[
   function snares(ctx:Context, c:Actor, cells:number):Snare[] {
     if (!entries.size) return [];
     const at = spot(c), found:(Snare & {by:Side, who:Who})[] = [], lies = (by:Side, who:Who, {x, y, z}:Vec, reach:number, plain = true) => {
-      if ((who === 'foes' || who === 'all') && Math.hypot(x - at.x, z - at.z) - reach <= (plain ? PLAIN : cells)) found.push({x, y, z, reach, plain, by, who}); };
+      if ((who === 'foes' || who === 'all') && Math.abs(y - (c.body?.y ?? y)) < FLOOR && Math.hypot(x - at.x, z - at.z) - reach <= (plain ? PLAIN : cells)) found.push({x, y, z, reach, plain, by, who}); };
     if (Number(ctx.db.trap.count())) for (const r of ctx.db.trap.iter()) {
       const f = r.roomId === c.roomId ? usable(r.def)?.form : undefined;
       if (f?.kind === 'trap') lies(r, f.who ?? 'foes', r, f.reach!, false);
