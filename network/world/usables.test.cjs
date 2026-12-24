@@ -27,10 +27,10 @@ const list=JSON.parse(fs.readFileSync(path.join(world,'fixtures/usables.json'),'
 let fixture=fs.readFileSync(path.join(world,'fixtures/block-rules.ts'),'utf8')
 const edit=(from,to)=>{ assert.ok(fixture.includes(from),from); fixture=fixture.replace(from,to) }
 edit("['head', 'chest', 'hands', 'feet', 'ammo']","['head', 'chest', 'hands', 'feet', 'amulet', 'ringLeft', 'ringRight', 'ammo']")
-edit("  bow: {hand:'two', equipment:'bow'},","  bow: {hand:'two', equipment:'bow'},\n  staff: {hand:'two', equipment:'bow', magic:true},")
-edit("pierce?:number, cleave?:number}>","pierce?:number, cleave?:number, magic?:boolean}>")
+edit("  bow: {hand:'two', equipment:'bow'},","  bow: {hand:'two', equipment:'bow'},\n  staff: {hand:'two', equipment:'bow', magic:true},\n  glaive: {hand:'two', equipment:'bow', drawMicros:200_000n, stowMicros:600_000n},")
+edit("pierce?:number, cleave?:number}>","pierce?:number, cleave?:number, magic?:boolean, drawMicros?:bigint, stowMicros?:bigint}>")
 // Two of each on the ground, for two players.
-const lying=[...list,{id:'pike'},{id:'staff'}].flatMap((e,i)=>[0,1].map(n=>({item:e.id,x:1,z:5+n})))
+const lying=[...list,{id:'pike'},{id:'staff'},{id:'glaive'}].flatMap((e,i)=>[0,1].map(n=>({item:e.id,x:1,z:5+n})))
 edit("{item:'bow', x:1, z:3}]","{item:'bow', x:1, z:3}, "+JSON.stringify(lying).slice(1))
 edit('export const kitsOnly = true;','export const kitsOnly = true;\nexport const sprint = {speed:6, recoveryMicros:350_000n};')
 fs.writeFileSync(path.join(out,'rules.ts'),fixture)
@@ -175,6 +175,11 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
   api.setKit(tabs.A,{kit:0}); api.setDrawn(tabs.A,{drawn:false}); wait(S); assert.equal(A.use(0),''); wait(200_000n); api.setDrawn(tabs.A,{drawn:true})
   assert.deepEqual([seen(A).phase,A.charges(potion),A.health()],['broken',left,10]); wait(2n*S); assert.deepEqual([A.health(),A.charges(potion)],[10,left])
   api.setDrawn(tabs.A,{drawn:false}); wait(S)
+  // One that takes a while to put away leaves no hand for anything until it is; brought out, it breaks what goes on.
+  api.dropItem(tabs.A,{itemId:pike}); wait(S); const glaive=A.take('glaive','kit0.mainHand'); wait(S)
+  api.setDrawn(tabs.A,{drawn:true}); wait(S); api.setDrawn(tabs.A,{drawn:false}); wait(300_000n); no(A,0,'busy',potion)
+  wait(400_000n); const had=A.charges(potion); assert.equal(A.use(0),''); wait(200_000n); api.setDrawn(tabs.A,{drawn:true}); assert.deepEqual([seen(A).phase,A.charges(potion),A.health()],['broken',had,10])
+  wait(S); api.setDrawn(tabs.A,{drawn:false}); wait(S); api.dropItem(tabs.A,{itemId:glaive}); wait(S)
   // An NPC holds its two-hander drawn, always.
   const its=spare('healing_draught'); T.move(its,'quick:0'); T.set({x:9,z:-9},10); no(T,0,'hands',its)
   // Nothing there, asleep on its feet, silenced, without a charge.
@@ -185,7 +190,7 @@ const potion=A.take('healing_draught','quick:0'), dart=A.take('ember_dart','quic
   A.set(start); assert.equal(A.use(1),''); const darts=A.charges(dart); rolls.push(.3)
   api.inside.hitCharacter(timer(clock),api.inside.characterOf(timer(clock),A.key),1,api.inside.sceneOf(timer(clock),'alpha').land,{who:T.key,impact:0,cause:'swing',weapon:'pike',from:{x:0,z:2}})
   assert.equal(seen(A).phase,'broken'); wait(4n*S); assert.deepEqual([shots().length,A.charges(dart)],[0,darts])
-  api.dropItem(tabs.A,{itemId:pike}); clear(); notes.push('a free off hand as things are held, and what refuses costs nothing')
+  clear(); notes.push('a free off hand as things are held, and what refuses costs nothing')
 }
 
 // 3. The very item it began with.
