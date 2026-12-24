@@ -129,6 +129,10 @@ export interface Hooks {
   pocket(ctx: Context, c: Actor): Hands | undefined;
   /** Another item in hand than they were sent out with, which they keep. */
   rearm(ctx: Context, key: string, roomId: string, item: string): void;
+  /** What they hold is put away for a climb, or brought out after one: to() says so on their row. */
+  climbs(ctx: Context, c: Actor, to: () => void): void;
+  /** Whether their hands are still busy with that, or with any other change of gear. */
+  busy(ctx: Context, c: Actor): boolean;
   prizes(ctx: Context, c: Actor, round: {x: number, z: number, within: number}[], scene: Scene, theirs: Set<bigint>): {it: {id: bigint, x: number, z: number}, to: string}[];
   /** Whether they would be better off with one of these. */
   wants(ctx: Context, c: Actor, item: string): boolean;
@@ -2837,7 +2841,7 @@ export function townsfolk(h: Hooks) {
     // Both hands for a ladder or a leap: what they hold is put away while they are on it, and by the
     // time they set off on a leap, however far they walk before the next look.
     const climbing = path.slice(leg, leg + 3).some(l => l.move === 'climb') || path.slice(leg, leg + 3 + Math.ceil(m.ticks * STEP)).some(l => keysOf(l.move)) || c.body!.grip > 0;
-    if (m.f.climbing !== climbing) m.save({climbing});
+    if (m.f.climbing !== climbing) h.climbs(ctx, c, () => m.save({climbing}));
     let met: Other | undefined, missed = false, tried = -1;
     // Somebody stays on a place of theirs: beside them is as near to it as it gets. But up to a foe
     // they go as far as the two bodies let them, for a clear swing.
@@ -2845,6 +2849,7 @@ export function townsfolk(h: Hooks) {
     const on = (at: Leg, others: readonly Other[]) => others.find(o => Math.hypot(o.x - at.x, o.z - at.z) < CLEAR && Math.abs(o.y - at.y) < BODY);
     // For their life they run where it is flat, and don't dawdle in a game that has no running.
     const flees = claimOf(m.f).job === SHELTER;
+    const busy = h.busy(ctx, c); // no hands yet for a ladder or a leap: they wait at the foot of it
     if (!lost) h.stride(ctx, c, m.ticks, (b, others, tick) => {
       const held = others.length ? (at: Leg) => at !== last && !!on(at, others) && stoodOn(t, at.x, at.z, at.y, c.key) : undefined;
       let s = steer({...b}, path, leg, held, usual), step = usual, run = 0;
@@ -2860,6 +2865,7 @@ export function townsfolk(h: Hooks) {
       if (s.lost) { lost = missed = true; return undefined; }
       if (leg >= path.length) return undefined;
       const d = Math.hypot(s.mx, s.mz), {move} = path[leg], keys = keysOf(move), off = keys && path[leg - 1];
+      if (busy && !b.vy && !b.grip && (move === 'climb' || keys)) return undefined;
       if (keys && off && tried !== leg && (off.hold ? holdAt(b, off) : !b.vy && !clinging(b.grip) && Math.abs(b.y - off.y) <= 0.6 && far(b, off) < 0.3)) {
         // Off only if it still ends where it did when it was found, and with nobody in the way.
         const by = h.leaper(c, t.scene, unit.hands), go = by && clears(t, {...c, body: b}, by, path, leg);
@@ -2896,7 +2902,7 @@ export function townsfolk(h: Hooks) {
     // One nobody lets them off on is no better: on foot from here, for a while.
     if (leg < path.length && keysOf(path[leg].move) && !further && now - m.f.legAt > (met ? PATIENCE * STALL : STALL)) lost = missed = true;
     if (missed) avoid(m, LEAPS);
-    if (m.f.climbing && !to.grip && (lost || leg >= path.length)) m.save({climbing: false});
+    if (m.f.climbing && !to.grip && (lost || leg >= path.length)) h.climbs(ctx, c, () => m.save({climbing: false}));
     if (lost || (!further && now - m.f.legAt > (met ? PATIENCE * STALL : STALL))) {
       ctx.db.route.key.delete(m.f.key);
       m.save({leg: 0, legAt: now, fx, fz, tries: tries + (lost ? 0 : 1)});

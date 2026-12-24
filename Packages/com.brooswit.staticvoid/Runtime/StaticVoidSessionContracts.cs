@@ -308,6 +308,21 @@ namespace StaticVoid
         public double delay, windup, arc;
     }
 
+    /// A character's latest gear change, a player's or an NPC's alike. key,
+    /// target and who are as a StaticVoidAttack's; seq goes up with each.
+    /// kind: draw, stow or swap (what is in its hands), equip or unequip (an
+    /// item put on or taken off, a weapon in a kit among them) or move. item is
+    /// the one it is about, "" where only its owner may know; other is what it
+    /// took the place of, if anything; takes is how long, in microseconds, its
+    /// hands are busy with it: until then it neither attacks, blocks nor climbs.
+    [Serializable]
+    public struct StaticVoidGear
+    {
+        public string key, roomId, target, who, kind, item, other;
+        public uint seq;
+        public long takes;
+    }
+
     /// How long a weapon's swing takes, in microseconds: its wind-up (the
     /// tell after the press), its active cut (the blade crossing the arc) and
     /// its recovery (until the next wind-up may begin). weapon: the name a
@@ -613,6 +628,15 @@ namespace StaticVoid
         public string roomId;
         public StaticVoidAttack[] rows;
         /// The room's first frame: where attacks stand, not new ones.
+        public bool initial;
+    }
+
+    [Serializable]
+    public sealed class StaticVoidGearFrame
+    {
+        public string roomId;
+        public StaticVoidGear[] rows;
+        /// The room's first frame: what was already done, not new changes.
         public bool initial;
     }
 

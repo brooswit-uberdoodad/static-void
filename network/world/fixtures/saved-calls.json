@@ -78,5 +78,7 @@
  "fallRulesView": "view {name:\"fall_rules\",public:true} t.array(t.row(\"FallRule\",{safe:t.f64(),full:t.f64(),damage:t.u32(),curve:t.f64()}))",
  "stacksInMyRoom": "view {name:\"stacks_in_my_room\",public:true} t.array(t.row(\"StackInMyRoom\",{id:t.u64().primaryKey(),roomId:t.string(),amount:t.u32()}))",
  "myStacks": "view {name:\"my_stacks\",public:true} t.array(t.row(\"MyStack\",{id:t.u64().primaryKey(),roomId:t.string(),amount:t.u32()}))",
- "gatherIntent": "reducer {sequence:t.u32(),ax:t.i32(),az:t.i32()}"
+ "gatherIntent": "reducer {sequence:t.u32(),ax:t.i32(),az:t.i32()}",
+ "gearTurn": "reducer {onSchedule:{}} {clock:undefined}",
+ "gearInMyRoom": "view {name:\"gear_in_my_room\",public:true} t.array(t.row(\"GearChange\",{key:t.string().primaryKey(),roomId:t.string(),target:t.string(),who:t.string(),seq:t.u32(),kind:t.string(),item:t.string(),other:t.string(),takes:t.u64()}))"
 }
