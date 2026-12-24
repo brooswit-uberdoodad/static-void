@@ -11,7 +11,7 @@ import {size, maxPlayers, windowFor, reconcile, joinBudget, crossingBudget, bloc
 import {farTiles, farKey, farReach, centreOf, viewCells, takeTurns} from './horizon';
 import {OUT} from './country';
 import {townsfolk, overlayOf, strokes, type Lost} from './townsfolk';
-import {fenceOf, giveBack, shelve} from './holdings';
+import {asideFor, fenceOf, giveBack, piecesOf, shelve, stockOf} from './holdings';
 import {DEAL, offers, takeUp} from './stalls';
 import {SECTION, unpackBlocks} from './masonry';
 import {angerFor, atWar, saddled} from './towns';
@@ -170,9 +170,9 @@ if (itemsOn) checkDefs(defs, armour, backpack);
 checkStacks(defs);
 // Whether anybody can carry off what towns are made of here (gather).
 const stacksOn = Object.keys(stackDefs(defs)).length > 0;
-const fists = rules.fists && checkFists(rules.fists, defs);
 const durations = checkDurations(rules.reactionMicros);
 const bashMoves = checkBash(rules.bash);
+const fists = rules.fists && checkFists(rules.fists, defs);
 const sweepRules = checkSweep(rules.sweep);
 const fallRules = rules.fall && checkFall(rules.fall, -FALL_SPEED);
 const counterWindup = rules.counterWindupMicros ?? 0n;
@@ -1061,6 +1061,35 @@ function issue(ctx:Context, key:string, roomId:string, gear:Gear) {
     const {id} = ctx.db.item.insert({id:0n, roomId, def, owner:npcKey(key), slot, scope:scopeFor(npcKey(key), slot, roomId), x:0, z:0});
     ctx.db.issued.insert({id, roomId, at:0n});
   }
+  arm(ctx, key);
+}
+
+// Which pieces of a set somebody of the server's is the better for, one after another: a piece for a slot with nothing in the way of it, or
+// worth strictly more than all it pushes out, as for gear off the ground (items.ts upgrade). What they were sent out with stays.
+function bettered(ctx:Context, key:string, set:Gear):{set:Gear, off:string[]} {
+  let held:Held[] = carried(ctx, npcKey(key));
+  const on:Gear = {}, off:string[] = [], worth = (def:string) => defs[def]?.worth ?? 0;
+  for (const [slot, def] of Object.entries(set)) {
+    const out = makeRoom(defs, held, def, slot, armour, backpack);
+    if (!out || out.some(i => ctx.db.issued.id.find(i.id)) || (out.length && worth(def) <= out.reduce((n, i) => n + worth(i.def), 0))) continue;
+    held = [...held.filter(i => !out.includes(i)), {id:0n, def, slot}];
+    on[slot] = def; off.push(...out.map(i => i.slot));
+  }
+  return {set:on, off};
+}
+// What a town put by for one of its people (holdings.ts) goes on them. What they wore goes back into its stores, or is gone if nobody
+// made it; stays: the slots they keep what they have in, unless something new goes there. What is in their pack is theirs.
+function outfit(ctx:Context, key:string, roomId:string, town:string, set:Gear, shelf:(item:string) => string, stays:(slot:string) => boolean = () => false) {
+  for (const it of carried(ctx, npcKey(key))) if (!it.slot.startsWith('pack:') && (set[it.slot] || !stays(it.slot))) {
+    if (ctx.db.issued.id.find(it.id)) unmake(ctx, it.id); else shelve(ctx, it.id, stockOf(town), shelf(it.def));
+  }
+  const by = piecesOf(ctx, asideFor(key));
+  for (const [slot, def] of Object.entries(set)) {
+    const i = by.findIndex(p => p.def === def);
+    if (i < 0) continue;
+    ctx.db.item.id.update({...by.splice(i, 1)[0], owner:npcKey(key), slot, scope:scopeFor(npcKey(key), slot, roomId)});
+  }
+  giveBack(ctx, town, key);
   arm(ctx, key);
 }
 
@@ -4878,7 +4907,7 @@ export const campTurn = db.reducer({onSchedule:campClock}, {clock:campClock.rowT
 });
 
 // The towns' people, and all a town does (townsfolk.ts): on the camps' clock.
-const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, leaper:leaperOf, part, delay, topple, falling, attackOn, targetOf, feudIn, sightIn, chunkAt, issue, dropNpc, harmed,
+const people = townsfolk({seedOf, characterOf, charactersIn, perform, stride, leaper:leaperOf, part, delay, topple, falling, attackOn, targetOf, feudIn, sightIn, chunkAt, issue, better:bettered, outfit, dropNpc, harmed,
   // Whoever has a backpack gathers into that. An NPC has none: what a town's people carry is on their own rows.
   // undefined where nothing of the kind can be carried, too.
   pocket:(ctx, c) => stacksOn && c.kind !== 'npc' ? {
