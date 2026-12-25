@@ -34,6 +34,16 @@ A file is kept as text and a change replaces just the piece that it is about
 colour changes one number in one line. Fields that the editor doesn't know are
 kept, and shown.
 
+Nothing here can tell what a field is for that nobody described, so it can't be
+taken out, changed or put in, however deep it is, and a number in it can't even
+be written another way. What it is in has to stay too: a box, a ledge or a whole
+list goes only if all of it is described, and a record that holds such a field
+can't be duplicated. Boxes can be reordered, and others beside it added, changed
+or taken out. The save refuses all else with nothing written
+([`untouched.cjs`](untouched.cjs)), for every kind that can be saved. The editor
+refuses the same sooner and in the same words (`Untouched.cs`), and
+[`cases/untouched.json`](cases/untouched.json) holds both to it.
+
 ## What can be saved
 
 A kind of data can be saved once [`validate.cjs`](validate.cjs) has a
@@ -50,8 +60,7 @@ see sounds, items or characters at all, and says nothing of a tile's colours.
 | A kind that a game adds in its own `types` | no | the same, and a game can't say otherwise |
 
 The save holds to this by itself. A changed file must be the same as it was in
-everything but its tiles, or nothing is saved (`no-validator`). In a tile, a
-field that isn't described has to stay as it was. A tile can be added, but not
+everything but its tiles, or nothing is saved (`no-validator`). A tile can be added, but not
 taken out or get another number, as saved worlds and a game's code may go by
 it. The editor is told which kinds can be saved and locks the others, but
 that is only to say so sooner.

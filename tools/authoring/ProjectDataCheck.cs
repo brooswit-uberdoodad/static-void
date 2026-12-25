@@ -25,6 +25,7 @@ static class ProjectDataCheck
         Small();
         Whole(args[0], File.ReadAllText(args[1]));
         Cases(File.ReadAllText(args[1]), File.ReadAllText(args[3]));
+        Kept(File.ReadAllText(args[1]), File.ReadAllText(args[4]));
         Edited(args[0], File.ReadAllText(args[1]), args[2]);
         Console.WriteLine("PASS editor data: " + checks + " checks on " + Path.GetFileName(args[0]));
         return 0;
@@ -189,14 +190,15 @@ static class ProjectDataCheck
 
         // Another record, and one fewer.
         Same(string.Join(",", p.UsedBy(p.Find("tile", "5")).Select(r => r.Type.Id)), "plan,cost", "used by");
-        var copy = p.Duplicate(p.Find("tile", "1"));
-        Same(copy.Key, "3", "the next number that is free");
-        p.Set(p.Find("tile", "5"), P("corner"), "3");
-        That(Refused(() => p.Delete(p.Find("tile", "3"))).Contains("tile 5"), "still in use");
+        That(Refused(() => p.Duplicate(p.Find("tile", "1"))).Contains("nothing can check its strange"), "no other with what nobody described");
+        var copy = p.Duplicate(p.Find("tile", "5"));
+        Same(copy.Key, "6", "the next number that is free");
+        p.Set(p.Find("tile", "5"), P("corner"), "6");
+        That(Refused(() => p.Delete(p.Find("tile", "6"))).Contains("tile 5"), "still in use");
         p.Undo();
-        copy = p.Find("tile", "3");
-        That(p.TextOf("t.json").Contains("\n    {\"id\": 3, \"rgb\": 255, \"strange\": {\"deep\": [1.50, \"é\"]}},\n"), "a line of its own, whole");
-        Same(string.Join(";", p.Changes().Select(c => c.Name + " " + c.What)), "3 new", "a new one, and no other");
+        copy = p.Find("tile", "6");
+        That(p.TextOf("t.json").Contains("\n    {\"id\": 6, \"shape\": \"floor\"}\n"), "a line of its own, whole");
+        Same(string.Join(";", p.Changes().Select(c => c.Name + " " + c.What)), "6 new", "a new one, and no other");
         p.Delete(copy);
         Same(p.TextOf("t.json"), was["t.json"], "and gone");
         That(p.Duplicate(p.Find("plan", "hut")).Key == "hut-copy", "a name that is free");
@@ -283,6 +285,34 @@ static class ProjectDataCheck
             var says = p.Problems().Select(x => string.Join("/", x.Path) + ": " + x.Text).ToList();
             string what = c["tile"].Text + " " + all.Raw(c) + " gives " + string.Join("; ", says);
             if (c["server"] != null) That(says.Count == 0, what); else That(says.Contains((c["at"]?.Text ?? field) + ": " + c["says"].Text), what);
+        }
+    }
+    // And what nobody described stays, by the same cases as in the save.
+    static void Kept(string description, string cases)
+    {
+        var all = new JsonText(cases);
+        Func<JsonNode, string> tile = fields => "{" + string.Join(",", all.Root["tile"].Members.Concat(fields.Members).Select(m => JsonText.Quote(m.Key) + ":" + all.Raw(m.Value))) + "}";
+        foreach (var c in all.Root["cases"].Members.Select(m => m.Value))
+        {
+            string before = "{\"format\":2,\"definitions\":[" + tile(c["before"]) + "]}", what = c["it"].Text;
+            var p = new ProjectData("{\"name\":\"Cases\",\"documents\":[{\"document\":\"tiles\",\"file\":\"t\"}],\"manifest\":\"m\",\"authored\":[\"t\"],\"generated\":[],\"types\":" + Types(description) + "}", f => before);
+            var says = c["says"] == null ? new List<string>() : c["says"].Members.Select(m => m.Value.Text).ToList();
+            Same(string.Join("; ", Untouched.Look(p.TypeOf("tile"), new JsonText(tile(c["before"])).Root, new JsonText(tile(c["after"])).Root).Select(x => string.Join("/", x.path) + ": " + x.text)), string.Join("; ", says), what);
+            // The same by hand.
+            int refused = 0;
+            foreach (var key in c["before"].Members.Concat(c["after"].Members).Select(m => m.Key).Distinct())
+            {
+                if (c["before"][key] != null && c["after"][key] != null && all.Raw(c["before"][key]) == all.Raw(c["after"][key])) continue;
+                try
+                {
+                    var now = p.Find("tile", all.Root["tile"]["id"].Text);
+                    if (c["after"][key] == null) { bool can = Form.Of(p, now).Single(r => r.Path[0] == key).CanRemove; if (!can) refused++; p.Remove(now, P(key)); That(can, "a button for " + what); }
+                    else p.Set(now, P(key), all.Raw(c["after"][key]));
+                }
+                catch (InvalidOperationException) { refused++; }
+            }
+            That(refused > 0 == says.Count > 0, what + ", by hand");
+            if (says.Count > 0) Same(p.TextOf("t"), before, what + ", nothing changed");
         }
     }
     static string Types(string description) { var d = new JsonText(description); return d.Raw(d.Root["types"]); }

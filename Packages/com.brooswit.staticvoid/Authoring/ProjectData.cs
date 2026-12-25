@@ -191,18 +191,18 @@ namespace StaticVoid.Authoring
             Free(r, path);
             var json = File(r).Json;
             var node = r.Node.At(path);
-            if (node != null) { if (json.Raw(node) != raw) Do(r, "Change " + Words(path), json.Replace(node, raw), merge == null ? null : merge + "|" + r.File + "|" + string.Join("/", r.Path.Concat(path))); return; }
+            if (node != null) { if (json.Raw(node) != raw) Do(r, "Change " + Words(path), Whole(r, json.Replace(node, raw)), merge == null ? null : merge + "|" + r.File + "|" + string.Join("/", r.Path.Concat(path))); return; }
             var holder = r.Node.At(path.Take(path.Length - 1));
             if (holder == null || holder.Kind != JsonKind.Object) throw new InvalidOperationException("There is nowhere to put " + Words(path) + ".");
             var fields = FieldsAt(r.Type, path.Take(path.Length - 1).ToArray());
-            Do(r, "Add " + Words(path), json.Add(holder, path[path.Length - 1], raw, fields?.Select(f => f.Key).ToList()), null);
+            Do(r, "Add " + Words(path), Whole(r, json.Add(holder, path[path.Length - 1], raw, fields?.Select(f => f.Key).ToList())), null);
         }
         public void Remove(ResourceRecord r, string[] path)
         {
             Free(r, path);
             var holder = r.Node.At(path.Take(path.Length - 1));
             int i = holder == null ? -1 : holder.IndexOf(path[path.Length - 1]);
-            if (i >= 0) Do(r, "Remove " + Words(path), File(r).Json.Remove(holder, i), null);
+            if (i >= 0) Do(r, "Remove " + Words(path), Whole(r, File(r).Json.Remove(holder, i)), null);
         }
         /// Another entry at the end of a list in a record: raw, or one like the last.
         public void AddTo(ResourceRecord r, string[] list, string raw = null)
@@ -210,7 +210,17 @@ namespace StaticVoid.Authoring
             Free(r, list);
             var node = r.Node.At(list);
             if (raw == null) raw = File(r).Json.Raw(node.Members[node.Members.Count - 1].Value);
-            Do(r, "Add to " + Words(list), File(r).Json.Insert(node, node.Members.Count, raw), null);
+            Do(r, "Add to " + Words(list), Whole(r, File(r).Json.Insert(node, node.Members.Count, raw)), null);
+        }
+        /// A change inside a record, unless it would lose, change or put in
+        /// something that nobody described. The save refuses it as well.
+        TextChange Whole(ResourceRecord r, TextChange change)
+        {
+            int from = change.At - r.Node.Start;
+            string raw = File(r).Json.Raw(r.Node), now = raw.Substring(0, from) + change.Added + raw.Substring(from + change.Removed.Length);
+            var lost = Untouched.Look(r.Type, r.Node, new JsonText(now).Root);
+            if (lost.Count > 0) throw new InvalidOperationException((lost[0].path.Length == 0 ? "" : Words(lost[0].path) + ": ") + lost[0].text);
+            return change;
         }
 
         /// Another record like this one, under a key nobody has. Gives the new one.
@@ -218,6 +228,8 @@ namespace StaticVoid.Authoring
         {
             Free(r, null);
             if (r.Type.Shape == "record") throw new InvalidOperationException("There is one of these.");
+            var strange = r.Type.Fields == null ? null : Untouched.First(new FieldType { Kind = "record", Fields = r.Type.Fields }, r.Node);
+            if (strange != null) throw new InvalidOperationException("There can't be another like it: nothing can check its " + string.Join(" ", strange) + ".");
             var json = File(r).Json;
             var holder = json.Root.At(r.Path.Take(r.Path.Length - 1));
             int at = holder.IndexOf(r.Path[r.Path.Length - 1]);

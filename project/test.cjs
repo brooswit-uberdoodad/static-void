@@ -263,8 +263,14 @@ test('a copy to work on is whole and apart from the game', () => {
 })
 
 const kept = require('./validate.cjs')
-/** Runs something as if a kind had a validator that takes anything. */
-const asIfChecked = (id, run) => { kept.validators[id] = () => []; try { run() } finally { delete kept.validators[id] } }
+/** Runs something as if a kind had a validator that takes anything, and a word on each field. */
+const asIfChecked = (id, run) => {
+  const type = registry.types.find(t => t.id === id), records = valuesAt(JSON.parse(fs.readFileSync(path.join(yard, 'data/world.json'))), type.at).flat()
+  assert.equal(type.fields, undefined)
+  type.fields = [...new Set(records.flatMap(Object.keys))].map(key => ({key, kind: 'number'}))
+  kept.validators[id] = () => []
+  try { run() } finally { delete kept.validators[id]; delete type.fields }
+}
 /** Tries to save data that a change makes of a file, and gives what the save says. */
 const save = (p, file, change, as = JSON.stringify) => { const was = readDocument(p, file), data = JSON.parse(was); change(data); return saveProject(p, [{file, was, text: as(data)}], {trust: rulesOf(p).hash}) }
 
@@ -387,6 +393,49 @@ test('a tile is saved only if every field of it is right', () => {
     no(change, at + ': Nothing can check this field, so it has to stay as it was.')
   assert.equal(tiles(t => { t[0].solidHeight = 1.5; t[1].boxes[0].width = 2; t.push(...Object.values(good)) }).problem, undefined)
   assert.deepEqual(openProject(dir).problems, [])
+})
+
+test('no save loses, changes or adds what nobody described', () => {
+  // Numbers stay as they are written in the cases.
+  const {tile, cases} = JSON.parse(fs.readFileSync(path.join(__dirname, 'cases/untouched.json'), 'utf8'), (k, v, {source}) => typeof v === 'number' ? JSON.rawJSON(source) : v)
+  const own = path.join(copy(), 'data/tiles.json'), text = fs.readFileSync(own, 'utf8'), end = text.lastIndexOf(']'), dir = path.dirname(path.dirname(own)), p = openProject(dir), trust = rulesOf(p).hash
+  const holding = fields => text.slice(0, end).trimEnd() + ',\n' + JSON.stringify({...tile, ...fields}) + '\n' + text.slice(end)
+  for (const c of cases) {
+    const was = holding(c.before)
+    fs.writeFileSync(own, was)
+    const before = print(dir), r = saveProject(p, [{file: 'data/tiles.json', was, text: holding(c.after)}], {trust})
+    assert.deepEqual((r.problems ?? []).map(x => `${x.path.join('/')}: ${x.text}`), c.says ?? [], c.it)
+    assert.equal(r.ok, !c.says, `${c.it}: ${r.problem}`)
+    if (c.says) assert.equal(print(dir), before, c.it)
+    else assert.equal(fs.readFileSync(own, 'utf8'), holding(c.after), c.it)
+  }
+})
+test('a save of one number leaves every other byte, also of what nobody described', () => {
+  const dir = copy(), own = path.join(dir, 'data/tiles.json'), p = openProject(dir), trust = rulesOf(p).hash
+  const was = fs.readFileSync(own, 'utf8').replace(/("boxes":\s*\[\s*\{)/, '$1"futureMaterial": "keep this too",  "odd" : [1.50,1e2, 12345678901234567890, "\\u00e9"], ').replace(/("id": 1,)/, '$1 "futureMetadata": {"note": "keep this field"},')
+  assert(was.includes('futureMaterial') && was.includes('futureMetadata'))
+  fs.writeFileSync(own, was)
+  const before = print(dir), save = text => { assert.notEqual(text, was); return saveProject(p, [{file: 'data/tiles.json', was, text}], {trust}) }
+  const no = (text, ...says) => { assert.deepEqual(save(text).problems.map(x => x.path.join('/')), says); assert.equal(print(dir), before) }
+  // Read, taken out and written again, as a program would.
+  const less = JSON.parse(was), first = less.definitions.find(t => t.boxes?.[0].futureMaterial)
+  for (const t of less.definitions) delete t.futureMetadata
+  delete first.boxes[0].futureMaterial
+  const plain = JSON.stringify(less, null, 2)
+  assert.equal(save(plain).ok, false)
+  assert.equal(print(dir), before)
+  no(was.replace(' "futureMetadata": {"note": "keep this field"},', ''), 'futureMetadata')
+  no(was.replace('"futureMaterial": "keep this too", ', ''), 'boxes/0/futureMaterial')
+  no(was.replace('1.50', '1.5'), 'boxes/0/odd')
+  no(was.replace('12345678901234567890', '12345678901234567891'), 'boxes/0/odd')
+  const rgb = /"rgb": \d+/.exec(was)[0], text = was.replace(rgb, '"rgb": 16711935')
+  assert.equal(save(text).problem, undefined)
+  assert.equal(fs.readFileSync(own, 'utf8'), text)
+  // A name that is twice in a file says one thing here and is lost there.
+  const twice = text.replace('"note": "keep', '"note": "one", "note": "keep')
+  fs.writeFileSync(own, twice)
+  assert.throws(() => saveProject(p, [{file: 'data/tiles.json', was: twice, text}], {trust}), {code: 'bad-json'})
+  assert.equal(fs.readFileSync(own, 'utf8'), twice)
 })
 
 const trusted = process.argv.includes('--trust-rules')

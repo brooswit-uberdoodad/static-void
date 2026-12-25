@@ -12,6 +12,6 @@ trap 'rm -r "$out"' EXIT
 $mcs -nologo -langversion:7.2 -warnaserror -out:"$out/check.exe" tools/authoring/ProjectDataCheck.cs Packages/com.brooswit.staticvoid/Authoring/*.cs
 for game in project/examples/pocket-yard "$@"; do
   node -e 'process.stdout.write(JSON.stringify(require("./project/open.cjs").openProject(process.argv[1])))' "$game" > "$out/game.json"
-  "$mono" "$out/check.exe" "$game" "$out/game.json" "$out" project/cases/tile.json
+  "$mono" "$out/check.exe" "$game" "$out/game.json" "$out" project/cases/tile.json project/cases/untouched.json
   node tools/authoring/compare.cjs "$game" "$out"
 done

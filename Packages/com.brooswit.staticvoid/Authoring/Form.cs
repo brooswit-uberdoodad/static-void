@@ -20,6 +20,8 @@ namespace StaticVoid.Authoring
         /// What else it may say, beside such a key.
         public string[] Others = { };
         public string Problem, Locked;
+        /// Why it can't be taken out, where that is for what is in it.
+        public string Stays;
         public bool CanRemove, CanAdd;
         /// Rows under this one.
         public List<FormRow> Rows = new List<FormRow>();
@@ -53,7 +55,8 @@ namespace StaticVoid.Authoring
             var row = new FormRow { Path = path, Field = f, Label = label, Value = value, Locked = project.Locked(record, path) };
             if (value == null || !value.Holds) row.To = project.RefersTo(record, path, out row.Others);
             row.Problem = problems.FirstOrDefault(p => p.Path.SequenceEqual(path))?.Text;
-            row.CanRemove = row.Locked == null && value != null && optional;
+            if (row.Locked == null && value != null && optional) row.Stays = Untouched.Within(f, value);
+            row.CanRemove = row.Locked == null && value != null && optional && row.Stays == null;
             if (value == null) return row;
             if (value.Kind == JsonKind.Object) row.Rows = Fields(project, record, value, f.Kind == "record" ? f.Fields : null, path, problems, null);
             else if (value.Kind == JsonKind.Array)

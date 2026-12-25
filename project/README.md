@@ -122,7 +122,8 @@ look at what only the game's client reads, such as sounds and character art.
 tools make again, and saves what the editor changed in one. It writes only files
 of data the game has, refuses a file that something else changed since it was
 read, puts the game with the changes through the check first, and saves all of
-the files or none.
+the files or none. It also refuses a save that loses, changes or puts in a field
+that nobody described, wherever that is ([`untouched.cjs`](untouched.cjs)).
 
 **It saves tiles only, so far.** A kind of data that has no validator in
 [`validate.cjs`](validate.cjs) is refused, whoever asks. [EDITOR.md](EDITOR.md)

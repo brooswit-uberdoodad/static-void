@@ -11,7 +11,6 @@
 // cases for each field (cases/tile.json).
 
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v)
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 
 /** What is wrong with one value for a field, or undefined. In the same words
  * as WrongIn in the editor's ProjectData.cs, which cases/ hold both to. */
@@ -36,37 +35,35 @@ function wrongIn(f, value) {
 }
 
 /** Everything wrong with a record by the description of its kind, as [{path, text}].
- * was: the record as it stands in the file, if it does: a field that nobody
- * described is kept, and can't be put in or changed.
+ * What it has beside those fields isn't seen here: every save keeps that as it
+ * was (untouched.cjs).
  * known: (kind, key) => whether there is such a record. */
-function described(type, record, was, known) {
+function described(type, record, known) {
   const all = [], say = (path, text) => { all.push({path, text}) }
-  const inside = (fields, holder, before, path) => {
+  const inside = (fields, holder, path) => {
     if (!isObject(holder)) return say(path, 'This must have fields.')
     for (const f of fields) {
       const at = [...path, f.key]
       if (!Object.hasOwn(holder, f.key)) { if (f.required) say(at, 'This is needed.'); continue }
       for (const [k, values] of Object.entries(f.when ?? {})) if (!values.includes(holder[k])) say(at, `This is only for ${k.toLowerCase()} ${values.join(' or ')}.`)
-      look(f, holder[f.key], before?.[f.key], at)
+      look(f, holder[f.key], at)
     }
-    for (const k of Object.keys(holder)) if (!fields.some(f => f.key === k) && !(isObject(before) && Object.hasOwn(before, k) && same(before[k], holder[k])))
-      say([...path, k], 'Nothing can check this field, so it has to stay as it was.')
   }
-  const look = (f, value, before, path) => {
+  const look = (f, value, path) => {
     const wrong = wrongIn(f, value)
     if (wrong) return say(path, wrong)
-    if (f.kind === 'record') inside(f.fields, value, before, path)
+    if (f.kind === 'record') inside(f.fields, value, path)
     if (f.kind === 'ref' && !(f.other ?? []).includes(value) && !known(f.to, value)) say(path, `There is no ${f.to} ${JSON.stringify(value)}.`)
     if (f.kind !== 'list') return
     if (f.min !== undefined && value.length < f.min) say(path, `There must be at least ${f.min}.`)
     if (f.max !== undefined && value.length > f.max) say(path, `There can be at most ${f.max}.`)
-    value.forEach((e, i) => look(f.of, e, Array.isArray(before) ? before[i] : undefined, [...path, String(i)]))
+    value.forEach((e, i) => look(f.of, e, [...path, String(i)]))
   }
-  inside(type.fields, record, was, [])
+  inside(type.fields, record, [])
   return all
 }
 
-/** By kind: (type, record, was, known) => [{path, text}], as `described` has it. */
+/** By kind: (type, record, known) => [{path, text}], as `described` has it. */
 const validators = {
   // The server refuses a tile whose shape, sides, ledge, beam or paint make no
   // sense (survey.ts, tower.ts badShape), and every save asks it. It says
