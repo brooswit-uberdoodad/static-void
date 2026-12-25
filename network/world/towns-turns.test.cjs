@@ -84,7 +84,7 @@ const harm = (t = w, q = o) => {
   const farm = t.works(T, 'farm').find(k => k.finished), {db} = t
   t.lose(() => { let n = 24
     for (const r of [...db.townBlocks.iter()].filter(r => r.work === farm.key)) db.townBlocks.key.update({...r, state: r.state.replace(/[^0]/g, c => n-- > 0 ? '0' : c)})
-    db.townWork.key.update({...db.townWork.key.find(farm.key), missing: 24, stamp: t.clock + 1n}) })
+    db.townWork.key.update({...db.townWork.key.find(farm.key), missing: 24, stamp: (farm.stamp > t.clock ? farm.stamp : t.clock) + 1n}) }) // never the stamp it has: two who mend it at the same moment are already a tick ahead
   assert.ok(q.broken())
 }
 const mended = () => { w.until('it is mended', 20 * 60, () => !o.broken(), () => { watch(); if (o.broken()) assert.ok(!dart(), 'nobody makes anything for the shop meanwhile') }); soon('and then one is made') }
