@@ -1,8 +1,8 @@
 'use strict'
 // Opens the directory of a Static Void game: finds its manifest, resolves the
-// files it names and lists its other data by what is in it. The game, the
-// editor, the module build and the checks all open a game through this file, so
-// a directory that works in one works in all of them. See README.md.
+// files it names and lists its other data by what is in it. It only reads, and
+// runs nothing of the game's. inventory.cjs and check.cjs open games through
+// this file. Nothing else does yet: see README.md for what is still to be.
 const fs = require('node:fs')
 const path = require('node:path')
 
@@ -29,13 +29,52 @@ function readJson(file, name) {
   try { return JSON.parse(text.replace(/^\uFEFF/, '')) } catch (error) { fail('bad-json', `${name} isn't valid JSON: ${error.message}`) }
 }
 
-function manifestOf(root) {
-  for (const name of [MANIFEST, PIN]) if (stat(path.join(root, name))?.isFile()) return path.join(root, name)
+/** The pin file of a game made before the manifest, if it has one. */
+function pinOf(root) {
+  if (stat(path.join(root, PIN))?.isFile()) return path.join(root, PIN)
   const below = fs.readdirSync(root, {withFileTypes: true})
     .filter(d => d.isDirectory() && !d.name.startsWith('.') && !skipped.has(d.name.toLowerCase()))
     .map(d => path.join(root, d.name, PIN)).filter(f => stat(f)?.isFile())
   if (below.length > 1) fail('ambiguous', `This folder has several games in it: ${below.map(f => show(root, path.dirname(f))).join(', ')}. Pick one of them.`)
-  return below[0] ?? fail('not-a-game', `This isn't a Static Void game: it has no ${MANIFEST} or ${PIN}.`)
+  return below[0]
+}
+function manifestOf(root) {
+  const own = path.join(root, MANIFEST)
+  return stat(own)?.isFile() ? own : pinOf(root) ?? fail('not-a-game', `This isn't a Static Void game: it has no ${MANIFEST} or ${PIN}.`)
+}
+
+/** The tiles, rules and world a game is made of. A manifest beside a pin file
+ * may leave them to it, so that they are said in one place. */
+function rolesOf(root, manifestFile, manifest) {
+  let from = manifest
+  if (path.basename(manifestFile) === MANIFEST && !roles.some(r => r in manifest)) {
+    const file = pinOf(root)
+    if (!file) fail('bad-manifest', `${MANIFEST} must name the game's ${roles.join(', ')}.`)
+    from = readJson(file, show(root, file))
+    if (!isObject(from)) fail('bad-manifest', `${show(root, file)} must be a JSON object.`)
+  }
+  return Object.fromEntries(roles.map(r => [r, show(root, inside(root, from[r], r))]))
+}
+
+/** What the manifest says of who makes the data (ownership.cjs), checked against the data there is. */
+function ownersOf(root, manifestFile, manifest, documents, types) {
+  const kinds = new Map(documents.map(d => [d.file, d.document]))
+  const {authored = [], generated = []} = manifest, texts = l => Array.isArray(l) && l.length > 0 && l.every(k => typeof k === 'string')
+  if (!Array.isArray(authored)) fail('bad-manifest', `"authored" in ${show(root, manifestFile)} must be a list of files.`)
+  for (const file of authored) if (!kinds.has(file)) fail('bad-manifest', `"authored" in ${show(root, manifestFile)} names ${JSON.stringify(file)}, which isn't data of this game.`)
+  if (!Array.isArray(generated)) fail('bad-manifest', `"generated" in ${show(root, manifestFile)} must be a list.`)
+  for (const g of generated) {
+    const no = problem => fail('bad-manifest', `"generated" in ${show(root, manifestFile)}: ${JSON.stringify(g).slice(0, 80)} ${problem}`)
+    if (!isObject(g) || !kinds.has(g.file)) no('must name a data file of this game.')
+    if (typeof g.by !== 'string' || !g.by.trim()) no('must say what makes it ("by").')
+    if (g.from !== undefined && typeof g.from !== 'string') no('must name what it is made from as a path ("from").')
+    if (g.type !== undefined && !types.types.some(t => t.id === g.type && t.document === kinds.get(g.file))) no('has a type that isn\'t in that file.')
+    if (g.keys !== undefined && (g.type === undefined || !Array.isArray(g.keys) || !g.keys.length || !g.keys.every(k => typeof k === 'string' || Number.isInteger(k)))) no('must have a type and a list of keys.')
+    if (g.fields !== undefined && (g.type === undefined || !texts(g.fields))) no('must have a type and a list of fields.')
+    const stray = Object.keys(g).find(k => !['file', 'type', 'keys', 'fields', 'by', 'from'].includes(k))
+    if (stray) no(`has a "${stray}" that nothing reads.`)
+  }
+  return {authored, generated}
 }
 
 /** A file the game names, which must be a plain file inside its directory. */
@@ -117,8 +156,7 @@ function openProject(directory) {
   catch (error) { if (error instanceof ProjectError) throw error; fail('unreadable', `${asked} can't be read.`) }
   const manifest = readJson(manifestFile, show(root, manifestFile))
   if (!isObject(manifest)) fail('bad-manifest', `${show(root, manifestFile)} must be a JSON object.`)
-  const files = {}
-  for (const role of roles) files[role] = show(root, inside(root, manifest[role], role))
+  const files = rolesOf(root, manifestFile, manifest)
 
   const types = typesOf(root, manifest), {documents} = types
   // The two that are named, then whatever else looks like data the engine knows.
@@ -142,11 +180,9 @@ function openProject(directory) {
     const document = kindOf(data, documents)
     if (document) found.push({document, file})
   }
-  const generated = manifest.generated ?? []
-  if (!Array.isArray(generated) || !generated.every(g => isObject(g) && typeof g.file === 'string' && typeof g.by === 'string'))
-    fail('bad-manifest', `"generated" in ${show(root, manifestFile)} must list files, each with what makes it ("by").`)
+  const {authored, generated} = ownersOf(root, manifestFile, manifest, found, types)
   return {root, name: titleOf(root, manifest), manifest: show(root, manifestFile), files,
-    paths: Object.fromEntries(roles.map(r => [r, path.join(root, files[r])])), documents: found, types, generated, problems}
+    paths: Object.fromEntries(roles.map(r => [r, path.join(root, files[r])])), documents: found, types, authored, generated, problems}
 }
 
 module.exports = {openProject, ProjectError, kindOf, MANIFEST, PIN}

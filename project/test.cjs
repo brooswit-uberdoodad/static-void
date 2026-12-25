@@ -1,18 +1,20 @@
 'use strict'
 // Opening a game's directory, the recent ones, what data a game has, and the
 // engine's own check of it. Needs typescript, as the server's tests do:
-//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node project/test.cjs [ANOTHER_GAME...]
-// Another game's directory is only read, and put through the same.
+//   NODE_PATH="$STATIC_VOID_SDK_ROOT" node project/test.cjs [--trust-rules] [ANOTHER_GAME...]
+// Another game's directory is only read. Its rules run, in the check, only with --trust-rules.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const {createHash} = require('node:crypto')
+const {spawnSync} = require('node:child_process')
 const {test, after} = require('node:test')
 const {openProject, kindOf} = require('./open.cjs')
 const {recents} = require('./recents.cjs')
 const {inventory} = require('./inventory.cjs')
-const {check} = require('./check.cjs')
+const {check, rulesOf} = require('./check.cjs')
+const {ownership} = require('./ownership.cjs')
 const registry = require('./resource-types.json')
 
 const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'static-void-project-')))
@@ -122,9 +124,75 @@ test('a game adds kinds of its own', () => {
   refused(dir({types: own.types}), 'bad-types', /which document/)
 })
 
+test('who makes a record is known only where the game says so', () => {
+  const manifest = m => copy(d => edit(path.join(d, 'static-void.json'), () => m)), roles = {tiles: 'data/tiles.json', world: 'data/world.json', rules: 'rules.ts'}
+  // Nothing said, as in every game made before this: nothing may be changed.
+  const old = openProject(manifest(roles)), oldRow = inventory(old.root).rows
+  for (const file of ['data/tiles.json', 'data/world.json']) {
+    const o = ownership(old)(file, 'tile', 1)
+    assert.deepEqual([o.owner, o.editable], ['unknown', false])
+    assert.match(o.why, /only be looked at/)
+  }
+  assert(oldRow.length > 2 && oldRow.every(r => r.owners.length === 1 && r.owners[0].owner === 'unknown' && r.owners[0].records === r.records))
+  // Said for a script's records alone: the others are still unknown.
+  const generated = [{file: 'data/tiles.json', type: 'tile', keys: [1], by: 'tools/tiles.py', from: 'art/tiles'}, {file: 'data/tiles.json', type: 'tile', keys: [2], fields: ['boxes'], by: 'tools/boxes.py'}]
+  const some = openProject(manifest({...roles, generated})), of = ownership(some)
+  assert.deepEqual([1, 2, 3].map(k => of('data/tiles.json', 'tile', k).owner), ['script', 'unknown', 'unknown'])
+  assert.match(of('data/tiles.json', 'tile', '1').why, /Made by tools\/tiles.py from art\/tiles/)
+  // All said: by hand is what is in an authored file and no script's.
+  const all = openProject(manifest({...roles, generated, authored: ['data/tiles.json']})), whose = ownership(all)
+  assert.deepEqual([1, 2, 3].map(k => whose('data/tiles.json', 'tile', k).editable), [false, true, true])
+  assert.deepEqual(whose('data/tiles.json', 'tile', 2).fields, [{names: ['boxes'], by: 'tools/boxes.py', from: undefined}])
+  assert.deepEqual(whose('data/tiles.json', 'tile', 3).fields, [])
+  assert.equal(whose('data/world.json', 'structure', 'x').editable, false)
+  assert.deepEqual(inventory(all.root).rows.find(r => r.type === 'tile').owners, [{owner: 'script', by: 'tools/tiles.py', from: 'art/tiles', records: 1},
+    {owner: 'people', records: 2}, {owner: 'script', by: 'tools/boxes.py', fields: ['boxes'], records: 1}])
+  // What it says must fit the data there is.
+  const gone = inventory(manifest({...roles, generated: [{...generated[0], keys: [1, 77]}]})).stale
+  assert.deepEqual(gone, [{file: 'data/tiles.json', type: 'tile', key: 77, by: 'tools/tiles.py'}])
+  for (const [m, words] of [[{authored: ['data/tile.json']}, /isn't data of this game/], [{authored: 'data/tiles.json'}, /list of files/], [{generated: {}}, /must be a list/],
+    ...[[{by: undefined}, /what makes it/], [{file: 'x.json'}, /data file of this game/], [{type: 'structure'}, /isn't in that file/], [{type: undefined}, /a type and a list of keys/],
+      [{keys: []}, /list of keys/], [{fields: []}, /list of fields/], [{feilds: ['a']}, /nothing reads/]].map(([g, w]) => [{generated: [{...generated[0], ...g}]}, w])])
+    refused(manifest({...roles, ...m}), 'bad-manifest', words)
+})
+
+test('a manifest beside a pin file leaves the tiles, world and rules to it', () => {
+  const pin = {tiles: 'data/tiles.json', world: 'data/world.json', rules: 'rules.ts'}
+  const dir = (m, p) => copy(d => { fs.writeFileSync(path.join(d, 'static-void.json'), JSON.stringify(m)); if (p) { fs.mkdirSync(path.join(d, 'staging')); fs.writeFileSync(path.join(d, 'staging/static-void-package.lock.json'), JSON.stringify(p)) } })
+  const p = openProject(dir({name: 'Both', authored: ['data/world.json']}, pin))
+  assert.deepEqual([p.name, p.manifest, p.files, p.authored], ['Both', 'static-void.json', {tiles: pin.tiles, rules: pin.rules, world: pin.world}, ['data/world.json']])
+  refused(dir({name: 'None'}), 'bad-manifest', /must name the game's/)
+  refused(dir({tiles: pin.tiles}, pin), 'bad-path', /rules/)
+})
+
+test('opening and listing a game never runs its rules, and a check only once they are trusted', () => {
+  // Rules that leave a mark and tell what they were given.
+  const mark = path.join(scratch, 'the rules ran'), rules = `;(globalThis as any).process.getBuiltinModule('node:fs').writeFileSync(${JSON.stringify(mark)}, JSON.stringify((globalThis as any).process.env));\n`
+  const dir = copy(d => fs.appendFileSync(path.join(d, 'rules.ts'), rules)), before = print(dir), p = openProject(dir)
+  const quiet = () => assert(!fs.existsSync(mark), 'the rules ran')
+  const no = (trust, words) => { assert.throws(() => check(p, {trust}), e => { assert.equal(e.code, 'untrusted'); assert.match(e.message, words); return true }); quiet() }
+  inventory(dir); quiet()
+  const list = recents(path.join(scratch, 'player/quiet.json')); list.add(p); assert.equal(list.list().length, 1); quiet()
+  const cli = (file, ...rest) => spawnSync(process.execPath, [path.join(__dirname, file), dir, ...rest], {encoding: 'utf8'})
+  assert.equal(cli('inventory.cjs').status, 0); quiet()
+  const plain = cli('check.cjs')
+  assert.equal(plain.status, 1); assert.match(plain.stderr, /can do anything you can/); quiet()
+  no(undefined, /only runs once you say/); no(true, /changed/); no('0'.repeat(64), /changed/)
+  // Trust is in the rules as they were read, not in whatever is there later.
+  const {hash} = rulesOf(p)
+  fs.appendFileSync(path.join(dir, 'rules.ts'), '\n'); no(hash, /changed/)
+  fs.writeFileSync(path.join(dir, 'rules.ts'), fs.readFileSync(path.join(dir, 'rules.ts'), 'utf8').slice(0, -1))
+  assert.equal(print(dir), before)
+  // Trusted, they run, without what this process has in its environment.
+  process.env.STATIC_VOID_TEST_SECRET = 'not for a game'
+  try { assert.equal(check(p, {trust: hash}).problem, undefined) } finally { delete process.env.STATIC_VOID_TEST_SECRET }
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(mark))).filter(k => !['NODE_PATH', 'ELECTRON_RUN_AS_NODE', 'SystemRoot'].includes(k) && !k.startsWith('__CF')), [])
+  fs.rmSync(mark)
+})
+
 test('records that something else makes say what does', () => {
   const dir = copy(d => edit(path.join(d, 'static-void.json'), m => { m.generated = [{file: 'data/tiles.json', type: 'tile', keys: [1, 3], by: 'tools/tiles.py'}] }))
-  assert.deepEqual(inventory(dir).rows.find(r => r.type === 'tile').generated, [{by: 'tools/tiles.py', records: 2}])
+  assert.deepEqual(inventory(dir).rows.find(r => r.type === 'tile').owners.filter(o => o.owner === 'script'), [{owner: 'script', by: 'tools/tiles.py', records: 2}])
   refused(copy(d => edit(path.join(d, 'static-void.json'), m => { m.generated = [{file: 'data/tiles.json'}] })), 'bad-manifest', /what makes it/)
 })
 
@@ -161,24 +229,28 @@ test('recent games: newest first, one line each, only those that open', () => {
 })
 
 test('the engine takes the small game, and says what is wrong with a spoiled one', () => {
-  const good = check(openProject(yard))
+  // The engine's own sample and copies of it.
+  const checked = (dir, instead) => { const p = openProject(dir); return check(p, {trust: rulesOf(p).hash, instead}) }
+  const good = checked(yard)
   assert.equal(good.problem, undefined)
   assert.equal(good.hash, createHash('sha256').update(fs.readFileSync(path.join(yard, 'data/tiles.json'))).digest('hex'))
-  const spoiled = (file, change) => check(openProject(copy(d => edit(path.join(d, file), change)))).problem
+  const spoiled = (file, change) => checked(copy(d => edit(path.join(d, file), change))).problem
   assert.match(spoiled('data/world.json', w => { w.structures[1].object = 99 }), /99|object/)
   assert.match(spoiled('data/tiles.json', t => { t.definitions[0].shape = 'ball' }), /Invalid catalog shape 1/)
   // An edit is checked before it is saved: the game's own file stays as it is.
   const dir = copy(), before = print(dir), next = path.join(scratch, 'edited.json')
   fs.writeFileSync(next, JSON.stringify({format: 2, definitions: [{id: 1, halfX: 0, halfZ: 0, solidHeight: 1, shape: 'beam'}]}))
-  assert.equal(check(openProject(dir), {tiles: next}).ok, false)
+  assert.equal(checked(dir, {tiles: next}).ok, false)
   assert.equal(print(dir), before)
 })
 
-for (const other of process.argv.slice(2)) test('another game: ' + path.basename(other), () => {
-  const before = print(other), {project, rows, uncovered} = inventory(other)
+const trusted = process.argv.includes('--trust-rules')
+for (const other of process.argv.slice(2).filter(a => a !== '--trust-rules')) test('another game: ' + path.basename(other), () => {
+  const before = print(other), {project, rows, uncovered, stale} = inventory(other)
   assert.deepEqual(uncovered, [])
+  assert.deepEqual(stale, [])
   assert.deepEqual(project.problems, [])
   for (const r of rows) assert.deepEqual(r.unknown, [], r.label)
-  assert.deepEqual(check(project).problem, undefined)
+  if (trusted) assert.deepEqual(check(project, {trust: rulesOf(project).hash}).problem, undefined)
   assert.equal(print(other), before, 'it was changed')
 })

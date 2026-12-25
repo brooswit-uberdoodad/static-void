@@ -10,8 +10,10 @@ Who owns a record decides what editing it means:
   runs, so the editor has to send people to what the tool reads.
 * **Code**: not data. The editor can show it and no more.
 
-Which records are generated is up to each game; the column is Prototype
-Night's. **Form** is what `resource-types.json` has: *described* is labels,
+Which records are generated is up to each game to say (`authored` and
+`generated` in its manifest). Prototype Night doesn't say it yet, so by
+`project/ownership.cjs` all of it is unknown and read only. The column is what
+reading its scripts showed. **Form** is what `resource-types.json` has: *described* is labels,
 limits, choices and references, *plain* is fields by the kind of value they
 have. No editor exists yet, so nothing here is editable today.
 
@@ -58,7 +60,7 @@ have. No editor exists yet, so nothing here is editable today.
 
 * The world server is built with a game's rules, world and tiles inside it
   (`stage.cjs`, `build.sh`). New data is a new module. That stays: opening a
-  directory stages and builds from it.
+  directory is to stage and build from it. It doesn't yet.
 * The client reads its data from the game's own Unity build, and refuses a
   world whose tiles have another hash than its own.
 * The desktop app has one `web` folder and one `module.js`, fixed when it is

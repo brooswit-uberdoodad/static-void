@@ -1,13 +1,20 @@
 'use strict'
 // Whether the engine takes a game as it stands: its data and rules are put
 // through what the world server itself does with them as it starts, by the same
-// code, with no server, build or network. The error is the server's own.
-//   node project/check.cjs DIRECTORY        (needs typescript, as the server's tests do)
+// code, with no server or build. The error is the server's own.
+//
+// THIS RUNS THE GAME'S RULES. They are a program, and as they load they can do
+// whatever whoever runs the check can: read and write files, use the network.
+// The process of its own that they run in keeps their mess out of this one and
+// gets none of its environment, but it is no protection. So a check needs the
+// trust of whoever asks for it, in exactly the rules that would run.
+//   node project/check.cjs DIRECTORY --trust-rules   (needs typescript, as the server's tests do)
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const {spawnSync} = require('node:child_process')
-const {openProject} = require('./open.cjs')
+const {createHash} = require('node:crypto')
+const {openProject, ProjectError} = require('./open.cjs')
 
 const server = path.join(__dirname, '../network/world')
 
@@ -25,33 +32,54 @@ function prepare(out, paths) {
   return hash
 }
 
-/** Checks an opened game. instead: other files in place of its own tiles, world
- * or rules, to check an edit before it is saved. {ok, problem?, hash}: hash is the
- * one the server and the game compare their tiles by. */
-function check(project, instead = {}) {
+/** A game's rules as they are now, to show to whoever is asked to trust them.
+ * hash stands for exactly these: it is what check wants as trust. */
+function rulesOf(project) {
+  const bytes = fs.readFileSync(project.paths.rules)
+  return {file: project.files.rules, bytes, hash: createHash('sha256').update(bytes).digest('hex')}
+}
+
+// What the rules' process gets of this one's environment: where typescript is, and what Windows can't start without.
+const environment = () => ({
+  NODE_PATH: path.join(path.dirname(require.resolve('typescript/package.json')), '..'), ELECTRON_RUN_AS_NODE: '1',
+  ...process.platform === 'win32' ? {SystemRoot: process.env.SystemRoot} : {}})
+
+/** Checks an opened game, which runs its rules. trust: the hash of the rules
+ * (rulesOf) that the user has said may run. With another or none it runs
+ * nothing and throws 'untrusted'. instead: other files in place of its own
+ * tiles or world, to check an edit before it is saved. {ok, problem?, hash}:
+ * hash is the one the server and the game compare their tiles by. */
+function check(project, {trust, instead = {}} = {}) {
+  const rules = rulesOf(project)
+  if (trust !== rules.hash) throw new ProjectError('untrusted', `Checking ${project.name} runs its rules (${rules.file}), a program that can do anything you can on this computer. ` +
+    (trust ? 'They have changed since you trusted them.' : 'It only runs once you say that you trust them.'))
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'static-void-check-'))
   try {
-    // In a process of its own: a game's rules are code, and none of it is to stay.
-    const run = spawnSync(process.execPath, [__filename, '--load', out], {encoding: 'utf8', maxBuffer: 16 << 20, timeout: 120_000,
-      input: JSON.stringify({...project.paths, ...instead}), env: {...process.env, ELECTRON_RUN_AS_NODE: '1'}})
+    // The very rules that were trusted, not whatever the file holds by now.
+    const trusted = path.join(out, 'trusted-rules.ts')
+    fs.writeFileSync(trusted, rules.bytes)
+    let hash
+    try { hash = prepare(out, {tiles: instead.tiles ?? project.paths.tiles, world: instead.world ?? project.paths.world, rules: trusted}) }
+    catch (error) { return {ok: false, problem: error.message} }
+    const run = spawnSync(process.execPath, [__filename, '--load', out], {encoding: 'utf8', maxBuffer: 16 << 20, timeout: 120_000, cwd: out, stdio: ['ignore', 'pipe', 'pipe'], env: environment()})
     const last = (run.stdout ?? '').trim().split('\n').at(-1)
-    try { return JSON.parse(last) } catch { return {ok: false, problem: run.error?.message ?? (run.stderr.trim().split('\n').at(-1) || 'The check stopped.')} }
+    try { return {...JSON.parse(last), hash} } catch { return {ok: false, problem: run.error?.message ?? (run.stderr.trim().split('\n').at(-1) || 'The check stopped.')} }
   } finally { fs.rmSync(out, {recursive: true, force: true}) }
 }
 
-module.exports = {check, prepare}
+module.exports = {check, prepare, rulesOf}
 
 if (require.main === module) {
   if (process.argv[2] === '--load') {
     const out = process.argv[3], answer = result => console.log('\n' + JSON.stringify(result))
     try {
-      const hash = prepare(out, JSON.parse(fs.readFileSync(0, 'utf8')))
       require(path.join(server, 'test-module.cjs'))(out)
-      answer({ok: true, hash})
+      answer({ok: true})
     } catch (error) { answer({ok: false, problem: error.message}) }
-  } else if (process.argv.length !== 3) { console.error('Usage: node project/check.cjs DIRECTORY'); process.exitCode = 2 }
-  else try {
-    const project = openProject(process.argv[2]), result = check(project)
+  } else if (process.argv.length < 3 || process.argv.length > 4 || (process.argv[3] ?? '--trust-rules') !== '--trust-rules') {
+    console.error("Usage: node project/check.cjs DIRECTORY --trust-rules\nThis runs the game's rules, a program that can do anything you can on this computer."); process.exitCode = 2
+  } else try {
+    const project = openProject(process.argv[2]), result = check(project, {trust: process.argv[3] && rulesOf(project).hash})
     console.log(result.ok ? `${project.name}: the engine takes it. Tiles ${result.hash}` : `${project.name}: ${result.problem}`)
     process.exitCode = result.ok ? 0 : 1
   } catch (error) { console.error(error.message); process.exitCode = 1 }

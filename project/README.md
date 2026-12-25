@@ -1,14 +1,23 @@
 # Games as directories
 
-Static Void opens a directory with a game in it. The game, the editor, the
-world server's build and the checks all find a game's files through
-[`open.cjs`](open.cjs), so a directory that opens in one opens in all. Nothing
-here knows any game by name, and opening one only reads.
+A game is to be a directory that Static Void opens. [`open.cjs`](open.cjs) finds
+the files of the game in one. Nothing here knows any game by name, and opening
+one only reads: it runs nothing that is in it.
 
 ```sh
-node project/inventory.cjs DIRECTORY   # what data it has, by kind
-node project/check.cjs DIRECTORY       # whether the engine takes it (needs typescript)
+node project/inventory.cjs DIRECTORY               # what data it has, by kind, and who makes it
+node project/check.cjs DIRECTORY --trust-rules     # whether the engine takes it: RUNS THE GAME'S RULES (needs typescript)
 ```
+
+What uses `open.cjs` today is those two and their tests, and no more:
+
+| | Today | To be |
+| --- | --- | --- |
+| Listing and checking a game | through `open.cjs` | |
+| Recent games | `recents.cjs`, with nothing that shows them | the desktop app asks which game to open |
+| World server's build | `network/world/build.sh`, given the three files by name | from an opened game |
+| The game people play | its data is baked into its own Unity build | opens a directory |
+| Editor | there is none | opens a directory |
 
 ## What makes a directory a game
 
@@ -32,31 +41,48 @@ forward slashes. They are the same three the server's build takes
 | `name` | What to call the game. Without it, its Unity `productName`, or else the folder's name |
 | `data` | Files by kind of document, such as `{"goals": ["a.json", "b.json"]}`, for those that can't be told by their contents |
 | `types` | A file with kinds of data of the game's own, in the form of `resource-types.json` |
-| `generated` | Records that something else makes, so that nobody edits what would be overwritten |
+| `authored` | The data files that people edit as they are |
+| `generated` | Records that a script of the game's writes, in those files or others |
 
 A game that already pins the engine with a `static-void-package.lock.json`, at
-its root or one folder down, opens by that file as it is.
+its root or one folder down, opens by that file as it is. If it has a
+`static-void.json` too, that may leave out all of `tiles`, `world` and `rules`,
+and they are the pin's.
 
 Other data is found by what is in it (`looks` in `resource-types.json`), not by
 its name or place. Folders that start with a dot, and those Unity and npm
 make, are not looked in.
 
+## Who makes a record
+
+An edit to a record that a script writes is lost when the script next runs, so
+a game says which are whose, and `ownership.cjs` answers for any record:
+
+* in an `authored` file and no script's: **by hand**, and it may be edited;
+* in `generated`: **a script's**. It may not, and the answer names the script
+  and what it reads;
+* neither: **unknown**, which may not be edited either. A game that says
+  nothing, as those made before this do, can be looked at and not changed.
+
 One entry of `generated`:
 
 ```json
-{"file": "data/tiles.json", "type": "tile", "keys": [1, 3], "by": "tools/tiles.py"}
+{"file": "data/tiles.json", "type": "tile", "keys": [1, 3], "by": "tools/tiles.py", "from": "art/tiles.json"}
 ```
 
-`by` is what makes those records. Without `keys` it is every record of that
-type, and without `type` the whole file.
+`by` is what makes those records and `from` what it makes them from. Without
+`keys` it is every record of that type, and without `type` the whole file. With
+`fields`, such as `["boxes"]`, only those fields are the script's and the rest
+of the record is as its file has it. `inventory.cjs` fails when an entry names a
+record that isn't there. It can't tell whether what a game says is true.
 
 ## Kinds of data
 
 [`resource-types.json`](resource-types.json) says what kinds of records there
-are, which file each is in and where, and which fields it has. The editor makes
-its lists and forms from it, so a new kind takes an entry and no code. A field
-that isn't described still shows, by the kind of value it has. A few kinds
-have a picture as well (`view`), which is code in the editor.
+are, which file each is in and where, and which fields it has. The editor is to
+make its lists and forms from it, so a new kind takes an entry and no code. A field
+that isn't described is to show by the kind of value it has. A few kinds are to
+have a picture as well (`view`), which will be code in the editor.
 
 A type is a `list` of records, a `map` of them by name, or one `record` with
 the `keys` that are its own. `at` is the path to it, where `*` is every
@@ -69,8 +95,18 @@ of the world pack can't go unseen.
 
 `check.cjs` puts a game's tiles, world and rules through what the world server
 does with them when it starts, with the server's own code. An error it gives is
-the error the server would. It runs the game's rules, which are code, in a
-process of their own; opening a game and listing its data never do.
+the error the server would.
+
+**It runs the game's rules.** They are a program, and it can do anything that
+whoever runs the check can: read and write their files, use the network. It
+runs in a process of its own that gets none of the environment but where
+typescript is. That keeps passwords in the environment out of its reach. It is
+not a sandbox and doesn't protect from rules that mean harm.
+
+So `check` runs nothing until its caller passes the hash of the very rules that
+the user said they trust (`rulesOf`), and refuses (`untrusted`) once those
+change. From a shell, `--trust-rules` says it for that one run. Opening a game,
+listing its data and the list of recent games never run any of it.
 
 It is not a build. It doesn't check the types of `rules.ts`, and it doesn't
 look at what only the game's client reads, such as sounds and character art.
@@ -84,8 +120,10 @@ and comes back when it can.
 ## Tests
 
 ```sh
-NODE_PATH="$STATIC_VOID_SDK_ROOT" node project/test.cjs [ANOTHER_GAME...]
+NODE_PATH="$STATIC_VOID_SDK_ROOT" node project/test.cjs [--trust-rules] [ANOTHER_GAME...]
 ```
+
+Another game's rules run only with `--trust-rules`.
 
 [`examples/pocket-yard`](examples/pocket-yard) is a small game of its own, with
 its files in other places than any other game has them.
