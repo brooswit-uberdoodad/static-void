@@ -53,7 +53,8 @@ namespace StaticVoid.Authoring
     /// One kind of record: in which kind of document, where, and what it has.
     public sealed class ResourceType
     {
-        public string Id, Label, Document, Shape, Key, Title, View, KeyTo;
+        /// Note: what to know of a record of KeyTo that has one of these.
+        public string Id, Label, Document, Shape, Key, Title, View, KeyTo, Note;
         public string[] At, Keys;
         /// Several may have the same key: it only says what to list them by.
         public bool Many;
@@ -67,7 +68,7 @@ namespace StaticVoid.Authoring
         internal static ResourceType Read(JsonNode n) => new ResourceType
         {
             Id = FieldType.Text(n, "id"), Label = FieldType.Text(n, "label"), Document = FieldType.Text(n, "document"), Shape = FieldType.Text(n, "shape"),
-            Key = FieldType.Text(n, "key"), Title = FieldType.Text(n, "title"), View = FieldType.Text(n, "view"), KeyTo = FieldType.Text(n, "keyTo"), Many = FieldType.Yes(n, "many"), Saves = FieldType.Yes(n, "saves"),
+            Key = FieldType.Text(n, "key"), Title = FieldType.Text(n, "title"), View = FieldType.Text(n, "view"), KeyTo = FieldType.Text(n, "keyTo"), Note = FieldType.Text(n, "note"), Many = FieldType.Yes(n, "many"), Saves = FieldType.Yes(n, "saves"),
             At = FieldType.Texts(n["at"]), Keys = FieldType.Texts(n["keys"]), Fields = FieldType.All(n["fields"]),
             References = n["refs"] == null ? new Reference[0]
                 : n["refs"].Members.ConvertAll(m => new Reference { At = FieldType.Texts(m.Value["at"]), To = FieldType.Text(m.Value, "to"), Other = FieldType.Texts(m.Value["other"]) }).ToArray(),

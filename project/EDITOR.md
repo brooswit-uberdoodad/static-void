@@ -4,9 +4,12 @@ It opens a game's directory, shows everything in it, and changes what people
 make by hand. It is a Static Void app: the engine's own client draws it and
 the engine's own rules decide what is valid. It knows no game.
 
-**Now there is** the part without a screen, checked by
-`tools/authoring/check.sh`: the data, its forms, undo, and saving. There is
-no window yet, no picture of a tile, and nothing to start.
+**Now there is** everything but the app: the data, saving, and the whole
+window with its lists, forms, pickers and the picture to drag boxes in.
+`tools/authoring/check.sh` uses the window as a person would, by pressing,
+dragging and typing, on a copy of a game that the real host serves. **Nothing
+has been drawn by Unity yet**, so there is nothing to start, and a tile shows as
+its boxes from above and from the south, not as the engine draws it.
 
 **Only tiles can be saved.** Every other kind of data can be looked at and no
 more, until there is a way to tell whether a change to it is right. See "What
@@ -16,16 +19,29 @@ can be saved" below.
 
 | Part | Where | Does |
 | --- | --- | --- |
-| Host | `project/` | Finds and opens a directory, copies it, runs the engine's check, saves |
-| Data | `Authoring/` in the package | Records, forms, references, search, undo. No Unity, no files |
-| Window | next | Browser, forms and pictures, drawn by the engine |
-| App | after that | Asks which game to open, and hands both the game and the editor its data |
+| Host | `project/host.cjs` and what it uses | Finds and opens a directory, copies it, runs the engine's check, saves |
+| Data | `ProjectData` and what it uses, in `Authoring/` in the package | Records, forms, references, search, undo |
+| Window | `EditorScreen` and what it uses, there too | Browser, forms, dialogs, pictures to work in |
+| App | next | An `ISurface` that Unity draws, a tile as the engine draws it, and asking which game to open |
+
+Nothing in `Authoring/` uses Unity or files. The window draws on an `ISurface`
+(boxes, lines of text, where to type) and reaches the host through an `IHost`, so
+the app has to give it only those two.
 
 The host gives the editor one thing, what `openProject` says of a directory,
 and the text of the files it names. It gets back the text of the files that
 changed. So the editor can't write a file, and the one place that can
 (`saveProject`) checks what kind of record it is, who owns it, every field of
 it and what the engine thinks of the game, whatever the editor did.
+
+The host runs beside the editor and is asked over HTTP, on this computer only
+and only with the key that it made as it started, so a web page can't read a
+game through it. `--copy` works on a new copy, and the window says so. `--here`
+works on the game itself, and keeps the files as they were before each save in
+`.static-void/backups` in the user's home.
+
+Saving runs the game's rules in the engine's check. The window shows them first
+and asks, once for exactly those rules.
 
 ## What nobody touched stays as it was
 
@@ -84,8 +100,9 @@ Most of what a new kind of data needs is data:
 
 The rest is code, by the name the data gives:
 
-- **A picture to work in**: a type or a field has a `view`, and the window
-  has an editor registered under that name. Without one it is a plain form.
+- **A picture to work in**: a type or a field has a `view`, and code gives
+  `Views` an `IView` under that name, such as `BoxesView` for `boxes`. Without
+  one it is a plain form.
 - **A check** that a description can't say: in `validate.cjs`, for the save, and
   as one of `ProjectData.Rules` to show it while editing. The engine's check
   has the last word all the same.
@@ -97,5 +114,9 @@ None of it goes by a game's name or by a path.
 Tiles come first. They are what the world is made of, other data refers to
 them by number, the server sends them and the client draws them, so one edit
 shows whether the whole way works. The way is: copy the game, change a tile,
-save, open again, check, and play the copy. `check.sh` does all but the
-last, on the small game and on any other it is given.
+save, open again, check, and play the copy. `check.sh` does all but the last
+through the window, on the small game and on any other it is given. With `PAGES`
+set to a folder it leaves what each step looked like there, and
+`tools/authoring/picture.py` draws that. Those pictures are of what the window
+asked to have drawn, in another font than Unity's: they show the layout, not how
+Unity draws it.
