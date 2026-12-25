@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "seeds": [7, 11],
+  "terrain": {"amplitude": 2, "scale": 30},
+  "spawn": {"clear": 3},
+  "tilesets": {},
+  "structures": [
+    {"id": 1, "name": "yard", "root": true, "radius": 4, "landmark": {"min": 8, "max": 12}, "flatten": true, "children": [
+      {"structure": "post", "x": -3, "z": -3},
+      {"structure": "post", "x": 3, "z": -3},
+      {"structure": "post", "x": -3, "z": 3},
+      {"structure": "post", "x": 3, "z": 3},
+      {"structure": "bench", "x": 0, "z": 0}
+    ]},
+    {"id": 2, "name": "post", "radius": 1, "object": 1},
+    {"id": 3, "name": "bench", "radius": 2, "object": 2},
+    {"id": 4, "name": "bush", "root": true, "radius": 1, "oneIn": 2, "object": 3}
+  ]
+}
