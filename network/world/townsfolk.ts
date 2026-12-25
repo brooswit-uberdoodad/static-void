@@ -2580,7 +2580,9 @@ export function townsfolk(h: Hooks) {
     const short = () => works.reduce((n, w) => n + (outAt(w) && (!w.finished || inUse(w)) ? waitingFor(units.map(jobOf), towns!.outposts!.jobs, thereAt(w), j => !advanced(as(j.creature), folk.creature) && (j.needs ?? []).every(met)) : 0), 0);
     const ready = () => { const watch = watchOf(t, town, here); return mine.filter(f => goesOut(town, f.unit) && !spoken.some(r => r.key === f.key) && !watch.get(f.key)?.stays).length; };
     const enough = short() > 0 && ready() >= towns!.raid.size, spare = () => without() - (enough ? Math.max(0, short() - Math.max(0, most - living())) : 0);
-    const later = (creature: string) => enough && marches(as(creature).role) && spare() <= 0;
+    // But whatever stands ready to ride with nobody to ride it takes one of them: it is paid for already.
+    const stands = (u: TownUnit) => !!built(u) && !u.master && readyFor(ctx, town, u) > 0;
+    const later = (creature: string) => enough && marches(as(creature).role) && !stands(as(creature)) && spare() <= 0;
     const asked = (w: Work, can: (u: TownUnit) => boolean): Hiring => {
       const jobs = units.map(u => ({...jobOf(u), ...cheap && u.role === 'worker' && {cost: least(u.cost, purse.town)}}));
       return {jobs, stands: (name: string) => works.filter(o => o.name === name && offers(o, folk)).length, met, count, workers: towns!.workers, hands: def.hands, purse,

@@ -3490,8 +3490,9 @@ outposts: {plot: 12, margin: 2, far: 110, apart: 70, walk: 200, most: 2, saves: 
 - **Kept for it.** Its places open only once it stands. From the day it is begun, a town that has enough ready for a raid
   (`raid.size`) takes on no more who go on raids while its people without a job, and those it can still raise, are only as many as the
   places of `jobs` that are open there or will be. Those are counted up to the last fence or custodian in `jobs`, as they are filled in that
-  order; an outpost whose `jobs` have neither keeps nobody. Workers, militia, guards and all others are taken on as ever. It counts anew each turn: called off,
-  in ruins or with its places filled, an outpost keeps nobody. Nobody is raised for it without a bed or food, and nobody loses a job for it. `towns-held.test.cjs` checks it.
+  order; an outpost whose `jobs` have neither keeps nobody. Workers, militia, guards and all others are taken on as ever.
+  What stands ready to ride with nobody to ride it (`rides`) takes one of those kept, as it is paid for already.
+  It counts anew each turn: called off, in ruins or with its places filled, an outpost keeps nobody. Nobody is raised for it without a bed or food, and nobody loses a job for it. `towns-held.test.cjs` checks it.
 - **Where it is kept.** In the tables `outpost` and `posted`, both new and private; its blocks are works of the
   town like the others, numbered from 1000. A saved town keeps its plan and all it has, and begins them when due.
 - **Its ground.** A cell with a block of an outpost or a road is a column from its lowest planned block up, standing
